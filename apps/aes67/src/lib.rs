@@ -32,8 +32,9 @@
 //!             a 16-channel 1 ms packet (2,316 bytes) is IP-fragmented, which Dante drops.
 //!   rates     the Bit Spitter's odd rates: 8 ch at 44.1 kHz (.19), 4 ch at 88.2 kHz (.20)
 //!             and 4 ch at 96 kHz (.21); 48 or 96 frames a packet (ptime 1.088 / 1 ms).
+//!   arpeggio  the Bit Spitter's 8-channel song (mxl arpeggio, /api/arpeggio) on .22.
 //!   mirrors   every transmitter has an ipMXL-67-30-gst twin (apps/ipmxl): the same flow
-//!             sent by GStreamer on group .index+101 (.101 … .121), flow id + ".gst", named
+//!             sent by GStreamer on group .index+101 (.101 … .122), flow id + ".gst", named
 //!             "<label> (gst)", announced on SAP and RAVENNA the same way. Without
 //!             GStreamer a twin reports why and the native one carries on.
 //!
@@ -97,13 +98,14 @@ pub struct Extra {
     pub frames: usize,
     pub label: &'static str,
 }
-pub const SPITTER_EXTRA: [Extra; 6] = [
+pub const SPITTER_EXTRA: [Extra; 7] = [
     Extra { id: "wbs-flow-bit-spitter-16@125us", flow: "wbs-flow-bit-spitter-16", ch_first: 0, channels: 16, rate: 48000, frames: 6, label: "Bit Spitter 16 ch 125 µs" },
     Extra { id: "wbs-flow-bit-spitter-16:1-8", flow: "wbs-flow-bit-spitter-16", ch_first: 0, channels: 8, rate: 48000, frames: 48, label: "Bit Spitter 16 ch 1-8" },
     Extra { id: "wbs-flow-bit-spitter-16:9-16", flow: "wbs-flow-bit-spitter-16", ch_first: 8, channels: 8, rate: 48000, frames: 48, label: "Bit Spitter 16 ch 9-16" },
     Extra { id: "wbs-flow-bit-spitter-8-44k1", flow: "wbs-flow-bit-spitter-8-44k1", ch_first: 0, channels: 8, rate: 44100, frames: 48, label: "Bit Spitter 8 ch 44.1 kHz" },
     Extra { id: "wbs-flow-bit-spitter-4-88k2", flow: "wbs-flow-bit-spitter-4-88k2", ch_first: 0, channels: 4, rate: 88200, frames: 96, label: "Bit Spitter 4 ch 88.2 kHz" },
     Extra { id: "wbs-flow-bit-spitter-4-96k", flow: "wbs-flow-bit-spitter-4-96k", ch_first: 0, channels: 4, rate: 96000, frames: 96, label: "Bit Spitter 4 ch 96 kHz" },
+    Extra { id: "wbs-flow-bit-spitter-arp", flow: "wbs-flow-bit-spitter-arp", ch_first: 0, channels: 8, rate: 48000, frames: 48, label: "Bit Spitter Arpeggio 8 ch" },
 ];
 /// Group index of the first wide / odd-rate transmitter (.16).
 pub const EXTRA_INDEX: usize = SPITTER_INDEX + SPITTER_FLOWS.len();
@@ -1584,7 +1586,7 @@ mod tests {
     fn loop_outs() {
         assert_eq!(LOOP_OUTS.map(|l| l.0), ["wbs-network-ams81", "wbs-moip-ams81"]);
         let g = super::groups();
-        let native: Vec<u8> = [1, 2, 3, 4, 5, 6].into_iter().chain(11..=21).collect();
+        let native: Vec<u8> = [1, 2, 3, 4, 5, 6].into_iter().chain(11..=22).collect();
         let want: Vec<u8> = native.iter().copied().chain(native.iter().map(|n| n + 100)).collect();
         assert_eq!(g.iter().map(|x| x.octets()[3]).collect::<Vec<_>>(), want);
         let ours = [Ipv4Addr::new(239, 69, 7, 1), Ipv4Addr::new(239, 69, 7, 5)];

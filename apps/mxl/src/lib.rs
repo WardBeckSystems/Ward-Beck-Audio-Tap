@@ -17,6 +17,7 @@ pub use plugin::plug;
 // The 8-channel ID and diagonal generator flows.
 mod multichannel;
 // The Bit Spitter's own flows, 1 / 2 / 4 / 8 / 16 channels (GET / POST /api/bitspitter/<n>).
+pub mod arpeggio;
 pub mod spitters;
 
 use memmap2::{Mmap, MmapMut};

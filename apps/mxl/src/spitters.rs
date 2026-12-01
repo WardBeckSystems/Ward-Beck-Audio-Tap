@@ -106,11 +106,14 @@ fn out(key: &str) -> Result<&'static Arc<SpitterOut>, String> {
 
 /// Hook: the flows, once they exist (engine lookups, flow lists, rings).
 pub fn live_flows() -> Vec<Arc<MxlFlow>> {
-    OUTS.get().map(|v| v.iter().map(|o| o.flow.clone()).collect()).unwrap_or_default()
+    let mut v: Vec<Arc<MxlFlow>> = OUTS.get().map(|v| v.iter().map(|o| o.flow.clone()).collect()).unwrap_or_default();
+    v.extend(super::arpeggio::live_flow());
+    v
 }
 
 /// Hook: the engine started. Make the flows and play on the spitters that were active.
 pub fn on_engine_start(base: &str, domain_id: &str) {
+    super::arpeggio::on_engine_start(base, domain_id);
     for o in outs_for(base, domain_id) {
         o.flow.ensure_open();
         if o.state.lock().unwrap().active {
@@ -121,6 +124,7 @@ pub fn on_engine_start(base: &str, domain_id: &str) {
 
 /// Hook: the engine stopped. The synths stop; `active` is kept for the next start.
 pub fn on_engine_stop() {
+    super::arpeggio::on_engine_stop();
     for o in OUTS.get().map(|v| v.as_slice()).unwrap_or_default() {
         o.stop_worker();
         o.flow.close();
@@ -316,7 +320,7 @@ fn merge_pair(p: &mut Pair8, m: &Map<String, Value>) -> Result<(), String> {
 /// `MxlFlow::write_frames` for any number of channels: planar samples into the ring,
 /// the first two channels into the waveform bins (a 1-channel flow: its channel in both),
 /// then the write head and the header.
-fn write_planar(flow: &MxlFlow, chans: &[Vec<f64>]) {
+pub(crate) fn write_planar(flow: &MxlFlow, chans: &[Vec<f64>]) {
     flow.ensure_open();
     let n = chans.iter().map(|c| c.len()).min().unwrap_or(0);
     if n == 0 || chans.is_empty() {
