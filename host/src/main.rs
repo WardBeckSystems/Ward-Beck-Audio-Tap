@@ -34,6 +34,7 @@ fn plug_all() {
     wbs_aoip::plug();
     wbs_ipmxl::plug();
     wbs_aes67::plug();
+    wbs_discovery::plug();
     wbs_cbc::plug();
     wbs_pipeline::plug();
     wbs_listen::plug();

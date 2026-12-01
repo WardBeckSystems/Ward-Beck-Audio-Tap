@@ -1,0 +1,973 @@
+// Copyright (c) 2026 Ward-Beck Systems (Ward-Beck.com - Ward-Beck.ca). All rights reserved.
+//! Discovery: the flow discovery engine, in three columns.
+//!
+//!   wild     sources in the wild: every stream heard on the network. SAP (its own
+//!            listener on 239.255.255.255:9875, the raw SDP kept), RAVENNA sessions
+//!            (Bonjour _ravenna_session._sub._rtsp._tcp, SDP by RTSP DESCRIBE), and the
+//!            devices that announce no stream themselves (NMOS nodes _nmos-node._tcp,
+//!            Dante _netaudio-arc._udp). Nothing is made up: only what answered.
+//!   mine     the transmitters this Tap makes (apps/aes67, native and ipMXL-67-30-gst):
+//!            interpreted, never listed as wild.
+//!   wrapped  pseudo devices: a wild stream, a pasted SDP or an RTSP URL, homogenized
+//!            (one SDP form, in the line order Dante accepts) and announced again on SAP
+//!            and / or RAVENNA (Bonjour + this module's RTSP responder, :9011,
+//!            WBS_DISCOVERY_RTSP_PORT), the way ALC NetworX's RAVENNA-2-SAP converter
+//!            does. Kept in discovery.json beside the log.
+//!
+//!   auto     {"sap": every RAVENNA session also on SAP, "ravenna": every SAP session also
+//!            on RAVENNA, "local": a new wrapped stream on both}. A RAVENNA session waits
+//!            35 s ("W") before it is put on SAP, in case its device announces it there
+//!            itself; a stream already announced on the other side is never doubled.
+//!   events   the last 200 announcements in and out, newest last (RAV2SAP's message area).
+//!
+//! GET  /api/discovery            {wild, mine, wrapped, auto, rtsp_port, events}
+//! GET  /api/discovery/export     the wrapped SDPs as a .r2s list ("### ### ###" between)
+//! POST /api/discovery  {"wrap": {"from": <wild key>} | {"sdp": text} | {"rtsp": url},
+//!                       "name"?, "sap"?, "ravenna"?}       make a pseudo device
+//!                      {"id", "sap"?, "ravenna"?, "name"?, "sdp"?, "remove"?}   change one
+//!                      {"auto": {"sap"?, "ravenna"?, "local"?}}
+//!                      {"import": .r2s text}               wrapped streams from a list
+//! WBS_DRY_RUN=1: it listens but announces nothing (WBS_DISCOVERY_LIVE=1 announces anyway).
+
+pub mod plugin;
+pub mod sdp;
+pub use plugin::plug;
+
+use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
+use serde_json::{json, Map, Value};
+use socket2::{Domain, Protocol, SockAddr, Socket, Type};
+use std::collections::VecDeque;
+use std::io::{BufRead, BufReader, Write};
+use std::net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream};
+use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::time::Duration;
+use wbs_common::now_f64;
+use wbs_plugin::services;
+
+const SAP_GROUP: Ipv4Addr = Ipv4Addr::new(239, 255, 255, 255);
+const SAP_PORT: u16 = 9875;
+const SAP_INTERVAL: f64 = 30.0;
+/// A SAP session not heard for this long is gone (RFC 2974: 10 announcement intervals).
+const SAP_TIMEOUT: f64 = 300.0;
+/// How long a new RAVENNA session waits before AUTO puts it on SAP ("W").
+pub const SAP_WAIT: f64 = 35.0;
+const RAVENNA: &str = "_ravenna_session._sub._rtsp._tcp.local.";
+const NMOS: &str = "_nmos-node._tcp.local.";
+const DANTE: &str = "_netaudio-arc._udp.local.";
+const EVENTS: usize = 200;
+
+pub fn rtsp_port() -> u16 {
+    std::env::var("WBS_DISCOVERY_RTSP_PORT").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(9011)
+}
+
+fn aes67_rtsp_port() -> u16 {
+    std::env::var("WBS_AES67_RTSP_PORT").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(9010)
+}
+
+/// WBS_DRY_RUN=1: listen (passive) but announce nothing, unless WBS_DISCOVERY_LIVE=1.
+fn dry_run() -> bool {
+    wbs_common::dry_run() && std::env::var("WBS_DISCOVERY_LIVE").map(|v| v.trim() != "1").unwrap_or(true)
+}
+
+/// A source in the wild.
+#[derive(Clone, Debug)]
+pub struct Wild {
+    /// "sap:<origin>#<hash>", "ravenna:<fullname>", "nmos:<fullname>", "dante:<fullname>"
+    pub key: String,
+    pub protocol: &'static str,
+    pub name: String,
+    pub origin_ip: String,
+    pub port: Option<u16>,
+    pub sdp: Option<String>,
+    pub rtsp: Option<String>,
+    pub first_seen: f64,
+    pub last_seen: f64,
+    pub error: Option<String>,
+}
+
+impl Wild {
+    /// "239.1.2.3:5004" of its stream, if it has one.
+    pub fn stream(&self) -> Option<String> {
+        let f = sdp::facts(self.sdp.as_deref()?);
+        Some(format!("{}:{}", f.group?, f.port?))
+    }
+
+    fn json(&self, now: f64, wrapped: &[Wrapped]) -> Value {
+        let f = self.sdp.as_deref().map(sdp::facts).unwrap_or_default();
+        let by = wrapped.iter().find(|w| w.from == self.key);
+        json!({
+            "key": self.key,
+            "protocol": self.protocol,
+            "name": self.name,
+            "origin_ip": self.origin_ip,
+            "multicast_ip": f.group,
+            "port": f.port,
+            "encoding": f.encoding,
+            "sample_rate": f.sample_rate,
+            "channels": f.channels,
+            "ptime": f.ptime,
+            "rtsp": self.rtsp,
+            "age_s": ((now - self.last_seen) * 10.0).round() / 10.0,
+            "error": self.error,
+            // RAV2SAP's status letters: "" not translated, "W" waiting, "A" announced
+            "translated": by.map(|w| w.id.clone()),
+            "state": state_letter(self, by, now),
+            "sdp": self.sdp,
+        })
+    }
+}
+
+fn state_letter(w: &Wild, by: Option<&Wrapped>, now: f64) -> &'static str {
+    match by {
+        Some(x) if x.sap || x.ravenna => "A",
+        _ if w.protocol == "ravenna" && w.sdp.is_some() && now - w.first_seen < SAP_WAIT => "W",
+        _ => "",
+    }
+}
+
+/// A pseudo device: one stream announced again by this Tap.
+#[derive(Clone, Debug)]
+pub struct Wrapped {
+    pub id: String,
+    pub name: String,
+    /// "sdp", "rtsp" or the wild key it was made from
+    pub from: String,
+    pub rtsp_source: Option<String>,
+    /// Homogenized; s= is `name`.
+    pub sdp: String,
+    pub sap: bool,
+    pub ravenna: bool,
+    /// Made by AUTO (removed with its source).
+    pub auto: bool,
+    pub version: u32,
+    pub mdns: Option<String>,
+    pub error: Option<String>,
+}
+
+impl Wrapped {
+    fn hash(&self) -> u16 {
+        ((sdp::fnv(&self.id) ^ self.version.wrapping_mul(0x9e37_79b1)) & 0xffff) as u16
+    }
+
+    fn json(&self) -> Value {
+        let f = sdp::facts(&self.sdp);
+        json!({
+            "id": self.id,
+            "name": self.name,
+            "from": self.from,
+            "rtsp_source": self.rtsp_source,
+            "multicast_ip": f.group,
+            "port": f.port,
+            "encoding": f.encoding,
+            "sample_rate": f.sample_rate,
+            "channels": f.channels,
+            "ptime": f.ptime,
+            "sap": self.sap,
+            "ravenna": self.ravenna,
+            "auto": self.auto,
+            "rtsp": self.ravenna.then(|| format!("rtsp://{}:{}/by-name/{}", wbs_net::host_v4(), rtsp_port(), sdp::pct(&self.name))),
+            "error": self.error,
+            "sdp": self.sdp,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Auto {
+    pub sap: bool,
+    pub ravenna: bool,
+    pub local: bool,
+}
+
+struct State {
+    wild: Vec<Wild>,
+    wrapped: Vec<Wrapped>,
+    auto: Auto,
+    events: VecDeque<(f64, String)>,
+    next_id: u64,
+}
+
+fn state() -> MutexGuard<'static, State> {
+    static S: OnceLock<Mutex<State>> = OnceLock::new();
+    S.get_or_init(|| {
+        let (wrapped, auto, next_id) = load();
+        Mutex::new(State { wild: Vec::new(), wrapped, auto, events: VecDeque::new(), next_id })
+    })
+    .lock()
+    .unwrap_or_else(|e| e.into_inner())
+}
+
+fn event(st: &mut State, msg: String) {
+    wbs_log::info("Discovery", &msg);
+    st.events.push_back((now_f64(), msg));
+    while st.events.len() > EVENTS {
+        st.events.pop_front();
+    }
+}
+
+// ---- saved wrapped streams ----
+
+fn save_path() -> std::path::PathBuf {
+    std::env::var("WBS_DISCOVERY_FILE").map(Into::into).unwrap_or_else(|_| wbs_log::log_path().with_file_name("discovery.json"))
+}
+
+fn load() -> (Vec<Wrapped>, Auto, u64) {
+    let Ok(t) = std::fs::read_to_string(save_path()) else { return (Vec::new(), Auto::default(), 1) };
+    let Ok(v) = serde_json::from_str::<Value>(&t) else { return (Vec::new(), Auto::default(), 1) };
+    let b = |v: &Value, k: &str| v.get(k).and_then(|x| x.as_bool()).unwrap_or(false);
+    let auto = Auto { sap: b(&v["auto"], "sap"), ravenna: b(&v["auto"], "ravenna"), local: b(&v["auto"], "local") };
+    let wrapped: Vec<Wrapped> = v["wrapped"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter(|w| !b(w, "auto"))
+                .filter_map(|w| {
+                    Some(Wrapped {
+                        id: w["id"].as_str()?.to_string(),
+                        name: w["name"].as_str()?.to_string(),
+                        from: w["from"].as_str().unwrap_or("sdp").to_string(),
+                        rtsp_source: w["rtsp_source"].as_str().map(String::from),
+                        sdp: w["sdp"].as_str()?.to_string(),
+                        sap: b(w, "sap"),
+                        ravenna: b(w, "ravenna"),
+                        auto: false,
+                        version: w["version"].as_u64().unwrap_or(0) as u32,
+                        mdns: None,
+                        error: None,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let next = v["next_id"].as_u64().unwrap_or(1).max(wrapped.len() as u64 + 1);
+    (wrapped, auto, next)
+}
+
+fn save(st: &State) {
+    let v = json!({
+        "auto": {"sap": st.auto.sap, "ravenna": st.auto.ravenna, "local": st.auto.local},
+        "next_id": st.next_id,
+        // AUTO's own wraps follow their sources and are not kept
+        "wrapped": st.wrapped.iter().filter(|w| !w.auto).map(|w| json!({
+            "id": w.id, "name": w.name, "from": w.from, "rtsp_source": w.rtsp_source, "sdp": w.sdp,
+            "sap": w.sap, "ravenna": w.ravenna, "version": w.version,
+        })).collect::<Vec<_>>(),
+    });
+    if let Err(e) = std::fs::write(save_path(), serde_json::to_string_pretty(&v).unwrap_or_default()) {
+        wbs_log::warn("Discovery", &format!("save {}: {e}", save_path().display()));
+    }
+}
+
+// ---- the lists ----
+
+/// The Tap's own transmitters, as the aes67 app reports them.
+fn mine() -> Vec<Value> {
+    let st = services::aes67().status();
+    st["transmitters"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .map(|t| {
+                    json!({
+                        "key": t["flow_id"], "name": t["name"], "engine": t["engine"], "running": t["running"],
+                        "by_id": t["by_id"], "multicast_ip": t["multicast_ip"], "port": t["port"],
+                        "channels": t["channels"], "sample_rate": t["sample_rate"], "ptime": t["ptime_ms"],
+                        "quality": t["quality"], "source_flow": t["source_flow"], "error": t["error"],
+                        // a running transmitter is on SAP and RAVENNA
+                        "sap": t["running"], "ravenna": t["running"],
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// GET /api/discovery
+pub fn status() -> Value {
+    let now = now_f64();
+    let mine = mine();
+    let st = state();
+    let mut wild: Vec<&Wild> = st.wild.iter().collect();
+    wild.sort_by(|a, b| a.protocol.cmp(b.protocol).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+    json!({
+        "wild": wild.iter().map(|w| w.json(now, &st.wrapped)).collect::<Vec<_>>(),
+        "mine": mine,
+        "wrapped": st.wrapped.iter().map(|w| w.json()).collect::<Vec<_>>(),
+        "auto": {"sap": st.auto.sap, "ravenna": st.auto.ravenna, "local": st.auto.local},
+        "rtsp_port": RTSP.get().copied().flatten(),
+        "listening": LISTENING.get().copied().unwrap_or(false),
+        "dry_run": dry_run(),
+        "events": st.events.iter().map(|(t, m)| json!({"t": t, "msg": m})).collect::<Vec<_>>(),
+    })
+}
+
+/// GET /api/discovery/export
+pub fn export() -> String {
+    let st = state();
+    sdp::join_r2s(&st.wrapped.iter().map(|w| w.sdp.clone()).collect::<Vec<_>>())
+}
+
+// ---- making and changing pseudo devices ----
+
+fn unique_name(st: &State, want: &str, except: Option<&str>) -> String {
+    let taken = |n: &str| st.wrapped.iter().any(|w| w.name == n && Some(w.id.as_str()) != except);
+    if !taken(want) {
+        return want.to_string();
+    }
+    (2..).map(|i| format!("{want} ({i})")).find(|n| !taken(n)).unwrap()
+}
+
+fn clean_name(raw: &str) -> Option<String> {
+    let n: String = raw.chars().filter(|c| !c.is_control()).collect::<String>().trim().chars().take(64).collect();
+    (!n.is_empty()).then_some(n)
+}
+
+/// A new pseudo device from an SDP. Returns its id.
+fn add_wrapped(st: &mut State, text: &str, name: Option<String>, from: String, rtsp_source: Option<String>, sap: bool, ravenna: bool, auto: bool) -> Result<String, String> {
+    let h = sdp::homogenize(text);
+    let f = sdp::facts(&h);
+    if f.group.is_none() || f.port.is_none() {
+        return Err("SDP has no c= address or m= port".into());
+    }
+    let base = name.or_else(|| sdp::field(&h, "s").and_then(clean_name)).unwrap_or_else(|| "Wrapped stream".into());
+    let name = unique_name(st, &base, None);
+    let id = format!("w{}", st.next_id);
+    st.next_id += 1;
+    let w = Wrapped { id: id.clone(), sdp: sdp::rename(&h, &name), name, from, rtsp_source, sap: false, ravenna: false, auto, version: 0, mdns: None, error: None };
+    event(st, format!("wrapped {} as {} ({})", w.from, w.name, w.id));
+    st.wrapped.push(w);
+    let i = st.wrapped.len() - 1;
+    set_announce(st, i, Some(sap), Some(ravenna));
+    Ok(id)
+}
+
+/// Turn SAP / RAVENNA announcing of wrapped stream `i` on or off.
+fn set_announce(st: &mut State, i: usize, sap: Option<bool>, ravenna: Option<bool>) {
+    if let Some(on) = sap {
+        if st.wrapped[i].sap != on {
+            st.wrapped[i].sap = on;
+            let w = st.wrapped[i].clone();
+            send_sap(&w, !on);
+            event(st, format!("{} {} SAP", w.name, if on { "announced on" } else { "withdrawn from" }));
+        }
+    }
+    if let Some(on) = ravenna {
+        if st.wrapped[i].ravenna != on {
+            st.wrapped[i].ravenna = on;
+            if on {
+                bonjour_register(&mut st.wrapped[i]);
+            } else {
+                bonjour_unregister(&mut st.wrapped[i]);
+            }
+            let n = st.wrapped[i].name.clone();
+            event(st, format!("{n} {} RAVENNA", if on { "announced on" } else { "withdrawn from" }));
+        }
+    }
+}
+
+fn remove_wrapped(st: &mut State, i: usize) {
+    set_announce(st, i, Some(false), Some(false));
+    let w = st.wrapped.remove(i);
+    event(st, format!("removed {} ({})", w.name, w.id));
+}
+
+fn rename_wrapped(st: &mut State, i: usize, name: &str) {
+    let name = unique_name(st, name, Some(&st.wrapped[i].id.clone()));
+    if name == st.wrapped[i].name {
+        return;
+    }
+    let (sap, rav) = (st.wrapped[i].sap, st.wrapped[i].ravenna);
+    set_announce(st, i, Some(false), Some(false));
+    let w = &mut st.wrapped[i];
+    w.name = name;
+    w.sdp = sdp::rename(&w.sdp, &w.name);
+    w.version = w.version.wrapping_add(1);
+    set_announce(st, i, Some(sap), Some(rav));
+}
+
+/// POST /api/discovery
+pub fn control(body: &Map<String, Value>) -> Result<Value, String> {
+    let b = |k: &str| body.get(k).and_then(|v| v.as_bool());
+    let name = body.get("name").and_then(|v| v.as_str()).and_then(clean_name);
+    if let Some(a) = body.get("auto").and_then(|v| v.as_object()) {
+        let mut st = state();
+        let g = |k: &str, d: bool| a.get(k).and_then(|v| v.as_bool()).unwrap_or(d);
+        st.auto = Auto { sap: g("sap", st.auto.sap), ravenna: g("ravenna", st.auto.ravenna), local: g("local", st.auto.local) };
+        let msg = format!("AUTO: RAVENNA→SAP {}, SAP→RAVENNA {}, local→both {}", st.auto.sap, st.auto.ravenna, st.auto.local);
+        event(&mut st, msg);
+        save(&st);
+    } else if let Some(w) = body.get("wrap").and_then(|v| v.as_object()) {
+        // An RTSP URL is fetched without the lock held
+        let fetched = match w.get("rtsp").and_then(|v| v.as_str()) {
+            Some(url) => Some((url.to_string(), sdp::describe(url.trim(), Duration::from_secs(3)).map_err(|e| format!("Get SDP for {url} failed, {e}"))?)),
+            None => None,
+        };
+        let mut st = state();
+        let local = st.auto.local;
+        let (sap, rav) = (b("sap").unwrap_or(local), b("ravenna").unwrap_or(local));
+        let id = if let Some((url, text)) = fetched {
+            add_wrapped(&mut st, &text, name, "rtsp".into(), Some(url), sap, rav, false)?
+        } else if let Some(text) = w.get("sdp").and_then(|v| v.as_str()) {
+            add_wrapped(&mut st, text, name, "sdp".into(), None, sap, rav, false)?
+        } else if let Some(key) = w.get("from").and_then(|v| v.as_str()) {
+            let src = st.wild.iter().find(|x| x.key == key).cloned().ok_or_else(|| format!("no source {key}"))?;
+            let text = src.sdp.clone().ok_or_else(|| format!("{} has no SDP (yet)", src.name))?;
+            if let Some(dup) = st.wrapped.iter().find(|x| x.from == key) {
+                return Err(format!("{} is already wrapped as {}", src.name, dup.name));
+            }
+            // From RAVENNA: SAP by default; from SAP: RAVENNA by default
+            let (sap, rav) = (b("sap").unwrap_or(src.protocol == "ravenna"), b("ravenna").unwrap_or(src.protocol == "sap"));
+            add_wrapped(&mut st, &text, name, key.to_string(), src.rtsp.clone(), sap, rav, false)?
+        } else {
+            return Err("wrap needs from, sdp or rtsp".into());
+        };
+        let _ = id;
+        save(&st);
+    } else if let Some(text) = body.get("import").and_then(|v| v.as_str()) {
+        let mut st = state();
+        let mut n = 0;
+        for s in sdp::split_r2s(text) {
+            let f = sdp::facts(&s);
+            let dup = st.wrapped.iter().any(|w| sdp::facts(&w.sdp).group == f.group && sdp::facts(&w.sdp).port == f.port);
+            if !dup && add_wrapped(&mut st, &s, None, "sdp".into(), None, false, false, false).is_ok() {
+                n += 1;
+            }
+        }
+        event(&mut st, format!("imported {n} SDP records"));
+        save(&st);
+    } else if let Some(id) = body.get("id").and_then(|v| v.as_str()) {
+        let mut st = state();
+        let i = st.wrapped.iter().position(|w| w.id == id).ok_or_else(|| format!("no wrapped stream {id}"))?;
+        if b("remove") == Some(true) {
+            remove_wrapped(&mut st, i);
+        } else {
+            if let Some(text) = body.get("sdp").and_then(|v| v.as_str()) {
+                // Like RAV2SAP: the SDP is edited only while it is not announced
+                if st.wrapped[i].sap || st.wrapped[i].ravenna {
+                    return Err("withdraw it from SAP and RAVENNA before editing its SDP".into());
+                }
+                let h = sdp::homogenize(text);
+                let n = st.wrapped[i].name.clone();
+                st.wrapped[i].sdp = sdp::rename(&h, &n);
+            }
+            if let Some(n) = name {
+                rename_wrapped(&mut st, i, &n);
+            }
+            st.wrapped[i].auto = false; // touched by hand: kept
+            set_announce(&mut st, i, b("sap"), b("ravenna"));
+        }
+        save(&st);
+    } else {
+        return Err("expected auto, wrap, import or id".into());
+    }
+    Ok(status())
+}
+
+// ---- SAP: listening and announcing ----
+
+static LISTENING: OnceLock<bool> = OnceLock::new();
+
+fn sap_socket_out() -> std::io::Result<Socket> {
+    let s = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
+    s.set_multicast_ttl_v4(std::env::var("WBS_AES67_TTL").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(16))?;
+    s.set_multicast_loop_v4(true)?;
+    let host = wbs_net::host_v4();
+    if !host.is_loopback() {
+        let _ = s.set_multicast_if_v4(&host);
+    }
+    Ok(s)
+}
+
+fn send_sap(w: &Wrapped, delete: bool) {
+    if dry_run() {
+        return;
+    }
+    match sap_socket_out() {
+        Ok(s) => {
+            let p = sdp::sap_packet(w.hash(), wbs_net::host_v4(), &w.sdp, delete);
+            if let Err(e) = s.send_to(&p, &SockAddr::from(SocketAddrV4::new(SAP_GROUP, SAP_PORT))) {
+                wbs_log::warn("Discovery", &format!("SAP {}: {e}", w.name));
+            }
+        }
+        Err(e) => wbs_log::warn("Discovery", &format!("SAP socket: {e}")),
+    }
+}
+
+/// The SAP listener (shares the port with the AoIP listener).
+fn sap_listener() {
+    let sock = (|| -> std::io::Result<std::net::UdpSocket> {
+        let s = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
+        s.set_reuse_address(true)?;
+        wbs_sys::reuse_port(&s);
+        s.bind(&SockAddr::from(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, SAP_PORT)))?;
+        let mut joined = 0;
+        for (idx, _) in wbs_sys::interfaces() {
+            if s.join_multicast_v4_n(&SAP_GROUP, &socket2::InterfaceIndexOrAddress::Index(idx)).is_ok() {
+                joined += 1;
+            }
+        }
+        if joined == 0 {
+            s.join_multicast_v4(&SAP_GROUP, &Ipv4Addr::UNSPECIFIED)?;
+        }
+        s.set_read_timeout(Some(Duration::from_secs(1)))?;
+        Ok(s.into())
+    })();
+    let sock = match sock {
+        Ok(s) => s,
+        Err(e) => {
+            let _ = LISTENING.set(false);
+            let mut st = state();
+            event(&mut st, format!("Start SAP listening failed: {e}"));
+            return;
+        }
+    };
+    let _ = LISTENING.set(true);
+    let mut buf = vec![0u8; 65536];
+    while !wbs_common::is_shutting_down() {
+        let n = match sock.recv(&mut buf) {
+            Ok(n) => n,
+            Err(_) => {
+                prune();
+                continue;
+            }
+        };
+        if let Some((origin, hash, delete, text)) = sdp::parse_sap(&buf[..n]) {
+            heard_sap(&origin, hash, delete, &text, now_f64());
+        }
+    }
+}
+
+/// One SAP announcement or deletion heard.
+pub fn heard_sap(origin: &str, hash: u16, delete: bool, text: &str, now: f64) {
+    let host = wbs_net::host_v4().to_string();
+    let mut st = state();
+    // Our own wrapped streams and our own transmitters are not wild
+    if origin == host {
+        if st.wrapped.iter().any(|w| w.hash() == hash) {
+            return;
+        }
+        let g = sdp::facts(text).group.unwrap_or_default();
+        if services::aes67().groups().contains(&g) {
+            return;
+        }
+    }
+    let key = format!("sap:{origin}#{hash:04x}");
+    let pos = st.wild.iter().position(|w| w.key == key);
+    if delete {
+        if let Some(i) = pos {
+            let w = st.wild.remove(i);
+            event(&mut st, format!("SAP deleted: {} ({origin})", w.name));
+        }
+        return;
+    }
+    let name = sdp::field(text, "s").unwrap_or("").trim().to_string();
+    match pos {
+        Some(i) => {
+            let w = &mut st.wild[i];
+            w.last_seen = now;
+            w.sdp = Some(text.to_string());
+            w.name = name;
+        }
+        None => {
+            st.wild.push(Wild {
+                key,
+                protocol: "sap",
+                name: name.clone(),
+                origin_ip: origin.to_string(),
+                port: None,
+                sdp: Some(text.to_string()),
+                rtsp: None,
+                first_seen: now,
+                last_seen: now,
+                error: None,
+            });
+            event(&mut st, format!("SAP heard: {name} from {origin}"));
+        }
+    }
+}
+
+/// Drop SAP sessions gone quiet.
+fn prune() {
+    let now = now_f64();
+    let mut st = state();
+    let before = st.wild.len();
+    st.wild.retain(|w| w.protocol != "sap" || now - w.last_seen < SAP_TIMEOUT);
+    if st.wild.len() != before {
+        let msg = format!("{} SAP session(s) timed out", before - st.wild.len());
+        event(&mut st, msg);
+    }
+}
+
+// ---- Bonjour: browsing and announcing ----
+
+fn mdns() -> Option<&'static ServiceDaemon> {
+    static D: OnceLock<Option<ServiceDaemon>> = OnceLock::new();
+    D.get_or_init(|| {
+        match ServiceDaemon::new() {
+            Ok(d) => Some(d),
+            Err(e) => {
+                wbs_log::warn("Discovery", &format!("Bonjour off: {e}"));
+                None
+            }
+        }
+    })
+    .as_ref()
+}
+
+/// "Stage A._rtsp._tcp.local." -> "Stage A".
+pub fn instance_of(fullname: &str) -> String {
+    let n = fullname.split("._").next().unwrap_or(fullname);
+    n.replace("\\032", " ").replace("\\.", ".")
+}
+
+fn browser(ty: &'static str, protocol: &'static str) {
+    let Some(d) = mdns() else { return };
+    let rx = match d.browse(ty) {
+        Ok(rx) => rx,
+        Err(e) => {
+            wbs_log::warn("Discovery", &format!("browse {ty}: {e}"));
+            return;
+        }
+    };
+    let host = wbs_net::host_v4();
+    while !wbs_common::is_shutting_down() {
+        let Ok(ev) = rx.recv_timeout(Duration::from_secs(1)) else { continue };
+        match ev {
+            ServiceEvent::ServiceResolved(info) => {
+                let full = info.get_fullname().to_string();
+                let ip = info.get_addresses_v4().into_iter().next().map(|a| a.to_string()).unwrap_or_default();
+                let port = info.get_port();
+                // Our own RAVENNA records (transmitters and wrapped streams) are not wild
+                if protocol == "ravenna" && ip == host.to_string() && (port == aes67_rtsp_port() || port == rtsp_port()) {
+                    continue;
+                }
+                let name = instance_of(&full);
+                let key = format!("{protocol}:{full}");
+                let rtsp = (protocol == "ravenna").then(|| format!("rtsp://{ip}:{port}/by-name/{}", sdp::pct(&name)));
+                let now = now_f64();
+                {
+                    let mut st = state();
+                    if let Some(w) = st.wild.iter_mut().find(|w| w.key == key) {
+                        w.last_seen = now;
+                        w.origin_ip = ip.clone();
+                        w.port = Some(port);
+                        w.rtsp = rtsp.clone();
+                    } else {
+                        st.wild.push(Wild { key: key.clone(), protocol, name: name.clone(), origin_ip: ip.clone(), port: Some(port), sdp: None, rtsp: rtsp.clone(), first_seen: now, last_seen: now, error: None });
+                        event(&mut st, format!("{} found: {name} ({ip}:{port})", protocol.to_uppercase()));
+                    }
+                }
+                // A RAVENNA session's SDP, by RTSP DESCRIBE (outside the lock)
+                if let Some(url) = rtsp {
+                    std::thread::spawn(move || {
+                        let r = sdp::describe(&url, Duration::from_secs(3));
+                        let mut st = state();
+                        let msg = match (&r, st.wild.iter_mut().find(|w| w.key == key)) {
+                            (Ok(text), Some(w)) => {
+                                w.sdp = Some(text.clone());
+                                w.error = None;
+                                None
+                            }
+                            (Err(e), Some(w)) => {
+                                w.error = Some(e.clone());
+                                Some(format!("Get SDP for {url} failed, {e}"))
+                            }
+                            _ => None,
+                        };
+                        if let Some(m) = msg {
+                            event(&mut st, m);
+                        }
+                    });
+                }
+            }
+            ServiceEvent::ServiceRemoved(_, full) => {
+                let key = format!("{protocol}:{full}");
+                let mut st = state();
+                if let Some(i) = st.wild.iter().position(|w| w.key == key) {
+                    let w = st.wild.remove(i);
+                    event(&mut st, format!("{} gone: {}", protocol.to_uppercase(), w.name));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn mdns_host() -> String {
+    let raw = std::env::var("HOSTNAME")
+        .or_else(|_| std::env::var("COMPUTERNAME"))
+        .ok()
+        .or_else(|| std::fs::read_to_string("/etc/hostname").ok())
+        .unwrap_or_default();
+    let h: String = raw.trim().split('.').next().unwrap_or("").chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    let h = h.trim_matches('-');
+    format!("{}.local.", if h.is_empty() { "ward-beck-tap" } else { h })
+}
+
+fn bonjour_register(w: &mut Wrapped) {
+    if dry_run() {
+        return;
+    }
+    let (Some(d), Some(port)) = (mdns(), rtsp_listening()) else {
+        w.error = Some("RAVENNA off: no Bonjour or no RTSP port".into());
+        return;
+    };
+    bonjour_unregister(w);
+    let props = [("id", w.id.clone()), ("wrapped", w.from.clone())];
+    match ServiceInfo::new(RAVENNA, &w.name, &mdns_host(), wbs_net::host_v4().to_string(), port, &props[..]) {
+        Ok(info) => {
+            let full = info.get_fullname().to_string();
+            match d.register(info) {
+                Ok(()) => {
+                    w.mdns = Some(full);
+                    w.error = None;
+                }
+                Err(e) => w.error = Some(format!("Bonjour: {e}")),
+            }
+        }
+        Err(e) => w.error = Some(format!("Bonjour: {e}")),
+    }
+}
+
+fn bonjour_unregister(w: &mut Wrapped) {
+    if let (Some(full), Some(d)) = (w.mdns.take(), mdns()) {
+        if let Ok(rx) = d.unregister(&full) {
+            let _ = rx.recv_timeout(Duration::from_millis(500));
+        }
+    }
+}
+
+// ---- RTSP responder for the wrapped streams ----
+
+static RTSP: OnceLock<Option<u16>> = OnceLock::new();
+
+fn rtsp_listening() -> Option<u16> {
+    *RTSP.get_or_init(|| {
+        if dry_run() {
+            return None;
+        }
+        let port = rtsp_port();
+        match TcpListener::bind(("0.0.0.0", port)) {
+            Ok(l) => {
+                std::thread::spawn(move || {
+                    for c in l.incoming().flatten() {
+                        std::thread::spawn(move || rtsp_conn(c));
+                    }
+                });
+                wbs_log::info("Discovery", &format!("RTSP on :{port} for wrapped streams"));
+                Some(port)
+            }
+            Err(e) => {
+                wbs_log::warn("Discovery", &format!("Check RTSP server port {port} failed: {e}"));
+                None
+            }
+        }
+    })
+}
+
+/// The SDP for an RTSP URL: /by-name/<name> or /by-id/<id> of a wrapped stream on RAVENNA.
+pub fn rtsp_lookup(url: &str) -> Option<String> {
+    let path = match url.split_once("://") {
+        Some((_, rest)) => rest.find('/').map(|p| &rest[p..]).unwrap_or("/"),
+        None => url,
+    };
+    let path = path.split(['?', '#']).next().unwrap_or("").trim_end_matches('/');
+    let st = state();
+    let w = if let Some(n) = path.strip_prefix("/by-name/") {
+        let n = sdp::pct_decode(n);
+        st.wrapped.iter().find(|w| w.name == n)
+    } else {
+        let id = path.strip_prefix("/by-id/")?;
+        st.wrapped.iter().find(|w| w.id == id)
+    }?;
+    w.ravenna.then(|| w.sdp.clone())
+}
+
+fn rtsp_conn(c: TcpStream) {
+    let _ = c.set_read_timeout(Some(Duration::from_secs(60)));
+    let Ok(mut out) = c.try_clone() else { return };
+    let mut r = BufReader::new(c);
+    loop {
+        let mut req = String::new();
+        loop {
+            let mut line = String::new();
+            match r.read_line(&mut line) {
+                Ok(0) | Err(_) => return,
+                Ok(_) => {}
+            }
+            if line.trim().is_empty() {
+                if req.is_empty() {
+                    continue;
+                }
+                break;
+            }
+            req += &line;
+            if req.len() > 8192 {
+                return;
+            }
+        }
+        let reply = match sdp::rtsp_request(&req) {
+            None => sdp::rtsp_response(400, "Bad Request", None, "", None),
+            Some((m, url, cseq)) => match m.as_str() {
+                "OPTIONS" => sdp::rtsp_response(200, "OK", cseq.as_deref(), "Public: OPTIONS, DESCRIBE\r\n", None),
+                "DESCRIBE" => match rtsp_lookup(&url) {
+                    Some(s) => sdp::rtsp_response(200, "OK", cseq.as_deref(), &format!("Content-Base: {}/\r\n", url.trim_end_matches('/')), Some(&s)),
+                    None => sdp::rtsp_response(404, "Not Found", cseq.as_deref(), "", None),
+                },
+                _ => sdp::rtsp_response(404, "Not Found", cseq.as_deref(), "", None),
+            },
+        };
+        if out.write_all(reply.as_bytes()).is_err() {
+            return;
+        }
+    }
+}
+
+// ---- AUTO and the announcer ----
+
+/// What AUTO wants wrapped now: (wild key, sap, ravenna) for each source not yet wrapped.
+pub fn auto_wanted(wild: &[Wild], wrapped: &[Wrapped], auto: Auto, now: f64) -> Vec<(String, bool, bool)> {
+    let on_sap: Vec<String> = wild.iter().filter(|w| w.protocol == "sap").filter_map(|w| w.stream()).collect();
+    let on_rav: Vec<String> = wild.iter().filter(|w| w.protocol == "ravenna").filter_map(|w| w.stream()).collect();
+    wild.iter()
+        .filter(|w| w.sdp.is_some() && !wrapped.iter().any(|x| x.from == w.key))
+        .filter_map(|w| {
+            let s = w.stream()?;
+            match w.protocol {
+                // RAVENNA -> SAP after the wait, unless its device (or anyone) is on SAP with it
+                "ravenna" if auto.sap && now - w.first_seen >= SAP_WAIT && !on_sap.contains(&s) => Some((w.key.clone(), true, false)),
+                "sap" if auto.ravenna && !on_rav.contains(&s) => Some((w.key.clone(), false, true)),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+fn announcer() {
+    let mut last_sap = 0.0;
+    while !wbs_common::is_shutting_down() {
+        std::thread::sleep(Duration::from_secs(1));
+        let now = now_f64();
+        let mut st = state();
+        // AUTO: wrap what should be, drop AUTO wraps whose source went away
+        let want = auto_wanted(&st.wild, &st.wrapped, st.auto, now);
+        for (key, sap, rav) in want {
+            if let Some(src) = st.wild.iter().find(|w| w.key == key).cloned() {
+                let _ = add_wrapped(&mut st, src.sdp.as_deref().unwrap_or(""), None, key, src.rtsp.clone(), sap, rav, true);
+            }
+        }
+        let gone: Vec<usize> = st
+            .wrapped
+            .iter()
+            .enumerate()
+            .filter(|(_, w)| w.auto && !st.wild.iter().any(|x| x.key == w.from))
+            .map(|(i, _)| i)
+            .rev()
+            .collect();
+        for i in gone {
+            remove_wrapped(&mut st, i);
+        }
+        // AUTO off: its wraps go
+        let (a_sap, a_rav) = (st.auto.sap, st.auto.ravenna);
+        let off: Vec<usize> = st
+            .wrapped
+            .iter()
+            .enumerate()
+            .filter(|(_, w)| w.auto && ((w.sap && !a_sap) || (w.ravenna && !a_rav)))
+            .map(|(i, _)| i)
+            .rev()
+            .collect();
+        for i in off {
+            remove_wrapped(&mut st, i);
+        }
+        if now - last_sap >= SAP_INTERVAL {
+            last_sap = now;
+            for w in st.wrapped.iter().filter(|w| w.sap) {
+                send_sap(w, false);
+            }
+        }
+    }
+}
+
+/// Withdraws every announcement (at shutdown). Returns what was announced.
+pub fn stop_all() -> Vec<String> {
+    let mut st = state();
+    let mut out = Vec::new();
+    for i in 0..st.wrapped.len() {
+        let (s, r) = (st.wrapped[i].sap, st.wrapped[i].ravenna);
+        if s || r {
+            out.push(format!("Discovery {}", st.wrapped[i].name));
+            if s {
+                let w = st.wrapped[i].clone();
+                send_sap(&w, true);
+            }
+            if r {
+                bonjour_unregister(&mut st.wrapped[i]);
+            }
+        }
+    }
+    out
+}
+
+/// Start the listeners, browsers and the announcer; re-announce saved streams.
+pub fn start() {
+    {
+        let mut st = state();
+        for i in 0..st.wrapped.len() {
+            if st.wrapped[i].ravenna {
+                bonjour_register(&mut st.wrapped[i]);
+            }
+        }
+        let n = st.wrapped.len();
+        event(&mut st, format!("Discovery started: {n} wrapped stream(s) restored"));
+    }
+    std::thread::Builder::new().name("discovery-sap".into()).spawn(sap_listener).ok();
+    for (ty, p) in [(RAVENNA, "ravenna"), (NMOS, "nmos"), (DANTE, "dante")] {
+        std::thread::Builder::new().name(format!("discovery-{p}")).spawn(move || browser(ty, p)).ok();
+    }
+    std::thread::Builder::new().name("discovery-announce".into()).spawn(announcer).ok();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn wild(key: &str, protocol: &'static str, group: &str, first: f64) -> Wild {
+        Wild {
+            key: key.into(),
+            protocol,
+            name: key.into(),
+            origin_ip: "10.0.0.9".into(),
+            port: None,
+            sdp: Some(format!("v=0\r\no=- 1 1 IN IP4 10.0.0.9\r\ns={key}\r\nc=IN IP4 {group}/32\r\nt=0 0\r\nm=audio 5004 RTP/AVP 97\r\na=rtpmap:97 L24/48000/2\r\n")),
+            rtsp: None,
+            first_seen: first,
+            last_seen: first,
+            error: None,
+        }
+    }
+
+    #[test]
+    fn auto_waits_and_never_doubles() {
+        let a = Auto { sap: true, ravenna: true, local: false };
+        let w = vec![
+            wild("ravenna:A", "ravenna", "239.1.1.1", 100.0),
+            wild("ravenna:B", "ravenna", "239.1.1.2", 100.0),
+            wild("sap:B", "sap", "239.1.1.2", 100.0), // B's device is on SAP already
+            wild("sap:C", "sap", "239.1.1.3", 100.0),
+        ];
+        // Before the wait: no RAVENNA -> SAP; SAP -> RAVENNA at once (C only: B is on RAVENNA)
+        assert_eq!(auto_wanted(&w, &[], a, 110.0), vec![("sap:C".to_string(), false, true)]);
+        // After the wait: A goes to SAP, B does not (already there)
+        assert_eq!(auto_wanted(&w, &[], a, 100.0 + SAP_WAIT), vec![("ravenna:A".to_string(), true, false), ("sap:C".to_string(), false, true)]);
+        assert!(auto_wanted(&w, &[], Auto::default(), 1000.0).is_empty(), "AUTO off: nothing");
+        assert_eq!(state_letter(&w[0], None, 110.0), "W");
+        assert_eq!(state_letter(&w[0], None, 200.0), "");
+    }
+
+    #[test]
+    fn instance_names() {
+        assert_eq!(instance_of("Stage A._ravenna_session._sub._rtsp._tcp.local."), "Stage A");
+        assert_eq!(instance_of("32ME\\032STREAM._rtsp._tcp.local."), "32ME STREAM");
+    }
+}

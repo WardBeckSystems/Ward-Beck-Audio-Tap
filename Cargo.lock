@@ -777,6 +777,7 @@ dependencies = [
  "wbs-cbc",
  "wbs-common",
  "wbs-diagnostics",
+ "wbs-discovery",
  "wbs-hardware",
  "wbs-inserts",
  "wbs-ipmxl",
@@ -860,6 +861,20 @@ dependencies = [
  "wbs-log",
  "wbs-plugin",
  "wbs-pyshim",
+]
+
+[[package]]
+name = "wbs-discovery"
+version = "2.2.1"
+dependencies = [
+ "mdns-sd",
+ "serde_json",
+ "socket2 0.5.10",
+ "wbs-common",
+ "wbs-log",
+ "wbs-net",
+ "wbs-plugin",
+ "wbs-sys",
 ]
 
 [[package]]

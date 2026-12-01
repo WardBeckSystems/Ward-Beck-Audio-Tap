@@ -324,3 +324,15 @@ pub trait Ipmxl: Send + Sync {
     }
 }
 slot!(Ipmxl, ipmxl, provide_ipmxl, IPMXL, NoIpmxl);
+
+/// Discovery (apps/discovery): the flow discovery engine and its wrapped pseudo devices.
+pub trait Discovery: Send + Sync {
+    fn status(&self) -> Value {
+        Value::Object(Map::new())
+    }
+    /// Withdraw every wrapped announcement (SAP deletion, Bonjour goodbye).
+    fn stop_all(&self) -> Vec<String> {
+        Vec::new()
+    }
+}
+slot!(Discovery, discovery, provide_discovery, DISCOVERY, NoDiscovery);

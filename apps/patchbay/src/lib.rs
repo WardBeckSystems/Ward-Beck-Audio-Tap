@@ -676,6 +676,7 @@ pub fn wbs_module_ids(mods_out: &str) -> Vec<i64> {
 pub fn abandon_ship() {
     stop_test_tone();
     let _ = guard(|| services::aes67().stop_all());
+    let _ = guard(|| services::discovery().stop_all());
     let _ = guard(|| services::mxl().stop());
 
     let mut phys = detect_physical_sink();
@@ -801,6 +802,9 @@ pub fn reset_all() -> Value {
         stop_bit_buddy();
     }
     if let Some(tx) = guard(|| services::aes67().stop_all()) {
+        generators.extend(tx);
+    }
+    if let Some(tx) = guard(|| services::discovery().stop_all()) {
         generators.extend(tx);
     }
     match guard(|| services::mxl().stop_generators()) {
