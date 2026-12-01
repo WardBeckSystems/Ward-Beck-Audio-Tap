@@ -146,7 +146,7 @@ pub fn routes_json() -> Value {
 /// {"active": TEST_TONE_ACTIVE, "freq": TEST_TONE_FREQ}
 pub fn test_tone_json() -> Value {
     let g = d();
-    json!({"active": g.tone_active, "freq": g.tone_freq, "freq_r": g.tone.freq_r, "level_db": g.tone.level_db, "channel": g.tone.channel, "beep_hz": g.tone.beep_hz, "beep_left": g.tone.beep_left})
+    json!({"active": g.tone_active, "freq": g.tone_freq, "freq_r": g.tone.freq_r, "level_db": g.tone.level_db, "channel": g.tone.channel, "beep_hz": g.tone.beep_hz, "beep_left": g.tone.beep_left, "pps": g.tone.pps})
 }
 
 pub fn test_tone_active() -> bool {
@@ -1117,11 +1117,37 @@ pub struct ToneSpec {
     pub beep_hz: f64,
     /// Beep the left channel only (stereo ident).
     pub beep_left: bool,
+    /// Pulses per second (1, 2, 10): a PPS_MS burst of a PPS_HZ square wave at the top of every 1/n s (instead of
+    /// the tone); 0 = none. Wins over beep_hz.
+    pub pps: f64,
+}
+
+/// A PPS pulse: a low square wave (PPS_HZ) for PPS_MS at each tick.
+pub const PPS_MS: f64 = 10.0;
+pub const PPS_HZ: f64 = 400.0;
+
+/// Where this machine's clock (NTP disciplined) is inside the current second, in 48 kHz samples: beeps and
+/// pulses are counted from it, so every tick falls on the UTC second (and its 1/n s).
+pub fn ntp_sample() -> u64 {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    u64::from(now.subsec_nanos()) * 48 / 1_000_000
+}
+
+/// Is the tone gated off at `sample` (48 kHz, counted from a UTC second)?
+pub fn gated_off(spec: &ToneSpec, sample: u64) -> bool {
+    let t = sample as f64 / 48000.0;
+    if spec.pps > 0.0 {
+        (t * spec.pps).fract() >= PPS_MS / 1000.0 * spec.pps
+    } else if spec.beep_hz > 0.0 {
+        (t * spec.beep_hz).fract() >= 0.5
+    } else {
+        false
+    }
 }
 
 impl Default for ToneSpec {
     fn default() -> Self {
-        ToneSpec { freq: 1000.0, freq_r: None, level_db: -18.0, channel: "stereo".into(), beep_hz: 0.0, beep_left: false }
+        ToneSpec { freq: 1000.0, freq_r: None, level_db: -18.0, channel: "stereo".into(), beep_hz: 0.0, beep_left: false, pps: 0.0 }
     }
 }
 
@@ -1136,6 +1162,7 @@ impl ToneSpec {
             channel: data.get("channel").and_then(|v| v.as_str()).unwrap_or("stereo").to_string(),
             beep_hz: data.get("beep_hz").and_then(|v| v.as_f64()).unwrap_or(0.0).clamp(0.0, 20.0),
             beep_left: data.get("beep_left").map(py::truthy).unwrap_or(false),
+            pps: data.get("pps").and_then(|v| v.as_f64()).unwrap_or(0.0).clamp(0.0, 100.0),
         })
     }
 }
@@ -1163,13 +1190,15 @@ pub fn tone_spec_chunk(spec: &ToneSpec, phase: &mut (f64, f64, u64), chunk: usiz
     for _ in 0..chunk {
         let mut l = if spec.freq > 0.0 { amp * phase.0.sin() } else { 0.0 };
         let mut r = if spec.freq > 0.0 { amp * phase.1.sin() } else { 0.0 };
-        if spec.beep_hz > 0.0 {
-            let off = (phase.2 as f64 * spec.beep_hz / 48000.0).fract() >= 0.5;
-            if off {
-                l = 0.0;
-                if !spec.beep_left {
-                    r = 0.0;
-                }
+        if spec.pps > 0.0 {
+            // the pulse: a PPS_HZ square, its phase from the second too
+            let sq = if (phase.2 as f64 * PPS_HZ / 48000.0).fract() < 0.5 { amp } else { -amp };
+            (l, r) = (sq, if spec.beep_left { r } else { sq });
+        }
+        if (spec.beep_hz > 0.0 || spec.pps > 0.0) && gated_off(spec, phase.2) {
+            l = 0.0;
+            if !spec.beep_left {
+                r = 0.0;
             }
         }
         phase.2 += 1;
@@ -1232,6 +1261,14 @@ fn tone_stream_worker(spec: ToneSpec) {
         };
         if !active || !matches!(child.try_wait(), Ok(None)) {
             break;
+        }
+        // Beeps and pulses on the UTC second: re-lock to the clock when it has drifted more than 2 ms
+        if spec.beep_hz > 0.0 || spec.pps > 0.0 {
+            let (want, have) = (ntp_sample() as i64, (p.2 % 48000) as i64);
+            let drift = (want - have).rem_euclid(48000);
+            if drift.min(48000 - drift) > 96 {
+                p.2 = want as u64;
+            }
         }
         let raw = tone_spec_chunk(&spec, &mut p, 256);
         match stdin.as_mut() {
@@ -1663,13 +1700,16 @@ mod tests {
         assert_eq!(s[2], -s[3], "channel B inverted");
         assert!(s[4] > 0 && s[4] < 3300);
         assert_eq!(base64_decode("AAEC/w==").unwrap(), vec![0, 1, 2, 255]);
-        let spec = ToneSpec { freq: 1000.0, freq_r: Some(4000.0), level_db: -20.0, channel: "stereo".into(), beep_hz: 0.0, beep_left: false };
+        let spec = ToneSpec { freq: 1000.0, freq_r: Some(4000.0), level_db: -20.0, channel: "stereo".into(), beep_hz: 0.0, beep_left: false, pps: 0.0 };
         let c = tone_spec_chunk(&spec, &mut (0.0, 0.0, 0), 3);
         let s: Vec<i16> = c.chunks(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
         assert_eq!(s[2], (0.1 * (2.0 * std::f64::consts::PI / 48.0).sin() * 32767.0) as i16);
         assert_eq!(s[3], (0.1 * (2.0 * std::f64::consts::PI / 12.0).sin() * 32767.0) as i16, "right at 4 kHz");
         // beep 2 per second, left only: the second quarter second has a silent left, steady right
-        let beep = ToneSpec { freq: 1000.0, freq_r: None, level_db: -20.0, channel: "stereo".into(), beep_hz: 2.0, beep_left: true };
+        let pps = ToneSpec { pps: 10.0, ..Default::default() };
+        assert!(!gated_off(&pps, 0) && !gated_off(&pps, 479), "a 10 ms pulse on the tick");
+        assert!(gated_off(&pps, 480) && !gated_off(&pps, 4800), "off after it, on again at the next 1/10 s");
+        let beep = ToneSpec { freq: 1000.0, freq_r: None, level_db: -20.0, channel: "stereo".into(), beep_hz: 2.0, beep_left: true, pps: 0.0 };
         let c = tone_spec_chunk(&beep, &mut (0.0, 0.0, 0), 24000);
         let s: Vec<i16> = c.chunks(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
         let (on, off) = (&s[2 * 1000..2 * 1100], &s[2 * 13000..2 * 13100]);
