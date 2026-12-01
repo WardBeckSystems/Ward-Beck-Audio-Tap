@@ -15,3 +15,4 @@ wbs-log.workspace = true
 wbs-net.workspace = true
 wbs-plugin.workspace = true
 wbs-sys.workspace = true
+tiny_http.workspace = true

@@ -20,6 +20,10 @@
 //!            its name. → is offered only for a stream missing from the other side; a wrapped
 //!            stream that turns out to be a double is withdrawn and says why. Saved wraps wait
 //!            35 s after start (a SAP round) before they are announced again.
+//!   nmos     a wrapped stream can also go on NMOS: a read-only IS-04 node (v1.3) with a source,
+//!            flow and sender per stream and their IS-05 transport files, on :9012 on every
+//!            interface (WBS_NMOS_PORT; the Tap's own API stays on loopback), advertised as
+//!            _nmos-node._tcp while any stream is on it (nmos.rs).
 //!   auto     {"sap": every RAVENNA session also on SAP, "ravenna": every SAP session also
 //!            on RAVENNA, "local": a new wrapped stream on both}. A RAVENNA session waits
 //!            35 s ("W") before it is put on SAP, in case its device announces it there
@@ -29,12 +33,13 @@
 //! GET  /api/discovery            {wild, mine, wrapped, auto, rtsp_port, events}
 //! GET  /api/discovery/export     the wrapped SDPs as a .r2s list ("### ### ###" between)
 //! POST /api/discovery  {"wrap": {"from": <wild key>} | {"sdp": text} | {"rtsp": url},
-//!                       "name"?, "sap"?, "ravenna"?}       make a pseudo device
-//!                      {"id", "sap"?, "ravenna"?, "name"?, "sdp"?, "remove"?}   change one
+//!                       "name"?, "sap"?, "ravenna"?, "nmos"?}       make a pseudo device
+//!                      {"id", "sap"?, "ravenna"?, "nmos"?, "name"?, "sdp"?, "remove"?}   change one
 //!                      {"auto": {"sap"?, "ravenna"?, "local"?}}
 //!                      {"import": .r2s text}               wrapped streams from a list
 //! WBS_DRY_RUN=1: it listens but announces nothing (WBS_DISCOVERY_LIVE=1 announces anyway).
 
+pub mod nmos;
 pub mod plugin;
 pub mod sdp;
 pub use plugin::plug;
@@ -145,6 +150,9 @@ pub struct Wrapped {
     pub sdp: String,
     pub sap: bool,
     pub ravenna: bool,
+    /// On the NMOS node (nmos.rs), and since when (its resources' version).
+    pub nmos: bool,
+    pub nmos_at: f64,
     /// Made by AUTO (removed with its source).
     pub auto: bool,
     pub version: u32,
@@ -179,6 +187,9 @@ impl Wrapped {
             // what is out on the wire now (a double is wanted but not sent)
             "on_sap": self.sap_sent,
             "on_ravenna": self.mdns.is_some(),
+            "nmos": self.nmos,
+            "on_nmos": self.nmos && NODE_MDNS.lock().map(|m| m.is_some()).unwrap_or(false),
+            "nmos_sender": self.nmos.then(|| nmos::ids(self).2),
             "double": self.dup,
             "auto": self.auto,
             "rtsp": self.ravenna.then(|| format!("rtsp://{}:{}/by-name/{}", wbs_net::host_v4(), rtsp_port(), sdp::pct(&self.name))),
@@ -246,6 +257,8 @@ fn load() -> (Vec<Wrapped>, Auto, u64) {
                         sdp: w["sdp"].as_str()?.to_string(),
                         sap: b(w, "sap"),
                         ravenna: b(w, "ravenna"),
+                        nmos: b(w, "nmos"),
+                        nmos_at: now_f64(),
                         auto: false,
                         version: w["version"].as_u64().unwrap_or(0) as u32,
                         mdns: None,
@@ -268,7 +281,7 @@ fn save(st: &State) {
         // AUTO's own wraps follow their sources and are not kept
         "wrapped": st.wrapped.iter().filter(|w| !w.auto).map(|w| json!({
             "id": w.id, "name": w.name, "from": w.from, "rtsp_source": w.rtsp_source, "sdp": w.sdp,
-            "sap": w.sap, "ravenna": w.ravenna, "version": w.version,
+            "sap": w.sap, "ravenna": w.ravenna, "nmos": w.nmos, "version": w.version,
         })).collect::<Vec<_>>(),
     });
     if let Err(e) = std::fs::write(save_path(), serde_json::to_string_pretty(&v).unwrap_or_default()) {
@@ -313,6 +326,7 @@ pub fn status() -> Value {
         "wrapped": st.wrapped.iter().map(|w| w.json()).collect::<Vec<_>>(),
         "auto": {"sap": st.auto.sap, "ravenna": st.auto.ravenna, "local": st.auto.local},
         "rtsp_port": RTSP.get().copied().flatten(),
+        "nmos_port": NODE_MDNS.lock().map(|m| m.is_some()).unwrap_or(false).then(nmos::port),
         "listening": LISTENING.get().copied().unwrap_or(false),
         "dry_run": dry_run(),
         "events": st.events.iter().map(|(t, m)| json!({"t": t, "msg": m})).collect::<Vec<_>>(),
@@ -351,7 +365,7 @@ fn add_wrapped(st: &mut State, text: &str, name: Option<String>, from: String, r
     let name = unique_name(st, &base, None);
     let id = format!("w{}", st.next_id);
     st.next_id += 1;
-    let w = Wrapped { id: id.clone(), sdp: sdp::rename(&h, &name), name, from, rtsp_source, sap: false, ravenna: false, auto, version: 0, mdns: None, sap_sent: false, dup: None, error: None };
+    let w = Wrapped { id: id.clone(), sdp: sdp::rename(&h, &name), name, from, rtsp_source, sap: false, ravenna: false, nmos: false, nmos_at: now_f64(), auto, version: 0, mdns: None, sap_sent: false, dup: None, error: None };
     event(st, format!("wrapped {} as {} ({})", w.from, w.name, w.id));
     st.wrapped.push(w);
     let i = st.wrapped.len() - 1;
@@ -416,6 +430,46 @@ fn reconcile(st: &mut State, i: usize) {
     for m in msgs {
         event(st, m);
     }
+    sync_nmos(st);
+}
+
+/// The NMOS node's Bonjour record: there while any wrapped stream is on NMOS.
+static NODE_MDNS: Mutex<Option<String>> = Mutex::new(None);
+
+fn sync_nmos(st: &State) {
+    let on = st.wrapped.iter().any(|w| w.nmos) && !dry_run();
+    if let Ok(mut m) = NODE_MDNS.lock() {
+        nmos::advertise(on, &mut m);
+    }
+}
+
+/// NMOS on or off for wrapped stream `i`.
+fn set_nmos(st: &mut State, i: usize, on: bool) {
+    if st.wrapped[i].nmos == on {
+        return;
+    }
+    st.wrapped[i].nmos = on;
+    st.wrapped[i].nmos_at = now_f64();
+    let n = st.wrapped[i].name.clone();
+    if on && nmos::serving().is_none() && !dry_run() {
+        st.wrapped[i].error = Some(format!("NMOS off: port {} could not be opened", nmos::port()));
+    }
+    event(st, format!("{n} {} NMOS", if on { "announced on" } else { "withdrawn from" }));
+    sync_nmos(st);
+}
+
+/// The wrapped streams on NMOS (the node API's view).
+pub(crate) fn nmos_on() -> Vec<Wrapped> {
+    state().wrapped.iter().filter(|w| w.nmos).cloned().collect()
+}
+
+pub(crate) fn announce_off() -> bool {
+    dry_run()
+}
+
+/// This machine's name, for the node.
+pub(crate) fn host_name() -> String {
+    mdns_host().trim_end_matches(".local.").to_string()
 }
 
 /// Want SAP / RAVENNA for wrapped stream `i` on or off, then put the wire right.
@@ -430,6 +484,7 @@ fn set_announce(st: &mut State, i: usize, sap: Option<bool>, ravenna: Option<boo
 }
 
 fn remove_wrapped(st: &mut State, i: usize) {
+    set_nmos(st, i, false);
     set_announce(st, i, Some(false), Some(false));
     let w = st.wrapped.remove(i);
     event(st, format!("removed {} ({})", w.name, w.id));
@@ -446,6 +501,7 @@ fn rename_wrapped(st: &mut State, i: usize, name: &str) {
     w.name = name;
     w.sdp = sdp::rename(&w.sdp, &w.name);
     w.version = w.version.wrapping_add(1);
+    w.nmos_at = now_f64();
     set_announce(st, i, Some(sap), Some(rav));
 }
 
@@ -489,7 +545,11 @@ pub fn control(body: &Map<String, Value>) -> Result<Value, String> {
         } else {
             return Err("wrap needs from, sdp or rtsp".into());
         };
-        let _ = id;
+        if b("nmos") == Some(true) {
+            if let Some(i) = st.wrapped.iter().position(|w| w.id == id) {
+                set_nmos(&mut st, i, true);
+            }
+        }
         save(&st);
     } else if let Some(text) = body.get("import").and_then(|v| v.as_str()) {
         let mut st = state();
@@ -523,6 +583,9 @@ pub fn control(body: &Map<String, Value>) -> Result<Value, String> {
             }
             st.wrapped[i].auto = false; // touched by hand: kept
             set_announce(&mut st, i, b("sap"), b("ravenna"));
+            if let Some(on) = b("nmos") {
+                set_nmos(&mut st, i, on);
+            }
         }
         save(&st);
     } else {
@@ -668,7 +731,7 @@ fn prune() {
 
 // ---- Bonjour: browsing and announcing ----
 
-fn mdns() -> Option<&'static ServiceDaemon> {
+pub(crate) fn mdns() -> Option<&'static ServiceDaemon> {
     static D: OnceLock<Option<ServiceDaemon>> = OnceLock::new();
     D.get_or_init(|| {
         match ServiceDaemon::new() {
@@ -740,6 +803,9 @@ fn browser(ty: &'static str, protocol: &'static str) {
                 if protocol == "ravenna" && ours && (port == aes67_rtsp_port() || port == rtsp_port()) {
                     continue;
                 }
+                if protocol == "nmos" && ours && port == nmos::port() {
+                    continue;
+                }
                 // The LAN address first (not loopback)
                 let ip = addrs.iter().filter(|a| !a.is_loopback()).chain(addrs.iter()).next().map(|a| a.to_string()).unwrap_or_default();
                 let name = instance_of(&full);
@@ -794,7 +860,7 @@ fn browser(ty: &'static str, protocol: &'static str) {
     }
 }
 
-fn mdns_host() -> String {
+pub(crate) fn mdns_host() -> String {
     let raw = std::env::var("HOSTNAME")
         .or_else(|_| std::env::var("COMPUTERNAME"))
         .ok()
@@ -1001,6 +1067,12 @@ fn announcer() {
 pub fn stop_all() -> Vec<String> {
     let mut st = state();
     let mut out = Vec::new();
+    if let Ok(mut m) = NODE_MDNS.lock() {
+        if m.is_some() {
+            out.push("Discovery NMOS node".into());
+        }
+        nmos::advertise(false, &mut m);
+    }
     for i in 0..st.wrapped.len() {
         let (s, r) = (st.wrapped[i].sap_sent, st.wrapped[i].mdns.is_some());
         if s || r {
@@ -1070,7 +1142,7 @@ mod tests {
     }
 
     fn wrapped_of(w: &Wild) -> Wrapped {
-        Wrapped { id: "w1".into(), name: w.name.clone(), from: "sdp".into(), rtsp_source: None, sdp: w.sdp.clone().unwrap(), sap: true, ravenna: true, auto: false, version: 0, mdns: None, sap_sent: false, dup: None, error: None }
+        Wrapped { id: "w1".into(), name: w.name.clone(), from: "sdp".into(), rtsp_source: None, sdp: w.sdp.clone().unwrap(), sap: true, ravenna: true, nmos: false, nmos_at: 0.0, auto: false, version: 0, mdns: None, sap_sent: false, dup: None, error: None }
     }
 
     #[test]
