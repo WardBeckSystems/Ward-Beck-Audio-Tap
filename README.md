@@ -41,9 +41,9 @@ All releases: <https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases>.
 | [`linux/`](linux) | PipeWire / PulseAudio build: `install.sh`, systemd user service, `run.sh`, Docker image |
 | [`windows/`](windows) | Windows build: `install.ps1` (per user, starts at sign-in) |
 | [`macos/`](macos) | macOS build: `install.sh` (LaunchAgent) |
-| `Generators/`, `PTP/` | submodules the workspace builds in (Ward-Beck Generators, the APK PTP sniffer) |
+| `Generators/`, `PTP/`, `Watermark/` | submodules the workspace builds in (Ward-Beck Generators, the APK PTP sniffer, the [Ward-Beck Watermark](https://github.com/WardBeckSystems/Ward-Beck-Watermark) decoders) |
 
-Build from source anywhere: `git submodule update --init Generators PTP && cargo build --release`
+Build from source anywhere: `git submodule update --init Generators PTP Watermark && cargo build --release`
 (the binary lands in `target/release/`).
 
 ---
@@ -200,6 +200,7 @@ answers with an inert default, so any application can be left out of a build.
 | `apps/nmos` | `/api/nmos` | NMOS IS-04 / AoIP device discovery |
 | `apps/pipeline` | `/api/pipeline*` | the ALSA → PipeWire → MXL → AoIP report |
 | `apps/listen` | `/api/listen` | "What should the meters hear?" picker |
+| `apps/watermark` | `/api/watermark` | the Nielsen watermark on any flow (Nielsen's licensed PCM decoder, when installed) or HLS stream (Nielsen ID3 tags); shown on the XTM loudness scope |
 | `apps/cbc` | `/api/cbc/*` | CBC / Radio-Canada MXL test-set proxy |
 | `apps/diagnostics` | `/api/diagnostics*`, `/api/log` | the report and bundle a tester sends |
 | `apps/setup` | `/setup` | the deployment guide page |

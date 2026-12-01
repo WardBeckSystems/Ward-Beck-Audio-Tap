@@ -1,0 +1,18 @@
+[package]
+name = "wbs-watermark-app"
+description = "Watermark: the Nielsen watermark on any flow or HLS stream (Ward-Beck Watermark decoders)"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[lib]
+name = "wbs_watermark_app"
+
+[dependencies]
+serde_json.workspace = true
+ureq = { workspace = true, features = ["tls"] }
+wbs-common.workspace = true
+wbs-log.workspace = true
+wbs-plugin.workspace = true
+wbs-watermark.workspace = true

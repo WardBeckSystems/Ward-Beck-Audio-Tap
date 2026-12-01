@@ -22,3 +22,6 @@
 [submodule "modules/M462B"]
 	path = modules/M462B
 	url = https://github.com/WardBeckSystems/MODULES.FILTERS.M462B.git
+[submodule "Watermark"]
+	path = Watermark
+	url = https://github.com/WardBeckSystems/Ward-Beck-Watermark.git

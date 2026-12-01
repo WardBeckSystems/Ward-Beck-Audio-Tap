@@ -8,7 +8,7 @@
 #
 # Builds natively for whatever platform the builder targets (linux/amd64, linux/arm64);
 # CI builds arm64 under QEMU. Needs the repo plus the Generators/ and PTP/ submodules:
-#   git submodule update --init Generators PTP && docker build -f linux/Dockerfile -t ward-beck-audio-tap .
+#   git submodule update --init Generators PTP Watermark && docker build -f linux/Dockerfile -t ward-beck-audio-tap .
 
 # ---- build: the Rust daemon ----
 FROM rust:1-slim-bookworm AS build
@@ -21,6 +21,10 @@ COPY Generators/LICENSE ./Generators/LICENSE
 COPY Generators/rust ./Generators/rust
 # The APK PTP sniffer (path dependency apkaudio-ptp).
 COPY PTP/SRC ./PTP/SRC
+# The Ward-Beck Watermark decoders (crate wbs-watermark, its decoder side only).
+COPY Watermark/Cargo.toml Watermark/LICENSE ./Watermark/
+COPY Watermark/src ./Watermark/src
+COPY Watermark/xtask ./Watermark/xtask
 COPY host ./host
 COPY plugin ./plugin
 COPY apps ./apps
