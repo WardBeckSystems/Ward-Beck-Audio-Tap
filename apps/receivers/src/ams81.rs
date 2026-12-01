@@ -41,6 +41,8 @@ pub struct Ams81 {
     pub pairs: [Mix; 4],
     /// The selected preset as it is being played (recalled from `presets`, stored back by `store`).
     pub live: Mix,
+    /// The stream each preset was stored on (the receiver's ref), recalled with it.
+    pub streams: [Option<String>; 4],
 }
 
 impl Default for Ams81 {
@@ -53,7 +55,7 @@ impl Default for Ams81 {
             m
         };
         let p = [preset(0), preset(1), preset(2), preset(3)];
-        Ams81 { select: Select::Pair(0), presets: p, pairs: p, live: p[0] }
+        Ams81 { select: Select::Pair(0), presets: p, pairs: p, live: p[0], streams: Default::default() }
     }
 }
 
@@ -110,7 +112,8 @@ impl Ams81 {
 
     /// Hold preset `name`: what is playing now (the live preset or a pair's mix) is stored into
     /// it, and it becomes the selection.
-    pub fn store(&mut self, name: &str) -> Result<(), String> {
+    /// `stream` is the receiver's stream at the time, kept with the preset (None keeps the old one).
+    pub fn store(&mut self, name: &str, stream: Option<String>) -> Result<(), String> {
         let p = PRESETS.iter().position(|n| n.eq_ignore_ascii_case(name)).ok_or("store takes a preset A, B, C or D")?;
         let now = match &self.select {
             Select::Preset(_) => self.live,
@@ -118,6 +121,9 @@ impl Ams81 {
             Select::LoRo => return Err("Lo/Ro is a fixed fold: pick a preset or a pair to store".into()),
         };
         self.presets[p] = now;
+        if stream.is_some() {
+            self.streams[p] = stream;
+        }
         self.live = now;
         self.select = Select::Preset(p);
         Ok(())
@@ -151,7 +157,12 @@ impl Ams81 {
             .chain(PAIRS.iter().zip(self.pairs.iter()))
             .map(|(n, m)| (n.to_string(), mix(m)))
             .collect();
-        let mut v = json!({"select": self.select_name(), "presets": presets});
+        let streams: Map<String, Value> = PRESETS
+            .iter()
+            .zip(self.streams.iter())
+            .filter_map(|(n, st)| st.as_ref().map(|st| (n.to_string(), json!(st))))
+            .collect();
+        let mut v = json!({"select": self.select_name(), "presets": presets, "streams": streams});
         if matches!(self.select, Select::Preset(_)) {
             v["live"] = mix(&self.live);
         }
@@ -175,6 +186,9 @@ impl Ams81 {
                     }
                 }
             }
+        }
+        for (i, n) in PRESETS.iter().enumerate() {
+            a.streams[i] = v.pointer(&format!("/streams/{n}")).and_then(Value::as_str).filter(|s| !s.is_empty()).map(String::from);
         }
         if let Some(s) = select {
             a.select(s);
@@ -262,15 +276,16 @@ mod tests {
         a.select(Select::Preset(1));
         assert_eq!(a.live[0][0], None, "a tap recalls what was stored");
         a.set_gain("B", "L", 0, Some(-6.0)).unwrap();
-        a.store("B").unwrap();
+        a.store("B", Some("mxl:x".into())).unwrap();
         assert_eq!(a.presets[1][0][0], Some(-6.0), "holding stores it");
         a.select(Select::Pair(2));
-        a.store("D").unwrap();
+        a.store("D", None).unwrap();
         assert_eq!((a.presets[3][0][4], a.presets[3][1][5], a.select.clone()), (Some(0.0), Some(0.0), Select::Preset(3)), "a pair stored into D");
         a.select(Select::LoRo);
-        assert!(a.store("A").is_err());
+        assert!(a.store("A", None).is_err());
         let b = Ams81::from_json(&a.to_json());
         assert_eq!(b.presets, a.presets);
+        assert_eq!((b.streams[1].as_deref(), b.streams[3].as_deref()), (Some("mxl:x"), None), "the stream is kept with the preset");
     }
 
     #[test]

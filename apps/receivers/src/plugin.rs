@@ -66,7 +66,7 @@ impl Plugin for Receivers {
 /// {slot, select: "1/2".."7/8" | "A".."D" | "LoRo"} picks what the fold-down plays;
 /// {slot, preset, side: L|R, ch: 1-8, db: number | null} sets one gain (null = off): the selected
 /// preset's live mix, or a pair's own mix; {slot, store: "A".."D"} stores what is playing into a
-/// preset (the held preset key) and selects it.
+/// preset (the held preset key) and selects it, with `stream` (the receiver's ref) kept beside it.
 /// Saved after each change; the reply is every receiver's fold-down.
 fn ams81_post(data: &Map<String, Value>) -> Result<Value, String> {
     let s = |k: &str| data.get(k).map(py::str_of).unwrap_or_default();
@@ -77,7 +77,8 @@ fn ams81_post(data: &Map<String, Value>) -> Result<Value, String> {
     {
         let mut all = ams81::settings();
         if data.contains_key("store") {
-            all[slot].store(&s("store"))?;
+            let stream = data.get("stream").and_then(Value::as_str).filter(|v| !v.is_empty()).map(String::from);
+            all[slot].store(&s("store"), stream)?;
         } else if data.contains_key("select") {
             let sel = ams81::Ams81::parse_select(&s("select"))
                 .ok_or_else(|| format!("select must be 1/2, 3/4, 5/6, 7/8, A-D or LoRo, not '{}'", s("select")))?;
