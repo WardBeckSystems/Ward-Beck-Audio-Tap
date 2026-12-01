@@ -58,7 +58,7 @@ const SAMPLE_RATE: u32 = 48000;
 const QUANTUM: usize = 256;
 const RING_SECONDS: usize = 10; // like the engine's other flows
 
-const PATTERNS: [&str; 8] = ["sweep", "tone", "pink", "white", "brown", "walk1s", "prbs", "minmax"];
+pub(crate) const PATTERNS: [&str; 8] = ["sweep", "tone", "pink", "white", "brown", "walk1s", "prbs", "minmax"];
 const CH_B: [&str; 4] = ["same", "cycle", "invert", "off"];
 const FAULTS: [&str; 8] = ["clean", "noise", "badeq", "jitter", "drop", "slip", "biphase", "noclock"];
 
@@ -73,7 +73,7 @@ pub struct SpitterOut {
     key: String,
     channels: usize,
     rate: u32,
-    flow: Arc<MxlFlow>,
+    pub(crate) flow: Arc<MxlFlow>,
     state: Mutex<State>,
     run: AtomicBool,
     thread: Mutex<Option<JoinHandle<()>>>,
@@ -108,12 +108,14 @@ fn out(key: &str) -> Result<&'static Arc<SpitterOut>, String> {
 pub fn live_flows() -> Vec<Arc<MxlFlow>> {
     let mut v: Vec<Arc<MxlFlow>> = OUTS.get().map(|v| v.iter().map(|o| o.flow.clone()).collect()).unwrap_or_default();
     v.extend(super::arpeggio::live_flow());
+    v.extend(super::batch::live_flows());
     v
 }
 
 /// Hook: the engine started. Make the flows and play on the spitters that were active.
 pub fn on_engine_start(base: &str, domain_id: &str) {
     super::arpeggio::on_engine_start(base, domain_id);
+    super::batch::on_engine_start(base, domain_id);
     for o in outs_for(base, domain_id) {
         o.flow.ensure_open();
         if o.state.lock().unwrap().active {
@@ -125,6 +127,7 @@ pub fn on_engine_start(base: &str, domain_id: &str) {
 /// Hook: the engine stopped. The synths stop; `active` is kept for the next start.
 pub fn on_engine_stop() {
     super::arpeggio::on_engine_stop();
+    super::batch::on_engine_stop();
     for o in OUTS.get().map(|v| v.as_slice()).unwrap_or_default() {
         o.stop_worker();
         o.flow.close();
@@ -157,32 +160,35 @@ pub fn post(key: &str, body: &Map<String, Value>) -> Result<Value, String> {
 
 impl SpitterOut {
     fn new(base: &str, domain_id: &str, channels: usize) -> Arc<SpitterOut> {
-        Self::build(base, domain_id, channels.to_string(), &label(channels), channels, SAMPLE_RATE)
+        Self::build(base, domain_id, channels.to_string(), &flow_id(channels), &label(channels), channels, SAMPLE_RATE, RING_SECONDS, None)
     }
 
     fn new_at(base: &str, domain_id: &str, key: &str, channels: usize, rate: u32) -> Arc<SpitterOut> {
-        Self::build(base, domain_id, key.to_string(), &variant_label(channels, rate), channels, rate)
+        Self::build(base, domain_id, key.to_string(), &flow_id_of(key), &variant_label(channels, rate), channels, rate, RING_SECONDS, None)
     }
 
-    fn build(base: &str, domain_id: &str, key: String, label: &str, channels: usize, rate: u32) -> Arc<SpitterOut> {
+    /// Any spitter: its own flow id, label, ring length (seconds) and first settings
+    /// (None: every pair at the default). The batch (batch.rs) makes its flows this way.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn build(
+        base: &str, domain_id: &str, key: String, flow_id: &str, label: &str, channels: usize, rate: u32, ring_s: usize, pairs: Option<Vec<Pair8>>,
+    ) -> Arc<SpitterOut> {
         Arc::new(SpitterOut {
-            flow: Arc::new(MxlFlow::new(
-                base, domain_id, &flow_id_of(&key), label, rate, channels, rate as usize * RING_SECONDS, QUANTUM, "generator",
-            )),
+            flow: Arc::new(MxlFlow::new(base, domain_id, flow_id, label, rate, channels, rate as usize * ring_s, QUANTUM, "generator")),
             key,
             channels,
             rate,
-            state: Mutex::new(State { active: false, pairs: vec![Pair8::default(); pairs_for(channels)] }),
+            state: Mutex::new(State { active: false, pairs: pairs.unwrap_or_else(|| vec![Pair8::default(); pairs_for(channels)]) }),
             run: AtomicBool::new(false),
             thread: Mutex::new(None),
         })
     }
 
-    fn running(&self) -> bool {
+    pub(crate) fn running(&self) -> bool {
         self.thread.lock().unwrap().as_ref().map(|h| !h.is_finished()).unwrap_or(false)
     }
 
-    fn status(&self) -> Value {
+    pub(crate) fn status(&self) -> Value {
         let st = self.state.lock().unwrap();
         json!({
             "active": st.active,
@@ -197,7 +203,7 @@ impl SpitterOut {
     }
 
     /// Merge a POST body into the settings, then start / stop the synth.
-    fn apply(self: &Arc<Self>, body: &Map<String, Value>) -> Result<(), String> {
+    pub(crate) fn apply(self: &Arc<Self>, body: &Map<String, Value>) -> Result<(), String> {
         let active = {
             let mut st = self.state.lock().unwrap();
             let mut pairs = st.pairs.clone();
@@ -235,7 +241,7 @@ impl SpitterOut {
         Ok(())
     }
 
-    fn start_worker(self: Arc<Self>) {
+    pub(crate) fn start_worker(self: Arc<Self>) {
         let mut slot = self.thread.lock().unwrap();
         if slot.as_ref().map(|h| !h.is_finished()).unwrap_or(false) {
             return;
@@ -245,7 +251,7 @@ impl SpitterOut {
         *slot = Some(std::thread::spawn(move || me.worker()));
     }
 
-    fn stop_worker(&self) {
+    pub(crate) fn stop_worker(&self) {
         self.run.store(false, Ordering::Release);
         let h = self.thread.lock().unwrap().take();
         if let Some(h) = h {

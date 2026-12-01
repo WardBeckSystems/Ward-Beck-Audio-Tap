@@ -19,6 +19,7 @@ mod multichannel;
 // The Bit Spitter's own flows, 1 / 2 / 4 / 8 / 16 channels (GET / POST /api/bitspitter/<n>).
 pub mod arpeggio;
 pub mod spitters;
+pub mod batch;
 
 use memmap2::{Mmap, MmapMut};
 use serde_json::{json, Map, Value};

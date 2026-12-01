@@ -258,6 +258,12 @@ impl services::Mxl for Mxl {
         let mf = engine().master_flow();
         (mf.write_head(), mf.write_seq())
     }
+    fn set_batch(&self, on: bool) {
+        crate::batch::set(on)
+    }
+    fn batch_active(&self) -> bool {
+        crate::batch::active()
+    }
 }
 
 /// Plug the MXL engine into the host.

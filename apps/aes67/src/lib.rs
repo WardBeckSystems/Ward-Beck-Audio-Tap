@@ -33,7 +33,12 @@
 //!   rates     the Bit Spitter's odd rates: 8 ch at 44.1 kHz (.19), 4 ch at 88.2 kHz (.20)
 //!             and 4 ch at 96 kHz (.21); 48 or 96 frames a packet (ptime 1.088 / 1 ms).
 //!   arpeggio  the Bit Spitter's 8-channel song (mxl arpeggio, /api/arpeggio) on .22.
-//!   mirrors   every transmitter has an ipMXL-67-30-gst twin (apps/ipmxl): the same flow
+//!   batch     the Bit Spitter batch (wbs_plugin::batch, /api/batch): 14 odd flows spread
+//!             over the multicast blocks (239.255 / .254 / .253 local, 239.192 / .193 / .195
+//!             org, 239.1 / 239.100, 232 SSM, 233.252 and 224.3 ad hoc, 234 unicast-prefix,
+//!             228 / 230 reserved), 1 … 16 ch, 44.1 … 96 kHz, 125 µs … 4 ms; by-id 31 … 44.
+//!             Their groups are their own (not 239.69) and they have no gst twins.
+//!   mirrors   every native transmitter but the batch has an ipMXL-67-30-gst twin (apps/ipmxl): the same flow
 //!             sent by GStreamer on group .index+101 (.101 … .122), flow id + ".gst", named
 //!             "<label> (gst)", announced on SAP and RAVENNA the same way. Without
 //!             GStreamer a twin reports why and the native one carries on.
@@ -109,6 +114,9 @@ pub const SPITTER_EXTRA: [Extra; 7] = [
 ];
 /// Group index of the first wide / odd-rate transmitter (.16).
 pub const EXTRA_INDEX: usize = SPITTER_INDEX + SPITTER_FLOWS.len();
+/// Group index (by-id - 1) of the first batch transmitter (by-id 31).
+pub const BATCH_INDEX: usize = 30;
+pub use wbs_plugin::batch::FLOWS as BATCH;
 /// A twin's group index is its native's + 100 (.101 …); its flow id ends in ".gst".
 pub const GST_OFFSET: usize = 100;
 pub const GST_SUFFIX: &str = ".gst";
@@ -184,10 +192,11 @@ fn native_indexes() -> impl Iterator<Item = usize> + Clone {
     (0..ENGINE_FLOWS.len() + LOOP_OUTS.len()).chain(SPITTER_INDEX..EXTRA_INDEX + SPITTER_EXTRA.len())
 }
 
-/// Every group this TAP transmits on (.1 … .6, .11 … .21 and their twins .101 … .121),
-/// whether running or not.
+/// Every group this TAP transmits on (.1 … .6, .11 … .21 and their twins .101 … .121,
+/// then the batch's own), whether running or not.
 pub fn groups() -> Vec<Ipv4Addr> {
-    native_indexes().chain(native_indexes().map(|i| i + GST_OFFSET)).map(group_for).collect()
+    let host = host_v4();
+    native_indexes().chain(native_indexes().map(|i| i + GST_OFFSET)).map(group_for).chain(BATCH.iter().map(|b| b.group(host))).collect()
 }
 
 /// How clean a transmitter's packets are.
@@ -512,6 +521,8 @@ struct Spec {
     frames: usize,
     source: Source,
     engine: Engine,
+    /// A group of its own (the batch); None: group_for(index).
+    group: Option<Ipv4Addr>,
 }
 
 impl Spec {
@@ -553,7 +564,7 @@ impl Tx {
     fn new(spec: Spec) -> Tx {
         Tx {
             name: spec.label.clone(),
-            group: group_for(spec.index),
+            group: spec.group.unwrap_or_else(|| group_for(spec.index)),
             spec,
             version: 0,
             mdns: None,
@@ -587,7 +598,8 @@ impl Tx {
             "flow_id": s.id,
             "label": s.label,
             "loop_out": s.source == Source::LoopOut,
-            "bit_spitter_set": native >= SPITTER_INDEX,
+            "bit_spitter_set": native >= SPITTER_INDEX && s.group.is_none(),
+            "batch": s.group.is_some(),
             "by_id": s.index + 1,
             "engine": s.engine.name(),
             "profile": "aes67",
@@ -641,6 +653,7 @@ fn specs() -> Vec<Spec> {
         frames,
         source,
         engine: Engine::Native,
+        group: None,
     };
     let mut v: Vec<Spec> = ENGINE_FLOWS
         .iter()
@@ -661,6 +674,12 @@ fn specs() -> Vec<Spec> {
     }
     let twins: Vec<Spec> = v.iter().map(Spec::twin).collect();
     v.extend(twins);
+    // The batch: its own groups, no twins.
+    let host = host_v4();
+    for (k, b) in BATCH.iter().enumerate() {
+        let id = b.flow_id();
+        v.push(Spec { group: Some(b.group(host)), ..spec(BATCH_INDEX + k, &id, &id, b.name.to_string(), 0, b.channels, b.rate, b.frames, Source::Engine) });
+    }
     v
 }
 
@@ -1104,6 +1123,9 @@ pub fn control(body: &serde_json::Map<String, Value>) -> Result<Value, String> {
         let mut st = state().lock().unwrap();
         if let Some(all) = body.get("all").and_then(|v| v.as_bool()) {
             for i in 0..st.txs.len() {
+                if all && st.txs[i].spec.group.is_some() {
+                    continue; // the batch is switched on by /api/batch only (off: with the rest)
+                }
                 if all {
                     start_tx(&mut st, i);
                 } else {
@@ -1148,6 +1170,76 @@ pub fn control(body: &serde_json::Map<String, Value>) -> Result<Value, String> {
         }
     }
     Ok(status())
+}
+
+/// GET /api/batch: the batch's synths (mxl) and its transmitters, in table order.
+pub fn batch_status() -> Value {
+    let st = state().lock().unwrap();
+    let txs: Vec<&Tx> = st.txs.iter().filter(|t| t.spec.group.is_some()).collect();
+    json!({
+        "active": services::mxl().batch_active(),
+        "running": txs.iter().any(|t| t.running.load(Ordering::Acquire)),
+        "dry_run": dry_run(),
+        "flows": txs.iter().map(|t| {
+            let s = &t.spec;
+            json!({
+                "flow_id": s.id,
+                "name": t.name,
+                "multicast_ip": t.group.to_string(),
+                "channels": s.channels,
+                "sample_rate": s.sample_rate,
+                "ptime_ms": ptime_text(s.frames, s.sample_rate).parse::<f64>().unwrap_or(1.0),
+                "running": t.running.load(Ordering::Acquire),
+                "packets": t.packets.load(Ordering::Relaxed),
+                "quality": Quality::from_u8(t.quality.load(Ordering::Relaxed)).name(),
+                "error": t.error.lock().unwrap().clone(),
+            })
+        }).collect::<Vec<_>>(),
+    })
+}
+
+/// POST /api/batch  {"active": true|false, "quality": "good|bad|ugly"?}: every batch synth
+/// and transmitter on (each announced on SAP at once) or off (SAP deletions); quality is
+/// set on all of them. Without "active" it toggles (unless only quality is given).
+pub fn batch_control(body: &serde_json::Map<String, Value>) -> Result<Value, String> {
+    let quality = match body.get("quality") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(q)) => Some(Quality::parse(q).ok_or_else(|| format!("quality: {q} is not good | bad | ugly"))?),
+        Some(_) => return Err("quality must be good | bad | ugly".into()),
+    };
+    let on = match body.get("active") {
+        None | Some(Value::Null) if quality.is_some() => None,
+        None | Some(Value::Null) => Some(!services::mxl().batch_active()),
+        Some(Value::Bool(b)) => Some(*b),
+        Some(_) => return Err("active: true / false".into()),
+    };
+    // Synths first, so the transmitters' first packets have audio behind them.
+    if on == Some(true) {
+        services::mxl().set_batch(true);
+    }
+    {
+        let mut st = state().lock().unwrap();
+        for i in 0..st.txs.len() {
+            if st.txs[i].spec.group.is_none() {
+                continue;
+            }
+            if let Some(q) = quality {
+                let idx = Quality::ALL.iter().position(|x| *x == q).unwrap() as u8;
+                st.txs[i].quality.store(idx, Ordering::Release);
+            }
+            match on {
+                Some(true) => start_tx(&mut st, i),
+                Some(false) => {
+                    stop_tx(&mut st, i);
+                }
+                None => {}
+            }
+        }
+    }
+    if on == Some(false) {
+        services::mxl().set_batch(false);
+    }
+    Ok(batch_status())
 }
 
 /// Stops every transmitter, sends SAP deletions and withdraws the Bonjour records.
@@ -1405,7 +1497,8 @@ fn rtsp_conn(c: TcpStream) {
     }
 }
 
-/// WBS_AES67=all (or a comma list of flow ids) starts transmitters at launch.
+/// WBS_AES67=all (or a comma list of flow ids) starts transmitters at launch ("all" leaves
+/// the batch out: it is switched on by /api/batch, synths and all).
 pub fn autostart() {
     let Ok(v) = std::env::var("WBS_AES67") else { return };
     let v = v.trim().to_string();
@@ -1415,7 +1508,8 @@ pub fn autostart() {
     let mut st = state().lock().unwrap();
     for i in 0..st.txs.len() {
         let id = st.txs[i].id().to_string();
-        if v == "all" || v == "1" || v.split(',').any(|x| x.trim() == id) {
+        let batch = st.txs[i].spec.group.is_some();
+        if (!batch && (v == "all" || v == "1")) || v.split(',').any(|x| x.trim() == id) {
             start_tx(&mut st, i);
         }
     }
@@ -1498,7 +1592,7 @@ mod tests {
     #[test]
     fn twins_mirror_every_native() {
         let v = specs();
-        let natives: Vec<&Spec> = v.iter().filter(|s| s.engine == Engine::Native).collect();
+        let natives: Vec<&Spec> = v.iter().filter(|s| s.engine == Engine::Native && s.group.is_none()).collect();
         let twins: Vec<&Spec> = v.iter().filter(|s| s.engine == Engine::Gst).collect();
         assert_eq!(natives.len(), twins.len());
         for (n, t) in natives.iter().zip(&twins) {
@@ -1588,7 +1682,8 @@ mod tests {
         let g = super::groups();
         let native: Vec<u8> = [1, 2, 3, 4, 5, 6].into_iter().chain(11..=22).collect();
         let want: Vec<u8> = native.iter().copied().chain(native.iter().map(|n| n + 100)).collect();
-        assert_eq!(g.iter().map(|x| x.octets()[3]).collect::<Vec<_>>(), want);
+        assert_eq!(g.iter().take(want.len()).map(|x| x.octets()[3]).collect::<Vec<_>>(), want);
+        assert_eq!(g.len(), want.len() + BATCH.len(), "then the batch's own groups");
         let ours = [Ipv4Addr::new(239, 69, 7, 1), Ipv4Addr::new(239, 69, 7, 5)];
         assert!(is_loop(Some("239.69.7.5"), &ours));
         assert!(is_loop(Some(" 239.69.7.1"), &ours));
@@ -1601,6 +1696,31 @@ mod tests {
     fn groups() {
         assert_eq!(group_for(0).octets()[0..2], [239, 69]);
         assert_eq!(group_for(2).octets()[3], 3);
+    }
+
+    #[test]
+    fn batch_has_its_own_groups() {
+        let v = specs();
+        let b: Vec<&Spec> = v.iter().filter(|s| s.group.is_some()).collect();
+        assert_eq!(b.len(), BATCH.len());
+        assert!(b.iter().all(|s| s.engine == Engine::Native && s.index >= BATCH_INDEX && s.index < GST_OFFSET));
+        assert_eq!(b[0].id, "wbs-flow-batch-239-255");
+        assert_eq!(b[0].index + 1, 31, "by-id 31");
+        let ours = super::groups();
+        for s in &b {
+            let g = s.group.unwrap();
+            assert!(ours.contains(&g), "{g} in groups()");
+            assert!(g.octets()[0] >= 224 && g.octets()[0] <= 239, "{g}");
+            assert!(12 + s.frames * s.channels * 3 <= 1472, "{}", s.id);
+            let t = Tx::new((*s).clone());
+            assert_eq!(t.group, g);
+            assert!(t.sdp().contains(&format!("c=IN IP4 {g}/")), "SDP names its own group");
+        }
+        let all: std::collections::HashSet<Ipv4Addr> = ours.iter().copied().collect();
+        assert_eq!(all.len(), ours.len(), "no batch group repeats one of ours");
+        assert_eq!(ptime_text(6, 48000), "0.125");
+        assert_eq!(ptime_text(16, 48000), "0.33333");
+        assert_eq!(ptime_text(192, 48000), "4");
     }
 
     #[test]

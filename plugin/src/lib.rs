@@ -10,6 +10,7 @@
 //!   asks of them (`services::mxl()`, `services::aoip()`, ...). A service nobody provides
 //!   answers with an inert default, so any application can be left out of a build.
 
+pub mod batch;
 pub mod buses;
 pub mod reply;
 pub mod services;

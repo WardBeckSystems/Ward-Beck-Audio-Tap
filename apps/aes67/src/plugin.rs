@@ -3,7 +3,7 @@
 //! WBS_AES67 asks for.
 
 use serde_json::Value;
-use wbs_plugin::reply::loads_obj;
+use wbs_plugin::reply::{json_error, loads_obj};
 use wbs_plugin::{json_reply, services, Plugin, RouteResult};
 
 struct Aes67;
@@ -16,10 +16,22 @@ impl Plugin for Aes67 {
         crate::autostart();
     }
     fn get(&self, path: &str, _query: &str) -> Option<RouteResult> {
-        (path == "/api/aes67").then(|| Ok(json_reply(&crate::status())))
+        match path {
+            "/api/aes67" => Some(Ok(json_reply(&crate::status()))),
+            // The Bit Spitter batch: its synths and transmitters together.
+            "/api/batch" => Some(Ok(json_reply(&crate::batch_status()))),
+            _ => None,
+        }
     }
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
-        (path == "/api/aes67").then(|| Ok(json_reply(&crate::control(&loads_obj(body)?)?)))
+        match path {
+            "/api/aes67" => Some((|| Ok(json_reply(&crate::control(&loads_obj(body)?)?)))()),
+            "/api/batch" => Some(loads_obj(body).map(|m| match crate::batch_control(&m) {
+                Ok(v) => json_reply(&v),
+                Err(e) => json_error(400, &e),
+            })),
+            _ => None,
+        }
     }
 }
 

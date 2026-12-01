@@ -81,6 +81,12 @@ pub trait Mxl: Send + Sync {
     fn master_head(&self) -> (usize, u64) {
         (0, 0)
     }
+    /// The Bit Spitter batch's synths (crate::batch::FLOWS) on / off.
+    fn set_batch(&self, _on: bool) {}
+    /// Are the batch's synths playing?
+    fn batch_active(&self) -> bool {
+        false
+    }
 }
 slot!(Mxl, mxl, provide_mxl, MXL, NoMxl);
 
