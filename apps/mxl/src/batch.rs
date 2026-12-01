@@ -136,3 +136,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 }
+
+/// A batch flow, described (None: not a batch flow).
+pub fn describe(flow_id: &str) -> Option<wbs_plugin::services::FlowDesc> {
+    OUTS.get()?.iter().find(|o| o.flow.flow_id == flow_id)?.describe()
+}

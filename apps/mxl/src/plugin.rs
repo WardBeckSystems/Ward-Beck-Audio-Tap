@@ -264,6 +264,9 @@ impl services::Mxl for Mxl {
     fn batch_active(&self) -> bool {
         crate::batch::active()
     }
+    fn describe(&self, flow_id: &str) -> Option<services::FlowDesc> {
+        crate::spitters::describe(flow_id).or_else(|| crate::batch::describe(flow_id)).or_else(|| crate::arpeggio::describe(flow_id))
+    }
 }
 
 /// Plug the MXL engine into the host.

@@ -5,10 +5,14 @@
 //! (aes67, .22; its ipMXL-67-30-gst twin .122).
 //!
 //! GET  /api/arpeggio   {active, running, flow_id, step, bpm, base_midi, seed, bars, steps,
-//!                       octaves, tracks: [{name, wave, level_db, notes: [[step, len, pitch, vel]]}]}
+//!                       octaves, waves, drums, tracks: [{name, wave, level_db, notes: [[step, len, pitch, vel]],
+//!                       drum tracks also: tune_hz, decay_ms}]}
 //! POST /api/arpeggio   any of: {"active": bool, "bpm": n, "base_midi": n, "generate": seed,
-//!                       "clear": true, "toggle": {"track", "step", "pitch", "len"?},
-//!                       "tracks": [null | {"name"?, "wave"?, "level_db"?, "notes"?}]}
+//!                       "clear": true, "toggle": {"track", "step", "pitch" (not for a drum), "len"?},
+//!                       "tracks": [null | {"name"?, "wave"?, "level_db"?, "tune_hz"?, "decay_ms"?, "notes"?}]}
+//! A track is a tone (wave sine | triangle | saw | square | pluck) or a drum (wave kick | snare |
+//! hat_closed | hat_open): a drum's notes are hits, and it has a tune and a decay beside its level.
+//! A new song is four tones (bass, arp, pad, melody) and a kit (kick, snare, closed and open hat).
 //! The song is kept in arpeggio.json beside the log, so a song written survives a restart.
 
 use serde_json::{json, Map, Value};
@@ -103,12 +107,19 @@ fn song_json(s: &Song) -> Value {
         "bpm": s.bpm,
         "base_midi": s.base_midi,
         "seed": s.seed,
-        "tracks": s.tracks.iter().map(|t| json!({
-            "name": t.name,
-            "wave": t.wave.name(),
-            "level_db": t.level_db,
-            "notes": t.notes.iter().map(|n| json!([n.step, n.len, n.pitch, (n.vel * 100.0).round() / 100.0])).collect::<Vec<_>>(),
-        })).collect::<Vec<_>>(),
+        "tracks": s.tracks.iter().map(|t| {
+            let mut v = json!({
+                "name": t.name,
+                "wave": t.wave.name(),
+                "level_db": t.level_db,
+                "notes": t.notes.iter().map(|n| json!([n.step, n.len, n.pitch, (n.vel * 100.0).round() / 100.0])).collect::<Vec<_>>(),
+            });
+            if t.wave.is_drum() {
+                v["tune_hz"] = json!(t.tune_hz);
+                v["decay_ms"] = json!(t.decay_ms);
+            }
+            v
+        }).collect::<Vec<_>>(),
     })
 }
 
@@ -136,8 +147,17 @@ fn merge(s: &mut Song, m: &Map<String, Value>) -> Result<(), String> {
                     tr.name = n.chars().filter(|c| !c.is_control()).take(24).collect();
                 }
                 if let Some(w) = t.get("wave") {
-                    tr.wave = w.as_str().and_then(Wave::parse).ok_or_else(|| format!("tracks[{i}].wave: sine | triangle | saw | square | pluck"))?;
+                    let names = Wave::ALL.map(|w| w.name()).join(" | ");
+                    tr.set_wave(w.as_str().and_then(Wave::parse).ok_or_else(|| format!("tracks[{i}].wave: {names}"))?);
                 }
+                let num = |k: &str| -> Result<Option<f64>, String> {
+                    match t.get(k) {
+                        None | Some(Value::Null) => Ok(None),
+                        Some(v) => v.as_f64().map(Some).ok_or_else(|| format!("tracks[{i}].{k}: a number")),
+                    }
+                };
+                let (tune, decay) = (num("tune_hz")?, num("decay_ms")?);
+                tr.set_drum(tune, decay);
                 match t.get("level_db") {
                     None => {}
                     Some(Value::Null) => tr.level_db = None,
@@ -177,7 +197,15 @@ pub fn status() -> Value {
     m.insert("bars".into(), json!(BARS));
     m.insert("steps".into(), json!(STEPS));
     m.insert("octaves".into(), json!(OCTAVES));
-    m.insert("waves".into(), json!(Wave::ALL.map(|w| w.name())));
+    m.insert("waves".into(), json!(Wave::TONES.map(|w| w.name())));
+    m.insert(
+        "drums".into(),
+        json!(Wave::DRUMS.map(|w| {
+            let (tune_hz, decay_ms) = w.drum_defaults();
+            let (lo, hi) = w.tune_range();
+            json!({"wave": w.name(), "label": w.label(), "tune_hz": tune_hz, "decay_ms": decay_ms, "tune_range": [lo, hi], "decay_range": [10, 2000]})
+        })),
+    );
     v
 }
 
@@ -200,7 +228,10 @@ pub fn post(body: &Map<String, Value>) -> Result<Value, String> {
         merge(&mut song, body)?;
         if let Some(t) = body.get("toggle").and_then(|v| v.as_object()) {
             let g = |k: &str| t.get(k).and_then(|v| v.as_u64()).map(|v| v as usize);
-            let (tr, step, pitch) = (g("track").ok_or("toggle.track")?, g("step").ok_or("toggle.step")?, g("pitch").ok_or("toggle.pitch")?);
+            let tr = g("track").ok_or("toggle.track")?;
+            // A drum's hits have no pitch
+            let drum = song.tracks.get(tr).map(|t| t.wave.is_drum()).unwrap_or(false);
+            let (step, pitch) = (g("step").ok_or("toggle.step")?, if drum { 0 } else { g("pitch").ok_or("toggle.pitch")? });
             if tr >= TRACKS || step >= STEPS || pitch >= PITCHES {
                 return Err(format!("toggle: track < {TRACKS}, step < {STEPS}, pitch < {PITCHES}"));
             }
@@ -295,4 +326,82 @@ mod tests {
         merge(&mut back, json!({"tracks": [null, {"level_db": null}]}).as_object().unwrap()).unwrap();
         assert_eq!(back.tracks[1].level_db, None);
     }
+
+    #[test]
+    fn drums_read_back_and_old_songs_load() {
+        let mut s = Song::generate(9);
+        merge(&mut s, json!({"tracks": [null, null, null, null, {"tune_hz": 64, "decay_ms": 420}, {"wave": "hat_open"}]}).as_object().unwrap()).unwrap();
+        assert_eq!((s.tracks[4].tune_hz, s.tracks[4].decay_ms), (64.0, 420.0));
+        assert_eq!((s.tracks[5].wave, s.tracks[5].tune_hz), (Wave::HatOpen, 8000.0), "a new drum takes its defaults");
+        let v = song_json(&s);
+        assert_eq!(v["tracks"][4]["tune_hz"], json!(64.0));
+        assert!(v["tracks"][0].get("tune_hz").is_none(), "a tone has no tune");
+        let mut back = Song::empty();
+        merge(&mut back, v.as_object().unwrap()).unwrap();
+        assert_eq!(back, Song { seed: s.seed, ..s.clone() });
+        // A song saved before the drums: eight tones, no tune or decay anywhere
+        let old = json!({"bpm": 108.0, "base_midi": 36, "seed": 4, "tracks": [
+            {"name": "Bass", "wave": "saw", "level_db": -6.0, "notes": [[0, 3, 5, 1.0]]},
+            {"name": "Arp up", "wave": "square", "level_db": -12.0, "notes": []},
+            {"name": "Arp down", "wave": "triangle", "level_db": -8.0, "notes": []},
+            {"name": "Pad 3rd", "wave": "sine", "level_db": -10.0, "notes": []},
+            {"name": "Pad 5th", "wave": "sine", "level_db": -10.0, "notes": [[0, 16, 19, 0.6]]},
+            {"name": "Melody", "wave": "pluck", "level_db": -4.0, "notes": []},
+            {"name": "Sparkle", "wave": "sine", "level_db": -12.0, "notes": []},
+            {"name": "Stabs", "wave": "saw", "level_db": -14.0, "notes": [[2, 1, 24, 0.6]]}]});
+        let mut o = Song::empty();
+        merge(&mut o, old.as_object().unwrap()).unwrap();
+        assert!(o.tracks.iter().all(|t| !t.wave.is_drum() && t.tune_hz == 0.0));
+        assert_eq!((o.tracks[4].name.as_str(), o.tracks[4].notes.len(), o.tracks[7].wave), ("Pad 5th", 1, Wave::Saw));
+        assert!(merge(&mut o, json!({"tracks": [{"tune_hz": "high"}]}).as_object().unwrap()).is_err());
+    }
+}
+
+/// The arpeggio's flow described track by track (the SDP's a=label / a=track-name / a=i /
+/// a=synth-info): wave, level, how many notes and their range.
+pub fn describe(flow_id: &str) -> Option<wbs_plugin::services::FlowDesc> {
+    use wbs_plugin::services::{ChannelDesc, FlowDesc};
+    if flow_id != FLOW_ID {
+        return None;
+    }
+    let st = OUT.get()?.state.lock().ok()?;
+    let s = &st.song;
+    const NAMES: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+    let note = |p: usize| {
+        let m = s.base_midi as usize + p;
+        format!("{}{}", NAMES[m % 12], m as i64 / 12 - 1)
+    };
+    let slug = |t: &str| t.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' }).collect::<String>();
+    let channels = s
+        .tracks
+        .iter()
+        .enumerate()
+        .map(|(i, t)| {
+            let level = t.level_db.map(|l| format!("{l} dBFS")).unwrap_or_else(|| "muted".into());
+            if t.wave.is_drum() {
+                let voice = t.wave.label();
+                let tune = if t.tune_hz >= 1000.0 { format!("{} kHz", (t.tune_hz / 100.0).round() / 10.0) } else { format!("{} Hz", t.tune_hz.round()) };
+                let decay = format!("{} ms", t.decay_ms.round());
+                let who = if t.name.eq_ignore_ascii_case(voice) { voice.to_string() } else { format!("{} ({voice})", t.name) };
+                return ChannelDesc {
+                    label: t.name.clone(),
+                    track: format!("ARP{:02}_{}", i + 1, slug(&t.name)),
+                    info: format!("{who} at {level}, tune {tune}, decay {decay}, {} hits", t.notes.len()),
+                    params: format!("Voice={voice}; Level={level}; Tune={tune}; Decay={decay}; Hits={}", t.notes.len()),
+                };
+            }
+            let range = match (t.notes.iter().map(|n| n.pitch).min(), t.notes.iter().map(|n| n.pitch).max()) {
+                (Some(lo), Some(hi)) if lo != hi => format!(", {}-{}", note(lo), note(hi)),
+                (Some(lo), _) => format!(", {}", note(lo)),
+                _ => String::new(),
+            };
+            ChannelDesc {
+                label: t.name.clone(),
+                track: format!("ARP{:02}_{}", i + 1, slug(&t.name)),
+                info: format!("{} {} at {level}, {} notes{range}", t.name, t.wave.name(), t.notes.len()),
+                params: format!("Wave={}; Level={level}; Notes={}; BPM={}", t.wave.name(), t.notes.len(), s.bpm),
+            }
+        })
+        .collect();
+    Some(FlowDesc { source: format!("ABS-1 Bit Spitter Arpeggio, {} BPM{}", s.bpm, if s.seed != 0 { format!(", song {}", s.seed) } else { String::new() }), fault: String::new(), channels })
 }

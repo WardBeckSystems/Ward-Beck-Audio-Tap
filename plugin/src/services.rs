@@ -24,6 +24,29 @@ macro_rules! slot {
     };
 }
 
+/// One channel of a flow, described for its SDP (a=label, a=track-name, a=i, a=synth-info).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ChannelDesc {
+    /// Console label ("AES 1/2 A", "Lead")
+    pub label: String,
+    /// DAW slug, no spaces ("AES12_A_SWEEP")
+    pub track: String,
+    /// One human sentence ("Sweep 20 Hz-20 kHz at -20 dBFS")
+    pub info: String,
+    /// The generator's parameters as "Key=Value; Key=Value" (like a=mic-info)
+    pub params: String,
+}
+
+/// What a flow carries, described by the application that makes it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FlowDesc {
+    /// The source in a few words ("ABS-1 Bit Spitter 8 ch", "ABS-1 Arpeggio 120 BPM")
+    pub source: String,
+    /// The line fault in force ("Clean", "Jitter on AES 3/4"); empty when it has none
+    pub fault: String,
+    pub channels: Vec<ChannelDesc>,
+}
+
 /// One MXL flow, as other applications see it.
 #[derive(Clone, Debug, Default)]
 pub struct FlowInfo {
@@ -86,6 +109,10 @@ pub trait Mxl: Send + Sync {
     /// Are the batch's synths playing?
     fn batch_active(&self) -> bool {
         false
+    }
+    /// What a generator flow carries, channel by channel (None: not a generator flow).
+    fn describe(&self, _flow_id: &str) -> Option<FlowDesc> {
+        None
     }
 }
 slot!(Mxl, mxl, provide_mxl, MXL, NoMxl);

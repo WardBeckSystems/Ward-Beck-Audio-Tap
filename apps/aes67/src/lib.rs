@@ -425,6 +425,7 @@ pub fn sdp(
     sample_rate: u32,
     frames: usize,
     refclk: &str,
+    info: &SdpInfo,
 ) -> String {
     let host = host_v4();
     let sess = fnv(tx_id);
@@ -438,18 +439,138 @@ pub fn sdp(
         "v=0\r\n\
          o=- {sess} {version} IN IP4 {host}\r\n\
          s={name}\r\n\
-         i=Ward-Beck {by} · MXL flow {flow}\r\n\
+         i={session_i}\r\n\
          c=IN IP4 {group}/{ttl}\r\n\
          t=0 0\r\n\
          a=recvonly\r\n\
          m=audio {port} RTP/AVP {PAYLOAD_TYPE}\r\n\
+         i={media_i}\r\n\
          a=rtpmap:{PAYLOAD_TYPE} L24/{sample_rate}/{channels}\r\n\
          a=ptime:{ptime}\r\n\
          a=maxptime:{ptime}\r\n\
          a=source-filter: incl IN IP4 {group} {host}\r\n\
          a=ts-refclk:{refclk}\r\n\
-         a=mediaclk:direct=0\r\n"
+         a=mediaclk:direct=0\r\n{chans}",
+        session_i = info_line(if info.session.is_empty() { format!("Ward-Beck {by}") } else { info.session.clone() }),
+        media_i = info_line(format!("{}MXL flow {flow} → Ward-Beck {by}", if info.routed_from.is_empty() { String::new() } else { format!("Routed from {} → ", info.routed_from) })),
+        chans = info.channels,
     )
+}
+
+/// What a transmitter's SDP says about its signal (i= lines and the per-channel block).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SdpInfo {
+    /// Session i=: "Source: … · Playing: … · Line fault: …"
+    pub session: String,
+    /// What feeds the MXL flow ("Browser Tab, POD-33 REF 1"); empty: not known
+    pub routed_from: String,
+    /// a=Channel / a=label / a=track-name / a=i / a=synth-info lines, CRLF-ended
+    pub channels: String,
+}
+
+/// One SDP text field: no line breaks, at most 240 characters.
+fn info_line(t: String) -> String {
+    let t: String = t.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    t.trim().chars().take(240).collect()
+}
+
+/// The per-channel block for channels `first .. first+n` of a described flow, numbered from 01.
+pub fn channel_lines(chans: &[services::ChannelDesc], first: usize, n: usize) -> String {
+    let mut out = String::new();
+    for (k, c) in chans.iter().skip(first).take(n).enumerate() {
+        out.push_str(&format!(
+            "a=Channel:{:02}\r\na=label:{}\r\na=track-name:{}\r\na=i:{}\r\n{}",
+            k + 1,
+            info_line(c.label.clone()),
+            info_line(c.track.replace(' ', "_")),
+            info_line(c.info.clone()),
+            if c.params.is_empty() { String::new() } else { format!("a=synth-info:{}\r\n", info_line(c.params.clone())) }
+        ));
+    }
+    out
+}
+
+/// SAP carries one datagram: past this the per-channel block stays on RTSP / the API only.
+const SAP_SDP_MAX: usize = 1200;
+
+/// The SDP SAP announces: the whole one, or without its channel block when that is too big.
+fn sap_sdp(sdp: &str) -> &str {
+    if sdp.len() <= SAP_SDP_MAX {
+        return sdp;
+    }
+    sdp.find("a=Channel:").map(|i| &sdp[..i]).unwrap_or(sdp)
+}
+
+/// What XTM says feeds each MXL flow (POST /api/aes67 {"routed_from": {flow: [inputs]}}).
+fn routed() -> &'static Mutex<std::collections::HashMap<String, Vec<String>>> {
+    static R: OnceLock<Mutex<std::collections::HashMap<String, Vec<String>>>> = OnceLock::new();
+    R.get_or_init(Default::default)
+}
+
+/// The song the browser plays (MPRIS: "Artist - Title"), refreshed by the info watcher.
+fn song() -> &'static Mutex<String> {
+    static S: OnceLock<Mutex<String>> = OnceLock::new();
+    S.get_or_init(Default::default)
+}
+
+/// The SDP info for a transmitter of `flow` (channels first..first+n), its network quality `q`.
+fn sdp_info(spec: &Spec, q: Quality) -> SdpInfo {
+    let desc = services::mxl().describe(&spec.flow);
+    let from = routed().lock().unwrap().get(&spec.flow).cloned().unwrap_or_default();
+    let mut parts = vec![format!("Source: {}", desc.as_ref().map(|d| d.source.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| spec.label.clone()))];
+    if from.iter().any(|f| f.to_ascii_lowercase().contains("browser") || f.to_ascii_lowercase().contains("tab")) {
+        let sng = song().lock().unwrap().clone();
+        if !sng.is_empty() {
+            parts.push(format!("Playing: {sng}"));
+        }
+    }
+    if let Some(f) = desc.as_ref().map(|d| d.fault.clone()).filter(|f| !f.is_empty()) {
+        parts.push(format!("Line fault: {f}"));
+    }
+    if q != Quality::Good {
+        parts.push(format!("Network: {}", q.name()));
+    }
+    SdpInfo {
+        session: parts.join(" · "),
+        routed_from: from.join(", "),
+        channels: desc.map(|d| channel_lines(&d.channels, spec.ch_first, spec.channels)).unwrap_or_default(),
+    }
+}
+
+/// The playing song from the session bus (MPRIS), the browser first: "Artist - Title".
+fn now_playing() -> String {
+    let t = Duration::from_secs(2);
+    let Some(names) = wbs_common::run_cmd(&["gdbus", "call", "--session", "--dest", "org.freedesktop.DBus", "--object-path", "/org/freedesktop/DBus", "--method", "org.freedesktop.DBus.ListNames"], t) else {
+        return String::new();
+    };
+    let mut players: Vec<String> = names.split(['\'', ',']).map(str::trim).filter(|n| n.starts_with("org.mpris.MediaPlayer2.")).map(String::from).collect();
+    players.sort_by_key(|n| !(n.contains("chrom") || n.contains("firefox") || n.contains("brave")));
+    for p in players {
+        let Some(out) = wbs_common::run_cmd(&["gdbus", "call", "--session", "--dest", &p, "--object-path", "/org/mpris/MediaPlayer2", "--method", "org.freedesktop.DBus.Properties.GetAll", "org.mpris.MediaPlayer2.Player"], t) else { continue };
+        if !out.contains("'PlaybackStatus': <'Playing'>") {
+            continue;
+        }
+        if let Some(s) = parse_mpris(&out) {
+            return s;
+        }
+    }
+    String::new()
+}
+
+/// "Artist - Title" out of a gdbus GetAll dump.
+fn parse_mpris(out: &str) -> Option<String> {
+    let grab = |key: &str| -> Option<String> {
+        let i = out.find(key)? + key.len();
+        let rest = &out[i..];
+        let q = rest.find('\'')? + 1;
+        let end = rest[q..].find('\'')?;
+        Some(rest[q..q + end].to_string()).filter(|s| !s.is_empty())
+    };
+    let title = grab("'xesam:title': <")?;
+    Some(match grab("'xesam:artist': <[") {
+        Some(a) => format!("{a} - {title}"),
+        None => title,
+    })
 }
 
 /// SAP packet (RFC 2974): v1, IPv4 origin, no auth, application/sdp payload.
@@ -558,6 +679,8 @@ struct Tx {
     started_at: Option<f64>,
     error: Arc<Mutex<Option<String>>>,
     thread: Option<JoinHandle<()>>,
+    /// The SDP info last announced (a change re-announces with a new version).
+    info: SdpInfo,
 }
 
 impl Tx {
@@ -578,6 +701,7 @@ impl Tx {
             started_at: None,
             error: Arc::new(Mutex::new(None)),
             thread: None,
+            info: SdpInfo::default(),
         }
     }
 
@@ -587,7 +711,12 @@ impl Tx {
 
     fn sdp(&self) -> String {
         let s = &self.spec;
-        sdp(&s.id, &s.flow, s.engine, &self.name, self.version, self.group, s.channels, s.sample_rate, s.frames, &refclk(services::aoip().ptp_leader()))
+        self.sdp_with(&sdp_info(s, Quality::from_u8(self.quality.load(Ordering::Relaxed))))
+    }
+
+    fn sdp_with(&self, info: &SdpInfo) -> String {
+        let s = &self.spec;
+        sdp(&s.id, &s.flow, s.engine, &self.name, self.version, self.group, s.channels, s.sample_rate, s.frames, &refclk(services::aoip().ptp_leader()), info)
     }
 
     fn json(&self) -> Value {
@@ -989,8 +1118,44 @@ fn send_sap(flow_id: &str, version: u32, sdp: &str, delete: bool) {
     }
     if let Ok(s) = multicast_socket() {
         let dest = SockAddr::from(SocketAddrV4::new(SAP_GROUP, SAP_PORT));
-        let _ = s.send_to(&sap_packet(flow_id, version, sdp, delete), &dest);
+        let _ = s.send_to(&sap_packet(flow_id, version, sap_sdp(sdp), delete), &dest);
     }
+}
+
+/// Every 3 s: the browser's song, then each running transmitter's SDP info; one that changed
+/// (routing, song, generator settings, line fault) withdraws its announcement and announces
+/// the new SDP under a new version, like a rename.
+fn ensure_info_watch() {
+    static W: OnceLock<()> = OnceLock::new();
+    W.get_or_init(|| {
+        std::thread::Builder::new()
+            .name("aes67-info".into())
+            .spawn(|| loop {
+                std::thread::sleep(Duration::from_secs(3));
+                if wbs_common::is_shutting_down() {
+                    return;
+                }
+                let any = state().lock().unwrap().txs.iter().any(|t| t.running.load(Ordering::Acquire));
+                if !any {
+                    continue;
+                }
+                let now = now_playing();
+                *song().lock().unwrap() = now;
+                let mut st = state().lock().unwrap();
+                for t in st.txs.iter_mut().filter(|t| t.running.load(Ordering::Acquire)) {
+                    let info = sdp_info(&t.spec, Quality::from_u8(t.quality.load(Ordering::Relaxed)));
+                    if info == t.info {
+                        continue;
+                    }
+                    send_sap(t.id(), t.version, &t.sdp_with(&t.info), true);
+                    t.info = info;
+                    t.version = t.version.wrapping_add(1);
+                    send_sap(t.id(), t.version, &t.sdp(), false);
+                    println!("[AES67] TX {} SDP info: {}", t.id(), t.info.session);
+                }
+            })
+            .ok();
+    });
 }
 
 /// One announcer for all running transmitters (RFC 2974 interval, simplified to 30 s).
@@ -1039,6 +1204,8 @@ fn start_tx(st: &mut State, i: usize) {
     t.impair.reset();
     t.running.store(true, Ordering::Release);
     t.started_at = Some(wbs_common::now_f64());
+    t.info = sdp_info(&t.spec, Quality::from_u8(t.quality.load(Ordering::Relaxed)));
+    ensure_info_watch();
     let c = Counters {
         running: t.running.clone(),
         packets: t.packets.clone(),
@@ -1119,6 +1286,26 @@ fn wanted_on(enabled: Option<bool>, has_name: bool, running: bool) -> Option<boo
 /// or {"all": true|false}. With none of "enabled", "name" or "quality" the named transmitter toggles;
 /// an empty (or null) name goes back to the default.
 pub fn control(body: &serde_json::Map<String, Value>) -> Result<Value, String> {
+    if let Some(m) = body.get("routed_from") {
+        let m = m.as_object().ok_or("routed_from: {flow: [inputs]}")?;
+        let mut r = routed().lock().unwrap();
+        for (flow, v) in m {
+            let list: Vec<String> = v
+                .as_array()
+                .ok_or("routed_from: each flow takes a list of inputs")?
+                .iter()
+                .filter_map(|x| x.as_str())
+                .map(|x| info_line(x.to_string()).chars().take(64).collect())
+                .filter(|x: &String| !x.is_empty())
+                .take(16)
+                .collect();
+            r.insert(flow.clone(), list);
+        }
+        if !body.contains_key("flow_id") && !body.contains_key("all") {
+            drop(r);
+            return Ok(status());
+        }
+    }
     {
         let mut st = state().lock().unwrap();
         if let Some(all) = body.get("all").and_then(|v| v.as_bool()) {
@@ -1536,7 +1723,7 @@ mod tests {
         assert_eq!(p[1], 0);
         assert!(p.windows(16).any(|w| w == b"application/sdp\0"));
         assert_eq!(sap_packet("f", 0, "", true)[0], 0x24);
-        let parsed = wbs_aoip::parse_sap(&sap_packet("f", 0, &sdp("f", "f", Engine::Native, "Master", 0, Ipv4Addr::new(239, 69, 1, 1), 2, 48000, 48, &refclk(None)), false)).unwrap();
+        let parsed = wbs_aoip::parse_sap(&sap_packet("f", 0, &sdp("f", "f", Engine::Native, "Master", 0, Ipv4Addr::new(239, 69, 1, 1), 2, 48000, 48, &refclk(None), &SdpInfo::default()), false)).unwrap();
         assert_eq!(parsed["sdp"]["multicast_ip"], "239.69.1.1");
         assert_eq!(parsed["sdp"]["port"], 5004);
     }
@@ -1548,10 +1735,11 @@ mod tests {
 
     #[test]
     fn sdp_name_and_version() {
-        let s = sdp("wbs-flow-ref-tone", "wbs-flow-ref-tone", Engine::Native, "Studio A Tone", 3, Ipv4Addr::new(239, 69, 1, 2), 2, 48000, 48, &refclk(None));
+        let s = sdp("wbs-flow-ref-tone", "wbs-flow-ref-tone", Engine::Native, "Studio A Tone", 3, Ipv4Addr::new(239, 69, 1, 2), 2, 48000, 48, &refclk(None), &SdpInfo::default());
         let line = |k: &str| s.lines().find(|l| l.starts_with(k)).unwrap().to_string();
         assert_eq!(line("s="), "s=Studio A Tone");
-        assert_eq!(line("i="), "i=Ward-Beck AES67 · MXL flow wbs-flow-ref-tone");
+        assert_eq!(line("i="), "i=Ward-Beck AES67");
+        assert!(s.contains("m=audio 5004 RTP/AVP 96\r\ni=MXL flow wbs-flow-ref-tone → Ward-Beck AES67\r\n"), "{s}");
         let o = line("o=");
         let o: Vec<&str> = o.split(' ').collect();
         assert_eq!(o[1], fnv("wbs-flow-ref-tone").to_string());
@@ -1562,8 +1750,9 @@ mod tests {
 
     #[test]
     fn wide_odd_rate_and_twin_sdps() {
-        let s = sdp("wbs-flow-bit-spitter-16@125us.gst", "wbs-flow-bit-spitter-16", Engine::Gst, "BS", 0, Ipv4Addr::new(239, 69, 1, 116), 16, 48000, 6, &refclk(None));
-        assert!(s.contains("i=Ward-Beck ipMXL-67-30-gst · MXL flow wbs-flow-bit-spitter-16\r\n"), "{s}");
+        let s = sdp("wbs-flow-bit-spitter-16@125us.gst", "wbs-flow-bit-spitter-16", Engine::Gst, "BS", 0, Ipv4Addr::new(239, 69, 1, 116), 16, 48000, 6, &refclk(None), &SdpInfo::default());
+        assert!(s.contains("i=Ward-Beck ipMXL-67-30-gst\r\n"), "{s}");
+        assert!(s.contains("i=MXL flow wbs-flow-bit-spitter-16 → Ward-Beck ipMXL-67-30-gst\r\n"), "{s}");
         assert!(s.contains("a=rtpmap:96 L24/48000/16\r\na=ptime:0.125\r\na=maxptime:0.125\r\n"), "{s}");
         assert_eq!(ptime_text(48, 44100), "1.08844");
         assert_eq!(ptime_text(96, 88200), "1.08844");
@@ -1774,5 +1963,47 @@ mod tests {
             assert!(v.windows(2).any(|w| w[1] < w[0]), "{name}: something out of order");
             assert!(v.windows(2).any(|w| w[1] == w[0]), "{name}: something doubled");
         }
+    }
+}
+
+#[cfg(test)]
+mod info_tests {
+    use super::*;
+    use wbs_plugin::services::ChannelDesc;
+
+    #[test]
+    fn i_lines_and_channel_block() {
+        let ch = |l: &str| ChannelDesc { label: l.into(), track: format!("{l} X"), info: format!("{l} sweep"), params: "Pattern=sweep".into() };
+        let info = SdpInfo {
+            session: "Source: ABS-1 · Playing: Zara Larsson - Midnight Sun · Line fault: Clean".into(),
+            routed_from: "Browser Tab".into(),
+            channels: channel_lines(&[ch("AES 1/2 A"), ch("AES 1/2 B"), ch("AES 3/4 A")], 1, 2),
+        };
+        let s = sdp("f", "wbs-flow-x", Engine::Native, "N", 0, Ipv4Addr::new(239, 69, 1, 1), 2, 48000, 48, &refclk(None), &info);
+        assert!(s.contains("\r\ni=Source: ABS-1 · Playing: Zara Larsson - Midnight Sun · Line fault: Clean\r\nc="), "{s}");
+        assert!(s.contains("m=audio 5004 RTP/AVP 96\r\ni=Routed from Browser Tab → MXL flow wbs-flow-x → Ward-Beck AES67\r\na=rtpmap"), "{s}");
+        // channels 2..3 of the flow, renumbered from 01
+        assert!(s.contains("a=Channel:01\r\na=label:AES 1/2 B\r\na=track-name:AES_1/2_B_X\r\na=i:AES 1/2 B sweep\r\na=synth-info:Pattern=sweep\r\na=Channel:02\r\na=label:AES 3/4 A"), "{s}");
+        assert!(!s.contains("a=Channel:03"));
+        assert!(s.ends_with("\r\n"));
+        // still parses as an AES67 stream
+        let parsed = wbs_aoip::parse_sdp(&s);
+        assert_eq!(parsed["channels"], 2, "{parsed}");
+    }
+
+    #[test]
+    fn sap_drops_a_big_channel_block() {
+        let small = "v=0\r\na=Channel:01\r\n";
+        assert_eq!(sap_sdp(small), small);
+        let big = format!("v=0\r\nm=audio\r\n{}", "a=Channel:01\r\na=i:xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\r\n".repeat(30));
+        assert_eq!(sap_sdp(&big), "v=0\r\nm=audio\r\n");
+    }
+
+    #[test]
+    fn mpris_and_text() {
+        let dump = "({'CanPlay': <true>, 'Metadata': <{'mpris:length': <int64 1>, 'xesam:album': <'Midnight Sun'>, 'xesam:artist': <['Zara Larsson']>, 'xesam:title': <'Midnight Sun'>}>, 'PlaybackStatus': <'Playing'>},)";
+        assert_eq!(parse_mpris(dump).as_deref(), Some("Zara Larsson - Midnight Sun"));
+        assert_eq!(parse_mpris("({'Metadata': <{'xesam:title': <'Only'>}>},)").as_deref(), Some("Only"));
+        assert_eq!(info_line("a\r\nb".into()), "a  b");
     }
 }
