@@ -774,6 +774,7 @@ dependencies = [
  "tiny_http",
  "wbs-aes67",
  "wbs-aoip",
+ "wbs-bluetooth",
  "wbs-cbc",
  "wbs-common",
  "wbs-diagnostics",
@@ -831,6 +832,16 @@ dependencies = [
  "wbs-plugin",
  "wbs-pyshim",
  "wbs-sys",
+]
+
+[[package]]
+name = "wbs-bluetooth"
+version = "2.2.5"
+dependencies = [
+ "serde_json",
+ "wbs-common",
+ "wbs-log",
+ "wbs-plugin",
 ]
 
 [[package]]
