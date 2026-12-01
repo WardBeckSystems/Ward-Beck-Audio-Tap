@@ -892,6 +892,7 @@ dependencies = [
  "wbs-log",
  "wbs-plugin",
  "wbs-pyshim",
+ "wbs-sys",
 ]
 
 [[package]]

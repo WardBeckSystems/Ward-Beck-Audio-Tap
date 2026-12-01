@@ -12,3 +12,4 @@ wbs-common.workspace = true
 wbs-log.workspace = true
 wbs-plugin.workspace = true
 wbs-pyshim.workspace = true
+wbs-sys.workspace = true

@@ -13,9 +13,15 @@ impl Plugin for Hardware {
     fn name(&self) -> &'static str {
         "hardware"
     }
+    /// Headphones on Cue/HP: the watcher that follows them (headphones.rs)
+    fn start(&self) {
+        crate::headphones::start();
+    }
     fn get(&self, path: &str, _query: &str) -> Option<RouteResult> {
         match path {
             "/api/hw" => Some(Ok(json_reply(&crate::status()))),
+            // Headphones on Cue/HP: who is connected, the HP knob, the ceiling (headphones.rs)
+            "/api/headphones" => Some(Ok(json_reply(&crate::headphones::status()))),
             // The system volume (the keyboard's volume keys): the XTM-4 MONITOR knob
             "/api/system_volume" => Some(Ok(json_reply(&crate::system_volume()))),
             _ => None,
@@ -30,6 +36,13 @@ impl Plugin for Hardware {
                     Ok(v) => json_reply(&v),
                     Err(e) => Reply::Json(400, py::dumps(&json!({"error": e})).into_bytes()),
                 }
+            }));
+        }
+        if path == "/api/headphones" {
+            // {"level": 0-1, "ceiling_db": -24…0, "follow": bool}
+            return Some(wbs_plugin::reply::loads_obj(body).map(|data| match crate::headphones::set(&data) {
+                Ok(v) => json_reply(&v),
+                Err(e) => Reply::Json(400, py::dumps(&json!({"error": e})).into_bytes()),
             }));
         }
         if path != "/api/hw" {
