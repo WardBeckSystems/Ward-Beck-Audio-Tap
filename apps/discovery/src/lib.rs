@@ -14,6 +14,12 @@
 //!            WBS_DISCOVERY_RTSP_PORT), the way ALC NetworX's RAVENNA-2-SAP converter
 //!            does. Kept in discovery.json beside the log.
 //!
+//!   doubles  a wrapped stream is never announced on a side where the same stream (group:port)
+//!            or the same name is already announced by someone else: it would be a double, and
+//!            on Bonjour a second record of a device's own name makes the device's record lose
+//!            its name. → is offered only for a stream missing from the other side; a wrapped
+//!            stream that turns out to be a double is withdrawn and says why. Saved wraps wait
+//!            35 s after start (a SAP round) before they are announced again.
 //!   auto     {"sap": every RAVENNA session also on SAP, "ravenna": every SAP session also
 //!            on RAVENNA, "local": a new wrapped stream on both}. A RAVENNA session waits
 //!            35 s ("W") before it is put on SAP, in case its device announces it there
@@ -33,7 +39,7 @@ pub mod plugin;
 pub mod sdp;
 pub use plugin::plug;
 
-use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
+use mdns_sd::{DaemonEvent, ServiceDaemon, ServiceEvent, ServiceInfo};
 use serde_json::{json, Map, Value};
 use socket2::{Domain, Protocol, SockAddr, Socket, Type};
 use std::collections::VecDeque;
@@ -92,7 +98,7 @@ impl Wild {
         Some(format!("{}:{}", f.group?, f.port?))
     }
 
-    fn json(&self, now: f64, wrapped: &[Wrapped]) -> Value {
+    fn json(&self, now: f64, wrapped: &[Wrapped], wild: &[Wild]) -> Value {
         let f = self.sdp.as_deref().map(sdp::facts).unwrap_or_default();
         let by = wrapped.iter().find(|w| w.from == self.key);
         json!({
@@ -111,6 +117,8 @@ impl Wild {
             "error": self.error,
             // RAV2SAP's status letters: "" not translated, "W" waiting, "A" announced
             "translated": by.map(|w| w.id.clone()),
+            // → wraps it: it has an SDP, is not wrapped, and the other side lacks it
+            "translatable": by.is_none() && self.sdp.is_some() && other_side(self, wild).is_none(),
             "state": state_letter(self, by, now),
             "sdp": self.sdp,
         })
@@ -119,7 +127,7 @@ impl Wild {
 
 fn state_letter(w: &Wild, by: Option<&Wrapped>, now: f64) -> &'static str {
     match by {
-        Some(x) if x.sap || x.ravenna => "A",
+        Some(x) if x.sap_sent || x.mdns.is_some() => "A",
         _ if w.protocol == "ravenna" && w.sdp.is_some() && now - w.first_seen < SAP_WAIT => "W",
         _ => "",
     }
@@ -141,6 +149,10 @@ pub struct Wrapped {
     pub auto: bool,
     pub version: u32,
     pub mdns: Option<String>,
+    /// A SAP announcement is out (a deletion is owed when it stops).
+    pub sap_sent: bool,
+    /// Why a wanted side is not announced: already there from someone else.
+    pub dup: Option<String>,
     pub error: Option<String>,
 }
 
@@ -164,6 +176,10 @@ impl Wrapped {
             "ptime": f.ptime,
             "sap": self.sap,
             "ravenna": self.ravenna,
+            // what is out on the wire now (a double is wanted but not sent)
+            "on_sap": self.sap_sent,
+            "on_ravenna": self.mdns.is_some(),
+            "double": self.dup,
             "auto": self.auto,
             "rtsp": self.ravenna.then(|| format!("rtsp://{}:{}/by-name/{}", wbs_net::host_v4(), rtsp_port(), sdp::pct(&self.name))),
             "error": self.error,
@@ -233,6 +249,8 @@ fn load() -> (Vec<Wrapped>, Auto, u64) {
                         auto: false,
                         version: w["version"].as_u64().unwrap_or(0) as u32,
                         mdns: None,
+                        sap_sent: false,
+                        dup: None,
                         error: None,
                     })
                 })
@@ -290,7 +308,7 @@ pub fn status() -> Value {
     let mut wild: Vec<&Wild> = st.wild.iter().collect();
     wild.sort_by(|a, b| a.protocol.cmp(b.protocol).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())));
     json!({
-        "wild": wild.iter().map(|w| w.json(now, &st.wrapped)).collect::<Vec<_>>(),
+        "wild": wild.iter().map(|w| w.json(now, &st.wrapped, &st.wild)).collect::<Vec<_>>(),
         "mine": mine,
         "wrapped": st.wrapped.iter().map(|w| w.json()).collect::<Vec<_>>(),
         "auto": {"sap": st.auto.sap, "ravenna": st.auto.ravenna, "local": st.auto.local},
@@ -333,7 +351,7 @@ fn add_wrapped(st: &mut State, text: &str, name: Option<String>, from: String, r
     let name = unique_name(st, &base, None);
     let id = format!("w{}", st.next_id);
     st.next_id += 1;
-    let w = Wrapped { id: id.clone(), sdp: sdp::rename(&h, &name), name, from, rtsp_source, sap: false, ravenna: false, auto, version: 0, mdns: None, error: None };
+    let w = Wrapped { id: id.clone(), sdp: sdp::rename(&h, &name), name, from, rtsp_source, sap: false, ravenna: false, auto, version: 0, mdns: None, sap_sent: false, dup: None, error: None };
     event(st, format!("wrapped {} as {} ({})", w.from, w.name, w.id));
     st.wrapped.push(w);
     let i = st.wrapped.len() - 1;
@@ -341,28 +359,74 @@ fn add_wrapped(st: &mut State, text: &str, name: Option<String>, from: String, r
     Ok(id)
 }
 
-/// Turn SAP / RAVENNA announcing of wrapped stream `i` on or off.
+/// The same stream already announced on the other side of `w` (SAP for a RAVENNA session,
+/// RAVENNA for a SAP one): "on RAVENNA from 10.0.0.9".
+pub fn other_side(w: &Wild, wild: &[Wild]) -> Option<String> {
+    let other = match w.protocol {
+        "sap" => "ravenna",
+        "ravenna" => "sap",
+        _ => return None,
+    };
+    let s = w.stream()?;
+    wild.iter()
+        .find(|x| x.protocol == other && (x.stream().as_deref() == Some(s.as_str()) || x.name == w.name))
+        .map(|x| format!("on {} from {}", if other == "sap" { "SAP" } else { "RAVENNA" }, x.origin_ip))
+}
+
+/// Is a wrapped stream already announced by someone else? (SAP, RAVENNA): by stream, or on
+/// RAVENNA also by name (a second Bonjour record of a name takes it from its owner).
+pub fn doubles(w: &Wrapped, wild: &[Wild]) -> (Option<String>, Option<String>) {
+    let f = sdp::facts(&w.sdp);
+    let s = f.group.zip(f.port).map(|(g, p)| format!("{g}:{p}"));
+    let on = |proto: &str, by_name: bool| {
+        wild.iter()
+            .find(|x| x.protocol == proto && ((s.is_some() && x.stream() == s) || (by_name && x.name == w.name)))
+            .map(|x| format!("already on {} from {} ({})", if proto == "sap" { "SAP" } else { "RAVENNA" }, x.origin_ip, x.name))
+    };
+    (on("sap", false), on("ravenna", true))
+}
+
+/// Puts wrapped stream `i` on the wire as wanted, minus its doubles: announces, withdraws.
+fn reconcile(st: &mut State, i: usize) {
+    let (sd, rd) = doubles(&st.wrapped[i], &st.wild);
+    let want_sap = st.wrapped[i].sap && sd.is_none();
+    let want_rav = st.wrapped[i].ravenna && rd.is_none();
+    let w = st.wrapped[i].clone();
+    let mut msgs = Vec::new();
+    if want_sap && !w.sap_sent {
+        send_sap(&w, false);
+        st.wrapped[i].sap_sent = true;
+        msgs.push(format!("{} announced on SAP", w.name));
+    } else if !want_sap && w.sap_sent {
+        send_sap(&w, true);
+        st.wrapped[i].sap_sent = false;
+        msgs.push(format!("{} withdrawn from SAP{}", w.name, sd.as_ref().filter(|_| w.sap).map(|d| format!(": {d}")).unwrap_or_default()));
+    }
+    if want_rav && w.mdns.is_none() {
+        bonjour_register(&mut st.wrapped[i]);
+        if st.wrapped[i].mdns.is_some() {
+            msgs.push(format!("{} announced on RAVENNA", w.name));
+        }
+    } else if !want_rav && w.mdns.is_some() {
+        bonjour_unregister(&mut st.wrapped[i]);
+        msgs.push(format!("{} withdrawn from RAVENNA{}", w.name, rd.as_ref().filter(|_| w.ravenna).map(|d| format!(": {d}")).unwrap_or_default()));
+    }
+    let dup = [sd.filter(|_| w.sap), rd.filter(|_| w.ravenna)].into_iter().flatten().collect::<Vec<_>>();
+    st.wrapped[i].dup = (!dup.is_empty()).then(|| dup.join("; "));
+    for m in msgs {
+        event(st, m);
+    }
+}
+
+/// Want SAP / RAVENNA for wrapped stream `i` on or off, then put the wire right.
 fn set_announce(st: &mut State, i: usize, sap: Option<bool>, ravenna: Option<bool>) {
     if let Some(on) = sap {
-        if st.wrapped[i].sap != on {
-            st.wrapped[i].sap = on;
-            let w = st.wrapped[i].clone();
-            send_sap(&w, !on);
-            event(st, format!("{} {} SAP", w.name, if on { "announced on" } else { "withdrawn from" }));
-        }
+        st.wrapped[i].sap = on;
     }
     if let Some(on) = ravenna {
-        if st.wrapped[i].ravenna != on {
-            st.wrapped[i].ravenna = on;
-            if on {
-                bonjour_register(&mut st.wrapped[i]);
-            } else {
-                bonjour_unregister(&mut st.wrapped[i]);
-            }
-            let n = st.wrapped[i].name.clone();
-            event(st, format!("{n} {} RAVENNA", if on { "announced on" } else { "withdrawn from" }));
-        }
+        st.wrapped[i].ravenna = on;
     }
+    reconcile(st, i);
 }
 
 fn remove_wrapped(st: &mut State, i: usize) {
@@ -414,6 +478,10 @@ pub fn control(body: &Map<String, Value>) -> Result<Value, String> {
             let text = src.sdp.clone().ok_or_else(|| format!("{} has no SDP (yet)", src.name))?;
             if let Some(dup) = st.wrapped.iter().find(|x| x.from == key) {
                 return Err(format!("{} is already wrapped as {}", src.name, dup.name));
+            }
+            // Never a double: the other side must lack it
+            if let Some(d) = other_side(&src, &st.wild) {
+                return Err(format!("{} is already {d}: wrapping it would announce it twice", src.name));
             }
             // From RAVENNA: SAP by default; from SAP: RAVENNA by default
             let (sap, rav) = (b("sap").unwrap_or(src.protocol == "ravenna"), b("ravenna").unwrap_or(src.protocol == "sap"));
@@ -604,7 +672,12 @@ fn mdns() -> Option<&'static ServiceDaemon> {
     static D: OnceLock<Option<ServiceDaemon>> = OnceLock::new();
     D.get_or_init(|| {
         match ServiceDaemon::new() {
-            Ok(d) => Some(d),
+            Ok(d) => {
+                if let Ok(rx) = d.monitor() {
+                    std::thread::Builder::new().name("discovery-mdns-names".into()).spawn(move || name_watch(rx)).ok();
+                }
+                Some(d)
+            }
             Err(e) => {
                 wbs_log::warn("Discovery", &format!("Bonjour off: {e}"));
                 None
@@ -612,6 +685,30 @@ fn mdns() -> Option<&'static ServiceDaemon> {
         }
     })
     .as_ref()
+}
+
+/// Bonjour renamed one of our records ("Stage" -> "Stage (2)"): another device owns that
+/// name. A second record of it is a double, so both go and the wrap says why.
+fn name_watch(rx: mdns_sd::Receiver<DaemonEvent>) {
+    while let Ok(ev) = rx.recv() {
+        let DaemonEvent::NameChange(c) = ev else { continue };
+        let mut st = state();
+        let Some(i) = st.wrapped.iter().position(|w| w.mdns.as_deref() == Some(c.original.as_str())) else { continue };
+        if let Some(d) = mdns() {
+            for n in [&c.original, &c.new_name] {
+                if let Ok(rx) = d.unregister(n) {
+                    let _ = rx.recv_timeout(Duration::from_millis(500));
+                }
+            }
+        }
+        st.wrapped[i].mdns = None;
+        st.wrapped[i].ravenna = false;
+        let why = format!("the name {} is taken on RAVENNA by another device", st.wrapped[i].name);
+        st.wrapped[i].dup = Some(why.clone());
+        let n = st.wrapped[i].name.clone();
+        event(&mut st, format!("{n} withdrawn from RAVENNA: {why} (Bonjour offered {})", instance_of(&c.new_name)));
+        save(&st);
+    }
 }
 
 /// "Stage A._rtsp._tcp.local." -> "Stage A".
@@ -635,12 +732,16 @@ fn browser(ty: &'static str, protocol: &'static str) {
         match ev {
             ServiceEvent::ServiceResolved(info) => {
                 let full = info.get_fullname().to_string();
-                let ip = info.get_addresses_v4().into_iter().next().map(|a| a.to_string()).unwrap_or_default();
+                let addrs = info.get_addresses_v4();
                 let port = info.get_port();
-                // Our own RAVENNA records (transmitters and wrapped streams) are not wild
-                if protocol == "ravenna" && ip == host.to_string() && (port == aes67_rtsp_port() || port == rtsp_port()) {
+                // Our own RAVENNA records (transmitters and wrapped streams) are not wild: our
+                // ports, at our address or loopback (mdns-sd also lists them on lo)
+                let ours = addrs.iter().any(|a| a.is_loopback() || *a == host);
+                if protocol == "ravenna" && ours && (port == aes67_rtsp_port() || port == rtsp_port()) {
                     continue;
                 }
+                // The LAN address first (not loopback)
+                let ip = addrs.iter().filter(|a| !a.is_loopback()).chain(addrs.iter()).next().map(|a| a.to_string()).unwrap_or_default();
                 let name = instance_of(&full);
                 let key = format!("{protocol}:{full}");
                 let rtsp = (protocol == "ravenna").then(|| format!("rtsp://{ip}:{port}/by-name/{}", sdp::pct(&name)));
@@ -844,6 +945,7 @@ pub fn auto_wanted(wild: &[Wild], wrapped: &[Wrapped], auto: Auto, now: f64) -> 
 }
 
 fn announcer() {
+    let started = now_f64();
     let mut last_sap = 0.0;
     while !wbs_common::is_shutting_down() {
         std::thread::sleep(Duration::from_secs(1));
@@ -880,9 +982,15 @@ fn announcer() {
         for i in off {
             remove_wrapped(&mut st, i);
         }
+        // Doubles come and go with the wild list; saved wraps wait a SAP round after start
+        if now - started >= SAP_WAIT {
+            for i in 0..st.wrapped.len() {
+                reconcile(&mut st, i);
+            }
+        }
         if now - last_sap >= SAP_INTERVAL {
             last_sap = now;
-            for w in st.wrapped.iter().filter(|w| w.sap) {
+            for w in st.wrapped.iter().filter(|w| w.sap_sent) {
                 send_sap(w, false);
             }
         }
@@ -894,12 +1002,13 @@ pub fn stop_all() -> Vec<String> {
     let mut st = state();
     let mut out = Vec::new();
     for i in 0..st.wrapped.len() {
-        let (s, r) = (st.wrapped[i].sap, st.wrapped[i].ravenna);
+        let (s, r) = (st.wrapped[i].sap_sent, st.wrapped[i].mdns.is_some());
         if s || r {
             out.push(format!("Discovery {}", st.wrapped[i].name));
             if s {
                 let w = st.wrapped[i].clone();
                 send_sap(&w, true);
+                st.wrapped[i].sap_sent = false;
             }
             if r {
                 bonjour_unregister(&mut st.wrapped[i]);
@@ -913,13 +1022,8 @@ pub fn stop_all() -> Vec<String> {
 pub fn start() {
     {
         let mut st = state();
-        for i in 0..st.wrapped.len() {
-            if st.wrapped[i].ravenna {
-                bonjour_register(&mut st.wrapped[i]);
-            }
-        }
         let n = st.wrapped.len();
-        event(&mut st, format!("Discovery started: {n} wrapped stream(s) restored"));
+        event(&mut st, format!("Discovery started: {n} wrapped stream(s) restored, announced after {SAP_WAIT:.0} s unless they are doubles"));
     }
     std::thread::Builder::new().name("discovery-sap".into()).spawn(sap_listener).ok();
     for (ty, p) in [(RAVENNA, "ravenna"), (NMOS, "nmos"), (DANTE, "dante")] {
@@ -963,6 +1067,34 @@ mod tests {
         assert!(auto_wanted(&w, &[], Auto::default(), 1000.0).is_empty(), "AUTO off: nothing");
         assert_eq!(state_letter(&w[0], None, 110.0), "W");
         assert_eq!(state_letter(&w[0], None, 200.0), "");
+    }
+
+    fn wrapped_of(w: &Wild) -> Wrapped {
+        Wrapped { id: "w1".into(), name: w.name.clone(), from: "sdp".into(), rtsp_source: None, sdp: w.sdp.clone().unwrap(), sap: true, ravenna: true, auto: false, version: 0, mdns: None, sap_sent: false, dup: None, error: None }
+    }
+
+    #[test]
+    fn never_a_double() {
+        // A device announcing the same stream on both sides (the 32ME, the preMO)
+        let both = vec![wild("sap:A", "sap", "239.1.1.1", 0.0), {
+            let mut r = wild("ravenna:A", "ravenna", "239.1.1.1", 0.0);
+            r.name = "Stage".into();
+            r
+        }];
+        assert!(other_side(&both[0], &both).unwrap().starts_with("on RAVENNA from"));
+        assert!(other_side(&both[1], &both).unwrap().starts_with("on SAP from"));
+        // A stream only on SAP may be wrapped onto RAVENNA
+        let only = vec![wild("sap:B", "sap", "239.1.1.2", 0.0)];
+        assert_eq!(other_side(&only[0], &only), None);
+        // A wrap of it: a SAP double (the device), RAVENNA free
+        let (s, r) = doubles(&wrapped_of(&only[0]), &only);
+        assert!(s.unwrap().starts_with("already on SAP from 10.0.0.9"));
+        assert_eq!(r, None);
+        // A RAVENNA name taken by someone else is a double even on another stream
+        let mut other = wild("ravenna:C", "ravenna", "239.9.9.9", 0.0);
+        other.name = "sap:B".into();
+        let (_, r) = doubles(&wrapped_of(&only[0]), &[other]);
+        assert!(r.is_some(), "same Bonjour name");
     }
 
     #[test]
