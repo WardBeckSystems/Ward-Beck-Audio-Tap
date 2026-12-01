@@ -2,7 +2,7 @@
 
 Research and first build, 2026-11-30.
 
-**Built (v2.2.1 workspace):** `apps/ipmxl` (GET `/api/ipmxl`); every transmitter mirrored by a GStreamer twin
+**Built (v2.2.2):** `apps/ipmxl` (GET `/api/ipmxl`); every transmitter mirrored by a GStreamer twin
 (flow id + `.gst`, group +100, "<label> (gst)", SAP + RAVENNA RTSP / Bonjour like its native one; GOOD through
 `rtpL24pay`, BAD / UGLY as Tap-made packets through `rtpstreamdepay`); the Bit Spitter's 16 channels at 125 µs (.16)
 and as 1-8 / 9-16 (.17 / .18); its 44.1 kHz 8 ch, 88.2 kHz 4 ch and 96 kHz 4 ch flows (`/api/bitspitter/8-44k1`,

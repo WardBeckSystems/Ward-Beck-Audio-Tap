@@ -225,6 +225,10 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       REPO: ${{ github.repository }}
     steps:
+      # Only for docs/releases/<tag>.md (no submodules needed here).
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: docs/releases
       - uses: actions/download-artifact@v4
         with:
           pattern: package-*
@@ -255,6 +259,10 @@ jobs:
           Built from ${GITHUB_SHA::7}.
           EOF
           sed -i 's/^          //' notes.md
+          # A tag's own announcement (docs/releases/<tag>.md) goes above the downloads.
+          if [[ "$GITHUB_REF" == refs/tags/* && -f "docs/releases/$GITHUB_REF_NAME.md" ]]; then
+            cat "docs/releases/$GITHUB_REF_NAME.md" notes.md > notes.full && mv notes.full notes.md
+          fi
       - name: Publish
         run: |
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then
