@@ -2,21 +2,29 @@
 //! Wrapped streams on NMOS: a small read-only AMWA IS-04 Node API (v1.3) and the IS-05
 //! Connection API's transport files (v1.1), on their own port (WBS_NMOS_PORT, 9012) and on
 //! every interface, so controllers on the network can reach it while the Tap's own API stays
-//! on loopback. Advertised on Bonjour as _nmos-node._tcp (peer to peer, no registry) while a
-//! wrapped stream is on NMOS.
+//! on loopback.
+//!
+//! Registered mode: when a registry announces itself (_nmos-register._tcp, api_ver v1.3,
+//! http), the node registers there (node, device, sources, flows, senders, in that order),
+//! heartbeats every 5 s (a 404 re-registers everything), re-posts what changed, deletes what
+//! went, and does not advertise itself. Peer-to-peer mode: no registry, so the node is
+//! advertised as _nmos-node._tcp instead. Checked with AMWA nmos-testing (IS-04-01).
 //!
 //! Each wrapped stream on NMOS is one source, one flow and one sender (rtp.mcast) of the
 //! node's one device; the sender's manifest_href is its SDP (IS-05 transportfile). The ids
 //! are stable: derived from the host and the wrap's id. Nothing can be changed through it.
 
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::net::Ipv4Addr;
-use std::sync::OnceLock;
-use std::time::Duration;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use crate::{sdp, Wrapped};
 
 pub const NODE_TYPE: &str = "_nmos-node._tcp.local.";
+const REGISTRY_TYPES: [&str; 2] = ["_nmos-register._tcp.local.", "_nmos-registration._tcp.local."];
+const HEARTBEAT: Duration = Duration::from_secs(5);
 
 pub fn port() -> u16 {
     std::env::var("WBS_NMOS_PORT").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(9012)
@@ -48,6 +56,24 @@ fn base() -> String {
     format!("http://{}:{}", host(), port())
 }
 
+/// The interface carrying the host address and its MAC ("aa-bb-cc-dd-ee-ff"), Linux only.
+fn iface() -> Option<(String, Option<String>)> {
+    let out = wbs_common::run_cmd(&["ip", "-o", "-4", "addr", "show"], Duration::from_secs(3))?;
+    let want = host().to_string();
+    let name = out.lines().find_map(|l| {
+        let w: Vec<&str> = l.split_whitespace().collect();
+        let i = w.iter().position(|x| *x == "inet")?;
+        (w.get(i + 1)?.split('/').next()? == want).then(|| w.get(1).map(|n| n.trim_end_matches(':').to_string()))?
+    })?;
+    let mac = std::fs::read_to_string(format!("/sys/class/net/{name}/address")).ok().map(|m| m.trim().replace(':', "-").to_lowercase());
+    Some((name, mac))
+}
+
+fn iface_cached() -> Option<(String, Option<String>)> {
+    static I: OnceLock<Option<(String, Option<String>)>> = OnceLock::new();
+    I.get_or_init(iface).clone()
+}
+
 fn node_id() -> String {
     uuid(&format!("wbs-tap-node:{}", crate::host_name()))
 }
@@ -75,7 +101,7 @@ fn node(on: &[Wrapped]) -> Value {
         "href": format!("{}/", base()), "hostname": crate::host_name(),
         "api": {"versions": ["v1.3"], "endpoints": [{"host": host().to_string(), "port": port(), "protocol": "http", "authorization": false}]},
         "caps": {}, "services": [], "clocks": [{"name": "clk0", "ref_type": "internal"}],
-        "interfaces": [],
+        "interfaces": iface_cached().map(|(n, m)| vec![json!({"chassis_id": null, "port_id": m.unwrap_or_else(|| "00-00-00-00-00-00".into()), "name": n})]).unwrap_or_default(),
     })
 }
 
@@ -117,7 +143,7 @@ fn sender(w: &Wrapped) -> Value {
         "id": s, "version": version(w.nmos_at), "label": w.name, "description": format!("wrapped from {}", w.from),
         "tags": {}, "flow_id": fl, "transport": "urn:x-nmos:transport:rtp.mcast", "device_id": device_id(),
         "manifest_href": format!("{}/x-nmos/connection/v1.1/single/senders/{s}/transportfile", base()),
-        "interface_bindings": [], "subscription": {"receiver_id": null, "active": true},
+        "interface_bindings": iface_cached().map(|(n, _)| vec![n]).unwrap_or_default(), "subscription": {"receiver_id": null, "active": true},
     })
 }
 
@@ -201,15 +227,23 @@ pub fn serving() -> Option<u16> {
                     .spawn(move || {
                         for req in srv.incoming_requests() {
                             let on = crate::nmos_on();
-                            let reply = if *req.method() != tiny_http::Method::Get {
-                                tiny_http::Response::from_string("read only").with_status_code(405)
+                            let err = |code: u16, msg: &str| {
+                                tiny_http::Response::from_string(json!({"code": code, "error": msg, "debug": null}).to_string())
+                                    .with_status_code(code)
+                                    .with_header(tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap())
+                            };
+                            let reply = if *req.method() == tiny_http::Method::Options {
+                                tiny_http::Response::from_string("").with_status_code(200)
+                                    .with_header(tiny_http::Header::from_bytes("Access-Control-Allow-Methods", "GET, OPTIONS").unwrap())
+                            } else if *req.method() != tiny_http::Method::Get && *req.method() != tiny_http::Method::Head {
+                                err(405, "read only")
                             } else {
                                 match answer(req.url(), &on) {
                                     Some(Answer::Json(v)) => tiny_http::Response::from_string(v.to_string())
                                         .with_header(tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap()),
                                     Some(Answer::Sdp(s)) => tiny_http::Response::from_string(s)
                                         .with_header(tiny_http::Header::from_bytes("Content-Type", "application/sdp").unwrap()),
-                                    None => tiny_http::Response::from_string("not found").with_status_code(404),
+                                    None => err(404, "not found"),
                                 }
                             };
                             let reply = reply.with_header(tiny_http::Header::from_bytes("Access-Control-Allow-Origin", "*").unwrap());
@@ -218,6 +252,10 @@ pub fn serving() -> Option<u16> {
                     })
                     .ok();
                 wbs_log::info("Discovery", &format!("NMOS node on :{p} (IS-04 v1.3, IS-05 v1.1, read only)"));
+                std::thread::Builder::new().name("discovery-nmos-registrar".into()).spawn(registrar).ok();
+                for ty in REGISTRY_TYPES {
+                    std::thread::Builder::new().name("discovery-nmos-registries".into()).spawn(move || browse_registries(ty)).ok();
+                }
                 Some(p)
             }
             Err(e) => {
@@ -228,7 +266,223 @@ pub fn serving() -> Option<u16> {
     })
 }
 
-/// Bonjour record of the node (registered while any stream is on NMOS).
+/// A registry heard on Bonjour.
+#[derive(Clone, Debug)]
+struct Registry {
+    url: String,
+    pri: i64,
+}
+
+fn registries() -> &'static Mutex<HashMap<String, Registry>> {
+    static R: OnceLock<Mutex<HashMap<String, Registry>>> = OnceLock::new();
+    R.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// The node's Bonjour record (peer-to-peer mode only).
+pub(crate) static NODE_MDNS: Mutex<Option<String>> = Mutex::new(None);
+/// The registry the node is registered with ("http://ip:port"), if any.
+static REGISTERED: Mutex<Option<String>> = Mutex::new(None);
+
+/// On NMOS now: registered with a registry or advertised peer to peer.
+pub fn live() -> bool {
+    REGISTERED.lock().map(|r| r.is_some()).unwrap_or(false) || NODE_MDNS.lock().map(|m| m.is_some()).unwrap_or(false)
+}
+
+/// {"mode": "registered" | "peer-to-peer" | null, "registry": url}
+pub fn mode() -> Value {
+    let reg = REGISTERED.lock().ok().and_then(|r| r.clone());
+    let peer = NODE_MDNS.lock().map(|m| m.is_some()).unwrap_or(false);
+    json!({"mode": if reg.is_some() { Some("registered") } else if peer { Some("peer-to-peer") } else { None }, "registry": reg})
+}
+
+fn browse_registries(ty: &'static str) {
+    let Some(d) = crate::mdns() else { return };
+    let Ok(rx) = d.browse(ty) else { return };
+    while let Ok(ev) = rx.recv() {
+        match ev {
+            mdns_sd::ServiceEvent::ServiceResolved(info) => {
+                let get = |k: &str| info.get_property_val_str(k).map(|v| v.to_string());
+                let v13 = get("api_ver").map(|v| v.split(',').any(|x| x.trim() == "v1.3")).unwrap_or(false);
+                let http = get("api_proto").map(|v| v == "http").unwrap_or(true);
+                let Some(ip) = info.get_addresses_v4().into_iter().find(|a| !a.is_loopback()).or_else(|| info.get_addresses_v4().into_iter().next()) else { continue };
+                if !(v13 && http) {
+                    continue;
+                }
+                let pri = get("pri").and_then(|p| p.parse().ok()).unwrap_or(100);
+                let url = format!("http://{ip}:{}", info.get_port());
+                wbs_log::info("Discovery", &format!("NMOS registry found: {url} (pri {pri})"));
+                registries().lock().unwrap().insert(info.get_fullname().to_string(), Registry { url, pri });
+            }
+            mdns_sd::ServiceEvent::ServiceRemoved(_, full) => {
+                registries().lock().unwrap().remove(&full);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Every resource of the node in registration order: (type, id, version, data).
+fn resources(on: &[Wrapped]) -> Vec<(&'static str, String, String, Value)> {
+    let mut v = Vec::new();
+    let mut push = |t: &'static str, d: Value| v.push((t, d["id"].as_str().unwrap_or("").to_string(), d["version"].as_str().unwrap_or("").to_string(), d));
+    push("node", node(on));
+    push("device", device(on));
+    for w in on {
+        push("source", source(w));
+        push("flow", flow(w));
+        push("sender", sender(w));
+    }
+    v
+}
+
+/// Registers the node with the best registry heard, keeps it in step and heartbeats; with no
+/// registry the node is advertised peer to peer instead.
+fn registrar() {
+    let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(3)).build();
+    // id -> (type, version) as registered
+    let mut sent: HashMap<String, (&'static str, String)> = HashMap::new();
+    let mut current: Option<String> = None;
+    let mut failed: HashMap<String, Instant> = HashMap::new();
+    let mut last_hb = Instant::now() - HEARTBEAT;
+    // Peer to peer only after a while with no registry (none may have answered yet)
+    let mut no_registry_since: Option<Instant> = None;
+    let order = |t: &str| ["sender", "flow", "source", "device", "node"].iter().position(|x| *x == t).unwrap_or(9);
+    let mut retry_now = false;
+    loop {
+        if !std::mem::take(&mut retry_now) {
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        let on = crate::nmos_on();
+        let quitting = wbs_common::is_shutting_down();
+        // Nothing on NMOS (or quitting): leave the registry, stop advertising
+        if on.is_empty() || quitting {
+            if let Some(url) = current.take() {
+                let _ = agent.delete(&format!("{url}/x-nmos/registration/v1.3/resource/nodes/{}", node_id())).call();
+                wbs_log::info("Discovery", &format!("NMOS node left {url}"));
+            }
+            sent.clear();
+            *REGISTERED.lock().unwrap() = None;
+            if let Ok(mut m) = NODE_MDNS.lock() {
+                advertise(false, &mut m);
+            }
+            if quitting {
+                return;
+            }
+            continue;
+        }
+        if current.is_none() {
+            let mut regs: Vec<Registry> = registries().lock().unwrap().values().cloned().collect();
+            // Down the list by priority: a failed registry waits until every one has been tried
+            if !regs.is_empty() && regs.iter().all(|r| failed.contains_key(&r.url)) {
+                failed.clear();
+            }
+            regs.retain(|r| !failed.contains_key(&r.url));
+            regs.sort_by_key(|r| r.pri);
+            if let Some(r) = regs.first() {
+                // Failing over keeps what was registered: registries share their state, so the
+                // new one gets a heartbeat first, and everything again only if it answers 404
+                current = Some(r.url.clone());
+                last_hb = Instant::now() - HEARTBEAT;
+            }
+        }
+        let Some(url) = current.clone() else {
+            // Peer to peer, once no registry has been heard for 5 s
+            *REGISTERED.lock().unwrap() = None;
+            let since = *no_registry_since.get_or_insert_with(Instant::now);
+            if since.elapsed() >= Duration::from_secs(5) {
+                if let Ok(mut m) = NODE_MDNS.lock() {
+                    advertise(true, &mut m);
+                }
+            }
+            continue;
+        };
+        no_registry_since = None;
+        // A registry: v1.3 nodes do not advertise themselves
+        if let Ok(mut m) = NODE_MDNS.lock() {
+            advertise(false, &mut m);
+        }
+        let base = format!("{url}/x-nmos/registration/v1.3");
+        let mut ok = true;
+        // After a fail-over, heartbeat first: 404 means this registry does not know the node
+        if !sent.is_empty() && last_hb.elapsed() >= HEARTBEAT {
+            last_hb = Instant::now();
+            match agent.post(&format!("{base}/health/nodes/{}", node_id())).send_bytes(&[]) {
+                Ok(_) => {}
+                Err(ureq::Error::Status(404, _)) => sent.clear(),
+                Err(e) => {
+                    wbs_log::warn("Discovery", &format!("NMOS heartbeat to {url}: {e}"));
+                    ok = false;
+                }
+            }
+        }
+        let want = resources(&on);
+        for (t, id, ver, data) in want.iter().filter(|_| ok) {
+            if sent.get(id).map(|(_, v)| v == ver).unwrap_or(false) {
+                continue;
+            }
+            let fresh = *t == "node" && sent.is_empty();
+            let post = || agent.post(&format!("{base}/resource")).set("Content-Type", "application/json").send_string(&json!({"type": t, "data": data}).to_string());
+            let mut r = post();
+            // 200 (not 201) on a first registration: the registry still holds an old copy of
+            // this node. Delete it and register again.
+            if fresh && matches!(&r, Ok(resp) if resp.status() == 200) {
+                let _ = agent.delete(&format!("{base}/resource/nodes/{id}")).call();
+                r = post();
+            }
+            match r {
+                Ok(_) => {
+                    sent.insert(id.clone(), (*t, ver.clone()));
+                }
+                Err(e) => {
+                    wbs_log::warn("Discovery", &format!("NMOS register {t} at {url}: {e}"));
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        // What went: deleted, children first
+        if ok {
+            let mut gone: Vec<(String, &'static str)> =
+                sent.iter().filter(|(id, _)| !want.iter().any(|w| &w.1 == *id)).map(|(id, (t, _))| (id.clone(), *t)).collect();
+            gone.sort_by_key(|(_, t)| order(t));
+            for (id, t) in gone {
+                let _ = agent.delete(&format!("{base}/resource/{t}s/{id}")).call();
+                sent.remove(&id);
+            }
+        }
+        if ok && last_hb.elapsed() >= HEARTBEAT {
+            last_hb = Instant::now();
+            // Content-Length: 0 and no Content-Type, as the Registration API wants
+            match agent.post(&format!("{base}/health/nodes/{}", node_id())).send_bytes(&[]) {
+                Ok(_) => {}
+                Err(ureq::Error::Status(404, _)) => sent.clear(), // forgotten: register again
+                Err(e) => {
+                    wbs_log::warn("Discovery", &format!("NMOS heartbeat to {url}: {e}"));
+                    ok = false;
+                }
+            }
+        }
+        if ok {
+            // Registered and heard: the list starts from the top again next time
+            failed.clear();
+            if REGISTERED.lock().unwrap().as_deref() != Some(url.as_str()) {
+                wbs_log::info("Discovery", &format!("NMOS node registered with {url}"));
+            }
+            *REGISTERED.lock().unwrap() = Some(url.clone());
+            // Registered: v1.3 nodes do not advertise themselves
+            if let Ok(mut m) = NODE_MDNS.lock() {
+                advertise(false, &mut m);
+            }
+        } else {
+            failed.insert(url.clone(), Instant::now());
+            current = None;
+            *REGISTERED.lock().unwrap() = None;
+            retry_now = true; // the next registry at once
+        }
+    }
+}
+
+/// Bonjour record of the node (peer-to-peer mode).
 pub fn advertise(on: bool, mdns: &mut Option<String>) {
     let Some(d) = crate::mdns() else { return };
     if on && mdns.is_none() {

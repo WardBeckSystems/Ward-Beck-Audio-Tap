@@ -188,7 +188,7 @@ impl Wrapped {
             "on_sap": self.sap_sent,
             "on_ravenna": self.mdns.is_some(),
             "nmos": self.nmos,
-            "on_nmos": self.nmos && NODE_MDNS.lock().map(|m| m.is_some()).unwrap_or(false),
+            "on_nmos": self.nmos && nmos::live(),
             "nmos_sender": self.nmos.then(|| nmos::ids(self).2),
             "double": self.dup,
             "auto": self.auto,
@@ -326,7 +326,8 @@ pub fn status() -> Value {
         "wrapped": st.wrapped.iter().map(|w| w.json()).collect::<Vec<_>>(),
         "auto": {"sap": st.auto.sap, "ravenna": st.auto.ravenna, "local": st.auto.local},
         "rtsp_port": RTSP.get().copied().flatten(),
-        "nmos_port": NODE_MDNS.lock().map(|m| m.is_some()).unwrap_or(false).then(nmos::port),
+        "nmos_port": nmos::live().then(nmos::port),
+        "nmos": nmos::mode(),
         "listening": LISTENING.get().copied().unwrap_or(false),
         "dry_run": dry_run(),
         "events": st.events.iter().map(|(t, m)| json!({"t": t, "msg": m})).collect::<Vec<_>>(),
@@ -433,13 +434,11 @@ fn reconcile(st: &mut State, i: usize) {
     sync_nmos(st);
 }
 
-/// The NMOS node's Bonjour record: there while any wrapped stream is on NMOS.
-static NODE_MDNS: Mutex<Option<String>> = Mutex::new(None);
-
+/// The NMOS node (and its registrar) start with the first wrapped stream on NMOS; the
+/// registrar registers or advertises it.
 fn sync_nmos(st: &State) {
-    let on = st.wrapped.iter().any(|w| w.nmos) && !dry_run();
-    if let Ok(mut m) = NODE_MDNS.lock() {
-        nmos::advertise(on, &mut m);
+    if st.wrapped.iter().any(|w| w.nmos) && !dry_run() {
+        nmos::serving();
     }
 }
 
@@ -1067,10 +1066,10 @@ fn announcer() {
 pub fn stop_all() -> Vec<String> {
     let mut st = state();
     let mut out = Vec::new();
-    if let Ok(mut m) = NODE_MDNS.lock() {
-        if m.is_some() {
-            out.push("Discovery NMOS node".into());
-        }
+    if nmos::live() {
+        out.push("Discovery NMOS node".into());
+    }
+    if let Ok(mut m) = nmos::NODE_MDNS.lock() {
         nmos::advertise(false, &mut m);
     }
     for i in 0..st.wrapped.len() {
