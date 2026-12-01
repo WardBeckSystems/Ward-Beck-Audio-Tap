@@ -464,7 +464,42 @@ pub fn start() {
         .ok();
 }
 
+/// Every output is protected by its M475A (user, 2026-12-01): a plain HW OUT link from a TAP bus
+/// (wbs_*) to an output whose M475A has no input is adopted. The M475A takes that bus at unity
+/// (the level the plain link had, its ceiling now limiting it) and the plain link goes.
+fn adopt() {
+    if wbs_common::dry_run() {
+        return;
+    }
+    let links = raw_links();
+    let present: Vec<String> = state().present.iter().map(|o| o.sink.clone()).collect();
+    for sink in present {
+        if state().outputs.get(&sink).is_some_and(|o| !o.settings.source.is_empty()) {
+            continue;
+        }
+        let Some(bus) = links.iter().find(|(b, k)| k == &sink && b.starts_with("wbs_")).map(|(b, _)| b.clone()) else { continue };
+        match crate::set(&format!("{bus}.monitor"), &sink, false) {
+            Ok(_) => {
+                let mut g = state();
+                let o = g.outputs.entry(sink.clone()).or_default();
+                o.settings.source = bus.clone();
+                o.settings.level = 1.0;
+                o.replaced = bus.clone();
+                let ceiling = o.settings.ceiling_db;
+                save(&g);
+                wbs_log::info("headphones", &format!("{sink}: M475A adopts the plain link from {bus} (unity, ceiling {ceiling} dBFS)"));
+            }
+            Err(e) => wbs_log::warn("headphones", &format!("{sink}: adopt {bus}: {e}")),
+        }
+    }
+}
+
 fn reconcile() {
+    static TICK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    // every 5 s (the module list is a pactl call): no output left on a plain link
+    if TICK.fetch_add(1, Ordering::Relaxed) % 10 == 5 {
+        adopt();
+    }
     let (code, out, _) = run_cmd(&["pactl", "-f", "json", "list", "sinks"]);
     let sinks: Vec<Value> = if code == 0 { serde_json::from_str::<Value>(&out).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default() } else { Vec::new() };
     let found = find(&sinks);
