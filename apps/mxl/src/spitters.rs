@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Ward-Beck Systems (Ward-Beck.com - Ward-Beck.ca). All rights reserved.
 //! The Bit Spitter's own flows: 1, 2, 4, 8 and 16 channels (`wbs-flow-bit-spitter-<n>`),
+//! and the odd rates (`VARIANTS`): 8 ch at 44.1 kHz, 4 ch at 88.2 kHz and 4 ch at 96 kHz
+//! (`wbs-flow-bit-spitter-<key>`, key "8-44k1" …, /api/bitspitter/<key>),
 //! each a bank of ABS-1 pairs (Generators crate, `spitter8::SpitterBank`) written straight
 //! into its MXL flow in the engine's domain. Every pair has its own source, level, tone,
 //! channel B and line fault. Each flow has its own AES67 transmitter (aes67, the Bit
@@ -37,9 +39,24 @@ pub fn flow_id(n: usize) -> String {
 pub fn label(n: usize) -> String {
     format!("ABS-1 Bit Spitter ({n} ch)")
 }
+
+/// The odd-rate spitters: (key, channels, rate). Each fits one 1500-byte packet per
+/// ~1 ms (48 frames at 44.1 kHz, 96 at 88.2 and 96 kHz).
+pub const VARIANTS: [(&str, usize, u32); 3] = [("8-44k1", 8, 44100), ("4-88k2", 4, 88200), ("4-96k", 4, 96000)];
+
+/// The flow of a spitter by key ("8" or "8-44k1").
+pub fn flow_id_of(key: &str) -> String {
+    format!("wbs-flow-bit-spitter-{key}")
+}
+
+/// "ABS-1 Bit Spitter (8 ch, 44.1 kHz)".
+fn variant_label(channels: usize, rate: u32) -> String {
+    let k = rate as f64 / 1000.0;
+    format!("ABS-1 Bit Spitter ({channels} ch, {} kHz)", if k.fract() == 0.0 { format!("{k:.0}") } else { format!("{k}") })
+}
 const SAMPLE_RATE: u32 = 48000;
 const QUANTUM: usize = 256;
-const BUFFER_LENGTH: usize = 480_000; // 10 s, like the engine's other flows
+const RING_SECONDS: usize = 10; // like the engine's other flows
 
 const PATTERNS: [&str; 8] = ["sweep", "tone", "pink", "white", "brown", "walk1s", "prbs", "minmax"];
 const CH_B: [&str; 4] = ["same", "cycle", "invert", "off"];
@@ -52,7 +69,10 @@ struct State {
 
 /// One spitter and its flow.
 pub struct SpitterOut {
+    /// "8", or a variant key ("8-44k1").
+    key: String,
     channels: usize,
+    rate: u32,
     flow: Arc<MxlFlow>,
     state: Mutex<State>,
     run: AtomicBool,
@@ -63,7 +83,13 @@ static OUTS: OnceLock<Vec<Arc<SpitterOut>>> = OnceLock::new();
 
 /// The process-wide spitters (one per size), their flows under the engine's base and domain.
 fn outs_for(base: &str, domain_id: &str) -> &'static [Arc<SpitterOut>] {
-    OUTS.get_or_init(|| SIZES.iter().map(|&n| SpitterOut::new(base, domain_id, n)).collect())
+    OUTS.get_or_init(|| {
+        SIZES
+            .iter()
+            .map(|&n| SpitterOut::new(base, domain_id, n))
+            .chain(VARIANTS.iter().map(|&(k, n, r)| SpitterOut::new_at(base, domain_id, k, n, r)))
+            .collect()
+    })
 }
 
 fn outs() -> &'static [Arc<SpitterOut>] {
@@ -71,8 +97,11 @@ fn outs() -> &'static [Arc<SpitterOut>] {
     outs_for(&e.shm_base_dir(), &e.domain_id())
 }
 
-fn out(n: usize) -> Result<&'static Arc<SpitterOut>, String> {
-    outs().iter().find(|o| o.channels == n).ok_or_else(|| format!("no {n}-channel Bit Spitter (sizes: 1, 2, 4, 8, 16)"))
+fn out(key: &str) -> Result<&'static Arc<SpitterOut>, String> {
+    outs().iter().find(|o| o.key == key).ok_or_else(|| {
+        let v: Vec<&str> = VARIANTS.iter().map(|v| v.0).collect();
+        format!("no Bit Spitter {key} (sizes: 1, 2, 4, 8, 16; rates: {})", v.join(", "))
+    })
 }
 
 /// Hook: the flows, once they exist (engine lookups, flow lists, rings).
@@ -100,28 +129,45 @@ pub fn on_engine_stop() {
 
 /// GET /api/bitspitters
 pub fn status_all() -> Value {
-    json!({"sizes": SIZES, "spitters": outs().iter().map(|o| o.status()).collect::<Vec<_>>()})
+    // "spitters" stays the 48 kHz sizes (panels key them by channel count); the odd rates
+    // are listed apart.
+    let (sizes, odd): (Vec<_>, Vec<_>) = outs().iter().partition(|o| o.rate == SAMPLE_RATE && o.key == o.channels.to_string());
+    json!({
+        "sizes": SIZES,
+        "spitters": sizes.iter().map(|o| o.status()).collect::<Vec<_>>(),
+        "variants": odd.iter().map(|o| o.status()).collect::<Vec<_>>(),
+    })
 }
 
-/// GET /api/bitspitter/<n>
-pub fn status(n: usize) -> Result<Value, String> {
-    Ok(out(n)?.status())
+/// GET /api/bitspitter/<key>
+pub fn status(key: &str) -> Result<Value, String> {
+    Ok(out(key)?.status())
 }
 
-/// POST /api/bitspitter/<n>
-pub fn post(n: usize, body: &Map<String, Value>) -> Result<Value, String> {
-    let o = out(n)?;
+/// POST /api/bitspitter/<key>
+pub fn post(key: &str, body: &Map<String, Value>) -> Result<Value, String> {
+    let o = out(key)?;
     o.apply(body)?;
     Ok(o.status())
 }
 
 impl SpitterOut {
     fn new(base: &str, domain_id: &str, channels: usize) -> Arc<SpitterOut> {
+        Self::build(base, domain_id, channels.to_string(), &label(channels), channels, SAMPLE_RATE)
+    }
+
+    fn new_at(base: &str, domain_id: &str, key: &str, channels: usize, rate: u32) -> Arc<SpitterOut> {
+        Self::build(base, domain_id, key.to_string(), &variant_label(channels, rate), channels, rate)
+    }
+
+    fn build(base: &str, domain_id: &str, key: String, label: &str, channels: usize, rate: u32) -> Arc<SpitterOut> {
         Arc::new(SpitterOut {
-            channels,
             flow: Arc::new(MxlFlow::new(
-                base, domain_id, &flow_id(channels), &label(channels), SAMPLE_RATE, channels, BUFFER_LENGTH, QUANTUM, "generator",
+                base, domain_id, &flow_id_of(&key), label, rate, channels, rate as usize * RING_SECONDS, QUANTUM, "generator",
             )),
+            key,
+            channels,
+            rate,
             state: Mutex::new(State { active: false, pairs: vec![Pair8::default(); pairs_for(channels)] }),
             run: AtomicBool::new(false),
             thread: Mutex::new(None),
@@ -139,8 +185,9 @@ impl SpitterOut {
             "running": self.running(),
             "flow_id": self.flow.flow_id,
             "label": self.flow.label,
+            "key": self.key,
             "channel_count": self.channels,
-            "sample_rate": SAMPLE_RATE,
+            "sample_rate": self.rate,
             "pairs": st.pairs.iter().map(pair_json).collect::<Vec<_>>(),
         })
     }
@@ -204,9 +251,9 @@ impl SpitterOut {
 
     fn worker(&self) {
         let mut pairs = self.state.lock().unwrap().pairs.clone();
-        let mut synth = SpitterBank::new(&pairs, self.channels, SAMPLE_RATE as f64);
+        let mut synth = SpitterBank::new(&pairs, self.channels, self.rate as f64);
         let mut buf: Vec<Vec<f64>> = Vec::new();
-        let interval = QUANTUM as f64 / SAMPLE_RATE as f64;
+        let interval = QUANTUM as f64 / self.rate as f64;
         let start = Instant::now();
         let mut k = 0u64;
         while self.run.load(Ordering::Acquire) && !util::is_shutting_down() {
@@ -431,6 +478,22 @@ mod tests {
             assert!(o.apply(&obj(json!({"pairs": too_many}))).is_err());
             o.apply(&obj(json!({"active": false}))).unwrap();
         }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn odd_rates_play_at_their_rate() {
+        let base = scratch("rates");
+        for &(k, n, r) in &VARIANTS {
+            let o = SpitterOut::new_at(&base, "dom", k, n, r);
+            let s = o.status();
+            assert_eq!((s["key"].as_str(), s["sample_rate"].as_u64(), s["channel_count"].as_u64()), (Some(k), Some(r as u64), Some(n as u64)));
+            assert_eq!(s["flow_id"], format!("wbs-flow-bit-spitter-{k}"));
+            assert_eq!(o.flow.sample_rate, r);
+            assert_eq!(o.flow.buffer_length, r as usize * 10);
+        }
+        assert_eq!(variant_label(8, 44100), "ABS-1 Bit Spitter (8 ch, 44.1 kHz)");
+        assert_eq!(variant_label(4, 96000), "ABS-1 Bit Spitter (4 ch, 96 kHz)");
         let _ = std::fs::remove_dir_all(&base);
     }
 }

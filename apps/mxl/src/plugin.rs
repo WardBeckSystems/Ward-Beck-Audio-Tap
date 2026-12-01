@@ -97,7 +97,7 @@ impl Plugin for Mxl {
             "/api/mxl" => Ok(json_reply(&engine().get_telemetry())),
             "/api/mxl/rings" => rings(query),
             "/api/bitspitters" => Ok(json_reply(&crate::spitters::status_all())),
-            p if spitter_size(p).is_some() => match crate::spitters::status(spitter_size(p).unwrap()) {
+            p if spitter_size(p).is_some() => match crate::spitters::status(&spitter_size(p).unwrap()) {
                 Ok(v) => Ok(json_reply(&v)),
                 Err(e) => Ok(json_error(404, &e)),
             },
@@ -133,7 +133,7 @@ impl Plugin for Mxl {
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         match path {
             // Bit Spitter flows (1 / 2 / 4 / 8 / 16 ch): {active, pairs: [{pattern, level_db, tone_hz, ch_b, fault} × pairs]}
-            p if spitter_size(p).is_some() => Some(loads_obj(body).map(|m| match crate::spitters::post(spitter_size(p).unwrap(), &m) {
+            p if spitter_size(p).is_some() => Some(loads_obj(body).map(|m| match crate::spitters::post(&spitter_size(p).unwrap(), &m) {
                 Ok(v) => json_reply(&v),
                 Err(e) => json_error(400, &e),
             })),
@@ -150,12 +150,14 @@ impl Plugin for Mxl {
     }
 }
 
-/// /api/bitspitter/<n> -> n (and the older /api/bitspitter8 -> 8).
-fn spitter_size(path: &str) -> Option<usize> {
+/// /api/bitspitter/<key> -> key: a size ("8") or an odd rate ("8-44k1"); the older
+/// /api/bitspitter8 is "8".
+fn spitter_size(path: &str) -> Option<String> {
     if path == "/api/bitspitter8" {
-        return Some(8);
+        return Some("8".into());
     }
-    path.strip_prefix("/api/bitspitter/")?.trim_end_matches('/').parse().ok()
+    let k = path.strip_prefix("/api/bitspitter/")?.trim_end_matches('/');
+    (!k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')).then(|| k.to_string())
 }
 
 fn flow_info_in(eng: &MxlEngine, flow_id: &str) -> Option<FlowInfo> {

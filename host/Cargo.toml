@@ -22,6 +22,7 @@ wbs-mxl.workspace = true
 wbs-patchbay.workspace = true
 wbs-receivers.workspace = true
 wbs-aoip.workspace = true
+wbs-ipmxl.workspace = true
 wbs-aes67.workspace = true
 wbs-watermark-app.workspace = true
 wbs-ntp.workspace = true

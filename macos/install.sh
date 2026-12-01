@@ -24,6 +24,15 @@ for f in README.md LICENSE uninstall.sh; do [ -f "$HERE/$f" ] && cp "$HERE/$f" "
 xattr -dr com.apple.quarantine "$DEST/ward-beck-audio-tab" 2>/dev/null || true
 echo "✔ Executable installed to: $DEST/ward-beck-audio-tab"
 
+# ipMXL-67-30-gst (optional): GStreamer runs the twin transmitters and the gst receivers.
+if command -v gst-launch-1.0 >/dev/null || [ -x /Library/Frameworks/GStreamer.framework/Versions/1.0/bin/gst-launch-1.0 ]; then
+  echo "✔ GStreamer found (ipMXL-67-30-gst)"
+elif command -v brew >/dev/null && brew install gstreamer; then
+  echo "✔ GStreamer installed with Homebrew (ipMXL-67-30-gst)"
+else
+  echo "• GStreamer not installed: the ipMXL-67-30-gst twins wait for it (brew install gstreamer, or the runtime .pkg from gstreamer.freedesktop.org)"
+fi
+
 cat > "$PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

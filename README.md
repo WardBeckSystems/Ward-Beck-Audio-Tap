@@ -194,7 +194,8 @@ answers with an inert default, so any application can be left out of a build.
 | `apps/mxl` | `/api/mxl*` (rings, waveform, binary `/pcm`, levels, slice), `/api/bitspitters`, `/api/bitspitter/<1·2·4·8·16>` | the MXL / EBU DMF shared-memory data plane |
 | `apps/receivers` | `/api/testpoint`, `/api/receiver` | the test point and the network / MoIP receivers |
 | `apps/aoip` | `/api/aoip*` | SAP / SDP, SIP, the PTP sniffer and the PTP leader |
-| `apps/aes67` | `/api/aes67` | AES67 transmitters (RTP + SAP per flow; the Bit Spitter set on .11–.15; every one GOOD / BAD / UGLY) |
+| `apps/aes67` | `/api/aes67` | AES67 transmitters (RTP + SAP + RAVENNA per flow; the Bit Spitter set on .11–.15, its 16 ch at 125 µs and as 2 × 8 on .16–.18, its 44.1 / 88.2 / 96 kHz flows on .19–.21; every one GOOD / BAD / UGLY; each mirrored by an ipMXL-67-30-gst twin on .101–.121) |
+| `apps/ipmxl` | `/api/ipmxl` | **ipMXL-67-30-gst**, the GStreamer streamer (IPMX · MXL · AES67 · ST 2110-30 · gst): the twin transmitters' and the `gst` receivers' pipelines. Optional: without GStreamer it says how to install it ([docs/ipMXL-67-30-gst.md](docs/ipMXL-67-30-gst.md)) |
 | `apps/hardware` | `/api/hw` | HW 1 / HW 2 and hardware inputs to the sound cards |
 | `apps/ntp` | `/api/ntp` | NTP status, configuration and the log of answers |
 | `apps/nmos` | `/api/nmos` | NMOS IS-04 / AoIP device discovery |

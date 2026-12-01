@@ -779,6 +779,7 @@ dependencies = [
  "wbs-diagnostics",
  "wbs-hardware",
  "wbs-inserts",
+ "wbs-ipmxl",
  "wbs-listen",
  "wbs-log",
  "wbs-mxl",
@@ -889,6 +890,19 @@ dependencies = [
  "wbs-m467",
  "wbs-plugin",
  "wbs-pyshim",
+]
+
+[[package]]
+name = "wbs-ipmxl"
+version = "2.2.1"
+dependencies = [
+ "libc",
+ "serde_json",
+ "wbs-common",
+ "wbs-log",
+ "wbs-net",
+ "wbs-plugin",
+ "wbs-sys",
 ]
 
 [[package]]

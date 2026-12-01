@@ -16,6 +16,8 @@
 //!                               packet = flow quantum (grain)
 //!   aoip  AES67 / RAVENNA RTP-> joins the SDP multicast group, decodes L24 / L16
 //!                               packet = measured RTP payload (ptime x rate)
+//!   gst   the same stream through ipMXL-67-30-gst (GStreamer: udpsrc ! rtpjitterbuffer
+//!         ! rtpL24depay, apps/ipmxl): re-orders and de-jitters; packet = SDP ptime x rate
 //!
 //! Nothing is synthesized: a point that cannot be reached reports why.
 
@@ -645,7 +647,7 @@ impl TestPoint {
         let r = match self.kind.as_str() {
             "hw" | "pw" => self.run_pipewire(),
             "mxl" => self.run_mxl(),
-            "aoip" => self.run_rtp(),
+            "aoip" | "gst" => self.run_rtp(),
             _ => {
                 self.fail(format!("'{}' points cannot be metered", self.kind), None);
                 Ok(())
@@ -864,6 +866,9 @@ impl TestPoint {
             st.group = Some(grp.clone());
             st.ring = Some(TapRing::new(channels, packet_frames, sample_rate, RING_SECONDS));
         }
+        if self.kind == "gst" {
+            return self.run_gst(&grp, port, channels, sample_rate, &enc, packet_frames);
+        }
 
         use socket2::{Domain, InterfaceIndexOrAddress, Protocol, SockAddr, Socket, Type};
         let sock = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
@@ -941,6 +946,67 @@ impl TestPoint {
             st.hint = None;
             st.fix = Value::Null;
         }
+        Ok(())
+    }
+
+    /// The stream through GStreamer: its stdout (F32LE interleaved) into the ring.
+    #[allow(clippy::too_many_arguments)]
+    fn run_gst(&self, grp: &str, port: i64, channels: usize, sample_rate: u32, enc: &str, packet_frames: usize) -> Result<(), PyErr> {
+        let group: Ipv4Addr = grp.parse().map_err(|_| PyErr { class: "OSError", msg: format!("{grp} is not an IPv4 group") })?;
+        let p = wbs_plugin::services::GstRxParams {
+            label: format!("{} {}", SLOTS[self.slot].name, self.label),
+            group,
+            port: u16::try_from(port).map_err(|_| PyErr { class: "OverflowError", msg: "port must be 0-65535".into() })?,
+            sample_rate,
+            channels,
+            encoding: enc.to_string(),
+            payload_type: None,
+            latency_ms: 10,
+        };
+        let mut pipe = wbs_plugin::services::ipmxl().rx(&p).map_err(|e| PyErr { class: "RuntimeError", msg: format!("ipMXL-67-30-gst: {e}") })?;
+        *lock(&self.child_pid) = Some(pipe.pid);
+        if self.stopped() {
+            wbs_sys::kill(pipe.pid, wbs_sys::SIGTERM);
+        }
+        {
+            let mut st = lock(&self.st);
+            st.status = "waiting".into();
+            st.source = format!("{} \u{b7} ipMXL-67-30-gst", st.source);
+        }
+        let Some(mut out) = pipe.stdout.take() else {
+            return Err(PyErr { class: "RuntimeError", msg: "ipMXL-67-30-gst: no stdout".into() });
+        };
+        let n = channels.max(1);
+        let chunk = packet_frames.max(1) * n * 4;
+        let mut raw = vec![0u8; chunk];
+        while !self.stopped() {
+            let mut got = 0;
+            while got < chunk {
+                match out.read(&mut raw[got..]) {
+                    Ok(0) => break,
+                    Ok(k) => got += k,
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                    Err(_) => break,
+                }
+            }
+            if got < 4 * n {
+                if !self.stopped() {
+                    let tail = pipe.stderr_tail.lock().map(|t| t.clone()).unwrap_or_default();
+                    self.fail(format!("ipMXL-67-30-gst ended{}", if tail.is_empty() { String::new() } else { format!(": {tail}") }), None);
+                }
+                break;
+            }
+            let got = got - got % (4 * n);
+            let mut planar = vec![Vec::with_capacity(got / (4 * n)); n];
+            for (i, b) in raw[..got].chunks_exact(4).enumerate() {
+                planar[i % n].push(f32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+            }
+            let mut s = lock(&self.st);
+            s.write_planar(self.slot, &planar);
+            s.status = "running".into();
+            s.hint = None;
+        }
+        *lock(&self.child_pid) = None;
         Ok(())
     }
 

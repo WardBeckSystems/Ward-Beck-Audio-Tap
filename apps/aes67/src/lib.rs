@@ -27,6 +27,16 @@
 //!             payloads), counted in its status ("impairments"). Set by POST
 //!             {"flow_id", "quality": "good" | "bad" | "ugly"}.
 //!
+//!   wide      the Bit Spitter's 16 channels also go out as 125 µs packets (ST 2110-30
+//!             level C, .16) and as two 8-channel halves at 1 ms (.17 ch 1-8, .18 ch 9-16):
+//!             a 16-channel 1 ms packet (2,316 bytes) is IP-fragmented, which Dante drops.
+//!   rates     the Bit Spitter's odd rates: 8 ch at 44.1 kHz (.19), 4 ch at 88.2 kHz (.20)
+//!             and 4 ch at 96 kHz (.21); 48 or 96 frames a packet (ptime 1.088 / 1 ms).
+//!   mirrors   every transmitter has an ipMXL-67-30-gst twin (apps/ipmxl): the same flow
+//!             sent by GStreamer on group .index+101 (.101 … .121), flow id + ".gst", named
+//!             "<label> (gst)", announced on SAP and RAVENNA the same way. Without
+//!             GStreamer a twin reports why and the native one carries on.
+//!
 //! Transmitters are off until asked for (POST /api/aes67, or WBS_AES67=all at start).
 //! WBS_DRY_RUN=1 builds packets but never opens a socket (unless WBS_AES67_TTL=0: host-only),
 //! and then runs no mDNS and no RTSP either.
@@ -75,7 +85,57 @@ pub const SPITTER_FLOWS: [(usize, &str); 5] = [
 pub const SPITTER_INDEX: usize = 10;
 /// The loop outs, MXL67-5 / 6 (groups .5 / .6): the receivers' AMS-81 fold-downs, 48 kHz stereo.
 pub const LOOP_OUTS: [(&str, &str); 2] = [("wbs-network-ams81", "Network loop out"), ("wbs-moip-ams81", "MoIP loop out")];
+/// The Bit Spitter's wide and odd-rate transmitters, groups .16 … .21 (by-id 16 … 21).
+pub struct Extra {
+    pub id: &'static str,
+    pub flow: &'static str,
+    /// First channel of the flow sent (0-based) and how many.
+    pub ch_first: usize,
+    pub channels: usize,
+    pub rate: u32,
+    /// Frames per packet.
+    pub frames: usize,
+    pub label: &'static str,
+}
+pub const SPITTER_EXTRA: [Extra; 6] = [
+    Extra { id: "wbs-flow-bit-spitter-16@125us", flow: "wbs-flow-bit-spitter-16", ch_first: 0, channels: 16, rate: 48000, frames: 6, label: "Bit Spitter 16 ch 125 µs" },
+    Extra { id: "wbs-flow-bit-spitter-16:1-8", flow: "wbs-flow-bit-spitter-16", ch_first: 0, channels: 8, rate: 48000, frames: 48, label: "Bit Spitter 16 ch 1-8" },
+    Extra { id: "wbs-flow-bit-spitter-16:9-16", flow: "wbs-flow-bit-spitter-16", ch_first: 8, channels: 8, rate: 48000, frames: 48, label: "Bit Spitter 16 ch 9-16" },
+    Extra { id: "wbs-flow-bit-spitter-8-44k1", flow: "wbs-flow-bit-spitter-8-44k1", ch_first: 0, channels: 8, rate: 44100, frames: 48, label: "Bit Spitter 8 ch 44.1 kHz" },
+    Extra { id: "wbs-flow-bit-spitter-4-88k2", flow: "wbs-flow-bit-spitter-4-88k2", ch_first: 0, channels: 4, rate: 88200, frames: 96, label: "Bit Spitter 4 ch 88.2 kHz" },
+    Extra { id: "wbs-flow-bit-spitter-4-96k", flow: "wbs-flow-bit-spitter-4-96k", ch_first: 0, channels: 4, rate: 96000, frames: 96, label: "Bit Spitter 4 ch 96 kHz" },
+];
+/// Group index of the first wide / odd-rate transmitter (.16).
+pub const EXTRA_INDEX: usize = SPITTER_INDEX + SPITTER_FLOWS.len();
+/// A twin's group index is its native's + 100 (.101 …); its flow id ends in ".gst".
+pub const GST_OFFSET: usize = 100;
+pub const GST_SUFFIX: &str = ".gst";
 const LOOP_ERROR: &str = "loop: receiving its own stream";
+
+/// Who puts a transmitter's packets on the wire.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Engine {
+    /// This process's own sockets.
+    Native,
+    /// The ipMXL-67-30-gst streamer (GStreamer, apps/ipmxl).
+    Gst,
+}
+
+impl Engine {
+    pub fn name(self) -> &'static str {
+        match self {
+            Engine::Native => "native",
+            Engine::Gst => "gst",
+        }
+    }
+}
+
+/// The SDP's ptime (ms) for `frames` at `rate`: "1", "0.125", "1.08844".
+pub fn ptime_text(frames: usize, rate: u32) -> String {
+    let ms = frames as f64 * 1000.0 / rate.max(1) as f64;
+    let t = format!("{ms:.5}");
+    t.trim_end_matches('0').trim_end_matches('.').to_string()
+}
 /// RAVENNA's Bonjour type: _rtsp._tcp with the _ravenna_session subtype.
 const MDNS_TYPE: &str = "_ravenna_session._sub._rtsp._tcp.local.";
 const NAME_MAX: usize = 64;
@@ -117,9 +177,15 @@ pub fn group_for(index: usize) -> Ipv4Addr {
     Ipv4Addr::new(239, 69, host[3], n)
 }
 
-/// Every group this TAP transmits on (.1 … .6, .11 … .15), whether running or not.
+/// Every native group index: .1 … .6, .11 … .21.
+fn native_indexes() -> impl Iterator<Item = usize> + Clone {
+    (0..ENGINE_FLOWS.len() + LOOP_OUTS.len()).chain(SPITTER_INDEX..EXTRA_INDEX + SPITTER_EXTRA.len())
+}
+
+/// Every group this TAP transmits on (.1 … .6, .11 … .21 and their twins .101 … .121),
+/// whether running or not.
 pub fn groups() -> Vec<Ipv4Addr> {
-    (0..ENGINE_FLOWS.len() + LOOP_OUTS.len()).chain(SPITTER_INDEX..SPITTER_INDEX + SPITTER_FLOWS.len()).map(group_for).collect()
+    native_indexes().chain(native_indexes().map(|i| i + GST_OFFSET)).map(group_for).collect()
 }
 
 /// How clean a transmitter's packets are.
@@ -194,6 +260,8 @@ impl ImpairStats {
 /// gives back what goes on the wire this millisecond (none, it, it twice, or packets
 /// held back earlier). Late packets are held 3-40 ms, past a receiver's link offset.
 pub struct Impairment {
+    /// Frames per packet (wrong timestamps are off by whole packets).
+    frames: usize,
     seed: u64,
     n: u64,
     burst: u32,
@@ -203,7 +271,12 @@ pub struct Impairment {
 
 impl Impairment {
     pub fn new(seed: u64) -> Self {
-        Impairment { seed: seed | 1, n: 0, burst: 0, held: Vec::new() }
+        Impairment { frames: PTIME_FRAMES, seed: seed | 1, n: 0, burst: 0, held: Vec::new() }
+    }
+
+    pub fn with_frames(mut self, frames: usize) -> Self {
+        self.frames = frames.max(1);
+        self
     }
 
     fn rnd(&mut self) -> f64 {
@@ -256,7 +329,7 @@ impl Impairment {
         if pkt.len() >= 12 && self.rnd() < bad_ts {
             // The RTP timestamp 1-10 ms off, either way
             let ts = u32::from_be_bytes([pkt[4], pkt[5], pkt[6], pkt[7]]);
-            let off = (self.range(1, 10) * PTIME_FRAMES as u64) as u32;
+            let off = (self.range(1, 10) * self.frames as u64) as u32;
             let ts = if self.rnd() < 0.5 { ts.wrapping_add(off) } else { ts.wrapping_sub(off) };
             pkt[4..8].copy_from_slice(&ts.to_be_bytes());
             stats.bad_timestamp.fetch_add(1, Ordering::Relaxed);
@@ -328,31 +401,40 @@ pub fn sanitize_name(raw: &str) -> Option<String> {
 /// SDP (RFC 4566 + AES67 / RFC 7273 clock attributes) for one transmitter.
 pub use wbs_net::refclk;
 
+/// `tx_id` makes the session id; `flow` is the MXL flow named in i=.
 #[allow(clippy::too_many_arguments)]
 pub fn sdp(
-    flow_id: &str,
+    tx_id: &str,
+    flow: &str,
+    engine: Engine,
     name: &str,
     version: u32,
     group: Ipv4Addr,
     channels: usize,
     sample_rate: u32,
+    frames: usize,
     refclk: &str,
 ) -> String {
     let host = host_v4();
-    let sess = fnv(flow_id);
+    let sess = fnv(tx_id);
     let (port, ttl) = (port(), ttl());
+    let ptime = ptime_text(frames, sample_rate);
+    let by = match engine {
+        Engine::Native => "AES67",
+        Engine::Gst => "ipMXL-67-30-gst",
+    };
     format!(
         "v=0\r\n\
          o=- {sess} {version} IN IP4 {host}\r\n\
          s={name}\r\n\
-         i=Ward-Beck AES67 · MXL flow {flow_id}\r\n\
+         i=Ward-Beck {by} · MXL flow {flow}\r\n\
          c=IN IP4 {group}/{ttl}\r\n\
          t=0 0\r\n\
          a=recvonly\r\n\
          m=audio {port} RTP/AVP {PAYLOAD_TYPE}\r\n\
          a=rtpmap:{PAYLOAD_TYPE} L24/{sample_rate}/{channels}\r\n\
-         a=ptime:1\r\n\
-         a=maxptime:1\r\n\
+         a=ptime:{ptime}\r\n\
+         a=maxptime:{ptime}\r\n\
          a=source-filter: incl IN IP4 {group} {host}\r\n\
          a=ts-refclk:{refclk}\r\n\
          a=mediaclk:direct=0\r\n"
@@ -371,6 +453,19 @@ pub fn sap_packet(flow_id: &str, version: u32, sdp: &str, delete: bool) -> Vec<u
     p
 }
 
+/// Interleaved big-endian 24-bit samples (the RTP payload, and the GStreamer feed).
+pub fn l24(frames: &[Vec<f32>]) -> Vec<u8> {
+    let nch = frames.first().map(|f| f.len()).unwrap_or(0);
+    let mut p = Vec::with_capacity(frames.len() * nch * 3);
+    for fr in frames {
+        for &s in fr {
+            let v = (s.clamp(-1.0, 1.0) as f64 * 8_388_607.0).round() as i32;
+            p.extend_from_slice(&v.to_be_bytes()[1..4]);
+        }
+    }
+    p
+}
+
 /// RTP packet: 12-byte header + interleaved big-endian 24-bit samples.
 pub fn rtp_packet(seq: u16, ts: u32, ssrc: u32, frames: &[Vec<f32>]) -> Vec<u8> {
     let nch = frames.first().map(|f| f.len()).unwrap_or(0);
@@ -380,12 +475,7 @@ pub fn rtp_packet(seq: u16, ts: u32, ssrc: u32, frames: &[Vec<f32>]) -> Vec<u8> 
     p.extend_from_slice(&seq.to_be_bytes());
     p.extend_from_slice(&ts.to_be_bytes());
     p.extend_from_slice(&ssrc.to_be_bytes());
-    for fr in frames {
-        for &s in fr {
-            let v = (s.clamp(-1.0, 1.0) as f64 * 8_388_607.0).round() as i32;
-            p.extend_from_slice(&v.to_be_bytes()[1..4]);
-        }
-    }
+    p.extend_from_slice(&l24(frames));
     p
 }
 
@@ -402,11 +492,41 @@ fn multicast_socket() -> std::io::Result<Socket> {
     Ok(s)
 }
 
-struct Tx {
+/// What a transmitter sends, fixed when it is made.
+#[derive(Clone, Debug)]
+struct Spec {
     /// Group index: group .index+1, RTSP by-id index+1.
     index: usize,
-    flow_id: String,
+    /// Unique per transmitter (the key in POST /api/aes67): the flow id for the
+    /// originals, "<flow>@125us" / "<flow>:1-8" for the wide ones, + ".gst" for twins.
+    id: String,
+    /// The MXL flow (or receiver fold-down) read.
+    flow: String,
     label: String,
+    ch_first: usize,
+    channels: usize,
+    sample_rate: u32,
+    /// Frames per packet.
+    frames: usize,
+    source: Source,
+    engine: Engine,
+}
+
+impl Spec {
+    /// The ipMXL-67-30-gst twin of a native transmitter.
+    fn twin(&self) -> Spec {
+        Spec {
+            index: self.index + GST_OFFSET,
+            id: format!("{}{GST_SUFFIX}", self.id),
+            label: format!("{} (gst)", self.label),
+            engine: Engine::Gst,
+            ..self.clone()
+        }
+    }
+}
+
+struct Tx {
+    spec: Spec,
     /// The SDP's s= (and the Bonjour instance name); label until renamed.
     name: String,
     /// SDP o= version: bumps on every rename.
@@ -414,9 +534,6 @@ struct Tx {
     /// Bonjour full name while registered.
     mdns: Option<String>,
     group: Ipv4Addr,
-    channels: usize,
-    sample_rate: u32,
-    source: Source,
     /// Quality as a u8 (Quality::ALL index), read by the sender every packet.
     quality: Arc<AtomicU8>,
     impair: Arc<ImpairStats>,
@@ -431,18 +548,51 @@ struct Tx {
 }
 
 impl Tx {
+    fn new(spec: Spec) -> Tx {
+        Tx {
+            name: spec.label.clone(),
+            group: group_for(spec.index),
+            spec,
+            version: 0,
+            mdns: None,
+            quality: Arc::new(AtomicU8::new(0)),
+            impair: Arc::new(ImpairStats::default()),
+            running: Arc::new(AtomicBool::new(false)),
+            packets: Arc::new(AtomicU64::new(0)),
+            underruns: Arc::new(AtomicU64::new(0)),
+            trims: Arc::new(AtomicU64::new(0)),
+            rate: Arc::new(AtomicU64::new(1.0f64.to_bits())),
+            started_at: None,
+            error: Arc::new(Mutex::new(None)),
+            thread: None,
+        }
+    }
+
+    fn id(&self) -> &str {
+        &self.spec.id
+    }
+
     fn sdp(&self) -> String {
-        sdp(&self.flow_id, &self.name, self.version, self.group, self.channels, self.sample_rate, &refclk(services::aoip().ptp_leader()))
+        let s = &self.spec;
+        sdp(&s.id, &s.flow, s.engine, &self.name, self.version, self.group, s.channels, s.sample_rate, s.frames, &refclk(services::aoip().ptp_leader()))
     }
 
     fn json(&self) -> Value {
         let on = self.running.load(Ordering::Acquire);
+        let s = &self.spec;
+        let native = s.index % GST_OFFSET;
         json!({
-            "flow_id": self.flow_id,
-            "label": self.label,
-            "loop_out": self.source == Source::LoopOut,
-            "bit_spitter_set": self.index >= SPITTER_INDEX,
-            "by_id": self.index + 1,
+            "flow_id": s.id,
+            "label": s.label,
+            "loop_out": s.source == Source::LoopOut,
+            "bit_spitter_set": native >= SPITTER_INDEX,
+            "by_id": s.index + 1,
+            "engine": s.engine.name(),
+            "profile": "aes67",
+            // The native transmitter this one mirrors (twins only).
+            "mirror_of": (s.engine == Engine::Gst).then(|| s.id.trim_end_matches(GST_SUFFIX).to_string()),
+            "source_flow": s.flow,
+            "channel_first": s.ch_first,
             "quality": Quality::from_u8(self.quality.load(Ordering::Relaxed)).name(),
             "impairments": self.impair.json(),
             "name": self.name,
@@ -454,10 +604,11 @@ impl Tx {
             "source_ip": host_v4().to_string(),
             "payload_type": PAYLOAD_TYPE,
             "encoding": "L24",
-            "sample_rate": self.sample_rate,
-            "channels": self.channels,
-            "ptime_ms": 1,
-            "ssrc": fnv(&self.flow_id),
+            "sample_rate": s.sample_rate,
+            "channels": s.channels,
+            "ptime_ms": ptime_text(s.frames, s.sample_rate).parse::<f64>().unwrap_or(1.0),
+            "frames_per_packet": s.frames,
+            "ssrc": fnv(&s.id),
             "packets": self.packets.load(Ordering::Relaxed),
             "underruns": self.underruns.load(Ordering::Relaxed),
             "trims": self.trims.load(Ordering::Relaxed),
@@ -474,48 +625,46 @@ struct State {
     sap_thread: Option<JoinHandle<()>>,
 }
 
+/// Every transmitter: the natives in group order, then their ipMXL-67-30-gst twins.
+fn specs() -> Vec<Spec> {
+    let mxl = services::mxl();
+    let spec = |index: usize, id: &str, flow: &str, label: String, ch_first: usize, channels: usize, sample_rate: u32, frames: usize, source: Source| Spec {
+        index,
+        id: id.to_string(),
+        flow: flow.to_string(),
+        label,
+        ch_first,
+        channels,
+        sample_rate,
+        frames,
+        source,
+        engine: Engine::Native,
+    };
+    let mut v: Vec<Spec> = ENGINE_FLOWS
+        .iter()
+        .enumerate()
+        .filter_map(|(i, id)| mxl.flow_info(id).map(|f| (i, f)))
+        .map(|(i, f)| spec(i, &f.flow_id, &f.flow_id, short_label(&f.label), 0, f.channel_count, f.sample_rate, PTIME_FRAMES, Source::Engine))
+        .collect();
+    // The loop outs always exist (by-id 5 / 6); they send once their receiver has audio.
+    for (k, (id, label)) in LOOP_OUTS.iter().enumerate() {
+        v.push(spec(ENGINE_FLOWS.len() + k, id, id, label.to_string(), 0, 2, 48000, PTIME_FRAMES, Source::LoopOut));
+    }
+    // The Bit Spitter's own set: always listed (the flows are made when the engine starts).
+    for (k, (n, id)) in SPITTER_FLOWS.iter().enumerate() {
+        v.push(spec(SPITTER_INDEX + k, id, id, format!("Bit Spitter {n} ch"), 0, *n, 48000, PTIME_FRAMES, Source::Engine));
+    }
+    for (k, e) in SPITTER_EXTRA.iter().enumerate() {
+        v.push(spec(EXTRA_INDEX + k, e.id, e.flow, e.label.to_string(), e.ch_first, e.channels, e.rate, e.frames, Source::Engine));
+    }
+    let twins: Vec<Spec> = v.iter().map(Spec::twin).collect();
+    v.extend(twins);
+    v
+}
+
 fn state() -> &'static Mutex<State> {
     static S: OnceLock<Mutex<State>> = OnceLock::new();
-    S.get_or_init(|| {
-        let mxl = services::mxl();
-        let tx = |index: usize, flow_id: &str, label: String, channels: usize, sample_rate: u32, source: Source| Tx {
-            index,
-            quality: Arc::new(AtomicU8::new(0)),
-            impair: Arc::new(ImpairStats::default()),
-            flow_id: flow_id.to_string(),
-            name: label.clone(),
-            label,
-            version: 0,
-            mdns: None,
-            group: group_for(index),
-            channels,
-            sample_rate,
-            source,
-            running: Arc::new(AtomicBool::new(false)),
-            packets: Arc::new(AtomicU64::new(0)),
-            underruns: Arc::new(AtomicU64::new(0)),
-            trims: Arc::new(AtomicU64::new(0)),
-            rate: Arc::new(AtomicU64::new(1.0f64.to_bits())),
-            started_at: None,
-            error: Arc::new(Mutex::new(None)),
-            thread: None,
-        };
-        let mut txs: Vec<Tx> = ENGINE_FLOWS
-            .iter()
-            .enumerate()
-            .filter_map(|(i, id)| mxl.flow_info(id).map(|f| (i, f)))
-            .map(|(i, f)| tx(i, &f.flow_id, short_label(&f.label), f.channel_count, f.sample_rate, Source::Engine))
-            .collect();
-        // The loop outs always exist (by-id 5 / 6); they send once their receiver has audio.
-        for (k, (id, label)) in LOOP_OUTS.iter().enumerate() {
-            txs.push(tx(ENGINE_FLOWS.len() + k, id, label.to_string(), 2, 48000, Source::LoopOut));
-        }
-        // The Bit Spitter's own set: always listed (the flows are made when the engine starts).
-        for (k, (n, id)) in SPITTER_FLOWS.iter().enumerate() {
-            txs.push(tx(SPITTER_INDEX + k, id, format!("Bit Spitter {n} ch"), *n, 48000, Source::Engine));
-        }
-        Mutex::new(State { txs, sap_thread: None })
-    })
+    S.get_or_init(|| Mutex::new(State { txs: specs().into_iter().map(Tx::new).collect(), sap_thread: None }))
 }
 
 /// "Ward-Beck Master Bus (Float32 Stereo)" -> "Master Bus".
@@ -535,6 +684,8 @@ pub fn status() -> Value {
         "dry_run": dry_run(),
         // The RTSP responder Bonjour points at, or null: not started yet, dry run or no port.
         "rtsp_port": RTSP.get().copied().flatten(),
+        // The ipMXL-67-30-gst streamer: is GStreamer here (the twins need it)?
+        "ipmxl": services::ipmxl().status(),
         "transmitters": st.txs.iter().map(|t| t.json()).collect::<Vec<_>>(),
     })
 }
@@ -543,13 +694,35 @@ pub fn any_running() -> bool {
     state().lock().unwrap().txs.iter().any(|t| t.running.load(Ordering::Acquire))
 }
 
-/// The sender: paces one 1 ms packet per millisecond from a queue fed by the ring.
-#[allow(clippy::too_many_arguments)]
-fn sender(
-    flow_id: String,
-    source: Source,
-    group: Ipv4Addr,
-    sample_rate: u32,
+/// Where a transmitter's packets go: a socket of its own, or an ipMXL-67-30-gst pipeline.
+enum Wire {
+    Native(Option<Socket>),
+    Gst(GstWire),
+}
+
+/// The GStreamer leg: restarted when the quality mode changes (GOOD: GStreamer packs the
+/// RTP; BAD / UGLY: the Tap packs and impairs, GStreamer sends), when the stamps are
+/// re-anchored, and after a failure (5 s later, so a missing GStreamer is not hammered).
+struct GstWire {
+    pipe: Option<services::GstPipe>,
+    stream: bool,
+    retry_at: Instant,
+}
+
+/// Interleaved frames of `channels` taken from planar f32 LE (`nch` channels × `n`
+/// frames) starting at channel `first`; channels the chunk lacks are silent.
+pub fn pick_frames(payload: &[u8], nch: usize, n: usize, first: usize, channels: usize) -> Vec<Vec<f32>> {
+    let at = |c: usize, i: usize| {
+        if c >= nch {
+            return 0.0;
+        }
+        let o = (c * n + i) * 4;
+        payload.get(o..o + 4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).unwrap_or(0.0)
+    };
+    (0..n).map(|i| (first..first + channels).map(|c| at(c, i)).collect()).collect()
+}
+
+struct Counters {
     running: Arc<AtomicBool>,
     packets: Arc<AtomicU64>,
     underruns: Arc<AtomicU64>,
@@ -558,22 +731,32 @@ fn sender(
     error: Arc<Mutex<Option<String>>>,
     quality: Arc<AtomicU8>,
     impair: Arc<ImpairStats>,
-) {
-    let sock = if dry_run() {
-        None
-    } else {
-        match multicast_socket() {
-            Ok(s) => Some(s),
+}
+
+fn set_error(error: &Mutex<Option<String>>, msg: Option<String>) {
+    *error.lock().unwrap() = msg;
+}
+
+/// The sender: paces one packet per packet time (1 ms, 125 µs, 1.088 ms …) from a queue
+/// fed by the ring.
+fn sender(spec: Spec, group: Ipv4Addr, c: Counters) {
+    let Counters { running, packets, underruns, trims, rate, error, quality, impair } = c;
+    let (flow_id, source, sample_rate, frames_pp) = (spec.flow.clone(), spec.source, spec.sample_rate.max(1), spec.frames.max(1));
+    let mut wire = match spec.engine {
+        Engine::Native if dry_run() => Wire::Native(None),
+        Engine::Native => match multicast_socket() {
+            Ok(s) => Wire::Native(Some(s)),
             Err(e) => {
-                *error.lock().unwrap() = Some(format!("socket: {e}"));
+                set_error(&error, Some(format!("socket: {e}")));
                 running.store(false, Ordering::Release);
                 return;
             }
-        }
+        },
+        Engine::Gst => Wire::Gst(GstWire { pipe: None, stream: false, retry_at: Instant::now() }),
     };
     let dest = SockAddr::from(SocketAddrV4::new(group, port()));
-    let ssrc = fnv(&flow_id);
-    let mut net = Impairment::new(ssrc as u64 ^ current_tai_ns() as u64);
+    let ssrc = fnv(&spec.id);
+    let mut net = Impairment::new(ssrc as u64 ^ current_tai_ns() as u64).with_frames(frames_pp);
     let eng = services::mxl();
     let fetch = |since: i64, max: usize| match source {
         Source::Engine => eng.flow_pcm(&flow_id, since, max),
@@ -587,22 +770,29 @@ fn sender(
     let ours = groups();
     let mut looped = false;
     let mut loop_check = Instant::now();
-    let mut queue: VecDeque<Vec<f32>> = VecDeque::with_capacity(MAX_QUEUE_FRAMES * 2);
-    let mut nch = 2usize;
+    // Queue limits in time, so every rate behaves alike: 40 ms pre-roll, 200 ms ceiling,
+    // ±10 ms before a frame slips.
+    let preroll = (sample_rate as usize * PREROLL_FRAMES / 48000).max(frames_pp * 2);
+    let max_queue = sample_rate as usize * MAX_QUEUE_FRAMES / 48000;
+    let band = sample_rate as f64 / 100.0;
+    let nch = spec.channels.max(1);
+    let mut queue: VecDeque<Vec<f32>> = VecDeque::with_capacity(max_queue * 2);
     let mut seq: u16 = (ssrc & 0xffff) as u16;
     // AES67 media clock: RTP timestamp = TAI x sample rate (mediaclk:direct=0), and the
-    // packet rate is exactly that clock (1000 packets/s). A receiver plays each packet at
-    // its timestamp + its link offset (Dante: 1-10 ms), so a stamp that lags the wire is
-    // dropped as late. The ring's writer runs on its own clock (parec follows the sound
-    // card, 1-2 % off), so the queue absorbs the difference by slipping single frames,
-    // never by moving the packet rate or the timestamps.
+    // packet rate is exactly that clock. A receiver plays each packet at its timestamp +
+    // its link offset (Dante: 1-10 ms), so a stamp that lags the wire is dropped as late.
+    // The ring's writer runs on its own clock (parec follows the sound card, 1-2 % off),
+    // so the queue absorbs the difference by slipping single frames, never by moving the
+    // packet rate or the timestamps.
     let media_now = || ((current_tai_ns() as u128 * sample_rate as u128 / 1_000_000_000) & 0xffff_ffff) as u32;
     let mut ts: u32 = 0;
     let mut primed = false;
-    let nominal = Duration::from_secs_f64(PTIME_FRAMES as f64 / sample_rate.max(1) as f64); // 1 ms
-    let target = PREROLL_FRAMES as f64;
+    let target = preroll as f64;
     let mut fill = target;
-    let mut next = Instant::now();
+    // Packet k leaves at t0 + k × frames / rate (exact, whatever the packet time).
+    let mut t0 = Instant::now();
+    let mut k: u64 = 0;
+    let due = |t0: Instant, k: u64| t0 + Duration::from_nanos((k as u128 * frames_pp as u128 * 1_000_000_000 / sample_rate as u128) as u64);
 
     while running.load(Ordering::Acquire) && !wbs_common::is_shutting_down() {
         // Loop outs: never send while the receiver takes one of our own groups.
@@ -614,7 +804,7 @@ fn sender(
                 let mut e = error.lock().unwrap();
                 if looped {
                     *e = Some(LOOP_ERROR.into());
-                    println!("[AES67] TX {flow_id}: {LOOP_ERROR}, not sending");
+                    println!("[AES67] TX {}: {LOOP_ERROR}, not sending", spec.id);
                 } else if e.as_deref() == Some(LOOP_ERROR) {
                     *e = None;
                 }
@@ -627,9 +817,8 @@ fn sender(
         }
         if let Some(chunk) = got {
             cursor = chunk.cursor;
-            nch = chunk.channels.max(1);
-            let n = if source == Source::LoopOut && chunk.sample_rate != sample_rate {
-                *error.lock().unwrap() = Some(format!("receiver at {} Hz: loop out sends {sample_rate} Hz only", chunk.sample_rate));
+            let n = if chunk.sample_rate != sample_rate {
+                set_error(&error, Some(format!("receiver at {} Hz: this transmitter sends {sample_rate} Hz only", chunk.sample_rate)));
                 0
             } else {
                 let mut e = error.lock().unwrap();
@@ -639,74 +828,136 @@ fn sender(
                 chunk.frames
             };
             if n > 0 {
-                let f32at = |c: usize, i: usize| {
-                    let o = (c * n + i) * 4;
-                    f32::from_le_bytes([chunk.payload[o], chunk.payload[o + 1], chunk.payload[o + 2], chunk.payload[o + 3]])
-                };
-                for i in 0..n {
-                    queue.push_back((0..nch).map(|c| f32at(c, i)).collect());
-                }
+                queue.extend(pick_frames(&chunk.payload, chunk.channels.max(1), n, spec.ch_first, nch));
             }
         }
-        if queue.len() > MAX_QUEUE_FRAMES {
-            let drop = queue.len() - PREROLL_FRAMES;
+        if queue.len() > max_queue {
+            let drop = queue.len() - preroll;
             queue.drain(..drop);
             trims.fetch_add(1, Ordering::Relaxed);
         }
         if !primed {
-            if queue.len() < PREROLL_FRAMES {
+            if queue.len() < preroll {
                 std::thread::sleep(Duration::from_millis(1));
                 continue;
             }
             primed = true;
-            next = Instant::now();
+            t0 = Instant::now();
+            k = 0;
             ts = media_now(); // stamped at the first send, after the pre-roll
         }
 
         // Send every packet that is due (catches up after a late wake-up).
         let now = Instant::now();
-        while next <= now {
+        while due(t0, k) <= now {
             // Frame slip: writer fast -> skip one frame, writer slow -> repeat one.
-            if fill > target + 480.0 && queue.len() > PTIME_FRAMES + 1 {
+            if fill > target + band && queue.len() > frames_pp + 1 {
                 queue.pop_front();
-            } else if fill < target - 480.0 && queue.len() >= PTIME_FRAMES {
+            } else if fill < target - band && queue.len() >= frames_pp {
                 if let Some(f) = queue.front().cloned() {
                     queue.push_front(f);
                 }
             }
-            let frames: Vec<Vec<f32>> = if queue.len() >= PTIME_FRAMES {
-                queue.drain(..PTIME_FRAMES).collect()
+            let frames: Vec<Vec<f32>> = if queue.len() >= frames_pp {
+                queue.drain(..frames_pp).collect()
             } else {
                 underruns.fetch_add(1, Ordering::Relaxed);
                 let mut f: Vec<Vec<f32>> = queue.drain(..).collect();
-                f.resize(PTIME_FRAMES, vec![0.0; nch]);
+                f.resize(frames_pp, vec![0.0; nch]);
                 f
             };
-            let pkt = rtp_packet(seq, ts, ssrc, &frames);
             let q = Quality::from_u8(quality.load(Ordering::Relaxed));
-            for pkt in net.step(q, pkt, &impair) {
-                if let Some(s) = sock.as_ref().filter(|_| !looped) {
-                    if let Err(e) = s.send_to(&pkt, &dest) {
-                        *error.lock().unwrap() = Some(format!("send: {e}"));
+            match &mut wire {
+                Wire::Native(sock) => {
+                    for pkt in net.step(q, rtp_packet(seq, ts, ssrc, &frames), &impair) {
+                        if let Some(s) = sock.as_ref().filter(|_| !looped) {
+                            if let Err(e) = s.send_to(&pkt, &dest) {
+                                set_error(&error, Some(format!("send: {e}")));
+                            }
+                        }
+                    }
+                }
+                Wire::Gst(g) => {
+                    let stream = q != Quality::Good;
+                    if g.pipe.is_some() && g.stream != stream {
+                        g.pipe = None; // GOOD <-> BAD / UGLY: the other pipeline
+                        g.retry_at = Instant::now();
+                    }
+                    if g.pipe.is_none() && Instant::now() >= g.retry_at && !dry_run() {
+                        let p = services::GstTxParams {
+                            label: spec.id.clone(),
+                            group,
+                            port: port(),
+                            ttl: ttl(),
+                            host: host_v4(),
+                            sample_rate,
+                            channels: nch,
+                            frames: frames_pp,
+                            payload_type: PAYLOAD_TYPE,
+                            ssrc,
+                            seq,
+                            timestamp: ts,
+                            rtp_stream: stream,
+                        };
+                        match services::ipmxl().tx(&p) {
+                            Ok(pipe) => {
+                                g.pipe = Some(pipe);
+                                g.stream = stream;
+                                let mut e = error.lock().unwrap();
+                                if e.as_deref().is_some_and(|m| m.starts_with("gst")) {
+                                    *e = None;
+                                }
+                            }
+                            Err(e) => {
+                                wbs_log::log_limited(wbs_log::Level::Warn, "AES67", &spec.id, Duration::from_secs(300), &format!("TX {}: {e}", spec.id));
+                                set_error(&error, Some(format!("gst: {e}")));
+                                g.retry_at = Instant::now() + Duration::from_secs(5);
+                            }
+                        }
+                    }
+                    if let Some(pipe) = g.pipe.as_mut() {
+                        let mut bytes = Vec::new();
+                        if stream {
+                            for pkt in net.step(q, rtp_packet(seq, ts, ssrc, &frames), &impair) {
+                                bytes.extend_from_slice(&(pkt.len() as u16).to_be_bytes());
+                                bytes.extend_from_slice(&pkt);
+                            }
+                        } else {
+                            bytes = l24(&frames);
+                        }
+                        // A loop out that would loop still feeds silence-free nothing: skip the write
+                        let w = if looped { Ok(()) } else { pipe.stdin.as_mut().map(|w| w.write_all(&bytes)).unwrap_or(Ok(())) };
+                        if let Err(e) = w {
+                            let tail = pipe.stderr_tail.lock().map(|t| t.clone()).unwrap_or_default();
+                            set_error(&error, Some(format!("gst: pipeline ended ({e}){}", if tail.is_empty() { String::new() } else { format!(": {tail}") })));
+                            g.pipe = None;
+                            g.retry_at = Instant::now() + Duration::from_secs(1);
+                        }
                     }
                 }
             }
             seq = seq.wrapping_add(1);
-            ts = ts.wrapping_add(PTIME_FRAMES as u32);
+            ts = ts.wrapping_add(frames_pp as u32);
             packets.fetch_add(1, Ordering::Relaxed);
             fill = 0.998 * fill + 0.002 * queue.len() as f64;
             // Reported as rate_ppm: how far the writer's clock is from the media clock
             let factor = (1.0 + 0.5 * (fill - target) / target).clamp(0.9, 1.1);
             rate.store(factor.to_bits(), Ordering::Relaxed);
-            next += nominal;
+            k += 1;
             // Keep the stamps on TAI: re-anchor if the system clock was stepped or slewed
             // more than 10 ms away from the monotonic pacing clock.
             let drift = media_now().wrapping_sub(ts) as i32;
-            if drift.unsigned_abs() > PTIME_FRAMES as u32 * 10 {
+            if drift.unsigned_abs() as f64 > band {
                 ts = media_now();
+                if let Wire::Gst(g) = &mut wire {
+                    // GStreamer counts its own stamps from the offset it started with
+                    if !g.stream {
+                        g.pipe = None;
+                    }
+                }
             }
         }
-        let wait = next.saturating_duration_since(Instant::now());
+        let wait = due(t0, k).saturating_duration_since(Instant::now());
         std::thread::sleep(wait.min(Duration::from_millis(1)));
     }
 }
@@ -732,7 +983,7 @@ fn ensure_sap_thread(st: &mut State) {
             st.txs
                 .iter()
                 .filter(|t| t.running.load(Ordering::Acquire))
-                .map(|t| (t.flow_id.clone(), t.version, t.sdp()))
+                .map(|t| (t.id().to_string(), t.version, t.sdp()))
                 .collect()
         };
         if live.is_empty() || wbs_common::is_shutting_down() {
@@ -767,19 +1018,30 @@ fn start_tx(st: &mut State, i: usize) {
     t.impair.reset();
     t.running.store(true, Ordering::Release);
     t.started_at = Some(wbs_common::now_f64());
-    let (id, src, g, sr) = (t.flow_id.clone(), t.source, t.group, t.sample_rate);
-    let (r, p, u, tr, ra, e) =
-        (t.running.clone(), t.packets.clone(), t.underruns.clone(), t.trims.clone(), t.rate.clone(), t.error.clone());
-    let (q, im) = (t.quality.clone(), t.impair.clone());
-    t.thread = Some(std::thread::spawn(move || sender(id, src, g, sr, r, p, u, tr, ra, e, q, im)));
-    println!("[AES67] TX {} -> {}:{} (L24/{}/{} 1 ms)", t.flow_id, t.group, port(), t.sample_rate, t.channels);
+    let c = Counters {
+        running: t.running.clone(),
+        packets: t.packets.clone(),
+        underruns: t.underruns.clone(),
+        trims: t.trims.clone(),
+        rate: t.rate.clone(),
+        error: t.error.clone(),
+        quality: t.quality.clone(),
+        impair: t.impair.clone(),
+    };
+    let (spec, g) = (t.spec.clone(), t.group);
+    t.thread = Some(std::thread::spawn(move || sender(spec, g, c)));
+    let s = &t.spec;
+    println!(
+        "[AES67] TX {} -> {}:{} (L24/{}/{} {} ms, {})",
+        s.id, t.group, port(), s.sample_rate, s.channels, ptime_text(s.frames, s.sample_rate), s.engine.name()
+    );
     bonjour_register(t);
     // Announce now: the announcer's next round may be up to 30 s away (it is
     // already running for the other transmitters).
     let already = st.sap_thread.as_ref().is_some_and(|h| !h.is_finished());
     if already {
         let t = &st.txs[i];
-        send_sap(&t.flow_id, t.version, &t.sdp(), false);
+        send_sap(t.id(), t.version, &t.sdp(), false);
     }
     ensure_sap_thread(st);
 }
@@ -793,8 +1055,8 @@ fn stop_tx(st: &mut State, i: usize) -> bool {
     t.started_at = None;
     bonjour_unregister(t);
     if was {
-        send_sap(&t.flow_id, t.version, &t.sdp(), true);
-        println!("[AES67] TX {} stopped", t.flow_id);
+        send_sap(t.id(), t.version, &t.sdp(), true);
+        println!("[AES67] TX {} stopped", t.id());
     }
     was
 }
@@ -804,20 +1066,20 @@ fn stop_tx(st: &mut State, i: usize) -> bool {
 /// and re-registers on Bonjour.
 fn rename_tx(st: &mut State, i: usize, name: Option<String>) {
     let t = &mut st.txs[i];
-    let name = name.unwrap_or_else(|| t.label.clone());
+    let name = name.unwrap_or_else(|| t.spec.label.clone());
     if name == t.name {
         return;
     }
     let on = t.running.load(Ordering::Acquire);
     if on {
-        send_sap(&t.flow_id, t.version, &t.sdp(), true);
+        send_sap(t.id(), t.version, &t.sdp(), true);
         bonjour_unregister(t);
     }
-    println!("[AES67] TX {} renamed {:?} -> {:?}", t.flow_id, t.name, name);
+    println!("[AES67] TX {} renamed {:?} -> {:?}", t.id(), t.name, name);
     t.name = name;
     t.version = t.version.wrapping_add(1);
     if on {
-        send_sap(&t.flow_id, t.version, &t.sdp(), false);
+        send_sap(t.id(), t.version, &t.sdp(), false);
         bonjour_register(t);
     }
 }
@@ -848,7 +1110,7 @@ pub fn control(body: &serde_json::Map<String, Value>) -> Result<Value, String> {
             }
         } else {
             let id = body.get("flow_id").and_then(|v| v.as_str()).ok_or("flow_id or all required")?;
-            let i = st.txs.iter().position(|t| t.flow_id == id).ok_or_else(|| format!("unknown flow {id}"))?;
+            let i = st.txs.iter().position(|t| t.id() == id).ok_or_else(|| format!("unknown flow {id}"))?;
             let name = match body.get("name") {
                 None => None,
                 Some(Value::Null) => Some(None),
@@ -868,7 +1130,7 @@ pub fn control(body: &serde_json::Map<String, Value>) -> Result<Value, String> {
             if let Some(q) = quality {
                 let idx = Quality::ALL.iter().position(|x| *x == q).unwrap() as u8;
                 if st.txs[i].quality.swap(idx, Ordering::AcqRel) != idx {
-                    println!("[AES67] TX {} quality {}", st.txs[i].flow_id, q.name());
+                    println!("[AES67] TX {} quality {}", st.txs[i].id(), q.name());
                 }
             }
             if let Some(n) = name {
@@ -893,7 +1155,7 @@ pub fn stop_all() -> Vec<String> {
     let mut out = Vec::new();
     for i in 0..st.txs.len() {
         if stop_tx(&mut st, i) {
-            out.push(format!("AES67 TX {}", st.txs[i].label));
+            out.push(format!("AES67 TX {}", st.txs[i].spec.label));
         }
     }
     out
@@ -971,7 +1233,7 @@ fn mdns_host() -> String {
 fn bonjour_register(t: &mut Tx) {
     let (Some(d), Some(port)) = (mdns(), rtsp_listening()) else { return };
     bonjour_unregister(t);
-    let props = [("id", (t.index + 1).to_string()), ("flow", t.flow_id.clone())];
+    let props = [("id", (t.spec.index + 1).to_string()), ("flow", t.spec.flow.clone()), ("engine", t.spec.engine.name().to_string())];
     match ServiceInfo::new(MDNS_TYPE, &t.name, &mdns_host(), host_v4().to_string(), port, &props[..]) {
         Ok(info) => {
             let full = info.get_fullname().to_string();
@@ -997,7 +1259,7 @@ fn bonjour_unregister(t: &mut Tx) {
 #[derive(Debug, PartialEq)]
 pub enum RtspTarget {
     ByName(String),
-    /// 1-based: the router's MXL67-n (1 … 6), the Bit Spitter set 11 … 15.
+    /// 1-based: the router's MXL67-n (1 … 6), the Bit Spitter set 11 … 21, twins + 100.
     ById(usize),
 }
 
@@ -1092,7 +1354,7 @@ pub fn rtsp_reply(text: &str, lookup: impl Fn(&RtspTarget) -> Option<String>) ->
 fn rtsp_lookup(t: &RtspTarget) -> Option<String> {
     let st = state().lock().unwrap();
     let tx = match t {
-        RtspTarget::ById(n) => st.txs.iter().find(|x| x.index + 1 == *n),
+        RtspTarget::ById(n) => st.txs.iter().find(|x| x.spec.index + 1 == *n),
         RtspTarget::ByName(name) => st.txs.iter().find(|x| &x.name == name),
     }?;
     tx.running.load(Ordering::Acquire).then(|| tx.sdp())
@@ -1150,7 +1412,7 @@ pub fn autostart() {
     }
     let mut st = state().lock().unwrap();
     for i in 0..st.txs.len() {
-        let id = st.txs[i].flow_id.clone();
+        let id = st.txs[i].id().to_string();
         if v == "all" || v == "1" || v.split(',').any(|x| x.trim() == id) {
             start_tx(&mut st, i);
         }
@@ -1178,7 +1440,7 @@ mod tests {
         assert_eq!(p[1], 0);
         assert!(p.windows(16).any(|w| w == b"application/sdp\0"));
         assert_eq!(sap_packet("f", 0, "", true)[0], 0x24);
-        let parsed = wbs_aoip::parse_sap(&sap_packet("f", 0, &sdp("f", "Master", 0, Ipv4Addr::new(239, 69, 1, 1), 2, 48000, &refclk(None)), false)).unwrap();
+        let parsed = wbs_aoip::parse_sap(&sap_packet("f", 0, &sdp("f", "f", Engine::Native, "Master", 0, Ipv4Addr::new(239, 69, 1, 1), 2, 48000, 48, &refclk(None)), false)).unwrap();
         assert_eq!(parsed["sdp"]["multicast_ip"], "239.69.1.1");
         assert_eq!(parsed["sdp"]["port"], 5004);
     }
@@ -1190,7 +1452,7 @@ mod tests {
 
     #[test]
     fn sdp_name_and_version() {
-        let s = sdp("wbs-flow-ref-tone", "Studio A Tone", 3, Ipv4Addr::new(239, 69, 1, 2), 2, 48000, &refclk(None));
+        let s = sdp("wbs-flow-ref-tone", "wbs-flow-ref-tone", Engine::Native, "Studio A Tone", 3, Ipv4Addr::new(239, 69, 1, 2), 2, 48000, 48, &refclk(None));
         let line = |k: &str| s.lines().find(|l| l.starts_with(k)).unwrap().to_string();
         assert_eq!(line("s="), "s=Studio A Tone");
         assert_eq!(line("i="), "i=Ward-Beck AES67 · MXL flow wbs-flow-ref-tone");
@@ -1199,6 +1461,54 @@ mod tests {
         assert_eq!(o[1], fnv("wbs-flow-ref-tone").to_string());
         assert_eq!(o[2], "3");
         assert!(s.contains("a=rtpmap:96 L24/48000/2\r\n"));
+        assert!(s.contains("a=ptime:1\r\na=maxptime:1\r\n"));
+    }
+
+    #[test]
+    fn wide_odd_rate_and_twin_sdps() {
+        let s = sdp("wbs-flow-bit-spitter-16@125us.gst", "wbs-flow-bit-spitter-16", Engine::Gst, "BS", 0, Ipv4Addr::new(239, 69, 1, 116), 16, 48000, 6, &refclk(None));
+        assert!(s.contains("i=Ward-Beck ipMXL-67-30-gst · MXL flow wbs-flow-bit-spitter-16\r\n"), "{s}");
+        assert!(s.contains("a=rtpmap:96 L24/48000/16\r\na=ptime:0.125\r\na=maxptime:0.125\r\n"), "{s}");
+        assert_eq!(ptime_text(48, 44100), "1.08844");
+        assert_eq!(ptime_text(96, 88200), "1.08844");
+        assert_eq!(ptime_text(96, 96000), "1");
+    }
+
+    #[test]
+    fn every_packet_fits_the_mtu() {
+        // AES67 / ST 2110-30: no IP fragments. 1500 - 20 IP - 8 UDP = 1472 for RTP.
+        for e in SPITTER_EXTRA.iter() {
+            assert!(12 + e.frames * e.channels * 3 <= 1472, "{}", e.id);
+        }
+        for (n, _) in SPITTER_FLOWS.iter().filter(|f| f.0 <= 8) {
+            assert!(12 + PTIME_FRAMES * n * 3 <= 1472);
+        }
+    }
+
+    #[test]
+    fn channels_picked_from_planar() {
+        // 3 channels x 2 frames, planar: c0 = [1, 2], c1 = [3, 4], c2 = [5, 6]
+        let pl: Vec<u8> = [1f32, 2., 3., 4., 5., 6.].iter().flat_map(|v| v.to_le_bytes()).collect();
+        assert_eq!(pick_frames(&pl, 3, 2, 1, 2), vec![vec![3., 5.], vec![4., 6.]]);
+        assert_eq!(pick_frames(&pl, 3, 2, 2, 2), vec![vec![5., 0.], vec![6., 0.]], "missing channels are silent");
+    }
+
+    #[test]
+    fn twins_mirror_every_native() {
+        let v = specs();
+        let natives: Vec<&Spec> = v.iter().filter(|s| s.engine == Engine::Native).collect();
+        let twins: Vec<&Spec> = v.iter().filter(|s| s.engine == Engine::Gst).collect();
+        assert_eq!(natives.len(), twins.len());
+        for (n, t) in natives.iter().zip(&twins) {
+            assert_eq!(t.index, n.index + GST_OFFSET);
+            assert_eq!(t.id, format!("{}.gst", n.id));
+            assert_eq!((t.flow.as_str(), t.channels, t.sample_rate, t.frames), (n.flow.as_str(), n.channels, n.sample_rate, n.frames));
+            assert_eq!(t.label, format!("{} (gst)", n.label));
+        }
+        let ids: std::collections::HashSet<&str> = v.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids.len(), v.len(), "transmitter ids are unique");
+        let idx: std::collections::HashSet<usize> = v.iter().map(|s| s.index).collect();
+        assert_eq!(idx.len(), v.len(), "groups are unique");
     }
 
     #[test]
@@ -1274,8 +1584,9 @@ mod tests {
     fn loop_outs() {
         assert_eq!(LOOP_OUTS.map(|l| l.0), ["wbs-network-ams81", "wbs-moip-ams81"]);
         let g = super::groups();
-        assert_eq!(g.len(), 11);
-        assert_eq!(g.iter().map(|x| x.octets()[3]).collect::<Vec<_>>(), [1, 2, 3, 4, 5, 6, 11, 12, 13, 14, 15]);
+        let native: Vec<u8> = [1, 2, 3, 4, 5, 6].into_iter().chain(11..=21).collect();
+        let want: Vec<u8> = native.iter().copied().chain(native.iter().map(|n| n + 100)).collect();
+        assert_eq!(g.iter().map(|x| x.octets()[3]).collect::<Vec<_>>(), want);
         let ours = [Ipv4Addr::new(239, 69, 7, 1), Ipv4Addr::new(239, 69, 7, 5)];
         assert!(is_loop(Some("239.69.7.5"), &ours));
         assert!(is_loop(Some(" 239.69.7.1"), &ours));

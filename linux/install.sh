@@ -32,6 +32,22 @@ else
   echo "✘ No prebuilt binary for $ARCH in this download (have: $(ls "$HERE" | grep ward-beck-audio-tab- | tr '\n' ' '))"; exit 1
 fi
 command -v pactl >/dev/null || echo "⚠ pactl not found: the Tap needs PipeWire (pipewire-pulse) or PulseAudio for its audio buses"
+
+# ipMXL-67-30-gst (optional): GStreamer runs the twin transmitters (.101 …) and the gst
+# receivers. Without it the Tap runs as before and GET /api/ipmxl says how to add it.
+if command -v gst-launch-1.0 >/dev/null; then
+  echo "✔ GStreamer $(gst-launch-1.0 --version | sed -n 's/^GStreamer //p') found (ipMXL-67-30-gst)"
+else
+  if command -v apt-get >/dev/null; then GST="apt-get install -y gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good"
+  elif command -v dnf >/dev/null; then GST="dnf install -y gstreamer1 gstreamer1-plugins-base gstreamer1-plugins-good"
+  elif command -v pacman >/dev/null; then GST="pacman -S --noconfirm gstreamer gst-plugins-base gst-plugins-good"
+  else GST=""; fi
+  if [ -n "$GST" ] && { sudo -n $GST >/dev/null 2>&1 || { [ -t 0 ] && sudo $GST; }; }; then
+    echo "✔ GStreamer installed (ipMXL-67-30-gst)"
+  else
+    echo "• GStreamer not installed: the ipMXL-67-30-gst twins wait for it${GST:+ (sudo $GST)}"
+  fi
+fi
 mkdir -p "$BIN_DIR"
 systemctl --user stop ward-beck-audio-tab.service 2>/dev/null || true
 install -m 755 "$BIN_SRC" "$BIN_DIR/ward-beck-audio-tab"

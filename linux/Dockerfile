@@ -48,10 +48,12 @@ LABEL org.opencontainers.image.title="WARD BECK TAP" \
       org.opencontainers.image.source="https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap"
 
 # pactl/parec/pacat (pulseaudio-utils), pw-dump/pw-metadata (pipewire-bin), wpctl (wireplumber),
-# amixer/aplay (alsa-utils), avahi-browse (avahi-utils), ip (iproute2), curl (healthcheck).
+# amixer/aplay (alsa-utils), avahi-browse (avahi-utils), ip (iproute2), curl (healthcheck),
+# gst-launch-1.0 + the RTP / UDP elements (gstreamer1.0-*): the ipMXL-67-30-gst streamer.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       pulseaudio-utils pipewire-bin wireplumber alsa-utils avahi-utils iproute2 procps curl ca-certificates \
+      gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
  && rm -rf /var/lib/apt/lists/* /usr/share/doc/* /usr/share/man/*
 
 # Non-root default user. UID/GID 1000 matches the first desktop user on most distros;

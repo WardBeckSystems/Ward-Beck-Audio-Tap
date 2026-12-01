@@ -32,6 +32,7 @@ fn plug_all() {
     wbs_ntp::plug();
     wbs_nmos::plug();
     wbs_aoip::plug();
+    wbs_ipmxl::plug();
     wbs_aes67::plug();
     wbs_cbc::plug();
     wbs_pipeline::plug();

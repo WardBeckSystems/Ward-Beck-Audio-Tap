@@ -251,3 +251,76 @@ pub trait Ntp: Send + Sync {
     }
 }
 slot!(Ntp, ntp, provide_ntp, NTP, NoNtp);
+
+/// One GStreamer pipeline (apps/ipmxl, the ipMXL-67-30-gst streamer): a `gst-launch-1.0`
+/// child, fed through `stdin` (a transmitter) or read through `stdout` (a receiver).
+/// Dropping it ends the child.
+pub struct GstPipe {
+    pub pid: u32,
+    pub stdin: Option<Box<dyn std::io::Write + Send>>,
+    pub stdout: Option<Box<dyn std::io::Read + Send>>,
+    /// The last line GStreamer wrote on stderr ("" while it is quiet).
+    pub stderr_tail: std::sync::Arc<std::sync::Mutex<String>>,
+    /// Ends the child when dropped.
+    pub guard: Box<dyn Send>,
+}
+
+/// What an ipMXL-67-30-gst transmitter sends.
+#[derive(Clone, Debug)]
+pub struct GstTxParams {
+    pub label: String,
+    pub group: std::net::Ipv4Addr,
+    pub port: u16,
+    pub ttl: u32,
+    /// Leave by the interface holding this address (multicast).
+    pub host: std::net::Ipv4Addr,
+    pub sample_rate: u32,
+    pub channels: usize,
+    /// Frames per packet (48 = 1 ms at 48 kHz, 6 = 125 µs).
+    pub frames: usize,
+    pub payload_type: u8,
+    pub ssrc: u32,
+    /// First sequence number and RTP timestamp (the Tap keeps counting them).
+    pub seq: u16,
+    pub timestamp: u32,
+    /// false: stdin takes L24 (S24BE interleaved, `frames` per write) and GStreamer
+    /// packs the RTP; true: stdin takes finished RTP packets, RFC 4571 framed (2-byte
+    /// length), and GStreamer only sends them (BAD / UGLY impairments).
+    pub rtp_stream: bool,
+}
+
+/// What an ipMXL-67-30-gst receiver takes.
+#[derive(Clone, Debug)]
+pub struct GstRxParams {
+    pub label: String,
+    pub group: std::net::Ipv4Addr,
+    pub port: u16,
+    pub sample_rate: u32,
+    pub channels: usize,
+    /// "L24" or "L16".
+    pub encoding: String,
+    /// None: any (the SDP parser does not keep it).
+    pub payload_type: Option<u8>,
+    /// Jitter buffer (ms).
+    pub latency_ms: u32,
+}
+
+/// The ipMXL-67-30-gst streamer (apps/ipmxl): GStreamer transmit and receive pipelines.
+/// GStreamer is optional: without it every call says why and the native engines carry on.
+pub trait Ipmxl: Send + Sync {
+    fn status(&self) -> Value {
+        Value::Object(Map::new())
+    }
+    /// Is GStreamer here with every element the streamer needs?
+    fn available(&self) -> bool {
+        false
+    }
+    fn tx(&self, _p: &GstTxParams) -> Result<GstPipe, String> {
+        Err("ipMXL-67-30-gst is not in this build".into())
+    }
+    /// stdout gives F32LE interleaved frames.
+    fn rx(&self, _p: &GstRxParams) -> Result<GstPipe, String> {
+        Err("ipMXL-67-30-gst is not in this build".into())
+    }
+}
+slot!(Ipmxl, ipmxl, provide_ipmxl, IPMXL, NoIpmxl);

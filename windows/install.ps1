@@ -26,6 +26,22 @@ foreach ($f in 'README.md', 'LICENSE', 'uninstall.ps1') {
 }
 Write-Host "OK Executable installed to: $exe"
 
+# ipMXL-67-30-gst (optional): GStreamer runs the twin transmitters and the gst receivers.
+# The Tap also looks in GSTREAMER_1_0_ROOT_MSVC_X86_64 and C:\gstreamer, so PATH need not change.
+$gst = (Get-Command 'gst-launch-1.0.exe' -ErrorAction SilentlyContinue) -or $env:GSTREAMER_1_0_ROOT_MSVC_X86_64 -or (Test-Path 'C:\gstreamer\1.0\msvc_x86_64\bin\gst-launch-1.0.exe')
+if ($gst) {
+  Write-Host 'OK GStreamer found (ipMXL-67-30-gst)'
+} elseif (Get-Command 'winget' -ErrorAction SilentlyContinue) {
+  try {
+    winget install --id gstreamerproject.gstreamer -e --silent --accept-package-agreements --accept-source-agreements | Out-Null
+    Write-Host 'OK GStreamer installed (ipMXL-67-30-gst)'
+  } catch {
+    Write-Host '- GStreamer not installed: the ipMXL-67-30-gst twins wait for it (runtime installer: gstreamer.freedesktop.org)'
+  }
+} else {
+  Write-Host '- GStreamer not installed: the ipMXL-67-30-gst twins wait for it (runtime installer: gstreamer.freedesktop.org)'
+}
+
 # Start at sign-in, for this user, hidden, restarted if it stops.
 $action = New-ScheduledTaskAction -Execute $exe -Argument '--no-browser'
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
