@@ -5,6 +5,9 @@
 //! its own two-channel mix too (a level and pan per channel, unity hard L / R to start); Lo/Ro folds
 //! L R C LFE Ls Rs down to stereo (the AMS8-1A MODE1 downmix). The receiver writes the
 //! result as its own stereo ring, so everything downstream sees a plain stereo flow.
+//!
+//! A preset is recalled into the live mix: the faders, CH ON and pans change only the live mix
+//! (what is heard) until the preset key is held, which stores the live mix into that preset.
 
 use serde_json::{json, Map, Value};
 use std::path::PathBuf;
@@ -36,6 +39,8 @@ pub struct Ams81 {
     pub presets: [Mix; 4],
     /// Each pair's own mix (only its two channels are ever set).
     pub pairs: [Mix; 4],
+    /// The selected preset as it is being played (recalled from `presets`, stored back by `store`).
+    pub live: Mix,
 }
 
 impl Default for Ams81 {
@@ -48,7 +53,7 @@ impl Default for Ams81 {
             m
         };
         let p = [preset(0), preset(1), preset(2), preset(3)];
-        Ams81 { select: Select::Pair(0), presets: p, pairs: p }
+        Ams81 { select: Select::Pair(0), presets: p, pairs: p, live: p[0] }
     }
 }
 
@@ -69,7 +74,7 @@ impl Ams81 {
             Select::Pair(_) | Select::Preset(_) => {
                 let mix = match &self.select {
                     Select::Pair(k) => &self.pairs[*k],
-                    Select::Preset(p) => &self.presets[*p],
+                    Select::Preset(_) => &self.live,
                     Select::LoRo => unreachable!(),
                 };
                 for (side, gains) in mix.iter().enumerate() {
@@ -93,6 +98,29 @@ impl Ams81 {
             }
         }
         out
+    }
+
+    /// Play `s`; a preset is recalled (its stored mix replaces the live one).
+    pub fn select(&mut self, s: Select) {
+        if let Select::Preset(p) = s {
+            self.live = self.presets[p];
+        }
+        self.select = s;
+    }
+
+    /// Hold preset `name`: what is playing now (the live preset or a pair's mix) is stored into
+    /// it, and it becomes the selection.
+    pub fn store(&mut self, name: &str) -> Result<(), String> {
+        let p = PRESETS.iter().position(|n| n.eq_ignore_ascii_case(name)).ok_or("store takes a preset A, B, C or D")?;
+        let now = match &self.select {
+            Select::Preset(_) => self.live,
+            Select::Pair(k) => self.pairs[*k],
+            Select::LoRo => return Err("Lo/Ro is a fixed fold: pick a preset or a pair to store".into()),
+        };
+        self.presets[p] = now;
+        self.live = now;
+        self.select = Select::Preset(p);
+        Ok(())
     }
 
     pub fn select_name(&self) -> String {
@@ -123,14 +151,16 @@ impl Ams81 {
             .chain(PAIRS.iter().zip(self.pairs.iter()))
             .map(|(n, m)| (n.to_string(), mix(m)))
             .collect();
-        json!({"select": self.select_name(), "presets": presets})
+        let mut v = json!({"select": self.select_name(), "presets": presets});
+        if matches!(self.select, Select::Preset(_)) {
+            v["live"] = mix(&self.live);
+        }
+        v
     }
 
     fn from_json(v: &Value) -> Ams81 {
         let mut a = Ams81::default();
-        if let Some(s) = v.get("select").and_then(Value::as_str).and_then(Ams81::parse_select) {
-            a.select = s;
-        }
+        let select = v.get("select").and_then(Value::as_str).and_then(Ams81::parse_select);
         for (i, n) in PRESETS.iter().chain(PAIRS.iter()).enumerate() {
             for (side, key) in ["L", "R"].iter().enumerate() {
                 // JSON pointers escape "/" as "~1" ("1/2" → "1~12")
@@ -143,6 +173,17 @@ impl Ams81 {
                             a.pairs[i - 4][side][c] = db; // a pair's mix holds only its own channels
                         }
                     }
+                }
+            }
+        }
+        if let Some(s) = select {
+            a.select(s);
+        }
+        // the live mix as it was left (unstored changes survive a restart)
+        for (side, key) in ["L", "R"].iter().enumerate() {
+            if let Some(arr) = v.pointer(&format!("/live/{key}")).and_then(Value::as_array) {
+                for (c, g) in arr.iter().take(CHANNELS).enumerate() {
+                    a.live[side][c] = g.as_f64().map(|d| d.clamp(GAIN_MIN, GAIN_MAX));
                 }
             }
         }
@@ -169,6 +210,8 @@ impl Ams81 {
         match pair {
             Some(k) if ch / 2 != k => return Err(format!("pair {} mixes channels {} and {} only", PAIRS[k], 2 * k + 1, 2 * k + 2)),
             Some(k) => self.pairs[k][s][ch] = db,
+            // the selected preset plays live: its stored mix changes only when the key is held
+            None if self.select == Select::Preset(p) => self.live[s][ch] = db,
             None => self.presets[p][s][ch] = db,
         }
         Ok(())
@@ -210,11 +253,32 @@ mod tests {
     }
 
     #[test]
+    fn hold_stores_the_live_mix() {
+        let mut a = Ams81::default();
+        a.select(Select::Preset(1));
+        a.set_gain("B", "L", 0, Some(-6.0)).unwrap();
+        assert_eq!(a.presets[1][0][0], None, "a fader moves the live mix only");
+        assert_eq!(a.live[0][0], Some(-6.0));
+        a.select(Select::Preset(1));
+        assert_eq!(a.live[0][0], None, "a tap recalls what was stored");
+        a.set_gain("B", "L", 0, Some(-6.0)).unwrap();
+        a.store("B").unwrap();
+        assert_eq!(a.presets[1][0][0], Some(-6.0), "holding stores it");
+        a.select(Select::Pair(2));
+        a.store("D").unwrap();
+        assert_eq!((a.presets[3][0][4], a.presets[3][1][5], a.select.clone()), (Some(0.0), Some(0.0), Select::Preset(3)), "a pair stored into D");
+        a.select(Select::LoRo);
+        assert!(a.store("A").is_err());
+        let b = Ams81::from_json(&a.to_json());
+        assert_eq!(b.presets, a.presets);
+    }
+
+    #[test]
     fn pairs_presets_loro() {
         let mut a = Ams81 { select: Select::Pair(2), ..Default::default() };
         let [l, r] = a.fold(&eight());
         assert_eq!((l[0], r[0]), (0.5, 0.6));
-        a.select = Select::Preset(0);
+        a.select(Select::Preset(0));
         a.set_gain("A", "L", 7, Some(-6.0)).unwrap();
         let [l, _] = a.fold(&eight());
         assert!((l[0] - (0.1 + 0.8 * 10f32.powf(-6.0 / 20.0))).abs() < 1e-6);
