@@ -1925,7 +1925,8 @@ impl MxlEngine {
                 rmss.push(f64v(-120.0));
                 continue;
             }
-            let start = ((util::now_f64() * e.sr as f64) as u64 % n as u64) as usize;
+            // MXL media time is TAI (index = TAI × rate, as clock_position and libmxl writers keep it), not UTC
+            let start = ((current_tai_ns() as u128 * e.sr as u128 / 1_000_000_000u128) % n as u128) as usize;
             let mut pk = f64::NEG_INFINITY;
             let mut sq = 0.0f64;
             for k in 0..win {
