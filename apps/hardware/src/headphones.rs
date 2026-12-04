@@ -5,7 +5,8 @@
 //! Bluetooth headphones (`bluez_output.*`) and the wired jack (an ALSA card whose active port is its
 //! headphones port — counted only while the jack is plugged). Each feed:
 //!   - follows the headphones: starts when they connect, stops the moment they go;
-//!   - starts safe: from SAFE_DB, faded up to the HP knob over RAMP_S seconds, every time;
+//!   - starts safe: from SAFE_DB, faded up to the HP knob over RAMP_S seconds, every time (the soft start: the
+//!     Settings check box MONITOR OVERLOAD PROTECTION, `soft_start`, on unless it is cleared; it is every M475A's);
 //!   - is pinned to its headphones (`node.dont-reconnect`): when they go it is cut, never moved to the
 //!     speakers; with no headphones Cue/HP is silent;
 //!   - is limited: the HP knob's gain, then a peak limiter at the ceiling (user selectable, -12 dBFS
@@ -24,7 +25,7 @@
 //!   GET  /api/headphones -> {"level", "ceiling_db", "follow", "source", "mute", "mono", "sources", "headphones", "peak_db",
 //!                            "outputs": [{"sink", "label", "card", "card_name", "level", "ceiling_db", "source", "mute",
 //!                                         "mono", "hears", "feeding", "ramping", "peak_db"}]}
-//!   POST /api/headphones {"level": 0-1, "ceiling_db": -24…0, "follow", "source": bus, "mute", "mono"}  (Cue/HP)
+//!   POST /api/headphones {"level": 0-1, "ceiling_db": -24…0, "follow", "source": bus, "mute", "mono", "soft_start"}  (Cue/HP)
 //!   POST /api/headphones {"sink": "<output>", "level", "ceiling_db", "source": bus | "" (off), "mute", "mono"}
 
 use serde_json::{json, Value};
@@ -64,11 +65,13 @@ pub struct Settings {
     pub source: String,
     pub mute: bool,
     pub mono: bool,
+    /// every feed fades up from SAFE_DB (kept on the Cue/HP settings, it is every M475A's)
+    pub soft_start: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { level: 0.5, ceiling_db: -12.0, follow: true, source: SOURCES[0].0.into(), mute: false, mono: false }
+        Settings { level: 0.5, ceiling_db: -12.0, follow: true, source: SOURCES[0].0.into(), mute: false, mono: false, soft_start: true }
     }
 }
 
@@ -210,6 +213,9 @@ pub fn apply(s: &mut Settings, data: &serde_json::Map<String, Value>, may_be_off
     if let Some(v) = data.get("mono") {
         n.mono = v.as_bool().ok_or("mono must be true or false")?;
     }
+    if let Some(v) = data.get("soft_start") {
+        n.soft_start = v.as_bool().ok_or("soft_start must be true or false")?;
+    }
     *s = n;
     Ok(())
 }
@@ -293,6 +299,7 @@ fn settings_from(v: Option<&Value>, d: Settings, may_be_off: bool) -> Settings {
         source: source.unwrap_or(d.source),
         mute: b("mute", d.mute),
         mono: b("mono", d.mono),
+        soft_start: b("soft_start", d.soft_start),
     }
 }
 
@@ -320,7 +327,7 @@ fn load() -> (Settings, BTreeMap<String, OutSettings>) {
 }
 
 fn settings_json(s: &Settings) -> Value {
-    json!({"level": s.level, "ceiling_db": s.ceiling_db, "follow": s.follow, "source": s.source, "mute": s.mute, "mono": s.mono})
+    json!({"level": s.level, "ceiling_db": s.ceiling_db, "follow": s.follow, "source": s.source, "mute": s.mute, "mono": s.mono, "soft_start": s.soft_start})
 }
 
 fn save(g: &State) {
@@ -354,7 +361,8 @@ fn raw_links() -> Vec<(String, String)> {
 pub fn status() -> Value {
     let links = raw_links();
     let g = state();
-    let ramping = |f: Option<&Feed>| f.map(|f| f.since.elapsed().as_secs_f64() < RAMP_S).unwrap_or(false);
+    let soft = g.settings.soft_start;
+    let ramping = |f: Option<&Feed>| soft && f.map(|f| f.since.elapsed().as_secs_f64() < RAMP_S).unwrap_or(false);
     let phones: Vec<Value> = g
         .connected
         .iter()
@@ -387,7 +395,7 @@ pub fn status() -> Value {
         .collect();
     json!({
         "level": g.settings.level, "ceiling_db": g.settings.ceiling_db, "follow": g.settings.follow,
-        "source": g.settings.source, "mute": g.settings.mute, "mono": g.settings.mono,
+        "source": g.settings.source, "mute": g.settings.mute, "mono": g.settings.mono, "soft_start": g.settings.soft_start,
         "sources": SOURCES.iter().map(|(b, l)| json!({"bus": b, "label": l})).collect::<Vec<_>>(),
         "safe_db": SAFE_DB, "ramp_s": RAMP_S, "ceiling_range": [CEILING_MIN, CEILING_MAX],
         "headphones": phones, "peak_db": (g.peak_db * 10.0).round() / 10.0, "source_db": g.src_db,
@@ -596,15 +604,17 @@ fn feed(unit: Unit, sink: &str, source: &str, stop: Arc<AtomicBool>) {
         if src.read_exact(&mut buf).is_err() {
             break;
         }
-        let Some(s) = ({
+        let Some((s, soft)) = ({
             let g = state();
+            let soft = g.settings.soft_start;
             match &unit {
                 Unit::Hp => Some(g.settings.clone()),
                 Unit::Out(k) => g.outputs.get(k).map(|o| o.settings.clone()),
             }
+            .map(|s| (s, soft))
         }) else { break };
         let (knob, ceil) = (knob_db(s.level), 10f32.powf(s.ceiling_db as f32 / 20.0));
-        let gain = if s.mute { 0.0 } else { knob.map(|k| 10f32.powf(ramp_db(started.elapsed().as_secs_f64(), k) as f32 / 20.0)).unwrap_or(0.0) };
+        let gain = if s.mute { 0.0 } else { knob.map(|k| 10f32.powf(if soft { ramp_db(started.elapsed().as_secs_f64(), k) } else { k } as f32 / 20.0)).unwrap_or(0.0) };
         for (i, fr) in buf.chunks_exact(4 * nch).enumerate() {
             let x = |c: usize| {
                 let v = f32::from_le_bytes(fr[c * 4..c * 4 + 4].try_into().unwrap());
