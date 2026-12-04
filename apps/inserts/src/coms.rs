@@ -2,26 +2,26 @@
 //! The COMS rack (the XTM's COMS tab; user, 2026-12-04: "a whole rack called COMS … the M451, the talkback, the
 //! headphone interrupt, the bus slating, the coms line, the transmit, the receiver, the party bus … like talk busses
 //! … an operator mic … a push button that routes to all of them … these crosspoints and send levels should be
-//! adjustable"; four talk buses and four coms lines).
+//! adjustable"; four talk buses and four coms lines; 2026-12-04: "make it 8 coms lines").
 //!
 //! One engine, 48 kHz, every module a face on its crosspoints:
 //!   M451 TALKBACK  (Ward-Beck 1977) OPERATOR and PRODUCER mics (MXL receivers), each heard only while its TALK key is
 //!                  down (the module's muting switches); summed, compressed 5:1 over a THRESHOLD (1 ms attack, 1 s
 //!                  release, 30 dB at most), the LEVEL; SLATE adds the 25 Hz slating oscillator, 20 dB under nominal.
 //!                  Its keys are its crosspoints: TB 1 … 4, PARTY, ALL (every destination at once).
-//!   M494 LINE ×4   (the remote line talkback / cue module) a coms line: its receiver (what comes back), TALK (the M451
+//!   M494 LINE ×8   (the remote line talkback / cue module) a coms line: its receiver (what comes back), TALK (the M451
 //!                  down the line), CUE (PROGRAM down the line), PARTY (the line joins the party bus and hears it, less
 //!                  its own voice: mix-minus).
 //!   IFB ×2         the headphone interrupt: a program receiver, lowered DEPTH while the chosen bus talks, the talk over
 //!                  it (down in 10 ms, back up in 0.5 s after the talk stops).
 //!   MATRIX         every source × destination: on, and its send level (dB).
 //!
-//! Sources: TALK, PROGRAM, LINE1 … LINE4 (each line's receive). Destinations, each an MXL flow (mono): TB1 … TB4
-//! (wbs-coms-tb1 …), LINE1 … LINE4 (what each line transmits, wbs-coms-line1 …), PARTY (wbs-coms-party). The IFBs are
+//! Sources: TALK, PROGRAM, LINE1 … LINE8 (each line's receive). Destinations, each an MXL flow (mono): TB1 … TB4
+//! (wbs-coms-tb1 …), LINE1 … LINE8 (what each line transmits, wbs-coms-line1 …), PARTY (wbs-coms-party). The IFBs are
 //! two-channel flows, wbs-coms-ifb1 / 2.
 //!
 //! GET  /api/coms   everything: receivers, keys, crosspoints, levels, meters, the flows
-//! POST /api/coms   {rx: {op|prod|program|line1…4|ifb1|ifb2: flow}} · {op_talk|prod_talk|slate: bool} ·
+//! POST /api/coms   {rx: {op|prod|program|line1…8|ifb1|ifb2: flow}} · {op_talk|prod_talk|slate: bool} ·
 //!                  {threshold_db: -40…0} · {level_db: -20…10} · {xp: {src, dst, on?, db?: -60…10}} · {all: bool} ·
 //!                  {ifb: {n: 1|2, bus?: TB1…TB4|PARTY, depth_db?: -40…0}}
 //! Kept in coms.json beside the log.
@@ -35,16 +35,18 @@ use std::time::{Duration, Instant};
 use wbs_mxl::{engine, MxlFlow};
 
 pub const RATE: u32 = 48000;
-pub const SOURCES: [&str; 12] = ["TALK", "PROGRAM", "LINE1", "LINE2", "LINE3", "LINE4", "MXL67-1", "MXL67-2", "MXL67-3", "MXL67-4", "MXL67-5", "MXL67-6"];
+pub const SOURCES: [&str; 16] = ["TALK", "PROGRAM", "LINE1", "LINE2", "LINE3", "LINE4", "LINE5", "LINE6", "LINE7", "LINE8", "MXL67-1", "MXL67-2", "MXL67-3", "MXL67-4", "MXL67-5", "MXL67-6"];
 /// The router's transmitters, sources on the matrix too (user, 2026-12-04: "a matrix that matches and includes the
 /// router"): the Web Router's MXL67 columns and the flows they write.
 pub const ROUTER: [(&str, &str); 6] = [
     ("MXL67-1", "wbs-flow-master-stereo"), ("MXL67-2", "wbs-flow-ref-tone"), ("MXL67-3", "wbs-flow-ref-tone-low"),
     ("MXL67-4", "wbs-flow-bit-spitter"), ("MXL67-5", "wbs-network-ams81"), ("MXL67-6", "wbs-moip-ams81"),
 ];
-pub const DESTS: [&str; 9] = ["TB1", "TB2", "TB3", "TB4", "LINE1", "LINE2", "LINE3", "LINE4", "PARTY"];
-/// the receivers: the M451's two mics, the cue feed, the four lines' receive, the two IFBs' programs
-pub const RX: [&str; 9] = ["op", "prod", "program", "line1", "line2", "line3", "line4", "ifb1", "ifb2"];
+pub const DESTS: [&str; 13] = ["TB1", "TB2", "TB3", "TB4", "LINE1", "LINE2", "LINE3", "LINE4", "LINE5", "LINE6", "LINE7", "LINE8", "PARTY"];
+/// the receivers: the M451's two mics, the cue feed, the eight lines' receive, the two IFBs' programs
+pub const RX: [&str; 13] = ["op", "prod", "program", "line1", "line2", "line3", "line4", "line5", "line6", "line7", "line8", "ifb1", "ifb2"];
+/// the coms lines (M494s)
+pub const LINES: usize = 8;
 /// The slating oscillator: 25 Hz, 20 dB under nominal (-18 dBFS).
 const SLATE_HZ: f64 = 25.0;
 const SLATE_DBFS: f64 = -38.0;
@@ -351,7 +353,7 @@ fn worker() {
         clock += Duration::from_secs_f64(n as f64 / RATE as f64);
         let mut take = |k: &str, st: bool| ins.get_mut(k).unwrap().take(n, st);
         let (op, prod, pgm) = (take("op", false), take("prod", false), take("program", false));
-        let lines: Vec<[Vec<f64>; 2]> = (1..=4).map(|i| take(&format!("line{i}"), false)).collect();
+        let lines: Vec<[Vec<f64>; 2]> = (1..=LINES).map(|i| take(&format!("line{i}"), false)).collect();
         let ifb_pgm = [take("ifb1", true), take("ifb2", true)];
         let routed: Vec<Vec<f64>> = rtr.iter_mut().map(|i| { let [m, _] = i.take(n, false); m }).collect();
 
@@ -377,7 +379,8 @@ fn worker() {
             talk[i] = s;
         }
         g.gr_db = gr_max;
-        let src: BTreeMap<&str, &Vec<f64>> = [("TALK", &talk), ("PROGRAM", &pgm[0]), ("LINE1", &lines[0][0]), ("LINE2", &lines[1][0]), ("LINE3", &lines[2][0]), ("LINE4", &lines[3][0])].into_iter()
+        let src: BTreeMap<&str, &Vec<f64>> = [("TALK", &talk), ("PROGRAM", &pgm[0])].into_iter()
+            .chain(SOURCES[2..2 + LINES].iter().zip(&lines).map(|(k, l)| (*k, &l[0])))
             .chain(ROUTER.iter().zip(&routed).map(|((k, _), v)| (*k, v))).collect();
         let peak = |v: &[f64]| v.iter().fold(0.0f64, |m, x| m.max(x.abs()));
         for (k, v) in &src {
@@ -400,7 +403,7 @@ fn worker() {
         }
         // the party line: a line on it hears the party less its own voice (mix-minus)
         let party = mix["PARTY"].clone();
-        for l in ["LINE1", "LINE2", "LINE3", "LINE4"] {
+        for l in &SOURCES[2..2 + LINES] {
             let x = g.xp(l, "PARTY");
             if !x.on {
                 continue;
@@ -508,6 +511,9 @@ mod tests {
         let mut d = Map::new();
         d.insert("xp".into(), json!({"src": "LINE1", "dst": "LINE1", "on": true}));
         assert!(post(&d).is_err(), "a line cannot feed itself");
+        let mut d = Map::new();
+        d.insert("xp".into(), json!({"src": "LINE8", "dst": "PARTY", "on": true}));
+        assert_eq!(post(&d).unwrap()["xp"]["LINE8>PARTY"]["on"], json!(true), "eight coms lines");
         let mut d = Map::new();
         d.insert("rx".into(), json!({"op": "wbs-coms-tb1"}));
         assert!(post(&d).is_err(), "no feedback through a COMS output");
