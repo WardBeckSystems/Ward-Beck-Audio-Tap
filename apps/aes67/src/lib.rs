@@ -89,7 +89,7 @@ pub const SPITTER_FLOWS: [(usize, &str); 5] = [
 ];
 /// Group index of the first Bit Spitter transmitter (.11).
 pub const SPITTER_INDEX: usize = 10;
-/// The loop outs, MXL67-5 / 6 (groups .5 / .6): the receivers' AMS-81 fold-downs, 48 kHz stereo.
+/// The loop outs, MXL67-5 / 6 (groups .5 / .6): the receivers' AMS-81 outputs, 48 kHz 5.1.
 pub const LOOP_OUTS: [(&str, &str); 2] = [("wbs-network-ams81", "Network loop out"), ("wbs-moip-ams81", "MoIP loop out")];
 /// The Bit Spitter's wide and odd-rate transmitters, groups .16 … .21 (by-id 16 … 21).
 pub struct Extra {
@@ -811,7 +811,7 @@ fn specs() -> Vec<Spec> {
         .collect();
     // The loop outs always exist (by-id 5 / 6); they send once their receiver has audio.
     for (k, (id, label)) in LOOP_OUTS.iter().enumerate() {
-        v.push(spec(ENGINE_FLOWS.len() + k, id, id, label.to_string(), 0, 2, 48000, PTIME_FRAMES, Source::LoopOut));
+        v.push(spec(ENGINE_FLOWS.len() + k, id, id, label.to_string(), 0, 6, 48000, PTIME_FRAMES, Source::LoopOut));
     }
     // The Bit Spitter's own set: always listed (the flows are made when the engine starts).
     for (k, (n, id)) in SPITTER_FLOWS.iter().enumerate() {

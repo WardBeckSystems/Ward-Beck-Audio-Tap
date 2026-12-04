@@ -554,9 +554,9 @@ impl TpState {
         }
         let (pf, sr) = (r.packet_frames, r.sample_rate);
         if !self.fold.as_ref().is_some_and(|f| f.packet_frames == pf && f.sample_rate == sr) {
-            self.fold = Some(TapRing::new(2, pf, sr, RING_SECONDS));
+            self.fold = Some(TapRing::new(ams81::LOOP_CHANNELS, pf, sr, RING_SECONDS));
         }
-        let lr = ams81::settings()[slot].fold(planar);
+        let lr = ams81::settings()[slot].loop_out(planar);
         if let Some(f) = self.fold.as_mut() {
             f.write(&lr);
         }
@@ -1644,7 +1644,7 @@ mod tests {
         }
         // a receiver folds each packet into a stereo ring at the same packet size / rate
         let t = TestPoint::new(1, "aoip", "studio", "");
-        let want = ams81::settings()[1].fold(&eight);
+        let want = ams81::settings()[1].loop_out(&eight);
         {
             let mut s = lock(&t.st);
             s.channels = 8;
@@ -1653,7 +1653,7 @@ mod tests {
             s.ring = Some(TapRing::new(8, 48, 48000, RING_SECONDS));
             s.write_planar(1, &eight);
             let f = s.fold.as_ref().unwrap();
-            assert_eq!((f.channels, f.packet_frames, f.sample_rate, f.packets), (2, 48, 48000, 1));
+            assert_eq!((f.channels, f.packet_frames, f.sample_rate, f.packets), (6, 48, 48000, 1), "the loop out is 5.1");
             assert_eq!(f.length, s.ring.as_ref().unwrap().length);
             assert_eq!((f.data[0][0], f.data[1][47]), (want[0][0], want[1][47]));
             // a new packet size rebuilds the fold ring
@@ -1663,8 +1663,8 @@ mod tests {
         }
         let d = t.fold_snapshot(60).unwrap();
         assert_eq!(d["flow_id"], "wbs-network-ams81");
-        assert_eq!(d["channel_count"], 2);
-        assert_eq!(d["channels"].as_array().unwrap().len(), 2);
+        assert_eq!(d["channel_count"], 6);
+        assert_eq!(d["channels"].as_array().unwrap().len(), 6);
         let sel = ams81::settings()[1].select_name();
         assert_eq!(d["label"], format!("NETWORK RX \u{b7} AMS-81 {sel} \u{b7} studio"));
         assert_eq!(t.ring_snapshot(60).unwrap()["channel_count"], 8);

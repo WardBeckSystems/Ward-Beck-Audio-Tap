@@ -4,7 +4,8 @@
 //! A–D are stored L / R mixes (each channel −15…+15 dB or off per side), and each pair keeps
 //! its own two-channel mix too (a level and pan per channel, unity hard L / R to start); Lo/Ro folds
 //! L R C LFE Ls Rs down to stereo (the AMS8-1A MODE1 downmix). The receiver writes the
-//! result as its own stereo ring, so everything downstream sees a plain stereo flow.
+//! result as its own ring, the loop out (MXL67-5 / 6), 5.1: the mix on L / R, or on Lo/Ro the received 5.1 as it is
+//! (`loop_out`); readers that want stereo fold it at their edge.
 //!
 //! A preset is recalled into the live mix: the faders, CH ON and pans change only the live mix
 //! (what is heard) until the preset key is held, which stores the live mix into that preset.
@@ -14,6 +15,8 @@ use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
 pub const CHANNELS: usize = 8;
+/// The loop out's channels (5.1: L R C LFE Ls Rs).
+pub const LOOP_CHANNELS: usize = 6;
 pub const GAIN_MIN: f64 = -15.0;
 pub const GAIN_MAX: f64 = 15.0;
 const PRESETS: [&str; 4] = ["A", "B", "C", "D"];
@@ -99,6 +102,19 @@ impl Ams81 {
                 add(1, 7, M3DB);
             }
         }
+        out
+    }
+
+    /// The loop out (MXL67-5 / 6), 5.1 (user, 2026-12-04: "6-ch, Lo/Ro passes 5.1"): on Lo/Ro the received
+    /// L R C LFE Ls Rs pass straight through; on a pair or a preset its stereo mix sits on L / R, C … Rs silent.
+    pub fn loop_out(&self, planar: &[Vec<f32>]) -> Vec<Vec<f32>> {
+        let n = planar.first().map(|c| c.len()).unwrap_or(0);
+        if self.select == Select::LoRo {
+            return (0..LOOP_CHANNELS).map(|c| planar.get(c).cloned().unwrap_or_else(|| vec![0.0; n])).collect();
+        }
+        let [l, r] = self.fold(planar);
+        let mut out = vec![l, r];
+        out.resize(LOOP_CHANNELS, vec![0.0; n]);
         out
     }
 
@@ -335,5 +351,18 @@ mod tests {
         assert_eq!(b.pairs[1][1][2], Some(-3.0));
         assert_eq!(b.pairs[1][1][3], None);
         assert_eq!(b.pairs[0], Ams81::default().pairs[0]);
+    }
+
+    #[test]
+    fn loop_out_is_51() {
+        let eight: Vec<Vec<f32>> = (0..8).map(|c| vec![0.1 * (c + 1) as f32; 4]).collect();
+        let mut a = Ams81::default();
+        let o = a.loop_out(&eight);
+        assert_eq!(o.len(), 6);
+        assert_eq!((o[0][0], o[1][0], o[2][0]), (0.1, 0.2, 0.0), "pair 1/2 on L / R, C … Rs silent");
+        a.select(Select::LoRo);
+        let o = a.loop_out(&eight);
+        assert_eq!(o.iter().map(|c| c[0]).collect::<Vec<_>>(), [0.1, 0.2, 0.3, 0.4, 0.5, 0.6], "Lo/Ro: the 5.1 as received");
+        assert_eq!(a.loop_out(&eight[..2])[5], vec![0.0; 4], "a stereo stream: the rest silent");
     }
 }
