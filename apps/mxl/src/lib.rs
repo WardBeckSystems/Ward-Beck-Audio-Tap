@@ -512,6 +512,8 @@ struct Meter {
     head: usize,
     peak: Vec<f64>,
     rms: Vec<f64>,
+    /// a stereo flow's phase correlation, -1 … +1 (the meters' green needle), ~300 ms ballistics
+    phase: f64,
 }
 
 /// One flow this engine writes (program bus or a declared generator).
@@ -599,7 +601,7 @@ impl MxlFlow {
                 ch1_max: vec![0.0; NUM_BINS],
                 last_bin: -1,
             }),
-            meter: Mutex::new(Meter { head: 0, peak: vec![0.0; channel_count], rms: vec![0.0; channel_count] }),
+            meter: Mutex::new(Meter { head: 0, peak: vec![0.0; channel_count], rms: vec![0.0; channel_count], phase: 0.0 }),
             write_lock: Mutex::new(()),
         };
         let maps = match f.init_files() {
@@ -934,8 +936,12 @@ impl MxlFlow {
         }
         let start = m.head;
         let maps = self.maps.read().unwrap();
+        let mut pair: Vec<Vec<f32>> = Vec::new();
         for ch in 0..self.channel_count {
             let vals = self.read_channel(&maps, ch, start, avail);
+            if self.channel_count == 2 {
+                pair.push(vals.clone());
+            }
             let mut pk = f64::NEG_INFINITY;
             let mut sq = 0.0f64;
             for &v in &vals {
@@ -947,6 +953,18 @@ impl MxlFlow {
             // Peak: instant attack, ~1.5 s fall-back; RMS: ~300 ms ballistics
             m.peak[ch] = py_max(pk, m.peak[ch] * 0.92);
             m.rms[ch] += (rms - m.rms[ch]) * 0.35;
+        }
+        if let [l, r] = &pair[..] {
+            // Pearson correlation of L and R over the block: +1 mono, 0 unrelated, -1 out of phase
+            let (mut lr, mut ll, mut rr) = (0.0f64, 0.0f64, 0.0f64);
+            for (&a, &b) in l.iter().zip(r.iter()) {
+                let (a, b) = (a as f64, b as f64);
+                lr += a * b;
+                ll += a * a;
+                rr += b * b;
+            }
+            let c = if ll > 1e-9 && rr > 1e-9 { (lr / (ll * rr).sqrt()).clamp(-1.0, 1.0) } else { 0.0 };
+            m.phase += (c - m.phase) * 0.35;
         }
         m.head = (start + avail) % buf_len;
     }
@@ -973,9 +991,9 @@ impl MxlFlow {
             (lo, hi)
         };
         let b = self.bins.lock().unwrap();
-        let (peak, rms, meter_head) = {
+        let (peak, rms, meter_head, phase) = {
             let m = self.meter.lock().unwrap();
-            (m.peak.clone(), m.rms.clone(), m.head)
+            (m.peak.clone(), m.rms.clone(), m.head, m.phase)
         };
         let pairs = [(&b.ch0_min, &b.ch0_max), (&b.ch1_min, &b.ch1_max)];
         let mut ch = Vec::new();
@@ -998,6 +1016,7 @@ impl MxlFlow {
             "buffer_length": self.buffer_length,
             "write_head": self.write_head(),
             "meter_head": meter_head,
+            "phase": if self.channel_count == 2 { f64v(py_round(phase, 3)) } else { Value::Null },
             "write_seq": self.write_seq(),
             "channels": ch,
         })
