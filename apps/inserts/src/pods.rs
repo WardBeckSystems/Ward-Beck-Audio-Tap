@@ -13,12 +13,16 @@
 //!   FADE TIME   the transition, CUT (10 ms) … 2 s
 //!   DUCK        a half-way fade (user, 2026-12-04: "a Duck like a half way fade"): the other input comes fully up,
 //!               the one on air goes only half way down its law (LOG / V: −24 dB, CROSS: −6 dB); again: back
+//!   DUCKER      a third receiver, the interrupt (user, 2026-12-04: "ducker input … the thing that lowers the program
+//!               on one thing"): while it has signal (peaks over KEY_DB, held KEY_HOLD_S after) the program on air
+//!               goes half way down the mode's law (LOG / V −24 dB, CROSS −6 dB) and the interrupt is heard over it;
+//!               down in CUT (10 ms), back up in the FADE TIME
 //!   FADER       the side module (user, 2026-12-04: "a side module that is just a fader"): one long fader, INPUT 1 at
 //!               the bottom, INPUT 2 at the top, on the mode's law; moving it takes the fade by hand, an INPUT key
 //!               or DUCK hands it back to the POD16
 //!
 //! GET  /api/pods                                   every POD16: inputs, mode, time, where the fade is, peaks
-//! POST /api/pods {id, in1?, in2?, mode?: "log"|"cross"|"v", manual?, select?: 1|2, duck?: bool, fader?: 0…1|null, time_s?}
+//! POST /api/pods {id, in1?, in2?, duck_in?, mode?: "log"|"cross"|"v", manual?, select?: 1|2, duck?: bool, fader?: 0…1|null, time_s?}
 //! Ids are POD16, POD16.2 … POD16.99. Kept in pods.json beside the log.
 
 use crate::racks::{lock, peaks, Reader, MAX_BLOCK, MAX_CHANNELS, RING_S};
@@ -87,6 +91,10 @@ pub fn fader_targets(mode: Mode, f: f64) -> [f64; 2] {
     }
 }
 
+/// The interrupt: signal is a peak over KEY_DB on any of its channels, and it keeps the program down KEY_HOLD_S after.
+pub const KEY_DB: f32 = -40.0;
+pub const KEY_HOLD_S: f64 = 0.5;
+
 /// A hand on the side fader moves the sound this fast (a full throw in 10 ms at most), not at the fade time.
 const FADER_S: f64 = 0.01;
 
@@ -114,6 +122,14 @@ struct Pod {
     select: u8,
     /// DUCK held: the other input up, this one half way
     duck: bool,
+    /// the ducker's key flow, its label, and whether it is ducking now (samples of hold left)
+    key: String,
+    key_label: String,
+    keyed: bool,
+    key_hold: f64,
+    key_peak: Vec<f32>,
+    /// the program's gain under the interrupt (1: not lowered)
+    key_g: f64,
     /// the side fader, when a hand is on it (0: INPUT 1 … 1: INPUT 2)
     fader: Option<f64>,
     time_s: f64,
@@ -137,6 +153,12 @@ impl Pod {
             manual: true,
             select: 1,
             duck: false,
+            key: String::new(),
+            key_label: String::new(),
+            keyed: false,
+            key_hold: 0.0,
+            key_peak: Vec::new(),
+            key_g: 1.0,
             fader: None,
             time_s: 1.0,
             a: [1.0, 0.0],
@@ -155,7 +177,8 @@ impl Pod {
         let gain_db = self.a.map(|a| gain(self.mode, a)).map(|g| if g > 1e-6 { (20.0 * g.log10() * 10.0).round() / 10.0 } else { -120.0 });
         json!({
             "id": id, "in1": self.inputs[0], "in2": self.inputs[1], "in1_label": self.labels[0], "in2_label": self.labels[1],
-            "mode": self.mode.name(), "manual": self.manual, "select": self.select, "duck": self.duck, "fader": self.fader, "time_s": self.time_s,
+            "mode": self.mode.name(), "manual": self.manual, "select": self.select, "duck": self.duck,
+            "duck_in": self.key, "duck_in_label": self.key_label, "keyed": self.keyed, "duck_in_dbfs": db(&self.key_peak), "fader": self.fader, "time_s": self.time_s,
             "faders": self.a.map(|a| (a * 1000.0).round() / 1000.0), "fading": (0..2).any(|k| (self.a[k] - self.target()[k]).abs() > 1e-6),
             "gain_db": gain_db,
             "channels": self.channels, "rate": self.rate,
@@ -243,6 +266,21 @@ pub fn post(d: &Map<String, Value>) -> Result<Value, String> {
         }
     }
     let mut restart = false;
+    if let Some(v) = d.get("duck_in") {
+        let v = v.as_str().unwrap_or_default().trim().to_string();
+        if v == out_flow_id(&id) {
+            return Err(format!("{id} cannot key from its own output"));
+        }
+        let mut g = lock(&p);
+        if g.key != v {
+            g.key = v;
+            g.keyed = false;
+            g.key_hold = 0.0;
+            g.key_peak.clear();
+            g.key_label.clear();
+            restart = true;
+        }
+    }
     for (k, i) in [("in1", 0usize), ("in2", 1)] {
         if let Some(v) = d.get(k) {
             let v = v.as_str().unwrap_or_default().trim().to_string();
@@ -330,8 +368,9 @@ impl In {
 }
 
 fn worker(id: &str, p: &Shared, stop: &AtomicBool) {
-    let srcs = lock(p).inputs.clone();
-    let mut ins: Vec<In> = srcs.iter().map(|s| In { src: s.clone(), r: None, cursor: 0 }).collect();
+    let (srcs, key) = { let g = lock(p); (g.inputs.clone(), g.key.clone()) };
+    // INPUT 1, INPUT 2, then the ducker's key (listened to, never mixed)
+    let mut ins: Vec<In> = srcs.iter().chain(std::iter::once(&key)).map(|s| In { src: s.clone(), r: None, cursor: 0 }).collect();
     let mut tries = std::time::Instant::now() - Duration::from_secs(10);
     while !stop.load(Ordering::Acquire) {
         // (re)open what is missing, every second
@@ -342,21 +381,24 @@ fn worker(id: &str, p: &Shared, stop: &AtomicBool) {
                 if i.src.is_empty() || i.r.is_some() {
                     continue;
                 }
+                let name = if k == 2 { "DUCKER".to_string() } else { format!("INPUT {}", k + 1) };
                 match Reader::open(&i.src) {
                     Some(r) if (1..=MAX_CHANNELS).contains(&r.channels()) => {
                         i.cursor = r.head().unwrap_or(0);
-                        lock(p).labels[k] = r.label();
+                        let mut g = lock(p);
+                        if k == 2 { g.key_label = r.label(); } else { g.labels[k] = r.label(); }
+                        drop(g);
                         i.r = Some(r);
                     }
-                    Some(r) => why.push(format!("INPUT {}: {} channels (1 … {MAX_CHANNELS})", k + 1, r.channels())),
-                    None => why.push(format!("INPUT {}: {} not found", k + 1, i.src)),
+                    Some(r) => why.push(format!("{name}: {} channels (1 … {MAX_CHANNELS})", r.channels())),
+                    None => why.push(format!("{name}: {} not found", i.src)),
                 }
             }
-            open_out(id, p, &ins);
+            open_out(id, p, &ins[..2]);
             lock(p).error = why.join("; ");
         }
-        // the clock is the first live input; the other gives what it has, the rest silence
-        let lead = ins.iter().position(|i| i.r.is_some());
+        // the clock is the first live input; the other gives what it has, the rest silence (the key is never the clock)
+        let lead = ins[..2].iter().position(|i| i.r.is_some());
         let Some(lead) = lead else {
             std::thread::sleep(Duration::from_millis(20));
             continue;
@@ -375,15 +417,35 @@ fn worker(id: &str, p: &Shared, stop: &AtomicBool) {
             let mut g = lock(p);
             let ch = g.channels.max(1);
             let rate = g.rate.max(1) as f64;
+            // the interrupt: signal holds the program down KEY_HOLD_S
+            if let Some(kb) = blocks.get(2) {
+                if ins[2].r.is_some() {
+                    if !kb.is_empty() {
+                        peaks(kb, &mut g.key_peak);
+                    }
+                    let lim = 10f32.powf(KEY_DB / 20.0);
+                    let hot = kb.iter().any(|c| c.iter().any(|v| v.abs() > lim));
+                    g.key_hold = if hot { KEY_HOLD_S * rate } else { (g.key_hold - n as f64).max(0.0) };
+                } else {
+                    g.key_hold = 0.0;
+                }
+                g.keyed = g.key_hold > 0.0;
+            }
             let t = if g.fader.is_some() { FADER_S } else { g.time_s.max(TIME_MIN) };
             let (target, step, mode) = (g.target(), 1.0 / (t * rate), g.mode);
             let mut mix = vec![vec![0.0f64; n]; ch];
+            // the program's gain under the interrupt: down in CUT, back up in the fade time
+            let (low, down, up) = (gain(mode, 0.5), 1.0 / (TIME_MIN * rate), 1.0 / (g.time_s.max(TIME_MIN) * rate));
+            let key_on = g.keyed;
             for i in 0..n {
+                let kt = if key_on { low } else { 1.0 };
+                g.key_g = if g.key_g > kt { (g.key_g - down).max(kt) } else { (g.key_g + up).min(kt) };
+                let kg = g.key_g;
                 // the faders move one sample's worth towards where they go
                 let mut a = g.a;
                 advance(mode, &mut a, target, step);
                 g.a = a;
-                let (g1, g2) = (gain(mode, a[0]), gain(mode, a[1]));
+                let (g1, g2) = (gain(mode, a[0]) * kg, gain(mode, a[1]) * kg);
                 for (k, gain) in [(0usize, g1), (1, g2)] {
                     if gain == 0.0 {
                         continue;
@@ -394,8 +456,18 @@ fn worker(id: &str, p: &Shared, stop: &AtomicBool) {
                         }
                     }
                 }
+                // the interrupt over it, at unity
+                if key_on || kg < 1.0 {
+                    if let Some(kb) = blocks.get(2) {
+                        for (c, data) in kb.iter().enumerate().take(ch) {
+                            if let Some(v) = data.get(i) {
+                                mix[c][i] += *v as f64;
+                            }
+                        }
+                    }
+                }
             }
-            for (k, b) in blocks.iter().enumerate() {
+            for (k, b) in blocks.iter().enumerate().take(2) {
                 if !b.is_empty() {
                     peaks(b, &mut g.in_peak[k]);
                 }
@@ -448,7 +520,7 @@ fn save() {
         .iter()
         .map(|(id, p)| {
             let g = lock(p);
-            (id.clone(), json!({"in1": g.inputs[0], "in2": g.inputs[1], "mode": g.mode.name(), "manual": g.manual, "select": g.select, "duck": g.duck, "time_s": g.time_s}))
+            (id.clone(), json!({"in1": g.inputs[0], "in2": g.inputs[1], "duck_in": g.key, "mode": g.mode.name(), "manual": g.manual, "select": g.select, "duck": g.duck, "time_s": g.time_s}))
         })
         .collect();
     let f = file();
@@ -470,6 +542,7 @@ pub fn start() {
             let mut g = lock(&p);
             let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
             g.inputs = [s("in1"), s("in2")];
+            g.key = s("duck_in");
             g.mode = Mode::parse(&s("mode")).unwrap_or(Mode::Log);
             g.manual = v.get("manual").and_then(Value::as_bool).unwrap_or(true);
             g.select = if v.get("select").and_then(Value::as_u64) == Some(2) { 2 } else { 1 };
