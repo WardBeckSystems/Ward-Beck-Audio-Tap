@@ -61,17 +61,14 @@ wbs-listen = { path = "apps/listen" }
 wbs-diagnostics = { path = "apps/diagnostics" }
 wbs-watermark-app = { path = "apps/watermark" }
 wbs-setup = { path = "apps/setup" }
-wbs-inserts = { path = "apps/inserts" }
+wbs-inserts = { path = "apps/inserts", package = "wbs-tap-inserts" }
 wbs-ipmxl = { path = "apps/ipmxl" }
 wbs-discovery = { path = "apps/discovery" }
 wbs-bluetooth = { path = "apps/bluetooth" }
-# Ward-Beck module plugins: each module's DSP from its own module repo, a submodule in modules/
-# (modules/M466 = WardBeckSystems/MODULES.DYNAMICS.M466), without its VST.
-wbs-m466 = { path = "modules/M466/SOFTWARE/plugin", default-features = false }
-wbs-m467 = { path = "modules/M467/SOFTWARE/plugin", default-features = false }
-wbs-m462 = { path = "modules/M462/SOFTWARE/plugin", default-features = false }
-wbs-m462a = { path = "modules/M462A/SOFTWARE/plugin", default-features = false }
-wbs-m462b = { path = "modules/M462B/SOFTWARE/plugin", default-features = false }
+# The Ward-Beck module DSPs (M404, M462, M462A, M462B, M464, M466, M467), one face over each module's own DSP crate:
+# Ward-Beck-Plugin-Core/inserts, the same crate the XTM runs in the browser (WBSps.ca/.cargo/config.toml patches it
+# and the module crates to the local clones inside the WBSps.ca checkout)
+wbs-insert-dsp = { package = "wbs-inserts", git = "https://github.com/WardBeckSystems/Ward-Beck-Plugin-Core" }
 
 [profile.release]
 opt-level = 3

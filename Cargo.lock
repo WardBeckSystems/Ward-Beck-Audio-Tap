@@ -780,7 +780,6 @@ dependencies = [
  "wbs-diagnostics",
  "wbs-discovery",
  "wbs-hardware",
- "wbs-inserts",
  "wbs-ipmxl",
  "wbs-listen",
  "wbs-log",
@@ -793,6 +792,7 @@ dependencies = [
  "wbs-pyshim",
  "wbs-receivers",
  "wbs-setup",
+ "wbs-tap-inserts",
  "wbs-watermark-app",
 ]
 
@@ -908,17 +908,16 @@ dependencies = [
 
 [[package]]
 name = "wbs-inserts"
-version = "2.2.5"
+version = "0.1.0"
 dependencies = [
  "serde_json",
- "wbs-log",
+ "wbs-m404",
  "wbs-m462",
  "wbs-m462a",
  "wbs-m462b",
+ "wbs-m464",
  "wbs-m466",
  "wbs-m467",
- "wbs-plugin",
- "wbs-pyshim",
 ]
 
 [[package]]
@@ -953,6 +952,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "wbs-m404"
+version = "0.1.0"
+
+[[package]]
 name = "wbs-m462"
 version = "0.1.0"
 
@@ -962,6 +965,10 @@ version = "0.1.0"
 
 [[package]]
 name = "wbs-m462b"
+version = "0.1.0"
+
+[[package]]
+name = "wbs-m464"
 version = "0.1.0"
 
 [[package]]
@@ -1084,6 +1091,18 @@ dependencies = [
  "apkaudio-ptp",
  "libc",
  "socket2 0.5.10",
+]
+
+[[package]]
+name = "wbs-tap-inserts"
+version = "2.2.5"
+dependencies = [
+ "serde_json",
+ "wbs-inserts",
+ "wbs-log",
+ "wbs-mxl",
+ "wbs-plugin",
+ "wbs-pyshim",
 ]
 
 [[package]]

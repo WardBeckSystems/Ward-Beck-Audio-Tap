@@ -109,6 +109,7 @@ pub fn live_flows() -> Vec<Arc<MxlFlow>> {
     let mut v: Vec<Arc<MxlFlow>> = OUTS.get().map(|v| v.iter().map(|o| o.flow.clone()).collect()).unwrap_or_default();
     v.extend(super::arpeggio::live_flow());
     v.extend(super::batch::live_flows());
+    v.extend(super::registered_flows());
     v
 }
 

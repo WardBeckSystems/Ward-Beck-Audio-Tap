@@ -57,6 +57,31 @@ pub const DEFAULT_SOURCE: &str = "wbs_meter_tap.monitor";
 // ---------------------------------------------------------------------------
 
 /// Python round(x, n) (correctly rounded, half-even on the exact binary value).
+/// Flows another app writes (the FILTERS / DYNAMICS racks' module outputs): listed, metered and looked up
+/// like the engine's own once registered.
+static REGISTERED: Mutex<Vec<Arc<MxlFlow>>> = Mutex::new(Vec::new());
+
+/// Make `flow` one of the engine's flows (a flow of that id already registered is replaced).
+pub fn register_flow(flow: Arc<MxlFlow>) {
+    let mut r = REGISTERED.lock().unwrap_or_else(|e| e.into_inner());
+    r.retain(|f| f.flow_id != flow.flow_id);
+    r.push(flow);
+}
+
+/// Drop a registered flow (its writer stopped); the caller closes it.
+pub fn unregister_flow(flow_id: &str) {
+    REGISTERED.lock().unwrap_or_else(|e| e.into_inner()).retain(|f| f.flow_id != flow_id);
+}
+
+pub(crate) fn registered_flows() -> Vec<Arc<MxlFlow>> {
+    REGISTERED.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// Planar samples of any channel count into `flow`'s ring (the head phase-locked to TAI), as the generators write.
+pub fn write_planar(flow: &MxlFlow, chans: &[Vec<f64>]) {
+    spitters::write_planar(flow, chans);
+}
+
 pub fn py_round(x: f64, n: usize) -> f64 {
     if !x.is_finite() {
         return x;
@@ -1266,7 +1291,7 @@ impl Inner {
 
     fn meter_worker(self: Arc<Self>) {
         while self.running() {
-            for f in &self.flows {
+            for f in self.flows.iter().chain(registered_flows().iter()) {
                 f.meter_read(4800);
             }
             std::thread::sleep(Duration::from_secs_f64(1.0 / 30.0));
