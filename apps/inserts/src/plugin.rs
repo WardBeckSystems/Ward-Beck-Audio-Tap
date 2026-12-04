@@ -17,6 +17,7 @@ impl Plugin for InsertsPlugin {
             "/api/racks" => Some(Ok(json_reply(&crate::racks::status()))),
             "/api/racks/flows" => Some(Ok(json_reply(&crate::racks::flows()))),
             "/api/pods" => Some(Ok(json_reply(&crate::pods::status()))),
+            "/api/coms" => Some(Ok(json_reply(&crate::coms::status()))),
             _ => None,
         }
     }
@@ -26,6 +27,7 @@ impl Plugin for InsertsPlugin {
             "/api/inserts" => Some(loads_obj(body).and_then(|d| crate::post(&d)).map(|v| json_reply(&v))),
             "/api/racks" => Some(loads_obj(body).and_then(|d| crate::racks::post(&d)).map(|v| json_reply(&v))),
             "/api/pods" => Some(loads_obj(body).and_then(|d| crate::pods::post(&d)).map(|v| json_reply(&v))),
+            "/api/coms" => Some(loads_obj(body).and_then(|d| crate::coms::post(&d)).map(|v| json_reply(&v))),
             _ => None,
         }
     }
@@ -51,5 +53,6 @@ pub fn plug() {
         std::thread::sleep(std::time::Duration::from_secs(3));
         crate::racks::start();
         crate::pods::start();
+        crate::coms::start();
     });
 }

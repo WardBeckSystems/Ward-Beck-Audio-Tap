@@ -13,6 +13,7 @@
 //! POST /api/inserts {slot, index, settings: {...}}    change any of its controls
 //! Settings are kept in inserts.json beside the log.
 
+pub mod coms;
 mod plugin;
 pub mod pods;
 pub mod racks;
