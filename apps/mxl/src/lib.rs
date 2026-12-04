@@ -1183,6 +1183,10 @@ impl Inner {
         &self.flows[0]
     }
 
+    fn master_51(&self) -> &Arc<MxlFlow> {
+        self.flows.iter().find(|f| f.flow_id == MASTER_51).expect("master 5.1 flow")
+    }
+
     fn tone(&self) -> &Arc<MxlFlow> {
         &self.flows[1]
     }
@@ -1196,16 +1200,22 @@ impl Inner {
         &self.flows[3]
     }
 
+    /// The edge bridge: the selected source into the master flows. A 5.1 point (the meter tap) is read whole: all
+    /// six into wbs-flow-master-51, its fold-down into the stereo master; any other source as stereo, on L / R.
     fn edge_bridge_worker(self: Arc<Self>) {
         const QUANTUM: usize = 256;
-        const BYTES: usize = QUANTUM * 2 * 2; // 2 channels, S16_LE
         while self.running() {
             let src = self.active_source.lock().unwrap().clone();
-            let spawned = Command::new("parec")
-                .arg(format!("--device={}", src))
+            let ch = source_channels(&src);
+            let mut cmd = Command::new("parec");
+            cmd.arg(format!("--device={}", src))
                 .arg("--format=s16le")
                 .arg("--rate=48000")
-                .arg("--channels=2")
+                .arg(format!("--channels={ch}"));
+            if ch == 6 {
+                cmd.arg(format!("--channel-map={}", wbs_plugin::buses::MAP_51));
+            }
+            let spawned = cmd
                 // 10 ms here would pin the whole PipeWire graph to a 256-sample cycle and
                 // underrun the speakers; 40 ms only batches the 256-frame reads below.
                 .arg("--latency-msec=40")
@@ -1217,20 +1227,28 @@ impl Inner {
                 let mut out = child.stdout.take();
                 *self.bridge_child.lock().unwrap() = Some(child);
                 if let Some(out) = out.as_mut() {
-                    let mut buf = [0u8; BYTES];
-                    let mut ch0 = vec![0.0f64; QUANTUM];
-                    let mut ch1 = vec![0.0f64; QUANTUM];
+                    let mut buf = vec![0u8; QUANTUM * 2 * ch];
+                    let mut six = vec![vec![0.0f64; QUANTUM]; 6];
+                    let (mut ch0, mut ch1) = (vec![0.0f64; QUANTUM], vec![0.0f64; QUANTUM]);
                     while self.running() {
                         if out.read_exact(&mut buf).is_err() {
                             break;
                         }
                         for i in 0..QUANTUM {
-                            let l = i16::from_le_bytes([buf[i * 4], buf[i * 4 + 1]]);
-                            let r = i16::from_le_bytes([buf[i * 4 + 2], buf[i * 4 + 3]]);
-                            ch0[i] = l as f64 / 32768.0;
-                            ch1[i] = r as f64 / 32768.0;
+                            for (c, v) in six.iter_mut().enumerate() {
+                                v[i] = if c < ch {
+                                    let o = (i * ch + c) * 2;
+                                    i16::from_le_bytes([buf[o], buf[o + 1]]) as f64 / 32768.0
+                                } else {
+                                    0.0
+                                };
+                            }
+                            let (l, r) = fold_51(six[0][i], six[1][i], six[2][i], six[4][i], six[5][i]);
+                            ch0[i] = l;
+                            ch1[i] = r;
                         }
                         self.master().write_frames(&ch0, &ch1);
+                        write_planar(self.master_51(), &six);
                     }
                 }
                 drop(out);
@@ -1299,6 +1317,22 @@ impl Inner {
     }
 }
 
+/// MXL67-1's 5.1 twin.
+pub const MASTER_51: &str = "wbs-flow-master-51";
+
+/// How many channels the bridge reads from a source: six from the TAP's 5.1 points, else two.
+pub fn source_channels(src: &str) -> usize {
+    let sink = src.trim_end_matches(".monitor");
+    if wbs_plugin::buses::SURROUND_SINKS.contains(&sink) { 6 } else { 2 }
+}
+
+/// ITU-R BS.775 fold-down of 5.1 to stereo (LFE dropped): L + 0.707 C + 0.707 Ls, likewise R. A stereo source
+/// (C, Ls, Rs silent) passes unchanged.
+pub fn fold_51(l: f64, r: f64, c: f64, ls: f64, rs: f64) -> (f64, f64) {
+    const K: f64 = std::f64::consts::FRAC_1_SQRT_2;
+    ((l + K * c + K * ls).clamp(-1.0, 1.0), (r + K * c + K * rs).clamp(-1.0, 1.0))
+}
+
 static LOW_TONE_HZ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(400);
 
 /// The POD-33 low tone flow's frequency (400 or 100 Hz, the router's MXL67-3 switch).
@@ -1333,6 +1367,9 @@ impl MxlEngine {
             ),
         ];
         flows.extend(multichannel::flows(shm_base, domain_id));
+        // MXL67-1's 5.1 twin (user, 2026-12-03: "5.1 siblings"): the routed mix, every channel of the 5.1 meter
+        // tap; wbs-flow-master-stereo stays 2 ch (its ITU fold-down) for the readers that expect stereo.
+        flows.push(Arc::new(MxlFlow::new(shm_base, domain_id, MASTER_51, "Ward-Beck Master Bus (Float32 5.1)", 48000, 6, 480000, 256, "program")));
         let e = MxlEngine {
             inner: Arc::new(Inner {
                 base: shm_base.to_string(),
@@ -2524,4 +2561,14 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
     }
 
+
+    #[test]
+    fn master_51_twin_and_fold() {
+        use super::*;
+        assert_eq!(source_channels("wbs_meter_tap.monitor"), 6);
+        assert_eq!(source_channels("alsa_input.usb.monitor"), 2);
+        assert_eq!(fold_51(0.5, -0.25, 0.0, 0.0, 0.0), (0.5, -0.25));
+        let (l, r) = fold_51(0.0, 0.0, 0.5, 0.0, 0.5);
+        assert!((l - 0.3536).abs() < 1e-3 && (r - 0.7071).abs() < 1e-3);
+    }
 }
