@@ -294,7 +294,7 @@ pub fn post(d: &Map<String, Value>) -> Result<Value, String> {
             }
         }
     }
-    if restart || (lock(&p).stop.is_none() && lock(&p).inputs.iter().any(|s| !s.is_empty())) {
+    if restart || lock(&p).stop.is_none() {
         run(&id, &p);
     }
     save();
@@ -302,7 +302,8 @@ pub fn post(d: &Map<String, Value>) -> Result<Value, String> {
     Ok(v)
 }
 
-/// (Re)start the POD16's worker; with no inputs at all it stops and its flow goes.
+/// (Re)start the POD16's worker. Every POD16 transmits (user, 2026-12-04: "each of these P160 modules shall generate
+/// an out"): with no inputs its flow is two channels of silence at 48 kHz, there for the router and the receivers.
 fn run(id: &str, p: &Shared) {
     let old = {
         let mut g = lock(p);
@@ -311,10 +312,6 @@ fn run(id: &str, p: &Shared) {
     };
     if let Some(stop) = old {
         stop.store(true, Ordering::Release);
-    }
-    if lock(p).inputs.iter().all(|s| s.is_empty()) {
-        close_out(p);
-        return;
     }
     let stop = Arc::new(AtomicBool::new(false));
     lock(p).stop = Some(stop.clone());
@@ -372,6 +369,7 @@ fn worker(id: &str, p: &Shared, stop: &AtomicBool) {
     // INPUT 1, INPUT 2, then the ducker's key (listened to, never mixed)
     let mut ins: Vec<In> = srcs.iter().chain(std::iter::once(&key)).map(|s| In { src: s.clone(), r: None, cursor: 0 }).collect();
     let mut tries = std::time::Instant::now() - Duration::from_secs(10);
+    let mut quiet = std::time::Instant::now();
     while !stop.load(Ordering::Acquire) {
         // (re)open what is missing, every second
         if ins.iter().any(|i| !i.src.is_empty() && i.r.is_none()) && tries.elapsed() >= Duration::from_secs(1) {
@@ -400,9 +398,25 @@ fn worker(id: &str, p: &Shared, stop: &AtomicBool) {
         // the clock is the first live input; the other gives what it has, the rest silence (the key is never the clock)
         let lead = ins[..2].iter().position(|i| i.r.is_some());
         let Some(lead) = lead else {
-            std::thread::sleep(Duration::from_millis(20));
+            // nothing received: silence at the flow's own rate, so the output is always there
+            if lock(p).out.is_none() {
+                open_silent(id, p);
+            }
+            let (out, ch, rate) = { let g = lock(p); (g.out.clone(), g.channels.max(1), g.rate.max(1)) };
+            let n = (rate as f64 * quiet.elapsed().as_secs_f64()) as usize;
+            if n > 0 {
+                quiet = std::time::Instant::now();
+                if let Some(f) = out {
+                    wbs_mxl::write_planar(&f, &vec![vec![0.0f64; n.min(MAX_BLOCK)]; ch]);
+                }
+                let mut g = lock(p);
+                g.out_peak = vec![0.0; ch];
+                g.in_peak = Default::default();
+            }
+            std::thread::sleep(Duration::from_millis(5));
             continue;
         };
+        quiet = std::time::Instant::now();
         let n = ins[lead].avail();
         if n == 0 {
             std::thread::sleep(Duration::from_millis(5));
@@ -483,6 +497,17 @@ fn worker(id: &str, p: &Shared, stop: &AtomicBool) {
     }
 }
 
+/// The output of a POD16 that receives nothing: two channels at 48 kHz.
+fn open_silent(id: &str, p: &Shared) {
+    let e = engine();
+    let f = Arc::new(MxlFlow::new(&e.shm_base_dir(), &e.domain_id(), &out_flow_id(id), &format!("{id} Stereo Audio Fader"), 48000, 2, 48000 * RING_S, 256, "rack"));
+    wbs_mxl::register_flow(f.clone());
+    let mut g = lock(p);
+    g.channels = 2;
+    g.rate = 48000;
+    g.out = Some(f);
+}
+
 /// The POD16's output: as many channels as the wider input, at the first live input's rate.
 fn open_out(id: &str, p: &Shared, ins: &[In]) {
     let live: Vec<&Reader> = ins.iter().filter_map(|i| i.r.as_ref()).collect();
@@ -532,8 +557,22 @@ fn save() {
     }
 }
 
-/// The POD16s as they were saved, receiving again.
+/// The P160's POD16s (the XTM's P160 tab: POD16, POD16.2 … POD16.5): each runs from the start, transmitting.
+pub const P160: [&str; 5] = ["POD16", "POD16.2", "POD16.3", "POD16.4", "POD16.5"];
+
+/// The POD16s as they were saved, receiving again; every P160 POD16 transmitting.
 pub fn start() {
+    restore();
+    for id in P160 {
+        if let Ok(p) = pod(id) {
+            if lock(&p).stop.is_none() {
+                run(id, &p);
+            }
+        }
+    }
+}
+
+fn restore() {
     let Ok(text) = std::fs::read_to_string(file()) else { return };
     let Ok(Value::Object(saved)) = serde_json::from_str::<Value>(&text) else { return };
     for (id, v) in saved {
@@ -550,9 +589,7 @@ pub fn start() {
             g.duck = v.get("duck").and_then(Value::as_bool).unwrap_or(false);
             g.a = g.target();
         }
-        if lock(&p).inputs.iter().any(|s| !s.is_empty()) {
-            run(&id, &p);
-        }
+        run(&id, &p);
     }
 }
 
