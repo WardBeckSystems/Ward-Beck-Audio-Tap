@@ -12,6 +12,8 @@
 //! POST /api/racks {id, source: "<flow id>"|""}    receive a flow (empty: stop, the output flow goes)
 //! POST /api/racks {id, on: true|false}             switch the module in / out (out = the flow passes as it came)
 //! POST /api/racks {id, settings: {...}}            change its controls
+//! POST /api/racks {id, key: "<flow id>"|""}       a keyed module's (the M467's) KEY input; empty: the module keys
+//!                                                  itself (the default; user, 2026-12-04: "default is itself")
 //! Rack ids are the XTM's: the model, then .2, .3 … for more of one model (M466, M466.2 …).
 //! Kept in racks.json beside the log.
 
@@ -55,6 +57,10 @@ struct Module {
     insert: Insert,
     source: String,
     source_label: String,
+    /// the KEY flow ("" = itself)
+    key: String,
+    key_label: String,
+    key_peak: Vec<f32>,
     channels: usize,
     rate: u32,
     out: Option<Arc<MxlFlow>>,
@@ -70,6 +76,9 @@ impl Module {
             insert: Insert::new(model_of(id))?,
             source: String::new(),
             source_label: String::new(),
+            key: String::new(),
+            key_label: String::new(),
+            key_peak: Vec::new(),
             channels: 0,
             rate: 0,
             out: None,
@@ -84,6 +93,7 @@ impl Module {
         let db = |v: &[f32]| v.iter().map(|p| if *p > 1e-6 { (20.0 * p.log10() * 10.0).round() / 10.0 } else { -120.0 }).collect::<Vec<_>>();
         json!({
             "id": id, "module": self.insert.module, "on": self.insert.on, "source": self.source, "source_label": self.source_label,
+            "keyed": self.insert.dsp.keyed(), "key": self.key, "key_label": self.key_label, "key_dbfs": db(&self.key_peak),
             "channels": self.channels, "rate": self.rate, "settings": self.insert.dsp.settings(), "meters": self.insert.dsp.meters(),
             "out_flow": self.out.as_ref().map(|f| f.flow_id.clone()), "out_label": self.out.as_ref().map(|f| f.label.clone()),
             "in_dbfs": db(&self.in_peak), "out_dbfs": db(&self.out_peak), "error": self.error,
@@ -174,6 +184,28 @@ pub fn post(d: &Map<String, Value>) -> Result<Value, String> {
         let mut g = lock(&m);
         g.insert.dsp.set(ch).map_err(|e| format!("{id}: {e}"))?;
     }
+    if let Some(k) = d.get("key") {
+        let k = k.as_str().unwrap_or_default().trim().to_string();
+        if !lock(&m).insert.dsp.keyed() && !k.is_empty() {
+            return Err(format!("{id} has no KEY input"));
+        }
+        if k == out_flow_id(&id) {
+            return Err(format!("{id} cannot key from its own output"));
+        }
+        let (changed, src) = {
+            let mut g = lock(&m);
+            let changed = g.key != k;
+            g.key = k;
+            g.key_label.clear();
+            g.key_peak.clear();
+            (changed, g.source.clone())
+        };
+        if changed && !src.is_empty() {
+            // the worker opens the key when it starts: start it again
+            lock(&m).source.clear();
+            set_source(&id, &m, src);
+        }
+    }
     if let Some(src) = d.get("source") {
         let src = src.as_str().unwrap_or_default().trim().to_string();
         if src == out_flow_id(&id) {
@@ -259,8 +291,12 @@ impl Reader {
 
 /// One module's life: read what its source wrote since last time, run the DSP over it, write it out.
 fn worker(id: &str, m: &Shared, stop: &AtomicBool) {
-    let src = lock(m).source.clone();
+    let (src, key_src) = { let g = lock(m); (g.source.clone(), g.key.clone()) };
     let mut reader: Option<Reader> = None;
+    // the KEY input: read beside the source, as far as it has got (it keys from itself where it has nothing)
+    let mut key: Option<Reader> = None;
+    let mut key_cursor = 0usize;
+    let mut key_tried = std::time::Instant::now() - Duration::from_secs(10);
     let mut cursor = 0usize;
     let mut idle = 0u32;
     while !stop.load(Ordering::Acquire) {
@@ -310,13 +346,38 @@ fn worker(id: &str, m: &Shared, stop: &AtomicBool) {
         let mut chans = r.read(cursor, avail);
         cursor = (cursor + avail) % len;
         let rate = r.rate();
+        if !key_src.is_empty() && key.is_none() && key_tried.elapsed() >= Duration::from_secs(1) {
+            key_tried = std::time::Instant::now();
+            key = Reader::open(&key_src).filter(|k| (1..=MAX_CHANNELS).contains(&k.channels()));
+            match &key {
+                Some(k) => { key_cursor = k.head().unwrap_or(0); lock(m).key_label = k.label(); }
+                None => lock(m).error = format!("KEY {key_src}: not found (keying from itself)"),
+            }
+        }
+        let keyed: Vec<Vec<f32>> = match &key {
+            Some(k) => match k.head() {
+                Some(h) => {
+                    let kl = k.len().max(1);
+                    let mut ka = (h + kl - key_cursor) % kl;
+                    if ka > MAX_BLOCK { key_cursor = (h + kl - MAX_BLOCK) % kl; ka = MAX_BLOCK; }
+                    let ka = ka.min(avail);
+                    let b = k.read(key_cursor, ka);
+                    key_cursor = (key_cursor + ka) % kl;
+                    b
+                }
+                None => { key = None; Vec::new() }
+            },
+            None => Vec::new(),
+        };
         let out = {
             let mut g = lock(m);
-            g.error.clear();
+            if key.is_some() || key_src.is_empty() { g.error.clear(); }
             peaks(&chans, &mut g.in_peak);
+            if !keyed.is_empty() { peaks(&keyed, &mut g.key_peak); }
             if g.insert.on {
                 let mut sl: Vec<&mut [f32]> = chans.iter_mut().map(|c| c.as_mut_slice()).collect();
-                g.insert.dsp.process(rate, &mut sl);
+                let ks: Vec<&[f32]> = keyed.iter().map(|c| c.as_slice()).collect();
+                g.insert.dsp.process_keyed(rate, &mut sl, &ks);
             }
             peaks(&chans, &mut g.out_peak);
             g.out.clone()
@@ -370,7 +431,7 @@ fn save() {
         .iter()
         .map(|(id, m)| {
             let g = lock(m);
-            (id.clone(), json!({"source": g.source, "on": g.insert.on, "settings": g.insert.dsp.settings()}))
+            (id.clone(), json!({"source": g.source, "key": g.key, "on": g.insert.on, "settings": g.insert.dsp.settings()}))
         })
         .collect();
     let f = file();
@@ -394,6 +455,7 @@ pub fn start() {
         {
             let mut g = lock(&m);
             g.insert.on = v.get("on").and_then(Value::as_bool).unwrap_or(true);
+            g.key = v.get("key").and_then(Value::as_str).unwrap_or_default().to_string();
             if let Some(Value::Object(s)) = v.get("settings") {
                 let _ = g.insert.dsp.set(s);
             }
