@@ -61,6 +61,8 @@ struct Module {
     key: String,
     key_label: String,
     key_peak: Vec<f32>,
+    /// KEY level, dB: the key (its own program, or the KEY flow) turned up or down before the gate hears it
+    key_db: f32,
     channels: usize,
     rate: u32,
     out: Option<Arc<MxlFlow>>,
@@ -79,6 +81,7 @@ impl Module {
             key: String::new(),
             key_label: String::new(),
             key_peak: Vec::new(),
+            key_db: 0.0,
             channels: 0,
             rate: 0,
             out: None,
@@ -93,7 +96,7 @@ impl Module {
         let db = |v: &[f32]| v.iter().map(|p| if *p > 1e-6 { (20.0 * p.log10() * 10.0).round() / 10.0 } else { -120.0 }).collect::<Vec<_>>();
         json!({
             "id": id, "module": self.insert.module, "on": self.insert.on, "source": self.source, "source_label": self.source_label,
-            "keyed": self.insert.dsp.keyed(), "key": self.key, "key_label": self.key_label, "key_dbfs": db(&self.key_peak),
+            "keyed": self.insert.dsp.keyed(), "key": self.key, "key_label": self.key_label, "key_dbfs": db(&self.key_peak), "key_db": self.key_db,
             "channels": self.channels, "rate": self.rate, "settings": self.insert.dsp.settings(), "meters": self.insert.dsp.meters(),
             "out_flow": self.out.as_ref().map(|f| f.flow_id.clone()), "out_label": self.out.as_ref().map(|f| f.label.clone()),
             "in_dbfs": db(&self.in_peak), "out_dbfs": db(&self.out_peak), "error": self.error,
@@ -183,6 +186,15 @@ pub fn post(d: &Map<String, Value>) -> Result<Value, String> {
     if let Some(Value::Object(ch)) = d.get("settings") {
         let mut g = lock(&m);
         g.insert.dsp.set(ch).map_err(|e| format!("{id}: {e}"))?;
+    }
+    if let Some(v) = d.get("key_db") {
+        // the KEY level (user, 2026-12-04: "a KEY level above the ATTEN"): -20 … +20 dB
+        let v = v.as_f64().ok_or("key_db must be a number (-20 … +20 dB)")? as f32;
+        let mut g = lock(&m);
+        if !g.insert.dsp.keyed() {
+            return Err(format!("{id} has no KEY input"));
+        }
+        g.key_db = v.clamp(-20.0, 20.0);
     }
     if let Some(k) = d.get("key") {
         let k = k.as_str().unwrap_or_default().trim().to_string();
@@ -371,6 +383,13 @@ fn worker(id: &str, m: &Shared, stop: &AtomicBool) {
         };
         let out = {
             let mut g = lock(m);
+            // the KEY level: the key heard louder or softer (keying from itself: a copy of the program)
+            let mut keyed = keyed;
+            if g.key_db != 0.0 && g.insert.dsp.keyed() {
+                let k = 10f32.powf(g.key_db / 20.0);
+                if keyed.is_empty() { keyed = chans.clone(); }
+                keyed.iter_mut().for_each(|c| c.iter_mut().for_each(|v| *v *= k));
+            }
             if key.is_some() || key_src.is_empty() { g.error.clear(); }
             peaks(&chans, &mut g.in_peak);
             if !keyed.is_empty() { peaks(&keyed, &mut g.key_peak); }
@@ -431,7 +450,7 @@ fn save() {
         .iter()
         .map(|(id, m)| {
             let g = lock(m);
-            (id.clone(), json!({"source": g.source, "key": g.key, "on": g.insert.on, "settings": g.insert.dsp.settings()}))
+            (id.clone(), json!({"source": g.source, "key": g.key, "key_db": g.key_db, "on": g.insert.on, "settings": g.insert.dsp.settings()}))
         })
         .collect();
     let f = file();
@@ -456,6 +475,7 @@ pub fn start() {
             let mut g = lock(&m);
             g.insert.on = v.get("on").and_then(Value::as_bool).unwrap_or(true);
             g.key = v.get("key").and_then(Value::as_str).unwrap_or_default().to_string();
+            g.key_db = v.get("key_db").and_then(Value::as_f64).unwrap_or(0.0).clamp(-20.0, 20.0) as f32;
             if let Some(Value::Object(s)) = v.get("settings") {
                 let _ = g.insert.dsp.set(s);
             }
