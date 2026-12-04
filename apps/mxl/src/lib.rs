@@ -1187,6 +1187,10 @@ impl Inner {
         self.flows.iter().find(|f| f.flow_id == MASTER_51).expect("master 5.1 flow")
     }
 
+    fn by_id(&self, id: &str) -> &Arc<MxlFlow> {
+        self.flows.iter().find(|f| f.flow_id == id).expect("engine flow")
+    }
+
     fn tone(&self) -> &Arc<MxlFlow> {
         &self.flows[1]
     }
@@ -1277,12 +1281,14 @@ impl Inner {
         while self.running() && self.tone_enabled.load(Ordering::Acquire) {
             tone.fill(&mut ch);
             self.tone().write_frames(&ch, &ch);
+            write_planar(self.by_id(TWINS_51[0].0), &vec![ch.clone(); 6]);
             if low_tone_hz() != low_hz {
                 low_hz = low_tone_hz();
                 low = wbs_generators::Tone::new(low_hz as f64, -18.0, sample_rate);
             }
             low.fill(&mut lo);
             self.low_tone().write_frames(&lo, &lo);
+            write_planar(self.by_id(TWINS_51[1].0), &vec![lo.clone(); 6]);
             k += 1;
             sleep_until(start, k, interval);
         }
@@ -1302,6 +1308,7 @@ impl Inner {
         while self.running() && self.bit_enabled.load(Ordering::Acquire) {
             walk.fill(&mut ch, flow.write_head(), flow.buffer_length);
             flow.write_frames(&ch, &ch);
+            write_planar(self.by_id(TWINS_51[2].0), &vec![ch.clone(); 6]);
             k += 1;
             sleep_until(start, k, interval);
         }
@@ -1319,6 +1326,12 @@ impl Inner {
 
 /// MXL67-1's 5.1 twin.
 pub const MASTER_51: &str = "wbs-flow-master-51";
+/// MXL67-2, 3 and 4's 5.1 twins (flow id, label), in that order.
+pub const TWINS_51: [(&str, &str); 3] = [
+    ("wbs-flow-ref-tone-51", "Ward-Beck POD-33 Precision Tone Flow (Float32 5.1)"),
+    ("wbs-flow-ref-tone-low-51", "Ward-Beck POD-33 400 / 100 Hz Tone Flow (Float32 5.1)"),
+    ("wbs-flow-bit-spitter-51", "Ward-Beck ABB-1 Audio Bit Buddy & ABP-1 Bit Spitter Flow (Float32 5.1)"),
+];
 
 /// How many channels the bridge reads from a source: six from the TAP's 5.1 points, else two.
 pub fn source_channels(src: &str) -> usize {
@@ -1365,6 +1378,11 @@ impl MxlEngine {
         // MXL67-1's 5.1 twin (user, 2026-12-03: "5.1 siblings"): the routed mix, every channel of the 5.1 meter
         // tap; wbs-flow-master-stereo stays 2 ch (its ITU fold-down) for the readers that expect stereo.
         flows.push(Arc::new(MxlFlow::new(shm_base, domain_id, MASTER_51, "Ward-Beck Master Bus (Float32 5.1)", 48000, 6, 480000, 256, "program")));
+        // MXL67-2 … 4's 5.1 twins: the same line-up tones and Bit Spitter on all six channels (a 5.1 chain lined up
+        // in one go: every channel at 0 VU), beside their stereo flows
+        for (id, label) in TWINS_51 {
+            flows.push(Arc::new(MxlFlow::new(shm_base, domain_id, id, label, 48000, 6, 480000, 256, "generator")));
+        }
         let e = MxlEngine {
             inner: Arc::new(Inner {
                 base: shm_base.to_string(),
