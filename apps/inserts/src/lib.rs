@@ -14,6 +14,7 @@
 //! Settings are kept in inserts.json beside the log.
 
 mod plugin;
+pub mod pods;
 pub mod racks;
 pub use plugin::plug;
 

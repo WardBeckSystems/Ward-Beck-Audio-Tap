@@ -27,9 +27,9 @@ use wbs_mxl::{engine, MxlFlow};
 /// Most channels a module carries.
 pub const MAX_CHANNELS: usize = 64;
 /// Ring of a module's output flow, seconds (like the engine's).
-const RING_S: usize = 10;
+pub(crate) const RING_S: usize = 10;
 /// Most frames one pass processes; a reader further behind skips to the live edge.
-const MAX_BLOCK: usize = 4800;
+pub(crate) const MAX_BLOCK: usize = 4800;
 
 /// What a module's output is called after: `<source>.<word>`.
 fn word(model: &str) -> &'static str {
@@ -98,7 +98,7 @@ fn state() -> &'static Mutex<BTreeMap<String, Shared>> {
     S.get_or_init(|| Mutex::new(BTreeMap::new()))
 }
 
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+pub(crate) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -227,32 +227,32 @@ fn close_out(m: &Shared) {
 }
 
 /// Where a module reads: one of the engine's own flows, or a flow another writer owns.
-enum Reader {
+pub(crate) enum Reader {
     Own(Arc<MxlFlow>),
     Ext(wbs_mxl::ExtFlow),
 }
 
 impl Reader {
-    fn open(id: &str) -> Option<Reader> {
+    pub(crate) fn open(id: &str) -> Option<Reader> {
         let e = engine();
         e.flow(id).map(Reader::Own).or_else(|| e.external_flow(id).map(Reader::Ext))
     }
-    fn label(&self) -> String {
+    pub(crate) fn label(&self) -> String {
         match self { Reader::Own(f) => f.label.clone(), Reader::Ext(f) => f.label.clone() }
     }
-    fn channels(&self) -> usize {
+    pub(crate) fn channels(&self) -> usize {
         match self { Reader::Own(f) => f.channel_count, Reader::Ext(f) => f.channel_count }
     }
-    fn rate(&self) -> u32 {
+    pub(crate) fn rate(&self) -> u32 {
         match self { Reader::Own(f) => f.sample_rate, Reader::Ext(f) => f.sample_rate }
     }
-    fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         match self { Reader::Own(f) => f.buffer_length, Reader::Ext(f) => f.buffer_length }
     }
-    fn head(&self) -> Option<usize> {
+    pub(crate) fn head(&self) -> Option<usize> {
         match self { Reader::Own(f) => Some(f.write_head()), Reader::Ext(f) => f.write_head() }
     }
-    fn read(&self, start: usize, count: usize) -> Vec<Vec<f32>> {
+    pub(crate) fn read(&self, start: usize, count: usize) -> Vec<Vec<f32>> {
         match self { Reader::Own(f) => f.read_planar(start, count), Reader::Ext(f) => f.read_planar(start, count) }
     }
 }
@@ -330,7 +330,7 @@ fn worker(id: &str, m: &Shared, stop: &AtomicBool) {
 }
 
 /// Per-channel peak, held and falling (about 20 dB a second at the pass rate).
-fn peaks(chans: &[Vec<f32>], held: &mut Vec<f32>) {
+pub(crate) fn peaks(chans: &[Vec<f32>], held: &mut Vec<f32>) {
     held.resize(chans.len(), 0.0);
     for (h, c) in held.iter_mut().zip(chans) {
         let p = c.iter().fold(0.0f32, |a, v| a.max(v.abs()));
