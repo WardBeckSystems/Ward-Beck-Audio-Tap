@@ -1202,14 +1202,6 @@ impl Inner {
         &self.flows[0]
     }
 
-    fn master_51(&self) -> &Arc<MxlFlow> {
-        self.flows.iter().find(|f| f.flow_id == MASTER_51).expect("master 5.1 flow")
-    }
-
-    fn by_id(&self, id: &str) -> &Arc<MxlFlow> {
-        self.flows.iter().find(|f| f.flow_id == id).expect("engine flow")
-    }
-
     fn tone(&self) -> &Arc<MxlFlow> {
         &self.flows[1]
     }
@@ -1270,8 +1262,7 @@ impl Inner {
                             ch0[i] = l;
                             ch1[i] = r;
                         }
-                        self.master().write_frames(&ch0, &ch1);
-                        write_planar(self.master_51(), &six);
+                        write_planar(self.master(), &six);
                     }
                 }
                 drop(out);
@@ -1299,15 +1290,14 @@ impl Inner {
         let mut lo = vec![0.0f64; QUANTUM];
         while self.running() && self.tone_enabled.load(Ordering::Acquire) {
             tone.fill(&mut ch);
-            self.tone().write_frames(&ch, &ch);
-            write_planar(self.by_id(TWINS_51[0].0), &vec![ch.clone(); 6]);
+            // the line-up on all six: a 5.1 chain lined up in one go
+            write_planar(self.tone(), &vec![ch.clone(); 6]);
             if low_tone_hz() != low_hz {
                 low_hz = low_tone_hz();
                 low = wbs_generators::Tone::new(low_hz as f64, -18.0, sample_rate);
             }
             low.fill(&mut lo);
-            self.low_tone().write_frames(&lo, &lo);
-            write_planar(self.by_id(TWINS_51[1].0), &vec![lo.clone(); 6]);
+            write_planar(self.low_tone(), &vec![lo.clone(); 6]);
             k += 1;
             sleep_until(start, k, interval);
         }
@@ -1326,8 +1316,7 @@ impl Inner {
         let flow = self.bit_spitter().clone();
         while self.running() && self.bit_enabled.load(Ordering::Acquire) {
             walk.fill(&mut ch, flow.write_head(), flow.buffer_length);
-            flow.write_frames(&ch, &ch);
-            write_planar(self.by_id(TWINS_51[2].0), &vec![ch.clone(); 6]);
+            write_planar(&flow, &vec![ch.clone(); 6]);
             k += 1;
             sleep_until(start, k, interval);
         }
@@ -1343,14 +1332,6 @@ impl Inner {
     }
 }
 
-/// MXL67-1's 5.1 twin.
-pub const MASTER_51: &str = "wbs-flow-master-51";
-/// MXL67-2, 3 and 4's 5.1 twins (flow id, label), in that order.
-pub const TWINS_51: [(&str, &str); 3] = [
-    ("wbs-flow-ref-tone-51", "Ward-Beck POD-33 Precision Tone Flow (Float32 5.1)"),
-    ("wbs-flow-ref-tone-low-51", "Ward-Beck POD-33 400 / 100 Hz Tone Flow (Float32 5.1)"),
-    ("wbs-flow-bit-spitter-51", "Ward-Beck ABB-1 Audio Bit Buddy & ABP-1 Bit Spitter Flow (Float32 5.1)"),
-];
 
 /// How many channels the bridge reads from a source: six from the TAP's 5.1 points, else two.
 pub fn source_channels(src: &str) -> usize {
@@ -1379,29 +1360,23 @@ impl MxlEngine {
     /// Builds an engine rooted at `shm_base` (Python: MxlEngine(domain_id) with SHM_BASE_DIR),
     /// creating the three engine flows and publishing the Ward-Beck Test Signals domain.
     pub fn with_base(domain_id: &str, shm_base: &str) -> MxlEngine {
+        // The router's transmitters MXL67-1 … 4 are 5.1 (user, 2026-12-04: "make them 6-ch"; ids kept for the
+        // readers that know them): L R C LFE Ls Rs, a stereo source on L / R.
         let mk = |id: &str, label: &str, kind: &str| {
-            Arc::new(MxlFlow::new(shm_base, domain_id, id, label, 48000, 2, 480000, 256, kind))
+            Arc::new(MxlFlow::new(shm_base, domain_id, id, label, 48000, 6, 480000, 256, kind))
         };
         let mut flows = vec![
-            mk("wbs-flow-master-stereo", "Ward-Beck Master Bus (Float32 Stereo)", "program"),
-            mk("wbs-flow-ref-tone", "Ward-Beck POD-33 Precision Tone Flow (Float32 Stereo)", "generator"),
+            mk("wbs-flow-master-stereo", "Ward-Beck Master Bus (Float32 5.1)", "program"),
+            mk("wbs-flow-ref-tone", "Ward-Beck POD-33 Precision Tone Flow (Float32 5.1)", "generator"),
             // The router's transmitters in order (MXL67-1 … 4): AES67 groups .1 … .4 follow this list
-            mk("wbs-flow-ref-tone-low", "Ward-Beck POD-33 400 / 100 Hz Tone Flow (Float32 Stereo)", "generator"),
+            mk("wbs-flow-ref-tone-low", "Ward-Beck POD-33 400 / 100 Hz Tone Flow (Float32 5.1)", "generator"),
             mk(
                 "wbs-flow-bit-spitter",
-                "Ward-Beck ABB-1 Audio Bit Buddy & ABP-1 Bit Spitter Flow (Float32 Stereo)",
+                "Ward-Beck ABB-1 Audio Bit Buddy & ABP-1 Bit Spitter Flow (Float32 5.1)",
                 "generator",
             ),
         ];
         flows.extend(multichannel::flows(shm_base, domain_id));
-        // MXL67-1's 5.1 twin (user, 2026-12-03: "5.1 siblings"): the routed mix, every channel of the 5.1 meter
-        // tap; wbs-flow-master-stereo stays 2 ch (its ITU fold-down) for the readers that expect stereo.
-        flows.push(Arc::new(MxlFlow::new(shm_base, domain_id, MASTER_51, "Ward-Beck Master Bus (Float32 5.1)", 48000, 6, 480000, 256, "program")));
-        // MXL67-2 … 4's 5.1 twins: the same line-up tones and Bit Spitter on all six channels (a 5.1 chain lined up
-        // in one go: every channel at 0 VU), beside their stereo flows
-        for (id, label) in TWINS_51 {
-            flows.push(Arc::new(MxlFlow::new(shm_base, domain_id, id, label, 48000, 6, 480000, 256, "generator")));
-        }
         let e = MxlEngine {
             inner: Arc::new(Inner {
                 base: shm_base.to_string(),
@@ -2328,7 +2303,7 @@ mod tests {
         let ch: Vec<f64> = (0..1000).map(|i| i as f64 / 1000.0).collect();
         m.write_frames(&ch, &ch);
         let c = e.get_flow_pcm("wbs-flow-master-stereo", 0, 9600).unwrap();
-        assert_eq!((c.cursor, c.frames, c.channels, c.payload.len()), (1000, 1000, 2, 8000));
+        assert_eq!((c.cursor, c.frames, c.channels, c.payload.len()), (1000, 1000, 6, 24000), "MXL67-1 is 5.1");
         assert_eq!(&c.payload[4..8], &(0.001f64 as f32).to_le_bytes());
         let c = e.get_flow_pcm("wbs-flow-master-stereo", 1000, 9600).unwrap();
         assert_eq!(c.frames, 0);

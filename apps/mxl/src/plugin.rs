@@ -290,9 +290,9 @@ mod tests {
 
         // engine flows win
         let m = flow_info_in(&e, "wbs-flow-master-stereo").unwrap();
-        assert_eq!((m.channel_count, m.buffer_length, m.quantum), (2, 480000, 256));
+        assert_eq!((m.channel_count, m.buffer_length, m.quantum), (6, 480000, 256));
         assert_eq!(write_head_in(&e, "wbs-flow-master-stereo"), Some(0));
-        assert_eq!(read_planar_in(&e, "wbs-flow-master-stereo", 0, 4), vec![vec![0.0; 4]; 2]);
+        assert_eq!(read_planar_in(&e, "wbs-flow-master-stereo", 0, 4), vec![vec![0.0; 4]; 6], "MXL67-1 is 5.1");
 
         // then any other domain's flow
         let x = flow_info_in(&e, "cbc-flow").unwrap();
