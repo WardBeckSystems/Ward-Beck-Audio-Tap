@@ -117,6 +117,20 @@ pub const EXTRA_INDEX: usize = SPITTER_INDEX + SPITTER_FLOWS.len();
 /// Group index (by-id - 1) of the first batch transmitter (by-id 31).
 pub const BATCH_INDEX: usize = 30;
 pub use wbs_plugin::batch::FLOWS as BATCH;
+/// Transmitters made on demand (user, 2026-12-03: "a bunch more transmitters … the filters and the compressors"):
+/// MXL67-1's 5.1 twin and every rack module's output (wbs-rack-*), groups .61 … .100. A flow keeps its group (a
+/// hash of its id, the next free one on a clash); no gst twins.
+pub const DYN_INDEX: usize = 60;
+pub const DYN_MAX: usize = 40;
+/// Does this flow get a transmitter on demand?
+pub fn on_demand(flow_id: &str) -> bool {
+    flow_id == "wbs-flow-master-51" || flow_id.starts_with("wbs-rack-")
+}
+/// AES67 packet time for `channels`: 1 ms up to 8, else 125 µs (64 ch × 6 frames × 3 bytes fits a packet).
+pub fn frames_for(channels: usize, rate: u32) -> usize {
+    let ms1 = rate as usize / 1000;
+    if channels <= 8 { ms1 } else { (ms1 / 8).max(1) }
+}
 /// A twin's group index is its native's + 100 (.101 …); its flow id ends in ".gst".
 pub const GST_OFFSET: usize = 100;
 pub const GST_SUFFIX: &str = ".gst";
@@ -196,7 +210,12 @@ fn native_indexes() -> impl Iterator<Item = usize> + Clone {
 /// then the batch's own), whether running or not.
 pub fn groups() -> Vec<Ipv4Addr> {
     let host = host_v4();
-    native_indexes().chain(native_indexes().map(|i| i + GST_OFFSET)).map(group_for).chain(BATCH.iter().map(|b| b.group(host))).collect()
+    native_indexes()
+        .chain(native_indexes().map(|i| i + GST_OFFSET))
+        .map(group_for)
+        .chain(BATCH.iter().map(|b| b.group(host)))
+        .chain((DYN_INDEX..DYN_INDEX + DYN_MAX).map(group_for))
+        .collect()
 }
 
 /// How clean a transmitter's packets are.
@@ -823,10 +842,51 @@ fn short_label(l: &str) -> String {
     l.split(" (").next().unwrap_or(l).trim().to_string()
 }
 
+/// Make a transmitter for every on-demand flow that has none yet; refresh the channels / rate of one that is not
+/// sending (a rack module took a wider source).
+fn adopt(st: &mut State) {
+    let mxl = services::mxl();
+    for id in mxl.flow_ids().into_iter().filter(|id| on_demand(id)) {
+        let Some(f) = mxl.flow_info(&id) else { continue };
+        let frames = frames_for(f.channel_count, f.sample_rate);
+        if let Some(t) = st.txs.iter_mut().find(|t| t.spec.id == id) {
+            if !t.running.load(Ordering::Acquire) && (t.spec.channels != f.channel_count || t.spec.sample_rate != f.sample_rate) {
+                (t.spec.channels, t.spec.sample_rate, t.spec.frames) = (f.channel_count, f.sample_rate, frames);
+                t.spec.label = dyn_label(&f.label);
+            }
+            continue;
+        }
+        let taken: Vec<usize> = st.txs.iter().map(|t| t.spec.index).collect();
+        let h = fnv(&id) as usize % DYN_MAX;
+        let Some(index) = (0..DYN_MAX).map(|k| DYN_INDEX + (h + k) % DYN_MAX).find(|i| !taken.contains(i)) else { break };
+        st.txs.push(Tx::new(Spec {
+            index,
+            id: id.clone(),
+            flow: id.clone(),
+            label: dyn_label(&f.label),
+            ch_first: 0,
+            channels: f.channel_count,
+            sample_rate: f.sample_rate,
+            frames,
+            source: Source::Engine,
+            engine: Engine::Native,
+            group: None,
+        }));
+    }
+}
+
+/// "Ward-Beck Master Bus (Float32 Stereo).Compressed" -> "Master Bus Stereo.Compressed",
+/// "Ward-Beck Master Bus (Float32 5.1)" -> "Master Bus 5.1": the format's words kept, its brackets not.
+pub fn dyn_label(l: &str) -> String {
+    let l = l.strip_prefix("Ward-Beck ").unwrap_or(l).replace("Float32 ", "");
+    l.replace(" (", " ").replace(')', "").trim().to_string()
+}
+
 /// GET /api/aes67
 pub fn status() -> Value {
     let leader = services::aoip().ptp_leader();
-    let st = state().lock().unwrap();
+    let mut st = state().lock().unwrap();
+    adopt(&mut st);
     json!({
         // The PTP leader the SDPs name (ts-refclk), or null: no PTP heard.
         "ptp_leader": leader.map(|(gm, domain)| json!({"identity": gm.to_uppercase().replace(':', "-"), "domain": domain})),
@@ -1321,6 +1381,9 @@ pub fn control(body: &serde_json::Map<String, Value>) -> Result<Value, String> {
             }
         } else {
             let id = body.get("flow_id").and_then(|v| v.as_str()).ok_or("flow_id or all required")?;
+            if on_demand(id) {
+                adopt(&mut st);
+            }
             let i = st.txs.iter().position(|t| t.id() == id).ok_or_else(|| format!("unknown flow {id}"))?;
             let name = match body.get("name") {
                 None => None,
@@ -1872,7 +1935,8 @@ mod tests {
         let native: Vec<u8> = [1, 2, 3, 4, 5, 6].into_iter().chain(11..=22).collect();
         let want: Vec<u8> = native.iter().copied().chain(native.iter().map(|n| n + 100)).collect();
         assert_eq!(g.iter().take(want.len()).map(|x| x.octets()[3]).collect::<Vec<_>>(), want);
-        assert_eq!(g.len(), want.len() + BATCH.len(), "then the batch's own groups");
+        assert_eq!(g.len(), want.len() + BATCH.len() + DYN_MAX, "then the batch's own groups, then the on-demand ones");
+        assert_eq!(g.last().unwrap().octets()[3], 100);
         let ours = [Ipv4Addr::new(239, 69, 7, 1), Ipv4Addr::new(239, 69, 7, 5)];
         assert!(is_loop(Some("239.69.7.5"), &ours));
         assert!(is_loop(Some(" 239.69.7.1"), &ours));
@@ -2005,5 +2069,17 @@ mod info_tests {
         assert_eq!(parse_mpris(dump).as_deref(), Some("Zara Larsson - Midnight Sun"));
         assert_eq!(parse_mpris("({'Metadata': <{'xesam:title': <'Only'>}>},)").as_deref(), Some("Only"));
         assert_eq!(info_line("a\r\nb".into()), "a  b");
+    }
+
+    #[test]
+    fn on_demand_transmitters() {
+        assert!(on_demand("wbs-rack-m466-2") && on_demand("wbs-flow-master-51"));
+        assert!(!on_demand("wbs-flow-master-stereo") && !on_demand("wbs-flow-bit-spitter-8"));
+        assert_eq!(frames_for(2, 48000), 48);
+        assert_eq!(dyn_label("Ward-Beck Master Bus (Float32 Stereo).Compressed"), "Master Bus Stereo.Compressed");
+        assert_eq!(dyn_label("Ward-Beck Master Bus (Float32 5.1)"), "Master Bus 5.1");
+        assert_eq!(dyn_label("WBS-Signal-Tap.Filtered"), "WBS-Signal-Tap.Filtered");
+        assert_eq!(frames_for(64, 48000), 6);
+        assert!(64 * frames_for(64, 48000) * 3 + 12 < 1500);
     }
 }
