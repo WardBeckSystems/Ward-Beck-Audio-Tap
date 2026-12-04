@@ -26,3 +26,15 @@ pub const SURROUND_SINKS: [&str; 3] = ["wbs_insert_bus", "wbs_meter_tap", "wbs_t
 pub const MAP_51: &str = "front-left,front-right,front-center,lfe,rear-left,rear-right";
 /// The 5.1 channels, as a meter labels them.
 pub const NAMES_51: [&str; 6] = ["L", "R", "C", "LFE", "Ls", "Rs"];
+
+/// ITU-R BS.775 fold-down of 5.1 to stereo at an edge (LFE dropped): L + 0.707 C + 0.707 Ls, likewise R. A stereo
+/// source (C, Ls, Rs silent) passes unchanged.
+pub fn fold_51(l: f64, r: f64, c: f64, ls: f64, rs: f64) -> (f64, f64) {
+    const K: f64 = std::f64::consts::FRAC_1_SQRT_2;
+    ((l + K * c + K * ls).clamp(-1.0, 1.0), (r + K * c + K * rs).clamp(-1.0, 1.0))
+}
+
+/// How many channels a reader takes from a TAP bus: six from the 5.1 points, else two.
+pub fn bus_channels(bus: &str) -> usize {
+    if SURROUND_SINKS.contains(&bus.trim_end_matches(".monitor")) { 6 } else { 2 }
+}

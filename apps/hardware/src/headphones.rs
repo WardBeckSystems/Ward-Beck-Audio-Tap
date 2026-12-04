@@ -258,13 +258,16 @@ struct State {
     /// the loudest sample sent in the last second (dBFS): Cue/HP, and each output
     peak_db: f64,
     out_peak: HashMap<String, f64>,
+    /// What each feed's source carries, every channel (dBFS peak a second): 5.1 for the TAP's 5.1 points
+    src_db: Vec<f64>,
+    out_src: HashMap<String, Vec<f64>>,
 }
 
 fn state() -> MutexGuard<'static, State> {
     static S: OnceLock<Mutex<State>> = OnceLock::new();
     S.get_or_init(|| {
         let (settings, outputs) = load();
-        Mutex::new(State { settings, outputs, present: Vec::new(), connected: Vec::new(), feeds: HashMap::new(), peak_db: -120.0, out_peak: HashMap::new() })
+        Mutex::new(State { settings, outputs, present: Vec::new(), connected: Vec::new(), feeds: HashMap::new(), peak_db: -120.0, out_peak: HashMap::new(), src_db: Vec::new(), out_src: HashMap::new() })
     })
     .lock()
     .unwrap_or_else(|e| e.into_inner())
@@ -378,6 +381,7 @@ pub fn status() -> Value {
                 "mute": s.settings.mute, "mono": s.settings.mono, "hears": hears,
                 "feeding": feed.is_some(), "ramping": ramping(feed),
                 "peak_db": (g.out_peak.get(&o.sink).copied().unwrap_or(-120.0) * 10.0).round() / 10.0,
+                "source_db": g.out_src.get(&o.sink).cloned().unwrap_or_default(),
             })
         })
         .collect();
@@ -386,7 +390,7 @@ pub fn status() -> Value {
         "source": g.settings.source, "mute": g.settings.mute, "mono": g.settings.mono,
         "sources": SOURCES.iter().map(|(b, l)| json!({"bus": b, "label": l})).collect::<Vec<_>>(),
         "safe_db": SAFE_DB, "ramp_s": RAMP_S, "ceiling_range": [CEILING_MIN, CEILING_MAX],
-        "headphones": phones, "peak_db": (g.peak_db * 10.0).round() / 10.0,
+        "headphones": phones, "peak_db": (g.peak_db * 10.0).round() / 10.0, "source_db": g.src_db,
         "outputs": outputs,
     })
 }
@@ -562,7 +566,8 @@ fn spawn(args: &[&str], stdin: bool) -> Option<Child> {
         .ok()
 }
 
-/// One feed: the bus → knob → fade-in → limiter → the sink, until `stop`. The knob, MUTE, MONO and
+/// One feed: the bus → knob → fade-in → limiter → the sink, until `stop`. A 5.1 bus is read whole (every channel
+/// metered: `source_db`) and folded to stereo here, at the edge (ITU, wbs_plugin::buses::fold_51). The knob, MUTE, MONO and
 /// the ceiling are read from its M475A (`unit`) every block.
 fn feed(unit: Unit, sink: &str, source: &str, stop: Arc<AtomicBool>) {
     let rate = RATE.to_string();
@@ -570,7 +575,10 @@ fn feed(unit: Unit, sink: &str, source: &str, stop: Arc<AtomicBool>) {
     let dev_out = format!("--device={sink}");
     let fmt = ["--format=float32le", "--channels=2"];
     let name = if unit == Unit::Hp { "--property=media.name=wbs_hp_feed" } else { "--property=media.name=wbs_m475a_feed" };
-    let Some(mut rec) = spawn(&["parec", &dev_in, fmt[0], fmt[1], &format!("--rate={rate}"), "--latency-msec=20"], false) else { return };
+    let nch = wbs_plugin::buses::bus_channels(source);
+    let ch_in = format!("--channels={nch}");
+    let map_in = format!("--channel-map={}", if nch == 6 { wbs_plugin::buses::MAP_51 } else { "front-left,front-right" });
+    let Some(mut rec) = spawn(&["parec", &dev_in, fmt[0], &ch_in, &map_in, &format!("--rate={rate}"), "--latency-msec=20"], false) else { return };
     let Some(mut play) = spawn(&["pacat", "--playback", &dev_out, fmt[0], fmt[1], &format!("--rate={rate}"), "--latency-msec=40",
         "--property=node.dont-reconnect=true", name, "--client-name=Ward-Beck TAP M475A"], true) else {
         wbs_sys::kill(rec.id(), wbs_sys::SIGTERM);
@@ -580,9 +588,10 @@ fn feed(unit: Unit, sink: &str, source: &str, stop: Arc<AtomicBool>) {
     let (Some(mut src), Some(mut dst)) = (rec.stdout.take(), play.stdin.take()) else { return };
     let started = Instant::now();
     let mut lim = Limiter::new();
-    let mut buf = vec![0u8; 256 * 8]; // 256 stereo float frames
-    let mut out = vec![0u8; buf.len()];
+    let mut buf = vec![0u8; 256 * 4 * nch]; // 256 float frames of the source's channels
+    let mut out = vec![0u8; 256 * 8]; // 256 stereo float frames
     let (mut peak, mut peak_at) = (0f32, Instant::now());
+    let mut src_peak = vec![0f32; nch];
     while !stop.load(Ordering::SeqCst) {
         if src.read_exact(&mut buf).is_err() {
             break;
@@ -596,9 +605,22 @@ fn feed(unit: Unit, sink: &str, source: &str, stop: Arc<AtomicBool>) {
         }) else { break };
         let (knob, ceil) = (knob_db(s.level), 10f32.powf(s.ceiling_db as f32 / 20.0));
         let gain = if s.mute { 0.0 } else { knob.map(|k| 10f32.powf(ramp_db(started.elapsed().as_secs_f64(), k) as f32 / 20.0)).unwrap_or(0.0) };
-        for (i, fr) in buf.chunks_exact(8).enumerate() {
-            let mut l = f32::from_le_bytes(fr[0..4].try_into().unwrap()) * gain;
-            let mut r = f32::from_le_bytes(fr[4..8].try_into().unwrap()) * gain;
+        for (i, fr) in buf.chunks_exact(4 * nch).enumerate() {
+            let x = |c: usize| {
+                let v = f32::from_le_bytes(fr[c * 4..c * 4 + 4].try_into().unwrap());
+                if v.is_finite() { v } else { 0.0 }
+            };
+            for (c, p) in src_peak.iter_mut().enumerate() {
+                *p = p.max(x(c).abs());
+            }
+            let (l0, r0) = if nch == 6 {
+                let (l, r) = wbs_plugin::buses::fold_51(x(0) as f64, x(1) as f64, x(2) as f64, x(4) as f64, x(5) as f64);
+                (l as f32, r as f32)
+            } else {
+                (x(0), x(1))
+            };
+            let mut l = l0 * gain;
+            let mut r = r0 * gain;
             if !l.is_finite() || !r.is_finite() {
                 (l, r) = (0.0, 0.0);
             }
@@ -616,18 +638,34 @@ fn feed(unit: Unit, sink: &str, source: &str, stop: Arc<AtomicBool>) {
         }
         if peak_at.elapsed() >= Duration::from_secs(1) {
             let db = 20.0 * (peak.max(1e-6) as f64).log10();
+            let src: Vec<f64> = src_peak.iter().map(|p| (20.0 * (p.max(1e-6) as f64).log10() * 10.0).round() / 10.0).collect();
             match &unit {
-                Unit::Hp => state().peak_db = db,
+                Unit::Hp => {
+                    let mut g = state();
+                    g.peak_db = db;
+                    g.src_db = src;
+                }
                 Unit::Out(k) => {
-                    state().out_peak.insert(k.clone(), db);
+                    let mut g = state();
+                    g.out_peak.insert(k.clone(), db);
+                    g.out_src.insert(k.clone(), src);
                 }
             }
             (peak, peak_at) = (0.0, Instant::now());
+            src_peak.iter_mut().for_each(|p| *p = 0.0);
         }
     }
     for c in [&mut rec, &mut play] {
         wbs_sys::kill(c.id(), wbs_sys::SIGTERM);
         let _ = c.wait();
+    }
+    // nothing monitored any more: no channel bars
+    let mut g = state();
+    match &unit {
+        Unit::Hp => g.src_db.clear(),
+        Unit::Out(k) => {
+            g.out_src.remove(k);
+        }
     }
 }
 

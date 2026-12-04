@@ -1322,16 +1322,11 @@ pub const MASTER_51: &str = "wbs-flow-master-51";
 
 /// How many channels the bridge reads from a source: six from the TAP's 5.1 points, else two.
 pub fn source_channels(src: &str) -> usize {
-    let sink = src.trim_end_matches(".monitor");
-    if wbs_plugin::buses::SURROUND_SINKS.contains(&sink) { 6 } else { 2 }
+    wbs_plugin::buses::bus_channels(src)
 }
 
-/// ITU-R BS.775 fold-down of 5.1 to stereo (LFE dropped): L + 0.707 C + 0.707 Ls, likewise R. A stereo source
-/// (C, Ls, Rs silent) passes unchanged.
-pub fn fold_51(l: f64, r: f64, c: f64, ls: f64, rs: f64) -> (f64, f64) {
-    const K: f64 = std::f64::consts::FRAC_1_SQRT_2;
-    ((l + K * c + K * ls).clamp(-1.0, 1.0), (r + K * c + K * rs).clamp(-1.0, 1.0))
-}
+/// The ITU fold-down of 5.1 to stereo (wbs_plugin::buses).
+pub use wbs_plugin::buses::fold_51;
 
 static LOW_TONE_HZ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(400);
 
