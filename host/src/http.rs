@@ -172,6 +172,12 @@ fn stream_meters(rq: Request) {
         for (k, d) in [("left_db", -60.0), ("right_db", -60.0), ("left_vu", -42.0), ("right_vu", -42.0)] {
             m.insert(k.into(), meters.get(k).cloned().unwrap_or(json!(d)));
         }
+        // the meter tap's 5.1 channels (L R C LFE Ls Rs), after the stereo keys
+        for k in ["layout", "channels", "channels_db"] {
+            if let Some(v) = meters.get(k) {
+                m.insert(k.into(), v.clone());
+            }
+        }
         m.insert("mxl_write_head".into(), json!(head_pos));
         m.insert("mxl_write_seq".into(), json!(seq));
         m.insert("tai_ns".into(), json!(tai_ns));
