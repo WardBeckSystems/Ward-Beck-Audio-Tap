@@ -118,13 +118,13 @@ pub const EXTRA_INDEX: usize = SPITTER_INDEX + SPITTER_FLOWS.len();
 pub const BATCH_INDEX: usize = 30;
 pub use wbs_plugin::batch::FLOWS as BATCH;
 /// Transmitters made on demand (user, 2026-12-03: "a bunch more transmitters … the filters and the compressors"):
-/// MXL67-1's 5.1 twin and every rack module's output (wbs-rack-*), groups .61 … .100. A flow keeps its group (a
+/// MXL67-1's 5.1 twin, the 8-channel test flows (wbs-flow-8ch-*) and every rack module's output (wbs-rack-*), groups .61 … .100. A flow keeps its group (a
 /// hash of its id, the next free one on a clash); no gst twins.
 pub const DYN_INDEX: usize = 60;
 pub const DYN_MAX: usize = 40;
 /// Does this flow get a transmitter on demand?
 pub fn on_demand(flow_id: &str) -> bool {
-    flow_id == "wbs-flow-master-51" || flow_id.starts_with("wbs-rack-")
+    flow_id == "wbs-flow-master-51" || flow_id.starts_with("wbs-rack-") || flow_id.starts_with("wbs-flow-8ch-")
 }
 /// AES67 packet time for `channels`: 1 ms up to 8, else 125 µs (64 ch × 6 frames × 3 bytes fits a packet).
 pub fn frames_for(channels: usize, rate: u32) -> usize {
@@ -2073,7 +2073,7 @@ mod info_tests {
 
     #[test]
     fn on_demand_transmitters() {
-        assert!(on_demand("wbs-rack-m466-2") && on_demand("wbs-flow-master-51"));
+        assert!(on_demand("wbs-rack-m466-2") && on_demand("wbs-flow-master-51") && on_demand("wbs-flow-8ch-id"));
         assert!(!on_demand("wbs-flow-master-stereo") && !on_demand("wbs-flow-bit-spitter-8"));
         assert_eq!(frames_for(2, 48000), 48);
         assert_eq!(dyn_label("Ward-Beck Master Bus (Float32 Stereo).Compressed"), "Master Bus Stereo.Compressed");
