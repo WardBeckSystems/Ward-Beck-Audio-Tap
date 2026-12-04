@@ -35,7 +35,13 @@ use std::time::{Duration, Instant};
 use wbs_mxl::{engine, MxlFlow};
 
 pub const RATE: u32 = 48000;
-pub const SOURCES: [&str; 6] = ["TALK", "PROGRAM", "LINE1", "LINE2", "LINE3", "LINE4"];
+pub const SOURCES: [&str; 12] = ["TALK", "PROGRAM", "LINE1", "LINE2", "LINE3", "LINE4", "MXL67-1", "MXL67-2", "MXL67-3", "MXL67-4", "MXL67-5", "MXL67-6"];
+/// The router's transmitters, sources on the matrix too (user, 2026-12-04: "a matrix that matches and includes the
+/// router"): the Web Router's MXL67 columns and the flows they write.
+pub const ROUTER: [(&str, &str); 6] = [
+    ("MXL67-1", "wbs-flow-master-stereo"), ("MXL67-2", "wbs-flow-ref-tone"), ("MXL67-3", "wbs-flow-ref-tone-low"),
+    ("MXL67-4", "wbs-flow-bit-spitter"), ("MXL67-5", "wbs-network-ams81"), ("MXL67-6", "wbs-moip-ams81"),
+];
 pub const DESTS: [&str; 9] = ["TB1", "TB2", "TB3", "TB4", "LINE1", "LINE2", "LINE3", "LINE4", "PARTY"];
 /// the receivers: the M451's two mics, the cue feed, the four lines' receive, the two IFBs' programs
 pub const RX: [&str; 9] = ["op", "prod", "program", "line1", "line2", "line3", "line4", "ifb1", "ifb2"];
@@ -137,6 +143,7 @@ impl Coms {
             "ifb": self.ifb.iter().enumerate().map(|(i, f)| json!({"n": i + 1, "bus": f.bus, "depth_db": f.depth_db, "keyed": f.hold > 0.0,
                 "flow": flow_id(&format!("ifb{}", i + 1)), "dbfs": dbfs(self.ifb_peak[i])})).collect::<Vec<_>>(),
             "src_dbfs": m(&self.src_peak, &SOURCES), "dst_dbfs": m(&self.dst_peak, &DESTS),
+            "router": ROUTER.iter().map(|(k, f)| (k.to_string(), json!(f))).collect::<Map<String, Value>>(),
             "flows": DESTS.iter().map(|d| (d.to_string(), json!(flow_id(d)))).collect::<Map<String, Value>>(),
             "error": self.errors.join("; "),
         })
@@ -293,6 +300,8 @@ fn worker() {
     let ifb_out = [open("ifb1", "COMS IFB 1", 2), open("ifb2", "COMS IFB 2", 2)];
     wbs_log::info("coms", "COMS: talk buses, lines, party bus and IFBs transmitting");
     let mut ins: BTreeMap<&str, In> = RX.iter().map(|k| (*k, In::default())).collect();
+    // the router's transmitters: always listened to (a missing one is silence, not an error)
+    let mut rtr: Vec<In> = ROUTER.iter().map(|(_, f)| In { src: f.to_string(), ..In::default() }).collect();
     let mut clock = Instant::now();
     let mut tries = Instant::now() - Duration::from_secs(10);
     let (mut env, mut phase) = (0.0f64, 0.0f64);
@@ -327,6 +336,12 @@ fn worker() {
                     }
                 }
                 g.errors = errs;
+                for i in rtr.iter_mut().filter(|i| i.r.is_none()) {
+                    if let Some(r) = Reader::open(&i.src) {
+                        i.cursor = r.head().unwrap_or(0);
+                        i.r = Some(r);
+                    }
+                }
             }
         }
         let n = ((clock.elapsed().as_secs_f64() * RATE as f64) as usize).min(MAX_BLOCK);
@@ -338,6 +353,7 @@ fn worker() {
         let (op, prod, pgm) = (take("op", false), take("prod", false), take("program", false));
         let lines: Vec<[Vec<f64>; 2]> = (1..=4).map(|i| take(&format!("line{i}"), false)).collect();
         let ifb_pgm = [take("ifb1", true), take("ifb2", true)];
+        let routed: Vec<Vec<f64>> = rtr.iter_mut().map(|i| { let [m, _] = i.take(n, false); m }).collect();
 
         let mut g = lock(state());
         // the M451: the talking mics, the compressor, the level, the slate
@@ -361,7 +377,8 @@ fn worker() {
             talk[i] = s;
         }
         g.gr_db = gr_max;
-        let src: BTreeMap<&str, &Vec<f64>> = [("TALK", &talk), ("PROGRAM", &pgm[0]), ("LINE1", &lines[0][0]), ("LINE2", &lines[1][0]), ("LINE3", &lines[2][0]), ("LINE4", &lines[3][0])].into_iter().collect();
+        let src: BTreeMap<&str, &Vec<f64>> = [("TALK", &talk), ("PROGRAM", &pgm[0]), ("LINE1", &lines[0][0]), ("LINE2", &lines[1][0]), ("LINE3", &lines[2][0]), ("LINE4", &lines[3][0])].into_iter()
+            .chain(ROUTER.iter().zip(&routed).map(|((k, _), v)| (*k, v))).collect();
         let peak = |v: &[f64]| v.iter().fold(0.0f64, |m, x| m.max(x.abs()));
         for (k, v) in &src {
             g.src_peak.insert(k.to_string(), peak(v));
