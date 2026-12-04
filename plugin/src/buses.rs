@@ -16,3 +16,13 @@ pub const WBS_SINKS: [(&str, &str, &str); 6] = [
     ("wbs_meter_tap", "Ward-Beck TAP: internal Meter Tap (not for apps)", "TAP internal Meter Tap"),
     ("wbs_test_point", "Ward-Beck TAP: internal Test Point (not for apps)", "TAP internal Test Point"),
 ];
+
+/// The routing, metering and monitoring points inside the TAP are 5.1 (user, 2026-12-03: "the system and sound cards
+/// think stereo, but each and all routing, metering and monitoring points need to think 5.1"). What apps play into
+/// (wbs_input_bus) and the sound cards' feeds (HW 1, HW 2) stay stereo: PipeWire lays a stereo source on L / R and
+/// folds 5.1 down to stereo wherever a stereo reader or sound card takes it.
+pub const SURROUND_SINKS: [&str; 3] = ["wbs_insert_bus", "wbs_meter_tap", "wbs_test_point"];
+/// The 5.1 channel map, PipeWire's names (SMPTE / ITU order: L R C LFE Ls Rs).
+pub const MAP_51: &str = "front-left,front-right,front-center,lfe,rear-left,rear-right";
+/// The 5.1 channels, as a meter labels them.
+pub const NAMES_51: [&str; 6] = ["L", "R", "C", "LFE", "Ls", "Rs"];

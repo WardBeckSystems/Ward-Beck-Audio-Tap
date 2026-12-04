@@ -50,6 +50,7 @@ struct ProcSlot {
 struct Data {
     managed_modules: Vec<i64>,
     meter_levels: [f64; 4], // left_db, right_db, left_vu, right_vu
+    meter_51: [f64; 6],     // the meter tap's 5.1 channels, dBFS (L R C LFE Ls Rs)
     routes: [bool; 4],      // ROUTE_NAMES order
     physical_sink: String,
     selected_source: String,
@@ -84,6 +85,7 @@ fn d() -> MutexGuard<'static, Data> {
         Mutex::new(Data {
             managed_modules: Vec::new(),
             meter_levels: [-60.0, -60.0, -42.0, -42.0],
+            meter_51: [-60.0; 6],
             routes: [true; 4],
             physical_sink: String::new(),
             selected_source: "wbs_input_bus.monitor".into(),
@@ -129,8 +131,9 @@ pub fn set_selected_source(name: &str) {
 
 /// METER_LEVELS.
 pub fn meter_levels_json() -> Value {
-    let m = d().meter_levels;
-    json!({"left_db": m[0], "right_db": m[1], "left_vu": m[2], "right_vu": m[3]})
+    let (m, c) = { let g = d(); (g.meter_levels, g.meter_51) };
+    // left / right as ever; then every channel of the 5.1 meter tap
+    json!({"left_db": m[0], "right_db": m[1], "left_vu": m[2], "right_vu": m[3], "layout": "5.1", "channels": NAMES_51, "channels_db": c})
 }
 
 /// ACTIVE_ROUTES.
@@ -887,15 +890,18 @@ pub fn reset_all() -> Value {
 /// the desktop's sound settings list, so it says what the point carries. ASCII only: pactl
 /// rejects non-ASCII in module arguments.
 /// The TAP's two outputs to hardware: the hardware grid sends each to any sound cards.
-pub use wbs_plugin::buses::{HW1, HW2, WBS_SINKS};
+pub use wbs_plugin::buses::{HW1, HW2, MAP_51, NAMES_51, SURROUND_SINKS, WBS_SINKS};
 
 /// module-null-sink arguments for one WBS sink.
+/// The internal points (SURROUND_SINKS) are 5.1; the others stereo, as PipeWire makes them.
 pub fn null_sink_args(name: &str, desc: &str, nick: &str) -> Vec<String> {
-    vec![
-        "module-null-sink".to_string(),
-        format!("sink_name={name}"),
-        format!("sink_properties='device.description=\"{desc}\" node.nick=\"{nick}\" device.icon_name=audio-card'"),
-    ]
+    let mut a = vec!["module-null-sink".to_string(), format!("sink_name={name}")];
+    if SURROUND_SINKS.contains(&name) {
+        a.push("channels=6".to_string());
+        a.push(format!("channel_map={MAP_51}"));
+    }
+    a.push(format!("sink_properties='device.description=\"{desc}\" node.nick=\"{nick}\" device.icon_name=audio-card'"));
+    a
 }
 
 /// Tears down everything cleanly and rebuilds the entire WBS topology from zero.
@@ -1016,18 +1022,22 @@ pub fn apply_routes() {
     let _ = guard(|| services::mxl().set_source(&sel));
 }
 
-/// Reads raw PCM from wbs_meter_tap.monitor and calculates stereo VU ballistics.
+/// Reads raw PCM from wbs_meter_tap.monitor (5.1) and calculates the VU ballistics: L / R for the needles,
+/// every channel for the 5.1 meter.
 pub fn meter_reader_loop() {
     const CHUNK_FRAMES: usize = 512;
-    let mut buf = vec![0u8; CHUNK_FRAMES * 4]; // s16le stereo
+    const CH: usize = 6;
+    let mut buf = vec![0u8; CHUNK_FRAMES * 2 * CH]; // s16le 5.1
     let (mut vu_l, mut vu_r) = (0.0f64, 0.0f64);
+    let mut vu51 = [0.0f64; CH];
     while !is_shutting_down() {
         let spawned = Command::new("parec")
             .args([
                 "--device=wbs_meter_tap.monitor",
                 "--format=s16le",
                 "--rate=24000",
-                "--channels=2",
+                "--channels=6",
+                "--channel-map=front-left,front-right,front-center,lfe,rear-left,rear-right",
                 "--latency-msec=35",
             ])
             .stdout(Stdio::piped())
@@ -1039,8 +1049,13 @@ pub fn meter_reader_loop() {
                     if out.read_exact(&mut buf).is_err() {
                         break;
                     }
-                    let rms_l = chunk_rms(&buf, 2, 0);
-                    let rms_r = chunk_rms(&buf, 2, 1);
+                    let rms_l = chunk_rms(&buf, CH, 0);
+                    let rms_r = chunk_rms(&buf, CH, 1);
+                    let mut c51 = [0.0f64; CH];
+                    for (c, v) in vu51.iter_mut().enumerate() {
+                        *v = 0.75 * *v + 0.25 * chunk_rms(&buf, CH, c);
+                        c51[c] = py::round(20.0 * v.max(1e-5).log10(), 1);
+                    }
                     // Simulated 300ms mechanical needle inertia filter
                     vu_l = 0.75 * vu_l + 0.25 * rms_l;
                     vu_r = 0.75 * vu_r + 0.25 * rms_r;
@@ -1060,6 +1075,7 @@ pub fn meter_reader_loop() {
                             vu_right = f("vu", -42.0);
                         }
                     }
+                    g.meter_51 = c51;
                     g.meter_levels = [
                         py::round(db_l, 1),
                         py::round(db_r, 1),
@@ -1785,5 +1801,19 @@ mod watchdog_tests {
         assert!(watchdog_expired(true, Some(12.5), 12.0));
         assert!(watchdog_expired(true, None, 12.0));
         assert!(!watchdog_expired(true, None, 0.0));
+    }
+
+    #[test]
+    fn internal_points_are_51_the_edges_stereo() {
+        use super::*;
+        let meter = null_sink_args("wbs_meter_tap", "Meter", "Meter");
+        assert!(meter.contains(&"channels=6".to_string()));
+        assert!(meter.iter().any(|a| a == "channel_map=front-left,front-right,front-center,lfe,rear-left,rear-right"));
+        for edge in ["wbs_input_bus", "wbs_hw1", "wbs_hw2"] {
+            assert!(!null_sink_args(edge, "x", "x").iter().any(|a| a.starts_with("channels=")), "{edge} stays stereo");
+        }
+        let j = meter_levels_json();
+        assert_eq!(j["layout"], "5.1");
+        assert_eq!(j["channels_db"].as_array().unwrap().len(), 6);
     }
 }
