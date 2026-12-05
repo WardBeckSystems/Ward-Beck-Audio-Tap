@@ -52,7 +52,7 @@ pub const FPS: [&str; 4] = ["24", "25", "29.97", "30"];
 pub const FLOW: &str = "wbs-sprockets";
 /// The EQ trims' reach, ± dB.
 pub const TRIM_DB: f64 = 6.0;
-/// GAP EQ: 0 … +5.5 dB, its peak falling from 20 kHz to 10 kHz as it comes up (the Inovonics 390 manual, fig. 7).
+/// GAP EQ: 0 … +5.5 dB, its peak falling from 20 kHz to 10 kHz as it comes up.
 pub const GAP_DB: f64 = 5.5;
 
 #[derive(Clone)]
@@ -62,7 +62,7 @@ struct Track {
     /// 0: the mono sum of every channel; n: channel n
     ch: usize,
     gain_db: f64,
-    /// the EQ trims (user, 2026-12-04: "the EQ functions as trim pots", the Inovonics 390's LO EQ / HI EQ / GAP EQ): dB
+    /// the EQ trims (user, 2026-12-04: "the EQ functions as trim pots": LO EQ / HI EQ / GAP EQ): dB
     lo_db: f64,
     hi_db: f64,
     gap_db: f64,
@@ -317,7 +317,7 @@ impl Scratch {
     }
 }
 
-// ── the EQ trims (the Inovonics 390's): LO (shelf, 100 Hz: below 200 Hz), HI (shelf, 5 kHz: set at 4–6 kHz), GAP (a
+// ── the EQ trims: LO (shelf, 100 Hz: below 200 Hz), HI (shelf, 5 kHz: set at 4–6 kHz), GAP (a
 // resonant peak, 0 … +5.5 dB, 20 → 10 kHz as it comes up: the head-gap loss) ───────────────
 
 #[derive(Clone, Copy, Default)]
