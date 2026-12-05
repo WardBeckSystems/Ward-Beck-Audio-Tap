@@ -23,7 +23,8 @@
 //! GET  /api/coms   everything: receivers, keys, crosspoints, levels, meters, the flows
 //! POST /api/coms   {rx: {op|prod|program|line1…8|ifb1|ifb2: flow}} · {op_talk|prod_talk|slate: bool} ·
 //!                  {threshold_db: -40…0} · {level_db: -20…10} · {xp: {src, dst, on?, db?: -60…10}} · {all: bool} ·
-//!                  {ifb: {n: 1|2, bus?: TB1…TB4|PARTY, depth_db?: -40…0}}
+//!                  {ifb: {n: 1|2, order?: [5 inputs], slot?: 1…5, input?: TB1…TB4|PARTY|a source|"", depth_db?: -40…0}}
+//!                  (bus?: the first of the order, as before)
 //! Kept in coms.json beside the log.
 
 use crate::racks::{lock, Reader, MAX_BLOCK, RING_S};
@@ -53,6 +54,21 @@ const SLATE_DBFS: f64 = -38.0;
 /// An IFB's interrupt: talk is a peak over this, held this long.
 const IFB_KEY_DBFS: f64 = -40.0;
 const IFB_HOLD_S: f64 = 0.5;
+/// An IFB's INTERRUPT ORDER (user, 2026-12-04: "this needs 5 inputs for interrupt order … this is a gate that opens"):
+/// five inputs, each a gate open while it carries talk; the first open one in the order is the one heard.
+pub const IFB_ORDER: usize = 5;
+const IFB_BUSES: [&str; 5] = ["TB1", "TB2", "TB3", "TB4", "PARTY"];
+
+/// What an IFB's interrupt can be: a talk bus, the party bus, or any source of the matrix.
+fn ifb_input_ok(s: &str) -> bool {
+    s.is_empty() || IFB_BUSES.contains(&s) || SOURCES.contains(&s)
+}
+/// The first in the order, then the other buses (an old single "bus" made into an order).
+fn ifb_default(first: &str) -> [String; IFB_ORDER] {
+    let mut v: Vec<String> = vec![first.to_string()];
+    v.extend(IFB_BUSES.iter().filter(|b| **b != first).map(|b| b.to_string()));
+    std::array::from_fn(|i| v.get(i).cloned().unwrap_or_default())
+}
 
 #[derive(Clone, Copy)]
 struct Xp {
@@ -62,9 +78,13 @@ struct Xp {
 
 #[derive(Clone)]
 struct Ifb {
-    bus: String,
+    /// the interrupt order: five inputs, the first open gate heard ("" an empty slot)
+    order: [String; IFB_ORDER],
     depth_db: f64,
-    hold: f64,
+    /// each gate's hold (samples left open)
+    hold: [f64; IFB_ORDER],
+    /// the slot being heard (0-based)
+    live: Option<usize>,
     g: f64,
 }
 
@@ -90,7 +110,7 @@ struct Coms {
 fn state() -> &'static Mutex<Coms> {
     static S: OnceLock<Mutex<Coms>> = OnceLock::new();
     S.get_or_init(|| {
-        let ifb = Ifb { bus: "TB1".into(), depth_db: -24.0, hold: 0.0, g: 1.0 };
+        let ifb = Ifb { order: ifb_default("TB1"), depth_db: -24.0, hold: [0.0; IFB_ORDER], live: None, g: 1.0 };
         Mutex::new(Coms {
             rx: BTreeMap::new(),
             labels: BTreeMap::new(),
@@ -100,7 +120,7 @@ fn state() -> &'static Mutex<Coms> {
             threshold_db: -20.0,
             level_db: 0.0,
             xp: BTreeMap::new(),
-            ifb: [ifb.clone(), Ifb { bus: "TB2".into(), ..ifb }],
+            ifb: [ifb.clone(), Ifb { order: ifb_default("TB2"), ..ifb }],
             src_peak: BTreeMap::new(),
             dst_peak: BTreeMap::new(),
             ifb_peak: [0.0; 2],
@@ -142,7 +162,9 @@ impl Coms {
             "rx": rx, "op_talk": self.op_talk, "prod_talk": self.prod_talk, "slate": self.slate,
             "threshold_db": self.threshold_db, "level_db": self.level_db, "gr_db": (self.gr_db * 10.0).round() / 10.0,
             "xp": xp,
-            "ifb": self.ifb.iter().enumerate().map(|(i, f)| json!({"n": i + 1, "bus": f.bus, "depth_db": f.depth_db, "keyed": f.hold > 0.0,
+            "ifb_inputs": IFB_BUSES.iter().chain(SOURCES.iter()).collect::<Vec<_>>(),
+            "ifb": self.ifb.iter().enumerate().map(|(i, f)| json!({"n": i + 1, "bus": f.order[0], "order": f.order, "depth_db": f.depth_db,
+                "open": f.hold.iter().map(|h| *h > 0.0).collect::<Vec<_>>(), "live": f.live.map(|j| j + 1), "keyed": f.live.is_some(),
                 "flow": flow_id(&format!("ifb{}", i + 1)), "dbfs": dbfs(self.ifb_peak[i])})).collect::<Vec<_>>(),
             "src_dbfs": m(&self.src_peak, &SOURCES), "dst_dbfs": m(&self.dst_peak, &DESTS),
             "router": ROUTER.iter().map(|(k, f)| (k.to_string(), json!(f))).collect::<Map<String, Value>>(),
@@ -217,12 +239,23 @@ pub fn post(d: &Map<String, Value>) -> Result<Value, String> {
     }
     if let Some(Value::Object(i)) = d.get("ifb") {
         let n = i.get("n").and_then(Value::as_u64).filter(|n| *n == 1 || *n == 2).ok_or("ifb.n must be 1 or 2")? as usize - 1;
-        if let Some(b) = i.get("bus").and_then(Value::as_str) {
-            let b = b.to_ascii_uppercase();
-            if !["TB1", "TB2", "TB3", "TB4", "PARTY"].contains(&b.as_str()) {
-                return Err("ifb.bus must be TB1 … TB4 or PARTY".into());
+        let input = |v: &Value| -> Result<String, String> {
+            let s = v.as_str().unwrap_or_default().trim().to_ascii_uppercase();
+            if ifb_input_ok(&s) { Ok(s) } else { Err(format!("an IFB input is TB1 … TB4, PARTY or a source ({}), or empty", SOURCES.join(", "))) }
+        };
+        if let Some(Value::Array(o)) = i.get("order") {
+            let mut order: [String; IFB_ORDER] = Default::default();
+            for (j, v) in o.iter().take(IFB_ORDER).enumerate() {
+                order[j] = input(v)?;
             }
-            g.ifb[n].bus = b;
+            g.ifb[n].order = order;
+        }
+        if let Some(v) = i.get("input") {
+            let j = i.get("slot").and_then(Value::as_u64).filter(|j| (1..=IFB_ORDER as u64).contains(j)).ok_or(format!("ifb.slot must be 1 … {IFB_ORDER}"))? as usize - 1;
+            g.ifb[n].order[j] = input(v)?;
+        }
+        if let Some(v) = i.get("bus") {
+            g.ifb[n].order[0] = input(v)?;
         }
         if let Some(v) = i.get("depth_db") {
             g.ifb[n].depth_db = f(v, -40.0, 0.0, "depth_db")?;
@@ -419,20 +452,29 @@ fn worker() {
             g.dst_peak.insert(d.to_string(), peak(&mix[d]));
             wbs_mxl::write_planar(&outs[j], &[mix[d].clone()]);
         }
-        // the IFBs: program lowered while the bus talks, the talk over it
+        // the IFBs: each input of the order a gate, open while it talks; the first open one is heard over the
+        // program, which is lowered while any is
         let (down, up) = (1.0 / (0.01 * RATE as f64), 1.0 / (0.5 * RATE as f64));
+        let silent = vec![0.0f64; n];
         for k in 0..2 {
-            let bus = mix[g.ifb[k].bus.as_str()].clone();
             let low = lin(g.ifb[k].depth_db);
-            let hot = peak(&bus) > lin(IFB_KEY_DBFS);
+            let sigs: Vec<&Vec<f64>> = g.ifb[k].order.iter().map(|o| {
+                let o = o.as_str();
+                if IFB_BUSES.contains(&o) { &mix[o] } else { src.get(o).copied().unwrap_or(&silent) }
+            }).collect();
+            let hot: Vec<bool> = sigs.iter().map(|v| peak(v) > lin(IFB_KEY_DBFS)).collect();
             let f = &mut g.ifb[k];
-            f.hold = if hot { IFB_HOLD_S * RATE as f64 } else { (f.hold - n as f64).max(0.0) };
-            let target = if f.hold > 0.0 { low } else { 1.0 };
+            for j in 0..IFB_ORDER {
+                f.hold[j] = if hot[j] && !f.order[j].is_empty() { IFB_HOLD_S * RATE as f64 } else { (f.hold[j] - n as f64).max(0.0) };
+            }
+            f.live = (0..IFB_ORDER).find(|j| f.hold[*j] > 0.0);
+            let talk: &Vec<f64> = f.live.map(|j| sigs[j]).unwrap_or(&silent);
+            let target = if f.live.is_some() { low } else { 1.0 };
             let mut out = [vec![0.0; n], vec![0.0; n]];
             for i in 0..n {
                 f.g = if f.g > target { (f.g - down).max(target) } else { (f.g + up).min(target) };
                 for c in 0..2 {
-                    out[c][i] = ifb_pgm[k][c][i] * f.g + bus[i];
+                    out[c][i] = ifb_pgm[k][c][i] * f.g + talk[i];
                 }
             }
             g.ifb_peak[k] = peak(&out[0]).max(peak(&out[1]));
@@ -453,7 +495,7 @@ fn save() {
     let xp: Map<String, Value> = g.xp.iter().map(|((s, d), x)| (format!("{s}>{d}"), json!({"on": x.on, "db": x.db}))).collect();
     let v = json!({
         "rx": g.rx, "threshold_db": g.threshold_db, "level_db": g.level_db, "xp": xp,
-        "ifb": g.ifb.iter().map(|f| json!({"bus": f.bus, "depth_db": f.depth_db})).collect::<Vec<_>>(),
+        "ifb": g.ifb.iter().map(|f| json!({"order": f.order, "depth_db": f.depth_db})).collect::<Vec<_>>(),
     });
     drop(g);
     if let Err(e) = std::fs::write(file(), serde_json::to_string_pretty(&v).unwrap_or_default()) {
@@ -486,7 +528,14 @@ fn restore() {
     }
     if let Some(Value::Array(ifb)) = v.get("ifb") {
         for (i, f) in ifb.iter().take(2).enumerate() {
-            if let Some(b) = f.get("bus").and_then(Value::as_str) { g.ifb[i].bus = b.to_string(); }
+            if let Some(Value::Array(o)) = f.get("order") {
+                for (j, v) in o.iter().take(IFB_ORDER).enumerate() {
+                    let s = v.as_str().unwrap_or_default().to_string();
+                    if ifb_input_ok(&s) { g.ifb[i].order[j] = s; }
+                }
+            } else if let Some(b) = f.get("bus").and_then(Value::as_str).filter(|b| ifb_input_ok(b)) {
+                g.ifb[i].order = ifb_default(b);
+            }
             if let Some(d) = f.get("depth_db").and_then(Value::as_f64) { g.ifb[i].depth_db = d.clamp(-40.0, 0.0); }
         }
     }
@@ -517,5 +566,24 @@ mod tests {
         let mut d = Map::new();
         d.insert("rx".into(), json!({"op": "wbs-coms-tb1"}));
         assert!(post(&d).is_err(), "no feedback through a COMS output");
+    }
+
+    #[test]
+    fn ifb_interrupt_order() {
+        let mut d = Map::new();
+        d.insert("ifb".into(), json!({"n": 2, "order": ["line3", "TB1", "", "PARTY", "MXL67-2"]}));
+        let v = post(&d).unwrap();
+        assert_eq!(v["ifb"][1]["order"], json!(["LINE3", "TB1", "", "PARTY", "MXL67-2"]));
+        assert_eq!(v["ifb"][1]["bus"], json!("LINE3"), "bus is the first of the order");
+        let mut d = Map::new();
+        d.insert("ifb".into(), json!({"n": 2, "slot": 3, "input": "TB4"}));
+        assert_eq!(post(&d).unwrap()["ifb"][1]["order"][2], json!("TB4"));
+        let mut d = Map::new();
+        d.insert("ifb".into(), json!({"n": 2, "slot": 6, "input": "TB4"}));
+        assert!(post(&d).is_err(), "five inputs");
+        let mut d = Map::new();
+        d.insert("ifb".into(), json!({"n": 1, "slot": 1, "input": "nowhere"}));
+        assert!(post(&d).is_err(), "only buses and sources");
+        assert_eq!(ifb_default("TB2"), ["TB2", "TB1", "TB3", "TB4", "PARTY"].map(String::from));
     }
 }
