@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Ward-Beck Systems (Ward-Beck.com - Ward-Beck.ca). All rights reserved.
-//! Discovery plugs in /api/discovery (and /api/discovery/export) and starts its listeners.
+//! Discovery plugs in /api/discovery (and /api/discovery/export), DISTRIBUTION's /api/dist, and starts its listeners.
 
 use serde_json::Value;
 use wbs_plugin::reply::loads_obj;
@@ -18,11 +18,16 @@ impl Plugin for Discovery {
         match path {
             "/api/discovery" => Some(Ok(json_reply(&crate::status()))),
             "/api/discovery/export" => Some(Ok(json_reply(&serde_json::json!({"r2s": crate::export()})))),
+            "/api/dist" => Some(Ok(json_reply(&crate::dist::status()))),
             _ => None,
         }
     }
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
-        (path == "/api/discovery").then(|| Ok(json_reply(&crate::control(&loads_obj(body)?)?)))
+        match path {
+            "/api/discovery" => Some(loads_obj(body).and_then(|d| crate::control(&d)).map(|v| json_reply(&v))),
+            "/api/dist" => Some(loads_obj(body).and_then(|d| crate::dist::control(&d)).map(|v| json_reply(&v))),
+            _ => None,
+        }
     }
 }
 

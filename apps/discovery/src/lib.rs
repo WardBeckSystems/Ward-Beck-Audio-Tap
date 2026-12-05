@@ -39,6 +39,7 @@
 //!                      {"import": .r2s text}               wrapped streams from a list
 //! WBS_DRY_RUN=1: it listens but announces nothing (WBS_DISCOVERY_LIVE=1 announces anyway).
 
+pub mod dist;
 pub mod nmos;
 pub mod plugin;
 pub mod sdp;
@@ -162,6 +163,8 @@ pub struct Wrapped {
     /// Why a wanted side is not announced: already there from someone else.
     pub dup: Option<String>,
     pub error: Option<String>,
+    /// One of a DA's outputs (dist.rs): the DA's id. Made from the DA, not saved on its own.
+    pub dist: Option<String>,
 }
 
 impl Wrapped {
@@ -192,6 +195,7 @@ impl Wrapped {
             "nmos_sender": self.nmos.then(|| nmos::ids(self).2),
             "double": self.dup,
             "auto": self.auto,
+            "dist": self.dist,
             "rtsp": self.ravenna.then(|| format!("rtsp://{}:{}/by-name/{}", wbs_net::host_v4(), rtsp_port(), sdp::pct(&self.name))),
             "error": self.error,
             "sdp": self.sdp,
@@ -212,13 +216,15 @@ struct State {
     auto: Auto,
     events: VecDeque<(f64, String)>,
     next_id: u64,
+    /// DISTRIBUTION's DAs (dist.rs)
+    das: std::collections::BTreeMap<String, dist::Da>,
 }
 
 fn state() -> MutexGuard<'static, State> {
     static S: OnceLock<Mutex<State>> = OnceLock::new();
     S.get_or_init(|| {
-        let (wrapped, auto, next_id) = load();
-        Mutex::new(State { wild: Vec::new(), wrapped, auto, events: VecDeque::new(), next_id })
+        let (wrapped, auto, next_id, das) = load();
+        Mutex::new(State { wild: Vec::new(), wrapped, auto, events: VecDeque::new(), next_id, das })
     })
     .lock()
     .unwrap_or_else(|e| e.into_inner())
@@ -238,9 +244,9 @@ fn save_path() -> std::path::PathBuf {
     std::env::var("WBS_DISCOVERY_FILE").map(Into::into).unwrap_or_else(|_| wbs_log::log_path().with_file_name("discovery.json"))
 }
 
-fn load() -> (Vec<Wrapped>, Auto, u64) {
-    let Ok(t) = std::fs::read_to_string(save_path()) else { return (Vec::new(), Auto::default(), 1) };
-    let Ok(v) = serde_json::from_str::<Value>(&t) else { return (Vec::new(), Auto::default(), 1) };
+fn load() -> (Vec<Wrapped>, Auto, u64, std::collections::BTreeMap<String, dist::Da>) {
+    let Ok(t) = std::fs::read_to_string(save_path()) else { return (Vec::new(), Auto::default(), 1, Default::default()) };
+    let Ok(v) = serde_json::from_str::<Value>(&t) else { return (Vec::new(), Auto::default(), 1, Default::default()) };
     let b = |v: &Value, k: &str| v.get(k).and_then(|x| x.as_bool()).unwrap_or(false);
     let auto = Auto { sap: b(&v["auto"], "sap"), ravenna: b(&v["auto"], "ravenna"), local: b(&v["auto"], "local") };
     let wrapped: Vec<Wrapped> = v["wrapped"]
@@ -265,13 +271,14 @@ fn load() -> (Vec<Wrapped>, Auto, u64) {
                         sap_sent: false,
                         dup: None,
                         error: None,
+                        dist: None,
                     })
                 })
                 .collect()
         })
         .unwrap_or_default();
     let next = v["next_id"].as_u64().unwrap_or(1).max(wrapped.len() as u64 + 1);
-    (wrapped, auto, next)
+    (wrapped, auto, next, dist::load(&v["dist"]))
 }
 
 fn save(st: &State) {
@@ -279,10 +286,11 @@ fn save(st: &State) {
         "auto": {"sap": st.auto.sap, "ravenna": st.auto.ravenna, "local": st.auto.local},
         "next_id": st.next_id,
         // AUTO's own wraps follow their sources and are not kept
-        "wrapped": st.wrapped.iter().filter(|w| !w.auto).map(|w| json!({
+        "wrapped": st.wrapped.iter().filter(|w| !w.auto && w.dist.is_none()).map(|w| json!({
             "id": w.id, "name": w.name, "from": w.from, "rtsp_source": w.rtsp_source, "sdp": w.sdp,
             "sap": w.sap, "ravenna": w.ravenna, "nmos": w.nmos, "version": w.version,
         })).collect::<Vec<_>>(),
+        "dist": dist::save_json(&st.das),
     });
     if let Err(e) = std::fs::write(save_path(), serde_json::to_string_pretty(&v).unwrap_or_default()) {
         wbs_log::warn("Discovery", &format!("save {}: {e}", save_path().display()));
@@ -323,7 +331,8 @@ pub fn status() -> Value {
     json!({
         "wild": wild.iter().map(|w| w.json(now, &st.wrapped, &st.wild)).collect::<Vec<_>>(),
         "mine": mine,
-        "wrapped": st.wrapped.iter().map(|w| w.json()).collect::<Vec<_>>(),
+        // a DA's outputs are shown on the DISTRIBUTION tab (/api/dist), not twice
+        "wrapped": st.wrapped.iter().filter(|w| w.dist.is_none()).map(|w| w.json()).collect::<Vec<_>>(),
         "auto": {"sap": st.auto.sap, "ravenna": st.auto.ravenna, "local": st.auto.local},
         "rtsp_port": RTSP.get().copied().flatten(),
         "nmos_port": nmos::live().then(nmos::port),
@@ -337,7 +346,7 @@ pub fn status() -> Value {
 /// GET /api/discovery/export
 pub fn export() -> String {
     let st = state();
-    sdp::join_r2s(&st.wrapped.iter().map(|w| w.sdp.clone()).collect::<Vec<_>>())
+    sdp::join_r2s(&st.wrapped.iter().filter(|w| w.dist.is_none()).map(|w| w.sdp.clone()).collect::<Vec<_>>())
 }
 
 // ---- making and changing pseudo devices ----
@@ -366,7 +375,7 @@ fn add_wrapped(st: &mut State, text: &str, name: Option<String>, from: String, r
     let name = unique_name(st, &base, None);
     let id = format!("w{}", st.next_id);
     st.next_id += 1;
-    let w = Wrapped { id: id.clone(), sdp: sdp::rename(&h, &name), name, from, rtsp_source, sap: false, ravenna: false, nmos: false, nmos_at: now_f64(), auto, version: 0, mdns: None, sap_sent: false, dup: None, error: None };
+    let w = Wrapped { id: id.clone(), sdp: sdp::rename(&h, &name), name, from, rtsp_source, sap: false, ravenna: false, nmos: false, nmos_at: now_f64(), auto, version: 0, mdns: None, sap_sent: false, dup: None, error: None, dist: None };
     event(st, format!("wrapped {} as {} ({})", w.from, w.name, w.id));
     st.wrapped.push(w);
     let i = st.wrapped.len() - 1;
@@ -389,10 +398,11 @@ pub fn other_side(w: &Wild, wild: &[Wild]) -> Option<String> {
 }
 
 /// Is a wrapped stream already announced by someone else? (SAP, RAVENNA): by stream, or on
-/// RAVENNA also by name (a second Bonjour record of a name takes it from its owner).
+/// RAVENNA also by name (a second Bonjour record of a name takes it from its owner). A DA's
+/// output is the same stream on purpose: for it only a taken name counts.
 pub fn doubles(w: &Wrapped, wild: &[Wild]) -> (Option<String>, Option<String>) {
     let f = sdp::facts(&w.sdp);
-    let s = f.group.zip(f.port).map(|(g, p)| format!("{g}:{p}"));
+    let s = f.group.zip(f.port).map(|(g, p)| format!("{g}:{p}")).filter(|_| w.dist.is_none());
     let on = |proto: &str, by_name: bool| {
         wild.iter()
             .find(|x| x.protocol == proto && ((s.is_some() && x.stream() == s) || (by_name && x.name == w.name)))
@@ -1009,13 +1019,22 @@ pub fn auto_wanted(wild: &[Wild], wrapped: &[Wrapped], auto: Auto, now: f64) -> 
         .collect()
 }
 
+/// When the announcer started (saved streams wait SAP_WAIT after it).
+static STARTED: OnceLock<f64> = OnceLock::new();
+pub(crate) fn started() -> Option<f64> {
+    STARTED.get().copied()
+}
+
 fn announcer() {
-    let started = now_f64();
+    let started = *STARTED.get_or_init(now_f64);
     let mut last_sap = 0.0;
     while !wbs_common::is_shutting_down() {
         std::thread::sleep(Duration::from_secs(1));
         let now = now_f64();
+        let mine = dist::mine_sources();
         let mut st = state();
+        // DISTRIBUTION: the DAs' outputs follow their sources
+        dist::sync(&mut st, mine, now - started >= SAP_WAIT);
         // AUTO: wrap what should be, drop AUTO wraps whose source went away
         let want = auto_wanted(&st.wild, &st.wrapped, st.auto, now);
         for (key, sap, rav) in want {
@@ -1141,7 +1160,7 @@ mod tests {
     }
 
     fn wrapped_of(w: &Wild) -> Wrapped {
-        Wrapped { id: "w1".into(), name: w.name.clone(), from: "sdp".into(), rtsp_source: None, sdp: w.sdp.clone().unwrap(), sap: true, ravenna: true, nmos: false, nmos_at: 0.0, auto: false, version: 0, mdns: None, sap_sent: false, dup: None, error: None }
+        Wrapped { id: "w1".into(), name: w.name.clone(), from: "sdp".into(), rtsp_source: None, sdp: w.sdp.clone().unwrap(), sap: true, ravenna: true, nmos: false, nmos_at: 0.0, auto: false, version: 0, mdns: None, sap_sent: false, dup: None, error: None, dist: None }
     }
 
     #[test]

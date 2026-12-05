@@ -513,6 +513,7 @@ mod tests {
             id: "w1".into(), name: "Truck".into(), from: "sdp".into(), rtsp_source: None,
             sdp: "v=0\r\no=- 1 1 IN IP4 10.0.0.9\r\ns=Truck\r\nt=0 0\r\nm=audio 5004 RTP/AVP 97\r\nc=IN IP4 239.1.2.3/32\r\na=rtpmap:97 L24/48000/8\r\n".into(),
             sap: false, ravenna: false, nmos: true, nmos_at: 1.5, auto: false, version: 0, mdns: None, sap_sent: false, dup: None, error: None,
+            dist: None,
         }
     }
 
