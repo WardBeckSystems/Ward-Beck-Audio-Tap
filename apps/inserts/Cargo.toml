@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 serde_json.workspace = true
+libc.workspace = true
 wbs-log.workspace = true
 wbs-plugin.workspace = true
 wbs-pyshim.workspace = true

@@ -14,6 +14,7 @@
 //! Settings are kept in inserts.json beside the log.
 
 pub mod coms;
+pub mod sprockets;
 mod plugin;
 pub mod pods;
 pub mod racks;
