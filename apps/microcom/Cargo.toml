@@ -1,0 +1,16 @@
+[package]
+name = "wbs-microcom"
+description = "MICROCOM: the MicroCOM intercom matrix engine (2048 ports, 32 productions), sessions over HTTP"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[lib]
+name = "wbs_microcom"
+
+[dependencies]
+# exact floats in microcom.json (coordinates read back to the last bit)
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+wbs-log.workspace = true
+wbs-plugin.workspace = true

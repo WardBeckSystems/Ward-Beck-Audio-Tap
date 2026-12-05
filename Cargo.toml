@@ -66,6 +66,7 @@ wbs-inserts = { path = "apps/inserts", package = "wbs-tap-inserts" }
 wbs-ipmxl = { path = "apps/ipmxl" }
 wbs-discovery = { path = "apps/discovery" }
 wbs-bluetooth = { path = "apps/bluetooth" }
+wbs-microcom = { path = "apps/microcom" }
 # The Ward-Beck module DSPs (M404, M462, M462A, M462B, M464, M466, M467), one face over each module's own DSP crate:
 # Ward-Beck-Plugin-Core/inserts, the same crate the XTM runs in the browser (WBSps.ca/.cargo/config.toml patches it
 # and the module crates to the local clones inside the WBSps.ca checkout)

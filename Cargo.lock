@@ -784,6 +784,7 @@ dependencies = [
  "wbs-ipmxl",
  "wbs-listen",
  "wbs-log",
+ "wbs-microcom",
  "wbs-mxl",
  "wbs-nmos",
  "wbs-ntp",
@@ -989,6 +990,15 @@ version = "0.1.0"
 [[package]]
 name = "wbs-m467"
 version = "0.1.0"
+
+[[package]]
+name = "wbs-microcom"
+version = "2.2.6"
+dependencies = [
+ "serde_json",
+ "wbs-log",
+ "wbs-plugin",
+]
 
 [[package]]
 name = "wbs-mxl"
