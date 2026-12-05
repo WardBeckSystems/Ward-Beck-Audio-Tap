@@ -40,6 +40,7 @@ fn plug_all() {
     wbs_pipeline::plug();
     wbs_listen::plug();
     wbs_watermark_app::plug();
+    wbs_bpm::plug();
     wbs_diagnostics::plug();
     wbs_setup::plug();
 }

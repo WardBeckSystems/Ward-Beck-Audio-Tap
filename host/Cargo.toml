@@ -27,6 +27,7 @@ wbs-discovery.workspace = true
 wbs-bluetooth.workspace = true
 wbs-aes67.workspace = true
 wbs-watermark-app.workspace = true
+wbs-bpm.workspace = true
 wbs-ntp.workspace = true
 wbs-hardware.workspace = true
 wbs-nmos.workspace = true

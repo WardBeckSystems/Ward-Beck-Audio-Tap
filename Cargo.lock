@@ -775,6 +775,7 @@ dependencies = [
  "wbs-aes67",
  "wbs-aoip",
  "wbs-bluetooth",
+ "wbs-bpm",
  "wbs-cbc",
  "wbs-common",
  "wbs-diagnostics",
@@ -836,6 +837,16 @@ dependencies = [
 
 [[package]]
 name = "wbs-bluetooth"
+version = "2.2.6"
+dependencies = [
+ "serde_json",
+ "wbs-common",
+ "wbs-log",
+ "wbs-plugin",
+]
+
+[[package]]
+name = "wbs-bpm"
 version = "2.2.6"
 dependencies = [
  "serde_json",
