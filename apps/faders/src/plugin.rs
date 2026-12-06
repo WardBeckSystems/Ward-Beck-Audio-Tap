@@ -40,13 +40,30 @@ pub fn plug() {
 /// The signal path of the rack's three flows (wbs_plugin::path): every M470F that reaches the bus, with its settings.
 fn hop(flow: &str) -> Option<wbs_plugin::path::Hop> {
     use wbs_plugin::path::Hop;
+    let st = crate::status();
+    // an insert's send: the strip's input (or the FILTER's output, into the COMPRESSOR), after SENSITIVITY
+    if let Some(rest) = flow.strip_prefix("wbs-faders-") {
+        for (w, kind) in crate::INSERTS.iter().enumerate() {
+            if let Some(n) = rest.strip_prefix(&format!("{kind}-")).and_then(|n| n.parse::<usize>().ok()).filter(|n| (1..=crate::STRIPS).contains(n)) {
+                let c = &st["channels"][n - 1];
+                let ins = [c["filt"].as_bool().unwrap_or(false), c["comp"].as_bool().unwrap_or(false)];
+                let feed = crate::insert_feed(n - 1, c["flow"].as_str().unwrap_or(""), ins, w);
+                let sens = c["sens_db"].as_f64().unwrap_or(0.0);
+                let what = if w == 0 { "FILTER" } else { "COMPRESSOR" };
+                return Some(Hop::new().flow(feed).step(format!(
+                    "M470F {} {n}: SENSITIVITY {sens:+.1} dB, {what} INSERT send to {}",
+                    if c["stereo"].as_bool().unwrap_or(false) { "ST" } else { "CH" },
+                    crate::insert_module(n - 1, w)
+                )));
+            }
+        }
+    }
     let bus = match flow {
         "wbs-faders-master" => "master",
         "wbs-faders-sub" => "sub",
         "wbs-faders-aux" => "aux",
         _ => return None,
     };
-    let st = crate::status();
     let mut h = Hop::new();
     let mut strips = Vec::new();
     // SOLO in place: MASTER and SUB carry only the soloed strips (AUX untouched)
@@ -80,13 +97,16 @@ fn hop(flow: &str) -> Option<wbs_plugin::path::Hop> {
             }
         };
         if let Some(w) = what {
-            h = h.flow(f);
+            // after its inserts: the signal comes back from the COMPRESSOR or FILTER module (their hops say the rest)
+            let k = n as usize - 1;
+            let ins = [c["filt"].as_bool().unwrap_or(false), c["comp"].as_bool().unwrap_or(false)];
+            h = h.flow(crate::after_inserts(k, f, ins));
             strips.push(w);
         }
     }
     let out = match bus {
         "master" => "FADERS MASTER (MASTER 1 L, MASTER 2 R)",
-        "sub" => "FADERS SUB 1-6 (pairs 1/2, 3/4, 5/6, the pan between them)",
+        "sub" => "FADERS SUB 1-8 (pairs 1/2, 3/4, 5/6, 7/8, the pan between them)",
         _ => "FADERS AUX 1-4",
     };
     if strips.is_empty() {
