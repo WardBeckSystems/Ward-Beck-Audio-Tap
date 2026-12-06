@@ -54,7 +54,7 @@ fn path() -> std::path::PathBuf {
 
 fn load() -> (String, usize) {
     let v: Value = std::fs::read_to_string(path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
-    (v.get("source").and_then(Value::as_str).unwrap_or("").to_string(), v.get("channel").and_then(Value::as_u64).unwrap_or(0) as usize)
+    (v.get("source").and_then(Value::as_str).filter(|s| !s.is_empty()).unwrap_or(crate::ALWAYS_FLOW).to_string(), v.get("channel").and_then(Value::as_u64).unwrap_or(0) as usize)
 }
 
 pub fn start() {
@@ -160,7 +160,9 @@ pub fn status() -> Value {
 pub fn post(m: &Map<String, Value>) -> Result<(), String> {
     let mut g = lock(st());
     if let Some(s) = m.get("source") {
-        g.source = s.as_str().ok_or("reader.source: a flow id, or \"\"")?.to_string();
+        let s = s.as_str().ok_or("reader.source: a flow id, or \"\" (TC100 UTC)")?;
+        // nothing picked: TC100 UTC (user, 2026-12-06: "it should always be TCR tied to TC100 UTC")
+        g.source = if s.is_empty() { crate::ALWAYS_FLOW } else { s }.to_string();
     }
     if let Some(c) = m.get("channel") {
         g.channel = c.as_u64().ok_or("reader.channel: 0 …")? as usize;

@@ -102,7 +102,7 @@ fn clocks() -> &'static Clocks {
             pps: AtomicBool::new(false),
             local: AtomicI64::new(local_offset()),
             offset: std::array::from_fn(|i| AtomicI64::new(saved.0.get(RATES[i].key).copied().unwrap_or(0))),
-            active: std::array::from_fn(|k| AtomicBool::new(saved.1.contains(&flow_id(&RATES[k / 3], REFS[k % 3])))),
+            active: std::array::from_fn(|k| AtomicBool::new(k == ALWAYS || saved.1.contains(&flow_id(&RATES[k / 3], REFS[k % 3])))),
         }
     })
 }
@@ -320,6 +320,11 @@ pub fn status() -> Value {
 }
 
 /// POST /api/ltc {"key", "offset_s"}
+/// TC100 UTC (100 fps, UTC) always runs and cannot be stopped (user, 2026-12-06: "TC100UTC must always be on … it
+/// cannot be shut off"); TC-R reads it unless told otherwise.
+pub const ALWAYS: usize = 6 * 3;
+pub const ALWAYS_FLOW: &str = "wbs-ltc-100-utc";
+
 pub fn post(d: &Map<String, Value>) -> Result<Value, String> {
     if let Some(r) = d.get("reader") {
         reader::post(r.as_object().ok_or("reader: {source, channel}")?)?;
@@ -333,6 +338,9 @@ pub fn post(d: &Map<String, Value>) -> Result<Value, String> {
         let on = on.as_bool().ok_or("active: true | false")?;
         let rf = d.get("ref").and_then(Value::as_str).ok_or("ref: utc | computer | offset")?;
         let j = REFS.iter().position(|x| *x == rf).ok_or_else(|| format!("ref: {rf} is not utc | computer | offset"))?;
+        if i * 3 + j == ALWAYS && !on {
+            return Err("TC100 UTC is always on: it cannot be stopped".into());
+        }
         clocks().active[i * 3 + j].store(on, Ordering::Relaxed);
         save();
     }
@@ -363,5 +371,13 @@ mod tests {
         assert_eq!(tx_slot("wbs-ltc-100-offset"), Some(20));
         assert_eq!(offset_text(-12_600), "-03:30");
         assert_eq!(offset_text(20_700), "+05:45");
+    }
+}
+
+#[cfg(test)]
+mod always {
+    #[test]
+    fn always_is_tc100_utc() {
+        assert_eq!(super::flow_id(&super::RATES[super::ALWAYS / 3], super::REFS[super::ALWAYS % 3]), super::ALWAYS_FLOW);
     }
 }

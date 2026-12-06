@@ -8,11 +8,11 @@
 //! SCRATCH filter selectable (−6 dB at 6 kHz, −20 dB at 10 kHz: here a third-order Butterworth low-pass at 5 kHz).
 //!
 //!   M411 ×8     a track: its input (any MXL flow, one channel of it or the mono sum), GAIN, SCRATCH, ARM.
-//!   TRANSPORT   the time of day as timecode (this machine's clock, kept by NTP; LOCK lit while NTP is synchronized),
+//!   TRANSPORT   the time of day as UTC timecode (this machine's clock, kept by NTP; LOCK lit while NTP is synchronized),
 //!               ENABLE CAPTURE, IN and OUT (a capture starts at IN and stops at OUT; without them, at once and on
 //!               until it is switched off), the frame rate.
 //!
-//! Capture: every armed track into one 24-bit 48 kHz Broadcast WAVE (bext TimeReference = samples since local
+//! Capture: every armed track into one 24-bit 48 kHz Broadcast WAVE (bext TimeReference = samples since UTC
 //! midnight, iXML track names and timecode rate), in `<folder>/YYYY-MM-DD/YYYY-MM-DD HH-MM-SS.wav` (named by the clock). A file is cut
 //! on every 10-minute mark of the day (00:00, 00:10 …) and runs one second past it: consecutive files overlap by
 //! exactly 48 000 samples. Arming or disarming a track while capturing cuts a file there too (same overlap).
@@ -20,7 +20,7 @@
 //!
 //! GET  /api/sprockets   everything: tracks, transport, timecode, NTP lock, files, meters, free disk
 //! POST /api/sprockets   {track: {n: 1…8, flow?, ch?: 0 (mono sum) | 1…, gain_db?: -20…20, scratch?, arm?}} ·
-//!                     {capture: bool} · {in: "HH:MM:SS:FF" | ""} · {out: …} · {fps: "24"|"25"|"29.97"|"30"} ·
+//!                     {capture: bool} · {in: "HH:MM:SS:FF" | ""} · {out: …} · {fps: "24"|"25"|"29.97"|"30"|"100"} ·
 //!                     {folder: path} ("" = the default; the last few are kept as `recent`)
 //! The status's `folders`: where the bin can go: the folder now, the default, the recent ones and a WBS Sprockets
 //! folder on each mounted drive (/media/<user>/*, /run/media/<user>/*, /mnt/*, /Volumes/*).
@@ -53,7 +53,8 @@ pub const OVERLAP: u64 = R;
 const DAY: u64 = 86400 * R;
 /// Most a reader catches up in one pass (its ring holds RING_S seconds).
 const MAX_CATCH: usize = RATE as usize * 2;
-pub const FPS: [&str; 4] = ["24", "25", "29.97", "30"];
+/// the timecode rates; 100 the default (user, 2026-12-06: "a TC for UTC for the speed this runs at. Default 100")
+pub const FPS: [&str; 5] = ["24", "25", "29.97", "30", "100"];
 pub const FLOW: &str = "wbs-sprockets";
 /// The EQ trims' reach, ± dB.
 pub const TRIM_DB: f64 = 6.0;
@@ -226,7 +227,7 @@ fn state() -> &'static Mutex<Sprockets> {
             mode: Mode::Off,
             tc_in: None,
             tc_out: None,
-            fps: "29.97".into(),
+            fps: "100".into(),
             folder: default_folder(),
             recent: Vec::new(),
             now: 0,
@@ -244,7 +245,7 @@ fn state() -> &'static Mutex<Sprockets> {
 // ── timecode ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 fn nominal(fps: &str) -> u64 {
-    match fps { "24" => 24, "25" => 25, _ => 30 }
+    match fps { "24" => 24, "25" => 25, "100" => 100, _ => 30 }
 }
 fn drop_frame(fps: &str) -> bool {
     fps == "29.97"
@@ -297,17 +298,8 @@ fn wall() -> u64 {
     d.as_secs() * R + (d.subsec_nanos() as u64 * R) / 1_000_000_000
 }
 
-/// Seconds east of UTC here, now (daylight time included).
-fn gmtoff(unix_s: i64) -> i64 {
-    #[cfg(unix)]
-    unsafe {
-        let t = unix_s as libc::time_t;
-        let mut tm: libc::tm = std::mem::zeroed();
-        if !libc::localtime_r(&t, &mut tm).is_null() {
-            return tm.tm_gmtoff as i64;
-        }
-    }
-    let _ = unix_s;
+/// The timecode is UTC (user, 2026-12-06: "a TC for UTC"): no zone offset, the day starts at UTC midnight.
+fn gmtoff(_unix_s: i64) -> i64 {
     0
 }
 
@@ -448,7 +440,7 @@ pub fn bwf_header(tracks: &[String], sod: u64, date: &str, tc: &str, fps: &str) 
     }
     // iXML: the tracks' names and the timecode
     let esc = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
-    let (rate, flag) = match fps { "24" => ("24/1", "NDF"), "25" => ("25/1", "NDF"), "29.97" => ("30000/1001", "DF"), _ => ("30/1", "NDF") };
+    let (rate, flag) = match fps { "24" => ("24/1", "NDF"), "25" => ("25/1", "NDF"), "29.97" => ("30000/1001", "DF"), "100" => ("100/1", "NDF"), _ => ("30/1", "NDF") };
     let list: String = tracks.iter().enumerate().map(|(i, t)| format!("<TRACK><CHANNEL_INDEX>{0}</CHANNEL_INDEX><INTERLEAVE_INDEX>{0}</INTERLEAVE_INDEX><NAME>{1}</NAME></TRACK>", i + 1, esc(t))).collect();
     let mut x = format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><BWFXML><IXML_VERSION>1.61</IXML_VERSION><PROJECT>WBS SPROCKETS</PROJECT><TAPE>{date}</TAPE><SPEED><MASTER_SPEED>{rate}</MASTER_SPEED><CURRENT_SPEED>{rate}</CURRENT_SPEED><TIMECODE_RATE>{rate}</TIMECODE_RATE><TIMECODE_FLAG>{flag}</TIMECODE_FLAG><FILE_SAMPLE_RATE>{RATE}</FILE_SAMPLE_RATE><AUDIO_BIT_DEPTH>24</AUDIO_BIT_DEPTH><TIMESTAMP_SAMPLES_SINCE_MIDNIGHT_HI>{}</TIMESTAMP_SAMPLES_SINCE_MIDNIGHT_HI><TIMESTAMP_SAMPLES_SINCE_MIDNIGHT_LO>{}</TIMESTAMP_SAMPLES_SINCE_MIDNIGHT_LO><TIMESTAMP_SAMPLE_RATE>{RATE}</TIMESTAMP_SAMPLE_RATE></SPEED><TRACK_LIST><TRACK_COUNT>{}</TRACK_COUNT>{list}</TRACK_LIST></BWFXML>", sod >> 32, sod & 0xFFFF_FFFF, tracks.len()).into_bytes();
     if x.len() % 2 == 1 { x.push(b' '); }
