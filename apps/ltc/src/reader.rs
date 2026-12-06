@@ -8,7 +8,7 @@
 //! cells say. Locked while a word came in the last quarter second. The source is kept in ltc-reader.json.
 //!
 //! GET  /api/ltc → "reader": {source, channel, label, channels, locked, tc, rate, drop, colour, user, flags,
-//!                  parity_ok, bits, fps_heard, peak_dbfs, words, error}
+//!                  parity_ok, bits, fps_heard, peak_dbfs, rms_dbfs, scope: [the last 480 samples], words, error}
 //! POST /api/ltc   {"reader": {"source": "<flow id>" | "", "channel": n}}
 
 use serde_json::{json, Map, Value};
@@ -16,6 +16,9 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 use wbs_generators::ltc::{rate_of, Decoder, Word};
 use wbs_rackio::{lock, Reader};
+
+/// Samples of raw PCM the status carries (10 ms at 48 kHz: 20 … 80 bit cells)
+const SCOPE: usize = 480;
 
 #[derive(Default)]
 struct State {
@@ -30,6 +33,9 @@ struct State {
     recent: Vec<(std::time::Instant, u32)>,
     fps_heard: f64,
     peak: f32,
+    /// the last SCOPE samples of the channel read (the raw PCM), and their RMS
+    scope: Vec<f32>,
+    rms: f32,
     words: u64,
     error: String,
 }
@@ -70,6 +76,7 @@ fn run() {
                 rev = g.rev;
                 r = None;
                 (g.last, g.words, g.fps_heard, g.peak, g.label, g.channels) = (None, 0, 0.0, 0.0, String::new(), 0);
+                (g.rms, g.scope) = (0.0, Vec::new());
                 g.recent.clear();
                 g.error.clear();
                 if !g.source.is_empty() {
@@ -99,9 +106,15 @@ fn run() {
         cursor = (cursor + n) % len;
         let Some(samples) = block.get(ch) else { continue };
         let words = dec.push(samples);
+        let tail = &samples[samples.len().saturating_sub(SCOPE)..];
+        let rms = (tail.iter().map(|v| v * v).sum::<f32>() / tail.len().max(1) as f32).sqrt();
         let now = std::time::Instant::now();
         let mut g = lock(st());
         g.peak = dec.peak();
+        g.rms = rms;
+        g.scope.extend_from_slice(tail);
+        let over = g.scope.len().saturating_sub(SCOPE);
+        g.scope.drain(..over);
         g.fps_heard = dec.fps();
         g.words += words.len() as u64;
         for w in &words {
@@ -137,6 +150,8 @@ pub fn status() -> Value {
         "bits": w.map(|w| w.bits.iter().map(|b| if *b { '1' } else { '0' }).collect::<String>()),
         "fps_heard": (g.fps_heard * 100.0).round() / 100.0,
         "peak_dbfs": if g.peak > 0.0 { ((20.0 * g.peak.log10()) * 10.0).round() / 10.0 } else { -120.0 },
+        "rms_dbfs": if g.rms > 0.0 { ((20.0 * g.rms.log10()) * 10.0).round() / 10.0 } else { -120.0 },
+        "scope": g.scope.iter().map(|v| (v * 1000.0).round() / 1000.0).collect::<Vec<f32>>(),
         "words": g.words,
         "error": g.error,
     })
