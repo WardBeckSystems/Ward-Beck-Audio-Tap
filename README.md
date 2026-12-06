@@ -42,6 +42,7 @@ All releases: <https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases>.
 | [`windows/`](windows) | Windows build: `install.ps1` (per user, starts at sign-in) |
 | [`macos/`](macos) | macOS build: `install.sh` (LaunchAgent) |
 | `Generators/`, `PTP/`, `Watermark/` | submodules the workspace builds in (Ward-Beck Generators, the APK PTP sniffer, the [Ward-Beck Watermark](https://github.com/WardBeckSystems/Ward-Beck-Watermark) decoders) |
+| the module DSPs | not in this repo: Cargo fetches each from its module's repo (through Ward-Beck-Plugin-Core `inserts`): [M404](https://github.com/WardBeckSystems/MODULES.FILTERS.M404-Equalizer), [M462](https://github.com/WardBeckSystems/MODULES.FILTERS.M462-Equalizer-Module), [M462A](https://github.com/WardBeckSystems/MODULES.FILTERS.M462A-Equalizer-Module), [M462B](https://github.com/WardBeckSystems/MODULES.FILTERS.M462B-Equalizer-Module), [M464](https://github.com/WardBeckSystems/MODULES.FILTERS.M464-High-Pass-Low-Pass-Filter), [M466](https://github.com/WardBeckSystems/MODULES.DYNAMICS.M466-Limiter-Compressor-Module), [M467](https://github.com/WardBeckSystems/MODULES.DYNAMICS.M467-Noise-Gate-and-Meter-Module) |
 
 Build from source anywhere: `git submodule update --init Generators PTP Watermark && cargo build --release`
 (the binary lands in `target/release/`).
