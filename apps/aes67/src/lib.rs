@@ -3,7 +3,7 @@
 //! POD-33 1 kHz, POD-33 400 / 100 Hz, Bit Spitter), the Bit Spitter's own set (its 1, 2,
 //! 4, 8 and 16-channel flows, groups .11 … .15), and the loop outs MXL67-5 / 6 that
 //! re-send the network / MoIP receivers' AMS-81 stereo fold-downs (read through the
-//! receivers service). A loop out whose receiver is taking one of this TAP's own groups
+//! receivers service), and the RX-8's stereo fold-downs .23 … .30 (receivers rx1 … rx8, L / R). A loop out whose receiver is taking one of this TAP's own groups
 //! stays silent ("loop: receiving its own stream"). Each reads its flow's ring behind the write head and sends
 //! RTP L24 / 48 kHz / 1 ms packets to its own multicast group, announced by SAP/SDP
 //! (RFC 2974 / RFC 4566) the way AES67, RAVENNA and Dante (AES67 mode) expect.
@@ -91,6 +91,14 @@ pub const SPITTER_FLOWS: [(usize, &str); 5] = [
 pub const SPITTER_INDEX: usize = 10;
 /// The loop outs, MXL67-5 / 6 (groups .5 / .6): the receivers' AMS-81 outputs, 48 kHz 5.1.
 pub const LOOP_OUTS: [(&str, &str); 2] = [("wbs-network-ams81", "Network loop out"), ("wbs-moip-ams81", "MoIP loop out")];
+/// The RX-8's stereo transmitters (user, 2026-12-06: "when a receiver has a fold down I would like a stereo tx created
+/// of its mix"): receiver rx1 … rx8's AMS-81 fold-down, L / R only, groups .23 … .30 (by-id 23 … 30), no gst twins.
+/// They exist always and send once switched on (POST /api/aes67 {flow_id: "wbs-rxN-ams81", enabled}).
+pub const RX8_INDEX: usize = 22;
+pub const RX8_OUTS: usize = 8;
+pub fn rx8_fold(n: usize) -> String {
+    format!("wbs-rx{}-ams81", n + 1)
+}
 /// The Bit Spitter's wide and odd-rate transmitters, groups .16 … .21 (by-id 16 … 21).
 pub struct Extra {
     pub id: &'static str,
@@ -214,6 +222,7 @@ pub fn groups() -> Vec<Ipv4Addr> {
         .chain(native_indexes().map(|i| i + GST_OFFSET))
         .map(group_for)
         .chain(BATCH.iter().map(|b| b.group(host)))
+        .chain((RX8_INDEX..RX8_INDEX + RX8_OUTS).map(group_for))
         .chain((DYN_INDEX..DYN_INDEX + DYN_MAX).map(group_for))
         .collect()
 }
@@ -536,7 +545,7 @@ fn song() -> &'static Mutex<String> {
 fn sdp_info(spec: &Spec, q: Quality) -> SdpInfo {
     let desc = services::mxl().describe(&spec.flow);
     let from = routed().lock().unwrap().get(&spec.flow).cloned().unwrap_or_default();
-    let mut parts = vec![format!("Source: {}", desc.as_ref().map(|d| d.source.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| spec.label.clone()))];
+    let mut parts = vec![format!("Source: {}", desc.as_ref().map(|d| d.source.clone()).filter(|s| !s.is_empty()).or_else(|| rx8_source(&spec.flow)).unwrap_or_else(|| spec.label.clone()))];
     if from.iter().any(|f| f.to_ascii_lowercase().contains("browser") || f.to_ascii_lowercase().contains("tab")) {
         let sng = song().lock().unwrap().clone();
         if !sng.is_empty() {
@@ -554,6 +563,15 @@ fn sdp_info(spec: &Spec, q: Quality) -> SdpInfo {
         routed_from: from.join(", "),
         channels: desc.map(|d| channel_lines(&d.channels, spec.ch_first, spec.channels)).unwrap_or_default(),
     }
+}
+
+/// An RX-8 transmitter's source (sdp-signal-info): "the AMS-81 fold-down of RX 3: <what it receives>".
+fn rx8_source(flow: &str) -> Option<String> {
+    let n = (0..RX8_OUTS).find(|&n| rx8_fold(n) == flow)?;
+    let st = services::receivers().receivers_status();
+    let point = &st[format!("rx{}", n + 1)]["point"];
+    let what = point["label"].as_str().filter(|l| !l.is_empty()).or_else(|| point["ref"].as_str()).unwrap_or("nothing received");
+    Some(format!("the AMS-81 fold-down of RX {}: {what}", n + 1))
 }
 
 /// The playing song from the session bus (MPRIS), the browser first: "Artist - Title".
@@ -822,6 +840,11 @@ fn specs() -> Vec<Spec> {
     }
     let twins: Vec<Spec> = v.iter().map(Spec::twin).collect();
     v.extend(twins);
+    // The RX-8's stereo fold-downs: L / R of each receiver's AMS-81 (no twins)
+    for n in 0..RX8_OUTS {
+        let id = rx8_fold(n);
+        v.push(spec(RX8_INDEX + n, &id, &id, format!("RX {} fold-down", n + 1), 0, 2, 48000, PTIME_FRAMES, Source::LoopOut));
+    }
     // The batch: its own groups, no twins.
     let host = host_v4();
     for (k, b) in BATCH.iter().enumerate() {
@@ -1844,7 +1867,7 @@ mod tests {
     #[test]
     fn twins_mirror_every_native() {
         let v = specs();
-        let natives: Vec<&Spec> = v.iter().filter(|s| s.engine == Engine::Native && s.group.is_none()).collect();
+        let natives: Vec<&Spec> = v.iter().filter(|s| s.engine == Engine::Native && s.group.is_none() && !(RX8_INDEX..RX8_INDEX + RX8_OUTS).contains(&s.index)).collect(); // the RX-8's have no twins
         let twins: Vec<&Spec> = v.iter().filter(|s| s.engine == Engine::Gst).collect();
         assert_eq!(natives.len(), twins.len());
         for (n, t) in natives.iter().zip(&twins) {
@@ -1935,7 +1958,10 @@ mod tests {
         let native: Vec<u8> = [1, 2, 3, 4, 5, 6].into_iter().chain(11..=22).collect();
         let want: Vec<u8> = native.iter().copied().chain(native.iter().map(|n| n + 100)).collect();
         assert_eq!(g.iter().take(want.len()).map(|x| x.octets()[3]).collect::<Vec<_>>(), want);
-        assert_eq!(g.len(), want.len() + BATCH.len() + DYN_MAX, "then the batch's own groups, then the on-demand ones");
+        assert_eq!(g.len(), want.len() + BATCH.len() + RX8_OUTS + DYN_MAX, "then the batch's own groups, the RX-8's, then the on-demand ones");
+        let rx8 = &g[want.len() + BATCH.len()..want.len() + BATCH.len() + RX8_OUTS];
+        assert_eq!(rx8.iter().map(|x| x.octets()[3]).collect::<Vec<_>>(), (23..=30).collect::<Vec<u8>>(), "the RX-8's fold-downs .23 … .30");
+        assert_eq!(rx8_fold(7), "wbs-rx8-ams81");
         assert_eq!(g.last().unwrap().octets()[3], 100);
         let ours = [Ipv4Addr::new(239, 69, 7, 1), Ipv4Addr::new(239, 69, 7, 5)];
         assert!(is_loop(Some("239.69.7.5"), &ours));
