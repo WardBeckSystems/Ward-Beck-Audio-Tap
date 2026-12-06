@@ -32,6 +32,7 @@ fn plug_all() {
     wbs_pods::plug();
     wbs_ltc::plug();
     wbs_premix::plug();
+    wbs_faders::plug();
     wbs_coms::plug();
     wbs_sprockets::plug();
     wbs_hardware::plug();

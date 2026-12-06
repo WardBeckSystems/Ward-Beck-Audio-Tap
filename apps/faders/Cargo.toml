@@ -1,0 +1,15 @@
+[package]
+name = "wbs-faders"
+description = "The FADERS rack: ten M470F faders (8 mono, 2 stereo) onto MASTER, SUB 1-6 and AUX 1-4 over MXL flows"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+wbs-log.workspace = true
+wbs-plugin.workspace = true
+wbs-pyshim.workspace = true
+wbs-mxl.workspace = true
+wbs-rackio.workspace = true
