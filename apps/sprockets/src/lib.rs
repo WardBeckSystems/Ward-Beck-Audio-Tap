@@ -263,7 +263,7 @@ pub fn tc_label(sod: u64, fps: &str) -> String {
         let fr = sod * n / R;
         (fr / (3600 * n), (fr / (60 * n)) % 60, (fr / n) % 60, fr % n)
     };
-    format!("{:02}:{:02}:{:02}{}{:02}", h % 24, m, s, if drop_frame(fps) { ';' } else { ':' }, f)
+    format!("{:02}:{:02}:{:02}{}{:02}", h % 24, m, s, if drop_frame(fps) { ';' } else if n >= 100 { '.' } else { ':' }, f)
 }
 
 /// "HH:MM:SS:FF" (any of `:;.,` between) → samples since midnight, at the start of that frame.
@@ -1116,7 +1116,7 @@ mod tests {
     fn timecode_round_trips() {
         for fps in FPS {
             for tc in ["00:00:00:00", "01:02:03:04", "10:10:00:00", "23:59:59:20"] {
-                let tc = if fps == "29.97" { tc.replacen(':', ";", 3).replacen(';', ":", 2) } else { tc.to_string() };
+                let tc = if fps == "29.97" { tc.replacen(':', ";", 3).replacen(';', ":", 2) } else if fps == "100" { tc.replacen(':', ".", 3).replacen('.', ":", 2) } else { tc.to_string() };
                 let s = tc_parse(&tc, fps).unwrap();
                 assert_eq!(tc_label(s, fps), tc, "{fps} fps");
             }
