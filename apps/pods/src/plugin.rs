@@ -29,9 +29,35 @@ impl Plugin for PodsPlugin {
 /// Plug the POD16s into the host.
 pub fn plug() {
     wbs_plugin::register(&PodsPlugin);
+    wbs_plugin::path::provide(hop);
     // the POD16s receive again once the MXL engine is up
     std::thread::spawn(|| {
         std::thread::sleep(std::time::Duration::from_secs(3));
         crate::start();
     });
+}
+
+/// The signal path of a POD16's output (wbs_plugin::path): its two inputs and the crossfade between them.
+fn hop(flow: &str) -> Option<wbs_plugin::path::Hop> {
+    use wbs_plugin::path::Hop;
+    if !flow.starts_with("wbs-pod-") {
+        return None;
+    }
+    let st = crate::status();
+    let (id, p) = st["pods"].as_object()?.iter().find(|(id, _)| crate::out_flow_id(id) == flow)?;
+    let mut h = Hop::new().flow(p["in1"].as_str().unwrap_or("")).flow(p["in2"].as_str().unwrap_or(""));
+    let key = p["duck_in"].as_str().unwrap_or("");
+    if !key.is_empty() {
+        h = h.flow(key);
+    }
+    let g = p["gain_db"].as_array().map(|v| v.iter().map(|x| format!("{:+.1} dB", x.as_f64().unwrap_or(-120.0))).collect::<Vec<_>>()).unwrap_or_default();
+    Some(h.step(format!(
+        "{id} Stereo Audio Fader: {} fade, {} s, {}, INPUT {} selected{}{}",
+        p["mode"].as_str().unwrap_or(""),
+        p["time_s"].as_f64().unwrap_or(0.0),
+        if p["manual"].as_bool().unwrap_or(false) { "MANUAL" } else { "AUTO" },
+        p["select"],
+        if p["duck"].as_bool().unwrap_or(false) { ", DUCK on (half-way)" } else { "" },
+        if g.len() == 2 { format!(", gains INPUT 1 {} / INPUT 2 {}", g[0], g[1]) } else { String::new() },
+    )))
 }

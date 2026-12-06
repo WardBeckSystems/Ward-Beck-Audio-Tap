@@ -12,6 +12,7 @@
 
 pub mod batch;
 pub mod buses;
+pub mod path;
 pub mod reply;
 pub mod services;
 

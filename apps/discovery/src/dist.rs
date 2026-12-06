@@ -135,7 +135,32 @@ pub fn copy_sdp(src: &str, src_name: &str, id: &str, k: usize, name: &str) -> St
         let i = out.pop().unwrap();
         out.insert(m, i);
     }
+    add_path_step(&mut out, src_name, &tag);
     sdp::rename(&out.join("\r\n"), name)
+}
+
+/// The signal path (a=x-wbs-path / a=x-wbs-step, as the Tap's transmitters write it) carried on with the DA: the
+/// source's path, then this copy. A source without one (heard on the network) starts the path where it was received.
+fn add_path_step(out: &mut Vec<String>, src_name: &str, tag: &str) {
+    let first_m = out.iter().position(|l| l.starts_with("m=")).unwrap_or(out.len());
+    let mut steps: Vec<String> = Vec::new();
+    match out[..first_m].iter().position(|l| l.starts_with("a=x-wbs-path:")) {
+        Some(p) => out[p].push_str(&format!(" → {tag}")),
+        None => {
+            let group = out.iter().find_map(|l| l.strip_prefix("c=IN IP4 ")).map(|c| c.split('/').next().unwrap_or(c).to_string()).unwrap_or_default();
+            let port = out.iter().find_map(|l| l.strip_prefix("m=audio ")).and_then(|m| m.split(' ').next()).unwrap_or("").to_string();
+            let rx = format!("Received: AES67 stream \"{src_name}\" at {group}:{port}");
+            out.insert(first_m, format!("a=x-wbs-path:{rx} → {tag}"));
+            steps.push(rx);
+        }
+    }
+    steps.push(tag.to_string());
+    let first_m = out.iter().position(|l| l.starts_with("m=")).unwrap_or(out.len());
+    let last = out[..first_m].iter().rposition(|l| l.starts_with("a=x-wbs-step:") || l.starts_with("a=x-wbs-path:")).unwrap_or(first_m);
+    let n = out[..first_m].iter().filter(|l| l.starts_with("a=x-wbs-step:")).count();
+    for (k, st) in steps.into_iter().enumerate() {
+        out.insert(last + 1 + k, format!("a=x-wbs-step:{} {st}", n + k + 1));
+    }
 }
 
 /// Bring the DAs' wrapped streams in line with the DAs and their sources: made, renamed, re-announced, withdrawn.
@@ -382,6 +407,14 @@ mod tests {
         let c = copy_sdp(&bare, "32ME STREAM", "DA.3", 7, "X");
         assert_eq!(sdp::field(&c, "i"), Some("Distributed by DA.3 OUT 8 from 32ME STREAM"));
         assert!(c.find("i=Distributed").unwrap() < c.find("m=").unwrap());
+        // the path: a wild source starts where it was received, then the copy
+        assert!(a.contains("a=x-wbs-path:Received: AES67 stream \"32ME STREAM\" at 239.1.1.1:5004 → Distributed by DA OUT 1"), "{a}");
+        assert!(a.contains("a=x-wbs-step:1 Received: AES67 stream \"32ME STREAM\" at 239.1.1.1:5004\r\na=x-wbs-step:2 Distributed by DA OUT 1"), "{a}");
+        // a source with a path: carried on
+        let pathed = SRC.replace("t=0 0\r\n", "t=0 0\r\na=x-wbs-path:Tone → Sent\r\na=x-wbs-step:1 Tone\r\na=x-wbs-step:2 Sent\r\n");
+        let d = copy_sdp(&pathed, "32ME STREAM", "DA.2", 2, "Out");
+        assert!(d.contains("a=x-wbs-path:Tone → Sent → Distributed by DA.2 OUT 3"), "{d}");
+        assert!(d.contains("a=x-wbs-step:2 Sent\r\na=x-wbs-step:3 Distributed by DA.2 OUT 3"), "{d}");
     }
 
     #[test]

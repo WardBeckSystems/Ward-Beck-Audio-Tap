@@ -29,8 +29,38 @@ impl Plugin for LtcPlugin {
 /// Plug the LTC generators into the host: they write once the MXL engine is up.
 pub fn plug() {
     wbs_plugin::register(&LtcPlugin);
+    wbs_plugin::path::provide(hop);
     std::thread::spawn(|| {
         std::thread::sleep(std::time::Duration::from_secs(3));
         crate::start();
     });
+}
+
+/// The signal path of an LTC generator's flow (wbs_plugin::path): the clock it reads, the code it writes.
+fn hop(flow: &str) -> Option<wbs_plugin::path::Hop> {
+    use wbs_plugin::path::Hop;
+    if !flow.starts_with("wbs-ltc-") {
+        return None;
+    }
+    let st = crate::status();
+    for r in st["rates"].as_array()? {
+        for g in r["gens"].as_array()? {
+            if g["flow_id"] != flow {
+                continue;
+            }
+            let rf = g["ref"].as_str().unwrap_or("");
+            let clock = match rf {
+                "utc" => "the MXL clock (PTP / TAI), shown as UTC".to_string(),
+                "computer" => "the MXL clock (PTP / TAI), at this computer's local time zone".to_string(),
+                "tai" => "the MXL clock (PTP / TAI), TAI with no leap seconds".to_string(),
+                _ => format!("the MXL clock (PTP / TAI), UTC offset {}", crate::offset_text(r["offset_s"].as_i64().unwrap_or(0))),
+            };
+            let model = r["model"].as_str().unwrap_or("");
+            let name = r["name"].as_str().unwrap_or("");
+            return Some(
+                Hop::new().step(format!("{model} LTC generator: SMPTE 12M linear timecode at {name}, read off {clock}, mono 48 kHz")),
+            );
+        }
+    }
+    None
 }

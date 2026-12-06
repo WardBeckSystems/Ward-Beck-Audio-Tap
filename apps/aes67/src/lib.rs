@@ -52,7 +52,7 @@ pub mod plugin;
 pub use plugin::plug;
 
 use wbs_common::current_tai_ns;
-use wbs_plugin::services;
+use wbs_plugin::{path, services};
 use serde_json::{json, Value};
 use mdns_sd::{ServiceDaemon, ServiceInfo};
 use socket2::{Domain, Protocol, SockAddr, Socket, Type};
@@ -126,7 +126,8 @@ pub const EXTRA_INDEX: usize = SPITTER_INDEX + SPITTER_FLOWS.len();
 pub const BATCH_INDEX: usize = 30;
 pub use wbs_plugin::batch::FLOWS as BATCH;
 /// Transmitters made on demand (user, 2026-12-03: "a bunch more transmitters … the filters and the compressors"):
-/// The 8-channel test flows (wbs-flow-8ch-*), every rack module's output (wbs-rack-*) and every POD16's (wbs-pod-*), groups .61 … .100. A flow keeps its group (a
+/// The 8-channel test flows (wbs-flow-8ch-*), every rack module's output (wbs-rack-*), every POD16's (wbs-pod-*), the
+/// PRE-MIXERS' and FADERS' buses (wbs-premix-*, wbs-faders-*), groups .61 … .100. A flow keeps its group (a
 /// hash of its id, the next free one on a clash); no gst twins.
 pub const DYN_INDEX: usize = 60;
 pub const DYN_MAX: usize = 40;
@@ -145,9 +146,9 @@ pub fn ltc_slot(flow_id: &str) -> Option<usize> {
     let (rate, rf) = rest.split_once('-')?;
     Some(RATES.iter().position(|r| *r == rate)? * REFS.len() + REFS.iter().position(|x| *x == rf)?)
 }
-/// Does this flow get a transmitter on demand?
+/// Does this flow get a transmitter on demand? (The PRE-MIXERS' six buses and the FADERS' three too, 2026-12-06.)
 pub fn on_demand(flow_id: &str) -> bool {
-    flow_id.starts_with("wbs-rack-") || flow_id.starts_with("wbs-pod-") || flow_id.starts_with("wbs-flow-8ch-") || flow_id.starts_with("wbs-ltc-")
+    ["wbs-rack-", "wbs-pod-", "wbs-flow-8ch-", "wbs-ltc-", "wbs-premix-", "wbs-faders-"].iter().any(|p| flow_id.starts_with(p))
 }
 /// AES67 packet time for `channels`: 1 ms up to 8, else 125 µs (64 ch × 6 frames × 3 bytes fits a packet).
 pub fn frames_for(channels: usize, rate: u32) -> usize {
@@ -487,7 +488,7 @@ pub fn sdp(
          c=IN IP4 {group}/{ttl}\r\n\
          t=0 0\r\n\
          a=recvonly\r\n\
-         m=audio {port} RTP/AVP {PAYLOAD_TYPE}\r\n\
+         {path}m=audio {port} RTP/AVP {PAYLOAD_TYPE}\r\n\
          i={media_i}\r\n\
          a=rtpmap:{PAYLOAD_TYPE} L24/{sample_rate}/{channels}\r\n\
          a=ptime:{ptime}\r\n\
@@ -498,8 +499,51 @@ pub fn sdp(
         session_i = info_line(if info.session.is_empty() { format!("Ward-Beck {by}") } else { info.session.clone() }),
         media_i = info_line(format!("{}MXL flow {flow} → Ward-Beck {by}", if info.routed_from.is_empty() { String::new() } else { format!("Routed from {} → ", info.routed_from) })),
         chans = info.channels,
+        path = path_lines(&info.path, &format!("Sent as AES67 L24/{sample_rate}/{channels} ({by}), {ptime} ms packets, to {group}:{port} TTL {ttl}, as \"{name}\"")),
     )
 }
+
+/// The signal path in the SDP (wbs_plugin::path): one `a=x-wbs-path:` line, the steps joined by " → ", then each
+/// step on its own `a=x-wbs-step:<n>` line. Session level, before m=. Empty when nothing is known of the path.
+pub fn path_lines(path: &[String], last: &str) -> String {
+    if path.is_empty() {
+        return String::new();
+    }
+    let steps: Vec<String> = path.iter().map(|p| path::sdp_text(p, 400)).chain(std::iter::once(path::sdp_text(last, 400))).collect();
+    let mut out = format!("a=x-wbs-path:{}\r\n", path::sdp_text(&steps.join(" → "), 2000));
+    for (k, st) in steps.iter().enumerate() {
+        out.push_str(&format!("a=x-wbs-step:{} {st}\r\n", k + 1));
+    }
+    out
+}
+
+/// The path of the flow a transmitter sends, source first (wbs_plugin::path); a flow no application describes falls
+/// back on what XTM says routes into it and the flow's own description.
+pub fn flow_path(flow: &str) -> Vec<String> {
+    path::chain_with(flow, &hop_of)
+}
+
+/// A flow's hop: the application's that makes it, with the Web Router's crosspoints onto it (POST routed_from) after.
+fn hop_of(flow: &str) -> Option<path::Hop> {
+    let from = routed().lock().unwrap().get(flow).cloned().unwrap_or_default();
+    let mut h = path::hop(flow);
+    if h.is_none() && from.is_empty() {
+        let d = services::mxl().describe(flow).filter(|d| !d.source.is_empty())?;
+        return Some(path::Hop::new().step(format!("Generated: {}", d.source)));
+    }
+    if !from.is_empty() {
+        let mut r = h.take().unwrap_or_default();
+        let x = ROUTER_OUTS.iter().position(|f| *f == flow).map(|k| format!(" MXL67-{}", k + 1)).unwrap_or_default();
+        let step = format!("Web Router{x}: crosspoints from {}, summed", from.join(" + "));
+        // the master: the router sums into the sound card the edge bridge then captures
+        if flow == ENGINE_FLOWS[0] { r.steps.insert(0, step) } else { r.steps.push(step) }
+        h = Some(r);
+    }
+    h
+}
+
+/// The router's outputs MXL67-1 … 6, in order.
+const ROUTER_OUTS: [&str; 6] = [ENGINE_FLOWS[0], ENGINE_FLOWS[1], ENGINE_FLOWS[2], ENGINE_FLOWS[3], LOOP_OUTS[0].0, LOOP_OUTS[1].0];
 
 /// What a transmitter's SDP says about its signal (i= lines and the per-channel block).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -510,6 +554,8 @@ pub struct SdpInfo {
     pub routed_from: String,
     /// a=Channel / a=label / a=track-name / a=i / a=synth-info lines, CRLF-ended
     pub channels: String,
+    /// The signal path, source first (flow_path): a=x-wbs-path / a=x-wbs-step
+    pub path: Vec<String>,
 }
 
 /// One SDP text field: no line breaks, at most 240 characters.
@@ -538,11 +584,16 @@ pub fn channel_lines(chans: &[services::ChannelDesc], first: usize, n: usize) ->
 const SAP_SDP_MAX: usize = 1200;
 
 /// The SDP SAP announces: the whole one, or without its channel block when that is too big.
-fn sap_sdp(sdp: &str) -> &str {
+fn sap_sdp(sdp: &str) -> std::borrow::Cow<'_, str> {
     if sdp.len() <= SAP_SDP_MAX {
-        return sdp;
+        return sdp.into();
     }
-    sdp.find("a=Channel:").map(|i| &sdp[..i]).unwrap_or(sdp)
+    let s = sdp.find("a=Channel:").map(|i| &sdp[..i]).unwrap_or(sdp);
+    if s.len() <= SAP_SDP_MAX {
+        return s.into();
+    }
+    // still too big: the path's step lines go too (a=x-wbs-path keeps the whole path on one line)
+    s.split_inclusive("\r\n").filter(|l| !l.starts_with("a=x-wbs-step:")).collect::<String>().into()
 }
 
 /// What XTM says feeds each MXL flow (POST /api/aes67 {"routed_from": {flow: [inputs]}}).
@@ -578,6 +629,13 @@ fn sdp_info(spec: &Spec, q: Quality) -> SdpInfo {
         session: parts.join(" · "),
         routed_from: from.join(", "),
         channels: desc.map(|d| channel_lines(&d.channels, spec.ch_first, spec.channels)).unwrap_or_default(),
+        path: {
+            let mut p = flow_path(&spec.flow);
+            if spec.ch_first > 0 || services::mxl().flow_info(&spec.flow).is_some_and(|f| f.channel_count > spec.channels) {
+                p.push(format!("Channels {} - {} of it", spec.ch_first + 1, spec.ch_first + spec.channels));
+            }
+            p
+        },
     }
 }
 
@@ -776,6 +834,11 @@ impl Tx {
         let on = self.running.load(Ordering::Acquire);
         let s = &self.spec;
         let native = s.index % GST_OFFSET;
+        let path_text = {
+            let mut p = sdp_info(s, Quality::Good).path;
+            p.push(format!("Sent as AES67 to {}:{}", self.group, port()));
+            p.join(" → ")
+        };
         json!({
             "flow_id": s.id,
             "label": s.label,
@@ -812,6 +875,8 @@ impl Tx {
             "started_at": self.started_at,
             "error": self.error.lock().unwrap().clone(),
             "sdp": self.sdp(),
+            // the signal path, source to wire (wbs_plugin::path), the steps joined by " → "
+            "path": path_text,
         })
     }
 }
@@ -1223,7 +1288,7 @@ fn send_sap(flow_id: &str, version: u32, sdp: &str, delete: bool) {
     }
     if let Ok(s) = multicast_socket() {
         let dest = SockAddr::from(SocketAddrV4::new(SAP_GROUP, SAP_PORT));
-        let _ = s.send_to(&sap_packet(flow_id, version, sap_sdp(sdp), delete), &dest);
+        let _ = s.send_to(&sap_packet(flow_id, version, &sap_sdp(sdp), delete), &dest);
     }
 }
 
@@ -2091,6 +2156,7 @@ mod info_tests {
             session: "Source: ABS-1 · Playing: Zara Larsson - Midnight Sun · Line fault: Clean".into(),
             routed_from: "Browser Tab".into(),
             channels: channel_lines(&[ch("AES 1/2 A"), ch("AES 1/2 B"), ch("AES 3/4 A")], 1, 2),
+            path: vec!["Received: sound card hw:1 inputs 1-2".into(), "Router input 1".into(), "MXL flow wbs-flow-x".into()],
         };
         let s = sdp("f", "wbs-flow-x", Engine::Native, "N", 0, Ipv4Addr::new(239, 69, 1, 1), 2, 48000, 48, &refclk(None), &info);
         assert!(s.contains("\r\ni=Source: ABS-1 · Playing: Zara Larsson - Midnight Sun · Line fault: Clean\r\nc="), "{s}");
@@ -2099,6 +2165,10 @@ mod info_tests {
         assert!(s.contains("a=Channel:01\r\na=label:AES 1/2 B\r\na=track-name:AES_1/2_B_X\r\na=i:AES 1/2 B sweep\r\na=synth-info:Pattern=sweep\r\na=Channel:02\r\na=label:AES 3/4 A"), "{s}");
         assert!(!s.contains("a=Channel:03"));
         assert!(s.ends_with("\r\n"));
+        // the signal path, session level (before m=), one line then a line a step
+        assert!(s.contains("a=recvonly\r\na=x-wbs-path:Received: sound card hw:1 inputs 1-2 → Router input 1 → MXL flow wbs-flow-x → Sent as AES67 L24/48000/2"), "{s}");
+        assert!(s.contains("a=x-wbs-step:1 Received: sound card hw:1 inputs 1-2\r\na=x-wbs-step:2 Router input 1\r\na=x-wbs-step:3 MXL flow wbs-flow-x\r\na=x-wbs-step:4 Sent as AES67"), "{s}");
+        assert!(s.find("a=x-wbs-step:4").unwrap() < s.find("m=audio").unwrap());
         // still parses as an AES67 stream
         let parsed = wbs_aoip::parse_sdp(&s);
         assert_eq!(parsed["channels"], 2, "{parsed}");
@@ -2110,6 +2180,9 @@ mod info_tests {
         assert_eq!(sap_sdp(small), small);
         let big = format!("v=0\r\nm=audio\r\n{}", "a=Channel:01\r\na=i:xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\r\n".repeat(30));
         assert_eq!(sap_sdp(&big), "v=0\r\nm=audio\r\n");
+        // still too big without it: the step lines go, the one-line path stays
+        let steps = format!("v=0\r\na=x-wbs-path:a → b\r\n{}m=audio\r\n", "a=x-wbs-step:1 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\r\n".repeat(20));
+        assert_eq!(sap_sdp(&steps), "v=0\r\na=x-wbs-path:a → b\r\nm=audio\r\n");
     }
 
     #[test]
@@ -2123,6 +2196,7 @@ mod info_tests {
     #[test]
     fn on_demand_transmitters() {
         assert!(on_demand("wbs-rack-m466-2") && on_demand("wbs-pod-pod16-2") && on_demand("wbs-flow-8ch-id"));
+        assert!(on_demand("wbs-premix-master-a") && on_demand("wbs-faders-sub"));
         assert_eq!((ltc_slot("wbs-ltc-24-utc"), ltc_slot("wbs-ltc-29df-computer"), ltc_slot("wbs-ltc-100-offset")), (Some(0), Some(7), Some(20)));
         assert!(!on_demand("wbs-flow-master-stereo") && !on_demand("wbs-flow-bit-spitter-8"));
         assert_eq!(frames_for(2, 48000), 48);

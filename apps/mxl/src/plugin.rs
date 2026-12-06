@@ -273,6 +273,34 @@ impl services::Mxl for Mxl {
 pub fn plug() {
     wbs_plugin::register(&Mxl);
     services::provide_mxl(Box::new(Mxl));
+    wbs_plugin::path::provide(hop);
+}
+
+/// The signal path of the engine's own flows (wbs_plugin::path): the edge bridge into the master, and every
+/// generator (POD-33 tones, ABP-1 Bit Spitter, the 8-channel test flows, the spitters, batch and arpeggio).
+fn hop(flow: &str) -> Option<wbs_plugin::path::Hop> {
+    use wbs_plugin::path::Hop;
+    let gen = |what: String| Some(Hop::new().step(format!("Generated on the MXL clock (PTP / TAI): {what}")));
+    match flow {
+        "wbs-flow-master-stereo" => {
+            let src = engine().active_source();
+            let ch = if crate::source_channels(&src) == 6 { "5.1 whole (L R C LFE Ls Rs)" } else { "stereo, onto L / R" };
+            Some(Hop::new().origin(format!("PipeWire source {src}")).step(format!("Edge bridge (parec): captured 48 kHz 16-bit, {ch}, into the Master Bus")))
+        }
+        "wbs-flow-ref-tone" => gen("POD-33 Precision Tone, 1 kHz sine at -18 dBFS (0 VU), the same on all six channels".into()),
+        "wbs-flow-ref-tone-low" => gen(format!("POD-33 tone, {} Hz sine at -18 dBFS, the same on all six channels", crate::low_tone_hz())),
+        "wbs-flow-bit-spitter" => gen("ABP-1 Bit Spitter walking ones: one bit a second, a 1 kHz square at that bit's weight (-6 ... -60 dBFS), all six channels".into()),
+        "wbs-flow-8ch-id" => gen("8-Channel ID: channel n at n x 100 Hz, -18 dBFS".into()),
+        "wbs-flow-8ch-diagonal" => gen("8-Channel Diagonal: 1 kHz, -38 ... -3 dBFS rising across channels 1-8, mirrored every 2 s".into()),
+        f if f.starts_with("wbs-flow-batch-") && crate::batch::describe(f).is_none() => {
+            gen("ABS-1 Bit Spitter batch bank, each pair its own source and tone at -20 dBFS (sent once the batch is switched on)".into())
+        }
+        _ => {
+            let d = crate::spitters::describe(flow).or_else(|| crate::batch::describe(flow)).or_else(|| crate::arpeggio::describe(flow))?;
+            let fault = if d.fault.is_empty() { String::new() } else { format!(", line fault {}", d.fault) };
+            gen(format!("{}{fault}", d.source))
+        }
+    }
 }
 
 #[cfg(test)]

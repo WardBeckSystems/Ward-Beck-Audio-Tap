@@ -131,6 +131,7 @@ impl services::Receivers for Receivers {
 /// Plug the test point and the network / MoIP receivers into the host.
 pub fn plug() {
     wbs_plugin::register(&Receivers);
+    wbs_plugin::path::provide(hop);
     services::provide_receivers(Box::new(Receivers));
 }
 
@@ -154,4 +155,42 @@ mod tests {
         assert!(post(json!({"slot": "moip", "preset": "A", "side": "L", "ch": 1, "db": "loud"})).unwrap_err().starts_with("db must"));
         assert!(post(json!({"slot": "moip"})).unwrap_err().starts_with("give"));
     }
+}
+
+/// The signal path of a receiver's ring and its AMS-81 fold-down (wbs_plugin::path): what it receives, then the fold.
+fn hop(flow: &str) -> Option<wbs_plugin::path::Hop> {
+    use wbs_plugin::path::Hop;
+    let (slot, fold) = match (crate::slot_of_flow(flow), crate::slot_of_fold(flow)) {
+        (Some(s), _) => (s, false),
+        (_, Some(s)) => (s, true),
+        _ => return None,
+    };
+    let s = &crate::SLOTS[slot];
+    if fold {
+        let sel = crate::ams81::settings()[slot].select_name();
+        let what = match sel.as_str() {
+            "Lo/Ro" => "Lo/Ro: the received 5.1 passed as it is (readers fold it to stereo at their edge)".to_string(),
+            p if p.contains('/') => format!("INPUTS {p}: that pair's own mix (level and pan per channel) onto L / R"),
+            p => format!("PRESET {p}: the stored L / R mix of every channel"),
+        };
+        return Some(Hop::new().flow(s.flow_id).step(format!("{} AMS-81 fold-down, {what}", s.title)));
+    }
+    let st = crate::status_in(slot);
+    let p = &st["point"];
+    if p.is_null() {
+        return Some(Hop::new().step(format!("{}: nothing received", s.title)));
+    }
+    let label = p["label"].as_str().filter(|l| !l.is_empty()).or_else(|| p["ref"].as_str()).unwrap_or("");
+    let fmt = format!("{} ch {} Hz", p["channel_count"], p["sample_rate"]);
+    let origin = match p["kind"].as_str().unwrap_or("") {
+        "aoip" | "gst" => {
+            let g = crate::source_group_in(slot).map(|g| format!(" at {g}")).unwrap_or_default();
+            format!("AES67 / RTP stream \"{label}\"{g} ({fmt})")
+        }
+        "hw" => format!("sound card input {label} ({fmt})"),
+        "pw" => format!("PipeWire source {label} ({fmt})"),
+        "mxl" => return Some(Hop::new().flow(p["ref"].as_str().unwrap_or("")).step(format!("{} receives it", s.title))),
+        k => format!("{k} {label} ({fmt})"),
+    };
+    Some(Hop::new().origin(origin).step(format!("{} receiver: jitter buffer into its MXL ring", s.title)))
 }
