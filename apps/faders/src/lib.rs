@@ -10,12 +10,15 @@
 //! left share, even the right share, after the fader), and AUX 1 … 4 (the strip summed to mono, stereo (L+R)/2, × the
 //! send level −60 = OFF … +10 dB; PRE before the fader, still × CH ON; else after it).
 //!
+//! SOLO (the M470A's): solo in place. While any strip is soloed, MASTER and SUB carry only the soloed strips; the
+//! AUX sends are untouched (pre and post as ever).
+//!
 //! Three transmitters: wbs-faders-master (2 ch, "FADERS MASTER"), wbs-faders-sub (6 ch, "FADERS SUB 1-6"),
 //! wbs-faders-aux (4 ch, "FADERS AUX 1-4"). Gains move on a 10 ms ramp, so a fader moved is never a click.
 //!
-//! GET  /api/faders   {channels: [{ch, stereo, flow, label, level_db, pan, on, m1, m2, subs: [6], aux: [{level_db,
+//! GET  /api/faders   {channels: [{ch, stereo, flow, label, level_db, pan, on, solo, m1, m2, subs: [6], aux: [{level_db,
 //!                    pre}] ×4, dbfs}] ×10, buses: {master|sub|aux: {flow, dbfs}}, error}
-//! POST /api/faders   {ch: 1…10, flow?, level_db?, pan?, on?, m1?, m2?, subs?: [bool ×6]}
+//! POST /api/faders   {ch: 1…10, flow?, level_db?, pan?, on?, solo?, m1?, m2?, subs?: [bool ×6]}
 //!                    {ch: 1…10, aux: 1…4, level_db?, pre?}
 //! Kept in faders.json beside the log.
 
@@ -72,6 +75,7 @@ pub struct Strip {
     pub level_db: f64,
     pub pan: f64,
     pub on: bool,
+    pub solo: bool,
     pub m1: bool,
     pub m2: bool,
     pub subs: [bool; 6],
@@ -88,6 +92,7 @@ impl Strip {
             level_db: 0.0,
             pan: 0.0,
             on: true,
+            solo: false,
             m1: true,
             m2: true,
             subs: [false; 6],
@@ -100,16 +105,22 @@ impl Strip {
     pub fn post(&self) -> f64 {
         if self.on { fader_gain(self.level_db) } else { 0.0 }
     }
-    /// What each bus gets: [0, 1] master L / R off the left / right shares, [2 … 7] sub 1 … 6, [8 … 11] aux 1 … 4
-    /// (off the mono sum).
+    /// What each bus gets with nothing soloed.
     pub fn coefs(&self) -> [f64; NC] {
+        self.coefs_with(false)
+    }
+    /// What each bus gets: [0, 1] master L / R off the left / right shares, [2 … 7] sub 1 … 6, [8 … 11] aux 1 … 4
+    /// (off the mono sum). `any_solo`: some strip is soloed, so a strip that is not is muted on MASTER and SUB
+    /// (solo in place); its AUX sends stay.
+    pub fn coefs_with(&self, any_solo: bool) -> [f64; NC] {
         let f = self.post();
+        let bus = if any_solo && !self.solo { 0.0 } else { f };
         let (gl, gr) = pan_law(self.pan);
         let mut c = [0.0; NC];
-        c[0] = if self.m1 { gl * f } else { 0.0 };
-        c[1] = if self.m2 { gr * f } else { 0.0 };
+        c[0] = if self.m1 { gl * bus } else { 0.0 };
+        c[1] = if self.m2 { gr * bus } else { 0.0 };
         for (k, on) in self.subs.iter().enumerate() {
-            c[2 + k] = if *on { if k % 2 == 0 { gl * f } else { gr * f } } else { 0.0 };
+            c[2 + k] = if *on { if k % 2 == 0 { gl * bus } else { gr * bus } } else { 0.0 };
         }
         for (j, a) in self.aux.iter().enumerate() {
             let at = if a.pre { if self.on { 1.0 } else { 0.0 } } else { f };
@@ -170,7 +181,7 @@ pub fn status() -> Value {
             let w = if stereo(k) { 2 } else { 1 };
             let mut d = db(&s.peak);
             d.resize(w, -120.0);
-            json!({"ch": k + 1, "stereo": stereo(k), "flow": s.flow, "label": s.label, "level_db": s.level_db, "pan": s.pan, "on": s.on,
+            json!({"ch": k + 1, "stereo": stereo(k), "flow": s.flow, "label": s.label, "level_db": s.level_db, "pan": s.pan, "on": s.on, "solo": s.solo,
                 "m1": s.m1, "m2": s.m2, "subs": s.subs, "aux": s.aux.iter().map(|a| json!({"level_db": a.level_db, "pre": a.pre})).collect::<Vec<_>>(),
                 "dbfs": d})
         })
@@ -243,7 +254,7 @@ pub fn post(d: &Map<String, Value>) -> Result<Value, String> {
         if let Some(p) = pan {
             s.pan = p;
         }
-        for (key, b) in [("on", &mut s.on), ("m1", &mut s.m1), ("m2", &mut s.m2)] {
+        for (key, b) in [("on", &mut s.on), ("solo", &mut s.solo), ("m1", &mut s.m1), ("m2", &mut s.m2)] {
             if let Some(v) = d.get(key) {
                 *b = wbs_pyshim::truthy(v);
             }
@@ -392,9 +403,10 @@ fn worker() {
         let mut buses: [Vec<Vec<f64>>; 3] = std::array::from_fn(|i| vec![vec![0.0; n]; OUTS[i].2]);
         {
             let mut r = lock(rack());
+            let any_solo = r.strips.iter().any(|s| s.solo);
             for (k, blk) in blocks.iter().enumerate() {
                 let s = &mut r.strips[k];
-                let t = s.coefs();
+                let t = s.coefs_with(any_solo);
                 // ramp every coefficient towards its target
                 let mut c = vec![[0.0; NC]; n];
                 let mut x = s.g;
@@ -437,7 +449,7 @@ fn file() -> PathBuf {
 fn save() {
     let v = {
         let r = lock(rack());
-        json!({"channels": r.strips.iter().map(|s| json!({"flow": s.flow, "level_db": s.level_db, "pan": s.pan, "on": s.on, "m1": s.m1, "m2": s.m2,
+        json!({"channels": r.strips.iter().map(|s| json!({"flow": s.flow, "level_db": s.level_db, "pan": s.pan, "on": s.on, "solo": s.solo, "m1": s.m1, "m2": s.m2,
             "subs": s.subs, "aux": s.aux.iter().map(|a| json!({"level_db": a.level_db, "pre": a.pre})).collect::<Vec<_>>()})).collect::<Vec<_>>()})
     };
     let f = file();
@@ -462,6 +474,7 @@ fn restore() {
         s.level_db = f(x, "level_db", 0.0).clamp(FADER_RANGE[0], FADER_RANGE[1]);
         s.pan = f(x, "pan", 0.0).clamp(-1.0, 1.0);
         s.on = b(x, "on", true);
+        s.solo = b(x, "solo", false);
         s.m1 = b(x, "m1", true);
         s.m2 = b(x, "m2", true);
         if let Some(a) = x.get("subs").and_then(Value::as_array) {
@@ -563,9 +576,36 @@ mod tests {
     }
 
     #[test]
+    fn solo_in_place() {
+        let mut a = Strip::new();
+        let mut b = Strip::new();
+        a.aux[0] = Aux { level_db: 0.0, pre: false };
+        b.aux[0] = Aux { level_db: 0.0, pre: false };
+        b.subs[0] = true;
+        let mix = |a: &Strip, b: &Strip| {
+            let any = a.solo || b.solo;
+            let mut buses: [Vec<Vec<f64>>; 3] = std::array::from_fn(|i| vec![vec![0.0; 1]; OUTS[i].2]);
+            apply(&[1.0], &[1.0], &[a.coefs_with(any)], &mut buses);
+            apply(&[0.5], &[0.5], &[b.coefs_with(any)], &mut buses);
+            buses
+        };
+        let c = std::f64::consts::FRAC_1_SQRT_2;
+        let both = mix(&a, &b);
+        assert!((both[0][0][0] - 1.5 * c).abs() < 1e-12, "both on the master");
+        a.solo = true;
+        let s = mix(&a, &b);
+        assert!((s[0][0][0] - c).abs() < 1e-12 && (s[0][1][0] - c).abs() < 1e-12, "only the soloed one on the master");
+        assert_eq!(s[1][0][0], 0.0, "the other muted on its SUB too");
+        assert!((s[2][0][0] - 1.5).abs() < 1e-12, "AUX untouched by solo");
+        a.solo = false;
+        let back = mix(&a, &b);
+        assert!((back[0][0][0] - 1.5 * c).abs() < 1e-12 && (back[1][0][0] - 0.5 * c).abs() < 1e-12, "un-solo: both again");
+    }
+
+    #[test]
     fn the_defaults() {
         let s = Strip::new();
-        assert!(s.on && s.m1 && s.m2 && s.subs.iter().all(|b| !b) && s.level_db == 0.0 && s.pan == 0.0);
+        assert!(s.on && !s.solo && s.m1 && s.m2 && s.subs.iter().all(|b| !b) && s.level_db == 0.0 && s.pan == 0.0);
         assert!(s.aux.iter().all(|a| a.level_db == -60.0 && !a.pre));
         assert!(stereo(8) && stereo(9) && !stereo(7));
     }
