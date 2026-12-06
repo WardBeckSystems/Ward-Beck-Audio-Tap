@@ -781,6 +781,7 @@ dependencies = [
  "wbs-coms",
  "wbs-diagnostics",
  "wbs-discovery",
+ "wbs-faders",
  "wbs-hardware",
  "wbs-headphones",
  "wbs-ipmxl",
@@ -919,6 +920,18 @@ dependencies = [
  "wbs-net",
  "wbs-plugin",
  "wbs-sys",
+]
+
+[[package]]
+name = "wbs-faders"
+version = "2.2.6"
+dependencies = [
+ "serde_json",
+ "wbs-log",
+ "wbs-mxl",
+ "wbs-plugin",
+ "wbs-pyshim",
+ "wbs-rackio",
 ]
 
 [[package]]
