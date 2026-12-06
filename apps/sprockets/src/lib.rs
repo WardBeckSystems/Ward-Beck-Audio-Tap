@@ -21,7 +21,9 @@
 //! GET  /api/sprockets   everything: tracks, transport, timecode, NTP lock, files, meters, free disk
 //! POST /api/sprockets   {track: {n: 1…8, flow?, ch?: 0 (mono sum) | 1…, gain_db?: -20…20, scratch?, arm?}} ·
 //!                     {capture: bool} · {in: "HH:MM:SS:FF" | ""} · {out: …} · {fps: "24"|"25"|"29.97"|"30"} ·
-//!                     {folder: path}
+//!                     {folder: path} ("" = the default; the last few are kept as `recent`)
+//! The status's `folders`: where the bin can go: the folder now, the default, the recent ones and a WBS Sprockets
+//! folder on each mounted drive (/media/<user>/*, /run/media/<user>/*, /mnt/*, /Volumes/*).
 //! Kept in sprockets.json beside the log.
 
 mod plugin;
@@ -100,6 +102,8 @@ struct Sprockets {
     tc_out: Option<u64>,
     fps: String,
     folder: String,
+    /// the folders used before, newest first (RECENT at most)
+    recent: Vec<String>,
     /// the clock: samples since the Unix epoch, and since local midnight
     now: u64,
     sod: u64,
@@ -174,6 +178,45 @@ fn default_folder() -> String {
     PathBuf::from(home).join("Recordings").join("WBS Sprockets").to_string_lossy().into_owned()
 }
 
+const RECENT: usize = 6;
+
+/// A WBS Sprockets folder on every mounted drive (removable disks, network mounts, the Mac's volumes).
+fn drive_folders() -> Vec<String> {
+    let user = std::env::var("USER").unwrap_or_default();
+    let roots = [format!("/media/{user}"), format!("/run/media/{user}"), "/mnt".into(), "/Volumes".into()];
+    let mut out = Vec::new();
+    for r in roots {
+        let Ok(rd) = std::fs::read_dir(&r) else { continue };
+        let mut ds: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+        ds.sort();
+        out.extend(ds.into_iter().map(|p| p.join("WBS Sprockets").to_string_lossy().into_owned()));
+    }
+    out
+}
+
+/// Where the bin can go: the folder now, the default, the recent ones, then each drive's; no folder twice.
+fn folder_choices(now: &str, recent: &[String], drives: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for f in std::iter::once(now.to_string()).chain(std::iter::once(default_folder())).chain(recent.iter().cloned()).chain(drives.iter().cloned()) {
+        if !f.is_empty() && !out.contains(&f) {
+            out.push(f);
+        }
+    }
+    out
+}
+
+/// A new folder for the bin: the one it leaves goes to the head of the recent ones.
+fn set_folder(g: &mut Sprockets, s: &str) {
+    let new = if s.is_empty() { default_folder() } else { s.to_string() };
+    if new != g.folder {
+        let old = std::mem::replace(&mut g.folder, new.clone());
+        g.recent.retain(|f| *f != old && *f != new);
+        g.recent.insert(0, old);
+        g.recent.truncate(RECENT);
+    }
+    g.dirty = true;
+}
+
 fn state() -> &'static Mutex<Sprockets> {
     static S: OnceLock<Mutex<Sprockets>> = OnceLock::new();
     S.get_or_init(|| {
@@ -185,6 +228,7 @@ fn state() -> &'static Mutex<Sprockets> {
             tc_out: None,
             fps: "29.97".into(),
             folder: default_folder(),
+            recent: Vec::new(),
             now: 0,
             sod: 0,
             synced: false,
@@ -536,6 +580,7 @@ impl Sprockets {
             "chunk_s": CHUNK / R, "overlap_s": OVERLAP / R,
             "lock": self.synced, "ntp_offset": self.ntp_offset,
             "folder": self.folder,
+            "folders": folder_choices(&self.folder, &self.recent, &drive_folders()),
             "free_bytes": free,
             "free_hours": free.map(|f| ((f / per_s) as f64 / 3600.0 * 10.0).round() / 10.0),
             "files": self.files.iter().map(|f| json!({"path": f.path, "tc": f.tc, "tracks": f.tracks, "seconds": (f.samples as f64 / R as f64).round(), "open": f.open})).collect::<Vec<_>>(),
@@ -629,8 +674,8 @@ pub fn post(d: &Map<String, Value>) -> Result<Value, String> {
         }
     }
     if let Some(v) = d.get("folder") {
-        let s = v.as_str().unwrap_or_default().trim();
-        g.folder = if s.is_empty() { default_folder() } else { s.to_string() };
+        let s = v.as_str().unwrap_or_default().trim().to_string();
+        set_folder(&mut g, &s);
     }
     if let Some(v) = d.get("capture") {
         let on = wbs_pyshim::truthy(v);
@@ -976,7 +1021,7 @@ fn save() {
     let v = json!({
         "tracks": g.tracks.iter().map(|t| json!({"flow": t.flow, "ch": t.ch, "gain_db": t.gain_db, "lo_db": t.lo_db, "hi_db": t.hi_db, "gap_db": t.gap_db, "scratch": t.scratch, "arm": t.arm})).collect::<Vec<_>>(),
         "in": g.tc_in.map(|s| tc_label(s, &g.fps)), "out": g.tc_out.map(|s| tc_label(s, &g.fps)),
-        "fps": g.fps, "folder": g.folder,
+        "fps": g.fps, "folder": g.folder, "recent": g.recent,
         "film": {"input": g.film.input, "offset_perfs": g.film.offset_perfs},
     });
     drop(g);
@@ -992,6 +1037,9 @@ fn restore() {
     let mut g = lock(state());
     if let Some(f) = v.get("fps").and_then(Value::as_str).filter(|f| FPS.contains(f)) { g.fps = f.to_string(); }
     if let Some(f) = v.get("folder").and_then(Value::as_str).filter(|f| !f.is_empty()) { g.folder = f.to_string(); }
+    if let Some(r) = v.get("recent").and_then(Value::as_array) {
+        g.recent = r.iter().filter_map(Value::as_str).filter(|f| !f.is_empty()).take(RECENT).map(str::to_string).collect();
+    }
     if let Some(f) = v.get("film") {
         if let Some(x) = f.get("input").and_then(Value::as_str) { g.film.input = x.to_string(); }
         if let Some(x) = f.get("offset_perfs").and_then(Value::as_u64) { g.film.offset_perfs = x as u32; }
@@ -1019,6 +1067,34 @@ fn restore() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folder_choices_keep_now_default_recent_drives_once() {
+        let d = default_folder();
+        let c = folder_choices("/a", &["/b".into(), d.clone(), "/a".into()], &["/media/x/WBS Sprockets".into(), "/b".into()]);
+        assert_eq!(c, vec!["/a".to_string(), d, "/b".into(), "/media/x/WBS Sprockets".into()]);
+    }
+
+    #[test]
+    fn a_new_folder_puts_the_old_one_first_in_recent() {
+        let mut g = Sprockets { folder: "/one".into(), recent: vec!["/two".into()], ..base() };
+        set_folder(&mut g, "/two");
+        assert_eq!(g.folder, "/two");
+        assert_eq!(g.recent, vec!["/one".to_string()]);
+        set_folder(&mut g, "");
+        assert_eq!(g.folder, default_folder());
+        assert_eq!(g.recent, vec!["/two".to_string(), "/one".into()]);
+        assert!(g.dirty);
+    }
+
+    fn base() -> Sprockets {
+        let s = state().lock().unwrap();
+        Sprockets {
+            tracks: Vec::new(), mode: Mode::Off, tc_in: None, tc_out: None, fps: s.fps.clone(), folder: String::new(), recent: Vec::new(),
+            now: 0, sod: 0, synced: false, ntp_offset: String::new(), files: VecDeque::new(), errors: Vec::new(), dirty: false,
+            film: Film { input: String::new(), input_label: String::new(), offset_perfs: 0, in_peak: Vec::new(), out_peak: Vec::new(), perfs_run: 0.0, tracks: 1 },
+        }
+    }
 
     #[test]
     fn timecode_round_trips() {
