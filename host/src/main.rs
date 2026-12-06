@@ -30,6 +30,7 @@ fn plug_all() {
     wbs_inserts::plug();
     wbs_racks::plug();
     wbs_pods::plug();
+    wbs_ltc::plug();
     wbs_coms::plug();
     wbs_sprockets::plug();
     wbs_hardware::plug();

@@ -130,9 +130,21 @@ pub use wbs_plugin::batch::FLOWS as BATCH;
 /// hash of its id, the next free one on a clash); no gst twins.
 pub const DYN_INDEX: usize = 60;
 pub const DYN_MAX: usize = 40;
+/// The LTC generators' mono transmitters (apps/ltc: 7 rates × UTC / COMPUTER / OFFSET), groups .161 … .181, each its
+/// own fixed group (by-id 161 …).
+pub const LTC_INDEX: usize = 160;
+pub const LTC_MAX: usize = 21;
+/// "wbs-ltc-29df-utc" → its place in the LTC block (rate by rate, UTC / COMPUTER / OFFSET).
+pub fn ltc_slot(flow_id: &str) -> Option<usize> {
+    const RATES: [&str; 7] = ["24", "25", "29df", "30", "59df", "60", "100"];
+    const REFS: [&str; 3] = ["utc", "computer", "offset"];
+    let rest = flow_id.strip_prefix("wbs-ltc-")?;
+    let (rate, rf) = rest.split_once('-')?;
+    Some(RATES.iter().position(|r| *r == rate)? * REFS.len() + REFS.iter().position(|x| *x == rf)?)
+}
 /// Does this flow get a transmitter on demand?
 pub fn on_demand(flow_id: &str) -> bool {
-    flow_id.starts_with("wbs-rack-") || flow_id.starts_with("wbs-pod-") || flow_id.starts_with("wbs-flow-8ch-")
+    flow_id.starts_with("wbs-rack-") || flow_id.starts_with("wbs-pod-") || flow_id.starts_with("wbs-flow-8ch-") || flow_id.starts_with("wbs-ltc-")
 }
 /// AES67 packet time for `channels`: 1 ms up to 8, else 125 µs (64 ch × 6 frames × 3 bytes fits a packet).
 pub fn frames_for(channels: usize, rate: u32) -> usize {
@@ -224,6 +236,7 @@ pub fn groups() -> Vec<Ipv4Addr> {
         .chain(BATCH.iter().map(|b| b.group(host)))
         .chain((RX8_INDEX..RX8_INDEX + RX8_OUTS).map(group_for))
         .chain((DYN_INDEX..DYN_INDEX + DYN_MAX).map(group_for))
+        .chain((LTC_INDEX..LTC_INDEX + LTC_MAX).map(group_for))
         .collect()
 }
 
@@ -881,7 +894,13 @@ fn adopt(st: &mut State) {
         }
         let taken: Vec<usize> = st.txs.iter().map(|t| t.spec.index).collect();
         let h = fnv(&id) as usize % DYN_MAX;
-        let Some(index) = (0..DYN_MAX).map(|k| DYN_INDEX + (h + k) % DYN_MAX).find(|i| !taken.contains(i)) else { break };
+        let index = match ltc_slot(&id) {
+            Some(k) if k < LTC_MAX => LTC_INDEX + k,
+            _ => match (0..DYN_MAX).map(|k| DYN_INDEX + (h + k) % DYN_MAX).find(|i| !taken.contains(i)) {
+                Some(i) => i,
+                None => continue,
+            },
+        };
         st.txs.push(Tx::new(Spec {
             index,
             id: id.clone(),
@@ -1958,11 +1977,12 @@ mod tests {
         let native: Vec<u8> = [1, 2, 3, 4, 5, 6].into_iter().chain(11..=22).collect();
         let want: Vec<u8> = native.iter().copied().chain(native.iter().map(|n| n + 100)).collect();
         assert_eq!(g.iter().take(want.len()).map(|x| x.octets()[3]).collect::<Vec<_>>(), want);
-        assert_eq!(g.len(), want.len() + BATCH.len() + RX8_OUTS + DYN_MAX, "then the batch's own groups, the RX-8's, then the on-demand ones");
+        assert_eq!(g.len(), want.len() + BATCH.len() + RX8_OUTS + DYN_MAX + LTC_MAX, "then the batch's own groups, the RX-8's, the on-demand ones, the LTC's");
         let rx8 = &g[want.len() + BATCH.len()..want.len() + BATCH.len() + RX8_OUTS];
         assert_eq!(rx8.iter().map(|x| x.octets()[3]).collect::<Vec<_>>(), (23..=30).collect::<Vec<u8>>(), "the RX-8's fold-downs .23 … .30");
         assert_eq!(rx8_fold(7), "wbs-rx8-ams81");
-        assert_eq!(g.last().unwrap().octets()[3], 100);
+        assert_eq!(g[g.len() - LTC_MAX - 1].octets()[3], 100);
+        assert_eq!(g.last().unwrap().octets()[3], 181, "the LTC generators .161 … .181");
         let ours = [Ipv4Addr::new(239, 69, 7, 1), Ipv4Addr::new(239, 69, 7, 5)];
         assert!(is_loop(Some("239.69.7.5"), &ours));
         assert!(is_loop(Some(" 239.69.7.1"), &ours));
@@ -2100,6 +2120,7 @@ mod info_tests {
     #[test]
     fn on_demand_transmitters() {
         assert!(on_demand("wbs-rack-m466-2") && on_demand("wbs-pod-pod16-2") && on_demand("wbs-flow-8ch-id"));
+        assert_eq!((ltc_slot("wbs-ltc-24-utc"), ltc_slot("wbs-ltc-29df-computer"), ltc_slot("wbs-ltc-100-offset")), (Some(0), Some(7), Some(20)));
         assert!(!on_demand("wbs-flow-master-stereo") && !on_demand("wbs-flow-bit-spitter-8"));
         assert_eq!(frames_for(2, 48000), 48);
         assert_eq!(dyn_label("Ward-Beck Master Bus (Float32 Stereo).Compressed"), "Master Bus Stereo.Compressed");

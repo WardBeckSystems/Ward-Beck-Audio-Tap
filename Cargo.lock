@@ -786,6 +786,7 @@ dependencies = [
  "wbs-ipmxl",
  "wbs-listen",
  "wbs-log",
+ "wbs-ltc",
  "wbs-microcom",
  "wbs-mxl",
  "wbs-nmos",
@@ -992,6 +993,18 @@ name = "wbs-log"
 version = "2.2.6"
 dependencies = [
  "serde_json",
+]
+
+[[package]]
+name = "wbs-ltc"
+version = "2.2.6"
+dependencies = [
+ "libc",
+ "serde_json",
+ "wbs-generators",
+ "wbs-log",
+ "wbs-mxl",
+ "wbs-plugin",
 ]
 
 [[package]]

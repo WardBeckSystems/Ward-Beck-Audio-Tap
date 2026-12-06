@@ -82,6 +82,15 @@ pub fn write_planar(flow: &MxlFlow, chans: &[Vec<f64>]) {
     spitters::write_planar(flow, chans);
 }
 
+/// Planar samples whose first is sample `start` of the TAI media clock (samples since the epoch at the flow's rate):
+/// the head is put where they belong, so the ring position and the AES67 timestamps are their own time (the LTC
+/// generators, whose every sample is a time of day).
+pub fn write_planar_at(flow: &MxlFlow, start: u64, chans: &[Vec<f64>]) {
+    flow.ensure_open();
+    flow.write_head.store((start % flow.buffer_length as u64) as usize, Ordering::Release);
+    spitters::write_planar(flow, chans);
+}
+
 pub fn py_round(x: f64, n: usize) -> f64 {
     if !x.is_finite() {
         return x;
