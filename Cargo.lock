@@ -952,6 +952,7 @@ name = "wbs-inserts"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+ "wbs-m402b",
  "wbs-m404",
  "wbs-m462",
  "wbs-m462a",
@@ -991,6 +992,10 @@ version = "2.2.6"
 dependencies = [
  "serde_json",
 ]
+
+[[package]]
+name = "wbs-m402b"
+version = "0.1.0"
 
 [[package]]
 name = "wbs-m404"
