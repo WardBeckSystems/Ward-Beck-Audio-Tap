@@ -45,6 +45,9 @@ impl services::Aes67 for Aes67 {
     fn groups(&self) -> Vec<String> {
         crate::groups().iter().map(|g| g.to_string()).collect()
     }
+    fn control(&self, body: &serde_json::Map<String, serde_json::Value>) -> Result<serde_json::Value, String> {
+        crate::control(body)
+    }
 }
 
 /// Plug the AES67 transmitters into the host.

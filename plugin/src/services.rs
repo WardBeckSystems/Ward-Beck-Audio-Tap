@@ -222,6 +222,10 @@ pub trait Aes67: Send + Sync {
     fn groups(&self) -> Vec<String> {
         Vec::new()
     }
+    /// POST /api/aes67's body ({"flow_id", "enabled"} …): another app switching its flow's transmitter.
+    fn control(&self, _body: &Map<String, Value>) -> Result<Value, String> {
+        Err("no AES67 transmitters in this TAP".into())
+    }
 }
 slot!(Aes67, aes67, provide_aes67, AES67, NoAes67);
 

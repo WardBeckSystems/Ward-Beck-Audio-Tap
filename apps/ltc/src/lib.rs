@@ -17,9 +17,14 @@
 //! that instant in its reference, and is written at its own ring position (wbs_mxl::write_planar_at). Nothing in
 //! the writing loop blocks on I/O: the NTP state and the local offset come from a side thread through atomics.
 //!
+//! Each generator runs while it is active (user, 2026-12-06: "each LTC generator should start when active"): its
+//! START key on the XTM. Active, its flow is made and written and its transmitter sends; stopped, both go. The
+//! active ones and the offsets are kept in ltc.json, so they come back after a restart.
+//!
 //! GET  /api/ltc   {ntp: {synchronized, pps}, local_offset_s, offsets: [s], rates: [{key, model, fps, name, drop,
-//!                  offset_s, gens: [{ref, flow_id, label, tc, locked}]}]}
-//! POST /api/ltc   {"key": "29df", "offset_s": 19800}  (the OFFSET generator of that rate; kept in ltc.json)
+//!                  offset_s, gens: [{ref, flow_id, label, tc, locked, active}]}]}
+//! POST /api/ltc   {"key": "29df", "offset_s": 19800}  (the OFFSET generator of that rate)
+//!                 {"key": "29df", "ref": "utc", "active": true}  (start / stop one generator)
 
 mod plugin;
 pub use plugin::plug;
@@ -80,7 +85,11 @@ struct Clocks {
     local: AtomicI64,
     /// the OFFSET generator's offset per rate, seconds
     offset: [AtomicI64; RATES.len()],
+    /// which generators run (rate by rate, UTC / COMPUTER / OFFSET)
+    active: [AtomicBool; GENS],
 }
+
+const GENS: usize = RATES.len() * 3;
 
 fn clocks() -> &'static Clocks {
     static C: OnceLock<Clocks> = OnceLock::new();
@@ -90,7 +99,8 @@ fn clocks() -> &'static Clocks {
             ntp: AtomicBool::new(false),
             pps: AtomicBool::new(false),
             local: AtomicI64::new(local_offset()),
-            offset: std::array::from_fn(|i| AtomicI64::new(saved.get(RATES[i].key).copied().unwrap_or(0))),
+            offset: std::array::from_fn(|i| AtomicI64::new(saved.0.get(RATES[i].key).copied().unwrap_or(0))),
+            active: std::array::from_fn(|k| AtomicBool::new(saved.1.contains(&flow_id(&RATES[k / 3], REFS[k % 3])))),
         }
     })
 }
@@ -99,19 +109,23 @@ fn save_path() -> std::path::PathBuf {
     wbs_log::log_path().with_file_name("ltc.json")
 }
 
-fn load() -> BTreeMap<String, i64> {
-    std::fs::read_to_string(save_path())
-        .ok()
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .and_then(|v| v.as_object().cloned())
-        .map(|m| m.into_iter().filter_map(|(k, v)| v.as_i64().map(|s| (k, s))).collect())
-        .unwrap_or_default()
+/// (the OFFSET picks by rate, the active generators' flow ids) from ltc.json
+fn load() -> (BTreeMap<String, i64>, Vec<String>) {
+    let v = std::fs::read_to_string(save_path()).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).unwrap_or(Value::Null);
+    let offsets = v
+        .get("offsets")
+        .and_then(Value::as_object)
+        .map(|m| m.iter().filter_map(|(k, v)| v.as_i64().map(|s| (k.clone(), s))).collect())
+        .unwrap_or_default();
+    let active = v.get("active").and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+    (offsets, active)
 }
 
 fn save() {
     let c = clocks();
-    let m: Map<String, Value> = RATES.iter().enumerate().map(|(i, r)| (r.key.to_string(), json!(c.offset[i].load(Ordering::Relaxed)))).collect();
-    let _ = std::fs::write(save_path(), Value::Object(m).to_string());
+    let offsets: Map<String, Value> = RATES.iter().enumerate().map(|(i, r)| (r.key.to_string(), json!(c.offset[i].load(Ordering::Relaxed)))).collect();
+    let active: Vec<String> = (0..GENS).filter(|k| c.active[*k].load(Ordering::Relaxed)).map(|k| flow_id(&RATES[k / 3], REFS[k % 3])).collect();
+    let _ = std::fs::write(save_path(), json!({"offsets": offsets, "active": active}).to_string());
 }
 
 /// The local zone's offset now (seconds east of UTC, daylight saving included).
@@ -174,10 +188,41 @@ fn now_sample() -> u64 {
 }
 
 struct Gen {
+    k: usize,
     rate_i: usize,
     rf: &'static str,
     ltc: Ltc,
-    flow: Arc<MxlFlow>,
+    /// while active: its flow (registered, its transmitter sending)
+    flow: Option<Arc<MxlFlow>>,
+}
+
+/// Switch generator `g` on (its flow made and registered, then its transmitter) or off (the transmitter, then the
+/// flow). Off the hot path: only when a START key changed.
+fn switch(g: &mut Gen, on: bool) {
+    let r = RATES[g.rate_i];
+    let id = flow_id(&r, g.rf);
+    let tx = |enabled: bool| {
+        let mut b = Map::new();
+        b.insert("flow_id".into(), json!(id));
+        b.insert("enabled".into(), json!(enabled));
+        if let Err(e) = wbs_plugin::services::aes67().control(&b) {
+            wbs_log::warn("ltc", &format!("{id}: transmitter {}: {e}", if enabled { "on" } else { "off" }));
+        }
+    };
+    if on {
+        let e = engine();
+        let f = Arc::new(MxlFlow::new(&e.shm_base_dir(), &e.domain_id(), &id, &label(&r, g.rf), SAMPLE_RATE, 1, SR as usize * RING_S, 256, "generator"));
+        f.ensure_open();
+        wbs_mxl::register_flow(f.clone());
+        g.flow = Some(f);
+        tx(true);
+        wbs_log::info("ltc", &format!("{} {} started ({id})", r.model, g.rf.to_uppercase()));
+    } else if let Some(f) = g.flow.take() {
+        tx(false);
+        wbs_mxl::unregister_flow(&id);
+        f.close();
+        wbs_log::info("ltc", &format!("{} {} stopped", r.model, g.rf.to_uppercase()));
+    }
 }
 
 static STARTED: AtomicBool = AtomicBool::new(false);
@@ -194,18 +239,10 @@ pub fn start() {
 }
 
 fn write_loop() {
-    let e = engine();
-    let mut gens: Vec<Gen> = RATES
-        .iter()
-        .enumerate()
-        .flat_map(|(i, r)| REFS.iter().map(move |rf| (i, *r, *rf)))
-        .map(|(i, r, rf)| {
-            let f = Arc::new(MxlFlow::new(&e.shm_base_dir(), &e.domain_id(), &flow_id(&r, rf), &label(&r, rf), SAMPLE_RATE, 1, SR as usize * RING_S, 256, "generator"));
-            wbs_mxl::register_flow(f.clone());
-            Gen { rate_i: i, rf, ltc: Ltc::new(r, SAMPLE_RATE), flow: f }
-        })
+    let mut gens: Vec<Gen> = (0..GENS)
+        .map(|k| Gen { k, rate_i: k / 3, rf: REFS[k % 3], ltc: Ltc::new(RATES[k / 3], SAMPLE_RATE), flow: None })
         .collect();
-    wbs_log::info("ltc", &format!("{} LTC generators writing (48 kHz mono)", gens.len()));
+    wbs_log::info("ltc", "LTC generators ready (48 kHz mono; each runs while its START is on)");
     let mut cursor = now_sample().saturating_sub(SR / 100);
     let mut buf = vec![0.0f64; MAX_BLOCK as usize];
     loop {
@@ -220,10 +257,16 @@ fn write_loop() {
             continue;
         }
         let n = (now - cursor).min(MAX_BLOCK) as usize;
+        let c = clocks();
         for g in gens.iter_mut() {
+            let on = c.active[g.k].load(Ordering::Relaxed);
+            if on != g.flow.is_some() {
+                switch(g, on);
+            }
+            let Some(f) = g.flow.as_ref() else { continue };
             let out = &mut buf[..n];
             g.ltc.fill(day_sample(cursor, shift(g.rate_i, g.rf)), out);
-            wbs_mxl::write_planar_at(&g.flow, cursor, &[out.to_vec()]);
+            wbs_mxl::write_planar_at(f, cursor, &[out.to_vec()]);
         }
         cursor += n as u64;
         std::thread::sleep(Duration::from_millis(5));
@@ -251,6 +294,7 @@ pub fn status() -> Value {
                         "tc": gen.label_at(day_sample(now, s)).to_string(),
                         "shift_s": s,
                         "locked": ntp,
+                        "active": c.active[i * 3 + REFS.iter().position(|x| x == rf).unwrap()].load(Ordering::Relaxed),
                     })
                 })
                 .collect();
@@ -275,6 +319,13 @@ pub fn status() -> Value {
 pub fn post(d: &Map<String, Value>) -> Result<Value, String> {
     let key = d.get("key").and_then(Value::as_str).ok_or("key: one of 24, 25, 29df, 30, 59df, 60, 100")?;
     let i = RATES.iter().position(|r| r.key == key).ok_or_else(|| format!("no LTC rate {key}"))?;
+    if let Some(on) = d.get("active") {
+        let on = on.as_bool().ok_or("active: true | false")?;
+        let rf = d.get("ref").and_then(Value::as_str).ok_or("ref: utc | computer | offset")?;
+        let j = REFS.iter().position(|x| *x == rf).ok_or_else(|| format!("ref: {rf} is not utc | computer | offset"))?;
+        clocks().active[i * 3 + j].store(on, Ordering::Relaxed);
+        save();
+    }
     if let Some(s) = d.get("offset_s") {
         let s = s.as_i64().ok_or("offset_s: whole seconds")?;
         if !OFFSETS_MIN.contains(&(s / 60)) || s % 60 != 0 {
