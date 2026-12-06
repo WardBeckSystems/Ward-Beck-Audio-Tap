@@ -80,7 +80,8 @@ pub fn tx_slot(flow_id: &str) -> Option<usize> {
 }
 
 /// The TAI generator (user, 2026-12-06: "TAI should have an AES67 generator … LTC"): TC100 on TAI, no leap seconds,
-/// the MXL clock itself; after the 21 so their transmitters keep their groups (it is .182).
+/// the MXL clock itself; after the 21 so their transmitters keep their groups (it is .182). Always running, as TC100
+/// UTC (user, 2026-12-06: "the TAI should be RUNNING all the time").
 pub const TAI_GEN: usize = RATES.len() * 3;
 const TAI_RATE: usize = 6;
 
@@ -112,7 +113,7 @@ fn clocks() -> &'static Clocks {
             pps: AtomicBool::new(false),
             local: AtomicI64::new(local_offset()),
             offset: std::array::from_fn(|i| AtomicI64::new(saved.0.get(RATES[i].key).copied().unwrap_or(0))),
-            active: std::array::from_fn(|k| AtomicBool::new(k == ALWAYS || { let (i, rf) = gen_of(k); saved.1.contains(&flow_id(&RATES[i], rf)) })),
+            active: std::array::from_fn(|k| AtomicBool::new(k == ALWAYS || k == TAI_GEN || { let (i, rf) = gen_of(k); saved.1.contains(&flow_id(&RATES[i], rf)) })),
         }
     })
 }
@@ -354,8 +355,8 @@ pub fn post(d: &Map<String, Value>) -> Result<Value, String> {
         } else {
             i * 3 + REFS.iter().position(|x| *x == rf).ok_or_else(|| format!("ref: {rf} is not utc | computer | offset (tai: key 100 only)"))?
         };
-        if k == ALWAYS && !on {
-            return Err("TC100 UTC is always on: it cannot be stopped".into());
+        if (k == ALWAYS || k == TAI_GEN) && !on {
+            return Err(format!("{} is always on: it cannot be stopped", if k == ALWAYS { "TC100 UTC" } else { "TC100 TAI" }));
         }
         clocks().active[k].store(on, Ordering::Relaxed);
         save();
