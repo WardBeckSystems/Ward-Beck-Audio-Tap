@@ -130,14 +130,17 @@ pub use wbs_plugin::batch::FLOWS as BATCH;
 /// hash of its id, the next free one on a clash); no gst twins.
 pub const DYN_INDEX: usize = 60;
 pub const DYN_MAX: usize = 40;
-/// The LTC generators' mono transmitters (apps/ltc: 7 rates × UTC / COMPUTER / OFFSET), groups .161 … .181, each its
+/// The LTC generators' mono transmitters (apps/ltc: 7 rates × UTC / COMPUTER / OFFSET, then TC100 TAI), groups .161 … .182, each its
 /// own fixed group (by-id 161 …).
 pub const LTC_INDEX: usize = 160;
-pub const LTC_MAX: usize = 21;
+pub const LTC_MAX: usize = 22;
 /// "wbs-ltc-29df-utc" → its place in the LTC block (rate by rate, UTC / COMPUTER / OFFSET).
 pub fn ltc_slot(flow_id: &str) -> Option<usize> {
     const RATES: [&str; 7] = ["24", "25", "29df", "30", "59df", "60", "100"];
     const REFS: [&str; 3] = ["utc", "computer", "offset"];
+    if flow_id == "wbs-ltc-100-tai" {
+        return Some(RATES.len() * REFS.len()); // TC100 TAI, after the 21 (.182)
+    }
     let rest = flow_id.strip_prefix("wbs-ltc-")?;
     let (rate, rf) = rest.split_once('-')?;
     Some(RATES.iter().position(|r| *r == rate)? * REFS.len() + REFS.iter().position(|x| *x == rf)?)
@@ -1982,7 +1985,7 @@ mod tests {
         assert_eq!(rx8.iter().map(|x| x.octets()[3]).collect::<Vec<_>>(), (23..=30).collect::<Vec<u8>>(), "the RX-8's fold-downs .23 … .30");
         assert_eq!(rx8_fold(7), "wbs-rx8-ams81");
         assert_eq!(g[g.len() - LTC_MAX - 1].octets()[3], 100);
-        assert_eq!(g.last().unwrap().octets()[3], 181, "the LTC generators .161 … .181");
+        assert_eq!(g.last().unwrap().octets()[3], 182, "the LTC generators .161 … .182");
         let ours = [Ipv4Addr::new(239, 69, 7, 1), Ipv4Addr::new(239, 69, 7, 5)];
         assert!(is_loop(Some("239.69.7.5"), &ours));
         assert!(is_loop(Some(" 239.69.7.1"), &ours));

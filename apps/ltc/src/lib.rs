@@ -74,9 +74,19 @@ pub fn label(r: &Rate, rf: &str) -> String {
     format!("LTC {} {}", r.name(), rf.to_uppercase())
 }
 
-/// The group index (aes67) of a generator: .161 … .181, rate by rate, UTC / COMPUTER / OFFSET.
+/// The group index (aes67) of a generator: .161 … .181, rate by rate, UTC / COMPUTER / OFFSET; TC100 TAI .182.
 pub fn tx_slot(flow_id: &str) -> Option<usize> {
-    RATES.iter().enumerate().find_map(|(i, r)| REFS.iter().position(|rf| flow_id == self::flow_id(r, rf)).map(|j| i * 3 + j))
+    (0..GENS).find(|&k| { let (i, rf) = gen_of(k); flow_id == self::flow_id(&RATES[i], rf) })
+}
+
+/// The TAI generator (user, 2026-12-06: "TAI should have an AES67 generator … LTC"): TC100 on TAI, no leap seconds,
+/// the MXL clock itself; after the 21 so their transmitters keep their groups (it is .182).
+pub const TAI_GEN: usize = RATES.len() * 3;
+const TAI_RATE: usize = 6;
+
+/// A generator's rate (index into RATES) and reference.
+pub fn gen_of(k: usize) -> (usize, &'static str) {
+    if k == TAI_GEN { (TAI_RATE, "tai") } else { (k / 3, REFS[k % 3]) }
 }
 
 /// Shared with the writing loop.
@@ -91,7 +101,7 @@ struct Clocks {
     active: [AtomicBool; GENS],
 }
 
-const GENS: usize = RATES.len() * 3;
+const GENS: usize = RATES.len() * 3 + 1;
 
 fn clocks() -> &'static Clocks {
     static C: OnceLock<Clocks> = OnceLock::new();
@@ -102,7 +112,7 @@ fn clocks() -> &'static Clocks {
             pps: AtomicBool::new(false),
             local: AtomicI64::new(local_offset()),
             offset: std::array::from_fn(|i| AtomicI64::new(saved.0.get(RATES[i].key).copied().unwrap_or(0))),
-            active: std::array::from_fn(|k| AtomicBool::new(k == ALWAYS || saved.1.contains(&flow_id(&RATES[k / 3], REFS[k % 3])))),
+            active: std::array::from_fn(|k| AtomicBool::new(k == ALWAYS || { let (i, rf) = gen_of(k); saved.1.contains(&flow_id(&RATES[i], rf)) })),
         }
     })
 }
@@ -126,7 +136,7 @@ fn load() -> (BTreeMap<String, i64>, Vec<String>) {
 fn save() {
     let c = clocks();
     let offsets: Map<String, Value> = RATES.iter().enumerate().map(|(i, r)| (r.key.to_string(), json!(c.offset[i].load(Ordering::Relaxed)))).collect();
-    let active: Vec<String> = (0..GENS).filter(|k| c.active[*k].load(Ordering::Relaxed)).map(|k| flow_id(&RATES[k / 3], REFS[k % 3])).collect();
+    let active: Vec<String> = (0..GENS).filter(|k| c.active[*k].load(Ordering::Relaxed)).map(|k| { let (i, rf) = gen_of(k); flow_id(&RATES[i], rf) }).collect();
     let _ = std::fs::write(save_path(), json!({"offsets": offsets, "active": active}).to_string());
 }
 
@@ -173,6 +183,7 @@ fn shift(i: usize, rf: &str) -> i64 {
     match rf {
         "computer" => c.local.load(Ordering::Relaxed),
         "offset" => c.offset[i].load(Ordering::Relaxed),
+        "tai" => TAI_OFFSET_SEC as i64,
         _ => 0,
     }
 }
@@ -243,7 +254,7 @@ pub fn start() {
 
 fn write_loop() {
     let mut gens: Vec<Gen> = (0..GENS)
-        .map(|k| Gen { k, rate_i: k / 3, rf: REFS[k % 3], ltc: Ltc::new(RATES[k / 3], SAMPLE_RATE), flow: None })
+        .map(|k| { let (i, rf) = gen_of(k); Gen { k, rate_i: i, rf, ltc: Ltc::new(RATES[i], SAMPLE_RATE), flow: None } })
         .collect();
     wbs_log::info("ltc", "LTC generators ready (48 kHz mono; each runs while its START is on)");
     let mut cursor = now_sample().saturating_sub(SR / 100);
@@ -286,8 +297,9 @@ pub fn status() -> Value {
         .enumerate()
         .map(|(i, r)| {
             let gen = Ltc::new(*r, SAMPLE_RATE);
-            let gens: Vec<Value> = REFS
-                .iter()
+            let refs: Vec<&str> = REFS.iter().copied().chain((i == TAI_RATE).then_some("tai")).collect();
+            let gens: Vec<Value> = refs
+                .into_iter()
                 .map(|rf| {
                     let s = shift(i, rf);
                     json!({
@@ -297,7 +309,7 @@ pub fn status() -> Value {
                         "tc": gen.label_at(day_sample(now, s)).to_string(),
                         "shift_s": s,
                         "locked": ntp,
-                        "active": c.active[i * 3 + REFS.iter().position(|x| x == rf).unwrap()].load(Ordering::Relaxed),
+                        "active": c.active[if rf == "tai" { TAI_GEN } else { i * 3 + REFS.iter().position(|x| *x == rf).unwrap() }].load(Ordering::Relaxed),
                     })
                 })
                 .collect();
@@ -337,11 +349,15 @@ pub fn post(d: &Map<String, Value>) -> Result<Value, String> {
     if let Some(on) = d.get("active") {
         let on = on.as_bool().ok_or("active: true | false")?;
         let rf = d.get("ref").and_then(Value::as_str).ok_or("ref: utc | computer | offset")?;
-        let j = REFS.iter().position(|x| *x == rf).ok_or_else(|| format!("ref: {rf} is not utc | computer | offset"))?;
-        if i * 3 + j == ALWAYS && !on {
+        let k = if rf == "tai" && i == TAI_RATE {
+            TAI_GEN
+        } else {
+            i * 3 + REFS.iter().position(|x| *x == rf).ok_or_else(|| format!("ref: {rf} is not utc | computer | offset (tai: key 100 only)"))?
+        };
+        if k == ALWAYS && !on {
             return Err("TC100 UTC is always on: it cannot be stopped".into());
         }
-        clocks().active[i * 3 + j].store(on, Ordering::Relaxed);
+        clocks().active[k].store(on, Ordering::Relaxed);
         save();
     }
     if let Some(s) = d.get("offset_s") {
@@ -376,6 +392,13 @@ mod tests {
 
 #[cfg(test)]
 mod always {
+    #[test]
+    fn tai_is_last() {
+        assert_eq!(super::gen_of(super::TAI_GEN), (6, "tai"));
+        assert_eq!(super::tx_slot("wbs-ltc-100-tai"), Some(21));
+        assert_eq!(super::tx_slot("wbs-ltc-24-utc"), Some(0));
+    }
+
     #[test]
     fn always_is_tc100_utc() {
         assert_eq!(super::flow_id(&super::RATES[super::ALWAYS / 3], super::REFS[super::ALWAYS % 3]), super::ALWAYS_FLOW);
