@@ -1,6 +1,6 @@
 [package]
 name = "wbs-tap-inserts"
-description = "Ward-Beck module DSPs as inserts in the receivers' path, and the FILTERS / DYNAMICS racks: each module an MXL reader → DSP → MXL writer"
+description = "Ward-Beck module DSPs as inserts in the receivers' path"
 version.workspace = true
 edition.workspace = true
 license-file.workspace = true
@@ -8,9 +8,6 @@ publish.workspace = true
 
 [dependencies]
 serde_json.workspace = true
-libc.workspace = true
 wbs-log.workspace = true
 wbs-plugin.workspace = true
-wbs-pyshim.workspace = true
 wbs-insert-dsp.workspace = true
-wbs-mxl.workspace = true

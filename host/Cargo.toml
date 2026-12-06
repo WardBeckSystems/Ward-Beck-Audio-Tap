@@ -31,6 +31,7 @@ wbs-watermark-app.workspace = true
 wbs-bpm.workspace = true
 wbs-ntp.workspace = true
 wbs-hardware.workspace = true
+wbs-headphones.workspace = true
 wbs-nmos.workspace = true
 wbs-cbc.workspace = true
 wbs-pipeline.workspace = true
@@ -38,6 +39,10 @@ wbs-listen.workspace = true
 wbs-diagnostics.workspace = true
 wbs-setup.workspace = true
 wbs-inserts.workspace = true
+wbs-racks.workspace = true
+wbs-pods.workspace = true
+wbs-coms.workspace = true
+wbs-sprockets.workspace = true
 
 [features]
 # Vendor names for PTP clocks (see apps/aoip).

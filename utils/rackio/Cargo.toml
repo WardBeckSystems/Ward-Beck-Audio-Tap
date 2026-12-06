@@ -1,0 +1,10 @@
+[package]
+name = "wbs-rackio"
+description = "What every rack module shares: the MXL reader (an engine flow or another writer's), its limits, the held peaks"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+wbs-mxl.workspace = true

@@ -28,7 +28,12 @@ fn plug_all() {
     wbs_patchbay::plug();
     wbs_receivers::plug();
     wbs_inserts::plug();
+    wbs_racks::plug();
+    wbs_pods::plug();
+    wbs_coms::plug();
+    wbs_sprockets::plug();
     wbs_hardware::plug();
+    wbs_headphones::plug();
     wbs_ntp::plug();
     wbs_nmos::plug();
     wbs_aoip::plug();

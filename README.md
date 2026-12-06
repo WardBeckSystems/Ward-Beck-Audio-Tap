@@ -37,7 +37,7 @@ All releases: <https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases>.
 | [`host/`](host) | The binary (`ward-beck-audio-tab`): HTTP server on `:8467`, plugs every application in |
 | [`plugin/`](plugin) | The contract every application plugs into: routes, start-up, and the services they offer each other |
 | [`apps/`](apps) | One crate per application (table below) — no application uses another directly |
-| [`utils/`](utils) | One crate per utility: `log`, `sys` (Linux / Windows / macOS), `common`, `pyshim`, `net` |
+| [`utils/`](utils) | One crate per utility: `log`, `sys` (Linux / Windows / macOS), `common`, `pyshim`, `net`, `rackio` (the MXL reader every rack module shares) |
 | [`linux/`](linux) | PipeWire / PulseAudio build: `install.sh`, systemd user service, `run.sh`, Docker image |
 | [`windows/`](windows) | Windows build: `install.ps1` (per user, starts at sign-in) |
 | [`macos/`](macos) | macOS build: `install.sh` (LaunchAgent) |
@@ -199,6 +199,12 @@ answers with an inert default, so any application can be left out of a build.
 | `apps/discovery` | `/api/discovery` | **Discovery**, the flow discovery engine in three columns: sources in the wild (SAP with its raw SDP, RAVENNA sessions with their SDP by RTSP, NMOS nodes, Dante devices: only what answered), this Tap's own transmitters, and wrapped pseudo devices (a wild stream, a pasted SDP or an RTSP URL, homogenized in Dante's line order and announced again on SAP and / or RAVENNA, :9011); AUTO translation with RAV2SAP's 35 s wait and no doubles; `.r2s` import / export |
 | `apps/ipmxl` | `/api/ipmxl` | **ipMXL-67-30-gst**, the GStreamer streamer (IPMX · MXL · AES67 · ST 2110-30 · gst): the twin transmitters' and the `gst` receivers' pipelines. Optional: without GStreamer it says how to install it ([docs/ipMXL-67-30-gst.md](docs/ipMXL-67-30-gst.md)) |
 | `apps/hardware` | `/api/hw` | HW 1 / HW 2 and hardware inputs to the sound cards |
+| `apps/headphones` | `/api/headphones` | headphones on Cue/HP and every hardware output's M475A monitor (soft start, limiter, ceiling) |
+| `apps/inserts` | `/api/inserts` | the module DSPs (M404, M462 / A / B, M464, M466, M467) as inserts in the receivers' path |
+| `apps/racks` | `/api/racks`, `/api/racks/flows` | the FILTERS / COMPRESSOR racks: each module an MXL reader → DSP → MXL writer |
+| `apps/pods` | `/api/pods` | the P160 rack: POD16 stereo audio faders and the fader side module |
+| `apps/coms` | `/api/coms` | the INTERCOM (COMS) rack: M451 talkback, eight M494 lines, two IFBs, the matrix |
+| `apps/sprockets` | `/api/sprockets` | SPROCKETS: the timecode-locked multitrack Broadcast WAVE recorder and player |
 | `apps/ntp` | `/api/ntp` | NTP status, configuration and the log of answers |
 | `apps/nmos` | `/api/nmos` | NMOS IS-04 / AoIP device discovery |
 | `apps/pipeline` | `/api/pipeline*` | the ALSA → PipeWire → MXL → AoIP report |

@@ -778,9 +778,11 @@ dependencies = [
  "wbs-bpm",
  "wbs-cbc",
  "wbs-common",
+ "wbs-coms",
  "wbs-diagnostics",
  "wbs-discovery",
  "wbs-hardware",
+ "wbs-headphones",
  "wbs-ipmxl",
  "wbs-listen",
  "wbs-log",
@@ -791,9 +793,12 @@ dependencies = [
  "wbs-patchbay",
  "wbs-pipeline",
  "wbs-plugin",
+ "wbs-pods",
  "wbs-pyshim",
+ "wbs-racks",
  "wbs-receivers",
  "wbs-setup",
+ "wbs-sprockets",
  "wbs-tap-inserts",
  "wbs-watermark-app",
 ]
@@ -876,6 +881,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "wbs-coms"
+version = "2.2.6"
+dependencies = [
+ "serde_json",
+ "wbs-log",
+ "wbs-mxl",
+ "wbs-plugin",
+ "wbs-pyshim",
+ "wbs-rackio",
+]
+
+[[package]]
 name = "wbs-diagnostics"
 version = "2.2.6"
 dependencies = [
@@ -908,6 +925,18 @@ version = "1.0.0"
 
 [[package]]
 name = "wbs-hardware"
+version = "2.2.6"
+dependencies = [
+ "serde_json",
+ "wbs-common",
+ "wbs-log",
+ "wbs-plugin",
+ "wbs-pyshim",
+ "wbs-sys",
+]
+
+[[package]]
+name = "wbs-headphones"
 version = "2.2.6"
 dependencies = [
  "serde_json",
@@ -1077,12 +1106,44 @@ dependencies = [
 ]
 
 [[package]]
+name = "wbs-pods"
+version = "2.2.6"
+dependencies = [
+ "serde_json",
+ "wbs-log",
+ "wbs-mxl",
+ "wbs-plugin",
+ "wbs-pyshim",
+ "wbs-rackio",
+]
+
+[[package]]
 name = "wbs-pyshim"
 version = "2.2.6"
 dependencies = [
  "libc",
  "serde_json",
  "wbs-sys",
+]
+
+[[package]]
+name = "wbs-rackio"
+version = "2.2.6"
+dependencies = [
+ "wbs-mxl",
+]
+
+[[package]]
+name = "wbs-racks"
+version = "2.2.6"
+dependencies = [
+ "serde_json",
+ "wbs-inserts",
+ "wbs-log",
+ "wbs-mxl",
+ "wbs-plugin",
+ "wbs-pyshim",
+ "wbs-rackio",
 ]
 
 [[package]]
@@ -1106,6 +1167,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "wbs-sprockets"
+version = "2.2.6"
+dependencies = [
+ "libc",
+ "serde_json",
+ "wbs-log",
+ "wbs-mxl",
+ "wbs-plugin",
+ "wbs-pyshim",
+ "wbs-rackio",
+]
+
+[[package]]
 name = "wbs-sys"
 version = "2.2.6"
 dependencies = [
@@ -1118,13 +1192,10 @@ dependencies = [
 name = "wbs-tap-inserts"
 version = "2.2.6"
 dependencies = [
- "libc",
  "serde_json",
  "wbs-inserts",
  "wbs-log",
- "wbs-mxl",
  "wbs-plugin",
- "wbs-pyshim",
 ]
 
 [[package]]

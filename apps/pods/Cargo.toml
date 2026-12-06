@@ -1,0 +1,15 @@
+[package]
+name = "wbs-pods"
+description = "The P160 rack (the XTM's P160 tab): POD16 stereo audio faders over MXL flows"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+wbs-log.workspace = true
+wbs-plugin.workspace = true
+wbs-pyshim.workspace = true
+wbs-mxl.workspace = true
+wbs-rackio.workspace = true

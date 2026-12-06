@@ -13,15 +13,9 @@ impl Plugin for Hardware {
     fn name(&self) -> &'static str {
         "hardware"
     }
-    /// Headphones on Cue/HP and every hardware output's M475A: the watcher that follows them (headphones.rs)
-    fn start(&self) {
-        crate::headphones::start();
-    }
     fn get(&self, path: &str, _query: &str) -> Option<RouteResult> {
         match path {
             "/api/hw" => Some(Ok(json_reply(&crate::status()))),
-            // Headphones on Cue/HP: who is connected, the HP knob, the ceiling (headphones.rs)
-            "/api/headphones" => Some(Ok(json_reply(&crate::headphones::status()))),
             // The system volume (the keyboard's volume keys): the XTM-4 MONITOR knob
             "/api/system_volume" => Some(Ok(json_reply(&crate::system_volume()))),
             _ => None,
@@ -36,17 +30,6 @@ impl Plugin for Hardware {
                     Ok(v) => json_reply(&v),
                     Err(e) => Reply::Json(400, py::dumps(&json!({"error": e})).into_bytes()),
                 }
-            }));
-        }
-        if path == "/api/headphones" {
-            // {"level": 0-1, "ceiling_db": -24…0, "follow": bool}; with "sink": that hardware output's
-            // own M475A (it may take over a HW OUT link, so it holds the graph lock like /api/hw)
-            return Some(wbs_plugin::reply::loads_obj(body).map(|data| match {
-                let _g = data.contains_key("sink").then(state_lock);
-                crate::headphones::set(&data)
-            } {
-                Ok(v) => json_reply(&v),
-                Err(e) => Reply::Json(400, py::dumps(&json!({"error": e})).into_bytes()),
             }));
         }
         if path != "/api/hw" {
@@ -76,7 +59,10 @@ impl services::Hardware for Hardware {
         let mods = wbs_common::pactl::run_cmd(&["pactl", "list", "short", "modules"]).1;
         // an output's M475A listening to the bus counts too (it carries what the link would)
         crate::loopbacks(&mods).iter().any(|(_, src, ..)| src == source)
-            || source.strip_suffix(".monitor").is_some_and(crate::headphones::feeds_from)
+            || source.strip_suffix(".monitor").is_some_and(|b| services::headphones().feeds_from(b))
+    }
+    fn loopbacks(&self, mods: &str) -> Vec<(String, String, String, bool)> {
+        crate::loopbacks(mods)
     }
 }
 

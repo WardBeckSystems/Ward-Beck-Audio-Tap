@@ -24,7 +24,10 @@
 //!                     {folder: path}
 //! Kept in sprockets.json beside the log.
 
-use crate::racks::{lock, Reader, RING_S};
+mod plugin;
+pub use plugin::plug;
+
+use wbs_rackio::{lock, Reader, RING_S};
 use serde_json::{json, Map, Value};
 use std::collections::VecDeque;
 use std::fs::File;
@@ -566,7 +569,7 @@ pub fn post(d: &Map<String, Value>) -> Result<Value, String> {
             tr.flow = v;
             tr.label.clear();
         }
-        if let Some(v) = t.get("ch") { tr.ch = num(v, 0.0, crate::racks::MAX_CHANNELS as f64, "ch")? as usize; }
+        if let Some(v) = t.get("ch") { tr.ch = num(v, 0.0, wbs_rackio::MAX_CHANNELS as f64, "ch")? as usize; }
         if let Some(v) = t.get("gain_db") { tr.gain_db = (num(v, -20.0, 20.0, "gain_db")? * 2.0).round() / 2.0; }
         for (k, slot) in [("lo_db", 0), ("hi_db", 1), ("gap_db", 2)] {
             if let Some(v) = t.get(k) {
@@ -655,7 +658,7 @@ impl In {
     fn take(&mut self, n: usize, ch: usize, peaks: &mut Vec<f64>) -> Vec<f64> {
         let mut out = vec![0.0; n];
         let Some(r) = &self.r else { peaks.clear(); return out };
-        peaks.resize(r.channels().min(crate::racks::MAX_CHANNELS), 0.0);
+        peaks.resize(r.channels().min(wbs_rackio::MAX_CHANNELS), 0.0);
         let Some(head) = r.head() else {
             self.r = None;
             return out;

@@ -27,7 +27,10 @@
 //!                  (bus?: the first of the order, as before)
 //! Kept in coms.json beside the log.
 
-use crate::racks::{lock, Reader, MAX_BLOCK, RING_S};
+mod plugin;
+pub use plugin::plug;
+
+use wbs_rackio::{lock, Reader, MAX_BLOCK, RING_S};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::path::PathBuf;

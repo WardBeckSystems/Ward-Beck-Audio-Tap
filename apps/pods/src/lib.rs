@@ -25,7 +25,10 @@
 //! POST /api/pods {id, in1?, in2?, duck_in?, mode?: "log"|"cross"|"v", manual?, select?: 1|2, duck?: bool, fader?: 0…1|null, time_s?}
 //! Ids are POD16, POD16.2 … POD16.99. Kept in pods.json beside the log.
 
-use crate::racks::{lock, peaks, Reader, MAX_BLOCK, MAX_CHANNELS, RING_S};
+mod plugin;
+pub use plugin::plug;
+
+use wbs_rackio::{lock, peaks, Reader, MAX_BLOCK, MAX_CHANNELS, RING_S};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::path::PathBuf;

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Ward-Beck Systems (Ward-Beck.com - Ward-Beck.ca). All rights reserved.
 //! Module inserts: Ward-Beck module DSPs (M404, M464, M462 / M462A / M462B, M466, M467) in a receiver's path, in order,
-//! each switched in or out; and the FILTERS / DYNAMICS racks (`racks`): each module an MXL reader → DSP → MXL writer.
+//! each switched in or out. (The FILTERS / DYNAMICS racks, the same DSPs as MXL reader → DSP → MXL writer, are apps/racks.)
 //!
 //! The DSPs come from Ward-Beck-Plugin-Core/inserts (each module's own repo, MODULES.<CATEGORY>.<Mxxx>/plugin, the
 //! crate that builds its VST3 / CLAP plugin), the same crate the XTM runs in the browser. The receivers ask `services::inserts()` for every packet;
@@ -13,11 +13,7 @@
 //! POST /api/inserts {slot, index, settings: {...}}    change any of its controls
 //! Settings are kept in inserts.json beside the log.
 
-pub mod coms;
-pub mod sprockets;
 mod plugin;
-pub mod pods;
-pub mod racks;
 pub use plugin::plug;
 
 use serde_json::{Map, Value};

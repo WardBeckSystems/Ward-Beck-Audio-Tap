@@ -27,6 +27,11 @@
 //!                                         "mono", "hears", "feeding", "ramping", "peak_db"}]}
 //!   POST /api/headphones {"level": 0-1, "ceiling_db": -24…0, "follow", "source": bus, "mute", "mono", "soft_start"}  (Cue/HP)
 //!   POST /api/headphones {"sink": "<output>", "level", "ceiling_db", "source": bus | "" (off), "mute", "mono"}
+//!
+//! The crosspoints it takes over and gives back are apps/hardware's, through `services::hardware()`.
+
+mod plugin;
+pub use plugin::plug;
 
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
@@ -39,6 +44,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use wbs_common::pactl::run_cmd;
+use wbs_plugin::services;
 
 /// Where a feed starts (dB) before it fades up to the knob, and how long the fade takes.
 pub const SAFE_DB: f64 = -40.0;
@@ -352,7 +358,7 @@ fn save(g: &State) {
 /// The TAP bus heard by each hardware output through a plain HW OUT link ("wbs_hw1" …), by sink.
 fn raw_links() -> Vec<(String, String)> {
     let mods = run_cmd(&["pactl", "list", "short", "modules"]).1;
-    crate::loopbacks(&mods)
+    services::hardware().loopbacks(&mods)
         .into_iter()
         .filter_map(|(_, src, sink, _)| src.strip_suffix(".monitor").map(|b| (b.to_string(), sink)))
         .collect()
@@ -437,13 +443,13 @@ fn set_output(sink: &str, data: &serde_json::Map<String, Value>) -> Result<(), S
     if old != new {
         // Give back the plain link it took over, then take over the new bus's (no doubled feed)
         if !after.replaced.is_empty() && after.replaced != new {
-            if let Err(e) = crate::set(&format!("{}.monitor", after.replaced), sink, true) {
+            if let Err(e) = services::hardware().set(&format!("{}.monitor", after.replaced), sink, true) {
                 wbs_log::warn("headphones", &format!("{sink}: give back {}: {e}", after.replaced));
             }
             after.replaced.clear();
         }
         if !new.is_empty() && raw_links().iter().any(|(b, k)| b == &new && k == sink) {
-            match crate::set(&format!("{new}.monitor"), sink, false) {
+            match services::hardware().set(&format!("{new}.monitor"), sink, false) {
                 Ok(_) => after.replaced = new.clone(),
                 Err(e) => wbs_log::warn("headphones", &format!("{sink}: take over {new}: {e}")),
             }
@@ -490,7 +496,7 @@ fn adopt() {
             continue;
         }
         let Some(bus) = links.iter().find(|(b, k)| k == &sink && b.starts_with("wbs_")).map(|(b, _)| b.clone()) else { continue };
-        match crate::set(&format!("{bus}.monitor"), &sink, false) {
+        match services::hardware().set(&format!("{bus}.monitor"), &sink, false) {
             Ok(_) => {
                 let mut g = state();
                 let o = g.outputs.entry(sink.clone()).or_default();

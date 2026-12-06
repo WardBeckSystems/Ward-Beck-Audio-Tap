@@ -234,8 +234,21 @@ pub trait Hardware: Send + Sync {
     fn has_link_from(&self, _source: &str) -> bool {
         false
     }
+    /// Every module-loopback in `pactl list short modules` output: (module id, source, sink, made by the grid).
+    fn loopbacks(&self, _mods: &str) -> Vec<(String, String, String, bool)> {
+        Vec::new()
+    }
 }
 slot!(Hardware, hardware, provide_hardware, HARDWARE, NoHardware);
+
+/// Headphones on Cue/HP and every hardware output's M475A monitor (apps/headphones).
+pub trait Headphones: Send + Sync {
+    /// Does an output's M475A listen to `bus` (it carries what a HW OUT link from it would)?
+    fn feeds_from(&self, _bus: &str) -> bool {
+        false
+    }
+}
+slot!(Headphones, headphones, provide_headphones, HEADPHONES, NoHeadphones);
 
 /// NMOS / AoIP device discovery (apps/nmos).
 pub trait Nmos: Send + Sync {

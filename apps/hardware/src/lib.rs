@@ -12,7 +12,6 @@
 //! speaker leg) are listed too and can be switched off from here.
 
 // Plugged into the host: routes, services and start-up (plugin.rs).
-pub mod headphones;
 pub mod plugin;
 pub use plugin::plug;
 

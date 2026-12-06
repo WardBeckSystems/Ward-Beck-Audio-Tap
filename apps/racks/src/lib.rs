@@ -17,6 +17,9 @@
 //! Rack ids are the XTM's: the model, then .2, .3 … for more of one model (M466, M466.2 …).
 //! Kept in racks.json beside the log.
 
+mod plugin;
+pub use plugin::plug;
+
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -25,13 +28,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use wbs_insert_dsp::{modules_json, Insert, MODULES};
 use wbs_mxl::{engine, MxlFlow};
-
-/// Most channels a module carries.
-pub const MAX_CHANNELS: usize = 64;
-/// Ring of a module's output flow, seconds (like the engine's).
-pub(crate) const RING_S: usize = 10;
-/// Most frames one pass processes; a reader further behind skips to the live edge.
-pub(crate) const MAX_BLOCK: usize = 4800;
+use wbs_rackio::{lock, peaks, Reader, MAX_BLOCK, MAX_CHANNELS, RING_S};
 
 /// What a module's output is called after: `<source>.<word>`.
 fn word(model: &str) -> &'static str {
@@ -109,10 +106,6 @@ type Shared = Arc<Mutex<Module>>;
 fn state() -> &'static Mutex<BTreeMap<String, Shared>> {
     static S: OnceLock<Mutex<BTreeMap<String, Shared>>> = OnceLock::new();
     S.get_or_init(|| Mutex::new(BTreeMap::new()))
-}
-
-pub(crate) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Rack ids are a model and an optional copy number (M466, M466.2 … M466.99).
@@ -270,37 +263,6 @@ fn close_out(m: &Shared) {
     }
 }
 
-/// Where a module reads: one of the engine's own flows, or a flow another writer owns.
-pub(crate) enum Reader {
-    Own(Arc<MxlFlow>),
-    Ext(wbs_mxl::ExtFlow),
-}
-
-impl Reader {
-    pub(crate) fn open(id: &str) -> Option<Reader> {
-        let e = engine();
-        e.flow(id).map(Reader::Own).or_else(|| e.external_flow(id).map(Reader::Ext))
-    }
-    pub(crate) fn label(&self) -> String {
-        match self { Reader::Own(f) => f.label.clone(), Reader::Ext(f) => f.label.clone() }
-    }
-    pub(crate) fn channels(&self) -> usize {
-        match self { Reader::Own(f) => f.channel_count, Reader::Ext(f) => f.channel_count }
-    }
-    pub(crate) fn rate(&self) -> u32 {
-        match self { Reader::Own(f) => f.sample_rate, Reader::Ext(f) => f.sample_rate }
-    }
-    pub(crate) fn len(&self) -> usize {
-        match self { Reader::Own(f) => f.buffer_length, Reader::Ext(f) => f.buffer_length }
-    }
-    pub(crate) fn head(&self) -> Option<usize> {
-        match self { Reader::Own(f) => Some(f.write_head()), Reader::Ext(f) => f.write_head() }
-    }
-    pub(crate) fn read(&self, start: usize, count: usize) -> Vec<Vec<f32>> {
-        match self { Reader::Own(f) => f.read_planar(start, count), Reader::Ext(f) => f.read_planar(start, count) }
-    }
-}
-
 /// One module's life: read what its source wrote since last time, run the DSP over it, write it out.
 fn worker(id: &str, m: &Shared, stop: &AtomicBool) {
     let (src, key_src) = { let g = lock(m); (g.source.clone(), g.key.clone()) };
@@ -409,15 +371,6 @@ fn worker(id: &str, m: &Shared, stop: &AtomicBool) {
     }
 }
 
-/// Per-channel peak, held and falling (about 20 dB a second at the pass rate).
-pub(crate) fn peaks(chans: &[Vec<f32>], held: &mut Vec<f32>) {
-    held.resize(chans.len(), 0.0);
-    for (h, c) in held.iter_mut().zip(chans) {
-        let p = c.iter().fold(0.0f32, |a, v| a.max(v.abs()));
-        *h = p.max(*h * 0.97);
-    }
-}
-
 /// The module's output flow, as many channels as its source at its rate, named after it.
 fn open_out(id: &str, m: &Shared, r: &Reader) {
     let (ch, rate) = (r.channels(), r.rate());
@@ -497,14 +450,5 @@ mod tests {
         assert_eq!(out_flow_id("M462A.3"), "wbs-rack-m462a-3");
         assert_eq!(word("M464"), "Filtered");
         assert_eq!(word("M462B"), "Equalized");
-    }
-
-    #[test]
-    fn peaks_hold_and_fall() {
-        let mut h = Vec::new();
-        peaks(&[vec![0.5, -0.8], vec![0.1]], &mut h);
-        assert_eq!(h, vec![0.8, 0.1]);
-        peaks(&[vec![0.0], vec![0.0]], &mut h);
-        assert!(h[0] < 0.8 && h[0] > 0.7);
     }
 }
