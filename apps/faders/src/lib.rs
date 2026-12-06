@@ -1,25 +1,26 @@
 // Copyright (c) 2026 Ward-Beck Systems (Ward-Beck.com - Ward-Beck.ca). All rights reserved.
 //! The FADERS rack (the XTM's M470F modules): ten faders, the Penny & Giles fader of the AMS-81 with the M470A's
-//! four AUX sends and the M470C's assigns (MASTER 1 / 2, SUB 1 … 6), onto the console's buses.
+//! four AUX sends and the M470C's assigns (MASTER 1 / 2, SUB 1 … 8), onto the console's buses.
 //!
 //!   channels 1 … 8   mono: an MXL flow's first channel
 //!   channels 9, 10   stereo: a flow's channels 1 / 2 (a mono flow feeds both)
 //!
 //! Each strip: the fader (−16 = OFF … +15 dB, the AMS-81's range), PAN (constant power, −3 dB at the centre; on a
-//! stereo strip the balance), CH ON, the assigns M1 (left) and M2 (right), SUB 1 … 6 (paired 1/2, 3/4, 5/6: odd the
+//! stereo strip the balance), CH ON, the assigns M1 (left) and M2 (right), SUB 1 … 8 (paired 1/2 … 7/8: odd the
 //! left share, even the right share, after the fader), and AUX 1 … 4 (the strip summed to mono, stereo (L+R)/2, × the
-//! send level −60 = OFF … +10 dB; PRE before the fader, still × CH ON; else after it).
+//! send level −60 = OFF … +10 dB, its ON key (after the M520's; off = silent); PRE before the fader, still × CH
+//! ON; else after it).
 //!
 //! SOLO (the M470A's): solo in place. While any strip is soloed, MASTER and SUB carry only the soloed strips; the
 //! AUX sends are untouched (pre and post as ever).
 //!
-//! Three transmitters: wbs-faders-master (2 ch, "FADERS MASTER"), wbs-faders-sub (6 ch, "FADERS SUB 1-6"),
+//! Three transmitters: wbs-faders-master (2 ch, "FADERS MASTER"), wbs-faders-sub (8 ch, "FADERS SUB 1-8"),
 //! wbs-faders-aux (4 ch, "FADERS AUX 1-4"). Gains move on a 10 ms ramp, so a fader moved is never a click.
 //!
-//! GET  /api/faders   {channels: [{ch, stereo, flow, label, level_db, pan, on, solo, m1, m2, subs: [6], aux: [{level_db,
-//!                    pre}] ×4, dbfs}] ×10, buses: {master|sub|aux: {flow, dbfs}}, error}
-//! POST /api/faders   {ch: 1…10, flow?, level_db?, pan?, on?, solo?, m1?, m2?, subs?: [bool ×6]}
-//!                    {ch: 1…10, aux: 1…4, level_db?, pre?}
+//! GET  /api/faders   {channels: [{ch, stereo, flow, label, level_db, pan, on, solo, m1, m2, subs: [8], aux: [{level_db,
+//!                    pre, on}] ×4, dbfs}] ×10, buses: {master|sub|aux: {flow, dbfs}}, error}
+//! POST /api/faders   {ch: 1…10, flow?, level_db?, pan?, on?, solo?, m1?, m2?, subs?: [bool ×8]}
+//!                    {ch: 1…10, aux: 1…4, level_db?, pre?, on?}
 //! Kept in faders.json beside the log.
 
 mod plugin;
@@ -44,9 +45,12 @@ const RATE: u32 = 48000;
 const RAMP_S: f64 = 0.01;
 /// the three transmitters: id, label, channels
 pub const OUTS: [(&str, &str, usize); 3] =
-    [("wbs-faders-master", "FADERS MASTER", 2), ("wbs-faders-sub", "FADERS SUB 1-6", 6), ("wbs-faders-aux", "FADERS AUX 1-4", 4)];
-/// the coefficients a strip has: master L, R, sub 1 … 6, aux 1 … 4
-const NC: usize = 12;
+    [("wbs-faders-master", "FADERS MASTER", 2), ("wbs-faders-sub", "FADERS SUB 1-8", 8), ("wbs-faders-aux", "FADERS AUX 1-4", 4)];
+/// the subs
+pub const SUBS: usize = 8;
+/// the coefficients a strip has: master L, R, sub 1 … 8, aux 1 … 4
+const NC: usize = 2 + SUBS + 4;
+const AUX0: usize = 2 + SUBS;
 
 /// The fader: its bottom (−16) is off.
 pub fn fader_gain(db: f64) -> f64 {
@@ -66,6 +70,7 @@ pub fn pan_law(pan: f64) -> (f64, f64) {
 pub struct Aux {
     pub level_db: f64,
     pub pre: bool,
+    pub on: bool,
 }
 
 #[derive(Clone)]
@@ -78,7 +83,7 @@ pub struct Strip {
     pub solo: bool,
     pub m1: bool,
     pub m2: bool,
-    pub subs: [bool; 6],
+    pub subs: [bool; SUBS],
     pub aux: [Aux; 4],
     peak: Vec<f32>,
     g: [f64; NC],
@@ -95,8 +100,8 @@ impl Strip {
             solo: false,
             m1: true,
             m2: true,
-            subs: [false; 6],
-            aux: [Aux { level_db: AUX_RANGE[0], pre: false }; 4],
+            subs: [false; SUBS],
+            aux: [Aux { level_db: AUX_RANGE[0], pre: false, on: true }; 4],
             peak: Vec::new(),
             g: [0.0; NC],
         }
@@ -109,7 +114,7 @@ impl Strip {
     pub fn coefs(&self) -> [f64; NC] {
         self.coefs_with(false)
     }
-    /// What each bus gets: [0, 1] master L / R off the left / right shares, [2 … 7] sub 1 … 6, [8 … 11] aux 1 … 4
+    /// What each bus gets: [0, 1] master L / R off the left / right shares, [2 … 9] sub 1 … 8, [10 … 13] aux 1 … 4
     /// (off the mono sum). `any_solo`: some strip is soloed, so a strip that is not is muted on MASTER and SUB
     /// (solo in place); its AUX sends stay.
     pub fn coefs_with(&self, any_solo: bool) -> [f64; NC] {
@@ -124,7 +129,7 @@ impl Strip {
         }
         for (j, a) in self.aux.iter().enumerate() {
             let at = if a.pre { if self.on { 1.0 } else { 0.0 } } else { f };
-            c[8 + j] = aux_gain(a.level_db) * at;
+            c[AUX0 + j] = if a.on { aux_gain(a.level_db) * at } else { 0.0 };
         }
         c
     }
@@ -136,19 +141,19 @@ impl Default for Strip {
     }
 }
 
-/// Add one strip's block (left, right; the same for mono) into the buses (master 2, sub 6, aux 4) with per-sample
+/// Add one strip's block (left, right; the same for mono) into the buses (master 2, sub 8, aux 4) with per-sample
 /// coefficients `c[i][k]` (sample i, coefficient k).
 pub fn apply(l: &[f64], r: &[f64], c: &[[f64; NC]], buses: &mut [Vec<Vec<f64>>; 3]) {
     for (i, (x, y)) in l.iter().zip(r).enumerate() {
         let k = &c[i];
         buses[0][0][i] += x * k[0];
         buses[0][1][i] += y * k[1];
-        for s in 0..6 {
+        for s in 0..SUBS {
             buses[1][s][i] += (if s % 2 == 0 { x } else { y }) * k[2 + s];
         }
         let m = (x + y) * 0.5;
         for a in 0..4 {
-            buses[2][a][i] += m * k[8 + a];
+            buses[2][a][i] += m * k[AUX0 + a];
         }
     }
 }
@@ -182,7 +187,7 @@ pub fn status() -> Value {
             let mut d = db(&s.peak);
             d.resize(w, -120.0);
             json!({"ch": k + 1, "stereo": stereo(k), "flow": s.flow, "label": s.label, "level_db": s.level_db, "pan": s.pan, "on": s.on, "solo": s.solo,
-                "m1": s.m1, "m2": s.m2, "subs": s.subs, "aux": s.aux.iter().map(|a| json!({"level_db": a.level_db, "pre": a.pre})).collect::<Vec<_>>(),
+                "m1": s.m1, "m2": s.m2, "subs": s.subs, "aux": s.aux.iter().map(|a| json!({"level_db": a.level_db, "pre": a.pre, "on": a.on})).collect::<Vec<_>>(),
                 "dbfs": d})
         })
         .collect();
@@ -224,15 +229,18 @@ pub fn post(d: &Map<String, Value>) -> Result<Value, String> {
         if let Some(p) = d.get("pre") {
             x.pre = wbs_pyshim::truthy(p);
         }
+        if let Some(o) = d.get("on") {
+            x.on = wbs_pyshim::truthy(o);
+        }
     } else {
         let lvl = num(d, "level_db", FADER_RANGE)?;
         let pan = num(d, "pan", [-1.0, 1.0])?;
         let subs = match d.get("subs") {
             None => None,
             Some(v) => {
-                let a = v.as_array().ok_or("subs must be [bool ×6]")?;
+                let a = v.as_array().ok_or("subs must be [bool ×8]")?;
                 let mut s = lock(rack()).strips[k].subs;
-                for (i, b) in a.iter().take(6).enumerate() {
+                for (i, b) in a.iter().take(SUBS).enumerate() {
                     s[i] = wbs_pyshim::truthy(b);
                 }
                 Some(s)
@@ -450,7 +458,7 @@ fn save() {
     let v = {
         let r = lock(rack());
         json!({"channels": r.strips.iter().map(|s| json!({"flow": s.flow, "level_db": s.level_db, "pan": s.pan, "on": s.on, "solo": s.solo, "m1": s.m1, "m2": s.m2,
-            "subs": s.subs, "aux": s.aux.iter().map(|a| json!({"level_db": a.level_db, "pre": a.pre})).collect::<Vec<_>>()})).collect::<Vec<_>>()})
+            "subs": s.subs, "aux": s.aux.iter().map(|a| json!({"level_db": a.level_db, "pre": a.pre, "on": a.on})).collect::<Vec<_>>()})).collect::<Vec<_>>()})
     };
     let f = file();
     if let Some(d) = f.parent() {
@@ -464,12 +472,17 @@ fn save() {
 fn restore() {
     let Ok(text) = std::fs::read_to_string(file()) else { return };
     let Ok(v) = serde_json::from_str::<Value>(&text) else { return };
-    let Some(chs) = v.get("channels").and_then(Value::as_array) else { return };
     let mut r = lock(rack());
+    load_into(&v, &mut r.strips);
+}
+
+/// A saved rack into the strips (older files: six subs, auxes without ON).
+fn load_into(v: &Value, strips: &mut [Strip]) {
+    let Some(chs) = v.get("channels").and_then(Value::as_array) else { return };
     let f = |v: &Value, k: &str, d: f64| v.get(k).and_then(Value::as_f64).unwrap_or(d);
     let b = |v: &Value, k: &str, d: bool| v.get(k).and_then(Value::as_bool).unwrap_or(d);
-    for (k, x) in chs.iter().take(STRIPS).enumerate() {
-        let s = &mut r.strips[k];
+    for (k, x) in chs.iter().take(strips.len()).enumerate() {
+        let s = &mut strips[k];
         s.flow = x.get("flow").and_then(Value::as_str).unwrap_or_default().to_string();
         s.level_db = f(x, "level_db", 0.0).clamp(FADER_RANGE[0], FADER_RANGE[1]);
         s.pan = f(x, "pan", 0.0).clamp(-1.0, 1.0);
@@ -478,13 +491,14 @@ fn restore() {
         s.m1 = b(x, "m1", true);
         s.m2 = b(x, "m2", true);
         if let Some(a) = x.get("subs").and_then(Value::as_array) {
-            for (i, y) in a.iter().take(6).enumerate() {
+            // an older file has six: the rest stay off
+            for (i, y) in a.iter().take(SUBS).enumerate() {
                 s.subs[i] = y.as_bool().unwrap_or(false);
             }
         }
         if let Some(a) = x.get("aux").and_then(Value::as_array) {
             for (j, y) in a.iter().take(4).enumerate() {
-                s.aux[j] = Aux { level_db: f(y, "level_db", AUX_RANGE[0]).clamp(AUX_RANGE[0], AUX_RANGE[1]), pre: b(y, "pre", false) };
+                s.aux[j] = Aux { level_db: f(y, "level_db", AUX_RANGE[0]).clamp(AUX_RANGE[0], AUX_RANGE[1]), pre: b(y, "pre", false), on: b(y, "on", true) };
             }
         }
     }
@@ -537,7 +551,7 @@ mod tests {
         let mut s = Strip::new();
         s.m1 = false;
         s.m2 = false;
-        s.subs = [true, true, false, true, true, false];
+        s.subs = [true, true, false, true, true, false, false, true];
         s.pan = -1.0; // hard left: only the odd subs
         let b = run(&s, 1.0, 1.0);
         assert_eq!(b[0][0][0] + b[0][1][0], 0.0, "not on the master");
@@ -545,6 +559,8 @@ mod tests {
         assert!(b[1][1][0].abs() < 1e-12, "SUB 2 = the right share (none)");
         assert!(b[1][3][0].abs() < 1e-12 && (b[1][4][0] - 1.0).abs() < 1e-12, "SUB 4 right (none), SUB 5 left");
         assert_eq!(b[1][2][0], 0.0, "SUB 3 not assigned");
+        assert!(b[1][7][0].abs() < 1e-12, "SUB 8 = the right share (none)");
+        assert_eq!(b[1].len(), 8, "eight subs");
         // a stereo strip at the centre: left into the odd, right into the even
         s.pan = 0.0;
         let b = run(&s, 1.0, 0.5);
@@ -559,8 +575,8 @@ mod tests {
     #[test]
     fn aux_pre_and_post() {
         let mut s = Strip::new();
-        s.aux[0] = Aux { level_db: 0.0, pre: false };
-        s.aux[1] = Aux { level_db: 0.0, pre: true };
+        s.aux[0] = Aux { level_db: 0.0, pre: false, on: true };
+        s.aux[1] = Aux { level_db: 0.0, pre: true, on: true };
         s.level_db = -6.0;
         let b = run(&s, 1.0, 0.0); // a stereo strip's mono sum: (1 + 0) / 2
         let f = fader_gain(-6.0);
@@ -571,6 +587,9 @@ mod tests {
         let b = run(&s, 1.0, 1.0);
         assert_eq!(b[2][0][0], 0.0, "post with the fader down");
         assert!((b[2][1][0] - 1.0).abs() < 1e-12, "pre still sends");
+        s.aux[1].on = false;
+        assert_eq!(run(&s, 1.0, 1.0)[2][1][0], 0.0, "an aux's ON off: silent");
+        s.aux[1].on = true;
         s.on = false;
         assert_eq!(run(&s, 1.0, 1.0)[2][1][0], 0.0, "CH ON off mutes the pre send too");
     }
@@ -579,8 +598,8 @@ mod tests {
     fn solo_in_place() {
         let mut a = Strip::new();
         let mut b = Strip::new();
-        a.aux[0] = Aux { level_db: 0.0, pre: false };
-        b.aux[0] = Aux { level_db: 0.0, pre: false };
+        a.aux[0] = Aux { level_db: 0.0, pre: false, on: true };
+        b.aux[0] = Aux { level_db: 0.0, pre: false, on: true };
         b.subs[0] = true;
         let mix = |a: &Strip, b: &Strip| {
             let any = a.solo || b.solo;
@@ -603,10 +622,20 @@ mod tests {
     }
 
     #[test]
+    fn older_files_load() {
+        let v = serde_json::json!({"channels": [{"flow": "x", "subs": [true, false, false, false, false, true], "aux": [{"level_db": -6.0, "pre": true}]}]});
+        let mut strips = vec![Strip::new(), Strip::new()];
+        load_into(&v, &mut strips);
+        assert_eq!(strips[0].subs, [true, false, false, false, false, true, false, false], "six subs padded with off");
+        assert!(strips[0].aux[0].on && strips[0].aux[0].pre && strips[0].aux[0].level_db == -6.0, "an aux without ON is on");
+        assert_eq!(strips[1].flow, "", "a strip the file does not have stays new");
+    }
+
+    #[test]
     fn the_defaults() {
         let s = Strip::new();
         assert!(s.on && !s.solo && s.m1 && s.m2 && s.subs.iter().all(|b| !b) && s.level_db == 0.0 && s.pan == 0.0);
-        assert!(s.aux.iter().all(|a| a.level_db == -60.0 && !a.pre));
+        assert!(s.aux.iter().all(|a| a.level_db == -60.0 && !a.pre && a.on));
         assert!(stereo(8) && stereo(9) && !stereo(7));
     }
 }
