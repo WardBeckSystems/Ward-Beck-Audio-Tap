@@ -25,8 +25,10 @@
 //!                  offset_s, gens: [{ref, flow_id, label, tc, locked, active}]}]}
 //! POST /api/ltc   {"key": "29df", "offset_s": 19800}  (the OFFSET generator of that rate)
 //!                 {"key": "29df", "ref": "utc", "active": true}  (start / stop one generator)
+//!                 {"reader": {"source": "<flow id>", "channel": 0}}  (TC-R, the reader: reader.rs)
 
 mod plugin;
+mod reader;
 pub use plugin::plug;
 
 use serde_json::{json, Map, Value};
@@ -236,6 +238,7 @@ pub fn start() {
     let _ = clocks();
     std::thread::Builder::new().name("ltc-clocks".into()).spawn(watch_clocks).ok();
     std::thread::Builder::new().name("ltc".into()).spawn(write_loop).ok();
+    reader::start();
 }
 
 fn write_loop() {
@@ -312,11 +315,18 @@ pub fn status() -> Value {
         "offsets": OFFSETS_MIN.iter().map(|m| json!({"s": m * 60, "label": offset_text(m * 60)})).collect::<Vec<_>>(),
         "error": LAST_ERR.lock().unwrap_or_else(|e| e.into_inner()).clone(),
         "rates": rates,
+        "reader": reader::status(),
     })
 }
 
 /// POST /api/ltc {"key", "offset_s"}
 pub fn post(d: &Map<String, Value>) -> Result<Value, String> {
+    if let Some(r) = d.get("reader") {
+        reader::post(r.as_object().ok_or("reader: {source, channel}")?)?;
+        if !d.contains_key("key") {
+            return Ok(status());
+        }
+    }
     let key = d.get("key").and_then(Value::as_str).ok_or("key: one of 24, 25, 29df, 30, 59df, 60, 100")?;
     let i = RATES.iter().position(|r| r.key == key).ok_or_else(|| format!("no LTC rate {key}"))?;
     if let Some(on) = d.get("active") {

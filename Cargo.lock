@@ -1005,6 +1005,7 @@ dependencies = [
  "wbs-log",
  "wbs-mxl",
  "wbs-plugin",
+ "wbs-rackio",
 ]
 
 [[package]]

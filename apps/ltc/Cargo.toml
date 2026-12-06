@@ -13,3 +13,4 @@ wbs-generators.workspace = true
 wbs-log.workspace = true
 wbs-mxl.workspace = true
 wbs-plugin.workspace = true
+wbs-rackio.workspace = true
