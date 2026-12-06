@@ -68,6 +68,7 @@ wbs-inserts = { path = "apps/inserts", package = "wbs-tap-inserts" }
 wbs-racks = { path = "apps/racks" }
 wbs-pods = { path = "apps/pods" }
 wbs-ltc = { path = "apps/ltc" }
+wbs-premix = { path = "apps/premix" }
 wbs-coms = { path = "apps/coms" }
 wbs-sprockets = { path = "apps/sprockets" }
 wbs-ipmxl = { path = "apps/ipmxl" }

@@ -795,6 +795,7 @@ dependencies = [
  "wbs-pipeline",
  "wbs-plugin",
  "wbs-pods",
+ "wbs-premix",
  "wbs-pyshim",
  "wbs-racks",
  "wbs-receivers",
@@ -1131,6 +1132,18 @@ dependencies = [
 
 [[package]]
 name = "wbs-pods"
+version = "2.2.6"
+dependencies = [
+ "serde_json",
+ "wbs-log",
+ "wbs-mxl",
+ "wbs-plugin",
+ "wbs-pyshim",
+ "wbs-rackio",
+]
+
+[[package]]
+name = "wbs-premix"
 version = "2.2.6"
 dependencies = [
  "serde_json",

@@ -42,6 +42,7 @@ wbs-inserts.workspace = true
 wbs-racks.workspace = true
 wbs-pods.workspace = true
 wbs-ltc.workspace = true
+wbs-premix.workspace = true
 wbs-coms.workspace = true
 wbs-sprockets.workspace = true
 
