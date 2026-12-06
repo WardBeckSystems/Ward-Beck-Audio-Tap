@@ -12,8 +12,8 @@
 //!               ENABLE CAPTURE, IN and OUT (a capture starts at IN and stops at OUT; without them, at once and on
 //!               until it is switched off), the frame rate.
 //!
-//! Capture: every armed track into one 24-bit 48 kHz Broadcast WAVE (bext TimeReference = samples since UTC
-//! midnight, iXML track names and timecode rate), in `<folder>/YYYY-MM-DD/YYYY-MM-DD HH-MM-SS.wav` (named by the clock). A file is cut
+//! Capture: every armed track into one 24-bit 48 kHz Broadcast WAVE, always stamped TC UTC 100 off the MXL clock (bext
+//! TimeReference = samples since UTC midnight, iXML track names and timecode rate), in `<folder>/YYYY-MM-DD/YYYY-MM-DD HH-MM-SS.wav` (named and foldered by the machine's local clock). A file is cut
 //! on every 10-minute mark of the day (00:00, 00:10 …) and runs one second past it: consecutive files overlap by
 //! exactly 48 000 samples. Arming or disarming a track while capturing cuts a file there too (same overlap).
 //! The tracks after GAIN and SCRATCH are also the rack's output, the MXL flow `wbs-sprockets` (the record head, a channel a track).
@@ -37,7 +37,7 @@ use std::io::{BufWriter, Seek, SeekFrom, Write};
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 use wbs_mxl::{engine, MxlFlow};
 
 pub const RATE: u32 = 48000;
@@ -293,15 +293,36 @@ pub fn tc_parse(s: &str, fps: &str) -> Result<u64, String> {
 
 // ── the clock ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
+/// UTC samples since the Unix epoch, from the MXL clock (TAI − 37 s): the clock every flow is indexed by, so the
+/// timecode recorded and the flows' heads count the same seconds (user, 2026-12-06: "MXL should go towards this").
 fn wall() -> u64 {
-    let d = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-    d.as_secs() * R + (d.subsec_nanos() as u64 * R) / 1_000_000_000
+    let ns = wbs_mxl::current_tai_ns() as u128 - (wbs_mxl::TAI_OFFSET_SEC * 1e9) as u128;
+    (ns * R as u128 / 1_000_000_000) as u64
 }
 
 /// The timecode is UTC (user, 2026-12-06: "a TC for UTC"): no zone offset, the day starts at UTC midnight.
 fn gmtoff(_unix_s: i64) -> i64 {
     0
 }
+
+/// Seconds east of UTC on this machine, now (daylight time included): only the files' names and day folders use it
+/// (user, 2026-12-06: "as much machine time as possible").
+fn local_off(unix_s: i64) -> i64 {
+    #[cfg(unix)]
+    unsafe {
+        let t = unix_s as libc::time_t;
+        let mut tm: libc::tm = std::mem::zeroed();
+        if !libc::localtime_r(&t, &mut tm).is_null() {
+            return tm.tm_gmtoff as i64;
+        }
+    }
+    let _ = unix_s;
+    0
+}
+
+/// Everything recorded carries TC UTC 100, whatever rate the TRANSPORT shows (user, 2026-12-06: "everything recorded
+/// should be using this time code. the rest are just there for convenience").
+pub const RECORD_FPS: &str = "100";
 
 /// The local date (YYYY-MM-DD) of samples since the Unix epoch, shifted by `off` seconds.
 fn date_of(now: u64, off: i64) -> String {
@@ -752,22 +773,25 @@ pub fn start() {
 fn open_file(g: &mut Sprockets, tx: &Sender<Cmd>, id: u64, t: u64, tracks: Vec<usize>) -> Rec {
     let off = gmtoff((t / R) as i64);
     let sod = ((t as i64 + off * R as i64).rem_euclid(DAY as i64)) as u64;
-    let date = date_of(t, off);
-    let tc = tc_label(sod, &g.fps);
+    let tc = tc_label(sod, RECORD_FPS);
+    // the name and the day folder on this machine's clock; the timecode inside UTC
+    let loc = local_off((t / R) as i64);
+    let date = date_of(t, loc);
+    let lsod = ((t as i64 + loc * R as i64).rem_euclid(DAY as i64)) as u64;
     let names: Vec<String> = tracks.iter().map(|&i| {
         let tr = &g.tracks[i];
         let src = if tr.label.is_empty() { tr.flow.clone() } else { tr.label.clone() };
         format!("TRK{} {}{}", i + 1, src, if tr.ch == 0 { String::new() } else { format!(" ch{}", tr.ch) })
     }).collect();
-    // named by the clock (NTP's time of day), the timecode in the file's bext and iXML
-    let clock = format!("{:02}-{:02}-{:02}", sod / R / 3600, (sod / R / 60) % 60, (sod / R) % 60);
+    // named by the machine's clock (local time of day), TC UTC 100 in the file's bext and iXML
+    let clock = format!("{:02}-{:02}-{:02}", lsod / R / 3600, (lsod / R / 60) % 60, (lsod / R) % 60);
     let mut path = PathBuf::from(&g.folder).join(&date).join(format!("{date} {clock}.wav"));
     let mut k = 2;
     while path.exists() || g.files.iter().any(|f| f.path == path.to_string_lossy()) {
         path = PathBuf::from(&g.folder).join(&date).join(format!("{date} {clock} ({k}).wav"));
         k += 1;
     }
-    let (header, size_at) = bwf_header(&names, sod, &date, &tc, &g.fps);
+    let (header, size_at) = bwf_header(&names, sod, &date, &tc, RECORD_FPS);
     let _ = tx.send(Cmd::Open { id, path: path.clone(), header, size_at });
     let p = path.to_string_lossy().into_owned();
     g.files.push_front(FileInfo { path: p.clone(), tc, tracks: tracks.len(), samples: 0, open: true });
