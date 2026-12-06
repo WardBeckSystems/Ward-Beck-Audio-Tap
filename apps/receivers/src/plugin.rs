@@ -41,13 +41,13 @@ impl Plugin for Receivers {
                 Ok(json_reply(&payload))
             })()),
             "/api/receiver" => Some((|| {
-                // {slot: network|moip, kind: aoip (default), ref, label} starts that receiver;
+                // {slot: network|moip|rx1..rx8, kind: aoip (default), ref, label} starts that receiver;
                 // {slot, stop: true} stops it. The reply is every receiver's status.
                 let data = loads_obj(body)?;
                 let s = |k: &str| data.get(k).map(py::str_of).unwrap_or_default();
                 let slot = match crate::slot_named(&s("slot")) {
                     Some(i) if i != TEST_POINT => i,
-                    _ => return Err(format!("slot must be network or moip, not '{}'", s("slot"))),
+                    _ => return Err(format!("slot must be network, moip or rx1-rx8, not '{}'", s("slot"))),
                 };
                 if data.get("stop").map(py::truthy).unwrap_or(false) {
                     crate::stop_in(slot);
@@ -72,7 +72,7 @@ fn ams81_post(data: &Map<String, Value>) -> Result<Value, String> {
     let s = |k: &str| data.get(k).map(py::str_of).unwrap_or_default();
     let slot = match crate::slot_named(&s("slot")) {
         Some(i) if !SLOTS[i].fold_flow_id.is_empty() => i,
-        _ => return Err(format!("slot must be network or moip, not '{}'", s("slot"))),
+        _ => return Err(format!("slot must be network, moip or rx1-rx8, not '{}'", s("slot"))),
     };
     {
         let mut all = ams81::settings();

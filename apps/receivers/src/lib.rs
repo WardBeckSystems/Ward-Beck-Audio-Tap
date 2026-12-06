@@ -46,7 +46,8 @@ pub const MAX_CHANNELS: usize = 16;
 pub const FLOW_ID: &str = "wbs-test-point";
 
 /// One receiver per slot, each with its own ring: the test point (slot 0) clips onto
-/// anything; the router's dedicated network and MoIP inputs (slots 1, 2) receive RTP streams.
+/// anything; the router's dedicated network and MoIP inputs (slots 1, 2) and the RX-8's eight (rx1-rx8)
+/// receive RTP or MXL streams.
 pub struct Slot {
     pub name: &'static str,
     pub flow_id: &'static str,
@@ -55,7 +56,7 @@ pub struct Slot {
     pub title: &'static str,
     pub kind: &'static str,
 }
-pub const SLOTS: [Slot; 3] = [
+pub const SLOTS: [Slot; 11] = [
     Slot { name: "testpoint", flow_id: FLOW_ID, fold_flow_id: "", title: "TEST POINT", kind: "testpoint" },
     Slot {
         name: "network",
@@ -65,6 +66,16 @@ pub const SLOTS: [Slot; 3] = [
         kind: "receiver",
     },
     Slot { name: "moip", flow_id: "wbs-moip-rx", fold_flow_id: "wbs-moip-ams81", title: "MOIP RX", kind: "receiver" },
+    // the XTM's RX-8 module (user, 2026-12-06: "8 inputs, 8 ams that are in the back ground"): eight more
+    // receivers, each folded to stereo by its own AMS-81
+    Slot { name: "rx1", flow_id: "wbs-rx1", fold_flow_id: "wbs-rx1-ams81", title: "RX 1", kind: "receiver" },
+    Slot { name: "rx2", flow_id: "wbs-rx2", fold_flow_id: "wbs-rx2-ams81", title: "RX 2", kind: "receiver" },
+    Slot { name: "rx3", flow_id: "wbs-rx3", fold_flow_id: "wbs-rx3-ams81", title: "RX 3", kind: "receiver" },
+    Slot { name: "rx4", flow_id: "wbs-rx4", fold_flow_id: "wbs-rx4-ams81", title: "RX 4", kind: "receiver" },
+    Slot { name: "rx5", flow_id: "wbs-rx5", fold_flow_id: "wbs-rx5-ams81", title: "RX 5", kind: "receiver" },
+    Slot { name: "rx6", flow_id: "wbs-rx6", fold_flow_id: "wbs-rx6-ams81", title: "RX 6", kind: "receiver" },
+    Slot { name: "rx7", flow_id: "wbs-rx7", fold_flow_id: "wbs-rx7-ams81", title: "RX 7", kind: "receiver" },
+    Slot { name: "rx8", flow_id: "wbs-rx8", fold_flow_id: "wbs-rx8-ams81", title: "RX 8", kind: "receiver" },
 ];
 pub const TEST_POINT: usize = 0;
 
@@ -1313,9 +1324,9 @@ pub fn diagnosis(grp: &str, port: i64, iface: &str, base_rate: f64, rate: f64, u
 // API
 // ---------------------------------------------------------------------------
 
-fn active() -> &'static Mutex<[Option<Shared>; 3]> {
-    static A: OnceLock<Mutex<[Option<Shared>; 3]>> = OnceLock::new();
-    A.get_or_init(|| Mutex::new([None, None, None]))
+fn active() -> &'static Mutex<[Option<Shared>; SLOTS.len()]> {
+    static A: OnceLock<Mutex<[Option<Shared>; SLOTS.len()]>> = OnceLock::new();
+    A.get_or_init(|| Mutex::new(std::array::from_fn(|_| None)))
 }
 
 fn current_in(slot: usize) -> Option<Shared> {
@@ -1615,6 +1626,9 @@ mod tests {
         assert_eq!(slot_named("network"), Some(1));
         assert_eq!(slot_named("moip"), Some(2));
         assert_eq!(slot_of_flow("wbs-moip-rx"), Some(2));
+        // the RX-8's eight, each with its own AMS-81 fold-down
+        assert_eq!((slot_named("rx1"), slot_named("rx8")), (Some(3), Some(10)));
+        assert_eq!(slot_of_fold("wbs-rx8-ams81"), Some(10));
         let tp = TestPoint::new(1, "aoip", "studio", "");
         lock(&tp.st).ring = Some(TapRing::new(2, 48, 48000, 0.0));
         let d = tp.ring_snapshot(60).unwrap();
