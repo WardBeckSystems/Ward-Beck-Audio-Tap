@@ -13,6 +13,7 @@ impl Plugin for Diagnostics {
     fn get(&self, path: &str, query: &str) -> Option<RouteResult> {
         Some(Ok(match path {
             "/api/diagnostics" => json_reply(&crate::report()),
+            "/api/sound" => json_reply(&crate::sound::sound()),
             "/api/diagnostics/bundle" => Reply::Raw(
                 200,
                 vec![

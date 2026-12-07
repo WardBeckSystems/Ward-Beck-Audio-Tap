@@ -6,6 +6,8 @@
 // Plugged into the host: routes, services and start-up (plugin.rs).
 pub mod plugin;
 pub use plugin::plug;
+/// NO SOUND: can the TAP reach the sound server (GET /api/sound).
+pub mod sound;
 
 use serde_json::{json, Value};
 use std::time::Instant;
@@ -79,6 +81,7 @@ pub fn report() -> Value {
         },
         "tools": tools(),
         "capabilities": capabilities(),
+        "sound": sound::sound(),
         "clients": wbs_log::clients_json(),
         "ptp": {
             "mode": ptp["mode"], "listening": ptp["listening"], "error": ptp["error"],
