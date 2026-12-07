@@ -44,6 +44,113 @@ pub fn serve(server: Server) {
     }
 }
 
+/// The intercom panels, each served as a URL on a socket of its own (user, 2026-12-06: "should be a local port per
+/// panel actually", "like each is served as a URL with a socket"): M7880 coms line n on 7880+n (7881 … 7888), M7886
+/// announcer turret n on 7890+n (7891 … 7898). Each serves the full HTML ("Full HTML as well": the XTM's own
+/// files, see xtm_file; the page knows its panel by its port) and /api/… is this Tap's own API, so the panel's socket
+/// is the whole panel. Only the real Tap (:8467)
+/// opens them, so a side-by-side test Tap (WBS_PORT) never takes them unless WBS_PANEL_PORTS=1; =0 turns them off.
+pub const PANEL_SOCKETS: [(&str, u16); 2] = [("M7880", 7880), ("M7886", 7890)];
+
+pub fn panel_port(model: &str, n: u8) -> Option<u16> {
+    PANEL_SOCKETS.iter().find(|(m, _)| *m == model).map(|(_, base)| base + n as u16)
+}
+
+fn mime(path: &str) -> &'static str {
+    match path.rsplit('.').next().unwrap_or("") {
+        "html" => "text/html; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "json" | "webmanifest" => "application/json",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "woff2" => "font/woff2",
+        "wasm" => "application/wasm",
+        "ico" => "image/x-icon",
+        _ => "application/octet-stream",
+    }
+}
+
+/// The XTM's own files, the full HTML: from WBS_XTM_DIR (an XTM `dist/`), else `xtm/` beside the binary, else
+/// fetched once from WBS_LAUNCH_URL (https://ward-beck.ca) and kept. An unknown path is index.html (the app routes).
+fn xtm_file(path: &str) -> Option<(Vec<u8>, &'static str)> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<HashMap<String, (Vec<u8>, &'static str)>>> = OnceLock::new();
+    let rel = path.trim_start_matches('/');
+    let rel = if rel.is_empty() || rel.contains("..") { "index.html" } else { rel };
+    let dirs: Vec<std::path::PathBuf> = std::env::var("WBS_XTM_DIR").ok().map(Into::into).into_iter()
+        .chain(std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("xtm"))))
+        .filter(|d: &std::path::PathBuf| d.join("index.html").is_file())
+        .collect();
+    if let Some(d) = dirs.first() {
+        let f = d.join(rel);
+        let f = if f.is_file() { f } else { d.join("index.html") };
+        let name = f.to_string_lossy().to_string();
+        return std::fs::read(&f).ok().map(|b| (b, mime(&name)));
+    }
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some(hit) = cache.lock().ok()?.get(rel) {
+        return Some(hit.clone());
+    }
+    let base = std::env::var("WBS_LAUNCH_URL").unwrap_or_else(|_| "https://ward-beck.ca".into());
+    let get = |r: &str| -> Option<Vec<u8>> {
+        let resp = ureq::get(&format!("{}/{r}", base.trim_end_matches('/'))).timeout(Duration::from_secs(15)).call().ok()?;
+        let mut b = Vec::new();
+        resp.into_reader().read_to_end(&mut b).ok()?;
+        Some(b)
+    };
+    match get(rel) {
+        Some(b) => {
+            let hit = (b, mime(rel));
+            // the page itself is fetched fresh each time (a new deploy names new assets); its assets are kept
+            if rel != "index.html" {
+                cache.lock().ok()?.insert(rel.to_string(), hit.clone());
+            }
+            Some(hit)
+        }
+        // an app route (no extension) is the page; a missing file is missing
+        None if !rel.rsplit('/').next().unwrap_or("").contains('.') => get("index.html").map(|b| (b, mime("index.html"))),
+        None => None,
+    }
+}
+
+/// Open the sixteen panel sockets (a port already taken is logged and skipped).
+pub fn serve_panels() {
+    let want = std::env::var("WBS_PANEL_PORTS").unwrap_or_default();
+    if want.trim() == "0" || (port() != 8467 && want.trim() != "1") {
+        return;
+    }
+    let host = std::env::var("WBS_BIND").ok().filter(|h| !h.trim().is_empty()).unwrap_or_else(|| "127.0.0.1".into());
+    for (model, _) in PANEL_SOCKETS {
+        for n in 1..=8u8 {
+            let p = panel_port(model, n).unwrap_or(0);
+            let panel = format!("{model}.{n}");
+            match Server::http((host.trim(), p)) {
+                Ok(server) => {
+                    std::thread::spawn(move || {
+                        for rq in server.incoming_requests() {
+                            std::thread::spawn(move || {
+                                let (path, _) = split_target(rq.url());
+                                if *rq.method() != Method::Get || path.starts_with("/api/") {
+                                    return handle(rq);
+                                }
+                                match xtm_file(&path) {
+                                    Some((body, ct)) => send(rq, Reply::Raw(200, vec![("Content-Type".into(), ct.into()), ("Cache-Control".into(), "no-cache".into())], body)),
+                                    None => send(rq, Reply::Empty(404)),
+                                }
+                            });
+                        }
+                    });
+                }
+                Err(e) => wbs_log::error("http", &format!("{panel} panel socket :{p} not opened: {e}")),
+            }
+        }
+    }
+    println!("[WARD BECK TAP] Intercom panels: M7880 line n on http://127.0.0.1:788n, M7886 announcer n on http://127.0.0.1:789n");
+}
+
 /// Split a request target into (path, query) like urllib.parse.urlparse.
 pub fn split_target(target: &str) -> (String, String) {
     let mut t = target;

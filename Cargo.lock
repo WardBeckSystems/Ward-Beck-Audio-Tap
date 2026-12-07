@@ -1009,6 +1009,7 @@ dependencies = [
  "serde_json",
  "signal-hook",
  "tiny_http",
+ "ureq",
  "wbs-aes67",
  "wbs-aoip",
  "wbs-bluetooth",
@@ -1038,6 +1039,7 @@ dependencies = [
  "wbs-pyshim",
  "wbs-racks",
  "wbs-receivers",
+ "wbs-router",
  "wbs-setup",
  "wbs-sprockets",
  "wbs-stage",
@@ -1458,6 +1460,18 @@ dependencies = [
  "wbs-plugin",
  "wbs-pyshim",
  "wbs-sys",
+]
+
+[[package]]
+name = "wbs-router"
+version = "2.5.6"
+dependencies = [
+ "serde_json",
+ "wbs-common",
+ "wbs-log",
+ "wbs-mxl",
+ "wbs-plugin",
+ "wbs-rackio",
 ]
 
 [[package]]

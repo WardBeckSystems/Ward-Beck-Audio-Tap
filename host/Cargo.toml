@@ -13,6 +13,7 @@ path = "src/main.rs"
 [dependencies]
 serde_json.workspace = true
 tiny_http.workspace = true
+ureq = { workspace = true, features = ["tls"] }
 signal-hook.workspace = true
 wbs-log.workspace = true
 wbs-common.workspace = true
@@ -43,6 +44,7 @@ wbs-racks.workspace = true
 wbs-pods.workspace = true
 wbs-ltc.workspace = true
 wbs-premix.workspace = true
+wbs-router.workspace = true
 wbs-carts.workspace = true
 wbs-stage.workspace = true
 wbs-venues.workspace = true

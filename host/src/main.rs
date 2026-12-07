@@ -32,6 +32,7 @@ fn plug_all() {
     wbs_pods::plug();
     wbs_ltc::plug();
     wbs_premix::plug();
+    wbs_router::plug();
     wbs_carts::plug();
     wbs_stage::plug();
     wbs_venues::plug();
@@ -198,6 +199,7 @@ fn main() {
         util::port()
     );
     println!("[WARD BECK TAP] Live VU meters & MXL Continuous Ring Buffers active. Signal Tap online.");
+    http::serve_panels();
     http::serve(server);
     services::patchbay().abandon_ship();
 }
