@@ -1,0 +1,15 @@
+[package]
+name = "wbs-carts"
+description = "The CARTS rack (the XTM's TONES ▸ CARTS): the cart library and its playlists, eight PL400 four-cart players over stereo MXL flows"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+wbs-log.workspace = true
+wbs-mxl.workspace = true
+wbs-plugin.workspace = true
+# every cart file decoded here, pure Rust on Linux / Windows / macOS: WAV, AIFF, FLAC, MP3, AAC / M4A, ALAC, Ogg Vorbis
+symphonia = { version = "0.5", default-features = false, features = ["wav", "aiff", "pcm", "adpcm", "flac", "mp3", "aac", "isomp4", "alac", "ogg", "vorbis"] }
