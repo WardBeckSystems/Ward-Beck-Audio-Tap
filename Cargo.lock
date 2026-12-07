@@ -964,7 +964,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-inserts"
-version = "2.5.0"
+version = "2.5.6"
 dependencies = [
  "serde_json",
  "wbs-m402b",
@@ -1024,39 +1024,39 @@ dependencies = [
 
 [[package]]
 name = "wbs-m402b"
-version = "2.5.0"
+version = "2.5.6"
 
 [[package]]
 name = "wbs-m404"
-version = "2.5.0"
+version = "2.5.6"
 
 [[package]]
 name = "wbs-m406b"
-version = "2.5.0"
+version = "2.5.6"
 
 [[package]]
 name = "wbs-m462"
-version = "2.5.0"
+version = "2.5.6"
 
 [[package]]
 name = "wbs-m462a"
-version = "2.5.0"
+version = "2.5.6"
 
 [[package]]
 name = "wbs-m462b"
-version = "2.5.0"
+version = "2.5.6"
 
 [[package]]
 name = "wbs-m464"
-version = "2.5.0"
+version = "2.5.6"
 
 [[package]]
 name = "wbs-m466"
-version = "2.5.0"
+version = "2.5.6"
 
 [[package]]
 name = "wbs-m467"
-version = "2.5.0"
+version = "2.5.6"
 
 [[package]]
 name = "wbs-microcom"
@@ -1485,4 +1485,4 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[patch.unused]]
 name = "wbs-panel"
-version = "2.5.0"
+version = "2.5.6"

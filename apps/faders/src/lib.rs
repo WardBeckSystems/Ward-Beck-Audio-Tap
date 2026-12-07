@@ -27,10 +27,15 @@
 //!
 //! Three transmitters: wbs-faders-master (2 ch, "FADERS MASTER"), wbs-faders-sub (8 ch, "FADERS SUB 1-8"),
 //! wbs-faders-aux (4 ch, "FADERS AUX 1-4"). Gains move on a 10 ms ramp, so a fader moved is never a click.
+//! And each SUB and AUX its own summing output, made while something is routed to it (user, 2026-12-06: "these all
+//! need to go to a summing out", "all the S1- and Auxes should be created dynamically"): wbs-faders-s<n> ("FADERS
+//! SUB n", 1 ch) while a strip's SUB n key is in, wbs-faders-a<n> ("FADERS AUX n") while a strip sends to AUX n
+//! (its ON in, its level above off); closed when the last one lets go. Listed in GET as `outs`.
 //!
 //! GET  /api/faders   {channels: [{ch, stereo, flow, label, sens_db, filt, comp, filt_module, comp_module,
 //!                    level_db, pan, on, solo, m1, m2, subs: [8], aux: [{level_db,
-//!                    pre, on}] ×4, dbfs}] ×10, buses: {master|sub|aux: {flow, dbfs}}, error}
+//!                    pre, on}] ×4, dbfs}] ×10, buses: {master|sub|aux: {flow, dbfs}},
+//!                    outs: [{flow, label, bus: "sub"|"aux", n}] (the summing outputs made now), error}
 //! POST /api/faders   {ch: 1…10, flow?, sens_db?, filt?, comp?, level_db?, pan?, on?, solo?, m1?, m2?,
 //!                    subs?: [bool ×8]}
 //!                    {ch: 1…10, aux: 1…4, level_db?, pre?, on?}
@@ -100,6 +105,25 @@ pub const OUTS: [(&str, &str, usize); 3] =
     [("wbs-faders-master", "FADERS MASTER", 2), ("wbs-faders-sub", "FADERS SUB 1-8", 8), ("wbs-faders-aux", "FADERS AUX 1-4", 4)];
 /// the subs
 pub const SUBS: usize = 8;
+/// the summing outputs made on demand: SUB 1 … 8, then AUX 1 … 4
+const DYN: usize = SUBS + 4;
+/// summing output `j`: (flow id, label)
+fn dyn_out(j: usize) -> (String, String) {
+    if j < SUBS { (format!("wbs-faders-s{}", j + 1), format!("FADERS SUB {}", j + 1)) } else { (format!("wbs-faders-a{}", j - SUBS + 1), format!("FADERS AUX {}", j - SUBS + 1)) }
+}
+/// Which summing outputs something is routed to now.
+fn dyn_wanted(strips: &[Strip]) -> [bool; DYN] {
+    let mut w = [false; DYN];
+    for s in strips {
+        for (k, on) in s.subs.iter().enumerate() {
+            w[k] |= *on;
+        }
+        for (a, x) in s.aux.iter().enumerate() {
+            w[SUBS + a] |= x.on && x.level_db > AUX_RANGE[0];
+        }
+    }
+    w
+}
 /// the coefficients a strip has: master L, R, sub 1 … 8, aux 1 … 4
 const NC: usize = 2 + SUBS + 4;
 const AUX0: usize = 2 + SUBS;
@@ -222,6 +246,8 @@ struct Rack {
     strips: Vec<Strip>,
     bus_peak: [Vec<f32>; 3],
     outs: [Option<Arc<MxlFlow>>; 3],
+    /// the summing outputs made on demand (SUB 1 … 8, AUX 1 … 4)
+    dyn_outs: [Option<Arc<MxlFlow>>; DYN],
     /// each strip's insert sends (FILTER, COMPRESSOR)
     sends: Vec<[Option<Arc<MxlFlow>>; 2]>,
     error: String,
@@ -229,7 +255,7 @@ struct Rack {
 
 fn rack() -> &'static Mutex<Rack> {
     static S: OnceLock<Mutex<Rack>> = OnceLock::new();
-    S.get_or_init(|| Mutex::new(Rack { strips: (0..STRIPS).map(|_| Strip::new()).collect(), bus_peak: Default::default(), outs: Default::default(), sends: (0..STRIPS).map(|_| Default::default()).collect(), error: String::new() }))
+    S.get_or_init(|| Mutex::new(Rack { strips: (0..STRIPS).map(|_| Strip::new()).collect(), bus_peak: Default::default(), outs: Default::default(), dyn_outs: Default::default(), sends: (0..STRIPS).map(|_| Default::default()).collect(), error: String::new() }))
 }
 
 static REV: AtomicU64 = AtomicU64::new(0);
@@ -259,7 +285,14 @@ pub fn status() -> Value {
         d.resize(OUTS[i].2, -120.0);
         json!({"flow": OUTS[i].0, "dbfs": d})
     };
-    json!({"channels": channels, "buses": {"master": bus(0), "sub": bus(1), "aux": bus(2)}, "error": r.error})
+    let outs: Vec<Value> = (0..DYN)
+        .filter(|j| r.dyn_outs[*j].is_some())
+        .map(|j| {
+            let (flow, label) = dyn_out(j);
+            json!({"flow": flow, "label": label, "bus": if j < SUBS { "sub" } else { "aux" }, "n": if j < SUBS { j + 1 } else { j - SUBS + 1 }})
+        })
+        .collect();
+    json!({"channels": channels, "buses": {"master": bus(0), "sub": bus(1), "aux": bus(2)}, "outs": outs, "error": r.error})
 }
 
 fn num(d: &Map<String, Value>, k: &str, r: [f64; 2]) -> Result<Option<f64>, String> {
@@ -275,7 +308,7 @@ pub fn post(d: &Map<String, Value>) -> Result<Value, String> {
         None => None,
         Some(v) => {
             let v = v.as_str().ok_or("flow must be a flow id or \"\"")?.trim().to_string();
-            if OUTS.iter().any(|o| o.0 == v) {
+            if OUTS.iter().any(|o| o.0 == v) || (0..DYN).any(|j| dyn_out(j).0 == v) {
                 return Err(format!("channel {} cannot take the rack's own output {v}", k + 1));
             }
             Some(v)
@@ -476,6 +509,32 @@ impl In {
     }
 }
 
+/// The summing outputs as the strips want them now: made, or closed when nothing is routed to them any more.
+fn sync_dyn_outs() {
+    let mut r = lock(rack());
+    let want = dyn_wanted(&r.strips);
+    for (j, w) in want.iter().enumerate() {
+        match (*w, r.dyn_outs[j].is_some()) {
+            (true, false) => {
+                let (id, label) = dyn_out(j);
+                let e = engine();
+                let f = Arc::new(MxlFlow::new(&e.shm_base_dir(), &e.domain_id(), &id, &label, RATE, 1, RATE as usize * RING_S, 256, "rack"));
+                wbs_mxl::register_flow(f.clone());
+                wbs_log::info("faders", &format!("summing output {id} ({label}) made"));
+                r.dyn_outs[j] = Some(f);
+            }
+            (false, true) => {
+                if let Some(f) = r.dyn_outs[j].take() {
+                    wbs_mxl::unregister_flow(&f.flow_id);
+                    f.close();
+                    wbs_log::info("faders", &format!("summing output {} closed (nothing routed to it)", f.flow_id));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 fn ensure_outs() -> [Arc<MxlFlow>; 3] {
     let mut r = lock(rack());
     std::array::from_fn(|i| {
@@ -673,6 +732,15 @@ fn worker() {
         }
         for (f, b) in outs.iter().zip(&buses) {
             wbs_mxl::write_planar(f, b);
+        }
+        // each SUB and AUX on its own summing output, while something is routed to it
+        sync_dyn_outs();
+        let dyn_outs = lock(rack()).dyn_outs.clone();
+        for (j, f) in dyn_outs.iter().enumerate() {
+            if let Some(f) = f {
+                let ch = if j < SUBS { &buses[1][j] } else { &buses[2][j - SUBS] };
+                wbs_mxl::write_planar(f, std::slice::from_ref(ch));
+            }
         }
         std::thread::sleep(Duration::from_millis(2));
     }
@@ -907,5 +975,20 @@ mod tests {
         assert!(s.on && !s.solo && s.m1 && s.m2 && s.subs.iter().all(|b| !b) && s.level_db == 0.0 && s.pan == 0.0);
         assert!(s.aux.iter().all(|a| a.level_db == -60.0 && !a.pre && a.on));
         assert!(stereo(8) && stereo(9) && !stereo(7));
+    }
+
+    #[test]
+    fn summing_outputs_only_while_routed() {
+        let mut v: Vec<Strip> = (0..3).map(|_| Strip::new()).collect();
+        assert!(dyn_wanted(&v).iter().all(|w| !w), "nothing routed, no summing outputs");
+        v[1].subs[2] = true;
+        v[2].aux[1].level_db = -10.0;
+        let w = dyn_wanted(&v);
+        assert!(w[2] && !w[0] && !w[1], "SUB 3 only");
+        assert!(w[SUBS + 1] && !w[SUBS], "AUX 2 only (its level above off)");
+        v[2].aux[1].on = false;
+        assert!(!dyn_wanted(&v)[SUBS + 1], "AUX 2 off: no output");
+        assert_eq!(dyn_out(2).0, "wbs-faders-s3");
+        assert_eq!(dyn_out(SUBS + 1), ("wbs-faders-a2".to_string(), "FADERS AUX 2".to_string()));
     }
 }
