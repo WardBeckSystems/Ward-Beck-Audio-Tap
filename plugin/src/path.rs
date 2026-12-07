@@ -44,6 +44,29 @@ impl Hop {
         self.steps.push(what.into());
         self
     }
+    /// The API URL path (with its query) that sets the last step's process to what it is now (user, 2026-12-07: "in
+    /// the SDP … a URL that controls the processor under the values of the processors"); the transmitters print it
+    /// on its own `a=x-wbs-control:<n>` line under the step.
+    pub fn control(mut self, api: impl Into<String>) -> Hop {
+        if let Some(s) = self.steps.last_mut() {
+            s.push(CONTROL);
+            s.push_str(&api.into());
+        }
+        self
+    }
+}
+
+/// Between a step's words and its control's API path (Hop::control)
+pub const CONTROL: char = '\u{1F}';
+
+/// A step's words, without its control
+pub fn text_of(step: &str) -> &str {
+    step.split(CONTROL).next().unwrap_or(step)
+}
+
+/// A step's control API path ("/api/racks/M462B.2?on=true&…"), if it has one
+pub fn control_of(step: &str) -> Option<&str> {
+    step.split_once(CONTROL).map(|(_, c)| c).filter(|c| !c.is_empty())
 }
 
 /// An application's answer: the hop of a flow it makes, or None (not one of its flows).
@@ -129,7 +152,7 @@ fn walk(flow: &str, lookup: &dyn Fn(&str) -> Option<Hop>, stack: &mut Vec<String
 
 /// SDP-safe text: printable, no line breaks, at most `max` characters.
 pub fn sdp_text(t: &str, max: usize) -> String {
-    let t: String = t.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let t: String = text_of(t).chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
     t.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(max).collect()
 }
 

@@ -1,7 +1,7 @@
 // Copyright (c) 2016 Tony Kuzub. All rights reserved. Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca). Distribution and reuse, in part or in any form, is strictly frowned upon; usage and permissions: 1@like.audio
 //! The FILTERS / DYNAMICS racks plug in /api/racks and /api/racks/flows.
 
-use wbs_plugin::reply::loads_obj;
+use wbs_plugin::reply::{loads_obj, unquote_plus};
 use wbs_plugin::{json_reply, Plugin, RouteResult};
 
 struct RacksPlugin;
@@ -11,10 +11,13 @@ impl Plugin for RacksPlugin {
         "racks"
     }
 
-    fn get(&self, path: &str, _query: &str) -> Option<RouteResult> {
+    fn get(&self, path: &str, query: &str) -> Option<RouteResult> {
         match path {
             "/api/racks" => Some(Ok(json_reply(&crate::status()))),
             "/api/racks/flows" => Some(Ok(json_reply(&crate::flows()))),
+            // one module by URL (the SDP's a=x-wbs-control): GET /api/racks/M462B.2?on=true&lf_gain_db=3 sets what the
+            // query names (on, source, key, key_db; anything else a setting) and answers the module
+            p if p.starts_with("/api/racks/") && p.len() > "/api/racks/".len() => Some(by_url(&p["/api/racks/".len()..], query)),
             _ => None,
         }
     }
@@ -25,6 +28,50 @@ impl Plugin for RacksPlugin {
             _ => None,
         }
     }
+}
+
+/// GET /api/racks/<id>?<settings>: the query as POST /api/racks would take it.
+fn by_url(id: &str, query: &str) -> RouteResult {
+    use serde_json::{Map, Value};
+    let id = unquote_plus(id);
+    let mut d = Map::new();
+    let mut set = Map::new();
+    for part in query.split('&').filter(|p| !p.is_empty()) {
+        let (k, v) = part.split_once('=').unwrap_or((part, ""));
+        let (k, v) = (unquote_plus(k), unquote_plus(v));
+        let val = match v.as_str() {
+            "true" | "on" => Value::Bool(true),
+            "false" | "off" => Value::Bool(false),
+            _ => v.parse::<f64>().ok().and_then(|x| serde_json::Number::from_f64(x).map(Value::Number)).unwrap_or(Value::String(v.clone())),
+        };
+        match k.as_str() {
+            "source" | "key" => { d.insert(k, Value::String(v)); }
+            "on" | "key_db" => { d.insert(k, val); }
+            _ => { set.insert(k, val); }
+        }
+    }
+    if !set.is_empty() {
+        d.insert("settings".into(), Value::Object(set));
+    }
+    d.insert("id".into(), Value::String(id));
+    crate::post(&d).map(|v| json_reply(&v))
+}
+
+/// "/api/racks/M462B.2?on=true&lf_gain_db=3": the URL that sets module `id` to what it is now.
+fn control_url(id: &str, on: bool, settings: Option<&serde_json::Map<String, serde_json::Value>>) -> String {
+    let q = |t: &str| t.bytes().map(|b| match b {
+        b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+        b => format!("%{b:02X}"),
+    }).collect::<String>();
+    let mut url = format!("/api/racks/{}?on={on}", q(id));
+    for (k, v) in settings.into_iter().flatten() {
+        let v = match v {
+            serde_json::Value::String(s) => s.clone(),
+            v => v.to_string(),
+        };
+        url.push_str(&format!("&{}={}", q(k), q(&v)));
+    }
+    url
 }
 
 /// Plug the racks' modules into the host.
@@ -67,7 +114,7 @@ fn hop(flow: &str) -> Option<wbs_plugin::path::Hop> {
         if set.is_empty() || !on { String::new() } else { format!(": {set}") },
         if key.is_empty() { String::new() } else { " (keyed by the second input)".to_string() }
     );
-    Some(h.step(what))
+    Some(h.step(what).control(control_url(id, on, m["settings"].as_object())))
 }
 
 /// One setting in words: "lf_gain_db" 3 → "LF GAIN +3 dB", "eq_in" true → "EQ IN on".

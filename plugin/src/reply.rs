@@ -30,7 +30,7 @@ pub fn json_error(status: u16, msg: &str) -> Reply {
     Reply::Json(status, py::dumps(&json!({"error": msg})).into_bytes())
 }
 
-fn unquote_plus(s: &str) -> String {
+pub fn unquote_plus(s: &str) -> String {
     let b = s.replace('+', " ").into_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;

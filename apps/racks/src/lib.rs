@@ -9,6 +9,7 @@
 //!
 //! GET  /api/racks                        every rack module: source, channels, settings, meters, in / out peaks
 //! GET  /api/racks/flows                  the flows a module can take (every MXL domain)
+//! GET  /api/racks/<id>?on=true&<setting>=<v>…  the same by URL (the SDP's a=x-wbs-control): sets what the query names, answers the module
 //! POST /api/racks {id, source: "<flow id>"|""}    receive a flow (empty: stop, the output flow goes)
 //! POST /api/racks {id, on: true|false}             switch the module in / out (out = the flow passes as it came)
 //! POST /api/racks {id, settings: {...}}            change its controls

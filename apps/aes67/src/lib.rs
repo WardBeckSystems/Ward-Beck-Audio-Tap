@@ -508,13 +508,15 @@ pub fn sdp(
         session_i = info_line(if info.session.is_empty() { format!("Ward-Beck {by}") } else { info.session.clone() }),
         media_i = info_line(format!("{}MXL flow {flow} → Ward-Beck {by}", if info.routed_from.is_empty() { String::new() } else { format!("Routed from {} → ", info.routed_from) })),
         chans = info.channels,
-        path = path_lines(&info.path, &format!("Sent as AES67 L24/{sample_rate}/{channels} ({by}), {ptime} ms packets, to {group}:{port} TTL {ttl}, as \"{name}\"")),
+        path = path_lines(&info.path, &format!("Sent as AES67 L24/{sample_rate}/{channels} ({by}), {ptime} ms packets, to {group}:{port} TTL {ttl}, as \"{name}\""), &format!("http://{host}:{}", wbs_common::port())),
     )
 }
 
 /// The signal path in the SDP (wbs_plugin::path): one `a=x-wbs-path:` line, the steps joined by " → ", then each
-/// step on its own `a=x-wbs-step:<n>` line. Session level, before m=. Empty when nothing is known of the path.
-pub fn path_lines(path: &[String], last: &str) -> String {
+/// step on its own `a=x-wbs-step:<n>` line, a process's control under it as `a=x-wbs-control:<n> <url>` (the Tap's
+/// API at `base`, http://<host>:<port>, that sets the process: a GET with its settings in the query). Session level,
+/// before m=. Empty when nothing is known of the path.
+pub fn path_lines(path: &[String], last: &str, base: &str) -> String {
     if path.is_empty() {
         return String::new();
     }
@@ -522,6 +524,10 @@ pub fn path_lines(path: &[String], last: &str) -> String {
     let mut out = format!("a=x-wbs-path:{}\r\n", path::sdp_text(&steps.join(" → "), 2000));
     for (k, st) in steps.iter().enumerate() {
         out.push_str(&format!("a=x-wbs-step:{} {st}\r\n", k + 1));
+        if let Some(c) = path.get(k).and_then(|p| path::control_of(p)) {
+            let c: String = c.chars().filter(|ch| !ch.is_control() && !ch.is_whitespace()).take(1000).collect();
+            out.push_str(&format!("a=x-wbs-control:{} {base}{c}\r\n", k + 1));
+        }
     }
     out
 }
@@ -846,7 +852,7 @@ impl Tx {
         let path_text = {
             let mut p = sdp_info(s, Quality::Good).path;
             p.push(format!("Sent as AES67 to {}:{}", self.group, port()));
-            p.join(" → ")
+            p.iter().map(|x| path::text_of(x)).collect::<Vec<_>>().join(" → ")
         };
         json!({
             "flow_id": s.id,
@@ -2160,6 +2166,15 @@ mod tests {
 mod info_tests {
     use super::*;
     use wbs_plugin::services::ChannelDesc;
+
+    #[test]
+    fn control_url_under_its_step() {
+        let eq = path::Hop::new().step("M462B.2 Parametric EQ IN: LF GAIN +3 dB").control("/api/racks/M462B.2?on=true&lf_gain_db=3");
+        let p = vec!["MXL flow a".to_string(), eq.steps[0].clone(), "MXL flow b".to_string()];
+        let s = path_lines(&p, "Sent", "http://10.0.0.5:8467");
+        assert!(s.contains("a=x-wbs-step:2 M462B.2 Parametric EQ IN: LF GAIN +3 dB\r\na=x-wbs-control:2 http://10.0.0.5:8467/api/racks/M462B.2?on=true&lf_gain_db=3\r\na=x-wbs-step:3 MXL flow b"), "{s}");
+        assert!(!s.contains('\u{1F}') && s.contains("a=x-wbs-path:MXL flow a → M462B.2 Parametric EQ IN: LF GAIN +3 dB → MXL flow b → Sent"), "{s}");
+    }
 
     #[test]
     fn i_lines_and_channel_block() {
