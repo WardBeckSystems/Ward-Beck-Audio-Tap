@@ -15,6 +15,10 @@
 //!   IFB ×2         the headphone interrupt: a program receiver, lowered DEPTH while the chosen bus talks, the talk over
 //!                  it (down in 10 ms, back up in 0.5 s after the talk stops).
 //!   MATRIX         every source × destination: on, and its send level (dB).
+//!   M7880 ×8       (user, 2026-12-06: "this should be a turret as well … a rack of these in the intercoms") the
+//!                  station at the far end of each line: MIC ON / OFF latch its mic (the line's receive) open or shut,
+//!                  TALKBACK holds it open while pressed; SPEAKER LEVEL and HEADSET L / R set what it hears (the line's
+//!                  transmit) on a three-channel flow, wbs-coms-stn1 … (1 speaker, 2 headset L, 3 headset R).
 //!
 //! Sources: TALK, PROGRAM, LINE1 … LINE8 (each line's receive). Destinations, each an MXL flow (mono): TB1 … TB4
 //! (wbs-coms-tb1 …), LINE1 … LINE8 (what each line transmits, wbs-coms-line1 …), PARTY (wbs-coms-party). The IFBs are
@@ -24,7 +28,8 @@
 //! POST /api/coms   {rx: {op|prod|program|line1…8|ifb1|ifb2|cue1…8: flow}} · {op_talk|prod_talk|slate: bool} ·
 //!                  {threshold_db: -40…0} · {level_db: -20…10} · {xp: {src, dst, on?, db?: -60…10}} · {all: bool} ·
 //!                  {ifb: {n: 1|2, order?: [5 inputs], slot?: 1…5, input?: TB1…TB4|PARTY|a source|"", depth_db?: -40…0}}
-//!                  (bus?: the first of the order, as before)
+//!                  (bus?: the first of the order, as before) ·
+//!                  {stn: {n: 1…8, mic?: bool, talkback?: bool, spk_db?|hs_l_db?|hs_r_db?: -60…10}}
 //! Kept in coms.json beside the log.
 
 mod plugin;
@@ -82,6 +87,26 @@ struct Xp {
     db: f64,
 }
 
+/// An M7880 station: its mic latched on (MIC ON / OFF), held open (TALKBACK), its three listening levels.
+#[derive(Clone, Copy)]
+struct Stn {
+    mic: bool,
+    talkback: bool,
+    spk_db: f64,
+    hs_l_db: f64,
+    hs_r_db: f64,
+    peak: f64,
+}
+impl Default for Stn {
+    fn default() -> Self {
+        // the mic on: a line nobody has a station for talks as it always did
+        Stn { mic: true, talkback: false, spk_db: 0.0, hs_l_db: 0.0, hs_r_db: 0.0, peak: 0.0 }
+    }
+}
+impl Stn {
+    fn open(&self) -> bool { self.mic || self.talkback }
+}
+
 #[derive(Clone)]
 struct Ifb {
     /// the interrupt order: five inputs, the first open gate heard ("" an empty slot)
@@ -104,6 +129,7 @@ struct Coms {
     level_db: f64,
     xp: BTreeMap<(String, String), Xp>,
     ifb: [Ifb; 2],
+    stn: [Stn; LINES],
     /// peaks of the last block (linear), sources, destinations and the IFBs
     src_peak: BTreeMap<String, f64>,
     dst_peak: BTreeMap<String, f64>,
@@ -127,6 +153,7 @@ fn state() -> &'static Mutex<Coms> {
             level_db: 0.0,
             xp: BTreeMap::new(),
             ifb: [ifb.clone(), Ifb { order: ifb_default("TB2"), ..ifb }],
+            stn: [Stn::default(); LINES],
             src_peak: BTreeMap::new(),
             dst_peak: BTreeMap::new(),
             ifb_peak: [0.0; 2],
@@ -172,6 +199,8 @@ impl Coms {
             "ifb": self.ifb.iter().enumerate().map(|(i, f)| json!({"n": i + 1, "bus": f.order[0], "order": f.order, "depth_db": f.depth_db,
                 "open": f.hold.iter().map(|h| *h > 0.0).collect::<Vec<_>>(), "live": f.live.map(|j| j + 1), "keyed": f.live.is_some(),
                 "flow": flow_id(&format!("ifb{}", i + 1)), "dbfs": dbfs(self.ifb_peak[i])})).collect::<Vec<_>>(),
+            "stn": self.stn.iter().enumerate().map(|(i, t)| json!({"n": i + 1, "mic": t.mic, "talkback": t.talkback, "open": t.open(),
+                "spk_db": t.spk_db, "hs_l_db": t.hs_l_db, "hs_r_db": t.hs_r_db, "flow": flow_id(&format!("stn{}", i + 1)), "dbfs": dbfs(t.peak)})).collect::<Vec<_>>(),
             "src_dbfs": m(&self.src_peak, &SOURCES), "dst_dbfs": m(&self.dst_peak, &DESTS),
             "router": ROUTER.iter().map(|(k, f)| (k.to_string(), json!(f))).collect::<Map<String, Value>>(),
             "flows": DESTS.iter().map(|d| (d.to_string(), json!(flow_id(d)))).collect::<Map<String, Value>>(),
@@ -266,6 +295,15 @@ pub fn post(d: &Map<String, Value>) -> Result<Value, String> {
         if let Some(v) = i.get("depth_db") {
             g.ifb[n].depth_db = f(v, -40.0, 0.0, "depth_db")?;
         }
+    }
+    if let Some(Value::Object(t)) = d.get("stn") {
+        let n = t.get("n").and_then(Value::as_u64).filter(|n| (1..=LINES as u64).contains(n)).ok_or(format!("stn.n must be 1 … {LINES}"))? as usize - 1;
+        let st = &mut g.stn[n];
+        if let Some(v) = t.get("mic") { st.mic = wbs_pyshim::truthy(v); }
+        if let Some(v) = t.get("talkback") { st.talkback = wbs_pyshim::truthy(v); }
+        if let Some(v) = t.get("spk_db") { st.spk_db = f(v, -60.0, 10.0, "spk_db")?; }
+        if let Some(v) = t.get("hs_l_db") { st.hs_l_db = f(v, -60.0, 10.0, "hs_l_db")?; }
+        if let Some(v) = t.get("hs_r_db") { st.hs_r_db = f(v, -60.0, 10.0, "hs_r_db")?; }
     }
     let v = g.json();
     drop(g);
@@ -413,6 +451,7 @@ fn worker() {
         })
         .collect();
     let ifb_out = [open("ifb1", "COMS IFB 1", 2), open("ifb2", "COMS IFB 2", 2)];
+    let stn_out: Vec<Arc<MxlFlow>> = (1..=LINES).map(|i| open(&format!("stn{i}"), &format!("M7880 Station {i} (speaker, headset L, R)"), 3)).collect();
     wbs_log::info("coms", "COMS: talk buses, lines, party bus and IFBs transmitting");
     let mut ins: BTreeMap<&str, In> = RX.iter().map(|k| (*k, In::default())).collect();
     // the router's transmitters: always listened to (a missing one is silence, not an error)
@@ -475,12 +514,16 @@ fn worker() {
         clock += Duration::from_secs_f64(n as f64 / RATE as f64);
         let mut take = |k: &str, st: bool| ins.get_mut(k).unwrap().take(n, st);
         let (op, prod, pgm) = (take("op", false), take("prod", false), take("program", false));
-        let lines: Vec<[Vec<f64>; 2]> = (1..=LINES).map(|i| take(&format!("line{i}"), false)).collect();
+        let mut lines: Vec<[Vec<f64>; 2]> = (1..=LINES).map(|i| take(&format!("line{i}"), false)).collect();
         let ifb_pgm = [take("ifb1", true), take("ifb2", true)];
         let cues: Vec<[Vec<f64>; 2]> = (1..=LINES).map(|i| take(&format!("cue{i}"), false)).collect();
         let routed: Vec<Vec<f64>> = rtr.iter_mut().map(|i| { let [m, _] = i.take(n, false); m }).collect();
 
         let mut g = lock(state());
+        // each station's mic: the line's receive heard only while MIC ON is latched or TALKBACK held
+        for (l, t) in lines.iter_mut().zip(g.stn.iter()) {
+            if !t.open() { l[0].fill(0.0); }
+        }
         // the M451: the talking mics, the compressor, the level, the slate
         let (thr, lvl) = (g.threshold_db, lin(g.level_db));
         let mut talk = vec![0.0f64; n];
@@ -547,6 +590,14 @@ fn worker() {
             g.dst_peak.insert(d.to_string(), peak(&mix[d]));
             wbs_mxl::write_planar(&outs[j], &[mix[d].clone()]);
         }
+        // each station hears its line's transmit: the speaker and the headset sides at their levels
+        for (i, o) in stn_out.iter().enumerate() {
+            let line = &mix[DESTS[4 + i]];
+            let t = g.stn[i];
+            let out: Vec<Vec<f64>> = [t.spk_db, t.hs_l_db, t.hs_r_db].iter().map(|db| { let k = lin(*db); line.iter().map(|v| v * k).collect() }).collect();
+            g.stn[i].peak = out.iter().map(|c| peak(c)).fold(0.0, f64::max);
+            wbs_mxl::write_planar(o, &out);
+        }
         // the IFBs: each input of the order a gate, open while it talks; the first open one is heard over the
         // program, which is lowered while any is
         let (down, up) = (1.0 / (0.01 * RATE as f64), 1.0 / (0.5 * RATE as f64));
@@ -591,6 +642,7 @@ fn save() {
     let v = json!({
         "rx": g.rx, "threshold_db": g.threshold_db, "level_db": g.level_db, "xp": xp,
         "ifb": g.ifb.iter().map(|f| json!({"order": f.order, "depth_db": f.depth_db})).collect::<Vec<_>>(),
+        "stn": g.stn.iter().map(|t| json!({"mic": t.mic, "spk_db": t.spk_db, "hs_l_db": t.hs_l_db, "hs_r_db": t.hs_r_db})).collect::<Vec<_>>(),
     });
     drop(g);
     if let Err(e) = std::fs::write(file(), serde_json::to_string_pretty(&v).unwrap_or_default()) {
@@ -632,6 +684,15 @@ fn restore() {
                 g.ifb[i].order = ifb_default(b);
             }
             if let Some(d) = f.get("depth_db").and_then(Value::as_f64) { g.ifb[i].depth_db = d.clamp(-40.0, 0.0); }
+        }
+    }
+    if let Some(Value::Array(st)) = v.get("stn") {
+        for (i, t) in st.iter().take(LINES).enumerate() {
+            let s = &mut g.stn[i];
+            if let Some(b) = t.get("mic").and_then(Value::as_bool) { s.mic = b; }
+            for (k, x) in [("spk_db", &mut s.spk_db), ("hs_l_db", &mut s.hs_l_db), ("hs_r_db", &mut s.hs_r_db)] {
+                if let Some(d) = t.get(k).and_then(Value::as_f64) { *x = d.clamp(-60.0, 10.0); }
+            }
         }
     }
 }
@@ -680,5 +741,22 @@ mod tests {
         d.insert("ifb".into(), json!({"n": 1, "slot": 1, "input": "nowhere"}));
         assert!(post(&d).is_err(), "only buses and sources");
         assert_eq!(ifb_default("TB2"), ["TB2", "TB1", "TB3", "TB4", "PARTY"].map(String::from));
+    }
+
+    #[test]
+    fn m7880_station() {
+        let mut d = Map::new();
+        d.insert("stn".into(), json!({"n": 5, "mic": false, "spk_db": -6, "hs_l_db": 20}));
+        let v = post(&d).unwrap();
+        let t = &v["stn"][4];
+        assert_eq!((t["mic"].clone(), t["open"].clone()), (json!(false), json!(false)), "MIC OFF shuts the line's mic");
+        assert_eq!(t["hs_l_db"], json!(10.0), "levels top out at +10");
+        assert_eq!(t["flow"], json!("wbs-coms-stn5"));
+        let mut d = Map::new();
+        d.insert("stn".into(), json!({"n": 5, "talkback": true}));
+        assert_eq!(post(&d).unwrap()["stn"][4]["open"], json!(true), "TALKBACK holds it open");
+        let mut d = Map::new();
+        d.insert("stn".into(), json!({"n": 9}));
+        assert!(post(&d).is_err(), "eight stations");
     }
 }
