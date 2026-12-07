@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Ward-Beck Systems (Ward-Beck.com - Ward-Beck.ca). All rights reserved.
-//! ARENA, STADIUM and STUDIO plug in /api/arena, /api/stadium, /api/studio.
+//! ARENA, STADIUM, STUDIO and GATHERING plug in /api/arena, /api/stadium, /api/studio, /api/gathering.
 
 use crate::{Venue, VENUES};
 use wbs_plugin::reply::loads_obj;

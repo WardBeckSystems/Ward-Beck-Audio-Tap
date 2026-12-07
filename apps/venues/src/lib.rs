@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Ward-Beck Systems (Ward-Beck.com - Ward-Beck.ca). All rights reserved.
-//! ARENA, STADIUM and STUDIO (the XTM's MIX tab; user, 2026-12-06: "like stage I would like arena", "and stadium",
-//! "and studio"): three more places to mix in, each like the STAGE (apps/stage): sixteen positions, each an MXL
+//! ARENA, STADIUM, STUDIO and GATHERING (the XTM's MIX tab; user, 2026-12-06: "like stage I would like arena",
+//! "and stadium", "and studio", "GATHERING … a meeting room"): four more places to mix in, each like the STAGE (apps/stage): sixteen positions, each an MXL
 //! receiver summed to mono; where a position stands is its pan, how tall it stands its level (−60 dB, off, flat on
 //! the floor … +10 dB). What the floor means is the place's own (pan.rs):
 //!
@@ -9,11 +9,13 @@
 //!   STADIUM   an oval bowl panned as the ARENA, and late by how far away it stands (sound crossing the field)
 //!   STUDIO    the live room through the glass: across is left … right on the front speakers, depth how much of
 //!             the room (room.rs) is heard with it
+//!   GATHERING a meeting room: three presenters at the table on the fronts, the audience in rows behind turning
+//!             toward the surrounds and into the room (room.rs) the further back it sits
 //!
 //! Each place one M477 MASTER: FORMAT 2.0 / 4.0 / 5.1 and MASTER LEVEL, its mix wbs-<place>-mix with its own AES67
 //! transmitter. Gains move on a 10 ms ramp and a stadium's delay glides, so a position dragged is never a click.
 //!
-//! GET  /api/arena | /api/stadium | /api/studio   {venue, positions: [{n, flow, label, x, y, level_db, on, dbfs,
+//! GET  /api/arena | /api/stadium | /api/studio | /api/gathering  {venue, positions: [{n, flow, label, x, y, level_db, on, dbfs,
 //!                  delay_ms}] ×16, master: {format, master_db, channels, out_flow, out_label, out_dbfs}, error,
 //!                  level_range, formats, y_range}
 //! POST the same    {n: 1…16, flow?, x?, y?, level_db?, on?}   or   {master: 1, format?, master_db?}
@@ -81,6 +83,23 @@ pub fn home(v: Venue, n: usize) -> (f64, f64) {
             }
             (0.0, 0.5)
         }
+        // the three presenters at the table, the audience in rows of five, four, four
+        Venue::Gathering => {
+            const ROWS: [(f64, &[f64]); 4] = [
+                (0.06, &[-0.4, 0.0, 0.4]),
+                (0.42, &[-0.8, -0.4, 0.0, 0.4, 0.8]),
+                (0.64, &[-0.6, -0.2, 0.2, 0.6]),
+                (0.86, &[-0.6, -0.2, 0.2, 0.6]),
+            ];
+            let mut k = n;
+            for (y, xs) in ROWS {
+                if k < xs.len() {
+                    return (xs[k], y);
+                }
+                k -= xs.len();
+            }
+            (0.0, 0.5)
+        }
     }
 }
 
@@ -131,12 +150,12 @@ fn idx(v: Venue) -> usize {
 }
 
 fn place(v: Venue) -> &'static Mutex<Place> {
-    static P: OnceLock<[Mutex<Place>; 3]> = OnceLock::new();
+    static P: OnceLock<[Mutex<Place>; 4]> = OnceLock::new();
     &P.get_or_init(|| {
         VENUES.map(|v| {
             Mutex::new(Place {
                 positions: (0..POSITIONS).map(|n| Position::new(v, n)).collect(),
-                master: Master { format: if v == Venue::Studio { "2.0".into() } else { "5.1".into() }, master_db: 0.0, g: 0.0, peak: Vec::new(), out: None },
+                master: Master { format: if v.is_room() { "2.0".into() } else { "5.1".into() }, master_db: 0.0, g: 0.0, peak: Vec::new(), out: None },
                 error: String::new(),
             })
         })
@@ -144,7 +163,7 @@ fn place(v: Venue) -> &'static Mutex<Place> {
 }
 
 /// bumped on a change of any receiver in a place: its worker opens them again
-static REV: [AtomicU64; 3] = [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)];
+static REV: [AtomicU64; 4] = [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)];
 
 fn db(v: &[f32]) -> Vec<f64> {
     v.iter().map(|p| if *p > 1e-6 { (20.0 * p.log10() as f64 * 10.0).round() / 10.0 } else { -120.0 }).collect()
@@ -411,7 +430,7 @@ fn worker(v: Venue) {
                     }
                     p.g[c] = x;
                 }
-                if v == Venue::Studio {
+                if v.is_room() {
                     let mut x = p.room;
                     for (o, s) in send.iter_mut().zip(&src) {
                         x += (rs - x) * step;
@@ -420,7 +439,7 @@ fn worker(v: Venue) {
                     p.room = x;
                 }
             }
-            if v == Venue::Studio {
+            if v.is_room() {
                 // the room all round: the fronts half, the surrounds whole (2.0: both sides whole)
                 let (wl, wr) = room.run(&send);
                 let put = |c: usize, w: &[f64], k: f64, mix: &mut Vec<Vec<f64>>| {

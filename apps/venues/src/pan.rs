@@ -2,9 +2,9 @@
 //! Where a position stands → its gain on each channel of the mix, by venue. Every pan keeps the power: the gains
 //! squared add to one, wherever it stands (the STUDIO's room is a send beside it, room.rs).
 
-use std::f64::consts::{FRAC_PI_2, PI};
+use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 
-/// The places (user, 2026-12-06: "like stage I would like arena", "and stadium", "and studio").
+/// The places (user, 2026-12-06: "like stage I would like arena", "and stadium", "and studio", "GATHERING").
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Venue {
     /// In the round: the listener at the centre of a round floor (x, y −1 … 1, inside the circle). The angle round
@@ -17,9 +17,14 @@ pub enum Venue {
     /// The live room through the control room glass: across is left … right (the front speakers); depth (y 0 at the
     /// mics … 1 the back wall) how much of the room is heard with it, the room in every speaker.
     Studio,
+    /// A meeting room (user, 2026-12-06: "a meeting room and meeting space 3 presenters audience simulation"): the
+    /// presenters at the table up front, the audience in rows behind; heard from the front of the room facing the
+    /// table. Across is left … right; depth (y 0 at the table … 1 the back row) how far the audience is behind the
+    /// listener: the table on the fronts, the back rows half into the surrounds, and more of the room the further back.
+    Gathering,
 }
 
-pub const VENUES: [Venue; 3] = [Venue::Arena, Venue::Stadium, Venue::Studio];
+pub const VENUES: [Venue; 4] = [Venue::Arena, Venue::Stadium, Venue::Studio, Venue::Gathering];
 
 impl Venue {
     pub fn key(self) -> &'static str {
@@ -27,6 +32,7 @@ impl Venue {
             Venue::Arena => "arena",
             Venue::Stadium => "stadium",
             Venue::Studio => "studio",
+            Venue::Gathering => "gathering",
         }
     }
     pub fn name(self) -> &'static str {
@@ -34,17 +40,22 @@ impl Venue {
             Venue::Arena => "ARENA",
             Venue::Stadium => "STADIUM",
             Venue::Studio => "STUDIO",
+            Venue::Gathering => "GATHERING",
         }
     }
-    /// The depth's range (y): round venues are centred, the studio runs from the glass back.
+    /// The rooms (studio, gathering): x across, y from the front back; the round venues centred.
+    pub fn is_room(self) -> bool {
+        matches!(self, Venue::Studio | Venue::Gathering)
+    }
+    /// The depth's range (y): round venues are centred, the rooms run from the front back.
     pub fn y_range(self) -> [f64; 2] {
-        if self == Venue::Studio { [0.0, 1.0] } else { [-1.0, 1.0] }
+        if self.is_room() { [0.0, 1.0] } else { [-1.0, 1.0] }
     }
     /// Where (x, y) may stand: inside the circle / oval for the round venues, the room for the studio.
     pub fn clamp(self, x: f64, y: f64) -> (f64, f64) {
         let [y0, y1] = self.y_range();
         let (x, y) = (x.clamp(-1.0, 1.0), y.clamp(y0, y1));
-        if self == Venue::Studio {
+        if self.is_room() {
             return (x, y);
         }
         let r = x.hypot(y);
@@ -138,7 +149,25 @@ pub fn pan(venue: Venue, format: &str, x: f64, y: f64) -> Vec<f64> {
     match venue {
         Venue::Arena | Venue::Stadium => round(format, x, y),
         Venue::Studio => front(format, x),
+        Venue::Gathering => gathering(format, x, y),
     }
+}
+
+/// The GATHERING: the table on the fronts; from a quarter of the way back the audience turns toward the surrounds,
+/// the back row half there (2.0: all on the fronts).
+fn gathering(format: &str, x: f64, y: f64) -> Vec<f64> {
+    let mut g = front(format, x);
+    let back = match format {
+        "4.0" => (2, 3),
+        "5.1" => (4, 5),
+        _ => return g,
+    };
+    let a = ((y - 0.25) / 0.75).clamp(0.0, 1.0) * FRAC_PI_4;
+    g.iter_mut().for_each(|v| *v *= a.cos());
+    let u = (x.clamp(-1.0, 1.0) + 1.0) / 2.0 * FRAC_PI_2;
+    g[back.0] = a.sin() * u.cos();
+    g[back.1] = a.sin() * u.sin();
+    g
 }
 
 /// The STADIUM: half its length (x) and half its width (y), metres; the speed of sound.
@@ -153,12 +182,14 @@ pub fn delay_s(venue: Venue, x: f64, y: f64) -> f64 {
     (x * FIELD.0).hypot(y * FIELD.1) / SOUND_MS
 }
 
-/// The STUDIO: how much of the room a position at depth `y` sends (0 at the mics, the most at the back wall).
+/// The rooms: how much of the room a position at depth `y` sends (the STUDIO: 0 at the mics, the most at the back
+/// wall; the GATHERING: the table a little, the back row the most).
 pub fn room_send(venue: Venue, y: f64) -> f64 {
-    if venue != Venue::Studio {
-        return 0.0;
+    match venue {
+        Venue::Studio => 0.7 * y.clamp(0.0, 1.0),
+        Venue::Gathering => 0.12 + 0.48 * y.clamp(0.0, 1.0),
+        _ => 0.0,
     }
-    0.7 * y.clamp(0.0, 1.0)
 }
 
 #[cfg(test)]
@@ -198,6 +229,11 @@ mod tests {
         assert!(g.iter().all(|x| near(*x, 0.5)), "the centre spot is in every speaker");
         // studio: hard right is the right speaker, whatever the depth
         assert!(near(pan(Venue::Studio, "2.0", 1.0, 0.8)[1], 1.0));
+        // gathering: the table only on the fronts, the back row left half in the left surround
+        let g = pan(Venue::Gathering, "5.1", 0.0, 0.05);
+        assert!(near(g[2], 1.0) && g[4] == 0.0 && g[5] == 0.0, "{g:?}");
+        let g = pan(Venue::Gathering, "5.1", -1.0, 1.0);
+        assert!(near(g[4] * g[4], 0.5) && near(g[0] * g[0], 0.5), "{g:?}");
     }
 
     #[test]
