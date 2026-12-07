@@ -29,12 +29,6 @@ COPY host ./host
 COPY plugin ./plugin
 COPY apps ./apps
 COPY utils ./utils
-# The module plugins the inserts app links (submodules modules/<Mxxx>, crate in SOFTWARE/plugin).
-COPY modules/M462/SOFTWARE/plugin ./modules/M462/SOFTWARE/plugin
-COPY modules/M462A/SOFTWARE/plugin ./modules/M462A/SOFTWARE/plugin
-COPY modules/M462B/SOFTWARE/plugin ./modules/M462B/SOFTWARE/plugin
-COPY modules/M466/SOFTWARE/plugin ./modules/M466/SOFTWARE/plugin
-COPY modules/M467/SOFTWARE/plugin ./modules/M467/SOFTWARE/plugin
 RUN cargo build --release --locked \
  && strip target/release/ward-beck-audio-tab
 
