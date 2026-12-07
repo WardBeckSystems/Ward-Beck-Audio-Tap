@@ -7,14 +7,15 @@
 //!                             away from the viewer, is the FRONT speakers; downstage, at the viewer, the surrounds)
 //!   how tall it stands        its level: −60 dB (off, flat on the floor) … +10 dB
 //!
-//! Every position is an MXL receiver (any flow, 1 … 64 channels, summed to mono at the position) and the mix one MXL
-//! transmitter, wbs-stage-mix, as wide as its FORMAT: 2.0 (L R), 4.0 (L R Ls Rs) or 5.1 (L R C LFE Ls Rs). The pan
+//! Every position is an MXL receiver (any flow, 1 … 64 channels, summed to mono at the position). Three M477 masters
+//! (user, 2026-12-06: "needs 2 more M477") each make the same stage into their own mix and transmitter, wbs-stage-mix,
+//! -2, -3, as wide as its FORMAT: 2.0 (L R), 4.0 (L R Ls Rs) or 5.1 (L R C LFE Ls Rs), at its MASTER LEVEL. The pan
 //! keeps the power: a position's gains squared always add to one, wherever it stands. Gains move on a 10 ms ramp, so
 //! a position dragged is never a click.
 //!
-//! GET  /api/stage   {positions: [{n, flow, label, x, y, level_db, on, dbfs}] ×16, format, master_db, channels,
-//!                   out_flow, out_dbfs, error, level_range, formats}
-//! POST /api/stage   {n: 1…16, flow?, x?: −1…1, y?: 0…1, level_db?, on?}   or   {format?, master_db?}
+//! GET  /api/stage   {positions: [{n, flow, label, x, y, level_db, on, dbfs}] ×16, masters: [{n, format, master_db,
+//!                   channels, out_flow, out_label, out_dbfs}] ×3, error, level_range, formats}
+//! POST /api/stage   {n: 1…16, flow?, x?: −1…1, y?: 0…1, level_db?, on?}   or   {master: 1…3, format?, master_db?}
 //! Kept in stage.json beside the log.
 
 mod plugin;
@@ -33,7 +34,17 @@ use wbs_rackio::{lock, peaks, Reader, MAX_BLOCK, MAX_CHANNELS, RING_S};
 pub const POSITIONS: usize = 16;
 pub const LEVEL_RANGE: [f64; 2] = [-60.0, 10.0];
 pub const FORMATS: [&str; 3] = ["2.0", "4.0", "5.1"];
-pub const OUT_ID: &str = "wbs-stage-mix";
+pub const MASTERS: usize = 3;
+/// the masters' default formats: a stereo, a 5.1 and a quad mix of the one stage
+const DEFAULT_FORMATS: [&str; MASTERS] = ["2.0", "5.1", "4.0"];
+
+/// Master `m`'s transmitter (0-based): wbs-stage-mix, wbs-stage-mix-2, -3.
+pub fn out_id(m: usize) -> String {
+    if m == 0 { "wbs-stage-mix".into() } else { format!("wbs-stage-mix-{}", m + 1) }
+}
+pub fn out_label(m: usize) -> String {
+    format!("M477 STAGE MASTER {}", m + 1)
+}
 const RATE: u32 = 48000;
 /// the gain ramp, seconds
 const RAMP_S: f64 = 0.01;
@@ -103,14 +114,14 @@ struct Position {
     level_db: f64,
     on: bool,
     peak: Vec<f32>,
-    /// the gains now (ramping), one per mix channel
-    g: Vec<f64>,
+    /// the gains now (ramping): per master, one per mix channel
+    g: [Vec<f64>; MASTERS],
 }
 
 impl Position {
     fn new(n: usize) -> Position {
         let (x, y) = home(n);
-        Position { flow: String::new(), label: String::new(), x, y, level_db: 0.0, on: true, peak: Vec::new(), g: Vec::new() }
+        Position { flow: String::new(), label: String::new(), x, y, level_db: 0.0, on: true, peak: Vec::new(), g: Default::default() }
     }
     fn target(&self, format: &str) -> Vec<f64> {
         let k = if self.on { level_gain(self.level_db) } else { 0.0 };
@@ -118,14 +129,18 @@ impl Position {
     }
 }
 
-struct Stage {
-    positions: Vec<Position>,
+struct Master {
     format: String,
     master_db: f64,
-    master_g: f64,
+    g: f64,
     peak: Vec<f32>,
-    error: String,
     out: Option<Arc<MxlFlow>>,
+}
+
+struct Stage {
+    positions: Vec<Position>,
+    masters: [Master; MASTERS],
+    error: String,
 }
 
 fn stage() -> &'static Mutex<Stage> {
@@ -133,12 +148,8 @@ fn stage() -> &'static Mutex<Stage> {
     S.get_or_init(|| {
         Mutex::new(Stage {
             positions: (0..POSITIONS).map(Position::new).collect(),
-            format: "2.0".into(),
-            master_db: 0.0,
-            master_g: 0.0,
-            peak: Vec::new(),
+            masters: std::array::from_fn(|m| Master { format: DEFAULT_FORMATS[m].into(), master_db: 0.0, g: 0.0, peak: Vec::new(), out: None }),
             error: String::new(),
-            out: None,
         })
     })
 }
@@ -158,9 +169,14 @@ pub fn status() -> Value {
         .enumerate()
         .map(|(k, p)| json!({"n": k + 1, "flow": p.flow, "label": p.label, "x": p.x, "y": p.y, "level_db": p.level_db, "on": p.on, "dbfs": db(&p.peak)}))
         .collect();
-    json!({"positions": positions, "format": s.format, "master_db": s.master_db, "channels": channels_of(&s.format),
-        "out_flow": OUT_ID, "out_label": "M456 STAGE", "out_dbfs": db(&s.peak), "error": s.error,
-        "level_range": LEVEL_RANGE, "formats": FORMATS})
+    let masters: Vec<Value> = s
+        .masters
+        .iter()
+        .enumerate()
+        .map(|(m, x)| json!({"n": m + 1, "format": x.format, "master_db": x.master_db, "channels": channels_of(&x.format),
+            "out_flow": out_id(m), "out_label": out_label(m), "out_dbfs": db(&x.peak)}))
+        .collect();
+    json!({"positions": positions, "masters": masters, "error": s.error, "level_range": LEVEL_RANGE, "formats": FORMATS})
 }
 
 fn num(d: &Map<String, Value>, k: &str, r: [f64; 2]) -> Result<Option<f64>, String> {
@@ -177,8 +193,8 @@ pub fn post(d: &Map<String, Value>) -> Result<Value, String> {
             None => None,
             Some(v) => {
                 let v = v.as_str().ok_or("flow must be a flow id or \"\"")?.trim().to_string();
-                if v == OUT_ID {
-                    return Err(format!("a position cannot take the stage's own mix {OUT_ID}"));
+                if (0..MASTERS).any(|m| out_id(m) == v) {
+                    return Err(format!("a position cannot take the stage's own mix {v}"));
                 }
                 Some(v)
             }
@@ -206,13 +222,15 @@ pub fn post(d: &Map<String, Value>) -> Result<Value, String> {
             p.on = wbs_pyshim::truthy(v);
         }
     } else {
+        let m = d.get("master").and_then(Value::as_u64).filter(|m| (1..=MASTERS as u64).contains(m)).ok_or(format!("n (1 … {POSITIONS}) or master (1 … {MASTERS}) is missing"))? as usize - 1;
         let mut s = lock(stage());
+        let x = &mut s.masters[m];
         if let Some(f) = d.get("format") {
             let f = f.as_str().filter(|f| FORMATS.contains(f)).ok_or("format must be 2.0, 4.0 or 5.1")?;
-            s.format = f.to_string();
+            x.format = f.to_string();
         }
         if let Some(l) = num(d, "master_db", LEVEL_RANGE)? {
-            s.master_db = l;
+            x.master_db = l;
         }
     }
     save();
@@ -263,9 +281,9 @@ impl In {
     }
 }
 
-fn ensure_out(ch: usize) -> Arc<MxlFlow> {
+fn ensure_out(m: usize, ch: usize) -> Arc<MxlFlow> {
     let mut s = lock(stage());
-    if let Some(f) = &s.out {
+    if let Some(f) = &s.masters[m].out {
         if f.channel_count == ch {
             return f.clone();
         }
@@ -273,10 +291,11 @@ fn ensure_out(ch: usize) -> Arc<MxlFlow> {
         f.close();
     }
     let e = engine();
-    let f = Arc::new(MxlFlow::new(&e.shm_base_dir(), &e.domain_id(), OUT_ID, "M456 STAGE", RATE, ch, RATE as usize * RING_S, 256, "rack"));
+    let (id, label) = (out_id(m), out_label(m));
+    let f = Arc::new(MxlFlow::new(&e.shm_base_dir(), &e.domain_id(), &id, &label, RATE, ch, RATE as usize * RING_S, 256, "rack"));
     wbs_mxl::register_flow(f.clone());
-    wbs_log::info("stage", &format!("writing {OUT_ID} ({ch} ch)"));
-    s.out = Some(f.clone());
+    wbs_log::info("stage", &format!("writing {id} ({ch} ch)"));
+    s.masters[m].out = Some(f.clone());
     f
 }
 
@@ -337,18 +356,19 @@ fn worker() {
                 n.min(MAX_BLOCK)
             }
         };
-        let format = lock(stage()).format.clone();
-        let w = channels_of(&format);
+        let formats: Vec<String> = lock(stage()).masters.iter().map(|x| x.format.clone()).collect();
         if n == 0 {
-            if lock(stage()).out.is_none() {
-                ensure_out(w);
+            if lock(stage()).masters.iter().any(|x| x.out.is_none()) {
+                for (m, f) in formats.iter().enumerate() {
+                    ensure_out(m, channels_of(f));
+                }
             }
             std::thread::sleep(Duration::from_millis(5));
             continue;
         }
         let blocks: Vec<Vec<f64>> = ins.iter_mut().map(|i| i.take_mono(n)).collect();
-        let out = ensure_out(w);
-        let mut mix = vec![vec![0.0; n]; w];
+        let outs: Vec<Arc<MxlFlow>> = formats.iter().enumerate().map(|(m, f)| ensure_out(m, channels_of(f))).collect();
+        let mut mixes: Vec<Vec<Vec<f64>>> = formats.iter().map(|f| vec![vec![0.0; n]; channels_of(f)]).collect();
         {
             let mut s = lock(stage());
             for (p, blk) in s.positions.iter_mut().zip(&blocks) {
@@ -357,34 +377,41 @@ fn worker() {
                     continue;
                 }
                 peaks(&[blk.iter().map(|v| *v as f32).collect::<Vec<f32>>()], &mut p.peak);
-                let t = p.target(&format);
-                p.g.resize(w, 0.0);
-                for (c, (bus, tg)) in mix.iter_mut().zip(&t).enumerate() {
-                    let mut x = p.g[c];
-                    if *tg == 0.0 && x < 1e-6 {
-                        p.g[c] = 0.0;
-                        continue;
+                for (m, (f, mix)) in formats.iter().zip(mixes.iter_mut()).enumerate() {
+                    let t = p.target(f);
+                    let g = &mut p.g[m];
+                    g.resize(mix.len(), 0.0);
+                    for (c, (bus, tg)) in mix.iter_mut().zip(&t).enumerate() {
+                        let mut x = g[c];
+                        if *tg == 0.0 && x < 1e-6 {
+                            g[c] = 0.0;
+                            continue;
+                        }
+                        for (o, v) in bus.iter_mut().zip(blk) {
+                            x += (tg - x) * step;
+                            *o += v * x;
+                        }
+                        g[c] = x;
                     }
-                    for (o, v) in bus.iter_mut().zip(blk) {
-                        x += (tg - x) * step;
-                        *o += v * x;
-                    }
-                    p.g[c] = x;
                 }
             }
-            let t = level_gain(s.master_db);
-            let mut x = s.master_g;
-            for k in 0..n {
-                x += (t - x) * step;
-                for c in &mut mix {
-                    c[k] *= x;
+            for (x, mix) in s.masters.iter_mut().zip(mixes.iter_mut()) {
+                let t = level_gain(x.master_db);
+                let mut g = x.g;
+                for k in 0..n {
+                    g += (t - g) * step;
+                    for c in mix.iter_mut() {
+                        c[k] *= g;
+                    }
                 }
+                x.g = g;
+                let f: Vec<Vec<f32>> = mix.iter().map(|c| c.iter().map(|v| *v as f32).collect()).collect();
+                peaks(&f, &mut x.peak);
             }
-            s.master_g = x;
-            let f: Vec<Vec<f32>> = mix.iter().map(|c| c.iter().map(|v| *v as f32).collect()).collect();
-            peaks(&f, &mut s.peak);
         }
-        wbs_mxl::write_planar(&out, &mix);
+        for (out, mix) in outs.iter().zip(&mixes) {
+            wbs_mxl::write_planar(out, mix);
+        }
         std::thread::sleep(Duration::from_millis(2));
     }
 }
@@ -398,7 +425,7 @@ fn file() -> PathBuf {
 fn save() {
     let v = {
         let s = lock(stage());
-        json!({"format": s.format, "master_db": s.master_db,
+        json!({"masters": s.masters.iter().map(|x| json!({"format": x.format, "master_db": x.master_db})).collect::<Vec<_>>(),
             "positions": s.positions.iter().map(|p| json!({"flow": p.flow, "x": p.x, "y": p.y, "level_db": p.level_db, "on": p.on})).collect::<Vec<_>>()})
     };
     let f = file();
@@ -415,10 +442,14 @@ fn restore() {
     let Ok(v) = serde_json::from_str::<Value>(&text) else { return };
     let mut s = lock(stage());
     let f = |v: &Value, k: &str, d: f64| v.get(k).and_then(Value::as_f64).unwrap_or(d);
-    if let Some(fmt) = v.get("format").and_then(Value::as_str).filter(|f| FORMATS.contains(f)) {
-        s.format = fmt.to_string();
+    if let Some(ms) = v.get("masters").and_then(Value::as_array) {
+        for (x, m) in s.masters.iter_mut().zip(ms) {
+            if let Some(fmt) = m.get("format").and_then(Value::as_str).filter(|f| FORMATS.contains(f)) {
+                x.format = fmt.to_string();
+            }
+            x.master_db = f(m, "master_db", 0.0).clamp(LEVEL_RANGE[0], LEVEL_RANGE[1]);
+        }
     }
-    s.master_db = f(&v, "master_db", 0.0).clamp(LEVEL_RANGE[0], LEVEL_RANGE[1]);
     if let Some(ps) = v.get("positions").and_then(Value::as_array) {
         for (k, x) in ps.iter().take(POSITIONS).enumerate() {
             let (hx, hy) = home(k);
@@ -492,6 +523,16 @@ mod tests {
         assert!((power(&t) - level_gain(-6.0).powi(2)).abs() < 1e-9);
         p.on = false;
         assert!(p.target("5.1").iter().all(|g| *g == 0.0));
+    }
+
+    #[test]
+    fn three_masters_three_mixes() {
+        assert_eq!(out_id(0), "wbs-stage-mix");
+        assert_eq!(out_id(2), "wbs-stage-mix-3");
+        let mut d = Map::new();
+        d.insert("n".into(), json!(1));
+        d.insert("flow".into(), json!("wbs-stage-mix-2"));
+        assert!(post(&d).is_err(), "a position never takes the stage's own mix");
     }
 
     #[test]

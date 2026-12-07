@@ -37,12 +37,10 @@ pub fn plug() {
     });
 }
 
-/// The signal path of the stage's mix (wbs_plugin::path): every position on it, where it stands and how loud.
+/// The signal path of the stage's mixes: every position on it, where it stands and how loud.
 fn hop(flow: &str) -> Option<wbs_plugin::path::Hop> {
     use wbs_plugin::path::Hop;
-    if flow != crate::OUT_ID {
-        return None;
-    }
+    let m = (0..crate::MASTERS).find(|m| crate::out_id(*m) == flow)?;
     let st = crate::status();
     let mut h = Hop::new();
     let mut on = Vec::new();
@@ -61,5 +59,11 @@ fn hop(flow: &str) -> Option<wbs_plugin::path::Hop> {
         ));
     }
     let what = if on.is_empty() { "no position live".to_string() } else { on.join(", ") };
-    Some(h.step(format!("M456 STAGE: {what}, panned to {} at MASTER {:+.1} dB", st["format"].as_str().unwrap_or("2.0"), st["master_db"].as_f64().unwrap_or(0.0))))
+    let x = &st["masters"][m];
+    Some(h.step(format!(
+        "M456 STAGE: {what}, panned to {} at M477 MASTER {} {:+.1} dB",
+        x["format"].as_str().unwrap_or("2.0"),
+        m + 1,
+        x["master_db"].as_f64().unwrap_or(0.0)
+    )))
 }

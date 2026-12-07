@@ -3,7 +3,7 @@
 //! four AUX sends and the M470C's assigns (MASTER 1 / 2, SUB 1 … 8), onto the console's buses.
 //!
 //!   channels 1 … 8   mono: an MXL flow's first channel
-//!   channels 9, 10   stereo: a flow's channels 1 / 2 (a mono flow feeds both)
+//!   channels 9 … 12  stereo (ST 11, ST 12: user, 2026-12-06 "and ST 11 and ST12"): a flow's channels 1 / 2 (a mono flow feeds both)
 //!
 //! Each strip: the fader (−16 = OFF … +15 dB, the AMS-81's range), PAN (constant power, −3 dB at the centre; on a
 //! stereo strip the balance), CH ON, the assigns M1 (left) and M2 (right), SUB 1 … 8 (paired 1/2 … 7/8: odd the
@@ -14,8 +14,8 @@
 //! Before all that, in this order: SENSITIVITY (the input trim, −20 … +20 dB), the FILTER insert and the COMPRESSOR
 //! insert, each with its own switch (`filt`, `comp`), hard-wired over MXL to the FILTERS and COMPRESSOR racks:
 //!
-//!   FILTER       CH 1 … 8 → M404, M404.2 … M404.8;  ST 9 → M464,  ST 10 → M464.2
-//!   COMPRESSOR   CH 1 … 8 → M466, M466.2 … M466.8;  ST 9 → M406B, ST 10 → M406B.2
+//!   FILTER       CH 1 … 8 → M404, M404.2 … M404.8;  ST 9 … 12 → M464 … M464.4
+//!   COMPRESSOR   CH 1 … 8 → M466, M466.2 … M466.8;  ST 9 … 12 → M406B … M406B.4
 //!
 //! An insert switched in sends the signal so far as its own flow (wbs-faders-filt-<n>, wbs-faders-comp-<n>; the
 //! channel's width), points the module's source at it (POST /api/racks), and takes the channel on from the module's
@@ -34,11 +34,11 @@
 //!
 //! GET  /api/faders   {channels: [{ch, stereo, flow, label, sens_db, filt, comp, filt_module, comp_module,
 //!                    level_db, pan, on, solo, m1, m2, subs: [8], aux: [{level_db,
-//!                    pre, on}] ×4, dbfs}] ×10, buses: {master|sub|aux: {flow, dbfs}},
+//!                    pre, on}] ×4, dbfs}] ×12, buses: {master|sub|aux: {flow, dbfs}},
 //!                    outs: [{flow, label, bus: "sub"|"aux", n}] (the summing outputs made now), error}
-//! POST /api/faders   {ch: 1…10, flow?, sens_db?, filt?, comp?, level_db?, pan?, on?, solo?, m1?, m2?,
+//! POST /api/faders   {ch: 1…12, flow?, sens_db?, filt?, comp?, level_db?, pan?, on?, solo?, m1?, m2?,
 //!                    subs?: [bool ×8]}
-//!                    {ch: 1…10, aux: 1…4, level_db?, pre?, on?}
+//!                    {ch: 1…12, aux: 1…4, level_db?, pre?, on?}
 //! Kept in faders.json beside the log.
 
 mod plugin;
@@ -52,8 +52,8 @@ use std::time::{Duration, Instant};
 use wbs_mxl::{engine, MxlFlow};
 use wbs_rackio::{lock, peaks, Reader, MAX_BLOCK, MAX_CHANNELS, RING_S};
 
-pub const STRIPS: usize = 10;
-/// channels 9 and 10 are stereo
+pub const STRIPS: usize = 12;
+/// channels 9 … 12 are stereo
 pub fn stereo(k: usize) -> bool {
     k >= 8
 }
@@ -75,7 +75,7 @@ pub fn insert_module(k: usize, which: usize) -> String {
         0 => mono.to_string(),
         1..=7 => format!("{mono}.{}", k + 1),
         8 => st.to_string(),
-        _ => format!("{st}.2"),
+        _ => format!("{st}.{}", k - 7),
     }
 }
 /// A rack module's output flow (as apps/racks names it).
@@ -303,7 +303,7 @@ fn num(d: &Map<String, Value>, k: &str, r: [f64; 2]) -> Result<Option<f64>, Stri
 }
 
 pub fn post(d: &Map<String, Value>) -> Result<Value, String> {
-    let k = d.get("ch").and_then(Value::as_u64).filter(|n| (1..=STRIPS as u64).contains(n)).ok_or("ch must be 1 … 10")? as usize - 1;
+    let k = d.get("ch").and_then(Value::as_u64).filter(|n| (1..=STRIPS as u64).contains(n)).ok_or("ch must be 1 … 12")? as usize - 1;
     let flow = match d.get("flow") {
         None => None,
         Some(v) => {
@@ -949,6 +949,8 @@ mod tests {
         assert_eq!(insert_module(7, 0), "M404.8");
         assert_eq!(insert_module(8, 0), "M464");
         assert_eq!(insert_module(9, 0), "M464.2");
+        assert_eq!(insert_module(11, 0), "M464.4", "ST 12 its own filter");
+        assert_eq!(insert_module(10, 1), "M406B.3");
         assert_eq!(insert_module(0, 1), "M466");
         assert_eq!(insert_module(3, 1), "M466.4");
         assert_eq!(insert_module(8, 1), "M406B");
@@ -974,7 +976,7 @@ mod tests {
         let s = Strip::new();
         assert!(s.on && !s.solo && s.m1 && s.m2 && s.subs.iter().all(|b| !b) && s.level_db == 0.0 && s.pan == 0.0);
         assert!(s.aux.iter().all(|a| a.level_db == -60.0 && !a.pre && a.on));
-        assert!(stereo(8) && stereo(9) && !stereo(7));
+        assert!(stereo(8) && stereo(9) && stereo(11) && !stereo(7));
     }
 
     #[test]
