@@ -94,6 +94,13 @@ fn max_clients() -> u32 {
     DEFAULT_MAX
 }
 
+/// How many clients the sound server holds: the connections open on its socket (one each). pactl's own client list
+/// shows only itself on PipeWire 1.0 (every stream says "Client: n/a"), so it can't be counted that way.
+fn clients(t: Duration) -> Option<usize> {
+    let sock = format!("{}/pulse/native", std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| format!("/run/user/{}", util::run_cmd(&["id", "-u"], t).unwrap_or_default().trim())));
+    util::run_cmd(&["ss", "-xH", "state", "connected"], t).map(|out| out.lines().filter(|l| l.contains(&sock)).count())
+}
+
 /// The binary the service runs (the restart starts it): the installed one, else this one.
 fn installed() -> String {
     let home = std::env::var("HOME").unwrap_or_default();
@@ -108,7 +115,7 @@ fn check() -> Value {
     }
     let t = Duration::from_secs(2);
     let connected = matches!(util::run_cmd_full(&["pactl", "info"], t), Some((_, 0)));
-    let clients = if connected { util::run_cmd(&["pactl", "list", "short", "clients"], t).map(|s| s.lines().count()) } else { None };
+    let clients = if connected { clients(t) } else { None };
     let max = max_clients();
     let strays = strays();
     let near = clients.map(|c| c as f64 >= max as f64 * NEAR).unwrap_or(false);
