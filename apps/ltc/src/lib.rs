@@ -143,6 +143,7 @@ fn save() {
 
 /// The local zone's offset now (seconds east of UTC, daylight saving included).
 fn local_offset() -> i64 {
+    #[cfg(unix)]
     // SAFETY: localtime_r writes only into `tm`
     unsafe {
         let t = libc::time(std::ptr::null_mut());
@@ -150,8 +151,24 @@ fn local_offset() -> i64 {
         if libc::localtime_r(&t, &mut tm).is_null() {
             return 0;
         }
-        tm.tm_gmtoff
+        return tm.tm_gmtoff as i64;
     }
+    #[cfg(windows)]
+    // SAFETY: gmtime_s / mktime read `t` and write only into `tm`
+    unsafe {
+        let t = libc::time(std::ptr::null_mut());
+        // the UTC fields read back as local time: the difference is the zone's offset (daylight saving by mktime)
+        let mut tm: libc::tm = std::mem::zeroed();
+        if libc::gmtime_s(&mut tm, &t) == 0 {
+            tm.tm_isdst = -1;
+            let back = _mktime64(&mut tm);
+            if back != -1 {
+                return (t - back) as i64;
+            }
+        }
+    }
+    #[allow(unreachable_code)]
+    0
 }
 
 /// Is the system clock disciplined (NTP synchronized)?
@@ -404,4 +421,10 @@ mod always {
     fn always_is_tc100_utc() {
         assert_eq!(super::flow_id(&super::RATES[super::ALWAYS / 3], super::REFS[super::ALWAYS % 3]), super::ALWAYS_FLOW);
     }
+}
+
+#[cfg(windows)]
+extern "C" {
+    /// the C runtime's mktime (UCRT and MSVCRT export it under this name; `mktime` itself is a header inline)
+    fn _mktime64(tm: *mut libc::tm) -> libc::time_t;
 }

@@ -316,6 +316,20 @@ fn local_off(unix_s: i64) -> i64 {
             return tm.tm_gmtoff as i64;
         }
     }
+    #[cfg(windows)]
+    // SAFETY: gmtime_s / mktime read `t` and write only into `tm`
+    unsafe {
+        let t = unix_s as libc::time_t;
+        // the UTC fields read back as local time: the difference is the zone's offset (daylight saving by mktime)
+        let mut tm: libc::tm = std::mem::zeroed();
+        if libc::gmtime_s(&mut tm, &t) == 0 {
+            tm.tm_isdst = -1;
+            let back = _mktime64(&mut tm);
+            if back != -1 {
+                return (t - back) as i64;
+            }
+        }
+    }
     let _ = unix_s;
     0
 }
@@ -1199,4 +1213,10 @@ mod tests {
         d.insert("track".into(), json!({"n": 1, "flow": FLOW}));
         assert!(post(&d).is_err(), "no feedback through the SPROCKETS output");
     }
+}
+
+#[cfg(windows)]
+extern "C" {
+    /// the C runtime's mktime (UCRT and MSVCRT export it under this name; `mktime` itself is a header inline)
+    fn _mktime64(tm: *mut libc::tm) -> libc::time_t;
 }
