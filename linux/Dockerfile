@@ -29,7 +29,9 @@ COPY host ./host
 COPY plugin ./plugin
 COPY apps ./apps
 COPY utils ./utils
-RUN cargo build --release --locked \
+# not --locked: Cargo.lock is resolved inside the WBSps.ca checkout, where .cargo/config.toml patches Plugin-Core
+# and the module crates to local paths; here they come from git, as release.yml builds them
+RUN cargo build --release \
  && strip target/release/ward-beck-audio-tab
 
 # ---- runtime ----
