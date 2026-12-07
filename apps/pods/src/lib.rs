@@ -566,6 +566,23 @@ pub const P160: [&str; 5] = ["POD16", "POD16.2", "POD16.3", "POD16.4", "POD16.5"
 /// The POD16s as they were saved, receiving again; every P160 POD16 transmitting.
 pub fn start() {
     restore();
+    // an input with nothing picked: the M7886 announcers feed them, two to a POD16 (user, 2026-12-06: "all the
+    // announcers should feed this by default"): POD16 announcers 1 + 2, POD16.2 3 + 4 … POD16.4 7 + 8 (apps/coms
+    // wbs-coms-mic<n>); one picked stays as picked
+    for (k, id) in P160.iter().enumerate().take(4) {
+        if let Ok(p) = pod(id) {
+            let (set, running) = {
+                let mut g = lock(&p);
+                let mut set = false;
+                for j in 0..2 {
+                    if g.inputs[j].is_empty() { g.inputs[j] = format!("wbs-coms-mic{}", 2 * k + j + 1); set = true; }
+                }
+                (set, g.stop.is_some())
+            };
+            // a restored one already running opens its new receivers
+            if set && running { run(id, &p); }
+        }
+    }
     for id in P160 {
         if let Ok(p) = pod(id) {
             if lock(&p).stop.is_none() {

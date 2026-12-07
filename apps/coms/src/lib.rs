@@ -18,7 +18,9 @@
 //!   M7880 ×8       (user, 2026-12-06: "this should be a turret as well … a rack of these in the intercoms") the
 //!                  station at the far end of each line: MIC ON / OFF latch its mic (the line's receive) open or shut,
 //!                  TALKBACK holds it open while pressed; SPEAKER LEVEL and HEADSET L / R set what it hears (the line's
-//!                  transmit) on a three-channel flow, wbs-coms-stn1 … (1 speaker, 2 headset L, 3 headset R).
+//!                  transmit) on a three-channel flow, wbs-coms-stn1 … (1 speaker, 2 headset L, 3 headset R); its voice
+//!                  (the line's receive, gated by its MIC keys) on wbs-coms-mic1 …, the P160's POD16s' default inputs.
+//!                  Now the M7886 ANNOUNCER TURRET (user, 2026-12-06: "These are Announcer Turrets", "new number").
 //!
 //! Sources: TALK, PROGRAM, LINE1 … LINE8 (each line's receive). Destinations, each an MXL flow (mono): TB1 … TB4
 //! (wbs-coms-tb1 …), LINE1 … LINE8 (what each line transmits, wbs-coms-line1 …), PARTY (wbs-coms-party). The IFBs are
@@ -451,7 +453,10 @@ fn worker() {
         })
         .collect();
     let ifb_out = [open("ifb1", "COMS IFB 1", 2), open("ifb2", "COMS IFB 2", 2)];
-    let stn_out: Vec<Arc<MxlFlow>> = (1..=LINES).map(|i| open(&format!("stn{i}"), &format!("M7880 Station {i} (speaker, headset L, R)"), 3)).collect();
+    let stn_out: Vec<Arc<MxlFlow>> = (1..=LINES).map(|i| open(&format!("stn{i}"), &format!("M7886 Announcer {i} (speaker, headset L, R)"), 3)).collect();
+    // each announcer's voice on its own (user, 2026-12-06: "all the announcers should feed this by default", the P160's
+    // POD16s, apps/pods start): its line's receive while MIC ON is latched or TALKBACK held, wbs-coms-mic1 … 8
+    let mic_out: Vec<Arc<MxlFlow>> = (1..=LINES).map(|i| open(&format!("mic{i}"), &format!("M7886 Announcer {i} Mic"), 1)).collect();
     wbs_log::info("coms", "COMS: talk buses, lines, party bus and IFBs transmitting");
     let mut ins: BTreeMap<&str, In> = RX.iter().map(|k| (*k, In::default())).collect();
     // the router's transmitters: always listened to (a missing one is silence, not an error)
@@ -523,6 +528,9 @@ fn worker() {
         // each station's mic: the line's receive heard only while MIC ON is latched or TALKBACK held
         for (l, t) in lines.iter_mut().zip(g.stn.iter()) {
             if !t.open() { l[0].fill(0.0); }
+        }
+        for (o, l) in mic_out.iter().zip(lines.iter()) {
+            wbs_mxl::write_planar(o, &[l[0].clone()]);
         }
         // the M451: the talking mics, the compressor, the level, the slate
         let (thr, lvl) = (g.threshold_db, lin(g.level_db));
