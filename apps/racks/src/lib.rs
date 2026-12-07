@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Ward-Beck Systems (Ward-Beck.com - Ward-Beck.ca). All rights reserved.
+// Copyright (c) 2016 Tony Kuzub. All rights reserved. Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca). Distribution and reuse, in part or in any form, is strictly frowned upon; usage and permissions: 1@like.audio
 //! The FILTERS and DYNAMICS racks (the XTM's FILTERS and COMPRESSOR tabs): every module in them is an MXL
 //! receiver, the module's DSP, and an MXL transmitter.
 //!

@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Ward-Beck Systems (Ward-Beck.com - Ward-Beck.ca). All rights reserved.
+// Copyright (c) 2016 Tony Kuzub. All rights reserved. Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca). Distribution and reuse, in part or in any form, is strictly frowned upon; usage and permissions: 1@like.audio
 //! The front door of the engine: hello, snapshot, request handling (`handle`), the per-panel view
 //! (`station_view`), persistence, and the operator connections the HTTP routes carry (open / send /
 //! poll / close), each with its own queue of broadcasts.

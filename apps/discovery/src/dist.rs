@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Ward-Beck Systems (Ward-Beck.com - Ward-Beck.ca). All rights reserved.
+// Copyright (c) 2016 Tony Kuzub. All rights reserved. Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca). Distribution and reuse, in part or in any form, is strictly frowned upon; usage and permissions: 1@like.audio
 //! DISTRIBUTION (the XTM's DISTRIBUTION tab): distribution amplifiers for streams. A DA takes one stream, any width
 //! (1 … 64 channels: a SAP or RAVENNA stream heard on the network, or one of this Tap's own transmitters), and makes
 //! eight outputs of it (user, 2026-12-04: "takes in a single n channel wide stream and makes n copies … so 8 outs …

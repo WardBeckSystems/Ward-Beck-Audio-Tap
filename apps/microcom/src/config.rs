@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Ward-Beck Systems (Ward-Beck.com - Ward-Beck.ca). All rights reserved.
+// Copyright (c) 2016 Tony Kuzub. All rights reserved. Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca). Distribution and reuse, in part or in any form, is strictly frowned upon; usage and permissions: 1@like.audio
 //! One production's (facility's) MicroCOM II configuration: bus names, terminal keys, groups, call and
 //! camera arrays, ISOs, IFBs, relays and the EPC (pegboard) table, in the JSON shape the browser engine
 //! and the MicroCOM III screen use (`FacilityJson`).

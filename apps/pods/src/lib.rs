@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Ward-Beck Systems (Ward-Beck.com - Ward-Beck.ca). All rights reserved.
+// Copyright (c) 2016 Tony Kuzub. All rights reserved. Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca). Distribution and reuse, in part or in any form, is strictly frowned upon; usage and permissions: 1@like.audio
 //! The P160 rack (the XTM's P160 tab): POD16 stereo audio faders, after the Ward-Beck POD16 (1998|31, firmware
 //! POD16V101, pd16v101.asm). A POD16 is a unity-gain two-by-one fader: two MXL receivers (INPUT 1, INPUT 2), the
 //! transition, one MXL transmitter. As every routing point here, it is N channels: its output has as many channels

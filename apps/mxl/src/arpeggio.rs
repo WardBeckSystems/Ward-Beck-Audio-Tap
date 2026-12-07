@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Ward-Beck Systems (Ward-Beck.com - Ward-Beck.ca). All rights reserved.
+// Copyright (c) 2016 Tony Kuzub. All rights reserved. Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca). Distribution and reuse, in part or in any form, is strictly frowned upon; usage and permissions: 1@like.audio
 //! The Bit Spitter's arpeggio output: an 8-channel song (Generators crate, `arpeggio`),
 //! one track per channel, each a 4-bar × 4-octave note roll, written into its own MXL
 //! flow `wbs-flow-bit-spitter-arp` (48 kHz, 8 ch) and sent by its own AES67 transmitter

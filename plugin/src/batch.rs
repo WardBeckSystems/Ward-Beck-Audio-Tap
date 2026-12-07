@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Ward-Beck Systems (Ward-Beck.com - Ward-Beck.ca). All rights reserved.
+// Copyright (c) 2016 Tony Kuzub. All rights reserved. Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca). Distribution and reuse, in part or in any form, is strictly frowned upon; usage and permissions: 1@like.audio
 //! The Bit Spitter batch: a set of odd AES67 flows spread over the IPv4 multicast blocks
 //! (224/4 only, never 240/4 Class E, never 224.0.0/24 link-local, never 239.69 the TAP's
 //! own set), each its own MXL flow (mxl) and its own transmitter (aes67, /api/batch).

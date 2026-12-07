@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Ward-Beck Systems (Ward-Beck.com - Ward-Beck.ca). All rights reserved.
+// Copyright (c) 2016 Tony Kuzub. All rights reserved. Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca). Distribution and reuse, in part or in any form, is strictly frowned upon; usage and permissions: 1@like.audio
 //! The Bit Spitter batch's flows (wbs_plugin::batch::FLOWS): one ABS-1 bank per flow
 //! (`wbs-flow-batch-<key>`, its own width and rate), each pair a different source and
 //! tone at -20 dBFS, so every flow sounds and looks like itself. The AES67 transmitters

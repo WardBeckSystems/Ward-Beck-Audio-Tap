@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Ward-Beck Systems (Ward-Beck.com - Ward-Beck.ca). All rights reserved.
+// Copyright (c) 2016 Tony Kuzub. All rights reserved. Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca). Distribution and reuse, in part or in any form, is strictly frowned upon; usage and permissions: 1@like.audio
 //! A cart file into 48 kHz stereo (symphonia: WAV, AIFF, FLAC, MP3, AAC / M4A, ALAC, Ogg Vorbis), and its length
 //! without decoding it (the library's list).
 

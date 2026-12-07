@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Ward-Beck Systems (Ward-Beck.com - Ward-Beck.ca). All rights reserved.
+// Copyright (c) 2016 Tony Kuzub. All rights reserved. Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca). Distribution and reuse, in part or in any form, is strictly frowned upon; usage and permissions: 1@like.audio
 //! The Bit Spitter's own flows: 1, 2, 4, 8 and 16 channels (`wbs-flow-bit-spitter-<n>`),
 //! and the odd rates (`VARIANTS`): 8 ch at 44.1 kHz, 4 ch at 88.2 kHz and 4 ch at 96 kHz
 //! (`wbs-flow-bit-spitter-<key>`, key "8-44k1" …, /api/bitspitter/<key>),

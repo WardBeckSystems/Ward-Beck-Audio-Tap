@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Ward-Beck Systems (Ward-Beck.com - Ward-Beck.ca). All rights reserved.
+// Copyright (c) 2016 Tony Kuzub. All rights reserved. Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca). Distribution and reuse, in part or in any form, is strictly frowned upon; usage and permissions: 1@like.audio
 //! The router's outputs (the XTM's ROUTER, its OUT 1 … OUT 10 columns; user, 2026-12-06: "more outputs", "when this
 //! route is changed … it shall map as close to 0 latency … the in to the out").
 //!

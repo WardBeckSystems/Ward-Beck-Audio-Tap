@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Ward-Beck Systems (Ward-Beck.com - Ward-Beck.ca). All rights reserved.
+// Copyright (c) 2016 Tony Kuzub. All rights reserved. Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca). Distribution and reuse, in part or in any form, is strictly frowned upon; usage and permissions: 1@like.audio
 //! The LTC generators (the XTM's SCIENCE ▸ LTC rack; user, 2026-12-06: "LTC generators TC24 TC25 TC29 TC30 TC59
 //! TC60 TC100 … take a 1PPS from the NTP generator and create new mono transmitters … 3 generators per LTC
 //! frequency: UTC, Computer time and OFFSET for the user to specify from a red list").
