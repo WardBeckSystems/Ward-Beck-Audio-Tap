@@ -69,6 +69,7 @@ wbs-racks = { path = "apps/racks" }
 wbs-pods = { path = "apps/pods" }
 wbs-ltc = { path = "apps/ltc" }
 wbs-premix = { path = "apps/premix" }
+wbs-router = { path = "apps/router" }
 wbs-carts = { path = "apps/carts" }
 wbs-stage = { path = "apps/stage" }
 wbs-venues = { path = "apps/venues" }

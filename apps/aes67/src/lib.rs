@@ -135,6 +135,13 @@ pub const DYN_MAX: usize = 40;
 /// own fixed group (by-id 161 …).
 pub const LTC_INDEX: usize = 160;
 pub const LTC_MAX: usize = 22;
+/// The router's ten outputs (apps/router, wbs-router-out-1 … -10), groups .191 … .200, each its own fixed group.
+pub const ROUTER_INDEX: usize = 190;
+pub const ROUTER_MAX: usize = 10;
+/// "wbs-router-out-3" → 2
+pub fn router_slot(flow_id: &str) -> Option<usize> {
+    flow_id.strip_prefix("wbs-router-out-")?.parse::<usize>().ok()?.checked_sub(1)
+}
 /// "wbs-ltc-29df-utc" → its place in the LTC block (rate by rate, UTC / COMPUTER / OFFSET).
 pub fn ltc_slot(flow_id: &str) -> Option<usize> {
     const RATES: [&str; 7] = ["24", "25", "29df", "30", "59df", "60", "100"];
@@ -149,7 +156,7 @@ pub fn ltc_slot(flow_id: &str) -> Option<usize> {
 /// Does this flow get a transmitter on demand? (The PRE-MIXERS' six buses and the FADERS' three too, 2026-12-06; the
 /// CARTS rack's eight PL400s, wbs-carts-pl400-*; the ARENA's, STADIUM's and STUDIO's mixes, wbs-<place>-mix.)
 pub fn on_demand(flow_id: &str) -> bool {
-    ["wbs-rack-", "wbs-pod-", "wbs-flow-8ch-", "wbs-ltc-", "wbs-premix-", "wbs-faders-", "wbs-carts-", "wbs-arena-", "wbs-stadium-", "wbs-studio-", "wbs-gathering-", "wbs-audience-"].iter().any(|p| flow_id.starts_with(p))
+    ["wbs-rack-", "wbs-pod-", "wbs-flow-8ch-", "wbs-ltc-", "wbs-premix-", "wbs-faders-", "wbs-carts-", "wbs-arena-", "wbs-stadium-", "wbs-studio-", "wbs-gathering-", "wbs-audience-", "wbs-router-"].iter().any(|p| flow_id.starts_with(p))
 }
 /// AES67 packet time for `channels`: 1 ms up to 8, else 125 µs (64 ch × 6 frames × 3 bytes fits a packet).
 pub fn frames_for(channels: usize, rate: u32) -> usize {
@@ -242,6 +249,7 @@ pub fn groups() -> Vec<Ipv4Addr> {
         .chain((RX8_INDEX..RX8_INDEX + RX8_OUTS).map(group_for))
         .chain((DYN_INDEX..DYN_INDEX + DYN_MAX).map(group_for))
         .chain((LTC_INDEX..LTC_INDEX + LTC_MAX).map(group_for))
+        .chain((ROUTER_INDEX..ROUTER_INDEX + ROUTER_MAX).map(group_for))
         .collect()
 }
 
@@ -963,8 +971,9 @@ fn adopt(st: &mut State) {
         }
         let taken: Vec<usize> = st.txs.iter().map(|t| t.spec.index).collect();
         let h = fnv(&id) as usize % DYN_MAX;
-        let index = match ltc_slot(&id) {
-            Some(k) if k < LTC_MAX => LTC_INDEX + k,
+        let index = match (ltc_slot(&id), router_slot(&id)) {
+            (Some(k), _) if k < LTC_MAX => LTC_INDEX + k,
+            (_, Some(k)) if k < ROUTER_MAX => ROUTER_INDEX + k,
             _ => match (0..DYN_MAX).map(|k| DYN_INDEX + (h + k) % DYN_MAX).find(|i| !taken.contains(i)) {
                 Some(i) => i,
                 None => continue,
@@ -2046,12 +2055,14 @@ mod tests {
         let native: Vec<u8> = [1, 2, 3, 4, 5, 6].into_iter().chain(11..=22).collect();
         let want: Vec<u8> = native.iter().copied().chain(native.iter().map(|n| n + 100)).collect();
         assert_eq!(g.iter().take(want.len()).map(|x| x.octets()[3]).collect::<Vec<_>>(), want);
-        assert_eq!(g.len(), want.len() + BATCH.len() + RX8_OUTS + DYN_MAX + LTC_MAX, "then the batch's own groups, the RX-8's, the on-demand ones, the LTC's");
+        assert_eq!(g.len(), want.len() + BATCH.len() + RX8_OUTS + DYN_MAX + LTC_MAX + ROUTER_MAX, "then the batch's own groups, the RX-8's, the on-demand ones, the LTC's, the router's");
         let rx8 = &g[want.len() + BATCH.len()..want.len() + BATCH.len() + RX8_OUTS];
         assert_eq!(rx8.iter().map(|x| x.octets()[3]).collect::<Vec<_>>(), (23..=30).collect::<Vec<u8>>(), "the RX-8's fold-downs .23 … .30");
         assert_eq!(rx8_fold(7), "wbs-rx8-ams81");
-        assert_eq!(g[g.len() - LTC_MAX - 1].octets()[3], 100);
-        assert_eq!(g.last().unwrap().octets()[3], 182, "the LTC generators .161 … .182");
+        assert_eq!(g[g.len() - ROUTER_MAX - LTC_MAX - 1].octets()[3], 100);
+        assert_eq!(g[g.len() - ROUTER_MAX - 1].octets()[3], 182, "the LTC generators .161 … .182");
+        assert_eq!(g.last().unwrap().octets()[3], 200, "the router's outputs .191 … .200");
+        assert_eq!((router_slot("wbs-router-out-1"), router_slot("wbs-router-out-10"), router_slot("wbs-router-x")), (Some(0), Some(9), None));
         let ours = [Ipv4Addr::new(239, 69, 7, 1), Ipv4Addr::new(239, 69, 7, 5)];
         assert!(is_loop(Some("239.69.7.5"), &ours));
         assert!(is_loop(Some(" 239.69.7.1"), &ours));
