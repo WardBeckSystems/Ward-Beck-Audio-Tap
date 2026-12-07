@@ -9,13 +9,15 @@
 //!   STADIUM   an oval bowl panned as the ARENA, and late by how far away it stands (sound crossing the field)
 //!   STUDIO    the live room through the glass: across is left … right on the front speakers, depth how much of
 //!             the room (room.rs) is heard with it
+//!   STUDIO AUDIENCE  a television studio: the hosts on the set on the fronts, the audience on risers behind
+//!             turning toward the surrounds and into the room the higher it sits
 //!   GATHERING a meeting room: three presenters at the table on the fronts, the audience in rows behind turning
 //!             toward the surrounds and into the room (room.rs) the further back it sits
 //!
 //! Each place one M477 MASTER: FORMAT 2.0 / 4.0 / 5.1 and MASTER LEVEL, its mix wbs-<place>-mix with its own AES67
 //! transmitter. Gains move on a 10 ms ramp and a stadium's delay glides, so a position dragged is never a click.
 //!
-//! GET  /api/arena | /api/stadium | /api/studio | /api/gathering  {venue, positions: [{n, flow, label, x, y, level_db, on, dbfs,
+//! GET  /api/arena | /api/stadium | /api/studio | /api/gathering | /api/audience  {venue, positions: [{n, flow, label, x, y, level_db, on, dbfs,
 //!                  delay_ms}] ×16, master: {format, master_db, channels, out_flow, out_label, out_dbfs}, error,
 //!                  level_range, formats, y_range}
 //! POST the same    {n: 1…16, flow?, x?, y?, level_db?, on?}   or   {master: 1, format?, master_db?}
@@ -73,6 +75,23 @@ pub fn home(v: Venue, n: usize) -> (f64, f64) {
                 (0.2, &[-0.75, -0.45, -0.15, 0.15, 0.45, 0.75]),
                 (0.5, &[-0.75, -0.45, -0.15, 0.15, 0.45, 0.75]),
                 (0.82, &[-0.6, -0.2, 0.2, 0.6]),
+            ];
+            let mut k = n;
+            for (y, xs) in ROWS {
+                if k < xs.len() {
+                    return (xs[k], y);
+                }
+                k -= xs.len();
+            }
+            (0.0, 0.5)
+        }
+        // four on the set, the audience on three tiers of risers, four a tier
+        Venue::Audience => {
+            const ROWS: [(f64, &[f64]); 4] = [
+                (0.12, &[-0.45, -0.15, 0.15, 0.45]),
+                (0.5, &[-0.6, -0.2, 0.2, 0.6]),
+                (0.7, &[-0.6, -0.2, 0.2, 0.6]),
+                (0.9, &[-0.6, -0.2, 0.2, 0.6]),
             ];
             let mut k = n;
             for (y, xs) in ROWS {
@@ -150,7 +169,7 @@ fn idx(v: Venue) -> usize {
 }
 
 fn place(v: Venue) -> &'static Mutex<Place> {
-    static P: OnceLock<[Mutex<Place>; 4]> = OnceLock::new();
+    static P: OnceLock<[Mutex<Place>; 5]> = OnceLock::new();
     &P.get_or_init(|| {
         VENUES.map(|v| {
             Mutex::new(Place {
@@ -163,7 +182,7 @@ fn place(v: Venue) -> &'static Mutex<Place> {
 }
 
 /// bumped on a change of any receiver in a place: its worker opens them again
-static REV: [AtomicU64; 4] = [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)];
+static REV: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
 
 fn db(v: &[f32]) -> Vec<f64> {
     v.iter().map(|p| if *p > 1e-6 { (20.0 * p.log10() as f64 * 10.0).round() / 10.0 } else { -120.0 }).collect()

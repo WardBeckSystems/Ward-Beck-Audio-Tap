@@ -149,7 +149,7 @@ pub fn ltc_slot(flow_id: &str) -> Option<usize> {
 /// Does this flow get a transmitter on demand? (The PRE-MIXERS' six buses and the FADERS' three too, 2026-12-06; the
 /// CARTS rack's eight PL400s, wbs-carts-pl400-*; the ARENA's, STADIUM's and STUDIO's mixes, wbs-<place>-mix.)
 pub fn on_demand(flow_id: &str) -> bool {
-    ["wbs-rack-", "wbs-pod-", "wbs-flow-8ch-", "wbs-ltc-", "wbs-premix-", "wbs-faders-", "wbs-carts-", "wbs-arena-", "wbs-stadium-", "wbs-studio-", "wbs-gathering-"].iter().any(|p| flow_id.starts_with(p))
+    ["wbs-rack-", "wbs-pod-", "wbs-flow-8ch-", "wbs-ltc-", "wbs-premix-", "wbs-faders-", "wbs-carts-", "wbs-arena-", "wbs-stadium-", "wbs-studio-", "wbs-gathering-", "wbs-audience-"].iter().any(|p| flow_id.starts_with(p))
 }
 /// AES67 packet time for `channels`: 1 ms up to 8, else 125 µs (64 ch × 6 frames × 3 bytes fits a packet).
 pub fn frames_for(channels: usize, rate: u32) -> usize {

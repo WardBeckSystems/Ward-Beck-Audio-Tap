@@ -22,9 +22,14 @@ pub enum Venue {
     /// table. Across is left … right; depth (y 0 at the table … 1 the back row) how far the audience is behind the
     /// listener: the table on the fronts, the back rows half into the surrounds, and more of the room the further back.
     Gathering,
+    /// A television studio's audience, its own place (user, 2026-12-06: "then there is a studio audience", "yes
+    /// seperate field"): the set up front (y 0 … 0.3, the hosts on the fronts), the audience on risers behind it
+    /// (y 0.35 … 1), heard from the set: the further up the risers the more in the surrounds (the top tier three
+    /// quarters there) and the more of the room.
+    Audience,
 }
 
-pub const VENUES: [Venue; 4] = [Venue::Arena, Venue::Stadium, Venue::Studio, Venue::Gathering];
+pub const VENUES: [Venue; 5] = [Venue::Arena, Venue::Stadium, Venue::Studio, Venue::Gathering, Venue::Audience];
 
 impl Venue {
     pub fn key(self) -> &'static str {
@@ -33,6 +38,7 @@ impl Venue {
             Venue::Stadium => "stadium",
             Venue::Studio => "studio",
             Venue::Gathering => "gathering",
+            Venue::Audience => "audience",
         }
     }
     pub fn name(self) -> &'static str {
@@ -41,11 +47,12 @@ impl Venue {
             Venue::Stadium => "STADIUM",
             Venue::Studio => "STUDIO",
             Venue::Gathering => "GATHERING",
+            Venue::Audience => "STUDIO AUDIENCE",
         }
     }
     /// The rooms (studio, gathering): x across, y from the front back; the round venues centred.
     pub fn is_room(self) -> bool {
-        matches!(self, Venue::Studio | Venue::Gathering)
+        matches!(self, Venue::Studio | Venue::Gathering | Venue::Audience)
     }
     /// The depth's range (y): round venues are centred, the rooms run from the front back.
     pub fn y_range(self) -> [f64; 2] {
@@ -149,20 +156,21 @@ pub fn pan(venue: Venue, format: &str, x: f64, y: f64) -> Vec<f64> {
     match venue {
         Venue::Arena | Venue::Stadium => round(format, x, y),
         Venue::Studio => front(format, x),
-        Venue::Gathering => gathering(format, x, y),
+        Venue::Gathering => behind(format, x, ((y - 0.25) / 0.75).clamp(0.0, 1.0) * FRAC_PI_4),
+        Venue::Audience => behind(format, x, ((y - 0.3) / 0.7).clamp(0.0, 1.0) * PI / 3.0),
     }
 }
 
-/// The GATHERING: the table on the fronts; from a quarter of the way back the audience turns toward the surrounds,
-/// the back row half there (2.0: all on the fronts).
-fn gathering(format: &str, x: f64, y: f64) -> Vec<f64> {
+/// The audiences (GATHERING, STUDIO AUDIENCE): across the fronts, turned toward the surrounds by `a` (0 … π/2;
+/// 2.0: all on the fronts). The GATHERING from a quarter of the way back, the back row half there; the STUDIO
+/// AUDIENCE from the foot of the risers, the top tier three quarters there.
+fn behind(format: &str, x: f64, a: f64) -> Vec<f64> {
     let mut g = front(format, x);
     let back = match format {
         "4.0" => (2, 3),
         "5.1" => (4, 5),
         _ => return g,
     };
-    let a = ((y - 0.25) / 0.75).clamp(0.0, 1.0) * FRAC_PI_4;
     g.iter_mut().for_each(|v| *v *= a.cos());
     let u = (x.clamp(-1.0, 1.0) + 1.0) / 2.0 * FRAC_PI_2;
     g[back.0] = a.sin() * u.cos();
@@ -188,6 +196,7 @@ pub fn room_send(venue: Venue, y: f64) -> f64 {
     match venue {
         Venue::Studio => 0.7 * y.clamp(0.0, 1.0),
         Venue::Gathering => 0.12 + 0.48 * y.clamp(0.0, 1.0),
+        Venue::Audience => 0.08 + 0.6 * y.clamp(0.0, 1.0),
         _ => 0.0,
     }
 }
@@ -234,6 +243,10 @@ mod tests {
         assert!(near(g[2], 1.0) && g[4] == 0.0 && g[5] == 0.0, "{g:?}");
         let g = pan(Venue::Gathering, "5.1", -1.0, 1.0);
         assert!(near(g[4] * g[4], 0.5) && near(g[0] * g[0], 0.5), "{g:?}");
+        // the studio audience: the set on the fronts, the top tier three quarters in the surrounds
+        assert!(near(pan(Venue::Audience, "5.1", 0.0, 0.1)[2], 1.0));
+        let g = pan(Venue::Audience, "4.0", 1.0, 1.0);
+        assert!(near(g[3] * g[3], 0.75), "{g:?}");
     }
 
     #[test]
