@@ -1042,6 +1042,7 @@ dependencies = [
  "wbs-sprockets",
  "wbs-stage",
  "wbs-tap-inserts",
+ "wbs-venues",
  "wbs-watermark-app",
 ]
 
@@ -1508,6 +1509,18 @@ dependencies = [
  "wbs-inserts",
  "wbs-log",
  "wbs-plugin",
+]
+
+[[package]]
+name = "wbs-venues"
+version = "2.5.6"
+dependencies = [
+ "serde_json",
+ "wbs-log",
+ "wbs-mxl",
+ "wbs-plugin",
+ "wbs-pyshim",
+ "wbs-rackio",
 ]
 
 [[package]]

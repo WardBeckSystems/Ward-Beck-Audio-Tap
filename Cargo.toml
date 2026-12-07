@@ -71,6 +71,7 @@ wbs-ltc = { path = "apps/ltc" }
 wbs-premix = { path = "apps/premix" }
 wbs-carts = { path = "apps/carts" }
 wbs-stage = { path = "apps/stage" }
+wbs-venues = { path = "apps/venues" }
 wbs-faders = { path = "apps/faders" }
 wbs-coms = { path = "apps/coms" }
 wbs-sprockets = { path = "apps/sprockets" }

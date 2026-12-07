@@ -34,6 +34,7 @@ fn plug_all() {
     wbs_premix::plug();
     wbs_carts::plug();
     wbs_stage::plug();
+    wbs_venues::plug();
     wbs_faders::plug();
     wbs_coms::plug();
     wbs_sprockets::plug();

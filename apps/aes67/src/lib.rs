@@ -147,9 +147,9 @@ pub fn ltc_slot(flow_id: &str) -> Option<usize> {
     Some(RATES.iter().position(|r| *r == rate)? * REFS.len() + REFS.iter().position(|x| *x == rf)?)
 }
 /// Does this flow get a transmitter on demand? (The PRE-MIXERS' six buses and the FADERS' three too, 2026-12-06; the
-/// CARTS rack's eight PL400s, wbs-carts-pl400-*.)
+/// CARTS rack's eight PL400s, wbs-carts-pl400-*; the ARENA's, STADIUM's and STUDIO's mixes, wbs-<place>-mix.)
 pub fn on_demand(flow_id: &str) -> bool {
-    ["wbs-rack-", "wbs-pod-", "wbs-flow-8ch-", "wbs-ltc-", "wbs-premix-", "wbs-faders-", "wbs-carts-"].iter().any(|p| flow_id.starts_with(p))
+    ["wbs-rack-", "wbs-pod-", "wbs-flow-8ch-", "wbs-ltc-", "wbs-premix-", "wbs-faders-", "wbs-carts-", "wbs-arena-", "wbs-stadium-", "wbs-studio-"].iter().any(|p| flow_id.starts_with(p))
 }
 /// AES67 packet time for `channels`: 1 ms up to 8, else 125 µs (64 ch × 6 frames × 3 bytes fits a packet).
 pub fn frames_for(channels: usize, rate: u32) -> usize {
