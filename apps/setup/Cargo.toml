@@ -1,6 +1,6 @@
 [package]
 name = "wbs-setup"
-description = "The /setup deployment guide page"
+description = "The /setup deployment guide page, and /api/settings: every app's saved state in one go"
 version.workspace = true
 edition.workspace = true
 license-file.workspace = true
@@ -8,3 +8,5 @@ publish.workspace = true
 
 [dependencies]
 wbs-plugin.workspace = true
+wbs-log.workspace = true
+serde_json.workspace = true
