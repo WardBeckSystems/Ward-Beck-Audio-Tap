@@ -204,6 +204,7 @@ answers with an inert default, so any application can be left out of a build.
 | `apps/racks` | `/api/racks`, `/api/racks/flows` | the FILTERS / COMPRESSOR racks: each module an MXL reader → DSP → MXL writer |
 | `apps/pods` | `/api/pods` | the P160 rack: POD16 stereo audio faders and the fader side module |
 | `apps/premix` | `/api/premix` | the PRE-MIXERS rack: two M457 4 × 2 pre-mixers (SENSITIVITY, MIXER LEVEL, A / B onto two summing buses) and the M457A master (MIX or EXTERNAL, MASTER LEVEL); six N-channel flows wbs-premix-… |
+| `apps/stage` | `/api/stage` | the STAGE: a 3D set of sixteen positions, each an MXL receiver summed to mono; where it stands its pan (across L … R, depth front … surround), how tall its level (−60 off … +10 dB); one mix, wbs-stage-mix, 2.0 / 4.0 / 5.1, MASTER |
 | `apps/coms` | `/api/coms` | the INTERCOM (COMS) rack: M451 talkback, eight M494 lines, two IFBs, the matrix |
 | `apps/sprockets` | `/api/sprockets` | SPROCKETS: the timecode-locked multitrack Broadcast WAVE recorder and player |
 | `apps/ntp` | `/api/ntp` | NTP status, configuration and the log of answers |

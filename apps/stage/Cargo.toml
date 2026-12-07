@@ -1,0 +1,15 @@
+[package]
+name = "wbs-stage"
+description = "The STAGE (the XTM's MIX tab): a 3D set of positions, where each stands its pan and how tall its level, mixed to 2.0 / 4.0 / 5.1 over MXL flows"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+wbs-log.workspace = true
+wbs-plugin.workspace = true
+wbs-pyshim.workspace = true
+wbs-mxl.workspace = true
+wbs-rackio.workspace = true

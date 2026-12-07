@@ -43,6 +43,7 @@ wbs-racks.workspace = true
 wbs-pods.workspace = true
 wbs-ltc.workspace = true
 wbs-premix.workspace = true
+wbs-stage.workspace = true
 wbs-faders.workspace = true
 wbs-coms.workspace = true
 wbs-sprockets.workspace = true
