@@ -21,7 +21,7 @@
 //! two-channel flows, wbs-coms-ifb1 / 2.
 //!
 //! GET  /api/coms   everything: receivers, keys, crosspoints, levels, meters, the flows
-//! POST /api/coms   {rx: {op|prod|program|line1…8|ifb1|ifb2: flow}} · {op_talk|prod_talk|slate: bool} ·
+//! POST /api/coms   {rx: {op|prod|program|line1…8|ifb1|ifb2|cue1…8: flow}} · {op_talk|prod_talk|slate: bool} ·
 //!                  {threshold_db: -40…0} · {level_db: -20…10} · {xp: {src, dst, on?, db?: -60…10}} · {all: bool} ·
 //!                  {ifb: {n: 1|2, order?: [5 inputs], slot?: 1…5, input?: TB1…TB4|PARTY|a source|"", depth_db?: -40…0}}
 //!                  (bus?: the first of the order, as before)
@@ -47,8 +47,11 @@ pub const ROUTER: [(&str, &str); 6] = [
     ("MXL67-4", "wbs-flow-bit-spitter"), ("MXL67-5", "wbs-network-ams81"), ("MXL67-6", "wbs-moip-ams81"),
 ];
 pub const DESTS: [&str; 13] = ["TB1", "TB2", "TB3", "TB4", "LINE1", "LINE2", "LINE3", "LINE4", "LINE5", "LINE6", "LINE7", "LINE8", "PARTY"];
-/// the receivers: the M451's two mics, the cue feed, the eight lines' receive, the two IFBs' programs
-pub const RX: [&str; 13] = ["op", "prod", "program", "line1", "line2", "line3", "line4", "line5", "line6", "line7", "line8", "ifb1", "ifb2"];
+/// the receivers: the M451's two mics, the cue feed, the eight lines' receive, the two IFBs' programs, then each
+/// line's own CUE input (user, 2026-12-06: "the CUE is the input for this user's panel"): set, it is what that line's
+/// CUE sends in place of PROGRAM
+pub const RX: [&str; 21] = ["op", "prod", "program", "line1", "line2", "line3", "line4", "line5", "line6", "line7", "line8", "ifb1", "ifb2",
+    "cue1", "cue2", "cue3", "cue4", "cue5", "cue6", "cue7", "cue8"];
 /// the coms lines (M494s)
 pub const LINES: usize = 8;
 /// The slating oscillator: 25 Hz, 20 dB under nominal (-18 dBFS).
@@ -161,7 +164,7 @@ impl Coms {
             .collect();
         let m = |p: &BTreeMap<String, f64>, keys: &[&str]| keys.iter().map(|k| (k.to_string(), json!(dbfs(*p.get(*k).unwrap_or(&0.0))))).collect::<Map<String, Value>>();
         json!({
-            "sources": SOURCES, "dests": DESTS, "rx_slots": RX,
+            "sources": SOURCES, "dests": DESTS, "rx_slots": RX, "hw_inputs": hw_inputs(),
             "rx": rx, "op_talk": self.op_talk, "prod_talk": self.prod_talk, "slate": self.slate,
             "threshold_db": self.threshold_db, "level_db": self.level_db, "gr_db": (self.gr_db * 10.0).round() / 10.0,
             "xp": xp,
@@ -276,12 +279,86 @@ struct In {
     src: String,
     r: Option<Reader>,
     cursor: usize,
+    /// a sound card input (`hw:<source>`): what parec has captured, mono, not yet taken
+    hw: Option<Hw>,
+}
+
+/// A sound card input captured by parec (user, 2026-12-06: "it could be the windows sound card … or anything as a tx
+/// input"): mono (the mean of two channels) at 48 kHz into a short queue the engine takes from.
+struct Hw {
+    q: Arc<Mutex<std::collections::VecDeque<f64>>>,
+    child: std::process::Child,
+}
+
+impl Drop for Hw {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Hw {
+    fn open(source: &str) -> Option<Hw> {
+        use std::io::Read;
+        let mut child = std::process::Command::new("parec")
+            .args([format!("--device={source}"), "--format=s16le".into(), "--rate=48000".into(), "--channels=2".into(), "--latency-msec=20".into()])
+            .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null())
+            .spawn().ok()?;
+        let mut out = child.stdout.take()?;
+        let q: Arc<Mutex<std::collections::VecDeque<f64>>> = Arc::default();
+        let w = q.clone();
+        std::thread::Builder::new().name("coms-hw".into()).spawn(move || {
+            let mut buf = [0u8; 1024];
+            while out.read_exact(&mut buf).is_ok() {
+                let mut q = lock(&w);
+                for f in buf.chunks_exact(4) {
+                    let l = i16::from_le_bytes([f[0], f[1]]) as f64 / 32768.0;
+                    let r = i16::from_le_bytes([f[2], f[3]]) as f64 / 32768.0;
+                    q.push_back((l + r) * 0.5);
+                }
+                // never more than 100 ms behind
+                let over = q.len().saturating_sub(RATE as usize / 10);
+                q.drain(..over);
+            }
+        }).ok()?;
+        Some(Hw { q, child })
+    }
+}
+
+/// The sound card inputs this machine has (PipeWire / PulseAudio sources that are not monitors or the TAP's own),
+/// as receiver values `hw:<name>` with their descriptions.
+pub fn hw_inputs() -> Vec<Value> {
+    static CACHE: OnceLock<Mutex<(Instant, Vec<Value>)>> = OnceLock::new();
+    let c = CACHE.get_or_init(|| Mutex::new((Instant::now() - Duration::from_secs(60), Vec::new())));
+    let mut c = lock(c);
+    if c.0.elapsed() < Duration::from_secs(5) {
+        return c.1.clone();
+    }
+    let out = std::process::Command::new("pactl").args(["-f", "json", "list", "sources"]).output().ok();
+    let list: Vec<Value> = out.and_then(|o| serde_json::from_slice(&o.stdout).ok()).unwrap_or_default();
+    c.1 = list.iter().filter_map(|s| {
+        let n = s.get("name")?.as_str()?;
+        if n.ends_with(".monitor") || n.starts_with("wbs_") { return None; }
+        let d = s.get("description").and_then(Value::as_str).unwrap_or(n);
+        Some(json!({"id": format!("hw:{n}"), "label": d}))
+    }).collect();
+    c.0 = Instant::now();
+    c.1.clone()
 }
 
 impl In {
     /// `n` samples, as many as it has (the rest silence); two channels kept apart when `stereo`.
     fn take(&mut self, n: usize, stereo: bool) -> [Vec<f64>; 2] {
         let mut out = [vec![0.0; n], vec![0.0; n]];
+        if let Some(h) = &self.hw {
+            let mut q = lock(&h.q);
+            let a = q.len().min(n);
+            for (i, v) in q.drain(..a).enumerate() {
+                out[0][i] = v;
+                out[1][i] = v;
+            }
+            return out;
+        }
         let Some(r) = &self.r else { return out };
         let Some(head) = r.head() else {
             self.r = None;
@@ -359,7 +436,16 @@ fn worker() {
                     if i.src != want {
                         *i = In { src: want.clone(), ..In::default() };
                     }
-                    if !want.is_empty() && i.r.is_none() {
+                    if let Some(dev) = want.strip_prefix("hw:") {
+                        if i.hw.is_none() {
+                            match Hw::open(dev) {
+                                Some(h) => { i.hw = Some(h); }
+                                None => errs.push(format!("{k}: {dev}: no parec")),
+                            }
+                        }
+                        let label = hw_inputs().iter().find(|x| x["id"] == want.as_str()).and_then(|x| x["label"].as_str().map(String::from)).unwrap_or_else(|| dev.to_string());
+                        g.labels.insert(k.to_string(), label);
+                    } else if !want.is_empty() && i.r.is_none() {
                         match Reader::open(&want) {
                             Some(r) => {
                                 i.cursor = r.head().unwrap_or(0);
@@ -391,6 +477,7 @@ fn worker() {
         let (op, prod, pgm) = (take("op", false), take("prod", false), take("program", false));
         let lines: Vec<[Vec<f64>; 2]> = (1..=LINES).map(|i| take(&format!("line{i}"), false)).collect();
         let ifb_pgm = [take("ifb1", true), take("ifb2", true)];
+        let cues: Vec<[Vec<f64>; 2]> = (1..=LINES).map(|i| take(&format!("cue{i}"), false)).collect();
         let routed: Vec<Vec<f64>> = rtr.iter_mut().map(|i| { let [m, _] = i.take(n, false); m }).collect();
 
         let mut g = lock(state());
@@ -431,8 +518,13 @@ fn worker() {
                     continue;
                 }
                 let k = lin(x.db);
+                // a line's own CUE input, when it has one, in place of PROGRAM
+                let own_cue = (s == "PROGRAM" && d.starts_with("LINE"))
+                    .then(|| d[4..].parse::<usize>().ok()).flatten()
+                    .filter(|i| g.rx.get(&format!("cue{i}")).is_some_and(|f| !f.is_empty()))
+                    .map(|i| &cues[i - 1][0]);
                 let m = mix.get_mut(d).unwrap();
-                for (o, v) in m.iter_mut().zip(src[s].iter()) {
+                for (o, v) in m.iter_mut().zip(own_cue.unwrap_or(src[s]).iter()) {
                     *o += k * v;
                 }
             }
