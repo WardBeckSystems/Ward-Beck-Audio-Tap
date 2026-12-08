@@ -131,7 +131,7 @@ pub use wbs_plugin::batch::FLOWS as BATCH;
 /// hash of its id, the next free one on a clash); no gst twins.
 pub const DYN_INDEX: usize = 60;
 pub const DYN_MAX: usize = 40;
-/// The LTC generators' mono transmitters (apps/ltc: 7 rates × UTC / COMPUTER / OFFSET, then TC100 TAI), groups .161 … .182, each its
+/// The LTC generators' mono transmitters (LTC.WBSps.ca/rust: 7 rates × UTC / COMPUTER / OFFSET, then TC100 TAI), groups .161 … .182, each its
 /// own fixed group (by-id 161 …).
 pub const LTC_INDEX: usize = 160;
 pub const LTC_MAX: usize = 22;
