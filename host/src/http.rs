@@ -306,9 +306,10 @@ fn stream_meters(rq: Request) {
 
 // ── the flow: one connection between a page and the TAP ──────────────────────────────────────────────────────────
 
-/// What each open flow wants: its id → the GETs (path + query) it is fed.
-fn wants() -> &'static std::sync::Mutex<std::collections::HashMap<String, Vec<String>>> {
-    static W: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, Vec<String>>>> = std::sync::OnceLock::new();
+/// What each open flow wants: its id → (the list's number, the GETs (path + query) it is fed).
+type Wants = std::collections::HashMap<String, (u64, Vec<String>)>;
+fn wants() -> &'static std::sync::Mutex<Wants> {
+    static W: std::sync::OnceLock<std::sync::Mutex<Wants>> = std::sync::OnceLock::new();
     W.get_or_init(Default::default)
 }
 
@@ -321,11 +322,14 @@ fn want(body: &str) -> RouteResult {
         .as_array()
         .map(|a| a.iter().filter_map(Value::as_str).filter(|t| t.starts_with("/api/") && !t.starts_with("/api/stream") ).take(128).map(str::to_string).collect())
         .unwrap_or_default();
+    // the newest list wins, whatever order the POSTs land in (n counts up on the page)
+    let n = v["n"].as_u64().unwrap_or(0);
     let mut w = wants().lock().unwrap_or_else(|e| e.into_inner());
-    if !w.contains_key(&id) {
-        return Ok(wbs_plugin::reply::json_error(404, "no such flow (open /api/stream/flow?id= first)"));
+    match w.get_mut(&id) {
+        None => return Ok(wbs_plugin::reply::json_error(404, "no such flow (open /api/stream/flow?id= first)")),
+        Some(e) if n == 0 || n >= e.0 => *e = (n, list),
+        Some(_) => {}
     }
-    w.insert(id, list);
     Ok(Reply::Empty(204))
 }
 
@@ -350,7 +354,7 @@ fn stream_flow(rq: Request, query: &str) {
     let mut beat = std::time::Instant::now();
     let mut ok = w.write_all(head.as_bytes()).and_then(|_| w.write_all(b": open\n\n")).and_then(|_| w.flush()).is_ok();
     while ok && !is_shutting_down() {
-        let list = wants().lock().unwrap_or_else(|e| e.into_inner()).get(&id).cloned().unwrap_or_default();
+        let list = wants().lock().unwrap_or_else(|e| e.into_inner()).get(&id).map(|e| e.1.clone()).unwrap_or_default();
         last.retain(|k, _| list.contains(k));
         let mut out = String::new();
         for t in &list {
@@ -406,9 +410,12 @@ mod tests {
     #[test]
     fn want_needs_an_open_flow() {
         assert!(matches!(want(r#"{"id":"nope","want":["/api/status"]}"#), Ok(Reply::Json(404, _))));
-        wants().lock().unwrap().insert("t1".into(), vec![]);
+        wants().lock().unwrap().insert("t1".into(), (0, vec![]));
         assert!(matches!(want(r#"{"id":"t1","want":["/api/status","/api/stream/meters","/x"]}"#), Ok(Reply::Empty(204))));
-        assert_eq!(wants().lock().unwrap()["t1"], vec!["/api/status".to_string()], "only /api/ GETs, never a stream");
+        assert_eq!(wants().lock().unwrap()["t1"].1, vec!["/api/status".to_string()], "only /api/ GETs, never a stream");
+        assert!(matches!(want(r#"{"id":"t1","n":5,"want":["/api/bpm"]}"#), Ok(Reply::Empty(204))));
+        let _ = want(r#"{"id":"t1","n":4,"want":["/api/racks"]}"#);
+        assert_eq!(wants().lock().unwrap()["t1"].1, vec!["/api/bpm".to_string()], "an older list landing late is ignored");
     }
 
     #[test]
