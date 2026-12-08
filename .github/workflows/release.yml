@@ -57,9 +57,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Generators/ and PTP/ are path dependencies; mxl-hands-on is large and not needed.
+      # Generators/ and PTP/ are path dependencies, modules/ the XTM modules' plugins (workspace members); mxl-hands-on is large and not needed.
       - name: Submodules
-        run: git submodule update --init Generators PTP Watermark
+        run: git submodule update --init Generators PTP Watermark modules
 
       - uses: dtolnay/rust-toolchain@stable
         with:

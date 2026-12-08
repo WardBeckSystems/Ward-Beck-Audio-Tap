@@ -25,7 +25,7 @@ if [ -f "$HERE/ward-beck-audio-tab-$ARCH" ]; then
   echo "• Using the prebuilt $ARCH binary from this download"
 elif [ -f "$ROOT/host/Cargo.toml" ]; then
   command -v cargo >/dev/null || { echo "✘ cargo not found. Install Rust first: https://rustup.rs"; exit 1; }
-  [ -f "$ROOT/Generators/rust/Cargo.toml" ] && [ -f "$ROOT/PTP/SRC/Cargo.toml" ] && [ -f "$ROOT/Watermark/Cargo.toml" ] || git -C "$ROOT" submodule update --init Generators PTP Watermark
+  [ -f "$ROOT/Generators/rust/Cargo.toml" ] && [ -f "$ROOT/PTP/SRC/Cargo.toml" ] && [ -f "$ROOT/Watermark/Cargo.toml" ] && [ -f "$ROOT/modules/COMS.WBSps.ca/rust/Cargo.toml" ] || git -C "$ROOT" submodule update --init Generators PTP Watermark modules
   cargo build --release --manifest-path "$ROOT/Cargo.toml"
   BIN_SRC="$ROOT/target/release/ward-beck-audio-tab"
 else

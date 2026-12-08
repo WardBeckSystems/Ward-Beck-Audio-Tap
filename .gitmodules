@@ -10,3 +10,27 @@
 [submodule "Watermark"]
 	path = Watermark
 	url = https://github.com/WardBeckSystems/Ward-Beck-Watermark.git
+[submodule "modules/COMS.WBSps.ca"]
+	path = modules/COMS.WBSps.ca
+	url = https://github.com/WardBeckSystems/COMS.WBSps.ca.git
+[submodule "modules/Sprockets.WBSps.ca"]
+	path = modules/Sprockets.WBSps.ca
+	url = https://github.com/WardBeckSystems/Sprockets.WBSps.ca.git
+[submodule "modules/Cart-Library.WBSps.ca"]
+	path = modules/Cart-Library.WBSps.ca
+	url = https://github.com/WardBeckSystems/Cart-Library.WBSps.ca.git
+[submodule "modules/P160.WBSps.ca"]
+	path = modules/P160.WBSps.ca
+	url = https://github.com/WardBeckSystems/P160.WBSps.ca.git
+[submodule "modules/PreMix.WBSps.ca"]
+	path = modules/PreMix.WBSps.ca
+	url = https://github.com/WardBeckSystems/PreMix.WBSps.ca.git
+[submodule "modules/Faders.WBSps.ca"]
+	path = modules/Faders.WBSps.ca
+	url = https://github.com/WardBeckSystems/Faders.WBSps.ca.git
+[submodule "modules/LTC.WBSps.ca"]
+	path = modules/LTC.WBSps.ca
+	url = https://github.com/WardBeckSystems/LTC.WBSps.ca.git
+[submodule "modules/Stage.WBSps.ca"]
+	path = modules/Stage.WBSps.ca
+	url = https://github.com/WardBeckSystems/Stage.WBSps.ca.git

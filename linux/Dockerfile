@@ -8,7 +8,7 @@
 #
 # Builds natively for whatever platform the builder targets (linux/amd64, linux/arm64);
 # CI builds arm64 under QEMU. Needs the repo plus the Generators/ and PTP/ submodules:
-#   git submodule update --init Generators PTP Watermark && docker build -f linux/Dockerfile -t ward-beck-audio-tap .
+#   git submodule update --init Generators PTP Watermark modules && docker build -f linux/Dockerfile -t ward-beck-audio-tap .
 
 # ---- build: the Rust daemon ----
 FROM rust:1-slim-bookworm AS build
@@ -28,6 +28,8 @@ COPY Watermark/xtask ./Watermark/xtask
 COPY host ./host
 COPY plugin ./plugin
 COPY apps ./apps
+# the XTM modules' plugins (each repo's rust/, beside its face)
+COPY modules ./modules
 COPY utils ./utils
 # not --locked: Cargo.lock is resolved inside the WBSps.ca checkout, where .cargo/config.toml patches Plugin-Core
 # and the module crates to local paths; here they come from git, as release.yml builds them

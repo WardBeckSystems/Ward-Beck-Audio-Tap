@@ -41,10 +41,11 @@ All releases: <https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases>.
 | [`linux/`](linux) | PipeWire / PulseAudio build: `install.sh`, systemd user service, `run.sh`, Docker image |
 | [`windows/`](windows) | Windows build: `install.ps1` (per user, starts at sign-in) |
 | [`macos/`](macos) | macOS build: `install.sh` (LaunchAgent) |
+| `modules/<repo>/` | the XTM modules' plugins, a submodule each: every repo holds its face (`web/`, the XTM's) and its plugin (`rust/`, a workspace member here) together: [COMS](https://github.com/WardBeckSystems/COMS.WBSps.ca), [Sprockets](https://github.com/WardBeckSystems/Sprockets.WBSps.ca), [Cart-Library](https://github.com/WardBeckSystems/Cart-Library.WBSps.ca), [P160](https://github.com/WardBeckSystems/P160.WBSps.ca), [PreMix](https://github.com/WardBeckSystems/PreMix.WBSps.ca), [Faders](https://github.com/WardBeckSystems/Faders.WBSps.ca), [LTC](https://github.com/WardBeckSystems/LTC.WBSps.ca), [Stage](https://github.com/WardBeckSystems/Stage.WBSps.ca) (the STAGE and the venues) |
 | `Generators/`, `PTP/`, `Watermark/` | submodules the workspace builds in (Ward-Beck Generators, the APK PTP sniffer, the [Ward-Beck Watermark](https://github.com/WardBeckSystems/Ward-Beck-Watermark) decoders) |
 | the module DSPs | not in this repo: Cargo fetches each from its module's repo (through Ward-Beck-Plugin-Core `inserts`): [M404](https://github.com/WardBeckSystems/MODULES.FILTERS.M404-Equalizer), [M462](https://github.com/WardBeckSystems/MODULES.FILTERS.M462-Equalizer-Module), [M462A](https://github.com/WardBeckSystems/MODULES.FILTERS.M462A-Equalizer-Module), [M462B](https://github.com/WardBeckSystems/MODULES.FILTERS.M462B-Equalizer-Module), [M464](https://github.com/WardBeckSystems/MODULES.FILTERS.M464-High-Pass-Low-Pass-Filter), [M466](https://github.com/WardBeckSystems/MODULES.DYNAMICS.M466-Limiter-Compressor-Module), [M467](https://github.com/WardBeckSystems/MODULES.DYNAMICS.M467-Noise-Gate-and-Meter-Module) |
 
-Build from source anywhere: `git submodule update --init Generators PTP Watermark && cargo build --release`
+Build from source anywhere: `git submodule update --init Generators PTP Watermark modules && cargo build --release`
 (the binary lands in `target/release/`).
 
 ---
@@ -202,13 +203,13 @@ answers with an inert default, so any application can be left out of a build.
 | `apps/headphones` | `/api/headphones` | headphones on Cue/HP and every hardware output's M475A monitor (soft start, limiter, ceiling) |
 | `apps/inserts` | `/api/inserts` | the module DSPs (M404, M462 / A / B, M464, M466, M467) as inserts in the receivers' path |
 | `apps/racks` | `/api/racks`, `/api/racks/flows` | the FILTERS / COMPRESSOR racks: each module an MXL reader → DSP → MXL writer |
-| `apps/pods` | `/api/pods` | the P160 rack: POD16 stereo audio faders and the fader side module |
-| `apps/premix` | `/api/premix` | the PRE-MIXERS rack: two M457 4 × 2 pre-mixers (SENSITIVITY, MIXER LEVEL, A / B onto two summing buses) and the M457A master (MIX or EXTERNAL, MASTER LEVEL); six N-channel flows wbs-premix-… |
-| `apps/stage` | `/api/stage` | the STAGE: a 3D set of sixteen positions, each an MXL receiver summed to mono; where it stands its pan (across L … R, depth front … surround), how tall its level (−60 off … +10 dB); one mix, wbs-stage-mix, 2.0 / 4.0 / 5.1, MASTER |
-| `apps/venues` | `/api/arena`, `/api/stadium`, `/api/studio` | three places mixed like the STAGE, sixteen positions each (where it stands = pan, how tall = level): ARENA in the round (angle = direction, distance from the centre = focus), STADIUM an oval bowl (and distance = lateness, 343 m/s, gliding), STUDIO the live room (across = L … R, depth = how much room reverb); one M477 MASTER each, 2.0 / 4.0 / 5.1, wbs-<place>-mix |
-| `apps/carts` | `/api/carts` | the CARTS rack: the cart library (~/Music/Carts or WBS_CARTS_DIR; WAV, AIFF, FLAC, MP3, AAC / M4A, ALAC, Ogg Vorbis), its playlists (carts.json, SAVE / SAVE AS / DELETE) and eight PL400 four-cart players (PLAY from the top / stop, LOOP, the top screw = next four tracks); one stereo flow each, wbs-carts-pl400-1 … 8 |
-| `apps/coms` | `/api/coms` | the INTERCOM (COMS) rack: M451 talkback, eight M494 lines, two IFBs, the matrix |
-| `apps/sprockets` | `/api/sprockets` | SPROCKETS: the timecode-locked multitrack Broadcast WAVE recorder and player |
+| `modules/P160.WBSps.ca/rust` | `/api/pods` | the P160 rack: POD16 stereo audio faders and the fader side module |
+| `modules/PreMix.WBSps.ca/rust` | `/api/premix` | the PRE-MIXERS rack: two M457 4 × 2 pre-mixers (SENSITIVITY, MIXER LEVEL, A / B onto two summing buses) and the M457A master (MIX or EXTERNAL, MASTER LEVEL); six N-channel flows wbs-premix-… |
+| `modules/Stage.WBSps.ca/rust/stage` | `/api/stage` | the STAGE: a 3D set of sixteen positions, each an MXL receiver summed to mono; where it stands its pan (across L … R, depth front … surround), how tall its level (−60 off … +10 dB); one mix, wbs-stage-mix, 2.0 / 4.0 / 5.1, MASTER |
+| `modules/Stage.WBSps.ca/rust/venues` | `/api/arena`, `/api/stadium`, `/api/studio` | three places mixed like the STAGE, sixteen positions each (where it stands = pan, how tall = level): ARENA in the round (angle = direction, distance from the centre = focus), STADIUM an oval bowl (and distance = lateness, 343 m/s, gliding), STUDIO the live room (across = L … R, depth = how much room reverb); one M477 MASTER each, 2.0 / 4.0 / 5.1, wbs-<place>-mix |
+| `modules/Cart-Library.WBSps.ca/rust` | `/api/carts` | the CARTS rack: the cart library (~/Music/Carts or WBS_CARTS_DIR; WAV, AIFF, FLAC, MP3, AAC / M4A, ALAC, Ogg Vorbis), its playlists (carts.json, SAVE / SAVE AS / DELETE) and eight PL400 four-cart players (PLAY from the top / stop, LOOP, the top screw = next four tracks); one stereo flow each, wbs-carts-pl400-1 … 8 |
+| `modules/COMS.WBSps.ca/rust` | `/api/coms` | the INTERCOM (COMS) rack: M451 talkback, eight M494 lines, two IFBs, the matrix |
+| `modules/Sprockets.WBSps.ca/rust` | `/api/sprockets` | SPROCKETS: the timecode-locked multitrack Broadcast WAVE recorder and player |
 | `apps/ntp` | `/api/ntp` | NTP status, configuration and the log of answers |
 | `apps/nmos` | `/api/nmos` | NMOS IS-04 / AoIP device discovery |
 | `apps/pipeline` | `/api/pipeline*` | the ALSA → PipeWire → MXL → AoIP report |

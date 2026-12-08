@@ -11,9 +11,16 @@
 #
 # `cargo build --release` here builds the host into target/release/ward-beck-audio-tab.
 [workspace]
-members = ["host", "plugin", "apps/*", "utils/*"]
+members = [
+    "host", "plugin", "apps/*", "utils/*",
+    # the XTM modules' own plugins: each repo its face (web/) and its plugin (rust/) together, mounted here as
+    # modules/<repo>/ (user, 2026-12-07: "the rust is a part of the plugin so the gui and the rust go together hand in hand")
+    "modules/COMS.WBSps.ca/rust", "modules/Sprockets.WBSps.ca/rust", "modules/Cart-Library.WBSps.ca/rust",
+    "modules/P160.WBSps.ca/rust", "modules/PreMix.WBSps.ca/rust", "modules/Faders.WBSps.ca/rust",
+    "modules/LTC.WBSps.ca/rust", "modules/Stage.WBSps.ca/rust/stage", "modules/Stage.WBSps.ca/rust/venues",
+]
 # Submodule crates keep their own workspaces and tests.
-exclude = ["PTP", "Generators", "Watermark", "mxl-hands-on", "modules"]
+exclude = ["PTP", "Generators", "Watermark", "mxl-hands-on"]
 resolver = "2"
 
 [workspace.package]
@@ -66,16 +73,16 @@ wbs-bpm = { path = "apps/bpm" }
 wbs-setup = { path = "apps/setup" }
 wbs-inserts = { path = "apps/inserts", package = "wbs-tap-inserts" }
 wbs-racks = { path = "apps/racks" }
-wbs-pods = { path = "apps/pods" }
-wbs-ltc = { path = "apps/ltc" }
-wbs-premix = { path = "apps/premix" }
+wbs-pods = { path = "modules/P160.WBSps.ca/rust" }
+wbs-ltc = { path = "modules/LTC.WBSps.ca/rust" }
+wbs-premix = { path = "modules/PreMix.WBSps.ca/rust" }
 wbs-router = { path = "apps/router" }
-wbs-carts = { path = "apps/carts" }
-wbs-stage = { path = "apps/stage" }
-wbs-venues = { path = "apps/venues" }
-wbs-faders = { path = "apps/faders" }
-wbs-coms = { path = "apps/coms" }
-wbs-sprockets = { path = "apps/sprockets" }
+wbs-carts = { path = "modules/Cart-Library.WBSps.ca/rust" }
+wbs-stage = { path = "modules/Stage.WBSps.ca/rust/stage" }
+wbs-venues = { path = "modules/Stage.WBSps.ca/rust/venues" }
+wbs-faders = { path = "modules/Faders.WBSps.ca/rust" }
+wbs-coms = { path = "modules/COMS.WBSps.ca/rust" }
+wbs-sprockets = { path = "modules/Sprockets.WBSps.ca/rust" }
 wbs-ipmxl = { path = "apps/ipmxl" }
 wbs-discovery = { path = "apps/discovery" }
 wbs-bluetooth = { path = "apps/bluetooth" }

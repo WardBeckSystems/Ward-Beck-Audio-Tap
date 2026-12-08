@@ -30,9 +30,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Generators/ (crate wbs-generators), PTP/ (apkaudio-ptp); mxl-hands-on is large and unused here.
+      # Generators/ (crate wbs-generators), PTP/ (apkaudio-ptp), modules/ (the XTM modules' plugins); mxl-hands-on is large and unused here.
       - name: Fetch the Generators and PTP submodules
-        run: git submodule update --init Generators PTP Watermark
+        run: git submodule update --init Generators PTP Watermark modules
 
       - uses: docker/setup-qemu-action@v3
         with:
