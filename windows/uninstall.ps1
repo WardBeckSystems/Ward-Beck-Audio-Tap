@@ -6,5 +6,11 @@ $dest = Join-Path $env:LOCALAPPDATA 'Ward-Beck\Audio Tap'
 Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue
 Get-Process -Name 'ward-beck-audio-tab' -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Milliseconds 500
+# Firewall rule + browser policy (administrator; skipped if declined)
+$admin = @'
+Get-NetFirewallRule -DisplayName 'Ward-Beck Audio Tap' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+Remove-Item -Force -ErrorAction SilentlyContinue 'HKLM:\SOFTWARE\Policies\Google\Chrome\LocalNetworkAccessAllowedForUrls', 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\LocalNetworkAccessAllowedForUrls'
+'@
+try { Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile', '-EncodedCommand', [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($admin)) } catch {}
 Get-ChildItem $dest -File -ErrorAction SilentlyContinue | Remove-Item -Force
 Write-Host "Ward-Beck Audio Tap removed. Logs kept in $dest\logs"

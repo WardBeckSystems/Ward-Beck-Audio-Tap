@@ -33,6 +33,24 @@ else
   echo "• GStreamer not installed: the ipMXL-67-30-gst twins wait for it (brew install gstreamer, or the runtime .pkg from gstreamer.freedesktop.org)"
 fi
 
+# Firewall + browsers (administrator password once, skipped without a terminal):
+#  - the application firewall lets the Tap take SAP / PTP / AES67 / RTSP from the network;
+#  - a Chrome / Edge / Brave policy lets the Ward-Beck sites reach the Tap on localhost
+#    (Chrome's Local Network Access would otherwise block them until the user allows it).
+SITES=(https://[*.]wbsps.ca https://[*.]ward-beck.ca https://[*.]ward-beck.com)
+FWT=/usr/libexec/ApplicationFirewall/socketfilterfw
+if { sudo -n true 2>/dev/null || { [ -t 0 ] && sudo -v; }; }; then
+  sudo "$FWT" --add "$DEST/ward-beck-audio-tab" >/dev/null && sudo "$FWT" --unblockapp "$DEST/ward-beck-audio-tab" >/dev/null \
+    && echo "✔ Firewall lets the Tap listen" || echo "• Firewall not changed"
+  sudo mkdir -p "/Library/Managed Preferences"
+  for b in com.google.Chrome com.microsoft.Edge com.brave.Browser; do
+    sudo defaults write "/Library/Managed Preferences/$b" LocalNetworkAccessAllowedForUrls -array "${SITES[@]}"
+  done
+  echo "✔ Chrome, Edge and Brave allow the Ward-Beck sites to reach the Tap (restart the browser)"
+else
+  echo "• Firewall / browser policy not set (no password): macOS and Chrome each ask once, choose Allow"
+fi
+
 cat > "$PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

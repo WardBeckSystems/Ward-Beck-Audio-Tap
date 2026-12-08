@@ -23,6 +23,20 @@ if [ -x "$BIN_DIR/ward-beck-audio-tab" ]; then
     "$BIN_DIR/ward-beck-audio-tab" --abandon 2>/dev/null || true
 fi
 
+# Browser policy + firewall rules from the install (sudo; skipped without it)
+for d in /etc/opt/chrome /etc/chromium /etc/chromium-browser /etc/brave /etc/opt/edge; do
+  sudo -n rm -f "$d/policies/managed/ward-beck-audio-tap.json" 2>/dev/null || true
+done
+if command -v ufw >/dev/null; then
+  sudo -n ufw status numbered 2>/dev/null | grep "Ward-Beck Audio Tap" | grep -o '^\[ *[0-9]*' | tr -d '[ ' | sort -rn \
+    | while read -r n; do sudo -n ufw --force delete "$n" >/dev/null 2>&1; done || true
+fi
+if command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then
+  for p in 319/udp 320/udp 5353/udp 9875/udp 9010/tcp 9011/tcp; do sudo -n firewall-cmd --permanent --remove-port="$p" >/dev/null 2>&1 || true; done
+  sudo -n firewall-cmd --permanent --remove-rich-rule='rule family=ipv4 destination address=224.0.0.0/4 port port=5004-65535 protocol=udp accept' >/dev/null 2>&1 || true
+  sudo -n firewall-cmd --reload >/dev/null 2>&1 || true
+fi
+
 # 3. Remove files
 rm -f "$BIN_DIR/ward-beck-audio-tab"
 rm -f "$SERVICE_DIR/ward-beck-audio-tab.service"

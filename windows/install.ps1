@@ -1,8 +1,10 @@
 # Copyright (c) 2026 Ward-Beck Systems (Ward-Beck.com - Ward-Beck.ca). All rights reserved.
 # Ward-Beck Audio Tap for Windows: installs the Tap for this user and starts it at sign-in.
 #   Right-click > Run with PowerShell, or:  powershell -ExecutionPolicy Bypass -File install.ps1
-# Nothing needs administrator rights. Windows Firewall may ask once to let the Tap listen
-# on the network (SAP / PTP / AES67): allow Private networks.
+# Everything installs for this user. One step asks for administrator rights (a single UAC
+# prompt): the firewall rule for the Tap (SAP / PTP / AES67 / RTSP, Private + Domain networks)
+# and the browser policy that lets the Ward-Beck sites reach the Tap on localhost (Chrome's
+# Local Network Access; Chrome and Edge). Declined: Windows Firewall and Chrome each ask once.
 
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -40,6 +42,27 @@ if ($gst) {
   }
 } else {
   Write-Host '- GStreamer not installed: the ipMXL-67-30-gst twins wait for it (runtime installer: gstreamer.freedesktop.org)'
+}
+
+# Firewall + browser policy: both need administrator rights, so one elevated PowerShell does both.
+$sites = @('https://[*.]wbsps.ca', 'https://[*.]ward-beck.ca', 'https://[*.]ward-beck.com')
+$admin = @"
+`$ErrorActionPreference = 'Stop'
+Get-NetFirewallRule -DisplayName 'Ward-Beck Audio Tap' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+New-NetFirewallRule -DisplayName 'Ward-Beck Audio Tap' -Direction Inbound -Program '$exe' -Action Allow -Profile Private,Domain | Out-Null
+foreach (`$k in 'HKLM:\SOFTWARE\Policies\Google\Chrome\LocalNetworkAccessAllowedForUrls', 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\LocalNetworkAccessAllowedForUrls') {
+  New-Item -Force -Path `$k | Out-Null
+  `$i = 1; foreach (`$s in '$($sites -join "','")') { New-ItemProperty -Force -Path `$k -Name "`$i" -Value `$s -PropertyType String | Out-Null; `$i++ }
+}
+"@
+try {
+  $p = Start-Process powershell -Verb RunAs -Wait -PassThru -WindowStyle Hidden `
+    -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($admin))
+  if ($p.ExitCode -eq 0) {
+    Write-Host 'OK Firewall open for the Tap; Chrome and Edge allow the Ward-Beck sites to reach it (restart the browser)'
+  } else { throw "exit $($p.ExitCode)" }
+} catch {
+  Write-Host '- Firewall / browser policy not set (administrator declined): Windows Firewall and Chrome each ask once, choose Allow'
 }
 
 # Start at sign-in, for this user, hidden, restarted if it stops.

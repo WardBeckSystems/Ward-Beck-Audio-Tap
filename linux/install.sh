@@ -64,6 +64,43 @@ else
   echo "• PTP capabilities not granted (no sudo); the Timing tab will show the command"
 fi
 
+# Browsers: Chrome's Local Network Access blocks a public page (xtm.wbsps.ca, ward-beck.ca) from
+# reaching the Tap on localhost until the user allows it. A browser policy allows the Ward-Beck
+# sites up front (Chrome, Chromium, Brave, Edge read /etc/<browser>/policies/managed/*.json).
+LNA_JSON='{ "LocalNetworkAccessAllowedForUrls": ["https://[*.]wbsps.ca", "https://[*.]ward-beck.ca", "https://[*.]ward-beck.com"] }'
+lna_ok=""
+for d in /etc/opt/chrome /etc/chromium /etc/chromium-browser /etc/brave /etc/opt/edge; do
+  [ -d "$d" ] || [ "$d" = /etc/opt/chrome ] || continue
+  if printf '%s\n' "$LNA_JSON" | { sudo -n sh -c "mkdir -p '$d/policies/managed' && cat > '$d/policies/managed/ward-beck-audio-tap.json'" 2>/dev/null \
+       || { [ -t 0 ] && sudo sh -c "mkdir -p '$d/policies/managed' && cat > '$d/policies/managed/ward-beck-audio-tap.json'"; }; }; then
+    lna_ok="$lna_ok ${d##*/}"
+  fi
+done
+if [ -n "$lna_ok" ]; then
+  echo "✔ Browsers allow the Ward-Beck sites to reach the Tap (policy:$lna_ok; restart the browser)"
+else
+  echo "• Browser policy not written (no sudo): Chrome asks once, choose Allow (or Site settings > Local network access)"
+fi
+
+# Firewall: SAP 9875, PTP 319/320, mDNS 5353, RTP (AES67 / ST 2110-30 / ipMXL) and RTSP 9010/9011
+# in from the network. Only touches a firewall that is running.
+fw() { sudo -n "$@" >/dev/null 2>&1 || { [ -t 0 ] && sudo "$@" >/dev/null; }; }
+if command -v ufw >/dev/null && grep -qs "^ENABLED=yes" /etc/ufw/ufw.conf; then
+  fw ufw allow proto udp to any port 319,320,5353,9875 comment 'Ward-Beck Audio Tap' \
+    && fw ufw allow proto udp to 224.0.0.0/4 port 5004:65535 comment 'Ward-Beck Audio Tap RTP' \
+    && fw ufw allow proto tcp to any port 9010,9011 comment 'Ward-Beck Audio Tap RTSP' \
+    && echo "✔ Firewall (ufw) open for the Tap" || echo "• Firewall (ufw) not changed (no sudo)"
+elif command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then
+  ok=1
+  for p in 319/udp 320/udp 5353/udp 9875/udp 9010/tcp 9011/tcp; do
+    fw firewall-cmd --permanent --add-port="$p" || ok=""
+  done
+  fw firewall-cmd --permanent --add-rich-rule='rule family=ipv4 destination address=224.0.0.0/4 port port=5004-65535 protocol=udp accept' || ok=""
+  [ -n "$ok" ] && fw firewall-cmd --reload && echo "✔ Firewall (firewalld) open for the Tap" || echo "• Firewall (firewalld) not changed (no sudo)"
+else
+  echo "✔ No firewall running: nothing to open"
+fi
+
 # 2. Install systemd user service
 mkdir -p "$SERVICE_DIR"
 cp "$HERE/ward-beck-audio-tab.service" "$SERVICE_DIR/ward-beck-audio-tab.service"
