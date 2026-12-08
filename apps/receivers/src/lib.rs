@@ -46,7 +46,7 @@ pub const MAX_CHANNELS: usize = 16;
 pub const FLOW_ID: &str = "wbs-test-point";
 
 /// One receiver per slot, each with its own ring: the test point (slot 0) clips onto
-/// anything; the router's dedicated network and MoIP inputs (slots 1, 2) and the RX-8's eight (rx1-rx8)
+/// anything; the router's dedicated network and MoIP inputs (slots 1, 2) and the sixteen lines (rx1-rx16)
 /// receive RTP or MXL streams.
 pub struct Slot {
     pub name: &'static str,
@@ -56,7 +56,7 @@ pub struct Slot {
     pub title: &'static str,
     pub kind: &'static str,
 }
-pub const SLOTS: [Slot; 11] = [
+pub const SLOTS: [Slot; 19] = [
     Slot { name: "testpoint", flow_id: FLOW_ID, fold_flow_id: "", title: "TEST POINT", kind: "testpoint" },
     Slot {
         name: "network",
@@ -76,6 +76,15 @@ pub const SLOTS: [Slot; 11] = [
     Slot { name: "rx6", flow_id: "wbs-rx6", fold_flow_id: "wbs-rx6-ams81", title: "RX 6", kind: "receiver" },
     Slot { name: "rx7", flow_id: "wbs-rx7", fold_flow_id: "wbs-rx7-ams81", title: "RX 7", kind: "receiver" },
     Slot { name: "rx8", flow_id: "wbs-rx8", fold_flow_id: "wbs-rx8-ams81", title: "RX 8", kind: "receiver" },
+    // the second rack (user, 2026-12-08: "I would like the ability to receive", "16... so 8 and 8"): eight more
+    Slot { name: "rx9", flow_id: "wbs-rx9", fold_flow_id: "wbs-rx9-ams81", title: "RX 9", kind: "receiver" },
+    Slot { name: "rx10", flow_id: "wbs-rx10", fold_flow_id: "wbs-rx10-ams81", title: "RX 10", kind: "receiver" },
+    Slot { name: "rx11", flow_id: "wbs-rx11", fold_flow_id: "wbs-rx11-ams81", title: "RX 11", kind: "receiver" },
+    Slot { name: "rx12", flow_id: "wbs-rx12", fold_flow_id: "wbs-rx12-ams81", title: "RX 12", kind: "receiver" },
+    Slot { name: "rx13", flow_id: "wbs-rx13", fold_flow_id: "wbs-rx13-ams81", title: "RX 13", kind: "receiver" },
+    Slot { name: "rx14", flow_id: "wbs-rx14", fold_flow_id: "wbs-rx14-ams81", title: "RX 14", kind: "receiver" },
+    Slot { name: "rx15", flow_id: "wbs-rx15", fold_flow_id: "wbs-rx15-ams81", title: "RX 15", kind: "receiver" },
+    Slot { name: "rx16", flow_id: "wbs-rx16", fold_flow_id: "wbs-rx16-ams81", title: "RX 16", kind: "receiver" },
 ];
 pub const TEST_POINT: usize = 0;
 
@@ -1627,7 +1636,7 @@ mod tests {
         assert_eq!(slot_named("moip"), Some(2));
         assert_eq!(slot_of_flow("wbs-moip-rx"), Some(2));
         // the RX-8's eight, each with its own AMS-81 fold-down
-        assert_eq!((slot_named("rx1"), slot_named("rx8")), (Some(3), Some(10)));
+        assert_eq!((slot_named("rx1"), slot_named("rx8"), slot_named("rx16")), (Some(3), Some(10), Some(18)));
         assert_eq!(slot_of_fold("wbs-rx8-ams81"), Some(10));
         let tp = TestPoint::new(1, "aoip", "studio", "");
         lock(&tp.st).ring = Some(TapRing::new(2, 48, 48000, 0.0));
