@@ -4,7 +4,7 @@
 //!
 //! A module reads the flow it is given (any domain, 1 … 64 channels, any rate) and writes its own flow with as
 //! many channels at the same rate, labelled after its source: `<source>.Filtered` (M404, M464),
-//! `<source>.Equalized` (M462, M462A, M462B), `<source>.Compressed` (M466), `<source>.Gated` (M467). A module can
+//! `<source>.Equalized` (M462, M462A, M462B), `<source>.Compressed` (M466), `<source>.Denoised` (M466S), `<source>.Gated` (M467). A module can
 //! take another module's flow, so modules chain. Dynamics are linked: one detector over every channel.
 //!
 //! GET  /api/racks                        every rack module: source, channels, settings, meters, in / out peaks
@@ -36,6 +36,7 @@ fn word(model: &str) -> &'static str {
     match model {
         "M404" | "M464" => "Filtered",
         "M466" => "Compressed",
+        "M466S" => "Denoised",
         "M467" => "Gated",
         _ => "Equalized",
     }
