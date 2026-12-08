@@ -4,7 +4,7 @@
 (Windows 10/11 x64) · newest build: [nightly](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/download/nightly/ward-beck-audio-tap-windows.zip)
 
 1. Unzip.
-2. Right-click `install.ps1` › **Run with PowerShell** (no administrator rights needed).
+2. Right-click `install.ps1` › **Run with PowerShell**.
 3. Accept the one administrator prompt: it opens Windows Firewall for the Tap (Private and Domain networks: SAP, PTP, AES67, RTSP) and sets a Chrome / Edge policy so xtm.wbsps.ca and ward-beck.ca may reach the Tap on localhost (Chrome's Local Network Access). Declined: Windows Firewall and Chrome each ask once; choose Allow.
 
 The Tap installs to `%LOCALAPPDATA%\Ward-Beck\Audio Tap` and starts at sign-in (Task Scheduler:
