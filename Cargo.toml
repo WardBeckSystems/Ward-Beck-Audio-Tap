@@ -16,7 +16,7 @@ members = [
     # the XTM modules' own plugins: each repo its face (web/) and its plugin (rust/) together, mounted here as
     # modules/<repo>/ (user, 2026-12-07: "the rust is a part of the plugin so the gui and the rust go together hand in hand")
     "modules/COMS.WBSps.ca/rust", "modules/Sprockets.WBSps.ca/rust", "modules/Cart-Library.WBSps.ca/rust",
-    "modules/P160.WBSps.ca/rust", "modules/PreMix.WBSps.ca/rust", "modules/Faders.WBSps.ca/rust",
+    "modules/P160.WBSps.ca/rust", "modules/PreMix.WBSps.ca/rust", "modules/Faders.WBSps.ca/rust", "modules/A566.WBSps.ca/rust",
     "modules/LTC.WBSps.ca/rust", "modules/Stage.WBSps.ca/rust/stage", "modules/Stage.WBSps.ca/rust/venues",
     "modules/Distribution.WBSps.ca/rust", "modules/Microcom-Simulator/rust",
     "modules/Monitor.WBSps.ca/rust/headphones", "modules/Monitor.WBSps.ca/rust/bluetooth",
@@ -84,6 +84,7 @@ wbs-carts = { path = "modules/Cart-Library.WBSps.ca/rust" }
 wbs-stage = { path = "modules/Stage.WBSps.ca/rust/stage" }
 wbs-venues = { path = "modules/Stage.WBSps.ca/rust/venues" }
 wbs-faders = { path = "modules/Faders.WBSps.ca/rust" }
+wbs-a566 = { path = "modules/A566.WBSps.ca/rust" }
 wbs-coms = { path = "modules/COMS.WBSps.ca/rust" }
 wbs-sprockets = { path = "modules/Sprockets.WBSps.ca/rust" }
 wbs-ipmxl = { path = "apps/ipmxl" }

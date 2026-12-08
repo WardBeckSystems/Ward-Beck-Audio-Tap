@@ -43,3 +43,6 @@
 [submodule "modules/Monitor.WBSps.ca"]
 	path = modules/Monitor.WBSps.ca
 	url = https://github.com/WardBeckSystems/Monitor.WBSps.ca.git
+[submodule "modules/A566.WBSps.ca"]
+	path = modules/A566.WBSps.ca
+	url = https://github.com/WardBeckSystems/A566.WBSps.ca.git
