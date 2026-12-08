@@ -153,6 +153,7 @@ pub fn parse_chrony_tracking(csv: &str) -> Map<String, Value> {
     let secs = |s: &str| s.parse::<f64>().ok();
     let us = |s: &str| secs(s).map(|v| format!("{:+.0}us", v * 1e6));
     m.insert("server".into(), json!(f[1]));
+    m.insert("server_name".into(), json!(f[1])); // the source chrony follows, as its sources list names it
     m.insert("stratum".into(), json!(f[2]));
     m.insert("ref_time".into(), json!(f[3])); // changes on every update the server sends
     m.insert("offset".into(), json!(us(f[4])));
@@ -287,6 +288,8 @@ pub fn status() -> Value {
         "timezone": tz,
         "status": {
             "server": pick("server"),
+            // the name the clock asked for (the IP above is what it resolved to): the XTM lights that server's NTP-RX
+            "server_name": if server.is_empty() { Value::Null } else { json!(server) },
             "stratum": pick("stratum"),
             "offset": pick("offset"),
             "delay": pick("delay"),
