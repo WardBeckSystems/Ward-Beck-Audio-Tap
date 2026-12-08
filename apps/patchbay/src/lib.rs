@@ -675,8 +675,40 @@ pub fn wbs_module_ids(mods_out: &str) -> Vec<i64> {
     ids
 }
 
+/// Where the desktop's sound output, as picked while the TAP ran, is kept across a restart.
+fn chosen_sink_file() -> std::path::PathBuf {
+    wbs_log::log_path().with_file_name("default_sink.txt")
+}
+
+/// The sound output picked while the TAP's sinks are up, kept for the next start (user, 2026-12-07: "the reboot of the
+/// tap moves my audio out"): a restart puts it back rather than forcing "To Tap". Nothing kept when the TAP's sinks are
+/// not up (that default is the desktop's own, not a pick among the TAP's).
+fn keep_chosen_sink() {
+    if cfg!(test) {
+        return;
+    }
+    let (_, sinks_out, _) = run_cmd(&["pactl", "list", "short", "sinks"]);
+    let up = tab_lines(&sinks_out).iter().any(|p| p.len() >= 2 && WBS_SINKS.iter().any(|(n, _, _)| *n == p[1]));
+    let def = run_cmd(&["pactl", "get-default-sink"]).1.trim().to_string();
+    if up && !def.is_empty() {
+        let _ = std::fs::write(chosen_sink_file(), &def);
+    }
+}
+
+/// The output kept by keep_chosen_sink, if that sink is there now; else the TAP's input ("To Tap").
+fn chosen_sink() -> String {
+    let kept = std::fs::read_to_string(chosen_sink_file()).unwrap_or_default().trim().to_string();
+    let (_, sinks_out, _) = run_cmd(&["pactl", "list", "short", "sinks"]);
+    if !kept.is_empty() && tab_lines(&sinks_out).iter().any(|p| p.len() >= 2 && p[1] == kept) {
+        kept
+    } else {
+        "wbs_input_bus".to_string()
+    }
+}
+
 /// Complete teardown: restores the hardware default sink, stops generators, unloads all wbs_ modules.
 pub fn abandon_ship() {
+    keep_chosen_sink();
     stop_test_tone();
     let _ = guard(|| services::aes67().stop_all());
     let _ = guard(|| services::discovery().stop_all());
@@ -918,8 +950,10 @@ pub fn full_restart() {
         load_module(&null_sink_args(name, desc, nick));
     }
 
-    run_mut(&["pactl", "set-default-sink", "wbs_input_bus"]);
-    move_all_streams_to("wbs_input_bus");
+    // the output picked before the restart, else "To Tap"
+    let out = chosen_sink();
+    run_mut(&["pactl", "set-default-sink", &out]);
+    move_all_streams_to(&out);
     refresh_sources();
     set_selected_source("wbs_input_bus.monitor");
     apply_routes();
