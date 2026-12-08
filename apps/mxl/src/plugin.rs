@@ -32,6 +32,25 @@ fn rings(query: &str) -> RouteResult {
         if let Some(a) = o.get_mut("flows").and_then(|f| f.as_array_mut()) {
             a.extend(others.into_iter().filter(py::truthy));
         }
+        // Lazy flow (user, 2026-12-07: "lazy load... = lazy flow", "the request for the flow has to be made"): with
+        // full=<id>,<id>… only the flows named carry their min/max bins (the rings an eye draws); every other flow
+        // keeps its heads and peak / RMS only (what a transmitter's bars need). No full=: every flow whole, as before.
+        if let Some(full) = query.split('&').find_map(|kv| kv.strip_prefix("full=")) {
+            let want: Vec<String> = wbs_plugin::reply::unquote_plus(full).split(',').filter(|s| !s.is_empty()).map(str::to_string).collect();
+            if let Some(a) = o.get_mut("flows").and_then(|f| f.as_array_mut()) {
+                for f in a.iter_mut() {
+                    if want.iter().any(|w| f["flow_id"].as_str() == Some(w.as_str())) {
+                        continue;
+                    }
+                    if let Some(chs) = f.get_mut("channels").and_then(|c| c.as_array_mut()) {
+                        for c in chs.iter_mut().filter_map(|c| c.as_object_mut()) {
+                            c.remove("min");
+                            c.remove("max");
+                        }
+                    }
+                }
+            }
+        }
         o.insert("test_point".into(), rx.test_point_status());
         o.insert("receivers".into(), rx.receivers_status());
     }
