@@ -19,6 +19,7 @@ members = [
     "modules/P160.WBSps.ca/rust", "modules/PreMix.WBSps.ca/rust", "modules/Faders.WBSps.ca/rust",
     "modules/LTC.WBSps.ca/rust", "modules/Stage.WBSps.ca/rust/stage", "modules/Stage.WBSps.ca/rust/venues",
     "modules/Distribution.WBSps.ca/rust", "modules/Microcom-Simulator/rust",
+    "modules/Monitor.WBSps.ca/rust/headphones", "modules/Monitor.WBSps.ca/rust/bluetooth",
 ]
 # Submodule crates keep their own workspaces and tests.
 exclude = ["PTP", "Generators", "Watermark", "mxl-hands-on"]
@@ -64,7 +65,7 @@ wbs-aoip = { path = "apps/aoip", default-features = false }
 wbs-aes67 = { path = "apps/aes67" }
 wbs-ntp = { path = "apps/ntp" }
 wbs-hardware = { path = "apps/hardware" }
-wbs-headphones = { path = "apps/headphones" }
+wbs-headphones = { path = "modules/Monitor.WBSps.ca/rust/headphones" }
 wbs-nmos = { path = "apps/nmos" }
 wbs-cbc = { path = "apps/cbc" }
 wbs-pipeline = { path = "apps/pipeline" }
@@ -87,7 +88,7 @@ wbs-coms = { path = "modules/COMS.WBSps.ca/rust" }
 wbs-sprockets = { path = "modules/Sprockets.WBSps.ca/rust" }
 wbs-ipmxl = { path = "apps/ipmxl" }
 wbs-discovery = { path = "apps/discovery" }
-wbs-bluetooth = { path = "apps/bluetooth" }
+wbs-bluetooth = { path = "modules/Monitor.WBSps.ca/rust/bluetooth" }
 wbs-microcom = { path = "modules/Microcom-Simulator/rust" }
 wbs-dist = { path = "modules/Distribution.WBSps.ca/rust" }
 # The Ward-Beck module DSPs (M404, M462, M462A, M462B, M464, M466, M467), one face over each module's own DSP crate:

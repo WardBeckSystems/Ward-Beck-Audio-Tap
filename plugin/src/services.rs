@@ -245,7 +245,7 @@ pub trait Hardware: Send + Sync {
 }
 slot!(Hardware, hardware, provide_hardware, HARDWARE, NoHardware);
 
-/// Headphones on Cue/HP and every hardware output's M475A monitor (apps/headphones).
+/// Headphones on Cue/HP and every hardware output's M475A monitor (Monitor.WBSps.ca rust/headphones).
 pub trait Headphones: Send + Sync {
     /// Does an output's M475A listen to `bus` (it carries what a HW OUT link from it would)?
     fn feeds_from(&self, _bus: &str) -> bool {
