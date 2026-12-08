@@ -39,10 +39,10 @@
 //!                      {"import": .r2s text}               wrapped streams from a list
 //! WBS_DRY_RUN=1: it listens but announces nothing (WBS_DISCOVERY_LIVE=1 announces anyway).
 
-pub mod dist;
 pub mod nmos;
 pub mod plugin;
-pub mod sdp;
+/// the SDP helpers, a utility since DISTRIBUTION writes SDPs too
+pub use wbs_sdp as sdp;
 pub use plugin::plug;
 
 use mdns_sd::{DaemonEvent, ServiceDaemon, ServiceEvent, ServiceInfo};
@@ -216,15 +216,18 @@ struct State {
     auto: Auto,
     events: VecDeque<(f64, String)>,
     next_id: u64,
-    /// DISTRIBUTION's DAs (dist.rs)
-    das: std::collections::BTreeMap<String, dist::Da>,
+    /// the wrapped streams other plugins want announced (DISTRIBUTION's DA outputs: owner "dist"), as they last said
+    owned: Vec<Owned>,
+    /// the DAs as discovery.json kept them before DISTRIBUTION had its own file: written back untouched, so it can
+    /// still take them over (Distribution.WBSps.ca rust/)
+    legacy_dist: Value,
 }
 
 fn state() -> MutexGuard<'static, State> {
     static S: OnceLock<Mutex<State>> = OnceLock::new();
     S.get_or_init(|| {
-        let (wrapped, auto, next_id, das) = load();
-        Mutex::new(State { wild: Vec::new(), wrapped, auto, events: VecDeque::new(), next_id, das })
+        let (wrapped, auto, next_id, legacy_dist) = load();
+        Mutex::new(State { wild: Vec::new(), wrapped, auto, events: VecDeque::new(), next_id, owned: Vec::new(), legacy_dist })
     })
     .lock()
     .unwrap_or_else(|e| e.into_inner())
@@ -244,9 +247,9 @@ fn save_path() -> std::path::PathBuf {
     std::env::var("WBS_DISCOVERY_FILE").map(Into::into).unwrap_or_else(|_| wbs_log::log_path().with_file_name("discovery.json"))
 }
 
-fn load() -> (Vec<Wrapped>, Auto, u64, std::collections::BTreeMap<String, dist::Da>) {
-    let Ok(t) = std::fs::read_to_string(save_path()) else { return (Vec::new(), Auto::default(), 1, Default::default()) };
-    let Ok(v) = serde_json::from_str::<Value>(&t) else { return (Vec::new(), Auto::default(), 1, Default::default()) };
+fn load() -> (Vec<Wrapped>, Auto, u64, Value) {
+    let Ok(t) = std::fs::read_to_string(save_path()) else { return (Vec::new(), Auto::default(), 1, Value::Null) };
+    let Ok(v) = serde_json::from_str::<Value>(&t) else { return (Vec::new(), Auto::default(), 1, Value::Null) };
     let b = |v: &Value, k: &str| v.get(k).and_then(|x| x.as_bool()).unwrap_or(false);
     let auto = Auto { sap: b(&v["auto"], "sap"), ravenna: b(&v["auto"], "ravenna"), local: b(&v["auto"], "local") };
     let wrapped: Vec<Wrapped> = v["wrapped"]
@@ -278,11 +281,11 @@ fn load() -> (Vec<Wrapped>, Auto, u64, std::collections::BTreeMap<String, dist::
         })
         .unwrap_or_default();
     let next = v["next_id"].as_u64().unwrap_or(1).max(wrapped.len() as u64 + 1);
-    (wrapped, auto, next, dist::load(&v["dist"]))
+    (wrapped, auto, next, v["dist"].clone())
 }
 
 fn save(st: &State) {
-    let v = json!({
+    let mut v = json!({
         "auto": {"sap": st.auto.sap, "ravenna": st.auto.ravenna, "local": st.auto.local},
         "next_id": st.next_id,
         // AUTO's own wraps follow their sources and are not kept
@@ -290,8 +293,10 @@ fn save(st: &State) {
             "id": w.id, "name": w.name, "from": w.from, "rtsp_source": w.rtsp_source, "sdp": w.sdp,
             "sap": w.sap, "ravenna": w.ravenna, "nmos": w.nmos, "version": w.version,
         })).collect::<Vec<_>>(),
-        "dist": dist::save_json(&st.das),
     });
+    if !st.legacy_dist.is_null() {
+        v["dist"] = st.legacy_dist.clone();
+    }
     if let Err(e) = std::fs::write(save_path(), serde_json::to_string_pretty(&v).unwrap_or_default()) {
         wbs_log::warn("Discovery", &format!("save {}: {e}", save_path().display()));
     }
@@ -478,7 +483,7 @@ pub(crate) fn announce_off() -> bool {
 
 /// This machine's name, for the node.
 pub(crate) fn host_name() -> String {
-    mdns_host().trim_end_matches(".local.").to_string()
+    sdp::host_name()
 }
 
 /// Want SAP / RAVENNA for wrapped stream `i` on or off, then put the wire right.
@@ -870,14 +875,7 @@ fn browser(ty: &'static str, protocol: &'static str) {
 }
 
 pub(crate) fn mdns_host() -> String {
-    let raw = std::env::var("HOSTNAME")
-        .or_else(|_| std::env::var("COMPUTERNAME"))
-        .ok()
-        .or_else(|| std::fs::read_to_string("/etc/hostname").ok())
-        .unwrap_or_default();
-    let h: String = raw.trim().split('.').next().unwrap_or("").chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
-    let h = h.trim_matches('-');
-    format!("{}.local.", if h.is_empty() { "ward-beck-tap" } else { h })
+    sdp::mdns_host()
 }
 
 fn bonjour_register(w: &mut Wrapped) {
@@ -1020,6 +1018,124 @@ pub fn auto_wanted(wild: &[Wild], wrapped: &[Wrapped], auto: Auto, now: f64) -> 
 }
 
 /// When the announcer started (saved streams wait SAP_WAIT after it).
+// ---- streams other plugins own (DISTRIBUTION's DA outputs) ----
+
+/// A wrapped stream another plugin wants announced: its id ("DA.2/3"), the name it wants, the SDP named so.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Owned {
+    pub owner: String,
+    pub id: String,
+    pub name: String,
+    /// the stream it is a copy of (a wild key, "mine:<flow>"), and that stream's name (for the log)
+    pub from: String,
+    pub src: String,
+    pub sdp: String,
+    pub sap: bool,
+    pub ravenna: bool,
+    pub nmos: bool,
+}
+
+impl Owned {
+    fn from_json(owner: &str, v: &Value) -> Option<Owned> {
+        let s = |k: &str| v[k].as_str().unwrap_or_default().to_string();
+        let b = |k: &str| v[k].as_bool().unwrap_or(false);
+        Some(Owned { owner: owner.to_string(), id: v["id"].as_str()?.to_string(), name: s("name"), from: s("from"), src: s("src"), sdp: v["sdp"].as_str()?.to_string(), sap: b("sap"), ravenna: b("ravenna"), nmos: b("nmos") })
+    }
+}
+
+/// The streams heard with an SDP, by name: what a DA can take.
+pub fn sources() -> Vec<Value> {
+    let st = state();
+    let mut v: Vec<&Wild> = st.wild.iter().filter(|w| w.sdp.is_some()).collect();
+    v.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.protocol.cmp(b.protocol)));
+    v.into_iter().map(|w| json!({"key": w.key, "name": w.name, "protocol": w.protocol, "sdp": w.sdp})).collect()
+}
+
+/// `owner`'s streams are these now: made, renamed, re-announced, withdrawn.
+pub fn put_owned(owner: &str, outs: &[Value]) {
+    let mut st = state();
+    st.owned.retain(|o| o.owner != owner);
+    let new: Vec<Owned> = outs.iter().filter_map(|v| Owned::from_json(owner, v)).collect();
+    st.owned.extend(new);
+    let ready = started().is_some_and(|t| now_f64() - t >= SAP_WAIT);
+    sync_owned(&mut st, ready);
+}
+
+/// How `owner`'s streams stand on the wire, by id.
+pub fn owned_status(owner: &str) -> Value {
+    let st = state();
+    Value::Object(
+        st.wrapped
+            .iter()
+            .filter(|w| w.dist.as_deref() == Some(owner))
+            .map(|w| {
+                (w.id.clone(), json!({
+                    "name": w.name, "on_sap": w.sap_sent, "on_ravenna": w.mdns.is_some(), "on_nmos": w.nmos && nmos::live(),
+                    "double": w.dup, "error": w.error, "sdp": w.sdp,
+                }))
+            })
+            .collect(),
+    )
+}
+
+/// Bring the owned wrapped streams in line with what their owners asked. `ready`: past the start-up SAP wait (only
+/// then is anything put on the wire). An owned stream is never a "double" of its own source (doubles()).
+fn sync_owned(st: &mut State, ready: bool) {
+    let gone: Vec<usize> = st
+        .wrapped
+        .iter()
+        .enumerate()
+        .filter(|(_, w)| w.dist.as_ref().is_some_and(|o| !st.owned.iter().any(|x| &x.owner == o && x.id == w.id)))
+        .map(|(i, _)| i)
+        .rev()
+        .collect();
+    for i in gone {
+        remove_wrapped(st, i);
+    }
+    let want = st.owned.clone();
+    for o in want {
+        let name = unique_name(st, &o.name, Some(&o.id));
+        let sdp_now = if name == o.name { o.sdp.clone() } else { sdp::rename(&o.sdp, &name) };
+        let i = match st.wrapped.iter().position(|w| w.id == o.id) {
+            Some(i) => i,
+            None => {
+                st.wrapped.push(Wrapped {
+                    id: o.id.clone(), name: name.clone(), from: o.from.clone(), rtsp_source: None, sdp: sdp_now.clone(),
+                    sap: false, ravenna: false, nmos: false, nmos_at: now_f64(), auto: false, version: 0, mdns: None,
+                    sap_sent: false, dup: None, error: None, dist: Some(o.owner.clone()),
+                });
+                event(st, format!("{}: {name} (the stream of {})", o.id.replace('/', " OUT "), o.src));
+                st.wrapped.len() - 1
+            }
+        };
+        if st.wrapped[i].name != name {
+            // a new name is a new announcement: the old one withdrawn first
+            set_announce(st, i, Some(false), Some(false));
+            st.wrapped[i].name = name.clone();
+            st.wrapped[i].version = st.wrapped[i].version.wrapping_add(1);
+            st.wrapped[i].nmos_at = now_f64();
+        }
+        if st.wrapped[i].sdp != sdp_now {
+            // the source changed: the SAP announcement goes again under a new version (RTSP serves the new one)
+            if st.wrapped[i].sap_sent {
+                let w = st.wrapped[i].clone();
+                send_sap(&w, true);
+                st.wrapped[i].sap_sent = false;
+            }
+            st.wrapped[i].sdp = sdp_now;
+            st.wrapped[i].version = st.wrapped[i].version.wrapping_add(1);
+            st.wrapped[i].nmos_at = now_f64();
+            st.wrapped[i].from = o.from.clone();
+        }
+        st.wrapped[i].sap = o.sap;
+        st.wrapped[i].ravenna = o.ravenna;
+        if ready {
+            reconcile(st, i);
+            set_nmos(st, i, o.nmos);
+        }
+    }
+}
+
 static STARTED: OnceLock<f64> = OnceLock::new();
 pub(crate) fn started() -> Option<f64> {
     STARTED.get().copied()
@@ -1031,10 +1147,9 @@ fn announcer() {
     while !wbs_common::is_shutting_down() {
         std::thread::sleep(Duration::from_secs(1));
         let now = now_f64();
-        let mine = dist::mine_sources();
         let mut st = state();
-        // DISTRIBUTION: the DAs' outputs follow their sources
-        dist::sync(&mut st, mine, now - started >= SAP_WAIT);
+        // the owned streams (DISTRIBUTION's DA outputs) kept on the wire as their owners last asked
+        sync_owned(&mut st, now - started >= SAP_WAIT);
         // AUTO: wrap what should be, drop AUTO wraps whose source went away
         let want = auto_wanted(&st.wild, &st.wrapped, st.auto, now);
         for (key, sap, rav) in want {
@@ -1125,6 +1240,27 @@ pub fn start() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_owned_copy_is_not_a_double_of_its_source() {
+        // a DA output (DISTRIBUTION, owner "dist"): the source's stream under its own session and name
+        const SRC: &str = "v=0\r\no=- 1234 7 IN IP4 10.0.0.9\r\ns=32ME STREAM\r\nc=IN IP4 239.1.1.1/32\r\nt=0 0\r\nm=audio 5004 RTP/AVP 97\r\na=rtpmap:97 L24/48000/8\r\n";
+        let src = Wild {
+            key: "sap:10.0.0.9#0001".into(), protocol: "sap", name: "32ME STREAM".into(), origin_ip: "10.0.0.9".into(), port: None,
+            sdp: Some(SRC.into()), rtsp: None, first_seen: 0.0, last_seen: 0.0, error: None,
+        };
+        let copy = sdp::rename(&SRC.replace("o=- 1234 ", "o=- 99887766 "), "STUDIO A");
+        let w = Wrapped {
+            id: "DA/1".into(), name: "STUDIO A".into(), from: src.key.clone(), rtsp_source: None, sdp: copy,
+            sap: true, ravenna: true, nmos: false, nmos_at: 0.0, auto: false, version: 0, mdns: None, sap_sent: false, dup: None, error: None, dist: Some("dist".into()),
+        };
+        assert_eq!(doubles(&w, std::slice::from_ref(&src)), (None, None));
+        // a RAVENNA name someone else has is still taken
+        let mut r = src.clone();
+        r.protocol = "ravenna";
+        r.name = "STUDIO A".into();
+        assert!(doubles(&w, &[r]).1.is_some());
+    }
 
     fn wild(key: &str, protocol: &'static str, group: &str, first: f64) -> Wild {
         Wild {

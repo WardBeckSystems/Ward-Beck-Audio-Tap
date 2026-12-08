@@ -47,6 +47,8 @@ fn plug_all() {
     wbs_ipmxl::plug();
     wbs_aes67::plug();
     wbs_discovery::plug();
+    // DISTRIBUTION after Discovery: it announces its DAs' outputs through Discovery's service
+    wbs_dist::plug();
     wbs_bluetooth::plug();
     wbs_microcom::plug();
     wbs_cbc::plug();

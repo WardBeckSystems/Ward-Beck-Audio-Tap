@@ -384,5 +384,16 @@ pub trait Discovery: Send + Sync {
     fn stop_all(&self) -> Vec<String> {
         Vec::new()
     }
+    /// The streams heard on the network with an SDP, by name: `[{key, name, protocol, sdp}]` (what a DA can take).
+    fn sources(&self) -> Vec<Value> {
+        Vec::new()
+    }
+    /// Announce exactly these wrapped streams for `owner` (DISTRIBUTION: "dist"), withdrawing its others:
+    /// `[{id, name, from, src, sdp, sap, ravenna, nmos}]`, `sdp` already named `name` (a name taken is made unique).
+    fn put_owned(&self, _owner: &str, _outs: Vec<Value>) {}
+    /// How `owner`'s wrapped streams stand: `{id: {name, on_sap, on_ravenna, on_nmos, double, error, sdp}}`.
+    fn owned(&self, _owner: &str) -> Value {
+        Value::Object(Map::new())
+    }
 }
 slot!(Discovery, discovery, provide_discovery, DISCOVERY, NoDiscovery);

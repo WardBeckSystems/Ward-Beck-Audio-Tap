@@ -1,6 +1,7 @@
 // Copyright (c) 2016 Tony Kuzub. All rights reserved. Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca). Distribution and reuse, in part or in any form, is strictly frowned upon; usage and permissions: 1@like.audio
 //! SDP homogenization, SAP packets and the RTSP client and server pieces Discovery
-//! needs: one form for every stream, whatever announced it.
+//! needs: one form for every stream, whatever announced it. A utility (crate wbs-sdp) since DISTRIBUTION, its own
+//! plugin now (Distribution.WBSps.ca rust/), writes SDPs too.
 
 /// Line order a Dante receiver accepts (RAV2SAP's "DoSDPSort"): session lines v o s i u
 /// e p c b t r z k a, then each media block as m, i, c, b, then recvonly / sendonly,
@@ -285,6 +286,23 @@ pub fn split_r2s(text: &str) -> Vec<String> {
 
 pub fn join_r2s(sdps: &[String]) -> String {
     sdps.iter().map(|s| s.trim_end().to_string()).collect::<Vec<_>>().join("\r\n### ### ###\r\n") + "\r\n"
+}
+
+/// This host's mDNS name ("studio-pc.local."): the hostname's first label, anything not a letter or digit a dash.
+pub fn mdns_host() -> String {
+    let raw = std::env::var("HOSTNAME")
+        .or_else(|_| std::env::var("COMPUTERNAME"))
+        .ok()
+        .or_else(|| std::fs::read_to_string("/etc/hostname").ok())
+        .unwrap_or_default();
+    let h: String = raw.trim().split('.').next().unwrap_or("").chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    let h = h.trim_matches('-');
+    format!("{}.local.", if h.is_empty() { "ward-beck-tap" } else { h })
+}
+
+/// The host's name without ".local." (what the session ids of wrapped streams are hashed from).
+pub fn host_name() -> String {
+    mdns_host().trim_end_matches(".local.").to_string()
 }
 
 #[cfg(test)]

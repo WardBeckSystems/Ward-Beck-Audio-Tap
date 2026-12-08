@@ -1,5 +1,6 @@
 // Copyright (c) 2016 Tony Kuzub. All rights reserved. Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca). Distribution and reuse, in part or in any form, is strictly frowned upon; usage and permissions: 1@like.audio
-//! Discovery plugs in /api/discovery (and /api/discovery/export), DISTRIBUTION's /api/dist, and starts its listeners.
+//! Discovery plugs in /api/discovery (and /api/discovery/export) and starts its listeners; it announces the streams
+//! other plugins own (DISTRIBUTION's DA outputs) through its service.
 
 use serde_json::Value;
 use wbs_plugin::reply::loads_obj;
@@ -18,14 +19,12 @@ impl Plugin for Discovery {
         match path {
             "/api/discovery" => Some(Ok(json_reply(&crate::status()))),
             "/api/discovery/export" => Some(Ok(json_reply(&serde_json::json!({"r2s": crate::export()})))),
-            "/api/dist" => Some(Ok(json_reply(&crate::dist::status()))),
             _ => None,
         }
     }
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         match path {
             "/api/discovery" => Some(loads_obj(body).and_then(|d| crate::control(&d)).map(|v| json_reply(&v))),
-            "/api/dist" => Some(loads_obj(body).and_then(|d| crate::dist::control(&d)).map(|v| json_reply(&v))),
             _ => None,
         }
     }
@@ -37,6 +36,15 @@ impl services::Discovery for Discovery {
     }
     fn stop_all(&self) -> Vec<String> {
         crate::stop_all()
+    }
+    fn sources(&self) -> Vec<Value> {
+        crate::sources()
+    }
+    fn put_owned(&self, owner: &str, outs: Vec<Value>) {
+        crate::put_owned(owner, &outs)
+    }
+    fn owned(&self, owner: &str) -> Value {
+        crate::owned_status(owner)
     }
 }
 

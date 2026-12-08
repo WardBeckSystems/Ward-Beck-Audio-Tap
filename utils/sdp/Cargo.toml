@@ -1,0 +1,9 @@
+[package]
+name = "wbs-sdp"
+description = "SDP homogenization, SAP packets, RTSP pieces and the host's mDNS name: shared by Discovery and DISTRIBUTION"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]

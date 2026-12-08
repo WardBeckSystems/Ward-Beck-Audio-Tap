@@ -1020,6 +1020,7 @@ dependencies = [
  "wbs-coms",
  "wbs-diagnostics",
  "wbs-discovery",
+ "wbs-dist",
  "wbs-faders",
  "wbs-hardware",
  "wbs-headphones",
@@ -1172,7 +1173,19 @@ dependencies = [
  "wbs-log",
  "wbs-net",
  "wbs-plugin",
+ "wbs-sdp",
  "wbs-sys",
+]
+
+[[package]]
+name = "wbs-dist"
+version = "26.12.7"
+dependencies = [
+ "serde_json",
+ "wbs-common",
+ "wbs-log",
+ "wbs-plugin",
+ "wbs-sdp",
 ]
 
 [[package]]
@@ -1473,6 +1486,10 @@ dependencies = [
  "wbs-plugin",
  "wbs-rackio",
 ]
+
+[[package]]
+name = "wbs-sdp"
+version = "26.12.7"
 
 [[package]]
 name = "wbs-setup"
