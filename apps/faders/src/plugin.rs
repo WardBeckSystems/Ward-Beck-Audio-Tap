@@ -76,7 +76,7 @@ fn hop(flow: &str) -> Option<wbs_plugin::path::Hop> {
         let n = c["ch"].as_u64().unwrap_or(0);
         let name = format!("M470F {} {n}", if c["stereo"].as_bool().unwrap_or(false) { "ST" } else { "CH" });
         let lvl = c["level_db"].as_f64().unwrap_or(0.0);
-        let fader = if lvl <= -16.0 { "fader OFF".to_string() } else { format!("fader {lvl:+.1} dB") };
+        let fader = if lvl <= crate::FADER_RANGE[0] { "fader OFF".to_string() } else { format!("fader {lvl:+.1} dB") };
         let pan = c["pan"].as_f64().unwrap_or(0.0);
         let pan = if pan.abs() < 0.01 { "pan centre".to_string() } else { format!("pan {}{:.0}%", if pan < 0.0 { "L" } else { "R" }, pan.abs() * 100.0) };
         let what = match bus {

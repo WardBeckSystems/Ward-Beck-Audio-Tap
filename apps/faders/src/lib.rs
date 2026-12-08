@@ -57,7 +57,8 @@ pub const STRIPS: usize = 12;
 pub fn stereo(k: usize) -> bool {
     k >= 8
 }
-pub const FADER_RANGE: [f64; 2] = [-16.0, 15.0];
+/// 0 at the top, attenuation to ∞ (off) at the bottom, as the P&G fader is printed (user, 2026-12-07: "0 at the top")
+pub const FADER_RANGE: [f64; 2] = [-80.0, 0.0];
 pub const AUX_RANGE: [f64; 2] = [-60.0, 10.0];
 pub const SENS_RANGE: [f64; 2] = [-20.0, 20.0];
 /// the two inserts, in the order the signal meets them
@@ -849,8 +850,8 @@ mod tests {
             let (l, r) = pan_law(p);
             assert!((l * l + r * r - 1.0).abs() < 1e-12, "constant power");
         }
-        assert_eq!(fader_gain(-16.0), 0.0, "the fader's bottom is off");
-        assert!((20.0 * fader_gain(99.0).log10() - 15.0).abs() < 1e-9, "no more than +15");
+        assert_eq!(fader_gain(-80.0), 0.0, "the fader's bottom is off");
+        assert!((fader_gain(99.0) - 1.0).abs() < 1e-12, "no more than 0 dB");
         // CH ON off: nothing anywhere post-fader
         let mut s = Strip::new();
         s.on = false;
