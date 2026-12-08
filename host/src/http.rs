@@ -214,6 +214,9 @@ fn handle(mut rq: Request) {
             if path == "/api/stream/meters" {
                 return stream_meters(rq);
             }
+            if path == "/api/stream/flow" {
+                return stream_flow(rq, &query);
+            }
             do_get(&path, &query)
         }
         Method::Post => {
@@ -224,6 +227,8 @@ fn handle(mut rq: Request) {
                 return;
             }
             match read_body(&mut rq) {
+                // the flow's wants change as views come and go: not a change to anything, not logged
+                Ok(body) if path == "/api/stream/want" => want(&body),
                 Ok(body) => {
                     // Every POST changes something: always logged, with who asked.
                     wbs_log::info("http", &format!("POST {path} from {ip} {origin} {}", body.chars().take(160).collect::<String>()));
@@ -299,6 +304,84 @@ fn stream_meters(rq: Request) {
     }
 }
 
+// ── the flow: one connection between a page and the TAP ──────────────────────────────────────────────────────────
+
+/// What each open flow wants: its id → the GETs (path + query) it is fed.
+fn wants() -> &'static std::sync::Mutex<std::collections::HashMap<String, Vec<String>>> {
+    static W: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, Vec<String>>>> = std::sync::OnceLock::new();
+    W.get_or_init(Default::default)
+}
+
+/// POST /api/stream/want {id, want: [target…]}: what flow `id` is fed from now on (user, 2026-12-07: "instead of a
+/// request getting an answer it just adds that request to the data flow").
+fn want(body: &str) -> RouteResult {
+    let v: Value = serde_json::from_str(body).map_err(|e| e.to_string())?;
+    let id = v["id"].as_str().ok_or("id missing")?.to_string();
+    let list: Vec<String> = v["want"]
+        .as_array()
+        .map(|a| a.iter().filter_map(Value::as_str).filter(|t| t.starts_with("/api/") && !t.starts_with("/api/stream") ).take(128).map(str::to_string).collect())
+        .unwrap_or_default();
+    let mut w = wants().lock().unwrap_or_else(|e| e.into_inner());
+    if !w.contains_key(&id) {
+        return Ok(wbs_plugin::reply::json_error(404, "no such flow (open /api/stream/flow?id= first)"));
+    }
+    w.insert(id, list);
+    Ok(Reply::Empty(204))
+}
+
+/// GET /api/stream/flow?id=<id>: one Server-Sent Events stream carrying every GET the page wants (POST
+/// /api/stream/want). Ten times a second each wanted GET is answered here, inside the TAP, and sent only when its
+/// answer changed: {p: target, s: status, t: content type, b: body}. A comment every 5 s keeps the line open; when the
+/// page goes the flow ends and its wants with it.
+fn stream_flow(rq: Request, query: &str) {
+    let id: String = query.split('&').find_map(|kv| kv.strip_prefix("id=")).map(wbs_plugin::reply::unquote_plus).unwrap_or_default();
+    if id.is_empty() || id.len() > 64 {
+        send(rq, Reply::Empty(400));
+        return;
+    }
+    wants().lock().unwrap_or_else(|e| e.into_inner()).entry(id.clone()).or_default();
+    let mut w = rq.into_writer();
+    let mut head = String::from("HTTP/1.0 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\n");
+    for (k, v) in CORS_HEADERS {
+        head.push_str(&format!("{k}: {v}\r\n"));
+    }
+    head.push_str("\r\n");
+    let mut last: std::collections::HashMap<String, Vec<u8>> = std::collections::HashMap::new();
+    let mut beat = std::time::Instant::now();
+    let mut ok = w.write_all(head.as_bytes()).and_then(|_| w.write_all(b": open\n\n")).and_then(|_| w.flush()).is_ok();
+    while ok && !is_shutting_down() {
+        let list = wants().lock().unwrap_or_else(|e| e.into_inner()).get(&id).cloned().unwrap_or_default();
+        last.retain(|k, _| list.contains(k));
+        let mut out = String::new();
+        for t in &list {
+            let (p, q) = split_target(t);
+            let (s, ty, b) = match do_get(&p, &q) {
+                Ok(Reply::Empty(s)) => (s, String::new(), Vec::new()),
+                Ok(Reply::Json(s, b)) => (s, "application/json".to_string(), b),
+                Ok(Reply::Html(h)) => (200, "text/html; charset=utf-8".to_string(), h.as_bytes().to_vec()),
+                Ok(Reply::Raw(s, h, b)) => (s, h.iter().find(|(k, _)| k.eq_ignore_ascii_case("Content-Type")).map(|(_, v)| v.clone()).unwrap_or_default(), b),
+                Err(e) => (500, "text/plain".to_string(), e.into_bytes()),
+            };
+            let mut key = s.to_be_bytes().to_vec();
+            key.extend_from_slice(&b);
+            if last.get(t) == Some(&key) {
+                continue;
+            }
+            last.insert(t.clone(), key);
+            out.push_str(&format!("data: {}\n\n", py::dumps(&json!({"p": t, "s": s, "t": ty, "b": String::from_utf8_lossy(&b)}))));
+        }
+        if out.is_empty() && beat.elapsed() >= Duration::from_secs(5) {
+            out.push_str(": beat\n\n");
+        }
+        if !out.is_empty() {
+            beat = std::time::Instant::now();
+            ok = w.write_all(out.as_bytes()).and_then(|_| w.flush()).is_ok();
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    wants().lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+}
+
 fn shutdown_sequence() {
     std::thread::sleep(Duration::from_millis(150));
     services::patchbay().abandon_ship();
@@ -319,6 +402,14 @@ fn do_post(path: &str, body: &str) -> RouteResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn want_needs_an_open_flow() {
+        assert!(matches!(want(r#"{"id":"nope","want":["/api/status"]}"#), Ok(Reply::Json(404, _))));
+        wants().lock().unwrap().insert("t1".into(), vec![]);
+        assert!(matches!(want(r#"{"id":"t1","want":["/api/status","/api/stream/meters","/x"]}"#), Ok(Reply::Empty(204))));
+        assert_eq!(wants().lock().unwrap()["t1"], vec!["/api/status".to_string()], "only /api/ GETs, never a stream");
+    }
 
     #[test]
     fn targets() {
