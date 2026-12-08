@@ -31,9 +31,9 @@
 [submodule "modules/LTC.WBSps.ca"]
 	path = modules/LTC.WBSps.ca
 	url = https://github.com/WardBeckSystems/LTC.WBSps.ca.git
-[submodule "modules/Stage.WBSps.ca"]
-	path = modules/Stage.WBSps.ca
-	url = https://github.com/WardBeckSystems/Stage.WBSps.ca.git
+[submodule "modules/PLACE.STAGE.WBSps.ca"]
+	path = modules/PLACE.STAGE.WBSps.ca
+	url = https://github.com/WardBeckSystems/PLACE.STAGE.WBSps.ca.git
 [submodule "modules/Distribution.WBSps.ca"]
 	path = modules/Distribution.WBSps.ca
 	url = https://github.com/WardBeckSystems/Distribution.WBSps.ca.git
