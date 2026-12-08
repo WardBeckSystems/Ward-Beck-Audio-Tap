@@ -19,6 +19,14 @@ It allows Linux users to route desktop audio, YouTube, Spotify, DAWs, and media 
 | **Windows** 10/11 x64 (preview) | [ward-beck-audio-tap-windows.zip](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-windows.zip) | [nightly](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/download/nightly/ward-beck-audio-tap-windows.zip) | [windows/README.md](windows/README.md) |
 | **macOS** 14.2+ universal (preview) | [ward-beck-audio-tap-macos.zip](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-macos.zip) | [nightly](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/download/nightly/ward-beck-audio-tap-macos.zip) | [macos/README.md](macos/README.md) |
 
+**Uninstall** (also removes the firewall rule and the browser policy the installer set):
+
+| Build | Command |
+|---|---|
+| Linux | `ward-beck-audio-tab-uninstall` (or `bash linux/uninstall.sh` from the download) |
+| Windows | PowerShell: `& "$env:LOCALAPPDATA\Ward-Beck\Audio Tap\uninstall.ps1"` |
+| macOS | `bash ~/Library/Application\ Support/Ward-Beck/Audio\ Tap/uninstall.sh` |
+
 All releases: <https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases>. Every push to `main` refreshes *nightly*; every `v*` tag makes a release
 ([`.github/workflows/release.yml`](.github/workflows/release.yml)).
 

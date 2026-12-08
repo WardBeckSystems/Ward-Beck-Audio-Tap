@@ -52,6 +52,8 @@ mkdir -p "$BIN_DIR"
 systemctl --user stop ward-beck-audio-tab.service 2>/dev/null || true
 install -m 755 "$BIN_SRC" "$BIN_DIR/ward-beck-audio-tab"
 echo "✔ Executable installed to: $BIN_DIR/ward-beck-audio-tab"
+install -m 755 "$HERE/uninstall.sh" "$BIN_DIR/ward-beck-audio-tab-uninstall"
+echo "✔ Uninstall later with:  ward-beck-audio-tab-uninstall"
 
 # PTP sniffer (apk-ptp): UDP 319/320 and gPTP raw Ethernet need two capabilities.
 # A new binary loses them, so grant them again on every install. Without a terminal

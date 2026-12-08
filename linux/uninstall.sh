@@ -38,7 +38,7 @@ if command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; t
 fi
 
 # 3. Remove files
-rm -f "$BIN_DIR/ward-beck-audio-tab"
+rm -f "$BIN_DIR/ward-beck-audio-tab" "$BIN_DIR/ward-beck-audio-tab-uninstall"
 rm -f "$SERVICE_DIR/ward-beck-audio-tab.service"
 systemctl --user daemon-reload 2>/dev/null || true
 
