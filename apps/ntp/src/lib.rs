@@ -223,12 +223,128 @@ pub fn receipts_loop() {
     }
 }
 
-/// GET /api/ntp: the status plus the receipts log, newest first.
+// ── cold standby (user, 2026-12-09: "this should capture the values here anyway so there is still a cold standby",
+//    "it should get it"): every server the clock could use is asked by the TAP itself, one SNTP query each every
+//    PROBE_EVERY, so a standby NTP-RX shows what that server would give. The clock's own choice is not touched.
+
+const PROBE_EVERY: Duration = Duration::from_secs(120);
+const NTP_EPOCH: f64 = 2_208_988_800.0;
+static PROBES: Mutex<Option<Map<String, Value>>> = Mutex::new(None);
+
+/// Every server named in the status (timesyncd's lists, chrony's sources), once each.
+pub fn server_names(st: &Value) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    if let Some(m) = st["servers"].as_object() {
+        for v in m.values() {
+            for s in v.as_array().into_iter().flatten().filter_map(Value::as_str) {
+                if !s.is_empty() && !out.iter().any(|o| o == s) {
+                    out.push(s.to_string());
+                }
+            }
+        }
+    }
+    out
+}
+
+fn ts(b: &[u8]) -> f64 {
+    let sec = u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as f64;
+    let frac = u32::from_be_bytes([b[4], b[5], b[6], b[7]]) as f64 / 4_294_967_296.0;
+    sec + frac - NTP_EPOCH
+}
+fn short(b: &[u8]) -> f64 {
+    u16::from_be_bytes([b[0], b[1]]) as f64 + u16::from_be_bytes([b[2], b[3]]) as f64 / 65_536.0
+}
+fn ms(s: f64, sign: bool) -> String {
+    let v = s * 1e3;
+    if sign { format!("{v:+.3}ms") } else { format!("{v:.3}ms") }
+}
+
+/// What an SNTP answer says, as the clock's own status words it (offset, delay, stratum, root distance, leap).
+pub fn parse_sntp(r: &[u8], t1: f64, t4: f64) -> Option<Value> {
+    if r.len() < 48 || r[0] & 7 != 4 {
+        return None;
+    }
+    let (t2, t3) = (ts(&r[32..40]), ts(&r[40..48]));
+    let stratum = r[1];
+    if stratum == 0 {
+        return Some(json!({"state": "kiss-o'-death", "refid": String::from_utf8_lossy(&r[12..16]).trim_end_matches('\0').to_string()}));
+    }
+    let offset = ((t2 - t1) + (t3 - t4)) / 2.0;
+    let delay = (t4 - t1) - (t3 - t2);
+    let (root_delay, root_disp) = (short(&r[4..8]), short(&r[8..12]));
+    let refid = if stratum == 1 {
+        String::from_utf8_lossy(&r[12..16]).trim_end_matches('\0').to_string()
+    } else {
+        format!("{}.{}.{}.{}", r[12], r[13], r[14], r[15])
+    };
+    Some(json!({
+        "state": "standby",
+        "stratum": stratum.to_string(),
+        "offset": ms(offset, true),
+        "delay": ms(delay, false),
+        "root_distance": ms(root_delay / 2.0 + root_disp, false),
+        "leap": match r[0] >> 6 { 0 => "normal", 1 => "+1 s", 2 => "-1 s", _ => "unsynced" },
+        "refid": refid,
+    }))
+}
+
+/// One SNTP query to `name` (port 123): its answer, or what went wrong.
+pub fn probe(name: &str) -> Value {
+    use std::net::{ToSocketAddrs, UdpSocket};
+    let host = name.split(" (").next().unwrap_or(name).trim();
+    let addr = match (host, 123).to_socket_addrs().ok().and_then(|mut a| a.find(|x| x.is_ipv4())) {
+        Some(a) => a,
+        None => return json!({"state": "no address"}),
+    };
+    let sock = match UdpSocket::bind("0.0.0.0:0") {
+        Ok(s) => s,
+        Err(_) => return json!({"state": "no socket"}),
+    };
+    let _ = sock.set_read_timeout(Some(T));
+    let mut q = [0u8; 48];
+    q[0] = 0x23; // LI 0, version 4, client
+    let t1 = wbs_common::now_f64();
+    let n = t1 + NTP_EPOCH;
+    q[40..44].copy_from_slice(&(n as u32).to_be_bytes());
+    q[44..48].copy_from_slice(&(((n.fract()) * 4_294_967_296.0) as u32).to_be_bytes());
+    if sock.send_to(&q, addr).is_err() {
+        return json!({"state": "unreachable", "address": addr.ip().to_string()});
+    }
+    let mut r = [0u8; 68];
+    match sock.recv_from(&mut r) {
+        Ok((len, _)) => {
+            let t4 = wbs_common::now_f64();
+            let mut v = parse_sntp(&r[..len], t1, t4).unwrap_or_else(|| json!({"state": "bad answer"}));
+            v["address"] = json!(addr.ip().to_string());
+            v["t"] = json!(t4);
+            v
+        }
+        Err(_) => json!({"state": "no answer", "address": addr.ip().to_string()}),
+    }
+}
+
+/// Ask every server now and then (cold standby), keep the last answer of each.
+pub fn probes_loop() {
+    loop {
+        for name in server_names(&status()) {
+            let v = probe(&name);
+            if let Some(err) = v["state"].as_str().filter(|s| *s != "standby") {
+                wbs_log::info("ntp", &format!("standby {name}: {err}"));
+            }
+            PROBES.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Map::new).insert(name, v);
+        }
+        std::thread::sleep(PROBE_EVERY);
+    }
+}
+
+/// GET /api/ntp: the status, the receipts log (newest first) and each server's standby answer.
 pub fn report() -> Value {
     let mut st = status();
     let q = RECEIPTS.lock().unwrap_or_else(|e| e.into_inner());
+    let p = PROBES.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default();
     if let Some(o) = st.as_object_mut() {
         o.insert("receipts".into(), Value::Array(q.iter().rev().cloned().collect()));
+        o.insert("probes".into(), Value::Object(p));
     }
     st
 }
@@ -356,10 +472,41 @@ mod tests {
     }
 
     #[test]
+    fn an_sntp_answer_parses() {
+        let mut r = [0u8; 48];
+        r[0] = 0x24; // version 4, server
+        r[1] = 2;
+        r[2] = 6;
+        r[12..16].copy_from_slice(&[132, 246, 11, 229]);
+        let t = 1_700_000_000.0f64 + NTP_EPOCH;
+        for o in [32usize, 40] {
+            r[o..o + 4].copy_from_slice(&(t as u32).to_be_bytes());
+        }
+        let v = parse_sntp(&r, 1_700_000_000.0 - 0.01, 1_700_000_000.0 + 0.01).unwrap();
+        assert_eq!(v["stratum"], "2");
+        assert_eq!(v["delay"], "20.000ms");
+        assert_eq!(v["offset"], "+0.000ms");
+        assert_eq!(v["refid"], "132.246.11.229");
+        assert_eq!(server_names(&json!({"servers": {"a": ["x", "y"], "b": ["y", "z"]}})), vec!["x", "y", "z"]);
+    }
+
+    #[test]
     fn chrony_tracking_csv_parses() {
         let t = parse_chrony_tracking("A9FEA9FE,169.254.169.254,3,1700000000.1,-0.000012,0.000001,0.000020,-2.5,0.0,0.01,0.001,0.0005,64.0,Normal");
         assert_eq!(t["server"], "169.254.169.254");
         assert_eq!(t["offset"], "-12us");
         assert_eq!(t["leap"], "normal");
+    }
+}
+
+#[cfg(test)]
+mod live {
+    /// cargo test -p wbs-ntp -- --ignored: one real SNTP query (needs the network)
+    #[test]
+    #[ignore]
+    fn a_server_answers() {
+        let v = super::probe("time.nrc.ca");
+        println!("{v}");
+        assert_eq!(v["state"], "standby");
     }
 }

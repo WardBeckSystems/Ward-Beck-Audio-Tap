@@ -12,6 +12,7 @@ impl Plugin for Ntp {
     }
     fn start(&self) {
         std::thread::spawn(crate::receipts_loop);
+        std::thread::spawn(crate::probes_loop);
     }
     fn get(&self, path: &str, _query: &str) -> Option<RouteResult> {
         (path == "/api/ntp").then(|| Ok(json_reply(&crate::report())))
