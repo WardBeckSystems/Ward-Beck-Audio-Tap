@@ -37,7 +37,7 @@ fi
 #  - the application firewall lets the Tap take SAP / PTP / AES67 / RTSP from the network;
 #  - a Chrome / Edge / Brave policy lets the Ward-Beck sites reach the Tap on localhost
 #    (Chrome's Local Network Access would otherwise block them until the user allows it).
-SITES=(https://[*.]wbsps.ca https://[*.]ward-beck.ca https://[*.]ward-beck.com https://wardbecksystems.github.io https://[*.]apk.audio https://[*.]like.audio https://[*.]mccurdyradio.com https://[*.]mediaexchangelayer.com)
+SITES=(https://[*.]wbsps.ca https://[*.]ward-beck.ca https://[*.]ward-beck.com https://wardbecksystems.github.io https://[*.]apk.audio https://[*.]like.audio https://[*.]mccurdyradio.com https://[*.]mccurdyradio.ca https://[*.]mediaexchangelayer.com)
 FWT=/usr/libexec/ApplicationFirewall/socketfilterfw
 if { sudo -n true 2>/dev/null || { [ -t 0 ] && sudo -v; }; }; then
   sudo "$FWT" --add "$DEST/ward-beck-audio-tab" >/dev/null && sudo "$FWT" --unblockapp "$DEST/ward-beck-audio-tab" >/dev/null \
