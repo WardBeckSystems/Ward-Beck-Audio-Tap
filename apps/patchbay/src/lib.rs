@@ -1269,6 +1269,11 @@ pub fn set_ref(n: usize, active: bool, listen: Option<bool>, spec: Option<ToneSp
     let flow = {
         let mut g = d();
         let r = &mut g.refs[n];
+        // the same again (a page re-sending what it has on connecting): nothing restarted (user, 2026-12-09: "no tap
+        // for a few seconds": four REFs each restarting the tone and the monitor held the page's connections ~5 s)
+        if r.active == active && listen.is_none_or(|l| l == r.listen) && spec.as_ref().is_none_or(|s| *s == r.spec) {
+            return Ok(());
+        }
         r.active = active;
         if let Some(l) = listen { r.listen = l; }
         if let Some(s) = spec { r.spec = s; }
