@@ -141,9 +141,9 @@ pub const DYN_MAX: usize = 40;
 /// own fixed group (by-id 161 …).
 pub const LTC_INDEX: usize = 160;
 pub const LTC_MAX: usize = 22;
-/// The router's ten outputs (apps/router, wbs-router-out-1 … -10), groups .191 … .200, each its own fixed group.
+/// The router's twelve outputs (apps/router, wbs-router-out-1 … -12), groups .191 … .202, each its own fixed group.
 pub const ROUTER_INDEX: usize = 190;
-pub const ROUTER_MAX: usize = 10;
+pub const ROUTER_MAX: usize = 12;
 /// "wbs-router-out-3" → 2
 pub fn router_slot(flow_id: &str) -> Option<usize> {
     flow_id.strip_prefix("wbs-router-out-")?.parse::<usize>().ok()?.checked_sub(1)
@@ -2073,7 +2073,7 @@ mod tests {
         assert_eq!((rx8_fold(7), rx8_fold(15)), ("wbs-rx8-ams81".to_string(), "wbs-rx16-ams81".to_string()));
         assert_eq!(g[g.len() - ROUTER_MAX - LTC_MAX - 1].octets()[3], 100);
         assert_eq!(g[g.len() - ROUTER_MAX - 1].octets()[3], 182, "the LTC generators .161 … .182");
-        assert_eq!(g.last().unwrap().octets()[3], 200, "the router's outputs .191 … .200");
+        assert_eq!(g.last().unwrap().octets()[3], 202, "the router's outputs .191 … .202");
         assert_eq!((router_slot("wbs-router-out-1"), router_slot("wbs-router-out-10"), router_slot("wbs-router-x")), (Some(0), Some(9), None));
         let ours = [Ipv4Addr::new(239, 69, 7, 1), Ipv4Addr::new(239, 69, 7, 5)];
         assert!(is_loop(Some("239.69.7.5"), &ours));

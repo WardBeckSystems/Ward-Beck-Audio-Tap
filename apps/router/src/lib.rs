@@ -1,8 +1,8 @@
 // Copyright (c) 2016 Tony Kuzub. All rights reserved. Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca). Distribution and reuse, in part or in any form, is strictly frowned upon; usage and permissions: 1@like.audio
-//! The router's outputs (the XTM's ROUTER, its OUT 1 … OUT 10 columns; user, 2026-12-06: "more outputs", "when this
+//! The router's outputs (the XTM's ROUTER, its OUT 1 … OUT 12 columns; user, 2026-12-06: "more outputs", "when this
 //! route is changed … it shall map as close to 0 latency … the in to the out").
 //!
-//! Ten MXL flows, wbs-router-out-1 … -10, each its own AES67 transmitter (groups .191 … .200, apps/aes67). An output
+//! Twelve MXL flows (2026-12-08: RTR 11, 12 for the second rack), wbs-router-out-1 … -12, each its own AES67 transmitter (groups .191 … .202, apps/aes67). An output
 //! is the sum of the inputs routed to it (any MXL flows, N channels: as wide as its widest input, a narrower one on
 //! the first channels), unity gain.
 //!
@@ -13,9 +13,9 @@
 //! next pass; nothing is buffered behind it.
 //!
 //! GET  /api/router   {outputs: [{out, flow, label, inputs: [flow], channels, dbfs: [..], error}], tick_ms, latency_samples}
-//! POST /api/router   {out: 1…10, inputs: [flow]}          the whole list
-//!                    {out: 1…10, flow, on: bool}           one crosspoint
-//!                    {out: 1…10, label}                    its name (the transmitter's)
+//! POST /api/router   {out: 1…12, inputs: [flow]}          the whole list
+//!                    {out: 1…12, flow, on: bool}           one crosspoint
+//!                    {out: 1…12, label}                    its name (the transmitter's)
 //! Kept in router.json beside the log.
 
 mod plugin;
@@ -31,7 +31,7 @@ use wbs_mxl::{engine, MxlFlow};
 use wbs_rackio::{lock, peaks, Reader, MAX_BLOCK, MAX_CHANNELS, RING_S};
 
 /// How many outputs the router has.
-pub const OUTS: usize = 10;
+pub const OUTS: usize = 12;
 const RATE: u32 = 48000;
 /// How often the worker looks, milliseconds.
 pub const TICK_MS: u64 = 1;
@@ -86,7 +86,7 @@ fn usable(flow: &str) -> bool {
 
 /// POST /api/router
 pub fn post(d: &Map<String, Value>) -> Result<Value, String> {
-    let n = d.get("out").and_then(Value::as_u64).ok_or("out: 1 … 10")? as usize;
+    let n = d.get("out").and_then(Value::as_u64).ok_or("out: 1 … 12")? as usize;
     if !(1..=OUTS).contains(&n) {
         return Err(format!("out: 1 … {OUTS}"));
     }
@@ -293,7 +293,7 @@ mod tests {
     #[test]
     fn the_flows() {
         assert_eq!(out_id(1), "wbs-router-out-1");
-        assert_eq!(out_id(OUTS), "wbs-router-out-10");
+        assert_eq!(out_id(OUTS), "wbs-router-out-12");
         assert!(!usable("wbs-router-out-3") && !usable("") && usable("wbs-flow-ref-tone"));
     }
 
