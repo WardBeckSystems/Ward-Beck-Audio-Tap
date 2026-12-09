@@ -48,6 +48,22 @@ else
     echo "• GStreamer not installed: the ipMXL-67-30-gst twins wait for it${GST:+ (sudo $GST)}"
   fi
 fi
+# chrony: the Timing tab's NTP tracking and the clock features ask chronyc (chronyc -c tracking); without it they
+# stay off. On Debian / Ubuntu it takes the place of systemd-timesyncd as the clock's NTP client.
+if command -v chronyc >/dev/null; then
+  echo "✔ chrony found ($(chronyc -v 2>/dev/null | head -1))"
+else
+  if command -v apt-get >/dev/null; then CHR="apt-get install -y chrony"
+  elif command -v dnf >/dev/null; then CHR="dnf install -y chrony"
+  elif command -v pacman >/dev/null; then CHR="pacman -S --noconfirm chrony"
+  else CHR=""; fi
+  if [ -n "$CHR" ] && { sudo -n $CHR >/dev/null 2>&1 || { [ -t 0 ] && sudo $CHR; }; }; then
+    sudo -n systemctl enable --now chronyd 2>/dev/null || sudo -n systemctl enable --now chrony 2>/dev/null || true
+    echo "✔ chrony installed (NTP tracking)"
+  else
+    echo "• chrony not installed: NTP tracking stays off${CHR:+ (sudo $CHR)}"
+  fi
+fi
 mkdir -p "$BIN_DIR"
 systemctl --user stop ward-beck-audio-tab.service 2>/dev/null || true
 install -m 755 "$BIN_SRC" "$BIN_DIR/ward-beck-audio-tab"
