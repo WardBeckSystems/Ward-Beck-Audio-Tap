@@ -70,6 +70,17 @@ fn post(path: &str, body: &str) -> RouteResult {
             let data = loads_obj(body)?;
             let spec = tap::ToneSpec::from_body(&data)?;
             let restart = data.get("restart");
+            // one REF of the four (0 … 3), on its own: {ref, restart: on / off (missing: toggles), listen?, its setting}
+            if let Some(n) = data.get("ref") {
+                let n = n.as_u64().ok_or("ref must be 0 … 3")? as usize;
+                let _g = state_lock();
+                let on = match restart {
+                    Some(Value::Bool(b)) => *b,
+                    _ => !tap::ref_active(n),
+                };
+                tap::set_ref(n, on, data.get("listen").and_then(|v| v.as_bool()), Some(spec))?;
+                return Ok(json_reply(&tap::test_tone_json()));
+            }
             {
                 let _g = state_lock();
                 match restart {

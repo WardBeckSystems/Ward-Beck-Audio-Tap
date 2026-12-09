@@ -65,6 +65,8 @@ pub trait Mxl: Send + Sync {
     fn stop(&self) {}
     fn set_source(&self, _source: &str) {}
     fn start_generator(&self, _name: &str) {}
+    /// The POD-33's REF n (0 … 3) on with its setting (the /api/test_tone body), or off (None): its own flow.
+    fn set_ref_tone(&self, _n: usize, _spec: Option<Value>) {}
     fn stop_generators(&self) -> Vec<String> {
         Vec::new()
     }

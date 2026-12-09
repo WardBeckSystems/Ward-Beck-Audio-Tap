@@ -59,9 +59,9 @@ struct Data {
     source_threads: HashMap<String, JoinHandle<()>>,
     source_procs: Vec<(String, ProcSlot)>, // dict insertion order
     retired: HashSet<String>,
-    tone_active: bool,
-    tone_freq: i64,
-    tone: ToneSpec,
+    /// The POD-33's four REFs (user, 2026-12-09: "none of these should work in partnership with one another"):
+    /// each on or off with its own setting and flow; `listen` = in the monitor stream into wbs_input_bus.
+    refs: [RefTone; REFS],
     tone_pid: Option<u32>,
     bb_active: bool,
     bb_config: Map<String, Value>,
@@ -94,9 +94,7 @@ fn d() -> MutexGuard<'static, Data> {
             source_threads: HashMap::new(),
             source_procs: Vec::new(),
             retired: HashSet::new(),
-            tone_active: false,
-            tone_freq: 1000,
-            tone: ToneSpec::default(),
+            refs: std::array::from_fn(|_| RefTone::default()),
             tone_pid: None,
             bb_active: false,
             bb_config: default_bb_config(),
@@ -146,14 +144,48 @@ pub fn routes_json() -> Value {
     Value::Object(m)
 }
 
-/// {"active": TEST_TONE_ACTIVE, "freq": TEST_TONE_FREQ}
-pub fn test_tone_json() -> Value {
-    let g = d();
-    json!({"active": g.tone_active, "freq": g.tone_freq, "freq_r": g.tone.freq_r, "level_db": g.tone.level_db, "channel": g.tone.channel, "beep_hz": g.tone.beep_hz, "beep_left": g.tone.beep_left, "pps": g.tone.pps})
+/// The POD-33's REFs: how many, and each one's state.
+pub const REFS: usize = 4;
+
+#[derive(Clone, Debug)]
+pub struct RefTone {
+    pub active: bool,
+    pub listen: bool,
+    pub spec: ToneSpec,
 }
 
+impl Default for RefTone {
+    /// on (user, 2026-12-09: "they should start on"), not in the monitor stream
+    fn default() -> Self {
+        RefTone { active: true, listen: false, spec: ToneSpec::default() }
+    }
+}
+
+/// REF 1's fields at the top (older pages), every REF in `refs`.
+pub fn test_tone_json() -> Value {
+    let g = d();
+    let one = |n: usize, r: &RefTone| {
+        let t = &r.spec;
+        json!({"ref": n, "active": r.active, "listen": r.listen, "flow": ref_flow(n), "freq": t.freq as i64, "freq_r": t.freq_r, "level_db": t.level_db,
+               "channel": t.channel, "beep_hz": t.beep_hz, "beep_left": t.beep_left, "pps": t.pps})
+    };
+    let mut top = one(0, &g.refs[0]);
+    top["active"] = json!(g.refs[0].active && g.refs[0].listen);
+    top["refs"] = Value::Array(g.refs.iter().enumerate().map(|(n, r)| one(n, r)).collect());
+    top
+}
+
+pub fn ref_flow(n: usize) -> String {
+    if n == 0 { "wbs-flow-ref-tone".into() } else { format!("wbs-flow-ref-tone-{}", n + 1) }
+}
+
+pub fn ref_active(n: usize) -> bool {
+    d().refs.get(n).map(|r| r.active).unwrap_or(false)
+}
+
+/// Is a REF in the monitor stream (the old single test tone)?
 pub fn test_tone_active() -> bool {
-    d().tone_active
+    d().refs.iter().any(|r| r.active && r.listen)
 }
 
 /// {"active": BITBUDDY_ACTIVE, "config": BITBUDDY_CONFIG}
@@ -1217,18 +1249,49 @@ impl ToneSpec {
     }
 }
 
-pub fn start_test_tone(spec: ToneSpec) -> Result<(), String> {
-    stop_test_tone();
-    // Note: Allows concurrent operation with ABP-1 Bit Spitter (Dual Flow Spitting)
-    {
-        let mut g = d();
-        g.tone_freq = spec.freq as i64;
-        g.tone = spec.clone();
-        g.tone_active = true;
+impl ToneSpec {
+    pub fn to_json(&self) -> Value {
+        json!({"freq": self.freq, "freq_r": self.freq_r, "level_db": self.level_db, "channel": self.channel, "beep_hz": self.beep_hz, "beep_left": self.beep_left, "pps": self.pps})
     }
+}
+
+/// The old single tone (a body without `ref`): REF 1 on with `spec`, in the monitor stream.
+pub fn start_test_tone(spec: ToneSpec) -> Result<(), String> {
+    set_ref(0, true, Some(true), Some(spec))
+}
+
+/// REF n on / off, in the monitor stream or not, its setting (None: kept). Its flow follows at once; the others
+/// are not touched.
+pub fn set_ref(n: usize, active: bool, listen: Option<bool>, spec: Option<ToneSpec>) -> Result<(), String> {
+    if n >= REFS {
+        return Err(format!("ref {n}: the POD-33 has REF 0 … {}", REFS - 1));
+    }
+    let flow = {
+        let mut g = d();
+        let r = &mut g.refs[n];
+        r.active = active;
+        if let Some(l) = listen { r.listen = l; }
+        if let Some(s) = spec { r.spec = s; }
+        r.active.then(|| r.spec.to_json())
+    };
+    let _ = guard(|| services::mxl().set_ref_tone(n, flow.clone()));
     let _ = guard(|| services::mxl().start_generator("tone"));
-    thread::spawn(move || tone_stream_worker(spec));
+    restart_monitor();
     Ok(())
+}
+
+/// The monitor stream again: every REF on and listening, summed (none: no stream).
+fn restart_monitor() {
+    let specs: Vec<ToneSpec> = {
+        let mut g = d();
+        if let Some(pid) = g.tone_pid.take() {
+            term_kill(pid);
+        }
+        g.refs.iter().filter(|r| r.active && r.listen).map(|r| r.spec.clone()).collect()
+    };
+    if !specs.is_empty() {
+        thread::spawn(move || tone_stream_worker(specs));
+    }
 }
 
 /// s16le stereo frames of a ToneSpec; `phase` is (left, right, sample count).
@@ -1266,9 +1329,12 @@ pub fn tone_spec_chunk(spec: &ToneSpec, phase: &mut (f64, f64, u64), chunk: usiz
     raw
 }
 
+/// The monitor stream off: no REF listened to (each REF's own flow keeps playing as set).
 pub fn stop_test_tone() {
     let mut g = d();
-    g.tone_active = false;
+    for r in g.refs.iter_mut() {
+        r.listen = false;
+    }
     if let Some(pid) = g.tone_pid.take() {
         term_kill(pid);
     }
@@ -1287,8 +1353,8 @@ pub fn tone_chunk(phase: &mut f64, step: f64, chunk: usize) -> Vec<u8> {
     raw
 }
 
-fn tone_stream_worker(spec: ToneSpec) {
-    let freq = spec.freq;
+fn tone_stream_worker(specs: Vec<ToneSpec>) {
+    let freq = specs.iter().map(|s| s.freq.to_string()).collect::<Vec<_>>().join(" + ");
     if dry_run() {
         println!("[DRY RUN] pacat --playback --device=wbs_input_bus (Ward-Beck Test Tone {freq} Hz)");
         return;
@@ -1302,25 +1368,29 @@ fn tone_stream_worker(spec: ToneSpec) {
     };
     let pid = child.id();
     d().tone_pid = Some(pid);
-    let mut p = (0.0f64, 0.0f64, 0u64);
+    let mut ps = vec![(0.0f64, 0.0f64, 0u64); specs.len()];
     let mut stdin = child.stdin.take();
     loop {
-        let active = {
-            let g = d();
-            g.tone_active && g.tone_pid == Some(pid)
-        };
+        let active = d().tone_pid == Some(pid);
         if !active || !matches!(child.try_wait(), Ok(None)) {
             break;
         }
-        // Beeps and pulses on the UTC second: re-lock to the clock when it has drifted more than 2 ms
-        if spec.beep_hz > 0.0 || spec.pps > 0.0 {
-            let (want, have) = (ntp_sample() as i64, (p.2 % 48000) as i64);
-            let drift = (want - have).rem_euclid(48000);
-            if drift.min(48000 - drift) > 96 {
-                p.2 = want as u64;
+        // every REF listened to, summed (each its own phase; beeps and pulses on the UTC second, re-locked past 2 ms)
+        let mut sum = vec![0i32; 512];
+        for (spec, p) in specs.iter().zip(ps.iter_mut()) {
+            if spec.beep_hz > 0.0 || spec.pps > 0.0 {
+                let (want, have) = (ntp_sample() as i64, (p.2 % 48000) as i64);
+                let drift = (want - have).rem_euclid(48000);
+                if drift.min(48000 - drift) > 96 {
+                    p.2 = want as u64;
+                }
+            }
+            let c = tone_spec_chunk(spec, p, 256);
+            for (i, v) in sum.iter_mut().enumerate() {
+                *v += i16::from_le_bytes([c[2 * i], c[2 * i + 1]]) as i32;
             }
         }
-        let raw = tone_spec_chunk(&spec, &mut p, 256);
+        let raw: Vec<u8> = sum.iter().flat_map(|v| (*v).clamp(-32768, 32767).to_le_bytes()[..2].to_vec()).collect();
         match stdin.as_mut() {
             Some(s) => {
                 if s.write_all(&raw).and_then(|_| s.flush()).is_err() {

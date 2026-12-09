@@ -234,6 +234,9 @@ impl services::Mxl for Mxl {
     fn start_generator(&self, name: &str) {
         engine().start_generator(name)
     }
+    fn set_ref_tone(&self, n: usize, spec: Option<Value>) {
+        crate::reftones::set(n, spec)
+    }
     fn stop_generators(&self) -> Vec<String> {
         engine().stop_generators()
     }
@@ -306,7 +309,8 @@ fn hop(flow: &str) -> Option<wbs_plugin::path::Hop> {
             let ch = if crate::source_channels(&src) == 6 { "5.1 whole (L R C LFE Ls Rs)" } else { "stereo, onto L / R" };
             Some(Hop::new().origin(format!("PipeWire source {src}")).step(format!("Edge bridge (parec): captured 48 kHz 16-bit, {ch}, into the Master Bus")))
         }
-        "wbs-flow-ref-tone" => gen("POD-33 Precision Tone, 1 kHz sine at -18 dBFS (0 VU), the same on all six channels".into()),
+        "wbs-flow-ref-tone" => gen("POD-33 REF 1: its own tone as set on its panel (default 1 kHz at -18 dBFS), L on L C Ls, R on R LFE Rs".into()),
+        "wbs-flow-ref-tone-2" | "wbs-flow-ref-tone-3" | "wbs-flow-ref-tone-4" => gen(format!("POD-33 REF {}: its own tone as set on its panel (default 1 kHz at -18 dBFS), L on L C Ls, R on R LFE Rs", &flow[flow.len() - 1..])),
         "wbs-flow-ref-tone-low" => gen(format!("POD-33 tone, {} Hz sine at -18 dBFS, the same on all six channels", crate::low_tone_hz())),
         "wbs-flow-bit-spitter" => gen("ABP-1 Bit Spitter walking ones: one bit a second, a 1 kHz square at that bit's weight (-6 ... -60 dBFS), all six channels".into()),
         "wbs-flow-8ch-id" => gen("8-Channel ID: channel n at n x 100 Hz, -18 dBFS".into()),

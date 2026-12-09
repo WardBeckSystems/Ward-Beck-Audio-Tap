@@ -20,6 +20,8 @@ mod multichannel;
 pub mod arpeggio;
 pub mod spitters;
 pub mod batch;
+/// The POD-33's four REFs, each its own flow.
+pub mod reftones;
 
 use memmap2::{Mmap, MmapMut};
 use serde_json::{json, Map, Value};
@@ -1284,23 +1286,27 @@ impl Inner {
         }
     }
 
-    /// Continuously synthesizes calibrated 1 kHz 0 VU (-18 dBFS) tone into the tone flow
-    /// (POD-33 tone from the Ward-Beck Generators crate).
+    /// The POD-33's four REFs, each its own setting into its own flow (reftones.rs: REF 1 the tone flow, REF 2 … 4
+    /// the flows after the Bit Spitter's), and the 400 / 100 Hz low tone.
     fn tone_worker(self: Arc<Self>) {
         const QUANTUM: usize = 256;
         let sample_rate = 48000.0f64;
-        let mut tone = wbs_generators::Tone::new(1000.0, -18.0, sample_rate);
+        let mut gens: Vec<reftones::Gen> = (0..reftones::REFS).map(|_| reftones::Gen::new()).collect();
+        let (mut l, mut r) = (vec![0.0f64; QUANTUM], vec![0.0f64; QUANTUM]);
         let mut low_hz = low_tone_hz();
         let mut low = wbs_generators::Tone::new(low_hz as f64, -18.0, sample_rate);
         let interval = QUANTUM as f64 / sample_rate;
         let start = Instant::now();
         let mut k = 0u64;
-        let mut ch = vec![0.0f64; QUANTUM];
         let mut lo = vec![0.0f64; QUANTUM];
         while self.running() && self.tone_enabled.load(Ordering::Acquire) {
-            tone.fill(&mut ch);
-            // the line-up on all six: a 5.1 chain lined up in one go
-            write_planar(self.tone(), &vec![ch.clone(); 6]);
+            for (n, g) in gens.iter_mut().enumerate() {
+                g.fill(n, &mut l, &mut r);
+                // a 5.1 chain lined up in one go: L on L C Ls, R on R LFE Rs
+                let six = vec![l.clone(), r.clone(), l.clone(), r.clone(), l.clone(), r.clone()];
+                let flow = if n == 0 { Some(self.tone()) } else { self.flows.get(3 + n) };
+                if let Some(f) = flow { write_planar(f, &six); }
+            }
             if low_tone_hz() != low_hz {
                 low_hz = low_tone_hz();
                 low = wbs_generators::Tone::new(low_hz as f64, -18.0, sample_rate);
@@ -1385,6 +1391,8 @@ impl MxlEngine {
                 "generator",
             ),
         ];
+        // the POD-33's REF 2 … 4, each its own flow (reftones.rs; REF 1 is wbs-flow-ref-tone above)
+        flows.extend((1..reftones::REFS).map(|n| mk(&reftones::flow_id(n), &reftones::label(n), "generator")));
         flows.extend(multichannel::flows(shm_base, domain_id));
         let e = MxlEngine {
             inner: Arc::new(Inner {
@@ -1643,7 +1651,7 @@ impl MxlEngine {
             }
         }
         let mut cleared = Vec::new();
-        for f in [inner.tone(), inner.bit_spitter(), inner.low_tone()] {
+        for f in [inner.tone(), inner.bit_spitter(), inner.low_tone()].into_iter().chain(inner.flows.iter().skip(4).take(reftones::REFS - 1)) {
             f.clear();
             cleared.push(f.flow_id.clone());
         }
