@@ -1045,6 +1045,7 @@ dependencies = [
  "wbs-setup",
  "wbs-sprockets",
  "wbs-stage",
+ "wbs-statebase",
  "wbs-tap-inserts",
  "wbs-venues",
  "wbs-watermark-app",
@@ -1536,6 +1537,15 @@ dependencies = [
  "wbs-plugin",
  "wbs-pyshim",
  "wbs-rackio",
+]
+
+[[package]]
+name = "wbs-statebase"
+version = "26.12.7"
+dependencies = [
+ "serde_json",
+ "wbs-log",
+ "wbs-plugin",
 ]
 
 [[package]]

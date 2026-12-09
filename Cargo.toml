@@ -73,6 +73,7 @@ wbs-listen = { path = "apps/listen" }
 wbs-diagnostics = { path = "apps/diagnostics" }
 wbs-watermark-app = { path = "apps/watermark" }
 wbs-bpm = { path = "apps/bpm" }
+wbs-statebase = { path = "apps/statebase" }
 wbs-setup = { path = "apps/setup" }
 wbs-inserts = { path = "apps/inserts", package = "wbs-tap-inserts" }
 wbs-racks = { path = "apps/racks" }

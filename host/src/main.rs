@@ -57,6 +57,7 @@ fn plug_all() {
     wbs_listen::plug();
     wbs_watermark_app::plug();
     wbs_bpm::plug();
+    wbs_statebase::plug();
     wbs_diagnostics::plug();
     wbs_setup::plug();
 }
