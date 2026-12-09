@@ -18,7 +18,7 @@ members = [
     "modules/COMS.WBSps.ca/rust", "modules/Sprockets.WBSps.ca/rust", "modules/Cart-Library.WBSps.ca/rust",
     "modules/P160.WBSps.ca/rust", "modules/PreMix.WBSps.ca/rust", "modules/Faders.WBSps.ca/rust", "modules/A566.WBSps.ca/rust",
     "modules/LTC.WBSps.ca/rust", "modules/PLACE.STAGE.WBSps.ca/rust/stage", "modules/PLACE.STAGE.WBSps.ca/rust/venues",
-    "modules/Distribution.WBSps.ca/rust", "modules/Microcom-Simulator/rust",
+    "modules/Distribution.WBSps.ca/rust", "modules/Microcom-Simulator/rust", "modules/Statebase.WBSps.ca/rust",
     "modules/Monitor.WBSps.ca/rust/headphones", "modules/Monitor.WBSps.ca/rust/bluetooth",
 ]
 # Submodule crates keep their own workspaces and tests.
@@ -73,7 +73,7 @@ wbs-listen = { path = "apps/listen" }
 wbs-diagnostics = { path = "apps/diagnostics" }
 wbs-watermark-app = { path = "apps/watermark" }
 wbs-bpm = { path = "apps/bpm" }
-wbs-statebase = { path = "apps/statebase" }
+wbs-statebase = { path = "modules/Statebase.WBSps.ca/rust" }
 wbs-setup = { path = "apps/setup" }
 wbs-inserts = { path = "apps/inserts", package = "wbs-tap-inserts" }
 wbs-racks = { path = "apps/racks" }

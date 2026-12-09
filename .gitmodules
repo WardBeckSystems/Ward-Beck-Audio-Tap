@@ -46,3 +46,6 @@
 [submodule "modules/A566.WBSps.ca"]
 	path = modules/A566.WBSps.ca
 	url = https://github.com/WardBeckSystems/A566.WBSps.ca.git
+[submodule "modules/Statebase.WBSps.ca"]
+	path = modules/Statebase.WBSps.ca
+	url = https://github.com/WardBeckSystems/Statebase.WBSps.ca.git
