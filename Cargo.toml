@@ -20,6 +20,8 @@ members = [
     "modules/LTC.WBSps.ca/rust", "modules/PLACE.STAGE.WBSps.ca/rust/stage", "modules/PLACE.STAGE.WBSps.ca/rust/venues",
     "modules/Distribution.WBSps.ca/rust", "modules/Microcom-Simulator/rust", "modules/Statebase.WBSps.ca/rust",
     "modules/Monitor.WBSps.ca/rust/headphones", "modules/Monitor.WBSps.ca/rust/bluetooth",
+    "modules/NMOS-IS-12.WBSps.ca/rust",
+    "modules/NMOS-IS-07.WBSps.ca/rust",
 ]
 # Submodule crates keep their own workspaces and tests.
 exclude = ["PTP", "Generators", "Watermark", "mxl-hands-on"]
@@ -41,6 +43,8 @@ mdns-sd = { version = "0.20.3", default-features = false }
 libc = "0.2"
 signal-hook = "0.3"
 ureq = { version = "2", default-features = false }
+# WebSockets (NMOS IS-12 control and its controller; IS-07): ws:// only, no TLS.
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 wbs-generators = { path = "Generators/rust" }
 # The Ward-Beck Watermark decoders (Nielsen ID3 + the licensed PCM decoder slot), submodule Watermark/, without its VST.
 wbs-watermark = { path = "Watermark", default-features = false }
@@ -93,6 +97,8 @@ wbs-discovery = { path = "apps/discovery" }
 wbs-bluetooth = { path = "modules/Monitor.WBSps.ca/rust/bluetooth" }
 wbs-microcom = { path = "modules/Microcom-Simulator/rust" }
 wbs-dist = { path = "modules/Distribution.WBSps.ca/rust" }
+wbs-is12 = { path = "modules/NMOS-IS-12.WBSps.ca/rust" }
+wbs-is07 = { path = "modules/NMOS-IS-07.WBSps.ca/rust" }
 # The Ward-Beck module DSPs (M404, M462, M462A, M462B, M464, M466, M467), one face over each module's own DSP crate:
 # Ward-Beck-Plugin-Core/inserts, the same crate the XTM runs in the browser (WBSps.ca/.cargo/config.toml patches it
 # and the module crates to the local clones inside the WBSps.ca checkout)

@@ -50,6 +50,10 @@ fn plug_all() {
     wbs_discovery::plug();
     // DISTRIBUTION after Discovery: it announces its DAs' outputs through Discovery's service
     wbs_dist::plug();
+    // NMOS IS-12: every module above and below an IS-12 device (its node on :9014), and the IS-12 controller
+    wbs_is12::plug();
+    // NMOS IS-07: every lamp and key of the console as a tally event (its node on :9013, WebSocket + MQTT)
+    wbs_is07::plug();
     wbs_bluetooth::plug();
     wbs_microcom::plug();
     wbs_cbc::plug();

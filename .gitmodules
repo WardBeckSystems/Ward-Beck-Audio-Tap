@@ -49,3 +49,9 @@
 [submodule "modules/Statebase.WBSps.ca"]
 	path = modules/Statebase.WBSps.ca
 	url = https://github.com/WardBeckSystems/Statebase.WBSps.ca.git
+[submodule "modules/NMOS-IS-07.WBSps.ca"]
+	path = modules/NMOS-IS-07.WBSps.ca
+	url = https://github.com/WardBeckSystems/NMOS-IS-07.WBSps.ca.git
+[submodule "modules/NMOS-IS-12.WBSps.ca"]
+	path = modules/NMOS-IS-12.WBSps.ca
+	url = https://github.com/WardBeckSystems/NMOS-IS-12.WBSps.ca.git
