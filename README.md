@@ -20,11 +20,19 @@ It allows Linux users to route desktop audio, YouTube, Spotify, DAWs, and media 
 
 Linux is the one download: the only build that taps the computer's own sound.
 
-### Developer previews (no system audio yet)
+### Developer previews (system audio not yet proven)
 
-They run the core (web app API, MXL rings, generators, AES67, SAP/NMOS/PTP/NTP, logging) but cannot capture
-system audio yet. WASAPI loopback (Windows) and a Core Audio process tap (macOS) are still being written. Each
+They run the core (web app API, MXL rings, generators, AES67, SAP/NMOS/PTP/NTP, logging). **Windows** taps what
+the computer plays by WASAPI loopback (`utils/sys/src/loopback.rs`, no driver), not yet tested on a Windows
+machine with sound. **macOS** cannot capture system audio yet: the Core Audio process tap is not written. Each
 returns to the table above once it passes the install test.
+
+### Tests that pass audio
+
+| Test | What goes through | Where |
+|---|---|---|
+| `host/tests/e2e-audio.mjs` | a 1 kHz flow → AES67 out → the network → a receiver → an M462 insert; level within 0.1 dB, no dropouts | release.yml, Linux (60 s; 10 min nightly) |
+| `host/tests/system-audio.mjs` | the operating system's sound server: a card in → the Tap's crosspoint → a card out, and a player → the Tap's input bus → HW 1, in a private PipeWire of its own; level, crosstalk, clean, no dropouts, the test point's meters | release.yml, Linux (20 s; 120 s nightly) |
 
 | Build | Download | Newest build | How to install |
 |---|---|---|---|
