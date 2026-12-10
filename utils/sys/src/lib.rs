@@ -2,7 +2,8 @@
 //! The few operating-system calls the Tap makes, one place per OS: signalling its own
 //! child processes, starting them in their own session, file locks on MXL rings,
 //! symlinks, SO_REUSEPORT and the interface list. Linux and macOS use the POSIX calls;
-//! Windows has its own equivalent, or does without and says so in the log.
+//! Windows has its own equivalent, or does without and says so in the log. On Windows,
+//! [`loopback`] captures what the computer plays (WASAPI loopback) for the meters.
 
 use std::fs::File;
 use std::io;
@@ -110,3 +111,6 @@ pub fn interfaces() -> Vec<(u32, String)> {
         .map(|(name, index, _, _)| (index, name))
         .collect()
 }
+
+#[cfg(windows)]
+pub mod loopback;

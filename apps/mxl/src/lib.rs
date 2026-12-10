@@ -1244,26 +1244,41 @@ impl Inner {
         const QUANTUM: usize = 256;
         while self.running() {
             let src = self.active_source.lock().unwrap().clone();
+            // Windows: what the computer plays, by WASAPI loopback (wbs_sys::loopback), stereo; elsewhere parec
+            #[cfg(windows)]
+            let ch = {
+                let _ = &src;
+                2usize
+            };
+            #[cfg(not(windows))]
             let ch = source_channels(&src);
-            let mut cmd = Command::new("parec");
-            cmd.arg(format!("--device={}", src))
-                .arg("--format=s16le")
-                .arg("--rate=48000")
-                .arg(format!("--channels={ch}"));
-            if ch == 6 {
-                cmd.arg(format!("--channel-map={}", wbs_plugin::buses::MAP_51));
-            }
-            let spawned = cmd
-                // 10 ms here would pin the whole PipeWire graph to a 256-sample cycle and
-                // underrun the speakers; 40 ms only batches the 256-frame reads below.
-                .arg("--latency-msec=40")
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .spawn();
-            if let Ok(mut child) = spawned {
-                let mut out = child.stdout.take();
-                *self.bridge_child.lock().unwrap() = Some(child);
+            #[cfg(windows)]
+            let opened: Option<(Box<dyn Read>, Option<Child>)> =
+                wbs_sys::loopback::open(ch).map(|l| (Box::new(l) as Box<dyn Read>, None));
+            #[cfg(not(windows))]
+            let opened: Option<(Box<dyn Read>, Option<Child>)> = {
+                let mut cmd = Command::new("parec");
+                cmd.arg(format!("--device={}", src))
+                    .arg("--format=s16le")
+                    .arg("--rate=48000")
+                    .arg(format!("--channels={ch}"));
+                if ch == 6 {
+                    cmd.arg(format!("--channel-map={}", wbs_plugin::buses::MAP_51));
+                }
+                cmd
+                    // 10 ms here would pin the whole PipeWire graph to a 256-sample cycle and
+                    // underrun the speakers; 40 ms only batches the 256-frame reads below.
+                    .arg("--latency-msec=40")
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .ok()
+                    .and_then(|mut child| child.stdout.take().map(|o| (Box::new(o) as Box<dyn Read>, Some(child))))
+            };
+            if let Some((out, child)) = opened {
+                let mut out = Some(out);
+                *self.bridge_child.lock().unwrap() = child;
                 if let Some(out) = out.as_mut() {
                     let mut buf = vec![0u8; QUANTUM * 2 * ch];
                     let mut six = vec![vec![0.0f64; QUANTUM]; 6];

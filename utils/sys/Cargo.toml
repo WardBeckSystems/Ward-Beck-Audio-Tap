@@ -10,3 +10,7 @@ publish.workspace = true
 libc.workspace = true
 socket2.workspace = true
 apkaudio-ptp.workspace = true
+
+# Windows: the system's own sound by WASAPI loopback (cpal opens an input stream on the output device)
+[target.'cfg(windows)'.dependencies]
+cpal = "0.15"
