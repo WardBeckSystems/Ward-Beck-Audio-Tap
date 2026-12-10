@@ -1,0 +1,449 @@
+// Copyright (c) 2016 Tony Kuzub. All rights reserved. Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca). Distribution and reuse, in part or in any form, is strictly frowned upon; usage and permissions: 1@like.audio
+//! One parameter registry (XTM docs/LOGIC.md §5; product audit 2.1, XTM #28): each Tap module declares its parameters
+//! once, next to its routes, and four views read the one list: the IS-07 tallies (booleans, numbers, words and enums
+//! with clean paths and labels, there before any page is open), the IS-12 properties (one object per parameter in the
+//! module's device), the XTM's API card, and the LOGIC palette.
+//!
+//! A parameter: a stable path ("faders/3/level", lower case, no display words), the console's label ("FADERS 3 ·
+//! LEVEL"), its kind (bool / number with range, unit and step / enum / text / action), where to read it (a GET path
+//! and a JSON pointer into its answer), how to set it (a POST path and a body template, `$v` the value as JSON), and
+//! `on_air` (it can take signal off air: LOGIC needs ARM to drive it).
+//!
+//! The registry reads the values itself (no page needed): every GET path once per tick (250 ms while someone looks,
+//! 2 s otherwise), and at once after a POST to a path a parameter is set by.
+//!
+//!   GET  /api/params[?since=rev][&module=name]  {rev, since, count, modules, params: [{path, label, module, kind,
+//!                                               min?, max?, unit?, step?, options?, get?, set?, on_air, value, rev}]}
+//!                                               (?since: only the parameters whose value changed after rev)
+//!   POST /api/params  {path, value}             sets it through its POST (a number clamped, an enum checked);
+//!                                               {path} alone fires an action
+
+use crate::reply::{json_reply, loads_obj, qs_first, qs_int, Reply};
+use crate::{Plugin, RouteResult};
+use serde_json::{json, Map, Value};
+use std::collections::{BTreeSet, HashMap};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant};
+
+/// What a parameter is.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Kind {
+    Bool,
+    Number { min: f64, max: f64, unit: &'static str, step: f64 },
+    Enum(Vec<String>),
+    Text,
+    /// a key that does something (no value)
+    Action,
+}
+
+impl Kind {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Kind::Bool => "bool",
+            Kind::Number { .. } => "number",
+            Kind::Enum(_) => "enum",
+            Kind::Text => "text",
+            Kind::Action => "action",
+        }
+    }
+    /// A number: its range.
+    pub fn range(&self) -> Option<(f64, f64)> {
+        match self {
+            Kind::Number { min, max, .. } => Some((*min, *max)),
+            _ => None,
+        }
+    }
+}
+
+/// One parameter.
+#[derive(Clone, Debug)]
+pub struct Param {
+    /// "faders/3/level": stable, lower case
+    pub path: String,
+    /// "FADERS 3 · LEVEL": the console's words
+    pub label: String,
+    /// the plugin that owns it (its name(): "faders")
+    pub module: &'static str,
+    pub kind: Kind,
+    /// GET path and JSON pointer ("/api/faders", "/channels/2/level_db")
+    pub get: Option<(String, String)>,
+    /// POST path and body template, `$v` = the value as JSON ("/api/faders", "{\"ch\": 3, \"level_db\": $v}")
+    pub set: Option<(String, String)>,
+    /// can take signal off air
+    pub on_air: bool,
+}
+
+impl Param {
+    fn new(module: &'static str, path: impl Into<String>, label: impl Into<String>, kind: Kind) -> Param {
+        Param { path: path.into(), label: label.into(), module, kind, get: None, set: None, on_air: false }
+    }
+    pub fn boolean(module: &'static str, path: impl Into<String>, label: impl Into<String>) -> Param {
+        Param::new(module, path, label, Kind::Bool)
+    }
+    pub fn number(module: &'static str, path: impl Into<String>, label: impl Into<String>, min: f64, max: f64, unit: &'static str, step: f64) -> Param {
+        Param::new(module, path, label, Kind::Number { min, max, unit, step })
+    }
+    pub fn options(module: &'static str, path: impl Into<String>, label: impl Into<String>, options: &[&str]) -> Param {
+        Param::new(module, path, label, Kind::Enum(options.iter().map(|s| s.to_string()).collect()))
+    }
+    pub fn text(module: &'static str, path: impl Into<String>, label: impl Into<String>) -> Param {
+        Param::new(module, path, label, Kind::Text)
+    }
+    pub fn action(module: &'static str, path: impl Into<String>, label: impl Into<String>) -> Param {
+        Param::new(module, path, label, Kind::Action)
+    }
+    /// Read from GET `path` at JSON `pointer`.
+    pub fn read(mut self, path: &str, pointer: impl Into<String>) -> Param {
+        self.get = Some((path.into(), pointer.into()));
+        self
+    }
+    /// Set by POST `path` with `body` (JSON text, `$v` the value).
+    pub fn write(mut self, path: &str, body: impl Into<String>) -> Param {
+        self.set = Some((path.into(), body.into()));
+        self
+    }
+    /// It can take signal off air.
+    pub fn on_air(mut self) -> Param {
+        self.on_air = true;
+        self
+    }
+
+    /// The value as this kind holds it (a number to a hundredth, an enum or text as words), from what GET answered.
+    pub fn coerce(&self, v: &Value) -> Value {
+        if v.is_null() {
+            return Value::Null;
+        }
+        match &self.kind {
+            Kind::Bool => json!(wbs_pyshim::truthy(v)),
+            Kind::Number { .. } => match v.as_f64().or_else(|| v.as_bool().map(|b| b as u8 as f64)) {
+                Some(n) if n.is_finite() => json!((n * 100.0).round() / 100.0),
+                _ => Value::Null,
+            },
+            Kind::Enum(_) | Kind::Text => match v {
+                Value::String(_) => v.clone(),
+                Value::Array(_) | Value::Object(_) => Value::Null,
+                other => json!(other.to_string()),
+            },
+            Kind::Action => Value::Null,
+        }
+    }
+
+    /// The body that sets `value`: checked against the kind, then put in the template.
+    pub fn body(&self, value: &Value) -> Result<(String, Value), String> {
+        let (post, tpl) = self.set.as_ref().ok_or_else(|| format!("{} is read only", self.path))?;
+        let v = match &self.kind {
+            Kind::Bool => json!(wbs_pyshim::truthy(value)),
+            Kind::Number { min, max, step, .. } => {
+                let n = value.as_f64().or_else(|| value.as_str().and_then(|s| s.trim().parse().ok())).ok_or_else(|| format!("{} wants a number", self.path))?;
+                let n = n.clamp(*min, *max);
+                // a whole-number parameter (step 1 or more) sends a whole number: modules that read as_i64 / as_u64 take it
+                if *step >= 1.0 { json!(n.round() as i64) } else { json!(n) }
+            }
+            Kind::Enum(opts) => {
+                let s = value.as_str().map(String::from).unwrap_or_else(|| value.to_string());
+                if !opts.contains(&s) {
+                    return Err(format!("{} is one of {}", self.path, opts.join(", ")));
+                }
+                json!(s)
+            }
+            Kind::Text => json!(value.as_str().map(String::from).unwrap_or_else(|| value.to_string())),
+            Kind::Action => Value::Null,
+        };
+        let text = tpl.replace("$v", &v.to_string());
+        let body: Value = serde_json::from_str(&text).map_err(|e| format!("{}: body template: {e}", self.path))?;
+        Ok((post.clone(), body))
+    }
+
+    /// Its description (with the value and its revision, as the registry holds them).
+    pub fn json(&self, value: &Value, rev: u64) -> Value {
+        let mut m = Map::new();
+        m.insert("path".into(), json!(self.path));
+        m.insert("label".into(), json!(self.label));
+        m.insert("module".into(), json!(self.module));
+        m.insert("kind".into(), json!(self.kind.name()));
+        match &self.kind {
+            Kind::Number { min, max, unit, step } => {
+                m.insert("min".into(), json!(min));
+                m.insert("max".into(), json!(max));
+                m.insert("unit".into(), json!(unit));
+                m.insert("step".into(), json!(step));
+            }
+            Kind::Enum(o) => {
+                m.insert("options".into(), json!(o));
+            }
+            _ => {}
+        }
+        if let Some((p, ptr)) = &self.get {
+            m.insert("get".into(), json!({"path": p, "pointer": ptr}));
+        }
+        if let Some((p, b)) = &self.set {
+            m.insert("set".into(), json!({"path": p, "body": b}));
+        }
+        m.insert("on_air".into(), json!(self.on_air));
+        m.insert("value".into(), value.clone());
+        m.insert("rev".into(), json!(rev));
+        Value::Object(m)
+    }
+}
+
+/// A parameter as another module sees it: the parameter, its value, the revision that last changed it.
+#[derive(Clone, Debug)]
+pub struct Entry {
+    pub param: Param,
+    pub value: Value,
+    pub rev: u64,
+}
+
+#[derive(Default)]
+struct Reg {
+    params: Vec<Param>,
+    index: HashMap<String, usize>,
+    values: Vec<Value>,
+    revs: Vec<u64>,
+    rev: u64,
+    /// GET paths to read again at once (a POST went to a path that sets them)
+    poked: BTreeSet<String>,
+    /// last time someone looked (GET /api/params, an IS-07 / IS-12 listener)
+    wanted: Option<Instant>,
+}
+
+fn reg() -> MutexGuard<'static, Reg> {
+    static R: OnceLock<Mutex<Reg>> = OnceLock::new();
+    R.get_or_init(|| Mutex::new(Reg::default())).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Declare a module's parameters (at plug time). A path declared twice keeps the first.
+pub fn declare(list: Vec<Param>) {
+    let mut r = reg();
+    for p in list {
+        if p.path.is_empty() || r.index.contains_key(&p.path) {
+            continue;
+        }
+        let i = r.params.len();
+        r.index.insert(p.path.clone(), i);
+        r.params.push(p);
+        r.values.push(Value::Null);
+        r.revs.push(0);
+    }
+}
+
+/// How many parameters are declared.
+pub fn count() -> usize {
+    reg().params.len()
+}
+
+/// Every parameter with its value (the IS-12 devices, the API card).
+pub fn all() -> Vec<Entry> {
+    let r = reg();
+    r.params.iter().enumerate().map(|(i, p)| Entry { param: p.clone(), value: r.values[i].clone(), rev: r.revs[i] }).collect()
+}
+
+/// One parameter.
+pub fn find(path: &str) -> Option<Entry> {
+    let r = reg();
+    let i = *r.index.get(path)?;
+    Some(Entry { param: r.params[i].clone(), value: r.values[i].clone(), rev: r.revs[i] })
+}
+
+/// Its value now (Null: not read yet, or an action).
+pub fn value(path: &str) -> Value {
+    let r = reg();
+    r.index.get(path).map(|i| r.values[*i].clone()).unwrap_or(Value::Null)
+}
+
+/// The registry's revision and every parameter whose value changed after `since`.
+pub fn since(since: u64) -> (u64, Vec<Entry>) {
+    let r = reg();
+    let list = r.params.iter().enumerate().filter(|(i, _)| r.revs[*i] > since).map(|(i, p)| Entry { param: p.clone(), value: r.values[i].clone(), rev: r.revs[i] }).collect();
+    (r.rev, list)
+}
+
+/// Someone looks: read at the quick rate for the next 10 s.
+pub fn want() {
+    reg().wanted = Some(Instant::now());
+}
+
+static RUNNING: AtomicBool = AtomicBool::new(false);
+
+/// A POST went to `path` (route_post tells): the parameters it sets are read again at once.
+pub fn touched(path: &str) {
+    if !RUNNING.load(Ordering::Relaxed) {
+        return;
+    }
+    let mut r = reg();
+    let gets: Vec<String> = r.params.iter().filter(|p| p.set.as_ref().is_some_and(|(s, _)| s == path)).filter_map(|p| p.get.as_ref().map(|g| g.0.clone())).collect();
+    r.poked.extend(gets);
+}
+
+/// A route's answer as JSON (None: no JSON, or an error status).
+pub fn reply_value(r: &RouteResult) -> Option<Value> {
+    match r {
+        Ok(Reply::Json(s, b)) if *s < 400 => serde_json::from_slice(b).ok(),
+        _ => None,
+    }
+}
+
+/// Apply one GET answer: every parameter read from `get` takes its value. The parameters that changed.
+fn apply(get: &str, answer: &Value) -> usize {
+    let mut r = reg();
+    let mut n = 0;
+    for i in 0..r.params.len() {
+        let Some((g, ptr)) = &r.params[i].get else { continue };
+        if g != get {
+            continue;
+        }
+        let v = r.params[i].coerce(answer.pointer(ptr).unwrap_or(&Value::Null));
+        if v != r.values[i] {
+            r.rev += 1;
+            let rev = r.rev;
+            r.values[i] = v;
+            r.revs[i] = rev;
+            n += 1;
+        }
+    }
+    n
+}
+
+/// Read every GET path once (or only `only`): the number of parameters that changed.
+pub fn refresh(only: Option<&BTreeSet<String>>) -> usize {
+    let gets: BTreeSet<String> = {
+        let r = reg();
+        r.params.iter().filter_map(|p| p.get.as_ref().map(|g| g.0.clone())).filter(|g| only.is_none_or(|o| o.contains(g))).collect()
+    };
+    let mut n = 0;
+    for g in gets {
+        // the lock is not held while a module answers (its GET may take its own locks)
+        let ans = crate::plugins().into_iter().find_map(|p| p.get(&g, ""));
+        if let Some(v) = ans.as_ref().and_then(reply_value) {
+            n += apply(&g, &v);
+        }
+    }
+    n
+}
+
+/// The reader: everything at once, then every 250 ms while wanted (2 s otherwise), and a poked path within 50 ms.
+fn run() {
+    refresh(None);
+    let mut last = Instant::now();
+    while !wbs_common::is_shutting_down() {
+        std::thread::sleep(Duration::from_millis(50));
+        let (poked, quick) = {
+            let mut r = reg();
+            (std::mem::take(&mut r.poked), r.wanted.is_some_and(|t| t.elapsed() < Duration::from_secs(10)))
+        };
+        let every = if quick { Duration::from_millis(250) } else { Duration::from_secs(2) };
+        if last.elapsed() >= every {
+            refresh(None);
+            last = Instant::now();
+        } else if !poked.is_empty() {
+            refresh(Some(&poked));
+        }
+    }
+}
+
+/// Set a parameter: its body made and POSTed to its module. The module's answer.
+pub fn set(path: &str, value: &Value) -> Result<Value, String> {
+    let p = find(path).ok_or_else(|| format!("no parameter {path}"))?.param;
+    let (post, body) = p.body(value)?;
+    let r = crate::route_post(&post, &body.to_string()).ok_or_else(|| format!("{post}: nobody answers"))?;
+    match &r {
+        Ok(Reply::Json(s, b)) if *s >= 400 => {
+            let v: Value = serde_json::from_slice(b).unwrap_or(Value::Null);
+            Err(v["error"].as_str().map(String::from).unwrap_or_else(|| format!("{post}: HTTP {s}")))
+        }
+        Ok(_) => {
+            // read back at once, so the answer (and every view) has the new value
+            if let Some((g, _)) = &p.get {
+                refresh(Some(&BTreeSet::from([g.clone()])));
+            }
+            Ok(reply_value(&r).unwrap_or(json!({"ok": true})))
+        }
+        Err(e) => Err(e.clone()),
+    }
+}
+
+/// GET /api/params
+pub fn status(query: &str) -> Result<Value, String> {
+    let since_rev = qs_int(query, "since", 0)?.max(0) as u64;
+    let module = qs_first(query, "module");
+    want();
+    let r = reg();
+    let mut modules: Vec<&str> = r.params.iter().map(|p| p.module).collect();
+    modules.dedup();
+    let list: Vec<Value> = r
+        .params
+        .iter()
+        .enumerate()
+        .filter(|(i, p)| r.revs[*i] > since_rev && module.as_deref().is_none_or(|m| m == p.module))
+        .map(|(i, p)| p.json(&r.values[i], r.revs[i]))
+        .collect();
+    Ok(json!({"rev": r.rev, "since": since_rev, "count": r.params.len(), "modules": modules, "params": list}))
+}
+
+/// The registry's own routes, first in the host's list.
+pub(crate) struct Params;
+
+impl Plugin for Params {
+    fn name(&self) -> &'static str {
+        "params"
+    }
+    fn start(&self) {
+        if count() > 0 && !RUNNING.swap(true, Ordering::Relaxed) {
+            std::thread::Builder::new().name("params".into()).spawn(run).ok();
+        }
+    }
+    fn get(&self, path: &str, query: &str) -> Option<RouteResult> {
+        (path == "/api/params").then(|| status(query).map(|v| json_reply(&v)))
+    }
+    fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
+        (path == "/api/params").then(|| {
+            let d = loads_obj(body)?;
+            let p = d.get("path").and_then(Value::as_str).ok_or("POST /api/params wants {path, value}")?;
+            let v = d.get("value").cloned().unwrap_or(Value::Null);
+            let ans = set(p, &v)?;
+            Ok(json_reply(&json!({"path": p, "value": value(p), "answer": ans})))
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn body_and_coerce() {
+        let p = Param::number("t", "t/1/level", "T 1 · LEVEL", -80.0, 0.0, "dB", 0.1).read("/api/t", "/channels/0/level_db").write("/api/t", r#"{"ch": 1, "level_db": $v}"#);
+        assert_eq!(p.body(&json!(-12.345)).unwrap().1, json!({"ch": 1, "level_db": -12.345}));
+        assert_eq!(p.body(&json!(9)).unwrap().1["level_db"], json!(0.0));
+        assert_eq!(p.coerce(&json!(-12.345)), json!(-12.35));
+        let b = Param::boolean("t", "t/1/on", "T 1 · ON").write("/api/t", r#"{"ch": 1, "on": $v}"#);
+        assert_eq!(b.body(&json!(1)).unwrap().1, json!({"ch": 1, "on": true}));
+        assert_eq!(b.coerce(&json!(0)), json!(false));
+        let e = Param::options("t", "t/mode", "T · MODE", &["a", "b"]).write("/api/t", r#"{"mode": $v}"#);
+        assert!(e.body(&json!("c")).is_err());
+        assert_eq!(e.body(&json!("b")).unwrap().1, json!({"mode": "b"}));
+        let a = Param::action("t", "t/go", "T · GO").write("/api/t", r#"{"go": true}"#);
+        assert_eq!(a.body(&Value::Null).unwrap().1, json!({"go": true}));
+        assert!(Param::text("t", "t/x", "X").body(&json!("y")).is_err());
+        let w = Param::number("t", "t/n", "T · N", 0.0, 10.0, "", 1.0).write("/api/t", r#"{"n": $v}"#);
+        assert_eq!(w.body(&json!(3.4)).unwrap().1.to_string(), r#"{"n":3}"#);
+    }
+
+    #[test]
+    fn values_change_with_a_revision() {
+        declare(vec![
+            Param::number("rt", "rt/1/level", "RT 1 · LEVEL", -80.0, 0.0, "dB", 0.1).read("/api/rt", "/channels/0/level_db"),
+            Param::boolean("rt", "rt/1/on", "RT 1 · ON").read("/api/rt", "/channels/0/on"),
+        ]);
+        assert_eq!(apply("/api/rt", &json!({"channels": [{"level_db": -6.0, "on": true}]})), 2);
+        assert_eq!(apply("/api/rt", &json!({"channels": [{"level_db": -6.0, "on": true}]})), 0);
+        let (rev, _) = since(0);
+        assert_eq!(apply("/api/rt", &json!({"channels": [{"level_db": -3.0, "on": true}]})), 1);
+        let (_, ch) = since(rev);
+        assert_eq!(ch.len(), 1);
+        assert_eq!(ch[0].param.path, "rt/1/level");
+        assert_eq!(value("rt/1/level"), json!(-3.0));
+        assert_eq!(find("rt/1/on").unwrap().value, json!(true));
+    }
+}

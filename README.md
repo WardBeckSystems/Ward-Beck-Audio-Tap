@@ -133,6 +133,15 @@ pub fn plug() {
   `Inserts`, `Aes67`, `Hardware`, `Headphones`, `Nmos`, `Pipeline`, `Ntp`, `Ipmxl`, `Discovery`, …). An application
   reaches another only through its getter (`services::mxl().scan_all_domains()`). Every method has an inert default,
   so a service that is not in the build answers "nothing" instead of panicking: any application can be left out.
+- **Parameters.** A module also declares its parameters once (`plugin/src/params.rs`,
+  `wbs_plugin::params::declare(params())` in its `plug()`): each a stable path (`faders/3/level`), the console's label
+  (`FADERS 3 · LEVEL`), a kind (bool / number with range, unit and step / enum / text / action), where it is read (GET
+  path + JSON pointer), how it is set (POST path + body template, `$v` the value) and `on_air`. The registry reads the
+  values itself (no page needed: every 2 s, every 250 ms while someone looks, at once after a POST that sets one) and
+  serves `GET /api/params?since=rev`; NMOS IS-07 publishes each as a typed tally (numbers as numbers with range and
+  unit, enums with their values), NMOS IS-12 as one object per parameter in the module's device (settable while
+  CONTROL is on), and the XTM's API card and LOGIC palette read it. Declared today: faders, coms, headphones (Cue/HP),
+  pods, a566, premix, stage, dist, sprockets, carts, ltc (about 4,000).
 
 ### The data plane: MXL rings
 
@@ -294,6 +303,8 @@ The daemon provides a CORS-enabled HTTP server on port `8467`:
 | `/api/toggle` | `POST` | Toggle route legs (`{"route": "meter_tap \| insert_stage \| speaker_split \| test_point_split"}`) |
 | `/api/restart` | `POST` | Re-initializes virtual buses from clean state |
 | `/api/abandon` | `POST` | Emergency teardown: unloads all virtual modules and restores hardware default sink |
+| `/api/params` | `GET` | The parameter registry: `?since=rev` (only values changed after it), `&module=faders`; each with path, label, kind, range, GET + pointer, POST + body, `on_air`, value |
+| `/api/params` | `POST` | Set one parameter through its module (`{"path": "faders/3/level", "value": -12}`; a number clamped, an enum checked; `{"path"}` alone fires an action) |
 
 ### MXL domains and flows
 

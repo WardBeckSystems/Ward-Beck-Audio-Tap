@@ -12,6 +12,7 @@
 
 pub mod batch;
 pub mod buses;
+pub mod params;
 pub mod path;
 pub mod reply;
 pub mod services;
@@ -43,7 +44,8 @@ pub trait Plugin: Send + Sync {
 
 fn registry() -> &'static RwLock<Vec<&'static dyn Plugin>> {
     static R: OnceLock<RwLock<Vec<&'static dyn Plugin>>> = OnceLock::new();
-    R.get_or_init(|| RwLock::new(Vec::new()))
+    // the parameter registry's own routes (/api/params) first
+    R.get_or_init(|| RwLock::new(vec![&params::Params as &'static dyn Plugin]))
 }
 
 /// Plug an application in (the host does this for every application it is built with).
@@ -71,7 +73,12 @@ pub fn route_get(path: &str, query: &str) -> Option<RouteResult> {
 
 /// The first plugin that owns POST `path`.
 pub fn route_post(path: &str, body: &str) -> Option<RouteResult> {
-    plugins().into_iter().find_map(|p| p.post(path, body))
+    let r = plugins().into_iter().find_map(|p| p.post(path, body));
+    // the parameters this path sets are read again at once
+    if r.is_some() {
+        params::touched(path);
+    }
+    r
 }
 
 /// The first plugin that owns binary POST `path` (/api/ingest/…).
