@@ -1,4 +1,4 @@
-# Copyright (c) 2016 Tony Kuzub, contributor and maintainer (1@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+# Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 # Build the WARD BECK TAP image and publish it to GHCR:
 #   push to main  -> ghcr.io/wardbecksystems/ward-beck-audio-tap:latest, :main, :sha-<short>
 #   tag v1.2.3    -> :1.2.3, :1.2, :1 (and :latest is left on main)

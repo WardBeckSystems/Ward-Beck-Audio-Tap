@@ -1,4 +1,4 @@
-// Copyright (c) 2016 Tony Kuzub, contributor and maintainer (1@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+// Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! What the applications offer each other. Each application provides its service once at
 //! start-up (`provide_*`); every other application reaches it through the getter (`mxl()`,
 //! `aoip()`, ...). Every method has an inert default, which is also what a caller gets when

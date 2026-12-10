@@ -1,4 +1,4 @@
-// Copyright (c) 2016 Tony Kuzub, contributor and maintainer (1@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+// Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! Eight-channel generator flows: engine flows like the POD-33 tone, written continuously
 //! into their own 8-channel rings while the engine runs (on by default, so `start()`
 //! engages them), killed with the others by `stop_generators()` and re-engaged by

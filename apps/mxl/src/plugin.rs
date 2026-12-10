@@ -1,4 +1,4 @@
-// Copyright (c) 2016 Tony Kuzub. All rights reserved. Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca). Distribution and reuse, in part or in any form, is strictly frowned upon; Licensed under the Apache License 2.0; maintainer: 1@like.audio
+// Copyright (c) 2016 Tony Kuzub. All rights reserved. Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca). Distribution and reuse, in part or in any form, is strictly frowned upon; Licensed under the Apache License 2.0; maintainer: i@like.audio
 //! The MXL engine plugs in /api/mxl* and offers the shared-memory data plane to the others.
 //! The receivers' rings and audio ride along on the same routes (through their service).
 

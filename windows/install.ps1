@@ -1,4 +1,4 @@
-# Copyright (c) 2016 Tony Kuzub, contributor and maintainer (1@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+# Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 # Ward-Beck Audio Tap for Windows: installs the Tap for this user and starts it at sign-in.
 #   Right-click > Run with PowerShell, or:  powershell -ExecutionPolicy Bypass -File install.ps1
 # Everything installs for this user. One step asks for administrator rights (a single UAC

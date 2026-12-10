@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Copyright (c) 2016 Tony Kuzub, contributor and maintainer (1@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+# Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 # Removes the Ward-Beck Audio Tap for this user (logs are kept).
 LABEL="ca.ward-beck.audio-tap"
 launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true

@@ -1,4 +1,4 @@
-// Copyright (c) 2016 Tony Kuzub, contributor and maintainer (1@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+// Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! SDP homogenization, SAP packets and the RTSP client and server pieces Discovery
 //! needs: one form for every stream, whatever announced it. A utility (crate wbs-sdp) since DISTRIBUTION, its own
 //! plugin now (Distribution.WBSps.ca rust/), writes SDPs too.

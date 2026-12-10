@@ -1,4 +1,4 @@
-// Copyright (c) 2016 Tony Kuzub, contributor and maintainer (1@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+// Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! AMS-81 fold-down: a receiver's channels (up to 8, e.g. a 32ME) to one stereo pair,
 //! after the Ward-Beck AMS8-1A monitor. INPUTS 1/2 · 3/4 · 5/6 · 7/8 pick a pair; PRESETS
 //! A–D are stored L / R mixes (each channel −15…+15 dB or off per side), and each pair keeps
