@@ -13,6 +13,7 @@ impl Plugin for Aes67 {
         "aes67"
     }
     fn start(&self) {
+        wbs_common::demand::provide("an AES67 transmitter", crate::holds_awake);
         crate::autostart();
     }
     fn get(&self, path: &str, _query: &str) -> Option<RouteResult> {

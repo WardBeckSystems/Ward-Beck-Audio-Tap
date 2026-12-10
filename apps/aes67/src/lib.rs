@@ -1032,6 +1032,13 @@ pub fn status() -> Value {
     })
 }
 
+/// A transmitter on holds the Tap awake (wbs_common::demand), so what it sends keeps flowing with no page open; the
+/// house timecode's (wbs-ltc-*) excepted, its rings are always written. Never waits: None while the lock is busy.
+pub fn holds_awake() -> Option<bool> {
+    let st = state().try_lock().ok()?;
+    Some(st.txs.iter().any(|t| t.running.load(Ordering::Acquire) && !t.spec.flow.starts_with("wbs-ltc")))
+}
+
 pub fn any_running() -> bool {
     state().lock().unwrap().txs.iter().any(|t| t.running.load(Ordering::Acquire))
 }
