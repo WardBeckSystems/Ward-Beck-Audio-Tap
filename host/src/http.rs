@@ -199,6 +199,35 @@ fn unsupported(method: &str) -> Reply {
     Reply::Raw(501, vec![("Content-Type".into(), "text/html;charset=utf-8".into()), ("Connection".into(), "close".into())], body)
 }
 
+/// GET /api/ingest/<what> upgraded to a WebSocket: each binary message is one chunk, as POSTed.
+fn ingest_socket(rq: Request, path: String) {
+    let Some(key) = rq.headers().iter().find(|h| h.field.equiv("Sec-WebSocket-Key")).map(|h| h.value.as_str().to_string()) else {
+        return send(rq, Reply::Empty(400));
+    };
+    let accept = tungstenite::handshake::derive_accept_key(key.as_bytes());
+    let mut resp = Response::from_data(Vec::new()).with_status_code(101);
+    for (k, v) in [("Upgrade", "websocket"), ("Connection", "Upgrade"), ("Sec-WebSocket-Accept", accept.as_str())] {
+        add_header(&mut resp, k, v);
+    }
+    let io = rq.upgrade("websocket", resp);
+    let mut ws = tungstenite::WebSocket::from_raw_socket(io, tungstenite::protocol::Role::Server, None);
+    wbs_log::info("http", &format!("{path}: the page sends over a WebSocket"));
+    loop {
+        match ws.read() {
+            Ok(tungstenite::Message::Binary(b)) => {
+                if let Some(Err(e)) = wbs_plugin::route_post_bytes(&path, &b) {
+                    wbs_log::error("http", &format!("{path} (WebSocket): {e}"));
+                }
+            }
+            Ok(tungstenite::Message::Close(_)) | Err(_) => break,
+            Ok(_) => {}
+        }
+        if shutdown_flag().load(std::sync::atomic::Ordering::Relaxed) {
+            break;
+        }
+    }
+}
+
 fn handle(mut rq: Request) {
     let (path, query) = split_target(rq.url());
     let method = rq.method().clone();
@@ -216,6 +245,11 @@ fn handle(mut rq: Request) {
             }
             if path == "/api/stream/flow" {
                 return stream_flow(rq, &query);
+            }
+            // the page's audio as one WebSocket (binary messages, the same bytes a POST carries) instead of 25 POSTs a
+            // second (user, 2026-12-09: a page of browser-tab 204s)
+            if path.starts_with("/api/ingest/") && rq.headers().iter().any(|h| h.field.equiv("Upgrade") && h.value.as_str().eq_ignore_ascii_case("websocket")) {
+                return ingest_socket(rq, path);
             }
             do_get(&path, &query)
         }

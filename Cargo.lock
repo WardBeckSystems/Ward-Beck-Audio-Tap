@@ -1189,6 +1189,7 @@ dependencies = [
  "serde_json",
  "signal-hook",
  "tiny_http",
+ "tungstenite",
  "ureq",
  "wbs-a566",
  "wbs-aes67",
