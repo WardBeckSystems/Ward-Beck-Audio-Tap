@@ -12,6 +12,8 @@
 
 # ---- build: the Rust daemon ----
 FROM rust:1-slim-bookworm AS build
+# ALSA headers: LOGIC's MIDI in / out (midir).
+RUN apt-get update && apt-get install -y --no-install-recommends libasound2-dev pkg-config && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 # The crate depends on Generators/rust (path dependency, crate wbs-generators),
 # whose license-file is Generators/LICENSE.
@@ -50,7 +52,7 @@ LABEL org.opencontainers.image.title="WARD BECK TAP" \
 # gst-launch-1.0 + the RTP / UDP elements (gstreamer1.0-*): the ipMXL-67-30-gst streamer.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      pulseaudio-utils pipewire-bin wireplumber alsa-utils avahi-utils iproute2 procps curl ca-certificates \
+      libasound2 pulseaudio-utils pipewire-bin wireplumber alsa-utils avahi-utils iproute2 procps curl ca-certificates \
       gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
  && rm -rf /var/lib/apt/lists/* /usr/share/doc/* /usr/share/man/*
 

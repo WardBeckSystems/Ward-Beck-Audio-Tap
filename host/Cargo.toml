@@ -36,6 +36,7 @@ wbs-is07.workspace = true
 wbs-aes67.workspace = true
 wbs-watermark-app.workspace = true
 wbs-bpm.workspace = true
+wbs-logic.workspace = true
 wbs-statebase.workspace = true
 wbs-ntp.workspace = true
 wbs-hardware.workspace = true

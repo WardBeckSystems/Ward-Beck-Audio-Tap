@@ -64,6 +64,8 @@ fn plug_all() {
     wbs_listen::plug();
     wbs_watermark_app::plug();
     wbs_bpm::plug();
+    // LOGIC: the XTM's block programs, run here (its own IS-12 device through /api/logic)
+    wbs_logic::plug();
     wbs_statebase::plug();
     wbs_diagnostics::plug();
     wbs_setup::plug();

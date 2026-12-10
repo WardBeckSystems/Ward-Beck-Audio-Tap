@@ -1,0 +1,19 @@
+[package]
+name = "wbs-logic"
+description = "LOGIC: the XTM's block programs (Scratch look) run in the Tap, over the tallies, the API, IS-07, IS-12 and MIDI"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[lib]
+name = "wbs_logic"
+
+[dependencies]
+serde_json.workspace = true
+wbs-common.workspace = true
+wbs-log.workspace = true
+wbs-plugin.workspace = true
+# MIDI in and out on every system (ALSA sequencer on Linux: libasound2-dev to build, libasound2 to run; CoreMIDI;
+# WinMM)
+midir = "0.11"
