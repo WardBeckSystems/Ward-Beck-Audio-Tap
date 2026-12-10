@@ -1,7 +1,7 @@
 # Ward-Beck Audio Tap
 
 [![License](https://img.shields.io/badge/License-Ward--Beck%20Systems-1a3b5c.svg)](LICENSE)
-[![Platform](https://img.shields.io/badge/Platform-Linux%20%7C%20Windows%20%7C%20macOS-38bdf8.svg)](#-downloads)
+[![Platform](https://img.shields.io/badge/Platform-Linux%20(Windows%20%7C%20macOS%20preview)-38bdf8.svg)](#-downloads)
 [![Release](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/actions/workflows/release.yml/badge.svg)](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/actions/workflows/release.yml)
 [![Rust](https://img.shields.io/badge/Rust-1.80+-f97316.svg)](#requirements)
 
@@ -16,8 +16,19 @@ It allows Linux users to route desktop audio, YouTube, Spotify, DAWs, and media 
 | Build | Download | Newest build | How to install |
 |---|---|---|---|
 | **Linux** (x86_64 + ARM64) | [ward-beck-audio-tap-linux.tar.gz](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-linux.tar.gz) | [nightly](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/download/nightly/ward-beck-audio-tap-linux.tar.gz) | [linux/README.md](linux/README.md) |
-| **Windows** 10/11 x64 (preview) | [ward-beck-audio-tap-windows.zip](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-windows.zip) | [nightly](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/download/nightly/ward-beck-audio-tap-windows.zip) | [windows/README.md](windows/README.md) |
-| **macOS** 14.2+ universal (preview) | [ward-beck-audio-tap-macos.zip](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-macos.zip) | [nightly](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/download/nightly/ward-beck-audio-tap-macos.zip) | [macos/README.md](macos/README.md) |
+
+Linux is the one download: the only build that taps the computer's own sound.
+
+### Developer previews (no system audio yet)
+
+They run the core (web app API, MXL rings, generators, AES67, SAP/NMOS/PTP/NTP, logging) but cannot capture
+system audio yet. WASAPI loopback (Windows) and a Core Audio process tap (macOS) are still being written. Each
+returns to the table above once it passes the install test.
+
+| Build | Download | Newest build | How to install |
+|---|---|---|---|
+| **Windows** 10/11 x64 | [ward-beck-audio-tap-windows.zip](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-windows.zip) | [nightly](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/download/nightly/ward-beck-audio-tap-windows.zip) | [windows/README.md](windows/README.md) |
+| **macOS** 14.2+ universal | [ward-beck-audio-tap-macos.zip](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-macos.zip) | [nightly](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/download/nightly/ward-beck-audio-tap-macos.zip) | [macos/README.md](macos/README.md) |
 
 **Uninstall** (also removes the firewall rule and the browser policy the installer set):
 
@@ -30,9 +41,6 @@ It allows Linux users to route desktop audio, YouTube, Spotify, DAWs, and media 
 All releases: <https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases>. Every push to `main` refreshes *nightly*; every `v*` tag makes a release
 ([`.github/workflows/release.yml`](.github/workflows/release.yml)).
 
-> **Windows and macOS are previews.** They run the core (web app API, MXL rings, generators, AES67,
-> SAP/NMOS/PTP/NTP, logging); system-audio capture (WASAPI loopback / Core Audio process tap) is
-> still being written.
 
 **Setup manual** (step-by-step pictures and what to expect on each system): [docs/manual](docs/manual/index.html), also in every download as `manual/index.html`.
 
