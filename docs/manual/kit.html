@@ -1,0 +1,80 @@
+<!doctype html>
+<!-- Copyright (c) 2016 Tony Kuzub. All rights reserved. Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca). Distribution and reuse, in part or in any form, is strictly frowned upon; usage and permissions: 1@like.audio -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IP Plant Kit: the first 15 minutes</title>
+<meta name="description" content="From download to a working IP audio plant on Linux in under 15 minutes: install the Ward-Beck Audio Tap, open XTM, see the meters, send and receive AES67, find the NMOS node. One script, kit-test.sh, walks it and checks it.">
+<link rel="stylesheet" href="manual.css">
+</head>
+<body>
+<header class="top"><div class="wrap">
+  <a class="brand" href="index.html">Ward-Beck Audio Tap</a>
+  <nav>
+    <a href="kit.html" aria-current="page">First 15 minutes</a>
+    <a href="index.html">Manual</a>
+    <a href="windows.html">Windows</a>
+    <a href="macos.html">macOS</a>
+    <a href="linux.html">Linux</a>
+  </nav>
+</div></header>
+
+<main class="wrap">
+  <h1>IP Plant Kit: the first 15 minutes</h1>
+  <p class="lede">A Linux computer on your network, from nothing to a working IP audio plant: meters, an AES67
+    stream out and back in, and an NMOS node in a registry. One script walks you through it and checks every
+    step. <span class="ver">Linux · about 15 minutes</span></p>
+
+  <div class="note">
+    <p><strong>You need:</strong> a Linux PC (x86_64) or a Raspberry Pi 4 or 5 with PipeWire or PulseAudio, Chrome,
+      the internet, and a wired network if you want multicast to reach other devices. For step 8, Docker (the
+      script offers to install it).</p>
+    <p>Windows and macOS builds are developer previews: they cannot tap the computer's own sound yet.</p>
+  </div>
+
+  <h2 id="run">Run it</h2>
+  <pre><code>cd ~/Downloads
+curl -LO https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-linux.tar.gz
+tar xzf ward-beck-audio-tap-linux.tar.gz
+cd ward-beck-audio-tap-linux
+bash kit-test.sh</code></pre>
+  <p>It prints each step as it goes, asks you about what only a person can see or hear (<em>y</em> or
+    <em>n</em>), and ends with a timed result. The script also writes a report to
+    <code>~/.local/state/ward-beck-audio-tap/kit-test-&lt;time&gt;.txt</code>: if anything got stuck, send us that file.</p>
+
+  <h2 id="steps">The eight steps</h2>
+  <div class="tablewrap card"><table>
+    <thead><tr><th>#</th><th>Step</th><th>What you do</th><th>What the script checks</th></tr></thead>
+    <tr><td>1</td><td>Download</td><td>The commands above.</td><td>The newest Linux release unpacks.</td></tr>
+    <tr><td>2</td><td>Install</td><td>Type your sudo password once (PTP clock access, firewall, Chrome's permission for the Ward-Beck sites).</td><td><code>install.sh</code> finishes; a user service starts at login.</td></tr>
+    <tr><td>3</td><td>The Tap runs</td><td>Nothing.</td><td>The Tap answers on <code>127.0.0.1:8467</code>, with its version.</td></tr>
+    <tr><td>4</td><td>XTM opens</td><td>The script opens <a href="https://xtm.wbsps.ca">xtm.wbsps.ca</a>. If Chrome asks to reach devices on your network, allow it.</td><td>The site answers and the Tap lets it in (CORS and Chrome private-network access).</td></tr>
+    <tr><td>5</td><td>Meters move</td><td>Play something (YouTube, a song). The meters move with it.</td><td>The meter stream runs and the test-signal generators have level.</td></tr>
+    <tr><td>6</td><td>Your own AES67 sender</td><td>Nothing: if no Bit Spitter is sending, the script switches one on (a −20 dBFS sweep onto the network) and off again at the end.</td><td>Discovery lists it, and its SAP announcement is on the network.</td></tr>
+    <tr><td>7</td><td>A receiver plays it back</td><td>In XTM: ROUTER → a receiver → pick the Bit Spitter → listen on Cue/HP.</td><td>RTP packets from the Tap arrive, with audio in them.</td></tr>
+    <tr><td>8</td><td>NMOS</td><td>In XTM: NMOS → NMOS IS-04 → <strong>TOOLKIT</strong> (INSTALL, then LAUNCH; DOCKER if Docker is missing).</td><td>The toolkit's registry runs and lists the Tap's IS-04 node.</td></tr>
+  </table></div>
+
+  <h2 id="check">Self-test</h2>
+  <pre><code>bash kit-test.sh --check             # steps 3–8 against the Tap already running, no questions
+bash kit-test.sh --check --install   # download and install first, then the same</code></pre>
+  <p>Every step that needs no person runs on its own; the exit status is 0 only when they all pass. Other
+    options: <code>--nightly</code> (the newest build), <code>--keep</code> (leave the test sender on),
+    <code>--port=N</code>.</p>
+
+  <h2 id="stuck">If a step fails</h2>
+  <div class="tablewrap card"><table>
+    <tr><th>Step</th><th>Usually</th></tr>
+    <tr><td>3</td><td><code>systemctl --user status ward-beck-audio-tab</code> and <code>journalctl --user -u ward-beck-audio-tab -n 50</code> say why the service stopped.</td></tr>
+    <tr><td>4</td><td>Chrome blocked the page from reaching <code>127.0.0.1</code>: allow "devices on your local network" for the site, or run <code>install.sh</code> again.</td></tr>
+    <tr><td>5</td><td>The meters hear the wrong thing: in XTM, pick what the meters hear (the Listen picker).</td></tr>
+    <tr><td>6–7</td><td>A firewall blocks UDP 5004 / 9875, or the switch's IGMP snooping has no querier. The test runs on this computer, so a failure here is local.</td></tr>
+    <tr><td>8</td><td>Docker is missing or you are not in the <code>docker</code> group: the TOOLKIT key turns amber (DOCKER) and its prompt gives the commands.</td></tr>
+  </table></div>
+  <p>Then the rest of the manual: <a href="linux.html">Linux setup</a> in detail, and <a href="index.html">what the Tap is</a>.</p>
+</main>
+
+<footer><div class="wrap">Copyright © 2016 Tony Kuzub. Ward-Beck Systems is a trademark (<a href="https://ward-beck.com">Ward-Beck.com</a> - <a href="https://ward-beck.ca">Ward-Beck.ca</a>).</div></footer>
+</body>
+</html>

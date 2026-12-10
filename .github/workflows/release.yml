@@ -214,7 +214,7 @@ jobs:
           N=ward-beck-audio-tap-linux
           mkdir -p "dist/$N"
           install -m 755 bins/ward-beck-audio-tab-* "dist/$N/"
-          cp linux/install.sh linux/uninstall.sh linux/ward-beck-audio-tab.service linux/README.md LICENSE "dist/$N/"
+          cp linux/install.sh linux/uninstall.sh linux/kit-test.sh linux/ward-beck-audio-tab.service linux/README.md LICENSE "dist/$N/"
           cp -r docs/manual "dist/$N/manual"
           tar -C dist -czf "dist/$N.tar.gz" "$N"
           tar -tzf "dist/$N.tar.gz"
@@ -254,11 +254,18 @@ jobs:
           | System | Download | Install |
           |---|---|---|
           | Linux (x86_64 and ARM64 / Raspberry Pi 4-5; PipeWire or PulseAudio) | [ward-beck-audio-tap-linux.tar.gz]($dl/ward-beck-audio-tap-linux.tar.gz) | \`bash install.sh\` |
-          | Windows 10/11 x64 (preview) | [ward-beck-audio-tap-windows.zip]($dl/ward-beck-audio-tap-windows.zip) | right-click \`install.ps1\` > Run with PowerShell |
-          | macOS 14.2+ (Apple silicon and Intel, preview) | [ward-beck-audio-tap-macos.zip]($dl/ward-beck-audio-tap-macos.zip) | \`bash install.sh\` |
 
-          Windows and macOS are previews: they run the core (web app API, MXL rings, generators, AES67,
-          SAP/NMOS/PTP/NTP, logging) but do not capture system audio yet.
+          Then \`bash kit-test.sh\`: the IP Plant Kit test, from install to a working plant (\`--check\` for the self-test).
+
+          ### Developer previews (no system audio yet)
+
+          They run the core (web app API, MXL rings, generators, AES67, SAP/NMOS/PTP/NTP, logging) but do not capture
+          system audio yet.
+
+          | System | Download | Install |
+          |---|---|---|
+          | Windows 10/11 x64 | [ward-beck-audio-tap-windows.zip]($dl/ward-beck-audio-tap-windows.zip) | right-click \`install.ps1\` > Run with PowerShell |
+          | macOS 14.2+ (Apple silicon and Intel) | [ward-beck-audio-tap-macos.zip]($dl/ward-beck-audio-tap-macos.zip) | \`bash install.sh\` |
 
           Setup manual (pictures, what to expect on each system): open \`manual/index.html\` in the download,
           or read it at https://github.com/$REPO/tree/main/docs/manual.
