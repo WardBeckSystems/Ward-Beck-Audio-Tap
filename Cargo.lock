@@ -1207,6 +1207,8 @@ dependencies = [
  "wbs-hardware",
  "wbs-headphones",
  "wbs-ipmxl",
+ "wbs-is04",
+ "wbs-is05",
  "wbs-is07",
  "wbs-is12",
  "wbs-listen",
@@ -1452,6 +1454,31 @@ dependencies = [
  "wbs-net",
  "wbs-plugin",
  "wbs-sys",
+]
+
+[[package]]
+name = "wbs-is04"
+version = "26.12.7"
+dependencies = [
+ "mdns-sd",
+ "serde_json",
+ "ureq",
+ "wbs-common",
+ "wbs-log",
+ "wbs-net",
+ "wbs-plugin",
+ "wbs-sdp",
+]
+
+[[package]]
+name = "wbs-is05"
+version = "26.12.7"
+dependencies = [
+ "serde_json",
+ "ureq",
+ "wbs-common",
+ "wbs-log",
+ "wbs-plugin",
 ]
 
 [[package]]
