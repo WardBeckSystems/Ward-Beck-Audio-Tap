@@ -3,6 +3,8 @@
 //! receives through (one of the engine's own flows, or a flow another writer owns), the limits of a pass, the held
 //! peaks of its meters, and the poison-proof lock.
 
+/// Demand (#36): a module waits here while nothing wants the Tap.
+pub use wbs_common::demand;
 use std::sync::{Arc, Mutex};
 use wbs_mxl::{engine, MxlFlow};
 

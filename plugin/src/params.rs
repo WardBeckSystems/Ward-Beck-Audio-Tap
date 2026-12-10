@@ -322,7 +322,8 @@ pub fn refresh(only: Option<&BTreeSet<String>>) -> usize {
     n
 }
 
-/// The reader: everything at once, then every 250 ms while wanted (2 s otherwise), and a poked path within 50 ms.
+/// The reader: everything at once, then every 250 ms while wanted (2 s otherwise, none while the Tap sleeps), and a
+/// poked path within 50 ms.
 fn run() {
     refresh(None);
     let mut last = Instant::now();
@@ -332,6 +333,15 @@ fn run() {
             let mut r = reg();
             (std::mem::take(&mut r.poked), r.wanted.is_some_and(|t| t.elapsed() < Duration::from_secs(10)))
         };
+        // asleep (#36: nothing wants the Tap): nothing moves but what a POST sets (a POST is a want, and pokes its
+        // paths), so no full read until the Tap wakes, and a slower look
+        if !wbs_common::demand::awake() {
+            if !poked.is_empty() {
+                refresh(Some(&poked));
+            }
+            std::thread::sleep(Duration::from_millis(250));
+            continue;
+        }
         let every = if quick { Duration::from_millis(250) } else { Duration::from_secs(2) };
         if last.elapsed() >= every {
             refresh(None);
