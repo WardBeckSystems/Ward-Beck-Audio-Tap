@@ -140,17 +140,6 @@ jobs:
           E2E_REPORT=smoke/e2e-audio.json node host/tests/e2e-audio.mjs ./target/release/ward-beck-audio-tab \
             --seconds ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '600' || '60' }}
 
-      # Real audio through the operating system's sound server (host/tests/system-audio.mjs): a private PipeWire in a
-      # namespace of its own; a card in → the Tap's crosspoint → a card out, and a player → the Tap's input bus →
-      # HW 1, each level within 0.1 dB, clean, no dropouts; the Tap's test point meters it.
-      - name: System audio
-        if: matrix.name == 'linux-x86_64'
-        run: |
-          sudo apt-get install -y pipewire pipewire-pulse wireplumber pulseaudio-utils dbus iproute2
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
-          node host/tests/system-audio.mjs ./target/release/ward-beck-audio-tab \
-            --seconds ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '120' || '20' }}
-
       - name: Smoke logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -224,6 +213,34 @@ jobs:
         with:
           name: package-${{ matrix.name }}
           path: dist/*.zip
+
+  # Real audio through the operating system's sound server (host/tests/system-audio.mjs), on the binary the
+  # linux-x86_64 build made: a private PipeWire in a namespace of its own; a card in → the Tap's crosspoint → a card
+  # out, and a player → the Tap's input bus → HW 1, each level within 0.1 dB, clean, no dropouts; the Tap's test
+  # point meters it. On 24.04 (PipeWire 1.0, as proven locally): 22.04's PipeWire 0.3.48 / wireplumber 0.4.8 never
+  # linked a stream in the private graph.
+  system-audio:
+    name: system audio
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-bin-linux-x86_64
+          path: bins
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: System audio
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pipewire pipewire-pulse wireplumber pulseaudio-utils dbus iproute2
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          chmod +x bins/ward-beck-audio-tab-x86_64
+          node host/tests/system-audio.mjs ./bins/ward-beck-audio-tab-x86_64 \
+            --seconds ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '120' || '20' }}
 
   linux:
     name: package linux
