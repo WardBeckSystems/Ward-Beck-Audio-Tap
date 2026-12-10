@@ -19,7 +19,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Submodules
         run: git submodule update --init Generators PTP Watermark modules
-      - uses: dtolnay/rust-toolchain@stable
+      # Pinned: each Rust release adds clippy lints; move the pin on purpose, fixing what the new lints find.
+      - uses: dtolnay/rust-toolchain@1.94.1
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
