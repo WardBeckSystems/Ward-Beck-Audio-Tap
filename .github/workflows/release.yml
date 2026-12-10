@@ -112,6 +112,16 @@ jobs:
           echo "--- log ---"; cat smoke/tap.log || true
           exit $ok
 
+      # A web page that is not a Ward-Beck page cannot drive the Tap (host/src/guard.rs): a hostile page in headless
+      # Chrome POSTs /api/abandon, reads the API, opens the streams; every one refused, the Tap still running.
+      - uses: actions/setup-node@v4
+        if: matrix.name == 'linux-x86_64'
+        with:
+          node-version: 22
+      - name: Hostile page
+        if: matrix.name == 'linux-x86_64'
+        run: node host/tests/hostile-origin.mjs ./target/release/ward-beck-audio-tab
+
       - name: Smoke logs
         if: always()
         uses: actions/upload-artifact@v4

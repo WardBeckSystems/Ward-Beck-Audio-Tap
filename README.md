@@ -182,6 +182,14 @@ The transmitters walk those hops back to the sources and print the whole chain i
   desktop's sound menu should read them, and moves playing apps onto "To Tap".
 - **Stop:** `SIGINT` / `SIGTERM` / `POST /api/abandon` / `--abandon` all end in `abandon_ship()`: every Tap sink and
   loopback unloaded, playback handed back to the real speakers. The computer is never left silent.
+- **Only Ward-Beck pages:** the Tap is on loopback, but so is every web page in the browser. So each request is
+  checked (`host/src/guard.rs`): a page's `Origin` must be a Ward-Beck site over https (the domains the installers
+  give local-network access, and their subdomains) or this machine (`http://127.0.0.1:*`, `localhost`); its own
+  origin is echoed back, never `*`. Any other page gets 403, its preflight no CORS headers. A request with no
+  `Origin` (curl, scripts, plugins) is a process on this machine and is answered. The `Host` must name this machine
+  (DNS rebinding). Each refusal is logged once per origin. Add your own with `WBS_ALLOW_ORIGINS`
+  (`https://studio.example,https://*.plant.example`) and `WBS_ALLOW_HOSTS`. CI proves it with a hostile page in
+  headless Chrome (`host/tests/hostile-origin.mjs`).
 - **Feedback guard:** a microphone source is metered but never looped to the speakers.
 - **Dry run:** `WBS_DRY_RUN=1` changes nothing in the live audio graph, for a second Tap beside a running one
   (`WBS_PORT`, `WBS_SHM_BASE`).

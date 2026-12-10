@@ -22,13 +22,17 @@ pub use wbs_plugin::{Reply, RouteResult};
 /// The TAP front page (Python HTML_UI).
 pub const TAP_HTML: &str = include_str!("../web/tap.html");
 
-/// Headers every response gets (Python WBSHandler.end_headers).
-pub const CORS_HEADERS: [(&str, &str); 4] = [
-    ("Access-Control-Allow-Origin", "*"),
-    ("Access-Control-Allow-Methods", "GET, POST, OPTIONS"),
-    ("Access-Control-Allow-Headers", "Content-Type, Cache-Control, Access-Control-Request-Private-Network, Authorization"),
-    ("Access-Control-Allow-Private-Network", "true"),
-];
+/// The request's Origin header, if it sent one.
+fn origin_of(rq: &Request) -> Option<String> {
+    rq.headers().iter().find(|h| h.field.equiv("Origin")).map(|h| h.value.as_str().to_string())
+}
+
+/// The CORS headers a response to `rq` gets: its own origin echoed when it is a Ward-Beck page (crate::guard), never
+/// `*`; only `Vary: Origin` otherwise.
+pub fn cors_for(rq: &Request) -> Vec<(String, String)> {
+    let o = origin_of(rq).filter(|o| crate::guard::origin_allowed(o, crate::guard::policy()));
+    crate::guard::cors_headers(o.as_deref())
+}
 
 /// Bind WBS_BIND:PORT (default 127.0.0.1, loopback only). A container on a bridge
 /// network sets WBS_BIND=0.0.0.0 and publishes the port as 127.0.0.1:8467:8467.
@@ -179,7 +183,7 @@ fn send(rq: Request, reply: Reply) {
         Reply::Html(h) => (200, vec![("Content-Type".into(), "text/html; charset=utf-8".into())], h.as_bytes().to_vec()),
         Reply::Raw(s, h, b) => (s, h, b),
     };
-    headers.extend(CORS_HEADERS.iter().map(|(k, v)| (k.to_string(), v.to_string())));
+    headers.extend(cors_for(&rq));
     let mut resp = Response::from_data(body).with_status_code(status);
     for (k, v) in &headers {
         add_header(&mut resp, k, v);
@@ -232,8 +236,19 @@ fn handle(mut rq: Request) {
     let (path, query) = split_target(rq.url());
     let method = rq.method().clone();
     let ip = rq.remote_addr().map(|a| a.ip().to_string()).unwrap_or_default();
-    let origin = rq.headers().iter().find(|h| h.field.equiv("Origin")).map(|h| h.value.as_str().to_string()).unwrap_or_default();
+    let sent_origin = origin_of(&rq);
+    let origin = sent_origin.clone().unwrap_or_default();
     wbs_log::client_request(&ip, &origin, method.as_str(), &path);
+    // only Ward-Beck pages, scripts on this machine, and this machine's own names (crate::guard)
+    let host = rq.headers().iter().find(|h| h.field.equiv("Host")).map(|h| h.value.as_str().to_string());
+    match crate::guard::check(method.as_str(), sent_origin.as_deref(), host.as_deref(), crate::guard::policy()) {
+        crate::guard::Verdict::Allow(_) => {}
+        crate::guard::Verdict::Preflight => return send(rq, Reply::Empty(204)),
+        crate::guard::Verdict::Refuse(why) => {
+            crate::guard::log_refusal(&why, method.as_str(), &path, &ip);
+            return send(rq, Reply::Empty(403));
+        }
+    }
     if path == "/api/heartbeat" || rq.headers().iter().any(|h| h.field.equiv("Sec-Fetch-Mode")) {
         services::patchbay().client_checkin();
     }
@@ -322,10 +337,11 @@ fn read_body(rq: &mut Request) -> Result<String, String> {
 
 /// The 60 FPS Server-Sent Events (SSE) live metering stream.
 fn stream_meters(rq: Request) {
+    let cors = cors_for(&rq);
     let mut w = rq.into_writer();
     let mut head =
         String::from("HTTP/1.0 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\n");
-    for (k, v) in CORS_HEADERS {
+    for (k, v) in cors {
         head.push_str(&format!("{k}: {v}\r\n"));
     }
     head.push_str("\r\n");
@@ -401,9 +417,10 @@ fn stream_flow(rq: Request, query: &str) {
         return;
     }
     wants().lock().unwrap_or_else(|e| e.into_inner()).entry(id.clone()).or_default();
+    let cors = cors_for(&rq);
     let mut w = rq.into_writer();
     let mut head = String::from("HTTP/1.0 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\n");
-    for (k, v) in CORS_HEADERS {
+    for (k, v) in cors {
         head.push_str(&format!("{k}: {v}\r\n"));
     }
     head.push_str("\r\n");

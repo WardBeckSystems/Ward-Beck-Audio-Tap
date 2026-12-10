@@ -15,6 +15,7 @@ use std::process::{exit, Command, Stdio};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+mod guard;
 mod http;
 
 use wbs_common as util;
@@ -77,7 +78,7 @@ fn self_test() -> ! {
         (html.contains("ward-beck.ca") || html.contains("xtm.wbsps.ca"), "Live URL missing"),
         (html.contains("api/stream/meters"), "Telemetry SSE endpoint missing"),
         (tap::bitbuddy_config().get("pattern").and_then(|v| v.as_str()) == Some("sweep"), "Bit Buddy config invalid"),
-        (http::CORS_HEADERS.len() == 4, "CORS headers missing"),
+        (guard::cors_headers(Some("https://xtm.wbsps.ca")).len() == 5 && !guard::origin_allowed("https://evil.example", guard::policy()), "CORS guard missing"),
     ];
     for (ok, msg) in checks {
         if !ok {

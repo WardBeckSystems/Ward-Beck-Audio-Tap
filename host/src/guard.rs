@@ -1,0 +1,295 @@
+// Copyright (c) 2016 Tony Kuzub. All rights reserved. Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca). Distribution and reuse, in part or in any form, is strictly frowned upon; usage and permissions: 1@like.audio
+//! Who may talk to the Tap (business case audit 2026-12-10, finding 1.1: "any web page can POST to :8467,
+//! /api/abandon included").
+//!
+//! The Tap binds to loopback, but a web page in the user's browser is on loopback too. So each request is checked:
+//!
+//! - **Origin.** A browser always names the page that sends a cross-site request (`Origin`), and a page cannot fake
+//!   it. Only Ward-Beck pages are answered: the domains the installers give local-network access (`LNA_DOMAINS`, over
+//!   https, with their subdomains), anything served from this machine (`http://127.0.0.1:*`, `localhost`, `[::1]`:
+//!   the dashboard, the M7880 / M7886 panel ports, a dev server), and the extra origins in `WBS_ALLOW_ORIGINS`
+//!   (comma-separated, `https://example.com` or `https://*.example.com`). Any other origin gets 403, and its
+//!   preflight gets no CORS headers, so the browser stops it before the request is sent.
+//! - **No Origin.** curl, scripts, plugins and the XTM's COPY CURL send none: a process on this machine, allowed.
+//!   (A browser never leaves `Origin` off a cross-site POST, stream or WebSocket.)
+//! - **Host (DNS rebinding).** A hostile name that resolves to 127.0.0.1 makes the browser call it "same origin". So
+//!   the `Host` must be 127.0.0.1, localhost, [::1], the `WBS_BIND` address, or one of `WBS_ALLOW_HOSTS`.
+//! - **CORS headers** echo the request's own origin (never `*`), with `Vary: Origin`.
+//!
+//! Every refusal is logged once per origin (or host), with the path that was asked for.
+
+use std::collections::HashSet;
+use std::sync::{Mutex, OnceLock};
+
+/// The domains the installers give local-network access (linux/install.sh, windows/install.ps1, macos/install.sh:
+/// LocalNetworkAccessAllowedForUrls), each with its subdomains, over https.
+pub const LNA_DOMAINS: [&str; 9] = [
+    "wbsps.ca",
+    "ward-beck.ca",
+    "ward-beck.com",
+    "wardbecksystems.github.io",
+    "apk.audio",
+    "like.audio",
+    "mccurdyradio.com",
+    "mccurdyradio.ca",
+    "mediaexchangelayer.com",
+];
+
+/// The names of this machine.
+const LOOPBACK: [&str; 3] = ["127.0.0.1", "localhost", "::1"];
+
+/// What the checks are made against: the extra origins and hosts, and the bind address.
+#[derive(Clone, Debug, Default)]
+pub struct Policy {
+    /// `https://example.com`, `https://*.example.com`, `http://192.168.1.5:8080` (from WBS_ALLOW_ORIGINS)
+    pub origins: Vec<String>,
+    /// Extra host names the Tap answers to (from WBS_ALLOW_HOSTS)
+    pub hosts: Vec<String>,
+    /// WBS_BIND (default 127.0.0.1)
+    pub bind: String,
+}
+
+fn list(var: &str) -> Vec<String> {
+    std::env::var(var)
+        .unwrap_or_default()
+        .split(',')
+        .map(|s| s.trim().trim_end_matches('/').to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+/// The policy from the environment, read once.
+pub fn policy() -> &'static Policy {
+    static P: OnceLock<Policy> = OnceLock::new();
+    P.get_or_init(|| Policy {
+        origins: list("WBS_ALLOW_ORIGINS"),
+        hosts: list("WBS_ALLOW_HOSTS"),
+        bind: std::env::var("WBS_BIND").ok().map(|b| b.trim().to_ascii_lowercase()).filter(|b| !b.is_empty()).unwrap_or_else(|| "127.0.0.1".into()),
+    })
+}
+
+/// "scheme://host[:port]" → (scheme, host, port). IPv6 hosts come without their brackets.
+fn split_origin(origin: &str) -> Option<(String, String, Option<u16>)> {
+    let o = origin.trim().to_ascii_lowercase();
+    let (scheme, rest) = o.split_once("://")?;
+    if rest.is_empty() || rest.contains('/') || rest.contains('@') {
+        return None;
+    }
+    let (host, port) = split_host(rest)?;
+    Some((scheme.to_string(), host, port))
+}
+
+/// "host[:port]" or "[v6]:port" → (host, port).
+fn split_host(hp: &str) -> Option<(String, Option<u16>)> {
+    let hp = hp.trim().to_ascii_lowercase();
+    if let Some(r) = hp.strip_prefix('[') {
+        let (h, after) = r.split_once(']')?;
+        let port = match after.strip_prefix(':') {
+            Some(p) => Some(p.parse().ok()?),
+            None if after.is_empty() => None,
+            None => return None,
+        };
+        return Some((h.to_string(), port));
+    }
+    match hp.rsplit_once(':') {
+        Some((h, p)) if !h.contains(':') => Some((h.to_string(), Some(p.parse().ok()?))),
+        Some(_) => Some((hp.clone(), None)), // a bare IPv6 address
+        None => Some((hp.clone(), None)),
+    }
+}
+
+/// `host` is `domain` or one of its subdomains.
+fn under(host: &str, domain: &str) -> bool {
+    host == domain || host.strip_suffix(domain).is_some_and(|h| h.ends_with('.'))
+}
+
+/// May a page from `origin` talk to the Tap?
+pub fn origin_allowed(origin: &str, p: &Policy) -> bool {
+    let Some((scheme, host, port)) = split_origin(origin) else { return false };
+    if (scheme == "http" || scheme == "https") && LOOPBACK.contains(&host.as_str()) {
+        return true;
+    }
+    if scheme == "https" && LNA_DOMAINS.iter().any(|d| under(&host, d)) {
+        return true;
+    }
+    p.origins.iter().any(|e| {
+        let Some((es, eh, ep)) = split_origin(e) else { return false };
+        if es != scheme || ep != port {
+            return false;
+        }
+        match eh.strip_prefix("*.") {
+            Some(d) => host != d && under(&host, d),
+            None => eh == host,
+        }
+    })
+}
+
+/// Does the `Host` header name this machine (not a rebound hostile name)? A missing Host (HTTP/1.0 from a script)
+/// is allowed: every browser sends one.
+pub fn host_allowed(host: Option<&str>, p: &Policy) -> bool {
+    let Some(h) = host else { return true };
+    let Some((name, _)) = split_host(h) else { return false };
+    let bind = p.bind.trim_start_matches('[').trim_end_matches(']');
+    LOOPBACK.contains(&name.as_str())
+        || (bind != "0.0.0.0" && bind != "::" && name == bind)
+        || p.hosts.iter().any(|x| x.trim_start_matches('[').trim_end_matches(']') == name)
+}
+
+/// What to do with a request.
+#[derive(Debug, PartialEq)]
+pub enum Verdict {
+    /// Answer it, with these CORS headers.
+    Allow(Vec<(String, String)>),
+    /// A preflight from a page that is not allowed: 204 with no CORS headers, so the browser stops there.
+    Preflight,
+    /// 403: the reason, for the log.
+    Refuse(String),
+}
+
+/// The CORS headers for an allowed origin (none for a request without one, beyond `Vary`).
+pub fn cors_headers(origin: Option<&str>) -> Vec<(String, String)> {
+    let mut h = vec![("Vary".to_string(), "Origin".to_string())];
+    if let Some(o) = origin {
+        h.push(("Access-Control-Allow-Origin".into(), o.trim().to_string()));
+        h.push(("Access-Control-Allow-Methods".into(), "GET, POST, OPTIONS".into()));
+        h.push((
+            "Access-Control-Allow-Headers".into(),
+            "Content-Type, Cache-Control, Access-Control-Request-Private-Network, Authorization".into(),
+        ));
+        h.push(("Access-Control-Allow-Private-Network".into(), "true".into()));
+    }
+    h
+}
+
+/// Check one request: its method, Origin and Host.
+pub fn check(method: &str, origin: Option<&str>, host: Option<&str>, p: &Policy) -> Verdict {
+    if !host_allowed(host, p) {
+        return Verdict::Refuse(format!("host {}", host.unwrap_or("")));
+    }
+    match origin {
+        None => Verdict::Allow(cors_headers(None)),
+        Some(o) if origin_allowed(o, p) => Verdict::Allow(cors_headers(Some(o))),
+        Some(_) if method.eq_ignore_ascii_case("OPTIONS") => Verdict::Preflight,
+        Some(o) => Verdict::Refuse(format!("origin {o}")),
+    }
+}
+
+/// Log a refusal, once per origin or host.
+pub fn log_refusal(why: &str, method: &str, path: &str, ip: &str) {
+    static SEEN: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    let first = SEEN.get_or_init(Default::default).lock().map(|mut s| s.insert(why.to_string())).unwrap_or(true);
+    if first {
+        wbs_log::error("http", &format!("refused {method} {path} from {ip}: {why} is not a Ward-Beck page (WBS_ALLOW_ORIGINS / WBS_ALLOW_HOSTS to add one); further refusals for it are not logged"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn p() -> Policy {
+        Policy { bind: "127.0.0.1".into(), ..Default::default() }
+    }
+
+    #[test]
+    fn ward_beck_pages_are_allowed() {
+        let p = p();
+        for o in [
+            "https://xtm.wbsps.ca",
+            "https://wbsps.ca",
+            "https://ward-beck.ca",
+            "https://www.ward-beck.com",
+            "https://wardbecksystems.github.io",
+            "https://apk.audio",
+            "https://xtm.like.audio",
+            "https://mccurdyradio.com",
+            "https://www.mccurdyradio.ca",
+            "https://mediaexchangelayer.com",
+            "HTTPS://XTM.WBSPS.CA",
+        ] {
+            assert!(origin_allowed(o, &p), "{o}");
+        }
+    }
+
+    #[test]
+    fn this_machine_is_allowed() {
+        let p = p();
+        for o in ["http://127.0.0.1:8467", "http://127.0.0.1:7881", "http://localhost:5173", "http://[::1]:8467", "http://localhost"] {
+            assert!(origin_allowed(o, &p), "{o}");
+        }
+    }
+
+    #[test]
+    fn other_pages_are_refused() {
+        let p = p();
+        for o in [
+            "https://evil.example",
+            "http://xtm.wbsps.ca",          // not https
+            "https://wbsps.ca.evil.example", // a suffix trick
+            "https://evilwbsps.ca",          // not a subdomain
+            "https://xtm.wbsps.ca@evil.example",
+            "null",
+            "",
+            "file://",
+            "http://127.0.0.1.evil.example:8467",
+            "http://192.168.1.5:8467",
+        ] {
+            assert!(!origin_allowed(o, &p), "{o}");
+        }
+    }
+
+    #[test]
+    fn extra_origins() {
+        let p = Policy {
+            origins: vec!["https://studio.example".into(), "https://*.plant.example".into(), "http://10.0.0.5:8080".into()],
+            ..p()
+        };
+        assert!(origin_allowed("https://studio.example", &p));
+        assert!(origin_allowed("https://a.plant.example", &p));
+        assert!(!origin_allowed("https://plant.example", &p), "*. is the subdomains only");
+        assert!(origin_allowed("http://10.0.0.5:8080", &p));
+        assert!(!origin_allowed("http://10.0.0.5:8081", &p), "the port is part of an origin");
+        assert!(!origin_allowed("http://studio.example", &p), "so is the scheme");
+    }
+
+    #[test]
+    fn host_check_stops_rebinding() {
+        let p = p();
+        for h in ["127.0.0.1:8467", "localhost:8467", "[::1]:8467", "127.0.0.1:7881", "localhost"] {
+            assert!(host_allowed(Some(h), &p), "{h}");
+        }
+        assert!(host_allowed(None, &p), "a script without Host");
+        for h in ["evil.example:8467", "127.0.0.1.evil.example:8467", "192.168.1.5:8467", "[::1"] {
+            assert!(!host_allowed(Some(h), &p), "{h}");
+        }
+        let bound = Policy { bind: "192.168.1.5".into(), hosts: vec!["tap.plant.example".into()], ..p.clone() };
+        assert!(host_allowed(Some("192.168.1.5:8467"), &bound));
+        assert!(host_allowed(Some("tap.plant.example:8467"), &bound));
+        let any = Policy { bind: "0.0.0.0".into(), ..p };
+        assert!(!host_allowed(Some("0.0.0.0:8467"), &any), "0.0.0.0 is not a name to answer to");
+    }
+
+    #[test]
+    fn verdicts() {
+        let p = p();
+        // curl: no Origin, loopback Host
+        assert_eq!(check("POST", None, Some("127.0.0.1:8467"), &p), Verdict::Allow(vec![("Vary".into(), "Origin".into())]));
+        // the XTM: its own origin echoed, never *
+        match check("POST", Some("https://xtm.wbsps.ca"), Some("127.0.0.1:8467"), &p) {
+            Verdict::Allow(h) => {
+                assert!(h.contains(&("Access-Control-Allow-Origin".into(), "https://xtm.wbsps.ca".into())));
+                assert!(h.contains(&("Access-Control-Allow-Private-Network".into(), "true".into())));
+                assert!(h.contains(&("Vary".into(), "Origin".into())));
+                assert!(!h.iter().any(|(_, v)| v == "*"));
+            }
+            v => panic!("{v:?}"),
+        }
+        // a hostile page: its POST refused, its preflight left bare
+        assert!(matches!(check("POST", Some("https://evil.example"), Some("127.0.0.1:8467"), &p), Verdict::Refuse(_)));
+        assert!(matches!(check("GET", Some("https://evil.example"), Some("127.0.0.1:8467"), &p), Verdict::Refuse(_)));
+        assert_eq!(check("OPTIONS", Some("https://evil.example"), Some("127.0.0.1:8467"), &p), Verdict::Preflight);
+        // DNS rebinding: an allowed-looking request to a rebound name
+        assert!(matches!(check("POST", None, Some("evil.example:8467"), &p), Verdict::Refuse(_)));
+        assert!(matches!(check("GET", Some("http://evil.example:8467"), Some("evil.example:8467"), &p), Verdict::Refuse(_)));
+    }
+}
