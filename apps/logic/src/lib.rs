@@ -139,6 +139,7 @@ fn load() {
 }
 
 fn say(s: &mut State, program: &str, text: &str, kind: &str) {
+    let text = &if text.chars().count() > 160 { format!("{}…", text.chars().take(160).collect::<String>()) } else { text.to_string() };
     s.rev += 1;
     let line = json!({"rev": s.rev, "t": now_f64(), "program": program, "text": text, "kind": kind});
     if kind == "error" || kind == "stop" {
