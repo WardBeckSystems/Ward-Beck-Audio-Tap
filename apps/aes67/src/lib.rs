@@ -1,4 +1,4 @@
-// Copyright (c) 2016 Tony Kuzub. All rights reserved. Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca). Distribution and reuse, in part or in any form, is strictly frowned upon; usage and permissions: 1@like.audio
+// Copyright (c) 2016 Tony Kuzub. All rights reserved. Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca). Distribution and reuse, in part or in any form, is strictly frowned upon; Licensed under the Apache License 2.0; maintainer: 1@like.audio
 //! AES67 transmitters: one per engine MXL flow, the router's MXL67-1 … 4 (Repeater,
 //! POD-33 1 kHz, POD-33 400 / 100 Hz, Bit Spitter), the Bit Spitter's own set (its 1, 2,
 //! 4, 8 and 16-channel flows, groups .11 … .15), and the loop outs MXL67-5 / 6 that
@@ -824,7 +824,22 @@ struct Tx {
     thread: Option<JoinHandle<()>>,
     /// The SDP info last announced (a change re-announces with a new version).
     info: SdpInfo,
+    /// The SDP and signal path as GET /api/aes67 shows them, for two seconds (`described`).
+    shown: Mutex<Option<Shown>>,
 }
+
+/// A transmitter's SDP and signal path text, made at `at` for this name, version and quality. Making them walks
+/// every hop back to the sources (4 … 40 ms a transmitter); a hundred transmitters asked for by every poller
+/// under the one state lock kept every other caller waiting seconds (XTM #4, the Windows smoke run).
+struct Shown {
+    at: Instant,
+    key: (String, u32, u8),
+    sdp: String,
+    path: String,
+}
+
+/// How long a transmitter's shown SDP and path are kept.
+const SHOWN_FOR: Duration = Duration::from_secs(2);
 
 impl Tx {
     fn new(spec: Spec) -> Tx {
@@ -845,7 +860,28 @@ impl Tx {
             error: Arc::new(Mutex::new(None)),
             thread: None,
             info: SdpInfo::default(),
+            shown: Mutex::new(None),
         }
+    }
+
+    /// The SDP and the signal path text (source to wire), made at most every two seconds for the same name, version
+    /// and quality.
+    fn described(&self) -> (String, String) {
+        let q = self.quality.load(Ordering::Relaxed);
+        let key = (self.name.clone(), self.version, q);
+        let mut g = self.shown.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(sh) = g.as_ref().filter(|sh| sh.key == key && sh.at.elapsed() < SHOWN_FOR) {
+            return (sh.sdp.clone(), sh.path.clone());
+        }
+        let s = &self.spec;
+        let good = sdp_info(s, Quality::Good);
+        let now = Quality::from_u8(q);
+        let sdp = if now == Quality::Good { self.sdp_with(&good) } else { self.sdp_with(&sdp_info(s, now)) };
+        let mut p = good.path;
+        p.push(format!("Sent as AES67 to {}:{}", self.group, port()));
+        let path = p.iter().map(|x| path::text_of(x)).collect::<Vec<_>>().join(" → ");
+        *g = Some(Shown { at: Instant::now(), key, sdp: sdp.clone(), path: path.clone() });
+        (sdp, path)
     }
 
     fn id(&self) -> &str {
@@ -866,11 +902,7 @@ impl Tx {
         let on = self.running.load(Ordering::Acquire);
         let s = &self.spec;
         let native = s.index % GST_OFFSET;
-        let path_text = {
-            let mut p = sdp_info(s, Quality::Good).path;
-            p.push(format!("Sent as AES67 to {}:{}", self.group, port()));
-            p.iter().map(|x| path::text_of(x)).collect::<Vec<_>>().join(" → ")
-        };
+        let (sdp_text, path_text) = self.described();
         json!({
             "flow_id": s.id,
             "label": s.label,
@@ -906,7 +938,7 @@ impl Tx {
             "rate_ppm": ((f64::from_bits(self.rate.load(Ordering::Relaxed)) - 1.0) * 1e6).round() as i64,
             "started_at": self.started_at,
             "error": self.error.lock().unwrap().clone(),
-            "sdp": self.sdp(),
+            "sdp": sdp_text,
             // the signal path, source to wire (wbs_plugin::path), the steps joined by " → "
             "path": path_text,
         })
