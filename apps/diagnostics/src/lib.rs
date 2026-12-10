@@ -60,12 +60,21 @@ fn capabilities() -> Value {
 }
 
 pub fn report() -> Value {
-    let aoip = services::aoip().snapshot();
+    // each part timed: a report slower than a second names its slow parts in the log (and in "timing_ms")
+    let mut timing = serde_json::Map::new();
+    let mut timed = |name: &str, f: &mut dyn FnMut() -> Value| -> Value {
+        let t0 = std::time::Instant::now();
+        let v = f();
+        timing.insert(name.into(), json!(t0.elapsed().as_millis() as u64));
+        v
+    };
+    let t_all = std::time::Instant::now();
+    let aoip = timed("aoip", &mut || services::aoip().snapshot());
     let ptp = &aoip["ptp"];
     let host = std::env::var("HOSTNAME")
         .or_else(|_| std::env::var("COMPUTERNAME"))
         .unwrap_or_else(|_| util::run_cmd(&["hostname"], std::time::Duration::from_secs(2)).unwrap_or_default().trim().to_string());
-    json!({
+    let mut out = json!({
         "tap": {
             "version": env!("CARGO_PKG_VERSION"),
             "os": std::env::consts::OS,
@@ -79,21 +88,29 @@ pub fn report() -> Value {
             "shm_base": util::shm_base(),
             "features": services::aoip().features(),
         },
-        "tools": tools(),
-        "capabilities": capabilities(),
-        "sound": sound::sound(),
+        "tools": timed("tools", &mut tools),
+        "capabilities": timed("capabilities", &mut capabilities),
+        "sound": timed("sound", &mut sound::sound),
         "clients": wbs_log::clients_json(),
         "ptp": {
             "mode": ptp["mode"], "listening": ptp["listening"], "error": ptp["error"],
             "clocks": ptp["clocks"].as_array().map(|a| a.len()).unwrap_or(0),
             "grandmasters": ptp["grandmasters"],
-            "leader": services::aoip().ptp_leader().map(|(gm, d)| json!({"identity": gm, "domain": d})),
+            "leader": timed("ptp_leader", &mut || json!(services::aoip().ptp_leader().map(|(gm, d)| json!({"identity": gm, "domain": d})))),
         },
         "sap": {"listening": aoip["sap"]["listening"], "error": aoip["sap"]["error"], "sessions": aoip["sap"]["sessions"].as_array().map(|a| a.len()).unwrap_or(0)},
-        "ntp": services::ntp().status(),
-        "aes67": services::aes67().status()["transmitters"].as_array().map(|t| t.iter().map(|x| json!({"flow": x["flow_id"], "running": x["running"], "error": x["error"], "packets": x["packets"]})).collect::<Vec<_>>()),
+        "ntp": timed("ntp", &mut || services::ntp().status()),
+        "aes67": timed("aes67", &mut || services::aes67().status())["transmitters"].as_array().map(|t| t.iter().map(|x| json!({"flow": x["flow_id"], "running": x["running"], "error": x["error"], "packets": x["packets"]})).collect::<Vec<_>>()),
         "recent_problems": wbs_log::recent_problems(50),
-    })
+    });
+    if t_all.elapsed() > std::time::Duration::from_secs(1) {
+        let parts: Vec<String> = timing.iter().filter(|(_, ms)| ms.as_u64().unwrap_or(0) >= 100).map(|(k, ms)| format!("{k} {ms} ms")).collect();
+        wbs_log::warn("diagnostics", &format!("the report took {} ms: {}", t_all.elapsed().as_millis(), parts.join(", ")));
+    }
+    if let Some(m) = out.as_object_mut() {
+        m.insert("timing_ms".into(), Value::Object(timing));
+    }
+    out
 }
 
 /// One text file for a bug report: the report, then the last 1500 log lines.

@@ -13,7 +13,7 @@ use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Longest request head (request line + headers).
 const MAX_HEAD: usize = 64 << 10;
@@ -23,6 +23,8 @@ pub const MAX_BODY: usize = 16 << 20;
 const KEEP_ALIVE: Duration = Duration::from_secs(5);
 /// The first request on a connection, and any write, must not take longer.
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
+/// A request that takes longer than this is logged (a warning with its path and time).
+const SLOW: Duration = Duration::from_secs(2);
 
 fn env_usize(name: &str) -> Option<usize> {
     std::env::var(name).ok().and_then(|v| v.trim().parse().ok()).filter(|n| *n > 0)
@@ -273,6 +275,9 @@ pub enum Next {
 
 struct Job {
     conn: TcpStream,
+    /// When it was accepted: one that waited in the queue past IO_TIMEOUT is answered 503, not run (its client
+    /// has given up; running it only keeps the ones behind it waiting longer).
+    queued: Instant,
     serve: Serve,
     panel: Option<&'static str>,
 }
@@ -297,14 +302,28 @@ fn queue() -> &'static SyncSender<Job> {
 }
 
 fn work(job: Job) {
+    let waited = job.queued.elapsed();
+    if waited > IO_TIMEOUT {
+        wbs_log::warn("http", &format!("a connection waited {} ms in the queue: answered 503", waited.as_millis()));
+        busy(job.conn);
+        return;
+    }
     let mut conn = Conn::new(job.conn);
     let mut first = true;
     loop {
         match conn.next_request(first) {
-            Ok(Some(rq)) => match (job.serve)(&mut conn, rq, job.panel) {
-                Next::Keep => first = false,
-                Next::Close | Next::Gone => return,
-            },
+            Ok(Some(rq)) => {
+                let (what, t0) = (format!("{} {}", rq.method, rq.url.split('?').next().unwrap_or("")), Instant::now());
+                let next = (job.serve)(&mut conn, rq, job.panel);
+                // a stream (SSE, WebSocket) leaves the pool at once; a slow answer is worth a line in the log
+                if t0.elapsed() > SLOW && !matches!(next, Next::Gone) {
+                    wbs_log::warn("http", &format!("slow: {what} took {} ms", t0.elapsed().as_millis()));
+                }
+                match next {
+                    Next::Keep => first = false,
+                    Next::Close | Next::Gone => return,
+                }
+            }
             Ok(None) => return,
             Err(status) => {
                 respond(&mut conn, true, false, status, &[], b"");
@@ -330,7 +349,7 @@ pub fn accept(listener: TcpListener, serve: Serve, panel: Option<&'static str>) 
     let q = queue();
     for s in listener.incoming() {
         let Ok(s) = s else { continue };
-        match q.try_send(Job { conn: s, serve, panel }) {
+        match q.try_send(Job { conn: s, queued: Instant::now(), serve, panel }) {
             Ok(()) => {}
             Err(TrySendError::Full(j)) => busy(j.conn),
             Err(TrySendError::Disconnected(_)) => return,
@@ -379,6 +398,22 @@ mod tests {
         c.read_to_string(&mut s).unwrap();
         assert!(s.starts_with("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nConnection: keep-alive\r\nContent-Length: 2\r\n\r\nhi"));
         assert!(s.contains("HTTP/1.1 501 Not Implemented\r\nConnection: close\r\nContent-Length: 0"));
+    }
+
+    #[test]
+    fn a_connection_stale_in_the_queue_is_answered_503_not_run() {
+        fn never(_: &mut Conn, _: Req, _: Option<&'static str>) -> Next {
+            panic!("a stale connection must not be served");
+        }
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut c = TcpStream::connect(l.local_addr().unwrap()).unwrap();
+        let (s, _) = l.accept().unwrap();
+        c.write_all(b"GET /api/diagnostics HTTP/1.1\r\n\r\n").unwrap();
+        let queued = Instant::now().checked_sub(IO_TIMEOUT + Duration::from_secs(1)).unwrap();
+        work(Job { conn: s, queued, serve: never, panel: None });
+        let mut r = String::new();
+        c.read_to_string(&mut r).unwrap();
+        assert!(r.starts_with("HTTP/1.1 503"), "{r}");
     }
 
     #[test]

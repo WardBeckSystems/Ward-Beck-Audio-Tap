@@ -2188,6 +2188,10 @@ impl MxlEngine {
 
 #[cfg(test)]
 mod tests {
+    /// The same path whichever separator built it (Windows joins with '\\', the tests' format! with '/').
+    fn same_path(v: &serde_json::Value, want: &str) -> bool {
+        v.as_str().map(|p| p.replace('\\', "/") == want.replace('\\', "/")).unwrap_or(false)
+    }
     use super::*;
 
     pub(crate) fn scratch(name: &str) -> String {
@@ -2379,7 +2383,7 @@ mod tests {
         let doms = e.scan_all_domains();
         assert!(doms.get("Ward-Beck Test Signals").is_some());
         let tsf = doms["Ward-Beck Test Signals"]["flows"].as_array().unwrap();
-        assert!(tsf.iter().any(|f| f["flow_id"] == "d72362ef-aec9-5b0f-a18d-91210871703d" && f["path"] == clip.as_str()));
+        assert!(tsf.iter().any(|f| f["flow_id"] == "d72362ef-aec9-5b0f-a18d-91210871703d" && same_path(&f["path"], &clip)));
         assert_eq!(tsf.iter().filter(|f| f["flow_id"] == uuid1.as_str()).count(), 1);
         assert!(doms.get("exercise-4").is_some());
         // cross-published Test Signals: home is the Test Signals domain, the domain_1 copy points there
@@ -2646,7 +2650,7 @@ mod tests {
         assert!(o.get("Empty").is_some());
         assert_eq!(o["Empty"]["flows"].as_array().unwrap().len(), 0);
         let d = &o["deep-dom"];
-        assert_eq!(d["path"], deep.to_string_lossy().as_ref());
+        assert!(same_path(&d["path"], &deep.to_string_lossy()), "{} vs {}", d["path"], deep.display());
         let df = &d["flows"][0];
         assert_eq!((df["flow_id"].as_str(), df["folder"].as_str()), (Some("deep-flow"), Some("deep-flow.mxl-flow")));
         assert_eq!(df["active"], false);
