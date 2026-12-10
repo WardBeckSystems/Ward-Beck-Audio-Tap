@@ -1543,7 +1543,10 @@ pub fn control(body: &serde_json::Map<String, Value>) -> Result<Value, String> {
                 rename_tx(&mut st, i, n);
             }
             match on {
-                Some(true) => start_tx(&mut st, i),
+                Some(true) => {
+                    services::mxl().wake_generator(&st.txs[i].spec.flow.clone());
+                    start_tx(&mut st, i)
+                }
                 Some(false) => {
                     stop_tx(&mut st, i);
                 }

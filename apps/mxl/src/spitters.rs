@@ -466,6 +466,17 @@ pub(crate) fn describe_pairs(source: String, channels: usize, pairs: &[Pair8]) -
 }
 
 /// The spitter that writes `flow_id`, described (None: not a spitter flow).
+/// A transmitter of this spitter's flow was switched on: start the synth if it is off (the kit test found a
+/// "running" Bit Spitter transmitter sending nothing behind a stopped synth).
+pub fn wake(flow_id: &str) {
+    let Some(o) = OUTS.get().and_then(|v| v.iter().find(|o| o.flow.flow_id == flow_id)) else { return };
+    let mut on = Map::new();
+    on.insert("active".into(), Value::Bool(true));
+    if let Err(e) = o.apply(&on) {
+        eprintln!("[SPITTER] {flow_id}: could not start for its transmitter: {e}");
+    }
+}
+
 pub fn describe(flow_id: &str) -> Option<wbs_plugin::services::FlowDesc> {
     let o = OUTS.get()?.iter().find(|o| o.flow.flow_id == flow_id)?;
     o.describe()

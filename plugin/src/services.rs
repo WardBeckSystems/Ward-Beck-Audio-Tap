@@ -112,6 +112,9 @@ pub trait Mxl: Send + Sync {
     fn batch_active(&self) -> bool {
         false
     }
+    /// Switch on the generator behind a flow, if one is (a Bit Spitter synth), so a transmitter switched on
+    /// sends audio and not nothing.
+    fn wake_generator(&self, _flow_id: &str) {}
     /// What a generator flow carries, channel by channel (None: not a generator flow).
     fn describe(&self, _flow_id: &str) -> Option<FlowDesc> {
         None
