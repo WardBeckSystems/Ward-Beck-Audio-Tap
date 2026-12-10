@@ -58,7 +58,139 @@ Build from source anywhere: `git submodule update --init Generators PTP Watermar
 
 ---
 
-## 🎛️ Architecture & Virtual Routing Topology
+## ⚙️ How the core works
+
+### Why it is needed
+
+The XTM (and every Ward-Beck web panel) runs in a browser tab. The browser alone cannot do what a broadcast plant needs:
+
+| A browser tab cannot… | So the Tap… |
+|---|---|
+| hear the computer's own playback without a screen-share banner, and only through the mic path (echo cancelling, gain riding, feedback risk) | captures system audio itself (PipeWire / PulseAudio null sinks, `parec`) and hands the page clean samples |
+| send or join multicast: AES67, RAVENNA, ST 2110-30, SAP, PTP, NMOS, mDNS | owns the sockets: transmitters, receivers, SAP / RTSP / NMOS discovery, the PTP sniffer and leader |
+| read shared memory (MXL / EBU DMF flows other programs write in `/dev/shm/mxl`) | maps the rings and serves them |
+| keep processing when the tab sleeps, reloads or closes | runs as a service: the console keeps mixing, routing, recording and transmitting with no page open |
+| share one signal between many panels, screens or machines | is the one copy: every page, panel port (`:788n` / `:789n`) and M7880 station talks to the same engine |
+| run DSP at sample rate on many channels without the UI stuttering | runs each rack module (EQ, compressor, fader, mixer, intercom) as Rust on its own thread |
+
+The pages draw and send what the operator does; the Tap is where the audio really is.
+
+### The three parts
+
+```
+ ┌────────────────────────── ward-beck-audio-tab (one process) ──────────────────────────┐
+ │                                                                                        │
+ │  host/          HTTP on :8467 · SSE meter stream · the flow stream · shutdown           │
+ │    │  plug_all(): every application registers once, in start-up order                  │
+ │    ▼                                                                                   │
+ │  plugin/        the contract: trait Plugin { name, start, get, post, post_bytes }       │
+ │    │            services::*: what applications offer each other (inert when absent)     │
+ │    ▼                                                                                   │
+ │  apps/<name>    patchbay · mxl · receivers · aes67 · discovery · racks · inserts · …    │
+ │  modules/<repo>/rust   Faders · COMS · P160 · Monitor · NMOS-IS-07 / IS-12 · …          │
+ │    │                                                                                   │
+ │    ▼   utils/   log · sys (Linux/Windows/macOS) · common · net · rackio · sdp           │
+ └────┼───────────────────────────────────────────────────────────────────────────────────┘
+      │ audio                                       ▲ control (JSON over HTTP)
+      ▼                                             │
+  /dev/shm/mxl/<domain>/<flow>/  ◄── MXL rings ──►  XTM pages, panels, other programs
+```
+
+1. **Host** (`host/`): the binary. It plugs every application in (`plug_all` in `host/src/main.rs`), starts them, and
+   serves HTTP. It knows nothing of audio: it owns only the transport (the dashboard, the meter stream, the flow
+   stream, CORS, logging every POST with who sent it, and shutdown).
+2. **Plugin contract** (`plugin/`): the only thing an application depends on, besides `utils/`. No application calls
+   another directly.
+3. **Applications** (`apps/<name>`, and each XTM module's `rust/` under `modules/`): everything that does work.
+
+### Plugging in
+
+Each application has a `plug()` that does two things:
+
+```rust
+pub fn plug() {
+    wbs_plugin::register(&PLUGIN);                       // its routes and its start-up work
+    wbs_plugin::services::provide_mxl(Box::new(Svc));    // what it offers the others (if anything)
+}
+```
+
+- **Routes.** A request is offered to each plugin in registration order (`route_get` / `route_post`); the first that
+  answers `Some(..)` owns it. Unknown routes are 404.
+- **Start-up.** Once every plugin is registered and every service provided, `start_all()` calls each `start()` in
+  the same order. The order matters and is written in `plug_all`: the MXL engine first (everything writes to it),
+  then the patchbay (it builds the buses), then the racks, then the network layers (AoIP, AES67, Discovery), then the
+  ones that describe everything else (NMOS IS-04 / 05 / 07 / 12, diagnostics).
+- **Services.** `plugin/src/services.rs` holds one trait per service (`Mxl`, `Patchbay`, `Aoip`, `Receivers`,
+  `Inserts`, `Aes67`, `Hardware`, `Headphones`, `Nmos`, `Pipeline`, `Ntp`, `Ipmxl`, `Discovery`, …). An application
+  reaches another only through its getter (`services::mxl().scan_all_domains()`). Every method has an inert default,
+  so a service that is not in the build answers "nothing" instead of panicking: any application can be left out.
+
+### The data plane: MXL rings
+
+All audio inside the Tap travels as **MXL flows** (EBU Dynamic Media Facility) in shared memory:
+
+- A **flow** is a folder `<shm>/<domain>/<flow>.mxl-flow/` with `flow_def.json` (id, label, channels, rate) and a
+  ring of planar Float32 samples, 10 s long, with a write head stamped in TAI nanoseconds (SMPTE 2059-1).
+- **One writer, many readers.** The application that makes a flow writes it (`write_planar`); anyone reads it
+  read-only, from the head back. Readers never block the writer; a reader that falls behind skips to the live edge
+  (`utils/rackio`, `MAX_BLOCK`).
+- **A module is reader → DSP → writer.** Every rack module (FILTERS, COMPRESSOR, FADERS, P160, COMS, STAGE, …) opens
+  its input flow (`rackio::Reader::open`: one of the engine's own, or any flow in any domain), processes a block, and
+  writes its own output flow. Chaining modules is just naming the next one's input.
+- **Edges.** Sound in from the computer: PipeWire / PulseAudio null sinks (`wbs_input_bus` "To Tap", `wbs_meter_tap`,
+  `wbs_insert_bus`, `wbs_test_point`) read by `parec` into flows. Sound out: flows played to `wbs_hw1` / `wbs_hw2`
+  and the sound cards (`apps/hardware`), or sent onto the network as AES67 / ST 2110-30 / IPMX (`apps/aes67`,
+  `apps/ipmxl`). Network receivers write what they hear into flows too, so a receiver and a sound card look the same
+  to every module.
+- **Other programs** (CBC / Radio-Canada containers, any MXL writer) share the same folder: the Tap reads their
+  flows, and they can read the Tap's.
+
+Because the rings are plain shared memory, a flow costs nothing to read twice: the meters, a recorder, a
+transmitter and a monitor can all listen to one fader at once.
+
+### The control plane: HTTP and the flow stream
+
+- **`GET` reads, `POST` changes.** Every module's state is JSON at `/api/<module>`; a `POST` to the same path changes
+  it. Every POST is logged with who sent it.
+- **One stream per page.** A page opens `GET /api/stream/flow?id=<id>` (Server-Sent Events) once, then tells the
+  Tap what it shows: `POST /api/stream/want {id, want: ["/api/faders", "/api/coms", …]}`. Ten times a second the
+  Tap answers each wanted GET inside the process and sends only what changed. When a view goes off screen it drops
+  out of the list and the Tap stops working it out: nothing off screen costs anything.
+- **Meters.** `GET /api/stream/meters` pushes the meter tap's levels, the MXL write head and the TAI / NTP time at
+  about 60 a second.
+- **Audio from the page.** A browser tab's own audio comes in on `/api/ingest/…` (a WebSocket of binary frames) and
+  becomes a flow like any other.
+
+### Every flow says where it came from
+
+An application that writes a flow also describes it (`plugin/src/path.rs`): its inputs (other flows, or a signal
+from outside: "sound card hw:1 inputs 1-2") and the processes on the way ("M462 Equalizer: HF +3 dB at 10 kHz").
+The transmitters walk those hops back to the sources and print the whole chain in their SDP (`a=x-wbs-path`,
+`a=x-wbs-step`), so a receiver anywhere on the network can read how the signal was made.
+
+### Start, stop and safety
+
+- **Start:** `plug_all` → `start_all` → bind `:8467` → serve. The patchbay makes the null sinks in the order the
+  desktop's sound menu should read them, and moves playing apps onto "To Tap".
+- **Stop:** `SIGINT` / `SIGTERM` / `POST /api/abandon` / `--abandon` all end in `abandon_ship()`: every Tap sink and
+  loopback unloaded, playback handed back to the real speakers. The computer is never left silent.
+- **Feedback guard:** a microphone source is metered but never looped to the speakers.
+- **Dry run:** `WBS_DRY_RUN=1` changes nothing in the live audio graph, for a second Tap beside a running one
+  (`WBS_PORT`, `WBS_SHM_BASE`).
+
+### Following one sound through
+
+1. A browser plays music to **To Tap** (`wbs_input_bus`).
+2. The patchbay loops it to the meter tap and the insert bus; the MXL engine reads it into a flow.
+3. The ROUTER sends that flow to RTR 1; the FILTERS rack's M462 reads RTR 1, equalises it, writes its own flow.
+4. A fader strip reads the M462's flow; its bus is summed into the master flow.
+5. The master flow goes to HW 1 (the speakers) and to an AES67 transmitter; its SDP lists steps 1–4.
+6. The XTM page, wanting `/api/faders`, sees the fader move and the meters on the flow stream; nothing it does not
+   show is computed.
+
+---
+
+## 🎛️ The PipeWire buses (patchbay)
 
 ```
    [ Desktop Audio / YouTube / DAW ]
