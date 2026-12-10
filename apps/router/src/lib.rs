@@ -17,7 +17,10 @@
 //!                    {out: 1…12, flow, on: bool}           one crosspoint
 //!                    {out: 1…12, label}                    its name (the transmitter's)
 //! Kept in router.json beside the log.
+//!
+//! The page's browser tab comes in as a flow of its own (ingest.rs, wbs-flow-browser-tab), so it routes like any input.
 
+pub mod ingest;
 mod plugin;
 pub use plugin::plug;
 

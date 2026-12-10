@@ -226,6 +226,15 @@ fn handle(mut rq: Request) {
                 std::thread::spawn(shutdown_sequence);
                 return;
             }
+            // audio from the page (the browser tab into the router, user, 2026-12-09: "i cant seem to route the browser
+            // to the other modules"): a binary body, many a second, so neither read as text nor logged
+            if path.starts_with("/api/ingest/") {
+                let r = read_bytes(&mut rq).and_then(|b| wbs_plugin::route_post_bytes(&path, &b).unwrap_or(Ok(Reply::Empty(404))));
+                if let Err(e) = &r {
+                    wbs_log::error("http", &format!("POST {path} from {ip} failed: {e}"));
+                }
+                return send(rq, r.unwrap_or(Reply::Empty(400)));
+            }
             match read_body(&mut rq) {
                 // the flow's wants change as views come and go: not a change to anything, not logged
                 Ok(body) if path == "/api/stream/want" => want(&body),
@@ -246,6 +255,18 @@ fn handle(mut rq: Request) {
             send(rq, Reply::Empty(500));
         }
     }
+}
+
+/// A binary body (Content-Length, at most 4 MiB).
+fn read_bytes(rq: &mut Request) -> Result<Vec<u8>, String> {
+    const MAX: u64 = 4 << 20;
+    let length = rq.body_length().unwrap_or(0) as u64;
+    if length > MAX {
+        return Err(format!("{length} bytes: at most {MAX}"));
+    }
+    let mut buf = Vec::with_capacity(length as usize);
+    rq.as_reader().take(length).read_to_end(&mut buf).map_err(|e| e.to_string())?;
+    Ok(buf)
 }
 
 /// Python: length = int(Content-Length or 0); body = rfile.read(length).decode() if length else "{}".

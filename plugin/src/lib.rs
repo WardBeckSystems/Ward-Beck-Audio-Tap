@@ -34,6 +34,11 @@ pub trait Plugin: Send + Sync {
     fn post(&self, _path: &str, _body: &str) -> Option<RouteResult> {
         None
     }
+    /// POST `path` with a binary body (the host sends /api/ingest/… here, unread as text and unlogged: audio from
+    /// the page, many a second): Some(answer) if this plugin owns the route.
+    fn post_bytes(&self, _path: &str, _body: &[u8]) -> Option<RouteResult> {
+        None
+    }
 }
 
 fn registry() -> &'static RwLock<Vec<&'static dyn Plugin>> {
@@ -67,4 +72,9 @@ pub fn route_get(path: &str, query: &str) -> Option<RouteResult> {
 /// The first plugin that owns POST `path`.
 pub fn route_post(path: &str, body: &str) -> Option<RouteResult> {
     plugins().into_iter().find_map(|p| p.post(path, body))
+}
+
+/// The first plugin that owns binary POST `path` (/api/ingest/…).
+pub fn route_post_bytes(path: &str, body: &[u8]) -> Option<RouteResult> {
+    plugins().into_iter().find_map(|p| p.post_bytes(path, body))
 }
