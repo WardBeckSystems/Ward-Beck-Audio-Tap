@@ -662,12 +662,22 @@ impl MxlFlow {
             self.channel_count as u32,
             self.buffer_length as u32,
         );
-        fs::write(&self.header_path, hdr)?;
+        // Written in place, never truncated: a map of this header still alive (the flow made again, a reader) would
+        // take SIGBUS on a file shrunk under it, even for an instant.
+        {
+            use std::io::Seek;
+            let mut f = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&self.header_path)?;
+            f.seek(std::io::SeekFrom::Start(0))?;
+            f.write_all(&hdr)?;
+        }
 
         // 3. ring.data (channel_count * buffer_length * 4 bytes), non-sparse
         let size_ok = fs::metadata(&self.data_path).map(|m| m.len() == self.data_size as u64).unwrap_or(false);
         if !size_ok {
-            let mut f = File::create(&self.data_path)?;
+            // A new file of the new size renamed over the old: maps of the old one keep their own (unlinked) file,
+            // where shrinking it in place would SIGBUS them.
+            let tmp = format!("{}.new", self.data_path);
+            let mut f = File::create(&tmp)?;
             f.set_len(self.data_size as u64)?;
             // Linux reserves the blocks up front; elsewhere writing the last byte commits the size.
             #[cfg(target_os = "linux")]
@@ -679,6 +689,8 @@ impl MxlFlow {
                 f.seek(std::io::SeekFrom::Start(self.data_size as u64 - 1))?;
                 f.write_all(&[0u8])?;
             }
+            drop(f);
+            fs::rename(&tmp, &self.data_path)?;
         }
 
         // Writer maps
