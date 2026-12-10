@@ -2605,6 +2605,6 @@ mod tests {
         assert_eq!(source_channels("alsa_input.usb.monitor"), 2);
         assert_eq!(fold_51(0.5, -0.25, 0.0, 0.0, 0.0), (0.5, -0.25));
         let (l, r) = fold_51(0.0, 0.0, 0.5, 0.0, 0.5);
-        assert!((l - 0.3536).abs() < 1e-3 && (r - 0.7071).abs() < 1e-3);
+        assert!((l - 0.3536).abs() < 1e-3 && (r - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-3);
     }
 }

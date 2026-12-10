@@ -1017,7 +1017,7 @@ pub fn auto_wanted(wild: &[Wild], wrapped: &[Wrapped], auto: Auto, now: f64) -> 
         .collect()
 }
 
-/// When the announcer started (saved streams wait SAP_WAIT after it).
+// When the announcer started (saved streams wait SAP_WAIT after it).
 // ---- streams other plugins own (DISTRIBUTION's DA outputs) ----
 
 /// A wrapped stream another plugin wants announced: its id ("DA.2/3"), the name it wants, the SDP named so.

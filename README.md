@@ -2,6 +2,7 @@
 
 [![License](https://img.shields.io/badge/License-Ward--Beck%20Systems-1a3b5c.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-Linux%20(Windows%20%7C%20macOS%20preview)-38bdf8.svg)](#-downloads)
+[![CI](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/actions/workflows/ci.yml/badge.svg)](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/actions/workflows/ci.yml)
 [![Release](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/actions/workflows/release.yml/badge.svg)](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/actions/workflows/release.yml)
 [![Rust](https://img.shields.io/badge/Rust-1.80+-f97316.svg)](#requirements)
 

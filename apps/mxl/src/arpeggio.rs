@@ -310,53 +310,6 @@ impl ArpOut {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn merge_reads_what_status_writes() {
-        let s = Song::generate(5);
-        let v = song_json(&s);
-        let mut back = Song::empty();
-        merge(&mut back, v.as_object().unwrap()).unwrap();
-        assert_eq!(back.tracks.iter().map(|t| t.notes.len()).collect::<Vec<_>>(), s.tracks.iter().map(|t| t.notes.len()).collect::<Vec<_>>());
-        assert_eq!((back.bpm, back.base_midi, back.seed), (s.bpm, s.base_midi, s.seed));
-        assert!(merge(&mut back, json!({"tracks": [{"wave": "kazoo"}]}).as_object().unwrap()).is_err());
-        merge(&mut back, json!({"tracks": [null, {"level_db": null}]}).as_object().unwrap()).unwrap();
-        assert_eq!(back.tracks[1].level_db, None);
-    }
-
-    #[test]
-    fn drums_read_back_and_old_songs_load() {
-        let mut s = Song::generate(9);
-        merge(&mut s, json!({"tracks": [null, null, null, null, {"tune_hz": 64, "decay_ms": 420}, {"wave": "hat_open"}]}).as_object().unwrap()).unwrap();
-        assert_eq!((s.tracks[4].tune_hz, s.tracks[4].decay_ms), (64.0, 420.0));
-        assert_eq!((s.tracks[5].wave, s.tracks[5].tune_hz), (Wave::HatOpen, 8000.0), "a new drum takes its defaults");
-        let v = song_json(&s);
-        assert_eq!(v["tracks"][4]["tune_hz"], json!(64.0));
-        assert!(v["tracks"][0].get("tune_hz").is_none(), "a tone has no tune");
-        let mut back = Song::empty();
-        merge(&mut back, v.as_object().unwrap()).unwrap();
-        assert_eq!(back, Song { seed: s.seed, ..s.clone() });
-        // A song saved before the drums: eight tones, no tune or decay anywhere
-        let old = json!({"bpm": 108.0, "base_midi": 36, "seed": 4, "tracks": [
-            {"name": "Bass", "wave": "saw", "level_db": -6.0, "notes": [[0, 3, 5, 1.0]]},
-            {"name": "Arp up", "wave": "square", "level_db": -12.0, "notes": []},
-            {"name": "Arp down", "wave": "triangle", "level_db": -8.0, "notes": []},
-            {"name": "Pad 3rd", "wave": "sine", "level_db": -10.0, "notes": []},
-            {"name": "Pad 5th", "wave": "sine", "level_db": -10.0, "notes": [[0, 16, 19, 0.6]]},
-            {"name": "Melody", "wave": "pluck", "level_db": -4.0, "notes": []},
-            {"name": "Sparkle", "wave": "sine", "level_db": -12.0, "notes": []},
-            {"name": "Stabs", "wave": "saw", "level_db": -14.0, "notes": [[2, 1, 24, 0.6]]}]});
-        let mut o = Song::empty();
-        merge(&mut o, old.as_object().unwrap()).unwrap();
-        assert!(o.tracks.iter().all(|t| !t.wave.is_drum() && t.tune_hz == 0.0));
-        assert_eq!((o.tracks[4].name.as_str(), o.tracks[4].notes.len(), o.tracks[7].wave), ("Pad 5th", 1, Wave::Saw));
-        assert!(merge(&mut o, json!({"tracks": [{"tune_hz": "high"}]}).as_object().unwrap()).is_err());
-    }
-}
-
 /// The arpeggio's flow described track by track (the SDP's a=label / a=track-name / a=i /
 /// a=synth-info): wave, level, how many notes and their range.
 pub fn describe(flow_id: &str) -> Option<wbs_plugin::services::FlowDesc> {
@@ -404,4 +357,51 @@ pub fn describe(flow_id: &str) -> Option<wbs_plugin::services::FlowDesc> {
         })
         .collect();
     Some(FlowDesc { source: format!("ABS-1 Bit Spitter Arpeggio, {} BPM{}", s.bpm, if s.seed != 0 { format!(", song {}", s.seed) } else { String::new() }), fault: String::new(), channels })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn merge_reads_what_status_writes() {
+        let s = Song::generate(5);
+        let v = song_json(&s);
+        let mut back = Song::empty();
+        merge(&mut back, v.as_object().unwrap()).unwrap();
+        assert_eq!(back.tracks.iter().map(|t| t.notes.len()).collect::<Vec<_>>(), s.tracks.iter().map(|t| t.notes.len()).collect::<Vec<_>>());
+        assert_eq!((back.bpm, back.base_midi, back.seed), (s.bpm, s.base_midi, s.seed));
+        assert!(merge(&mut back, json!({"tracks": [{"wave": "kazoo"}]}).as_object().unwrap()).is_err());
+        merge(&mut back, json!({"tracks": [null, {"level_db": null}]}).as_object().unwrap()).unwrap();
+        assert_eq!(back.tracks[1].level_db, None);
+    }
+
+    #[test]
+    fn drums_read_back_and_old_songs_load() {
+        let mut s = Song::generate(9);
+        merge(&mut s, json!({"tracks": [null, null, null, null, {"tune_hz": 64, "decay_ms": 420}, {"wave": "hat_open"}]}).as_object().unwrap()).unwrap();
+        assert_eq!((s.tracks[4].tune_hz, s.tracks[4].decay_ms), (64.0, 420.0));
+        assert_eq!((s.tracks[5].wave, s.tracks[5].tune_hz), (Wave::HatOpen, 8000.0), "a new drum takes its defaults");
+        let v = song_json(&s);
+        assert_eq!(v["tracks"][4]["tune_hz"], json!(64.0));
+        assert!(v["tracks"][0].get("tune_hz").is_none(), "a tone has no tune");
+        let mut back = Song::empty();
+        merge(&mut back, v.as_object().unwrap()).unwrap();
+        assert_eq!(back, Song { seed: s.seed, ..s.clone() });
+        // A song saved before the drums: eight tones, no tune or decay anywhere
+        let old = json!({"bpm": 108.0, "base_midi": 36, "seed": 4, "tracks": [
+            {"name": "Bass", "wave": "saw", "level_db": -6.0, "notes": [[0, 3, 5, 1.0]]},
+            {"name": "Arp up", "wave": "square", "level_db": -12.0, "notes": []},
+            {"name": "Arp down", "wave": "triangle", "level_db": -8.0, "notes": []},
+            {"name": "Pad 3rd", "wave": "sine", "level_db": -10.0, "notes": []},
+            {"name": "Pad 5th", "wave": "sine", "level_db": -10.0, "notes": [[0, 16, 19, 0.6]]},
+            {"name": "Melody", "wave": "pluck", "level_db": -4.0, "notes": []},
+            {"name": "Sparkle", "wave": "sine", "level_db": -12.0, "notes": []},
+            {"name": "Stabs", "wave": "saw", "level_db": -14.0, "notes": [[2, 1, 24, 0.6]]}]});
+        let mut o = Song::empty();
+        merge(&mut o, old.as_object().unwrap()).unwrap();
+        assert!(o.tracks.iter().all(|t| !t.wave.is_drum() && t.tune_hz == 0.0));
+        assert_eq!((o.tracks[4].name.as_str(), o.tracks[4].notes.len(), o.tracks[7].wave), ("Pad 5th", 1, Wave::Saw));
+        assert!(merge(&mut o, json!({"tracks": [{"tune_hz": "high"}]}).as_object().unwrap()).is_err());
+    }
 }

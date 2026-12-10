@@ -1098,7 +1098,7 @@ fn sender(spec: Spec, group: Ipv4Addr, c: Counters) {
     };
     let dest = SockAddr::from(SocketAddrV4::new(group, port()));
     let ssrc = fnv(&spec.id);
-    let mut net = Impairment::new(ssrc as u64 ^ current_tai_ns() as u64).with_frames(frames_pp);
+    let mut net = Impairment::new(ssrc as u64 ^ current_tai_ns()).with_frames(frames_pp);
     let eng = services::mxl();
     let fetch = |since: i64, max: usize| match source {
         Source::Engine => eng.flow_pcm(&flow_id, since, max),

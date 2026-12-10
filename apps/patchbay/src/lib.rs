@@ -1876,7 +1876,7 @@ pub fn client_timeout_secs() -> f64 {
 
 /// True when a signal is on and no client has checked in within `limit`.
 pub fn watchdog_expired(signal_on: bool, idle: Option<f64>, limit: f64) -> bool {
-    signal_on && limit > 0.0 && idle.map_or(true, |s| s > limit)
+    signal_on && limit > 0.0 && idle.is_none_or(|s| s > limit)
 }
 
 pub fn client_watchdog_loop() {

@@ -421,6 +421,7 @@ fn registrar() {
                 continue;
             }
             let fresh = *t == "node" && sent.is_empty();
+            #[allow(clippy::result_large_err)] // ureq's own Error
             let post = || agent.post(&format!("{base}/resource")).set("Content-Type", "application/json").send_string(&json!({"type": t, "data": data}).to_string());
             let mut r = post();
             // 200 (not 201) on a first registration: the registry still holds an old copy of

@@ -379,7 +379,7 @@ mod tests {
             .map(|i| {
                 let pos = (i as f64) % beat;
                 let half = (i as f64 + beat / 2.0) % beat;
-                let kick = if pos < 0.08 * sr as f64 { (-pos / (0.02 * sr as f64)).exp() * (2.0 * 3.14159 * 60.0 * pos / sr as f64).sin() } else { 0.0 };
+                let kick = if pos < 0.08 * sr as f64 { (-pos / (0.02 * sr as f64)).exp() * (2.0 * std::f64::consts::PI * 60.0 * pos / sr as f64).sin() } else { 0.0 };
                 seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
                 let noise = (seed >> 9) as f64 / (1u32 << 23) as f64 - 1.0;
                 let hat = if half < 0.03 * sr as f64 { hats * (-half / (0.005 * sr as f64)).exp() * noise } else { 0.0 };

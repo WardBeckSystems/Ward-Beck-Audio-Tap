@@ -72,6 +72,10 @@ pub fn set(n: usize, spec: Option<Value>) {
 /// One REF's synth: its phases and the sample count from the UTC second (beeps and pulses on the clock).
 pub struct Gen { pl: f64, pr: f64, k: u64, spec: Option<Spec> }
 
+impl Default for Gen {
+    fn default() -> Gen { Gen::new() }
+}
+
 impl Gen {
     pub fn new() -> Gen { Gen { pl: 0.0, pr: 0.0, k: 0, spec: None } }
 

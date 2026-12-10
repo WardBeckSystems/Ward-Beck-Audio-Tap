@@ -135,28 +135,6 @@ pub fn plug() {
     services::provide_receivers(Box::new(Receivers));
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn post(body: Value) -> Result<Value, String> {
-        ams81_post(body.as_object().unwrap())
-    }
-
-    /// Only rejected requests here: an accepted one saves ams81.json beside the live log.
-    #[test]
-    fn ams81_post_rejects() {
-        assert!(post(json!({"slot": "testpoint", "select": "A"})).unwrap_err().starts_with("slot must"));
-        assert!(post(json!({"slot": "network", "select": "2/3"})).unwrap_err().starts_with("select must"));
-        assert!(post(json!({"slot": "moip", "preset": "A", "side": "L", "ch": 0, "db": 0})).unwrap_err().starts_with("ch must"));
-        assert!(post(json!({"slot": "moip", "preset": "A", "side": "L", "ch": 9, "db": 0})).unwrap_err().starts_with("channel must"));
-        assert!(post(json!({"slot": "moip", "preset": "E", "side": "L", "ch": 1, "db": 0})).unwrap_err().starts_with("preset must"));
-        assert!(post(json!({"slot": "moip", "preset": "A", "side": "X", "ch": 1, "db": 0})).unwrap_err().starts_with("side must"));
-        assert!(post(json!({"slot": "moip", "preset": "A", "side": "L", "ch": 1, "db": "loud"})).unwrap_err().starts_with("db must"));
-        assert!(post(json!({"slot": "moip"})).unwrap_err().starts_with("give"));
-    }
-}
-
 /// The signal path of a receiver's ring and its AMS-81 fold-down (wbs_plugin::path): what it receives, then the fold.
 fn hop(flow: &str) -> Option<wbs_plugin::path::Hop> {
     use wbs_plugin::path::Hop;
@@ -193,4 +171,26 @@ fn hop(flow: &str) -> Option<wbs_plugin::path::Hop> {
         k => format!("{k} {label} ({fmt})"),
     };
     Some(Hop::new().origin(origin).step(format!("{} receiver: jitter buffer into its MXL ring", s.title)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn post(body: Value) -> Result<Value, String> {
+        ams81_post(body.as_object().unwrap())
+    }
+
+    /// Only rejected requests here: an accepted one saves ams81.json beside the live log.
+    #[test]
+    fn ams81_post_rejects() {
+        assert!(post(json!({"slot": "testpoint", "select": "A"})).unwrap_err().starts_with("slot must"));
+        assert!(post(json!({"slot": "network", "select": "2/3"})).unwrap_err().starts_with("select must"));
+        assert!(post(json!({"slot": "moip", "preset": "A", "side": "L", "ch": 0, "db": 0})).unwrap_err().starts_with("ch must"));
+        assert!(post(json!({"slot": "moip", "preset": "A", "side": "L", "ch": 9, "db": 0})).unwrap_err().starts_with("channel must"));
+        assert!(post(json!({"slot": "moip", "preset": "E", "side": "L", "ch": 1, "db": 0})).unwrap_err().starts_with("preset must"));
+        assert!(post(json!({"slot": "moip", "preset": "A", "side": "X", "ch": 1, "db": 0})).unwrap_err().starts_with("side must"));
+        assert!(post(json!({"slot": "moip", "preset": "A", "side": "L", "ch": 1, "db": "loud"})).unwrap_err().starts_with("db must"));
+        assert!(post(json!({"slot": "moip"})).unwrap_err().starts_with("give"));
+    }
 }

@@ -4,6 +4,7 @@
 //!   2. Graph & Session Layer: PipeWire graph & WirePlumber session manager (wpctl/pw-dump).
 //!   3. Shared-Memory Layer: EBU DMF / MXL (/dev/shm/mxl) Float32 ring buffers.
 //!   4. AoIP Network Layer: Dante, Ravenna, AES67 SAP, NMOS IS-04 (avahi-browse).
+//!
 //! CONTRACT: keep these pub signatures.
 
 // Plugged into the host: routes, services and start-up (plugin.rs).

@@ -392,6 +392,93 @@ pub(crate) fn write_planar(flow: &MxlFlow, chans: &[Vec<f64>]) {
     }
 }
 
+/// The pattern's words on the panel.
+pub(crate) fn pattern_words(p: &Pair8) -> String {
+    match p.pattern.as_str() {
+        "sweep" => "Sweep 20 Hz-20 kHz".into(),
+        "tone" => format!("Tone {} Hz", p.tone_hz),
+        "pink" => "Pink noise".into(),
+        "white" => "White noise".into(),
+        "brown" => "Brown noise".into(),
+        "walk1s" => "Walking 1s".into(),
+        "prbs" => "PRBS-15".into(),
+        "minmax" => "Min/Max".into(),
+        o => o.to_string(),
+    }
+}
+
+pub(crate) fn fault_words(f: &str) -> &str {
+    match f {
+        "clean" => "Clean",
+        "noise" => "Noise",
+        "badeq" => "Bad EQ",
+        "jitter" => "Jitter",
+        "drop" => "Dropouts",
+        "slip" => "Slips",
+        "biphase" => "Bi-phase",
+        "noclock" => "No clock",
+        o => o,
+    }
+}
+
+/// A spitter's flow described pair by pair: A and B of each AES pair, with its pattern, level,
+/// channel B and line fault (the SDP's a=label / a=track-name / a=i / a=synth-info).
+pub(crate) fn describe_pairs(source: String, channels: usize, pairs: &[Pair8]) -> wbs_plugin::services::FlowDesc {
+    use wbs_plugin::services::{ChannelDesc, FlowDesc};
+    let slug = |s: &str| s.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' }).collect::<String>();
+    let mut chans = Vec::new();
+    for ch in 0..channels {
+        let Some(p) = pairs.get(ch / 2) else { break };
+        let (a, b) = (2 * (ch / 2) + 1, 2 * (ch / 2) + 2);
+        let side = if channels == 1 { "" } else if ch % 2 == 0 { " A" } else { " B" };
+        let pair = if channels == 1 { "AES 1".to_string() } else { format!("AES {a}/{b}") };
+        let level = p.level_db.map(|l| format!("{l} dBFS")).unwrap_or_else(|| "Off".into());
+        let b_words = match p.ch_b.as_str() {
+            "same" => "same as A",
+            "cycle" => "cycle",
+            "invert" => "Ø 180°",
+            "off" => "muted",
+            o => o,
+        };
+        let what = pattern_words(p);
+        let mut info = if p.level_db.is_none() { format!("{what}, level Off") } else { format!("{what} at {level}") };
+        if ch % 2 == 1 {
+            info.push_str(&format!(", channel B {b_words}"));
+        }
+        info.push_str(&format!(", line fault {}", fault_words(&p.fault)));
+        chans.push(ChannelDesc {
+            label: format!("{pair}{side}"),
+            track: slug(&format!("{pair}{side} {}", p.pattern)).replace("__", "_"),
+            info,
+            params: format!(
+                "Pattern={}; Level={}; Tone={} Hz; ChB={}; Fault={}",
+                p.pattern, level, p.tone_hz, p.ch_b, p.fault
+            ),
+        });
+    }
+    let faults: Vec<&str> = pairs.iter().map(|p| p.fault.as_str()).collect();
+    let fault = if faults.iter().all(|f| *f == faults[0]) {
+        faults.first().map(|f| fault_words(f).to_string()).unwrap_or_default()
+    } else {
+        pairs.iter().enumerate().filter(|(_, p)| p.fault != "clean").map(|(i, p)| format!("{} on AES {}/{}", fault_words(&p.fault), 2 * i + 1, 2 * i + 2)).collect::<Vec<_>>().join(", ")
+    };
+    FlowDesc { source, fault, channels: chans }
+}
+
+/// The spitter that writes `flow_id`, described (None: not a spitter flow).
+pub fn describe(flow_id: &str) -> Option<wbs_plugin::services::FlowDesc> {
+    let o = OUTS.get()?.iter().find(|o| o.flow.flow_id == flow_id)?;
+    o.describe()
+}
+
+impl SpitterOut {
+    /// Its flow, pair by pair.
+    pub(crate) fn describe(&self) -> Option<wbs_plugin::services::FlowDesc> {
+        let st = self.state.lock().ok()?;
+        Some(describe_pairs(self.flow.label.clone(), self.channels, &st.pairs))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -506,92 +593,5 @@ mod tests {
         assert_eq!(variant_label(8, 44100), "ABS-1 Bit Spitter (8 ch, 44.1 kHz)");
         assert_eq!(variant_label(4, 96000), "ABS-1 Bit Spitter (4 ch, 96 kHz)");
         let _ = std::fs::remove_dir_all(&base);
-    }
-}
-
-/// The pattern's words on the panel.
-pub(crate) fn pattern_words(p: &Pair8) -> String {
-    match p.pattern.as_str() {
-        "sweep" => "Sweep 20 Hz-20 kHz".into(),
-        "tone" => format!("Tone {} Hz", p.tone_hz),
-        "pink" => "Pink noise".into(),
-        "white" => "White noise".into(),
-        "brown" => "Brown noise".into(),
-        "walk1s" => "Walking 1s".into(),
-        "prbs" => "PRBS-15".into(),
-        "minmax" => "Min/Max".into(),
-        o => o.to_string(),
-    }
-}
-
-pub(crate) fn fault_words(f: &str) -> &str {
-    match f {
-        "clean" => "Clean",
-        "noise" => "Noise",
-        "badeq" => "Bad EQ",
-        "jitter" => "Jitter",
-        "drop" => "Dropouts",
-        "slip" => "Slips",
-        "biphase" => "Bi-phase",
-        "noclock" => "No clock",
-        o => o,
-    }
-}
-
-/// A spitter's flow described pair by pair: A and B of each AES pair, with its pattern, level,
-/// channel B and line fault (the SDP's a=label / a=track-name / a=i / a=synth-info).
-pub(crate) fn describe_pairs(source: String, channels: usize, pairs: &[Pair8]) -> wbs_plugin::services::FlowDesc {
-    use wbs_plugin::services::{ChannelDesc, FlowDesc};
-    let slug = |s: &str| s.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' }).collect::<String>();
-    let mut chans = Vec::new();
-    for ch in 0..channels {
-        let Some(p) = pairs.get(ch / 2) else { break };
-        let (a, b) = (2 * (ch / 2) + 1, 2 * (ch / 2) + 2);
-        let side = if channels == 1 { "" } else if ch % 2 == 0 { " A" } else { " B" };
-        let pair = if channels == 1 { "AES 1".to_string() } else { format!("AES {a}/{b}") };
-        let level = p.level_db.map(|l| format!("{l} dBFS")).unwrap_or_else(|| "Off".into());
-        let b_words = match p.ch_b.as_str() {
-            "same" => "same as A",
-            "cycle" => "cycle",
-            "invert" => "Ø 180°",
-            "off" => "muted",
-            o => o,
-        };
-        let what = pattern_words(p);
-        let mut info = if p.level_db.is_none() { format!("{what}, level Off") } else { format!("{what} at {level}") };
-        if ch % 2 == 1 {
-            info.push_str(&format!(", channel B {b_words}"));
-        }
-        info.push_str(&format!(", line fault {}", fault_words(&p.fault)));
-        chans.push(ChannelDesc {
-            label: format!("{pair}{side}"),
-            track: slug(&format!("{pair}{side} {}", p.pattern)).replace("__", "_"),
-            info,
-            params: format!(
-                "Pattern={}; Level={}; Tone={} Hz; ChB={}; Fault={}",
-                p.pattern, level, p.tone_hz, p.ch_b, p.fault
-            ),
-        });
-    }
-    let faults: Vec<&str> = pairs.iter().map(|p| p.fault.as_str()).collect();
-    let fault = if faults.iter().all(|f| *f == faults[0]) {
-        faults.first().map(|f| fault_words(f).to_string()).unwrap_or_default()
-    } else {
-        pairs.iter().enumerate().filter(|(_, p)| p.fault != "clean").map(|(i, p)| format!("{} on AES {}/{}", fault_words(&p.fault), 2 * i + 1, 2 * i + 2)).collect::<Vec<_>>().join(", ")
-    };
-    FlowDesc { source, fault, channels: chans }
-}
-
-/// The spitter that writes `flow_id`, described (None: not a spitter flow).
-pub fn describe(flow_id: &str) -> Option<wbs_plugin::services::FlowDesc> {
-    let o = OUTS.get()?.iter().find(|o| o.flow.flow_id == flow_id)?;
-    o.describe()
-}
-
-impl SpitterOut {
-    /// Its flow, pair by pair.
-    pub(crate) fn describe(&self) -> Option<wbs_plugin::services::FlowDesc> {
-        let st = self.state.lock().ok()?;
-        Some(describe_pairs(self.flow.label.clone(), self.channels, &st.pairs))
     }
 }

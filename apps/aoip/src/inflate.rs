@@ -215,7 +215,7 @@ pub fn zlib_decompress(data: &[u8]) -> Result<Vec<u8>, String> {
         return Err("incomplete or truncated stream".into());
     }
     let (cmf, flg) = (data[0], data[1]);
-    if cmf & 0x0F != 8 || ((cmf as u16) << 8 | flg as u16) % 31 != 0 {
+    if cmf & 0x0F != 8 || !((cmf as u16) << 8 | flg as u16).is_multiple_of(31) {
         return Err("incorrect header check".into());
     }
     if flg & 0x20 != 0 {
