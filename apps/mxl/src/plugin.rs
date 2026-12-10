@@ -1,4 +1,4 @@
-// Copyright (c) 2016 Tony Kuzub. All rights reserved. Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca). Distribution and reuse, in part or in any form, is strictly frowned upon; usage and permissions: 1@like.audio
+// Copyright (c) 2016 Tony Kuzub. All rights reserved. Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca). Distribution and reuse, in part or in any form, is strictly frowned upon; Licensed under the Apache License 2.0; maintainer: 1@like.audio
 //! The MXL engine plugs in /api/mxl* and offers the shared-memory data plane to the others.
 //! The receivers' rings and audio ride along on the same routes (through their service).
 
@@ -14,6 +14,10 @@ use crate::{engine, MxlEngine};
 struct Mxl;
 
 fn rings(query: &str) -> RouteResult {
+    rings_value(query).map(|v| json_reply(&v))
+}
+
+fn rings_value(query: &str) -> Result<Value, String> {
     // Real ring-buffer state of every flow: write head, meter read head,
     // per-channel min/max bins and peak/RMS meters
     let bins = qs_int(query, "bins", 360)?.clamp(60, 720) as usize;
@@ -54,7 +58,7 @@ fn rings(query: &str) -> RouteResult {
         o.insert("test_point".into(), rx.test_point_status());
         o.insert("receivers".into(), rx.receivers_status());
     }
-    Ok(json_reply(&rep))
+    Ok(rep)
 }
 
 fn pcm_reply(res: Option<PcmChunk>) -> Reply {
@@ -105,6 +109,76 @@ fn slice(p: &str, query: &str) -> RouteResult {
     Ok(json_reply(&Value::Object(out)))
 }
 
+/// GET /api/graph (XTM #25, first step: "just the map, no fault logic yet"): every flow the TAP holds (its own, the
+/// test point, the receivers) with its live level and its hop (what feeds it, what it does on the way: the same
+/// hops the transmitters print in their SDP), and the edges between them. An input from outside the TAP is a node of
+/// its own (`origin:<words>`). No min/max bins: one read of the rings, peak and RMS per channel only.
+fn graph() -> RouteResult {
+    // full= with no flow named: no min/max bins, heads and meters only
+    let rep = rings_value("bins=60&full=")?;
+    let flows = rep["flows"].as_array().cloned().unwrap_or_default();
+    let mut nodes = Vec::new();
+    let mut edges = Vec::new();
+    let mut origins: Vec<String> = Vec::new();
+    let mut ids: Vec<String> = Vec::new();
+    for f in &flows {
+        let Some(id) = f["flow_id"].as_str() else { continue };
+        if ids.iter().any(|x| x == id) {
+            continue;
+        }
+        ids.push(id.to_string());
+        let chans = f["channels"].as_array().cloned().unwrap_or_default();
+        let peak = chans.iter().filter_map(|c| c["peak_db"].as_f64()).fold(-120.0f64, f64::max);
+        let rms = chans.iter().filter_map(|c| c["rms_db"].as_f64()).fold(-120.0f64, f64::max);
+        let hop = wbs_plugin::path::hop(id);
+        let (inputs, steps) = match &hop {
+            Some(h) => (
+                h.inputs
+                    .iter()
+                    .map(|i| match i {
+                        wbs_plugin::path::Input::Flow(x) => json!({"flow": x}),
+                        wbs_plugin::path::Input::Origin(o) => json!({"origin": o}),
+                    })
+                    .collect::<Vec<_>>(),
+                h.steps
+                    .iter()
+                    .map(|st| json!({"what": wbs_plugin::path::text_of(st), "control": wbs_plugin::path::control_of(st)}))
+                    .collect::<Vec<_>>(),
+            ),
+            None => (Vec::new(), Vec::new()),
+        };
+        if let Some(h) = &hop {
+            for i in &h.inputs {
+                let from = match i {
+                    wbs_plugin::path::Input::Flow(x) => x.clone(),
+                    wbs_plugin::path::Input::Origin(o) => {
+                        if !origins.contains(o) {
+                            origins.push(o.clone());
+                        }
+                        format!("origin:{o}")
+                    }
+                };
+                edges.push(json!({"from": from, "to": id}));
+            }
+        }
+        nodes.push(json!({
+            "id": id,
+            "label": f["label"],
+            "kind": f.get("kind").cloned().unwrap_or(json!("flow")),
+            "channel_count": f["channel_count"],
+            "peak_db": peak,
+            "rms_db": rms,
+            "write_seq": f["write_seq"],
+            "inputs": inputs,
+            "steps": steps,
+        }));
+    }
+    for o in &origins {
+        nodes.push(json!({"id": format!("origin:{o}"), "label": o, "kind": "origin"}));
+    }
+    Ok(json_reply(&json!({"nodes": nodes, "edges": edges, "flows": ids.len(), "origins": origins.len()})))
+}
+
 impl Plugin for Mxl {
     fn name(&self) -> &'static str {
         "mxl"
@@ -115,6 +189,7 @@ impl Plugin for Mxl {
         Some(match p {
             "/api/mxl" => Ok(json_reply(&engine().get_telemetry())),
             "/api/mxl/rings" => rings(query),
+            "/api/graph" => graph(),
             "/api/bitspitters" => Ok(json_reply(&crate::spitters::status_all())),
             "/api/arpeggio" => Ok(json_reply(&crate::arpeggio::status())),
             p if spitter_size(p).is_some() => match crate::spitters::status(&spitter_size(p).unwrap()) {
