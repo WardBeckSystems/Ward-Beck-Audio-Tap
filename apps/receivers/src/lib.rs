@@ -134,11 +134,20 @@ fn run(args: &[&str], timeout: f64) -> String {
     run_cmd(args, Duration::from_secs_f64(timeout)).unwrap_or_default()
 }
 
+/// The PipeWire graph (pw-dump). A busy machine can take longer than one try allows: three tries, 8 s each.
+/// Empty when pw-dump never answered (not "every object is gone").
 fn pw_objects() -> Vec<Value> {
-    serde_json::from_str::<Value>(&run(&["pw-dump"], 4.0))
-        .ok()
-        .and_then(|v| v.as_array().cloned())
-        .unwrap_or_default()
+    for _ in 0..3 {
+        let objs = serde_json::from_str::<Value>(&run(&["pw-dump"], 8.0))
+            .ok()
+            .and_then(|v| v.as_array().cloned())
+            .unwrap_or_default();
+        if !objs.is_empty() {
+            return objs;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    Vec::new()
 }
 
 fn ufw_enabled() -> bool {
@@ -1156,6 +1165,9 @@ pub type PwTarget = (Vec<String>, String, i64);
 /// Resolve a hw (ALSA card) or pw (PipeWire node / port id) reference against a pw-dump
 /// object list -> ((parec device args, description, channels), objs).
 pub fn resolve_pipewire_in(kind: &str, reference: &str, objs: Vec<Value>) -> Result<(PwTarget, Vec<Value>), PyErr> {
+    if objs.is_empty() {
+        return Err(PyErr::lookup("PipeWire did not answer (pw-dump): is the sound server running?".to_string()));
+    }
     let empty = Map::new();
     let props = |o: &Value| -> Map<String, Value> {
         o.get("info").and_then(|i| i.get("props")).and_then(|p| p.as_object()).unwrap_or(&empty).clone()
@@ -1601,6 +1613,9 @@ mod tests {
         assert_eq!((a[0].as_str(), d.as_str()), ("--monitor-stream=1234", "Firefox (playback stream)"));
         let e = resolve_pipewire_in("pw", "999", objs.clone()).unwrap_err();
         assert_eq!(format!("{}: {}", e.class, e.msg), "LookupError: PipeWire object 999 is gone");
+        // pw-dump that never answered is not "gone"
+        let e = resolve_pipewire_in("pw", "61", Vec::new()).unwrap_err();
+        assert!(e.msg.contains("did not answer"), "{}", e.msg);
         let e = resolve_pipewire_in("pw", "abc", objs.clone()).unwrap_err();
         assert_eq!(e.msg, "not a PipeWire object id: abc");
         let e = resolve_pipewire_in("hw", "card7", objs.clone()).unwrap_err();

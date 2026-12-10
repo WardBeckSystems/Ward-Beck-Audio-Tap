@@ -140,6 +140,17 @@ jobs:
           E2E_REPORT=smoke/e2e-audio.json node host/tests/e2e-audio.mjs ./target/release/ward-beck-audio-tab \
             --seconds ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '600' || '60' }}
 
+      # Real audio through the operating system's sound server (host/tests/system-audio.mjs): a private PipeWire in a
+      # namespace of its own; a card in → the Tap's crosspoint → a card out, and a player → the Tap's input bus →
+      # HW 1, each level within 0.1 dB, clean, no dropouts; the Tap's test point meters it.
+      - name: System audio
+        if: matrix.name == 'linux-x86_64'
+        run: |
+          sudo apt-get install -y pipewire pipewire-pulse wireplumber pulseaudio-utils dbus iproute2
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          node host/tests/system-audio.mjs ./target/release/ward-beck-audio-tab \
+            --seconds ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '120' || '20' }}
+
       - name: Smoke logs
         if: always()
         uses: actions/upload-artifact@v4
