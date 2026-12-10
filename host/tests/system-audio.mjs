@@ -44,7 +44,7 @@
  * Exit:    0 when every check passes, 1 otherwise (each check printed ✔ / ✘), 2 when it cannot start
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync, existsSync, writeFileSync, readFileSync, chmodSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, existsSync, writeFileSync, readFileSync, chmodSync, cpSync, openSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { request } from 'node:http';
@@ -84,6 +84,13 @@ chmodSync(run, 0o700);
 const QUANTUM = Number(process.env.SYSTEST_QUANTUM || 4096);
 writeFileSync(join(cfg, 'pipewire/pipewire.conf.d/60-systest.conf'),
   `context.properties = {\n  default.clock.rate = ${RATE}\n  default.clock.quantum = ${QUANTUM}\n  default.clock.min-quantum = ${QUANTUM}\n  default.clock.max-quantum = ${QUANTUM}\n}\n`);
+// wireplumber before 0.4.11 does not merge a user's main.lua.d / bluetooth.lua.d with the system's: the first found
+// is the whole of it (two override files alone = no functions, no monitors, no policy, nothing linked). Copy the
+// system's folders in first; newer ones merge, and a file of the same name in the user's folder wins either way.
+for (const d of ['main.lua.d', 'bluetooth.lua.d']) {
+  const from = ['/etc/wireplumber', '/usr/share/wireplumber'].map((b) => join(b, d)).find((x) => existsSync(x));
+  if (from) cpSync(from, join(cfg, 'wireplumber', d), { recursive: true });
+}
 writeFileSync(join(cfg, 'wireplumber/main.lua.d/60-systest.lua'), 'alsa_monitor.enabled = false\nv4l2_monitor.enabled = false\nlibcamera_monitor.enabled = false\n');
 writeFileSync(join(cfg, 'wireplumber/bluetooth.lua.d/60-systest.lua'), 'bluez_monitor.enabled = false\nbluez_midi_monitor.enabled = false\n');
 const env = { ...process.env, XDG_RUNTIME_DIR: run, PIPEWIRE_RUNTIME_DIR: run, XDG_CONFIG_HOME: cfg, HOME: home };
@@ -106,10 +113,12 @@ async function cleanup() {
 
 // the private sound server
 sh('ip', ['link', 'set', 'lo', 'up']);
-start('pipewire', []);
+// each server's log in the folder, printed when a check fails
+const logOf = (name) => ['ignore', openSync(join(tmp, `${name}.log`), 'w'), openSync(join(tmp, `${name}.log`), 'a')];
+start('pipewire', [], { stdio: logOf('pipewire') });
 await sleep(400);
-start('wireplumber', []);
-start('pipewire-pulse', []);
+start('wireplumber', [], { stdio: logOf('wireplumber') });
+start('pipewire-pulse', [], { stdio: logOf('pipewire-pulse') });
 let up = false;
 for (let i = 0; i < 100 && !up; i++) { up = sh('pactl', ['info']).status === 0; if (!up) await sleep(100); }
 if (!up) { console.error('system-audio: the private PipeWire did not start'); await cleanup(); process.exit(2); }
@@ -351,5 +360,9 @@ if (process.env.SYSTEST_DEBUG) for (const what of [['list', 'short', 'sinks'], [
 }
 console.log(failed ? `\n${failed} check(s) failed` : '\nsystem audio: every check passed');
 if (failed && tapErr) console.log(`\nTap stderr (last lines):\n${tapErr.split('\n').slice(-15).join('\n')}`);
+if (failed) for (const n of ['pipewire', 'wireplumber', 'pipewire-pulse']) {
+  const t = existsSync(join(tmp, `${n}.log`)) ? readFileSync(join(tmp, `${n}.log`), 'utf8').trim() : '';
+  if (t) console.log(`\n${n} (last lines):\n${t.split('\n').slice(-12).join('\n')}`);
+}
 await cleanup();
 process.exit(failed ? 1 : 0);
