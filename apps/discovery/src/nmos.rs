@@ -1,4 +1,4 @@
-// Copyright (c) 2016 Tony Kuzub. All rights reserved. Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca). Distribution and reuse, in part or in any form, is strictly frowned upon; usage and permissions: 1@like.audio
+// Copyright (c) 2016 Tony Kuzub, contributor and maintainer (1@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! Wrapped streams on NMOS: a small read-only AMWA IS-04 Node API (v1.3) and the IS-05
 //! Connection API's transport files (v1.1), on their own port (WBS_NMOS_PORT, 9012) and on
 //! every interface, so controllers on the network can reach it while the Tap's own API stays

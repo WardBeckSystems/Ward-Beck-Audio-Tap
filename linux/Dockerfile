@@ -1,4 +1,4 @@
-# Copyright (c) 2026 Ward-Beck Systems (Ward-Beck.com - Ward-Beck.ca). All rights reserved.
+# Copyright (c) 2016 Tony Kuzub, contributor and maintainer (1@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 # WARD BECK TAP — virtual patchbay, VU bridge, MXL ring buffers and AoIP listener.
 #
 # The TAP drives the HOST's audio server, so the container must share it:
@@ -44,7 +44,7 @@ FROM debian:bookworm-slim
 LABEL org.opencontainers.image.title="WARD BECK TAP" \
       org.opencontainers.image.description="Ward-Beck Systems audio tap: virtual patchbay, VU bridge, EBU DMF / MXL ring buffers, SAP/SIP/PTP AoIP listener" \
       org.opencontainers.image.vendor="Ward-Beck Systems (Ward-Beck.com - Ward-Beck.ca)" \
-      org.opencontainers.image.licenses="LicenseRef-Ward-Beck-Proprietary" \
+      org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.source="https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap"
 
 # pactl/parec/pacat (pulseaudio-utils), pw-dump/pw-metadata (pipewire-bin), wpctl (wireplumber),

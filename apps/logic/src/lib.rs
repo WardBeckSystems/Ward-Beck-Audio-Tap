@@ -1,4 +1,4 @@
-// Copyright (c) 2016 Tony Kuzub. All rights reserved. Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca). Distribution and reuse, in part or in any form, is strictly frowned upon; usage and permissions: 1@like.audio
+// Copyright (c) 2016 Tony Kuzub, contributor and maintainer (1@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! LOGIC: the XTM's block programs, run in the Tap (user, 2026-12-10: "a logic section that allows the user to see the
 //! logic of the commands and the api and manipulate it … a SCRATCH canvas … flipping, looping … handle any IS-07 and
 //! IS-12 parameter that comes in and generates them as well … midi receptions and midi creation for any parameter").

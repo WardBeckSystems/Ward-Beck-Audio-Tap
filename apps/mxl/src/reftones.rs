@@ -1,4 +1,4 @@
-// Copyright (c) 2016 Tony Kuzub. All rights reserved. Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca). Distribution and reuse, in part or in any form, is strictly frowned upon; usage and permissions: 1@like.audio
+// Copyright (c) 2016 Tony Kuzub, contributor and maintainer (1@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! The POD-33's four reference tones, each its own generator and its own flow (user, 2026-12-09: "none of these
 //! should work in partnership with one another", "they should start on"): REF 1 wbs-flow-ref-tone, REF 2 … 4
 //! wbs-flow-ref-tone-2 … -4. Each plays its own setting (apps/patchbay's /api/test_tone {ref, …} hands it over

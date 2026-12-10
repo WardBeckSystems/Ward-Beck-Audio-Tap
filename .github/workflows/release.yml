@@ -1,4 +1,4 @@
-# Copyright (c) 2026 Ward-Beck Systems (Ward-Beck.com - Ward-Beck.ca). All rights reserved.
+# Copyright (c) 2016 Tony Kuzub, contributor and maintainer (1@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 # Build, test, smoke-run and package the Ward-Beck Audio Tap: one workspace (host/, plugin/, apps/, utils/), three
 # build types (linux/, windows/, macos/), three downloads:
 #   ward-beck-audio-tap-linux.tar.gz   (x86_64 + arm64 binaries; install.sh picks)
