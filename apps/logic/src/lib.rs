@@ -844,6 +844,8 @@ pub fn start() {
             let mut listening = false;
             loop {
                 let on = !active().is_empty();
+                // a program on holds the Tap awake with no page open (wbs_common::demand)
+                wbs_common::demand::hold("logic", on);
                 if on {
                     if last_ports.elapsed() > Duration::from_secs(5) {
                         last_ports = Instant::now();

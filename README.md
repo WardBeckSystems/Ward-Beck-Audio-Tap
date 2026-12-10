@@ -178,6 +178,11 @@ transmitter and a monitor can all listen to one fader at once.
   about 60 a second.
 - **Audio from the page.** A browser tab's own audio comes in on `/api/ingest/…` (a WebSocket of binary frames) and
   becomes a flow like any other.
+- **A fixed pool, never a thread per request** (`host/src/server.rs`). Each port has one accept thread; connections
+  queue for `WBS_HTTP_WORKERS` workers (default 4 × cores, 8 … 64; keep-alive, 5 s idle). The long-lived streams
+  (meters, flow, ingest) leave the pool for threads of their own, at most `WBS_HTTP_STREAMS` (64). A full queue or a
+  full set of streams is answered `503` at once. 2,000 concurrent GETs: 240 answered, 1,760 told 503 in under a
+  second, the thread count never above the pool + the Tap's own, and the next request answered.
 
 ### Every flow says where it came from
 
@@ -188,8 +193,18 @@ The transmitters walk those hops back to the sources and print the whole chain i
 
 ### Start, stop and safety
 
-- **Start:** `plug_all` → `start_all` → bind `:8467` → serve. The patchbay makes the null sinks in the order the
-  desktop's sound menu should read them, and moves playing apps onto "To Tap".
+- **Start:** `plug_all` → bind `:8467` → serve, with `start_all` behind it: the port answers in well under a second
+  while the patchbay makes the null sinks (in the order the desktop's sound menu should read them) and moves playing
+  apps onto "To Tap"; a route that needs them waits for them.
+- **Only while wanted** (`utils/common/src/demand.rs`). Every request to the Tap (but its bare front page), and every
+  tick of an open stream, is a *want*; a LOGIC program on, or an AES67 transmitter on, *holds*. A fresh Tap sleeps
+  until the first want and falls asleep again `WBS_IDLE_SECS` (20) after the last: no `parec` captures, no
+  `bluetoothctl`, no meters, no network browsing (`avahi-browse`); every MXL ring writer parks in its write (one pass
+  every two seconds, nothing written) and the rings' pages go back to `/dev/shm`, out of the Tap's memory. A request
+  starts what it needs on the spot. The house timecode (`wbs-ltc-*`, TC100 UTC) is always written. `WBS_IDLE_SECS=0`
+  never sleeps, for a headless Tap that feeds the network with no page and no transmitter of its own. Asleep, a
+  fresh Tap (dry run) measured 110 MB resident, no child processes, about 5 % of a core (LTC generator and its two
+  transmitters ~2 %), first answer 0.3–0.5 s; before: 1.3 GB, 53 %, 10 `parec` + `bluetoothctl`, 5.3 s.
 - **Stop:** `SIGINT` / `SIGTERM` / `POST /api/abandon` / `--abandon` all end in `abandon_ship()`: every Tap sink and
   loopback unloaded, playback handed back to the real speakers. The computer is never left silent.
 - **Only Ward-Beck pages:** the Tap is on loopback, but so is every web page in the browser. So each request is
@@ -202,7 +217,7 @@ The transmitters walk those hops back to the sources and print the whole chain i
   headless Chrome (`host/tests/hostile-origin.mjs`).
 - **Feedback guard:** a microphone source is metered but never looped to the speakers.
 - **Dry run:** `WBS_DRY_RUN=1` changes nothing in the live audio graph, for a second Tap beside a running one
-  (`WBS_PORT`, `WBS_SHM_BASE`).
+  (`WBS_PORT`, `WBS_SHM_BASE`). It starts the same applications as a real Tap.
 
 ### Following one sound through
 

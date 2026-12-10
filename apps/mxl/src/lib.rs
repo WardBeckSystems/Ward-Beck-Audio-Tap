@@ -712,6 +712,29 @@ impl MxlFlow {
         })
     }
 
+    /// Asleep (wbs_common::demand): give the ring's pages back to the system's shared memory (they stay in /dev/shm,
+    /// out of this process's resident set; the next touch maps them again, contents kept). Shared file maps only.
+    pub fn release_pages(&self) {
+        #[cfg(target_os = "linux")]
+        {
+            let maps = self.maps.read().unwrap();
+            if maps._hold.len() != 4 {
+                return;
+            }
+            for p in [maps.data_w as *const u8, maps.data_r] {
+                unsafe {
+                    libc::madvise(p as *mut libc::c_void, self.data_size, libc::MADV_DONTNEED);
+                }
+            }
+        }
+    }
+
+    /// Whether a write goes ahead (wbs_common::demand::may_write): asleep, the writer parks and writes nothing. The
+    /// house timecode (wbs-ltc-*) is always written (TC100 UTC always on).
+    pub fn may_write(&self) -> bool {
+        self.flow_id.starts_with("wbs-ltc") || util::demand::may_write()
+    }
+
     /// Re-creates the files and maps if the flow was closed (Python: ensure_open).
     pub fn ensure_open(&self) {
         if self.closed.swap(false, Ordering::AcqRel) {
@@ -800,6 +823,9 @@ impl MxlFlow {
     /// Writes de-interleaved samples (converted to Float32) into the circular ring,
     /// updates the 720 min/max bins, advances the write head and stamps the header.
     pub fn write_frames(&self, ch0: &[f64], ch1: &[f64]) {
+        if !self.may_write() {
+            return;
+        }
         self.ensure_open();
         let n = ch0.len().min(ch1.len());
         if n == 0 {
@@ -1202,7 +1228,15 @@ fn terminate_and_reap(mut child: Child) {
     }
 }
 
-fn sleep_until(start: Instant, k: u64, interval: f64) {
+/// Pace a generator: block `k` is due `k * interval` after `start`. Asleep (wbs_common::demand), it waits for a want
+/// and starts its clock again there, rather than racing to catch up.
+fn sleep_until(start: &mut Instant, k: &mut u64, interval: f64) {
+    if util::demand::wait_awake() {
+        *start = Instant::now();
+        *k = 0;
+        return;
+    }
+    let (start, k) = (*start, *k);
     let target = start + Duration::from_secs_f64(interval * k as f64);
     let now = Instant::now();
     if target > now {
@@ -1243,6 +1277,11 @@ impl Inner {
     fn edge_bridge_worker(self: Arc<Self>) {
         const QUANTUM: usize = 256;
         while self.running() {
+            // asleep (wbs_common::demand): no capture, no parec, until something wants the Tap
+            util::demand::wait_awake();
+            if !self.running() {
+                break;
+            }
             let src = self.active_source.lock().unwrap().clone();
             // Windows: what the computer plays, by WASAPI loopback (wbs_sys::loopback), stereo; elsewhere parec
             #[cfg(windows)]
@@ -1283,7 +1322,7 @@ impl Inner {
                     let mut buf = vec![0u8; QUANTUM * 2 * ch];
                     let mut six = vec![vec![0.0f64; QUANTUM]; 6];
                     let (mut ch0, mut ch1) = (vec![0.0f64; QUANTUM], vec![0.0f64; QUANTUM]);
-                    while self.running() {
+                    while self.running() && util::demand::awake() {
                         if out.read_exact(&mut buf).is_err() {
                             break;
                         }
@@ -1323,7 +1362,7 @@ impl Inner {
         let mut low_hz = low_tone_hz();
         let mut low = wbs_generators::Tone::new(low_hz as f64, -18.0, sample_rate);
         let interval = QUANTUM as f64 / sample_rate;
-        let start = Instant::now();
+        let mut start = Instant::now();
         let mut k = 0u64;
         let mut lo = vec![0.0f64; QUANTUM];
         while self.running() && self.tone_enabled.load(Ordering::Acquire) {
@@ -1341,7 +1380,7 @@ impl Inner {
             low.fill(&mut lo);
             write_planar(self.low_tone(), &vec![lo.clone(); 6]);
             k += 1;
-            sleep_until(start, k, interval);
+            sleep_until(&mut start, &mut k, interval);
         }
     }
 
@@ -1352,7 +1391,7 @@ impl Inner {
         let sample_rate = 48000usize;
         let mut walk = wbs_generators::WalkingOnes::new(sample_rate, 10);
         let interval = QUANTUM as f64 / sample_rate as f64;
-        let start = Instant::now();
+        let mut start = Instant::now();
         let mut k = 0u64;
         let mut ch = vec![0.0f64; QUANTUM];
         let flow = self.bit_spitter().clone();
@@ -1360,12 +1399,27 @@ impl Inner {
             walk.fill(&mut ch, flow.write_head(), flow.buffer_length);
             write_planar(&flow, &vec![ch.clone(); 6]);
             k += 1;
-            sleep_until(start, k, interval);
+            sleep_until(&mut start, &mut k, interval);
         }
     }
 
     fn meter_worker(self: Arc<Self>) {
         while self.running() {
+            // asleep: no ring is written, nothing to meter; the rings' pages go back (twice: a pass may have been
+            // writing as the Tap fell asleep)
+            if !util::demand::awake() {
+                for round in 0..2 {
+                    for f in self.flows.iter().chain(registered_flows().iter()).chain(spitters::live_flows().iter()).chain(batch::live_flows().iter()) {
+                        if !f.flow_id.starts_with("wbs-ltc") {
+                            f.release_pages();
+                        }
+                    }
+                    if round == 0 {
+                        std::thread::sleep(Duration::from_secs(3));
+                    }
+                }
+                util::demand::wait_awake();
+            }
             for f in self.flows.iter().chain(registered_flows().iter()) {
                 f.meter_read(4800);
             }

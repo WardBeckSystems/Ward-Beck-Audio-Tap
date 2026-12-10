@@ -4,14 +4,19 @@
 //! The host owns only the transport: the front page, the SSE meter stream and shutdown. Every
 //! other route belongs to a plugged-in application (wbs_plugin::route_get / route_post).
 //!
-//! One thread per request (the SSE meter stream is long-lived). JSON bodies are written
+//! The transport is crate::server: a fixed pool of workers, long-lived streams (the SSE meters and flow, the ingest
+//! WebSocket) on a bounded set of their own, 503 when full (XTM #27). Every request served, and every tick of an open
+//! stream, is a want (wbs_common::demand, XTM #36): the Tap works only while something wants it. JSON bodies are written
 //! with Python's json.dumps formatting. A route that would have raised in the Python
 //! (bad JSON body, int("abc"), ...) answers 500 with no body instead of dropping the socket.
 
 use serde_json::{json, Map, Value};
 use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::time::Duration;
-use tiny_http::{Header, Method, Request, Response, Server};
+
+use crate::server::{self, Conn, Next, Req, StreamSlot};
+use wbs_common::demand;
 
 use wbs_common::{current_tai_ns, is_shutting_down, now_f64, port, shutdown_flag};
 use wbs_plugin::services;
@@ -23,29 +28,27 @@ pub use wbs_plugin::{Reply, RouteResult};
 pub const TAP_HTML: &str = include_str!("../web/tap.html");
 
 /// The request's Origin header, if it sent one.
-fn origin_of(rq: &Request) -> Option<String> {
-    rq.headers().iter().find(|h| h.field.equiv("Origin")).map(|h| h.value.as_str().to_string())
+fn origin_of(rq: &Req) -> Option<String> {
+    rq.header("Origin").map(str::to_string)
 }
 
 /// The CORS headers a response to `rq` gets: its own origin echoed when it is a Ward-Beck page (crate::guard), never
 /// `*`; only `Vary: Origin` otherwise.
-pub fn cors_for(rq: &Request) -> Vec<(String, String)> {
+pub fn cors_for(rq: &Req) -> Vec<(String, String)> {
     let o = origin_of(rq).filter(|o| crate::guard::origin_allowed(o, crate::guard::policy()));
     crate::guard::cors_headers(o.as_deref())
 }
 
 /// Bind WBS_BIND:PORT (default 127.0.0.1, loopback only). A container on a bridge
 /// network sets WBS_BIND=0.0.0.0 and publishes the port as 127.0.0.1:8467:8467.
-pub fn bind() -> Result<Server, String> {
+pub fn bind() -> Result<TcpListener, String> {
     let host = std::env::var("WBS_BIND").ok().filter(|h| !h.trim().is_empty()).unwrap_or_else(|| "127.0.0.1".into());
-    Server::http((host.trim(), port())).map_err(|e| e.to_string())
+    TcpListener::bind((host.trim(), port())).map_err(|e| e.to_string())
 }
 
-/// Serve forever, one thread per request.
-pub fn serve(server: Server) {
-    for rq in server.incoming_requests() {
-        std::thread::spawn(move || handle(rq));
-    }
+/// Serve forever: the worker pool (crate::server).
+pub fn serve(listener: TcpListener) {
+    server::accept(listener, handle, None);
 }
 
 /// The intercom panels, each served as a URL on a socket of its own (user, 2026-12-06: "should be a local port per
@@ -131,28 +134,28 @@ pub fn serve_panels() {
         for n in 1..=8u8 {
             let p = panel_port(model, n).unwrap_or(0);
             let panel = format!("{model}.{n}");
-            match Server::http((host.trim(), p)) {
-                Ok(server) => {
-                    std::thread::spawn(move || {
-                        for rq in server.incoming_requests() {
-                            std::thread::spawn(move || {
-                                let (path, _) = split_target(rq.url());
-                                if *rq.method() != Method::Get || path.starts_with("/api/") {
-                                    return handle(rq);
-                                }
-                                match xtm_file(&path) {
-                                    Some((body, ct)) => send(rq, Reply::Raw(200, vec![("Content-Type".into(), ct.into()), ("Cache-Control".into(), "no-cache".into())], body)),
-                                    None => send(rq, Reply::Empty(404)),
-                                }
-                            });
-                        }
-                    });
+            match TcpListener::bind((host.trim(), p)) {
+                Ok(listener) => {
+                    std::thread::Builder::new().name(format!("panel-{p}")).spawn(move || server::accept(listener, panel_request, None)).ok();
                 }
                 Err(e) => wbs_log::error("http", &format!("{panel} panel socket :{p} not opened: {e}")),
             }
         }
     }
     println!("[WARD BECK TAP] Intercom panels: M7880 line n on http://127.0.0.1:788n, M7886 announcer n on http://127.0.0.1:789n");
+}
+
+/// A panel socket's request: the XTM's own files, else the Tap's API.
+fn panel_request(conn: &mut Conn, rq: Req, panel: Option<&'static str>) -> Next {
+    let (path, _) = split_target(&rq.url);
+    if rq.method != "GET" || path.starts_with("/api/") {
+        return handle(conn, rq, panel);
+    }
+    demand::want();
+    match xtm_file(&path) {
+        Some((body, ct)) => send(conn, &rq, Reply::Raw(200, vec![("Content-Type".into(), ct.into()), ("Cache-Control".into(), "no-cache".into())], body)),
+        None => send(conn, &rq, Reply::Empty(404)),
+    }
 }
 
 /// Split a request target into (path, query) like urllib.parse.urlparse.
@@ -170,25 +173,37 @@ pub fn split_target(target: &str) -> (String, String) {
     }
 }
 
-fn add_header(resp: &mut Response<std::io::Cursor<Vec<u8>>>, k: &str, v: &str) {
-    if let Ok(h) = Header::from_bytes(k.as_bytes(), v.as_bytes()) {
-        resp.add_header(h);
-    }
-}
-
-fn send(rq: Request, reply: Reply) {
+fn send(conn: &mut Conn, rq: &Req, reply: Reply) -> Next {
     let (status, mut headers, body): (u16, Vec<(String, String)>, Vec<u8>) = match reply {
         Reply::Empty(s) => (s, vec![], Vec::new()),
         Reply::Json(s, b) => (s, vec![("Content-Type".into(), "application/json".into())], b),
         Reply::Html(h) => (200, vec![("Content-Type".into(), "text/html; charset=utf-8".into())], h.as_bytes().to_vec()),
         Reply::Raw(s, h, b) => (s, h, b),
     };
-    headers.extend(cors_for(&rq));
-    let mut resp = Response::from_data(body).with_status_code(status);
-    for (k, v) in &headers {
-        add_header(&mut resp, k, v);
+    headers.extend(cors_for(rq));
+    if server::respond(conn, rq.http11, rq.keep_alive(), status, &headers, &body) {
+        Next::Keep
+    } else {
+        Next::Close
     }
-    let _ = rq.respond(resp);
+}
+
+/// A long-lived stream leaves the pool for a thread of its own (at most WBS_HTTP_STREAMS at once, 503 beyond).
+fn to_stream(conn: &mut Conn, rq: Req, run: fn(Req, TcpStream, Vec<u8>)) -> Next {
+    let Some(slot) = StreamSlot::take() else {
+        wbs_log::warn("http", &format!("{}: {} streams open, no room for another (503)", rq.url, server::max_streams()));
+        return send(conn, &rq, Reply::Raw(503, vec![("Retry-After".into(), "2".into()), ("Connection".into(), "close".into())], Vec::new()));
+    };
+    let Ok(stream) = conn.stream.try_clone() else { return Next::Close };
+    let rest = std::mem::take(&mut conn.buf);
+    let spawned = std::thread::Builder::new().name("http-stream".into()).spawn(move || {
+        let _slot = slot;
+        run(rq, stream, rest);
+    });
+    if spawned.is_err() {
+        return Next::Close;
+    }
+    Next::Gone
 }
 
 /// Python BaseHTTPRequestHandler.send_error(501) page for methods without a do_* handler.
@@ -204,19 +219,23 @@ fn unsupported(method: &str) -> Reply {
 }
 
 /// GET /api/ingest/<what> upgraded to a WebSocket: each binary message is one chunk, as POSTed.
-fn ingest_socket(rq: Request, path: String) {
-    let Some(key) = rq.headers().iter().find(|h| h.field.equiv("Sec-WebSocket-Key")).map(|h| h.value.as_str().to_string()) else {
-        return send(rq, Reply::Empty(400));
+fn ingest_socket(rq: Req, mut io: TcpStream, rest: Vec<u8>) {
+    let (path, _) = split_target(&rq.url);
+    let Some(key) = rq.header("Sec-WebSocket-Key").map(str::to_string) else {
+        let _ = io.write_all(b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+        return;
     };
     let accept = tungstenite::handshake::derive_accept_key(key.as_bytes());
-    let mut resp = Response::from_data(Vec::new()).with_status_code(101);
-    for (k, v) in [("Upgrade", "websocket"), ("Connection", "Upgrade"), ("Sec-WebSocket-Accept", accept.as_str())] {
-        add_header(&mut resp, k, v);
+    let head = format!("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n");
+    if io.write_all(head.as_bytes()).and_then(|_| io.flush()).is_err() {
+        return;
     }
-    let io = rq.upgrade("websocket", resp);
-    let mut ws = tungstenite::WebSocket::from_raw_socket(io, tungstenite::protocol::Role::Server, None);
+    // the page may pause its audio: the socket waits (the pool's read timeout is not for it)
+    let _ = io.set_read_timeout(None);
+    let mut ws = tungstenite::WebSocket::from_partially_read(io, rest, tungstenite::protocol::Role::Server, None);
     wbs_log::info("http", &format!("{path}: the page sends over a WebSocket"));
     loop {
+        demand::want();
         match ws.read() {
             Ok(tungstenite::Message::Binary(b)) => {
                 if let Some(Err(e)) = wbs_plugin::route_post_bytes(&path, &b) {
@@ -232,59 +251,64 @@ fn ingest_socket(rq: Request, path: String) {
     }
 }
 
-fn handle(mut rq: Request) {
-    let (path, query) = split_target(rq.url());
-    let method = rq.method().clone();
-    let ip = rq.remote_addr().map(|a| a.ip().to_string()).unwrap_or_default();
+fn handle(conn: &mut Conn, rq: Req, _panel: Option<&'static str>) -> Next {
+    let (path, query) = split_target(&rq.url);
+    let method = rq.method.clone();
+    let ip = rq.remote.map(|a| a.ip().to_string()).unwrap_or_default();
     let sent_origin = origin_of(&rq);
     let origin = sent_origin.clone().unwrap_or_default();
-    wbs_log::client_request(&ip, &origin, method.as_str(), &path);
+    wbs_log::client_request(&ip, &origin, &method, &path);
     // only Ward-Beck pages, scripts on this machine, and this machine's own names (crate::guard)
-    let host = rq.headers().iter().find(|h| h.field.equiv("Host")).map(|h| h.value.as_str().to_string());
-    match crate::guard::check(method.as_str(), sent_origin.as_deref(), host.as_deref(), crate::guard::policy()) {
+    let host = rq.header("Host").map(str::to_string);
+    match crate::guard::check(&method, sent_origin.as_deref(), host.as_deref(), crate::guard::policy()) {
         crate::guard::Verdict::Allow(_) => {}
-        crate::guard::Verdict::Preflight => return send(rq, Reply::Empty(204)),
+        crate::guard::Verdict::Preflight => return send(conn, &rq, Reply::Empty(204)),
         crate::guard::Verdict::Refuse(why) => {
-            crate::guard::log_refusal(&why, method.as_str(), &path, &ip);
-            return send(rq, Reply::Empty(403));
+            crate::guard::log_refusal(&why, &method, &path, &ip);
+            return send(conn, &rq, Reply::Empty(403));
         }
     }
-    if path == "/api/heartbeat" || rq.headers().iter().any(|h| h.field.equiv("Sec-Fetch-Mode")) {
+    // a page wants the Tap (wbs_common::demand): what it asks for runs, and keeps running ~20 s after (the Tap's own
+    // front page is no want: it opens the meter stream, which is)
+    if path != "/" {
+        demand::want();
+    }
+    if path == "/api/heartbeat" || rq.has_header("Sec-Fetch-Mode") {
         services::patchbay().client_checkin();
     }
-    let result = match method {
-        Method::Options => Ok(Reply::Empty(204)),
-        Method::Get => {
+    let result = match method.as_str() {
+        "OPTIONS" => Ok(Reply::Empty(204)),
+        "GET" => {
             if path == "/api/stream/meters" {
-                return stream_meters(rq);
+                return to_stream(conn, rq, stream_meters);
             }
             if path == "/api/stream/flow" {
-                return stream_flow(rq, &query);
+                return to_stream(conn, rq, stream_flow);
             }
             // the page's audio as one WebSocket (binary messages, the same bytes a POST carries) instead of 25 POSTs a
             // second (user, 2026-12-09: a page of browser-tab 204s)
-            if path.starts_with("/api/ingest/") && rq.headers().iter().any(|h| h.field.equiv("Upgrade") && h.value.as_str().eq_ignore_ascii_case("websocket")) {
-                return ingest_socket(rq, path);
+            if path.starts_with("/api/ingest/") && rq.header("Upgrade").is_some_and(|u| u.eq_ignore_ascii_case("websocket")) {
+                return to_stream(conn, rq, ingest_socket);
             }
             do_get(&path, &query)
         }
-        Method::Post => {
+        "POST" => {
             if path == "/api/abandon" {
-                send(rq, Reply::Empty(200));
+                send(conn, &rq, Reply::Empty(200));
                 shutdown_flag().store(true, std::sync::atomic::Ordering::SeqCst);
                 std::thread::spawn(shutdown_sequence);
-                return;
+                return Next::Close;
             }
             // audio from the page (the browser tab into the router, user, 2026-12-09: "i cant seem to route the browser
             // to the other modules"): a binary body, many a second, so neither read as text nor logged
             if path.starts_with("/api/ingest/") {
-                let r = read_bytes(&mut rq).and_then(|b| wbs_plugin::route_post_bytes(&path, &b).unwrap_or(Ok(Reply::Empty(404))));
+                let r = read_bytes(&rq).and_then(|b| wbs_plugin::route_post_bytes(&path, b).unwrap_or(Ok(Reply::Empty(404))));
                 if let Err(e) = &r {
                     wbs_log::error("http", &format!("POST {path} from {ip} failed: {e}"));
                 }
-                return send(rq, r.unwrap_or(Reply::Empty(400)));
+                return send(conn, &rq, r.unwrap_or(Reply::Empty(400)));
             }
-            match read_body(&mut rq) {
+            match read_body(&rq) {
                 // the flow's wants change as views come and go: not a change to anything, not logged
                 Ok(body) if path == "/api/stream/want" => want(&body),
                 // the pages' lamps reported as IS-07 tallies: a report, not a change (a TALLY IN pick, "rx", is logged)
@@ -297,58 +321,57 @@ fn handle(mut rq: Request) {
                 Err(e) => Err(e),
             }
         }
-        ref m => Ok(unsupported(m.as_str())),
+        m => Ok(unsupported(m)),
     };
     match result {
-        Ok(reply) => send(rq, reply),
+        Ok(reply) => send(conn, &rq, reply),
         Err(e) => {
-            wbs_log::error("http", &format!("{} {} from {ip} failed: {e}", method.as_str(), path));
-            send(rq, Reply::Empty(500));
+            wbs_log::error("http", &format!("{method} {path} from {ip} failed: {e}"));
+            send(conn, &rq, Reply::Empty(500))
         }
     }
 }
 
 /// A binary body (Content-Length, at most 4 MiB).
-fn read_bytes(rq: &mut Request) -> Result<Vec<u8>, String> {
-    const MAX: u64 = 4 << 20;
-    let length = rq.body_length().unwrap_or(0) as u64;
-    if length > MAX {
-        return Err(format!("{length} bytes: at most {MAX}"));
+fn read_bytes(rq: &Req) -> Result<&[u8], String> {
+    const MAX: usize = 4 << 20;
+    if let Some(e) = &rq.body_err {
+        return Err(e.clone());
     }
-    let mut buf = Vec::with_capacity(length as usize);
-    rq.as_reader().take(length).read_to_end(&mut buf).map_err(|e| e.to_string())?;
-    Ok(buf)
+    if rq.body.len() > MAX {
+        return Err(format!("{} bytes: at most {MAX}", rq.body.len()));
+    }
+    Ok(&rq.body)
 }
 
 /// Python: length = int(Content-Length or 0); body = rfile.read(length).decode() if length else "{}".
-fn read_body(rq: &mut Request) -> Result<String, String> {
-    let cl = rq.headers().iter().find(|h| h.field.equiv("Content-Length")).map(|h| h.value.as_str().to_string());
-    let length = match cl {
-        Some(v) => py::parse_int(&v)?,
-        None => 0,
-    };
-    if length <= 0 {
+fn read_body(rq: &Req) -> Result<String, String> {
+    if let Some(v) = rq.header("Content-Length") {
+        py::parse_int(v)?;
+    }
+    if rq.body.is_empty() {
         return Ok("{}".into());
     }
-    let mut buf = Vec::new();
-    rq.as_reader().take(length as u64).read_to_end(&mut buf).map_err(|e| e.to_string())?;
-    String::from_utf8(buf).map_err(|e| e.to_string())
+    String::from_utf8(rq.body.clone()).map_err(|e| e.to_string())
 }
 
-/// The 60 FPS Server-Sent Events (SSE) live metering stream.
-fn stream_meters(rq: Request) {
-    let cors = cors_for(&rq);
-    let mut w = rq.into_writer();
-    let mut head =
-        String::from("HTTP/1.0 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\n");
-    for (k, v) in cors {
+/// The head of a Server-Sent Events stream (HTTP/1.0: the stream ends when the connection does).
+fn sse_head(rq: &Req) -> String {
+    let mut head = String::from("HTTP/1.0 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\n");
+    for (k, v) in cors_for(rq) {
         head.push_str(&format!("{k}: {v}\r\n"));
     }
     head.push_str("\r\n");
-    if w.write_all(head.as_bytes()).and_then(|_| w.flush()).is_err() {
+    head
+}
+
+/// The 60 FPS Server-Sent Events (SSE) live metering stream.
+fn stream_meters(rq: Req, mut w: TcpStream, _rest: Vec<u8>) {
+    if w.write_all(sse_head(&rq).as_bytes()).and_then(|_| w.flush()).is_err() {
         return;
     }
     while !is_shutting_down() {
+        demand::want();
         let (meters, (head_pos, seq), tai_ns, ntp) = {
             let _g = wbs_common::state_lock();
             (services::patchbay().meter_levels(), services::mxl().master_head(), current_tai_ns(), now_f64())
@@ -410,24 +433,20 @@ fn want(body: &str) -> RouteResult {
 /// /api/stream/want). Ten times a second each wanted GET is answered here, inside the TAP, and sent only when its
 /// answer changed: {p: target, s: status, t: content type, b: body}. A comment every 5 s keeps the line open; when the
 /// page goes the flow ends and its wants with it.
-fn stream_flow(rq: Request, query: &str) {
+fn stream_flow(rq: Req, mut w: TcpStream, _rest: Vec<u8>) {
+    let (_, query) = split_target(&rq.url);
     let id: String = query.split('&').find_map(|kv| kv.strip_prefix("id=")).map(wbs_plugin::reply::unquote_plus).unwrap_or_default();
     if id.is_empty() || id.len() > 64 {
-        send(rq, Reply::Empty(400));
+        let _ = w.write_all(b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
         return;
     }
     wants().lock().unwrap_or_else(|e| e.into_inner()).entry(id.clone()).or_default();
-    let cors = cors_for(&rq);
-    let mut w = rq.into_writer();
-    let mut head = String::from("HTTP/1.0 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\n");
-    for (k, v) in cors {
-        head.push_str(&format!("{k}: {v}\r\n"));
-    }
-    head.push_str("\r\n");
+    let head = sse_head(&rq);
     let mut last: std::collections::HashMap<String, Vec<u8>> = std::collections::HashMap::new();
     let mut beat = std::time::Instant::now();
     let mut ok = w.write_all(head.as_bytes()).and_then(|_| w.write_all(b": open\n\n")).and_then(|_| w.flush()).is_ok();
     while ok && !is_shutting_down() {
+        demand::want();
         let list = wants().lock().unwrap_or_else(|e| e.into_inner()).get(&id).map(|e| e.1.clone()).unwrap_or_default();
         last.retain(|k, _| list.contains(k));
         let mut out = String::new();

@@ -1951,7 +1951,6 @@ version = "26.12.7"
 dependencies = [
  "serde_json",
  "signal-hook",
- "tiny_http",
  "tungstenite",
  "ureq",
  "wbs-a566",
@@ -2531,6 +2530,7 @@ dependencies = [
 name = "wbs-rackio"
 version = "26.12.7"
 dependencies = [
+ "wbs-common",
  "wbs-mxl",
 ]
 

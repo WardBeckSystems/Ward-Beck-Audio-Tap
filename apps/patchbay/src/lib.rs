@@ -29,7 +29,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use wbs_common::pactl::{run_cmd, run_mut};
-use wbs_common::{dry_run, guard, state_lock};
+use wbs_common::{demand, dry_run, guard, state_lock};
 use wbs_plugin::services;
 use wbs_common::{is_shutting_down, now_f64};
 
@@ -510,6 +510,8 @@ pub fn source_meter_worker(src_name: String) {
         let flow_id = if parts.len() >= 3 { parts[2].to_string() } else { String::new() };
         let mut vu_val = 0.0f64;
         while !is_shutting_down() {
+            // asleep (wbs_common::demand): nobody looks at the meters
+            demand::wait_awake();
             let _ = guard(|| {
                 let wf = services::mxl().external_waveform(&flow_id);
                 let maxs: Vec<f64> = arr(sget(&wf, "ch0_max")).iter().filter_map(|x| x.as_f64()).collect();
@@ -537,6 +539,10 @@ pub fn source_meter_worker(src_name: String) {
     let mut buf = vec![0u8; CHUNK_FRAMES * 2]; // s16le mono
     let mut vu_val = 0.0f64;
     while !is_shutting_down() && !is_retired(&src_name) {
+        // asleep (wbs_common::demand): no parec until something wants the meters
+        if demand::wait_awake() {
+            continue;
+        }
         let spawned = Command::new("parec")
             .args([
                 &format!("--device={src_name}"),
@@ -561,7 +567,7 @@ pub fn source_meter_worker(src_name: String) {
                 }
             }
             if let Some(mut out) = child.stdout.take() {
-                while !is_shutting_down() {
+                while !is_shutting_down() && demand::awake() {
                     if out.read_exact(&mut buf).is_err() {
                         break;
                     }
@@ -1088,6 +1094,21 @@ pub fn apply_routes() {
     let _ = guard(|| services::mxl().set_source(&sel));
 }
 
+/// The meter tap's parec while it runs (cleared before it is reaped, so a kill never reaches a reused pid).
+static METER_PARC: Mutex<Option<u32>> = Mutex::new(None);
+
+/// Asleep (wbs_common::demand): the meters' parecs go, even one blocked on a source that sends nothing; their
+/// workers start them again on a want.
+fn stop_meter_captures() {
+    if let Some(pid) = *METER_PARC.lock().unwrap_or_else(|e| e.into_inner()) {
+        kill_pid(pid, wbs_sys::SIGTERM);
+    }
+    let g = d();
+    for (_, slot) in g.source_procs.iter().filter(|(_, s)| s.alive) {
+        kill_pid(slot.pid, wbs_sys::SIGTERM);
+    }
+}
+
 /// Reads raw PCM from wbs_meter_tap.monitor (5.1) and calculates the VU ballistics: L / R for the needles,
 /// every channel for the 5.1 meter.
 pub fn meter_reader_loop() {
@@ -1097,6 +1118,10 @@ pub fn meter_reader_loop() {
     let (mut vu_l, mut vu_r) = (0.0f64, 0.0f64);
     let mut vu51 = [0.0f64; CH];
     while !is_shutting_down() {
+        // asleep (wbs_common::demand): no parec until something wants the meters
+        if demand::wait_awake() {
+            continue;
+        }
         let spawned = Command::new("parec")
             .args([
                 "--device=wbs_meter_tap.monitor",
@@ -1110,8 +1135,9 @@ pub fn meter_reader_loop() {
             .stderr(Stdio::null())
             .spawn();
         if let Ok(mut child) = spawned {
+            *METER_PARC.lock().unwrap_or_else(|e| e.into_inner()) = Some(child.id());
             if let Some(mut out) = child.stdout.take() {
-                while !is_shutting_down() {
+                while !is_shutting_down() && demand::awake() {
                     if out.read_exact(&mut buf).is_err() {
                         break;
                     }
@@ -1150,6 +1176,7 @@ pub fn meter_reader_loop() {
                     ];
                 }
             }
+            *METER_PARC.lock().unwrap_or_else(|e| e.into_inner()) = None;
             wbs_sys::kill(child.id(), wbs_sys::SIGTERM);
             let _ = child.wait();
         }
@@ -1882,6 +1909,9 @@ pub fn watchdog_expired(signal_on: bool, idle: Option<f64>, limit: f64) -> bool 
 pub fn client_watchdog_loop() {
     while !is_shutting_down() {
         thread::sleep(Duration::from_secs(1));
+        if !demand::awake() {
+            stop_meter_captures();
+        }
         let limit = client_timeout_secs();
         let (tone, bb) = (test_tone_active(), bitbuddy_active());
         if !watchdog_expired(tone || bb, client_idle_secs(), limit) {

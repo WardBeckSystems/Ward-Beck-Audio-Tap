@@ -291,6 +291,18 @@ pub fn inspect_aoip(use_cache: bool) -> Value {
             if non_empty && now - t < 15.0 {
                 return v.clone();
             }
+            // stale (the Tap slept, wbs_common::demand): answer what was found last and look again behind it, so a
+            // page's first request after a sleep does not wait on avahi-browse
+            if non_empty {
+                static LOOKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                if !LOOKING.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                    std::thread::spawn(|| {
+                        inspect_aoip(false);
+                        LOOKING.store(false, std::sync::atomic::Ordering::Release);
+                    });
+                }
+                return v.clone();
+            }
         }
     }
 

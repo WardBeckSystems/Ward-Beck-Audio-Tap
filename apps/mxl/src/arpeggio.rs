@@ -290,7 +290,7 @@ impl ArpOut {
         let mut synth = ArpSynth::new(song, RATE as f64);
         let mut buf: Vec<Vec<f64>> = Vec::new();
         let interval = QUANTUM as f64 / RATE as f64;
-        let start = Instant::now();
+        let mut start = Instant::now();
         let mut k = 0u64;
         while self.run.load(Ordering::Acquire) && !util::is_shutting_down() {
             {
@@ -305,7 +305,7 @@ impl ArpOut {
             self.flow.meter_read(4800);
             self.step.store(synth.step(), Ordering::Relaxed);
             k += 1;
-            sleep_until(start, k, interval);
+            sleep_until(&mut start, &mut k, interval);
         }
     }
 }

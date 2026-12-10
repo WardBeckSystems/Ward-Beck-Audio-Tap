@@ -13,7 +13,6 @@ path = "src/main.rs"
 [dependencies]
 tungstenite.workspace = true
 serde_json.workspace = true
-tiny_http.workspace = true
 ureq = { workspace = true, features = ["tls"] }
 signal-hook.workspace = true
 wbs-log.workspace = true

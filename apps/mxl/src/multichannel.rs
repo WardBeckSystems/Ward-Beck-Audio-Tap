@@ -88,7 +88,7 @@ fn worker(inner: Arc<Inner>, k: usize) {
     id.set_position(at);
     diag.set_position(at);
     let interval = QUANTUM as f64 / sr as f64;
-    let start = Instant::now();
+    let mut start = Instant::now();
     let mut n = 0u64;
     let mut bufs = vec![vec![0.0f64; QUANTUM]; CHANNELS];
     while inner.running() && inner.multi.on[k].load(Ordering::Acquire) {
@@ -99,7 +99,7 @@ fn worker(inner: Arc<Inner>, k: usize) {
         }
         flow.write_planar(&bufs);
         n += 1;
-        sleep_until(start, n, interval);
+        sleep_until(&mut start, &mut n, interval);
     }
 }
 
@@ -108,6 +108,9 @@ impl MxlFlow {
     /// channel, all the same length) into the ring, keeps the ch1/ch2 waveform bins,
     /// advances the write head and stamps the header.
     pub fn write_planar(&self, chans: &[Vec<f64>]) {
+        if !self.may_write() {
+            return;
+        }
         self.ensure_open();
         let n = chans.iter().take(self.channel_count).map(|c| c.len()).min().unwrap_or(0);
         if n == 0 {

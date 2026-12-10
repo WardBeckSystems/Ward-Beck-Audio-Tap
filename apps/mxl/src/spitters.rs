@@ -265,7 +265,7 @@ impl SpitterOut {
         let mut synth = SpitterBank::new(&pairs, self.channels, self.rate as f64);
         let mut buf: Vec<Vec<f64>> = Vec::new();
         let interval = QUANTUM as f64 / self.rate as f64;
-        let start = Instant::now();
+        let mut start = Instant::now();
         let mut k = 0u64;
         while self.run.load(Ordering::Acquire) && !util::is_shutting_down() {
             {
@@ -281,7 +281,7 @@ impl SpitterOut {
             write_planar(&self.flow, &buf);
             self.flow.meter_read(4800);
             k += 1;
-            sleep_until(start, k, interval);
+            sleep_until(&mut start, &mut k, interval);
         }
     }
 }
@@ -328,6 +328,9 @@ fn merge_pair(p: &mut Pair8, m: &Map<String, Value>) -> Result<(), String> {
 /// the first two channels into the waveform bins (a 1-channel flow: its channel in both),
 /// then the write head and the header.
 pub(crate) fn write_planar(flow: &MxlFlow, chans: &[Vec<f64>]) {
+    if !flow.may_write() {
+        return;
+    }
     flow.ensure_open();
     let n = chans.iter().map(|c| c.len()).min().unwrap_or(0);
     if n == 0 || chans.is_empty() {

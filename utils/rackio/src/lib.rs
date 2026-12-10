@@ -46,6 +46,8 @@ impl Reader {
         match self { Reader::Own(f) => Some(f.write_head()), Reader::Ext(f) => f.write_head() }
     }
     pub fn read(&self, start: usize, count: usize) -> Vec<Vec<f32>> {
+        // asleep (wbs_common::demand) a module parks here, before it takes its own locks to write
+        wbs_common::demand::park();
         match self { Reader::Own(f) => f.read_planar(start, count), Reader::Ext(f) => f.read_planar(start, count) }
     }
 }

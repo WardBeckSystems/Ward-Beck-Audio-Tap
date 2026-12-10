@@ -6,7 +6,10 @@
 //!   --no-browser / --headless / --daemon don't open a browser (also WBS_NO_BROWSER=1)
 //!   --local / --local-only / --telemetry open http://127.0.0.1:<port> instead of WBS_LAUNCH_URL
 //!
-//! Environment: WBS_PORT, WBS_SHM_BASE, WBS_LAUNCH_URL, WBS_NO_BROWSER, WBS_DRY_RUN (see apps/patchbay).
+//! Environment: WBS_PORT, WBS_SHM_BASE, WBS_LAUNCH_URL, WBS_NO_BROWSER, WBS_DRY_RUN (see apps/patchbay),
+//! WBS_IDLE_SECS (wbs_common::demand), WBS_HTTP_WORKERS / WBS_HTTP_STREAMS (server.rs).
+//!
+//! The port answers first; the applications start after, in the background (XTM #36).
 //!
 //! The host plugs every application in (`plug_all`), starts them in that order, and serves
 //! HTTP; it knows the applications only to plug them in and for the self-test.
@@ -17,6 +20,7 @@ use std::time::Duration;
 
 mod guard;
 mod http;
+mod server;
 
 use wbs_common as util;
 use wbs_patchbay as tap;
@@ -186,7 +190,8 @@ fn main() {
     std::thread::spawn(wbs_log::client_summary_loop);
     let names: Vec<&str> = wbs_plugin::plugins().iter().map(|p| p.name()).collect();
     wbs_log::info("start", &format!("plugins: {}", names.join(" ")));
-    wbs_plugin::start_all();
+    // work only while wanted (a page, a LOGIC program, a transmitter on), unless WBS_IDLE_SECS=0
+    wbs_common::demand::enable();
 
     let no_browser = has(&["--no-browser", "--headless", "--daemon"])
         || std::env::var("WBS_NO_BROWSER").unwrap_or_else(|_| "0".into()) == "1";
@@ -207,6 +212,8 @@ fn main() {
             exit(1);
         }
     };
+    // the port answers now; the applications start behind it (a route waits on the state lock until they have)
+    std::thread::spawn(wbs_plugin::start_all);
     println!(
         "[WARD BECK TAP] HTML Router & Multi-Source VU Bridge running at: http://127.0.0.1:{}",
         util::port()

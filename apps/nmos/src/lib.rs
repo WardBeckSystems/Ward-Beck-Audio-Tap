@@ -192,7 +192,14 @@ pub fn discover_nmos_nodes() {
 
 /// Background loop refreshing NMOS, Dante, Ravenna announcements and CBC Test Generator every 5 seconds.
 pub fn nmos_discovery_loop() {
+    let mut first = true;
     while !is_shutting_down() {
+        // asleep (wbs_common::demand): no avahi-browse / pactl every 5 s; looked again as soon as something wants
+        // (the first round runs at start, so a page's first request finds what is on the network)
+        if !first {
+            wbs_common::demand::wait_awake();
+        }
+        first = false;
         let _ = guard(|| {
             discover_aoip_network();
             services::cbc().poll_generator();
@@ -201,6 +208,9 @@ pub fn nmos_discovery_loop() {
         for _ in 0..50 {
             if is_shutting_down() {
                 return;
+            }
+            if !wbs_common::demand::awake() {
+                break;
             }
             std::thread::sleep(Duration::from_millis(100));
         }

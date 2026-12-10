@@ -8,3 +8,4 @@ publish.workspace = true
 
 [dependencies]
 wbs-mxl.workspace = true
+wbs-common.workspace = true
