@@ -10,7 +10,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::io::{self, Read};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 pub const RATE: u32 = 48_000;
@@ -85,26 +85,62 @@ impl Convert {
     }
 }
 
+/// One open request for the cpal thread.
+struct Req {
+    want: usize,
+    tx: SyncSender<Vec<u8>>,
+    ready: mpsc::Sender<Result<String, String>>,
+    stop: Arc<AtomicBool>,
+}
+
+/// The one thread that ever touches cpal, alive for the whole process. cpal keeps its WASAPI device enumerator in a
+/// process-wide static made on the first thread that asks; when that thread ended, COM was uninitialised under it and
+/// the next open (the edge bridge retries every 500 ms) read a dead object: STATUS_ACCESS_VIOLATION, the Tap gone a
+/// second after start on any machine without an output device (the Windows CI runner). So every open runs here, one at
+/// a time, and the thread never ends.
+fn worker() -> Option<&'static mpsc::Sender<Req>> {
+    static S: OnceLock<Option<mpsc::Sender<Req>>> = OnceLock::new();
+    S.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<Req>();
+        std::thread::Builder::new()
+            .name("wasapi-loopback".into())
+            .spawn(move || {
+                for r in rx {
+                    run(r.want, r.tx, r.ready, r.stop);
+                }
+            })
+            .ok()?;
+        Some(tx)
+    })
+    .as_ref()
+}
+
+/// Says why there is no loopback, once per reason (the edge bridge asks again every 500 ms).
+fn say(e: &str) {
+    static LAST: Mutex<String> = Mutex::new(String::new());
+    let mut last = LAST.lock().unwrap_or_else(|p| p.into_inner());
+    if *last != e {
+        eprintln!("[LOOPBACK] {e}");
+        *last = e.to_string();
+    }
+}
+
 /// Opens the loopback of the default output device. None (and why, in the log) when there is none.
 pub fn open(channels: usize) -> Option<Loopback> {
     let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(64);
     let (ready_tx, ready_rx) = mpsc::channel::<Result<String, String>>();
     let stop = Arc::new(AtomicBool::new(false));
-    let stop2 = stop.clone();
     let want = channels.max(1);
-    // the stream lives on its own thread (cpal streams are not Send everywhere)
-    std::thread::Builder::new()
-        .name("wasapi-loopback".into())
-        .spawn(move || run(want, tx, ready_tx, stop2))
-        .ok()?;
+    // the stream lives on the cpal thread (cpal streams are not Send everywhere)
+    worker()?.send(Req { want, tx, ready: ready_tx, stop: stop.clone() }).ok()?;
     match ready_rx.recv_timeout(Duration::from_secs(5)) {
         Ok(Ok(device)) => Some(Loopback { rx, chunk: Vec::new(), pos: 0, stop, channels: want, device }),
         Ok(Err(e)) => {
-            eprintln!("[LOOPBACK] {e}");
+            say(&e);
             None
         }
         Err(_) => {
-            eprintln!("[LOOPBACK] the output device did not answer");
+            say("the output device did not answer");
             stop.store(true, Ordering::Release);
             None
         }

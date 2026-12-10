@@ -1639,8 +1639,23 @@ pub fn pick_ptp_leader(gms: &Value, tx_iface: Option<&str>) -> Option<(String, i
     v2.first().map(|g| (g["identity"].as_str().unwrap_or("").to_string(), g["domain"].as_i64().unwrap_or(0)))
 }
 
-/// The PTP leader heard right now, if any.
+/// The PTP leader heard right now, if any. Kept for a second: every AES67 transmitter's SDP names it, and
+/// GET /api/aes67 builds ~150 of them; each look lists the interfaces (GetAdaptersAddresses on Windows, tens of ms) and
+/// copies everything heard, so uncached the request took over 10 s on the Windows CI runner.
 pub fn ptp_leader() -> Option<(String, i64)> {
+    static LAST: Mutex<Option<(Instant, Option<(String, i64)>)>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, v)) = last.as_ref() {
+        if at.elapsed() < Duration::from_secs(1) {
+            return v.clone();
+        }
+    }
+    let v = ptp_leader_now();
+    *last = Some((Instant::now(), v.clone()));
+    v
+}
+
+fn ptp_leader_now() -> Option<(String, i64)> {
     let host = wbs_net::host_v4();
     let iface = apkaudio_ptp::net::list_interfaces()
         .unwrap_or_default()

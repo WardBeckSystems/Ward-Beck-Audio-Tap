@@ -26,12 +26,16 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+  # nightly: the 10-minute end-to-end audio run (publishes nothing: only a push publishes)
+  schedule:
+    - cron: "17 7 * * *"
 
 permissions:
   contents: write
 
 concurrency:
-  group: release-${{ github.ref }}
+  # a push cancels the push before it; a hand-run or nightly run is never cancelled by a push
+  group: release-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 jobs:
@@ -125,6 +129,16 @@ jobs:
       - name: Hostile page
         if: matrix.name == 'linux-x86_64'
         run: node host/tests/hostile-origin.mjs ./target/release/ward-beck-audio-tab
+
+      # One tone end to end (host/tests/e2e-audio.mjs): POD-33 1 kHz flow → AES67 TX (host-only multicast) → network
+      # receiver → M462 insert → level within 0.1 dB of the tone, no dropouts. 60 s on a push / PR; the full 10 minutes
+      # nightly (schedule) and when run by hand (workflow_dispatch).
+      - name: End-to-end audio
+        if: matrix.name == 'linux-x86_64'
+        run: |
+          mkdir -p smoke
+          E2E_REPORT=smoke/e2e-audio.json node host/tests/e2e-audio.mjs ./target/release/ward-beck-audio-tab \
+            --seconds ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '600' || '60' }}
 
       - name: Smoke logs
         if: always()

@@ -45,7 +45,8 @@
 //!
 //! Transmitters are off until asked for (POST /api/aes67, or WBS_AES67=all at start).
 //! WBS_DRY_RUN=1 builds packets but never opens a socket (unless WBS_AES67_TTL=0: host-only),
-//! and then runs no mDNS and no RTSP either.
+//! and runs no mDNS and no RTSP either, host-only included (Bonjour would reach the LAN).
+//! WBS_AES67_SAP=0 sends no SAP (a host-only test Tap beside a live one stays out of its discovery).
 
 // Plugged into the host: routes, services and start-up (plugin.rs).
 pub mod plugin;
@@ -222,6 +223,16 @@ pub fn ttl() -> u32 {
 /// leave the host (loopback only), so a dry-run test daemon can still be listened to.
 fn dry_run() -> bool {
     wbs_common::dry_run() && ttl() != 0
+}
+
+/// WBS_DRY_RUN=1 with any TTL: no Bonjour and no RTSP (mDNS packets leave the host whatever the media TTL).
+fn no_bonjour() -> bool {
+    wbs_common::dry_run()
+}
+
+/// SAP announcements on (WBS_AES67_SAP=0: off).
+fn sap_on() -> bool {
+    std::env::var("WBS_AES67_SAP").map(|v| v.trim() != "0").unwrap_or(true)
 }
 
 pub use wbs_net::host_v4;
@@ -1312,7 +1323,7 @@ fn sender(spec: Spec, group: Ipv4Addr, c: Counters) {
 }
 
 fn send_sap(flow_id: &str, version: u32, sdp: &str, delete: bool) {
-    if dry_run() {
+    if dry_run() || !sap_on() {
         return;
     }
     if let Ok(s) = multicast_socket() {
@@ -1653,7 +1664,7 @@ pub fn stop_all() -> Vec<String> {
 fn mdns() -> Option<&'static ServiceDaemon> {
     static D: OnceLock<Option<ServiceDaemon>> = OnceLock::new();
     D.get_or_init(|| {
-        if dry_run() || rtsp_listening().is_none() {
+        if no_bonjour() || rtsp_listening().is_none() {
             return None;
         }
         match ServiceDaemon::new() {
@@ -1672,7 +1683,7 @@ static RTSP: OnceLock<Option<u16>> = OnceLock::new();
 /// The RTSP responder's port, binding it on first use (None: dry run or it can't bind).
 fn rtsp_listening() -> Option<u16> {
     *RTSP.get_or_init(|| {
-        if dry_run() {
+        if no_bonjour() {
             return None;
         }
         let port = rtsp_port();
