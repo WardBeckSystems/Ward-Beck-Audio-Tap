@@ -47,7 +47,7 @@ const BLOCK = 480;             // 10 ms at 48 kHz
 const SETTLE_MS = 3000;        // the receiver's jitter buffer fills, the insert's state settles
 const SOURCE = 'wbs-flow-ref-tone';
 const RX_FLOW = 'wbs-network-rx';
-const NET = '239.199.77';
+const NET = process.env.E2E_NET || '239.199.77';   // two runs side by side: E2E_NET=239.199.78
 const AES_PORT = 5977;
 
 const tmp = mkdtempSync(join(tmpdir(), 'wbs-e2e-'));
@@ -91,7 +91,7 @@ class Follower {
 
 /** Per channel: running sum of squares (whole run) and the quietest 10 ms block. */
 class Meter {
-  constructor() { this.sum = []; this.n = []; this.carry = []; this.minBlock = []; this.blocks = 0; }
+  constructor() { this.sum = []; this.n = []; this.carry = []; this.minBlock = []; this.blocks = 0; this.drops = []; }
   push(chans, counting = true) {
     chans.forEach((x, c) => {
       this.sum[c] ??= 0; this.n[c] ??= 0; this.carry[c] ??= []; this.minBlock[c] ??= Infinity;
@@ -102,6 +102,10 @@ class Meter {
         let s = 0; for (let i = 0; i < BLOCK; i++) s += buf[i] * buf[i];
         buf.splice(0, BLOCK);
         this.minBlock[c] = Math.min(this.minBlock[c], Math.sqrt(s / BLOCK));
+        // a block well under the level so far (after the first second): when, for the report
+        if (c === 0 && this.blocks > 100 && db(Math.sqrt(s / BLOCK)) < this.rmsDb(0) - DROPOUT_DB && this.drops.length < 20) {
+          this.drops.push({ at_s: +(this.blocks * BLOCK / 48000).toFixed(2), db: +db(Math.sqrt(s / BLOCK)).toFixed(2), wall: new Date().toISOString() });
+        }
         if (c === 0) this.blocks++;
       }
     });
@@ -163,6 +167,7 @@ const lost0 = Number(rx0.lost_packets ?? 0);
 const t0 = Date.now();
 const seconds = [];
 let lastReport = t0;
+let txUnderruns = '?';
 console.log(`… ${SECONDS} s of tone through the chain`);
 while (Date.now() - t0 < SECONDS * 1000) {
   await sleep(100);
@@ -170,9 +175,11 @@ while (Date.now() - t0 < SECONDS * 1000) {
   const b = await rx.poll(); if (b) mRx.push(b);
   if (Date.now() - lastReport >= 10000) {
     lastReport = Date.now();
-    const line = { t: Math.round((lastReport - t0) / 1000), src: mSrc.rmsDb(0), rx: mRx.rmsDb(0), rx_min_block: mRx.minDb(0), rx_frames: rx.frames };
+    // the TX's counters asked on the side (GET /api/aes67 can take a second): the PCM polling never waits for it
+    getJson(port, '/api/aes67').then((j) => { txUnderruns = j?.transmitters?.find((t) => t.flow_id === SOURCE)?.underruns ?? txUnderruns; });
+    const line = { t: Math.round((lastReport - t0) / 1000), src: mSrc.rmsDb(0), rx: mRx.rmsDb(0), src_min_block: mSrc.minDb(0), rx_min_block: mRx.minDb(0), rx_frames: rx.frames, tx_underruns: txUnderruns };
     seconds.push(line);
-    console.log(`  ${String(line.t).padStart(4)} s  tone ${line.src.toFixed(3)} dBFS  received ${line.rx.toFixed(3)} dBFS  quietest 10 ms ${line.rx_min_block.toFixed(3)} dBFS`);
+    console.log(`  ${String(line.t).padStart(4)} s  tone ${line.src.toFixed(3)} dBFS  received ${line.rx.toFixed(3)} dBFS  quietest 10 ms ${line.rx_min_block.toFixed(3)} dBFS (tone's ${line.src_min_block.toFixed(3)})  TX underruns ${line.tx_underruns}`);
   }
 }
 const elapsed = (Date.now() - t0) / 1000;
@@ -187,6 +194,9 @@ for (let c = 0; c < chans; c++) {
   check(Number.isFinite(d) && Math.abs(d) <= TOLERANCE_DB, `ch ${c + 1}: received level within ${TOLERANCE_DB} dB of the tone`, `tone ${s.toFixed(3)}, received ${x.toFixed(3)}, Δ ${d.toFixed(3)} dB`);
   check(mRx.minDb(c) >= x - DROPOUT_DB, `ch ${c + 1}: no dropouts (no 10 ms block over ${DROPOUT_DB} dB down)`, `quietest ${mRx.minDb(c).toFixed(3)} dBFS over ${mRx.blocks} blocks`);
 }
+if (mRx.drops.length) console.log(`  received dropouts (first ${mRx.drops.length}): ${mRx.drops.map((d) => `${d.wall} (${d.at_s} s, ${d.db} dBFS)`).join(', ')}`);
+if (mSrc.drops.length) console.log(`  dropouts in the tone flow itself (first ${mSrc.drops.length}): ${mSrc.drops.map((d) => `${d.wall} (${d.at_s} s, ${d.db} dBFS)`).join(', ')}`);
+check(mSrc.minDb(0) >= mSrc.rmsDb(0) - DROPOUT_DB, 'the tone flow itself has no gaps', `quietest ${mSrc.minDb(0).toFixed(3)} dBFS`);
 const want = elapsed * 48000;
 check(rx.frames >= want * 0.995, 'received frames keep up with the clock', `${rx.frames} of ${Math.round(want)} (${(100 * rx.frames / want).toFixed(2)} %)`);
 const lost = Number(rxEnd.lost_packets ?? 0) - lost0;
