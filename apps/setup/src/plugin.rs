@@ -1,10 +1,12 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! Setup plugs in /api/settings: the whole TAP's saved state (every app's <name>.json beside
+//! Setup plugs in /api/profile (the install profile, wbs_common::profile: GET, and POST {profile?, test_mode?} from
+//! this machine only, the host refusing any other address) and /api/settings: the whole TAP's saved state (every app's <name>.json beside
 //! the log: router, faders, coms, carts, stage, racks …) read in one go for the XTM's .WBS console file, and
 //! written back from one (user, 2026-12-07: the .WBS "needs rack settings... ins and outs... the routes").
 
 use serde_json::{json, Map, Value};
 use std::path::PathBuf;
+use wbs_common::profile;
 use wbs_plugin::reply::loads_obj;
 use wbs_plugin::{json_reply, Plugin, RouteResult};
 
@@ -17,15 +19,38 @@ impl Plugin for Setup {
     fn get(&self, path: &str, _query: &str) -> Option<RouteResult> {
         match path {
             "/api/settings" => Some(Ok(json_reply(&settings()))),
+            "/api/profile" => Some(Ok(json_reply(&profile::json()))),
             _ => None,
         }
     }
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         match path {
             "/api/settings" => Some(loads_obj(body).and_then(|d| restore(&d)).map(|v| json_reply(&v))),
+            "/api/profile" => Some(loads_obj(body).and_then(|d| set_profile(&d))),
             _ => None,
         }
     }
+}
+
+/// POST /api/profile {profile?, test_mode?}: switched live and saved to tap.json. A change the bind address or the
+/// firewall must follow answers restart_needed: true. An unknown profile is 400.
+fn set_profile(d: &Map<String, Value>) -> RouteResult {
+    let mut restart_needed = false;
+    if let Some(p) = d.get("profile") {
+        let Some(p) = p.as_str().and_then(profile::Profile::parse) else {
+            return Ok(wbs_plugin::reply::json_error(400, "profile: listen, local, full or lab"));
+        };
+        restart_needed = profile::set(p)?;
+    }
+    if let Some(t) = d.get("test_mode") {
+        let Some(t) = t.as_bool() else {
+            return Ok(wbs_plugin::reply::json_error(400, "test_mode: true or false"));
+        };
+        profile::set_test_mode(t)?;
+    }
+    let mut out = profile::json();
+    out["restart_needed"] = json!(restart_needed);
+    Ok(json_reply(&out))
 }
 
 /// Where the apps keep their state: beside the log.

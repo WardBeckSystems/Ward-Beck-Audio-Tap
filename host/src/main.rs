@@ -6,7 +6,9 @@
 //!   --no-browser / --headless / --daemon don't open a browser (also WBS_NO_BROWSER=1)
 //!   --local / --local-only / --telemetry open http://127.0.0.1:<port> instead of WBS_LAUNCH_URL
 //!
-//! Environment: WBS_PORT, WBS_SHM_BASE, WBS_LAUNCH_URL, WBS_NO_BROWSER, WBS_DRY_RUN (see apps/patchbay),
+//!   --profile listen|local|full|lab      the install profile (also WBS_PROFILE, `profile` in tap.json; default full)
+//!
+//! Environment: WBS_PROFILE, WBS_CONFIG (tap.json elsewhere), WBS_PORT, WBS_SHM_BASE, WBS_LAUNCH_URL, WBS_NO_BROWSER, WBS_DRY_RUN (see apps/patchbay),
 //! WBS_IDLE_SECS (wbs_common::demand), WBS_HTTP_WORKERS / WBS_HTTP_STREAMS (server.rs).
 //!
 //! The port answers first; the applications start after, in the background (XTM #36).
@@ -176,6 +178,8 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let has = |names: &[&str]| args.iter().any(|a| names.contains(&a.as_str()));
 
+    // the install profile first: the plugins read its gates as they start
+    util::profile::init(&args);
     plug_all();
 
     if has(&["--check", "--test", "--self-test"]) {

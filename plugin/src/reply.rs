@@ -30,6 +30,11 @@ pub fn json_error(status: u16, msg: &str) -> Reply {
     Reply::Json(status, py::dumps(&json!({"error": msg})).into_bytes())
 }
 
+/// 409 {"refused": msg}: the profile does not allow it (the XTM shows the yellow dot alarm).
+pub fn refused(msg: &str) -> Reply {
+    Reply::Json(409, py::dumps(&json!({"refused": msg})).into_bytes())
+}
+
 pub fn unquote_plus(s: &str) -> String {
     let b = s.replace('+', " ").into_bytes();
     let mut out = Vec::with_capacity(b.len());

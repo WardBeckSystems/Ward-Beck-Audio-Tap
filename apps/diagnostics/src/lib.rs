@@ -88,6 +88,7 @@ pub fn report() -> Value {
             "shm_base": util::shm_base(),
             "features": services::aoip().features(),
         },
+        "profile": util::profile::summary(),
         "tools": timed("tools", &mut tools),
         "capabilities": timed("capabilities", &mut capabilities),
         "sound": timed("sound", &mut sound::sound),

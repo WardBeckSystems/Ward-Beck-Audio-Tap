@@ -2287,6 +2287,7 @@ dependencies = [
 name = "wbs-common"
 version = "26.12.7"
 dependencies = [
+ "serde_json",
  "wbs-log",
 ]
 
@@ -2729,6 +2730,7 @@ name = "wbs-setup"
 version = "26.12.7"
 dependencies = [
  "serde_json",
+ "wbs-common",
  "wbs-log",
  "wbs-plugin",
 ]

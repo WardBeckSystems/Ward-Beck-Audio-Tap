@@ -40,10 +40,23 @@ pub fn cors_for(rq: &Req) -> Vec<(String, String)> {
 }
 
 /// Bind WBS_BIND:PORT (default 127.0.0.1, loopback only). A container on a bridge
-/// network sets WBS_BIND=0.0.0.0 and publishes the port as 127.0.0.1:8467:8467.
+/// network sets WBS_BIND=0.0.0.0 and publishes the port as 127.0.0.1:8467:8467. The Local-only profile forces
+/// 127.0.0.1 whatever WBS_BIND says.
 pub fn bind() -> Result<TcpListener, String> {
-    let host = std::env::var("WBS_BIND").ok().filter(|h| !h.trim().is_empty()).unwrap_or_else(|| "127.0.0.1".into());
-    TcpListener::bind((host.trim(), port())).map_err(|e| e.to_string())
+    let host = bind_host();
+    TcpListener::bind((host.as_str(), port())).map_err(|e| e.to_string())
+}
+
+/// The address to bind: WBS_BIND, else 127.0.0.1; always 127.0.0.1 when the profile is loopback only.
+pub fn bind_host() -> String {
+    let asked = std::env::var("WBS_BIND").ok().map(|h| h.trim().to_string()).filter(|h| !h.is_empty());
+    if wbs_common::profile::gates().loopback_only {
+        if asked.as_deref().is_some_and(|h| h != "127.0.0.1") {
+            wbs_log::warn("http", &format!("profile {}: bound to 127.0.0.1, WBS_BIND={} ignored", wbs_common::profile::current().name(), asked.as_deref().unwrap_or("")));
+        }
+        return "127.0.0.1".into();
+    }
+    asked.unwrap_or_else(|| "127.0.0.1".into())
 }
 
 /// Serve forever: the worker pool (crate::server).
@@ -129,7 +142,7 @@ pub fn serve_panels() {
     if want.trim() == "0" || (port() != 8467 && want.trim() != "1") {
         return;
     }
-    let host = std::env::var("WBS_BIND").ok().filter(|h| !h.trim().is_empty()).unwrap_or_else(|| "127.0.0.1".into());
+    let host = bind_host();
     for (model, _) in PANEL_SOCKETS {
         for n in 1..=8u8 {
             let p = panel_port(model, n).unwrap_or(0);
@@ -293,6 +306,11 @@ fn handle(conn: &mut Conn, rq: Req, _panel: Option<&'static str>) -> Next {
             do_get(&path, &query)
         }
         "POST" => {
+            // the profile is changed only from this machine (docs/INSTALL-PROFILES.md §2)
+            if path == "/api/profile" && !is_loopback(rq.remote.map(|a| a.ip())) {
+                wbs_log::warn("http", &format!("POST /api/profile from {ip} refused: only from this machine"));
+                return send(conn, &rq, wbs_plugin::reply::json_error(403, "the profile is set only from this machine"));
+            }
             if path == "/api/abandon" {
                 send(conn, &rq, Reply::Empty(200));
                 shutdown_flag().store(true, std::sync::atomic::Ordering::SeqCst);
@@ -329,6 +347,15 @@ fn handle(conn: &mut Conn, rq: Req, _panel: Option<&'static str>) -> Next {
             wbs_log::error("http", &format!("{method} {path} from {ip} failed: {e}"));
             send(conn, &rq, Reply::Empty(500))
         }
+    }
+}
+
+/// 127.0.0.1, ::1 or ::ffff:127.0.0.1 (no address: not loopback).
+fn is_loopback(ip: Option<std::net::IpAddr>) -> bool {
+    match ip {
+        Some(std::net::IpAddr::V4(a)) => a.is_loopback(),
+        Some(std::net::IpAddr::V6(a)) => a.is_loopback() || a.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback()),
+        None => false,
     }
 }
 
@@ -570,6 +597,15 @@ mod tests {
         assert_eq!(ev, "data: {\"p\": \"/api/x?since=1\", \"s\": 200, \"t\": \"application/json\"}\ndata: {\"a\":1}\n\n");
         let ev = flow_event_raw("/", 200, "text/html", b"<p>\r\n</p>");
         assert!(ev.ends_with("\ndata: <p>\ndata: </p>\n\n"), "{ev}");
+    }
+
+    #[test]
+    fn profile_posts_only_from_loopback() {
+        assert!(is_loopback(Some("127.0.0.1".parse().unwrap())));
+        assert!(is_loopback(Some("::1".parse().unwrap())));
+        assert!(is_loopback(Some("::ffff:127.0.0.1".parse().unwrap())));
+        assert!(!is_loopback(Some("192.168.1.20".parse().unwrap())));
+        assert!(!is_loopback(None));
     }
 
     #[test]

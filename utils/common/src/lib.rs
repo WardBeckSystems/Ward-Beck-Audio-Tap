@@ -11,6 +11,9 @@ use std::time::{Duration, Instant};
 /// Work only while wanted: a page's request, a LOGIC program, a transmitter on (XTM #36).
 pub mod demand;
 
+/// The install profile and its gates (listen / local / full / lab), `tap.json`, `--profile`, `WBS_PROFILE`.
+pub mod profile;
+
 /// HTTP port (Python: PORT = 8467). Override with WBS_PORT for side-by-side testing.
 pub fn port() -> u16 {
     std::env::var("WBS_PORT").ok().and_then(|v| v.parse().ok()).unwrap_or(8467)
