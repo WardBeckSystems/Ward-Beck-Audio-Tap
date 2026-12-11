@@ -45,9 +45,9 @@ unshare -rn bash -euo pipefail -c '
   echo "-- with the site ($SITE), no network"
   up site --site "$SITE"
   asset=$(grep -o "assets/[^\"]*\.js" "$SITE/index.html" | head -1)
-  want 200 / "<div id=\"app\""
-  want 200 "/#routing" "<div id=\"app\""
-  want 200 /fr-CA "<div id=\"app\""
+  want 200 / "type=\"module\""
+  want 200 "/#routing" "type=\"module\""
+  want 200 /fr-CA "type=\"module\""
   want 200 "/$asset"
   want 200 "/fr-CA/$asset"
   want 200 /tap "api/stream/meters"

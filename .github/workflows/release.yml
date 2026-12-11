@@ -1,9 +1,13 @@
 # Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 # Build, test, smoke-run and package the Ward-Beck Audio Tap: one workspace (host/, plugin/, apps/, utils/), three
-# build types (linux/, windows/, macos/), three downloads:
-#   ward-beck-audio-tap-linux.tar.gz   (x86_64 + arm64 binaries; install.sh picks)
-#   ward-beck-audio-tap-windows.zip    (x64)
-#   ward-beck-audio-tap-macos.zip      (universal: Apple silicon + Intel)
+# build types (linux/, windows/, macos/), six downloads: each OS's Tap, and the same with the XTM beside it ("Tap with
+# benefits", -site: the XTM at the commit XTM_REF pins, served on :8467, works offline):
+#   ward-beck-audio-tap-linux.tar.gz   ward-beck-audio-tap-linux-site.tar.gz     (x86_64 + arm64; install.sh picks)
+#   ward-beck-audio-tap-windows.zip    ward-beck-audio-tap-windows-site.zip      (x64)
+#   ward-beck-audio-tap-macos.zip      ward-beck-audio-tap-macos-site.zip        (universal: Apple silicon + Intel)
+#
+# The site is built (job site, .github/actions/build-site) on pushes, tags, nightly and hand runs; not for pull
+# requests (the XTM's checkout has ~50 submodules).
 #
 #   every push / PR -> build + tests + a smoke run on each OS; logs kept as artifacts
 #   push to main    -> the "nightly" pre-release is replaced with these builds
@@ -275,8 +279,75 @@ jobs:
           name: package-linux
           path: dist/*.tar.gz
 
+  # The site: the XTM at XTM_REF, built once, zipped (artifact "site").
+  site:
+    name: site (XTM at XTM_REF)
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/build-site
+        with:
+          out: site
+      - name: Zip
+        run: cd site && zip -qr ../site.zip . && ls -l ../site.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: site
+          path: site.zip
+
+  # Each OS's package again with site/ beside the binary (-site), then the Linux one proven offline: unpacked, the
+  # x86_64 binary run in a namespace with no network, /, an asset of index.html and /tap answered
+  # (host/tests/site-offline.sh).
+  package-site:
+    name: package with the site
+    needs: [build, linux, site]
+    if: ${{ !cancelled() && needs.site.result == 'success' && needs.linux.result == 'success' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: host/tests
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: package-*
+          merge-multiple: true
+          path: plain
+      - uses: actions/download-artifact@v4
+        with:
+          name: site
+          path: .
+      - name: Package
+        run: |
+          mkdir -p dist work
+          unzip -q site.zip -d site
+          for f in plain/*; do
+            n=$(basename "$f"); rm -rf work/*
+            case "$n" in
+              *.tar.gz)
+                b=${n%.tar.gz}
+                tar -C work -xzf "$f" && cp -r site "work/$b/site"
+                tar -C work -czf "dist/$b-site.tar.gz" "$b" ;;
+              *.zip)
+                b=${n%.zip}
+                unzip -q "$f" -d work && cp -r site "work/$b/site"
+                (cd work && zip -qry "../dist/$b-site.zip" "$b") ;;
+            esac
+          done
+          ls -l dist
+      - name: Site served offline (from the -linux-site package)
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          mkdir -p smoke && tar -C smoke -xzf dist/ward-beck-audio-tap-linux-site.tar.gz
+          bash host/tests/site-offline.sh smoke/ward-beck-audio-tap-linux/ward-beck-audio-tab-x86_64 smoke/ward-beck-audio-tap-linux/site
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-site
+          path: dist/*
+
   publish:
-    needs: [build, linux]
+    needs: [build, linux, package-site]
     # A v* release needs every build. The nightly ships whatever built, so a macOS runner
     # shortage (GitHub capacity) does not hold back Linux and Windows.
     if: >-
@@ -303,9 +374,9 @@ jobs:
           cat > notes.md <<EOF
           ## Downloads
 
-          | System | Download | Install |
-          |---|---|---|
-          | Linux (x86_64 and ARM64 / Raspberry Pi 4-5; PipeWire or PulseAudio) | [ward-beck-audio-tap-linux.tar.gz]($dl/ward-beck-audio-tap-linux.tar.gz) | \`bash install.sh\` |
+          | System | Tap only | With the XTM (works offline) | Install |
+          |---|---|---|---|
+          | Linux (x86_64 and ARM64 / Raspberry Pi 4-5; PipeWire or PulseAudio) | [ward-beck-audio-tap-linux.tar.gz]($dl/ward-beck-audio-tap-linux.tar.gz) | [ward-beck-audio-tap-linux-site.tar.gz]($dl/ward-beck-audio-tap-linux-site.tar.gz) | \`bash install.sh\` |
 
           Then \`bash kit-test.sh\`: the IP Plant Kit test, from install to a working plant (\`--check\` for the self-test).
 
@@ -314,15 +385,16 @@ jobs:
           They run the core (web app API, MXL rings, generators, AES67, SAP/NMOS/PTP/NTP, logging) but do not capture
           system audio yet.
 
-          | System | Download | Install |
-          |---|---|---|
-          | Windows 10/11 x64 | [ward-beck-audio-tap-windows.zip]($dl/ward-beck-audio-tap-windows.zip) | right-click \`install.ps1\` > Run with PowerShell |
-          | macOS 14.2+ (Apple silicon and Intel) | [ward-beck-audio-tap-macos.zip]($dl/ward-beck-audio-tap-macos.zip) | \`bash install.sh\` |
+          | System | Tap only | With the XTM (works offline) | Install |
+          |---|---|---|---|
+          | Windows 10/11 x64 | [ward-beck-audio-tap-windows.zip]($dl/ward-beck-audio-tap-windows.zip) | [ward-beck-audio-tap-windows-site.zip]($dl/ward-beck-audio-tap-windows-site.zip) | right-click \`install.ps1\` > Run with PowerShell |
+          | macOS 14.2+ (Apple silicon and Intel) | [ward-beck-audio-tap-macos.zip]($dl/ward-beck-audio-tap-macos.zip) | [ward-beck-audio-tap-macos-site.zip]($dl/ward-beck-audio-tap-macos-site.zip) | \`bash install.sh\` |
 
           Setup manual (pictures, what to expect on each system): open \`manual/index.html\` in the download,
           or read it at https://github.com/$REPO/tree/main/docs/manual.
 
-          After installing, open https://ward-beck.ca or https://xtm.wbsps.ca.
+          After installing, open https://ward-beck.ca or https://xtm.wbsps.ca; with the XTM package, http://localhost:8467/
+          (the XTM pinned by XTM_REF, offline; the Tap's own page is http://localhost:8467/tap).
           Something wrong? Send the file from http://127.0.0.1:8467/api/diagnostics/bundle
 
           Built from ${GITHUB_SHA::7}.

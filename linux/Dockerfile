@@ -43,7 +43,7 @@ RUN cargo build --release \
  && strip target/release/ward-beck-audio-tab
 
 # ---- runtime ----
-FROM debian:bookworm-slim
+FROM debian:bookworm-slim AS tap
 
 LABEL org.opencontainers.image.title="WARD BECK TAP" \
       org.opencontainers.image.description="Ward-Beck Systems audio tap: virtual patchbay, VU bridge, EBU DMF / MXL ring buffers, SAP/SIP/PTP AoIP listener" \
@@ -81,3 +81,12 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD curl -fsS -o /dev/null --max-time 4 "http://127.0.0.1:${WBS_PORT:-8467}/api/status" || exit 1
 
 ENTRYPOINT ["/usr/local/bin/ward-beck-audio-tab", "--no-browser"]
+
+# ---- with the XTM ("Tap with benefits", :site): `--target site` with a built site/ in the context (docker.yml builds
+# it from XTM_REF with .github/actions/build-site). http://localhost:8467/ is then the XTM, /tap the Tap page.
+FROM tap AS site
+COPY --chown=1000:1000 site /opt/wbs-tap/site
+ENV WBS_SITE=/opt/wbs-tap/site
+
+# ---- the default target: the Tap alone ----
+FROM tap

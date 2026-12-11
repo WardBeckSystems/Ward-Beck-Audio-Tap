@@ -235,7 +235,8 @@ The transmitters walk those hops back to the sources and print the whole chain i
   `WBS_SITE` (old name `WBS_XTM_DIR`), `site` in `tap.json`, `site/` (or `xtm/`) beside the binary, or
   `~/.local/share/ward-beck-audio-tap/site`, `http://localhost:8467/` is the XTM, served from disk (offline), and the
   Tap page moves to `/tap`. `--site off` turns it off. `/api/status` and `/api/version` show which XTM it is
-  (`site-version.json`).
+  (`site-version.json`). The release pins the XTM by the commit in `XTM_REF` and ships each OS twice: the Tap alone,
+  and `-site` with the XTM beside it (`.github/actions/build-site`; Docker `:site`).
 
 ### Following one sound through
 

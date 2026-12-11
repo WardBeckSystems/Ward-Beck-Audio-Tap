@@ -1,0 +1,51 @@
+# Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+# The site of "Tap with benefits" (docs/INSTALL-PROFILES.md §1, Tap #3): the XTM at the commit XTM_REF pins, checked
+# out with its submodules (the same tree the XTM's own CI builds), built, and site-version.json written beside it
+# ({xtm_version, xtm_commit, built}: the Tap reads it, /api/status and /api/version show it).
+# Used by release.yml (the -site packages) and docker.yml (the :site image). Run from the Tap checkout's root.
+name: Build the site (the XTM at XTM_REF)
+description: Check out WardBeckSystems/XTM.WBSps.ca at XTM_REF, build it into a folder, write site-version.json
+inputs:
+  out:
+    description: Folder the built site goes to (relative to the workspace)
+    default: site
+runs:
+  using: composite
+  steps:
+    - name: XTM_REF
+      id: ref
+      shell: bash
+      run: |
+        ref=$(tr -d '[:space:]' < XTM_REF)
+        [ -n "$ref" ] || { echo "XTM_REF is empty"; exit 1; }
+        echo "ref=$ref" >> "$GITHUB_OUTPUT"
+        echo "XTM at $ref"
+    - uses: actions/checkout@v4
+      with:
+        repository: WardBeckSystems/XTM.WBSps.ca
+        ref: ${{ steps.ref.outputs.ref }}
+        path: xtm-src
+        submodules: recursive
+        fetch-depth: 1
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 24   # npm 11, which wrote the XTM's package-lock.json
+        cache: npm
+        cache-dependency-path: xtm-src/package-lock.json
+    - name: Build the XTM
+      shell: bash
+      run: |
+        out="$GITHUB_WORKSPACE/${{ inputs.out }}"
+        cd xtm-src
+        npm ci
+        npx vite build --outDir "$out" --emptyOutDir
+        node -e '
+          const fs = require("fs");
+          const v = JSON.parse(fs.readFileSync("package.json", "utf8")).version;
+          const commit = require("child_process").execSync("git rev-parse HEAD").toString().trim();
+          fs.writeFileSync(process.argv[1] + "/site-version.json",
+            JSON.stringify({xtm_version: v, xtm_commit: commit, built: new Date().toISOString().replace(/\.\d+Z$/, "Z")}) + "\n");
+        ' "$out"
+        cat "$out/site-version.json"
+        test -f "$out/index.html"
+        du -sh "$out"
