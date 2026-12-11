@@ -13,6 +13,8 @@ impl Plugin for Discovery {
         "discovery"
     }
     fn start(&self) {
+        // the install profile switches announcing live: goodbyes then quiet, or everything announced again
+        wbs_common::profile::on_change(crate::profile_changed);
         crate::start();
     }
     fn get(&self, path: &str, _query: &str) -> Option<RouteResult> {

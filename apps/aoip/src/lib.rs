@@ -242,6 +242,10 @@ impl Registry {
         let origin_ip = pkt["origin_ip"].as_str().unwrap_or("").to_string();
         let hash = pkt["msg_id_hash"].as_u64().unwrap_or(0) as u16;
         let key = (origin_ip.clone(), hash);
+        // the Tap's own announcement came back: the UPSTREAM lamp (its session stays listed, marked "own")
+        if !pkt["deletion"].as_bool().unwrap_or(false) && origin_ip == wbs_net::host_v4().to_string() {
+            wbs_common::profile::heard_self("sap");
+        }
         if pkt["deletion"].as_bool().unwrap_or(false) {
             self.sap_sessions.remove(&key);
             // A deletion may carry a different hash; also match the o= line.

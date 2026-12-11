@@ -14,13 +14,9 @@ impl Plugin for Aes67 {
     }
     fn start(&self) {
         wbs_common::demand::provide("an AES67 transmitter", crate::holds_awake);
-        // the profile turns transmit off live: every transmitter stops (SAP deletions, Bonjour withdrawn)
-        wbs_common::profile::on_change(|old, new| {
-            if old.transmit && !new.transmit {
-                let was = crate::stop_all();
-                wbs_log::info("AES67", &format!("transmit off by the profile: {} stopped", was.len()));
-            }
-        });
+        // the profile turns transmit or announcing off live: transmitters stop / withdraw (SAP deletions as goodbyes,
+        // Bonjour withdrawn), and announce again when allowed
+        wbs_common::profile::on_change(crate::profile_changed);
         crate::autostart();
     }
     fn get(&self, path: &str, _query: &str) -> Option<RouteResult> {

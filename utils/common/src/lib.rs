@@ -143,7 +143,9 @@ pub fn guard<T>(f: impl FnOnce() -> T) -> Option<T> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).ok()
 }
 
-/// WBS_DRY_RUN=1: skip every side effect on the live audio graph (see module docs).
+/// WBS_DRY_RUN=1: skip every side effect on the live audio graph (see module docs). Announcing on the network is the
+/// install profile's to allow (profile::announce); a dry run also keeps it off, so a test Tap stays quiet (each
+/// module's WBS_*_LIVE=1 announces anyway).
 pub fn dry_run() -> bool {
     std::env::var("WBS_DRY_RUN").map(|v| v == "1").unwrap_or(false)
 }

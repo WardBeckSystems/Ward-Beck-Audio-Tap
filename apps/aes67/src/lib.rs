@@ -225,14 +225,19 @@ fn dry_run() -> bool {
     wbs_common::dry_run() && ttl() != 0
 }
 
-/// WBS_DRY_RUN=1 with any TTL: no Bonjour and no RTSP (mDNS packets leave the host whatever the media TTL).
+/// No Bonjour and no RTSP: the install profile announces nothing (listen, local), or WBS_DRY_RUN=1 with any TTL (mDNS
+/// packets leave the host whatever the media TTL).
 fn no_bonjour() -> bool {
-    wbs_common::dry_run()
+    !wbs_common::profile::announce()
 }
 
-/// SAP announcements on (WBS_AES67_SAP=0: off).
+/// SAP announcements on: WBS_AES67_SAP=0 is final (off); else the install profile's announce gate. (A dry run's
+/// host-only transmitters, WBS_AES67_TTL=0, still announce on the host: their SAP never leaves it either.)
 fn sap_on() -> bool {
-    std::env::var("WBS_AES67_SAP").map(|v| v.trim() != "0").unwrap_or(true)
+    match std::env::var("WBS_AES67_SAP") {
+        Ok(v) if v.trim() == "0" => false,
+        _ => wbs_common::profile::gates().announce,
+    }
 }
 
 pub use wbs_net::host_v4;
@@ -1081,6 +1086,9 @@ pub fn status() -> Value {
         "dry_run": dry_run(),
         // the install profile: why no transmitter may start now (the XTM keys show the yellow dot alarm), or null
         "refused": wbs_common::profile::refuse_transmit(),
+        // announcing allowed now (SAP, Bonjour, RTSP): the install profile, WBS_DRY_RUN, WBS_AES67_SAP
+        "announce": sap_on() && !no_bonjour(),
+        "sap": sap_on(),
         // The RTSP responder Bonjour points at, or null: not started yet, dry run or no port.
         "rtsp_port": RTSP.get().copied().flatten(),
         // The ipMXL-67-30-gst streamer: is GStreamer here (the twins need it)?
@@ -1368,8 +1376,12 @@ fn sender(spec: Spec, group: Ipv4Addr, c: Counters) {
     }
 }
 
+/// Set while the goodbyes go out (the profile turned announcing off): the SAP deletions pass the gate once.
+static GOODBYE: AtomicBool = AtomicBool::new(false);
+
 fn send_sap(flow_id: &str, version: u32, sdp: &str, delete: bool) {
-    if dry_run() || !sap_on() {
+    let goodbye = delete && GOODBYE.load(Ordering::SeqCst);
+    if dry_run() || !(sap_on() || goodbye) {
         return;
     }
     if let Ok(s) = multicast_socket() {
@@ -1718,6 +1730,30 @@ pub fn batch_control(body: &serde_json::Map<String, Value>) -> Result<Value, Str
     Ok(batch_status())
 }
 
+/// The install profile changed live. Transmit off: every transmitter stops (SAP deletions as goodbyes when it was
+/// announcing). Announce off with transmitters still allowed (an override): the running ones withdraw their SAP and
+/// Bonjour records and stay on; announce on again: they announce again.
+pub fn profile_changed(old: &wbs_common::profile::Gates, new: &wbs_common::profile::Gates) {
+    let sap_final_off = std::env::var("WBS_AES67_SAP").map(|v| v.trim() == "0").unwrap_or(false);
+    GOODBYE.store(old.announce && !sap_final_off, Ordering::SeqCst);
+    if old.transmit && !new.transmit {
+        let was = stop_all();
+        wbs_log::info("AES67", &format!("transmit off by the profile: {} stopped", was.len()));
+    } else if old.announce != new.announce {
+        let mut st = state().lock().unwrap();
+        for t in st.txs.iter_mut().filter(|t| t.running.load(Ordering::Acquire)) {
+            if new.announce {
+                send_sap(t.id(), t.version, &t.sdp(), false);
+                bonjour_register(t);
+            } else {
+                send_sap(t.id(), t.version, &t.sdp(), true);
+                bonjour_unregister(t);
+            }
+        }
+    }
+    GOODBYE.store(false, Ordering::SeqCst);
+}
+
 /// Stops every transmitter, sends SAP deletions and withdraws the Bonjour records.
 /// Returns the labels that were live.
 pub fn stop_all() -> Vec<String> {
@@ -1736,10 +1772,12 @@ pub fn stop_all() -> Vec<String> {
 /// The mDNS responder, started with the first transmitter (None: dry run or no RTSP).
 fn mdns() -> Option<&'static ServiceDaemon> {
     static D: OnceLock<Option<ServiceDaemon>> = OnceLock::new();
+    // quiet (the profile): nothing made yet, so it can be once the profile allows it
+    if no_bonjour() && D.get().is_none() {
+        return None;
+    }
     D.get_or_init(|| {
-        if no_bonjour() || rtsp_listening().is_none() {
-            return None;
-        }
+        rtsp_listening()?;
         match ServiceDaemon::new() {
             Ok(d) => Some(d),
             Err(e) => {
@@ -1755,15 +1793,20 @@ static RTSP: OnceLock<Option<u16>> = OnceLock::new();
 
 /// The RTSP responder's port, binding it on first use (None: dry run or it can't bind).
 fn rtsp_listening() -> Option<u16> {
+    // quiet (the profile, a dry run): not bound, so it can be once the profile allows it
+    if no_bonjour() && RTSP.get().is_none() {
+        return None;
+    }
     *RTSP.get_or_init(|| {
-        if no_bonjour() {
-            return None;
-        }
         let port = rtsp_port();
         match TcpListener::bind(("0.0.0.0", port)) {
             Ok(l) => {
                 std::thread::spawn(move || {
                     for c in l.incoming().flatten() {
+                        // quiet again (the profile changed live): the port stays bound, nobody is answered
+                        if no_bonjour() {
+                            continue;
+                        }
                         std::thread::spawn(move || rtsp_conn(c));
                     }
                 });

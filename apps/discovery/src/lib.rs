@@ -37,7 +37,10 @@
 //!                      {"id", "sap"?, "ravenna"?, "nmos"?, "name"?, "sdp"?, "remove"?}   change one
 //!                      {"auto": {"sap"?, "ravenna"?, "local"?}}
 //!                      {"import": .r2s text}               wrapped streams from a list
-//! WBS_DRY_RUN=1: it listens but announces nothing (WBS_DISCOVERY_LIVE=1 announces anyway).
+//! It announces only when the install profile lets it (wbs_common::profile: listen and local announce nothing) and not
+//! under WBS_DRY_RUN=1; WBS_DISCOVERY_LIVE=1 announces anyway. It always listens, and what it hears of itself (its own
+//! SAP sessions, its own RAVENNA and NMOS records) is kept out of the wild list and lights the UPSTREAM lamp
+//! (wbs_common::profile::heard_self): the network carried its announcement there and back.
 
 pub mod nmos;
 pub mod plugin;
@@ -76,9 +79,36 @@ fn aes67_rtsp_port() -> u16 {
     std::env::var("WBS_AES67_RTSP_PORT").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(9010)
 }
 
-/// WBS_DRY_RUN=1: listen (passive) but announce nothing, unless WBS_DISCOVERY_LIVE=1.
-fn dry_run() -> bool {
-    wbs_common::dry_run() && std::env::var("WBS_DISCOVERY_LIVE").map(|v| v.trim() != "1").unwrap_or(true)
+/// Listen (passive) but announce nothing: the install profile says so, or WBS_DRY_RUN=1; WBS_DISCOVERY_LIVE=1 announces
+/// anyway (wbs_common::profile::announce_with).
+fn quiet() -> bool {
+    !wbs_common::profile::announce_with(Some("WBS_DISCOVERY_LIVE"))
+}
+
+/// Set while the goodbyes go out (the profile turned announcing off): the SAP deletions pass the quiet gate once.
+static GOODBYE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The install profile changed: announcing turned off sends the goodbyes (SAP deletions, Bonjour records withdrawn,
+/// the NMOS node leaves its registry) and then stays quiet; turned on, the announcer puts everything back.
+pub fn profile_changed(old: &wbs_common::profile::Gates, new: &wbs_common::profile::Gates) {
+    let escape = std::env::var("WBS_DISCOVERY_LIVE").map(|v| v.trim() == "1").unwrap_or(false);
+    let was = wbs_common::profile::announce_rule(old.announce, wbs_common::dry_run(), escape);
+    let now = wbs_common::profile::announce_rule(new.announce, wbs_common::dry_run(), escape);
+    if was && !now {
+        GOODBYE.store(true, std::sync::atomic::Ordering::SeqCst);
+        let gone = stop_all();
+        GOODBYE.store(false, std::sync::atomic::Ordering::SeqCst);
+        let mut st = state();
+        event(&mut st, format!("Announcing off (profile {}): goodbye to {} announcement(s)", wbs_common::profile::current().name(), gone.len()));
+    } else if !was && now {
+        let mut st = state();
+        event(&mut st, format!("Announcing on (profile {})", wbs_common::profile::current().name()));
+        for i in 0..st.wrapped.len() {
+            reconcile(&mut st, i);
+        }
+        drop(st);
+        nmos::serving();
+    }
 }
 
 /// A source in the wild.
@@ -343,7 +373,12 @@ pub fn status() -> Value {
         "nmos_port": nmos::live().then(nmos::port),
         "nmos": nmos::mode(),
         "listening": LISTENING.get().copied().unwrap_or(false),
-        "dry_run": dry_run(),
+        "dry_run": wbs_common::dry_run(),
+        // announcing allowed now (the install profile, WBS_DRY_RUN, WBS_DISCOVERY_LIVE), and why not
+        "announce": !quiet(),
+        "quiet_reason": quiet().then(|| wbs_common::profile::quiet_reason().unwrap_or_else(|| "quiet".into())),
+        // UPSTREAM: this Tap heard its own announcement come back (wbs_common::profile::heard_self)
+        "upstream": wbs_common::profile::upstream(),
         "events": st.events.iter().map(|(t, m)| json!({"t": t, "msg": m})).collect::<Vec<_>>(),
     })
 }
@@ -452,7 +487,7 @@ fn reconcile(st: &mut State, i: usize) {
 /// The NMOS node (and its registrar) start at start-up (plugin.rs, for the console) or with the
 /// first wrapped stream on NMOS; the registrar registers or advertises it.
 fn sync_nmos(st: &State) {
-    if st.wrapped.iter().any(|w| w.nmos) && !dry_run() {
+    if st.wrapped.iter().any(|w| w.nmos) && !quiet() {
         nmos::serving();
     }
 }
@@ -465,7 +500,7 @@ fn set_nmos(st: &mut State, i: usize, on: bool) {
     st.wrapped[i].nmos = on;
     st.wrapped[i].nmos_at = now_f64();
     let n = st.wrapped[i].name.clone();
-    if on && nmos::serving().is_none() && !dry_run() {
+    if on && nmos::serving().is_none() && !quiet() {
         st.wrapped[i].error = Some(format!("NMOS off: port {} could not be opened", nmos::port()));
     }
     event(st, format!("{n} {} NMOS", if on { "announced on" } else { "withdrawn from" }));
@@ -478,7 +513,7 @@ pub(crate) fn nmos_on() -> Vec<Wrapped> {
 }
 
 pub(crate) fn announce_off() -> bool {
-    dry_run()
+    quiet()
 }
 
 /// This machine's name, for the node.
@@ -624,7 +659,7 @@ fn sap_socket_out() -> std::io::Result<Socket> {
 }
 
 fn send_sap(w: &Wrapped, delete: bool) {
-    if dry_run() {
+    if quiet() && !(delete && GOODBYE.load(std::sync::atomic::Ordering::SeqCst)) {
         return;
     }
     match sap_socket_out() {
@@ -686,13 +721,19 @@ fn sap_listener() {
 pub fn heard_sap(origin: &str, hash: u16, delete: bool, text: &str, now: f64) {
     let host = wbs_net::host_v4().to_string();
     let mut st = state();
-    // Our own wrapped streams and our own transmitters are not wild
+    // Our own wrapped streams and our own transmitters are not wild: heard, they light UPSTREAM instead
     if origin == host {
         if st.wrapped.iter().any(|w| w.hash() == hash) {
+            if !delete {
+                wbs_common::profile::heard_self("sap");
+            }
             return;
         }
         let g = sdp::facts(text).group.unwrap_or_default();
         if services::aes67().groups().contains(&g) {
+            if !delete {
+                wbs_common::profile::heard_self("sap");
+            }
             return;
         }
     }
@@ -815,9 +856,11 @@ fn browser(ty: &'static str, protocol: &'static str) {
                 // ports, at our address or loopback (mdns-sd also lists them on lo)
                 let ours = addrs.iter().any(|a| a.is_loopback() || *a == host);
                 if protocol == "ravenna" && ours && (port == aes67_rtsp_port() || port == rtsp_port()) {
+                    wbs_common::profile::heard_self("ravenna");
                     continue;
                 }
                 if protocol == "nmos" && ours && port == nmos::port() {
+                    wbs_common::profile::heard_self("nmos");
                     continue;
                 }
                 // The LAN address first (not loopback)
@@ -879,7 +922,7 @@ pub(crate) fn mdns_host() -> String {
 }
 
 fn bonjour_register(w: &mut Wrapped) {
-    if dry_run() {
+    if quiet() {
         return;
     }
     let (Some(d), Some(port)) = (mdns(), rtsp_listening()) else {
@@ -915,16 +958,21 @@ fn bonjour_unregister(w: &mut Wrapped) {
 
 static RTSP: OnceLock<Option<u16>> = OnceLock::new();
 
+/// The RTSP responder's port, bound the first time announcing is allowed (never while quiet).
 fn rtsp_listening() -> Option<u16> {
+    if quiet() && RTSP.get().is_none() {
+        return None;
+    }
     *RTSP.get_or_init(|| {
-        if dry_run() {
-            return None;
-        }
         let port = rtsp_port();
         match TcpListener::bind(("0.0.0.0", port)) {
             Ok(l) => {
                 std::thread::spawn(move || {
                     for c in l.incoming().flatten() {
+                        // quiet again (the profile changed live): the port stays bound, nobody is answered
+                        if quiet() {
+                            continue;
+                        }
                         std::thread::spawn(move || rtsp_conn(c));
                     }
                 });
@@ -1240,6 +1288,21 @@ pub fn start() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quiet_follows_the_profile() {
+        use wbs_common::profile::{self, Profile};
+        // the test process is no dry run unless the environment says so: then everything stays quiet
+        let dry = wbs_common::dry_run() && std::env::var("WBS_DISCOVERY_LIVE").as_deref() != Ok("1");
+        profile::set_unsaved(Profile::Listen);
+        assert!(quiet() && announce_off(), "listen announces nothing");
+        assert!(nmos::serving().is_none(), "no NMOS node while quiet");
+        profile::set_unsaved(Profile::Local);
+        assert!(quiet());
+        profile::set_unsaved(Profile::Full);
+        assert_eq!(quiet(), dry, "full announces (a dry run does not)");
+        assert_eq!(status()["announce"], !dry);
+    }
 
     #[test]
     fn an_owned_copy_is_not_a_double_of_its_source() {

@@ -383,14 +383,66 @@ pub fn quiet_reason() -> Option<String> {
     }
 }
 
-/// {name, source, gates}: what /api/status and /api/diagnostics show.
+// ── UPSTREAM: the Tap hears itself (owner, 2026-12-11: "hear itself and filter itself out. hearing itself green
+// lights upstream") ──
+
+/// Two SAP intervals (30 s each) and a little: one lost announcement is forgiven.
+pub const UPSTREAM_WINDOW_S: f64 = 65.0;
+
+fn heard() -> &'static Mutex<Vec<(&'static str, std::time::Instant)>> {
+    static H: OnceLock<Mutex<Vec<(&'static str, std::time::Instant)>>> = OnceLock::new();
+    H.get_or_init(Default::default)
+}
+
+/// The Tap heard its own announcement come back ("sap", "ravenna", "nmos"): the network path works. The listener
+/// that heard it keeps it out of its list of what is out there.
+pub fn heard_self(kind: &'static str) {
+    let mut h = heard().lock().unwrap_or_else(|e| e.into_inner());
+    let now = std::time::Instant::now();
+    match h.iter_mut().find(|(k, _)| *k == kind) {
+        Some(e) => e.1 = now,
+        None => h.push((kind, now)),
+    }
+}
+
+/// The UPSTREAM lamp from what was heard: (kind, seconds ago) of each kind, the announcing state and its reason.
+pub fn upstream_of(heard: &[(&str, f64)], announcing: bool, quiet: Option<String>) -> Value {
+    let fresh = heard.iter().filter(|(_, age)| *age <= UPSTREAM_WINDOW_S).min_by(|a, b| a.1.total_cmp(&b.1));
+    let lit = fresh.is_some();
+    let reason = if lit {
+        None
+    } else if !announcing {
+        Some(format!("{}: nothing announced, nothing to hear back", quiet.unwrap_or_else(|| "quiet".into())))
+    } else {
+        match heard.iter().map(|(_, a)| *a).reduce(f64::min) {
+            Some(age) => Some(format!("own announcement not heard back for {age:.0} s")),
+            None => Some("own announcement not heard back yet".into()),
+        }
+    };
+    let mut by_kind = Map::new();
+    for (k, age) in heard {
+        by_kind.insert((*k).into(), json!((age * 10.0).round() / 10.0));
+    }
+    json!({"lit": lit, "by": fresh.map(|(k, _)| *k), "heard_s_ago": by_kind, "reason": reason, "window_s": UPSTREAM_WINDOW_S})
+}
+
+/// GET: {lit, by, heard_s_ago: {sap, ravenna, nmos}, reason}: green when the Tap heard itself lately.
+pub fn upstream() -> Value {
+    let h: Vec<(&str, f64)> = heard().lock().unwrap_or_else(|e| e.into_inner()).iter().map(|(k, t)| (*k, t.elapsed().as_secs_f64())).collect();
+    upstream_of(&h, announce(), quiet_reason())
+}
+
+/// {name, source, gates, upstream}: what /api/status and /api/diagnostics show.
 pub fn summary() -> Value {
-    read(|l| json!({"name": l.profile.name(), "source": l.source.name(), "gates": apply(table(l.profile), &l.config.overrides).json()}))
+    let mut v = read(|l| json!({"name": l.profile.name(), "source": l.source.name(), "gates": apply(table(l.profile), &l.config.overrides).json()}));
+    v["announce"] = json!(announce());
+    v["upstream"] = upstream();
+    v
 }
 
 /// GET /api/profile.
 pub fn json() -> Value {
-    read(|l| {
+    let v = read(|l| {
         json!({
             "profile": l.profile.name(),
             "source": l.source.name(),
@@ -399,7 +451,11 @@ pub fn json() -> Value {
             "config_path": l.path.display().to_string(),
             "profiles": Profile::ALL.iter().map(|p| p.name()).collect::<Vec<_>>(),
         })
-    })
+    });
+    let mut v = v;
+    v["announce"] = json!(announce());
+    v["upstream"] = upstream();
+    v
 }
 
 #[cfg(test)]
@@ -496,6 +552,21 @@ mod tests {
         assert!(!announce_rule(false, true, false), "listen + DRY_RUN");
         assert!(announce_rule(true, true, true), "the module's *_LIVE escape is final");
         assert!(announce_rule(false, false, true), "an env switch beats the profile");
+    }
+
+    #[test]
+    fn upstream_lamp() {
+        let lit = upstream_of(&[("sap", 12.0), ("ravenna", 300.0)], true, None);
+        assert_eq!((lit["lit"].as_bool(), lit["by"].as_str()), (Some(true), Some("sap")));
+        assert!(lit["reason"].is_null());
+        let stale = upstream_of(&[("sap", 90.0)], true, None);
+        assert_eq!(stale["lit"], false);
+        assert!(stale["reason"].as_str().unwrap().contains("90 s"));
+        let never = upstream_of(&[], true, None);
+        assert!(never["reason"].as_str().unwrap().contains("not heard back yet"));
+        let quiet = upstream_of(&[], false, Some("profile listen: no announcements".into()));
+        assert_eq!(quiet["lit"], false);
+        assert!(quiet["reason"].as_str().unwrap().starts_with("profile listen"));
     }
 
     #[test]

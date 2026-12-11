@@ -246,13 +246,14 @@ pub fn answer(path: &str, on: &[Wrapped]) -> Option<Answer> {
     }
 }
 
-/// The NMOS server, bound on first use (None: dry run or the port is taken).
+/// The NMOS server, bound on first use while announcing is allowed (None: quiet, by the install profile or a dry
+/// run, or the port is taken).
 pub fn serving() -> Option<u16> {
     static S: OnceLock<Option<u16>> = OnceLock::new();
+    if crate::announce_off() && S.get().is_none() {
+        return None;
+    }
     *S.get_or_init(|| {
-        if crate::announce_off() {
-            return None;
-        }
         let p = port();
         match tiny_http::Server::http(("0.0.0.0", p)) {
             Ok(srv) => {
@@ -536,8 +537,8 @@ fn registrar() {
         let on = crate::nmos_on();
         let con = console();
         let quitting = wbs_common::is_shutting_down();
-        // Nothing on NMOS (or quitting): leave the registry, stop advertising
-        if (on.is_empty() && con.is_empty()) || quitting {
+        // Nothing on NMOS, quitting, or quiet (the install profile): leave the registry, stop advertising
+        if (on.is_empty() && con.is_empty()) || quitting || crate::announce_off() {
             if let Some(url) = current.take() {
                 let _ = agent.delete(&format!("{url}/x-nmos/registration/v1.3/resource/nodes/{}", node_id())).call();
                 wbs_log::info("Discovery", &format!("NMOS node left {url}"));
