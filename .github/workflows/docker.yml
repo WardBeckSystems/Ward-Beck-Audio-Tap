@@ -32,7 +32,7 @@ jobs:
 
       # Generators/ (crate wbs-generators), PTP/ (apkaudio-ptp), modules/ (the XTM modules' plugins); mxl-hands-on is large and unused here.
       - name: Fetch the Generators and PTP submodules
-        run: git submodule update --init Generators PTP Watermark modules
+        run: git submodule update --init Generators PTP Watermark modules MXL-SDK
 
       - uses: docker/setup-qemu-action@v3
         with:

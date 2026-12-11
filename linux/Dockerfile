@@ -13,7 +13,7 @@
 # ---- build: the Rust daemon ----
 FROM rust:1-slim-bookworm AS build
 # ALSA headers: LOGIC's MIDI in / out (midir).
-RUN apt-get update && apt-get install -y --no-install-recommends libasound2-dev pkg-config && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends libasound2-dev pkg-config libclang-dev && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 # The crate depends on Generators/rust (path dependency, crate wbs-generators),
 # whose license-file is Generators/LICENSE.
@@ -27,6 +27,10 @@ COPY PTP/SRC ./PTP/SRC
 COPY Watermark/Cargo.toml Watermark/LICENSE ./Watermark/
 COPY Watermark/src ./Watermark/src
 COPY Watermark/xtask ./Watermark/xtask
+# the MXL reader and writer's SDK bindings (apps/mxl-sdk): the official SDK's Rust crates and C headers
+COPY MXL-SDK/LICENSE.txt ./MXL-SDK/LICENSE.txt
+COPY MXL-SDK/rust ./MXL-SDK/rust
+COPY MXL-SDK/lib/include ./MXL-SDK/lib/include
 COPY host ./host
 COPY plugin ./plugin
 COPY apps ./apps
