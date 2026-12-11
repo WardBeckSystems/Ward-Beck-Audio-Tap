@@ -421,7 +421,19 @@ impl services::Mxl for Mxl {
 }
 
 /// Plug the MXL engine into the host.
+/// The home domain's finder for the ring library (wbs_mxl::engine()): the engine answers.
+struct Home;
+impl wbs_mxl::Locate for Home {
+    fn shm_base_dir(&self) -> String { crate::engine().shm_base_dir() }
+    fn domain_id(&self) -> String { crate::engine().domain_id() }
+    fn flow(&self, id: &str) -> Option<std::sync::Arc<wbs_mxl::MxlFlow>> { crate::engine().flow(id) }
+    fn external_flow(&self, id: &str) -> Option<wbs_mxl::ExtFlow> { crate::engine().external_flow(id) }
+    fn scan_all_domains(&self) -> serde_json::Value { crate::engine().scan_all_domains() }
+    fn flow_ids(&self) -> Vec<String> { crate::engine().flow_ids() }
+}
+
 pub fn plug() {
+    wbs_mxl::provide_home(Box::new(Home));
     wbs_plugin::register(&Mxl);
     services::provide_mxl(Box::new(Mxl));
     wbs_plugin::path::provide(hop);

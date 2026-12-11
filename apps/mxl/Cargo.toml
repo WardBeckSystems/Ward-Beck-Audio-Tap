@@ -1,6 +1,6 @@
 [package]
-name = "wbs-mxl"
-description = "MXL / EBU DMF shared-memory engine: domains, flows and rings"
+name = "wbs-mxl-app"
+description = "MXL application: the engine (sources into flows, test signals, generators) and its /api/mxl routes; the ring itself is the shell library wbs-mxl (utils/mxl)"
 version.workspace = true
 edition.workspace = true
 license-file.workspace = true
@@ -12,8 +12,12 @@ libc.workspace = true
 memmap2.workspace = true
 wbs-generators.workspace = true
 wbs-common.workspace = true
+wbs-mxl.workspace = true
 wbs-sys.workspace = true
 wbs-log.workspace = true
 wbs-net.workspace = true
 wbs-plugin.workspace = true
 wbs-pyshim.workspace = true
+
+[dev-dependencies]
+wbs-mxl = { workspace = true, features = ["unlocked-clock"] }

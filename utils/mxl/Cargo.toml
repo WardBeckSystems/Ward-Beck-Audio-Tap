@@ -1,0 +1,21 @@
+[package]
+name = "wbs-mxl"
+description = "Shell library: the MXL / EBU DMF ring format and writer (domains, flows, 64-byte MXL1 header, planar Float32 rings), used by every plugin that writes or reads a flow"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+libc.workspace = true
+memmap2.workspace = true
+wbs-common.workspace = true
+wbs-sys.workspace = true
+wbs-log.workspace = true
+wbs-net.workspace = true
+wbs-pyshim.workspace = true
+
+[features]
+# tests only: new flows start with the TAI clock lock off
+unlocked-clock = []

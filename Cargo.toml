@@ -66,7 +66,8 @@ wbs-sdp = { path = "utils/sdp" }
 # the contract
 wbs-plugin = { path = "plugin" }
 # applications
-wbs-mxl = { path = "apps/mxl" }
+wbs-mxl = { path = "utils/mxl" }
+wbs-mxl-app = { path = "apps/mxl" }
 # the MXL reader and writer: the official SDK (MXL-SDK) beside the WBS one above
 wbs-mxl-sdk = { path = "apps/mxl-sdk" }
 wbs-anc = { path = "modules/ANC.WBSps.ca/rust" }

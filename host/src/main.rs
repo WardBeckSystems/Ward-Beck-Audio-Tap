@@ -34,7 +34,7 @@ use wbs_plugin::services;
 /// Plug every application in. The order is the start-up order: the patchbay builds the WBS
 /// buses before discovery, the AoIP listener and the AES67 transmitters start.
 fn plug_all() {
-    wbs_mxl::plug();
+    wbs_mxl_app::plug();
     wbs_mxl_sdk::plug();
     wbs_patchbay::plug();
     wbs_receivers::plug();

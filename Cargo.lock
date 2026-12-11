@@ -2086,7 +2086,7 @@ dependencies = [
  "wbs-logic",
  "wbs-ltc",
  "wbs-microcom",
- "wbs-mxl",
+ "wbs-mxl-app",
  "wbs-mxl-sdk",
  "wbs-nmos",
  "wbs-ntp",
@@ -2385,6 +2385,7 @@ dependencies = [
 [[package]]
 name = "wbs-inserts"
 version = "26.12.7"
+source = "git+https://github.com/WardBeckSystems/Ward-Beck-Plugin-Core#5384225f8ada82a8cdff70e065bedb3e1e61e79f"
 dependencies = [
  "serde_json",
  "wbs-m402b",
@@ -2512,38 +2513,47 @@ dependencies = [
 [[package]]
 name = "wbs-m402b"
 version = "26.12.7"
+source = "git+https://github.com/WardBeckSystems/MODULES.FILTERS.M402B-Effects-Equalizer#fff863f868a5a30378f4da725373f88240c26b61"
 
 [[package]]
 name = "wbs-m404"
 version = "26.12.7"
+source = "git+https://github.com/WardBeckSystems/MODULES.FILTERS.M404-Equalizer#6c0ba77fe023259c79c405296e3c1c6fa6326444"
 
 [[package]]
 name = "wbs-m406b"
 version = "26.12.7"
+source = "git+https://github.com/WardBeckSystems/MODULES.DYNAMICS.M406B-Compressor-Limiter#20d965f51b56164bf473648e6a920e2785de8ce1"
 
 [[package]]
 name = "wbs-m462"
 version = "26.12.7"
+source = "git+https://github.com/WardBeckSystems/MODULES.FILTERS.M462-Equalizer-Module#cfc881f3f0b882544648feaa0cafcc961d346e75"
 
 [[package]]
 name = "wbs-m462a"
 version = "26.12.7"
+source = "git+https://github.com/WardBeckSystems/MODULES.FILTERS.M462A-Equalizer-Module#9e672e9ac40162357ec553e7611f50734cc0842f"
 
 [[package]]
 name = "wbs-m462b"
 version = "26.12.7"
+source = "git+https://github.com/WardBeckSystems/MODULES.FILTERS.M462B-Equalizer-Module#016cd27c01b0ce4b8b2a4270747123866c248a68"
 
 [[package]]
 name = "wbs-m464"
 version = "26.12.7"
+source = "git+https://github.com/WardBeckSystems/MODULES.FILTERS.M464-High-Pass-Low-Pass-Filter#abd1875147a22a85d8108418cf43b76df0b86c93"
 
 [[package]]
 name = "wbs-m466"
 version = "26.12.7"
+source = "git+https://github.com/WardBeckSystems/MODULES.DYNAMICS.M466-Limiter-Compressor-Module#24fbe840d571b6c35d528ebb92629da149010897"
 
 [[package]]
 name = "wbs-m467"
 version = "26.12.7"
+source = "git+https://github.com/WardBeckSystems/MODULES.DYNAMICS.M467-Noise-Gate-and-Meter-Module#343dc31d6604cd924ef0f31605afb06aa10eabe3"
 
 [[package]]
 name = "wbs-microcom"
@@ -2562,8 +2572,23 @@ dependencies = [
  "memmap2",
  "serde_json",
  "wbs-common",
+ "wbs-log",
+ "wbs-net",
+ "wbs-pyshim",
+ "wbs-sys",
+]
+
+[[package]]
+name = "wbs-mxl-app"
+version = "26.12.7"
+dependencies = [
+ "libc",
+ "memmap2",
+ "serde_json",
+ "wbs-common",
  "wbs-generators",
  "wbs-log",
+ "wbs-mxl",
  "wbs-net",
  "wbs-plugin",
  "wbs-pyshim",
@@ -3284,7 +3309,3 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
-
-[[patch.unused]]
-name = "wbs-panel"
-version = "26.12.7"

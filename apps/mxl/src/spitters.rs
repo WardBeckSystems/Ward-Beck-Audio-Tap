@@ -26,8 +26,7 @@ use wbs_common as util;
 use wbs_generators::spitter8::{pairs_for, Pair8, SpitterBank, SIZES};
 
 use super::{
-    clock_position, current_tai_ns, py_max, py_min, py_round, seq_max, seq_min, sleep_until, MxlFlow, CLOCK_SLIP_MAX_S,
-    NUM_BINS,
+    sleep_until, MxlFlow,
 };
 
 /// The flow of the `n`-channel spitter.
@@ -352,73 +351,7 @@ fn merge_pair(p: &mut Pair8, m: &Map<String, Value>) -> Result<(), String> {
 /// `MxlFlow::write_frames` for any number of channels: planar samples into the ring,
 /// the first two channels into the waveform bins (a 1-channel flow: its channel in both),
 /// then the write head and the header.
-pub(crate) fn write_planar(flow: &MxlFlow, chans: &[Vec<f64>]) {
-    if !flow.may_write() {
-        return;
-    }
-    flow.ensure_open();
-    let n = chans.iter().map(|c| c.len()).min().unwrap_or(0);
-    if n == 0 || chans.is_empty() {
-        return;
-    }
-    let _w = flow.write_lock.lock().unwrap();
-    let maps = flow.maps.read().unwrap();
-    let buf_len = flow.buffer_length;
-    let mut head = flow.write_head.load(Ordering::Acquire);
-    if flow.clock_locked.load(Ordering::Relaxed) {
-        let now = clock_position(current_tai_ns(), flow.sample_rate, buf_len);
-        let want = (now + buf_len - n % buf_len) % buf_len;
-        let slip = (head as i64 - want as i64).rem_euclid(buf_len as i64);
-        let slip = slip.min(buf_len as i64 - slip) as f64 / flow.sample_rate as f64;
-        if slip > CLOCK_SLIP_MAX_S {
-            head = want;
-        }
-    }
-    for (c, data) in chans.iter().enumerate().take(flow.channel_count) {
-        let data = &data[..n];
-        if head + n <= buf_len {
-            flow.write_seg(&maps, c, head, data);
-        } else {
-            let l1 = buf_len - head;
-            flow.write_seg(&maps, c, head, &data[..l1]);
-            flow.write_seg(&maps, c, 0, &data[l1..]);
-        }
-    }
-    {
-        let mut b = flow.bins.lock().unwrap();
-        let fpb = buf_len as f64 / NUM_BINS as f64;
-        let mut i = 0usize;
-        while i < n {
-            let pos = (head + i) % buf_len;
-            let bi = ((pos as f64 / fpb) as usize) % NUM_BINS;
-            let bin_end = buf_len.min(((bi + 1) as f64 * fpb) as usize);
-            let run = (n - i).min((bin_end as i64 - pos as i64).max(1) as usize);
-            let s0 = &chans[0][i..i + run];
-            let s1 = &chans[chans.len().min(2) - 1][i..i + run];
-            if bi as i64 != b.last_bin {
-                b.ch0_min[bi] = 0.0;
-                b.ch0_max[bi] = 0.0;
-                b.ch1_min[bi] = 0.0;
-                b.ch1_max[bi] = 0.0;
-                b.last_bin = bi as i64;
-            }
-            b.ch0_min[bi] = py_round(py_min(b.ch0_min[bi], seq_min(s0)), 5);
-            b.ch0_max[bi] = py_round(py_max(b.ch0_max[bi], seq_max(s0)), 5);
-            b.ch1_min[bi] = py_round(py_min(b.ch1_min[bi], seq_min(s1)), 5);
-            b.ch1_max[bi] = py_round(py_max(b.ch1_max[bi], seq_max(s1)), 5);
-            i += run;
-        }
-    }
-    let new_head = (head + n) % buf_len;
-    flow.write_head.store(new_head, Ordering::Release);
-    let seq = flow.write_seq.fetch_add(1, Ordering::AcqRel) + 1;
-    let tai = current_tai_ns();
-    unsafe {
-        std::ptr::copy_nonoverlapping((new_head as u32).to_le_bytes().as_ptr(), maps.hdr_w.add(8), 4);
-        std::ptr::copy_nonoverlapping(seq.to_le_bytes().as_ptr(), maps.hdr_w.add(16), 8);
-        std::ptr::copy_nonoverlapping(tai.to_le_bytes().as_ptr(), maps.hdr_w.add(24), 8);
-    }
-}
+pub(crate) use wbs_mxl::write_planar;
 
 /// The pattern's words on the panel.
 pub(crate) fn pattern_words(p: &Pair8) -> String {
