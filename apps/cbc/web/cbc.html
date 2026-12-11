@@ -170,7 +170,7 @@ function modHtml(a) {
   face += `<div class="keys"><button class="key wide${open === a.name ? " on" : ""}" data-open="${a.name}" ${isUp ? "" : "disabled"} title="${esc(a.label)}'s own page, under the rack">OPEN</button></div>`;
   if (a.name === "generator") face += `<div class="note">${esc(note || (online ? "" : "GENERATOR NOT RUNNING"))}</div>`;
   return `<section class="mod" data-app="${a.name}" aria-label="${esc(a.label)}" title="${esc(a.label)} :${a.port} ${isUp ? "up" : "down"}">
-    <div class="mod-top"><span>WBS</span><span class="screw"></span><span>CBC ${a.port}</span></div>${face}
+    <div class="mod-top"><span>CBC</span><span class="screw"></span><span>${a.port}</span></div>${face}
     <div class="mod-foot">${esc(a.label)}</div></section>`;
 }
 
