@@ -430,6 +430,16 @@ The host keeps only the transport: the dashboard (`/`, `host/web/`), the SSE met
 
 ---
 
+## No connection or affiliation
+
+This is an independent project. It has **no connection to, affiliation with, sponsorship by or endorsement from** any
+company, broadcaster, standards body or project named in it, including CBC/Radio-Canada (its MXL test set), Nielsen (the watermark and ID3 formats), the Linux Foundation and the EBU (MXL / Dynamic Media Facility), AMWA (NMOS), SMPTE (ST 2110, ST 2059), the AES (AES67), RAVENNA, Dante, NVIDIA, Apple, Microsoft, Google (Chrome), Docker, GitHub, PipeWire, PulseAudio and ALSA.
+
+Those names, and any trademarks they carry, belong to their owners. They are used here only to say what this software
+works with, reads or follows (a format, a protocol, a standard, a test set), which is a description, not a claim of any
+relationship. Nothing here is a product of those organisations, and they do not support it: questions go to this
+repository's issues, never to them.
+
 ## 📄 License
 
 Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
