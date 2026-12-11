@@ -320,6 +320,10 @@ fn spawn(label: &str, args: Vec<String>, tx: bool) -> Result<GstPipe, String> {
 }
 
 pub fn tx(p: &GstTxParams) -> Result<GstPipe, String> {
+    // the install profile's backstop: a Tap that may not transmit opens no sender (wbs_common::profile)
+    if let Some(why) = wbs_common::profile::refuse_transmit() {
+        return Err(why);
+    }
     let iface = iface_of(p.host);
     spawn(&format!("TX {}", p.label), tx_args(p, iface.as_deref()), true)
 }

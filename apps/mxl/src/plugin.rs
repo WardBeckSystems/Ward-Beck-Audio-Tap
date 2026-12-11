@@ -4,7 +4,7 @@
 
 use serde_json::{json, Map, Value};
 use wbs_common::PcmChunk;
-use wbs_plugin::reply::{json_error, loads_obj, qs_int, seg};
+use wbs_plugin::reply::{json_error, loads_obj, qs_int, refused, seg};
 use wbs_plugin::services::{self, FlowInfo};
 use wbs_plugin::{json_reply, Plugin, Reply, RouteResult};
 use wbs_pyshim as py;
@@ -184,6 +184,15 @@ impl Plugin for Mxl {
         "mxl"
     }
 
+    fn start(&self) {
+        // the install profile switches transmit: the arpeggio and the Bit Spitters stop, or play again as left
+        wbs_common::profile::on_change(|old, new| {
+            if old.transmit != new.transmit {
+                crate::spitters::on_transmit(new.transmit);
+            }
+        });
+    }
+
     fn get(&self, path: &str, query: &str) -> Option<RouteResult> {
         let p = path;
         Some(match p {
@@ -228,13 +237,19 @@ impl Plugin for Mxl {
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         match path {
             // Bit Spitter flows (1 / 2 / 4 / 8 / 16 ch): {active, pairs: [{pattern, level_db, tone_hz, ch_b, fault} × pairs]}
-            "/api/arpeggio" => Some(loads_obj(body).map(|m| match crate::arpeggio::post(&m) {
-                Ok(v) => json_reply(&v),
-                Err(e) => json_error(400, &e),
+            "/api/arpeggio" => Some(loads_obj(body).map(|m| match refuse(&m) {
+                Some(r) => r,
+                None => match crate::arpeggio::post(&m) {
+                    Ok(v) => json_reply(&v),
+                    Err(e) => json_error(400, &e),
+                },
             })),
-            p if spitter_size(p).is_some() => Some(loads_obj(body).map(|m| match crate::spitters::post(&spitter_size(p).unwrap(), &m) {
-                Ok(v) => json_reply(&v),
-                Err(e) => json_error(400, &e),
+            p if spitter_size(p).is_some() => Some(loads_obj(body).map(|m| match refuse(&m) {
+                Some(r) => r,
+                None => match crate::spitters::post(&spitter_size(p).unwrap(), &m) {
+                    Ok(v) => json_reply(&v),
+                    Err(e) => json_error(400, &e),
+                },
             })),
             // POD-33 low tone flow (MXL67-3): {hz: 400 | 100}
             "/api/mxl/low_tone" => Some(loads_obj(body).map(|m| {
@@ -247,6 +262,11 @@ impl Plugin for Mxl {
             _ => None,
         }
     }
+}
+
+/// 409 when this body would start a synth and the install profile allows no transmitters (stops always pass).
+fn refuse(body: &Map<String, Value>) -> Option<Reply> {
+    wbs_common::profile::refuse_transmit().filter(|_| crate::spitters::would_start(body)).map(|why| refused(&why))
 }
 
 /// /api/bitspitter/<key> -> key: a size ("8") or an odd rate ("8-44k1"); the older

@@ -1079,6 +1079,8 @@ pub fn status() -> Value {
         "ptp_leader": leader.map(|(gm, domain)| json!({"identity": gm.to_uppercase().replace(':', "-"), "domain": domain})),
         "sap_group": format!("{SAP_GROUP}:{SAP_PORT}"),
         "dry_run": dry_run(),
+        // the install profile: why no transmitter may start now (the XTM keys show the yellow dot alarm), or null
+        "refused": wbs_common::profile::refuse_transmit(),
         // The RTSP responder Bonjour points at, or null: not started yet, dry run or no port.
         "rtsp_port": RTSP.get().copied().flatten(),
         // The ipMXL-67-30-gst streamer: is GStreamer here (the twins need it)?
@@ -1447,6 +1449,11 @@ fn start_tx(st: &mut State, i: usize) {
     if t.running.load(Ordering::Acquire) {
         return;
     }
+    // the install profile's backstop: restores, autostart (WBS_AES67=all) and every other path end here
+    if let Some(why) = wbs_common::profile::refuse_transmit() {
+        *t.error.lock().unwrap() = Some(format!("refused by {why}"));
+        return;
+    }
     if let Some(h) = t.thread.take() {
         let _ = h.join();
     }
@@ -1533,6 +1540,27 @@ fn wanted_on(enabled: Option<bool>, has_name: bool, running: bool) -> Option<boo
         Some(b) => Some(b),
         None if has_name => None,
         None => Some(!running),
+    }
+}
+
+/// Would this POST /api/aes67 body start a transmitter? (`all: true`, or a flow switched or toggled on.) Stops,
+/// renames, quality and routed_from alone do not.
+pub fn would_start(body: &serde_json::Map<String, Value>) -> bool {
+    if let Some(all) = body.get("all").and_then(Value::as_bool) {
+        return all;
+    }
+    let Some(id) = body.get("flow_id").and_then(Value::as_str) else { return false };
+    let running = state().lock().unwrap().txs.iter().find(|t| t.id() == id).is_some_and(|t| t.running.load(Ordering::Acquire));
+    let has_name = body.contains_key("name") || body.get("quality").is_some_and(|q| !q.is_null());
+    wanted_on(body.get("enabled").and_then(Value::as_bool), has_name, running) == Some(true)
+}
+
+/// Would this POST /api/batch body switch the batch on?
+pub fn batch_would_start(body: &serde_json::Map<String, Value>) -> bool {
+    match body.get("active") {
+        Some(Value::Bool(b)) => *b,
+        None | Some(Value::Null) => body.get("quality").is_none_or(Value::is_null) && !services::mxl().batch_active(),
+        Some(_) => false,
     }
 }
 
@@ -1627,6 +1655,7 @@ pub fn batch_status() -> Value {
         "active": services::mxl().batch_active(),
         "running": txs.iter().any(|t| t.running.load(Ordering::Acquire)),
         "dry_run": dry_run(),
+        "refused": wbs_common::profile::refuse_transmit(),
         "flows": txs.iter().map(|t| {
             let s = &t.spec;
             json!({

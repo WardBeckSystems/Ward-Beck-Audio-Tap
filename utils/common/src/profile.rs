@@ -321,6 +321,22 @@ pub fn set(p: Profile) -> Result<bool, String> {
     Ok(restart_needed(&old, &new))
 }
 
+/// Switch the profile in this process only, nothing saved, the watchers told (unit tests of the gated plugins).
+pub fn set_unsaved(p: Profile) {
+    let (old, new) = {
+        let mut l = live().write().unwrap_or_else(|e| e.into_inner());
+        let old = apply(table(l.profile), &l.config.overrides);
+        l.profile = p;
+        l.source = Source::Live;
+        (old, apply(table(p), &l.config.overrides))
+    };
+    if old != new {
+        for w in watchers().lock().unwrap_or_else(|e| e.into_inner()).iter() {
+            w(&old, &new);
+        }
+    }
+}
+
 /// TEST MODE (#11 builds on it): kept in `tap.json`.
 pub fn set_test_mode(on: bool) -> Result<(), String> {
     let (cfg, path) = {

@@ -3,7 +3,7 @@
 //! WBS_AES67 asks for.
 
 use serde_json::Value;
-use wbs_plugin::reply::{json_error, loads_obj};
+use wbs_plugin::reply::{json_error, loads_obj, refused};
 use wbs_plugin::{json_reply, services, Plugin, RouteResult};
 
 struct Aes67;
@@ -14,6 +14,13 @@ impl Plugin for Aes67 {
     }
     fn start(&self) {
         wbs_common::demand::provide("an AES67 transmitter", crate::holds_awake);
+        // the profile turns transmit off live: every transmitter stops (SAP deletions, Bonjour withdrawn)
+        wbs_common::profile::on_change(|old, new| {
+            if old.transmit && !new.transmit {
+                let was = crate::stop_all();
+                wbs_log::info("AES67", &format!("transmit off by the profile: {} stopped", was.len()));
+            }
+        });
         crate::autostart();
     }
     fn get(&self, path: &str, _query: &str) -> Option<RouteResult> {
@@ -26,10 +33,21 @@ impl Plugin for Aes67 {
     }
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         match path {
-            "/api/aes67" => Some((|| Ok(json_reply(&crate::control(&loads_obj(body)?)?)))()),
-            "/api/batch" => Some(loads_obj(body).map(|m| match crate::batch_control(&m) {
-                Ok(v) => json_reply(&v),
-                Err(e) => json_error(400, &e),
+            "/api/aes67" => Some((|| {
+                let m = loads_obj(body)?;
+                if let Some(why) = wbs_common::profile::refuse_transmit().filter(|_| crate::would_start(&m)) {
+                    return Ok(refused(&why));
+                }
+                Ok(json_reply(&crate::control(&m)?))
+            })()),
+            "/api/batch" => Some(loads_obj(body).map(|m| {
+                if let Some(why) = wbs_common::profile::refuse_transmit().filter(|_| crate::batch_would_start(&m)) {
+                    return refused(&why);
+                }
+                match crate::batch_control(&m) {
+                    Ok(v) => json_reply(&v),
+                    Err(e) => json_error(400, &e),
+                }
             })),
             _ => None,
         }
@@ -58,4 +76,46 @@ impl services::Aes67 for Aes67 {
 pub fn plug() {
     wbs_plugin::register(&Aes67);
     services::provide_aes67(Box::new(Aes67));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wbs_common::profile::{self, Profile};
+    use wbs_plugin::Reply;
+
+    fn code(r: Option<RouteResult>) -> u16 {
+        match r {
+            Some(Ok(Reply::Json(s, _))) | Some(Ok(Reply::Empty(s))) | Some(Ok(Reply::Raw(s, _, _))) => s,
+            Some(Ok(Reply::Html(_))) => 200,
+            Some(Err(e)) => panic!("{e}"),
+            None => 404,
+        }
+    }
+
+    #[test]
+    fn listen_refuses_every_start_and_allows_every_stop() {
+        profile::set_unsaved(Profile::Listen);
+        let id = crate::status()["transmitters"][0]["flow_id"].as_str().unwrap().to_string();
+        for body in [r#"{"all": true}"#.to_string(), format!(r#"{{"flow_id": "{id}"}}"#), format!(r#"{{"flow_id": "{id}", "enabled": true}}"#)] {
+            assert_eq!(code(Aes67.post("/api/aes67", &body)), 409, "{body}");
+        }
+        assert_eq!(code(Aes67.post("/api/batch", r#"{"active": true}"#)), 409);
+        assert!(!crate::any_running(), "nothing started");
+        for body in [r#"{"all": false}"#.to_string(), format!(r#"{{"flow_id": "{id}", "enabled": false}}"#), format!(r#"{{"flow_id": "{id}", "name": "Studio"}}"#)] {
+            assert_eq!(code(Aes67.post("/api/aes67", &body)), 200, "{body}");
+        }
+        assert_eq!(code(Aes67.post("/api/batch", r#"{"active": false}"#)), 200);
+        // the engine's backstop: a start that gets past the route (a service call, a restore) is refused too
+        let mut m = serde_json::Map::new();
+        m.insert("flow_id".into(), serde_json::json!(id));
+        m.insert("enabled".into(), serde_json::json!(true));
+        let st = crate::control(&m).unwrap();
+        assert!(!crate::any_running());
+        assert!(st["refused"].as_str().unwrap().contains("listen"));
+        let t = st["transmitters"].as_array().unwrap().iter().find(|t| t["flow_id"] == id.as_str()).unwrap();
+        assert!(t["error"].as_str().unwrap().contains("refused"), "{t}");
+        profile::set_unsaved(Profile::Full);
+        assert!(crate::status()["refused"].is_null());
+    }
 }

@@ -79,6 +79,18 @@ pub fn on_engine_start(base: &str, domain_id: &str) {
     }
 }
 
+/// The profile allows transmitters again (play the song if it was left active) or no longer (stop, `active` kept).
+pub fn on_transmit(allowed: bool) {
+    let Some(o) = OUT.get() else { return };
+    if !allowed {
+        o.stop_worker();
+        o.flow.clear();
+    } else if o.state.lock().unwrap().active {
+        o.flow.ensure_open();
+        o.clone().start_worker();
+    }
+}
+
 /// Hook: the engine stopped.
 pub fn on_engine_stop() {
     if let Some(o) = OUT.get() {
@@ -188,6 +200,7 @@ pub fn status() -> Value {
     let mut v = song_json(&st.song);
     let m = v.as_object_mut().unwrap();
     m.insert("active".into(), json!(st.active));
+    m.insert("refused".into(), json!(wbs_common::profile::refuse_transmit()));
     m.insert("running".into(), json!(o.running()));
     m.insert("flow_id".into(), json!(FLOW_ID));
     m.insert("label".into(), json!(LABEL));
@@ -265,6 +278,10 @@ impl ArpOut {
     }
 
     fn start_worker(self: Arc<Self>) {
+        // the install profile's backstop (the restore at start included): `active` is kept, played when allowed
+        if wbs_common::profile::refuse_transmit().is_some() {
+            return;
+        }
         let mut slot = self.thread.lock().unwrap();
         if slot.as_ref().map(|h| !h.is_finished()).unwrap_or(false) {
             return;

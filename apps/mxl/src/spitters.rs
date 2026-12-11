@@ -125,6 +125,26 @@ pub fn on_engine_start(base: &str, domain_id: &str) {
     }
 }
 
+/// Would this POST body (arpeggio or Bit Spitter) start a synth? Only `active: true`.
+pub fn would_start(body: &Map<String, Value>) -> bool {
+    body.get("active").and_then(Value::as_bool) == Some(true)
+}
+
+/// The install profile switched transmit: off stops every synth (arpeggio and Bit Spitters, `active` kept), on plays
+/// again the ones left active.
+pub fn on_transmit(allowed: bool) {
+    super::arpeggio::on_transmit(allowed);
+    for o in OUTS.get().map(|v| v.as_slice()).unwrap_or_default() {
+        if !allowed {
+            o.stop_worker();
+            o.flow.clear();
+        } else if o.state.lock().unwrap().active {
+            o.flow.ensure_open();
+            o.clone().start_worker();
+        }
+    }
+}
+
 /// Hook: the engine stopped. The synths stop; `active` is kept for the next start.
 pub fn on_engine_stop() {
     super::arpeggio::on_engine_stop();
@@ -194,6 +214,7 @@ impl SpitterOut {
         json!({
             "active": st.active,
             "running": self.running(),
+            "refused": wbs_common::profile::refuse_transmit(),
             "flow_id": self.flow.flow_id,
             "label": self.flow.label,
             "key": self.key,
@@ -243,6 +264,10 @@ impl SpitterOut {
     }
 
     pub(crate) fn start_worker(self: Arc<Self>) {
+        // the install profile's backstop (restores and wake() included): `active` is kept, played when allowed
+        if wbs_common::profile::refuse_transmit().is_some() {
+            return;
+        }
         let mut slot = self.thread.lock().unwrap();
         if slot.as_ref().map(|h| !h.is_finished()).unwrap_or(false) {
             return;
@@ -505,6 +530,15 @@ mod tests {
         let _ = std::fs::remove_dir_all(&p);
         std::fs::create_dir_all(&p).unwrap();
         p.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn only_active_true_is_a_start() {
+        assert!(would_start(&obj(json!({"active": true}))));
+        assert!(would_start(&obj(json!({"active": true, "bpm": 120}))));
+        assert!(!would_start(&obj(json!({"active": false}))));
+        assert!(!would_start(&obj(json!({"bpm": 120}))));
+        assert!(!would_start(&obj(json!({"pairs": [{"pattern": "sine"}]}))));
     }
 
     fn obj(v: Value) -> Map<String, Value> {
