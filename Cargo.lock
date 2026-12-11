@@ -2203,6 +2203,7 @@ dependencies = [
  "serde_json",
  "socket2 0.5.10",
  "wbs-common",
+ "wbs-generators",
  "wbs-log",
  "wbs-net",
  "wbs-plugin",

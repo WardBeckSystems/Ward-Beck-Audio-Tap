@@ -262,6 +262,10 @@ pub trait Aes67: Send + Sync {
     fn control(&self, _body: &Map<String, Value>) -> Result<Value, String> {
         Err("no AES67 transmitters in this TAP".into())
     }
+    /// The song the browser plays (MPRIS "Artist - Title", "" when none): the transmitters' SDP i=, the ANC metadata.
+    fn song(&self) -> String {
+        String::new()
+    }
 }
 slot!(Aes67, aes67, provide_aes67, AES67, NoAes67);
 

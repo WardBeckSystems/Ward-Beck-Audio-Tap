@@ -37,6 +37,9 @@ impl Plugin for Aes67 {
 }
 
 impl services::Aes67 for Aes67 {
+    fn song(&self) -> String {
+        crate::current_song()
+    }
     fn status(&self) -> Value {
         crate::status()
     }

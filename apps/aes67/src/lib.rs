@@ -640,6 +640,18 @@ fn song() -> &'static Mutex<String> {
     S.get_or_init(Default::default)
 }
 
+/// The song now for anyone asking (services::aes67().song()): the watcher's, asked again when over 3 s old.
+pub fn current_song() -> String {
+    static AT: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+    let stale = AT.lock().unwrap().is_none_or(|t| t.elapsed() >= Duration::from_secs(3));
+    if stale {
+        *AT.lock().unwrap() = Some(std::time::Instant::now());
+        let now = now_playing();
+        *song().lock().unwrap() = now;
+    }
+    song().lock().unwrap().clone()
+}
+
 /// The SDP info for a transmitter of `flow` (channels first..first+n), its network quality `q`.
 fn sdp_info(spec: &Spec, q: Quality) -> SdpInfo {
     let desc = services::mxl().describe(&spec.flow);
