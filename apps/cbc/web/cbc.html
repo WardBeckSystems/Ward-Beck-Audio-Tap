@@ -172,7 +172,10 @@ function modHtml(a) {
   if (a.name === "generator") face += `<span class="lamp${running ? " on" : ""}"><i></i>RUN</span>`;
   face += `</div>`;
   if (a.name === "generator") {
-    face += `<div class="keys"><button class="key wide${running ? " on" : ""}" data-run="generator" ${online ? "" : "disabled"}>${running ? "STOP" : "START"}</button></div>`;
+    // POWER: the four applications' containers up or down (start-mxl-demo.sh / docker compose down, POST /api/cbc/stack)
+    const sk = (st && st.stack) || {}, any = APPS.some((x) => up(x.name)), busy = sk.state === "starting" || sk.state === "stopping";
+    face += `<div class="keys"><button class="key${any ? " on" : ""}" data-power="${any ? "off" : "on"}" ${st && !busy ? "" : "disabled"} title="${any ? "POWER: stop the four CBC applications (docker compose down)" : "POWER: start the four CBC applications (start-mxl-demo.sh; the first time it pulls their images)"}">${busy ? "…" : "POWER"}</button>`
+      + `<button class="key${running ? " on" : ""}" data-run="generator" ${online ? "" : "disabled"}>${running ? "STOP" : "START"}</button></div>`;
     face += `<div class="keys"><button class="key panic" data-panic title="Stop the TEST GENERATOR and the FILE PLAYER">PANIC OFF</button></div>`;
     face += ring("audio", "TONE", st && st.audio_pattern, online) + ring("video", "PICTURE", st && st.video_pattern, online);
     face += `<div class="legend">LEVEL dBFS</div><div class="keys">${LEVELS.map((d) => `<button class="key${st && Number(st.level_db) === d ? " on" : ""}" style="width:38px" data-level="${d}" ${online ? "" : "disabled"}>${d}</button>`).join("")}</div>`;
@@ -183,7 +186,12 @@ function modHtml(a) {
       <div class="keys"><button class="key wide" data-stop="player" ${isUp ? "" : "disabled"}>STOP</button></div>`;
   }
   face += `<div class="keys"><button class="key wide${open === a.name ? " on" : ""}" data-open="${a.name}" ${isUp ? "" : "disabled"} title="${esc(a.label)}'s own page, under the rack">OPEN</button></div>`;
-  if (a.name === "generator") face += `<div class="note">${esc(note || (online ? "" : "GENERATOR NOT RUNNING"))}</div>`;
+  if (a.name === "generator") {
+    // while POWER works: its last line; after a failure: why
+    const sk = (st && st.stack) || {}, last = (sk.log || []).slice(-1)[0] || "";
+    const say = sk.state === "starting" || sk.state === "stopping" ? last || sk.state : sk.state === "error" ? "POWER FAILED: " + last : note || (online ? "" : "PRESS POWER");
+    face += `<div class="note" title="${esc((sk.log || []).join("\n"))}">${esc(say)}</div>`;
+  }
   return `<section class="mod" data-app="${a.name}" aria-label="${esc(a.label)}" title="${esc(a.label)} :${a.port} ${isUp ? "up" : "down"}">
     <div class="mod-top"><span>CBC</span><span class="screw"></span><span>${a.port}</span></div>${face}
     <div class="mod-foot">${esc(a.label)}</div></section>`;
@@ -244,6 +252,7 @@ $("#rack").addEventListener("click", (e) => {
   if (d.chk === "restart") {
     if (confirm("RESTART: tear down and rebuild the TAP's audio routing? The sound stops for a moment.")) api("/api/restart", {}).then(probe, (e) => { note = "RESTART: " + e.message; render(); });
   } else if (d.chk) { chkOpen = chkOpen === d.chk ? "" : d.chk; if (chkOpen.startsWith("log:") && !logSeq) pollLog(); render(); }
+  else if (d.power) { note = d.power === "on" ? "POWERING UP…" : "POWERING DOWN…"; act("/api/cbc/stack", { power: d.power === "on" }); }
   else if ("panic" in d) panic();
   else if (d.run) act(st && st.running ? "/api/cbc/pipeline/stop" : "/api/cbc/pipeline/start", {});
   else if (d.start) act("/api/cbc/pipeline/start", { service: d.start });

@@ -11,6 +11,7 @@
 
 // Plugged into the host: routes, services and start-up (plugin.rs).
 pub mod plugin;
+pub mod stack;
 pub use plugin::plug;
 
 use serde_json::{json, Map, Value};
@@ -42,6 +43,7 @@ pub fn api_index() -> Value {
             ep("POST", "/api/cbc/pipeline/stop", json!({"service": "generator | player (optional)"}), "stop it"),
             ep("POST", "/api/cbc/pattern", json!({"target": "video | audio", "pattern": "<name from status.patterns>"}), "set a test pattern"),
             ep("POST", "/api/cbc/audio_level", json!({"level_db": -20}), "output level, dBFS"),
+            ep("POST", "/api/cbc/stack", json!({"power": "true | false"}), "start (start-mxl-demo.sh) or stop (docker compose down) the four applications; status.stack = {state, log}"),
             ep("GET", "/api/cbc/svc/<service>/<path>", Value::Null, "pass-through GET to a service API"),
             ep("POST", "/api/cbc/svc/<service>/<path>", json!({}), "pass-through POST to a service API"),
         ],

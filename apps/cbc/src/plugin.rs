@@ -35,7 +35,9 @@ impl Plugin for Cbc {
             return Some(Ok(json_reply(&crate::api_index())));
         }
         if path == "/api/cbc/status" {
-            return Some(Ok(json_reply(&crate::state())));
+            let mut v = crate::state();
+            v["stack"] = crate::stack::state();
+            return Some(Ok(json_reply(&v)));
         }
         let rest = path.strip_prefix("/api/cbc/svc/")?;
         // GET passthrough to a CBC service API: /api/cbc/svc/<generator|player|webrtc|info>/<path>
@@ -50,6 +52,12 @@ impl Plugin for Cbc {
     }
 
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
+        if path == "/api/cbc/stack" {
+            return Some(loads_obj(body).and_then(|d| {
+                let on = d.get("power").and_then(Value::as_bool).ok_or("{\"power\": true|false}")?;
+                Ok(match crate::stack::power(on) { Ok(v) => json_reply(&v), Err(e) => Reply::Json(409, py::dumps(&json!({"error": e})).into_bytes()) })
+            }));
+        }
         let ours = matches!(path, "/api/cbc/pattern" | "/api/cbc/pipeline/start" | "/api/cbc/pipeline/stop" | "/api/cbc/audio_level")
             || path.starts_with("/api/cbc/svc/");
         ours.then(|| post(path, body))

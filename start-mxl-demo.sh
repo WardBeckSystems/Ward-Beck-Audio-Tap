@@ -20,7 +20,16 @@ fi
 
 echo "=== Starting MXL Demo Containers ==="
 cd "${SCRIPT_DIR}"
-docker compose -f docker-compose.mxl-demo.yml up -d
+mkdir -p /dev/shm/mxl/domain-wbs-test-signals
+# each application on its own (the TAP's POWER, user 2026-12-11: "i cant run them"): an image that cannot be pulled
+# (a registry down) stops only its own application, not the rest
+COMPOSE="docker compose -f docker-compose.mxl-demo.yml"
+$COMPOSE pull --ignore-pull-failures || true
+started=0
+for svc in test-generator file-player mxl-info-gui mediamtx mxl2webrtc; do
+    if $COMPOSE up -d --no-deps "$svc"; then started=$((started + 1)); else echo "!! $svc did not start"; fi
+done
+[ "$started" -gt 0 ] || { echo "nothing started"; exit 1; }
 
 echo ""
 echo "=================================================================="
