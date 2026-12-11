@@ -8,6 +8,7 @@ use wbs_plugin::{json_reply, Plugin, RouteResult};
 struct Logic;
 
 impl Plugin for Logic {
+    wbs_plugin::endpoints!();
     fn name(&self) -> &'static str {
         "logic"
     }

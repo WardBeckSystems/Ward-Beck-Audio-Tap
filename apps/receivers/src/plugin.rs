@@ -13,6 +13,7 @@ use crate::{ams81, SLOTS, TEST_POINT};
 struct Receivers;
 
 impl Plugin for Receivers {
+    wbs_plugin::endpoints!();
     fn name(&self) -> &'static str {
         "receivers"
     }

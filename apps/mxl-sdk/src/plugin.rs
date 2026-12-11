@@ -10,6 +10,7 @@ use wbs_plugin::{json_reply, Plugin, RouteResult};
 struct MxlSdk;
 
 impl Plugin for MxlSdk {
+    wbs_plugin::endpoints!();
     fn name(&self) -> &'static str {
         "mxl-sdk"
     }

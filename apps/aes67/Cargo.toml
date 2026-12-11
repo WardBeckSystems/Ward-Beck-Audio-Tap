@@ -19,3 +19,6 @@ wbs-pyshim.workspace = true
 [dev-dependencies]
 # Tests only: the AoIP listener must read what the transmitter announces.
 wbs-sdp.workspace = true
+
+[build-dependencies]
+wbs-plugin-build.workspace = true

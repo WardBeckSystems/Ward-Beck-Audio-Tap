@@ -8,6 +8,7 @@ use wbs_plugin::{json_reply, Plugin, RouteResult};
 struct Bpm;
 
 impl Plugin for Bpm {
+    wbs_plugin::endpoints!();
     fn name(&self) -> &'static str {
         "bpm"
     }

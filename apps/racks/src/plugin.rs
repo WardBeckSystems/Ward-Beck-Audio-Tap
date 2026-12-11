@@ -7,6 +7,7 @@ use wbs_plugin::{json_reply, Plugin, RouteResult};
 struct RacksPlugin;
 
 impl Plugin for RacksPlugin {
+    wbs_plugin::endpoints!();
     fn name(&self) -> &'static str {
         "racks"
     }

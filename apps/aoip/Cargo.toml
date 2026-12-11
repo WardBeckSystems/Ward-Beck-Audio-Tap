@@ -23,3 +23,6 @@ apkaudio-maclookup = { workspace = true, optional = true }
 # Vendor names for PTP clocks (OUI lookup; downloads its table over HTTPS, so it brings rustls/ring).
 default = ["vendors"]
 vendors = ["dep:apkaudio-maclookup"]
+
+[build-dependencies]
+wbs-plugin-build.workspace = true

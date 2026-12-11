@@ -22,7 +22,7 @@ fn main() {
             continue;
         }
         if in_deps {
-            if let Some(n) = t.split(|c: char| c == '.' || c == ' ' || c == '=').next().filter(|n| n.starts_with("wbs-")) {
+            if let Some(n) = t.split(['.', ' ', '=']).next().filter(|n| n.starts_with("wbs-")) {
                 deps.push(n.to_string());
             }
         }

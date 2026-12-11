@@ -7,6 +7,7 @@ use wbs_plugin::{json_reply, services, Plugin, RouteResult};
 struct InsertsPlugin;
 
 impl Plugin for InsertsPlugin {
+    wbs_plugin::endpoints!();
     fn name(&self) -> &'static str {
         "inserts"
     }

@@ -14,3 +14,6 @@ wbs-plugin.workspace = true
 libc.workspace = true
 wbs-net.workspace = true
 wbs-sys.workspace = true
+
+[build-dependencies]
+wbs-plugin-build.workspace = true

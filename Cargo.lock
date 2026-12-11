@@ -2177,6 +2177,7 @@ dependencies = [
  "wbs-log",
  "wbs-mxl",
  "wbs-plugin",
+ "wbs-plugin-build",
  "wbs-pyshim",
  "wbs-rackio",
 ]
@@ -2192,6 +2193,7 @@ dependencies = [
  "wbs-log",
  "wbs-net",
  "wbs-plugin",
+ "wbs-plugin-build",
  "wbs-pyshim",
  "wbs-sdp",
 ]
@@ -2207,6 +2209,7 @@ dependencies = [
  "wbs-log",
  "wbs-net",
  "wbs-plugin",
+ "wbs-plugin-build",
  "wbs-sdp",
  "wbs-sys",
 ]
@@ -2224,6 +2227,7 @@ dependencies = [
  "wbs-log",
  "wbs-net",
  "wbs-plugin",
+ "wbs-plugin-build",
  "wbs-pyshim",
  "wbs-sys",
 ]
@@ -2236,6 +2240,7 @@ dependencies = [
  "wbs-common",
  "wbs-log",
  "wbs-plugin",
+ "wbs-plugin-build",
 ]
 
 [[package]]
@@ -2246,6 +2251,7 @@ dependencies = [
  "wbs-common",
  "wbs-log",
  "wbs-plugin",
+ "wbs-plugin-build",
 ]
 
 [[package]]
@@ -2257,6 +2263,7 @@ dependencies = [
  "wbs-log",
  "wbs-mxl",
  "wbs-plugin",
+ "wbs-plugin-build",
 ]
 
 [[package]]
@@ -2268,6 +2275,7 @@ dependencies = [
  "wbs-common",
  "wbs-log",
  "wbs-plugin",
+ "wbs-plugin-build",
  "wbs-pyshim",
 ]
 
@@ -2279,6 +2287,7 @@ dependencies = [
  "wbs-log",
  "wbs-mxl",
  "wbs-plugin",
+ "wbs-plugin-build",
  "wbs-pyshim",
  "wbs-rackio",
 ]
@@ -2299,6 +2308,7 @@ dependencies = [
  "wbs-log",
  "wbs-mxl",
  "wbs-plugin",
+ "wbs-plugin-build",
  "wbs-pyshim",
  "wbs-rackio",
 ]
@@ -2311,6 +2321,7 @@ dependencies = [
  "wbs-common",
  "wbs-log",
  "wbs-plugin",
+ "wbs-plugin-build",
  "wbs-pyshim",
 ]
 
@@ -2327,6 +2338,7 @@ dependencies = [
  "wbs-log",
  "wbs-net",
  "wbs-plugin",
+ "wbs-plugin-build",
  "wbs-sdp",
  "wbs-sys",
 ]
@@ -2339,6 +2351,7 @@ dependencies = [
  "wbs-common",
  "wbs-log",
  "wbs-plugin",
+ "wbs-plugin-build",
  "wbs-sdp",
 ]
 
@@ -2350,6 +2363,7 @@ dependencies = [
  "wbs-log",
  "wbs-mxl",
  "wbs-plugin",
+ "wbs-plugin-build",
  "wbs-pyshim",
  "wbs-rackio",
 ]
@@ -2366,6 +2380,7 @@ dependencies = [
  "wbs-common",
  "wbs-log",
  "wbs-plugin",
+ "wbs-plugin-build",
  "wbs-pyshim",
  "wbs-sys",
 ]
@@ -2378,6 +2393,7 @@ dependencies = [
  "wbs-common",
  "wbs-log",
  "wbs-plugin",
+ "wbs-plugin-build",
  "wbs-pyshim",
  "wbs-sys",
 ]
@@ -2409,6 +2425,7 @@ dependencies = [
  "wbs-log",
  "wbs-net",
  "wbs-plugin",
+ "wbs-plugin-build",
  "wbs-sys",
 ]
 
@@ -2423,6 +2440,7 @@ dependencies = [
  "wbs-log",
  "wbs-net",
  "wbs-plugin",
+ "wbs-plugin-build",
  "wbs-sdp",
 ]
 
@@ -2435,6 +2453,7 @@ dependencies = [
  "wbs-common",
  "wbs-log",
  "wbs-plugin",
+ "wbs-plugin-build",
 ]
 
 [[package]]
@@ -2450,6 +2469,7 @@ dependencies = [
  "wbs-log",
  "wbs-net",
  "wbs-plugin",
+ "wbs-plugin-build",
  "wbs-sdp",
 ]
 
@@ -2465,6 +2485,7 @@ dependencies = [
  "wbs-log",
  "wbs-net",
  "wbs-plugin",
+ "wbs-plugin-build",
  "wbs-sdp",
 ]
 
@@ -2476,6 +2497,7 @@ dependencies = [
  "wbs-common",
  "wbs-log",
  "wbs-plugin",
+ "wbs-plugin-build",
  "wbs-pyshim",
 ]
 
@@ -2495,6 +2517,7 @@ dependencies = [
  "wbs-common",
  "wbs-log",
  "wbs-plugin",
+ "wbs-plugin-build",
 ]
 
 [[package]]
@@ -2507,6 +2530,7 @@ dependencies = [
  "wbs-log",
  "wbs-mxl",
  "wbs-plugin",
+ "wbs-plugin-build",
  "wbs-rackio",
 ]
 
@@ -2562,6 +2586,7 @@ dependencies = [
  "serde_json",
  "wbs-log",
  "wbs-plugin",
+ "wbs-plugin-build",
 ]
 
 [[package]]
@@ -2591,6 +2616,7 @@ dependencies = [
  "wbs-mxl",
  "wbs-net",
  "wbs-plugin",
+ "wbs-plugin-build",
  "wbs-pyshim",
  "wbs-sys",
 ]
@@ -2604,6 +2630,7 @@ dependencies = [
  "wbs-common",
  "wbs-log",
  "wbs-plugin",
+ "wbs-plugin-build",
 ]
 
 [[package]]
@@ -2618,6 +2645,7 @@ dependencies = [
  "wbs-common",
  "wbs-log",
  "wbs-plugin",
+ "wbs-plugin-build",
  "wbs-pyshim",
 ]
 
@@ -2629,6 +2657,7 @@ dependencies = [
  "wbs-common",
  "wbs-log",
  "wbs-plugin",
+ "wbs-plugin-build",
  "wbs-pyshim",
 ]
 
@@ -2641,6 +2670,7 @@ dependencies = [
  "wbs-generators",
  "wbs-log",
  "wbs-plugin",
+ "wbs-plugin-build",
  "wbs-pyshim",
  "wbs-sys",
 ]
@@ -2653,6 +2683,7 @@ dependencies = [
  "wbs-common",
  "wbs-log",
  "wbs-plugin",
+ "wbs-plugin-build",
  "wbs-pyshim",
 ]
 
@@ -2667,6 +2698,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "wbs-plugin-build"
+version = "26.12.7"
+
+[[package]]
 name = "wbs-pods"
 version = "26.12.7"
 dependencies = [
@@ -2674,6 +2709,7 @@ dependencies = [
  "wbs-log",
  "wbs-mxl",
  "wbs-plugin",
+ "wbs-plugin-build",
  "wbs-pyshim",
  "wbs-rackio",
 ]
@@ -2686,6 +2722,7 @@ dependencies = [
  "wbs-log",
  "wbs-mxl",
  "wbs-plugin",
+ "wbs-plugin-build",
  "wbs-pyshim",
  "wbs-rackio",
 ]
@@ -2716,6 +2753,7 @@ dependencies = [
  "wbs-log",
  "wbs-mxl",
  "wbs-plugin",
+ "wbs-plugin-build",
  "wbs-pyshim",
  "wbs-rackio",
 ]
@@ -2730,6 +2768,7 @@ dependencies = [
  "wbs-log",
  "wbs-mxl",
  "wbs-plugin",
+ "wbs-plugin-build",
  "wbs-pyshim",
  "wbs-sys",
 ]
@@ -2743,6 +2782,7 @@ dependencies = [
  "wbs-log",
  "wbs-mxl",
  "wbs-plugin",
+ "wbs-plugin-build",
  "wbs-rackio",
 ]
 
@@ -2758,6 +2798,7 @@ dependencies = [
  "wbs-common",
  "wbs-log",
  "wbs-plugin",
+ "wbs-plugin-build",
 ]
 
 [[package]]
@@ -2769,6 +2810,7 @@ dependencies = [
  "wbs-log",
  "wbs-mxl",
  "wbs-plugin",
+ "wbs-plugin-build",
  "wbs-pyshim",
  "wbs-rackio",
 ]
@@ -2781,6 +2823,7 @@ dependencies = [
  "wbs-log",
  "wbs-mxl",
  "wbs-plugin",
+ "wbs-plugin-build",
  "wbs-pyshim",
  "wbs-rackio",
 ]
@@ -2792,6 +2835,7 @@ dependencies = [
  "serde_json",
  "wbs-log",
  "wbs-plugin",
+ "wbs-plugin-build",
 ]
 
 [[package]]
@@ -2812,6 +2856,7 @@ dependencies = [
  "wbs-inserts",
  "wbs-log",
  "wbs-plugin",
+ "wbs-plugin-build",
 ]
 
 [[package]]
@@ -2822,6 +2867,7 @@ dependencies = [
  "wbs-log",
  "wbs-mxl",
  "wbs-plugin",
+ "wbs-plugin-build",
  "wbs-pyshim",
  "wbs-rackio",
 ]
@@ -2842,6 +2888,7 @@ dependencies = [
  "wbs-common",
  "wbs-log",
  "wbs-plugin",
+ "wbs-plugin-build",
  "wbs-watermark",
 ]
 

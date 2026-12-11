@@ -408,8 +408,6 @@ pub fn wbs_test_signals_domain_id() -> String {
     wbs_uuid(0, wbs_host_ip())
 }
 
-/// One copy of a flow: (domain key, domain id, domain label, depth, def domain_id, grouphint).
-
 #[doc(hidden)]
 pub struct Maps {
     pub hdr_w: *mut u8,

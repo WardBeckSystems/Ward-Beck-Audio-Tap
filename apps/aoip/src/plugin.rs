@@ -9,6 +9,7 @@ use wbs_plugin::{json_reply, services, Plugin, RouteResult};
 struct Aoip;
 
 impl Plugin for Aoip {
+    wbs_plugin::endpoints!();
     fn name(&self) -> &'static str {
         "aoip"
     }

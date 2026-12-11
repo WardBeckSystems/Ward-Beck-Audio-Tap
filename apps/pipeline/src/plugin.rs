@@ -12,6 +12,7 @@ pub fn full() -> Value {
 }
 
 impl Plugin for Pipeline {
+    wbs_plugin::endpoints!();
     fn name(&self) -> &'static str {
         "pipeline"
     }

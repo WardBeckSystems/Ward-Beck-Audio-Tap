@@ -10,6 +10,7 @@ use wbs_pyshim as py;
 struct Hardware;
 
 impl Plugin for Hardware {
+    wbs_plugin::endpoints!();
     fn name(&self) -> &'static str {
         "hardware"
     }

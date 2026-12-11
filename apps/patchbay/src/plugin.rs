@@ -168,6 +168,7 @@ const POSTS: [&str; 11] = [
 ];
 
 impl Plugin for Patchbay {
+    wbs_plugin::endpoints!();
     fn name(&self) -> &'static str {
         "patchbay"
     }

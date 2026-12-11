@@ -40,6 +40,7 @@ use std::time::{Duration, Instant};
 use wbs_common::{self as util, PcmChunk};
 
 
+/// One copy of a flow: (domain key, domain id, domain label, depth, def domain_id, grouphint).
 type FlowCopy = (String, String, String, u64, String, String);
 
 /// A flow published in several domains (the Tap cross-publishes its Test Signals into domain_1,

@@ -7,6 +7,7 @@ use wbs_plugin::{json_reply, Plugin, Reply, RouteResult};
 struct Diagnostics;
 
 impl Plugin for Diagnostics {
+    wbs_plugin::endpoints!();
     fn name(&self) -> &'static str {
         "diagnostics"
     }

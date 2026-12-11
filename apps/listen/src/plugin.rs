@@ -10,6 +10,7 @@ use wbs_pyshim as py;
 struct Listen;
 
 impl Plugin for Listen {
+    wbs_plugin::endpoints!();
     fn name(&self) -> &'static str {
         "listen"
     }

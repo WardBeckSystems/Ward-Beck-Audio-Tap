@@ -13,6 +13,7 @@ use wbs_plugin::{json_reply, Plugin, RouteResult};
 struct Setup;
 
 impl Plugin for Setup {
+    wbs_plugin::endpoints!();
     fn name(&self) -> &'static str {
         "setup"
     }

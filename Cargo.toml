@@ -63,6 +63,7 @@ wbs-pyshim = { path = "utils/pyshim" }
 wbs-net = { path = "utils/net" }
 wbs-rackio = { path = "utils/rackio" }
 wbs-sdp = { path = "utils/sdp" }
+wbs-plugin-build = { path = "utils/plugin-build" }
 # the contract
 wbs-plugin = { path = "plugin" }
 # applications

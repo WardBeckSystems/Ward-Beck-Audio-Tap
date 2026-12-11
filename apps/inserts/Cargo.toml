@@ -11,3 +11,6 @@ serde_json.workspace = true
 wbs-log.workspace = true
 wbs-plugin.workspace = true
 wbs-insert-dsp.workspace = true
+
+[build-dependencies]
+wbs-plugin-build.workspace = true

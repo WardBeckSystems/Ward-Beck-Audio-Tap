@@ -8,6 +8,7 @@ use wbs_plugin::{json_reply, Plugin, RouteResult};
 struct Watermark;
 
 impl Plugin for Watermark {
+    wbs_plugin::endpoints!();
     fn name(&self) -> &'static str {
         "watermark"
     }

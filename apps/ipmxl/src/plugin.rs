@@ -9,6 +9,7 @@ use wbs_plugin::{json_reply, Plugin, RouteResult};
 struct Ipmxl;
 
 impl Plugin for Ipmxl {
+    wbs_plugin::endpoints!();
     fn name(&self) -> &'static str {
         "ipmxl"
     }

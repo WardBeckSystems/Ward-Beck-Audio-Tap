@@ -16,3 +16,6 @@ wbs-common.workspace = true
 wbs-log.workspace = true
 wbs-plugin.workspace = true
 wbs-watermark.workspace = true
+
+[build-dependencies]
+wbs-plugin-build.workspace = true

@@ -23,6 +23,7 @@ fn cbc_post_reply(url: &str, payload: &Value) -> Reply {
 }
 
 impl Plugin for Cbc {
+    wbs_plugin::endpoints!();
     fn name(&self) -> &'static str {
         "cbc"
     }

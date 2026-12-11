@@ -1,0 +1,9 @@
+[package]
+name = "wbs-plugin-build"
+description = "Shell library for a plugin crate's build.rs: its own endpoint catalogue (the /api paths its get() / post() answer), read from its own sources"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]

@@ -18,3 +18,6 @@ wbs-sdp.workspace = true
 wbs-sys.workspace = true
 tiny_http.workspace = true
 ureq.workspace = true
+
+[build-dependencies]
+wbs-plugin-build.workspace = true

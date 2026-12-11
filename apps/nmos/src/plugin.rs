@@ -8,6 +8,7 @@ use wbs_plugin::{json_reply, services, Plugin, RouteResult};
 struct Nmos;
 
 impl Plugin for Nmos {
+    wbs_plugin::endpoints!();
     fn name(&self) -> &'static str {
         "nmos"
     }

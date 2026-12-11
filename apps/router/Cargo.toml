@@ -13,3 +13,6 @@ wbs-log.workspace = true
 wbs-plugin.workspace = true
 wbs-mxl.workspace = true
 wbs-rackio.workspace = true
+
+[build-dependencies]
+wbs-plugin-build.workspace = true

@@ -17,3 +17,6 @@ wbs-plugin.workspace = true
 # MIDI in and out on every system (ALSA sequencer on Linux: libasound2-dev to build, libasound2 to run; CoreMIDI;
 # WinMM)
 midir = "0.11"
+
+[build-dependencies]
+wbs-plugin-build.workspace = true

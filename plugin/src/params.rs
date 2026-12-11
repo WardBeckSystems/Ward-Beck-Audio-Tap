@@ -403,6 +403,9 @@ impl Plugin for Params {
             std::thread::Builder::new().name("params".into()).spawn(run).ok();
         }
     }
+    fn endpoints(&self) -> Vec<crate::Endpoint> {
+        crate::Endpoint::of(&[("/api/params", true, true), ("/api/plugins", true, false)])
+    }
     fn get(&self, path: &str, query: &str) -> Option<RouteResult> {
         match path {
             // every plugin, its endpoints and its devices (the registry's own catalogue)

@@ -180,6 +180,7 @@ fn graph() -> RouteResult {
 }
 
 impl Plugin for Mxl {
+    wbs_plugin::endpoints!();
     fn name(&self) -> &'static str {
         "mxl"
     }

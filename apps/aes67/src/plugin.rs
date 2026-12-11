@@ -9,6 +9,7 @@ use wbs_plugin::{json_reply, services, Plugin, RouteResult};
 struct Aes67;
 
 impl Plugin for Aes67 {
+    wbs_plugin::endpoints!();
     fn name(&self) -> &'static str {
         "aes67"
     }

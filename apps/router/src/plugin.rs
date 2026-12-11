@@ -13,6 +13,7 @@ impl wbs_plugin::services::Router for RouterPlugin {
 }
 
 impl Plugin for RouterPlugin {
+    wbs_plugin::endpoints!();
     fn name(&self) -> &'static str {
         "router"
     }

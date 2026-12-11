@@ -14,3 +14,6 @@ wbs-pyshim.workspace = true
 wbs-insert-dsp.workspace = true
 wbs-mxl.workspace = true
 wbs-rackio.workspace = true
+
+[build-dependencies]
+wbs-plugin-build.workspace = true

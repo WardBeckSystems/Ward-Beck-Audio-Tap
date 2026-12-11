@@ -11,3 +11,6 @@ wbs-plugin.workspace = true
 wbs-log.workspace = true
 wbs-common.workspace = true
 serde_json.workspace = true
+
+[build-dependencies]
+wbs-plugin-build.workspace = true
