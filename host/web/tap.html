@@ -109,6 +109,7 @@
   .tray-actions { display:flex; align-items:center; gap:14px; }
   .tray-actions a { color: var(--led-green); text-decoration:none; font-weight:700; }
   .tray .reset-report { flex-basis:100%; }
+  .cbc-rack { display:block; width:100%; height:600px; border:0; background:transparent; }
   .ctrl-lock.holding { color: var(--led-green); border-color: var(--led-green); }
   @media (max-width: 560px) {
     .pick-now { flex-wrap: wrap; }
@@ -168,6 +169,14 @@
         </div>
         <div class="reset-report" id="resetReport" hidden></div>
       </div>
+    </div>
+
+    <!-- the CBC tone generators: a rack of red modules, one per application of the CBC test stack (apps/cbc web/cbc.html;
+         user, 2026-12-11: "from the audio tap I would like a module that is red dedicated to the CBC tone gens",
+         "One module per application", "this is only in the tap", "there should be a rack here") -->
+    <div>
+      <div class="pick-group-title">The rack · live checks · CBC tone generators · <a href="/CBC" style="color:inherit">/CBC</a></div>
+      <iframe class="cbc-rack" src="/CBC?embed" title="The TAP's rack: its live checks and the CBC tone generators"></iframe>
     </div>
   </div>
 
