@@ -20,6 +20,7 @@ wbs-common.workspace = true
 wbs-pyshim.workspace = true
 wbs-plugin.workspace = true
 wbs-mxl.workspace = true
+wbs-mxl-sdk.workspace = true
 wbs-patchbay.workspace = true
 wbs-receivers.workspace = true
 wbs-aoip.workspace = true

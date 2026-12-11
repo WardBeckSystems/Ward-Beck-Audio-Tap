@@ -385,7 +385,8 @@ answers with an inert default, so any application can be left out of a build.
 | Application | Routes | Offers |
 |---|---|---|
 | `apps/patchbay` | `/api/status`, sources, routes, test tone, Bit Buddy, Reset All, restart | the TAP buses, sources and meters |
-| `apps/mxl` | `/api/mxl*` (rings, waveform, binary `/pcm`, levels, slice), `/api/bitspitters`, `/api/bitspitter/<1·2·4·8·16>` | the MXL / EBU DMF shared-memory data plane |
+| `apps/mxl` | `/api/mxl*` (rings, waveform, binary `/pcm`, levels, slice), `/api/bitspitters`, `/api/bitspitter/<1·2·4·8·16>` | the MXL / EBU DMF shared-memory data plane: the **WBS reader and writer** |
+| `apps/mxl-sdk` | `/api/mxlsdk` (`reader` WBS/MXL, `writer`, `flows`), `/api/mxlsdk/compare?flow=` | the **MXL reader and writer**: the official MXL SDK (submodule `MXL-SDK` = github.com/dmf-mxl/mxl, untouched; `linux/build-mxl-sdk.sh` builds libmxl, loaded at run time, `WBS_MXL_SO` overrides). Either reader in play; the MXL writer copies the engine's flows into `domain-wbs-mxl-sdk`; compare reads one flow through both |
 | `apps/receivers` | `/api/testpoint`, `/api/receiver` | the test point and the network / MoIP receivers |
 | `apps/aoip` | `/api/aoip*` | SAP / SDP, SIP, the PTP sniffer and the PTP leader |
 | `apps/aes67` | `/api/aes67` | AES67 transmitters (RTP + SAP + RAVENNA per flow; the Bit Spitter set on .11–.15, its 16 ch at 125 µs and as 2 × 8 on .16–.18, its 44.1 / 88.2 / 96 kHz flows on .19–.21, its 8-channel arpeggio song (`/api/arpeggio`: a 4-bar × 4-octave note roll per channel) on .22; every one GOOD / BAD / UGLY; each mirrored by an ipMXL-67-30-gst twin on .101–.122) |

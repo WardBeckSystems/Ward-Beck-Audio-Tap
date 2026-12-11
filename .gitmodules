@@ -64,3 +64,6 @@
 [submodule "modules/CLD.WBSps.ca"]
 	path = modules/CLD.WBSps.ca
 	url = https://github.com/WardBeckSystems/CLD.WBSps.ca.git
+[submodule "MXL-SDK"]
+	path = MXL-SDK
+	url = https://github.com/dmf-mxl/mxl.git

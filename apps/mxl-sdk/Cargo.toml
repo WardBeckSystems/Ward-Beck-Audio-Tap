@@ -1,0 +1,22 @@
+[package]
+name = "wbs-mxl-sdk"
+description = "The MXL reader and writer: the official MXL SDK (submodule MXL-SDK, github.com/dmf-mxl/mxl) as it is, beside the WBS reader and writer (apps/mxl)"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[lib]
+name = "wbs_mxl_sdk"
+
+[dependencies]
+serde_json.workspace = true
+wbs-common.workspace = true
+wbs-log.workspace = true
+wbs-plugin.workspace = true
+
+# The SDK's own Rust bindings, untouched: libmxl is loaded at run time (linux/build-mxl-sdk.sh builds it into
+# MXL-SDK/build/Linux-Clang-Release/lib), so the Tap builds without it. Not on Windows: the SDK builds for Linux
+# and macOS only.
+[target.'cfg(unix)'.dependencies]
+mxl = { path = "../../MXL-SDK/rust/mxl", features = ["mxl-not-built"] }

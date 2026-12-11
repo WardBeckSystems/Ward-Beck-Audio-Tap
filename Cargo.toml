@@ -26,7 +26,8 @@ members = [
     "modules/NMOS-IS-07.WBSps.ca/rust",
 ]
 # Submodule crates keep their own workspaces and tests.
-exclude = ["PTP", "Generators", "Watermark", "mxl-hands-on"]
+# MXL-SDK: the official MXL SDK (github.com/dmf-mxl/mxl), kept as it is; apps/mxl-sdk uses its Rust bindings.
+exclude = ["PTP", "Generators", "Watermark", "mxl-hands-on", "MXL-SDK"]
 resolver = "2"
 
 [workspace.package]
@@ -65,6 +66,8 @@ wbs-sdp = { path = "utils/sdp" }
 wbs-plugin = { path = "plugin" }
 # applications
 wbs-mxl = { path = "apps/mxl" }
+# the MXL reader and writer: the official SDK (MXL-SDK) beside the WBS one above
+wbs-mxl-sdk = { path = "apps/mxl-sdk" }
 wbs-patchbay = { path = "apps/patchbay" }
 wbs-receivers = { path = "apps/receivers" }
 wbs-aoip = { path = "apps/aoip", default-features = false }

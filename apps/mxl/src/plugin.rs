@@ -259,7 +259,17 @@ fn spitter_size(path: &str) -> Option<String> {
     (!k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')).then(|| k.to_string())
 }
 
+/// A flow this engine does not write, read by the MXL reader (the official SDK) when that one is in play.
+fn sdk_reads(eng: &MxlEngine, flow_id: &str) -> bool {
+    eng.flow(flow_id).is_none() && services::mxl_sdk().reader_in_play()
+}
+
 fn flow_info_in(eng: &MxlEngine, flow_id: &str) -> Option<FlowInfo> {
+    if sdk_reads(eng, flow_id) {
+        if let Some(i) = services::mxl_sdk().flow_info(flow_id) {
+            return Some(i);
+        }
+    }
     if let Some(f) = eng.flow(flow_id) {
         return Some(FlowInfo {
             flow_id: f.flow_id.clone(),
@@ -283,6 +293,9 @@ fn flow_info_in(eng: &MxlEngine, flow_id: &str) -> Option<FlowInfo> {
 }
 
 fn write_head_in(eng: &MxlEngine, flow_id: &str) -> Option<usize> {
+    if sdk_reads(eng, flow_id) {
+        return services::mxl_sdk().write_head(flow_id);
+    }
     match eng.flow(flow_id) {
         Some(f) => Some(f.write_head()),
         None => eng.external_flow(flow_id)?.write_head(),
@@ -290,6 +303,9 @@ fn write_head_in(eng: &MxlEngine, flow_id: &str) -> Option<usize> {
 }
 
 fn read_planar_in(eng: &MxlEngine, flow_id: &str, start: usize, count: usize) -> Vec<Vec<f32>> {
+    if sdk_reads(eng, flow_id) {
+        return services::mxl_sdk().read_planar(flow_id, start, count);
+    }
     match eng.flow(flow_id) {
         Some(f) => f.read_planar(start, count),
         None => eng.external_flow(flow_id).map(|f| f.read_planar(start, count)).unwrap_or_default(),
@@ -340,6 +356,9 @@ impl services::Mxl for Mxl {
         write_head_in(engine(), flow_id)
     }
     fn write_index(&self, flow_id: &str) -> Option<u64> {
+        if sdk_reads(engine(), flow_id) {
+            return services::mxl_sdk().write_index(flow_id);
+        }
         match engine().flow(flow_id) {
             Some(_) => None,
             None => engine().external_flow(flow_id)?.write_index(),
@@ -347,6 +366,18 @@ impl services::Mxl for Mxl {
     }
     fn read_planar(&self, flow_id: &str, start: usize, count: usize) -> Vec<Vec<f32>> {
         read_planar_in(engine(), flow_id, start, count)
+    }
+    fn wbs_write_head(&self, flow_id: &str) -> Option<usize> {
+        match engine().flow(flow_id) {
+            Some(f) => Some(f.write_head()),
+            None => engine().external_flow(flow_id)?.write_head(),
+        }
+    }
+    fn wbs_read_planar(&self, flow_id: &str, start: usize, count: usize) -> Vec<Vec<f32>> {
+        match engine().flow(flow_id) {
+            Some(f) => f.read_planar(start, count),
+            None => engine().external_flow(flow_id).map(|f| f.read_planar(start, count)).unwrap_or_default(),
+        }
     }
     fn flow_pcm(&self, flow_id: &str, since: i64, max_frames: usize) -> Option<PcmChunk> {
         engine().get_flow_pcm(flow_id, since, max_frames)

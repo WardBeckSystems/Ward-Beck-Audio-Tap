@@ -106,6 +106,14 @@ pub trait Mxl: Send + Sync {
     fn master_head(&self) -> (usize, u64) {
         (0, 0)
     }
+    /// The WBS reader itself, whichever reader is in play (the MXL reader's compare): the head as a ring position.
+    fn wbs_write_head(&self, _flow_id: &str) -> Option<usize> {
+        None
+    }
+    /// The WBS reader itself, whichever reader is in play.
+    fn wbs_read_planar(&self, _flow_id: &str, _start: usize, _count: usize) -> Vec<Vec<f32>> {
+        Vec::new()
+    }
     /// The Bit Spitter batch's synths (crate::batch::FLOWS) on / off.
     fn set_batch(&self, _on: bool) {}
     /// Are the batch's synths playing?
@@ -121,6 +129,29 @@ pub trait Mxl: Send + Sync {
     }
 }
 slot!(Mxl, mxl, provide_mxl, MXL, NoMxl);
+
+/// The MXL reader and writer (apps/mxl-sdk): the official MXL SDK (submodule MXL-SDK, github.com/dmf-mxl/mxl) as it
+/// is, beside the WBS reader and writer (apps/mxl). Which reader is in play is its switch: the WBS engine asks
+/// `reader_in_play()` and hands a flow it does not write itself to this reader when it answers true.
+pub trait MxlSdk: Send + Sync {
+    /// Is the MXL reader in play (else the WBS reader)?
+    fn reader_in_play(&self) -> bool {
+        false
+    }
+    fn flow_info(&self, _flow_id: &str) -> Option<FlowInfo> {
+        None
+    }
+    fn write_head(&self, _flow_id: &str) -> Option<usize> {
+        None
+    }
+    fn write_index(&self, _flow_id: &str) -> Option<u64> {
+        None
+    }
+    fn read_planar(&self, _flow_id: &str, _start: usize, _count: usize) -> Vec<Vec<f32>> {
+        Vec::new()
+    }
+}
+slot!(MxlSdk, mxl_sdk, provide_mxl_sdk, MXL_SDK, NoMxlSdk);
 
 /// Patchbay (apps/patchbay): the TAP buses, routes, sources and their meters.
 pub trait Patchbay: Send + Sync {
