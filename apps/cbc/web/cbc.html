@@ -12,7 +12,7 @@
 <style>
   :root {
     --rack: #0a0b0d; --rail: #1b1d21; --face-hi: #b3241c; --face: #9a1c15; --face-lo: #6c120d; --edge: #3c0806;
-    --ink: #fff4ef; --ink-2: #f3c6bd; --well: #120302; --led-on: #ff3b2f; --led-off: #3b0b08; --up: #9dff3a; --up-off: #17300c;
+    --ink: #fff4ef; --ink-2: #f3c6bd; --well: #120302; --led-on: #ff3b2f; --rc-blue: #2e8cff; --led-off: #3b0b08; --up: #9dff3a; --up-off: #17300c;
     --font: "Helvetica Neue", Helvetica, Arial, sans-serif; --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -39,6 +39,10 @@
     font: 700 12px/1.25 var(--mono); color: var(--led-on); text-shadow: 0 0 4px rgba(255,59,47,0.8); text-transform: uppercase;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .screen.dim { color: #5a1510; text-shadow: none; }
+  /* the CBC modules' screens in Radio-Canada blue (user, 2026-12-11: "all the text in these boxes should be radio
+     canada blue"); the live checks keep red */
+  .mod:not(.chk) .screen { color: var(--rc-blue); text-shadow: 0 0 4px rgba(46,140,255,0.8); }
+  .mod:not(.chk) .screen.dim { color: #123a6e; text-shadow: none; }
   .legend { font: 800 10px var(--font); letter-spacing: 1.5px; text-align: center; color: var(--ink-2); margin-bottom: -6px; }
   .keys { display: flex; gap: 8px; justify-content: center; }
   /* square keys, the lamp in the key */

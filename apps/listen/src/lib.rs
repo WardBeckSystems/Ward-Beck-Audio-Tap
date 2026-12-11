@@ -316,6 +316,37 @@ pub fn inputs() -> Vec<Value> {
     out
 }
 
+/// What the machine plays out: the monitor of every real speaker / headphone sink (alsa_output.*, Bluetooth
+/// bluez_output.*), with its live level. Picking one meters what that output is playing (user, 2026-12-11: "this
+/// should also have the speaker output and all the bluetooth, the stuff connected to the user's machine that we can
+/// tap"). A Bluetooth device shows up here and under inputs once it is connected (paired alone has no audio node).
+pub fn outputs() -> Vec<Value> {
+    let meters = tap().source_meters();
+    let mut out = Vec::new();
+    for s in tap().available_sources() {
+        let n = s.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+        if let Some(v) = output_entry(&n, s.get("description"), &meters, |x| tap().is_virtual_sink(x)) {
+            out.push(v);
+        }
+    }
+    out
+}
+
+/// One output row for source `n`, or None if `n` is not the monitor of a real speaker / Bluetooth sink.
+pub(crate) fn output_entry(n: &str, desc: Option<&Value>, meters: &Value, is_virtual: impl Fn(&str) -> bool) -> Option<Value> {
+    let sink = n.strip_suffix(".monitor")?;
+    let bluetooth = sink.starts_with("bluez_output.");
+    if !(bluetooth || sink.starts_with("alsa_output.")) || is_virtual(sink) {
+        return None;
+    }
+    let label = match desc.and_then(Value::as_str) {
+        Some(d) if !d.is_empty() => d.strip_prefix("Monitor of ").unwrap_or(d).to_string(),
+        _ => sink.to_string(),
+    };
+    let db = meters.get(n).and_then(|m| m.get("db")).cloned().unwrap_or(json!(-60.0));
+    Some(json!({"name": n, "label": label, "db": db, "bluetooth": bluetooth}))
+}
+
 /// Sink a stream with app key `key` should be on for the current pick.
 fn wanted_sink<'a>(app: &Value, input: &Option<String>, key: &str, speakers: &'a str) -> &'a str {
     if input.as_deref().map(|s| !s.is_empty()).unwrap_or(false) {
@@ -365,11 +396,12 @@ pub fn state() -> Value {
         p.insert("input".into(), m.input.clone().map(Value::String).unwrap_or(Value::Null));
         Value::Object(p)
     };
-    json!({"apps": apps(), "inputs": inputs(), "pick": pick})
+    json!({"apps": apps(), "inputs": inputs(), "outputs": outputs(), "pick": pick})
 }
 
 /// POST /api/listen body; false if {input} names an unknown source.
-/// {app: key|null} meters desktop audio, {input: source} meters a sound card input.
+/// {app: key|null} meters desktop audio, {input: source} meters a sound card input or (a `.monitor` from
+/// `outputs`) what a speaker / Bluetooth output is playing.
 pub fn listen(data: &Value) -> bool {
     match data.get("input") {
         Some(inp) if truthy(inp) => {
@@ -439,6 +471,23 @@ mod tests {
         let wins = vec![(5, "Terminal".to_string()), (5, "Spotify Premium".to_string()), (9, "Other".to_string())];
         assert_eq!(pick_title(&[3, 5, 9], &wins), "Spotify Premium");
         assert_eq!(pick_title(&[3], &wins), "");
+    }
+
+    #[test]
+    fn outputs_are_real_speaker_and_bluetooth_monitors() {
+        let m = json!({"alsa_output.pci-0.hdmi.monitor": {"db": -12.5}});
+        let out = |n: &str, d: Option<&Value>| output_entry(n, d, &m, |x| x.starts_with("wbs_"));
+        let hdmi = out("alsa_output.pci-0.hdmi.monitor", Some(&json!("Monitor of HDMI 2"))).unwrap();
+        assert_eq!(hdmi["label"], "HDMI 2");
+        assert_eq!(hdmi["db"], -12.5);
+        assert_eq!(hdmi["bluetooth"], false);
+        let bt = out("bluez_output.AA_BB.1.monitor", None).unwrap();
+        assert_eq!(bt["label"], "bluez_output.AA_BB.1");
+        assert_eq!(bt["bluetooth"], true);
+        assert_eq!(bt["db"], -60.0);
+        assert!(out("alsa_output.pci-0.hdmi", None).is_none()); // the sink itself, not its monitor
+        assert!(out("wbs_hw1.monitor", None).is_none()); // the Tap's own
+        assert!(out("alsa_input.usb.monitor", None).is_none());
     }
 
     #[test]

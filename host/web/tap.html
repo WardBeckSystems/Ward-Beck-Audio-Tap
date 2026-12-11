@@ -147,6 +147,10 @@
         <div class="pick-list" id="pickApps"></div>
       </div>
       <div>
+        <div class="pick-group-title">Speakers &amp; Bluetooth</div>
+        <div class="pick-list" id="pickOutputs"></div>
+      </div>
+      <div>
         <div class="pick-group-title">Sound card inputs</div>
         <div class="pick-list" id="pickInputs"></div>
       </div>
@@ -243,8 +247,9 @@
     if (pillText) pillText.textContent = 'OFFLINE';
   }
 
-  // Listen picker: windows making noise, then sound card inputs
+  // Listen picker: windows making noise, what the speakers / Bluetooth play, then sound card inputs
   const appsEl = document.getElementById('pickApps');
+  const outputsEl = document.getElementById('pickOutputs');
   const inputsEl = document.getElementById('pickInputs');
   function row(on, name, title, lvl, onClick) {
     const b = document.createElement('button');
@@ -269,11 +274,20 @@
     return fetch('/api/listen').then(r => r.json()).then(d => {
       const pick = d.pick || {};
       appsEl.replaceChildren();
+      outputsEl.replaceChildren();
       inputsEl.replaceChildren();
       const all = !pick.app && !pick.input;
       appsEl.appendChild(row(all, 'Everything', 'all desktop audio', null, () => listen({ app: null })));
       (d.apps || []).forEach(a => appsEl.appendChild(
         row(pick.app === a.key, a.name, a.title, null, () => listen({ app: a.key }))));
+      if (!(d.outputs || []).length) {
+        const e = document.createElement('div');
+        e.className = 'pick-empty';
+        e.textContent = 'No speakers or Bluetooth connected';
+        outputsEl.appendChild(e);
+      }
+      (d.outputs || []).forEach(o => outputsEl.appendChild(
+        row(pick.input === o.name, o.label, o.bluetooth ? 'Bluetooth' : 'what it plays', o.db, () => listen({ input: o.name }))));
       if (!(d.inputs || []).length) {
         const e = document.createElement('div');
         e.className = 'pick-empty';
