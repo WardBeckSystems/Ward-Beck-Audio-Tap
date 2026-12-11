@@ -61,3 +61,6 @@
 [submodule "modules/NMOS-IS-05.WBSps.ca"]
 	path = modules/NMOS-IS-05.WBSps.ca
 	url = https://github.com/WardBeckSystems/NMOS-IS-05.WBSps.ca.git
+[submodule "modules/CLD.WBSps.ca"]
+	path = modules/CLD.WBSps.ca
+	url = https://github.com/WardBeckSystems/CLD.WBSps.ca.git

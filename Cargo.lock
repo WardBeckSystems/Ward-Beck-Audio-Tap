@@ -1960,6 +1960,7 @@ dependencies = [
  "wbs-bpm",
  "wbs-carts",
  "wbs-cbc",
+ "wbs-cld",
  "wbs-common",
  "wbs-coms",
  "wbs-diagnostics",
@@ -2145,6 +2146,18 @@ dependencies = [
  "wbs-log",
  "wbs-plugin",
  "wbs-pyshim",
+]
+
+[[package]]
+name = "wbs-cld"
+version = "26.12.7"
+dependencies = [
+ "serde_json",
+ "wbs-log",
+ "wbs-mxl",
+ "wbs-plugin",
+ "wbs-pyshim",
+ "wbs-rackio",
 ]
 
 [[package]]

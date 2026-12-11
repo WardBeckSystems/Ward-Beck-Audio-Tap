@@ -35,6 +35,7 @@ fn plug_all() {
     wbs_inserts::plug();
     wbs_racks::plug();
     wbs_pods::plug();
+    wbs_cld::plug();
     wbs_ltc::plug();
     wbs_premix::plug();
     wbs_router::plug();
