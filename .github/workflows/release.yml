@@ -130,6 +130,12 @@ jobs:
         if: matrix.name == 'linux-x86_64'
         run: node host/tests/hostile-origin.mjs ./target/release/ward-beck-audio-tab
 
+      # The site served offline (Tap #1): a tiny fixture XTM, the Tap in a namespace with no network: /, /#routing,
+      # /fr-CA, an asset and /tap answer; then --site off and / is the Tap page.
+      - name: Site served offline
+        if: matrix.name == 'linux-x86_64'
+        run: bash host/tests/site-offline.sh ./target/release/ward-beck-audio-tab
+
       # One tone end to end (host/tests/e2e-audio.mjs): POD-33 1 kHz flow → AES67 TX (host-only multicast) → network
       # receiver → M462 insert → level within 0.1 dB of the tone, no dropouts. 60 s on a push / PR; the full 10 minutes
       # nightly (schedule) and when run by hand (workflow_dispatch).

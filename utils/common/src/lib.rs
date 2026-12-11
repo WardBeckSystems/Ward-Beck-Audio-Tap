@@ -14,6 +14,9 @@ pub mod demand;
 /// The install profile and its gates (listen / local / full / lab), `tap.json`, `--profile`, `WBS_PROFILE`.
 pub mod profile;
 
+/// The site (an XTM `dist/`) the Tap serves: `--site`, `WBS_SITE`, `site/` beside the binary, `site-version.json`.
+pub mod site;
+
 /// HTTP port (Python: PORT = 8467). Override with WBS_PORT for side-by-side testing.
 pub fn port() -> u16 {
     std::env::var("WBS_PORT").ok().and_then(|v| v.parse().ok()).unwrap_or(8467)

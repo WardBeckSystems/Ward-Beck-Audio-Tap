@@ -7,6 +7,9 @@
 //!   --local / --local-only / --telemetry open http://127.0.0.1:<port> instead of WBS_LAUNCH_URL
 //!
 //!   --profile listen|local|full|lab      the install profile (also WBS_PROFILE, `profile` in tap.json; default full)
+//!   --site <dir> | --site off            the XTM to serve on the port (also WBS_SITE / WBS_XTM_DIR, `site` in tap.json,
+//!                                        site/ or xtm/ beside the binary, the data folder's site/; see wbs_common::site).
+//!                                        With a site, / is the XTM and the Tap page is /tap; without, / is the Tap page.
 //!
 //! Environment: WBS_PROFILE, WBS_CONFIG (tap.json elsewhere), WBS_PORT, WBS_SHM_BASE, WBS_LAUNCH_URL, WBS_NO_BROWSER, WBS_DRY_RUN (see apps/patchbay),
 //! WBS_IDLE_SECS (wbs_common::demand), WBS_HTTP_WORKERS / WBS_HTTP_STREAMS (server.rs).
@@ -180,6 +183,8 @@ fn main() {
 
     // the install profile first: the plugins read its gates as they start
     util::profile::init(&args);
+    // the site (an XTM dist/) served on the port, if there is one
+    util::site::init(&args);
     plug_all();
 
     if has(&["--check", "--test", "--self-test"]) {

@@ -36,6 +36,7 @@ fn status_payload() -> Value {
     m.insert("mxl".into(), mxl.telemetry());
     m.insert("pipeline".into(), pipeline_data);
     m.insert("profile".into(), wbs_common::profile::summary());
+    m.insert("site".into(), wbs_common::site::json());
     Value::Object(m)
 }
 

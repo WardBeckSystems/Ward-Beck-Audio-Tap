@@ -226,6 +226,16 @@ The transmitters walk those hops back to the sources and print the whole chain i
 - **Feedback guard:** a microphone source is metered but never looped to the speakers.
 - **Dry run:** `WBS_DRY_RUN=1` changes nothing in the live audio graph, for a second Tap beside a running one
   (`WBS_PORT`, `WBS_SHM_BASE`). It starts the same applications as a real Tap.
+- **Install profile** (`utils/common/src/profile.rs`, docs/INSTALL-PROFILES.md §2): `listen`, `local`, `full`
+  (default) or `lab`, from `--profile`, `WBS_PROFILE`, or `profile` in `tap.json` (`~/.config/ward-beck-audio-tap/`,
+  `WBS_CONFIG` names another file). Listen receives but never transmits or announces; Local also binds 127.0.0.1 and
+  joins nothing. `GET /api/profile`; `POST /api/profile {"profile": "listen"}` (from this machine only) switches it
+  live and saves it. A transmitter the profile refuses answers 409 `{"refused": …}`.
+- **The site ("Tap with benefits")** (`utils/common/src/site.rs`): with an XTM `dist/` found by `--site <dir>`,
+  `WBS_SITE` (old name `WBS_XTM_DIR`), `site` in `tap.json`, `site/` (or `xtm/`) beside the binary, or
+  `~/.local/share/ward-beck-audio-tap/site`, `http://localhost:8467/` is the XTM, served from disk (offline), and the
+  Tap page moves to `/tap`. `--site off` turns it off. `/api/status` and `/api/version` show which XTM it is
+  (`site-version.json`).
 
 ### Following one sound through
 

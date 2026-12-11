@@ -67,7 +67,7 @@ pub fn serve(listener: TcpListener) {
 /// The intercom panels, each served as a URL on a socket of its own (user, 2026-12-06: "should be a local port per
 /// panel actually", "like each is served as a URL with a socket"): M7880 coms line n on 7880+n (7881 … 7888), M7886
 /// announcer turret n on 7890+n (7891 … 7898). Each serves the full HTML ("Full HTML as well": the XTM's own
-/// files, see xtm_file; the page knows its panel by its port) and /api/… is this Tap's own API, so the panel's socket
+/// files, see site_file / fetched_file; the page knows its panel by its port) and /api/… is this Tap's own API, so the panel's socket
 /// is the whole panel. Only the real Tap (:8467)
 /// opens them, so a side-by-side test Tap (WBS_PORT) never takes them unless WBS_PANEL_PORTS=1; =0 turns them off.
 pub const PANEL_SOCKETS: [(&str, u16); 2] = [("M7880", 7880), ("M7886", 7890)];
@@ -92,24 +92,60 @@ fn mime(path: &str) -> &'static str {
     }
 }
 
-/// The XTM's own files, the full HTML: from WBS_XTM_DIR (an XTM `dist/`), else `xtm/` beside the binary, else
-/// fetched once from WBS_LAUNCH_URL (https://ward-beck.ca) and kept. An unknown path is index.html (the app routes).
-fn xtm_file(path: &str) -> Option<(Vec<u8>, &'static str)> {
+/// The site's folder (wbs_common::site: `--site`, `WBS_SITE`, `site/` beside the binary …), if there is one.
+pub fn site_dir() -> Option<&'static std::path::Path> {
+    wbs_common::site::current()
+}
+
+/// A first path segment that names a locale (`fr-CA`, `en`, `zh-Hans`): the XTM's locale URLs.
+fn is_locale(seg: &str) -> bool {
+    let mut parts = seg.split('-');
+    let lang = parts.next().unwrap_or("");
+    (2..=3).contains(&lang.len())
+        && lang.chars().all(|c| c.is_ascii_lowercase())
+        && parts.all(|p| (2..=4).contains(&p.len()) && p.chars().all(|c| c.is_ascii_alphanumeric()))
+}
+
+/// How long a browser may keep a site file: the hashed `assets/*` for a year, everything else asked again each time
+/// (index.html, *.html, sw.js, manifest.json …), so a new site is picked up at once.
+fn cache_control(rel: &str) -> &'static str {
+    if rel.starts_with("assets/") || rel.contains("/assets/") {
+        "public, max-age=31536000, immutable"
+    } else {
+        "no-cache"
+    }
+}
+
+/// A site file, read from disk each time (no cache: a swapped site shows at once): (status, headers, body).
+/// `/` and an app route with no extension (`/fr-CA`, `/routing`) are index.html; `/fr-CA/assets/x.js` is
+/// `assets/x.js` (the build's relative base); a missing file with an extension is 404, never the page.
+pub fn site_file(dir: &std::path::Path, path: &str) -> Reply {
+    let rel = path.trim_start_matches('/');
+    if rel.split('/').any(|s| s == "..") || rel.contains('\\') {
+        return Reply::Empty(404);
+    }
+    let found = |r: &str| -> Option<String> {
+        let r = if r.is_empty() || r.ends_with('/') { format!("{r}index.html") } else { r.to_string() };
+        dir.join(&r).is_file().then_some(r)
+    };
+    let rel = found(rel)
+        .or_else(|| rel.split_once('/').filter(|(first, _)| is_locale(first)).and_then(|(_, rest)| found(rest)))
+        .or_else(|| (!rel.rsplit('/').next().unwrap_or("").contains('.')).then(|| "index.html".to_string()).filter(|r| dir.join(r).is_file()));
+    let Some(rel) = rel else { return Reply::Empty(404) };
+    match std::fs::read(dir.join(&rel)) {
+        Ok(body) => Reply::Raw(200, vec![("Content-Type".into(), mime(&rel).into()), ("Cache-Control".into(), cache_control(&rel).into())], body),
+        Err(_) => Reply::Empty(404),
+    }
+}
+
+/// With no site: the XTM fetched from WBS_LAUNCH_URL (https://ward-beck.ca) for the panel ports, its assets kept.
+/// An app route (no extension) is the page; a missing file is missing. Never on :8467 (that is offline or the Tap page).
+fn fetched_file(path: &str) -> Option<(Vec<u8>, &'static str)> {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
     static CACHE: OnceLock<Mutex<HashMap<String, (Vec<u8>, &'static str)>>> = OnceLock::new();
     let rel = path.trim_start_matches('/');
     let rel = if rel.is_empty() || rel.contains("..") { "index.html" } else { rel };
-    let dirs: Vec<std::path::PathBuf> = std::env::var("WBS_XTM_DIR").ok().map(Into::into).into_iter()
-        .chain(std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("xtm"))))
-        .filter(|d: &std::path::PathBuf| d.join("index.html").is_file())
-        .collect();
-    if let Some(d) = dirs.first() {
-        let f = d.join(rel);
-        let f = if f.is_file() { f } else { d.join("index.html") };
-        let name = f.to_string_lossy().to_string();
-        return std::fs::read(&f).ok().map(|b| (b, mime(&name)));
-    }
     let cache = CACHE.get_or_init(Default::default);
     if let Some(hit) = cache.lock().ok()?.get(rel) {
         return Some(hit.clone());
@@ -130,7 +166,6 @@ fn xtm_file(path: &str) -> Option<(Vec<u8>, &'static str)> {
             }
             Some(hit)
         }
-        // an app route (no extension) is the page; a missing file is missing
         None if !rel.rsplit('/').next().unwrap_or("").contains('.') => get("index.html").map(|b| (b, mime("index.html"))),
         None => None,
     }
@@ -165,7 +200,14 @@ fn panel_request(conn: &mut Conn, rq: Req, panel: Option<&'static str>) -> Next 
         return handle(conn, rq, panel);
     }
     demand::want();
-    match xtm_file(&path) {
+    if let Some(dir) = site_dir() {
+        return send(conn, &rq, site_file(dir, &path));
+    }
+    // no site: fetched from the web, unless the profile keeps the Tap off it (Local only)
+    if !wbs_common::profile::gates().panel_fetch {
+        return send(conn, &rq, Reply::Empty(404));
+    }
+    match fetched_file(&path) {
         Some((body, ct)) => send(conn, &rq, Reply::Raw(200, vec![("Content-Type".into(), ct.into()), ("Cache-Control".into(), "no-cache".into())], body)),
         None => send(conn, &rq, Reply::Empty(404)),
     }
@@ -281,9 +323,9 @@ fn handle(conn: &mut Conn, rq: Req, _panel: Option<&'static str>) -> Next {
             return send(conn, &rq, Reply::Empty(403));
         }
     }
-    // a page wants the Tap (wbs_common::demand): what it asks for runs, and keeps running ~20 s after (the Tap's own
-    // front page is no want: it opens the meter stream, which is)
-    if path != "/" {
+    // a page wants the Tap (wbs_common::demand): what it asks for runs, and keeps running ~20 s after (a page or a
+    // site file is no want: the page's API calls and streams are)
+    if path.starts_with("/api/") {
         demand::want();
     }
     if path == "/api/heartbeat" || rq.has_header("Sec-Fetch-Mode") {
@@ -554,11 +596,26 @@ fn shutdown_sequence() {
     std::process::exit(0);
 }
 
+/// GET: the Tap page at /tap (always) and at / when there is no site; with a site, / and every path no plugin owns is
+/// the site (offline, from disk); /api/… is the plugins'.
 fn do_get(path: &str, query: &str) -> RouteResult {
-    if path == "/" {
+    if path == "/tap" || path == "/tap.html" {
         return Ok(Reply::Html(TAP_HTML));
     }
-    wbs_plugin::route_get(path, query).unwrap_or(Ok(Reply::Empty(404)))
+    let site = site_dir();
+    if path == "/" {
+        return Ok(match site {
+            Some(dir) => site_file(dir, path),
+            None => Reply::Html(TAP_HTML),
+        });
+    }
+    if let Some(r) = wbs_plugin::route_get(path, query) {
+        return r;
+    }
+    match site {
+        Some(dir) if !path.starts_with("/api/") => Ok(site_file(dir, path)),
+        _ => Ok(Reply::Empty(404)),
+    }
 }
 
 fn do_post(path: &str, body: &str) -> RouteResult {
@@ -597,6 +654,58 @@ mod tests {
         assert_eq!(ev, "data: {\"p\": \"/api/x?since=1\", \"s\": 200, \"t\": \"application/json\"}\ndata: {\"a\":1}\n\n");
         let ev = flow_event_raw("/", 200, "text/html", b"<p>\r\n</p>");
         assert!(ev.ends_with("\ndata: <p>\ndata: </p>\n\n"), "{ev}");
+    }
+
+    fn served(dir: &std::path::Path, path: &str) -> (u16, String, String, Vec<u8>) {
+        match site_file(dir, path) {
+            Reply::Raw(s, h, b) => {
+                let get = |k: &str| h.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()).unwrap_or_default();
+                (s, get("Content-Type"), get("Cache-Control"), b)
+            }
+            Reply::Empty(s) => (s, String::new(), String::new(), Vec::new()),
+            _ => panic!("site_file answers Raw or Empty"),
+        }
+    }
+
+    #[test]
+    fn site_is_served_offline_with_cache_headers() {
+        let d = std::env::temp_dir().join(format!("wbs-http-site-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("assets")).unwrap();
+        std::fs::write(d.join("index.html"), "<div id=\"app\"></div>").unwrap();
+        std::fs::write(d.join("assets/a-123.js"), "export {}").unwrap();
+        std::fs::write(d.join("sw.js"), "self").unwrap();
+        for p in ["/", "/fr-CA", "/routing", "/fr-CA/"] {
+            let (s, ct, cc, b) = served(&d, p);
+            assert_eq!((s, ct.as_str(), cc.as_str()), (200, "text/html; charset=utf-8", "no-cache"), "{p}");
+            assert_eq!(b, b"<div id=\"app\"></div>", "{p}");
+        }
+        // "/#routing": the browser never sends the fragment, and split_target drops it
+        assert_eq!(split_target("/#routing").0, "/");
+        for p in ["/assets/a-123.js", "/fr-CA/assets/a-123.js"] {
+            let (s, ct, cc, _) = served(&d, p);
+            assert_eq!((s, ct.as_str(), cc.as_str()), (200, "text/javascript; charset=utf-8", "public, max-age=31536000, immutable"), "{p}");
+        }
+        assert_eq!(served(&d, "/sw.js").2, "no-cache");
+        assert_eq!(served(&d, "/assets/x.js").0, 404, "a missing file with an extension is missing, not the page");
+        assert_eq!(served(&d, "/../etc/passwd").0, 404);
+        assert_eq!(served(&d, "/fr-CA/nothing.css").0, 404);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn locales() {
+        for l in ["fr-CA", "en", "zh-Hans", "es-419"] {
+            assert!(is_locale(l), "{l}");
+        }
+        for l in ["assets", "API", "f", "routing"] {
+            assert!(!is_locale(l), "{l}");
+        }
+    }
+
+    #[test]
+    fn tap_page_at_tap() {
+        assert!(matches!(do_get("/tap", ""), Ok(Reply::Html(h)) if h.contains("api/stream/meters")));
+        assert!(matches!(do_get("/tap.html", ""), Ok(Reply::Html(_))));
     }
 
     #[test]

@@ -87,6 +87,7 @@ pub fn report() -> Value {
             "audio_backend": audio_backend(),
             "shm_base": util::shm_base(),
             "features": services::aoip().features(),
+            "site": util::site::json(),
         },
         "profile": util::profile::summary(),
         "tools": timed("tools", &mut tools),
