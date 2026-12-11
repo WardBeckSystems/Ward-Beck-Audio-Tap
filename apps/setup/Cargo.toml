@@ -1,6 +1,6 @@
 [package]
 name = "wbs-setup"
-description = "The /setup deployment guide page, and /api/settings: every app's saved state in one go"
+description = "/api/settings: every app's saved state in one go"
 version.workspace = true
 edition.workspace = true
 license-file.workspace = true

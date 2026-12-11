@@ -17,7 +17,7 @@ export UID GID=$(id -g)           # run as the desktop user who owns the audio s
 mkdir -p /dev/shm/mxl             # create it yourself, or Docker creates it owned by root
 docker compose pull
 docker compose up -d
-xdg-open http://127.0.0.1:8467    # dashboard; /setup has the in-app guide
+xdg-open http://127.0.0.1:8467    # dashboard; SETUP on each check module is the in-app guide
 docker compose logs -f tap
 ```
 

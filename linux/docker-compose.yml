@@ -11,7 +11,7 @@
 # Add the CBC / Radio-Canada MXL test set alongside it:
 #   ../start-mxl-demo.sh           # or: docker compose -f ../docker-compose.mxl-demo.yml up -d
 #
-# Full instructions: docs/deploy/linux-docker.md, or http://127.0.0.1:8467/setup once running.
+# Full instructions: docs/deploy/linux-docker.md, or SETUP on each check module at http://127.0.0.1:8467 once running.
 
 name: wbs-tap
 

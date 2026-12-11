@@ -55,7 +55,7 @@
   .key.panic { width: 100%; height: 36px; color: #fff; background: linear-gradient(180deg, #2a0d0a, #170605); box-shadow: inset 0 0 0 2px var(--led-on), 0 2px 0 #0b0c0d; }
   .key.panic:hover { background: #4a140e; }
   .key:disabled { opacity: 0.45; cursor: default; }
-  /* the TAP's live checks (as on /setup): a black module each, its lamp green / amber / red, what it found on its screen */
+  /* the TAP's live checks: a black module each, its lamp green / amber / red, what it found on its screen */
   .mod.chk { width: 150px; background: linear-gradient(180deg, #24272c, #17191c 45%, #101113); box-shadow: inset 0 0 0 1px #000, inset 0 1px 0 rgba(255,255,255,0.12), 0 2px 4px rgba(0,0,0,0.7); }
   .mod.chk .lamp i { background: #1d2124; }
   .mod.chk .lamp.ok i { background: var(--up); box-shadow: 0 0 8px var(--up), 0 0 0 1px #000; }
@@ -96,7 +96,7 @@ const APPS = [
   { name: "info", port: 9699, label: "MXL INFO" },
 ];
 const LEVELS = [-20, -18, -12, 0];
-// the live checks (user, 2026-12-11: "each of these needs to be a module in the rack"): what /setup probes, each a module
+// the live checks (user, 2026-12-11: "each of these needs to be a module in the rack"): each probe a module
 const CHECKS = [
   { name: "tap", label: "TAP API", top: ":8467", api: "/api/status" },
   { name: "sap", label: "SAP", top: "MCAST", api: "/api/aoip/multicast" },
@@ -107,7 +107,61 @@ const CHECKS = [
 // LOG on each check: the TAP's log, the lines that are about it (user, 2026-12-11: "special commands to restart and
 // start and log"); the TAP API's own LOG is the whole log
 const LOG_WORDS = { tap: null, sap: /\bSAP\b|Discovery|announce/i, ptp: /PTP|apk|setcap|319|320/i, sip: /\bSIP\b/i, mxl: /MXL|SPITTER|shm|flow/i };
-/** what the panel under the checks shows: "" | "log:<check>" | "fix" */
+// SETUP on each check: its part of the deployment guide, in the panel under the rack (user, 2026-12-11: "all this
+// should be a part of the module in the rack, shut this page down": the /setup page is gone). Each part: a few lines
+// of why, then the commands (click: copy) and the settings that matter.
+const SETUP = {
+  tap: {
+    title: "TAP API · RUN THE TAP",
+    why: "One TAP per machine owns port 8467. Native: a systemd user service. Docker: the container shares the host network, your PipeWire / Pulse sockets, /dev/shm/mxl, the D-Bus system socket and /dev/snd, and runs as your desktop user, not root. Needs a desktop session with PipeWire (pipewire-pulse) or PulseAudio.",
+    cmds: [
+      ["Native install (systemd user service)", "linux/install.sh"],
+      ["Docker Compose: build and start", "git clone --recursive https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap.git\ncd Ward-Beck-Audio-Tap\nmkdir -p /dev/shm/mxl\nexport UID GID=$(id -g)\ndocker compose up -d --build"],
+      ["Docker run (the same, by hand)", "docker build -t ward-beck-audio-tab:latest .\nU=$(id -u); G=$(id -g)\ndocker run -d --name wbs-tap --restart unless-stopped \\\n  --network host --user $U:$G --group-add audio \\\n  --security-opt apparmor=unconfined \\\n  -e XDG_RUNTIME_DIR=/run/user/$U \\\n  -e PULSE_SERVER=unix:/run/user/$U/pulse/native \\\n  -e PIPEWIRE_RUNTIME_DIR=/run/user/$U \\\n  -e MQTT_HOST=127.0.0.1 -e MQTT_PORT=1883 -e AOIP_PTP_MODE=mqtt \\\n  -v /run/user/$U/pulse:/run/user/$U/pulse \\\n  -v /run/user/$U/pipewire-0:/run/user/$U/pipewire-0 \\\n  -v /dev/shm/mxl:/dev/shm/mxl \\\n  -v /run/dbus/system_bus_socket:/run/dbus/system_bus_socket \\\n  --device /dev/snd \\\n  ward-beck-audio-tab:latest"],
+      ["Port 8467 already in use: stop the native TAP before Docker", "systemctl --user disable --now ward-beck-audio-tab"],
+      ["Is the audio server there? (Connection refused = wrong UID or socket: export UID GID first, be logged in to the desktop)", "pactl info"],
+      ["Check it answers", "curl -s http://127.0.0.1:8467/api/status | head -c 400"],
+      ["Docker: state and log", "docker compose ps\ndocker compose logs -f tap"],
+      ["Update / stop", "git pull && docker compose up -d --build\ndocker compose down"],
+    ],
+  },
+  sap: {
+    title: "SAP · STREAMS ANNOUNCED ON THE NETWORK",
+    why: "Receive-only joins on unprivileged ports: 239.255.255.255:9875 and 224.2.127.254:9875 (AES67 / RAVENNA / Dante-AES67 sessions: name, address, channels, encoding, PTP leader and domain). Dante / RAVENNA / NMOS names come from the host's Avahi over D-Bus (in Docker: the D-Bus socket mount and apparmor=unconfined). 0 sessions: not on the audio VLAN, or IGMP snooping with no querier.",
+    cmds: [
+      ["One interface only (many Docker / veth interfaces: Linux allows 20 joins per socket)", "AOIP_IFACE=<the audio NIC's IP>"],
+      ["What the TAP hears", "curl -s http://127.0.0.1:8467/api/aoip/multicast | python3 -m json.tool | head -60"],
+      ["Avahi running?", "systemctl status avahi-daemon"],
+      ["Dante devices / RAVENNA streams", "avahi-browse -rtp _netaudio-arc._udp\navahi-browse -rtp _rtsp._tcp"],
+    ],
+  },
+  ptp: {
+    title: "PTP · THE PASSIVE WAY",
+    why: "By default the TAP does not touch the PTP network: no ports 319 / 320, no join, no packets. It reads the clocks the APK PTP containers already decode, from the retained MQTT topic APK.audio/System/Gui/Discovered/ptp, and reports Dante (PTPv1), AES67 / RAVENNA (PTPv2) and gPTP leaders, flagging contested domains. \"Broker down\": no MQTT broker at MQTT_HOST:MQTT_PORT, or the APK PTP containers are not running. AOIP_PTP_MODE=sockets listens on the wire instead: privileged ports, see FIX.",
+    cmds: [
+      ["Passive (the default)", "AOIP_PTP_MODE=mqtt MQTT_HOST=127.0.0.1 MQTT_PORT=1883 AOIP_PTP_TOPIC=APK.audio/System/Gui/Discovered/ptp"],
+      ["Is the source there?", "mosquitto_sub -h 127.0.0.1 -t 'APK.audio/System/Gui/Discovered/ptp' -C 1 | python3 -m json.tool | head -40"],
+    ],
+  },
+  sip: {
+    title: "SIP · MULTICAST SIP",
+    why: "Receive-only on 224.0.1.75:5060: REGISTER / OPTIONS / answers, counted by method and sender. Needs only host networking.",
+    cmds: [
+      ["One interface only", "AOIP_IFACE=<the audio NIC's IP>"],
+      ["What the TAP hears", "curl -s http://127.0.0.1:8467/api/aoip/multicast | python3 -m json.tool | grep -A12 '\"sip\"'"],
+    ],
+  },
+  mxl: {
+    title: "MXL · SHARED MEMORY AND THE CBC TEST SET",
+    why: "EBU DMF / MXL domains live in /dev/shm/mxl, shared with the CBC containers. /dev/shm is cleared at every reboot: make the folder again before the TAP starts. The CBC test set (the red modules) publishes into /dev/shm/mxl/domain_1; the TAP's Ward-Beck Test Signals are cross-published there. Its images come from ghcr.io/cbcrc and are linux/amd64 only. POWER on the TEST GENERATOR runs the same scripts.",
+    cmds: [
+      ["The MXL folder (after every reboot)", "mkdir -p /dev/shm/mxl"],
+      ["CBC test set: start / stop", "./start-mxl-demo.sh\n./stop-mxl-demo.sh"],
+      ["What the TAP sees", "curl -s http://127.0.0.1:8467/api/mxl | python3 -m json.tool | head -40"],
+    ],
+  },
+};
+/** what the panel under the checks shows: "" | "log:<check>" | "setup:<check>" | "fix" */
 let chkOpen = "", logLines = [], logSeq = 0, logFile = "";
 /** each check: ok / warn / bad and what it found */
 let chk = {};
@@ -135,6 +189,7 @@ function chkHtml(k) {
     <div class="lamps"><span class="lamp ${state}"><i></i>${state === "ok" ? "OK" : state === "warn" ? "QUIET" : state === "bad" ? "FAULT" : "…"}</span></div>
     <div class="screen">${esc(text)}</div>
     <div class="keys"><button class="key${chkOpen === "log:" + k.name ? " on" : ""}" data-chk="log:${k.name}" title="LOG: the TAP's log${LOG_WORDS[k.name] ? ", the lines about " + esc(k.label) : ""}">LOG</button><a class="key" href="${k.api}" target="_blank" rel="noopener" title="${esc(k.api)}">API</a></div>
+    <div class="keys"><button class="key wide${chkOpen === "setup:" + k.name ? " on" : ""}" data-chk="setup:${k.name}" title="SETUP: ${esc(SETUP[k.name].title)}">SETUP</button></div>
     ${k.name === "tap" ? `<div class="keys"><button class="key wide" data-chk="restart" title="RESTART: tear down and rebuild the TAP's audio routing (POST /api/restart); the sound stops for a moment">RESTART</button></div>` : ""}
     ${k.name === "ptp" && chk.fix ? `<div class="keys"><button class="key wide${chkOpen === "fix" ? " on" : ""}" data-chk="fix" title="FIX: ${esc(chk.fix.title)}">FIX</button></div>` : ""}
     <div class="mod-foot">${esc(k.label)}</div></section>`;
@@ -269,6 +324,10 @@ function chkPanel() {
     const f = chk.fix;
     box.innerHTML = `<div class="bar">${esc(f.title)}</div><p class="why">${esc(f.why)}</p>` + (f.options || []).map((o) =>
       `<div class="bar">${esc(o.label)}${o.note ? " · " + esc(o.note) : ""}</div><div class="screen cmd" data-copy="${esc(o.command)}" title="click: copy">${esc(o.command)}</div>`).join("");
+  } else if (chkOpen.startsWith("setup:")) {
+    const g = SETUP[chkOpen.slice(6)];
+    box.innerHTML = `<div class="bar">${esc(g.title)}</div><p class="why">${esc(g.why)}</p>` + g.cmds.map(([label, cmd]) =>
+      `<div class="bar">${esc(label)}</div><div class="screen cmd" data-copy="${esc(cmd)}" title="click: copy">${esc(cmd)}</div>`).join("");
   } else if (chkOpen.startsWith("log:")) {
     const k = chkOpen.slice(4), re = LOG_WORDS[k], mine = re ? logLines.filter((l) => re.test(l)) : logLines;
     const shown = (mine.length ? mine : logLines).slice(-200);

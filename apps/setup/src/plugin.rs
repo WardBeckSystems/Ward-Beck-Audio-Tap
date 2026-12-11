@@ -1,12 +1,12 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! Setup plugs in its one page, and /api/settings: the whole TAP's saved state (every app's <name>.json beside
+//! Setup plugs in /api/settings: the whole TAP's saved state (every app's <name>.json beside
 //! the log: router, faders, coms, carts, stage, racks …) read in one go for the XTM's .WBS console file, and
 //! written back from one (user, 2026-12-07: the .WBS "needs rack settings... ins and outs... the routes").
 
 use serde_json::{json, Map, Value};
 use std::path::PathBuf;
 use wbs_plugin::reply::loads_obj;
-use wbs_plugin::{json_reply, Plugin, Reply, RouteResult};
+use wbs_plugin::{json_reply, Plugin, RouteResult};
 
 struct Setup;
 
@@ -16,7 +16,6 @@ impl Plugin for Setup {
     }
     fn get(&self, path: &str, _query: &str) -> Option<RouteResult> {
         match path {
-            "/setup" | "/setup/" => Some(Ok(Reply::Html(crate::SETUP_HTML))),
             "/api/settings" => Some(Ok(json_reply(&settings()))),
             _ => None,
         }
@@ -98,7 +97,8 @@ fn relaunch() {
     }
 }
 
-/// Plug the /setup page and /api/settings into the host.
+/// Plug /api/settings into the host. (The /setup guide page is gone: each check module in the TAP's rack carries
+/// its part of it behind a SETUP key, apps/cbc/web/cbc.html.)
 pub fn plug() {
     wbs_plugin::register(&Setup);
 }

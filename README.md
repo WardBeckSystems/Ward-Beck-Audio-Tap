@@ -300,7 +300,8 @@ The container shares the host network, your PipeWire/Pulse sockets, `/dev/shm/mx
 system socket (Avahi) and `/dev/snd`, and runs as your user. PTP is read passively from the APK
 MQTT broker. Step-by-step instructions for the TAP, the CBC / Radio-Canada MXL test set
 (`./start-mxl-demo.sh`), PTP, SAP/SIP, Avahi discovery and XTM, with live service checks, are
-served by the TAP at **http://127.0.0.1:8467/setup**.
+on the TAP's own page, **http://127.0.0.1:8467**: each live check in its rack (TAP API, SAP, PTP, SIP, MXL) has a
+SETUP key with its part of the guide.
 
 ---
 
@@ -408,7 +409,7 @@ answers with an inert default, so any application can be left out of a build.
 | `apps/watermark` | `/api/watermark` | the Nielsen watermark on any flow (Nielsen's licensed PCM decoder, when installed) or HLS stream (Nielsen ID3 tags); shown on the XTM loudness scope |
 | `apps/cbc` | `/api/cbc/*` | CBC / Radio-Canada MXL test-set proxy |
 | `apps/diagnostics` | `/api/diagnostics*`, `/api/log` | the report and bundle a tester sends |
-| `apps/setup` | `/setup` | the deployment guide page |
+| `apps/setup` | `/api/settings` | every app's saved state in one go (the .WBS console file) |
 
 The host keeps only the transport: the dashboard (`/`, `host/web/`), the SSE meter stream and shutdown.
 
