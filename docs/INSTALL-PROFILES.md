@@ -134,6 +134,8 @@ Draft plan, 2026-12-10. Nothing committed, pushed or filed. Paths are relative t
     - Accept: on a lab box, the NVIDIA controller UI lists the Tap's senders and receivers and connecting one in its graph changes the Tap's receiver (`/api/receivers`).
 14. **Installers: profile choice and firewall per profile** for 3 OSes, plus Docker `WBS_PROFILE`.
     - Accept: each profile installs and the firewall matches the table; `kit-test.sh --check` passes in each.
+20. **Site self-update with the user's OK.** The Tap checks the XTM's newest release (GitHub releases API, once a day, only online, not in Local only); a runtime prompt on the page offers it; OK = download `site.zip`, verify checksum, unpack beside, swap `site/` atomically, keep the previous one for rollback, reload; never without the OK.
+    - Accept: an older `site/` + a newer release shows the prompt; OK updates and the page reloads to the new version; "later" asks again next day; offline shows nothing.
 
 ---
 
@@ -173,10 +175,10 @@ Draft plan, 2026-12-10. Nothing committed, pushed or filed. Paths are relative t
 - With a site, `/` is the XTM and the Tap page is `/tap`.
 - NVIDIA = the Holoscan for Media commissioning containers (NMOS Registry + Controller UI) in the lab profile.
 - TEST MODE holds every test transmitter (tones, Bit Spitter, batch, arpeggio, DAs, wrapped streams).
+- The with-benefits site updates itself, with the user's OK (user: "JUST UPDATE ITSELF WITH THE USERS ok"): the Tap checks the XTM's latest release, a runtime prompt (update now / later / never ask) shows on the page, OK downloads + verifies + swaps `site/` atomically and reloads; offline = nothing asked (issue 20).
 - The profile is controlled locally at any time (Tap page Profile module, XTM SETTINGS), not only at install.
 
 ## Open questions
-1. Should the with-benefits Tap ever update its site from GitHub (an "update site" key), or only with a new install, to stay strictly offline?
-2. Lab profile on Windows/macOS: refuse it, or run the Docker parts via Docker Desktop? The MXL `/dev/shm` stack is Linux-only.
-3. Where does the TX-8 face live: Generators repo, WebRouter, or a new `Transmitters.WBSps.ca`?
-4. Should the Tap and the XTM share one version number now that a `-site` package ships them together?
+1. Lab profile on Windows/macOS: refuse it, or run the Docker parts via Docker Desktop? The MXL `/dev/shm` stack is Linux-only.
+2. Where does the TX-8 face live: Generators repo, WebRouter, or a new `Transmitters.WBSps.ca`?
+3. Should the Tap and the XTM share one version number now that a `-site` package ships them together?
