@@ -12,10 +12,19 @@
 //! every millisecond, so what an input writes is in the output within about 1 ms. A route changed is heard from the
 //! next pass; nothing is buffered behind it.
 //!
-//! GET  /api/router   {outputs: [{out, flow, label, inputs: [flow], channels, dbfs: [..], error}], tick_ms, latency_samples}
-//! POST /api/router   {out: 1…12, inputs: [flow]}          the whole list
-//!                    {out: 1…12, flow, on: bool}           one crosspoint
-//!                    {out: 1…12, label}                    its name (the transmitter's)
+//! The INSERT RETURNS (user, 2026-12-10: "if it's routed there to that input in the input section, this is the way";
+//! "each insert return is a destination in the INPUTS router, whatever you route there comes back in"): 32 more
+//! destinations after the twelve, out 13 … 36 = INS CH 1 … 24 (wbs-router-ins-ch-<n>, the FADERS strips' insert
+//! returns) and out 37 … 44 = INS SG 1 … 8 (wbs-router-ins-sg-<n>, the M473 sub-groups'). Summed the same way, but a
+//! return's flow exists only while something is routed to it (none: no flow, so the insert passes dry), and it is no
+//! transmitter of its own.
+//!
+//! GET  /api/router   {outputs: [{out, flow, label, kind: "out"|"ins_ch"|"ins_sg", n, inputs: [flow], channels,
+//!                    dbfs: [..], error}] ×44, tick_ms, latency_samples}
+//! POST /api/router   {out: 1…44, inputs: [flow]}          the whole list
+//!                    {out: 1…44, flow, on: bool}           one crosspoint
+//!                    {out: 1…44, label}                    its name (the transmitter's)
+//!                    {ins_ch: 1…24, …} / {ins_sg: 1…8, …}  an insert return by name, in place of `out`
 //! Kept in router.json beside the log.
 //!
 //! The page's browser tab comes in as a flow of its own (ingest.rs, wbs-flow-browser-tab), so it routes like any input.
@@ -39,9 +48,34 @@ const RATE: u32 = 48000;
 /// How often the worker looks, milliseconds.
 pub const TICK_MS: u64 = 1;
 
-/// Output `n` (1-based)'s flow.
+/// The insert returns: one per FADERS strip, one per M473 sub-group.
+pub const INS_CH: usize = 24;
+pub const INS_SG: usize = 8;
+/// Every destination: the twelve outputs, then the insert returns.
+pub const DESTS: usize = OUTS + INS_CH + INS_SG;
+
+/// What destination `n` (1-based) is: ("out", n), ("ins_ch", strip), ("ins_sg", group).
+pub fn dest_kind(n: usize) -> (&'static str, usize) {
+    if n <= OUTS {
+        ("out", n)
+    } else if n <= OUTS + INS_CH {
+        ("ins_ch", n - OUTS)
+    } else {
+        ("ins_sg", n - OUTS - INS_CH)
+    }
+}
+/// An insert return: written only while something is routed to it.
+fn is_return(n: usize) -> bool {
+    n > OUTS
+}
+
+/// Destination `n` (1-based)'s flow.
 pub fn out_id(n: usize) -> String {
-    format!("wbs-router-out-{n}")
+    match dest_kind(n) {
+        ("out", k) => format!("wbs-router-out-{k}"),
+        ("ins_ch", k) => format!("wbs-router-ins-ch-{k}"),
+        (_, k) => format!("wbs-router-ins-sg-{k}"),
+    }
 }
 
 #[derive(Clone, Default)]
@@ -59,12 +93,19 @@ struct Router {
 
 fn router() -> &'static Mutex<Router> {
     static R: OnceLock<Mutex<Router>> = OnceLock::new();
-    R.get_or_init(|| Mutex::new(Router { outs: vec![Out::default(); OUTS] }))
+    R.get_or_init(|| Mutex::new(Router { outs: vec![Out::default(); DESTS] }))
 }
 static REV: AtomicU64 = AtomicU64::new(1);
 
 fn label_of(n: usize, o: &Out) -> String {
-    if o.label.is_empty() { format!("ROUTER OUT {n}") } else { o.label.clone() }
+    if !o.label.is_empty() {
+        return o.label.clone();
+    }
+    match dest_kind(n) {
+        ("out", k) => format!("ROUTER OUT {k}"),
+        ("ins_ch", k) => format!("INS CH {k}"),
+        (_, k) => format!("INS SG {k}"),
+    }
 }
 
 /// GET /api/router
@@ -75,7 +116,8 @@ pub fn status() -> Value {
         .iter()
         .enumerate()
         .map(|(i, o)| {
-            json!({"out": i + 1, "flow": out_id(i + 1), "label": label_of(i + 1, o), "inputs": o.inputs,
+            let (kind, k) = dest_kind(i + 1);
+            json!({"out": i + 1, "flow": out_id(i + 1), "label": label_of(i + 1, o), "kind": kind, "n": k, "inputs": o.inputs,
                    "channels": o.channels, "dbfs": o.dbfs, "error": o.error})
         })
         .collect();
@@ -89,9 +131,17 @@ fn usable(flow: &str) -> bool {
 
 /// POST /api/router
 pub fn post(d: &Map<String, Value>) -> Result<Value, String> {
-    let n = d.get("out").and_then(Value::as_u64).ok_or("out: 1 … 12")? as usize;
-    if !(1..=OUTS).contains(&n) {
-        return Err(format!("out: 1 … {OUTS}"));
+    let n = if let Some(k) = d.get("ins_ch") {
+        let k = k.as_u64().filter(|k| (1..=INS_CH as u64).contains(k)).ok_or(format!("ins_ch: 1 … {INS_CH}"))? as usize;
+        OUTS + k
+    } else if let Some(k) = d.get("ins_sg") {
+        let k = k.as_u64().filter(|k| (1..=INS_SG as u64).contains(k)).ok_or(format!("ins_sg: 1 … {INS_SG}"))? as usize;
+        OUTS + INS_CH + k
+    } else {
+        d.get("out").and_then(Value::as_u64).ok_or(format!("out: 1 … {DESTS}"))? as usize
+    };
+    if !(1..=DESTS).contains(&n) {
+        return Err(format!("out: 1 … {DESTS}"));
     }
     {
         let mut r = lock(router());
@@ -168,7 +218,7 @@ fn worker() {
     let mut cfg: Vec<Out> = Vec::new();
     let mut readers: HashMap<String, Reader> = HashMap::new();
     let mut tried: HashMap<String, Instant> = HashMap::new();
-    let mut flows: Vec<Flowing> = (0..OUTS).map(|_| Flowing { flow: None, next: 0, held: Vec::new() }).collect();
+    let mut flows: Vec<Flowing> = (0..DESTS).map(|_| Flowing { flow: None, next: 0, held: Vec::new() }).collect();
     loop {
         let now_rev = REV.load(Ordering::Acquire);
         if now_rev != rev {
@@ -178,7 +228,7 @@ fn worker() {
             readers.retain(|k, _| want.contains(&k));
         }
         // open what is routed and not open yet (once a second each)
-        let mut errs: Vec<Vec<String>> = vec![Vec::new(); OUTS];
+        let mut errs: Vec<Vec<String>> = vec![Vec::new(); DESTS];
         for (i, o) in cfg.iter().enumerate() {
             for f in &o.inputs {
                 if readers.contains_key(f) {
@@ -216,6 +266,17 @@ fn worker() {
             let end = ins.iter().map(|f| heads[f]).min().unwrap_or(now_abs);
             let width = ins.iter().map(|f| readers[*f].channels()).max().unwrap_or(1).clamp(1, MAX_CHANNELS);
             let fl = &mut flows[i];
+            // an insert return with nothing (open) routed to it: no flow at all, so the insert passes dry
+            if is_return(i + 1) && ins.is_empty() {
+                if let Some(f) = fl.flow.take() {
+                    wbs_mxl::unregister_flow(&f.flow_id);
+                    f.close();
+                    wbs_log::info("router", &format!("{} closed (nothing routed to it)", f.flow_id));
+                }
+                fl.next = 0;
+                fl.held.clear();
+                continue;
+            }
             let out = ensure_out(i + 1, width, &label_of(i + 1, o), &mut fl.flow);
             if fl.next == 0 || fl.next > end || end - fl.next > MAX_BLOCK as u64 {
                 fl.next = end; // a start, or a stall: from the live edge
@@ -298,6 +359,34 @@ mod tests {
         assert_eq!(out_id(1), "wbs-router-out-1");
         assert_eq!(out_id(OUTS), "wbs-router-out-12");
         assert!(!usable("wbs-router-out-3") && !usable("") && usable("wbs-flow-ref-tone"));
+        // the insert returns after the twelve
+        assert_eq!(out_id(13), "wbs-router-ins-ch-1");
+        assert_eq!(out_id(OUTS + INS_CH), "wbs-router-ins-ch-24");
+        assert_eq!(out_id(OUTS + INS_CH + 1), "wbs-router-ins-sg-1");
+        assert_eq!(out_id(DESTS), "wbs-router-ins-sg-8");
+        assert_eq!(DESTS, 44);
+        assert!(!is_return(12) && is_return(13) && !usable("wbs-router-ins-ch-1"), "a return never feeds the router");
+        assert_eq!(label_of(14, &Out::default()), "INS CH 2");
+        assert_eq!(label_of(44, &Out::default()), "INS SG 8");
+    }
+
+    #[test]
+    fn insert_returns_by_name() {
+        let mut d = Map::new();
+        d.insert("ins_ch".into(), json!(3));
+        d.insert("inputs".into(), json!(["wbs-rack-m404"]));
+        post(&d).unwrap();
+        assert_eq!(lock(router()).outs[OUTS + 2].inputs, ["wbs-rack-m404"]);
+        let st = status();
+        assert_eq!(st["outputs"][OUTS + 2]["flow"], "wbs-router-ins-ch-3");
+        assert_eq!(st["outputs"][OUTS + 2]["kind"], "ins_ch");
+        let mut d = Map::new();
+        d.insert("ins_sg".into(), json!(8));
+        d.insert("flow".into(), json!("wbs-faders-gins-8"));
+        post(&d).unwrap();
+        assert_eq!(lock(router()).outs[DESTS - 1].inputs, ["wbs-faders-gins-8"]);
+        d.insert("ins_sg".into(), json!(9));
+        assert!(post(&d).is_err());
     }
 
     #[test]
