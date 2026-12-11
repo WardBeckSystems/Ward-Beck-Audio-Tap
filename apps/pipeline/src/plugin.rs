@@ -15,6 +15,12 @@ impl Plugin for Pipeline {
     fn name(&self) -> &'static str {
         "pipeline"
     }
+    /// `--check`: the three layers answer (ALSA cards counted).
+    fn check(&self) -> Result<String, String> {
+        let pipe = wbs_plugin::services::pipeline().inspect_full();
+        let cards = &pipe["layers"]["layer1_kernel_hardware"]["telemetry"]["card_count"];
+        Ok(format!("3-Layer Linux Audio Pipeline online (ALSA cards: {}).", wbs_pyshim::str_of(cards)))
+    }
     fn get(&self, path: &str, _query: &str) -> Option<RouteResult> {
         Some(Ok(json_reply(&match path {
             "/api/pipeline" => full(),

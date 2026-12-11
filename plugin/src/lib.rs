@@ -40,6 +40,87 @@ pub trait Plugin: Send + Sync {
     fn post_bytes(&self, _path: &str, _body: &[u8]) -> Option<RouteResult> {
         None
     }
+    /// Before the port opens: what this plugin has to say at start-up (the diagnostics' banner).
+    fn boot(&self) {}
+    /// `--check`: this plugin's own self-test. Ok(a line for the report, or "" for none), Err(why it failed).
+    fn check(&self) -> Result<String, String> {
+        Ok(String::new())
+    }
+    /// A POST that reports rather than changes (the pages' lamps as IS-07 tallies): not logged by the host.
+    fn quiet_post(&self, _path: &str, _body: &str) -> bool {
+        false
+    }
+    /// The HTTP endpoints this plugin answers (its own catalogue: `endpoints!()` writes it from the plugin's sources
+    /// at build time). NMOS IS-12, the diagnostics and /api/plugins read it; nobody reads another crate's sources.
+    fn endpoints(&self) -> Vec<Endpoint> {
+        Vec::new()
+    }
+    /// The devices this plugin has made (a receiver, a cart player, a DA …), as it has them now.
+    fn devices(&self) -> Vec<Device> {
+        Vec::new()
+    }
+}
+
+/// One HTTP endpoint of a plugin.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Endpoint {
+    /// `/api/…` (a path ending in `/` is a prefix: `/api/receivers/` + an id)
+    pub path: String,
+    /// answers GET (reads: safe for a controller to poll)
+    pub get: bool,
+    /// answers POST (acts)
+    pub post: bool,
+}
+
+impl Endpoint {
+    /// From a build-time catalogue row (path, get, post).
+    pub fn of(rows: &[(&str, bool, bool)]) -> Vec<Endpoint> {
+        rows.iter().map(|(p, g, po)| Endpoint { path: p.to_string(), get: *g, post: *po }).collect()
+    }
+}
+
+/// One device a plugin made: its own instance, its own endpoints and flows.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Device {
+    /// stable id within the plugin (`rx1`, `pl400-3`, `da-2` …)
+    pub id: String,
+    /// what a person reads (`RX 1`, `PL400 3`)
+    pub label: String,
+    /// what it is (`receiver`, `player`, `distribution-amp`, `generator` …)
+    pub kind: String,
+    /// on (running / enabled) or idle
+    pub on: bool,
+    /// the MXL flows it writes
+    pub writes: Vec<String>,
+    /// the MXL flows (or streams) it reads
+    pub reads: Vec<String>,
+    /// the endpoints that control this one device (`/api/receivers` with `{"id":"rx1"}` → "/api/receivers#rx1")
+    pub endpoints: Vec<String>,
+    /// anything else worth listing (its stream's group:port, its SAP name …)
+    pub extra: serde_json::Value,
+}
+
+impl Device {
+    pub fn json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "id": self.id, "label": self.label, "kind": self.kind, "on": self.on,
+            "writes": self.writes, "reads": self.reads, "endpoints": self.endpoints, "extra": self.extra,
+        })
+    }
+}
+
+/// The plugin's endpoint catalogue, written at build time by `wbs_plugin_build::endpoints()` (the plugin crate's
+/// build.rs) from its own sources: `wbs_plugin::endpoints!()` inside `impl Plugin` gives `fn endpoints`.
+#[macro_export]
+macro_rules! endpoints {
+    () => {
+        fn endpoints(&self) -> Vec<$crate::Endpoint> {
+            const ROWS: &[(&str, &str, bool, bool)] = include!(concat!(env!("OUT_DIR"), "/wbs_endpoints.rs"));
+            let me = $crate::Plugin::name(self);
+            let rows: Vec<(&str, bool, bool)> = ROWS.iter().filter(|r| r.0 == me).map(|r| (r.1, r.2, r.3)).collect();
+            $crate::Endpoint::of(&rows)
+        }
+    };
 }
 
 fn registry() -> &'static RwLock<Vec<&'static dyn Plugin>> {
@@ -79,6 +160,47 @@ pub fn route_post(path: &str, body: &str) -> Option<RouteResult> {
         params::touched(path);
     }
     r
+}
+
+/// Every plugin's start-up words, before the port opens.
+pub fn boot_all() {
+    for p in plugins() {
+        p.boot();
+    }
+}
+
+/// `--check`: every plugin's self-test, in order. The lines to print, or the first failure (plugin name, why).
+pub fn check_all() -> Result<Vec<String>, (String, String)> {
+    let mut lines = Vec::new();
+    for p in plugins() {
+        match p.check() {
+            Ok(l) if l.is_empty() => {}
+            Ok(l) => lines.push(l),
+            Err(e) => return Err((p.name().to_string(), e)),
+        }
+    }
+    Ok(lines)
+}
+
+/// Is POST `path` a report some plugin keeps out of the log?
+pub fn quiet_post(path: &str, body: &str) -> bool {
+    plugins().into_iter().any(|p| p.quiet_post(path, body))
+}
+
+/// Every plugin, its endpoints and its devices: GET /api/plugins.
+pub fn catalogue() -> serde_json::Value {
+    serde_json::Value::Array(
+        plugins()
+            .into_iter()
+            .map(|p| {
+                serde_json::json!({
+                    "name": p.name(),
+                    "endpoints": p.endpoints().iter().map(|e| serde_json::json!({"path": e.path, "get": e.get, "post": e.post})).collect::<Vec<_>>(),
+                    "devices": p.devices().iter().map(Device::json).collect::<Vec<_>>(),
+                })
+            })
+            .collect(),
+    )
 }
 
 /// The first plugin that owns binary POST `path` (/api/ingest/…).

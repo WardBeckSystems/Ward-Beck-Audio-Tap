@@ -371,8 +371,8 @@ fn handle(conn: &mut Conn, rq: Req, _panel: Option<&'static str>) -> Next {
             match read_body(&rq) {
                 // the flow's wants change as views come and go: not a change to anything, not logged
                 Ok(body) if path == "/api/stream/want" => want(&body),
-                // the pages' lamps reported as IS-07 tallies: a report, not a change (a TALLY IN pick, "rx", is logged)
-                Ok(body) if path == "/api/is07" && !body.contains("\"rx\"") => do_post(&path, &body),
+                // a report, not a change (the pages' lamps as IS-07 tallies): its plugin says so (Plugin::quiet_post)
+                Ok(body) if wbs_plugin::quiet_post(&path, &body) => do_post(&path, &body),
                 Ok(body) => {
                     // Every POST changes something: always logged, with who asked.
                     wbs_log::info("http", &format!("POST {path} from {ip} {origin} {}", body.chars().take(160).collect::<String>()));

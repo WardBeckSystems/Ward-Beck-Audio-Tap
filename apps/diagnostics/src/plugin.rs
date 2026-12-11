@@ -10,6 +10,10 @@ impl Plugin for Diagnostics {
     fn name(&self) -> &'static str {
         "diagnostics"
     }
+    /// The start-up banner (version, OS, port, log, tools found), before the port opens.
+    fn boot(&self) {
+        crate::startup_banner();
+    }
     fn get(&self, path: &str, query: &str) -> Option<RouteResult> {
         Some(Ok(match path {
             "/api/diagnostics" => json_reply(&crate::report()),

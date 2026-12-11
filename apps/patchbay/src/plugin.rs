@@ -171,6 +171,16 @@ impl Plugin for Patchbay {
     fn name(&self) -> &'static str {
         "patchbay"
     }
+    /// `--check`: the Bit Buddy's defaults and the sources the sound server lists.
+    fn check(&self) -> Result<String, String> {
+        if crate::bitbuddy_config().get("pattern").and_then(|v| v.as_str()) != Some("sweep") {
+            return Err("Bit Buddy config invalid".into());
+        }
+        Ok(format!(
+            "Detected audio subsystem ({} available audio sources).\n[WARD BECK TAP] \u{2714} ABB-1 Bit Buddy & ABP-1 Bit Spitter engine verified.",
+            crate::list_sources().len()
+        ))
+    }
 
     fn start(&self) {
         println!("[WARD BECK TAP] Initializing virtual buses, multi-source meters, and signal tap point...");

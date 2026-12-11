@@ -28,70 +28,25 @@ mod http;
 mod server;
 
 use wbs_common as util;
-use wbs_patchbay as tap;
 use wbs_plugin::services;
 
 /// Plug every application in. The order is the start-up order: the patchbay builds the WBS
 /// buses before discovery, the AoIP listener and the AES67 transmitters start.
+/// Plug every plugin in: the list is the host's [dependencies] (build.rs finds each one's `plug()`), so a module is
+/// added to or left out of the Tap in one place, its Cargo.toml line.
 fn plug_all() {
-    wbs_mxl_app::plug();
-    wbs_mxl_sdk::plug();
-    wbs_patchbay::plug();
-    wbs_receivers::plug();
-    wbs_inserts::plug();
-    wbs_racks::plug();
-    wbs_pods::plug();
-    wbs_cld::plug();
-    wbs_ltc::plug();
-    wbs_premix::plug();
-    wbs_router::plug();
-    wbs_carts::plug();
-    wbs_stage::plug();
-    wbs_venues::plug();
-    wbs_faders::plug();
-    wbs_a566::plug();
-    wbs_coms::plug();
-    wbs_sprockets::plug();
-    wbs_hardware::plug();
-    wbs_headphones::plug();
-    wbs_ntp::plug();
-    wbs_nmos::plug();
-    wbs_aoip::plug();
-    wbs_ipmxl::plug();
-    wbs_aes67::plug();
-    wbs_discovery::plug();
-    // DISTRIBUTION after Discovery: it announces its DAs' outputs through Discovery's service
-    wbs_dist::plug();
-    wbs_anc::plug();
-    // NMOS IS-12: every module above and below an IS-12 device (its node on :9014), and the IS-12 controller
-    wbs_is12::plug();
-    wbs_is04::plug();
-    wbs_is05::plug();
-    // NMOS IS-07: every lamp and key of the console as a tally event (its node on :9013, WebSocket + MQTT)
-    wbs_is07::plug();
-    wbs_bluetooth::plug();
-    wbs_microcom::plug();
-    wbs_cbc::plug();
-    wbs_pipeline::plug();
-    wbs_listen::plug();
-    wbs_watermark_app::plug();
-    wbs_bpm::plug();
-    // LOGIC: the XTM's block programs, run here (its own IS-12 device through /api/logic)
-    wbs_logic::plug();
-    wbs_statebase::plug();
-    wbs_diagnostics::plug();
-    wbs_setup::plug();
+    include!(concat!(env!("OUT_DIR"), "/plug_all.rs"));
 }
 
 fn self_test() -> ! {
     println!("[WARD BECK TAP] Validating configuration and self-test...");
     let html = http::TAP_HTML;
-    let checks: [(bool, &str); 6] = [
+    // the shell's own checks: its page and its CORS guard
+    let checks: [(bool, &str); 5] = [
         (html.chars().count() > 500, "HTML template empty"),
         (html.contains("WARD BECK TAP") || html.contains("Ward-Beck"), "HTML header missing"),
         (html.contains("ward-beck.ca") || html.contains("xtm.wbsps.ca"), "Live URL missing"),
         (html.contains("api/stream/meters"), "Telemetry SSE endpoint missing"),
-        (tap::bitbuddy_config().get("pattern").and_then(|v| v.as_str()) == Some("sweep"), "Bit Buddy config invalid"),
         (guard::cors_headers(Some("https://xtm.wbsps.ca")).len() == 5 && !guard::origin_allowed("https://evil.example", guard::policy()), "CORS guard missing"),
     ];
     for (ok, msg) in checks {
@@ -100,17 +55,14 @@ fn self_test() -> ! {
             exit(1);
         }
     }
-    let srcs = tap::list_sources();
-    println!("[WARD BECK TAP] Detected audio subsystem ({} available audio sources).", srcs.len());
-    let pipe = services::pipeline().inspect_full();
-    let cards = &pipe["layers"]["layer1_kernel_hardware"]["telemetry"]["card_count"];
-    println!(
-        "[WARD BECK TAP] 3-Layer Linux Audio Pipeline online (ALSA cards: {}).",
-        wbs_pyshim::str_of(cards)
-    );
-    println!("[WARD BECK TAP] \u{2714} ABB-1 Bit Buddy & ABP-1 Bit Spitter engine verified.");
-    println!("[WARD BECK TAP] \u{2714} NMOS IS-04 Announcement & Stream Discovery verified.");
-    println!("[WARD BECK TAP] \u{2714} CBC Radio-Canada MXL Test Generator (:9600) & Pattern Studio verified.");
+    // then every plugin's own (Plugin::check)
+    match wbs_plugin::check_all() {
+        Ok(lines) => lines.iter().for_each(|l| println!("[WARD BECK TAP] {l}")),
+        Err((p, e)) => {
+            eprintln!("AssertionError: {p}: {e}");
+            exit(1);
+        }
+    }
     println!("[WARD BECK TAP] \u{2714} Self-test passed: WARD BECK TAP is valid, MXL-aware, and deployment-ready.");
     exit(0)
 }
@@ -198,7 +150,8 @@ fn main() {
     }
 
     install_signal_handlers();
-    wbs_diagnostics::startup_banner();
+    // every plugin's start-up words (the diagnostics' banner)
+    wbs_plugin::boot_all();
     std::thread::spawn(wbs_log::client_summary_loop);
     let names: Vec<&str> = wbs_plugin::plugins().iter().map(|p| p.name()).collect();
     wbs_log::info("start", &format!("plugins: {}", names.join(" ")));

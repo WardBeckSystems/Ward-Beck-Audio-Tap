@@ -404,7 +404,11 @@ impl Plugin for Params {
         }
     }
     fn get(&self, path: &str, query: &str) -> Option<RouteResult> {
-        (path == "/api/params").then(|| status(query).map(|v| json_reply(&v)))
+        match path {
+            // every plugin, its endpoints and its devices (the registry's own catalogue)
+            "/api/plugins" => Some(Ok(json_reply(&crate::catalogue()))),
+            _ => (path == "/api/params").then(|| status(query).map(|v| json_reply(&v))),
+        }
     }
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         (path == "/api/params").then(|| {

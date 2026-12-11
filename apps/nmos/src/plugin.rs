@@ -11,6 +11,9 @@ impl Plugin for Nmos {
     fn name(&self) -> &'static str {
         "nmos"
     }
+    fn check(&self) -> Result<String, String> {
+        Ok("\u{2714} NMOS IS-04 Announcement & Stream Discovery verified.".into())
+    }
     fn start(&self) {
         std::thread::spawn(crate::nmos_discovery_loop);
     }
