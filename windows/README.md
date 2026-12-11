@@ -10,6 +10,10 @@
 The Tap installs to `%LOCALAPPDATA%\Ward-Beck\Audio Tap` and starts at sign-in (Task Scheduler:
 "Ward-Beck Audio Tap").
 
+**With the XTM, offline** ("Tap with benefits"): [ward-beck-audio-tap-windows-site.zip](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-windows-site.zip)
+carries the XTM in `site\`; `install.ps1` puts it beside the Tap and opens http://localhost:8467/ (the Tap's own page:
+http://localhost:8467/tap). `-Site` / `-NoSite` choose by hand; `uninstall.ps1` removes it.
+
 **Preview:** the core runs (web app API, MXL rings, generators, AES67, SAP/NMOS/PTP/NTP, logging);
 capturing system audio through WASAPI loopback is still being written.
 

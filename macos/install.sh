@@ -1,11 +1,23 @@
 #!/usr/bin/env bash
 # Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 # Ward-Beck Audio Tap for macOS: installs the Tap for this user and starts it at login.
-#   bash install.sh
+#   bash install.sh             the Tap; with the XTM too when this download has site/ beside it (the -site package)
+#   bash install.sh --site      the Tap with the XTM ("Tap with benefits": http://localhost:8467/ is the XTM, offline)
+#   bash install.sh --no-site   the Tap only (a site installed before is removed)
+# The site goes beside the binary ($DEST/site), where the Tap looks; the plain download over a with-site install
+# keeps it. uninstall.sh removes $DEST whole, the site with it.
 # The first time it captures audio, macOS asks for permission to record system audio:
 # allow it (System Settings > Privacy & Security > Screen & System Audio Recording).
 
 set -euo pipefail
+SITE_MODE=auto
+for a in "$@"; do
+  case "$a" in
+    --site) SITE_MODE=yes ;;
+    --no-site) SITE_MODE=no ;;
+    *) echo "✘ unknown option: $a (--site, --no-site)"; exit 1 ;;
+  esac
+done
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DEST="$HOME/Library/Application Support/Ward-Beck/Audio Tap"
 LABEL="ca.ward-beck.audio-tap"
@@ -23,6 +35,23 @@ for f in README.md LICENSE uninstall.sh; do [ -f "$HERE/$f" ] && cp "$HERE/$f" "
 # A download is quarantined by Gatekeeper; an unsigned build will not start until it is cleared.
 xattr -dr com.apple.quarantine "$DEST/ward-beck-audio-tab" 2>/dev/null || true
 echo "✔ Executable installed to: $DEST/ward-beck-audio-tab"
+
+# The site (the XTM): copied as site.new, swapped in, the one before kept as site.prev
+if [ "$SITE_MODE" = yes ] && [ ! -f "$HERE/site/index.html" ]; then
+  echo "✘ --site: this download has no site/ (get ward-beck-audio-tap-macos-site.zip)"; exit 1
+fi
+if [ "$SITE_MODE" = no ]; then
+  rm -rf "$DEST/site" "$DEST/site.new" "$DEST/site.prev"
+elif [ -f "$HERE/site/index.html" ]; then
+  rm -rf "$DEST/site.new" "$DEST/site.prev"
+  ditto "$HERE/site" "$DEST/site.new"
+  [ -d "$DEST/site" ] && mv "$DEST/site" "$DEST/site.prev"
+  mv "$DEST/site.new" "$DEST/site"
+  xattr -dr com.apple.quarantine "$DEST/site" 2>/dev/null || true
+  echo "✔ The XTM installed to: $DEST/site"
+fi
+SITE=""
+[ -f "$DEST/site/index.html" ] && SITE="$DEST/site"
 
 # ipMXL-67-30-gst (optional): GStreamer runs the twin transmitters and the gst receivers.
 if command -v gst-launch-1.0 >/dev/null || [ -x /Library/Frameworks/GStreamer.framework/Versions/1.0/bin/gst-launch-1.0 ]; then
@@ -76,7 +105,12 @@ else
   echo "⚠ The Tap did not answer yet. Log: $LOG"
 fi
 echo ""
-echo "Open https://ward-beck.ca (or xtm.wbsps.ca) to meter and route."
+if [ -n "$SITE" ]; then
+  echo "Installed: the Tap with the XTM. Open http://localhost:8467/ (works offline; the Tap's page: http://localhost:8467/tap)"
+  open "http://localhost:8467/" 2>/dev/null || true
+else
+  echo "Installed: the Tap only. Open https://ward-beck.ca (or xtm.wbsps.ca) to meter and route."
+fi
 echo "Log file:    $LOG"
 echo "Diagnostics: http://127.0.0.1:8467/api/diagnostics/bundle  (send this file with any report)"
 echo "===================================================================="

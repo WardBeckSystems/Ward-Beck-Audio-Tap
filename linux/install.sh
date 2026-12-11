@@ -1,6 +1,14 @@
 #!/usr/bin/env bash
 # Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 # Installer for Ward-Beck Audio Tab daemon & systemd user service.
+#
+#   bash install.sh             the Tap; with the XTM too when this download has site/ beside it (the -site package)
+#   bash install.sh --site      the Tap with the XTM ("Tap with benefits": http://localhost:8467/ is the XTM, offline)
+#   bash install.sh --no-site   the Tap only (a site installed before is removed)
+#
+# The site goes to ~/.local/share/ward-beck-audio-tap/site (the binary's ~/.local/bin is no place for it; the Tap
+# looks there, and the service's drop-in names it with WBS_SITE). Installing the plain package over a with-site
+# install keeps the site unless --no-site is given.
 
 set -euo pipefail
 
@@ -8,6 +16,21 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"   # linux/ in the repo, or 
 ROOT="$(cd "$HERE/.." && pwd)"
 BIN_DIR="$HOME/.local/bin"
 SERVICE_DIR="$HOME/.config/systemd/user"
+DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/ward-beck-audio-tap"
+DROPIN_DIR="$SERVICE_DIR/ward-beck-audio-tab.service.d"
+
+SITE_MODE=auto
+for a in "$@"; do
+  case "$a" in
+    --site) SITE_MODE=yes ;;
+    --no-site) SITE_MODE=no ;;
+    -h|--help) sed -n '3,13p' "$0"; exit 0 ;;
+    *) echo "✘ unknown option: $a (--site, --no-site)"; exit 1 ;;
+  esac
+done
+if [ "$SITE_MODE" = yes ] && [ ! -f "$HERE/site/index.html" ]; then
+  echo "✘ --site: this download has no site/ (get ward-beck-audio-tap-linux-site.tar.gz)"; exit 1
+fi
 
 echo "===================================================================="
 echo " Installing Ward-Beck Audio Tab"
@@ -119,11 +142,38 @@ else
   echo "✔ No firewall running: nothing to open"
 fi
 
+# The site (the XTM, "Tap with benefits"): copied beside as site.new, then swapped in, the one before kept as site.prev
+remove_site() {
+  rm -rf "$DATA_DIR/site" "$DATA_DIR/site.new" "$DATA_DIR/site.prev"
+  rm -f "$DROPIN_DIR/site.conf"
+  rmdir "$DROPIN_DIR" 2>/dev/null || true
+}
+if [ "$SITE_MODE" = no ]; then
+  [ -d "$DATA_DIR/site" ] && echo "✔ The XTM removed (--no-site)"
+  remove_site
+elif [ -f "$HERE/site/index.html" ]; then
+  mkdir -p "$DATA_DIR"
+  rm -rf "$DATA_DIR/site.new"
+  if command -v rsync >/dev/null; then rsync -a --delete "$HERE/site/" "$DATA_DIR/site.new/"; else cp -a "$HERE/site" "$DATA_DIR/site.new"; fi
+  rm -rf "$DATA_DIR/site.prev"
+  [ -d "$DATA_DIR/site" ] && mv "$DATA_DIR/site" "$DATA_DIR/site.prev"
+  mv "$DATA_DIR/site.new" "$DATA_DIR/site"
+  XV=$(sed -n 's/.*"xtm_version": *"\([^"]*\)".*/\1/p' "$DATA_DIR/site/site-version.json" 2>/dev/null || true)
+  echo "✔ The XTM${XV:+ $XV} installed to: $DATA_DIR/site"
+fi
+SITE=""
+[ -f "$DATA_DIR/site/index.html" ] && SITE="$DATA_DIR/site"
+
 # 2. Install systemd user service
 mkdir -p "$SERVICE_DIR"
 cp "$HERE/ward-beck-audio-tab.service" "$SERVICE_DIR/ward-beck-audio-tab.service"
+if [ -n "$SITE" ]; then
+  mkdir -p "$DROPIN_DIR"
+  printf '[Service]\nEnvironment=WBS_SITE=%%h/.local/share/ward-beck-audio-tap/site\n' > "$DROPIN_DIR/site.conf"
+  [ "$DATA_DIR" = "$HOME/.local/share/ward-beck-audio-tap" ] || printf '[Service]\nEnvironment=WBS_SITE=%s\n' "$SITE" > "$DROPIN_DIR/site.conf"
+fi
 systemctl --user daemon-reload
-echo "✔ User service installed: $SERVICE_DIR/ward-beck-audio-tab.service"
+echo "✔ User service installed: $SERVICE_DIR/ward-beck-audio-tab.service${SITE:+ (with the XTM: $DROPIN_DIR/site.conf)}"
 
 # 3. Enable and start service
 systemctl --user enable ward-beck-audio-tab.service
@@ -131,6 +181,12 @@ systemctl --user restart ward-beck-audio-tab.service
 echo "✔ Service enabled and started via systemctl --user"
 
 echo ""
+if [ -n "$SITE" ]; then
+  echo "Installed: the Tap with the XTM. Open http://localhost:8467/ (works offline; the Tap's page: http://localhost:8467/tap)"
+  [ -t 1 ] && { xdg-open "http://localhost:8467/" >/dev/null 2>&1 & } || true
+else
+  echo "Installed: the Tap only. Open https://ward-beck.ca or https://xtm.wbsps.ca"
+fi
 echo "Ward-Beck Audio Tab is now active at: http://127.0.0.1:8467"
 echo "To view service logs: journalctl --user -u ward-beck-audio-tab.service -f"
 echo "Log file:             ~/.local/state/ward-beck-audio-tap/tap.log  (diagnostics: http://127.0.0.1:8467/api/diagnostics)"

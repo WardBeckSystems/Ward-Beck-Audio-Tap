@@ -13,4 +13,6 @@ Remove-Item -Force -ErrorAction SilentlyContinue 'HKLM:\SOFTWARE\Policies\Google
 '@
 try { Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile', '-EncodedCommand', [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($admin)) } catch {}
 Get-ChildItem $dest -File -ErrorAction SilentlyContinue | Remove-Item -Force
+# the XTM site (with-benefits install) and its swap folders; logs stay
+foreach ($d in 'site', 'site.new', 'site.prev') { Remove-Item -Recurse -Force -ErrorAction SilentlyContinue (Join-Path $dest $d) }
 Write-Host "Ward-Beck Audio Tap removed. Logs kept in $dest\logs"

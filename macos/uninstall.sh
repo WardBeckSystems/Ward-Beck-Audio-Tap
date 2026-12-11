@@ -8,5 +8,6 @@ rm -f "$HOME/Library/LaunchAgents/$LABEL.plist"
 for b in com.google.Chrome com.microsoft.Edge com.brave.Browser; do
   sudo -n defaults delete "/Library/Managed Preferences/$b" LocalNetworkAccessAllowedForUrls 2>/dev/null || true
 done
+# the whole folder: the binary and, for a with-the-XTM install, its site/ (and site.prev)
 rm -rf "$HOME/Library/Application Support/Ward-Beck/Audio Tap"
 echo "Ward-Beck Audio Tap removed. Logs kept in ~/Library/Logs/Ward-Beck Audio Tap"

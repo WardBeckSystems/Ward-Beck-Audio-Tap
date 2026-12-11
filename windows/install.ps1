@@ -5,12 +5,20 @@
 # prompt): the firewall rule for the Tap (SAP / PTP / AES67 / RTSP, Private + Domain networks)
 # and the browser policy that lets the Ward-Beck sites reach the Tap on localhost (Chrome's
 # Local Network Access; Chrome and Edge). Declined: Windows Firewall and Chrome each ask once.
+#
+# With the XTM ("Tap with benefits"): the -site download has site\ beside this script and installs it on its own
+# (or -Site); http://localhost:8467/ is then the XTM, offline. -NoSite installs the Tap only and removes a site
+# installed before; the plain download over a with-site install keeps the site.
+param([switch]$Site, [switch]$NoSite)
 
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $dest = Join-Path $env:LOCALAPPDATA 'Ward-Beck\Audio Tap'
 $exe = Join-Path $dest 'ward-beck-audio-tab.exe'
 $task = 'Ward-Beck Audio Tap'
+$srcSite = Join-Path $here 'site'
+$haveSite = Test-Path (Join-Path $srcSite 'index.html')
+if ($Site -and -not $haveSite) { throw '-Site: this download has no site folder (get ward-beck-audio-tap-windows-site.zip)' }
 
 Write-Host '===================================================================='
 Write-Host ' Installing Ward-Beck Audio Tap (Windows)'
@@ -27,6 +35,20 @@ foreach ($f in 'README.md', 'LICENSE', 'uninstall.ps1') {
   if (Test-Path $p) { Copy-Item -Force $p $dest }
 }
 Write-Host "OK Executable installed to: $exe"
+
+# The site (the XTM) beside the exe, where the Tap looks: copied as site.new, swapped in, the one before kept as site.prev
+$siteDest = Join-Path $dest 'site'
+if ($NoSite) {
+  foreach ($d in $siteDest, "$siteDest.new", "$siteDest.prev") { Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $d }
+  Write-Host 'OK Tap only (-NoSite): no XTM installed'
+} elseif ($haveSite) {
+  Remove-Item -Recurse -Force -ErrorAction SilentlyContinue "$siteDest.new", "$siteDest.prev"
+  Copy-Item -Recurse -Force $srcSite "$siteDest.new"
+  if (Test-Path $siteDest) { Rename-Item $siteDest 'site.prev' }
+  Rename-Item "$siteDest.new" 'site'
+  Write-Host "OK The XTM installed to: $siteDest"
+}
+$withSite = Test-Path (Join-Path $siteDest 'index.html')
 
 # ipMXL-67-30-gst (optional): GStreamer runs the twin transmitters and the gst receivers.
 # The Tap also looks in GSTREAMER_1_0_ROOT_MSVC_X86_64 and C:\gstreamer, so PATH need not change.
@@ -82,7 +104,12 @@ try {
   Write-Host "!! The Tap did not answer yet. Log: $env:LOCALAPPDATA\Ward-Beck\Audio Tap\logs\tap.log"
 }
 Write-Host ''
-Write-Host 'Open https://ward-beck.ca (or xtm.wbsps.ca) to meter and route.'
+if ($withSite) {
+  Write-Host 'Installed: the Tap with the XTM. Open http://localhost:8467/ (works offline; the Tap''s page: http://localhost:8467/tap)'
+  Start-Process 'http://localhost:8467/'
+} else {
+  Write-Host 'Installed: the Tap only. Open https://ward-beck.ca (or xtm.wbsps.ca) to meter and route.'
+}
 Write-Host "Log file:    $env:LOCALAPPDATA\Ward-Beck\Audio Tap\logs\tap.log"
 Write-Host 'Diagnostics: http://127.0.0.1:8467/api/diagnostics/bundle  (send this file with any report)'
 Write-Host '===================================================================='

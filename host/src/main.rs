@@ -209,6 +209,10 @@ fn main() {
         || std::env::var("WBS_NO_BROWSER").unwrap_or_else(|_| "0".into()) == "1";
     if !no_browser {
         let mut target_url = std::env::var("WBS_LAUNCH_URL").unwrap_or_else(|_| "https://ward-beck.ca".into());
+        // with a site the XTM is here, offline, same-origin with the Tap (its hard-coded localhost)
+        if util::site::current().is_some() {
+            target_url = format!("http://localhost:{}/", util::port());
+        }
         if has(&["--local", "--local-only", "--telemetry"]) {
             target_url = format!("http://127.0.0.1:{}", util::port());
         }

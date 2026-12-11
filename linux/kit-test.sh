@@ -103,6 +103,17 @@ fi
 
 # ---- 4 XTM ---------------------------------------------------------------------------------------
 step "4 xtm"
+# with the XTM installed ("Tap with benefits"): the Tap serves it itself, offline
+SITE=$(get /api/status 30 2>/dev/null | py 'import json,sys;s=json.load(sys.stdin).get("site") or {};print(s.get("dir") or "")' 2>/dev/null)
+if [ -n "$SITE" ]; then
+  H=$(curl -sS -m 10 -D - -o "$STATE/kit-site.html" "$TAP/" | tr -d '\r')
+  if grep -qi '^content-type: text/html' <<<"$H" && grep -q 'type="module"' "$STATE/kit-site.html"; then
+    ok "the Tap serves the XTM on $TAP/ (site $SITE)"
+  else
+    no "the Tap has a site ($SITE) but / is not the XTM" "reinstall with: bash install.sh --site"
+  fi
+  if curl -fsS -m 10 "$TAP/tap" | grep -q 'api/stream/meters'; then ok "the Tap page is at $TAP/tap"; else no "no Tap page at $TAP/tap"; fi
+fi
 if curl -fsS -m 20 -o /dev/null "$XTM/"; then ok "$XTM answers"; else no "$XTM does not answer" "check the internet connection"; fi
 H=$(curl -sS -m 10 -o /dev/null -D - -H "Origin: $XTM" -H 'Access-Control-Request-Private-Network: true' "$TAP/api/status" | tr -d '\r')
 if grep -qi "^access-control-allow-origin: \($XTM\|\*\)" <<<"$H"; then ok "the Tap lets $XTM in (CORS)"; else no "the Tap does not allow $XTM" "reinstall: install.sh sets the allowed origins"; fi

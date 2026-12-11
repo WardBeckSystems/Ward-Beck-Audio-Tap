@@ -12,6 +12,11 @@ cd ward-beck-audio-tap-linux
 bash install.sh        # installs ~/.local/bin/ward-beck-audio-tab and a systemd user service
 ```
 
+**With the XTM, offline** ("Tap with benefits"): [ward-beck-audio-tap-linux-site.tar.gz](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-linux-site.tar.gz)
+carries the XTM in `site/`; `install.sh` puts it in `~/.local/share/ward-beck-audio-tap/site` and then
+http://localhost:8467/ is the XTM (the Tap's own page moves to http://localhost:8467/tap). `--site` / `--no-site`
+choose by hand; the plain download over a with-site install keeps the site; `uninstall.sh` removes it.
+
 `install.sh` picks the binary for this CPU, starts the Tap at login, and asks once (sudo) for the
 two capabilities PTP listening needs. From a git checkout it builds the workspace (`host/`, `apps/`, `utils/`) instead.
 

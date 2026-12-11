@@ -10,6 +10,10 @@ cd ward-beck-audio-tap-macos
 bash install.sh        # installs for this user and starts at login (LaunchAgent)
 ```
 
+**With the XTM, offline** ("Tap with benefits"): [ward-beck-audio-tap-macos-site.zip](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-macos-site.zip)
+carries the XTM in `site/`; `install.sh` puts it beside the Tap and opens http://localhost:8467/ (the Tap's own page:
+http://localhost:8467/tap). `--site` / `--no-site` choose by hand; `uninstall.sh` removes it.
+
 **Preview:** the core runs (web app API, MXL rings, generators, AES67, SAP/NMOS/PTP/NTP, logging);
 capturing system audio through a Core Audio process tap is still being written. When it lands,
 macOS will ask once for permission to record system audio.

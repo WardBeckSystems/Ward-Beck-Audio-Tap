@@ -37,9 +37,12 @@ if command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; t
   sudo -n firewall-cmd --reload >/dev/null 2>&1 || true
 fi
 
-# 3. Remove files
+# 3. Remove files (the XTM site and its drop-in too; the logs in ~/.local/state stay)
+DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/ward-beck-audio-tap"
 rm -f "$BIN_DIR/ward-beck-audio-tab" "$BIN_DIR/ward-beck-audio-tab-uninstall"
 rm -f "$SERVICE_DIR/ward-beck-audio-tab.service"
+rm -rf "$DATA_DIR/site" "$DATA_DIR/site.new" "$DATA_DIR/site.prev" "$SERVICE_DIR/ward-beck-audio-tab.service.d"
+rmdir "$DATA_DIR" 2>/dev/null || true
 systemctl --user daemon-reload 2>/dev/null || true
 
 echo "✔ Ward-Beck Audio Tab uninstalled and hardware audio restored."
