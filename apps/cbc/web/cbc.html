@@ -136,6 +136,52 @@ function chkHtml(k) {
     <div class="mod-foot">${esc(k.label)}</div></section>`;
 }
 const FLOW_KEYS = ["video", "audio1", "audio2"];
+// the FILE PLAYER's and the WEBRTC RECEIVER's own choices on their modules (user, 2026-12-11: "the file player has
+// choices not in the rack", "scan and refresh are needed"): each a ring of BACK / NEXT, read from the application
+const MEDIA = /\.(ts|mts|m2ts|mp4|m4v|mov|mkv|mxf|webm|avi|mpg|mpeg|wav|mp3|m4a|aac|flac|ogg)$/i;
+const pl = { domains: [], d: 0, files: [], f: 0, probe: null, err: "", busy: false, status: null };
+const wr = { domains: [], d: 0, flows: [], v: 0, a: 0, x: 0, busy: false, status: null };
+const svc = (name, path, body) => api("/api/cbc/svc/" + name + path, body);
+const role = (f) => ((f.flow_grouphint || "").split(":").slice(1).join(":") || "").toLowerCase();
+/** the receiver's flows by kind, NONE first; a flow naming no kind goes under AUDIO (the Ward-Beck test signals) */
+const wrKinds = () => {
+  const v = wr.flows.filter((f) => role(f).includes("video")), x = wr.flows.filter((f) => role(f).includes("ancillary"));
+  const a = wr.flows.filter((f) => !v.includes(f) && !x.includes(f));
+  return { v: [null, ...v], a: [null, ...a], x: [null, ...x] };
+};
+async function plLoad() {
+  try { const d = await svc("player", "/domains"); pl.domains = d.domains || []; } catch (e) { pl.domains = []; }
+  await plFiles();
+}
+async function plFiles() {
+  try { const j = await svc("player", "/files"); pl.files = (j.files || []).filter((n) => MEDIA.test(n)); } catch (e) { pl.files = []; }
+  pl.f = Math.min(pl.f, Math.max(0, pl.files.length - 1));
+  await plProbe();
+}
+async function plProbe() {
+  const file = pl.files[pl.f];
+  pl.probe = null; pl.err = "";
+  if (file) try { pl.probe = await svc("player", "/files/probe?path=" + encodeURIComponent(file)); } catch (e) { pl.err = e.message; }
+  render();
+}
+async function wrDomains(scan) {
+  try { wr.domains = (await (scan ? svc("webrtc", "/get-domains", {}) : svc("webrtc", "/domains"))) || []; } catch (e) { wr.domains = []; }
+  wr.d = Math.min(wr.d, Math.max(0, wr.domains.length - 1));
+  await wrFlows();
+}
+async function wrFlows() {
+  const d = wr.domains[wr.d];
+  try { wr.flows = d ? (await svc("webrtc", "/scan-domain?domain_path=" + encodeURIComponent(d.path))) || [] : []; } catch (e) { wr.flows = []; }
+  wr.v = wr.a = wr.x = 0;
+  render();
+}
+/** a choice as a screen, BACK / NEXT round it (data-pk names it) */
+function pick(id, legend, text, ok, title) {
+  return `<div class="legend">${legend}</div><div class="screen${ok ? "" : " dim"}" title="${esc(title || text)}">${esc(text || "—")}</div>
+    <div class="keys"><button class="key" data-pk="${id}" data-d="-1" ${ok ? "" : "disabled"}>BACK</button><button class="key" data-pk="${id}" data-d="1" ${ok ? "" : "disabled"}>NEXT</button></div>`;
+}
+const probeLine = () => pl.err ? "CAN'T READ: " + pl.err : !pl.probe ? (pl.files.length ? "READING…" : "NO MEDIA FILES") :
+  (pl.probe.streams || []).map((x) => x.type === "video" ? `VIDEO ${x.codec} ${x.width}x${x.height}` : `AUDIO ${x.codec} ${x.channels}ch`).join(" · ") || "NOTHING TO PLAY";
 let st = null, open = "", note = "";
 const EMBED = new URLSearchParams(location.search).has("embed");
 if (EMBED) document.body.classList.add("embed");
@@ -170,6 +216,7 @@ function modHtml(a) {
   const isUp = up(a.name), online = !!(st && st.online), running = !!(st && st.running);
   let face = `<div class="lamps"><span class="lamp up${isUp ? " on" : ""}"><i></i>UP</span>`;
   if (a.name === "generator") face += `<span class="lamp${running ? " on" : ""}"><i></i>RUN</span>`;
+  if (a.name === "player" || a.name === "webrtc") { const s2 = (a.name === "player" ? pl : wr).status; face += `<span class="lamp${s2 && s2.running ? " on" : ""}"><i></i>RUN</span>`; }
   face += `</div>`;
   if (a.name === "generator") {
     // POWER: the four applications' containers up or down (start-mxl-demo.sh / docker compose down, POST /api/cbc/stack)
@@ -182,8 +229,22 @@ function modHtml(a) {
     const flows = (st && st.flows) || {};
     face += `<div class="flows">${FLOW_KEYS.map((k) => { const id = flows[k]; const v = id ? (typeof id === "string" ? id : JSON.stringify(id)) : ""; return `<div class="screen${v ? "" : " dim"}" data-copy="${esc(v)}" title="${esc(v ? `${k}: ${v} (click: copy)` : `${k}: no flow`)}">${esc(k)} ${esc(v || "—")}</div>`; }).join("")}</div>`;
   } else if (a.name === "player") {
-    face += `<div class="keys"><button class="key wide" data-start="player" ${isUp ? "" : "disabled"}>START</button></div>
-      <div class="keys"><button class="key wide" data-stop="player" ${isUp ? "" : "disabled"}>STOP</button></div>`;
+    const run = !!(pl.status && pl.status.running), dom = pl.domains[pl.d], file = pl.files[pl.f], idle = isUp && !run;
+    face += pick("pl-d", "DOMAIN", dom && (dom.label || dom.path), idle && pl.domains.length > 1, dom && dom.path);
+    face += pick("pl-f", "FILE", file, idle && pl.files.length > 1);
+    face += `<div class="keys"><button class="key wide" data-pl="refresh" ${idle ? "" : "disabled"} title="REFRESH: read the media folder again">REFRESH</button></div>`;
+    face += `<div class="screen${pl.probe ? "" : " dim"}" style="white-space:normal;font-size:9px">${esc(run ? "PLAYING " + (pl.status.file || "") : probeLine())}</div>`;
+    face += `<div class="keys"><button class="key${run ? " on" : ""}" data-pl="start" ${idle && pl.probe && dom && (pl.probe.has_video || pl.probe.has_audio) ? "" : "disabled"}>START</button><button class="key" data-stop="player" ${isUp && run ? "" : "disabled"}>STOP</button></div>`;
+  } else if (a.name === "webrtc") {
+    const run = !!(wr.status && wr.status.running), dom = wr.domains[wr.d], k = wrKinds(), idle = isUp && !run;
+    const nm = (f, none) => f ? (f.flow_label || f.description || f.flow_uuid) : none;
+    face += pick("wr-d", "DOMAIN", dom && (dom.label || dom.path), idle && wr.domains.length > 1, dom && dom.path);
+    face += pick("wr-v", "VIDEO", nm(k.v[wr.v], "NONE"), idle && k.v.length > 1);
+    face += pick("wr-a", "AUDIO", nm(k.a[wr.a], "NONE"), idle && k.a.length > 1);
+    if (k.x.length > 1) face += pick("wr-x", "ANC", nm(k.x[wr.x], "NONE"), idle); // only when the domain carries any
+    face += `<div class="keys"><button class="key" data-wr="scan" ${idle ? "" : "disabled"} title="SCAN: look for MXL domains again">SCAN</button><button class="key" data-wr="refresh" ${idle && dom ? "" : "disabled"} title="REFRESH: read the domain's flows again">REFRESH</button></div>`;
+    face += `<div class="keys"><button class="key${run ? " on" : ""}" data-wr="start" ${idle && (wr.v || wr.a || wr.x) ? "" : "disabled"}>START</button><button class="key" data-wr="stop" ${isUp && run ? "" : "disabled"}>STOP</button></div>`;
+    if (wr.status && wr.status.error) face += `<div class="note">${esc(wr.status.error)}</div>`;
   }
   face += `<div class="keys"><button class="key wide${open === a.name ? " on" : ""}" data-open="${a.name}" ${isUp ? "" : "disabled"} title="${esc(a.label)}'s own page, under the rack">OPEN</button></div>`;
   if (a.name === "generator") {
@@ -242,6 +303,12 @@ async function panic() {
 
 async function poll() {
   try { st = await api("/api/cbc/status"); } catch (e) { st = null; note = "TAP UNREACHABLE"; }
+  const was = { p: !!pl.status, w: !!wr.status };
+  pl.status = up("player") ? await svc("player", "/pipeline/status").catch(() => null) : null;
+  wr.status = up("webrtc") ? await svc("webrtc", "/pipeline/status").catch(() => null) : null;
+  // an application come up: its choices read once
+  if (pl.status && !was.p) plLoad();
+  if (wr.status && !was.w) wrDomains(false);
   render();
 }
 
@@ -255,6 +322,28 @@ $("#rack").addEventListener("click", (e) => {
   else if (d.power) { note = d.power === "on" ? "POWERING UP…" : "POWERING DOWN…"; act("/api/cbc/stack", { power: d.power === "on" }); }
   else if ("panic" in d) panic();
   else if (d.run) act(st && st.running ? "/api/cbc/pipeline/stop" : "/api/cbc/pipeline/start", {});
+  else if (d.pk) {
+    const step = (n, i) => (n ? (i + Number(d.d) + n) % n : 0), k = wrKinds();
+    if (d.pk === "pl-d") { pl.d = step(pl.domains.length, pl.d); render(); }
+    else if (d.pk === "pl-f") { pl.f = step(pl.files.length, pl.f); plProbe(); }
+    else if (d.pk === "wr-d") { wr.d = step(wr.domains.length, wr.d); wrFlows(); }
+    else { const key = d.pk.slice(3); wr[key] = step(k[key].length, wr[key]); render(); }
+  }
+  else if (d.pl === "refresh") plFiles();
+  else if (d.pl === "start") {
+    const p = pl.probe || {};
+    act("/api/cbc/pipeline/start", { service: "player", domain: (pl.domains[pl.d] || {}).path, file: pl.files[pl.f], grouphint: "Clip-Player",
+      video: { active: !!p.has_video, description: "video-out-1", label: "clip-player-video" },
+      audio: { active: !!p.has_audio, description: "audio-out-1", label: "clip-player-audio" } });
+  }
+  else if (d.wr === "scan") wrDomains(true);
+  else if (d.wr === "refresh") wrFlows();
+  else if (d.wr === "start") {
+    const k = wrKinds(), id = (f) => (f ? f.flow_uuid : null), v = k.v[wr.v];
+    act("/api/cbc/svc/webrtc/pipeline/start", { domain_path: (wr.domains[wr.d] || {}).path, video_flow_uuid: id(v), audio_flow_uuid: id(k.a[wr.a]),
+      ancillary_flow_uuid: id(k.x[wr.x]), encoder: v ? { tune: 4, speed_preset: 2, bitrate: 10000, key_int_max: 30, intra_refresh: false } : null, use_mediamtx: true });
+  }
+  else if (d.wr === "stop") act("/api/cbc/svc/webrtc/pipeline/stop", {});
   else if (d.start) act("/api/cbc/pipeline/start", { service: d.start });
   else if (d.stop) act("/api/cbc/pipeline/stop", { service: d.stop });
   else if (d.level) act("/api/cbc/audio_level", { level_db: Number(d.level) });
