@@ -66,6 +66,12 @@
   body.embed { padding: 0; background: transparent; min-height: 0; overflow: hidden; }
   body.embed .rack { scrollbar-color: #3a3d41 #0a0b0d; }
   #out { margin-top: 12px; }
+  #chkout:not(:empty) { margin-top: 12px; }
+  #chkout .bar { margin: 6px 0; font: 800 11px var(--font); letter-spacing: 1.5px; color: var(--ink-2); }
+  #chkout .bar a { color: var(--led-on); margin-left: 12px; }
+  #chkout .why { font: 600 12px var(--font); color: var(--ink-2); margin: 0 0 8px; }
+  #chkout .cmd { cursor: copy; white-space: pre-wrap; font-size: 11px; text-transform: none; }
+  #chkout pre.log { max-height: 40vh; overflow: auto; margin: 0; padding: 8px 10px; background: #0a0b0d; color: #ff5a4c; border-radius: 3px; font: 11px/1.35 ui-monospace, monospace; white-space: pre-wrap; }
   #out iframe { width: 100%; height: 70vh; min-height: 320px; border: 0; border-radius: 3px; background: #fff; display: block; }
   #out .bar { display: flex; gap: 12px; align-items: center; margin-bottom: 6px; font: 800 11px var(--font); letter-spacing: 1.5px; color: var(--ink-2); }
   #out a { color: var(--led-on); }
@@ -73,6 +79,7 @@
 </head>
 <body>
 <div class="rack" id="rack"></div>
+<div id="chkout"></div>
 <div id="out"></div>
 
 <script>
@@ -93,12 +100,18 @@ const CHECKS = [
   { name: "sip", label: "SIP", top: "MCAST", api: "/api/aoip/multicast" },
   { name: "mxl", label: "MXL", top: "SHM", api: "/api/mxl" },
 ];
+// LOG on each check: the TAP's log, the lines that are about it (user, 2026-12-11: "special commands to restart and
+// start and log"); the TAP API's own LOG is the whole log
+const LOG_WORDS = { tap: null, sap: /\bSAP\b|Discovery|announce/i, ptp: /PTP|apk|setcap|319|320/i, sip: /\bSIP\b/i, mxl: /MXL|SPITTER|shm|flow/i };
+/** what the panel under the checks shows: "" | "log:<check>" | "fix" */
+let chkOpen = "", logLines = [], logSeq = 0, logFile = "";
 /** each check: ok / warn / bad and what it found */
 let chk = {};
 async function probe() {
   const got = async (p) => { try { return await api(p); } catch (e) { return null; } };
   const [d, m, x] = await Promise.all([got("/api/status"), got("/api/aoip/multicast"), got("/api/mxl")]);
   const c = {};
+  c.fix = m && m.ptp && m.ptp.fix;
   c.tap = d ? ["ok", "SOURCE " + (d.selected_source || "ONLINE") + " · " + (d.sources || []).length + " SOURCES"] : ["bad", "NO ANSWER"];
   if (m) {
     const n = m.sap.sessions.length, k = m.ptp.clocks.length, g = (m.ptp.grandmasters || []).length;
@@ -117,7 +130,9 @@ function chkHtml(k) {
     <div class="mod-top"><span>WBS</span><span class="screw"></span><span>${esc(k.top)}</span></div>
     <div class="lamps"><span class="lamp ${state}"><i></i>${state === "ok" ? "OK" : state === "warn" ? "QUIET" : state === "bad" ? "FAULT" : "…"}</span></div>
     <div class="screen">${esc(text)}</div>
-    <div class="keys"><a class="key wide" href="${k.api}" target="_blank" rel="noopener" title="${esc(k.api)}">API</a></div>
+    <div class="keys"><button class="key${chkOpen === "log:" + k.name ? " on" : ""}" data-chk="log:${k.name}" title="LOG: the TAP's log${LOG_WORDS[k.name] ? ", the lines about " + esc(k.label) : ""}">LOG</button><a class="key" href="${k.api}" target="_blank" rel="noopener" title="${esc(k.api)}">API</a></div>
+    ${k.name === "tap" ? `<div class="keys"><button class="key wide" data-chk="restart" title="RESTART: tear down and rebuild the TAP's audio routing (POST /api/restart); the sound stops for a moment">RESTART</button></div>` : ""}
+    ${k.name === "ptp" && chk.fix ? `<div class="keys"><button class="key wide${chkOpen === "fix" ? " on" : ""}" data-chk="fix" title="FIX: ${esc(chk.fix.title)}">FIX</button></div>` : ""}
     <div class="mod-foot">${esc(k.label)}</div></section>`;
 }
 const FLOW_KEYS = ["video", "audio1", "audio2"];
@@ -174,8 +189,32 @@ function modHtml(a) {
     <div class="mod-foot">${esc(a.label)}</div></section>`;
 }
 
+/** the panel under the rack for a check: its LOG lines, or the PTP FIX (the command to run in a terminal, click: copy) */
+function chkPanel() {
+  const box = $("#chkout");
+  if (chkOpen === "fix" && chk.fix) {
+    const f = chk.fix;
+    box.innerHTML = `<div class="bar">${esc(f.title)}</div><p class="why">${esc(f.why)}</p>` + (f.options || []).map((o) =>
+      `<div class="bar">${esc(o.label)}${o.note ? " · " + esc(o.note) : ""}</div><div class="screen cmd" data-copy="${esc(o.command)}" title="click: copy">${esc(o.command)}</div>`).join("");
+  } else if (chkOpen.startsWith("log:")) {
+    const k = chkOpen.slice(4), re = LOG_WORDS[k], mine = re ? logLines.filter((l) => re.test(l)) : logLines;
+    const shown = (mine.length ? mine : logLines).slice(-200);
+    box.innerHTML = `<div class="bar">LOG · ${esc((CHECKS.find((c) => c.name === k) || {}).label || k)}${re && !mine.length ? " · NOTHING ABOUT IT YET, THE WHOLE LOG" : ""} <a href="/api/log" target="_blank" rel="noopener">${esc(logFile || "/api/log")}</a></div><pre class="log">${esc(shown.join("\n"))}</pre>`;
+    const pre = $("pre.log", box); if (pre) pre.scrollTop = pre.scrollHeight;
+  } else box.innerHTML = "";
+}
+async function pollLog() {
+  if (!chkOpen.startsWith("log:")) return;
+  try {
+    const j = await api("/api/log?since=" + logSeq);
+    logLines = logLines.concat(j.lines || []).slice(-1000); logSeq = j.seq || logSeq; logFile = j.file || logFile;
+  } catch (e) { logLines.push("(the TAP did not answer /api/log: " + e.message + ")"); }
+  chkPanel();
+}
+
 function render() {
   $("#rack").innerHTML = CHECKS.map(chkHtml).join("") + APPS.map(modHtml).join("");
+  chkPanel();
   const a = APPS.find((x) => x.name === open);
   const out = $("#out"), want = a && up(a.name) ? appUrl(a) : "";
   if (out.dataset.url !== want) {
@@ -202,7 +241,10 @@ $("#rack").addEventListener("click", (e) => {
   const b = e.target.closest("button, [data-copy]");
   if (!b || b.disabled) return;
   const d = b.dataset;
-  if ("panic" in d) panic();
+  if (d.chk === "restart") {
+    if (confirm("RESTART: tear down and rebuild the TAP's audio routing? The sound stops for a moment.")) api("/api/restart", {}).then(probe, (e) => { note = "RESTART: " + e.message; render(); });
+  } else if (d.chk) { chkOpen = chkOpen === d.chk ? "" : d.chk; if (chkOpen.startsWith("log:") && !logSeq) pollLog(); render(); }
+  else if ("panic" in d) panic();
   else if (d.run) act(st && st.running ? "/api/cbc/pipeline/stop" : "/api/cbc/pipeline/start", {});
   else if (d.start) act("/api/cbc/pipeline/start", { service: d.start });
   else if (d.stop) act("/api/cbc/pipeline/stop", { service: d.stop });
@@ -216,11 +258,17 @@ $("#rack").addEventListener("click", (e) => {
   } else if (d.copy) navigator.clipboard?.writeText(d.copy).catch(() => {});
 });
 
+$("#chkout").addEventListener("click", (e) => {
+  const c = e.target.closest("[data-copy]");
+  if (c) navigator.clipboard?.writeText(c.dataset.copy).then(() => { c.classList.add("dim"); setTimeout(() => c.classList.remove("dim"), 600); }, () => {});
+});
+
 render();
 poll();
 setInterval(poll, 2000);
 probe();
 setInterval(probe, 5000);
+setInterval(pollLog, 2000);
 </script>
 </body>
 </html>
