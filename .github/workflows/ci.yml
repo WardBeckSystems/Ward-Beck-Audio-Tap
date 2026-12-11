@@ -1,7 +1,8 @@
 # Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 # CI: every test of the workspace (host, plugin, apps, utils, the XTM modules' plugins) and clippy with warnings as
 # errors, on every push and pull request. release.yml builds and packages; this is the gate.
-# Three style lints are allowed (indexed loops over planar audio, long callback types, DSP functions with many knobs).
+# Three style lints are allowed in .cargo/config.toml (indexed loops over planar audio, long callback types, DSP
+# functions with many knobs), so the same command passes locally.
 name: CI
 on:
   push:
@@ -31,4 +32,4 @@ jobs:
       - name: Tests
         run: cargo test --workspace
       - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings -A clippy::needless_range_loop -A clippy::type_complexity -A clippy::too_many_arguments
+        run: cargo clippy --workspace --all-targets -- -D warnings

@@ -345,6 +345,9 @@ pub fn wbs_test_signals_domain_id() -> String {
     wbs_uuid(0, wbs_host_ip())
 }
 
+/// One copy of a flow: (domain key, domain id, domain label, depth, def domain_id, grouphint).
+type FlowCopy = (String, String, String, u64, String, String);
+
 /// A flow published in several domains (the Tap cross-publishes its Test Signals into domain_1,
 /// CBC containers nest domains) is marked once as home. Each copy gets `home`; the home copy gets
 /// `also_in` (the other domain labels), the others `home_domain`. The home domain is, in order:
@@ -355,8 +358,7 @@ pub fn wbs_test_signals_domain_id() -> String {
 fn mark_home_domains(domains: &mut Map<String, Value>) {
     let s = |v: Option<&Value>| v.and_then(|x| x.as_str()).unwrap_or("").to_string();
     // flow_id -> [(domain key, domain id, domain label, depth, def domain_id, grouphint)]
-    let mut copies: std::collections::HashMap<String, Vec<(String, String, String, u64, String, String)>> =
-        std::collections::HashMap::new();
+    let mut copies: std::collections::HashMap<String, Vec<FlowCopy>> = std::collections::HashMap::new();
     for (key, dom) in domains.iter() {
         for f in dom.get("flows").and_then(|v| v.as_array()).into_iter().flatten() {
             let fid = match f.get("flow_id") {

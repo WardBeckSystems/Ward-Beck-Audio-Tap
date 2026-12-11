@@ -1,0 +1,6 @@
+# Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+# The three clippy style lints the Tap allows everywhere (indexed loops over planar audio, long callback / table
+# types, DSP functions with many knobs), so a plain `cargo clippy --workspace -- -D warnings` matches CI. rustc
+# accepts clippy:: lint names and ignores them; only clippy-driver acts on them.
+[build]
+rustflags = ["-A", "clippy::needless_range_loop", "-A", "clippy::type_complexity", "-A", "clippy::too_many_arguments"]
