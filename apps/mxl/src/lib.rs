@@ -93,6 +93,15 @@ pub fn write_planar_at(flow: &MxlFlow, start: u64, chans: &[Vec<f64>]) {
     spitters::write_planar(flow, chans);
 }
 
+/// A flow's age as the pages show it (whole seconds under 90 s, minutes under 90 min, hours under 48 h, then days),
+/// so the answer changes once a minute, not every tick: the flow (/api/stream/flow) sends an answer only when it
+/// changed, and a 0.1 s age made /api/mxl and /api/status (430 kB) new ten times a second (2026-12-11 HAR: 436 MB
+/// in 63 s).
+pub fn shown_age(s: f64) -> f64 {
+    let unit = if s < 90.0 { 1.0 } else if s < 5400.0 { 60.0 } else if s < 172800.0 { 3600.0 } else { 86400.0 };
+    (s / unit).floor() * unit
+}
+
 pub fn py_round(x: f64, n: usize) -> f64 {
     if !x.is_finite() {
         return x;
@@ -1852,7 +1861,7 @@ impl MxlEngine {
                     // when the writer created the flow (folder birth time, else flow_def.json mtime) and its age
                     if let Some(t) = flow_started_at(&item_path) {
                         fdef.insert("started_at".into(), f64v(py_round(t, 3)));
-                        fdef.insert("age_sec".into(), f64v(py_round((util::now_f64() - t).max(0.0), 1)));
+                        fdef.insert("age_sec".into(), f64v(shown_age((util::now_f64() - t).max(0.0))));
                     }
                     let fid = [fdef.get("id"), fdef.get("flow_id")]
                         .into_iter()
@@ -2193,6 +2202,14 @@ mod tests {
         v.as_str().map(|p| p.replace('\\', "/") == want.replace('\\', "/")).unwrap_or(false)
     }
     use super::*;
+
+    #[test]
+    fn shown_age_steps_in_the_unit_shown() {
+        assert_eq!((shown_age(12.7), shown_age(89.9)), (12.0, 89.0));
+        assert_eq!((shown_age(90.0), shown_age(4004.1), shown_age(4019.9)), (60.0, 3960.0, 3960.0));
+        assert_eq!((shown_age(5400.0), shown_age(7199.0)), (3600.0, 3600.0));
+        assert_eq!(shown_age(200000.0), 172800.0);
+    }
 
     pub(crate) fn scratch(name: &str) -> String {
         let root = std::env::var("WBS_TEST_SCRATCH").unwrap_or_else(|_| std::env::temp_dir().to_string_lossy().into_owned());
