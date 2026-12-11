@@ -1,0 +1,182 @@
+# Ward-Beck Audio Tap: install profiles, "Tap with benefits", the Tap's own rack
+
+Draft plan, 2026-12-10. Nothing committed, pushed or filed. Paths are relative to
+`Ward-Beck-Audio-Tap/` (Tap) or `XTM.WBSps.ca/` (XTM).
+
+---
+
+## 0. What exists today (short)
+
+**Install and release**
+- One binary `ward-beck-audio-tab` (Tap `Cargo.toml` workspace, version 26.12.7). The XTM is 26.12.10-20 (`XTM package.json:3`). The two version lines are separate today.
+- Linux: `linux/install.sh` uses the prebuilt binary or builds it (:17-32), installs GStreamer/chrony when it can (:36-70), runs setcap for PTP (:78), writes the Chrome LNA policy (:85-100), opens ufw/firewalld for UDP 319/320/5353/9875, RTP multicast and TCP 9010/9011 RTSP (:104-119), then installs and starts a systemd **user** unit (:121-131). The unit takes no arguments and has no `Environment=` (`linux/ward-beck-audio-tab.service:8`).
+- Windows: `windows/install.ps1` uses one elevated block for the firewall rule and the Chrome/Edge LNA policy (:47-65), then a scheduled task at logon running `--no-browser` (:69-74).
+- macOS: `macos/install.sh` sets up a LaunchAgent plist (:12, :56-67), socketfilterfw (:41) and the LNA policy via managed prefs (:47).
+- `.github/workflows/release.yml` builds 4 targets (:50-53) and produces `-linux.tar.gz` (:255-266) and `-windows/-macos.zip` (:199-210), containing binary + OS folder + `docs/manual`. Nightly cron (:31) and `v*` tags (:25). Smoke run and e2e (:101-141), signing (:152-183). `docker.yml` publishes a GHCR image from `linux/Dockerfile` (:55-72). `ci.yml` runs test + clippy.
+- **No configuration file.** Everything is set by env vars and a few flags (`host/src/main.rs:4-10`: `--no-browser`, `--local`, `WBS_PORT`, `WBS_BIND`, `WBS_DRY_RUN`, `WBS_IDLE_SECS` …).
+
+**What goes on the wire, and its existing switches**
+- `plug_all()` (`host/src/main.rs:31-76`) registers 40 plugins. `wbs_plugin::start_all` (`plugin/src/lib.rs:62-67`) starts all of them with no conditions (`main.rs:216`).
+- AES67 transmitters are **already off until asked**: started by `POST /api/aes67` or `WBS_AES67=all` (`apps/aes67/src/lib.rs:46`, `autostart` :1935-1952). Other switches: `WBS_AES67_SAP=0` (:233-236), `WBS_AES67_TTL=0` host-only (:218-225), `WBS_AES67_NET` (:243). DRY_RUN turns off Bonjour/RTSP (:229-231).
+- Discovery restores wrapped streams and announces them on SAP/RAVENNA after 35 s. It also browses RAVENNA/NMOS/Dante over mDNS (`apps/discovery/src/lib.rs:1227-1238`). The only switch is `WBS_DRY_RUN`/`WBS_DISCOVERY_LIVE` (:40, :79-81).
+- DISTRIBUTION restores DAs from `dist.json`, with outputs `on: [true; 8]` by default, and announces them through Discovery (`modules/Distribution.WBSps.ca/rust/src/lib.rs:57-63, 318`).
+- Arpeggio is restored from `arpeggio.json` (`apps/mxl/src/arpeggio.rs:90-98`). Bit Spitter synths start when their TX starts (`apps/mxl/src/spitters.rs:472`). The batch only starts via `/api/batch` (`apps/aes67/src/plugin.rs:22`).
+- NMOS:
+  - IS-07 node on :9013 with WS + MQTT + SIG + wild rx. Always on unless DRY_RUN (`modules/NMOS-IS-07…/rust/src/lib.rs:320-338`).
+  - IS-12 node :9014 + controller. Advertises unless DRY_RUN (`modules/NMOS-IS-12…/rust/src/lib.rs:22, 45, 176`).
+  - IS-04 browses Bonjour. Its toolkit runs Docker `rhastie/nmos-cpp` (:8010) + `amwa/nmos-testing` (:5000) and announces the registry over mDNS (`modules/NMOS-IS-04…/rust/src/toolkit.rs:1-30`).
+- `WBS_DRY_RUN` is **too broad to serve as "listen only"**: it also skips every change to the live audio graph (`utils/common/src/lib.rs:141`).
+- CBC: `apps/cbc` probes and proxies the cbcrc MXL hands-on services on 9600/9601/9602/9699 and serves `/CBC` (`apps/cbc/src/lib.rs:1-30`). The stack itself is `docker-compose.mxl-demo.yml` (mediamtx + cbcrc images, `network_mode: host`, `/dev/shm/mxl`), started by `start-mxl-demo.sh`. Linux/amd64 only.
+- NVIDIA NMOS: **not in any repo** (grep for nvnmos/holoscan/deepstream finds nothing).
+
+**The Tap's own page and serving the site**
+- `GET /` returns the built-in `host/web/tap.html` (`host/src/http.rs:28, 290-291`). That is 349 lines of vanilla HTML in the XTM-4 look: app/input picks, a CTRL-hold lock, Reset All, and a link to "Local XTM :8080" (`tap.html:165`). Other built-in pages: `/setup` (`apps/setup`) and `/CBC`.
+- **Half of "with benefits" already exists.** `xtm_file()` (`host/src/http.rs:82-127`) serves an XTM `dist/` from `WBS_XTM_DIR`, or from `xtm/` beside the binary. Failing both, it **fetches from `WBS_LAUNCH_URL` (ward-beck.ca)**, so it does not work offline. The path falls back to index.html for app routes. Only the M7880/M7886 panel ports 7881-7898 use it (`http.rs:57-153`); `:8467` does not.
+- Guard: loopback origins on any port are allowed (`host/src/guard.rs:9, 107-111`). An XTM served from `http://localhost:8467` passes with no changes.
+- XTM: `dist/` is 14 MB and self-contained (the only https links are release downloads). It is a multi-page Vite build already: `main` + `controls` (`vite.config.ts:42`). The Tap address is hard-coded as `http://localhost:8467` in several places (`src/app/params.ts:31`, `api-hover.ts:53`, `midi-layer.ts:22`, `no-sound.ts:12`, `venue/pick.ts:19`, `app.ts:186`).
+- XTM CI already builds with `submodules: recursive` (`.github/workflows/ci.yml:20, 40`), so the whole tree is public and buildable in Actions. `deploy.py` bumps `package.json` and uploads over FTP (:161-197).
+- The faces the rack needs:
+  - Receivers: RX-8 at `WebRouter/src/rx8.ts`. WebRouter is an XTM submodule, not in the Tap.
+  - Generators: `Generators.WBSps.ca/web/views/bit-spitter-set-panel.ts`, `arpeggio-panel.ts`. Same repo as the Tap's `Generators/` submodule.
+  - Transmitters: listed in `src/views/data-stream-view.ts`. No module face of their own.
+  - Sound server: `src/app/no-sound.ts` (`/api/sound`, `apps/diagnostics/src/plugin.rs:16`).
+
+---
+
+## 1. Tap with benefits: one binary, two installs
+
+**Design**
+- Same binary. "With benefits" = the binary plus a `site/` folder: the XTM `dist/` plus `site-version.json` `{xtm_version, xtm_commit, built}`. Rename the lookup dir from `xtm/` to `site/` and keep `xtm/` as an alias.
+- Site lookup order: `--site <dir>` > `WBS_SITE` (alias `WBS_XTM_DIR`) > `site` in the config file > `site/` beside the binary. `--site off` disables it.
+- When a site is present on `:8467`:
+  - `GET /` and every non-`/api/` GET is the XTM.
+  - The Tap page moves to `/tap`, and `/tap` also works in the plain install.
+  - `index.html` is sent `no-cache`; `assets/*` (hashed) is sent `immutable`.
+  - The ward-beck.ca fetch fallback is **off**, so the install is fully offline.
+- Plain install: `/` stays the Tap page. Panel ports keep today's fetch fallback, except in the Local-only profile, where it is off.
+- The launch URL with a site is `http://localhost:8467/`, matching the XTM's hard-coded `localhost` so requests are same-origin. Without a site it stays `WBS_LAUNCH_URL`.
+- XTM side: the Tap base defaults to `location.origin` when the page is served by a Tap (it detects `/api/status`, or a `<meta name="wbs-tap">` the Tap injects). The "download the Tap" prompts hide.
+- Keeping in step: the Tap repo pins the XTM by a file `XTM_REF` (a tag or commit). It is not a submodule, because the XTM has 49 nested submodules.
+  - `release.yml` gets a `site` job: checkout `WardBeckSystems/XTM.WBSps.ca@$XTM_REF` recursive, `npm ci && npm run build`, write `site-version.json`, upload `site.zip`.
+  - The packaging jobs make two packages per OS: `ward-beck-audio-tap-<os>` and `ward-beck-audio-tap-<os>-site`.
+  - docker.yml adds a `:site` tag.
+  - The release-increment skill bumps `XTM_REF` together with the versions.
+  - `/api/status` gains `tap_version` and `site: {xtm_version, commit} | null`. The XTM compares that with its own build-time version when served elsewhere, and shows a dot alarm when they differ.
+- Installers: `install.sh --site` / `install.ps1 -Site`, or automatic when `site/` sits beside the binary. They copy `site/` next to the binary, and the uninstaller removes it.
+
+**Issues**
+1. **Serve the site on :8467.** `/` serves the site when present, `/tap` serves the Tap page, offline with no fallback, with cache headers.
+   - Accept: with `site/` present and the network down, `/`, `/#routing`, `/fr-CA` and an `assets/*.js` all return 200. `/tap` returns 200. With no site, `/` is the Tap page as today. Hostile-origin test still passes.
+2. **Site lookup and flags.** `--site`, `WBS_SITE`, `site/` beside the binary, `xtm/` alias, `--site off`.
+   - Accept: unit tests on the order of precedence; `/api/status` shows `site`.
+3. **XTM: same-origin Tap base.** Replace the 6 hard-coded `http://localhost:8467` constants with one `tapBase()`; hide the download prompts when served by a Tap.
+   - Accept: XTM served from `127.0.0.1:8467` makes no requests to a different origin (DevTools / headless trace).
+4. **Release: build and pin the site.** Add `XTM_REF`, the `site` job, `-site` packages for 3 OSes plus Docker `:site`, and a smoke test that fetches `/` and one asset from the `-site` package.
+   - Accept: the nightly has 6 packages. The `-site` smoke test passes with the network blocked (`unshare -n` on Linux).
+5. **Version in step.** `site-version.json`, `/api/status` versions, the XTM mismatch alarm, and release-increment bumping `XTM_REF`.
+   - Accept: a deliberately stale `XTM_REF` shows the alarm. A release run updates the pin.
+6. **Installers: with-benefits option** for all 3 OSes, with uninstall cleanup.
+   - Accept: install, open `http://localhost:8467/` offline, uninstall, and no `site/` is left.
+
+---
+
+## 2. Install profiles
+
+**Design**
+- One config file, `tap.json`:
+  - Linux `~/.config/ward-beck-audio-tap/`
+  - macOS `~/Library/Application Support/Ward-Beck Audio Tap/`
+  - Windows `%APPDATA%\Ward-Beck Audio Tap\`
+
+  ```json
+  { "profile": "full", "test_mode": false, "site": null, "overrides": { "announce": null, "transmit": null } }
+  ```
+
+  Precedence: `--profile <p>` > `WBS_PROFILE` > file > default `full`. The existing `WBS_*` env vars stay and win over the profile for their own item.
+- One gate set lives in `utils/common::profile`. It is consulted in plugin `start()` and in the POST handlers that would put something on the wire. A refused POST answers 409 `{refused: "profile listen: no transmitters"}`, which the XTM shows as a dot alarm.
+
+| gate | listen | local | full | lab |
+|---|---|---|---|---|
+| receive multicast (AoIP/AES67 rx, SAP listen, mDNS browse, PTP sniff) | yes | **no** | yes | yes |
+| transmit (AES67/ipMXL/DIST/batch/arpeggio flows) | **no** | **no** | yes | yes |
+| announce (SAP send, RAVENNA/NMOS mDNS, RTSP 9010/9011, IS-07 :9013 / IS-12 :9014 nodes, toolkit registry) | **no** | **no** | yes | yes |
+| bind | 127.0.0.1 | 127.0.0.1 (forced) | `WBS_BIND` | `WBS_BIND` |
+| panel ports fetch fallback | yes | no | yes | yes |
+| Docker extras (below) | no | no | no | **yes** |
+
+- **TEST MODE** (user, 2026-12-10: "this is for a place called TEST MODE"): one switch, in any profile, set locally (Tap page, XTM SETTINGS, `POST /api/profile {test_mode}`), kept in `tap.json` (`"test_mode": false`):
+  - What it holds: the ref tones, the Bit Spitter set, batch, the arpeggio, the DA outputs and Discovery's wrapped streams.
+  - Off: none of them is on the wire, at boot or after; their keys answer with the yellow dot alarm "TEST MODE".
+  - On: they all come back as they were left (today's restore), and a TEST MODE lamp glows on the Tap rack and the XTM.
+- **Lab profile** (Linux only; on other OSes the installer says so): full, plus the Tap starting and supervising, via the existing `toolkit.rs` Docker runner:
+  - **QC:** the AMWA NMOS toolkit (`rhastie/nmos-cpp` registry :8010 + `amwa/nmos-testing` :5000), already in `toolkit.rs`, launched at start instead of by a button.
+  - **CBC:** the cbcrc MXL hands-on stack (`docker-compose.mxl-demo.yml` + `start-mxl-demo.sh` logic moved into `apps/cbc` as a start/stop, with `/dev/shm/mxl` domain setup). amd64 only.
+  - **NVIDIA commissioning** (user, 2026-12-10: "the nvidia comissioning things"): Holoscan for Media's NGC containers **NMOS Registry** and **NMOS Controller UI** (`nvcr.io/nvidia/holoscan-for-media/controller-ui`, 0.6.0: a browser graph, drag a sender onto a receiver to connect; `config.json` names the registry URL). Run by `docker run` like the AMWA toolkit, the controller pointed at the lab registry, so the Tap's senders/receivers (IS-04/05) are commissioned from NVIDIA's UI too. To check: whether pulls need an NGC API key (then the installer asks for one) and that no GPU is needed for these two (controller/registry only, not the Media Gateway).
+- Installer: `install.sh --profile listen|local|full|lab`. **No forced default** (user, 2026-12-10: "the new install can be both either or"): the installer asks Listen only or Full node (and the others) every new install, an interactive menu with a TTY / a required `--profile` without one; an upgrade keeps the existing file. It writes `tap.json`.
+  - Firewall rules follow the profile: local opens nothing; listen opens UDP in only (no RTSP TCP); full and lab as today, with lab adding TCP 8010/8011/5000 and the CBC ports.
+  - Windows/macOS get the same choice (`-Profile`).
+- `GET /api/profile` returns `{profile, gates, source}`. `POST /api/profile` (loopback only) **switches the profile live, locally** (user, 2026-12-10: "they should be able to control locally as well"): the gates change at once (transmitters/announcers stop or may start), from the Tap page's Profile module and the XTM's SETTINGS; only the bind address and firewall need the installer.
+
+**Issues**
+7. **Profile core.** `tap.json` + `--profile` + `WBS_PROFILE`, `utils/common::profile` gates, `/api/profile`.
+   - Accept: unit tests for precedence and gate tables; `/api/status` and `/api/diagnostics` show the profile.
+8. **Gate the transmitters.** aes67, ipmxl twins, DIST, batch, arpeggio refuse with 409 when `transmit` is off.
+   - Accept: listen profile, `POST /api/aes67 {start}` returns 409 and tcpdump shows no RTP.
+9. **Gate the announcers.** Discovery SAP/RAVENNA/RTSP, aes67 SAP/mDNS/RTSP, IS-07/IS-12 nodes, IS-04 registry announce. Replaces DRY_RUN as the way to keep quiet; DRY_RUN keeps its audio-graph meaning.
+   - Accept: listen profile, 10 min of `tcpdump -i <lan> 'udp port 9875 or 5353 or tcp port 9010 or 9011'` shows **no packets sent** by the Tap. RX-8 still receives and meters a SAP stream.
+10. **Local-only.** No multicast join/send, no mDNS browse, PTP sniffer off, bind forced to loopback, no panel fetch fallback.
+    - Accept: `ip maddr` shows no Tap groups; tcpdump on the LAN shows nothing from the Tap; the XTM meters local sound cards.
+11. **TEST MODE.** One switch (`test_mode` in `tap.json`, `/api/profile`) over tones, Bit Spitter, batch, arpeggio, DA outputs and Discovery's wrapped streams; off = none on the wire (boot included), on = restored as left; lamp + dot alarm.
+    - Accept: TEST MODE off, restart: tcpdump shows none of them; on: the arpeggio, DAs and wrapped streams are back as left.
+12. **Lab profile: QC + CBC.** Toolkit auto-launch, the CBC compose start/stop moved into `apps/cbc`, supervision status in `/api/nmos-toolkit` and `/api/cbc`, and `--profile lab` on a non-Linux OS refused with the reason.
+    - Accept: a clean Linux box with Docker, `install.sh --profile lab`, gives the registry on :8010, the AMWA testing UI on :5000 passing IS-04 against the Tap's IS-07/IS-12 nodes, and the CBC generator on :9600.
+13. **Lab: NVIDIA commissioning.** Holoscan for Media NMOS Registry + NMOS Controller UI containers started by the lab profile (toolkit.rs runner), controller `config.json` → the lab registry; NGC key asked by the installer if pulls need one; NGC licence terms checked before shipping any compose file.
+    - Accept: on a lab box, the NVIDIA controller UI lists the Tap's senders and receivers and connecting one in its graph changes the Tap's receiver (`/api/receivers`).
+14. **Installers: profile choice and firewall per profile** for 3 OSes, plus Docker `WBS_PROFILE`.
+    - Accept: each profile installs and the firewall matches the table; `kit-test.sh --check` passes in each.
+
+---
+
+## 3. The Tap page's own rack
+
+**Design**
+- Build the page in the XTM, where the faces and theme live, as a third Vite entry `tap.html` → `src/tap/main.ts` beside `controls.html` (`vite.config.ts:42`).
+- It is one rack of ten in the wbs-ca theme (racks of ten, modules fit the height, lazy off screen, if it glows it goes), using the real faces:
+  1. RX-8 receivers (`WebRouter/src/rx8.ts`, `/api/receivers`).
+  2. TX-8 transmitters: a **new** small face (M-style, a lamp per flow from `/api/aes67`). Home: the Generators repo or a new `Transmitters.WBSps.ca`.
+  3. Bit Spitter set (`Generators…/bit-spitter-set-panel.ts`).
+  4. Arpeggio (`arpeggio-panel.ts`).
+  5. Sound server: `/api/sound`, pipewire clients and sinks, from `no-sound.ts` as a face.
+  6. Profile/network: lamps for receive/transmit/announce/multicast/site, plus the version.
+  7. Blanks to fill the rack. The existing picks/CTRL-lock/Reset become a module, or stay as the screw-hold deep settings.
+- Delivery: a separate single-file build (`vite build --config vite.tap.config.ts`, everything inlined) produces `tap.html`.
+  - The Tap's `host/build.rs` embeds `$WBS_TAP_PAGE` when set (release.yml sets it from the `site` job). Otherwise it falls back to today's `host/web/tap.html`, so a plain `cargo build` still works.
+  - The plain install therefore gets the rack offline too.
+  - In the with-benefits install, `/tap` may serve `site/tap.html` instead, which is the same build.
+
+**Issues**
+15. **XTM `tap.html` entry and rack shell.** Rack of ten, theme, lazy flow, single-file config.
+    - Accept: `dist-tap/tap.html` under ~1.5 MB, no external requests; screenshot at 1920 and at phone width, modules' tops and bottoms visible.
+16. **TX-8 transmitters face.** New module face plus test/module-test.json in its repo.
+    - Accept: lamps follow `/api/aes67` within 1 s; a flow refused by the profile shows the yellow dot alarm.
+17. **Sound-server and Profile faces.**
+    - Accept: killing pipewire-pulse shows the fault; switching profile in `tap.json` and restarting changes the lamps.
+18. **Tap embeds the built page.** `build.rs` + `WBS_TAP_PAGE`, release.yml wiring, `self_test` still checks `api/stream/meters` (`http.rs:323-325`).
+    - Accept: a release binary's `/tap` is the rack; a bare `cargo build` serves the old page; CI green.
+19. **Docs.** Tap README/DEPLOYMENT/manual (profiles, two installs), XTM `docs/DESIGN.md` + `MODULE-CONTRACT.md` (Tap page rack).
+    - Accept: link-qc clean.
+
+---
+
+## Decided (user, 2026-12-10)
+- New installs: the installer offers the choice (Listen only or Full node, plus Local / Lab); no forced default. Upgrades keep their file.
+- With a site, `/` is the XTM and the Tap page is `/tap`.
+- NVIDIA = the Holoscan for Media commissioning containers (NMOS Registry + Controller UI) in the lab profile.
+- TEST MODE holds every test transmitter (tones, Bit Spitter, batch, arpeggio, DAs, wrapped streams).
+- The profile is controlled locally at any time (Tap page Profile module, XTM SETTINGS), not only at install.
+
+## Open questions
+1. Should the with-benefits Tap ever update its site from GitHub (an "update site" key), or only with a new install, to stay strictly offline?
+2. Lab profile on Windows/macOS: refuse it, or run the Docker parts via Docker Desktop? The MXL `/dev/shm` stack is Linux-only.
+3. Where does the TX-8 face live: Generators repo, WebRouter, or a new `Transmitters.WBSps.ca`?
+4. Should the Tap and the XTM share one version number now that a `-site` package ships them together?
