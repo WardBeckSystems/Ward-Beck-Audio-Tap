@@ -449,8 +449,8 @@ fn reconcile(st: &mut State, i: usize) {
     sync_nmos(st);
 }
 
-/// The NMOS node (and its registrar) start with the first wrapped stream on NMOS; the
-/// registrar registers or advertises it.
+/// The NMOS node (and its registrar) start at start-up (plugin.rs, for the console) or with the
+/// first wrapped stream on NMOS; the registrar registers or advertises it.
 fn sync_nmos(st: &State) {
     if st.wrapped.iter().any(|w| w.nmos) && !dry_run() {
         nmos::serving();

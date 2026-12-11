@@ -6,6 +6,12 @@ use wbs_plugin::{json_reply, Plugin, Reply, RouteResult};
 
 struct RouterPlugin;
 
+impl wbs_plugin::services::Router for RouterPlugin {
+    fn status(&self) -> serde_json::Value {
+        crate::status()
+    }
+}
+
 impl Plugin for RouterPlugin {
     fn name(&self) -> &'static str {
         "router"
@@ -37,6 +43,7 @@ impl Plugin for RouterPlugin {
 /// Plug the router into the host.
 pub fn plug() {
     wbs_plugin::register(&RouterPlugin);
+    wbs_plugin::services::provide_router(Box::new(RouterPlugin));
     wbs_plugin::path::provide(hop);
     // the outputs are written once the MXL engine is up
     std::thread::spawn(|| {

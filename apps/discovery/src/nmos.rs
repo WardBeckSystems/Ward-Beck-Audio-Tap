@@ -13,14 +13,24 @@
 //! Each wrapped stream on NMOS is one source, one flow and one sender (rtp.mcast) of the
 //! node's one device; the sender's manifest_href is its SDP (IS-05 transportfile). The ids
 //! are stable: derived from the host and the wrap's id. Nothing can be changed through it.
+//!
+//! The console (user, 2026-12-10: "each module is a receiver and each is a transmitter"): a second device,
+//! "Console", where every MXL flow of the Tap is a sender (transport urn:x-nmos:transport:mxl, so a source and a
+//! flow each too) and every ROUTER destination (OUT 1 … 12, the insert returns) is a receiver. A route made in
+//! the console is the receiver's subscription: sender_id = the first input routed to it (the sum's others in the
+//! tag urn:x-wbs:sums), active while anything is routed. A route changed re-posts that receiver (its version is
+//! the time its JSON last changed). The node is up from start-up, so the console is on NMOS without a wrap.
 
 use serde_json::{json, Value};
+use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::net::Ipv4Addr;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::{sdp, Wrapped};
+use wbs_plugin::services;
 
 pub const NODE_TYPE: &str = "_nmos-node._tcp.local.";
 const REGISTRY_TYPES: [&str; 2] = ["_nmos-register._tcp.local.", "_nmos-registration._tcp.local."];
@@ -97,7 +107,7 @@ fn node(on: &[Wrapped]) -> Value {
     let v = on.iter().map(|w| w.nmos_at).fold(started(), f64::max);
     json!({
         "id": node_id(), "version": version(v), "label": format!("Ward-Beck Tap {}", crate::host_name()),
-        "description": "Ward-Beck Audio Tap: streams wrapped by Discovery", "tags": {},
+        "description": "Ward-Beck Audio Tap: its console's flows and routes, and the streams wrapped by Discovery", "tags": {},
         "href": format!("{}/", base()), "hostname": crate::host_name(),
         "api": {"versions": ["v1.3"], "endpoints": [{"host": host().to_string(), "port": port(), "protocol": "http", "authorization": false}]},
         "caps": {}, "services": [], "clocks": [{"name": "clk0", "ref_type": "internal"}],
@@ -164,38 +174,62 @@ pub fn answer(path: &str, on: &[Wrapped]) -> Option<Answer> {
     let p = path.split('?').next().unwrap_or("").trim_end_matches('/');
     let list = |v: &[&str]| Some(Answer::Json(json!(v.iter().map(|s| format!("{s}/")).collect::<Vec<_>>())));
     let find = |id: &str, f: &dyn Fn(&Wrapped) -> String| on.iter().find(|w| f(w) == id);
+    let all = || resources(on, &console());
     match p {
         "" => list(&["x-nmos"]),
         "/x-nmos" => list(&["node", "connection"]),
         "/x-nmos/node" => list(&["v1.3"]),
         "/x-nmos/node/v1.3" => list(&["self", "sources", "flows", "devices", "senders", "receivers"]),
         "/x-nmos/node/v1.3/self" => Some(Answer::Json(node(on))),
-        "/x-nmos/node/v1.3/devices" => Some(Answer::Json(json!([device(on)]))),
-        "/x-nmos/node/v1.3/sources" => Some(Answer::Json(json!(on.iter().map(source).collect::<Vec<_>>()))),
-        "/x-nmos/node/v1.3/flows" => Some(Answer::Json(json!(on.iter().map(flow).collect::<Vec<_>>()))),
-        "/x-nmos/node/v1.3/senders" => Some(Answer::Json(json!(on.iter().map(sender).collect::<Vec<_>>()))),
-        "/x-nmos/node/v1.3/receivers" => Some(Answer::Json(json!([]))),
+        "/x-nmos/node/v1.3/devices" | "/x-nmos/node/v1.3/sources" | "/x-nmos/node/v1.3/flows" | "/x-nmos/node/v1.3/senders"
+        | "/x-nmos/node/v1.3/receivers" => {
+            let t = p.rsplit('/').next()?.trim_end_matches('s');
+            Some(Answer::Json(json!(all().iter().filter(|r| r.0 == t).map(|r| r.3.clone()).collect::<Vec<_>>())))
+        }
         "/x-nmos/connection" => list(&["v1.1"]),
         "/x-nmos/connection/v1.1" => list(&["single", "bulk"]),
         "/x-nmos/connection/v1.1/single" => list(&["senders", "receivers"]),
-        "/x-nmos/connection/v1.1/single/receivers" => Some(Answer::Json(json!([]))),
-        "/x-nmos/connection/v1.1/single/senders" => {
-            Some(Answer::Json(json!(on.iter().map(|w| format!("{}/", ids(w).2)).collect::<Vec<_>>())))
+        "/x-nmos/connection/v1.1/single/receivers" | "/x-nmos/connection/v1.1/single/senders" => {
+            let t = p.rsplit('/').next()?.trim_end_matches('s');
+            Some(Answer::Json(json!(all().iter().filter(|r| r.0 == t).map(|r| format!("{}/", r.1)).collect::<Vec<_>>())))
         }
         _ => {
             if let Some(rest) = p.strip_prefix("/x-nmos/node/v1.3/") {
                 let (kind, id) = rest.split_once('/')?;
-                return match kind {
-                    "devices" if id == device_id() => Some(Answer::Json(device(on))),
-                    "sources" => find(id, &|w| ids(w).0).map(|w| Answer::Json(source(w))),
-                    "flows" => find(id, &|w| ids(w).1).map(|w| Answer::Json(flow(w))),
-                    "senders" => find(id, &|w| ids(w).2).map(|w| Answer::Json(sender(w))),
+                let t = kind.trim_end_matches('s');
+                return all().into_iter().find(|r| r.0 == t && r.1 == id && t != "node").map(|r| Answer::Json(r.3));
+            }
+            if let Some(rest) = p.strip_prefix("/x-nmos/connection/v1.1/single/receivers/") {
+                let (id, what) = rest.split_once('/').unwrap_or((rest, ""));
+                let r = all().into_iter().find(|r| r.0 == "receiver" && r.1 == id)?.3;
+                return match what {
+                    "" => list(&["constraints", "staged", "active", "transporttype"]),
+                    "transporttype" => Some(Answer::Json(json!(MXL_TRANSPORT))),
+                    "constraints" => Some(Answer::Json(json!([{}]))),
+                    "staged" | "active" => Some(Answer::Json(json!({
+                        "sender_id": r["subscription"]["sender_id"], "master_enable": r["subscription"]["active"],
+                        "activation": {"mode": null, "requested_time": null, "activation_time": null},
+                        "transport_file": {"data": null, "type": null}, "transport_params": [{}],
+                    }))),
                     _ => None,
                 };
             }
             let rest = p.strip_prefix("/x-nmos/connection/v1.1/single/senders/")?;
             let (id, what) = rest.split_once('/').unwrap_or((rest, ""));
-            let w = find(id, &|w| ids(w).2)?;
+            let Some(w) = find(id, &|w| ids(w).2) else {
+                // a console sender: no transport file (MXL is shared memory)
+                all().into_iter().find(|r| r.0 == "sender" && r.1 == id)?;
+                return match what {
+                    "" => list(&["constraints", "staged", "active", "transporttype"]),
+                    "transporttype" => Some(Answer::Json(json!(MXL_TRANSPORT))),
+                    "constraints" => Some(Answer::Json(json!([{}]))),
+                    "staged" | "active" => Some(Answer::Json(json!({
+                        "receiver_id": null, "master_enable": true,
+                        "activation": {"mode": null, "requested_time": null, "activation_time": null}, "transport_params": [{}],
+                    }))),
+                    _ => None,
+                };
+            };
             match what {
                 "" => list(&["constraints", "staged", "active", "transportfile", "transporttype"]),
                 "transportfile" => Some(Answer::Sdp(w.sdp.clone())),
@@ -322,17 +356,164 @@ fn browse_registries(ty: &'static str) {
 }
 
 /// Every resource of the node in registration order: (type, id, version, data).
-fn resources(on: &[Wrapped]) -> Vec<(&'static str, String, String, Value)> {
+fn resources(on: &[Wrapped], c: &Console) -> Vec<(&'static str, String, String, Value)> {
     let mut v = Vec::new();
     let mut push = |t: &'static str, d: Value| v.push((t, d["id"].as_str().unwrap_or("").to_string(), d["version"].as_str().unwrap_or("").to_string(), d));
     push("node", node(on));
-    push("device", device(on));
+    if !on.is_empty() {
+        push("device", device(on));
+    }
     for w in on {
         push("source", source(w));
         push("flow", flow(w));
         push("sender", sender(w));
     }
+    if !c.is_empty() {
+        push("device", c.device());
+        for f in &c.flows {
+            push("source", c.source(f));
+            push("flow", c.flow(f));
+            push("sender", c.sender(f));
+        }
+        for d in &c.dests {
+            push("receiver", c.receiver(d));
+        }
+    }
     v
+}
+
+// ---- the console: every flow a transmitter, every router destination a receiver ----
+
+const MXL_TRANSPORT: &str = "urn:x-nmos:transport:mxl";
+
+/// One MXL flow of the console (a sender).
+pub(crate) struct ConsoleFlow {
+    id: String,
+    label: String,
+    channels: usize,
+}
+
+/// One router destination (a receiver) and the flows routed to it.
+pub(crate) struct ConsoleDest {
+    flow: String,
+    label: String,
+    inputs: Vec<String>,
+}
+
+/// The console as NMOS sees it: its flows and the router's destinations, read from their services.
+pub(crate) struct Console {
+    flows: Vec<ConsoleFlow>,
+    dests: Vec<ConsoleDest>,
+}
+
+/// The console now.
+pub(crate) fn console() -> Console {
+    let mx = services::mxl();
+    let mut flows: Vec<ConsoleFlow> = Vec::new();
+    fn add(flows: &mut Vec<ConsoleFlow>, id: &str, label: &str, channels: usize) {
+        if !id.is_empty() && !flows.iter().any(|f| f.id == id) {
+            flows.push(ConsoleFlow { id: id.into(), label: if label.is_empty() { id.into() } else { label.into() }, channels: channels.max(1) });
+        }
+    }
+    let known = |id: &str| mx.flow_info(id).map(|i| (i.label, i.channel_count)).unwrap_or_default();
+    for id in mx.flow_ids() {
+        let (l, n) = known(&id);
+        add(&mut flows, &id, &l, n);
+    }
+    let mut dests = Vec::new();
+    let st = services::router().status();
+    for o in st["outputs"].as_array().into_iter().flatten() {
+        let flow = o["flow"].as_str().unwrap_or("").to_string();
+        let label = o["label"].as_str().unwrap_or(&flow).to_string();
+        let inputs: Vec<String> = o["inputs"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_string)).collect();
+        // an output is a transmitter of its own; an insert return is a flow only while something is routed to it
+        if o["kind"].as_str().unwrap_or("out") == "out" || !inputs.is_empty() {
+            add(&mut flows, &flow, &label, o["channels"].as_u64().unwrap_or(2) as usize);
+        }
+        for i in &inputs {
+            let (l, n) = known(i);
+            add(&mut flows, i, &l, if n == 0 { 2 } else { n });
+        }
+        if !flow.is_empty() {
+            dests.push(ConsoleDest { flow, label, inputs });
+        }
+    }
+    Console { flows, dests }
+}
+
+/// The resource's version: the time its JSON last changed (so a route changed re-posts only its receiver).
+fn stamped(mut d: Value) -> Value {
+    static SEEN: OnceLock<Mutex<HashMap<String, (u64, String)>>> = OnceLock::new();
+    let mut h = DefaultHasher::new();
+    d.to_string().hash(&mut h);
+    let h = h.finish();
+    let id = d["id"].as_str().unwrap_or("").to_string();
+    let mut m = SEEN.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    let e = m.entry(id).or_insert_with(|| (h, version(wbs_common::now_f64())));
+    if e.0 != h {
+        *e = (h, version(wbs_common::now_f64()));
+    }
+    d["version"] = json!(e.1);
+    d
+}
+
+fn console_id(what: &str, flow: &str) -> String {
+    uuid(&format!("wbs-console-{what}:{}:{flow}", crate::host_name()))
+}
+
+impl Console {
+    fn is_empty(&self) -> bool {
+        self.flows.is_empty() && self.dests.is_empty()
+    }
+
+    fn device_id() -> String {
+        uuid(&format!("wbs-tap-console:{}", crate::host_name()))
+    }
+
+    fn device(&self) -> Value {
+        stamped(json!({
+            "id": Self::device_id(), "label": "Console", "description": "The console: every flow a sender, every router destination a receiver",
+            "tags": {}, "type": "urn:x-nmos:device:generic", "node_id": node_id(),
+            "senders": self.flows.iter().map(|f| console_id("sender", &f.id)).collect::<Vec<_>>(),
+            "receivers": self.dests.iter().map(|d| console_id("receiver", &d.flow)).collect::<Vec<_>>(),
+            "controls": [{"type": "urn:x-nmos:control:sr-ctrl/v1.1", "href": format!("{}/x-nmos/connection/v1.1/", base()), "authorization": false}],
+        }))
+    }
+
+    fn source(&self, f: &ConsoleFlow) -> Value {
+        stamped(json!({
+            "id": console_id("source", &f.id), "label": f.label, "description": format!("MXL flow {}", f.id),
+            "tags": {"urn:x-wbs:mxl-flow": [f.id]}, "caps": {}, "device_id": Self::device_id(), "parents": [], "clock_name": "clk0",
+            "format": "urn:x-nmos:format:audio", "channels": (1..=f.channels).map(|c| json!({"label": format!("CH {c}")})).collect::<Vec<_>>(),
+        }))
+    }
+
+    fn flow(&self, f: &ConsoleFlow) -> Value {
+        stamped(json!({
+            "id": console_id("flow", &f.id), "label": f.label, "description": format!("MXL flow {}", f.id),
+            "tags": {"urn:x-wbs:mxl-flow": [f.id]}, "source_id": console_id("source", &f.id), "device_id": Self::device_id(), "parents": [],
+            "format": "urn:x-nmos:format:audio", "media_type": "audio/L24", "sample_rate": {"numerator": 48000}, "bit_depth": 24,
+        }))
+    }
+
+    fn sender(&self, f: &ConsoleFlow) -> Value {
+        stamped(json!({
+            "id": console_id("sender", &f.id), "label": f.label, "description": format!("MXL flow {}", f.id),
+            "tags": {"urn:x-wbs:mxl-flow": [f.id]}, "flow_id": console_id("flow", &f.id), "transport": MXL_TRANSPORT,
+            "device_id": Self::device_id(), "manifest_href": null,
+            "interface_bindings": iface_cached().map(|(n, _)| vec![n]).unwrap_or_default(), "subscription": {"receiver_id": null, "active": true},
+        }))
+    }
+
+    fn receiver(&self, d: &ConsoleDest) -> Value {
+        stamped(json!({
+            "id": console_id("receiver", &d.flow), "label": d.label, "description": format!("router destination {}", d.flow),
+            "tags": {"urn:x-wbs:mxl-flow": [d.flow], "urn:x-wbs:sums": d.inputs},
+            "format": "urn:x-nmos:format:audio", "caps": {"media_types": ["audio/L24"]}, "device_id": Self::device_id(), "transport": MXL_TRANSPORT,
+            "interface_bindings": iface_cached().map(|(n, _)| vec![n]).unwrap_or_default(),
+            "subscription": {"sender_id": d.inputs.first().map(|i| console_id("sender", i)), "active": !d.inputs.is_empty()},
+        }))
+    }
 }
 
 /// Registers the node with the best registry heard, keeps it in step and heartbeats; with no
@@ -346,16 +527,17 @@ fn registrar() {
     let mut last_hb = Instant::now() - HEARTBEAT;
     // Peer to peer only after a while with no registry (none may have answered yet)
     let mut no_registry_since: Option<Instant> = None;
-    let order = |t: &str| ["sender", "flow", "source", "device", "node"].iter().position(|x| *x == t).unwrap_or(9);
+    let order = |t: &str| ["receiver", "sender", "flow", "source", "device", "node"].iter().position(|x| *x == t).unwrap_or(9);
     let mut retry_now = false;
     loop {
         if !std::mem::take(&mut retry_now) {
             std::thread::sleep(Duration::from_millis(500));
         }
         let on = crate::nmos_on();
+        let con = console();
         let quitting = wbs_common::is_shutting_down();
         // Nothing on NMOS (or quitting): leave the registry, stop advertising
-        if on.is_empty() || quitting {
+        if (on.is_empty() && con.is_empty()) || quitting {
             if let Some(url) = current.take() {
                 let _ = agent.delete(&format!("{url}/x-nmos/registration/v1.3/resource/nodes/{}", node_id())).call();
                 wbs_log::info("Discovery", &format!("NMOS node left {url}"));
@@ -415,7 +597,7 @@ fn registrar() {
                 }
             }
         }
-        let want = resources(&on);
+        let want = resources(&on, &con);
         for (t, id, ver, data) in want.iter().filter(|_| ok) {
             if sent.get(id).map(|(_, v)| v == ver).unwrap_or(false) {
                 continue;

@@ -402,3 +402,12 @@ pub trait Discovery: Send + Sync {
     }
 }
 slot!(Discovery, discovery, provide_discovery, DISCOVERY, NoDiscovery);
+
+/// Router (apps/router): its destinations and what is routed to each.
+pub trait Router: Send + Sync {
+    /// GET /api/router: `{outputs: [{out, flow, label, kind, n, inputs: [flow], channels, …}]}` (Null: no router).
+    fn status(&self) -> Value {
+        Value::Null
+    }
+}
+slot!(Router, router, provide_router, ROUTER, NoRouter);

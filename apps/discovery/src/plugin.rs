@@ -52,4 +52,12 @@ impl services::Discovery for Discovery {
 pub fn plug() {
     wbs_plugin::register(&Discovery);
     services::provide_discovery(Box::new(Discovery));
+    // The NMOS node is up from start-up: the console's flows and routes are on NMOS without a wrap
+    // (once the MXL engine and the router have started).
+    std::thread::spawn(|| {
+        std::thread::sleep(std::time::Duration::from_secs(5));
+        if !crate::announce_off() {
+            crate::nmos::serving();
+        }
+    });
 }
