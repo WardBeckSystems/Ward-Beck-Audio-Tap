@@ -2055,9 +2055,12 @@ mod tests {
         assert_eq!(p[1], 0);
         assert!(p.windows(16).any(|w| w == b"application/sdp\0"));
         assert_eq!(sap_packet("f", 0, "", true)[0], 0x24);
-        let parsed = wbs_aoip::parse_sap(&sap_packet("f", 0, &sdp("f", "f", Engine::Native, "Master", 0, Ipv4Addr::new(239, 69, 1, 1), 2, 48000, 48, &refclk(None), &SdpInfo::default()), false)).unwrap();
-        assert_eq!(parsed["sdp"]["multicast_ip"], "239.69.1.1");
-        assert_eq!(parsed["sdp"]["port"], 5004);
+        // read back with the shell library's SAP / SDP reader (wbs_sdp), never another application
+        let (_, _, delete, text) = wbs_sdp::parse_sap(&sap_packet("f", 0, &sdp("f", "f", Engine::Native, "Master", 0, Ipv4Addr::new(239, 69, 1, 1), 2, 48000, 48, &refclk(None), &SdpInfo::default()), false)).unwrap();
+        assert!(!delete);
+        let f = wbs_sdp::facts(&text);
+        assert_eq!(f.group.as_deref(), Some("239.69.1.1"));
+        assert_eq!(f.port, Some(5004));
     }
 
     #[test]
@@ -2340,8 +2343,7 @@ mod info_tests {
         assert!(s.contains("a=x-wbs-step:1 Received: sound card hw:1 inputs 1-2\r\na=x-wbs-step:2 Router input 1\r\na=x-wbs-step:3 MXL flow wbs-flow-x\r\na=x-wbs-step:4 Sent as AES67"), "{s}");
         assert!(s.find("a=x-wbs-step:4").unwrap() < s.find("m=audio").unwrap());
         // still parses as an AES67 stream
-        let parsed = wbs_aoip::parse_sdp(&s);
-        assert_eq!(parsed["channels"], 2, "{parsed}");
+        assert_eq!(wbs_sdp::facts(&s).channels, Some(2), "{s}");
     }
 
     #[test]

@@ -2188,12 +2188,12 @@ dependencies = [
  "mdns-sd",
  "serde_json",
  "socket2 0.5.10",
- "wbs-aoip",
  "wbs-common",
  "wbs-log",
  "wbs-net",
  "wbs-plugin",
  "wbs-pyshim",
+ "wbs-sdp",
 ]
 
 [[package]]
