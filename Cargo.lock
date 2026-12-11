@@ -2702,6 +2702,7 @@ dependencies = [
  "socket2 0.5.10",
  "wbs-common",
  "wbs-log",
+ "wbs-mxl",
  "wbs-plugin",
  "wbs-pyshim",
  "wbs-sys",

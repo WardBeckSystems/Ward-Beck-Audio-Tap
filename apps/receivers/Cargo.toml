@@ -12,5 +12,6 @@ socket2.workspace = true
 wbs-common.workspace = true
 wbs-sys.workspace = true
 wbs-log.workspace = true
+wbs-mxl.workspace = true
 wbs-plugin.workspace = true
 wbs-pyshim.workspace = true
