@@ -2061,6 +2061,7 @@ dependencies = [
  "ureq",
  "wbs-a566",
  "wbs-aes67",
+ "wbs-anc",
  "wbs-aoip",
  "wbs-bluetooth",
  "wbs-bpm",
@@ -2193,6 +2194,20 @@ dependencies = [
  "wbs-net",
  "wbs-plugin",
  "wbs-pyshim",
+]
+
+[[package]]
+name = "wbs-anc"
+version = "26.12.7"
+dependencies = [
+ "serde_json",
+ "socket2 0.5.10",
+ "wbs-common",
+ "wbs-log",
+ "wbs-net",
+ "wbs-plugin",
+ "wbs-sdp",
+ "wbs-sys",
 ]
 
 [[package]]

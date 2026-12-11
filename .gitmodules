@@ -67,3 +67,6 @@
 [submodule "MXL-SDK"]
 	path = MXL-SDK
 	url = https://github.com/dmf-mxl/mxl.git
+[submodule "modules/ANC.WBSps.ca"]
+	path = modules/ANC.WBSps.ca
+	url = https://github.com/WardBeckSystems/ANC.WBSps.ca.git

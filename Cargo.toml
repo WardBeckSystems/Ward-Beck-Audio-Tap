@@ -24,6 +24,7 @@ members = [
     "modules/NMOS-IS-04.WBSps.ca/rust",
     "modules/NMOS-IS-05.WBSps.ca/rust",
     "modules/NMOS-IS-07.WBSps.ca/rust",
+    "modules/ANC.WBSps.ca/rust",
 ]
 # Submodule crates keep their own workspaces and tests.
 # MXL-SDK: the official MXL SDK (github.com/dmf-mxl/mxl), kept as it is; apps/mxl-sdk uses its Rust bindings.
@@ -68,6 +69,7 @@ wbs-plugin = { path = "plugin" }
 wbs-mxl = { path = "apps/mxl" }
 # the MXL reader and writer: the official SDK (MXL-SDK) beside the WBS one above
 wbs-mxl-sdk = { path = "apps/mxl-sdk" }
+wbs-anc = { path = "modules/ANC.WBSps.ca/rust" }
 wbs-patchbay = { path = "apps/patchbay" }
 wbs-receivers = { path = "apps/receivers" }
 wbs-aoip = { path = "apps/aoip", default-features = false }

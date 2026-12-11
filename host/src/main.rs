@@ -57,6 +57,7 @@ fn plug_all() {
     wbs_discovery::plug();
     // DISTRIBUTION after Discovery: it announces its DAs' outputs through Discovery's service
     wbs_dist::plug();
+    wbs_anc::plug();
     // NMOS IS-12: every module above and below an IS-12 device (its node on :9014), and the IS-12 controller
     wbs_is12::plug();
     wbs_is04::plug();
