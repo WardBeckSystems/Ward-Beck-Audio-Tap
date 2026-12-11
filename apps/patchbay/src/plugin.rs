@@ -36,8 +36,14 @@ fn status_payload() -> Value {
     m.insert("mxl".into(), mxl.telemetry());
     m.insert("pipeline".into(), pipeline_data);
     m.insert("profile".into(), wbs_common::profile::summary());
+    m.insert("tap_version".into(), json!(env!("CARGO_PKG_VERSION")));
     m.insert("site".into(), wbs_common::site::json());
     Value::Object(m)
+}
+
+/// GET /api/version: {tap_version, site: {dir, source, xtm_version, xtm_commit, built} | null} (Tap #4).
+fn version_payload() -> Value {
+    json!({"tap_version": env!("CARGO_PKG_VERSION"), "site": wbs_common::site::json()})
 }
 
 fn post(path: &str, body: &str) -> RouteResult {
@@ -176,6 +182,8 @@ impl Plugin for Patchbay {
     fn get(&self, path: &str, _query: &str) -> Option<RouteResult> {
         Some(Ok(match path {
             "/api/status" => json_reply(&status_payload()),
+            // cheap (not the whole /api/status): the XTM compares its own build with the site this Tap carries
+            "/api/version" => json_reply(&version_payload()),
             "/api/bitbuddy" => {
                 let _g = state_lock();
                 // The test tone rides along so a page's one generator poll sees both.
@@ -236,4 +244,15 @@ impl services::Patchbay for Patchbay {
 pub fn plug() {
     wbs_plugin::register(&Patchbay);
     services::provide_patchbay(Box::new(Patchbay));
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn version_is_small_and_names_the_tap() {
+        let v = super::version_payload();
+        assert_eq!(v["tap_version"], env!("CARGO_PKG_VERSION"));
+        assert!(v.get("site").is_some(), "site: an object or null");
+        assert_eq!(v.as_object().unwrap().len(), 2);
+    }
 }

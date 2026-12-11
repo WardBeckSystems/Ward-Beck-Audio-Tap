@@ -52,6 +52,7 @@ unshare -rn bash -euo pipefail -c '
   want 200 "/fr-CA/$asset"
   want 200 /tap "api/stream/meters"
   want 404 /assets/no-such-file.js
+  want 200 /api/version "tap_version"
   down
   echo "-- --site off"
   up off --site off
