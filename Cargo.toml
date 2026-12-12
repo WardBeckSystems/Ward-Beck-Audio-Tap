@@ -24,6 +24,7 @@ members = [
     "modules/NMOS-IS-04.WBSps.ca/rust",
     "modules/NMOS-IS-05.WBSps.ca/rust",
     "modules/NMOS-IS-07.WBSps.ca/rust",
+    "modules/NMOS-BCP-008.WBSps.ca/rust",
     "modules/ANC.WBSps.ca/rust",
     "modules/Timer.WBSps.ca/rust",
     "modules/SNMP.WBSps.ca/rust",
@@ -118,6 +119,7 @@ wbs-snmp = { path = "modules/SNMP.WBSps.ca/rust" }
 wbs-is04 = { path = "modules/NMOS-IS-04.WBSps.ca/rust" }
 wbs-is05 = { path = "modules/NMOS-IS-05.WBSps.ca/rust" }
 wbs-is07 = { path = "modules/NMOS-IS-07.WBSps.ca/rust" }
+wbs-bcp008 = { path = "modules/NMOS-BCP-008.WBSps.ca/rust" }
 # The Ward-Beck module DSPs (M404, M462, M462A, M462B, M464, M466, M467), one face over each module's own DSP crate:
 # Ward-Beck-Plugin-Core/inserts, the same crate the XTM runs in the browser (WBSps.ca/.cargo/config.toml patches it
 # and the module crates to the local clones inside the WBSps.ca checkout)

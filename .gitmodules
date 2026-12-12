@@ -79,3 +79,6 @@
 [submodule "modules/Ember-Plus.WBSps.ca"]
 	path = modules/Ember-Plus.WBSps.ca
 	url = https://github.com/WardBeckSystems/Ember-Plus.WBSps.ca.git
+[submodule "modules/NMOS-BCP-008.WBSps.ca"]
+	path = modules/NMOS-BCP-008.WBSps.ca
+	url = https://github.com/WardBeckSystems/NMOS-BCP-008.WBSps.ca.git
