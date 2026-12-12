@@ -27,6 +27,7 @@ members = [
     "modules/NMOS-BCP-008.WBSps.ca/rust",
     "modules/ANC.WBSps.ca/rust",
     "modules/Timer.WBSps.ca/rust",
+    "modules/SMPTE-ST2138.WBSps.ca/rust",
     "modules/SNMP.WBSps.ca/rust",
     "modules/Ember-Plus.WBSps.ca/rust",
 ]
@@ -114,6 +115,7 @@ wbs-bluetooth = { path = "modules/Monitor.WBSps.ca/rust/bluetooth" }
 wbs-microcom = { path = "modules/Microcom-Simulator/rust" }
 wbs-dist = { path = "modules/Distribution.WBSps.ca/rust" }
 wbs-is12 = { path = "modules/NMOS-IS-12.WBSps.ca/rust" }
+wbs-st2138 = { path = "modules/SMPTE-ST2138.WBSps.ca/rust" }
 wbs-ember = { path = "modules/Ember-Plus.WBSps.ca/rust" }
 wbs-snmp = { path = "modules/SNMP.WBSps.ca/rust" }
 wbs-is04 = { path = "modules/NMOS-IS-04.WBSps.ca/rust" }

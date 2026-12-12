@@ -110,6 +110,7 @@
   .tray-actions a { color: var(--led-green); text-decoration:none; font-weight:700; }
   .tray .reset-report { flex-basis:100%; }
   .cbc-rack { display:block; width:100%; height:600px; border:0; background:transparent; }
+  .st2138-rack { height:500px; }
   .ctrl-lock.holding { color: var(--led-green); border-color: var(--led-green); }
   @media (max-width: 560px) {
     .pick-now { flex-wrap: wrap; }
@@ -181,6 +182,12 @@
     <div>
       <div class="pick-group-title">The rack · live checks · CBC tone generators · <a href="/CBC" style="color:inherit">/CBC</a></div>
       <iframe class="cbc-rack" src="/CBC?embed" title="The TAP's rack: its live checks and the CBC tone generators"></iframe>
+    </div>
+    <!-- the SMPTE ST 2138 test tool (SMPTE-ST2138.WBSps.ca web/st2138.html; user, 2026-12-12: "in the tap like the CBC
+         application I would like the SMPTE test tool to be created into a tool"): this TAP's provider and a tester -->
+    <div>
+      <div class="pick-group-title">SMPTE ST 2138 · provider and test tool · <a href="/ST2138" style="color:inherit">/ST2138</a></div>
+      <iframe class="cbc-rack st2138-rack" src="/ST2138?embed" title="SMPTE ST 2138: this TAP's provider and the test tool"></iframe>
     </div>
   </div>
 
