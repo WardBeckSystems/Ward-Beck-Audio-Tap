@@ -57,7 +57,7 @@ const SAMPLE_RATE: u32 = 48000;
 const QUANTUM: usize = 256;
 const RING_SECONDS: usize = 10; // like the engine's other flows
 
-pub(crate) const PATTERNS: [&str; 8] = ["sweep", "tone", "pink", "white", "brown", "walk1s", "prbs", "minmax"];
+pub(crate) const PATTERNS: [&str; 9] = ["sweep", "sweepdown", "tone", "pink", "white", "brown", "walk1s", "prbs", "minmax"];
 const CH_B: [&str; 4] = ["same", "cycle", "invert", "off"];
 const FAULTS: [&str; 8] = ["clean", "noise", "badeq", "jitter", "drop", "slip", "biphase", "noclock"];
 
@@ -383,6 +383,7 @@ pub(crate) use wbs_mxl::write_planar;
 pub(crate) fn pattern_words(p: &Pair8) -> String {
     match p.pattern.as_str() {
         "sweep" => "Sweep 20 Hz-20 kHz".into(),
+        "sweepdown" => "Sweep 20 kHz-20 Hz".into(),
         "tone" => format!("Tone {} Hz", p.tone_hz),
         "pink" => "Pink noise".into(),
         "white" => "White noise".into(),
