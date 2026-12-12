@@ -14,6 +14,9 @@ impl Plugin for MxlSdk {
     fn name(&self) -> &'static str {
         "mxl-sdk"
     }
+    fn devices(&self) -> Vec<wbs_plugin::Device> {
+        crate::devices()
+    }
     fn start(&self) {
         crate::start();
     }

@@ -14,6 +14,9 @@ impl Plugin for Hardware {
     fn name(&self) -> &'static str {
         "hardware"
     }
+    fn devices(&self) -> Vec<wbs_plugin::Device> {
+        crate::devices()
+    }
     fn get(&self, path: &str, _query: &str) -> Option<RouteResult> {
         match path {
             "/api/hw" => Some(Ok(json_reply(&crate::status()))),

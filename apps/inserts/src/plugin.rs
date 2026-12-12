@@ -11,6 +11,9 @@ impl Plugin for InsertsPlugin {
     fn name(&self) -> &'static str {
         "inserts"
     }
+    fn devices(&self) -> Vec<wbs_plugin::Device> {
+        crate::devices()
+    }
 
     fn get(&self, path: &str, _query: &str) -> Option<RouteResult> {
         match path {

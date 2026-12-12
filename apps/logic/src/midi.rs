@@ -88,6 +88,12 @@ pub fn send(port: &str, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+/// The ports open now (inputs listened to, outputs sent to): no port scan.
+pub fn open() -> (Vec<String>, Vec<String>) {
+    let m = lock();
+    (m.inputs.keys().cloned().collect(), m.outputs.keys().cloned().collect())
+}
+
 /// What the face shows.
 pub fn status() -> serde_json::Value {
     let (ins, outs) = ports();

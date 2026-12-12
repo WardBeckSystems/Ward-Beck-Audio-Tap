@@ -255,6 +255,27 @@ pub fn snapshot(since_ms: u64) -> Value {
     json!({"window_s": WINDOW_S, "watches": watches, "now_ms": now_ms()})
 }
 
+/// Every tempo detector as a device (GET /api/plugins): one per watched flow, the flow it reads and its last tempo.
+/// Cheap: the watches under the lock.
+pub fn devices() -> Vec<wbs_plugin::Device> {
+    devices_of(&lock())
+}
+
+fn devices_of(ws: &[Watch]) -> Vec<wbs_plugin::Device> {
+    ws.iter()
+        .map(|w| wbs_plugin::Device {
+            id: w.flow.clone(),
+            label: format!("BPM {}", w.flow),
+            kind: "tempo-detector".into(),
+            on: !w.stop.load(Ordering::Relaxed),
+            writes: Vec::new(),
+            reads: vec![w.flow.clone()],
+            endpoints: vec![format!("/api/bpm#{}", w.flow)],
+            extra: json!({"status": w.status, "bpm": w.now.map(|(_, r)| (r.bpm * 10.0).round() / 10.0)}),
+        })
+        .collect()
+}
+
 /// Stop watching a flow.
 pub fn stop(flow: &str) -> bool {
     let mut s = lock();
@@ -394,6 +415,17 @@ mod tests {
             d.push(block);
         }
         d.reading().expect("a tempo")
+    }
+
+    #[test]
+    fn devices_one_per_watched_flow() {
+        let w = Watch { flow: "wbs-router-out-1".into(), status: "listening".into(), now: Some((1, Reading { bpm: 120.04, confidence: 0.9, beat_ago_s: 0.1 })),
+                        history: VecDeque::new(), stop: Arc::new(AtomicBool::new(false)) };
+        let d = devices_of(&[w]);
+        assert_eq!((d[0].id.as_str(), d[0].kind.as_str(), d[0].reads[0].as_str()), ("wbs-router-out-1", "tempo-detector", "wbs-router-out-1"));
+        assert!(d[0].on);
+        assert_eq!(d[0].extra["bpm"], 120.0);
+        assert_eq!(d[0].endpoints, ["/api/bpm#wbs-router-out-1"]);
     }
 
     #[test]

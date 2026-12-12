@@ -129,9 +129,41 @@ pub fn set(source: &str, sink: &str, on: bool) -> Result<Value, String> {
     Ok(status())
 }
 
+/// The grid's own devices (GET /api/plugins): the TAP's two outputs to hardware (HW 1 speakers, HW 2 cue / phones),
+/// each a row of the crosspoint. The sound cards themselves are not listed: the grid keeps no state, and finding them
+/// is a pactl scan (GET /api/hw does it on demand).
+pub fn devices() -> Vec<wbs_plugin::Device> {
+    use wbs_plugin::buses::{HW1, HW2, WBS_SINKS};
+    WBS_SINKS
+        .iter()
+        .filter(|(bus, ..)| *bus == HW1 || *bus == HW2)
+        .map(|(bus, desc, nick)| {
+            let src = format!("{bus}.monitor");
+            wbs_plugin::Device {
+                id: bus.to_string(),
+                label: nick.trim_start_matches("TAP ").to_string(),
+                kind: "hardware-output".into(),
+                on: true,
+                writes: Vec::new(),
+                reads: Vec::new(),
+                endpoints: vec![format!("/api/hw#{src}")],
+                extra: json!({"source": src, "description": desc}),
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::loopbacks;
+
+    #[test]
+    fn devices_are_the_two_outputs_to_hardware() {
+        let d = super::devices();
+        assert_eq!(d.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), ["wbs_hw1", "wbs_hw2"]);
+        assert_eq!(d[0].endpoints, ["/api/hw#wbs_hw1.monitor"]);
+        assert_eq!(d[1].label, "HW 2 Cue/HP");
+    }
 
     #[test]
     fn parses_loopbacks() {

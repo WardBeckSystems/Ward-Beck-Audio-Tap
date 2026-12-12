@@ -13,6 +13,9 @@ impl Plugin for Discovery {
     fn name(&self) -> &'static str {
         "discovery"
     }
+    fn devices(&self) -> Vec<wbs_plugin::Device> {
+        crate::devices()
+    }
     fn start(&self) {
         // the install profile switches announcing live: goodbyes then quiet, or everything announced again
         wbs_common::profile::on_change(crate::profile_changed);

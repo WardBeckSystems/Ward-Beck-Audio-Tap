@@ -46,6 +46,34 @@ pub fn status() -> Value {
     lock().status()
 }
 
+/// The insert chains as devices (GET /api/plugins): one per receiver slot (network, moip), its modules in order. Cheap:
+/// the chains under their lock (no file read once loaded).
+pub fn devices() -> Vec<wbs_plugin::Device> {
+    devices_of(&lock())
+}
+
+fn devices_of(c: &Chains) -> Vec<wbs_plugin::Device> {
+    c.slots
+        .iter()
+        .map(|slot| {
+            let chain = c.chains.get(slot).map(Vec::as_slice).unwrap_or(&[]);
+            wbs_plugin::Device {
+                id: slot.clone(),
+                label: format!("{} INSERTS", slot.to_ascii_uppercase()),
+                kind: "insert-chain".into(),
+                on: chain.iter().any(|i| i.on),
+                writes: Vec::new(),
+                reads: Vec::new(),
+                endpoints: vec![format!("/api/inserts#{slot}")],
+                extra: serde_json::json!({
+                    "receiver": slot,
+                    "modules": chain.iter().map(|i| serde_json::json!({"module": i.module, "on": i.on})).collect::<Vec<_>>(),
+                }),
+            }
+        })
+        .collect()
+}
+
 /// Apply one POST; the reply is the whole status.
 pub fn post(d: &Map<String, Value>) -> Result<Value, String> {
     let what = lock().post(d).inspect_err(|e| wbs_log::warn("inserts", e))?;
@@ -82,4 +110,18 @@ fn load() -> Chains {
         }
     }
     c
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn devices_are_the_slots_with_their_modules() {
+        let mut c = wbs_insert_dsp::Chains::new(&super::SLOTS);
+        c.chains.insert("moip".into(), vec![wbs_insert_dsp::Insert::new("M466").unwrap()]);
+        let d = super::devices_of(&c);
+        assert_eq!(d.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), ["network", "moip"]);
+        assert!(!d[0].on);
+        assert_eq!((d[1].kind.as_str(), d[1].endpoints[0].as_str()), ("insert-chain", "/api/inserts#moip"));
+        assert_eq!(d[1].extra["modules"][0]["module"], "M466");
+    }
 }

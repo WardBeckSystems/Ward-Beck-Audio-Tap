@@ -77,6 +77,42 @@ pub fn state() -> Value {
     Value::Object(st().clone())
 }
 
+/// The CBC test set's four services as devices (GET /api/plugins): the generator (the MXL flows it writes, as last
+/// polled), the file player, the WebRTC receiver and the info GUI, each up or down as last polled. No HTTP here.
+pub fn devices() -> Vec<wbs_plugin::Device> {
+    devices_of(&st())
+}
+
+fn devices_of(s: &Map<String, Value>) -> Vec<wbs_plugin::Device> {
+    let svc = |name: &str| s.get("services").and_then(|v| v.get(name)).cloned().unwrap_or(Value::Null);
+    CBC_SERVICES
+        .iter()
+        .map(|(name, port, label)| {
+            let gen = *name == "generator";
+            let up = svc(name).get("up").and_then(Value::as_bool).unwrap_or(false);
+            let flows: Vec<String> = if gen {
+                s.get("flows").and_then(Value::as_object).map(|m| m.values().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            wbs_plugin::Device {
+                id: name.to_string(),
+                label: format!("CBC {}", label.to_uppercase()),
+                kind: if gen { "test-generator" } else { "service" }.into(),
+                on: if gen { s.get("running").and_then(Value::as_bool).unwrap_or(false) } else { up },
+                writes: flows,
+                reads: Vec::new(),
+                endpoints: if gen {
+                    ["/api/cbc/pipeline/start", "/api/cbc/pipeline/stop", "/api/cbc/pattern", "/api/cbc/audio_level"].iter().map(|e| format!("{e}#{name}")).collect()
+                } else {
+                    vec![format!("/api/cbc/svc/{name}")]
+                },
+                extra: json!({"port": port, "url": format!("http://localhost:{port}/"), "up": up}),
+            }
+        })
+        .collect()
+}
+
 fn agent(timeout: f64) -> ureq::Agent {
     ureq::AgentBuilder::new().timeout(Duration::from_secs_f64(timeout)).build()
 }
@@ -243,6 +279,19 @@ mod tests {
         let (s, b) = cbc_request("nope", "/x", None, 0.1);
         assert_eq!(s, 404);
         assert_eq!(String::from_utf8(b).unwrap(), r#"{"error": "unknown CBC service 'nope'"}"#);
+    }
+
+    #[test]
+    fn devices_are_the_four_services() {
+        let mut s = Map::new();
+        s.insert("running".into(), json!(true));
+        s.insert("flows".into(), json!({"video": "v-1", "audio1": "a-1"}));
+        s.insert("services".into(), json!({"player": {"up": true}}));
+        let d = devices_of(&s);
+        assert_eq!(d.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), ["generator", "player", "webrtc", "info"]);
+        assert!(d[0].on && d[1].on && !d[2].on);
+        assert_eq!(d[0].writes.len(), 2);
+        assert_eq!(d[1].endpoints, ["/api/cbc/svc/player"]);
     }
 
     #[test]

@@ -14,6 +14,9 @@ impl Plugin for Listen {
     fn name(&self) -> &'static str {
         "listen"
     }
+    fn devices(&self) -> Vec<wbs_plugin::Device> {
+        crate::devices()
+    }
     fn get(&self, path: &str, _query: &str) -> Option<RouteResult> {
         (path == "/api/listen").then(|| {
             let _g = state_lock();

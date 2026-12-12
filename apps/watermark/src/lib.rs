@@ -109,6 +109,29 @@ pub fn snapshot(since_ms: u64) -> Value {
     json!({"decoder": decoder_json(), "watches": watches, "found": found, "now_ms": wbs_watermark::now_ms()})
 }
 
+/// Every watch as a device (GET /api/plugins): one decoder per flow or HLS stream, what it reads and how many marks it
+/// found. (The encoder is the Watermark plugin in a DAW, not an instance of the Tap.) Cheap: the watches under the lock.
+pub fn devices() -> Vec<wbs_plugin::Device> {
+    let s = lock();
+    s.watches
+        .iter()
+        .map(|w| {
+            let status = w.status.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            wbs_plugin::Device {
+                id: w.id.clone(),
+                label: format!("WATERMARK {}", w.source),
+                kind: "watermark-decoder".into(),
+                on: !w.stop.load(Ordering::Relaxed),
+                writes: Vec::new(),
+                reads: if w.kind == "flow" { vec![w.source.clone()] } else { Vec::new() },
+                endpoints: vec![format!("/api/watermark#{}", w.id)],
+                extra: json!({"input": w.kind, "source": w.source, "status": status,
+                              "found": *w.found.lock().unwrap_or_else(|e| e.into_inner())}),
+            }
+        })
+        .collect()
+}
+
 fn add(kind: &'static str, source: &str) -> Result<(String, Arc<Mutex<String>>, Arc<Mutex<u64>>, Arc<AtomicBool>), String> {
     let id = format!("{kind}:{source}");
     let mut s = lock();
@@ -285,12 +308,15 @@ mod tests {
     }
 
     #[test]
-    fn watches_listed_and_stopped() {
+    fn watches_listed_as_devices_and_stopped() {
         let (id, ..) = add("hls", "http://example.invalid/x.m3u8").unwrap();
         assert!(add("hls", "http://example.invalid/x.m3u8").is_err());
         record(&id, &Arc::new(Mutex::new(0)), wbs_watermark::nielsen_in_tag(&wbs_watermark::id3::build_priv_tag("www.nielsen.com", b"/a/b"), None, 42));
         let s = snapshot(0);
         assert_eq!(s["watches"][0]["id"], id);
+        let d = devices();
+        assert_eq!((d[0].id.as_str(), d[0].kind.as_str(), d[0].extra["found"].as_u64()), (id.as_str(), "watermark-decoder", Some(0)));
+        assert!(d[0].reads.is_empty(), "an HLS watch reads no flow");
         assert_eq!(s["found"][0]["fields"], json!(["a", "b"]));
         assert_eq!(s["found"][0]["watch"], id);
         assert!(snapshot(42)["found"].as_array().unwrap().is_empty());

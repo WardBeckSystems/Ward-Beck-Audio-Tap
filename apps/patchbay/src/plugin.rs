@@ -172,6 +172,9 @@ impl Plugin for Patchbay {
     fn name(&self) -> &'static str {
         "patchbay"
     }
+    fn devices(&self) -> Vec<wbs_plugin::Device> {
+        crate::devices()
+    }
     /// `--check`: the Bit Buddy's defaults and the sources the sound server lists.
     fn check(&self) -> Result<String, String> {
         if crate::bitbuddy_config().get("pattern").and_then(|v| v.as_str()) != Some("sweep") {

@@ -1641,9 +1641,88 @@ pub fn get_cached_pipeline() -> Value {
     c.as_ref().map(|(v, _)| v.clone()).unwrap_or_else(|| Value::Object(Map::new()))
 }
 
+/// The patchbay's devices (GET /api/plugins): its six virtual sinks (To Tap, HW 1, HW 2 and the internal insert bus,
+/// meter tap and test point), the POD-33's four REFs and the Bit Buddy (ABB-1 / ABS-1 Bit Spitter). Cheap: its own
+/// state under its lock (no pactl).
+pub fn devices() -> Vec<wbs_plugin::Device> {
+    use wbs_plugin::Device;
+    let g = d();
+    let up = !g.managed_modules.is_empty();
+    let route = |n: &str| ROUTE_NAMES.iter().position(|r| *r == n).map(|i| g.routes[i]);
+    let mut v: Vec<Device> = WBS_SINKS
+        .iter()
+        .map(|(name, desc, nick)| {
+            // the route (loopback) that feeds each sink (none: apps feed To Tap, the hardware grid HW 2)
+            let rname = match *name {
+                "wbs_meter_tap" => Some("meter_tap"),
+                "wbs_insert_bus" => Some("insert_stage"),
+                n if n == HW1 => Some("speaker_split"),
+                "wbs_test_point" => Some("test_point_split"),
+                _ => None,
+            };
+            let fed_by = rname.and_then(route);
+            let endpoints = match (rname, *name) {
+                (Some(r), _) => vec![format!("/api/toggle#{r}")],
+                (None, "wbs_input_bus") => vec!["/api/set_source#wbs_input_bus.monitor".into()],
+                _ => Vec::new(),
+            };
+            Device {
+                id: name.to_string(),
+                label: nick.to_string(),
+                kind: "virtual-sink".into(),
+                on: up && fed_by.unwrap_or(true),
+                writes: Vec::new(),
+                reads: Vec::new(),
+                endpoints,
+                extra: json!({"description": desc, "monitor": format!("{name}.monitor"),
+                              "channels": if SURROUND_SINKS.contains(name) { 6 } else { 2 },
+                              "internal": wbs_plugin::buses::is_internal_sink(name), "route_on": fed_by,
+                              "selected_source": if *name == "wbs_meter_tap" || *name == "wbs_insert_bus" { json!(g.selected_source) } else { Value::Null }}),
+            }
+        })
+        .collect();
+    for (n, r) in g.refs.iter().enumerate() {
+        let t = &r.spec;
+        v.push(Device {
+            id: format!("ref{}", n + 1),
+            label: format!("REF {}", n + 1),
+            kind: "tone-generator".into(),
+            on: r.active,
+            writes: vec![ref_flow(n)],
+            reads: Vec::new(),
+            endpoints: vec![format!("/api/test_tone#ref{}", n + 1)],
+            extra: json!({"ref": n, "listen": r.listen, "freq": t.freq, "level_db": t.level_db, "channel": t.channel}),
+        });
+    }
+    v.push(Device {
+        id: "bitbuddy".into(),
+        label: "ABB-1 BIT BUDDY".into(),
+        kind: "test-signal-generator".into(),
+        on: g.bb_active,
+        writes: Vec::new(),
+        reads: Vec::new(),
+        endpoints: vec!["/api/bitbuddy#bitbuddy".into(), "/api/bitbuddy/file#bitbuddy".into()],
+        extra: json!({"plays_into": "wbs_input_bus", "pattern": g.bb_config.get("pattern"), "sample_rate": g.bb_config.get("sample_rate")}),
+    });
+    v
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn devices_list_sinks_refs_and_bit_buddy() {
+        let d = devices();
+        assert_eq!(d.len(), WBS_SINKS.len() + REFS + 1);
+        assert_eq!(d[0].id, "wbs_input_bus");
+        assert!(d.iter().flat_map(|x| &x.endpoints).all(|e| e.starts_with("/api/")));
+        assert_eq!(d.iter().find(|x| x.id == "wbs_meter_tap").unwrap().endpoints, ["/api/toggle#meter_tap"]);
+        let r1 = d.iter().find(|x| x.id == "ref1").unwrap();
+        assert_eq!((r1.kind.as_str(), r1.writes[0].as_str()), ("tone-generator", "wbs-flow-ref-tone"));
+        assert_eq!(d.last().unwrap().id, "bitbuddy");
+        assert_eq!(d.iter().filter(|x| x.kind == "virtual-sink").count(), 6);
+    }
 
     #[test]
     fn py_float_repr() {

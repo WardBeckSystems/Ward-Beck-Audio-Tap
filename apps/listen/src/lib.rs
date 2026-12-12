@@ -399,6 +399,23 @@ pub fn state() -> Value {
     json!({"apps": apps(), "inputs": inputs(), "outputs": outputs(), "pick": pick})
 }
 
+/// The listen picker as a device (GET /api/plugins): what the meters hear (everything, one app, or one sound card
+/// input), fed into the meter bus. Cheap: the pick under its lock (no pactl, no window walk).
+pub fn devices() -> Vec<wbs_plugin::Device> {
+    let m = mode();
+    vec![wbs_plugin::Device {
+        id: "picker".into(),
+        label: "LISTEN".into(),
+        kind: "listen-picker".into(),
+        on: true,
+        writes: Vec::new(),
+        reads: Vec::new(),
+        endpoints: vec!["/api/listen#picker".into()],
+        extra: json!({"app": m.app, "input": m.input, "meter_bus": METER_BUS,
+                      "hears": if m.input.is_some() { "input" } else if m.app.is_null() { "everything" } else { "app" }}),
+    }]
+}
+
 /// POST /api/listen body; false if {input} names an unknown source.
 /// {app: key|null} meters desktop audio, {input: source} meters a sound card input or (a `.monitor` from
 /// `outputs`) what a speaker / Bluetooth output is playing.
@@ -435,6 +452,14 @@ mod tests {
     use super::*;
 
     const PACTL: &str = "Sink Input #42\n\tDriver: PipeWire\n\tSink: 84\n\tCorked: no\n\tProperties:\n\t\tapplication.name = \"Google Chrome\"\n\t\tapplication.process.id = \"1234\"\n\t\tmedia.name = \"Playback\"\n\nSink Input #43\n\tSink: 84\n\tCorked: yes\n\tProperties:\n\t\tapplication.process.binary = \"parec\"\n\nSink Input #44\n\tSink: 12\n\tCorked: yes\n\tProperties:\n\t\tapplication.name = \"Firefox\"\n\t\tapplication.process.id = \"x\"\n";
+
+    #[test]
+    fn devices_the_picker() {
+        let d = devices();
+        assert_eq!((d.len(), d[0].id.as_str(), d[0].kind.as_str()), (1, "picker", "listen-picker"));
+        assert_eq!(d[0].endpoints, ["/api/listen#picker"]);
+        assert_eq!(d[0].extra["meter_bus"], "wbs_input_bus");
+    }
 
     #[test]
     fn parses_and_filters_sink_inputs() {

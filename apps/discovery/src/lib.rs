@@ -1091,6 +1091,58 @@ impl Owned {
     }
 }
 
+/// Discovery's own devices (GET /api/plugins): every wrapped stream (a pseudo device this Tap announces on SAP /
+/// RAVENNA / NMOS), the RTSP responder (:9011) and the read-only NMOS node (:9012) that carry them. The wild streams
+/// are other devices, not listed. Cheap: the state under its lock; nothing is bound or browsed.
+pub fn devices() -> Vec<wbs_plugin::Device> {
+    let wrapped = state().wrapped.clone();
+    devices_of(&wrapped, RTSP.get().copied().flatten(), nmos::live())
+}
+
+fn devices_of(wrapped: &[Wrapped], rtsp: Option<u16>, nmos_live: bool) -> Vec<wbs_plugin::Device> {
+    let mut v: Vec<wbs_plugin::Device> = wrapped
+        .iter()
+        .map(|w| {
+            let f = sdp::facts(&w.sdp);
+            wbs_plugin::Device {
+                id: w.id.clone(),
+                label: w.name.clone(),
+                kind: "wrapped-stream".into(),
+                on: w.sap_sent || w.mdns.is_some() || (w.nmos && nmos_live),
+                writes: Vec::new(),
+                reads: Vec::new(),
+                endpoints: vec![format!("/api/discovery#{}", w.id)],
+                extra: json!({"from": w.from, "group": f.group, "port": f.port, "channels": f.channels, "sample_rate": f.sample_rate,
+                              "on_sap": w.sap_sent, "on_ravenna": w.mdns.is_some(), "on_nmos": w.nmos && nmos_live,
+                              "auto": w.auto, "dist": w.dist, "double": w.dup, "error": w.error}),
+            }
+        })
+        .collect();
+    let on_ravenna = wrapped.iter().filter(|w| w.ravenna).count();
+    let on_nmos = wrapped.iter().filter(|w| w.nmos).count();
+    v.push(wbs_plugin::Device {
+        id: "rtsp".into(),
+        label: "RTSP RESPONDER".into(),
+        kind: "rtsp-server".into(),
+        on: rtsp.is_some(),
+        writes: Vec::new(),
+        reads: Vec::new(),
+        endpoints: vec!["/api/discovery#rtsp".into()],
+        extra: json!({"port": rtsp.unwrap_or_else(rtsp_port), "streams": on_ravenna}),
+    });
+    v.push(wbs_plugin::Device {
+        id: "nmos-node".into(),
+        label: "NMOS NODE".into(),
+        kind: "nmos-node".into(),
+        on: nmos_live,
+        writes: Vec::new(),
+        reads: Vec::new(),
+        endpoints: vec!["/api/discovery#nmos".into()],
+        extra: json!({"port": nmos::port(), "streams": on_nmos, "api": "IS-04 v1.3 (read-only) + IS-05 transport files"}),
+    });
+    v
+}
+
 /// The streams heard with an SDP, by name: what a DA can take.
 pub fn sources() -> Vec<Value> {
     let st = state();
@@ -1360,6 +1412,19 @@ mod tests {
 
     fn wrapped_of(w: &Wild) -> Wrapped {
         Wrapped { id: "w1".into(), name: w.name.clone(), from: "sdp".into(), rtsp_source: None, sdp: w.sdp.clone().unwrap(), sap: true, ravenna: true, nmos: false, nmos_at: 0.0, auto: false, version: 0, mdns: None, sap_sent: false, dup: None, error: None, dist: None }
+    }
+
+    #[test]
+    fn devices_wrapped_streams_rtsp_and_node() {
+        let src = wild("sap:A", "sap", "239.1.1.1", 0.0);
+        let mut w = wrapped_of(&src);
+        w.sap_sent = true;
+        let d = devices_of(&[w], Some(9011), false);
+        assert_eq!(d.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), ["w1", "rtsp", "nmos-node"]);
+        assert!(d[0].on && d[1].on && !d[2].on);
+        assert_eq!((d[0].kind.as_str(), d[0].endpoints[0].as_str()), ("wrapped-stream", "/api/discovery#w1"));
+        assert_eq!(d[0].extra["group"], "239.1.1.1");
+        assert_eq!(d[1].extra["streams"], 1);
     }
 
     #[test]

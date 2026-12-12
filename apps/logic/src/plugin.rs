@@ -12,6 +12,9 @@ impl Plugin for Logic {
     fn name(&self) -> &'static str {
         "logic"
     }
+    fn devices(&self) -> Vec<wbs_plugin::Device> {
+        crate::devices()
+    }
     fn start(&self) {
         crate::start();
     }

@@ -834,6 +834,40 @@ pub fn status(since: u64) -> Value {
     json!({"rev": rev, "programs": programs, "log": log, "fired": fired, "midi": midi::status(), "learning": learning, "learned": learned})
 }
 
+/// LOGIC's devices (GET /api/plugins): every program (on while simulated or armed) and its MIDI client (the ports it
+/// has open). Cheap: the state under its lock and the open ports (no MIDI port scan).
+pub fn devices() -> Vec<wbs_plugin::Device> {
+    let progs = state().programs.clone();
+    devices_of(&progs, midi::open())
+}
+
+fn devices_of(progs: &[Program], (ins, outs): (Vec<String>, Vec<String>)) -> Vec<wbs_plugin::Device> {
+    let mut v: Vec<wbs_plugin::Device> = progs
+        .iter()
+        .map(|p| wbs_plugin::Device {
+            id: p.id.clone(),
+            label: p.name.clone(),
+            kind: "logic-program".into(),
+            on: p.mode != Mode::Off,
+            writes: Vec::new(),
+            reads: Vec::new(),
+            endpoints: vec![format!("/api/logic#{}", p.id)],
+            extra: json!({"mode": p.mode.word(), "blocks": p.tops().len()}),
+        })
+        .collect();
+    v.push(wbs_plugin::Device {
+        id: "midi".into(),
+        label: "LOGIC MIDI".into(),
+        kind: "midi-client".into(),
+        on: !ins.is_empty() || !outs.is_empty(),
+        writes: Vec::new(),
+        reads: Vec::new(),
+        endpoints: vec!["/api/logic#learn".into()],
+        extra: json!({"in": ins, "out": outs}),
+    });
+    v
+}
+
 /// Start-up: the programs from logic.json, the tick thread, MIDI in while a program is on.
 pub fn start() {
     load();
@@ -869,6 +903,16 @@ pub fn start() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn devices_programs_and_midi() {
+        let p = Program { id: "p1".into(), name: "GOAL HORN".into(), mode: Mode::Armed, ws: json!({"blocks": {"blocks": [{}]}}) };
+        let d = devices_of(&[p], (vec!["X".into()], Vec::new()));
+        assert_eq!(d.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), ["p1", "midi"]);
+        assert!(d[0].on && d[1].on);
+        assert_eq!((d[0].kind.as_str(), d[0].extra["mode"].as_str(), d[0].extra["blocks"].as_u64()), ("logic-program", Some("armed"), Some(1)));
+        assert_eq!(d[0].endpoints, ["/api/logic#p1"]);
+    }
 
     #[test]
     fn patterns() {

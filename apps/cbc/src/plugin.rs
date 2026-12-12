@@ -27,6 +27,9 @@ impl Plugin for Cbc {
     fn name(&self) -> &'static str {
         "cbc"
     }
+    fn devices(&self) -> Vec<wbs_plugin::Device> {
+        crate::devices()
+    }
     fn check(&self) -> Result<String, String> {
         Ok("\u{2714} CBC Radio-Canada MXL Test Generator (:9600) & Pattern Studio verified.".into())
     }

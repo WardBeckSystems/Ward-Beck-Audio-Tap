@@ -11,6 +11,9 @@ impl Plugin for RacksPlugin {
     fn name(&self) -> &'static str {
         "racks"
     }
+    fn devices(&self) -> Vec<wbs_plugin::Device> {
+        crate::devices()
+    }
 
     fn get(&self, path: &str, query: &str) -> Option<RouteResult> {
         match path {

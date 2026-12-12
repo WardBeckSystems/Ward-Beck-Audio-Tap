@@ -137,6 +137,27 @@ pub fn status() -> Value {
     json!({"modules": modules_json(), "racks": racks, "max_channels": MAX_CHANNELS})
 }
 
+/// Every rack module made so far as a device (GET /api/plugins): the flow it writes, the program (and KEY) it reads.
+/// Cheap: the modules under their locks, as status() reads them.
+pub fn devices() -> Vec<wbs_plugin::Device> {
+    let s = lock(state());
+    s.iter().map(|(id, m)| device(id, &lock(m))).collect()
+}
+
+fn device(id: &str, m: &Module) -> wbs_plugin::Device {
+    wbs_plugin::Device {
+        id: id.to_string(),
+        label: id.to_string(),
+        kind: format!("rack-{}", word(model_of(id)).to_ascii_lowercase()),
+        on: m.insert.on && m.out.is_some(),
+        writes: vec![m.out.as_ref().map(|f| f.flow_id.clone()).unwrap_or_else(|| out_flow_id(id))],
+        reads: [&m.source, &m.key].into_iter().filter(|f| !f.is_empty()).cloned().collect(),
+        endpoints: vec![format!("/api/racks#{id}"), format!("/api/racks/{id}")],
+        extra: json!({"module": m.insert.module, "source_label": m.source_label, "key_label": m.key_label,
+                      "channels": m.channels, "rate": m.rate, "error": m.error}),
+    }
+}
+
 /// Every flow a module can take, from every MXL domain (the racks' own outputs included, so modules chain).
 pub fn flows() -> Value {
     let mut seen = std::collections::BTreeSet::new();
@@ -444,6 +465,16 @@ pub fn start() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn devices_one_per_module() {
+        let mut m = Module::new("M466.2").unwrap();
+        m.source = "wbs-router-out-1".into();
+        let d = device("M466.2", &m);
+        assert_eq!((d.kind.as_str(), d.writes[0].as_str(), d.reads[0].as_str()), ("rack-compressed", "wbs-rack-m466-2", "wbs-router-out-1"));
+        assert!(!d.on, "no output flow yet");
+        assert_eq!(d.endpoints[0], "/api/racks#M466.2");
+    }
 
     #[test]
     fn ids_and_words() {

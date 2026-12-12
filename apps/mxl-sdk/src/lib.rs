@@ -109,6 +109,42 @@ fn sdk_error() -> String {
     "the MXL SDK builds for Linux and macOS".into()
 }
 
+/// The MXL reader and the MXL writer as devices (GET /api/plugins): which is in play, and the copies the writer makes
+/// (each reads a WBS flow, writes its MXL twin in domain-wbs-mxl-sdk). Cheap: flags and the writer's list (no SDK load).
+pub fn devices() -> Vec<wbs_plugin::Device> {
+    #[cfg(unix)]
+    let copies = sdk::writer_flows();
+    #[cfg(not(unix))]
+    let copies = json!([]);
+    devices_of(reader_in_play(), writer_on(), &copies)
+}
+
+fn devices_of(reader: bool, writer: bool, copies: &Value) -> Vec<wbs_plugin::Device> {
+    let col = |k: &str| copies.as_array().into_iter().flatten().filter_map(|c| c.get(k).and_then(Value::as_str).map(String::from)).collect::<Vec<_>>();
+    vec![
+        wbs_plugin::Device {
+            id: "reader".into(),
+            label: "MXL READER".into(),
+            kind: "mxl-reader".into(),
+            on: reader,
+            writes: Vec::new(),
+            reads: Vec::new(),
+            endpoints: vec!["/api/mxlsdk#reader".into(), "/api/mxlsdk/compare".into()],
+            extra: json!({"in_play": if reader { "MXL" } else { "WBS" }}),
+        },
+        wbs_plugin::Device {
+            id: "writer".into(),
+            label: "MXL WRITER".into(),
+            kind: "mxl-writer".into(),
+            on: writer,
+            writes: col("flow"),
+            reads: col("from"),
+            endpoints: vec!["/api/mxlsdk#writer".into()],
+            extra: json!({"domain": SDK_DOMAIN_DIR, "flows": writer_flows()}),
+        },
+    ]
+}
+
 /// GET /api/mxlsdk
 pub fn status() -> Value {
     #[cfg(unix)]
@@ -166,4 +202,17 @@ impl wbs_plugin::services::MxlSdk for Service {
 pub(crate) fn start() {
     #[cfg(unix)]
     sdk::start();
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn devices_reader_and_writer() {
+        let copies = serde_json::json!([{"from": "wbs-flow-master", "flow": "4d584c00-0000-8000-8000-000000000000"}]);
+        let d = super::devices_of(true, false, &copies);
+        assert_eq!(d.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), ["reader", "writer"]);
+        assert!(d[0].on && !d[1].on);
+        assert_eq!((d[1].reads[0].as_str(), d[1].writes[0].as_str()), ("wbs-flow-master", "4d584c00-0000-8000-8000-000000000000"));
+        assert_eq!(d[0].extra["in_play"], "MXL");
+    }
 }

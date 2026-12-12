@@ -1,6 +1,7 @@
 # Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-# CI: every test of the workspace (host, plugin, apps, utils, the XTM modules' plugins) and clippy with warnings as
-# errors, on every push and pull request. release.yml builds and packages; this is the gate.
+# CI: every test of the workspace (host, plugin, apps, utils, the XTM modules' plugins), clippy with warnings as
+# errors, and every plugin built on its own (cargo check -p <plugin>), on every push and pull request.
+# release.yml builds and packages; this is the gate.
 # Three style lints are allowed in .cargo/config.toml (indexed loops over planar audio, long callback types, DSP
 # functions with many knobs), so the same command passes locally.
 name: CI
@@ -33,3 +34,22 @@ jobs:
         run: cargo test --workspace
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
+      # Modularity: every plugin builds on its own (no feature or dependency borrowed from another plugin in the
+      # workspace build). The plugins are read from the host's Cargo.toml (cargo metadata), not listed here: each path
+      # dependency of the host that builds its endpoint catalogue with wbs-plugin-build.
+      - name: Each plugin builds alone
+        run: |
+          plugins=$(cargo metadata --format-version 1 --no-deps | jq -r '
+            (.packages | map({key: .name, value: .}) | from_entries) as $p
+            | .packages[] | select(.name == "ward-beck-audio-tab") | .dependencies[]
+            | select(.path != null) | .name
+            | select($p[.] != null and ($p[.].dependencies | any(.name == "wbs-plugin-build")))')
+          test -n "$plugins" || { echo "no plugins found in host/Cargo.toml"; exit 1; }
+          failed=""
+          for c in $plugins; do
+            echo "::group::cargo check -p $c"
+            cargo check -p "$c" || failed="$failed $c"
+            echo "::endgroup::"
+          done
+          echo "plugins checked: $(echo $plugins | wc -w)"
+          test -z "$failed" || { echo "::error::plugins that do not build on their own:$failed"; exit 1; }
