@@ -187,12 +187,16 @@ if command -v pw-loopback >/dev/null 2>&1; then
 else
   echo "  (no pw-loopback: the XTM audio bridge is left out; PipeWire provides it)"
 fi
-# The default input back on a real one if the bridge, or one of the Tap's own monitors, holds it.
+# The default input back on a real one if the bridge, or one of the Tap's own monitors, holds it (after the bridge's
+# restart has settled: the session manager falls back to its remembered choices for a moment).
 if command -v pactl >/dev/null 2>&1; then
+  sleep 2
   DEF_SRC=$(pactl get-default-source 2>/dev/null || true)
   case "$DEF_SRC" in
     XTM_Audio_Source|XTM_Audio_Bridge*|wbs_*)
-      REAL_SRC=$(pactl list short sources 2>/dev/null | awk '{print $2}' | grep -v -E '\.monitor$|^XTM_|^wbs_' | head -1)
+      REAL_SRC=$(pactl list short sources 2>/dev/null | awk '{print $2}' | grep -v -E '\.monitor$|^XTM_|^wbs_' | head -1 || true)
+      # no microphone or interface plugged in: a sound card's own monitor (hardware, never stalls), never the bridge
+      [ -n "$REAL_SRC" ] || REAL_SRC=$(pactl list short sources 2>/dev/null | awk '{print $2}' | grep -E '^alsa_output\..*\.monitor$' | head -1 || true)
       if [ -n "$REAL_SRC" ]; then
         pactl set-default-source "$REAL_SRC" && echo "✔ Default input: $REAL_SRC (was $DEF_SRC)"
       else
