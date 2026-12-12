@@ -26,6 +26,7 @@ members = [
     "modules/NMOS-IS-07.WBSps.ca/rust",
     "modules/NMOS-BCP-008.WBSps.ca/rust",
     "modules/ANC.WBSps.ca/rust",
+    "modules/NDI.WBSps.ca/rust",
     "modules/Timer.WBSps.ca/rust",
     "modules/SMPTE-ST2138.WBSps.ca/rust",
     "modules/SNMP.WBSps.ca/rust",
@@ -50,6 +51,8 @@ socket2 = { version = "0.5", features = ["all"] }
 # Bonjour (DNS-SD) for the AES67 transmitters: pure Rust, Linux / Windows / macOS.
 mdns-sd = { version = "0.20.3", default-features = false }
 libc = "0.2"
+# the NDI runtime, loaded at run time (NDI.WBSps.ca)
+libloading = "0.8"
 signal-hook = "0.3"
 ureq = { version = "2", default-features = false }
 # WebSockets (NMOS IS-12 control and its controller; IS-07): ws:// only, no TLS.
@@ -77,6 +80,7 @@ wbs-mxl-app = { path = "apps/mxl" }
 # the MXL reader and writer: the official SDK (MXL-SDK) beside the WBS one above
 wbs-mxl-sdk = { path = "apps/mxl-sdk" }
 wbs-anc = { path = "modules/ANC.WBSps.ca/rust" }
+wbs-ndi = { path = "modules/NDI.WBSps.ca/rust" }
 wbs-patchbay = { path = "apps/patchbay" }
 wbs-receivers = { path = "apps/receivers" }
 wbs-aoip = { path = "apps/aoip", default-features = false }

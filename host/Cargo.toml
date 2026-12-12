@@ -49,6 +49,7 @@ wbs-aes67.workspace = true
 wbs-discovery.workspace = true
 wbs-dist.workspace = true
 wbs-anc.workspace = true
+wbs-ndi.workspace = true
 wbs-is12.workspace = true
 wbs-st2138.workspace = true
 wbs-snmp.workspace = true
