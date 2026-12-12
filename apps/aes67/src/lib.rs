@@ -1021,6 +1021,35 @@ fn state() -> &'static Mutex<State> {
     S.get_or_init(|| Mutex::new(State { txs: specs().into_iter().map(Tx::new).collect(), sap_thread: None }))
 }
 
+/// Every transmitter as a device of the plugin (GET /api/plugins): the MXL flow it sends, its group:port and SAP
+/// name. Reads the state under its lock as it is (no adopting of new flows, no SDP made, no I/O).
+pub fn devices() -> Vec<wbs_plugin::Device> {
+    let st = state().lock().unwrap_or_else(|e| e.into_inner());
+    let port = port();
+    st.txs
+        .iter()
+        .map(|t| {
+            let s = &t.spec;
+            let on = t.running.load(Ordering::Acquire);
+            wbs_plugin::Device {
+                id: s.id.clone(),
+                label: s.label.clone(),
+                kind: "transmitter".into(),
+                on,
+                writes: Vec::new(),
+                reads: vec![s.flow.clone()],
+                endpoints: vec![format!("/api/aes67#{}", s.id)],
+                extra: json!({
+                    "group": t.group.to_string(), "port": port, "group_port": format!("{}:{port}", t.group),
+                    "sap": t.name, "enabled": on, "engine": s.engine.name(), "by_id": s.index + 1,
+                    "channels": s.channels, "channel_first": s.ch_first, "sample_rate": s.sample_rate,
+                    "error": t.error.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+                }),
+            }
+        })
+        .collect()
+}
+
 /// "Ward-Beck Master Bus (Float32 Stereo)" -> "Master Bus".
 fn short_label(l: &str) -> String {
     let l = l.strip_prefix("Ward-Beck ").unwrap_or(l);

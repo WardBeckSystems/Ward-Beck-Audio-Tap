@@ -154,6 +154,32 @@ pub fn on_engine_stop() {
     }
 }
 
+/// The Bit Spitters as devices (GET /api/plugins): the sizes, then the odd rates; listed idle before they are made.
+pub fn devices() -> Vec<wbs_plugin::Device> {
+    let made = OUTS.get();
+    let keys: Vec<(String, String, usize, u32)> = SIZES
+        .iter()
+        .map(|&n| (n.to_string(), label(n), n, SAMPLE_RATE))
+        .chain(VARIANTS.iter().map(|&(k, n, r)| (k.to_string(), variant_label(n, r), n, r)))
+        .collect();
+    keys.into_iter()
+        .map(|(key, label, channels, rate)| {
+            let o = made.and_then(|v| v.iter().find(|o| o.key == key));
+            let flow = flow_id_of(&key);
+            wbs_plugin::Device {
+                id: flow.trim_start_matches("wbs-flow-").to_string(),
+                label,
+                kind: "generator".into(),
+                on: o.is_some_and(|o| o.running()),
+                writes: vec![flow],
+                endpoints: vec![format!("/api/bitspitter/{key}")],
+                extra: serde_json::json!({"channels": channels, "rate": rate, "active": o.is_some_and(|o| o.state.lock().unwrap().active)}),
+                ..Default::default()
+            }
+        })
+        .collect()
+}
+
 /// GET /api/bitspitters
 pub fn status_all() -> Value {
     // "spitters" stays the 48 kHz sizes (panels key them by channel count); the odd rates

@@ -17,6 +17,9 @@ impl Plugin for RouterPlugin {
     fn name(&self) -> &'static str {
         "router"
     }
+    fn devices(&self) -> Vec<wbs_plugin::Device> {
+        crate::devices()
+    }
 
     fn get(&self, path: &str, _query: &str) -> Option<RouteResult> {
         match path {
@@ -69,4 +72,20 @@ fn hop(flow: &str) -> Option<wbs_plugin::path::Hop> {
     }
     let what = if ins.is_empty() { "nothing routed (silence)".to_string() } else { format!("{} summed at unity, at their own sample index (0 samples late)", ins.join(" + ")) };
     Some(h.step(format!("ROUTER OUT {n}: {what}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use wbs_plugin::Plugin;
+
+    #[test]
+    fn devices_list_the_twelve_outputs() {
+        let d = super::RouterPlugin.devices();
+        // the insert returns follow only while routed (the other tests route some)
+        let ids: Vec<String> = d.iter().take(crate::OUTS).map(|d| d.id.clone()).collect();
+        assert!(d[crate::OUTS..].iter().all(|d| d.kind == "insert-return" && d.on));
+        assert_eq!(ids, (1..=crate::OUTS).map(|n| format!("rtr{n}")).collect::<Vec<_>>());
+        assert_eq!((d[0].kind.as_str(), d[0].writes[0].as_str(), d[0].label.as_str()), ("router-output", "wbs-router-out-1", "ROUTER OUT 1"));
+        assert!(!d[11].on && d[11].reads.is_empty());
+    }
 }

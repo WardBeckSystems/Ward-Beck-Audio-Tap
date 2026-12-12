@@ -193,6 +193,21 @@ fn merge(s: &mut Song, m: &Map<String, Value>) -> Result<(), String> {
     Ok(())
 }
 
+/// The arpeggio as a device (GET /api/plugins); idle before its flow is made.
+pub fn device() -> wbs_plugin::Device {
+    let o = OUT.get();
+    wbs_plugin::Device {
+        id: FLOW_ID.trim_start_matches("wbs-flow-").to_string(),
+        label: LABEL.into(),
+        kind: "generator".into(),
+        on: o.is_some_and(|o| o.running()),
+        writes: vec![FLOW_ID.into()],
+        endpoints: vec!["/api/arpeggio".into()],
+        extra: json!({"channels": TRACKS, "rate": RATE, "active": o.is_some_and(|o| o.state.lock().unwrap().active)}),
+        ..Default::default()
+    }
+}
+
 /// GET /api/arpeggio
 pub fn status() -> Value {
     let o = out();

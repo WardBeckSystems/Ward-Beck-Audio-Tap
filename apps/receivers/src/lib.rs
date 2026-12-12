@@ -559,6 +559,8 @@ struct TpState {
     packet_frames: usize,
     lost: u64,
     group: Option<String>, // aoip: the multicast group being received
+    port: Option<u16>,     // aoip: its UDP port
+    sap: Option<String>,   // aoip: the SDP's session name (s=) as announced
     /// receivers: what they receive as MXL flows in shared memory (wbs-rxN, and its fold wbs-rxN-ams81), so the
     /// router and every other reader can take them (found by the Self-Test, 2026-12-11: "wbs-rx1 not found")
     out: Option<Published>,
@@ -685,6 +687,8 @@ impl TestPoint {
                 packet_frames: 0,
                 lost: 0,
                 group: None,
+                port: None,
+                sap: None,
                 out: None,
                 fold_out: None,
             }),
@@ -957,6 +961,8 @@ impl TestPoint {
             st.source = source;
             st.packet_frames = packet_frames;
             st.group = Some(grp.clone());
+            st.port = u16::try_from(port).ok();
+            st.sap = Some(py::str_of(get("session_name"))).filter(|n| !n.is_empty());
             st.ring = Some(TapRing::new(channels, packet_frames, sample_rate, RING_SECONDS));
         }
         if self.kind == "gst" {
@@ -1502,6 +1508,57 @@ pub fn receivers_status() -> Value {
         m.insert(s.name.into(), status_in(i));
     }
     Value::Object(m)
+}
+
+/// Every receiver (and the test point) as a device of the plugin (GET /api/plugins): what it takes, the MXL flows
+/// it writes while publishing, its group:port and SAP name. Only the slots' state locks, briefly; no I/O.
+pub fn devices() -> Vec<wbs_plugin::Device> {
+    let fold = ams81::settings().iter().map(|a| a.select_name()).collect::<Vec<_>>();
+    SLOTS
+        .iter()
+        .enumerate()
+        .map(|(i, s)| {
+            let mut d = wbs_plugin::Device {
+                id: s.name.into(),
+                label: s.title.into(),
+                kind: s.kind.into(),
+                endpoints: if i == TEST_POINT {
+                    vec!["/api/testpoint".into()]
+                } else {
+                    vec![format!("/api/receiver#{}", s.name), format!("/api/ams81#{}", s.name)]
+                },
+                ..Default::default()
+            };
+            let mut x = Map::new();
+            x.insert("flow_id".into(), json!(s.flow_id));
+            if !s.fold_flow_id.is_empty() {
+                x.insert("fold_flow_id".into(), json!(s.fold_flow_id));
+                x.insert("ams81".into(), json!(fold.get(i).cloned().unwrap_or_default()));
+            }
+            if let Some(tp) = current_in(i) {
+                let st = lock(&tp.st);
+                d.on = st.status == "running";
+                d.reads = vec![tp.reference.clone()];
+                d.writes = [st.out.as_ref().map(|p| p.flow.flow_id.clone()), st.fold_out.as_ref().map(|p| p.flow.flow_id.clone())]
+                    .into_iter()
+                    .flatten()
+                    .collect();
+                x.insert("source_kind".into(), json!(tp.kind));
+                x.insert("source_label".into(), json!(tp.label));
+                x.insert("status".into(), json!(st.status));
+                x.insert("channels".into(), json!(st.channels));
+                x.insert("sample_rate".into(), json!(st.sample_rate));
+                if let Some(g) = &st.group {
+                    x.insert("group".into(), json!(g));
+                    x.insert("port".into(), json!(st.port));
+                    x.insert("group_port".into(), json!(st.port.map(|p| format!("{g}:{p}")).unwrap_or_else(|| g.clone())));
+                }
+                x.insert("sap".into(), json!(st.sap));
+            }
+            d.extra = Value::Object(x);
+            d
+        })
+        .collect()
 }
 
 pub fn stop_receivers() -> bool {

@@ -100,6 +100,28 @@ pub fn set(on: bool) {
     }
 }
 
+/// The batch's flows as devices (GET /api/plugins); idle until the batch is first switched on.
+pub fn devices() -> Vec<wbs_plugin::Device> {
+    let made = OUTS.get();
+    FLOWS
+        .iter()
+        .enumerate()
+        .map(|(i, b)| {
+            let flow = b.flow_id();
+            wbs_plugin::Device {
+                id: flow.trim_start_matches("wbs-flow-").to_string(),
+                label: label(b),
+                kind: "generator".into(),
+                on: made.and_then(|v| v.get(i)).is_some_and(|o| o.running()),
+                writes: vec![flow],
+                endpoints: vec!["/api/batch".into()],
+                extra: json!({"channels": b.channels, "rate": b.rate}),
+                ..Default::default()
+            }
+        })
+        .collect()
+}
+
 /// A batch flow, described (None: not a batch flow).
 pub fn describe(flow_id: &str) -> Option<wbs_plugin::services::FlowDesc> {
     OUTS.get()?.iter().find(|o| o.flow.flow_id == flow_id)?.describe()

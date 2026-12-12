@@ -43,6 +43,11 @@ pub(crate) fn generators_enabled(inner: &Inner) -> Vec<(String, bool)> {
     GENERATORS.iter().zip(&inner.multi.on).map(|(g, on)| (g.0.to_string(), on.load(Ordering::Acquire))).collect()
 }
 
+/// Is 8-channel generator `k` on and its worker alive?
+pub(crate) fn running(inner: &Inner, k: usize) -> bool {
+    inner.multi.on[k].load(Ordering::Acquire) && alive(&inner.multi.threads[k])
+}
+
 /// Engages one 8-channel generator by name; any other name is ignored.
 pub(crate) fn start_generator(inner: &Arc<Inner>, name: &str) {
     let Some(k) = GENERATORS.iter().position(|g| g.0 == name) else { return };

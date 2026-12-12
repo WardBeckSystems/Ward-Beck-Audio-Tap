@@ -64,6 +64,11 @@ fn specs() -> std::sync::MutexGuard<'static, [Option<Spec>; REFS]> {
     SPECS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Is REF n set to play (not off)?
+pub fn is_on(n: usize) -> bool {
+    specs().get(n).is_some_and(Option::is_some)
+}
+
 /// REF n on (its setting) or off.
 pub fn set(n: usize, spec: Option<Value>) {
     if n < REFS { specs()[n] = spec.as_ref().map(Spec::from_json); }

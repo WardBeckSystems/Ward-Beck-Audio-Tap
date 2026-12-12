@@ -17,6 +17,9 @@ impl Plugin for Receivers {
     fn name(&self) -> &'static str {
         "receivers"
     }
+    fn devices(&self) -> Vec<wbs_plugin::Device> {
+        crate::devices()
+    }
 
     fn get(&self, path: &str, _query: &str) -> Option<RouteResult> {
         match path {
@@ -180,6 +183,20 @@ mod tests {
 
     fn post(body: Value) -> Result<Value, String> {
         ams81_post(body.as_object().unwrap())
+    }
+
+    #[test]
+    fn devices_list_every_slot() {
+        let d = Receivers.devices();
+        let ids: Vec<&str> = d.iter().map(|d| d.id.as_str()).collect();
+        let mut want = vec!["testpoint".to_string(), "network".into(), "moip".into()];
+        want.extend((1..=16).map(|n| format!("rx{n}")));
+        assert_eq!(ids, want);
+        let rx3 = &d[5];
+        assert_eq!((rx3.label.as_str(), rx3.kind.as_str(), rx3.on), ("RX 3", "receiver", false));
+        assert!(rx3.writes.is_empty() && rx3.reads.is_empty());
+        assert_eq!(rx3.extra["flow_id"], "wbs-rx3");
+        assert_eq!(rx3.endpoints[0], "/api/receiver#rx3");
     }
 
     /// Only rejected requests here: an accepted one saves ams81.json beside the live log.

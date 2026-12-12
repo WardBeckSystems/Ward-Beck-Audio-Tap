@@ -13,6 +13,9 @@ impl Plugin for Aes67 {
     fn name(&self) -> &'static str {
         "aes67"
     }
+    fn devices(&self) -> Vec<wbs_plugin::Device> {
+        crate::devices()
+    }
     fn start(&self) {
         wbs_common::demand::provide("an AES67 transmitter", crate::holds_awake);
         // the profile turns transmit or announcing off live: transmitters stop / withdraw (SAP deletions as goodbyes,
@@ -88,6 +91,21 @@ mod tests {
             Some(Err(e)) => panic!("{e}"),
             None => 404,
         }
+    }
+
+    #[test]
+    fn devices_list_every_transmitter() {
+        let d = Aes67.devices();
+        let ids: Vec<&str> = d.iter().map(|d| d.id.as_str()).collect();
+        for want in ["wbs-network-ams81", "wbs-moip-ams81", "wbs-network-ams81.gst", "wbs-rx1-ams81", "wbs-rx16-ams81"] {
+            assert!(ids.contains(&want), "{want} in {ids:?}");
+        }
+        let st = crate::status();
+        assert_eq!(d.len(), st["transmitters"].as_array().unwrap().len());
+        let rx1 = d.iter().find(|d| d.id == "wbs-rx1-ams81").unwrap();
+        assert_eq!((rx1.kind.as_str(), rx1.reads[0].as_str()), ("transmitter", "wbs-rx1-ams81"));
+        assert!(rx1.extra["group_port"].as_str().unwrap().contains(':'));
+        assert_eq!(rx1.extra["enabled"], rx1.on);
     }
 
     #[test]

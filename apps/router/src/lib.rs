@@ -124,6 +124,36 @@ pub fn status() -> Value {
     json!({"outputs": outs, "tick_ms": TICK_MS, "latency_samples": 0})
 }
 
+/// The router's devices (GET /api/plugins): its twelve outputs (RTR 1 … 12, kind "router-output"), and each insert
+/// return while something is routed to it (kind "insert-return"). Read under the router's lock; no I/O.
+pub fn devices() -> Vec<wbs_plugin::Device> {
+    let r = lock(router());
+    r.outs
+        .iter()
+        .enumerate()
+        .filter(|(i, o)| !is_return(i + 1) || !o.inputs.is_empty())
+        .map(|(i, o)| {
+            let n = i + 1;
+            let (kind, k) = dest_kind(n);
+            let (id, dkind, ep) = match kind {
+                "out" => (format!("rtr{k}"), "router-output", format!("/api/router#out={n}")),
+                "ins_ch" => (format!("ins-ch-{k}"), "insert-return", format!("/api/router#ins_ch={k}")),
+                _ => (format!("ins-sg-{k}"), "insert-return", format!("/api/router#ins_sg={k}")),
+            };
+            wbs_plugin::Device {
+                id,
+                label: label_of(n, o),
+                kind: dkind.into(),
+                on: !o.inputs.is_empty(),
+                writes: vec![out_id(n)],
+                reads: o.inputs.clone(),
+                endpoints: vec![ep],
+                extra: json!({"out": n, "channels": o.channels, "error": o.error}),
+            }
+        })
+        .collect()
+}
+
 /// An input the router may take: any flow but its own outputs (no feedback).
 fn usable(flow: &str) -> bool {
     !flow.is_empty() && !flow.starts_with("wbs-router-")

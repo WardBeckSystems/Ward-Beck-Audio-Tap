@@ -545,6 +545,37 @@ impl MxlEngine {
         g
     }
 
+    /// The engine's generators as devices (GET /api/plugins): REF 1 … 4, the 400 / 100 Hz tone, the walking-1s Bit
+    /// Spitter, the two 8-channel ones, then the Bit Spitters, the arpeggio and the batch. Cheap: flags and thread
+    /// handles, nothing made.
+    pub fn devices(&self) -> Vec<wbs_plugin::Device> {
+        let i = &self.inner;
+        let tone = i.tone_enabled.load(Ordering::Acquire) && alive(&i.tone_thread);
+        let bit = i.bit_enabled.load(Ordering::Acquire) && alive(&i.bit_thread);
+        let dev = |f: &Arc<MxlFlow>, on: bool, endpoints: Vec<String>| wbs_plugin::Device {
+            id: f.flow_id.trim_start_matches("wbs-flow-").to_string(),
+            label: f.label.clone(),
+            kind: "generator".into(),
+            on,
+            writes: vec![f.flow_id.clone()],
+            endpoints,
+            extra: json!({"channels": f.channel_count, "rate": f.sample_rate}),
+            ..Default::default()
+        };
+        // REF 1 is flows[1], REF 2 … 4 flows[4 …]
+        let mut v: Vec<wbs_plugin::Device> = (0..reftones::REFS)
+            .filter_map(|n| i.flows.get(if n == 0 { 1 } else { 3 + n }).map(|f| dev(f, tone && reftones::is_on(n), vec![])))
+            .collect();
+        v.push(dev(i.low_tone(), tone, vec!["/api/mxl/low_tone".into()]));
+        v.push(dev(i.bit_spitter(), bit, vec![]));
+        let first_8ch = 3 + reftones::REFS;
+        v.extend(i.flows.iter().skip(first_8ch).enumerate().map(|(k, f)| dev(f, multichannel::running(i, k), vec![])));
+        v.extend(spitters::devices());
+        v.push(arpeggio::device());
+        v.extend(batch::devices());
+        v
+    }
+
     pub fn flow(&self, flow_id: &str) -> Option<Arc<MxlFlow>> {
         self.inner.flows.iter().find(|f| f.flow_id == flow_id).cloned()
             .or_else(|| spitters::live_flows().into_iter().find(|f| f.flow_id == flow_id))
@@ -1223,6 +1254,22 @@ mod tests {
         assert_eq!((shown_age(90.0), shown_age(4004.1), shown_age(4019.9)), (60.0, 3960.0, 3960.0));
         assert_eq!((shown_age(5400.0), shown_age(7199.0)), (3600.0, 3600.0));
         assert_eq!(shown_age(200000.0), 172800.0);
+    }
+
+    #[test]
+    fn devices_every_generator() {
+        let base = scratch("devices");
+        let e = MxlEngine::with_base("domain-wbs-dmf-01", &base);
+        let d = e.devices();
+        let ids: Vec<&str> = d.iter().map(|x| x.id.as_str()).collect();
+        let mut want = vec!["ref-tone", "ref-tone-2", "ref-tone-3", "ref-tone-4", "ref-tone-low", "bit-spitter", "8ch-id", "8ch-diagonal"];
+        want.extend(["bit-spitter-1", "bit-spitter-2", "bit-spitter-4", "bit-spitter-8", "bit-spitter-16", "bit-spitter-8-44k1", "bit-spitter-4-88k2", "bit-spitter-4-96k", "bit-spitter-arp"]);
+        assert_eq!(&ids[..want.len()], &want[..]);
+        assert_eq!(ids.len(), want.len() + wbs_plugin::batch::FLOWS.len());
+        assert!(ids[want.len()..].iter().all(|i| i.starts_with("batch-")));
+        assert!(d.iter().all(|x| x.kind == "generator" && x.writes.len() == 1 && !x.on), "nothing runs before start()");
+        assert_eq!(d[0].writes, ["wbs-flow-ref-tone"]);
+        let _ = fs::remove_dir_all(&base);
     }
 
     pub(crate) fn scratch(name: &str) -> String {

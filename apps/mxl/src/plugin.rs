@@ -185,6 +185,10 @@ impl Plugin for Mxl {
         "mxl"
     }
 
+    fn devices(&self) -> Vec<wbs_plugin::Device> {
+        engine().devices()
+    }
+
     fn start(&self) {
         // the install profile switches transmit: the arpeggio and the Bit Spitters stop, or play again as left
         wbs_common::profile::on_change(|old, new| {
