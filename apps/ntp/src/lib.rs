@@ -25,6 +25,43 @@ pub fn uses_nrc(server: &str) -> bool {
     server.to_lowercase().contains("nrc.ca")
 }
 
+/// The NRC's servers' addresses (resolved again every ten minutes): chrony names its sources by address, so the NRC
+/// is known by these, and by its own network 132.246.0.0/16.
+static NRC_ADDRS: Mutex<Option<(std::time::Instant, Vec<(String, Vec<String>)>)>> = Mutex::new(None);
+
+pub fn nrc_addrs() -> Vec<(String, Vec<String>)> {
+    use std::net::ToSocketAddrs;
+    let mut g = NRC_ADDRS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, v)) = g.as_ref() {
+        if at.elapsed() < Duration::from_secs(600) && v.iter().any(|(_, a)| !a.is_empty()) {
+            return v.clone();
+        }
+    }
+    let v: Vec<(String, Vec<String>)> = NRC_SERVERS
+        .iter()
+        .map(|n| {
+            let mut a: Vec<String> = format!("{n}:123").to_socket_addrs().map(|it| it.map(|s| s.ip().to_string()).collect()).unwrap_or_default();
+            a.dedup();
+            (n.to_string(), a)
+        })
+        .collect();
+    *g = Some((std::time::Instant::now(), v.clone()));
+    v
+}
+
+/// Is this server (a name or an address) the NRC's?
+pub fn is_nrc(server: &str, addrs: &[(String, Vec<String>)]) -> bool {
+    let s = server.split_whitespace().next().unwrap_or("");
+    uses_nrc(server) || s.starts_with("132.246.") || addrs.iter().any(|(_, a)| a.iter().any(|x| x == s))
+}
+
+/// The NRC's servers for the report: each name, its addresses, and whether the clock follows it now (the primary:
+/// user, 2026-12-12: "the NRC should always be the one with the receipts on the time line ... always the primary").
+fn nrc_report(server: &str, addrs: &[(String, Vec<String>)]) -> Value {
+    let s = server.split_whitespace().next().unwrap_or("");
+    Value::Array(addrs.iter().map(|(n, a)| json!({"name": n, "addresses": a, "primary": server.contains(n.as_str()) || a.iter().any(|x| x == s)})).collect())
+}
+
 /// The interface the default route leaves by (where timesyncd's link servers apply).
 fn default_iface() -> Option<String> {
     let out = run_cmd(&["ip", "route", "show", "default"], T)?;
@@ -78,10 +115,11 @@ pub fn nrc_fix(daemon: &str, iface: Option<&str>) -> Value {
     let servers = NRC_SERVERS.join(" ");
     let mut options = Vec::new();
     if daemon == "chrony" {
+        // prefer: chrony follows the NRC whenever it answers, the other servers only stand in for it
         options.push(json!({"label": "This session only", "note": "until chrony restarts",
-            "command": NRC_SERVERS.iter().map(|s| format!("sudo chronyc add server {s} iburst")).collect::<Vec<_>>().join(" && ")}));
-        options.push(json!({"label": "Permanently", "note": "saved as /etc/chrony/sources.d/nrc.sources",
-            "command": format!("printf 'server %s iburst\\n' {servers} | sudo tee /etc/chrony/sources.d/nrc.sources && sudo chronyc reload sources")}));
+            "command": NRC_SERVERS.iter().map(|s| format!("sudo chronyc add server {s} iburst prefer")).collect::<Vec<_>>().join(" && ")}));
+        options.push(json!({"label": "Permanently", "note": "saved as /etc/chrony/sources.d/nrc.sources (NRC preferred)",
+            "command": format!("printf 'server %s iburst prefer\\n' {servers} | sudo tee /etc/chrony/sources.d/nrc.sources && sudo systemctl restart chrony")}));
     } else {
         if let Some(i) = iface {
             options.push(json!({"label": "This session only", "note": format!("link servers on {i}, gone at the next reboot"),
@@ -91,9 +129,9 @@ pub fn nrc_fix(daemon: &str, iface: Option<&str>) -> Value {
             "command": format!("sudo mkdir -p /etc/systemd/timesyncd.conf.d && printf '[Time]\\nNTP={servers}\\n' | sudo tee /etc/systemd/timesyncd.conf.d/nrc.conf && sudo systemctl restart systemd-timesyncd")}));
     }
     json!({
-        "title": "Take time from the NRC",
-        "why": format!("Canada's official time comes from the National Research Council ({}). \
-                        Changing the NTP servers needs your password, so run one of these in a terminal.", NRC_SERVERS.join(", ")),
+        "title": "Make the NRC the primary",
+        "why": format!("Canada's official time comes from the National Research Council ({}): the clock should follow it, \
+                        the other servers only stand in. Changing the NTP servers needs your password, so run one of these in a terminal.", NRC_SERVERS.join(", ")),
         "options": options,
     })
 }
@@ -326,7 +364,14 @@ pub fn probe(name: &str) -> Value {
 /// Ask every server now and then (cold standby), keep the last answer of each.
 pub fn probes_loop() {
     loop {
-        for name in server_names(&status()) {
+        // the NRC's two servers always (CLK1 / CLK2 of the M4000 rack), whatever the clock's lists say
+        let mut names = server_names(&status());
+        for n in NRC_SERVERS {
+            if !names.iter().any(|x| x == n) {
+                names.push(n.to_string());
+            }
+        }
+        for name in names {
             let v = probe(&name);
             if let Some(err) = v["state"].as_str().filter(|s| *s != "standby") {
                 wbs_log::info("ntp", &format!("standby {name}: {err}"));
@@ -363,10 +408,14 @@ pub fn status() -> Value {
             .filter_map(|l| l.split(',').nth(2).map(String::from))
             .collect::<Vec<_>>();
         let server = t.get("server").and_then(Value::as_str).unwrap_or("").to_string();
-        let nrc = uses_nrc(&server) || sources.iter().any(|s| uses_nrc(s));
+        let addrs = nrc_addrs();
+        let nrc = is_nrc(&server, &addrs) || sources.iter().any(|s| is_nrc(s, &addrs));
+        let primary = is_nrc(&server, &addrs);
         return json!({
             "nrc": nrc,
-            "fix": if nrc { Value::Null } else { nrc_fix("chrony", None) },
+            "nrc_primary": primary,
+            "nrc_servers": nrc_report(&server, &addrs),
+            "fix": if primary { Value::Null } else { nrc_fix("chrony", None) },
             "daemon": "chrony",
             "enabled": enabled,
             "synchronized": synced,
@@ -395,8 +444,11 @@ pub fn status() -> Value {
     let max_poll = sync.get("PollIntervalMaxUSec").and_then(Value::as_str).unwrap_or("").to_string();
     let slow = parse_timespan(&max_poll).map(|s| s > POLL_WANT_S).unwrap_or(false);
     let fix = if !nrc { nrc_fix("systemd-timesyncd", iface.as_deref()) } else if slow { poll_fix(&max_poll) } else { Value::Null };
+    let addrs = nrc_addrs();
     json!({
         "nrc": nrc,
+        "nrc_primary": nrc,
+        "nrc_servers": nrc_report(&server, &addrs),
         "fix": fix,
         "daemon": if sync.is_empty() { "unknown" } else { "systemd-timesyncd" },
         "enabled": enabled,
@@ -456,7 +508,12 @@ mod tests {
         let f = nrc_fix("systemd-timesyncd", Some("enp12s0"));
         assert_eq!(f["options"][0]["command"], "sudo timedatectl ntp-servers enp12s0 time.nrc.ca time.chu.nrc.ca");
         assert!(f["options"][1]["command"].as_str().unwrap().contains("NTP=time.nrc.ca time.chu.nrc.ca"));
-        assert!(nrc_fix("chrony", None)["options"][0]["command"].as_str().unwrap().contains("chronyc add server time.nrc.ca"));
+        assert!(nrc_fix("chrony", None)["options"][0]["command"].as_str().unwrap().contains("chronyc add server time.nrc.ca iburst prefer"));
+        assert!(nrc_fix("chrony", None)["options"][1]["command"].as_str().unwrap().contains("iburst prefer"));
+        // chrony names its sources by address: the NRC's network, or an address its names resolve to
+        let a = vec![("time.nrc.ca".to_string(), vec!["10.0.0.9".to_string()])];
+        assert!(is_nrc("132.246.11.237", &a) && is_nrc("10.0.0.9", &a) && !is_nrc("173.206.97.100", &a));
+        assert_eq!(nrc_report("10.0.0.9", &a)[0]["primary"], true);
     }
 
     #[test]
