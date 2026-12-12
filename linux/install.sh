@@ -175,6 +175,33 @@ fi
 systemctl --user daemon-reload
 echo "✔ User service installed: $SERVICE_DIR/ward-beck-audio-tab.service${SITE:+ (with the XTM: $DROPIN_DIR/site.conf)}"
 
+# 2b. The XTM audio bridge (pw-loopback: the desktop's sound as a capture source the XTM page can open without a
+#     sharing banner). Installed at the lowest priority, passive, no reconnect: it can never become the default input
+#     (a stalled bridge as the default hung every app recording from the default, REAPER included, 2026-12-11).
+if command -v pw-loopback >/dev/null 2>&1; then
+  cp "$HERE/xtm-audio-bridge.service" "$SERVICE_DIR/xtm-audio-bridge.service"
+  systemctl --user daemon-reload
+  systemctl --user enable xtm-audio-bridge.service >/dev/null 2>&1 || true
+  systemctl --user restart xtm-audio-bridge.service || true
+  echo "✔ XTM audio bridge installed (XTM_Audio_Source, never the default input)"
+else
+  echo "  (no pw-loopback: the XTM audio bridge is left out; PipeWire provides it)"
+fi
+# The default input back on a real one if the bridge, or one of the Tap's own monitors, holds it.
+if command -v pactl >/dev/null 2>&1; then
+  DEF_SRC=$(pactl get-default-source 2>/dev/null || true)
+  case "$DEF_SRC" in
+    XTM_Audio_Source|XTM_Audio_Bridge*|wbs_*)
+      REAL_SRC=$(pactl list short sources 2>/dev/null | awk '{print $2}' | grep -v -E '\.monitor$|^XTM_|^wbs_' | head -1)
+      if [ -n "$REAL_SRC" ]; then
+        pactl set-default-source "$REAL_SRC" && echo "✔ Default input: $REAL_SRC (was $DEF_SRC)"
+      else
+        echo "  The default input is $DEF_SRC and no microphone or interface was found: pick one in the sound settings"
+      fi
+      ;;
+  esac
+fi
+
 # 3. Enable and start service
 systemctl --user enable ward-beck-audio-tab.service
 systemctl --user restart ward-beck-audio-tab.service

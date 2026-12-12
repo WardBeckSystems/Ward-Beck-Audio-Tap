@@ -270,7 +270,7 @@ jobs:
           N=ward-beck-audio-tap-linux
           mkdir -p "dist/$N"
           install -m 755 bins/ward-beck-audio-tab-* "dist/$N/"
-          cp linux/install.sh linux/uninstall.sh linux/kit-test.sh linux/ward-beck-audio-tab.service linux/README.md LICENSE "dist/$N/"
+          cp linux/install.sh linux/uninstall.sh linux/kit-test.sh linux/ward-beck-audio-tab.service linux/xtm-audio-bridge.service linux/README.md LICENSE "dist/$N/"
           cp -r docs/manual "dist/$N/manual"
           tar -C dist -czf "dist/$N.tar.gz" "$N"
           tar -tzf "dist/$N.tar.gz"
