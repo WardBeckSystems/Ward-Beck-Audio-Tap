@@ -27,6 +27,7 @@ members = [
     "modules/ANC.WBSps.ca/rust",
     "modules/Timer.WBSps.ca/rust",
     "modules/SNMP.WBSps.ca/rust",
+    "modules/Ember-Plus.WBSps.ca/rust",
 ]
 # Submodule crates keep their own workspaces and tests.
 # MXL-SDK: the official MXL SDK (github.com/dmf-mxl/mxl), kept as it is; apps/mxl-sdk uses its Rust bindings.
@@ -112,6 +113,7 @@ wbs-bluetooth = { path = "modules/Monitor.WBSps.ca/rust/bluetooth" }
 wbs-microcom = { path = "modules/Microcom-Simulator/rust" }
 wbs-dist = { path = "modules/Distribution.WBSps.ca/rust" }
 wbs-is12 = { path = "modules/NMOS-IS-12.WBSps.ca/rust" }
+wbs-ember = { path = "modules/Ember-Plus.WBSps.ca/rust" }
 wbs-snmp = { path = "modules/SNMP.WBSps.ca/rust" }
 wbs-is04 = { path = "modules/NMOS-IS-04.WBSps.ca/rust" }
 wbs-is05 = { path = "modules/NMOS-IS-05.WBSps.ca/rust" }

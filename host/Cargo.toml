@@ -54,6 +54,7 @@ wbs-snmp.workspace = true
 wbs-is04.workspace = true
 wbs-is05.workspace = true
 wbs-is07.workspace = true
+wbs-ember.workspace = true
 wbs-bluetooth.workspace = true
 wbs-microcom.workspace = true
 wbs-cbc.workspace = true

@@ -2073,6 +2073,7 @@ dependencies = [
  "wbs-diagnostics",
  "wbs-discovery",
  "wbs-dist",
+ "wbs-ember",
  "wbs-faders",
  "wbs-hardware",
  "wbs-headphones",
@@ -2351,6 +2352,21 @@ dependencies = [
  "serde_json",
  "wbs-common",
  "wbs-log",
+ "wbs-plugin",
+ "wbs-plugin-build",
+ "wbs-sdp",
+]
+
+[[package]]
+name = "wbs-ember"
+version = "26.12.7"
+dependencies = [
+ "mdns-sd",
+ "serde_json",
+ "wbs-common",
+ "wbs-is12",
+ "wbs-log",
+ "wbs-net",
  "wbs-plugin",
  "wbs-plugin-build",
  "wbs-sdp",
