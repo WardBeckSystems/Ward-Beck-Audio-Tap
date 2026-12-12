@@ -97,6 +97,7 @@ pub fn status() -> Value {
         .into_iter()
         .map(|(id, src, sink, ours)| json!({"module": id, "source": src, "sink": sink, "tap": !ours}))
         .collect();
+    remember(&outputs, &sources);
     json!({"outputs": outputs, "sources": sources, "links": links, "default_sink": default_sink})
 }
 
@@ -129,10 +130,48 @@ pub fn set(source: &str, sink: &str, on: bool) -> Result<Value, String> {
     Ok(status())
 }
 
+/// The sound cards' outputs and inputs as last seen: (kind, name, label, card, card name), scanned at most every 30 s
+/// (GET /api/plugins asks; GET /api/hw refreshes it with every scan of its own).
+static CARDS: std::sync::Mutex<Option<(std::time::Instant, Vec<(&'static str, String, String, String, String)>)>> = std::sync::Mutex::new(None);
+
+fn remember(outputs: &[Value], sources: &[Value]) {
+    let g = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let mut list = Vec::new();
+    for o in outputs.iter().filter(|o| o["virtual"] != true) {
+        list.push(("sound-card-output", g(o, "name"), g(o, "label"), g(o, "card"), g(o, "card_name")));
+    }
+    for i in sources.iter().filter(|i| i["kind"] == "input") {
+        list.push(("sound-card-input", g(i, "name"), g(i, "label"), g(i, "card"), g(i, "card_name")));
+    }
+    *CARDS.lock().unwrap_or_else(|e| e.into_inner()) = Some((std::time::Instant::now(), list));
+}
+
+fn cards() -> Vec<(&'static str, String, String, String, String)> {
+    let fresh = |c: &Option<(std::time::Instant, Vec<_>)>| c.as_ref().is_some_and(|(t, _)| t.elapsed().as_secs() < 30);
+    if !fresh(&CARDS.lock().unwrap_or_else(|e| e.into_inner())) {
+        let _ = status();
+    }
+    CARDS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(_, l)| l.clone()).unwrap_or_default()
+}
+
 /// The grid's own devices (GET /api/plugins): the TAP's two outputs to hardware (HW 1 speakers, HW 2 cue / phones),
-/// each a row of the crosspoint. The sound cards themselves are not listed: the grid keeps no state, and finding them
-/// is a pactl scan (GET /api/hw does it on demand).
+/// each a row of the crosspoint, then every sound card output and input (a column, or a row, of the crosspoint).
 pub fn devices() -> Vec<wbs_plugin::Device> {
+    let mut d = tap_rows();
+    d.extend(cards().into_iter().map(|(kind, name, label, card, card_name)| wbs_plugin::Device {
+        endpoints: vec![format!("/api/hw#{name}")],
+        extra: json!({"card": card, "card_name": card_name}),
+        id: name,
+        label,
+        kind: kind.into(),
+        on: true,
+        writes: Vec::new(),
+        reads: Vec::new(),
+    }));
+    d
+}
+
+fn tap_rows() -> Vec<wbs_plugin::Device> {
     use wbs_plugin::buses::{HW1, HW2, WBS_SINKS};
     WBS_SINKS
         .iter()
@@ -159,10 +198,23 @@ mod tests {
 
     #[test]
     fn devices_are_the_two_outputs_to_hardware() {
-        let d = super::devices();
+        let d = super::tap_rows();
         assert_eq!(d.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), ["wbs_hw1", "wbs_hw2"]);
         assert_eq!(d[0].endpoints, ["/api/hw#wbs_hw1.monitor"]);
         assert_eq!(d[1].label, "HW 2 Cue/HP");
+    }
+
+    #[test]
+    fn sound_cards_listed_from_the_scan() {
+        let outs = [serde_json::json!({"name": "alsa_output.x", "label": "Speakers", "card": "1", "card_name": "HDA", "virtual": false}),
+            serde_json::json!({"name": "alsa_output.platform-snd_aloop", "virtual": true})];
+        let ins = [serde_json::json!({"name": "alsa_input.y", "label": "Mic", "card": "1", "card_name": "HDA", "kind": "input"}),
+            serde_json::json!({"name": "wbs_hw1.monitor", "kind": "out"})];
+        super::remember(&outs, &ins);
+        let d = super::devices();
+        let ids: Vec<_> = d.iter().map(|x| (x.id.as_str(), x.kind.as_str())).collect();
+        assert_eq!(ids, [("wbs_hw1", "hardware-output"), ("wbs_hw2", "hardware-output"), ("alsa_output.x", "sound-card-output"), ("alsa_input.y", "sound-card-input")]);
+        assert_eq!(d[2].endpoints, ["/api/hw#alsa_output.x"]);
     }
 
     #[test]
