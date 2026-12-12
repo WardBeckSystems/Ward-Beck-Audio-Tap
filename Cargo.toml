@@ -27,6 +27,8 @@ members = [
     "modules/NMOS-BCP-008.WBSps.ca/rust",
     "modules/ANC.WBSps.ca/rust",
     "modules/NDI.WBSps.ca/rust",
+    "modules/Stream-Deck.WBSps.ca/rust",
+    "modules/Computer.WBSps.ca/rust",
     "modules/Timer.WBSps.ca/rust",
     "modules/SMPTE-ST2138.WBSps.ca/rust",
     "modules/SNMP.WBSps.ca/rust",
@@ -82,6 +84,8 @@ wbs-mxl-app = { path = "apps/mxl" }
 wbs-mxl-sdk = { path = "apps/mxl-sdk" }
 wbs-anc = { path = "modules/ANC.WBSps.ca/rust" }
 wbs-ndi = { path = "modules/NDI.WBSps.ca/rust" }
+wbs-streamdeck = { path = "modules/Stream-Deck.WBSps.ca/rust" }
+wbs-computer = { path = "modules/Computer.WBSps.ca/rust" }
 wbs-patchbay = { path = "apps/patchbay" }
 wbs-receivers = { path = "apps/receivers" }
 wbs-aoip = { path = "apps/aoip", default-features = false }

@@ -91,3 +91,9 @@
 [submodule "modules/MIDI.WBSps.ca"]
 	path = modules/MIDI.WBSps.ca
 	url = https://github.com/WardBeckSystems/MIDI.WBSps.ca.git
+[submodule "modules/Stream-Deck.WBSps.ca"]
+	path = modules/Stream-Deck.WBSps.ca
+	url = https://github.com/WardBeckSystems/Stream-Deck.WBSps.ca.git
+[submodule "modules/Computer.WBSps.ca"]
+	path = modules/Computer.WBSps.ca
+	url = https://github.com/WardBeckSystems/Computer.WBSps.ca.git
