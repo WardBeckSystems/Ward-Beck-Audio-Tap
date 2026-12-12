@@ -17,6 +17,16 @@ pub const WBS_SINKS: [(&str, &str, &str); 6] = [
     ("wbs_test_point", "Ward-Beck TAP: internal Test Point (not for apps)", "TAP internal Test Point"),
 ];
 
+/// The TAP's own buses that are not for apps ("internal" in their names): never the desktop's default output, never
+/// kept as the output picked (found 2026-12-11: the default output had moved to wbs_insert_bus and the TAP kept it
+/// across restarts).
+pub const INTERNAL_SINKS: [&str; 3] = ["wbs_insert_bus", "wbs_meter_tap", "wbs_test_point"];
+
+/// Is `sink` one of the TAP's internal buses (not for apps)?
+pub fn is_internal_sink(sink: &str) -> bool {
+    INTERNAL_SINKS.contains(&sink)
+}
+
 /// The routing, metering and monitoring points inside the TAP are 5.1 (user, 2026-12-03: "the system and sound cards
 /// think stereo, but each and all routing, metering and monitoring points need to think 5.1"). What apps play into
 /// (wbs_input_bus) and the sound cards' feeds (HW 1, HW 2) stay stereo: PipeWire lays a stereo source on L / R and

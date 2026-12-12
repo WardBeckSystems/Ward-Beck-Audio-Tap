@@ -728,7 +728,8 @@ fn keep_chosen_sink() {
     let (_, sinks_out, _) = run_cmd(&["pactl", "list", "short", "sinks"]);
     let up = tab_lines(&sinks_out).iter().any(|p| p.len() >= 2 && WBS_SINKS.iter().any(|(n, _, _)| *n == p[1]));
     let def = run_cmd(&["pactl", "get-default-sink"]).1.trim().to_string();
-    if up && !def.is_empty() {
+    // an internal bus (not for apps) is never a pick: keeping it put the desktop's sound into the insert bus at every start
+    if up && !def.is_empty() && !wbs_plugin::buses::is_internal_sink(&def) {
         let _ = std::fs::write(chosen_sink_file(), &def);
     }
 }
@@ -737,7 +738,7 @@ fn keep_chosen_sink() {
 fn chosen_sink() -> String {
     let kept = std::fs::read_to_string(chosen_sink_file()).unwrap_or_default().trim().to_string();
     let (_, sinks_out, _) = run_cmd(&["pactl", "list", "short", "sinks"]);
-    if !kept.is_empty() && tab_lines(&sinks_out).iter().any(|p| p.len() >= 2 && p[1] == kept) {
+    if !kept.is_empty() && !wbs_plugin::buses::is_internal_sink(&kept) && tab_lines(&sinks_out).iter().any(|p| p.len() >= 2 && p[1] == kept) {
         kept
     } else {
         "wbs_input_bus".to_string()
@@ -970,8 +971,24 @@ pub fn null_sink_args(name: &str, desc: &str, nick: &str) -> Vec<String> {
         a.push("channels=6".to_string());
         a.push(format!("channel_map={MAP_51}"));
     }
-    a.push(format!("sink_properties='device.description=\"{desc}\" node.nick=\"{nick}\" device.icon_name=audio-card'"));
+    // the internal buses (not for apps) at the lowest priority: the session manager never makes one the default output
+    let low = if wbs_plugin::buses::is_internal_sink(name) { " priority.session=0 priority.driver=0" } else { "" };
+    a.push(format!("sink_properties='device.description=\"{desc}\" node.nick=\"{nick}\" device.icon_name=audio-card{low}'"));
     a
+}
+
+/// If the desktop's default output is one of the TAP's internal buses, put it back on the output picked (else "To
+/// Tap") and say so. Something outside the TAP (a session manager, a desktop mixer) can move it there.
+pub fn guard_default_sink() {
+    if cfg!(test) || dry_run() {
+        return;
+    }
+    let def = run_cmd(&["pactl", "get-default-sink"]).1.trim().to_string();
+    if wbs_plugin::buses::is_internal_sink(&def) {
+        let out = chosen_sink();
+        wbs_log::warn("patchbay", &format!("the default output was {def} (internal, not for apps): back to {out}"));
+        run_mut(&["pactl", "set-default-sink", &out]);
+    }
 }
 
 /// Tears down everything cleanly and rebuilds the entire WBS topology from zero.
@@ -992,6 +1009,8 @@ pub fn full_restart() {
     let out = chosen_sink();
     run_mut(&["pactl", "set-default-sink", &out]);
     move_all_streams_to(&out);
+    // a stale pick of an internal bus is gone with it: the next keep writes a good one
+    guard_default_sink();
     refresh_sources();
     set_selected_source("wbs_input_bus.monitor");
     apply_routes();
@@ -1907,11 +1926,17 @@ pub fn watchdog_expired(signal_on: bool, idle: Option<f64>, limit: f64) -> bool 
 }
 
 pub fn client_watchdog_loop() {
+    let mut tick: u64 = 0;
     while !is_shutting_down() {
         thread::sleep(Duration::from_secs(1));
         if !demand::awake() {
             stop_meter_captures();
         }
+        // every 10 s: the default output never stays on an internal bus
+        if tick.is_multiple_of(10) {
+            guard_default_sink();
+        }
+        tick += 1;
         let limit = client_timeout_secs();
         let (tone, bb) = (test_tone_active(), bitbuddy_active());
         if !watchdog_expired(tone || bb, client_idle_secs(), limit) {
@@ -1926,6 +1951,21 @@ pub fn client_watchdog_loop() {
             println!("[WARD BECK TAP] No client for {limit:.0} s: stopping the Bit Spitter");
             stop_bit_buddy();
         }
+    }
+}
+
+#[cfg(test)]
+mod default_sink_tests {
+    use super::null_sink_args;
+
+    #[test]
+    fn internal_buses_never_win_the_default() {
+        let args = |n: &str| null_sink_args(n, "d", "n").join(" ");
+        for n in wbs_plugin::buses::INTERNAL_SINKS {
+            assert!(args(n).contains("priority.session=0 priority.driver=0"), "{n}");
+        }
+        assert!(!args("wbs_input_bus").contains("priority.session"), "To Tap keeps the usual priority");
+        assert!(wbs_plugin::buses::is_internal_sink("wbs_insert_bus") && !wbs_plugin::buses::is_internal_sink("wbs_input_bus"));
     }
 }
 
