@@ -9,7 +9,10 @@
 # With the XTM ("Tap with benefits"): the -site download has site\ beside this script and installs it on its own
 # (or -Site); http://localhost:8467/ is then the XTM, offline. -NoSite installs the Tap only and removes a site
 # installed before; the plain download over a with-site install keeps the site.
-param([switch]$Site, [switch]$NoSite)
+#
+# SNMP (-Snmp / -NoSnmp): MIB receivers, and an agent on UDP 161 sending the IS-12 tree and the tallies (1161 when the
+# Windows SNMP service holds 161). A new install asks; an upgrade keeps the choice ("snmp" in tap.json).
+param([switch]$Site, [switch]$NoSite, [switch]$Snmp, [switch]$NoSnmp)
 
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -49,6 +52,24 @@ if ($NoSite) {
   Write-Host "OK The XTM installed to: $siteDest"
 }
 $withSite = Test-Path (Join-Path $siteDest 'index.html')
+
+# SNMP, an install option (SNMP.WBSps.ca): "snmp" in tap.json, beside the Tap's other settings
+$tapJson = Join-Path $env:APPDATA 'Ward-Beck Audio Tap\tap.json'
+$cfg = [ordered]@{}
+if (Test-Path $tapJson) {
+  try { (Get-Content -Raw $tapJson | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $cfg[$_.Name] = $_.Value } } catch { }
+}
+if ($Snmp) { $snmpOn = $true }
+elseif ($NoSnmp) { $snmpOn = $false }
+elseif ($cfg.Contains('snmp')) { $snmpOn = [bool]$cfg['snmp'] }
+elseif ([Environment]::UserInteractive -and $Host.Name -eq 'ConsoleHost') {
+  $snmpOn = (Read-Host 'Install SNMP? MIB receivers, and an agent on UDP 161 sending the IS-12 tree and the tallies [y/N]') -match '^[yY]'
+} else { $snmpOn = $false }
+$cfg['snmp'] = $snmpOn
+New-Item -ItemType Directory -Force -Path (Split-Path -Parent $tapJson) | Out-Null
+# UTF-8 without a BOM: the Tap reads tap.json as JSON, and a BOM is not JSON
+[IO.File]::WriteAllText($tapJson, ($cfg | ConvertTo-Json -Depth 8), (New-Object Text.UTF8Encoding $false))
+if ($snmpOn) { Write-Host "OK SNMP installed (UDP 161; the Discovery bay's SNMP tab)" } else { Write-Host '- SNMP not installed (install again with -Snmp to add it)' }
 
 # ipMXL-67-30-gst (optional): GStreamer runs the twin transmitters and the gst receivers.
 # The Tap also looks in GSTREAMER_1_0_ROOT_MSVC_X86_64 and C:\gstreamer, so PATH need not change.

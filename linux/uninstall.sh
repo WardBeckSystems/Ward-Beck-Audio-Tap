@@ -32,7 +32,7 @@ if command -v ufw >/dev/null; then
     | while read -r n; do sudo -n ufw --force delete "$n" >/dev/null 2>&1; done || true
 fi
 if command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then
-  for p in 319/udp 320/udp 5353/udp 9875/udp 9010/tcp 9011/tcp; do sudo -n firewall-cmd --permanent --remove-port="$p" >/dev/null 2>&1 || true; done
+  for p in 319/udp 320/udp 5353/udp 9875/udp 9010/tcp 9011/tcp 161/udp; do sudo -n firewall-cmd --permanent --remove-port="$p" >/dev/null 2>&1 || true; done
   sudo -n firewall-cmd --permanent --remove-rich-rule='rule family=ipv4 destination address=224.0.0.0/4 port port=5004-65535 protocol=udp accept' >/dev/null 2>&1 || true
   sudo -n firewall-cmd --reload >/dev/null 2>&1 || true
 fi

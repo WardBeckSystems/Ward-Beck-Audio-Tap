@@ -50,6 +50,7 @@ wbs-discovery.workspace = true
 wbs-dist.workspace = true
 wbs-anc.workspace = true
 wbs-is12.workspace = true
+wbs-snmp.workspace = true
 wbs-is04.workspace = true
 wbs-is05.workspace = true
 wbs-is07.workspace = true

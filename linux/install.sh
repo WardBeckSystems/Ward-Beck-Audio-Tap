@@ -5,6 +5,8 @@
 #   bash install.sh             the Tap; with the XTM too when this download has site/ beside it (the -site package)
 #   bash install.sh --site      the Tap with the XTM ("Tap with benefits": http://localhost:8467/ is the XTM, offline)
 #   bash install.sh --no-site   the Tap only (a site installed before is removed)
+#   bash install.sh --snmp      with SNMP (MIB receivers, and an agent on UDP 161 sending the IS-12 tree and tallies)
+#   bash install.sh --no-snmp   without it (a new install asks; an upgrade keeps the choice)
 #
 # The site goes to ~/.local/share/ward-beck-audio-tap/site (the binary's ~/.local/bin is no place for it; the Tap
 # looks there, and the service's drop-in names it with WBS_SITE). Installing the plain package over a with-site
@@ -20,12 +22,15 @@ DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/ward-beck-audio-tap"
 DROPIN_DIR="$SERVICE_DIR/ward-beck-audio-tab.service.d"
 
 SITE_MODE=auto
+SNMP_MODE=auto
 for a in "$@"; do
   case "$a" in
     --site) SITE_MODE=yes ;;
     --no-site) SITE_MODE=no ;;
-    -h|--help) sed -n '3,13p' "$0"; exit 0 ;;
-    *) echo "✘ unknown option: $a (--site, --no-site)"; exit 1 ;;
+    --snmp) SNMP_MODE=yes ;;
+    --no-snmp) SNMP_MODE=no ;;
+    -h|--help) sed -n '3,15p' "$0"; exit 0 ;;
+    *) echo "✘ unknown option: $a (--site, --no-site, --snmp, --no-snmp)"; exit 1 ;;
   esac
 done
 if [ "$SITE_MODE" = yes ] && [ ! -f "$HERE/site/index.html" ]; then
@@ -105,6 +110,42 @@ else
   echo "• PTP capabilities not granted (no sudo); the Timing tab will show the command"
 fi
 
+# SNMP, an install option (SNMP.WBSps.ca): "snmp" in tap.json. A new install asks (no terminal: off); an upgrade
+# keeps what tap.json says unless --snmp / --no-snmp is given.
+TAP_JSON="${XDG_CONFIG_HOME:-$HOME/.config}/ward-beck-audio-tap/tap.json"
+SNMP_NOW=$(sed -n 's/.*"snmp": *\(true\|false\).*/\1/p' "$TAP_JSON" 2>/dev/null | head -1 || true)
+if [ "$SNMP_MODE" = auto ]; then
+  if [ -n "$SNMP_NOW" ]; then
+    SNMP_MODE=$([ "$SNMP_NOW" = true ] && echo yes || echo no)
+  elif [ -t 0 ]; then
+    read -r -p "Install SNMP? MIB receivers, and an agent on UDP 161 sending the IS-12 tree and the tallies [y/N] " ans
+    case "$ans" in [yY]*) SNMP_MODE=yes ;; *) SNMP_MODE=no ;; esac
+  else
+    SNMP_MODE=no
+  fi
+fi
+SNMP_ON=$([ "$SNMP_MODE" = yes ] && echo true || echo false)
+mkdir -p "$(dirname "$TAP_JSON")"
+if [ ! -s "$TAP_JSON" ]; then
+  printf '{\n  "snmp": %s\n}\n' "$SNMP_ON" > "$TAP_JSON"
+elif command -v python3 >/dev/null; then
+  python3 - "$TAP_JSON" "$SNMP_ON" <<'PY'
+import json, sys
+p, on = sys.argv[1], sys.argv[2] == "true"
+try:
+    d = json.load(open(p))
+except Exception:
+    d = {}
+d["snmp"] = on
+open(p, "w").write(json.dumps(d, indent=2) + "\n")
+PY
+elif grep -q '"snmp"' "$TAP_JSON"; then
+  sed -i "s/\"snmp\": *\(true\|false\)/\"snmp\": $SNMP_ON/" "$TAP_JSON"
+else
+  sed -i "0,/{/s//{\n  \"snmp\": $SNMP_ON,/" "$TAP_JSON"
+fi
+[ "$SNMP_ON" = true ] && echo "✔ SNMP installed (UDP 161; the Discovery bay's SNMP tab)" || echo "• SNMP not installed (install again with --snmp to add it)"
+
 # Browsers: Chrome's Local Network Access blocks a public page (xtm.wbsps.ca, ward-beck.ca) from
 # reaching the Tap on localhost until the user allows it. A browser policy allows the Ward-Beck
 # sites up front (Chrome, Chromium, Brave, Edge read /etc/<browser>/policies/managed/*.json).
@@ -127,13 +168,15 @@ fi
 # in from the network. Only touches a firewall that is running.
 fw() { sudo -n "$@" >/dev/null 2>&1 || { [ -t 0 ] && sudo "$@" >/dev/null; }; }
 if command -v ufw >/dev/null && grep -qs "^ENABLED=yes" /etc/ufw/ufw.conf; then
-  fw ufw allow proto udp to any port 319,320,5353,9875 comment 'Ward-Beck Audio Tap' \
+  { [ "$SNMP_ON" != true ] || fw ufw allow proto udp to any port 161 comment 'Ward-Beck Audio Tap SNMP'; } \
+    && fw ufw allow proto udp to any port 319,320,5353,9875 comment 'Ward-Beck Audio Tap' \
     && fw ufw allow proto udp to 224.0.0.0/4 port 5004:65535 comment 'Ward-Beck Audio Tap RTP' \
     && fw ufw allow proto tcp to any port 9010,9011 comment 'Ward-Beck Audio Tap RTSP' \
     && echo "✔ Firewall (ufw) open for the Tap" || echo "• Firewall (ufw) not changed (no sudo)"
 elif command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then
   ok=1
-  for p in 319/udp 320/udp 5353/udp 9875/udp 9010/tcp 9011/tcp; do
+  SNMP_PORT=""; [ "$SNMP_ON" = true ] && SNMP_PORT=161/udp
+  for p in 319/udp 320/udp 5353/udp 9875/udp 9010/tcp 9011/tcp $SNMP_PORT; do
     fw firewall-cmd --permanent --add-port="$p" || ok=""
   done
   fw firewall-cmd --permanent --add-rich-rule='rule family=ipv4 destination address=224.0.0.0/4 port port=5004-65535 protocol=udp accept' || ok=""

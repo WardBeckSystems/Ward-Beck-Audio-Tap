@@ -17,6 +17,10 @@ carries the XTM in `site/`; `install.sh` puts it in `~/.local/share/ward-beck-au
 http://localhost:8467/ is the XTM (the Tap's own page moves to http://localhost:8467/tap). `--site` / `--no-site`
 choose by hand; the plain download over a with-site install keeps the site; `uninstall.sh` removes it.
 
+**SNMP** is an install option ([SNMP.WBSps.ca](https://github.com/WardBeckSystems/SNMP.WBSps.ca)): MIB receivers (a link, a name, a password: v2c or v3,
+every object walked) and an agent on UDP 161 sending the NMOS IS-12 tree, the IS-07 tallies and the MIBs picked for
+re-transmission. A new install asks; `--snmp` / `--no-snmp` choose by hand; an upgrade keeps the choice (`"snmp"` in `tap.json`).
+
 `install.sh` picks the binary for this CPU, starts the Tap at login, and asks once (sudo) for the
 two capabilities PTP listening needs. From a git checkout it builds the workspace (`host/`, `apps/`, `utils/`) instead.
 

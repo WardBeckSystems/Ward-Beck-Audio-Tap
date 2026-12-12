@@ -4,6 +4,9 @@
 #   bash install.sh             the Tap; with the XTM too when this download has site/ beside it (the -site package)
 #   bash install.sh --site      the Tap with the XTM ("Tap with benefits": http://localhost:8467/ is the XTM, offline)
 #   bash install.sh --no-site   the Tap only (a site installed before is removed)
+#   bash install.sh --snmp      with SNMP (MIB receivers, and an agent sending the IS-12 tree and tallies; macOS gives
+#                               a user's process no port under 1024, so the agent answers on UDP 1161)
+#   bash install.sh --no-snmp   without it (a new install asks; an upgrade keeps the choice)
 # The site goes beside the binary ($DEST/site), where the Tap looks; the plain download over a with-site install
 # keeps it. uninstall.sh removes $DEST whole, the site with it.
 # The first time it captures audio, macOS asks for permission to record system audio:
@@ -11,11 +14,14 @@
 
 set -euo pipefail
 SITE_MODE=auto
+SNMP_MODE=auto
 for a in "$@"; do
   case "$a" in
     --site) SITE_MODE=yes ;;
     --no-site) SITE_MODE=no ;;
-    *) echo "✘ unknown option: $a (--site, --no-site)"; exit 1 ;;
+    --snmp) SNMP_MODE=yes ;;
+    --no-snmp) SNMP_MODE=no ;;
+    *) echo "✘ unknown option: $a (--site, --no-site, --snmp, --no-snmp)"; exit 1 ;;
   esac
 done
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -52,6 +58,31 @@ elif [ -f "$HERE/site/index.html" ]; then
 fi
 SITE=""
 [ -f "$DEST/site/index.html" ] && SITE="$DEST/site"
+
+# SNMP, an install option (SNMP.WBSps.ca): "snmp" in tap.json. A new install asks (no terminal: off); an upgrade
+# keeps what tap.json says unless --snmp / --no-snmp is given.
+TAP_JSON="$HOME/Library/Application Support/Ward-Beck Audio Tap/tap.json"
+SNMP_NOW=$(sed -n 's/.*"snmp": *\(true\|false\).*/\1/p' "$TAP_JSON" 2>/dev/null | head -1 || true)
+if [ "$SNMP_MODE" = auto ]; then
+  if [ -n "$SNMP_NOW" ]; then
+    SNMP_MODE=$([ "$SNMP_NOW" = true ] && echo yes || echo no)
+  elif [ -t 0 ]; then
+    read -r -p "Install SNMP? MIB receivers, and an agent sending the IS-12 tree and the tallies [y/N] " ans
+    case "$ans" in [yY]*) SNMP_MODE=yes ;; *) SNMP_MODE=no ;; esac
+  else
+    SNMP_MODE=no
+  fi
+fi
+SNMP_ON=$([ "$SNMP_MODE" = yes ] && echo true || echo false)
+mkdir -p "$(dirname "$TAP_JSON")"
+if [ ! -s "$TAP_JSON" ]; then
+  printf '{\n  "snmp": %s\n}\n' "$SNMP_ON" > "$TAP_JSON"
+elif grep -q '"snmp"' "$TAP_JSON"; then
+  perl -0pi -e "s/\"snmp\":\s*(true|false)/\"snmp\": $SNMP_ON/" "$TAP_JSON"
+else
+  perl -0pi -e "s/\{/{\n  \"snmp\": $SNMP_ON,/" "$TAP_JSON"
+fi
+[ "$SNMP_ON" = true ] && echo "✔ SNMP installed (UDP 1161; the Discovery bay's SNMP tab)" || echo "• SNMP not installed (install again with --snmp to add it)"
 
 # ipMXL-67-30-gst (optional): GStreamer runs the twin transmitters and the gst receivers.
 if command -v gst-launch-1.0 >/dev/null || [ -x /Library/Frameworks/GStreamer.framework/Versions/1.0/bin/gst-launch-1.0 ]; then
