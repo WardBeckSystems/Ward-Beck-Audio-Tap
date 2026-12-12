@@ -13,9 +13,9 @@
 //! next pass; nothing is buffered behind it.
 //!
 //! The INSERT RETURNS (user, 2026-12-10: "if it's routed there to that input in the input section, this is the way";
-//! "each insert return is a destination in the INPUTS router, whatever you route there comes back in"): 32 more
-//! destinations after the twelve, out 13 … 36 = INS CH 1 … 24 (wbs-router-ins-ch-<n>, the FADERS strips' insert
-//! returns) and out 37 … 44 = INS SG 1 … 8 (wbs-router-ins-sg-<n>, the M473 sub-groups'). Summed the same way, but a
+//! "each insert return is a destination in the INPUTS router, whatever you route there comes back in"): 56 more
+//! destinations after the twelve, out 13 … 60 = INS CH 1 … 48 (wbs-router-ins-ch-<n>, the FADERS strips' insert
+//! returns; 25 … 48 since 2026-12-12) and out 61 … 68 = INS SG 1 … 8 (wbs-router-ins-sg-<n>, the M473 sub-groups'). Summed the same way, but a
 //! return's flow exists only while something is routed to it (none: no flow, so the insert passes dry), and it is no
 //! transmitter of its own.
 //!
@@ -24,7 +24,7 @@
 //! POST /api/router   {out: 1…44, inputs: [flow]}          the whole list
 //!                    {out: 1…44, flow, on: bool}           one crosspoint
 //!                    {out: 1…44, label}                    its name (the transmitter's)
-//!                    {ins_ch: 1…24, …} / {ins_sg: 1…8, …}  an insert return by name, in place of `out`
+//!                    {ins_ch: 1…48, …} / {ins_sg: 1…8, …}  an insert return by name, in place of `out`
 //! Kept in router.json beside the log.
 //!
 //! The page's browser tab comes in as a flow of its own (wbs-flow-browser-tab), so it routes like any input: since
@@ -49,8 +49,11 @@ const RATE: u32 = 48000;
 /// How often the worker looks, milliseconds.
 pub const TICK_MS: u64 = 1;
 
-/// The insert returns: one per FADERS strip, one per M473 sub-group.
-pub const INS_CH: usize = 24;
+/// The insert returns: one per FADERS strip (48: 25 … 48 the user's own, user 2026-12-12), one per M473 sub-group.
+/// A return is written only while something is routed to it, so the unused ones cost nothing.
+pub const INS_CH: usize = 48;
+/// INS_CH before 2026-12-12: router.json written then has its sub-group returns right after CH 24's
+const INS_CH_WAS: usize = 24;
 pub const INS_SG: usize = 8;
 /// Every destination: the twelve outputs, then the insert returns.
 pub const DESTS: usize = OUTS + INS_CH + INS_SG;
@@ -353,7 +356,8 @@ fn file() -> PathBuf {
 
 fn save() {
     let r = lock(router());
-    let v: Vec<Value> = r.outs.iter().map(|o| json!({"inputs": o.inputs, "label": o.label})).collect();
+    // each destination by what it is too ({kind, n}), so a router.json survives the destinations growing again
+    let v: Vec<Value> = r.outs.iter().enumerate().map(|(i, o)| { let (kind, n) = dest_kind(i + 1); json!({"kind": kind, "n": n, "inputs": o.inputs, "label": o.label}) }).collect();
     drop(r);
     if let Err(e) = std::fs::write(file(), serde_json::to_string_pretty(&json!({"outputs": v})).unwrap_or_default()) {
         wbs_log::info("router", &format!("router.json not saved: {e}"));
@@ -363,11 +367,32 @@ fn save() {
 fn restore() {
     let Ok(s) = std::fs::read_to_string(file()) else { return };
     let Ok(v) = serde_json::from_str::<Value>(&s) else { return };
+    let saved = v["outputs"].as_array().cloned().unwrap_or_default();
     let mut r = lock(router());
-    for (o, j) in r.outs.iter_mut().zip(v["outputs"].as_array().into_iter().flatten()) {
+    for (i, j) in saved.iter().enumerate() {
+        let Some(n) = saved_dest(i, saved.len(), j) else { continue };
+        let o = &mut r.outs[n - 1];
         o.inputs = j["inputs"].as_array().into_iter().flatten().filter_map(Value::as_str).filter(|f| usable(f)).map(String::from).collect();
         o.label = j["label"].as_str().unwrap_or("").to_string();
     }
+}
+
+/// The destination (1-based) saved entry `i` of `len` is: by its {kind, n}, else by its place, a file from before the
+/// 48 channels (OUTS + 24 + INS_SG entries) moving its sub-group returns past the new channels.
+fn saved_dest(i: usize, len: usize, j: &Value) -> Option<usize> {
+    let n = if let (Some(kind), Some(k)) = (j["kind"].as_str(), j["n"].as_u64().map(|k| k as usize)) {
+        match kind {
+            "out" if (1..=OUTS).contains(&k) => k,
+            "ins_ch" if (1..=INS_CH).contains(&k) => OUTS + k,
+            "ins_sg" if (1..=INS_SG).contains(&k) => OUTS + INS_CH + k,
+            _ => return None,
+        }
+    } else if len == OUTS + INS_CH_WAS + INS_SG && i >= OUTS + INS_CH_WAS {
+        i + 1 + INS_CH - INS_CH_WAS
+    } else {
+        i + 1
+    };
+    (1..=DESTS).contains(&n).then_some(n)
 }
 
 /// Start the router (once the MXL engine is up).
@@ -383,6 +408,20 @@ pub fn start() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_older_router_json_keeps_its_places() {
+        use super::*;
+        let old = OUTS + INS_CH_WAS + INS_SG;
+        let e = json!({"inputs": []});
+        assert_eq!(saved_dest(0, old, &e), Some(1), "OUT 1");
+        assert_eq!(saved_dest(OUTS + 23, old, &e), Some(OUTS + 24), "INS CH 24");
+        assert_eq!(saved_dest(OUTS + 24, old, &e), Some(OUTS + INS_CH + 1), "INS SG 1 past the new channels");
+        assert_eq!(saved_dest(old - 1, old, &e), Some(DESTS), "INS SG 8");
+        assert_eq!(saved_dest(5, DESTS, &json!({"kind": "ins_sg", "n": 8})), Some(DESTS), "by kind");
+        assert_eq!(saved_dest(5, DESTS, &json!({"kind": "ins_ch", "n": 30})), Some(OUTS + 30));
+        assert_eq!(saved_dest(OUTS + 24, DESTS, &e), Some(OUTS + 25), "a new file by place");
+    }
+
     use super::*;
 
     #[test]
@@ -392,13 +431,14 @@ mod tests {
         assert!(!usable("wbs-router-out-3") && !usable("") && usable("wbs-flow-ref-tone"));
         // the insert returns after the twelve
         assert_eq!(out_id(13), "wbs-router-ins-ch-1");
-        assert_eq!(out_id(OUTS + INS_CH), "wbs-router-ins-ch-24");
+        assert_eq!(out_id(OUTS + INS_CH), "wbs-router-ins-ch-48");
+        assert_eq!(out_id(OUTS + 24), "wbs-router-ins-ch-24");
         assert_eq!(out_id(OUTS + INS_CH + 1), "wbs-router-ins-sg-1");
         assert_eq!(out_id(DESTS), "wbs-router-ins-sg-8");
-        assert_eq!(DESTS, 44);
+        assert_eq!(DESTS, 68);
         assert!(!is_return(12) && is_return(13) && !usable("wbs-router-ins-ch-1"), "a return never feeds the router");
         assert_eq!(label_of(14, &Out::default()), "INS CH 2");
-        assert_eq!(label_of(44, &Out::default()), "INS SG 8");
+        assert_eq!(label_of(68, &Out::default()), "INS SG 8");
     }
 
     #[test]
