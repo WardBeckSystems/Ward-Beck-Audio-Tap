@@ -2240,6 +2240,7 @@ dependencies = [
  "wbs-bcp008",
  "wbs-bluetooth",
  "wbs-bpm",
+ "wbs-browser",
  "wbs-carts",
  "wbs-cbc",
  "wbs-cld",
@@ -2449,6 +2450,19 @@ dependencies = [
  "wbs-log",
  "wbs-plugin",
  "wbs-plugin-build",
+]
+
+[[package]]
+name = "wbs-browser"
+version = "26.12.7"
+dependencies = [
+ "serde_json",
+ "wbs-common",
+ "wbs-log",
+ "wbs-mxl",
+ "wbs-plugin",
+ "wbs-plugin-build",
+ "wbs-rackio",
 ]
 
 [[package]]

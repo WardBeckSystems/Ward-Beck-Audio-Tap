@@ -1,8 +1,8 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The router's outputs plug in /api/router; the page's browser tab comes in on /api/ingest/browser-tab (ingest.rs).
+//! The router's outputs plug in /api/router (the page's browser tab, /api/ingest/browser-tab, is wbs-browser's).
 
 use wbs_plugin::reply::loads_obj;
-use wbs_plugin::{json_reply, Plugin, Reply, RouteResult};
+use wbs_plugin::{json_reply, Plugin, RouteResult};
 
 struct RouterPlugin;
 
@@ -24,7 +24,6 @@ impl Plugin for RouterPlugin {
     fn get(&self, path: &str, _query: &str) -> Option<RouteResult> {
         match path {
             "/api/router" => Some(Ok(json_reply(&crate::status()))),
-            "/api/ingest/browser-tab" => Some(Ok(json_reply(&crate::ingest::status()))),
             _ => None,
         }
     }
@@ -32,13 +31,6 @@ impl Plugin for RouterPlugin {
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         match path {
             "/api/router" => Some(loads_obj(body).and_then(|d| crate::post(&d)).map(|v| json_reply(&v))),
-            _ => None,
-        }
-    }
-
-    fn post_bytes(&self, path: &str, body: &[u8]) -> Option<RouteResult> {
-        match path {
-            "/api/ingest/browser-tab" => Some(crate::ingest::post(body).map(|_| Reply::Empty(204))),
             _ => None,
         }
     }
@@ -59,9 +51,6 @@ pub fn plug() {
 /// The signal path of a router output (wbs_plugin::path): the inputs it sums.
 fn hop(flow: &str) -> Option<wbs_plugin::path::Hop> {
     use wbs_plugin::path::Hop;
-    if flow == crate::ingest::TAB_FLOW {
-        return Some(Hop::new().step("BROWSER TAB: the XTM page's shared tab, sent by the page (POST /api/ingest/browser-tab)"));
-    }
     let n: usize = flow.strip_prefix("wbs-router-out-")?.parse().ok().filter(|n| (1..=crate::OUTS).contains(n))?;
     let st = crate::status();
     let o = &st["outputs"][n - 1];

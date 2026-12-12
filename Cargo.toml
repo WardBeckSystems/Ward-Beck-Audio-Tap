@@ -34,6 +34,7 @@ members = [
     "modules/SNMP.WBSps.ca/rust",
     "modules/Ember-Plus.WBSps.ca/rust",
     "modules/MIDI.WBSps.ca/rust",
+    "modules/Browser.WBSps.ca/rust",
 ]
 # Submodule crates keep their own workspaces and tests.
 # MXL-SDK: the official MXL SDK (github.com/dmf-mxl/mxl), kept as it is; apps/mxl-sdk uses its Rust bindings.
@@ -128,6 +129,7 @@ wbs-st2138 = { path = "modules/SMPTE-ST2138.WBSps.ca/rust" }
 wbs-ember = { path = "modules/Ember-Plus.WBSps.ca/rust" }
 wbs-snmp = { path = "modules/SNMP.WBSps.ca/rust" }
 wbs-midi = { path = "modules/MIDI.WBSps.ca/rust" }
+wbs-browser = { path = "modules/Browser.WBSps.ca/rust" }
 wbs-is04 = { path = "modules/NMOS-IS-04.WBSps.ca/rust" }
 wbs-is05 = { path = "modules/NMOS-IS-05.WBSps.ca/rust" }
 wbs-is07 = { path = "modules/NMOS-IS-07.WBSps.ca/rust" }

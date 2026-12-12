@@ -27,9 +27,10 @@
 //!                    {ins_ch: 1…24, …} / {ins_sg: 1…8, …}  an insert return by name, in place of `out`
 //! Kept in router.json beside the log.
 //!
-//! The page's browser tab comes in as a flow of its own (ingest.rs, wbs-flow-browser-tab), so it routes like any input.
+//! The page's browser tab comes in as a flow of its own (wbs-flow-browser-tab), so it routes like any input: since
+//! 2026-12-12 that ingest, and the browser's microphone beside it, are the BROWSER module's (XTM #83,
+//! XTM.WBSps.ca/Browser.WBSps.ca rust/, crate wbs-browser), no longer this crate's.
 
-pub mod ingest;
 mod plugin;
 pub use plugin::plug;
 

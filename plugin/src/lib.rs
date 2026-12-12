@@ -40,6 +40,11 @@ pub trait Plugin: Send + Sync {
     fn post_bytes(&self, _path: &str, _body: &[u8]) -> Option<RouteResult> {
         None
     }
+    /// GET `path` upgraded to a WebSocket that sends (the host sends /api/egress/… here: audio to the page, XTM #83):
+    /// Some(the source of its messages) if this plugin owns the route, Some(Err) if it does but refuses.
+    fn egress(&self, _path: &str, _query: &str) -> Option<Result<Box<dyn Egress>, String>> {
+        None
+    }
     /// Before the port opens: what this plugin has to say at start-up (the diagnostics' banner).
     fn boot(&self) {}
     /// `--check`: this plugin's own self-test. Ok(a line for the report, or "" for none), Err(why it failed).
@@ -59,6 +64,22 @@ pub trait Plugin: Send + Sync {
     fn devices(&self) -> Vec<Device> {
         Vec::new()
     }
+}
+
+/// One message of an egress WebSocket.
+pub enum EgressMsg {
+    /// a text message (JSON: what follows)
+    Text(String),
+    /// a binary message (audio)
+    Binary(Vec<u8>),
+    /// nothing yet: the host looks at the socket and asks again
+    Idle,
+}
+
+/// The source of an egress WebSocket's messages (Plugin::egress); dropped when the page goes.
+pub trait Egress: Send {
+    /// The next message, within ~50 ms (Idle when there is none yet); None: the stream is over.
+    fn next(&mut self) -> Option<EgressMsg>;
 }
 
 /// One HTTP endpoint of a plugin.
@@ -201,6 +222,11 @@ pub fn catalogue() -> serde_json::Value {
             })
             .collect(),
     )
+}
+
+/// The first plugin that owns egress `path` (/api/egress/…, a WebSocket the host sends on).
+pub fn route_egress(path: &str, query: &str) -> Option<Result<Box<dyn Egress>, String>> {
+    plugins().into_iter().find_map(|p| p.egress(path, query))
 }
 
 /// The first plugin that owns binary POST `path` (/api/ingest/…).

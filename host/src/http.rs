@@ -306,6 +306,62 @@ fn ingest_socket(rq: Req, mut io: TcpStream, rest: Vec<u8>) {
     }
 }
 
+/// GET /api/egress/<what> upgraded to a WebSocket the Tap sends on (the BROWSER rack's headphone monitor, XTM #83;
+/// user, 2026-12-12: "web browser microphone and heahone monitor"): the owning plugin's messages, text and binary,
+/// until the page closes it. What the page sends is read only to see it go.
+fn egress_socket(rq: Req, mut io: TcpStream, rest: Vec<u8>) {
+    let (path, query) = split_target(&rq.url);
+    let Some(key) = rq.header("Sec-WebSocket-Key").map(str::to_string) else {
+        let _ = io.write_all(b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+        return;
+    };
+    let mut src = match wbs_plugin::route_egress(&path, &query) {
+        Some(Ok(src)) => src,
+        Some(Err(e)) => {
+            wbs_log::warn("http", &format!("{path}: {e}"));
+            let _ = io.write_all(b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+            return;
+        }
+        None => {
+            let _ = io.write_all(b"HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+            return;
+        }
+    };
+    let accept = tungstenite::handshake::derive_accept_key(key.as_bytes());
+    let head = format!("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n");
+    if io.write_all(head.as_bytes()).and_then(|_| io.flush()).is_err() {
+        return;
+    }
+    // a read waits 1 ms at most: the page's close is seen between messages, never holds one up
+    let _ = io.set_read_timeout(Some(Duration::from_millis(1)));
+    let _ = io.set_write_timeout(Some(Duration::from_secs(5)));
+    let mut ws = tungstenite::WebSocket::from_partially_read(io, rest, tungstenite::protocol::Role::Server, None);
+    wbs_log::info("http", &format!("{path}: the page listens over a WebSocket"));
+    loop {
+        demand::want();
+        let sent = match src.next() {
+            Some(wbs_plugin::EgressMsg::Binary(b)) => ws.send(tungstenite::Message::Binary(b.into())),
+            Some(wbs_plugin::EgressMsg::Text(t)) => ws.send(tungstenite::Message::Text(t.into())),
+            Some(wbs_plugin::EgressMsg::Idle) => ws.flush(),
+            None => break,
+        };
+        if sent.is_err() {
+            break;
+        }
+        match ws.read() {
+            Ok(tungstenite::Message::Close(_)) => break,
+            Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+            Err(_) => break,
+            Ok(_) => {}
+        }
+        if shutdown_flag().load(std::sync::atomic::Ordering::Relaxed) {
+            break;
+        }
+    }
+    let _ = ws.close(None);
+    let _ = ws.flush();
+}
+
 fn handle(conn: &mut Conn, rq: Req, _panel: Option<&'static str>) -> Next {
     let (path, query) = split_target(&rq.url);
     let method = rq.method.clone();
@@ -344,6 +400,10 @@ fn handle(conn: &mut Conn, rq: Req, _panel: Option<&'static str>) -> Next {
             // second (user, 2026-12-09: a page of browser-tab 204s)
             if path.starts_with("/api/ingest/") && rq.header("Upgrade").is_some_and(|u| u.eq_ignore_ascii_case("websocket")) {
                 return to_stream(conn, rq, ingest_socket);
+            }
+            // a flow back to the page (the BROWSER rack's headphone monitor, XTM #83)
+            if path.starts_with("/api/egress/") && rq.header("Upgrade").is_some_and(|u| u.eq_ignore_ascii_case("websocket")) {
+                return to_stream(conn, rq, egress_socket);
             }
             do_get(&path, &query)
         }

@@ -32,6 +32,8 @@ wbs-ltc.workspace = true
 wbs-timer.workspace = true
 wbs-premix.workspace = true
 wbs-router.workspace = true
+# the page's own audio in and out: the browser tab and microphone ingests, the headphone monitor's egress (Browser.WBSps.ca)
+wbs-browser.workspace = true
 wbs-carts.workspace = true
 wbs-stage.workspace = true
 wbs-venues.workspace = true
