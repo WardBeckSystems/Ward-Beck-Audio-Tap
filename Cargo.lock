@@ -2104,6 +2104,7 @@ dependencies = [
  "wbs-stage",
  "wbs-statebase",
  "wbs-tap-inserts",
+ "wbs-timer",
  "wbs-venues",
  "wbs-watermark-app",
 ]
@@ -2855,6 +2856,19 @@ dependencies = [
  "serde_json",
  "wbs-inserts",
  "wbs-log",
+ "wbs-plugin",
+ "wbs-plugin-build",
+]
+
+[[package]]
+name = "wbs-timer"
+version = "26.12.7"
+dependencies = [
+ "libc",
+ "serde_json",
+ "wbs-generators",
+ "wbs-log",
+ "wbs-mxl",
  "wbs-plugin",
  "wbs-plugin-build",
 ]

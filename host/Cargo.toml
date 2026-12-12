@@ -29,6 +29,7 @@ wbs-racks.workspace = true
 wbs-pods.workspace = true
 wbs-cld.workspace = true
 wbs-ltc.workspace = true
+wbs-timer.workspace = true
 wbs-premix.workspace = true
 wbs-router.workspace = true
 wbs-carts.workspace = true

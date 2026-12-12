@@ -25,6 +25,7 @@ members = [
     "modules/NMOS-IS-05.WBSps.ca/rust",
     "modules/NMOS-IS-07.WBSps.ca/rust",
     "modules/ANC.WBSps.ca/rust",
+    "modules/Timer.WBSps.ca/rust",
 ]
 # Submodule crates keep their own workspaces and tests.
 # MXL-SDK: the official MXL SDK (github.com/dmf-mxl/mxl), kept as it is; apps/mxl-sdk uses its Rust bindings.
@@ -94,6 +95,7 @@ wbs-racks = { path = "apps/racks" }
 wbs-pods = { path = "modules/P160.WBSps.ca/rust" }
 wbs-cld = { path = "modules/CLD.WBSps.ca/rust" }
 wbs-ltc = { path = "modules/LTC.WBSps.ca/rust" }
+wbs-timer = { path = "modules/Timer.WBSps.ca/rust" }
 wbs-premix = { path = "modules/PreMix.WBSps.ca/rust" }
 wbs-router = { path = "apps/router" }
 wbs-carts = { path = "modules/Cart-Library.WBSps.ca/rust" }
