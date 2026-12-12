@@ -88,3 +88,6 @@
 [submodule "modules/NDI.WBSps.ca"]
 	path = modules/NDI.WBSps.ca
 	url = https://github.com/WardBeckSystems/NDI.WBSps.ca.git
+[submodule "modules/MIDI.WBSps.ca"]
+	path = modules/MIDI.WBSps.ca
+	url = https://github.com/WardBeckSystems/MIDI.WBSps.ca.git

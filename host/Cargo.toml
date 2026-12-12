@@ -58,6 +58,8 @@ wbs-is05.workspace = true
 wbs-is07.workspace = true
 wbs-bcp008.workspace = true
 wbs-ember.workspace = true
+# MIDI after the FADERS rack it moves (MIDI.WBSps.ca)
+wbs-midi.workspace = true
 wbs-bluetooth.workspace = true
 wbs-microcom.workspace = true
 wbs-cbc.workspace = true
