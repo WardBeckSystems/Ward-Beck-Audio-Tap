@@ -3,8 +3,9 @@
 //! wbs-watermark.
 //!
 //! A *watch* is one input to the decoder:
-//! - A **flow**: any MXL flow or receiver flow, read through the services as /api/mxl/flow/<id>/pcm. Its audio goes
-//!   to the PCM decoder (the licensed Nielsen library, when one is installed).
+//! - A **flow**: any MXL flow or receiver flow, read through the services as /api/mxl/flow/<id>/pcm. Its channels 1
+//!   and 2 go to the PCM decoder (the licensed Nielsen library, when one is installed). Any source of the XTM pickers
+//!   is such a flow (flow.rs says which). A watch runs only while a decoder of the XTM has it as its source.
 //! - An **HLS** stream (a playlist URL): the watch reads each new segment for Nielsen ID3 tags.
 //!
 //! ```text
@@ -193,6 +194,10 @@ pub fn stop(id: &str) -> bool {
     s.watches.len() != before
 }
 
+/// One test at a time on the shared state. Why: the tests of lib.rs and flow.rs add watches to the one state.
+#[cfg(test)]
+pub(crate) static TEST_STATE: Mutex<()> = Mutex::new(());
+
 /// The unit test of the watches, the snapshot and the devices.
 #[cfg(test)]
 mod tests {
@@ -201,6 +206,7 @@ mod tests {
     /// Checks that a watch shows as a device, that its finds show in the snapshot, and that it stops.
     #[test]
     fn watches_listed_as_devices_and_stopped() {
+        let _one = TEST_STATE.lock().unwrap_or_else(|e| e.into_inner());
         let (id, ..) = add("hls", "http://example.invalid/x.m3u8").unwrap();
         assert!(add("hls", "http://example.invalid/x.m3u8").is_err());
         record(&id, &Arc::new(Mutex::new(0)), wbs_watermark::nielsen_in_tag(&wbs_watermark::id3::build_priv_tag("www.nielsen.com", b"/a/b"), None, 42));
