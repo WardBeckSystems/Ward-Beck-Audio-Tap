@@ -38,6 +38,8 @@ fn word(model: &str) -> &'static str {
         "M466" => "Compressed",
         "M466S" => "Denoised",
         "M467" => "Gated",
+        "AEC-1" => "EchoFree",
+        "CTC-1" => "Transaural",
         _ => "Equalized",
     }
 }
