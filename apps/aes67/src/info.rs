@@ -54,6 +54,16 @@ pub(crate) fn routed() -> &'static Mutex<std::collections::HashMap<String, Vec<S
     R.get_or_init(Default::default)
 }
 
+/// Gives the masking tape of each MXL flow, as the XTM posts it (POST /api/aes67 {"tapes": {flow: {text, col}}}):
+/// (text, colour).
+///
+/// Why: only the XTM knows the tapes (a turret's name, carried down its rack). The SDP carries them (a=x-wbs-tape and
+/// "Tape: …" in the session i=).
+pub(crate) fn tapes() -> &'static Mutex<std::collections::HashMap<String, (String, String)>> {
+    static T: OnceLock<Mutex<std::collections::HashMap<String, (String, String)>>> = OnceLock::new();
+    T.get_or_init(Default::default)
+}
+
 /// Gives the song that the browser plays (MPRIS: "Artist - Title"). The info watcher updates it.
 /// Why: the SDP info shows "Playing: …" for a flow that the browser feeds.
 fn song() -> &'static Mutex<String> {
@@ -88,6 +98,10 @@ pub(crate) fn sdp_info(spec: &Spec, q: Quality) -> SdpInfo {
             parts.push(format!("Playing: {sng}"));
         }
     }
+    let tape = tapes().lock().unwrap().get(&spec.flow).cloned();
+    if let Some((t, _)) = &tape {
+        parts.push(format!("Tape: {t}"));
+    }
     if let Some(f) = desc.as_ref().map(|d| d.fault.clone()).filter(|f| !f.is_empty()) {
         parts.push(format!("Line fault: {f}"));
     }
@@ -97,6 +111,7 @@ pub(crate) fn sdp_info(spec: &Spec, q: Quality) -> SdpInfo {
     SdpInfo {
         session: parts.join(" · "),
         routed_from: from.join(", "),
+        tape: tape.map(|(t, c)| format!("{} {t}", if c.is_empty() { "-".into() } else { c })).unwrap_or_default(),
         channels: desc.map(|d| channel_lines(&d.channels, spec.ch_first, spec.channels)).unwrap_or_default(),
         path: {
             let mut p = flow_path(&spec.flow);

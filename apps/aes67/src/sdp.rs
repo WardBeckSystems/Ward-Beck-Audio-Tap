@@ -46,7 +46,7 @@ pub fn sdp(
          c=IN IP4 {group}/{ttl}\r\n\
          t=0 0\r\n\
          a=recvonly\r\n\
-         {path}m=audio {port} RTP/AVP {PAYLOAD_TYPE}\r\n\
+         {tape}{path}m=audio {port} RTP/AVP {PAYLOAD_TYPE}\r\n\
          i={media_i}\r\n\
          a=rtpmap:{PAYLOAD_TYPE} L24/{sample_rate}/{channels}\r\n\
          a=ptime:{ptime}\r\n\
@@ -57,6 +57,7 @@ pub fn sdp(
         session_i = info_line(if info.session.is_empty() { format!("Ward-Beck {by}") } else { info.session.clone() }),
         media_i = info_line(format!("{}MXL flow {flow} → Ward-Beck {by}", if info.routed_from.is_empty() { String::new() } else { format!("Routed from {} → ", info.routed_from) })),
         chans = info.channels,
+        tape = if info.tape.is_empty() { String::new() } else { format!("a=x-wbs-tape:{}\r\n", info_line(info.tape.clone())) },
         path = path_lines(&info.path, &format!("Sent as AES67 L24/{sample_rate}/{channels} ({by}), {ptime} ms packets, to {group}:{port} TTL {ttl}, as \"{name}\""), &format!("http://{host}:{}", wbs_common::port())),
     )
 }
@@ -98,6 +99,12 @@ pub struct SdpInfo {
     pub channels: String,
     /// The signal path, source first (flow_path): a=x-wbs-path / a=x-wbs-step.
     pub path: Vec<String>,
+    /// The masking tape of the source: "<colour> <text>" (a=x-wbs-tape), "" = none. The colour is a CSS colour without
+    /// spaces ("#3a78d8"), or "-" for plain masking tape.
+    ///
+    /// Why: the label travels with the stream, colour and all (user, 2026-12-12: "the masking tape of the SDP should
+    /// also travel with the masking tape inside it... a colours label that transfers").
+    pub tape: String,
 }
 
 /// Cleans one SDP text field: no line breaks, at most 240 characters. Why: a line break breaks the SDP.

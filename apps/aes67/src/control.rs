@@ -4,7 +4,7 @@
 //! Why a separate file: to switch the transmitters is one job, apart from the table (tx.rs) and the sender
 //! (sender.rs). plugin.rs calls these functions for GET and POST /api/aes67 and /api/batch.
 
-use crate::info::{ensure_info_watch, routed, sdp_info};
+use crate::info::{ensure_info_watch, routed, sdp_info, tapes};
 use crate::quality::Quality;
 use crate::ravenna::{bonjour_register, bonjour_unregister, RTSP};
 use crate::sap::{ensure_sap_thread, send_sap, GOODBYE};
@@ -220,11 +220,26 @@ pub fn batch_would_start(body: &serde_json::Map<String, Value>) -> bool {
 }
 
 /// Serves POST /api/aes67: {"flow_id": "...", "enabled": true|false, "name": "...", "quality": "good|bad|ugly"},
-/// or {"all": true|false}, or {"routed_from": {flow: [inputs]}}. Gives the status.
+/// or {"all": true|false}, or {"routed_from": {flow: [inputs]}}, or {"tapes": {flow: {text, col}}} (an empty text
+/// takes the tape off). Gives the status.
 ///
 /// Why: the XTM switches, renames and impairs the transmitters. Without "enabled", "name" or "quality", the
 /// transmitter toggles. An empty (or null) name sets the default name.
 pub fn control(body: &serde_json::Map<String, Value>) -> Result<Value, String> {
+    if let Some(m) = body.get("tapes") {
+        let m = m.as_object().ok_or("tapes: {flow: {text, col}}")?;
+        let mut t = tapes().lock().unwrap();
+        for (flow, v) in m {
+            let text: String = info_line(v["text"].as_str().unwrap_or_default().to_string()).chars().take(48).collect();
+            // A colour is one word (#rrggbb, rgb(...) without spaces, a name): no spaces in a=x-wbs-tape's first field.
+            let col: String = v["col"].as_str().unwrap_or_default().chars().filter(|c| !c.is_whitespace()).take(32).collect();
+            if text.is_empty() { t.remove(flow); } else { t.insert(flow.clone(), (text, col)); }
+        }
+        if !body.contains_key("flow_id") && !body.contains_key("all") && !body.contains_key("routed_from") {
+            drop(t);
+            return Ok(status());
+        }
+    }
     if let Some(m) = body.get("routed_from") {
         let m = m.as_object().ok_or("routed_from: {flow: [inputs]}")?;
         let mut r = routed().lock().unwrap();
