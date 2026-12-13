@@ -127,3 +127,6 @@
 [submodule "modules/Fade-Generator.WBSps.ca"]
 	path = modules/Fade-Generator.WBSps.ca
 	url = https://github.com/WardBeckSystems/Fade-Generator.WBSps.ca
+[submodule "modules/Long-Delay.WBSps.ca"]
+	path = modules/Long-Delay.WBSps.ca
+	url = https://github.com/WardBeckSystems/Long-Delay.WBSps.ca
