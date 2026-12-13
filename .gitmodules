@@ -106,3 +106,6 @@
 [submodule "modules/MXL-Explorer.WBSps.ca"]
 	path = modules/MXL-Explorer.WBSps.ca
 	url = https://github.com/WardBeckSystems/MXL-Explorer.WBSps.ca.git
+[submodule "modules/WebRTC.WBSps.ca"]
+	path = modules/WebRTC.WBSps.ca
+	url = https://github.com/WardBeckSystems/WebRTC.WBSps.ca.git

@@ -70,6 +70,8 @@ wbs-rpc.workspace = true
 wbs-midi.workspace = true
 # MXL DOMAIN EXPLORER: every domain and flow on this machine, their state and loudness (MXL-Explorer.WBSps.ca)
 wbs-mxl-explorer.workspace = true
+# WEB RTC: WebRTC (Opus) in and out of the MXL pool, after COMS whose A/B select reads its flows (WebRTC.WBSps.ca)
+wbs-webrtc.workspace = true
 wbs-bluetooth.workspace = true
 wbs-microcom.workspace = true
 wbs-cbc.workspace = true
