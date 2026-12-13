@@ -81,6 +81,8 @@ wbs-pipeline.workspace = true
 wbs-listen.workspace = true
 wbs-watermark-app.workspace = true
 wbs-bpm.workspace = true
+# the spectrolith (an install option; its worker runs on the GPU in its own process, Tap #36)
+wbs-spectrolith.workspace = true
 wbs-logic.workspace = true
 wbs-statebase.workspace = true
 wbs-diagnostics.workspace = true

@@ -3,7 +3,7 @@
 //!
 //! Why a separate file: the GPU results are checked against these, and a host without a GPU runs these.
 
-use crate::{frames_in, BINS, FRAME, HOP};
+use crate::{frames_in, GrainSink, BINS, FRAME, HOP, SLOT};
 
 /// Mixes `n` inputs into `m` outputs: `out[o] = Σ g[o * n + i] × x[i]`, `t` samples each.
 ///
@@ -133,5 +133,71 @@ impl Meter {
             out[2 * ch] = acc;
             out[2 * ch + 1] = peak;
         }
+    }
+}
+
+impl Meter {
+    /// Meters one grain: channel `ch` has `lens[ch]` new samples at `x[ch * stride ..]`. `out` as in `run`.
+    ///
+    /// Why: in a grain, each flow brings its own count of new samples; each sample goes through the filter once.
+    pub fn run_lens(&mut self, x: &[f32], stride: usize, lens: &[u32], out: &mut [f32]) {
+        let k = self.coef;
+        for (ch, z) in self.state.iter_mut().enumerate() {
+            let (mut acc, mut peak) = (0f32, 0f32);
+            let n = (lens[ch] as usize).min(stride);
+            for &v in &x[ch * stride..ch * stride + n] {
+                peak = peak.max(v.abs());
+                let y = k[0] * v + z[0];
+                z[0] = k[1] * v - k[3] * y + z[1];
+                z[1] = k[2] * v - k[4] * y;
+                let h = k[5] * y + z[2];
+                z[2] = k[6] * y - k[8] * h + z[3];
+                z[3] = k[7] * y - k[9] * h;
+                acc += h * h;
+            }
+            out[2 * ch] = acc;
+            out[2 * ch + 1] = peak;
+        }
+    }
+}
+
+/// The CPU path of a grain: `c` meter channels and `s` spectrum windows, the twin of `gpu::GrainPlan`.
+///
+/// Why: a host without a GPU (`Gpu::new()` is None) runs the same worker with this.
+pub struct Grain {
+    pub c: usize,
+    pub s: usize,
+    meter: Meter,
+    lens: Vec<u32>,
+    x: Vec<f32>,
+    win: Vec<f32>,
+}
+
+impl Grain {
+    /// Makes the buffers for `c` meter channels and `s` windows at `fs` Hz, the filter state at zero.
+    pub fn new(c: usize, s: usize, fs: f64) -> Grain {
+        Grain { c, s, meter: Meter::new(c, fs), lens: vec![0; c], x: vec![0.0; c * SLOT], win: vec![0.0; s * FRAME] }
+    }
+
+    /// Fills the grain through `fill`, then meters it: `meters` (2 × c: Σy², peak) and `mags` (s × BINS).
+    pub fn run(&mut self, fill: impl FnOnce(&mut dyn GrainSink), meters: &mut [f32], mags: &mut [f32]) {
+        self.lens.fill(0);
+        fill(self);
+        self.meter.run_lens(&self.x, SLOT, &self.lens, &mut meters[..2 * self.c]);
+        if self.s > 0 {
+            stft_mag(&self.win, self.s, FRAME, &mut mags[..self.s * BINS]);
+        }
+    }
+}
+
+impl GrainSink for Grain {
+    fn set_len(&mut self, ch: usize, n: usize) {
+        self.lens[ch] = n.min(SLOT) as u32;
+    }
+    fn meter(&mut self, ch: usize, at: usize, x: &[f32]) {
+        self.x[ch * SLOT + at..ch * SLOT + at + x.len()].copy_from_slice(x);
+    }
+    fn window(&mut self, j: usize, at: usize, x: &[f32]) {
+        self.win[j * FRAME + at..j * FRAME + at + x.len()].copy_from_slice(x);
     }
 }

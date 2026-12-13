@@ -82,8 +82,9 @@ Why a file beside `Cargo.toml`: a module goes in or out in one place, and the ho
 | logic, streamdeck, midi, rpc | CONTROL: LOGIC, STREAM DECK, MIDI, RPC |
 | is04, is05, is07 (tally), is12, bcp008, st2138, snmp, ember | One for each NMOS spec and each protocol; `is07` holds the tally store |
 | computer, diagnostics, explorer, siteupdate | CM444 COMPUTER, diagnostics + `/api/log`, the MXL explorer, the site update |
+| spectrolith | The spectrolith (an install option): `/api/spectrolith`; when installed, its worker `ward-beck-spectrolith` (the meters and spectra of every flow on the GPU, [GPU.md](GPU.md) §5.6) is this process's child |
 
-That is 75 children and the supervisor: 76 processes. The plan order gives each its PID slot (§3).
+That is 76 children and the supervisor: 77 processes (78 with the spectrolith's worker). The plan order gives each its PID slot (§3).
 
 **What still shares a process, and why:** only `engine`. Its six plugins hand audio to each other by pointer, many
 times each second: the receivers run each insert in place on their audio (`Inserts::process`), a GStreamer pipe is a

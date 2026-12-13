@@ -7,8 +7,11 @@
 //! - **STFT magnitude**: frames of 1024 samples, Hann window, hop 256, 513 bins (analyzers, spectral noise reduction).
 //! - **Meter**: BS.1770 K-weighting, the sum of squares and the sample peak of each channel of a block (loudness and
 //!   peak meters of many MXL flows).
+//! - **Grain**: the meter and the STFT of one 20 ms grain of many flows from one upload, each channel with its own
+//!   count of new samples (`cpu::Grain`, `gpu::GrainPlan`, both fed through `GrainSink`). The spectrolith worker
+//!   (apps/spectrolith/worker, GPU audit R.1) runs it.
 //!
-//! No plugin of the Tap uses this crate. It is not in the Tap's workspace. `examples/bench.rs` measures the CPU
+//! No plugin of the Tap links this crate. It is not in the Tap's workspace. `examples/bench.rs` measures the CPU
 //! against the GPU with the transfer included. The results and the verdict are in docs/GPU.md.
 //!
 //! Why: the user (2026-12-13) asked whether the DSP can run better on the GPU, "in the audio and MXL world". The
@@ -47,6 +50,23 @@ pub fn k_weighting(fs: f64) -> [f32; 10] {
         *o = *v as f32;
     }
     c
+}
+
+/// The samples of one channel's slot in a grain: up to FRAME new samples for the meter, or the FRAME-sample window of
+/// a spectrum. Why: a 20 ms grain at 48 kHz is 960 samples; the 64 more let a reader that fell behind catch up.
+pub const SLOT: usize = FRAME;
+
+/// What a grain is filled through: the same calls for the CPU path and the GPU path.
+///
+/// Why: the worker copies each flow's new samples straight from its ring into the upload (the GPU's mapped staging
+/// buffer, or the CPU path's buffer), once, without knowing which path runs.
+pub trait GrainSink {
+    /// Sets the count of new samples of meter channel `ch` (0 … SLOT; more is cut to SLOT).
+    fn set_len(&mut self, ch: usize, n: usize);
+    /// Puts `x` at sample `at` of meter channel `ch`'s slot.
+    fn meter(&mut self, ch: usize, at: usize, x: &[f32]);
+    /// Puts `x` at sample `at` of spectrum window `j` (FRAME samples, the newest last).
+    fn window(&mut self, j: usize, at: usize, x: &[f32]);
 }
 
 /// Frames of one channel that `len` samples hold (0 if fewer than one frame).

@@ -3294,6 +3294,7 @@ dependencies = [
  "wbs-setup",
  "wbs-siteupdate",
  "wbs-snmp",
+ "wbs-spectrolith",
  "wbs-sprockets",
  "wbs-st2138",
  "wbs-stage",
@@ -4161,6 +4162,18 @@ dependencies = [
  "wbs-plugin-build",
  "wbs-sdp",
  "wbs-tally",
+]
+
+[[package]]
+name = "wbs-spectrolith"
+version = "26.12.12"
+dependencies = [
+ "libc",
+ "serde_json",
+ "wbs-common",
+ "wbs-log",
+ "wbs-plugin",
+ "wbs-plugin-build",
 ]
 
 [[package]]

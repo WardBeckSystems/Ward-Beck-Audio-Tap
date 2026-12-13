@@ -4,7 +4,7 @@
 //! Why: a GPU kernel is only of use if it sounds and reads like the CPU path. The GPU tests pass over (and say so)
 //! on a machine without a GPU, as the fallback would.
 
-use wbs_gpu::{cpu, frames_in, BINS, FRAME, HOP};
+use wbs_gpu::{cpu, frames_in, GrainSink, BINS, FRAME, HOP, SLOT};
 
 /// A sine of `hz` at `amp`, `len` samples at 48 kHz, starting at phase `ph`.
 fn sine(hz: f32, amp: f32, len: usize, ph: f32) -> Vec<f32> {
@@ -73,10 +73,48 @@ fn meter_reads_a_997_hz_full_scale_sine_at_minus_3_lufs() {
     assert!((out[1] - 1.0).abs() < 1e-3);
 }
 
+
+/// Fills a grain: channel ch gets `lens[ch]` samples of its own noise, window j the noise of channel j.
+fn fill_grain(g: &mut dyn GrainSink, lens: &[usize], s: usize, blk: u32) {
+    for (ch, &n) in lens.iter().enumerate() {
+        g.set_len(ch, n);
+        let x = noise(n, 1000 * blk + ch as u32 + 1);
+        // in two pieces, as a ring that wraps gives them
+        let h = n / 3;
+        g.meter(ch, 0, &x[..h]);
+        g.meter(ch, h, &x[h..]);
+    }
+    for j in 0..s {
+        g.window(j, 0, &noise(FRAME, 77 + j as u32 + blk));
+    }
+}
+
+#[test]
+fn cpu_grain_meters_each_channel_over_its_own_samples_only() {
+    // a channel with n new samples in a grain reads as the plain meter over those n samples
+    let lens = [960usize, 0, 1024, 17];
+    let mut g = cpu::Grain::new(lens.len(), 2, 48_000.0);
+    let mut plain: Vec<cpu::Meter> = (0..lens.len()).map(|_| cpu::Meter::new(1, 48_000.0)).collect();
+    for blk in 0..3 {
+        let (mut m, mut mag) = (vec![0.0; 2 * lens.len()], vec![0.0; 2 * BINS]);
+        g.run(|s| fill_grain(s, &lens, 2, blk), &mut m, &mut mag);
+        for (ch, &n) in lens.iter().enumerate() {
+            let mut o = [0.0; 2];
+            plain[ch].run(&noise(n, 1000 * blk + ch as u32 + 1), n, &mut o);
+            assert!((m[2 * ch] - o[0]).abs() <= 1e-4 * (1.0 + o[0]), "ch {ch}: {} vs {}", m[2 * ch], o[0]);
+            assert_eq!(m[2 * ch + 1], o[1]);
+        }
+        let mut want = vec![0.0; BINS];
+        cpu::stft_mag(&noise(FRAME, 78 + blk), 1, FRAME, &mut want);
+        assert_eq!(&mag[BINS..], &want[..]);
+    }
+    assert_eq!(SLOT, FRAME);
+}
+
 #[cfg(feature = "gpu")]
 mod gpu {
     use super::*;
-    use wbs_gpu::gpu::{Gpu, MeterPlan, MixPlan, StftPlan};
+    use wbs_gpu::gpu::{Gpu, GrainPlan, MeterPlan, MixPlan, StftPlan};
 
     fn gpu() -> Option<Gpu> {
         let g = Gpu::new();
@@ -130,6 +168,23 @@ mod gpu {
             m.run(&x, t, &mut a);
             p.run(&x, &mut b);
             close(&b, &a, 1e-3);
+        }
+    }
+
+    #[test]
+    fn gpu_grain_is_the_cpu_grain_grain_after_grain() {
+        let Some(g) = gpu() else { return };
+        let lens: Vec<usize> = (0..203).map(|i| [960, 1024, 0, 899, 961][i % 5]).collect();
+        let (c, s) = (lens.len(), 9);
+        let mut a = cpu::Grain::new(c, s, 48_000.0);
+        let mut b = GrainPlan::new(&g, c, s, 48_000.0);
+        for blk in 0..4 {
+            let (mut ma, mut mb) = (vec![0.0; 2 * c], vec![0.0; 2 * c]);
+            let (mut sa, mut sb) = (vec![0.0; s * BINS], vec![0.0; s * BINS]);
+            a.run(|x| fill_grain(x, &lens, s, blk), &mut ma, &mut sa);
+            b.run(|x| fill_grain(x, &lens, s, blk), &mut mb, &mut sb);
+            close(&mb, &ma, 1e-3);
+            close(&sb, &sa, 1e-3);
         }
     }
 }

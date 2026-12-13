@@ -7,6 +7,9 @@
 #   bash install.sh --no-site   the Tap only (a site installed before is removed)
 #   bash install.sh --snmp      with SNMP (MIB receivers, and an agent on UDP 161 sending the IS-12 tree and tallies)
 #   bash install.sh --no-snmp   without it (a new install asks; an upgrade keeps the choice)
+#   bash install.sh --spectrolith     with the spectrolith (BS.1770 meters + spectra of every MXL flow, its worker on
+#                                     the GPU; docs/GPU.md §5.6)
+#   bash install.sh --no-spectrolith  without it (off unless asked; an upgrade keeps the choice)
 #   bash install.sh --profile listen|local|full|lab
 #                               what the Tap may do on the network, and the firewall rules that go with it
 #                               (docs/INSTALL-PROFILES.md §2, table in tap-profile.sh). A new install asks with a menu
@@ -28,6 +31,7 @@ DROPIN_DIR="$SERVICE_DIR/ward-beck-audio-tap.service.d"
 
 SITE_MODE=auto
 SNMP_MODE=auto
+SPECTRO_MODE=auto
 PROFILE_FLAG=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -35,10 +39,12 @@ while [ $# -gt 0 ]; do
     --no-site) SITE_MODE=no ;;
     --snmp) SNMP_MODE=yes ;;
     --no-snmp) SNMP_MODE=no ;;
+    --spectrolith) SPECTRO_MODE=yes ;;
+    --no-spectrolith) SPECTRO_MODE=no ;;
     --profile) PROFILE_FLAG="${2:-}"; [ -n "$PROFILE_FLAG" ] || { echo "✘ --profile needs listen, local, full or lab"; exit 2; }; shift ;;
     --profile=*) PROFILE_FLAG="${1#--profile=}" ;;
-    -h|--help) sed -n '3,20p' "$0"; exit 0 ;;
-    *) echo "✘ unknown option: $1 (--site, --no-site, --snmp, --no-snmp, --profile)"; exit 1 ;;
+    -h|--help) sed -n '3,23p' "$0"; exit 0 ;;
+    *) echo "✘ unknown option: $1 (--site, --no-site, --snmp, --no-snmp, --spectrolith, --no-spectrolith, --profile)"; exit 1 ;;
   esac
   shift
 done
@@ -196,6 +202,33 @@ fi
 SNMP_ON=$([ "$SNMP_MODE" = yes ] && echo true || echo false)
 tap_json_set "$TAP_JSON" snmp "$SNMP_ON"
 [ "$SNMP_ON" = true ] && echo "✔ SNMP installed (UDP 161; the Discovery bay's SNMP tab)" || echo "• SNMP not installed (install again with --snmp to add it)"
+
+# The spectrolith, an install option (apps/spectrolith, Tap #36): "spectrolith" in tap.json and its worker
+# ward-beck-spectrolith beside the Tap (it links the GPU library, so it is its own binary: prebuilt in a download,
+# else built from apps/spectrolith/worker). Off unless asked; an upgrade keeps what tap.json says.
+SPECTRO_NOW=$(sed -n 's/.*"spectrolith": *\(true\|false\).*/\1/p' "$TAP_JSON" 2>/dev/null | head -1 || true)
+if [ "$SPECTRO_MODE" = auto ]; then
+  SPECTRO_MODE=$([ "$SPECTRO_NOW" = true ] && echo yes || echo no)
+fi
+if [ "$SPECTRO_MODE" = yes ]; then
+  if [ -f "$HERE/ward-beck-spectrolith-$ARCH" ]; then
+    install -m 755 "$HERE/ward-beck-spectrolith-$ARCH" "$BIN_DIR/ward-beck-spectrolith"
+  elif [ -f "$ROOT/apps/spectrolith/worker/Cargo.toml" ] && command -v cargo >/dev/null; then
+    cargo build --release --manifest-path "$ROOT/apps/spectrolith/worker/Cargo.toml"
+    install -m 755 "$ROOT/apps/spectrolith/worker/target/release/ward-beck-spectrolith" "$BIN_DIR/ward-beck-spectrolith"
+  else
+    echo "⚠ the spectrolith worker is not in this download and cannot be built here: spectrolith not installed"
+    SPECTRO_MODE=no
+  fi
+fi
+SPECTRO_ON=$([ "$SPECTRO_MODE" = yes ] && echo true || echo false)
+tap_json_set "$TAP_JSON" spectrolith "$SPECTRO_ON"
+if [ "$SPECTRO_ON" = true ]; then
+  echo "✔ Spectrolith installed ($("$BIN_DIR/ward-beck-spectrolith" --probe 2>/dev/null || echo 'path unknown'); /api/spectrolith)"
+else
+  rm -f "$BIN_DIR/ward-beck-spectrolith"
+  echo "• Spectrolith not installed (install again with --spectrolith to add it)"
+fi
 
 # The profile in tap.json (TEST MODE starts off on a new install; an upgrade keeps what it was)
 tap_json_set "$TAP_JSON" profile "\"$PROFILE\""

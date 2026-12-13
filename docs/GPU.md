@@ -15,6 +15,8 @@ processing, lets explore that." And: "yes there should be a tap no tap core no c
 - The GPU is slower for the real mixes (they are sparse) and for all IIR inserts.
 - No GPU path meets a 1 ms deadline at p99 on this machine.
 - The cheapest gain is on the CPU: rustfft in place of the radix-2 FFT of M466S and AEC-1 uses about 5× less CPU.
+- The spectrolith (§5.6, Tap #36) is the first GPU path in the Tap: the BS.1770 meters of 1,000 stereo flows cost
+  7.1 % of one core on the GPU path, against 27.4 % on the CPU path.
 
 Why this document: the decision needs numbers from a real machine. The crate `utils/gpu` gives the numbers again on
 any machine.
@@ -58,9 +60,9 @@ about 0.1 ms on PCIe 3 x16.
 ## 4. The prototype: `utils/gpu` (crate `wbs-gpu`)
 
 - It is not in the Tap's workspace (`exclude` in `Cargo.toml`). It has its own `Cargo.lock`. Why: wgpu is about
-  110 crates, and no plugin uses this crate yet.
+  110 crates, and the Tap's build has no graphics library (`host/tests/modular.rs` `no_graphics_library_in_the_build`).
 - Feature `gpu` (off by default) adds wgpu 31 (Vulkan, Metal, DX12). Without it, the crate is the CPU kernels only.
-- No plugin uses it. Nothing in the live path changes.
+- No plugin links it. The spectrolith's worker (§5.6), a process of its own, does.
 
 | File | Job |
 |---|---|
@@ -70,6 +72,8 @@ about 0.1 ms on PCIe 3 x16.
 | `src/mix.wgsl` | 16 × 16 tiled matrix product |
 | `src/stft.wgsl` | 1024-point radix-2 FFT in workgroup memory, one workgroup for each frame, magnitude |
 | `src/meter.wgsl` | K-weighting, Σy² and peak, one invocation for each channel, filter state on the GPU |
+| `src/grain.wgsl` | The meter of one grain: a slot of 1024 samples for each channel with its own count of new samples |
+| `src/gpu.rs` `GrainPlan`, `src/cpu.rs` `Grain` | One grain of many flows: one upload (written straight into mapped staging memory through `GrainSink`), the grain meter and a 1024-point spectrum of each window, one read-back |
 | `tests/kernels.rs` | Known answers on the CPU; GPU = CPU (passes over without a GPU) |
 | `examples/bench.rs` | The Tap's own DSP against the GPU, transfer included |
 
@@ -77,8 +81,8 @@ Run:
 
 ```sh
 cd utils/gpu
-cargo test                                   # CPU kernels: 3 tests
-cargo test --features gpu                    # + GPU = CPU: 6 tests
+cargo test                                   # CPU kernels: 4 tests
+cargo test --features gpu                    # + GPU = CPU: 8 tests
 nice -n 19 cargo run --release --features gpu --example bench -- all   # or inserts | mix | stft | meter, --quick
 ```
 
@@ -231,6 +235,59 @@ threads (24 runs, about 13 minutes):
 The ranges are wide at this load (one software run drew almost nothing for 6 s: 0.7 ms CPU a frame); compare medians
 of the same run only.
 
+### 5.6 The spectrolith: the meters of every flow on the GPU (GPU audit R.1, Tap #36)
+
+Built 2026-12-13 (2026|59). One analysis plugin behind an install option; its work runs in a child process on the GPU.
+
+| Part | File | Job |
+|---|---|---|
+| Plugin | `apps/spectrolith/src/lib.rs`, `plugin.rs` | The install option (`"spectrolith": true` in `tap.json`, `WBS_SPECTROLITH=1`, the Linux installer's `--spectrolith`); starts the worker and starts it again 5 s after it stops; `GET /api/spectrolith` (every flow's M, S, I, peak; `?flow=<id>` with its spectrum in dB; `?flows=0`), `GET /api/spectrolith/ring` (the newest slot as bytes, its layout in `X-Spectrolith-*` headers, for a page that draws it on WebGL) |
+| The ring | `apps/spectrolith/src/format.rs` | `spectrolith.ring` + `flows.json` in `/dev/shm/wbs-spectrolith`: a header (counts, drops, work times, the path), 4 slots of every flow's record (8 floats) and the spectra (513 bins); the worker includes the same file |
+| Worker | `apps/spectrolith/worker/` (`ward-beck-spectrolith`) | Outside the workspace, own `Cargo.lock`, links wgpu. The Tap's build still has no graphics library (`no_graphics_library_in_the_build` passes) |
+| Rings | `worker/src/rings.rs` | Every 48 kHz MXL ring under the shm folder, mapped read only; each flow's new samples (up to 1024 a channel) copied once, from the ring straight into the GPU's mapped staging buffer |
+| Grain | `utils/gpu` `GrainPlan` / `cpu::Grain` | One upload, one submission: K-weighting, Σy² and peak of every channel (`grain.wgsl`, filter state on the GPU), one 1024-point spectrum of each of the first 16 flows (`stft.wgsl`), one read-back. The CPU path when `Gpu::new()` gives None or `WBS_SPECTROLITH_CPU=1` |
+| Loudness | `worker/src/loud.rs` | Channel weights, 100 ms blocks, momentary (400 ms), short-term (3 s), integrated (gates at −70 LUFS and −10 LU; the gating blocks in a histogram of 0.1 LU, so a flow keeps a fixed size) |
+| Late grains | `worker/src/tick.rs` | A tick every 20 ms. Ticks that pass while a grain runs are dropped and counted; the newest runs at once. Nothing is queued. A flow more than three slots behind jumps to its head (counted as skipped samples) |
+
+Checked against BS.1770 (`cargo test` in `apps/spectrolith/worker`, 5 tests): a reference in f64 with the standard's
+own 48 kHz coefficients (not the analogue fit of the kernels). A stereo 997 Hz sine at −20 dBFS reads −20.0 LKFS. A 25 s
+programme with level steps and 5 s below the absolute gate: reference M −22.162, I −22.701; CPU path M −22.162, I
+−22.695; GPU path the same as the CPU path within 0.01 LU. `GrainPlan` = `cpu::Grain` within 1e-3 (203 channels of
+uneven lengths, 4 grains).
+
+Measured 2026-12-13 (2026|59), 19:16–19:35 UTC, the discrete GPU of §5 (6 GB, Vulkan), load 4–12 on 12 threads, nice 19,
+one measurement at a time. 1,000 synthetic stereo rings (48 kHz, 9,600 samples, a sine of its own in each; the heads
+move on in real time) = 2,000 channels and 16 spectra each grain. CPU % = the worker process's `/proc` ticks (all its
+threads, the GPU driver's included) over 60 s:
+
+| Path | Where | Worker, % of one core | Grains / dropped / late in 60 s | Work a grain, mean | Lag max |
+|---|---|---|---|---|---|
+| GPU | worker alone | **7.1** | 3000 / 0 / 0 | 1.96 ms | 9.8 ms |
+| GPU | dry-run Tap `one` (port 18581), the worker its child | **7.1** | 3000 / 0 / 0 | 1.97 ms | 12.0 ms |
+| CPU | worker alone | 27.4 | 3000 / 0 / 1 | 5.54 ms | 14.2 ms |
+| CPU | dry-run Tap `one`, the worker its child | 27.4 | 3000 / 0 / 2 | 5.56 ms | 17.6 ms |
+
+- The Tap's own `spectrolith` thread (it waits on the worker) used 0.0 %. The API read the ring in the Tap: flow 0 (100
+  Hz at −10 / −13 dBFS) M = S = I = −13.1 LUFS, peak −10.0 dBFS (−13.12 from the K-filter's response at 100 Hz); its
+  spectrum peaks in bin 2 (93.75 Hz, bins of 46.875 Hz); flow 39 (2,315 Hz at −49 / −52 dBFS) −47.5 LUFS.
+  `/api/spectrolith/ring` gave 64,896 bytes (one slot).
+- **A late grain is dropped, not queued.** GPU path with `--stall 50:70` (70 ms of sleep inside every 50th grain), 30
+  s: 1,442 grains + 58 dropped = 1,500 ticks = 30 s × 50. Each of the 29 stalls dropped 2 ticks; the grain after it
+  started 15.4 ms or less after its own tick (less than one grain: no backlog).
+- Done when "1,000 stereo flows' BS.1770 meters cost ≤ 10 % of one core in the Tap": met on the GPU path (7.1 %). The
+  CPU path (27.4 %) is the fallback, not the target.
+
+Left: the release workflow does not build the worker yet (the Linux installer builds it from the source; the Windows
+and macOS installers have no option yet); no page draws the ring yet (the bytes are at `/api/spectrolith/ring`); only
+48 kHz flows; a new list of flows starts the GPU filter state again (a few ms of settling).
+
+```sh
+cd apps/spectrolith/worker
+cargo test                                   # BS.1770 against the reference, the drop rule; GPU = CPU with a GPU
+cargo build --release                        # ward-beck-spectrolith (--no-default-features: the CPU path only)
+python3 -I measure.py worker gpu 60          # | worker cpu 60 | tap gpu 60 | tap cpu 60 | late 30
+```
+
 ## 6. Where the GPU may go
 
 This table is the rule in the module contract: [XTM `docs/MODULE-CONTRACT.md`, "Where a job runs"](https://github.com/WardBeckSystems/XTM.WBSps.ca/blob/main/docs/MODULE-CONTRACT.md#where-a-job-runs),
@@ -261,7 +318,7 @@ which lists every module with its deadline and "CPU" or "GPU allowed".
 2. Put rustfft (or realfft) in `Ward-Beck-Plugin-Core/inserts/src/m466s.rs:55` (`fft`, used by M466S and AEC-1).
 3. Run all modules of one rack in one thread (69 `rack-*` threads now).
 4. For the analysis of many flows: a GPU worker (`StftPlan`, `MeterPlan`) in the analysis plugins only, behind an
-   install option, with the CPU fallback.
+   install option, with the CPU fallback. Done for the meters and the spectra of every flow: the spectrolith (§5.6).
 
 ## 9. Sources
 

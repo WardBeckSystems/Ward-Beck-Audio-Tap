@@ -41,8 +41,9 @@ members = [
 ]
 # Submodule crates keep their own workspaces and tests.
 # MXL-SDK: the official MXL SDK (github.com/dmf-mxl/mxl), kept as it is; apps/mxl-sdk uses its Rust bindings.
-# utils/gpu: experimental, with its own lock file (wgpu); see docs/GPU.md.
-exclude = ["PTP", "Generators", "Watermark", "mxl-hands-on", "MXL-SDK", "utils/gpu"]
+# utils/gpu: experimental, with its own lock file (wgpu); see docs/GPU.md. apps/spectrolith/worker: the spectrolith
+# worker (links wgpu), a child process of the spectrolith plugin, with its own lock file (Tap #36).
+exclude = ["PTP", "Generators", "Watermark", "mxl-hands-on", "MXL-SDK", "utils/gpu", "apps/spectrolith/worker"]
 resolver = "2"
 
 [workspace.package]
@@ -115,6 +116,9 @@ wbs-listen = { path = "apps/listen" }
 wbs-diagnostics = { path = "apps/diagnostics" }
 wbs-watermark-app = { path = "apps/watermark" }
 wbs-bpm = { path = "apps/bpm" }
+# the spectrolith: BS.1770 meters + spectra of every flow per 20 ms grain; its worker (on the GPU) is a child process
+# built outside this workspace (apps/spectrolith/worker), an install option (Tap #36, GPU audit R.1)
+wbs-spectrolith = { path = "apps/spectrolith" }
 wbs-logic = { path = "apps/logic" }
 wbs-statebase = { path = "modules/Statebase.WBSps.ca/rust" }
 wbs-setup = { path = "apps/setup" }

@@ -101,3 +101,6 @@ siteupdate = ["wbs-siteupdate"]
 turret = { crate = "wbs-coms", worker = "stn", count = 8 }
 panel = { crate = "wbs-coms", worker = "pnl", count = 8 }
 line = { crate = "wbs-coms", worker = "line", count = 8 }
+# ANALYSIS: the spectrolith (an install option; its worker is a child process of this one, Tap #36). Last, so that the
+# PID slots of the processes above stay as they were.
+spectrolith = ["wbs-spectrolith"]

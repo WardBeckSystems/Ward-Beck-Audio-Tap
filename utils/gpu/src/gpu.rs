@@ -8,7 +8,9 @@
 //! Why plans: a buffer made on each block would cost more than the work. A real host keeps them, as the Tap keeps
 //! its mix buffers (docs/ELASTIC-DSP.md R4).
 
-use crate::{BINS, FRAME, HOP};
+use crate::{GrainSink, BINS, FRAME, HOP, SLOT};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use wgpu::util::DeviceExt;
 
 /// One GPU device and the three compute pipelines.
@@ -20,6 +22,7 @@ pub struct Gpu {
     mix: wgpu::ComputePipeline,
     stft: wgpu::ComputePipeline,
     meter: wgpu::ComputePipeline,
+    grain: wgpu::ComputePipeline,
 }
 
 /// The output of one plan: the storage buffer that the kernel writes and its read-back copy.
@@ -68,7 +71,8 @@ impl Gpu {
         let mix = pipe("mix", include_str!("mix.wgsl"));
         let stft = pipe("stft", include_str!("stft.wgsl"));
         let meter = pipe("meter", include_str!("meter.wgsl"));
-        Some(Gpu { name: format!("{} ({:?}, driver {} {})", info.name, info.backend, info.driver, info.driver_info), device, queue, mix, stft, meter })
+        let grain = pipe("grain", include_str!("grain.wgsl"));
+        Some(Gpu { name: format!("{} ({:?}, driver {} {})", info.name, info.backend, info.driver, info.driver_info), device, queue, mix, stft, meter, grain })
     }
 
     fn storage(&self, label: &str, bytes: u64, read_write: bool) -> wgpu::Buffer {
@@ -276,5 +280,183 @@ impl<'a> MeterPlan<'a> {
     /// The dispatch and the wait only.
     pub fn run_resident(&self) {
         self.gpu.round_trip(&self.gpu.meter, &self.bind, self.groups(), None, &self.out, None);
+    }
+}
+
+/// Rounds `n` bytes up to the storage offset alignment (256, the largest any backend asks).
+fn align256(n: u64) -> u64 {
+    n.div_ceil(256) * 256
+}
+
+/// One grain of many flows on the GPU: `c` meter channels (a slot of SLOT samples each, with its own count of new
+/// samples) and `s` spectrum windows of FRAME samples, uploaded together and run in one submission.
+///
+/// One buffer holds the whole grain: `[lens: c × u32, padded to 256 B][meter slots: c × SLOT][windows: s × FRAME]`.
+/// The worker writes it straight into a mapped staging buffer (`GrainSink`), so each sample is copied once on the
+/// CPU: from the flow's ring into the staging memory. Then one copy to the GPU, the grain meter (grain.wgsl) and the
+/// STFT (stft.wgsl, one frame a window) over ranges of that one buffer, one read-back of the meters and the
+/// magnitudes, one wait.
+///
+/// Why: GPU audit R.1 (the spectrolith): one upload a grain for all the flows, the meters and the spectra back as
+/// data. The filter state of each channel stays on the GPU between grains.
+pub struct GrainPlan<'a> {
+    gpu: &'a Gpu,
+    pub c: usize,
+    pub s: usize,
+    total: u64,
+    meter_off: u64,
+    win_off: u64,
+    x: wgpu::Buffer,
+    staging: wgpu::Buffer,
+    staged: Arc<AtomicBool>,
+    meters: wgpu::Buffer,
+    mags: wgpu::Buffer,
+    read: wgpu::Buffer,
+    bind_meter: wgpu::BindGroup,
+    bind_stft: Option<wgpu::BindGroup>,
+}
+
+/// The grain's staging memory as a `GrainSink`. Why: the worker fills the GPU path and the CPU path the same way.
+struct Staged<'v> {
+    view: &'v mut wgpu::BufferViewMut,
+    meter_off: usize,
+    win_off: usize,
+}
+
+impl GrainSink for Staged<'_> {
+    fn set_len(&mut self, ch: usize, n: usize) {
+        self.view.slice(ch * 4..ch * 4 + 4).copy_from_slice(&(n.min(SLOT) as u32).to_le_bytes());
+    }
+    fn meter(&mut self, ch: usize, at: usize, x: &[f32]) {
+        let a = self.meter_off + (ch * SLOT + at) * 4;
+        self.view.slice(a..a + x.len() * 4).copy_from_slice(bytemuck::cast_slice(x));
+    }
+    fn window(&mut self, j: usize, at: usize, x: &[f32]) {
+        let a = self.win_off + (j * FRAME + at) * 4;
+        self.view.slice(a..a + x.len() * 4).copy_from_slice(bytemuck::cast_slice(x));
+    }
+}
+
+impl<'a> GrainPlan<'a> {
+    /// Makes the buffers for `c` (≥ 1) meter channels and `s` windows at `fs` Hz, the filter state at zero.
+    pub fn new(gpu: &'a Gpu, c: usize, s: usize, fs: f64) -> GrainPlan<'a> {
+        assert!(c >= 1, "a grain meters one channel or more");
+        let meter_off = align256((c * 4) as u64);
+        let win_off = meter_off + (c * SLOT * 4) as u64;
+        let total = win_off + (s * FRAME * 4) as u64;
+        let x = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("grain"),
+            size: total,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let staging = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("grain staging"),
+            size: total,
+            usage: wgpu::BufferUsages::MAP_WRITE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: true,
+        });
+        let k = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("k"),
+            contents: bytemuck::cast_slice(&crate::k_weighting(fs)),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let z = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("z"),
+            contents: bytemuck::cast_slice(&vec![0f32; 4 * c]),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let meters = gpu.storage("meters", (2 * c * 4) as u64, true);
+        let mags = gpu.storage("mags", (s * BINS * 4) as u64, true);
+        let read = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("grain read"),
+            size: ((2 * c + s * BINS) * 4) as u64,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let range = |off: u64, size: u64| wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &x, offset: off, size: wgpu::BufferSize::new(size) });
+        let dims = gpu.uniform([c as u32, SLOT as u32, 0, 0]);
+        let bind_meter = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("grain meter"),
+            layout: &gpu.grain.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: dims.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: k.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: range(meter_off, (c * SLOT * 4) as u64) },
+                wgpu::BindGroupEntry { binding: 3, resource: range(0, (c * 4) as u64) },
+                wgpu::BindGroupEntry { binding: 4, resource: z.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 5, resource: meters.as_entire_binding() },
+            ],
+        });
+        let bind_stft = (s > 0).then(|| {
+            let sd = gpu.uniform([FRAME as u32, 1, HOP as u32, 0]);
+            let win = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("hann"),
+                contents: bytemuck::cast_slice(&crate::cpu::hann()),
+                usage: wgpu::BufferUsages::STORAGE,
+            });
+            gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("grain stft"),
+                layout: &gpu.stft.get_bind_group_layout(0),
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: sd.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: range(win_off, (s * FRAME * 4) as u64) },
+                    wgpu::BindGroupEntry { binding: 2, resource: win.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 3, resource: mags.as_entire_binding() },
+                ],
+            })
+        });
+        GrainPlan { gpu, c, s, total, meter_off, win_off, x, staging, staged: Arc::new(AtomicBool::new(true)), meters, mags, read, bind_meter, bind_stft }
+    }
+
+    /// Fills the grain through `fill` (straight into the staging memory), runs it, and reads `meters` (2 × c: Σy²,
+    /// peak) and `mags` (s × BINS) back. One upload, one submission, one wait.
+    pub fn run(&mut self, fill: impl FnOnce(&mut dyn GrainSink), meters: &mut [f32], mags: &mut [f32]) {
+        // the staging buffer is mapped again after the last grain's copy (at the end of the last run)
+        while !self.staged.load(Ordering::Acquire) {
+            self.gpu.device.poll(wgpu::PollType::Wait { submission_index: Default::default(), timeout: None }).expect("GPU wait");
+        }
+        {
+            let mut view = self.staging.slice(..).get_mapped_range_mut().expect("the staging buffer is mapped");
+            view.slice(..self.c * 4).fill(0);
+            fill(&mut Staged { view: &mut view, meter_off: self.meter_off as usize, win_off: self.win_off as usize });
+        }
+        self.staging.unmap();
+        self.staged.store(false, Ordering::Release);
+        let mut enc = self.gpu.device.create_command_encoder(&Default::default());
+        enc.copy_buffer_to_buffer(&self.staging, 0, &self.x, 0, self.total);
+        {
+            let mut pass = enc.begin_compute_pass(&Default::default());
+            pass.set_pipeline(&self.gpu.grain);
+            pass.set_bind_group(0, &self.bind_meter, &[]);
+            pass.dispatch_workgroups(self.c.div_ceil(64) as u32, 1, 1);
+            if let Some(b) = &self.bind_stft {
+                let jobs = self.s as u32;
+                pass.set_pipeline(&self.gpu.stft);
+                pass.set_bind_group(0, b, &[]);
+                pass.dispatch_workgroups(jobs.min(32768), jobs.div_ceil(32768), 1);
+            }
+        }
+        let mb = (2 * self.c * 4) as u64;
+        enc.copy_buffer_to_buffer(&self.meters, 0, &self.read, 0, mb);
+        if self.s > 0 {
+            enc.copy_buffer_to_buffer(&self.mags, 0, &self.read, mb, (self.s * BINS * 4) as u64);
+        }
+        let index = self.gpu.queue.submit([enc.finish()]);
+        let slice = self.read.slice(..);
+        slice.map_async(wgpu::MapMode::Read, |r| r.expect("map the read-back buffer"));
+        let staged = self.staged.clone();
+        self.staging.slice(..).map_async(wgpu::MapMode::Write, move |r| {
+            r.expect("map the staging buffer");
+            staged.store(true, Ordering::Release);
+        });
+        self.gpu.device.poll(wgpu::PollType::Wait { submission_index: index, timeout: None }).expect("GPU wait");
+        {
+            let view = slice.get_mapped_range().expect("mapped");
+            let all: &[f32] = bytemuck::cast_slice(&view);
+            meters[..2 * self.c].copy_from_slice(&all[..2 * self.c]);
+            mags[..self.s * BINS].copy_from_slice(&all[2 * self.c..2 * self.c + self.s * BINS]);
+        }
+        self.read.unmap();
     }
 }

@@ -111,6 +111,7 @@ The site self-update (Tap #16) keeps the user's choice in `"site_update": {"neve
 | TEST MODE | `WBS_TEST_MODE` > `test_mode` in `tap.json` > off |
 | Site | `--site <dir>` (`--site off`: none) > `WBS_SITE` > `WBS_XTM_DIR` > `site` in `tap.json` > `site/` or `xtm/` beside the binary > `site/` in the data folder |
 | SNMP | `WBS_SNMP` > `snmp` in `tap.json` > not installed |
+| Spectrolith | `WBS_SPECTROLITH` > `spectrolith` in `tap.json` > not installed |
 
 ### Command line
 
@@ -124,7 +125,8 @@ The site self-update (Tap #16) keeps the user's choice in `"site_update": {"neve
 | `--abandon` (`--teardown`, `--stop`) | Removes every Ward-Beck sink and route, gives the sound back to the speakers, then stops. |
 
 The installers take `--profile`, `--site` / `--no-site` and `--snmp` / `--no-snmp` (`install.ps1`: `-Profile`, `-Site`,
-`-NoSite`, `-Snmp`, `-NoSnmp`); see each OS's README.
+`-NoSite`, `-Snmp`, `-NoSnmp`); see each OS's README. The Linux installer also takes `--spectrolith` /
+`--no-spectrolith` (the analysis worker on the GPU, [GPU.md](GPU.md) §5.6; off unless asked).
 
 ## Environment variables
 
@@ -219,6 +221,12 @@ that this table does not name. A variable set in the environment wins over `tap.
 | `WBS_SNMP_PORT` | `161` | The SNMP agent's UDP port. |
 | `WBS_SNMP_ROOT` | `1.3.6.1.4.1.32473.1` | The root OID of the Tap's tree (two arcs or more). |
 | `WBS_SNMP_FILE` | `snmp.json` beside the log | SNMP settings. |
+| `WBS_SPECTROLITH` | `tap.json`, else not installed | `1` / `0`: the spectrolith installed or not ([GPU.md](GPU.md) §5.6). |
+| `WBS_SPECTROLITH_BIN` | beside the Tap, else the `PATH` | The worker `ward-beck-spectrolith`. |
+| `WBS_SPECTROLITH_OUT` | `wbs-spectrolith` beside the shm folder | The folder of the data ring (`spectrolith.ring`, `flows.json`). |
+| `WBS_SPECTROLITH_SHM` | `WBS_SHM_BASE` | The rings the worker reads. |
+| `WBS_SPECTROLITH_SPECTRA` | `16` | Flows with a spectrum (the first N); all flows get the meters. |
+| `WBS_SPECTROLITH_CPU` | off | `1`: the CPU path even with a GPU. |
 | `WBS_LOGIC_FILE` | `logic.json` beside the log | LOGIC programs. |
 | `WBS_MIDI_FILE` | `midi.json` beside the log | MIDI settings. |
 | `WBS_CARTS_DIR` | `~/Music/Carts` | The cart files. |
