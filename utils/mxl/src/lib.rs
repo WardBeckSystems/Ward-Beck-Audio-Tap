@@ -22,6 +22,7 @@
 //! - header.rs: the 64-byte ring header and the 2064-byte MXL data header.
 //! - ids.rs: the Ward-Beck Test Signal UUIDs.
 //! - helpers.rs: the helpers that copy the Python engine's numbers and files.
+//! - wake.rs: the commit wake: the writer wakes the readers that wait for its next commit (Tap #30).
 #![allow(clippy::too_many_arguments)]
 
 mod birth;
@@ -34,6 +35,7 @@ mod home;
 mod ids;
 mod multichannel;
 mod view;
+mod wake;
 pub use birth::*;
 pub use clocked::*;
 pub use ext::*;
@@ -43,6 +45,7 @@ pub use helpers::*;
 pub use home::*;
 pub use ids::*;
 pub use multichannel::SNAPSHOT_WINDOW;
+pub use wake::*;
 
 use memmap2::{Mmap, MmapMut};
 use serde_json::{json, Value};

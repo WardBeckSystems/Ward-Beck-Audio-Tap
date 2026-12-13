@@ -509,6 +509,8 @@ impl MxlFlow {
             std::ptr::copy_nonoverlapping(seq.to_le_bytes().as_ptr(), maps.hdr_w.add(16), 8);
             std::ptr::copy_nonoverlapping(tai.to_le_bytes().as_ptr(), maps.hdr_w.add(24), 8);
         }
+        // The head is in the header: wake the readers that wait for it (wake.rs).
+        wake::commit(maps.hdr_w);
     }
 
     /// Silences the ring: sets the shared-memory data, the waveform bins and the meters to zero.
@@ -633,6 +635,8 @@ pub fn write_planar(flow: &MxlFlow, chans: &[Vec<f64>]) {
         std::ptr::copy_nonoverlapping(seq.to_le_bytes().as_ptr(), maps.hdr_w.add(16), 8);
         std::ptr::copy_nonoverlapping(tai.to_le_bytes().as_ptr(), maps.hdr_w.add(24), 8);
     }
+    // The head is in the header: wake the readers that wait for it (wake.rs).
+    wake::commit(maps.hdr_w);
 }
 
 /// Writes planar samples whose first sample is sample `start` of the TAI media clock (samples since the epoch at

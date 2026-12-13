@@ -86,6 +86,8 @@ impl MxlFlow {
             std::ptr::copy_nonoverlapping(seq.to_le_bytes().as_ptr(), maps.hdr_w.add(16), 8);
             std::ptr::copy_nonoverlapping(tai.to_le_bytes().as_ptr(), maps.hdr_w.add(24), 8);
         }
+        // The head is in the header: wake the readers that wait for it (wake.rs).
+        wake::commit(maps.hdr_w);
     }
 
     /// Gives the ring snapshot entries for channels 3 and up. Each bin of width `step` is the min/max of a short

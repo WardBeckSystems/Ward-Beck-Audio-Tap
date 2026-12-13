@@ -64,6 +64,12 @@ impl Reader {
     pub fn head(&self) -> Option<usize> {
         match self { Reader::Own(f) => Some(f.write_head()), Reader::Ext(f) => f.write_head() }
     }
+    /// Gives a watch of the flow's commits (wbs_mxl wake.rs), or None (an unborn flow, the CBC layout, not Linux).
+    ///
+    /// Why: a module waits for the writer's next commit instead of a sleep-poll of the head (Tap #30).
+    pub fn watch(&self) -> Option<wbs_mxl::CommitWatch> {
+        match self { Reader::Own(f) => f.watch(), Reader::Ext(f) => f.watch() }
+    }
     /// Reads `count` frames from `start`, one Vec for each channel. It waits first while nothing needs the Tap.
     ///
     /// Why: this is the one read call of every module, so the demand gate is in one place.
@@ -71,6 +77,56 @@ impl Reader {
         // When the Tap sleeps (wbs_common::demand), the module waits here. It waits before it takes its own locks to write.
         wbs_common::demand::park();
         match self { Reader::Own(f) => f.read_planar(start, count), Reader::Ext(f) => f.read_planar(start, count) }
+    }
+}
+
+/// The idle wait of a module's reader: it sleeps until the source writes again (its next commit), 20 ms at the most.
+/// With no watch (a flow with no commit counter), it sleeps `poll` as the modules did before.
+///
+/// Why: one wake rule for every rack module (Tap #30): wakes follow the audio, and a missed wake costs one block.
+/// Use: `let seen = w.seen();` before the module reads the head; `w.wait(seen)` when the head had nothing new.
+pub struct IdleWait {
+    watch: Option<wbs_mxl::CommitWatch>,
+    poll: std::time::Duration,
+    tried: Option<std::time::Instant>,
+}
+
+impl IdleWait {
+    /// Makes the wait of a module that polled each `poll` before. Why: with no watch, the module keeps its old pace.
+    pub fn new(poll: std::time::Duration) -> IdleWait {
+        IdleWait { watch: None, poll, tried: None }
+    }
+    /// Takes the watch of `r` (a new source). Why: each source has its own ring.header.
+    pub fn follow(&mut self, r: &Reader) {
+        self.watch = r.watch();
+        self.tried = Some(std::time::Instant::now());
+    }
+    /// Drops the watch (no source). Why: a closed source must not hold its header map.
+    pub fn clear(&mut self) {
+        self.watch = None;
+        self.tried = None;
+    }
+    /// Gives the commit counter, 0 with no watch. Read it before the head, so that no commit is lost.
+    /// Why: `wait` ends at once when a commit came after this look.
+    pub fn seen(&self) -> u32 {
+        self.watch.as_ref().map_or(0, |w| w.seen())
+    }
+    /// Sleeps until the next commit after `seen` (20 ms at the most), or `poll` with no watch. A reader with no watch
+    /// tries again once a second to take the watch of `r` (an engine flow that was unborn has its header now).
+    /// Why: the idle path of every module loop.
+    pub fn wait(&mut self, seen: u32, r: &Reader) {
+        if self.watch.is_none() && self.tried.is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(1)) {
+            self.follow(r);
+            if self.watch.is_some() {
+                return; // Look at the head again with the new watch's count.
+            }
+        }
+        match &self.watch {
+            Some(w) => {
+                w.wait(seen, wbs_mxl::WAKE_TIMEOUT);
+            }
+            None => std::thread::sleep(self.poll),
+        }
     }
 }
 

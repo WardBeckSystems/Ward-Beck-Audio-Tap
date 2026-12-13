@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use wbs_mxl::{engine, MxlFlow};
-use wbs_rackio::{lock, peaks, Reader, MAX_BLOCK, MAX_CHANNELS, RING_S};
+use wbs_rackio::{lock, peaks, IdleWait, Reader, MAX_BLOCK, MAX_CHANNELS, RING_S};
 
 /// Points module `id` at the flow `src` (empty: no flow). The module's thread stops and, with a source, starts again.
 ///
@@ -71,13 +71,18 @@ fn worker(id: &str, m: &Shared, stop: &AtomicBool) {
     let mut key_cursor = 0usize;
     let mut key_tried = std::time::Instant::now() - Duration::from_secs(10);
     let mut cursor = 0usize;
-    let mut idle = 0u32;
+    // The last frame that came. Why: 2 s with no frame opens the source again.
+    let mut last_frame = std::time::Instant::now();
+    // The thread sleeps until the source writes again (Tap #30), not a 5 ms poll.
+    let mut idle = IdleWait::new(Duration::from_millis(5));
     while !stop.load(Ordering::Acquire) {
         if reader.is_none() {
             reader = Reader::open(&src);
             match &reader {
                 Some(r) if (1..=MAX_CHANNELS).contains(&r.channels()) => {
                     cursor = r.head().unwrap_or(0);
+                    idle.follow(r);
+                    last_frame = std::time::Instant::now();
                     open_out(id, m, r);
                 }
                 Some(r) => {
@@ -94,6 +99,8 @@ fn worker(id: &str, m: &Shared, stop: &AtomicBool) {
             }
         }
         let r = reader.as_ref().unwrap();
+        // The commit count before the head, so that a commit after this look ends the wait at once.
+        let seen = idle.seen();
         let Some(head) = r.head() else {
             // The writer went away. Look for the flow again.
             reader = None;
@@ -106,16 +113,17 @@ fn worker(id: &str, m: &Shared, stop: &AtomicBool) {
             avail = MAX_BLOCK;
         }
         if avail == 0 {
-            idle += 1;
-            if idle > 400 {
+            if last_frame.elapsed() > Duration::from_secs(2) {
                 // 2 s with no frame. Another writer can have made the flow again: open it again.
                 reader = None;
-                idle = 0;
+                idle.clear();
+                last_frame = std::time::Instant::now();
+                continue;
             }
-            std::thread::sleep(Duration::from_millis(5));
+            idle.wait(seen, r);
             continue;
         }
-        idle = 0;
+        last_frame = std::time::Instant::now();
         let mut chans = r.read(cursor, avail);
         cursor = (cursor + avail) % len;
         let rate = r.rate();
