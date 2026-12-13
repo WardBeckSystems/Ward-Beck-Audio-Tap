@@ -22,6 +22,21 @@ choose by hand; the plain download over a with-site install keeps the site; `uni
 every object walked) and an agent on UDP 161 sending the NMOS IS-12 tree, the IS-07 tallies and the MIBs picked for
 re-transmission. A new install asks; `--snmp` / `--no-snmp` choose by hand; an upgrade keeps the choice (`"snmp"` in `tap.json`).
 
+**Profile** ([docs/INSTALL-PROFILES.md](../docs/INSTALL-PROFILES.md) §2): what the Tap may do on the network, and the
+firewall rules (ufw or firewalld) that go with it. A new install asks with a menu, with no default; without a terminal
+give `--profile`. An upgrade keeps the profile in `tap.json`; `--profile` changes it, and the rules of every other
+profile are removed first.
+
+| `--profile` | the Tap | firewall, in |
+|---|---|---|
+| `listen` | receives and meters; sends and announces nothing | UDP 319/320, 5353, 9875, RTP multicast 5004-65535 |
+| `local` | this computer only | nothing |
+| `full` | receives, transmits, announces | listen + TCP 9010/9011 (RTSP), UDP 161 with SNMP |
+| `lab` | full + the NMOS toolkit and the CBC stack in Docker | full + TCP 8010/8011, 5000, 9600-9602, 9699 |
+
+`kit-test.sh --check` follows the profile (in listen and local it checks the Tap sends nothing). `uninstall.sh` removes
+every profile's rules and keeps `tap.json`; `uninstall.sh --purge` removes it too. Docker: `WBS_PROFILE` (default `full`).
+
 `install.sh` picks the binary for this CPU, starts the Tap at login, and asks once (sudo) for the
 two capabilities PTP listening needs and a udev rule for the Stream Deck (vendor `0fd9`,
 `/etc/udev/rules.d/70-ward-beck-streamdeck.rules`; `uninstall.sh` removes it). From a git checkout it builds the workspace (`host/`, `apps/`, `utils/`) instead.

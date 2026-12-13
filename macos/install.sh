@@ -7,6 +7,13 @@
 #   bash install.sh --snmp      with SNMP (MIB receivers, and an agent sending the IS-12 tree and tallies; macOS gives
 #                               a user's process no port under 1024, so the agent answers on UDP 1161)
 #   bash install.sh --no-snmp   without it (a new install asks; an upgrade keeps the choice)
+#   bash install.sh --profile listen|local|full
+#                               what the Tap may do on the network (docs/INSTALL-PROFILES.md §2). A new install asks
+#                               with a menu (no default); without a terminal --profile is required (exit 2). An upgrade
+#                               keeps the profile in tap.json unless --profile is given. Lab is Linux only (Docker).
+#                               The macOS firewall is per application: local blocks the Tap (--blockapp), listen and
+#                               full allow it (--unblockapp). It cannot say "UDP in only": listen = the app allowed,
+#                               and the Tap's own profile gate keeps it from sending or announcing.
 # The site goes beside the binary ($DEST/site), where the Tap looks; the plain download over a with-site install
 # keeps it. uninstall.sh removes $DEST whole, the site with it.
 # The first time it captures audio, macOS asks for permission to record system audio:
@@ -15,20 +22,54 @@
 set -euo pipefail
 SITE_MODE=auto
 SNMP_MODE=auto
-for a in "$@"; do
-  case "$a" in
+PROFILE_FLAG=""
+while [ $# -gt 0 ]; do
+  case "$1" in
     --site) SITE_MODE=yes ;;
     --no-site) SITE_MODE=no ;;
     --snmp) SNMP_MODE=yes ;;
     --no-snmp) SNMP_MODE=no ;;
-    *) echo "✘ unknown option: $a (--site, --no-site, --snmp, --no-snmp)"; exit 1 ;;
+    --profile) PROFILE_FLAG="${2:-}"; [ -n "$PROFILE_FLAG" ] || { echo "✘ --profile needs listen, local or full"; exit 2; }; shift ;;
+    --profile=*) PROFILE_FLAG="${1#--profile=}" ;;
+    *) echo "✘ unknown option: $1 (--site, --no-site, --snmp, --no-snmp, --profile)"; exit 1 ;;
   esac
+  shift
 done
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DEST="$HOME/Library/Application Support/Ward-Beck/Audio Tap"
 LABEL="ca.ward-beck.audio-tap"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 LOG="$HOME/Library/Logs/Ward-Beck Audio Tap/tap.log"
+TAP_JSON="$HOME/Library/Application Support/Ward-Beck Audio Tap/tap.json"
+
+# The install profile, chosen before anything is installed: --profile, else the one in tap.json, else the menu
+PROFILE_NOW=$(sed -n 's/.*"profile": *"\([a-z]*\)".*/\1/p' "$TAP_JSON" 2>/dev/null | head -1 || true)
+if [ -n "$PROFILE_FLAG" ]; then
+  case "$PROFILE_FLAG" in
+    listen|local|full) PROFILE="$PROFILE_FLAG" ;;
+    lab) echo "✘ --profile lab: Linux only (the lab runs the NMOS toolkit and the CBC stack in Docker)"; exit 2 ;;
+    *) echo "✘ --profile $PROFILE_FLAG: not a profile (listen, local, full)"; exit 2 ;;
+  esac
+elif [ "$PROFILE_NOW" = listen ] || [ "$PROFILE_NOW" = local ] || [ "$PROFILE_NOW" = full ]; then
+  PROFILE="$PROFILE_NOW"
+elif [ -t 0 ]; then
+  echo "Install profile (what this Tap may do on the network):"
+  echo "  1  Listen only   receive and meter streams; sends and announces nothing"
+  echo "  2  Full node     receive, transmit and announce (SAP, RAVENNA, NMOS, RTSP)"
+  echo "  3  Local only    this computer only: no network at all"
+  PROFILE=""
+  while [ -z "$PROFILE" ]; do
+    read -r -p "Profile [1-3]: " ans || { echo; echo "✘ No profile chosen"; exit 2; }
+    case "$ans" in
+      1|listen) PROFILE=listen ;;
+      2|full) PROFILE=full ;;
+      3|local) PROFILE=local ;;
+      *) echo "  Type a number from 1 to 3 (there is no default)." ;;
+    esac
+  done
+else
+  echo "✘ New install and no terminal to ask: give --profile listen|local|full"; exit 2
+fi
 
 echo "===================================================================="
 echo " Installing Ward-Beck Audio Tap (macOS)"
@@ -61,7 +102,6 @@ SITE=""
 
 # SNMP, an install option (SNMP.WBSps.ca): "snmp" in tap.json. A new install asks (no terminal: off); an upgrade
 # keeps what tap.json says unless --snmp / --no-snmp is given.
-TAP_JSON="$HOME/Library/Application Support/Ward-Beck Audio Tap/tap.json"
 SNMP_NOW=$(sed -n 's/.*"snmp": *\(true\|false\).*/\1/p' "$TAP_JSON" 2>/dev/null | head -1 || true)
 if [ "$SNMP_MODE" = auto ]; then
   if [ -n "$SNMP_NOW" ]; then
@@ -82,6 +122,14 @@ elif grep -q '"snmp"' "$TAP_JSON"; then
 else
   perl -0pi -e "s/\{/{\n  \"snmp\": $SNMP_ON,/" "$TAP_JSON"
 fi
+# The profile in tap.json (TEST MODE starts off on a new install; an upgrade keeps what it was)
+if grep -q '"profile"' "$TAP_JSON"; then
+  perl -0pi -e "s/\"profile\":\s*\"[a-z]*\"/\"profile\": \"$PROFILE\"/" "$TAP_JSON"
+else
+  perl -0pi -e "s/\{/{\n  \"profile\": \"$PROFILE\",/" "$TAP_JSON"
+fi
+grep -q '"test_mode"' "$TAP_JSON" || perl -0pi -e 's/\{/{\n  "test_mode": false,/' "$TAP_JSON"
+echo "✔ Profile: $PROFILE (in $TAP_JSON; install again with --profile to change it and the firewall)"
 [ "$SNMP_ON" = true ] && echo "✔ SNMP installed (UDP 1161; the Discovery bay's SNMP tab)" || echo "• SNMP not installed (install again with --snmp to add it)"
 
 # ipMXL-67-30-gst (optional): GStreamer runs the twin transmitters and the gst receivers.
@@ -100,8 +148,13 @@ fi
 SITES=(https://[*.]wbsps.ca https://[*.]ward-beck.ca https://[*.]ward-beck.com https://wardbecksystems.github.io https://[*.]apk.audio https://[*.]like.audio https://[*.]mccurdyradio.com https://[*.]mccurdyradio.ca https://[*.]mediaexchangelayer.com)
 FWT=/usr/libexec/ApplicationFirewall/socketfilterfw
 if { sudo -n true 2>/dev/null || { [ -t 0 ] && sudo -v; }; }; then
-  sudo "$FWT" --add "$DEST/ward-beck-audio-tab" >/dev/null && sudo "$FWT" --unblockapp "$DEST/ward-beck-audio-tab" >/dev/null \
-    && echo "✔ Firewall lets the Tap listen" || echo "• Firewall not changed"
+  # per application only: local blocks the Tap, listen and full allow it (macOS cannot open UDP alone)
+  FWA=--unblockapp; [ "$PROFILE" = local ] && FWA=--blockapp
+  if sudo "$FWT" --add "$DEST/ward-beck-audio-tab" >/dev/null && sudo "$FWT" "$FWA" "$DEST/ward-beck-audio-tab" >/dev/null; then
+    if [ "$PROFILE" = local ]; then echo "✔ Firewall blocks the Tap from the network (local only)"; else echo "✔ Firewall lets the Tap listen ($PROFILE)"; fi
+  else
+    echo "• Firewall not changed"
+  fi
   sudo mkdir -p "/Library/Managed Preferences"
   for b in com.google.Chrome com.microsoft.Edge com.brave.Browser; do
     sudo defaults write "/Library/Managed Preferences/$b" LocalNetworkAccessAllowedForUrls -array "${SITES[@]}"

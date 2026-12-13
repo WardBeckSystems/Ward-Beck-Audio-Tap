@@ -1,0 +1,184 @@
+#!/usr/bin/env bash
+# Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+# The install profile for the Linux installer (sourced by install.sh and host/tests/install-profile.sh):
+# which profile, the keys in tap.json, and the firewall rules each profile opens (docs/INSTALL-PROFILES.md §2).
+#
+#   profile   firewall, in from the network
+#   local     nothing
+#   listen    UDP 319/320 (PTP), 5353 (mDNS), 9875 (SAP), RTP multicast 224.0.0.0/4 ports 5004-65535; no TCP
+#   full      listen + TCP 9010/9011 (RTSP) + UDP 161 when SNMP is installed
+#   lab       full + TCP 8010/8011 (NMOS registry), 5000 (AMWA testing), 9600-9602 and 9699 (CBC MXL stack)
+#
+# Every rule carries the comment "Ward-Beck Audio Tap…" (ufw), and tap_fw_apply first removes every rule of every
+# profile, so a profile change (listen -> full -> listen) leaves no stale rule.
+# Test hooks: WBS_INSTALL_TTY=1 asks as if stdin were a terminal; TAP_FW=ufw|firewalld|none picks the firewall;
+# TAP_FW_DRY=1 prints the firewall commands instead of running them.
+
+# Why: the installer accepts only the names the Tap knows (utils/common/src/profile.rs Profile::parse).
+tap_profile_valid() {
+  case "${1:-}" in listen|local|full|lab) return 0 ;; *) return 1 ;; esac
+}
+
+# Why: an upgrade keeps the profile chosen before; this reads it from tap.json (prints nothing when there is none).
+tap_profile_read() {
+  [ -s "$1" ] || return 0
+  sed -n 's/.*"profile": *"\([a-z]*\)".*/\1/p' "$1" 2>/dev/null | head -1 || true
+}
+
+# Why: a new install has no default profile (the user picks every time); with a terminal a numbered menu asks, without
+# one the choice must come on the command line.
+# tap_profile_choose <--profile value or ""> <profile in tap.json or ""> <offer lab: yes|no>
+# Prints the profile. Exit status 2, with the reason on stderr, when it cannot choose.
+tap_profile_choose() {
+  local flag="$1" now="$2" lab="$3" ans n
+  if [ -n "$flag" ]; then
+    tap_profile_valid "$flag" || { echo "✘ --profile $flag: not a profile (listen, local, full, lab)" >&2; return 2; }
+    if [ "$flag" = lab ] && [ "$lab" != yes ]; then
+      echo "✘ --profile lab: Linux only (the lab runs the NMOS toolkit and the CBC stack in Docker)" >&2; return 2
+    fi
+    echo "$flag"; return 0
+  fi
+  if tap_profile_valid "$now"; then echo "$now"; return 0; fi
+  if [ ! -t 0 ] && [ "${WBS_INSTALL_TTY:-}" != 1 ]; then
+    echo "✘ New install and no terminal to ask: give --profile listen|local|full$([ "$lab" = yes ] && echo '|lab')" >&2
+    return 2
+  fi
+  {
+    echo "Install profile (what this Tap may do on the network):"
+    echo "  1  Listen only   receive and meter streams; sends and announces nothing"
+    echo "  2  Full node     receive, transmit and announce (SAP, RAVENNA, NMOS, RTSP)"
+    echo "  3  Local only    this computer only: no network at all"
+    [ "$lab" = yes ] && echo "  4  Lab           Full node + the NMOS toolkit and the CBC stack in Docker"
+  } >&2
+  n=3; [ "$lab" = yes ] && n=4
+  while :; do
+    printf 'Profile [1-%s]: ' "$n" >&2
+    read -r ans || { echo >&2; echo "✘ No profile chosen" >&2; return 2; }
+    case "$ans" in
+      1|listen) echo listen; return 0 ;;
+      2|full) echo full; return 0 ;;
+      3|local) echo local; return 0 ;;
+      4|lab) [ "$lab" = yes ] && { echo lab; return 0; } ;;
+    esac
+    echo "  Type a number from 1 to $n (there is no default)." >&2
+  done
+}
+
+# Why: one place merges a key into tap.json, so the profile, SNMP and TEST MODE keys never overwrite each other.
+# tap_json_set <file> <key> <JSON value> [keep]: with "keep", a key already there is left as it is.
+tap_json_set() {
+  local f="$1" k="$2" v="$3" keep="${4:-}"
+  mkdir -p "$(dirname "$f")"
+  if [ ! -s "$f" ]; then
+    printf '{\n  "%s": %s\n}\n' "$k" "$v" > "$f"
+  elif command -v python3 >/dev/null; then
+    python3 -I - "$f" "$k" "$v" "$keep" <<'PY'
+import json, sys
+p, k, v, keep = sys.argv[1], sys.argv[2], json.loads(sys.argv[3]), sys.argv[4] == "keep"
+try:
+    d = json.load(open(p))
+except Exception:
+    d = {}
+if not (keep and k in d):
+    d[k] = v
+open(p, "w").write(json.dumps(d, indent=2) + "\n")
+PY
+  elif grep -q "\"$k\"" "$f"; then
+    [ "$keep" = keep ] || sed -i -E "s/\"$k\": *(\"[^\"]*\"|true|false|null|[0-9]+)/\"$k\": $v/" "$f"
+  else
+    sed -i "0,/{/s//{\n  \"$k\": $v,/" "$f"
+  fi
+}
+
+# Why: one table drives both the rules a profile opens and the ones every change removes.
+# tap_fw_rules <profile> <snmp true|false>: one rule a line, "<udp|tcp|rtp> <port or first-last>".
+tap_fw_rules() {
+  [ "$1" = local ] && return 0
+  printf '%s\n' "udp 319" "udp 320" "udp 5353" "udp 9875" "rtp 5004-65535"
+  [ "$1" = listen ] && return 0
+  printf '%s\n' "tcp 9010" "tcp 9011"
+  [ "$2" = true ] && echo "udp 161"
+  [ "$1" = lab ] && printf '%s\n' "tcp 8010" "tcp 8011" "tcp 5000" "tcp 9600-9602" "tcp 9699"
+  return 0
+}
+
+# Why: the rules of every profile together: what a profile change, and the uninstaller, take away.
+tap_fw_all() {
+  tap_fw_rules lab true
+}
+
+# Why: the firewall needs root; sudo without a password, else with one when a person is at the terminal.
+# In TAP_FW_DRY mode it prints the command instead.
+tap_fw_run() {
+  if [ "${TAP_FW_DRY:-}" = 1 ]; then echo "$*"; return 0; fi
+  sudo -n "$@" >/dev/null 2>&1 || { [ -t 0 ] && sudo "$@" >/dev/null; }
+}
+
+# Why: only a firewall that is running is touched; prints ufw, firewalld or none.
+tap_fw_kind() {
+  if [ -n "${TAP_FW:-}" ]; then echo "$TAP_FW"
+  elif command -v ufw >/dev/null && grep -qs "^ENABLED=yes" /etc/ufw/ufw.conf; then echo ufw
+  elif command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then echo firewalld
+  else echo none; fi
+}
+
+# Why: a profile change must shrink the rules too; this removes the Tap's rules of every profile.
+tap_fw_close() {
+  local kind="$1" proto port
+  case "$kind" in
+    ufw)
+      if [ "${TAP_FW_DRY:-}" = 1 ]; then echo "ufw delete (every rule commented Ward-Beck Audio Tap)"; return 0; fi
+      { sudo -n ufw status numbered 2>/dev/null || { [ -t 0 ] && sudo ufw status numbered; }; } \
+        | grep "Ward-Beck Audio Tap" | grep -o '^\[ *[0-9]*' | tr -d '[ ' | sort -rn \
+        | while read -r n; do tap_fw_run ufw --force delete "$n"; done
+      ;;
+    firewalld)
+      while read -r proto port; do
+        if [ "$proto" = rtp ]; then
+          tap_fw_run firewall-cmd --permanent --remove-rich-rule="rule family=ipv4 destination address=224.0.0.0/4 port port=$port protocol=udp accept" || true
+        else
+          tap_fw_run firewall-cmd --permanent --remove-port="$port/$proto" || true
+        fi
+      done < <(tap_fw_all)
+      ;;
+  esac
+  return 0
+}
+
+# Why: opens what the profile needs, after removing what any profile opened before.
+# tap_fw_apply <profile> <snmp true|false>; prints one line saying what it did.
+tap_fw_apply() {
+  local profile="$1" snmp="$2" kind proto port ok=1
+  kind=$(tap_fw_kind)
+  if [ "$kind" = none ]; then echo "✔ No firewall running: nothing to open"; return 0; fi
+  tap_fw_close "$kind"
+  while read -r proto port; do
+    [ -n "$proto" ] || continue
+    case "$kind:$proto" in
+      ufw:rtp) tap_fw_run ufw allow proto udp to 224.0.0.0/4 port "${port/-/:}" comment 'Ward-Beck Audio Tap RTP' || ok="" ;;
+      ufw:*) tap_fw_run ufw allow proto "$proto" to any port "${port/-/:}" comment "Ward-Beck Audio Tap $profile" || ok="" ;;
+      firewalld:rtp) tap_fw_run firewall-cmd --permanent --add-rich-rule="rule family=ipv4 destination address=224.0.0.0/4 port port=$port protocol=udp accept" || ok="" ;;
+      firewalld:*) tap_fw_run firewall-cmd --permanent --add-port="$port/$proto" || ok="" ;;
+    esac
+  done < <(tap_fw_rules "$profile" "$snmp")
+  [ "$kind" = firewalld ] && { tap_fw_run firewall-cmd --reload || ok=""; }
+  if [ -z "$ok" ]; then echo "• Firewall ($kind) not changed (no sudo)"
+  elif [ "$profile" = local ]; then echo "✔ Firewall ($kind): nothing open for the Tap (local only)"
+  else echo "✔ Firewall ($kind) open for the Tap ($profile)"; fi
+}
+
+# Why: the lab profile runs the NMOS toolkit and the CBC stack in Docker as this user; say now what is missing
+# rather than leave the lab racks dark.
+tap_lab_check() {
+  if ! command -v docker >/dev/null; then
+    echo "• Lab: Docker not found. Install Docker Engine (docs.docker.com/engine/install), then: sudo usermod -aG docker $USER, and log out and in"
+  elif ! docker info >/dev/null 2>&1; then
+    if id -nG | tr ' ' '\n' | grep -qx docker; then
+      echo "• Lab: Docker does not answer (sudo systemctl enable --now docker), or log out and in for the docker group"
+    else
+      echo "• Lab: $USER is not in the docker group: sudo usermod -aG docker $USER, then log out and in"
+    fi
+  else
+    echo "✔ Lab: Docker ready (for the NMOS toolkit and the CBC stack)"
+  fi
+}

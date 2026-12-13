@@ -16,13 +16,18 @@
 #   bash kit-test.sh               the whole test with a person: downloads, installs, opens XTM, asks what you see
 #   bash kit-test.sh --check       self-test: every step that needs no person, against the Tap already running
 #   bash kit-test.sh --check --install   the same, but downloads and installs first (no questions)
-#   options: --nightly (the nightly build), --port N (default 8467), --keep (leave the test sender on)
+#   options: --nightly (the nightly build), --port N (default 8467), --keep (leave the test sender on),
+#            --profile=P (listen|local|full|lab: given to install.sh; a new install needs it)
+#
+# The steps follow the Tap's profile (GET /api/profile, shown after step 3): in listen and local the Tap must send and
+# announce nothing, so step 6 checks that no transmitter runs, step 7 is skipped and step 8 checks the registry does
+# not list the Tap. With TEST MODE off the Tap holds its test flows: step 6 checks none runs and step 7 is skipped.
 #
 # Exit status: 0 when every step passed, 1 otherwise. A report is written to
 # ~/.local/state/ward-beck-audio-tap/kit-test-<time>.txt: send it with anything that got stuck.
 set -uo pipefail
 
-CHECK=0; INSTALL=1; NIGHTLY=0; PORT=8467; KEEP=0
+CHECK=0; INSTALL=1; NIGHTLY=0; PORT=8467; KEEP=0; PROFILE_ARG=""
 for a in "$@"; do
   case "$a" in
     --check) CHECK=1; INSTALL=0 ;;
@@ -30,7 +35,8 @@ for a in "$@"; do
     --nightly) NIGHTLY=1 ;;
     --keep) KEEP=1 ;;
     --port=*) PORT="${a#--port=}" ;;
-    -h|--help) sed -n '3,25p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --profile=*) PROFILE_ARG="${a#--profile=}" ;;
+    -h|--help) sed -n '3,31p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $a (see --help)"; exit 2 ;;
   esac
 done
@@ -49,6 +55,7 @@ log() { printf '%s\n' "$*" >> "$REPORT"; }
 el() { echo $(( $(date +%s) - T0 )); }
 ok() { PASS=$((PASS+1)); printf '  %s✔%s %s\n' "$G" "$N" "$1"; log "PASS $(el)s $1"; }
 no() { FAIL=$((FAIL+1)); printf '  %s✘%s %s\n' "$R" "$N" "$1"; [ -n "${2:-}" ] && printf '    %s%s%s\n' "$Y" "$2" "$N"; log "FAIL $(el)s $1${2:+ :: $2}"; }
+skip() { printf '  %s–%s %s\n' "$Y" "$N" "$1"; log "SKIP $(el)s $1"; }
 step() { printf '\n%s%s%s  %s(%ss)%s\n' "$B" "$1" "$N" "$Y" "$(el)" "$N"; log "-- $1 at $(el)s"; }
 ask() {  # ask "question" → 0 yes / 1 no; a person's answer is part of the report
   [ "$CHECK" = 1 ] && return 0
@@ -82,10 +89,10 @@ if [ "$INSTALL" = 1 ]; then
   fi
   step "2 install"
   INS=$(find "$DL" -name install.sh -path '*linux*' | head -1); [ -z "$INS" ] && INS=$(find "$DL" -name install.sh | head -1)
-  if [ -n "$INS" ] && bash "$INS" </dev/null >"$STATE/kit-install.log" 2>&1; then
-    ok "installed (log: $STATE/kit-install.log)"
+  if [ -n "$INS" ] && bash "$INS" ${PROFILE_ARG:+--profile "$PROFILE_ARG"} </dev/null >"$STATE/kit-install.log" 2>&1; then
+    ok "installed${PROFILE_ARG:+ (profile $PROFILE_ARG)} (log: $STATE/kit-install.log)"
   else
-    no "install.sh failed" "read $STATE/kit-install.log"
+    no "install.sh failed" "read $STATE/kit-install.log (a new install needs --profile=listen|local|full|lab)"
   fi
 fi
 
@@ -96,6 +103,14 @@ for _ in $(seq 1 30); do get /api/status 5 >/dev/null 2>&1 && { UP=1; break; }; 
 if [ "$UP" = 1 ]; then
   VER=$(get /api/diagnostics 10 2>/dev/null | py 'import json,sys;d=json.load(sys.stdin);t=d.get("tap",{});print(t.get("version","?"),t.get("os","?"),t.get("arch","?"))' 2>/dev/null)
   ok "Tap answers on $TAP ${VER:+($VER)}"
+  # the profile decides what the later steps expect (no /api/profile: an older Tap, everything on)
+  read -r PROF TMODE ANNOUNCE <<<"$(get /api/profile 10 2>/dev/null | py '
+import json,sys
+d=json.load(sys.stdin); g=d.get("gates") or {}
+print(d.get("profile","full"), "on" if d.get("test_mode") else "off", "yes" if g.get("announce", True) else "no")' 2>/dev/null)"
+  PROF=${PROF:-full}; TMODE=${TMODE:-on}; ANNOUNCE=${ANNOUNCE:-yes}
+  echo "  ${B}Profile: $PROF · TEST MODE $TMODE · announce $ANNOUNCE${N}"
+  log "PROFILE $PROF test_mode=$TMODE announce=$ANNOUNCE"
 else
   no "no Tap on $TAP" "systemctl --user status ward-beck-audio-tab; journalctl --user -u ward-beck-audio-tab -n 50"
   echo; echo "${R}The Tap is not running: the other steps need it.${N}"; log "ABORT no tap"; exit 1
@@ -121,7 +136,7 @@ if grep -qi '^access-control-allow-private-network: true' <<<"$H"; then ok "priv
 if [ "$CHECK" = 0 ]; then
   (xdg-open "$XTM" >/dev/null 2>&1 &)
   echo "  XTM is opening in your browser. If Chrome asks to reach devices on your network, allow it."
-  ask "Does XTM show the meters, with the Tap's lamp lit (no 'no Tap' warning)?" && ok "person: XTM found the Tap" || no "person: XTM did not find the Tap" "note what the page said"
+  if ask "Does XTM show the meters, with the Tap's lamp lit (no 'no Tap' warning)?"; then ok "person: XTM found the Tap"; else no "person: XTM did not find the Tap" "note what the page said"; fi
 fi
 
 # ---- 5 meters ------------------------------------------------------------------------------------
@@ -136,20 +151,40 @@ best=max(m.items(),key=lambda kv:kv[1]) if m else ("none",-100)
 print(f"{best[1]:.1f} {best[0]}")')
 if awk -v v="${LV%% *}" 'BEGIN{exit !(v>-60)}'; then ok "a meter has level: ${LV#* } at ${LV%% *} dBFS"; else no "no meter has level (best ${LV:-none})" "the test-signal generators should always be on: see /api/mxl"; fi
 if [ "$CHECK" = 0 ]; then
-  ask "Play something on the computer (YouTube, a song). Do XTM's meters move with it?" && ok "person: the meters move with the computer's sound" || no "person: meters did not move" "in XTM, pick what the meters hear (the Listen picker)"
+  if ask "Play something on the computer (YouTube, a song). Do XTM's meters move with it?"; then ok "person: the meters move with the computer's sound"; else no "person: meters did not move" "in XTM, pick what the meters hear (the Listen picker)"; fi
 fi
 
 # ---- 6 discovery: the Tap's own AES67 sender -----------------------------------------------------
 step "6 discovery"
-STARTED=""
+STARTED=""; QUIET=""
+case "$PROF" in listen|local) QUIET="$PROF: the Tap transmits nothing" ;; esac
+[ -z "$QUIET" ] && [ "$TMODE" = off ] && QUIET="TEST MODE off: the Tap holds its test flows (XTM SETTINGS → TEST MODE to test 6-7)"
+running() { get /api/aes67 60 | py '
+import json,sys
+d=json.load(sys.stdin); test=sys.argv[1]=="test"
+pre=("wbs-flow-ref-tone","wbs-flow-bit-spitter","wbs-flow-batch-")
+print(len([t for t in d.get("transmitters",[]) if t.get("running") and (not test or t["flow_id"].startswith(pre))]))' "$1"; }
+if [ -n "$QUIET" ]; then
+  # read only: nothing is switched on to test a Tap that must stay quiet
+  KIND="all"; WHAT="AES67 transmitter"
+  case "$PROF" in listen|local) ;; *) KIND="test"; WHAT="test-flow transmitter" ;; esac
+  NRUN=$(running "$KIND" 2>/dev/null)
+  if [ "${NRUN:-x}" = 0 ]; then ok "$QUIET: no $WHAT runs"; else no "$QUIET, but ${NRUN:-?} ${WHAT}s run" "GET $TAP/api/aes67"; fi
+  MINE=$(get /api/discovery 60 2>/dev/null | py '
+import json,sys
+print(len([m for m in json.load(sys.stdin).get("mine",[]) if m.get("running")]))' 2>/dev/null)
+  if [ "$KIND" = all ]; then
+    if [ "${MINE:-x}" = 0 ]; then ok "Discovery announces nothing of the Tap's"; else no "Discovery lists ${MINE:-?} running stream(s) of the Tap's in $PROF" "GET $TAP/api/discovery → mine"; fi
+  fi
+fi
 pick() { get /api/aes67 60 | py '
 import json,sys
 d=json.load(sys.stdin)
 on=[t for t in d.get("transmitters",[]) if t.get("running") and t["flow_id"].startswith("wbs-flow-bit-spitter-")]  # a known tone
 t=(on or [None])[0]
 print("" if not t else "\t".join(str(t[k]) for k in ("flow_id","multicast_ip","port","channels","encoding","source_ip","label")))'; }
-TX=$(pick 2>/dev/null)
-if [ -z "$TX" ]; then
+TX=""; [ -z "$QUIET" ] && TX=$(pick 2>/dev/null)
+if [ -z "$QUIET" ] && [ -z "$TX" ]; then
   # no Bit Spitter sending: switch on the 2-channel one (a known test tone onto the network) for the test
   if post /api/aes67 '{"flow_id":"wbs-flow-bit-spitter-2","enabled":true}' >/dev/null 2>&1; then
     STARTED="wbs-flow-bit-spitter-2"; sleep 3; TX=$(pick 2>/dev/null)
@@ -159,10 +194,11 @@ IFS=$'\t' read -r TXID TXIP TXPORT TXCH TXENC TXSRC TXLABEL <<<"$TX"
 # the Bit Spitter's synth (ABS-1 on MXL) must run too, or its transmitter sends nothing
 SIZE=$(sed -E 's/^wbs-flow-bit-spitter-([0-9]+).*/\1/' <<<"${TXID:-}")
 if [[ "$SIZE" =~ ^[0-9]+$ ]]; then
-  SYNTH=$(get /api/bitspitter/$SIZE | py 'import json,sys;print("on" if json.load(sys.stdin).get("active") else "")' 2>/dev/null)
-  if [ -z "$SYNTH" ] && post /api/bitspitter/$SIZE '{"active":true}' >/dev/null 2>&1; then SYNTH=started; sleep 2; fi
+  SYNTH=$(get /api/bitspitter/"$SIZE" | py 'import json,sys;print("on" if json.load(sys.stdin).get("active") else "")' 2>/dev/null)
+  if [ -z "$SYNTH" ] && post /api/bitspitter/"$SIZE" '{"active":true}' >/dev/null 2>&1; then SYNTH=started; sleep 2; fi
 fi
-if [ -n "${TXID:-}" ]; then ok "the Tap sends AES67: $TXLABEL → $TXIP:$TXPORT ($TXCH ch $TXENC)${STARTED:+, switched on for the test}"; else no "the Tap sends no AES67 stream" "AES67 card: switch a transmitter on"; fi
+if [ -n "$QUIET" ]; then :
+elif [ -n "${TXID:-}" ]; then ok "the Tap sends AES67: $TXLABEL → $TXIP:$TXPORT ($TXCH ch $TXENC)${STARTED:+, switched on for the test}"; else no "the Tap sends no AES67 stream" "AES67 card: switch a transmitter on"; fi
 if [ -n "${TXID:-}" ]; then
   SEEN=""
   for _ in 1 2 3 4 5; do
@@ -190,7 +226,9 @@ fi
 
 # ---- 7 playback: an AES67 receiver -------------------------------------------------------------
 step "7 playback"
-if [ -n "${TXID:-}" ]; then
+if [ -n "$QUIET" ]; then
+  skip "nothing to receive: $QUIET"
+elif [ -n "${TXID:-}" ]; then
   RX=$(py "
 import socket,struct,time,math
 s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM,socket.IPPROTO_UDP)
@@ -215,7 +253,7 @@ print(n, round(20*math.log10(peak/full),1) if peak else -144)
   if awk -v v="${DB:--144}" 'BEGIN{exit !(v>-60)}'; then ok "with audio in it: peak $DB dBFS"; else no "the packets are silent (peak ${DB:--144} dBFS)" "the sender's source has no signal"; fi
   if [ "$CHECK" = 0 ]; then
     echo "  In XTM: ROUTER → a receiver (RX) → pick \"$TXLABEL\" from Discovery, then listen on Cue/HP."
-    ask "Do you hear it (or see the receiver's meter move)?" && ok "person: the receiver plays it back" || no "person: no playback" "note where it stopped"
+    if ask "Do you hear it (or see the receiver's meter move)?"; then ok "person: the receiver plays it back"; else no "person: no playback" "note where it stopped"; fi
   fi
 else
   no "nothing to receive (step 6 found no sender)"
@@ -223,6 +261,17 @@ fi
 
 # ---- 8 NMOS IS-04 node in the toolkit -------------------------------------------------------------
 step "8 nmos"
+if [ "$ANNOUNCE" = no ]; then
+  # listen / local: the Tap must not register; only a registry already running can show it
+  NODE=$(curl -fsS -m 5 http://127.0.0.1:9012/x-nmos/node/v1.3/self 2>/dev/null | py 'import json,sys;print(json.load(sys.stdin)["id"])' 2>/dev/null)
+  KQUERY=$(get /api/nmos-toolkit 20 2>/dev/null | py 'import json,sys;d=json.load(sys.stdin);print((d.get("links") or {}).get("query","") if d.get("running") else "")' 2>/dev/null)
+  if [ -n "$NODE" ] && [ -n "$KQUERY" ]; then
+    if curl -fsS -m 5 "${KQUERY}v1.3/nodes/$NODE" >/dev/null 2>&1; then no "the toolkit's registry lists the Tap's node in $PROF" "announce is off in $PROF: GET $TAP/api/profile"
+    else ok "the toolkit's registry does not list the Tap ($PROF announces nothing)"; fi
+  else
+    skip "$PROF announces nothing: no NMOS registration to check"
+  fi
+else
 NODE=$(curl -fsS -m 5 http://127.0.0.1:9012/x-nmos/node/v1.3/self 2>/dev/null | py 'import json,sys;d=json.load(sys.stdin);print(d["id"]+"\t"+d["label"])' 2>/dev/null)
 if [ -n "$NODE" ]; then ok "the Tap's IS-04 node is up: ${NODE#*	} (${NODE%%	*})"; else no "no IS-04 node on :9012" "GET $TAP/api/nmos"; fi
 KIT=$(get /api/nmos-toolkit 20 2>/dev/null | py '
@@ -246,12 +295,13 @@ if [ "$KRUN" = yes ]; then
 else
   no "the NMOS toolkit is not running (docker: ${KDOCK:-?})" "XTM: NMOS → NMOS IS-04 → TOOLKIT; or POST $TAP/api/nmos-toolkit {\"do\":\"launch\"}"
 fi
+fi
 
 # ---- the end -------------------------------------------------------------------------------------
 if [ -n "$STARTED" ] && [ "$KEEP" = 0 ]; then post /api/aes67 "{\"flow_id\":\"$STARTED\",\"enabled\":false}" >/dev/null 2>&1 && echo "  (switched the test sender off again)"; fi
-if [ "${SYNTH:-}" = started ] && [ "$KEEP" = 0 ]; then post /api/bitspitter/$SIZE '{"active":false}' >/dev/null 2>&1; fi
+if [ "${SYNTH:-}" = started ] && [ "$KEEP" = 0 ]; then post /api/bitspitter/"$SIZE" '{"active":false}' >/dev/null 2>&1; fi
 T=$(el)
-log "END $T s pass=$PASS fail=$FAIL"
+log "END $T s profile=${PROF:-?} pass=$PASS fail=$FAIL"
 echo
 if [ "$FAIL" = 0 ]; then echo "${G}${B}All $PASS checks passed in $((T/60)) min $((T%60)) s.${N}"; else echo "${R}${B}$FAIL of $((PASS+FAIL)) checks failed${N} ($((T/60)) min $((T%60)) s). Report: $REPORT"; fi
 [ "$FAIL" = 0 ]

@@ -7,6 +7,11 @@
 #   bash install.sh --no-site   the Tap only (a site installed before is removed)
 #   bash install.sh --snmp      with SNMP (MIB receivers, and an agent on UDP 161 sending the IS-12 tree and tallies)
 #   bash install.sh --no-snmp   without it (a new install asks; an upgrade keeps the choice)
+#   bash install.sh --profile listen|local|full|lab
+#                               what the Tap may do on the network, and the firewall rules that go with it
+#                               (docs/INSTALL-PROFILES.md §2, table in tap-profile.sh). A new install asks with a menu
+#                               (no default); without a terminal --profile is required (exit 2). An upgrade keeps the
+#                               profile in tap.json unless --profile is given.
 #
 # The site goes to ~/.local/share/ward-beck-audio-tap/site (the binary's ~/.local/bin is no place for it; the Tap
 # looks there, and the service's drop-in names it with WBS_SITE). Installing the plain package over a with-site
@@ -23,19 +28,30 @@ DROPIN_DIR="$SERVICE_DIR/ward-beck-audio-tab.service.d"
 
 SITE_MODE=auto
 SNMP_MODE=auto
-for a in "$@"; do
-  case "$a" in
+PROFILE_FLAG=""
+while [ $# -gt 0 ]; do
+  case "$1" in
     --site) SITE_MODE=yes ;;
     --no-site) SITE_MODE=no ;;
     --snmp) SNMP_MODE=yes ;;
     --no-snmp) SNMP_MODE=no ;;
-    -h|--help) sed -n '3,15p' "$0"; exit 0 ;;
-    *) echo "✘ unknown option: $a (--site, --no-site, --snmp, --no-snmp)"; exit 1 ;;
+    --profile) PROFILE_FLAG="${2:-}"; [ -n "$PROFILE_FLAG" ] || { echo "✘ --profile needs listen, local, full or lab"; exit 2; }; shift ;;
+    --profile=*) PROFILE_FLAG="${1#--profile=}" ;;
+    -h|--help) sed -n '3,20p' "$0"; exit 0 ;;
+    *) echo "✘ unknown option: $1 (--site, --no-site, --snmp, --no-snmp, --profile)"; exit 1 ;;
   esac
+  shift
 done
 if [ "$SITE_MODE" = yes ] && [ ! -f "$HERE/site/index.html" ]; then
   echo "✘ --site: this download has no site/ (get ward-beck-audio-tap-linux-site.tar.gz)"; exit 1
 fi
+
+# The install profile, chosen before anything is installed (tap-profile.sh: the menu, tap.json, the firewall table)
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=tap-profile.sh
+. "$HERE/tap-profile.sh"
+TAP_JSON="${XDG_CONFIG_HOME:-$HOME/.config}/ward-beck-audio-tap/tap.json"
+PROFILE=$(tap_profile_choose "$PROFILE_FLAG" "$(tap_profile_read "$TAP_JSON")" yes) || exit 2
 
 echo "===================================================================="
 echo " Installing Ward-Beck Audio Tab"
@@ -57,7 +73,7 @@ elif [ -f "$ROOT/host/Cargo.toml" ]; then
   cargo build --release --manifest-path "$ROOT/Cargo.toml"
   BIN_SRC="$ROOT/target/release/ward-beck-audio-tab"
 else
-  echo "✘ No prebuilt binary for $ARCH in this download (have: $(ls "$HERE" | grep ward-beck-audio-tab- | tr '\n' ' '))"; exit 1
+  echo "✘ No prebuilt binary for $ARCH in this download (have: $(cd "$HERE" && printf '%s ' ward-beck-audio-tab-*))"; exit 1
 fi
 command -v pactl >/dev/null || echo "⚠ pactl not found: the Tap needs PipeWire (pipewire-pulse) or PulseAudio for its audio buses"
 
@@ -70,6 +86,7 @@ else
   elif command -v dnf >/dev/null; then GST="dnf install -y gstreamer1 gstreamer1-plugins-base gstreamer1-plugins-good"
   elif command -v pacman >/dev/null; then GST="pacman -S --noconfirm gstreamer gst-plugins-base gst-plugins-good"
   else GST=""; fi
+  # shellcheck disable=SC2086  # $GST is a command line: split on purpose
   if [ -n "$GST" ] && { sudo -n $GST >/dev/null 2>&1 || { [ -t 0 ] && sudo $GST; }; }; then
     echo "✔ GStreamer installed (ipMXL-67-30-gst)"
   else
@@ -85,6 +102,7 @@ else
   elif command -v dnf >/dev/null; then CHR="dnf install -y chrony"
   elif command -v pacman >/dev/null; then CHR="pacman -S --noconfirm chrony"
   else CHR=""; fi
+  # shellcheck disable=SC2086  # $CHR is a command line: split on purpose
   if [ -n "$CHR" ] && { sudo -n $CHR >/dev/null 2>&1 || { [ -t 0 ] && sudo $CHR; }; }; then
     sudo -n systemctl enable --now chronyd 2>/dev/null || sudo -n systemctl enable --now chrony 2>/dev/null || true
     echo "✔ chrony installed (NTP tracking)"
@@ -126,7 +144,6 @@ fi
 
 # SNMP, an install option (SNMP.WBSps.ca): "snmp" in tap.json. A new install asks (no terminal: off); an upgrade
 # keeps what tap.json says unless --snmp / --no-snmp is given.
-TAP_JSON="${XDG_CONFIG_HOME:-$HOME/.config}/ward-beck-audio-tap/tap.json"
 SNMP_NOW=$(sed -n 's/.*"snmp": *\(true\|false\).*/\1/p' "$TAP_JSON" 2>/dev/null | head -1 || true)
 if [ "$SNMP_MODE" = auto ]; then
   if [ -n "$SNMP_NOW" ]; then
@@ -139,26 +156,14 @@ if [ "$SNMP_MODE" = auto ]; then
   fi
 fi
 SNMP_ON=$([ "$SNMP_MODE" = yes ] && echo true || echo false)
-mkdir -p "$(dirname "$TAP_JSON")"
-if [ ! -s "$TAP_JSON" ]; then
-  printf '{\n  "snmp": %s\n}\n' "$SNMP_ON" > "$TAP_JSON"
-elif command -v python3 >/dev/null; then
-  python3 - "$TAP_JSON" "$SNMP_ON" <<'PY'
-import json, sys
-p, on = sys.argv[1], sys.argv[2] == "true"
-try:
-    d = json.load(open(p))
-except Exception:
-    d = {}
-d["snmp"] = on
-open(p, "w").write(json.dumps(d, indent=2) + "\n")
-PY
-elif grep -q '"snmp"' "$TAP_JSON"; then
-  sed -i "s/\"snmp\": *\(true\|false\)/\"snmp\": $SNMP_ON/" "$TAP_JSON"
-else
-  sed -i "0,/{/s//{\n  \"snmp\": $SNMP_ON,/" "$TAP_JSON"
-fi
+tap_json_set "$TAP_JSON" snmp "$SNMP_ON"
 [ "$SNMP_ON" = true ] && echo "✔ SNMP installed (UDP 161; the Discovery bay's SNMP tab)" || echo "• SNMP not installed (install again with --snmp to add it)"
+
+# The profile in tap.json (TEST MODE starts off on a new install; an upgrade keeps what it was)
+tap_json_set "$TAP_JSON" profile "\"$PROFILE\""
+tap_json_set "$TAP_JSON" test_mode false keep
+echo "✔ Profile: $PROFILE (in $TAP_JSON; install again with --profile to change it and its firewall rules)"
+if [ "$PROFILE" = lab ]; then tap_lab_check; fi
 
 # Browsers: Chrome's Local Network Access blocks a public page (xtm.wbsps.ca, ward-beck.ca) from
 # reaching the Tap on localhost until the user allows it. A browser policy allows the Ward-Beck
@@ -178,26 +183,9 @@ else
   echo "• Browser policy not written (no sudo): Chrome asks once, choose Allow (or Site settings > Local network access)"
 fi
 
-# Firewall: SAP 9875, PTP 319/320, mDNS 5353, RTP (AES67 / ST 2110-30 / ipMXL) and RTSP 9010/9011
-# in from the network. Only touches a firewall that is running.
-fw() { sudo -n "$@" >/dev/null 2>&1 || { [ -t 0 ] && sudo "$@" >/dev/null; }; }
-if command -v ufw >/dev/null && grep -qs "^ENABLED=yes" /etc/ufw/ufw.conf; then
-  { [ "$SNMP_ON" != true ] || fw ufw allow proto udp to any port 161 comment 'Ward-Beck Audio Tap SNMP'; } \
-    && fw ufw allow proto udp to any port 319,320,5353,9875 comment 'Ward-Beck Audio Tap' \
-    && fw ufw allow proto udp to 224.0.0.0/4 port 5004:65535 comment 'Ward-Beck Audio Tap RTP' \
-    && fw ufw allow proto tcp to any port 9010,9011 comment 'Ward-Beck Audio Tap RTSP' \
-    && echo "✔ Firewall (ufw) open for the Tap" || echo "• Firewall (ufw) not changed (no sudo)"
-elif command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then
-  ok=1
-  SNMP_PORT=""; [ "$SNMP_ON" = true ] && SNMP_PORT=161/udp
-  for p in 319/udp 320/udp 5353/udp 9875/udp 9010/tcp 9011/tcp $SNMP_PORT; do
-    fw firewall-cmd --permanent --add-port="$p" || ok=""
-  done
-  fw firewall-cmd --permanent --add-rich-rule='rule family=ipv4 destination address=224.0.0.0/4 port port=5004-65535 protocol=udp accept' || ok=""
-  [ -n "$ok" ] && fw firewall-cmd --reload && echo "✔ Firewall (firewalld) open for the Tap" || echo "• Firewall (firewalld) not changed (no sudo)"
-else
-  echo "✔ No firewall running: nothing to open"
-fi
+# Firewall per profile (tap-profile.sh): the Tap's rules of every profile removed, then the profile's own opened.
+# Only touches a firewall that is running.
+tap_fw_apply "$PROFILE" "$SNMP_ON"
 
 # The site (the XTM, "Tap with benefits"): copied beside as site.new, then swapped in, the one before kept as site.prev
 remove_site() {

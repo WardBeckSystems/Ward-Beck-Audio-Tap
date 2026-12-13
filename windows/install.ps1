@@ -12,7 +12,14 @@
 #
 # SNMP (-Snmp / -NoSnmp): MIB receivers, and an agent on UDP 161 sending the IS-12 tree and the tallies (1161 when the
 # Windows SNMP service holds 161). A new install asks; an upgrade keeps the choice ("snmp" in tap.json).
-param([switch]$Site, [switch]$NoSite, [switch]$Snmp, [switch]$NoSnmp)
+#
+# Profile (-Profile listen|local|full): what the Tap may do on the network (docs\INSTALL-PROFILES.md section 2).
+# A new install asks with a menu (no default); without a console -Profile is required (exit 2). An upgrade keeps the
+# profile in tap.json unless -Profile is given. Lab is Linux only (it runs Docker). Firewall per profile:
+#   local   no rule
+#   listen  inbound UDP only, for the Tap: 319/320 (PTP), 5353 (mDNS), 9875 (SAP), 5004-65535 (RTP); no TCP
+#   full    the program rule (everything the Tap listens on), as before
+param([switch]$Site, [switch]$NoSite, [switch]$Snmp, [switch]$NoSnmp, [Alias('Profile')][string]$TapProfile)
 
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -22,6 +29,37 @@ $task = 'Ward-Beck Audio Tap'
 $srcSite = Join-Path $here 'site'
 $haveSite = Test-Path (Join-Path $srcSite 'index.html')
 if ($Site -and -not $haveSite) { throw '-Site: this download has no site folder (get ward-beck-audio-tap-windows-site.zip)' }
+
+# The install profile, chosen before anything is installed: -Profile, else the one in tap.json, else the menu.
+$tapJson = Join-Path $env:APPDATA 'Ward-Beck Audio Tap\tap.json'
+$cfg = [ordered]@{}
+if (Test-Path $tapJson) {
+  try { (Get-Content -Raw $tapJson | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $cfg[$_.Name] = $_.Value } } catch { }
+}
+$interactive = [Environment]::UserInteractive -and $Host.Name -eq 'ConsoleHost'
+if ($TapProfile) {
+  $profileName = $TapProfile.ToLower()
+  if ($profileName -eq 'lab') { Write-Host 'X -Profile lab: Linux only (the lab runs the NMOS toolkit and the CBC stack in Docker)'; exit 2 }
+  if ($profileName -notin 'listen', 'local', 'full') { Write-Host "X -Profile ${TapProfile}: not a profile (listen, local, full)"; exit 2 }
+} elseif ($cfg.Contains('profile') -and ($cfg['profile'] -in 'listen', 'local', 'full')) {
+  $profileName = [string]$cfg['profile']
+} elseif ($interactive) {
+  Write-Host 'Install profile (what this Tap may do on the network):'
+  Write-Host '  1  Listen only   receive and meter streams; sends and announces nothing'
+  Write-Host '  2  Full node     receive, transmit and announce (SAP, RAVENNA, NMOS, RTSP)'
+  Write-Host '  3  Local only    this computer only: no network at all'
+  $profileName = $null
+  while (-not $profileName) {
+    switch ("$(Read-Host 'Profile [1-3]')".Trim().ToLower()) {
+      { $_ -in '1', 'listen' } { $profileName = 'listen' }
+      { $_ -in '2', 'full' } { $profileName = 'full' }
+      { $_ -in '3', 'local' } { $profileName = 'local' }
+      default { Write-Host '  Type a number from 1 to 3 (there is no default).' }
+    }
+  }
+} else {
+  Write-Host 'X New install and no console to ask: give -Profile listen|local|full'; exit 2
+}
 
 Write-Host '===================================================================='
 Write-Host ' Installing Ward-Beck Audio Tap (Windows)'
@@ -53,12 +91,7 @@ if ($NoSite) {
 }
 $withSite = Test-Path (Join-Path $siteDest 'index.html')
 
-# SNMP, an install option (SNMP.WBSps.ca): "snmp" in tap.json, beside the Tap's other settings
-$tapJson = Join-Path $env:APPDATA 'Ward-Beck Audio Tap\tap.json'
-$cfg = [ordered]@{}
-if (Test-Path $tapJson) {
-  try { (Get-Content -Raw $tapJson | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $cfg[$_.Name] = $_.Value } } catch { }
-}
+# SNMP, an install option (SNMP.WBSps.ca): "snmp" in tap.json, beside the Tap's other settings ($cfg read above)
 if ($Snmp) { $snmpOn = $true }
 elseif ($NoSnmp) { $snmpOn = $false }
 elseif ($cfg.Contains('snmp')) { $snmpOn = [bool]$cfg['snmp'] }
@@ -66,9 +99,12 @@ elseif ([Environment]::UserInteractive -and $Host.Name -eq 'ConsoleHost') {
   $snmpOn = (Read-Host 'Install SNMP? MIB receivers, and an agent on UDP 161 sending the IS-12 tree and the tallies [y/N]') -match '^[yY]'
 } else { $snmpOn = $false }
 $cfg['snmp'] = $snmpOn
+$cfg['profile'] = $profileName
+if (-not $cfg.Contains('test_mode')) { $cfg['test_mode'] = $false }
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $tapJson) | Out-Null
 # UTF-8 without a BOM: the Tap reads tap.json as JSON, and a BOM is not JSON
 [IO.File]::WriteAllText($tapJson, ($cfg | ConvertTo-Json -Depth 8), (New-Object Text.UTF8Encoding $false))
+Write-Host "OK Profile: $profileName (in $tapJson; install again with -Profile to change it and its firewall rule)"
 if ($snmpOn) { Write-Host "OK SNMP installed (UDP 161; the Discovery bay's SNMP tab)" } else { Write-Host '- SNMP not installed (install again with -Snmp to add it)' }
 
 # ipMXL-67-30-gst (optional): GStreamer runs the twin transmitters and the gst receivers.
@@ -88,11 +124,17 @@ if ($gst) {
 }
 
 # Firewall + browser policy: both need administrator rights, so one elevated PowerShell does both.
+# Every Tap rule ('Ward-Beck Audio Tap*', any profile) goes first, so a profile change leaves no stale rule.
+switch ($profileName) {
+  'local' { $fwRule = '' }
+  'listen' { $fwRule = "New-NetFirewallRule -DisplayName 'Ward-Beck Audio Tap UDP' -Direction Inbound -Program '$exe' -Protocol UDP -LocalPort '319','320','5353','9875','5004-65535' -Action Allow -Profile Private,Domain | Out-Null" }
+  default { $fwRule = "New-NetFirewallRule -DisplayName 'Ward-Beck Audio Tap' -Direction Inbound -Program '$exe' -Action Allow -Profile Private,Domain | Out-Null" }
+}
 $sites = @('https://[*.]wbsps.ca', 'https://[*.]ward-beck.ca', 'https://[*.]ward-beck.com', 'https://wardbecksystems.github.io', 'https://[*.]apk.audio', 'https://[*.]like.audio', 'https://[*.]mccurdyradio.com', 'https://[*.]mccurdyradio.ca', 'https://[*.]mediaexchangelayer.com')
 $admin = @"
 `$ErrorActionPreference = 'Stop'
-Get-NetFirewallRule -DisplayName 'Ward-Beck Audio Tap' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
-New-NetFirewallRule -DisplayName 'Ward-Beck Audio Tap' -Direction Inbound -Program '$exe' -Action Allow -Profile Private,Domain | Out-Null
+Get-NetFirewallRule -DisplayName 'Ward-Beck Audio Tap*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+$fwRule
 foreach (`$k in 'HKLM:\SOFTWARE\Policies\Google\Chrome\LocalNetworkAccessAllowedForUrls', 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\LocalNetworkAccessAllowedForUrls') {
   New-Item -Force -Path `$k | Out-Null
   `$i = 1; foreach (`$s in '$($sites -join "','")') { New-ItemProperty -Force -Path `$k -Name "`$i" -Value `$s -PropertyType String | Out-Null; `$i++ }
@@ -102,7 +144,7 @@ try {
   $p = Start-Process powershell -Verb RunAs -Wait -PassThru -WindowStyle Hidden `
     -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($admin))
   if ($p.ExitCode -eq 0) {
-    Write-Host 'OK Firewall open for the Tap; Chrome and Edge allow the Ward-Beck sites to reach it (restart the browser)'
+    Write-Host "OK Firewall for the Tap: $(if ($profileName -eq 'local') { 'no rule (local only)' } elseif ($profileName -eq 'listen') { 'UDP in only (listen)' } else { 'open (full)' }); Chrome and Edge allow the Ward-Beck sites to reach it (restart the browser)"
   } else { throw "exit $($p.ExitCode)" }
 } catch {
   Write-Host '- Firewall / browser policy not set (administrator declined): Windows Firewall and Chrome each ask once, choose Allow'

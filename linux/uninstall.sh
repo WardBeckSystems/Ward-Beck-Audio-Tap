@@ -1,8 +1,19 @@
 #!/usr/bin/env bash
 # Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 # Uninstaller for Ward-Beck Audio Tab.
+#   ward-beck-audio-tab-uninstall           removes the Tap and its firewall rules (every profile's); tap.json stays
+#   ward-beck-audio-tab-uninstall --purge   the same, and tap.json too (profile, TEST MODE, SNMP choice)
 
 set -euo pipefail
+
+PURGE=0
+for a in "$@"; do
+  case "$a" in
+    --purge) PURGE=1 ;;
+    -h|--help) sed -n '3,5p' "$0"; exit 0 ;;
+    *) echo "✘ unknown option: $a (--purge)"; exit 1 ;;
+  esac
+done
 
 BIN_DIR="$HOME/.local/bin"
 SERVICE_DIR="$HOME/.config/systemd/user"
@@ -36,7 +47,8 @@ if command -v ufw >/dev/null; then
     | while read -r n; do sudo -n ufw --force delete "$n" >/dev/null 2>&1; done || true
 fi
 if command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then
-  for p in 319/udp 320/udp 5353/udp 9875/udp 9010/tcp 9011/tcp 161/udp; do sudo -n firewall-cmd --permanent --remove-port="$p" >/dev/null 2>&1 || true; done
+  # every profile's ports (tap_fw_all in tap-profile.sh: host/tests/install-profile.sh checks this list matches)
+  for p in 319/udp 320/udp 5353/udp 9875/udp 9010/tcp 9011/tcp 161/udp 8010/tcp 8011/tcp 5000/tcp 9600-9602/tcp 9699/tcp; do sudo -n firewall-cmd --permanent --remove-port="$p" >/dev/null 2>&1 || true; done
   sudo -n firewall-cmd --permanent --remove-rich-rule='rule family=ipv4 destination address=224.0.0.0/4 port port=5004-65535 protocol=udp accept' >/dev/null 2>&1 || true
   sudo -n firewall-cmd --reload >/dev/null 2>&1 || true
 fi
@@ -50,6 +62,13 @@ systemctl --user disable --now xtm-audio-bridge.service 2>/dev/null || true
 rm -f "$SERVICE_DIR/xtm-audio-bridge.service"
 rm -rf "$DATA_DIR/site" "$DATA_DIR/site.new" "$DATA_DIR/site.prev" "$SERVICE_DIR/ward-beck-audio-tab.service.d"
 rmdir "$DATA_DIR" 2>/dev/null || true
+TAP_JSON="${XDG_CONFIG_HOME:-$HOME/.config}/ward-beck-audio-tap/tap.json"
+if [ "$PURGE" = 1 ]; then
+  rm -f "$TAP_JSON"; rmdir "$(dirname "$TAP_JSON")" 2>/dev/null || true
+  echo "✔ tap.json removed (--purge)"
+elif [ -f "$TAP_JSON" ]; then
+  echo "• Kept $TAP_JSON (the profile for a reinstall; --purge removes it)"
+fi
 systemctl --user daemon-reload 2>/dev/null || true
 
 echo "✔ Ward-Beck Audio Tab uninstalled and hardware audio restored."

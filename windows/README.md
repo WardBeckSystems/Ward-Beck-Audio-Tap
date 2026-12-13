@@ -7,6 +7,12 @@
 2. Right-click `install.ps1` › **Run with PowerShell**.
 3. Accept the one administrator prompt: it opens Windows Firewall for the Tap (Private and Domain networks: SAP, PTP, AES67, RTSP) and sets a Chrome / Edge policy so xtm.wbsps.ca and ward-beck.ca may reach the Tap on localhost (Chrome's Local Network Access). Declined: Windows Firewall and Chrome each ask once; choose Allow.
 
+**Profile** (`-Profile listen|local|full`, [docs/INSTALL-PROFILES.md](../docs/INSTALL-PROFILES.md) §2): a new install asks with a
+menu, with no default (without a console, `-Profile` is required); an upgrade keeps the profile in
+`%APPDATA%\Ward-Beck Audio Tap\tap.json`. The firewall follows it: `local` no rule; `listen` inbound UDP only
+(319, 320, 5353, 9875, 5004-65535: rule "Ward-Beck Audio Tap UDP"); `full` the program rule as before. Lab is Linux
+only. `uninstall.ps1` removes every `Ward-Beck Audio Tap*` rule and keeps `tap.json`; `-Purge` removes it too.
+
 The Tap installs to `%LOCALAPPDATA%\Ward-Beck\Audio Tap` and starts at sign-in (Task Scheduler:
 "Ward-Beck Audio Tap").
 

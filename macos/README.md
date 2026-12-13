@@ -14,6 +14,12 @@ bash install.sh        # installs for this user and starts at login (LaunchAgent
 carries the XTM in `site/`; `install.sh` puts it beside the Tap and opens http://localhost:8467/ (the Tap's own page:
 http://localhost:8467/tap). `--site` / `--no-site` choose by hand; `uninstall.sh` removes it.
 
+**Profile** (`--profile listen|local|full`, [docs/INSTALL-PROFILES.md](../docs/INSTALL-PROFILES.md) §2): a new install asks with a
+menu, with no default (without a terminal, `--profile` is required); an upgrade keeps the profile in
+`~/Library/Application Support/Ward-Beck Audio Tap/tap.json`. The macOS firewall works per application only: `local`
+blocks the Tap, `listen` and `full` allow it. It cannot open "UDP in only", so in `listen` the Tap's own profile gate is
+what keeps it from sending or announcing. Lab is Linux only. `uninstall.sh --purge` also removes `tap.json`.
+
 **Preview:** the core runs (web app API, MXL rings, generators, AES67, SAP/NMOS/PTP/NTP, logging);
 capturing system audio through a Core Audio process tap is still being written. When it lands,
 macOS will ask once for permission to record system audio.

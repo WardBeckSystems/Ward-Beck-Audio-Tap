@@ -70,7 +70,11 @@ COPY --from=build /src/target/release/ward-beck-audio-tab /usr/local/bin/ward-be
 COPY LICENSE README.md /opt/wbs-tap/
 
 # Headless: never try to open a browser inside the container.
+# WBS_PROFILE: the install profile (listen | local | full | lab; docs/INSTALL-PROFILES.md §2). A container has no
+# installer to ask, so it is full unless `docker run -e WBS_PROFILE=listen` (or compose) says otherwise. The Tap reads
+# --profile > WBS_PROFILE > tap.json.
 ENV WBS_NO_BROWSER=1 \
+    WBS_PROFILE=full \
     WBS_PORT=8467 \
     XDG_RUNTIME_DIR=/run/user/1000
 
