@@ -31,7 +31,7 @@ use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use wbs_plugin::services;
 
 /// The number of readings kept for each flow (one each second: two hours). Why: the history must have a limit.
@@ -42,6 +42,12 @@ const TICK: Duration = Duration::from_millis(100);
 /// Gives the Unix time in milliseconds. Why: the readings and the history carry this time.
 fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+/// Tells if `ms` milliseconds or more went by since `last` (no `last`: yes).
+/// Why: the watch paces its reads with the monotonic clock; a step of the wall clock (NTP) must not stop or rush them.
+fn due(last: Option<Instant>, now: Instant, ms: u64) -> bool {
+    last.is_none_or(|l| now.saturating_duration_since(l) >= Duration::from_millis(ms))
 }
 
 /// One watched flow: its status, its last reading, its history (time, BPM, confidence) and its stop flag.
@@ -177,7 +183,7 @@ pub fn watch(flow_id: &str) -> Result<String, String> {
         .spawn(move || {
             let mut det = Detector::new(first.sample_rate);
             let mut cursor = first.cursor;
-            let (mut last_read, mut last_kept, mut idle) = (0u64, 0u64, 0u32);
+            let (mut last_read, mut last_kept, mut idle) = (None::<Instant>, None::<Instant>, 0u32);
             while !stop_flag.load(Ordering::SeqCst) && !wbs_common::shutdown_flag().load(Ordering::SeqCst) {
                 std::thread::sleep(TICK);
                 let Some(c) = pcm(&flow, cursor) else {
@@ -197,15 +203,17 @@ pub fn watch(flow_id: &str) -> Result<String, String> {
                     det = Detector::new(c.sample_rate);
                 }
                 det.push(&mono(&c));
-                let t = now_ms();
-                if t - last_read < 500 {
+                // Pace with the monotonic clock; the wall clock is only the time stamp.
+                let mono_now = Instant::now();
+                if !due(last_read, mono_now, 500) {
                     continue;
                 }
-                last_read = t;
+                last_read = Some(mono_now);
+                let t = now_ms();
                 let r = det.reading();
-                let keep = t - last_kept >= 1000;
+                let keep = due(last_kept, mono_now, 1000);
                 if keep {
-                    last_kept = t;
+                    last_kept = Some(mono_now);
                 }
                 with(&flow, |w| {
                     w.status = match r {
@@ -232,6 +240,17 @@ pub fn watch(flow_id: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Checks the pacing: due at first, not before the time, due after it, and no panic when `last` is after `now`.
+    #[test]
+    fn due_paces_without_panic() {
+        let t0 = Instant::now();
+        assert!(due(None, t0, 500));
+        assert!(!due(Some(t0), t0 + Duration::from_millis(499), 500));
+        assert!(due(Some(t0), t0 + Duration::from_millis(500), 500));
+        let later = t0 + Duration::from_secs(10);
+        assert!(!due(Some(later), t0, 500));
+    }
 
     /// Checks that there is one device for each watched flow.
     #[test]
