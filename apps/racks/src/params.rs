@@ -56,6 +56,11 @@ fn known(model: &str, key: &str) -> Option<Known> {
         ("AEC-1", "key_ms") => Num("KEY DELAY", 0.0, 1000.0, "ms", 1.0),
         ("AEC-1", "tail_ms") => Num("TAIL", 20.0, 1000.0, "ms", 1.0),
         ("AEC-1", "reset") => Action("RESET"),
+        ("M401F", "depth_db") => Num("DEPTH", 6.0, 18.0, "dB", 0.5),
+        ("M401F", "width") => Num("WIDTH", 10.0, 80.0, "1/oct", 1.0),
+        ("M401F", "sens_db") => Num("SENS", 6.0, 24.0, "dB", 0.5),
+        ("M401F", "setup") => Bool("SETUP"),
+        ("M401F", "clear") => Action("CLEAR"),
         _ => return None,
     })
 }
