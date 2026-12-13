@@ -41,7 +41,7 @@ pub(crate) fn ensure_sap_thread(st: &mut State) {
     if st.sap_thread.as_ref().map(|h| !h.is_finished()).unwrap_or(false) {
         return;
     }
-    st.sap_thread = Some(std::thread::spawn(|| loop {
+    st.sap_thread = Some(wbs_common::spawn_named("aes67-sap", || loop {
         let live: Vec<(String, u32, String)> = {
             let st = state().lock().unwrap();
             st.txs

@@ -338,7 +338,7 @@ impl MxlEngine {
 
         if !alive(&inner.bridge_thread) {
             let i = inner.clone();
-            *inner.bridge_thread.lock().unwrap() = Some(std::thread::spawn(move || i.edge_bridge_worker()));
+            *inner.bridge_thread.lock().unwrap() = Some(wbs_common::spawn_named("mxl-bridge", move || i.edge_bridge_worker()));
         }
         for (name, on) in self.generators_enabled() {
             if on {
@@ -347,7 +347,7 @@ impl MxlEngine {
         }
         if !alive(&inner.meter_thread) {
             let i = inner.clone();
-            *inner.meter_thread.lock().unwrap() = Some(std::thread::spawn(move || i.meter_worker()));
+            *inner.meter_thread.lock().unwrap() = Some(wbs_common::spawn_named("mxl-meter", move || i.meter_worker()));
         }
         spitters::on_engine_start(&inner.base, &inner.domain_id);
     }
@@ -398,9 +398,9 @@ impl MxlEngine {
         }
         let i = inner.clone();
         let h = if name == "tone" {
-            std::thread::spawn(move || i.tone_worker())
+            wbs_common::spawn_named("mxl-tone", move || i.tone_worker())
         } else {
-            std::thread::spawn(move || i.bit_spitter_worker())
+            wbs_common::spawn_named("mxl-bitspitter", move || i.bit_spitter_worker())
         };
         *slot.lock().unwrap() = Some(h);
     }

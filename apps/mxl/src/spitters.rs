@@ -343,7 +343,7 @@ impl SpitterOut {
         }
         self.run.store(true, Ordering::Release);
         let me = self.clone();
-        *slot = Some(std::thread::spawn(move || me.worker()));
+        *slot = Some(wbs_common::spawn_named("mxl-spitter", move || me.worker()));
     }
 
     /// Stops the worker and waits for it. Why: a stop and the engine stop use it.

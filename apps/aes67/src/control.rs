@@ -125,7 +125,7 @@ pub(crate) fn start_tx(st: &mut State, i: usize) {
         impair: t.impair.clone(),
     };
     let (spec, g) = (t.spec.clone(), t.group);
-    t.thread = Some(std::thread::spawn(move || sender(spec, g, c)));
+    t.thread = Some(wbs_common::spawn_named("aes67-tx", move || sender(spec, g, c)));
     let s = &t.spec;
     println!(
         "[AES67] TX {} -> {}:{} (L24/{}/{} {} ms, {})",

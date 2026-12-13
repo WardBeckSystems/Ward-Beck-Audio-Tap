@@ -10,7 +10,6 @@ use crate::{bitbuddy_config, d, kill_pid, py};
 use serde_json::{json, Map, Value};
 use std::io::Write;
 use std::sync::{Mutex, MutexGuard};
-use std::thread;
 use wbs_common::{dry_run, guard};
 use wbs_generators::spitter::{SpitterFile, SpitterParams, SpitterSynth};
 use wbs_plugin::services;
@@ -30,7 +29,7 @@ pub fn start_bit_buddy(cfg: Map<String, Value>) -> Result<(), String> {
         m.insert("sample_rate".into(), json!(sr));
         d().bb_config = m;
     }
-    thread::spawn(bitbuddy_worker);
+    wbs_common::spawn_named("bitbuddy", bitbuddy_worker);
     Ok(())
 }
 

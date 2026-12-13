@@ -83,7 +83,7 @@ fn self_test() -> ! {
 ///
 /// Why: a Tap started from the desktop shows its interface at once.
 fn launch_browser(url: String, delay: Duration) {
-    std::thread::spawn(move || {
+    wbs_common::spawn_named("browser-open", move || {
         std::thread::sleep(delay);
         if std::env::var_os("DISPLAY").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none() {
             return;
@@ -95,7 +95,7 @@ fn launch_browser(url: String, delay: Duration) {
             .stderr(Stdio::null())
             .spawn()
             .map(|mut c| {
-                std::thread::spawn(move || {
+                wbs_common::spawn_named("browser-wait", move || {
                     let _ = c.wait();
                 })
             });
@@ -114,7 +114,7 @@ fn install_signal_handlers() {
             eprintln!("[WARN] signal handler {sig} not installed: {e}");
         }
     }
-    std::thread::spawn(move || loop {
+    wbs_common::spawn_named("signals", move || loop {
         if hit.load(Ordering::SeqCst) {
             util::shutdown_flag().store(true, Ordering::SeqCst);
             services::patchbay().abandon_ship();
@@ -137,7 +137,7 @@ fn install_signal_handlers() {
             return;
         }
     };
-    std::thread::spawn(move || {
+    wbs_common::spawn_named("signals", move || {
         if signals.forever().next().is_some() {
             util::shutdown_flag().store(true, Ordering::SeqCst);
             services::patchbay().abandon_ship();
@@ -172,7 +172,7 @@ fn main() {
     install_signal_handlers();
     // The start-up text of each plugin (the banner of the diagnostics).
     wbs_plugin::boot_all();
-    std::thread::spawn(wbs_log::client_summary_loop);
+    wbs_common::spawn_named("log-summary", wbs_log::client_summary_loop);
     let names: Vec<&str> = wbs_plugin::plugins().iter().map(|p| p.name()).collect();
     wbs_log::info("start", &format!("plugins: {}", names.join(" ")));
     // Work only while something needs the Tap (a page, a LOGIC program, a transmitter on). WBS_IDLE_SECS=0 disables this.
@@ -202,7 +202,7 @@ fn main() {
         }
     };
     // The port answers now. The applications start behind it. A route waits on the state lock until they have started.
-    std::thread::spawn(wbs_plugin::start_all);
+    wbs_common::spawn_named("start-all", wbs_plugin::start_all);
     println!(
         "[WARD BECK TAP] HTML Router & Multi-Source VU Bridge running at: http://127.0.0.1:{}",
         util::port()

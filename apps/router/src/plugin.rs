@@ -52,7 +52,7 @@ pub fn plug() {
     wbs_plugin::services::provide_router(Box::new(RouterPlugin));
     wbs_plugin::path::provide(hop);
     // The outputs are written when the MXL engine is up.
-    std::thread::spawn(|| {
+    wbs_common::spawn_named("router-start", || {
         std::thread::sleep(std::time::Duration::from_secs(3));
         crate::start();
     });

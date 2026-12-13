@@ -84,7 +84,7 @@ pub fn plug() {
     crate::params::declare_models();
     wbs_plugin::path::provide(hop);
     // The racks' modules receive again when the MXL engine is up.
-    std::thread::spawn(|| {
+    wbs_plugin::spawn_named("racks-start", || {
         std::thread::sleep(std::time::Duration::from_secs(3));
         crate::start();
     });

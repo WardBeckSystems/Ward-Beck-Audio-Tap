@@ -208,8 +208,8 @@ impl Plugin for Patchbay {
     fn start(&self) {
         println!("[WARD BECK TAP] Initializing virtual buses, multi-source meters, and signal tap point...");
         tap::full_restart();
-        std::thread::spawn(tap::meter_reader_loop);
-        std::thread::spawn(tap::client_watchdog_loop);
+        wbs_common::spawn_named("patch-meters", tap::meter_reader_loop);
+        wbs_common::spawn_named("patch-watchdog", tap::client_watchdog_loop);
     }
 
     /// Answers the patchbay's GETs: /api/status, /api/version, /api/bitbuddy and /api/test_tone. Others: None.

@@ -332,7 +332,7 @@ impl ArpOut {
         }
         self.run.store(true, Ordering::Release);
         let me = self.clone();
-        *slot = Some(std::thread::spawn(move || me.worker()));
+        *slot = Some(wbs_common::spawn_named("mxl-arpeggio", move || me.worker()));
     }
 
     /// Stops the worker and waits for it. Why: the hooks and the POST stop the song.

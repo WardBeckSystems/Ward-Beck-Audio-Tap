@@ -22,12 +22,16 @@ pub mod pactl;
 /// The install profile and its gates (listen / local / full / lab), `tap.json`, `--profile`, `WBS_PROFILE`.
 pub mod profile;
 
+/// The named thread (`spawn_named`): each thread starts with a name `<module>-<job>`, for the CM444 SPREAD.
+pub mod thread;
+
 /// The site (an XTM `dist/`) that the Tap serves: `--site`, `WBS_SITE`, `site/` beside the binary, `site-version.json`.
 pub mod site;
 
 pub use clock::{current_tai_ns, now_f64, TAI_OFFSET_SEC};
 pub use cmd::{run_cmd, run_cmd_full, which};
 pub use lock::{state_lock, RLock, RLockGuard};
+pub use thread::spawn_named;
 
 /// Gives the HTTP port (Python: PORT = 8467). WBS_PORT changes it, for a test Tap beside the real one.
 /// Why: the host binds it, and the plugins write it in their URLs.

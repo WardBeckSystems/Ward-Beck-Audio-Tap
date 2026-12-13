@@ -50,13 +50,13 @@ fn rtsp_listening() -> Option<u16> {
         let port = rtsp_port();
         match TcpListener::bind(("0.0.0.0", port)) {
             Ok(l) => {
-                std::thread::spawn(move || {
+                wbs_common::spawn_named("aes67-rtsp", move || {
                     for c in l.incoming().flatten() {
                         // Quiet again (the profile changed live): the port stays bound, but no client gets an answer.
                         if no_bonjour() {
                             continue;
                         }
-                        std::thread::spawn(move || rtsp_conn(c));
+                        wbs_common::spawn_named("aes67-rtsp-c", move || rtsp_conn(c));
                     }
                 });
                 println!("[AES67] RTSP on :{port} (Bonjour {MDNS_TYPE})");

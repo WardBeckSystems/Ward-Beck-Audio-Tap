@@ -62,7 +62,7 @@ pub(crate) fn start_generator(inner: &Arc<Inner>, name: &str) {
         return;
     }
     let i = inner.clone();
-    *inner.multi.threads[k].lock().unwrap() = Some(std::thread::spawn(move || worker(i, k)));
+    *inner.multi.threads[k].lock().unwrap() = Some(wbs_common::spawn_named(&format!("mxl-multi-{}", k + 1), move || worker(i, k)));
 }
 
 /// Stops both 8-channel generators and silences their rings. Gives the ids of the cleared flows.

@@ -29,14 +29,14 @@ pub fn run_cmd(args: &[&str]) -> (i32, String, String) {
     };
     let mut so = child.stdout.take();
     let mut se = child.stderr.take();
-    let ro = thread::spawn(move || {
+    let ro = crate::spawn_named("pactl-out", move || {
         let mut b = Vec::new();
         if let Some(s) = so.as_mut() {
             let _ = s.read_to_end(&mut b);
         }
         b
     });
-    let re = thread::spawn(move || {
+    let re = crate::spawn_named("pactl-err", move || {
         let mut b = Vec::new();
         if let Some(s) = se.as_mut() {
             let _ = s.read_to_end(&mut b);

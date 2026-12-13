@@ -33,7 +33,7 @@ pub fn run_cmd_full(args: &[&str], timeout: Duration) -> Option<(String, i32)> {
         }
     };
     let mut stdout = child.stdout.take()?;
-    let reader = std::thread::spawn(move || {
+    let reader = crate::spawn_named("cmd-out", move || {
         let mut buf = Vec::new();
         let _ = stdout.read_to_end(&mut buf);
         buf

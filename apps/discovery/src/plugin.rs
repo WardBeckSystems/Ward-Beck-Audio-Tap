@@ -94,7 +94,7 @@ pub fn plug() {
     services::provide_discovery(Box::new(Discovery));
     // The NMOS node is up from the start, so the console's flows and routes are on NMOS without a wrap. The wait of
     // 5 s lets the MXL engine and the router start first.
-    std::thread::spawn(|| {
+    wbs_common::spawn_named("discovery-start", || {
         std::thread::sleep(std::time::Duration::from_secs(5));
         if !crate::announce_off() {
             crate::nmos::serving();

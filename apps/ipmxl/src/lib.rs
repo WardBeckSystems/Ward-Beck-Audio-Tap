@@ -110,7 +110,7 @@ fn spawn(label: &str, args: Vec<String>, tx: bool) -> Result<GstPipe, String> {
     let tail = Arc::new(Mutex::new(String::new()));
     if let Some(err) = child.stderr.take() {
         let (tail, label) = (tail.clone(), label.to_string());
-        std::thread::spawn(move || {
+        wbs_common::spawn_named("ipmxl-stderr", move || {
             for line in BufReader::new(err).lines().map_while(Result::ok) {
                 let line = line.trim().to_string();
                 // 9 or more channels have no speaker positions. GStreamer says so one time. It is not an error.

@@ -66,7 +66,7 @@ pub fn power(on: bool) -> Result<Value, String> {
         s.state = if on { "starting" } else { "stopping" };
         s.log.clear();
     }
-    std::thread::spawn(move || {
+    wbs_common::spawn_named("cbc-stack", move || {
         let mut cmd = if on {
             let mut c = Command::new("bash");
             c.arg(d.join("start-mxl-demo.sh"));
@@ -81,7 +81,7 @@ pub fn power(on: bool) -> Result<Value, String> {
             Err(e) => { say(format!("could not run: {e}")); "error" }
             Ok(mut child) => {
                 // Read stderr (the progress of docker) on its own thread, and stdout on this thread.
-                let err = child.stderr.take().map(|e| std::thread::spawn(move || BufReader::new(e).lines().map_while(Result::ok).for_each(say)));
+                let err = child.stderr.take().map(|e| wbs_common::spawn_named("cbc-stderr", move || BufReader::new(e).lines().map_while(Result::ok).for_each(say)));
                 if let Some(o) = child.stdout.take() { BufReader::new(o).lines().map_while(Result::ok).for_each(say); }
                 if let Some(t) = err { let _ = t.join(); }
                 match child.wait() {

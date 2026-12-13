@@ -23,7 +23,7 @@ impl Plugin for Nmos {
     }
     /// Starts the discovery loop. Why: the registries must fill with no page open.
     fn start(&self) {
-        std::thread::spawn(crate::nmos_discovery_loop);
+        wbs_common::spawn_named("nmos-disc", crate::nmos_discovery_loop);
     }
     /// Answers GET /api/nmos: the count and the nodes. Why: the XTM lists the NMOS nodes.
     fn get(&self, path: &str, _query: &str) -> Option<RouteResult> {

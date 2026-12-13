@@ -9,7 +9,6 @@ use crate::{d, kill_pid, py, REFS};
 use serde_json::{json, Map, Value};
 use std::io::Write;
 use std::process::{Command, Stdio};
-use std::thread;
 use wbs_common::{dry_run, guard};
 use wbs_plugin::services;
 
@@ -169,7 +168,7 @@ fn restart_monitor() {
         g.refs.iter().filter(|r| r.active && r.listen).map(|r| r.spec.clone()).collect()
     };
     if !specs.is_empty() {
-        thread::spawn(move || tone_stream_worker(specs));
+        wbs_common::spawn_named("patch-tone", move || tone_stream_worker(specs));
     }
 }
 

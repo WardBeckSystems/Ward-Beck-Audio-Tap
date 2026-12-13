@@ -18,8 +18,8 @@ impl Plugin for Ntp {
     }
     /// Starts the receipts thread and the standby probe thread. Why: the NTP log must fill with no page open.
     fn start(&self) {
-        std::thread::spawn(crate::receipts_loop);
-        std::thread::spawn(crate::probes_loop);
+        wbs_common::spawn_named("ntp-receipts", crate::receipts_loop);
+        wbs_common::spawn_named("ntp-probes", crate::probes_loop);
     }
     /// Answers GET /api/ntp. Why: the Timing tab polls it.
     fn get(&self, path: &str, _query: &str) -> Option<RouteResult> {

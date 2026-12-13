@@ -332,9 +332,9 @@ pub fn serving() -> Option<u16> {
                     })
                     .ok();
                 wbs_log::info("Discovery", &format!("NMOS node on :{p} (IS-04 v1.3, IS-05 v1.1, read only)"));
-                std::thread::Builder::new().name("discovery-nmos-registrar".into()).spawn(registrar).ok();
+                std::thread::Builder::new().name("disc-nmos-reg".into()).spawn(registrar).ok();
                 for ty in REGISTRY_TYPES {
-                    std::thread::Builder::new().name("discovery-nmos-registries".into()).spawn(move || browse_registries(ty)).ok();
+                    std::thread::Builder::new().name("disc-nmos-regs".into()).spawn(move || browse_registries(ty)).ok();
                 }
                 Some(p)
             }

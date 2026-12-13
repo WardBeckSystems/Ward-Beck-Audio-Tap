@@ -21,7 +21,7 @@ impl Plugin for Ipmxl {
     /// Runs the first probe in the background. Why: the host starts each plugin.
     fn start(&self) {
         // Probe one time in the background, so that the first stream does not wait for the probe.
-        std::thread::spawn(|| {
+        wbs_common::spawn_named("ipmxl-probe", || {
             crate::probe();
         });
     }

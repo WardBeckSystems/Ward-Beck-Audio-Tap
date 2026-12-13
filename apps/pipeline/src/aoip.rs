@@ -117,7 +117,7 @@ pub fn inspect_aoip(use_cache: bool) -> Value {
             if non_empty {
                 static LOOKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
                 if !LOOKING.swap(true, std::sync::atomic::Ordering::AcqRel) {
-                    std::thread::spawn(|| {
+                    wbs_common::spawn_named("pipeline-aoip", || {
                         inspect_aoip(false);
                         LOOKING.store(false, std::sync::atomic::Ordering::Release);
                     });

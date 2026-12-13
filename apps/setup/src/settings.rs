@@ -53,7 +53,7 @@ pub(crate) fn restore(d: &Map<String, Value>) -> Result<Value, String> {
     wbs_log::info("settings", &format!("restored {} state files: {}", wrote.len(), wrote.join(" ")));
     let restart = d.get("restart").and_then(Value::as_bool).unwrap_or(true);
     if restart {
-        std::thread::spawn(|| {
+        wbs_common::spawn_named("relaunch", || {
             std::thread::sleep(std::time::Duration::from_millis(600));
             relaunch();
         });

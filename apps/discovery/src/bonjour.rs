@@ -22,7 +22,7 @@ pub(crate) fn mdns() -> Option<&'static ServiceDaemon> {
         match ServiceDaemon::new() {
             Ok(d) => {
                 if let Ok(rx) = d.monitor() {
-                    std::thread::Builder::new().name("discovery-mdns-names".into()).spawn(move || name_watch(rx)).ok();
+                    std::thread::Builder::new().name("disc-mdns-names".into()).spawn(move || name_watch(rx)).ok();
                 }
                 Some(d)
             }
@@ -122,7 +122,7 @@ pub(crate) fn browser(ty: &'static str, protocol: &'static str) {
                 }
                 // Get a RAVENNA session's SDP by RTSP DESCRIBE, outside the lock.
                 if let Some(url) = rtsp {
-                    std::thread::spawn(move || {
+                    wbs_common::spawn_named("disc-describe", move || {
                         let r = sdp::describe(&url, Duration::from_secs(3));
                         let mut st = state();
                         let msg = match (&r, st.wild.iter_mut().find(|w| w.key == key)) {

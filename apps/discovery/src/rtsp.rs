@@ -26,14 +26,14 @@ pub(crate) fn rtsp_listening() -> Option<u16> {
         let port = rtsp_port();
         match TcpListener::bind(("0.0.0.0", port)) {
             Ok(l) => {
-                std::thread::spawn(move || {
+                wbs_common::spawn_named("discovery-rtsp", move || {
                     for c in l.incoming().flatten() {
                         // Quiet again (the profile changed while the Tap runs): the port stays bound, and the responder
                         // answers no one.
                         if quiet() {
                             continue;
                         }
-                        std::thread::spawn(move || rtsp_conn(c));
+                        wbs_common::spawn_named("disc-rtsp-c", move || rtsp_conn(c));
                     }
                 });
                 wbs_log::info("Discovery", &format!("RTSP on :{port} for wrapped streams"));

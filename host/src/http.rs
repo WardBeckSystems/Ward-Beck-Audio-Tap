@@ -204,7 +204,7 @@ pub(crate) fn handle(conn: &mut Conn, rq: Req, _panel: Option<&'static str>) -> 
             if path == "/api/abandon" {
                 send(conn, &rq, Reply::Empty(200));
                 shutdown_flag().store(true, std::sync::atomic::Ordering::SeqCst);
-                std::thread::spawn(shutdown_sequence);
+                wbs_common::spawn_named("shutdown", shutdown_sequence);
                 return Next::Close;
             }
             // Audio from the page: the browser tab into the router (user, 2026-12-09: "i cant seem to route the browser

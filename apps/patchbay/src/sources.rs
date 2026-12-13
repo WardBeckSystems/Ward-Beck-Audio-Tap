@@ -415,7 +415,7 @@ pub fn refresh_sources() {
         let alive = g.source_threads.get(&s_name).map(|h| !h.is_finished()).unwrap_or(false);
         if !alive {
             let n = s_name.clone();
-            let h = thread::spawn(move || source_meter_worker(n));
+            let h = wbs_common::spawn_named("src-meter", move || source_meter_worker(n));
             g.source_threads.insert(s_name, h);
         }
     }
