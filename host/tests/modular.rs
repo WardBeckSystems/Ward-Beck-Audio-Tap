@@ -125,3 +125,65 @@ fn no_build_script_reads_another_crate() {
     bad.retain(|d| !d.ends_with("/host"));
     assert!(bad.is_empty(), "a build step reads only its own crate:\n  {}", bad.join("\n  "));
 }
+
+/// The graphics crates that must never be in the Tap's build. Why: GPU audit 1.3 (Tap #32): wgpu is ~110 crates and its
+/// own lock file; utils/gpu stays experimental and out of the workspace (Cargo.toml `exclude`, docs/GPU.md).
+const NO_GRAPHICS: [&str; 6] = ["wgpu", "wgpu-core", "wgpu-hal", "ash", "metal", "naga"];
+
+/// Fails when a graphics library (wgpu and its backends) is in the workspace's resolve, with every feature on, naming the
+/// workspace crate that pulls it in and the path to it. Why: the Tap is an audio server; a GPU stack in its build is
+/// a cost nobody chose (GPU audit 1.3).
+#[test]
+fn no_graphics_library_in_the_build() {
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    let out = std::process::Command::new(cargo)
+        .current_dir(root())
+        .args(["metadata", "--format-version", "1", "--all-features"])
+        .output()
+        .expect("cargo metadata runs");
+    assert!(out.status.success(), "cargo metadata failed:\n{}", String::from_utf8_lossy(&out.stderr));
+    let meta: serde_json::Value = serde_json::from_slice(&out.stdout).expect("cargo metadata gives JSON");
+    let name_of: BTreeMap<&str, &str> = meta["packages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| (p["id"].as_str().unwrap(), p["name"].as_str().unwrap()))
+        .collect();
+    let deps: BTreeMap<&str, Vec<&str>> = meta["resolve"]["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| (n["id"].as_str().unwrap(), n["dependencies"].as_array().unwrap().iter().filter_map(|d| d.as_str()).collect()))
+        .collect();
+    let members: Vec<&str> = meta["workspace_members"].as_array().unwrap().iter().filter_map(|m| m.as_str()).collect();
+    let mut bad = Vec::new();
+    for m in &members {
+        // breadth first from the member, keeping each package's parent, so that the report shows the path
+        let mut parent: BTreeMap<&str, &str> = BTreeMap::new();
+        let mut queue = std::collections::VecDeque::from([*m]);
+        while let Some(id) = queue.pop_front() {
+            for d in deps.get(id).map(Vec::as_slice).unwrap_or(&[]) {
+                if *d == *m || parent.contains_key(d) {
+                    continue;
+                }
+                parent.insert(d, id);
+                if NO_GRAPHICS.contains(&name_of[d]) {
+                    let mut chain = vec![name_of[d]];
+                    let mut at = id;
+                    while at != *m {
+                        chain.push(name_of[at]);
+                        at = parent[at];
+                    }
+                    chain.push(name_of[*m]);
+                    chain.reverse();
+                    bad.push(format!("{} pulls in {} ({})", name_of[*m], name_of[d], chain.join(" -> ")));
+                } else if !members.contains(d) {
+                    queue.push_back(d);
+                }
+            }
+        }
+    }
+    bad.sort();
+    bad.dedup();
+    assert!(bad.is_empty(), "no graphics library in the Tap's build (utils/gpu stays out, docs/GPU.md):\n  {}", bad.join("\n  "));
+}
