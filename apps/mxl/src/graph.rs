@@ -3,7 +3,7 @@
 //!
 //! Why a separate file: the map and the signal path describe the flows. They are a different job from the routes
 //! (plugin.rs) and the data plane (service.rs). Users: plugin.rs (the /api/graph route, and `plug` gives `hop` to
-//! wbs_plugin::path).
+//! wbs_plugin::path). graph/racks.rs adds the flows of the other processes when the Tap runs one process per rack.
 
 use serde_json::{json, Value};
 use wbs_plugin::path::{Hop, Input};
@@ -11,6 +11,8 @@ use wbs_plugin::{json_reply, RouteResult};
 
 use crate::engine;
 use crate::plugin::rings_value;
+
+mod racks;
 
 /// Answers GET /api/graph: every flow that the TAP holds (its own, the test point, the receivers), with its live
 /// level and its hop, the edges between the flows, and the faults folded to their roots (faults.rs). The hop is what
@@ -20,11 +22,16 @@ use crate::plugin::rings_value;
 ///
 /// With `islands=1` it gives only the islands and the unrooted flows (`islands`).
 ///
-/// Why: XTM #25 (the map, then the islands and the fault folding).
+/// With one process per rack, the flows of the other processes come from the shared memory (graph/racks.rs), so
+/// the map has the same nodes as in one process.
+///
+/// Why: XTM #25 (the map, then the islands and the fault folding), XTM #107 (racks mode).
 pub(crate) fn graph(query: &str) -> RouteResult {
     // full= with no flow named: no min/max bins, only heads and meters.
     let rep = rings_value("bins=60&full=")?;
-    let flows = rep["flows"].as_array().cloned().unwrap_or_default();
+    let mut flows = rep["flows"].as_array().cloned().unwrap_or_default();
+    let others = racks::other_flows(&flows);
+    flows.extend(others);
     let (mut nodes, edges, n_flows, n_origins) = build(&flows, &wbs_plugin::path::hop);
     idle_by_inputs(&mut nodes, &edges);
     if query.split('&').any(|kv| kv == "islands=1" || kv == "islands=true") {
