@@ -177,7 +177,7 @@ impl Plugin for Mxl {
         Some(match p {
             "/api/mxl" => Ok(json_reply(&engine().get_telemetry())),
             "/api/mxl/rings" => rings(query),
-            "/api/graph" => graph(),
+            "/api/graph" => graph(query),
             "/api/bitspitters" => Ok(json_reply(&crate::spitters::status_all())),
             "/api/arpeggio" => Ok(json_reply(&crate::arpeggio::status())),
             p if spitter_size(p).is_some() => match crate::spitters::status(&spitter_size(p).unwrap()) {
