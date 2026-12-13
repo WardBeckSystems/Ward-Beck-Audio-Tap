@@ -109,3 +109,120 @@
 [submodule "modules/WebRTC.WBSps.ca"]
 	path = modules/WebRTC.WBSps.ca
 	url = https://github.com/WardBeckSystems/WebRTC.WBSps.ca.git
+[submodule "mxl-hands-on"]
+	path = mxl-hands-on
+	url = https://github.com/cbcrc/mxl-hands-on
+[submodule "Generators"]
+	path = Generators
+	url = https://github.com/WardBeckSystems/Ward-Beck-Generators.git
+[submodule "PTP"]
+	path = PTP
+	url = https://github.com/LikeDotAudio/APK.plugin.clock.PTP.git
+[submodule "Watermark"]
+	path = Watermark
+	url = https://github.com/WardBeckSystems/Ward-Beck-Watermark.git
+[submodule "modules/COMS.WBSps.ca"]
+	path = modules/COMS.WBSps.ca
+	url = https://github.com/WardBeckSystems/COMS.WBSps.ca.git
+[submodule "modules/Sprockets.WBSps.ca"]
+	path = modules/Sprockets.WBSps.ca
+	url = https://github.com/WardBeckSystems/Sprockets.WBSps.ca.git
+[submodule "modules/Cart-Library.WBSps.ca"]
+	path = modules/Cart-Library.WBSps.ca
+	url = https://github.com/WardBeckSystems/Cart-Library.WBSps.ca.git
+[submodule "modules/P160.WBSps.ca"]
+	path = modules/P160.WBSps.ca
+	url = https://github.com/WardBeckSystems/P160.WBSps.ca.git
+[submodule "modules/PreMix.WBSps.ca"]
+	path = modules/PreMix.WBSps.ca
+	url = https://github.com/WardBeckSystems/PreMix.WBSps.ca.git
+[submodule "modules/Faders.WBSps.ca"]
+	path = modules/Faders.WBSps.ca
+	url = https://github.com/WardBeckSystems/Faders.WBSps.ca.git
+[submodule "modules/LTC.WBSps.ca"]
+	path = modules/LTC.WBSps.ca
+	url = https://github.com/WardBeckSystems/LTC.WBSps.ca.git
+[submodule "modules/PLACE.STAGE.WBSps.ca"]
+	path = modules/PLACE.STAGE.WBSps.ca
+	url = https://github.com/WardBeckSystems/PLACE.STAGE.WBSps.ca.git
+[submodule "modules/Distribution.WBSps.ca"]
+	path = modules/Distribution.WBSps.ca
+	url = https://github.com/WardBeckSystems/Distribution.WBSps.ca.git
+[submodule "modules/Microcom-Simulator"]
+	path = modules/Microcom-Simulator
+	url = https://github.com/WardBeckSystems/Microcom-Simulator.git
+[submodule "modules/Monitor.WBSps.ca"]
+	path = modules/Monitor.WBSps.ca
+	url = https://github.com/WardBeckSystems/Monitor.WBSps.ca.git
+[submodule "modules/A566.WBSps.ca"]
+	path = modules/A566.WBSps.ca
+	url = https://github.com/WardBeckSystems/A566.WBSps.ca.git
+[submodule "modules/Statebase.WBSps.ca"]
+	path = modules/Statebase.WBSps.ca
+	url = https://github.com/WardBeckSystems/Statebase.WBSps.ca.git
+[submodule "modules/NMOS-IS-07.WBSps.ca"]
+	path = modules/NMOS-IS-07.WBSps.ca
+	url = https://github.com/WardBeckSystems/NMOS-IS-07.WBSps.ca.git
+[submodule "modules/NMOS-IS-12.WBSps.ca"]
+	path = modules/NMOS-IS-12.WBSps.ca
+	url = https://github.com/WardBeckSystems/NMOS-IS-12.WBSps.ca.git
+[submodule "modules/NMOS-IS-04.WBSps.ca"]
+	path = modules/NMOS-IS-04.WBSps.ca
+	url = https://github.com/WardBeckSystems/NMOS-IS-04.WBSps.ca.git
+[submodule "modules/NMOS-IS-05.WBSps.ca"]
+	path = modules/NMOS-IS-05.WBSps.ca
+	url = https://github.com/WardBeckSystems/NMOS-IS-05.WBSps.ca.git
+[submodule "modules/CLD.WBSps.ca"]
+	path = modules/CLD.WBSps.ca
+	url = https://github.com/WardBeckSystems/CLD.WBSps.ca.git
+[submodule "MXL-SDK"]
+	path = MXL-SDK
+	url = https://github.com/dmf-mxl/mxl.git
+[submodule "modules/ANC.WBSps.ca"]
+	path = modules/ANC.WBSps.ca
+	url = https://github.com/WardBeckSystems/ANC.WBSps.ca.git
+[submodule "modules/Timer.WBSps.ca"]
+	path = modules/Timer.WBSps.ca
+	url = https://github.com/WardBeckSystems/Timer.WBSps.ca.git
+[submodule "modules/SNMP.WBSps.ca"]
+	path = modules/SNMP.WBSps.ca
+	url = https://github.com/WardBeckSystems/SNMP.WBSps.ca.git
+[submodule "modules/Ember-Plus.WBSps.ca"]
+	path = modules/Ember-Plus.WBSps.ca
+	url = https://github.com/WardBeckSystems/Ember-Plus.WBSps.ca.git
+[submodule "modules/NMOS-BCP-008.WBSps.ca"]
+	path = modules/NMOS-BCP-008.WBSps.ca
+	url = https://github.com/WardBeckSystems/NMOS-BCP-008.WBSps.ca.git
+[submodule "modules/SMPTE-ST2138.WBSps.ca"]
+	path = modules/SMPTE-ST2138.WBSps.ca
+	url = https://github.com/WardBeckSystems/SMPTE-ST2138.WBSps.ca.git
+[submodule "modules/NDI.WBSps.ca"]
+	path = modules/NDI.WBSps.ca
+	url = https://github.com/WardBeckSystems/NDI.WBSps.ca.git
+[submodule "modules/MIDI.WBSps.ca"]
+	path = modules/MIDI.WBSps.ca
+	url = https://github.com/WardBeckSystems/MIDI.WBSps.ca.git
+[submodule "modules/Stream-Deck.WBSps.ca"]
+	path = modules/Stream-Deck.WBSps.ca
+	url = https://github.com/WardBeckSystems/Stream-Deck.WBSps.ca.git
+[submodule "modules/Computer.WBSps.ca"]
+	path = modules/Computer.WBSps.ca
+	url = https://github.com/WardBeckSystems/Computer.WBSps.ca.git
+[submodule "modules/Browser.WBSps.ca"]
+	path = modules/Browser.WBSps.ca
+	url = https://github.com/WardBeckSystems/Browser.WBSps.ca.git
+[submodule "modules/RPC.WBSps.ca"]
+	path = modules/RPC.WBSps.ca
+	url = https://github.com/WardBeckSystems/RPC.WBSps.ca.git
+[submodule "modules/MXL-Explorer.WBSps.ca"]
+	path = modules/MXL-Explorer.WBSps.ca
+	url = https://github.com/WardBeckSystems/MXL-Explorer.WBSps.ca.git
+[submodule "modules/WebRTC.WBSps.ca"]
+	path = modules/WebRTC.WBSps.ca
+	url = https://github.com/WardBeckSystems/WebRTC.WBSps.ca.git
+[submodule "modules/Variable-Filter.WBSps.ca"]
+	path = modules/Variable-Filter.WBSps.ca
+	url = https://github.com/WardBeckSystems/Variable-Filter.WBSps.ca.git
+[submodule "modules/Trim.WBSps.ca"]
+	path = modules/Trim.WBSps.ca
+	url = https://github.com/WardBeckSystems/Trim.WBSps.ca

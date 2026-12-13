@@ -12,7 +12,8 @@
 //! - `<source>.Compressed` (M466)
 //! - `<source>.Denoised` (M466S)
 //! - `<source>.Gated` (M467)
-//! - `<source>.EchoFree` (AEC-1), `<source>.Transaural` (CTC-1), `<source>.FeedbackFree` (M401F)
+//! - `<source>.EchoFree` (AEC-1), `<source>.Transaural` (CTC-1)
+//! - `<source>.Trimmed` (M425), `<source>.FeedbackFree` (M401F)
 //!
 //! A module can take the flow of another module, so modules make a chain. The dynamics are linked: one detector
 //! reads all channels.
@@ -67,6 +68,7 @@ fn word(model: &str) -> &'static str {
         "M467" => "Gated",
         "AEC-1" => "EchoFree",
         "CTC-1" => "Transaural",
+        "M425" => "Trimmed",
         "M401F" => "FeedbackFree",
         _ => "Equalized",
     }
