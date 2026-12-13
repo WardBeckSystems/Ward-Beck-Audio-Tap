@@ -232,7 +232,7 @@ pub fn status(query: &str) -> Value {
     let flows = list["flows"].as_array().cloned().unwrap_or_default();
     let one = |i: usize, f: &Value| {
         let r = rec(i);
-        json!({"id": f["id"], "domain": f["domain"], "channels": f["channels"], "m": r1(r[0]), "s": r1(r[1]), "i": r1(r[2]), "peak": r1(r[3])})
+        json!({"id": f["id"], "domain": f["domain"], "channels": f["channels"], "m": r1(r[0]), "s": r1(r[1]), "i": r1(r[2]), "peak": r1(r[3]), "tp": r1(r[7])})
     };
     if let Some(id) = wbs_plugin::reply::qs_first(query, "flow") {
         let Some(i) = flows.iter().position(|f| f["id"].as_str() == Some(id.as_str())) else {

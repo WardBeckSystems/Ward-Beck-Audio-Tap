@@ -168,6 +168,10 @@ pub struct Grain {
     pub c: usize,
     pub s: usize,
     meter: Meter,
+    /// the true peak state of each channel (TP_STATE floats each, XTM#116)
+    tp: Vec<f32>,
+    /// the K-weighted meter's two values a channel, before they go into `meters`
+    two: Vec<f32>,
     lens: Vec<u32>,
     x: Vec<f32>,
     win: Vec<f32>,
@@ -176,14 +180,26 @@ pub struct Grain {
 impl Grain {
     /// Makes the buffers for `c` meter channels and `s` windows at `fs` Hz, the filter state at zero.
     pub fn new(c: usize, s: usize, fs: f64) -> Grain {
-        Grain { c, s, meter: Meter::new(c, fs), lens: vec![0; c], x: vec![0.0; c * SLOT], win: vec![0.0; s * FRAME] }
+        Grain { c, s, meter: Meter::new(c, fs), tp: vec![0.0; c * crate::TP_STATE], two: Vec::new(), lens: vec![0; c], x: vec![0.0; c * SLOT], win: vec![0.0; s * FRAME] }
     }
 
-    /// Fills the grain through `fill`, then meters it: `meters` (2 × c: Σy², peak) and `mags` (s × BINS).
+    /// Fills the grain through `fill`, then meters it: `meters` (METER × c: Σy², sample peak, true peak) and `mags`
+    /// (s × BINS).
     pub fn run(&mut self, fill: impl FnOnce(&mut dyn GrainSink), meters: &mut [f32], mags: &mut [f32]) {
         self.lens.fill(0);
         fill(self);
-        self.meter.run_lens(&self.x, SLOT, &self.lens, &mut meters[..2 * self.c]);
+        let mut two = std::mem::take(&mut self.two);
+        two.resize(2 * self.c, 0.0);
+        self.meter.run_lens(&self.x, SLOT, &self.lens, &mut two);
+        for ch in 0..self.c {
+            let n = (self.lens[ch] as usize).min(SLOT);
+            let h = &mut self.tp[ch * crate::TP_STATE..(ch + 1) * crate::TP_STATE];
+            let tp = self.x[ch * SLOT..ch * SLOT + n].iter().fold(0f32, |m, &v| m.max(crate::tp_step(h, v)));
+            meters[crate::METER * ch] = two[2 * ch];
+            meters[crate::METER * ch + 1] = two[2 * ch + 1];
+            meters[crate::METER * ch + 2] = tp;
+        }
+        self.two = two;
         if self.s > 0 {
             stft_mag(&self.win, self.s, FRAME, &mut mags[..self.s * BINS]);
         }

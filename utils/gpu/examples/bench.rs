@@ -22,6 +22,9 @@ use wbs_gpu::{cpu, BINS, FRAME, HOP};
 #[allow(dead_code)]
 #[path = "../../../modules/MXL-Explorer.WBSps.ca/rust/src/loudness.rs"]
 mod loudness;
+// loudness.rs keeps a true peak interpolator for each channel (XTM#116)
+#[path = "../../../modules/MXL-Explorer.WBSps.ca/rust/src/truepeak.rs"]
+mod truepeak;
 #[allow(dead_code)]
 #[path = "../../../apps/router/src/mix.rs"]
 mod router_mix;

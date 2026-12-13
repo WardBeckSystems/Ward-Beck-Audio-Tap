@@ -4,7 +4,7 @@
 //! Why: a GPU kernel is only of use if it sounds and reads like the CPU path. The GPU tests pass over (and say so)
 //! on a machine without a GPU, as the fallback would.
 
-use wbs_gpu::{cpu, frames_in, GrainSink, BINS, FRAME, HOP, SLOT};
+use wbs_gpu::{cpu, frames_in, GrainSink, BINS, FRAME, HOP, METER, SLOT};
 
 /// A sine of `hz` at `amp`, `len` samples at 48 kHz, starting at phase `ph`.
 fn sine(hz: f32, amp: f32, len: usize, ph: f32) -> Vec<f32> {
@@ -96,19 +96,51 @@ fn cpu_grain_meters_each_channel_over_its_own_samples_only() {
     let mut g = cpu::Grain::new(lens.len(), 2, 48_000.0);
     let mut plain: Vec<cpu::Meter> = (0..lens.len()).map(|_| cpu::Meter::new(1, 48_000.0)).collect();
     for blk in 0..3 {
-        let (mut m, mut mag) = (vec![0.0; 2 * lens.len()], vec![0.0; 2 * BINS]);
+        let (mut m, mut mag) = (vec![0.0; METER * lens.len()], vec![0.0; 2 * BINS]);
         g.run(|s| fill_grain(s, &lens, 2, blk), &mut m, &mut mag);
         for (ch, &n) in lens.iter().enumerate() {
             let mut o = [0.0; 2];
             plain[ch].run(&noise(n, 1000 * blk + ch as u32 + 1), n, &mut o);
-            assert!((m[2 * ch] - o[0]).abs() <= 1e-4 * (1.0 + o[0]), "ch {ch}: {} vs {}", m[2 * ch], o[0]);
-            assert_eq!(m[2 * ch + 1], o[1]);
+            assert!((m[METER * ch] - o[0]).abs() <= 1e-4 * (1.0 + o[0]), "ch {ch}: {} vs {}", m[METER * ch], o[0]);
+            assert_eq!(m[METER * ch + 1], o[1]);
+            // the true peak is never below the sample peak
+            assert!(m[METER * ch + 2] >= m[METER * ch + 1]);
         }
         let mut want = vec![0.0; BINS];
         cpu::stft_mag(&noise(FRAME, 78 + blk), 1, FRAME, &mut want);
         assert_eq!(&mag[BINS..], &want[..]);
     }
     assert_eq!(SLOT, FRAME);
+}
+
+/// √2 sin(πn/2 + π/4): samples at ±1.0 (0 dBFS), the crest between them at +3.01 dB. Why: the done-when of XTM#116.
+fn quarter(n: usize) -> Vec<f32> {
+    (0..n).map(|i| (2f64.sqrt() * (std::f64::consts::FRAC_PI_2 * i as f64 + std::f64::consts::FRAC_PI_4).sin()) as f32).collect()
+}
+
+/// Runs `quarter` through a grain path, 960 samples a grain on 2 channels: gives (sample peak dBFS, true peak dBTP)
+/// of the last grain.
+fn quarter_through(mut run: impl FnMut(&dyn Fn(&mut dyn GrainSink), &mut [f32])) -> (f64, f64) {
+    let x = quarter(4 * 960);
+    let mut m = vec![0.0; METER * 2];
+    for g in 0..4 {
+        let part = &x[g * 960..(g + 1) * 960];
+        run(&|s: &mut dyn GrainSink| {
+            for ch in 0..2 {
+                s.set_len(ch, 960);
+                s.meter(ch, 0, part);
+            }
+        }, &mut m);
+    }
+    (20.0 * (m[1] as f64).log10(), 20.0 * (m[2] as f64).log10())
+}
+
+#[test]
+fn cpu_grain_true_peak_of_a_quarter_rate_sine_is_plus_3_dbtp() {
+    let mut g = cpu::Grain::new(2, 0, 48_000.0);
+    let (sp, tp) = quarter_through(|f, m| g.run(|s| f(s), m, &mut []));
+    assert!(sp.abs() <= 0.1, "sample peak {sp}");
+    assert!((tp - 3.0).abs() <= 0.1, "true peak {tp}");
 }
 
 #[cfg(feature = "gpu")]
@@ -172,6 +204,15 @@ mod gpu {
     }
 
     #[test]
+    fn gpu_grain_true_peak_of_a_quarter_rate_sine_is_plus_3_dbtp() {
+        let Some(g) = gpu() else { return };
+        let mut p = GrainPlan::new(&g, 2, 0, 48_000.0);
+        let (sp, tp) = quarter_through(|f, m| p.run(|s| f(s), m, &mut []));
+        assert!(sp.abs() <= 0.1, "sample peak {sp}");
+        assert!((tp - 3.0).abs() <= 0.1, "true peak {tp}");
+    }
+
+    #[test]
     fn gpu_grain_is_the_cpu_grain_grain_after_grain() {
         let Some(g) = gpu() else { return };
         let lens: Vec<usize> = (0..203).map(|i| [960, 1024, 0, 899, 961][i % 5]).collect();
@@ -179,7 +220,7 @@ mod gpu {
         let mut a = cpu::Grain::new(c, s, 48_000.0);
         let mut b = GrainPlan::new(&g, c, s, 48_000.0);
         for blk in 0..4 {
-            let (mut ma, mut mb) = (vec![0.0; 2 * c], vec![0.0; 2 * c]);
+            let (mut ma, mut mb) = (vec![0.0; METER * c], vec![0.0; METER * c]);
             let (mut sa, mut sb) = (vec![0.0; s * BINS], vec![0.0; s * BINS]);
             a.run(|x| fill_grain(x, &lens, s, blk), &mut ma, &mut sa);
             b.run(|x| fill_grain(x, &lens, s, blk), &mut mb, &mut sb);

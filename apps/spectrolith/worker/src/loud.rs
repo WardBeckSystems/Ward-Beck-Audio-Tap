@@ -185,7 +185,7 @@ mod tests {
         let c = chans.len();
         let g = weights(c);
         let mut loud = Loud::new(48_000);
-        let mut meters = vec![0.0; 2 * c];
+        let mut meters = vec![0.0; wbs_gpu::METER * c];
         let (mut at, mut k) = (0, 0);
         let len = chans[0].len();
         while at < len {
@@ -197,7 +197,7 @@ mod tests {
                 }
             };
             run(&mut fill, &mut meters);
-            let e: f64 = (0..c).map(|ch| g[ch] as f64 * meters[2 * ch] as f64).sum();
+            let e: f64 = (0..c).map(|ch| g[ch] as f64 * meters[wbs_gpu::METER * ch] as f64).sum();
             loud.feed(e, n);
             at += n;
             k += 1;

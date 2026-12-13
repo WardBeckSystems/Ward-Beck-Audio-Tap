@@ -4,7 +4,7 @@
 //! Every 20 ms grain it reads the new samples of every MXL flow ring (planar f32 in `/dev/shm/mxl`), puts them all
 //! into one upload, and runs the BS.1770 meter of every channel and the spectrum of the first flows in one batch:
 //! `wbs_gpu::gpu::GrainPlan` on the GPU, `wbs_gpu::cpu::Grain` when `Gpu::new()` gives None (or `--cpu`). It writes
-//! the meter values (M, S, I, peak) of every flow and the spectra into the data ring `spectrolith.ring` (the layout is
+//! the meter values (M, S, I, peak, true peak) of every flow and the spectra into the data ring `spectrolith.ring` (the layout is
 //! apps/spectrolith/src/format.rs). A tick that passed while a late grain ran is dropped, not queued (tick.rs).
 //!
 //! The Tap's spectrolith plugin (apps/spectrolith, the install option `"spectrolith": true` / WBS_SPECTROLITH=1) runs
@@ -35,7 +35,7 @@ use rings::Flow;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tick::{Step, Tick};
-use wbs_gpu::{GrainSink, FRAME};
+use wbs_gpu::{GrainSink, FRAME, METER};
 
 const GRAIN: Duration = Duration::from_millis(20);
 const RATE: u32 = 48_000;
@@ -234,7 +234,7 @@ fn run(cfg: Cfg) {
                         Err(e) => eprintln!("spectrolith: {}: {e}", cfg.out.display()),
                     }
                     eprintln!("spectrolith: {} flows, {c} channels, {s} spectra, {} (generation {gen})", tracks.len(), b.name());
-                    meters = vec![0.0; 2 * c];
+                    meters = vec![0.0; METER * c];
                     mags = vec![0.0; s * BINS];
                     records = vec![0.0; tracks.len() * RECORD];
                     spectra = vec![0.0; s * BINS];
@@ -260,10 +260,12 @@ fn run(cfg: Cfg) {
             &mut mags,
         );
         for (i, t) in tracks.iter_mut().enumerate() {
-            let (mut e, mut peak) = (0f64, 0f32);
+            let (mut e, mut peak, mut tp) = (0f64, 0f32, 0f32);
             for (ch, w) in t.w.iter().enumerate() {
-                e += *w as f64 * meters[2 * (t.first + ch)] as f64;
-                peak = peak.max(meters[2 * (t.first + ch) + 1]);
+                let m = &meters[METER * (t.first + ch)..METER * (t.first + ch + 1)];
+                e += *w as f64 * m[0] as f64;
+                peak = peak.max(m[1]);
+                tp = tp.max(m[2]);
             }
             t.loud.feed(e, t.n);
             // the integrated loudness of each flow every 10th grain (200 ms), the flows spread over the grains
@@ -279,7 +281,8 @@ fn run(cfg: Cfg) {
             r[4] = if t.n > 0 { (e / t.n as f64) as f32 } else { 0.0 };
             r[5] = t.n as f32;
             r[6] = t.flow.channels as f32;
-            r[7] = 0.0;
+            // the true peak, 4x oversampled (BS.1770-4 Annex 2, XTM#116)
+            r[7] = if tp > 0.0 { 20.0 * tp.log10() } else { NONE };
         }
         // a full-scale sine reads 1.0 in its bin (Hann: N/4)
         for (a, m) in spectra.iter_mut().zip(&mags) {

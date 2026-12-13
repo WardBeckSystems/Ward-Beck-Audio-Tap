@@ -69,6 +69,46 @@ pub trait GrainSink {
     fn window(&mut self, j: usize, at: usize, x: &[f32]);
 }
 
+/// Values of the grain meter for each channel: Σy² (K-weighted), the sample peak, the true peak (all linear).
+///
+/// Why: XTM#116 (DSP audit 1.1): the spectrolith reads dBTP beside the sample peak.
+pub const METER: usize = 3;
+
+/// The 48 coefficients of ITU-R BS.1770-4 Annex 2, `TP_COEF[p][k]` = phase p, tap k (the sample k back).
+///
+/// Why: the true peak is the largest |y| of the 4× oversampled signal; the same table as the XTM's
+/// `assembly/core/truePeak.ts` and MXL-Explorer's `truepeak.rs`, so every meter reads alike. grain.wgsl has it too.
+pub const TP_COEF: [[f32; 12]; 4] = [
+    [0.0017089843750, 0.0109863281250, -0.0196533203125, 0.0332031250000, -0.0594482421875, 0.1373291015625, 0.9721679687500, -0.1022949218750, 0.0476074218750, -0.0266113281250, 0.0148925781250, -0.0083007812500],
+    [-0.0291748046875, 0.0292968750000, -0.0517578125000, 0.0891113281250, -0.1665039062500, 0.4650878906250, 0.7797851562500, -0.2003173828125, 0.1015625000000, -0.0582275390625, 0.0330810546875, -0.0189208984375],
+    [-0.0189208984375, 0.0330810546875, -0.0582275390625, 0.1015625000000, -0.2003173828125, 0.7797851562500, 0.4650878906250, -0.1665039062500, 0.0891113281250, -0.0517578125000, 0.0292968750000, -0.0291748046875],
+    [-0.0083007812500, 0.0148925781250, -0.0266113281250, 0.0476074218750, -0.1022949218750, 0.9721679687500, 0.1373291015625, -0.0594482421875, 0.0332031250000, -0.0196533203125, 0.0109863281250, 0.0017089843750],
+];
+
+/// f32 values of one channel's true peak state: a ring of the last 12 samples, then its write position (as f32, so
+/// the GPU buffer holds it too), padded to 16.
+pub const TP_STATE: usize = 16;
+
+/// Pushes `x` into the true peak state `h` (TP_STATE floats) and gives its true peak magnitude: the largest |y| of
+/// the four phases and |x| itself.
+///
+/// Why: the CPU path of the grain meter; grain.wgsl does the same steps in the same order (f32).
+#[inline]
+pub fn tp_step(h: &mut [f32], x: f32) -> f32 {
+    let pos = h[12] as usize % 12;
+    h[pos] = x;
+    let mut m = x.abs();
+    for c in &TP_COEF {
+        let mut y = 0f32;
+        for (k, ck) in c.iter().enumerate() {
+            y += ck * h[(pos + 12 - k) % 12];
+        }
+        m = m.max(y.abs());
+    }
+    h[12] = ((pos + 1) % 12) as f32;
+    m
+}
+
 /// Frames of one channel that `len` samples hold (0 if fewer than one frame).
 /// Why: the STFT input of each channel is its history: FRAME + HOP × (frames − 1) samples.
 pub fn frames_in(len: usize) -> usize {

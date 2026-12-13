@@ -366,11 +366,16 @@ impl<'a> GrainPlan<'a> {
             contents: bytemuck::cast_slice(&vec![0f32; 4 * c]),
             usage: wgpu::BufferUsages::STORAGE,
         });
-        let meters = gpu.storage("meters", (2 * c * 4) as u64, true);
+        let tp = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("tp"),
+            contents: bytemuck::cast_slice(&vec![0f32; crate::TP_STATE * c]),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let meters = gpu.storage("meters", (crate::METER * c * 4) as u64, true);
         let mags = gpu.storage("mags", (s * BINS * 4) as u64, true);
         let read = gpu.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("grain read"),
-            size: ((2 * c + s * BINS) * 4) as u64,
+            size: ((crate::METER * c + s * BINS) * 4) as u64,
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -386,6 +391,7 @@ impl<'a> GrainPlan<'a> {
                 wgpu::BindGroupEntry { binding: 3, resource: range(0, (c * 4) as u64) },
                 wgpu::BindGroupEntry { binding: 4, resource: z.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 5, resource: meters.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 6, resource: tp.as_entire_binding() },
             ],
         });
         let bind_stft = (s > 0).then(|| {
@@ -409,8 +415,8 @@ impl<'a> GrainPlan<'a> {
         GrainPlan { gpu, c, s, total, meter_off, win_off, x, staging, staged: Arc::new(AtomicBool::new(true)), meters, mags, read, bind_meter, bind_stft }
     }
 
-    /// Fills the grain through `fill` (straight into the staging memory), runs it, and reads `meters` (2 × c: Σy²,
-    /// peak) and `mags` (s × BINS) back. One upload, one submission, one wait.
+    /// Fills the grain through `fill` (straight into the staging memory), runs it, and reads `meters` (METER × c: Σy²,
+    /// sample peak, true peak) and `mags` (s × BINS) back. One upload, one submission, one wait.
     pub fn run(&mut self, fill: impl FnOnce(&mut dyn GrainSink), meters: &mut [f32], mags: &mut [f32]) {
         // the staging buffer is mapped again after the last grain's copy (at the end of the last run)
         while !self.staged.load(Ordering::Acquire) {
@@ -437,7 +443,7 @@ impl<'a> GrainPlan<'a> {
                 pass.dispatch_workgroups(jobs.min(32768), jobs.div_ceil(32768), 1);
             }
         }
-        let mb = (2 * self.c * 4) as u64;
+        let mb = (crate::METER * self.c * 4) as u64;
         enc.copy_buffer_to_buffer(&self.meters, 0, &self.read, 0, mb);
         if self.s > 0 {
             enc.copy_buffer_to_buffer(&self.mags, 0, &self.read, mb, (self.s * BINS * 4) as u64);
@@ -454,8 +460,9 @@ impl<'a> GrainPlan<'a> {
         {
             let view = slice.get_mapped_range().expect("mapped");
             let all: &[f32] = bytemuck::cast_slice(&view);
-            meters[..2 * self.c].copy_from_slice(&all[..2 * self.c]);
-            mags[..self.s * BINS].copy_from_slice(&all[2 * self.c..2 * self.c + self.s * BINS]);
+            let mc = crate::METER * self.c;
+            meters[..mc].copy_from_slice(&all[..mc]);
+            mags[..self.s * BINS].copy_from_slice(&all[mc..mc + self.s * BINS]);
         }
         self.read.unmap();
     }

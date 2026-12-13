@@ -9,7 +9,8 @@
 //! 256   slot 0, slot 1 … SLOTS slots of slot_bytes(flows, spectra) each:
 //!         u64 seq (the grain), u64 TAI ns of the grain,
 //!         flows × RECORD f32: M, S, I (LUFS; NONE = none yet), peak dBFS of the grain, mean square of the grain
-//!                             (K-weighted, channels weighted), new samples, channels, 0
+//!                             (K-weighted, channels weighted), new samples, channels, true peak dBTP of the grain
+//!                             (BS.1770-4 Annex 2, 4x oversampled; NONE = silence; XTM#116)
 //!         spectra × BINS f32: amplitude of each bin of the newest FRAME samples (a full-scale sine = 1.0)
 //! ```
 //!
