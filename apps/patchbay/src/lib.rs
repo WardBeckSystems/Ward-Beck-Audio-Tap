@@ -159,9 +159,16 @@ fn meter(db: f64, vu: f64) -> Value {
 pub fn available_sources() -> Vec<Value> {
     d().available_sources.clone()
 }
-/// Gives SOURCE_METERS: {source_name: {"db": f, "vu": f}}. Why: the source list shows a meter for each source.
+/// Gives SOURCE_METERS: {source_name: {"db": f, "vu": f}}, and wants the meter of each source for WBS_IDLE_SECS.
+///
+/// Why: the source list (GET /api/status, the TAP page's picker through /api/listen) shows a meter for each source.
+/// Only a read keeps a source's parec running (Tap #26); the call comes here also from another rack (the proxy).
 pub fn source_meters() -> Value {
-    Value::Object(d().source_meters.clone())
+    let m = d().source_meters.clone();
+    for name in m.keys() {
+        wbs_common::demand::want_key(&sources::meter_key(name));
+    }
+    Value::Object(m)
 }
 /// Gives the physical sink (the speakers). Why: the status and the teardown need it.
 pub fn physical_sink() -> String {

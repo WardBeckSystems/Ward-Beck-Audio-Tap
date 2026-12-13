@@ -244,6 +244,9 @@ The transmitters walk those hops back to the sources and print the whole chain i
   never sleeps, for a headless Tap that feeds the network with no page and no transmitter of its own. Asleep, a
   fresh Tap (dry run) measured 110 MB resident, no child processes, about 5 % of a core (LTC generator and its two
   transmitters ~2 %), first answer 0.3–0.5 s; before: 1.3 GB, 53 %, 10 `parec` + `bluetoothctl`, 5.3 s.
+  Awake, a source's meter `parec` runs only while a page reads the source meters (`/api/status`, the TAP page's
+  picker): each read wants each source's key for `WBS_IDLE_SECS` (Tap #26). The XTM on `#fadersroute` keeps 2 `parec`
+  (the 5.1 meter tap and the MXL input writer), not 10; a read shows a moving meter in about 0.15 s.
 - **Stop:** `SIGINT` / `SIGTERM` / `POST /api/abandon` / `--abandon` all end in `abandon_ship()`: every Tap sink and
   loopback unloaded, playback handed back to the real speakers. The computer is never left silent.
 - **Only Ward-Beck pages:** the Tap is on loopback, but so is every web page in the browser. So each request is

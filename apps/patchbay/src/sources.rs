@@ -273,6 +273,13 @@ fn is_retired(name: &str) -> bool {
     d().retired.contains(name)
 }
 
+/// Gives the demand key of the meter of one source ("src-meter:<source>").
+///
+/// Why: the reader of the meters (`source_meters`) wants the key, and the parec of that source runs while it is wanted.
+pub(crate) fn meter_key(name: &str) -> String {
+    format!("src-meter:{name}")
+}
+
 /// Gives the RMS of one channel of an interleaved s16le chunk: sqrt(sum((s/32768)^2)/frames), as in the Python.
 ///
 /// Why: the source meters and the 5.1 meter tap compute their levels with it.
@@ -292,7 +299,8 @@ pub fn chunk_rms(data: &[u8], channels: usize, ch: usize) -> f64 {
 /// Why: the source list shows a live meter for each source.
 /// - An MXL source reads the flow's waveform from the MXL service.
 /// - A network source (NMOS, Dante, RAVENNA, AES67) shows a fixed level (no audio here).
-/// - A pactl source reads 24 kHz mono from a parec. While the Tap sleeps (wbs_common::demand), no parec runs.
+/// - A pactl source reads 24 kHz mono from a parec, only while a page reads its meter ([`meter_key`], Tap #26): each
+///   parec is a PipeWire client (pipewire-pulse allows 64) that takes the state lock 47 times each second.
 pub fn source_meter_worker(src_name: String) {
     if src_name.starts_with("mxl:") {
         let parts: Vec<&str> = src_name.split(':').collect();
@@ -327,9 +335,10 @@ pub fn source_meter_worker(src_name: String) {
     const CHUNK_FRAMES: usize = 512;
     let mut buf = vec![0u8; CHUNK_FRAMES * 2]; // s16le mono.
     let mut vu_val = 0.0f64;
+    let key = meter_key(&src_name);
     while !is_shutting_down() && !is_retired(&src_name) {
-        // Asleep (wbs_common::demand): no parec until something wants the meters.
-        if demand::wait_awake() {
+        // No page reads this meter (wbs_common::demand): no parec until one does.
+        if demand::wait_wanted(&key) {
             continue;
         }
         let spawned = Command::new("parec")
@@ -356,7 +365,7 @@ pub fn source_meter_worker(src_name: String) {
                 }
             }
             if let Some(mut out) = child.stdout.take() {
-                while !is_shutting_down() && demand::awake() {
+                while !is_shutting_down() && demand::wanted(&key) {
                     if out.read_exact(&mut buf).is_err() {
                         break;
                     }
@@ -418,5 +427,66 @@ pub fn refresh_sources() {
             let h = wbs_common::spawn_named("src-meter", move || source_meter_worker(n));
             g.source_threads.insert(s_name, h);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    /// Counts the parec children of this process that read `src`. Why: the test measures what Tap #26 asks.
+    fn parecs(src: &str) -> usize {
+        let me = std::process::id().to_string();
+        let (_, out, _) = run_cmd(&["pgrep", "-a", "-P", &me, "parec"]);
+        out.lines().filter(|l| l.contains(&format!("--device={src} "))).count()
+    }
+
+    /// Tap #26: a source meter's parec runs only while a page reads the meters. It starts within 1 s of the first
+    /// read and stops WBS_IDLE_SECS after the last. Needs PipeWire and the Tap's wbs_input_bus (it only records from
+    /// the bus's monitor). Run:
+    /// `cargo test -p wbs-patchbay --offline -- --ignored --nocapture parec_only_while_read`
+    #[test]
+    #[ignore]
+    fn parec_only_while_read() {
+        let src = "wbs_input_bus.monitor".to_string();
+        let (code, out, _) = run_cmd(&["pactl", "list", "short", "sources"]);
+        if code != 0 || !out.lines().any(|l| l.split('\t').nth(1) == Some(src.as_str())) {
+            eprintln!("skip: no source {src}");
+            return;
+        }
+        std::env::set_var("WBS_IDLE_SECS", "2");
+        demand::enable();
+        let cold = meter(-60.0, -42.0);
+        d().source_meters.insert(src.clone(), cold.clone());
+        let n = src.clone();
+        thread::spawn(move || source_meter_worker(n));
+
+        thread::sleep(Duration::from_secs(1));
+        let idle = parecs(&src);
+        assert_eq!(idle, 0, "no page reads the meter: no parec");
+
+        let t0 = Instant::now();
+        let mut moved = None;
+        while t0.elapsed() < Duration::from_secs(3) {
+            let m = crate::source_meters();
+            if m.get(&src) != Some(&cold) {
+                moved = Some(t0.elapsed());
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        let read = parecs(&src);
+        let moved = moved.expect("the meter moves after a read");
+        eprintln!("parec idle: {idle}; while read: {read}; meter moved {} ms after the first read", moved.as_millis());
+        assert_eq!(read, 1);
+        assert!(moved < Duration::from_secs(1), "moving within 1 s");
+
+        let t1 = Instant::now();
+        while parecs(&src) > 0 && t1.elapsed() < Duration::from_secs(5) {
+            thread::sleep(Duration::from_millis(50));
+        }
+        eprintln!("parec stopped {} ms after the last read (WBS_IDLE_SECS=2)", t1.elapsed().as_millis());
+        assert_eq!(parecs(&src), 0, "the want expired: the parec stops");
     }
 }

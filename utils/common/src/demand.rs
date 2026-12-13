@@ -9,6 +9,8 @@
 //!   AES67 transmitter that is on ([`provide`]: a check, asked max. two times each second).
 //! - The Tap is [`awake`] while a hold is on, or until `WBS_IDLE_SECS` (20 s) after the last want. A new Tap sleeps
 //!   until the first want.
+//! - A `keyed want` ([`want_key`]) is the want of one thing (the meter of one source, Tap #26). A worker that only
+//!   one view reads runs while [`wanted`] gives true for its key: until `WBS_IDLE_SECS` after the last keyed want.
 //! - `WBS_IDLE_SECS=0` never sleeps (each worker runs from the start, as before).
 //! - Only the daemon sleeps. Until the host calls [`enable`], all is awake (tests, tools, the plugins built from
 //!   these crates).
@@ -84,6 +86,50 @@ pub fn want() {
     if ASLEEP.swap(false, Ordering::AcqRel) && ENABLED.load(Ordering::Acquire) {
         wbs_log::info("demand", "awake: wanted");
     }
+}
+
+/// The time of the last want of each key, in ms since the epoch. Why: wanted() compares it with WBS_IDLE_SECS.
+fn keyed() -> &'static Mutex<BTreeMap<String, u64>> {
+    static K: OnceLock<Mutex<BTreeMap<String, u64>>> = OnceLock::new();
+    K.get_or_init(|| Mutex::new(BTreeMap::new()))
+}
+
+/// Tells demand that a page reads the thing under `key` now (the meter of one source: "src-meter:<source>").
+///
+/// Why: a worker that only one view reads (a source meter's parec, Tap #26) must run only while that view is open,
+/// not each time the Tap is awake. The reader of the thing calls it, in the process that runs the worker.
+pub fn want_key(key: &str) {
+    let now = now_ms();
+    let mut k = keyed().lock().unwrap_or_else(|e| e.into_inner());
+    match k.get_mut(key) {
+        Some(t) => *t = now,
+        None => {
+            k.insert(key.to_string(), now);
+        }
+    }
+}
+
+/// Tells if the thing under `key` was wanted in the last WBS_IDLE_SECS (always true until [`enable`], or with
+/// WBS_IDLE_SECS=0). A hold does not want a key.
+///
+/// Why: the worker of a keyed thing asks it before and while it works (see [`want_key`]).
+pub fn wanted(key: &str) -> bool {
+    if !ENABLED.load(Ordering::Acquire) {
+        return true;
+    }
+    let last = keyed().lock().unwrap_or_else(|e| e.into_inner()).get(key).copied().unwrap_or(0);
+    last != 0 && now_ms().saturating_sub(last) < idle_secs() * 1000
+}
+
+/// Waits until the thing under `key` is wanted (or the Tap stops). Gives true if it waited.
+/// Why: a keyed worker (a source meter's parec) starts within 100 ms of the first read of its view.
+pub fn wait_wanted(key: &str) -> bool {
+    let mut waited = false;
+    while !wanted(key) && !crate::is_shutting_down() {
+        waited = true;
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    waited
 }
 
 /// Holds the Tap awake while `on` (a LOGIC program that runs …), under `name`.
@@ -232,8 +278,14 @@ mod tests {
         enable();
         assert!(idle_secs() > 0);
         assert!(!awake(), "a fresh Tap is asleep");
+        assert!(!wanted("src-meter:a"), "a key nobody read is not wanted");
+        want_key("src-meter:a");
+        assert!(wanted("src-meter:a"));
+        assert!(!wanted("src-meter:b"), "a keyed want wants only its key");
+        assert!(!awake(), "a keyed want alone does not wake the Tap (the host's want does)");
         hold("logic", true);
         assert!(awake());
+        assert!(!wanted("src-meter:b"), "a hold wants no key");
         hold("logic", false);
         assert!(!awake());
         let t0 = Instant::now();
