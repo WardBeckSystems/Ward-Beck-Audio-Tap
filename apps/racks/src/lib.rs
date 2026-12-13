@@ -1,37 +1,62 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The FILTERS and DYNAMICS racks (the XTM's FILTERS and COMPRESSOR tabs): every module in them is an MXL
-//! receiver, the module's DSP, and an MXL transmitter.
+//! The FILTERS and DYNAMICS racks (the XTM's FILTERS and COMPRESSOR tabs). Each module in them is an MXL receiver,
+//! the module's DSP and an MXL transmitter.
 //!
-//! A module reads the flow it is given (any domain, 1 … 64 channels, any rate) and writes its own flow with as
-//! many channels at the same rate, labelled after its source: `<source>.Filtered` (M404, M464),
-//! `<source>.Equalized` (M462, M462A, M462B), `<source>.Compressed` (M466), `<source>.Denoised` (M466S), `<source>.Gated` (M467). A module can
-//! take another module's flow, so modules chain. Dynamics are linked: one detector over every channel.
+//! Why: the racks put the module DSP (wbs-insert-dsp, the Rust DSP of the module repositories) on any flow, as
+//! inserts on the router's flows.
 //!
-//! GET  /api/racks                        every rack module: source, channels, settings, meters, in / out peaks
-//! GET  /api/racks/flows                  the flows a module can take (every MXL domain)
-//! GET  /api/racks/<id>?on=true&<setting>=<v>…  the same by URL (the SDP's a=x-wbs-control): sets what the query names, answers the module
-//! POST /api/racks {id, source: "<flow id>"|""}    receive a flow (empty: stop, the output flow goes)
-//! POST /api/racks {id, on: true|false}             switch the module in / out (out = the flow passes as it came)
-//! POST /api/racks {id, settings: {...}}            change its controls
-//! POST /api/racks {id, key: "<flow id>"|""}       a keyed module's (the M467's) KEY input; empty: the module keys
-//!                                                  itself (the default; user, 2026-12-04: "default is itself")
-//! Rack ids are the XTM's: the model, then .2, .3 … for more of one model (M466, M466.2 …).
-//! Kept in racks.json beside the log.
+//! A module reads the flow that it gets (any domain, 1 … 64 channels, any rate). It writes its own flow with the
+//! same number of channels at the same rate. The label of the output comes from the source:
+//! - `<source>.Filtered` (M404, M464)
+//! - `<source>.Equalized` (M462, M462A, M462B)
+//! - `<source>.Compressed` (M466)
+//! - `<source>.Denoised` (M466S)
+//! - `<source>.Gated` (M467)
+//! - `<source>.EchoFree` (AEC-1), `<source>.Transaural` (CTC-1)
+//!
+//! A module can take the flow of another module, so modules make a chain. The dynamics are linked: one detector
+//! reads all channels.
+//!
+//! This file holds the modules' state and the API. Other files:
+//! - worker.rs: the audio thread of each module.
+//! - store.rs: the settings in racks.json.
+//! - plugin.rs: the plugin that connects the crate to the Tap host.
+//! - path.rs: the signal-path step of a module's output (for the SDP).
+//!
+//! API:
+//! - GET  /api/racks: each rack module (source, channels, settings, meters, input and output peaks).
+//! - GET  /api/racks/flows: the flows that a module can take (all MXL domains).
+//! - GET  /api/racks/<id>?on=true&<setting>=<v>…: the same as a POST, by URL (the SDP's a=x-wbs-control). It sets
+//!   what the query names and gives the module.
+//! - POST /api/racks {id, source: "<flow id>"|""}: receive a flow. Empty: stop, and the output flow goes away.
+//! - POST /api/racks {id, on: true|false}: switch the module IN or OUT (OUT: the flow passes with no change).
+//! - POST /api/racks {id, settings: {...}}: change its controls.
+//! - POST /api/racks {id, key: "<flow id>"|""}: the KEY input of a keyed module (the M467). Empty: the module keys
+//!   from itself. This is the default (user, 2026-12-04: "default is itself").
+//!
+//! A rack id is the XTM's: the model, then .2, .3 … for more copies of one model (M466, M466.2 …).
+//! The Tap keeps the settings in racks.json beside the log.
 
+mod path;
 mod plugin;
+mod store;
+mod worker;
 pub use plugin::plug;
+pub use store::start;
 
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use store::save;
 use wbs_insert_dsp::{modules_json, Insert, MODULES};
 use wbs_mxl::{engine, MxlFlow};
-use wbs_rackio::{lock, peaks, Reader, MAX_BLOCK, MAX_CHANNELS, RING_S};
+use wbs_rackio::{lock, MAX_CHANNELS};
+use worker::set_source;
 
-/// What a module's output is called after: `<source>.<word>`.
+/// Gives the word in a module's output label: `<source>.<word>`.
+///
+/// Why: the user sees in the router what a flow went through (Filtered, Equalized, Compressed …).
 fn word(model: &str) -> &'static str {
     match model {
         "M404" | "M464" => "Filtered",
@@ -44,25 +69,31 @@ fn word(model: &str) -> &'static str {
     }
 }
 
-/// The model of a rack id (M466.2 → M466).
+/// Gives the model of a rack id (M466.2 → M466). Why: the DSP and the label word depend on the model only.
 fn model_of(id: &str) -> &str {
     id.split('.').next().unwrap_or(id)
 }
 
-/// The output flow of rack module `id`.
+/// Gives the output flow id of rack module `id` (M462A.3 → wbs-rack-m462a-3).
+///
+/// Why: the router, the signal path and the devices find a module's output by this id.
 pub fn out_flow_id(id: &str) -> String {
     format!("wbs-rack-{}", id.to_ascii_lowercase().replace('.', "-"))
 }
 
+/// One rack module: its DSP insert, its source and KEY, its output flow, its peaks and its thread's stop flag.
+///
+/// Why: the API, the audio thread and the store share this state through the module's mutex.
 struct Module {
     insert: Insert,
     source: String,
     source_label: String,
-    /// the KEY flow ("" = itself)
+    /// The KEY flow ("": the module keys from itself).
     key: String,
     key_label: String,
     key_peak: Vec<f32>,
-    /// KEY level, dB: the key (its own program, or the KEY flow) turned up or down before the gate hears it
+    /// The KEY level in dB: the key (its own program, or the KEY flow) goes up or down by this level before the gate
+    /// hears it.
     key_db: f32,
     channels: usize,
     rate: u32,
@@ -74,6 +105,7 @@ struct Module {
 }
 
 impl Module {
+    /// Makes a module with no source. None: the model has no DSP. Why: `module` makes each new rack id with it.
     fn new(id: &str) -> Option<Module> {
         Some(Module {
             insert: Insert::new(model_of(id))?,
@@ -93,6 +125,9 @@ impl Module {
         })
     }
 
+    /// Gives the module as GET /api/racks shows it (peaks in dBFS, -120 for silence).
+    ///
+    /// Why: the face of the module shows its state, settings and meters.
     fn json(&self, id: &str) -> Value {
         let db = |v: &[f32]| v.iter().map(|p| if *p > 1e-6 { (20.0 * p.log10() * 10.0).round() / 10.0 } else { -120.0 }).collect::<Vec<_>>();
         json!({
@@ -105,14 +140,18 @@ impl Module {
     }
 }
 
+/// A module under its own mutex. Why: the audio thread and the API share one module.
 type Shared = Arc<Mutex<Module>>;
 
+/// Gives the map of the rack modules by id. Why: all files of the crate find the modules in this one map.
 fn state() -> &'static Mutex<BTreeMap<String, Shared>> {
     static S: OnceLock<Mutex<BTreeMap<String, Shared>>> = OnceLock::new();
     S.get_or_init(|| Mutex::new(BTreeMap::new()))
 }
 
-/// Rack ids are a model and an optional copy number (M466, M466.2 … M466.99).
+/// Tells if a rack id is valid: a model with DSP and an optional copy number (M466, M466.2 … M466.99).
+///
+/// Why: the API must refuse an id that the XTM cannot show.
 fn valid_id(id: &str) -> bool {
     let mut p = id.split('.');
     let model = p.next().unwrap_or_default();
@@ -120,6 +159,9 @@ fn valid_id(id: &str) -> bool {
     MODULES.iter().any(|m| m.id == model) && copy_ok && p.next().is_none()
 }
 
+/// Gives the module `id`, and makes it the first time. An invalid id gives an error.
+///
+/// Why: a POST or racks.json can name a module that is not made yet.
 fn module(id: &str) -> Result<Shared, String> {
     if !valid_id(id) {
         return Err(format!("no rack module '{id}' (a model of {} with an optional .2 … .99)", MODULES.iter().map(|m| m.id).collect::<Vec<_>>().join(", ")));
@@ -133,19 +175,26 @@ fn module(id: &str) -> Result<Shared, String> {
     Ok(m)
 }
 
+/// Gives GET /api/racks: the models, each rack module and the channel limit.
+///
+/// Why: the FILTERS and COMPRESSOR tabs poll it.
 pub fn status() -> Value {
     let s = lock(state());
     let racks: Map<String, Value> = s.iter().map(|(id, m)| (id.clone(), lock(m).json(id))).collect();
     json!({"modules": modules_json(), "racks": racks, "max_channels": MAX_CHANNELS})
 }
 
-/// Every rack module made so far as a device (GET /api/plugins): the flow it writes, the program (and KEY) it reads.
-/// Cheap: the modules under their locks, as status() reads them.
+/// Gives each rack module made so far as a device for GET /api/plugins: the flow that it writes, the program (and
+/// KEY) that it reads.
+///
+/// Why: the plugins list shows each instance of each plugin. The call is fast: it reads the modules under their
+/// locks, as `status` does.
 pub fn devices() -> Vec<wbs_plugin::Device> {
     let s = lock(state());
     s.iter().map(|(id, m)| device(id, &lock(m))).collect()
 }
 
+/// Makes the device of one module. Why: a test can check it with no MXL engine.
 fn device(id: &str, m: &Module) -> wbs_plugin::Device {
     wbs_plugin::Device {
         id: id.to_string(),
@@ -160,7 +209,10 @@ fn device(id: &str, m: &Module) -> wbs_plugin::Device {
     }
 }
 
-/// Every flow a module can take, from every MXL domain (the racks' own outputs included, so modules chain).
+/// Gives each flow that a module can take, from each MXL domain (with the racks' own outputs, so that modules make a
+/// chain).
+///
+/// Why: the module's SOURCE and KEY lists show these flows. Only audio flows with 1 … MAX_CHANNELS channels count.
 pub fn flows() -> Value {
     let mut seen = std::collections::BTreeSet::new();
     let mut out = Vec::new();
@@ -192,7 +244,9 @@ pub fn flows() -> Value {
     json!({"flows": out})
 }
 
-/// Apply one POST; the reply is that module.
+/// Does one POST /api/racks (on, settings, key_db, key, source) and gives the module.
+///
+/// Why: the face of each module sends its changes with this call. Each POST saves racks.json.
 pub fn post(d: &Map<String, Value>) -> Result<Value, String> {
     let id = d.get("id").and_then(Value::as_str).ok_or("id is missing")?.to_string();
     let m = module(&id)?;
@@ -206,7 +260,7 @@ pub fn post(d: &Map<String, Value>) -> Result<Value, String> {
         g.insert.dsp.set(ch).map_err(|e| format!("{id}: {e}"))?;
     }
     if let Some(v) = d.get("key_db") {
-        // the KEY level (user, 2026-12-04: "a KEY level above the ATTEN"): -20 … +20 dB
+        // The KEY level (user, 2026-12-04: "a KEY level above the ATTEN"): -20 … +20 dB.
         let v = v.as_f64().ok_or("key_db must be a number (-20 … +20 dB)")? as f32;
         let mut g = lock(&m);
         if !g.insert.dsp.keyed() {
@@ -231,7 +285,7 @@ pub fn post(d: &Map<String, Value>) -> Result<Value, String> {
             (changed, g.source.clone())
         };
         if changed && !src.is_empty() {
-            // the worker opens the key when it starts: start it again
+            // The thread opens the KEY when it starts. Start the thread again.
             lock(&m).source.clear();
             set_source(&id, &m, src);
         }
@@ -246,222 +300,6 @@ pub fn post(d: &Map<String, Value>) -> Result<Value, String> {
     save();
     let v = lock(&m).json(&id);
     Ok(v)
-}
-
-/// Point module `id` at `src` (empty: none): its worker stops and, with a source, starts again.
-fn set_source(id: &str, m: &Shared, src: String) {
-    let old = {
-        let mut g = lock(m);
-        if g.source == src && (src.is_empty() || g.stop.is_some()) {
-            return;
-        }
-        g.source = src.clone();
-        g.error.clear();
-        g.stop.take()
-    };
-    if let Some(stop) = old {
-        stop.store(true, Ordering::Release);
-    }
-    if src.is_empty() {
-        close_out(m);
-        wbs_log::info("racks", &format!("{id}: no source; its flow is gone"));
-        return;
-    }
-    let stop = Arc::new(AtomicBool::new(false));
-    lock(m).stop = Some(stop.clone());
-    let (id, m) = (id.to_string(), m.clone());
-    wbs_log::info("racks", &format!("{id}: receiving {src}"));
-    std::thread::Builder::new().name(format!("rack-{id}")).spawn(move || worker(&id, &m, &stop)).ok();
-}
-
-fn close_out(m: &Shared) {
-    let out = {
-        let mut g = lock(m);
-        g.channels = 0;
-        g.in_peak.clear();
-        g.out_peak.clear();
-        g.out.take()
-    };
-    if let Some(f) = out {
-        wbs_mxl::unregister_flow(&f.flow_id);
-        f.close();
-    }
-}
-
-/// One module's life: read what its source wrote since last time, run the DSP over it, write it out.
-fn worker(id: &str, m: &Shared, stop: &AtomicBool) {
-    let (src, key_src) = { let g = lock(m); (g.source.clone(), g.key.clone()) };
-    let mut reader: Option<Reader> = None;
-    // the KEY input: read beside the source, as far as it has got (it keys from itself where it has nothing)
-    let mut key: Option<Reader> = None;
-    let mut key_cursor = 0usize;
-    let mut key_tried = std::time::Instant::now() - Duration::from_secs(10);
-    let mut cursor = 0usize;
-    let mut idle = 0u32;
-    while !stop.load(Ordering::Acquire) {
-        if reader.is_none() {
-            reader = Reader::open(&src);
-            match &reader {
-                Some(r) if (1..=MAX_CHANNELS).contains(&r.channels()) => {
-                    cursor = r.head().unwrap_or(0);
-                    open_out(id, m, r);
-                }
-                Some(r) => {
-                    lock(m).error = format!("{} has {} channels (1 … {MAX_CHANNELS})", src, r.channels());
-                    reader = None;
-                    std::thread::sleep(Duration::from_secs(2));
-                    continue;
-                }
-                None => {
-                    lock(m).error = format!("{src}: not found");
-                    std::thread::sleep(Duration::from_secs(1));
-                    continue;
-                }
-            }
-        }
-        let r = reader.as_ref().unwrap();
-        let Some(head) = r.head() else {
-            // the writer went away: look for it again
-            reader = None;
-            continue;
-        };
-        let len = r.len().max(1);
-        let mut avail = (head + len - cursor) % len;
-        if avail > MAX_BLOCK {
-            cursor = (head + len - MAX_BLOCK) % len;
-            avail = MAX_BLOCK;
-        }
-        if avail == 0 {
-            idle += 1;
-            if idle > 400 {
-                // two seconds without a frame: the flow may have been made again elsewhere
-                reader = None;
-                idle = 0;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-            continue;
-        }
-        idle = 0;
-        let mut chans = r.read(cursor, avail);
-        cursor = (cursor + avail) % len;
-        let rate = r.rate();
-        if !key_src.is_empty() && key.is_none() && key_tried.elapsed() >= Duration::from_secs(1) {
-            key_tried = std::time::Instant::now();
-            key = Reader::open(&key_src).filter(|k| (1..=MAX_CHANNELS).contains(&k.channels()));
-            match &key {
-                Some(k) => { key_cursor = k.head().unwrap_or(0); lock(m).key_label = k.label(); }
-                None => lock(m).error = format!("KEY {key_src}: not found (keying from itself)"),
-            }
-        }
-        let keyed: Vec<Vec<f32>> = match &key {
-            Some(k) => match k.head() {
-                Some(h) => {
-                    let kl = k.len().max(1);
-                    let mut ka = (h + kl - key_cursor) % kl;
-                    if ka > MAX_BLOCK { key_cursor = (h + kl - MAX_BLOCK) % kl; ka = MAX_BLOCK; }
-                    let ka = ka.min(avail);
-                    let b = k.read(key_cursor, ka);
-                    key_cursor = (key_cursor + ka) % kl;
-                    b
-                }
-                None => { key = None; Vec::new() }
-            },
-            None => Vec::new(),
-        };
-        let out = {
-            let mut g = lock(m);
-            // the KEY level: the key heard louder or softer (keying from itself: a copy of the program)
-            let mut keyed = keyed;
-            if g.key_db != 0.0 && g.insert.dsp.keyed() {
-                let k = 10f32.powf(g.key_db / 20.0);
-                if keyed.is_empty() { keyed = chans.clone(); }
-                keyed.iter_mut().for_each(|c| c.iter_mut().for_each(|v| *v *= k));
-            }
-            if key.is_some() || key_src.is_empty() { g.error.clear(); }
-            peaks(&chans, &mut g.in_peak);
-            if !keyed.is_empty() { peaks(&keyed, &mut g.key_peak); }
-            if g.insert.on {
-                let mut sl: Vec<&mut [f32]> = chans.iter_mut().map(|c| c.as_mut_slice()).collect();
-                let ks: Vec<&[f32]> = keyed.iter().map(|c| c.as_slice()).collect();
-                g.insert.dsp.process_keyed(rate, &mut sl, &ks);
-            }
-            peaks(&chans, &mut g.out_peak);
-            g.out.clone()
-        };
-        if let Some(f) = out {
-            let planar: Vec<Vec<f64>> = chans.iter().map(|c| c.iter().map(|v| *v as f64).collect()).collect();
-            wbs_mxl::write_planar(&f, &planar);
-        }
-        std::thread::sleep(Duration::from_millis(2));
-    }
-}
-
-/// The module's output flow, as many channels as its source at its rate, named after it.
-fn open_out(id: &str, m: &Shared, r: &Reader) {
-    let (ch, rate) = (r.channels(), r.rate());
-    let label = format!("{}.{}", r.label(), word(model_of(id)));
-    {
-        let mut g = lock(m);
-        g.source_label = r.label();
-        if g.out.as_ref().is_some_and(|f| f.channel_count == ch && f.sample_rate == rate && f.label == label) {
-            return;
-        }
-    }
-    close_out(m);
-    let e = engine();
-    let f = Arc::new(MxlFlow::new(&e.shm_base_dir(), &e.domain_id(), &out_flow_id(id), &label, rate, ch, rate as usize * RING_S, 256, "rack"));
-    wbs_mxl::register_flow(f.clone());
-    wbs_log::info("racks", &format!("{id}: writing {} ({ch} ch, {rate} Hz) as '{label}'", f.flow_id));
-    let mut g = lock(m);
-    g.channels = ch;
-    g.rate = rate;
-    g.out = Some(f);
-}
-
-fn file() -> PathBuf {
-    wbs_log::log_path().with_file_name("racks.json")
-}
-
-fn save() {
-    let s = lock(state());
-    let m: Map<String, Value> = s
-        .iter()
-        .map(|(id, m)| {
-            let g = lock(m);
-            (id.clone(), json!({"source": g.source, "key": g.key, "key_db": g.key_db, "on": g.insert.on, "settings": g.insert.dsp.settings()}))
-        })
-        .collect();
-    let f = file();
-    if let Some(d) = f.parent() {
-        let _ = std::fs::create_dir_all(d);
-    }
-    if let Err(e) = std::fs::write(&f, serde_json::to_string_pretty(&Value::Object(m)).unwrap_or_default()) {
-        wbs_log::warn("racks", &format!("could not save {}: {e}", f.display()));
-    }
-}
-
-/// The racks as they were saved: each module set up again, receiving its source.
-pub fn start() {
-    let Ok(text) = std::fs::read_to_string(file()) else { return };
-    let Ok(Value::Object(saved)) = serde_json::from_str::<Value>(&text) else {
-        wbs_log::warn("racks", "racks.json is not readable; the racks start empty");
-        return;
-    };
-    for (id, v) in saved {
-        let Ok(m) = module(&id) else { continue };
-        {
-            let mut g = lock(&m);
-            g.insert.on = v.get("on").and_then(Value::as_bool).unwrap_or(true);
-            g.key = v.get("key").and_then(Value::as_str).unwrap_or_default().to_string();
-            g.key_db = v.get("key_db").and_then(Value::as_f64).unwrap_or(0.0).clamp(-20.0, 20.0) as f32;
-            if let Some(Value::Object(s)) = v.get("settings") {
-                let _ = g.insert.dsp.set(s);
-            }
-        }
-        if let Some(src) = v.get("source").and_then(Value::as_str).filter(|s| !s.is_empty()) {
-            set_source(&id, &m, src.to_string());
-        }
-    }
 }
 
 #[cfg(test)]

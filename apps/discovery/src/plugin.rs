@@ -1,26 +1,37 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! Discovery plugs in /api/discovery (and /api/discovery/export) and starts its listeners; it announces the streams
-//! other plugins own (DISTRIBUTION's DA outputs) through its service.
+//! The plugin that connects Discovery to the Tap host: the /api/discovery routes, the devices, the start, and the
+//! `services::Discovery` service.
+//!
+//! Why a separate file: the host contract (wbs_plugin) is one job, apart from Discovery itself. Through the service,
+//! Discovery announces the streams that other plugins own (DISTRIBUTION's DA outputs). The host calls `plug` when it
+//! starts.
 
 use serde_json::Value;
 use wbs_plugin::reply::loads_obj;
 use wbs_plugin::{json_reply, services, Plugin, RouteResult};
 
+/// Discovery as a host plugin and service. Why: the host registers one value for each plugin.
 struct Discovery;
 
 impl Plugin for Discovery {
     wbs_plugin::endpoints!();
+    /// Gives the plugin name. Why: the host lists and logs the plugin by this name.
     fn name(&self) -> &'static str {
         "discovery"
     }
+    /// Gives the wrapped streams, the RTSP responder and the NMOS node. Why: GET /api/plugins lists them.
     fn devices(&self) -> Vec<wbs_plugin::Device> {
         crate::devices()
     }
+    /// Starts Discovery and follows the install profile.
+    ///
+    /// Why: the listeners and the announcer must run from the start of the Tap.
     fn start(&self) {
-        // the install profile switches announcing live: goodbyes then quiet, or everything announced again
+        // The install profile switches announcing while the Tap runs: goodbyes and then quiet, or all announced again.
         wbs_common::profile::on_change(crate::profile_changed);
         crate::start();
     }
+    /// Answers GET /api/discovery and /api/discovery/export. Why: the DISCOVERY tab reads them.
     fn get(&self, path: &str, _query: &str) -> Option<RouteResult> {
         match path {
             "/api/discovery" => Some(Ok(json_reply(&crate::status()))),
@@ -28,6 +39,7 @@ impl Plugin for Discovery {
             _ => None,
         }
     }
+    /// Answers POST /api/discovery. Why: the DISCOVERY tab makes and changes the wrapped streams with it.
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         match path {
             "/api/discovery" => Some(loads_obj(body).and_then(|d| crate::control(&d)).map(|v| json_reply(&v))),
@@ -37,29 +49,36 @@ impl Plugin for Discovery {
 }
 
 impl services::Discovery for Discovery {
+    /// Gives the status. Why: other plugins read the discovery lists through the service.
     fn status(&self) -> Value {
         crate::status()
     }
+    /// Withdraws each announcement. Why: the host calls it at shutdown.
     fn stop_all(&self) -> Vec<String> {
         crate::stop_all()
     }
+    /// Gives the streams heard with an SDP. Why: DISTRIBUTION offers them as DA sources.
     fn sources(&self) -> Vec<Value> {
         crate::sources()
     }
+    /// Sets an owner's streams. Why: DISTRIBUTION gives its DA outputs to announce.
     fn put_owned(&self, owner: &str, outs: Vec<Value>) {
         crate::put_owned(owner, &outs)
     }
+    /// Gives the state of an owner's streams. Why: the DISTRIBUTION tab shows each output's state.
     fn owned(&self, owner: &str) -> Value {
         crate::owned_status(owner)
     }
 }
 
-/// Plug Discovery into the host.
+/// Plugs Discovery into the host: its routes and its service. It starts the NMOS node 5 s later.
+///
+/// Why: the host calls each crate's `plug` when it starts.
 pub fn plug() {
     wbs_plugin::register(&Discovery);
     services::provide_discovery(Box::new(Discovery));
-    // The NMOS node is up from start-up: the console's flows and routes are on NMOS without a wrap
-    // (once the MXL engine and the router have started).
+    // The NMOS node is up from the start, so the console's flows and routes are on NMOS without a wrap. The wait of
+    // 5 s lets the MXL engine and the router start first.
     std::thread::spawn(|| {
         std::thread::sleep(std::time::Duration::from_secs(5));
         if !crate::announce_off() {

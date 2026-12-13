@@ -1,31 +1,43 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The FILTERS / DYNAMICS racks plug in /api/racks and /api/racks/flows.
+//! The plugin that connects the racks to the Tap host: the /api/racks routes, the devices, the signal path and the
+//! start.
+//!
+//! Why a separate file: the host contract (wbs_plugin) is one job, apart from the racks. The host calls `plug` when it
+//! starts.
 
+use crate::path::hop;
 use wbs_plugin::reply::{loads_obj, unquote_plus};
 use wbs_plugin::{json_reply, Plugin, RouteResult};
 
+/// The racks as a host plugin. Why: the host registers one value for each plugin.
 struct RacksPlugin;
 
 impl Plugin for RacksPlugin {
     wbs_plugin::endpoints!();
+    /// Gives the plugin name. Why: the host lists and logs the plugin by this name.
     fn name(&self) -> &'static str {
         "racks"
     }
+    /// Gives each rack module. Why: GET /api/plugins lists them.
     fn devices(&self) -> Vec<wbs_plugin::Device> {
         crate::devices()
     }
 
+    /// Answers GET /api/racks, /api/racks/flows and /api/racks/<id>?<settings>.
+    ///
+    /// Why: the FILTERS and COMPRESSOR tabs read the racks, and the SDP's control URL sets a module.
     fn get(&self, path: &str, query: &str) -> Option<RouteResult> {
         match path {
             "/api/racks" => Some(Ok(json_reply(&crate::status()))),
             "/api/racks/flows" => Some(Ok(json_reply(&crate::flows()))),
-            // one module by URL (the SDP's a=x-wbs-control): GET /api/racks/M462B.2?on=true&lf_gain_db=3 sets what the
-            // query names (on, source, key, key_db; anything else a setting) and answers the module
+            // One module by URL (the SDP's a=x-wbs-control): GET /api/racks/M462B.2?on=true&lf_gain_db=3 sets what the
+            // query names (on, source, key, key_db; any other name is a setting) and gives the module.
             p if p.starts_with("/api/racks/") && p.len() > "/api/racks/".len() => Some(by_url(&p["/api/racks/".len()..], query)),
             _ => None,
         }
     }
 
+    /// Answers POST /api/racks. Why: the face of each module sends its changes with it.
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         match path {
             "/api/racks" => Some(loads_obj(body).and_then(|d| crate::post(&d)).map(|v| json_reply(&v))),
@@ -34,7 +46,10 @@ impl Plugin for RacksPlugin {
     }
 }
 
-/// GET /api/racks/<id>?<settings>: the query as POST /api/racks would take it.
+/// Does GET /api/racks/<id>?<settings>: it reads the query as POST /api/racks takes it. "true"/"on" and
+/// "false"/"off" are booleans, and numbers are numbers.
+///
+/// Why: the SDP's control URL (a=x-wbs-control) must set a module with a GET only.
 fn by_url(id: &str, query: &str) -> RouteResult {
     use serde_json::{Map, Value};
     let id = unquote_plus(id);
@@ -61,77 +76,15 @@ fn by_url(id: &str, query: &str) -> RouteResult {
     crate::post(&d).map(|v| json_reply(&v))
 }
 
-/// "/api/racks/M462B.2?on=true&lf_gain_db=3": the URL that sets module `id` to what it is now.
-fn control_url(id: &str, on: bool, settings: Option<&serde_json::Map<String, serde_json::Value>>) -> String {
-    let q = |t: &str| t.bytes().map(|b| match b {
-        b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
-        b => format!("%{b:02X}"),
-    }).collect::<String>();
-    let mut url = format!("/api/racks/{}?on={on}", q(id));
-    for (k, v) in settings.into_iter().flatten() {
-        let v = match v {
-            serde_json::Value::String(s) => s.clone(),
-            v => v.to_string(),
-        };
-        url.push_str(&format!("&{}={}", q(k), q(&v)));
-    }
-    url
-}
-
-/// Plug the racks' modules into the host.
+/// Plugs the racks into the host: the routes, the signal path, and the start of the saved modules 3 s later.
+///
+/// Why: the host calls each crate's `plug` when it starts.
 pub fn plug() {
     wbs_plugin::register(&RacksPlugin);
     wbs_plugin::path::provide(hop);
-    // the racks' modules receive again once the MXL engine is up
+    // The racks' modules receive again when the MXL engine is up.
     std::thread::spawn(|| {
         std::thread::sleep(std::time::Duration::from_secs(3));
         crate::start();
     });
-}
-
-/// The signal path of a rack module's output (wbs_plugin::path): its receiver, then the module and its settings.
-fn hop(flow: &str) -> Option<wbs_plugin::path::Hop> {
-    use wbs_plugin::path::Hop;
-    if !flow.starts_with("wbs-rack-") {
-        return None;
-    }
-    let st = crate::status();
-    let (id, m) = st["racks"].as_object()?.iter().find(|(id, _)| crate::out_flow_id(id) == flow)?;
-    let model = m["module"].as_str().unwrap_or(id.split('.').next().unwrap_or(id));
-    let name = st["modules"].as_array().and_then(|v| v.iter().find(|x| x["id"] == model)).and_then(|x| x["name"].as_str()).unwrap_or("");
-    let num = |v: &serde_json::Value| match v.as_f64() {
-        Some(x) if x.fract().abs() < 1e-9 => format!("{x:.0}"),
-        Some(x) => format!("{x:.1}"),
-        None => v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string()),
-    };
-    let set = m["settings"].as_object().map(|o| o.iter().map(|(k, v)| setting(k, &num(v))).collect::<Vec<_>>().join(", ")).unwrap_or_default();
-    let on = m["on"].as_bool().unwrap_or(false);
-    let mut h = Hop::new().flow(m["source"].as_str().unwrap_or(""));
-    let key = m["key"].as_str().unwrap_or("");
-    if !key.is_empty() {
-        h = h.flow(key);
-    }
-    let what = format!(
-        "{id}{} {}{}{}",
-        if name.is_empty() { String::new() } else { format!(" {name}") },
-        if on { "IN" } else { "OUT (bypassed)" },
-        if set.is_empty() || !on { String::new() } else { format!(": {set}") },
-        if key.is_empty() { String::new() } else { " (keyed by the second input)".to_string() }
-    );
-    Some(h.step(what).control(control_url(id, on, m["settings"].as_object())))
-}
-
-/// One setting in words: "lf_gain_db" 3 → "LF GAIN +3 dB", "eq_in" true → "EQ IN on".
-fn setting(k: &str, v: &str) -> String {
-    let (name, unit) = [("_db", " dB"), ("_hz", " Hz"), ("_ms", " ms"), ("_s", " s")]
-        .iter()
-        .find_map(|(sfx, u)| k.strip_suffix(sfx).map(|n| (n, *u)))
-        .unwrap_or((k, ""));
-    let v = match v {
-        "true" => "on".to_string(),
-        "false" => "off".to_string(),
-        v if unit == " dB" && !v.starts_with('-') && v != "0" => format!("+{v}"),
-        v => v.to_string(),
-    };
-    format!("{} {v}{unit}", name.replace('_', " ").to_uppercase())
 }
