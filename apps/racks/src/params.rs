@@ -68,6 +68,11 @@ fn known(model: &str, key: &str) -> Option<Known> {
         ("M417", "ref_db") => Num("REF", -80.0, -20.0, "dBFS", 0.5),
         ("M417", "leak_db") => Num("LEAK", -60.0, 0.0, "dB", 0.5),
         ("M417", "set") => Action("SET"),
+        ("M466P", "ceiling_dbtp") => Num("CEILING", -12.0, 0.0, "dBTP", 0.1),
+        ("M466P", "lookahead_ms") => Num("LOOK-AHEAD", 0.5, 5.0, "ms", 0.1),
+        ("M466P", "release_ms") => Num("RELEASE", 10.0, 1000.0, "ms", 1.0),
+        ("M466P", "drive_db") => Num("DRIVE", 0.0, 20.0, "dB", 0.5),
+        ("M466P", "link") => Bool("LINK"),
         _ => return None,
     })
 }

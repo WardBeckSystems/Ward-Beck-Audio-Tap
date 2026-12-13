@@ -130,3 +130,6 @@
 [submodule "modules/Long-Delay.WBSps.ca"]
 	path = modules/Long-Delay.WBSps.ca
 	url = https://github.com/WardBeckSystems/Long-Delay.WBSps.ca
+[submodule "modules/Peak-Limiter.WBSps.ca"]
+	path = modules/Peak-Limiter.WBSps.ca
+	url = https://github.com/WardBeckSystems/Peak-Limiter.WBSps.ca.git
