@@ -78,6 +78,11 @@ fn known(model: &str, key: &str) -> Option<Known> {
         ("M406L", "rise_s") => Num("RISE", 1.0, 30.0, "s", 0.5),
         ("M406L", "fall_s") => Num("FALL", 1.0, 30.0, "s", 0.5),
         ("M406L", "gate_lufs") => Num("GATE", -70.0, -30.0, "LUFS", 1.0),
+        ("M426", "semitones") => Num("SEMITONES", -12.0, 12.0, "st", 1.0),
+        ("M426", "cents") => Num("CENTS", -100.0, 100.0, "cents", 1.0),
+        ("M426", "mix") => Num("MIX", 0.0, 100.0, "%", 1.0),
+        ("M426", "formant") => Bool("FORMANT"),
+        ("M426", "low_latency") => Bool("LOW LAT"),
         _ => return None,
     })
 }
