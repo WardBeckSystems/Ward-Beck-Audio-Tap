@@ -16,11 +16,15 @@
 //! - lib.rs: the services, the generator state, the devices and the poll (this file).
 //! - http.rs: the HTTP client and the call to a service API.
 //! - stack.rs: POWER of the docker stack.
+//! - domain.rs: the MXL domain and the clip that the stack needs.
+//! - supervise.rs: the watch of the stack in the lab profile.
 //! - plugin.rs: the host plugin and the routes.
 
 // The host plugin: the routes, the services and the start (plugin.rs).
 pub mod plugin;
 pub mod stack;
+mod domain;
+mod supervise;
 pub use plugin::plug;
 
 mod http;
@@ -60,7 +64,7 @@ pub fn api_index() -> Value {
             ep("POST", "/api/cbc/pipeline/stop", json!({"service": "generator | player (optional)"}), "stop it"),
             ep("POST", "/api/cbc/pattern", json!({"target": "video | audio", "pattern": "<name from status.patterns>"}), "set a test pattern"),
             ep("POST", "/api/cbc/audio_level", json!({"level_db": -20}), "output level, dBFS"),
-            ep("POST", "/api/cbc/stack", json!({"power": "true | false"}), "start (start-mxl-demo.sh) or stop (docker compose down) the four applications; status.stack = {state, log}"),
+            ep("POST", "/api/cbc/stack", json!({"power": "true | false"}), "start (the MXL domain, then start-mxl-demo.sh) or stop (docker compose down; holds the lab supervision) the four applications; status.stack = {state, log, dir, fix, supervised, stopped_by_user, restarts}"),
             ep("GET", "/api/cbc/svc/<service>/<path>", Value::Null, "pass-through GET to a service API"),
             ep("POST", "/api/cbc/svc/<service>/<path>", json!({}), "pass-through POST to a service API"),
         ],

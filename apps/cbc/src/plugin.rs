@@ -37,6 +37,10 @@ impl Plugin for Cbc {
     fn devices(&self) -> Vec<wbs_plugin::Device> {
         crate::devices()
     }
+    /// Starts the watch of the stack (it acts only in the lab profile). Why: the host starts each plugin one time.
+    fn start(&self) {
+        crate::supervise::start();
+    }
     /// Gives the self-check line. Why: the host shows one line for each plugin when it starts.
     fn check(&self) -> Result<String, String> {
         Ok("\u{2714} CBC Radio-Canada MXL Test Generator (:9600) & Pattern Studio verified.".into())

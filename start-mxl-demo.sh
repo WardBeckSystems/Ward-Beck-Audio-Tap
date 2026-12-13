@@ -8,9 +8,13 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DOMAIN_DIR="/dev/shm/mxl/domain_1"
 CLIPS_DIR="${SCRIPT_DIR}/mxl-hands-on/docker/exercise-4/data/Clips"
 
-echo "=== Initializing MXL Shared-Memory Domain ==="
-mkdir -p "${DOMAIN_DIR}"
-cp "${SCRIPT_DIR}/mxl-hands-on/docker/exercise-4/domain_def.json" "${DOMAIN_DIR}/"
+# The Tap's POWER makes the domain and puts the clip in place before it runs this script (apps/cbc/src/domain.rs,
+# Tap #11: it also fetches the clip in an installed lab/ folder). Run alone, the script does the same from the submodule.
+if [ ! -f "${DOMAIN_DIR}/domain_def.json" ]; then
+    echo "=== Initializing MXL Shared-Memory Domain ==="
+    mkdir -p "${DOMAIN_DIR}"
+    cp "${SCRIPT_DIR}/mxl-hands-on/docker/exercise-4/domain_def.json" "${DOMAIN_DIR}/"
+fi
 
 mkdir -p "${CLIPS_DIR}"
 if [ ! -f "${CLIPS_DIR}/sizzle.ts" ] && [ -f "${SCRIPT_DIR}/mxl-hands-on/build-images/sizzle.ts" ]; then

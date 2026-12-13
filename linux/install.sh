@@ -209,6 +209,14 @@ fi
 SITE=""
 [ -f "$DATA_DIR/site/index.html" ] && SITE="$DATA_DIR/site"
 
+# The CBC test stack of the lab profile (lab/ in the package, Tap #11): the Tap's POWER and the lab supervision find
+# it in the data folder. A clip fetched before stays.
+if [ -f "$HERE/lab/docker-compose.mxl-demo.yml" ]; then
+  mkdir -p "$DATA_DIR/lab"
+  cp -a "$HERE/lab/." "$DATA_DIR/lab/"
+  echo "✔ CBC test stack files installed to: $DATA_DIR/lab"
+fi
+
 # 2. Install systemd user service
 mkdir -p "$SERVICE_DIR"
 cp "$HERE/ward-beck-audio-tab.service" "$SERVICE_DIR/ward-beck-audio-tab.service"

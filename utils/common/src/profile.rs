@@ -29,6 +29,10 @@
 //! The live state: `init(args)` one time in main, then `current()`, `gates()`, `set()`. `set()` saves `tap.json` and
 //! tells the watchers registered with `on_change`, so that transmitters and announcers stop at once.
 //!
+//! `lab` needs Linux (Tap #11): Docker host network and the MXL domain in /dev/shm. On another OS the flag, the
+//! environment or the file that names `lab` gives `full`, the log says why, and /api/profile gives the reason as
+//! `refused`. POST /api/profile `lab` gives the reason as an error and changes nothing.
+//!
 //! TEST MODE (Tap #10, plan item 11) is one more switch, in any profile: `WBS_TEST_MODE` > `test_mode` in `tap.json`
 //! > off. While it is off, the test transmitters (tones on AES67, Bit Spitter, batch, arpeggio, DA outputs,
 //! Discovery's wraps) stay off the wire, at boot too; their settings stay. `set_test_mode()` saves it and tells the
@@ -115,6 +119,19 @@ pub fn table(p: Profile) -> Gates {
         Profile::Lab => (true, true, true, false, true, true),
     };
     Gates { receive, transmit, announce, loopback_only, panel_fetch, docker_extras, test_mode: false }
+}
+
+/// The reason why `lab` is refused off Linux. Why: the log, /api/profile and POST /api/profile give the same text.
+pub const LAB_NEEDS_LINUX: &str = "lab profile needs Linux (Docker host network, /dev/shm MXL)";
+
+/// Gives the profile that this OS can run, and the reason when it is not `p`: `lab` off Linux gives `full`.
+/// Why: the lab's Docker extras use the host network and /dev/shm, which only Linux has (Tap #11).
+pub fn allowed(p: Profile, linux: bool) -> (Profile, Option<&'static str>) {
+    if p == Profile::Lab && !linux {
+        (Profile::Full, Some(LAB_NEEDS_LINUX))
+    } else {
+        (p, None)
+    }
 }
 
 /// The source of the profile. Why: the log and /api/profile show it.
@@ -265,6 +282,8 @@ struct Live {
     path: PathBuf,
     /// TEST MODE in force: WBS_TEST_MODE, else `test_mode` of the file; a live set changes it.
     test_mode: bool,
+    /// The reason why the profile asked for was not used (`lab` off Linux), or None.
+    refused: Option<&'static str>,
 }
 
 /// Gives the gates in force of the live state: the table, the overrides, then TEST MODE.
@@ -299,15 +318,19 @@ fn load_live(args: &[String]) -> Live {
     let path = config_path();
     let config = Config::load(&path);
     let env = std::env::var("WBS_PROFILE").ok().filter(|v| !v.trim().is_empty());
-    let (profile, source) = resolve(flag_value(args, "--profile"), env.as_deref(), config.profile.as_deref());
+    let (asked, source) = resolve(flag_value(args, "--profile"), env.as_deref(), config.profile.as_deref());
+    let (profile, refused) = allowed(asked, cfg!(target_os = "linux"));
     let test_mode = test_mode_env(std::env::var("WBS_TEST_MODE").ok().as_deref()).unwrap_or(config.test_mode);
-    Live { profile, source, config, path, test_mode }
+    Live { profile, source, config, path, test_mode, refused }
 }
 
 /// Reads the flag, the environment and `tap.json`, and logs the result (main, before the plugins start).
 /// Why: the plugins read the gates when they start.
 pub fn init(args: &[String]) {
     let l = load_live(args);
+    if let Some(why) = l.refused {
+        wbs_log::warn("profile", &format!("{why}: profile {} used", l.profile.name()));
+    }
     wbs_log::info("profile", &format!("profile {} (from {}), TEST MODE {}, config {}", l.profile.name(), l.source.name(), if l.test_mode { "on" } else { "off" }, l.path.display()));
     *live().write().unwrap_or_else(|e| e.into_inner()) = l;
 }
@@ -378,11 +401,15 @@ pub fn restart_needed(old: &Gates, new: &Gates) -> bool {
 /// Switches the profile live: it saves `tap.json` and tells the watchers. Gives Ok(restart needed).
 /// Why: POST /api/profile changes the profile without a restart.
 pub fn set(p: Profile) -> Result<bool, String> {
+    if let (_, Some(why)) = allowed(p, cfg!(target_os = "linux")) {
+        return Err(why.into());
+    }
     let (old, new, cfg, path) = {
         let mut l = live().write().unwrap_or_else(|e| e.into_inner());
         let old = in_force(&l);
         l.profile = p;
         l.source = Source::Live;
+        l.refused = None;
         l.config.profile = Some(p.name().into());
         (old, in_force(&l), l.config.clone(), l.path.clone())
     };
@@ -392,13 +419,13 @@ pub fn set(p: Profile) -> Result<bool, String> {
     Ok(restart_needed(&old, &new))
 }
 
-/// Switches the profile in this process only. It saves nothing, and tells the watchers.
+/// Switches the profile in this process only, with the OS rule of `allowed`. It saves nothing, and tells the watchers.
 /// Why: the unit tests of the gated plugins.
 pub fn set_unsaved(p: Profile) {
     let (old, new) = {
         let mut l = live().write().unwrap_or_else(|e| e.into_inner());
         let old = in_force(&l);
-        l.profile = p;
+        (l.profile, l.refused) = allowed(p, cfg!(target_os = "linux"));
         l.source = Source::Live;
         (old, in_force(&l))
     };
@@ -528,7 +555,7 @@ pub fn quiet_reason() -> Option<String> {
 
 /// Gives {name, source, gates, upstream}. Why: /api/status and /api/diagnostics show it.
 pub fn summary() -> Value {
-    let mut v = read(|l| json!({"name": l.profile.name(), "source": l.source.name(), "gates": in_force(l).json(), "test_mode": l.test_mode}));
+    let mut v = read(|l| json!({"name": l.profile.name(), "source": l.source.name(), "gates": in_force(l).json(), "test_mode": l.test_mode, "refused": l.refused}));
     v["announce"] = json!(announce());
     v["upstream"] = upstream();
     v
@@ -543,6 +570,7 @@ pub fn json() -> Value {
             "gates": in_force(l).json(),
             "test_mode": l.test_mode,
             "config_path": l.path.display().to_string(),
+            "refused": l.refused,
             "profiles": Profile::ALL.iter().map(|p| p.name()).collect::<Vec<_>>(),
         })
     });
@@ -697,6 +725,38 @@ mod tests {
         set_test_mode_unsaved(false);
         assert_eq!(SEEN.load(Ordering::SeqCst), 1, "off: the watchers stop them");
         assert!(!gates().test_mode);
+    }
+
+    #[test]
+    fn lab_needs_linux() {
+        assert_eq!(allowed(Profile::Lab, false), (Profile::Full, Some(LAB_NEEDS_LINUX)));
+        assert_eq!(allowed(Profile::Lab, true), (Profile::Lab, None));
+        for p in [Profile::Listen, Profile::Local, Profile::Full] {
+            assert_eq!(allowed(p, false), (p, None), "{p:?}");
+        }
+    }
+
+    /// Off Linux, the live switch to `lab` gives `full`, and /api/profile tells why.
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn lab_refused_off_linux() {
+        let _g = serial();
+        set_unsaved(Profile::Lab);
+        assert_eq!(current(), Profile::Full);
+        assert_eq!(json()["refused"], LAB_NEEDS_LINUX);
+        assert_eq!(set(Profile::Lab), Err(LAB_NEEDS_LINUX.to_string()));
+        set_unsaved(Profile::Full);
+    }
+
+    /// On Linux, `lab` is the lab, with nothing refused.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn lab_runs_on_linux() {
+        let _g = serial();
+        set_unsaved(Profile::Lab);
+        assert_eq!(current(), Profile::Lab);
+        assert!(gates().docker_extras && json()["refused"].is_null());
+        set_unsaved(Profile::Full);
     }
 
     #[test]
