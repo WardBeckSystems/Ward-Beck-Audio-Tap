@@ -42,7 +42,7 @@ exclude = ["PTP", "Generators", "Watermark", "mxl-hands-on", "MXL-SDK"]
 resolver = "2"
 
 [workspace.package]
-version = "26.12.7"
+version = "26.12.12"
 edition = "2021"
 license-file = "LICENSE"
 publish = false

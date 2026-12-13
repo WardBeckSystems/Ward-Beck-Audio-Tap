@@ -2227,7 +2227,7 @@ dependencies = [
 
 [[package]]
 name = "ward-beck-audio-tab"
-version = "26.12.7"
+version = "26.12.12"
 dependencies = [
  "serde_json",
  "signal-hook",
@@ -2368,7 +2368,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-aes67"
-version = "26.12.7"
+version = "26.12.12"
 dependencies = [
  "mdns-sd",
  "serde_json",
@@ -2400,7 +2400,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-aoip"
-version = "26.12.7"
+version = "26.12.12"
 dependencies = [
  "apkaudio-maclookup",
  "apkaudio-ptp",
@@ -2443,7 +2443,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-bpm"
-version = "26.12.7"
+version = "26.12.12"
 dependencies = [
  "serde_json",
  "wbs-common",
@@ -2479,7 +2479,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-cbc"
-version = "26.12.7"
+version = "26.12.12"
 dependencies = [
  "serde_json",
  "ureq",
@@ -2505,7 +2505,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-common"
-version = "26.12.7"
+version = "26.12.12"
 dependencies = [
  "serde_json",
  "wbs-log",
@@ -2536,7 +2536,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-diagnostics"
-version = "26.12.7"
+version = "26.12.12"
 dependencies = [
  "serde_json",
  "wbs-common",
@@ -2548,7 +2548,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-discovery"
-version = "26.12.7"
+version = "26.12.12"
 dependencies = [
  "mdns-sd",
  "serde_json",
@@ -2610,7 +2610,7 @@ version = "1.0.0"
 
 [[package]]
 name = "wbs-hardware"
-version = "26.12.7"
+version = "26.12.12"
 dependencies = [
  "serde_json",
  "wbs-common",
@@ -2652,7 +2652,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-ipmxl"
-version = "26.12.7"
+version = "26.12.12"
 dependencies = [
  "libc",
  "serde_json",
@@ -2726,7 +2726,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-listen"
-version = "26.12.7"
+version = "26.12.12"
 dependencies = [
  "serde_json",
  "wbs-common",
@@ -2738,14 +2738,14 @@ dependencies = [
 
 [[package]]
 name = "wbs-log"
-version = "26.12.7"
+version = "26.12.12"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "wbs-logic"
-version = "26.12.7"
+version = "26.12.12"
 dependencies = [
  "midir",
  "serde_json",
@@ -2828,7 +2828,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-mxl"
-version = "26.12.7"
+version = "26.12.12"
 dependencies = [
  "libc",
  "memmap2",
@@ -2842,7 +2842,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-mxl-app"
-version = "26.12.7"
+version = "26.12.12"
 dependencies = [
  "libc",
  "memmap2",
@@ -2860,7 +2860,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-mxl-sdk"
-version = "26.12.7"
+version = "26.12.12"
 dependencies = [
  "mxl",
  "serde_json",
@@ -2886,11 +2886,11 @@ dependencies = [
 
 [[package]]
 name = "wbs-net"
-version = "26.12.7"
+version = "26.12.12"
 
 [[package]]
 name = "wbs-nmos"
-version = "26.12.7"
+version = "26.12.12"
 dependencies = [
  "serde_json",
  "wbs-common",
@@ -2902,7 +2902,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-ntp"
-version = "26.12.7"
+version = "26.12.12"
 dependencies = [
  "serde_json",
  "wbs-common",
@@ -2914,7 +2914,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-patchbay"
-version = "26.12.7"
+version = "26.12.12"
 dependencies = [
  "serde_json",
  "wbs-common",
@@ -2928,7 +2928,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-pipeline"
-version = "26.12.7"
+version = "26.12.12"
 dependencies = [
  "serde_json",
  "wbs-common",
@@ -2940,7 +2940,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-plugin"
-version = "26.12.7"
+version = "26.12.12"
 dependencies = [
  "serde_json",
  "wbs-common",
@@ -2950,7 +2950,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-plugin-build"
-version = "26.12.7"
+version = "26.12.12"
 
 [[package]]
 name = "wbs-pods"
@@ -2980,7 +2980,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-pyshim"
-version = "26.12.7"
+version = "26.12.12"
 dependencies = [
  "libc",
  "serde_json",
@@ -2989,7 +2989,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-rackio"
-version = "26.12.7"
+version = "26.12.12"
 dependencies = [
  "wbs-common",
  "wbs-mxl",
@@ -2997,7 +2997,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-racks"
-version = "26.12.7"
+version = "26.12.12"
 dependencies = [
  "serde_json",
  "wbs-inserts",
@@ -3011,7 +3011,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-receivers"
-version = "26.12.7"
+version = "26.12.12"
 dependencies = [
  "serde_json",
  "socket2 0.5.10",
@@ -3026,7 +3026,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-router"
-version = "26.12.7"
+version = "26.12.12"
 dependencies = [
  "serde_json",
  "wbs-common",
@@ -3039,11 +3039,11 @@ dependencies = [
 
 [[package]]
 name = "wbs-sdp"
-version = "26.12.7"
+version = "26.12.12"
 
 [[package]]
 name = "wbs-setup"
-version = "26.12.7"
+version = "26.12.12"
 dependencies = [
  "serde_json",
  "wbs-common",
@@ -3136,7 +3136,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-sys"
-version = "26.12.7"
+version = "26.12.12"
 dependencies = [
  "apkaudio-ptp",
  "cpal",
@@ -3146,7 +3146,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-tap-inserts"
-version = "26.12.7"
+version = "26.12.12"
 dependencies = [
  "serde_json",
  "wbs-inserts",
@@ -3190,7 +3190,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-watermark-app"
-version = "26.12.7"
+version = "26.12.12"
 dependencies = [
  "serde_json",
  "ureq",
