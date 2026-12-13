@@ -31,8 +31,14 @@ pub(crate) fn graph(query: &str) -> RouteResult {
     let rep = rings_value("bins=60&full=")?;
     let mut flows = rep["flows"].as_array().cloned().unwrap_or_default();
     let others = racks::other_flows(&flows);
-    flows.extend(others);
-    let (mut nodes, edges, n_flows, n_origins) = build(&flows, &wbs_plugin::path::hop);
+    flows.extend(others.flows);
+    // The hops of the other processes' flows came with them (asked once, with a deadline); the others are this
+    // process's own.
+    let lookup = |id: &str| match others.hops.get(id) {
+        Some(h) => h.clone(),
+        None => wbs_plugin::path::hop(id),
+    };
+    let (mut nodes, edges, n_flows, n_origins) = build(&flows, &lookup);
     idle_by_inputs(&mut nodes, &edges);
     if query.split('&').any(|kv| kv == "islands=1" || kv == "islands=true") {
         return Ok(json_reply(&islands(&nodes, &edges)));

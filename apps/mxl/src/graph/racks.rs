@@ -13,13 +13,17 @@
 //!   either). It is not asked for again for `GONE_FOR` (each ask walks every rack).
 //! - Its level is the peak and RMS of the last `TAIL` frames of its ring, read from the shared memory (no copy, no
 //!   birth: reading the map does not make the ring of an unborn flow).
+//! - The asks end at `DEADLINE`: a rack that hangs (stopped, overloaded) must not hang the map. A flow whose ask is
+//!   still out is on the map when its ring is written now, without its hop this time; the ask goes on, and its answer
+//!   stays in the host for the next read.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
+use wbs_plugin::path::Hop;
 use wbs_mxl::{unpack_header, ExtFlow, HEADER_MAGIC, HEADER_SIZE};
 
 /// A ring written this recently (TAI ns) has a writer now. Why: a ring left by a gone process keeps its last time.
@@ -33,6 +37,8 @@ const GONE_FOR: Duration = Duration::from_secs(30);
 /// The threads that ask the hops of the other processes at once. Why: each ask is a call to the supervisor; at one
 /// at a time some hundred flows take seconds.
 const ASKERS: usize = 8;
+/// The longest wait for the hops of the other processes. Why: see the file comment.
+const DEADLINE: Duration = Duration::from_secs(4);
 
 /// The folders found with no writer and no hop, and when. Why: see `GONE_FOR`.
 static GONE: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
@@ -44,17 +50,26 @@ struct Folder {
     dir: PathBuf,
 }
 
-/// Gives the flows of the other processes in the form of the rings reply (`flow_id`, `label`, `channel_count`,
-/// `write_seq`, `channels: [{peak_db, rms_db}]`, `rack: "other"`). `own` are the ids that this process already gave.
+/// The flows of the other processes and the hops that came back in time. Why: graph.rs builds the map with them.
+#[derive(Default)]
+pub(crate) struct Others {
+    /// the flows in the form of the rings reply (`flow_id`, `label`, `channel_count`, `write_seq`,
+    /// `channels: [{peak_db, rms_db}]`, `rack: "other"`)
+    pub flows: Vec<Value>,
+    /// the hop of each of these flows (None: no hop, or its ask is still out)
+    pub hops: HashMap<String, Option<Hop>>,
+}
+
+/// Gives the flows of the other processes and their hops. `own` are the flows that this process already gave.
 /// Empty in one process.
 ///
 /// Why: graph.rs adds them, so that the map in racks mode has the same nodes as in one process.
-pub(crate) fn other_flows(own: &[Value]) -> Vec<Value> {
+pub(crate) fn other_flows(own: &[Value]) -> Others {
     if wbs_plugin::process::rack().is_none() {
-        return Vec::new();
+        return Others::default();
     }
     let home = crate::engine().master_flow().flow_dir().to_string();
-    let Some(home) = Path::new(&home).parent() else { return Vec::new() };
+    let Some(home) = Path::new(&home).parent() else { return Others::default() };
     let own: Vec<&str> = own.iter().filter_map(|f| f["flow_id"].as_str()).collect();
     let now = wbs_common::current_tai_ns();
     let gone_now: Vec<String> = {
@@ -64,28 +79,47 @@ pub(crate) fn other_flows(own: &[Value]) -> Vec<Value> {
         g.keys().cloned().collect()
     };
     let folders: Vec<Folder> = folders(home).into_iter().filter(|f| !own.contains(&f.id.as_str()) && !gone_now.contains(&f.id)).collect();
-    // Ask the hops at once on a few threads: the answers stay 2 s in the host (racks/remote.rs), so `build` gets them
-    // again at no cost.
-    let mut out: Vec<Option<Value>> = Vec::with_capacity(folders.len());
-    std::thread::scope(|s| {
-        let chunk = folders.len().div_ceil(ASKERS).max(1);
-        let jobs: Vec<_> = folders.chunks(chunk).map(|part| s.spawn(move || part.iter().map(|f| flow_of(f, now)).collect::<Vec<_>>())).collect();
-        for j in jobs {
-            out.extend(j.join().unwrap_or_default());
+    let fresh: Vec<bool> = folders.iter().map(|f| read_header(&f.dir).is_some_and(|h| now.saturating_sub(h.tai_timestamp_ns) < FRESH_NS)).collect();
+    // Ask the hops on a few threads, each folder once; what is not back at the deadline stays out (file comment).
+    let folders = Arc::new(folders);
+    let (tx, rx) = mpsc::channel::<(usize, Option<Hop>)>();
+    let next = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    for _ in 0..ASKERS.min(folders.len()) {
+        let (folders, tx, next) = (folders.clone(), tx.clone(), next.clone());
+        let _ = std::thread::Builder::new().name("graph-hops".into()).spawn(move || loop {
+            let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let Some(f) = folders.get(i) else { return };
+            if tx.send((i, wbs_plugin::path::hop(&f.id))).is_err() {
+                return;
+            }
+        });
+    }
+    drop(tx);
+    let mut hops: Vec<Option<Option<Hop>>> = vec![None; folders.len()];
+    let end = Instant::now() + DEADLINE;
+    while let Some(left) = end.checked_duration_since(Instant::now()) {
+        match rx.recv_timeout(left) {
+            Ok((i, h)) => hops[i] = Some(h),
+            Err(_) => break,
         }
-    });
+    }
+    let mut out = Others::default();
     let mut g = GONE.lock().unwrap_or_else(|e| e.into_inner());
     let g = g.get_or_insert_with(HashMap::new);
-    folders
-        .iter()
-        .zip(out)
-        .filter_map(|(f, v)| {
-            if v.is_none() {
+    for (i, f) in folders.iter().enumerate() {
+        let answered = hops[i].is_some();
+        let hop = hops[i].take().flatten();
+        if !fresh[i] && hop.is_none() {
+            // no writer and no hop: gone; an ask still out says nothing yet
+            if answered {
                 g.insert(f.id.clone(), Instant::now());
             }
-            v
-        })
-        .collect()
+            continue;
+        }
+        out.flows.push(flow_of(f, now));
+        out.hops.insert(f.id.clone(), hop);
+    }
+    out
 }
 
 /// Gives each folder of `home` that has a flow_def.json with a flow id, sorted by id.
@@ -105,26 +139,22 @@ fn folders(home: &Path) -> Vec<Folder> {
     v
 }
 
-/// Gives the flow of folder `f` in the form of the rings reply, or None when no process writes it (see the file
-/// comment). `now` is the TAI time in ns.
+/// Gives the flow of folder `f` in the form of the rings reply. `now` is the TAI time in ns.
 ///
-/// Why: `other_flows` calls it for each folder.
-fn flow_of(f: &Folder, now: u64) -> Option<Value> {
+/// Why: `other_flows` calls it for each folder that is a flow (see the file comment).
+fn flow_of(f: &Folder, now: u64) -> Value {
     let header = read_header(&f.dir);
     let fresh = header.as_ref().is_some_and(|h| now.saturating_sub(h.tai_timestamp_ns) < FRESH_NS);
-    if !fresh && wbs_plugin::path::hop(&f.id).is_none() {
-        return None;
-    }
     let chans = f.def["channel_count"].as_u64().unwrap_or(1).max(1) as usize;
     let levels = header.as_ref().filter(|_| fresh).and_then(|_| levels(f)).unwrap_or_else(|| vec![(-120.0, -120.0); chans]);
-    Some(json!({
+    json!({
         "flow_id": f.id,
         "label": f.def.get("label").cloned().unwrap_or(json!(f.id)),
         "channel_count": chans,
         "write_seq": header.map_or(0, |h| h.write_seq),
         "channels": levels.iter().map(|(p, r)| json!({"peak_db": p, "rms_db": r})).collect::<Vec<_>>(),
         "rack": "other",
-    }))
+    })
 }
 
 /// Reads the ring.header of the folder `dir`. None: no ring (an unborn flow) or not a Ward-Beck ring.
@@ -171,10 +201,9 @@ mod tests {
         assert!((p + 6.0206).abs() < 1e-3, "{p}");
     }
 
-    /// A folder whose ring was written now is a flow of another process, with its level and write_seq; a folder with
-    /// an old ring and no hop is a ring left by a gone process, not a flow.
+    /// A folder's flow has its level and write_seq from its ring; the folders come sorted by id.
     #[test]
-    fn fresh_rings_are_flows_and_old_rings_are_not() {
+    fn a_folder_gives_its_flow_with_level() {
         let base = std::env::temp_dir().join(format!("wbs-graph-racks-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let now = wbs_common::current_tai_ns();
@@ -188,10 +217,11 @@ mod tests {
             std::fs::write(dir.join("ring.data"), data).unwrap();
             Folder { id: id.into(), def, dir }
         };
-        let live = flow_of(&make("wbs-graph-racks-live", now), now).expect("a fresh ring is a flow");
+        let live = flow_of(&make("wbs-graph-racks-live", now), now);
         assert_eq!((live["write_seq"].as_u64(), live["label"].as_str()), (Some(7), Some("WBS-GRAPH-RACKS-LIVE")));
         assert!((live["channels"][0]["peak_db"].as_f64().unwrap() + 6.02).abs() < 0.01, "{live}");
-        assert!(flow_of(&make("wbs-graph-racks-gone", now - 3600 * 1_000_000_000), now).is_none());
+        let old = flow_of(&make("wbs-graph-racks-gone", now - 3600 * 1_000_000_000), now);
+        assert_eq!(old["channels"][0]["peak_db"], -120.0, "an old ring has no level now");
         assert_eq!(folders(&base).iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["wbs-graph-racks-gone", "wbs-graph-racks-live"]);
         let _ = std::fs::remove_dir_all(&base);
     }
