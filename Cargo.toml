@@ -51,6 +51,9 @@ publish = false
 
 [workspace.dependencies]
 serde_json = { version = "1", features = ["preserve_order"] }
+# typed API replies (XTM#22): serde derive + schemars, so that the XTM faces get their types from Rust
+serde = { version = "1", features = ["derive"] }
+schemars = { version = "0.8", features = ["preserve_order"] }
 tiny_http = "0.12"
 memmap2 = "0.9"
 socket2 = { version = "0.5", features = ["all"] }
