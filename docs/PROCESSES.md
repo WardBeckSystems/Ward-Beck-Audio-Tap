@@ -11,10 +11,14 @@ Code: `host/src/racks/` (one job per file, see `mod.rs`). Plan: `host/racks.toml
 
 | `WBS_PROCESSES` | What runs | Default on |
 |---|---|---|
-| `racks` | The supervisor on the port, plus one child of the same binary for each rack (`--rack <name>`) | Linux |
-| `one` | The whole Tap in one process, as before | Windows, macOS |
+| `racks` | The supervisor on the port, plus one child of the same binary for each rack (`--rack <name>`) | — (set it to try) |
+| `one` | The whole Tap in one process, as before | every OS |
 
 `--check`, `--abandon` and `--teardown` always run as `one`.
+
+Why `one` is the default (user, 2026-12-13: "One process now"): `racks` creates every ring at start
+(`WBS_RINGS_EAGER`) and so costs about twice the memory and CPU of `one` (§6). Make `racks` the Linux default when
+rings on demand across racks (a reader asks the writer's rack to create the ring) brings it back to the cost of `one`.
 
 Why `one` is still there:
 
@@ -135,7 +139,7 @@ answers 403. The full lists are in `forward.rs::internal` (supervisor) and `chil
 
 - The code compiles there. `libc` is used only under `cfg(unix)`, `prctl` only under `cfg(target_os = "linux")`,
   and `/proc` only on Linux (`procstat.rs` gives null values elsewhere).
-- The default there is `one` until `racks` is proven on that OS. Set `WBS_PROCESSES=racks` to try it.
+- `racks` is not proven on that OS. Set `WBS_PROCESSES=racks` to try it.
 - Windows has no SIGTERM to a child. A child stops when its stdin ends (the life line), or when it is killed after
   5 s.
 - Shared memory: the MXL root is `<temp>/mxl` there (`wbs_common::shm_base`). The shared-memory finder walks it in

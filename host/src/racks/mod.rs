@@ -5,7 +5,7 @@
 //! rack, so that a crash or an overload stays in its rack. The binary is the same in each process:
 //!
 //! - `WBS_PROCESSES=one`: the whole Tap in this process, as before (the tests, --check, --abandon, the fallback).
-//! - `WBS_PROCESSES=racks` (default on Linux): this process is the **supervisor**. It owns the port, starts one child
+//! - `WBS_PROCESSES=racks`: this process is the **supervisor**. It owns the port, starts one child
 //!   of the same binary for each rack (`--rack <name>`), restarts a child that stops, and forwards each request to
 //!   the rack that owns it (supervisor.rs, forward.rs).
 //! - `--rack <name>`: this process is one **rack**. It plugs only the plugins of its rack and listens on a private
@@ -58,8 +58,11 @@ pub const UNROUTED: &str = "X-WBS-Unrouted";
 /// - `--rack <name>`: a rack (the supervisor starts it so).
 /// - `--check` / `--test` / `--self-test` / `--abandon` / `--teardown` / `--stop`: one process (they need all
 ///   plugins at once and exit).
-/// - `WBS_PROCESSES=one|racks`, else the default of the OS: racks on Linux, one elsewhere until the split is proven
-///   there (docs/PROCESSES.md §7).
+/// - `WBS_PROCESSES=one|racks`, else one on every OS.
+///
+/// Why one is the default: user, 2026-12-13, chose "One process now" until rings on demand across racks is built.
+/// Racks now creates every ring at start (WBS_RINGS_EAGER) and so costs about twice the memory and CPU of one
+/// process (docs/PROCESSES.md §6). Switch the default to racks when it costs no more than one.
 ///
 /// Why: main.rs calls it first, because plug_all asks `plugs` for each plugin.
 pub fn init(args: &[String]) -> Mode {
@@ -76,7 +79,6 @@ pub fn init(args: &[String]) -> Mode {
         match std::env::var("WBS_PROCESSES").unwrap_or_default().trim().to_ascii_lowercase().as_str() {
             "one" | "1" | "single" => Mode::One,
             "racks" | "rack" => Mode::Supervisor,
-            _ if cfg!(target_os = "linux") => Mode::Supervisor,
             _ => Mode::One,
         }
     })
