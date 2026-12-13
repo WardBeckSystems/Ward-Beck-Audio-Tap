@@ -534,8 +534,9 @@ fn scan_walks_nested_domains_and_merges_labels() {
 
 /// Checks the channel count of the sources and the 5.1 fold-down. Why: the bridge reads 5.1 points whole.
 #[test]
-fn master_51_twin_and_fold() {
+fn master_51_channels_and_fold() {
     use super::*;
+    use wbs_plugin::buses::fold_51;
     assert_eq!(source_channels("wbs_meter_tap.monitor"), 6);
     assert_eq!(source_channels("alsa_input.usb.monitor"), 2);
     assert_eq!(fold_51(0.5, -0.25, 0.0, 0.0, 0.0), (0.5, -0.25));

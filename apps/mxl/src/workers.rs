@@ -83,7 +83,6 @@ impl Inner {
                 if let Some(out) = out.as_mut() {
                     let mut buf = vec![0u8; QUANTUM * 2 * ch];
                     let mut six = vec![vec![0.0f64; QUANTUM]; 6];
-                    let (mut ch0, mut ch1) = (vec![0.0f64; QUANTUM], vec![0.0f64; QUANTUM]);
                     while self.running() && util::demand::awake() {
                         if out.read_exact(&mut buf).is_err() {
                             break;
@@ -97,10 +96,9 @@ impl Inner {
                                     0.0
                                 };
                             }
-                            let (l, r) = fold_51(six[0][i], six[1][i], six[2][i], six[4][i], six[5][i]);
-                            ch0[i] = l;
-                            ch1[i] = r;
                         }
+                        // The master flow carries all six channels. The readers that need stereo (headphones,
+                        // meters) fold it on read (wbs_plugin::buses::fold_51).
                         write_planar(self.master(), &six);
                     }
                 }

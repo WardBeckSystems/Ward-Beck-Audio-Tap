@@ -164,9 +164,6 @@ pub fn source_channels(src: &str) -> usize {
     wbs_plugin::buses::bus_channels(src)
 }
 
-/// The ITU fold-down of 5.1 to stereo (wbs_plugin::buses). Why: re-exported for the callers of this crate.
-pub use wbs_plugin::buses::fold_51;
-
 /// The frequency of the POD-33 low tone flow, in Hz (400 or 100). Why: the router's MXL67-3 switch sets it.
 static LOW_TONE_HZ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(400);
 
