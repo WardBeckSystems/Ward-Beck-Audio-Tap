@@ -147,6 +147,19 @@
     <tr><td>Log</td><td><code>ERROR [cmd] 'pactl' is not installed</code> and similar lines for other Linux tools. Normal: those features are Linux-only.</td></tr>
   </table></div>
 
+  <h2 id="test">Test it</h2>
+  <p>The install test checks the running Tap and writes a report file. In the extracted folder (or in
+    <code>%LOCALAPPDATA%\Ward-Beck\Audio Tap</code>), open PowerShell and run
+    <code>powershell -NoProfile -ExecutionPolicy Bypass -File kit-test.ps1 --check</code>.</p>
+  <p>It checks the same steps as the Linux test: the Tap answers, XTM may reach it, the meters run and have level,
+    Discovery lists the Tap's own AES67 sender and its SAP announcement, a receiver gets audio from it, and the NMOS
+    registry lists the Tap. The report is <code>%LOCALAPPDATA%\Ward-Beck\Audio Tap\kit-test-&lt;time&gt;.txt</code>:
+    send it with any problem.</p>
+  <p>Then by hand: play the Bit Buddy tone (or any sound) on this PC. XTM's master meter must read about -20 dBFS
+    and not drop out. Write what you saw at the end of the report.</p>
+  <p><strong>Result on a Windows PC with sound:</strong> not yet recorded. System audio on Windows stays a preview
+    until this test passes.</p>
+
   <h2 id="where">Where things are</h2>
   <div class="tablewrap card"><table>
     <tr><th>What</th><th>Where</th></tr>

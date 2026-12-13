@@ -21,7 +21,11 @@ carries the XTM in `site\`; `install.ps1` puts it beside the Tap and opens http:
 http://localhost:8467/tap). `-Site` / `-NoSite` choose by hand; `uninstall.ps1` removes it.
 
 **Preview:** the core runs (web app API, MXL rings, generators, AES67, SAP/NMOS/PTP/NTP, logging);
-capturing system audio through WASAPI loopback is still being written.
+capturing system audio through WASAPI loopback is written but not yet tested on a Windows PC with sound.
+
+**Test it:** `powershell -NoProfile -ExecutionPolicy Bypass -File kit-test.ps1 --check` checks the running Tap (the
+steps 3-8 of [linux/kit-test.sh](../linux/kit-test.sh)) and writes
+`%LOCALAPPDATA%\Ward-Beck\Audio Tap\kit-test-<time>.txt`.
 
 | | |
 |---|---|

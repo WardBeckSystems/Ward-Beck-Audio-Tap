@@ -33,6 +33,9 @@ pub fn mark_start() {
     let _ = started();
 }
 
+/// The macOS back end. Today the Tap has no system-audio capture on macOS (no Core Audio process tap yet).
+const MACOS_BACKEND: &str = "none yet (Core Audio process tap not written)";
+
 /// Gives the audio back end that this build uses on this OS. Why: the report and the banner name it.
 pub fn audio_backend() -> &'static str {
     if cfg!(target_os = "linux") {
@@ -40,7 +43,8 @@ pub fn audio_backend() -> &'static str {
     } else if cfg!(windows) {
         "WASAPI loopback (driverless)"
     } else if cfg!(target_os = "macos") {
-        "Core Audio process tap (driverless, macOS 14.2+)"
+        // Name only what the code does. Change this when utils/sys has the Core Audio process tap (XTM#7).
+        MACOS_BACKEND
     } else {
         "none"
     }
@@ -178,6 +182,25 @@ pub fn startup_banner() {
             wbs_log::warn("start", "no PTP capabilities on this binary (the Timing tab shows the setcap command)");
         } else {
             log(&format!("capabilities: {c}"));
+        }
+    }
+}
+
+/// The unit test of the audio back-end label.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// Checks that the macOS label claims no capture: no process-tap code exists yet (XTM#7).
+    /// Why: /api/diagnostics on a Mac must not name a back end that the Tap does not have.
+    #[test]
+    fn macos_label_claims_no_capture() {
+        assert!(MACOS_BACKEND.starts_with("none yet"));
+        assert!(!MACOS_BACKEND.contains("driverless"));
+        if cfg!(target_os = "macos") {
+            assert_eq!(audio_backend(), MACOS_BACKEND);
+        }
+        if cfg!(target_os = "linux") {
+            assert!(audio_backend().contains("parec"));
         }
     }
 }
