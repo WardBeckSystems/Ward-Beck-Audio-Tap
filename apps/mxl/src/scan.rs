@@ -199,8 +199,46 @@ impl MxlEngine {
             meta.insert("flows".into(), Value::Array(flows));
             domains.insert(key, Value::Object(meta));
         }
+        self.list_unborn(&mut domains);
         mark_home_domains(&mut domains);
         Value::Object(domains)
+    }
+
+    /// Adds this engine's unborn flows (no files yet, birth.rs in wbs-mxl) to their domains, with `"born": false`.
+    /// A domain that has no folder yet is added under its id.
+    ///
+    /// Why: rings on want (XTM.WBSps.ca#62). The DMF and the pickers must show every flow that this Tap declares,
+    /// also before its first want, so that a user can pick it (the pick is the want).
+    fn list_unborn(&self, domains: &mut Map<String, Value>) {
+        for f in self.inner.flows.iter().chain(spitters::live_flows().iter()).filter(|f| !f.is_born()) {
+            let dom_path = Path::new(&f.flow_dir).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+            let key = domains
+                .iter()
+                .find(|(_, d)| d.get("path").and_then(|v| v.as_str()) == Some(dom_path.as_str()))
+                .map(|(k, _)| k.clone())
+                .unwrap_or_else(|| f.domain_id.clone());
+            let dom = domains.entry(key).or_insert_with(|| {
+                json!({"id": f.domain_id, "label": f.domain_id, "path": dom_path, "flows": []})
+            });
+            let (dom_id, dom_label) = (dom["id"].clone(), dom["label"].clone());
+            let Some(list) = dom.get_mut("flows").and_then(|v| v.as_array_mut()) else { continue };
+            if list.iter().any(|x| x.get("flow_id").and_then(|v| v.as_str()) == Some(f.flow_id.as_str())) {
+                continue;
+            }
+            let mut def = f.flow_def();
+            if let Some(o) = def.as_object_mut() {
+                o.insert("_def_domain_id".into(), json!(f.domain_id));
+                o.insert("_depth".into(), json!(0));
+                o.insert("domain_label".into(), dom_label);
+                o.insert("domain_id".into(), dom_id);
+                o.insert("folder".into(), json!(f.flow_id));
+                o.insert("path".into(), json!(f.flow_dir));
+                o.insert("active".into(), json!(false));
+                o.insert("born".into(), json!(false));
+                o.remove("created_at_tai_ns");
+            }
+            list.push(def);
+        }
     }
 
     /// Gives a flow of any other domain (the CBC MXL continuous layout). The ring length and the batch size come

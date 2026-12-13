@@ -13,6 +13,7 @@
 //!
 //! This file holds the constants of the format. Other files:
 //! - flow.rs: `MxlFlow`, one flow that this Tap writes: its files, its maps, its writers and readers.
+//! - birth.rs: rings on want: a flow gets its files at its first want (`birth`), not when it is made.
 //! - view.rs: what the API shows of a flow: the waveform bins, the meters, the ring snapshot, the sample slices.
 //! - multichannel.rs: the planar writer and the ring snapshot for channels 3 and up.
 //! - ext.rs: `ExtFlow`, a flow that another writer owns.
@@ -22,6 +23,7 @@
 //! - helpers.rs: the helpers that copy the Python engine's numbers and files.
 #![allow(clippy::too_many_arguments)]
 
+mod birth;
 mod ext;
 mod flow;
 mod header;
@@ -30,6 +32,7 @@ mod home;
 mod ids;
 mod multichannel;
 mod view;
+pub use birth::*;
 pub use ext::*;
 pub use flow::*;
 pub use header::*;

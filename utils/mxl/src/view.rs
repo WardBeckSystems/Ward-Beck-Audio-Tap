@@ -44,6 +44,12 @@ impl MxlFlow {
         let w = self.write_head();
         let buf_len = self.buffer_length;
         let mut m = self.meter.lock().unwrap();
+        if !self.is_born() {
+            // An unborn flow has no audio to meter. The read position follows the head, so that a birth meters
+            // only new audio.
+            m.head = w;
+            return;
+        }
         let mut avail = (w + buf_len - m.head % buf_len) % buf_len;
         if avail == 0 {
             return;
@@ -139,6 +145,7 @@ impl MxlFlow {
             "meter_head": meter_head,
             "phase": if self.channel_count == 2 { f64v(py_round(phase, 3)) } else { Value::Null },
             "write_seq": self.write_seq(),
+            "born": self.is_born(),
             "channels": ch,
         })
     }

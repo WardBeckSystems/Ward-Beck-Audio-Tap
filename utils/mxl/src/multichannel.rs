@@ -49,7 +49,8 @@ impl MxlFlow {
             }
         }
 
-        {
+        // An unborn flow keeps no bins (no history).
+        if self.is_born() {
             let ch0 = &chans[0][..n];
             let ch1 = &chans.get(1).unwrap_or(&chans[0])[..n];
             let mut b = self.bins.lock().unwrap();

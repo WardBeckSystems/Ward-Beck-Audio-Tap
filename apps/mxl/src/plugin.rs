@@ -39,6 +39,7 @@ fn rings(query: &str) -> RouteResult {
 /// Why: GET /api/mxl/rings and GET /api/graph (graph.rs) use it.
 pub(crate) fn rings_value(query: &str) -> Result<Value, String> {
     let bins = qs_int(query, "bins", 360)?.clamp(60, 720) as usize;
+    birth_named(query);
     let mut rep = engine().get_rings(bins);
     let rx = services::receivers();
     let (tp, others) = rx.rings(bins);
@@ -80,6 +81,19 @@ pub(crate) fn rings_value(query: &str) -> Result<Value, String> {
     Ok(rep)
 }
 
+/// Gives a ring to each engine flow that `full=<id>,<id>…` names (the rings that an eye draws). The bare list
+/// births nothing: its bars are only a look.
+///
+/// Why: rings on want (XTM.WBSps.ca#62). A flow that a page draws must have audio in its ring.
+fn birth_named(query: &str) {
+    let Some(full) = query.split('&').find_map(|kv| kv.strip_prefix("full=")) else { return };
+    for id in wbs_plugin::reply::unquote_plus(full).split(',').filter(|s| !s.is_empty()) {
+        if let Some(f) = engine().flow(id) {
+            f.birth();
+        }
+    }
+}
+
 /// Makes the reply of /pcm: planar Float32 LE with the cursor, channels, rate and frames in headers, or 404.
 /// Why: the listen stream reads raw PCM, not JSON.
 fn pcm_reply(res: Option<PcmChunk>) -> Reply {
@@ -109,6 +123,8 @@ fn slice(p: &str, query: &str) -> RouteResult {
     let count = qs_int(query, "count", 256)?.max(0) as usize;
     let eng = engine();
     let flow = eng.flow(flow_id).unwrap_or_else(|| eng.master_flow());
+    // A reader's slice is a want: the flow gets its ring now (rings on want).
+    flow.birth();
     let slice = flow.get_samples(tail, count);
     let Some(o) = slice.as_object() else { return Err("slice is not a dict".into()) };
     let preview = |k: &str| -> Result<Value, String> {
@@ -173,7 +189,11 @@ impl Plugin for Mxl {
                 };
                 let eng = engine();
                 Ok(json_reply(&match eng.flow(&flow_id) {
-                    Some(f) => f.get_waveform_bins(),
+                    Some(f) => {
+                        // The eye wants the flow: it gets its ring now (rings on want).
+                        f.birth();
+                        f.get_waveform_bins()
+                    }
                     None => eng.get_external_flow_waveform(&flow_id),
                 }))
             }

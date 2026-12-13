@@ -30,7 +30,8 @@ impl MxlEngine {
     pub fn get_flow_pcm(&self, flow_id: &str, since: i64, max_frames: usize) -> Option<PcmChunk> {
         let max_frames = max_frames.clamp(256, 48000);
         if let Some(f) = self.flow(flow_id) {
-            f.ensure_open();
+            // A read of the audio is a want: the flow gets its ring now (rings on want, XTM.WBSps.ca#62).
+            f.birth();
             let l = f.buffer_length as i64;
             let w = f.write_head() as i64;
             let nch = f.channel_count;
@@ -101,6 +102,8 @@ impl MxlEngine {
     /// Why: the meters show the level of every flow, from all writers.
     pub fn get_flow_levels(&self, flow_id: &str) -> Value {
         if let Some(f) = self.flow(flow_id) {
+            // A page that asks for the levels wants the flow: it gets its ring now, the levels come with the next audio.
+            f.birth();
             let (peak, rms) = f.meter_levels();
             return json!({
                 "flow_id": flow_id,

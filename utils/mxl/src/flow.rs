@@ -89,6 +89,8 @@ pub struct MxlFlow {
     pub underrun_count: AtomicU32,
     pub maps: RwLock<Maps>,
     pub closed: AtomicBool,
+    /// The flow has its files and shared-memory maps (birth.rs). An unborn flow drops the audio that it is given.
+    pub born: AtomicBool,
     pub bins: Mutex<Bins>,
     pub meter: Mutex<Meter>,
     pub write_lock: Mutex<()>,
@@ -113,11 +115,13 @@ pub fn clock_position(tai_ns: u64, sample_rate: u32, buffer_length: usize) -> us
 }
 
 impl MxlFlow {
-    /// Makes the flow folder `<shm_base>/<domain_id>/<flow_id>` with flow_def.json, ring.header and ring.data, and
-    /// maps the files (the writer read and write, the reader PROT_READ). When shared memory is not available, the
-    /// flow uses private memory and logs a message.
+    /// Makes the flow, unborn: it has no files yet, only a private 64-byte header. Its first want makes the folder
+    /// `<shm_base>/<domain_id>/<flow_id>` with flow_def.json, ring.header and ring.data (`birth`, birth.rs). The house
+    /// timecode, and every flow with `WBS_RINGS_EAGER=1`, is born at once. The files that an earlier run left for an
+    /// unborn flow are deleted.
     ///
-    /// Why: every writer of the Tap makes its flow with this call.
+    /// Why: every writer of the Tap makes its flow with this call. A Tap with no page open must not map rings that
+    /// nothing reads (1.6 GB of /dev/shm, XTM.WBSps.ca#62).
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         shm_base: &str,
@@ -153,6 +157,7 @@ impl MxlFlow {
             underrun_count: AtomicU32::new(0),
             maps: RwLock::new(Maps::anon(HEADER_SIZE)),
             closed: AtomicBool::new(false),
+            born: AtomicBool::new(false),
             bins: Mutex::new(Bins {
                 ch0_min: vec![0.0; NUM_BINS],
                 ch0_max: vec![0.0; NUM_BINS],
@@ -163,14 +168,17 @@ impl MxlFlow {
             meter: Mutex::new(Meter { head: 0, peak: vec![0.0; channel_count], rms: vec![0.0; channel_count], phase: 0.0 }),
             write_lock: Mutex::new(()),
         };
-        let maps = match f.init_files() {
-            Ok(m) => m,
-            Err(e) => {
-                eprintln!("[MXL] {}: shared memory unavailable ({}); using private memory", f.flow_dir, e);
-                Maps::anon(data_size)
-            }
-        };
-        *f.maps.write().unwrap() = maps;
+        // The unborn header shows the flow's format, so that a reader of the header sees a real ring.
+        {
+            let maps = f.maps.read().unwrap();
+            let hdr = f.header_bytes();
+            unsafe { std::ptr::copy_nonoverlapping(hdr.as_ptr(), maps.hdr_w, HEADER_SIZE) };
+        }
+        if f.born_at_start() {
+            f.birth();
+        } else {
+            f.remove_stale_files();
+        }
         f
     }
 
@@ -179,14 +187,11 @@ impl MxlFlow {
         &self.flow_dir
     }
 
-    /// Writes the three files of the flow and gives their maps.
+    /// Gives the flow's flow_def.json object.
     ///
-    /// Why: `new` and `ensure_open` make the files. The files are written so that a live map never gets SIGBUS.
-    #[doc(hidden)]
-    pub fn init_files(&self) -> std::io::Result<Maps> {
-        fs::create_dir_all(&self.flow_dir)?;
-        // Step 1: flow_def.json.
-        let flow_def = json!({
+    /// Why: `init_files` writes it, and the engine lists an unborn flow (no file yet) with the same fields.
+    pub fn flow_def(&self) -> Value {
+        json!({
             "domain_id": self.domain_id,
             "flow_id": self.flow_id,
             "label": self.label,
@@ -199,11 +204,15 @@ impl MxlFlow {
             "time_epoch": "SMPTE-2059-1-TAI",
             "shm_path": self.flow_dir,
             "created_at_tai_ns": current_tai_ns(),
-        });
-        write_json_file(Path::new(&self.def_path), &flow_def)?;
+        })
+    }
 
-        // Step 2: ring.header (64 bytes).
-        let hdr = pack_header(
+    /// Gives the 64-byte ring header of the flow's present state.
+    ///
+    /// Why: `init_files` writes it into ring.header, and `new` into the private header of an unborn flow.
+    #[doc(hidden)]
+    pub fn header_bytes(&self) -> [u8; HEADER_SIZE] {
+        pack_header(
             self.write_head.load(Ordering::Acquire) as u32,
             self.write_seq.load(Ordering::Acquire),
             current_tai_ns(),
@@ -213,7 +222,20 @@ impl MxlFlow {
             self.sample_rate,
             self.channel_count as u32,
             self.buffer_length as u32,
-        );
+        )
+    }
+
+    /// Writes the three files of the flow and gives their maps.
+    ///
+    /// Why: `birth` and `ensure_open` make the files. The files are written so that a live map never gets SIGBUS.
+    #[doc(hidden)]
+    pub fn init_files(&self) -> std::io::Result<Maps> {
+        fs::create_dir_all(&self.flow_dir)?;
+        // Step 1: flow_def.json.
+        write_json_file(Path::new(&self.def_path), &self.flow_def())?;
+
+        // Step 2: ring.header (64 bytes).
+        let hdr = self.header_bytes();
         // Write the header in place. Do not truncate it. A map of this header that is still alive (the flow made
         // again, a reader) gets SIGBUS when the file becomes shorter, even for an instant.
         {
@@ -292,11 +314,12 @@ impl MxlFlow {
         self.flow_id.starts_with("wbs-ltc") || util::demand::may_write()
     }
 
-    /// Makes the files and maps again when the flow was closed (Python: ensure_open).
+    /// Makes the files and maps again when the flow was closed (Python: ensure_open). It does not give an unborn
+    /// flow its files: only a want does that (`birth`).
     ///
     /// Why: each read and write calls it, so that a closed flow opens again at its next use.
     pub fn ensure_open(&self) {
-        if self.closed.swap(false, Ordering::AcqRel) {
+        if self.is_born() && self.closed.swap(false, Ordering::AcqRel) {
             if let Ok(m) = self.init_files() {
                 *self.maps.write().unwrap() = m;
             }
@@ -333,6 +356,9 @@ impl MxlFlow {
     /// Why: the meters, the snapshots and `read_planar` read one channel at a time.
     #[doc(hidden)]
     pub fn read_channel(&self, maps: &Maps, ch: usize, start: usize, count: usize) -> Vec<f32> {
+        if !self.is_born() {
+            return vec![0.0; count];
+        }
         let l = self.buffer_length;
         let base = ch * l * 4;
         let mut out = Vec::with_capacity(count);
@@ -356,6 +382,10 @@ impl MxlFlow {
     /// Why: a sender that sends the raw bytes does not need to change them to f32 and back.
     #[doc(hidden)]
     pub fn read_raw(&self, maps: &Maps, ch: usize, start: usize, count: usize, out: &mut Vec<u8>) {
+        if !self.is_born() {
+            out.resize(out.len() + count * 4, 0);
+            return;
+        }
         let l = self.buffer_length;
         let base = ch * l * 4;
         let mut pos = start % l.max(1);
@@ -375,9 +405,11 @@ impl MxlFlow {
     /// Reads the frames [start, start+count) of the ring, one Vec for each channel, through the read-only map
     /// (Python: flow._reader_mm slices). `count` is limited to the ring length.
     ///
+    /// A read is a want: an unborn flow is born here, and its ring is silent until its writer writes again.
+    ///
     /// Why: this is the planar read of every module that reads an engine flow.
     pub fn read_planar(&self, start: usize, count: usize) -> Vec<Vec<f32>> {
-        self.ensure_open();
+        self.birth();
         let count = count.min(self.buffer_length);
         let maps = self.maps.read().unwrap();
         (0..self.channel_count).map(|c| self.read_channel(&maps, c, start, count)).collect()
@@ -387,7 +419,11 @@ impl MxlFlow {
     ///
     /// Why: the writers split a write at the ring end into two segments.
     #[doc(hidden)]
+    /// An unborn flow drops the samples (it has no ring yet).
     pub fn write_seg(&self, maps: &Maps, ch: usize, pos: usize, vals: &[f64]) {
+        if !self.is_born() {
+            return;
+        }
         let mut raw = Vec::with_capacity(vals.len() * 4);
         for &v in vals {
             raw.extend_from_slice(&(v as f32).to_le_bytes());
@@ -437,8 +473,8 @@ impl MxlFlow {
         }
 
         // The writer resets a bin when the write head enters it for the first time. Thus each bin always holds the
-        // newest approx. 13.9 ms of ring data at that ring position.
-        {
+        // newest approx. 13.9 ms of ring data at that ring position. An unborn flow keeps no bins (no history).
+        if self.is_born() {
             let mut b = self.bins.lock().unwrap();
             let fpb = buf_len as f64 / NUM_BINS as f64;
             let mut i = 0usize;
@@ -483,7 +519,9 @@ impl MxlFlow {
         let _w = self.write_lock.lock().unwrap();
         {
             let maps = self.maps.read().unwrap();
-            unsafe { std::ptr::write_bytes(maps.data_w, 0, self.data_size) };
+            if self.is_born() {
+                unsafe { std::ptr::write_bytes(maps.data_w, 0, self.data_size) };
+            }
         }
         let mut guard = self.bins.lock().unwrap();
         let b = &mut *guard;
@@ -561,7 +599,7 @@ pub fn write_planar(flow: &MxlFlow, chans: &[Vec<f64>]) {
             flow.write_seg(&maps, c, 0, &data[l1..]);
         }
     }
-    {
+    if flow.is_born() {
         let mut b = flow.bins.lock().unwrap();
         let fpb = buf_len as f64 / NUM_BINS as f64;
         let mut i = 0usize;

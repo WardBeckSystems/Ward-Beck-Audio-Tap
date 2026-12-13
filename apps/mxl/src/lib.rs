@@ -462,6 +462,7 @@ impl MxlEngine {
                     "overrun_count": h.overrun_count,
                     "underrun_count": h.underrun_count,
                     "shm_path": f.flow_dir,
+                    "born": f.is_born(),
                 })
             })
             .collect();
