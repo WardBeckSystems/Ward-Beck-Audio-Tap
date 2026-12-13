@@ -1,15 +1,21 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! Rings of any channel count: the planar writer and the ring snapshot for channels 3 and up.
+//!
+//! Why a separate file: the stereo writer and bins (flow.rs) cover channels 1 and 2 only. The extra work for wide
+//! flows is one job. lib.rs re-exports `SNAPSHOT_WINDOW`. Users: every writer of a wide flow, view.rs.
 
 use super::*;
 
-/// Frames a ring snapshot reads per bin for channels 3-8 (one 300 Hz period).
+/// The number of frames that a ring snapshot reads for each bin of channels 3 and up (one period of 300 Hz).
+/// Why: the 720 bins cover channels 1 and 2 only, so the snapshot reads a short window for the other channels.
 pub const SNAPSHOT_WINDOW: usize = 160;
 
 impl MxlFlow {
-    /// `write_frames` for any channel count: writes one planar block (one slice per ring
-    /// channel, all the same length) into the ring, keeps the ch1/ch2 waveform bins,
-    /// advances the write head and stamps the header.
+    /// Does `write_frames` for any channel count. It writes one planar block (one slice for each ring channel, all
+    /// with the same length) into the ring. Then it keeps the waveform bins of channels 1 and 2, moves the write
+    /// head and writes the header.
+    ///
+    /// Why: the wide flows (8-channel generators, receivers, racks) need one writer for all channels.
     pub fn write_planar(&self, chans: &[Vec<f64>]) {
         if !self.may_write() {
             return;
@@ -81,9 +87,10 @@ impl MxlFlow {
         }
     }
 
-    /// Ring snapshot entries for channels 3 and up (the 720 bins only cover ch1/ch2):
-    /// each of the `step`-wide bins is the min/max of a short window read at its ring
-    /// position, with the channel's meter.
+    /// Gives the ring snapshot entries for channels 3 and up. Each bin of width `step` is the min/max of a short
+    /// window that is read at its ring position. Each entry also has the channel's meter.
+    ///
+    /// Why: the 720 bins cover channels 1 and 2 only. The radial view must show all channels of a wide flow.
     pub fn extra_channel_snapshots(&self, step: usize, peak: &[f64], rms: &[f64]) -> Vec<Value> {
         if self.channel_count <= 2 {
             return Vec::new();
