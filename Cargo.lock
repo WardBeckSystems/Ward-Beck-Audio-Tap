@@ -3137,6 +3137,7 @@ name = "wbs-rackio"
 version = "26.12.12"
 dependencies = [
  "wbs-common",
+ "wbs-log",
  "wbs-mxl",
 ]
 

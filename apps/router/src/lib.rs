@@ -52,7 +52,7 @@
 //! `WBS_GOLDEN_BLESS=1 cargo test -p wbs-router --test golden`.
 
 mod mix;
-pub use mix::mix_block;
+pub use mix::{mix_block, mix_into};
 mod plugin;
 pub use plugin::plug;
 

@@ -35,6 +35,8 @@ mod home;
 mod ids;
 mod multichannel;
 mod view;
+#[cfg(test)]
+mod dropout_tests;
 mod wake;
 pub use birth::*;
 pub use clocked::*;

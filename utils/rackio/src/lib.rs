@@ -10,6 +10,8 @@
 
 /// The demand gate (#36). A module waits in it while nothing needs the Tap. Why: re-exported so that modules need only this crate.
 pub use wbs_common::demand;
+/// The dropout counts of the loops (late passes, live-edge jumps). Why: docs/ELASTIC-DSP.md step 1 (Tap #17).
+pub mod dropouts;
 use std::sync::{Arc, Mutex};
 use wbs_mxl::{engine, MxlFlow};
 
@@ -78,6 +80,24 @@ impl Reader {
         wbs_common::demand::park();
         match self { Reader::Own(f) => f.read_planar(start, count), Reader::Ext(f) => f.read_planar(start, count) }
     }
+    /// Reads like `read`, into `out` (one buffer for each channel, kept by the caller). An engine flow reads with no
+    /// allocation once the buffers have the capacity; an external flow still reads through its own buffers.
+    ///
+    /// Why: the audio loops read every pass (docs/ELASTIC-DSP.md R4, Tap #17).
+    pub fn read_into(&self, start: usize, count: usize, out: &mut Vec<Vec<f32>>) {
+        wbs_common::demand::park();
+        match self {
+            Reader::Own(f) => f.read_planar_into(start, count, out),
+            Reader::Ext(f) => {
+                let v = f.read_planar(start, count);
+                out.resize_with(v.len(), Vec::new);
+                for (o, c) in out.iter_mut().zip(v) {
+                    o.clear();
+                    o.extend_from_slice(&c);
+                }
+            }
+        }
+    }
 }
 
 /// The idle wait of a module's reader: it sleeps until the source writes again (its next commit), 20 ms at the most.
@@ -137,6 +157,15 @@ pub fn peaks(chans: &[Vec<f32>], held: &mut Vec<f32>) {
     held.resize(chans.len(), 0.0);
     for (h, c) in held.iter_mut().zip(chans) {
         let p = c.iter().fold(0.0f32, |a, v| a.max(v.abs()));
+        *h = p.max(*h * 0.97);
+    }
+}
+
+/// Sets the held peaks like `peaks`, from f64 blocks. Why: a loop that mixes in f64 need not copy its block to f32.
+pub fn peaks_f64(chans: &[Vec<f64>], held: &mut Vec<f32>) {
+    held.resize(chans.len(), 0.0);
+    for (h, c) in held.iter_mut().zip(chans) {
+        let p = c.iter().fold(0.0f64, |a, v| a.max(v.abs())) as f32;
         *h = p.max(*h * 0.97);
     }
 }

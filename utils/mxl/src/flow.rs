@@ -105,6 +105,12 @@ pub struct MxlFlow {
 #[doc(hidden)]
 pub const CLOCK_SLIP_MAX_S: f64 = 0.050;
 
+/// The longest slip that counts as a dropout, in seconds. A longer one is a writer that stopped and started again.
+///
+/// Why: a Tap that wakes (wbs_common::demand) or a generator turned on must not count as a dropout (Tap #17).
+#[doc(hidden)]
+pub const DROPOUT_MAX_S: f64 = 1.0;
+
 /// Gives the ring position of the sample at TAI time `tai_ns`: the MXL media time, (TAI × rate) mod length.
 ///
 /// Why: with a 10 s ring, the head crosses position 0 at each TAI second that ends in 0. Thus the spokes 0 … 9 of
@@ -356,25 +362,36 @@ impl MxlFlow {
     /// Why: the meters, the snapshots and `read_planar` read one channel at a time.
     #[doc(hidden)]
     pub fn read_channel(&self, maps: &Maps, ch: usize, start: usize, count: usize) -> Vec<f32> {
+        let mut out = Vec::new();
+        self.read_channel_into(maps, ch, start, count, &mut out);
+        out
+    }
+
+    /// Reads like `read_channel`, into `out` (its length becomes `count`). It does not allocate once `out` has the
+    /// capacity.
+    ///
+    /// Why: an audio loop keeps one buffer for each channel and reads into it each pass (docs/ELASTIC-DSP.md R4).
+    #[doc(hidden)]
+    pub fn read_channel_into(&self, maps: &Maps, ch: usize, start: usize, count: usize, out: &mut Vec<f32>) {
+        out.clear();
+        out.resize(count, 0.0);
         if !self.is_born() {
-            return vec![0.0; count];
+            return;
         }
         let l = self.buffer_length;
         let base = ch * l * 4;
-        let mut out = Vec::with_capacity(count);
         let mut pos = start % l.max(1);
-        let mut left = count;
-        while left > 0 {
-            let take = left.min(l - pos);
-            let mut raw = vec![0u8; take * 4];
-            unsafe {
-                std::ptr::copy_nonoverlapping(maps.data_r.add(base + pos * 4), raw.as_mut_ptr(), take * 4);
+        let mut at = 0usize;
+        while at < count {
+            let take = (count - at).min(l - pos);
+            for (i, o) in out[at..at + take].iter_mut().enumerate() {
+                // The ring is Float32 LE; a read of 4 bytes needs no alignment.
+                let b = unsafe { std::ptr::read_unaligned(maps.data_r.add(base + (pos + i) * 4) as *const [u8; 4]) };
+                *o = f32::from_le_bytes(b);
             }
-            out.extend(bytes_to_f32(&raw));
-            left -= take;
+            at += take;
             pos = 0;
         }
-        out
     }
 
     /// Appends `count` frames of channel `ch` from frame `start`, as raw Float32 LE bytes, to `out`.
@@ -409,10 +426,24 @@ impl MxlFlow {
     ///
     /// Why: this is the planar read of every module that reads an engine flow.
     pub fn read_planar(&self, start: usize, count: usize) -> Vec<Vec<f32>> {
+        let mut out = Vec::new();
+        self.read_planar_into(start, count, &mut out);
+        out
+    }
+
+    /// Reads like `read_planar`, into `out`: one buffer for each channel, kept from pass to pass. It does not
+    /// allocate once the buffers have the capacity.
+    ///
+    /// Why: the audio loops read every pass; a new Vec for each read is allocator jitter that grows with the channel
+    /// count (docs/ELASTIC-DSP.md R4, Tap #17).
+    pub fn read_planar_into(&self, start: usize, count: usize, out: &mut Vec<Vec<f32>>) {
         self.birth();
         let count = count.min(self.buffer_length);
         let maps = self.maps.read().unwrap();
-        (0..self.channel_count).map(|c| self.read_channel(&maps, c, start, count)).collect()
+        out.resize_with(self.channel_count, Vec::new);
+        for (c, o) in out.iter_mut().enumerate() {
+            self.read_channel_into(&maps, c, start, count, o);
+        }
     }
 
     /// Writes `vals` (as Float32 LE) into channel `ch` at ring position `pos`. The segment must not pass the ring end.
@@ -424,14 +455,61 @@ impl MxlFlow {
         if !self.is_born() {
             return;
         }
-        let mut raw = Vec::with_capacity(vals.len() * 4);
-        for &v in vals {
-            raw.extend_from_slice(&(v as f32).to_le_bytes());
-        }
         let off = ch * self.buffer_length * 4 + pos * 4;
-        unsafe {
-            std::ptr::copy_nonoverlapping(raw.as_ptr(), maps.data_w.add(off), raw.len());
+        // Each sample straight into the map: no buffer on the heap (docs/ELASTIC-DSP.md R4).
+        for (i, &v) in vals.iter().enumerate() {
+            unsafe { std::ptr::write_unaligned(maps.data_w.add(off + i * 4) as *mut [u8; 4], (v as f32).to_le_bytes()) };
         }
+    }
+
+    /// Gives the head for `n` new frames on a clock-locked flow: `head`, or the clock's place when the writer slipped
+    /// more than `CLOCK_SLIP_MAX_S`. A slip counts as a dropout in the header: behind the clock (a gap) is an
+    /// underrun, ahead of it is an overrun.
+    ///
+    /// Why: a writer that slips loses or repeats audio. Before Tap #17 nothing counted it (docs/ELASTIC-DSP.md R6);
+    /// the counts are in the shared header, so every process and GET /api/mxl see them.
+    #[doc(hidden)]
+    pub fn clock_head(&self, maps: &Maps, head: usize, n: usize) -> usize {
+        if !self.clock_locked.load(Ordering::Relaxed) {
+            return head;
+        }
+        let buf_len = self.buffer_length;
+        // These n frames end now. Their place is immediately behind the clock's ring position.
+        let now = clock_position(current_tai_ns(), self.sample_rate, buf_len);
+        let want = (now + buf_len - n % buf_len) % buf_len;
+        let ahead = (head as i64 - want as i64).rem_euclid(buf_len as i64);
+        let behind = buf_len as i64 - ahead;
+        let slip = ahead.min(behind) as f64 / self.sample_rate as f64;
+        if slip <= CLOCK_SLIP_MAX_S {
+            return head;
+        }
+        // The first write of a flow (sequence 0) starts on the clock: that is no dropout. Nor is a slip of more than
+        // DROPOUT_MAX_S: the writer had stopped (the Tap asleep, a generator off), and starts again on the clock.
+        if self.write_seq.load(Ordering::Acquire) > 0 && slip <= DROPOUT_MAX_S {
+            self.count_dropout(maps, ahead < behind);
+        }
+        want
+    }
+
+    /// Counts one dropout of the writer: an overrun (`ahead`: the writer wrote past the clock) or an underrun (it fell
+    /// behind), in the atomics and in the shared header (bytes 32 and 36).
+    ///
+    /// Why: the counts must reach readers in other processes (one process per rack) and the API.
+    #[doc(hidden)]
+    pub fn count_dropout(&self, maps: &Maps, ahead: bool) {
+        let (c, off) = if ahead { (&self.overrun_count, 32) } else { (&self.underrun_count, 36) };
+        let v = c.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+        unsafe { std::ptr::copy_nonoverlapping(v.to_le_bytes().as_ptr(), maps.hdr_w.add(off), 4) };
+    }
+
+    /// Counts one underrun from a reader that writes this flow: it fell more than a block behind its input and jumped
+    /// to the live edge, so this flow has a gap.
+    ///
+    /// Why: the module loops (wbs-rackio `dropouts`) count their jumps on the flow that carries the gap, where every
+    /// process sees it.
+    pub fn count_underrun(&self) {
+        let maps = self.maps.read().unwrap();
+        self.count_dropout(&maps, false);
     }
 
     /// Writes de-interleaved stereo samples (changed to Float32) into the ring. Then it updates the 720 min/max
@@ -451,16 +529,7 @@ impl MxlFlow {
         let maps = self.maps.read().unwrap();
         let mut head = self.write_head.load(Ordering::Acquire);
         let buf_len = self.buffer_length;
-        if self.clock_locked.load(Ordering::Relaxed) {
-            // These n frames end now. Their place is immediately behind the clock's ring position.
-            let now = clock_position(current_tai_ns(), self.sample_rate, buf_len);
-            let want = (now + buf_len - n % buf_len) % buf_len;
-            let slip = (head as i64 - want as i64).rem_euclid(buf_len as i64);
-            let slip = slip.min(buf_len as i64 - slip) as f64 / self.sample_rate as f64;
-            if slip > CLOCK_SLIP_MAX_S {
-                head = want;
-            }
-        }
+        head = self.clock_head(&maps, head, n);
         let chans = [&ch0[..n], &ch1[..n]];
         for (c, data) in chans.iter().enumerate().take(self.channel_count) {
             if head + n <= buf_len {
@@ -582,15 +651,7 @@ pub fn write_planar(flow: &MxlFlow, chans: &[Vec<f64>]) {
     let maps = flow.maps.read().unwrap();
     let buf_len = flow.buffer_length;
     let mut head = flow.write_head.load(Ordering::Acquire);
-    if flow.clock_locked.load(Ordering::Relaxed) {
-        let now = clock_position(current_tai_ns(), flow.sample_rate, buf_len);
-        let want = (now + buf_len - n % buf_len) % buf_len;
-        let slip = (head as i64 - want as i64).rem_euclid(buf_len as i64);
-        let slip = slip.min(buf_len as i64 - slip) as f64 / flow.sample_rate as f64;
-        if slip > CLOCK_SLIP_MAX_S {
-            head = want;
-        }
-    }
+    head = flow.clock_head(&maps, head, n);
     for (c, data) in chans.iter().enumerate().take(flow.channel_count) {
         let data = &data[..n];
         if head + n <= buf_len {

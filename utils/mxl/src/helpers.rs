@@ -21,12 +21,23 @@ pub fn shown_age(s: f64) -> f64 {
 
 /// Rounds like Python round(x, n): correctly rounded, half to even on the exact binary value.
 ///
-/// Why: the bins and the API values must be the same as the values of the Python engine.
+/// It formats into a buffer on the stack and parses that back, so it does not allocate. Only a number whose text is
+/// longer than the buffer (|x| above about 1e300 with many places) goes through a `String`.
+///
+/// Why: the bins and the API values must be the same as the values of the Python engine. Why no allocation: every
+/// ring write rounds four bins with it, on the audio threads (docs/ELASTIC-DSP.md R4, Tap #17).
 pub fn py_round(x: f64, n: usize) -> f64 {
+    use std::io::Write;
     if !x.is_finite() {
         return x;
     }
-    format!("{:.*}", n, x).parse().unwrap_or(x)
+    let mut buf = [0u8; 384];
+    let mut w: &mut [u8] = &mut buf;
+    if write!(w, "{:.*}", n, x).is_err() {
+        return format!("{:.*}", n, x).parse().unwrap_or(x);
+    }
+    let used = 384 - w.len();
+    std::str::from_utf8(&buf[..used]).ok().and_then(|t| t.parse().ok()).unwrap_or(x)
 }
 
 /// Gives the minimum like Python min(a, b): gives a, except when b < a. Why: the NaN cases are then the same as in Python.

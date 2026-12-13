@@ -13,7 +13,22 @@
 /// Why: an output of the router is the sum of its routed inputs at unity gain (lib.rs). One function makes the sum,
 /// so the worker and the test sound the same.
 pub fn mix_block(inputs: &[Vec<Vec<f32>>], width: usize, n: usize) -> Vec<Vec<f64>> {
-    let mut buf = vec![vec![0.0f64; n]; width];
+    let mut buf = Vec::new();
+    mix_into(inputs, width, n, &mut buf);
+    buf
+}
+
+/// Adds like `mix_block`, into `buf` (kept from pass to pass): `width` channels of `n` zeros, then each input.
+/// It does not allocate once `buf` has the capacity.
+///
+/// Why: the worker sums every destination every 1 ms; a new buffer each time is allocator jitter on the audio
+/// thread (docs/ELASTIC-DSP.md R4, Tap #17).
+pub fn mix_into(inputs: &[Vec<Vec<f32>>], width: usize, n: usize, buf: &mut Vec<Vec<f64>>) {
+    buf.resize_with(width, Vec::new);
+    for d in buf.iter_mut() {
+        d.clear();
+        d.resize(n, 0.0);
+    }
     for input in inputs {
         for (d, s) in buf.iter_mut().zip(input) {
             for (o, v) in d.iter_mut().zip(s) {
@@ -21,5 +36,4 @@ pub fn mix_block(inputs: &[Vec<Vec<f32>>], width: usize, n: usize) -> Vec<Vec<f6
             }
         }
     }
-    buf
 }
