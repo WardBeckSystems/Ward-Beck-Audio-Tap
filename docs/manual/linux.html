@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Audio Tap for Linux</title>
-<meta name="description" content="Set up the Ward-Beck Audio Tap 2.2.1 on Linux (x86_64 or ARM64, PipeWire or PulseAudio): download, install, PTP permission, check, update and remove.">
+<meta name="description" content="Set up the Ward-Beck Audio Tap 2.2.1 on Linux (x86_64 or ARM64, PipeWire or PulseAudio): download, install, profile and firewall, the XTM offline, TEST MODE, the lab profile, check, update and remove.">
 <link rel="stylesheet" href="manual.css">
 </head>
 <body>
@@ -41,6 +41,27 @@ cd ward-beck-audio-tap-linux</code></pre>
         <em>user</em> service that starts at login. It asks for your <strong>sudo password once</strong>, to
         let the Tap listen for PTP (ports 319/320 and raw Ethernet). Skip it and everything else still works;
         the Timing tab shows the command to run later.</p>
+      <p>A new install <strong>asks the profile</strong>: what this Tap may do on the network. There is no default;
+        type the number. An update keeps the profile you chose.</p>
+      <pre><code>Install profile (what this Tap may do on the network):
+  1  Listen only   receive and meter streams; sends and announces nothing
+  2  Full node     receive, transmit and announce (SAP, RAVENNA, NMOS, RTSP)
+  3  Local only    this computer only: no network at all
+  4  Lab           Full node + the NMOS toolkit and the CBC stack in Docker
+Profile [1-4]: </code></pre>
+      <p>The installer opens the firewall (ufw or firewalld) for that profile only, and removes the rules of the others:</p>
+      <div class="tablewrap card"><table>
+        <tr><th>Profile</th><th>The Tap</th><th>Firewall, in</th></tr>
+        <tr><td>Listen only</td><td>receives and meters; sends and announces nothing</td><td>UDP 319, 320, 5353, 9875 and RTP multicast 5004-65535</td></tr>
+        <tr><td>Full node</td><td>receives, transmits, announces</td><td>Listen + TCP 9010, 9011 (RTSP); UDP 161 with SNMP</td></tr>
+        <tr><td>Local only</td><td>this computer only</td><td>nothing</td></tr>
+        <tr><td>Lab</td><td>Full node + the Docker lab (below)</td><td>Full + TCP 3000, 5000, 8010, 8011, 9012, 9600-9602, 9699</td></tr>
+      </table></div>
+      <p>Without a terminal (a script), give it: <code>bash install.sh --profile full</code>. To change it later, run
+        <code>bash install.sh --profile listen</code> again, or switch it with the PROFILE module of the Tap page, <a href="http://127.0.0.1:8467/tap">127.0.0.1:8467/tap</a> (the bind address and the
+        firewall follow only from the installer). Every gate of each profile:
+        <a href="https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/blob/main/docs/INSTALL-PROFILES.md#2-install-profiles">INSTALL-PROFILES.md</a>.</p>
+      <p>It also asks whether to install <strong>SNMP</strong> (<code>--snmp</code> / <code>--no-snmp</code>).</p>
       <figure>
         <svg viewBox="0 0 640 240" role="img" aria-labelledby="l2">
           <title id="l2">Terminal output of install.sh: prebuilt binary used, installed, PTP capabilities granted, user service installed and started, active at 127.0.0.1 port 8467</title>
@@ -67,6 +88,33 @@ cd ward-beck-audio-tap-linux</code></pre>
     </li>
   </ol>
 
+  <h2 id="site">With the XTM, offline</h2>
+  <p>The second download, <a href="https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-linux-site.tar.gz">ward-beck-audio-tap-linux-site.tar.gz</a>,
+    is the same Tap with the XTM web app in <code>site/</code>. Install it the same way. Then
+    <a href="http://localhost:8467/">http://localhost:8467/</a> is the XTM, served by the Tap with no internet, and the
+    Tap's own page is <a href="http://localhost:8467/tap">http://localhost:8467/tap</a>. <code>--site</code> /
+    <code>--no-site</code> choose by hand; the plain download installed over it keeps the XTM; <code>uninstall.sh</code>
+    removes it.</p>
+
+  <h2 id="test-mode">TEST MODE</h2>
+  <p>The test transmitters (the tones' AES67 streams, the Bit Spitter set, the batch, the arpeggio, the DA outputs and
+    the wrapped streams) stay <strong>off the network</strong> until you light <strong>TEST MODE</strong> in the XTM's
+    SETTINGS. While it is off, a key that would start one shows the yellow dot alarm <em>TEST MODE</em>. Lit, they come
+    back as you left them. The tones still play on this computer either way.</p>
+
+  <h2 id="lab">Lab profile</h2>
+  <p>For a test bench on x86_64 Linux. Install Docker Engine first and add yourself to the <code>docker</code> group
+    (<code>sudo usermod -aG docker $USER</code>, then log out and in); the installer checks both and says what is
+    missing. The Tap then starts and watches:</p>
+  <div class="tablewrap card"><table>
+    <tr><th>What</th><th>Where</th></tr>
+    <tr><td>AMWA NMOS toolkit: registry, testing</td><td><code>:8010</code>, <a href="http://localhost:5000">:5000</a></td></tr>
+    <tr><td>CBC MXL hands-on stack</td><td><code>:9600-9602</code>, <code>:9699</code></td></tr>
+    <tr><td>NVIDIA NMOS controller (optional)</td><td><a href="http://localhost:3000">:3000</a></td></tr>
+  </table></div>
+  <p>The installer asks for an NVIDIA NGC API key (Enter skips). NVIDIA's images are under the NVIDIA AI Product
+    Agreement: the Tap ships none of them, and your key signs you in and accepts those terms.</p>
+
   <h2 id="expect">What you will see</h2>
   <div class="tablewrap card"><table>
     <tr><th>Where</th><th>Expect</th></tr>
@@ -83,6 +131,7 @@ cd ward-beck-audio-tap-linux</code></pre>
     <tr><td>Log</td><td><code>~/.local/state/ward-beck-audio-tap/tap.log</code> · <code>journalctl --user -u ward-beck-audio-tab -f</code></td></tr>
     <tr><td>Service</td><td><code>systemctl --user status ward-beck-audio-tab</code></td></tr>
     <tr><td>API</td><td><a href="http://127.0.0.1:8467">http://127.0.0.1:8467</a></td></tr>
+    <tr><td>Settings (profile, TEST MODE, SNMP)</td><td><code>~/.config/ward-beck-audio-tap/tap.json</code></td></tr>
   </table></div>
 
   <h2 id="update">Update</h2>
@@ -90,11 +139,15 @@ cd ward-beck-audio-tap-linux</code></pre>
     program, grants the PTP permission again (a new binary loses it) and restarts.</p>
 
   <h2 id="remove">Remove</h2>
-  <pre><code>bash uninstall.sh</code></pre>
+  <pre><code>bash uninstall.sh            # keeps tap.json (your profile)
+bash uninstall.sh --purge    # removes it too</code></pre>
+  <p>It removes the firewall rules of every profile.</p>
 
   <h2 id="other">Other ways to run it</h2>
   <p>From a git checkout, <code>bash linux/install.sh</code> builds from source (needs Rust from
-    <a href="https://rustup.rs">rustup.rs</a>). A container image is described in <code>docs/DEPLOYMENT.md</code>.</p>
+    <a href="https://rustup.rs">rustup.rs</a>). A container image is described in
+    <a href="https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/blob/main/docs/DEPLOYMENT.md">docs/DEPLOYMENT.md</a>
+    (with <code>WBS_PROFILE</code>, and the <code>:site</code> image with the XTM).</p>
 
   <h2 id="trouble">If something is wrong</h2>
   <div class="tablewrap card"><table>

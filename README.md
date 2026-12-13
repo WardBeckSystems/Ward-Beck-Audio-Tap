@@ -20,6 +20,13 @@ It allows Linux users to route desktop audio, YouTube, Spotify, DAWs, and media 
 
 Linux is the one download: the only build that taps the computer's own sound.
 
+**Two installs of each build:** `ward-beck-audio-tap-<os>` is the Tap alone (the XTM comes from the web), and
+`ward-beck-audio-tap-<os>-site` (for example [ward-beck-audio-tap-linux-site.tar.gz](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-linux-site.tar.gz))
+is the Tap with the XTM beside it: <http://localhost:8467/> is then the XTM with no network, and the Tap's own page is
+`/tap`. **Each new install asks the profile** (Listen only, Full node, Local only, Lab on Linux), with no default, and
+opens the firewall for it. The profile table is in [docs/INSTALL-PROFILES.md](docs/INSTALL-PROFILES.md#2-install-profiles);
+`tap.json`, the flags, TEST MODE and every `WBS_*` variable are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+
 ### Developer previews (system audio not yet proven)
 
 They run the core (web app API, MXL rings, generators, AES67, SAP/NMOS/PTP/NTP, logging). **Windows** taps what
@@ -59,10 +66,10 @@ All releases: <https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases>.
 
 | Folder | What |
 |---|---|
-| [`host/`](host) | The binary (`ward-beck-audio-tab`): HTTP server on `:8467`, plugs every application in |
-| [`plugin/`](plugin) | The contract every application plugs into: routes, start-up, and the services they offer each other |
-| [`apps/`](apps) | One crate per application (table below) — no application uses another directly |
-| [`utils/`](utils) | The shell libraries, one crate each: `log`, `sys` (Linux / Windows / macOS), `common`, `pyshim`, `net`, `mxl` (the MXL ring format and writer, and the home domain every plugin finds flows in), `rackio` (the MXL reader every rack module shares), `sdp` (SDP / SAP / RTSP pieces), `plugin-build` (a plugin's own endpoint catalogue, from its build.rs) |
+| [`host/`](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/tree/main/host) | The binary (`ward-beck-audio-tab`): HTTP server on `:8467`, plugs every application in |
+| [`plugin/`](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/tree/main/plugin) | The contract every application plugs into: routes, start-up, and the services they offer each other |
+| [`apps/`](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/tree/main/apps) | One crate per application (table below) — no application uses another directly |
+| [`utils/`](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/tree/main/utils) | The shell libraries, one crate each: `log`, `sys` (Linux / Windows / macOS), `common`, `pyshim`, `net`, `mxl` (the MXL ring format and writer, and the home domain every plugin finds flows in), `rackio` (the MXL reader every rack module shares), `sdp` (SDP / SAP / RTSP pieces), `plugin-build` (a plugin's own endpoint catalogue, from its build.rs) |
 | [`linux/`](linux) | PipeWire / PulseAudio build: `install.sh`, systemd user service, `run.sh`, Docker image |
 | [`windows/`](windows) | Windows build: `install.ps1` (per user, starts at sign-in) |
 | [`macos/`](macos) | macOS build: `install.sh` (LaunchAgent) |
@@ -250,11 +257,15 @@ The transmitters walk those hops back to the sources and print the whole chain i
 - **Feedback guard:** a microphone source is metered but never looped to the speakers.
 - **Dry run:** `WBS_DRY_RUN=1` changes nothing in the live audio graph, for a second Tap beside a running one
   (`WBS_PORT`, `WBS_SHM_BASE`). It starts the same applications as a real Tap.
-- **Install profile** (`utils/common/src/profile.rs`, docs/INSTALL-PROFILES.md §2): `listen`, `local`, `full`
+- **Install profile** (`utils/common/src/profile.rs`, [docs/INSTALL-PROFILES.md](docs/INSTALL-PROFILES.md) §2): `listen`, `local`, `full`
   (default) or `lab`, from `--profile`, `WBS_PROFILE`, or `profile` in `tap.json` (`~/.config/ward-beck-audio-tap/`,
   `WBS_CONFIG` names another file). Listen receives but never transmits or announces; Local also binds 127.0.0.1 and
   joins nothing. `GET /api/profile`; `POST /api/profile {"profile": "listen"}` (from this machine only) switches it
   live and saves it. A transmitter the profile refuses answers 409 `{"refused": …}`.
+- **TEST MODE** (`profile::test_mode`, docs/DEPLOYMENT.md): one switch in any profile over the test transmitters (ref
+  tones, Bit Spitter set, batch, arpeggio, DA outputs, Discovery's wrapped streams). Off (the default) holds them all off
+  the wire, at the start too, and their keys show the yellow dot alarm "TEST MODE"; on brings them back as they were
+  left. The TEST MODE key in the XTM's SETTINGS, `POST /api/profile {"test_mode": true}` or `WBS_TEST_MODE`.
 - **The site ("Tap with benefits")** (`utils/common/src/site.rs`): with an XTM `dist/` found by `--site <dir>`,
   `WBS_SITE` (old name `WBS_XTM_DIR`), `site` in `tap.json`, `site/` (or `xtm/`) beside the binary, or
   `~/.local/share/ward-beck-audio-tap/site`, `http://localhost:8467/` is the XTM, served from disk (offline), and the

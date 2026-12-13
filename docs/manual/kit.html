@@ -41,17 +41,18 @@ cd ward-beck-audio-tap-linux
 bash kit-test.sh</code></pre>
   <p>It prints each step as it goes, asks you about what only a person can see or hear (<em>y</em> or
     <em>n</em>), and ends with a timed result. The script also writes a report to
-    <code>~/.local/state/ward-beck-audio-tap/kit-test-&lt;time&gt;.txt</code>: if anything got stuck, send us that file.</p>
+    <code>~/.local/state/ward-beck-audio-tap/kit-test-&lt;time&gt;.txt</code>: send us that file (see
+    <a href="#send">Send your report</a>).</p>
 
   <h2 id="steps">The eight steps</h2>
   <div class="tablewrap card"><table>
     <thead><tr><th>#</th><th>Step</th><th>What you do</th><th>What the script checks</th></tr></thead>
     <tr><td>1</td><td>Download</td><td>The commands above.</td><td>The newest Linux release unpacks.</td></tr>
-    <tr><td>2</td><td>Install</td><td>Type your sudo password once (PTP clock access, firewall, Chrome's permission for the Ward-Beck sites).</td><td><code>install.sh</code> finishes; a user service starts at login.</td></tr>
+    <tr><td>2</td><td>Install</td><td>Choose <strong>2 Full node</strong> when it asks the profile (Listen only and Local only send nothing, so steps 6-8 check that nothing is sent instead). Type your sudo password once (PTP clock access, firewall, Chrome's permission for the Ward-Beck sites).</td><td><code>install.sh</code> finishes; a user service starts at login.</td></tr>
     <tr><td>3</td><td>The Tap runs</td><td>Nothing.</td><td>The Tap answers on <code>127.0.0.1:8467</code>, with its version.</td></tr>
     <tr><td>4</td><td>XTM opens</td><td>The script opens <a href="https://xtm.wbsps.ca">xtm.wbsps.ca</a>. If Chrome asks to reach devices on your network, allow it.</td><td>The site answers and the Tap lets it in (CORS and Chrome private-network access).</td></tr>
     <tr><td>5</td><td>Meters move</td><td>Play something (YouTube, a song). The meters move with it.</td><td>The meter stream runs and the test-signal generators have level.</td></tr>
-    <tr><td>6</td><td>Your own AES67 sender</td><td>Nothing: if no Bit Spitter is sending, the script switches one on (a −20 dBFS sweep onto the network) and off again at the end.</td><td>Discovery lists it, and its SAP announcement is on the network.</td></tr>
+    <tr><td>6</td><td>Your own AES67 sender</td><td>Light <strong>TEST MODE</strong> in XTM SETTINGS (off, the Tap holds its test senders and the script skips step 7). Then nothing: if no Bit Spitter is sending, the script switches one on (a −20 dBFS sweep onto the network) and off again at the end.</td><td>Discovery lists it, and its SAP announcement is on the network.</td></tr>
     <tr><td>7</td><td>A receiver plays it back</td><td>In XTM: INPUTS → RECEIVERS → RX-8: pick the Bit Spitter on a line and press its CH key (router CH 8) → listen on Cue/HP (MONITORING).</td><td>RTP packets from the Tap arrive, with audio in them.</td></tr>
     <tr><td>8</td><td>NMOS</td><td>In XTM: NMOS → NMOS IS-04 → <strong>TOOLKIT</strong> (INSTALL, then LAUNCH; DOCKER if Docker is missing).</td><td>The toolkit's registry runs and lists the Tap's IS-04 node.</td></tr>
   </table></div>
@@ -60,7 +61,8 @@ bash kit-test.sh</code></pre>
   <pre><code>bash kit-test.sh --check             # steps 3–8 against the Tap already running, no questions
 bash kit-test.sh --check --install   # download and install first, then the same</code></pre>
   <p>Every step that needs no person runs on its own; the exit status is 0 only when they all pass. Other
-    options: <code>--nightly</code> (the newest build), <code>--keep</code> (leave the test sender on),
+    options: <code>--profile=full</code> (given to the installer; a new install without a terminal needs it),
+    <code>--nightly</code> (the newest build), <code>--keep</code> (leave the test sender on),
     <code>--port=N</code>.</p>
 
   <h2 id="stuck">If a step fails</h2>
@@ -69,9 +71,30 @@ bash kit-test.sh --check --install   # download and install first, then the same
     <tr><td>3</td><td><code>systemctl --user status ward-beck-audio-tab</code> and <code>journalctl --user -u ward-beck-audio-tab -n 50</code> say why the service stopped.</td></tr>
     <tr><td>4</td><td>Chrome blocked the page from reaching <code>127.0.0.1</code>: allow "devices on your local network" for the site, or run <code>install.sh</code> again.</td></tr>
     <tr><td>5</td><td>The meters hear the wrong thing: in XTM, press another INPUT key on the meter (INPUT 1–4 are the router's MTR 1–4; INPUTS → ROUTING changes what feeds them).</td></tr>
-    <tr><td>6–7</td><td>A firewall blocks UDP 5004 / 9875, or the switch's IGMP snooping has no querier. The test runs on this computer, so a failure here is local.</td></tr>
+    <tr><td>6–7</td><td>A firewall blocks UDP 5004 / 9875, or the switch's IGMP snooping has no querier. The test runs on this computer, so a failure here is local. See <a href="#network">Your network</a>.</td></tr>
     <tr><td>8</td><td>Docker is missing or you are not in the <code>docker</code> group: the TOOLKIT key turns amber (DOCKER) and its prompt gives the commands.</td></tr>
   </table></div>
+  <h2 id="network">Your network</h2>
+  <div class="note warn">
+    <p>Steps 6 and 7 need multicast. Some networks block it: guest Wi-Fi, office networks, a switch with IGMP
+      snooping and no querier, or a firewall that drops UDP 5004 and 9875. On such a network steps 6 and 7 fail
+      even when the install is good.</p>
+    <p>That is a network result, not a stuck install. Note it in the report ("no multicast here") and carry on to
+      step 8. To test 6 and 7, use a wired network you control, or a plain switch with nothing else on it.</p>
+  </div>
+
+  <h2 id="send">Send your report</h2>
+  <div class="note">
+    <p><strong>What is in it:</strong> the date, the OS name and kernel, the Tap version, the browser, each step's
+      result and its time, your y/n answers, and your answer to "where did you get stuck?". Your home folder is
+      written as <code>~</code>.</p>
+    <p><strong>What else is in it:</strong> the computer's own network address (the test stream's source) and the
+      NMOS node name, which is often the computer's host name. Edit those out if you want to.</p>
+    <p><strong>Where to send it:</strong> attach the file to a comment on
+      <a href="https://github.com/WardBeckSystems/XTM.WBSps.ca/issues/11">the install-test issue</a>, with your role
+      (not your name) and how long the run took. We fix each place you got stuck before the next person runs it.</p>
+  </div>
+
   <p>Then the rest of the manual: <a href="linux.html">Linux setup</a> in detail, and <a href="index.html">what the Tap is</a>.</p>
 </main>
 

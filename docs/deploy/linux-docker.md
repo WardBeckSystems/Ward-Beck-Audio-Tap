@@ -24,6 +24,15 @@ docker compose logs -f tap
 To build from the checkout instead, run `git submodule update --init Generators`, then
 `docker compose up -d --build`.
 
+**Profile.** A container has no installer to ask, so the image runs the `full` profile unless `WBS_PROFILE` says
+otherwise: `WBS_PROFILE=listen docker compose up -d` receives and meters but sends and announces nothing;
+`local` joins no network at all. The profiles are in [INSTALL-PROFILES.md §2](../INSTALL-PROFILES.md#2-install-profiles).
+`WBS_TEST_MODE=1` lets the test transmitters on the wire (see [DEPLOYMENT.md](../DEPLOYMENT.md#install-profiles-the-site-and-test-mode)).
+
+**With the XTM (`:site`).** `ghcr.io/wardbecksystems/ward-beck-audio-tap:site` is the same Tap with the XTM in
+`/opt/wbs-tap/site` (`WBS_SITE`): `http://127.0.0.1:8467/` is then the XTM, served with no network, and the Tap's own
+page is `/tap`. Use it in place of `:latest` in `docker-compose.yml` or `docker run`.
+
 To stop it, run `docker compose down`. On SIGTERM the daemon tears down its buses and
 restores your speakers.
 
@@ -56,12 +65,17 @@ docker run -d --name wbs-tap --network host --user "$(id -u):$(id -g)" --group-a
 
 ### Environment variables
 
+The ones a container needs. Every `WBS_*` variable is in [DEPLOYMENT.md](../DEPLOYMENT.md#environment-variables).
+
 | Variable | Default | Purpose |
 |---|---|---|
 | `XDG_RUNTIME_DIR` | `/run/user/1000` | Where the Pulse and PipeWire clients look for their sockets. |
 | `PULSE_SERVER` | unset | Explicit Pulse socket, `unix:/run/user/$UID/pulse/native`. |
 | `PIPEWIRE_RUNTIME_DIR` | unset | Directory that holds the PipeWire socket `pipewire-0`. |
 | `DBUS_SYSTEM_BUS_ADDRESS` | unset | System bus, needed by Avahi. |
+| `WBS_PROFILE` | `full` | The install profile: `listen`, `local`, `full` or `lab` (lab also needs the Docker socket). |
+| `WBS_TEST_MODE` | off | `1` lets the test transmitters (tones, Bit Spitter, batch, arpeggio, DA outputs, wrapped streams) on the wire. |
+| `WBS_SITE` | `/opt/wbs-tap/site` in `:site`, else unset | The XTM that the port serves. |
 | `WBS_PORT` | `8467` | HTTP port. The healthcheck follows it. |
 | `WBS_BIND` | `127.0.0.1` | Listen address. `0.0.0.0` only on a bridge network, published as `127.0.0.1:8467:8467`; never expose it to the LAN (the API has no auth). |
 | `WBS_SHM_BASE` | `/dev/shm/mxl` | MXL root directory. |
@@ -120,6 +134,8 @@ docker run -d --name wbs-tap --network host --user "$(id -u):$(id -g)" --group-a
 
 - `main` gets `:latest`, `:main` and `:sha-<short>`.
 - A tag such as `v2.0.0` gets `:2.0.0`, `:2.0` and `:2`.
+- With the XTM (job `image-site`, Dockerfile target `site`, the XTM at `XTM_REF`; not for pull requests): `main` gets
+  `:site`, `:main-site` and `:sha-<short>-site`; a tag `v2.0.0` gets `:2.0.0-site`, `:2.0-site` and `:2-site`.
 
 The arm64 build runs under QEMU, which is feasible because the crate has no C or TLS
 dependencies. The Dockerfile builds natively for whichever platform it targets.

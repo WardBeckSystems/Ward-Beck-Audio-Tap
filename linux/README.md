@@ -32,10 +32,19 @@ profile are removed first.
 | `listen` | receives and meters; sends and announces nothing | UDP 319/320, 5353, 9875, RTP multicast 5004-65535 |
 | `local` | this computer only | nothing |
 | `full` | receives, transmits, announces | listen + TCP 9010/9011 (RTSP), UDP 161 with SNMP |
-| `lab` | full + the NMOS toolkit and the CBC stack in Docker | full + TCP 8010/8011, 5000, 9600-9602, 9699 |
+| `lab` | full + the NMOS toolkit, the CBC stack and the NVIDIA NMOS controller in Docker | full + TCP 3000, 5000, 8010/8011, 9012, 9600-9602, 9699 |
 
 `kit-test.sh --check` follows the profile (in listen and local it checks the Tap sends nothing). `uninstall.sh` removes
 every profile's rules and keeps `tap.json`; `uninstall.sh --purge` removes it too. Docker: `WBS_PROFILE` (default `full`).
+
+**Lab** (`--profile lab`, Linux x86_64): needs Docker Engine and your user in the `docker` group (the installer checks
+both and says the fix). The Tap then starts and watches the AMWA NMOS toolkit (registry :8010, testing :5000) and the
+CBC MXL stack (:9600-9602, :9699). The installer asks for an NVIDIA NGC API key (Enter skips): with it, it signs in to
+`nvcr.io` and pulls the NVIDIA NMOS controller, which the Tap runs on :3000. NVIDIA's images are under the NVIDIA AI
+Product Agreement; the Tap ships none of them, and your key accepts those terms.
+
+**TEST MODE** (off on a new install): the test transmitters (tones, Bit Spitter, batch, arpeggio, DA outputs, wrapped
+streams) stay off the network until you light TEST MODE in the XTM's SETTINGS. See [docs/DEPLOYMENT.md](../docs/DEPLOYMENT.md).
 
 `install.sh` picks the binary for this CPU, starts the Tap at login, and asks once (sudo) for the
 two capabilities PTP listening needs and a udev rule for the Stream Deck (vendor `0fd9`,

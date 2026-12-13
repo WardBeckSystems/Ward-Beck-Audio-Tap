@@ -93,6 +93,19 @@
     </a>
   </div>
 
+  <h2 id="install-choices">What the installer asks</h2>
+  <div class="tablewrap card"><table>
+    <tr><th>Choice</th><th>What it means</th></tr>
+    <tr><td><strong>Profile</strong> (asked on each new install, no default)</td><td><em>Listen only</em>: receive and meter streams, send and announce nothing.
+      <em>Full node</em>: receive, transmit and announce. <em>Local only</em>: this computer only, no network at all.
+      <em>Lab</em> (Linux): Full node plus the NMOS toolkit and the CBC stack in Docker. The firewall is opened for that profile only.
+      Every gate: <a href="https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/blob/main/docs/INSTALL-PROFILES.md#2-install-profiles">INSTALL-PROFILES.md</a>.</td></tr>
+    <tr><td><strong>SNMP</strong></td><td>An SNMP agent and MIB receivers, or none.</td></tr>
+    <tr><td><strong>Site</strong> (the <code>-site</code> download)</td><td>The XTM web app on this computer: <a href="http://localhost:8467/">localhost:8467</a> is the XTM with no internet, and the Tap's own page is <a href="http://localhost:8467/tap">/tap</a>.</td></tr>
+  </table></div>
+  <p>An update keeps every choice. <strong>TEST MODE</strong> is not asked: it starts off, so the test transmitters stay
+    off the network until you light TEST MODE in the XTM's SETTINGS.</p>
+
   <h2 id="expect">What to expect on each system</h2>
   <p>Linux is the one download: the reference system, with everything. Windows and macOS are <strong>previews</strong> in
     2.2.1: the Tap installs, starts at login, answers the web app and handles network audio and clocks, but it
@@ -158,6 +171,10 @@
     <tr><td>Windows 10/11 x64 · developer preview, no system audio yet</td><td><a href="https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-windows.zip">ward-beck-audio-tap-windows.zip</a></td></tr>
     <tr><td>macOS 14.2+ (Apple silicon and Intel) · developer preview, no system audio yet</td><td><a href="https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-macos.zip">ward-beck-audio-tap-macos.zip</a></td></tr>
   </table></div>
+  <p>Each also comes <strong>with the XTM</strong>, to use with no internet:
+    <a href="https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-linux-site.tar.gz">linux-site.tar.gz</a> ·
+    <a href="https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-windows-site.zip">windows-site.zip</a> ·
+    <a href="https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-macos-site.zip">macos-site.zip</a>.</p>
   <p>Every download also contains this manual in its <code>manual</code> folder; open <code>manual/index.html</code>.</p>
 </main>
 

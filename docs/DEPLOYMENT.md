@@ -9,7 +9,8 @@ it runs decides what it can do. Start here, then read the document for your plat
 | Linux, Docker | **Ready** | `docker compose up -d` (image `ghcr.io/wardbecksystems/ward-beck-audio-tap`) | [deploy/linux-docker.md](deploy/linux-docker.md) |
 | Linux, native | Works today, packaging planned | `install.sh` + systemd user service; `.deb`/`.rpm`/static binaries proposed | [deploy/linux-native.md](deploy/linux-native.md) |
 | Windows, WSL2 / Docker | Possible, untested on hardware | Linux build in WSL2 with mirrored networking, audio through WSLg | [deploy/windows-deploy.md](deploy/windows-deploy.md) |
-| Windows, native | Not yet ported | WASAPI backend behind a `platform` module; MVP ≈ 2 weeks | [deploy/windows-native.md](deploy/windows-native.md) |
+| Windows, native | Preview (no system-audio capture yet) | `install.ps1` + a scheduled task at sign-in ([windows/README.md](../windows/README.md)) | [deploy/windows-native.md](deploy/windows-native.md) |
+| macOS, native | Preview (no system-audio capture yet) | `install.sh` + a LaunchAgent ([macos/README.md](../macos/README.md)) | [macos/README.md](../macos/README.md) |
 
 ## Linux
 
@@ -53,9 +54,170 @@ loopback address. The Tap's CORS headers already allow it. XTM should make its f
 button click and use `http://127.0.0.1:8467` (in WSL2 only IPv4 loopback reaches Windows). IT can
 pre-approve the site with the `LoopbackNetworkAllowedForUrls` policy.
 
-## Configuration added with this work
+## Install profiles, the site and TEST MODE
+
+Three settings decide what a Tap does beyond the audio of its own computer. Each is set by the installer, kept in
+`tap.json`, and can be changed while the Tap runs. The full reference (every gate, every port) is
+[INSTALL-PROFILES.md](INSTALL-PROFILES.md); the pages below link to it and do not copy it.
+
+- **Profile** ([INSTALL-PROFILES.md §2](INSTALL-PROFILES.md#2-install-profiles)): what the Tap may do on the network.
+
+  | Profile | Receives | Transmits | Announces | Binds | Firewall (Linux) |
+  |---|---|---|---|---|---|
+  | `listen` | yes | no | no | `WBS_BIND` | UDP in only |
+  | `local` | no (joins no multicast group) | no | no | `127.0.0.1` (forced) | nothing |
+  | `full` | yes | yes | yes | `WBS_BIND` | UDP + TCP 9010/9011 (RTSP) |
+  | `lab` (Linux) | yes | yes | yes | `WBS_BIND` | full + the Docker lab's ports |
+
+  The installer asks on each new install (no default); an upgrade keeps the file. `GET /api/profile` gives the
+  profile, its gates and where it came from; `POST /api/profile {"profile": "listen"}` (from this computer only)
+  switches it at once and saves it. A transmitter the profile refuses answers 409 `{"refused": …}`. Only the bind
+  address and the firewall need the installer again.
+- **The site ("Tap with benefits")** ([INSTALL-PROFILES.md §1](INSTALL-PROFILES.md#1-tap-with-benefits-one-binary-two-installs)):
+  each OS ships twice, `ward-beck-audio-tap-<os>` (the Tap alone) and `ward-beck-audio-tap-<os>-site` (the Tap and the
+  XTM in `site/`). With a site, `http://localhost:8467/` is the XTM, served from disk with no network, and the Tap's
+  own page moves to `/tap`. Without one, `/` is the Tap page and `/tap` too. The Docker image has the same pair:
+  `:latest` and `:site`. The site does not update itself yet (Ward-Beck-Audio-Tap#16).
+- **TEST MODE** ([INSTALL-PROFILES.md §2 item 11](INSTALL-PROFILES.md#2-install-profiles)): one switch, in any profile,
+  over the test transmitters (the AES67 transmitters of the ref tones, the Bit Spitter set, the batch, the arpeggio,
+  the DISTRIBUTION outputs and Discovery's wrapped streams). Off (the default): none of them goes on the wire, at the
+  start or later; their settings stay, and a key that would start one shows the yellow dot alarm "TEST MODE" (the
+  API answers 409 `{"refused": "TEST MODE off"}`). On: they come back as they were left. The switch is the TEST MODE
+  key in the XTM's SETTINGS (lit = on), or `POST /api/profile {"test_mode": true}`. The REF tones keep playing on this
+  computer in both; only their transmitters are held.
+
+### `tap.json`
+
+| OS | File |
+|---|---|
+| Linux | `~/.config/ward-beck-audio-tap/tap.json` |
+| macOS | `~/Library/Application Support/Ward-Beck Audio Tap/tap.json` |
+| Windows | `%APPDATA%\Ward-Beck Audio Tap\tap.json` |
+
+```json
+{ "profile": "full", "test_mode": false, "site": null, "snmp": false, "overrides": { "announce": null, "transmit": null } }
+```
+
+`WBS_CONFIG` names another file. The uninstallers keep it unless `--purge` / `-Purge`.
+
+### Order of precedence
+
+| Setting | Order (first wins) |
+|---|---|
+| Profile | `--profile` > `WBS_PROFILE` > `profile` in `tap.json` > `full` |
+| TEST MODE | `WBS_TEST_MODE` > `test_mode` in `tap.json` > off |
+| Site | `--site <dir>` (`--site off`: none) > `WBS_SITE` > `WBS_XTM_DIR` > `site` in `tap.json` > `site/` or `xtm/` beside the binary > `site/` in the data folder |
+| SNMP | `WBS_SNMP` > `snmp` in `tap.json` > not installed |
+
+### Command line
+
+| Flag | Meaning |
+|---|---|
+| `--profile listen\|local\|full\|lab` | The install profile (see above). |
+| `--site <dir>` / `--site off` | The XTM that the port serves, or none. |
+| `--no-browser` (`--headless`, `--daemon`) | Opens no browser at the start. The installers' services use it. |
+| `--local` (`--local-only`, `--telemetry`) | Opens `http://127.0.0.1:<port>` instead of `WBS_LAUNCH_URL`. Not the `local` profile. |
+| `--check` (`--test`, `--self-test`) | Checks the build and the audio system, then stops. |
+| `--abandon` (`--teardown`, `--stop`) | Removes every Ward-Beck sink and route, gives the sound back to the speakers, then stops. |
+
+The installers take `--profile`, `--site` / `--no-site` and `--snmp` / `--no-snmp` (`install.ps1`: `-Profile`, `-Site`,
+`-NoSite`, `-Snmp`, `-NoSnmp`); see each OS's README.
+
+## Environment variables
+
+Every `WBS_*` variable the code reads. `bash host/tests/env-vars-documented.sh` (in CI) fails when the code reads one
+that this table does not name. A variable set in the environment wins over `tap.json` for its own item.
+
+**The Tap**
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `WBS_BIND` | `127.0.0.1` | Listen address. `0.0.0.0` only in a bridge-network container published as `127.0.0.1:8467:8467`. |
+| `WBS_PORT` | `8467` | The HTTP port. The plugins write it in their URLs. |
+| `WBS_BIND` | `127.0.0.1` | Listen address. `0.0.0.0` only in a bridge-network container published as `127.0.0.1:8467:8467`. The `local` profile forces `127.0.0.1`. |
+| `WBS_PROFILE` | `full` | The install profile: `listen`, `local`, `full` or `lab` (lab: Linux only, else `full`). |
+| `WBS_CONFIG` | per OS (above) | The path of `tap.json`. |
+| `WBS_TEST_MODE` | `tap.json`, else off | `1` / `0`: TEST MODE on or off. |
+| `WBS_SITE` | none | The folder of the XTM that the port serves (the site). |
+| `WBS_XTM_DIR` | none | The old name of `WBS_SITE`. |
+| `WBS_LAUNCH_URL` | `https://ward-beck.ca` | The page opened at the start when there is no site. The panel ports fetch the XTM from it when no site is on disk (not in `local`). |
+| `WBS_NO_BROWSER` | `0` | `1` opens no browser (as `--no-browser`). |
+| `WBS_ALLOW_ORIGINS` | none | More web origins that may call the Tap, comma list (`https://studio.example,https://*.plant.example`). |
+| `WBS_ALLOW_HOSTS` | none | More `Host` names the Tap answers, comma list. |
+| `WBS_PANEL_PORTS` | on at port 8467 | `0` opens none of the M7880 / M7886 panel ports (7881-7898); `1` opens them on another `WBS_PORT`. |
+| `WBS_HTTP_WORKERS` | 4 × cores, 8 to 64 | HTTP worker threads. |
+| `WBS_HTTP_STREAMS` | `64` | Open streams (meters, flows) at the same time. |
+| `WBS_IDLE_SECS` | `20` | Seconds after the last request before the Tap sleeps; `0` never sleeps. |
 | `WBS_CLIENT_TIMEOUT` | `12` | Safety stop: the test tone and Bit Spitter stop when no browser has checked in for this many seconds (`0` disables). Scripts keep a tone alive with `POST /api/heartbeat`. |
+| `WBS_DRY_RUN` | `0` | `1` changes nothing in the live audio graph and announces nothing, for a second Tap beside a running one. |
+| `WBS_LOG_FILE` | per OS | The log file. The saved settings of the modules (`*.json`) are beside it. |
+| `WBS_SHM_BASE` | `/dev/shm/mxl` (Linux), temp folder `mxl` (others) | The MXL ring root. |
+| `WBS_RINGS_EAGER` | `0` | `1` makes every MXL ring at the start, not when it is first wanted. |
+| `WBS_MXL_IP` | the host's first IPv4 | The address written in the SDPs and used for multicast. |
+| `WBS_TAP_REPO` | none | The Tap checkout, where `apps/cbc` finds the lab compose file first. |
+
+**Network audio and discovery**
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `WBS_AES67` | none | Transmitters started at the start: `all` (or `1`), or a comma list of flow ids. Held by the profile and TEST MODE. |
+| `WBS_AES67_PORT` | `5004` | RTP port of the AES67 transmitters. |
+| `WBS_AES67_TTL` | `16` | Multicast TTL; `0` keeps the packets on this computer. |
+| `WBS_AES67_SAP` | on | `0` sends no SAP for the transmitters. |
+| `WBS_AES67_NET` | `239.69.<host's last octet>` | The first three octets of the transmitters' multicast groups. |
+| `WBS_AES67_RTSP_PORT` | `9010` | RTSP port of the transmitters' RAVENNA records. |
+| `WBS_DISCOVERY_RTSP_PORT` | `9011` | RTSP port of Discovery's wrapped streams. |
+| `WBS_DISCOVERY_LIVE` | none | `1` lets Discovery announce whatever the profile or a dry run says. |
+| `WBS_DISCOVERY_FILE` | `discovery.json` beside the log | Discovery's saved streams. |
+| `WBS_SDP_DIR` | `sdp/` beside the log | One `.sdp` file per heard SAP session; set empty for none. |
+| `WBS_DIST_FILE` | `dist.json` beside the log | DISTRIBUTION's saved DAs. |
+| `WBS_NMOS_PORT` | `9012` | The Tap's NMOS IS-04/05 node (Discovery). |
+| `WBS_GST_LAUNCH` | found on the path | The `gst-launch-1.0` program (ipMXL, MXL Explorer). |
+| `WBS_MXL_SO` | found | The MXL SDK library (`libmxl`). |
+| `WBS_MXL_LIB_DIR` | found | Folder with `libmxl` for GStreamer's `mxlsrc`. |
+| `WBS_NDI_LIB` | found | The NDI runtime library. |
+| `WBS_WATERMARK_DECODER` | found | The licensed watermark decoder. |
+
+**Modules**
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `WBS_IS04_FILE` | `is04.json` beside the log | IS-04 APIs added by hand. |
+| `WBS_IS07_PORT` | `9013` | The IS-07 node. |
+| `WBS_IS07_MQTT` | heard on Bonjour | The MQTT broker for IS-07 (`host:port`). |
+| `WBS_IS07_LIVE` | none | `1` lets the IS-07 node announce whatever the profile or a dry run says. |
+| `WBS_IS12_PORT` | `9014` | The IS-12 node. |
+| `WBS_IS12_FILE` | `is12.json` beside the log | IS-12 settings. |
+| `WBS_IS12_LIVE` | none | `1` lets the IS-12 node announce whatever the profile or a dry run says. |
+| `WBS_BCP008_FILE` | `bcp008.json` beside the log | BCP-008 settings. |
+| `WBS_NV_CONTROLLER_PORT` | `3000` | Lab: the NVIDIA NMOS controller page. |
+| `WBS_ST2138_PORT` | `9015` | The ST 2138 provider. |
+| `WBS_ST2138_FILE` | `st2138.json` beside the log | ST 2138 settings. |
+| `WBS_ST2138_LIVE` | none | `1` lets the ST 2138 provider serve the network whatever the profile or a dry run says. |
+| `WBS_EMBER_PORT` | `9000` | The Ember+ provider. |
+| `WBS_EMBER_FILE` | `ember.json` beside the log | Ember+ settings. |
+| `WBS_EMBER_LIVE` | none | `1` lets the Ember+ provider serve the network whatever the profile or a dry run says. |
+| `WBS_RPC_PORT` | `9016` | The RPC server. |
+| `WBS_RPC_FILE` | `rpc.json` beside the log | RPC settings. |
+| `WBS_RPC_LIVE` | none | `1` serves RPC on every interface whatever the profile or a dry run says. |
+| `WBS_SNMP` | `tap.json`, else not installed | `1` / `0`: SNMP installed or not. |
+| `WBS_SNMP_PORT` | `161` | The SNMP agent's UDP port. |
+| `WBS_SNMP_ROOT` | `1.3.6.1.4.1.32473.1` | The root OID of the Tap's tree (two arcs or more). |
+| `WBS_SNMP_FILE` | `snmp.json` beside the log | SNMP settings. |
+| `WBS_LOGIC_FILE` | `logic.json` beside the log | LOGIC programs. |
+| `WBS_MIDI_FILE` | `midi.json` beside the log | MIDI settings. |
+| `WBS_CARTS_DIR` | `~/Music/Carts` | The cart files. |
+
+**Build and tests only**
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `WBS_TAP_PAGE` | none | Build: the XTM's one-file Tap page (`dist-tap/tap.html`) that `host/build.rs` embeds; else `host/web/tap.html`. |
+| `WBS_TAP_PAGE_SOURCE` | set by `host/build.rs` | Build: `xtm` or `built-in`, the page that was embedded. Not for the user. |
+| `WBS_GOLDEN_BLESS` | `0` | `1`: the golden tests write their files instead of comparing. |
+| `WBS_SCHEMA_BLESS` | `0` | `1`: the API schema tests (FADERS, COMS) write the schema files. |
+| `WBS_TEST_SCRATCH` | temp folder | Scratch folder of the MXL tests. |
+| `WBS_EMBER_TEST_ADDR` | `127.0.0.1:9000` | The live Ember+ tree for the ignored wire test. |
+| `WBS_EXPLORER_FLOW` | the first audio flow | MXL Explorer test: `<domain>/<flow>` to meter. |
+| `WBS_EXPLORER_DUMP` | none | MXL Explorer test: folder for its two replies. |
+| `WBS_ST2138_DUMP` | none | ST 2138 test: folder for the device models. |
+| `WBS_RPC_DEMO_SECS` | `600` | The RPC demo example's run time. |

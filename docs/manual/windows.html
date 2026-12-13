@@ -78,6 +78,17 @@
       </figure>
       <p>If Windows asks <em>"Do you want to run this file?"</em> or shows <em>"Windows protected your PC"</em>,
         choose <strong>More info › Run anyway</strong>. That appears because 2.2.1 is not yet code-signed.</p>
+      <p>A new install <strong>asks the profile</strong>: what this Tap may do on the network. There is no default;
+        type the number. An update keeps the profile you chose.</p>
+      <pre><code>Install profile (what this Tap may do on the network):
+  1  Listen only   receive and meter streams; sends and announces nothing
+  2  Full node     receive, transmit and announce (SAP, RAVENNA, NMOS, RTSP)
+  3  Local only    this computer only: no network at all
+Profile [1-3]: </code></pre>
+      <p>The firewall follows it: <em>Local only</em> opens nothing; <em>Listen only</em> opens UDP in only (319, 320,
+        5353, 9875, 5004-65535); <em>Full node</em> allows the Tap's program. The Lab profile is Linux only. From a
+        script: <code>install.ps1 -Profile full</code>. Every gate of each profile:
+        <a href="https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/blob/main/docs/INSTALL-PROFILES.md#2-install-profiles">INSTALL-PROFILES.md</a>.</p>
     </li>
     <li>
       <h3>Allow the network</h3>
@@ -135,6 +146,18 @@
         If the browser asks to let the site reach devices on your local network, allow it: that is the Tap on this PC.</p>
     </li>
   </ol>
+
+  <h2 id="site">With the XTM, offline</h2>
+  <p>The second download, <a href="https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-windows-site.zip">ward-beck-audio-tap-windows-site.zip</a>, is the same Tap with the XTM web
+    app in <code>site</code>. Install it the same way. Then <a href="http://localhost:8467/">http://localhost:8467/</a>
+    is the XTM, served by the Tap with no internet, and the Tap's own page is
+    <a href="http://localhost:8467/tap">http://localhost:8467/tap</a>. <code>-Site</code> / <code>-NoSite</code> choose by hand; the uninstaller removes it.</p>
+
+  <h2 id="test-mode">TEST MODE</h2>
+  <p>The test transmitters (the tones' AES67 streams, the Bit Spitter set, the batch, the arpeggio, the DA outputs and
+    the wrapped streams) stay <strong>off the network</strong> until you light <strong>TEST MODE</strong> in the XTM's
+    SETTINGS. While it is off, a key that would start one shows the yellow dot alarm <em>TEST MODE</em>. Lit, they come
+    back as you left them. The tones still play on this PC either way.</p>
 
   <h2 id="expect">What you will see</h2>
   <div class="tablewrap card"><table>

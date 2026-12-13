@@ -1,7 +1,34 @@
 # Ward-Beck Audio Tap: install profiles, "Tap with benefits", the Tap's own rack
 
-Draft plan, 2026-12-10. Nothing committed, pushed or filed. Paths are relative to
-`Ward-Beck-Audio-Tap/` (Tap) or `XTM.WBSps.ca/` (XTM).
+The reference for the install profiles, the two installs and the Tap page. Written as a plan on 2026-12-10;
+each item below says what was built and where. Paths are relative to `Ward-Beck-Audio-Tap/` (Tap) or
+`XTM.WBSps.ca/` (XTM). The profile table is kept here only (§2); the other pages link to it:
+[README.md](../README.md), [DEPLOYMENT.md](DEPLOYMENT.md) (`tap.json`, flags, every `WBS_*` variable),
+[linux](../linux/README.md) / [windows](../windows/README.md) / [macos](../macos/README.md) READMEs, the manual
+([manual/linux.html](manual/linux.html)) and [deploy/linux-docker.md](deploy/linux-docker.md).
+
+## Status (2026-12-12)
+
+| Item | What | Issue | State |
+|---|---|---|---|
+| 1 | Serve the site on :8467 | [Tap #1](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/issues/1) | done |
+| 2 | Site lookup and flags | [Tap #2](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/issues/2) | done |
+| 3 | XTM: same-origin Tap base (`tapBase()`) | XTM | done (`src/core/tap-base.ts`) |
+| 4 | Release: build and pin the site | [Tap #3](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/issues/3) | done |
+| 5 | Version in step | [Tap #4](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/issues/4) | Tap side done; the XTM alarm and the `XTM_REF` bump are open |
+| 6 | Installers: with-benefits option | [Tap #5](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/issues/5) | done |
+| 7 | Profile core | [Tap #6](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/issues/6) | done |
+| 8 | Gate the transmitters | [Tap #7](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/issues/7) | done |
+| 9 | Gate the announcers | [Tap #8](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/issues/8) | done |
+| 10 | Local-only | [Tap #9](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/issues/9) | done |
+| 11 | TEST MODE | [Tap #10](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/issues/10) | built |
+| 12 | Lab profile: QC + CBC | [Tap #11](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/issues/11) | built; the clean Docker box test is left |
+| 13 | Lab: NVIDIA commissioning | [Tap #12](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/issues/12) | built; the lab box with an NGC key is left |
+| 14 | Installers: profile and firewall | [Tap #13](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/issues/13) | built; the VM install per OS is left |
+| 15-17 | XTM `tap.html`, TX-8, Sound server and Profile faces | [XTM #48](https://github.com/WardBeckSystems/XTM.WBSps.ca/issues/48) | done |
+| 18 | Tap embeds the built page | [Tap #14](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/issues/14) | done |
+| 19 | Docs | [Tap #15](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/issues/15) | done |
+| 20 | Site self-update with the user's OK | [Tap #16](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/issues/16) | open |
 
 ---
 
@@ -176,6 +203,7 @@ Draft plan, 2026-12-10. Nothing committed, pushed or filed. Paths are relative t
     - Done (Tap #14): `host/build.rs` copies the page to OUT_DIR and names it in a build warning; `host/src/tap_page.rs` holds it and its checks. `/api/status` and `/api/diagnostics` (`tap.tap_page`) give `tap_page`: `xtm` or `built-in`. The XTM page needs no live URL but must carry `data-wbs-tap-rack` and open `api/stream/` (it uses `/api/stream/flow`). Both pages: no script or style from another host. The `site` job builds `tap-page`, and the `build` job sets `WBS_TAP_PAGE` from it. The page arrives when `XTM_REF` reaches XTM.WBSps.ca#48 or later.
 19. **Docs.** Tap README/DEPLOYMENT/manual (profiles, two installs), XTM `docs/DESIGN.md` + `MODULE-CONTRACT.md` (Tap page rack).
     - Accept: link-qc clean.
+    - Done (Tap #15): this file is the reference (status table above, the profile table in §2 only). `docs/DEPLOYMENT.md` has the profiles, the site, TEST MODE, `tap.json`, the order of precedence, the flags and one table of every `WBS_*` variable; `host/tests/env-vars-documented.sh` (CI) fails when the code reads one the table does not name. The manual (`docs/manual/*.html`) has the installer's profile menu, the firewall per profile, the two downloads and TEST MODE; `docs/deploy/linux-docker.md` has `WBS_PROFILE` and `:site`. XTM `docs/DESIGN.md` § The Tap page rack and `MODULE-CONTRACT.md` § The Tap page.
 
 ---
 
