@@ -15,7 +15,7 @@ each item below says what was built and where. Paths are relative to `Ward-Beck-
 | 2 | Site lookup and flags | [Tap #2](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/issues/2) | done |
 | 3 | XTM: same-origin Tap base (`tapBase()`) | XTM | done (`src/core/tap-base.ts`) |
 | 4 | Release: build and pin the site | [Tap #3](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/issues/3) | done |
-| 5 | Version in step | [Tap #4](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/issues/4) | Tap side done; the XTM alarm and the `XTM_REF` bump are open |
+| 5 | Version in step | [Tap #4](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/issues/4) | Done: `/api/version`; the XTM reloads a stale copy or shows VERSION; release-increment pins `XTM_REF` |
 | 6 | Installers: with-benefits option | [Tap #5](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/issues/5) | done |
 | 7 | Profile core | [Tap #6](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/issues/6) | done |
 | 8 | Gate the transmitters | [Tap #7](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/issues/7) | done |
@@ -102,6 +102,7 @@ each item below says what was built and where. Paths are relative to `Ward-Beck-
    - Accept: the nightly has 6 packages. The `-site` smoke test passes with the network blocked (`unshare -n` on Linux).
 5. **Version in step.** `site-version.json`, `/api/status` versions, the XTM mismatch alarm, and release-increment bumping `XTM_REF`.
    - Accept: a deliberately stale `XTM_REF` shows the alarm. A release run updates the pin.
+   - Done (Tap #4): `GET /api/version` gives `{tap_version, site}`. The XTM (`src/core/tap-version.ts`, rule in `version-match.ts`) reads it at start, each 5 min and when the Tap comes back. A page from the Tap with a different build reloads one time (sessionStorage flag). A hosted page shows the yellow dot alarm VERSION on the Profile screen in SETTINGS, both versions in the tooltip. `tools/release_increment.py` deploys the XTM before it tags the Tap and writes that commit into `XTM_REF`.
 6. **Installers: with-benefits option** for all 3 OSes, with uninstall cleanup.
    - Accept: install, open `http://localhost:8467/` offline, uninstall, and no `site/` is left.
    - Done (#5): `.github/workflows/install-roundtrip.yml` installs each OS's `-site` package on a clean runner (Linux systemd user service, macOS LaunchAgent, Windows scheduled task), checks `/` is the XTM and `/tap` the Tap page (`host/tests/site-roundtrip-check.sh`), installs the plain package over it (the site stays), uninstalls, and checks no `site`, `site.new` or `site.prev` is left. It runs after each release on main, or by hand: `gh workflow run install-roundtrip -f tag=<tag>`. Offline serving is proven by `host/tests/site-offline.sh` in release.yml.
