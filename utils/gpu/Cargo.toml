@@ -1,0 +1,37 @@
+# Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+# EXPERIMENTAL: GPU compute (wgpu: Vulkan / Metal / DX12) for batched audio DSP, beside the CPU reference.
+# Not in the Tap's workspace (Cargo.toml `exclude`): wgpu is ~100 crates, and no plugin uses this yet.
+# Without the `gpu` feature it is the CPU reference only (no GPU crates). docs/GPU.md.
+[package]
+name = "wbs-gpu"
+description = "Experimental GPU compute for batched audio DSP (mix matrix, STFT magnitude, BS.1770 metering) with a CPU fallback"
+version = "26.12.13"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[workspace]
+
+[features]
+default = []
+gpu = ["dep:wgpu", "dep:pollster", "dep:bytemuck"]
+
+[dependencies]
+wgpu = { version = "31", optional = true, default-features = false, features = ["vulkan", "metal", "dx12", "wgsl"] }
+pollster = { version = "0.4", optional = true }
+bytemuck = { version = "1", optional = true }
+
+[dev-dependencies]
+# the CPU reference of the benchmark: the Tap's own insert DSP (M466S, M466, M462B, AEC-1)
+wbs-inserts = { path = "../../../Ward-Beck-Plugin-Core/inserts" }
+libc = "0.2"
+serde_json = "1"
+# the best CPU FFT (AVX / SSE / NEON), so that the GPU meets a fair CPU and not only the radix-2 loop
+rustfft = "6"
+
+[[example]]
+name = "bench"
+required-features = ["gpu"]
+
+[profile.release]
+debug = 1

@@ -1,0 +1,182 @@
+# GPU compute for the Tap's DSP (experimental)
+
+Report, 2026-12-13. Paths relative to `Ward-Beck-Audio-Tap/`.
+
+User, 2026-12-13: "If there are audio components that are able to run better in the audio and MXL world like the DSP
+processing, lets explore that." And: "yes there should be a tap no tap core no core accelerated vs non accelerated".
+
+## 1. The answer
+
+- The Tap's DSP does not overload the CPU. The live Tap used about 217 % CPU. HTTP and NMOS discovery used about 130 %
+  of it. All DSP together used about 75 %.
+- The intercom dropouts come from a starved thread, not from too much work. The `coms` thread used 17 % CPU and had
+  35 964 dropouts in 73 min. All 12 cores were at 100 %, 7.5 GB was in swap, and PipeWire was not real-time.
+- The GPU is faster only for batched FFT work and for meters of more than about 1000 channels, in blocks of 5–20 ms.
+- The GPU is slower for the real mixes (they are sparse) and for all IIR inserts.
+- No GPU path meets a 1 ms deadline at p99 on this machine.
+- The cheapest gain is on the CPU: rustfft in place of the radix-2 FFT of M466S and AEC-1 uses about 5× less CPU.
+
+Why this document: the decision needs numbers from a real machine. The crate `utils/gpu` gives the numbers again on
+any machine.
+
+## 2. What costs CPU now (live Tap, `/proc` thread times, 20 s)
+
+| Rank | Thread group (rack) | CPU % of one core | DSP |
+|---|---|---|---|
+| 1 | `http` (core) | 64.5 | no |
+| 2 | NMOS discovery: `disc-nmos-reg`, `discovery-nmos`, `nmos-disc` (core) | 64.3 | no |
+| 3 | `rack-*`, 69 modules (processing) | about 23 | yes, IIR inserts |
+| 4 | `venue-*`, 15 venues (placement) | about 17 | yes, STAGE mix |
+| 5 | `coms` (intercom) | 16.9 | yes, sparse mix |
+| 6 | `pod-POD16*` (autofader) | 4.6 | yes |
+| 7 | `aes67-tx` (core) | 3.8 | packets |
+| 8 | `router` (core) | 3.6 | yes, sparse sum |
+
+Each insert alone (wbs-inserts, 2 channels, 48 kHz, 1 ms blocks), in % of one core: AEC-1 3.47, M466S 1.28,
+M466C 0.28, M466 / M466L / M466D / M467 0.19–0.20, reverbs 0.17–0.20, M462B / M462A / M402B 0.09–0.10, the others
+0.01–0.08. A `rack-*` thread costs about two times its DSP: the other half is the ring I/O and the wake-up.
+
+`perf` is not available (`perf_event_paranoid` = 4). The numbers come from `/proc` and from the bench.
+
+## 3. Which part fits the GPU
+
+| Part | Code | GPU | Why |
+|---|---|---|---|
+| Router sum | `apps/router/src/mix.rs:26` | no | Sparse, 1 ms, 0 latency. The CPU needs 1–3 % of one core for 256 outputs |
+| COMS mix | `modules/COMS.WBSps.ca/rust/src/engine.rs:359` | no | 32 × 57 sparse matrix. One GPU round trip is longer than the work |
+| MICROCOM mix | `modules/Microcom-Simulator/rust/src/mix.rs:61` | no | 8 crosspoints for each output: 1024 outputs need 5 % of one core |
+| IIR inserts, compressors | `Ward-Beck-Plugin-Core/inserts/src/lib.rs:48` | no | Serial by sample, 1–3 µs of work against 50–150 µs of transfer and dispatch |
+| M466S spectral NR | `Ward-Beck-Plugin-Core/inserts/src/m466s.rs:55`, `:188`, `:265` | yes, batched | Independent frames. Use rustfft first |
+| AEC-1 | `Ward-Beck-Plugin-Core/inserts/src/aec.rs:155`–`:266` | many rooms only | Batched FFTs. Use rustfft first |
+| Analyzers, visualizers | SCANALYZERS, CM-8…13 | yes | Many flows, 20–100 ms grain, a late frame is not heard |
+| BS.1770 meters | `modules/MXL-Explorer.WBSps.ca/rust/src/loudness.rs:137` | yes from about 1000 channels | 1024 ch, 5 ms: CPU 19.6 % against GPU 2.9 % |
+
+MXL: the flows are planar float rings in `/dev/shm/mxl`. A GPU worker can read many flows for each grain, upload
+one batch, and give the meters or the spectra back as data. A discrete GPU needs a copy: 256 ch × 20 ms is 1 MB,
+about 0.1 ms on PCIe 3 x16.
+
+## 4. The prototype: `utils/gpu` (crate `wbs-gpu`)
+
+- It is not in the Tap's workspace (`exclude` in `Cargo.toml`). It has its own `Cargo.lock`. Why: wgpu is about
+  110 crates, and no plugin uses this crate yet.
+- Feature `gpu` (off by default) adds wgpu 31 (Vulkan, Metal, DX12). Without it, the crate is the CPU kernels only.
+- No plugin uses it. Nothing in the live path changes.
+
+| File | Job |
+|---|---|
+| `src/lib.rs` | Frame constants, K-weighting coefficients |
+| `src/cpu.rs` | CPU kernels and the fallback: `mix`, `fft` (the M466S form), `stft_mag`, `Meter` |
+| `src/gpu.rs` | `Gpu::new()` (None without a GPU), `MixPlan`, `StftPlan`, `MeterPlan`: `run` (transfer included), `run_resident` |
+| `src/mix.wgsl` | 16 × 16 tiled matrix product |
+| `src/stft.wgsl` | 1024-point radix-2 FFT in workgroup memory, one workgroup for each frame, magnitude |
+| `src/meter.wgsl` | K-weighting, Σy² and peak, one invocation for each channel, filter state on the GPU |
+| `tests/kernels.rs` | Known answers on the CPU; GPU = CPU (passes over without a GPU) |
+| `examples/bench.rs` | The Tap's own DSP against the GPU, transfer included |
+
+Run:
+
+```sh
+cd utils/gpu
+cargo test                                   # CPU kernels: 3 tests
+cargo test --features gpu                    # + GPU = CPU: 6 tests
+nice -n 19 cargo run --release --features gpu --example bench -- all   # or inserts | mix | stft | meter, --quick
+```
+
+## 5. Measured (GTX 1060 6 GB, driver 580, Vulkan; 12 cores at load 74–100; nice 19)
+
+"CPU %" is the CPU time of one call over the block length: the share of one core that the job needs in real time.
+For the GPU path it is the submit, the copy and the wait, with the driver threads.
+
+### 5.1 Accelerated against not accelerated (no dry-run Tap)
+
+| Kernel | Size | CPU path: p50 / p99 ms, CPU % | GPU, transfer included: p50 / p99 ms, CPU % |
+|---|---|---|---|
+| Mix, sparse (real) | 256², 1 ms | Microcom loop: 0.012 / 0.145, 1.3 % | dense: 0.141 / 2.124, 5.6 % |
+| Mix, sparse (real) | 1024², 1 ms | Microcom loop: 0.050 / 0.640, 5.1 % | dense: 0.827 / 18.10, 14.2 % |
+| Mix, dense | 1024², 1 ms | 20.49 / 124.8, 492 % | 0.827 / 18.10, 14.2 % |
+| STFT | 256 ch, 20 ms | radix-2: 19.66 / 89.99, 68 %; rustfft: 5.34 / 111.1, 14 % | 1.610 / 13.88, 2.6 % |
+| STFT | 1024 ch, 20 ms | radix-2: 90.87 / 226.4, 268 %; rustfft: 16.45 / 63.1, 55 % | 7.256 / 110.5, 9.5 % |
+| M466S NR (whole insert) | 256 ch, 20 ms | 45.64 / 95.19, 160 % | (not ported) |
+| Meter | 256 ch, 1 ms | f64: 0.046 / 1.718, 4.8 % | 0.075 / 1.491, 4.3 % |
+| Meter | 1024 ch, 5 ms | f64: 1.077 / 7.74, 19.6 % | 0.233 / 4.49, 2.9 % |
+| Meter | 4096 ch, 20 ms | f64: 26.53 / 72.75, 87.5 % | 8.039 / 246.8, 9.8 % |
+
+GPU power: 31 W at the desktop, 33–36 W during the bench (+3 W), 6–18 % utilisation.
+
+### 5.2 Core against no core (dry-run Tap, same load)
+
+Dry-run Taps: a copy of the release binary, scratch folders, a copy of the live state, spare ports, `WBS_DRY_RUN=1`,
+`WBS_AES67_TTL=0`, nice 19. Warm-up 40–60 s, then 60 s with five APIs of five racks polled every 250 ms.
+Dropouts: the `[dropouts]` lines of its own log (`utils/rackio/src/dropouts.rs`).
+
+| `WBS_PROCESSES` | Processes | Threads | CPU % | PSS MB | Dropouts / min (late passes) | Polls / min |
+|---|---|---|---|---|---|---|
+| `one` | 4 | 241 | 79.7 | 771 | 3332 (102) | 615 |
+| `racks` | 79 | 1054 | 84.2 | 1120 | 425 (163) | 11 |
+| `one` + bench | 4 | 238 | 90.1 | 818 | 3364 (33) | 810 |
+| `racks` + bench | 79 | 1011 | 79.7 | 1167 | 2100 (1043) | 580 |
+
+- `racks` uses about 45 % more memory and 4× the threads for the same CPU.
+- In the first `racks` minute the supervisor answered only 11 polls. That row had less load.
+- With the same load (`+ bench`), `racks` had fewer coms dropouts (1572 against 3316), but 11× the router dropouts.
+- All counts are at nice 19 on a loaded machine. Compare them only with each other.
+
+### 5.3 Tap against no Tap (256 channels; p50 / p99 ms, CPU %)
+
+The GPU rows inside a Tap are the bench beside a dry-run Tap. The prototype is not in the Tap.
+
+| Kernel | Path | No Tap | Tap `one` | Tap `racks` |
+|---|---|---|---|---|
+| Mix 256², 1 ms | CPU sparse | 0.012 / 0.089, 1.3 % | 0.012 / 0.050, 1.2 % | 0.012 / 0.067, 1.3 % |
+| Mix 256², 1 ms | GPU dense | 0.187 / 13.06, 7.8 % | 0.150 / 6.76, 6.6 % | 0.218 / 15.17, 9.0 % |
+| STFT, 20 ms | CPU rustfft | 3.690 / 36.61, 13.9 % | 4.259 / 25.90, 14.1 % | 3.532 / 15.45, 13.7 % |
+| STFT, 20 ms | GPU | 1.643 / 18.16, 2.8 % | 1.115 / 5.41, 2.5 % | 1.883 / 57.49, 3.0 % |
+| M466S NR, 20 ms | CPU | 56.15 / 118.8, 156 % | 59.32 / 105.5, 160 % | 60.16 / 188.5, 158 % |
+| Meter, 20 ms | CPU f64 | 1.037 / 7.82, 4.8 % | 9.655 / 42.39, 5.9 % | 1.004 / 14.13, 4.8 % |
+| Meter, 20 ms | GPU | 0.527 / 28.60, 1.1 % | 0.420 / 6.39, 0.9 % | 0.362 / 9.71, 0.9 % |
+| Tap dropouts in that minute | | — | 3364 | 2100 |
+
+The machine is at load ~80 before the dry-run Tap. The p50 values agree within about 20 %. The p99 values change
+2–10× from run to run.
+
+## 6. Where the GPU may go
+
+| Use | Deadline | Decision |
+|---|---|---|
+| Router, COMS, MICROCOM, faders, STAGE, inserts | 1 ms, each block | CPU only. GPU p99 is 1–20 ms |
+| M466S, AEC-1 | 5.3 ms hop (5–21 ms late by design) | CPU with rustfft. GPU only for ≥ 64 channels in a 20 ms batch, with a CPU fallback |
+| Analyzers, visualizers, BPM, watermark detection | 20–100 ms; a late frame is dropped | GPU when many flows are analysed |
+| Loudness and peak meters | 100 ms block, 200 ms bars | GPU from about 1000 channels, else CPU |
+| Offline (Self-Test, file analysis) | none | GPU: 5–20× the FFT throughput of the CPU |
+
+## 7. Risks
+
+- The GPU path needs a Vulkan driver (Linux, Windows), Metal (macOS) or DX12 (Windows). Servers often have none.
+- Without a GPU, `Gpu::new()` gives None. The host must then use `cpu::*`. The crate does not use a CPU adapter
+  (llvmpipe): it is slower than the CPU kernels.
+- The desktop, the browser (WebGL) and video share the GPU. A stall stops a result for 10–1000 ms. No real-time path
+  may wait on the GPU.
+- A laptop GPU can need 100–300 ms to wake up.
+- WGSL has no f64. The f32 meter agrees with the f64 meter within 1e-3. That is good for meters only.
+- The CUDA toolkit (nvcc, cuFFT) is not installed here. CUDA works on NVIDIA only. It is not necessary at these sizes.
+
+## 8. Next steps, in order
+
+1. Give the audio threads real-time priority, stop the swap, and fix the HTTP and NMOS loops (130 % in `core`).
+2. Put rustfft (or realfft) in `Ward-Beck-Plugin-Core/inserts/src/m466s.rs:55` (`fft`, used by M466S and AEC-1).
+3. Run all modules of one rack in one thread (69 `rack-*` threads now).
+4. For the analysis of many flows: a GPU worker (`StftPlan`, `MeterPlan`) in the analysis plugins only, behind an
+   install option, with the CPU fallback.
+
+## 9. Sources
+
+- wgpu: https://github.com/gfx-rs/wgpu, https://docs.rs/wgpu/31.0.1/wgpu/
+- WGSL: https://www.w3.org/TR/WGSL/
+- Vulkan: https://registry.khronos.org/vulkan/specs/latest/html/vkspec.html
+- NVIDIA cuFFT: https://docs.nvidia.com/cuda/cufft/
+- NVIDIA Maxine Audio Effects: https://docs.nvidia.com/maxine/afx/latest/, https://github.com/NVIDIA/MAXINE-AFX-SDK
+- AMD TrueAudio Next: https://gpuopen.com/true-audio-next/, https://gpuopen.com/download/TAN_whitepaper_2016.pdf
+- GPU Audio Inc: https://www.kvraudio.com/interviews/unlocking-potential-an-interview-with-sasha-talashov-of-gpu-audio-56289
+- rustfft: https://docs.rs/rustfft/6.4.1/rustfft/
+- MXL: https://github.com/dmf-mxl/mxl
+- ITU-R BS.1770: https://www.itu.int/rec/R-REC-BS.1770
