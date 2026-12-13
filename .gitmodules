@@ -121,3 +121,6 @@
 [submodule "modules/Variable-Filter.WBSps.ca"]
 	path = modules/Variable-Filter.WBSps.ca
 	url = https://github.com/WardBeckSystems/Variable-Filter.WBSps.ca.git
+[submodule "modules/Ambient-Compensator.WBSps.ca"]
+	path = modules/Ambient-Compensator.WBSps.ca
+	url = https://github.com/WardBeckSystems/Ambient-Compensator.WBSps.ca.git
