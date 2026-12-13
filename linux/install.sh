@@ -110,6 +110,20 @@ else
   echo "• PTP capabilities not granted (no sudo); the Timing tab will show the command"
 fi
 
+# Stream Deck (CONTROL rack, PUSH TO STREAM DECK): the Tap opens the deck through hidraw. A udev rule for
+# vendor 0fd9 (Elgato) lets the service user open it: the logged-in seat (uaccess) and the user's own group.
+UDEV_RULE=/etc/udev/rules.d/70-ward-beck-streamdeck.rules
+UDEV_GROUP="$(id -gn)"
+UDEV_TEXT="# Ward-Beck Audio Tap: Stream Deck (vendor 0fd9) for the Tap's service user. Removed by ward-beck-audio-tab-uninstall.
+SUBSYSTEM==\"hidraw\", ATTRS{idVendor}==\"0fd9\", MODE=\"0660\", GROUP=\"$UDEV_GROUP\", TAG+=\"uaccess\"
+SUBSYSTEM==\"usb\", ATTRS{idVendor}==\"0fd9\", MODE=\"0660\", GROUP=\"$UDEV_GROUP\", TAG+=\"uaccess\""
+udev_put() { printf '%s\n' "$UDEV_TEXT" | "$@" sh -c "cat > '$UDEV_RULE' && { udevadm control --reload-rules && udevadm trigger --attr-match=idVendor=0fd9; } >/dev/null 2>&1 || true"; }
+if [ -d /etc/udev/rules.d ] && { udev_put sudo -n 2>/dev/null || { [ -t 0 ] && udev_put sudo; }; }; then
+  echo "✔ Stream Deck udev rule installed ($UDEV_RULE, group $UDEV_GROUP)"
+else
+  echo "• Stream Deck udev rule not installed (no sudo): PUSH TO STREAM DECK cannot open the deck"
+fi
+
 # SNMP, an install option (SNMP.WBSps.ca): "snmp" in tap.json. A new install asks (no terminal: off); an upgrade
 # keeps what tap.json says unless --snmp / --no-snmp is given.
 TAP_JSON="${XDG_CONFIG_HOME:-$HOME/.config}/ward-beck-audio-tap/tap.json"

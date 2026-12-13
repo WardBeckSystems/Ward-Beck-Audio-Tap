@@ -69,9 +69,9 @@ jobs:
       - name: Submodules
         run: git submodule update --init Generators PTP Watermark modules MXL-SDK
 
-      - name: ALSA headers (LOGIC's MIDI)
+      - name: ALSA headers (LOGIC's MIDI) + libudev (the Stream Deck driver)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config libclang-dev
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev pkg-config libclang-dev
 
       - uses: dtolnay/rust-toolchain@stable
         with:

@@ -27,6 +27,10 @@ fi
 for d in /etc/opt/chrome /etc/chromium /etc/chromium-browser /etc/brave /etc/opt/edge; do
   sudo -n rm -f "$d/policies/managed/ward-beck-audio-tap.json" 2>/dev/null || true
 done
+# the Stream Deck udev rule
+if [ -f /etc/udev/rules.d/70-ward-beck-streamdeck.rules ]; then
+  sudo -n rm -f /etc/udev/rules.d/70-ward-beck-streamdeck.rules 2>/dev/null && sudo -n udevadm control --reload-rules 2>/dev/null || true
+fi
 if command -v ufw >/dev/null; then
   sudo -n ufw status numbered 2>/dev/null | grep "Ward-Beck Audio Tap" | grep -o '^\[ *[0-9]*' | tr -d '[ ' | sort -rn \
     | while read -r n; do sudo -n ufw --force delete "$n" >/dev/null 2>&1; done || true

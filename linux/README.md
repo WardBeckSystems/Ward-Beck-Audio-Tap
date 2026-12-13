@@ -4,7 +4,8 @@
 (x86_64 and ARM64 / Raspberry Pi 4–5 in one download) · newest build:
 [nightly](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/download/nightly/ward-beck-audio-tap-linux.tar.gz)
 
-Needs PipeWire (with `pipewire-pulse`) or PulseAudio.
+Needs PipeWire (with `pipewire-pulse`) or PulseAudio, and `libudev1` (on every normal install; the Stream Deck driver).
+Building from a git checkout needs `libasound2-dev libudev-dev pkg-config libclang-dev`.
 
 ```bash
 tar xzf ward-beck-audio-tap-linux.tar.gz
@@ -22,7 +23,8 @@ every object walked) and an agent on UDP 161 sending the NMOS IS-12 tree, the IS
 re-transmission. A new install asks; `--snmp` / `--no-snmp` choose by hand; an upgrade keeps the choice (`"snmp"` in `tap.json`).
 
 `install.sh` picks the binary for this CPU, starts the Tap at login, and asks once (sudo) for the
-two capabilities PTP listening needs. From a git checkout it builds the workspace (`host/`, `apps/`, `utils/`) instead.
+two capabilities PTP listening needs and a udev rule for the Stream Deck (vendor `0fd9`,
+`/etc/udev/rules.d/70-ward-beck-streamdeck.rules`; `uninstall.sh` removes it). From a git checkout it builds the workspace (`host/`, `apps/`, `utils/`) instead.
 
 | | |
 |---|---|

@@ -52,7 +52,7 @@ wbs-discovery.workspace = true
 wbs-dist.workspace = true
 wbs-anc.workspace = true
 wbs-ndi.workspace = true
-wbs-streamdeck.workspace = true
+wbs-streamdeck = { workspace = true, features = ["device"] }   # the USB driver (Linux: libudev-dev to build, libudev1 to run)
 wbs-computer.workspace = true
 wbs-is12.workspace = true
 wbs-st2138.workspace = true
