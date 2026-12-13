@@ -139,6 +139,40 @@ The GPU rows inside a Tap are the bench beside a dry-run Tap. The prototype is n
 The machine is at load ~80 before the dry-run Tap. The p50 values agree within about 20 %. The p99 values change
 2–10× from run to run.
 
+### 5.5 The page runner: XTM `tools/perf-launch.mjs --matrix` (Tap #33, page half)
+
+The page half of the matrix (the audio half is the runner in `utils/gpu/matrix/`). One command runs every cell, GPU
+(ANGLE GL on the GTX 1060, `--gpu`) / software (`--disable-gpu`, SwiftShader) × Tap read only (`--live-read`: GETs
+and streams, every POST failed) / blocked × the page's DSP core (`wbs-web-dsp.wasm` + `meter-dsp.wasm`) on (muted
+autoplay) / off (failed), each in its own Chrome, `--repeat 3` rounds in rotation, and writes one Markdown table:
+each number the median of the runs with min–max. `--before DIR` runs a second build back to back with `--dir` in
+every cell (before / after, interleaved). The numbers come from a `--draw` window (default 8 s) after the launch:
+frames a second, frame gap p95, main-thread task time a frame, long tasks, and the CPU of Chrome's renderer and GPU
+process from `/proc`.
+
+```sh
+cd XTM.WBSps.ca
+npx vite build --outDir /tmp/after                      # and /tmp/base from the tree before the change
+nice -n 19 node tools/perf-launch.mjs --matrix --dir /tmp/after --before /tmp/base --hash '#data' --out /tmp/matrix.md
+```
+
+First run, 2026-12-13 (2026|59), one build (26.12.13-7), `#data`, 1600 × 1000, draw 6 s after 12 s, load 25–52 on 12
+threads (24 runs, about 13 minutes):
+
+| Chrome | Tap | core | runs | fps | frame gap p95 ms | main ms a frame | long tasks ms | renderer % | GPU process % | CPU ms a frame |
+|---|---|---|---|---|---|---|---|---|---|---|
+| GPU | live, read only | on | 3/3 | 48 (30.2–59.6) | 33.4 (16.8–100) | 11.1 (6.3–18.7) | 124 (0–482) | 46 (33–48) | 61 (38–64) | 22.9 (18.3–23.5) |
+| GPU | live, read only | off | 3/3 | 24.5 (4.5–58.4) | 133.3 (16.7–766.6) | 24.2 (4.9–153.3) | 778 (0–2769) | 24 (14–39) | 27 (11–42) | 20.8 (13.9–55.8) |
+| GPU | blocked | on | 3/3 | 38.5 (32.6–56.7) | 66.7 (16.8–66.7) | 14.7 (0.2–18) | 290 (0–365) | 34 (3–44) | 49 (2–57) | 25.4 (0.9–26.2) |
+| GPU | blocked | off | 3/3 | 59 (49.5–59.8) | 16.8 (16.7–33.4) | 4.9 (3.1–10.4) | 0 (0–66) | 28 (27–29) | 37 (34–40) | 11.7 (10.2–13.1) |
+| software | live, read only | on | 3/3 | 54.4 (21.2–55.5) | 33.3 (33.3–116.8) | 15 (14.8–45) | 50 (0–2666) | 85 (47–90) | 25 (11–25) | 20.7 (20.2–27.3) |
+| software | live, read only | off | 3/3 | 56.3 (17–59.4) | 16.8 (16.7–149.9) | 14.5 (9.8–49.8) | 0 (0–2480) | 68 (39–73) | 26 (9–29) | 18.1 (15.8–28.3) |
+| software | blocked | on | 3/3 | 56.9 (32.4–59.7) | 16.8 (16.7–83.3) | 11.6 (0.4–30) | 0 (0–1561) | 67 (3–80) | 18 (1–25) | 17.6 (0.7–26.2) |
+| software | blocked | off | 3/3 | 53.3 (23.3–59.6) | 33.3 (16.7–83.3) | 13 (10.2–41.8) | 259 (0–2678) | 64 (39–67) | 26 (12–27) | 16.9 (15.8–21.9) |
+
+The ranges are wide at this load (one software run drew almost nothing for 6 s: 0.7 ms CPU a frame); compare medians
+of the same run only.
+
 ## 6. Where the GPU may go
 
 This table is the rule in the module contract: [XTM `docs/MODULE-CONTRACT.md`, "Where a job runs"](https://github.com/WardBeckSystems/XTM.WBSps.ca/blob/main/docs/MODULE-CONTRACT.md#where-a-job-runs),
