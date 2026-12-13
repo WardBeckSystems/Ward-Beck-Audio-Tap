@@ -103,3 +103,6 @@
 [submodule "modules/RPC.WBSps.ca"]
 	path = modules/RPC.WBSps.ca
 	url = https://github.com/WardBeckSystems/RPC.WBSps.ca.git
+[submodule "modules/MXL-Explorer.WBSps.ca"]
+	path = modules/MXL-Explorer.WBSps.ca
+	url = https://github.com/WardBeckSystems/MXL-Explorer.WBSps.ca.git

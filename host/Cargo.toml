@@ -66,6 +66,8 @@ wbs-ember.workspace = true
 wbs-rpc.workspace = true
 # MIDI after the FADERS rack it moves (MIDI.WBSps.ca)
 wbs-midi.workspace = true
+# MXL DOMAIN EXPLORER: every domain and flow on this machine, their state and loudness (MXL-Explorer.WBSps.ca)
+wbs-mxl-explorer.workspace = true
 wbs-bluetooth.workspace = true
 wbs-microcom.workspace = true
 wbs-cbc.workspace = true
