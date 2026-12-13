@@ -141,6 +141,9 @@ The machine is at load ~80 before the dry-run Tap. The p50 values agree within a
 
 ## 6. Where the GPU may go
 
+This table is the rule in the module contract: [XTM `docs/MODULE-CONTRACT.md`, "Where a job runs"](https://github.com/WardBeckSystems/XTM.WBSps.ca/blob/main/docs/MODULE-CONTRACT.md#where-a-job-runs),
+which lists every module with its deadline and "CPU" or "GPU allowed".
+
 | Use | Deadline | Decision |
 |---|---|---|
 | Router, COMS, MICROCOM, faders, STAGE, inserts | 1 ms, each block | CPU only. GPU p99 is 1–20 ms |
