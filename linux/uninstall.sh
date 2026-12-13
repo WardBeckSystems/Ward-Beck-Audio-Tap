@@ -40,7 +40,9 @@ for d in /etc/opt/chrome /etc/chromium /etc/chromium-browser /etc/brave /etc/opt
 done
 # the Stream Deck udev rule
 if [ -f /etc/udev/rules.d/70-ward-beck-streamdeck.rules ]; then
-  sudo -n rm -f /etc/udev/rules.d/70-ward-beck-streamdeck.rules 2>/dev/null && sudo -n udevadm control --reload-rules 2>/dev/null || true
+  if sudo -n rm -f /etc/udev/rules.d/70-ward-beck-streamdeck.rules 2>/dev/null; then
+    sudo -n udevadm control --reload-rules 2>/dev/null || true
+  fi
 fi
 if command -v ufw >/dev/null; then
   sudo -n ufw status numbered 2>/dev/null | grep "Ward-Beck Audio Tap" | grep -o '^\[ *[0-9]*' | tr -d '[ ' | sort -rn \

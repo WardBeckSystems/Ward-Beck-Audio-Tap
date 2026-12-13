@@ -18,7 +18,7 @@ missing=$(
 count=$(grep -rhoE --include='*.rs' --exclude-dir=target --exclude-dir=.git '"WBS_[A-Z0-9_]+"' . | sort -u | wc -l)
 if [ -n "$missing" ]; then
   echo "✘ WBS_* variables read in the code but not in the $doc table:"
-  echo "$missing" | sed 's/^/  /'
+  while IFS= read -r line; do echo "  $line"; done <<< "$missing"
   exit 1
 fi
 echo "✔ all $count WBS_* variables of the code are in $doc"

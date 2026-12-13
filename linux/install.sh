@@ -69,7 +69,9 @@ if [ -f "$HERE/ward-beck-audio-tab-$ARCH" ]; then
   echo "• Using the prebuilt $ARCH binary from this download"
 elif [ -f "$ROOT/host/Cargo.toml" ]; then
   command -v cargo >/dev/null || { echo "✘ cargo not found. Install Rust first: https://rustup.rs"; exit 1; }
-  [ -f "$ROOT/Generators/rust/Cargo.toml" ] && [ -f "$ROOT/PTP/SRC/Cargo.toml" ] && [ -f "$ROOT/Watermark/Cargo.toml" ] && [ -f "$ROOT/modules/COMS.WBSps.ca/rust/Cargo.toml" ] || git -C "$ROOT" submodule update --init Generators PTP Watermark modules
+  if ! { [ -f "$ROOT/Generators/rust/Cargo.toml" ] && [ -f "$ROOT/PTP/SRC/Cargo.toml" ] && [ -f "$ROOT/Watermark/Cargo.toml" ] && [ -f "$ROOT/modules/COMS.WBSps.ca/rust/Cargo.toml" ]; }; then
+    git -C "$ROOT" submodule update --init Generators PTP Watermark modules
+  fi
   cargo build --release --manifest-path "$ROOT/Cargo.toml"
   BIN_SRC="$ROOT/target/release/ward-beck-audio-tab"
 else
@@ -267,7 +269,7 @@ echo "✔ Service enabled and started via systemctl --user"
 echo ""
 if [ -n "$SITE" ]; then
   echo "Installed: the Tap with the XTM. Open http://localhost:8467/ (works offline; the Tap's page: http://localhost:8467/tap)"
-  [ -t 1 ] && { xdg-open "http://localhost:8467/" >/dev/null 2>&1 & } || true
+  if [ -t 1 ]; then xdg-open "http://localhost:8467/" >/dev/null 2>&1 & fi
 else
   echo "Installed: the Tap only. Open https://ward-beck.ca or https://xtm.wbsps.ca"
 fi

@@ -5,7 +5,9 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"   # the repo root (the Rust workspace)
 BIN="$HERE/target/release/ward-beck-audio-tab"
 if [ ! -x "$BIN" ] || [ -n "$(find "$HERE/host" "$HERE/plugin" "$HERE/apps" "$HERE/utils" "$HERE/Cargo.toml" -newer "$BIN" -print -quit)" ]; then
-    [ -f "$HERE/Generators/rust/Cargo.toml" ] && [ -f "$HERE/PTP/SRC/Cargo.toml" ] && [ -f "$HERE/Watermark/Cargo.toml" ] && [ -f "$HERE/modules/COMS.WBSps.ca/rust/Cargo.toml" ] || git -C "$HERE" submodule update --init Generators PTP Watermark modules
+    if ! { [ -f "$HERE/Generators/rust/Cargo.toml" ] && [ -f "$HERE/PTP/SRC/Cargo.toml" ] && [ -f "$HERE/Watermark/Cargo.toml" ] && [ -f "$HERE/modules/COMS.WBSps.ca/rust/Cargo.toml" ]; }; then
+      git -C "$HERE" submodule update --init Generators PTP Watermark modules
+    fi
     cargo build --release --manifest-path "$HERE/Cargo.toml"
 fi
 exec "$BIN" "$@"
