@@ -79,6 +79,81 @@ fn wants() -> &'static std::sync::Mutex<Wants> {
     W.get_or_init(Default::default)
 }
 
+/// The biggest answer that the flow carries (256 kB). A bigger one goes as its head with `too_big: true` and no body;
+/// the page then asks for it the plain way, one time for each change.
+///
+/// Why: whole-state answers of 0.3-2.5 MB went into each flow at each change and were parsed on the page's main thread
+/// (XTM #42: 0.94 MB/s on an idle console).
+pub(crate) const FLOW_MAX_BYTES: usize = 256 * 1024;
+/// The length of one window of the flow's byte counts (10 s). Why: /api/stream/stats gives bytes/s over the last window.
+const STATS_WINDOW: Duration = Duration::from_secs(10);
+
+/// The bytes that the flows sent for one target. Why: /api/stream/stats names the target that fills the flow.
+#[derive(Default)]
+struct Sent {
+    /// All bytes since the Tap started.
+    bytes: u64,
+    /// The number of answers sent.
+    answers: u64,
+    /// The number of answers that were too big for the flow.
+    too_big: u64,
+    /// The bytes in the window now open.
+    window: u64,
+    /// The bytes/s of the last closed window.
+    rate: f64,
+}
+/// The byte counts of all flows by target, and the start of the open window.
+/// Why: the flow threads add to it, GET /api/stream/stats reads it.
+fn sent() -> &'static std::sync::Mutex<(std::time::Instant, std::collections::HashMap<String, Sent>)> {
+    static S: std::sync::OnceLock<std::sync::Mutex<(std::time::Instant, std::collections::HashMap<String, Sent>)>> = std::sync::OnceLock::new();
+    S.get_or_init(|| std::sync::Mutex::new((std::time::Instant::now(), Default::default())))
+}
+/// Closes the open window when it is 10 s old: each target's rate is its window's bytes/s. A target that sent
+/// nothing in two windows leaves the list.
+///
+/// Why: count() and stats() call it, so that the rates are fresh without a thread of their own.
+fn roll(s: &mut (std::time::Instant, std::collections::HashMap<String, Sent>)) {
+    let age = s.0.elapsed();
+    if age < STATS_WINDOW {
+        return;
+    }
+    let secs = age.as_secs_f64();
+    s.1.retain(|_, x| x.window > 0 || x.rate > 0.0);
+    for x in s.1.values_mut() {
+        x.rate = x.window as f64 / secs;
+        x.window = 0;
+    }
+    s.0 = std::time::Instant::now();
+}
+/// Adds one answer of `n` bytes on `target` to the counts. Why: stream_flow calls it for each event it writes.
+fn count(target: &str, n: usize, too_big: bool) {
+    let mut s = sent().lock().unwrap_or_else(|e| e.into_inner());
+    roll(&mut s);
+    let x = s.1.entry(target.to_string()).or_default();
+    x.bytes += n as u64;
+    x.answers += 1;
+    x.too_big += too_big as u64;
+    x.window += n as u64;
+}
+/// Answers GET /api/stream/stats: {flows, bytes_per_s, window_s, targets: [{p, bytes_per_s, bytes, answers, too_big}]},
+/// the busiest target first.
+///
+/// Why: a browser trace sees only the flow's total (0.94 MB/s); this names the target that fills it (XTM #42). The
+/// goal: under 20 kB/s with the console idle on screen.
+pub(crate) fn stats() -> Value {
+    let mut s = sent().lock().unwrap_or_else(|e| e.into_inner());
+    roll(&mut s);
+    let mut list: Vec<(&String, &Sent)> = s.1.iter().collect();
+    list.sort_by(|a, b| b.1.rate.total_cmp(&a.1.rate).then(b.1.bytes.cmp(&a.1.bytes)));
+    let total: f64 = list.iter().map(|(_, x)| x.rate).sum();
+    let targets: Vec<Value> = list
+        .iter()
+        .map(|(p, x)| json!({"p": p, "bytes_per_s": x.rate.round(), "bytes": x.bytes, "answers": x.answers, "too_big": x.too_big}))
+        .collect();
+    let flows = wants().lock().unwrap_or_else(|e| e.into_inner()).len();
+    json!({"flows": flows, "bytes_per_s": total.round(), "window_s": STATS_WINDOW.as_secs(), "max_answer_bytes": FLOW_MAX_BYTES, "targets": targets})
+}
+
 /// Handles POST /api/stream/want {id, want: [target…], every?: {target: ms}}: what flow `id` gets from now on.
 ///
 /// Why: user, 2026-12-07: "instead of a request getting an answer it just adds that request to the data flow". Each
@@ -114,6 +189,8 @@ pub(crate) fn want(body: &str) -> RouteResult {
 ///
 /// - The TAP answers each wanted GET here, at its own pace (`every`, max. ten times each second).
 /// - It sends an answer only when the answer changed: {p: target, s: status, t: content type, b: body}.
+/// - An answer over 256 kB goes as {p, s, t, too_big: true, n} without its body (FLOW_MAX_BYTES).
+/// - GET /api/stream/stats gives the bytes/s of each target (stats()).
 /// - With raw=1, the first data line is the head without b, and the lines after it are the body. Thus the page
 ///   parses only the head, and does not escape and parse a 600 kB answer two times.
 /// - A comment each 5 s keeps the line open. When the page closes, the flow and its wants end.
@@ -159,11 +236,16 @@ pub(crate) fn stream_flow(rq: Req, mut w: TcpStream, _rest: Vec<u8>) {
                 continue;
             }
             last.insert(t.clone(), key);
-            if raw {
+            let before = out.len();
+            let too_big = b.len() > FLOW_MAX_BYTES;
+            if too_big {
+                out.push_str(&flow_event_too_big(t, s, &ty, b.len()));
+            } else if raw {
                 out.push_str(&flow_event_raw(t, s, &ty, &b));
             } else {
                 out.push_str(&format!("data: {}\n\n", py::dumps(&json!({"p": t, "s": s, "t": ty, "b": String::from_utf8_lossy(&b)}))));
             }
+            count(t, out.len() - before, too_big);
         }
         if out.is_empty() && beat.elapsed() >= Duration::from_secs(5) {
             out.push_str(": beat\n\n");
@@ -175,6 +257,13 @@ pub(crate) fn stream_flow(rq: Req, mut w: TcpStream, _rest: Vec<u8>) {
         std::thread::sleep(Duration::from_millis(100));
     }
     wants().lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+}
+
+/// Gives the event of an answer too big for the flow: its head {p, s, t, too_big: true, n: bytes} alone, on one line.
+///
+/// Why: the page sees that the answer changed and asks for it the plain way when its view next asks (FLOW_MAX_BYTES).
+fn flow_event_too_big(t: &str, s: u16, ty: &str, n: usize) -> String {
+    format!("data: {}\n\n", py::dumps(&json!({"p": t, "s": s, "t": ty, "too_big": true, "n": n})))
 }
 
 /// Gives one raw flow event: the head {p, s, t} on the first data line, the body on the lines after it. SSE joins the
@@ -225,5 +314,18 @@ mod tests {
         assert_eq!(ev, "data: {\"p\": \"/api/x?since=1\", \"s\": 200, \"t\": \"application/json\"}\ndata: {\"a\":1}\n\n");
         let ev = flow_event_raw("/", 200, "text/html", b"<p>\r\n</p>");
         assert!(ev.ends_with("\ndata: <p>\ndata: </p>\n\n"), "{ev}");
+    }
+
+    #[test]
+    fn a_big_answer_is_a_head_alone_and_counted() {
+        let ev = flow_event_too_big("/api/status", 200, "application/json", 800_000);
+        assert_eq!(ev, "data: {\"p\": \"/api/status\", \"s\": 200, \"t\": \"application/json\", \"too_big\": true, \"n\": 800000}\n\n");
+        assert!(ev.len() < 200);
+        count("/api/test-stats", 1000, false);
+        count("/api/test-stats", ev.len(), true);
+        let st = stats();
+        let x = st["targets"].as_array().unwrap().iter().find(|x| x["p"] == "/api/test-stats").unwrap().clone();
+        assert_eq!((x["answers"].as_u64(), x["too_big"].as_u64(), x["bytes"].as_u64()), (Some(2), Some(1), Some(1000 + ev.len() as u64)));
+        assert_eq!(st["max_answer_bytes"], 256 * 1024);
     }
 }

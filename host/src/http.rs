@@ -22,7 +22,7 @@ use std::time::Duration;
 use crate::server::{self, Conn, Next, Req, StreamSlot};
 use crate::site::{site_dir, site_file};
 use crate::sockets::{egress_socket, ingest_socket};
-use crate::stream::{stream_flow, stream_meters, want};
+use crate::stream::{stats as stream_stats, stream_flow, stream_meters, want};
 use wbs_common::demand;
 
 use wbs_common::{port, shutdown_flag};
@@ -188,7 +188,12 @@ pub(crate) fn handle(conn: &mut Conn, rq: Req, _panel: Option<&'static str>) -> 
             if path.starts_with("/api/egress/") && rq.header("Upgrade").is_some_and(|u| u.eq_ignore_ascii_case("websocket")) {
                 return to_stream(conn, rq, egress_socket);
             }
-            do_get(&path, &query)
+            // The bytes/s of each target of the flows (XTM #42): what fills them.
+            if path == "/api/stream/stats" {
+                Ok(wbs_plugin::json_reply(&stream_stats()))
+            } else {
+                do_get(&path, &query)
+            }
         }
         "POST" => {
             // Only this machine can change the profile (docs/INSTALL-PROFILES.md §2).

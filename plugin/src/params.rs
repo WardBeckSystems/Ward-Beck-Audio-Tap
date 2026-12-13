@@ -405,24 +405,41 @@ pub fn set(path: &str, value: &Value) -> Result<Value, String> {
     }
 }
 
-/// Answers GET /api/params. Why: the API card and LOGIC read the list.
+/// Answers GET /api/params[?since=rev][&module=m][&limit=n&from=i].
+///
+/// With `limit` (max. 500), the list comes in pages in the registry's order: `more` is the `from` of the next page, or
+/// null when all came. `rev` stays the registry's revision when the first page was asked, so a client asks
+/// ?since=<that rev> after the last page and misses nothing. Without `limit`: the whole list, as before.
+///
+/// Why: the API card and LOGIC read the list. The whole list is 2.5 MB (XTM #42); LOGIC reads it in pages.
 pub fn status(query: &str) -> Result<Value, String> {
     let since_rev = qs_int(query, "since", 0)?.max(0) as u64;
     let module = qs_first(query, "module");
+    let limit = qs_int(query, "limit", 0)?.max(0) as usize;
+    let from = qs_int(query, "from", 0)?.max(0) as usize;
     want();
     let r = reg();
     let mut modules: Vec<&str> = r.params.iter().map(|p| p.module).collect();
     modules.dedup();
-    let list: Vec<Value> = r
-        .params
-        .iter()
-        .enumerate()
+    let page = if limit == 0 { usize::MAX } else { limit.min(PAGE_MAX) };
+    let mut more = Value::Null;
+    let mut list: Vec<Value> = Vec::new();
+    for (i, p) in r.params.iter().enumerate().skip(from) {
         // ?since=0 (or none): every parameter, also one not read yet (an action, a rack module not made yet)
-        .filter(|(i, p)| (since_rev == 0 || r.revs[*i] > since_rev) && module.as_deref().is_none_or(|m| m == p.module))
-        .map(|(i, p)| p.json(&r.values[i], r.revs[i]))
-        .collect();
-    Ok(json!({"rev": r.rev, "since": since_rev, "count": r.params.len(), "modules": modules, "params": list}))
+        if !((since_rev == 0 || r.revs[i] > since_rev) && module.as_deref().is_none_or(|m| m == p.module)) {
+            continue;
+        }
+        if list.len() == page {
+            more = json!(i);
+            break;
+        }
+        list.push(p.json(&r.values[i], r.revs[i]));
+    }
+    Ok(json!({"rev": r.rev, "since": since_rev, "count": r.params.len(), "modules": modules, "params": list, "more": more}))
 }
+
+/// The most parameters in one page of GET /api/params?limit=n. Why: a page stays well under the flow's 256 kB.
+const PAGE_MAX: usize = 500;
 
 /// The routes of the registry (/api/params, /api/plugins). It is first in the list of the host.
 /// Why: the registry is in the contract crate, not in a plugin, so it plugs itself in.
@@ -496,5 +513,24 @@ mod tests {
         assert_eq!(ch[0].param.path, "rt/1/level");
         assert_eq!(value("rt/1/level"), json!(-3.0));
         assert_eq!(find("rt/1/on").unwrap().value, json!(true));
+    }
+
+    #[test]
+    fn a_limit_pages_the_list_and_more_brings_the_rest() {
+        declare((0..1200).map(|i| Param::boolean("pg", format!("pg/{i}/on"), format!("PG {i} · ON"))).collect());
+        let (mut from, mut seen, mut pages) = (0u64, std::collections::BTreeSet::new(), 0);
+        loop {
+            let d = status(&format!("module=pg&limit=500&from={from}")).unwrap();
+            let list = d["params"].as_array().unwrap();
+            assert!(list.len() <= PAGE_MAX && serde_json::to_string(&d).unwrap().len() < 256 * 1024);
+            seen.extend(list.iter().map(|p| p["path"].as_str().unwrap().to_string()));
+            pages += 1;
+            match d["more"].as_u64() {
+                Some(n) => from = n,
+                None => break,
+            }
+        }
+        assert_eq!((seen.len(), pages), (1200, 3));
+        assert_eq!(status("module=pg").unwrap()["params"].as_array().unwrap().len(), 1200, "no limit: the whole list");
     }
 }

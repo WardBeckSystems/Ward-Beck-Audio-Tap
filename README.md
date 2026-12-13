@@ -203,7 +203,9 @@ transmitter and a monitor can all listen to one fader at once.
 - **One stream per page.** A page opens `GET /api/stream/flow?id=<id>` (Server-Sent Events) once, then tells the
   Tap what it shows: `POST /api/stream/want {id, want: ["/api/faders", "/api/coms", …]}`. Ten times a second the
   Tap answers each wanted GET inside the process and sends only what changed. When a view goes off screen it drops
-  out of the list and the Tap stops working it out: nothing off screen costs anything.
+  out of the list and the Tap stops working it out: nothing off screen costs anything. An answer over 256 kB goes
+  as its head alone (`too_big: true`); the page asks for it the plain way. `GET /api/stream/stats` gives the bytes/s
+  of each wanted target (the busiest first).
 - **Meters.** `GET /api/stream/meters` pushes the meter tap's levels, the MXL write head and the TAI / NTP time at
   about 60 a second.
 - **Audio from the page.** A browser tab's own audio comes in on `/api/ingest/…` (a WebSocket of binary frames) and
@@ -360,7 +362,7 @@ The daemon provides a CORS-enabled HTTP server on port `8467`:
 | `/api/toggle` | `POST` | Toggle route legs (`{"route": "meter_tap \| insert_stage \| speaker_split \| test_point_split"}`) |
 | `/api/restart` | `POST` | Re-initializes virtual buses from clean state |
 | `/api/abandon` | `POST` | Emergency teardown: unloads all virtual modules and restores hardware default sink |
-| `/api/params` | `GET` | The parameter registry: `?since=rev` (only values changed after it), `&module=faders`; each with path, label, kind, range, GET + pointer, POST + body, `on_air`, value |
+| `/api/params` | `GET` | The parameter registry: `?since=rev` (only values changed after it), `&module=faders`, `&limit=500&from=i` (a page; `more` is the next `from`); each with path, label, kind, range, GET + pointer, POST + body, `on_air`, value |
 | `/api/params` | `POST` | Set one parameter through its module (`{"path": "faders/3/level", "value": -12}`; a number clamped, an enum checked; `{"path"}` alone fires an action) |
 
 ### MXL domains and flows
@@ -468,7 +470,7 @@ their files in the comment of their `lib.rs`). Each application in `apps/` and e
 | `host/src/site.rs` | The site files (an XTM `dist/`) from disk: locale paths, app routes, cache headers |
 | `host/src/panels.rs` | The intercom panel sockets (M7880 on 7881 … 7888, M7886 on 7891 … 7898) |
 | `host/src/sockets.rs` | The WebSockets: the ingest socket (`/api/ingest/…`) and the egress socket (`/api/egress/…`) |
-| `host/src/stream.rs` | The Server-Sent Events: the meter stream and the flow (`/api/stream/flow`, `/api/stream/want`) |
+| `host/src/stream.rs` | The Server-Sent Events: the meter stream and the flow (`/api/stream/flow`, `/api/stream/want`, `/api/stream/stats`) |
 | `host/build.rs` | Writes `plug_all()` from the `[dependencies]` of `host/Cargo.toml` |
 | `host/tests/modular.rs` | The modularity test: no crate depends on a plugin |
 | `host/web/tap.html` | The Tap page |
