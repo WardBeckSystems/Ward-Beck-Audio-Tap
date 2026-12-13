@@ -2,6 +2,10 @@
 //! The thread of one rack module: it receives the source flow (and the KEY flow), runs the module's DSP and writes
 //! the output flow.
 //!
+//! A module that splits its input into ways (the M418 Crossover, XTM.WBSps.ca#127: `Dsp::ways()` > 1) writes each
+//! way as its own flow, `wbs-xov-<n>-<way>` (n: the module's copy, M418 → 1, M418.3 → 3), labelled
+//! `<source>.Way<k>`, instead of the one output flow. Out (the rack's IN off): its ways are silent.
+//!
 //! Why a separate file: the audio thread is one job, apart from the API (lib.rs) and the settings (store.rs).
 //! lib.rs (`post`) and store.rs (`start`) call `set_source`.
 
@@ -58,6 +62,40 @@ fn close_out(m: &Shared) {
     }
 }
 
+/// Gives the flow id of way `k` (1-based) of split module `id`: wbs-xov-<n>-<k>. Why: the zones and the router find
+/// a crossover's ways by these ids (issue #127: "2…6 output flows named wbs-xov-<n>-<way>").
+pub fn way_flow_id(id: &str, k: usize) -> String {
+    let n = id.split_once('.').and_then(|(_, n)| n.parse::<usize>().ok()).unwrap_or(1);
+    format!("wbs-xov-{n}-{k}")
+}
+
+/// Fits the ways' flows of split module `id` to `n` ways of the reader's width and rate, labelled
+/// `<source label>.Way<k>`. Why: the ways follow the source (any width, any rate) and the WAYS knob.
+fn fit_ways(id: &str, flows: &mut Vec<Arc<MxlFlow>>, n: usize, r: &Reader) {
+    let (ch, rate) = (r.channels(), r.rate());
+    let ok = |f: &Arc<MxlFlow>, k: usize| f.channel_count == ch && f.sample_rate == rate && f.flow_id == way_flow_id(id, k + 1);
+    if flows.len() == n && flows.iter().enumerate().all(|(k, f)| ok(f, k)) {
+        return;
+    }
+    close_ways(flows);
+    let e = engine();
+    for k in 1..=n {
+        let label = format!("{}.Way{k}", r.label());
+        let f = Arc::new(MxlFlow::new(&e.shm_base_dir(), &e.domain_id(), &way_flow_id(id, k), &label, rate, ch, rate as usize * RING_S, 256, "rack"));
+        wbs_mxl::register_flow(f.clone());
+        flows.push(f);
+    }
+    wbs_log::info("racks", &format!("{id}: writing {n} ways ({ch} ch, {rate} Hz) as {}", way_flow_id(id, 1).trim_end_matches("-1")));
+}
+
+/// Removes the ways' flows from the MXL pool. Why: a stopped crossover leaves no flow to patch.
+fn close_ways(flows: &mut Vec<Arc<MxlFlow>>) {
+    for f in flows.drain(..) {
+        wbs_mxl::unregister_flow(&f.flow_id);
+        f.close();
+    }
+}
+
 /// Runs one module until `stop` is set: it reads the new audio of its source, runs the DSP on it and writes it out.
 ///
 /// Why: each rack module is an MXL receiver, its DSP and an MXL transmitter. The thread opens the source again when
@@ -77,6 +115,9 @@ fn worker(id: &str, m: &Shared, stop: &AtomicBool) {
     let mut last_frame = std::time::Instant::now();
     // The thread sleeps until the source writes again (Tap #30), not a 5 ms poll.
     let mut idle = IdleWait::new(Duration::from_millis(5));
+    // A split module's ways: their flows and their buffers (kept, so a block does not allocate them again).
+    let mut way_flows: Vec<Arc<MxlFlow>> = Vec::new();
+    let mut way_bufs: Vec<Vec<Vec<f32>>> = Vec::new();
     while !stop.load(Ordering::Acquire) {
         if reader.is_none() {
             reader = Reader::open(&src);
@@ -152,6 +193,32 @@ fn worker(id: &str, m: &Shared, stop: &AtomicBool) {
             },
             None => Vec::new(),
         };
+        let ways = lock(m).insert.dsp.ways();
+        if ways > 1 {
+            fit_ways(id, &mut way_flows, ways, r);
+            {
+                let mut g = lock(m);
+                peaks(&chans, &mut g.in_peak);
+                if g.insert.on {
+                    let ins: Vec<&[f32]> = chans.iter().map(|c| c.as_slice()).collect();
+                    g.insert.dsp.split(rate, &ins, &mut way_bufs);
+                } else {
+                    way_bufs.resize_with(ways, Vec::new);
+                    for w in way_bufs.iter_mut() {
+                        w.resize_with(chans.len(), Vec::new);
+                        w.iter_mut().zip(&chans).for_each(|(o, i)| { o.clear(); o.resize(i.len(), 0.0); });
+                    }
+                }
+                g.error.clear();
+            }
+            for (f, w) in way_flows.iter().zip(&way_bufs) {
+                let planar: Vec<Vec<f64>> = w.iter().map(|c| c.iter().map(|v| *v as f64).collect()).collect();
+                wbs_mxl::write_planar(f, &planar);
+            }
+            std::thread::sleep(Duration::from_millis(2));
+            continue;
+        }
+        close_ways(&mut way_flows);
         let out = {
             let mut g = lock(m);
             // The KEY level makes the key louder or softer. When the module keys from itself, the key is a copy of
@@ -179,6 +246,7 @@ fn worker(id: &str, m: &Shared, stop: &AtomicBool) {
         }
         std::thread::sleep(Duration::from_millis(2));
     }
+    close_ways(&mut way_flows);
 }
 
 /// Opens the module's output flow: as many channels as its source, at the source's rate, with the label
