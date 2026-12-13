@@ -140,7 +140,7 @@ that this table does not name. A variable set in the environment wins over `tap.
 | `WBS_PORT` | `8467` | The HTTP port. The plugins write it in their URLs. |
 | `WBS_BIND` | `127.0.0.1` | Listen address. `0.0.0.0` only in a bridge-network container published as `127.0.0.1:8467:8467`. The `local` profile forces `127.0.0.1`. |
 | `WBS_PROFILE` | `full` | The install profile: `listen`, `local`, `full` or `lab` (lab: Linux only, else `full`). |
-| `WBS_PROCESSES` | `one` | `racks`: the split Tap, a supervisor on the port (`ward-beck-supervisor`) and one child process for each plugin, each turret, panel and line (`ward-beck-<name>`, host/racks.toml, docs/PROCESSES.md); `one`: the whole Tap in one process. |
+| `WBS_PROCESSES` | `racks` on Linux, `one` on Windows and macOS (docs/PROCESSES.md §1) | `racks`: the split Tap, a supervisor on the port (`ward-beck-supervisor`) and one child process for each plugin, each turret, panel and line (`ward-beck-<name>`, host/racks.toml, docs/PROCESSES.md); `one`: the whole Tap in one process. |
 | `WBS_RT` | (both) | Real-time priority of the 1 ms audio threads (`wbs_common::rt`, issue 34): unset = the direct SCHED_FIFO request, else rtkit for router / coms / microcom-mix / faders; `fifo` = the direct request only; `off` = no request. Needs an `rtprio` limit (the `pipewire` group or `@audio rtprio`); without it COMPUTER lists `tap-rt`. |
 | `WBS_RACK_TOKEN` | made by the supervisor | Internal: the shared secret between the supervisor and its rack processes. Do not set it. |
 | `WBS_RACK_SUPERVISOR` | set by the supervisor | Internal: the address a rack process calls the supervisor on. Do not set it. |

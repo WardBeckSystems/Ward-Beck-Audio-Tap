@@ -61,11 +61,12 @@ pub const UNROUTED: &str = "X-WBS-Unrouted";
 /// - `--rack <name>`: a rack (the supervisor starts it so).
 /// - `--check` / `--test` / `--self-test` / `--abandon` / `--teardown` / `--stop`: one process (they need all
 ///   plugins at once and exit).
-/// - `WBS_PROCESSES=one|racks`, else one on every OS.
+/// - `WBS_PROCESSES=one|racks`, else racks on Linux and one on Windows and macOS.
 ///
-/// Why one is the default: user, 2026-12-13, chose "One process now" until rings on demand across racks is built.
-/// Racks now creates every ring at start (WBS_RINGS_EAGER) and so costs about twice the memory and CPU of one
-/// process (docs/PROCESSES.md §6). Switch the default to racks when it costs no more than one.
+/// Why racks on Linux: user, 2026-12-13, chose "One process now" until rings on demand across racks were built, and
+/// racks to become the Linux default once it drops no more audio than one. In 3 matched runs of the audio matrix it
+/// met that rule (Ward-Beck-Audio-Tap#35, docs/PROCESSES.md §1: median dropouts a minute 2 against 4, router 0 and 0).
+/// Windows and macOS stay one: racks is not tested there yet.
 ///
 /// Why: main.rs calls it first, because plug_all asks `plugs` for each plugin.
 pub fn init(args: &[String]) -> Mode {
@@ -82,6 +83,7 @@ pub fn init(args: &[String]) -> Mode {
         match std::env::var("WBS_PROCESSES").unwrap_or_default().trim().to_ascii_lowercase().as_str() {
             "one" | "1" | "single" => Mode::One,
             "racks" | "rack" => Mode::Supervisor,
+            _ if cfg!(target_os = "linux") => Mode::Supervisor,
             _ => Mode::One,
         }
     })

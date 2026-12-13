@@ -19,7 +19,7 @@
 //! WBS_NO_BROWSER, WBS_DRY_RUN (see apps/patchbay), WBS_IDLE_SECS (wbs_common::demand),
 //! WBS_HTTP_WORKERS / WBS_HTTP_STREAMS (server.rs), WBS_PROCESSES=racks|one (crate::racks, docs/PROCESSES.md).
 //!
-//! Processes: with WBS_PROCESSES=racks (one is the default) this process is the supervisor: it owns the port and
+//! Processes: with WBS_PROCESSES=racks (the default on Linux) this process is the supervisor: it owns the port and
 //! starts one child of this binary for each rack (`--rack <name>`, crate::racks). With `one` (the default on
 //! Windows and macOS, and for --check / --abandon) the whole Tap runs in this process, as before.
 //!

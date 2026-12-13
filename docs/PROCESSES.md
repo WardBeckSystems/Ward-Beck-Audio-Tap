@@ -17,13 +17,12 @@ Code: `host/src/racks/` (one job per file, see `mod.rs`). Plan: `host/racks.toml
 
 | `WBS_PROCESSES` | What runs | Default on |
 |---|---|---|
-| `racks` | The supervisor on the port, plus one child of the same binary for each process of the plan (`--rack <name>`) | — (set it to try) |
-| `one` | The whole Tap in one process, as before | every OS |
+| `racks` | The supervisor on the port, plus one child of the same binary for each process of the plan (`--rack <name>`) | Linux |
+| `one` | The whole Tap in one process, as before | Windows, macOS |
 
 `--check`, `--abandon` and `--teardown` always run as `one`.
 
-Why `one` is still the default: the main session makes `racks` the Linux default after it installs and watches it.
-Why `one` stays:
+Why `racks` is the Linux default: it met the rule below in 3 matched runs (Tap #35, 2026-12-13). Why `one` stays:
 
 - Windows and macOS are not tested in `racks` mode yet. The code compiles there, and nothing in it is Linux-only
   except `PR_SET_PDEATHSIG`, `/proc`, the hard-link names and the PID aim (see §8).
@@ -37,20 +36,43 @@ same load window, `one` and `racks` interleaved. Switch the default in `host/src
 of `racks` ≤ 2 × that of `one`. The installed service may run `racks` by its own drop-in meanwhile; the default is
 what a fresh install and the other OSes get.
 
-The three results, 2026-12-13 (2026|59), 15:55–16:07 UTC, the installed binary of 3857d6f, dry-run Taps at nice 19,
-load 28–46 on 12 threads, 60 s measured each with the bench inside the minute:
+**The three results that met it**, 2026-12-13 (2026|59), 20:55–21:06 UTC: a release build of the working tree with
+COMS 65ddcf4 (the fix below), dry-run Taps at nice 19, real-time priority allowed (`ulimit -r` 95), load 9–19 on 12
+threads, 60 s measured each with `bench all --quick` inside the minute (folder `utils/gpu/target/matrix/fix35d-*`):
 
 | Repeat | Load `one` / `racks` | `one`: dropouts / min (router, late passes) | `racks`: dropouts / min (router, late passes) | racks ÷ one, total | racks ÷ one, router |
 |---|---|---|---|---|---|
-| 1 | 29.0 / 34.2 | 17 (0, 0) | 1219 (36, 331) | 71.7 | — (`one` had 0) |
-| 2 | 46.4 / 44.6 | 1496 (60, 14) | 813 (96, 225) | 0.54 | 1.60 |
-| 3 | 27.8 / 28.0 | 268 (60, 6) | 651 (84, 173) | 2.43 | 1.40 |
-| **Median** | | **268 (60, 6)** | **813 (84, 225)** | | |
+| 1 | 14.6 / 10.1 | 4 (0, 0) | 2 (0, 1) | 0.50 | — (both 0) |
+| 2 | 11.1 / 8.7 | 0 (0, 0) | 0 (0, 0) | — | — (both 0) |
+| 3 | 12.7 / 19.0 | 5 (0, 0) | 7 (0, 2) | 1.40 | — (both 0) |
+| **Median** | | **4 (0, 0)** | **2 (0, 1)** | | |
 
-Verdict: total 813 ≤ 268 is **not** met; router 84 ≤ 2 × 60 = 120 is met. **`one` stays the default.** The COMS
-dropouts swing most (17–1,436 a minute in `one`, 568–1,183 in `racks`); the late passes do not swing: 173–331 a
-minute in `racks` against 0–14 in `one`. Run it again after a change to the COMS or router workers of `racks`
-(for example the real-time priority of Tap #34, which came after this binary).
+Verdict: total 2 ≤ 4 is met; router 0 ≤ 2 × 0 is met. **`racks` is the Linux default** (`host/src/racks/mod.rs`
+`init`). Every dropout left is COMS. What `racks` still costs more: CPU 168–173 % against 97–102 %, PSS 2,194–2,428
+against 749–863 MB (the 84 processes); the rule does not weigh them.
+
+**What was wrong** (the runs before the fix: 15:55 UTC, the binary of 3857d6f: median 813 against 268 a minute;
+19:30 UTC, with real-time priority: 255 / 222 / 419 against 40 / 8 / 174; every dropout was COMS, the router had
+none). The COMS mix reads each source on its own 5 ms clock (`In::take_into`, COMS inputs.rs):
+
+1. **The endpoints did their HTTP in the audio loop.** A turret, panel or line process asked its receiver (GET
+   `/api/coms/endpoint`) and sent its report (POST) through the supervisor from its audio thread; under load one call
+   took 4–7 s. The endpoint's ring stopped, and its writer then started again on the clock (wbs_mxl `clock_head`), far
+   ahead. Now a link thread (`coms-<slot>-link`) does the HTTP, and the audio loop only swaps values.
+2. **A jump landed on the jump line.** A reader more than `MAX_BLOCK` (100 ms) behind went to exactly `MAX_BLOCK`
+   behind the head, so each write that came a little early jumped again: 196 jumps in 10 s in one process. Now it
+   lands 20 ms behind (`LAND`), and it jumps only past its block + 100 ms (`KEEP`: the capture bridge writes the
+   master flow in 40 ms bursts, and a 50 ms limit jumped on them).
+3. **The page's GET held the mix.** GET `/api/coms` (the poller asks it each 250 ms) read the tally of the 8 turret
+   mics under the state lock that the real-time mix takes each pass. In `racks` the tally store is in the `is07`
+   process, so that is 8 HTTP calls: the mix waited 165 ms, and every ring jumped. Now the tally and the sound card
+   list are read before the lock (`Outside`, COMS lib.rs).
+4. **A wake counted as dropouts.** While the Tap sleeps (#36) the writers stop; awake, each writer starts again on the
+   clock, as far ahead as the Tap slept, and each of the ~30 rings jumped once, at the start of the measured minute.
+   Now a reader that starts from the head (an open, a wake) has 1 s in which a jump is a resync, not a dropout
+   (`SETTLE`, like `dropouts::rest`).
+
+Run the matrix again after a change to the COMS or router workers, or to the ring writers.
 
 ## 2. The processes
 
