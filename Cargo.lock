@@ -2902,6 +2902,10 @@ dependencies = [
 [[package]]
 name = "wbs-net"
 version = "26.12.12"
+dependencies = [
+ "socket2 0.5.10",
+ "wbs-common",
+]
 
 [[package]]
 name = "wbs-nmos"
@@ -3033,6 +3037,7 @@ dependencies = [
  "wbs-common",
  "wbs-log",
  "wbs-mxl",
+ "wbs-net",
  "wbs-plugin",
  "wbs-plugin-build",
  "wbs-pyshim",

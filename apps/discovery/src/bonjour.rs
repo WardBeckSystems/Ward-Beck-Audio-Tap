@@ -75,6 +75,10 @@ pub fn instance_of(fullname: &str) -> String {
 /// Why: the wild list must show each RAVENNA session, NMOS node and Dante device. Our own records do not go into the
 /// list: they light the UPSTREAM lamp.
 pub(crate) fn browser(ty: &'static str, protocol: &'static str) {
+    // Local only: no browse, and no Bonjour daemon for it (Tap #9).
+    if !wbs_common::profile::receive() {
+        return;
+    }
     let Some(d) = mdns() else { return };
     let rx = match d.browse(ty) {
         Ok(rx) => rx,
@@ -85,6 +89,11 @@ pub(crate) fn browser(ty: &'static str, protocol: &'static str) {
     };
     let host = wbs_net::host_v4();
     while !wbs_common::is_shutting_down() {
+        if !wbs_common::profile::receive() {
+            // A live switch to the profile `local`: stop browsing.
+            let _ = d.stop_browse(ty);
+            return;
+        }
         let Ok(ev) = rx.recv_timeout(Duration::from_secs(1)) else { continue };
         match ev {
             ServiceEvent::ServiceResolved(info) => {
@@ -194,7 +203,8 @@ pub(crate) fn bonjour_register(w: &mut Wrapped) {
 ///
 /// Why: a withdrawal, a rename and the shutdown must take the record off the network.
 pub(crate) fn bonjour_unregister(w: &mut Wrapped) {
-    if let (Some(full), Some(d)) = (w.mdns.take(), mdns()) {
+    // The record first: with no record, no Bonjour daemon is made (it joins 224.0.0.251; Tap #9 local only).
+    if let Some((full, d)) = w.mdns.take().and_then(|full| mdns().map(|d| (full, d))) {
         if let Ok(rx) = d.unregister(&full) {
             let _ = rx.recv_timeout(Duration::from_millis(500));
         }

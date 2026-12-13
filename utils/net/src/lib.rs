@@ -3,6 +3,11 @@
 //! of this host and the RFC 7273 reference clock line of an SDP.
 //!
 //! Why: these applications must not depend on each other. They share these helpers through this crate.
+//!
+//! - join.rs: the multicast join, behind the `receive` gate of the install profile.
+
+mod join;
+pub use join::{join_v4, refused};
 
 use std::net::Ipv4Addr;
 use std::sync::OnceLock;

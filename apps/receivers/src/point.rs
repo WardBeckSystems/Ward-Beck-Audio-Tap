@@ -196,6 +196,11 @@ impl TestPoint {
         let r = match self.kind.as_str() {
             "hw" | "pw" => self.run_pipewire(),
             "mxl" => self.run_mxl(),
+            // Local only (Tap #9): no network receiver joins a group.
+            "aoip" | "gst" if !wbs_common::profile::receive() => {
+                self.fail(wbs_common::profile::refuse_receive().unwrap_or_default(), None);
+                Ok(())
+            }
             "aoip" | "gst" => self.run_rtp(),
             _ => {
                 self.fail(format!("'{}' points cannot be metered", self.kind), None);

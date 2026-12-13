@@ -90,13 +90,13 @@ pub(crate) fn sap_listener() {
         for g in SAP_GROUPS {
             let mut joined = 0;
             for (idx, _) in wbs_sys::interfaces() {
-                if s.join_multicast_v4_n(&g, &socket2::InterfaceIndexOrAddress::Index(idx)).is_ok() {
+                if wbs_net::join_v4(&s, &g, socket2::InterfaceIndexOrAddress::Index(idx)).is_ok() {
                     joined += 1;
                 }
             }
             if joined == 0 {
                 // the first group must be joined; the old one is a bonus
-                if let Err(e) = s.join_multicast_v4(&g, &Ipv4Addr::UNSPECIFIED) {
+                if let Err(e) = wbs_net::join_v4(&s, &g, socket2::InterfaceIndexOrAddress::Address(Ipv4Addr::UNSPECIFIED)) {
                     if g == SAP_GROUP {
                         return Err(e);
                     }
@@ -120,7 +120,8 @@ pub(crate) fn sap_listener() {
         sdp::files::clear(&dir, "sap-");
     }
     let mut buf = vec![0u8; 65536];
-    while !wbs_common::is_shutting_down() {
+    // A live switch to the profile `local` stops the listener (and leaves the groups) within 1 s.
+    while !wbs_common::is_shutting_down() && wbs_common::profile::receive() {
         let n = match sock.recv(&mut buf) {
             Ok(n) => n,
             Err(_) => {
@@ -131,6 +132,9 @@ pub(crate) fn sap_listener() {
         if let Some((origin, hash, delete, text)) = sdp::parse_sap(&buf[..n]) {
             heard_sap(&origin, hash, delete, &text, now_f64());
         }
+    }
+    if !wbs_common::is_shutting_down() {
+        event(&mut state(), "SAP listening stopped: local only (a restart starts it again)".into());
     }
 }
 

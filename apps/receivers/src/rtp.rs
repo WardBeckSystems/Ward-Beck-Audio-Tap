@@ -281,12 +281,12 @@ impl TestPoint {
         sock.bind(&SockAddr::from(SocketAddr::from((gaddr, port_u16))))?;
         let mut joined = 0;
         for (idx, _name) in py::if_nameindex() {
-            if sock.join_multicast_v4_n(&gaddr, &InterfaceIndexOrAddress::Index(idx)).is_ok() {
+            if wbs_net::join_v4(&sock, &gaddr, InterfaceIndexOrAddress::Index(idx)).is_ok() {
                 joined += 1;
             }
         }
         if joined == 0 {
-            sock.join_multicast_v4(&gaddr, &Ipv4Addr::UNSPECIFIED)?;
+            wbs_net::join_v4(&sock, &gaddr, InterfaceIndexOrAddress::Address(Ipv4Addr::UNSPECIFIED))?;
         }
         sock.set_read_timeout(Some(Duration::from_millis(500)))?;
         let sock: UdpSocket = sock.into();

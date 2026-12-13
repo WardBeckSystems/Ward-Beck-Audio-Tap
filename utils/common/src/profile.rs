@@ -380,6 +380,21 @@ pub fn set_test_mode(on: bool) -> Result<(), String> {
     cfg.save(&path)
 }
 
+/// Tells if the Tap can listen on the network: join multicast groups, browse Bonjour, sniff PTP (off in `local`).
+/// Why: each listener asks it before it joins or browses.
+pub fn receive() -> bool {
+    gates().receive
+}
+
+/// Gives the reason why a listener cannot start now, or None when it can. Why: the listeners show it to the user.
+pub fn refuse_receive() -> Option<String> {
+    if receive() {
+        None
+    } else {
+        Some(format!("profile {}: not listening on the network", current().name()))
+    }
+}
+
 /// Gives the reason why a transmitter cannot start now, or None when it can. Why: each transmitter asks it.
 pub fn refuse_transmit() -> Option<String> {
     if gates().transmit {
@@ -541,6 +556,17 @@ mod tests {
         assert!(!announce_rule(false, true, false), "listen + DRY_RUN");
         assert!(announce_rule(true, true, true), "the module's *_LIVE escape is final");
         assert!(announce_rule(false, false, true), "an env switch beats the profile");
+    }
+
+    #[test]
+    fn local_listens_to_nothing() {
+        set_unsaved(Profile::Local);
+        assert!(!receive());
+        assert_eq!(refuse_receive().as_deref(), Some("profile local: not listening on the network"));
+        set_unsaved(Profile::Listen);
+        assert!(receive() && refuse_receive().is_none());
+        set_unsaved(Profile::Full);
+        assert!(receive());
     }
 
     #[test]

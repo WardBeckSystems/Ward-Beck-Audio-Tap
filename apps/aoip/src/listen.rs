@@ -68,7 +68,7 @@ pub(crate) fn open_socket(groups: &[&str], port: u16) -> Result<(UdpSocket, Vec<
     if ifc != "0.0.0.0" {
         let local = parse_v4(&ifc)?;
         for g in groups {
-            sock.join_multicast_v4(&parse_v4(g)?, &local)?;
+            wbs_net::join_v4(&sock, &parse_v4(g)?, InterfaceIndexOrAddress::Address(local))?;
         }
         joined.push(ifc);
     } else {
@@ -76,7 +76,7 @@ pub(crate) fn open_socket(groups: &[&str], port: u16) -> Result<(UdpSocket, Vec<
             let mut ok = false;
             for g in groups {
                 // struct ip_mreqn {multiaddr, address, ifindex} (Linux).
-                match sock.join_multicast_v4_n(&parse_v4(g)?, &InterfaceIndexOrAddress::Index(idx)) {
+                match wbs_net::join_v4(&sock, &parse_v4(g)?, InterfaceIndexOrAddress::Index(idx)) {
                     Ok(()) => ok = true,
                     Err(e) => errors.push(format!("{name}: {}", py::os_error(&e))),
                 }
@@ -87,7 +87,7 @@ pub(crate) fn open_socket(groups: &[&str], port: u16) -> Result<(UdpSocket, Vec<
         }
         if joined.is_empty() {
             for g in groups {
-                sock.join_multicast_v4(&parse_v4(g)?, &Ipv4Addr::UNSPECIFIED)?;
+                wbs_net::join_v4(&sock, &parse_v4(g)?, InterfaceIndexOrAddress::Address(Ipv4Addr::UNSPECIFIED))?;
             }
             joined.push("INADDR_ANY".into());
         }
@@ -109,7 +109,8 @@ pub(crate) enum Kind {
 /// Why: the body of each listener thread. A receive error waits 500 ms, then the loop continues.
 fn rx_loop(sock: UdpSocket, kind: Kind, stop: &AtomicBool) {
     let mut buf = vec![0u8; 65535];
-    while !stop.load(Ordering::Relaxed) {
+    // A live switch to the profile `local` (Tap #9) ends the loop within 1 s; the socket closes and leaves its groups.
+    while !stop.load(Ordering::Relaxed) && wbs_common::profile::receive() {
         let (n, addr) = match sock.recv_from(&mut buf) {
             Ok(r) => r,
             Err(e) if py::is_timeout(&e) => continue,
@@ -189,4 +190,14 @@ pub(crate) fn run_listener(groups: Vec<&'static str>, port: u16, kind: Kind, sto
         }
     }
     rx_loop(sock, kind, &stop);
+    if !wbs_common::profile::receive() {
+        let mut r = registry();
+        match kind {
+            Kind::Sap => r.sap.listening = false,
+            Kind::Sip => r.sip.listening = false,
+            Kind::Ptp(p) => {
+                r.ptp_bound.remove(&p);
+            }
+        }
+    }
 }

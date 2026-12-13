@@ -424,7 +424,9 @@ pub fn status() -> Value {
         "rtsp_port": RTSP.get().copied().flatten(),
         "nmos_port": nmos::live().then(nmos::port),
         "nmos": nmos::mode(),
-        "listening": LISTENING.get().copied().unwrap_or(false),
+        "listening": LISTENING.get().copied().unwrap_or(false) && wbs_common::profile::receive(),
+        // Local only (Tap #9): the Tap does not listen on the network; the face says why the wild list is empty.
+        "local_only": !wbs_common::profile::receive(),
         "dry_run": wbs_common::dry_run(),
         // Announcing is allowed now (the install profile, WBS_DRY_RUN, WBS_DISCOVERY_LIVE), and why not.
         "announce": !quiet(),
@@ -628,10 +630,16 @@ pub fn start() {
         let mut st = state();
         let n = st.wrapped.len();
         event(&mut st, format!("Discovery started: {n} wrapped stream(s) restored, announced after {SAP_WAIT:.0} s unless they are doubles"));
+        if !wbs_common::profile::receive() {
+            event(&mut st, "Local only: not listening on the network".into());
+        }
     }
-    std::thread::Builder::new().name("discovery-sap".into()).spawn(sap_listener).ok();
-    for (ty, p) in [(RAVENNA, "ravenna"), (NMOS, "nmos"), (DANTE, "dante")] {
-        std::thread::Builder::new().name(format!("discovery-{p}")).spawn(move || browser(ty, p)).ok();
+    // Local only (Tap #9): no SAP listener and no Bonjour browsers. A switch back to a listening profile needs a restart.
+    if wbs_common::profile::receive() {
+        std::thread::Builder::new().name("discovery-sap".into()).spawn(sap_listener).ok();
+        for (ty, p) in [(RAVENNA, "ravenna"), (NMOS, "nmos"), (DANTE, "dante")] {
+            std::thread::Builder::new().name(format!("discovery-{p}")).spawn(move || browser(ty, p)).ok();
+        }
     }
     std::thread::Builder::new().name("discovery-announce".into()).spawn(announcer).ok();
 }
@@ -648,11 +656,15 @@ mod tests {
         profile::set_unsaved(Profile::Listen);
         assert!(quiet() && announce_off(), "listen announces nothing");
         assert!(nmos::serving().is_none(), "no NMOS node while quiet");
+        assert_eq!(status()["local_only"], false, "listen still listens");
         profile::set_unsaved(Profile::Local);
         assert!(quiet());
+        assert_eq!(status()["local_only"], true, "local listens to nothing (Tap #9)");
+        assert_eq!(status()["listening"], false);
         profile::set_unsaved(Profile::Full);
         assert_eq!(quiet(), dry, "full announces (a dry run does not)");
         assert_eq!(status()["announce"], !dry);
+        assert_eq!(status()["local_only"], false);
     }
 
     #[test]

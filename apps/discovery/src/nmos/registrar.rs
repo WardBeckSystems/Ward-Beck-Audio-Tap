@@ -32,6 +32,10 @@ fn registries() -> &'static Mutex<HashMap<String, Registry>> {
 ///
 /// Why: the registrar must know each registry on the network, and when one goes away.
 pub(super) fn browse_registries(ty: &'static str) {
+    // Local only: no browse (Tap #9).
+    if !wbs_common::profile::receive() {
+        return;
+    }
     let Some(d) = crate::mdns() else { return };
     let Ok(rx) = d.browse(ty) else { return };
     while let Ok(ev) = rx.recv() {
@@ -213,6 +217,10 @@ pub(super) fn registrar() {
 ///
 /// Why: with no registry, controllers find the node by this record. `stop_all` removes it at shutdown.
 pub fn advertise(on: bool, mdns: &mut Option<String>) {
+    // Nothing to withdraw: no Bonjour daemon (it joins 224.0.0.251; Tap #9 local only).
+    if !on && mdns.is_none() {
+        return;
+    }
     let Some(d) = crate::mdns() else { return };
     if on && mdns.is_none() {
         let Some(p) = serving() else { return };

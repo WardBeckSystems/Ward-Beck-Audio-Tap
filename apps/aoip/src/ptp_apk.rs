@@ -201,7 +201,9 @@ pub(crate) fn run_ptp_apk(stop: Arc<AtomicBool>) {
     let vendor = |id: &str| vendors.vendor(id);
     #[cfg(not(feature = "vendors"))]
     let vendor = |_: &str| -> Option<String> { None };
-    while !stop.load(Ordering::Relaxed) {
+    // A live switch to the profile `local` (Tap #9) stops the sniffer: no PTP is heard from the network.
+    let off = || stop.load(Ordering::Relaxed) || !wbs_common::profile::receive();
+    while !off() {
         let transports = Transports::open();
         let open = transports.any_open();
         {
@@ -270,7 +272,10 @@ pub(crate) fn run_ptp_apk(stop: Arc<AtomicBool>) {
                 r.mqtt.updated = Some(now_f64());
                 r.mqtt.fix = apk_fix(&transports.problems, blocked, &exe);
             },
-            || stop.load(Ordering::Relaxed),
+            off,
         );
     }
+    let mut r = registry();
+    r.mqtt.connected = false;
+    r.mqtt.fix = None;
 }

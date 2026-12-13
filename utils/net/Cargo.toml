@@ -1,9 +1,11 @@
 [package]
 name = "wbs-net"
-description = "Network helpers: host address, SDP / SAP parsing, RFC 7273 clock references"
+description = "Network helpers: host address, SDP / SAP parsing, RFC 7273 clock references, the gated multicast join"
 version.workspace = true
 edition.workspace = true
 license-file.workspace = true
 publish.workspace = true
 
 [dependencies]
+socket2.workspace = true
+wbs-common.workspace = true

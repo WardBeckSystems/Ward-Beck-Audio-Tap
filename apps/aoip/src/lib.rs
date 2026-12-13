@@ -191,6 +191,12 @@ pub fn start(stop: Arc<AtomicBool>) {
     if STARTED.swap(true, Ordering::SeqCst) {
         return;
     }
+    if !wbs_common::profile::receive() {
+        // Local only (Tap #9): no SAP/SIP/PTP sockets and no PTP sniffer. The snapshot says "local_only" so the
+        // Timing tab shows why it is empty (and asks for no setcap). A switch back to a listening profile needs a restart.
+        wbs_log::info("aoip", "local only: not listening on the network (no SAP, SIP or PTP)");
+        return;
+    }
     let mut specs: Vec<(&str, Vec<&'static str>, u16, Kind)> = vec![
         ("aoip-sap", SAP_GROUPS.iter().map(|(g, _)| *g).collect(), 9875, Kind::Sap),
         ("aoip-sip", vec![SIP_GROUP.0], SIP_GROUP.1, Kind::Sip),
@@ -271,6 +277,10 @@ pub fn snapshot() -> Value {
     let now = now_f64();
     let dante = dante_ips();
     let mut v = registry().snapshot_at(now, &dante);
+    // Local only (Tap #9): nothing listens, so the Timing tab says why the lists are empty (no setcap prompt).
+    if let Some(o) = v.as_object_mut() {
+        o.insert("local_only".into(), json!(!wbs_common::profile::receive()));
+    }
     let groups = wbs_plugin::services::aes67().groups();
     if let Some(sessions) = v["sap"]["sessions"].as_array_mut() {
         mark_own(sessions, &wbs_net::host_v4().to_string(), &groups);
@@ -854,6 +864,19 @@ mod tests {
         assert!(describe_error(&e, 319).starts_with("bind UDP 319: [Errno 13] Permission denied; needs CAP_NET_BIND_SERVICE"));
         let e = OpenErr::from(io::Error::from_raw_os_error(libc::EADDRINUSE));
         assert_eq!(describe_error(&e, 9875), "UDP 9875: OSError: [Errno 98] Address already in use");
+    }
+
+    /// Local only (Tap #9): a socket joins no group, and the snapshot says why the lists are empty.
+    #[test]
+    fn local_only_joins_nothing() {
+        use wbs_common::profile::{self, Profile};
+        profile::set_unsaved(Profile::Local);
+        let e = open_socket(&["239.255.255.255"], 0).expect_err("local refuses the join");
+        let text = describe_error(&e, 9875);
+        assert!(text.contains("profile local: no multicast") && !text.contains("setcap"), "{text}");
+        assert_eq!(snapshot()["local_only"], true);
+        profile::set_unsaved(Profile::Full);
+        assert_eq!(snapshot()["local_only"], false);
     }
 
     /// Binds the real SAP / SIP ports and joins the groups. It needs the network. Run it with --ignored.

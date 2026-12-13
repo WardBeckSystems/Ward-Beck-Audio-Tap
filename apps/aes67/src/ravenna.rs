@@ -113,7 +113,8 @@ pub(crate) fn bonjour_register(t: &mut Tx) {
 
 /// Removes the Bonjour record of a transmitter. Why: a stop, a rename and an announce-off of the profile.
 pub(crate) fn bonjour_unregister(t: &mut Tx) {
-    if let (Some(full), Some(d)) = (t.mdns.take(), mdns()) {
+    // The record first: with no record, no Bonjour daemon is made (it joins 224.0.0.251; Tap #9 local only).
+    if let Some((full, d)) = t.mdns.take().and_then(|full| mdns().map(|d| (full, d))) {
         // Wait a short time for the goodbye to go out (stop_all runs at the shutdown).
         if let Ok(rx) = d.unregister(&full) {
             let _ = rx.recv_timeout(Duration::from_millis(500));
