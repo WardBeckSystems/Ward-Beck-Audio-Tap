@@ -3320,6 +3320,7 @@ dependencies = [
  "wbs-listen",
  "wbs-log",
  "wbs-logic",
+ "wbs-loops",
  "wbs-ltc",
  "wbs-m826",
  "wbs-microcom",
@@ -3331,6 +3332,7 @@ dependencies = [
  "wbs-ndi",
  "wbs-nmos",
  "wbs-ntp",
+ "wbs-paging",
  "wbs-patchbay",
  "wbs-pipeline",
  "wbs-plugin",
@@ -3342,6 +3344,7 @@ dependencies = [
  "wbs-router",
  "wbs-rpc",
  "wbs-setup",
+ "wbs-signal-presence",
  "wbs-siteupdate",
  "wbs-snmp",
  "wbs-spectrolith",
@@ -3447,6 +3450,13 @@ dependencies = [
  "wbs-plugin-build",
  "wbs-pyshim",
  "wbs-sdp",
+]
+
+[[package]]
+name = "wbs-ambient-compensator"
+version = "26.12.13"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]
@@ -3629,6 +3639,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "wbs-crossover"
+version = "26.12.13"
+dependencies = [
+ "serde_json",
+ "wbs-filter-design",
+]
+
+[[package]]
 name = "wbs-diagnostics"
 version = "26.12.12"
 dependencies = [
@@ -3702,6 +3720,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "wbs-feedback-suppressor"
+version = "26.12.13"
+dependencies = [
+ "rustfft",
+ "serde_json",
+]
+
+[[package]]
+name = "wbs-filter-design"
+version = "26.12.13"
+
+[[package]]
+name = "wbs-fir-filter"
+version = "26.12.13"
+dependencies = [
+ "rustfft",
+ "serde_json",
+]
+
+[[package]]
 name = "wbs-generators"
 version = "1.0.0"
 
@@ -3710,6 +3748,14 @@ name = "wbs-golden"
 version = "26.12.12"
 dependencies = [
  "serde_json",
+]
+
+[[package]]
+name = "wbs-graphic-eq"
+version = "26.12.13"
+dependencies = [
+ "serde_json",
+ "wbs-filter-design",
 ]
 
 [[package]]
@@ -3744,9 +3790,16 @@ version = "26.12.12"
 dependencies = [
  "rustfft",
  "serde_json",
+ "wbs-ambient-compensator",
+ "wbs-crossover",
+ "wbs-feedback-suppressor",
+ "wbs-fir-filter",
+ "wbs-graphic-eq",
+ "wbs-leveler",
  "wbs-m402b",
  "wbs-m404",
  "wbs-m406b",
+ "wbs-m423",
  "wbs-m425",
  "wbs-m462",
  "wbs-m462a",
@@ -3754,6 +3807,13 @@ dependencies = [
  "wbs-m464",
  "wbs-m466",
  "wbs-m467",
+ "wbs-m807",
+ "wbs-parametric-eq",
+ "wbs-peak-limiter",
+ "wbs-pitch-shifter",
+ "wbs-rta",
+ "wbs-transfer-function",
+ "wbs-variable-filter",
 ]
 
 [[package]]
@@ -3833,6 +3893,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "wbs-leveler"
+version = "26.12.13"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "wbs-listen"
 version = "26.12.12"
 dependencies = [
@@ -3864,6 +3931,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "wbs-loops"
+version = "26.12.12"
+dependencies = [
+ "serde_json",
+ "symphonia",
+ "wbs-log",
+ "wbs-mxl",
+ "wbs-plugin",
+ "wbs-plugin-build",
+]
+
+[[package]]
 name = "wbs-ltc"
 version = "26.12.12"
 dependencies = [
@@ -3888,6 +3967,13 @@ version = "26.12.12"
 [[package]]
 name = "wbs-m406b"
 version = "26.12.12"
+
+[[package]]
+name = "wbs-m423"
+version = "26.12.13"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "wbs-m425"
@@ -3919,6 +4005,13 @@ version = "26.12.12"
 [[package]]
 name = "wbs-m467"
 version = "26.12.12"
+
+[[package]]
+name = "wbs-m807"
+version = "26.12.13"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "wbs-m826"
@@ -4071,6 +4164,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "wbs-paging"
+version = "26.12.12"
+dependencies = [
+ "serde_json",
+ "symphonia",
+ "wbs-generators",
+ "wbs-log",
+ "wbs-mxl",
+ "wbs-plugin",
+ "wbs-plugin-build",
+ "wbs-rackio",
+ "wbs-tally",
+]
+
+[[package]]
+name = "wbs-parametric-eq"
+version = "26.12.13"
+dependencies = [
+ "serde_json",
+ "wbs-filter-design",
+]
+
+[[package]]
 name = "wbs-patchbay"
 version = "26.12.12"
 dependencies = [
@@ -4085,6 +4201,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "wbs-peak-limiter"
+version = "26.12.13"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "wbs-pipeline"
 version = "26.12.12"
 dependencies = [
@@ -4094,6 +4217,14 @@ dependencies = [
  "wbs-plugin",
  "wbs-plugin-build",
  "wbs-pyshim",
+]
+
+[[package]]
+name = "wbs-pitch-shifter"
+version = "26.12.13"
+dependencies = [
+ "rustfft",
+ "serde_json",
 ]
 
 [[package]]
@@ -4213,6 +4344,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "wbs-rta"
+version = "26.12.13"
+dependencies = [
+ "serde_json",
+ "wbs-filter-design",
+]
+
+[[package]]
 name = "wbs-sdp"
 version = "26.12.12"
 
@@ -4225,6 +4364,19 @@ dependencies = [
  "wbs-log",
  "wbs-plugin",
  "wbs-plugin-build",
+]
+
+[[package]]
+name = "wbs-signal-presence"
+version = "26.12.12"
+dependencies = [
+ "serde_json",
+ "wbs-common",
+ "wbs-generators",
+ "wbs-log",
+ "wbs-plugin",
+ "wbs-plugin-build",
+ "wbs-tally",
 ]
 
 [[package]]
@@ -4380,6 +4532,22 @@ dependencies = [
  "wbs-mxl",
  "wbs-plugin",
  "wbs-plugin-build",
+]
+
+[[package]]
+name = "wbs-transfer-function"
+version = "26.12.13"
+dependencies = [
+ "rustfft",
+ "serde_json",
+]
+
+[[package]]
+name = "wbs-variable-filter"
+version = "26.12.13"
+dependencies = [
+ "serde_json",
+ "wbs-filter-design",
 ]
 
 [[package]]

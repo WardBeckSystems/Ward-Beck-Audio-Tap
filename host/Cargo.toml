@@ -41,6 +41,8 @@ wbs-router.workspace = true
 # the page's own audio in and out: the browser tab and microphone ingests, the headphone monitor's egress (Browser.WBSps.ca)
 wbs-browser.workspace = true
 wbs-carts.workspace = true
+# the PL800 Multi-track Loop Players (Loop-Player.WBSps.ca, XTM#134): CARTS rack 2
+wbs-loops.workspace = true
 wbs-stage.workspace = true
 wbs-venues.workspace = true
 # the M718P Paging Router (Paging-Router.WBSps.ca, XTM#122): pages to the venue PA zones

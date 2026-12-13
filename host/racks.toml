@@ -110,3 +110,6 @@ line = { crate = "wbs-coms", worker = "line", count = 8 }
 # ANALYSIS: the spectrolith (an install option; its worker is a child process of this one, Tap #36). Last, so that the
 # PID slots of the processes above stay as they were.
 spectrolith = ["wbs-spectrolith"]
+# TONES ▸ CARTS rack 2: the PL800 Multi-track Loop Players (Loop-Player.WBSps.ca, XTM#134). Appended, so that the
+# PID slots of the processes above stay as they were.
+loops = ["wbs-loops"]

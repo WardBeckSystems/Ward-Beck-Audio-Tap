@@ -166,3 +166,6 @@
 [submodule "modules/Transfer-Function.WBSps.ca"]
 	path = modules/Transfer-Function.WBSps.ca
 	url = https://github.com/WardBeckSystems/Transfer-Function.WBSps.ca.git
+[submodule "modules/Loop-Player.WBSps.ca"]
+	path = modules/Loop-Player.WBSps.ca
+	url = https://github.com/WardBeckSystems/Loop-Player.WBSps.ca.git
