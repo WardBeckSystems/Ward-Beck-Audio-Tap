@@ -63,6 +63,8 @@ fn close_out(m: &Shared) {
 /// Why: each rack module is an MXL receiver, its DSP and an MXL transmitter. The thread opens the source again when
 /// the writer goes away or when 2 s pass with no frame (the flow can be made again in a different place).
 fn worker(id: &str, m: &Shared, stop: &AtomicBool) {
+    // Real-time first: a 1 ms loop must not wait behind the load (Ward-Beck-Audio-Tap#34).
+    let _ = wbs_rackio::rt::promote(wbs_rackio::rt::PRIO);
     let (src, key_src) = { let g = lock(m); (g.source.clone(), g.key.clone()) };
     let mut reader: Option<Reader> = None;
     // The KEY input. The thread reads it beside the source, as far as the KEY flow has data. Where the KEY flow

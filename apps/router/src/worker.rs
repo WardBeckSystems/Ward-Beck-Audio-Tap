@@ -75,6 +75,8 @@ fn ensure_out(n: usize, ch: usize, label: impl FnOnce() -> String, cur: &mut Opt
 /// Why: the user, 2026-12-06: "it shall map as close to 0 latency ... the in to the out". The loop writes at the
 /// sample index of the inputs, so a route change sounds from the next pass.
 pub(crate) fn worker() {
+    // Real-time first: a 1 ms loop must not wait behind the load (Ward-Beck-Audio-Tap#34).
+    let _ = wbs_rackio::rt::promote(wbs_rackio::rt::PRIO);
     let mut rev = 0u64;
     let mut cfg: Vec<Out> = Vec::new();
     let mut readers: HashMap<String, Open> = HashMap::new();

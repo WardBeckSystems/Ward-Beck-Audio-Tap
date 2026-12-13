@@ -75,6 +75,8 @@ fn set_error(error: &Mutex<Option<String>>, msg: Option<String>) {
 ///
 /// Why: AES67 needs packets at the exact media clock rate, while the ring writer runs on its own clock.
 pub(crate) fn sender(spec: Spec, group: Ipv4Addr, c: Counters) {
+    // Real-time first: a 1 ms loop must not wait behind the load (Ward-Beck-Audio-Tap#34).
+    let _ = wbs_common::rt::promote(wbs_common::rt::PRIO);
     let Counters { running, packets, underruns, trims, rate, error, quality, impair } = c;
     let (flow_id, source, sample_rate, frames_pp) = (spec.flow.clone(), spec.source, spec.sample_rate.max(1), spec.frames.max(1));
     let mut wire = match spec.engine {
