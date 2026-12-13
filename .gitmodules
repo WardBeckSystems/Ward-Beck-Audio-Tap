@@ -133,3 +133,6 @@
 [submodule "modules/Peak-Limiter.WBSps.ca"]
 	path = modules/Peak-Limiter.WBSps.ca
 	url = https://github.com/WardBeckSystems/Peak-Limiter.WBSps.ca.git
+[submodule "modules/Parametric-EQ.WBSps.ca"]
+	path = modules/Parametric-EQ.WBSps.ca
+	url = https://github.com/WardBeckSystems/Parametric-EQ.WBSps.ca.git
