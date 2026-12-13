@@ -1,24 +1,34 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The POD-33's four reference tones, each its own generator and its own flow (user, 2026-12-09: "none of these
-//! should work in partnership with one another", "they should start on"): REF 1 wbs-flow-ref-tone, REF 2 … 4
-//! wbs-flow-ref-tone-2 … -4. Each plays its own setting (apps/patchbay's /api/test_tone {ref, …} hands it over
-//! through services::Mxl::set_ref_tone), silent while it is off. All four start on: 1 kHz, −18 dBFS, stereo.
-//! Written by the engine's tone worker on the MXL clock, L on the odd channels (L C Ls), R on the even (R LFE Rs).
+//! The POD-33's four reference tones. Each REF is its own generator with its own flow: REF 1 is wbs-flow-ref-tone,
+//! REF 2 … 4 are wbs-flow-ref-tone-2 … -4.
+//!
+//! Why: the user asked for it (user, 2026-12-09: "none of these should work in partnership with one another", "they
+//! should start on").
+//!
+//! - Each REF plays its own setting. apps/patchbay's /api/test_tone {ref, …} gives the setting through
+//!   services::Mxl::set_ref_tone.
+//! - A REF that is off is silent.
+//! - All four start on: 1 kHz, −18 dBFS, stereo.
+//! - The engine's tone worker (workers.rs) writes them on the MXL clock: L on the odd channels (L C Ls), R on the even
+//!   channels (R LFE Rs).
 
 use serde_json::Value;
 use std::sync::Mutex;
 
+/// The number of REFs on the POD-33. Why: the flows, the switches and the tone worker count to it.
 pub const REFS: usize = 4;
 
+/// Gives the flow id of REF `n` (0 … 3). Why: the engine makes the flows with these ids.
 pub fn flow_id(n: usize) -> String {
     if n == 0 { "wbs-flow-ref-tone".into() } else { format!("wbs-flow-ref-tone-{}", n + 1) }
 }
 
+/// Gives the flow label of REF `n` (0 … 3). Why: the router and the meters show it.
 pub fn label(n: usize) -> String {
     if n == 0 { "Ward-Beck POD-33 Precision Tone Flow (Float32 5.1)".into() } else { format!("Ward-Beck POD-33 REF {} Tone Flow (Float32 5.1)", n + 1) }
 }
 
-/// One REF's setting, as /api/test_tone takes it.
+/// The setting of one REF, as /api/test_tone takes it. Why: each REF keeps its own setting.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Spec {
     pub freq: f64,
@@ -31,12 +41,14 @@ pub struct Spec {
 }
 
 impl Default for Spec {
+    /// Gives 1 kHz, −18 dBFS, stereo, no beep and no pulse. Why: each REF starts with this setting.
     fn default() -> Self {
         Spec { freq: 1000.0, freq_r: None, level_db: -18.0, channel: "stereo".into(), beep_hz: 0.0, beep_left: false, pps: 0.0 }
     }
 }
 
 impl Spec {
+    /// Reads a setting from JSON. A missing field takes its default. Why: /api/test_tone sends JSON.
     pub fn from_json(v: &Value) -> Spec {
         let d = Spec::default();
         let f = |k: &str| v.get(k).and_then(|x| x.as_f64());
@@ -52,10 +64,12 @@ impl Spec {
     }
 }
 
-/// What each REF plays (None: off).
+/// What each REF plays (None: off). Why: the API sets it, and the tone worker reads it.
 static SPECS: Mutex<[Option<Spec>; REFS]> = Mutex::new([None, None, None, None]);
+/// Sets all REFs on at the first use. Why: "they should start on".
 static STARTED: std::sync::Once = std::sync::Once::new();
 
+/// Gives the settings of the REFs, all on (default) at the first call. Why: the only access to `SPECS`.
 fn specs() -> std::sync::MutexGuard<'static, [Option<Spec>; REFS]> {
     STARTED.call_once(|| {
         let mut s = SPECS.lock().unwrap_or_else(|e| e.into_inner());
@@ -64,27 +78,32 @@ fn specs() -> std::sync::MutexGuard<'static, [Option<Spec>; REFS]> {
     SPECS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Is REF n set to play (not off)?
+/// Gives true when REF `n` is set to play (not off). Why: the devices list shows it.
 pub fn is_on(n: usize) -> bool {
     specs().get(n).is_some_and(Option::is_some)
 }
 
-/// REF n on (its setting) or off.
+/// Sets REF `n` on (with its setting) or off (None). Why: services::Mxl::set_ref_tone calls it.
 pub fn set(n: usize, spec: Option<Value>) {
     if n < REFS { specs()[n] = spec.as_ref().map(Spec::from_json); }
 }
 
-/// One REF's synth: its phases and the sample count from the UTC second (beeps and pulses on the clock).
+/// The synth of one REF: its phases, and the sample count from the UTC second (beeps and pulses on the clock).
+/// Why: the tone worker keeps one synth for each REF.
 pub struct Gen { pl: f64, pr: f64, k: u64, spec: Option<Spec> }
 
 impl Default for Gen {
+    /// Gives a new synth. Why: the same as `Gen::new`.
     fn default() -> Gen { Gen::new() }
 }
 
 impl Gen {
+    /// Makes a synth with zero phases and no setting. Why: the tone worker makes one for each REF.
     pub fn new() -> Gen { Gen { pl: 0.0, pr: 0.0, k: 0, spec: None } }
 
-    /// Fill L / R with REF n's tone (silence while it is off).
+    /// Fills L / R with the tone of REF `n` (silence while it is off). Beeps and pulses stay on the UTC second.
+    ///
+    /// Why: the tone worker writes these samples into the REF's flow.
     pub fn fill(&mut self, n: usize, l: &mut [f64], r: &mut [f64]) {
         let now = specs()[n].clone();
         if now != self.spec { self.spec = now; }
@@ -135,6 +154,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// Checks that each REF plays its own setting. Why: the REFs must not work together.
     #[test]
     fn each_ref_its_own() {
         set(1, Some(json!({"freq": 400, "level_db": -20})));

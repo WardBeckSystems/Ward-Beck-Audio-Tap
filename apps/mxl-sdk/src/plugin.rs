@@ -1,25 +1,35 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The MXL reader and writer plug in /api/mxlsdk:
-//!   GET  /api/mxlsdk                        which reader and writers are in play, the SDK loaded (version, path)
-//!   POST /api/mxlsdk {"reader": "WBS"|"MXL", "writer": true|false, "flows": [ids] | ["*"] | []}
-//!   GET  /api/mxlsdk/compare?flow=<id>&count=<n>   the same samples through both readers
+//! The plugin that connects the MXL reader and writer to the Tap host, at /api/mxlsdk.
+//!
+//! API:
+//! - GET  /api/mxlsdk: the reader and the writers in use, and the loaded SDK (version, path).
+//! - POST /api/mxlsdk {"reader": "WBS"|"MXL", "writer": true|false, "flows": [ids] | ["*"] | []}
+//! - GET  /api/mxlsdk/compare?flow=<id>&count=<n>: the same samples through both readers.
+//!
+//! Why a separate file: the host connection (routes, start, service) is one job, apart from the SDK calls (sdk.rs)
+//! and the state (lib.rs). lib.rs re-exports `plug`; the host calls it.
 
 use wbs_plugin::reply::{json_error, loads_obj, qs_first, qs_int};
 use wbs_plugin::{json_reply, Plugin, RouteResult};
 
+/// The plugin. Why: the host calls its routes and its start through the `Plugin` trait.
 struct MxlSdk;
 
 impl Plugin for MxlSdk {
     wbs_plugin::endpoints!();
+    /// Gives the plugin name, "mxl-sdk". Why: the host lists and logs the plugin by this name.
     fn name(&self) -> &'static str {
         "mxl-sdk"
     }
+    /// Gives the MXL reader and writer as devices. Why: GET /api/plugins lists them.
     fn devices(&self) -> Vec<wbs_plugin::Device> {
         crate::devices()
     }
+    /// Starts the copy loop of the MXL writer. Why: the host starts each plugin.
     fn start(&self) {
         crate::start();
     }
+    /// Answers GET /api/mxlsdk and /api/mxlsdk/compare (count 1 … 48000, default 480). Why: the face polls them.
     fn get(&self, path: &str, query: &str) -> Option<RouteResult> {
         match path {
             "/api/mxlsdk" => Some(Ok(json_reply(&crate::status()))),
@@ -33,6 +43,8 @@ impl Plugin for MxlSdk {
             _ => None,
         }
     }
+    /// Applies POST /api/mxlsdk: reader, flows, writer, in this order. Gives 503 when libmxl is not loaded.
+    /// Why: the face switches the reader and the writer.
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         (path == "/api/mxlsdk").then(|| {
             let o = loads_obj(body)?;
@@ -59,7 +71,9 @@ impl Plugin for MxlSdk {
     }
 }
 
-/// Plug the MXL reader and writer into the host, and offer the reader to the WBS engine.
+/// Registers the MXL reader and writer with the host, and gives the reader to the WBS engine.
+///
+/// Why: the host calls it at start. The engine reads through the SDK only when this plugin is in the build.
 pub fn plug() {
     wbs_plugin::register(&MxlSdk);
     wbs_plugin::services::provide_mxl_sdk(Box::new(crate::Service));

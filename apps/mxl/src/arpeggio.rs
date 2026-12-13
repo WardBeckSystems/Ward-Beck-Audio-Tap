@@ -1,19 +1,23 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The Bit Spitter's arpeggio output: an 8-channel song (Generators crate, `arpeggio`),
-//! one track per channel, each a 4-bar × 4-octave note roll, written into its own MXL
-//! flow `wbs-flow-bit-spitter-arp` (48 kHz, 8 ch) and sent by its own AES67 transmitter
-//! (aes67, .22; its ipMXL-67-30-gst twin .122).
+//! The Bit Spitter's arpeggio output: an 8-channel song (Generators crate, `arpeggio`), one track for each channel.
+//! Each track is a 4-bar × 4-octave note roll. The song goes into its own MXL flow `wbs-flow-bit-spitter-arp`
+//! (48 kHz, 8 ch). Its own AES67 transmitter sends it (aes67, .22; its ipMXL-67-30-gst twin .122).
 //!
-//! GET  /api/arpeggio   {active, running, flow_id, step, bpm, base_midi, seed, bars, steps,
-//!                       octaves, waves, drums, tracks: [{name, wave, level_db, notes: [[step, len, pitch, vel]],
-//!                       drum tracks also: tune_hz, decay_ms}]}
-//! POST /api/arpeggio   any of: {"active": bool, "bpm": n, "base_midi": n, "generate": seed,
-//!                       "clear": true, "toggle": {"track", "step", "pitch" (not for a drum), "len"?},
-//!                       "tracks": [null | {"name"?, "wave"?, "level_db"?, "tune_hz"?, "decay_ms"?, "notes"?}]}
-//! A track is a tone (wave sine | triangle | saw | square | pluck) or a drum (wave kick | snare |
-//! hat_closed | hat_open): a drum's notes are hits, and it has a tune and a decay beside its level.
-//! A new song is four tones (bass, arp, pad, melody) and a kit (kick, snare, closed and open hat).
-//! The song is kept in arpeggio.json beside the log, so a song written survives a restart.
+//! API:
+//! - GET  /api/arpeggio: {active, running, flow_id, step, bpm, base_midi, seed, bars, steps, octaves, waves, drums,
+//!   tracks: [{name, wave, level_db, notes: [[step, len, pitch, vel]], drum tracks also: tune_hz, decay_ms}]}
+//! - POST /api/arpeggio, any of: {"active": bool, "bpm": n, "base_midi": n, "generate": seed, "clear": true,
+//!   "toggle": {"track", "step", "pitch" (not for a drum), "len"?},
+//!   "tracks": [null | {"name"?, "wave"?, "level_db"?, "tune_hz"?, "decay_ms"?, "notes"?}]}
+//!
+//! The song:
+//! - A track is a tone (wave sine | triangle | saw | square | pluck) or a drum (wave kick | snare | hat_closed |
+//!   hat_open). A drum's notes are hits. A drum has a tune and a decay in addition to its level.
+//! - A new song is four tones (bass, arp, pad, melody) and a kit (kick, snare, closed and open hat).
+//! - The Tap keeps the song in arpeggio.json beside the log, so that a song stays after a restart.
+//!
+//! Why a separate file: the arpeggio is one generator with its own flow, store and API. Users: plugin.rs (the
+//! routes), spitters.rs (the hooks), lib.rs (the device), service.rs and graph.rs (`describe`).
 
 use serde_json::{json, Map, Value};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -26,18 +30,25 @@ use wbs_generators::arpeggio::{ArpSynth, Note, Song, Wave, BARS, OCTAVES, PITCHE
 
 use super::{sleep_until, MxlFlow};
 
+/// The id of the arpeggio flow. Why: the transmitter and the router find the flow by it.
 pub const FLOW_ID: &str = "wbs-flow-bit-spitter-arp";
+/// The label of the arpeggio flow. Why: the router and the meters show it.
 pub const LABEL: &str = "ABS-1 Bit Spitter Arpeggio (8 ch)";
+/// The sample rate of the flow, in Hz. Why: the synth and the flow use the same rate.
 const RATE: u32 = 48000;
+/// The frames of each pass of the worker. Why: the pace of the worker is one quantum.
 const QUANTUM: usize = 256;
 
+/// The state that the API changes: on/off, the song and its revision. Why: the worker reads it at each pass.
 struct State {
     active: bool,
     song: Song,
-    /// Bumped on every change: the worker picks the song up.
+    /// One more at each change. The worker then takes the new song.
     rev: u64,
 }
 
+/// The arpeggio output: its flow, its state, the current step and its worker thread.
+/// Why: one object holds the generator, so that the hooks and the API use the same output.
 pub struct ArpOut {
     flow: Arc<MxlFlow>,
     state: Mutex<State>,
@@ -46,8 +57,10 @@ pub struct ArpOut {
     thread: Mutex<Option<JoinHandle<()>>>,
 }
 
+/// The arpeggio output, made at the first use. Why: there is one arpeggio for each Tap.
 static OUT: OnceLock<Arc<ArpOut>> = OnceLock::new();
 
+/// Gives the output, and makes it (with the saved song) at the first call. Why: the hooks and the API share it.
 fn out_for(base: &str, domain_id: &str) -> &'static Arc<ArpOut> {
     OUT.get_or_init(|| {
         Arc::new(ArpOut {
@@ -60,17 +73,19 @@ fn out_for(base: &str, domain_id: &str) -> &'static Arc<ArpOut> {
     })
 }
 
+/// Gives the output in the engine's domain. Why: the API uses it.
 fn out() -> &'static Arc<ArpOut> {
     let e = super::engine();
     out_for(&e.shm_base_dir(), &e.domain_id())
 }
 
-/// Hook: the flow, once it exists.
+/// Gives the flow, after it is made (None before). Why: the hook of spitters.rs lists it.
 pub fn live_flow() -> Option<Arc<MxlFlow>> {
     OUT.get().map(|o| o.flow.clone())
 }
 
-/// Hook: the engine started.
+/// The hook for the engine start: it opens the flow, and plays the song when it was on.
+/// Why: spitters.rs calls it from the engine start.
 pub fn on_engine_start(base: &str, domain_id: &str) {
     let o = out_for(base, domain_id);
     o.flow.ensure_open();
@@ -79,7 +94,10 @@ pub fn on_engine_start(base: &str, domain_id: &str) {
     }
 }
 
-/// The profile allows transmitters again (play the song if it was left active) or no longer (stop, `active` kept).
+/// Follows the transmit right of the install profile. When transmit is allowed again, the song plays if it was on.
+/// When transmit is not allowed, the worker stops and the ring is cleared (`active` is kept).
+///
+/// Why: a Tap that must not transmit must not play a generator that the router can send.
 pub fn on_transmit(allowed: bool) {
     let Some(o) = OUT.get() else { return };
     if !allowed {
@@ -91,7 +109,7 @@ pub fn on_transmit(allowed: bool) {
     }
 }
 
-/// Hook: the engine stopped.
+/// The hook for the engine stop: the worker stops and the flow closes. Why: spitters.rs calls it from the engine stop.
 pub fn on_engine_stop() {
     if let Some(o) = OUT.get() {
         o.stop_worker();
@@ -99,10 +117,12 @@ pub fn on_engine_stop() {
     }
 }
 
+/// Gives the path of arpeggio.json, beside the log. Why: the song stays after a restart.
 fn save_path() -> std::path::PathBuf {
     wbs_log::log_path().with_file_name("arpeggio.json")
 }
 
+/// Reads the saved song (None when there is none or it is not valid). Why: the output starts with the saved song.
 fn load() -> Option<Song> {
     let v: Value = serde_json::from_str(&std::fs::read_to_string(save_path()).ok()?).ok()?;
     let mut s = Song::empty();
@@ -110,10 +130,12 @@ fn load() -> Option<Song> {
     Some(s)
 }
 
+/// Writes the song to arpeggio.json. Why: each change of the song is kept.
 fn save(s: &Song) {
     let _ = std::fs::write(save_path(), serde_json::to_string(&song_json(s)).unwrap_or_default());
 }
 
+/// Gives the song as JSON (the same form that `merge` reads). Why: the status and the save use it.
 fn song_json(s: &Song) -> Value {
     json!({
         "bpm": s.bpm,
@@ -135,7 +157,8 @@ fn song_json(s: &Song) -> Value {
     })
 }
 
-/// Merges song fields (bpm, base_midi, tracks) into `s`.
+/// Merges song fields (bpm, base_midi, tracks) into `s`. Gives an error for a field that is not valid.
+/// Why: the POST and the load read songs with it.
 fn merge(s: &mut Song, m: &Map<String, Value>) -> Result<(), String> {
     if let Some(v) = m.get("bpm") {
         s.bpm = v.as_f64().ok_or("bpm: not a number")?.clamp(20.0, 300.0);
@@ -193,7 +216,8 @@ fn merge(s: &mut Song, m: &Map<String, Value>) -> Result<(), String> {
     Ok(())
 }
 
-/// The arpeggio as a device (GET /api/plugins); idle before its flow is made.
+/// Gives the arpeggio as a device (GET /api/plugins). It is idle before its flow is made.
+/// Why: each plugin lists its instances.
 pub fn device() -> wbs_plugin::Device {
     let o = OUT.get();
     wbs_plugin::Device {
@@ -208,7 +232,7 @@ pub fn device() -> wbs_plugin::Device {
     }
 }
 
-/// GET /api/arpeggio
+/// Gives the answer of GET /api/arpeggio (see the file comment). Why: the face shows the song and the step.
 pub fn status() -> Value {
     let o = out();
     let st = o.state.lock().unwrap();
@@ -237,7 +261,8 @@ pub fn status() -> Value {
     v
 }
 
-/// POST /api/arpeggio
+/// Applies a POST /api/arpeggio (see the file comment), saves the song and gives the new status.
+/// Why: the face edits the song and switches it.
 pub fn post(body: &Map<String, Value>) -> Result<Value, String> {
     let o = out();
     let active = {
@@ -257,7 +282,7 @@ pub fn post(body: &Map<String, Value>) -> Result<Value, String> {
         if let Some(t) = body.get("toggle").and_then(|v| v.as_object()) {
             let g = |k: &str| t.get(k).and_then(|v| v.as_u64()).map(|v| v as usize);
             let tr = g("track").ok_or("toggle.track")?;
-            // A drum's hits have no pitch
+            // The hits of a drum have no pitch.
             let drum = song.tracks.get(tr).map(|t| t.wave.is_drum()).unwrap_or(false);
             let (step, pitch) = (g("step").ok_or("toggle.step")?, if drum { 0 } else { g("pitch").ok_or("toggle.pitch")? });
             if tr >= TRACKS || step >= STEPS || pitch >= PITCHES {
@@ -288,12 +313,16 @@ pub fn post(body: &Map<String, Value>) -> Result<Value, String> {
 }
 
 impl ArpOut {
+    /// Gives true while the worker runs. Why: the status and the device show it.
     fn running(&self) -> bool {
         self.thread.lock().unwrap().as_ref().map(|h| !h.is_finished()).unwrap_or(false)
     }
 
+    /// Starts the worker when no worker runs and the install profile allows transmit.
+    /// Why: the hooks and the POST start the song.
     fn start_worker(self: Arc<Self>) {
-        // the install profile's backstop (the restore at start included): `active` is kept, played when allowed
+        // The last check of the install profile (also for the restore at start). `active` is kept, and the song
+        // plays when transmit is allowed.
         if wbs_common::profile::refuse_transmit().is_some() {
             return;
         }
@@ -306,6 +335,7 @@ impl ArpOut {
         *slot = Some(std::thread::spawn(move || me.worker()));
     }
 
+    /// Stops the worker and waits for it. Why: the hooks and the POST stop the song.
     fn stop_worker(&self) {
         self.run.store(false, Ordering::Release);
         let h = self.thread.lock().unwrap().take();
@@ -314,6 +344,8 @@ impl ArpOut {
         }
     }
 
+    /// Runs the song into the flow, one quantum at a time, paced in real time. It takes a new song at each revision.
+    /// Why: the flow must carry the song live on the MXL clock.
     fn worker(&self) {
         let (song, mut rev) = {
             let st = self.state.lock().unwrap();
@@ -342,8 +374,10 @@ impl ArpOut {
     }
 }
 
-/// The arpeggio's flow described track by track (the SDP's a=label / a=track-name / a=i /
-/// a=synth-info): wave, level, how many notes and their range.
+/// Gives the description of the arpeggio's flow, track by track (the SDP's a=label / a=track-name / a=i /
+/// a=synth-info): the wave, the level, the number of notes and their range.
+///
+/// Why: the receivers of the stream see what each channel carries.
 pub fn describe(flow_id: &str) -> Option<wbs_plugin::services::FlowDesc> {
     use wbs_plugin::services::{ChannelDesc, FlowDesc};
     if flow_id != FLOW_ID {
@@ -395,6 +429,7 @@ pub fn describe(flow_id: &str) -> Option<wbs_plugin::services::FlowDesc> {
 mod tests {
     use super::*;
 
+    /// Checks that `merge` reads what `song_json` writes, and refuses bad values. Why: the save must load again.
     #[test]
     fn merge_reads_what_status_writes() {
         let s = Song::generate(5);
@@ -408,6 +443,7 @@ mod tests {
         assert_eq!(back.tracks[1].level_db, None);
     }
 
+    /// Checks the drum fields and the load of a song saved before the drums. Why: old saves must still load.
     #[test]
     fn drums_read_back_and_old_songs_load() {
         let mut s = Song::generate(9);
@@ -420,7 +456,7 @@ mod tests {
         let mut back = Song::empty();
         merge(&mut back, v.as_object().unwrap()).unwrap();
         assert_eq!(back, Song { seed: s.seed, ..s.clone() });
-        // A song saved before the drums: eight tones, no tune or decay anywhere
+        // A song saved before the drums: eight tones, no tune or decay.
         let old = json!({"bpm": 108.0, "base_midi": 36, "seed": 4, "tracks": [
             {"name": "Bass", "wave": "saw", "level_db": -6.0, "notes": [[0, 3, 5, 1.0]]},
             {"name": "Arp up", "wave": "square", "level_db": -12.0, "notes": []},

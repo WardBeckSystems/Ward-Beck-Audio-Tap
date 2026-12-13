@@ -1,11 +1,14 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The Bit Spitter batch's flows (wbs_plugin::batch::FLOWS): one ABS-1 bank per flow
-//! (`wbs-flow-batch-<key>`, its own width and rate), each pair a different source and
-//! tone at -20 dBFS, so every flow sounds and looks like itself. The AES67 transmitters
-//! (aes67, /api/batch) send them to their groups; this side only plays them.
+//! The flows of the Bit Spitter batch (wbs_plugin::batch::FLOWS): one ABS-1 bank for each flow
+//! (`wbs-flow-batch-<key>`, with its own width and rate). Each pair plays a different source and tone at −20 dBFS,
+//! so that each flow sounds and looks different from the others. The AES67 transmitters (aes67, /api/batch) send
+//! them to their groups. This file only plays them.
 //!
-//! The flows are made on the first switch-on (not with the engine: the batch is a test
-//! rig, its shared memory is only taken when it is used), with a 2 s ring.
+//! The flows are made at the first switch-on, not with the engine. The batch is a test rig, so it takes its shared
+//! memory only when it is used. Each flow has a 2 s ring.
+//!
+//! Why a separate file: the batch is one generator set, with its own switch. It uses the spitter banks of
+//! spitters.rs. Users: lib.rs (devices), spitters.rs (the hooks), service.rs (`set`, `active`, `describe`).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -17,16 +20,21 @@ use wbs_plugin::batch::{BatchFlow, FLOWS};
 use super::spitters::{SpitterOut, PATTERNS};
 use super::MxlFlow;
 
+/// The ring length of a batch flow, in seconds. Why: a test rig needs less memory than the engine flows.
 const RING_SECONDS: usize = 2;
-/// Sources taken from PATTERNS: sweep, tone, pink, white, brown, walking 1s (PRBS and
-/// min/max are near full scale, whatever the level).
+/// The number of sources taken from PATTERNS: sweep, tone, pink, white, brown, walking 1s.
+/// Why: PRBS and min/max are near full scale at all levels, so the batch does not use them.
 const SOURCES: usize = 6;
+/// The tones of the pairs, in Hz. Why: each pair gets a different tone.
 const TONES: [f64; 8] = [1000.0, 400.0, 997.0, 440.0, 250.0, 3000.0, 100.0, 12000.0];
 
+/// The batch banks, made at the first switch-on. Why: the batch takes memory only when it is used.
 static OUTS: OnceLock<Vec<Arc<SpitterOut>>> = OnceLock::new();
+/// True while the batch is on. Why: a batch that was on plays again after an engine start.
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 
-/// Flow `i`'s first settings: pair j plays source (i + j) and tone (i + 3 j), clean, -20 dBFS.
+/// Gives the first settings of flow `i`: pair j plays source (i + j) and tone (i + 3 j), clean, −20 dBFS.
+/// Why: each flow must sound different from the others.
 fn pairs(i: usize, b: &BatchFlow) -> Vec<Pair8> {
     (0..pairs_for(b.channels))
         .map(|j| Pair8 {
@@ -38,12 +46,14 @@ fn pairs(i: usize, b: &BatchFlow) -> Vec<Pair8> {
         .collect()
 }
 
-/// "ABS-1 Batch 239.255 local (2 ch, 48 kHz)".
+/// Gives the label of a batch flow, for example "ABS-1 Batch 239.255 local (2 ch, 48 kHz)".
+/// Why: the router and the meters show it.
 fn label(b: &BatchFlow) -> String {
     let k = b.rate as f64 / 1000.0;
     format!("ABS-1 {} ({} ch, {} kHz)", b.name, b.channels, if k.fract() == 0.0 { format!("{k:.0}") } else { format!("{k}") })
 }
 
+/// Gives the batch banks, and makes them at the first call. Why: the banks are made only when they are used.
 fn outs_for(base: &str, domain_id: &str) -> &'static [Arc<SpitterOut>] {
     OUTS.get_or_init(|| {
         FLOWS
@@ -56,17 +66,18 @@ fn outs_for(base: &str, domain_id: &str) -> &'static [Arc<SpitterOut>] {
     })
 }
 
+/// Gives the batch banks in the engine's domain. Why: `set` uses them.
 fn outs() -> &'static [Arc<SpitterOut>] {
     let e = super::engine();
     outs_for(&e.shm_base_dir(), &e.domain_id())
 }
 
-/// Hook: the flows, once made.
+/// Gives the batch flows, after they are made (none before). Why: the hook of spitters.rs lists them.
 pub fn live_flows() -> Vec<Arc<MxlFlow>> {
     OUTS.get().map(|v| v.iter().map(|o| o.flow.clone()).collect()).unwrap_or_default()
 }
 
-/// Hook: the engine started. A batch that was on plays on.
+/// The hook for the engine start: a batch that was on plays again. Why: spitters.rs calls it from the engine start.
 pub fn on_engine_start(base: &str, domain_id: &str) {
     if ACTIVE.load(Ordering::Acquire) {
         for o in outs_for(base, domain_id) {
@@ -76,7 +87,8 @@ pub fn on_engine_start(base: &str, domain_id: &str) {
     }
 }
 
-/// Hook: the engine stopped (the batch stays on for the next start).
+/// The hook for the engine stop: the workers stop and the flows close. The batch stays on for the next start.
+/// Why: spitters.rs calls it from the engine stop.
 pub fn on_engine_stop() {
     for o in OUTS.get().map(|v| v.as_slice()).unwrap_or_default() {
         o.stop_worker();
@@ -84,15 +96,17 @@ pub fn on_engine_stop() {
     }
 }
 
+/// Gives true while the batch is on. Why: /api/batch shows it.
 pub fn active() -> bool {
     ACTIVE.load(Ordering::Acquire)
 }
 
-/// Every synth on or off (off clears the rings: a transmitter left on sends silence).
+/// Sets every synth of the batch on or off. Off clears the rings, so that a transmitter that stays on sends silence.
+/// Why: /api/batch switches the batch (through services::Mxl::set_batch).
 pub fn set(on: bool) {
     ACTIVE.store(on, Ordering::Release);
     if !on && OUTS.get().is_none() {
-        return; // never made: nothing to stop
+        return; // Never made: there is nothing to stop.
     }
     let body: Map<String, Value> = json!({"active": on}).as_object().unwrap().clone();
     for o in outs() {
@@ -100,7 +114,8 @@ pub fn set(on: bool) {
     }
 }
 
-/// The batch's flows as devices (GET /api/plugins); idle until the batch is first switched on.
+/// Gives the batch flows as devices (GET /api/plugins). They are idle until the first switch-on.
+/// Why: each plugin lists its instances.
 pub fn devices() -> Vec<wbs_plugin::Device> {
     let made = OUTS.get();
     FLOWS
@@ -122,7 +137,7 @@ pub fn devices() -> Vec<wbs_plugin::Device> {
         .collect()
 }
 
-/// A batch flow, described (None: not a batch flow).
+/// Gives the description of a batch flow (None: not a batch flow). Why: the SDP i= line and the pages show it.
 pub fn describe(flow_id: &str) -> Option<wbs_plugin::services::FlowDesc> {
     OUTS.get()?.iter().find(|o| o.flow.flow_id == flow_id)?.describe()
 }
@@ -131,6 +146,7 @@ pub fn describe(flow_id: &str) -> Option<wbs_plugin::services::FlowDesc> {
 mod tests {
     use super::*;
 
+    /// Checks the first settings and the labels of the batch flows. Why: each flow must be different.
     #[test]
     fn every_flow_its_own_sound() {
         for (i, b) in FLOWS.iter().enumerate() {
@@ -142,6 +158,7 @@ mod tests {
         assert_eq!(FLOWS[0].flow_id(), "wbs-flow-batch-239-255");
     }
 
+    /// Checks that the 16-channel and odd-rate flows play at their width and rate. Why: the transmitters send them as they are.
     #[test]
     fn batch_flows_play_at_their_width_and_rate() {
         let root = std::env::var("WBS_TEST_SCRATCH").unwrap_or_else(|_| std::env::temp_dir().to_string_lossy().into_owned());

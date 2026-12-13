@@ -1,20 +1,26 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The Bit Spitter's own flows: 1, 2, 4, 8 and 16 channels (`wbs-flow-bit-spitter-<n>`),
-//! and the odd rates (`VARIANTS`): 8 ch at 44.1 kHz, 4 ch at 88.2 kHz and 4 ch at 96 kHz
-//! (`wbs-flow-bit-spitter-<key>`, key "8-44k1" …, /api/bitspitter/<key>),
-//! each a bank of ABS-1 pairs (Generators crate, `spitter8::SpitterBank`) written straight
-//! into its MXL flow in the engine's domain. Every pair has its own source, level, tone,
-//! channel B and line fault. Each flow has its own AES67 transmitter (aes67, the Bit
-//! Spitter set), where the flow itself can be made GOOD, BAD or UGLY.
+//! The Bit Spitter's own flows:
+//! - 1, 2, 4, 8 and 16 channels (`wbs-flow-bit-spitter-<n>`).
+//! - The odd rates (`VARIANTS`): 8 ch at 44.1 kHz, 4 ch at 88.2 kHz and 4 ch at 96 kHz
+//!   (`wbs-flow-bit-spitter-<key>`, key "8-44k1" …, /api/bitspitter/<key>).
 //!
-//! Control: GET /api/bitspitters (all five), GET / POST /api/bitspitter/<n> (plugin.rs);
-//! /api/bitspitter8 is /api/bitspitter/8.
+//! Each flow is a bank of ABS-1 pairs (Generators crate, `spitter8::SpitterBank`), written directly into its MXL
+//! flow in the engine's domain. Each pair has its own source, level, tone, channel B and line fault. Each flow has
+//! its own AES67 transmitter (aes67, the Bit Spitter set), which can make the flow GOOD, BAD or UGLY.
+//!
+//! API (plugin.rs):
+//! - GET /api/bitspitters: all spitters.
+//! - GET / POST /api/bitspitter/<n> (/api/bitspitter8 is /api/bitspitter/8):
 //!   {"active": bool, "pairs": [{"pattern", "level_db", "tone_hz", "ch_b", "fault"} × pairs]}
-//! A POST merges: any field may be left out, and `pairs` may be shorter than the flow's
-//! pairs or hold null for a pair left as it is.
+//! - A POST merges. Any field can be left out. `pairs` can be shorter than the flow's pairs, or hold null for a
+//!   pair that does not change.
 //!
-//! The flows are created when the engine starts (or on the first POST) so they are listed
-//! with the engine's own flows; a flow's synth only runs while it is active.
+//! The flows are made when the engine starts (or at the first POST), so that they are listed with the engine's own
+//! flows. The synth of a flow runs only while the flow is active.
+//!
+//! Why a separate file: the Bit Spitter set is one generator set with its own API. It also gives the hooks of the
+//! engine start and stop to the arpeggio and the batch. Users: plugin.rs, lib.rs, service.rs, batch.rs, arpeggio.rs.
+//! The descriptions of the pairs are in pairdesc.rs.
 
 use serde_json::{json, Map, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -28,45 +34,54 @@ use wbs_generators::spitter8::{pairs_for, Pair8, SpitterBank, SIZES};
 use super::{
     sleep_until, MxlFlow,
 };
+use crate::pairdesc::describe_pairs;
 
-/// The flow of the `n`-channel spitter.
+/// Gives the flow id of the `n`-channel spitter. Why: the transmitters and the router find the flow by it.
 pub fn flow_id(n: usize) -> String {
     format!("wbs-flow-bit-spitter-{n}")
 }
 
-/// Its label: "ABS-1 Bit Spitter (8 ch)".
+/// Gives the label of the `n`-channel spitter, for example "ABS-1 Bit Spitter (8 ch)". Why: the router shows it.
 pub fn label(n: usize) -> String {
     format!("ABS-1 Bit Spitter ({n} ch)")
 }
 
-/// The odd-rate spitters: (key, channels, rate). Each fits one 1500-byte packet per
-/// ~1 ms (48 frames at 44.1 kHz, 96 at 88.2 and 96 kHz).
+/// The odd-rate spitters: (key, channels, rate). Each fits one 1500-byte packet for each approx. 1 ms (48 frames at
+/// 44.1 kHz, 96 at 88.2 and 96 kHz).
+/// Why: the receivers are tested at the rates other than 48 kHz too.
 pub const VARIANTS: [(&str, usize, u32); 3] = [("8-44k1", 8, 44100), ("4-88k2", 4, 88200), ("4-96k", 4, 96000)];
 
-/// The flow of a spitter by key ("8" or "8-44k1").
+/// Gives the flow id of a spitter by its key ("8" or "8-44k1"). Why: the routes and the transmitters use keys.
 pub fn flow_id_of(key: &str) -> String {
     format!("wbs-flow-bit-spitter-{key}")
 }
 
-/// "ABS-1 Bit Spitter (8 ch, 44.1 kHz)".
+/// Gives the label of an odd-rate spitter, for example "ABS-1 Bit Spitter (8 ch, 44.1 kHz)". Why: the router shows it.
 fn variant_label(channels: usize, rate: u32) -> String {
     let k = rate as f64 / 1000.0;
     format!("ABS-1 Bit Spitter ({channels} ch, {} kHz)", if k.fract() == 0.0 { format!("{k:.0}") } else { format!("{k}") })
 }
+/// The rate of the size spitters, in Hz. Why: the usual AES67 rate.
 const SAMPLE_RATE: u32 = 48000;
+/// The frames of each pass of a worker. Why: the pace of the workers is one quantum.
 const QUANTUM: usize = 256;
-const RING_SECONDS: usize = 10; // like the engine's other flows
+/// The ring length of a spitter flow, in seconds, the same as the engine's other flows. Why: the eye draws 10 s.
+const RING_SECONDS: usize = 10;
 
+/// The sources that a pair can play. Why: a POST is checked against this list; the batch takes sources from it.
 pub(crate) const PATTERNS: [&str; 9] = ["sweep", "sweepdown", "tone", "pink", "white", "brown", "walk1s", "prbs", "minmax"];
+/// The channel B modes of a pair. Why: a POST is checked against this list.
 const CH_B: [&str; 4] = ["same", "cycle", "invert", "off"];
+/// The line faults of a pair. Why: a POST is checked against this list.
 const FAULTS: [&str; 8] = ["clean", "noise", "badeq", "jitter", "drop", "slip", "biphase", "noclock"];
 
+/// The settings that the API changes: on/off and the pairs. Why: the worker reads them at each pass.
 struct State {
     active: bool,
     pairs: Vec<Pair8>,
 }
 
-/// One spitter and its flow.
+/// One spitter, its flow and its worker. Why: one object holds each generator for the hooks and the API.
 pub struct SpitterOut {
     /// "8", or a variant key ("8-44k1").
     key: String,
@@ -78,9 +93,13 @@ pub struct SpitterOut {
     thread: Mutex<Option<JoinHandle<()>>>,
 }
 
+/// The spitters of the process, made at the first use. Why: there is one set of spitters for each Tap.
 static OUTS: OnceLock<Vec<Arc<SpitterOut>>> = OnceLock::new();
 
-/// The process-wide spitters (one per size), their flows under the engine's base and domain.
+/// Gives the spitters of the process (one for each size and each odd rate), with their flows under the engine's
+/// base and domain. It makes them at the first call.
+///
+/// Why: the hooks and the API share the same spitters.
 fn outs_for(base: &str, domain_id: &str) -> &'static [Arc<SpitterOut>] {
     OUTS.get_or_init(|| {
         SIZES
@@ -91,11 +110,13 @@ fn outs_for(base: &str, domain_id: &str) -> &'static [Arc<SpitterOut>] {
     })
 }
 
+/// Gives the spitters in the engine's domain. Why: the API uses them.
 fn outs() -> &'static [Arc<SpitterOut>] {
     let e = super::engine();
     outs_for(&e.shm_base_dir(), &e.domain_id())
 }
 
+/// Gives the spitter of a key, or an error that lists the keys. Why: the routes select one spitter.
 fn out(key: &str) -> Result<&'static Arc<SpitterOut>, String> {
     outs().iter().find(|o| o.key == key).ok_or_else(|| {
         let v: Vec<&str> = VARIANTS.iter().map(|v| v.0).collect();
@@ -103,7 +124,8 @@ fn out(key: &str) -> Result<&'static Arc<SpitterOut>, String> {
     })
 }
 
-/// Hook: the flows, once they exist (engine lookups, flow lists, rings).
+/// Gives the live flows of the spitters, the arpeggio, the batch and the registered flows, after they are made.
+/// Why: the engine's flow lookups, flow lists and rings include them.
 pub fn live_flows() -> Vec<Arc<MxlFlow>> {
     let mut v: Vec<Arc<MxlFlow>> = OUTS.get().map(|v| v.iter().map(|o| o.flow.clone()).collect()).unwrap_or_default();
     v.extend(super::arpeggio::live_flow());
@@ -112,7 +134,10 @@ pub fn live_flows() -> Vec<Arc<MxlFlow>> {
     v
 }
 
-/// Hook: the engine started. Make the flows and play on the spitters that were active.
+/// The hook for the engine start: it makes the flows, and plays the spitters that were active. It also calls the
+/// hooks of the arpeggio and the batch.
+///
+/// Why: `MxlEngine::start` calls it.
 pub fn on_engine_start(base: &str, domain_id: &str) {
     super::arpeggio::on_engine_start(base, domain_id);
     super::batch::on_engine_start(base, domain_id);
@@ -124,13 +149,16 @@ pub fn on_engine_start(base: &str, domain_id: &str) {
     }
 }
 
-/// Would this POST body (arpeggio or Bit Spitter) start a synth? Only `active: true`.
+/// Gives true when this POST body (arpeggio or Bit Spitter) starts a synth: only `active: true`.
+/// Why: the install profile refuses only a start.
 pub fn would_start(body: &Map<String, Value>) -> bool {
     body.get("active").and_then(Value::as_bool) == Some(true)
 }
 
-/// The install profile switched transmit: off stops every synth (arpeggio and Bit Spitters, `active` kept), on plays
-/// again the ones left active.
+/// Follows the transmit switch of the install profile. Off stops every synth (arpeggio and Bit Spitters, `active`
+/// is kept). On plays again the synths that were active.
+///
+/// Why: a Tap that must not transmit must not play a generator that the router can send.
 pub fn on_transmit(allowed: bool) {
     super::arpeggio::on_transmit(allowed);
     for o in OUTS.get().map(|v| v.as_slice()).unwrap_or_default() {
@@ -144,7 +172,10 @@ pub fn on_transmit(allowed: bool) {
     }
 }
 
-/// Hook: the engine stopped. The synths stop; `active` is kept for the next start.
+/// The hook for the engine stop: the synths stop and `active` is kept for the next start. It also calls the hooks of
+/// the arpeggio and the batch.
+///
+/// Why: `MxlEngine::stop` calls it.
 pub fn on_engine_stop() {
     super::arpeggio::on_engine_stop();
     super::batch::on_engine_stop();
@@ -154,7 +185,10 @@ pub fn on_engine_stop() {
     }
 }
 
-/// The Bit Spitters as devices (GET /api/plugins): the sizes, then the odd rates; listed idle before they are made.
+/// Gives the Bit Spitters as devices (GET /api/plugins): the sizes, then the odd rates. They are idle before they
+/// are made.
+///
+/// Why: each plugin lists its instances.
 pub fn devices() -> Vec<wbs_plugin::Device> {
     let made = OUTS.get();
     let keys: Vec<(String, String, usize, u32)> = SIZES
@@ -180,10 +214,10 @@ pub fn devices() -> Vec<wbs_plugin::Device> {
         .collect()
 }
 
-/// GET /api/bitspitters
+/// Gives the answer of GET /api/bitspitters: all spitters. Why: the Bit Spitter panels read them.
 pub fn status_all() -> Value {
-    // "spitters" stays the 48 kHz sizes (panels key them by channel count); the odd rates
-    // are listed apart.
+    // "spitters" holds only the 48 kHz sizes, because the panels key them by channel count. The odd rates are
+    // listed separately.
     let (sizes, odd): (Vec<_>, Vec<_>) = outs().iter().partition(|o| o.rate == SAMPLE_RATE && o.key == o.channels.to_string());
     json!({
         "sizes": SIZES,
@@ -192,12 +226,12 @@ pub fn status_all() -> Value {
     })
 }
 
-/// GET /api/bitspitter/<key>
+/// Gives the answer of GET /api/bitspitter/<key>: one spitter. Why: one panel reads one spitter.
 pub fn status(key: &str) -> Result<Value, String> {
     Ok(out(key)?.status())
 }
 
-/// POST /api/bitspitter/<key>
+/// Applies POST /api/bitspitter/<key> and gives the new status. Why: one panel sets one spitter.
 pub fn post(key: &str, body: &Map<String, Value>) -> Result<Value, String> {
     let o = out(key)?;
     o.apply(body)?;
@@ -205,16 +239,20 @@ pub fn post(key: &str, body: &Map<String, Value>) -> Result<Value, String> {
 }
 
 impl SpitterOut {
+    /// Makes the 48 kHz spitter of `channels` channels. Why: one for each size.
     fn new(base: &str, domain_id: &str, channels: usize) -> Arc<SpitterOut> {
         Self::build(base, domain_id, channels.to_string(), &flow_id(channels), &label(channels), channels, SAMPLE_RATE, RING_SECONDS, None)
     }
 
+    /// Makes an odd-rate spitter. Why: one for each entry of `VARIANTS`.
     fn new_at(base: &str, domain_id: &str, key: &str, channels: usize, rate: u32) -> Arc<SpitterOut> {
         Self::build(base, domain_id, key.to_string(), &flow_id_of(key), &variant_label(channels, rate), channels, rate, RING_SECONDS, None)
     }
 
-    /// Any spitter: its own flow id, label, ring length (seconds) and first settings
-    /// (None: every pair at the default). The batch (batch.rs) makes its flows this way.
+    /// Makes any spitter: its own flow id, label, ring length (seconds) and first settings (None: every pair at the
+    /// default).
+    ///
+    /// Why: the sizes, the odd rates and the batch (batch.rs) make their flows this way.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn build(
         base: &str, domain_id: &str, key: String, flow_id: &str, label: &str, channels: usize, rate: u32, ring_s: usize, pairs: Option<Vec<Pair8>>,
@@ -230,10 +268,13 @@ impl SpitterOut {
         })
     }
 
+    /// Gives true while the worker runs. Why: the status and the devices show it.
     pub(crate) fn running(&self) -> bool {
         self.thread.lock().unwrap().as_ref().map(|h| !h.is_finished()).unwrap_or(false)
     }
 
+    /// Gives the status of the spitter: active, running, refused, flow, label, key, channels, rate and the pairs.
+    /// Why: the GET routes give it.
     pub(crate) fn status(&self) -> Value {
         let st = self.state.lock().unwrap();
         json!({
@@ -249,7 +290,9 @@ impl SpitterOut {
         })
     }
 
-    /// Merge a POST body into the settings, then start / stop the synth.
+    /// Merges a POST body into the settings, then starts or stops the synth.
+    ///
+    /// Why: the POST routes, the batch and `wake` change the settings with it.
     pub(crate) fn apply(self: &Arc<Self>, body: &Map<String, Value>) -> Result<(), String> {
         let active = {
             let mut st = self.state.lock().unwrap();
@@ -289,7 +332,8 @@ impl SpitterOut {
     }
 
     pub(crate) fn start_worker(self: Arc<Self>) {
-        // the install profile's backstop (restores and wake() included): `active` is kept, played when allowed
+        // The last check of the install profile (also for restores and wake()). `active` is kept, and the synth
+        // plays when transmit is allowed.
         if wbs_common::profile::refuse_transmit().is_some() {
             return;
         }
@@ -302,6 +346,7 @@ impl SpitterOut {
         *slot = Some(std::thread::spawn(move || me.worker()));
     }
 
+    /// Stops the worker and waits for it. Why: a stop and the engine stop use it.
     pub(crate) fn stop_worker(&self) {
         self.run.store(false, Ordering::Release);
         let h = self.thread.lock().unwrap().take();
@@ -310,6 +355,8 @@ impl SpitterOut {
         }
     }
 
+    /// Runs the bank into the flow, one quantum at a time, paced in real time. It takes each changed pair.
+    /// Why: the flow must carry the pairs live on the MXL clock.
     fn worker(&self) {
         let mut pairs = self.state.lock().unwrap().pairs.clone();
         let mut synth = SpitterBank::new(&pairs, self.channels, self.rate as f64);
@@ -336,6 +383,7 @@ impl SpitterOut {
     }
 }
 
+/// Gives a pair as JSON (the same form that `merge_pair` reads). Why: the status gives the pairs.
 fn pair_json(p: &Pair8) -> Value {
     json!({
         "pattern": p.pattern,
@@ -346,6 +394,10 @@ fn pair_json(p: &Pair8) -> Value {
     })
 }
 
+/// Merges the fields of one pair from a POST. Gives an error for a value that is not valid. Levels are limited to
+/// −100 … 0 dBFS, tones to 10 … 20000 Hz.
+///
+/// Why: a POST changes only the fields that it gives.
 fn merge_pair(p: &mut Pair8, m: &Map<String, Value>) -> Result<(), String> {
     let pick = |k: &str, allowed: &[&str]| -> Result<Option<String>, String> {
         match m.get(k) {
@@ -374,88 +426,14 @@ fn merge_pair(p: &mut Pair8, m: &Map<String, Value>) -> Result<(), String> {
     Ok(())
 }
 
-/// `MxlFlow::write_frames` for any number of channels: planar samples into the ring,
-/// the first two channels into the waveform bins (a 1-channel flow: its channel in both),
-/// then the write head and the header.
+/// Does `MxlFlow::write_frames` for any number of channels: planar samples into the ring, the first two channels
+/// into the waveform bins (a 1-channel flow: its channel in both), then the write head and the header.
+/// Why: re-exported from wbs-mxl for the workers here and in arpeggio.rs.
 pub(crate) use wbs_mxl::write_planar;
 
-/// The pattern's words on the panel.
-pub(crate) fn pattern_words(p: &Pair8) -> String {
-    match p.pattern.as_str() {
-        "sweep" => "Sweep 20 Hz-20 kHz".into(),
-        "sweepdown" => "Sweep 20 kHz-20 Hz".into(),
-        "tone" => format!("Tone {} Hz", p.tone_hz),
-        "pink" => "Pink noise".into(),
-        "white" => "White noise".into(),
-        "brown" => "Brown noise".into(),
-        "walk1s" => "Walking 1s".into(),
-        "prbs" => "PRBS-15".into(),
-        "minmax" => "Min/Max".into(),
-        o => o.to_string(),
-    }
-}
-
-pub(crate) fn fault_words(f: &str) -> &str {
-    match f {
-        "clean" => "Clean",
-        "noise" => "Noise",
-        "badeq" => "Bad EQ",
-        "jitter" => "Jitter",
-        "drop" => "Dropouts",
-        "slip" => "Slips",
-        "biphase" => "Bi-phase",
-        "noclock" => "No clock",
-        o => o,
-    }
-}
-
-/// A spitter's flow described pair by pair: A and B of each AES pair, with its pattern, level,
-/// channel B and line fault (the SDP's a=label / a=track-name / a=i / a=synth-info).
-pub(crate) fn describe_pairs(source: String, channels: usize, pairs: &[Pair8]) -> wbs_plugin::services::FlowDesc {
-    use wbs_plugin::services::{ChannelDesc, FlowDesc};
-    let slug = |s: &str| s.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' }).collect::<String>();
-    let mut chans = Vec::new();
-    for ch in 0..channels {
-        let Some(p) = pairs.get(ch / 2) else { break };
-        let (a, b) = (2 * (ch / 2) + 1, 2 * (ch / 2) + 2);
-        let side = if channels == 1 { "" } else if ch % 2 == 0 { " A" } else { " B" };
-        let pair = if channels == 1 { "AES 1".to_string() } else { format!("AES {a}/{b}") };
-        let level = p.level_db.map(|l| format!("{l} dBFS")).unwrap_or_else(|| "Off".into());
-        let b_words = match p.ch_b.as_str() {
-            "same" => "same as A",
-            "cycle" => "cycle",
-            "invert" => "Ø 180°",
-            "off" => "muted",
-            o => o,
-        };
-        let what = pattern_words(p);
-        let mut info = if p.level_db.is_none() { format!("{what}, level Off") } else { format!("{what} at {level}") };
-        if ch % 2 == 1 {
-            info.push_str(&format!(", channel B {b_words}"));
-        }
-        info.push_str(&format!(", line fault {}", fault_words(&p.fault)));
-        chans.push(ChannelDesc {
-            label: format!("{pair}{side}"),
-            track: slug(&format!("{pair}{side} {}", p.pattern)).replace("__", "_"),
-            info,
-            params: format!(
-                "Pattern={}; Level={}; Tone={} Hz; ChB={}; Fault={}",
-                p.pattern, level, p.tone_hz, p.ch_b, p.fault
-            ),
-        });
-    }
-    let faults: Vec<&str> = pairs.iter().map(|p| p.fault.as_str()).collect();
-    let fault = if faults.iter().all(|f| *f == faults[0]) {
-        faults.first().map(|f| fault_words(f).to_string()).unwrap_or_default()
-    } else {
-        pairs.iter().enumerate().filter(|(_, p)| p.fault != "clean").map(|(i, p)| format!("{} on AES {}/{}", fault_words(&p.fault), 2 * i + 1, 2 * i + 2)).collect::<Vec<_>>().join(", ")
-    };
-    FlowDesc { source, fault, channels: chans }
-}
-
-/// The spitter that writes `flow_id`, described (None: not a spitter flow).
-/// A transmitter of this spitter's flow was switched on: start the synth if it is off (the kit test found a
-/// "running" Bit Spitter transmitter sending nothing behind a stopped synth).
+/// Starts the synth of the spitter that writes `flow_id`, when a transmitter of that flow is switched on.
+///
+/// Why: the kit test found a "running" Bit Spitter transmitter that sent nothing, because its synth was stopped.
 pub fn wake(flow_id: &str) {
     let Some(o) = OUTS.get().and_then(|v| v.iter().find(|o| o.flow.flow_id == flow_id)) else { return };
     let mut on = Map::new();
@@ -465,13 +443,15 @@ pub fn wake(flow_id: &str) {
     }
 }
 
+/// Gives the description of the spitter that writes `flow_id` (None: not a spitter flow).
+/// Why: the SDP i= lines and the pages show what each channel carries.
 pub fn describe(flow_id: &str) -> Option<wbs_plugin::services::FlowDesc> {
     let o = OUTS.get()?.iter().find(|o| o.flow.flow_id == flow_id)?;
     o.describe()
 }
 
 impl SpitterOut {
-    /// Its flow, pair by pair.
+    /// Gives the description of its flow, pair by pair. Why: `describe` and the batch use it.
     pub(crate) fn describe(&self) -> Option<wbs_plugin::services::FlowDesc> {
         let st = self.state.lock().ok()?;
         Some(describe_pairs(self.flow.label.clone(), self.channels, &st.pairs))
@@ -483,7 +463,7 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
-    /// A scratch folder (never /dev/shm/mxl).
+    /// Gives a new empty scratch folder (never /dev/shm/mxl). Why: the tests must not touch the live flows.
     fn scratch(name: &str) -> String {
         let root = std::env::var("WBS_TEST_SCRATCH").unwrap_or_else(|_| std::env::temp_dir().to_string_lossy().into_owned());
         let p = std::path::Path::new(&root).join(format!("mxl-spitters-{}-{}", name, std::process::id()));
@@ -492,6 +472,7 @@ mod tests {
         p.to_string_lossy().into_owned()
     }
 
+    /// Checks that only `active: true` counts as a start. Why: the install profile refuses only starts.
     #[test]
     fn only_active_true_is_a_start() {
         assert!(would_start(&obj(json!({"active": true}))));
@@ -501,10 +482,12 @@ mod tests {
         assert!(!would_start(&obj(json!({"pairs": [{"pattern": "sine"}]}))));
     }
 
+    /// Gives the object of a JSON value. Why: the tests write bodies as json!.
     fn obj(v: Value) -> Map<String, Value> {
         v.as_object().unwrap().clone()
     }
 
+    /// Checks that a wide write puts each channel into the ring. Why: the spitter flows are wide.
     #[test]
     fn eight_channels_into_the_ring() {
         let base = scratch("ring");
@@ -522,6 +505,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// Checks that a POST merges and refuses bad values. Why: the panels send partial bodies.
     #[test]
     fn post_merges_and_checks() {
         let base = scratch("post");
@@ -542,6 +526,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// Checks that on plays and off silences the ring. Why: a transmitter left on must send silence.
     #[test]
     fn activate_plays_and_deactivate_silences() {
         let base = scratch("run");
@@ -564,6 +549,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// Checks that each size and odd rate has its own flow. Why: each has its own transmitter.
     #[test]
     fn every_size_has_its_own_flow() {
         let base = scratch("sizes");
@@ -587,6 +573,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// Checks that the odd rates play at their rate. Why: the receivers are tested at those rates.
     #[test]
     fn odd_rates_play_at_their_rate() {
         let base = scratch("rates");

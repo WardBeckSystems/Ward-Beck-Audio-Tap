@@ -1,48 +1,66 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The MXL reader and writer (user, 2026-12-11: "a second MXL reader and writer ... this SDK in the purest form as
+//! The MXL reader and writer (crate wbs-mxl-sdk).
+//!
+//! Why: the user asked for it (user, 2026-12-11: "a second MXL reader and writer ... this SDK in the purest form as
 //! an SDK, used as a reference and changeable into play").
 //!
-//! Two readers and two writers, side by side, so each can be tested against the other:
-//! - **WBS reader and writer** (apps/mxl): the Tap's own Rust, the engine's rings and a byte-offset reader of
-//!   other writers' flows.
-//! - **MXL reader and writer** (this crate): the official MXL SDK (submodule `MXL-SDK`, github.com/dmf-mxl/mxl,
-//!   untouched) through its own Rust bindings, the C API of its docs/Usage.md: an instance per domain, a flow
-//!   reader / writer per flow, samples read and written by index, released when done.
+//! There are two readers and two writers, side by side, so that each can be tested against the other:
+//! - **WBS reader and writer** (apps/mxl): the Tap's own Rust. It uses the engine's rings and a byte-offset reader of
+//!   the flows of other writers.
+//! - **MXL reader and writer** (this crate): the official MXL SDK (submodule `MXL-SDK`, github.com/dmf-mxl/mxl, not
+//!   changed). It uses its own Rust bindings to the C API of the SDK's docs/Usage.md: one instance for each domain,
+//!   one flow reader or writer for each flow, samples read and written by index, and released after use.
 //!
-//! In play:
-//! - `reader`: "WBS" or "MXL" — which one reads every flow the engine does not write itself (the receivers, the
-//!   meters, the router all go through the engine, which asks `services::mxl_sdk().reader_in_play()`).
-//! - `writer`: on = the MXL writer copies the engine's flows (`flows`: its own "wbs-flow-…" unless told otherwise)
-//!   into domain `domain-wbs-mxl-sdk`, a flow each
-//!   (its id from the WBS flow's, label + " · MXL"), at the same TAI index. Those flows are found like any other, so
-//!   the WBS reader reads what the MXL writer wrote and the MXL reader what the WBS writer wrote.
-//! - `GET /api/mxlsdk/compare?flow=<id>` reads the same samples through both readers and says how far apart they are.
+//! The settings:
+//! - `reader`: "WBS" or "MXL". This reader reads every flow that the engine does not write itself. The receivers,
+//!   the meters and the router all read through the engine, which asks `services::mxl_sdk().reader_in_play()`.
+//! - `writer`: when on, the MXL writer copies the engine's flows into domain `domain-wbs-mxl-sdk`, one flow for each
+//!   flow, at the same TAI index. `flows` selects the flows (the engine's own "wbs-flow-…" flows by default). Each
+//!   copy gets an id made from the WBS flow's id, and the label + " · MXL". The Tap finds these flows like all
+//!   other flows. Thus the WBS reader reads what the MXL writer wrote, and the MXL reader reads what the WBS writer
+//!   wrote.
+//! - `GET /api/mxlsdk/compare?flow=<id>` reads the same samples through both readers and gives the difference.
 //!
-//! libmxl is loaded at run time: `WBS_MXL_SO`, else the SDK's own build (linux/build-mxl-sdk.sh), else beside the
-//! Tap, else /opt/mxl/lib, else the system's. Without it the MXL side answers NO SDK and the WBS side carries on.
+//! The Tap loads libmxl at run time from the first of: `WBS_MXL_SO`, the SDK's own build
+//! (linux/build-mxl-sdk.sh), the folder of the Tap, /opt/mxl/lib, the system's libraries. Without libmxl, the MXL
+//! side answers NO SDK, and the WBS side continues.
+//!
+//! This file holds the settings, the status and the devices. Other files:
+//! - sdk.rs: the libmxl bindings, the MXL reader, the writer's copy loop and the compare (Unix only).
+//! - plugin.rs: the plugin that connects the crate to the Tap host.
 
 pub mod plugin;
 pub use plugin::plug;
 
 #[cfg(unix)]
+mod reader;
+#[cfg(unix)]
 mod sdk;
+#[cfg(unix)]
+mod writer;
 
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// The MXL reader in play (else the WBS reader).
+/// True when the MXL reader is in use (false: the WBS reader). Why: the engine asks for it at each read.
 static READER_MXL: AtomicBool = AtomicBool::new(false);
-/// The MXL writer copying the engine's flows.
+/// True when the MXL writer copies the engine's flows. Why: the copy loop in sdk.rs checks it.
 static WRITER_ON: AtomicBool = AtomicBool::new(false);
-/// Which of the engine's flows it copies: empty = the engine's own (ids "wbs-flow-…": the master, the POD-33 REFs,
-/// the 8-channel ID, the Bit Spitters), ["*"] = every flow the engine writes (some 250: about a core more), else these.
+/// The engine flows that the MXL writer copies.
+/// - Empty: the engine's own flows (ids "wbs-flow-…": the master, the POD-33 REFs, the 8-channel ID, the Bit
+///   Spitters).
+/// - ["*"]: every flow that the engine writes (approx. 250 flows: approx. one more CPU core).
+/// - Else: the given ids.
+///
+/// Why: a copy of all flows costs a CPU core, so the default is a small set.
 static WRITER_FLOWS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
+/// Gives the selected flows (see `WRITER_FLOWS`). Why: the status and the devices show them.
 pub fn writer_flows() -> Vec<String> {
     WRITER_FLOWS.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
-/// Is the engine flow `id` one the MXL writer copies?
+/// Gives true when the MXL writer copies the engine flow `id`. Why: the copy loop selects its flows with it.
 pub fn writer_copies(id: &str) -> bool {
     let sel = WRITER_FLOWS.lock().unwrap_or_else(|e| e.into_inner());
     if sel.is_empty() {
@@ -52,17 +70,23 @@ pub fn writer_copies(id: &str) -> bool {
     }
 }
 
+/// Sets the selected flows (POST /api/mxlsdk "flows"). Why: the user chooses what the writer copies.
 pub fn set_writer_flows(flows: Vec<String>) {
     *WRITER_FLOWS.lock().unwrap_or_else(|e| e.into_inner()) = flows;
 }
 
-/// The domain the MXL writer writes in, under the MXL root (util::shm_base()).
+/// The domain that the MXL writer writes into, under the MXL root (util::shm_base()).
+/// Why: the copies must not mix with the engine's own domain.
 pub const SDK_DOMAIN_DIR: &str = "domain-wbs-mxl-sdk";
 
+/// Gives true when the MXL reader is in use. Why: the engine and the status ask for it.
 pub fn reader_in_play() -> bool {
     READER_MXL.load(Ordering::Relaxed)
 }
 
+/// Puts the MXL reader (`mxl` true) or the WBS reader in use, and logs it. Gives NO SDK when libmxl is not loaded.
+///
+/// Why: POST /api/mxlsdk "reader" changes the reader, so that the two readers can be compared in use.
 pub fn set_reader(mxl: bool) -> Result<(), String> {
     if mxl && !sdk_loaded() {
         return Err(no_sdk());
@@ -72,10 +96,14 @@ pub fn set_reader(mxl: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// Gives true when the MXL writer is on. Why: the status and the devices show it.
 pub fn writer_on() -> bool {
     WRITER_ON.load(Ordering::Relaxed)
 }
 
+/// Sets the MXL writer on or off, and logs it. Gives NO SDK when libmxl is not loaded.
+///
+/// Why: POST /api/mxlsdk "writer" starts or stops the copies.
 pub fn set_writer(on: bool) -> Result<(), String> {
     if on && !sdk_loaded() {
         return Err(no_sdk());
@@ -87,30 +115,38 @@ pub fn set_writer(on: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// Gives the NO SDK error text with the load error. Why: `set_reader` and `set_writer` refuse with it.
 fn no_sdk() -> String {
     format!("NO SDK: libmxl not loaded ({})", sdk_error())
 }
 
+/// Gives true when libmxl is loaded. Why: the MXL side works only with libmxl.
 #[cfg(unix)]
 fn sdk_loaded() -> bool {
     sdk::api().is_some()
 }
+/// Gives false: the MXL SDK builds only for Linux and macOS. Why: the same call on all systems.
 #[cfg(not(unix))]
 fn sdk_loaded() -> bool {
     false
 }
 
+/// Gives the reason why libmxl did not load. Why: the errors and the status show it.
 #[cfg(unix)]
 fn sdk_error() -> String {
     sdk::load_error()
 }
+/// Gives the reason on systems without the SDK. Why: the same call on all systems.
 #[cfg(not(unix))]
 fn sdk_error() -> String {
     "the MXL SDK builds for Linux and macOS".into()
 }
 
-/// The MXL reader and the MXL writer as devices (GET /api/plugins): which is in play, and the copies the writer makes
-/// (each reads a WBS flow, writes its MXL twin in domain-wbs-mxl-sdk). Cheap: flags and the writer's list (no SDK load).
+/// Gives the MXL reader and the MXL writer as devices (GET /api/plugins): which reader is in use, and the copies
+/// that the writer makes (each copy reads a WBS flow and writes its MXL twin in domain-wbs-mxl-sdk).
+/// It is fast: it reads flags and the writer's list, and does not load the SDK.
+///
+/// Why: each plugin lists its instances (Plugin::devices), so that the pages show what each plugin does.
 pub fn devices() -> Vec<wbs_plugin::Device> {
     #[cfg(unix)]
     let copies = sdk::writer_flows();
@@ -119,6 +155,7 @@ pub fn devices() -> Vec<wbs_plugin::Device> {
     devices_of(reader_in_play(), writer_on(), &copies)
 }
 
+/// Makes the two devices from the given state. Why: the unit test calls it without the SDK.
 fn devices_of(reader: bool, writer: bool, copies: &Value) -> Vec<wbs_plugin::Device> {
     let col = |k: &str| copies.as_array().into_iter().flatten().filter_map(|c| c.get(k).and_then(Value::as_str).map(String::from)).collect::<Vec<_>>();
     vec![
@@ -145,7 +182,8 @@ fn devices_of(reader: bool, writer: bool, copies: &Value) -> Vec<wbs_plugin::Dev
     ]
 }
 
-/// GET /api/mxlsdk
+/// Gives the answer of GET /api/mxlsdk: the reader, the writers, the SDK, the domain and the copies.
+/// Why: the face shows the state of both sides.
 pub fn status() -> Value {
     #[cfg(unix)]
     let (sdk, writes) = (sdk::describe(), sdk::writer_flows());
@@ -160,8 +198,10 @@ pub fn status() -> Value {
     })
 }
 
-/// GET /api/mxlsdk/compare?flow=<id>&count=<n>: the last `count` samples of a flow (before its head) through the
-/// WBS reader and through the MXL reader.
+/// Gives the answer of GET /api/mxlsdk/compare?flow=<id>&count=<n>: the last `count` samples of a flow (before its
+/// head), through the WBS reader and through the MXL reader.
+///
+/// Why: the user tests one reader against the other.
 pub fn compare(flow_id: &str, count: usize) -> Value {
     #[cfg(unix)]
     {
@@ -174,31 +214,37 @@ pub fn compare(flow_id: &str, count: usize) -> Value {
     }
 }
 
+/// The `services::MxlSdk` service that the engine reads through. Why: the engine does not depend on this crate.
 pub(crate) struct Service;
 
 impl wbs_plugin::services::MxlSdk for Service {
+    /// Gives true when the MXL reader is in use. Why: the engine asks before each read of another flow.
     fn reader_in_play(&self) -> bool {
         reader_in_play()
     }
+    /// Gives the facts of a flow through the MXL reader. Why: the engine sizes its reads with them.
     #[cfg(unix)]
     fn flow_info(&self, flow_id: &str) -> Option<wbs_plugin::services::FlowInfo> {
         sdk::reader(flow_id).map(|r| r.info())
     }
+    /// Gives the ring position of the head through the MXL reader. Why: the engine reads up to it.
     #[cfg(unix)]
     fn write_head(&self, flow_id: &str) -> Option<usize> {
         sdk::reader(flow_id)?.write_head()
     }
+    /// Gives the absolute head index through the MXL reader. Why: the receivers align to it.
     #[cfg(unix)]
     fn write_index(&self, flow_id: &str) -> Option<u64> {
         sdk::reader(flow_id)?.head_index()
     }
+    /// Reads planar frames through the MXL reader. Why: the engine reads other flows with it.
     #[cfg(unix)]
     fn read_planar(&self, flow_id: &str, start: usize, count: usize) -> Vec<Vec<f32>> {
         sdk::reader(flow_id).map(|r| r.read_planar(start, count)).unwrap_or_default()
     }
 }
 
-/// Background work: the MXL writer's copy loop.
+/// Starts the background work: the MXL writer's copy loop. Why: the host calls it at start (Plugin::start).
 pub(crate) fn start() {
     #[cfg(unix)]
     sdk::start();
