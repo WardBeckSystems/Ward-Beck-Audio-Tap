@@ -53,7 +53,7 @@ eq "local opens nothing" "$(rules local true)" ""
 eq "listen: UDP + RTP, no TCP, no SNMP" "$(rules listen true)" "udp 319 udp 320 udp 5353 udp 9875 rtp 5004-65535"
 eq "full: listen + RTSP" "$(rules full false)" "udp 319 udp 320 udp 5353 udp 9875 rtp 5004-65535 tcp 9010 tcp 9011"
 eq "full + SNMP" "$(rules full true)" "udp 319 udp 320 udp 5353 udp 9875 rtp 5004-65535 tcp 9010 tcp 9011 udp 161"
-eq "lab: full + toolkit + CBC" "$(rules lab false)" "udp 319 udp 320 udp 5353 udp 9875 rtp 5004-65535 tcp 9010 tcp 9011 tcp 8010 tcp 8011 tcp 5000 tcp 9600-9602 tcp 9699"
+eq "lab: full + toolkit + CBC" "$(rules lab false)" "udp 319 udp 320 udp 5353 udp 9875 rtp 5004-65535 tcp 9010 tcp 9011 tcp 8010 tcp 8011 tcp 5000 tcp 9600-9602 tcp 9699 tcp 3000 tcp 9012"
 for p in listen local full lab; do
   for s in true false; do
     extra=$(comm -23 <(tap_fw_rules "$p" "$s" | sort) <(tap_fw_all | sort))
@@ -72,7 +72,7 @@ out=$(TAP_FW=firewalld TAP_FW_DRY=1 tap_fw_apply listen true)
 first_add=$(grep -n -- '--add' <<<"$out" | head -1 | cut -d: -f1)
 last_remove=$(grep -n -- '--remove' <<<"$out" | tail -1 | cut -d: -f1)
 [ "$last_remove" -lt "$first_add" ] && pass "firewalld: every remove before the first add" || bad "firewalld: adds before removes"
-eq "firewalld: listen removes all 13 then adds 5" "$(grep -c -- '--remove' <<<"$out") $(grep -c -- '--add' <<<"$out")" "13 5"
+eq "firewalld: listen removes all 15 then adds 5" "$(grep -c -- '--remove' <<<"$out") $(grep -c -- '--add' <<<"$out")" "15 5"
 grep -q -- '--add-port=9010/tcp' <<<"$out" && bad "listen opens TCP 9010" || pass "listen opens no TCP"
 out=$(TAP_FW=ufw TAP_FW_DRY=1 tap_fw_apply full false)
 eq "ufw: the old rules go first" "$(sed -n 1p <<<"$out")" "ufw delete (every rule commented Ward-Beck Audio Tap)"

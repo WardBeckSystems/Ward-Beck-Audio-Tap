@@ -7,7 +7,8 @@
 #   local     nothing
 #   listen    UDP 319/320 (PTP), 5353 (mDNS), 9875 (SAP), RTP multicast 224.0.0.0/4 ports 5004-65535; no TCP
 #   full      listen + TCP 9010/9011 (RTSP) + UDP 161 when SNMP is installed
-#   lab       full + TCP 8010/8011 (NMOS registry), 5000 (AMWA testing), 9600-9602 and 9699 (CBC MXL stack)
+#   lab       full + TCP 8010/8011 (NMOS registry), 5000 (AMWA testing), 9600-9602 and 9699 (CBC MXL stack),
+#             3000 (NVIDIA NMOS controller page), 9012 (the Tap's NMOS node: IS-05 connects RX 1-16)
 #
 # Every rule carries the comment "Ward-Beck Audio Tap…" (ufw), and tap_fw_apply first removes every rule of every
 # profile, so a profile change (listen -> full -> listen) leaves no stale rule.
@@ -98,7 +99,7 @@ tap_fw_rules() {
   [ "$1" = listen ] && return 0
   printf '%s\n' "tcp 9010" "tcp 9011"
   [ "$2" = true ] && echo "udp 161"
-  [ "$1" = lab ] && printf '%s\n' "tcp 8010" "tcp 8011" "tcp 5000" "tcp 9600-9602" "tcp 9699"
+  [ "$1" = lab ] && printf '%s\n' "tcp 8010" "tcp 8011" "tcp 5000" "tcp 9600-9602" "tcp 9699" "tcp 3000" "tcp 9012"
   return 0
 }
 
@@ -180,5 +181,28 @@ tap_lab_check() {
     fi
   else
     echo "✔ Lab: Docker ready (for the NMOS toolkit and the CBC stack)"
+    tap_nv_pull
   fi
+}
+
+# Why: NVIDIA's NMOS controller (Tap #12) is on NGC under the NVIDIA AI Product Agreement, behind a sign-in. The person
+# at the terminal signs in with their NGC API key (that accepts the terms) and pulls it; the key goes to docker login
+# only, the installer keeps nothing. No terminal, or an empty key: skipped, and the TOOLKIT key tells how later.
+# Keep the image in step with NV_IMAGE in modules/NMOS-IS-04.WBSps.ca/rust/src/nvidia.rs.
+tap_nv_pull() {
+  local img="nvcr.io/nvidia/holoscan-for-media/controller-ui:0.8.0" key
+  if docker image inspect "$img" >/dev/null 2>&1; then echo "✔ Lab: NVIDIA NMOS controller image here"; return 0; fi
+  if [ ! -t 0 ] && [ "${WBS_INSTALL_TTY:-}" != 1 ]; then
+    echo "• Lab: NVIDIA NMOS controller not pulled (no terminal): docker login nvcr.io -u '\$oauthtoken' && docker pull $img"; return 0
+  fi
+  echo "  The NVIDIA NMOS controller is on NVIDIA NGC under the NVIDIA AI Product Agreement." >&2
+  echo "  An NGC API key signs you in and accepts those terms (Enter alone: skip)." >&2
+  read -r -s -p "  NGC API key: " key || key=""; echo >&2
+  if [ -z "$key" ]; then echo "• Lab: NVIDIA NMOS controller skipped"; return 0; fi
+  if printf '%s' "$key" | docker login nvcr.io -u '$oauthtoken' --password-stdin >/dev/null 2>&1 && docker pull -q "$img" >/dev/null; then
+    echo "✔ Lab: NVIDIA NMOS controller pulled (the Tap runs it on :3000)"
+  else
+    echo "• Lab: NVIDIA NMOS controller not pulled (sign-in or pull failed); the TOOLKIT key gives the commands"
+  fi
+  key=""
 }

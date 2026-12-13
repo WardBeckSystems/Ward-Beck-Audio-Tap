@@ -1,6 +1,6 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The NMOS node: a small read-only AMWA IS-04 Node API (v1.3) and the IS-05 Connection API's transport files
-//! (v1.1). It is on its own port (WBS_NMOS_PORT, 9012) on each interface, so that controllers on the network can
+//! The NMOS node: a small AMWA IS-04 Node API (v1.3) and the IS-05 Connection API (v1.1): the transport files of
+//! the senders, and a writable `staged` for the network receivers RX 1-16 (Tap #12). It is on its own port (WBS_NMOS_PORT, 9012) on each interface, so that controllers on the network can
 //! reach it while the Tap's own API stays on loopback.
 //!
 //! Why a separate file: the NMOS node is one job, apart from SAP and Bonjour. lib.rs, wrap.rs and plugin.rs start
@@ -8,7 +8,11 @@
 //!
 //! Each wrapped stream on NMOS is one source, one flow and one sender (rtp.mcast) of the node's one device
 //! ("Discovery"). The sender's manifest_href is its SDP (IS-05 transportfile). The ids are stable: they come from the
-//! host and the wrap's id. Nothing can be changed through the node.
+//! host and the wrap's id.
+//!
+//! The network receivers RX 1-16 are a third device, "Receivers" (nmos/rx.rs). Only they take a write: IS-05 PATCH of
+//! their `staged`, in the `full` and `lab` profiles only, each PATCH logged with the peer's address. All else is read
+//! only (405).
 //!
 //! The console (user, 2026-12-10: "each module is a receiver and each is a transmitter") is a second device
 //! (nmos/console.rs). The node is up from the start, so the console is on NMOS without a wrap.
@@ -18,9 +22,11 @@
 //! Other files:
 //! - nmos/console.rs: the console device (each MXL flow a sender, each ROUTER destination a receiver).
 //! - nmos/registrar.rs: the registries, the registrar and the node's Bonjour record.
+//! - nmos/rx.rs: the receivers device and the IS-05 PATCH that connects a receiver.
 
 mod console;
 mod registrar;
+mod rx;
 
 use serde_json::{json, Value};
 use std::net::Ipv4Addr;
@@ -31,6 +37,7 @@ use crate::{sdp, Wrapped};
 use console::{console, Console, MXL_TRANSPORT};
 pub use registrar::advertise;
 use registrar::{browse_registries, registrar};
+use rx::{receivers, Rx};
 
 /// The Bonjour type of an NMOS node. Why: the node advertises itself with it in peer-to-peer mode.
 pub const NODE_TYPE: &str = "_nmos-node._tcp.local.";
@@ -209,15 +216,20 @@ pub enum Answer {
     Sdp(String),
 }
 
-/// Gives the answer of the node for a GET `path`: the IS-04 and IS-05 resources of the wrapped streams on NMOS and
-/// of the console. None: 404.
+/// Gives the answer of the node for a GET `path`: the IS-04 and IS-05 resources of the wrapped streams on NMOS, of
+/// the console and of the receivers. None: 404.
 ///
-/// Why: the server answers each request with it. It is a separate function so that a test can check it.
+/// Why: the server answers each request with it.
 pub fn answer(path: &str, on: &[Wrapped]) -> Option<Answer> {
+    answer_with(path, on, &receivers(wbs_plugin::services::receivers()))
+}
+
+/// Gives the answer of `answer` with the receivers `rx`. Why: a test gives its own receivers.
+fn answer_with(path: &str, on: &[Wrapped], rx: &Rx) -> Option<Answer> {
     let p = path.split('?').next().unwrap_or("").trim_end_matches('/');
     let list = |v: &[&str]| Some(Answer::Json(json!(v.iter().map(|s| format!("{s}/")).collect::<Vec<_>>())));
     let find = |id: &str, f: &dyn Fn(&Wrapped) -> String| on.iter().find(|w| f(w) == id);
-    let all = || resources(on, &console());
+    let all = || resources(on, &console(), rx);
     match p {
         "" => list(&["x-nmos"]),
         "/x-nmos" => list(&["node", "connection"]),
@@ -244,6 +256,9 @@ pub fn answer(path: &str, on: &[Wrapped]) -> Option<Answer> {
             }
             if let Some(rest) = p.strip_prefix("/x-nmos/connection/v1.1/single/receivers/") {
                 let (id, what) = rest.split_once('/').unwrap_or((rest, ""));
+                if let Some(v) = rx.answer(id, what) {
+                    return Some(Answer::Json(v));
+                }
                 let r = all().into_iter().find(|r| r.0 == "receiver" && r.1 == id)?.3;
                 return match what {
                     "" => list(&["constraints", "staged", "active", "transporttype"]),
@@ -292,7 +307,8 @@ pub fn answer(path: &str, on: &[Wrapped]) -> Option<Answer> {
 /// Starts the NMOS server, its registrar and its registry browsers on the first call while announcing is allowed.
 /// It gives the port. None: quiet (the install profile or a dry run), or the port is taken.
 ///
-/// Why: the node must not open a port on a Tap that announces nothing. The server is read only (405 for a write).
+/// Why: the node must not open a port on a Tap that announces nothing. The server is read only (405 for a write),
+/// except the PATCH of a receiver's `staged` (`write`).
 pub fn serving() -> Option<u16> {
     static S: OnceLock<Option<u16>> = OnceLock::new();
     if crate::announce_off() && S.get().is_none() {
@@ -305,7 +321,7 @@ pub fn serving() -> Option<u16> {
                 std::thread::Builder::new()
                     .name("discovery-nmos".into())
                     .spawn(move || {
-                        for req in srv.incoming_requests() {
+                        for mut req in srv.incoming_requests() {
                             let on = crate::nmos_on();
                             let err = |code: u16, msg: &str| {
                                 tiny_http::Response::from_string(json!({"code": code, "error": msg, "debug": null}).to_string())
@@ -314,7 +330,17 @@ pub fn serving() -> Option<u16> {
                             };
                             let reply = if *req.method() == tiny_http::Method::Options {
                                 tiny_http::Response::from_string("").with_status_code(200)
-                                    .with_header(tiny_http::Header::from_bytes("Access-Control-Allow-Methods", "GET, OPTIONS").unwrap())
+                                    .with_header(tiny_http::Header::from_bytes("Access-Control-Allow-Methods", "GET, PATCH, OPTIONS").unwrap())
+                                    .with_header(tiny_http::Header::from_bytes("Access-Control-Allow-Headers", "Content-Type").unwrap())
+                            } else if *req.method() == tiny_http::Method::Patch {
+                                let mut body = String::new();
+                                let _ = std::io::Read::read_to_string(req.as_reader(), &mut body);
+                                let peer = req.remote_addr().map(|a| a.to_string()).unwrap_or_else(|| "?".into());
+                                match write(req.url(), &body, &peer) {
+                                    Ok(v) => tiny_http::Response::from_string(v.to_string())
+                                        .with_header(tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap()),
+                                    Err((code, msg)) => err(code, &msg),
+                                }
                             } else if *req.method() != tiny_http::Method::Get && *req.method() != tiny_http::Method::Head {
                                 err(405, "read only")
                             } else {
@@ -331,7 +357,7 @@ pub fn serving() -> Option<u16> {
                         }
                     })
                     .ok();
-                wbs_log::info("Discovery", &format!("NMOS node on :{p} (IS-04 v1.3, IS-05 v1.1, read only)"));
+                wbs_log::info("Discovery", &format!("NMOS node on :{p} (IS-04 v1.3, IS-05 v1.1; RX 1-16 writable in full and lab)"));
                 std::thread::Builder::new().name("disc-nmos-reg".into()).spawn(registrar).ok();
                 for ty in REGISTRY_TYPES {
                     std::thread::Builder::new().name("disc-nmos-regs".into()).spawn(move || browse_registries(ty)).ok();
@@ -344,6 +370,26 @@ pub fn serving() -> Option<u16> {
             }
         }
     })
+}
+
+/// Serves a PATCH from the peer `peer`: only a receiver's `staged`, and only in the `full` and `lab` profiles. Each
+/// PATCH is logged with the peer and the result.
+///
+/// Why: a writable IS-05 is a control path from the network; the profile keeps it shut on a listening Tap.
+fn write(path: &str, body: &str, peer: &str) -> Result<Value, (u16, String)> {
+    let prof = wbs_common::profile::current();
+    let r = if rx::writable(prof) {
+        let svc = wbs_plugin::services::receivers();
+        rx::patch(&receivers(svc), path, body, svc)
+    } else {
+        Err((403, format!("profile {}: the receivers are read only from the network (full or lab only)", prof.name())))
+    };
+    let what = match &r {
+        Ok(v) => format!("ok, sender {}, {}", v["sender_id"], v["activation"]["mode"]),
+        Err((c, m)) => format!("{c} {m}"),
+    };
+    wbs_log::info("Discovery", &format!("NMOS PATCH {path} from {peer}: {what}"));
+    r
 }
 
 /// The node's Bonjour record (peer-to-peer mode only). Why: `stop_all` and the registrar remove it.
@@ -370,7 +416,7 @@ pub fn mode() -> Value {
 /// Gives each resource of the node in the registration order: (type, id, version, data).
 ///
 /// Why: the registrar registers them in this order (parents first). `answer` lists them by type.
-fn resources(on: &[Wrapped], c: &Console) -> Vec<(&'static str, String, String, Value)> {
+fn resources(on: &[Wrapped], c: &Console, rx: &Rx) -> Vec<(&'static str, String, String, Value)> {
     let mut v = Vec::new();
     let mut push = |t: &'static str, d: Value| v.push((t, d["id"].as_str().unwrap_or("").to_string(), d["version"].as_str().unwrap_or("").to_string(), d));
     push("node", node(on));
@@ -391,6 +437,12 @@ fn resources(on: &[Wrapped], c: &Console) -> Vec<(&'static str, String, String, 
         }
         for d in &c.dests {
             push("receiver", c.receiver(d));
+        }
+    }
+    if !rx.is_empty() {
+        push("device", rx.device());
+        for s in &rx.slots {
+            push("receiver", rx.receiver(s));
         }
     }
     v
@@ -440,5 +492,83 @@ mod tests {
         assert!(answer("/x-nmos/node/v1.3/senders/nope", &on).is_none());
         let Some(Answer::Json(d)) = answer("/x-nmos/node/v1.3/devices", &on) else { panic!() };
         assert_eq!(d[0]["senders"][0], snd.as_str());
+    }
+
+    /// A receivers service that keeps each connect, for the tests. Why: the PATCH must reach the service.
+    #[derive(Default)]
+    struct Mock {
+        calls: Mutex<Vec<(String, Option<String>, String)>>,
+    }
+
+    impl wbs_plugin::services::Receivers for Mock {
+        /// Gives rx1 and rx2 as the last connect left them. Why: the node reads the receivers from the status.
+        fn receivers_status(&self) -> Value {
+            let calls = self.calls.lock().unwrap();
+            let st = |n: &str| {
+                let last = calls.iter().rev().find(|c| c.0 == n);
+                match last.and_then(|c| c.1.clone()) {
+                    Some(r) => json!({"active": true, "point": {"ref": r}}),
+                    None => json!({"active": false, "point": null}),
+                }
+            };
+            json!({"network": st("network"), "rx2": st("rx2"), "rx1": st("rx1")})
+        }
+        fn connect(&self, slot: &str, reference: Option<&str>, label: &str) -> Result<(), String> {
+            self.calls.lock().unwrap().push((slot.into(), reference.map(str::to_string), label.into()));
+            Ok(())
+        }
+    }
+
+    /// The IS-05 PATCH of rx1's staged with activate_immediate passes the SDP to the receivers service, and active,
+    /// the IS-04 receiver and its subscription follow. Scheduled activations give 501; other paths are refused.
+    #[test]
+    fn patch_connects_a_receiver() {
+        let m = Mock::default();
+        let rx = receivers(&m);
+        assert_eq!(rx.slots.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["rx1", "rx2"]);
+        let id = rx::receiver_id("rx1");
+        let Some(Answer::Json(list)) = answer_with("/x-nmos/node/v1.3/receivers", &[], &rx) else { panic!() };
+        let r1 = list.as_array().unwrap().iter().find(|r| r["id"] == id.as_str()).expect("rx1 on IS-04");
+        assert_eq!((r1["transport"].as_str(), r1["label"].as_str()), (Some(rx::RTP), Some("RX 1")));
+        assert_eq!(r1["subscription"]["active"], false);
+
+        let staged = format!("/x-nmos/connection/v1.1/single/receivers/{id}/staged");
+        let sdp = w().sdp;
+        let sender = "6c1f0c34-0000-5000-8000-000000000001";
+        // Stage only: nothing is connected.
+        let v = rx::patch(&rx, &staged, &json!({"sender_id": sender, "master_enable": true, "transport_file": {"data": sdp, "type": "application/sdp"}}).to_string(), &m).unwrap();
+        assert_eq!(v["sender_id"], sender);
+        assert!(m.calls.lock().unwrap().is_empty());
+        let e = rx::patch(&rx, &staged, r#"{"activation": {"mode": "activate_scheduled_relative", "requested_time": "1:0"}}"#, &m).unwrap_err();
+        assert_eq!(e.0, 501);
+        // Activate now: the receivers service gets the SDP.
+        let v = rx::patch(&rx, &staged, r#"{"activation": {"mode": "activate_immediate"}}"#, &m).unwrap();
+        assert_eq!(v["activation"]["mode"], "activate_immediate");
+        assert!(v["activation"]["activation_time"].is_string());
+        assert_eq!(m.calls.lock().unwrap().as_slice(), [("rx1".to_string(), Some(sdp.clone()), "NMOS Truck".to_string())]);
+        // The receiver now takes the stream: active, staged and the IS-04 subscription follow.
+        let rx = receivers(&m);
+        let Some(Answer::Json(a)) = answer_with(&format!("/x-nmos/connection/v1.1/single/receivers/{id}/active"), &[], &rx) else { panic!() };
+        assert_eq!((a["sender_id"].as_str(), a["master_enable"].as_bool()), (Some(sender), Some(true)));
+        assert_eq!(a["transport_file"]["data"], sdp.as_str());
+        assert!(a.get("urn:x-wbs:reference").is_none());
+        let Some(Answer::Json(st)) = answer_with(&staged, &[], &rx) else { panic!() };
+        assert_eq!(st["activation"]["mode"], Value::Null);
+        let Some(Answer::Json(r)) = answer_with(&format!("/x-nmos/node/v1.3/receivers/{id}"), &[], &rx) else { panic!() };
+        assert_eq!((r["subscription"]["sender_id"].as_str(), r["subscription"]["active"].as_bool()), (Some(sender), Some(true)));
+        // master_enable false stops it.
+        rx::patch(&rx, &staged, r#"{"master_enable": false, "activation": {"mode": "activate_immediate"}}"#, &m).unwrap();
+        assert_eq!(m.calls.lock().unwrap().last().unwrap().1, None);
+        // Refused: another path, an unknown receiver, a bad body.
+        assert_eq!(rx::patch(&rx, &format!("/x-nmos/connection/v1.1/single/receivers/{id}/active"), "{}", &m).unwrap_err().0, 405);
+        assert_eq!(rx::patch(&rx, "/x-nmos/connection/v1.1/single/receivers/nope/staged", "{}", &m).unwrap_err().0, 404);
+        assert_eq!(rx::patch(&rx, &staged, "[]", &m).unwrap_err().0, 400);
+    }
+
+    /// Only full and lab take a PATCH from the network.
+    #[test]
+    fn only_full_and_lab_write() {
+        use wbs_common::profile::Profile;
+        assert_eq!(Profile::ALL.iter().filter(|p| rx::writable(**p)).collect::<Vec<_>>(), [&Profile::Full, &Profile::Lab]);
     }
 }

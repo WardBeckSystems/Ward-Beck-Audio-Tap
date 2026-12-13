@@ -615,7 +615,7 @@ fn devices_of(wrapped: &[Wrapped], rtsp: Option<u16>, nmos_live: bool) -> Vec<wb
         writes: Vec::new(),
         reads: Vec::new(),
         endpoints: vec!["/api/discovery#nmos".into()],
-        extra: json!({"port": nmos::port(), "streams": on_nmos, "api": "IS-04 v1.3 (read-only) + IS-05 transport files"}),
+        extra: json!({"port": nmos::port(), "streams": on_nmos, "api": "IS-04 v1.3 + IS-05 (transport files; RX 1-16 connect in full and lab)"}),
     });
     v
 }

@@ -85,7 +85,7 @@ pub(crate) fn console() -> Console {
 /// Sets the resource's version: the time when its JSON last changed.
 ///
 /// Why: a changed route then posts only its receiver again, not the whole console.
-fn stamped(mut d: Value) -> Value {
+pub(super) fn stamped(mut d: Value) -> Value {
     static SEEN: OnceLock<Mutex<HashMap<String, (u64, String)>>> = OnceLock::new();
     let mut h = DefaultHasher::new();
     d.to_string().hash(&mut h);

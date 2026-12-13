@@ -9,7 +9,7 @@
 //! Peer-to-peer mode: there is no registry, so the node is advertised as _nmos-node._tcp. AMWA nmos-testing
 //! (IS-04-01) checked both modes. nmos.rs starts `registrar` and `browse_registries`; lib.rs calls `advertise`.
 
-use super::{console, host, node_id, resources, serving, HEARTBEAT, NODE_MDNS, NODE_TYPE, REGISTERED};
+use super::{console, host, node_id, receivers, resources, serving, HEARTBEAT, NODE_MDNS, NODE_TYPE, REGISTERED};
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -83,9 +83,10 @@ pub(super) fn registrar() {
         }
         let on = crate::nmos_on();
         let con = console();
+        let rxs = receivers(wbs_plugin::services::receivers());
         let quitting = wbs_common::is_shutting_down();
         // Nothing on NMOS, the Tap stops, or it is quiet (the install profile): leave the registry, stop the record.
-        if (on.is_empty() && con.is_empty()) || quitting || crate::announce_off() {
+        if (on.is_empty() && con.is_empty() && rxs.is_empty()) || quitting || crate::announce_off() {
             if let Some(url) = current.take() {
                 let _ = agent.delete(&format!("{url}/x-nmos/registration/v1.3/resource/nodes/{}", node_id())).call();
                 wbs_log::info("Discovery", &format!("NMOS node left {url}"));
@@ -145,7 +146,7 @@ pub(super) fn registrar() {
                 }
             }
         }
-        let want = resources(&on, &con);
+        let want = resources(&on, &con, &rxs);
         for (t, id, ver, data) in want.iter().filter(|_| ok) {
             if sent.get(id).map(|(_, v)| v == ver).unwrap_or(false) {
                 continue;

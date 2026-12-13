@@ -175,6 +175,20 @@ impl services::Receivers for Receivers {
     fn source_group(&self, flow_id: &str) -> Option<String> {
         crate::slot_of_flow(flow_id).or_else(|| crate::slot_of_fold(flow_id)).and_then(crate::source_group_in)
     }
+    /// Starts receiver `slot` on the stream `reference` (kind aoip), or stops it. Why: the NMOS IS-05 node connects
+    /// a receiver as POST /api/receiver does.
+    fn connect(&self, slot: &str, reference: Option<&str>, label: &str) -> Result<(), String> {
+        let i = receiver_slot(slot)?;
+        match reference {
+            Some(r) => {
+                crate::set_in(i, "aoip", r, label);
+            }
+            None => {
+                crate::stop_in(i);
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Registers the plugin, the signal path and the receivers service with the host.
@@ -233,6 +247,15 @@ mod tests {
     /// Posts `body` to `ams81_post`. Why: a short form for the tests.
     fn post(body: Value) -> Result<Value, String> {
         ams81_post(body.as_object().unwrap())
+    }
+
+    /// The IS-05 connect of the service takes only rx and the router receivers; a stop of an idle slot is fine.
+    #[test]
+    fn connect_takes_only_receivers() {
+        use services::Receivers as _;
+        assert!(Receivers.connect("rx17", None, "").unwrap_err().contains("rx1-rx16"));
+        assert!(Receivers.connect("testpoint", None, "").is_err());
+        assert_eq!(Receivers.connect("rx16", None, ""), Ok(()));
     }
 
     #[test]

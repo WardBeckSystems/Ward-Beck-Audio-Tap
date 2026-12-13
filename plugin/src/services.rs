@@ -278,6 +278,13 @@ pub trait Receivers: Send + Sync {
     fn source_group(&self, _flow_id: &str) -> Option<String> {
         None
     }
+    /// Connects the receiver `slot` (rx1 …) to the stream `reference` (an SDP, or "group:port"), or stops it (None).
+    ///
+    /// Why: an NMOS controller connects a receiver through the IS-05 node (apps/discovery, Tap #12), as
+    /// POST /api/receiver does.
+    fn connect(&self, _slot: &str, _reference: Option<&str>, _label: &str) -> Result<(), String> {
+        Err("no receivers in this build".into())
+    }
 }
 slot!(Receivers, receivers, provide_receivers, RECEIVERS, NoReceivers);
 
