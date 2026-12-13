@@ -148,3 +148,12 @@
 [submodule "modules/Leveler.WBSps.ca"]
 	path = modules/Leveler.WBSps.ca
 	url = https://github.com/WardBeckSystems/Leveler.WBSps.ca.git
+[submodule "modules/Graphic-EQ.WBSps.ca"]
+	path = modules/Graphic-EQ.WBSps.ca
+	url = https://github.com/WardBeckSystems/Graphic-EQ.WBSps.ca.git
+[submodule "modules/Crossover.WBSps.ca"]
+	path = modules/Crossover.WBSps.ca
+	url = https://github.com/WardBeckSystems/Crossover.WBSps.ca.git
+[submodule "modules/FIR-Filter.WBSps.ca"]
+	path = modules/FIR-Filter.WBSps.ca
+	url = https://github.com/WardBeckSystems/FIR-Filter.WBSps.ca.git
