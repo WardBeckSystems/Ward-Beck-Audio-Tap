@@ -9,3 +9,5 @@ publish.workspace = true
 [dependencies]
 wbs-log.workspace = true
 serde_json.workspace = true
+# malloc_trim and mallinfo2 (glibc): the heap trim of src/heap.rs (Ward-Beck-Audio-Tap#20)
+libc.workspace = true

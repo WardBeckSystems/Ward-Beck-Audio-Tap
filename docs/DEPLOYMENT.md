@@ -155,6 +155,7 @@ that this table does not name. A variable set in the environment wins over `tap.
 | `WBS_HTTP_WORKERS` | 4 × cores, 8 to 64 | HTTP worker threads. |
 | `WBS_HTTP_STREAMS` | `64` | Open streams (meters, flows) at the same time. |
 | `WBS_IDLE_SECS` | `20` | Seconds after the last request before the Tap sleeps; `0` never sleeps. |
+| `WBS_HEAP_TRIM_MB` | `64` | Linux (glibc): when malloc holds this many MB of freed memory, the `heap-trim` thread gives it back to the OS (`malloc_trim`, each 10 s); `0` turns it off (Ward-Beck-Audio-Tap#20). |
 | `WBS_CLIENT_TIMEOUT` | `12` | Safety stop: the test tone and Bit Spitter stop when no browser has checked in for this many seconds (`0` disables). Scripts keep a tone alive with `POST /api/heartbeat`. |
 | `WBS_DRY_RUN` | `0` | `1` changes nothing in the live audio graph and announces nothing, for a second Tap beside a running one. |
 | `WBS_LOG_FILE` | per OS | The log file. The saved settings of the modules (`*.json`) are beside it. |

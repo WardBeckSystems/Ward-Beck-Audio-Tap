@@ -22,6 +22,9 @@ pub mod pactl;
 /// The install profile and its gates (listen / local / full / lab), `tap.json`, `--profile`, `WBS_PROFILE`.
 pub mod profile;
 
+/// The heap of the process: malloc_trim of the freed memory that glibc keeps, `heap-trim` thread (Tap #20).
+pub mod heap;
+
 /// The named thread (`spawn_named`): each thread starts with a name `<module>-<job>`, for the CM444 SPREAD.
 pub mod thread;
 
