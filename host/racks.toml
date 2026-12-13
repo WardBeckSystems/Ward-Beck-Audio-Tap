@@ -60,6 +60,8 @@ cld = ["wbs-cld"]
 p160 = ["wbs-pods"]
 faders = ["wbs-faders"]
 a566 = ["wbs-a566"]
+# the M826 MATRIX MIXER (XTM#131)
+matrix = ["wbs-m826"]
 # PLACEMENT
 stage = ["wbs-stage"]
 venues = ["wbs-venues"]

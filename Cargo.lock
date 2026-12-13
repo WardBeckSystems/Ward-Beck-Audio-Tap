@@ -3321,6 +3321,7 @@ dependencies = [
  "wbs-log",
  "wbs-logic",
  "wbs-ltc",
+ "wbs-m826",
  "wbs-microcom",
  "wbs-midi",
  "wbs-mxl",
@@ -3918,6 +3919,18 @@ version = "26.12.12"
 [[package]]
 name = "wbs-m467"
 version = "26.12.12"
+
+[[package]]
+name = "wbs-m826"
+version = "26.12.12"
+dependencies = [
+ "serde_json",
+ "wbs-log",
+ "wbs-mxl",
+ "wbs-plugin",
+ "wbs-plugin-build",
+ "wbs-rackio",
+]
 
 [[package]]
 name = "wbs-microcom"

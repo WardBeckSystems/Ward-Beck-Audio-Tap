@@ -78,6 +78,8 @@ wbs-mxl-explorer.workspace = true
 wbs-webrtc.workspace = true
 # M429 CODEC LINK: MP3 / AAC / Opus to and from one far address, after WEB RTC (Codec-Link.WBSps.ca)
 wbs-codec.workspace = true
+# M826 MATRIX MIXER: 16 × 16 flows, mix-minus feeds and press feeds, beside the A566 (Matrix-Mixer.WBSps.ca)
+wbs-m826.workspace = true
 wbs-bluetooth.workspace = true
 wbs-microcom.workspace = true
 wbs-cbc.workspace = true

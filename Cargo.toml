@@ -40,6 +40,7 @@ members = [
     "modules/MXL-Explorer.WBSps.ca/rust",
     "modules/WebRTC.WBSps.ca/rust",
     "modules/Codec-Link.WBSps.ca/rust",
+    "modules/Matrix-Mixer.WBSps.ca/rust",
 ]
 # Submodule crates keep their own workspaces and tests.
 # MXL-SDK: the official MXL SDK (github.com/dmf-mxl/mxl), kept as it is; apps/mxl-sdk uses its Rust bindings.
@@ -157,6 +158,8 @@ wbs-mxl-explorer = { path = "modules/MXL-Explorer.WBSps.ca/rust" }
 wbs-webrtc = { path = "modules/WebRTC.WBSps.ca/rust" }
 # M429 CODEC LINK: MP3 / AAC / Opus over RTP or HTTP to one far address (Codec-Link.WBSps.ca, XTM#123)
 wbs-codec = { path = "modules/Codec-Link.WBSps.ca/rust" }
+# M826 MATRIX MIXER: 16 MXL flows in × 16 out, crosspoint ON / LEVEL / DELAY, mix-minus (Matrix-Mixer.WBSps.ca, XTM#131)
+wbs-m826 = { path = "modules/Matrix-Mixer.WBSps.ca/rust" }
 wbs-is04 = { path = "modules/NMOS-IS-04.WBSps.ca/rust" }
 wbs-is05 = { path = "modules/NMOS-IS-05.WBSps.ca/rust" }
 wbs-is07 = { path = "modules/NMOS-IS-07.WBSps.ca/rust" }
