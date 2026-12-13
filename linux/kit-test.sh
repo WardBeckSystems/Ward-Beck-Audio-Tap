@@ -24,7 +24,9 @@
 # not list the Tap. With TEST MODE off the Tap holds its test flows: step 6 checks none runs and step 7 is skipped.
 #
 # Exit status: 0 when every step passed, 1 otherwise. A report is written to
-# ~/.local/state/ward-beck-audio-tap/kit-test-<time>.txt: send it with anything that got stuck.
+# ~/.local/state/ward-beck-audio-tap/kit-test-<time>.txt: send it with anything that got stuck. The report names the
+# OS, the Tap version, the browser and each step's own time, and (with a person) ends with "where did you get stuck?".
+# It writes your home folder as ~. It holds the computer's network address and the NMOS node name (often the host name).
 set -uo pipefail
 
 CHECK=0; INSTALL=1; NIGHTLY=0; PORT=8467; KEEP=0; PROFILE_ARG=""
@@ -36,7 +38,7 @@ for a in "$@"; do
     --keep) KEEP=1 ;;
     --port=*) PORT="${a#--port=}" ;;
     --profile=*) PROFILE_ARG="${a#--profile=}" ;;
-    -h|--help) sed -n '3,31p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '3,29p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $a (see --help)"; exit 2 ;;
   esac
 done
@@ -51,17 +53,37 @@ T0=$(date +%s)
 PASS=0; FAIL=0
 
 if [ -t 1 ]; then G=$'\e[32m'; R=$'\e[31m'; Y=$'\e[33m'; B=$'\e[1m'; N=$'\e[0m'; else G=; R=; Y=; B=; N=; fi
-log() { printf '%s\n' "$*" >> "$REPORT"; }
+# Why: the report goes to people outside the team, so the home folder (it holds the user name) is written as ~.
+log() { local l="$*"; printf '%s\n' "${l//$HOME/\~}" >> "$REPORT"; }
 el() { echo $(( $(date +%s) - T0 )); }
 ok() { PASS=$((PASS+1)); printf '  %s✔%s %s\n' "$G" "$N" "$1"; log "PASS $(el)s $1"; }
 no() { FAIL=$((FAIL+1)); printf '  %s✘%s %s\n' "$R" "$N" "$1"; [ -n "${2:-}" ] && printf '    %s%s%s\n' "$Y" "$2" "$N"; log "FAIL $(el)s $1${2:+ :: $2}"; }
 skip() { printf '  %s–%s %s\n' "$Y" "$N" "$1"; log "SKIP $(el)s $1"; }
-step() { printf '\n%s%s%s  %s(%ss)%s\n' "$B" "$1" "$N" "$Y" "$(el)" "$N"; log "-- $1 at $(el)s"; }
+# Why: each report must show which step took the time, not only the time since the start.
+STEP=""; STEP_T=0
+step_end() { [ -n "$STEP" ] && log "-- $STEP took $(( $(el) - STEP_T ))s"; STEP=""; }
+step() { step_end; STEP="$1"; STEP_T=$(el); printf '\n%s%s%s  %s(%ss)%s\n' "$B" "$1" "$N" "$Y" "$(el)" "$N"; log "-- $1 at $(el)s"; }
 ask() {  # ask "question" → 0 yes / 1 no; a person's answer is part of the report
   [ "$CHECK" = 1 ] && return 0
   local r; read -r -p "  ? $1 [y/n] " r </dev/tty
   log "ASK $(el)s $1 → $r"
   [[ "$r" =~ ^[Yy] ]]
+}
+# Why: where a person got stuck is the one thing the script cannot see; the answer goes into the report as it is typed.
+tell() {  # tell "question" → free text into the report (no question in --check)
+  [ "$CHECK" = 1 ] && return 0
+  local r; read -r -p "  ? $1 " r </dev/tty
+  log "TELL $(el)s $1 → ${r:-(nothing)}"
+}
+# Why: each report must describe the machine it ran on: the OS by name, and the browser the person used.
+os_name() { (. /etc/os-release 2>/dev/null && printf '%s' "${PRETTY_NAME:-$NAME}") || uname -s; }
+browser() {
+  local d v b
+  d=$(xdg-settings get default-web-browser 2>/dev/null)
+  for b in google-chrome google-chrome-stable chromium chromium-browser microsoft-edge brave-browser firefox; do
+    command -v "$b" >/dev/null 2>&1 && { v=$("$b" --version 2>/dev/null | head -1 | sed "s/ *$//"); break; }
+  done
+  printf '%s' "${d:-default unknown}${v:+ · $v}"
 }
 need() { command -v "$1" >/dev/null 2>&1 || { echo "needs $1"; exit 2; }; }
 need curl; need python3
@@ -70,6 +92,8 @@ post() { curl -fsS -m 30 -H 'Content-Type: application/json' -d "$2" "$TAP$1"; }
 py() { python3 -I -c "$@"; }
 
 log "Ward-Beck Audio Tap · IP Plant Kit install test · $(date -Is) · $(uname -srm) · check=$CHECK install=$INSTALL"
+log "OS $(os_name)"
+log "BROWSER $(browser)"
 echo "${B}Ward-Beck Audio Tap · IP Plant Kit install test${N}  (report: $REPORT)"
 
 # ---- 1 download, 2 install ---------------------------------------------------------------------
@@ -103,6 +127,7 @@ for _ in $(seq 1 30); do get /api/status 5 >/dev/null 2>&1 && { UP=1; break; }; 
 if [ "$UP" = 1 ]; then
   VER=$(get /api/diagnostics 10 2>/dev/null | py 'import json,sys;d=json.load(sys.stdin);t=d.get("tap",{});print(t.get("version","?"),t.get("os","?"),t.get("arch","?"))' 2>/dev/null)
   ok "Tap answers on $TAP ${VER:+($VER)}"
+  if [ "$NIGHTLY" = 1 ]; then log "TAP ${VER:-version unknown} (nightly)"; else log "TAP ${VER:-version unknown}"; fi
   # the profile decides what the later steps expect (no /api/profile: an older Tap, everything on)
   read -r PROF TMODE ANNOUNCE <<<"$(get /api/profile 10 2>/dev/null | py '
 import json,sys
@@ -221,7 +246,7 @@ while time.time()<end:
   except socket.timeout: continue
   if b'c=IN IP4 $TXIP' in b: print('yes'); break
 " 2>/dev/null)
-  if [ "$SAP" = yes ]; then ok "its SAP announcement is on the network (239.255.255.255:9875)"; else no "no SAP announcement for $TXIP heard in 35 s" "a firewall may block UDP 9875, or SAP is off for this sender"; fi
+  if [ "$SAP" = yes ]; then ok "its SAP announcement is on the network (239.255.255.255:9875)"; else no "no SAP announcement for $TXIP heard in 35 s" "a firewall may block UDP 9875, or SAP is off for this sender (no multicast on your network: see kit.html#network)"; fi
 fi
 
 # ---- 7 playback: an AES67 receiver -------------------------------------------------------------
@@ -249,7 +274,7 @@ full=(1<<(8*w-1))
 print(n, round(20*math.log10(peak/full),1) if peak else -144)
 " 2>/dev/null)
   PK=${RX%% *}; DB=${RX#* }
-  if [ "${PK:-0}" -gt 100 ]; then ok "received $PK RTP packets in 3 s from $TXIP:$TXPORT (sent by $TXSRC)"; else no "no RTP from $TXIP:$TXPORT" "multicast is not reaching this computer: IGMP snooping, firewall, or the wrong interface"; fi
+  if [ "${PK:-0}" -gt 100 ]; then ok "received $PK RTP packets in 3 s from $TXIP:$TXPORT (sent by $TXSRC)"; else no "no RTP from $TXIP:$TXPORT" "multicast is not reaching this computer: IGMP snooping, firewall, or the wrong interface (see kit.html#network)"; fi
   if awk -v v="${DB:--144}" 'BEGIN{exit !(v>-60)}'; then ok "with audio in it: peak $DB dBFS"; else no "the packets are silent (peak ${DB:--144} dBFS)" "the sender's source has no signal"; fi
   if [ "$CHECK" = 0 ]; then
     echo "  In XTM: ROUTER → a receiver (RX) → pick \"$TXLABEL\" from Discovery, then listen on Cue/HP."
@@ -298,6 +323,8 @@ fi
 fi
 
 # ---- the end -------------------------------------------------------------------------------------
+step_end
+tell "Where did you get stuck, if anywhere? (one line, Enter for nowhere)"
 if [ -n "$STARTED" ] && [ "$KEEP" = 0 ]; then post /api/aes67 "{\"flow_id\":\"$STARTED\",\"enabled\":false}" >/dev/null 2>&1 && echo "  (switched the test sender off again)"; fi
 if [ "${SYNTH:-}" = started ] && [ "$KEEP" = 0 ]; then post /api/bitspitter/"$SIZE" '{"active":false}' >/dev/null 2>&1; fi
 T=$(el)
