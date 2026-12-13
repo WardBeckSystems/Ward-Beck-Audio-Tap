@@ -61,8 +61,8 @@ mod sender;
 mod tx;
 mod wire;
 pub use control::{
-    any_running, batch_control, batch_status, batch_would_start, control, devices, holds_awake, profile_changed, refuse_start,
-    status, stop_all, would_start,
+    any_running, batch_control, batch_status, batch_would_start, control, control_pick, devices, holds_awake, profile_changed,
+    refuse_start, status, status_pick, stop_all, would_start, Pick,
 };
 pub use info::{current_song, flow_path};
 pub use plugin::plug;

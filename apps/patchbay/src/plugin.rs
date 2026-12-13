@@ -17,35 +17,46 @@ use crate as tap;
 /// The patchbay plugin. Why: the host and the services take a type that implements their traits.
 struct Patchbay;
 
-/// Gives GET /api/status: the whole daemon in one report (the other plugins through their services).
+/// Gives GET /api/status: the whole daemon in one report (the other plugins through their services). With `only`
+/// (`?fields=sources,selected_source`), only those keys are made and sent.
 ///
-/// Why: the TAP page and the XTM read the state of the Tap with one poll.
-fn status_payload() -> Value {
-    let pipeline_data = tap::get_cached_pipeline();
+/// Why: the TAP page reads the state of the Tap with one poll. The whole report is about 800 kB, so a reader that needs
+/// two keys asks for them alone (XTM#42); a key that is not asked for is not made either.
+fn status_payload(only: Option<&[String]>) -> Value {
+    let want = |k: &str| only.is_none_or(|o| o.iter().any(|x| x == k));
+    let pipeline_data = if want("pipeline") { tap::get_cached_pipeline() } else { Value::Null };
     let _g = state_lock();
-    let mxl = services::mxl();
-    let nmos = services::nmos();
-    let nodes = nmos.nodes();
     let mut m = Map::new();
-    m.insert("physical_sink".into(), json!(tap::physical_sink()));
-    m.insert("selected_source".into(), json!(tap::selected_source()));
-    m.insert("sources".into(), Value::Array(tap::available_sources()));
-    m.insert("routes".into(), tap::routes_json());
-    m.insert("meters".into(), tap::meter_levels_json());
-    m.insert("source_meters".into(), tap::source_meters());
-    m.insert("test_tone".into(), tap::test_tone_json());
-    m.insert("bit_buddy".into(), tap::bitbuddy_json());
-    m.insert("nmos".into(), json!({"count": nodes.len(), "nodes": nodes}));
-    m.insert("aoip".into(), nmos.aoip_or_inspect());
-    m.insert("cbc_generator".into(), services::cbc().state());
-    m.insert("all_domains".into(), mxl.scan_all_domains());
-    m.insert("mxl".into(), mxl.telemetry());
-    m.insert("pipeline".into(), pipeline_data);
-    m.insert("profile".into(), wbs_common::profile::summary());
-    m.insert("tap_version".into(), json!(env!("CARGO_PKG_VERSION")));
-    m.insert("site".into(), wbs_common::site::json());
+    let mut put = |k: &str, v: &dyn Fn() -> Value| {
+        if want(k) {
+            m.insert(k.into(), v());
+        }
+    };
+    put("physical_sink", &|| json!(tap::physical_sink()));
+    put("selected_source", &|| json!(tap::selected_source()));
+    put("sources", &|| Value::Array(tap::available_sources()));
+    // The number of sources alone: with the NMOS flows of a big network the list is megabytes (7,116 sources, 2.6 MB
+    // on 2026-12-13), and the CBC check only counts them (XTM#42).
+    put("source_count", &|| json!(tap::available_sources().len()));
+    put("routes", &tap::routes_json);
+    put("meters", &tap::meter_levels_json);
+    put("source_meters", &tap::source_meters);
+    put("test_tone", &tap::test_tone_json);
+    put("bit_buddy", &tap::bitbuddy_json);
+    put("nmos", &|| {
+        let nodes = services::nmos().nodes();
+        json!({"count": nodes.len(), "nodes": nodes})
+    });
+    put("aoip", &|| services::nmos().aoip_or_inspect());
+    put("cbc_generator", &|| services::cbc().state());
+    put("all_domains", &|| services::mxl().scan_all_domains());
+    put("mxl", &|| services::mxl().telemetry());
+    put("pipeline", &|| pipeline_data.clone());
+    put("profile", &wbs_common::profile::summary);
+    put("tap_version", &|| json!(env!("CARGO_PKG_VERSION")));
+    put("site", &wbs_common::site::json);
     // The page at /tap: "xtm" (the XTM's rack) or "built-in" (Tap #14).
-    m.insert("tap_page".into(), json!(wbs_common::tap_page::source()));
+    put("tap_page", &|| json!(wbs_common::tap_page::source()));
     Value::Object(m)
 }
 
@@ -217,9 +228,9 @@ impl Plugin for Patchbay {
     /// Answers the patchbay's GETs: /api/status, /api/version, /api/bitbuddy and /api/test_tone. Others: None.
     ///
     /// Why: the faces poll the state of the Tap and of the generators.
-    fn get(&self, path: &str, _query: &str) -> Option<RouteResult> {
+    fn get(&self, path: &str, query: &str) -> Option<RouteResult> {
         Some(Ok(match path {
-            "/api/status" => json_reply(&status_payload()),
+            "/api/status" => json_reply(&status_payload(wbs_plugin::reply::qs_list(query, "fields").as_deref())),
             // Fast (not the whole /api/status): the XTM compares its own build with the site that this Tap carries.
             "/api/version" => json_reply(&version_payload()),
             "/api/bitbuddy" => {
@@ -298,5 +309,16 @@ mod tests {
         assert_eq!(v["tap_version"], env!("CARGO_PKG_VERSION"));
         assert!(v.get("site").is_some(), "site: an object or null");
         assert_eq!(v.as_object().unwrap().len(), 2);
+    }
+
+    /// ?fields= gives only the keys asked for (XTM#42: a reader of two keys does not get 800 kB).
+    #[test]
+    fn fields_give_only_the_keys_asked_for() {
+        let only = ["tap_version".to_string(), "tap_page".to_string(), "nope".to_string()];
+        let v = super::status_payload(Some(&only));
+        let mut keys: Vec<&String> = v.as_object().unwrap().keys().collect();
+        keys.sort();
+        assert_eq!(keys, ["tap_page", "tap_version"]);
+        assert_eq!(v["tap_version"], env!("CARGO_PKG_VERSION"));
     }
 }

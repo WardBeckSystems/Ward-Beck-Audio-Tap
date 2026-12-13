@@ -173,12 +173,32 @@ impl Tx {
         sdp(&s.id, &s.flow, s.engine, &self.name, self.version, self.group, s.channels, s.sample_rate, s.frames, &refclk(services::aoip().ptp_leader()), info)
     }
 
-    /// Gives the status of the transmitter as JSON. Why: GET /api/aes67.
-    pub(crate) fn json(&self) -> Value {
+    /// Gives the status of the transmitter as JSON: all its keys, or only `fields` (flow_id is always in it).
+    ///
+    /// Why: GET /api/aes67. The SDP and the path are 70 % of the answer and cost the most to make, so they are made
+    /// only when they are asked for (XTM#42).
+    pub(crate) fn json(&self, fields: Option<&[String]>) -> Value {
+        let want = |k: &str| fields.is_none_or(|f| k == "flow_id" || f.iter().any(|x| x == k));
+        let mut v = self.json_core();
+        if want("sdp") || want("path") {
+            let (sdp_text, path_text) = self.described();
+            v["sdp"] = json!(sdp_text);
+            // The signal path, source to wire (wbs_plugin::path), the steps joined by " → ".
+            v["path"] = json!(path_text);
+        }
+        if fields.is_some() {
+            if let Some(o) = v.as_object_mut() {
+                o.retain(|k, _| want(k));
+            }
+        }
+        v
+    }
+
+    /// Gives every key of the status but the SDP and the path. Why: `json` adds those two only when asked.
+    fn json_core(&self) -> Value {
         let on = self.running.load(Ordering::Acquire);
         let s = &self.spec;
         let native = s.index % GST_OFFSET;
-        let (sdp_text, path_text) = self.described();
         json!({
             "flow_id": s.id,
             "label": s.label,
@@ -214,9 +234,6 @@ impl Tx {
             "rate_ppm": ((f64::from_bits(self.rate.load(Ordering::Relaxed)) - 1.0) * 1e6).round() as i64,
             "started_at": self.started_at,
             "error": self.error.lock().unwrap().clone(),
-            "sdp": sdp_text,
-            // The signal path, source to wire (wbs_plugin::path), the steps joined by " → ".
-            "path": path_text,
         })
     }
 }

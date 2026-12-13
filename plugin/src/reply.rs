@@ -73,6 +73,13 @@ pub fn qs_first(query: &str, key: &str) -> Option<String> {
     None
 }
 
+/// Gives the comma list of `key` (`?fields=a,b`): each name trimmed, the empty ones left out. None: no such key.
+///
+/// Why: a reader asks a big answer for only the parts that it reads (XTM#42: /api/status, /api/aes67).
+pub fn qs_list(query: &str, key: &str) -> Option<Vec<String>> {
+    qs_first(query, key).map(|v| v.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect())
+}
+
 /// Gives int(qs[key]) or `default`. Err for a value that is not an int (the Python raised).
 /// Why: the routes read numbers from the query with the Python semantics.
 pub fn qs_int(query: &str, key: &str, default: i64) -> Result<i64, String> {

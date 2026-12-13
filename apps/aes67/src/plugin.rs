@@ -29,10 +29,11 @@ impl Plugin for Aes67 {
         wbs_common::profile::on_change(crate::profile_changed);
         crate::autostart();
     }
-    /// Serves GET /api/aes67 and /api/batch. Why: the XTM shows the transmitters.
-    fn get(&self, path: &str, _query: &str) -> Option<RouteResult> {
+    /// Serves GET /api/aes67 (`?fields=…&flow=…`: only those keys and transmitters) and /api/batch. Why: the XTM shows
+    /// the transmitters.
+    fn get(&self, path: &str, query: &str) -> Option<RouteResult> {
         match path {
-            "/api/aes67" => Some(Ok(json_reply(&crate::status()))),
+            "/api/aes67" => Some(Ok(json_reply(&crate::status_pick(&crate::Pick::from_query(query))))),
             // The Bit Spitter batch: its synths and its transmitters together.
             "/api/batch" => Some(Ok(json_reply(&crate::batch_status()))),
             _ => None,
@@ -49,7 +50,8 @@ impl Plugin for Aes67 {
                 if let Some(why) = crate::refuse_start(&m) {
                     return Ok(refused(&why));
                 }
-                Ok(json_reply(&crate::control(&m)?))
+                // "fields" / "flow" in the body: the answer carries only those (XTM#42).
+                Ok(json_reply(&crate::control_pick(&m, &crate::Pick::from_body(&m))?))
             })()),
             "/api/batch" => Some(loads_obj(body).map(|m| {
                 // The batch is a test rig: TEST MODE holds it too.
@@ -181,5 +183,41 @@ mod tests {
         assert!(st["refused"].is_null(), "the other transmitters can start");
         assert_eq!(crate::batch_status()["refused"], profile::TEST_MODE_OFF);
         assert!(!crate::any_running(), "nothing sent");
+    }
+    /// Gives the JSON of a 200 answer. Why: the pick tests read the body.
+    fn body(r: Option<RouteResult>) -> serde_json::Value {
+        match r {
+            Some(Ok(Reply::Json(200, b))) => serde_json::from_slice(&b).unwrap(),
+            _ => panic!("200 expected"),
+        }
+    }
+
+    /// Checks that `fields` and `flow` give only those keys and transmitters, on GET and in a POST answer, and that the
+    /// TX-8's six keys of every transmitter are a small answer. Why: XTM#42 (the TX-8 polled 330 kB each second).
+    #[test]
+    fn fields_and_flow_pick_a_small_answer() {
+        let _g = profile::serial();
+        profile::set_unsaved(Profile::Full);
+        let whole = serde_json::to_vec(&body(Aes67.get("/api/aes67", ""))).unwrap().len();
+        let tx8 = body(Aes67.get("/api/aes67", "fields=flow_id,by_id,name,label,running,error"));
+        let list = tx8["transmitters"].as_array().unwrap();
+        assert_eq!(list.len(), crate::status()["transmitters"].as_array().unwrap().len(), "every transmitter");
+        let mut keys: Vec<&String> = list[0].as_object().unwrap().keys().collect();
+        keys.sort();
+        assert_eq!(keys, ["by_id", "error", "flow_id", "label", "name", "running"]);
+        assert!(tx8.get("ptp_leader").is_some(), "the top keys stay");
+        let small = serde_json::to_vec(&tx8).unwrap().len();
+        assert!(small * 5 < whole, "{small} bytes is not much smaller than {whole}");
+
+        let one = body(Aes67.get("/api/aes67", "fields=sdp&flow=wbs-network-ams81"));
+        let one = one["transmitters"].as_array().unwrap();
+        assert_eq!(one.len(), 1);
+        assert_eq!(one[0]["flow_id"], "wbs-network-ams81", "flow_id is always in it");
+        assert!(one[0]["sdp"].as_str().unwrap().starts_with("v=0"));
+        assert!(one[0].get("path").is_none());
+
+        let b = r#"{"flow_id": "wbs-network-ams81", "enabled": false, "fields": ["running"], "flow": "wbs-network-ams81"}"#;
+        let a = body(Aes67.post("/api/aes67", b));
+        assert_eq!(a["transmitters"], serde_json::json!([{"flow_id": "wbs-network-ams81", "running": false}]));
     }
 }

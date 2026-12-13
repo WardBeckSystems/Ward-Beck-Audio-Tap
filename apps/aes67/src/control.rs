@@ -47,14 +47,57 @@ pub fn devices() -> Vec<wbs_plugin::Device> {
         .collect()
 }
 
+/// What a reader asks of the status: only these transmitter keys, only these transmitters. None: all of them.
+///
+/// Why: the whole status is about 330 kB (120 transmitters with their SDPs); the TX-8 polls it each second and reads
+/// six keys (XTM#42). `?fields=flow_id,running&flow=a,b` on GET, `"fields"` and `"flow"` in a POST body.
+#[derive(Default, Debug, PartialEq)]
+pub struct Pick {
+    pub fields: Option<Vec<String>>,
+    pub flows: Option<Vec<String>>,
+}
+
+impl Pick {
+    /// Reads `fields` and `flow` from a query. Why: GET /api/aes67.
+    pub fn from_query(query: &str) -> Pick {
+        Pick { fields: wbs_plugin::reply::qs_list(query, "fields"), flows: wbs_plugin::reply::qs_list(query, "flow") }
+    }
+
+    /// Reads `fields` and `flow` from a POST body: a comma list or a list of strings. Why: the answer of a POST.
+    pub fn from_body(body: &serde_json::Map<String, Value>) -> Pick {
+        let list = |k: &str| -> Option<Vec<String>> {
+            match body.get(k)? {
+                Value::String(s) => Some(s.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect()),
+                Value::Array(a) => Some(a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()),
+                _ => None,
+            }
+        };
+        Pick { fields: list("fields"), flows: list("flow") }
+    }
+}
+
 /// Gives the status of all transmitters, the PTP leader, the announce state and GStreamer. Adopts the new
 /// on-demand flows first.
 ///
 /// Why: GET /api/aes67 and the reply of each POST.
 pub fn status() -> Value {
+    status_pick(&Pick::default())
+}
+
+/// Gives the status with only the transmitters and keys of `pick`. The top keys are always all there (they are small).
+///
+/// Why: a reader that needs a few keys asks for them alone (XTM#42).
+pub fn status_pick(pick: &Pick) -> Value {
     let leader = services::aoip().ptp_leader();
     let mut st = state().lock().unwrap();
     adopt(&mut st);
+    let fields = pick.fields.as_deref();
+    let txs: Vec<Value> = st
+        .txs
+        .iter()
+        .filter(|t| pick.flows.as_ref().is_none_or(|f| f.iter().any(|x| x == t.id())))
+        .map(|t| t.json(fields))
+        .collect();
     json!({
         // The PTP leader that the SDPs name (ts-refclk), or null: the Tap hears no PTP.
         "ptp_leader": leader.map(|(gm, domain)| json!({"identity": gm.to_uppercase().replace(':', "-"), "domain": domain})),
@@ -69,7 +112,7 @@ pub fn status() -> Value {
         "rtsp_port": RTSP.get().copied().flatten(),
         // The ipMXL-67-30-gst streamer: is GStreamer installed (the twins need it)?
         "ipmxl": services::ipmxl().status(),
-        "transmitters": st.txs.iter().map(|t| t.json()).collect::<Vec<_>>(),
+        "transmitters": txs,
     })
 }
 
@@ -257,6 +300,17 @@ pub fn batch_would_start(body: &serde_json::Map<String, Value>) -> bool {
 /// Why: the XTM switches, renames and impairs the transmitters. Without "enabled", "name" or "quality", the
 /// transmitter toggles. An empty (or null) name sets the default name.
 pub fn control(body: &serde_json::Map<String, Value>) -> Result<Value, String> {
+    control_pick(body, &Pick::default())
+}
+
+/// Does `control` and gives the status with only what `pick` asks for. Why: the POST of a TX-8 key reads six keys.
+pub fn control_pick(body: &serde_json::Map<String, Value>, pick: &Pick) -> Result<Value, String> {
+    apply(body)?;
+    Ok(status_pick(pick))
+}
+
+/// Does the change of a control body (see `control`). Why: `control` and `control_pick` give different answers.
+fn apply(body: &serde_json::Map<String, Value>) -> Result<(), String> {
     if let Some(m) = body.get("tapes") {
         let m = m.as_object().ok_or("tapes: {flow: {text, col}}")?;
         let mut t = tapes().lock().unwrap();
@@ -268,7 +322,7 @@ pub fn control(body: &serde_json::Map<String, Value>) -> Result<Value, String> {
         }
         if !body.contains_key("flow_id") && !body.contains_key("all") && !body.contains_key("routed_from") {
             drop(t);
-            return Ok(status());
+            return Ok(());
         }
     }
     if let Some(m) = body.get("routed_from") {
@@ -288,7 +342,7 @@ pub fn control(body: &serde_json::Map<String, Value>) -> Result<Value, String> {
         }
         if !body.contains_key("flow_id") && !body.contains_key("all") {
             drop(r);
-            return Ok(status());
+            return Ok(());
         }
     }
     {
@@ -347,7 +401,7 @@ pub fn control(body: &serde_json::Map<String, Value>) -> Result<Value, String> {
             }
         }
     }
-    Ok(status())
+    Ok(())
 }
 
 /// Gives the state of the batch: its synths (mxl) and its transmitters, in table order. Why: GET /api/batch.
