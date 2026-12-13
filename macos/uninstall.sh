@@ -8,7 +8,9 @@ PURGE=0
 LABEL="ca.ward-beck.audio-tap"
 launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
 rm -f "$HOME/Library/LaunchAgents/$LABEL.plist"
-/usr/libexec/ApplicationFirewall/socketfilterfw --remove "$HOME/Library/Application Support/Ward-Beck/Audio Tap/ward-beck-audio-tab" >/dev/null 2>&1 || sudo -n /usr/libexec/ApplicationFirewall/socketfilterfw --remove "$HOME/Library/Application Support/Ward-Beck/Audio Tap/ward-beck-audio-tab" >/dev/null 2>&1 || true
+for b in ward-beck-audio-tap ward-beck-audio-tab; do
+  /usr/libexec/ApplicationFirewall/socketfilterfw --remove "$HOME/Library/Application Support/Ward-Beck/Audio Tap/$b" >/dev/null 2>&1 || sudo -n /usr/libexec/ApplicationFirewall/socketfilterfw --remove "$HOME/Library/Application Support/Ward-Beck/Audio Tap/$b" >/dev/null 2>&1 || true
+done
 for b in com.google.Chrome com.microsoft.Edge com.brave.Browser; do
   sudo -n defaults delete "/Library/Managed Preferences/$b" LocalNetworkAccessAllowedForUrls 2>/dev/null || true
 done

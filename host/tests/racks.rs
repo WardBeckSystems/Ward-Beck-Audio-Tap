@@ -81,7 +81,7 @@ fn start() -> (Tap, u16) {
         std::fs::create_dir_all(dir.join(d)).unwrap();
     }
     use std::os::unix::process::CommandExt;
-    let child = Command::new(env!("CARGO_BIN_EXE_ward-beck-audio-tab"))
+    let child = Command::new(env!("CARGO_BIN_EXE_ward-beck-audio-tap"))
         .arg("--headless")
         .env("WBS_PROCESSES", "racks")
         .env("WBS_PORT", port.to_string())

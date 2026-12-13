@@ -1,8 +1,8 @@
 {
-  "name": "ward-beck-audio-tab",
+  "name": "ward-beck-audio-tap",
   "version": "2.2.6",
-  "description": "Ward-Beck Audio Tab — Virtual Audio Patchbay & Test Point Controller Daemon for Linux",
-  "main": "target/release/ward-beck-audio-tab",
+  "description": "Ward-Beck Audio Tap — Virtual Audio Patchbay & Test Point Controller Daemon for Linux",
+  "main": "target/release/ward-beck-audio-tap",
   "scripts": {
     "build": "cargo build --release",
     "start": "./run.sh",
@@ -14,7 +14,7 @@
   },
   "keywords": [
     "audio-loopback",
-    "audio-tab",
+    "audio-tap",
     "broadcast",
     "mxl",
     "pipewire",

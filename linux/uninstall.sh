@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-# Uninstaller for Ward-Beck Audio Tab.
-#   ward-beck-audio-tab-uninstall           removes the Tap and its firewall rules (every profile's); tap.json stays
-#   ward-beck-audio-tab-uninstall --purge   the same, and tap.json too (profile, TEST MODE, SNMP choice)
+# Uninstaller for Ward-Beck Audio Tap.
+#   ward-beck-audio-tap-uninstall           removes the Tap and its firewall rules (every profile's); tap.json stays
+#   ward-beck-audio-tap-uninstall --purge   the same, and tap.json too (profile, TEST MODE, SNMP choice)
 
 set -euo pipefail
 
@@ -19,20 +19,25 @@ BIN_DIR="$HOME/.local/bin"
 SERVICE_DIR="$HOME/.config/systemd/user"
 
 echo "===================================================================="
-echo " Uninstalling Ward-Beck Audio Tab"
+echo " Uninstalling Ward-Beck Audio Tap"
 echo "===================================================================="
 
-# 1. Stop service and abandon virtual buses
-if systemctl --user is-active --quiet ward-beck-audio-tab.service 2>/dev/null; then
-    echo "Stopping systemd service..."
-    systemctl --user stop ward-beck-audio-tab.service
-fi
-systemctl --user disable ward-beck-audio-tab.service 2>/dev/null || true
+# 1. Stop service and abandon virtual buses (the old name ward-beck-audio-tab too, until 2026-12-13)
+for unit in ward-beck-audio-tap ward-beck-audio-tab; do
+  if systemctl --user is-active --quiet "$unit.service" 2>/dev/null; then
+    echo "Stopping systemd service $unit..."
+    systemctl --user stop "$unit.service"
+  fi
+  systemctl --user disable "$unit.service" 2>/dev/null || true
+done
 
 # 2. Run teardown to restore hardware sink
-if [ -x "$BIN_DIR/ward-beck-audio-tab" ]; then
-    "$BIN_DIR/ward-beck-audio-tab" --abandon 2>/dev/null || true
-fi
+for b in ward-beck-audio-tap ward-beck-audio-tab; do
+  if [ -x "$BIN_DIR/$b" ]; then
+    "$BIN_DIR/$b" --abandon 2>/dev/null || true
+    break
+  fi
+done
 
 # Browser policy + firewall rules from the install (sudo; skipped without it)
 for d in /etc/opt/chrome /etc/chromium /etc/chromium-browser /etc/brave /etc/opt/edge; do
@@ -57,12 +62,12 @@ fi
 
 # 3. Remove files (the XTM site and its drop-in too; the logs in ~/.local/state stay)
 DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/ward-beck-audio-tap"
-rm -f "$BIN_DIR/ward-beck-audio-tab" "$BIN_DIR/ward-beck-audio-tab-uninstall"
-rm -f "$SERVICE_DIR/ward-beck-audio-tab.service"
+rm -f "$BIN_DIR/ward-beck-audio-tap" "$BIN_DIR/ward-beck-audio-tap-uninstall" "$BIN_DIR/ward-beck-audio-tab" "$BIN_DIR/ward-beck-audio-tab-uninstall"
+rm -f "$SERVICE_DIR/ward-beck-audio-tap.service" "$SERVICE_DIR/ward-beck-audio-tab.service"
 # the XTM audio bridge, if the installer put it there
 systemctl --user disable --now xtm-audio-bridge.service 2>/dev/null || true
 rm -f "$SERVICE_DIR/xtm-audio-bridge.service"
-rm -rf "$DATA_DIR/site" "$DATA_DIR/site.new" "$DATA_DIR/site.prev" "$DATA_DIR/lab" "$SERVICE_DIR/ward-beck-audio-tab.service.d"
+rm -rf "$DATA_DIR/site" "$DATA_DIR/site.new" "$DATA_DIR/site.prev" "$DATA_DIR/lab" "$SERVICE_DIR/ward-beck-audio-tap.service.d" "$SERVICE_DIR/ward-beck-audio-tab.service.d"
 rmdir "$DATA_DIR" 2>/dev/null || true
 TAP_JSON="${XDG_CONFIG_HOME:-$HOME/.config}/ward-beck-audio-tap/tap.json"
 if [ "$PURGE" = 1 ]; then
@@ -73,5 +78,5 @@ elif [ -f "$TAP_JSON" ]; then
 fi
 systemctl --user daemon-reload 2>/dev/null || true
 
-echo "✔ Ward-Beck Audio Tab uninstalled and hardware audio restored."
+echo "✔ Ward-Beck Audio Tap uninstalled and hardware audio restored."
 echo "===================================================================="

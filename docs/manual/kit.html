@@ -68,7 +68,7 @@ bash kit-test.sh --check --install   # download and install first, then the same
   <h2 id="stuck">If a step fails</h2>
   <div class="tablewrap card"><table>
     <tr><th>Step</th><th>Usually</th></tr>
-    <tr><td>3</td><td><code>systemctl --user status ward-beck-audio-tab</code> and <code>journalctl --user -u ward-beck-audio-tab -n 50</code> say why the service stopped.</td></tr>
+    <tr><td>3</td><td><code>systemctl --user status ward-beck-audio-tap</code> and <code>journalctl --user -u ward-beck-audio-tap -n 50</code> say why the service stopped.</td></tr>
     <tr><td>4</td><td>Chrome blocked the page from reaching <code>127.0.0.1</code>: allow "devices on your local network" for the site, or run <code>install.sh</code> again.</td></tr>
     <tr><td>5</td><td>The meters hear the wrong thing: in XTM, press another INPUT key on the meter (INPUT 1–4 are the router's MTR 1–4; INPUTS → ROUTING changes what feeds them).</td></tr>
     <tr><td>6–7</td><td>A firewall blocks UDP 5004 / 9875, or the switch's IGMP snooping has no querier. The test runs on this computer, so a failure here is local. See <a href="#network">Your network</a>.</td></tr>

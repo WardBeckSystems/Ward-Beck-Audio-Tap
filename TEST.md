@@ -8,9 +8,9 @@ This file covers the shell of the Tap: the host (`host/`), the plugin contract (
 Run these commands in this repository:
 
 ```sh
-cargo test -p ward-beck-audio-tab
+cargo test -p ward-beck-audio-tap
 cargo test -p wbs-plugin -p wbs-common -p wbs-pyshim -p wbs-log -p wbs-sys -p wbs-net -p wbs-plugin-build
-target/release/ward-beck-audio-tab --check
+target/release/ward-beck-audio-tap --check
 ```
 
 `cargo test` (no `-p`) runs the unit tests of each crate in the workspace.
@@ -38,7 +38,7 @@ Run a second Tap beside the live Tap. It must not change the audio graph or the 
 SP=$(mktemp -d)
 WBS_PORT=18467 WBS_DRY_RUN=1 WBS_PROFILE=local WBS_SITE=off WBS_PANEL_PORTS=0 \
 WBS_SHM_BASE=$SP/mxl WBS_LOG_FILE=$SP/tap.log WBS_CONFIG=$SP/tap.json \
-target/release/ward-beck-audio-tab --no-browser
+target/release/ward-beck-audio-tap --no-browser
 ```
 
 1. Open `http://127.0.0.1:18467/tap`. Make sure that the Tap page shows.

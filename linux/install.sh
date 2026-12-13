@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-# Installer for Ward-Beck Audio Tab daemon & systemd user service.
+# Installer for Ward-Beck Audio Tap daemon & systemd user service.
 #
 #   bash install.sh             the Tap; with the XTM too when this download has site/ beside it (the -site package)
 #   bash install.sh --site      the Tap with the XTM ("Tap with benefits": http://localhost:8467/ is the XTM, offline)
@@ -24,7 +24,7 @@ ROOT="$(cd "$HERE/.." && pwd)"
 BIN_DIR="$HOME/.local/bin"
 SERVICE_DIR="$HOME/.config/systemd/user"
 DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/ward-beck-audio-tap"
-DROPIN_DIR="$SERVICE_DIR/ward-beck-audio-tab.service.d"
+DROPIN_DIR="$SERVICE_DIR/ward-beck-audio-tap.service.d"
 
 SITE_MODE=auto
 SNMP_MODE=auto
@@ -54,7 +54,7 @@ TAP_JSON="${XDG_CONFIG_HOME:-$HOME/.config}/ward-beck-audio-tap/tap.json"
 PROFILE=$(tap_profile_choose "$PROFILE_FLAG" "$(tap_profile_read "$TAP_JSON")" yes) || exit 2
 
 echo "===================================================================="
-echo " Installing Ward-Beck Audio Tab"
+echo " Installing Ward-Beck Audio Tap"
 echo "===================================================================="
 
 # 1. The executable: the prebuilt one for this CPU from a release download, else built
@@ -64,8 +64,8 @@ case "$(uname -m)" in
   aarch64|arm64) ARCH=arm64 ;;
   *) ARCH="$(uname -m)" ;;
 esac
-if [ -f "$HERE/ward-beck-audio-tab-$ARCH" ]; then
-  BIN_SRC="$HERE/ward-beck-audio-tab-$ARCH"
+if [ -f "$HERE/ward-beck-audio-tap-$ARCH" ]; then
+  BIN_SRC="$HERE/ward-beck-audio-tap-$ARCH"
   echo "• Using the prebuilt $ARCH binary from this download"
 elif [ -f "$ROOT/host/Cargo.toml" ]; then
   command -v cargo >/dev/null || { echo "✘ cargo not found. Install Rust first: https://rustup.rs"; exit 1; }
@@ -73,9 +73,9 @@ elif [ -f "$ROOT/host/Cargo.toml" ]; then
     git -C "$ROOT" submodule update --init Generators PTP Watermark modules
   fi
   cargo build --release --manifest-path "$ROOT/Cargo.toml"
-  BIN_SRC="$ROOT/target/release/ward-beck-audio-tab"
+  BIN_SRC="$ROOT/target/release/ward-beck-audio-tap"
 else
-  echo "✘ No prebuilt binary for $ARCH in this download (have: $(cd "$HERE" && printf '%s ' ward-beck-audio-tab-*))"; exit 1
+  echo "✘ No prebuilt binary for $ARCH in this download (have: $(cd "$HERE" && printf '%s ' ward-beck-audio-tap-*))"; exit 1
 fi
 command -v pactl >/dev/null || echo "⚠ pactl not found: the Tap needs PipeWire (pipewire-pulse) or PulseAudio for its audio buses"
 
@@ -113,18 +113,36 @@ else
   fi
 fi
 mkdir -p "$BIN_DIR"
-systemctl --user stop ward-beck-audio-tab.service 2>/dev/null || true
-install -m 755 "$BIN_SRC" "$BIN_DIR/ward-beck-audio-tab"
-echo "✔ Executable installed to: $BIN_DIR/ward-beck-audio-tab"
-install -m 755 "$HERE/uninstall.sh" "$BIN_DIR/ward-beck-audio-tab-uninstall"
-echo "✔ Uninstall later with:  ward-beck-audio-tab-uninstall"
+# The old name (ward-beck-audio-tab, until 2026-12-13): stop and disable its service, move its drop-ins (site.conf,
+# racks.conf) to the new unit's folder, remove its binary, unit and uninstaller. The new unit is enabled below.
+OLD=ward-beck-audio-tab
+if [ -e "$SERVICE_DIR/$OLD.service" ] || [ -e "$BIN_DIR/$OLD" ] || [ -d "$SERVICE_DIR/$OLD.service.d" ]; then
+  systemctl --user stop "$OLD.service" 2>/dev/null || true
+  systemctl --user disable "$OLD.service" 2>/dev/null || true
+  if [ -d "$SERVICE_DIR/$OLD.service.d" ]; then
+    mkdir -p "$DROPIN_DIR"
+    for f in "$SERVICE_DIR/$OLD.service.d"/*.conf; do
+      [ -e "$f" ] || continue
+      if [ -e "$DROPIN_DIR/${f##*/}" ]; then rm -f "$f"; else mv "$f" "$DROPIN_DIR/"; fi
+    done
+    rm -rf "$SERVICE_DIR/$OLD.service.d"
+  fi
+  rm -f "$SERVICE_DIR/$OLD.service" "$BIN_DIR/$OLD" "$BIN_DIR/$OLD-uninstall"
+  systemctl --user daemon-reload 2>/dev/null || true
+  echo "✔ The old $OLD service moved to ward-beck-audio-tap (its drop-ins kept in $DROPIN_DIR)"
+fi
+systemctl --user stop ward-beck-audio-tap.service 2>/dev/null || true
+install -m 755 "$BIN_SRC" "$BIN_DIR/ward-beck-audio-tap"
+echo "✔ Executable installed to: $BIN_DIR/ward-beck-audio-tap"
+install -m 755 "$HERE/uninstall.sh" "$BIN_DIR/ward-beck-audio-tap-uninstall"
+echo "✔ Uninstall later with:  ward-beck-audio-tap-uninstall"
 
 # PTP sniffer (apk-ptp): UDP 319/320 and gPTP raw Ethernet need two capabilities.
 # A new binary loses them, so grant them again on every install. Without a terminal
 # to ask for the password, the Timing tab asks instead.
 CAPS="cap_net_raw,cap_net_bind_service+ep"
-if sudo -n setcap "$CAPS" "$BIN_DIR/ward-beck-audio-tab" 2>/dev/null \
-   || { [ -t 0 ] && sudo setcap "$CAPS" "$BIN_DIR/ward-beck-audio-tab"; }; then
+if sudo -n setcap "$CAPS" "$BIN_DIR/ward-beck-audio-tap" 2>/dev/null \
+   || { [ -t 0 ] && sudo setcap "$CAPS" "$BIN_DIR/ward-beck-audio-tap"; }; then
   echo "✔ PTP capabilities granted"
 else
   echo "• PTP capabilities not granted (no sudo); the Timing tab will show the command"
@@ -134,7 +152,7 @@ fi
 # vendor 0fd9 (Elgato) lets the service user open it: the logged-in seat (uaccess) and the user's own group.
 UDEV_RULE=/etc/udev/rules.d/70-ward-beck-streamdeck.rules
 UDEV_GROUP="$(id -gn)"
-UDEV_TEXT="# Ward-Beck Audio Tap: Stream Deck (vendor 0fd9) for the Tap's service user. Removed by ward-beck-audio-tab-uninstall.
+UDEV_TEXT="# Ward-Beck Audio Tap: Stream Deck (vendor 0fd9) for the Tap's service user. Removed by ward-beck-audio-tap-uninstall.
 SUBSYSTEM==\"hidraw\", ATTRS{idVendor}==\"0fd9\", MODE=\"0660\", GROUP=\"$UDEV_GROUP\", TAG+=\"uaccess\"
 SUBSYSTEM==\"usb\", ATTRS{idVendor}==\"0fd9\", MODE=\"0660\", GROUP=\"$UDEV_GROUP\", TAG+=\"uaccess\""
 udev_put() { printf '%s\n' "$UDEV_TEXT" | "$@" sh -c "cat > '$UDEV_RULE' && { udevadm control --reload-rules && udevadm trigger --attr-match=idVendor=0fd9; } >/dev/null 2>&1 || true"; }
@@ -221,14 +239,14 @@ fi
 
 # 2. Install systemd user service
 mkdir -p "$SERVICE_DIR"
-cp "$HERE/ward-beck-audio-tab.service" "$SERVICE_DIR/ward-beck-audio-tab.service"
+cp "$HERE/ward-beck-audio-tap.service" "$SERVICE_DIR/ward-beck-audio-tap.service"
 if [ -n "$SITE" ]; then
   mkdir -p "$DROPIN_DIR"
   printf '[Service]\nEnvironment=WBS_SITE=%%h/.local/share/ward-beck-audio-tap/site\n' > "$DROPIN_DIR/site.conf"
   [ "$DATA_DIR" = "$HOME/.local/share/ward-beck-audio-tap" ] || printf '[Service]\nEnvironment=WBS_SITE=%s\n' "$SITE" > "$DROPIN_DIR/site.conf"
 fi
 systemctl --user daemon-reload
-echo "✔ User service installed: $SERVICE_DIR/ward-beck-audio-tab.service${SITE:+ (with the XTM: $DROPIN_DIR/site.conf)}"
+echo "✔ User service installed: $SERVICE_DIR/ward-beck-audio-tap.service${SITE:+ (with the XTM: $DROPIN_DIR/site.conf)}"
 
 # 2b. The XTM audio bridge (pw-loopback: the desktop's sound as a capture source the XTM page can open without a
 #     sharing banner). Installed at the lowest priority, passive, no reconnect: it can never become the default input
@@ -262,8 +280,8 @@ if command -v pactl >/dev/null 2>&1; then
 fi
 
 # 3. Enable and start service
-systemctl --user enable ward-beck-audio-tab.service
-systemctl --user restart ward-beck-audio-tab.service
+systemctl --user enable ward-beck-audio-tap.service
+systemctl --user restart ward-beck-audio-tap.service
 echo "✔ Service enabled and started via systemctl --user"
 
 echo ""
@@ -273,7 +291,7 @@ if [ -n "$SITE" ]; then
 else
   echo "Installed: the Tap only. Open https://ward-beck.ca or https://xtm.wbsps.ca"
 fi
-echo "Ward-Beck Audio Tab is now active at: http://127.0.0.1:8467"
-echo "To view service logs: journalctl --user -u ward-beck-audio-tab.service -f"
+echo "Ward-Beck Audio Tap is now active at: http://127.0.0.1:8467"
+echo "To view service logs: journalctl --user -u ward-beck-audio-tap.service -f"
 echo "Log file:             ~/.local/state/ward-beck-audio-tap/tap.log  (diagnostics: http://127.0.0.1:8467/api/diagnostics)"
 echo "===================================================================="

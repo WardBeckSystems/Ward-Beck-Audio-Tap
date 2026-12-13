@@ -1,11 +1,11 @@
 [Unit]
-Description=Ward-Beck Audio Tab - Virtual Audio Patchbay & VU Bridge Daemon
+Description=Ward-Beck Audio Tap - Virtual Audio Patchbay & VU Bridge Daemon
 After=pipewire.service pulseaudio.service
 BindsTo=pipewire.service
 
 [Service]
 Type=simple
-ExecStart=%h/.local/bin/ward-beck-audio-tab
+ExecStart=%h/.local/bin/ward-beck-audio-tap
 Restart=on-failure
 RestartSec=3
 

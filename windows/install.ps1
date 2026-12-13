@@ -24,7 +24,7 @@ param([switch]$Site, [switch]$NoSite, [switch]$Snmp, [switch]$NoSnmp, [Alias('Pr
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $dest = Join-Path $env:LOCALAPPDATA 'Ward-Beck\Audio Tap'
-$exe = Join-Path $dest 'ward-beck-audio-tab.exe'
+$exe = Join-Path $dest 'ward-beck-audio-tap.exe'
 $task = 'Ward-Beck Audio Tap'
 $srcSite = Join-Path $here 'site'
 $haveSite = Test-Path (Join-Path $srcSite 'index.html')
@@ -66,11 +66,13 @@ Write-Host ' Installing Ward-Beck Audio Tap (Windows)'
 Write-Host '===================================================================='
 
 # Stop a running copy so the exe can be replaced.
-Get-Process -Name 'ward-beck-audio-tab' -ErrorAction SilentlyContinue | Stop-Process -Force
+# The old name too (ward-beck-audio-tab, until 2026-12-13): stopped, and its exe removed below.
+Get-Process -Name 'ward-beck-audio-tap', 'ward-beck-audio-tab' -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Milliseconds 500
 
 New-Item -ItemType Directory -Force -Path $dest | Out-Null
-Copy-Item -Force (Join-Path $here 'ward-beck-audio-tab.exe') $exe
+Copy-Item -Force (Join-Path $here 'ward-beck-audio-tap.exe') $exe
+Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $dest 'ward-beck-audio-tab.exe')
 foreach ($f in 'README.md', 'LICENSE', 'uninstall.ps1') {
   $p = Join-Path $here $f
   if (Test-Path $p) { Copy-Item -Force $p $dest }

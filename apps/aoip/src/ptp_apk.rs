@@ -154,7 +154,7 @@ pub fn apk_fix(problems: &[String], udp_blocked: bool, exe: &str) -> Option<Valu
                     Granting them needs your password, so run this in a terminal.",
             "options": [
                 {"label": "Grant and restart", "note": "kept until the TAP is reinstalled (install.sh grants it again)",
-                 "command": format!("sudo setcap cap_net_raw,cap_net_bind_service+ep {exe} && systemctl --user restart ward-beck-audio-tab")},
+                 "command": format!("sudo setcap cap_net_raw,cap_net_bind_service+ep {exe} && systemctl --user restart ward-beck-audio-tap")},
             ],
         }));
     }
@@ -194,7 +194,7 @@ pub(crate) fn run_ptp_apk(stop: Arc<AtomicBool>) {
     use apkaudio_ptp::monitor::{self, ClockTable, Observation, Transports};
     use apkaudio_ptp::report::{snapshot_json, Counters};
 
-    let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "ward-beck-audio-tab".into());
+    let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "ward-beck-audio-tap".into());
     #[cfg(feature = "vendors")]
     let vendors = apkaudio_maclookup::MacVendors::start();
     #[cfg(feature = "vendors")]

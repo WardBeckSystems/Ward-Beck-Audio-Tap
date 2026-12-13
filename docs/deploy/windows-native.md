@@ -2,7 +2,7 @@
 
 # WARD BECK TAP on Windows 10/11 (native)
 
-Research and port plan for running the `ward-beck-audio-tab` daemon (HTTP API on `127.0.0.1:8467`, used by
+Research and port plan for running the `ward-beck-audio-tap` daemon (HTTP API on `127.0.0.1:8467`, used by
 xtm.wbsps.ca) natively on Windows, without WSL. Researched November 2026|59.
 
 **Short version.** The daemon is far closer to portable than its Linux feature list suggests. A Windows
@@ -20,7 +20,7 @@ from WASAPI loopback, no virtual buses) needs no driver and no undocumented API.
 The `x86_64-pc-windows-gnu` std target was added with `rustup target add`, and no other toolchain change was
 made. Mingw was not needed. Every dependency type-checks for Windows, including `tiny_http`, `serde_json`,
 `memmap2`, `socket2`, `ureq`, `signal-hook` and the `wbs-generators` submodule, which is pure Rust with no
-dependencies. The `ward-beck-audio-tab` lib fails with **38 errors**:
+dependencies. The `ward-beck-audio-tap` lib fails with **38 errors**:
 
 | Module | Errors | Cause | Windows fix |
 |---|---:|---|---|
@@ -254,7 +254,7 @@ Estimates assume one developer who knows the codebase. Days are working days.
 
 ### MVP acceptance
 
-1. `ward-beck-audio-tab.exe` starts and serves `http://127.0.0.1:8467`, and xtm.wbsps.ca connects.
+1. `ward-beck-audio-tap.exe` starts and serves `http://127.0.0.1:8467`, and xtm.wbsps.ca connects.
 2. `/api/status` lists the Windows render endpoints (as `.monitor`) and capture endpoints as sources.
 3. Playing audio in any app moves the XTM VU meters, and silence drops them to the floor within about 300 ms.
 4. Selecting another endpoint in XTM re-targets the meter.

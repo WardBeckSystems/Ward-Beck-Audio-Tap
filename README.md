@@ -50,7 +50,7 @@ returns to the table above once it passes the install test.
 
 | Build | Command |
 |---|---|
-| Linux | `ward-beck-audio-tab-uninstall` (or `bash linux/uninstall.sh` from the download) |
+| Linux | `ward-beck-audio-tap-uninstall` (or `bash linux/uninstall.sh` from the download) |
 | Windows | PowerShell: `& "$env:LOCALAPPDATA\Ward-Beck\Audio Tap\uninstall.ps1"` |
 | macOS | `bash ~/Library/Application\ Support/Ward-Beck/Audio\ Tap/uninstall.sh` |
 
@@ -66,7 +66,7 @@ All releases: <https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases>.
 
 | Folder | What |
 |---|---|
-| [`host/`](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/tree/main/host) | The binary (`ward-beck-audio-tab`): HTTP server on `:8467`, plugs every application in |
+| [`host/`](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/tree/main/host) | The binary (`ward-beck-audio-tap`): HTTP server on `:8467`, plugs every application in |
 | [`plugin/`](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/tree/main/plugin) | The contract every application plugs into: routes, start-up, and the services they offer each other |
 | [`apps/`](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/tree/main/apps) | One crate per application (table below) — no application uses another directly |
 | [`utils/`](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/tree/main/utils) | The shell libraries, one crate each: `log`, `sys` (Linux / Windows / macOS), `common`, `pyshim`, `net`, `mxl` (the MXL ring format and writer, and the home domain every plugin finds flows in), `rackio` (the MXL reader every rack module shares), `sdp` (SDP / SAP / RTSP pieces), `plugin-build` (a plugin's own endpoint catalogue, from its build.rs) |
@@ -102,7 +102,7 @@ The pages draw and send what the operator does; the Tap is where the audio reall
 ### The three parts
 
 ```
- ┌────────────────────────── ward-beck-audio-tab (one process) ──────────────────────────┐
+ ┌────────────────────────── ward-beck-audio-tap (one process) ──────────────────────────┐
  │                                                                                        │
  │  host/          HTTP on :8467 · SSE meter stream · the flow stream · shutdown           │
  │    │  plug_all(): generated from host/Cargo.toml (build.rs), in start-up order          │
@@ -325,7 +325,7 @@ The transmitters walk those hops back to the sources and print the whole chain i
 One native binary, written in Rust. `linux/run.sh` builds it on first use (needs [cargo](https://rustup.rs)). The generators come from the [Ward-Beck Generators](https://github.com/WardBeckSystems/Ward-Beck-Generators) submodule, so clone with `--recursive` (linux/run.sh fetches it if you forgot):
 ```bash
 git clone --recursive https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap.git && cd Ward-Beck-Audio-Tap
-linux/run.sh             # = cargo build --release && target/release/ward-beck-audio-tab
+linux/run.sh             # = cargo build --release && target/release/ward-beck-audio-tap
 linux/run.sh --no-browser # headless; also --check (self-test) and --abandon (teardown)
 ```
 Then open your web browser to **https://ward-beck.ca** (or [xtm.wbsps.ca](https://xtm.wbsps.ca)) to view the live broadcast visualizer, or **http://127.0.0.1:8467** to inspect the local telemetry dashboard.
@@ -337,13 +337,13 @@ In **XTM-4** ([xtm.wbsps.ca](https://xtm.wbsps.ca)), open the Settings Drawer (t
 ```bash
 linux/install.sh
 ```
-This installs `ward-beck-audio-tab` to `~/.local/bin/` and registers a systemd user service that automatically starts with your desktop session.
+This installs `ward-beck-audio-tap` to `~/.local/bin/` and registers a systemd user service that automatically starts with your desktop session.
 
 ### Option C: Docker (deployable image)
 ```bash
 mkdir -p /dev/shm/mxl
 export UID GID=$(id -g)
-docker compose up -d --build      # builds ward-beck-audio-tab:latest and starts it
+docker compose up -d --build      # builds ward-beck-audio-tap:latest and starts it
 ```
 The container shares the host network, your PipeWire/Pulse sockets, `/dev/shm/mxl`, the D-Bus
 system socket (Avahi) and `/dev/snd`, and runs as your user. PTP is read passively from the APK
@@ -464,7 +464,7 @@ answers with an inert default, so any application can be left out of a build.
 The host keeps only the transport: the dashboard (`/`, `host/web/`), the SSE meter stream and shutdown.
 
 `cargo test` runs every crate's unit tests. For side-by-side testing next to a running daemon:
-`WBS_PORT=18467 WBS_SHM_BASE=/tmp/mxl-test WBS_DRY_RUN=1 target/release/ward-beck-audio-tab --no-browser`
+`WBS_PORT=18467 WBS_SHM_BASE=/tmp/mxl-test WBS_DRY_RUN=1 target/release/ward-beck-audio-tap --no-browser`
 (dry run skips every change to the live audio graph). See [TEST.md](TEST.md) for the tests of the shell.
 
 ---

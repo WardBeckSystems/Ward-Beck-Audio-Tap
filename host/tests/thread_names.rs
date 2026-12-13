@@ -1,6 +1,7 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! Every thread of the Tap has a name: a running Tap (dry run) has at most 2 threads that carry the process name
-//! (`ward-beck-audio`, the main thread and one spare), in one process and in each process of the racks mode.
+//! (`ward-beck-audio`, the main thread and one spare), in one process and in each process of the racks mode (there the
+//! process name is `tap-<rack>`, and argv[0] `ward-beck-audio-tap-<rack>`: checked too).
 //!
 //! Why: the CM444 COMPUTER SPREAD (Computer.WBSps.ca) groups the threads by name. A thread started with
 //! `std::thread::spawn` from the main thread gets the process name, and its load cannot be billed to its module
@@ -51,6 +52,17 @@ fn thread_names(pid: i32) -> Vec<String> {
     dir.flatten().filter_map(|t| std::fs::read_to_string(t.path().join("comm")).ok()).map(|c| c.trim_end().to_string()).collect()
 }
 
+/// Gives the process name (comm) of `pid`: `ward-beck-audio` for one process and the supervisor, `tap-<rack>` for a
+/// rack (racks::child::name_process). Why: a thread without a name carries the name of the thread that started it.
+fn comm(pid: i32) -> String {
+    std::fs::read_to_string(format!("/proc/{pid}/comm")).map(|c| c.trim_end().to_string()).unwrap_or_default()
+}
+
+/// Gives argv[0] of `pid`. Why: a system monitor's Name column shows it (`ward-beck-audio-tap-<rack>` for a rack).
+fn arg0(pid: i32) -> String {
+    std::fs::read(format!("/proc/{pid}/cmdline")).map(|c| String::from_utf8_lossy(c.split(|b| *b == 0).next().unwrap_or(&[])).into_owned()).unwrap_or_default()
+}
+
 /// Gives the pids of the children of `pid`. Why: in racks mode each rack is a child of the supervisor.
 fn children(pid: i32) -> Vec<i32> {
     let Ok(dir) = std::fs::read_dir(format!("/proc/{pid}/task")) else { return Vec::new() };
@@ -88,7 +100,7 @@ fn start(processes: &str) -> Tap {
         std::fs::create_dir_all(dir.join(d)).unwrap();
     }
     use std::os::unix::process::CommandExt;
-    let child = Command::new(env!("CARGO_BIN_EXE_ward-beck-audio-tab"))
+    let child = Command::new(env!("CARGO_BIN_EXE_ward-beck-audio-tap"))
         .arg("--headless")
         .env("WBS_PROCESSES", processes)
         .env("WBS_PORT", port.to_string())
@@ -118,7 +130,8 @@ fn offenders(tap: &Tap) -> Vec<(i32, usize)> {
     let sup = tap.child.id() as i32;
     std::iter::once(sup)
         .chain(children(sup))
-        .map(|p| (p, thread_names(p).iter().filter(|n| *n == PROCESS_NAME).count()))
+        .map(|p| (p, comm(p)))
+        .map(|(p, name)| (p, thread_names(p).iter().filter(|n| **n == name).count()))
         .filter(|(_, n)| *n > MAX_UNNAMED)
         .collect()
 }
@@ -150,5 +163,13 @@ fn every_thread_has_a_name() {
     let tap = start("racks");
     assert!(wait(120, || (children(tap.child.id() as i32).len() >= 8).then_some(())).is_some(), "the racks are up in 120 s");
     let bad = settle_and_count(&tap);
-    assert!(bad.is_empty(), "threads named {PROCESS_NAME} (pid, count), max. {MAX_UNNAMED}: {bad:?}");
+    assert!(bad.is_empty(), "threads named as their process (pid, count), max. {MAX_UNNAMED}: {bad:?}");
+    // Each rack says which rack it is in a process list: comm tap-<rack>, argv[0] ward-beck-audio-tap-<rack>.
+    assert_eq!(comm(tap.child.id() as i32), PROCESS_NAME, "the supervisor keeps the program's name");
+    let is_rack = |p: &i32| std::fs::read(format!("/proc/{p}/cmdline")).map(|c| c.split(|b| *b == 0).any(|a| a == b"--rack")).unwrap_or(false);
+    for p in children(tap.child.id() as i32).into_iter().filter(is_rack) {
+        let (c, a) = (comm(p), arg0(p));
+        let rack = a.strip_prefix("ward-beck-audio-tap-").unwrap_or_else(|| panic!("pid {p}: argv[0] {a:?} names no rack"));
+        assert!(c.starts_with("tap-") && format!("tap-{rack}").starts_with(&c), "pid {p}: comm {c:?} for argv[0] {a:?}");
+    }
 }

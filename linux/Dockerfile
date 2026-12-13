@@ -40,7 +40,7 @@ COPY utils ./utils
 # not --locked: Cargo.lock is resolved inside the WBSps.ca checkout, where .cargo/config.toml patches Plugin-Core
 # and the module crates to local paths; here they come from git, as release.yml builds them
 RUN cargo build --release \
- && strip target/release/ward-beck-audio-tab
+ && strip target/release/ward-beck-audio-tap
 
 # ---- runtime ----
 FROM debian:bookworm-slim AS tap
@@ -66,7 +66,7 @@ RUN groupadd -g 1000 tap \
  && useradd -u 1000 -g 1000 -G audio -M -d /nonexistent -s /usr/sbin/nologin tap \
  && install -d -o 1000 -g 1000 -m 0700 /run/user/1000
 
-COPY --from=build /src/target/release/ward-beck-audio-tab /usr/local/bin/ward-beck-audio-tab
+COPY --from=build /src/target/release/ward-beck-audio-tap /usr/local/bin/ward-beck-audio-tap
 COPY LICENSE README.md /opt/wbs-tap/
 
 # Headless: never try to open a browser inside the container.
@@ -84,7 +84,7 @@ EXPOSE 8467
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD curl -fsS -o /dev/null --max-time 4 "http://127.0.0.1:${WBS_PORT:-8467}/api/status" || exit 1
 
-ENTRYPOINT ["/usr/local/bin/ward-beck-audio-tab", "--no-browser"]
+ENTRYPOINT ["/usr/local/bin/ward-beck-audio-tap", "--no-browser"]
 
 # ---- with the XTM ("Tap with benefits", :site): `--target site` with a built site/ in the context (docker.yml builds
 # it from XTM_REF with .github/actions/build-site). http://localhost:8467/ is then the XTM, /tap the Tap page.

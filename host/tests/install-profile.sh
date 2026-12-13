@@ -87,7 +87,7 @@ mkdir -p "$TMP/pkg/linux"; cp "$ROOT"/linux/*.sh "$TMP/pkg/linux/"
 HOME=$TMP/home XDG_CONFIG_HOME=$TMP/home/.config bash "$TMP/pkg/linux/install.sh" </dev/null >"$TMP/ins.log" 2>&1
 eq "new install, no --profile, no terminal: exit 2" "$?" 2
 grep -q "give --profile" "$TMP/ins.log" && pass "it says why" || bad "no reason: $(cat "$TMP/ins.log")"
-[ -e "$TMP/home/.local/bin/ward-beck-audio-tab" ] && bad "it installed before asking" || pass "nothing installed"
+[ -e "$TMP/home/.local/bin/ward-beck-audio-tap" ] && bad "it installed before asking" || pass "nothing installed"
 HOME=$TMP/home bash "$TMP/pkg/linux/install.sh" --profile nope </dev/null >/dev/null 2>&1
 eq "--profile nope: exit 2" "$?" 2
 HOME=$TMP/home XDG_CONFIG_HOME=$TMP/home/.config bash "$TMP/pkg/linux/install.sh" --profile listen </dev/null >"$TMP/ins2.log" 2>&1

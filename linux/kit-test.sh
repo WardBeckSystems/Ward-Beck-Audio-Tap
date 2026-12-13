@@ -104,7 +104,7 @@ if [ "$INSTALL" = 1 ]; then
   URL="$REL/latest/download/ward-beck-audio-tap-linux.tar.gz"
   [ "$NIGHTLY" = 1 ] && URL="$REL/download/nightly/ward-beck-audio-tap-linux.tar.gz"
   DL=$(mktemp -d)
-  if [ "$NIGHTLY" = 0 ] && [ -f "$HERE/install.sh" ] && ls "$HERE"/ward-beck-audio-tab* >/dev/null 2>&1; then
+  if [ "$NIGHTLY" = 0 ] && [ -f "$HERE/install.sh" ] && ls "$HERE"/ward-beck-audio-tap* >/dev/null 2>&1; then
     DL="$HERE"; ok "using the download already unpacked in $HERE"
   elif curl -fsSL -m 600 "$URL" -o "$DL/tap.tar.gz" && tar -xzf "$DL/tap.tar.gz" -C "$DL"; then
     ok "downloaded $(du -h "$DL/tap.tar.gz" | cut -f1) from $URL"
@@ -137,7 +137,7 @@ print(d.get("profile","full"), "on" if d.get("test_mode") else "off", "yes" if g
   echo "  ${B}Profile: $PROF · TEST MODE $TMODE · announce $ANNOUNCE${N}"
   log "PROFILE $PROF test_mode=$TMODE announce=$ANNOUNCE"
 else
-  no "no Tap on $TAP" "systemctl --user status ward-beck-audio-tab; journalctl --user -u ward-beck-audio-tab -n 50"
+  no "no Tap on $TAP" "systemctl --user status ward-beck-audio-tap; journalctl --user -u ward-beck-audio-tap -n 50"
   echo; echo "${R}The Tap is not running: the other steps need it.${N}"; log "ABORT no tap"; exit 1
 fi
 

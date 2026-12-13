@@ -38,13 +38,13 @@
         In <em>Downloads</em>, right-click it › <strong>Extract All…</strong> › <strong>Extract</strong>.</p>
       <figure>
         <svg viewBox="0 0 640 200" role="img" aria-labelledby="w1">
-          <title id="w1">File Explorer: the unzipped folder holds ward-beck-audio-tab.exe, install.ps1, uninstall.ps1, README.md, LICENSE and the manual folder</title>
+          <title id="w1">File Explorer: the unzipped folder holds ward-beck-audio-tap.exe, install.ps1, uninstall.ps1, README.md, LICENSE and the manual folder</title>
           <rect class="shot-frame" x="1" y="1" width="638" height="198" rx="8"/>
           <rect class="shot-bar" x="1" y="1" width="638" height="30" rx="8"/>
           <text class="d-ink" x="16" y="21" font-size="13">📁  Downloads › ward-beck-audio-tap-windows</text>
           <g font-size="13">
             <text class="d-ink" x="24" y="58">📁  manual</text>
-            <text class="d-ink" x="24" y="82">⚙️  ward-beck-audio-tab.exe</text>
+            <text class="d-ink" x="24" y="82">⚙️  ward-beck-audio-tap.exe</text>
             <rect class="d-accent" x="16" y="92" width="300" height="24" rx="4" opacity=".18"/>
             <text class="d-ink" x="24" y="109" font-weight="700">📄  install.ps1</text>
             <text class="d-ink" x="24" y="134">📄  uninstall.ps1</text>
@@ -92,7 +92,7 @@ Profile [1-3]: </code></pre>
     </li>
     <li>
       <h3>Allow the network</h3>
-      <p>The first time the Tap starts, Windows Defender Firewall may ask about <em>ward-beck-audio-tab</em>.
+      <p>The first time the Tap starts, Windows Defender Firewall may ask about <em>ward-beck-audio-tap</em>.
         Tick <strong>Private networks</strong> and press <strong>Allow</strong>. SAP, PTP and AES67 use
         multicast and need this; the meters on this PC work either way.</p>
       <figure>
@@ -102,8 +102,8 @@ Profile [1-3]: </code></pre>
           <rect class="shot-bar" x="60" y="1" width="520" height="30" rx="8"/>
           <text class="d-ink" x="76" y="21" font-size="13">Windows Security</text>
           <text class="d-ink" x="80" y="58" font-size="14" font-weight="700">Windows Defender Firewall has blocked some features of this app</text>
-          <text class="t-soft" x="80" y="82" font-size="13">Name:  ward-beck-audio-tab</text>
-          <text class="d-ink" x="80" y="108" font-size="13">Allow ward-beck-audio-tab to communicate on these networks:</text>
+          <text class="t-soft" x="80" y="82" font-size="13">Name:  ward-beck-audio-tap</text>
+          <text class="d-ink" x="80" y="108" font-size="13">Allow ward-beck-audio-tap to communicate on these networks:</text>
           <rect class="d-accent" x="84" y="120" width="14" height="14" rx="2"/>
           <path d="M87 127 l3 3 6 -7" stroke="var(--accent-ink)" stroke-width="2" fill="none"/>
           <text class="d-ink" x="106" y="132" font-size="13" font-weight="700">Private networks, such as my home or work network</text>
@@ -163,7 +163,7 @@ Profile [1-3]: </code></pre>
   <div class="tablewrap card"><table>
     <tr><th>Where</th><th>Expect</th></tr>
     <tr><td>Desktop</td><td>No window and no tray icon. The Tap runs hidden from Task Scheduler.</td></tr>
-    <tr><td>Task Manager</td><td><code>ward-beck-audio-tab.exe</code>, a few MB of memory, under 1% CPU when idle.</td></tr>
+    <tr><td>Task Manager</td><td><code>ward-beck-audio-tap.exe</code>, a few MB of memory, under 1% CPU when idle.</td></tr>
     <tr><td>After a restart</td><td>It starts on its own when you sign in. If it ever stops, Windows restarts it within a minute.</td></tr>
     <tr><td>Web app</td><td>Connects; test tones, AES67 / SAP stream lists and PTP clocks fill in. Meters of the PC's own sound stay silent in 2.2.1.</td></tr>
     <tr><td>Timing tab</td><td>PTP over UDP is heard. gPTP (raw Ethernet) is not, and the card says so.</td></tr>
@@ -186,7 +186,7 @@ Profile [1-3]: </code></pre>
   <h2 id="where">Where things are</h2>
   <div class="tablewrap card"><table>
     <tr><th>What</th><th>Where</th></tr>
-    <tr><td>Program</td><td><code>%LOCALAPPDATA%\Ward-Beck\Audio Tap\ward-beck-audio-tab.exe</code></td></tr>
+    <tr><td>Program</td><td><code>%LOCALAPPDATA%\Ward-Beck\Audio Tap\ward-beck-audio-tap.exe</code></td></tr>
     <tr><td>Log</td><td><code>%LOCALAPPDATA%\Ward-Beck\Audio Tap\logs\tap.log</code> (kept to 5 MB, the previous one is <code>tap.log.1</code>)</td></tr>
     <tr><td>Start-up</td><td>Task Scheduler › Task Scheduler Library › <strong>Ward-Beck Audio Tap</strong></td></tr>
     <tr><td>API</td><td><a href="http://127.0.0.1:8467">http://127.0.0.1:8467</a> (this PC only)</td></tr>
@@ -210,7 +210,7 @@ Profile [1-3]: </code></pre>
     <tr><td><code>!! The Tap did not answer yet</code></td><td>Wait ten seconds, then open <a href="http://127.0.0.1:8467/api/diagnostics">127.0.0.1:8467/api/diagnostics</a>. Still nothing: send <code>tap.log</code>.</td></tr>
     <tr><td>Port 8467 already in use</td><td>Another copy is running. Run <code>install.ps1</code> again; it stops the old one first.</td></tr>
     <tr><td>Web app says no Tap</td><td>Check <a href="http://127.0.0.1:8467/api/diagnostics">127.0.0.1:8467/api/diagnostics</a> opens in the same browser, and allow local network access if the browser asked.</td></tr>
-    <tr><td>No streams or PTP clocks from the network</td><td>The firewall prompt was dismissed. Windows Security › Firewall &amp; network protection › Allow an app through firewall › tick <em>ward-beck-audio-tab</em> for Private. Check the network is set to Private, not Public.</td></tr>
+    <tr><td>No streams or PTP clocks from the network</td><td>The firewall prompt was dismissed. Windows Security › Firewall &amp; network protection › Allow an app through firewall › tick <em>ward-beck-audio-tap</em> for Private. Check the network is set to Private, not Public.</td></tr>
   </table></div>
   <p>For any report, send the file from <a href="http://127.0.0.1:8467/api/diagnostics/bundle">127.0.0.1:8467/api/diagnostics/bundle</a>
     (see <a href="index.html#help">If something is wrong</a>).</p>

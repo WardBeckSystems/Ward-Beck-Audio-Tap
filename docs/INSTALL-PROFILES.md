@@ -35,8 +35,8 @@ each item below says what was built and where. Paths are relative to `Ward-Beck-
 ## 0. What exists today (short)
 
 **Install and release**
-- One binary `ward-beck-audio-tab` (Tap `Cargo.toml` workspace, version 26.12.7). The XTM is 26.12.10-20 (`XTM package.json:3`). The two version lines are separate today.
-- Linux: `linux/install.sh` uses the prebuilt binary or builds it (:17-32), installs GStreamer/chrony when it can (:36-70), runs setcap for PTP (:78), writes the Chrome LNA policy (:85-100), opens ufw/firewalld for UDP 319/320/5353/9875, RTP multicast and TCP 9010/9011 RTSP (:104-119), then installs and starts a systemd **user** unit (:121-131). The unit takes no arguments and has no `Environment=` (`linux/ward-beck-audio-tab.service:8`).
+- One binary `ward-beck-audio-tap` (Tap `Cargo.toml` workspace, version 26.12.7). The XTM is 26.12.10-20 (`XTM package.json:3`). The two version lines are separate today.
+- Linux: `linux/install.sh` uses the prebuilt binary or builds it (:17-32), installs GStreamer/chrony when it can (:36-70), runs setcap for PTP (:78), writes the Chrome LNA policy (:85-100), opens ufw/firewalld for UDP 319/320/5353/9875, RTP multicast and TCP 9010/9011 RTSP (:104-119), then installs and starts a systemd **user** unit (:121-131). The unit takes no arguments and has no `Environment=` (`linux/ward-beck-audio-tap.service:8`).
 - Windows: `windows/install.ps1` uses one elevated block for the firewall rule and the Chrome/Edge LNA policy (:47-65), then a scheduled task at logon running `--no-browser` (:69-74).
 - macOS: `macos/install.sh` sets up a LaunchAgent plist (:12, :56-67), socketfilterfw (:41) and the LNA policy via managed prefs (:47).
 - `.github/workflows/release.yml` builds 4 targets (:50-53) and produces `-linux.tar.gz` (:255-266) and `-windows/-macos.zip` (:199-210), containing binary + OS folder + `docs/manual`. Nightly cron (:31) and `v*` tags (:25). Smoke run and e2e (:101-141), signing (:152-183). `docker.yml` publishes a GHCR image from `linux/Dockerfile` (:55-72). `ci.yml` runs test + clippy.

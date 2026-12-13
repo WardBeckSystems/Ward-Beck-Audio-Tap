@@ -1,7 +1,7 @@
 <!-- Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca). -->
 # Deploying the Ward-Beck Audio Tap
 
-The Tap (`ward-beck-audio-tab`, HTTP on `127.0.0.1:8467`) drives the host's audio server, so where
+The Tap (`ward-beck-audio-tap`, HTTP on `127.0.0.1:8467`) drives the host's audio server, so where
 it runs decides what it can do. Start here, then read the document for your platform.
 
 | Platform | Status | How | Document |

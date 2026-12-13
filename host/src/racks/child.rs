@@ -19,6 +19,33 @@ use super::{plan, proxy, remote, shm, UNROUTED};
 use crate::server::{self, Conn, Next, Req};
 use wbs_plugin::{services, Reply, RouteResult};
 
+/// Gives the process name (comm) of the rack `rack`: `tap-<rack>`, cut to the 15 bytes Linux keeps.
+/// Why: ps, top and the system monitors show which rack a process is; tests/thread_names.rs counts by it.
+pub fn process_name(rack: &str) -> String {
+    let mut n = format!("tap-{rack}");
+    while n.len() > 15 {
+        n.pop();
+    }
+    n
+}
+
+/// Names the calling thread (the main thread: the process) `tap-<rack>` (prctl PR_SET_NAME). Threads started after it
+/// without a name of their own inherit it. Why: argv[0] (supervisor.rs) names the command; exec resets comm to the
+/// file name, so the child sets it itself, first thing.
+pub fn name_process(rack: &str) {
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(c) = std::ffi::CString::new(process_name(rack)) {
+            // SAFETY: PR_SET_NAME reads a NUL-terminated string of at most 16 bytes; c lives across the call.
+            unsafe {
+                libc::prctl(libc::PR_SET_NAME, c.as_ptr() as libc::c_ulong, 0, 0, 0);
+            }
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = rack;
+}
+
 /// Sets up the rack `rack` before its plugins plug in. Why: see the file comment.
 pub fn prepare(rack: &str) {
     wbs_plugin::process::set_rack(rack);

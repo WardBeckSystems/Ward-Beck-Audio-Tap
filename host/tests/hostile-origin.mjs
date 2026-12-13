@@ -13,10 +13,10 @@
  *   3. an allowed page (http://127.0.0.1:<port>) reads /api/status and gets a POST answer;
  *   4. the Tap is still running (abandon was refused) and its log names the refusal.
  *
- * Reads:   the Tap binary (argument 1, default target/release/ward-beck-audio-tab)
+ * Reads:   the Tap binary (argument 1, default target/release/ward-beck-audio-tap)
  * Writes:  a temporary folder (shared memory, log, Chrome profile), removed at the end
  * Needs:   Node 22+, google-chrome or chromium (or CHROME=/path)
- * Usage:   node host/tests/hostile-origin.mjs [path/to/ward-beck-audio-tab]
+ * Usage:   node host/tests/hostile-origin.mjs [path/to/ward-beck-audio-tap]
  * Exit:    0 when every check passes, 1 otherwise (each check printed ✔ / ✘)
  */
 import { spawn, execFileSync } from 'node:child_process';
@@ -25,7 +25,7 @@ import { createServer, request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const tapBin = process.argv[2] || 'target/release/ward-beck-audio-tab';
+const tapBin = process.argv[2] || 'target/release/ward-beck-audio-tap';
 if (!existsSync(tapBin)) { console.error(`no Tap binary at ${tapBin} (cargo build --release)`); process.exit(2); }
 const chromeBin = process.env.CHROME || ['google-chrome', 'chromium', 'chromium-browser', 'google-chrome-stable']
   .find((c) => { try { execFileSync('which', [c], { stdio: 'ignore' }); return true; } catch { return false; } });

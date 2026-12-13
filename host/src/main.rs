@@ -171,6 +171,7 @@ fn main() {
     // The process mode first: plug_all asks it for each plugin (crate::racks).
     let mode = racks::init(&args);
     if let racks::Mode::Rack(r) = &mode {
+        racks::child::name_process(r);
         racks::child::prepare(r);
     }
     // The install profile is first, because the plugins read its gates when they start.

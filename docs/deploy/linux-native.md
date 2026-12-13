@@ -1,7 +1,7 @@
 <!-- Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca). -->
 # WARD BECK TAP on Linux, native (no Docker)
 
-This is a research document on shipping the `ward-beck-audio-tab` daemon (the WARD BECK TAP)
+This is a research document on shipping the `ward-beck-audio-tap` daemon (the WARD BECK TAP)
 as a native Linux program: what the code assumes about the host, which distros it runs on,
 how to package it, how to run it under systemd, and how to lock it down. Docker is covered
 separately in [linux-docker.md](linux-docker.md).
@@ -169,8 +169,8 @@ Other differences between distros:
 | B1 | The buses are rebuilt **before** the HTTP port is bound | `main.rs:112` (`full_restart`) runs before `main.rs:133` (`http::bind`) | A second instance (Docker and native together, or the user service plus `./run.sh`) tears down the first instance's buses and builds its own. It then fails to bind and calls `exit(1)` **without cleaning up**. With `Restart=on-failure` this repeats every 3 s and re-routes the desktop audio each time. | Bind first, or take a lock file in `$XDG_RUNTIME_DIR/wbs-tap.lock`; exit early if either fails. Also set `StartLimitBurst` in the unit. |
 | B2 | Requests from other websites are not checked | `http.rs:22-29` (`Access-Control-Allow-Origin: *`), `http.rs:214-226` (any `Content-Type` is parsed as JSON) | Any website the user visits can send a "simple" `POST` with a `text/plain` body (no preflight) to `/api/abandon`, `/api/reset_all`, `/api/test_tone` or `/api/bitbuddy`. Header checks are missing too, so a DNS-rebinding page can read `/api/status`. | Section 5.1. |
 | B3 | The Reset All test for orphaned processes | `tap.rs:1170` | `parent_args.contains("systemd")` matches `systemd --user`, so other programs' `pw-cat`/`parec` processes are killed. | Compare against the daemon's own PID and its known children only, or check `/proc/<pid>/cgroup` for the TAP's own unit. |
-| B4 | The unit does not restore the speakers after an unclean stop | `ward-beck-audio-tab.service` | After a SIGKILL (for example `TimeoutStopSec` running out), the default sink stays `wbs_input_bus`. | `ExecStopPost=%h/.local/bin/ward-beck-audio-tab --abandon` |
-| B5 | The service opens a browser | `ward-beck-audio-tab.service:8`, `main.rs:121-130` | GNOME and KDE import `DISPLAY` and `WAYLAND_DISPLAY` into the user manager, so every start or restart opens `https://ward-beck.ca`. | Add `--no-browser` to `ExecStart`, or set `Environment=WBS_NO_BROWSER=1`. |
+| B4 | The unit does not restore the speakers after an unclean stop | `ward-beck-audio-tap.service` | After a SIGKILL (for example `TimeoutStopSec` running out), the default sink stays `wbs_input_bus`. | `ExecStopPost=%h/.local/bin/ward-beck-audio-tap --abandon` |
+| B5 | The service opens a browser | `ward-beck-audio-tap.service:8`, `main.rs:121-130` | GNOME and KDE import `DISPLAY` and `WAYLAND_DISPLAY` into the user manager, so every start or restart opens `https://ward-beck.ca`. | Add `--no-browser` to `ExecStart`, or set `Environment=WBS_NO_BROWSER=1`. |
 | B6 | The watchdog covers only the tone and Bit Buddy | `tap.rs:1966-1984` | MXL generators, the CBC generator and the speaker split stay on when the client disappears. Most of these are silent, but this should be documented. | Stop `engine().stop_generators()` in the same place if that is wanted. |
 
 ---
@@ -248,13 +248,13 @@ library looks them up at run time and falls back without them. The binary links 
 - Build all of them with GitHub Actions: either dist with custom jobs, or plain `cargo
   zigbuild` steps followed by `cargo deb --no-build` and `cargo generate-rpm`.
 - Each package contains:
-  - `/usr/bin/ward-beck-audio-tab`
-  - `/usr/lib/systemd/user/ward-beck-audio-tab.service`
+  - `/usr/bin/ward-beck-audio-tap`
+  - `/usr/lib/systemd/user/ward-beck-audio-tap.service`
   - `/usr/lib/tmpfiles.d/wbs-mxl.conf` (section 4.5)
   - LICENSE and README
 - Packages must **not** enable the service for every user. Starting the TAP takes over that
   user's default sink, so enabling it is an opt-in step for each user:
-  `systemctl --user enable --now ward-beck-audio-tab`.
+  `systemctl --user enable --now ward-beck-audio-tap`.
 
 ---
 
@@ -268,7 +268,7 @@ library looks them up at run time and falls back without them. The binary links 
 | Files in `/dev/shm/mxl` | Owned by the user | Owned by root, or by the `User=` account |
 | Port 319/320 | Needs file capabilities (`setcap`) or a sysctl. A user manager cannot grant `AmbientCapabilities=`. | `AmbientCapabilities=CAP_NET_BIND_SERVICE` works |
 | Multi-user | Each user who opts in gets their own instance. Two at once would fight over `:8467` (bug B1). | One instance per machine |
-| Logs | `journalctl --user -u ward-beck-audio-tab` | `journalctl -u ...` |
+| Logs | `journalctl --user -u ward-beck-audio-tap` | `journalctl -u ...` |
 
 **Use a user service.** The TAP is a per-desktop-session tool: it rewires that user's
 PipeWire graph. A system service would only stand in for a user service while gaining the
@@ -277,7 +277,7 @@ PTP capability, and there is a simpler route to that (section 5.4).
 ### 4.2 Recommended unit
 
 ```ini
-# /usr/lib/systemd/user/ward-beck-audio-tab.service  (or ~/.config/systemd/user/)
+# /usr/lib/systemd/user/ward-beck-audio-tap.service  (or ~/.config/systemd/user/)
 [Unit]
 Description=WARD BECK TAP - virtual audio patchbay, VU bridge, MXL rings
 Documentation=http://127.0.0.1:8467/setup
@@ -295,9 +295,9 @@ Type=simple
 Environment=WBS_NO_BROWSER=1
 # Wait (max ~20 s) until the PulseAudio-protocol server answers.
 ExecStartPre=/bin/sh -c 'for i in $(seq 40); do pactl info >/dev/null 2>&1 && exit 0; sleep 0.5; done; exit 1'
-ExecStart=/usr/bin/ward-beck-audio-tab --no-browser
+ExecStart=/usr/bin/ward-beck-audio-tap --no-browser
 # Safety net: restore the speakers even after SIGKILL / crash.
-ExecStopPost=/usr/bin/ward-beck-audio-tab --abandon
+ExecStopPost=/usr/bin/ward-beck-audio-tap --abandon
 Restart=on-failure
 RestartSec=3
 TimeoutStopSec=20
@@ -347,7 +347,7 @@ Changes from the current unit, and why:
 
   ```bash
   sudo loginctl enable-linger "$USER"
-  systemctl --user enable --now pipewire pipewire-pulse wireplumber ward-beck-audio-tab
+  systemctl --user enable --now pipewire pipewire-pulse wireplumber ward-beck-audio-tap
   ```
 
 - Run `systemctl --user` from a real login, or after `su - user`. A plain `su` does not set
@@ -384,7 +384,7 @@ What this means for deployment:
   it is open.
 - `curl` and scripts send no `Sec-Fetch-Mode`. Automation that turns on a tone must
   `POST /api/heartbeat` at least every 12 s, or set `WBS_CLIENT_TIMEOUT` higher in a drop-in
-  (`systemctl --user edit ward-beck-audio-tab`). **Do not set `0` on a machine that drives
+  (`systemctl --user edit ward-beck-audio-tap`). **Do not set `0` on a machine that drives
   speakers**: the stop is a guard for hearing and equipment.
 - Because the check-in is "any browser request from anywhere", a stray tab from any website
   that polls `:8467` also keeps the tone alive. This is another reason for the Origin check
@@ -501,7 +501,7 @@ on loopback and is never filtered.
 - **`AOIP_PTP_MODE=sockets`** binds UDP 319 and 320, which are below the unprivileged-port
   limit. There are three ways to allow it:
   1. **File capability** (works with a user service):
-     `sudo setcap cap_net_bind_service=+ep /usr/bin/ward-beck-audio-tab`. This is what the
+     `sudo setcap cap_net_bind_service=+ep /usr/bin/ward-beck-audio-tap`. This is what the
      error text suggests (`aoip.rs:1176`).
      - Every upgrade or `install` replaces the file and clears the capability, so the
        `.deb`/`.rpm` post-install script, or `install.sh`, must run it again.
@@ -530,7 +530,7 @@ on loopback and is never filtered.
 | 2 | **HTTP hardening** (section 5.1): Origin allow-list, 403 for other origins, JSON content-type check, Host check, `WBS_ALLOWED_ORIGINS`. Check with XTM in Chrome 142+ and Firefox 151+ (LNA prompt). | 1 day |
 | 3 | **New user unit** (section 4.2) and **`install.sh` v2**: installs a prebuilt binary (uses cargo only when run from a checkout without a release binary); checks for `pactl` and offers the right package command per distro (`/etc/os-release`); checks for a user session (`XDG_RUNTIME_DIR`); asks before `loginctl enable-linger` and before `setcap`. Update `uninstall.sh` to match. | 1 day |
 | 4 | **Release CI** (GitHub Actions): musl x86_64 and aarch64 via `cargo zigbuild`; `cargo test --lib`; `--check` smoke test inside Debian 12, Ubuntu 22.04/24.04, Fedora and Arch containers with `WBS_DRY_RUN=1 WBS_PORT=18467 WBS_SHM_BASE=/tmp/mxl-ci` (never touches a real audio graph); tarballs and SHA-256 sums. dist can replace hand-written jobs. | 1.5-2 days |
-| 5 | **`.deb` and `.rpm`**: `[package.metadata.deb]` and `[package.metadata.generate-rpm]` in `Cargo.toml` with the binary, user unit, tmpfiles rule and docs; `recommends` / weak dependencies for PipeWire tools and Avahi; post-install prints "run `systemctl --user enable --now ward-beck-audio-tab`". Optional apt repository on GitHub Pages later. | 1 day |
+| 5 | **`.deb` and `.rpm`**: `[package.metadata.deb]` and `[package.metadata.generate-rpm]` in `Cargo.toml` with the binary, user unit, tmpfiles rule and docs; `recommends` / weak dependencies for PipeWire tools and Avahi; post-install prints "run `systemctl --user enable --now ward-beck-audio-tap`". Optional apt repository on GitHub Pages later. | 1 day |
 | 6 | **AUR `PKGBUILD`** (binary and `-git` variants). | 0.5 day |
 | 7 | **Hardware test pass**: Ubuntu 22.04 (PulseAudio), Ubuntu 24.04, Debian 12 GNOME, Fedora (firewalld), Arch, Pi 5 and Pi 4 on Raspberry Pi OS trixie arm64 (desktop and Lite with linger). Check bus creation, speaker restore after `kill -9` (ExecStopPost), restart of pipewire-pulse, the watchdog, and SAP/PTP with the firewall on. | 2 days |
 | 8 | **Docs**: update README requirements (PulseAudio-only is supported with reduced features), `/setup` page sections for firewall and LNA prompts, and this document's matrix after testing. | 0.5 day |

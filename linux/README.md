@@ -10,7 +10,7 @@ Building from a git checkout needs `libasound2-dev libudev-dev pkg-config libcla
 ```bash
 tar xzf ward-beck-audio-tap-linux.tar.gz
 cd ward-beck-audio-tap-linux
-bash install.sh        # installs ~/.local/bin/ward-beck-audio-tab and a systemd user service
+bash install.sh        # installs ~/.local/bin/ward-beck-audio-tap and a systemd user service
 ```
 
 **With the XTM, offline** ("Tap with benefits"): [ward-beck-audio-tap-linux-site.tar.gz](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-linux-site.tar.gz)
@@ -54,7 +54,7 @@ two capabilities PTP listening needs and a udev rule for the Stream Deck (vendor
 |---|---|
 | Web app | https://ward-beck.ca · https://xtm.wbsps.ca |
 | Tap API | http://127.0.0.1:8467 |
-| Log | `~/.local/state/ward-beck-audio-tap/tap.log` · `journalctl --user -u ward-beck-audio-tab -f` |
+| Log | `~/.local/state/ward-beck-audio-tap/tap.log` · `journalctl --user -u ward-beck-audio-tap -f` |
 | Report a problem | send the file from http://127.0.0.1:8467/api/diagnostics/bundle |
 | Remove | `bash uninstall.sh` |
 

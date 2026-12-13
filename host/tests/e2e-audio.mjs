@@ -21,11 +21,11 @@
  * machine), on its own group 239.199.77.x port 5977 (WBS_AES67_NET / WBS_AES67_PORT, away from the plant's 239.69.*
  * :5004), without SAP (WBS_AES67_SAP=0) and without Bonjour (dry run), so a live Tap on this machine never sees it.
  *
- * Reads:   the Tap binary (argument 1, default target/release/ward-beck-audio-tab)
+ * Reads:   the Tap binary (argument 1, default target/release/ward-beck-audio-tap)
  * Writes:  a temporary folder (shared memory, state, log), removed at the end (kept with E2E_KEEP=1); e2e-audio.json beside it with every
  *          second's levels when E2E_REPORT=<file> is set
  * Needs:   Node 22+, a host with multicast loopback (any Linux / macOS / Windows machine or CI runner)
- * Usage:   node host/tests/e2e-audio.mjs [path/to/ward-beck-audio-tab] [--seconds 600]
+ * Usage:   node host/tests/e2e-audio.mjs [path/to/ward-beck-audio-tap] [--seconds 600]
  *          E2E_SECONDS=60 node host/tests/e2e-audio.mjs        (CI runs 60 s; the 10-minute run is --seconds 600)
  * Exit:    0 when every check passes, 1 otherwise (each check printed ✔ / ✘), 2 when it cannot start
  */
@@ -38,7 +38,7 @@ import { join } from 'node:path';
 const args = process.argv.slice(2);
 const flag = (name) => { const i = args.indexOf(name); return i >= 0 ? args.splice(i, 2)[1] : undefined; };
 const SECONDS = Number(flag('--seconds') || process.env.E2E_SECONDS || 600);
-const tapBin = args[0] || (process.platform === 'win32' ? 'target/release/ward-beck-audio-tab.exe' : 'target/release/ward-beck-audio-tab');
+const tapBin = args[0] || (process.platform === 'win32' ? 'target/release/ward-beck-audio-tap.exe' : 'target/release/ward-beck-audio-tap');
 if (!existsSync(tapBin)) { console.error(`no Tap binary at ${tapBin} (cargo build --release)`); process.exit(2); }
 
 const TOLERANCE_DB = 0.1;      // received level vs the tone flow's

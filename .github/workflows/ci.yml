@@ -45,7 +45,7 @@ jobs:
         run: |
           plugins=$(cargo metadata --format-version 1 --no-deps | jq -r '
             (.packages | map({key: .name, value: .}) | from_entries) as $p
-            | .packages[] | select(.name == "ward-beck-audio-tab") | .dependencies[]
+            | .packages[] | select(.name == "ward-beck-audio-tap") | .dependencies[]
             | select(.path != null) | .name
             | select($p[.] != null and ($p[.].dependencies | any(.name == "wbs-plugin-build")))')
           test -n "$plugins" || { echo "no plugins found in host/Cargo.toml"; exit 1; }

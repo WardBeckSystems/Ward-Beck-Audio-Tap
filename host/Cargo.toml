@@ -1,5 +1,5 @@
 [package]
-name = "ward-beck-audio-tab"
+name = "ward-beck-audio-tap"
 description = "WARD BECK TAP: the host. HTTP API on :8467 and the plugin registry every application plugs into"
 version.workspace = true
 edition.workspace = true
@@ -7,7 +7,7 @@ license-file.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "ward-beck-audio-tab"
+name = "ward-beck-audio-tap"
 path = "src/main.rs"
 
 [dependencies]

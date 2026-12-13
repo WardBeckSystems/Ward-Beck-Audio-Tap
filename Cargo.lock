@@ -2322,7 +2322,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "ward-beck-audio-tab"
+name = "ward-beck-audio-tap"
 version = "26.12.12"
 dependencies = [
  "libc",

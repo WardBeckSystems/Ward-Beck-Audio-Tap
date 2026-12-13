@@ -44,7 +44,7 @@ fn read(path: &str) -> String {
     std::fs::read_to_string(path).unwrap_or_default()
 }
 
-/// Finds each other `ward-beck-audio-tab` process (the kernel cuts comm to 15 characters).
+/// Finds each other `ward-beck-audio-tap` process (the kernel cuts comm to 15 characters; a rack is `tap-<rack>`).
 /// Why: other Taps that still run are the most frequent cause of NO SOUND.
 #[cfg(target_os = "linux")]
 fn strays() -> Vec<Stray> {
@@ -60,12 +60,15 @@ fn strays() -> Vec<Stray> {
         let ppid = stat[close + 1..].split_whitespace().nth(1).and_then(|v| v.parse().ok()).unwrap_or(0);
         parents.push((pid, ppid, comm));
     }
-    // A Tap by its name, or a copy with another name that has the Tap's own settings (WBS_PORT) and a parec child.
+    // This Tap's own processes are no strays: its supervisor and the other racks (racks mode, WBS_RACK_PARENT).
+    let sup: Option<u32> = std::env::var("WBS_RACK_PARENT").ok().and_then(|v| v.parse().ok());
+    let family = |pid: u32, ppid: u32| ppid == me || sup.is_some_and(|s| pid == s || ppid == s);
+    // A Tap by its name (ward-beck-audio, or tap-<rack> for a rack), or a copy with another name that has the Tap's own settings (WBS_PORT) and a parec child.
     let env_of = |pid: u32| std::fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
     let has_port = |env: &[u8]| env.split(|b| *b == 0).any(|v| v.starts_with(b"WBS_PORT="));
     parents
         .iter()
-        .filter(|(pid, _, comm)| *pid != me && (comm.starts_with("ward-beck-audio") || (!comm.starts_with("node") && !comm.starts_with("bash") && has_port(&env_of(*pid)) && parents.iter().any(|(_, pp, c)| pp == pid && c == "parec"))))
+        .filter(|(pid, ppid, comm)| *pid != me && !family(*pid, *ppid) && (comm.starts_with("ward-beck-audio") || comm.starts_with("tap-") || (!comm.starts_with("node") && !comm.starts_with("bash") && has_port(&env_of(*pid)) && parents.iter().any(|(_, pp, c)| pp == pid && c == "parec"))))
         .map(|(pid, _, _)| {
             let env = env_of(*pid);
             let var = |k: &str| {
@@ -120,7 +123,7 @@ fn clients(t: Duration) -> Option<usize> {
 /// Why: the prompt grants the capabilities to this binary.
 fn installed() -> String {
     let home = std::env::var("HOME").unwrap_or_default();
-    let p = format!("{home}/.local/bin/ward-beck-audio-tab");
+    let p = format!("{home}/.local/bin/ward-beck-audio-tap");
     if std::path::Path::new(&p).exists() { p } else { std::env::current_exe().map(|p| p.display().to_string()).unwrap_or(p) }
 }
 
@@ -167,7 +170,7 @@ fn fix(connected: bool, clients: Option<usize>, max: u32, strays: &[Stray], caps
             strays.iter().map(|s| format!("pid {} on port {}{}", s.pid, s.port, if s.test { " (a test copy)" } else { "" })).collect::<Vec<_>>().join(", ")
         ));
     }
-    let restart = "systemctl --user restart ward-beck-audio-tab";
+    let restart = "systemctl --user restart ward-beck-audio-tap";
     // A binary that is installed again loses its capabilities. Grant them again with the restart, as the user did.
     let caps_cmd = if caps {
         String::new()

@@ -58,10 +58,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: linux-x86_64, os: ubuntu-22.04, exe: ward-beck-audio-tab }
-          - { name: linux-arm64, os: ubuntu-22.04-arm, exe: ward-beck-audio-tab }
-          - { name: windows-x86_64, os: windows-latest, exe: ward-beck-audio-tab.exe }
-          - { name: macos-universal, os: macos-latest, exe: ward-beck-audio-tab }
+          - { name: linux-x86_64, os: ubuntu-22.04, exe: ward-beck-audio-tap }
+          - { name: linux-arm64, os: ubuntu-22.04-arm, exe: ward-beck-audio-tap }
+          - { name: windows-x86_64, os: windows-latest, exe: ward-beck-audio-tap.exe }
+          - { name: macos-universal, os: macos-latest, exe: ward-beck-audio-tap }
     defaults:
       run:
         shell: bash
@@ -119,10 +119,10 @@ jobs:
             cargo build --release --target aarch64-apple-darwin
             cargo build --release --target x86_64-apple-darwin
             mkdir -p target/release
-            lipo -create -output target/release/ward-beck-audio-tab \
-              target/aarch64-apple-darwin/release/ward-beck-audio-tab \
-              target/x86_64-apple-darwin/release/ward-beck-audio-tab
-            lipo -info target/release/ward-beck-audio-tab
+            lipo -create -output target/release/ward-beck-audio-tap \
+              target/aarch64-apple-darwin/release/ward-beck-audio-tap \
+              target/x86_64-apple-darwin/release/ward-beck-audio-tap
+            lipo -info target/release/ward-beck-audio-tap
           else
             cargo build --release
           fi
@@ -164,13 +164,13 @@ jobs:
           node-version: 22
       - name: Hostile page
         if: matrix.name == 'linux-x86_64'
-        run: node host/tests/hostile-origin.mjs ./target/release/ward-beck-audio-tab
+        run: node host/tests/hostile-origin.mjs ./target/release/ward-beck-audio-tap
 
       # The site served offline (Tap #1): a tiny fixture XTM, the Tap in a namespace with no network: /, /#routing,
       # /fr-CA, an asset and /tap answer; then --site off and / is the Tap page.
       - name: Site served offline
         if: matrix.name == 'linux-x86_64'
-        run: bash host/tests/site-offline.sh ./target/release/ward-beck-audio-tab
+        run: bash host/tests/site-offline.sh ./target/release/ward-beck-audio-tap
 
       # One tone end to end (host/tests/e2e-audio.mjs): POD-33 1 kHz flow → AES67 TX (host-only multicast) → network
       # receiver → M462 insert → level within 0.1 dB of the tone, no dropouts. 60 s on a push / PR; the full 10 minutes
@@ -179,7 +179,7 @@ jobs:
         if: matrix.name == 'linux-x86_64'
         run: |
           mkdir -p smoke
-          E2E_REPORT=smoke/e2e-audio.json node host/tests/e2e-audio.mjs ./target/release/ward-beck-audio-tab \
+          E2E_REPORT=smoke/e2e-audio.json node host/tests/e2e-audio.mjs ./target/release/ward-beck-audio-tap \
             --seconds ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '600' || '60' }}
 
       - name: Smoke logs
@@ -200,7 +200,7 @@ jobs:
         run: |
           [IO.File]::WriteAllBytes("cert.pfx", [Convert]::FromBase64String($env:WINDOWS_CERT_PFX_BASE64))
           $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Select-Object -Last 1
-          & $signtool.FullName sign /f cert.pfx /p $env:WINDOWS_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 target\release\ward-beck-audio-tab.exe
+          & $signtool.FullName sign /f cert.pfx /p $env:WINDOWS_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 target\release\ward-beck-audio-tap.exe
           Remove-Item cert.pfx
 
       - name: Sign and notarize (macOS)
@@ -219,8 +219,8 @@ jobs:
           security unlock-keychain -p ci build.keychain
           security import cert.p12 -k build.keychain -P "$APPLE_CERT_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple: -s -k ci build.keychain
-          codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" target/release/ward-beck-audio-tab
-          ditto -c -k target/release/ward-beck-audio-tab notarize.zip
+          codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" target/release/ward-beck-audio-tap
+          ditto -c -k target/release/ward-beck-audio-tap notarize.zip
           xcrun notarytool submit notarize.zip --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait
           rm -f cert.p12 notarize.zip
 
@@ -229,14 +229,14 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           mkdir -p dist
-          cp target/release/ward-beck-audio-tab "dist/ward-beck-audio-tab-${MATRIX_NAME#linux-}"
+          cp target/release/ward-beck-audio-tap "dist/ward-beck-audio-tap-${MATRIX_NAME#linux-}"
         env:
           MATRIX_NAME: ${{ matrix.name }}
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Linux'
         with:
           name: linux-bin-${{ matrix.name }}
-          path: dist/ward-beck-audio-tab-*
+          path: dist/ward-beck-audio-tap-*
 
       - name: Package (Windows, macOS)
         if: runner.os != 'Linux'
@@ -280,8 +280,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y pipewire pipewire-pulse wireplumber pulseaudio-utils dbus iproute2
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
-          chmod +x bins/ward-beck-audio-tab-x86_64
-          node host/tests/system-audio.mjs ./bins/ward-beck-audio-tab-x86_64 \
+          chmod +x bins/ward-beck-audio-tap-x86_64
+          node host/tests/system-audio.mjs ./bins/ward-beck-audio-tap-x86_64 \
             --seconds ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '120' || '20' }}
 
   linux:
@@ -301,8 +301,8 @@ jobs:
         run: |
           N=ward-beck-audio-tap-linux
           mkdir -p "dist/$N"
-          install -m 755 bins/ward-beck-audio-tab-* "dist/$N/"
-          cp linux/install.sh linux/tap-profile.sh linux/uninstall.sh linux/kit-test.sh linux/ward-beck-audio-tab.service linux/xtm-audio-bridge.service linux/README.md LICENSE "dist/$N/"
+          install -m 755 bins/ward-beck-audio-tap-* "dist/$N/"
+          cp linux/install.sh linux/tap-profile.sh linux/uninstall.sh linux/kit-test.sh linux/ward-beck-audio-tap.service linux/xtm-audio-bridge.service linux/README.md LICENSE "dist/$N/"
           cp -r docs/manual "dist/$N/manual"
           # The lab profile's CBC stack (Tap #11): install.sh copies lab/ to the data folder, where the Tap finds it.
           # No submodule here: the Tap writes the built-in domain_def.json and fetches the 89 MB clip on the first POWER.
@@ -390,7 +390,7 @@ jobs:
         run: |
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           mkdir -p smoke && tar -C smoke -xzf dist/ward-beck-audio-tap-linux-site.tar.gz
-          bash host/tests/site-offline.sh smoke/ward-beck-audio-tap-linux/ward-beck-audio-tab-x86_64 smoke/ward-beck-audio-tap-linux/site
+          bash host/tests/site-offline.sh smoke/ward-beck-audio-tap-linux/ward-beck-audio-tap-x86_64 smoke/ward-beck-audio-tap-linux/site
       - uses: actions/upload-artifact@v4
         with:
           name: package-site

@@ -6,7 +6,7 @@ param([switch]$Purge)
 $task = 'Ward-Beck Audio Tap'
 $dest = Join-Path $env:LOCALAPPDATA 'Ward-Beck\Audio Tap'
 Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue
-Get-Process -Name 'ward-beck-audio-tab' -ErrorAction SilentlyContinue | Stop-Process -Force
+Get-Process -Name 'ward-beck-audio-tap', 'ward-beck-audio-tab' -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Milliseconds 500
 # Firewall rule + browser policy (administrator; skipped if declined)
 $admin = @'

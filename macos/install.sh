@@ -77,11 +77,18 @@ echo "===================================================================="
 
 launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
 mkdir -p "$DEST" "$HOME/Library/LaunchAgents" "$(dirname "$LOG")"
-install -m 755 "$HERE/ward-beck-audio-tab" "$DEST/ward-beck-audio-tab"
+install -m 755 "$HERE/ward-beck-audio-tap" "$DEST/ward-beck-audio-tap"
 for f in README.md LICENSE uninstall.sh; do [ -f "$HERE/$f" ] && cp "$HERE/$f" "$DEST/"; done
 # A download is quarantined by Gatekeeper; an unsigned build will not start until it is cleared.
-xattr -dr com.apple.quarantine "$DEST/ward-beck-audio-tab" 2>/dev/null || true
-echo "✔ Executable installed to: $DEST/ward-beck-audio-tab"
+xattr -dr com.apple.quarantine "$DEST/ward-beck-audio-tap" 2>/dev/null || true
+# The old name (ward-beck-audio-tab, until 2026-12-13): its binary and its firewall entry go (the LaunchAgent keeps
+# its label and is written again below with the new path).
+if [ -e "$DEST/ward-beck-audio-tab" ]; then
+  /usr/libexec/ApplicationFirewall/socketfilterfw --remove "$DEST/ward-beck-audio-tab" >/dev/null 2>&1 || sudo -n /usr/libexec/ApplicationFirewall/socketfilterfw --remove "$DEST/ward-beck-audio-tab" >/dev/null 2>&1 || true
+  rm -f "$DEST/ward-beck-audio-tab"
+  echo "✔ The old ward-beck-audio-tab removed"
+fi
+echo "✔ Executable installed to: $DEST/ward-beck-audio-tap"
 
 # The site (the XTM): copied as site.new, swapped in, the one before kept as site.prev
 if [ "$SITE_MODE" = yes ] && [ ! -f "$HERE/site/index.html" ]; then
@@ -150,7 +157,7 @@ FWT=/usr/libexec/ApplicationFirewall/socketfilterfw
 if { sudo -n true 2>/dev/null || { [ -t 0 ] && sudo -v; }; }; then
   # per application only: local blocks the Tap, listen and full allow it (macOS cannot open UDP alone)
   FWA=--unblockapp; [ "$PROFILE" = local ] && FWA=--blockapp
-  if sudo "$FWT" --add "$DEST/ward-beck-audio-tab" >/dev/null && sudo "$FWT" "$FWA" "$DEST/ward-beck-audio-tab" >/dev/null; then
+  if sudo "$FWT" --add "$DEST/ward-beck-audio-tap" >/dev/null && sudo "$FWT" "$FWA" "$DEST/ward-beck-audio-tap" >/dev/null; then
     if [ "$PROFILE" = local ]; then echo "✔ Firewall blocks the Tap from the network (local only)"; else echo "✔ Firewall lets the Tap listen ($PROFILE)"; fi
   else
     echo "• Firewall not changed"
@@ -175,7 +182,7 @@ cat > "$PLIST" <<EOF
 <dict>
   <key>Label</key><string>$LABEL</string>
   <key>ProgramArguments</key>
-  <array><string>$DEST/ward-beck-audio-tab</string><string>--no-browser</string></array>
+  <array><string>$DEST/ward-beck-audio-tap</string><string>--no-browser</string></array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>StandardOutPath</key><string>$LOG.stdout</string>

@@ -72,12 +72,12 @@ jobs:
           bash host/tests/site-roundtrip-check.sh served "$HOME/.local/share/ward-beck-audio-tap"
       - name: Uninstall leaves no site
         run: |
-          bash "$HOME/.local/bin/ward-beck-audio-tab-uninstall"
+          bash "$HOME/.local/bin/ward-beck-audio-tap-uninstall"
           bash host/tests/site-roundtrip-check.sh gone "$HOME/.local/share/ward-beck-audio-tap"
-          if [ -e "$HOME/.config/systemd/user/ward-beck-audio-tab.service.d" ]; then echo "✘ the drop-in is left"; exit 1; fi
+          if [ -e "$HOME/.config/systemd/user/ward-beck-audio-tap.service.d" ]; then echo "✘ the drop-in is left"; exit 1; fi
       - name: Logs
         if: failure()
-        run: journalctl --user -u ward-beck-audio-tab.service --no-pager | tail -100 || true
+        run: journalctl --user -u ward-beck-audio-tap.service --no-pager | tail -100 || true
 
   macos:
     name: macos (LaunchAgent)

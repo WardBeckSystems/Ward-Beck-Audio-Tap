@@ -35,12 +35,12 @@
  * real-time scheduling a small one loses cycles on a busy machine, and a lost cycle is lost audio. The Tap there is a real one (not a dry run: it changes that
  * private graph), on its own port, shared memory, state and log.
  *
- * Reads:   the Tap binary (argument 1, default target/release/ward-beck-audio-tab)
+ * Reads:   the Tap binary (argument 1, default target/release/ward-beck-audio-tap)
  * Writes:  a temporary folder (runtime, config, shared memory, state, logs, the recording), removed at the end
  *          (kept with SYSTEST_KEEP=1)
  * Needs:   Linux, Node 22+, pipewire + pipewire-pulse + wireplumber, pulseaudio-utils (pactl / pacat / parec),
  *          dbus (dbus-run-session), iproute2, util-linux unshare with unprivileged user namespaces
- * Usage:   node host/tests/system-audio.mjs [path/to/ward-beck-audio-tab] [--seconds 30]
+ * Usage:   node host/tests/system-audio.mjs [path/to/ward-beck-audio-tap] [--seconds 30]
  * Exit:    0 when every check passes, 1 otherwise (each check printed ✔ / ✘), 2 when it cannot start
  */
 import { spawn, spawnSync } from 'node:child_process';
@@ -52,7 +52,7 @@ import { request } from 'node:http';
 const args = process.argv.slice(2);
 const flag = (name) => { const i = args.indexOf(name); return i >= 0 ? args.splice(i, 2)[1] : undefined; };
 const SECONDS = Number(flag('--seconds') || process.env.SYSTEST_SECONDS || 30);
-const tapBin = resolve(args[0] || 'target/release/ward-beck-audio-tab');
+const tapBin = resolve(args[0] || 'target/release/ward-beck-audio-tap');
 
 // ── outside: into a namespace of its own, with a private D-Bus ──
 if (!process.env.SYSTEST_INNER) {

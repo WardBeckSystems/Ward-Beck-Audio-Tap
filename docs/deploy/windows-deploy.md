@@ -236,7 +236,7 @@ Environment=WBS_NO_BROWSER=1
 
 WSL stops an idle distro when no Windows-side `wsl.exe` session is attached. To keep the
 TAP running, add a Windows Task Scheduler task at logon that runs
-`wsl.exe -d Ubuntu-24.04 --exec /bin/sh -lc "systemctl --user start ward-beck-audio-tab; sleep infinity"`.
+`wsl.exe -d Ubuntu-24.04 --exec /bin/sh -lc "systemctl --user start ward-beck-audio-tap; sleep infinity"`.
 **Verify** the idle-shutdown behaviour against the WSL version in use.
 
 #### Option B: Docker Engine inside Ubuntu (recommended container route)
@@ -321,7 +321,7 @@ declared supported:
 
 ## 3. Native Windows packaging (after the port)
 
-Assumed shape of the port: one `ward-beck-audio-tab.exe`. It does WASAPI loopback and
+Assumed shape of the port: one `ward-beck-audio-tap.exe`. It does WASAPI loopback and
 capture for the meters, HTTP on `127.0.0.1:8467`, MXL rings in a named file mapping in
 place of `/dev/shm`, and the same AoIP sockets.
 
@@ -344,7 +344,7 @@ PTP 319/320 and relaying multicast, and talk to the tray app over a named pipe.
 Pick one of these:
 
 - `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` value `WARD BECK TAP =
-  "…\ward-beck-audio-tab.exe" --tray`. This is per user, needs no admin, and the user can
+  "…\ward-beck-audio-tap.exe" --tray`. This is per user, needs no admin, and the user can
   switch it off in *Settings → Apps → Startup*.
 - In MSIX, the `uap5:StartupTask` extension. The user approves it in the same Startup page
   ([StartupTask](https://learn.microsoft.com/en-us/uwp/schemas/appxpackage/uapmanifestschema/element-uap5-startuptask)).
@@ -369,7 +369,7 @@ Pick one of these:
 
   ```powershell
   New-NetFirewallRule -DisplayName "WARD BECK TAP AoIP" -Direction Inbound -Protocol UDP `
-    -LocalPort 9875,5060,319,320,5353 -Program "$env:LOCALAPPDATA\Programs\WardBeckTap\ward-beck-audio-tab.exe" `
+    -LocalPort 9875,5060,319,320,5353 -Program "$env:LOCALAPPDATA\Programs\WardBeckTap\ward-beck-audio-tap.exe" `
     -Profile Private,Domain -Action Allow
   ```
 

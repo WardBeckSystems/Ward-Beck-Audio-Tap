@@ -131,7 +131,7 @@ tap_fw_close() {
       if [ "${TAP_FW_DRY:-}" = 1 ]; then echo "ufw delete (every rule commented Ward-Beck Audio Tap)"; return 0; fi
       { sudo -n ufw status numbered 2>/dev/null || { [ -t 0 ] && sudo ufw status numbered; }; } \
         | grep "Ward-Beck Audio Tap" | grep -o '^\[ *[0-9]*' | tr -d '[ ' | sort -rn \
-        | while read -r n; do tap_fw_run ufw --force delete "$n"; done
+        | while read -r n; do tap_fw_run ufw --force delete "$n"; done || true  # no sudo and no terminal: nothing to read
       ;;
     firewalld)
       while read -r proto port; do

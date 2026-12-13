@@ -123,7 +123,7 @@ The ones a container needs. Every `WBS_*` variable is in [DEPLOYMENT.md](../DEPL
 | `/run/user/$UID/pulse` is an empty directory owned by root | The host runs PipeWire without its Pulse shim, so Docker created the missing mount source. Install and enable it: `sudo apt install pipewire-pulse` (or the distro's equivalent), then `systemctl --user enable --now pipewire-pulse.socket`. Remove the empty directory and recreate the container. |
 | `/dev/shm/mxl` is owned by root, or MXL rings fail to open | Docker created the directory. Run `sudo chown $UID:$GID /dev/shm/mxl`, or create it before the first start. It does not survive a reboot, so recreate it at login. |
 | No SAP or SIP streams | Multicast needs `network_mode: host`, and the right NIC must have joined the groups. Set `AOIP_IFACE` to that interface's IP. Check that the firewall passes UDP 9875 and 5060 and that the switch is not dropping IGMP. Rootless Docker cannot receive host multicast (see above). |
-| `OSError: Address already in use` | Something already uses port 8467, for example a host install of the daemon (`systemctl --user status ward-beck-audio-tab`). Run only one, or set `WBS_PORT`. |
+| `OSError: Address already in use` | Something already uses port 8467, for example a host install of the daemon (`systemctl --user status ward-beck-audio-tap`). Run only one, or set `WBS_PORT`. |
 | Container shows `unhealthy` | `/api/status` did not answer within 4 s. Check `docker compose logs tap`. |
 | `docker compose pull` returns `denied` | The image has not been published yet, or its GHCR package is still private. Run `docker compose up -d --build`. |
 

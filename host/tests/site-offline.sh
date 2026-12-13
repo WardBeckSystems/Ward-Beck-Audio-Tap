@@ -5,7 +5,7 @@
 # a missing asset is 404; with --site off, / is the Tap page again. The Tap page is the built-in one or the XTM's rack
 # (host/build.rs, WBS_TAP_PAGE): both open a stream of the Tap (api/stream/), so the checks ask for that.
 #
-#   host/tests/site-offline.sh <ward-beck-audio-tab> [site dir]   (no site dir: a tiny fixture XTM is made)
+#   host/tests/site-offline.sh <ward-beck-audio-tap> [site dir]   (no site dir: a tiny fixture XTM is made)
 #
 # Needs unprivileged user namespaces (Ubuntu runners have them; a box with apparmor_restrict_unprivileged_userns=1
 # runs it with sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 first).

@@ -5,7 +5,8 @@
 //! Why a separate file: the life of the child processes is one job. table.rs keeps what this file learns; forward.rs
 //! uses it.
 //!
-//! - Start: `ward-beck-audio-tab <the supervisor's arguments> --rack <name> --no-browser`, with the shared secret
+//! - Start: `ward-beck-audio-tap <the supervisor's arguments> --rack <name> --no-browser` (argv[0]
+//!   `ward-beck-audio-tap-<name>`, comm `tap-<name>`: a process list shows the rack), with the shared secret
 //!   (WBS_RACK_TOKEN) and the supervisor's address (WBS_RACK_SUPERVISOR). Its stdin is a pipe that the supervisor
 //!   holds; its stdout comes back here line by line.
 //! - Ready: the child prints `WBS-RACK-READY <port>` when its private port answers. The supervisor then reads its
@@ -80,6 +81,13 @@ fn spawn(rack: &'static str) -> Result<(), String> {
     // A rack needs fewer HTTP workers than the port: only the supervisor and the other racks call it.
     if std::env::var_os("WBS_HTTP_WORKERS").is_none() {
         cmd.env("WBS_HTTP_WORKERS", "12");
+    }
+    // The rack in a process list: argv[0] is `ward-beck-audio-tap-<rack>` (the Name column of a system monitor, ps
+    // args), and the child names its main thread `tap-<rack>` (comm; crate::racks::child::name_process).
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.arg0(format!("ward-beck-audio-tap-{rack}"));
     }
     #[cfg(target_os = "linux")]
     {

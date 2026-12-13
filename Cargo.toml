@@ -2,14 +2,14 @@
 # Ward-Beck Audio Tap: a host, a plugin contract, one crate per application and per utility,
 # and three build types.
 #
-#   host/        the binary (ward-beck-audio-tab): HTTP server on :8467, plugin registry, main
+#   host/        the binary (ward-beck-audio-tap): HTTP server on :8467, plugin registry, main
 #   plugin/      the contract every application plugs into: routes, start-up, and the
 #                services one application offers the others (no application uses another directly)
 #   apps/<name>/ one crate per application (mxl, patchbay, receivers, aoip, aes67, ntp, ...)
 #   utils/<name>/ one crate per utility (log, sys, common, pyshim, net, rackio, golden)
 #   linux/ windows/ macos/   the three build types (installers, services, Docker)
 #
-# `cargo build --release` here builds the host into target/release/ward-beck-audio-tab.
+# `cargo build --release` here builds the host into target/release/ward-beck-audio-tap.
 [workspace]
 members = [
     "host", "plugin", "apps/*", "utils/*",

@@ -97,7 +97,7 @@ What is not crossed: `services::Cbc` (an HTTP helper), `Hardware`, `Headphones`,
 
 - It **owns the port** (`WBS_PORT`, default 8467), the guard, the CORS headers, the site files, the panel ports
   and the flow stream.
-- It **starts** each rack: `ward-beck-audio-tab <its args> --rack <name> --no-browser`, with these variables:
+- It **starts** each rack: `ward-beck-audio-tap <its args> --rack <name> --no-browser`, with these variables:
   - `WBS_RACK_TOKEN`: the shared secret, 128 bits.
   - `WBS_RACK_SUPERVISOR`: its address.
   - `WBS_RACK_PARENT`: its pid.
