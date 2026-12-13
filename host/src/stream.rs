@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use crate::http::{cors_for, do_get, split_target};
 use crate::server::Req;
+use crate::stream_share::{answer, Answer, Shared};
 use wbs_common::demand;
 use wbs_common::{current_tai_ns, is_shutting_down, now_f64};
 use wbs_plugin::services;
@@ -28,39 +29,60 @@ pub(crate) fn sse_head(rq: &Req) -> String {
     head
 }
 
+/// The age at which the shared meter line is made again (15 ms, just under one frame of 16 ms).
+/// Why: all meter subscribers send the same line; only one of them makes it in each frame.
+const METER_LINE_AGE: Duration = Duration::from_millis(15);
+
 /// Sends the live meters as Server-Sent Events at approx. 60 FPS. Why: the Tap page and the XTM meters read this stream.
+///
+/// All subscribers share one line for each frame (`meter_line`), so N pages take the state lock one time for each
+/// frame, not N times (Ward-Beck-Audio-Tap#20).
 pub(crate) fn stream_meters(rq: Req, mut w: TcpStream, _rest: Vec<u8>) {
+    static LINE: Shared<std::sync::Arc<String>> = Shared::new();
     if w.write_all(sse_head(&rq).as_bytes()).and_then(|_| w.flush()).is_err() {
         return;
     }
+    let mut sent: Option<std::sync::Arc<String>> = None;
     while !is_shutting_down() {
         demand::want();
-        let (meters, (head_pos, seq), tai_ns, ntp) = {
-            let _g = wbs_common::state_lock();
-            (services::patchbay().meter_levels(), services::mxl().master_head(), current_tai_ns(), now_f64())
-        };
-        let mut m = Map::new();
-        for (k, d) in [("left_db", -60.0), ("right_db", -60.0), ("left_vu", -42.0), ("right_vu", -42.0)] {
-            m.insert(k.into(), meters.get(k).cloned().unwrap_or(json!(d)));
+        let line = LINE.get(METER_LINE_AGE, || std::sync::Arc::new(meter_line()));
+        // A line that this subscriber sent already: wait a short time for the next frame.
+        if sent.as_ref().is_some_and(|s| std::sync::Arc::ptr_eq(s, &line)) {
+            std::thread::sleep(Duration::from_millis(4));
+            continue;
         }
-        // The 5.1 channels of the meter tap (L R C LFE Ls Rs), after the stereo keys.
-        for k in ["layout", "channels", "channels_db"] {
-            if let Some(v) = meters.get(k) {
-                m.insert(k.into(), v.clone());
-            }
-        }
-        m.insert("mxl_write_head".into(), json!(head_pos));
-        m.insert("mxl_write_seq".into(), json!(seq));
-        m.insert("tai_ns".into(), json!(tai_ns));
-        m.insert("ntp_sec".into(), json!(ntp));
-        m.insert("second_of_10".into(), json!(py::round(ntp % 10.0, 4)));
-        m.insert("selected_source".into(), json!(services::patchbay().selected_source()));
-        let line = format!("data: {}\n\n", py::dumps(&Value::Object(m)));
         if w.write_all(line.as_bytes()).and_then(|_| w.flush()).is_err() {
             return;
         }
+        sent = Some(line);
         std::thread::sleep(Duration::from_millis(16)); // Approx. 60 FPS.
     }
+}
+
+/// Makes one meter event: the levels, the MXL write head and the clocks, as one SSE `data:` line.
+/// Why: stream_meters shares this line between all its subscribers.
+fn meter_line() -> String {
+    let (meters, (head_pos, seq), tai_ns, ntp) = {
+        let _g = wbs_common::state_lock();
+        (services::patchbay().meter_levels(), services::mxl().master_head(), current_tai_ns(), now_f64())
+    };
+    let mut m = Map::new();
+    for (k, d) in [("left_db", -60.0), ("right_db", -60.0), ("left_vu", -42.0), ("right_vu", -42.0)] {
+        m.insert(k.into(), meters.get(k).cloned().unwrap_or(json!(d)));
+    }
+    // The 5.1 channels of the meter tap (L R C LFE Ls Rs), after the stereo keys.
+    for k in ["layout", "channels", "channels_db"] {
+        if let Some(v) = meters.get(k) {
+            m.insert(k.into(), v.clone());
+        }
+    }
+    m.insert("mxl_write_head".into(), json!(head_pos));
+    m.insert("mxl_write_seq".into(), json!(seq));
+    m.insert("tai_ns".into(), json!(tai_ns));
+    m.insert("ntp_sec".into(), json!(ntp));
+    m.insert("second_of_10".into(), json!(py::round(ntp % 10.0, 4)));
+    m.insert("selected_source".into(), json!(services::patchbay().selected_source()));
+    format!("data: {}\n\n", py::dumps(&Value::Object(m)))
 }
 
 /// The wants of each open flow: its id → (the number of the list, the GETs (path + query) that it gets, each with
@@ -101,6 +123,14 @@ struct Sent {
     window: u64,
     /// The bytes/s of the last closed window.
     rate: f64,
+    /// The number of GETs that a flow made for this target (a shared answer counts one time).
+    gets: u64,
+    /// The time of these GETs, in µs.
+    get_us: u64,
+    /// The µs of GET time in the window now open.
+    window_us: u64,
+    /// The part of one core that the GETs used in the last closed window (1.0 = one core).
+    cpu: f64,
 }
 /// The byte counts of all flows by target, and the start of the open window.
 /// Why: the flow threads add to it, GET /api/stream/stats reads it.
@@ -118,10 +148,12 @@ fn roll(s: &mut (std::time::Instant, std::collections::HashMap<String, Sent>)) {
         return;
     }
     let secs = age.as_secs_f64();
-    s.1.retain(|_, x| x.window > 0 || x.rate > 0.0);
+    s.1.retain(|_, x| x.window > 0 || x.rate > 0.0 || x.window_us > 0 || x.cpu > 0.0);
     for x in s.1.values_mut() {
         x.rate = x.window as f64 / secs;
         x.window = 0;
+        x.cpu = x.window_us as f64 / 1e6 / secs;
+        x.window_us = 0;
     }
     s.0 = std::time::Instant::now();
 }
@@ -135,8 +167,21 @@ fn count(target: &str, n: usize, too_big: bool) {
     x.too_big += too_big as u64;
     x.window += n as u64;
 }
-/// Answers GET /api/stream/stats: {flows, bytes_per_s, window_s, targets: [{p, bytes_per_s, bytes, answers, too_big}]},
-/// the busiest target first.
+/// Adds one GET of `target` that took `took` to the counts.
+///
+/// Why: /api/stream/stats then gives the CPU cost of each target, so the costly wants show without a profiler
+/// (Ward-Beck-Audio-Tap#20).
+fn count_get(target: &str, took: Duration) {
+    let mut s = sent().lock().unwrap_or_else(|e| e.into_inner());
+    roll(&mut s);
+    let x = s.1.entry(target.to_string()).or_default();
+    let us = took.as_micros() as u64;
+    x.gets += 1;
+    x.get_us += us;
+    x.window_us += us;
+}
+/// Answers GET /api/stream/stats: {flows, bytes_per_s, get_cpu, window_s, targets: [{p, bytes_per_s, bytes, answers,
+/// too_big, gets, get_ms, get_cpu}]}, the busiest target first. `get_cpu` is the part of one core that the GETs used.
 ///
 /// Why: a browser trace sees only the flow's total (0.94 MB/s); this names the target that fills it (XTM #42). The
 /// goal: under 20 kB/s with the console idle on screen.
@@ -146,12 +191,16 @@ pub(crate) fn stats() -> Value {
     let mut list: Vec<(&String, &Sent)> = s.1.iter().collect();
     list.sort_by(|a, b| b.1.rate.total_cmp(&a.1.rate).then(b.1.bytes.cmp(&a.1.bytes)));
     let total: f64 = list.iter().map(|(_, x)| x.rate).sum();
+    let cpu: f64 = list.iter().map(|(_, x)| x.cpu).sum();
     let targets: Vec<Value> = list
         .iter()
-        .map(|(p, x)| json!({"p": p, "bytes_per_s": x.rate.round(), "bytes": x.bytes, "answers": x.answers, "too_big": x.too_big}))
+        .map(|(p, x)| {
+            json!({"p": p, "bytes_per_s": x.rate.round(), "bytes": x.bytes, "answers": x.answers, "too_big": x.too_big,
+                   "gets": x.gets, "get_ms": x.get_us / 1000, "get_cpu": py::round(x.cpu, 3)})
+        })
         .collect();
     let flows = wants().lock().unwrap_or_else(|e| e.into_inner()).len();
-    json!({"flows": flows, "bytes_per_s": total.round(), "window_s": STATS_WINDOW.as_secs(), "max_answer_bytes": FLOW_MAX_BYTES, "targets": targets})
+    json!({"flows": flows, "bytes_per_s": total.round(), "get_cpu": py::round(cpu, 3), "window_s": STATS_WINDOW.as_secs(), "max_answer_bytes": FLOW_MAX_BYTES, "targets": targets})
 }
 
 /// Handles POST /api/stream/want {id, want: [target…], every?: {target: ms}}: what flow `id` gets from now on.
@@ -178,6 +227,8 @@ pub(crate) fn want(body: &str) -> RouteResult {
     let mut w = wants().lock().unwrap_or_else(|e| e.into_inner());
     match w.get_mut(&id) {
         None => return Ok(wbs_plugin::reply::json_error(404, "no such flow (open /api/stream/flow?id= first)")),
+        // The same list again (a page that re-POSTs each second, XTM #78): keep the list, take the new number only.
+        Some(e) if (n == 0 || n >= e.0) && e.1 == list => e.0 = n.max(e.0),
         Some(e) if n == 0 || n >= e.0 => *e = (n, list),
         Some(_) => {}
     }
@@ -188,7 +239,9 @@ pub(crate) fn want(body: &str) -> RouteResult {
 /// (POST /api/stream/want).
 ///
 /// - The TAP answers each wanted GET here, at its own pace (`every`, max. ten times each second).
-/// - It sends an answer only when the answer changed: {p: target, s: status, t: content type, b: body}.
+/// - It sends an answer only when the answer changed: {p: target, s: status, t: content type, b: body}. It keeps
+///   only a 64-bit hash of each answer that it sent.
+/// - All flows share one answer for each target (stream_share::answer): N pages cost one GET for each period, not N.
 /// - An answer over 256 kB goes as {p, s, t, too_big: true, n} without its body (FLOW_MAX_BYTES).
 /// - GET /api/stream/stats gives the bytes/s of each target (stats()).
 /// - With raw=1, the first data line is the head without b, and the lines after it are the body. Thus the page
@@ -206,7 +259,7 @@ pub(crate) fn stream_flow(rq: Req, mut w: TcpStream, _rest: Vec<u8>) {
     }
     wants().lock().unwrap_or_else(|e| e.into_inner()).entry(id.clone()).or_default();
     let head = sse_head(&rq);
-    let mut last: std::collections::HashMap<String, Vec<u8>> = std::collections::HashMap::new();
+    let mut last: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
     let mut due: std::collections::HashMap<String, std::time::Instant> = std::collections::HashMap::new();
     let mut beat = std::time::Instant::now();
     let mut ok = w.write_all(head.as_bytes()).and_then(|_| w.write_all(b": open\n\n")).and_then(|_| w.flush()).is_ok();
@@ -222,28 +275,20 @@ pub(crate) fn stream_flow(rq: Req, mut w: TcpStream, _rest: Vec<u8>) {
                 continue;
             }
             due.insert(t.clone(), now + Duration::from_millis(*every));
-            let (p, q) = split_target(t);
-            let (s, ty, b) = match do_get(&p, &q) {
-                Ok(Reply::Empty(s)) => (s, String::new(), Vec::new()),
-                Ok(Reply::Json(s, b)) => (s, "application/json".to_string(), b),
-                Ok(Reply::Html(h)) => (200, "text/html; charset=utf-8".to_string(), h.as_bytes().to_vec()),
-                Ok(Reply::Raw(s, h, b)) => (s, h.iter().find(|(k, _)| k.eq_ignore_ascii_case("Content-Type")).map(|(_, v)| v.clone()).unwrap_or_default(), b),
-                Err(e) => (500, "text/plain".to_string(), e.into_bytes()),
-            };
-            let mut key = s.to_be_bytes().to_vec();
-            key.extend_from_slice(&b);
-            if last.get(t) == Some(&key) {
+            let a = answer(t, Duration::from_millis(*every), || get_answer(t));
+            if last.get(t) == Some(&a.hash) {
                 continue;
             }
-            last.insert(t.clone(), key);
+            last.insert(t.clone(), a.hash);
+            let (s, ty, b) = (a.status, &*a.ty, &a.body[..]);
             let before = out.len();
             let too_big = b.len() > FLOW_MAX_BYTES;
             if too_big {
-                out.push_str(&flow_event_too_big(t, s, &ty, b.len()));
+                out.push_str(&flow_event_too_big(t, s, ty, b.len()));
             } else if raw {
-                out.push_str(&flow_event_raw(t, s, &ty, &b));
+                out.push_str(&flow_event_raw(t, s, ty, b));
             } else {
-                out.push_str(&format!("data: {}\n\n", py::dumps(&json!({"p": t, "s": s, "t": ty, "b": String::from_utf8_lossy(&b)}))));
+                out.push_str(&format!("data: {}\n\n", py::dumps(&json!({"p": t, "s": s, "t": ty, "b": String::from_utf8_lossy(b)}))));
             }
             count(t, out.len() - before, too_big);
         }
@@ -257,6 +302,22 @@ pub(crate) fn stream_flow(rq: Req, mut w: TcpStream, _rest: Vec<u8>) {
         std::thread::sleep(Duration::from_millis(100));
     }
     wants().lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+}
+
+/// Runs the GET of one wanted target and gives its answer; adds its time to /api/stream/stats.
+/// Why: stream_flow calls it through stream_share::answer, so that only one flow runs it for each period.
+fn get_answer(t: &str) -> Answer {
+    let started = std::time::Instant::now();
+    let (p, q) = split_target(t);
+    let (s, ty, b) = match do_get(&p, &q) {
+        Ok(Reply::Empty(s)) => (s, String::new(), Vec::new()),
+        Ok(Reply::Json(s, b)) => (s, "application/json".to_string(), b),
+        Ok(Reply::Html(h)) => (200, "text/html; charset=utf-8".to_string(), h.as_bytes().to_vec()),
+        Ok(Reply::Raw(s, h, b)) => (s, h.iter().find(|(k, _)| k.eq_ignore_ascii_case("Content-Type")).map(|(_, v)| v.clone()).unwrap_or_default(), b),
+        Err(e) => (500, "text/plain".to_string(), e.into_bytes()),
+    };
+    count_get(t, started.elapsed());
+    Answer::new(s, ty, b)
 }
 
 /// Gives the event of an answer too big for the flow: its head {p, s, t, too_big: true, n: bytes} alone, on one line.
@@ -295,6 +356,17 @@ mod tests {
         assert!(matches!(want(r#"{"id":"t1","n":5,"want":["/api/bpm"]}"#), Ok(Reply::Empty(204))));
         let _ = want(r#"{"id":"t1","n":4,"want":["/api/racks"]}"#);
         assert_eq!(wants().lock().unwrap()["t1"].1, vec![("/api/bpm".to_string(), 100)], "an older list landing late is ignored");
+        let _ = want(r#"{"id":"t1","n":9,"want":["/api/bpm"]}"#);
+        assert_eq!(wants().lock().unwrap()["t1"], (9, vec![("/api/bpm".to_string(), 100)]), "the same list again: only n moves");
+    }
+
+    #[test]
+    fn a_get_is_timed_in_the_stats() {
+        count_get("/api/test-timed", Duration::from_millis(3));
+        let st = stats();
+        let x = st["targets"].as_array().unwrap().iter().find(|x| x["p"] == "/api/test-timed").unwrap().clone();
+        assert_eq!((x["gets"].as_u64(), x["get_ms"].as_u64()), (Some(1), Some(3)));
+        assert!(st["get_cpu"].is_number());
     }
 
     #[test]

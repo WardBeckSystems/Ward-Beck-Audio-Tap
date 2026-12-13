@@ -35,6 +35,7 @@ mod server;
 mod site;
 mod sockets;
 mod stream;
+mod stream_share;
 
 use wbs_common as util;
 use wbs_plugin::services;
