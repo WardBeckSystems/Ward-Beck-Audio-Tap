@@ -325,12 +325,19 @@ jobs:
         with:
           out: site
           tap-page: tap-page
+      # site.zip + its SHA-256 + site-version.json: the release assets of the site self-update (Tap #16)
       - name: Zip
-        run: cd site && zip -qr ../site.zip . && ls -l ../site.zip
+        run: |
+          cd site && zip -qr ../site.zip . && cd ..
+          sha256sum site.zip > site.zip.sha256 && cp site/site-version.json site-version.json
+          ls -l site.zip && cat site.zip.sha256 site-version.json
       - uses: actions/upload-artifact@v4
         with:
           name: site
-          path: site.zip
+          path: |
+            site.zip
+            site.zip.sha256
+            site-version.json
       - uses: actions/upload-artifact@v4
         with:
           name: tap-page
@@ -406,6 +413,13 @@ jobs:
         with:
           pattern: package-*
           merge-multiple: true
+          path: assets
+      # The site alone (site.zip, site.zip.sha256, site-version.json): a Tap with benefits updates its site/ from these
+      # (apps/siteupdate, Tap #16). A run with no site job (it failed) publishes without them.
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: site
           path: assets
       - name: Release notes
         run: |

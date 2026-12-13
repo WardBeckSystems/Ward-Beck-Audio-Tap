@@ -479,6 +479,17 @@ pub fn set_test_mode_unsaved(on: bool) {
     tell(&old, &new);
 }
 
+/// Saves one more key of `tap.json` (kept with the unknown keys), e.g. `site_update` of the site self-update.
+/// Why: a plugin keeps a small setting in the one settings file of the Tap, beside the profile.
+pub fn set_key(key: &str, value: Value) -> Result<(), String> {
+    let (cfg, path) = {
+        let mut l = live().write().unwrap_or_else(|e| e.into_inner());
+        l.config.rest.insert(key.into(), value);
+        (l.config.clone(), l.path.clone())
+    };
+    cfg.save(&path)
+}
+
 /// Tells if the Tap can listen on the network: join multicast groups, browse Bonjour, sniff PTP (off in `local`).
 /// Why: each listener asks it before it joins or browses.
 pub fn receive() -> bool {

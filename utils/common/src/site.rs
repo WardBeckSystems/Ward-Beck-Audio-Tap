@@ -18,11 +18,11 @@
 //! `off` from the flag, the environment or the file wins over all: no site, and `/` is the Tap page.
 //!
 //! The Tap reads `site-version.json` of the site ({xtm_version, xtm_commit, built}, written by the `site` job of the
-//! release) one time at start. Thus `/api/status` and `/api/version` can tell which XTM this Tap has.
+//! release) at start, and again when the site self-update (`repoint`, Tap #16) swaps in a new site. Thus `/api/status` and `/api/version` can tell which XTM this Tap has.
 
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{OnceLock, RwLock};
 
 /// The result of the lookup. Why: the host serves the folder, or the Tap page.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -113,14 +113,16 @@ pub fn read_version(dir: &Path) -> Option<Version> {
     parse_version(&std::fs::read_to_string(dir.join("site-version.json")).ok()?)
 }
 
-/// The site and its version, found one time. Why: all getters read it.
+/// The site and its version. Why: all getters read it.
+#[derive(Clone)]
 struct Found {
     site: Site,
     version: Option<Version>,
 }
 
-/// The result of the one lookup. Why: the site does not change while the Tap runs.
-static FOUND: OnceLock<Found> = OnceLock::new();
+/// The result of the lookup, found one time at start. `repoint` changes it when the site self-update (Tap #16) swaps
+/// in a new `site/`. Why: the lookup runs one time, but the folder and its version can change while the Tap runs.
+static FOUND: OnceLock<RwLock<Found>> = OnceLock::new();
 
 /// Runs the lookup with the command line, the environment, tap.json and the folders. Why: init and found call it.
 fn find(args: &[String]) -> Found {
@@ -137,7 +139,9 @@ fn find(args: &[String]) -> Found {
 /// Finds the site one time, at start (main, after profile::init), and logs the result.
 /// Why: `--site` is only on the command line, so main must give the args.
 pub fn init(args: &[String]) {
-    let f = FOUND.get_or_init(|| find(args));
+    // The first call wins, so init fills the lock before any getter can fill it without the args.
+    let _ = FOUND.get_or_init(|| RwLock::new(find(args)));
+    let f = found();
     match &f.site {
         Site::Dir { path, source } => wbs_log::info("site", &format!("serving the XTM from {} (from {source}){}", path.display(), f.version.as_ref().and_then(|v| v.xtm_version.as_deref()).map(|v| format!(", XTM {v}")).unwrap_or_default())),
         Site::Off => wbs_log::info("site", "site off: / is the Tap page"),
@@ -145,35 +149,57 @@ pub fn init(args: &[String]) {
     }
 }
 
-/// Gives the result. Without init, it looks without args. Why: tests and tools can call the getters.
-fn found() -> &'static Found {
-    FOUND.get_or_init(|| find(&[]))
+/// Gives the lock of the result. Without init, it looks without args. Why: the getters and repoint use it.
+fn lock() -> &'static RwLock<Found> {
+    FOUND.get_or_init(|| RwLock::new(find(&[])))
+}
+
+/// Gives a copy of the result. Why: the getters give owned values, because repoint can change the result.
+fn found() -> Found {
+    lock().read().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// Points the site at `dir` and reads its `site-version.json` again; the source stays. Gives false (and changes
+/// nothing) when `dir` holds no index.html.
+/// Why: the site self-update (apps/siteupdate) swaps a new `site/` in while the Tap runs.
+pub fn repoint(dir: &Path) -> bool {
+    if !has_index(dir) {
+        return false;
+    }
+    let mut f = lock().write().unwrap_or_else(|e| e.into_inner());
+    let source = match &f.site {
+        Site::Dir { source, .. } => source,
+        _ => "update",
+    };
+    *f = Found { site: Site::Dir { path: dir.to_path_buf(), source }, version: read_version(dir) };
+    true
 }
 
 /// Gives the result of the lookup. Why: the status routes tell off, none, or the folder.
-pub fn site() -> &'static Site {
-    &found().site
+pub fn site() -> Site {
+    found().site
 }
 
 /// Gives the folder of the site, if there is one. Why: http.rs serves the files from it.
-pub fn current() -> Option<&'static Path> {
-    match &found().site {
-        Site::Dir { path, .. } => Some(path.as_path()),
+pub fn current() -> Option<PathBuf> {
+    match found().site {
+        Site::Dir { path, .. } => Some(path),
         _ => None,
     }
 }
 
-/// Gives the version of the site, if known. Why: /api/version shows it.
-pub fn version() -> Option<&'static Version> {
-    found().version.as_ref()
+/// Gives the version of the site, if known. Why: /api/version and the site self-update show it.
+pub fn version() -> Option<Version> {
+    found().version
 }
 
 /// Gives {dir, source, xtm_version, xtm_commit, built}, or null with no site.
 /// Why: /api/status, /api/diagnostics and /api/version show it.
 pub fn json() -> Value {
-    match &found().site {
+    let f = found();
+    match &f.site {
         Site::Dir { path, source } => {
-            let v = found().version.clone().unwrap_or_default();
+            let v = f.version.unwrap_or_default();
             json!({"dir": path.display().to_string(), "source": source, "xtm_version": v.xtm_version, "xtm_commit": v.xtm_commit, "built": v.built})
         }
         _ => Value::Null,
@@ -275,5 +301,18 @@ mod tests {
         assert_eq!(read_version(Path::new(&d)), None, "missing file");
         std::fs::write(Path::new(&d).join("site-version.json"), "{broken").unwrap();
         assert_eq!(read_version(Path::new(&d)), None, "malformed file");
+    }
+
+    #[test]
+    fn repoint_follows_a_swapped_site() {
+        let t = Tree::new("repoint");
+        let empty = t.empty("nothing");
+        assert!(!repoint(Path::new(&empty)), "no index.html: no repoint");
+        let d = t.site("site");
+        std::fs::write(Path::new(&d).join("site-version.json"), r#"{"xtm_version":"26.12.13-1"}"#).unwrap();
+        assert!(repoint(Path::new(&d)));
+        assert_eq!(current(), Some(PathBuf::from(&d)));
+        assert_eq!(version().and_then(|v| v.xtm_version).as_deref(), Some("26.12.13-1"), "the version is read again");
+        assert_eq!(json()["xtm_version"], "26.12.13-1");
     }
 }

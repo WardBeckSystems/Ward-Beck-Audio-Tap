@@ -25,7 +25,7 @@ pub(crate) fn mime(path: &str) -> &'static str {
 
 /// Gives the folder of the site (wbs_common::site: `--site`, `WBS_SITE`, `site/` beside the binary …), if there is one.
 /// Why: http.rs and panels.rs serve the site only when it exists.
-pub fn site_dir() -> Option<&'static std::path::Path> {
+pub fn site_dir() -> Option<std::path::PathBuf> {
     wbs_common::site::current()
 }
 

@@ -102,7 +102,7 @@ fn panel_request(conn: &mut Conn, rq: Req, panel: Option<&'static str>) -> Next 
     }
     demand::want();
     if let Some(dir) = site_dir() {
-        return send(conn, &rq, site_file(dir, &path));
+        return send(conn, &rq, site_file(&dir, &path));
     }
     // No site: the Tap fetches the file from the web, unless the profile keeps the Tap off the web (Local only).
     if !wbs_common::profile::gates().panel_fetch {

@@ -79,6 +79,8 @@ wbs-logic.workspace = true
 wbs-statebase.workspace = true
 wbs-diagnostics.workspace = true
 wbs-setup.workspace = true
+# the site self-update with the user's OK (Tap #16)
+wbs-siteupdate.workspace = true
 
 [features]
 # Vendor names for PTP clocks (see apps/aoip).

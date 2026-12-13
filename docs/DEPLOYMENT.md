@@ -98,6 +98,9 @@ Three settings decide what a Tap does beyond the audio of its own computer. Each
 { "profile": "full", "test_mode": false, "site": null, "snmp": false, "overrides": { "announce": null, "transmit": null } }
 ```
 
+The site self-update (Tap #16) keeps the user's choice in `"site_update": {"never": false, "later_until": 0, "channel": "latest"}`
+(`channel`: `latest` or `nightly`).
+
 `WBS_CONFIG` names another file. The uninstallers keep it unless `--purge` / `-Purge`.
 
 ### Order of precedence
@@ -139,6 +142,7 @@ that this table does not name. A variable set in the environment wins over `tap.
 | `WBS_TEST_MODE` | `tap.json`, else off | `1` / `0`: TEST MODE on or off. |
 | `WBS_SITE` | none | The folder of the XTM that the port serves (the site). |
 | `WBS_XTM_DIR` | none | The old name of `WBS_SITE`. |
+| `WBS_SITE_UPDATE_NOW` | the clock | Unix seconds: fakes the clock of the site self-update, to test "Later" (asks again the next day). |
 | `WBS_LAUNCH_URL` | `https://ward-beck.ca` | The page opened at the start when there is no site. The panel ports fetch the XTM from it when no site is on disk (not in `local`). |
 | `WBS_NO_BROWSER` | `0` | `1` opens no browser (as `--no-browser`). |
 | `WBS_ALLOW_ORIGINS` | none | More web origins that may call the Tap, comma list (`https://studio.example,https://*.plant.example`). |

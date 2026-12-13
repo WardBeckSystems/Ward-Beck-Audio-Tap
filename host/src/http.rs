@@ -197,10 +197,10 @@ pub(crate) fn handle(conn: &mut Conn, rq: Req, _panel: Option<&'static str>) -> 
             }
         }
         "POST" => {
-            // Only this machine can change the profile (docs/INSTALL-PROFILES.md §2).
-            if path == "/api/profile" && !is_loopback(rq.remote.map(|a| a.ip())) {
-                wbs_log::warn("http", &format!("POST /api/profile from {ip} refused: only from this machine"));
-                return send(conn, &rq, wbs_plugin::reply::json_error(403, "the profile is set only from this machine"));
+            // Only this machine can change the profile (docs/INSTALL-PROFILES.md §2) or update the site (Tap #16).
+            if LOOPBACK_POSTS.contains(&path.as_str()) && !is_loopback(rq.remote.map(|a| a.ip())) {
+                wbs_log::warn("http", &format!("POST {path} from {ip} refused: only from this machine"));
+                return send(conn, &rq, wbs_plugin::reply::json_error(403, "only this machine can do this"));
             }
             if path == "/api/abandon" {
                 send(conn, &rq, Reply::Empty(200));
@@ -241,6 +241,10 @@ pub(crate) fn handle(conn: &mut Conn, rq: Req, _panel: Option<&'static str>) -> 
         }
     }
 }
+
+/// The POST routes that only this machine can call: the profile, and the site self-update (Tap #16).
+/// Why: a page on another machine must not change the profile or swap the site.
+const LOOPBACK_POSTS: [&str; 2] = ["/api/profile", "/api/site/update"];
 
 /// Tells if `ip` is 127.0.0.1, ::1 or ::ffff:127.0.0.1. No address is not loopback.
 /// Why: only this machine can POST /api/profile.
@@ -295,7 +299,7 @@ pub(crate) fn do_get(path: &str, query: &str) -> RouteResult {
     let site = site_dir();
     if path == "/" {
         return Ok(match site {
-            Some(dir) => site_file(dir, path),
+            Some(dir) => site_file(&dir, path),
             None => Reply::Html(TAP_HTML),
         });
     }
@@ -303,7 +307,7 @@ pub(crate) fn do_get(path: &str, query: &str) -> RouteResult {
         return r;
     }
     match site {
-        Some(dir) if !path.starts_with("/api/") => Ok(site_file(dir, path)),
+        Some(dir) if !path.starts_with("/api/") => Ok(site_file(&dir, path)),
         _ => Ok(Reply::Empty(404)),
     }
 }
