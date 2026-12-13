@@ -7,7 +7,7 @@
 //!
 //! A module reads the flow that it gets (any domain, 1 … 64 channels, any rate). It writes its own flow with the
 //! same number of channels at the same rate. The label of the output comes from the source:
-//! - `<source>.Filtered` (M404, M464)
+//! - `<source>.Filtered` (M404, M464, M464V)
 //! - `<source>.Equalized` (M462, M462A, M462B)
 //! - `<source>.Compressed` (M466)
 //! - `<source>.Denoised` (M466S)
@@ -62,7 +62,7 @@ use worker::set_source;
 /// Why: the user sees in the router what a flow went through (Filtered, Equalized, Compressed …).
 fn word(model: &str) -> &'static str {
     match model {
-        "M404" | "M464" => "Filtered",
+        "M404" | "M464" | "M464V" => "Filtered",
         "M466" => "Compressed",
         "M466S" => "Denoised",
         "M467" => "Gated",
