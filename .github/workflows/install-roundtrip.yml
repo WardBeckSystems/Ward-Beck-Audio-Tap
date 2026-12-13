@@ -1,0 +1,166 @@
+# Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+# The "Tap with benefits" install round trip (Ward-Beck-Audio-Tap#5), on a clean runner of each OS:
+#   1. unpack the release's -site package (the binary and the XTM site), with this commit's install scripts over it;
+#   2. install with the site (--profile local, no SNMP): the installer's own service / LaunchAgent / task starts it;
+#   3. / is the XTM (text/html with the module script), /tap is the Tap's page, /api/status names the site;
+#   4. install the plain package (no site/) over it: the site stays;
+#   5. uninstall: no site, site.new or site.prev is left (Linux: no drop-in either).
+# The binary serving the site with no network is proven in release.yml (host/tests/site-offline.sh, Linux namespace);
+# this proves the installers. A clean VM with the network cut is still the hand test (docs/INSTALL-PROFILES.md, 6).
+#
+#   after the release workflow publishes on main -> the nightly's packages
+#   by hand: gh workflow run install-roundtrip -f tag=v26.12.12
+name: install-roundtrip
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release whose -site packages to install (nightly, or a tag like v26.12.12)"
+        default: nightly
+  workflow_run:
+    workflows: [release]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: linux (systemd user service)
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.tag || 'nightly' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            linux
+            host/tests
+      - name: Unpack the -site package
+        run: |
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p ward-beck-audio-tap-linux-site.tar.gz
+          mkdir pkg && tar -C pkg -xzf ward-beck-audio-tap-linux-site.tar.gz
+          P=pkg/ward-beck-audio-tap-linux
+          cp linux/*.sh linux/*.service "$P/"
+          test -f "$P/site/index.html"
+          # the plain package: the same without site/
+          mkdir -p plain && cp -a "$P" plain/ && rm -rf plain/ward-beck-audio-tap-linux/site
+      # A user systemd and a PipeWire for the service (it is bound to pipewire.service), as on a desktop
+      - name: User session
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq pipewire pipewire-pulse wireplumber pulseaudio-utils dbus-user-session rsync
+          sudo loginctl enable-linger "$USER"
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+          echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus" >> "$GITHUB_ENV"
+          for i in $(seq 1 30); do [ -S "/run/user/$(id -u)/bus" ] && break; sleep 1; done
+          export XDG_RUNTIME_DIR=/run/user/$(id -u) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus
+          systemctl --user start pipewire.socket pipewire-pulse.socket pipewire.service wireplumber.service
+          systemctl --user is-active pipewire.service
+      - name: Install with the site
+        run: bash pkg/ward-beck-audio-tap-linux/install.sh --profile local --no-snmp < /dev/null
+      - name: The XTM on /
+        run: bash host/tests/site-roundtrip-check.sh served "$HOME/.local/share/ward-beck-audio-tap"
+      - name: Plain package over it keeps the site
+        run: |
+          bash plain/ward-beck-audio-tap-linux/install.sh < /dev/null
+          bash host/tests/site-roundtrip-check.sh served "$HOME/.local/share/ward-beck-audio-tap"
+      - name: Uninstall leaves no site
+        run: |
+          bash "$HOME/.local/bin/ward-beck-audio-tab-uninstall"
+          bash host/tests/site-roundtrip-check.sh gone "$HOME/.local/share/ward-beck-audio-tap"
+          if [ -e "$HOME/.config/systemd/user/ward-beck-audio-tab.service.d" ]; then echo "✘ the drop-in is left"; exit 1; fi
+      - name: Logs
+        if: failure()
+        run: journalctl --user -u ward-beck-audio-tab.service --no-pager | tail -100 || true
+
+  macos:
+    name: macos (LaunchAgent)
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.tag || 'nightly' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            macos
+            host/tests
+      - name: Unpack the -site package
+        run: |
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p ward-beck-audio-tap-macos-site.zip
+          mkdir pkg && ditto -x -k ward-beck-audio-tap-macos-site.zip pkg
+          P=pkg/ward-beck-audio-tap-macos
+          cp macos/*.sh "$P/"
+          test -f "$P/site/index.html"
+          mkdir -p plain && ditto "$P" plain/ward-beck-audio-tap-macos && rm -rf plain/ward-beck-audio-tap-macos/site
+      - name: Install with the site
+        run: bash pkg/ward-beck-audio-tap-macos/install.sh --profile local --no-snmp < /dev/null
+      - name: The XTM on /
+        run: bash host/tests/site-roundtrip-check.sh served "$HOME/Library/Application Support/Ward-Beck/Audio Tap"
+      - name: Plain package over it keeps the site
+        run: |
+          bash plain/ward-beck-audio-tap-macos/install.sh < /dev/null
+          bash host/tests/site-roundtrip-check.sh served "$HOME/Library/Application Support/Ward-Beck/Audio Tap"
+      - name: Uninstall leaves no site
+        run: |
+          bash "$HOME/Library/Application Support/Ward-Beck/Audio Tap/uninstall.sh"
+          bash host/tests/site-roundtrip-check.sh gone "$HOME/Library/Application Support/Ward-Beck/Audio Tap"
+      - name: Logs
+        if: failure()
+        run: tail -100 "$HOME/Library/Logs/Ward-Beck Audio Tap/"* || true
+
+  windows:
+    name: windows (scheduled task)
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.tag || 'nightly' }}
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            windows
+            host/tests
+      - name: Unpack the -site package
+        run: |
+          $ErrorActionPreference = 'Stop'
+          gh release download "$env:TAG" -R "$env:GITHUB_REPOSITORY" -p ward-beck-audio-tap-windows-site.zip
+          Expand-Archive ward-beck-audio-tap-windows-site.zip pkg
+          $p = 'pkg\ward-beck-audio-tap-windows'
+          Copy-Item -Force windows\*.ps1 $p
+          if (-not (Test-Path "$p\site\index.html")) { throw 'no site\index.html in the -site package' }
+          New-Item -ItemType Directory plain | Out-Null
+          Copy-Item -Recurse $p plain\
+          Remove-Item -Recurse -Force plain\ward-beck-audio-tap-windows\site
+      - name: Install with the site
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File pkg\ward-beck-audio-tap-windows\install.ps1 -Profile local -NoSnmp; exit $LASTEXITCODE
+      - name: The XTM on /
+        shell: bash
+        run: bash host/tests/site-roundtrip-check.sh served "$LOCALAPPDATA/Ward-Beck/Audio Tap"
+      - name: Plain package over it keeps the site
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File plain\ward-beck-audio-tap-windows\install.ps1; if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          bash host/tests/site-roundtrip-check.sh served "$env:LOCALAPPDATA/Ward-Beck/Audio Tap"; exit $LASTEXITCODE
+      - name: Uninstall leaves no site
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Ward-Beck\Audio Tap\uninstall.ps1"
+          if (Test-Path "$env:LOCALAPPDATA\Ward-Beck\Audio Tap\site") { Write-Host 'X the site is left'; exit 1 }
+          bash host/tests/site-roundtrip-check.sh gone "$env:LOCALAPPDATA/Ward-Beck/Audio Tap"; exit $LASTEXITCODE
+      - name: Logs
+        if: failure()
+        run: |
+          Get-ScheduledTask -TaskName 'Ward-Beck Audio Tap' -ErrorAction SilentlyContinue | Get-ScheduledTaskInfo
+          Get-Content -Tail 100 "$env:LOCALAPPDATA\Ward-Beck\Audio Tap\logs\tap.log" -ErrorAction SilentlyContinue

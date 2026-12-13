@@ -169,7 +169,8 @@ try {
 Write-Host ''
 if ($withSite) {
   Write-Host 'Installed: the Tap with the XTM. Open http://localhost:8467/ (works offline; the Tap''s page: http://localhost:8467/tap)'
-  Start-Process 'http://localhost:8467/'
+  # no browser (a server, a CI runner): the install is still done, so a failed open is not an error
+  try { Start-Process 'http://localhost:8467/' } catch { Write-Host '- No browser opened: open http://localhost:8467/ by hand' }
 } else {
   Write-Host 'Installed: the Tap only. Open https://ward-beck.ca (or xtm.wbsps.ca) to meter and route.'
 }
