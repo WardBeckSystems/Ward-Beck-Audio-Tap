@@ -58,10 +58,45 @@ pub fn own_addr() -> String {
     format!("{h}:{}", wbs_common::port())
 }
 
+/// Gives the file the child of `rack` starts from: a hard link `<bin dir>/ward-beck-audio-tap.racks/ward-beck-audio-tap-<rack>`
+/// to the binary, made again when the binary is a new file (an install). Falls back to the binary itself.
+///
+/// Why: a system monitor names a process after the file it runs (/proc/<pid>/exe), not its argv[0] or comm (user,
+/// 2026-12-13: "the sub processes need names", "Check the naming"). A hard link is the same file (one inode), so the
+/// capabilities from setcap and the code are the same; only the name differs. The folder keeps the links off PATH.
+#[cfg(unix)]
+fn rack_exe(exe: &std::path::Path, rack: &str) -> std::path::PathBuf {
+    use std::os::unix::fs::MetadataExt;
+    let Some(dir) = exe.parent().map(|d| d.join("ward-beck-audio-tap.racks")) else { return exe.to_path_buf() };
+    let link = dir.join(format!("ward-beck-audio-tap-{rack}"));
+    let Ok(bin) = std::fs::metadata(exe) else { return exe.to_path_buf() };
+    if let Ok(m) = std::fs::metadata(&link) {
+        if m.ino() == bin.ino() && m.dev() == bin.dev() {
+            return link;
+        }
+        let _ = std::fs::remove_file(&link);
+    }
+    let _ = std::fs::create_dir_all(&dir);
+    match std::fs::hard_link(exe, &link) {
+        Ok(()) => link,
+        Err(e) => {
+            wbs_log::warn("processes", &format!("rack {rack}: no named link ({e}); the child runs as the binary itself"));
+            exe.to_path_buf()
+        }
+    }
+}
+
+/// Elsewhere the child runs the binary itself. Why: Windows names a process after its exe the same way, but a hard
+/// link there is not tested yet (docs/PROCESSES.md §7).
+#[cfg(not(unix))]
+fn rack_exe(exe: &std::path::Path, _rack: &str) -> std::path::PathBuf {
+    exe.to_path_buf()
+}
+
 /// Starts the child of `rack`. Why: the monitor calls it at the start and for each restart.
 fn spawn(rack: &'static str) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let mut cmd = Command::new(exe);
+    let mut cmd = Command::new(rack_exe(&exe, rack));
     cmd.args(ARGS.get().map(Vec::as_slice).unwrap_or(&[]))
         .args(["--rack", rack, "--no-browser"])
         .env("WBS_RACK_TOKEN", super::token())

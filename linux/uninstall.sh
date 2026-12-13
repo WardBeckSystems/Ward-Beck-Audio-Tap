@@ -63,6 +63,7 @@ fi
 # 3. Remove files (the XTM site and its drop-in too; the logs in ~/.local/state stay)
 DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/ward-beck-audio-tap"
 rm -f "$BIN_DIR/ward-beck-audio-tap" "$BIN_DIR/ward-beck-audio-tap-uninstall" "$BIN_DIR/ward-beck-audio-tab" "$BIN_DIR/ward-beck-audio-tab-uninstall"
+rm -rf "$BIN_DIR/ward-beck-audio-tap.racks"   # the named hard links of the racks (host/src/racks/supervisor.rs rack_exe)
 rm -f "$SERVICE_DIR/ward-beck-audio-tap.service" "$SERVICE_DIR/ward-beck-audio-tab.service"
 # the XTM audio bridge, if the installer put it there
 systemctl --user disable --now xtm-audio-bridge.service 2>/dev/null || true
