@@ -10,7 +10,8 @@
 //! - lib.rs (this file): the store, set(), the subscribers and the pages of changes.
 //! - tally.rs: one tally and its IS-07 messages, ids and times.
 //!
-//! Users: NMOS-IS-07.WBSps.ca (writes, serves) and SNMP.WBSps.ca (reads all()).
+//! Users: NMOS-IS-07.WBSps.ca (writes, serves), SNMP.WBSps.ca (reads all()), NDI.WBSps.ca (writes its tallies) and
+//! COMS.WBSps.ca (reads value()).
 
 mod tally;
 pub use tally::*;
@@ -183,6 +184,14 @@ pub fn all() -> Vec<Tally> {
     state().lock().unwrap().tallies.values().cloned().collect()
 }
 
+/// Gives the value of the tally at `path` (None: no such tally).
+///
+/// Why: a plugin reads one tally that another plugin sets, without a copy of the whole store (COMS reads the NDI
+/// rack's program/<flow>, NDI.WBSps.ca#4).
+pub fn value(path: &str) -> Option<Value> {
+    state().lock().unwrap().tallies.get(path).map(|t| t.value.clone())
+}
+
 /// Gives the tally of a source id. Why: the Events API and IS-05 find a tally by its source id.
 pub fn find_source(id: &str) -> Option<Tally> {
     let s = state().lock().unwrap();
@@ -206,6 +215,13 @@ mod tests {
         assert!(set("t/ON", "T ON", "T", json!(false), "xtm"));
         let s = state().lock().unwrap();
         assert_eq!(s.events.iter().filter(|e| e.path == "t/ON").count(), 2);
+    }
+
+    #[test]
+    fn value_reads_one_tally() {
+        assert_eq!(value("t/value"), None);
+        set("t/value", "T", "T", json!(true), "ndi");
+        assert_eq!(value("t/value"), Some(json!(true)));
     }
 
     #[test]
