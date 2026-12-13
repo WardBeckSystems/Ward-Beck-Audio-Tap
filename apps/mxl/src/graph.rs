@@ -18,7 +18,7 @@ use crate::plugin::rings_value;
 /// outside the TAP is a node of its own (`origin:<words>`). There are no min/max bins: one read of the rings, peak and
 /// RMS of each channel only.
 ///
-/// With `islands=1` it gives only the islands (`islands`).
+/// With `islands=1` it gives only the islands and the unrooted flows (`islands`).
 ///
 /// Why: XTM #25 (the map, then the islands and the fault folding).
 pub(crate) fn graph(query: &str) -> RouteResult {
@@ -26,6 +26,7 @@ pub(crate) fn graph(query: &str) -> RouteResult {
     let rep = rings_value("bins=60&full=")?;
     let flows = rep["flows"].as_array().cloned().unwrap_or_default();
     let (mut nodes, edges, n_flows, n_origins) = build(&flows, &wbs_plugin::path::hop);
+    idle_by_inputs(&mut nodes, &edges);
     if query.split('&').any(|kv| kv == "islands=1" || kv == "islands=true") {
         return Ok(json_reply(&islands(&nodes, &edges)));
     }
@@ -105,38 +106,123 @@ pub(crate) fn build(flows: &[Value], lookup: &dyn Fn(&str) -> Option<Hop>) -> (V
     (nodes, edges, ids.len(), origins.len())
 }
 
-/// Gives the islands of the map: the flows with no edge that are not idle, grouped by their id less its number
+/// Gives the islands of the map and the unrooted flows, each grouped by the id less its number
 /// (`wbs-stadium-zone-3` → `wbs-stadium-zone`), the biggest group first: {islands, idle, groups: [{prefix, count,
-/// ids}]}.
+/// ids}], unrooted, unrooted_groups}.
 ///
-/// Why: XTM #25: every flow that is not idle must have a path back to an origin. The list tells which hops are still
+/// - An island is a flow with no edge that is not idle.
+/// - An unrooted flow has edges, is not idle, and has no path up to an origin (a flow up the path has no hop).
+///
+/// Why: XTM #25: every flow that is not idle must have a path back to an origin. The lists tell which hops are still
 /// missing.
 pub(crate) fn islands(nodes: &[Value], edges: &[Value]) -> Value {
     let linked: std::collections::HashSet<&str> = edges.iter().flat_map(|e| [e["from"].as_str(), e["to"].as_str()]).flatten().collect();
+    let rooted = rooted(nodes, edges);
     let mut idle = 0;
-    let mut groups: Vec<(String, Vec<String>)> = Vec::new();
-    for n in nodes {
+    let (mut isl, mut unrooted) = (Vec::new(), Vec::new());
+    for (i, n) in nodes.iter().enumerate() {
         let Some(id) = n["id"].as_str() else { continue };
-        if n["kind"] == "origin" || linked.contains(id) {
+        if n["kind"] == "origin" {
             continue;
         }
         if n["idle"].as_bool().unwrap_or(false) {
-            idle += 1;
+            idle += usize::from(!linked.contains(id));
             continue;
         }
+        if !linked.contains(id) {
+            isl.push(id);
+        } else if !rooted[i] {
+            unrooted.push(id);
+        }
+    }
+    let (groups, unrooted_groups) = (grouped(&isl), grouped(&unrooted));
+    json!({
+        "islands": isl.len(),
+        "idle": idle,
+        "groups": groups,
+        "unrooted": unrooted.len(),
+        "unrooted_groups": unrooted_groups,
+    })
+}
+
+/// Groups flow ids by the id less its number, the biggest group first: [{prefix, count, ids}].
+/// Why: `islands` gives two lists in this form.
+fn grouped(ids: &[&str]) -> Vec<Value> {
+    let mut groups: Vec<(String, Vec<&str>)> = Vec::new();
+    for id in ids {
         let prefix = id.trim_end_matches(|c: char| c.is_ascii_digit()).trim_end_matches(['-', '_']).to_string();
         match groups.iter_mut().find(|(p, _)| *p == prefix) {
-            Some((_, v)) => v.push(id.to_string()),
-            None => groups.push((prefix, vec![id.to_string()])),
+            Some((_, v)) => v.push(id),
+            None => groups.push((prefix, vec![id])),
         }
     }
     groups.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(a.0.cmp(&b.0)));
-    let count: usize = groups.iter().map(|g| g.1.len()).sum();
-    json!({
-        "islands": count,
-        "idle": idle,
-        "groups": groups.iter().map(|(p, v)| json!({"prefix": p, "count": v.len(), "ids": v})).collect::<Vec<_>>(),
-    })
+    groups.iter().map(|(p, v)| json!({"prefix": p, "count": v.len(), "ids": v})).collect()
+}
+
+/// Gives the inputs (ids) of each node, in the order of `nodes`, and the index of each id.
+/// Why: `rooted` and `idle_by_inputs` walk the edges up.
+fn ups<'a>(nodes: &'a [Value], edges: &'a [Value]) -> (Vec<Vec<&'a str>>, std::collections::HashMap<&'a str, usize>) {
+    let at: std::collections::HashMap<&str, usize> = nodes.iter().enumerate().filter_map(|(i, n)| Some((n["id"].as_str()?, i))).collect();
+    let mut ups = vec![Vec::new(); nodes.len()];
+    for e in edges {
+        if let (Some(f), Some(&t)) = (e["from"].as_str(), e["to"].as_str().and_then(|t| at.get(t))) {
+            ups[t].push(f);
+        }
+    }
+    (ups, at)
+}
+
+/// Tells, for each node, if a path up its inputs reaches an origin node.
+/// Why: `islands` lists the flows that do not (unrooted).
+fn rooted(nodes: &[Value], edges: &[Value]) -> Vec<bool> {
+    let (ups, at) = ups(nodes, edges);
+    let mut r: Vec<bool> = nodes.iter().map(|n| n["kind"] == "origin").collect();
+    // Grow the rooted set until it stops: a node is rooted when one of its inputs is rooted. Each pass adds at least
+    // one node or ends, so the loop is bounded by the number of nodes (and safe with loops in the graph).
+    loop {
+        let mut grew = false;
+        for i in 0..nodes.len() {
+            if !r[i] && ups[i].iter().any(|f| at.get(f).is_some_and(|&j| r[j])) {
+                r[i] = true;
+                grew = true;
+            }
+        }
+        if !grew {
+            return r;
+        }
+    }
+}
+
+/// Marks idle each node with no path up to an origin whose inputs are all idle flows (`idle: true, idle_by:
+/// "inputs"`), until no more change.
+///
+/// Why: XTM #25: a flow fed only by flows that carry nothing by design (a zone fed by a place with no live position)
+/// carries nothing by design too. It is neither a gap in the map nor a fault.
+pub(crate) fn idle_by_inputs(nodes: &mut [Value], edges: &[Value]) {
+    let rooted = rooted(nodes, edges);
+    let (ups, at) = ups(nodes, edges);
+    let ups: Vec<Vec<Option<usize>>> = ups.iter().map(|u| u.iter().map(|f| at.get(f).copied()).collect()).collect();
+    let mut idle: Vec<bool> = nodes.iter().map(|n| n["idle"].as_bool().unwrap_or(false)).collect();
+    let mut by_inputs = vec![false; nodes.len()];
+    loop {
+        let mut grew = false;
+        for i in 0..nodes.len() {
+            // An input that is not on the map (None) is a gone flow: a fault, not idle.
+            if !idle[i] && !rooted[i] && !ups[i].is_empty() && ups[i].iter().all(|j| j.is_some_and(|j| idle[j])) {
+                idle[i] = true;
+                by_inputs[i] = true;
+                grew = true;
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
+    for (_, n) in nodes.iter_mut().enumerate().filter(|(i, _)| by_inputs[*i]) {
+        n["idle"] = json!(true);
+        n["idle_by"] = json!("inputs");
+    }
 }
 
 /// Tells if the generator that writes `flow` is off (a Bit Spitter, the batch or the arpeggio that is stopped).
@@ -226,5 +312,34 @@ mod tests {
         assert_eq!((isl["islands"].as_u64(), isl["idle"].as_u64()), (Some(3), Some(1)));
         assert_eq!(isl["groups"][0], json!({"prefix": "wbs-a-zone", "count": 2, "ids": ["wbs-a-zone-1", "wbs-a-zone-2"]}));
         assert_eq!(isl["groups"][1]["prefix"], "wbs-b");
+    }
+
+    /// A flow fed only by idle flows is idle by its inputs; a flow fed by a flow with no hop is unrooted; a flow with
+    /// a path to an origin is neither (XTM #25).
+    #[test]
+    fn idle_spreads_down_and_unrooted_flows_are_listed() {
+        let ids = ["wbs-mix", "wbs-zone-1", "wbs-zone-2", "wbs-raw", "wbs-chain", "wbs-tone", "wbs-bus", "wbs-gone-fed"];
+        let flows: Vec<Value> = ids.iter().map(|i| flow(i)).collect();
+        let lookup = |f: &str| match f {
+            "wbs-mix" => Some(Hop::new().idle()),
+            "wbs-zone-1" => Some(Hop::new().flow("wbs-mix")),
+            "wbs-zone-2" => Some(Hop::new().flow("wbs-zone-1")),
+            "wbs-chain" => Some(Hop::new().flow("wbs-raw")),
+            "wbs-tone" => Some(Hop::new().origin("generator: tone")),
+            "wbs-bus" => Some(Hop::new().flow("wbs-tone").flow("wbs-mix")),
+            "wbs-gone-fed" => Some(Hop::new().flow("wbs-not-there")),
+            _ => None,
+        };
+        let (mut nodes, edges, _, _) = build(&flows, &lookup);
+        idle_by_inputs(&mut nodes, &edges);
+        let by_id = |id: &str| nodes.iter().find(|n| n["id"] == id).unwrap().clone();
+        assert_eq!((by_id("wbs-zone-1")["idle_by"].as_str(), by_id("wbs-zone-2")["idle_by"].as_str()), (Some("inputs"), Some("inputs")));
+        assert!(by_id("wbs-bus")["idle"].is_null(), "a path to an origin keeps it live");
+        assert!(by_id("wbs-gone-fed")["idle"].is_null(), "a gone input is a fault, not idle");
+        let isl = islands(&nodes, &edges);
+        assert_eq!(isl["islands"], 0, "{isl}");
+        assert_eq!(isl["unrooted"], 3, "{isl}");
+        let unrooted: Vec<&str> = isl["unrooted_groups"].as_array().unwrap().iter().flat_map(|g| g["ids"].as_array().unwrap().iter().filter_map(|v| v.as_str())).collect();
+        assert_eq!(unrooted, ["wbs-chain", "wbs-gone-fed", "wbs-raw"]);
     }
 }
