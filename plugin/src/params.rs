@@ -417,7 +417,8 @@ pub fn status(query: &str) -> Result<Value, String> {
         .params
         .iter()
         .enumerate()
-        .filter(|(i, p)| r.revs[*i] > since_rev && module.as_deref().is_none_or(|m| m == p.module))
+        // ?since=0 (or none): every parameter, also one not read yet (an action, a rack module not made yet)
+        .filter(|(i, p)| (since_rev == 0 || r.revs[*i] > since_rev) && module.as_deref().is_none_or(|m| m == p.module))
         .map(|(i, p)| p.json(&r.values[i], r.revs[i]))
         .collect();
     Ok(json!({"rev": r.rev, "since": since_rev, "count": r.params.len(), "modules": modules, "params": list}))

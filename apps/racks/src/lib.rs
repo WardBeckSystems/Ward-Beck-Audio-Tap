@@ -22,6 +22,7 @@
 //! - store.rs: the settings in racks.json.
 //! - plugin.rs: the plugin that connects the crate to the Tap host.
 //! - path.rs: the signal-path step of a module's output (for the SDP).
+//! - params.rs: each module's controls as parameters of the Tap's registry (NMOS IS-12 objects, RPC procedures).
 //!
 //! API:
 //! - GET  /api/racks: each rack module (source, channels, settings, meters, input and output peaks).
@@ -37,6 +38,7 @@
 //! A rack id is the XTM's: the model, then .2, .3 … for more copies of one model (M466, M466.2 …).
 //! The Tap keeps the settings in racks.json beside the log.
 
+mod params;
 mod path;
 mod plugin;
 mod store;
@@ -170,8 +172,13 @@ fn module(id: &str) -> Result<Shared, String> {
     if let Some(m) = s.get(id) {
         return Ok(m.clone());
     }
-    let m = Arc::new(Mutex::new(Module::new(id).ok_or("no such model")?));
+    let new = Module::new(id).ok_or("no such model")?;
+    let settings = new.insert.dsp.settings();
+    let m = Arc::new(Mutex::new(new));
     s.insert(id.to_string(), m.clone());
+    drop(s);
+    // its controls as parameters (a path declared before, a model's first copy, is kept)
+    params::declare_module(id, &settings);
     Ok(m)
 }
 

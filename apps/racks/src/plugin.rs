@@ -81,6 +81,7 @@ fn by_url(id: &str, query: &str) -> RouteResult {
 /// Why: the host calls each crate's `plug` when it starts.
 pub fn plug() {
     wbs_plugin::register(&RacksPlugin);
+    crate::params::declare_models();
     wbs_plugin::path::provide(hop);
     // The racks' modules receive again when the MXL engine is up.
     std::thread::spawn(|| {

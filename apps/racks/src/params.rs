@@ -1,0 +1,157 @@
+// Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+//! The rack modules' controls as parameters of the Tap's registry: each one an object of the racks' NMOS IS-12
+//! device, an IS-07 tally, a key or knob for the STREAM DECK, LOGIC, and its own RPC procedures (user, 2026-12-12:
+//! "sure", to "should I declare the insert settings as parameters, so CTC-1's settings get IS-12 objects and RPC
+//! procedures").
+//!
+//! Why a separate file: the declaration is one job, apart from the API (lib.rs) and the store (store.rs).
+//!
+//! Each rack module `id` gives:
+//! - `racks/<id>/on`: IN or OUT (bool), POST {id, on}.
+//! - `racks/<id>/<setting>`: each setting its DSP has (POST {id, settings: {<setting>: v}}), read from GET /api/racks
+//!   at `/racks/<id>/settings/<setting>`.
+//!
+//! `<id>` is the rack id in lower case with `-` for `.` (M466.2 → m466-2), so `racks/ctc-1/spkr_m` is the RPC
+//! procedures GetRacksCtc1SpkrM / SetRacksCtc1SpkrM.
+//!
+//! The ranges: the controls whose ranges are known here (CTC-1, AEC-1, the input and output stage every insert has)
+//! carry them, as the DSP checks them. Any other number is declared with an open range (the DSP still refuses a value
+//! out of its own range), a bool as a bool. Settings that are lists or objects (CTC-1's rooms) are left out. `reset`
+//! (AEC-1) is an action.
+//!
+//! Every model's first copy is declared at once (its controls work before its face is ever opened: a POST makes the
+//! module); a further copy (M466.2) when it is made.
+
+use serde_json::Value;
+use wbs_plugin::params::{declare, Param};
+
+/// An open range: the DSP checks the value itself. Why: a number without a known range still needs one.
+const OPEN: f64 = 1e9;
+
+/// What is known of a control: its label, range, unit and step, or its options, or an action.
+enum Known {
+    Num(&'static str, f64, f64, &'static str, f64),
+    Opts(&'static str, &'static [&'static str]),
+    Bool(&'static str),
+    Action(&'static str),
+}
+
+/// Gives what is known of control `key` of `model`. Why: these ranges are the ones the DSP's `set` checks.
+fn known(model: &str, key: &str) -> Option<Known> {
+    use Known::*;
+    Some(match (model, key) {
+        (_, "insert") => Bool("INSERT"),
+        (_, "pre_gain_db") => Num("PRE GAIN", -20.0, 40.0, "dB", 0.5),
+        (_, "pre_drive") => Num("PRE DRIVE", 0.0, 100.0, "%", 1.0),
+        (_, "out_drive") => Num("OUT DRIVE", 0.0, 100.0, "%", 1.0),
+        (_, "out_db") => Num("OUT", -20.0, 20.0, "dB", 0.5),
+        ("CTC-1", "spkr_m") => Num("SPKR", 0.1, 5.0, "m", 0.01),
+        ("CTC-1", "dist_m") => Num("DIST", 0.2, 5.0, "m", 0.01),
+        ("CTC-1", "head_m") => Num("HEAD", 0.12, 0.3, "m", 0.005),
+        ("CTC-1", "depth") => Num("DEPTH", 0.0, 100.0, "%", 1.0),
+        ("CTC-1", "low_hz") => Num("LOW CUT", 20.0, 1000.0, "Hz", 1.0),
+        ("CTC-1", "room") => Opts("ROOM", &["A", "B", "C", "D", "E"]),
+        ("AEC-1", "adapt") => Num("ADAPT", 0.0, 100.0, "%", 1.0),
+        ("AEC-1", "suppress_db") => Num("SUPPRESS", 0.0, 40.0, "dB", 0.5),
+        ("AEC-1", "key_ms") => Num("KEY DELAY", 0.0, 1000.0, "ms", 1.0),
+        ("AEC-1", "tail_ms") => Num("TAIL", 20.0, 1000.0, "ms", 1.0),
+        ("AEC-1", "reset") => Action("RESET"),
+        _ => return None,
+    })
+}
+
+/// Gives the path word of a rack id (M466.2 → m466-2). Why: a parameter's path is lower case, no dots.
+fn slug(id: &str) -> String {
+    id.to_ascii_lowercase().replace('.', "-")
+}
+
+/// Gives the parameters of rack module `id` from its DSP's settings now (their keys and types).
+///
+/// Why: lib.rs declares them when a module is made; a test checks them with no Tap.
+pub(crate) fn of(id: &str, settings: &Value) -> Vec<Param> {
+    let model = crate::model_of(id);
+    let base = format!("racks/{}", slug(id));
+    let idj = Value::String(id.to_string()).to_string();
+    let mut out = vec![Param::boolean("racks", format!("{base}/on"), format!("{id} · IN"))
+        .read("/api/racks", format!("/racks/{id}/on"))
+        .write("/api/racks", format!(r#"{{"id": {idj}, "on": $v}}"#))];
+    let Some(m) = settings.as_object() else { return out };
+    for (k, v) in m {
+        let path = format!("{base}/{k}");
+        let read = format!("/racks/{id}/settings/{k}");
+        let write = format!(r#"{{"id": {idj}, "settings": {{"{k}": $v}}}}"#);
+        let word = k.replace('_', " ").to_ascii_uppercase();
+        let p = match known(model, k) {
+            Some(Known::Num(l, lo, hi, unit, step)) => Param::number("racks", path, format!("{id} · {l}"), lo, hi, unit, step),
+            Some(Known::Opts(l, o)) => Param::options("racks", path, format!("{id} · {l}"), o),
+            Some(Known::Bool(l)) => Param::boolean("racks", path, format!("{id} · {l}")),
+            Some(Known::Action(l)) => {
+                out.push(Param::action("racks", path, format!("{id} · {l}")).write("/api/racks", format!(r#"{{"id": {idj}, "settings": {{"{k}": true}}}}"#)));
+                continue;
+            }
+            None => match v {
+                Value::Bool(_) => Param::boolean("racks", path, format!("{id} · {word}")),
+                Value::Number(_) => Param::number("racks", path, format!("{id} · {word}"), -OPEN, OPEN, "", 0.0),
+                _ => continue,
+            },
+        };
+        out.push(p.read("/api/racks", read).write("/api/racks", write));
+    }
+    out
+}
+
+/// Declares the parameters of rack module `id`. Why: lib.rs calls it when a module is made.
+pub(crate) fn declare_module(id: &str, settings: &Value) {
+    declare(of(id, settings));
+}
+
+/// Declares every model's first copy (M404, M466, AEC-1, CTC-1 …). Why: plugin.rs calls it at plug time, so their
+/// controls are there before any face is opened.
+pub(crate) fn declare_models() {
+    for d in wbs_insert_dsp::MODULES.iter() {
+        if let Some(i) = wbs_insert_dsp::Insert::new(d.id) {
+            declare_module(d.id, &i.dsp.settings());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn ctc1_controls_are_parameters_with_their_ranges() {
+        let s = json!({"insert": false, "room": "A", "rooms": {"A": {}}, "spkr_m": 0.42, "dist_m": 0.6, "head_m": 0.215, "depth": 100.0, "low_hz": 250.0});
+        let ps = of("CTC-1", &s);
+        let paths: Vec<&str> = ps.iter().map(|p| p.path.as_str()).collect();
+        assert_eq!(paths, ["racks/ctc-1/on", "racks/ctc-1/insert", "racks/ctc-1/room", "racks/ctc-1/spkr_m", "racks/ctc-1/dist_m", "racks/ctc-1/head_m", "racks/ctc-1/depth", "racks/ctc-1/low_hz"]);
+        let spkr = ps.iter().find(|p| p.path == "racks/ctc-1/spkr_m").unwrap();
+        assert_eq!(spkr.kind.range(), Some((0.1, 5.0)));
+        assert_eq!(spkr.label, "CTC-1 · SPKR");
+        assert_eq!(spkr.get, Some(("/api/racks".into(), "/racks/CTC-1/settings/spkr_m".into())));
+        let (post, body) = spkr.body(&json!(0.5)).unwrap();
+        assert_eq!((post.as_str(), body), ("/api/racks", json!({"id": "CTC-1", "settings": {"spkr_m": 0.5}})));
+        let (_, body) = ps[0].body(&json!(true)).unwrap();
+        assert_eq!(body, json!({"id": "CTC-1", "on": true}));
+    }
+
+    #[test]
+    fn a_copy_and_an_unknown_model_and_an_action() {
+        let ps = of("M466.2", &json!({"threshold_db": -20.0, "auto": true, "name": "x"}));
+        assert_eq!(ps.iter().map(|p| p.path.as_str()).collect::<Vec<_>>(), ["racks/m466-2/on", "racks/m466-2/threshold_db", "racks/m466-2/auto"]);
+        assert_eq!(ps[1].kind.range(), Some((-OPEN, OPEN)));
+        let aec = of("AEC-1", &json!({"reset": false, "tail_ms": 200.0}));
+        let reset = aec.iter().find(|p| p.path == "racks/aec-1/reset").unwrap();
+        assert_eq!(reset.kind.name(), "action");
+        assert_eq!(reset.body(&Value::Null).unwrap().1, json!({"id": "AEC-1", "settings": {"reset": true}}));
+    }
+
+    #[test]
+    fn every_model_declares() {
+        for d in wbs_insert_dsp::MODULES.iter() {
+            let i = wbs_insert_dsp::Insert::new(d.id).unwrap();
+            assert!(of(d.id, &i.dsp.settings()).len() > 1, "{} has controls", d.id);
+        }
+    }
+}
