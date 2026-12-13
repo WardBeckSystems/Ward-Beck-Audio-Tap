@@ -150,11 +150,12 @@ pub fn apk_fix(problems: &[String], udp_blocked: bool, exe: &str) -> Option<Valu
     if perm {
         return Some(json!({
             "title": "Let the TAP listen for PTP clocks",
-            "why": "PTP uses UDP ports 319/320 and gPTP raw Ethernet, which need two capabilities on the TAP program. \
+            "why": "PTP uses UDP ports 319/320 and gPTP raw Ethernet, which need two capabilities on the TAP program \
+                    (the third, cap_checkpoint_restore, gives the processes of a split TAP their 444nnn PIDs). \
                     Granting them needs your password, so run this in a terminal.",
             "options": [
                 {"label": "Grant and restart", "note": "kept until the TAP is reinstalled (install.sh grants it again)",
-                 "command": format!("sudo setcap cap_net_raw,cap_net_bind_service+ep {exe} && systemctl --user restart ward-beck-audio-tap")},
+                 "command": format!("sudo setcap cap_net_raw,cap_net_bind_service,cap_checkpoint_restore+ep {exe} && systemctl --user restart ward-beck-audio-tap")},
             ],
         }));
     }

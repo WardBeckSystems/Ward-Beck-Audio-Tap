@@ -250,18 +250,53 @@ impl MxlEngine {
             let c = self.inner.ext_flows.lock().unwrap();
             if let Some((at, f)) = c.get(flow_id) {
                 // Look up again a flow that its writer removed. Its ring can be different when it comes back.
-                if util::now_f64() - at < 5.0 && f.exists() {
+                // A listed, unborn flow of another process (no ring yet) stays 1 s.
+                if util::now_f64() - at < 5.0 && (f.exists() || (util::now_f64() - at < 1.0 && f.listed())) {
                     return Some(f.clone());
                 }
             }
         }
+        // A flow that was not found (or not born) in the last second is not looked up again: a split Tap lists many
+        // unborn flows, and each look walks every domain (the AES67 adopt asks each one, docs/PROCESSES.md).
+        static MISSES: std::sync::Mutex<Option<std::collections::HashMap<String, f64>>> = std::sync::Mutex::new(None);
+        let now = util::now_f64();
+        let split = wbs_mxl::rings_listed(); // Only a split Tap lists flows of other processes.
+        if split && MISSES.lock().unwrap().as_ref().and_then(|m| m.get(flow_id)).is_some_and(|t| now - t < 1.0) {
+            return None;
+        }
+        let found = self.find_external_flow(flow_id);
+        let mut m = MISSES.lock().unwrap();
+        let m = m.get_or_insert_with(Default::default);
+        if found.is_none() && split {
+            if m.len() > 4096 {
+                m.clear();
+            }
+            m.insert(flow_id.to_string(), now);
+        } else {
+            m.remove(flow_id);
+        }
+        found
+    }
+
+    /// Looks up the flow of `external_flow` (no cache). Why: `external_flow` keeps its hits and misses.
+    fn find_external_flow(&self, flow_id: &str) -> Option<ExtFlow> {
         let t = self.find_external(flow_id)?;
         let dir = std::path::PathBuf::from(t.get("path")?.as_str()?);
         // A Ward-Beck ring of another process of the Tap (one process per rack, docs/PROCESSES.md).
         if !dir.join("data").exists() {
             let label = t.get("label").and_then(|v| v.as_str()).unwrap_or(flow_id);
             let dom = t.get("domain_label").and_then(|v| v.as_str()).unwrap_or("");
-            let f = ExtFlow::native(flow_id, label, dom, dir)?;
+            let f = match ExtFlow::native(flow_id, label, dom, dir.clone()) {
+                Some(f) => f,
+                None => {
+                    // Listed but unborn (a split Tap): ask its writer's process for its ring (wbs_mxl birth.rs), and
+                    // give its facts from the listing meanwhile.
+                    let def: Value = std::fs::read(dir.join("flow_def.json")).ok().and_then(|b| serde_json::from_slice(&b).ok())?;
+                    let f = ExtFlow::unborn(flow_id, &def, dom, dir)?;
+                    wbs_mxl::want_remote(flow_id);
+                    f
+                }
+            };
             self.inner.ext_flows.lock().unwrap().insert(flow_id.to_string(), (util::now_f64(), f.clone()));
             return Some(f);
         }
@@ -293,7 +328,24 @@ impl MxlEngine {
     /// Why: `external_flow` and the readouts must find a flow of another writer.
     pub(crate) fn find_external(&self, flow_id: &str) -> Option<Value> {
         let mut other_copy = None; // A copy outside the flow's home domain, when there is no home copy.
-        if let Value::Object(domains) = self.scan_all_domains() {
+        // One walk of the domains serves the look-ups of 1 s. Why: a split Tap lists hundreds of flows of its other
+        // processes, and a caller that asks each one (the AES67 adopt) walked every domain for each (docs/PROCESSES.md).
+        static SCAN: std::sync::Mutex<Option<(f64, String, Value)>> = std::sync::Mutex::new(None);
+        let now = util::now_f64();
+        let scan = if wbs_mxl::rings_listed() {
+            let mut g = SCAN.lock().unwrap();
+            match g.as_ref() {
+                Some((t, b, v)) if now - t < 1.0 && *b == self.inner.base => v.clone(),
+                _ => {
+                    let v = self.scan_all_domains();
+                    *g = Some((now, self.inner.base.clone(), v.clone()));
+                    v
+                }
+            }
+        } else {
+            self.scan_all_domains()
+        };
+        if let Value::Object(domains) = scan {
             for dom in domains.values() {
                 if let Some(Value::Array(flows)) = dom.get("flows") {
                     for f in flows {

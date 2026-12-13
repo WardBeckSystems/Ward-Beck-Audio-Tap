@@ -55,6 +55,48 @@ pub struct State {
     pub types: std::collections::HashMap<String, Arc<(String, Value)>>,
 }
 
+/// The store of another process, as a process of a split Tap sees it (Ward-Beck-Audio-Tap docs/PROCESSES.md): the
+/// host gives these calls in each process except the one that holds the store (the IS-07 process).
+///
+/// Why: NDI sets its tallies, COMS reads one, SNMP reads all, and each of them runs in its own process. The store
+/// stays one store, in one process.
+#[derive(Clone, Copy)]
+pub struct Remote {
+    /// `set` in the process of the store.
+    pub set: fn(path: &str, label: &str, group: &str, value: &Value, from: &'static str) -> bool,
+    /// `value` in the process of the store.
+    pub value: fn(path: &str) -> Option<Value>,
+    /// `all` in the process of the store.
+    pub all: fn() -> Vec<Tally>,
+}
+
+/// The calls of the host, when the store is in another process. Why: `set`, `value` and `all` use them first.
+static REMOTE: OnceLock<Remote> = OnceLock::new();
+
+/// Gives the calls to the store of another process (one time, by the host). Why: see `Remote`.
+pub fn provide_remote(r: Remote) {
+    let _ = REMOTE.set(r);
+}
+
+/// Gives a tally as JSON (the fields that `from_json` reads). Why: a process of a split Tap sends `all()` to another.
+pub fn to_json(t: &Tally) -> Value {
+    json!({"path": t.path, "label": t.label, "group": t.group, "value": t.value, "at": t.at, "born": t.born, "from": t.from, "rev": t.rev})
+}
+
+/// Makes a tally from `to_json`. None without a path. `from` keeps "xtm" or "tap" ("tap" for any other word).
+/// Why: see `to_json`; `from` is a `&'static str`.
+pub fn from_json(v: &Value) -> Option<Tally> {
+    let s = |k: &str| v[k].as_str().unwrap_or("").to_string();
+    let from: &'static str = match v["from"].as_str().unwrap_or("tap") {
+        "xtm" => "xtm",
+        "ndi" => "ndi",
+        "xtm-sig" => "xtm-sig",
+        "params" => "params",
+        _ => "tap",
+    };
+    Some(Tally { path: v["path"].as_str()?.to_string(), label: s("label"), group: s("group"), value: v["value"].clone(), at: v["at"].as_f64().unwrap_or(0.0), born: v["born"].as_f64().unwrap_or(0.0), from, rev: v["rev"].as_u64().unwrap_or(0), typed: None })
+}
+
 /// The number of changes that the store keeps. Why: the EVENTS list shows only the last changes.
 const EVENTS_MAX: usize = 64;
 /// The maximum number of tallies in one Tap.
@@ -90,6 +132,9 @@ pub fn listened() -> bool {
 /// Why: the face's lamps, SIG and the parameters all come in through this function. It refuses an empty path, a path
 /// over 240 bytes, null, objects and lists.
 pub fn set(path: &str, label: &str, group: &str, value: Value, from: &'static str) -> bool {
+    if let Some(r) = REMOTE.get() {
+        return (r.set)(path, label, group, &value, from);
+    }
     if path.is_empty() || path.len() > 240 || value.is_null() || value.is_object() || value.is_array() {
         return false;
     }
@@ -181,6 +226,9 @@ pub fn page(tallies: &BTreeMap<String, Tally>, since: u64, limit: usize, head: u
 
 /// Gives a copy of each tally. Why: IS-07's node lists its sources, flows and senders from them; SNMP mirrors them.
 pub fn all() -> Vec<Tally> {
+    if let Some(r) = REMOTE.get() {
+        return (r.all)();
+    }
     state().lock().unwrap().tallies.values().cloned().collect()
 }
 
@@ -189,6 +237,9 @@ pub fn all() -> Vec<Tally> {
 /// Why: a plugin reads one tally that another plugin sets, without a copy of the whole store (COMS reads the NDI
 /// rack's program/<flow>, NDI.WBSps.ca#4).
 pub fn value(path: &str) -> Option<Value> {
+    if let Some(r) = REMOTE.get() {
+        return (r.value)(path);
+    }
     state().lock().unwrap().tallies.get(path).map(|t| t.value.clone())
 }
 

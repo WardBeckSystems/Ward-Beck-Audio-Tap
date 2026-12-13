@@ -5,8 +5,9 @@
 //! Why a separate file: the life of the child processes is one job. table.rs keeps what this file learns; forward.rs
 //! uses it.
 //!
-//! - Start: `ward-beck-audio-tap <the supervisor's arguments> --rack <name> --no-browser` (argv[0]
-//!   `ward-beck-audio-tap-<name>`, comm `tap-<name>`: a process list shows the rack), with the shared secret
+//! - Start: `ward-beck-<name> <the supervisor's arguments> --rack <name> --no-browser` (a hard link to the binary in
+//!   ward-beck.processes/, argv[0] `ward-beck-<name>`, comm `ward-beck-<name>` or `wb-<name>`: a process list shows
+//!   the process; PID 444000 + its slot when the kernel lets the supervisor aim it), with the shared secret
 //!   (WBS_RACK_TOKEN) and the supervisor's address (WBS_RACK_SUPERVISOR). Its stdin is a pipe that the supervisor
 //!   holds; its stdout comes back here line by line.
 //! - Ready: the child prints `WBS-RACK-READY <port>` when its private port answers. The supervisor then reads its
@@ -19,17 +20,130 @@
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
-use std::process::{Child, ChildStdin, Command, Stdio};
+#[cfg(not(unix))]
+use std::process::ChildStdin;
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use super::{client, table};
 
-/// One running child: the process and the write end of its stdin (the life line). Why: stop_all closes it.
-struct Proc {
-    child: Child,
-    stdin: Option<ChildStdin>,
+/// The write end of a child's stdin (the life line). On Unix a plain file, so that a rolling upgrade can hand it to
+/// the supervisor's new image (roll.rs). Why: the child stops when it ends.
+#[cfg(unix)]
+type Life = std::fs::File;
+#[cfg(not(unix))]
+type Life = ChildStdin;
+
+/// One running child: its pid, the process (None for a child that the supervisor's earlier image started: roll.rs),
+/// its life line and the read end of its stdout. Why: the monitor, the roll and stop_all share them.
+pub struct Proc {
+    pub pid: u32,
+    child: Option<Child>,
+    life: Option<Life>,
+    /// the raw fd of the read end of its stdout (-1 when none): a rolling upgrade hands it on
+    pub out_fd: i32,
+}
+
+impl Proc {
+    /// Gives the exit in words when the child has ended ("exit 0", "signal 9"), else None. Why: the monitor.
+    pub fn try_exit(&mut self) -> Option<String> {
+        if let Some(c) = self.child.as_mut() {
+            return match c.try_wait() {
+                Ok(Some(st)) => Some(exit_text(&st)),
+                Ok(None) => None,
+                Err(e) => Some(e.to_string()),
+            };
+        }
+        #[cfg(unix)]
+        {
+            let mut st: libc::c_int = 0;
+            // SAFETY: waitpid on our own child (adopted across the exec: still our child by pid), no hang.
+            let r = unsafe { libc::waitpid(self.pid as libc::pid_t, &mut st, libc::WNOHANG) };
+            if r == 0 {
+                return None;
+            }
+            if r < 0 {
+                return Some("gone".into());
+            }
+            if libc::WIFSIGNALED(st) {
+                return Some(format!("signal {}", libc::WTERMSIG(st)));
+            }
+            Some(format!("exit {}", libc::WEXITSTATUS(st)))
+        }
+        #[cfg(not(unix))]
+        None
+    }
+
+    /// Asks the child to stop: SIGTERM (Unix) and the end of its life line. Why: stop_all and the roll.
+    fn term(&mut self) {
+        #[cfg(unix)]
+        // SAFETY: kill with a pid that we own (our own child, not yet reaped).
+        unsafe {
+            libc::kill(self.pid as libc::pid_t, libc::SIGTERM);
+        }
+        self.life.take();
+    }
+
+    /// Kills the child and reaps it. Why: a child that did not stop in 5 s.
+    fn kill(&mut self) {
+        if let Some(c) = self.child.as_mut() {
+            let _ = c.kill();
+            let _ = c.wait();
+            return;
+        }
+        #[cfg(unix)]
+        // SAFETY: SIGKILL and waitpid on our own child.
+        unsafe {
+            libc::kill(self.pid as libc::pid_t, libc::SIGKILL);
+            let mut st = 0;
+            libc::waitpid(self.pid as libc::pid_t, &mut st, 0);
+        }
+    }
+
+    /// Gives the raw fd of the life line (-1 when none). Why: a rolling upgrade hands it to the new image.
+    pub fn life_fd(&self) -> i32 {
+        #[cfg(unix)]
+        {
+            use std::os::unix::io::AsRawFd;
+            self.life.as_ref().map(|f| f.as_raw_fd()).unwrap_or(-1)
+        }
+        #[cfg(not(unix))]
+        -1
+    }
+}
+
+/// Stops one child: `term`, then a kill when it still runs after 5 s. Gives its exit. Why: the roll stops an old
+/// process that nobody waits for in the monitor.
+pub fn stop_proc(rack: &str, mut p: Proc) -> String {
+    p.term();
+    let end = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < end {
+        if let Some(e) = p.try_exit() {
+            return e;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    wbs_log::warn("processes", &format!("rack {rack}: pid {} still running 5 s after the stop: killed", p.pid));
+    p.kill();
+    "killed".into()
+}
+
+/// Takes the running child of `rack` out of the monitor's care. Why: the roll stops it itself.
+pub fn take_proc(rack: &str) -> Option<Proc> {
+    procs().lock().unwrap_or_else(|e| e.into_inner()).remove(rack)
+}
+
+/// Gives the child of `rack` to the monitor's care (it is restarted when it stops). Gives the child it replaced.
+/// Why: the roll's new process takes the place of the old.
+pub fn put_proc(rack: &'static str, p: Proc) -> Option<Proc> {
+    procs().lock().unwrap_or_else(|e| e.into_inner()).insert(rack, p)
+}
+
+/// Gives (rack, pid, life fd, stdout fd) of each running child. Why: the roll hands them to the new image.
+pub fn handover() -> Vec<(&'static str, u32, i32, i32)> {
+    procs().lock().unwrap_or_else(|e| e.into_inner()).iter().map(|(r, p)| (*r, p.pid, p.life_fd(), p.out_fd)).collect()
 }
 
 /// The running children by rack. Why: the monitor and stop_all share them.
@@ -47,6 +161,7 @@ static ARGS: OnceLock<Vec<String>> = OnceLock::new();
 /// Starts the children and the monitor thread. Why: main.rs calls it after the port answers.
 pub fn start(args: &[String]) {
     let _ = ARGS.set(args.iter().filter(|a| !matches!(a.as_str(), "--local" | "--local-only" | "--telemetry")).cloned().collect());
+    super::roll::install_hup();
     wbs_common::spawn_named("racks-supervisor", monitor);
 }
 
@@ -58,32 +173,58 @@ pub fn own_addr() -> String {
     format!("{h}:{}", wbs_common::port())
 }
 
-/// Gives the file the child of `rack` starts from: a hard link `<bin dir>/ward-beck-audio-tap.racks/ward-beck-audio-tap-<rack>`
-/// to the binary, made again when the binary is a new file (an install). Falls back to the binary itself.
+/// The folder of the named links, beside the binary. Why: the links stay off PATH; the uninstaller removes it.
+pub const LINK_DIR: &str = "ward-beck.processes";
+/// The folder of the links before 2026-12-13 (`ward-beck-audio-tap-<rack>`). Why: the supervisor removes it.
+const OLD_LINK_DIR: &str = "ward-beck-audio-tap.racks";
+
+/// Gives the installed binary: WBS_TAP_BINARY (set by the supervisor before it runs from its own link), else this
+/// process's file. Why: after the supervisor runs from `ward-beck.processes/ward-beck-supervisor`, current_exe is the
+/// link, and the children's links must sit beside the binary, not inside the link folder.
+pub fn binary() -> Option<std::path::PathBuf> {
+    if let Some(b) = std::env::var_os("WBS_TAP_BINARY").filter(|b| !b.is_empty()) {
+        return Some(b.into());
+    }
+    std::env::current_exe().ok()
+}
+
+/// Gives a hard link `<bin dir>/ward-beck.processes/ward-beck-<name>` to the binary `exe`, made again when the binary
+/// is a new file (an install). None when the link cannot be made.
 ///
 /// Why: a system monitor names a process after the file it runs (/proc/<pid>/exe), not its argv[0] or comm (user,
-/// 2026-12-13: "the sub processes need names", "Check the naming"). A hard link is the same file (one inode), so the
-/// capabilities from setcap and the code are the same; only the name differs. The folder keeps the links off PATH.
+/// 2026-12-13: "the sub processes need names", "we can remove the word audio in the pid name. and tap.
+/// Ward-beck=thing-that-is-doing-things"). A hard link is the same file (one inode), so the capabilities from setcap
+/// and the code are the same; only the name differs. The folder keeps the links off PATH.
 #[cfg(unix)]
-fn rack_exe(exe: &std::path::Path, rack: &str) -> std::path::PathBuf {
+pub fn named_link(exe: &std::path::Path, name: &str) -> Option<std::path::PathBuf> {
     use std::os::unix::fs::MetadataExt;
-    let Some(dir) = exe.parent().map(|d| d.join("ward-beck-audio-tap.racks")) else { return exe.to_path_buf() };
-    let link = dir.join(format!("ward-beck-audio-tap-{rack}"));
-    let Ok(bin) = std::fs::metadata(exe) else { return exe.to_path_buf() };
+    let bin_dir = exe.parent()?;
+    let dir = bin_dir.join(LINK_DIR);
+    let link = dir.join(super::plan::exe_name(name));
+    let bin = std::fs::metadata(exe).ok()?;
     if let Ok(m) = std::fs::metadata(&link) {
         if m.ino() == bin.ino() && m.dev() == bin.dev() {
-            return link;
+            return Some(link);
         }
         let _ = std::fs::remove_file(&link);
     }
     let _ = std::fs::create_dir_all(&dir);
+    // The links of the old names go (one time): they hold the old binary's inode on disk.
+    let _ = std::fs::remove_dir_all(bin_dir.join(OLD_LINK_DIR));
     match std::fs::hard_link(exe, &link) {
-        Ok(()) => link,
+        Ok(()) => Some(link),
         Err(e) => {
-            wbs_log::warn("processes", &format!("rack {rack}: no named link ({e}); the child runs as the binary itself"));
-            exe.to_path_buf()
+            wbs_log::log_limited(wbs_log::Level::Warn, "processes", "named-link", Duration::from_secs(3600), &format!("{name}: no named link ({e}); the process runs as the binary itself"));
+            None
         }
     }
+}
+
+/// Gives the file the child of `rack` starts from: its named link, else the binary itself.
+/// Why: see `named_link`.
+#[cfg(unix)]
+fn rack_exe(exe: &std::path::Path, rack: &str) -> std::path::PathBuf {
+    named_link(exe, rack).unwrap_or_else(|| exe.to_path_buf())
 }
 
 /// Elsewhere the child runs the binary itself. Why: Windows names a process after its exe the same way, but a hard
@@ -93,9 +234,54 @@ fn rack_exe(exe: &std::path::Path, _rack: &str) -> std::path::PathBuf {
     exe.to_path_buf()
 }
 
-/// Starts the child of `rack`. Why: the monitor calls it at the start and for each restart.
-fn spawn(rack: &'static str) -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+/// Runs the supervisor again from its named link `ward-beck-supervisor` (same PID, same arguments), one time, on
+/// Linux. Returns when the link cannot be made or the exec fails: the supervisor then keeps its file name.
+///
+/// Why: a system monitor shows the file name; the supervisor is started by systemd as the installed binary
+/// (ward-beck-audio-tap), and the user wants every process named ward-beck-<thing>. The exec keeps the PID, so
+/// systemd still tracks it. WBS_TAP_BINARY keeps the binary's own path for the children's links.
+pub fn exec_named() {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::process::CommandExt;
+        if std::env::var_os("WBS_TAP_BINARY").is_some() {
+            return;
+        }
+        let Ok(exe) = std::env::current_exe() else { return };
+        let Some(link) = named_link(&exe, "supervisor") else { return };
+        let err = Command::new(&link).arg0(super::plan::exe_name("supervisor")).args(std::env::args_os().skip(1)).env("WBS_TAP_BINARY", &exe).exec();
+        eprintln!("[WARD BECK TAP] supervisor: no exec of {} ({err}); it keeps the binary's name", link.display());
+    }
+}
+
+/// One lock for the starts of the children. Why: the PID aim (ns_last_pid) and the fork must not interleave.
+static SPAWN: Mutex<()> = Mutex::new(());
+
+/// Asks the kernel to give the next process the PID `pid` (writes `pid - 1` to /proc/sys/kernel/ns_last_pid).
+/// Gives false when it cannot: no CAP_CHECKPOINT_RESTORE (or CAP_SYS_ADMIN), pid_max too small, not Linux.
+///
+/// Why: user, 2026-12-13: "can we start all the processes with 444" (CM444 COMPUTER). The kernel gives the next free
+/// PID after ns_last_pid. Another process can fork in between; the start never fails for this.
+fn aim_pid(pid: u32) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        let max: u32 = std::fs::read_to_string("/proc/sys/kernel/pid_max").ok().and_then(|m| m.trim().parse().ok()).unwrap_or(0);
+        if max <= pid {
+            return false;
+        }
+        std::fs::write("/proc/sys/kernel/ns_last_pid", (pid - 1).to_string()).is_ok()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = pid;
+        false
+    }
+}
+
+/// Starts the child of `rack` and the relay of its stdout, without the table and the monitor (the roll's new process
+/// waits beside the old one). Why: `spawn` and the roll start a child the same way.
+pub fn launch(rack: &'static str) -> Result<Proc, String> {
+    let exe = binary().ok_or("no binary")?;
     let mut cmd = Command::new(rack_exe(&exe, rack));
     cmd.args(ARGS.get().map(Vec::as_slice).unwrap_or(&[]))
         .args(["--rack", rack, "--no-browser"])
@@ -107,22 +293,22 @@ fn spawn(rack: &'static str) -> Result<(), String> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit());
-    // Every ring on disk from the start: a flow is born at its first want (wbs_mxl birth.rs, XTM.WBSps.ca#62), and
-    // that want is in one process. A reader in another rack (the engine's AES67 of a PL400 player) finds a flow only
-    // when its writer made the files (docs/PROCESSES.md §3, §9).
-    if std::env::var_os("WBS_RINGS_EAGER").is_none() {
-        cmd.env("WBS_RINGS_EAGER", "1");
-    }
-    // A rack needs fewer HTTP workers than the port: only the supervisor and the other racks call it.
+    // Rings on want across the processes (docs/PROCESSES.md §3): each unborn flow writes its flow_def.json, so the
+    // other processes can list it and ask its writer for its ring (/__rack/birth). WBS_RINGS_EAGER=1 (by hand) still
+    // makes every ring at start.
+    cmd.env("WBS_RINGS_LISTED", "1");
+    // A process needs few HTTP workers: only the supervisor and the other processes call it.
     if std::env::var_os("WBS_HTTP_WORKERS").is_none() {
-        cmd.env("WBS_HTTP_WORKERS", "12");
+        // A worker hears only the pulse and a birth; the master holds the STATEBASE long polls and the registry.
+        let n = if super::plan::worker_of(rack).is_some() { "2" } else if super::plan::is_master(rack) { "16" } else { "8" };
+        cmd.env("WBS_HTTP_WORKERS", n);
     }
-    // The rack in a process list: argv[0] is `ward-beck-audio-tap-<rack>` (the Name column of a system monitor, ps
-    // args), and the child names its main thread `tap-<rack>` (comm; crate::racks::child::name_process).
+    // The process in a process list: argv[0] is `ward-beck-<name>` (ps args), the file is the link of that name (the
+    // Name column of a system monitor), and the child names its main thread (comm; crate::racks::child::name_process).
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
-        cmd.arg0(format!("ward-beck-audio-tap-{rack}"));
+        cmd.arg0(super::plan::exe_name(rack));
     }
     #[cfg(target_os = "linux")]
     {
@@ -140,25 +326,58 @@ fn spawn(rack: &'static str) -> Result<(), String> {
             });
         }
     }
-    let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+    // The PID 444000 + its slot (user, 2026-12-13: "start all the processes with 444"), when the kernel lets us aim.
+    let want = super::plan::slot(rack).map(|s| super::plan::pid_for(s, super::roll::gen()));
+    let mut child = {
+        let _one = SPAWN.lock().unwrap_or_else(|e| e.into_inner());
+        let aimed = want.is_some_and(aim_pid);
+        let c = cmd.spawn().map_err(|e| e.to_string())?;
+        if let Some(w) = want {
+            if !aimed {
+                wbs_log::log_limited(wbs_log::Level::Info, "processes", "pid-aim", Duration::from_secs(86_400), "PIDs 444nnn: no CAP_CHECKPOINT_RESTORE (setcap cap_checkpoint_restore+ep on the binary): the kernel picks the PIDs");
+            } else if c.id() != w {
+                wbs_log::log_limited(wbs_log::Level::Info, "processes", &format!("pid-{rack}"), Duration::from_secs(3600), &format!("{rack}: PID {} (not {w}: taken, or another process started between)", c.id()));
+            }
+        }
+        c
+    };
     let pid = child.id();
-    let stdin = child.stdin.take();
+    #[cfg(unix)]
+    let life = child.stdin.take().map(|i| Life::from(std::os::fd::OwnedFd::from(i)));
+    #[cfg(not(unix))]
+    let life = child.stdin.take();
+    let mut out_fd = -1;
     if let Some(out) = child.stdout.take() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::io::AsRawFd;
+            out_fd = out.as_raw_fd();
+        }
         wbs_common::spawn_named("rack-stdout", move || relay(rack, pid, out));
     }
+    Ok(Proc { pid, child: Some(child), life, out_fd })
+}
+
+/// Starts the child of `rack` and gives it to the monitor. Why: the monitor calls it at the start and for each
+/// restart; the roll for a process that stops first.
+pub fn spawn(rack: &'static str) -> Result<(), String> {
+    let p = launch(rack)?;
+    let pid = p.pid;
     table::update(rack, |r| {
         r.pid = Some(pid);
         r.port = None;
         r.started = Some(Instant::now());
     });
-    procs().lock().unwrap_or_else(|e| e.into_inner()).insert(rack, Proc { child, stdin });
+    procs().lock().unwrap_or_else(|e| e.into_inner()).insert(rack, p);
+    // The ready line may have come before the table knew the pid (a quick child).
+    apply_ready(rack, pid);
     wbs_log::info("processes", &format!("rack {rack}: started, pid {pid}"));
     Ok(())
 }
 
 /// Copies the stdout of a child to the supervisor's stdout (each line marked with its rack), and catches its ready
 /// line. Why: the log of the console shows each rack, and the supervisor learns the private port.
-fn relay(rack: &'static str, pid: u32, out: std::process::ChildStdout) {
+pub fn relay(rack: &'static str, pid: u32, out: impl std::io::Read) {
     for line in BufReader::new(out).lines() {
         let Ok(line) = line else { break };
         if let Some(p) = line.strip_prefix("WBS-RACK-READY ") {
@@ -171,22 +390,57 @@ fn relay(rack: &'static str, pid: u32, out: std::process::ChildStdout) {
     }
 }
 
-/// Records that the child `pid` of `rack` answers on `port`, then reads its catalogue. Why: forward.rs can then send
-/// to it, and the master rack can make its stand-ins.
-fn ready(rack: &'static str, pid: u32, port: u16) {
+/// What a ready child told: its port and its catalogue. Why: the table (or the roll) takes it.
+#[derive(Clone)]
+pub struct Ready {
+    pub port: u16,
+    pub plugins: Vec<(String, Vec<wbs_plugin::Endpoint>)>,
+    pub services: Vec<String>,
+    pub version: String,
+    pub binary: u64,
+}
+
+/// The ready children that nobody took yet, by pid. Why: a quick child can be ready before its starter recorded it.
+fn readies() -> &'static Mutex<HashMap<u32, Ready>> {
+    static R: OnceLock<Mutex<HashMap<u32, Ready>>> = OnceLock::new();
+    R.get_or_init(Default::default)
+}
+
+/// Records that the child `pid` of `rack` answers on `port`, reads its catalogue and gives it to the table (or the
+/// roll). Why: forward.rs can then send to it, and the master rack can make its stand-ins.
+pub fn ready(rack: &'static str, pid: u32, port: u16) {
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
     let cat = client::request(addr, "GET", "/__rack/catalogue", &[], b"", Duration::from_secs(10)).map(|r| r.json()).unwrap_or_default();
     let plugins: Vec<(String, Vec<wbs_plugin::Endpoint>)> = cat["plugins"].as_array().map(|a| a.iter().map(|p| (p["name"].as_str().unwrap_or("").to_string(), endpoints_of(&p["endpoints"]))).collect()).unwrap_or_default();
     let services: Vec<String> = cat["services"].as_array().map(|a| a.iter().filter_map(|s| s.as_str().map(String::from)).collect()).unwrap_or_default();
     let n = plugins.len();
-    table::update(rack, |r| {
-        if r.pid == Some(pid) {
-            r.port = Some(port);
-            r.plugins = plugins;
-            r.services = services;
+    let r = Ready { port, plugins, services, version: cat["version"].as_str().unwrap_or("").to_string(), binary: cat["binary"].as_u64().unwrap_or(0) };
+    readies().lock().unwrap_or_else(|e| e.into_inner()).insert(pid, r);
+    wbs_log::info("processes", &format!("rack {rack}: ready, pid {pid}, port {port}, {n} plugins"));
+    apply_ready(rack, pid);
+}
+
+/// Gives the ready news of `pid` to the table when the table has that pid, else to the roll when it waits for that
+/// pid. Kept for later otherwise. Why: see `readies`.
+pub fn apply_ready(rack: &'static str, pid: u32) {
+    let Some(r) = readies().lock().unwrap_or_else(|e| e.into_inner()).get(&pid).cloned() else { return };
+    let mut took = false;
+    table::update(rack, |t| {
+        if t.pid == Some(pid) {
+            t.port = Some(r.port);
+            t.plugins = r.plugins.clone();
+            t.services = r.services.clone();
+            t.version = r.version.clone();
+            t.binary = r.binary;
+            took = true;
         }
     });
-    wbs_log::info("processes", &format!("rack {rack}: ready, pid {pid}, port {port}, {n} plugins"));
+    if !took {
+        took = super::roll::pending_ready(rack, pid, &r);
+    }
+    if took {
+        readies().lock().unwrap_or_else(|e| e.into_inner()).remove(&pid);
+    }
 }
 
 /// Makes the endpoints from their JSON `[{path, get, post}]`. Why: the catalogue of a rack and the table carry them.
@@ -194,6 +448,43 @@ pub fn endpoints_of(v: &serde_json::Value) -> Vec<wbs_plugin::Endpoint> {
     v.as_array()
         .map(|a| a.iter().filter_map(|x| Some(wbs_plugin::Endpoint { path: x["path"].as_str()?.to_string(), get: x["get"].as_bool().unwrap_or(true), post: x["post"].as_bool().unwrap_or(false) })).collect())
         .unwrap_or_default()
+}
+
+/// Takes over the children that the supervisor's earlier image started (a rolling upgrade ran the new binary in
+/// place: roll.rs hands each child's pid, port, life line and stdout over in WBS_ADOPT). Gives their racks.
+/// Why: the children go on; only the supervisor got its new binary.
+fn adopt() -> Vec<&'static str> {
+    let mut out = Vec::new();
+    for (rack, pid, port, life, outfd) in super::roll::adopted() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::io::FromRawFd;
+            // SAFETY: the earlier image handed these fds over for this child (close-on-exec off), and nothing else
+            // owns them in this image.
+            let life = (life >= 0).then(|| unsafe { Life::from_raw_fd(life) });
+            if outfd >= 0 {
+                let f = unsafe { std::fs::File::from_raw_fd(outfd) };
+                wbs_common::spawn_named("rack-stdout", move || relay(rack, pid, f));
+            }
+            // The port is known: the process answers at once; its catalogue follows (`ready`).
+            table::update(rack, |r| {
+                r.pid = Some(pid);
+                r.port = (port != 0).then_some(port);
+                r.started = Some(Instant::now());
+            });
+            procs().lock().unwrap_or_else(|e| e.into_inner()).insert(rack, Proc { pid, child: None, life, out_fd: outfd });
+            if port != 0 {
+                wbs_common::spawn_named("rack-adopt", move || ready(rack, pid, port));
+            }
+            out.push(rack);
+        }
+        #[cfg(not(unix))]
+        let _ = (rack, pid, port, life, outfd);
+    }
+    if !out.is_empty() {
+        wbs_log::info("processes", &format!("supervisor: new binary, {} processes taken over", out.len()));
+    }
+    out
 }
 
 /// The wait before the next start of a rack that stopped `n` times in a row: 0.5 s, 1 s, 2 s … max. 30 s.
@@ -206,7 +497,8 @@ fn backoff(n: u32) -> Duration {
 fn monitor() {
     let mut due: HashMap<&'static str, Instant> = HashMap::new();
     let mut quick: HashMap<&'static str, u32> = HashMap::new();
-    for rack in super::plan::racks() {
+    let adopted = adopt();
+    for rack in super::plan::racks().into_iter().filter(|r| !adopted.contains(r)) {
         if let Err(e) = spawn(rack) {
             wbs_log::error("processes", &format!("rack {rack}: cannot start: {e}"));
             due.insert(rack, Instant::now() + backoff(0));
@@ -218,9 +510,9 @@ fn monitor() {
         {
             let mut p = procs().lock().unwrap_or_else(|e| e.into_inner());
             for (rack, pr) in p.iter_mut() {
-                if let Ok(Some(st)) = pr.child.try_wait() {
+                if let Some(why) = pr.try_exit() {
                     let up = table::all().iter().find(|r| r.name == *rack).and_then(|r| r.started).map(|t| t.elapsed()).unwrap_or_default();
-                    gone.push((rack, exit_text(&st), up));
+                    gone.push((rack, why, up));
                 }
             }
             for (rack, _, _) in &gone {
@@ -246,6 +538,8 @@ fn monitor() {
             wbs_log::warn("processes", &format!("rack {rack}: stopped ({why}) after {:.1} s; start again in {:.1} s", up.as_secs_f64(), wait.as_secs_f64()));
             due.insert(rack, Instant::now() + wait);
         }
+        // A rolling upgrade goes one step (roll.rs).
+        super::roll::tick();
         let now = Instant::now();
         let start: Vec<&'static str> = due.iter().filter(|(_, t)| **t <= now).map(|(r, _)| *r).collect();
         for rack in start {
@@ -284,23 +578,30 @@ pub fn stop_all() {
         return;
     }
     let mut p = procs().lock().unwrap_or_else(|e| e.into_inner());
-    for pr in p.values_mut() {
-        #[cfg(unix)]
-        // SAFETY: kill with a pid that we own (our own child, not yet reaped).
-        unsafe {
-            libc::kill(pr.child.id() as libc::pid_t, libc::SIGTERM);
-        }
-        pr.stdin.take();
+    // A roll's new process that is not ready yet stops too.
+    if let Some((rack, pr)) = super::roll::take_pending() {
+        p.insert(rack, pr);
     }
+    for pr in p.values_mut() {
+        pr.term();
+    }
+    let mut ended: std::collections::HashSet<&'static str> = Default::default();
     let end = Instant::now() + Duration::from_secs(5);
-    while Instant::now() < end && p.values_mut().any(|pr| matches!(pr.child.try_wait(), Ok(None))) {
+    while Instant::now() < end {
+        for (rack, pr) in p.iter_mut() {
+            if !ended.contains(rack) && pr.try_exit().is_some() {
+                ended.insert(rack);
+            }
+        }
+        if ended.len() == p.len() {
+            break;
+        }
         std::thread::sleep(Duration::from_millis(50));
     }
     for (rack, pr) in p.iter_mut() {
-        if matches!(pr.child.try_wait(), Ok(None)) {
+        if !ended.contains(rack) {
             wbs_log::warn("processes", &format!("rack {rack}: still running 5 s after the stop: killed"));
-            let _ = pr.child.kill();
-            let _ = pr.child.wait();
+            pr.kill();
         }
     }
     p.clear();
@@ -313,5 +614,21 @@ mod tests {
         assert_eq!(super::backoff(0).as_millis(), 500);
         assert_eq!(super::backoff(1).as_millis(), 1000);
         assert_eq!(super::backoff(9).as_millis(), 30_000);
+    }
+
+    /// Without CAP_CHECKPOINT_RESTORE (the test binary has no capabilities) the aim gives false and changes nothing;
+    /// a PID above pid_max is refused before the write. The spawn goes on with the PID the kernel gives.
+    #[test]
+    fn aim_without_the_capability_falls_back() {
+        let caps = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+        let eff = caps.lines().find(|l| l.starts_with("CapEff:")).map(|l| l.split_whitespace().nth(1).unwrap_or("0").to_string());
+        let has = eff.as_deref().and_then(|h| u64::from_str_radix(h, 16).ok()).is_some_and(|m| m & (1 << 40 | 1 << 21) != 0);
+        if !has {
+            assert!(!super::aim_pid(444_001), "no capability: no aim");
+        }
+        assert!(!super::aim_pid(u32::MAX), "above pid_max: no aim");
+        // A child still starts: the fallback is the kernel's own PID.
+        let c = std::process::Command::new("true").spawn().and_then(|mut c| c.wait());
+        assert!(c.is_ok());
     }
 }

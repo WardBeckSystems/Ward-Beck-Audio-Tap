@@ -1,7 +1,7 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! Every thread of the Tap has a name: a running Tap (dry run) has at most 2 threads that carry the process name
-//! (`ward-beck-audio`, the main thread and one spare), in one process and in each process of the racks mode (there the
-//! process name is `tap-<rack>`, and argv[0] `ward-beck-audio-tap-<rack>`: checked too).
+//! (`ward-beck-audio`, the main thread and one spare), in one process and in each process of the split mode (there the
+//! process name is `ward-beck-<name>` or `wb-<name>`, argv[0] and the file `ward-beck-<name>`: checked too).
 //!
 //! Why: the CM444 COMPUTER SPREAD (Computer.WBSps.ca) groups the threads by name. A thread started with
 //! `std::thread::spawn` from the main thread gets the process name, and its load cannot be billed to its module
@@ -52,13 +52,13 @@ fn thread_names(pid: i32) -> Vec<String> {
     dir.flatten().filter_map(|t| std::fs::read_to_string(t.path().join("comm")).ok()).map(|c| c.trim_end().to_string()).collect()
 }
 
-/// Gives the process name (comm) of `pid`: `ward-beck-audio` for one process and the supervisor, `tap-<rack>` for a
-/// rack (racks::child::name_process). Why: a thread without a name carries the name of the thread that started it.
+/// Gives the process name (comm) of `pid`: `ward-beck-audio` for one process, `wb-supervisor` for the supervisor,
+/// `ward-beck-<name>` or `wb-<name>` for a process of the split mode (racks::child::name_process). Why: a thread without a name carries the name of the thread that started it.
 fn comm(pid: i32) -> String {
     std::fs::read_to_string(format!("/proc/{pid}/comm")).map(|c| c.trim_end().to_string()).unwrap_or_default()
 }
 
-/// Gives argv[0] of `pid`. Why: a system monitor's Name column shows it (`ward-beck-audio-tap-<rack>` for a rack).
+/// Gives argv[0] of `pid`. Why: ps shows it (`ward-beck-<name>` for a process of the split mode).
 fn arg0(pid: i32) -> String {
     std::fs::read(format!("/proc/{pid}/cmdline")).map(|c| String::from_utf8_lossy(c.split(|b| *b == 0).next().unwrap_or(&[])).into_owned()).unwrap_or_default()
 }
@@ -159,17 +159,20 @@ fn every_thread_has_a_name() {
     assert!(group as usize <= MAX_UNNAMED, "the SPREAD group {PROCESS_NAME} has {group} threads, max. {MAX_UNNAMED}");
     drop(tap);
 
-    // Racks mode: the supervisor and each rack process.
+    // Split mode: the supervisor and each process.
     let tap = start("racks");
-    assert!(wait(120, || (children(tap.child.id() as i32).len() >= 8).then_some(())).is_some(), "the racks are up in 120 s");
+    assert!(wait(240, || (children(tap.child.id() as i32).len() >= 60).then_some(())).is_some(), "the processes are up in 240 s");
     let bad = settle_and_count(&tap);
     assert!(bad.is_empty(), "threads named as their process (pid, count), max. {MAX_UNNAMED}: {bad:?}");
-    // Each rack says which rack it is in a process list: comm tap-<rack>, argv[0] ward-beck-audio-tap-<rack>.
-    assert_eq!(comm(tap.child.id() as i32), PROCESS_NAME, "the supervisor keeps the program's name");
+    // Each process says what it is in a process list: argv[0] ward-beck-<name>, comm ward-beck-<name> (or wb-<name>
+    // when that is over 15 bytes). Never "audio", never "tap" (user, 2026-12-13).
+    assert_eq!(comm(tap.child.id() as i32), "wb-supervisor", "the supervisor's name");
     let is_rack = |p: &i32| std::fs::read(format!("/proc/{p}/cmdline")).map(|c| c.split(|b| *b == 0).any(|a| a == b"--rack")).unwrap_or(false);
     for p in children(tap.child.id() as i32).into_iter().filter(is_rack) {
         let (c, a) = (comm(p), arg0(p));
-        let rack = a.strip_prefix("ward-beck-audio-tap-").unwrap_or_else(|| panic!("pid {p}: argv[0] {a:?} names no rack"));
-        assert!(c.starts_with("tap-") && format!("tap-{rack}").starts_with(&c), "pid {p}: comm {c:?} for argv[0] {a:?}");
+        let name = a.strip_prefix("ward-beck-").unwrap_or_else(|| panic!("pid {p}: argv[0] {a:?} is not ward-beck-<name>"));
+        let want = if a.len() <= 15 { a.clone() } else { format!("wb-{name}").chars().take(15).collect() };
+        assert_eq!(c, want, "pid {p}: comm for argv[0] {a:?}");
+        assert!(!a.contains("audio") && !a.contains("-tap"), "pid {p}: {a:?}");
     }
 }

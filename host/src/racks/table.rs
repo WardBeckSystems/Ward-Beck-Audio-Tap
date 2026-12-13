@@ -31,6 +31,12 @@ pub struct Rack {
     pub plugins: Vec<(String, Vec<wbs_plugin::Endpoint>)>,
     /// the services that a plugin of the rack provides ("mxl", "patchbay" …)
     pub services: Vec<String>,
+    /// the version of the process's binary (its catalogue) and the binary's file (inode): during a rolling upgrade
+    /// the old and the new show side by side (roll.rs)
+    pub version: String,
+    pub binary: u64,
+    /// true while a rolling upgrade stops this process and starts its new one (roll.rs): a request waits for it
+    pub rolling: bool,
 }
 
 /// Gives the table. Why: one lock for the state of all racks.
@@ -40,7 +46,7 @@ fn table() -> &'static RwLock<Vec<Rack>> {
         RwLock::new(
             super::plan::racks()
                 .into_iter()
-                .map(|name| Rack { name, port: None, pid: None, started: None, restarts: 0, last_exit: None, plugins: Vec::new(), services: Vec::new() })
+                .map(|name| Rack { name, port: None, pid: None, started: None, restarts: 0, last_exit: None, plugins: Vec::new(), services: Vec::new(), version: String::new(), binary: 0, rolling: false })
                 .collect(),
         )
     })
@@ -68,8 +74,11 @@ pub fn addr(rack: &str) -> Option<SocketAddr> {
 /// Gives the rack that provides the service `svc` ("patchbay" …), else the first rack. Why: the meter stream and the
 /// stand-in services of the racks go to it.
 pub fn service_owner(svc: &str) -> &'static str {
+    if svc == "tally" {
+        return super::plan::TALLY;
+    }
     let t = table().read().unwrap_or_else(|e| e.into_inner());
-    t.iter().find(|r| r.services.iter().any(|s| s == svc)).or(t.first()).map(|r| r.name).unwrap_or("core")
+    t.iter().find(|r| r.services.iter().any(|s| s == svc)).or(t.first()).map(|r| r.name).unwrap_or("engine")
 }
 
 /// Gives the score of endpoint `ep` for `path`: exact > longest prefix; 0 = no match. Why: `ranked` sorts by it, and

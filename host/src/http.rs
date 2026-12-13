@@ -56,8 +56,26 @@ pub fn cors_for(rq: &Req) -> Vec<(String, String)> {
 /// sets WBS_BIND=0.0.0.0 and publishes the port as 127.0.0.1:8467:8467. The Local-only profile always uses
 /// 127.0.0.1.
 pub fn bind() -> Result<TcpListener, String> {
+    // A supervisor that a rolling upgrade ran again keeps its listening socket (roll.rs): the port never closes.
+    #[cfg(unix)]
+    if let Some(fd) = std::env::var("WBS_LISTEN_FD").ok().and_then(|f| f.parse::<i32>().ok()) {
+        std::env::remove_var("WBS_LISTEN_FD");
+        use std::os::unix::io::FromRawFd;
+        // SAFETY: the old image of this process handed this fd over (a listening TCP socket, close-on-exec off).
+        let l = unsafe { TcpListener::from_raw_fd(fd) };
+        if l.local_addr().is_ok() {
+            crate::racks::roll::keep_listener(fd);
+            return Ok(l);
+        }
+    }
     let host = bind_host();
-    TcpListener::bind((host.as_str(), port())).map_err(|e| e.to_string())
+    let l = TcpListener::bind((host.as_str(), port())).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::io::AsRawFd;
+        crate::racks::roll::keep_listener(l.as_raw_fd());
+    }
+    Ok(l)
 }
 
 /// Gives the address to bind: WBS_BIND, else 127.0.0.1. It is always 127.0.0.1 when the profile is loopback only.
@@ -256,6 +274,14 @@ pub(crate) fn handle(conn: &mut Conn, rq: Req, _panel: Option<&'static str>) -> 
                 wbs_log::warn("http", &format!("POST {path} from {ip} refused: only from this machine"));
                 return send(conn, &rq, wbs_plugin::reply::json_error(403, "only this machine can do this"));
             }
+            // A rolling upgrade: the supervisor of a split Tap replaces its processes one at a time (racks/roll.rs).
+            if path == "/api/processes/upgrade" {
+                if !crate::racks::is_supervisor() {
+                    return send(conn, &rq, wbs_plugin::reply::json_error(409, "the Tap runs as one process: restart it"));
+                }
+                let started = crate::racks::roll::request("POST /api/processes/upgrade");
+                return send(conn, &rq, wbs_plugin::json_reply(&serde_json::json!({"started": started, "roll": crate::racks::roll::json()})));
+            }
             if path == "/api/abandon" {
                 send(conn, &rq, Reply::Empty(200));
                 shutdown_flag().store(true, std::sync::atomic::Ordering::SeqCst);
@@ -314,7 +340,7 @@ pub(crate) fn handle(conn: &mut Conn, rq: Req, _panel: Option<&'static str>) -> 
 
 /// The POST routes that only this machine can call: the profile, and the site self-update (Tap #16).
 /// Why: a page on another machine must not change the profile or swap the site.
-const LOOPBACK_POSTS: [&str; 2] = ["/api/profile", "/api/site/update"];
+const LOOPBACK_POSTS: [&str; 3] = ["/api/profile", "/api/site/update", "/api/processes/upgrade"];
 
 /// Tells if `ip` is 127.0.0.1, ::1 or ::ffff:127.0.0.1. No address is not loopback.
 /// Why: only this machine can POST /api/profile.

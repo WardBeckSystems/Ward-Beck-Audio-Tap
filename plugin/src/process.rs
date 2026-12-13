@@ -69,3 +69,39 @@ pub(crate) fn remote(call: &Call) -> Option<RouteResult> {
 pub(crate) fn remote_hop(flow: &str) -> Option<Hop> {
     REMOTE_HOP.get().and_then(|f| f(flow))
 }
+
+/// The worker of this process: (kind, number), when the process runs one worker of a plugin. Why: set one time by the
+/// host before the plug-in; the plugin's `plug()` then starts only that worker.
+static WORKER: OnceLock<(String, u32)> = OnceLock::new();
+/// The workers that run in their own processes: "<crate>:<kind>:<n>". Empty in one process. Why: the plugin's own
+/// process then does not run them itself.
+static SPLIT: OnceLock<Vec<String>> = OnceLock::new();
+
+/// Tells the plugins that this process runs the worker `kind` number `n` of its one plugin crate. A second call does
+/// nothing. Why: the host of a worker process calls it before the plug-in (Ward-Beck-Audio-Tap docs/PROCESSES.md).
+pub fn set_worker(kind: &str, n: u32) {
+    let _ = WORKER.set((kind.to_string(), n));
+}
+
+/// Gives the worker of this process (kind, number), or None in a plugin process or in one process.
+///
+/// Why: a plugin with workers (COMS: one process for each turret, panel and line) checks it first in `plug()`. In a
+/// worker process it starts only that worker: no routes, no parameters, no engine (the plugin's own process has them).
+pub fn worker() -> Option<(&'static str, u32)> {
+    WORKER.get().map(|(k, n)| (k.as_str(), *n))
+}
+
+/// Gives the list of the workers that run in their own processes ("<crate>:<kind>:<n>"). A second call does nothing.
+/// Why: the host calls it in each process of a split Tap, from its plan.
+pub fn set_split_workers(list: Vec<String>) {
+    let _ = SPLIT.set(list);
+}
+
+/// Tells if the worker `kind` number `n` of the crate `krate` runs in its own process. False in one process.
+///
+/// Why: the plugin's own process starts each of its workers as a thread, except the ones that a worker process runs,
+/// so that each worker runs one time.
+pub fn worker_elsewhere(krate: &str, kind: &str, n: u32) -> bool {
+    let key = format!("{krate}:{kind}:{n}");
+    SPLIT.get().is_some_and(|l| l.contains(&key))
+}

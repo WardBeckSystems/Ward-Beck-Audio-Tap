@@ -171,6 +171,11 @@ fn main() {
 
     // The process mode first: plug_all asks it for each plugin (crate::racks).
     let mode = racks::init(&args);
+    // The supervisor runs from its named link (ward-beck-supervisor, same PID) and names its main thread.
+    if mode == racks::Mode::Supervisor {
+        racks::supervisor::exec_named();
+        racks::child::name_process("supervisor");
+    }
     if let racks::Mode::Rack(r) = &mode {
         racks::child::name_process(r);
         racks::child::prepare(r);

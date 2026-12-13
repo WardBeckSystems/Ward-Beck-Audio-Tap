@@ -47,6 +47,36 @@ impl ExtFlow {
         })
     }
 
+    /// Gives the facts of a listed, unborn flow of another process (its flow_def.json with `"unborn": true`, no ring
+    /// yet; WBS_RINGS_LISTED). None when `def` is not such a listing. Its reads give nothing until the flow is born.
+    ///
+    /// Why: in a split Tap a flow of another process is listed (its channels, rate, label) before its first want, as
+    /// the engine lists its own unborn flows; the finder that gives it also asks its writer for the ring
+    /// (`want_remote`), and the next look reads the ring.
+    pub fn unborn(flow_id: &str, def: &Value, domain_id: &str, dir: std::path::PathBuf) -> Option<ExtFlow> {
+        if def.get("unborn") != Some(&Value::Bool(true)) {
+            return None;
+        }
+        let n = |k: &str| def.get(k).and_then(Value::as_u64);
+        Some(ExtFlow {
+            flow_id: flow_id.to_string(),
+            label: def.get("label").and_then(Value::as_str).unwrap_or(flow_id).to_string(),
+            domain_id: domain_id.to_string(),
+            channel_count: n("channel_count").unwrap_or(1).max(1) as usize,
+            sample_rate: n("sample_rate").unwrap_or(48000) as u32,
+            quantum: n("quantum").unwrap_or(256).clamp(1, 48000) as usize,
+            buffer_length: n("buffer_length").unwrap_or(0) as usize,
+            dir,
+        })
+        .filter(|f| f.buffer_length > 0)
+    }
+
+    /// Gives true while the folder has the flow's flow_def.json (born or a listing). Why: a cache keeps a listed, unborn
+    /// flow a short time (it has no ring files for `exists`).
+    pub fn listed(&self) -> bool {
+        self.dir.join("flow_def.json").exists()
+    }
+
     /// Gives true for a Ward-Beck ring (ring.header, no `data`). Why: the two layouts keep the head and the samples
     /// in different files.
     pub fn is_native(&self) -> bool {

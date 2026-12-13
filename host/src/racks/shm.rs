@@ -59,7 +59,7 @@ pub fn find(id: &str) -> Option<ExtFlow> {
     static CACHE: OnceLock<Mutex<HashMap<String, (Instant, ExtFlow)>>> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
     if let Some((t, f)) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(id) {
-        if t.elapsed() < KEEP && f.exists() {
+        if t.elapsed() < KEEP && (f.exists() || (t.elapsed() < Duration::from_secs(1) && f.listed())) {
             return Some(f.clone());
         }
     }
@@ -72,7 +72,16 @@ pub fn find(id: &str) -> Option<ExtFlow> {
     // A Ward-Beck ring of another rack.
     if !dir.join("data").exists() {
         let dom = dir.parent().and_then(|p| p.file_name()).and_then(|n| n.to_str()).unwrap_or("").to_string();
-        let f = ExtFlow::native(id, def["label"].as_str().unwrap_or(id), &dom, dir)?;
+        let f = match ExtFlow::native(id, def["label"].as_str().unwrap_or(id), &dom, dir.clone()) {
+            Some(f) => f,
+            None => {
+                // Listed but unborn: ask its writer's process for its ring (rings on want across the processes), and
+                // give its facts from the listing meanwhile (its reads give nothing until the ring is there).
+                let f = ExtFlow::unborn(id, &def, &dom, dir)?;
+                wbs_mxl::want_remote(id);
+                f
+            }
+        };
         cache.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_string(), (Instant::now(), f.clone()));
         return Some(f);
     }

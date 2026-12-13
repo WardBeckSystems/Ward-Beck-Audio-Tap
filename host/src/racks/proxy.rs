@@ -5,9 +5,11 @@
 //! Why: a few plugins outside the engine rack ask a service of it (docs/PROCESSES.md §3): LTC switches its AES67
 //! transmitter, SPROCKETS and the diagnostics read the NTP and PTP state, the DAs and ANC announce through discovery,
 //! ANC reads the program meters, BCP-008 reads the router, IS-07 SIG reads the flows. A stand-in sends the call as
-//! JSON (`{svc, m, a}` to /__rack/svc) and the provider's rack answers `{r}`. The audio is never in a call: the
-//! stand-in Mxl reads the rings in shared memory itself (shm.rs), and the services that move audio in place (inserts,
-//! the GStreamer pipes, the receivers' PCM) stay in the engine rack with their users.
+//! JSON (`{svc, m, a}` to /__rack/svc) and the provider's process answers `{r}`. The audio is never in a call: the
+//! stand-in Mxl reads the rings in shared memory itself (shm.rs, also `flow_pcm` for BPM and the watermark), and the
+//! services that move audio in place (inserts, the GStreamer pipes, the receivers' private rings) stay in the engine
+//! process with their users. With one process for each plugin (2026-12-13) the patchbay, hardware, headphones,
+//! NMOS, pipeline and CBC services cross too.
 //!
 //! Why a separate file: the services across the processes are one job. A slot that this rack fills keeps its plugin.
 
@@ -292,8 +294,42 @@ impl services::Mxl for Mxl {
             None => Vec::new(),
         }
     }
+    fn flow_pcm(&self, flow_id: &str, since: i64, max_frames: usize) -> Option<wbs_common::PcmChunk> {
+        let max = max_frames.clamp(256, 48000) as i64;
+        let ring = Mxl::ring(flow_id)?;
+        let (l, w, nch, sr) = match &ring {
+            Ring::Own(f) => {
+                f.birth();
+                (f.buffer_length as i64, f.write_head() as i64, f.channel_count, f.sample_rate)
+            }
+            Ring::Ext(f) => (f.buffer_length as i64, f.write_head()? as i64, f.channel_count, f.sample_rate),
+        };
+        if since < 0 || l <= 0 {
+            return Some(wbs_common::PcmChunk { payload: Vec::new(), cursor: w, channels: nch, sample_rate: sr, frames: 0 });
+        }
+        let mut since = since.rem_euclid(l);
+        let mut avail = (w - since).rem_euclid(l);
+        if avail > max {
+            since = (w - max).rem_euclid(l);
+            avail = max;
+        }
+        let planar = match &ring {
+            Ring::Own(f) => f.read_planar(since as usize, avail as usize),
+            Ring::Ext(f) => f.read_planar(since as usize, avail as usize),
+        };
+        // Planar little-endian f32: each channel after the other, as the engine's /pcm.
+        let mut payload = Vec::with_capacity(nch * avail as usize * 4);
+        for c in planar.iter().take(nch) {
+            for v in c {
+                payload.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        Some(wbs_common::PcmChunk { payload, cursor: w, channels: nch, sample_rate: sr, frames: avail as usize })
+    }
     fn master_head(&self) -> (usize, u64) {
-        let v = rpc("mxl", "master_head", json!([]));
+        // The meter stream (patchbay process) asks it for each frame.
+        static C: Cached = Cached::new(Duration::from_millis(30));
+        let v = C.get(|| rpc("mxl", "master_head", json!([])));
         (v[0].as_u64().unwrap_or(0) as usize, v[1].as_u64().unwrap_or(0))
     }
     fn wbs_write_head(&self, flow_id: &str) -> Option<usize> {
@@ -322,6 +358,90 @@ impl services::Mxl for Mxl {
     }
 }
 
+/// Gives bytes as hex text. Why: the CBC helper's bodies go in a JSON call (no base64 crate in the host).
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// Gives the bytes of hex text (an odd or bad digit ends the bytes). Why: see `hex`.
+fn unhex(s: &str) -> Vec<u8> {
+    s.as_bytes().chunks(2).map_while(|p| std::str::from_utf8(p).ok().and_then(|t| u8::from_str_radix(t, 16).ok())).collect()
+}
+
+/// The sound card links of the hardware process. Why: the patchbay and the headphones set and read them.
+struct Hardware;
+impl services::Hardware for Hardware {
+    fn set(&self, source: &str, sink: &str, on: bool) -> Result<Value, String> {
+        result(rpc("hardware", "set", json!([source, sink, on])), "no hardware outputs in this TAP")
+    }
+    fn has_link_from(&self, source: &str) -> bool {
+        rpc("hardware", "has_link_from", json!([source])).as_bool().unwrap_or(false)
+    }
+    fn loopbacks(&self, mods: &str) -> Vec<(String, String, String, bool)> {
+        let v = rpc("hardware", "loopbacks", json!([mods]));
+        v.as_array()
+            .map(|a| a.iter().map(|x| (x[0].as_str().unwrap_or("").to_string(), x[1].as_str().unwrap_or("").to_string(), x[2].as_str().unwrap_or("").to_string(), x[3].as_bool().unwrap_or(false))).collect())
+            .unwrap_or_default()
+    }
+}
+
+/// The monitors of the headphones process. Why: the hardware grid asks what a monitor listens to.
+struct Headphones;
+impl services::Headphones for Headphones {
+    fn feeds_from(&self, bus: &str) -> bool {
+        rpc("headphones", "feeds_from", json!([bus])).as_bool().unwrap_or(false)
+    }
+}
+
+/// The NMOS / AoIP discovery of the nmos process. Why: the patchbay and the AoIP listener read the devices.
+struct Nmos;
+impl services::Nmos for Nmos {
+    // The lists are large (each node with its senders): the status page and the sources ask both each second, so a
+    // value is kept 1 s.
+    fn nodes(&self) -> Vec<Value> {
+        static C: Cached = Cached::new(Duration::from_secs(1));
+        C.get(|| rpc("nmos", "nodes", json!([]))).as_array().cloned().unwrap_or_default()
+    }
+    fn aoip_or_inspect(&self) -> Value {
+        static C: Cached = Cached::new(Duration::from_secs(1));
+        obj(C.get(|| rpc("nmos", "aoip_or_inspect", json!([]))))
+    }
+    fn dante_ips(&self) -> Vec<String> {
+        static C: Cached = Cached::new(Duration::from_secs(2));
+        strings(&C.get(|| rpc("nmos", "dante_ips", json!([]))))
+    }
+}
+
+/// The pipeline inspector of the pipeline process. Why: the patchbay and NMOS read its report.
+struct Pipeline;
+impl services::Pipeline for Pipeline {
+    fn inspect_full(&self) -> Value {
+        static C: Cached = Cached::new(Duration::from_secs(1));
+        C.get(|| rpc("pipeline", "inspect_full", json!([])))
+    }
+    fn inspect_aoip(&self, use_cache: bool) -> Value {
+        obj(rpc("pipeline", "inspect_aoip", json!([use_cache])))
+    }
+}
+
+/// The CBC test set's client in the cbc process. Why: the patchbay and NMOS reach the test set through it.
+struct Cbc;
+impl services::Cbc for Cbc {
+    fn state(&self) -> Value {
+        static C: Cached = Cached::new(Duration::from_millis(500));
+        obj(C.get(|| rpc("cbc", "state", json!([]))))
+    }
+    fn poll_generator(&self) {
+        rpc("cbc", "poll_generator", json!([]));
+    }
+    fn post_raw(&self, url: &str, body: &[u8], timeout: f64) -> Result<Vec<u8>, String> {
+        result(rpc("cbc", "post_raw", json!([url, hex(body), timeout])), "no CBC test set in this TAP").map(|v| unhex(v.as_str().unwrap_or("")))
+    }
+    fn get(&self, url: &str, headers: &[(&str, &str)], timeout: f64) -> Result<Vec<u8>, String> {
+        result(rpc("cbc", "get", json!([url, headers, timeout])), "no CBC test set in this TAP").map(|v| unhex(v.as_str().unwrap_or("")))
+    }
+}
+
 /// Fills each service slot that no plugin of this rack filled with its stand-in (a slot already filled keeps its
 /// plugin; wbs_plugin::services ignores a second offer). Why: child.rs calls it after the plug-in.
 pub fn install() {
@@ -333,6 +453,11 @@ pub fn install() {
     services::provide_ntp(Box::new(Ntp));
     services::provide_router(Box::new(Router));
     services::provide_discovery(Box::new(Discovery));
+    services::provide_hardware(Box::new(Hardware));
+    services::provide_headphones(Box::new(Headphones));
+    services::provide_nmos(Box::new(Nmos));
+    services::provide_pipeline(Box::new(Pipeline));
+    services::provide_cbc(Box::new(Cbc));
 }
 
 /// Gives an argument as a string. Why: the dispatcher reads its arguments by position.
@@ -442,6 +567,27 @@ pub fn dispatch(body: &[u8]) -> Value {
             .describe(&arg_s(a, 0))
             .map(|d| json!({"source": d.source, "fault": d.fault, "channels": d.channels.iter().map(|c| json!({"label": c.label, "track": c.track, "info": c.info, "params": c.params})).collect::<Vec<_>>()}))
             .unwrap_or(Value::Null),
+        ("hardware", "set") => res(services::hardware().set(&arg_s(a, 0), &arg_s(a, 1), a[2].as_bool().unwrap_or(false))),
+        ("hardware", "has_link_from") => json!(services::hardware().has_link_from(&arg_s(a, 0))),
+        ("hardware", "loopbacks") => json!(services::hardware().loopbacks(&arg_s(a, 0)).into_iter().map(|(m, s, k, g)| json!([m, s, k, g])).collect::<Vec<_>>()),
+        ("headphones", "feeds_from") => json!(services::headphones().feeds_from(&arg_s(a, 0))),
+        ("nmos", "nodes") => json!(services::nmos().nodes()),
+        ("nmos", "aoip_or_inspect") => services::nmos().aoip_or_inspect(),
+        ("nmos", "dante_ips") => json!(services::nmos().dante_ips()),
+        ("pipeline", "inspect_full") => services::pipeline().inspect_full(),
+        ("pipeline", "inspect_aoip") => services::pipeline().inspect_aoip(a[0].as_bool().unwrap_or(true)),
+        ("cbc", "state") => services::cbc().state(),
+        ("cbc", "poll_generator") => {
+            services::cbc().poll_generator();
+            Value::Null
+        }
+        ("cbc", "post_raw") => res(services::cbc().post_raw(&arg_s(a, 0), &unhex(&arg_s(a, 1)), a[2].as_f64().unwrap_or(5.0)).map(|b| json!(hex(&b)))),
+        ("cbc", "get") => {
+            let hs: Vec<(String, String)> = a[1].as_array().map(|l| l.iter().map(|p| (p[0].as_str().unwrap_or("").to_string(), p[1].as_str().unwrap_or("").to_string())).collect()).unwrap_or_default();
+            let hr: Vec<(&str, &str)> = hs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+            res(services::cbc().get(&arg_s(a, 0), &hr, a[2].as_f64().unwrap_or(5.0)).map(|b| json!(hex(&b))))
+        }
+        ("tally", m) => super::tally::dispatch(m, a),
         _ => Value::Null,
     };
     json!({"r": r})

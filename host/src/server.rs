@@ -15,7 +15,7 @@
 
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -37,12 +37,22 @@ fn env_usize(name: &str) -> Option<usize> {
     std::env::var(name).ok().and_then(|v| v.trim().parse().ok()).filter(|n| *n > 0)
 }
 
-/// Gives the number of workers in the pool: WBS_HTTP_WORKERS, else 4 × cores (8 … 64).
-/// Why: the pool and its queue are sized from it.
+/// Gives the number of workers in the pool: WBS_HTTP_WORKERS, else 4 × cores (8 … 64). The supervisor of a split Tap
+/// has at least 2 for each process and 32 more.
+/// Why: the pool and its queue are sized from it. Each call between two processes holds one worker of the supervisor
+/// while it waits for its answer, and a call can lead to another (a route that reads a service); with 75 processes a
+/// pool of 48 filled at the start and pages got 503.
 pub fn workers() -> usize {
     static N: OnceLock<usize> = OnceLock::new();
     *N.get_or_init(|| {
-        env_usize("WBS_HTTP_WORKERS").unwrap_or_else(|| (4 * std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2)).clamp(8, 64))
+        env_usize("WBS_HTTP_WORKERS").unwrap_or_else(|| {
+            let n = (4 * std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2)).clamp(8, 64);
+            if crate::racks::is_supervisor() {
+                n.max(2 * crate::racks::plan::racks().len() + 32)
+            } else {
+                n
+            }
+        })
     })
 }
 
@@ -334,6 +344,9 @@ fn queue() -> &'static SyncSender<Job> {
 /// Serves one connection: each request until the client closes or the connection goes to a stream.
 /// Why: this is the loop of each worker. A job that waited too long gets 503.
 fn work(job: Job) {
+    // The connection counts as busy from its accept to the end of its first answer, then for each answer; not while it
+    // waits idle for the next request on a kept-alive connection (`drain`).
+    let mut busy_now = Busy(true);
     let waited = job.queued.elapsed();
     if waited > IO_TIMEOUT {
         wbs_log::warn("http", &format!("a connection waited {} ms in the queue: answered 503", waited.as_millis()));
@@ -343,17 +356,33 @@ fn work(job: Job) {
     let mut conn = Conn::new(job.conn);
     let mut first = true;
     loop {
+        if !first && busy_now.0 {
+            busy_now.0 = false;
+            ACTIVE.fetch_sub(1, Ordering::AcqRel);
+        }
         match conn.next_request(first) {
             Ok(Some(rq)) => {
-                let (what, t0) = (format!("{} {}", rq.method, rq.url.split('?').next().unwrap_or("")), Instant::now());
+                if !busy_now.0 {
+                    busy_now.0 = true;
+                    ACTIVE.fetch_add(1, Ordering::AcqRel);
+                }
+                // A call between the processes of a split Tap names its route and its caller.
+                let inner = match (rq.header("X-WBS-Target"), rq.header("X-WBS-Rack-From")) {
+                    (Some(t), f) => format!(" ({}{})", t.split('?').next().unwrap_or(""), f.map(|f| format!(" from {f}")).unwrap_or_default()),
+                    (None, Some(f)) => format!(" (from {f})"),
+                    _ => String::new(),
+                };
+                let (what, t0) = (format!("{} {}{inner}", rq.method, rq.url.split('?').next().unwrap_or("")), Instant::now());
                 let next = (job.serve)(&mut conn, rq, job.panel);
                 // A stream (SSE, WebSocket) leaves the pool at once. A slow answer gets a line in the log.
                 if t0.elapsed() > SLOW && !matches!(next, Next::Gone) {
                     wbs_log::warn("http", &format!("slow: {what} took {} ms", t0.elapsed().as_millis()));
                 }
                 match next {
-                    Next::Keep => first = false,
-                    Next::Close | Next::Gone => return,
+                    // While the port drains (a rolling upgrade, roll.rs) a kept-alive connection closes after its
+                    // answer: its next request goes to the new supervisor.
+                    Next::Keep if !DRAIN.load(Ordering::Acquire) => first = false,
+                    Next::Keep | Next::Close | Next::Gone => return,
                 }
             }
             Ok(None) => return,
@@ -364,6 +393,51 @@ fn work(job: Job) {
         }
     }
 }
+
+/// The number of connections that are queued or being answered (not idle kept-alive ones). Why: `drain` waits for 0.
+static ACTIVE: AtomicUsize = AtomicUsize::new(0);
+/// True while the main port drains before the supervisor runs its new binary (roll.rs). Why: the accept thread stops
+/// taking connections, so they wait in the socket's queue for the new supervisor.
+static DRAIN: AtomicBool = AtomicBool::new(false);
+
+/// True while a connection counts in ACTIVE; its drop takes the count off (also on a panic). Why: `drain` must not
+/// wait forever.
+struct Busy(bool);
+impl Drop for Busy {
+    fn drop(&mut self) {
+        if self.0 {
+            ACTIVE.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
+}
+
+/// Stops the accept thread of the main port and waits (max. `wait`) until no connection is queued or answered.
+/// Gives true when it drained in time. `addr` is the port: a connection to it wakes the accept thread.
+///
+/// Why: a rolling upgrade (roll.rs) runs the supervisor's new binary in place with the same listening socket; the
+/// connections that arrive meanwhile wait in the socket's queue, and none is cut in the middle of its answer (user,
+/// 2026-12-13: "each process should be replaced one at a time"; the port must answer throughout).
+pub fn drain(addr: std::net::SocketAddr, wait: Duration) -> bool {
+    DRAIN.store(true, Ordering::Release);
+    // The accept thread waits in accept(): one connection wakes it, and it parks after it queued that one.
+    let _ = TcpStream::connect_timeout(&addr, Duration::from_millis(500));
+    let end = Instant::now() + wait;
+    while Instant::now() < end {
+        if PARKED.load(Ordering::Acquire) && ACTIVE.load(Ordering::Acquire) == 0 {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    false
+}
+
+/// Takes connections again after a `drain` whose exec failed. Why: the port must not stay deaf.
+pub fn undrain() {
+    DRAIN.store(false, Ordering::Release);
+}
+
+/// True when the accept thread of the main port has parked (`drain`). Why: `drain` waits for it.
+static PARKED: AtomicBool = AtomicBool::new(false);
 
 /// Answers 503 on the accept thread, and does not wait for the client.
 /// Why: when the queue is full, the client must know at once, and the accept thread must not stop.
@@ -383,10 +457,22 @@ pub fn accept(listener: TcpListener, serve: Serve, panel: Option<&'static str>) 
     let q = queue();
     for s in listener.incoming() {
         let Ok(s) = s else { continue };
+        ACTIVE.fetch_add(1, Ordering::AcqRel);
         match q.try_send(Job { conn: s, queued: Instant::now(), serve, panel }) {
             Ok(()) => {}
-            Err(TrySendError::Full(j)) => busy(j.conn),
+            Err(TrySendError::Full(j)) => {
+                ACTIVE.fetch_sub(1, Ordering::AcqRel);
+                busy(j.conn)
+            }
             Err(TrySendError::Disconnected(_)) => return,
+        }
+        // The main port drains (`drain`): take no more connections; they wait for the new supervisor.
+        if panel.is_none() && DRAIN.load(Ordering::Acquire) {
+            PARKED.store(true, Ordering::Release);
+            while DRAIN.load(Ordering::Acquire) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            PARKED.store(false, Ordering::Release);
         }
         if wbs_common::is_shutting_down() {
             return;

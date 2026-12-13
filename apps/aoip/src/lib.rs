@@ -773,7 +773,7 @@ mod tests {
     fn apk_fix_asks_for_capabilities_then_the_firewall() {
         let denied = vec!["UDP port 319 unavailable (permission denied — PTP needs privileged ports)".to_string()];
         let f = apk_fix(&denied, false, "/x/tap").unwrap();
-        assert!(f["options"][0]["command"].as_str().unwrap().contains("setcap cap_net_raw,cap_net_bind_service+ep /x/tap"));
+        assert!(f["options"][0]["command"].as_str().unwrap().contains("setcap cap_net_raw,cap_net_bind_service,cap_checkpoint_restore+ep /x/tap"));
         assert!(apk_fix(&[], true, "/x/tap").unwrap()["title"].as_str().unwrap().contains("firewall"));
         assert!(apk_fix(&[], false, "/x/tap").is_none());
     }

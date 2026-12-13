@@ -1,7 +1,8 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! One process per rack, end to end (docs/PROCESSES.md): the binary starts as a supervisor with one child for each
-//! rack; APIs of different racks answer through the supervisor's port; a killed rack starts again while the others
-//! keep serving; the stop of the supervisor leaves no child.
+//! The split Tap, end to end (docs/PROCESSES.md): the binary starts as a supervisor with one child for each process of
+//! host/racks.toml (a plugin, the engine, each turret, panel and line); each is named ward-beck-<name>; APIs of
+//! different processes answer through the supervisor's port; a killed turret starts again alone while the others keep
+//! their pids and keep serving; the stop of the supervisor leaves no child.
 //!
 //! Why: the split must hold as a whole, not only in its parts. The test Tap has its own port (never 8467), shared
 //! memory, log, config and data folders, WBS_DRY_RUN=1 and WBS_AES67_TTL=0: the live Tap is not touched.
@@ -74,6 +75,12 @@ impl Drop for Tap {
 
 /// Starts the binary in racks mode on a free port with scratch folders. Why: see the file comment.
 fn start() -> (Tap, u16) {
+    start_from(None)
+}
+
+/// Starts the Tap like `start`, from a copy of the binary in the scratch folder when `copy` (the rolling upgrade
+/// test swaps that file). Why: the test must never replace the built binary itself.
+fn start_from(copy: Option<&str>) -> (Tap, u16) {
     let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
     assert_ne!(port, 8467);
     let dir = std::env::temp_dir().join(format!("wbs-racks-test-{}-{port}", std::process::id()));
@@ -81,7 +88,16 @@ fn start() -> (Tap, u16) {
         std::fs::create_dir_all(dir.join(d)).unwrap();
     }
     use std::os::unix::process::CommandExt;
-    let child = Command::new(env!("CARGO_BIN_EXE_ward-beck-audio-tap"))
+    let bin = match copy {
+        Some(name) => {
+            std::fs::create_dir_all(dir.join("bin")).unwrap();
+            let b = dir.join("bin").join(name);
+            std::fs::copy(env!("CARGO_BIN_EXE_ward-beck-audio-tap"), &b).unwrap();
+            b
+        }
+        None => PathBuf::from(env!("CARGO_BIN_EXE_ward-beck-audio-tap")),
+    };
+    let child = Command::new(&bin)
         .arg("--headless")
         .env("WBS_PROCESSES", "racks")
         .env("WBS_PORT", port.to_string())
@@ -105,61 +121,151 @@ fn start() -> (Tap, u16) {
     (Tap { child, dir }, port)
 }
 
+/// Gives the process names of the plan (host/racks.toml): each `<name> = [...]` and each worker `<name>-1 … N`.
+/// Why: the test checks that every process of the plan runs, without the host's own code.
+fn plan_names() -> Vec<String> {
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/racks.toml")).unwrap();
+    let mut out = Vec::new();
+    for l in text.lines().map(|l| l.split('#').next().unwrap_or("").trim()) {
+        let Some((k, v)) = l.split_once('=') else { continue };
+        let (k, v) = (k.trim(), v.trim());
+        // `stop_first = [...]` names processes for the rolling upgrade; it is not a process.
+        if v.starts_with('[') && k != "stop_first" {
+            out.push(k.to_string());
+        } else if v.starts_with('{') {
+            let n: u32 = v.split("count").nth(1).and_then(|c| c.trim_start_matches([' ', '=']).split(|c: char| !c.is_ascii_digit()).next()).and_then(|c| c.parse().ok()).unwrap_or(1);
+            out.extend((1..=n).map(|i| format!("{k}-{i}")));
+        }
+    }
+    out
+}
+
+/// Gives the comm a process must carry: `ward-beck-<name>` when it fits 15 bytes, else `wb-<name>` (cut).
+/// Why: the same rule as host/src/racks/plan.rs comm_name, checked from outside.
+fn comm_for(name: &str) -> String {
+    let long = format!("ward-beck-{name}");
+    if long.len() <= 15 {
+        return long;
+    }
+    format!("wb-{name}").chars().take(15).collect()
+}
+
+/// Gives the comm of `pid`. Why: ps and top show it.
+fn comm(pid: i32) -> String {
+    std::fs::read_to_string(format!("/proc/{pid}/comm")).map(|c| c.trim_end().to_string()).unwrap_or_default()
+}
+
+/// Gives the file name that `pid` runs (the Name column of a system monitor). Why: it must be `ward-beck-<name>`.
+fn exe_name(pid: i32) -> String {
+    std::fs::read_link(format!("/proc/{pid}/exe")).ok().and_then(|p| p.file_name().map(|f| f.to_string_lossy().into_owned())).unwrap_or_default()
+}
+
+/// Gives the pid of each process that is up, by name. Why: the kill test compares them before and after.
+fn pids(p: &serde_json::Value) -> std::collections::BTreeMap<String, i32> {
+    p["racks"].as_array().map(|a| a.iter().filter(|r| r["up"] == true).filter_map(|r| Some((r["name"].as_str()?.to_string(), r["pid"].as_i64()? as i32))).collect()).unwrap_or_default()
+}
+
 #[test]
-fn one_process_per_rack_restart_and_stop() {
+fn every_process_named_restart_alone_and_stop() {
     let (mut tap, port) = start();
     let sup = tap.child.id() as i32;
+    let names = plan_names();
+    assert!(names.len() >= 60, "the plan has {} processes", names.len());
 
-    // Every rack is up, each in its own process.
-    let p = wait(120, || {
+    // Every process of the plan is up, each in its own process.
+    let p = wait(240, || {
         let p = processes(port);
         let racks = p["racks"].as_array()?;
-        (racks.len() >= 8 && racks.iter().all(|r| r["up"] == true)).then_some(p)
+        (racks.len() == names.len() && racks.iter().all(|r| r["up"] == true)).then_some(p)
     })
-    .expect("all racks up in 120 s");
+    .unwrap_or_else(|| panic!("all {} processes up in 240 s: {}", names.len(), processes(port)));
     assert_eq!(p["mode"], "racks");
-    let pids: Vec<i32> = p["racks"].as_array().unwrap().iter().filter_map(|r| r["pid"].as_i64().map(|x| x as i32)).collect();
-    let mut distinct = pids.clone();
+    let up = pids(&p);
+    for n in &names {
+        assert!(up.contains_key(n), "process {n} is up");
+    }
+    let mut distinct: Vec<i32> = up.values().copied().collect();
     distinct.sort();
     distinct.dedup();
-    assert_eq!(distinct.len(), pids.len(), "one pid for each rack: {pids:?}");
-    assert!(pids.len() >= 8 && !pids.contains(&sup), "{pids:?} (supervisor {sup})");
-    assert!(pids.iter().all(|p| alive(*p)), "every rack process runs");
+    assert_eq!(distinct.len(), up.len(), "one pid for each process: {up:?}");
+    assert!(!distinct.contains(&sup));
 
-    // APIs of different racks answer through the supervisor's port.
-    for path in ["/api/faders", "/api/statebase", "/api/router", "/api/carts", "/api/timer", "/api/computer"] {
+    // The names: the file ward-beck-<name> (a hard link to the binary), argv[0] the same, comm ward-beck-<name> or
+    // wb-<name>. The supervisor runs from ward-beck-supervisor.
+    for (n, pid) in &up {
+        assert_eq!(exe_name(*pid), format!("ward-beck-{n}"), "file of {n}");
+        assert_eq!(arg0(*pid), format!("ward-beck-{n}"), "argv[0] of {n}");
+        assert_eq!(comm(*pid), comm_for(n), "comm of {n}");
+    }
+    assert_eq!(exe_name(sup), "ward-beck-supervisor", "the supervisor's file");
+    assert_eq!(comm(sup), "wb-supervisor", "the supervisor's comm");
+
+    // The PID slots: 444000 + the place in the plan. Without CAP_CHECKPOINT_RESTORE (a test cannot grant it) the
+    // kernel picks the PIDs, and every process still runs.
+    for (i, r) in p["racks"].as_array().unwrap().iter().enumerate() {
+        assert_eq!(r["pid_slot"].as_u64(), Some(444_001 + i as u64), "slot of {}", r["name"]);
+        assert_eq!(r["exe"], format!("ward-beck-{}", r["name"].as_str().unwrap()));
+    }
+    assert_eq!(p["supervisor"]["pid_slot"], 444_000);
+
+    // APIs of different processes answer through the supervisor's port.
+    for path in ["/api/faders", "/api/statebase", "/api/router", "/api/carts", "/api/timer", "/api/computer", "/api/coms", "/api/is07", "/api/snmp"] {
         let r = wait(30, || get(port, path).filter(|r| r.0 == 200));
         assert!(r.is_some(), "GET {path} through the supervisor");
     }
-    // The master rack holds the parameters of the other racks (faders, carts …).
+    // The master holds the parameters of the other processes (faders, carts …).
     let params = wait(30, || {
         let (_, b) = get(port, "/api/params?limit=1")?;
         let v: serde_json::Value = serde_json::from_str(&b).ok()?;
         let m = v["modules"].as_array()?;
         (m.iter().any(|x| x == "faders") && m.iter().any(|x| x == "carts")).then_some(v)
     });
-    assert!(params.is_some(), "the master's registry lists the parameters of other racks");
+    assert!(params.is_some(), "the master's registry lists the parameters of other processes");
+    // The turrets' endpoints report to COMS (their own processes): each turret's receive flow is listed.
+    assert!(wait(30, || get(port, "/api/coms").filter(|r| r.0 == 200 && r.1.contains("\"stn\""))).is_some(), "COMS answers with its turrets");
 
-    // Kill one rack: it starts again; the others keep serving meanwhile.
-    let old = pid_of(&p, "mixers").expect("mixers rack");
+    // Kill one turret: only it starts again; every other process keeps its pid and the APIs keep answering.
+    let before = pids(&processes(port));
+    let old = before["turret-3"];
     // SAFETY: kill of a child of our test Tap.
     unsafe {
         libc::kill(old, 9);
     }
-    assert_eq!(get(port, "/api/statebase").map(|r| r.0), Some(200), "the control rack serves while mixers restarts");
+    assert_eq!(get(port, "/api/coms").map(|r| r.0), Some(200), "COMS serves while turret 3 restarts");
+    assert_eq!(get(port, "/api/statebase").map(|r| r.0), Some(200), "the master serves while turret 3 restarts");
     let back = wait(60, || {
         let p = processes(port);
-        let new = pid_of(&p, "mixers")?;
-        let r = p["racks"].as_array()?.iter().find(|r| r["name"] == "mixers")?.clone();
-        (new != old && r["restarts"].as_u64()? >= 1 && get(port, "/api/faders")?.0 == 200).then_some(r)
+        let r = p["racks"].as_array()?.iter().find(|r| r["name"] == "turret-3")?.clone();
+        (r["up"] == true && r["pid"].as_i64()? as i32 != old && r["restarts"].as_u64()? >= 1).then_some((r, p))
     });
-    let back = back.expect("mixers started again and answers");
+    let (back, p) = back.expect("turret-3 started again");
     assert_eq!(back["last_exit"], "signal 9");
-    for path in ["/api/router", "/api/statebase", "/api/carts"] {
+    let after = pids(&p);
+    for (n, pid) in &before {
+        if n != "turret-3" {
+            assert_eq!(after.get(n), Some(pid), "{n} kept its pid while turret-3 restarted");
+            let r = p["racks"].as_array().unwrap().iter().find(|r| r["name"] == n.as_str()).unwrap();
+            assert_eq!(r["restarts"], 0, "{n} did not restart");
+        }
+    }
+    for path in ["/api/router", "/api/statebase", "/api/carts", "/api/coms"] {
         assert_eq!(get(port, path).map(|r| r.0), Some(200), "{path} after the restart");
     }
 
-    // Stop the supervisor: it stops every rack, and no child stays.
+    // Kill a plugin process (faders): it starts again and answers.
+    let old = pid_of(&processes(port), "faders").expect("faders");
+    // SAFETY: kill of a child of our test Tap.
+    unsafe {
+        libc::kill(old, 9);
+    }
+    let back = wait(60, || {
+        let p = processes(port);
+        let new = pid_of(&p, "faders")?;
+        (new != old && get(port, "/api/faders")?.0 == 200).then_some(())
+    });
+    assert!(back.is_some(), "faders started again and answers");
+
+    // Stop the supervisor: it stops every process, and no child stays.
     let now: Vec<i32> = processes(port)["racks"].as_array().unwrap().iter().filter_map(|r| r["pid"].as_i64().map(|x| x as i32)).collect();
     // SAFETY: SIGTERM to our own child.
     unsafe {
@@ -167,5 +273,137 @@ fn one_process_per_rack_restart_and_stop() {
     }
     let exited = wait(30, || tap.child.try_wait().ok().flatten());
     assert!(exited.is_some(), "the supervisor exits after SIGTERM");
-    assert!(wait(15, || now.iter().all(|p| !alive(*p)).then_some(())).is_some(), "no rack process left: {now:?}");
+    assert!(wait(15, || now.iter().all(|p| !alive(*p)).then_some(())).is_some(), "no process left: {now:?}");
+}
+
+/// Gives argv[0] of `pid`. Why: ps shows it (`ward-beck-<name>`).
+fn arg0(pid: i32) -> String {
+    std::fs::read(format!("/proc/{pid}/cmdline")).map(|c| String::from_utf8_lossy(c.split(|b| *b == 0).next().unwrap_or(&[])).into_owned()).unwrap_or_default()
+}
+
+/// Sends one POST with an empty JSON body and gives (status, body). Why: the upgrade is a POST.
+fn post(port: u16, path: &str) -> Option<(u16, String)> {
+    let mut s = TcpStream::connect(("127.0.0.1", port)).ok()?;
+    s.set_read_timeout(Some(Duration::from_secs(30))).ok()?;
+    write!(s, "POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}").ok()?;
+    let mut buf = Vec::new();
+    s.read_to_end(&mut buf).ok()?;
+    let text = String::from_utf8_lossy(&buf).into_owned();
+    let status = text.split_whitespace().nth(1)?.parse().ok()?;
+    Some((status, text.split_once("\r\n\r\n").map(|(_, b)| b.to_string()).unwrap_or_default()))
+}
+
+/// Gives the inode of the file that `pid` runs. Why: the new binary is a new file.
+fn exe_ino(pid: i32) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(format!("/proc/{pid}/exe")).map(|m| m.ino()).unwrap_or(0)
+}
+
+/// The rolling upgrade (user, 2026-12-13: "when the installation of the new tap happens, each process should be
+/// replaced one at a time"): a new binary file under a running split Tap; POST /api/processes/upgrade; each process is
+/// replaced, one after the other (no two steps at once), the supervisor last and in place (same PID, new file), and
+/// the port answers every request throughout.
+#[test]
+fn rolling_upgrade_one_at_a_time() {
+    let (tap, port) = start_from(Some("ward-beck-audio-tap"));
+    let sup = tap.child.id() as i32;
+    let names = plan_names();
+    let p = wait(240, || {
+        let p = processes(port);
+        let racks = p["racks"].as_array()?;
+        (racks.len() == names.len() && racks.iter().all(|r| r["up"] == true)).then_some(p)
+    })
+    .unwrap_or_else(|| panic!("all processes up: {}", processes(port)));
+    let before = pids(&p);
+
+    // The install: a new file takes the binary's name in one rename (install.sh does the same).
+    use std::os::unix::fs::MetadataExt;
+    let bin = tap.dir.join("bin/ward-beck-audio-tap");
+    let fresh = tap.dir.join("bin/ward-beck-audio-tap.new");
+    std::fs::copy(&bin, &fresh).unwrap();
+    std::fs::rename(&fresh, &bin).unwrap();
+    let new_ino = std::fs::metadata(&bin).unwrap().ino();
+    assert_ne!(exe_ino(sup), new_ino);
+
+    // A page that asks all the time: every answer must come (the port never closes, a request never breaks).
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let poller = {
+        let stop = stop.clone();
+        std::thread::spawn(move || {
+            let (mut asked, mut failed) = (0u32, Vec::new());
+            while !stop.load(std::sync::atomic::Ordering::Acquire) {
+                for path in ["/api/timer", "/api/processes"] {
+                    asked += 1;
+                    match get(port, path) {
+                        Some((200, _)) => {}
+                        other => failed.push(format!("{path}: {:?}", other.map(|o| o.0))),
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            (asked, failed)
+        })
+    };
+
+    let r = post(port, "/api/processes/upgrade").expect("POST /api/processes/upgrade answers");
+    assert_eq!(r.0, 200, "{}", r.1);
+    // The watch of the binary may have started it a moment before: either way a roll runs.
+    let done = wait(900, || {
+        let p = processes(port);
+        let st = p["roll"]["state"].as_str()?.to_string();
+        assert!(!st.starts_with("failed"), "the roll failed: {}", p["roll"]);
+        st.starts_with("done").then_some(p)
+    })
+    .unwrap_or_else(|| panic!("the roll ends in 15 min: {}", processes(port)["roll"]));
+    stop.store(true, std::sync::atomic::Ordering::Release);
+    let (asked, failed) = poller.join().unwrap();
+    assert!(failed.is_empty(), "the port answered every request during the roll: {} of {asked} failed: {failed:?}", failed.len());
+    let steps_n = done["roll"]["steps"].as_array().map(Vec::len).unwrap_or(0);
+    let took = done["roll"]["steps"].as_array().and_then(|a| Some(a.last()?["end"].as_f64()? - a.first()?["start"].as_f64()?)).unwrap_or(0.0);
+    eprintln!("roll: {steps_n} steps in {took:.1} s, {asked} requests during the roll, none failed");
+
+    // Every process has a new pid and runs the new file; the supervisor kept its PID and runs the new file too. The
+    // new supervisor reads each process's catalogue again after it took them over: wait for the whole list.
+    let done = wait(30, || {
+        let p = processes(port);
+        let r = p["racks"].as_array()?;
+        r.iter().all(|x| x["up"] == true && x["binary"].as_u64() == Some(new_ino)).then_some(p)
+    })
+    .unwrap_or_else(|| panic!("all processes up after the roll: {}", processes(port)));
+    let after = pids(&done);
+    assert_eq!(after.len(), names.len(), "all processes up after the roll");
+    for (n, pid) in &after {
+        assert_ne!(before.get(n), Some(pid), "{n} was replaced");
+        assert_eq!(exe_ino(*pid), new_ino, "{n} runs the new binary");
+        assert_eq!(exe_name(*pid), format!("ward-beck-{n}"), "{n} keeps its name");
+    }
+    assert!(alive(sup), "the supervisor kept its PID");
+    assert_eq!(exe_ino(sup), new_ino, "the supervisor runs the new binary");
+    assert_eq!(exe_name(sup), "ward-beck-supervisor");
+    for (n, pid) in &before {
+        assert!(!alive(*pid), "the old {n} stopped");
+    }
+    // One at a time: the plan backwards (leaves first, the engine last), each step after the one before.
+    let steps = done["roll"]["steps"].as_array().cloned().unwrap_or_default();
+    assert_eq!(steps.len(), names.len(), "one step for each process");
+    let order: Vec<String> = steps.iter().map(|s| s["name"].as_str().unwrap_or("").to_string()).collect();
+    let mut want = names.clone();
+    want.reverse();
+    assert_eq!(order, want, "the order: the plan backwards");
+    let mut end = 0.0;
+    for s in &steps {
+        assert_eq!(s["ok"], true, "{s}");
+        let (a, b) = (s["start"].as_f64().unwrap(), s["end"].as_f64().unwrap());
+        assert!(a + 0.001 >= end, "step {} started before the one before ended", s["name"]);
+        end = b;
+    }
+    // The next generation of PIDs: 444100 + slot.
+    for (i, r) in done["racks"].as_array().unwrap().iter().enumerate() {
+        assert_eq!(r["pid_slot"].as_u64(), Some(444_101 + i as u64), "slot of {}", r["name"]);
+        assert_eq!(r["binary"].as_u64(), Some(new_ino), "{} reports the new binary", r["name"]);
+    }
+    assert_eq!(done["roll"]["gen"], 1);
+    for path in ["/api/faders", "/api/router", "/api/carts", "/api/coms", "/api/statebase"] {
+        assert_eq!(get(port, path).map(|r| r.0), Some(200), "{path} after the roll");
+    }
 }

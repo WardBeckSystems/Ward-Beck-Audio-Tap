@@ -233,6 +233,31 @@ struct Reg {
     wanted: Option<Instant>,
 }
 
+/// The registry of another process, as a process of a split Tap sees it (docs/PROCESSES.md of the Tap): the host
+/// gives these calls in each process except the one that holds the registry. `declare` and `declared_from` stay
+/// local (the registry's process reads each process's declarations).
+///
+/// Why: IS-07, IS-12, ST 2138, SNMP, Ember+, RPC, Stream Deck and MIDI each run in their own process (user,
+/// 2026-12-13: "each NMOS and each control should be a process there"), and they read and set every parameter.
+#[derive(Clone, Copy)]
+pub struct Remote {
+    pub count: fn() -> usize,
+    pub all: fn() -> Vec<Entry>,
+    pub find: fn(&str) -> Option<Entry>,
+    pub value: fn(&str) -> Value,
+    pub since: fn(u64) -> (u64, Vec<Entry>),
+    pub set: fn(&str, &Value) -> Result<Value, String>,
+    pub want: fn(),
+}
+
+/// The calls of the host, when the registry is in another process. Why: the reads, `set` and `want` use them first.
+static REMOTE: OnceLock<Remote> = OnceLock::new();
+
+/// Gives the calls to the registry of another process (one time, by the host). Why: see `Remote`.
+pub fn provide_remote(r: Remote) {
+    let _ = REMOTE.set(r);
+}
+
 /// Locks the registry. Why: all functions of this file read or write it.
 fn reg() -> MutexGuard<'static, Reg> {
     static R: OnceLock<Mutex<Reg>> = OnceLock::new();
@@ -299,17 +324,26 @@ impl Param {
 
 /// Gives the number of declared parameters. Why: the reader thread starts only when there are some.
 pub fn count() -> usize {
+    if let Some(r) = REMOTE.get() {
+        return (r.count)();
+    }
     reg().params.len()
 }
 
 /// Gives each parameter with its value. Why: the IS-12 devices and the API card list them all.
 pub fn all() -> Vec<Entry> {
+    if let Some(r) = REMOTE.get() {
+        return (r.all)();
+    }
     let r = reg();
     r.params.iter().enumerate().map(|(i, p)| Entry { param: p.clone(), value: r.values[i].clone(), rev: r.revs[i] }).collect()
 }
 
 /// Gives one parameter, or None. Why: `set` and the protocol plugins find a parameter by its path.
 pub fn find(path: &str) -> Option<Entry> {
+    if let Some(r) = REMOTE.get() {
+        return (r.find)(path);
+    }
     let r = reg();
     let i = *r.index.get(path)?;
     Some(Entry { param: r.params[i].clone(), value: r.values[i].clone(), rev: r.revs[i] })
@@ -317,6 +351,9 @@ pub fn find(path: &str) -> Option<Entry> {
 
 /// Gives the current value of a parameter (Null: not read yet, or an action). Why: the answer of POST /api/params.
 pub fn value(path: &str) -> Value {
+    if let Some(r) = REMOTE.get() {
+        return (r.value)(path);
+    }
     let r = reg();
     r.index.get(path).map(|i| r.values[*i].clone()).unwrap_or(Value::Null)
 }
@@ -324,6 +361,9 @@ pub fn value(path: &str) -> Value {
 /// Gives the revision of the registry and each parameter whose value changed after `since`.
 /// Why: the IS-07 tallies send only the changes.
 pub fn since(since: u64) -> (u64, Vec<Entry>) {
+    if let Some(r) = REMOTE.get() {
+        return (r.since)(since);
+    }
     let r = reg();
     let list = r.params.iter().enumerate().filter(|(i, _)| r.revs[*i] > since).map(|(i, p)| Entry { param: p.clone(), value: r.values[i].clone(), rev: r.revs[i] }).collect();
     (r.rev, list)
@@ -340,6 +380,9 @@ pub fn next_rev() -> u64 {
 /// Tells the registry that someone looks. It reads at the quick rate for the next 10 s.
 /// Why: the values must be fresh only while someone shows them.
 pub fn want() {
+    if let Some(r) = REMOTE.get() {
+        return (r.want)();
+    }
     reg().wanted = Some(Instant::now());
 }
 
@@ -411,6 +454,10 @@ fn apply(get: &str, answer: &Value, who: &Who) -> usize {
 /// A change on a path that a POST poked is logged as made by that POST's client, else by "tap".
 /// Why: the reader thread, `set` and the tests call it.
 pub fn refresh(only: Option<&BTreeSet<String>>) -> usize {
+    // In a process without the registry, the registry's own process reads the values.
+    if REMOTE.get().is_some() {
+        return 0;
+    }
     let whos = reg().poked.clone();
     read(only, &whos)
 }
@@ -470,6 +517,9 @@ fn run() {
 /// Sets a parameter: it makes the body and POSTs it to the module. Gives the answer of the module.
 /// Why: POST /api/params, LOGIC and the protocol plugins set any parameter by its path.
 pub fn set(path: &str, value: &Value) -> Result<Value, String> {
+    if let Some(r) = REMOTE.get() {
+        return (r.set)(path, value);
+    }
     let p = find(path).ok_or_else(|| format!("no parameter {path}"))?.param;
     let (post, body) = p.body(value)?;
     let r = crate::route_post(&post, &body.to_string()).ok_or_else(|| format!("{post}: nobody answers"))?;

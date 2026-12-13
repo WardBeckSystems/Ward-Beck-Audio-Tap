@@ -19,17 +19,14 @@ use super::{plan, proxy, remote, shm, UNROUTED};
 use crate::server::{self, Conn, Next, Req};
 use wbs_plugin::{services, Reply, RouteResult};
 
-/// Gives the process name (comm) of the rack `rack`: `tap-<rack>`, cut to the 15 bytes Linux keeps.
-/// Why: ps, top and the system monitors show which rack a process is; tests/thread_names.rs counts by it.
+/// Gives the process name (comm) of the process `rack`: `ward-beck-<name>`, or `wb-<name>` when that does not fit the
+/// 15 bytes Linux keeps (plan::comm_name). Why: ps, top and the system monitors show which process it is;
+/// tests/thread_names.rs counts by it.
 pub fn process_name(rack: &str) -> String {
-    let mut n = format!("tap-{rack}");
-    while n.len() > 15 {
-        n.pop();
-    }
-    n
+    plan::comm_name(rack)
 }
 
-/// Names the calling thread (the main thread: the process) `tap-<rack>` (prctl PR_SET_NAME). Threads started after it
+/// Names the calling thread (the main thread: the process) with `process_name` (prctl PR_SET_NAME). Threads started after it
 /// without a name of their own inherit it. Why: argv[0] (supervisor.rs) names the command; exec resets comm to the
 /// file name, so the child sets it itself, first thing.
 pub fn name_process(rack: &str) {
@@ -49,11 +46,25 @@ pub fn name_process(rack: &str) {
 /// Sets up the rack `rack` before its plugins plug in. Why: see the file comment.
 pub fn prepare(rack: &str) {
     wbs_plugin::process::set_rack(rack);
+    // SIGHUP asks the supervisor for a rolling upgrade (roll.rs); a child that gets it too (a signal to the whole
+    // service) goes on.
+    #[cfg(unix)]
+    // SAFETY: SIG_IGN for SIGHUP, before any thread of ours runs.
+    unsafe {
+        libc::signal(libc::SIGHUP, libc::SIG_IGN);
+    }
+    wbs_plugin::process::set_split_workers(plan::split_workers());
+    if let Some((kind, n)) = plan::worker_of(rack) {
+        wbs_plugin::process::set_worker(kind, n);
+    }
     if !plan::is_master(rack) {
         wbs_plugin::drop_builtins();
     }
     wbs_plugin::process::provide_remote(remote::route);
     wbs_plugin::process::provide_remote_hop(remote::hop);
+    wbs_mxl::provide_remote_birth(remote::birth);
+    super::tally::install(rack);
+    super::params::install(rack);
     // /api/log and the diagnostics show the lines of all racks (they all write the one file).
     wbs_log::follow_file();
     // The life line: the supervisor holds our stdin; its end means that the supervisor is gone (each OS).
@@ -107,12 +118,20 @@ pub fn stop() -> ! {
     std::process::exit(0)
 }
 
+/// The services that this process's own plugins provide (`after_plug`). Why: the catalogue tells the supervisor.
+static OWN_SERVICES: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
+
 /// Finishes the set-up after the plug-in. Why: see the file comment.
 pub fn after_plug(rack: &str) {
     shm::provide_home();
+    // The services of this process's own plugins, before the stand-ins fill the empty slots: the catalogue gives only
+    // these, so the supervisor sends a service's calls to the process that runs it, not to a stand-in (a stand-in
+    // calls the supervisor again: a loop until the timeout).
+    let _ = OWN_SERVICES.set(services::provided());
     proxy::install();
-    if plan::is_master(rack) {
-        wbs_common::spawn_named("racks-master-sync", remote::master_sync);
+    // The stand-ins of the other processes' plugins (and in the master, their parameters). A worker has no plugin.
+    if plan::worker_of(rack).is_none() {
+        wbs_common::spawn_named("racks-sync", remote::master_sync);
     }
 }
 
@@ -203,6 +222,7 @@ pub fn apply_profile(body: &[u8]) {
 ///   X-WBS-Method GET|POST|BYTES, X-WBS-Target, X-WBS-Client
 /// - GET  /__rack/params?from=       {count, params}: the declared parameters from index `from`
 /// - GET  /__rack/hop?flow=          the hop of a flow of this rack, or null
+/// - GET  /__rack/birth?flow=        {born}: this process writes the flow and gave it its ring now
 /// - POST /__rack/svc                a call of a service of this rack ({svc, m, a} → {r})
 /// - GET  /__rack/pulse?want=&checkin=  the demand pulse → {held}
 /// - POST /__rack/touched            {path, client}: a POST in another rack (the master's change log)
@@ -218,7 +238,7 @@ pub fn internal(conn: &mut Conn, rq: Req, path: &str, query: &str) -> Next {
                 .iter()
                 .map(|p| serde_json::json!({"name": p.name(), "endpoints": p.endpoints().iter().map(|e| serde_json::json!({"path": e.path, "get": e.get, "post": e.post})).collect::<Vec<_>>()}))
                 .collect();
-            json(conn, &rq, &serde_json::json!({"rack": super::rack(), "pid": std::process::id(), "plugins": plugins, "services": services::provided()}))
+            json(conn, &rq, &serde_json::json!({"rack": super::rack(), "pid": std::process::id(), "plugins": plugins, "services": OWN_SERVICES.get().cloned().unwrap_or_default(), "version": env!("CARGO_PKG_VERSION"), "binary": super::binary_id()}))
         }
         "/__rack/devices" => {
             let name = q("plugin");
@@ -260,6 +280,7 @@ pub fn internal(conn: &mut Conn, rq: Req, path: &str, query: &str) -> Next {
             json(conn, &rq, &serde_json::json!({"count": count, "params": list}))
         }
         "/__rack/hop" => json(conn, &rq, &wbs_plugin::path::local_hop(&q("flow")).map(|h| h.json()).unwrap_or(serde_json::Value::Null)),
+        "/__rack/birth" => json(conn, &rq, &serde_json::json!({"born": wbs_mxl::birth_local(&q("flow"))})),
         "/__rack/svc" => json(conn, &rq, &proxy::dispatch(&rq.body)),
         "/__rack/pulse" => {
             if q("want") == "1" {

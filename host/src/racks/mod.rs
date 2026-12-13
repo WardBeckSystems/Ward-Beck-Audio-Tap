@@ -25,7 +25,10 @@ pub mod proxy;
 pub mod remote;
 pub mod shm;
 pub mod supervisor;
+pub mod params;
+pub mod roll;
 pub mod table;
+pub mod tally;
 
 use std::sync::OnceLock;
 
@@ -105,12 +108,16 @@ pub fn rack() -> Option<&'static str> {
 }
 
 /// Tells if the plugin crate `krate` plugs in in this process: all in one process, none in the supervisor, the
-/// crates of its rack in a rack. Why: plug_all (made by build.rs) asks it for each plugin.
+/// crates of its process in a plugin process, the crate of its worker in a worker process (the plugin then starts
+/// only that worker, wbs_plugin::process::worker). Why: plug_all (made by build.rs) asks it for each plugin.
 pub fn plugs(krate: &str) -> bool {
     match mode() {
         Mode::One => true,
         Mode::Supervisor => false,
-        Mode::Rack(r) => plan::rack_of(krate) == r,
+        Mode::Rack(r) => match plan::worker_of(r) {
+            Some(_) => plan::crates_of(r).contains(&krate),
+            None => plan::rack_of(krate) == r,
+        },
     }
 }
 
@@ -145,4 +152,18 @@ pub fn trusted(rq: &crate::server::Req) -> bool {
 /// Gives `s` percent-encoded for a query value (all but A-Z a-z 0-9 - _ . ~). Why: a flow id goes in /__rack/hop?flow=.
 pub fn enc(s: &str) -> String {
     s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
+/// Gives the file of this process's binary as a number (its inode on Unix, else 0). Why: a rolling upgrade (roll.rs)
+/// tells the old binary from the new one by it, and /api/processes shows it for each process.
+pub fn binary_id() -> u64 {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata("/proc/self/exe").or_else(|_| std::env::current_exe().and_then(std::fs::metadata)).map(|m| m.ino()).unwrap_or(0)
+    }
+    #[cfg(not(unix))]
+    {
+        0
+    }
 }

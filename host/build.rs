@@ -2,8 +2,8 @@
 //! The build step of the host. It does two jobs:
 //! - It writes the plugin list. Each [dependencies] entry of host/Cargo.toml whose crate has a `plug()` is a plugin.
 //!   plug_all() in main.rs calls them in that order.
-//! - It writes the rack plan (racks_plan.rs) from host/racks.toml: which plugin runs in which process when the Tap
-//!   runs one process per rack (docs/PROCESSES.md). plug_all() plugs only the plugins of the rack of the process.
+//! - It writes the process plan (racks_plan.rs) from host/racks.toml: which plugin runs in which process when the Tap
+//!   runs split (docs/PROCESSES.md). plug_all() plugs only the plugins of the process.
 //! - It puts the Tap page into OUT_DIR (embed_tap_page): the XTM's one-file Tap page when `WBS_TAP_PAGE` names it,
 //!   else the built-in page host/web/tap.html.
 //! - On macOS it links host/Info.plist into the binary (link_info_plist), for the system-audio permission.
@@ -64,20 +64,25 @@ fn main() {
     write_rack_plan(&host, &plugged);
 }
 
-/// Writes `racks_plan.rs` into OUT_DIR from host/racks.toml: `MASTER` (the rack of the parameter registry) and
-/// `PLAN` (each rack and its plugin crates, in the start order). A plugged crate that no rack names goes into the
-/// first rack. A rack line that names a crate that is not plugged is dropped (with a warning).
+/// Writes `racks_plan.rs` into OUT_DIR from host/racks.toml: `MASTER` (the process of the parameter registry) and
+/// `PLAN` (each process: its name, its plugin crates, and for a worker process its worker kind and number, in the
+/// start order). A line `<name> = { crate = "c", worker = "k", count = N }` gives N worker processes `<name>-1` …
+/// `<name>-N`. A plugged crate that no line names goes into the first process. A line that names a crate that is not
+/// plugged is dropped (with a warning).
 ///
-/// Why: src/racks/plan.rs includes it, so the rack of each plugin is decided in one file beside Cargo.toml, and the
-/// host source still names no plugin.
+/// Why: src/racks/plan.rs includes it, so the process of each plugin is decided in one file beside Cargo.toml, and
+/// the host source still names no plugin.
 fn write_rack_plan(host: &Path, plugged: &[String]) {
     let file = host.join("racks.toml");
     println!("cargo:rerun-if-changed={}", file.display());
     let text = std::fs::read_to_string(&file).unwrap_or_default();
-    // Drop the comments, then read `name = "x"` and `name = [ … ]` (an array can go over lines).
+    // Drop the comments, then read `name = "x"`, `name = [ … ]` (an array can go over lines) and `name = { … }`.
     let clean: String = text.lines().map(|l| l.split('#').next().unwrap_or("")).collect::<Vec<_>>().join("\n");
     let mut master = String::new();
-    let mut racks: Vec<(String, Vec<String>)> = Vec::new();
+    let mut tally = String::new();
+    let mut stop_first: Vec<String> = Vec::new();
+    // (name, crates, worker: (kind, n))
+    let mut procs: Vec<(String, Vec<String>, Option<(String, u32)>)> = Vec::new();
     let mut rest = clean.as_str();
     while let Some(eq) = rest.find('=') {
         let key = rest[..eq].trim().rsplit(|c: char| c.is_whitespace()).next().unwrap_or("").to_string();
@@ -85,40 +90,71 @@ fn write_rack_plan(host: &Path, plugged: &[String]) {
         if let Some(body) = after.strip_prefix('[') {
             let end = body.find(']').unwrap_or(body.len());
             let crates: Vec<String> = body[..end].split(',').map(|c| c.trim().trim_matches('"').to_string()).filter(|c| !c.is_empty()).collect();
-            racks.push((key, crates));
+            if key == "stop_first" {
+                stop_first = crates;
+            } else {
+                procs.push((key, crates, None));
+            }
+            rest = &body[(end + 1).min(body.len())..];
+        } else if let Some(body) = after.strip_prefix('{') {
+            let end = body.find('}').unwrap_or(body.len());
+            let field = |k: &str| {
+                body[..end].split(',').find_map(|kv| {
+                    let (a, b) = kv.split_once('=')?;
+                    (a.trim() == k).then(|| b.trim().trim_matches('"').to_string())
+                })
+            };
+            let (krate, kind) = (field("crate").unwrap_or_default(), field("worker").unwrap_or_default());
+            let count: u32 = field("count").and_then(|c| c.parse().ok()).unwrap_or(1);
+            for n in 1..=count {
+                procs.push((format!("{key}-{n}"), vec![krate.clone()], Some((kind.clone(), n))));
+            }
             rest = &body[(end + 1).min(body.len())..];
         } else {
             let line_end = after.find('\n').unwrap_or(after.len());
             if key == "master" {
                 master = after[..line_end].trim().trim_matches('"').to_string();
             }
+            if key == "tally" {
+                tally = after[..line_end].trim().trim_matches('"').to_string();
+            }
             rest = &after[line_end..];
         }
     }
-    if racks.is_empty() {
-        racks.push(("core".into(), Vec::new()));
+    if procs.is_empty() {
+        procs.push(("engine".into(), Vec::new(), None));
     }
-    for (name, crates) in racks.iter_mut() {
+    for (name, crates, _) in procs.iter_mut() {
         crates.retain(|c| {
             let ok = plugged.contains(c);
             if !ok {
-                println!("cargo:warning=racks.toml: {c} in rack {name} is not a plugin of host/Cargo.toml: left out");
+                println!("cargo:warning=racks.toml: {c} in process {name} is not a plugin of host/Cargo.toml: left out");
             }
             ok
         });
     }
     for c in plugged {
-        if !racks.iter().any(|(_, cs)| cs.contains(c)) {
-            racks[0].1.push(c.clone());
+        if !procs.iter().any(|(_, cs, w)| w.is_none() && cs.contains(c)) {
+            procs[0].1.push(c.clone());
         }
     }
-    if !racks.iter().any(|(n, _)| *n == master) {
-        master = racks[0].0.clone();
+    if !procs.iter().any(|(n, _, w)| *n == master && w.is_none()) {
+        master = procs[0].0.clone();
     }
-    let mut out = format!("/// The rack that holds the parameter registry, its change log and the plugin catalogue.\npub const MASTER: &str = {master:?};\n");
-    out.push_str("/// Each rack and its plugin crates, in the start order (host/racks.toml).\npub const PLAN: &[(&str, &[&str])] = &[\n");
-    for (name, crates) in &racks {
-        out.push_str(&format!("    ({name:?}, &{crates:?}),\n"));
+    if !procs.iter().any(|(n, _, w)| *n == tally && w.is_none()) {
+        tally = master.clone();
+    }
+    let mut out = format!("/// The process that holds the parameter registry, its change log and the plugin catalogue.\npub const MASTER: &str = {master:?};\n");
+    out.push_str(&format!("/// The process that holds the tally store (wbs_tally).\npub const TALLY: &str = {tally:?};\n"));
+    stop_first.retain(|n| procs.iter().any(|(p, _, _)| p == n));
+    out.push_str(&format!("/// The processes that a rolling upgrade stops before their new one starts (host/racks.toml).\npub const STOP_FIRST: &[&str] = &{stop_first:?};\n"));
+    out.push_str("/// Each process, in the start order (host/racks.toml).\npub const PLAN: &[Proc] = &[\n");
+    for (name, crates, worker) in &procs {
+        let w = match worker {
+            Some((k, n)) => format!("Some(({k:?}, {n}))"),
+            None => "None".into(),
+        };
+        out.push_str(&format!("    Proc {{ name: {name:?}, crates: &{crates:?}, worker: {w} }},\n"));
     }
     out.push_str("];\n");
     std::fs::write(PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("racks_plan.rs"), out).unwrap();

@@ -175,7 +175,7 @@ fn fix(connected: bool, clients: Option<usize>, max: u32, strays: &[Stray], caps
     let caps_cmd = if caps {
         String::new()
     } else {
-        format!("sudo setcap cap_net_raw,cap_net_bind_service+ep {} && ", installed())
+        format!("sudo setcap cap_net_raw,cap_net_bind_service,cap_checkpoint_restore+ep {} && ", installed())
     };
     let kill = if strays.is_empty() { String::new() } else { format!("kill {} ; ", strays.iter().map(|s| s.pid.to_string()).collect::<Vec<_>>().join(" ")) };
     let mut options = vec![json!({

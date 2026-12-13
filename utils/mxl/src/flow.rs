@@ -184,6 +184,7 @@ impl MxlFlow {
             f.birth();
         } else {
             f.remove_stale_files();
+            f.write_listing();
         }
         f
     }

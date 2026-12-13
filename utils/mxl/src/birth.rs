@@ -28,7 +28,76 @@ pub fn rings_eager() -> bool {
     })
 }
 
+/// Gives true when an unborn flow writes its flow_def.json at once (with `"unborn": true`), without its ring:
+/// `WBS_RINGS_LISTED=1`. The supervisor of a split Tap sets it for each child process.
+///
+/// Why: in a split Tap (Ward-Beck-Audio-Tap docs/PROCESSES.md) the reader of a flow is often in another process than
+/// its writer. The reader lists the flow from this small file, and asks the writer for its ring (`want_remote`). Thus
+/// the rings are born on want across the processes, and no process makes all rings at start.
+pub fn rings_listed() -> bool {
+    static LISTED: OnceLock<bool> = OnceLock::new();
+    *LISTED.get_or_init(|| std::env::var("WBS_RINGS_LISTED").is_ok_and(|v| v.trim() == "1"))
+}
+
+/// The hook that asks the process that writes `flow_id` to give it its ring now. Why: the host of a split Tap gives it.
+pub type RemoteBirth = fn(flow_id: &str);
+/// The hook of the host (empty in one process). Why: `want_remote` calls it.
+static REMOTE_BIRTH: OnceLock<RemoteBirth> = OnceLock::new();
+
+/// Gives the hook that asks another process for the ring of a flow (one time, by the host). Why: see `RemoteBirth`.
+pub fn provide_remote_birth(f: RemoteBirth) {
+    let _ = REMOTE_BIRTH.set(f);
+}
+
+/// Asks the writer of the unborn flow `flow_id` (in another process) for its ring, at most one time each 2 s for each
+/// flow, on a short thread of its own (the caller never waits). Does nothing without the hook (one process).
+///
+/// Why: a finder (the engine's `external_flow`, the shared-memory finder of a process) calls it when it sees the
+/// flow_def.json of a flow with no ring. The ring is there at its next look.
+pub fn want_remote(flow_id: &str) {
+    let Some(f) = REMOTE_BIRTH.get().copied() else { return };
+    static ASKED: Mutex<Option<std::collections::HashMap<String, std::time::Instant>>> = Mutex::new(None);
+    {
+        let mut a = ASKED.lock().unwrap_or_else(|e| e.into_inner());
+        let m = a.get_or_insert_with(Default::default);
+        if m.get(flow_id).is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(2)) {
+            return;
+        }
+        if m.len() > 4096 {
+            m.clear();
+        }
+        m.insert(flow_id.to_string(), std::time::Instant::now());
+    }
+    let id = flow_id.to_string();
+    let _ = std::thread::Builder::new().name("mxl-want".into()).spawn(move || f(&id));
+}
+
+/// Gives the flow `flow_id` of this process its ring, when this process writes it (a registered flow). Gives true
+/// when it does. Why: the host answers the want of another process (`/__rack/birth`) with it.
+pub fn birth_local(flow_id: &str) -> bool {
+    match registered_flows().into_iter().find(|f| f.flow_id == flow_id).or_else(|| engine().flow(flow_id)) {
+        Some(f) => {
+            f.birth();
+            true
+        }
+        None => false,
+    }
+}
+
 impl MxlFlow {
+    /// Writes the flow_def.json of an unborn flow (with `"unborn": true`, no ring) when `rings_listed()`. Errors are
+    /// ignored. Why: see `rings_listed`.
+    pub(crate) fn write_listing(&self) {
+        if !rings_listed() {
+            return;
+        }
+        let mut def = self.flow_def();
+        def["unborn"] = Value::Bool(true);
+        if fs::create_dir_all(&self.flow_dir).is_ok() {
+            let _ = write_json_file(Path::new(&self.def_path), &def);
+        }
+    }
+
     /// Gives true when the flow has its files and its shared-memory maps.
     ///
     /// Why: the read and write paths drop or zero the audio of an unborn flow, and the lists show the state.

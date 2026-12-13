@@ -1,46 +1,103 @@
-# The racks of the Tap: which plugin runs in which process when the Tap runs one process per rack
-# (WBS_PROCESSES=racks, docs/PROCESSES.md). build.rs reads this file. The host source never names a plugin.
+# The processes of the Tap: which plugin runs in which process when the Tap runs split (WBS_PROCESSES=racks,
+# docs/PROCESSES.md). build.rs reads this file. The host source never names a plugin.
 #
-# Why: a crash or an overload stays in its rack. The plugins that share a service in memory (plugin/src/services.rs)
-# with audio or with a lock are in one rack; the other couplings go between the processes (docs/PROCESSES.md §3).
+# User, 2026-12-13: "Each turret and each panel and each NMOS and each control should be a process there. The CORE is
+# not all the plugins.... I would like one PID per thread... all names", "300 plus go for it".
 #
-# Format: `<rack> = ["<crate>", …]` (one rack each line, or an array over more lines). The order of the racks is the
-# start order. A plugin crate of host/Cargo.toml that no rack names goes into the first rack (core), where most
-# services are, so that a new module works the same as in one process until it gets its own rack.
+# Why: a crash or an overload stays in its process, and a system monitor shows which job uses the CPU. One process for
+# each plugin. Only the plugins that hand audio to each other by pointer share a process (`engine`, below). Audio
+# between all other processes goes through the MXL rings in shared memory.
 #
-# `master` names the rack that holds the parameter registry, its change log (REWINDLE) and the plugin catalogue
-# (/api/params, /api/params/history, /api/plugins). Why: one registry for the whole Tap, beside the protocols and
-# control surfaces that read it all the time (IS-07, IS-12, ST 2138, SNMP, Ember+, RPC, LOGIC, Stream Deck, MIDI).
+# Format, one process each line (the order is the start order and gives each process its PID slot 444000 + n):
+#   <name> = ["<crate>", …]                                  a process with these plugins
+#   <name> = { crate = "<crate>", worker = "<kind>", count = N }
+#                                                            N worker processes <name>-1 … <name>-N: each runs one
+#                                                            worker <kind> n of the crate (no routes; the plugin's
+#                                                            own process serves its API)
+# A plugin crate of host/Cargo.toml that no line names goes into the first process (engine). The process is
+# `ward-beck-<name>` in a process list.
+#
+# `master` names the process that holds the parameter registry, its change log (REWINDLE) and the plugin catalogue
+# (/api/params, /api/params/history, /api/plugins). STATEBASE is there, because record_state writes the change log.
 
-master = "control"
+master = "statebase"
+# `tally` names the process that holds the tally store (wbs_tally): IS-07 serves it and its subscribers.
+tally = "is07"
+# `stop_first` names the processes that a rolling upgrade (an install while the Tap runs, docs/PROCESSES.md) stops
+# before their new process starts; every other process gets its new one first, ready, then the old one stops.
+# Why: these hold something that only one process can hold at a time: a fixed port (RAVENNA RTSP, the NMOS IS-07 and
+# IS-12 servers, ST 2138, Ember+, RPC, SNMP), the MXL rings and AES67 transmitters of the engine, the PipeWire sinks of
+# the patchbay, a USB device (STREAM DECK, MIDI) or the Bluetooth adapter. Two at once would fight; a request to them
+# waits for the new one (a second or two).
+stop_first = ["engine", "patchbay", "hardware", "discovery", "bluetooth", "streamdeck", "midi", "rpc", "is07", "is12", "st2138", "snmp", "ember"]
 
-# ENGINE: the MXL engine and generators, the TAP buses, receivers and inserts, the router, sound cards, AoIP (SAP,
-# SIP, PTP), the AES67 and GStreamer transmitters, discovery and NMOS. Why one rack: they call each other's services
-# with audio (read_planar, inserts in place) and pipes, many times each second.
-core = ["wbs-mxl-app", "wbs-mxl-sdk", "wbs-patchbay", "wbs-receivers", "wbs-inserts", "wbs-router", "wbs-hardware",
-        "wbs-headphones", "wbs-aoip", "wbs-ipmxl", "wbs-aes67", "wbs-ntp", "wbs-nmos", "wbs-cbc", "wbs-pipeline",
-        "wbs-discovery", "wbs-listen", "wbs-setup", "wbs-watermark-app", "wbs-bpm"]
-# PROCESSING + EFFECTS: the FILTERS / COMPRESSOR insert racks, PREMIX and the CLD.
-processing = ["wbs-racks", "wbs-premix", "wbs-cld"]
-# AUTOFADER: the P160 rack (five POD16 + the fader side modules).
-autofader = ["wbs-pods"]
-# MIXERS: the fader strips and the A566 automixer.
-mixers = ["wbs-faders", "wbs-a566"]
-# PLACEMENT: STAGE and the venues (PLACES / SPORTS).
-placement = ["wbs-stage", "wbs-venues"]
-# INTERCOM: COMS and the MICROCOM III.
-intercom = ["wbs-coms", "wbs-microcom"]
-# TIMING: LTC, the UP/DOWN TIMER and SPROCKETS.
-timing = ["wbs-ltc", "wbs-timer", "wbs-sprockets"]
-# TONES ▸ CARTS: the cart library and the PL400 players.
+# ENGINE: the MXL engine and the official MXL SDK reader, the receivers, the inserts, the GStreamer pipes and the AES67
+# transmitters. Why one process: they hand audio by pointer. The receivers run each insert in place on their audio
+# (Inserts::process), a GStreamer pipe is a live object (Ipmxl::tx / rx), an AES67 loop-out reads a receiver's private
+# ring (Receivers::pcm), and the MXL engine reads the SDK reader's audio (MxlSdk::read_planar).
+engine = ["wbs-mxl-app", "wbs-mxl-sdk", "wbs-receivers", "wbs-inserts", "wbs-ipmxl", "wbs-aes67"]
+patchbay = ["wbs-patchbay"]
+router = ["wbs-router"]
+hardware = ["wbs-hardware"]
+headphones = ["wbs-headphones"]
+aoip = ["wbs-aoip"]
+ntp = ["wbs-ntp"]
+nmos = ["wbs-nmos"]
+cbc = ["wbs-cbc"]
+pipeline = ["wbs-pipeline"]
+discovery = ["wbs-discovery"]
+listen = ["wbs-listen"]
+setup = ["wbs-setup"]
+watermark = ["wbs-watermark-app"]
+bpm = ["wbs-bpm"]
+# PROCESSING + EFFECTS
+filters = ["wbs-racks"]
+premix = ["wbs-premix"]
+cld = ["wbs-cld"]
+# AUTOFADER (P160) and MIXERS
+p160 = ["wbs-pods"]
+faders = ["wbs-faders"]
+a566 = ["wbs-a566"]
+# PLACEMENT
+stage = ["wbs-stage"]
+venues = ["wbs-venues"]
+# INTERCOM: the COMS matrix and the MICROCOM III
+coms = ["wbs-coms"]
+microcom = ["wbs-microcom"]
+# TIMING
+ltc = ["wbs-ltc"]
+timer = ["wbs-timer"]
+sprockets = ["wbs-sprockets"]
+# TONES ▸ CARTS
 carts = ["wbs-carts"]
-# INPUTS / OUTPUTS of the page and the room: the browser receiver, mic and headphone monitor, Bluetooth, NDI.
-io = ["wbs-browser", "wbs-bluetooth", "wbs-ndi"]
-# DISTRIBUTION: the DAs and the ANC generator / receiver (ST 2110-40).
-streams = ["wbs-dist", "wbs-anc"]
-# CONTROL + the protocols: STATEBASE, LOGIC, Stream Deck, MIDI, RPC, NMOS IS-04/05/07/12, BCP-008, ST 2138, SNMP,
-# Ember+. Why one rack: all read the parameter registry and the tallies (utils/tally) in memory.
-control = ["wbs-statebase", "wbs-logic", "wbs-streamdeck", "wbs-midi", "wbs-rpc", "wbs-is04", "wbs-is05", "wbs-is07",
-           "wbs-is12", "wbs-bcp008", "wbs-st2138", "wbs-snmp", "wbs-ember"]
-# SYSTEM: CM444 COMPUTER, the diagnostics and log, the MXL DOMAIN EXPLORER, the site self-update.
-system = ["wbs-computer", "wbs-diagnostics", "wbs-mxl-explorer", "wbs-siteupdate"]
+# INPUTS / OUTPUTS of the page and the room
+browser = ["wbs-browser"]
+bluetooth = ["wbs-bluetooth"]
+ndi = ["wbs-ndi"]
+# DISTRIBUTION + ANC
+dist = ["wbs-dist"]
+anc = ["wbs-anc"]
+# CONTROL + the protocols
+statebase = ["wbs-statebase"]
+logic = ["wbs-logic"]
+streamdeck = ["wbs-streamdeck"]
+midi = ["wbs-midi"]
+rpc = ["wbs-rpc"]
+is04 = ["wbs-is04"]
+is05 = ["wbs-is05"]
+is07 = ["wbs-is07"]
+is12 = ["wbs-is12"]
+bcp008 = ["wbs-bcp008"]
+st2138 = ["wbs-st2138"]
+snmp = ["wbs-snmp"]
+ember = ["wbs-ember"]
+# SYSTEM
+computer = ["wbs-computer"]
+diagnostics = ["wbs-diagnostics"]
+explorer = ["wbs-mxl-explorer"]
+siteupdate = ["wbs-siteupdate"]
+# INTERCOM endpoints, each its own process (COMS.WBSps.ca rust/src/endpoint.rs): the receive of each M7886 announcer
+# turret (with its mic chain), of each M7880 line panel and of each M494 line module, with the A/B WebRTC failover.
+turret = { crate = "wbs-coms", worker = "stn", count = 8 }
+panel = { crate = "wbs-coms", worker = "pnl", count = 8 }
+line = { crate = "wbs-coms", worker = "line", count = 8 }

@@ -131,22 +131,40 @@ if [ -e "$SERVICE_DIR/$OLD.service" ] || [ -e "$BIN_DIR/$OLD" ] || [ -d "$SERVIC
   systemctl --user daemon-reload 2>/dev/null || true
   echo "✔ The old $OLD service moved to ward-beck-audio-tap (its drop-ins kept in $DROPIN_DIR)"
 fi
-systemctl --user stop ward-beck-audio-tap.service 2>/dev/null || true
-install -m 755 "$BIN_SRC" "$BIN_DIR/ward-beck-audio-tap"
-echo "✔ Executable installed to: $BIN_DIR/ward-beck-audio-tap"
+# A split Tap that runs (WBS_PROCESSES=racks) gets the new binary by a rolling upgrade: its supervisor replaces each
+# process one at a time, then itself, and the port never closes (user, 2026-12-13: "when the installation of the new
+# tap happens, each process should be replaced one at a time"; docs/PROCESSES.md). Otherwise the service stops now
+# and starts again at the end.
+TAP_PORT="${WBS_PORT:-8467}"
+ROLL=0
+if command -v curl >/dev/null 2>&1 && curl -s -m 3 "http://127.0.0.1:$TAP_PORT/api/processes" 2>/dev/null | grep -q '"mode": *"racks"'; then
+  ROLL=1
+  echo "• The split Tap runs: its processes get the new binary one at a time (no stop)"
+else
+  systemctl --user stop ward-beck-audio-tap.service 2>/dev/null || true
+fi
+# The new binary goes in beside the old one, gets its capabilities, then takes the name in one rename (a new file):
+# a running process keeps its own, and the supervisor's watch never sees a binary without capabilities.
+install -m 755 "$BIN_SRC" "$BIN_DIR/ward-beck-audio-tap.new"
 install -m 755 "$HERE/uninstall.sh" "$BIN_DIR/ward-beck-audio-tap-uninstall"
 echo "✔ Uninstall later with:  ward-beck-audio-tap-uninstall"
 
-# PTP sniffer (apk-ptp): UDP 319/320 and gPTP raw Ethernet need two capabilities.
-# A new binary loses them, so grant them again on every install. Without a terminal
+# PTP sniffer (apk-ptp): UDP 319/320 and gPTP raw Ethernet need two capabilities. The split Tap (WBS_PROCESSES=racks,
+# docs/PROCESSES.md) starts its processes at PIDs 444000 + n, which needs cap_checkpoint_restore (Linux 5.9+; without
+# it the kernel picks the PIDs). A new binary loses them, so grant them again on every install. Without a terminal
 # to ask for the password, the Timing tab asks instead.
-CAPS="cap_net_raw,cap_net_bind_service+ep"
-if sudo -n setcap "$CAPS" "$BIN_DIR/ward-beck-audio-tap" 2>/dev/null \
-   || { [ -t 0 ] && sudo setcap "$CAPS" "$BIN_DIR/ward-beck-audio-tap"; }; then
-  echo "✔ PTP capabilities granted"
+CAPS="cap_net_raw,cap_net_bind_service,cap_checkpoint_restore+ep"
+CAPS_OLD="cap_net_raw,cap_net_bind_service+ep"
+grant() { sudo -n setcap "$1" "$BIN_DIR/ward-beck-audio-tap.new" 2>/dev/null || { [ -t 0 ] && sudo setcap "$1" "$BIN_DIR/ward-beck-audio-tap.new"; }; }
+if grant "$CAPS"; then
+  echo "✔ PTP capabilities and the 444nnn PIDs granted"
+elif grant "$CAPS_OLD"; then
+  echo "✔ PTP capabilities granted (this kernel has no cap_checkpoint_restore: the kernel picks the PIDs)"
 else
   echo "• PTP capabilities not granted (no sudo); the Timing tab will show the command"
 fi
+mv -f "$BIN_DIR/ward-beck-audio-tap.new" "$BIN_DIR/ward-beck-audio-tap"
+echo "✔ Executable installed to: $BIN_DIR/ward-beck-audio-tap"
 
 # Stream Deck (CONTROL rack, PUSH TO STREAM DECK): the Tap opens the deck through hidraw. A udev rule for
 # vendor 0fd9 (Elgato) lets the service user open it: the logged-in seat (uaccess) and the user's own group.
@@ -281,8 +299,20 @@ fi
 
 # 3. Enable and start service
 systemctl --user enable ward-beck-audio-tap.service
-systemctl --user restart ward-beck-audio-tap.service
-echo "✔ Service enabled and started via systemctl --user"
+if [ "$ROLL" = 1 ] && curl -s -m 5 -X POST "http://127.0.0.1:$TAP_PORT/api/processes/upgrade" 2>/dev/null | grep -q '"started": *true'; then
+  echo "• Rolling upgrade: one process at a time (the log says each step; /api/processes shows the roll)"
+  for _ in $(seq 1 300); do
+    sleep 2
+    STATE=$(curl -s -m 5 "http://127.0.0.1:$TAP_PORT/api/processes" 2>/dev/null | grep -o '"state": *"[^"]*"' | head -1 | sed 's/.*: *"//; s/"$//')
+    case "$STATE" in
+      done*) echo "✔ Rolling upgrade $STATE"; break ;;
+      failed*) echo "✖ Rolling upgrade $STATE: restarting the service"; systemctl --user restart ward-beck-audio-tap.service; break ;;
+    esac
+  done
+else
+  systemctl --user restart ward-beck-audio-tap.service
+  echo "✔ Service enabled and started via systemctl --user"
+fi
 
 echo ""
 if [ -n "$SITE" ]; then

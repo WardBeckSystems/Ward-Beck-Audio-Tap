@@ -61,6 +61,36 @@ pub fn send_to(rack: &str, method: &str, target: &str, headers: &[(String, Strin
     client::request(addr, method, target, headers, body, ANSWER)
 }
 
+/// Sends like `send_to`, but waits for a process that starts for the first time (`starting`). Why: `resolve` (a page's
+/// request, a route of another process) uses it; the broadcasts (pulse, hop, birth) do not wait.
+fn send_waiting(rack: &str, method: &str, target: &str, headers: &[(String, String)], body: &[u8]) -> Result<Resp, String> {
+    let addr = table::addr(rack).or_else(|| starting(rack)).ok_or_else(|| format!("rack {rack} is not running"))?;
+    client::request(addr, method, target, headers, body, ANSWER)
+}
+
+/// Waits up to 20 s for the address of `rack` when it starts for the first time (a pid, no port yet, no restart), or
+/// while a rolling upgrade stops it and starts its new process (roll.rs).
+/// None when it does not come, or when the process is not starting.
+///
+/// Why: a split Tap starts 75 processes at once; on a busy machine the last is ready many seconds after the port
+/// answers. A request in that time waits for its process, as it waited on the state lock in one process, and does
+/// not get 503. A process that restarts after a stop still answers 503 at once (the page tries again).
+fn starting(rack: &str) -> Option<std::net::SocketAddr> {
+    let end = std::time::Instant::now() + Duration::from_secs(20);
+    while std::time::Instant::now() < end {
+        let r = table::all().into_iter().find(|r| r.name == rack)?;
+        // A first start, or a rolling upgrade that replaces this process (roll.rs): wait.
+        if !r.rolling && (r.pid.is_none() || r.restarts > 0) {
+            return None;
+        }
+        if let Some(a) = table::addr(rack) {
+            return Some(a);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    None
+}
+
 /// Gives the answer of the rack that owns `path`: the learned owner, else the racks that claim it (best first), else
 /// each other rack in the plan's order; never the rack `exclude`. A rack that answers UNROUTED passes. None: no rack
 /// owns it. An owner that is down (restarting) gives 503.
@@ -68,7 +98,8 @@ pub fn send_to(rack: &str, method: &str, target: &str, headers: &[(String, Strin
 /// Why: the catalogues can miss or overclaim a route; the asking order makes the first answer the right one, and the
 /// learned owner makes the next request direct.
 pub fn resolve(method: &str, target: &str, path: &str, headers: &[(String, String)], body: &[u8], exclude: Option<&str>, probe: bool) -> Option<Resp> {
-    let all = plan::racks();
+    // Only the processes with plugins serve routes (a worker process has none).
+    let all = plan::serving();
     let ranked = table::ranked(path);
     let mut order: Vec<&'static str> = match table::learned_owner(path) {
         Some(Some(r)) => vec![r],
@@ -86,7 +117,9 @@ pub fn resolve(method: &str, target: &str, path: &str, headers: &[(String, Strin
     }
     order.retain(|r| Some(*r) != exclude);
     for (i, rack) in order.iter().enumerate() {
-        match send_to(rack, method, target, headers, body) {
+        // The first owner may still start; the others are asked only when they run.
+        let sent = if i == 0 { send_waiting(rack, method, target, headers, body) } else { send_to(rack, method, target, headers, body) };
+        match sent {
             Ok(r) if r.header(UNROUTED).is_some() => continue,
             Ok(r) => {
                 table::learn(path, Some(rack));
@@ -233,6 +266,8 @@ fn json(conn: &mut Conn, rq: &Req, status: u16, v: &serde_json::Value) -> Next {
 /// - ANY  /__rack/to/<rack>/<what>         to /__rack/<what> of that rack (a stand-in plugin's call, devices, params)
 /// - GET  /__rack/hop?flow=                the hop of a flow that another rack makes
 /// - POST /__rack/svc                      a call of a service that another rack provides ({svc, m, a})
+/// - GET  /__rack/birth?flow=              a reader wants the ring of a flow that another process writes: its writer
+///   makes the ring now (rings on want across the processes)
 pub fn internal(conn: &mut Conn, rq: Req, path: &str, query: &str) -> Next {
     if !super::trusted(&rq) {
         return if server::respond(conn, rq.http11, rq.keep_alive(), 404, &[], b"") { Next::Keep } else { Next::Close };
@@ -260,6 +295,10 @@ pub fn internal(conn: &mut Conn, rq: Req, path: &str, query: &str) -> Next {
         "/__rack/hop" => {
             let flow = wbs_plugin::reply::qs_first(query, "flow").unwrap_or_default();
             json(conn, &rq, 200, &hop(&flow, from.as_deref()))
+        }
+        "/__rack/birth" => {
+            let flow = wbs_plugin::reply::qs_first(query, "flow").unwrap_or_default();
+            json(conn, &rq, 200, &birth(&flow, from.as_deref()))
         }
         "/__rack/svc" => {
             let v: serde_json::Value = serde_json::from_slice(&rq.body).unwrap_or_default();
@@ -293,7 +332,7 @@ fn hop(flow: &str, from: Option<&str>) -> serde_json::Value {
     let seen = SEEN.get_or_init(Default::default);
     let first = seen.lock().unwrap_or_else(|e| e.into_inner()).get(flow).copied();
     let mut order: Vec<&'static str> = first.into_iter().collect();
-    order.extend(plan::racks().into_iter().filter(|r| Some(*r) != first));
+    order.extend(plan::serving().into_iter().filter(|r| Some(*r) != first));
     let target = format!("/__rack/hop?flow={}", super::enc(flow));
     for rack in order.into_iter().filter(|r| Some(*r) != from) {
         if let Ok(r) = send_to(rack, "GET", &target, &[], b"") {
@@ -309,6 +348,43 @@ fn hop(flow: &str, from: Option<&str>) -> serde_json::Value {
         }
     }
     serde_json::Value::Null
+}
+
+/// Asks the processes (the one that answered last time first) to give the flow `flow` its ring now; stops at the
+/// first that has the flow. Gives {born: process} or {born: null}.
+///
+/// Why: a flow is born at its first want (wbs_mxl birth.rs). In a split Tap the want is in the reader's process and the
+/// flow in its writer's: the reader sees the flow_def.json of the unborn flow, and asks here (shm.rs, wbs_mxl
+/// `provide_remote_birth`). Then the reader finds the ring at its next look.
+fn birth(flow: &str, from: Option<&str>) -> serde_json::Value {
+    static SEEN: OnceLock<std::sync::Mutex<std::collections::HashMap<String, &'static str>>> = OnceLock::new();
+    let seen = SEEN.get_or_init(Default::default);
+    let first = seen.lock().unwrap_or_else(|e| e.into_inner()).get(flow).copied();
+    let mut order: Vec<&'static str> = first.into_iter().collect();
+    order.extend(plan::racks().into_iter().filter(|r| Some(*r) != first));
+    let target = format!("/__rack/birth?flow={}", super::enc(flow));
+    let ask = |rack: &str| send_to(rack, "GET", &target, &[], b"").is_ok_and(|r| r.json()["born"] == true);
+    // The writer that answered last time first; else all processes at once (one of 75 writes the flow: asked one by
+    // one, a busy machine took seconds, and a reader saw silence that long).
+    let born = match first.filter(|r| Some(*r) != from && ask(r)) {
+        Some(r) => Some(r),
+        None => std::thread::scope(|sc| {
+            let asks: Vec<_> = order
+                .into_iter()
+                .filter(|r| Some(*r) != from && Some(*r) != first)
+                .map(|r| (r, sc.spawn(|| ask(r))))
+                .collect();
+            asks.into_iter().filter_map(|(r, h)| h.join().unwrap_or(false).then_some(r)).next()
+        }),
+    };
+    if let Some(rack) = born {
+        let mut s = seen.lock().unwrap_or_else(|e| e.into_inner());
+        if s.len() > 4096 {
+            s.clear();
+        }
+        s.insert(flow.to_string(), rack);
+    }
+    serde_json::json!({"born": born})
 }
 
 /// Runs the pulse each 1 s: each running rack gets `want` (a page wanted the Tap in the last 1.5 s, or a rack holds
@@ -345,30 +421,41 @@ pub fn pulse() {
     }
 }
 
-/// Gives GET /api/processes: the mode, the supervisor and each rack with its pid, port, uptime, restarts, last exit,
-/// plugins, CPU %, memory and threads. In one process: the one process.
+/// Gives GET /api/processes: the mode, the supervisor and each process with its name (`ward-beck-<name>`), comm,
+/// PID (and the 444nnn PID it aims for), port, uptime, restarts, last exit, plugins or worker, CPU %, memory and
+/// threads. In one process: the one process.
 ///
-/// Why: CM444 COMPUTER and a person see which rack is busy, which one grew and which one restarted.
+/// Why: CM444 COMPUTER and a person see which process is busy, which one grew and which one restarted.
 pub fn processes() -> serde_json::Value {
     let me = std::process::id();
     let mut sup = super::procstat::of(me);
     sup["pid"] = serde_json::json!(me);
     if !super::is_supervisor() {
         let names: Vec<&str> = wbs_plugin::plugins().iter().map(|p| p.name()).collect();
-        return serde_json::json!({"mode": "one", "supervisor": null, "racks": [{"name": "one", "pid": me, "plugins": names, "up": true, "stats": sup}]});
+        return serde_json::json!({"mode": "one", "supervisor": null, "racks": [{"name": "one", "exe": "ward-beck-audio-tap", "pid": me, "plugins": names, "up": true, "stats": sup}]});
     }
+    sup["name"] = serde_json::json!("supervisor");
+    sup["exe"] = serde_json::json!(plan::exe_name("supervisor"));
+    sup["comm"] = serde_json::json!(plan::comm_name("supervisor"));
+    sup["pid_slot"] = serde_json::json!(plan::PID_BASE);
+    sup["version"] = serde_json::json!(env!("CARGO_PKG_VERSION"));
+    sup["binary"] = serde_json::json!(super::binary_id());
     let racks: Vec<serde_json::Value> = table::all()
         .iter()
         .map(|r| {
+            let slot = plan::slot(r.name);
             serde_json::json!({
-                "name": r.name, "pid": r.pid, "port": r.port, "up": r.port.is_some(),
+                "name": r.name, "exe": plan::exe_name(r.name), "comm": plan::comm_name(r.name),
+                "pid": r.pid, "pid_slot": slot.map(|s| plan::pid_for(s, super::roll::gen())), "port": r.port, "up": r.port.is_some(),
+                "version": r.version, "binary": r.binary, "rolling": r.rolling,
                 "up_s": r.started.map(|t| t.elapsed().as_secs()), "restarts": r.restarts,
                 "last_exit": r.last_exit.as_ref().map(|e| &e.0), "last_exit_at": r.last_exit.as_ref().map(|e| e.1),
                 "crates": plan::crates_of(r.name), "plugins": r.plugins.iter().map(|p| &p.0).collect::<Vec<_>>(),
+                "worker": plan::worker_of(r.name).map(|(k, n)| serde_json::json!({"kind": k, "n": n})),
                 "master": plan::is_master(r.name),
                 "stats": r.pid.map(super::procstat::of),
             })
         })
         .collect();
-    serde_json::json!({"mode": "racks", "supervisor": sup, "racks": racks})
+    serde_json::json!({"mode": "racks", "supervisor": sup, "racks": racks, "roll": super::roll::json()})
 }

@@ -332,7 +332,8 @@ impl MxlEngine {
         v
     }
 
-    /// Gives the ids of the Ward-Beck rings in the home domain folder (a folder with ring.header). In one process
+    /// Gives the ids of the Ward-Beck rings in the home domain folder (a folder with ring.header or a listed
+    /// flow_def.json). In one process
     /// these are the engine's own flows; with one process per rack, also those of the other racks.
     ///
     /// Why: a flow of another rack (a PL400 player, a fader output) is a flow of the Tap, as in one process
@@ -344,7 +345,9 @@ impl MxlEngine {
             let def: serde_json::Value = serde_json::from_slice(&std::fs::read(d.join("flow_def.json")).ok()?).ok()?;
             def["flow_id"].as_str().map(String::from)
         };
-        let mut ids: Vec<String> = rd.flatten().map(|e| e.path()).filter(|d| d.join("ring.header").exists()).filter_map(id_of).collect();
+        // A folder with a ring, or with only the flow_def.json of an unborn flow of another process (WBS_RINGS_LISTED):
+        // its ring is born at its first read (external_flow asks its writer).
+        let mut ids: Vec<String> = rd.flatten().map(|e| e.path()).filter(|d| d.join("ring.header").exists() || d.join("flow_def.json").exists()).filter_map(id_of).collect();
         ids.sort();
         ids
     }

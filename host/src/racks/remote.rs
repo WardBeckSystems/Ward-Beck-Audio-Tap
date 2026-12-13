@@ -77,6 +77,12 @@ pub fn route(c: &Call, client: &str) -> Option<RouteResult> {
     }
 }
 
+/// The birth hook (wbs_mxl::provide_remote_birth): asks the supervisor to have the writer of `flow` give it its ring.
+/// Why: rings on want across the processes (docs/PROCESSES.md §3); wbs_mxl calls it on a thread of its own.
+pub fn birth(flow: &str) {
+    let _ = call("GET", &format!("/__rack/birth?flow={}", super::enc(flow)), Vec::new(), b"");
+}
+
 /// The hops of other racks that this rack asked for in the last 2 s (None = no rack makes the flow).
 /// Why: the signal map walks each flow; the AES67 SDP walks a chain each time it is made.
 fn hops() -> &'static Mutex<HashMap<String, (Instant, Option<Hop>)>> {
@@ -168,14 +174,18 @@ pub fn locals() -> Vec<&'static dyn Plugin> {
     wbs_plugin::plugins().into_iter().filter(|p| !s.contains(p.name())).collect()
 }
 
-/// Runs in the master rack: each 2 s until all racks are up, then each 10 s, it reads the supervisor's table, adds a
-/// stand-in for each new plugin of another rack, and reads the new parameter declarations of each rack into the
-/// registry (then starts the registry's reader if it did not run yet).
+/// Runs in each plugin process: each 2 s until all processes are up, it reads the supervisor's table and adds a
+/// stand-in for each new plugin of another process. In the master it goes on each 10 s, and also reads the new
+/// parameter declarations of each process into the registry (then starts the registry's reader if it did not run yet).
+/// Elsewhere it ends when all processes are up (the plugins of a process never change while the Tap runs).
 ///
-/// Why: the registry and the catalogue of the master must hold the whole Tap (see the file comment). The lists only
-/// grow; a rack that restarts declares the same parameters again, and `declare` keeps the first.
+/// Why: the registry and the catalogue of the master must hold the whole Tap, and the protocol plugins in their own
+/// processes (IS-12, ST 2138, SNMP, Ember+, BCP-008, NDI) list every plugin with `wbs_plugin::plugins()` (see the file
+/// comment). The lists only grow; a process that restarts declares the same parameters again, and `declare` keeps the
+/// first.
 pub fn master_sync() {
     let me = super::rack().unwrap_or("");
+    let master = super::plan::is_master(me);
     let mut read_to: HashMap<String, usize> = HashMap::new();
     loop {
         let t = call("GET", "/__rack/table", Vec::new(), b"").map(|r| r.json()).unwrap_or_default();
@@ -202,6 +212,9 @@ pub fn master_sync() {
                 wbs_plugin::register(Box::leak(Box::new(Stub { name, rack: rack_s, endpoints })));
                 added += 1;
             }
+            if !master {
+                continue;
+            }
             let from = read_to.get(&rack).copied().unwrap_or(0);
             if let Ok(pr) = call("GET", &format!("/__rack/to/{rack}/params?from={from}"), Vec::new(), b"") {
                 let v = pr.json();
@@ -213,8 +226,11 @@ pub fn master_sync() {
                 read_to.insert(rack, if count < from { 0 } else { count });
             }
         }
-        if added > 0 {
-            wbs_log::info("processes", &format!("master: {added} plugins of other racks listed"));
+        if added > 0 && master {
+            wbs_log::info("processes", &format!("master: {added} plugins of other processes listed"));
+        }
+        if !master && all_up {
+            return;
         }
         // The registry's reader starts only with parameters; they may have come only now.
         if let Some(p) = wbs_plugin::plugins().into_iter().find(|p| p.name() == "params") {
