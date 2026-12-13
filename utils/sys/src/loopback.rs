@@ -133,7 +133,8 @@ fn run(want: usize, tx: SyncSender<Vec<u8>>, ready: mpsc::Sender<Result<String, 
         let _ = ready.send(Err("no output device to loop back".into()));
         return;
     };
-    let name = device.name().unwrap_or_else(|_| "output".into());
+    // cpal 0.17+: the name is in the description (XTM.WBSps.ca#91 moved the Tap to cpal 0.18).
+    let name = device.description().map(|d| d.name().to_string()).unwrap_or_else(|_| "output".into());
     let config = match device.default_output_config() {
         Ok(c) => c,
         Err(e) => {
@@ -142,14 +143,14 @@ fn run(want: usize, tx: SyncSender<Vec<u8>>, ready: mpsc::Sender<Result<String, 
         }
     };
     let have = config.channels() as usize;
-    let rate = config.sample_rate().0;
+    let rate = config.sample_rate();
     let mut conv = Convert::new(want, have, rate as f64);
     let tx_f32 = tx.clone();
-    let err = |e: cpal::StreamError| eprintln!("[LOOPBACK] {e}");
+    let err = |e: cpal::Error| eprintln!("[LOOPBACK] {e}");
     let mut scratch: Vec<f32> = Vec::new();
     let stream = match config.sample_format() {
         cpal::SampleFormat::F32 => device.build_input_stream(
-            &config.config(),
+            config.config(),
             move |data: &[f32], _: &cpal::InputCallbackInfo| {
                 let mut out = Vec::with_capacity(data.len() / have.max(1) * want * 2 * 2);
                 conv.push(data, &mut out);
@@ -159,7 +160,7 @@ fn run(want: usize, tx: SyncSender<Vec<u8>>, ready: mpsc::Sender<Result<String, 
             None,
         ),
         cpal::SampleFormat::I16 => device.build_input_stream(
-            &config.config(),
+            config.config(),
             move |data: &[i16], _: &cpal::InputCallbackInfo| {
                 scratch.clear();
                 scratch.extend(data.iter().map(|s| *s as f32 / 32768.0));
