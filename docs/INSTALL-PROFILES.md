@@ -77,6 +77,7 @@ Draft plan, 2026-12-10. Nothing committed, pushed or filed. Paths are relative t
    - Accept: a deliberately stale `XTM_REF` shows the alarm. A release run updates the pin.
 6. **Installers: with-benefits option** for all 3 OSes, with uninstall cleanup.
    - Accept: install, open `http://localhost:8467/` offline, uninstall, and no `site/` is left.
+   - Done (#5): `.github/workflows/install-roundtrip.yml` installs each OS's `-site` package on a clean runner (Linux systemd user service, macOS LaunchAgent, Windows scheduled task), checks `/` is the XTM and `/tap` the Tap page (`host/tests/site-roundtrip-check.sh`), installs the plain package over it (the site stays), uninstalls, and checks no `site`, `site.new` or `site.prev` is left. It runs after each release on main, or by hand: `gh workflow run install-roundtrip -f tag=<tag>`. Offline serving is proven by `host/tests/site-offline.sh` in release.yml.
 
 ---
 
