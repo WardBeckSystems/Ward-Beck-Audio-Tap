@@ -213,6 +213,45 @@ impl Ams81 {
         v
     }
 
+    /// Gives only what differs from a new receiver, as `to_json` writes it: the presets and pairs that changed, the
+    /// streams, a selection other than 1/2, and the live mix when it differs from its preset. Gives `{}` for a
+    /// receiver that is as new.
+    ///
+    /// Why: ams81.json goes into the whole-console .WBS file (XTM issue #89). Sixteen receivers with the same eight
+    /// default maps repeated them in the file. `from_json` starts from the default, so a missing key reads back the
+    /// same.
+    fn saved_json(&self) -> Value {
+        let d = Ams81::default();
+        let mut v = self.to_json();
+        let Some(o) = v.as_object_mut() else { return v };
+        if let Some(p) = o.get_mut("presets").and_then(Value::as_object_mut) {
+            for (i, n) in PRESETS.iter().enumerate() {
+                if self.presets[i] == d.presets[i] {
+                    p.remove(*n);
+                }
+            }
+            for (i, n) in PAIRS.iter().enumerate() {
+                if self.pairs[i] == d.pairs[i] {
+                    p.remove(*n);
+                }
+            }
+        }
+        for k in ["presets", "streams"] {
+            if o.get(k).and_then(Value::as_object).is_some_and(Map::is_empty) {
+                o.remove(k);
+            }
+        }
+        if self.select == d.select {
+            o.remove("select");
+        }
+        if let Select::Preset(p) = self.select {
+            if self.live == self.presets[p] {
+                o.remove("live");
+            }
+        }
+        v
+    }
+
     /// Reads the settings from JSON (as `to_json` writes them). Clamps each gain. Why: `settings` reads ams81.json.
     fn from_json(v: &Value) -> Ams81 {
         let mut a = Ams81::default();
@@ -294,9 +333,16 @@ pub fn settings() -> MutexGuard<'static, Vec<Ams81>> {
     g
 }
 
-/// Writes the fold-down of each slot to ams81.json. Why: POST /api/ams81 saves after each change.
+/// Writes the fold-down of each slot to ams81.json: only the slots and the values that differ from a new receiver.
+///
+/// Why: POST /api/ams81 saves after each change. A slot that is not in the file reads back as new (`settings`).
 pub fn save(all: &[Ams81]) {
-    let m: Map<String, Value> = all.iter().enumerate().map(|(i, a)| (crate::SLOTS[i].name.to_string(), a.to_json())).collect();
+    let m: Map<String, Value> = all
+        .iter()
+        .enumerate()
+        .map(|(i, a)| (crate::SLOTS[i].name.to_string(), a.saved_json()))
+        .filter(|(_, v)| v.as_object().is_none_or(|o| !o.is_empty()))
+        .collect();
     let f = file();
     if let Some(d) = f.parent() {
         let _ = std::fs::create_dir_all(d);
@@ -338,6 +384,25 @@ mod tests {
         let b = Ams81::from_json(&a.to_json());
         assert_eq!(b.presets, a.presets);
         assert_eq!((b.streams[1].as_deref(), b.streams[3].as_deref()), (Some("mxl:x"), None), "the stream is kept with the preset");
+    }
+
+    /// Checks that ams81.json keeps only what differs from a new receiver, and that it reads back the same.
+    #[test]
+    fn saved_json_keeps_only_changes() {
+        assert_eq!(Ams81::default().saved_json(), json!({}), "a new receiver saves nothing");
+        let mut a = Ams81::default();
+        a.set_gain("C", "L", 0, Some(-3.0)).unwrap();
+        a.select(Select::Preset(1));
+        a.set_gain("B", "R", 7, Some(2.0)).unwrap();
+        let v = a.saved_json();
+        let p = v["presets"].as_object().unwrap();
+        assert_eq!(p.keys().collect::<Vec<_>>(), vec!["C"], "only the changed preset: {v}");
+        assert_eq!(v["select"], "B");
+        assert!(v.get("live").is_some() && v.get("streams").is_none());
+        let b = Ams81::from_json(&v);
+        assert_eq!((b.presets, b.pairs, b.live, b.select.clone()), (a.presets, a.pairs, a.live, a.select.clone()));
+        a.select(Select::Preset(1));
+        assert!(a.saved_json().get("live").is_none(), "the live mix as stored is not saved twice");
     }
 
     #[test]
