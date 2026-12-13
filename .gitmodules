@@ -160,3 +160,9 @@
 [submodule "modules/Pitch-Shifter.WBSps.ca"]
 	path = modules/Pitch-Shifter.WBSps.ca
 	url = https://github.com/WardBeckSystems/Pitch-Shifter.WBSps.ca.git
+[submodule "modules/RTA.WBSps.ca"]
+	path = modules/RTA.WBSps.ca
+	url = https://github.com/WardBeckSystems/RTA.WBSps.ca.git
+[submodule "modules/Transfer-Function.WBSps.ca"]
+	path = modules/Transfer-Function.WBSps.ca
+	url = https://github.com/WardBeckSystems/Transfer-Function.WBSps.ca.git

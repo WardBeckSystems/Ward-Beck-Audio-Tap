@@ -83,6 +83,17 @@ fn known(model: &str, key: &str) -> Option<Known> {
         ("M426", "mix") => Num("MIX", 0.0, 100.0, "%", 1.0),
         ("M426", "formant") => Bool("FORMANT"),
         ("M426", "low_latency") => Bool("LOW LAT"),
+        ("CM-14", "octave") => Bool("OCT"),
+        ("CM-14", "avg") => Num("AVG (0 FAST, 1 SLOW, 2 INF)", 0.0, 2.0, "", 1.0),
+        ("CM-14", "weight") => Num("WEIGHT (0 Z, 1 A, 2 C)", 0.0, 2.0, "", 1.0),
+        ("CM-14", "peak") => Bool("PEAK"),
+        ("CM-14", "top_db") => Num("TOP", -60.0, 0.0, "dBFS", 1.0),
+        ("CM-14", "reset") => Action("RESET"),
+        ("CM-15", "avg_s") => Num("AVG", 0.5, 30.0, "s", 0.5),
+        ("CM-15", "auto") => Bool("AUTO"),
+        ("CM-15", "ch") => Num("CH", 1.0, 64.0, "", 1.0),
+        ("CM-15", "view") => Num("VIEW (0 TF, 1 IR)", 0.0, 1.0, "", 1.0),
+        ("CM-15", "reset") => Action("RESET"),
         _ => return None,
     })
 }
