@@ -34,6 +34,8 @@ wbs-pods.workspace = true
 wbs-cld.workspace = true
 wbs-ltc.workspace = true
 wbs-timer.workspace = true
+# the M458S dead-air detectors (Signal-Presence.WBSps.ca, XTM#117)
+wbs-signal-presence.workspace = true
 wbs-premix.workspace = true
 wbs-router.workspace = true
 # the page's own audio in and out: the browser tab and microphone ingests, the headphone monitor's egress (Browser.WBSps.ca)

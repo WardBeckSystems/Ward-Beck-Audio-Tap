@@ -50,6 +50,8 @@ listen = ["wbs-listen"]
 setup = ["wbs-setup"]
 watermark = ["wbs-watermark-app"]
 bpm = ["wbs-bpm"]
+# ANALYZERS ▸ PRESENCE: the M458S dead-air detectors (XTM#117)
+presence = ["wbs-signal-presence"]
 # PROCESSING + EFFECTS
 filters = ["wbs-racks"]
 premix = ["wbs-premix"]
