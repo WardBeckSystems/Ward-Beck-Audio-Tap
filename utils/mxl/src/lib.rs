@@ -15,6 +15,7 @@
 //! - flow.rs: `MxlFlow`, one flow that this Tap writes: its files, its maps, its writers and readers.
 //! - birth.rs: rings on want: a flow gets its files at its first want (`birth`), not when it is made.
 //! - view.rs: what the API shows of a flow: the waveform bins, the meters, the ring snapshot, the sample slices.
+//! - clocked.rs: `ClockedWriter`, a running cursor on the TAI media clock for the receivers (AES67, NDI), with slips.
 //! - multichannel.rs: the planar writer and the ring snapshot for channels 3 and up.
 //! - ext.rs: `ExtFlow`, a flow that another writer owns.
 //! - home.rs: the home domain (`engine()`), the flow finder (`Locate`) and the registered flows.
@@ -24,6 +25,7 @@
 #![allow(clippy::too_many_arguments)]
 
 mod birth;
+mod clocked;
 mod ext;
 mod flow;
 mod header;
@@ -33,6 +35,7 @@ mod ids;
 mod multichannel;
 mod view;
 pub use birth::*;
+pub use clocked::*;
 pub use ext::*;
 pub use flow::*;
 pub use header::*;

@@ -9,13 +9,14 @@ use std::sync::Arc;
 /// The audio of a receiver as an MXL flow.
 ///
 /// Why: the router and each other reader take a receiver's audio from the MXL pool (found by the Self-Test,
-/// 2026-12-11: "wbs-rx1 not found"). The receiver writes on the TAI media clock at a running cursor. The packets
-/// come in bursts. The cursor keeps them without gaps, and goes back to "now" when it drifts more than 100 ms.
+/// 2026-12-11: "wbs-rx1 not found"). The receiver writes on the TAI media clock at a running cursor
+/// (`wbs_mxl::ClockedWriter`, the same rule as the NDI receivers). The packets come in bursts. The cursor keeps them
+/// without gaps, and goes back to "now" when it drifts more than 100 ms.
 pub(crate) struct Published {
     pub(crate) flow: Arc<wbs_mxl::MxlFlow>,
     channels: usize,
     rate: u32,
-    cursor: u64,
+    writer: wbs_mxl::ClockedWriter,
 }
 
 impl Published {
@@ -34,17 +35,11 @@ impl Published {
             let f = Arc::new(wbs_mxl::MxlFlow::new(&e.shm_base_dir(), &e.domain_id(), id, label, rate, ch, rate as usize * 2, 256, "receiver"));
             f.ensure_open();
             wbs_mxl::register_flow(f.clone());
-            *slot_out = Some(Published { flow: f, channels: ch, rate, cursor: 0 });
+            *slot_out = Some(Published { flow: f, channels: ch, rate, writer: Default::default() });
         }
         let Some(p) = slot_out.as_mut() else { return };
-        let now = (wbs_common::current_tai_ns() as u128 * rate as u128 / 1_000_000_000) as u64;
-        let live = now.saturating_sub(n as u64);
-        if p.cursor == 0 || p.cursor.abs_diff(live) > rate as u64 / 10 {
-            p.cursor = live;
-        }
         let chans: Vec<Vec<f64>> = planar.iter().map(|c| c.iter().map(|v| *v as f64).collect()).collect();
-        wbs_mxl::write_planar_at(&p.flow, p.cursor, &chans);
-        p.cursor += n as u64;
+        p.writer.write(&p.flow, &chans);
     }
 
     /// Removes the flow. Why: a new format needs a new flow; the drop removes the old one from shared memory.
