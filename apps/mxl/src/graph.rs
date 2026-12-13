@@ -5,27 +5,45 @@
 //! (plugin.rs) and the data plane (service.rs). Users: plugin.rs (the /api/graph route, and `plug` gives `hop` to
 //! wbs_plugin::path).
 
-use serde_json::json;
+use serde_json::{json, Value};
+use wbs_plugin::path::{Hop, Input};
 use wbs_plugin::{json_reply, RouteResult};
 
 use crate::engine;
 use crate::plugin::rings_value;
 
 /// Answers GET /api/graph: every flow that the TAP holds (its own, the test point, the receivers), with its live
-/// level and its hop, and the edges between the flows. The hop is what feeds the flow and what occurs on the way
-/// (the same hops that the transmitters write in their SDP). An input from outside the TAP is a node of its own
-/// (`origin:<words>`). There are no min/max bins: one read of the rings, peak and RMS of each channel only.
+/// level and its hop, the edges between the flows, and the faults folded to their roots (faults.rs). The hop is what
+/// feeds the flow and what occurs on the way (the same hops that the transmitters write in their SDP). An input from
+/// outside the TAP is a node of its own (`origin:<words>`). There are no min/max bins: one read of the rings, peak and
+/// RMS of each channel only.
 ///
-/// Why: XTM #25, first step ("just the map, no fault logic yet").
-pub(crate) fn graph() -> RouteResult {
+/// With `islands=1` it gives only the islands (`islands`).
+///
+/// Why: XTM #25 (the map, then the islands and the fault folding).
+pub(crate) fn graph(query: &str) -> RouteResult {
     // full= with no flow named: no min/max bins, only heads and meters.
     let rep = rings_value("bins=60&full=")?;
     let flows = rep["flows"].as_array().cloned().unwrap_or_default();
+    let (mut nodes, edges, n_flows, n_origins) = build(&flows, &wbs_plugin::path::hop);
+    if query.split('&').any(|kv| kv == "islands=1" || kv == "islands=true") {
+        return Ok(json_reply(&islands(&nodes, &edges)));
+    }
+    let prev = crate::faults::previous_seqs(&nodes);
+    let faults = crate::faults::fold(&mut nodes, &edges, &prev);
+    Ok(json_reply(&json!({"nodes": nodes, "edges": edges, "flows": n_flows, "origins": n_origins, "faults": faults})))
+}
+
+/// Makes the nodes and the edges of the map from the flows of the rings reply. `lookup` gives the hop of a flow.
+/// Gives (nodes, edges, number of flows, number of origins).
+///
+/// Why: graph() calls it with the registered hops. The tests give their own lookup.
+pub(crate) fn build(flows: &[Value], lookup: &dyn Fn(&str) -> Option<Hop>) -> (Vec<Value>, Vec<Value>, usize, usize) {
     let mut nodes = Vec::new();
     let mut edges = Vec::new();
     let mut origins: Vec<String> = Vec::new();
     let mut ids: Vec<String> = Vec::new();
-    for f in &flows {
+    for f in flows {
         let Some(id) = f["flow_id"].as_str() else { continue };
         if ids.iter().any(|x| x == id) {
             continue;
@@ -34,14 +52,14 @@ pub(crate) fn graph() -> RouteResult {
         let chans = f["channels"].as_array().cloned().unwrap_or_default();
         let peak = chans.iter().filter_map(|c| c["peak_db"].as_f64()).fold(-120.0f64, f64::max);
         let rms = chans.iter().filter_map(|c| c["rms_db"].as_f64()).fold(-120.0f64, f64::max);
-        let hop = wbs_plugin::path::hop(id);
+        let hop = lookup(id);
         let (inputs, steps) = match &hop {
             Some(h) => (
                 h.inputs
                     .iter()
                     .map(|i| match i {
-                        wbs_plugin::path::Input::Flow(x) => json!({"flow": x}),
-                        wbs_plugin::path::Input::Origin(o) => json!({"origin": o}),
+                        Input::Flow(x) => json!({"flow": x}),
+                        Input::Origin(o) => json!({"origin": o}),
                     })
                     .collect::<Vec<_>>(),
                 h.steps
@@ -54,8 +72,8 @@ pub(crate) fn graph() -> RouteResult {
         if let Some(h) = &hop {
             for i in &h.inputs {
                 let from = match i {
-                    wbs_plugin::path::Input::Flow(x) => x.clone(),
-                    wbs_plugin::path::Input::Origin(o) => {
+                    Input::Flow(x) => x.clone(),
+                    Input::Origin(o) => {
                         if !origins.contains(o) {
                             origins.push(o.clone());
                         }
@@ -65,7 +83,7 @@ pub(crate) fn graph() -> RouteResult {
                 edges.push(json!({"from": from, "to": id}));
             }
         }
-        nodes.push(json!({
+        let mut node = json!({
             "id": id,
             "label": f["label"],
             "kind": f.get("kind").cloned().unwrap_or(json!("flow")),
@@ -75,40 +93,138 @@ pub(crate) fn graph() -> RouteResult {
             "write_seq": f["write_seq"],
             "inputs": inputs,
             "steps": steps,
-        }));
+        });
+        if hop.as_ref().is_some_and(|h| h.idle) {
+            node["idle"] = json!(true);
+        }
+        nodes.push(node);
     }
     for o in &origins {
         nodes.push(json!({"id": format!("origin:{o}"), "label": o, "kind": "origin"}));
     }
-    Ok(json_reply(&json!({"nodes": nodes, "edges": edges, "flows": ids.len(), "origins": origins.len()})))
+    (nodes, edges, ids.len(), origins.len())
+}
+
+/// Gives the islands of the map: the flows with no edge that are not idle, grouped by their id less its number
+/// (`wbs-stadium-zone-3` → `wbs-stadium-zone`), the biggest group first: {islands, idle, groups: [{prefix, count,
+/// ids}]}.
+///
+/// Why: XTM #25: every flow that is not idle must have a path back to an origin. The list tells which hops are still
+/// missing.
+pub(crate) fn islands(nodes: &[Value], edges: &[Value]) -> Value {
+    let linked: std::collections::HashSet<&str> = edges.iter().flat_map(|e| [e["from"].as_str(), e["to"].as_str()]).flatten().collect();
+    let mut idle = 0;
+    let mut groups: Vec<(String, Vec<String>)> = Vec::new();
+    for n in nodes {
+        let Some(id) = n["id"].as_str() else { continue };
+        if n["kind"] == "origin" || linked.contains(id) {
+            continue;
+        }
+        if n["idle"].as_bool().unwrap_or(false) {
+            idle += 1;
+            continue;
+        }
+        let prefix = id.trim_end_matches(|c: char| c.is_ascii_digit()).trim_end_matches(['-', '_']).to_string();
+        match groups.iter_mut().find(|(p, _)| *p == prefix) {
+            Some((_, v)) => v.push(id.to_string()),
+            None => groups.push((prefix, vec![id.to_string()])),
+        }
+    }
+    groups.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(a.0.cmp(&b.0)));
+    let count: usize = groups.iter().map(|g| g.1.len()).sum();
+    json!({
+        "islands": count,
+        "idle": idle,
+        "groups": groups.iter().map(|(p, v)| json!({"prefix": p, "count": v.len(), "ids": v})).collect::<Vec<_>>(),
+    })
+}
+
+/// Tells if the generator that writes `flow` is off (a Bit Spitter, the batch or the arpeggio that is stopped).
+///
+/// Why: a stopped generator writes nothing by design. The map marks its flow idle, not stalled.
+fn generator_off(flow: &str) -> bool {
+    crate::spitters::devices().into_iter().chain(crate::batch::devices()).chain([crate::arpeggio::device()]).any(|d| !d.on && d.writes.iter().any(|w| w == flow))
 }
 
 /// Gives the signal path of the engine's own flows (wbs_plugin::path): the edge bridge into the master, and every
 /// generator (POD-33 tones, ABP-1 Bit Spitter, the 8-channel test flows, the spitters, batch and arpeggio).
 ///
 /// Why: the graph, the SDP i= lines and the pages show where each flow comes from.
-pub(crate) fn hop(flow: &str) -> Option<wbs_plugin::path::Hop> {
-    use wbs_plugin::path::Hop;
-    let gen = |what: String| Some(Hop::new().step(format!("Generated on the MXL clock (PTP / TAI): {what}")));
+/// Each generator is an origin of its own (`generator: <name>`), so its flow has an edge back to an origin.
+pub(crate) fn hop(flow: &str) -> Option<Hop> {
+    let gen = |name: &str, what: String| {
+        let h = Hop::new().origin(format!("generator: {name}")).step(format!("Generated on the MXL clock (PTP / TAI): {what}"));
+        Some(if generator_off(flow) { h.idle() } else { h })
+    };
     match flow {
         "wbs-flow-master-stereo" => {
             let src = engine().active_source();
             let ch = if crate::source_channels(&src) == 6 { "5.1 whole (L R C LFE Ls Rs)" } else { "stereo, onto L / R" };
             Some(Hop::new().origin(format!("PipeWire source {src}")).step(format!("Edge bridge (parec): captured 48 kHz 16-bit, {ch}, into the Master Bus")))
         }
-        "wbs-flow-ref-tone" => gen("POD-33 REF 1: its own tone as set on its panel (default 1 kHz at -18 dBFS), L on L C Ls, R on R LFE Rs".into()),
-        "wbs-flow-ref-tone-2" | "wbs-flow-ref-tone-3" | "wbs-flow-ref-tone-4" => gen(format!("POD-33 REF {}: its own tone as set on its panel (default 1 kHz at -18 dBFS), L on L C Ls, R on R LFE Rs", &flow[flow.len() - 1..])),
-        "wbs-flow-ref-tone-low" => gen(format!("POD-33 tone, {} Hz sine at -18 dBFS, the same on all six channels", crate::low_tone_hz())),
-        "wbs-flow-bit-spitter" => gen("ABP-1 Bit Spitter walking ones: one bit a second, a 1 kHz square at that bit's weight (-6 ... -60 dBFS), all six channels".into()),
-        "wbs-flow-8ch-id" => gen("8-Channel ID: channel n at n x 100 Hz, -18 dBFS".into()),
-        "wbs-flow-8ch-diagonal" => gen("8-Channel Diagonal: 1 kHz, -38 ... -3 dBFS rising across channels 1-8, mirrored every 2 s".into()),
+        "wbs-flow-ref-tone" => gen("POD-33 REF 1", "POD-33 REF 1: its own tone as set on its panel (default 1 kHz at -18 dBFS), L on L C Ls, R on R LFE Rs".into()),
+        "wbs-flow-ref-tone-2" | "wbs-flow-ref-tone-3" | "wbs-flow-ref-tone-4" => gen(&format!("POD-33 REF {}", &flow[flow.len() - 1..]), format!("POD-33 REF {}: its own tone as set on its panel (default 1 kHz at -18 dBFS), L on L C Ls, R on R LFE Rs", &flow[flow.len() - 1..])),
+        "wbs-flow-ref-tone-low" => gen("POD-33 low tone", format!("POD-33 tone, {} Hz sine at -18 dBFS, the same on all six channels", crate::low_tone_hz())),
+        "wbs-flow-bit-spitter" => gen("ABP-1 Bit Spitter", "ABP-1 Bit Spitter walking ones: one bit a second, a 1 kHz square at that bit's weight (-6 ... -60 dBFS), all six channels".into()),
+        "wbs-flow-8ch-id" => gen("8-Channel ID", "8-Channel ID: channel n at n x 100 Hz, -18 dBFS".into()),
+        "wbs-flow-8ch-diagonal" => gen("8-Channel Diagonal", "8-Channel Diagonal: 1 kHz, -38 ... -3 dBFS rising across channels 1-8, mirrored every 2 s".into()),
         f if f.starts_with("wbs-flow-batch-") && crate::batch::describe(f).is_none() => {
-            gen("ABS-1 Bit Spitter batch bank, each pair its own source and tone at -20 dBFS (sent once the batch is switched on)".into())
+            gen("ABS-1 Bit Spitter batch", "ABS-1 Bit Spitter batch bank, each pair its own source and tone at -20 dBFS (sent once the batch is switched on)".into())
         }
         _ => {
             let d = crate::spitters::describe(flow).or_else(|| crate::batch::describe(flow)).or_else(|| crate::arpeggio::describe(flow))?;
             let fault = if d.fault.is_empty() { String::new() } else { format!(", line fault {}", d.fault) };
-            gen(format!("{}{fault}", d.source))
+            // The source names the generator; the arpeggio's source also tells its tempo and song, which change.
+            let name = d.source.split_once(" BPM").and_then(|(s, _)| s.rsplit_once(", ")).map_or(d.source.as_str(), |(n, _)| n);
+            gen(name, format!("{}{fault}", d.source))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Makes a flow of the rings reply.
+    fn flow(id: &str) -> Value {
+        json!({"flow_id": id, "label": id, "channel_count": 2, "write_seq": 1, "channels": [{"peak_db": -20.0, "rms_db": -23.0}]})
+    }
+
+    /// The ratchet of XTM #25: each generator flow of the engine has an origin, so none is an island.
+    #[test]
+    fn the_engine_generators_are_no_islands() {
+        let ids = [
+            "wbs-flow-ref-tone",
+            "wbs-flow-ref-tone-2",
+            "wbs-flow-ref-tone-3",
+            "wbs-flow-ref-tone-4",
+            "wbs-flow-ref-tone-low",
+            "wbs-flow-bit-spitter",
+            "wbs-flow-8ch-id",
+            "wbs-flow-8ch-diagonal",
+        ];
+        let flows: Vec<Value> = ids.iter().map(|i| flow(i)).collect();
+        let (nodes, edges, n, o) = build(&flows, &hop);
+        assert_eq!((n, o), (8, 8));
+        let isl = islands(&nodes, &edges);
+        assert_eq!(isl["islands"], 0, "{isl}");
+        assert!(edges.contains(&json!({"from": "origin:generator: POD-33 REF 3", "to": "wbs-flow-ref-tone-3"})));
+    }
+
+    /// The islands come grouped by their id less its number, the biggest group first; an idle flow is not one.
+    #[test]
+    fn islands_are_grouped_and_idle_flows_left_out() {
+        let flows: Vec<Value> = ["wbs-a-zone-1", "wbs-a-zone-2", "wbs-b", "wbs-out-1", "wbs-fed"].iter().map(|i| flow(i)).collect();
+        let lookup = |f: &str| match f {
+            "wbs-out-1" => Some(Hop::new().idle()),
+            "wbs-fed" => Some(Hop::new().origin("mic")),
+            _ => None,
+        };
+        let (nodes, edges, _, _) = build(&flows, &lookup);
+        assert_eq!(nodes[3]["idle"], true);
+        let isl = islands(&nodes, &edges);
+        assert_eq!((isl["islands"].as_u64(), isl["idle"].as_u64()), (Some(3), Some(1)));
+        assert_eq!(isl["groups"][0], json!({"prefix": "wbs-a-zone", "count": 2, "ids": ["wbs-a-zone-1", "wbs-a-zone-2"]}));
+        assert_eq!(isl["groups"][1]["prefix"], "wbs-b");
     }
 }

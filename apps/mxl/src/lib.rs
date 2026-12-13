@@ -40,6 +40,8 @@ pub mod batch;
 /// The POD-33's four REFs, each its own flow.
 pub mod reftones;
 mod graph;
+// The fault folding of the signal map (GET /api/graph).
+mod faults;
 mod pairdesc;
 mod readout;
 mod scan;

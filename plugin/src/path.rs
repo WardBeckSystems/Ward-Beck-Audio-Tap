@@ -31,6 +31,9 @@ pub struct Hop {
     pub inputs: Vec<Input>,
     /// The processes, in the order in which the signal meets them ("M462 Equalizer: HF +3 dB at 10 kHz")
     pub steps: Vec<String>,
+    /// The flow carries nothing by design now (a router output with nothing routed, a place with no live position).
+    /// The signal map (GET /api/graph) does not count it as an island or a fault.
+    pub idle: bool,
 }
 
 impl Hop {
@@ -54,6 +57,12 @@ impl Hop {
     /// Adds one process, in words. Why: the SDP shows each process on its own line.
     pub fn step(mut self, what: impl Into<String>) -> Hop {
         self.steps.push(what.into());
+        self
+    }
+    /// Marks the flow as idle: it carries nothing by design now. Why: the signal map (XTM #25) must tell a flow that
+    /// waits for a source from a flow that lost one.
+    pub fn idle(mut self) -> Hop {
+        self.idle = true;
         self
     }
     /// Adds to the last step the API URL path (with its query) that sets the process to its current state. The

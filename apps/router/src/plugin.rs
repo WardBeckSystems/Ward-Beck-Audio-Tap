@@ -71,7 +71,9 @@ fn hop(flow: &str) -> Option<wbs_plugin::path::Hop> {
         h = h.flow(*f);
     }
     let what = if ins.is_empty() { "nothing routed (silence)".to_string() } else { format!("{} summed at unity, at their own sample index (0 samples late)", ins.join(" + ")) };
-    Some(h.step(format!("ROUTER OUT {n}: {what}")))
+    let h = h.step(format!("ROUTER OUT {n}: {what}"));
+    // Nothing routed: the output waits for a source by design (idle on the signal map, XTM #25).
+    Some(if ins.is_empty() { h.idle() } else { h })
 }
 
 /// The unit test of the devices.
