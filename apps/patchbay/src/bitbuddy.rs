@@ -122,6 +122,16 @@ pub(crate) fn spitter_params(cfg: &Map<String, Value>) -> SpitterParams {
         b_off: ch_b == "off",
         muted: b("ext") && !b("ext_locked"),
         fault: s("fault", "clean"),
+        // the linear sweep's START / STOP / TIME (pattern sweeplin; XTM.WBSps.ca#145)
+        lin: {
+            let d = wbs_generators::spitter::LinSweep::default();
+            let f = |k: &str, v: f64, lo: f64, hi: f64| cfg.get(k).and_then(|x| x.as_f64()).unwrap_or(v).clamp(lo, hi);
+            wbs_generators::spitter::LinSweep {
+                start_hz: f("sweep_start_hz", d.start_hz, 1.0, 24000.0),
+                stop_hz: f("sweep_stop_hz", d.stop_hz, 1.0, 24000.0),
+                time_s: f("sweep_time_s", d.time_s, 0.1, 600.0),
+            }
+        },
     }
 }
 

@@ -12,6 +12,7 @@ pub(crate) fn pattern_words(p: &Pair8) -> String {
     match p.pattern.as_str() {
         "sweep" => "Sweep 20 Hz-20 kHz".into(),
         "sweepdown" => "Sweep 20 kHz-20 Hz".into(),
+        "sweeplin" => "Linear sweep 20 Hz-20 kHz".into(),
         "tone" => format!("Tone {} Hz", p.tone_hz),
         "pink" => "Pink noise".into(),
         "white" => "White noise".into(),

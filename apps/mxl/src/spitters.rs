@@ -69,7 +69,7 @@ const QUANTUM: usize = 256;
 const RING_SECONDS: usize = 10;
 
 /// The sources that a pair can play. Why: a POST is checked against this list; the batch takes sources from it.
-pub(crate) const PATTERNS: [&str; 9] = ["sweep", "sweepdown", "tone", "pink", "white", "brown", "walk1s", "prbs", "minmax"];
+pub(crate) const PATTERNS: [&str; 10] = ["sweep", "sweepdown", "tone", "pink", "white", "brown", "walk1s", "prbs", "minmax", "sweeplin"];
 /// The channel B modes of a pair. Why: a POST is checked against this list.
 const CH_B: [&str; 4] = ["same", "cycle", "invert", "off"];
 /// The line faults of a pair. Why: a POST is checked against this list.
