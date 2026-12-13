@@ -3,7 +3,8 @@
 //!
 //! Why a separate file: to start a named thread is one job. The CM444 COMPUTER SPREAD (Computer.WBSps.ca) groups the
 //! threads by name. A thread without a name shows as `ward-beck-audio`, and its load cannot be told apart
-//! (Computer.WBSps.ca#2).
+//! (Computer.WBSps.ca#2). host/tests/thread_names.rs runs the Tap and fails when more than 2 threads carry the process
+//! name (Ward-Beck-Audio-Tap#29).
 
 use std::thread::JoinHandle;
 
