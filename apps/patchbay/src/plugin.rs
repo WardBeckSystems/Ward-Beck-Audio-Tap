@@ -1,7 +1,10 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The patchbay plugs in /api/status, the source / route / generator controls, Reset All and
-//! restart; offers its buses and sources to the others; and at start-up builds the WBS
-//! topology, then runs the meter reader and the idle-client watchdog.
+//! The plugin of the patchbay: it adds /api/status, the source, route and generator controls, Reset All and restart
+//! to the host. It gives its buses and sources to the other plugins as a service. At start, it builds the WBS topology,
+//! then runs the meter reader and the client watchdog.
+//!
+//! Why a separate file: the HTTP routes and the host contract are apart from the audio work in the other files. The
+//! host calls `plug()` (generated plug_all()).
 
 use serde_json::{json, Map, Value};
 use wbs_common::state_lock;
@@ -11,9 +14,12 @@ use wbs_pyshim as py;
 
 use crate as tap;
 
+/// The patchbay plugin. Why: the host and the services take a type that implements their traits.
 struct Patchbay;
 
-/// GET /api/status: the whole daemon at a glance (the other applications through their services).
+/// Gives GET /api/status: the whole daemon in one report (the other plugins through their services).
+///
+/// Why: the TAP page and the XTM read the state of the Tap with one poll.
 fn status_payload() -> Value {
     let pipeline_data = tap::get_cached_pipeline();
     let _g = state_lock();
@@ -41,11 +47,16 @@ fn status_payload() -> Value {
     Value::Object(m)
 }
 
-/// GET /api/version: {tap_version, site: {dir, source, xtm_version, xtm_commit, built} | null} (Tap #4).
+/// Gives GET /api/version: {tap_version, site: {dir, source, xtm_version, xtm_commit, built} | null} (Tap #4).
+///
+/// Why: the XTM compares its build with the site that this Tap carries, without the cost of /api/status.
 fn version_payload() -> Value {
     json!({"tap_version": env!("CARGO_PKG_VERSION"), "site": wbs_common::site::json()})
 }
 
+/// Does one of the patchbay's POSTs (see POSTS). An unknown path gives 404.
+///
+/// Why: the faces set the source, the routes and the generators, and ask for Reset All and restart.
 fn post(path: &str, body: &str) -> RouteResult {
     Ok(match path {
         "/api/set_source" => {
@@ -78,7 +89,7 @@ fn post(path: &str, body: &str) -> RouteResult {
             let data = loads_obj(body)?;
             let spec = tap::ToneSpec::from_body(&data)?;
             let restart = data.get("restart");
-            // one REF of the four (0 … 3), on its own: {ref, restart: on / off (missing: toggles), listen?, its setting}
+            // One REF of the four (0 … 3), alone: {ref, restart: on / off (missing: toggle), listen?, its setting}.
             if let Some(n) = data.get("ref") {
                 let n = n.as_u64().ok_or("ref must be 0 … 3")? as usize;
                 let _g = state_lock();
@@ -102,7 +113,7 @@ fn post(path: &str, body: &str) -> RouteResult {
         }
         "/api/bitbuddy" => {
             let data = loads_obj(body)?;
-            // The page sends the whole setting; anything missing keeps its last value.
+            // The page sends the whole setting. A missing field keeps its last value.
             let mut cfg = tap::bitbuddy_config();
             for (k, v) in data.iter() {
                 if k != "active" && k != "restart" {
@@ -130,7 +141,7 @@ fn post(path: &str, body: &str) -> RouteResult {
         "/api/bitbuddy/file" => {
             let data = loads_obj(body)?;
             let rep = tap::set_bit_buddy_file(&data)?;
-            // A playing file source picks up the new file
+            // A file source that plays starts again with the new file.
             if tap::bitbuddy_active() && tap::bitbuddy_config().get("pattern").and_then(|v| v.as_str()) == Some("file") {
                 let _g = state_lock();
                 tap::start_bit_buddy(tap::bitbuddy_config())?;
@@ -153,6 +164,7 @@ fn post(path: &str, body: &str) -> RouteResult {
     })
 }
 
+/// The POST paths of the patchbay. Why: `Plugin::post` answers only these paths, and the others go to other plugins.
 const POSTS: [&str; 11] = [
     "/api/set_source",
     "/api/refresh_sources",
@@ -169,13 +181,17 @@ const POSTS: [&str; 11] = [
 
 impl Plugin for Patchbay {
     wbs_plugin::endpoints!();
+    /// Gives "patchbay". Why: the host lists and finds the plugin by this name.
     fn name(&self) -> &'static str {
         "patchbay"
     }
+    /// Gives the patchbay's devices. Why: GET /api/plugins lists them.
     fn devices(&self) -> Vec<wbs_plugin::Device> {
         crate::devices()
     }
-    /// `--check`: the Bit Buddy's defaults and the sources the sound server lists.
+    /// Does `--check`: it tests the Bit Buddy's defaults and counts the sources that the sound server lists.
+    ///
+    /// Why: the self-test asks each plugin if it can work.
     fn check(&self) -> Result<String, String> {
         if crate::bitbuddy_config().get("pattern").and_then(|v| v.as_str()) != Some("sweep") {
             return Err("Bit Buddy config invalid".into());
@@ -186,6 +202,9 @@ impl Plugin for Patchbay {
         ))
     }
 
+    /// Builds the WBS topology, then starts the meter reader and the client watchdog.
+    ///
+    /// Why: the host starts each plugin once.
     fn start(&self) {
         println!("[WARD BECK TAP] Initializing virtual buses, multi-source meters, and signal tap point...");
         tap::full_restart();
@@ -193,14 +212,17 @@ impl Plugin for Patchbay {
         std::thread::spawn(tap::client_watchdog_loop);
     }
 
+    /// Answers the patchbay's GETs: /api/status, /api/version, /api/bitbuddy and /api/test_tone. Others: None.
+    ///
+    /// Why: the faces poll the state of the Tap and of the generators.
     fn get(&self, path: &str, _query: &str) -> Option<RouteResult> {
         Some(Ok(match path {
             "/api/status" => json_reply(&status_payload()),
-            // cheap (not the whole /api/status): the XTM compares its own build with the site this Tap carries
+            // Fast (not the whole /api/status): the XTM compares its own build with the site that this Tap carries.
             "/api/version" => json_reply(&version_payload()),
             "/api/bitbuddy" => {
                 let _g = state_lock();
-                // The test tone rides along so a page's one generator poll sees both.
+                // The test tone is in the reply too, so one generator poll of a page sees both.
                 let mut rep = tap::bitbuddy_json();
                 if let Some(o) = rep.as_object_mut() {
                     o.insert("test_tone".into(), tap::test_tone_json());
@@ -212,11 +234,15 @@ impl Plugin for Patchbay {
         }))
     }
 
+    /// Does a POST in POSTS. Others: None. Why: the host asks each plugin in turn.
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         POSTS.contains(&path).then(|| post(path, body))
     }
 }
 
+/// The patchbay's service for the other plugins. Each method calls the crate function of the same name.
+///
+/// Why: the other plugins reach the patchbay only through this service, not through the crate.
 impl services::Patchbay for Patchbay {
     fn refresh_sources(&self) {
         tap::refresh_sources()
@@ -254,7 +280,9 @@ impl services::Patchbay for Patchbay {
     }
 }
 
-/// Plug the patchbay into the host.
+/// Connects the patchbay to the host: it registers the plugin and gives its service.
+///
+/// Why: the host's generated plug_all() calls it once at start.
 pub fn plug() {
     wbs_plugin::register(&Patchbay);
     services::provide_patchbay(Box::new(Patchbay));

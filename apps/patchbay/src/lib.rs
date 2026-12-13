@@ -1,66 +1,105 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! Port of ward-beck-audio-tab.py (daemon core): virtual sinks/routes, source list and
-//! per-source meters, test tone, Bit Buddy, Reset All / restart / abandon.
-//! The other applications reach it only through its service (wbs_plugin::services::patchbay()),
-//! and it reaches them only through theirs.
-//! (Python module globals AVAILABLE_SOURCES, SOURCE_METERS, PHYSICAL_SINK, SELECTED_SOURCE.)
+//! The patchbay: the WBS virtual sinks and routes, the source list and the meter of each source, the POD-33 test
+//! tone (four REFs), the ABB-1 Bit Buddy, and Reset All / restart / abandon.
 //!
-//! Locking: `state_lock()` is the Python STATE_LOCK (a re-entrant lock that serialises whole
-//! operations). The data itself lives behind a private std Mutex that is only ever held for
-//! a few field reads/writes, never across a command, another module, or a sleep, so the
-//! pub accessors are safe to call with or without `state_lock()` held.
+//! Why: this crate is the port of the daemon core of ward-beck-audio-tab.py. The XTM and the TAP page show the
+//! sources, the routes, the meters and the generators through its API. The other plugins reach the patchbay only
+//! through its service (wbs_plugin::services::patchbay()). The patchbay reaches them only through their services.
+//! The Python module globals AVAILABLE_SOURCES, SOURCE_METERS, PHYSICAL_SINK and SELECTED_SOURCE are in `Data`.
 //!
-//! Dry run: WBS_DRY_RUN=1 makes every side effect on the live audio graph a logged no-op
-//! (pactl load/unload-module, set-default-sink, move-sink-input, killing stray processes,
-//! pacat generator playback, the CBC pipeline stop in Reset All). Read-only commands
-//! (pactl list, parec meters, ps) still run. Only for testing the HTTP layer side by side
-//! with a live daemon (WBS_PORT=18467 WBS_SHM_BASE=<scratch dir> WBS_DRY_RUN=1).
+//! Locking: `state_lock()` is the Python STATE_LOCK. It is a re-entrant lock that serialises whole operations. The
+//! data itself is behind a private std Mutex. The code holds that mutex only for a few field reads and writes, never
+//! across a command, another module or a sleep. Thus the pub accessors are safe with or without `state_lock()`.
+//!
+//! Dry run: with WBS_DRY_RUN=1, each side effect on the live audio graph only writes a log line. These are: pactl
+//! load-module / unload-module, set-default-sink, move-sink-input, the kill of stray processes, the pacat playback of
+//! the generators, and the CBC pipeline stop in Reset All. The read-only commands (pactl list, the parec meters, ps)
+//! still run. Use the dry run only to test the HTTP layer beside a live daemon
+//! (WBS_PORT=18467 WBS_SHM_BASE=<scratch dir> WBS_DRY_RUN=1).
+//!
+//! This file holds the state, its accessors and the devices. Other files:
+//! - sources.rs: the source list (pactl, NMOS, MXL, AoIP) and the meter of each source.
+//! - topology.rs: the WBS sinks, the physical sink, Reset All, restart and teardown.
+//! - routes.rs: the four routes (loopbacks) of the selected source.
+//! - meters.rs: the 5.1 meter tap reader.
+//! - tone.rs: the POD-33 test tone and its four REFs.
+//! - bitbuddy.rs: the ABB-1 Bit Buddy / ABS-1 Bit Spitter.
+//! - watchdog.rs: the client watchdog.
+//! - plugin.rs: the plugin that connects the crate to the Tap host.
 
-// Plugged into the host: routes, services and start-up (plugin.rs).
+// The plugin connects the crate to the host: routes, services and start (plugin.rs).
 pub mod plugin;
 pub use plugin::plug;
 
+mod bitbuddy;
+mod meters;
+mod routes;
+mod sources;
+mod tone;
+mod topology;
+mod watchdog;
+
+pub use bitbuddy::{set_bit_buddy_file, spitter_chunk, start_bit_buddy, stop_bit_buddy};
+pub use meters::meter_reader_loop;
+pub use routes::{apply_routes, route_table};
+pub use sources::{
+    aoip_sources, chunk_rms, is_wbs_flow_id, list_sources, mxl_sources, nmos_sources, parse_pactl_sources,
+    refresh_sources, source_meter_worker,
+};
+pub use tone::{
+    gated_off, ntp_sample, set_ref, start_test_tone, stop_test_tone, tone_chunk, tone_spec_chunk, ToneSpec, PPS_HZ,
+    PPS_MS,
+};
+pub use topology::{
+    abandon_ship, detect_physical_sink, full_restart, guard_default_sink, is_virtual_sink, load_module,
+    move_all_streams_to, null_sink_args, parse_ps, pick_physical_sink, reset_all, stray_processes, wbs_module_ids,
+    KEEP_PW_LOOPBACK, STRAY_MODULE_TYPES,
+};
+pub use watchdog::{client_checkin, client_idle_secs, client_timeout_secs, client_watchdog_loop, watchdog_expired};
+
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
-use std::io::{Read, Write};
-use std::process::{Command, Stdio};
 use std::sync::{Mutex, MutexGuard, OnceLock};
-use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::thread::JoinHandle;
 
-use wbs_common::pactl::{run_cmd, run_mut};
-use wbs_common::{demand, dry_run, guard, state_lock};
+use wbs_common::{dry_run, guard};
 use wbs_plugin::services;
-use wbs_common::{is_shutting_down, now_f64};
+use wbs_common::now_f64;
 
+/// The Python-compatible helpers. Why: the reports must give the same JSON as the Python daemon.
 pub use wbs_pyshim as py;
 
-
-/// Run `f`, swallowing a panic (Python: try: ... except Exception: pass).
-// ---------------------------------------------------------------------------
-// Daemon state (Python module globals)
-// ---------------------------------------------------------------------------
+/// The names of the four routes, in the order of `Data::routes`.
+///
+/// Why: POST /api/toggle and GET /api/status name the routes with these words.
 pub const ROUTE_NAMES: [&str; 4] = ["meter_tap", "insert_stage", "speaker_split", "test_point_split"];
 
+/// One meter reader's parec: its pid, and if it still runs.
+///
+/// Why: Reset All and the sleep must stop the parecs, but must never kill a pid that the system gave to another
+/// process.
 struct ProcSlot {
     pid: u32,
-    alive: bool, // cleared (under the data lock) before the owner reaps it: no pid-reuse kills
+    alive: bool, // The owner clears it (under the data lock) before it reaps the process: no kill of a reused pid.
 }
 
+/// The state of the patchbay (the Python module globals).
+///
+/// Why: the API, the meter threads and the generators share this state through one mutex.
 struct Data {
     managed_modules: Vec<i64>,
     meter_levels: [f64; 4], // left_db, right_db, left_vu, right_vu
-    meter_51: [f64; 6],     // the meter tap's 5.1 channels, dBFS (L R C LFE Ls Rs)
-    routes: [bool; 4],      // ROUTE_NAMES order
+    meter_51: [f64; 6],     // The meter tap's 5.1 channels, dBFS (L R C LFE Ls Rs).
+    routes: [bool; 4],      // In the order of ROUTE_NAMES.
     physical_sink: String,
     selected_source: String,
     available_sources: Vec<Value>,
     source_meters: Map<String, Value>,
     source_threads: HashMap<String, JoinHandle<()>>,
-    source_procs: Vec<(String, ProcSlot)>, // dict insertion order
+    source_procs: Vec<(String, ProcSlot)>, // In the order of insertion (as the Python dict).
     retired: HashSet<String>,
-    /// The POD-33's four REFs (user, 2026-12-09: "none of these should work in partnership with one another"):
-    /// each on or off with its own setting and flow; `listen` = in the monitor stream into wbs_input_bus.
+    /// The POD-33's four REFs (user, 2026-12-09: "none of these should work in partnership with one another").
+    /// Each REF is on or off with its own setting and flow. `listen`: it is in the monitor stream into wbs_input_bus.
     refs: [RefTone; REFS],
     tone_pid: Option<u32>,
     bb_active: bool,
@@ -68,8 +107,9 @@ struct Data {
     bb_pid: Option<u32>,
 }
 
-use wbs_generators::spitter::{SpitterFile, SpitterParams, SpitterSynth};
-
+/// Gives the Bit Buddy's default setting: sweep, pro mode, audio data, 48 kHz.
+///
+/// Why: the Bit Buddy starts with this setting, and `--check` tests it.
 fn default_bb_config() -> Map<String, Value> {
     let mut m = Map::new();
     m.insert("pattern".into(), json!("sweep"));
@@ -79,6 +119,9 @@ fn default_bb_config() -> Map<String, Value> {
     m
 }
 
+/// Locks and gives the patchbay's data. A poisoned lock still gives the data.
+///
+/// Why: all files of the crate read and write the data through this one call. Hold it only for a few fields.
 fn d() -> MutexGuard<'static, Data> {
     static DATA: OnceLock<Mutex<Data>> = OnceLock::new();
     DATA.get_or_init(|| {
@@ -105,36 +148,44 @@ fn d() -> MutexGuard<'static, Data> {
     .unwrap_or_else(|e| e.into_inner())
 }
 
+/// Gives a meter value {"db", "vu"}. Why: SOURCE_METERS holds one for each source.
 fn meter(db: f64, vu: f64) -> Value {
     json!({"db": db, "vu": vu})
 }
 
-/// AVAILABLE_SOURCES: list of source dicts (each has at least "name").
+/// Gives AVAILABLE_SOURCES: the list of sources (each has at least "name").
+///
+/// Why: GET /api/status, POST /api/set_source and the service read the list.
 pub fn available_sources() -> Vec<Value> {
     d().available_sources.clone()
 }
-/// SOURCE_METERS: {source_name: {"db": f, "vu": f}}.
+/// Gives SOURCE_METERS: {source_name: {"db": f, "vu": f}}. Why: the source list shows a meter for each source.
 pub fn source_meters() -> Value {
     Value::Object(d().source_meters.clone())
 }
+/// Gives the physical sink (the speakers). Why: the status and the teardown need it.
 pub fn physical_sink() -> String {
     d().physical_sink.clone()
 }
+/// Gives the selected source. Why: the routes, the status and the MXL engine use it.
 pub fn selected_source() -> String {
     d().selected_source.clone()
 }
+/// Sets the selected source (with no new routes). Why: POST /api/set_source and the restart set it.
 pub fn set_selected_source(name: &str) {
     d().selected_source = name.to_string();
 }
 
-/// METER_LEVELS.
+/// Gives METER_LEVELS: L / R in dBFS and VU, and each channel of the 5.1 meter tap.
+///
+/// Why: GET /api/status, the service and the /ws stream show the main meters.
 pub fn meter_levels_json() -> Value {
     let (m, c) = { let g = d(); (g.meter_levels, g.meter_51) };
-    // left / right as ever; then every channel of the 5.1 meter tap
+    // Left and right as before, then each channel of the 5.1 meter tap.
     json!({"left_db": m[0], "right_db": m[1], "left_vu": m[2], "right_vu": m[3], "layout": "5.1", "channels": NAMES_51, "channels_db": c})
 }
 
-/// ACTIVE_ROUTES.
+/// Gives ACTIVE_ROUTES: each route name and if it is on. Why: GET /api/status shows the routes.
 pub fn routes_json() -> Value {
     let r = d().routes;
     let mut m = Map::new();
@@ -144,9 +195,12 @@ pub fn routes_json() -> Value {
     Value::Object(m)
 }
 
-/// The POD-33's REFs: how many, and each one's state.
+/// The number of the POD-33's REFs. Why: the API, the data and the devices count to this number.
 pub const REFS: usize = 4;
 
+/// The state of one REF: on, in the monitor stream (`listen`), and its tone setting.
+///
+/// Why: each REF works alone, with its own setting and flow.
 #[derive(Clone, Debug)]
 pub struct RefTone {
     pub active: bool,
@@ -155,13 +209,15 @@ pub struct RefTone {
 }
 
 impl Default for RefTone {
-    /// on (user, 2026-12-09: "they should start on"), not in the monitor stream
+    /// Gives a REF that is on (user, 2026-12-09: "they should start on") and not in the monitor stream.
     fn default() -> Self {
         RefTone { active: true, listen: false, spec: ToneSpec::default() }
     }
 }
 
-/// REF 1's fields at the top (older pages), every REF in `refs`.
+/// Gives the test tone state: REF 1's fields at the top (for older pages), and each REF in `refs`.
+///
+/// Why: GET /api/test_tone, /api/bitbuddy and /api/status show the POD-33.
 pub fn test_tone_json() -> Value {
     let g = d();
     let one = |n: usize, r: &RefTone| {
@@ -175,34 +231,45 @@ pub fn test_tone_json() -> Value {
     top
 }
 
+/// Gives the MXL flow id of REF `n` (0 … 3): wbs-flow-ref-tone, wbs-flow-ref-tone-2 …
+///
+/// Why: the MXL generator writes each REF into its own flow, and the devices list it.
 pub fn ref_flow(n: usize) -> String {
     if n == 0 { "wbs-flow-ref-tone".into() } else { format!("wbs-flow-ref-tone-{}", n + 1) }
 }
 
+/// Tells if REF `n` is on. Why: a POST with no `restart` toggles the REF.
 pub fn ref_active(n: usize) -> bool {
     d().refs.get(n).map(|r| r.active).unwrap_or(false)
 }
 
-/// Is a REF in the monitor stream (the old single test tone)?
+/// Tells if a REF is in the monitor stream (the old single test tone).
+///
+/// Why: the old toggle, Reset All and the watchdog use the monitor stream as "the test tone is on".
 pub fn test_tone_active() -> bool {
     d().refs.iter().any(|r| r.active && r.listen)
 }
 
-/// {"active": BITBUDDY_ACTIVE, "config": BITBUDDY_CONFIG}
+/// Gives {"active": BITBUDDY_ACTIVE, "config": BITBUDDY_CONFIG}. Why: GET /api/bitbuddy and /api/status show it.
 pub fn bitbuddy_json() -> Value {
     let g = d();
     json!({"active": g.bb_active, "config": Value::Object(g.bb_config.clone())})
 }
 
+/// Tells if the Bit Buddy plays. Why: the API, Reset All and the watchdog check it.
 pub fn bitbuddy_active() -> bool {
     d().bb_active
 }
 
+/// Gives the Bit Buddy's setting. Why: a POST changes only the fields that it sends.
 pub fn bitbuddy_config() -> Map<String, Value> {
     d().bb_config.clone()
 }
 
-/// POST /api/toggle: flips a known route and rebuilds (caller holds state_lock).
+/// Does POST /api/toggle: it turns a known route on or off and makes the routes again. The caller holds
+/// `state_lock`.
+///
+/// Why: the TAP page switches each route with it.
 pub fn toggle_route(route: &Value) {
     let Some(name) = route.as_str() else { return };
     let Some(i) = ROUTE_NAMES.iter().position(|n| *n == name) else { return };
@@ -213,26 +280,24 @@ pub fn toggle_route(route: &Value) {
     apply_routes();
 }
 
-/// POST /api/force_speakers.
+/// Does POST /api/force_speakers: the speaker route on, and the routes made again.
+///
+/// Why: the user must be able to get the speakers back with one click.
 pub fn force_speakers() {
     d().routes[2] = true;
     apply_routes();
 }
 
-// ---------------------------------------------------------------------------
-// Commands
-// ---------------------------------------------------------------------------
-
-/// Python run_cmd: (returncode, stdout.strip(), stderr.strip()) with a 2.5 s timeout;
-/// (-1, "", error) when the command cannot run or times out.
-/// Signal one of the daemon's own children (meter parecs, tone / Bit Buddy pacat).
-/// Always real, also in dry run: the daemon must clean up what it started.
+/// Sends signal `sig` to one of the daemon's own children (the meter parecs, the tone or Bit Buddy pacat).
+///
+/// Why: the daemon must stop what it started. This is always real, also in a dry run.
 fn kill_pid(pid: u32, sig: i32) -> bool {
     wbs_sys::kill(pid, sig)
 }
 
-/// Python _kill_pid: SIGTERM, True if delivered. Used by Reset All on *other*
-/// programs' stray processes, so dry run only logs it.
+/// Sends SIGTERM to a process and tells if it was delivered (Python _kill_pid).
+///
+/// Why: Reset All stops the stray processes of other programs with it. A dry run only writes a log line.
 fn _kill_pid(pid: u32) -> bool {
     if dry_run() {
         println!("[DRY RUN] kill -15 {pid}");
@@ -241,1390 +306,22 @@ fn _kill_pid(pid: u32) -> bool {
     kill_pid(pid, wbs_sys::SIGTERM)
 }
 
-/// `pactl list short ...` style tab-split lines.
+/// Splits the output of `pactl list short …` into lines of tab-separated fields.
+///
+/// Why: the sink, module and sink-input lists all have this form.
 fn tab_lines(out: &str) -> Vec<Vec<&str>> {
     out.lines().map(|l| l.split('\t').collect()).collect()
 }
 
-// ---------------------------------------------------------------------------
-// Sources
-// ---------------------------------------------------------------------------
-
-/// Parse `pactl list sources` into [{name, description}].
-pub fn parse_pactl_sources(out: &str) -> Vec<Value> {
-    let mut sources = Vec::new();
-    let mut cur_name: Option<String> = None;
-    let mut cur_desc: Option<String> = None;
-    let push = |sources: &mut Vec<Value>, n: &Option<String>, d: &Option<String>| {
-        if let Some(n) = n {
-            if !n.is_empty() {
-                let desc = d.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| n.clone());
-                sources.push(json!({"name": n, "description": desc}));
-            }
-        }
-    };
-    for line in out.lines() {
-        let s = line.trim();
-        if let Some(rest) = s.strip_prefix("Name: ") {
-            push(&mut sources, &cur_name, &cur_desc);
-            cur_name = Some(rest.trim().to_string());
-            cur_desc = None;
-        } else if let Some(rest) = s.strip_prefix("Description: ") {
-            cur_desc = Some(rest.trim().to_string());
-        }
-    }
-    push(&mut sources, &cur_name, &cur_desc);
-    sources
-}
-
-fn sget<'a>(v: &'a Value, k: &str) -> Option<&'a Value> {
-    v.as_object().and_then(|o| o.get(k))
-}
-
-fn arr(v: Option<&Value>) -> &[Value] {
-    v.and_then(|x| x.as_array()).map(|a| a.as_slice()).unwrap_or(&[])
-}
-
-/// NMOS IS-04 flows of every discovered node as sources.
-pub fn nmos_sources(nodes: &[Value]) -> Vec<Value> {
-    let mut out = Vec::new();
-    for n in nodes {
-        let node_name = py::or(py::or(sget(n, "hostname"), sget(n, "label")), sget(n, "ip")).cloned().unwrap_or(Value::Null);
-        let ip = py::str_or(sget(n, "ip"), "None");
-        for flw in arr(sget(n, "flows")) {
-            let id = sget(flw, "id").cloned().unwrap_or(Value::Null);
-            let flw_lbl = match sget(flw, "label") {
-                Some(l) if py::truthy(l) => l.clone(),
-                _ => Value::String(py::head(sget(flw, "id").and_then(|v| v.as_str()).unwrap_or(""), 8)),
-            };
-            let tags = sget(flw, "tags");
-            let tag = |k: &str, d: &str| -> Value {
-                match tags.and_then(|t| sget(t, k)) {
-                    Some(Value::Array(a)) => a.first().cloned().unwrap_or(Value::Null),
-                    Some(other) => other.clone(),
-                    None => Value::String(d.into()),
-                }
-            };
-            let chans = tag("channels", "8");
-            let rate = tag("clockRate", "48000");
-            let fmt = tag("encodingName", "L24");
-            let mut m = Map::new();
-            m.insert("name".into(), json!(format!("nmos:{}:{}", ip, py::str_of(&id))));
-            m.insert(
-                "description".into(),
-                json!(format!(
-                    "\u{1F4E1} NMOS: {} \u{2014} {} ({}ch {} @ {}Hz)",
-                    py::str_of(&node_name),
-                    py::str_of(&flw_lbl),
-                    py::str_of(&chans),
-                    py::str_of(&fmt),
-                    py::str_of(&rate)
-                )),
-            );
-            m.insert("nmos".into(), json!(true));
-            m.insert("node_ip".into(), sget(n, "ip").cloned().unwrap_or(Value::Null));
-            m.insert("node_label".into(), node_name.clone());
-            m.insert("flow_id".into(), id);
-            m.insert("flow_label".into(), flw_lbl);
-            m.insert("channels".into(), chans);
-            m.insert("rate".into(), rate);
-            out.push(Value::Object(m));
-        }
-    }
-    out
-}
-
-/// A Ward-Beck writer's flow: UUIDs from the 25030… block, or ids starting "wbs-".
-/// Everything else (a CBC file player writing into the Ward-Beck domain, say) is foreign.
-pub fn is_wbs_flow_id(id: &str) -> bool {
-    let low = id.to_lowercase();
-    low.starts_with("25030") || low.starts_with("wbs-")
-}
-
-/// MXL audio flows in every other domain (engine.scan_all_domains()) as sources, classified per
-/// flow. A flow seen twice (same flow_id in nested / merged domains, or the Tap's own) is listed once.
-pub fn mxl_sources(all_domains: &Value, own_domain: &str) -> Vec<Value> {
-    let mut out = Vec::new();
-    let Some(doms) = all_domains.as_object() else { return out };
-    let fid_of = |flw: &Value| py::or(sget(flw, "flow_id"), sget(flw, "id")).cloned().unwrap_or(Value::Null);
-    let mut seen: std::collections::HashSet<String> = doms
-        .get(own_domain)
-        .map(|own| arr(sget(own, "flows")).iter().map(|f| py::str_of(&fid_of(f))).collect())
-        .unwrap_or_default();
-    for (dom_lbl, dom) in doms {
-        if dom_lbl == own_domain {
-            continue;
-        }
-        for flw in arr(sget(dom, "flows")) {
-            if sget(flw, "home") == Some(&Value::Bool(false)) {
-                continue; // listed under its home domain (scan_all_domains marks one copy home)
-            }
-            let s = |k: &str| match sget(flw, k) {
-                Some(Value::String(x)) => x.to_lowercase(),
-                _ => String::new(),
-            };
-            let has_cc = flw.as_object().map(|o| o.contains_key("channel_count")).unwrap_or(false);
-            if !(s("format").contains("audio") || s("media_type").contains("audio") || has_cc) {
-                continue;
-            }
-            let flw_id = fid_of(flw);
-            let fid = py::str_of(&flw_id);
-            if !seen.insert(fid.clone()) {
-                continue;
-            }
-            let flw_lbl = match sget(flw, "label") {
-                Some(l) if py::truthy(l) => l.clone(),
-                _ => Value::String(py::head(&fid, 8)),
-            };
-            let is_wbs = is_wbs_flow_id(&fid);
-            let prefix = if is_wbs {
-                format!("\u{26A1} WBS TEST SIGNAL ({dom_lbl})")
-            } else {
-                format!("\u{1F39B}\u{FE0F} CBC MXL ({dom_lbl})")
-            };
-            let mut m = Map::new();
-            m.insert("name".into(), json!(format!("mxl:{}:{}", dom_lbl, fid)));
-            m.insert(
-                "description".into(),
-                json!(format!(
-                    "{}: {} \u{2014} {}",
-                    prefix,
-                    py::str_of(&flw_lbl),
-                    py::str_or(sget(flw, "description"), "")
-                )),
-            );
-            m.insert("mxl".into(), json!(true));
-            m.insert("domain".into(), json!(dom_lbl));
-            m.insert("flow_id".into(), flw_id);
-            m.insert("flow_label".into(), flw_lbl);
-            m.insert("is_wbs_test_signal".into(), json!(is_wbs));
-            out.push(Value::Object(m));
-        }
-    }
-    out
-}
-
-/// Dante / Ravenna / AES67 SAP streams from the AoIP telemetry as sources.
-pub fn aoip_sources(aoip: &Value) -> Vec<Value> {
-    let mut out = Vec::new();
-    for dev in arr(sget(aoip, "dante").and_then(|x| sget(x, "devices"))) {
-        let dname = py::str_or(sget(dev, "name"), "Metro16-DANTE2AVB");
-        let engine = py::str_or(sget(dev, "engine"), "DCM");
-        let ip = sget(dev, "ip").cloned().unwrap_or(Value::Null);
-        for (pair, label) in [("Ch1-Ch2", "Ch 1 & 2"), ("Ch3-Ch4", "Ch 3 & 4")] {
-            let mut m = Map::new();
-            m.insert("name".into(), json!(format!("dante:{dname}:{pair}")));
-            m.insert(
-                "description".into(),
-                json!(format!("\u{1F3B5} DANTE: {dname} \u{2014} {label} ({engine} @ 48kHz L24)")),
-            );
-            m.insert("dante".into(), json!(true));
-            m.insert("device".into(), json!(dname));
-            m.insert("ip".into(), ip.clone());
-            out.push(Value::Object(m));
-        }
-    }
-    for rst in arr(sget(aoip, "ravenna").and_then(|x| sget(x, "streams"))) {
-        let rname = py::str_or(sget(rst, "name"), "Stream");
-        let ip = py::str_or(sget(rst, "ip"), "None");
-        let port = py::str_or(sget(rst, "port"), "None");
-        let mut m = Map::new();
-        m.insert("name".into(), json!(format!("ravenna:{ip}:{rname}")));
-        m.insert(
-            "description".into(),
-            json!(format!("\u{1F4FB} RAVENNA: {rname} \u{2014} rtsp://{ip}:{port}/{rname} (Archwave uNet2500)")),
-        );
-        m.insert("ravenna".into(), json!(true));
-        m.insert("stream_name".into(), json!(rname));
-        m.insert("url".into(), sget(rst, "url").cloned().unwrap_or(Value::Null));
-        out.push(Value::Object(m));
-    }
-    for sap in arr(sget(aoip, "aes67_sap").and_then(|x| sget(x, "active_announcements"))) {
-        let sname = py::str_or(sget(sap, "session_name"), "Ward-Beck-AES67-Master");
-        let mip = py::str_or(sget(sap, "multicast_ip"), "None");
-        let port = py::str_or(sget(sap, "port"), "None");
-        let mut m = Map::new();
-        m.insert("name".into(), json!(format!("aes67:{sname}")));
-        m.insert(
-            "description".into(),
-            json!(format!(
-                "\u{1F310} AES67 / SAP: {sname} \u{2014} Multicast {mip}:{port} (PTP IEEE 1588)"
-            )),
-        );
-        m.insert("aes67".into(), json!(true));
-        m.insert("session".into(), json!(sname));
-        out.push(Value::Object(m));
-    }
-    out
-}
-
-/// Python list_sources(): pactl sources + NMOS flows + MXL flows + AoIP streams.
-pub fn list_sources() -> Vec<Value> {
-    let (code, out, _) = run_cmd(&["pactl", "list", "sources"]);
-    let mut sources = if code == 0 { parse_pactl_sources(&out) } else { Vec::new() };
-
-    let nodes = {
-        let _g = state_lock();
-        services::nmos().nodes()
-    };
-    sources.extend(nmos_sources(&nodes));
-
-    if let Some(extra) = guard(|| {
-        let mxl = services::mxl();
-        mxl_sources(&mxl.scan_all_domains(), &mxl.domain_id())
-    }) {
-        sources.extend(extra);
-    }
-
-    if let Some(extra) = guard(|| aoip_sources(&services::nmos().aoip_or_inspect())) {
-        sources.extend(extra);
-    }
-    sources
-}
-
-fn set_source_meter(name: &str, db: f64, vu: f64) {
-    let _g = state_lock();
-    d().source_meters.insert(name.to_string(), meter(db, vu));
-}
-
-fn is_retired(name: &str) -> bool {
-    d().retired.contains(name)
-}
-
-/// 512-frame s16le chunk RMS (Python: sqrt(sum((s/32768)^2)/frames)) for one interleaved channel.
-pub fn chunk_rms(data: &[u8], channels: usize, ch: usize) -> f64 {
-    let frames = data.len() / (2 * channels);
-    let mut sum = 0.0f64;
-    for f in 0..frames {
-        let o = (f * channels + ch) * 2;
-        let s = i16::from_le_bytes([data[o], data[o + 1]]) as f64 / 32768.0;
-        sum += s * s;
-    }
-    (sum / frames as f64).sqrt()
-}
-
-/// Background reader computing live RMS, dBFS and VU for one source.
-pub fn source_meter_worker(src_name: String) {
-    if src_name.starts_with("mxl:") {
-        let parts: Vec<&str> = src_name.split(':').collect();
-        let flow_id = if parts.len() >= 3 { parts[2].to_string() } else { String::new() };
-        let mut vu_val = 0.0f64;
-        while !is_shutting_down() {
-            // asleep (wbs_common::demand): nobody looks at the meters
-            demand::wait_awake();
-            let _ = guard(|| {
-                let wf = services::mxl().external_waveform(&flow_id);
-                let maxs: Vec<f64> = arr(sget(&wf, "ch0_max")).iter().filter_map(|x| x.as_f64()).collect();
-                if !maxs.is_empty() {
-                    let rms = (maxs.iter().map(|x| x * x).sum::<f64>() / maxs.len() as f64).sqrt();
-                    vu_val = 0.70 * vu_val + 0.30 * rms;
-                    let db = 20.0 * vu_val.max(1e-5).log10();
-                    set_source_meter(&src_name, py::round(db, 1), py::round(db + 18.0, 1));
-                }
-            });
-            thread::sleep(Duration::from_millis(80));
-        }
-        return;
-    }
-
-    if ["nmos:", "dante:", "ravenna:", "aes67:"].iter().any(|p| src_name.starts_with(p)) {
-        while !is_shutting_down() {
-            set_source_meter(&src_name, -20.0, -2.0);
-            thread::sleep(Duration::from_secs(1));
-        }
-        return;
-    }
-
-    const CHUNK_FRAMES: usize = 512;
-    let mut buf = vec![0u8; CHUNK_FRAMES * 2]; // s16le mono
-    let mut vu_val = 0.0f64;
-    while !is_shutting_down() && !is_retired(&src_name) {
-        // asleep (wbs_common::demand): no parec until something wants the meters
-        if demand::wait_awake() {
-            continue;
-        }
-        let spawned = Command::new("parec")
-            .args([
-                &format!("--device={src_name}"),
-                "--format=s16le",
-                "--rate=24000",
-                "--channels=1",
-                "--latency-msec=35",
-            ])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn();
-        if let Ok(mut child) = spawned {
-            let pid = child.id();
-            {
-                let _g = state_lock();
-                let mut g = d();
-                let slot = ProcSlot { pid, alive: true };
-                if let Some(e) = g.source_procs.iter_mut().find(|(n, _)| *n == src_name) {
-                    e.1 = slot;
-                } else {
-                    g.source_procs.push((src_name.clone(), slot));
-                }
-            }
-            if let Some(mut out) = child.stdout.take() {
-                while !is_shutting_down() && demand::awake() {
-                    if out.read_exact(&mut buf).is_err() {
-                        break;
-                    }
-                    let rms = chunk_rms(&buf, 1, 0);
-                    // Smooth VU ballistic filter (300ms integration simulation)
-                    vu_val = 0.70 * vu_val + 0.30 * rms;
-                    let db = 20.0 * vu_val.max(1e-5).log10();
-                    set_source_meter(&src_name, py::round(db, 1), py::round(db + 18.0, 1));
-                }
-            }
-            {
-                let mut g = d();
-                if let Some(e) = g.source_procs.iter_mut().find(|(n, s)| *n == src_name && s.pid == pid) {
-                    if e.1.alive {
-                        wbs_sys::kill(pid, wbs_sys::SIGTERM);
-                    }
-                    e.1.alive = false;
-                } else {
-                    wbs_sys::kill(pid, wbs_sys::SIGTERM);
-                }
-            }
-            let _ = child.wait();
-        }
-        thread::sleep(Duration::from_millis(500));
-    }
-}
-
-/// Python refresh_sources(): re-list sources, keep SELECTED_SOURCE valid, start meter readers.
-pub fn refresh_sources() {
-    let srcs = list_sources();
-    let names: Vec<String> =
-        srcs.iter().filter_map(|s| sget(s, "name").and_then(|n| n.as_str()).map(String::from)).collect();
-    let mut g = d();
-    g.available_sources = srcs.clone();
-    if !names.iter().any(|n| *n == g.selected_source) {
-        if names.iter().any(|n| n == "wbs_input_bus.monitor") {
-            g.selected_source = "wbs_input_bus.monitor".into();
-        } else if let Some(first) = names.first() {
-            g.selected_source = first.clone();
-        }
-    }
-    for s_name in names {
-        if s_name.starts_with("nmos:") || s_name.starts_with("mxl:") {
-            if !g.source_meters.contains_key(&s_name) {
-                g.source_meters.insert(s_name.clone(), meter(-20.0, -2.0));
-            }
-            continue;
-        }
-        g.retired.remove(&s_name);
-        if !g.source_meters.contains_key(&s_name) {
-            g.source_meters.insert(s_name.clone(), meter(-60.0, -42.0));
-        }
-        let alive = g.source_threads.get(&s_name).map(|h| !h.is_finished()).unwrap_or(false);
-        if !alive {
-            let n = s_name.clone();
-            let h = thread::spawn(move || source_meter_worker(n));
-            g.source_threads.insert(s_name, h);
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Sinks, modules, routes
-// ---------------------------------------------------------------------------
-
-pub fn is_virtual_sink(name: &str) -> bool {
-    if name.is_empty() {
-        return true;
-    }
-    let low = name.to_lowercase();
-    low.starts_with("wbs_")
-        || ["loopback", "aloop", "snd_aloop", "snd-aloop", "null", "dummy", "virtual", "remap", "pw-loopback", "input.pw"]
-            .iter()
-            .any(|k| low.contains(k))
-}
-
-/// Pick the physical sink from `pactl list short sinks` output and the default sink.
-pub fn pick_physical_sink(sinks_out: &str, default_sink: impl FnOnce() -> String) -> String {
-    let sink_names: Vec<&str> = tab_lines(sinks_out)
-        .into_iter()
-        .filter(|p| p.len() >= 2 && !p[1].is_empty())
-        .map(|p| p[1])
-        .collect();
-    // Priority 1: Real ALSA hardware output (e.g. alsa_output.pci-*)
-    if let Some(s) = sink_names.iter().find(|s| s.starts_with("alsa_output.") && !is_virtual_sink(s)) {
-        return s.to_string();
-    }
-    // Priority 2: Bluetooth speaker / headphones
-    if let Some(s) = sink_names.iter().find(|s| s.starts_with("bluez_output.") && !is_virtual_sink(s)) {
-        return s.to_string();
-    }
-    // Priority 3: Default sink if not virtual
-    let def = default_sink();
-    if !def.is_empty() && !is_virtual_sink(&def) {
-        return def;
-    }
-    // Priority 4: Any non-virtual sink
-    if let Some(s) = sink_names.iter().find(|s| !is_virtual_sink(s)) {
-        return s.to_string();
-    }
-    sink_names.first().map(|s| s.to_string()).unwrap_or_default()
-}
-
-pub fn detect_physical_sink() -> String {
-    let (_, sinks_out, _) = run_cmd(&["pactl", "list", "short", "sinks"]);
-    pick_physical_sink(&sinks_out, || run_cmd(&["pactl", "get-default-sink"]).1)
-}
-
-pub fn move_all_streams_to(target_sink: &str) {
-    if target_sink.is_empty() {
-        return;
-    }
-    let (_, inputs_out, _) = run_cmd(&["pactl", "list", "short", "sink-inputs"]);
-    for p in tab_lines(&inputs_out) {
-        if py::isdigit(p[0]) {
-            run_mut(&["pactl", "move-sink-input", p[0], target_sink]);
-        }
-    }
-}
-
-pub fn load_module(args: &[String]) -> Option<i64> {
-    let mut cmd: Vec<&str> = vec!["pactl", "load-module"];
-    cmd.extend(args.iter().map(|s| s.as_str()));
-    let (code, out, err) = run_mut(&cmd);
-    if code == 0 && py::isdigit(&out) {
-        if let Ok(id) = out.parse::<i64>() {
-            d().managed_modules.push(id);
-            return Some(id);
-        }
-    }
-    println!("[WARN] pactl load-module {} failed: {}", args.join(" "), err);
-    None
-}
-
-/// Module ids from `pactl list short modules` whose argument column contains "wbs_".
-pub fn wbs_module_ids(mods_out: &str) -> Vec<i64> {
-    let mut ids: Vec<i64> = tab_lines(mods_out)
-        .into_iter()
-        .filter(|p| p.len() >= 3 && p[2].contains("wbs_") && py::isdigit(p[0]))
-        .filter_map(|p| p[0].parse().ok())
-        .collect();
-    ids.sort_unstable_by(|a, b| b.cmp(a));
-    ids
-}
-
-/// Where the desktop's sound output, as picked while the TAP ran, is kept across a restart.
-fn chosen_sink_file() -> std::path::PathBuf {
-    wbs_log::log_path().with_file_name("default_sink.txt")
-}
-
-/// The sound output picked while the TAP's sinks are up, kept for the next start (user, 2026-12-07: "the reboot of the
-/// tap moves my audio out"): a restart puts it back rather than forcing "To Tap". Nothing kept when the TAP's sinks are
-/// not up (that default is the desktop's own, not a pick among the TAP's).
-fn keep_chosen_sink() {
-    if cfg!(test) {
-        return;
-    }
-    let (_, sinks_out, _) = run_cmd(&["pactl", "list", "short", "sinks"]);
-    let up = tab_lines(&sinks_out).iter().any(|p| p.len() >= 2 && WBS_SINKS.iter().any(|(n, _, _)| *n == p[1]));
-    let def = run_cmd(&["pactl", "get-default-sink"]).1.trim().to_string();
-    // an internal bus (not for apps) is never a pick: keeping it put the desktop's sound into the insert bus at every start
-    if up && !def.is_empty() && !wbs_plugin::buses::is_internal_sink(&def) {
-        let _ = std::fs::write(chosen_sink_file(), &def);
-    }
-}
-
-/// The output kept by keep_chosen_sink, if that sink is there now; else the TAP's input ("To Tap").
-fn chosen_sink() -> String {
-    let kept = std::fs::read_to_string(chosen_sink_file()).unwrap_or_default().trim().to_string();
-    let (_, sinks_out, _) = run_cmd(&["pactl", "list", "short", "sinks"]);
-    if !kept.is_empty() && !wbs_plugin::buses::is_internal_sink(&kept) && tab_lines(&sinks_out).iter().any(|p| p.len() >= 2 && p[1] == kept) {
-        kept
-    } else {
-        "wbs_input_bus".to_string()
-    }
-}
-
-/// Complete teardown: restores the hardware default sink, stops generators, unloads all wbs_ modules.
-pub fn abandon_ship() {
-    keep_chosen_sink();
-    stop_test_tone();
-    let _ = guard(|| services::aes67().stop_all());
-    let _ = guard(|| services::discovery().stop_all());
-    let _ = guard(|| services::mxl().stop());
-
-    let mut phys = detect_physical_sink();
-    if phys.is_empty() {
-        phys = physical_sink();
-    }
-    if !phys.is_empty() {
-        run_mut(&["pactl", "set-default-sink", &phys]);
-        move_all_streams_to(&phys);
-    }
-
-    let managed: Vec<i64> = std::mem::take(&mut d().managed_modules);
-    for mod_id in managed.iter().rev() {
-        run_mut(&["pactl", "unload-module", &mod_id.to_string()]);
-    }
-
-    let (_, mods_out, _) = run_cmd(&["pactl", "list", "short", "modules"]);
-    for mod_id in wbs_module_ids(&mods_out) {
-        run_mut(&["pactl", "unload-module", &mod_id.to_string()]);
-    }
-
-    // Terminate all source meter readers
-    {
-        let _g = state_lock();
-        stop_bit_buddy();
-        stop_test_tone();
-        let mut g = d();
-        for (_, slot) in g.source_procs.iter_mut() {
-            if slot.alive {
-                kill_pid(slot.pid, wbs_sys::SIGTERM);
-            }
-        }
-        g.source_procs.clear();
-    }
-
-    println!(
-        "[WARD BECK TAP] Teardown complete. Hardware sink restored: {}",
-        if phys.is_empty() { "None" } else { &phys }
-    );
-}
-
-pub const STRAY_MODULE_TYPES: [&str; 7] = [
-    "module-null-sink",
-    "module-loopback",
-    "module-remap-sink",
-    "module-remap-source",
-    "module-combine-sink",
-    "module-virtual-sink",
-    "module-virtual-source",
-];
-/// The XTM banner-free bridge service is deliberate.
-pub const KEEP_PW_LOOPBACK: [&str; 1] = ["XTM_Audio_Bridge"];
-
-/// (pid, ppid, args) rows of `ps -o pid=,ppid=,args=`, in ps order.
-pub fn parse_ps(ps_out: &str) -> Vec<(u32, u32, String)> {
-    let mut rows: Vec<(u32, u32, String)> = Vec::new();
-    for line in ps_out.lines() {
-        let mut it = line.trim().splitn(2, char::is_whitespace);
-        let a = it.next().unwrap_or("");
-        let rest = it.next().unwrap_or("").trim_start();
-        let mut it2 = rest.splitn(2, char::is_whitespace);
-        let b = it2.next().unwrap_or("");
-        let args = it2.next().unwrap_or("").trim_start();
-        if !args.is_empty() && py::isdigit(a) && py::isdigit(b) {
-            if let (Ok(pid), Ok(ppid)) = (a.parse(), b.parse()) {
-                if let Some(e) = rows.iter_mut().find(|r| r.0 == pid) {
-                    *e = (pid, ppid, args.to_string());
-                } else {
-                    rows.push((pid, ppid, args.to_string()));
-                }
-            }
-        }
-    }
-    rows
-}
-
-/// Stray pw-loopback cards and orphaned stream helpers among ps rows (me = our pid).
-pub fn stray_processes(rows: &[(u32, u32, String)], me: u32) -> Vec<(u32, String)> {
-    let mut out = Vec::new();
-    for (pid, ppid, args) in rows {
-        if *pid == me {
-            continue;
-        }
-        let first = args.split_whitespace().next().unwrap_or("");
-        let exe = first.rsplit('/').next().unwrap_or("");
-        let parent_args = rows.iter().find(|r| r.0 == *ppid).map(|r| r.2.as_str()).unwrap_or("");
-        let orphaned = *ppid == 1 || parent_args.contains("systemd");
-        let stray = match exe {
-            "pw-loopback" => !KEEP_PW_LOOPBACK.iter().any(|k| args.contains(k)),
-            "parec" | "pacat" | "pw-cat" | "pw-play" | "pw-record" => *ppid != me && orphaned,
-            _ => false,
-        };
-        if stray {
-            out.push((*pid, args.clone()));
-        }
-    }
-    out
-}
-
-/// Reset All: kills every generator and destroys every stray virtual card, then rebuilds
-/// the WBS patch. Generators stay off until re-engaged. Returns {generators, modules, processes}.
-pub fn reset_all() -> Value {
-    let mut generators: Vec<String> = Vec::new();
-    let mut modules: Vec<String> = Vec::new();
-    let mut processes: Vec<String> = Vec::new();
-    let me = std::process::id();
-    if services::receivers().stop_point() {
-        processes.push("test point lifted".into());
-    }
-    if services::receivers().stop_receivers() {
-        processes.push("network / MoIP receivers stopped".into());
-    }
-
-    {
-        let _g = state_lock();
-        if test_tone_active() {
-            generators.push("POD-33 test tone".into());
-        }
-        stop_test_tone();
-        if bitbuddy_active() {
-            generators.push("ABB-1 Bit Buddy".into());
-        }
-        stop_bit_buddy();
-    }
-    if let Some(tx) = guard(|| services::aes67().stop_all()) {
-        generators.extend(tx);
-    }
-    if let Some(tx) = guard(|| services::discovery().stop_all()) {
-        generators.extend(tx);
-    }
-    match guard(|| services::mxl().stop_generators()) {
-        Some(g) => generators.extend(g),
-        None => println!("[WARN] MXL generator stop failed: panic"),
-    }
-    if dry_run() {
-        println!("[DRY RUN] POST http://127.0.0.1:9600/pipeline/stop");
-    } else if services::cbc().post_raw("http://127.0.0.1:9600/pipeline/stop", b"{}", 1.5).is_ok() {
-        generators.push("CBC MXL test generator".into());
-        services::cbc().poll_generator();
-    }
-
-    // Stray virtual cards: unmanaged pactl modules
-    {
-        let _g = state_lock();
-        let (_, mods_out, _) = run_cmd(&["pactl", "list", "short", "modules"]);
-        for p in tab_lines(&mods_out) {
-            if p.len() < 2 || !py::isdigit(p[0]) {
-                continue;
-            }
-            let Ok(mid) = p[0].parse::<i64>() else { continue };
-            let managed = d().managed_modules.contains(&mid);
-            if STRAY_MODULE_TYPES.contains(&p[1]) && !managed {
-                let (code, _, _) = run_mut(&["pactl", "unload-module", &mid.to_string()]);
-                if code == 0 {
-                    let arg = if p.len() > 2 { p[2] } else { "" };
-                    modules.push(format!("{} {}", p[1], arg).trim().to_string());
-                }
-            }
-        }
-    }
-
-    // Stray processes: pw-loopback cards and orphaned stream helpers
-    let uid = wbs_sys::uid();
-    let (_, ps_out, _) = run_cmd(&["ps", "-u", &uid, "-o", "pid=,ppid=,args="]);
-    for (pid, args) in stray_processes(&parse_ps(&ps_out), me) {
-        if _kill_pid(pid) {
-            processes.push(format!("{} {}", pid, py::head(&args, 90)));
-        }
-    }
-
-    thread::sleep(Duration::from_millis(300)); // let PipeWire drop the destroyed nodes
-    {
-        let _g = state_lock();
-        refresh_sources();
-        let mut g = d();
-        let live: HashSet<String> = g
-            .available_sources
-            .iter()
-            .filter_map(|s| sget(s, "name").and_then(|n| n.as_str()).map(String::from))
-            .collect();
-        let gone: Vec<String> = g.source_procs.iter().map(|(n, _)| n.clone()).filter(|n| !live.contains(n)).collect();
-        for name in gone {
-            g.retired.insert(name.clone());
-            if let Some(i) = g.source_procs.iter().position(|(n, _)| *n == name) {
-                let (_, slot) = g.source_procs.remove(i);
-                if slot.alive {
-                    kill_pid(slot.pid, wbs_sys::SIGTERM);
-                }
-            }
-            g.source_meters.shift_remove(&name);
-            g.source_threads.remove(&name);
-            processes.push(format!("meter reader for {name}"));
-        }
-        drop(g);
-        apply_routes();
-    }
-
-    println!(
-        "[WARD BECK TAP] Reset All: {} generators killed, {} stray modules + {} stray processes destroyed",
-        generators.len(),
-        modules.len(),
-        processes.len()
-    );
-    json!({"generators": generators, "modules": modules, "processes": processes})
-}
-
-/// The four WBS null sinks: (sink_name, device.description, node.nick). The description is what
-/// the desktop's sound settings list, so it says what the point carries. ASCII only: pactl
-/// rejects non-ASCII in module arguments.
-/// The TAP's two outputs to hardware: the hardware grid sends each to any sound cards.
+/// The bus names: the WBS null sinks (sink_name, device.description, node.nick), HW 1 and HW 2 (the TAP's two
+/// outputs to hardware) and the 5.1 channel map. They are in wbs_plugin::buses.
+///
+/// Why: the other plugins use the same names. The re-export keeps this crate's public API.
 pub use wbs_plugin::buses::{HW1, HW2, MAP_51, NAMES_51, SURROUND_SINKS, WBS_SINKS};
 
-/// module-null-sink arguments for one WBS sink.
-/// The internal points (SURROUND_SINKS) are 5.1; the others stereo, as PipeWire makes them.
-pub fn null_sink_args(name: &str, desc: &str, nick: &str) -> Vec<String> {
-    let mut a = vec!["module-null-sink".to_string(), format!("sink_name={name}")];
-    if SURROUND_SINKS.contains(&name) {
-        a.push("channels=6".to_string());
-        a.push(format!("channel_map={MAP_51}"));
-    }
-    // the internal buses (not for apps) at the lowest priority: the session manager never makes one the default output
-    let low = if wbs_plugin::buses::is_internal_sink(name) { " priority.session=0 priority.driver=0" } else { "" };
-    a.push(format!("sink_properties='device.description=\"{desc}\" node.nick=\"{nick}\" device.icon_name=audio-card{low}'"));
-    a
-}
-
-/// If the desktop's default output is one of the TAP's internal buses, put it back on the output picked (else "To
-/// Tap") and say so. Something outside the TAP (a session manager, a desktop mixer) can move it there.
-pub fn guard_default_sink() {
-    if cfg!(test) || dry_run() {
-        return;
-    }
-    let def = run_cmd(&["pactl", "get-default-sink"]).1.trim().to_string();
-    if wbs_plugin::buses::is_internal_sink(&def) {
-        let out = chosen_sink();
-        wbs_log::warn("patchbay", &format!("the default output was {def} (internal, not for apps): back to {out}"));
-        run_mut(&["pactl", "set-default-sink", &out]);
-    }
-}
-
-/// Tears down everything cleanly and rebuilds the entire WBS topology from zero.
-pub fn full_restart() {
-    let _g = state_lock();
-    abandon_ship();
-    thread::sleep(Duration::from_millis(250));
-
-    d().routes = [true; 4];
-    let phys = detect_physical_sink();
-    d().physical_sink = phys.clone();
-
-    for (name, desc, nick) in WBS_SINKS {
-        load_module(&null_sink_args(name, desc, nick));
-    }
-
-    // the output picked before the restart, else "To Tap"
-    let out = chosen_sink();
-    run_mut(&["pactl", "set-default-sink", &out]);
-    move_all_streams_to(&out);
-    // a stale pick of an internal bus is gone with it: the next keep writes a good one
-    guard_default_sink();
-    refresh_sources();
-    set_selected_source("wbs_input_bus.monitor");
-    apply_routes();
-    // HW 1 plays on the speakers until the hardware grid says otherwise
-    let hw1 = format!("{HW1}.monitor");
-    let hw = services::hardware();
-    if !phys.is_empty() && !hw.has_link_from(&hw1) {
-        if let Err(e) = hw.set(&hw1, &phys, true) {
-            wbs_log::warn("hw", &format!("HW 1 -> {phys}: {e}"));
-        }
-    }
-
-    // Start MXL Engine continuous ring buffers
-    let sel = selected_source();
-    if guard(|| services::mxl().start(&sel)).is_none() {
-        println!("[WARN] MXL Engine start failed: panic");
-    }
-
-    println!("[WARD BECK TAP] Topology active. Source={sel} -> Speakers={phys}");
-}
-
-/// module-loopback argument lists for a selection (Python apply_routes steps 1-4).
-/// Returns (loopbacks, speaker_split_muted_by_safeguard).
-pub fn route_table(selected: &str, routes: [bool; 4], physical: &str) -> (Vec<Vec<String>>, bool) {
-    let low = selected.to_lowercase();
-    let source_is_mic = (low.contains("input") || low.contains("mic")) && !selected.ends_with(".monitor");
-    // 40 ms: a 10 ms loopback asks PipeWire for a 128-sample (2.7 ms) graph cycle, which
-    // underruns the HDMI sink whenever the desktop is busy. 40 ms lets the graph run at 512.
-    let lb = |src: &str, sink: &str| {
-        vec![
-            "module-loopback".to_string(),
-            format!("source={src}"),
-            format!("sink={sink}"),
-            "latency_msec=40".to_string(),
-        ]
-    };
-    let mut out = Vec::new();
-    let mut muted = false;
-    // 1. Selected Source -> WBS Meter Tap
-    if routes[0] {
-        out.push(lb(selected, "wbs_meter_tap"));
-    }
-    // 2. Selected Source -> WBS Insert Bus
-    if routes[1] {
-        out.push(lb(selected, "wbs_insert_bus"));
-    }
-    // 3. WBS Insert Bus -> HW 1 (Speakers) (SAFEGUARDED); the hardware grid sends HW 1 to the cards
-    let _ = physical;
-    if routes[2] {
-        if !source_is_mic {
-            out.push(lb("wbs_insert_bus.monitor", HW1));
-        } else {
-            muted = true;
-        }
-    }
-    // 4. WBS Insert Bus -> WBS Test Point
-    if routes[3] {
-        out.push(lb("wbs_insert_bus.monitor", "wbs_test_point"));
-    }
-    (out, muted)
-}
-
-/// Rebuilds WBS loopbacks using SELECTED_SOURCE as the patchbay input with acoustic feedback protection.
-pub fn apply_routes() {
-    let _g = state_lock();
-    let (_, mods_out, _) = run_cmd(&["pactl", "list", "short", "modules"]);
-    let managed = d().managed_modules.clone();
-    let loopback_ids: Vec<i64> = tab_lines(&mods_out)
-        .into_iter()
-        .filter(|p| p.len() >= 2 && p[1] == "module-loopback" && py::isdigit(p[0]))
-        .filter_map(|p| p[0].parse().ok())
-        .filter(|mid| managed.contains(mid))
-        .collect();
-    for mid in loopback_ids.iter().rev() {
-        run_mut(&["pactl", "unload-module", &mid.to_string()]);
-        let mut g = d();
-        if let Some(i) = g.managed_modules.iter().position(|m| m == mid) {
-            g.managed_modules.remove(i);
-        }
-    }
-
-    let (sel, routes, phys) = {
-        let g = d();
-        (g.selected_source.clone(), g.routes, g.physical_sink.clone())
-    };
-    if sel.starts_with("nmos:") || sel.starts_with("mxl:") {
-        println!("[WARD BECK TAP] Network/MXL source tapped: {sel}");
-        return;
-    }
-
-    let (loops, muted) = route_table(&sel, routes, &phys);
-    for args in &loops {
-        load_module(args);
-    }
-    if muted {
-        println!("[SAFEGUARD] Physical speaker split muted: microphone/input source tapped to avoid acoustic feedback!");
-    }
-
-    // Update MXL edge ingestion source
-    let _ = guard(|| services::mxl().set_source(&sel));
-}
-
-/// The meter tap's parec while it runs (cleared before it is reaped, so a kill never reaches a reused pid).
-static METER_PARC: Mutex<Option<u32>> = Mutex::new(None);
-
-/// Asleep (wbs_common::demand): the meters' parecs go, even one blocked on a source that sends nothing; their
-/// workers start them again on a want.
-fn stop_meter_captures() {
-    if let Some(pid) = *METER_PARC.lock().unwrap_or_else(|e| e.into_inner()) {
-        kill_pid(pid, wbs_sys::SIGTERM);
-    }
-    let g = d();
-    for (_, slot) in g.source_procs.iter().filter(|(_, s)| s.alive) {
-        kill_pid(slot.pid, wbs_sys::SIGTERM);
-    }
-}
-
-/// Reads raw PCM from wbs_meter_tap.monitor (5.1) and calculates the VU ballistics: L / R for the needles,
-/// every channel for the 5.1 meter.
-pub fn meter_reader_loop() {
-    const CHUNK_FRAMES: usize = 512;
-    const CH: usize = 6;
-    let mut buf = vec![0u8; CHUNK_FRAMES * 2 * CH]; // s16le 5.1
-    let (mut vu_l, mut vu_r) = (0.0f64, 0.0f64);
-    let mut vu51 = [0.0f64; CH];
-    while !is_shutting_down() {
-        // asleep (wbs_common::demand): no parec until something wants the meters
-        if demand::wait_awake() {
-            continue;
-        }
-        let spawned = Command::new("parec")
-            .args([
-                "--device=wbs_meter_tap.monitor",
-                "--format=s16le",
-                "--rate=24000",
-                "--channels=6",
-                "--channel-map=front-left,front-right,front-center,lfe,rear-left,rear-right",
-                "--latency-msec=35",
-            ])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn();
-        if let Ok(mut child) = spawned {
-            *METER_PARC.lock().unwrap_or_else(|e| e.into_inner()) = Some(child.id());
-            if let Some(mut out) = child.stdout.take() {
-                while !is_shutting_down() && demand::awake() {
-                    if out.read_exact(&mut buf).is_err() {
-                        break;
-                    }
-                    let rms_l = chunk_rms(&buf, CH, 0);
-                    let rms_r = chunk_rms(&buf, CH, 1);
-                    let mut c51 = [0.0f64; CH];
-                    for (c, v) in vu51.iter_mut().enumerate() {
-                        *v = 0.75 * *v + 0.25 * chunk_rms(&buf, CH, c);
-                        c51[c] = py::round(20.0 * v.max(1e-5).log10(), 1);
-                    }
-                    // Simulated 300ms mechanical needle inertia filter
-                    vu_l = 0.75 * vu_l + 0.25 * rms_l;
-                    vu_r = 0.75 * vu_r + 0.25 * rms_r;
-                    let mut db_l = 20.0 * vu_l.max(1e-5).log10();
-                    let mut db_r = 20.0 * vu_r.max(1e-5).log10();
-                    let mut vu_left = db_l + 18.0;
-                    let mut vu_right = db_r + 18.0;
-
-                    let _g = state_lock();
-                    let mut g = d();
-                    if g.selected_source.starts_with("mxl:") {
-                        if let Some(sm) = g.source_meters.get(&g.selected_source) {
-                            let f = |k: &str, dflt: f64| sm.get(k).and_then(|v| v.as_f64()).unwrap_or(dflt);
-                            db_l = f("db", -60.0);
-                            db_r = f("db", -60.0);
-                            vu_left = f("vu", -42.0);
-                            vu_right = f("vu", -42.0);
-                        }
-                    }
-                    g.meter_51 = c51;
-                    g.meter_levels = [
-                        py::round(db_l, 1),
-                        py::round(db_r, 1),
-                        py::round(vu_left, 1),
-                        py::round(vu_right, 1),
-                    ];
-                }
-            }
-            *METER_PARC.lock().unwrap_or_else(|e| e.into_inner()) = None;
-            wbs_sys::kill(child.id(), wbs_sys::SIGTERM);
-            let _ = child.wait();
-        }
-        thread::sleep(Duration::from_millis(500));
-    }
-}
-
-// ---------------------------------------------------------------------------
-// POD-33 test tone and ABB-1 Bit Buddy / ABP-1 Bit Spitter
-// ---------------------------------------------------------------------------
-
-fn spawn_pacat(rate: i64, stream_name: &str) -> std::io::Result<std::process::Child> {
-    let mut cmd = Command::new("pacat");
-    cmd.args([
-        "--playback".to_string(),
-        "--device=wbs_input_bus".to_string(),
-        "--format=s16le".to_string(),
-        format!("--rate={rate}"),
-        "--channels=2".to_string(),
-        "--latency-msec=20".to_string(),
-        format!("--stream-name={stream_name}"),
-    ])
-    .stdin(Stdio::piped())
-    .stdout(Stdio::null())
-    .stderr(Stdio::null());
-    wbs_sys::new_session(&mut cmd);
-    cmd.spawn()
-}
-
-/// Python Popen.terminate(); Popen.kill().
-fn term_kill(pid: u32) {
-    kill_pid(pid, wbs_sys::SIGTERM);
-    kill_pid(pid, wbs_sys::SIGKILL);
-}
-
-/// POST /api/test_tone start (Python start_test_tone(freq): int(freq) after the stop).
-/// The POD-33 output the TAP plays: left frequency, an optional different right one
-/// (split tones such as 1 kHz / 4 kHz), level and channel / phase.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ToneSpec {
-    pub freq: f64,
-    pub freq_r: Option<f64>,
-    pub level_db: f64,
-    /// stereo | left | right | invert
-    pub channel: String,
-    /// Beeps per second (a beep every 1/n s, the tone on for half of it); 0 = steady.
-    pub beep_hz: f64,
-    /// Beep the left channel only (stereo ident).
-    pub beep_left: bool,
-    /// Pulses per second (1, 2, 10): a PPS_MS burst of a PPS_HZ square wave at the top of every 1/n s (instead of
-    /// the tone); 0 = none. Wins over beep_hz.
-    pub pps: f64,
-}
-
-/// A PPS pulse: a low square wave (PPS_HZ) for PPS_MS at each tick.
-pub const PPS_MS: f64 = 10.0;
-pub const PPS_HZ: f64 = 400.0;
-
-/// Where this machine's clock (NTP disciplined) is inside the current second, in 48 kHz samples: beeps and
-/// pulses are counted from it, so every tick falls on the UTC second (and its 1/n s).
-pub fn ntp_sample() -> u64 {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
-    u64::from(now.subsec_nanos()) * 48 / 1_000_000
-}
-
-/// Is the tone gated off at `sample` (48 kHz, counted from a UTC second)?
-pub fn gated_off(spec: &ToneSpec, sample: u64) -> bool {
-    let t = sample as f64 / 48000.0;
-    if spec.pps > 0.0 {
-        (t * spec.pps).fract() >= PPS_MS / 1000.0 * spec.pps
-    } else if spec.beep_hz > 0.0 {
-        (t * spec.beep_hz).fract() >= 0.5
-    } else {
-        false
-    }
-}
-
-impl Default for ToneSpec {
-    fn default() -> Self {
-        ToneSpec { freq: 1000.0, freq_r: None, level_db: -18.0, channel: "stereo".into(), beep_hz: 0.0, beep_left: false, pps: 0.0 }
-    }
-}
-
-impl ToneSpec {
-    /// From a /api/test_tone body: freq, freq_r, level_db, channel (missing = defaults).
-    pub fn from_body(data: &Map<String, Value>) -> Result<Self, String> {
-        let d = ToneSpec::default();
-        Ok(ToneSpec {
-            freq: py::int_of(data.get("freq").unwrap_or(&json!(1000)))? as f64,
-            freq_r: data.get("freq_r").and_then(|v| v.as_f64()).filter(|f| *f > 0.0),
-            level_db: data.get("level_db").and_then(|v| v.as_f64()).unwrap_or(d.level_db),
-            channel: data.get("channel").and_then(|v| v.as_str()).unwrap_or("stereo").to_string(),
-            beep_hz: data.get("beep_hz").and_then(|v| v.as_f64()).unwrap_or(0.0).clamp(0.0, 20.0),
-            beep_left: data.get("beep_left").map(py::truthy).unwrap_or(false),
-            pps: data.get("pps").and_then(|v| v.as_f64()).unwrap_or(0.0).clamp(0.0, 100.0),
-        })
-    }
-}
-
-impl ToneSpec {
-    pub fn to_json(&self) -> Value {
-        json!({"freq": self.freq, "freq_r": self.freq_r, "level_db": self.level_db, "channel": self.channel, "beep_hz": self.beep_hz, "beep_left": self.beep_left, "pps": self.pps})
-    }
-}
-
-/// The old single tone (a body without `ref`): REF 1 on with `spec`, in the monitor stream.
-pub fn start_test_tone(spec: ToneSpec) -> Result<(), String> {
-    set_ref(0, true, Some(true), Some(spec))
-}
-
-/// REF n on / off, in the monitor stream or not, its setting (None: kept). Its flow follows at once; the others
-/// are not touched.
-pub fn set_ref(n: usize, active: bool, listen: Option<bool>, spec: Option<ToneSpec>) -> Result<(), String> {
-    if n >= REFS {
-        return Err(format!("ref {n}: the POD-33 has REF 0 … {}", REFS - 1));
-    }
-    let flow = {
-        let mut g = d();
-        let r = &mut g.refs[n];
-        // the same again (a page re-sending what it has on connecting): nothing restarted (user, 2026-12-09: "no tap
-        // for a few seconds": four REFs each restarting the tone and the monitor held the page's connections ~5 s)
-        if r.active == active && listen.is_none_or(|l| l == r.listen) && spec.as_ref().is_none_or(|s| *s == r.spec) {
-            return Ok(());
-        }
-        r.active = active;
-        if let Some(l) = listen { r.listen = l; }
-        if let Some(s) = spec { r.spec = s; }
-        r.active.then(|| r.spec.to_json())
-    };
-    let _ = guard(|| services::mxl().set_ref_tone(n, flow.clone()));
-    let _ = guard(|| services::mxl().start_generator("tone"));
-    restart_monitor();
-    Ok(())
-}
-
-/// The monitor stream again: every REF on and listening, summed (none: no stream).
-fn restart_monitor() {
-    let specs: Vec<ToneSpec> = {
-        let mut g = d();
-        if let Some(pid) = g.tone_pid.take() {
-            term_kill(pid);
-        }
-        g.refs.iter().filter(|r| r.active && r.listen).map(|r| r.spec.clone()).collect()
-    };
-    if !specs.is_empty() {
-        thread::spawn(move || tone_stream_worker(specs));
-    }
-}
-
-/// s16le stereo frames of a ToneSpec; `phase` is (left, right, sample count).
-pub fn tone_spec_chunk(spec: &ToneSpec, phase: &mut (f64, f64, u64), chunk: usize) -> Vec<u8> {
-    let two_pi = 2.0 * std::f64::consts::PI;
-    let amp = if spec.level_db <= -90.0 { 0.0 } else { 10f64.powf(spec.level_db / 20.0) };
-    let (sl, sr) = (two_pi * spec.freq / 48000.0, two_pi * spec.freq_r.unwrap_or(spec.freq) / 48000.0);
-    let mut raw = Vec::with_capacity(chunk * 4);
-    for _ in 0..chunk {
-        let mut l = if spec.freq > 0.0 { amp * phase.0.sin() } else { 0.0 };
-        let mut r = if spec.freq > 0.0 { amp * phase.1.sin() } else { 0.0 };
-        if spec.pps > 0.0 {
-            // the pulse: a PPS_HZ square, its phase from the second too
-            let sq = if (phase.2 as f64 * PPS_HZ / 48000.0).fract() < 0.5 { amp } else { -amp };
-            (l, r) = (sq, if spec.beep_left { r } else { sq });
-        }
-        if (spec.beep_hz > 0.0 || spec.pps > 0.0) && gated_off(spec, phase.2) {
-            l = 0.0;
-            if !spec.beep_left {
-                r = 0.0;
-            }
-        }
-        phase.2 += 1;
-        match spec.channel.as_str() {
-            "left" => r = 0.0,
-            "right" => l = 0.0,
-            "invert" => r = -r,
-            _ => {}
-        }
-        raw.extend_from_slice(&((l * 32767.0) as i16).to_le_bytes());
-        raw.extend_from_slice(&((r * 32767.0) as i16).to_le_bytes());
-        phase.0 = (phase.0 + sl) % two_pi;
-        phase.1 = (phase.1 + sr) % two_pi;
-    }
-    raw
-}
-
-/// The monitor stream off: no REF listened to (each REF's own flow keeps playing as set).
-pub fn stop_test_tone() {
-    let mut g = d();
-    for r in g.refs.iter_mut() {
-        r.listen = false;
-    }
-    if let Some(pid) = g.tone_pid.take() {
-        term_kill(pid);
-    }
-}
-
-/// s16le stereo frames of a -18 dBFS sine (Python _tone_stream_worker chunk).
-pub fn tone_chunk(phase: &mut f64, step: f64, chunk: usize) -> Vec<u8> {
-    let amp = 32767.0 * 0.12589; // -18 dBFS reference level
-    let mut raw = Vec::with_capacity(chunk * 4);
-    for _ in 0..chunk {
-        let v = (amp * phase.sin()) as i16;
-        raw.extend_from_slice(&v.to_le_bytes());
-        raw.extend_from_slice(&v.to_le_bytes());
-        *phase = (*phase + step) % (2.0 * std::f64::consts::PI);
-    }
-    raw
-}
-
-fn tone_stream_worker(specs: Vec<ToneSpec>) {
-    let freq = specs.iter().map(|s| s.freq.to_string()).collect::<Vec<_>>().join(" + ");
-    if dry_run() {
-        println!("[DRY RUN] pacat --playback --device=wbs_input_bus (Ward-Beck Test Tone {freq} Hz)");
-        return;
-    }
-    let mut child = match spawn_pacat(48000, "Ward-Beck Test Tone") {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("[Ward-Beck Tone] Error: {e}");
-            return;
-        }
-    };
-    let pid = child.id();
-    d().tone_pid = Some(pid);
-    let mut ps = vec![(0.0f64, 0.0f64, 0u64); specs.len()];
-    let mut stdin = child.stdin.take();
-    loop {
-        let active = d().tone_pid == Some(pid);
-        if !active || !matches!(child.try_wait(), Ok(None)) {
-            break;
-        }
-        // every REF listened to, summed (each its own phase; beeps and pulses on the UTC second, re-locked past 2 ms)
-        let mut sum = vec![0i32; 512];
-        for (spec, p) in specs.iter().zip(ps.iter_mut()) {
-            if spec.beep_hz > 0.0 || spec.pps > 0.0 {
-                let (want, have) = (ntp_sample() as i64, (p.2 % 48000) as i64);
-                let drift = (want - have).rem_euclid(48000);
-                if drift.min(48000 - drift) > 96 {
-                    p.2 = want as u64;
-                }
-            }
-            let c = tone_spec_chunk(spec, p, 256);
-            for (i, v) in sum.iter_mut().enumerate() {
-                *v += i16::from_le_bytes([c[2 * i], c[2 * i + 1]]) as i32;
-            }
-        }
-        let raw: Vec<u8> = sum.iter().flat_map(|v| (*v).clamp(-32768, 32767).to_le_bytes()[..2].to_vec()).collect();
-        match stdin.as_mut() {
-            Some(s) => {
-                if s.write_all(&raw).and_then(|_| s.flush()).is_err() {
-                    break;
-                }
-            }
-            None => break,
-        }
-    }
-    {
-        let mut g = d();
-        if g.tone_pid == Some(pid) {
-            kill_pid(pid, wbs_sys::SIGTERM);
-            g.tone_pid = None;
-        }
-    }
-    drop(stdin);
-    let _ = child.wait();
-}
-
-/// POST /api/bitbuddy start: `cfg` is the whole Bit Spitter setting (pattern, level_db,
-/// tone_hz, ch_b, ext, ext_locked, fault, sample_rate, pro_mode, audio_data, validity).
-pub fn start_bit_buddy(cfg: Map<String, Value>) -> Result<(), String> {
-    stop_bit_buddy();
-    // Note: Allows concurrent operation with POD-33 Tone Generator (Dual Flow Spitting)
-    let sr = py::int_of(cfg.get("sample_rate").unwrap_or(&json!(48000)))?;
-    d().bb_active = true;
-    let _ = guard(|| services::mxl().start_generator("bit_spitter"));
-    {
-        let mut m = cfg;
-        m.insert("sample_rate".into(), json!(sr));
-        d().bb_config = m;
-    }
-    thread::spawn(bitbuddy_worker);
-    Ok(())
-}
-
-pub fn stop_bit_buddy() {
-    let mut g = d();
-    g.bb_active = false;
-    if let Some(pid) = g.bb_pid.take() {
-        term_kill(pid);
-    }
-}
-
-/// The looped file the Bit Spitter plays (pattern "file"): name and 48 kHz stereo PCM.
-fn bb_file() -> MutexGuard<'static, Option<(String, SpitterFile)>> {
-    static FILE: Mutex<Option<(String, SpitterFile)>> = Mutex::new(None);
-    FILE.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-/// POST /api/bitbuddy/file {name, rate, pcm_b64: s16le stereo} or {clear: true}.
-pub fn set_bit_buddy_file(data: &Map<String, Value>) -> Result<Value, String> {
-    if data.get("clear").map(py::truthy).unwrap_or(false) {
-        *bb_file() = None;
-        return Ok(json!({"file": null}));
-    }
-    let b64 = data.get("pcm_b64").and_then(|v| v.as_str()).ok_or("pcm_b64 missing")?;
-    let raw = base64_decode(b64)?;
-    let pcm: Vec<f32> = raw.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect();
-    let rate = data.get("rate").and_then(|v| v.as_f64()).unwrap_or(48000.0);
-    let name = data.get("name").and_then(|v| v.as_str()).unwrap_or("file").to_string();
-    let secs = pcm.len() as f64 / 2.0 / rate;
-    wbs_log::info("bitbuddy", &format!("file loaded: {name} ({secs:.1} s)"));
-    *bb_file() = Some((name.clone(), SpitterFile { pcm: std::sync::Arc::new(pcm), rate }));
-    Ok(json!({"file": name, "seconds": secs}))
-}
-
-fn base64_decode(s: &str) -> Result<Vec<u8>, String> {
-    let val = |c: u8| -> Option<u32> {
-        Some(match c {
-            b'A'..=b'Z' => c - b'A',
-            b'a'..=b'z' => c - b'a' + 26,
-            b'0'..=b'9' => c - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            _ => return None,
-        } as u32)
-    };
-    let mut out = Vec::with_capacity(s.len() / 4 * 3);
-    let (mut acc, mut bits) = (0u32, 0u32);
-    for c in s.bytes() {
-        if c == b'=' || c.is_ascii_whitespace() {
-            continue;
-        }
-        acc = (acc << 6) | val(c).ok_or("bad base64")?;
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((acc >> bits) as u8);
-            acc &= (1 << bits) - 1;
-        }
-    }
-    Ok(out)
-}
-
-/// The synth settings from the stored config.
-fn spitter_params(cfg: &Map<String, Value>) -> SpitterParams {
-    let s = |k: &str, d: &str| cfg.get(k).and_then(|v| v.as_str()).unwrap_or(d).to_string();
-    let b = |k: &str| cfg.get(k).map(py::truthy).unwrap_or(false);
-    let ch_b = s("ch_b", "on");
-    let pattern = s("pattern", "sweep");
-    SpitterParams {
-        file: if pattern == "file" { bb_file().as_ref().map(|(_, f)| f.clone()) } else { None },
-        pattern,
-        level: match cfg.get("level_db") {
-            Some(Value::Null) => None,
-            Some(v) => v.as_f64().or(Some(-20.0)),
-            None => Some(-20.0),
-        },
-        tone: cfg.get("tone_hz").and_then(|v| v.as_f64()).unwrap_or(1000.0),
-        cycle: ch_b.starts_with("cycle"),
-        invert: ch_b.ends_with("invert"),
-        b_off: ch_b == "off",
-        muted: b("ext") && !b("ext_locked"),
-        fault: s("fault", "clean"),
-    }
-}
-
-/// One chunk of s16le stereo frames.
-pub fn spitter_chunk(gen: &mut SpitterSynth, frames: usize) -> Vec<u8> {
-    let mut raw = Vec::with_capacity(frames * 4);
-    for _ in 0..frames {
-        let (l, r) = gen.next();
-        let q = |v: f64| ((v.clamp(-1.0, 1.0) * 32767.0).round() as i16).to_le_bytes();
-        raw.extend_from_slice(&q(l));
-        raw.extend_from_slice(&q(r));
-    }
-    raw
-}
-
-fn bitbuddy_worker() {
-    let cfg = bitbuddy_config();
-    let sr = cfg.get("sample_rate").and_then(|v| v.as_i64()).unwrap_or(48000);
-    let params = spitter_params(&cfg);
-    if dry_run() {
-        println!("[DRY RUN] pacat --playback --device=wbs_input_bus (Ward-Beck ABS-1 Bit Spitter {} @ {sr})", params.pattern);
-        return;
-    }
-    let mut child = match spawn_pacat(sr, "Ward-Beck ABS-1 Bit Spitter") {
-        Ok(c) => c,
-        Err(_) => return, // Python: OSError is swallowed
-    };
-    let pid = child.id();
-    d().bb_pid = Some(pid);
-    let mut stdin = child.stdin.take();
-    if sr <= 0 {
-        eprintln!("[WARD BECK TAP] Bit Buddy Error: float division by zero");
-    } else {
-        let mut gen = SpitterSynth::new(params, sr as f64);
-        loop {
-            let active = {
-                let g = d();
-                g.bb_active && g.bb_pid == Some(pid)
-            };
-            if !active || !matches!(child.try_wait(), Ok(None)) {
-                break;
-            }
-            let raw = spitter_chunk(&mut gen, 256);
-            match stdin.as_mut() {
-                Some(s) => {
-                    if s.write_all(&raw).and_then(|_| s.flush()).is_err() {
-                        break;
-                    }
-                }
-                None => break,
-            }
-        }
-    }
-    {
-        let mut g = d();
-        if g.bb_pid == Some(pid) {
-            kill_pid(pid, wbs_sys::SIGTERM);
-            g.bb_pid = None;
-        }
-    }
-    drop(stdin);
-    let _ = child.wait();
-}
-
-// ---------------------------------------------------------------------------
-// Cached pipeline report (Python get_cached_pipeline(engine, max_age=3.0))
-// ---------------------------------------------------------------------------
+/// Gives the pipeline report, max. 3 s old (Python get_cached_pipeline(engine, max_age=3.0)).
+///
+/// Why: GET /api/status gives the report, and the pages poll the status often. A new report takes time.
 pub fn get_cached_pipeline() -> Value {
     static CACHE: Mutex<Option<(Value, f64)>> = Mutex::new(None);
     let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
@@ -1641,9 +338,11 @@ pub fn get_cached_pipeline() -> Value {
     c.as_ref().map(|(v, _)| v.clone()).unwrap_or_else(|| Value::Object(Map::new()))
 }
 
-/// The patchbay's devices (GET /api/plugins): its six virtual sinks (To Tap, HW 1, HW 2 and the internal insert bus,
-/// meter tap and test point), the POD-33's four REFs and the Bit Buddy (ABB-1 / ABS-1 Bit Spitter). Cheap: its own
-/// state under its lock (no pactl).
+/// Gives the patchbay's devices for GET /api/plugins: its six virtual sinks (To Tap, HW 1, HW 2, and the internal
+/// insert bus, meter tap and test point), the POD-33's four REFs and the Bit Buddy (ABB-1 / ABS-1 Bit Spitter).
+///
+/// Why: the plugins list shows each instance of each plugin. The call is fast: it reads its own state under its lock
+/// (no pactl).
 pub fn devices() -> Vec<wbs_plugin::Device> {
     use wbs_plugin::Device;
     let g = d();
@@ -1652,7 +351,7 @@ pub fn devices() -> Vec<wbs_plugin::Device> {
     let mut v: Vec<Device> = WBS_SINKS
         .iter()
         .map(|(name, desc, nick)| {
-            // the route (loopback) that feeds each sink (none: apps feed To Tap, the hardware grid HW 2)
+            // The route (loopback) that feeds each sink. None: the apps feed To Tap, and the hardware grid feeds HW 2.
             let rname = match *name {
                 "wbs_meter_tap" => Some("meter_tap"),
                 "wbs_insert_bus" => Some("insert_stage"),
@@ -1710,6 +409,9 @@ pub fn devices() -> Vec<wbs_plugin::Device> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bitbuddy::{base64_decode, spitter_params};
+    use wbs_common::state_lock;
+    use wbs_generators::spitter::SpitterSynth;
 
     #[test]
     fn devices_list_sinks_refs_and_bit_buddy() {
@@ -1755,9 +457,9 @@ mod tests {
     #[test]
     fn py_round_ties_even() {
         assert_eq!(py::round(0.25, 1), 0.2);
-        assert_eq!(py::round(0.35, 1), 0.3); // 0.35 is below the tie in binary
+        assert_eq!(py::round(0.35, 1), 0.3); // In binary, 0.35 is below the tie.
         assert_eq!(py::round(2.675, 2), 2.67);
-        assert_eq!(py::round(-99.95, 1), -100.0); // binary -99.9500000000000028
+        assert_eq!(py::round(-99.95, 1), -100.0); // In binary: -99.9500000000000028.
         assert_eq!(py::round(3.57182031, 4), 3.5718);
     }
 
@@ -1918,7 +620,7 @@ mod tests {
         assert!(muted);
         assert_eq!(l.len(), 3);
         let (l, _) = route_table("x.monitor", [false, true, true, false], "");
-        assert_eq!(l.len(), 2); // HW 1 is always there, a speaker card or not
+        assert_eq!(l.len(), 2); // HW 1 is always there, with or without a speaker card.
     }
 
     #[test]
@@ -1955,7 +657,7 @@ mod tests {
         let s: Vec<i16> = c.chunks(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
         assert_eq!(s[2], (0.1 * (2.0 * std::f64::consts::PI / 48.0).sin() * 32767.0) as i16);
         assert_eq!(s[3], (0.1 * (2.0 * std::f64::consts::PI / 12.0).sin() * 32767.0) as i16, "right at 4 kHz");
-        // beep 2 per second, left only: the second quarter second has a silent left, steady right
+        // Beep 2 times each second, left only: in the second quarter second, the left is silent and the right is on.
         let pps = ToneSpec { pps: 10.0, ..Default::default() };
         assert!(!gated_off(&pps, 0) && !gated_off(&pps, 479), "a 10 ms pulse on the tick");
         assert!(gated_off(&pps, 480) && !gated_off(&pps, 4800), "off after it, on again at the next 1/10 s");
@@ -1970,66 +672,6 @@ mod tests {
     fn rlock_reentrant() {
         let _a = state_lock();
         let _b = state_lock();
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Client watchdog: a tone or Bit Spitter left on by a page that was closed or
-// crashed stops by itself. Every browser request (it carries Sec-Fetch-Mode)
-// and every POST /api/heartbeat counts as a check-in. XTM polls every 4.5 s
-// and the TAP page every 4 s, so an open page always keeps the signal alive.
-// WBS_CLIENT_TIMEOUT=<seconds> changes the limit; 0 turns the watchdog off.
-// ---------------------------------------------------------------------------
-
-static LAST_CLIENT: Mutex<Option<Instant>> = Mutex::new(None);
-
-/// Record that a client is still there.
-pub fn client_checkin() {
-    if let Ok(mut g) = LAST_CLIENT.lock() {
-        *g = Some(Instant::now());
-    }
-}
-
-/// Seconds since the last check-in (None before the first one).
-pub fn client_idle_secs() -> Option<f64> {
-    LAST_CLIENT.lock().ok().and_then(|g| g.map(|t| t.elapsed().as_secs_f64()))
-}
-
-pub fn client_timeout_secs() -> f64 {
-    std::env::var("WBS_CLIENT_TIMEOUT").ok().and_then(|v| v.trim().parse::<f64>().ok()).unwrap_or(12.0)
-}
-
-/// True when a signal is on and no client has checked in within `limit`.
-pub fn watchdog_expired(signal_on: bool, idle: Option<f64>, limit: f64) -> bool {
-    signal_on && limit > 0.0 && idle.is_none_or(|s| s > limit)
-}
-
-pub fn client_watchdog_loop() {
-    let mut tick: u64 = 0;
-    while !is_shutting_down() {
-        thread::sleep(Duration::from_secs(1));
-        if !demand::awake() {
-            stop_meter_captures();
-        }
-        // every 10 s: the default output never stays on an internal bus
-        if tick.is_multiple_of(10) {
-            guard_default_sink();
-        }
-        tick += 1;
-        let limit = client_timeout_secs();
-        let (tone, bb) = (test_tone_active(), bitbuddy_active());
-        if !watchdog_expired(tone || bb, client_idle_secs(), limit) {
-            continue;
-        }
-        let _g = state_lock();
-        if test_tone_active() {
-            println!("[WARD BECK TAP] No client for {limit:.0} s: stopping the test tone");
-            stop_test_tone();
-        }
-        if bitbuddy_active() {
-            println!("[WARD BECK TAP] No client for {limit:.0} s: stopping the Bit Spitter");
-            stop_bit_buddy();
-        }
     }
 }
 
