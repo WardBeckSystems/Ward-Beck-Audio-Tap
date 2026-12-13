@@ -100,13 +100,13 @@ The intercom becomes **another set of strips and buses in the same mix engine**.
 | Step | What | Fixes | Size |
 |---|---|---|---|
 | 0 | **Done 2026-12-12:** Faders strips 25-48; a strip costs nothing until assigned; router INS CH 1-48, returns made only when routed | rule 1 for the console | — |
-| 1 | Count dropouts: increment `overrun_count`/`underrun_count`, count late passes (a block over its deadline) and live-edge jumps per thread; show in CM444 and log as a bottleneck | R6. Needed to prove the rest | 1 day |
-| 2 | Take allocation out of the loops: reusable buffers per slot, `py_round` without `format!`, no `HashMap`/`format!` per pass in router/COMS | R4 | 2 days |
+| 1 | **Done 2026-12-13 (Tap #17), but the CM444 view:** writers count clock slips (50 ms – 1 s) as `underrun_count` / `overrun_count` in the shared ring header (GET /api/mxl, every process); `wbs_rackio::dropouts` counts late passes and live-edge jumps per thread (router, coms, microcom-mix) and logs one line per thread at most each 10 s. Left: the other module loops (racks, A566, PreMix, CLD, NDI) and a CM444 view of the counts | R6. Needed to prove the rest | 1 day |
+| 2 | **Done 2026-12-13 for the ring path, the router, COMS and the intercom mix:** `py_round` on the stack, `write_seg` straight into the map, `read_planar_into` / `Reader::read_into`, kept per-destination buffers. Left: the other module loops and `Ret::take` (COMS chain returns) | R4 | 2 days |
 | 3 | Make flows off the audio thread: `ensure_out` / `ensure_send` / `sync_dyn_outs` move to a `dsp-grow` thread; audio threads only read the published table | R1 | 2 days |
 | 4 | Config by snapshot, not lock: POST writes a new config and swaps it in; the mix never holds a lock a request can take; `demand::may_write` never parks under a lock | R2, R3 | 3 days |
 | 5 | Pools with factor F = 1.5 and hysteresis, for Faders strips, router destinations, venues (start venue threads on demand) | rules 2–3, R7 | 3 days |
 | 6 | Admission control on the CM444 budget; amber "waiting" and yellow "refused" on the keys | §3.3 | 2 days |
-| 7 | MICROCOM audio: productions as pool units in the same engine; SUB MIC/AUX fed by SWEEP DN, still unrouted by default | Tap #17 | 1–2 weeks |
+| 7 | MICROCOM audio: productions as pool units in the same engine; SUB MIC/AUX fed by SWEEP DN, still unrouted by default. **Done 2026-12-13** (Microcom-Simulator `audio.rs`, `kept.rs`): chunks per visited venue, the mix in MXL flows on the TAI clock, one `microcom-mix` thread, plan built off the audio thread and swapped by one `Arc`, active venues kept in the STATEBASE. Admission on the CM444 budget waits for step 6 | Tap #17 | 1–2 weeks |
 | 8 | Real-time scheduling where allowed: `SCHED_FIFO` (rtkit) for mix threads, `mlockall` of the pools, optional affinity | R5 | 1 day + per-OS work |
 | 9 | Soak test: script venues joining 1 → 150 while a tone runs through console + intercom; zero dropouts counted (step 1), CPU follows in-use × cost | proof | 1 day |
 
