@@ -1,12 +1,14 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! SAP: the listener on 239.255.255.255:9875 that fills the wild list, and the announcements of the wrapped streams.
+//! SAP: the listener on 239.255.255.255 and 224.2.127.254 (:9875) that fills the wild list, and the announcements of
+//! the wrapped streams. Each heard session is also an `.sdp` file in the SDP folder (`sdp_dir`), for VLC and the like.
 //!
 //! Why a separate file: SAP is one protocol and one job, apart from Bonjour (bonjour.rs) and RTSP (rtsp.rs).
 //! lib.rs starts `sap_listener` and reads `LISTENING`; wrap.rs, owned.rs, announcer.rs and lib.rs call `send_sap`.
 
-use crate::{event, quiet, sdp, state, Wild, Wrapped, GOODBYE, SAP_GROUP, SAP_PORT, SAP_TIMEOUT};
+use crate::{event, quiet, sdp, state, Wild, Wrapped, GOODBYE, SAP_GROUP, SAP_GROUPS, SAP_PORT, SAP_TIMEOUT};
 use socket2::{Domain, Protocol, SockAddr, Socket, Type};
 use std::net::{Ipv4Addr, SocketAddrV4};
+use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::Duration;
 use wbs_common::now_f64;
@@ -14,6 +16,32 @@ use wbs_plugin::services;
 
 /// Tells if the SAP listener joined the group (unset until it tried). Why: GET /api/discovery shows `listening`.
 pub(crate) static LISTENING: OnceLock<bool> = OnceLock::new();
+
+/// Gives the SDP folder: WBS_SDP_DIR, else `sdp/` beside the log; WBS_SDP_DIR set empty switches the files off.
+///
+/// Why: each heard SAP session is an `.sdp` file there, which VLC / ffplay / GStreamer open (wbs_sdp::files).
+pub fn sdp_dir() -> Option<PathBuf> {
+    match std::env::var("WBS_SDP_DIR") {
+        Ok(d) if d.trim().is_empty() => None,
+        Ok(d) => Some(d.into()),
+        Err(_) => Some(wbs_log::log_path().with_file_name("sdp")),
+    }
+}
+
+/// Writes or removes a session's `.sdp` file (an error is a warning in the log). Why: heard_sap and prune keep the
+/// folder in step with the wild list.
+fn sdp_file(key: &str, name_sdp: Option<(&str, &str)>) {
+    let Some(dir) = sdp_dir() else { return };
+    let tag = sdp::files::tag(key);
+    match name_sdp {
+        Some((name, text)) => {
+            if let Err(e) = sdp::files::write(&dir, &tag, name, text) {
+                wbs_log::warn("Discovery", &format!("SDP file {}: {e}", dir.display()));
+            }
+        }
+        None => sdp::files::remove(&dir, &tag),
+    }
+}
 
 /// Makes the socket for SAP announcements: TTL from WBS_AES67_TTL (default 16), loopback on, the host's interface.
 ///
@@ -48,8 +76,9 @@ pub(crate) fn send_sap(w: &Wrapped, delete: bool) {
     }
 }
 
-/// Runs the SAP listener until shutdown. It shares the port with the AoIP listener and joins the group on each
-/// interface. Each 1 s with no packet, it removes the old sessions.
+/// Runs the SAP listener until shutdown. It shares the port with the AoIP listener and joins both SAP groups (global
+/// 239.255.255.255 and the old 224.2.127.254, as the AoIP listener does) on each interface. Last run's SAP `.sdp`
+/// files are cleared first. Each 1 s with no packet, it removes the old sessions.
 ///
 /// Why: the wild list must show each SAP session on the network. A failed start goes into the events.
 pub(crate) fn sap_listener() {
@@ -58,14 +87,21 @@ pub(crate) fn sap_listener() {
         s.set_reuse_address(true)?;
         wbs_sys::reuse_port(&s);
         s.bind(&SockAddr::from(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, SAP_PORT)))?;
-        let mut joined = 0;
-        for (idx, _) in wbs_sys::interfaces() {
-            if s.join_multicast_v4_n(&SAP_GROUP, &socket2::InterfaceIndexOrAddress::Index(idx)).is_ok() {
-                joined += 1;
+        for g in SAP_GROUPS {
+            let mut joined = 0;
+            for (idx, _) in wbs_sys::interfaces() {
+                if s.join_multicast_v4_n(&g, &socket2::InterfaceIndexOrAddress::Index(idx)).is_ok() {
+                    joined += 1;
+                }
             }
-        }
-        if joined == 0 {
-            s.join_multicast_v4(&SAP_GROUP, &Ipv4Addr::UNSPECIFIED)?;
+            if joined == 0 {
+                // the first group must be joined; the old one is a bonus
+                if let Err(e) = s.join_multicast_v4(&g, &Ipv4Addr::UNSPECIFIED) {
+                    if g == SAP_GROUP {
+                        return Err(e);
+                    }
+                }
+            }
         }
         s.set_read_timeout(Some(Duration::from_secs(1)))?;
         Ok(s.into())
@@ -80,6 +116,9 @@ pub(crate) fn sap_listener() {
         }
     };
     let _ = LISTENING.set(true);
+    if let Some(dir) = sdp_dir() {
+        sdp::files::clear(&dir, "sap-");
+    }
     let mut buf = vec![0u8; 65536];
     while !wbs_common::is_shutting_down() {
         let n = match sock.recv(&mut buf) {
@@ -121,12 +160,23 @@ pub fn heard_sap(origin: &str, hash: u16, delete: bool, text: &str, now: f64) {
     let key = format!("sap:{origin}#{hash:04x}");
     let pos = st.wild.iter().position(|w| w.key == key);
     if delete {
+        // by origin and hash; else (a deletion sent with another hash) by the SDP's o= line from that origin
+        let o = sdp::field(text, "o").map(str::trim).filter(|o| !o.is_empty());
+        let pos = pos.or_else(|| {
+            let o = o?;
+            st.wild.iter().position(|w| {
+                w.protocol == "sap" && w.origin_ip == origin && w.sdp.as_deref().and_then(|s| sdp::field(s, "o")).map(str::trim) == Some(o)
+            })
+        });
         if let Some(i) = pos {
             let w = st.wild.remove(i);
+            sdp_file(&w.key, None);
             event(&mut st, format!("SAP deleted: {} ({origin})", w.name));
         }
         return;
     }
+    let name_for_file = sdp::field(text, "s").unwrap_or("").trim().to_string();
+    sdp_file(&key, Some((&name_for_file, text)));
     let name = sdp::field(text, "s").unwrap_or("").trim().to_string();
     match pos {
         Some(i) => {
@@ -160,9 +210,38 @@ fn prune() {
     let now = now_f64();
     let mut st = state();
     let before = st.wild.len();
-    st.wild.retain(|w| w.protocol != "sap" || now - w.last_seen < SAP_TIMEOUT);
+    st.wild.retain(|w| {
+        let keep = w.protocol != "sap" || now - w.last_seen < SAP_TIMEOUT;
+        if !keep {
+            sdp_file(&w.key, None);
+        }
+        keep
+    });
     if st.wild.len() != before {
         let msg = format!("{} SAP session(s) timed out", before - st.wild.len());
         event(&mut st, msg);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn heard_written_and_deleted_by_its_o_line() {
+        let dir = std::env::temp_dir().join(format!("wbs-disc-sdp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::env::set_var("WBS_SDP_DIR", &dir);
+        let sdp = "v=0\r\no=- 77 1 IN IP4 10.9.8.7\r\ns=Booth\r\nc=IN IP4 239.9.9.9/32\r\nt=0 0\r\nm=audio 5004 RTP/AVP 97\r\na=rtpmap:97 L24/48000/2\r\n";
+        heard_sap("10.9.8.7", 0x1111, false, sdp, 1.0);
+        let file = dir.join("Booth--sap-10.9.8.7-1111.sdp");
+        assert!(file.exists(), "written for VLC");
+        assert!(crate::sdp_of("sap-10.9.8.7-1111").is_some());
+        // the deletion comes with another hash: found by its o= line all the same
+        heard_sap("10.9.8.7", 0x2222, true, "v=0\r\no=- 77 1 IN IP4 10.9.8.7\r\n", 2.0);
+        assert!(!file.exists(), "removed with the session");
+        assert!(state().wild.iter().all(|w| w.key != "sap:10.9.8.7#1111"));
+        std::env::remove_var("WBS_SDP_DIR");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

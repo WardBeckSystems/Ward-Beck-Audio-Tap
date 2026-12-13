@@ -2415,6 +2415,7 @@ dependencies = [
  "wbs-plugin",
  "wbs-plugin-build",
  "wbs-pyshim",
+ "wbs-sdp",
  "wbs-sys",
 ]
 

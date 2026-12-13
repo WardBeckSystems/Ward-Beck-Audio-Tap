@@ -28,7 +28,9 @@ pub fn sap_packet(hash: u16, origin: std::net::Ipv4Addr, sdp: &str, delete: bool
 
 /// Reads a received SAP packet. Gives (origin, hash, deletion, SDP text).
 ///
-/// Gives None when the packet is not SAP version 1, is encrypted or compressed, or does not hold an SDP.
+/// A compressed payload (zlib, RFC 2974 §5) is inflated. A payload that has lost its `v=0` line but starts with an
+/// `o=` or `s=` line gets `v=0` put back in front (some senders leave it out; idea from jonasohland/sap-receiver).
+/// Gives None when the packet is not SAP version 1, is encrypted, does not inflate, or does not hold an SDP.
 ///
 /// Why: Discovery lists the streams that other devices announce on the network.
 pub fn parse_sap(p: &[u8]) -> Option<(String, u16, bool, String)> {
@@ -36,7 +38,7 @@ pub fn parse_sap(p: &[u8]) -> Option<(String, u16, bool, String)> {
         return None;
     }
     let (ipv6, delete, encrypted, compressed) = (p[0] & 0x10 != 0, p[0] & 0x04 != 0, p[0] & 0x02 != 0, p[0] & 0x01 != 0);
-    if encrypted || compressed {
+    if encrypted {
         return None;
     }
     let auth = p[1] as usize * 4;
@@ -50,16 +52,31 @@ pub fn parse_sap(p: &[u8]) -> Option<(String, u16, bool, String)> {
     } else {
         std::net::Ipv4Addr::new(o[0], o[1], o[2], o[3]).to_string()
     };
-    let mut rest = p.get(4 + olen + auth..)?;
+    let body = p.get(4 + olen + auth..)?;
+    let inflated;
+    let mut rest: &[u8] = if compressed {
+        inflated = crate::inflate::zlib_decompress(body).ok()?;
+        &inflated
+    } else {
+        body
+    };
     // The payload type ("application/sdp\0") is optional. Some senders start the SDP immediately.
-    if !rest.starts_with(b"v=0") {
+    let bare = |r: &[u8]| r.starts_with(b"v=0") || r.starts_with(b"o=") || r.starts_with(b"s=");
+    if !bare(rest) {
         let nul = rest.iter().position(|&b| b == 0)?;
         if &rest[..nul] != b"application/sdp" {
             return None;
         }
         rest = &rest[nul + 1..];
     }
-    Some((origin, hash, delete, String::from_utf8_lossy(rest).into_owned()))
+    let text = String::from_utf8_lossy(rest).into_owned();
+    if text.starts_with("v=") {
+        Some((origin, hash, delete, text))
+    } else if text.starts_with("o=") || text.starts_with("s=") {
+        Some((origin, hash, delete, format!("v=0\r\n{text}")))
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -78,5 +95,26 @@ mod tests {
         bare.extend_from_slice(b"v=0\r\n");
         assert_eq!(parse_sap(&bare).unwrap().3, "v=0\r\n");
         assert_eq!(parse_sap(&[0x22, 0, 0, 1, 10, 1, 2, 3]), None, "encrypted");
+        // No v=0 line: put back.
+        let mut nov = vec![0x20, 0, 0, 1, 10, 1, 2, 3];
+        nov.extend_from_slice(b"application/sdp\0o=- 1 2 IN IP4 10.1.2.3\r\ns=X\r\n");
+        assert_eq!(parse_sap(&nov).unwrap().3, "v=0\r\no=- 1 2 IN IP4 10.1.2.3\r\ns=X\r\n");
+    }
+
+    #[test]
+    fn compressed_payload_inflates() {
+        // zlib of "application/sdp\0v=0\r\n" at level 0 (stored): 78 01, a stored block, Adler-32
+        let raw = b"application/sdp\0v=0\r\n";
+        let mut z = vec![0x78, 0x01, 0x01, raw.len() as u8, 0, !(raw.len() as u8), 0xff];
+        z.extend_from_slice(raw);
+        let (mut a, mut b) = (1u32, 0u32);
+        for &c in raw.iter() {
+            a = (a + c as u32) % 65521;
+            b = (b + a) % 65521;
+        }
+        z.extend_from_slice(&((b << 16) | a).to_be_bytes());
+        let mut p = vec![0x21, 0, 0, 7, 10, 1, 2, 3];
+        p.extend_from_slice(&z);
+        assert_eq!(parse_sap(&p), Some(("10.1.2.3".into(), 7, false, "v=0\r\n".into())));
     }
 }

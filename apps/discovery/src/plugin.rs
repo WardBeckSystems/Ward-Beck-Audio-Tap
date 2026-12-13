@@ -31,11 +31,26 @@ impl Plugin for Discovery {
         wbs_common::profile::on_change(crate::profile_changed);
         crate::start();
     }
-    /// Answers GET /api/discovery and /api/discovery/export. Why: the DISCOVERY tab reads them.
+    /// Answers GET /api/discovery, /api/discovery/export and /api/discovery/sdp/<tag>.sdp. Why: the DISCOVERY tab reads them.
     fn get(&self, path: &str, _query: &str) -> Option<RouteResult> {
         match path {
             "/api/discovery" => Some(Ok(json_reply(&crate::status()))),
             "/api/discovery/export" => Some(Ok(json_reply(&serde_json::json!({"r2s": crate::export()})))),
+            // a heard session's SDP as a file (its wild entry's sdp_url): VLC, ffplay, GStreamer open it
+            p if p.starts_with("/api/discovery/sdp/") && p.ends_with(".sdp") => {
+                let tag = &p["/api/discovery/sdp/".len()..p.len() - 4];
+                Some(Ok(match crate::sdp_of(tag) {
+                    Some((name, text)) => {
+                        let file: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '.' { c } else { '_' }).collect();
+                        let body = text.lines().map(|l| l.trim_end_matches('\r')).collect::<Vec<_>>().join("\r\n") + "\r\n";
+                        wbs_plugin::Reply::Raw(200, vec![
+                            ("Content-Type".into(), "application/sdp".into()),
+                            ("Content-Disposition".into(), format!("inline; filename=\"{}.sdp\"", if file.is_empty() { "stream" } else { &file })),
+                        ], body.into_bytes())
+                    }
+                    None => wbs_plugin::reply::json_error(404, "no such session"),
+                }))
+            }
             _ => None,
         }
     }

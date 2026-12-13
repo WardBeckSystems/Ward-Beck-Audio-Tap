@@ -35,7 +35,7 @@
 //! - registry.rs: what the listeners heard (`Registry`) and its snapshot.
 //! - listen.rs: the multicast sockets and the receive threads (SAP, SIP, PTP sockets mode).
 //! - sap.rs: the SAP and SDP parsers.
-//! - inflate.rs: the zlib decoder of compressed SAP payloads.
+//! - inflate: the zlib decoder of compressed SAP payloads (now utils/sdp, shared with Discovery).
 //! - ptp.rs: the PTPv1 / PTPv2 wire parsers.
 //! - ptp_rows.rs: the discovery rows of a PTP source to the clocks contract.
 //! - ptp_apk.rs: the built-in APK PTP sniffer.
@@ -43,7 +43,8 @@
 //! - sip.rs: the SIP parser.
 //! - plugin.rs: the plugin that connects the crate to the Tap host.
 
-pub(crate) mod inflate;
+/// The zlib decoder, shared with Discovery (utils/sdp).
+pub(crate) use wbs_sdp::inflate;
 mod listen;
 pub mod plugin;
 mod ptp;

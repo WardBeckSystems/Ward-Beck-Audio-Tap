@@ -2,7 +2,8 @@
 //! A small zlib (RFC 1950) / DEFLATE (RFC 1951) decoder for compressed SAP payloads (Python: zlib.decompress).
 //! It decodes stored, fixed and dynamic Huffman blocks, and checks the Adler-32.
 //!
-//! Why a separate file: to inflate is one job, apart from the SAP parser. sap.rs calls `zlib_decompress`. The Tap
+//! Why a separate file: to inflate is one job, apart from the SAP parser. sap.rs (here) and the AoIP listener call
+//! `zlib_decompress`. It moved here from apps/aoip so Discovery's SAP listener reads compressed packets too. The Tap
 //! needs no zlib library for this.
 
 /// A reader of the bits of a DEFLATE stream, LSB first. Why: DEFLATE packs its codes in bits, not bytes.

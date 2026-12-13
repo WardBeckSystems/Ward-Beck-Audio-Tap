@@ -6,7 +6,8 @@
 //!
 //! The columns and the rules:
 //! - wild: the sources in the wild, each stream heard on the network. Nothing is made up: only what answered.
-//!   - SAP: its own listener on 239.255.255.255:9875. It keeps the raw SDP.
+//!   - SAP: its own listener on 239.255.255.255 and 224.2.127.254 (:9875). It keeps the raw SDP, and writes each
+//!     session as an `.sdp` file in `sdp/` beside the log (WBS_SDP_DIR; empty: off) for VLC and the like.
 //!   - RAVENNA sessions: Bonjour _ravenna_session._sub._rtsp._tcp. The SDP comes by RTSP DESCRIBE.
 //!   - The devices that announce no stream themselves: NMOS nodes (_nmos-node._tcp) and Dante (_netaudio-arc._udp).
 //! - mine: the transmitters that this Tap makes (apps/aes67, native and ipMXL-67-30-gst). They are interpreted and
@@ -94,6 +95,9 @@ use wrap::{add_wrapped, clean_name, reconcile, remove_wrapped, rename_wrapped, s
 
 /// The SAP multicast group (RFC 2974, global scope). Why: the listener joins it and the announcements go to it.
 const SAP_GROUP: Ipv4Addr = Ipv4Addr::new(239, 255, 255, 255);
+/// The SAP groups listened on: the global scope and the old SAP/SDP group (224.2.127.254), as the AoIP listener does.
+/// Why: some devices still announce on the old group only.
+const SAP_GROUPS: [Ipv4Addr; 2] = [SAP_GROUP, Ipv4Addr::new(224, 2, 127, 254)];
 /// The SAP port. Why: the listener binds it and the announcements go to it.
 const SAP_PORT: u16 = 9875;
 /// The time between two SAP announcements of one stream, in s. Why: a receiver forgets a session that it does not hear.
@@ -217,8 +221,17 @@ impl Wild {
             "translatable": by.is_none() && self.sdp.is_some() && other_side(self, wild).is_none(),
             "state": state_letter(self, by, now),
             "sdp": self.sdp,
+            // the SDP as a file at a URL: VLC / ffplay open it and play the stream
+            "sdp_url": self.sdp.as_ref().map(|_| format!("/api/discovery/sdp/{}.sdp", sdp::files::tag(&self.key))),
         })
     }
+}
+
+/// Gives the name and SDP of the wild session whose tag (wbs_sdp::files::tag of its key) is `tag`. Why: GET
+/// /api/discovery/sdp/<tag>.sdp serves it as an `application/sdp` file, for VLC.
+pub fn sdp_of(tag: &str) -> Option<(String, String)> {
+    let st = state();
+    st.wild.iter().find(|w| sdp::files::tag(&w.key) == tag).and_then(|w| Some((w.name.clone(), w.sdp.clone()?)))
 }
 
 /// Gives RAV2SAP's status letter of a source: "A" announced, "W" waiting (a new RAVENNA session), "" not translated.

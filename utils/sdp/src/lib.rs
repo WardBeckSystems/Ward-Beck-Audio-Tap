@@ -7,12 +7,16 @@
 //!
 //! This file holds the SDP text functions. Other files:
 //! - sap.rs: the SAP packets (RFC 2974) and the FNV hash.
+//! - inflate.rs: the zlib decoder of compressed SAP payloads.
+//! - files.rs: a live folder of .sdp files, one a heard session (VLC, ffplay, GStreamer open them).
 //! - rtsp.rs: the RTSP client (DESCRIBE) and the server pieces.
 //! - host.rs: the host's mDNS name.
 //!
 //! Users: apps/discovery, Distribution.WBSps.ca, NMOS-IS-12.WBSps.ca and other Tap crates (`wbs_sdp::...`).
 
 mod host;
+pub mod inflate;
+pub mod files;
 mod rtsp;
 mod sap;
 pub use host::{host_name, mdns_host};
