@@ -102,7 +102,7 @@ fn browse(service: &str) -> Vec<AvahiRec> {
 /// Why: the pipeline inspector shows the network layer fourth, and the AoIP services ask for it.
 /// With `use_cache`, a report younger than 15 s comes from the cache.
 /// An older report also comes from the cache, and a background thread makes a new report.
-/// The report adds the known hardware targets (Metro16, 32ME, WBS-32me) when avahi does not find them.
+/// The report lists only what avahi finds: no fixed hardware and no fixed SAP session (see `aoip_report`).
 pub fn inspect_aoip(use_cache: bool) -> Value {
     let now = now_f64();
     if use_cache {
@@ -182,55 +182,41 @@ pub fn inspect_aoip(use_cache: bool) -> Value {
         }));
     }
 
-    let has = |list: &Vec<Value>, name: &str| list.iter().any(|d| d["name"] == name);
+    let result = aoip_report(dante_devices, dante_channels, ravenna_streams, nmos_nodes);
+    *AOIP_CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((result.clone(), now_f64()));
+    result
+}
 
-    // Add the known hardware targets that avahi did not find.
-    if !has(&dante_devices, "Metro16-DANTE2AVB") {
-        dante_devices.push(json!({
-            "name": "Metro16-DANTE2AVB",
-            "host": "Metro16D-02775b.local",
-            "ip": "44.44.44.184",
-            "port": 4440,
-            "manufacturer": "PreSonus",
-            "engine": "Audinate DCM",
-            "version": "4.0.1",
-        }));
-    }
-    if !has(&ravenna_streams, "32ME-STREAM-1") {
-        for n in ["32ME-STREAM-1", "32ME-STREAM-2"] {
-            ravenna_streams.push(json!({
-                "name": n,
-                "host": "WBS-32me.local",
-                "ip": "44.44.44.158",
-                "port": 554,
-                "url": format!("rtsp://44.44.44.158:554/{}", n),
-                "standard": "RAVENNA / AES67 (8ch L24 @ 48kHz)",
-            }));
+/// Gives `list` with each repeated entry removed (the first one is kept, in order).
+///
+/// Why: avahi-browse gives the same service once for each network interface.
+fn dedupe(list: Vec<Value>) -> Vec<Value> {
+    let mut out: Vec<Value> = Vec::with_capacity(list.len());
+    for v in list {
+        if !out.contains(&v) {
+            out.push(v);
         }
     }
-    if !has(&nmos_nodes, "WBS-32me") {
-        nmos_nodes.push(json!({
-            "name": "WBS-32me (uNet2500 Archwave)",
-            "host": "WBS-32me.local",
-            "ip": "44.44.44.158",
-            "port": 80,
-            "api": "http://44.44.44.158:80/x-nmos/v1.0/node",
-        }));
-    }
+    out
+}
 
-    // 4. The standard AES67 SAP multicast entry.
-    let sap_announcements = vec![json!({
-        "session_name": "Ward-Beck-AES67-Master",
-        "multicast_ip": "239.69.1.1",
-        "port": 5004,
-        "format": "L24 @ 48kHz Stereo",
-        "sdp_sap": "239.255.255.255:9875",
-        "clock_sync": "PTP IEEE 1588-2008 (SMPTE 2059-2)",
-    })];
-
+/// Puts the browsed Dante devices and channels, RAVENNA streams and NMOS nodes into the AoIP report.
+///
+/// Why: the report must list only what the network announces, so that a page does not show a device or a session
+/// as live when it is not there. A device that is off is not in the report. The SAP announcements list is empty:
+/// the heard SAP sessions are in `multicast.sap.sessions` and in /api/discovery. All the Dante channels are kept,
+/// so that a page can count the channels of each device. avahi gives a record once for each interface: the same
+/// record is kept once.
+pub(crate) fn aoip_report(
+    dante_devices: Vec<Value>,
+    dante_channels: Vec<Value>,
+    ravenna_streams: Vec<Value>,
+    nmos_nodes: Vec<Value>,
+) -> Value {
+    let (dante_devices, dante_channels) = (dedupe(dante_devices), dedupe(dante_channels));
+    let (ravenna_streams, nmos_nodes) = (dedupe(ravenna_streams), dedupe(nmos_nodes));
     let channel_count = dante_channels.len();
-    dante_channels.truncate(16);
-    let result = json!({
+    json!({
         "status": "online",
         "dante": {
             "device_count": dante_devices.len(),
@@ -241,14 +227,13 @@ pub fn inspect_aoip(use_cache: bool) -> Value {
         "ravenna": {
             "stream_count": ravenna_streams.len(),
             "streams": ravenna_streams,
-            "module": "Archwave uNet2500 / AMS8E-1",
         },
         "nmos": {
             "node_count": nmos_nodes.len(),
             "nodes": nmos_nodes,
         },
         "aes67_sap": {
-            "active_announcements": sap_announcements,
+            "active_announcements": Vec::<Value>::new(),
             "sap_port": 9875,
             "sap_group": "239.255.255.255",
         },
@@ -257,9 +242,7 @@ pub fn inspect_aoip(use_cache: bool) -> Value {
             "dante_docker_plugin": "https://github.com/LikeDotAudio/APK.audio.Docker.PLUGIN.audio.DANTE",
             "supported_protocols": ["Dante", "Ravenna", "AES67", "SMPTE-ST-2110-30", "SAP", "SIP", "NMOS-IS04/05"],
         },
-    });
-    *AOIP_CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((result.clone(), now_f64()));
-    result
+    })
 }
 
 #[cfg(test)]
@@ -275,5 +258,31 @@ mod tests {
         assert_eq!(txt_int(&txt, "rate="), Some(96000));
         assert_eq!(txt_int(&txt, "enc="), Some(32));
         assert_eq!(txt_value("\"mf=\" \"mf=PreSonus\"", "mf=").as_deref(), Some("PreSonus"));
+    }
+
+    /// Why: XTM#96. When avahi finds nothing, the report must not add fixed hardware or a fixed SAP session.
+    #[test]
+    fn no_fixed_entries_when_avahi_finds_nothing() {
+        let r = aoip_report(Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        assert_eq!(r["dante"]["device_count"], 0);
+        assert_eq!(r["dante"]["devices"], json!([]));
+        assert_eq!(r["ravenna"]["streams"], json!([]));
+        assert_eq!(r["nmos"]["nodes"], json!([]));
+        assert_eq!(r["aes67_sap"]["active_announcements"], json!([]));
+        assert!(!r.to_string().contains("Metro16"));
+        assert!(!r.to_string().contains("Ward-Beck-AES67-Master"));
+    }
+
+    /// Why: the report keeps every Dante channel (a page counts them for each device), and a record that avahi
+    /// gave for two interfaces is kept once.
+    #[test]
+    fn report_keeps_all_channels_once() {
+        let mut ch: Vec<Value> = (1..=32).map(|i| json!({"channel": format!("Ch{i}@Dev")})).collect();
+        ch.extend(ch.clone());
+        let dev = json!({"name": "Dev"});
+        let r = aoip_report(vec![dev.clone(), dev], ch, Vec::new(), Vec::new());
+        assert_eq!(r["dante"]["channel_count"], 32);
+        assert_eq!(r["dante"]["channels"].as_array().map(Vec::len), Some(32));
+        assert_eq!(r["dante"]["device_count"], 1);
     }
 }
