@@ -156,10 +156,14 @@ if { sudo -n true 2>/dev/null || { [ -t 0 ] && sudo -v; }; }; then
     echo "• Firewall not changed"
   fi
   sudo mkdir -p "/Library/Managed Preferences"
+  # defaults reads each value as a plist string: "[*.]" does not parse bare, so each site goes in double quotes
+  QSITES=(); for s in "${SITES[@]}"; do QSITES+=("\"$s\""); done
+  lna=1
   for b in com.google.Chrome com.microsoft.Edge com.brave.Browser; do
-    sudo defaults write "/Library/Managed Preferences/$b" LocalNetworkAccessAllowedForUrls -array "${SITES[@]}"
+    sudo defaults write "/Library/Managed Preferences/$b" LocalNetworkAccessAllowedForUrls -array "${QSITES[@]}" || lna=0
   done
-  echo "✔ Chrome, Edge and Brave allow the Ward-Beck sites to reach the Tap (restart the browser)"
+  if [ "$lna" = 1 ]; then echo "✔ Chrome, Edge and Brave allow the Ward-Beck sites to reach the Tap (restart the browser)"
+  else echo "• Browser policy not written: Chrome asks once, choose Allow"; fi
 else
   echo "• Firewall / browser policy not set (no password): macOS and Chrome each ask once, choose Allow"
 fi
