@@ -487,6 +487,7 @@ their files in the comment of their `lib.rs`). Each application in `apps/` and e
 | `host/src/panels.rs` | The intercom panel sockets (M7880 on 7881 … 7888, M7886 on 7891 … 7898) |
 | `host/src/sockets.rs` | The WebSockets: the ingest socket (`/api/ingest/…`) and the egress socket (`/api/egress/…`) |
 | `host/src/stream.rs` | The Server-Sent Events: the meter stream and the flow (`/api/stream/flow`, `/api/stream/want`, `/api/stream/stats`) |
+| `host/src/pages.rs` | The pages connected to the Tap (origin, headless or not, connected since, open streams), added as `pages` to `GET /api/computer` |
 | `host/build.rs` | Writes `plug_all()` from the `[dependencies]` of `host/Cargo.toml` |
 | `host/tests/modular.rs` | The modularity test: no crate depends on a plugin |
 | `host/web/tap.html` | The Tap page |

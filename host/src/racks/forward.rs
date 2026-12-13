@@ -192,8 +192,11 @@ pub fn tunnel(conn: &mut Conn, rq: Req, rack: &str) -> Next {
     head.push_str("\r\n");
     let Ok(stream) = conn.stream.try_clone() else { return Next::Close };
     let rest = std::mem::take(&mut conn.buf);
+    // The page that holds the stream, for the CM444 list (crate::pages, XTM.WBSps.ca#102).
+    let page = crate::pages::open(&rq);
     let spawned = std::thread::Builder::new().name("http-stream".into()).spawn(move || {
         let _slot = slot;
+        let _page = page;
         client::tunnel(addr, &head, &rest, stream);
     });
     if spawned.is_err() {

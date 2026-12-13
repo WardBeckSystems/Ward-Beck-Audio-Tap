@@ -129,8 +129,11 @@ fn to_stream(conn: &mut Conn, rq: Req, run: fn(Req, TcpStream, Vec<u8>)) -> Next
     };
     let Ok(stream) = conn.stream.try_clone() else { return Next::Close };
     let rest = std::mem::take(&mut conn.buf);
+    // The page that holds the stream, for the CM444 list (crate::pages, XTM.WBSps.ca#102).
+    let page = crate::pages::open(&rq);
     let spawned = std::thread::Builder::new().name("http-stream".into()).spawn(move || {
         let _slot = slot;
+        let _page = page;
         run(rq, stream, rest);
     });
     if spawned.is_err() {
@@ -363,6 +366,12 @@ fn shutdown_sequence() {
 ///
 /// Why: handle calls it for each GET, and stream.rs calls it for each want of a flow.
 pub(crate) fn do_get(path: &str, query: &str) -> RouteResult {
+    // GET /api/computer also lists the pages connected to this process (crate::pages, XTM.WBSps.ca#102).
+    crate::pages::with_pages(path, route_get(path, query))
+}
+
+/// Gives the answer of a GET: the Tap page, the site, a plugin's route or a rack's. Why: `do_get` calls it.
+fn route_get(path: &str, query: &str) -> RouteResult {
     if path == "/tap" || path == "/tap.html" {
         return Ok(Reply::Html(TAP_HTML));
     }

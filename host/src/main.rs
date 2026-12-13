@@ -34,6 +34,7 @@ use std::time::Duration;
 
 mod guard;
 mod http;
+mod pages;
 mod racks;
 mod panels;
 mod server;
