@@ -61,6 +61,13 @@ fn known(model: &str, key: &str) -> Option<Known> {
         ("M401F", "sens_db") => Num("SENS", 6.0, 24.0, "dB", 0.5),
         ("M401F", "setup") => Bool("SETUP"),
         ("M401F", "clear") => Action("CLEAR"),
+        ("M417", "mode") => Num("CONT / GATED", 0.0, 1.0, "", 1.0),
+        ("M417", "ratio") => Num("RATIO", 0.0, 2.0, "dB/dB", 0.05),
+        ("M417", "max_gain_db") => Num("MAX GAIN", 0.0, 20.0, "dB", 0.5),
+        ("M417", "response_s") => Num("RESPONSE", 1.0, 60.0, "s", 1.0),
+        ("M417", "ref_db") => Num("REF", -80.0, -20.0, "dBFS", 0.5),
+        ("M417", "leak_db") => Num("LEAK", -60.0, 0.0, "dB", 0.5),
+        ("M417", "set") => Action("SET"),
         _ => return None,
     })
 }
