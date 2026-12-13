@@ -58,10 +58,7 @@ impl Plugin for Receivers {
                 // {slot, stop: true} stops it. The reply is the status of each receiver.
                 let data = loads_obj(body)?;
                 let s = |k: &str| data.get(k).map(py::str_of).unwrap_or_default();
-                let slot = match crate::slot_named(&s("slot")) {
-                    Some(i) if i != TEST_POINT => i,
-                    _ => return Err(format!("slot must be network, moip or rx1-rx8, not '{}'", s("slot"))),
-                };
+                let slot = receiver_slot(&s("slot"))?;
                 if data.get("stop").map(py::truthy).unwrap_or(false) {
                     crate::stop_in(slot);
                 } else {
@@ -76,6 +73,36 @@ impl Plugin for Receivers {
     }
 }
 
+/// Gives the error for a slot name that the routes refuse: "slot must be network, moip or rx1-rx16, not 'x'".
+///
+/// Why: the range comes from `SLOTS` (the first and the last rx name), so a new rack needs no change of the text.
+fn slot_error(name: &str) -> String {
+    let mut rx = SLOTS.iter().map(|s| s.name).filter(|n| n.starts_with("rx"));
+    let first = rx.next().unwrap_or("rx1");
+    let last = rx.next_back().unwrap_or(first);
+    format!("slot must be network, moip or {first}-{last}, not '{name}'")
+}
+
+/// Gives the index of the receiver slot `name`. The test point is not a receiver.
+///
+/// Why: POST /api/receiver starts and stops only receivers.
+fn receiver_slot(name: &str) -> Result<usize, String> {
+    match crate::slot_named(name) {
+        Some(i) if i != TEST_POINT => Ok(i),
+        _ => Err(slot_error(name)),
+    }
+}
+
+/// Gives the index of the slot `name` that has an AMS-81 fold-down. The test point has none.
+///
+/// Why: POST /api/ams81 sets only the fold-downs of the receivers.
+fn fold_slot(name: &str) -> Result<usize, String> {
+    match crate::slot_named(name) {
+        Some(i) if !SLOTS[i].fold_flow_id.is_empty() => Ok(i),
+        _ => Err(slot_error(name)),
+    }
+}
+
 /// Serves POST /api/ams81. Saves ams81.json after each change. The reply is the fold-down of each receiver.
 ///
 /// - {slot, select: "1/2".."7/8" | "A".."D" | "LoRo"} selects what the fold-down plays.
@@ -87,10 +114,7 @@ impl Plugin for Receivers {
 /// Why: the keys and faders of the AMS-81 face. The function is apart from `post` so that the tests can call it.
 fn ams81_post(data: &Map<String, Value>) -> Result<Value, String> {
     let s = |k: &str| data.get(k).map(py::str_of).unwrap_or_default();
-    let slot = match crate::slot_named(&s("slot")) {
-        Some(i) if !SLOTS[i].fold_flow_id.is_empty() => i,
-        _ => return Err(format!("slot must be network, moip or rx1-rx8, not '{}'", s("slot"))),
-    };
+    let slot = fold_slot(&s("slot"))?;
     {
         let mut all = ams81::settings();
         if data.contains_key("store") {
@@ -223,6 +247,18 @@ mod tests {
         assert!(rx3.writes.is_empty() && rx3.reads.is_empty());
         assert_eq!(rx3.extra["flow_id"], "wbs-rx3");
         assert_eq!(rx3.endpoints[0], "/api/receiver#rx3");
+    }
+
+    /// The slot errors give the whole rx range (rx1-rx16), and rx16 is a slot of both routes.
+    #[test]
+    fn slot_errors_give_the_whole_range() {
+        let e = Receivers.post("/api/receiver", r#"{"slot": "rx17"}"#).unwrap().err().unwrap();
+        assert_eq!(e, "slot must be network, moip or rx1-rx16, not 'rx17'");
+        assert_eq!(post(json!({"slot": "rx17", "select": "A"})).unwrap_err(), e);
+        assert!(receiver_slot("testpoint").unwrap_err().contains("rx1-rx16"));
+        assert_eq!(receiver_slot("rx16"), Ok(SLOTS.len() - 1));
+        assert_eq!(fold_slot("rx16"), Ok(SLOTS.len() - 1));
+        assert_eq!(fold_slot("rx9"), Ok(11));
     }
 
     /// Tests only rejected requests. An accepted request saves ams81.json beside the live log.
