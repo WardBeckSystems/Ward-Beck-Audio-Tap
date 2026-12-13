@@ -15,7 +15,7 @@
 //! - `<source>.Gated` (M467)
 //! - `<source>.EchoFree` (AEC-1), `<source>.Transaural` (CTC-1)
 //! - `<source>.Trimmed` (M425), `<source>.Faded` (M807), `<source>.Delayed` (M423), `<source>.FeedbackFree` (M401F)
-//! - `<source>.PeakLimited` (M466P, the look-ahead true peak limiter of the LEVEL rack), `<source>.Compensated` (M417)
+//! - `<source>.PeakLimited` (M466P, the look-ahead true peak limiter of the LEVEL rack), `<source>.Leveled` (M406L), `<source>.Compensated` (M417)
 //!
 //! A module can take the flow of another module, so modules make a chain. The dynamics are linked: one detector
 //! reads all channels.
@@ -75,6 +75,7 @@ fn word(model: &str) -> &'static str {
         "M423" => "Delayed",
         "M401F" => "FeedbackFree",
         "M466P" => "PeakLimited",
+        "M406L" => "Leveled",
         "M417" => "Compensated",
         _ => "Equalized",
     }

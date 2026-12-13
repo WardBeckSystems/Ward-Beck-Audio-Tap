@@ -73,6 +73,11 @@ fn known(model: &str, key: &str) -> Option<Known> {
         ("M466P", "release_ms") => Num("RELEASE", 10.0, 1000.0, "ms", 1.0),
         ("M466P", "drive_db") => Num("DRIVE", 0.0, 20.0, "dB", 0.5),
         ("M466P", "link") => Bool("LINK"),
+        ("M406L", "target_lufs") => Num("TARGET", -24.0, -16.0, "LUFS", 0.5),
+        ("M406L", "max_gain_db") => Num("MAX GAIN", 0.0, 15.0, "dB", 0.5),
+        ("M406L", "rise_s") => Num("RISE", 1.0, 30.0, "s", 0.5),
+        ("M406L", "fall_s") => Num("FALL", 1.0, 30.0, "s", 0.5),
+        ("M406L", "gate_lufs") => Num("GATE", -70.0, -30.0, "LUFS", 1.0),
         _ => return None,
     })
 }
