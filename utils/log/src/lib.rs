@@ -122,11 +122,11 @@ pub fn log(level: Level, area: &str, msg: &str) {
         println!("{line}");
     }
     let mut s = sink().lock().unwrap_or_else(|p| p.into_inner());
-    s.seq += 1;
-    let seq = s.seq;
-    s.tail.push_back((seq, line.clone()));
-    while s.tail.len() > TAIL {
-        s.tail.pop_front();
+    // A follower (follow_file) puts the lines of the file into the tail, its own lines too.
+    if !FOLLOW.load(std::sync::atomic::Ordering::Acquire) {
+        push_tail(&mut s, line.clone());
+    } else {
+        shared_file_check(&mut s);
     }
     if s.written > ROTATE_BYTES {
         let rotated = s.path.with_extension("log.1");
@@ -138,6 +138,84 @@ pub fn log(level: Level, area: &str, msg: &str) {
         let _ = writeln!(f, "{line}");
         s.written += line.len() as u64 + 1;
     }
+}
+
+/// Puts one line in the tail with the next sequence number. Why: log() and the follower fill the tail.
+fn push_tail(s: &mut Sink, line: String) {
+    s.seq += 1;
+    let seq = s.seq;
+    s.tail.push_back((seq, line));
+    while s.tail.len() > TAIL {
+        s.tail.pop_front();
+    }
+}
+
+/// True when this process reads its tail from the log file (follow_file). Why: log() then does not add its lines twice.
+static FOLLOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Keeps this process on the shared file when several processes write it: its size counts the lines of all of them,
+/// and after another process rotated the file, this one opens the new file (max. one look each second).
+///
+/// Why: in a Tap of one process per rack (Ward-Beck-Audio-Tap docs/PROCESSES.md) every rack appends to one tap.log.
+/// The file must rotate at 5 MB in all, and no rack must keep writing into tap.log.1.
+fn shared_file_check(s: &mut Sink) {
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    {
+        let mut l = LAST.lock().unwrap_or_else(|p| p.into_inner());
+        if l.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
+            return;
+        }
+        *l = Some(Instant::now());
+    }
+    let on_disk = fs::metadata(&s.path).map(|m| m.len()).ok();
+    let mine = s.file.as_ref().and_then(|f| f.metadata().ok()).map(|m| m.len());
+    match (on_disk, mine) {
+        // Another process rotated the file: the path is a new, shorter file.
+        (None, _) | (Some(_), None) => s.file = OpenOptions::new().create(true).append(true).open(&s.path).ok(),
+        (Some(d), Some(m)) if d < m => s.file = OpenOptions::new().create(true).append(true).open(&s.path).ok(),
+        _ => {}
+    }
+    s.written = fs::metadata(&s.path).map(|m| m.len()).unwrap_or(s.written);
+}
+
+/// Fills the tail of this process from the log file (each 250 ms), so that /api/log and recent_problems show the lines
+/// of every process that writes the file. It starts at the end of the file. A second call does nothing.
+///
+/// Why: in a Tap of one process per rack (Ward-Beck-Audio-Tap docs/PROCESSES.md) each rack writes the one file, and
+/// the rack that serves /api/log must show the lines of all racks, in the order of the file.
+pub fn follow_file() {
+    if FOLLOW.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        return;
+    }
+    let path = sink().lock().unwrap_or_else(|p| p.into_inner()).path.clone();
+    let _ = std::thread::Builder::new().name("log-follow".into()).spawn(move || {
+        use std::io::{Read, Seek, SeekFrom};
+        let mut at = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        let mut part = String::new();
+        loop {
+            std::thread::sleep(Duration::from_millis(250));
+            let len = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+            if len < at {
+                at = 0; // rotated
+                part.clear();
+            }
+            if len == at {
+                continue;
+            }
+            let Ok(mut f) = File::open(&path) else { continue };
+            let mut buf = Vec::new();
+            if f.seek(SeekFrom::Start(at)).is_err() || f.take(len - at).read_to_end(&mut buf).is_err() {
+                continue;
+            }
+            at += buf.len() as u64;
+            part.push_str(&String::from_utf8_lossy(&buf));
+            let mut s = sink().lock().unwrap_or_else(|p| p.into_inner());
+            while let Some(i) = part.find('\n') {
+                let line: String = part.drain(..=i).collect();
+                push_tail(&mut s, line.trim_end().to_string());
+            }
+        }
+    });
 }
 
 /// Logs max. one time in each `every` for the same key. Why: a poll that fails must not fill the file.

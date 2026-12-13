@@ -109,10 +109,47 @@ pub fn provide(p: Provider) {
     }
 }
 
-/// Gives the hop of `flow`, from the application that makes it. Why: `chain` walks the path with it.
+/// Gives the hop of `flow`, from the application that makes it: a lookup of this process, else the process that
+/// makes the flow (process.rs). Why: `chain` walks the path with it, also through the racks of other processes.
 pub fn hop(flow: &str) -> Option<Hop> {
+    local_hop(flow).or_else(|| crate::process::remote_hop(flow))
+}
+
+/// Gives the hop of `flow` from the lookups of this process only. Why: the host answers another rack's question
+/// with it, and must not ask the other racks again.
+pub fn local_hop(flow: &str) -> Option<Hop> {
     let v = PROVIDERS.lock().unwrap_or_else(|e| e.into_inner()).clone();
     v.iter().find_map(|p| p(flow))
+}
+
+impl Hop {
+    /// Gives the hop as JSON: `{inputs: [{flow} | {origin}], steps, idle}`. Why: a hop goes between processes.
+    pub fn json(&self) -> serde_json::Value {
+        let inputs: Vec<serde_json::Value> = self
+            .inputs
+            .iter()
+            .map(|i| match i {
+                Input::Flow(f) => serde_json::json!({"flow": f}),
+                Input::Origin(o) => serde_json::json!({"origin": o}),
+            })
+            .collect();
+        serde_json::json!({"inputs": inputs, "steps": self.steps, "idle": self.idle})
+    }
+    /// Makes a hop from its JSON (`json`). None when it is not a hop. Why: the process that asked reads it.
+    pub fn from_json(v: &serde_json::Value) -> Option<Hop> {
+        let inputs = v.get("inputs")?.as_array()?;
+        let mut h = Hop::new();
+        for i in inputs {
+            match (i.get("flow").and_then(|x| x.as_str()), i.get("origin").and_then(|x| x.as_str())) {
+                (Some(f), _) => h.inputs.push(Input::Flow(f.to_string())),
+                (_, Some(o)) => h.inputs.push(Input::Origin(o.to_string())),
+                _ => {}
+            }
+        }
+        h.steps = v.get("steps").and_then(|s| s.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+        h.idle = v.get("idle").and_then(|b| b.as_bool()).unwrap_or(false);
+        Some(h)
+    }
 }
 
 /// The maximum depth that `chain` follows. Why: a path has few hops. This limit only stops a runaway path.

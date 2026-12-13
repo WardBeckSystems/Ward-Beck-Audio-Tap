@@ -1,0 +1,46 @@
+# The racks of the Tap: which plugin runs in which process when the Tap runs one process per rack
+# (WBS_PROCESSES=racks, docs/PROCESSES.md). build.rs reads this file. The host source never names a plugin.
+#
+# Why: a crash or an overload stays in its rack. The plugins that share a service in memory (plugin/src/services.rs)
+# with audio or with a lock are in one rack; the other couplings go between the processes (docs/PROCESSES.md §3).
+#
+# Format: `<rack> = ["<crate>", …]` (one rack each line, or an array over more lines). The order of the racks is the
+# start order. A plugin crate of host/Cargo.toml that no rack names goes into the first rack (core), where most
+# services are, so that a new module works the same as in one process until it gets its own rack.
+#
+# `master` names the rack that holds the parameter registry, its change log (REWINDLE) and the plugin catalogue
+# (/api/params, /api/params/history, /api/plugins). Why: one registry for the whole Tap, beside the protocols and
+# control surfaces that read it all the time (IS-07, IS-12, ST 2138, SNMP, Ember+, RPC, LOGIC, Stream Deck, MIDI).
+
+master = "control"
+
+# ENGINE: the MXL engine and generators, the TAP buses, receivers and inserts, the router, sound cards, AoIP (SAP,
+# SIP, PTP), the AES67 and GStreamer transmitters, discovery and NMOS. Why one rack: they call each other's services
+# with audio (read_planar, inserts in place) and pipes, many times each second.
+core = ["wbs-mxl-app", "wbs-mxl-sdk", "wbs-patchbay", "wbs-receivers", "wbs-inserts", "wbs-router", "wbs-hardware",
+        "wbs-headphones", "wbs-aoip", "wbs-ipmxl", "wbs-aes67", "wbs-ntp", "wbs-nmos", "wbs-cbc", "wbs-pipeline",
+        "wbs-discovery", "wbs-listen", "wbs-setup", "wbs-watermark-app", "wbs-bpm"]
+# PROCESSING + EFFECTS: the FILTERS / COMPRESSOR insert racks, PREMIX and the CLD.
+processing = ["wbs-racks", "wbs-premix", "wbs-cld"]
+# AUTOFADER: the P160 rack (five POD16 + the fader side modules).
+autofader = ["wbs-pods"]
+# MIXERS: the fader strips and the A566 automixer.
+mixers = ["wbs-faders", "wbs-a566"]
+# PLACEMENT: STAGE and the venues (PLACES / SPORTS).
+placement = ["wbs-stage", "wbs-venues"]
+# INTERCOM: COMS and the MICROCOM III.
+intercom = ["wbs-coms", "wbs-microcom"]
+# TIMING: LTC, the UP/DOWN TIMER and SPROCKETS.
+timing = ["wbs-ltc", "wbs-timer", "wbs-sprockets"]
+# TONES ▸ CARTS: the cart library and the PL400 players.
+carts = ["wbs-carts"]
+# INPUTS / OUTPUTS of the page and the room: the browser receiver, mic and headphone monitor, Bluetooth, NDI.
+io = ["wbs-browser", "wbs-bluetooth", "wbs-ndi"]
+# DISTRIBUTION: the DAs and the ANC generator / receiver (ST 2110-40).
+streams = ["wbs-dist", "wbs-anc"]
+# CONTROL + the protocols: STATEBASE, LOGIC, Stream Deck, MIDI, RPC, NMOS IS-04/05/07/12, BCP-008, ST 2138, SNMP,
+# Ember+. Why one rack: all read the parameter registry and the tallies (utils/tally) in memory.
+control = ["wbs-statebase", "wbs-logic", "wbs-streamdeck", "wbs-midi", "wbs-rpc", "wbs-is04", "wbs-is05", "wbs-is07",
+           "wbs-is12", "wbs-bcp008", "wbs-st2138", "wbs-snmp", "wbs-ember"]
+# SYSTEM: CM444 COMPUTER, the diagnostics and log, the MXL DOMAIN EXPLORER, the site self-update.
+system = ["wbs-computer", "wbs-diagnostics", "wbs-mxl-explorer", "wbs-siteupdate"]

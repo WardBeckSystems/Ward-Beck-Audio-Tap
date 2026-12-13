@@ -19,6 +19,8 @@ wbs-log.workspace = true
 wbs-common.workspace = true
 wbs-pyshim.workspace = true
 wbs-plugin.workspace = true
+# the MXL ring format: a rack without the engine finds the flows of the other racks in shared memory (src/racks/shm.rs)
+wbs-mxl.workspace = true
 # --- the plugins, in the order they plug in (build.rs: each crate with a plug() is called in this order) ---
 wbs-mxl-app.workspace = true
 wbs-mxl-sdk.workspace = true
@@ -81,6 +83,10 @@ wbs-diagnostics.workspace = true
 wbs-setup.workspace = true
 # the site self-update with the user's OK (Tap #16)
 wbs-siteupdate.workspace = true
+
+# prctl (the children of the supervisor stop with it), kill, sysconf (src/racks)
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
 
 [features]
 # Vendor names for PTP clocks (see apps/aoip).

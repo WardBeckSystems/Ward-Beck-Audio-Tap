@@ -17,7 +17,11 @@
 //!
 //! Environment: WBS_PROFILE, WBS_CONFIG (tap.json in a different folder), WBS_PORT, WBS_SHM_BASE, WBS_LAUNCH_URL,
 //! WBS_NO_BROWSER, WBS_DRY_RUN (see apps/patchbay), WBS_IDLE_SECS (wbs_common::demand),
-//! WBS_HTTP_WORKERS / WBS_HTTP_STREAMS (server.rs).
+//! WBS_HTTP_WORKERS / WBS_HTTP_STREAMS (server.rs), WBS_PROCESSES=racks|one (crate::racks, docs/PROCESSES.md).
+//!
+//! Processes: with WBS_PROCESSES=racks (the default on Linux) this process is the supervisor: it owns the port and
+//! starts one child of this binary for each rack (`--rack <name>`, crate::racks). With `one` (the default on
+//! Windows and macOS, and for --check / --abandon) the whole Tap runs in this process, as before.
 //!
 //! The port answers first. The applications start after it, in the background (XTM #36).
 //!
@@ -30,6 +34,7 @@ use std::time::Duration;
 
 mod guard;
 mod http;
+mod racks;
 mod panels;
 mod server;
 mod site;
@@ -41,10 +46,12 @@ mod tap_page;
 use wbs_common as util;
 use wbs_plugin::services;
 
-/// Plugs in each plugin. The list is the host's [dependencies]: build.rs finds the `plug()` of each one.
+/// Plugs in each plugin. The list is the host's [dependencies]: build.rs finds the `plug()` of each one. Each call
+/// asks crate::racks::plugs first: all plugins in one process, those of its rack in a rack, none in the supervisor.
 ///
-/// Why: a module goes into the Tap, or out of it, in one place: its line in Cargo.toml. The order is the start-up
-/// order. The patchbay makes the WBS buses before discovery, the AoIP listener and the AES67 transmitters start.
+/// Why: a module goes into the Tap, or out of it, in one place: its line in Cargo.toml (its rack: host/racks.toml).
+/// The order is the start-up order. The patchbay makes the WBS buses before discovery, the AoIP listener and the
+/// AES67 transmitters start.
 fn plug_all() {
     include!(concat!(env!("OUT_DIR"), "/plug_all.rs"));
 }
@@ -113,9 +120,7 @@ fn install_signal_handlers() {
     }
     wbs_common::spawn_named("signals", move || loop {
         if hit.load(Ordering::SeqCst) {
-            util::shutdown_flag().store(true, Ordering::SeqCst);
-            services::patchbay().abandon_ship();
-            exit(0);
+            stop_and_exit();
         }
         std::thread::sleep(Duration::from_millis(200));
     });
@@ -136,11 +141,24 @@ fn install_signal_handlers() {
     };
     wbs_common::spawn_named("signals", move || {
         if signals.forever().next().is_some() {
-            util::shutdown_flag().store(true, Ordering::SeqCst);
-            services::patchbay().abandon_ship();
-            exit(0);
+            stop_and_exit();
         }
     });
+}
+
+/// Stops the Tap and exits 0: the supervisor stops each rack (each removes its own sinks and routes), a rack or the
+/// one process abandons ship itself. Why: a stop of the service must leave no process and no WBS sink behind.
+fn stop_and_exit() -> ! {
+    if racks::rack().is_some() {
+        racks::child::stop();
+    }
+    util::shutdown_flag().store(true, Ordering::SeqCst);
+    if racks::is_supervisor() {
+        racks::supervisor::stop_all();
+    } else {
+        services::patchbay().abandon_ship();
+    }
+    exit(0)
 }
 
 /// Reads the options, plugs in the plugins, binds the port and serves HTTP until the Tap stops.
@@ -150,6 +168,11 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let has = |names: &[&str]| args.iter().any(|a| names.contains(&a.as_str()));
 
+    // The process mode first: plug_all asks it for each plugin (crate::racks).
+    let mode = racks::init(&args);
+    if let racks::Mode::Rack(r) = &mode {
+        racks::child::prepare(r);
+    }
     // The install profile is first, because the plugins read its gates when they start.
     util::profile::init(&args);
     // The site (an XTM dist/) that the port serves, if there is one.
@@ -169,11 +192,27 @@ fn main() {
     }
 
     install_signal_handlers();
+    // A rack: its stand-ins and finders after the plug-in, then its private port. It never opens a browser.
+    if let racks::Mode::Rack(r) = &mode {
+        racks::child::after_plug(r);
+        wbs_plugin::boot_all();
+        wbs_common::spawn_named("log-summary", wbs_log::client_summary_loop);
+        let names: Vec<&str> = wbs_plugin::plugins().iter().map(|p| p.name()).collect();
+        wbs_log::info("start", &format!("rack {r} (pid {}): plugins: {}", std::process::id(), names.join(" ")));
+        wbs_common::demand::enable();
+        racks::child::serve(r);
+        services::patchbay().abandon_ship();
+        return;
+    }
     // The start-up text of each plugin (the banner of the diagnostics).
     wbs_plugin::boot_all();
     wbs_common::spawn_named("log-summary", wbs_log::client_summary_loop);
     let names: Vec<&str> = wbs_plugin::plugins().iter().map(|p| p.name()).collect();
-    wbs_log::info("start", &format!("plugins: {}", names.join(" ")));
+    if racks::is_supervisor() {
+        wbs_log::info("start", &format!("supervisor (pid {}): one process for each rack: {}", std::process::id(), racks::plan::racks().join(" ")));
+    } else {
+        wbs_log::info("start", &format!("plugins: {}", names.join(" ")));
+    }
     // Work only while something needs the Tap (a page, a LOGIC program, a transmitter on). WBS_IDLE_SECS=0 disables this.
     wbs_common::demand::enable();
 
@@ -200,8 +239,14 @@ fn main() {
             exit(1);
         }
     };
-    // The port answers now. The applications start behind it. A route waits on the state lock until they have started.
-    wbs_common::spawn_named("start-all", wbs_plugin::start_all);
+    // The port answers now. The applications start behind it: here (one process), or in one child for each rack.
+    // A route waits on the state lock until they have started.
+    if racks::is_supervisor() {
+        racks::supervisor::start(&args);
+        wbs_common::spawn_named("racks-pulse", racks::forward::pulse);
+    } else {
+        wbs_common::spawn_named("start-all", wbs_plugin::start_all);
+    }
     println!(
         "[WARD BECK TAP] HTML Router & Multi-Source VU Bridge running at: http://127.0.0.1:{}",
         util::port()
@@ -209,5 +254,8 @@ fn main() {
     println!("[WARD BECK TAP] Live VU meters & MXL Continuous Ring Buffers active. Signal Tap online.");
     http::serve_panels();
     http::serve(server);
+    if racks::is_supervisor() {
+        racks::supervisor::stop_all();
+    }
     services::patchbay().abandon_ship();
 }

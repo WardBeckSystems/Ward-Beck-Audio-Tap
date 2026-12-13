@@ -1,0 +1,365 @@
+// Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+//! The supervisor's routes: each request of a page goes to the rack that owns it, the streams go through as a tunnel,
+//! and the racks reach each other through /__rack/.
+//!
+//! Why a separate file: the forwarding is the one job of the supervisor's port. http.rs keeps the guard, the site
+//! files and the flow stream, and calls this file for the rest.
+//!
+//! - A page request → the owner (table.rs) → if it answers UNROUTED, the next rack, as the registry asks the next
+//!   plugin in one process. The answer goes back with the supervisor's CORS headers.
+//! - The meter stream, the ingest and the egress WebSockets → a byte tunnel to the owner (client::tunnel).
+//! - /__rack/… (only with the shared secret): a rack asks for a route, a hop, a service or another rack.
+//! - The pulse (each 1 s): a page that wants the Tap, or a hold in any rack, wakes all racks (wbs_common::demand).
+//! - A POST that changed a module in another rack tells the master rack, so the change log names its client.
+
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{sync_channel, SyncSender};
+use std::sync::OnceLock;
+use std::time::Duration;
+
+use super::client::{self, Resp};
+use super::{plan, table, REMOTE, TOKEN, UNROUTED};
+use crate::server::{self, Conn, Next, Req, StreamSlot};
+use wbs_plugin::Reply;
+
+/// The longest wait for a rack's answer (a STATEBASE long poll holds 30 s). Why: a slow route must still answer.
+const ANSWER: Duration = Duration::from_secs(65);
+
+/// The time of the last API request of a page (ms since the start, 0 = none). Why: the pulse wakes the racks.
+static LAST_WANT: AtomicU64 = AtomicU64::new(0);
+/// True when a page checked in since the last pulse (the patchbay's idle watchdog). Why: the pulse passes it on.
+static CHECKIN: AtomicBool = AtomicBool::new(false);
+
+/// Gives the ms since the start of the supervisor. Why: LAST_WANT counts in it.
+fn now_ms() -> u64 {
+    static T0: OnceLock<std::time::Instant> = OnceLock::new();
+    T0.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64 + 1
+}
+
+/// Notes an API request of a page (and its check-in). Why: http.rs calls it; the pulse reads it.
+pub fn mark_want(checkin: bool) {
+    LAST_WANT.store(now_ms(), Ordering::Release);
+    if checkin {
+        CHECKIN.store(true, Ordering::Release);
+    }
+}
+
+/// Gives the headers of a page request to pass to a rack: all but the transport and the internal ones, plus the
+/// page's address. Why: the rack logs and checks the page (Origin, X-WBS-Client, Sec-Fetch-Mode) as in one process.
+fn pass_headers(rq: &Req) -> Vec<(String, String)> {
+    let skip = ["host", "connection", "content-length", "transfer-encoding", "keep-alive", TOKEN, REMOTE];
+    let mut h: Vec<(String, String)> = rq.headers.iter().filter(|(k, _)| !skip.iter().any(|s| k.eq_ignore_ascii_case(s))).cloned().collect();
+    if let Some(a) = rq.remote {
+        h.push((REMOTE.into(), a.to_string()));
+    }
+    h
+}
+
+/// Sends one request to the rack `rack`. Err when the rack does not run or does not answer. Why: all forwards.
+pub fn send_to(rack: &str, method: &str, target: &str, headers: &[(String, String)], body: &[u8]) -> Result<Resp, String> {
+    let addr = table::addr(rack).ok_or_else(|| format!("rack {rack} is not running"))?;
+    client::request(addr, method, target, headers, body, ANSWER)
+}
+
+/// Gives the answer of the rack that owns `path`: the learned owner, else the racks that claim it (best first), else
+/// each other rack in the plan's order; never the rack `exclude`. A rack that answers UNROUTED passes. None: no rack
+/// owns it. An owner that is down (restarting) gives 503.
+///
+/// Why: the catalogues can miss or overclaim a route; the asking order makes the first answer the right one, and the
+/// learned owner makes the next request direct.
+pub fn resolve(method: &str, target: &str, path: &str, headers: &[(String, String)], body: &[u8], exclude: Option<&str>, probe: bool) -> Option<Resp> {
+    let all = plan::racks();
+    let ranked = table::ranked(path);
+    let mut order: Vec<&'static str> = match table::learned_owner(path) {
+        Some(Some(r)) => vec![r],
+        Some(None) => Vec::new(),
+        None => Vec::new(),
+    };
+    let known_none = matches!(table::learned_owner(path), Some(None));
+    if !known_none {
+        let rest: &[&'static str] = if probe { &all } else { &[] };
+        for r in ranked.iter().chain(rest.iter()) {
+            if !order.contains(r) {
+                order.push(r);
+            }
+        }
+    }
+    order.retain(|r| Some(*r) != exclude);
+    for (i, rack) in order.iter().enumerate() {
+        match send_to(rack, method, target, headers, body) {
+            Ok(r) if r.header(UNROUTED).is_some() => continue,
+            Ok(r) => {
+                table::learn(path, Some(rack));
+                return Some(r);
+            }
+            // The first owner is down: the page tries again soon (the rack restarts).
+            Err(e) if i == 0 && ranked.first() == Some(rack) => {
+                wbs_log::log_limited(wbs_log::Level::Warn, "processes", &format!("down:{rack}"), Duration::from_secs(10), &format!("{method} {path}: {e}"));
+                return Some(Resp { status: 503, headers: vec![("Retry-After".into(), "2".into())], body: Vec::new() });
+            }
+            Err(_) => continue,
+        }
+    }
+    if probe && order.len() + exclude.iter().count() >= all.len() {
+        table::learn(path, None);
+    }
+    None
+}
+
+/// Turns a rack's answer into the supervisor's reply: its status, its Content-Type and other headers, its body; the
+/// transport, CORS and internal headers go (http::send adds the supervisor's own CORS). Why: the page sees one Tap.
+pub fn to_reply(r: Resp) -> Reply {
+    let drop = ["content-length", "connection", "keep-alive", "vary", UNROUTED, "x-wbs-error"];
+    let headers = r.headers.into_iter().filter(|(k, _)| !drop.iter().any(|d| k.eq_ignore_ascii_case(d)) && !k.to_ascii_lowercase().starts_with("access-control-")).collect();
+    Reply::Raw(r.status, headers, r.body)
+}
+
+/// Answers a page's GET or POST through the rack that owns it. None: no rack owns the path. Why: http.rs calls it
+/// for each route that is not the supervisor's own. A POST that changed a module in another rack tells the master.
+pub fn page(rq: &Req, path: &str, query: &str, body: &[u8]) -> Option<Reply> {
+    let target = if query.is_empty() { path.to_string() } else { format!("{path}?{query}") };
+    let headers = pass_headers(rq);
+    let r = resolve(&rq.method, &target, path, &headers, body, None, true)?;
+    if rq.method == "POST" && r.status < 400 {
+        after_post(path, &client_of(rq), body);
+    }
+    Some(to_reply(r))
+}
+
+/// Answers a GET through the rack that owns it, as a page GET without headers (`probe`: ask every rack when no
+/// catalogue names the path). Why: http.rs asks it for each GET that is not the supervisor's own, and the flow
+/// stream (stream.rs) for each wanted target: the flow joins the answers of all racks into one stream.
+pub fn get(path: &str, query: &str, probe: bool) -> Option<Reply> {
+    let target = if query.is_empty() { path.to_string() } else { format!("{path}?{query}") };
+    resolve("GET", &target, path, &[], b"", None, probe).map(to_reply)
+}
+
+/// Gives the client of a page request: its X-WBS-Client (max. 64 characters), else its address (as http.rs does).
+/// Why: the master's change log names the client of each change.
+fn client_of(rq: &Req) -> String {
+    rq.header("X-WBS-Client").map(str::trim).filter(|c| !c.is_empty()).map(|c| c.chars().filter(|x| !x.is_control()).take(64).collect()).unwrap_or_else(|| rq.remote.map(|a| a.ip().to_string()).unwrap_or_else(|| "tap".into()))
+}
+
+/// The work after a page POST that a rack took: the master rack hears of the change (the change log), and a new
+/// profile or TEST MODE goes to every rack. Done on one thread, so the page does not wait.
+/// Why: in one process the registry heard each POST; the profile was one state for all plugins.
+fn after_post(path: &str, client: &str, body: &[u8]) {
+    static TX: OnceLock<SyncSender<(String, String, Vec<u8>)>> = OnceLock::new();
+    let tx = TX.get_or_init(|| {
+        let (tx, rx) = sync_channel::<(String, String, Vec<u8>)>(256);
+        wbs_common::spawn_named("racks-after-post", move || {
+            for (path, client, body) in rx {
+                if path == "/api/profile" {
+                    for rack in plan::racks() {
+                        let _ = send_to(rack, "POST", "/__rack/profile", &[], &body);
+                    }
+                    super::child::apply_profile(&body);
+                }
+                let b = serde_json::json!({"path": path, "client": client}).to_string();
+                let _ = send_to(plan::MASTER, "POST", "/__rack/touched", &[], b.as_bytes());
+            }
+        });
+        tx
+    });
+    let _ = tx.try_send((path.to_string(), client.to_string(), body.to_vec()));
+}
+
+/// Moves a page's stream (SSE, WebSocket) to its own thread and joins it to the rack `rack`. Why: the streams go
+/// byte for byte; the rack answers the head (its own CORS, from the page's Origin, the same guard rules).
+pub fn tunnel(conn: &mut Conn, rq: Req, rack: &str) -> Next {
+    let Some(addr) = table::addr(rack) else {
+        let ok = server::respond(conn, rq.http11, false, 503, &[("Retry-After".into(), "2".into())], b"");
+        return if ok { Next::Keep } else { Next::Close };
+    };
+    let Some(slot) = StreamSlot::take() else {
+        let _ = server::respond(conn, rq.http11, false, 503, &[("Retry-After".into(), "2".into())], b"");
+        return Next::Close;
+    };
+    let mut head = format!("{} {} HTTP/1.1\r\n{TOKEN}: {}\r\n", rq.method, rq.url, super::token());
+    for (k, v) in pass_headers(&rq) {
+        head.push_str(&format!("{k}: {v}\r\n"));
+    }
+    head.push_str("Host: 127.0.0.1\r\n");
+    if let Some(u) = rq.header("Connection") {
+        head.push_str(&format!("Connection: {u}\r\n"));
+    }
+    head.push_str("\r\n");
+    let Ok(stream) = conn.stream.try_clone() else { return Next::Close };
+    let rest = std::mem::take(&mut conn.buf);
+    let spawned = std::thread::Builder::new().name("http-stream".into()).spawn(move || {
+        let _slot = slot;
+        client::tunnel(addr, &head, &rest, stream);
+    });
+    if spawned.is_err() {
+        return Next::Close;
+    }
+    Next::Gone
+}
+
+/// Writes a rack's answer, as it is, to a rack that asked through /__rack/. Why: the internal routes relay answers.
+fn relay(conn: &mut Conn, rq: &Req, r: Resp) -> Next {
+    let headers: Vec<(String, String)> = r.headers.into_iter().filter(|(k, _)| !["content-length", "connection"].iter().any(|d| k.eq_ignore_ascii_case(d))).collect();
+    if server::respond(conn, rq.http11, rq.keep_alive(), r.status, &headers, &r.body) {
+        Next::Keep
+    } else {
+        Next::Close
+    }
+}
+
+/// Writes a JSON answer to a rack. Why: the internal routes of the supervisor answer JSON.
+fn json(conn: &mut Conn, rq: &Req, status: u16, v: &serde_json::Value) -> Next {
+    let h = [("Content-Type".to_string(), "application/json".to_string())];
+    if server::respond(conn, rq.http11, rq.keep_alive(), status, &h, v.to_string().as_bytes()) {
+        Next::Keep
+    } else {
+        Next::Close
+    }
+}
+
+/// Serves /__rack/… on the supervisor's port: only for a request with the shared secret (else 404, as if it were
+/// not there). Why: the racks reach the table, the routes, the hops and the services of the other racks here.
+///
+/// - GET  /__rack/table                    the racks, their plugins, endpoints and services
+/// - POST /__rack/route                    a route that no plugin of the asking rack owns (X-WBS-Method, X-WBS-Target)
+/// - ANY  /__rack/to/<rack>/<what>         to /__rack/<what> of that rack (a stand-in plugin's call, devices, params)
+/// - GET  /__rack/hop?flow=                the hop of a flow that another rack makes
+/// - POST /__rack/svc                      a call of a service that another rack provides ({svc, m, a})
+pub fn internal(conn: &mut Conn, rq: Req, path: &str, query: &str) -> Next {
+    if !super::trusted(&rq) {
+        return if server::respond(conn, rq.http11, rq.keep_alive(), 404, &[], b"") { Next::Keep } else { Next::Close };
+    }
+    let from = rq.header("X-WBS-Rack-From").map(str::to_string);
+    let x = |k: &str| rq.header(k).map(str::to_string).unwrap_or_default();
+    match path {
+        "/__rack/table" => json(conn, &rq, 200, &table::json()),
+        "/__rack/route" => {
+            let (method, target) = (x("X-WBS-Method"), x("X-WBS-Target"));
+            let p = target.split('?').next().unwrap_or("").to_string();
+            let post = method != "GET";
+            let headers = vec![("X-WBS-Method".to_string(), method), ("X-WBS-Target".to_string(), target), ("X-WBS-Client".to_string(), x("X-WBS-Client"))];
+            match resolve("POST", "/__rack/call", &p, &headers, &rq.body, from.as_deref(), true) {
+                Some(r) => {
+                    // A plugin of one rack changed a module of another (LOGIC sets a fader): the master's log hears it.
+                    if post && r.status < 400 && r.header("X-WBS-Error").is_none() && from.as_deref() != Some(plan::MASTER) {
+                        after_post(&p, &x("X-WBS-Client"), &rq.body);
+                    }
+                    relay(conn, &rq, r)
+                }
+                None => relay(conn, &rq, Resp { status: 404, headers: vec![(UNROUTED.into(), "1".into())], body: Vec::new() }),
+            }
+        }
+        "/__rack/hop" => {
+            let flow = wbs_plugin::reply::qs_first(query, "flow").unwrap_or_default();
+            json(conn, &rq, 200, &hop(&flow, from.as_deref()))
+        }
+        "/__rack/svc" => {
+            let v: serde_json::Value = serde_json::from_slice(&rq.body).unwrap_or_default();
+            let owner = table::service_owner(v["svc"].as_str().unwrap_or(""));
+            if Some(owner) == from.as_deref() {
+                return json(conn, &rq, 200, &serde_json::Value::Null);
+            }
+            match send_to(owner, "POST", "/__rack/svc", &[], &rq.body) {
+                Ok(r) => relay(conn, &rq, r),
+                Err(_) => json(conn, &rq, 503, &serde_json::Value::Null),
+            }
+        }
+        _ => match path.strip_prefix("/__rack/to/").and_then(|r| r.split_once('/')) {
+            Some((rack, what)) => {
+                let target = if query.is_empty() { format!("/__rack/{what}") } else { format!("/__rack/{what}?{query}") };
+                let headers: Vec<(String, String)> = rq.headers.iter().filter(|(k, _)| k.to_ascii_lowercase().starts_with("x-wbs-") && !k.eq_ignore_ascii_case(TOKEN)).cloned().collect();
+                match send_to(rack, &rq.method, &target, &headers, &rq.body) {
+                    Ok(r) => relay(conn, &rq, r),
+                    Err(_) => relay(conn, &rq, Resp { status: 503, headers: vec![("Retry-After".into(), "2".into())], body: Vec::new() }),
+                }
+            }
+            None => json(conn, &rq, 404, &serde_json::Value::Null),
+        },
+    }
+}
+
+/// Gives the hop of `flow` from the first other rack that makes it (the rack that answered last time first).
+/// Why: the signal path (wbs_plugin::path) walks through the racks of other processes.
+fn hop(flow: &str, from: Option<&str>) -> serde_json::Value {
+    static SEEN: OnceLock<std::sync::Mutex<std::collections::HashMap<String, &'static str>>> = OnceLock::new();
+    let seen = SEEN.get_or_init(Default::default);
+    let first = seen.lock().unwrap_or_else(|e| e.into_inner()).get(flow).copied();
+    let mut order: Vec<&'static str> = first.into_iter().collect();
+    order.extend(plan::racks().into_iter().filter(|r| Some(*r) != first));
+    let target = format!("/__rack/hop?flow={}", super::enc(flow));
+    for rack in order.into_iter().filter(|r| Some(*r) != from) {
+        if let Ok(r) = send_to(rack, "GET", &target, &[], b"") {
+            let v = r.json();
+            if !v.is_null() {
+                let mut s = seen.lock().unwrap_or_else(|e| e.into_inner());
+                if s.len() > 4096 {
+                    s.clear();
+                }
+                s.insert(flow.to_string(), rack);
+                return v;
+            }
+        }
+    }
+    serde_json::Value::Null
+}
+
+/// Runs the pulse each 1 s: each running rack gets `want` (a page wanted the Tap in the last 1.5 s, or a rack holds
+/// it awake) and `checkin` (a page checked in), and answers what holds it awake.
+///
+/// Why: in one process one demand gate served all plugins (wbs_common::demand, XTM #36). Now each rack has its own:
+/// the pulse keeps them as one, so a transmitter in the engine rack keeps the player of the carts rack awake.
+pub fn pulse() {
+    let mut held: Option<String> = None;
+    loop {
+        std::thread::sleep(Duration::from_secs(1));
+        if wbs_common::is_shutting_down() {
+            return;
+        }
+        let paged = now_ms().saturating_sub(LAST_WANT.load(Ordering::Acquire)) < 1500 && LAST_WANT.load(Ordering::Acquire) != 0;
+        let want = paged || held.is_some();
+        let checkin = CHECKIN.swap(false, Ordering::AcqRel);
+        let target = format!("/__rack/pulse?want={}&checkin={}", want as u8, checkin as u8);
+        let mut now_held = None;
+        for rack in plan::racks() {
+            if let Ok(r) = send_to(rack, "GET", &target, &[], b"") {
+                if let Some(h) = r.json()["held"].as_str() {
+                    now_held.get_or_insert_with(|| format!("{rack}: {h}"));
+                }
+            }
+        }
+        if now_held != held {
+            match &now_held {
+                Some(h) => wbs_log::info("processes", &format!("all racks awake: held by {h}")),
+                None => wbs_log::info("processes", "no rack holds the Tap awake"),
+            }
+        }
+        held = now_held;
+    }
+}
+
+/// Gives GET /api/processes: the mode, the supervisor and each rack with its pid, port, uptime, restarts, last exit,
+/// plugins, CPU %, memory and threads. In one process: the one process.
+///
+/// Why: CM444 COMPUTER and a person see which rack is busy, which one grew and which one restarted.
+pub fn processes() -> serde_json::Value {
+    let me = std::process::id();
+    let mut sup = super::procstat::of(me);
+    sup["pid"] = serde_json::json!(me);
+    if !super::is_supervisor() {
+        let names: Vec<&str> = wbs_plugin::plugins().iter().map(|p| p.name()).collect();
+        return serde_json::json!({"mode": "one", "supervisor": null, "racks": [{"name": "one", "pid": me, "plugins": names, "up": true, "stats": sup}]});
+    }
+    let racks: Vec<serde_json::Value> = table::all()
+        .iter()
+        .map(|r| {
+            serde_json::json!({
+                "name": r.name, "pid": r.pid, "port": r.port, "up": r.port.is_some(),
+                "up_s": r.started.map(|t| t.elapsed().as_secs()), "restarts": r.restarts,
+                "last_exit": r.last_exit.as_ref().map(|e| &e.0), "last_exit_at": r.last_exit.as_ref().map(|e| e.1),
+                "crates": plan::crates_of(r.name), "plugins": r.plugins.iter().map(|p| &p.0).collect::<Vec<_>>(),
+                "master": plan::is_master(r.name),
+                "stats": r.pid.map(super::procstat::of),
+            })
+        })
+        .collect();
+    serde_json::json!({"mode": "racks", "supervisor": sup, "racks": racks})
+}

@@ -98,7 +98,9 @@ fn the_host_names_no_plugin_in_its_source() {
     let all = crates();
     let plugins: Vec<String> = all.iter().filter(|(_, d)| is_plugin(d)).map(|(n, _)| n.replace('-', "_")).collect();
     let mut bad = Vec::new();
-    for f in ["main.rs", "http.rs", "server.rs", "guard.rs", "site.rs", "panels.rs", "sockets.rs", "stream.rs"] {
+    let racks = ["mod.rs", "plan.rs", "client.rs", "supervisor.rs", "table.rs", "forward.rs", "child.rs", "remote.rs", "proxy.rs", "shm.rs", "procstat.rs"].map(|f| format!("racks/{f}"));
+    let files = ["main.rs", "http.rs", "server.rs", "guard.rs", "site.rs", "panels.rs", "sockets.rs", "stream.rs"].map(String::from);
+    for f in files.iter().chain(racks.iter()) {
         let src = std::fs::read_to_string(root().join("host/src").join(f)).unwrap_or_default();
         for p in &plugins {
             if src.contains(&format!("{p}::")) || src.contains(&format!("use {p}")) {

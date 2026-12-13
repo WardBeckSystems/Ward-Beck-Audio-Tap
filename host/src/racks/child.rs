@@ -1,0 +1,260 @@
+// Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+//! One rack process: its set-up around the plug-in, its private port, and its /__rack/ routes for the supervisor
+//! and the other racks.
+//!
+//! Why a separate file: the rack's own side of the split is one job (remote.rs is its view of the other racks).
+//!
+//! - Before the plug-in (`prepare`): the rack's name and hooks for wbs_plugin, the registry's own routes only in
+//!   the master rack, the shared log tail, the life line (the end of stdin = the supervisor is gone: stop).
+//! - After the plug-in (`after_plug`): a finder for the MXL flows of other processes and stand-ins for the services
+//!   of other racks (only where no plugin of this rack filled the slot); in the master rack, the sync of the other
+//!   racks' plugins and parameters.
+//! - `serve`: a private 127.0.0.1 port (only with the shared secret, http.rs), then `WBS-RACK-READY <port>` on
+//!   stdout for the supervisor.
+
+use std::io::Read;
+use std::net::TcpListener;
+
+use super::{plan, proxy, remote, shm, UNROUTED};
+use crate::server::{self, Conn, Next, Req};
+use wbs_plugin::{services, Reply, RouteResult};
+
+/// Sets up the rack `rack` before its plugins plug in. Why: see the file comment.
+pub fn prepare(rack: &str) {
+    wbs_plugin::process::set_rack(rack);
+    if !plan::is_master(rack) {
+        wbs_plugin::drop_builtins();
+    }
+    wbs_plugin::process::provide_remote(remote::route);
+    wbs_plugin::process::provide_remote_hop(remote::hop);
+    // /api/log and the diagnostics show the lines of all racks (they all write the one file).
+    wbs_log::follow_file();
+    // The life line: the supervisor holds our stdin; its end means that the supervisor is gone (each OS).
+    wbs_common::spawn_named("rack-lifeline", || {
+        let mut sink = [0u8; 256];
+        let mut stdin = std::io::stdin();
+        while matches!(stdin.read(&mut sink), Ok(n) if n > 0) {}
+        mute_stdout();
+        wbs_log::info("processes", "the supervisor is gone: stop");
+        stop();
+    });
+}
+
+/// Tells if the supervisor that started this rack is gone (Unix: the parent changed; elsewhere: never known here,
+/// the life line tells). Why: a print to the supervisor's pipe after its end fails.
+pub fn orphaned() -> bool {
+    #[cfg(unix)]
+    {
+        let parent: Option<i32> = std::env::var("WBS_RACK_PARENT").ok().and_then(|p| p.parse().ok());
+        // SAFETY: getppid has no side effects.
+        parent.is_some_and(|p| unsafe { libc::getppid() } != p)
+    }
+    #[cfg(not(unix))]
+    {
+        false
+    }
+}
+
+/// Points stdout at the null device (Unix). Why: stdout is the supervisor's pipe; after the supervisor's end each
+/// println! of the stop (the patchbay's teardown) would panic on the broken pipe and leave the rack running.
+pub fn mute_stdout() {
+    #[cfg(unix)]
+    // SAFETY: open and dup2 on our own fds; fd 1 is replaced as a whole.
+    unsafe {
+        let null = libc::open(c"/dev/null".as_ptr(), libc::O_WRONLY);
+        if null >= 0 {
+            libc::dup2(null, 1);
+            libc::close(null);
+        }
+    }
+}
+
+/// Stops this rack: the shutdown flag, the patchbay's teardown (only the engine rack has a real one; a panic in it
+/// does not stop the exit), exit 0. Why: the life line and the signal handler (main.rs) end the rack the same way.
+pub fn stop() -> ! {
+    if orphaned() {
+        mute_stdout();
+    }
+    wbs_common::shutdown_flag().store(true, std::sync::atomic::Ordering::SeqCst);
+    let _ = std::panic::catch_unwind(|| services::patchbay().abandon_ship());
+    std::process::exit(0)
+}
+
+/// Finishes the set-up after the plug-in. Why: see the file comment.
+pub fn after_plug(rack: &str) {
+    shm::provide_home();
+    proxy::install();
+    if plan::is_master(rack) {
+        wbs_common::spawn_named("racks-master-sync", remote::master_sync);
+    }
+}
+
+/// Binds the private port, tells the supervisor, starts the plugins and serves until the rack stops.
+/// Why: main.rs calls it last in a rack process.
+pub fn serve(rack: &str) {
+    let listener = match TcpListener::bind(("127.0.0.1", 0)) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("[{rack}] OSError: {e}");
+            std::process::exit(1);
+        }
+    };
+    let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
+    wbs_common::spawn_named("start-all", wbs_plugin::start_all);
+    // The ready line is the only stdout line that the supervisor reads; print it in one write.
+    println!("WBS-RACK-READY {port}");
+    crate::http::serve(listener);
+}
+
+/// Gives the answer of this rack's own plugins (never a stand-in, never another rack) to GET `path`.
+/// Why: a rack answers the supervisor with what it owns; the supervisor asks the next rack after UNROUTED.
+pub fn local_get(path: &str, query: &str) -> Option<RouteResult> {
+    remote::locals().into_iter().find_map(|p| p.get(path, query))
+}
+
+/// Gives the answer of this rack's own plugins to POST `path`, and marks its parameters as changed.
+/// Why: see `local_get`; the registry must read a changed value at once (as wbs_plugin::route_post does).
+pub fn local_post(path: &str, body: &str) -> Option<RouteResult> {
+    let r = remote::locals().into_iter().find_map(|p| p.post(path, body));
+    if r.is_some() {
+        wbs_plugin::params::touched(path);
+    }
+    r
+}
+
+/// Gives the answer of this rack's own plugins to a binary POST. Why: the audio of a page (/api/ingest/…).
+pub fn local_post_bytes(path: &str, body: &[u8]) -> Option<RouteResult> {
+    remote::locals().into_iter().find_map(|p| p.post_bytes(path, body))
+}
+
+/// Gives the reply for a route that none of this rack's plugins owns: 404 with UNROUTED. Why: see `local_get`.
+pub fn unrouted() -> Reply {
+    Reply::Raw(404, vec![(UNROUTED.into(), "1".into())], Vec::new())
+}
+
+/// Writes a route result to the supervisor: the reply, or 500 with X-WBS-Error (one line) for a failed route.
+/// Why: a stand-in or a hook of another rack gets back the same Ok / Err as the plugin gave.
+fn write_result(conn: &mut Conn, rq: &Req, r: Option<RouteResult>) -> Next {
+    let (status, headers, body) = match r {
+        None => crate::http::reply_parts(unrouted()),
+        Some(Ok(reply)) => crate::http::reply_parts(reply),
+        Some(Err(e)) => (500, vec![("X-WBS-Error".to_string(), e.replace(['\r', '\n'], " ").chars().take(400).collect())], Vec::new()),
+    };
+    if server::respond(conn, rq.http11, rq.keep_alive(), status, &headers, &body) {
+        Next::Keep
+    } else {
+        Next::Close
+    }
+}
+
+/// Writes a JSON answer. Why: most /__rack/ routes answer JSON.
+fn json(conn: &mut Conn, rq: &Req, v: &serde_json::Value) -> Next {
+    write_result(conn, rq, Some(Ok(wbs_plugin::json_reply(v))))
+}
+
+/// Sets the profile and TEST MODE of this process from the body of a POST /api/profile that another rack saved.
+/// Why: in one process the profile was one state for all plugins; the supervisor sends each rack the change.
+pub fn apply_profile(body: &[u8]) {
+    let v: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
+    if let Some(p) = v["profile"].as_str().and_then(wbs_common::profile::Profile::parse) {
+        if p != wbs_common::profile::current() {
+            wbs_common::profile::set_unsaved(p);
+        }
+    }
+    if let Some(t) = v["test_mode"].as_bool() {
+        if t != wbs_common::profile::test_mode() {
+            wbs_common::profile::set_test_mode_unsaved(t);
+        }
+    }
+}
+
+/// Serves /__rack/… of this rack (http.rs checked the shared secret).
+///
+/// - GET  /__rack/catalogue          {rack, pid, plugins: [{name, endpoints}], services}
+/// - GET  /__rack/devices?plugin=    the devices of one plugin
+/// - POST /__rack/call               a route of one plugin (X-WBS-Plugin) or of any plugin of the rack, with
+///   X-WBS-Method GET|POST|BYTES, X-WBS-Target, X-WBS-Client
+/// - GET  /__rack/params?from=       {count, params}: the declared parameters from index `from`
+/// - GET  /__rack/hop?flow=          the hop of a flow of this rack, or null
+/// - POST /__rack/svc                a call of a service of this rack ({svc, m, a} → {r})
+/// - GET  /__rack/pulse?want=&checkin=  the demand pulse → {held}
+/// - POST /__rack/touched            {path, client}: a POST in another rack (the master's change log)
+/// - POST /__rack/profile            the new profile / TEST MODE
+///
+/// Why: the supervisor and the other racks reach this rack's plugins, services and state through these.
+pub fn internal(conn: &mut Conn, rq: Req, path: &str, query: &str) -> Next {
+    let q = |k: &str| wbs_plugin::reply::qs_first(query, k).unwrap_or_default();
+    let h = |k: &str| rq.header(k).unwrap_or("").to_string();
+    match path {
+        "/__rack/catalogue" => {
+            let plugins: Vec<serde_json::Value> = remote::locals()
+                .iter()
+                .map(|p| serde_json::json!({"name": p.name(), "endpoints": p.endpoints().iter().map(|e| serde_json::json!({"path": e.path, "get": e.get, "post": e.post})).collect::<Vec<_>>()}))
+                .collect();
+            json(conn, &rq, &serde_json::json!({"rack": super::rack(), "pid": std::process::id(), "plugins": plugins, "services": services::provided()}))
+        }
+        "/__rack/devices" => {
+            let name = q("plugin");
+            let d: Vec<serde_json::Value> = remote::locals().into_iter().find(|p| p.name() == name).map(|p| p.devices().iter().map(wbs_plugin::Device::json).collect()).unwrap_or_default();
+            json(conn, &rq, &serde_json::Value::Array(d))
+        }
+        "/__rack/call" => {
+            let (plugin, method, target, client) = (h("X-WBS-Plugin"), h("X-WBS-Method"), h("X-WBS-Target"), h("X-WBS-Client"));
+            let (p, qy) = target.split_once('?').unwrap_or((target.as_str(), ""));
+            let who = wbs_plugin::rewindle::Who::named(if client.is_empty() { "tap".to_string() } else { client });
+            let body = rq.body.clone();
+            let r = wbs_plugin::rewindle::as_client(who, || {
+                let text = || String::from_utf8_lossy(&body).into_owned();
+                if plugin.is_empty() {
+                    match method.as_str() {
+                        "GET" => local_get(p, qy),
+                        "POST" => local_post(p, &text()),
+                        "BYTES" => local_post_bytes(p, &body),
+                        _ => None,
+                    }
+                } else {
+                    let one = remote::locals().into_iter().find(|x| x.name() == plugin);
+                    let r = one.and_then(|x| match method.as_str() {
+                        "GET" => x.get(p, qy),
+                        "POST" => x.post(p, &text()),
+                        "BYTES" => x.post_bytes(p, &body),
+                        _ => None,
+                    });
+                    if r.is_some() && method == "POST" {
+                        wbs_plugin::params::touched(p);
+                    }
+                    r
+                }
+            });
+            write_result(conn, &rq, r)
+        }
+        "/__rack/params" => {
+            let (count, list) = wbs_plugin::params::declared_from(q("from").parse().unwrap_or(0));
+            json(conn, &rq, &serde_json::json!({"count": count, "params": list}))
+        }
+        "/__rack/hop" => json(conn, &rq, &wbs_plugin::path::local_hop(&q("flow")).map(|h| h.json()).unwrap_or(serde_json::Value::Null)),
+        "/__rack/svc" => json(conn, &rq, &proxy::dispatch(&rq.body)),
+        "/__rack/pulse" => {
+            if q("want") == "1" {
+                wbs_common::demand::want();
+            }
+            if q("checkin") == "1" {
+                services::patchbay().client_checkin();
+            }
+            json(conn, &rq, &serde_json::json!({"held": wbs_common::demand::held_by()}))
+        }
+        "/__rack/touched" => {
+            let v: serde_json::Value = serde_json::from_slice(&rq.body).unwrap_or_default();
+            if let Some(p) = v["path"].as_str() {
+                let who = wbs_plugin::rewindle::Who::named(v["client"].as_str().unwrap_or("tap"));
+                wbs_plugin::rewindle::as_client(who, || wbs_plugin::params::touched(p));
+            }
+            write_result(conn, &rq, Some(Ok(Reply::Empty(204))))
+        }
+        "/__rack/profile" => {
+            apply_profile(&rq.body);
+            write_result(conn, &rq, Some(Ok(Reply::Empty(204))))
+        }
+        _ => write_result(conn, &rq, None),
+    }
+}

@@ -97,17 +97,26 @@ pub fn split_target(target: &str) -> (String, String) {
 /// Writes `reply` with the CORS headers. Gives Keep when the connection can carry another request.
 /// Why: each route answers through it.
 pub(crate) fn send(conn: &mut Conn, rq: &Req, reply: Reply) -> Next {
-    let (status, mut headers, body): (u16, Vec<(String, String)>, Vec<u8>) = match reply {
-        Reply::Empty(s) => (s, vec![], Vec::new()),
-        Reply::Json(s, b) => (s, vec![("Content-Type".into(), "application/json".into())], b),
-        Reply::Html(h) => (200, vec![("Content-Type".into(), "text/html; charset=utf-8".into())], h.as_bytes().to_vec()),
-        Reply::Raw(s, h, b) => (s, h, b),
-    };
-    headers.extend(cors_for(rq));
+    let (status, mut headers, body) = reply_parts(reply);
+    // A rack answers only the supervisor, which adds its own CORS headers (crate::racks).
+    if crate::racks::rack().is_none() {
+        headers.extend(cors_for(rq));
+    }
     if server::respond(conn, rq.http11, rq.keep_alive(), status, &headers, &body) {
         Next::Keep
     } else {
         Next::Close
+    }
+}
+
+/// Gives the status, headers and body of a reply. Why: `send` writes them; a rack (crate::racks::child) writes them
+/// without CORS.
+pub(crate) fn reply_parts(reply: Reply) -> (u16, Vec<(String, String)>, Vec<u8>) {
+    match reply {
+        Reply::Empty(s) => (s, vec![], Vec::new()),
+        Reply::Json(s, b) => (s, vec![("Content-Type".into(), "application/json".into())], b),
+        Reply::Html(h) => (200, vec![("Content-Type".into(), "text/html; charset=utf-8".into())], h.as_bytes().to_vec()),
+        Reply::Raw(s, h, b) => (s, h, b),
     }
 }
 
@@ -147,33 +156,75 @@ fn unsupported(method: &str) -> Reply {
 ///
 /// Why: this is the serve function of the Tap port. panels.rs also calls it for the API.
 pub(crate) fn handle(conn: &mut Conn, rq: Req, _panel: Option<&'static str>) -> Next {
+    let mut rq = rq;
     let (path, query) = split_target(&rq.url);
+    // One process per rack (crate::racks): a rack answers only the supervisor (the shared secret), and takes the
+    // page's address from it. /__rack/ is the processes' own API; without the secret it is not there.
+    let rack = crate::racks::rack().is_some();
+    if rack {
+        if !crate::racks::trusted(&rq) {
+            return send(conn, &rq, Reply::Empty(403));
+        }
+        if path.starts_with("/__rack/") {
+            return crate::racks::child::internal(conn, rq, &path, &query);
+        }
+        if let Some(a) = rq.header(crate::racks::REMOTE).and_then(|a| a.parse().ok()) {
+            rq.remote = Some(a);
+        }
+    } else if path.starts_with("/__rack/") {
+        if crate::racks::is_supervisor() {
+            return crate::racks::forward::internal(conn, rq, &path, &query);
+        }
+        return send(conn, &rq, Reply::Empty(404));
+    }
     let method = rq.method.clone();
     let ip = rq.remote.map(|a| a.ip().to_string()).unwrap_or_default();
     let sent_origin = origin_of(&rq);
     let origin = sent_origin.clone().unwrap_or_default();
-    wbs_log::client_request(&ip, &origin, &method, &path);
-    // Only Ward-Beck pages, scripts on this machine, and the names of this machine (crate::guard).
-    let host = rq.header("Host").map(str::to_string);
-    match crate::guard::check(&method, sent_origin.as_deref(), host.as_deref(), crate::guard::policy()) {
-        crate::guard::Verdict::Allow(_) => {}
-        crate::guard::Verdict::Preflight => return send(conn, &rq, Reply::Empty(204)),
-        crate::guard::Verdict::Refuse(why) => {
-            crate::guard::log_refusal(&why, &method, &path, &ip);
-            return send(conn, &rq, Reply::Empty(403));
+    // The supervisor already logged and guarded a request that it forwards to a rack.
+    if !rack {
+        wbs_log::client_request(&ip, &origin, &method, &path);
+        // Only Ward-Beck pages, scripts on this machine, and the names of this machine (crate::guard).
+        let host = rq.header("Host").map(str::to_string);
+        match crate::guard::check(&method, sent_origin.as_deref(), host.as_deref(), crate::guard::policy()) {
+            crate::guard::Verdict::Allow(_) => {}
+            crate::guard::Verdict::Preflight => return send(conn, &rq, Reply::Empty(204)),
+            crate::guard::Verdict::Refuse(why) => {
+                crate::guard::log_refusal(&why, &method, &path, &ip);
+                return send(conn, &rq, Reply::Empty(403));
+            }
         }
     }
     // A page needs the Tap (wbs_common::demand). The work that it asks for runs, and runs approx. 20 s after.
     // A page or a site file is not a want. The API calls and the streams of the page are wants.
+    let checkin = path == "/api/heartbeat" || rq.has_header("Sec-Fetch-Mode");
     if path.starts_with("/api/") {
         demand::want();
+        if crate::racks::is_supervisor() {
+            crate::racks::forward::mark_want(checkin);
+        }
     }
-    if path == "/api/heartbeat" || rq.has_header("Sec-Fetch-Mode") {
+    if checkin {
         services::patchbay().client_checkin();
     }
     let result = match method.as_str() {
         "OPTIONS" => Ok(Reply::Empty(204)),
         "GET" => {
+            // The processes of the Tap, their CPU and memory (crate::racks).
+            if path == "/api/processes" {
+                return send(conn, &rq, wbs_plugin::json_reply(&crate::racks::forward::processes()));
+            }
+            if crate::racks::is_supervisor() {
+                // The meters come from the rack of the patchbay; the page's audio sockets from the rack that owns them.
+                if path == "/api/stream/meters" {
+                    return crate::racks::forward::tunnel(conn, rq, crate::racks::table::service_owner("patchbay"));
+                }
+                let upgrade = rq.header("Upgrade").is_some_and(|u| u.eq_ignore_ascii_case("websocket"));
+                if upgrade && (path.starts_with("/api/ingest/") || path.starts_with("/api/egress/")) {
+                    let owner = crate::racks::table::ranked(&path).first().copied().unwrap_or(crate::racks::plan::MASTER);
+                    return crate::racks::forward::tunnel(conn, rq, owner);
+                }
+            }
             if path == "/api/stream/meters" {
                 return to_stream(conn, rq, stream_meters);
             }
@@ -208,11 +259,27 @@ pub(crate) fn handle(conn: &mut Conn, rq: Req, _panel: Option<&'static str>) -> 
                 wbs_common::spawn_named("shutdown", shutdown_sequence);
                 return Next::Close;
             }
+            // The supervisor keeps the wants of its flows; each other POST goes to the rack that owns it (crate::racks).
+            if crate::racks::is_supervisor() && path != "/api/stream/want" {
+                if let Some(e) = &rq.body_err {
+                    wbs_log::error("http", &format!("POST {path} from {ip} failed: {e}"));
+                    return send(conn, &rq, Reply::Empty(400));
+                }
+                let body = std::mem::take(&mut rq.body);
+                let r = crate::racks::forward::page(&rq, &path, &query, &body);
+                return send(conn, &rq, r.unwrap_or(Reply::Empty(404)));
+            }
             // Audio from the page: the browser tab into the router (user, 2026-12-09: "i cant seem to route the browser
             // to the other modules"). The body is binary and comes many times each second. Thus the Tap does not
             // read it as text and does not log it.
             if path.starts_with("/api/ingest/") {
-                let r = read_bytes(&rq).and_then(|b| wbs_plugin::route_post_bytes(&path, b).unwrap_or(Ok(Reply::Empty(404))));
+                let r = read_bytes(&rq).and_then(|b| {
+                    if rack {
+                        crate::racks::child::local_post_bytes(&path, b).unwrap_or_else(|| Ok(crate::racks::child::unrouted()))
+                    } else {
+                        wbs_plugin::route_post_bytes(&path, b).unwrap_or(Ok(Reply::Empty(404)))
+                    }
+                });
                 if let Err(e) = &r {
                     wbs_log::error("http", &format!("POST {path} from {ip} failed: {e}"));
                 }
@@ -280,10 +347,13 @@ fn read_body(rq: &Req) -> Result<String, String> {
     String::from_utf8(rq.body.clone()).map_err(|e| e.to_string())
 }
 
-/// Removes the WBS sinks and routes, then exits 0, 150 ms after POST /api/abandon.
-/// Why: the 200 answer must reach the page before the Tap stops.
+/// Removes the WBS sinks and routes (the supervisor: stops each rack, which removes its own), then exits 0, 150 ms
+/// after POST /api/abandon. Why: the 200 answer must reach the page before the Tap stops.
 fn shutdown_sequence() {
     std::thread::sleep(Duration::from_millis(150));
+    if crate::racks::is_supervisor() {
+        crate::racks::supervisor::stop_all();
+    }
     services::patchbay().abandon_ship();
     std::process::exit(0);
 }
@@ -303,7 +373,17 @@ pub(crate) fn do_get(path: &str, query: &str) -> RouteResult {
             None => Reply::Html(TAP_HTML),
         });
     }
-    if let Some(r) = wbs_plugin::route_get(path, query) {
+    // A rack answers with its own plugins only; the supervisor asks the racks (crate::racks).
+    if crate::racks::rack().is_some() {
+        return crate::racks::child::local_get(path, query).unwrap_or_else(|| Ok(crate::racks::child::unrouted()));
+    }
+    if crate::racks::is_supervisor() {
+        // With a site, a path outside /api/ is asked only of the racks that claim it (a site file is not probed).
+        let probe = path.starts_with("/api/") || site.is_none();
+        if let Some(r) = crate::racks::forward::get(path, query, probe) {
+            return Ok(r);
+        }
+    } else if let Some(r) = wbs_plugin::route_get(path, query) {
         return r;
     }
     match site {
@@ -315,7 +395,11 @@ pub(crate) fn do_get(path: &str, query: &str) -> RouteResult {
 /// Answers a POST through the plugin that owns `path`, else 404, as the client of `rq` (client_of).
 /// Why: the host has no POST routes of its own, and the change log (REWINDLE) tags each change with its client.
 fn do_post(path: &str, body: &str, rq: &Req) -> RouteResult {
-    wbs_plugin::rewindle::as_client(wbs_plugin::rewindle::Who::named(client_of(rq)), || wbs_plugin::route_post(path, body).unwrap_or(Ok(Reply::Empty(404))))
+    let who = wbs_plugin::rewindle::Who::named(client_of(rq));
+    if crate::racks::rack().is_some() {
+        return wbs_plugin::rewindle::as_client(who, || crate::racks::child::local_post(path, body).unwrap_or_else(|| Ok(crate::racks::child::unrouted())));
+    }
+    wbs_plugin::rewindle::as_client(who, || wbs_plugin::route_post(path, body).unwrap_or(Ok(Reply::Empty(404))))
 }
 
 /// Gives the client of a request: its X-WBS-Client header (the XTM window, max. 64 characters), else the peer address.

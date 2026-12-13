@@ -2,6 +2,8 @@
 //! The build step of the host. It does two jobs:
 //! - It writes the plugin list. Each [dependencies] entry of host/Cargo.toml whose crate has a `plug()` is a plugin.
 //!   plug_all() in main.rs calls them in that order.
+//! - It writes the rack plan (racks_plan.rs) from host/racks.toml: which plugin runs in which process when the Tap
+//!   runs one process per rack (docs/PROCESSES.md). plug_all() plugs only the plugins of the rack of the process.
 //! - It puts the Tap page into OUT_DIR (embed_tap_page): the XTM's one-file Tap page when `WBS_TAP_PAGE` names it,
 //!   else the built-in page host/web/tap.html.
 //!
@@ -38,6 +40,7 @@ fn main() {
         }
     }
     let mut calls = String::new();
+    let mut plugged: Vec<String> = Vec::new();
     for d in deps {
         let Some(dir) = path_of(&ws, &d) else { continue };
         let dir = root.join(dir);
@@ -49,11 +52,74 @@ fn main() {
         let Ok(src) = std::fs::read_to_string(&lib) else { continue };
         println!("cargo:rerun-if-changed={}", lib.display());
         if src.contains("pub fn plug()") || src.contains("pub use plugin::plug;") || src.contains("pub use crate::plugin::plug;") {
-            calls.push_str(&format!("{krate}::plug();\n"));
+            // Each plug-in asks the rack plan first: a rack process plugs only its own plugins (crate::racks::plugs).
+            calls.push_str(&format!("if crate::racks::plugs({d:?}) {{ {krate}::plug(); }}\n"));
+            plugged.push(d);
         }
     }
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("plug_all.rs");
     std::fs::write(out, format!("{{\n{calls}}}\n")).unwrap();
+    write_rack_plan(&host, &plugged);
+}
+
+/// Writes `racks_plan.rs` into OUT_DIR from host/racks.toml: `MASTER` (the rack of the parameter registry) and
+/// `PLAN` (each rack and its plugin crates, in the start order). A plugged crate that no rack names goes into the
+/// first rack. A rack line that names a crate that is not plugged is dropped (with a warning).
+///
+/// Why: src/racks/plan.rs includes it, so the rack of each plugin is decided in one file beside Cargo.toml, and the
+/// host source still names no plugin.
+fn write_rack_plan(host: &Path, plugged: &[String]) {
+    let file = host.join("racks.toml");
+    println!("cargo:rerun-if-changed={}", file.display());
+    let text = std::fs::read_to_string(&file).unwrap_or_default();
+    // Drop the comments, then read `name = "x"` and `name = [ … ]` (an array can go over lines).
+    let clean: String = text.lines().map(|l| l.split('#').next().unwrap_or("")).collect::<Vec<_>>().join("\n");
+    let mut master = String::new();
+    let mut racks: Vec<(String, Vec<String>)> = Vec::new();
+    let mut rest = clean.as_str();
+    while let Some(eq) = rest.find('=') {
+        let key = rest[..eq].trim().rsplit(|c: char| c.is_whitespace()).next().unwrap_or("").to_string();
+        let after = rest[eq + 1..].trim_start();
+        if let Some(body) = after.strip_prefix('[') {
+            let end = body.find(']').unwrap_or(body.len());
+            let crates: Vec<String> = body[..end].split(',').map(|c| c.trim().trim_matches('"').to_string()).filter(|c| !c.is_empty()).collect();
+            racks.push((key, crates));
+            rest = &body[(end + 1).min(body.len())..];
+        } else {
+            let line_end = after.find('\n').unwrap_or(after.len());
+            if key == "master" {
+                master = after[..line_end].trim().trim_matches('"').to_string();
+            }
+            rest = &after[line_end..];
+        }
+    }
+    if racks.is_empty() {
+        racks.push(("core".into(), Vec::new()));
+    }
+    for (name, crates) in racks.iter_mut() {
+        crates.retain(|c| {
+            let ok = plugged.contains(c);
+            if !ok {
+                println!("cargo:warning=racks.toml: {c} in rack {name} is not a plugin of host/Cargo.toml: left out");
+            }
+            ok
+        });
+    }
+    for c in plugged {
+        if !racks.iter().any(|(_, cs)| cs.contains(c)) {
+            racks[0].1.push(c.clone());
+        }
+    }
+    if !racks.iter().any(|(n, _)| *n == master) {
+        master = racks[0].0.clone();
+    }
+    let mut out = format!("/// The rack that holds the parameter registry, its change log and the plugin catalogue.\npub const MASTER: &str = {master:?};\n");
+    out.push_str("/// Each rack and its plugin crates, in the start order (host/racks.toml).\npub const PLAN: &[(&str, &[&str])] = &[\n");
+    for (name, crates) in &racks {
+        out.push_str(&format!("    ({name:?}, &{crates:?}),\n"));
+    }
+    out.push_str("];\n");
+    std::fs::write(PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("racks_plan.rs"), out).unwrap();
 }
 
 /// Copies the Tap page to `$OUT_DIR/tap.html` and sets `WBS_TAP_PAGE_SOURCE` ("xtm" or "built-in") for the crate.

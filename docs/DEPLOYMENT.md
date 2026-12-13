@@ -138,6 +138,10 @@ that this table does not name. A variable set in the environment wins over `tap.
 | `WBS_PORT` | `8467` | The HTTP port. The plugins write it in their URLs. |
 | `WBS_BIND` | `127.0.0.1` | Listen address. `0.0.0.0` only in a bridge-network container published as `127.0.0.1:8467:8467`. The `local` profile forces `127.0.0.1`. |
 | `WBS_PROFILE` | `full` | The install profile: `listen`, `local`, `full` or `lab` (lab: Linux only, else `full`). |
+| `WBS_PROCESSES` | `racks` on Linux, `one` elsewhere | `racks`: a supervisor on the port and one child process for each rack (docs/PROCESSES.md); `one`: the whole Tap in one process. |
+| `WBS_RACK_TOKEN` | made by the supervisor | Internal: the shared secret between the supervisor and its rack processes. Do not set it. |
+| `WBS_RACK_SUPERVISOR` | set by the supervisor | Internal: the address a rack process calls the supervisor on. Do not set it. |
+| `WBS_RACK_PARENT` | set by the supervisor | Internal: the supervisor's pid; a rack that sees another parent stops quietly. Do not set it. |
 | `WBS_CONFIG` | per OS (above) | The path of `tap.json`. |
 | `WBS_TEST_MODE` | `tap.json`, else off | `1` / `0`: TEST MODE on or off. |
 | `WBS_SITE` | none | The folder of the XTM that the port serves (the site). |

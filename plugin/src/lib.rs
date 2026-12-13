@@ -18,13 +18,14 @@ pub mod batch;
 pub mod buses;
 pub mod params;
 pub mod path;
+pub mod process;
 mod registry;
 pub mod reply;
 pub mod rewindle;
 pub mod services;
 mod undo;
 
-pub use registry::{boot_all, catalogue, check_all, plugins, quiet_post, register, route_egress, route_get, route_post, route_post_bytes, start_all};
+pub use registry::{boot_all, catalogue, check_all, drop_builtins, plugins, quiet_post, register, route_egress, route_get, route_post, route_post_bytes, start_all};
 pub use reply::{json_reply, Reply, RouteResult};
 /// The named thread, for the crates that depend only on this contract. Why: the CM444 SPREAD groups threads by name.
 pub use wbs_common::spawn_named;

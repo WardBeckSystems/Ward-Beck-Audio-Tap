@@ -25,9 +25,22 @@ macro_rules! slot {
         }
         /// Offers this service (one time, at start-up). A second call does nothing.
         pub fn $provide(s: Box<dyn $Trait>) {
-            let _ = $SLOT.set(s);
+            if $SLOT.set(s).is_ok() {
+                PROVIDED.lock().unwrap_or_else(|e| e.into_inner()).push(stringify!($get));
+            }
         }
     };
+}
+
+/// The names of the services that a provider of this process offers ("mxl", "aes67" …), in the order of the offers.
+/// Why: in a Tap of one process per rack, the host tells the other racks which rack provides each service
+/// (docs/PROCESSES.md), and puts a stand-in in the slots that no plugin of its own rack fills.
+static PROVIDED: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+
+/// Gives the names of the services offered in this process (`provided` = the getter names: "mxl", "patchbay" …).
+/// Why: see PROVIDED.
+pub fn provided() -> Vec<&'static str> {
+    PROVIDED.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 /// The description of one channel of a flow, for its SDP (a=label, a=track-name, a=i, a=synth-info).

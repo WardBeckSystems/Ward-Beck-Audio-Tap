@@ -255,6 +255,48 @@ pub fn declare(list: Vec<Param>) {
     }
 }
 
+/// Gives the declared parameters from index `from` on, as JSON (`Param::json` without a value), and the count.
+///
+/// Why: in a Tap of one process per rack, the rack that holds the registry reads the declarations of each other rack
+/// (docs/PROCESSES.md). The list only grows, so `from` = the count already read gives only the new ones.
+pub fn declared_from(from: usize) -> (usize, Vec<Value>) {
+    let r = reg();
+    let list = r.params.iter().skip(from).map(|p| p.json(&Value::Null, 0)).collect();
+    (r.params.len(), list)
+}
+
+/// Gives a `&'static str` for `s`, one leak for each different text. Why: a parameter that comes from another
+/// process names its module and unit as `&'static str`, and the set of names is small.
+fn intern(s: &str) -> &'static str {
+    static NAMES: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
+    let mut n = NAMES.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(x) = n.get(s) {
+        return x;
+    }
+    let x: &'static str = Box::leak(s.to_string().into_boxed_str());
+    n.insert(x);
+    x
+}
+
+impl Param {
+    /// Makes a parameter from its JSON (`Param::json`). None when the JSON has no path or kind.
+    /// Why: `declared_from` of another process gives its parameters as JSON.
+    pub fn from_json(v: &Value) -> Option<Param> {
+        let s = |k: &str| v.get(k).and_then(Value::as_str);
+        let f = |k: &str| v.get(k).and_then(Value::as_f64).unwrap_or(0.0);
+        let kind = match s("kind")? {
+            "bool" => Kind::Bool,
+            "number" => Kind::Number { min: f("min"), max: f("max"), unit: intern(s("unit").unwrap_or("")), step: f("step") },
+            "enum" => Kind::Enum(v.get("options").and_then(Value::as_array).map(|a| a.iter().filter_map(|o| o.as_str().map(String::from)).collect()).unwrap_or_default()),
+            "text" => Kind::Text,
+            "action" => Kind::Action,
+            _ => return None,
+        };
+        let pair = |k: &str, b: &str| v.get(k).and_then(|g| Some((g.get("path")?.as_str()?.to_string(), g.get(b)?.as_str()?.to_string())));
+        Some(Param { path: s("path")?.to_string(), label: s("label").unwrap_or("").to_string(), module: intern(s("module").unwrap_or("")), kind, get: pair("get", "pointer"), set: pair("set", "body"), on_air: v.get("on_air").and_then(Value::as_bool).unwrap_or(false) })
+    }
+}
+
 /// Gives the number of declared parameters. Why: the reader thread starts only when there are some.
 pub fn count() -> usize {
     reg().params.len()
@@ -520,6 +562,15 @@ impl Plugin for Params {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_param_goes_through_json() {
+        let p = Param::number("t", "t/9/level", "T 9 · LEVEL", -80.0, 0.0, "dB", 0.1).read("/api/t", "/channels/8/level_db").write("/api/t", r#"{"ch": 9, "level_db": $v}"#).on_air();
+        let q = Param::from_json(&p.json(&Value::Null, 0)).unwrap();
+        assert_eq!((q.path.as_str(), q.module, q.kind.clone(), q.get.clone(), q.set.clone(), q.on_air), (p.path.as_str(), p.module, p.kind.clone(), p.get.clone(), p.set.clone(), true));
+        let e = Param::options("t", "t/9/mode", "T 9 · MODE", &["A", "B"]);
+        assert_eq!(Param::from_json(&e.json(&Value::Null, 0)).unwrap().kind, Kind::Enum(vec!["A".into(), "B".into()]));
+    }
 
     #[test]
     fn body_and_coerce() {

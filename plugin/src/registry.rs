@@ -4,7 +4,7 @@
 //! Why a separate file: the contract (lib.rs) says what a plugin is. This file holds the plugins and routes to them.
 //! The host (main.rs, http.rs, sockets.rs) and each `plug()` use it, through the re-exports in lib.rs.
 
-use crate::{params, undo, Device, Egress, Plugin, RouteResult};
+use crate::{params, process, undo, Device, Egress, Plugin, RouteResult};
 use std::sync::{OnceLock, RwLock};
 
 /// Gives the list of plugged-in plugins. The parameter registry (/api/params) and its change log are first.
@@ -13,6 +13,14 @@ fn registry() -> &'static RwLock<Vec<&'static dyn Plugin>> {
     static R: OnceLock<RwLock<Vec<&'static dyn Plugin>>> = OnceLock::new();
     // The routes of the parameter registry (/api/params) and of its change log (/api/params/history, /undo) are first.
     R.get_or_init(|| RwLock::new(vec![&params::Params as &'static dyn Plugin, &undo::Undo as &'static dyn Plugin]))
+}
+
+/// Takes the registry's own routes (the parameter registry and its change log) out of this process.
+///
+/// Why: in a Tap of one process per rack, one rack holds the registry, its reader thread and its change log
+/// (docs/PROCESSES.md). The other racks call it there, so their copies must not answer or read.
+pub fn drop_builtins() {
+    registry().write().unwrap_or_else(|e| e.into_inner()).retain(|p| !matches!(p.name(), "params" | "rewindle"));
 }
 
 /// Plugs in an application. Why: the `plug()` of each plugin calls it. The host calls each `plug()` (build.rs).
@@ -33,15 +41,16 @@ pub fn start_all() {
     }
 }
 
-/// Gives the answer of the first plugin that owns GET `path`. Why: the host has no API routes of its own.
+/// Gives the answer of the first plugin that owns GET `path`, else of the process that owns it (process.rs).
+/// Why: the host has no API routes of its own, and in a Tap of one process per rack the owner can be in another rack.
 pub fn route_get(path: &str, query: &str) -> Option<RouteResult> {
-    plugins().into_iter().find_map(|p| p.get(path, query))
+    plugins().into_iter().find_map(|p| p.get(path, query)).or_else(|| process::remote(&process::Call::Get { path, query }))
 }
 
 /// Gives the answer of the first plugin that owns POST `path`. Then it marks the parameters of `path` as changed.
 /// Why: the host has no API routes of its own, and the parameter registry must read a changed value at once.
 pub fn route_post(path: &str, body: &str) -> Option<RouteResult> {
-    let r = plugins().into_iter().find_map(|p| p.post(path, body));
+    let r = plugins().into_iter().find_map(|p| p.post(path, body)).or_else(|| process::remote(&process::Call::Post { path, body }));
     // The registry reads again, at once, the parameters that this path sets.
     if r.is_some() {
         params::touched(path);
@@ -97,8 +106,8 @@ pub fn route_egress(path: &str, query: &str) -> Option<Result<Box<dyn Egress>, S
     plugins().into_iter().find_map(|p| p.egress(path, query))
 }
 
-/// Gives the answer of the first plugin that owns the binary POST `path` (/api/ingest/…).
-/// Why: the audio of a page goes to the plugin that owns it.
+/// Gives the answer of the first plugin that owns the binary POST `path` (/api/ingest/…), else of the process that
+/// owns it. Why: the audio of a page goes to the plugin that owns it.
 pub fn route_post_bytes(path: &str, body: &[u8]) -> Option<RouteResult> {
-    plugins().into_iter().find_map(|p| p.post_bytes(path, body))
+    plugins().into_iter().find_map(|p| p.post_bytes(path, body)).or_else(|| process::remote(&process::Call::PostBytes { path, body }))
 }

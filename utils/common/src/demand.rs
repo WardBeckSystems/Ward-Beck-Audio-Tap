@@ -129,6 +129,15 @@ fn held() -> Option<String> {
     checks.iter().find(|c| c.2).map(|c| c.0.to_string())
 }
 
+/// Gives the name of the hold that keeps this process awake now (a LOGIC program, a transmitter that is on), if any.
+///
+/// Why: in a Tap of one process per rack (Ward-Beck-Audio-Tap docs/PROCESSES.md), a hold in one rack must keep all
+/// racks awake, as it did in one process: a transmitter in the engine rack sends the audio of a player in another
+/// rack. The supervisor asks each rack for this, and wakes all racks while one holds.
+pub fn held_by() -> Option<String> {
+    held()
+}
+
 /// Tells if something needs the Tap: a want in WBS_IDLE_SECS, a hold, or WBS_IDLE_SECS=0.
 /// Why: each worker asks it before it does work.
 pub fn awake() -> bool {
