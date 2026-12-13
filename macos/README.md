@@ -20,9 +20,12 @@ menu, with no default (without a terminal, `--profile` is required); an upgrade 
 blocks the Tap, `listen` and `full` allow it. It cannot open "UDP in only", so in `listen` the Tap's own profile gate is
 what keeps it from sending or announcing. Lab is Linux only. `uninstall.sh --purge` also removes `tap.json`.
 
-**Preview:** the core runs (web app API, MXL rings, generators, AES67, SAP/NMOS/PTP/NTP, logging);
-capturing system audio through a Core Audio process tap is still being written. When it lands,
-macOS will ask once for permission to record system audio.
+**Preview:** the core runs (web app API, MXL rings, generators, AES67, SAP/NMOS/PTP/NTP, logging).
+System audio comes through a Core Audio process tap (`utils/sys/src/process_tap.rs`, macOS 14.2+): a stereo mix of
+every app except the Tap, with no driver. It is written and builds, but no Mac has played sound through it yet
+(the test is in [Ward-Beck-Audio-Tap#31](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/issues/31)).
+The first time it opens, macOS asks for permission to record system audio. If the meters stay silent, allow the Tap in
+System Settings > Privacy & Security > Screen & System Audio Recording; the log line `[PROCESS TAP]` says what failed.
 
 | | |
 |---|---|

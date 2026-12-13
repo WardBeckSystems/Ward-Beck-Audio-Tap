@@ -32,8 +32,8 @@ fn terminate_and_reap(mut child: Child) {
 
 impl Inner {
     /// Runs the edge bridge: it captures the selected source into the master flow. It reads a 5.1 point (the meter
-    /// tap) whole, all six channels. It reads all other sources as stereo, on L / R. It captures with parec, or on
-    /// Windows with the WASAPI loopback.
+    /// tap) whole, all six channels. It reads all other sources as stereo, on L / R. It captures with parec on Linux,
+    /// with the WASAPI loopback on Windows, and with a Core Audio process tap on macOS (both stereo, what plays).
     ///
     /// Why: the master flow carries what the computer plays to the router and the meters.
     pub(crate) fn edge_bridge_worker(self: Arc<Self>) {
@@ -45,18 +45,22 @@ impl Inner {
                 break;
             }
             let src = self.active_source.lock().unwrap().clone();
-            // Windows: what the computer plays, through the WASAPI loopback (wbs_sys::loopback), stereo. Else: parec.
-            #[cfg(windows)]
+            // Windows: what the computer plays, through the WASAPI loopback (wbs_sys::loopback), stereo. macOS: the
+            // same through a Core Audio process tap (wbs_sys::process_tap). Linux: parec on the selected source.
+            #[cfg(not(target_os = "linux"))]
             let ch = {
                 let _ = &src;
                 2usize
             };
-            #[cfg(not(windows))]
+            #[cfg(target_os = "linux")]
             let ch = source_channels(&src);
             #[cfg(windows)]
             let opened: Option<(Box<dyn Read>, Option<Child>)> =
                 wbs_sys::loopback::open(ch).map(|l| (Box::new(l) as Box<dyn Read>, None));
-            #[cfg(not(windows))]
+            #[cfg(target_os = "macos")]
+            let opened: Option<(Box<dyn Read>, Option<Child>)> =
+                wbs_sys::process_tap::open(ch).map(|t| (Box::new(t) as Box<dyn Read>, None));
+            #[cfg(not(any(windows, target_os = "macos")))]
             let opened: Option<(Box<dyn Read>, Option<Child>)> = {
                 let mut cmd = Command::new("parec");
                 cmd.arg(format!("--device={}", src))

@@ -6,6 +6,7 @@
 //!   runs one process per rack (docs/PROCESSES.md). plug_all() plugs only the plugins of the rack of the process.
 //! - It puts the Tap page into OUT_DIR (embed_tap_page): the XTM's one-file Tap page when `WBS_TAP_PAGE` names it,
 //!   else the built-in page host/web/tap.html.
+//! - On macOS it links host/Info.plist into the binary (link_info_plist), for the system-audio permission.
 //!
 //! Why: a module goes into the Tap, or out of it, in one place: its line in Cargo.toml. The source of the host never
 //! names a module (host/tests/modular.rs checks this). A release binary serves the XTM's rack at /tap, and a bare
@@ -18,6 +19,7 @@ use std::path::{Path, PathBuf};
 /// Why: main.rs includes this file, so that the host source names no plugin.
 fn main() {
     embed_tap_page();
+    link_info_plist();
     let host = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let root = host.parent().unwrap().to_path_buf();
     let ws = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
@@ -120,6 +122,19 @@ fn write_rack_plan(host: &Path, plugged: &[String]) {
     }
     out.push_str("];\n");
     std::fs::write(PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("racks_plan.rs"), out).unwrap();
+}
+
+/// On a macOS target, links host/Info.plist into the binaries as the __TEXT,__info_plist section.
+///
+/// Why: the Tap runs as a bare binary (a LaunchAgent), with no app bundle. macOS reads the usage description of the
+/// system-audio permission (NSAudioCaptureUsageDescription) from that section before the process tap may record.
+fn link_info_plist() {
+    println!("cargo:rerun-if-changed=Info.plist");
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
+        return;
+    }
+    let plist = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("Info.plist");
+    println!("cargo:rustc-link-arg-bins=-Wl,-sectcreate,__TEXT,__info_plist,{}", plist.display());
 }
 
 /// Copies the Tap page to `$OUT_DIR/tap.html` and sets `WBS_TAP_PAGE_SOURCE` ("xtm" or "built-in") for the crate.

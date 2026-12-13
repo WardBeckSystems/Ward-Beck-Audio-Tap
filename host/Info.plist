@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The Info.plist that host/build.rs links into the macOS binary (__TEXT,__info_plist). Why: macOS asks for
+     permission to record system audio only when the program says why (NSAudioCaptureUsageDescription), and the Tap's
+     Core Audio process tap (utils/sys/src/process_tap.rs) needs that permission. XTM#7. -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>ca.wbsps.ward-beck-audio-tap</string>
+  <key>CFBundleName</key><string>Ward-Beck Audio Tap</string>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>The Ward-Beck Audio Tap meters and routes the sound that this Mac plays.</string>
+</dict>
+</plist>

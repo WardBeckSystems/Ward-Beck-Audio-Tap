@@ -4,7 +4,8 @@
 //!
 //! Why: the Tap runs on Linux, macOS and Windows. Linux and macOS use the POSIX calls. Windows has its own
 //! equivalent, or does without it and tells so in the log. The applications call this crate and have no `cfg` of
-//! their own. On Windows, [`loopback`] captures the audio that the computer plays (WASAPI loopback) for the meters.
+//! their own. On Windows, [`loopback`] captures the audio that the computer plays (WASAPI loopback) for the meters;
+//! on macOS, [`process_tap`] does the same with a Core Audio process tap. Both give the bytes of `parec` (convert.rs).
 
 use std::fs::File;
 use std::io;
@@ -121,6 +122,14 @@ pub fn interfaces() -> Vec<(u32, String)> {
         .collect()
 }
 
+/// The conversion of captured frames to s16le at 48 kHz (Windows and macOS use it; built on all OSes for its test).
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+mod convert;
+
 /// The WASAPI loopback capture (Windows only).
 #[cfg(windows)]
 pub mod loopback;
+
+/// The Core Audio process-tap capture (macOS 14.2 or later only).
+#[cfg(target_os = "macos")]
+pub mod process_tap;

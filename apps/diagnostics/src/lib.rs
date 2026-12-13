@@ -33,8 +33,9 @@ pub fn mark_start() {
     let _ = started();
 }
 
-/// The macOS back end. Today the Tap has no system-audio capture on macOS (no Core Audio process tap yet).
-const MACOS_BACKEND: &str = "none yet (Core Audio process tap not written)";
+/// The macOS back end: the Core Audio process tap of wbs_sys::process_tap. It is written and builds, but no Mac has
+/// played sound through it yet (XTM#7; the test is in Ward-Beck-Audio-Tap#31), and the label says so.
+const MACOS_BACKEND: &str = "Core Audio process tap (driverless, macOS 14.2+; not yet tested on a Mac)";
 
 /// Gives the audio back end that this build uses on this OS. Why: the report and the banner name it.
 pub fn audio_backend() -> &'static str {
@@ -43,7 +44,7 @@ pub fn audio_backend() -> &'static str {
     } else if cfg!(windows) {
         "WASAPI loopback (driverless)"
     } else if cfg!(target_os = "macos") {
-        // Name only what the code does. Change this when utils/sys has the Core Audio process tap (XTM#7).
+        // Name only what the code does. Drop "not yet tested" when a Mac passes the kit test (Tap#31).
         MACOS_BACKEND
     } else {
         "none"
@@ -190,12 +191,12 @@ pub fn startup_banner() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    /// Checks that the macOS label claims no capture: no process-tap code exists yet (XTM#7).
-    /// Why: /api/diagnostics on a Mac must not name a back end that the Tap does not have.
+    /// Checks that the macOS label names the process tap and says that it is not yet tested (XTM#7).
+    /// Why: /api/diagnostics on a Mac must not claim more than the Tap has proven.
     #[test]
-    fn macos_label_claims_no_capture() {
-        assert!(MACOS_BACKEND.starts_with("none yet"));
-        assert!(!MACOS_BACKEND.contains("driverless"));
+    fn macos_label_says_untested() {
+        assert!(MACOS_BACKEND.starts_with("Core Audio process tap"));
+        assert!(MACOS_BACKEND.contains("not yet tested"));
         if cfg!(target_os = "macos") {
             assert_eq!(audio_backend(), MACOS_BACKEND);
         }

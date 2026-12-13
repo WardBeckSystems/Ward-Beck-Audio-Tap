@@ -6,8 +6,7 @@
 //! Windows builds it. lib.rs declares it.
 //!
 //! cpal opens an *input* stream on the default *output* device. WASAPI serves it as a loopback capture: no driver,
-//! no virtual cable. This file converts the format of the device (usually f32, 44.1 or 48 kHz, 2 to 8 channels):
-//! it takes the first `channels` channels (missing ones are silent), and resamples to 48 kHz when necessary.
+//! no virtual cable. The device format (usually f32, 44.1 or 48 kHz, 2 to 8 channels) goes through convert.rs.
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::io::{self, Read};
@@ -16,8 +15,8 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-/// The output sample rate, in Hz. Why: the edge bridge reads 48 kHz, as from parec.
-pub const RATE: u32 = 48_000;
+pub use crate::convert::RATE;
+use crate::convert::Convert;
 
 /// The capture as a reader: interleaved s16le, 48 kHz. The drop closes the stream.
 /// Why: the edge bridge reads it as it reads the stdout of parec.
@@ -59,37 +58,6 @@ impl Read for Loopback {
         out[..n].copy_from_slice(&self.chunk[self.pos..self.pos + n]);
         self.pos += n;
         Ok(n)
-    }
-}
-
-/// Converts the frames of the device to s16le at 48 kHz, `want` channels wide. Why: see the file comment.
-struct Convert {
-    want: usize,
-    have: usize,
-    step: f64,
-    phase: f64,
-    last: Vec<f32>,
-}
-
-impl Convert {
-    /// Converts `data` (interleaved, `have` channels) and adds the bytes to `out`. Why: the stream callback calls it.
-    fn push(&mut self, data: &[f32], out: &mut Vec<u8>) {
-        let have = self.have.max(1);
-        for frame in data.chunks_exact(have) {
-            // Linear interpolation between the last frame and this frame, for each 48 kHz frame between them.
-            while self.phase < 1.0 {
-                for c in 0..self.want {
-                    let a = self.last.get(c).copied().unwrap_or(0.0);
-                    let b = frame.get(c).copied().unwrap_or(0.0);
-                    let v = a + (b - a) * self.phase as f32;
-                    out.extend_from_slice(&((v.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
-                }
-                self.phase += self.step;
-            }
-            self.phase -= 1.0;
-            self.last.clear();
-            self.last.extend_from_slice(frame);
-        }
     }
 }
 
@@ -175,7 +143,7 @@ fn run(want: usize, tx: SyncSender<Vec<u8>>, ready: mpsc::Sender<Result<String, 
     };
     let have = config.channels() as usize;
     let rate = config.sample_rate().0;
-    let mut conv = Convert { want, have, step: rate as f64 / RATE as f64, phase: 0.0, last: vec![0.0; have] };
+    let mut conv = Convert::new(want, have, rate as f64);
     let tx_f32 = tx.clone();
     let err = |e: cpal::StreamError| eprintln!("[LOOPBACK] {e}");
     let mut scratch: Vec<f32> = Vec::new();
