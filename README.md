@@ -213,8 +213,8 @@ transmitter and a monitor can all listen to one fader at once.
   out of the list and the Tap stops working it out: nothing off screen costs anything. An answer over 256 kB goes
   as its head alone (`too_big: true`); the page asks for it the plain way. `GET /api/stream/stats` gives the bytes/s
   of each wanted target (the busiest first).
-- **Meters.** `GET /api/stream/meters` pushes the meter tap's levels, the MXL write head and the TAI / NTP time at
-  about 60 a second.
+- **Meters.** `GET /api/stream/meters` pushes the meter tap's levels (stereo + `channels_db`) and the MXL write head
+  about 60 times a second; `layout`, `channels` and `selected_source` come in the first line and when they change.
 - **Audio from the page.** A browser tab's own audio comes in on `/api/ingest/…` (a WebSocket of binary frames) and
   becomes a flow like any other.
 - **A fixed pool, never a thread per request** (`host/src/server.rs`). Each port has one accept thread; connections

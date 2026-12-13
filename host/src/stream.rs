@@ -13,7 +13,7 @@ use crate::http::{cors_for, do_get, split_target};
 use crate::server::Req;
 use crate::stream_share::{answer, Answer, Shared};
 use wbs_common::demand;
-use wbs_common::{current_tai_ns, is_shutting_down, now_f64};
+use wbs_common::is_shutting_down;
 use wbs_plugin::services;
 use wbs_plugin::{Reply, RouteResult};
 use wbs_pyshim as py;
@@ -35,54 +35,92 @@ const METER_LINE_AGE: Duration = Duration::from_millis(15);
 
 /// Sends the live meters as Server-Sent Events at approx. 60 FPS. Why: the Tap page and the XTM meters read this stream.
 ///
-/// All subscribers share one line for each frame (`meter_line`), so N pages take the state lock one time for each
-/// frame, not N times (Ward-Beck-Audio-Tap#20).
+/// All subscribers share one frame for each frame (`meter_frame`), so N pages take the state lock one time for each
+/// frame, not N times (Ward-Beck-Audio-Tap#20). Each subscriber sends the lean line, and the full line (with `layout`,
+/// `channels` and `selected_source`) as its first line and when these change (Ward-Beck-Audio-Tap#25).
 pub(crate) fn stream_meters(rq: Req, mut w: TcpStream, _rest: Vec<u8>) {
-    static LINE: Shared<std::sync::Arc<String>> = Shared::new();
+    static FRAME: Shared<std::sync::Arc<MeterFrame>> = Shared::new();
     if w.write_all(sse_head(&rq).as_bytes()).and_then(|_| w.flush()).is_err() {
         return;
     }
-    let mut sent: Option<std::sync::Arc<String>> = None;
+    let mut sent: Option<std::sync::Arc<MeterFrame>> = None;
     while !is_shutting_down() {
         demand::want();
-        let line = LINE.get(METER_LINE_AGE, || std::sync::Arc::new(meter_line()));
-        // A line that this subscriber sent already: wait a short time for the next frame.
-        if sent.as_ref().is_some_and(|s| std::sync::Arc::ptr_eq(s, &line)) {
+        let frame = FRAME.get(METER_LINE_AGE, || std::sync::Arc::new(meter_frame()));
+        // A frame that this subscriber sent already: wait a short time for the next frame.
+        if sent.as_ref().is_some_and(|s| std::sync::Arc::ptr_eq(s, &frame)) {
             std::thread::sleep(Duration::from_millis(4));
             continue;
         }
+        let line = frame.line_after(sent.as_deref());
         if w.write_all(line.as_bytes()).and_then(|_| w.flush()).is_err() {
             return;
         }
-        sent = Some(line);
+        sent = Some(frame);
         std::thread::sleep(Duration::from_millis(16)); // Approx. 60 FPS.
     }
 }
 
-/// Makes one meter event: the levels, the MXL write head and the clocks, as one SSE `data:` line.
-/// Why: stream_meters shares this line between all its subscribers.
-fn meter_line() -> String {
-    let (meters, (head_pos, seq), tai_ns, ntp) = {
+/// One frame of the meter stream: the lean line, the same line with the slow fields, and the slow fields alone.
+///
+/// Why: the slow fields (`layout`, `channels`, `selected_source`) seldom change; a subscriber sends them only in its
+/// first line and when they change, so each line is half the bytes (Ward-Beck-Audio-Tap#25: 25.7 kB/s per page in
+/// silence before).
+struct MeterFrame {
+    /// The levels, `channels_db` and `mxl_write_head`, as one SSE `data:` line.
+    lean: String,
+    /// The lean fields and the slow fields, as one SSE `data:` line.
+    full: String,
+    /// The slow fields as JSON. Why: `line_after` compares them with the frame that the subscriber sent last.
+    slow: String,
+}
+
+impl MeterFrame {
+    /// Gives the line to send after `last` (the frame that this subscriber sent last; None for its first line): the
+    /// full line when the slow fields changed, else the lean line. Why: stream_meters calls it for each frame.
+    fn line_after(&self, last: Option<&MeterFrame>) -> &str {
+        match last {
+            Some(l) if l.slow == self.slow => &self.lean,
+            _ => &self.full,
+        }
+    }
+}
+
+/// Makes one meter frame from the levels and the MXL write head (see `frame_of`).
+/// Why: stream_meters shares this frame between all its subscribers.
+fn meter_frame() -> MeterFrame {
+    let (meters, (head_pos, _seq)) = {
         let _g = wbs_common::state_lock();
-        (services::patchbay().meter_levels(), services::mxl().master_head(), current_tai_ns(), now_f64())
+        (services::patchbay().meter_levels(), services::mxl().master_head())
     };
+    frame_of(&meters, head_pos, json!(services::patchbay().selected_source()))
+}
+
+/// Makes the frame from the meter levels, the MXL write head and the selected source. The lines carry only what a page
+/// reads: the four stereo levels, `channels_db` (the 5.1 bars) and `mxl_write_head` (the data-tab ring head). The
+/// clocks (`tai_ns`, `ntp_sec`, `second_of_10`) and `mxl_write_seq` are gone: no page read them.
+///
+/// Why: a pure function, so that the test checks the lines without a running Tap.
+fn frame_of(meters: &Value, head_pos: usize, selected_source: Value) -> MeterFrame {
     let mut m = Map::new();
     for (k, d) in [("left_db", -60.0), ("right_db", -60.0), ("left_vu", -42.0), ("right_vu", -42.0)] {
         m.insert(k.into(), meters.get(k).cloned().unwrap_or(json!(d)));
     }
-    // The 5.1 channels of the meter tap (L R C LFE Ls Rs), after the stereo keys.
-    for k in ["layout", "channels", "channels_db"] {
-        if let Some(v) = meters.get(k) {
-            m.insert(k.into(), v.clone());
-        }
+    // The 5.1 levels of the meter tap (L R C LFE Ls Rs), after the stereo keys.
+    if let Some(v) = meters.get("channels_db") {
+        m.insert("channels_db".into(), v.clone());
     }
     m.insert("mxl_write_head".into(), json!(head_pos));
-    m.insert("mxl_write_seq".into(), json!(seq));
-    m.insert("tai_ns".into(), json!(tai_ns));
-    m.insert("ntp_sec".into(), json!(ntp));
-    m.insert("second_of_10".into(), json!(py::round(ntp % 10.0, 4)));
-    m.insert("selected_source".into(), json!(services::patchbay().selected_source()));
-    format!("data: {}\n\n", py::dumps(&Value::Object(m)))
+    let lean = format!("data: {}\n\n", py::dumps(&Value::Object(m.clone())));
+    let mut slow = Map::new();
+    for k in ["layout", "channels"] {
+        if let Some(v) = meters.get(k) {
+            slow.insert(k.into(), v.clone());
+        }
+    }
+    slow.insert("selected_source".into(), selected_source);
+    m.extend(slow.clone());
+    MeterFrame { lean, full: format!("data: {}\n\n", py::dumps(&Value::Object(m))), slow: py::dumps(&Value::Object(slow)) }
 }
 
 /// The wants of each open flow: its id → (the number of the list, the GETs (path + query) that it gets, each with
@@ -346,6 +384,26 @@ fn flow_event_raw(t: &str, s: u16, ty: &str, b: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn meter_line_sends_the_slow_fields_only_first_and_on_change() {
+        let meters = json!({"left_db": -100.0, "right_db": -100.0, "left_vu": -82.0, "right_vu": -82.0, "layout": "5.1",
+                            "channels": ["L", "R", "C", "LFE", "Ls", "Rs"], "channels_db": [-100.0, -100.0, -100.0, -100.0, -100.0, -100.0]});
+        let a = frame_of(&meters, 413_699, json!("wbs_input_bus.monitor"));
+        let first = a.line_after(None);
+        for k in ["left_db", "right_vu", "channels_db", "mxl_write_head", "layout", "channels", "selected_source"] {
+            assert!(first.contains(&format!("\"{k}\"")), "first line has {k}: {first}");
+        }
+        let b = frame_of(&meters, 415_747, json!("wbs_input_bus.monitor"));
+        let lean = b.line_after(Some(&a));
+        assert!(lean.contains("\"channels_db\"") && lean.contains("415747"), "{lean}");
+        for k in ["layout", "\"channels\"", "selected_source", "tai_ns", "ntp_sec", "second_of_10", "mxl_write_seq"] {
+            assert!(!lean.contains(k), "lean line has no {k}: {lean}");
+        }
+        assert!(lean.len() * 2 < 430, "under half the old ~430 B line: {} B", lean.len());
+        let c = frame_of(&meters, 0, json!("other.monitor"));
+        assert!(c.line_after(Some(&b)).contains("other.monitor"), "a new source goes in the next line");
+    }
 
     #[test]
     fn want_needs_an_open_flow() {
