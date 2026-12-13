@@ -139,6 +139,64 @@ The GPU rows inside a Tap are the bench beside a dry-run Tap. The prototype is n
 The machine is at load ~80 before the dry-run Tap. The p50 values agree within about 20 %. The p99 values change
 2–10× from run to run.
 
+### 5.4 The audio runner: `utils/gpu/matrix/matrix.py` (Tap #33, audio half)
+
+The audio half of the matrix: §5.2 and §5.3 in one command, three times, with every cell a median and a range. For
+each repeat it runs no Tap, a dry-run Tap `one` and a dry-run Tap `racks`, in an order that rotates each repeat (no
+mode always runs first). A dry-run Tap is a copy of the binary in a scratch folder, a copy of the live state, a
+spare port (18571 `one`, 18572 `racks`; it refuses 8467), `WBS_DRY_RUN=1`, `WBS_AES67_TTL=0`, `nice -n 19`. After
+it answers, a warm-up of 40 s (`one`) or 60 s (`racks`), then 60 s measured: the five APIs polled every 250 ms,
+`bench all --quick` inside the minute, the /proc ticks and PSS of every process of the Tap, and the `[dropouts]`
+lines of its own log. Then it stops that Tap (its pids only) and removes the folder. It writes `run-<rep>-<mode>.json`,
+the bench output and the Tap's log for each run, and `matrix.md`: the Tap in each mode, the kernels (no Tap / `one`
+/ `racks` × every CPU and GPU path of the bench), and `one` against `racks` in each repeat with the verdict of the
+rule in `docs/PROCESSES.md` §1. About 17 minutes.
+
+```sh
+cd Ward-Beck-Audio-Tap
+python3 -I utils/gpu/matrix/matrix.py                      # 3 repeats; --modes one,racks; --repeat N; --dry-run
+python3 -I utils/gpu/matrix/matrix.py --table <dir>        # the table again from the JSON of a pass
+python3 -I utils/gpu/matrix/matrix.py --dir <dir>          # finish a broken pass: the runs it holds are kept
+```
+
+First run, 2026-12-13 (2026|59), the installed binary of Tap 3857d6f (before #34's real-time priority), load 28–46
+on 12 threads, 15:55–16:07 UTC. Median (min–max) of 3:
+
+| Measure | Tap `one` | Tap `racks` |
+|---|---|---|
+| Processes / threads | 5 / 234 | 80 / 1356 |
+| CPU % (all processes) | 89.6 (84.0–94.1) | 121.8 (120.7–123.5) |
+| PSS MB | 720 (718–726) | 1640 (1594–1682) |
+| Dropouts / min, total | 268 (17–1496) | 813 (651–1219) |
+| Dropouts / min, coms | 208 (17–1436) | 718 (568–1183) |
+| Dropouts / min, router | 60 (0–60) | 84 (36–96) |
+| Late passes / min | 6 (0–14) | 225 (173–331) |
+| Polls answered / min | 1170 (1075–1170) | 1079 (1058–1129) |
+
+| Kernel (256 ch) | Path | No Tap: p50 ms, CPU % | Tap `one` | Tap `racks` |
+|---|---|---|---|---|
+| Mix 256², 1 ms | CPU sparse (Microcom) | 0.011 (0.008–0.012), 1.1 % | 0.011 (0.010–0.012), 1.2 % | 0.011 (0.010–0.011), 1.1 % |
+| Mix 256², 1 ms | GPU dense + transfer | 0.131 (0.101–0.156), 5.5 % | 0.130 (0.100–0.243), 5.6 % | 0.151 (0.115–0.152), 5.4 % |
+| Mix 256², 20 ms | CPU sparse | 0.161 (0.148–0.180), 0.8 % | 0.173 (0.148–0.187), 0.9 % | 0.180 (0.178–0.185), 0.9 % |
+| Mix 256², 20 ms | GPU dense + transfer | 1.871 (1.135–1.928), 1.3 % | 1.170 (0.898–1.344), 1.2 % | 1.421 (1.016–1.631), 1.5 % |
+| STFT, 1 ms | CPU rustfft | 0.096 (0.093–0.136), 9.8 % | 0.111 (0.107–0.131), 10.9 % | 0.116 (0.096–0.123), 11.1 % |
+| STFT, 1 ms | GPU + transfer | 0.083 (0.075–0.107), 3.7 % | 0.076 (0.061–0.111), 3.8 % | 0.103 (0.065–0.107), 3.8 % |
+| STFT, 20 ms | CPU radix-2 (M466S) | 12.99 (11.45–17.32), 60.5 % | 11.56 (10.68–12.35), 57.6 % | 13.65 (13.54–14.57), 61.7 % |
+| STFT, 20 ms | CPU rustfft | 2.450 (2.040–2.874), 11.7 % | 2.152 (1.998–2.271), 10.8 % | 3.037 (2.555–3.452), 13.2 % |
+| STFT, 20 ms | GPU + transfer | 1.109 (1.034–1.304), 2.2 % | 1.016 (0.869–1.174), 1.8 % | 1.566 (1.174–1.803), 2.5 % |
+| M466S NR, 20 ms | CPU (Tap insert) | 8.22 (6.57–22.90), 39.1 % | 8.44 (6.74–9.42), 41.8 % | 10.49 (8.94–12.63), 43.3 % |
+| Meter, 1 ms | CPU f64 | 0.043 (0.031–0.045), 4.3 % | 0.043 (0.031–0.044), 4.2 % | 0.042 (0.041–0.044), 4.3 % |
+| Meter, 1 ms | GPU + transfer | 0.113 (0.056–0.151), 6.1 % | 0.074 (0.056–0.121), 4.5 % | 0.090 (0.079–0.093), 4.6 % |
+| Meter, 20 ms | CPU f64 | 0.802 (0.768–1.507), 3.9 % | 0.823 (0.746–0.912), 4.0 % | 0.890 (0.851–1.805), 4.3 % |
+| Meter, 20 ms | GPU + transfer | 0.499 (0.333–0.637), 0.9 % | 0.372 (0.362–0.515), 0.8 % | 0.434 (0.399–0.547), 0.8 % |
+
+(The full table has 40 kernel rows: every size and path of `bench --quick`, the kernel-only GPU rows included.)
+
+- A running Tap moves the kernels' p50 by about 0–30 %, inside the ranges; `racks` is the slowest of the three in
+  most rows. The order of the paths does not change: CPU sparse for the mix, the GPU for STFT and the 20 ms meter.
+- `racks` costs 2.3× the PSS and about 1.4× the CPU of `one`, with 37× the late passes. The COMS dropouts swing the
+  most (17 to 1,436 a minute in `one`). The `one` against `racks` verdict is in `docs/PROCESSES.md` §1.
+
 ### 5.5 The page runner: XTM `tools/perf-launch.mjs --matrix` (Tap #33, page half)
 
 The page half of the matrix (the audio half is the runner in `utils/gpu/matrix/`). One command runs every cell, GPU

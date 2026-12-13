@@ -26,7 +26,8 @@ Reads
     (utils/gpu/target/release/examples/bench, built with `--features gpu` when missing), /proc.
 
 Writes
-    --dir (default utils/gpu/target/matrix/<UTC time>): run-<rep>-<mode>.json, bench-<rep>-<mode>.md,
+    --dir (default utils/gpu/target/matrix/<UTC time>; give the folder of a broken pass to finish it: the runs it
+    holds are kept): run-<rep>-<mode>.json, bench-<rep>-<mode>.md,
     tap-<rep>-<mode>.log, matrix.md (the table; also printed). The dry-run Tap's folders live under --dir while it
     runs and are removed after.
 
@@ -100,8 +101,21 @@ def build_bench():
                        cwd=GPU, check=True)
 
 
-def port_free(port):
+def port_free(port, wait=30):
+    """True when nothing listens on the port. SO_REUSEADDR, as the Tap binds: the poller's own closed
+    connections (TIME_WAIT) do not count. Waits up to `wait` s for a port the last run is still letting go."""
+    end = time.time() + wait
+    while True:
+        if _bindable(port):
+            return True
+        if time.time() > end:
+            return False
+        time.sleep(2)
+
+
+def _bindable(port):
     with socket.socket() as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             s.bind(('127.0.0.1', port))
             return True
@@ -458,6 +472,9 @@ def main():
     os.makedirs(args.dir, exist_ok=True)
     build_bench()
     for rep, m in plan:
+        if os.path.exists(os.path.join(args.dir, f'run-{rep}-{m}.json')):
+            print(f'run {rep} {m}: kept from an earlier pass (same --dir)', file=sys.stderr)
+            continue
         if m == 'none':
             t0 = time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime())
             load = round(os.getloadavg()[0], 1)

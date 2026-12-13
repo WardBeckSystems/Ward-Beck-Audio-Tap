@@ -30,6 +30,28 @@ Why `one` stays:
 - It is the fallback when the split causes a problem in the field: set `WBS_PROCESSES=one` and restart.
 - The unit tests and `--check` need all plugins in one process.
 
+**The rule before `racks` becomes the Linux default** (Tap #35, GPU audit 3.7): run the audio matrix
+(`python3 -I utils/gpu/matrix/matrix.py`, docs/GPU.md §5.4) 3 times, matched: the same poller, the same bench, the
+same load window, `one` and `racks` interleaved. Switch the default in `host/src/racks/mod.rs` only when, in those
+3 runs, the median total dropouts a minute of `racks` ≤ that of `one`, **and** the median router dropouts a minute
+of `racks` ≤ 2 × that of `one`. The installed service may run `racks` by its own drop-in meanwhile; the default is
+what a fresh install and the other OSes get.
+
+The three results, 2026-12-13 (2026|59), 15:55–16:07 UTC, the installed binary of 3857d6f, dry-run Taps at nice 19,
+load 28–46 on 12 threads, 60 s measured each with the bench inside the minute:
+
+| Repeat | Load `one` / `racks` | `one`: dropouts / min (router, late passes) | `racks`: dropouts / min (router, late passes) | racks ÷ one, total | racks ÷ one, router |
+|---|---|---|---|---|---|
+| 1 | 29.0 / 34.2 | 17 (0, 0) | 1219 (36, 331) | 71.7 | — (`one` had 0) |
+| 2 | 46.4 / 44.6 | 1496 (60, 14) | 813 (96, 225) | 0.54 | 1.60 |
+| 3 | 27.8 / 28.0 | 268 (60, 6) | 651 (84, 173) | 2.43 | 1.40 |
+| **Median** | | **268 (60, 6)** | **813 (84, 225)** | | |
+
+Verdict: total 813 ≤ 268 is **not** met; router 84 ≤ 2 × 60 = 120 is met. **`one` stays the default.** The COMS
+dropouts swing most (17–1,436 a minute in `one`, 568–1,183 in `racks`); the late passes do not swing: 173–331 a
+minute in `racks` against 0–14 in `one`. Run it again after a change to the COMS or router workers of `racks`
+(for example the real-time priority of Tap #34, which came after this binary).
+
 ## 2. The processes
 
 `host/racks.toml` gives each plugin crate to a process, one line each. `build.rs` reads the file. `plug_all()` plugs
