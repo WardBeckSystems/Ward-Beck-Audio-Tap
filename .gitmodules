@@ -142,3 +142,6 @@
 [submodule "modules/Matrix-Mixer.WBSps.ca"]
 	path = modules/Matrix-Mixer.WBSps.ca
 	url = https://github.com/WardBeckSystems/Matrix-Mixer.WBSps.ca
+[submodule "modules/Paging-Router.WBSps.ca"]
+	path = modules/Paging-Router.WBSps.ca
+	url = https://github.com/WardBeckSystems/Paging-Router.WBSps.ca.git

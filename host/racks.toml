@@ -65,6 +65,8 @@ matrix = ["wbs-m826"]
 # PLACEMENT
 stage = ["wbs-stage"]
 venues = ["wbs-venues"]
+# the M718P Paging Router: pages to the venue PA zones (XTM#122)
+paging = ["wbs-paging"]
 # INTERCOM: the COMS matrix and the MICROCOM III
 coms = ["wbs-coms"]
 microcom = ["wbs-microcom"]

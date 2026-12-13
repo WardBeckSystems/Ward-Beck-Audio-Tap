@@ -71,7 +71,7 @@ Why a file beside `Cargo.toml`: a module goes in or out in one place, and the ho
 | watermark, bpm | NIELSEN watermark, BPM (they read flows from the rings) |
 | filters, premix, cld | PROCESSING + EFFECTS: the insert racks, PREMIX, CLD |
 | p160, faders, a566 | AUTOFADER (P160), the fader strips, the A566 automixer |
-| stage, venues | PLACEMENT |
+| stage, venues, paging | PLACEMENT |
 | coms, microcom | INTERCOM: the COMS matrix, the MICROCOM III |
 | turret-1 … turret-8, panel-1 … panel-8, line-1 … line-8 | One COMS endpoint each: its receiver, A/B failover, turret mic chain (§4) |
 | ltc, timer, sprockets | TIMING |

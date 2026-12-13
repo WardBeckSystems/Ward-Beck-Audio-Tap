@@ -43,6 +43,8 @@ wbs-browser.workspace = true
 wbs-carts.workspace = true
 wbs-stage.workspace = true
 wbs-venues.workspace = true
+# the M718P Paging Router (Paging-Router.WBSps.ca, XTM#122): pages to the venue PA zones
+wbs-paging.workspace = true
 wbs-faders.workspace = true
 wbs-a566.workspace = true
 wbs-coms.workspace = true
