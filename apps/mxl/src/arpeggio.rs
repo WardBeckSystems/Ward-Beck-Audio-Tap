@@ -94,10 +94,10 @@ pub fn on_engine_start(base: &str, domain_id: &str) {
     }
 }
 
-/// Follows the transmit right of the install profile. When transmit is allowed again, the song plays if it was on.
-/// When transmit is not allowed, the worker stops and the ring is cleared (`active` is kept).
+/// Follows the test signal switch (transmit of the install profile and TEST MODE). When it is allowed again, the song
+/// plays if it was on. When it is not allowed, the worker stops and the ring is cleared (`active` is kept).
 ///
-/// Why: a Tap that must not transmit must not play a generator that the router can send.
+/// Why: a Tap that must not transmit, or with TEST MODE off, must not play a generator that the router can send.
 pub fn on_transmit(allowed: bool) {
     let Some(o) = OUT.get() else { return };
     if !allowed {
@@ -239,7 +239,7 @@ pub fn status() -> Value {
     let mut v = song_json(&st.song);
     let m = v.as_object_mut().unwrap();
     m.insert("active".into(), json!(st.active));
-    m.insert("refused".into(), json!(wbs_common::profile::refuse_transmit()));
+    m.insert("refused".into(), json!(wbs_common::profile::refuse_test_signal()));
     m.insert("running".into(), json!(o.running()));
     m.insert("flow_id".into(), json!(FLOW_ID));
     m.insert("label".into(), json!(LABEL));
@@ -321,9 +321,9 @@ impl ArpOut {
     /// Starts the worker when no worker runs and the install profile allows transmit.
     /// Why: the hooks and the POST start the song.
     fn start_worker(self: Arc<Self>) {
-        // The last check of the install profile (also for the restore at start). `active` is kept, and the song
-        // plays when transmit is allowed.
-        if wbs_common::profile::refuse_transmit().is_some() {
+        // The last check of the install profile and TEST MODE (also for the restore at start). `active` is kept, and
+        // the song plays when transmit is allowed and TEST MODE is on.
+        if wbs_common::profile::refuse_test_signal().is_some() {
             return;
         }
         let mut slot = self.thread.lock().unwrap();

@@ -89,8 +89,10 @@ pub fn doubles(w: &Wrapped, wild: &[Wild]) -> (Option<String>, Option<String>) {
 /// wire agree with both, and the stream tells why a side is off.
 pub(crate) fn reconcile(st: &mut State, i: usize) {
     let (sd, rd) = doubles(&st.wrapped[i], &st.wild);
-    let want_sap = st.wrapped[i].sap && sd.is_none();
-    let want_rav = st.wrapped[i].ravenna && rd.is_none();
+    // TEST MODE off holds every wrap (Tap #10): the wanted sides stay saved, nothing is on the wire.
+    let held = crate::held();
+    let want_sap = st.wrapped[i].sap && sd.is_none() && !held;
+    let want_rav = st.wrapped[i].ravenna && rd.is_none() && !held;
     let w = st.wrapped[i].clone();
     let mut msgs = Vec::new();
     if want_sap && !w.sap_sent {

@@ -146,13 +146,21 @@ static GOODBYE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 
 /// Takes a change of the install profile. When announcing turns off, it sends the goodbyes (SAP deletions, Bonjour
 /// records withdrawn, the NMOS node leaves its registry) and then stays quiet. When announcing turns on, it puts each
-/// announcement back.
+/// announcement back. A change of TEST MODE withdraws the wraps (they stay saved), or announces them again.
 ///
-/// Why: the user can change the profile while the Tap runs (plugin.rs registers this function).
+/// Why: the user can change the profile and TEST MODE while the Tap runs (plugin.rs registers this function).
 pub fn profile_changed(old: &wbs_common::profile::Gates, new: &wbs_common::profile::Gates) {
     let escape = std::env::var("WBS_DISCOVERY_LIVE").map(|v| v.trim() == "1").unwrap_or(false);
     let was = wbs_common::profile::announce_rule(old.announce, wbs_common::dry_run(), escape);
     let now = wbs_common::profile::announce_rule(new.announce, wbs_common::dry_run(), escape);
+    if old.test_mode != new.test_mode && now {
+        // TEST MODE: the wraps are withdrawn (and stay saved), or announced again as they were left.
+        let mut st = state();
+        event(&mut st, format!("TEST MODE {}: the wrapped streams are {}", if new.test_mode { "on" } else { "off" }, if new.test_mode { "back" } else { "held" }));
+        for i in 0..st.wrapped.len() {
+            reconcile(&mut st, i);
+        }
+    }
     if was && !now {
         GOODBYE.store(true, std::sync::atomic::Ordering::SeqCst);
         let gone = stop_all();
@@ -367,9 +375,26 @@ fn event(st: &mut State, msg: String) {
     }
 }
 
-/// Gives the wrapped streams on NMOS. Why: the NMOS node's API (nmos.rs) gives these streams.
+/// Gives the wrapped streams on NMOS (none while TEST MODE holds them). Why: the NMOS node's API (nmos.rs) gives
+/// these streams.
 pub(crate) fn nmos_on() -> Vec<Wrapped> {
+    if held() {
+        return Vec::new();
+    }
     state().wrapped.iter().filter(|w| w.nmos).cloned().collect()
+}
+
+/// Tells if TEST MODE is off, so that every wrapped stream is held off the wire (its settings stay).
+/// Why: Tap #10, the wraps are test transmitters; reconcile, nmos_on and the POST route ask it.
+pub(crate) fn held() -> bool {
+    wbs_common::profile::refuse_test_mode().is_some()
+}
+
+/// Gives true when this POST /api/discovery body puts a wrap on the wire: a new wrap, or SAP / RAVENNA / NMOS
+/// switched on. Why: while TEST MODE is off the route refuses it with 409; a stop or a rename passes.
+pub fn would_announce(body: &Map<String, Value>) -> bool {
+    let on = |k: &str| body.get(k).and_then(Value::as_bool) == Some(true);
+    body.contains_key("wrap") || (body.contains_key("id") && (on("sap") || on("ravenna") || on("nmos")))
 }
 
 /// Tells if Discovery must announce nothing (see `quiet`). Why: nmos.rs and plugin.rs read the quiet state.
@@ -431,6 +456,8 @@ pub fn status() -> Value {
         // Announcing is allowed now (the install profile, WBS_DRY_RUN, WBS_DISCOVERY_LIVE), and why not.
         "announce": !quiet(),
         "quiet_reason": quiet().then(|| wbs_common::profile::quiet_reason().unwrap_or_else(|| "quiet".into())),
+        // TEST MODE off holds every wrap (Tap #10): the reason for the yellow dot alarm, or null.
+        "refused": wbs_common::profile::refuse_test_mode(),
         // UPSTREAM: this Tap heard its own announcement come back (wbs_common::profile::heard_self).
         "upstream": wbs_common::profile::upstream(),
         "events": st.events.iter().map(|(t, m)| json!({"t": t, "msg": m})).collect::<Vec<_>>(),
@@ -653,6 +680,7 @@ mod tests {
         use wbs_common::profile::{self, Profile};
         // The test process is no dry run, except when the environment says so. Then all stays quiet.
         let dry = wbs_common::dry_run() && std::env::var("WBS_DISCOVERY_LIVE").as_deref() != Ok("1");
+        let _g = profile::serial();
         profile::set_unsaved(Profile::Listen);
         assert!(quiet() && announce_off(), "listen announces nothing");
         assert!(nmos::serving().is_none(), "no NMOS node while quiet");
@@ -665,6 +693,42 @@ mod tests {
         assert_eq!(quiet(), dry, "full announces (a dry run does not)");
         assert_eq!(status()["announce"], !dry);
         assert_eq!(status()["local_only"], false);
+    }
+
+    /// Checks that TEST MODE off holds the wraps: reconcile puts nothing on the wire (the wanted sides stay), NMOS
+    /// lists none, and the route refuses a new wrap or a side switched on with 409 but lets a stop through.
+    /// Why: Tap #10. Nothing is sent: everything checked here is held.
+    #[test]
+    fn test_mode_off_holds_the_wraps() {
+        use wbs_common::profile::{self, Profile};
+        use wbs_plugin::{Plugin, Reply};
+        let _g = profile::serial();
+        profile::set_unsaved(Profile::Full);
+        profile::set_test_mode_unsaved(false);
+        assert!(held());
+        let mut st = State { wild: Vec::new(), wrapped: Vec::new(), auto: Auto::default(), events: VecDeque::new(), next_id: 0, owned: Vec::new(), legacy_dist: Value::Null };
+        let sdp = wild("x", "sap", "239.9.9.9", 0.0).sdp.unwrap();
+        st.wrapped.push(Wrapped {
+            id: "W1".into(), name: "HELD".into(), from: "sdp".into(), rtsp_source: None, sdp,
+            sap: true, ravenna: true, nmos: false, nmos_at: 0.0, auto: false, version: 0, mdns: None, sap_sent: false, dup: None, error: None, dist: None,
+        });
+        reconcile(&mut st, 0);
+        let w = &st.wrapped[0];
+        assert!(w.sap && w.ravenna, "the wanted sides stay saved");
+        assert!(!w.sap_sent && w.mdns.is_none(), "nothing on the wire");
+        assert!(nmos_on().is_empty());
+        let code = |b: &str| match plugin::Discovery.post("/api/discovery", b) {
+            Some(Ok(Reply::Json(c, _))) => c,
+            Some(Ok(_)) => 200,
+            Some(Err(_)) => 400,
+            None => 404,
+        };
+        assert_eq!(code(r#"{"wrap": {"sdp": "v=0"}}"#), 409);
+        assert_eq!(code(r#"{"id": "W1", "sap": true}"#), 409);
+        assert!(would_announce(&serde_json::from_str(r#"{"id": "W1", "nmos": true}"#).unwrap()));
+        assert!(!would_announce(&serde_json::from_str(r#"{"id": "W1", "sap": false}"#).unwrap()), "a stop passes");
+        assert!(!would_announce(&serde_json::from_str(r#"{"auto": {"sap": true}}"#).unwrap()));
+        assert_eq!(status()["refused"], profile::TEST_MODE_OFF);
     }
 
     #[test]

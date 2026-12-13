@@ -11,7 +11,7 @@ use wbs_plugin::reply::loads_obj;
 use wbs_plugin::{json_reply, services, Plugin, RouteResult};
 
 /// Discovery as a host plugin and service. Why: the host registers one value for each plugin.
-struct Discovery;
+pub(crate) struct Discovery;
 
 impl Plugin for Discovery {
     wbs_plugin::endpoints!();
@@ -57,7 +57,11 @@ impl Plugin for Discovery {
     /// Answers POST /api/discovery. Why: the DISCOVERY tab makes and changes the wrapped streams with it.
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         match path {
-            "/api/discovery" => Some(loads_obj(body).and_then(|d| crate::control(&d)).map(|v| json_reply(&v))),
+            "/api/discovery" => Some(loads_obj(body).and_then(|d| match wbs_common::profile::refuse_test_mode().filter(|_| crate::would_announce(&d)) {
+                // TEST MODE off: no new wrap and no side switched on (Tap #10). The XTM shows the yellow dot alarm.
+                Some(why) => Ok(wbs_plugin::reply::refused(&why)),
+                None => crate::control(&d).map(|v| json_reply(&v)),
+            })),
             _ => None,
         }
     }

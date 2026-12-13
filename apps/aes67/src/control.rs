@@ -96,8 +96,9 @@ pub(crate) fn start_tx(st: &mut State, i: usize) {
     if t.running.load(Ordering::Acquire) {
         return;
     }
-    // The last check of the install profile: restores, autostart (WBS_AES67=all) and each other path end here.
-    if let Some(why) = wbs_common::profile::refuse_transmit() {
+    // The last check of the install profile (and of TEST MODE for a test transmitter): restores, autostart
+    // (WBS_AES67=all) and each other path end here.
+    if let Some(why) = refuse_spec(&t.spec) {
         *t.error.lock().unwrap() = Some(format!("refused by {why}"));
         return;
     }
@@ -208,6 +209,36 @@ pub fn would_start(body: &serde_json::Map<String, Value>) -> bool {
     let running = state().lock().unwrap().txs.iter().find(|t| t.id() == id).is_some_and(|t| t.running.load(Ordering::Acquire));
     let has_name = body.contains_key("name") || body.get("quality").is_some_and(|q| !q.is_null());
     wanted_on(body.get("enabled").and_then(Value::as_bool), has_name, running) == Some(true)
+}
+
+/// Gives true for a test transmitter: one of the batch, or one that sends a test flow (REF tones, Bit Spitters,
+/// arpeggio). Why: TEST MODE holds these (Tap #10); the other transmitters follow the transmit gate only.
+pub(crate) fn is_test(spec: &crate::tx::Spec) -> bool {
+    spec.group.is_some() || wbs_common::profile::test_flow(&spec.flow)
+}
+
+/// Gives the reason why this transmitter cannot start now, or None. Why: start_tx asks it as its last check.
+fn refuse_spec(spec: &crate::tx::Spec) -> Option<String> {
+    if is_test(spec) {
+        wbs_common::profile::refuse_test_signal()
+    } else {
+        wbs_common::profile::refuse_transmit()
+    }
+}
+
+/// Gives the reason why this POST /api/aes67 body cannot start what it asks for, or None: the transmit gate, and
+/// TEST MODE when it starts one test transmitter. Why: the plugin answers 409 before any change.
+pub fn refuse_start(body: &serde_json::Map<String, Value>) -> Option<String> {
+    if !would_start(body) {
+        return None;
+    }
+    let id = body.get("flow_id").and_then(Value::as_str);
+    let test = id.is_some_and(|id| state().lock().unwrap().txs.iter().any(|t| t.id() == id && is_test(&t.spec)));
+    if test {
+        wbs_common::profile::refuse_test_signal()
+    } else {
+        wbs_common::profile::refuse_transmit()
+    }
 }
 
 /// Gives true when this POST /api/batch body switches the batch on. Why: the plugin refuses it with 409 as above.
@@ -327,7 +358,7 @@ pub fn batch_status() -> Value {
         "active": services::mxl().batch_active(),
         "running": txs.iter().any(|t| t.running.load(Ordering::Acquire)),
         "dry_run": dry_run(),
-        "refused": wbs_common::profile::refuse_transmit(),
+        "refused": wbs_common::profile::refuse_test_signal(),
         "flows": txs.iter().map(|t| {
             let s = &t.spec;
             json!({
@@ -415,6 +446,38 @@ pub fn profile_changed(old: &wbs_common::profile::Gates, new: &wbs_common::profi
         }
     }
     GOODBYE.store(false, Ordering::SeqCst);
+    if new.transmit && old.test_signal() != new.test_signal() {
+        test_mode_changed(new.test_signal());
+    }
+}
+
+/// The test transmitters that TEST MODE stopped, by id. Why: TEST MODE on starts them again as they were left.
+fn held() -> &'static std::sync::Mutex<Vec<String>> {
+    static H: std::sync::OnceLock<std::sync::Mutex<Vec<String>>> = std::sync::OnceLock::new();
+    H.get_or_init(Default::default)
+}
+
+/// Follows TEST MODE: off stops each running test transmitter (with its SAP deletion) and keeps its id; on
+/// starts the kept ones again, with the same SDPs.
+///
+/// Why: Tap #10, a TEST MODE switch that holds the test transmitters and gives them back as they were left.
+pub(crate) fn test_mode_changed(on: bool) {
+    let mut st = state().lock().unwrap();
+    let mut h = held().lock().unwrap();
+    if on {
+        for id in h.drain(..) {
+            if let Some(i) = st.txs.iter().position(|t| t.id() == id) {
+                start_tx(&mut st, i);
+            }
+        }
+    } else {
+        for i in 0..st.txs.len() {
+            if is_test(&st.txs[i].spec) && stop_tx(&mut st, i) {
+                h.push(st.txs[i].id().to_string());
+            }
+        }
+        wbs_log::info("AES67", &format!("TEST MODE off: {} test transmitter(s) held", h.len()));
+    }
 }
 
 /// Stops each transmitter, sends the SAP deletions and withdraws the Bonjour records. Gives the labels that ran.

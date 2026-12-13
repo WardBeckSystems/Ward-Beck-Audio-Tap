@@ -38,20 +38,22 @@ impl Plugin for Aes67 {
             _ => None,
         }
     }
-    /// Serves POST /api/aes67 and /api/batch. Refuses a start with 409 when the install profile allows no transmitter.
+    /// Serves POST /api/aes67 and /api/batch. Refuses a start with 409 when the install profile allows no transmitter,
+    /// or TEST MODE is off and it is a test transmitter.
     ///
     /// Why: the XTM switches the transmitters. The profile check comes before the change.
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         match path {
             "/api/aes67" => Some((|| {
                 let m = loads_obj(body)?;
-                if let Some(why) = wbs_common::profile::refuse_transmit().filter(|_| crate::would_start(&m)) {
+                if let Some(why) = crate::refuse_start(&m) {
                     return Ok(refused(&why));
                 }
                 Ok(json_reply(&crate::control(&m)?))
             })()),
             "/api/batch" => Some(loads_obj(body).map(|m| {
-                if let Some(why) = wbs_common::profile::refuse_transmit().filter(|_| crate::batch_would_start(&m)) {
+                // The batch is a test rig: TEST MODE holds it too.
+                if let Some(why) = wbs_common::profile::refuse_test_signal().filter(|_| crate::batch_would_start(&m)) {
                     return refused(&why);
                 }
                 match crate::batch_control(&m) {
@@ -127,6 +129,7 @@ mod tests {
 
     #[test]
     fn listen_refuses_every_start_and_allows_every_stop() {
+        let _g = profile::serial();
         profile::set_unsaved(Profile::Listen);
         let id = crate::status()["transmitters"][0]["flow_id"].as_str().unwrap().to_string();
         for body in [r#"{"all": true}"#.to_string(), format!(r#"{{"flow_id": "{id}"}}"#), format!(r#"{{"flow_id": "{id}", "enabled": true}}"#)] {
@@ -150,5 +153,33 @@ mod tests {
         assert!(t["error"].as_str().unwrap().contains("refused"), "{t}");
         profile::set_unsaved(Profile::Full);
         assert!(crate::status()["refused"].is_null());
+    }
+
+    /// Checks that TEST MODE off holds the test transmitters (a Bit Spitter flow, the batch) in a full profile: the
+    /// route answers 409 "TEST MODE off", and a start that does not come through the route is refused too. Nothing is
+    /// sent. Why: Tap #10.
+    #[test]
+    fn test_mode_off_holds_the_test_transmitters() {
+        let _g = profile::serial();
+        profile::set_unsaved(Profile::Full);
+        profile::set_test_mode_unsaved(false);
+        let id = "wbs-flow-bit-spitter-8";
+        let body = format!(r#"{{"flow_id": "{id}", "enabled": true}}"#);
+        match Aes67.post("/api/aes67", &body) {
+            Some(Ok(Reply::Json(409, b))) => assert!(String::from_utf8_lossy(&b).contains(profile::TEST_MODE_OFF)),
+            _ => panic!("409 expected"),
+        }
+        assert_eq!(code(Aes67.post("/api/batch", r#"{"active": true}"#)), 409);
+        assert_eq!(code(Aes67.post("/api/aes67", &format!(r#"{{"flow_id": "{id}", "enabled": false}}"#))), 200, "a stop passes");
+        let mut m = serde_json::Map::new();
+        m.insert("flow_id".into(), serde_json::json!(id));
+        m.insert("enabled".into(), serde_json::json!(true));
+        let st = crate::control(&m).unwrap();
+        let t = st["transmitters"].as_array().unwrap().iter().find(|t| t["flow_id"] == id).unwrap();
+        assert_eq!(t["running"], false);
+        assert!(t["error"].as_str().unwrap().contains(profile::TEST_MODE_OFF), "{t}");
+        assert!(st["refused"].is_null(), "the other transmitters can start");
+        assert_eq!(crate::batch_status()["refused"], profile::TEST_MODE_OFF);
+        assert!(!crate::any_running(), "nothing sent");
     }
 }

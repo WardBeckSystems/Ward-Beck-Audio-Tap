@@ -159,12 +159,14 @@ impl Plugin for Mxl {
         engine().devices()
     }
 
-    /// Follows the transmit switch of the install profile. Why: the synths must stop when transmit goes off.
+    /// Follows the transmit switch of the install profile and TEST MODE. Why: the synths must stop when either goes
+    /// off.
     fn start(&self) {
-        // The install profile switches transmit: the arpeggio and the Bit Spitters stop, or play again as they were.
+        // The install profile switches transmit, or the user switches TEST MODE: the arpeggio, the Bit Spitters and
+        // the batch stop, or play again as they were.
         wbs_common::profile::on_change(|old, new| {
-            if old.transmit != new.transmit {
-                crate::spitters::on_transmit(new.transmit);
+            if old.test_signal() != new.test_signal() {
+                crate::spitters::on_transmit(new.test_signal());
             }
         });
     }
@@ -175,7 +177,7 @@ impl Plugin for Mxl {
         Some(match p {
             "/api/mxl" => Ok(json_reply(&engine().get_telemetry())),
             "/api/mxl/rings" => rings(query),
-            "/api/graph" => graph(query),
+            "/api/graph" => graph(),
             "/api/bitspitters" => Ok(json_reply(&crate::spitters::status_all())),
             "/api/arpeggio" => Ok(json_reply(&crate::arpeggio::status())),
             p if spitter_size(p).is_some() => match crate::spitters::status(&spitter_size(p).unwrap()) {
@@ -247,10 +249,11 @@ impl Plugin for Mxl {
     }
 }
 
-/// Gives 409 when this body starts a synth and the install profile allows no transmitters. A stop always passes.
+/// Gives 409 when this body starts a synth and the install profile allows no transmitters, or TEST MODE is off. A
+/// stop always passes.
 /// Why: a Tap that must not transmit must not start a generator that the router can send.
 fn refuse(body: &Map<String, Value>) -> Option<Reply> {
-    wbs_common::profile::refuse_transmit().filter(|_| crate::spitters::would_start(body)).map(|why| refused(&why))
+    wbs_common::profile::refuse_test_signal().filter(|_| crate::spitters::would_start(body)).map(|why| refused(&why))
 }
 
 /// Gives the key of a Bit Spitter path: /api/bitspitter/<key>, where the key is a size ("8") or a size and an odd

@@ -141,7 +141,13 @@ pub fn live_flows() -> Vec<Arc<MxlFlow>> {
 pub fn on_engine_start(base: &str, domain_id: &str) {
     super::arpeggio::on_engine_start(base, domain_id);
     super::batch::on_engine_start(base, domain_id);
-    for o in outs_for(base, domain_id) {
+    restore(outs_for(base, domain_id));
+}
+
+/// Opens the flows and plays the spitters saved as active (start_worker holds them while TEST MODE is off).
+/// Why: the boot path, apart from the global list, so that a test can run it.
+fn restore(outs: &[Arc<SpitterOut>]) {
+    for o in outs {
         o.flow.ensure_open();
         if o.state.lock().unwrap().active {
             o.clone().start_worker();
@@ -155,13 +161,20 @@ pub fn would_start(body: &Map<String, Value>) -> bool {
     body.get("active").and_then(Value::as_bool) == Some(true)
 }
 
-/// Follows the transmit switch of the install profile. Off stops every synth (arpeggio and Bit Spitters, `active`
-/// is kept). On plays again the synths that were active.
+/// Follows the test signal switch (transmit of the install profile and TEST MODE). Off stops every synth (arpeggio,
+/// Bit Spitters and batch; `active` is kept). On plays again the synths that were active.
 ///
-/// Why: a Tap that must not transmit must not play a generator that the router can send.
+/// Why: a Tap that must not transmit, or with TEST MODE off, must not play a generator that the router can send.
 pub fn on_transmit(allowed: bool) {
     super::arpeggio::on_transmit(allowed);
-    for o in OUTS.get().map(|v| v.as_slice()).unwrap_or_default() {
+    super::batch::on_transmit(allowed);
+    follow(OUTS.get().map(|v| v.as_slice()).unwrap_or_default(), allowed);
+}
+
+/// Stops these spitters (the rings cleared, `active` kept), or plays again the active ones.
+/// Why: on_transmit, apart from the global list, so that a test can run it.
+fn follow(outs: &[Arc<SpitterOut>], allowed: bool) {
+    for o in outs {
         if !allowed {
             o.stop_worker();
             o.flow.clear();
@@ -280,7 +293,7 @@ impl SpitterOut {
         json!({
             "active": st.active,
             "running": self.running(),
-            "refused": wbs_common::profile::refuse_transmit(),
+            "refused": wbs_common::profile::refuse_test_signal(),
             "flow_id": self.flow.flow_id,
             "label": self.flow.label,
             "key": self.key,
@@ -332,9 +345,9 @@ impl SpitterOut {
     }
 
     pub(crate) fn start_worker(self: Arc<Self>) {
-        // The last check of the install profile (also for restores and wake()). `active` is kept, and the synth
-        // plays when transmit is allowed.
-        if wbs_common::profile::refuse_transmit().is_some() {
+        // The last check of the install profile and TEST MODE (also for restores, the boot and wake()). `active` is
+        // kept, and the synth plays when transmit is allowed and TEST MODE is on.
+        if wbs_common::profile::refuse_test_signal().is_some() {
             return;
         }
         let mut slot = self.thread.lock().unwrap();
@@ -529,6 +542,8 @@ mod tests {
     /// Checks that on plays and off silences the ring. Why: a transmitter left on must send silence.
     #[test]
     fn activate_plays_and_deactivate_silences() {
+        let _g = wbs_common::profile::serial();
+        wbs_common::profile::set_test_mode_unsaved(true);
         let base = scratch("run");
         let o = SpitterOut::new(&base, "dom", 8);
         let tone = json!({"pattern": "tone", "level_db": 0, "tone_hz": 1000, "ch_b": "same", "fault": "clean"});
@@ -549,9 +564,56 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// Checks that TEST MODE off holds a synth: `active` is kept, no worker runs, the status says why; TEST MODE on
+    /// plays it again as it was left. Why: Tap #10, nothing on the wire while TEST MODE is off.
+    #[test]
+    fn test_mode_off_holds_the_synth() {
+        let _g = wbs_common::profile::serial();
+        wbs_common::profile::set_test_mode_unsaved(false);
+        let base = scratch("held");
+        let o = SpitterOut::new(&base, "dom", 2);
+        o.apply(&obj(json!({"active": true}))).unwrap();
+        std::thread::sleep(Duration::from_millis(30));
+        let s = o.status();
+        assert_eq!((s["active"].as_bool(), s["running"].as_bool()), (Some(true), Some(false)));
+        assert_eq!(s["refused"], wbs_common::profile::TEST_MODE_OFF);
+        assert_eq!(o.flow.write_head(), 0, "nothing written");
+        wbs_common::profile::set_test_mode_unsaved(true);
+        o.clone().start_worker();
+        std::thread::sleep(Duration::from_millis(60));
+        assert_eq!(o.status()["running"], true, "TEST MODE on: plays as it was left");
+        assert!(o.status()["refused"].is_null());
+        o.apply(&obj(json!({"active": false}))).unwrap();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Checks the boot: with TEST MODE off, the engine start plays no synth, even one saved as active; the switch
+    /// to on plays it, and off stops it. Why: Tap #10, nothing on the wire at boot while TEST MODE is off.
+    #[test]
+    fn boot_with_test_mode_off_plays_nothing() {
+        let _g = wbs_common::profile::serial();
+        wbs_common::profile::set_test_mode_unsaved(false);
+        let base = scratch("boot");
+        let outs: Vec<Arc<SpitterOut>> = SIZES.iter().map(|&n| SpitterOut::new(&base, "dom", n)).collect();
+        for o in &outs {
+            o.state.lock().unwrap().active = true;
+        }
+        restore(&outs);
+        assert!(outs.iter().all(|o| !o.running()), "no spitter at boot");
+        wbs_common::profile::set_test_mode_unsaved(true);
+        follow(&outs, true);
+        assert!(outs.iter().all(|o| o.running()), "TEST MODE on: every active spitter plays");
+        wbs_common::profile::set_test_mode_unsaved(false);
+        follow(&outs, false);
+        assert!(outs.iter().all(|o| !o.running() && o.state.lock().unwrap().active), "TEST MODE off: all stopped, still active");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     /// Checks that each size and odd rate has its own flow. Why: each has its own transmitter.
     #[test]
     fn every_size_has_its_own_flow() {
+        let _g = wbs_common::profile::serial();
+        wbs_common::profile::set_test_mode_unsaved(true);
         let base = scratch("sizes");
         for &n in &SIZES {
             let o = SpitterOut::new(&base, "dom", n);

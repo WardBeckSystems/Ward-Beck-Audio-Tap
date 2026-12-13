@@ -28,6 +28,11 @@
 //!
 //! The live state: `init(args)` one time in main, then `current()`, `gates()`, `set()`. `set()` saves `tap.json` and
 //! tells the watchers registered with `on_change`, so that transmitters and announcers stop at once.
+//!
+//! TEST MODE (Tap #10, plan item 11) is one more switch, in any profile: `WBS_TEST_MODE` > `test_mode` in `tap.json`
+//! > off. While it is off, the test transmitters (tones on AES67, Bit Spitter, batch, arpeggio, DA outputs,
+//! Discovery's wraps) stay off the wire, at boot too; their settings stay. `set_test_mode()` saves it and tells the
+//! watchers (`Gates::test_signal`), so that they come back as they were left.
 
 use serde_json::{json, Map, Value};
 use std::path::PathBuf;
@@ -81,6 +86,8 @@ pub struct Gates {
     pub panel_fetch: bool,
     /// start the lab's Docker extras (NMOS toolkit, CBC stack)
     pub docker_extras: bool,
+    /// TEST MODE (#11): the test transmitters can go on the wire. Not part of the table: `tap.json` or WBS_TEST_MODE.
+    pub test_mode: bool,
 }
 
 impl Gates {
@@ -90,6 +97,12 @@ impl Gates {
             "receive": self.receive, "transmit": self.transmit, "announce": self.announce,
             "loopback_only": self.loopback_only, "panel_fetch": self.panel_fetch, "docker_extras": self.docker_extras,
         })
+    }
+
+    /// Tells if the test transmitters can send: transmit is allowed and TEST MODE is on.
+    /// Why: the watchers of the test transmitters compare it between the old and the new gates.
+    pub fn test_signal(&self) -> bool {
+        self.transmit && self.test_mode
     }
 }
 
@@ -101,7 +114,7 @@ pub fn table(p: Profile) -> Gates {
         Profile::Full => (true, true, true, false, true, false),
         Profile::Lab => (true, true, true, false, true, true),
     };
-    Gates { receive, transmit, announce, loopback_only, panel_fetch, docker_extras }
+    Gates { receive, transmit, announce, loopback_only, panel_fetch, docker_extras, test_mode: false }
 }
 
 /// The source of the profile. Why: the log and /api/profile show it.
@@ -250,6 +263,29 @@ struct Live {
     source: Source,
     config: Config,
     path: PathBuf,
+    /// TEST MODE in force: WBS_TEST_MODE, else `test_mode` of the file; a live set changes it.
+    test_mode: bool,
+}
+
+/// Gives the gates in force of the live state: the table, the overrides, then TEST MODE.
+/// Why: gates(), set() and the JSON give the same gates.
+fn in_force(l: &Live) -> Gates {
+    Gates { test_mode: l.test_mode, ..apply(table(l.profile), &l.config.overrides) }
+}
+
+/// Reads WBS_TEST_MODE: 1 / true / on, or 0 / false / off. Other text is logged and passed over.
+/// Why: a container or a test rig sets TEST MODE with no file; it comes before the file.
+pub fn test_mode_env(v: Option<&str>) -> Option<bool> {
+    let v = v?.trim().to_ascii_lowercase();
+    match v.as_str() {
+        "" => None,
+        "1" | "true" | "on" | "yes" => Some(true),
+        "0" | "false" | "off" | "no" => Some(false),
+        _ => {
+            wbs_log::warn("profile", &format!("WBS_TEST_MODE {v:?} is none of 1 0 true false on off: passed over"));
+            None
+        }
+    }
 }
 
 /// Gives the live state. Without init, it loads without args. Why: tests and tools can read the gates.
@@ -264,14 +300,15 @@ fn load_live(args: &[String]) -> Live {
     let config = Config::load(&path);
     let env = std::env::var("WBS_PROFILE").ok().filter(|v| !v.trim().is_empty());
     let (profile, source) = resolve(flag_value(args, "--profile"), env.as_deref(), config.profile.as_deref());
-    Live { profile, source, config, path }
+    let test_mode = test_mode_env(std::env::var("WBS_TEST_MODE").ok().as_deref()).unwrap_or(config.test_mode);
+    Live { profile, source, config, path, test_mode }
 }
 
 /// Reads the flag, the environment and `tap.json`, and logs the result (main, before the plugins start).
 /// Why: the plugins read the gates when they start.
 pub fn init(args: &[String]) {
     let l = load_live(args);
-    wbs_log::info("profile", &format!("profile {} (from {}), config {}", l.profile.name(), l.source.name(), l.path.display()));
+    wbs_log::info("profile", &format!("profile {} (from {}), TEST MODE {}, config {}", l.profile.name(), l.source.name(), if l.test_mode { "on" } else { "off" }, l.path.display()));
     *live().write().unwrap_or_else(|e| e.into_inner()) = l;
 }
 
@@ -293,7 +330,7 @@ pub fn source() -> Source {
 /// Gives the gates in force: the table of the current profile, then the overrides of `tap.json`.
 /// Why: each plugin asks it before it acts on the network.
 pub fn gates() -> Gates {
-    read(|l| apply(table(l.profile), &l.config.overrides))
+    read(in_force)
 }
 
 /// Gives a copy of the config. Why: site.rs reads `site` from it.
@@ -306,9 +343,15 @@ pub fn path() -> PathBuf {
     read(|l| l.path.clone())
 }
 
-/// Tells if TEST MODE is on. Why: the plugins of #11 read it.
+/// Tells if TEST MODE is on. Why: the test transmitters (Tap #10, plan item 11) read it.
 pub fn test_mode() -> bool {
-    read(|l| l.config.test_mode)
+    read(|l| l.test_mode)
+}
+
+/// Gives true for a flow of a test signal: the REF tones, the Bit Spitters (and the arpeggio) and the batch.
+/// Why: an AES67 transmitter of such a flow is a test transmitter, held while TEST MODE is off.
+pub fn test_flow(flow_id: &str) -> bool {
+    ["wbs-flow-ref-tone", "wbs-flow-bit-spitter", "wbs-flow-batch-"].iter().any(|p| flow_id.starts_with(p))
 }
 
 /// A function that the Tap calls with (old, new) gates after a live change. Why: see on_change.
@@ -337,19 +380,15 @@ pub fn restart_needed(old: &Gates, new: &Gates) -> bool {
 pub fn set(p: Profile) -> Result<bool, String> {
     let (old, new, cfg, path) = {
         let mut l = live().write().unwrap_or_else(|e| e.into_inner());
-        let old = apply(table(l.profile), &l.config.overrides);
+        let old = in_force(&l);
         l.profile = p;
         l.source = Source::Live;
         l.config.profile = Some(p.name().into());
-        (old, apply(table(p), &l.config.overrides), l.config.clone(), l.path.clone())
+        (old, in_force(&l), l.config.clone(), l.path.clone())
     };
     cfg.save(&path)?;
     wbs_log::info("profile", &format!("profile {} set live, saved in {}", p.name(), path.display()));
-    if old != new {
-        for w in watchers().lock().unwrap_or_else(|e| e.into_inner()).iter() {
-            w(&old, &new);
-        }
-    }
+    tell(&old, &new);
     Ok(restart_needed(&old, &new))
 }
 
@@ -358,26 +397,59 @@ pub fn set(p: Profile) -> Result<bool, String> {
 pub fn set_unsaved(p: Profile) {
     let (old, new) = {
         let mut l = live().write().unwrap_or_else(|e| e.into_inner());
-        let old = apply(table(l.profile), &l.config.overrides);
+        let old = in_force(&l);
         l.profile = p;
         l.source = Source::Live;
-        (old, apply(table(p), &l.config.overrides))
+        (old, in_force(&l))
     };
+    tell(&old, &new);
+}
+
+/// Gives a lock that the tests take before they switch the profile or TEST MODE of the process.
+/// Why: the tests of a crate run in parallel, and the live state is one for the whole process.
+#[doc(hidden)]
+pub fn serial() -> std::sync::MutexGuard<'static, ()> {
+    static S: Mutex<()> = Mutex::new(());
+    S.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Calls each watcher with (old, new) when the gates changed. Why: set, set_unsaved and the TEST MODE setters.
+fn tell(old: &Gates, new: &Gates) {
     if old != new {
         for w in watchers().lock().unwrap_or_else(|e| e.into_inner()).iter() {
-            w(&old, &new);
+            w(old, new);
         }
     }
 }
 
-/// Sets TEST MODE (#11 builds on it) and saves it in `tap.json`. Why: the setting stays after a restart.
+/// Sets TEST MODE live, saves it in `tap.json` and tells the watchers: the held test transmitters start again as they
+/// were left, or stop at once (their settings stay).
+///
+/// Why: POST /api/profile {test_mode}; the setting stays after a restart.
 pub fn set_test_mode(on: bool) -> Result<(), String> {
-    let (cfg, path) = {
+    let (old, new, cfg, path) = {
         let mut l = live().write().unwrap_or_else(|e| e.into_inner());
+        let old = in_force(&l);
         l.config.test_mode = on;
-        (l.config.clone(), l.path.clone())
+        l.test_mode = on;
+        (old, in_force(&l), l.config.clone(), l.path.clone())
     };
-    cfg.save(&path)
+    cfg.save(&path)?;
+    wbs_log::info("profile", &format!("TEST MODE {} set live, saved in {}", if on { "on" } else { "off" }, path.display()));
+    tell(&old, &new);
+    Ok(())
+}
+
+/// Sets TEST MODE in this process only. It saves nothing, and tells the watchers.
+/// Why: the unit tests of the test transmitters.
+pub fn set_test_mode_unsaved(on: bool) {
+    let (old, new) = {
+        let mut l = live().write().unwrap_or_else(|e| e.into_inner());
+        let old = in_force(&l);
+        l.test_mode = on;
+        (old, in_force(&l))
+    };
+    tell(&old, &new);
 }
 
 /// Tells if the Tap can listen on the network: join multicast groups, browse Bonjour, sniff PTP (off in `local`).
@@ -402,6 +474,24 @@ pub fn refuse_transmit() -> Option<String> {
     } else {
         Some(format!("profile {}: no transmitters", current().name()))
     }
+}
+
+/// The reason that the XTM keys show (yellow dot alarm) while TEST MODE holds a test transmitter.
+/// Why: one text for each plugin and the XTM.
+pub const TEST_MODE_OFF: &str = "TEST MODE off";
+
+/// Gives TEST_MODE_OFF while TEST MODE is off, or None. Why: Discovery's wraps announce no media of their own, so
+/// only TEST MODE holds them (the announce gate does the rest).
+pub fn refuse_test_mode() -> Option<String> {
+    (!test_mode()).then(|| TEST_MODE_OFF.to_string())
+}
+
+/// Gives the reason why a test transmitter (tones, Bit Spitter, batch, arpeggio, DA outputs) cannot start now, or
+/// None when it can: first the transmit gate of the profile, then TEST MODE.
+///
+/// Why: each test transmitter asks it where the other transmitters ask refuse_transmit().
+pub fn refuse_test_signal() -> Option<String> {
+    refuse_transmit().or_else(refuse_test_mode)
 }
 
 /// Tells if the Tap can announce itself (SAP, mDNS, RTSP, NMOS nodes).
@@ -438,7 +528,7 @@ pub fn quiet_reason() -> Option<String> {
 
 /// Gives {name, source, gates, upstream}. Why: /api/status and /api/diagnostics show it.
 pub fn summary() -> Value {
-    let mut v = read(|l| json!({"name": l.profile.name(), "source": l.source.name(), "gates": apply(table(l.profile), &l.config.overrides).json()}));
+    let mut v = read(|l| json!({"name": l.profile.name(), "source": l.source.name(), "gates": in_force(l).json(), "test_mode": l.test_mode}));
     v["announce"] = json!(announce());
     v["upstream"] = upstream();
     v
@@ -450,8 +540,8 @@ pub fn json() -> Value {
         json!({
             "profile": l.profile.name(),
             "source": l.source.name(),
-            "gates": apply(table(l.profile), &l.config.overrides).json(),
-            "test_mode": l.config.test_mode,
+            "gates": in_force(l).json(),
+            "test_mode": l.test_mode,
             "config_path": l.path.display().to_string(),
             "profiles": Profile::ALL.iter().map(|p| p.name()).collect::<Vec<_>>(),
         })
@@ -560,6 +650,7 @@ mod tests {
 
     #[test]
     fn local_listens_to_nothing() {
+        let _g = serial();
         set_unsaved(Profile::Local);
         assert!(!receive());
         assert_eq!(refuse_receive().as_deref(), Some("profile local: not listening on the network"));
@@ -567,6 +658,45 @@ mod tests {
         assert!(receive() && refuse_receive().is_none());
         set_unsaved(Profile::Full);
         assert!(receive());
+    }
+
+    #[test]
+    fn test_mode_env_and_reasons() {
+        assert_eq!(test_mode_env(Some("1")), Some(true));
+        assert_eq!(test_mode_env(Some(" ON ")), Some(true));
+        assert_eq!(test_mode_env(Some("false")), Some(false));
+        assert_eq!(test_mode_env(Some("maybe")), None);
+        assert_eq!(test_mode_env(Some("")), None);
+        assert_eq!(test_mode_env(None), None);
+        assert!(test_flow("wbs-flow-ref-tone") && test_flow("wbs-flow-ref-tone-low") && test_flow("wbs-flow-bit-spitter-arp"));
+        assert!(test_flow("wbs-flow-batch-239-255") && !test_flow("wbs-flow-master-stereo") && !test_flow("wbs-rack-m466-2"));
+        let g = Gates { test_mode: true, ..table(Profile::Full) };
+        assert!(g.test_signal());
+        assert!(!Gates { transmit: false, ..g }.test_signal(), "listen: no test signal with TEST MODE on");
+        assert!(!table(Profile::Lab).test_signal(), "the table never turns TEST MODE on");
+    }
+
+    #[test]
+    fn test_mode_holds_and_tells_the_watchers() {
+        use std::sync::atomic::{AtomicU8, Ordering};
+        let _g = serial();
+        static SEEN: AtomicU8 = AtomicU8::new(0);
+        on_change(|old, new| {
+            if old.test_signal() != new.test_signal() {
+                SEEN.store(if new.test_signal() { 2 } else { 1 }, Ordering::SeqCst);
+            }
+        });
+        set_unsaved(Profile::Full);
+        set_test_mode_unsaved(false);
+        assert_eq!(refuse_test_signal().as_deref(), Some(TEST_MODE_OFF));
+        assert_eq!(refuse_test_mode().as_deref(), Some(TEST_MODE_OFF));
+        set_test_mode_unsaved(true);
+        assert_eq!(SEEN.load(Ordering::SeqCst), 2, "on: the watchers start the test transmitters");
+        assert!(refuse_test_signal().is_none() && test_mode());
+        assert_eq!(summary()["test_mode"], true);
+        set_test_mode_unsaved(false);
+        assert_eq!(SEEN.load(Ordering::SeqCst), 1, "off: the watchers stop them");
+        assert!(!gates().test_mode);
     }
 
     #[test]

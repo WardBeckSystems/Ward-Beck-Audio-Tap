@@ -87,6 +87,22 @@ pub fn on_engine_start(base: &str, domain_id: &str) {
     }
 }
 
+/// Follows the test signal switch (transmit and TEST MODE): off stops the synths and clears the rings, on plays them
+/// again when the batch is on. The batch stays on (ACTIVE) in both cases.
+///
+/// Why: TEST MODE holds the batch, and gives it back as it was left.
+pub fn on_transmit(allowed: bool) {
+    for o in OUTS.get().map(|v| v.as_slice()).unwrap_or_default() {
+        if !allowed {
+            o.stop_worker();
+            o.flow.clear();
+        } else if ACTIVE.load(Ordering::Acquire) {
+            o.flow.ensure_open();
+            o.clone().start_worker();
+        }
+    }
+}
+
 /// The hook for the engine stop: the workers stop and the flows close. The batch stays on for the next start.
 /// Why: spitters.rs calls it from the engine stop.
 pub fn on_engine_stop() {
@@ -161,6 +177,8 @@ mod tests {
     /// Checks that the 16-channel and odd-rate flows play at their width and rate. Why: the transmitters send them as they are.
     #[test]
     fn batch_flows_play_at_their_width_and_rate() {
+        let _g = wbs_common::profile::serial();
+        wbs_common::profile::set_test_mode_unsaved(true);
         let root = std::env::var("WBS_TEST_SCRATCH").unwrap_or_else(|_| std::env::temp_dir().to_string_lossy().into_owned());
         let base = std::path::Path::new(&root).join(format!("mxl-batch-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
