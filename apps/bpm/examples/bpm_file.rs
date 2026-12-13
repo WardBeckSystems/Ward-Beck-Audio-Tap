@@ -1,9 +1,16 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The detector over a file: mono Float32 at 48 kHz on stdin, a reading every second (as the Tap keeps them).
-//!   ffmpeg -i song.mp3 -ac 1 -ar 48000 -f f32le - | cargo run -p wbs-bpm --example bpm_file
+//! Runs the detector over a file: mono Float32 at 48 kHz on stdin. It prints one reading each second, as the Tap
+//! keeps them.
+//!
+//! Why: a test by hand of the detector with a real song, with no Tap.
+//!
+//! ```text
+//! ffmpeg -i song.mp3 -ac 1 -ar 48000 -f f32le - | cargo run -p wbs-bpm --example bpm_file
+//! ```
 
 use std::io::Read;
 
+/// Reads stdin and prints a reading for each second. Why: the entry of the example.
 fn main() {
     let mut raw = Vec::new();
     std::io::stdin().read_to_end(&mut raw).expect("stdin");

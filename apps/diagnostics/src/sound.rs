@@ -1,16 +1,23 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! NO SOUND: GET /api/sound (user, 2026-12-06: "i had no audio and doing this cleaned it up … maybe this should be a
-//! no sound???").
+//! NO SOUND: GET /api/sound. The user, 2026-12-06: "i had no audio and doing this cleaned it up … maybe this should be
+//! a no sound???".
 //!
-//! On Linux every meter, input and output of the TAP is a PulseAudio client of PipeWire (parec, pacat, pactl), and
-//! pipewire-pulse takes 64 clients by default. When the slots run out it turns new clients away ("Connection
-//! refused" / "Connection terminated") and the TAP goes silent. What fills them: other TAPs left running (a test
-//! copy, an old instance still closing while the new one starts), plus every other audio program.
+//! - On Linux, each meter, input and output of the Tap is a PulseAudio client of PipeWire (parec, pacat, pactl).
+//! - pipewire-pulse accepts 64 clients by default. When all slots are in use, it refuses new clients ("Connection
+//!   refused" / "Connection terminated"), and the Tap is silent.
+//! - What fills the slots: other Taps that still run (a test copy, an old instance that closes while the new one
+//!   starts), and all other audio programs.
 //!
-//! The answer says whether the TAP can reach the sound server, how full it is, which other TAPs hold slots, and,
-//! when something is wrong, a runtime prompt ({title, why, options:[{label, note, command}]}, the XTM's pg-fix):
-//! now (stop the strays, restart this TAP, the PTP capabilities granted again if they were lost), and for good
-//! (pipewire-pulse takes 256 clients). Cached two seconds: the XTM asks every few seconds.
+//! The answer tells if the Tap can reach the sound server, how full it is, and which other Taps hold slots. When
+//! something is wrong, it gives a runtime prompt ({title, why, options:[{label, note, command}]}, the pg-fix of the
+//! XTM):
+//! - Now: stop the other Taps, restart this Tap, and grant the PTP capabilities again if they are lost.
+//! - For good: pipewire-pulse accepts 256 clients.
+//!
+//! The answer stays in a cache for 2 s, because the XTM asks each few seconds.
+//!
+//! Why a separate file: the sound-server check is one job, apart from the report. lib.rs puts it in the report;
+//! plugin.rs gives it at /api/sound.
 
 use serde_json::{json, Value};
 use std::sync::Mutex;
@@ -18,11 +25,13 @@ use std::time::{Duration, Instant};
 
 use wbs_common as util;
 
+/// The default client limit of pipewire-pulse. Why: `max_clients` uses it when no configuration sets one.
 const DEFAULT_MAX: u32 = 64;
-/// "Nearly full": the prompt warns before the server starts turning clients away.
+/// The fill level of "nearly full". Why: the prompt warns before the server refuses clients.
 const NEAR: f64 = 0.85;
 
-/// Another TAP on this machine: its pid, port, and how many audio programs it runs (each a PipeWire client).
+/// Another Tap on this machine: its PID, its port, and how many audio programs it runs (each is a PipeWire client).
+/// Why: the prompt names the other Taps and stops them.
 struct Stray {
     pid: u32,
     port: String,
@@ -30,26 +39,28 @@ struct Stray {
     test: bool,
 }
 
+/// Reads a file, or gives "". Why: /proc files and configuration files can be missing.
 fn read(path: &str) -> String {
     std::fs::read_to_string(path).unwrap_or_default()
 }
 
-/// Every other `ward-beck-audio-tab` process (comm is cut to 15 characters).
+/// Finds each other `ward-beck-audio-tab` process (the kernel cuts comm to 15 characters).
+/// Why: other Taps that still run are the most frequent cause of NO SOUND.
 #[cfg(target_os = "linux")]
 fn strays() -> Vec<Stray> {
     let me = std::process::id();
-    let mut parents: Vec<(u32, u32, String)> = Vec::new(); // (pid, ppid, comm) of every process
+    let mut parents: Vec<(u32, u32, String)> = Vec::new(); // (pid, ppid, comm) of each process.
     let Ok(dir) = std::fs::read_dir("/proc") else { return Vec::new() };
     for e in dir.flatten() {
         let Ok(pid) = e.file_name().to_string_lossy().parse::<u32>() else { continue };
         let stat = read(&format!("/proc/{pid}/stat"));
-        // pid (comm) state ppid …: comm may hold spaces, so split after the last ')'
+        // The format is "pid (comm) state ppid …". comm can have spaces, so split after the last ')'.
         let Some(close) = stat.rfind(')') else { continue };
         let comm = stat[stat.find('(').map(|i| i + 1).unwrap_or(0)..close].to_string();
         let ppid = stat[close + 1..].split_whitespace().nth(1).and_then(|v| v.parse().ok()).unwrap_or(0);
         parents.push((pid, ppid, comm));
     }
-    // a TAP by its name, or a copy built under another name that still carries the TAP's own settings
+    // A Tap by its name, or a copy with another name that has the Tap's own settings (WBS_PORT) and a parec child.
     let env_of = |pid: u32| std::fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
     let has_port = |env: &[u8]| env.split(|b| *b == 0).any(|v| v.starts_with(b"WBS_PORT="));
     parents
@@ -71,12 +82,14 @@ fn strays() -> Vec<Stray> {
         })
         .collect()
 }
+/// Gives no other Taps on other OSes. Why: the check is for PipeWire on Linux only.
 #[cfg(not(target_os = "linux"))]
 fn strays() -> Vec<Stray> {
     Vec::new()
 }
 
-/// pipewire-pulse's client limit: a user or system copy of its config may set max-clients on unix:native.
+/// Gives the client limit of pipewire-pulse. A user or system copy of its configuration can set max-clients on
+/// unix:native. Why: the check compares the clients with this limit.
 fn max_clients() -> u32 {
     let home = std::env::var("HOME").unwrap_or_default();
     for p in [format!("{home}/.config/pipewire/pipewire-pulse.conf"), "/etc/pipewire/pipewire-pulse.conf".into()] {
@@ -94,21 +107,24 @@ fn max_clients() -> u32 {
     DEFAULT_MAX
 }
 
-/// How many clients the sound server holds: the connections open on its socket (one each). pactl's own client list
-/// shows only itself on PipeWire 1.0 (every stream says "Client: n/a"), so it can't be counted that way.
+/// Gives the number of clients of the sound server: the open connections on its socket (one for each client).
+///
+/// Why: the check needs the fill level. On PipeWire 1.0 the client list of pactl shows only pactl (each stream says
+/// "Client: n/a"), so the count must come from the socket.
 fn clients(t: Duration) -> Option<usize> {
     let sock = format!("{}/pulse/native", std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| format!("/run/user/{}", util::run_cmd(&["id", "-u"], t).unwrap_or_default().trim())));
     util::run_cmd(&["ss", "-xH", "state", "connected"], t).map(|out| out.lines().filter(|l| l.contains(&sock)).count())
 }
 
-/// The binary the service runs (the restart starts it): the installed one, else this one.
+/// Gives the binary that the service runs (the restart starts it): the installed one, else this one.
+/// Why: the prompt grants the capabilities to this binary.
 fn installed() -> String {
     let home = std::env::var("HOME").unwrap_or_default();
     let p = format!("{home}/.local/bin/ward-beck-audio-tab");
     if std::path::Path::new(&p).exists() { p } else { std::env::current_exe().map(|p| p.display().to_string()).unwrap_or(p) }
 }
 
-/// The whole check, uncached.
+/// Runs the whole check, with no cache. Why: `sound` calls it when the cache is older than 2 s.
 fn check() -> Value {
     if !cfg!(target_os = "linux") {
         return json!({"ok": true, "connected": true, "fix": Value::Null});
@@ -132,6 +148,8 @@ fn check() -> Value {
     })
 }
 
+/// Gives the runtime prompt: why there is no sound, the "Now" command, and the "For good" command when the limit is
+/// less than 256. Why: the fix needs sudo or a restart, so the user runs it.
 fn fix(connected: bool, clients: Option<usize>, max: u32, strays: &[Stray], caps: bool) -> Value {
     let held: usize = strays.iter().map(|s| s.streams).sum();
     let mut why = if connected {
@@ -150,7 +168,7 @@ fn fix(connected: bool, clients: Option<usize>, max: u32, strays: &[Stray], caps
         ));
     }
     let restart = "systemctl --user restart ward-beck-audio-tab";
-    // a reinstalled binary loses its capabilities: grant them again with the restart, as the user did
+    // A binary that is installed again loses its capabilities. Grant them again with the restart, as the user did.
     let caps_cmd = if caps {
         String::new()
     } else {
@@ -176,7 +194,8 @@ fn fix(connected: bool, clients: Option<usize>, max: u32, strays: &[Stray], caps
     })
 }
 
-/// GET /api/sound: the check, at most every two seconds; a change logged once.
+/// Gives GET /api/sound: the check, max. one time each 2 s. The log gets one line for each change.
+/// Why: the XTM and the report ask often; the log must not repeat the same state.
 pub fn sound() -> Value {
     static LAST: Mutex<Option<(Instant, Value)>> = Mutex::new(None);
     let mut g = LAST.lock().unwrap_or_else(|e| e.into_inner());
@@ -201,9 +220,11 @@ pub fn sound() -> Value {
     v
 }
 
+/// The unit test of the prompt.
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Checks that the prompt names the other Taps and gives the kill, setcap and max-clients commands.
     #[test]
     fn the_prompt_names_the_strays_and_the_commands() {
         let s = [Stray { pid: 11, port: "8499".into(), streams: 14, test: true }];

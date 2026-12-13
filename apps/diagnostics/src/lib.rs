@@ -1,12 +1,19 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! What a tester sends back: GET /api/diagnostics (JSON) and GET /api/diagnostics/bundle
-//! (one text file: the report, every recent problem and the log tail). Written for a
-//! machine nobody here can see, so it states everything it can find out by itself.
+//! What a tester sends back: GET /api/diagnostics (JSON) and GET /api/diagnostics/bundle (one text file: the report,
+//! each recent problem and the end of the log).
+//!
+//! User request: a report from a machine that nobody here can see. Thus the report gives all that the Tap can find out
+//! by itself.
+//!
+//! Files:
+//! - lib.rs: the report, the bundle and the start banner (this file).
+//! - sound.rs: the NO SOUND check (GET /api/sound).
+//! - plugin.rs: the host plugin and the routes.
 
-// Plugged into the host: routes, services and start-up (plugin.rs).
+// The host plugin: the routes, the services and the start (plugin.rs).
 pub mod plugin;
 pub use plugin::plug;
-/// NO SOUND: can the TAP reach the sound server (GET /api/sound).
+/// NO SOUND: can the Tap reach the sound server (GET /api/sound).
 pub mod sound;
 
 use serde_json::{json, Value};
@@ -15,17 +22,18 @@ use std::time::Instant;
 use wbs_common as util;
 use wbs_plugin::services;
 
+/// Gives the start time of the Tap. Why: the report gives the uptime.
 fn started() -> &'static Instant {
     static T: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
     T.get_or_init(Instant::now)
 }
 
-/// Call once at startup so uptime counts from there.
+/// Sets the start time. Call it one time when the Tap starts. Why: the uptime counts from the start.
 pub fn mark_start() {
     let _ = started();
 }
 
-/// The audio back end this build uses on this OS.
+/// Gives the audio back end that this build uses on this OS. Why: the report and the banner name it.
 pub fn audio_backend() -> &'static str {
     if cfg!(target_os = "linux") {
         "PipeWire / PulseAudio (pactl, parec, pacat)"
@@ -38,7 +46,8 @@ pub fn audio_backend() -> &'static str {
     }
 }
 
-/// The programs the Tap calls on this OS, and whether each is on PATH.
+/// Gives the programs that the Tap calls on this OS, and if each is on PATH.
+/// Why: a missing program is a frequent cause of a fault on a tester's machine.
 pub fn tools() -> Value {
     let names: &[&str] = if cfg!(target_os = "linux") {
         &["pactl", "parec", "pacat", "pw-cli", "pw-dump", "pw-top", "ip", "timedatectl", "chronyc", "docker", "setcap", "getcap"]
@@ -50,7 +59,8 @@ pub fn tools() -> Value {
     Value::Object(names.iter().map(|n| (n.to_string(), json!(util::which(n)))).collect())
 }
 
-/// Linux: does the installed binary hold the PTP capabilities?
+/// Gives the capabilities of the binary (`getcap`). Linux only; other OSes give Null.
+/// Why: the PTP sniffer needs cap_net_raw; a new install loses it.
 fn capabilities() -> Value {
     if !cfg!(target_os = "linux") {
         return Value::Null;
@@ -59,8 +69,12 @@ fn capabilities() -> Value {
     json!(util::run_cmd(&["getcap", &exe], std::time::Duration::from_secs(2)).unwrap_or_default().trim())
 }
 
+/// Gives GET /api/diagnostics: the Tap, the profile, the tools, the capabilities, the sound server, the clients, PTP,
+/// SAP, NTP, the AES67 transmitters and the recent problems.
+///
+/// Why: a tester sends this report. The report also gives the time of each part in "timing_ms".
 pub fn report() -> Value {
-    // each part timed: a report slower than a second names its slow parts in the log (and in "timing_ms")
+    // Time each part. When the report takes more than 1 s, the log names the slow parts (and "timing_ms" gives them).
     let mut timing = serde_json::Map::new();
     let mut timed = |name: &str, f: &mut dyn FnMut() -> Value| -> Value {
         let t0 = std::time::Instant::now();
@@ -115,7 +129,8 @@ pub fn report() -> Value {
     out
 }
 
-/// One text file for a bug report: the report, then the last 1500 log lines.
+/// Gives one text file for a bug report: the report, then the last 1500 log lines.
+/// Why: a tester attaches one file to the report.
 pub fn bundle() -> String {
     let (_, lines) = wbs_log::tail_since(0, 1500);
     format!(
@@ -128,7 +143,8 @@ pub fn bundle() -> String {
     )
 }
 
-/// The first lines of every log: what is running where, and what is missing.
+/// Writes the first lines of each log: what runs where, and what is missing.
+/// Why: a log from a tester then starts with the version, the OS, the port and the missing tools.
 pub fn startup_banner() {
     mark_start();
     let log = |m: &str| wbs_log::info("start", m);
@@ -146,7 +162,7 @@ pub fn startup_banner() {
         let missing: Vec<&String> = t.iter().filter(|(_, v)| *v == &json!(false)).map(|(k, _)| k).collect();
         let found: Vec<&String> = t.iter().filter(|(_, v)| *v == &json!(true)).map(|(k, _)| k).collect();
         log(&format!("tools found: {}", if found.is_empty() { "none".into() } else { found.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(" ") }));
-        // The audio tools are required; the rest are used when present (chrony, docker, ...).
+        // The audio tools are necessary. The Tap uses the other tools when they are there (chrony, docker, ...).
         let required = ["pactl", "parec", "pacat"];
         let (need, opt): (Vec<&&String>, Vec<&&String>) = missing.iter().partition(|m| required.contains(&m.as_str()));
         if !need.is_empty() {

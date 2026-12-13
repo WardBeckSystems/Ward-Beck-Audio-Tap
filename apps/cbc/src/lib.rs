@@ -1,27 +1,40 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! Port of the CBC / Radio-Canada MXL test-set proxy in ward-beck-audio-tab.py.
+//! The CBC / Radio-Canada MXL test set: the state of the generator, its devices and its poll. This is the port of
+//! the test-set proxy in ward-beck-audio-tab.py.
 //!
-//! CBC/Radio-Canada MXL hands-on stack (docker-compose.mxl-demo.yml). The site can only
-//! reach this daemon (:8467, CORS + Private Network Access), so every CBC service is
-//! probed here and its JSON API is proxied through /api/cbc/svc/<name>/<path>.
+//! The CBC/Radio-Canada MXL hands-on stack runs from docker-compose.mxl-demo.yml. The site can reach only this
+//! daemon (:8467, CORS and Private Network Access). Thus the Tap polls each CBC service and gives its JSON API through
+//! /api/cbc/svc/<name>/<path>.
 //!
-//! GET /CBC (or /cbc) is the test set in one page (web/cbc.html, built in): run state
-//! with START / STOP, patterns, output level, flow ids, and each service in a tab.
-//! GET /api/cbc lists the endpoints.
+//! GET /CBC (or /cbc) gives the test set in one page (web/cbc.html, built in). The page shows the run state with
+//! START and STOP, the patterns, the output level, the flow IDs, and each service in a tab. GET /api/cbc lists the
+//! endpoints.
+//!
+//! User request: a test set for the CBC MXL stack in the Tap (port of the Python Tap).
+//!
+//! Files:
+//! - lib.rs: the services, the generator state, the devices and the poll (this file).
+//! - http.rs: the HTTP client and the call to a service API.
+//! - stack.rs: POWER of the docker stack.
+//! - plugin.rs: the host plugin and the routes.
 
-// Plugged into the host: routes, services and start-up (plugin.rs).
+// The host plugin: the routes, the services and the start (plugin.rs).
 pub mod plugin;
 pub mod stack;
 pub use plugin::plug;
 
+mod http;
+pub use http::{cbc_request, error_str, get, post_raw};
+
 use serde_json::{json, Map, Value};
-use std::io::Read;
 use std::sync::{Mutex, MutexGuard, OnceLock};
-use std::time::Duration;
 
 use wbs_pyshim as py;
 
-/// CBC_SERVICES: (name, port, label), in the Python dict order.
+/// The CBC services: (name, port, label), in the order of the Python dict.
+///
+/// Why: the poll, the devices, the API index and `cbc_request` use one list. The order keeps the JSON as the Python
+/// Tap gave it.
 pub const CBC_SERVICES: [(&str, u16, &str); 4] = [
     ("generator", 9600, "Test Generator"),
     ("player", 9602, "File Player"),
@@ -29,10 +42,14 @@ pub const CBC_SERVICES: [(&str, u16, &str); 4] = [
     ("info", 9699, "MXL Info GUI"),
 ];
 
-/// The test set's page (GET /CBC), driven only by the /api/cbc routes.
+/// The page of the test set (GET /CBC). It uses only the /api/cbc routes.
+///
+/// Why: the test set must work from the Tap alone, with no external assets.
 pub const CBC_HTML: &str = include_str!("../web/cbc.html");
 
-/// GET /api/cbc: the endpoints and services, so the API can be found.
+/// Gives GET /api/cbc: the endpoints and the services.
+///
+/// Why: a user or a tool can find the API from this index.
 pub fn api_index() -> Value {
     let ep = |method: &str, path: &str, body: Value, what: &str| json!({"method": method, "path": path, "body": body, "what": what});
     json!({
@@ -51,13 +68,16 @@ pub fn api_index() -> Value {
     })
 }
 
+/// Locks the generator state. The first call fills the defaults.
+///
+/// Why: the poll writes the state and the routes read it, from different threads.
 fn st() -> MutexGuard<'static, Map<String, Value>> {
     static STATE: OnceLock<Mutex<Map<String, Value>>> = OnceLock::new();
     STATE
         .get_or_init(|| {
             let mut m = Map::new();
-            m.insert("online".into(), json!(false)); // generator API reachable
-            m.insert("running".into(), json!(false)); // generator pipeline running (flows being written)
+            m.insert("online".into(), json!(false)); // The generator API answers.
+            m.insert("running".into(), json!(false)); // The generator pipeline runs (it writes the flows).
             m.insert("services".into(), json!({}));
             m.insert("video_pattern".into(), json!("100% bars"));
             m.insert("audio_pattern".into(), json!("1 kHz tone"));
@@ -72,17 +92,22 @@ fn st() -> MutexGuard<'static, Map<String, Value>> {
         .unwrap_or_else(|e| e.into_inner())
 }
 
-/// CBC_GEN_STATE.
+/// Gives a copy of the generator state (CBC_GEN_STATE in the Python Tap).
+///
+/// Why: GET /api/cbc/status and the CBC service give it.
 pub fn state() -> Value {
     Value::Object(st().clone())
 }
 
-/// The CBC test set's four services as devices (GET /api/plugins): the generator (the MXL flows it writes, as last
-/// polled), the file player, the WebRTC receiver and the info GUI, each up or down as last polled. No HTTP here.
+/// Gives the four services of the CBC test set as devices: the generator (with the MXL flows that it writes), the file
+/// player, the WebRTC receiver and the info GUI. Each is up or down, as the last poll found it.
+///
+/// Why: GET /api/plugins lists the devices. This function makes no HTTP call; it reads only the last poll.
 pub fn devices() -> Vec<wbs_plugin::Device> {
     devices_of(&st())
 }
 
+/// Makes the devices from a state map. Why: the unit test can give a fixed state.
 fn devices_of(s: &Map<String, Value>) -> Vec<wbs_plugin::Device> {
     let svc = |name: &str| s.get("services").and_then(|v| v.get(name)).cloned().unwrap_or(Value::Null);
     CBC_SERVICES
@@ -113,84 +138,10 @@ fn devices_of(s: &Map<String, Value>) -> Vec<wbs_plugin::Device> {
         .collect()
 }
 
-fn agent(timeout: f64) -> ureq::Agent {
-    ureq::AgentBuilder::new().timeout(Duration::from_secs_f64(timeout)).build()
-}
-
-fn read_body(resp: ureq::Response) -> Vec<u8> {
-    let mut b = Vec::new();
-    let _ = resp.into_reader().take(64 * 1024 * 1024).read_to_end(&mut b);
-    b
-}
-
-/// str(e) of the urllib exception Python would have raised for this ureq error.
-pub fn error_str(e: &ureq::Error) -> String {
-    match e {
-        ureq::Error::Status(code, resp) => format!("HTTP Error {}: {}", code, resp.status_text()),
-        ureq::Error::Transport(t) => {
-            let mut src: Option<&(dyn std::error::Error + 'static)> = std::error::Error::source(t);
-            while let Some(s) = src {
-                if let Some(io) = s.downcast_ref::<std::io::Error>() {
-                    if matches!(io.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock) {
-                        return "timed out".into();
-                    }
-                    if let Some(n) = io.raw_os_error() {
-                        let msg = std::io::Error::from_raw_os_error(n).to_string();
-                        let msg = msg.split(" (os error").next().unwrap_or(&msg).to_string();
-                        return format!("<urlopen error [Errno {n}] {msg}>");
-                    }
-                    return format!("<urlopen error {io}>");
-                }
-                src = s.source();
-            }
-            format!("<urlopen error {t}>")
-        }
-    }
-}
-
-/// Plain GET; Ok(body) for a 2xx/3xx answer (urllib.urlopen semantics), Err(str(e)) otherwise.
-pub fn get(url: &str, headers: &[(&str, &str)], timeout: f64) -> Result<Vec<u8>, String> {
-    let mut rq = agent(timeout).get(url);
-    for (k, v) in headers {
-        rq = rq.set(k, v);
-    }
-    rq.call().map(read_body).map_err(|e| error_str(&e))
-}
-
-/// POST raw bytes as application/json; Ok(body) on success, Err(str(e)) otherwise.
-pub fn post_raw(url: &str, body: &[u8], timeout: f64) -> Result<Vec<u8>, String> {
-    agent(timeout)
-        .post(url)
-        .set("Content-Type", "application/json")
-        .send_bytes(body)
-        .map(read_body)
-        .map_err(|e| error_str(&e))
-}
-
-/// Calls a CBC service JSON API on localhost; returns (status, body_bytes).
-pub fn cbc_request(service: &str, path: &str, payload: Option<&Value>, timeout: f64) -> (u16, Vec<u8>) {
-    let Some(&(_, port, _)) = CBC_SERVICES.iter().find(|s| s.0 == service) else {
-        let msg = json!({"error": format!("unknown CBC service '{service}'")});
-        return (404, py::dumps(&msg).into_bytes());
-    };
-    let url = format!("http://127.0.0.1:{}/{}", port, path.trim_start_matches('/'));
-    let a = agent(timeout);
-    let res = match payload {
-        None => a.get(&url).set("Content-Type", "application/json").set("Accept", "application/json").call(),
-        Some(p) => a
-            .post(&url)
-            .set("Content-Type", "application/json")
-            .set("Accept", "application/json")
-            .send_bytes(py::dumps(p).as_bytes()),
-    };
-    match res {
-        Ok(r) => (r.status(), read_body(r)),
-        Err(ureq::Error::Status(code, r)) => (code, read_body(r)),
-        Err(e) => (502, py::dumps(&json!({"error": error_str(&e)})).into_bytes()),
-    }
-}
-
-/// The CBC generator's own domain path (first non-nested entry from GET /domains).
+/// Gives the domain path of the CBC generator: the first entry of GET /domains that is not nested.
+/// The default is "/mxl-domain".
+///
+/// Why: the generator needs a domain to start a pipeline, and a POST may not give one.
 pub fn cbc_default_domain() -> String {
     let (status, body) = cbc_request("generator", "/domains", None, 1.5);
     if let Ok(v) = serde_json::from_slice::<Value>(&body) {
@@ -205,7 +156,7 @@ pub fn cbc_default_domain() -> String {
                 if let Some(s) = d.get("path").and_then(|p| p.as_str()) {
                     return s.to_string();
                 }
-                return "/mxl-domain".into(); // Python: KeyError -> fallback
+                return "/mxl-domain".into(); // The Python Tap got a KeyError here and used the default.
             }
         }
         if let Some(s) = doms.first().and_then(|d| d.get("path")).and_then(|p| p.as_str()) {
@@ -215,7 +166,8 @@ pub fn cbc_default_domain() -> String {
     "/mxl-domain".into()
 }
 
-/// data.get(k, {}).get(k2, default) with Python's AttributeError on a non-dict.
+/// Gives `data.get(k, {}).get(k2, default)`. A value of `k` that is not an object gives `Err`, as Python's
+/// AttributeError. Why: the poll keeps the behaviour of the Python Tap.
 fn get2(data: &Value, k: &str, k2: &str, default: Value) -> Result<Value, ()> {
     match data.get(k) {
         None => Ok(default),
@@ -224,7 +176,10 @@ fn get2(data: &Value, k: &str, k2: &str, default: Value) -> Result<Value, ()> {
     }
 }
 
-/// Polls CBC Test Generator on port 9600 for active patterns and available presets.
+/// Polls the CBC Test Generator on port 9600: the run state, the patterns, the level and the flows. Then it polls
+/// each service (up or down) and the list of patterns.
+///
+/// Why: the status, the devices and the page show the result. The routes call it after each change.
 pub fn poll_cbc_generator() {
     let status = get("http://127.0.0.1:9600/pipeline/status", &[("Accept", "application/json")], 1.0)
         .and_then(|b| serde_json::from_slice::<Value>(&b).map_err(|e| e.to_string()));
@@ -270,10 +225,12 @@ pub fn poll_cbc_generator() {
     }
 }
 
+/// The unit tests of the state, the devices and `cbc_request`.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Checks that an unknown service gives 404 and the Python error text.
     #[test]
     fn unknown_service() {
         let (s, b) = cbc_request("nope", "/x", None, 0.1);
@@ -281,6 +238,7 @@ mod tests {
         assert_eq!(String::from_utf8(b).unwrap(), r#"{"error": "unknown CBC service 'nope'"}"#);
     }
 
+    /// Checks that the devices are the four services, with the generator's flows.
     #[test]
     fn devices_are_the_four_services() {
         let mut s = Map::new();
@@ -294,6 +252,7 @@ mod tests {
         assert_eq!(d[1].endpoints, ["/api/cbc/svc/player"]);
     }
 
+    /// Checks that the first state has the keys in the order of the Python Tap.
     #[test]
     fn initial_state_order() {
         let keys: Vec<String> = state().as_object().unwrap().keys().cloned().collect();

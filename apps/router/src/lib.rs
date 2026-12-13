@@ -1,64 +1,88 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The router's outputs (the XTM's ROUTER, its OUT 1 … OUT 12 columns; user, 2026-12-06: "more outputs", "when this
-//! route is changed … it shall map as close to 0 latency … the in to the out").
+//! The outputs of the router: the ROUTER of the XTM, with its OUT 1 … OUT 12 columns.
 //!
-//! Twelve MXL flows (2026-12-08: RTR 11, 12 for the second rack), wbs-router-out-1 … -12, each its own AES67 transmitter (groups .191 … .202, apps/aes67). An output
-//! is the sum of the inputs routed to it (any MXL flows, N channels: as wide as its widest input, a narrower one on
-//! the first channels), unity gain.
+//! User request, 2026-12-06: "more outputs", "when this route is changed … it shall map as close to 0 latency … the in
+//! to the out".
 //!
-//! Zero latency: every ring is phase-locked to TAI, so a sample's place in its ring is its time. An output's samples
-//! are written at the very sample index its inputs carry them at (wbs_mxl::write_planar_at): a sample leaves the
-//! router with the same timestamp it came in with, and the AES67 packets carry it. In wall time the worker looks
-//! every millisecond, so what an input writes is in the output within about 1 ms. A route changed is heard from the
-//! next pass; nothing is buffered behind it.
+//! Outputs:
+//! - There are twelve MXL flows, wbs-router-out-1 … -12 (2026-12-08: RTR 11 and 12 for the second rack).
+//! - Each output is its own AES67 transmitter (groups .191 … .202, apps/aes67).
+//! - An output is the sum of the inputs routed to it, at unity gain. The inputs are any MXL flows with N channels.
+//!   The output is as wide as its widest input; a narrower input goes on the first channels.
 //!
-//! The INSERT RETURNS (user, 2026-12-10: "if it's routed there to that input in the input section, this is the way";
-//! "each insert return is a destination in the INPUTS router, whatever you route there comes back in"): 56 more
-//! destinations after the twelve, out 13 … 60 = INS CH 1 … 48 (wbs-router-ins-ch-<n>, the FADERS strips' insert
-//! returns; 25 … 48 since 2026-12-12) and out 61 … 68 = INS SG 1 … 8 (wbs-router-ins-sg-<n>, the M473 sub-groups'). Summed the same way, but a
-//! return's flow exists only while something is routed to it (none: no flow, so the insert passes dry), and it is no
-//! transmitter of its own.
+//! Zero latency:
+//! - Each ring is phase-locked to TAI, so the place of a sample in its ring is its time.
+//! - The worker writes the samples of an output at the same sample index as its inputs (`wbs_mxl::write_planar_at`).
+//!   Thus a sample leaves the router with the time stamp that it came in with, and the AES67 packets carry it.
+//! - The worker looks each 1 ms, so the output has the input's samples within approx. 1 ms of wall time.
+//! - A route change sounds from the next pass. No buffer is behind it.
 //!
+//! The INSERT RETURNS. The user, 2026-12-10: "if it's routed there to that input in the input section, this is the
+//! way"; "each insert return is a destination in the INPUTS router, whatever you route there comes back in".
+//! - There are 56 more destinations after the twelve outputs.
+//! - Out 13 … 60 = INS CH 1 … 48 (wbs-router-ins-ch-<n>), the insert returns of the FADERS strips. 25 … 48 are there
+//!   since 2026-12-12.
+//! - Out 61 … 68 = INS SG 1 … 8 (wbs-router-ins-sg-<n>), the returns of the M473 sub-groups.
+//! - The worker sums a return in the same way. But a return has a flow only while something is routed to it. With
+//!   no route there is no flow, so the insert passes dry. A return is not a transmitter.
+//!
+//! API:
+//! ```text
 //! GET  /api/router   {outputs: [{out, flow, label, kind: "out"|"ins_ch"|"ins_sg", n, inputs: [flow], channels,
 //!                    dbfs: [..], error}] ×44, tick_ms, latency_samples}
 //! POST /api/router   {out: 1…44, inputs: [flow]}          the whole list
 //!                    {out: 1…44, flow, on: bool}           one crosspoint
 //!                    {out: 1…44, label}                    its name (the transmitter's)
 //!                    {ins_ch: 1…48, …} / {ins_sg: 1…8, …}  an insert return by name, in place of `out`
-//! Kept in router.json beside the log.
+//! ```
+//! The routes stay in router.json beside the log.
 //!
-//! The page's browser tab comes in as a flow of its own (wbs-flow-browser-tab), so it routes like any input: since
-//! 2026-12-12 that ingest, and the browser's microphone beside it, are the BROWSER module's (XTM #83,
-//! XTM.WBSps.ca/Browser.WBSps.ca rust/, crate wbs-browser), no longer this crate's.
+//! The browser tab of the page comes in as its own flow (wbs-flow-browser-tab), so it routes as any input. Since
+//! 2026-12-12 that ingest and the browser's microphone are in the BROWSER module (XTM #83,
+//! XTM.WBSps.ca/Browser.WBSps.ca rust/, crate wbs-browser), not in this crate.
+//!
+//! Files:
+//! - lib.rs: the destinations, the route table, the status and the POST (this file).
+//! - worker.rs: the audio thread that sums the inputs.
+//! - store.rs: router.json.
+//! - plugin.rs: the host plugin, /api/router and the signal-path step.
 
 mod plugin;
 pub use plugin::plug;
 
-use serde_json::{json, Map, Value};
-use std::collections::HashMap;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
-use wbs_mxl::{engine, MxlFlow};
-use wbs_rackio::{lock, peaks, Reader, MAX_BLOCK, MAX_CHANNELS, RING_S};
+mod store;
+mod worker;
 
-/// How many outputs the router has.
+use store::{restore, save};
+use worker::worker;
+
+use serde_json::{json, Map, Value};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
+use wbs_rackio::lock;
+
+/// The number of outputs of the router. Why: the outputs come before the insert returns in each list.
 pub const OUTS: usize = 12;
+/// The sample rate of the router, in Hz. Why: the router reads and writes only 48 kHz flows.
 const RATE: u32 = 48000;
-/// How often the worker looks, milliseconds.
+/// The time between two passes of the worker, in milliseconds. Why: it sets the latency in wall time (approx. 1 ms).
 pub const TICK_MS: u64 = 1;
 
-/// The insert returns: one per FADERS strip (48: 25 … 48 the user's own, user 2026-12-12), one per M473 sub-group.
-/// A return is written only while something is routed to it, so the unused ones cost nothing.
+/// The number of channel insert returns: one for each FADERS strip (48; 25 … 48 are the user's own, user 2026-12-12).
+///
+/// Why: each strip insert needs a return destination. A return is written only while something is routed to it, so
+/// the unused returns cost nothing.
 pub const INS_CH: usize = 48;
-/// INS_CH before 2026-12-12: router.json written then has its sub-group returns right after CH 24's
+/// The value of INS_CH before 2026-12-12. Why: in a router.json of that time, the sub-group returns come directly
+/// after CH 24.
 const INS_CH_WAS: usize = 24;
+/// The number of sub-group insert returns: one for each M473 sub-group. Why: each sub-group insert needs a return.
 pub const INS_SG: usize = 8;
-/// Every destination: the twelve outputs, then the insert returns.
+/// The number of destinations: the twelve outputs, then the insert returns. Why: the state has one entry for each.
 pub const DESTS: usize = OUTS + INS_CH + INS_SG;
 
-/// What destination `n` (1-based) is: ("out", n), ("ins_ch", strip), ("ins_sg", group).
+/// Gives the kind of destination `n` (from 1): ("out", n), ("ins_ch", strip) or ("ins_sg", group).
+/// Why: the status, the devices, the labels and the store name a destination by its kind.
 pub fn dest_kind(n: usize) -> (&'static str, usize) {
     if n <= OUTS {
         ("out", n)
@@ -68,12 +92,12 @@ pub fn dest_kind(n: usize) -> (&'static str, usize) {
         ("ins_sg", n - OUTS - INS_CH)
     }
 }
-/// An insert return: written only while something is routed to it.
+/// Tells if destination `n` is an insert return. Why: a return is written only while something is routed to it.
 fn is_return(n: usize) -> bool {
     n > OUTS
 }
 
-/// Destination `n` (1-based)'s flow.
+/// Gives the flow ID of destination `n` (from 1). Why: the worker writes this flow; the devices give it.
 pub fn out_id(n: usize) -> String {
     match dest_kind(n) {
         ("out", k) => format!("wbs-router-out-{k}"),
@@ -82,6 +106,8 @@ pub fn out_id(n: usize) -> String {
     }
 }
 
+/// The route and the state of one destination: its inputs, label, width, levels and error.
+/// Why: the POST writes the route; the worker writes the width, the levels and the error.
 #[derive(Clone, Default)]
 struct Out {
     inputs: Vec<String>,
@@ -91,16 +117,21 @@ struct Out {
     error: String,
 }
 
+/// The route table: one `Out` for each destination. Why: one table for the whole Tap.
 struct Router {
     outs: Vec<Out>,
 }
 
+/// Gives the route table. Why: the routes, the worker and the store share it.
 fn router() -> &'static Mutex<Router> {
     static R: OnceLock<Mutex<Router>> = OnceLock::new();
     R.get_or_init(|| Mutex::new(Router { outs: vec![Out::default(); DESTS] }))
 }
+/// The revision of the route table. Why: the worker copies the table only when this number changes.
 static REV: AtomicU64 = AtomicU64::new(1);
 
+/// Gives the label of destination `n`: the user's label, else a default ("ROUTER OUT 1", "INS CH 2").
+/// Why: the status, the devices and the flow names show the label.
 fn label_of(n: usize, o: &Out) -> String {
     if !o.label.is_empty() {
         return o.label.clone();
@@ -112,7 +143,8 @@ fn label_of(n: usize, o: &Out) -> String {
     }
 }
 
-/// GET /api/router
+/// Gives GET /api/router: each destination with its route, width, levels and error.
+/// Why: the XTM ROUTER and the router service read it.
 pub fn status() -> Value {
     let r = lock(router());
     let outs: Vec<Value> = r
@@ -128,8 +160,10 @@ pub fn status() -> Value {
     json!({"outputs": outs, "tick_ms": TICK_MS, "latency_samples": 0})
 }
 
-/// The router's devices (GET /api/plugins): its twelve outputs (RTR 1 … 12, kind "router-output"), and each insert
-/// return while something is routed to it (kind "insert-return"). Read under the router's lock; no I/O.
+/// Gives the devices of the router: the twelve outputs (RTR 1 … 12, kind "router-output"), and each insert return
+/// while something is routed to it (kind "insert-return").
+///
+/// Why: GET /api/plugins lists them. It reads under the lock of the router and does no I/O.
 pub fn devices() -> Vec<wbs_plugin::Device> {
     let r = lock(router());
     r.outs
@@ -158,12 +192,16 @@ pub fn devices() -> Vec<wbs_plugin::Device> {
         .collect()
 }
 
-/// An input the router may take: any flow but its own outputs (no feedback).
+/// Tells if the router can take a flow as an input: any flow, but not its own outputs.
+/// Why: a router output must not feed the router (no feedback).
 fn usable(flow: &str) -> bool {
     !flow.is_empty() && !flow.starts_with("wbs-router-")
 }
 
-/// POST /api/router
+/// Applies POST /api/router: the whole input list, one crosspoint or a label, for an output or an insert return.
+/// Gives the new status, or an error text.
+///
+/// Why: the XTM ROUTER and the insert keys set the routes with it.
 pub fn post(d: &Map<String, Value>) -> Result<Value, String> {
     let n = if let Some(k) = d.get("ins_ch") {
         let k = k.as_u64().filter(|k| (1..=INS_CH as u64).contains(k)).ok_or(format!("ins_ch: 1 … {INS_CH}"))? as usize;
@@ -213,189 +251,8 @@ pub fn post(d: &Map<String, Value>) -> Result<Value, String> {
     Ok(status())
 }
 
-/// The absolute sample index (TAI, at `rate`) of a ring's write head: a ring's position is its time, so the head is
-/// as far behind now as its position is behind the clock's.
-fn head_abs(now_abs: u64, rd: &Reader) -> Option<u64> {
-    let len = rd.len().max(1) as u64;
-    let h = rd.head()? as u64;
-    let behind = (now_abs % len + len - h) % len;
-    // a head ahead of the clock (a writer stamping the future) is taken as now
-    Some(now_abs - if behind > len / 2 { 0 } else { behind })
-}
-
-struct Flowing {
-    flow: Option<Arc<MxlFlow>>,
-    /// the next sample index to write (0: not started)
-    next: u64,
-    held: Vec<f32>,
-}
-
-fn ensure_out(n: usize, ch: usize, label: &str, cur: &mut Option<Arc<MxlFlow>>) -> Arc<MxlFlow> {
-    if let Some(f) = cur {
-        if f.channel_count == ch {
-            return f.clone();
-        }
-        wbs_mxl::unregister_flow(&f.flow_id);
-        f.close();
-    }
-    let e = engine();
-    let id = out_id(n);
-    let f = Arc::new(MxlFlow::new(&e.shm_base_dir(), &e.domain_id(), &id, label, RATE, ch, RATE as usize * RING_S, 256, "router"));
-    wbs_mxl::register_flow(f.clone());
-    wbs_log::info("router", &format!("writing {id} ({ch} ch)"));
-    *cur = Some(f.clone());
-    f
-}
-
-fn worker() {
-    let mut rev = 0u64;
-    let mut cfg: Vec<Out> = Vec::new();
-    let mut readers: HashMap<String, Reader> = HashMap::new();
-    let mut tried: HashMap<String, Instant> = HashMap::new();
-    let mut flows: Vec<Flowing> = (0..DESTS).map(|_| Flowing { flow: None, next: 0, held: Vec::new() }).collect();
-    loop {
-        let now_rev = REV.load(Ordering::Acquire);
-        if now_rev != rev {
-            rev = now_rev;
-            cfg = lock(router()).outs.clone();
-            let want: Vec<&String> = cfg.iter().flat_map(|o| o.inputs.iter()).collect();
-            readers.retain(|k, _| want.contains(&k));
-        }
-        // open what is routed and not open yet (once a second each)
-        let mut errs: Vec<Vec<String>> = vec![Vec::new(); DESTS];
-        for (i, o) in cfg.iter().enumerate() {
-            for f in &o.inputs {
-                if readers.contains_key(f) {
-                    continue;
-                }
-                if tried.get(f).is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
-                    errs[i].push(format!("{f} not found"));
-                    continue;
-                }
-                tried.insert(f.clone(), Instant::now());
-                match Reader::open(f) {
-                    Some(rd) if rd.rate() != RATE => errs[i].push(format!("{f}: {} Hz (the router runs at 48 kHz)", rd.rate())),
-                    Some(rd) if !(1..=MAX_CHANNELS).contains(&rd.channels()) => errs[i].push(format!("{f}: {} channels", rd.channels())),
-                    Some(rd) => {
-                        readers.insert(f.clone(), rd);
-                    }
-                    None => errs[i].push(format!("{f} not found")),
-                }
-            }
-        }
-        let now_abs = ((wbs_common::current_tai_ns() as u128 * RATE as u128) / 1_000_000_000u128) as u64;
-        let mut heads: HashMap<&str, u64> = HashMap::new();
-        let mut gone: Vec<String> = Vec::new();
-        for (k, rd) in &readers {
-            match head_abs(now_abs, rd) {
-                Some(h) => {
-                    heads.insert(k.as_str(), h);
-                }
-                None => gone.push(k.clone()),
-            }
-        }
-        for (i, o) in cfg.iter().enumerate() {
-            let ins: Vec<&str> = o.inputs.iter().map(String::as_str).filter(|f| heads.contains_key(f)).collect();
-            // the output runs as far as the slowest of its inputs has written (silence on the clock with none)
-            let end = ins.iter().map(|f| heads[f]).min().unwrap_or(now_abs);
-            let width = ins.iter().map(|f| readers[*f].channels()).max().unwrap_or(1).clamp(1, MAX_CHANNELS);
-            let fl = &mut flows[i];
-            // an insert return with nothing (open) routed to it: no flow at all, so the insert passes dry
-            if is_return(i + 1) && ins.is_empty() {
-                if let Some(f) = fl.flow.take() {
-                    wbs_mxl::unregister_flow(&f.flow_id);
-                    f.close();
-                    wbs_log::info("router", &format!("{} closed (nothing routed to it)", f.flow_id));
-                }
-                fl.next = 0;
-                fl.held.clear();
-                continue;
-            }
-            let out = ensure_out(i + 1, width, &label_of(i + 1, o), &mut fl.flow);
-            if fl.next == 0 || fl.next > end || end - fl.next > MAX_BLOCK as u64 {
-                fl.next = end; // a start, or a stall: from the live edge
-                continue;
-            }
-            let n = (end - fl.next) as usize;
-            if n == 0 {
-                continue;
-            }
-            let mut buf = vec![vec![0.0f64; n]; width];
-            for f in &ins {
-                let rd = &readers[*f];
-                let pos = (fl.next % rd.len().max(1) as u64) as usize;
-                for (d, s) in buf.iter_mut().zip(rd.read(pos, n)) {
-                    for (o, v) in d.iter_mut().zip(s) {
-                        *o += v as f64;
-                    }
-                }
-            }
-            let pk: Vec<Vec<f32>> = buf.iter().map(|c| c.iter().map(|v| *v as f32).collect()).collect();
-            peaks(&pk, &mut fl.held);
-            wbs_mxl::write_planar_at(&out, fl.next, &buf);
-            fl.next = end;
-        }
-        for k in gone {
-            readers.remove(&k);
-        }
-        {
-            let mut r = lock(router());
-            for (i, o) in r.outs.iter_mut().enumerate() {
-                o.channels = flows[i].flow.as_ref().map_or(0, |f| f.channel_count);
-                o.dbfs = flows[i].held.iter().map(|p| if *p > 0.0 { (20.0 * (*p as f64).log10() * 10.0).round() / 10.0 } else { -120.0 }).collect();
-                o.error = errs[i].join("; ");
-            }
-        }
-        std::thread::sleep(Duration::from_millis(TICK_MS));
-    }
-}
-
-fn file() -> PathBuf {
-    wbs_log::log_path().with_file_name("router.json")
-}
-
-fn save() {
-    let r = lock(router());
-    // each destination by what it is too ({kind, n}), so a router.json survives the destinations growing again
-    let v: Vec<Value> = r.outs.iter().enumerate().map(|(i, o)| { let (kind, n) = dest_kind(i + 1); json!({"kind": kind, "n": n, "inputs": o.inputs, "label": o.label}) }).collect();
-    drop(r);
-    if let Err(e) = std::fs::write(file(), serde_json::to_string_pretty(&json!({"outputs": v})).unwrap_or_default()) {
-        wbs_log::info("router", &format!("router.json not saved: {e}"));
-    }
-}
-
-fn restore() {
-    let Ok(s) = std::fs::read_to_string(file()) else { return };
-    let Ok(v) = serde_json::from_str::<Value>(&s) else { return };
-    let saved = v["outputs"].as_array().cloned().unwrap_or_default();
-    let mut r = lock(router());
-    for (i, j) in saved.iter().enumerate() {
-        let Some(n) = saved_dest(i, saved.len(), j) else { continue };
-        let o = &mut r.outs[n - 1];
-        o.inputs = j["inputs"].as_array().into_iter().flatten().filter_map(Value::as_str).filter(|f| usable(f)).map(String::from).collect();
-        o.label = j["label"].as_str().unwrap_or("").to_string();
-    }
-}
-
-/// The destination (1-based) saved entry `i` of `len` is: by its {kind, n}, else by its place, a file from before the
-/// 48 channels (OUTS + 24 + INS_SG entries) moving its sub-group returns past the new channels.
-fn saved_dest(i: usize, len: usize, j: &Value) -> Option<usize> {
-    let n = if let (Some(kind), Some(k)) = (j["kind"].as_str(), j["n"].as_u64().map(|k| k as usize)) {
-        match kind {
-            "out" if (1..=OUTS).contains(&k) => k,
-            "ins_ch" if (1..=INS_CH).contains(&k) => OUTS + k,
-            "ins_sg" if (1..=INS_SG).contains(&k) => OUTS + INS_CH + k,
-            _ => return None,
-        }
-    } else if len == OUTS + INS_CH_WAS + INS_SG && i >= OUTS + INS_CH_WAS {
-        i + 1 + INS_CH - INS_CH_WAS
-    } else {
-        i + 1
-    };
-    (1..=DESTS).contains(&n).then_some(n)
-}
-
-/// Start the router (once the MXL engine is up).
+/// Starts the router one time: it restores router.json and starts the worker. Call it when the MXL engine is up.
+/// Why: `plug` calls it 3 s after the host starts.
 pub fn start() {
     static ONCE: OnceLock<()> = OnceLock::new();
     if ONCE.set(()).is_err() {
@@ -406,8 +263,12 @@ pub fn start() {
     std::thread::Builder::new().name("router".into()).spawn(worker).ok();
 }
 
+/// The unit tests of the destinations, the store places and the POST.
 #[cfg(test)]
 mod tests {
+    use crate::store::saved_dest;
+
+    /// Checks that a router.json from before 2026-12-12 keeps its routes in the correct places.
     #[test]
     fn an_older_router_json_keeps_its_places() {
         use super::*;
@@ -424,12 +285,13 @@ mod tests {
 
     use super::*;
 
+    /// Checks the flow IDs, the inputs that the router can take and the default labels.
     #[test]
     fn the_flows() {
         assert_eq!(out_id(1), "wbs-router-out-1");
         assert_eq!(out_id(OUTS), "wbs-router-out-12");
         assert!(!usable("wbs-router-out-3") && !usable("") && usable("wbs-flow-ref-tone"));
-        // the insert returns after the twelve
+        // The insert returns come after the twelve outputs.
         assert_eq!(out_id(13), "wbs-router-ins-ch-1");
         assert_eq!(out_id(OUTS + INS_CH), "wbs-router-ins-ch-48");
         assert_eq!(out_id(OUTS + 24), "wbs-router-ins-ch-24");
@@ -441,6 +303,7 @@ mod tests {
         assert_eq!(label_of(68, &Out::default()), "INS SG 8");
     }
 
+    /// Checks that a POST can name an insert return by `ins_ch` or `ins_sg`.
     #[test]
     fn insert_returns_by_name() {
         let mut d = Map::new();
@@ -460,6 +323,7 @@ mod tests {
         assert!(post(&d).is_err());
     }
 
+    /// Checks one crosspoint on and off, and that a router output cannot feed the router.
     #[test]
     fn crosspoints() {
         let mut d = Map::new();

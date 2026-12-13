@@ -1,26 +1,40 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! Hardware outputs: every sound card output (PipeWire sink) the host has, what each one is
-//! listening to, and a crosspoint per (source, output) that is a real PipeWire loopback.
+//! The hardware outputs: each sound card output (PipeWire sink) of the host, what each one listens to, and a
+//! crosspoint for each (source, output). Each crosspoint is a real PipeWire loopback.
 //!
-//!   GET  /api/hw  -> {"outputs": [...], "sources": [...], "links": [...]}
-//!   POST /api/hw  {"source": "<source name>", "sink": "<sink name>", "on": true|false}
+//! ```text
+//! GET  /api/hw  -> {"outputs": [...], "sources": [...], "links": [...]}
+//! POST /api/hw  {"source": "<source name>", "sink": "<sink name>", "on": true|false}
+//! ```
 //!
-//! Sources are the TAP buses (heard through their monitors) and the hardware inputs.
-//! Links made here carry `wbs_hwout` in their arguments, so the TAP's teardown (which unloads
-//! every module whose arguments mention `wbs_`) removes them, while `apply_routes` (which only
-//! rebuilds the TAP's own managed loopbacks) leaves them alone. Links the TAP made itself (the
-//! speaker leg) are listed too and can be switched off from here.
+//! - The sources are the Tap buses (heard through their monitors) and the hardware inputs.
+//! - A link made here has `wbs_hwout` in its arguments. Thus the teardown of the Tap removes it (the teardown unloads
+//!   each module with `wbs_` in its arguments). `apply_routes` does not touch it (it builds again only the Tap's own
+//!   loopbacks).
+//! - The grid also lists the links that the Tap made itself (the speaker leg). You can switch them off here.
+//!
+//! User request: a grid that connects the Tap buses and the hardware inputs to each sound card output.
+//!
+//! Files:
+//! - lib.rs: the grid: the scan, the crosspoints and the devices (this file).
+//! - volume.rs: the system volume.
+//! - plugin.rs: the host plugin, /api/hw, /api/system_volume and the hardware service.
 
-// Plugged into the host: routes, services and start-up (plugin.rs).
+// The host plugin: the routes, the services and the start (plugin.rs).
 pub mod plugin;
 pub use plugin::plug;
+
+mod volume;
+pub use volume::{parse_percent, set_system_volume, system_volume};
 
 use serde_json::{json, Value};
 
 use wbs_common::pactl::{run_cmd, run_mut};
 
+/// The mark in the arguments of each link made here. Why: the teardown removes it and `apply_routes` leaves it.
 const MARK: &str = "sink_input_properties=media.name=wbs_hwout";
 
+/// Gives the JSON list of `pactl -f json list <what>`, or an empty list. Why: the scan reads the sinks and sources.
 fn pactl_json(what: &str) -> Vec<Value> {
     let (code, out, _) = run_cmd(&["pactl", "-f", "json", "list", what]);
     if code != 0 {
@@ -29,18 +43,21 @@ fn pactl_json(what: &str) -> Vec<Value> {
     serde_json::from_str::<Value>(&out).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default()
 }
 
+/// Gives the string `k` of a JSON object, or "". Why: the scan reads many string fields.
 fn s(v: &Value, k: &str) -> String {
     v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string()
 }
 
-/// ALSA card number and name ("0", "HDA NVidia"), as /proc/asound/cards lists them.
+/// Gives the ALSA card number and name ("0", "HDA NVidia"), as /proc/asound/cards lists them.
+/// Why: the grid shows the card of each output and input.
 fn card(v: &Value) -> (String, String) {
     let p = v.get("properties");
     let g = |k: &str| p.and_then(|p| p.get(k)).and_then(|x| x.as_str()).unwrap_or("").to_string();
     (g("alsa.card"), g("alsa.card_name"))
 }
 
-/// (module id, source, sink, made here) for every module-loopback.
+/// Gives (module ID, source, sink, made here) for each module-loopback in `pactl list short modules`.
+/// Why: the grid shows the links, and the hardware service finds the links of a source.
 pub fn loopbacks(mods: &str) -> Vec<(String, String, String, bool)> {
     mods.lines()
         .filter_map(|l| {
@@ -54,6 +71,8 @@ pub fn loopbacks(mods: &str) -> Vec<(String, String, String, bool)> {
         .collect()
 }
 
+/// Scans the sinks, the sources and the loopbacks, and gives GET /api/hw. It also refreshes the card cache.
+/// Why: the hardware grid of the XTM shows it.
 pub fn status() -> Value {
     let default_sink = run_cmd(&["pactl", "get-default-sink"]).1.trim().to_string();
     let outputs: Vec<Value> = pactl_json("sinks")
@@ -73,8 +92,8 @@ pub fn status() -> Value {
             })
         })
         .collect();
-    // Rows: the TAP's two outputs to hardware ("Ward-Beck TAP: HW 1 (Speakers)" -> tag "HW 1",
-    // label "Speakers"), then the hardware inputs.
+    // The rows: the two outputs of the Tap to hardware ("Ward-Beck TAP: HW 1 (Speakers)" -> tag "HW 1", label
+    // "Speakers"), then the hardware inputs.
     let mut sources: Vec<Value> = wbs_plugin::buses::WBS_SINKS
         .iter()
         .filter(|(bus, ..)| *bus == wbs_plugin::buses::HW1 || *bus == wbs_plugin::buses::HW2)
@@ -101,7 +120,8 @@ pub fn status() -> Value {
     json!({"outputs": outputs, "sources": sources, "links": links, "default_sink": default_sink})
 }
 
-/// Make or break the crosspoint (source -> sink). Returns the new status.
+/// Makes or breaks the crosspoint (source -> sink). Gives the new status. A bad name gives `Err`.
+/// Why: POST /api/hw and the hardware service call it.
 pub fn set(source: &str, sink: &str, on: bool) -> Result<Value, String> {
     let ok = |n: &str| !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || "._-:".contains(c));
     if !ok(source) || !ok(sink) {
@@ -130,10 +150,12 @@ pub fn set(source: &str, sink: &str, on: bool) -> Result<Value, String> {
     Ok(status())
 }
 
-/// The sound cards' outputs and inputs as last seen: (kind, name, label, card, card name), scanned at most every 30 s
-/// (GET /api/plugins asks; GET /api/hw refreshes it with every scan of its own).
+/// The outputs and inputs of the sound cards, as the last scan found them: (kind, name, label, card, card name).
+///
+/// Why: GET /api/plugins asks often; a scan runs max. one time each 30 s. Each scan of GET /api/hw also refreshes it.
 static CARDS: std::sync::Mutex<Option<(std::time::Instant, Vec<(&'static str, String, String, String, String)>)>> = std::sync::Mutex::new(None);
 
+/// Writes the real outputs and the inputs of a scan into the card cache. Why: `devices` reads the cache.
 fn remember(outputs: &[Value], sources: &[Value]) {
     let g = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     let mut list = Vec::new();
@@ -146,6 +168,7 @@ fn remember(outputs: &[Value], sources: &[Value]) {
     *CARDS.lock().unwrap_or_else(|e| e.into_inner()) = Some((std::time::Instant::now(), list));
 }
 
+/// Gives the card cache. It scans again when the cache is older than 30 s. Why: `devices` uses it.
 fn cards() -> Vec<(&'static str, String, String, String, String)> {
     let fresh = |c: &Option<(std::time::Instant, Vec<_>)>| c.as_ref().is_some_and(|(t, _)| t.elapsed().as_secs() < 30);
     if !fresh(&CARDS.lock().unwrap_or_else(|e| e.into_inner())) {
@@ -154,8 +177,10 @@ fn cards() -> Vec<(&'static str, String, String, String, String)> {
     CARDS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(_, l)| l.clone()).unwrap_or_default()
 }
 
-/// The grid's own devices (GET /api/plugins): the TAP's two outputs to hardware (HW 1 speakers, HW 2 cue / phones),
-/// each a row of the crosspoint, then every sound card output and input (a column, or a row, of the crosspoint).
+/// Gives the devices of the grid: the two outputs of the Tap to hardware (HW 1 speakers, HW 2 cue / phones), each a
+/// row of the crosspoint, then each sound card output and input (a column, or a row, of the crosspoint).
+///
+/// Why: GET /api/plugins lists them.
 pub fn devices() -> Vec<wbs_plugin::Device> {
     let mut d = tap_rows();
     d.extend(cards().into_iter().map(|(kind, name, label, card, card_name)| wbs_plugin::Device {
@@ -171,6 +196,7 @@ pub fn devices() -> Vec<wbs_plugin::Device> {
     d
 }
 
+/// Gives the two outputs of the Tap to hardware (HW 1, HW 2) as devices. Why: they are the first rows of the grid.
 fn tap_rows() -> Vec<wbs_plugin::Device> {
     use wbs_plugin::buses::{HW1, HW2, WBS_SINKS};
     WBS_SINKS
@@ -192,10 +218,12 @@ fn tap_rows() -> Vec<wbs_plugin::Device> {
         .collect()
 }
 
+/// The unit tests of the devices and the loopback parse.
 #[cfg(test)]
 mod tests {
     use super::loopbacks;
 
+    /// Checks that the Tap rows are HW 1 and HW 2.
     #[test]
     fn devices_are_the_two_outputs_to_hardware() {
         let d = super::tap_rows();
@@ -204,6 +232,7 @@ mod tests {
         assert_eq!(d[1].label, "HW 2 Cue/HP");
     }
 
+    /// Checks that the devices list the real sound card outputs and inputs of the scan.
     #[test]
     fn sound_cards_listed_from_the_scan() {
         let outs = [serde_json::json!({"name": "alsa_output.x", "label": "Speakers", "card": "1", "card_name": "HDA", "virtual": false}),
@@ -217,6 +246,7 @@ mod tests {
         assert_eq!(d[2].endpoints, ["/api/hw#alsa_output.x"]);
     }
 
+    /// Checks the parse of the loopbacks, and the mark of the links made here.
     #[test]
     fn parses_loopbacks() {
         let m = "7\tmodule-loopback\tsource=wbs_insert_bus.monitor sink=alsa_output.x latency_msec=10\t\n\
@@ -226,46 +256,5 @@ mod tests {
         assert_eq!(l.len(), 2);
         assert_eq!(l[0], ("7".into(), "wbs_insert_bus.monitor".into(), "alsa_output.x".into(), false));
         assert_eq!(l[1], ("12".into(), "alsa_input.mic".into(), "alsa_output.y".into(), true));
-    }
-}
-
-/// The system volume, what the keyboard's volume keys move: the default output's level (%)
-/// and mute. With the TAP running the default output is its "To Tap" bus.
-pub fn system_volume() -> Value {
-    let vol = run_cmd(&["pactl", "get-sink-volume", "@DEFAULT_SINK@"]).1;
-    let muted = run_cmd(&["pactl", "get-sink-mute", "@DEFAULT_SINK@"]).1.contains("yes");
-    let sink = run_cmd(&["pactl", "get-default-sink"]).1.trim().to_string();
-    json!({"percent": parse_percent(&vol), "muted": muted, "sink": sink})
-}
-
-/// Set the system volume (0-100 %), as the volume keys would: a level above 0 also unmutes.
-pub fn set_system_volume(percent: f64) -> Result<Value, String> {
-    if !percent.is_finite() {
-        return Err("percent must be a number".into());
-    }
-    let p = percent.clamp(0.0, 100.0).round() as i64;
-    run_mut(&["pactl", "set-sink-volume", "@DEFAULT_SINK@", &format!("{p}%")]);
-    if p > 0 {
-        run_mut(&["pactl", "set-sink-mute", "@DEFAULT_SINK@", "0"]);
-    }
-    Ok(system_volume())
-}
-
-/// First "NN%" in pactl's volume line ("Volume: front-left: 45875 /  70% / -9.29 dB, ...").
-pub fn parse_percent(s: &str) -> Option<f64> {
-    let i = s.find('%')?;
-    let digits: String = s[..i].chars().rev().skip_while(|c| c.is_whitespace()).take_while(|c| c.is_ascii_digit()).collect();
-    digits.chars().rev().collect::<String>().parse().ok()
-}
-
-#[cfg(test)]
-mod volume_tests {
-    use super::parse_percent;
-
-    #[test]
-    fn percent() {
-        assert_eq!(parse_percent("Volume: front-left: 45875 /  70% / -9.29 dB,   front-right: 45875 /  70% / -9.29 dB"), Some(70.0));
-        assert_eq!(parse_percent("Volume: mono: 65536 / 100% / 0.00 dB"), Some(100.0));
-        assert_eq!(parse_percent("nothing"), None);
     }
 }

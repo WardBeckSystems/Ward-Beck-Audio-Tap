@@ -1,18 +1,33 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! Port of listen_picker.py: "what should the meters hear?" (apps making noise / sound-card inputs).
+//! The listen picker: "what should the meters hear?". This is the port of listen_picker.py.
 //!
-//! 1. Windows making noise: every app with an uncorked playback stream, named by its
-//!    desktop window title (X11 _NET_WM_PID walk-up) when one can be found. Picking one
-//!    meters that app alone; the others go straight to the speakers. "Everything" meters
-//!    all desktop audio (the default).
-//! 2. Sound card inputs: physical capture sources (alsa_input.*, bluez_input.*). Picking
-//!    one meters that input; desktop audio goes straight to the speakers.
+//! 1. Windows that make sound: each app with a playback stream that is not corked. The picker names the app by its
+//!    desktop window title (a walk up from `_NET_WM_PID` on X11), when it finds one. When you pick an app, the meters
+//!    hear only that app; the other apps go directly to the speakers. "Everything" (the default) meters all desktop
+//!    audio.
+//! 2. Sound card inputs: the physical capture sources (alsa_input.*, bluez_input.*). When you pick one, the meters
+//!    hear that input; the desktop audio goes directly to the speakers.
+//! 3. Outputs: the monitor of each real speaker or Bluetooth output.
 //!
-//! Talks to the patchbay only through its service (wbs_plugin::services::patchbay()).
+//! The crate speaks to the patchbay only through its service (`wbs_plugin::services::patchbay()`).
+//!
+//! User request: the meters can hear one app, one sound card input or one output, not only all desktop audio.
+//!
+//! Files:
+//! - lib.rs: the pick, the apps, the inputs and outputs, and the stream moves (this file).
+//! - streams.rs: the parse and filter of the playback streams.
+//! - windows.rs: the window title of an app.
+//! - plugin.rs: the host plugin and /api/listen.
 
-// Plugged into the host: routes, services and start-up (plugin.rs).
+// The host plugin: the routes, the services and the start (plugin.rs).
 pub mod plugin;
 pub use plugin::plug;
+
+mod streams;
+mod windows;
+
+use streams::{list_streams, Stream};
+use windows::{ancestors, pick_title, windows};
 
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
@@ -22,210 +37,43 @@ use std::time::Duration;
 use wbs_plugin::services::{self, Patchbay};
 use wbs_pyshim::text::{py_splitlines, py_strip};
 
+/// Gives the patchbay service. Why: the picker sets the meter source and the routes through it.
 fn tap() -> &'static dyn Patchbay {
     services::patchbay()
 }
 use wbs_common::run_cmd_full;
 
-/// Streams the TAP itself (or its helpers) owns: never listed, never moved.
-const OWN_BINARIES: &[&str] = &["pacat", "parec", "pw-cat", "pw-play", "pw-record", "pw-loopback", "paplay"];
-const MEDIA_HINTS: &[&str] = &[
-    "youtube", "spotify", "music", "netflix", "twitch", "soundcloud",
-    "bandcamp", "vimeo", "podcast", "radio", "vlc", "player",
-];
+/// The sink that feeds the meters. Why: a picked app stream goes to this sink; other streams go to the speakers.
 const METER_BUS: &str = "wbs_input_bus";
 
-/// MODE: app = Null (everything) or the picked app key (kept as the raw JSON value the
-/// client sent, like the Python); input = a sound card input source name.
+/// The pick (MODE). `app` is Null (everything) or the picked app key, as the raw JSON value that the client sent (as
+/// the Python did). `input` is the name of a sound card input source.
+///
+/// Why: `enforce` and `state` read the pick, and `listen` writes it.
 struct Mode {
     app: Value,
     input: Option<String>,
 }
 
+/// The current pick. Why: one pick for the whole Tap.
 static MODE: Mutex<Mode> = Mutex::new(Mode { app: Value::Null, input: None });
 
+/// Locks the pick. Why: the routes and `enforce` run on different threads.
 fn mode() -> std::sync::MutexGuard<'static, Mode> {
     MODE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Python _run: stdout if the command exits 0, else "".
-fn run(cmd: &[&str], timeout: f64) -> String {
+/// Runs a command, as Python `_run`: gives stdout when the exit code is 0, else "".
+/// Why: the stream, window and sink reads all use it.
+pub(crate) fn run(cmd: &[&str], timeout: f64) -> String {
     match run_cmd_full(cmd, Duration::from_secs_f64(timeout)) {
         Some((out, 0)) => out,
         _ => String::new(),
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Stream {
-    pub id: String,
-    pub sink: String,
-    pub corked: bool,
-    pub props: HashMap<String, String>,
-}
-
-impl Stream {
-    fn prop(&self, k: &str) -> &str {
-        self.props.get(k).map(String::as_str).unwrap_or("")
-    }
-
-    /// application.name or application.process.binary or "Unknown"
-    fn key(&self) -> String {
-        [self.prop("application.name"), self.prop("application.process.binary")]
-            .into_iter()
-            .find(|s| !s.is_empty())
-            .unwrap_or("Unknown")
-            .to_string()
-    }
-}
-
-/// Parse `pactl list sink-inputs` (all streams, before filtering).
-pub(crate) fn parse_sink_inputs(out: &str) -> Vec<Stream> {
-    let mut streams: Vec<Stream> = Vec::new();
-    for line in py_splitlines(out) {
-        let s = py_strip(line);
-        if let Some(rest) = s.strip_prefix("Sink Input #") {
-            let id: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
-            if !id.is_empty() {
-                streams.push(Stream { id, sink: String::new(), corked: false, props: HashMap::new() });
-                continue;
-            }
-        }
-        let Some(cur) = streams.last_mut() else { continue };
-        if let Some(v) = s.strip_prefix("Sink: ") {
-            cur.sink = py_strip(v).to_string();
-        } else if let Some(v) = s.strip_prefix("Corked: ") {
-            cur.corked = py_strip(v) == "yes";
-        } else if let Some((k, v)) = s.split_once(" = ") {
-            cur.props.insert(py_strip(k).to_string(), py_strip(v).trim_matches('"').to_string());
-        }
-    }
-    streams
-}
-
-/// Drop streams the TAP owns (helper binaries, loopbacks, this process).
-pub(crate) fn filter_own(streams: Vec<Stream>, own_pid: u32) -> Vec<Stream> {
-    let own = own_pid.to_string();
-    streams
-        .into_iter()
-        .filter(|st| {
-            let binary = st.prop("application.process.binary");
-            let name = format!("{} {}", st.prop("application.name"), st.prop("media.name")).to_lowercase();
-            !(OWN_BINARIES.contains(&binary)
-                || name.contains("loopback")
-                || st.props.get("application.process.id").map(|p| *p == own).unwrap_or(false))
-        })
-        .collect()
-}
-
-pub(crate) fn list_streams() -> Vec<Stream> {
-    filter_own(parse_sink_inputs(&run(&["pactl", "list", "sink-inputs"], 2.0)), std::process::id())
-}
-
-/// re.findall(r"0x[0-9a-f]+", s)
-pub(crate) fn find_hex_ids(s: &str) -> Vec<String> {
-    let b = s.as_bytes();
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i + 1 < b.len() {
-        if b[i] == b'0' && b[i + 1] == b'x' {
-            let mut j = i + 2;
-            while j < b.len() && matches!(b[j], b'0'..=b'9' | b'a'..=b'f') {
-                j += 1;
-            }
-            if j > i + 2 {
-                out.push(s[i..j].to_string());
-                i = j;
-                continue;
-            }
-        }
-        i += 1;
-    }
-    out
-}
-
-/// re.search(r"= (\d+)", s) -> int
-pub(crate) fn parse_wm_pid(s: &str) -> Option<i64> {
-    let mut pos = 0;
-    while let Some(i) = s[pos..].find("= ") {
-        let start = pos + i + 2;
-        let d: String = s[start..].chars().take_while(|c| c.is_ascii_digit()).collect();
-        if !d.is_empty() {
-            return d.parse().ok();
-        }
-        pos = pos + i + 1;
-    }
-    None
-}
-
-/// re.search(r'= "(.*)"', s): first `= "` with a later quote on the same line, greedy.
-pub(crate) fn parse_wm_name(s: &str) -> Option<String> {
-    let mut pos = 0;
-    while let Some(i) = s[pos..].find("= \"") {
-        let start = pos + i + 3;
-        let rest = &s[start..];
-        let line = &rest[..rest.find('\n').unwrap_or(rest.len())];
-        if let Some(q) = line.rfind('"') {
-            return Some(line[..q].to_string());
-        }
-        pos = pos + i + 1;
-    }
-    None
-}
-
-/// [(pid, title)] for every top-level X11 window, [] when not on X11.
-fn windows() -> Vec<(i64, String)> {
-    if std::env::var("DISPLAY").map(|d| d.is_empty()).unwrap_or(true) {
-        return Vec::new();
-    }
-    let root = run(&["xprop", "-root", "_NET_CLIENT_LIST"], 2.0);
-    let mut wins = Vec::new();
-    for wid in find_hex_ids(&root) {
-        let pid = parse_wm_pid(&run(&["xprop", "-id", &wid, "_NET_WM_PID"], 0.5));
-        let name = parse_wm_name(&run(&["xprop", "-id", &wid, "_NET_WM_NAME"], 0.5));
-        if let (Some(p), Some(n)) = (pid, name) {
-            wins.push((p, n));
-        }
-    }
-    wins
-}
-
-/// Parent pid from /proc/<pid>/stat content.
-pub(crate) fn stat_ppid(stat: &str) -> Option<i64> {
-    let (_, after) = stat.rsplit_once(')')?;
-    after.split_whitespace().nth(1)?.parse().ok()
-}
-
-fn ancestors(mut pid: i64) -> Vec<i64> {
-    let mut chain = Vec::new();
-    for _ in 0..12 {
-        if pid <= 1 {
-            break;
-        }
-        chain.push(pid);
-        match std::fs::read_to_string(format!("/proc/{}/stat", pid)).ok().as_deref().and_then(stat_ppid) {
-            Some(p) => pid = p,
-            None => break,
-        }
-    }
-    chain
-}
-
-pub(crate) fn pick_title(chain: &[i64], wins: &[(i64, String)]) -> String {
-    for &anc in chain {
-        let titles: Vec<&String> = wins.iter().filter(|(p, _)| *p == anc).map(|(_, t)| t).collect();
-        if !titles.is_empty() {
-            let media = titles.iter().find(|t| {
-                let l = t.to_lowercase();
-                MEDIA_HINTS.iter().any(|h| l.contains(h))
-            });
-            return media.unwrap_or(&titles[0]).to_string();
-        }
-    }
-    String::new()
-}
-
-/// Python int(s) for a decimal string (surrounding whitespace, sign, underscores).
+/// Reads a decimal string as Python `int(s)`: spaces around it, a sign and underscores are accepted.
+/// Why: the PID property of a stream must parse as the Python Tap parsed it.
 fn py_int(s: &str) -> Option<i64> {
     let t = py_strip(s);
     let digits = t.strip_prefix(['+', '-']).unwrap_or(t);
@@ -235,6 +83,7 @@ fn py_int(s: &str) -> Option<i64> {
     t.replace('_', "").parse().ok()
 }
 
+/// One app while `group_apps` collects its streams. Why: the app list groups the streams by app key.
 struct App {
     key: String,
     title: String,
@@ -242,7 +91,8 @@ struct App {
     streams: Vec<String>,
 }
 
-/// Group streams into apps (insertion order), titles via `title_of(pid)`.
+/// Groups the streams into apps, in the order found. `title_of(pid)` gives the title. Only apps that play stay.
+/// Why: the picker lists apps, not streams. The title function is a parameter for the unit test.
 fn group_apps(streams: &[Stream], mut title_of: impl FnMut(i64) -> String) -> Vec<Value> {
     let mut apps: Vec<App> = Vec::new();
     for st in streams {
@@ -268,7 +118,7 @@ fn group_apps(streams: &[Stream], mut title_of: impl FnMut(i64) -> String) -> Ve
     }
     apps.into_iter()
         .filter_map(|mut a| {
-            // "Song | YouTube Music - Google Chrome" -> "Song | YouTube Music"
+            // "Song | YouTube Music - Google Chrome" -> "Song | YouTube Music". Remove the app name at the end.
             let suffix = format!(" - {}", a.key);
             if let Some(t) = a.title.strip_suffix(&suffix) {
                 a.title = t.to_string();
@@ -280,12 +130,14 @@ fn group_apps(streams: &[Stream], mut title_of: impl FnMut(i64) -> String) -> Ve
         .collect()
 }
 
-/// One entry per app that is making noise (has an uncorked stream).
+/// Gives one entry for each app that makes sound (it has a stream that is not corked).
+/// Why: the picker lists these apps.
 pub fn apps() -> Vec<Value> {
     let wins = windows();
     group_apps(&list_streams(), |pid| pick_title(&ancestors(pid), &wins))
 }
 
+/// Tells if a JSON value is true in Python. Why: the picker reads the POST body as the Python Tap did.
 fn truthy(v: &Value) -> bool {
     match v {
         Value::Null => false,
@@ -297,7 +149,8 @@ fn truthy(v: &Value) -> bool {
     }
 }
 
-/// Physical sound card capture sources with their live level.
+/// Gives the physical sound card capture sources with their live level.
+/// Why: the picker lists the inputs that the meters can hear.
 pub fn inputs() -> Vec<Value> {
     let meters = tap().source_meters();
     let mut out = Vec::new();
@@ -316,10 +169,12 @@ pub fn inputs() -> Vec<Value> {
     out
 }
 
-/// What the machine plays out: the monitor of every real speaker / headphone sink (alsa_output.*, Bluetooth
-/// bluez_output.*), with its live level. Picking one meters what that output is playing (user, 2026-12-11: "this
-/// should also have the speaker output and all the bluetooth, the stuff connected to the user's machine that we can
-/// tap"). A Bluetooth device shows up here and under inputs once it is connected (paired alone has no audio node).
+/// Gives what the machine plays out: the monitor of each real speaker or headphone sink (alsa_output.*, and Bluetooth
+/// bluez_output.*), with its live level. When you pick one, the meters hear what that output plays.
+///
+/// Why: the user, 2026-12-11: "this should also have the speaker output and all the bluetooth, the stuff connected to
+/// the user's machine that we can tap". A Bluetooth device shows here and under the inputs when it is connected. A
+/// device that is only paired has no audio node.
 pub fn outputs() -> Vec<Value> {
     let meters = tap().source_meters();
     let mut out = Vec::new();
@@ -332,7 +187,8 @@ pub fn outputs() -> Vec<Value> {
     out
 }
 
-/// One output row for source `n`, or None if `n` is not the monitor of a real speaker / Bluetooth sink.
+/// Gives one output row for the source `n`. Gives `None` when `n` is not the monitor of a real speaker or Bluetooth sink.
+/// Why: `outputs` uses it; the unit test gives fixed meters and a fixed virtual-sink test.
 pub(crate) fn output_entry(n: &str, desc: Option<&Value>, meters: &Value, is_virtual: impl Fn(&str) -> bool) -> Option<Value> {
     let sink = n.strip_suffix(".monitor")?;
     let bluetooth = sink.starts_with("bluez_output.");
@@ -347,7 +203,8 @@ pub(crate) fn output_entry(n: &str, desc: Option<&Value>, meters: &Value, is_vir
     Some(json!({"name": n, "label": label, "db": db, "bluetooth": bluetooth}))
 }
 
-/// Sink a stream with app key `key` should be on for the current pick.
+/// Gives the sink for a stream with the app key `key`, for the current pick.
+/// Why: `enforce` moves each stream to this sink.
 fn wanted_sink<'a>(app: &Value, input: &Option<String>, key: &str, speakers: &'a str) -> &'a str {
     if input.as_deref().map(|s| !s.is_empty()).unwrap_or(false) {
         speakers
@@ -358,7 +215,8 @@ fn wanted_sink<'a>(app: &Value, input: &Option<String>, key: &str, speakers: &'a
     }
 }
 
-/// Keep every app stream on the right sink for the current pick (new apps included).
+/// Moves each app stream to the correct sink for the current pick. New apps are included.
+/// Why: GET /api/listen and each pick call it, so that a new app also follows the pick.
 pub fn enforce() {
     let speakers = tap().physical_sink();
     if speakers.is_empty() {
@@ -388,6 +246,8 @@ pub fn enforce() {
     }
 }
 
+/// Gives GET /api/listen: the apps, the inputs, the outputs and the pick.
+/// Why: the XTM picker shows these lists.
 pub fn state() -> Value {
     let pick = {
         let m = mode();
@@ -399,8 +259,10 @@ pub fn state() -> Value {
     json!({"apps": apps(), "inputs": inputs(), "outputs": outputs(), "pick": pick})
 }
 
-/// The listen picker as a device (GET /api/plugins): what the meters hear (everything, one app, or one sound card
-/// input), fed into the meter bus. Cheap: the pick under its lock (no pactl, no window walk).
+/// Gives the listen picker as a device: what the meters hear (everything, one app, or one sound card input), fed into
+/// the meter bus.
+///
+/// Why: GET /api/plugins lists it. It only reads the pick under its lock (no pactl, no window walk), so it is fast.
 pub fn devices() -> Vec<wbs_plugin::Device> {
     let m = mode();
     vec![wbs_plugin::Device {
@@ -416,9 +278,13 @@ pub fn devices() -> Vec<wbs_plugin::Device> {
     }]
 }
 
-/// POST /api/listen body; false if {input} names an unknown source.
-/// {app: key|null} meters desktop audio, {input: source} meters a sound card input or (a `.monitor` from
-/// `outputs`) what a speaker / Bluetooth output is playing.
+/// Applies the body of POST /api/listen. Gives false when {input} names an unknown source.
+///
+/// - {app: key|null} meters the desktop audio.
+/// - {input: source} meters a sound card input. A `.monitor` from `outputs` meters what a speaker or Bluetooth output
+///   plays.
+///
+/// Why: the XTM picker sets what the meters hear.
 pub fn listen(data: &Value) -> bool {
     match data.get("input") {
         Some(inp) if truthy(inp) => {
@@ -447,12 +313,17 @@ pub fn listen(data: &Value) -> bool {
     true
 }
 
+/// The unit tests of the parse, the filters, the titles and the sink rules.
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::streams::{filter_own, parse_sink_inputs};
+    use crate::windows::{find_hex_ids, parse_wm_name, parse_wm_pid, stat_ppid};
 
+    /// A fixed output of `pactl list sink-inputs`: one app that plays, one parec, one corked app.
     const PACTL: &str = "Sink Input #42\n\tDriver: PipeWire\n\tSink: 84\n\tCorked: no\n\tProperties:\n\t\tapplication.name = \"Google Chrome\"\n\t\tapplication.process.id = \"1234\"\n\t\tmedia.name = \"Playback\"\n\nSink Input #43\n\tSink: 84\n\tCorked: yes\n\tProperties:\n\t\tapplication.process.binary = \"parec\"\n\nSink Input #44\n\tSink: 12\n\tCorked: yes\n\tProperties:\n\t\tapplication.name = \"Firefox\"\n\t\tapplication.process.id = \"x\"\n";
 
+    /// Checks that the device is the one picker on the meter bus.
     #[test]
     fn devices_the_picker() {
         let d = devices();
@@ -461,6 +332,7 @@ mod tests {
         assert_eq!(d[0].extra["meter_bus"], "wbs_input_bus");
     }
 
+    /// Checks the parse of the streams and the filter of the Tap's own streams.
     #[test]
     fn parses_and_filters_sink_inputs() {
         let all = parse_sink_inputs(PACTL);
@@ -470,18 +342,20 @@ mod tests {
         assert!(!all[0].corked && all[1].corked);
         assert_eq!(all[0].prop("application.name"), "Google Chrome");
         let kept = filter_own(all, 1234);
-        assert_eq!(kept.len(), 1); // own pid + parec dropped
+        assert_eq!(kept.len(), 1); // The filter removes the own PID and parec.
         assert_eq!(kept[0].id, "44");
     }
 
+    /// Checks that streams group into apps and that the app name leaves the title.
     #[test]
     fn groups_apps_and_trims_title_suffix() {
         let all = parse_sink_inputs(PACTL);
         let apps = group_apps(&all, |pid| if pid == 1234 { "Song | YouTube Music - Google Chrome".into() } else { String::new() });
-        assert_eq!(apps.len(), 1); // Firefox corked, parec corked
+        assert_eq!(apps.len(), 1); // Firefox and parec are corked.
         assert_eq!(apps[0].to_string(), r#"{"key":"Google Chrome","name":"Google Chrome","title":"Song | YouTube Music","playing":true,"streams":["42"]}"#);
     }
 
+    /// Checks the parse of the xprop output and of /proc/<pid>/stat.
     #[test]
     fn xprop_parsing() {
         assert_eq!(find_hex_ids("_NET_CLIENT_LIST(WINDOW): window id # 0x1a00003, 0x2e00004, 0xZ"), vec!["0x1a00003", "0x2e00004"]);
@@ -491,6 +365,7 @@ mod tests {
         assert_eq!(stat_ppid("123 (we(ird) name) S 77 123 123"), Some(77));
     }
 
+    /// Checks that a title with a media hint wins.
     #[test]
     fn title_prefers_media_hint() {
         let wins = vec![(5, "Terminal".to_string()), (5, "Spotify Premium".to_string()), (9, "Other".to_string())];
@@ -498,6 +373,7 @@ mod tests {
         assert_eq!(pick_title(&[3], &wins), "");
     }
 
+    /// Checks that only the monitors of real speaker and Bluetooth sinks are outputs.
     #[test]
     fn outputs_are_real_speaker_and_bluetooth_monitors() {
         let m = json!({"alsa_output.pci-0.hdmi.monitor": {"db": -12.5}});
@@ -510,11 +386,12 @@ mod tests {
         assert_eq!(bt["label"], "bluez_output.AA_BB.1");
         assert_eq!(bt["bluetooth"], true);
         assert_eq!(bt["db"], -60.0);
-        assert!(out("alsa_output.pci-0.hdmi", None).is_none()); // the sink itself, not its monitor
-        assert!(out("wbs_hw1.monitor", None).is_none()); // the Tap's own
+        assert!(out("alsa_output.pci-0.hdmi", None).is_none()); // The sink, not its monitor.
+        assert!(out("wbs_hw1.monitor", None).is_none()); // A sink of the Tap.
         assert!(out("alsa_input.usb.monitor", None).is_none());
     }
 
+    /// Checks which sink each pick gives a stream.
     #[test]
     fn wanted_sink_rules() {
         let spk = "alsa_output.x";
@@ -524,6 +401,7 @@ mod tests {
         assert_eq!(wanted_sink(&Value::Null, &Some("alsa_input.y".into()), "A", spk), spk);
     }
 
+    /// Checks that `py_int` parses as Python `int`.
     #[test]
     fn py_int_like_python() {
         assert_eq!(py_int(" 12 "), Some(12));
@@ -533,9 +411,10 @@ mod tests {
     }
 }
 
+/// The test that needs a live desktop. Why: a normal test run has no PipeWire and no X11.
 #[cfg(test)]
 mod live {
-    /// Prints the apps list for diffing against GET /api/listen: cargo test --lib -- --ignored --nocapture
+    /// Prints the apps list, to compare with GET /api/listen. Run `cargo test --lib -- --ignored --nocapture`.
     #[test]
     #[ignore]
     fn print_live_apps() {

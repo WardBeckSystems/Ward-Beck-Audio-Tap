@@ -1,6 +1,9 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The CBC test set plugs in its proxy routes, its page (/CBC) and its endpoint index
-//! (/api/cbc), and offers its state and HTTP helpers.
+//! The plugin that connects the CBC test set to the Tap host: the proxy routes, the page (/CBC), the endpoint index
+//! (/api/cbc), and the CBC service (the state and the HTTP helpers).
+//!
+//! Why a separate file: the host contract (wbs_plugin) and the routes are one job, apart from the generator state and
+//! the HTTP client. The host calls `plug` when it starts.
 
 use serde_json::{json, Map, Value};
 use wbs_plugin::reply::{loads, loads_obj};
@@ -9,9 +12,11 @@ use wbs_pyshim as py;
 
 use crate::{cbc_default_domain, cbc_request, poll_cbc_generator, post_raw};
 
+/// The CBC test set as a host plugin. Why: the host registers one value for each plugin.
 struct Cbc;
 
-/// POST to the CBC generator; 200 + its body, or 500 {"error": str(e)}.
+/// Sends a POST to the CBC generator and polls it again. Gives 200 and the body, or 500 {"error": str(e)}.
+/// Why: the pattern and level routes use it.
 fn cbc_post_reply(url: &str, payload: &Value) -> Reply {
     match post_raw(url, py::dumps(payload).as_bytes(), 2.0) {
         Ok(body) => {
@@ -24,16 +29,20 @@ fn cbc_post_reply(url: &str, payload: &Value) -> Reply {
 
 impl Plugin for Cbc {
     wbs_plugin::endpoints!();
+    /// Gives the plugin name. Why: the host lists and logs the plugin by this name.
     fn name(&self) -> &'static str {
         "cbc"
     }
+    /// Gives the four CBC services. Why: GET /api/plugins lists them.
     fn devices(&self) -> Vec<wbs_plugin::Device> {
         crate::devices()
     }
+    /// Gives the self-check line. Why: the host shows one line for each plugin when it starts.
     fn check(&self) -> Result<String, String> {
         Ok("\u{2714} CBC Radio-Canada MXL Test Generator (:9600) & Pattern Studio verified.".into())
     }
 
+    /// Answers the page, the index, the status and the GET pass-through. Why: the page and the XTM read the test set.
     fn get(&self, path: &str, query: &str) -> Option<RouteResult> {
         if is_page(path) {
             return Some(Ok(Reply::Html(crate::CBC_HTML)));
@@ -47,7 +56,7 @@ impl Plugin for Cbc {
             return Some(Ok(json_reply(&v)));
         }
         let rest = path.strip_prefix("/api/cbc/svc/")?;
-        // GET passthrough to a CBC service API: /api/cbc/svc/<generator|player|webrtc|info>/<path>
+        // The GET pass-through to a CBC service API: /api/cbc/svc/<generator|player|webrtc|info>/<path>.
         let (svc_name, svc_path) = rest.split_once('/').unwrap_or((rest, ""));
         let mut svc_path = svc_path.to_string();
         if !query.is_empty() {
@@ -58,6 +67,8 @@ impl Plugin for Cbc {
         Some(Ok(Reply::Json(status, body)))
     }
 
+    /// Answers POWER, the pattern, the pipeline, the level and the POST pass-through. Why: the page controls the
+    /// generator with these routes.
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         if path == "/api/cbc/stack" {
             return Some(loads_obj(body).and_then(|d| {
@@ -71,11 +82,13 @@ impl Plugin for Cbc {
     }
 }
 
-/// The test set's page: /CBC or /cbc (with or without the trailing slash).
+/// Tells if the path is the page of the test set: /CBC or /cbc, with or without the last slash.
+/// Why: users type both forms.
 fn is_page(path: &str) -> bool {
     matches!(path.trim_end_matches('/'), "/CBC" | "/cbc")
 }
 
+/// Answers the POST routes that go to the CBC services. Why: `Plugin::post` keeps only the route match.
 fn post(path: &str, body: &str) -> RouteResult {
     Ok(match path {
         "/api/cbc/pattern" => {
@@ -90,7 +103,7 @@ fn post(path: &str, body: &str) -> RouteResult {
             cbc_post_reply(url, &json!({"pattern": pattern}))
         }
         "/api/cbc/pipeline/start" | "/api/cbc/pipeline/stop" => {
-            // Start/stop the CBC test generator pipeline (or the file player with {"service":"player"})
+            // Start or stop the pipeline of the CBC test generator (or of the file player, with {"service":"player"}).
             let mut data = match loads(body) {
                 Ok(Value::Object(o)) => o,
                 Ok(v) => return Err(format!("'{}' object has no attribute 'pop'", py::type_name(&v))),
@@ -104,7 +117,7 @@ fn post(path: &str, body: &str) -> RouteResult {
                     data.insert("domain".into(), json!(cbc_default_domain()));
                 }
                 if service == "generator" {
-                    // StartRequest requires domain + all four flow configs; fill CBC defaults
+                    // StartRequest needs a domain and all four flow configurations. Fill in the CBC defaults.
                     for (key, label) in
                         [("video", "Test-Video"), ("audio1", "Test-Audio-1"), ("audio2", "Test-Audio-2"), ("ancillary", "Test-Anc")]
                     {
@@ -123,7 +136,7 @@ fn post(path: &str, body: &str) -> RouteResult {
             Reply::Json(status, resp)
         }
         p if p.starts_with("/api/cbc/svc/") => {
-            // POST passthrough to a CBC service API
+            // The POST pass-through to a CBC service API.
             let rest = &p["/api/cbc/svc/".len()..];
             let (svc_name, svc_path) = rest.split_once('/').unwrap_or((rest, ""));
             let data = loads(body).unwrap_or_else(|_| json!({}));
@@ -141,34 +154,42 @@ fn post(path: &str, body: &str) -> RouteResult {
 }
 
 impl services::Cbc for Cbc {
+    /// Gives the generator state. Why: other plugins read the CBC state through this service.
     fn state(&self) -> Value {
         crate::state()
     }
+    /// Polls the generator now. Why: other plugins refresh the state after a change.
     fn poll_generator(&self) {
         poll_cbc_generator()
     }
+    /// Sends a raw POST. Why: other plugins use the Tap's HTTP client with the Python error text.
     fn post_raw(&self, url: &str, body: &[u8], timeout: f64) -> Result<Vec<u8>, String> {
         post_raw(url, body, timeout)
     }
+    /// Sends a GET. Why: other plugins use the Tap's HTTP client with the Python error text.
     fn get(&self, url: &str, headers: &[(&str, &str)], timeout: f64) -> Result<Vec<u8>, String> {
         crate::get(url, headers, timeout)
     }
 }
 
-/// Plug the CBC test set into the host.
+/// Plugs the CBC test set into the host and offers the CBC service. Why: the host calls each crate's `plug` when it
+/// starts.
 pub fn plug() {
     wbs_plugin::register(&Cbc);
     services::provide_cbc(Box::new(Cbc));
 }
 
+/// The unit tests of the routes and the page.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Tells if GET `path` gives the page. Why: the route tests use it.
     fn html(path: &str) -> bool {
         matches!(Cbc.get(path, ""), Some(Ok(Reply::Html(h))) if h.contains("<title>The TAP's Rack · Ward-Beck Audio Tap</title>"))
     }
 
+    /// Checks the page paths, and that other paths do not give the page.
     #[test]
     fn page_routes() {
         assert!(html("/CBC"));
@@ -179,6 +200,7 @@ mod tests {
         assert!(Cbc.post("/CBC", "").is_none());
     }
 
+    /// Checks that GET /api/cbc lists the endpoints and the four services.
     #[test]
     fn api_index_route() {
         let Some(Ok(Reply::Json(200, body))) = Cbc.get("/api/cbc", "") else { panic!("no index") };
@@ -191,6 +213,7 @@ mod tests {
         assert_eq!(v["services"].as_array().unwrap().len(), 4);
     }
 
+    /// Checks that the page uses only the /api/cbc routes and no external assets.
     #[test]
     fn page_uses_only_the_api() {
         let h = crate::CBC_HTML;

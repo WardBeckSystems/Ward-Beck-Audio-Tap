@@ -1,5 +1,9 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The hardware grid plugs in /api/hw and offers its links to the patchbay.
+//! The plugin that connects the hardware grid to the Tap host: /api/hw, /api/system_volume and the hardware service
+//! (the links, for the patchbay).
+//!
+//! Why a separate file: the host contract (wbs_plugin) is one job, apart from the grid. The host calls `plug` when it
+//! starts.
 
 use serde_json::{json, Value};
 use wbs_common::state_lock;
@@ -7,24 +11,30 @@ use wbs_plugin::reply::loads;
 use wbs_plugin::{json_reply, services, Plugin, Reply, RouteResult};
 use wbs_pyshim as py;
 
+/// The hardware grid as a host plugin. Why: the host registers one value for each plugin.
 struct Hardware;
 
 impl Plugin for Hardware {
     wbs_plugin::endpoints!();
+    /// Gives the plugin name. Why: the host lists and logs the plugin by this name.
     fn name(&self) -> &'static str {
         "hardware"
     }
+    /// Gives the Tap rows and the sound cards. Why: GET /api/plugins lists them.
     fn devices(&self) -> Vec<wbs_plugin::Device> {
         crate::devices()
     }
+    /// Answers GET /api/hw and GET /api/system_volume. Why: the grid and the MONITOR knob read them.
     fn get(&self, path: &str, _query: &str) -> Option<RouteResult> {
         match path {
             "/api/hw" => Some(Ok(json_reply(&crate::status()))),
-            // The system volume (the keyboard's volume keys): the XTM-4 MONITOR knob
+            // The system volume (the volume keys of the keyboard): the MONITOR knob of the XTM-4.
             "/api/system_volume" => Some(Ok(json_reply(&crate::system_volume()))),
             _ => None,
         }
     }
+    /// Answers POST /api/system_volume and POST /api/hw (a crosspoint). A bad request gives 400.
+    /// Why: the MONITOR knob and the grid set them.
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         if path == "/api/system_volume" {
             // {"percent": 0-100}
@@ -39,7 +49,7 @@ impl Plugin for Hardware {
         if path != "/api/hw" {
             return None;
         }
-        // Crosspoint: {"source": "...", "sink": "...", "on": true|false}
+        // A crosspoint: {"source": "...", "sink": "...", "on": true|false}.
         Some(loads(body).map(|data| {
             let g = |k: &str| data.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
             let on = data.get("on").map(py::truthy).unwrap_or(true);
@@ -56,21 +66,25 @@ impl Plugin for Hardware {
 }
 
 impl services::Hardware for Hardware {
+    /// Makes or breaks a crosspoint. Why: at start, the patchbay links HW 1 to the speakers through this service.
     fn set(&self, source: &str, sink: &str, on: bool) -> Result<Value, String> {
         crate::set(source, sink, on)
     }
+    /// Tells if a source has a link to hardware. Why: the patchbay links HW 1 to the speakers only when HW 1 has no link.
     fn has_link_from(&self, source: &str) -> bool {
         let mods = wbs_common::pactl::run_cmd(&["pactl", "list", "short", "modules"]).1;
-        // an output's M475A listening to the bus counts too (it carries what the link would)
+        // An M475A of an output that listens to the bus also counts (it carries the same audio as the link).
         crate::loopbacks(&mods).iter().any(|(_, src, ..)| src == source)
             || source.strip_suffix(".monitor").is_some_and(|b| services::headphones().feeds_from(b))
     }
+    /// Parses the loopbacks. Why: the headphones module (M475A) reads the links with the same parse.
     fn loopbacks(&self, mods: &str) -> Vec<(String, String, String, bool)> {
         crate::loopbacks(mods)
     }
 }
 
-/// Plug the hardware grid into the host.
+/// Plugs the hardware grid into the host and offers the hardware service. Why: the host calls each crate's `plug`
+/// when it starts.
 pub fn plug() {
     wbs_plugin::register(&Hardware);
     services::provide_hardware(Box::new(Hardware));
