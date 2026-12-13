@@ -28,6 +28,9 @@ pub mod thread;
 /// The site (an XTM `dist/`) that the Tap serves: `--site`, `WBS_SITE`, `site/` beside the binary, `site-version.json`.
 pub mod site;
 
+/// Which Tap page the host has embedded ("xtm" or "built-in"): set by the host, shown by /api/status (Tap #14).
+pub mod tap_page;
+
 pub use clock::{current_tai_ns, now_f64, TAI_OFFSET_SEC};
 pub use cmd::{run_cmd, run_cmd_full, which};
 pub use lock::{state_lock, RLock, RLockGuard};

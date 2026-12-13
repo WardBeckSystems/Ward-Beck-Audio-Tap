@@ -127,7 +127,7 @@ if [ -n "$SITE" ]; then
   else
     no "the Tap has a site ($SITE) but / is not the XTM" "reinstall with: bash install.sh --site"
   fi
-  if curl -fsS -m 10 "$TAP/tap" | grep -q 'api/stream/meters'; then ok "the Tap page is at $TAP/tap"; else no "no Tap page at $TAP/tap"; fi
+  if curl -fsS -m 10 "$TAP/tap" | grep -q 'api/stream/'; then ok "the Tap page is at $TAP/tap"; else no "no Tap page at $TAP/tap"; fi
 fi
 if curl -fsS -m 20 -o /dev/null "$XTM/"; then ok "$XTM answers"; else no "$XTM does not answer" "check the internet connection"; fi
 H=$(curl -sS -m 10 -o /dev/null -D - -H "Origin: $XTM" -H 'Access-Control-Request-Private-Network: true' "$TAP/api/status" | tr -d '\r')

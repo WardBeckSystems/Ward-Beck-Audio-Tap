@@ -36,6 +36,7 @@ mod site;
 mod sockets;
 mod stream;
 mod stream_share;
+mod tap_page;
 
 use wbs_common as util;
 use wbs_plugin::services;
@@ -53,15 +54,10 @@ fn plug_all() {
 /// Why: `--check` (the installers and CI) must know that the build is complete before the Tap runs.
 fn self_test() -> ! {
     println!("[WARD BECK TAP] Validating configuration and self-test...");
-    let html = http::TAP_HTML;
-    // The checks of the shell: its page and its CORS guard.
-    let checks: [(bool, &str); 5] = [
-        (html.chars().count() > 500, "HTML template empty"),
-        (html.contains("WARD BECK TAP") || html.contains("Ward-Beck"), "HTML header missing"),
-        (html.contains("ward-beck.ca") || html.contains("xtm.wbsps.ca"), "Live URL missing"),
-        (html.contains("api/stream/meters"), "Telemetry SSE endpoint missing"),
-        (guard::cors_headers(Some("https://xtm.wbsps.ca")).len() == 5 && !guard::origin_allowed("https://evil.example", guard::policy()), "CORS guard missing"),
-    ];
+    // The checks of the shell: its page (crate::tap_page, the XTM's rack or the built-in page) and its CORS guard.
+    println!("[WARD BECK TAP] Tap page: {} ({} bytes)", tap_page::TAP_PAGE_SOURCE, http::TAP_HTML.len());
+    let mut checks = tap_page::checks(http::TAP_HTML, tap_page::TAP_PAGE_SOURCE);
+    checks.push((guard::cors_headers(Some("https://xtm.wbsps.ca")).len() == 5 && !guard::origin_allowed("https://evil.example", guard::policy()), "CORS guard missing"));
     for (ok, msg) in checks {
         if !ok {
             eprintln!("AssertionError: {msg}");
@@ -158,6 +154,8 @@ fn main() {
     util::profile::init(&args);
     // The site (an XTM dist/) that the port serves, if there is one.
     util::site::init(&args);
+    // Which page /tap serves, for /api/status and /api/diagnostics.
+    util::tap_page::set(tap_page::TAP_PAGE_SOURCE);
     plug_all();
 
     if has(&["--check", "--test", "--self-test"]) {

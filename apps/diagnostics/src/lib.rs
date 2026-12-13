@@ -102,6 +102,7 @@ pub fn report() -> Value {
             "shm_base": util::shm_base(),
             "features": services::aoip().features(),
             "site": util::site::json(),
+            "tap_page": util::tap_page::source(),
         },
         "profile": util::profile::summary(),
         "tools": timed("tools", &mut tools),

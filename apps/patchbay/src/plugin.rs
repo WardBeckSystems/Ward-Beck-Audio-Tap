@@ -44,6 +44,8 @@ fn status_payload() -> Value {
     m.insert("profile".into(), wbs_common::profile::summary());
     m.insert("tap_version".into(), json!(env!("CARGO_PKG_VERSION")));
     m.insert("site".into(), wbs_common::site::json());
+    // The page at /tap: "xtm" (the XTM's rack) or "built-in" (Tap #14).
+    m.insert("tap_page".into(), json!(wbs_common::tap_page::source()));
     Value::Object(m)
 }
 

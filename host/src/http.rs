@@ -32,8 +32,9 @@ use wbs_pyshim as py;
 pub use crate::panels::serve_panels;
 pub use wbs_plugin::{Reply, RouteResult};
 
-/// The TAP front page (Python HTML_UI). Why: /tap always serves it, and / serves it when there is no site.
-pub const TAP_HTML: &str = include_str!("../web/tap.html");
+/// The Tap page (crate::tap_page: the XTM's rack or the built-in page). Why: /tap always serves it, and / serves it
+/// when there is no site.
+pub use crate::tap_page::TAP_HTML;
 
 /// Gives the Origin header of the request, if it has one. Why: the guard and the CORS headers use it.
 fn origin_of(rq: &Req) -> Option<String> {
@@ -328,7 +329,7 @@ mod tests {
 
     #[test]
     fn tap_page_at_tap() {
-        assert!(matches!(do_get("/tap", ""), Ok(Reply::Html(h)) if h.contains("api/stream/meters")));
+        assert!(matches!(do_get("/tap", ""), Ok(Reply::Html(h)) if h.contains("api/stream/")));
         assert!(matches!(do_get("/tap.html", ""), Ok(Reply::Html(_))));
     }
 
@@ -351,6 +352,6 @@ mod tests {
     #[test]
     fn html_checks() {
         assert!(TAP_HTML.len() > 500);
-        assert!(TAP_HTML.contains("api/stream/meters"));
+        assert!(TAP_HTML.contains("api/stream/"));
     }
 }

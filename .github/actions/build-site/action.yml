@@ -3,12 +3,18 @@
 # out with its submodules (the same tree the XTM's own CI builds), built, and site-version.json written beside it
 # ({xtm_version, xtm_commit, built}: the Tap reads it, /api/status and /api/version show it).
 # Used by release.yml (the -site packages) and docker.yml (the :site image). Run from the Tap checkout's root.
+# With tap-page set, it also makes the XTM's one-file Tap page (vite.tap.config.ts → tap.html in that folder), which
+# release.yml gives to the Tap build as WBS_TAP_PAGE (host/build.rs, Tap #14). An XTM_REF from before that config
+# (XTM.WBSps.ca#48) makes no page; the Tap then embeds its built-in page.
 name: Build the site (the XTM at XTM_REF)
 description: Check out WardBeckSystems/XTM.WBSps.ca at XTM_REF, build it into a folder, write site-version.json
 inputs:
   out:
     description: Folder the built site goes to (relative to the workspace)
     default: site
+  tap-page:
+    description: Folder the one-file Tap page goes to (relative to the workspace); empty = do not build it
+    default: ''
 runs:
   using: composite
   steps:
@@ -49,3 +55,13 @@ runs:
         cat "$out/site-version.json"
         test -f "$out/index.html"
         du -sh "$out"
+    - name: Build the Tap page
+      if: inputs.tap-page != ''
+      shell: bash
+      run: |
+        out="$GITHUB_WORKSPACE/${{ inputs.tap-page }}"
+        cd xtm-src
+        if [ ! -f vite.tap.config.ts ]; then echo "XTM_REF has no vite.tap.config.ts: no Tap page"; exit 0; fi
+        npx vite build --config vite.tap.config.ts --outDir "$out" --emptyOutDir
+        grep -q 'data-wbs-tap-rack' "$out/tap.html"
+        ls -l "$out/tap.html"

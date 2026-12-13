@@ -45,6 +45,10 @@ concurrency:
 jobs:
   build:
     name: ${{ matrix.name }}
+    # The site job makes the XTM's Tap page (artifact tap-page). On a pull request it is skipped: the build still runs
+    # and embeds the built-in page (host/build.rs).
+    needs: site
+    if: ${{ !cancelled() }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
@@ -80,6 +84,25 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.name }}
+
+      # The XTM's rack for /tap (Tap #14): host/build.rs embeds the file that WBS_TAP_PAGE names. No artifact (a pull
+      # request, or an XTM_REF from before the Tap page): the built-in page.
+      - uses: actions/download-artifact@v4
+        if: needs.site.result == 'success'
+        continue-on-error: true
+        with:
+          name: tap-page
+          path: tap-page
+      - name: Tap page
+        run: |
+          if [ -f tap-page/tap.html ]; then
+            echo "WBS_TAP_PAGE=$GITHUB_WORKSPACE/tap-page/tap.html" >> "$GITHUB_ENV"
+            echo "TAP_PAGE=xtm" >> "$GITHUB_ENV"
+            echo "The Tap embeds the XTM page ($(wc -c < tap-page/tap.html) bytes)"
+          else
+            echo "TAP_PAGE=built-in" >> "$GITHUB_ENV"
+            echo "The Tap embeds its built-in page"
+          fi
 
       - name: Tests
         # The suite was written against Linux; on Windows / macOS its results are kept but
@@ -119,6 +142,12 @@ jobs:
             fi
           done
           curl -fsS -m 20 http://127.0.0.1:8467/api/diagnostics/bundle -o smoke/diagnostic-bundle.txt || ok=1
+          # /tap is the page that the build embedded (Tap #14): the XTM's rack carries data-wbs-tap-rack.
+          curl -fsS -m 10 http://127.0.0.1:8467/tap -o smoke/tap.html || ok=1
+          if [ "$TAP_PAGE" = xtm ]; then
+            if grep -q 'data-wbs-tap-rack' smoke/tap.html; then echo "✔ /tap is the rack"; else echo "✘ /tap is not the rack"; ok=1; fi
+          fi
+          grep -Eq "\"tap_page\": ?\"$TAP_PAGE\"" smoke/status.json && echo "✔ tap_page $TAP_PAGE" || { echo "✘ /api/status tap_page is not $TAP_PAGE"; ok=1; }
           sleep 2
           kill $PID 2>/dev/null || taskkill //PID $PID //F 2>/dev/null || true
           echo "--- log ---"; cat smoke/tap.log || true
@@ -283,7 +312,8 @@ jobs:
           name: package-linux
           path: dist/*.tar.gz
 
-  # The site: the XTM at XTM_REF, built once, zipped (artifact "site").
+  # The site: the XTM at XTM_REF, built once, zipped (artifact "site"); and its one-file Tap page (artifact
+  # "tap-page"), which the build job embeds (Tap #14).
   site:
     name: site (XTM at XTM_REF)
     if: github.event_name != 'pull_request'
@@ -294,12 +324,18 @@ jobs:
       - uses: ./.github/actions/build-site
         with:
           out: site
+          tap-page: tap-page
       - name: Zip
         run: cd site && zip -qr ../site.zip . && ls -l ../site.zip
       - uses: actions/upload-artifact@v4
         with:
           name: site
           path: site.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tap-page
+          path: tap-page/tap.html
+          if-no-files-found: ignore
 
   # Each OS's package again with site/ beside the binary (-site), then the Linux one proven offline: unpacked, the
   # x86_64 binary run in a namespace with no network, /, an asset of index.html and /tap answered

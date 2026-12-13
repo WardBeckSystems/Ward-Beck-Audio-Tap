@@ -2,7 +2,8 @@
 # Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 # The site served offline (Tap #1, #3): the Tap with a site, in a network namespace of its own with no network
 # (unshare -rn: only a loopback), answers /, /#routing, /fr-CA, one assets/*.js named by index.html and /tap with 200;
-# a missing asset is 404; with --site off, / is the Tap page again.
+# a missing asset is 404; with --site off, / is the Tap page again. The Tap page is the built-in one or the XTM's rack
+# (host/build.rs, WBS_TAP_PAGE): both open a stream of the Tap (api/stream/), so the checks ask for that.
 #
 #   host/tests/site-offline.sh <ward-beck-audio-tab> [site dir]   (no site dir: a tiny fixture XTM is made)
 #
@@ -50,14 +51,14 @@ unshare -rn bash -euo pipefail -c '
   want 200 /fr-CA "type=\"module\""
   want 200 "/$asset"
   want 200 "/fr-CA/$asset"
-  want 200 /tap "api/stream/meters"
+  want 200 /tap "api/stream/"
   want 404 /assets/no-such-file.js
   want 200 /api/version "tap_version"
   down
   echo "-- --site off"
   up off --site off
-  want 200 / "api/stream/meters"
-  want 200 /tap "api/stream/meters"
+  want 200 / "api/stream/"
+  want 200 /tap "api/stream/"
   down
   exit $fail
 '
