@@ -69,14 +69,8 @@ fn deps(dir: &Path) -> Vec<String> {
     out
 }
 
-/// The one exception (user, 2026-12-12: "Allow IS-07/IS-12"). The control protocols that serve the console's NMOS
-/// trees again read the trees from the plugins that keep them.
-///
-/// Why: Ember+ and SNMP mirror the IS-12 device tree. SNMP also mirrors the IS-07 tallies. They add no state of
-/// their own to those trees.
-const MIRRORS: &[(&str, &str)] = &[("wbs-ember", "wbs-is12"), ("wbs-snmp", "wbs-is12"), ("wbs-snmp", "wbs-is07")];
-
-/// Fails when a crate depends on a plugin (except MIRRORS). Why: a plugin must not depend on another plugin.
+/// Fails when a crate depends on a plugin. Why: a plugin must not depend on another plugin. There is no exception: Ember+
+/// and SNMP read the IS-12 model and the IS-07 tallies from libraries (utils/nmos-model, utils/tally; Tap #19).
 #[test]
 fn plugins_depend_only_on_the_shell_and_its_libraries() {
     let all = crates();
@@ -89,7 +83,7 @@ fn plugins_depend_only_on_the_shell_and_its_libraries() {
         let me = if is_plugin(dir) { "plugin" } else { "library" };
         for d in deps(dir) {
             if let Some(ddir) = all.get(&d) {
-                if is_plugin(ddir) && !MIRRORS.contains(&(name.as_str(), d.as_str())) {
+                if is_plugin(ddir) {
                     bad.push(format!("{me} {name} depends on the plugin {d}"));
                 }
             }

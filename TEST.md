@@ -17,7 +17,7 @@ target/release/ward-beck-audio-tab --check
 
 | Check | What it checks |
 |---|---|
-| `host/tests/modular.rs` | No crate depends on a plugin (except the written list `MIRRORS`: Ember+ and SNMP read IS-12 / IS-07). The host source names no plugin. No build script reads a different crate. |
+| `host/tests/modular.rs` | No crate depends on a plugin (no exception: Ember+ and SNMP read the IS-12 model and the IS-07 tallies from the libraries `utils/nmos-model` and `utils/tally`). The host source names no plugin. No build script reads a different crate. |
 | `host/src/guard.rs` | Ward-Beck pages and pages of this machine are allowed. Other origins are refused (suffix tricks, `http://` for an `https` domain, user info). `WBS_ALLOW_ORIGINS` and `WBS_ALLOW_HOSTS`. The Host check stops DNS rebinding. The CORS headers echo the origin, never `*`. |
 | `host/src/server.rs` | The parse of Content-Length, chunked and keep-alive requests. The response has a Content-Length. A connection that waited too long in the queue gets 503. The stream slots have a limit. |
 | `host/src/http.rs` | `/tap` serves the Tap page. Only loopback can POST `/api/profile`. The split of a request target. |

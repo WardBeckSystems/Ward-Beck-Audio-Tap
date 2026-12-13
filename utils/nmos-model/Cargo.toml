@@ -1,0 +1,13 @@
+[package]
+name = "wbs-nmos-model"
+description = "The NMOS IS-12 / MS-05-02 device model of a Tap module (objects, classes, datatypes) and its stable ids: read by IS-12, SNMP and Ember+"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[dependencies]
+serde_json.workspace = true
+wbs-net.workspace = true
+wbs-plugin.workspace = true

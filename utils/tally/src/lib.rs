@@ -1,0 +1,241 @@
+// Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+//! The store of the Tap's tallies (crate wbs-tally): each lamp, key, SIG and parameter as one IS-07 event source,
+//! the last changes, and the subscribers that get each change.
+//!
+//! Why: NMOS IS-07 writes and serves the tallies. SNMP mirrors them. A plugin must not depend on another plugin
+//! (host/tests/modular.rs), so the store is a library that both read (Ward-Beck-Audio-Tap #19). The state lives here,
+//! so there is still one store in the Tap.
+//!
+//! Files:
+//! - lib.rs (this file): the store, set(), the subscribers and the pages of changes.
+//! - tally.rs: one tally and its IS-07 messages, ids and times.
+//!
+//! Users: NMOS-IS-07.WBSps.ca (writes, serves) and SNMP.WBSps.ca (reads all()).
+
+mod tally;
+pub use tally::*;
+
+use serde_json::{json, Map, Value};
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex, OnceLock};
+
+/// One change of a tally. Why: GET /api/is07 shows the last changes in the face's EVENTS list.
+#[derive(Clone, Debug)]
+pub struct Event {
+    pub at: f64,
+    pub path: String,
+    pub label: String,
+    pub value: Value,
+}
+
+/// A change that goes out: (source id, the state message).
+///
+/// Why: each WebSocket connection and the MQTT client get it through their channel. The message is made one time.
+pub type Out = (String, Arc<String>);
+
+/// The store of all tallies, the last changes, the subscribers and the lookups.
+///
+/// Why: the face's POST, SIG, params, the node and the subscribers share it through one mutex.
+#[derive(Default)]
+pub struct State {
+    pub rev: u64,
+    pub tallies: BTreeMap<String, Tally>,
+    pub events: VecDeque<Event>,
+    /// The WebSocket connections and the MQTT client. Each one gets each change.
+    pub outs: Vec<Sender<Out>>,
+    /// The time when the IS-04 resources last changed (a new tally came).
+    pub resources_at: f64,
+    /// The time of the face's last GET. Lazy: SIG and WILD run only while somebody looks or listens.
+    pub watched_at: f64,
+    /// source id → path. Why: a lookup by id that hashes each tally costs thousands of senders × thousands of tallies.
+    pub by_source: std::collections::HashMap<String, String>,
+    /// path → (event type, /type) for the registry's parameters.
+    pub types: std::collections::HashMap<String, Arc<(String, Value)>>,
+}
+
+/// The number of changes that the store keeps. Why: the EVENTS list shows only the last changes.
+const EVENTS_MAX: usize = 64;
+/// The maximum number of tallies in one Tap.
+///
+/// Why: a page with a fault must not make the store grow without end. The registry's parameters (approx. 3,600) and
+/// the face's lamps (approx. 6,000) both fit.
+const TALLIES_MAX: usize = 16000;
+
+/// Gives the one store. Why: IS-07's files read or change the tallies through it; SNMP reads them.
+pub fn state() -> &'static Mutex<State> {
+    static S: OnceLock<Mutex<State>> = OnceLock::new();
+    S.get_or_init(|| Mutex::new(State { resources_at: wbs_common::now_f64(), ..Default::default() }))
+}
+
+/// Gives the time when this Tap started (UTC seconds).
+///
+/// Why: POST replies give it. A page that sees it change sends all its lamps again.
+pub fn boot() -> f64 {
+    static B: OnceLock<f64> = OnceLock::new();
+    *B.get_or_init(wbs_common::now_f64)
+}
+
+/// Tells if somebody hears the tallies: a WebSocket subscriber, the MQTT broker, or the face shown in the last 10 s.
+///
+/// Why: SIG and params work only while somebody hears them (lazy).
+pub fn listened() -> bool {
+    let s = state().lock().unwrap();
+    !s.outs.is_empty() || wbs_common::now_f64() - s.watched_at < 10.0
+}
+
+/// Sets one tally (new or changed), and sends it at once to each subscriber. Gives true when it changed.
+///
+/// Why: the face's lamps, SIG and the parameters all come in through this function. It refuses an empty path, a path
+/// over 240 bytes, null, objects and lists.
+pub fn set(path: &str, label: &str, group: &str, value: Value, from: &'static str) -> bool {
+    if path.is_empty() || path.len() > 240 || value.is_null() || value.is_object() || value.is_array() {
+        return false;
+    }
+    let now = wbs_common::now_f64();
+    let mut s = state().lock().unwrap();
+    let same = s.tallies.get(path).is_some_and(|t| t.value == value && t.label == label);
+    if same {
+        return false;
+    }
+    if !s.tallies.contains_key(path) {
+        if s.tallies.len() >= TALLIES_MAX {
+            return false;
+        }
+        s.resources_at = now;
+        let src = ids_of(path).0;
+        s.by_source.insert(src, path.into());
+    }
+    s.rev += 1;
+    let rev = s.rev;
+    let born = s.tallies.get(path).map(|t| t.born).unwrap_or(now);
+    let changed_value = s.tallies.get(path).map(|t| t.value != value).unwrap_or(true);
+    let typed = s.types.get(path).cloned();
+    let t = Tally { path: path.into(), label: label.into(), group: group.into(), value: value.clone(), at: if changed_value { now } else { s.tallies[path].at }, born, from, rev, typed };
+    if changed_value {
+        // Make the message only when somebody listens. The ids and the JSON of each change took most of the time of a
+        // large POST.
+        if !s.outs.is_empty() {
+            let msg: Out = (t.ids().0, Arc::new(t.state().to_string()));
+            s.outs.retain(|o| o.send(msg.clone()).is_ok());
+        }
+        s.events.push_front(Event { at: now, path: path.into(), label: label.into(), value });
+        s.events.truncate(EVENTS_MAX);
+    }
+    s.tallies.insert(path.into(), t);
+    true
+}
+
+/// Gives `path` its own event type and /type (before its first set). Why: IS-07's params.rs types the registry's parameters.
+pub fn typed(path: &str, event_type: String, type_json: Value) {
+    state().lock().unwrap().types.insert(path.into(), Arc::new((event_type, type_json)));
+}
+
+/// Sets the lamps from the face: {path: {label, group, value}}. Gives the number of tallies that changed.
+///
+/// Why: POST /api/is07 {lamps} calls it.
+pub fn lamps(d: &Map<String, Value>) -> usize {
+    d.iter()
+        .filter(|(path, v)| {
+            let label = v["label"].as_str().unwrap_or(path);
+            let group = v["group"].as_str().unwrap_or("");
+            set(path, label, group, v["value"].clone(), "xtm")
+        })
+        .count()
+}
+
+/// Adds a subscriber, and gives its channel of each change from now on. Why: each WebSocket and the MQTT client use it.
+pub fn listen() -> std::sync::mpsc::Receiver<Out> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    state().lock().unwrap().outs.push(tx);
+    rx
+}
+
+/// The most tallies in one answer of GET /api/is07. Why: the whole list (15,000 tallies) was 2-5 MB, sent again at
+/// each change and parsed on the page's main thread (XTM #42, agreed S3). Each tally is approx. 300 bytes, so a page
+/// stays under 256 kB, the flow's limit.
+pub const PAGE_MAX: usize = 500;
+
+/// Gives one page of the tallies changed after `since`: (their JSON, the cursor for the next ask, more are left).
+///
+/// Why: IS-07's GET /api/is07 answers with it. The cursor is the last tally's revision when the page is cut, else the
+/// store's `head`. A tally that changes while a client pages gets a new, higher revision, so it comes in a later page.
+pub fn page(tallies: &BTreeMap<String, Tally>, since: u64, limit: usize, head: u64) -> (Vec<Value>, u64, bool) {
+    let limit = limit.clamp(1, PAGE_MAX);
+    let mut newer: Vec<&Tally> = tallies.values().filter(|t| t.rev > since).collect();
+    newer.sort_unstable_by_key(|t| t.rev);
+    let more = newer.len() > limit;
+    newer.truncate(limit);
+    let rev = if more { newer.last().map(|t| t.rev).unwrap_or(head) } else { head };
+    let list = newer
+        .iter()
+        .map(|t| {
+            let (src, _, snd, _) = t.ids();
+            json!({"path": t.path, "label": t.label, "group": t.group, "value": t.value, "type": t.event_type(),
+                   "from": t.from, "at": t.at, "rev": t.rev, "source_id": src, "sender_id": snd})
+        })
+        .collect();
+    (list, rev, more)
+}
+
+/// Gives a copy of each tally. Why: IS-07's node lists its sources, flows and senders from them; SNMP mirrors them.
+pub fn all() -> Vec<Tally> {
+    state().lock().unwrap().tallies.values().cloned().collect()
+}
+
+/// Gives the tally of a source id. Why: the Events API and IS-05 find a tally by its source id.
+pub fn find_source(id: &str) -> Option<Tally> {
+    let s = state().lock().unwrap();
+    s.by_source.get(id).and_then(|p| s.tallies.get(p)).cloned()
+}
+
+/// Gives the time when the IS-04 resources last changed. Why: the node gives its resources' version from it.
+pub fn resources_at() -> f64 {
+    state().lock().unwrap().resources_at
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_change_is_one_event_and_a_repeat_none() {
+        assert!(set("t/ON", "T ON", "T", json!(true), "xtm"));
+        assert!(!set("t/ON", "T ON", "T", json!(true), "xtm"));
+        assert!(set("t/ON", "T ON", "T", json!(false), "xtm"));
+        let s = state().lock().unwrap();
+        assert_eq!(s.events.iter().filter(|e| e.path == "t/ON").count(), 2);
+    }
+
+    #[test]
+    fn objects_are_not_tallies() {
+        assert!(!set("o", "O", "", json!({"a": 1}), "xtm"));
+        assert!(!set("", "O", "", json!(true), "xtm"));
+    }
+
+    #[test]
+    fn a_since_0_answer_is_one_page_under_256_kb() {
+        // 15,000 tallies held (the count in the 2026-12-10 HAR), with long paths and labels like the page's.
+        let mut m = BTreeMap::new();
+        for i in 0..15_000u64 {
+            let path = format!("fadersRoute/M470F fader {i}/ON SELECT LONG NAME");
+            let t = Tally { path: path.clone(), label: format!("FADERS {i} ON SELECT"), group: "FADERS".into(), value: json!(i % 2 == 0),
+                            at: 1.0, born: 1.0, from: "tap", rev: i + 1, typed: None };
+            m.insert(path, t);
+        }
+        let (list, rev, more) = page(&m, 0, usize::MAX, 15_000);
+        let bytes = serde_json::to_string(&list).unwrap().len();
+        assert!(bytes < 256 * 1024, "{bytes} bytes");
+        assert_eq!((list.len(), rev, more), (PAGE_MAX, 500, true));
+        // The client follows the cursor until all came: each tally one time.
+        let (mut since, mut seen) = (0, 0);
+        loop {
+            let (l, r, more) = page(&m, since, PAGE_MAX, 15_000);
+            seen += l.len();
+            since = r;
+            if !more { break; }
+        }
+        assert_eq!((seen, since), (15_000, 15_000));
+    }
+}

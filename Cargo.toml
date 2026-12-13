@@ -51,9 +51,6 @@ publish = false
 
 [workspace.dependencies]
 serde_json = { version = "1", features = ["preserve_order"] }
-# typed API replies (XTM#22): serde derive + schemars, so that the XTM faces get their types from Rust
-serde = { version = "1", features = ["derive"] }
-schemars = { version = "0.8", features = ["preserve_order"] }
 tiny_http = "0.12"
 memmap2 = "0.9"
 socket2 = { version = "0.5", features = ["all"] }
@@ -80,6 +77,10 @@ wbs-pyshim = { path = "utils/pyshim" }
 wbs-net = { path = "utils/net" }
 wbs-rackio = { path = "utils/rackio" }
 wbs-sdp = { path = "utils/sdp" }
+# the NMOS IS-12 device model and ids (IS-12 serves it; SNMP and Ember+ mirror it) and the store of IS-07 tallies (IS-07
+# serves it; SNMP mirrors it): libraries, so that no plugin depends on another (Tap #19)
+wbs-nmos-model = { path = "utils/nmos-model" }
+wbs-tally = { path = "utils/tally" }
 wbs-plugin-build = { path = "utils/plugin-build" }
 # the golden-file tests of the engines (dev-dependency only)
 wbs-golden = { path = "utils/golden" }

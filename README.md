@@ -502,6 +502,8 @@ their files in the comment of their `lib.rs`). Each application in `apps/` and e
 | `utils/sys/src/loopback.rs` | Windows only: the WASAPI loopback capture |
 | `utils/net/src/lib.rs` | The address of this host and the RFC 7273 reference clock |
 | `utils/plugin-build/src/lib.rs` | The build step of a plugin: its endpoint catalogue |
+| `utils/nmos-model/src/lib.rs` | The NMOS IS-12 device ids and URLs; `model.rs` / `classes.rs` the MS-05-02 device model (IS-12 serves it, SNMP and Ember+ mirror it) |
+| `utils/tally/src/lib.rs` | The one store of IS-07 tallies; `tally.rs` one tally's IS-07 messages (IS-07 serves it, SNMP mirrors it) |
 
 ---
 
