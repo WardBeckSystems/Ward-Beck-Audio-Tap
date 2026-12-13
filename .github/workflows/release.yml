@@ -17,6 +17,9 @@
 #   https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/<name>
 # always serves the newest release (and .../releases/download/nightly/<name> the newest build).
 #
+# A tag fails when an archive is more than 10 % bigger than in the latest release, unless the tag message has a line
+# "SIZE: <why>" (git tag -a v1.2.3 -m "Release 1.2.3" -m "SIZE: the XTM adds the STAGE rack"); .github/scripts/size-gate.sh.
+#
 # Signing runs only when its secrets exist:
 #   Windows: WINDOWS_CERT_PFX_BASE64, WINDOWS_CERT_PASSWORD
 #   macOS:   APPLE_CERT_P12_BASE64, APPLE_CERT_PASSWORD, APPLE_SIGNING_IDENTITY,
@@ -405,10 +408,12 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       REPO: ${{ github.repository }}
     steps:
-      # Only for docs/releases/<tag>.md (no submodules needed here).
+      # Only for docs/releases/<tag>.md and the size gate (no submodules needed here).
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: docs/releases
+          sparse-checkout: |
+            docs/releases
+            .github/scripts
       - uses: actions/download-artifact@v4
         with:
           pattern: package-*
@@ -421,6 +426,22 @@ jobs:
         with:
           name: site
           path: assets
+      # The download size gate (Tap #24): each archive beside the same archive of the latest release (read here, not
+      # remembered), in the log and the run summary. A tag fails when one grew more than 10 % and the tag message has
+      # no "SIZE: <why>" line; the nightly only shows the table. The latest release is read before this run publishes.
+      - name: Download size
+        run: |
+          if ! gh release view -R "$REPO" --json tagName,assets > last.json; then echo '{}' > last.json; fi
+          args=()
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            args+=(--enforce --note tag-message.txt)
+            # The message comes from the API: the checkout makes an annotated tag lightweight.
+            obj=$(gh api "repos/$REPO/git/ref/tags/$GITHUB_REF_NAME" --jq '.object.type + " " + .object.sha')
+            if [ "${obj%% *}" = tag ]; then
+              gh api "repos/$REPO/git/tags/${obj#* }" --jq .message > tag-message.txt
+            fi
+          fi
+          bash .github/scripts/size-gate.sh "${args[@]}" assets last.json
       - name: Release notes
         run: |
           base="https://github.com/$REPO/releases"
