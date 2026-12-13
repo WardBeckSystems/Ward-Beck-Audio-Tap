@@ -159,7 +159,7 @@ that this table does not name. A variable set in the environment wins over `tap.
 | `WBS_DRY_RUN` | `0` | `1` changes nothing in the live audio graph and announces nothing, for a second Tap beside a running one. |
 | `WBS_LOG_FILE` | per OS | The log file. The saved settings of the modules (`*.json`) are beside it. |
 | `WBS_SHM_BASE` | `/dev/shm/mxl` (Linux), temp folder `mxl` (others) | The MXL ring root. |
-| `WBS_RINGS_EAGER` | `0` | `1` makes every MXL ring at the start, not when it is first wanted. |
+| `WBS_RINGS_EAGER` | `0` (`1` in `racks` mode) | `1` makes every MXL ring at the start, not when it is first wanted. The `racks` mode sets it, because a reader in one rack cannot give birth to a ring of another rack (docs/PROCESSES.md). |
 | `WBS_MXL_IP` | the host's first IPv4 | The address written in the SDPs and used for multicast. |
 | `WBS_TAP_REPO` | none | The Tap checkout, where `apps/cbc` finds the lab compose file first. |
 

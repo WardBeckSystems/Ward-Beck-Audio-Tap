@@ -71,6 +71,12 @@ fn spawn(rack: &'static str) -> Result<(), String> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit());
+    // Every ring on disk from the start: a flow is born at its first want (wbs_mxl birth.rs, XTM.WBSps.ca#62), and
+    // that want is in one process. A reader in another rack (the engine's AES67 of a PL400 player) finds a flow only
+    // when its writer made the files (docs/PROCESSES.md §3, §9).
+    if std::env::var_os("WBS_RINGS_EAGER").is_none() {
+        cmd.env("WBS_RINGS_EAGER", "1");
+    }
     // A rack needs fewer HTTP workers than the port: only the supervisor and the other racks call it.
     if std::env::var_os("WBS_HTTP_WORKERS").is_none() {
         cmd.env("WBS_HTTP_WORKERS", "12");

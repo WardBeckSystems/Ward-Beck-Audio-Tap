@@ -250,13 +250,21 @@ impl MxlEngine {
             let c = self.inner.ext_flows.lock().unwrap();
             if let Some((at, f)) = c.get(flow_id) {
                 // Look up again a flow that its writer removed. Its ring can be different when it comes back.
-                if util::now_f64() - at < 5.0 && f.dir.join("data").exists() {
+                if util::now_f64() - at < 5.0 && f.exists() {
                     return Some(f.clone());
                 }
             }
         }
         let t = self.find_external(flow_id)?;
         let dir = std::path::PathBuf::from(t.get("path")?.as_str()?);
+        // A Ward-Beck ring of another process of the Tap (one process per rack, docs/PROCESSES.md).
+        if !dir.join("data").exists() {
+            let label = t.get("label").and_then(|v| v.as_str()).unwrap_or(flow_id);
+            let dom = t.get("domain_label").and_then(|v| v.as_str()).unwrap_or("");
+            let f = ExtFlow::native(flow_id, label, dom, dir)?;
+            self.inner.ext_flows.lock().unwrap().insert(flow_id.to_string(), (util::now_f64(), f.clone()));
+            return Some(f);
+        }
         let mut hdr = vec![0u8; 0x90];
         File::open(dir.join("data")).ok()?.read_exact(&mut hdr).ok()?;
         let u32_at = |o: usize| u32::from_le_bytes([hdr[o], hdr[o + 1], hdr[o + 2], hdr[o + 3]]) as usize;

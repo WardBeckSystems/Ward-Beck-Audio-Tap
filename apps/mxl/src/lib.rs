@@ -317,9 +317,36 @@ impl MxlEngine {
         self.inner.bit_spitter().clone()
     }
 
-    /// Gives the ids of the engine flows and the live generator and registered flows. Why: the pickers and `Locate::flow_ids` list them.
+    /// Gives the ids of the engine flows and the live generator and registered flows. With one process per rack, it
+    /// also gives the flows that the other racks write in the home domain (`rack_flow_ids`). Why: the pickers, the
+    /// AES67 transmitters and `Locate::flow_ids` list them.
     pub fn flow_ids(&self) -> Vec<String> {
-        self.inner.flows.iter().chain(spitters::live_flows().iter()).map(|f| f.flow_id.clone()).collect()
+        let mut v: Vec<String> = self.inner.flows.iter().chain(spitters::live_flows().iter()).map(|f| f.flow_id.clone()).collect();
+        if wbs_plugin::process::rack().is_some() {
+            for id in self.rack_flow_ids() {
+                if !v.contains(&id) {
+                    v.push(id);
+                }
+            }
+        }
+        v
+    }
+
+    /// Gives the ids of the Ward-Beck rings in the home domain folder (a folder with ring.header). In one process
+    /// these are the engine's own flows; with one process per rack, also those of the other racks.
+    ///
+    /// Why: a flow of another rack (a PL400 player, a fader output) is a flow of the Tap, as in one process
+    /// (docs/PROCESSES.md §3). The reads go through `external_flow` (wbs_mxl::ExtFlow::native).
+    fn rack_flow_ids(&self) -> Vec<String> {
+        let Some(home) = std::path::Path::new(self.inner.master().flow_dir()).parent().map(|p| p.to_path_buf()) else { return Vec::new() };
+        let Ok(rd) = std::fs::read_dir(home) else { return Vec::new() };
+        let id_of = |d: std::path::PathBuf| -> Option<String> {
+            let def: serde_json::Value = serde_json::from_slice(&std::fs::read(d.join("flow_def.json")).ok()?).ok()?;
+            def["flow_id"].as_str().map(String::from)
+        };
+        let mut ids: Vec<String> = rd.flatten().map(|e| e.path()).filter(|d| d.join("ring.header").exists()).filter_map(id_of).collect();
+        ids.sort();
+        ids
     }
 
     /// Starts the engine on `source_device`: opens the flows, publishes the Test Signals domain, and starts the

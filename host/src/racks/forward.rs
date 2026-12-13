@@ -107,10 +107,16 @@ pub fn resolve(method: &str, target: &str, path: &str, headers: &[(String, Strin
 }
 
 /// Turns a rack's answer into the supervisor's reply: its status, its Content-Type and other headers, its body; the
-/// transport, CORS and internal headers go (http::send adds the supervisor's own CORS). Why: the page sees one Tap.
+/// transport, CORS and internal headers go (http::send adds the supervisor's own CORS). The plugin's
+/// Access-Control-Expose-Headers stays: it names the plugin's own headers (X-Cursor, X-Frames of /pcm), which the
+/// page must read. Why: the page sees one Tap.
 pub fn to_reply(r: Resp) -> Reply {
     let drop = ["content-length", "connection", "keep-alive", "vary", UNROUTED, "x-wbs-error"];
-    let headers = r.headers.into_iter().filter(|(k, _)| !drop.iter().any(|d| k.eq_ignore_ascii_case(d)) && !k.to_ascii_lowercase().starts_with("access-control-")).collect();
+    let cors = |k: &str| {
+        let k = k.to_ascii_lowercase();
+        k.starts_with("access-control-") && k != "access-control-expose-headers"
+    };
+    let headers = r.headers.into_iter().filter(|(k, _)| !drop.iter().any(|d| k.eq_ignore_ascii_case(d)) && !cors(k)).collect();
     Reply::Raw(r.status, headers, r.body)
 }
 

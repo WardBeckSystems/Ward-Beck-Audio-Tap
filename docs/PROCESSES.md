@@ -62,7 +62,9 @@ That is 12 racks and 13 processes, including the supervisor.
 | Statebase + `record_state` | Statebase | Statebase is in the master rack, with the change log. | `record_state` writes the change log in memory. |
 | Tally store (`utils/tally`) | IS-07, SNMP | Both are in the master rack. | The store is a static in one process. |
 | Signal path (`path::hop`, `chain`, `upstream`) | AES67 SDP, signal map, COMS, NDI | `provide_remote_hop`: the hook asks `/__rack/hop`. The supervisor asks the other racks' `path::local_hop`. Remembered for 2 s. Uses `Hop::json` / `Hop::from_json`. | The SDP path walks across all racks. |
-| Registered flows (`wbs_mxl::register_flow`) | rack modules | Each rack registers its own flows. The others find them in shared memory (shm.rs; the engine's `external_flow`). | The registry is a static in one process. The ring is shared. |
+| Registered flows (`wbs_mxl::register_flow`) | rack modules (PL400 players, fader and COMS outputs, LTC timers …) | Each rack registers its own flows. The engine lists the Ward-Beck rings of the home domain folder that other racks write (`flow_ids`), and reads them as `wbs_mxl::ExtFlow::native` (ring.header + ring.data, by `external_flow`, the levels and shm.rs). | The registry is a static in one process. The ring is shared, so the AES67 transmitter of a PL400 player reads it with no copy. |
+| Rings on want (XTM.WBSps.ca#62) | wbs_mxl birth.rs | In `racks` mode the supervisor sets `WBS_RINGS_EAGER=1` for its racks (unless it is set): each flow has its files from the start. | A flow is born at its first want, and the want is in the reader's process. A reader in another rack would wait for files that never come. |
+| Expose headers of a plugin (`/pcm`: X-Cursor, X-Frames) | apps/mxl | The supervisor keeps the rack's `Access-Control-Expose-Headers` and adds its own CORS. | The page reads these headers; without them the XTM meters get no audio. |
 | Demand gate (`wbs_common::demand`) | all | The pulse: each 1 s the supervisor sends `want` to each rack when a page asked in the last 1.5 s or when any rack holds the Tap awake. It sends `checkin` when a page checked in. Each rack answers `{held}` (`demand::held_by`). | In one process, a transmitter that is on kept the whole Tap awake. Now it keeps every rack awake, for example the PL400 player that it sends. |
 | Profile / TEST MODE (`wbs_common::profile`) | setup | After `POST /api/profile`, the supervisor sends the body to every rack: `/__rack/profile` → `set_unsaved` / `set_test_mode_unsaved`. | The profile is one state for the whole Tap. |
 | Log tail (`/api/log`, `recent_problems`) | diagnostics | Every process appends to the one `tap.log`. In a rack, `wbs_log::follow_file` fills the tail from the file, and rotation follows the shared file size. | `/api/log` shows the lines of all racks, in the order of the file. |
@@ -139,10 +141,19 @@ answers 403. The full lists are in `forward.rs::internal` (supervisor) and `chil
 - Shared memory: the MXL root is `<temp>/mxl` there (`wbs_common::shm_base`). The shared-memory finder walks it in
   the same way.
 
-## 8. Measured (Linux, release build, scratch config, idle console)
+## 8. Measured (Linux, release build, scratch config, 2026-12-13)
 
-See the run report in the build log (`tools/BUILD-LOG.md`) and the commit message that brought this file. The
-measuring script polls five APIs of five racks every 250 ms for 20 s.
+The script started each mode on a scratch port, waited 20 s, read /proc for 20 s at idle, then polled five APIs of
+five racks every 250 ms for 20 s.
+
+| Mode | Processes | Threads | RSS sum | PSS sum | CPU idle | CPU while polled |
+|---|---|---|---|---|---|---|
+| `one` | 1 | 213 | 991 MB | 715 MB | 13 % | 113 % |
+| `racks`, rings on want (before `WBS_RINGS_EAGER=1`) | 13 | 429 | 523 MB | 448 MB | 7 % | 63 % |
+| `racks`, every ring at start (as committed) | 13 | 433 | 1693 MB | 1454 MB | 25 % | 175 % |
+
+The split itself costs little: about 20 MB and 18 threads for each rack. Most of the extra cost comes from the rings
+that are made at start. Each flow of each rack has its ring in /dev/shm, and its writer writes it. See §9.
 
 ## 9. What is left
 
@@ -151,5 +162,9 @@ measuring script polls five APIs of five racks every 250 ms for 20 s.
 - **The client summary** (`wbs_log::clients_json`) of a rack sees only the supervisor. The supervisor has the true
   client list.
 - **`racks` mode on Windows and macOS:** test it, then change the default.
+- **Rings on want across racks:** `racks` mode makes every ring at start (`WBS_RINGS_EAGER=1`), so it uses about two
+  times the memory and CPU of `one` mode (§8). The fix: each rack writes the flow_def.json of an unborn flow (so the
+  others can list it), and a reader sends a want to the writer's rack (`/__rack/birth`). Then the rings are born on
+  want again.
 - **Cross-rack services without a stand-in** (`Cbc`, `Hardware`, `Headphones`, `Nmos`, `Pipeline`): add a stand-in
   when a plugin outside `core` needs one.

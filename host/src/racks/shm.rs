@@ -52,13 +52,14 @@ fn is_flow(dir: &Path, def: &serde_json::Value, id: &str) -> bool {
     folder == id || folder.strip_suffix(".mxl-flow") == Some(id) || ["flow_id", "id"].iter().any(|k| def[*k].as_str() == Some(id))
 }
 
-/// Opens the flow `id` from shared memory, if a writer has it: its facts from flow_def.json and the `data` header.
+/// Opens the flow `id` from shared memory, if a writer has it: its facts from flow_def.json and the `data` header, or
+/// from ring.header for a Ward-Beck ring of another rack (ExtFlow::native).
 /// Why: the same reading as the engine's external_flow, for a rack without the engine.
 pub fn find(id: &str) -> Option<ExtFlow> {
     static CACHE: OnceLock<Mutex<HashMap<String, (Instant, ExtFlow)>>> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
     if let Some((t, f)) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(id) {
-        if t.elapsed() < KEEP && f.dir.join("data").exists() {
+        if t.elapsed() < KEEP && f.exists() {
             return Some(f.clone());
         }
     }
@@ -68,6 +69,13 @@ pub fn find(id: &str) -> Option<ExtFlow> {
     // The copy in the home domain first.
     hits.sort_by_key(|(d, _)| !d.to_string_lossy().contains(&home));
     let (dir, def) = hits.into_iter().next()?;
+    // A Ward-Beck ring of another rack.
+    if !dir.join("data").exists() {
+        let dom = dir.parent().and_then(|p| p.file_name()).and_then(|n| n.to_str()).unwrap_or("").to_string();
+        let f = ExtFlow::native(id, def["label"].as_str().unwrap_or(id), &dom, dir)?;
+        cache.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_string(), (Instant::now(), f.clone()));
+        return Some(f);
+    }
     let mut hdr = vec![0u8; 0x90];
     std::fs::File::open(dir.join("data")).ok()?.read_exact(&mut hdr).ok()?;
     let u32_at = |o: usize| u32::from_le_bytes([hdr[o], hdr[o + 1], hdr[o + 2], hdr[o + 3]]) as usize;

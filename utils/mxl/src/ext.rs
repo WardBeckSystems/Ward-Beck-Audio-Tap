@@ -2,7 +2,8 @@
 //! `ExtFlow`: a flow that another writer owns, and its reader.
 //!
 //! Why a separate file: an external flow has a different layout (the CBC MXL continuous layout) from the flows that
-//! this Tap writes (flow.rs). lib.rs re-exports it. Users: `Locate::external_flow` (apps/mxl), wbs-rackio `Reader`.
+//! this Tap writes (flow.rs). A Ward-Beck ring (ring.header + ring.data) that another process of the Tap writes (one
+//! process per rack, docs/PROCESSES.md) is read here too. lib.rs re-exports it. Users: `Locate::external_flow` (apps/mxl), wbs-rackio `Reader`.
 
 use super::*;
 
@@ -22,7 +23,43 @@ pub struct ExtFlow {
 }
 
 impl ExtFlow {
-    /// Gives the writer's absolute head index (the u64 at 0xC8 of `data`). Gives None when the flow is gone.
+    /// Opens a Ward-Beck ring that another process writes (ring.header + ring.data in `dir`). Gives None when the
+    /// folder has no ring.header with the MXL1 magic or the ring is empty.
+    ///
+    /// Why: with one process per rack, a flow of one rack (a PL400 player, a fader output) is read by another rack
+    /// (the AES67 transmitters, the router) straight from shared memory: no copy of the audio.
+    pub fn native(flow_id: &str, label: &str, domain_id: &str, dir: std::path::PathBuf) -> Option<ExtFlow> {
+        let mut h = [0u8; HEADER_SIZE];
+        File::open(dir.join("ring.header")).ok()?.read_exact(&mut h).ok()?;
+        let r = unpack_header(&h);
+        if r.magic != HEADER_MAGIC || r.buffer_length == 0 {
+            return None;
+        }
+        Some(ExtFlow {
+            flow_id: flow_id.to_string(),
+            label: label.to_string(),
+            domain_id: domain_id.to_string(),
+            channel_count: (r.channel_count as usize).max(1),
+            sample_rate: r.sample_rate,
+            quantum: (r.quantum as usize).clamp(1, 48000),
+            buffer_length: r.buffer_length as usize,
+            dir,
+        })
+    }
+
+    /// Gives true for a Ward-Beck ring (ring.header, no `data`). Why: the two layouts keep the head and the samples
+    /// in different files.
+    pub fn is_native(&self) -> bool {
+        !self.dir.join("data").exists() && self.dir.join("ring.header").exists()
+    }
+
+    /// Gives true while the flow's files are there. Why: a cache of flows drops a flow that its writer removed.
+    pub fn exists(&self) -> bool {
+        self.dir.join("data").exists() || self.dir.join("ring.header").exists()
+    }
+
+    /// Gives the writer's absolute head index (the u64 at 0xC8 of `data`). Gives None when the flow is gone, and for
+    /// a Ward-Beck ring (its header has the ring position only, as an engine flow).
     ///
     /// Why: a reader must know how far the writer is.
     pub fn write_index(&self) -> Option<u64> {
@@ -38,17 +75,24 @@ impl ExtFlow {
     ///
     /// Why: a reader reads up to this position.
     pub fn write_head(&self) -> Option<usize> {
+        if self.is_native() {
+            let mut h = [0u8; HEADER_SIZE];
+            File::open(self.dir.join("ring.header")).ok()?.read_exact(&mut h).ok()?;
+            return Some(unpack_header(&h).write_head as usize % self.buffer_length.max(1));
+        }
         Some((self.write_index()? % self.buffer_length as u64) as usize)
     }
 
     /// Reads `count` frames of each channel from ring position `start`, past the end of the ring to its start.
-    /// A frame that cannot be read is 0.0. Gives no channels when the `channels` file cannot be opened.
+    /// A frame that cannot be read is 0.0. Gives no channels when the `channels` (or ring.data) file cannot be
+    /// opened. Both layouts are planar: channel 0's ring, then channel 1's …
     ///
     /// Why: a module reads an external flow with the same planar form as an engine flow.
     pub fn read_planar(&self, start: usize, count: usize) -> Vec<Vec<f32>> {
         use std::io::{Seek, SeekFrom};
         let l = self.buffer_length;
-        let Ok(mut f) = File::open(self.dir.join("channels")) else { return Vec::new() };
+        let file = if self.is_native() { "ring.data" } else { "channels" };
+        let Ok(mut f) = File::open(self.dir.join(file)) else { return Vec::new() };
         (0..self.channel_count)
             .map(|ch| {
                 let mut out = Vec::with_capacity(count);
@@ -67,5 +111,31 @@ impl ExtFlow {
                 out
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A Ward-Beck ring that one process writes is read by another as an ExtFlow: format, head and samples.
+    /// Why: one process per rack reads the flows of the other racks this way (docs/PROCESSES.md §3).
+    #[test]
+    fn a_native_ring_reads_as_an_external_flow() {
+        let b = std::env::temp_dir().join(format!("wbs-mxl-native-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&b);
+        let f = MxlFlow::new(&b.to_string_lossy(), "dom", "wbs-flow-rack", "RACK", 48000, 2, 4800, 256, "generator");
+        f.set_clock_locked(false);
+        f.birth();
+        write_planar(&f, &[vec![0.25; 120], vec![-0.5; 120]]);
+        let e = ExtFlow::native("wbs-flow-rack", "RACK", "dom", std::path::PathBuf::from(f.flow_dir())).expect("ring.header");
+        assert!(e.is_native() && e.exists());
+        assert_eq!((e.channel_count, e.sample_rate, e.buffer_length), (2, 48000, 4800));
+        assert_eq!(e.write_head(), Some(120));
+        assert_eq!(e.write_index(), None);
+        let p = e.read_planar(0, 120);
+        assert!(p[0].iter().all(|&v| v == 0.25) && p[1].iter().all(|&v| v == -0.5));
+        assert!(ExtFlow::native("x", "x", "dom", b.join("none")).is_none());
+        let _ = fs::remove_dir_all(&b);
     }
 }

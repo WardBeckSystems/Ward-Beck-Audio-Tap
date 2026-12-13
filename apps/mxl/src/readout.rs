@@ -139,7 +139,9 @@ impl MxlEngine {
                 .max(1) as usize;
             let mut chans: Vec<Vec<f32>> = Vec::new();
             if let Some(p) = target.get("path").and_then(|v| v.as_str()) {
-                let path = Path::new(p).join("channels");
+                // The CBC continuous layout keeps the samples in `channels`; a Ward-Beck ring of another rack (one
+                // process per rack, docs/PROCESSES.md) in ring.data. Both are planar.
+                let path = [Path::new(p).join("channels"), Path::new(p).join("ring.data")].into_iter().find(|f| is_file(f)).unwrap_or_default();
                 if is_file(&path) {
                     if let Ok(raw) = fs::read(&path) {
                         if raw.len() % 4 == 0 {
