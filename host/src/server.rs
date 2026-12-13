@@ -1,12 +1,17 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The HTTP/1.1 transport under crate::http (XTM #27): a fixed pool of workers, never a thread per request.
+//! The HTTP/1.1 transport under crate::http (XTM #27): a fixed pool of workers, never a thread for each request.
 //!
-//! Each socket (the Tap's port and the intercom panels') has one accept thread. An accepted connection is queued for
-//! the pool: `WBS_HTTP_WORKERS` workers (default 4 × cores, 8 … 64), a queue of 4 × that. A worker owns a connection
-//! for its requests (keep-alive, 5 s idle) and goes back for the next. When the queue is full the connection is
-//! answered 503 at once. A long-lived stream (the meters' and the flow's Server-Sent Events, the ingest WebSocket)
-//! leaves the pool for a thread of its own, at most `WBS_HTTP_STREAMS` (64) at a time, 503 beyond. So the threads
-//! are at most workers + streams + one per socket, however many connect.
+//! Why a separate file: the transport (sockets, parse, pool) is one job. The routes are in http.rs, which uses this file.
+//!
+//! - Each socket (the Tap's port and the ports of the intercom panels) has one accept thread.
+//! - The accept thread puts each connection in the queue of the pool. The pool has `WBS_HTTP_WORKERS` workers
+//!   (default 4 × cores, 8 … 64). The queue holds 4 × that number.
+//! - A worker keeps a connection for all its requests (keep-alive, 5 s idle). Then it takes the next connection.
+//! - When the queue is full, the connection gets 503 at once.
+//! - A long-lived stream (the Server-Sent Events of the meters and the flow, the ingest WebSocket) leaves the pool
+//!   for its own thread. Max. `WBS_HTTP_STREAMS` (64) streams run at a time. More get 503.
+//!
+//! Thus the number of threads is max. workers + streams + one for each socket, for any number of clients.
 
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -15,22 +20,25 @@ use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-/// Longest request head (request line + headers).
+/// The maximum length of a request head (request line + headers). Why: a client must not fill the memory.
 const MAX_HEAD: usize = 64 << 10;
-/// Largest request body read.
+/// The maximum size of a request body that the server reads. Why: a client must not fill the memory.
 pub const MAX_BODY: usize = 16 << 20;
-/// A kept-alive connection waits this long for its next request before it is closed.
+/// The time that a kept-alive connection waits for its next request. Then the server closes it.
+/// Why: an idle client must not hold a worker.
 const KEEP_ALIVE: Duration = Duration::from_secs(5);
-/// The first request on a connection, and any write, must not take longer.
+/// The maximum time for the first request on a connection, and for each write. Why: a slow client must not hold a worker.
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
-/// A request that takes longer than this is logged (a warning with its path and time).
+/// The server logs a request that takes longer than this (a warning with its path and time). Why: it shows slow routes.
 const SLOW: Duration = Duration::from_secs(2);
 
+/// Reads a positive number from the environment variable `name`. Why: the pool sizes come from the environment.
 fn env_usize(name: &str) -> Option<usize> {
     std::env::var(name).ok().and_then(|v| v.trim().parse().ok()).filter(|n| *n > 0)
 }
 
-/// Workers in the pool: WBS_HTTP_WORKERS, else 4 × cores (8 … 64).
+/// Gives the number of workers in the pool: WBS_HTTP_WORKERS, else 4 × cores (8 … 64).
+/// Why: the pool and its queue are sized from it.
 pub fn workers() -> usize {
     static N: OnceLock<usize> = OnceLock::new();
     *N.get_or_init(|| {
@@ -38,18 +46,22 @@ pub fn workers() -> usize {
     })
 }
 
-/// Long-lived streams at once: WBS_HTTP_STREAMS, else 64.
+/// Gives the maximum number of long-lived streams at a time: WBS_HTTP_STREAMS, else 64.
+/// Why: each stream has its own thread, so the number must have a limit.
 pub fn max_streams() -> usize {
     static N: OnceLock<usize> = OnceLock::new();
     *N.get_or_init(|| env_usize("WBS_HTTP_STREAMS").unwrap_or(64))
 }
 
+/// The number of streams that run now. Why: StreamSlot counts against max_streams().
 static STREAMS: AtomicUsize = AtomicUsize::new(0);
 
-/// A stream's place among the `max_streams()`; freed when dropped.
+/// The place of one stream in the `max_streams()`. The drop frees the place.
+/// Why: http.rs takes a slot before it starts a stream thread, so that the stream count has a limit.
 pub struct StreamSlot(());
 
 impl StreamSlot {
+    /// Takes a slot, or gives None when all slots are in use. Why: a stream past the limit gets 503.
     pub fn take() -> Option<StreamSlot> {
         let max = max_streams();
         STREAMS.fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| (n < max).then_some(n + 1)).ok().map(|_| StreamSlot(()))
@@ -57,12 +69,13 @@ impl StreamSlot {
 }
 
 impl Drop for StreamSlot {
+    /// Frees the slot. Why: the stream thread ends.
     fn drop(&mut self) {
         STREAMS.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
-/// One parsed request; the body is read whole.
+/// One parsed request. The server reads the full body. Why: the routes in http.rs get each request in this form.
 pub struct Req {
     pub method: String,
     pub url: String,
@@ -70,18 +83,21 @@ pub struct Req {
     pub headers: Vec<(String, String)>,
     pub remote: Option<SocketAddr>,
     pub body: Vec<u8>,
-    /// The body could not be read as sent (a bad Content-Length …): the route answers it.
+    /// The server could not read the body as sent (for example, a bad Content-Length). The route answers it.
     pub body_err: Option<String>,
 }
 
 impl Req {
+    /// Gives the value of the header `name` (case is not important). Why: the routes and the guard read headers.
     pub fn header(&self, name: &str) -> Option<&str> {
         self.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
     }
+    /// Tells if the request has the header `name`. Why: a short form for the routes.
     pub fn has_header(&self, name: &str) -> bool {
         self.header(name).is_some()
     }
-    /// Whether the client keeps the connection for another request.
+    /// Tells if the client keeps the connection for another request (the HTTP/1.0 and 1.1 rules).
+    /// Why: the worker keeps or closes the connection from it.
     pub fn keep_alive(&self) -> bool {
         let c = self.header("Connection").unwrap_or("").to_ascii_lowercase();
         if self.http11 {
@@ -92,23 +108,27 @@ impl Req {
     }
 }
 
-/// A connection: its socket and what was read past the last request.
+/// A connection: its socket and the bytes that the server read after the last request.
+/// Why: a client can send the next request in the same read (pipelining).
 pub struct Conn {
     pub stream: TcpStream,
     pub buf: Vec<u8>,
 }
 
+/// Gives the end of the request head (after the blank line), if the buffer holds it. Why: next_request parses up to it.
 fn find_head_end(b: &[u8]) -> Option<usize> {
     b.windows(4).position(|w| w == b"\r\n\r\n").map(|i| i + 4)
 }
 
 impl Conn {
+    /// Wraps an accepted socket: no delay, a write timeout. Why: each worker serves the socket through it.
     fn new(stream: TcpStream) -> Conn {
         let _ = stream.set_nodelay(true);
         let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
         Conn { stream, buf: Vec::new() }
     }
 
+    /// Reads up to 8 KiB more into the buffer. Gives 0 when the client closed. Why: the parse functions read through it.
     fn fill(&mut self) -> io::Result<usize> {
         let mut chunk = [0u8; 8192];
         let n = self.stream.read(&mut chunk)?;
@@ -116,6 +136,7 @@ impl Conn {
         Ok(n)
     }
 
+    /// Takes exactly `n` bytes from the connection. Why: a body with a Content-Length, and each chunk.
     fn take_exact(&mut self, n: usize) -> io::Result<Vec<u8>> {
         while self.buf.len() < n {
             if self.fill()? == 0 {
@@ -125,6 +146,7 @@ impl Conn {
         Ok(self.buf.drain(..n).collect())
     }
 
+    /// Takes one CRLF line. Why: the chunk sizes and trailers are lines.
     fn take_line(&mut self) -> io::Result<String> {
         loop {
             if let Some(i) = self.buf.windows(2).position(|w| w == b"\r\n") {
@@ -137,8 +159,10 @@ impl Conn {
         }
     }
 
-    /// The next request: None when the client closed, went quiet (keep-alive) or sent no HTTP; Err(status) for a
-    /// request to refuse (431, 413, 400) before the connection closes.
+    /// Reads the next request. It gives None when the client closed, stopped (keep-alive) or sent no HTTP.
+    /// It gives Err(status) for a request to refuse (431, 413, 400) before the connection closes.
+    ///
+    /// Why: the worker loops on it for each request of a connection.
     pub fn next_request(&mut self, first: bool) -> Result<Option<Req>, u16> {
         let _ = self.stream.set_read_timeout(Some(if first { IO_TIMEOUT } else { KEEP_ALIVE }));
         let end = loop {
@@ -196,7 +220,7 @@ impl Conn {
             let size = self.take_line().map_err(|_| 400u16)?;
             let size = usize::from_str_radix(size.split(';').next().unwrap_or("").trim(), 16).map_err(|_| 400u16)?;
             if size == 0 {
-                // trailers, up to the blank line
+                // The trailers, up to the blank line.
                 while !self.take_line().map_err(|_| 400u16)?.is_empty() {}
                 break;
             }
@@ -210,6 +234,7 @@ impl Conn {
     }
 }
 
+/// Gives the reason phrase of an HTTP status. Why: the status line and the stream answers need it.
 pub fn reason(status: u16) -> &'static str {
     match status {
         100 => "Continue",
@@ -237,7 +262,8 @@ pub fn reason(status: u16) -> &'static str {
     }
 }
 
-/// Write one response. Returns whether the connection may carry another request.
+/// Writes one response with its Content-Length. Gives true when the connection can carry another request.
+/// Why: all routes answer through it, so the Connection and Content-Length headers are always correct.
 pub fn respond(conn: &mut Conn, http11: bool, keep: bool, status: u16, headers: &[(String, String)], body: &[u8]) -> bool {
     let mut keep = keep;
     let mut head = format!("HTTP/{} {status} {}\r\n", if http11 { "1.1" } else { "1.0" }, reason(status));
@@ -263,25 +289,29 @@ pub fn respond(conn: &mut Conn, http11: bool, keep: bool, status: u16, headers: 
     conn.stream.write_all(&out).and_then(|_| conn.stream.flush()).is_ok() && keep
 }
 
-/// What a socket serves: the Tap's API, or a panel (its files, then the API).
+/// The serve function of a socket: the Tap's API, or a panel (its files, then the API).
+/// Why: the pool serves the Tap's port and the panel ports with the same workers.
 pub type Serve = fn(&mut Conn, Req, Option<&'static str>) -> Next;
 
-/// After a request: keep the connection for the next, close it, or it has gone to a stream of its own.
+/// The state after a request: keep the connection for the next, close it, or it went to its own stream thread.
+/// Why: the worker must know if it still owns the connection.
 pub enum Next {
     Keep,
     Close,
     Gone,
 }
 
+/// One accepted connection in the queue of the pool. Why: the accept thread gives it to a worker.
 struct Job {
     conn: TcpStream,
-    /// When it was accepted: one that waited in the queue past IO_TIMEOUT is answered 503, not run (its client
-    /// has given up; running it only keeps the ones behind it waiting longer).
+    /// The time of the accept. A job that waited in the queue for more than IO_TIMEOUT gets 503 and does not run.
+    /// (Its client has stopped. To run it only makes the jobs behind it wait longer.)
     queued: Instant,
     serve: Serve,
     panel: Option<&'static str>,
 }
 
+/// Gives the queue of the pool. The first call starts the workers. Why: all sockets share one pool.
 fn queue() -> &'static SyncSender<Job> {
     static Q: OnceLock<SyncSender<Job>> = OnceLock::new();
     Q.get_or_init(|| {
@@ -301,6 +331,8 @@ fn queue() -> &'static SyncSender<Job> {
     })
 }
 
+/// Serves one connection: each request until the client closes or the connection goes to a stream.
+/// Why: this is the loop of each worker. A job that waited too long gets 503.
 fn work(job: Job) {
     let waited = job.queued.elapsed();
     if waited > IO_TIMEOUT {
@@ -315,7 +347,7 @@ fn work(job: Job) {
             Ok(Some(rq)) => {
                 let (what, t0) = (format!("{} {}", rq.method, rq.url.split('?').next().unwrap_or("")), Instant::now());
                 let next = (job.serve)(&mut conn, rq, job.panel);
-                // a stream (SSE, WebSocket) leaves the pool at once; a slow answer is worth a line in the log
+                // A stream (SSE, WebSocket) leaves the pool at once. A slow answer gets a line in the log.
                 if t0.elapsed() > SLOW && !matches!(next, Next::Gone) {
                     wbs_log::warn("http", &format!("slow: {what} took {} ms", t0.elapsed().as_millis()));
                 }
@@ -333,7 +365,8 @@ fn work(job: Job) {
     }
 }
 
-/// Too busy: answered 503 on the accept thread, without waiting on the client.
+/// Answers 503 on the accept thread, and does not wait for the client.
+/// Why: when the queue is full, the client must know at once, and the accept thread must not stop.
 fn busy(mut s: TcpStream) {
     let _ = s.set_nonblocking(true);
     let mut sink = [0u8; 16384];
@@ -344,7 +377,8 @@ fn busy(mut s: TcpStream) {
     let _ = s.shutdown(std::net::Shutdown::Write);
 }
 
-/// Accept forever on `listener`, handing each connection to the pool (503 when its queue is full).
+/// Accepts connections on `listener` until the Tap stops, and gives each one to the pool (503 when the queue is full).
+/// Why: http.rs starts one accept thread for each socket.
 pub fn accept(listener: TcpListener, serve: Serve, panel: Option<&'static str>) {
     let q = queue();
     for s in listener.incoming() {
@@ -364,6 +398,7 @@ pub fn accept(listener: TcpListener, serve: Serve, panel: Option<&'static str>) 
 mod tests {
     use super::*;
 
+    /// A connected client socket and its server Conn.
     fn pair() -> (TcpStream, Conn) {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let c = TcpStream::connect(l.local_addr().unwrap()).unwrap();

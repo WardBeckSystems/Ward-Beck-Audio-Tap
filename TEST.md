@@ -1,0 +1,55 @@
+# Test: Ward-Beck Audio Tap
+
+This file covers the shell of the Tap: the host (`host/`), the plugin contract (`plugin/`) and the shell libraries
+(`utils/`). Each module repository in `modules/<repo>/` has its own `TEST.md`.
+
+## Automated test
+
+Run these commands in this repository:
+
+```sh
+cargo test -p ward-beck-audio-tab
+cargo test -p wbs-plugin -p wbs-common -p wbs-pyshim -p wbs-log -p wbs-sys -p wbs-net -p wbs-plugin-build
+target/release/ward-beck-audio-tab --check
+```
+
+`cargo test` (no `-p`) runs the unit tests of each crate in the workspace.
+
+| Check | What it checks |
+|---|---|
+| `host/tests/modular.rs` | No crate depends on a plugin (except the written list `MIRRORS`: Ember+ and SNMP read IS-12 / IS-07). The host source names no plugin. No build script reads a different crate. |
+| `host/src/guard.rs` | Ward-Beck pages and pages of this machine are allowed. Other origins are refused (suffix tricks, `http://` for an `https` domain, user info). `WBS_ALLOW_ORIGINS` and `WBS_ALLOW_HOSTS`. The Host check stops DNS rebinding. The CORS headers echo the origin, never `*`. |
+| `host/src/server.rs` | The parse of Content-Length, chunked and keep-alive requests. The response has a Content-Length. A connection that waited too long in the queue gets 503. The stream slots have a limit. |
+| `host/src/http.rs` | `/tap` serves the Tap page. Only loopback can POST `/api/profile`. The split of a request target. |
+| `host/src/site.rs` | The site is served offline: index.html for `/` and app routes, locale paths, the cache headers, 404 for a missing file and for `..`. |
+| `host/src/stream.rs` | A want needs an open flow. A late, older list is ignored. The pace of each target is kept between 100 ms and 10 s. The raw flow event is the head, then the body. |
+| `wbs-plugin` | The parameter registry (body, coerce, revisions). The signal path walk (straight, branches, loops, limits). The query helpers. The Bit Spitter batch groups (real multicast, unique, no MAC alias, one packet in one frame). |
+| `wbs-common` | The demand gate (asleep until wanted, holds, park). The site lookup order and `off`. The profile table, the source order, the overrides, `tap.json`, the announce rule, the UPSTREAM lamp, the restart rule. |
+| `wbs-pyshim` | Python round, float repr, `format(v, "g")`, int / float parse, split, the Neumaier sum. |
+| `wbs-log` | The timestamp format. The tail, and the limit of repeated lines. |
+| `wbs-net` | The RFC 7273 reference clock line. |
+| `--check` | The Tap page and its CORS guard, then the `check` of each plugin. |
+
+## Test by hand
+
+Run a second Tap beside the live Tap. It must not change the audio graph or the network:
+
+```sh
+SP=$(mktemp -d)
+WBS_PORT=18467 WBS_DRY_RUN=1 WBS_PROFILE=local WBS_SITE=off WBS_PANEL_PORTS=0 \
+WBS_SHM_BASE=$SP/mxl WBS_LOG_FILE=$SP/tap.log WBS_CONFIG=$SP/tap.json \
+target/release/ward-beck-audio-tab --no-browser
+```
+
+1. Open `http://127.0.0.1:18467/tap`. Make sure that the Tap page shows.
+2. `curl http://127.0.0.1:18467/api/plugins`. Make sure that the list starts with `params` and has each plugin.
+3. `curl -X POST -H 'Origin: https://evil.example' http://127.0.0.1:18467/api/params`. Make sure that the answer is 403.
+4. `curl -D - -H 'Origin: https://xtm.wbsps.ca' http://127.0.0.1:18467/api/params`. Make sure that
+   `Access-Control-Allow-Origin: https://xtm.wbsps.ca` is in the headers.
+5. `curl -H 'Host: evil.example:18467' http://127.0.0.1:18467/api/params`. Make sure that the answer is 403.
+6. `curl -N http://127.0.0.1:18467/api/stream/meters`. Make sure that `data:` lines come approx. 60 times each second.
+7. `curl http://127.0.0.1:18467/api/profile`. Make sure that the profile is `local` from `env`, and all network gates
+   are off.
+
+Last test by hand: 2026-12-12, the debug build with the command above. `--check` passed. Steps 1 … 7 gave the
+expected answers (200, the plugin list, 403, the echoed origin, 403, meter lines, profile `local`).

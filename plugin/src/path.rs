@@ -1,34 +1,44 @@
-//! Signal paths (user, 2026-12-06: "in the SDP of all created transmitters I would like the full signal patch
-//! explained how it is received... what processes it... etc etc").
+// Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+//! The signal paths of the MXL flows.
 //!
-//! Every application that writes MXL flows says, for a flow it makes, what feeds it and what it does on the way: a
-//! [`Hop`] (its inputs: other flows, or a signal from outside the TAP; then its own processes, in order). It registers a
-//! lookup with [`provide`], answered from its own state at the moment it is asked. The AES67 transmitters walk the hops
-//! back to the sources ([`chain`]) and print the whole path in their SDP (`a=x-wbs-path`, `a=x-wbs-step`).
+//! Why: user, 2026-12-06: "in the SDP of all created transmitters I would like the full signal patch explained how it
+//! is received... what processes it... etc etc". Why a separate file: the apps that write flows and the AES67
+//! transmitters that read the paths must not depend on each other.
+//!
+//! - Each application that writes MXL flows tells, for each flow that it makes, what feeds the flow and what it does
+//!   on the way: a [`Hop`] (its inputs: other flows, or a signal from outside the TAP; then its own processes, in
+//!   order).
+//! - It registers a lookup with [`provide`]. The lookup answers from the state of the application at the time of the
+//!   question.
+//! - The AES67 transmitters walk the hops back to the sources ([`chain`]). They print the full path in their SDP
+//!   (`a=x-wbs-path`, `a=x-wbs-step`).
 
 use std::sync::Mutex;
 
-/// What feeds a flow.
+/// One input of a flow. Why: a hop has flows and outside signals as inputs.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Input {
-    /// Another MXL flow (its own path is walked in turn)
+    /// Another MXL flow (chain walks its path too)
     Flow(String),
     /// A signal from outside the TAP, in words ("sound card hw:1 inputs 1-2", "AES67 'Studio A' 239.69.1.2:5004")
     Origin(String),
 }
 
-/// One flow's hop: its inputs, then what happens to them, in order, to make the flow.
+/// The hop of one flow: its inputs, then the processes that make the flow from them, in order.
+/// Why: each application tells its part of the path with one Hop.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Hop {
     pub inputs: Vec<Input>,
-    /// The processes, in the order the signal meets them ("M462 Equalizer: HF +3 dB at 10 kHz")
+    /// The processes, in the order in which the signal meets them ("M462 Equalizer: HF +3 dB at 10 kHz")
     pub steps: Vec<String>,
 }
 
 impl Hop {
+    /// Makes an empty hop. Why: the start of the builder calls.
     pub fn new() -> Hop {
         Hop::default()
     }
+    /// Adds an MXL flow as an input (an empty id adds nothing). Why: most hops start from another flow.
     pub fn flow(mut self, id: impl Into<String>) -> Hop {
         let id = id.into();
         if !id.is_empty() {
@@ -36,17 +46,20 @@ impl Hop {
         }
         self
     }
+    /// Adds a signal from outside the TAP as an input, in words. Why: the start of a path.
     pub fn origin(mut self, what: impl Into<String>) -> Hop {
         self.inputs.push(Input::Origin(what.into()));
         self
     }
+    /// Adds one process, in words. Why: the SDP shows each process on its own line.
     pub fn step(mut self, what: impl Into<String>) -> Hop {
         self.steps.push(what.into());
         self
     }
-    /// The API URL path (with its query) that sets the last step's process to what it is now (user, 2026-12-07: "in
-    /// the SDP … a URL that controls the processor under the values of the processors"); the transmitters print it
-    /// on its own `a=x-wbs-control:<n>` line under the step.
+    /// Adds to the last step the API URL path (with its query) that sets the process to its current state. The
+    /// transmitters print it on its own `a=x-wbs-control:<n>` line under the step.
+    ///
+    /// Why: user, 2026-12-07: "in the SDP … a URL that controls the processor under the values of the processors".
     pub fn control(mut self, api: impl Into<String>) -> Hop {
         if let Some(s) = self.steps.last_mut() {
             s.push(CONTROL);
@@ -56,25 +69,30 @@ impl Hop {
     }
 }
 
-/// Between a step's words and its control's API path (Hop::control)
+/// The separator between the words of a step and the API path of its control (Hop::control).
+/// Why: a step stays one String. The unit separator never shows in the words.
 pub const CONTROL: char = '\u{1F}';
 
-/// A step's words, without its control
+/// Gives the words of a step, without its control. Why: the SDP step line has only the words.
 pub fn text_of(step: &str) -> &str {
     step.split(CONTROL).next().unwrap_or(step)
 }
 
-/// A step's control API path ("/api/racks/M462B.2?on=true&…"), if it has one
+/// Gives the control API path of a step ("/api/racks/M462B.2?on=true&…"), if it has one.
+/// Why: the transmitters print it on its own line.
 pub fn control_of(step: &str) -> Option<&str> {
     step.split_once(CONTROL).map(|(_, c)| c).filter(|c| !c.is_empty())
 }
 
-/// An application's answer: the hop of a flow it makes, or None (not one of its flows).
+/// The lookup of an application: the hop of a flow that it makes, or None (not one of its flows).
+/// Why: `hop` asks each registered lookup in turn.
 pub type Provider = fn(&str) -> Option<Hop>;
 
+/// The registered lookups. Why: `provide` adds to it and `hop` reads it.
 static PROVIDERS: Mutex<Vec<Provider>> = Mutex::new(Vec::new());
 
-/// Register an application's lookup (once, at plug-in).
+/// Registers the lookup of an application (one time, at plug-in). A second call with the same lookup adds nothing.
+/// Why: each application that writes flows calls it.
 pub fn provide(p: Provider) {
     let mut v = PROVIDERS.lock().unwrap_or_else(|e| e.into_inner());
     if !v.iter().any(|q| std::ptr::fn_addr_eq(*q, p)) {
@@ -82,18 +100,22 @@ pub fn provide(p: Provider) {
     }
 }
 
-/// The hop of `flow`, from whichever application makes it.
+/// Gives the hop of `flow`, from the application that makes it. Why: `chain` walks the path with it.
 pub fn hop(flow: &str) -> Option<Hop> {
     let v = PROVIDERS.lock().unwrap_or_else(|e| e.into_inner()).clone();
     v.iter().find_map(|p| p(flow))
 }
 
-/// Deepest a path is followed, and most steps printed (a path is a few hops; this only stops a runaway).
+/// The maximum depth that `chain` follows. Why: a path has few hops. This limit only stops a runaway path.
 const MAX_DEPTH: usize = 12;
+/// The maximum number of steps that `chain` gives. Why: an SDP must stay small.
 const MAX_STEPS: usize = 40;
 
-/// The whole path of `flow`, source first, each step one line of plain words; `lookup` gives a flow's hop.
-/// A flow feeding itself (directly or round a loop) is said once and not followed again.
+/// Gives the full path of `flow`, source first, each step as one line of plain words. `lookup` gives the hop of a
+/// flow. A flow that feeds itself (directly or through a loop) shows one time, and `chain_with` does not follow it
+/// again.
+///
+/// Why: `chain` uses the registered lookups. The tests give their own lookup.
 pub fn chain_with(flow: &str, lookup: &dyn Fn(&str) -> Option<Hop>) -> Vec<String> {
     let mut out = Vec::new();
     walk(flow, lookup, &mut Vec::new(), &mut Vec::new(), &mut out);
@@ -101,13 +123,17 @@ pub fn chain_with(flow: &str, lookup: &dyn Fn(&str) -> Option<Hop>) -> Vec<Strin
     out
 }
 
-/// The whole path of `flow` from the registered applications.
+/// Gives the full path of `flow` from the registered applications. Why: the AES67 transmitters print it in their SDP.
 pub fn chain(flow: &str) -> Vec<String> {
     chain_with(flow, &hop)
 }
 
-/// `stack`: the flows being walked (a loop is one of them again); `done`: the flows already said in full (a flow that
-/// feeds two branches is said once).
+/// Walks the path of `flow` into `out`, depth first.
+///
+/// - `stack`: the flows on the walk now (a loop meets one of them again).
+/// - `done`: the flows that are already in `out` in full (a flow that feeds two branches shows one time).
+///
+/// Why: chain_with calls it. It calls itself for each input flow.
 fn walk(flow: &str, lookup: &dyn Fn(&str) -> Option<Hop>, stack: &mut Vec<String>, done: &mut Vec<String>, out: &mut Vec<String>) {
     if out.len() >= MAX_STEPS {
         return;
@@ -137,7 +163,7 @@ fn walk(flow: &str, lookup: &dyn Fn(&str) -> Option<Hop>, stack: &mut Vec<String
         }
     }
     stack.pop();
-    // more than one input: the summing point says which
+    // More than one input: the summing point tells which inputs.
     if h.inputs.len() > 1 {
         let names: Vec<String> = h.inputs.iter().map(|i| match i {
             Input::Flow(f) => f.clone(),
@@ -150,7 +176,8 @@ fn walk(flow: &str, lookup: &dyn Fn(&str) -> Option<Hop>, stack: &mut Vec<String
     done.push(flow.to_string());
 }
 
-/// SDP-safe text: printable, no line breaks, at most `max` characters.
+/// Gives text that is safe in an SDP: printable, no line breaks, max. `max` characters.
+/// Why: a line break in a step would break the SDP.
 pub fn sdp_text(t: &str, max: usize) -> String {
     let t: String = text_of(t).chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
     t.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(max).collect()
@@ -161,6 +188,7 @@ mod tests {
     use super::*;
     use std::collections::HashMap;
 
+    /// Makes a lookup map from (flow, hop) pairs.
     fn map(v: &[(&str, Hop)]) -> HashMap<String, Hop> {
         v.iter().map(|(k, h)| (k.to_string(), h.clone())).collect()
     }
@@ -180,7 +208,7 @@ mod tests {
         let m = map(&[("sum", Hop::new().flow("a").origin("tone").step("Summed"))]);
         let c = chain_with("sum", &|f| m.get(f).cloned());
         assert_eq!(c, vec!["MXL flow a", "Received: tone", "Together: a + tone", "Summed", "MXL flow sum"]);
-        // a flow feeding two branches is said once
+        // A flow that feeds two branches shows one time.
         let d = map(&[
             ("mix", Hop::new().flow("x").flow("y").step("Mix")),
             ("x", Hop::new().flow("src").step("X")),
@@ -203,7 +231,7 @@ mod tests {
     #[test]
     fn unknown_flows_and_runaways_stop() {
         assert_eq!(chain_with("x", &|_| None), vec!["MXL flow x"]);
-        // an endless line of new flows: cut at the depth / step limits
+        // An endless line of new flows: the depth and step limits stop it.
         let c = chain_with("f0", &|f| Some(Hop::new().flow(format!("{f}0")).step("pass")));
         assert!(c.len() <= MAX_STEPS && !c.is_empty());
     }

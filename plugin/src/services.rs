@@ -1,53 +1,61 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! What the applications offer each other. Each application provides its service once at
-//! start-up (`provide_*`); every other application reaches it through the getter (`mxl()`,
-//! `aoip()`, ...). Every method has an inert default, which is also what a caller gets when
-//! the application is not in the build: nothing to show, nothing done, no panic.
+//! The services that the applications offer each other.
+//!
+//! Why: an application must not depend on another application (DOCUMENTATION.md section 4). Thus each application
+//! provides its service one time at start-up (`provide_*`). Each other application gets it through the getter
+//! (`mxl()`, `aoip()`, ...). Each method has an inert default. A caller also gets the default when the application
+//! is not in the build: nothing to show, nothing done, no panic.
+//!
+//! Why a separate file: the service traits are one job. The applications and the host use them.
 
 use serde_json::{Map, Value};
 use std::sync::OnceLock;
 use wbs_common::PcmChunk;
 
+/// Makes the slot of one service: its static, its inert default, its getter and its `provide_*`.
+/// Why: each service has the same four parts.
 macro_rules! slot {
     ($Trait:ident, $get:ident, $provide:ident, $SLOT:ident, $Absent:ident) => {
         static $SLOT: OnceLock<Box<dyn $Trait>> = OnceLock::new();
         struct $Absent;
         impl $Trait for $Absent {}
-        /// The provider of this service (an inert default when none is plugged in).
+        /// Gives the provider of this service (an inert default when none is plugged in).
         pub fn $get() -> &'static dyn $Trait {
             $SLOT.get().map(|b| b.as_ref()).unwrap_or(&$Absent)
         }
-        /// Offer this service (once, at start-up).
+        /// Offers this service (one time, at start-up). A second call does nothing.
         pub fn $provide(s: Box<dyn $Trait>) {
             let _ = $SLOT.set(s);
         }
     };
 }
 
-/// One channel of a flow, described for its SDP (a=label, a=track-name, a=i, a=synth-info).
+/// The description of one channel of a flow, for its SDP (a=label, a=track-name, a=i, a=synth-info).
+/// Why: the AES67 transmitters describe each channel of a generator flow.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ChannelDesc {
     /// Console label ("AES 1/2 A", "Lead")
     pub label: String,
     /// DAW slug, no spaces ("AES12_A_SWEEP")
     pub track: String,
-    /// One human sentence ("Sweep 20 Hz-20 kHz at -20 dBFS")
+    /// One sentence for a person ("Sweep 20 Hz-20 kHz at -20 dBFS")
     pub info: String,
-    /// The generator's parameters as "Key=Value; Key=Value" (like a=mic-info)
+    /// The parameters of the generator as "Key=Value; Key=Value" (like a=mic-info)
     pub params: String,
 }
 
-/// What a flow carries, described by the application that makes it.
+/// The description of the content of a flow, from the application that makes it.
+/// Why: the SDP of a transmitter tells the source, the fault and each channel.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FlowDesc {
     /// The source in a few words ("ABS-1 Bit Spitter 8 ch", "ABS-1 Arpeggio 120 BPM")
     pub source: String,
-    /// The line fault in force ("Clean", "Jitter on AES 3/4"); empty when it has none
+    /// The line fault that is on ("Clean", "Jitter on AES 3/4"). Empty when there is none.
     pub fault: String,
     pub channels: Vec<ChannelDesc>,
 }
 
-/// One MXL flow, as other applications see it.
+/// One MXL flow, as other applications see it. Why: the readers size their buffers from it.
 #[derive(Clone, Debug, Default)]
 pub struct FlowInfo {
     pub flow_id: String,
@@ -59,310 +67,366 @@ pub struct FlowInfo {
     pub buffer_length: usize,
 }
 
-/// MXL / EBU DMF engine (apps/mxl): the shared-memory data plane.
+/// The MXL / EBU DMF engine (apps/mxl): the shared-memory data plane.
+/// Why: all applications read and write audio through MXL flows.
 pub trait Mxl: Send + Sync {
+    /// Starts the engine with `source`.
     fn start(&self, _source: &str) {}
+    /// Stops the engine.
     fn stop(&self) {}
+    /// Sets the source of the master flow.
     fn set_source(&self, _source: &str) {}
+    /// Starts the generator `name`.
     fn start_generator(&self, _name: &str) {}
-    /// The POD-33's REF n (0 … 3) on with its setting (the /api/test_tone body), or off (None): its own flow.
+    /// Sets REF n (0 … 3) of the POD-33 on with its setting (the /api/test_tone body), or off (None). Each REF has its own flow.
     fn set_ref_tone(&self, _n: usize, _spec: Option<Value>) {}
+    /// Stops all generators. Gives the names of the stopped generators.
     fn stop_generators(&self) -> Vec<String> {
         Vec::new()
     }
+    /// Gives the telemetry of the engine.
     fn telemetry(&self) -> Value {
         Value::Null
     }
+    /// Gives the flows of each MXL domain.
     fn scan_all_domains(&self) -> Value {
         Value::Object(Map::new())
     }
+    /// Gives the id of the MXL domain of the engine.
     fn domain_id(&self) -> String {
         String::new()
     }
+    /// Gives the waveform of a flow that another writer owns.
     fn external_waveform(&self, _flow_id: &str) -> Value {
         Value::Null
     }
+    /// Gives the ids of all flows.
     fn flow_ids(&self) -> Vec<String> {
         Vec::new()
     }
+    /// Gives the description of a flow.
     fn flow_info(&self, _flow_id: &str) -> Option<FlowInfo> {
         None
     }
+    /// Gives the write head of a flow, as a ring position.
     fn write_head(&self, _flow_id: &str) -> Option<usize> {
         None
     }
-    /// The writer's absolute head index (frames written since it started), when the flow
-    /// carries one: a jump backwards or by more than the ring is a writer restart.
+    /// Gives the absolute head index of the writer (frames written since its start), when the flow has one.
+    /// A jump back, or a jump of more than the ring, is a restart of the writer.
     fn write_index(&self, _flow_id: &str) -> Option<u64> {
         None
     }
+    /// Reads `count` frames from `start`, one Vec for each channel.
     fn read_planar(&self, _flow_id: &str, _start: usize, _count: usize) -> Vec<Vec<f32>> {
         Vec::new()
     }
+    /// Gives the audio of a flow after `since`, max. `max_frames`.
     fn flow_pcm(&self, _flow_id: &str, _since: i64, _max_frames: usize) -> Option<PcmChunk> {
         None
     }
-    /// (write head, write sequence) of the master flow, for the meter stream.
+    /// Gives (write head, write sequence) of the master flow, for the meter stream.
     fn master_head(&self) -> (usize, u64) {
         (0, 0)
     }
-    /// The WBS reader itself, whichever reader is in play (the MXL reader's compare): the head as a ring position.
+    /// Gives the head as a ring position from the WBS reader, for any reader in play (the compare of the MXL reader).
     fn wbs_write_head(&self, _flow_id: &str) -> Option<usize> {
         None
     }
-    /// The WBS reader itself, whichever reader is in play.
+    /// Reads with the WBS reader, for any reader in play.
     fn wbs_read_planar(&self, _flow_id: &str, _start: usize, _count: usize) -> Vec<Vec<f32>> {
         Vec::new()
     }
-    /// The Bit Spitter batch's synths (crate::batch::FLOWS) on / off.
+    /// Sets the synths of the Bit Spitter batch (crate::batch::FLOWS) on or off.
     fn set_batch(&self, _on: bool) {}
-    /// Are the batch's synths playing?
+    /// Tells if the synths of the batch play.
     fn batch_active(&self) -> bool {
         false
     }
-    /// Switch on the generator behind a flow, if one is (a Bit Spitter synth), so a transmitter switched on
-    /// sends audio and not nothing.
+    /// Switches on the generator behind a flow, if there is one (a Bit Spitter synth).
+    /// Why: a transmitter that comes on must send audio, not silence.
     fn wake_generator(&self, _flow_id: &str) {}
-    /// What a generator flow carries, channel by channel (None: not a generator flow).
+    /// Gives the description of a generator flow, channel by channel (None: not a generator flow).
     fn describe(&self, _flow_id: &str) -> Option<FlowDesc> {
         None
     }
 }
 slot!(Mxl, mxl, provide_mxl, MXL, NoMxl);
 
-/// The MXL reader and writer (apps/mxl-sdk): the official MXL SDK (submodule MXL-SDK, github.com/dmf-mxl/mxl) as it
-/// is, beside the WBS reader and writer (apps/mxl). Which reader is in play is its switch: the WBS engine asks
-/// `reader_in_play()` and hands a flow it does not write itself to this reader when it answers true.
+/// The MXL reader and writer (apps/mxl-sdk): the official MXL SDK (submodule MXL-SDK, github.com/dmf-mxl/mxl) with
+/// no change, beside the WBS reader and writer (apps/mxl).
+///
+/// Why: this service has the switch for the reader in play. The WBS engine asks `reader_in_play()`. When the answer
+/// is true, the engine gives each flow that it does not write itself to this reader.
 pub trait MxlSdk: Send + Sync {
-    /// Is the MXL reader in play (else the WBS reader)?
+    /// Tells if the MXL reader is in play (else the WBS reader).
     fn reader_in_play(&self) -> bool {
         false
     }
+    /// Gives the description of a flow from the MXL reader.
     fn flow_info(&self, _flow_id: &str) -> Option<FlowInfo> {
         None
     }
+    /// Gives the write head of a flow from the MXL reader.
     fn write_head(&self, _flow_id: &str) -> Option<usize> {
         None
     }
+    /// Gives the absolute head index of a flow from the MXL reader.
     fn write_index(&self, _flow_id: &str) -> Option<u64> {
         None
     }
+    /// Reads `count` frames from `start` with the MXL reader.
     fn read_planar(&self, _flow_id: &str, _start: usize, _count: usize) -> Vec<Vec<f32>> {
         Vec::new()
     }
 }
 slot!(MxlSdk, mxl_sdk, provide_mxl_sdk, MXL_SDK, NoMxlSdk);
 
-/// Patchbay (apps/patchbay): the TAP buses, routes, sources and their meters.
+/// The patchbay (apps/patchbay): the TAP buses, routes, sources and their meters.
+/// Why: the host stops it, and the meter stream and other apps read its sources and levels.
 pub trait Patchbay: Send + Sync {
+    /// Reads the sources again.
     fn refresh_sources(&self) {}
+    /// Applies the routes again.
     fn apply_routes(&self) {}
+    /// Gives the sources that a route can take.
     fn available_sources(&self) -> Vec<Value> {
         Vec::new()
     }
+    /// Tells if `name` is a virtual sink.
     fn is_virtual_sink(&self, _name: &str) -> bool {
         false
     }
+    /// Gives the name of the physical output sink.
     fn physical_sink(&self) -> String {
         String::new()
     }
+    /// Gives the selected source.
     fn selected_source(&self) -> String {
         String::new()
     }
+    /// Sets the selected source.
     fn set_selected_source(&self, _name: &str) {}
+    /// Gives the levels of each source.
     fn source_meters(&self) -> Value {
         Value::Object(Map::new())
     }
+    /// Gives the levels of the meter tap.
     fn meter_levels(&self) -> Value {
         Value::Object(Map::new())
     }
-    /// Tear everything down (shutdown).
+    /// Removes all WBS sinks and routes (shutdown).
     fn abandon_ship(&self) {}
-    /// A page is still there (keeps the idle watchdog quiet).
+    /// Tells the patchbay that a page is still open (the idle watchdog then does not act).
     fn client_checkin(&self) {}
 }
 slot!(Patchbay, patchbay, provide_patchbay, PATCHBAY, NoPatchbay);
 
-/// AoIP listener (apps/aoip): SAP / SDP, SIP, the PTP sniffer.
+/// The AoIP listener (apps/aoip): SAP / SDP, SIP, the PTP sniffer.
+/// Why: receivers, discovery and the diagnostics need the streams and the clock on the network.
 pub trait Aoip: Send + Sync {
+    /// Gives the state of the listeners: streams, SIP, PTP.
     fn snapshot(&self) -> Value {
         Value::Object(Map::new())
     }
-    /// Make sure the listeners run (a receiver needs SAP).
+    /// Starts the listeners if they do not run (a receiver needs SAP).
     fn ensure_started(&self) {}
-    /// The PTP leader (grandmaster identity, domain), if one is heard.
+    /// Gives the PTP leader (grandmaster identity, domain), if the listener hears one.
     fn ptp_leader(&self) -> Option<(String, i64)> {
         None
     }
-    /// Optional features it was built with ({"vendors": true} = PTP clock vendor names).
+    /// Gives the optional features of the build ({"vendors": true} = PTP clock vendor names).
     fn features(&self) -> Value {
         Value::Object(Map::new())
     }
-    /// An SDP's fields (session_name, multicast_ip, port, encoding, sample_rate, channels, ptime ...).
+    /// Gives the fields of an SDP (session_name, multicast_ip, port, encoding, sample_rate, channels, ptime ...).
     fn parse_sdp(&self, _text: &str) -> Value {
         Value::Null
     }
 }
 slot!(Aoip, aoip, provide_aoip, AOIP, NoAoip);
 
-/// Receivers (apps/receivers): the test point and the network / MoIP receivers.
+/// The receivers (apps/receivers): the test point and the network / MoIP receivers.
+/// Why: the MXL rings report, the PCM API and the transmitters read the receivers.
 pub trait Receivers: Send + Sync {
+    /// Stops the test point. Gives true when it ran.
     fn stop_point(&self) -> bool {
         false
     }
+    /// Stops the receivers. Gives true when one ran.
     fn stop_receivers(&self) -> bool {
         false
     }
-    /// The test point's ring, then the network / MoIP receivers' rings (as MXL ring reports).
+    /// Gives the ring of the test point, then the rings of the network / MoIP receivers (as MXL ring reports).
     fn rings(&self, _bins: usize) -> (Option<Value>, Vec<Value>) {
         (None, Vec::new())
     }
+    /// Gives the state of the test point.
     fn test_point_status(&self) -> Value {
         Value::Null
     }
+    /// Gives the state of the receivers.
     fn receivers_status(&self) -> Value {
         Value::Null
     }
-    /// Audio of a receiver's flow: None when `flow_id` is not a receiver's.
+    /// Gives audio of the flow of a receiver. None when `flow_id` is not the flow of a receiver.
     fn pcm(&self, _flow_id: &str, _since: i64, _max_frames: usize) -> Option<Option<PcmChunk>> {
         None
     }
-    /// The multicast group the receiver of `flow_id` (its own or its AMS-81 fold-down flow)
-    /// is receiving right now, if any.
+    /// Gives the multicast group that the receiver of `flow_id` (its own flow or its AMS-81 fold-down flow) receives
+    /// now, if any.
     fn source_group(&self, _flow_id: &str) -> Option<String> {
         None
     }
 }
 slot!(Receivers, receivers, provide_receivers, RECEIVERS, NoReceivers);
 
-/// Module inserts (apps/inserts): Ward-Beck module plugins (M466 …) in a receiver's path.
+/// The module inserts (apps/inserts): Ward-Beck module plugins (M466 …) in the path of a receiver.
+/// Why: the receivers run the inserts without a dependency on the module crates.
 pub trait Inserts: Send + Sync {
-    /// Whether `slot` (network, moip) has an insert switched in: if not, the receiver skips the copy.
+    /// Tells if `slot` (network, moip) has an insert switched in. If not, the receiver does not make the copy.
     fn active(&self, _slot: &str) -> bool {
         false
     }
-    /// Run `slot`'s inserts over one packet of planar audio at `sample_rate`, in place.
+    /// Runs the inserts of `slot` over one packet of planar audio at `sample_rate`, in place.
     fn process(&self, _slot: &str, _sample_rate: u32, _planar: &mut [Vec<f32>]) {}
 }
 slot!(Inserts, inserts, provide_inserts, INSERTS, NoInserts);
 
-/// AES67 transmitters (apps/aes67).
+/// The AES67 transmitters (apps/aes67). Why: other apps switch their transmitters and read their groups.
 pub trait Aes67: Send + Sync {
+    /// Gives the state of the transmitters.
     fn status(&self) -> Value {
         Value::Object(Map::new())
     }
+    /// Stops all transmitters. Gives their ids.
     fn stop_all(&self) -> Vec<String> {
         Vec::new()
     }
-    /// This TAP's transmitter groups ("239.69.x.n"). Takes no lock: safe from anywhere.
+    /// Gives the transmitter groups of this TAP ("239.69.x.n"). It takes no lock, so any thread can call it.
     fn groups(&self) -> Vec<String> {
         Vec::new()
     }
-    /// POST /api/aes67's body ({"flow_id", "enabled"} …): another app switching its flow's transmitter.
+    /// Applies a body of POST /api/aes67 ({"flow_id", "enabled"} …): another app switches the transmitter of its flow.
     fn control(&self, _body: &Map<String, Value>) -> Result<Value, String> {
         Err("no AES67 transmitters in this TAP".into())
     }
-    /// The song the browser plays (MPRIS "Artist - Title", "" when none): the transmitters' SDP i=, the ANC metadata.
+    /// Gives the song that the browser plays (MPRIS "Artist - Title", "" when none): the SDP i= of the transmitters,
+    /// the ANC metadata.
     fn song(&self) -> String {
         String::new()
     }
 }
 slot!(Aes67, aes67, provide_aes67, AES67, NoAes67);
 
-/// Hardware outputs (apps/hardware): TAP outputs and hardware inputs to sound card outputs.
+/// The hardware outputs (apps/hardware): TAP outputs and hardware inputs to sound card outputs.
+/// Why: the patchbay and the headphones must know the links to the sound cards.
 pub trait Hardware: Send + Sync {
+    /// Links (`on`) or unlinks `source` to the sound card output `sink`.
     fn set(&self, _source: &str, _sink: &str, _on: bool) -> Result<Value, String> {
         Err("no hardware outputs in this build".into())
     }
-    /// Is anything linked from `source` to a sound card?
+    /// Tells if a link goes from `source` to a sound card.
     fn has_link_from(&self, _source: &str) -> bool {
         false
     }
-    /// Every module-loopback in `pactl list short modules` output: (module id, source, sink, made by the grid).
+    /// Gives each module-loopback in the output of `pactl list short modules`: (module id, source, sink, made by the grid).
     fn loopbacks(&self, _mods: &str) -> Vec<(String, String, String, bool)> {
         Vec::new()
     }
 }
 slot!(Hardware, hardware, provide_hardware, HARDWARE, NoHardware);
 
-/// Headphones on Cue/HP and every hardware output's M475A monitor (Monitor.WBSps.ca rust/headphones).
+/// The headphones on Cue/HP and the M475A monitor of each hardware output (Monitor.WBSps.ca rust/headphones).
+/// Why: the hardware grid must know what a monitor already listens to.
 pub trait Headphones: Send + Sync {
-    /// Does an output's M475A listen to `bus` (it carries what a HW OUT link from it would)?
+    /// Tells if the M475A of an output listens to `bus` (it carries the same audio as a HW OUT link from `bus`).
     fn feeds_from(&self, _bus: &str) -> bool {
         false
     }
 }
 slot!(Headphones, headphones, provide_headphones, HEADPHONES, NoHeadphones);
 
-/// NMOS / AoIP device discovery (apps/nmos).
+/// The NMOS / AoIP device discovery (apps/nmos). Why: the pipeline inspector and the diagnostics list the devices.
 pub trait Nmos: Send + Sync {
+    /// Gives the NMOS nodes found.
     fn nodes(&self) -> Vec<Value> {
         Vec::new()
     }
+    /// Gives the AoIP devices, or the result of an inspection.
     fn aoip_or_inspect(&self) -> Value {
         Value::Object(Map::new())
     }
+    /// Gives the addresses of the Dante devices found.
     fn dante_ips(&self) -> Vec<String> {
         Vec::new()
     }
 }
 slot!(Nmos, nmos, provide_nmos, NMOS, NoNmos);
 
-/// Pipeline inspector (apps/pipeline).
+/// The pipeline inspector (apps/pipeline). Why: the diagnostics and the NMOS app read its report.
 pub trait Pipeline: Send + Sync {
+    /// Gives the full pipeline report.
     fn inspect_full(&self) -> Value {
         Value::Null
     }
+    /// Gives the AoIP part of the report (from the cache if `use_cache`).
     fn inspect_aoip(&self, _use_cache: bool) -> Value {
         Value::Object(Map::new())
     }
 }
 slot!(Pipeline, pipeline, provide_pipeline, PIPELINE, NoPipeline);
 
-/// CBC / Radio-Canada MXL test set (apps/cbc).
+/// The CBC / Radio-Canada MXL test set (apps/cbc). Why: other apps reach the test set through its HTTP client.
 pub trait Cbc: Send + Sync {
+    /// Gives the state of the test set.
     fn state(&self) -> Value {
         Value::Object(Map::new())
     }
+    /// Reads the state of the generator of the test set.
     fn poll_generator(&self) {}
+    /// POSTs `body` to `url` and gives the answer.
     fn post_raw(&self, _url: &str, _body: &[u8], _timeout: f64) -> Result<Vec<u8>, String> {
         Err("no CBC test set in this build".into())
     }
+    /// GETs `url` with `headers` and gives the answer.
     fn get(&self, _url: &str, _headers: &[(&str, &str)], _timeout: f64) -> Result<Vec<u8>, String> {
         Err("no CBC test set in this build".into())
     }
 }
 slot!(Cbc, cbc, provide_cbc, CBC, NoCbc);
 
-/// NTP (apps/ntp).
+/// The NTP client (apps/ntp). Why: the diagnostics show the clock state.
 pub trait Ntp: Send + Sync {
+    /// Gives the state of the NTP client.
     fn status(&self) -> Value {
         Value::Object(Map::new())
     }
 }
 slot!(Ntp, ntp, provide_ntp, NTP, NoNtp);
 
-/// One GStreamer pipeline (apps/ipmxl, the ipMXL-67-30-gst streamer): a `gst-launch-1.0`
-/// child, fed through `stdin` (a transmitter) or read through `stdout` (a receiver).
-/// Dropping it ends the child.
+/// One GStreamer pipeline (apps/ipmxl, the ipMXL-67-30-gst streamer): a `gst-launch-1.0` child. A transmitter
+/// writes to its `stdin`. A receiver reads its `stdout`. The drop ends the child.
+///
+/// Why: the transmitters and receivers use GStreamer without a dependency on apps/ipmxl.
 pub struct GstPipe {
     pub pid: u32,
     pub stdin: Option<Box<dyn std::io::Write + Send>>,
     pub stdout: Option<Box<dyn std::io::Read + Send>>,
-    /// The last line GStreamer wrote on stderr ("" while it is quiet).
+    /// The last line that GStreamer wrote on stderr ("" while it writes nothing).
     pub stderr_tail: std::sync::Arc<std::sync::Mutex<String>>,
-    /// Ends the child when dropped.
+    /// Ends the child at the drop.
     pub guard: Box<dyn Send>,
 }
 
-/// What an ipMXL-67-30-gst transmitter sends.
+/// The settings of an ipMXL-67-30-gst transmitter. Why: Ipmxl::tx makes the pipeline from them.
 #[derive(Clone, Debug)]
 pub struct GstTxParams {
     pub label: String,
     pub group: std::net::Ipv4Addr,
     pub port: u16,
     pub ttl: u32,
-    /// Leave by the interface holding this address (multicast).
+    /// The interface with this address sends the packets (multicast).
     pub host: std::net::Ipv4Addr,
     pub sample_rate: u32,
     pub channels: usize,
@@ -370,16 +434,16 @@ pub struct GstTxParams {
     pub frames: usize,
     pub payload_type: u8,
     pub ssrc: u32,
-    /// First sequence number and RTP timestamp (the Tap keeps counting them).
+    /// The first sequence number and RTP timestamp (the Tap continues to count them).
     pub seq: u16,
     pub timestamp: u32,
-    /// false: stdin takes L24 (S24BE interleaved, `frames` per write) and GStreamer
-    /// packs the RTP; true: stdin takes finished RTP packets, RFC 4571 framed (2-byte
-    /// length), and GStreamer only sends them (BAD / UGLY impairments).
+    /// false: stdin takes L24 (S24BE interleaved, `frames` for each write), and GStreamer makes the RTP.
+    /// true: stdin takes finished RTP packets, RFC 4571 framed (2-byte length), and GStreamer only sends them
+    /// (BAD / UGLY impairments).
     pub rtp_stream: bool,
 }
 
-/// What an ipMXL-67-30-gst receiver takes.
+/// The settings of an ipMXL-67-30-gst receiver. Why: Ipmxl::rx makes the pipeline from them.
 #[derive(Clone, Debug)]
 pub struct GstRxParams {
     pub label: String,
@@ -391,24 +455,26 @@ pub struct GstRxParams {
     pub encoding: String,
     /// None: any (the SDP parser does not keep it).
     pub payload_type: Option<u8>,
-    /// Jitter buffer (ms).
+    /// The jitter buffer, in ms.
     pub latency_ms: u32,
 }
 
 /// The ipMXL-67-30-gst streamer (apps/ipmxl): GStreamer transmit and receive pipelines.
-/// GStreamer is optional: without it every call says why and the native engines carry on.
+/// Why: GStreamer is optional. Without it, each call gives the cause, and the native engines continue.
 pub trait Ipmxl: Send + Sync {
+    /// Gives the state of the streamer.
     fn status(&self) -> Value {
         Value::Object(Map::new())
     }
-    /// Is GStreamer here with every element the streamer needs?
+    /// Tells if GStreamer is installed with each element that the streamer needs.
     fn available(&self) -> bool {
         false
     }
+    /// Starts a transmitter pipeline. Its stdin takes the audio.
     fn tx(&self, _p: &GstTxParams) -> Result<GstPipe, String> {
         Err("ipMXL-67-30-gst is not in this build".into())
     }
-    /// stdout gives F32LE interleaved frames.
+    /// Starts a receiver pipeline. Its stdout gives F32LE interleaved frames.
     fn rx(&self, _p: &GstRxParams) -> Result<GstPipe, String> {
         Err("ipMXL-67-30-gst is not in this build".into())
     }
@@ -416,31 +482,34 @@ pub trait Ipmxl: Send + Sync {
 slot!(Ipmxl, ipmxl, provide_ipmxl, IPMXL, NoIpmxl);
 
 /// Discovery (apps/discovery): the flow discovery engine and its wrapped pseudo devices.
+/// Why: the DISTRIBUTION rack announces its outputs through it.
 pub trait Discovery: Send + Sync {
+    /// Gives the state of the discovery engine.
     fn status(&self) -> Value {
         Value::Object(Map::new())
     }
-    /// Withdraw every wrapped announcement (SAP deletion, Bonjour goodbye).
+    /// Withdraws each wrapped announcement (SAP deletion, Bonjour goodbye).
     fn stop_all(&self) -> Vec<String> {
         Vec::new()
     }
-    /// The streams heard on the network with an SDP, by name: `[{key, name, protocol, sdp}]` (what a DA can take).
+    /// Gives the streams on the network that have an SDP, by name: `[{key, name, protocol, sdp}]` (the inputs of a DA).
     fn sources(&self) -> Vec<Value> {
         Vec::new()
     }
-    /// Announce exactly these wrapped streams for `owner` (DISTRIBUTION: "dist"), withdrawing its others:
-    /// `[{id, name, from, src, sdp, sap, ravenna, nmos}]`, `sdp` already named `name` (a name taken is made unique).
+    /// Announces only these wrapped streams for `owner` (DISTRIBUTION: "dist"), and withdraws its other streams:
+    /// `[{id, name, from, src, sdp, sap, ravenna, nmos}]`. The `sdp` already has the name `name` (a name that is in
+    /// use becomes unique).
     fn put_owned(&self, _owner: &str, _outs: Vec<Value>) {}
-    /// How `owner`'s wrapped streams stand: `{id: {name, on_sap, on_ravenna, on_nmos, double, error, sdp}}`.
+    /// Gives the state of the wrapped streams of `owner`: `{id: {name, on_sap, on_ravenna, on_nmos, double, error, sdp}}`.
     fn owned(&self, _owner: &str) -> Value {
         Value::Object(Map::new())
     }
 }
 slot!(Discovery, discovery, provide_discovery, DISCOVERY, NoDiscovery);
 
-/// Router (apps/router): its destinations and what is routed to each.
+/// The router (apps/router): its destinations and the inputs of each. Why: other racks show the routing.
 pub trait Router: Send + Sync {
-    /// GET /api/router: `{outputs: [{out, flow, label, kind, n, inputs: [flow], channels, …}]}` (Null: no router).
+    /// Gives GET /api/router: `{outputs: [{out, flow, label, kind, n, inputs: [flow], channels, …}]}` (Null: no router).
     fn status(&self) -> Value {
         Value::Null
     }

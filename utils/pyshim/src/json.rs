@@ -1,10 +1,12 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! Python json.dumps(indent=...) and float repr, as the MXL engine writes domain_def.json /
-//! flow_def.json (byte-identical to the Python files).
+//! Python json.dumps(indent=...) and the float repr, as the MXL engine writes domain_def.json / flow_def.json.
+//!
+//! Why: the files and the API answers must be byte-identical to the Python. Why a separate file: the JSON writer is
+//! one job. lib.rs (dumps) and the MXL engine use it.
 
 use serde_json::Value;
 
-/// Python repr(float).
+/// Gives Python repr(float), with NaN and Infinity as json.dumps writes them. Why: py_json_write writes floats with it.
 pub fn py_float_repr(f: f64) -> String {
     if f.is_nan() {
         return "NaN".into();
@@ -52,6 +54,7 @@ pub fn py_float_repr(f: f64) -> String {
     out
 }
 
+/// Writes a JSON string with ensure_ascii escapes. Why: Python json.dumps escapes each non-ASCII character.
 fn py_json_str(out: &mut String, s: &str) {
     out.push('"');
     for c in s.chars() {
@@ -75,6 +78,7 @@ fn py_json_str(out: &mut String, s: &str) {
     out.push('"');
 }
 
+/// Writes `v` with the Python separators, and the indent when one is given. Why: py_json_dumps calls it.
 fn py_json_write(out: &mut String, v: &Value, indent: Option<usize>, level: usize) {
     match v {
         Value::Null => out.push_str("null"),
@@ -144,8 +148,8 @@ fn py_json_write(out: &mut String, v: &Value, indent: Option<usize>, level: usiz
     }
 }
 
-/// Byte-exact Python `json.dumps(v)` (indent None: ", " / ": " separators) or
-/// `json.dump(v, f, indent=n)`; ensure_ascii escaping, Python float repr.
+/// Gives byte-exact Python `json.dumps(v)` (indent None: ", " / ": " separators) or `json.dump(v, f, indent=n)`,
+/// with ensure_ascii escapes and the Python float repr. Why: each JSON text of the Tap is the same as the Python.
 pub fn py_json_dumps(v: &Value, indent: Option<usize>) -> String {
     let mut out = String::new();
     py_json_write(&mut out, v, indent, 0);

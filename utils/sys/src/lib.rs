@@ -1,9 +1,10 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The few operating-system calls the Tap makes, one place per OS: signalling its own
-//! child processes, starting them in their own session, file locks on MXL rings,
-//! symlinks, SO_REUSEPORT and the interface list. Linux and macOS use the POSIX calls;
-//! Windows has its own equivalent, or does without and says so in the log. On Windows,
-//! [`loopback`] captures what the computer plays (WASAPI loopback) for the meters.
+//! The operating-system calls of the Tap, in one place for each OS (crate wbs-sys): signals to its own child
+//! processes, a new session for a child, file locks on MXL rings, symlinks, SO_REUSEPORT and the interface list.
+//!
+//! Why: the Tap runs on Linux, macOS and Windows. Linux and macOS use the POSIX calls. Windows has its own
+//! equivalent, or does without it and tells so in the log. The applications call this crate and have no `cfg` of
+//! their own. On Windows, [`loopback`] captures the audio that the computer plays (WASAPI loopback) for the meters.
 
 use std::fs::File;
 use std::io;
@@ -11,15 +12,19 @@ use std::process::Command;
 #[cfg(windows)]
 use std::process::Stdio;
 
+/// The POSIX SIGTERM number. Why: the callers ask a child to stop with it.
 pub const SIGTERM: i32 = 15;
+/// The POSIX SIGKILL number. Why: the callers stop a child that does not stop.
 pub const SIGKILL: i32 = 9;
 
-/// Signal one of the Tap's own children. Windows has no SIGTERM for console programs:
-/// both signals end the process tree (taskkill /T /F).
+/// Sends a signal to one of the children of the Tap. Gives true on success.
+///
+/// Why: the Tap stops its own capture and helper processes. Windows has no SIGTERM for console programs, so both
+/// signals end the process tree there (taskkill /T /F).
 pub fn kill(pid: u32, sig: i32) -> bool {
     #[cfg(unix)]
     {
-        // SAFETY: plain kill(2) on a pid.
+        // SAFETY: a plain kill(2) on a pid.
         unsafe { libc::kill(pid as libc::pid_t, sig) == 0 }
     }
     #[cfg(windows)]
@@ -35,7 +40,7 @@ pub fn kill(pid: u32, sig: i32) -> bool {
     }
 }
 
-/// Start a child in its own session / process group, so stopping it never signals the Tap.
+/// Starts a child in its own session / process group. Why: a signal to the child never reaches the Tap.
 pub fn new_session(cmd: &mut Command) {
     #[cfg(unix)]
     {
@@ -57,7 +62,7 @@ pub fn new_session(cmd: &mut Command) {
     }
 }
 
-/// The user id `ps -u` takes (empty on Windows, which has no ps).
+/// Gives the user id that `ps -u` takes (empty on Windows, which has no ps). Why: the Tap finds its own processes.
 pub fn uid() -> String {
     #[cfg(unix)]
     {
@@ -69,16 +74,19 @@ pub fn uid() -> String {
     }
 }
 
-/// Exclusive, non-blocking lock on an MXL ring file (flock on Unix, LockFileEx on Windows).
+/// Takes an exclusive, non-blocking lock on an MXL ring file (flock on Unix, LockFileEx on Windows).
+/// Gives true when it has the lock. Why: two writers must not write the same ring.
 pub fn try_lock_exclusive(f: &File) -> bool {
     f.try_lock().is_ok()
 }
 
+/// Releases the lock of an MXL ring file. Why: the writer frees the ring when it stops.
 pub fn unlock(f: &File) {
     let _ = f.unlock();
 }
 
-/// A convenience symlink; Windows needs developer mode or admin for one, so it is skipped there.
+/// Makes a convenience symlink. Windows needs developer mode or admin for one, so the call skips it there.
+/// Why: the MXL engine links the flow folders by name.
 pub fn symlink(target: &str, link: &str) -> io::Result<()> {
     #[cfg(unix)]
     {
@@ -91,7 +99,8 @@ pub fn symlink(target: &str, link: &str) -> io::Result<()> {
     }
 }
 
-/// SO_REUSEPORT where it exists (Windows shares a multicast port through SO_REUSEADDR alone).
+/// Sets SO_REUSEPORT where it exists (Windows shares a multicast port through SO_REUSEADDR alone).
+/// Why: many listeners share one multicast port.
 pub fn reuse_port(sock: &socket2::Socket) {
     #[cfg(unix)]
     {
@@ -103,7 +112,7 @@ pub fn reuse_port(sock: &socket2::Socket) {
     }
 }
 
-/// [(index, name)] of the network interfaces.
+/// Gives [(index, name)] of the network interfaces. Why: the listeners join multicast on each interface.
 pub fn interfaces() -> Vec<(u32, String)> {
     apkaudio_ptp::net::list_interfaces()
         .unwrap_or_default()
@@ -112,5 +121,6 @@ pub fn interfaces() -> Vec<(u32, String)> {
         .collect()
 }
 
+/// The WASAPI loopback capture (Windows only).
 #[cfg(windows)]
 pub mod loopback;

@@ -1,28 +1,36 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! Who may talk to the Tap (business case audit 2026-12-10, finding 1.1: "any web page can POST to :8467,
-//! /api/abandon included").
+//! The guard: it decides which callers can talk to the Tap.
 //!
-//! The Tap binds to loopback, but a web page in the user's browser is on loopback too. So each request is checked:
+//! Why: the business case audit 2026-12-10, finding 1.1: "any web page can POST to :8467, /api/abandon included".
+//! Why a separate file: the guard is one job, apart from the routes (http.rs) and the socket server (server.rs).
+//! server.rs, http.rs and main.rs (the self-test) use it.
 //!
-//! - **Origin.** A browser always names the page that sends a cross-site request (`Origin`), and a page cannot fake
-//!   it. Only Ward-Beck pages are answered: the domains the installers give local-network access (`LNA_DOMAINS`, over
-//!   https, with their subdomains), anything served from this machine (`http://127.0.0.1:*`, `localhost`, `[::1]`:
-//!   the dashboard, the M7880 / M7886 panel ports, a dev server), and the extra origins in `WBS_ALLOW_ORIGINS`
-//!   (comma-separated, `https://example.com` or `https://*.example.com`). Any other origin gets 403, and its
-//!   preflight gets no CORS headers, so the browser stops it before the request is sent.
-//! - **No Origin.** curl, scripts, plugins and the XTM's COPY CURL send none: a process on this machine, allowed.
-//!   (A browser never leaves `Origin` off a cross-site POST, stream or WebSocket.)
-//! - **Host (DNS rebinding).** A hostile name that resolves to 127.0.0.1 makes the browser call it "same origin". So
-//!   the `Host` must be 127.0.0.1, localhost, [::1], the `WBS_BIND` address, or one of `WBS_ALLOW_HOSTS`.
-//! - **CORS headers** echo the request's own origin (never `*`), with `Vary: Origin`.
+//! The Tap binds to loopback. But a web page in the user's browser is on loopback too. Thus the guard checks each
+//! request:
 //!
-//! Every refusal is logged once per origin (or host), with the path that was asked for.
+//! - **Origin.** A browser always names the page that sends a cross-site request (`Origin`). A page cannot change
+//!   it. The Tap answers only Ward-Beck pages:
+//!   - the domains that the installers give local-network access (`LNA_DOMAINS`, over https, with their subdomains),
+//!   - each page from this machine (`http://127.0.0.1:*`, `localhost`, `[::1]`: the dashboard, the M7880 / M7886
+//!     panel ports, a dev server),
+//!   - the extra origins in `WBS_ALLOW_ORIGINS` (comma-separated, `https://example.com` or `https://*.example.com`).
+//!
+//!   A different origin gets 403. Its preflight gets no CORS headers, so the browser stops it before it sends the request.
+//! - **No Origin.** curl, scripts, plugins and the XTM's COPY CURL send no Origin. This is a process on this machine,
+//!   so the guard allows it. (A browser always sends `Origin` on a cross-site POST, stream or WebSocket.)
+//! - **Host (DNS rebinding).** A hostile name that resolves to 127.0.0.1 makes the browser think that it is the same
+//!   origin. Thus the `Host` must be 127.0.0.1, localhost, [::1], the `WBS_BIND` address, or one of `WBS_ALLOW_HOSTS`.
+//! - **CORS headers** echo the origin of the request (never `*`), with `Vary: Origin`.
+//!
+//! The guard logs each refusal one time for each origin (or host), with the path of the request.
 
 use std::collections::HashSet;
 use std::sync::{Mutex, OnceLock};
 
-/// The domains the installers give local-network access (linux/install.sh, windows/install.ps1, macos/install.sh:
-/// LocalNetworkAccessAllowedForUrls), each with its subdomains, over https.
+/// The domains that the installers give local-network access (linux/install.sh, windows/install.ps1,
+/// macos/install.sh: LocalNetworkAccessAllowedForUrls), each with its subdomains, over https.
+///
+/// Why: the browser lets these pages reach the Tap, so the Tap must answer them too.
 pub const LNA_DOMAINS: [&str; 9] = [
     "wbsps.ca",
     "ward-beck.ca",
@@ -35,20 +43,23 @@ pub const LNA_DOMAINS: [&str; 9] = [
     "mediaexchangelayer.com",
 ];
 
-/// The names of this machine.
+/// The names of this machine. Why: a page or a Host with one of these names is local.
 const LOOPBACK: [&str; 3] = ["127.0.0.1", "localhost", "::1"];
 
-/// What the checks are made against: the extra origins and hosts, and the bind address.
+/// The settings that the checks use: the extra origins and hosts, and the bind address.
+///
+/// Why: a plant can add its own origins and hosts in the environment. The tests make their own policy.
 #[derive(Clone, Debug, Default)]
 pub struct Policy {
     /// `https://example.com`, `https://*.example.com`, `http://192.168.1.5:8080` (from WBS_ALLOW_ORIGINS)
     pub origins: Vec<String>,
-    /// Extra host names the Tap answers to (from WBS_ALLOW_HOSTS)
+    /// Extra host names that the Tap answers to (from WBS_ALLOW_HOSTS)
     pub hosts: Vec<String>,
     /// WBS_BIND (default 127.0.0.1)
     pub bind: String,
 }
 
+/// Reads the comma-separated list in `var`, in lower case, without a trailing `/`. Why: the policy reads two lists.
 fn list(var: &str) -> Vec<String> {
     std::env::var(var)
         .unwrap_or_default()
@@ -58,7 +69,8 @@ fn list(var: &str) -> Vec<String> {
         .collect()
 }
 
-/// The policy from the environment, read once.
+/// Gives the policy from the environment. It reads the environment one time.
+/// Why: the server checks each request against it, and the environment does not change while the Tap runs.
 pub fn policy() -> &'static Policy {
     static P: OnceLock<Policy> = OnceLock::new();
     P.get_or_init(|| Policy {
@@ -68,7 +80,8 @@ pub fn policy() -> &'static Policy {
     })
 }
 
-/// "scheme://host[:port]" → (scheme, host, port). IPv6 hosts come without their brackets.
+/// Splits "scheme://host[:port]" → (scheme, host, port). IPv6 hosts come without their brackets.
+/// Why: the guard compares the parts, not the text. None for an origin with a path or user info.
 fn split_origin(origin: &str) -> Option<(String, String, Option<u16>)> {
     let o = origin.trim().to_ascii_lowercase();
     let (scheme, rest) = o.split_once("://")?;
@@ -79,7 +92,7 @@ fn split_origin(origin: &str) -> Option<(String, String, Option<u16>)> {
     Some((scheme.to_string(), host, port))
 }
 
-/// "host[:port]" or "[v6]:port" → (host, port).
+/// Splits "host[:port]" or "[v6]:port" → (host, port). Why: the Origin and the Host checks both need the bare host.
 fn split_host(hp: &str) -> Option<(String, Option<u16>)> {
     let hp = hp.trim().to_ascii_lowercase();
     if let Some(r) = hp.strip_prefix('[') {
@@ -98,12 +111,12 @@ fn split_host(hp: &str) -> Option<(String, Option<u16>)> {
     }
 }
 
-/// `host` is `domain` or one of its subdomains.
+/// Tells if `host` is `domain` or one of its subdomains. Why: a plain suffix test lets "evilwbsps.ca" through.
 fn under(host: &str, domain: &str) -> bool {
     host == domain || host.strip_suffix(domain).is_some_and(|h| h.ends_with('.'))
 }
 
-/// May a page from `origin` talk to the Tap?
+/// Tells if a page from `origin` can talk to the Tap. Why: this is the Origin check of the guard.
 pub fn origin_allowed(origin: &str, p: &Policy) -> bool {
     let Some((scheme, host, port)) = split_origin(origin) else { return false };
     if (scheme == "http" || scheme == "https") && LOOPBACK.contains(&host.as_str()) {
@@ -124,8 +137,10 @@ pub fn origin_allowed(origin: &str, p: &Policy) -> bool {
     })
 }
 
-/// Does the `Host` header name this machine (not a rebound hostile name)? A missing Host (HTTP/1.0 from a script)
-/// is allowed: every browser sends one.
+/// Tells if the `Host` header names this machine (not a hostile name that resolves to it).
+///
+/// Why: this check stops DNS rebinding. A missing Host (HTTP/1.0 from a script) is allowed, because each browser
+/// sends one.
 pub fn host_allowed(host: Option<&str>, p: &Policy) -> bool {
     let Some(h) = host else { return true };
     let Some((name, _)) = split_host(h) else { return false };
@@ -135,7 +150,7 @@ pub fn host_allowed(host: Option<&str>, p: &Policy) -> bool {
         || p.hosts.iter().any(|x| x.trim_start_matches('[').trim_end_matches(']') == name)
 }
 
-/// What to do with a request.
+/// The decision for one request. Why: the server answers, refuses, or sends a bare preflight from it.
 #[derive(Debug, PartialEq)]
 pub enum Verdict {
     /// Answer it, with these CORS headers.
@@ -146,7 +161,8 @@ pub enum Verdict {
     Refuse(String),
 }
 
-/// The CORS headers for an allowed origin (none for a request without one, beyond `Vary`).
+/// Gives the CORS headers for an allowed origin. A request without an origin gets only `Vary`.
+/// Why: the browser needs these headers to give the answer to the page.
 pub fn cors_headers(origin: Option<&str>) -> Vec<(String, String)> {
     let mut h = vec![("Vary".to_string(), "Origin".to_string())];
     if let Some(o) = origin {
@@ -161,7 +177,7 @@ pub fn cors_headers(origin: Option<&str>) -> Vec<(String, String)> {
     h
 }
 
-/// Check one request: its method, Origin and Host.
+/// Checks one request: its method, Origin and Host. Why: the server calls it before it routes each request.
 pub fn check(method: &str, origin: Option<&str>, host: Option<&str>, p: &Policy) -> Verdict {
     if !host_allowed(host, p) {
         return Verdict::Refuse(format!("host {}", host.unwrap_or("")));
@@ -174,7 +190,8 @@ pub fn check(method: &str, origin: Option<&str>, host: Option<&str>, p: &Policy)
     }
 }
 
-/// Log a refusal, once per origin or host.
+/// Logs a refusal, one time for each origin or host.
+/// Why: the user must see why a page cannot reach the Tap. A page that polls must not fill the log.
 pub fn log_refusal(why: &str, method: &str, path: &str, ip: &str) {
     static SEEN: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
     let first = SEEN.get_or_init(Default::default).lock().map(|mut s| s.insert(why.to_string())).unwrap_or(true);
@@ -187,6 +204,7 @@ pub fn log_refusal(why: &str, method: &str, path: &str, ip: &str) {
 mod tests {
     use super::*;
 
+    /// The default policy: loopback bind, no extra origins or hosts.
     fn p() -> Policy {
         Policy { bind: "127.0.0.1".into(), ..Default::default() }
     }
@@ -272,9 +290,9 @@ mod tests {
     #[test]
     fn verdicts() {
         let p = p();
-        // curl: no Origin, loopback Host
+        // curl: no Origin, a loopback Host.
         assert_eq!(check("POST", None, Some("127.0.0.1:8467"), &p), Verdict::Allow(vec![("Vary".into(), "Origin".into())]));
-        // the XTM: its own origin echoed, never *
+        // The XTM: the guard echoes its origin, never *.
         match check("POST", Some("https://xtm.wbsps.ca"), Some("127.0.0.1:8467"), &p) {
             Verdict::Allow(h) => {
                 assert!(h.contains(&("Access-Control-Allow-Origin".into(), "https://xtm.wbsps.ca".into())));
@@ -284,11 +302,11 @@ mod tests {
             }
             v => panic!("{v:?}"),
         }
-        // a hostile page: its POST refused, its preflight left bare
+        // A hostile page: the guard refuses its POST and sends a bare preflight.
         assert!(matches!(check("POST", Some("https://evil.example"), Some("127.0.0.1:8467"), &p), Verdict::Refuse(_)));
         assert!(matches!(check("GET", Some("https://evil.example"), Some("127.0.0.1:8467"), &p), Verdict::Refuse(_)));
         assert_eq!(check("OPTIONS", Some("https://evil.example"), Some("127.0.0.1:8467"), &p), Verdict::Preflight);
-        // DNS rebinding: an allowed-looking request to a rebound name
+        // DNS rebinding: a request that looks allowed, to a hostile name.
         assert!(matches!(check("POST", None, Some("evil.example:8467"), &p), Verdict::Refuse(_)));
         assert!(matches!(check("GET", Some("http://evil.example:8467"), Some("evil.example:8467"), &p), Verdict::Refuse(_)));
     }

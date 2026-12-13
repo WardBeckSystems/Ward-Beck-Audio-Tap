@@ -1,16 +1,21 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! Demand: the Tap works only while something wants it (XTM #36, "the Tap starts nothing unwanted").
+//! Demand: the Tap works only while something needs it (XTM #36, "the Tap starts nothing unwanted").
 //!
-//! A `want` is a page's request: the host calls [`want`] for every HTTP request it serves and every tick of an open
-//! stream (meters, flow, ingest). A `hold` is a want that lasts while something is on without a page: a LOGIC program
-//! running ([`hold`]), an AES67 transmitter on ([`provide`] — a check asked at most twice a second). The Tap is
-//! [`awake`] while it holds, or until `WBS_IDLE_SECS` (20 s) after the last want; a fresh Tap is asleep until the
-//! first. `WBS_IDLE_SECS=0` never sleeps (every worker runs from start, as before). Only the daemon sleeps: until
-//! the host calls [`enable`], everything is awake (tests, tools, the plugins built from these crates).
+//! Why a separate file: the demand gate is one job. The host, wbs_mxl, wbs_rackio and the applications use it.
 //!
-//! Asleep, the captures (parec), meters and helpers wait in [`wait_awake`] / check [`awake`], and every MXL ring
-//! writer parks in its write ([`may_write`], wbs_mxl): once a second it runs one pass and writes nothing, so no CPU
-//! is spent and no ring page is touched. The house timecode (wbs-ltc-*) is always written (TC100 UTC always on).
+//! - A `want` is the request of a page. The host calls [`want`] for each HTTP request that it serves and each tick
+//!   of an open stream (meters, flow, ingest).
+//! - A `hold` is a want that lasts while something is on without a page: a LOGIC program that runs ([`hold`]), an
+//!   AES67 transmitter that is on ([`provide`]: a check, asked max. two times each second).
+//! - The Tap is [`awake`] while a hold is on, or until `WBS_IDLE_SECS` (20 s) after the last want. A new Tap sleeps
+//!   until the first want.
+//! - `WBS_IDLE_SECS=0` never sleeps (each worker runs from the start, as before).
+//! - Only the daemon sleeps. Until the host calls [`enable`], all is awake (tests, tools, the plugins built from
+//!   these crates).
+//!
+//! While the Tap sleeps, the captures (parec), meters and helpers wait in [`wait_awake`] or check [`awake`]. Each MXL
+//! ring writer parks in its write ([`may_write`], wbs_mxl): it runs one pass each second and writes nothing. Thus it
+//! uses no CPU and touches no ring page. The Tap always writes the house timecode (wbs-ltc-*): TC100 UTC is always on.
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -18,54 +23,62 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-/// How long the Tap stays awake after the last want: WBS_IDLE_SECS (default 20; 0 = always awake).
+/// Gives the time in s that the Tap stays awake after the last want: WBS_IDLE_SECS (default 20; 0 = always awake).
+/// Why: the user can set how fast the Tap sleeps, or turn the sleep off.
 pub fn idle_secs() -> u64 {
     static S: OnceLock<u64> = OnceLock::new();
     *S.get_or_init(|| std::env::var("WBS_IDLE_SECS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(20))
 }
 
+/// Gives the start time of the demand clock. Why: the wants are stored as ms in an atomic.
 fn epoch() -> Instant {
     static E: OnceLock<Instant> = OnceLock::new();
     *E.get_or_init(Instant::now)
 }
 
+/// Gives the ms since the epoch, plus 1 (so that 0 means "never"). Why: LAST_WANT and the checks use it.
 fn now_ms() -> u64 {
     epoch().elapsed().as_millis() as u64 + 1
 }
 
-/// The daemon turned demand on (host main); off = always awake.
+/// True when the daemon turned demand on (host main). Off = always awake. Why: tests and tools never sleep.
 static ENABLED: AtomicBool = AtomicBool::new(false);
 
-/// The daemon: from now on the Tap works only while wanted (unless WBS_IDLE_SECS=0).
+/// Turns demand on: from now on the Tap works only while something needs it (unless WBS_IDLE_SECS=0).
+/// Why: only the daemon sleeps. main.rs calls it after the plugins boot.
 pub fn enable() {
     ENABLED.store(idle_secs() > 0, Ordering::Release);
 }
 
-/// The last want, ms since the epoch (0 = never).
+/// The time of the last want, in ms since the epoch (0 = never). Why: awake() compares it with WBS_IDLE_SECS.
 static LAST_WANT: AtomicU64 = AtomicU64::new(0);
-/// What last woke the Tap, for the log (only the moment it wakes is logged).
+/// True while the Tap sleeps. Why: the log gets one line only when the state changes.
 static ASLEEP: AtomicBool = AtomicBool::new(true);
 
-/// A hold's check: Some(on), or None when it cannot tell now (its lock is busy: the last answer stands).
+/// The check of a hold: Some(on), or None when it cannot tell now (its lock is busy: the last answer stays).
+/// Why: an application tells if it needs the Tap without a dependency on demand state.
 type Check = fn() -> Option<bool>;
 
+/// The named holds and the checks. Why: one lock holds both.
 struct Holds {
     named: BTreeMap<String, ()>,
     checks: Vec<(&'static str, Check, bool)>,
-    /// when the checks were last asked (ms)
+    /// the time of the last ask of the checks (ms)
     asked: u64,
 }
 
+/// Gives the holds of the process. Why: see Holds.
 fn holds() -> &'static Mutex<Holds> {
     static H: OnceLock<Mutex<Holds>> = OnceLock::new();
     H.get_or_init(|| Mutex::new(Holds { named: BTreeMap::new(), checks: Vec::new(), asked: 0 }))
 }
 
+/// Locks the holds, also after a panic. Why: a panic in one thread must not stop the demand gate.
 fn lock() -> std::sync::MutexGuard<'static, Holds> {
     holds().lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// A page (or any client) wants the Tap now.
+/// Tells demand that a page (or any client) needs the Tap now. Why: the host calls it for each request and stream tick.
 pub fn want() {
     LAST_WANT.store(now_ms(), Ordering::Release);
     if ASLEEP.swap(false, Ordering::AcqRel) && ENABLED.load(Ordering::Acquire) {
@@ -73,7 +86,8 @@ pub fn want() {
     }
 }
 
-/// Hold the Tap awake while `on` (a LOGIC program running …), under `name`.
+/// Holds the Tap awake while `on` (a LOGIC program that runs …), under `name`.
+/// Why: a program must run also when no page is open.
 pub fn hold(name: &str, on: bool) {
     let mut h = lock();
     if on {
@@ -83,13 +97,15 @@ pub fn hold(name: &str, on: bool) {
     }
 }
 
-/// A check, under `name`, that holds the Tap awake while it answers Some(true) (an AES67 transmitter on …): asked
-/// at most twice a second, never with a lock of the demand held.
+/// Adds a check, under `name`, that holds the Tap awake while it answers Some(true) (an AES67 transmitter on …).
+/// Demand asks it max. two times each second, and never while it holds its own lock.
+///
+/// Why: a transmitter must send also when no page is open.
 pub fn provide(name: &'static str, check: Check) {
     lock().checks.push((name, check, false));
 }
 
-/// What holds the Tap awake now, if anything.
+/// Gives the name of the hold that keeps the Tap awake now, if any. Why: awake() and its log line use it.
 fn held() -> Option<String> {
     let (named, checks, asked) = {
         let h = lock();
@@ -113,7 +129,8 @@ fn held() -> Option<String> {
     checks.iter().find(|c| c.2).map(|c| c.0.to_string())
 }
 
-/// True while something wants the Tap: a want within WBS_IDLE_SECS, a hold, or WBS_IDLE_SECS=0.
+/// Tells if something needs the Tap: a want in WBS_IDLE_SECS, a hold, or WBS_IDLE_SECS=0.
+/// Why: each worker asks it before it does work.
 pub fn awake() -> bool {
     if !ENABLED.load(Ordering::Acquire) {
         return true;
@@ -134,7 +151,8 @@ pub fn awake() -> bool {
     on
 }
 
-/// Wait until something wants the Tap (or it shuts down). Returns true if it had to wait.
+/// Waits until something needs the Tap (or the Tap stops). Gives true if it waited.
+/// Why: the captures and helpers stop while the Tap sleeps.
 pub fn wait_awake() -> bool {
     let mut waited = false;
     while !awake() && !crate::is_shutting_down() {
@@ -145,17 +163,21 @@ pub fn wait_awake() -> bool {
 }
 
 thread_local! {
-    /// Until when this thread's writes pass without parking again (the rest of the pass it parked in).
+    /// The time until which the writes of this thread pass without a new park (the rest of the pass that parked).
     static PASS_END: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
-/// How long one park lasts at most (a want lets it go within 50 ms).
+/// The maximum time of one park (a want releases it in 50 ms). Why: a sleeping worker runs one pass each 2 s.
 const PARK: Duration = Duration::from_secs(2);
-/// After a park, the rest of the pass goes through without parking again (its writes dropped).
+/// After a park, the rest of the pass goes through without a new park (its writes are dropped).
+/// Why: one pass parks one time, not one time for each write.
 const PASS: Duration = Duration::from_millis(4);
 
-/// A module's worker, asleep: park up to [`PARK`] (waking early on a want), once a pass. Returns true when awake.
-/// Called where a worker reads its inputs (wbs_rackio), before it takes its own locks, and by [`may_write`].
+/// Parks the worker of a module while the Tap sleeps: max. [`PARK`] (a want ends it early), one time for each pass.
+/// Gives true when the Tap is awake.
+///
+/// Why: a sleeping worker must use no CPU. wbs_rackio calls it where a worker reads its inputs, before the worker
+/// takes its own locks. [`may_write`] also calls it.
 pub fn park() -> bool {
     if awake() {
         return true;
@@ -178,10 +200,14 @@ pub fn park() -> bool {
     })
 }
 
-/// For a ring writer, before it writes: true = write. Asleep, the first park of a pass parks the thread up to two
-/// seconds (waking early on a want) and the pass's writes are dropped; so a worker clocked at a few ms runs about
-/// one pass every two seconds and touches no ring. A writer that holds a lock while it writes holds it while it
-/// parks: a page's request wants first, so the thread is let go within 50 ms.
+/// Tells a ring writer, before it writes, if it can write (true = write).
+///
+/// While the Tap sleeps, the first park of a pass parks the thread for max. two seconds (a want ends it early). The
+/// writes of that pass are dropped. Thus a worker with a clock of a few ms runs approx. one pass each two seconds
+/// and touches no ring. A writer that holds a lock while it writes also holds it while it parks. The request of a
+/// page is a want first, so the thread continues in 50 ms.
+///
+/// Why: wbs_mxl calls it in each ring write.
 pub fn may_write() -> bool {
     park()
 }
@@ -192,7 +218,7 @@ mod tests {
 
     #[test]
     fn sleeps_until_wanted_and_holds() {
-        // one test: the state is process-wide
+        // One test, because the state is for the full process.
         assert!(awake(), "awake until the daemon enables demand");
         enable();
         assert!(idle_secs() > 0);

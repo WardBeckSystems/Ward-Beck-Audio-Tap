@@ -1,0 +1,229 @@
+// Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+//! The Server-Sent Events streams: the meter stream and the flow (one connection between a page and the TAP).
+//!
+//! Why a separate file: the streams and the wants of the flows are one job, apart from the routes (http.rs). http.rs
+//! moves GET /api/stream/meters and /api/stream/flow here, and gives POST /api/stream/want to `want`.
+
+use serde_json::{json, Map, Value};
+use std::io::Write;
+use std::net::TcpStream;
+use std::time::Duration;
+
+use crate::http::{cors_for, do_get, split_target};
+use crate::server::Req;
+use wbs_common::demand;
+use wbs_common::{current_tai_ns, is_shutting_down, now_f64};
+use wbs_plugin::services;
+use wbs_plugin::{Reply, RouteResult};
+use wbs_pyshim as py;
+
+/// Gives the head of a Server-Sent Events stream (HTTP/1.0: the stream ends when the connection ends).
+/// Why: the meter stream and the flow start with it.
+pub(crate) fn sse_head(rq: &Req) -> String {
+    let mut head = String::from("HTTP/1.0 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\n");
+    for (k, v) in cors_for(rq) {
+        head.push_str(&format!("{k}: {v}\r\n"));
+    }
+    head.push_str("\r\n");
+    head
+}
+
+/// Sends the live meters as Server-Sent Events at approx. 60 FPS. Why: the Tap page and the XTM meters read this stream.
+pub(crate) fn stream_meters(rq: Req, mut w: TcpStream, _rest: Vec<u8>) {
+    if w.write_all(sse_head(&rq).as_bytes()).and_then(|_| w.flush()).is_err() {
+        return;
+    }
+    while !is_shutting_down() {
+        demand::want();
+        let (meters, (head_pos, seq), tai_ns, ntp) = {
+            let _g = wbs_common::state_lock();
+            (services::patchbay().meter_levels(), services::mxl().master_head(), current_tai_ns(), now_f64())
+        };
+        let mut m = Map::new();
+        for (k, d) in [("left_db", -60.0), ("right_db", -60.0), ("left_vu", -42.0), ("right_vu", -42.0)] {
+            m.insert(k.into(), meters.get(k).cloned().unwrap_or(json!(d)));
+        }
+        // The 5.1 channels of the meter tap (L R C LFE Ls Rs), after the stereo keys.
+        for k in ["layout", "channels", "channels_db"] {
+            if let Some(v) = meters.get(k) {
+                m.insert(k.into(), v.clone());
+            }
+        }
+        m.insert("mxl_write_head".into(), json!(head_pos));
+        m.insert("mxl_write_seq".into(), json!(seq));
+        m.insert("tai_ns".into(), json!(tai_ns));
+        m.insert("ntp_sec".into(), json!(ntp));
+        m.insert("second_of_10".into(), json!(py::round(ntp % 10.0, 4)));
+        m.insert("selected_source".into(), json!(services::patchbay().selected_source()));
+        let line = format!("data: {}\n\n", py::dumps(&Value::Object(m)));
+        if w.write_all(line.as_bytes()).and_then(|_| w.flush()).is_err() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(16)); // Approx. 60 FPS.
+    }
+}
+
+/// The wants of each open flow: its id → (the number of the list, the GETs (path + query) that it gets, each with
+/// the time in ms between two asks of the page). Why: stream_flow reads it, and POST /api/stream/want writes it.
+type Wants = std::collections::HashMap<String, (u64, Vec<(String, u64)>)>;
+/// The limits of the pace of a want. The flow answers a target no more often than the page asks for it (`every`, ms):
+/// max. ten times each second, min. one time each 10 s. Without `every` (an older page): ten times each second.
+///
+/// Why: a view that reads a big answer each 1.5 s must not get it ten times each second.
+const EVERY_MIN_MS: u64 = 100;
+/// The maximum time between two answers of a want, in ms. Why: see EVERY_MIN_MS.
+const EVERY_MAX_MS: u64 = 10_000;
+/// Gives the wants of all open flows. Why: the flow threads and POST /api/stream/want share them.
+fn wants() -> &'static std::sync::Mutex<Wants> {
+    static W: std::sync::OnceLock<std::sync::Mutex<Wants>> = std::sync::OnceLock::new();
+    W.get_or_init(Default::default)
+}
+
+/// Handles POST /api/stream/want {id, want: [target…], every?: {target: ms}}: what flow `id` gets from now on.
+///
+/// Why: user, 2026-12-07: "instead of a request getting an answer it just adds that request to the data flow". Each
+/// target comes no more often than the page asks for it (2026-12-11 HAR: 436 MB in 63 s; each big answer went 3-10
+/// times each second to views that read it each 1.5 s).
+pub(crate) fn want(body: &str) -> RouteResult {
+    let v: Value = serde_json::from_str(body).map_err(|e| e.to_string())?;
+    let id = v["id"].as_str().ok_or("id missing")?.to_string();
+    let list: Vec<(String, u64)> = v["want"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .filter(|t| t.starts_with("/api/") && !t.starts_with("/api/stream"))
+                .take(128)
+                .map(|t| (t.to_string(), v["every"][t].as_u64().unwrap_or(0).clamp(EVERY_MIN_MS, EVERY_MAX_MS)))
+                .collect()
+        })
+        .unwrap_or_default();
+    // The newest list wins, in any order of arrival of the POSTs (the page counts n up).
+    let n = v["n"].as_u64().unwrap_or(0);
+    let mut w = wants().lock().unwrap_or_else(|e| e.into_inner());
+    match w.get_mut(&id) {
+        None => return Ok(wbs_plugin::reply::json_error(404, "no such flow (open /api/stream/flow?id= first)")),
+        Some(e) if n == 0 || n >= e.0 => *e = (n, list),
+        Some(_) => {}
+    }
+    Ok(Reply::Empty(204))
+}
+
+/// Serves GET /api/stream/flow?id=<id>[&raw=1]: one Server-Sent Events stream with each GET that the page wants
+/// (POST /api/stream/want).
+///
+/// - The TAP answers each wanted GET here, at its own pace (`every`, max. ten times each second).
+/// - It sends an answer only when the answer changed: {p: target, s: status, t: content type, b: body}.
+/// - With raw=1, the first data line is the head without b, and the lines after it are the body. Thus the page
+///   parses only the head, and does not escape and parse a 600 kB answer two times.
+/// - A comment each 5 s keeps the line open. When the page closes, the flow and its wants end.
+///
+/// Why: one connection for all the GETs of a page is less load than many polls.
+pub(crate) fn stream_flow(rq: Req, mut w: TcpStream, _rest: Vec<u8>) {
+    let (_, query) = split_target(&rq.url);
+    let id: String = query.split('&').find_map(|kv| kv.strip_prefix("id=")).map(wbs_plugin::reply::unquote_plus).unwrap_or_default();
+    let raw = query.split('&').any(|kv| kv == "raw=1");
+    if id.is_empty() || id.len() > 64 {
+        let _ = w.write_all(b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+        return;
+    }
+    wants().lock().unwrap_or_else(|e| e.into_inner()).entry(id.clone()).or_default();
+    let head = sse_head(&rq);
+    let mut last: std::collections::HashMap<String, Vec<u8>> = std::collections::HashMap::new();
+    let mut due: std::collections::HashMap<String, std::time::Instant> = std::collections::HashMap::new();
+    let mut beat = std::time::Instant::now();
+    let mut ok = w.write_all(head.as_bytes()).and_then(|_| w.write_all(b": open\n\n")).and_then(|_| w.flush()).is_ok();
+    while ok && !is_shutting_down() {
+        demand::want();
+        let list = wants().lock().unwrap_or_else(|e| e.into_inner()).get(&id).map(|e| e.1.clone()).unwrap_or_default();
+        last.retain(|k, _| list.iter().any(|(t, _)| t == k));
+        due.retain(|k, _| list.iter().any(|(t, _)| t == k));
+        let now = std::time::Instant::now();
+        let mut out = String::new();
+        for (t, every) in &list {
+            if due.get(t).is_some_and(|d| now < *d) {
+                continue;
+            }
+            due.insert(t.clone(), now + Duration::from_millis(*every));
+            let (p, q) = split_target(t);
+            let (s, ty, b) = match do_get(&p, &q) {
+                Ok(Reply::Empty(s)) => (s, String::new(), Vec::new()),
+                Ok(Reply::Json(s, b)) => (s, "application/json".to_string(), b),
+                Ok(Reply::Html(h)) => (200, "text/html; charset=utf-8".to_string(), h.as_bytes().to_vec()),
+                Ok(Reply::Raw(s, h, b)) => (s, h.iter().find(|(k, _)| k.eq_ignore_ascii_case("Content-Type")).map(|(_, v)| v.clone()).unwrap_or_default(), b),
+                Err(e) => (500, "text/plain".to_string(), e.into_bytes()),
+            };
+            let mut key = s.to_be_bytes().to_vec();
+            key.extend_from_slice(&b);
+            if last.get(t) == Some(&key) {
+                continue;
+            }
+            last.insert(t.clone(), key);
+            if raw {
+                out.push_str(&flow_event_raw(t, s, &ty, &b));
+            } else {
+                out.push_str(&format!("data: {}\n\n", py::dumps(&json!({"p": t, "s": s, "t": ty, "b": String::from_utf8_lossy(&b)}))));
+            }
+        }
+        if out.is_empty() && beat.elapsed() >= Duration::from_secs(5) {
+            out.push_str(": beat\n\n");
+        }
+        if !out.is_empty() {
+            beat = std::time::Instant::now();
+            ok = w.write_all(out.as_bytes()).and_then(|_| w.flush()).is_ok();
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    wants().lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+}
+
+/// Gives one raw flow event: the head {p, s, t} on the first data line, the body on the lines after it. SSE joins the
+/// lines with '\n', so the page splits at the first one. A '\r' ends an SSE line, so the function removes it.
+///
+/// Why: the raw=1 form of stream_flow.
+fn flow_event_raw(t: &str, s: u16, ty: &str, b: &[u8]) -> String {
+    let body = String::from_utf8_lossy(b);
+    let mut ev = format!("data: {}\n", py::dumps(&json!({"p": t, "s": s, "t": ty})));
+    for line in body.split('\n') {
+        ev.push_str("data: ");
+        ev.push_str(line.trim_end_matches('\r'));
+        ev.push('\n');
+    }
+    ev.push('\n');
+    ev
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn want_needs_an_open_flow() {
+        assert!(matches!(want(r#"{"id":"nope","want":["/api/status"]}"#), Ok(Reply::Json(404, _))));
+        wants().lock().unwrap().insert("t1".into(), (0, vec![]));
+        assert!(matches!(want(r#"{"id":"t1","want":["/api/status","/api/stream/meters","/x"]}"#), Ok(Reply::Empty(204))));
+        assert_eq!(wants().lock().unwrap()["t1"].1, vec![("/api/status".to_string(), 100)], "only /api/ GETs, never a stream");
+        assert!(matches!(want(r#"{"id":"t1","n":5,"want":["/api/bpm"]}"#), Ok(Reply::Empty(204))));
+        let _ = want(r#"{"id":"t1","n":4,"want":["/api/racks"]}"#);
+        assert_eq!(wants().lock().unwrap()["t1"].1, vec![("/api/bpm".to_string(), 100)], "an older list landing late is ignored");
+    }
+
+    #[test]
+    fn want_keeps_each_targets_pace() {
+        wants().lock().unwrap().insert("t2".into(), (0, vec![]));
+        let _ = want(r#"{"id":"t2","n":1,"want":["/api/status","/api/mxl","/api/bpm"],"every":{"/api/status":1500,"/api/mxl":5,"/api/bpm":99999}}"#);
+        assert_eq!(
+            wants().lock().unwrap()["t2"].1,
+            vec![("/api/status".to_string(), 1500), ("/api/mxl".to_string(), 100), ("/api/bpm".to_string(), 10_000)],
+            "the page's own gap, kept between ten a second and one in 10 s"
+        );
+    }
+
+    #[test]
+    fn raw_flow_event_is_head_then_body() {
+        let ev = flow_event_raw("/api/x?since=1", 200, "application/json", b"{\"a\":1}");
+        assert_eq!(ev, "data: {\"p\": \"/api/x?since=1\", \"s\": 200, \"t\": \"application/json\"}\ndata: {\"a\":1}\n\n");
+        let ev = flow_event_raw("/", 200, "text/html", b"<p>\r\n</p>");
+        assert!(ev.ends_with("\ndata: <p>\ndata: </p>\n\n"), "{ev}");
+    }
+}

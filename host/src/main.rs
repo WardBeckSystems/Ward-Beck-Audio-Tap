@@ -1,23 +1,28 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! WARD BECK TAP daemon entry point (port of ward-beck-audio-tab.py __main__).
+//! The entry point of the WARD BECK TAP daemon (the port of `__main__` in ward-beck-audio-tab.py).
 //!
-//!   --check / --test / --self-test       validate the build and the audio subsystem, exit
-//!   --abandon / --teardown / --stop      tear down every WBS sink/route, restore speakers, exit
-//!   --no-browser / --headless / --daemon don't open a browser (also WBS_NO_BROWSER=1)
-//!   --local / --local-only / --telemetry open http://127.0.0.1:<port> instead of WBS_LAUNCH_URL
+//! Why: the Tap is one binary. This file reads the command line, plugs in the plugins, starts them and serves HTTP.
 //!
-//!   --profile listen|local|full|lab      the install profile (also WBS_PROFILE, `profile` in tap.json; default full)
-//!   --site <dir> | --site off            the XTM to serve on the port (also WBS_SITE / WBS_XTM_DIR, `site` in tap.json,
-//!                                        site/ or xtm/ beside the binary, the data folder's site/; see wbs_common::site).
-//!                                        With a site, / is the XTM and the Tap page is /tap; without, / is the Tap page.
+//! Command-line options:
 //!
-//! Environment: WBS_PROFILE, WBS_CONFIG (tap.json elsewhere), WBS_PORT, WBS_SHM_BASE, WBS_LAUNCH_URL, WBS_NO_BROWSER, WBS_DRY_RUN (see apps/patchbay),
-//! WBS_IDLE_SECS (wbs_common::demand), WBS_HTTP_WORKERS / WBS_HTTP_STREAMS (server.rs).
+//!   --check / --test / --self-test       Validate the build and the audio subsystem, then exit.
+//!   --abandon / --teardown / --stop      Remove each WBS sink and route, restore the speakers, then exit.
+//!   --no-browser / --headless / --daemon Do not open a browser (also WBS_NO_BROWSER=1).
+//!   --local / --local-only / --telemetry Open http://127.0.0.1:<port>, not WBS_LAUNCH_URL.
 //!
-//! The port answers first; the applications start after, in the background (XTM #36).
+//!   --profile listen|local|full|lab      The install profile (also WBS_PROFILE, `profile` in tap.json). The default is full.
+//!   --site <dir> | --site off            The XTM that the port serves (also WBS_SITE / WBS_XTM_DIR, `site` in tap.json,
+//!                                        site/ or xtm/ beside the binary, site/ in the data folder; see wbs_common::site).
+//!                                        With a site, / is the XTM and /tap is the Tap page. Without a site, / is the Tap page.
 //!
-//! The host plugs every application in (`plug_all`), starts them in that order, and serves
-//! HTTP; it knows the applications only to plug them in and for the self-test.
+//! Environment: WBS_PROFILE, WBS_CONFIG (tap.json in a different folder), WBS_PORT, WBS_SHM_BASE, WBS_LAUNCH_URL,
+//! WBS_NO_BROWSER, WBS_DRY_RUN (see apps/patchbay), WBS_IDLE_SECS (wbs_common::demand),
+//! WBS_HTTP_WORKERS / WBS_HTTP_STREAMS (server.rs).
+//!
+//! The port answers first. The applications start after it, in the background (XTM #36).
+//!
+//! The host plugs in each application (`plug_all`), starts them in that order and serves HTTP. The host knows the
+//! applications only to plug them in and for the self-test.
 
 use std::process::{exit, Command, Stdio};
 use std::sync::atomic::Ordering;
@@ -25,23 +30,30 @@ use std::time::Duration;
 
 mod guard;
 mod http;
+mod panels;
 mod server;
+mod site;
+mod sockets;
+mod stream;
 
 use wbs_common as util;
 use wbs_plugin::services;
 
-/// Plug every application in. The order is the start-up order: the patchbay builds the WBS
-/// buses before discovery, the AoIP listener and the AES67 transmitters start.
-/// Plug every plugin in: the list is the host's [dependencies] (build.rs finds each one's `plug()`), so a module is
-/// added to or left out of the Tap in one place, its Cargo.toml line.
+/// Plugs in each plugin. The list is the host's [dependencies]: build.rs finds the `plug()` of each one.
+///
+/// Why: a module goes into the Tap, or out of it, in one place: its line in Cargo.toml. The order is the start-up
+/// order. The patchbay makes the WBS buses before discovery, the AoIP listener and the AES67 transmitters start.
 fn plug_all() {
     include!(concat!(env!("OUT_DIR"), "/plug_all.rs"));
 }
 
+/// Runs the self-test of the shell and then the `check` of each plugin. It exits 0 when all pass, else 1.
+///
+/// Why: `--check` (the installers and CI) must know that the build is complete before the Tap runs.
 fn self_test() -> ! {
     println!("[WARD BECK TAP] Validating configuration and self-test...");
     let html = http::TAP_HTML;
-    // the shell's own checks: its page and its CORS guard
+    // The checks of the shell: its page and its CORS guard.
     let checks: [(bool, &str); 5] = [
         (html.chars().count() > 500, "HTML template empty"),
         (html.contains("WARD BECK TAP") || html.contains("Ward-Beck"), "HTML header missing"),
@@ -55,7 +67,7 @@ fn self_test() -> ! {
             exit(1);
         }
     }
-    // then every plugin's own (Plugin::check)
+    // Then the checks of each plugin (Plugin::check).
     match wbs_plugin::check_all() {
         Ok(lines) => lines.iter().for_each(|l| println!("[WARD BECK TAP] {l}")),
         Err((p, e)) => {
@@ -67,7 +79,9 @@ fn self_test() -> ! {
     exit(0)
 }
 
-/// Launches the system browser pointing to the router interface (Python launch_browser).
+/// Opens `url` in the system browser after `delay` (Python launch_browser). It does nothing without a display.
+///
+/// Why: a Tap started from the desktop shows its interface at once.
 fn launch_browser(url: String, delay: Duration) {
     std::thread::spawn(move || {
         std::thread::sleep(delay);
@@ -88,8 +102,9 @@ fn launch_browser(url: String, delay: Duration) {
     });
 }
 
-/// Ctrl-C / service stop on Windows: signal-hook has no iterator there, so a flag is
-/// registered and watched; the shutdown is the same as on Unix.
+/// Sets the handlers for Ctrl-C and a service stop on Windows. The shutdown is the same as on Unix.
+///
+/// Why: signal-hook has no iterator on Windows. Thus the handler sets a flag, and a thread watches the flag.
 #[cfg(windows)]
 fn install_signal_handlers() {
     use signal_hook::consts::{SIGINT, SIGTERM};
@@ -109,7 +124,9 @@ fn install_signal_handlers() {
     });
 }
 
-/// SIGTERM / SIGINT: set the shutdown flag, abandon ship, exit 0 (Python handle_sigterm).
+/// Sets the handlers for SIGTERM and SIGINT: set the shutdown flag, abandon ship, exit 0 (Python handle_sigterm).
+///
+/// Why: a stop must remove the WBS sinks and routes, so that the speakers work again without the Tap.
 #[cfg(unix)]
 fn install_signal_handlers() {
     use signal_hook::consts::{SIGINT, SIGTERM};
@@ -129,13 +146,16 @@ fn install_signal_handlers() {
     });
 }
 
+/// Reads the options, plugs in the plugins, binds the port and serves HTTP until the Tap stops.
+///
+/// Why: this is the binary's entry point.
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let has = |names: &[&str]| args.iter().any(|a| names.contains(&a.as_str()));
 
-    // the install profile first: the plugins read its gates as they start
+    // The install profile is first, because the plugins read its gates when they start.
     util::profile::init(&args);
-    // the site (an XTM dist/) served on the port, if there is one
+    // The site (an XTM dist/) that the port serves, if there is one.
     util::site::init(&args);
     plug_all();
 
@@ -150,19 +170,19 @@ fn main() {
     }
 
     install_signal_handlers();
-    // every plugin's start-up words (the diagnostics' banner)
+    // The start-up text of each plugin (the banner of the diagnostics).
     wbs_plugin::boot_all();
     std::thread::spawn(wbs_log::client_summary_loop);
     let names: Vec<&str> = wbs_plugin::plugins().iter().map(|p| p.name()).collect();
     wbs_log::info("start", &format!("plugins: {}", names.join(" ")));
-    // work only while wanted (a page, a LOGIC program, a transmitter on), unless WBS_IDLE_SECS=0
+    // Work only while something needs the Tap (a page, a LOGIC program, a transmitter on). WBS_IDLE_SECS=0 disables this.
     wbs_common::demand::enable();
 
     let no_browser = has(&["--no-browser", "--headless", "--daemon"])
         || std::env::var("WBS_NO_BROWSER").unwrap_or_else(|_| "0".into()) == "1";
     if !no_browser {
         let mut target_url = std::env::var("WBS_LAUNCH_URL").unwrap_or_else(|_| "https://ward-beck.ca".into());
-        // with a site the XTM is here, offline, same-origin with the Tap (its hard-coded localhost)
+        // With a site, the XTM is here, offline, on the same origin as the Tap (the XTM's hard-coded localhost).
         if util::site::current().is_some() {
             target_url = format!("http://localhost:{}/", util::port());
         }
@@ -173,7 +193,7 @@ fn main() {
         launch_browser(target_url, Duration::from_millis(400));
     }
 
-    // Python: a bind failure raises here, before the serve_forever try/finally.
+    // As in Python: a bind failure stops here, before the serve_forever try/finally.
     let server = match http::bind() {
         Ok(s) => s,
         Err(e) => {
@@ -181,7 +201,7 @@ fn main() {
             exit(1);
         }
     };
-    // the port answers now; the applications start behind it (a route waits on the state lock until they have)
+    // The port answers now. The applications start behind it. A route waits on the state lock until they have started.
     std::thread::spawn(wbs_plugin::start_all);
     println!(
         "[WARD BECK TAP] HTML Router & Multi-Source VU Bridge running at: http://127.0.0.1:{}",

@@ -1,10 +1,13 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! Windows: what the computer plays, by WASAPI loopback, as the same byte stream `parec` gives on Linux
-//! (interleaved s16le at 48 kHz, `channels` wide), so the MXL edge bridge reads either the same way.
+//! Windows: the audio that the computer plays, by WASAPI loopback, as the same byte stream that `parec` gives on
+//! Linux (interleaved s16le at 48 kHz, `channels` wide).
 //!
-//! cpal opens an *input* stream on the default *output* device, which WASAPI serves as a loopback capture:
-//! no driver, no virtual cable. The device's own format (usually f32, 44.1 or 48 kHz, 2 to 8 channels) is
-//! converted here: its first `channels` channels (missing ones silent), resampled to 48 kHz when it isn't.
+//! Why: the MXL edge bridge reads both the same way. Why a separate file: the loopback capture is one job, and only
+//! Windows builds it. lib.rs declares it.
+//!
+//! cpal opens an *input* stream on the default *output* device. WASAPI serves it as a loopback capture: no driver,
+//! no virtual cable. This file converts the format of the device (usually f32, 44.1 or 48 kHz, 2 to 8 channels):
+//! it takes the first `channels` channels (missing ones are silent), and resamples to 48 kHz when necessary.
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::io::{self, Read};
@@ -13,26 +16,30 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
+/// The output sample rate, in Hz. Why: the edge bridge reads 48 kHz, as from parec.
 pub const RATE: u32 = 48_000;
 
-/// The capture as a reader: interleaved s16le, 48 kHz. Dropping it closes the stream.
+/// The capture as a reader: interleaved s16le, 48 kHz. The drop closes the stream.
+/// Why: the edge bridge reads it as it reads the stdout of parec.
 pub struct Loopback {
     rx: Receiver<Vec<u8>>,
     chunk: Vec<u8>,
     pos: usize,
     stop: Arc<AtomicBool>,
     channels: usize,
-    /// The device it taps, for the log.
+    /// The device that it captures, for the log.
     pub device: String,
 }
 
 impl Drop for Loopback {
+    /// Stops the stream on the cpal thread. Why: the capture ends with the reader.
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
     }
 }
 
 impl Read for Loopback {
+    /// Reads the next bytes. Gives silence each 2 s while nothing plays. Why: the meters must read silence, not stop.
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
         while self.pos >= self.chunk.len() {
             match self.rx.recv_timeout(Duration::from_secs(2)) {
@@ -40,7 +47,7 @@ impl Read for Loopback {
                     self.chunk = c;
                     self.pos = 0;
                 }
-                // nothing playing: WASAPI loopback sends no packets at all, so the meters read silence
+                // Nothing plays: WASAPI loopback sends no packets, so the meters read silence.
                 Err(RecvTimeoutError::Timeout) => {
                     self.chunk = vec![0u8; (RATE as usize / 50) * 2 * self.channels];
                     self.pos = 0;
@@ -55,7 +62,7 @@ impl Read for Loopback {
     }
 }
 
-/// Converts the device's frames to s16le at 48 kHz, `want` channels wide.
+/// Converts the frames of the device to s16le at 48 kHz, `want` channels wide. Why: see the file comment.
 struct Convert {
     want: usize,
     have: usize,
@@ -65,10 +72,11 @@ struct Convert {
 }
 
 impl Convert {
+    /// Converts `data` (interleaved, `have` channels) and adds the bytes to `out`. Why: the stream callback calls it.
     fn push(&mut self, data: &[f32], out: &mut Vec<u8>) {
         let have = self.have.max(1);
         for frame in data.chunks_exact(have) {
-            // linear interpolation between the last frame and this one, as many 48 kHz frames as fall in between
+            // Linear interpolation between the last frame and this frame, for each 48 kHz frame between them.
             while self.phase < 1.0 {
                 for c in 0..self.want {
                     let a = self.last.get(c).copied().unwrap_or(0.0);
@@ -85,7 +93,7 @@ impl Convert {
     }
 }
 
-/// One open request for the cpal thread.
+/// One open request for the cpal thread. Why: only that thread can touch cpal.
 struct Req {
     want: usize,
     tx: SyncSender<Vec<u8>>,
@@ -93,11 +101,12 @@ struct Req {
     stop: Arc<AtomicBool>,
 }
 
-/// The one thread that ever touches cpal, alive for the whole process. cpal keeps its WASAPI device enumerator in a
-/// process-wide static made on the first thread that asks; when that thread ended, COM was uninitialised under it and
-/// the next open (the edge bridge retries every 500 ms) read a dead object: STATUS_ACCESS_VIOLATION, the Tap gone a
-/// second after start on any machine without an output device (the Windows CI runner). So every open runs here, one at
-/// a time, and the thread never ends.
+/// Gives the channel to the one thread that touches cpal. The thread lives for the full process.
+///
+/// Why: cpal keeps its WASAPI device enumerator in a process-wide static, made on the first thread that asks. When
+/// that thread ended, COM was uninitialised under it. The next open (the edge bridge tries again each 500 ms) read a
+/// dead object: STATUS_ACCESS_VIOLATION, and the Tap stopped one second after start on each machine without an
+/// output device (the Windows CI runner). Thus each open runs here, one at a time, and the thread never ends.
 fn worker() -> Option<&'static mpsc::Sender<Req>> {
     static S: OnceLock<Option<mpsc::Sender<Req>>> = OnceLock::new();
     S.get_or_init(|| {
@@ -115,7 +124,7 @@ fn worker() -> Option<&'static mpsc::Sender<Req>> {
     .as_ref()
 }
 
-/// Says why there is no loopback, once per reason (the edge bridge asks again every 500 ms).
+/// Prints why there is no loopback, one time for each reason. Why: the edge bridge asks again each 500 ms.
 fn say(e: &str) {
     static LAST: Mutex<String> = Mutex::new(String::new());
     let mut last = LAST.lock().unwrap_or_else(|p| p.into_inner());
@@ -125,13 +134,14 @@ fn say(e: &str) {
     }
 }
 
-/// Opens the loopback of the default output device. None (and why, in the log) when there is none.
+/// Opens the loopback of the default output device. None (and the cause, in the log) when there is none.
+/// Why: the MXL edge bridge on Windows calls it for the meters.
 pub fn open(channels: usize) -> Option<Loopback> {
     let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(64);
     let (ready_tx, ready_rx) = mpsc::channel::<Result<String, String>>();
     let stop = Arc::new(AtomicBool::new(false));
     let want = channels.max(1);
-    // the stream lives on the cpal thread (cpal streams are not Send everywhere)
+    // The stream lives on the cpal thread, because cpal streams are not Send on all platforms.
     worker()?.send(Req { want, tx, ready: ready_tx, stop: stop.clone() }).ok()?;
     match ready_rx.recv_timeout(Duration::from_secs(5)) {
         Ok(Ok(device)) => Some(Loopback { rx, chunk: Vec::new(), pos: 0, stop, channels: want, device }),
@@ -147,6 +157,8 @@ pub fn open(channels: usize) -> Option<Loopback> {
     }
 }
 
+/// Opens the stream on the cpal thread, tells `ready` the result, and keeps the stream until `stop`.
+/// Why: the body of each request on the cpal thread.
 fn run(want: usize, tx: SyncSender<Vec<u8>>, ready: mpsc::Sender<Result<String, String>>, stop: Arc<AtomicBool>) {
     let host = cpal::default_host();
     let Some(device) = host.default_output_device() else {
@@ -173,7 +185,7 @@ fn run(want: usize, tx: SyncSender<Vec<u8>>, ready: mpsc::Sender<Result<String, 
             move |data: &[f32], _: &cpal::InputCallbackInfo| {
                 let mut out = Vec::with_capacity(data.len() / have.max(1) * want * 2 * 2);
                 conv.push(data, &mut out);
-                let _ = tx_f32.try_send(out); // full: the reader fell behind, drop rather than block WASAPI
+                let _ = tx_f32.try_send(out); // Full: the reader is late. Drop the data, and do not block WASAPI.
             },
             err,
             None,

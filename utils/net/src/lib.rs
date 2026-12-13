@@ -1,11 +1,14 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! Network helpers shared by the MXL engine, the AES67 transmitters and the AoIP listener:
-//! this host's address and the RFC 7273 reference clock line of an SDP.
+//! The network helpers of the MXL engine, the AES67 transmitters and the AoIP listener (crate wbs-net): the address
+//! of this host and the RFC 7273 reference clock line of an SDP.
+//!
+//! Why: these applications must not depend on each other. They share these helpers through this crate.
 
 use std::net::Ipv4Addr;
 use std::sync::OnceLock;
 
-/// Primary IPv4 of this host (override with WBS_MXL_IP); falls back to 127.0.0.1.
+/// Gives the primary IPv4 of this host (WBS_MXL_IP changes it), else 127.0.0.1.
+/// Why: the SDPs and the multicast groups use the address of the host.
 pub fn wbs_host_ipv4() -> String {
     if let Ok(v) = std::env::var("WBS_MXL_IP") {
         let t = v.trim();
@@ -15,26 +18,26 @@ pub fn wbs_host_ipv4() -> String {
     }
     std::net::UdpSocket::bind("0.0.0.0:0")
         .and_then(|s| {
-            s.connect("10.255.255.255:1")?; // no packets are sent for UDP connect
+            s.connect("10.255.255.255:1")?; // A UDP connect sends no packets.
             s.local_addr()
         })
         .map(|a| a.ip().to_string())
         .unwrap_or_else(|_| "127.0.0.1".to_string())
 }
 
-/// Host IPv4 resolved once (Python: WBS_HOST_IP at import).
+/// Gives the host IPv4, found one time (Python: WBS_HOST_IP at import). Why: the address stays the same while the Tap runs.
 pub fn wbs_host_ip() -> &'static str {
     static IP: OnceLock<String> = OnceLock::new();
     IP.get_or_init(wbs_host_ipv4)
 }
 
-/// This host's IPv4 address as an Ipv4Addr (loopback when there is none).
+/// Gives the IPv4 address of this host as an Ipv4Addr (loopback when there is none). Why: the group calculations.
 pub fn host_v4() -> Ipv4Addr {
     wbs_host_ip().parse().unwrap_or(Ipv4Addr::LOCALHOST)
 }
 
-/// RFC 7273 reference clock: the PTP leader (grandmaster identity and domain) when one
-/// is heard, else "traceable".
+/// Gives the RFC 7273 reference clock: the PTP leader (grandmaster identity and domain) when the listener hears one,
+/// else "traceable". Why: each SDP of the Tap has an a=ts-refclk line.
 pub fn refclk(leader: Option<(String, i64)>) -> String {
     match leader {
         Some((gm, domain)) => format!("ptp=IEEE1588-2008:{}:{domain}", gm.to_uppercase().replace(':', "-")),

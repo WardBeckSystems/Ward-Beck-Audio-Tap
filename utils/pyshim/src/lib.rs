@@ -1,19 +1,23 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! Python-compatible helpers (json.dumps, str(), truthiness, round, int(), float()) shared by
-//! every application: the HTTP API answers byte-for-byte like the Python daemon did.
+//! Python-compatible helpers (json.dumps, str(), truthiness, round, int(), float()) for each application
+//! (crate wbs-pyshim).
+//!
+//! Why: the Tap is a port of a Python daemon. The HTTP API must answer byte for byte as the Python daemon did.
 //!
 //!   (root)  json.dumps / str / repr / truthiness / round / int / float
 //!   json    json.dumps(indent=...) and float repr, as the MXL engine writes its JSON files
 //!   text    str.strip / str.splitlines / str.isspace
 //!   sock    errno / exception names, if_nameindex, inet_ntop (as the AoIP listener reported them)
+//!   values  the value helpers of the AoIP listener and test point (re-exported by sock)
 
 pub mod json;
 pub mod sock;
 pub mod text;
+mod values;
 use serde_json::Value;
 use std::fmt::Write as _;
 
-/// Python truthiness of a JSON value.
+/// Gives the Python truthiness of a JSON value. Why: the routes test values as Python did.
 pub fn truthy(v: &Value) -> bool {
     match v {
         Value::Null => false,
@@ -25,7 +29,7 @@ pub fn truthy(v: &Value) -> bool {
     }
 }
 
-/// `a or b` on optional JSON values.
+/// Gives `a or b` on optional JSON values, as Python. Why: the routes read a value with a fallback key.
 pub fn or<'a>(a: Option<&'a Value>, b: Option<&'a Value>) -> Option<&'a Value> {
     match a {
         Some(v) if truthy(v) => Some(v),
@@ -33,9 +37,10 @@ pub fn or<'a>(a: Option<&'a Value>, b: Option<&'a Value>) -> Option<&'a Value> {
     }
 }
 
-/// Shortest round-trip digits and decimal point position: value = 0.DIGITS x 10^decpt.
+/// Gives the shortest round-trip digits and the position of the decimal point: value = 0.DIGITS x 10^decpt.
+/// Why: repr_float builds the Python text from them.
 fn digits_decpt(x: f64) -> (String, i32) {
-    let s = format!("{:e}", x.abs()); // e.g. "1.7953980435718203e9"
+    let s = format!("{:e}", x.abs()); // For example "1.7953980435718203e9".
     let (mant, exp) = s.split_once('e').unwrap_or((&s, "0"));
     let exp: i32 = exp.parse().unwrap_or(0);
     let digits: String = mant.chars().filter(|c| c.is_ascii_digit()).collect();
@@ -44,7 +49,8 @@ fn digits_decpt(x: f64) -> (String, i32) {
     (digits, exp + 1)
 }
 
-/// Python repr(float) (also what json.dumps writes for finite floats).
+/// Gives Python repr(float) (also the text that json.dumps writes for finite floats). Why: str_of and the reference
+/// serializer use it.
 pub fn repr_float(x: f64) -> String {
     if x.is_nan() {
         return "nan".into();
@@ -74,6 +80,7 @@ pub fn repr_float(x: f64) -> String {
     }
 }
 
+/// Writes a JSON string with ensure_ascii escapes. Why: the reference serializer (dumps_local).
 #[cfg_attr(not(test), allow(dead_code))]
 fn json_str(out: &mut String, s: &str) {
     out.push('"');
@@ -98,6 +105,7 @@ fn json_str(out: &mut String, s: &str) {
     out.push('"');
 }
 
+/// Writes `v` as Python json.dumps. Why: the reference serializer (dumps_local).
 #[cfg_attr(not(test), allow(dead_code))]
 fn dump_into(out: &mut String, v: &Value) {
     match v {
@@ -145,13 +153,15 @@ fn dump_into(out: &mut String, v: &Value) {
     }
 }
 
-/// Python json.dumps(v) with default settings (", " / ": " separators, ensure_ascii).
-/// The crate-wide implementation lives in crate::mxl::py_json_dumps.
+/// Gives Python json.dumps(v) with the default settings (", " / ": " separators, ensure_ascii).
+/// The implementation is crate::json::py_json_dumps.
+///
+/// Why: each JSON answer of the Tap uses it.
 pub fn dumps(v: &Value) -> String {
     crate::json::py_json_dumps(v, None)
 }
 
-/// Independent reference serializer, to cross-check json::py_json_dumps in tests.
+/// Gives JSON from an independent reference serializer. Why: the tests cross-check json::py_json_dumps with it.
 #[doc(hidden)]
 pub fn dumps_local(v: &Value) -> String {
     let mut out = String::new();
@@ -159,6 +169,7 @@ pub fn dumps_local(v: &Value) -> String {
     out
 }
 
+/// Gives Python repr() of a str. Why: repr and the error texts quote strings as Python did.
 fn repr_str(s: &str) -> String {
     let q = if s.contains('\'') && !s.contains('"') { '"' } else { '\'' };
     let mut out = String::new();
@@ -183,7 +194,7 @@ fn repr_str(s: &str) -> String {
     out
 }
 
-/// Python repr() of a JSON-shaped value (dict/list/str/...).
+/// Gives Python repr() of a JSON value (dict/list/str/...). Why: messages that show a dict or a list.
 pub fn repr(v: &Value) -> String {
     match v {
         Value::String(s) => repr_str(s),
@@ -196,7 +207,7 @@ pub fn repr(v: &Value) -> String {
     }
 }
 
-/// Python str() of a JSON-shaped value (what an f-string interpolates).
+/// Gives Python str() of a JSON value (the text that an f-string interpolates). Why: messages built as in Python.
 pub fn str_of(v: &Value) -> String {
     match v {
         Value::Null => "None".into(),
@@ -215,12 +226,13 @@ pub fn str_of(v: &Value) -> String {
     }
 }
 
-/// Python str of an optional dict lookup with a default.
+/// Gives the Python str of an optional dict lookup, with a default. Why: the short form of d.get(k, default).
 pub fn str_or(v: Option<&Value>, default: &str) -> String {
     v.map(str_of).unwrap_or_else(|| default.to_string())
 }
 
-/// Python round(x, n) for floats (correctly rounded, ties to even on the exact value).
+/// Rounds as Python round(x, n) for floats (correctly rounded, ties to even on the exact value).
+/// Why: the JSON numbers must be the same as the Python.
 pub fn round(x: f64, n: usize) -> f64 {
     if !x.is_finite() {
         return x;
@@ -228,7 +240,8 @@ pub fn round(x: f64, n: usize) -> f64 {
     format!("{:.*}", n, x).parse().unwrap_or(x)
 }
 
-/// Python int(str): surrounding whitespace, optional sign, digits with single underscores.
+/// Parses as Python int(str): whitespace around, optional sign, digits with single underscores.
+/// Err holds the Python error text. Why: the query and body numbers parse as in Python.
 pub fn parse_int(s: &str) -> Result<i64, String> {
     let t = s.trim();
     let bad = || format!("invalid literal for int() with base 10: {}", repr_str(s));
@@ -248,7 +261,7 @@ pub fn parse_int(s: &str) -> Result<i64, String> {
     Ok(if neg { -v } else { v })
 }
 
-/// Python int(v) of a JSON value.
+/// Gives Python int(v) of a JSON value. Why: the POST bodies parse as in Python.
 pub fn int_of(v: &Value) -> Result<i64, String> {
     match v {
         Value::Bool(b) => Ok(*b as i64),
@@ -267,7 +280,7 @@ pub fn int_of(v: &Value) -> Result<i64, String> {
     }
 }
 
-/// Python float(v) of a JSON value.
+/// Gives Python float(v) of a JSON value. Why: the POST bodies parse as in Python.
 pub fn float_of(v: &Value) -> Result<f64, String> {
     match v {
         Value::Bool(b) => Ok(*b as i64 as f64),
@@ -293,6 +306,7 @@ pub fn float_of(v: &Value) -> Result<f64, String> {
     }
 }
 
+/// Gives the Python type name of a JSON value ("dict", "list" …). Why: the error texts name the type as Python did.
 pub fn type_name(v: &Value) -> &'static str {
     match v {
         Value::Null => "NoneType",
@@ -304,12 +318,12 @@ pub fn type_name(v: &Value) -> &'static str {
     }
 }
 
-/// First `n` characters (Python s[:n]).
+/// Gives the first `n` characters (Python s[:n]). Why: the log and the reports cut long text.
 pub fn head(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
 }
 
-/// Python str.isdigit() for the ASCII cases pactl/ps print.
+/// Tells if `s` is Python str.isdigit(), for the ASCII text that pactl/ps print. Why: the parse of their output.
 pub fn isdigit(s: &str) -> bool {
     !s.is_empty() && s.chars().all(|c| c.is_ascii_digit())
 }

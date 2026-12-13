@@ -449,7 +449,57 @@ The host keeps only the transport: the dashboard (`/`, `host/web/`), the SSE met
 
 `cargo test` runs every crate's unit tests. For side-by-side testing next to a running daemon:
 `WBS_PORT=18467 WBS_SHM_BASE=/tmp/mxl-test WBS_DRY_RUN=1 target/release/ward-beck-audio-tab --no-browser`
-(dry run skips every change to the live audio graph).
+(dry run skips every change to the live audio graph). See [TEST.md](TEST.md) for the tests of the shell.
+
+---
+
+## 🧾 Files
+
+The shell: the host, the plugin contract and the shell libraries (`utils/mxl`, `utils/rackio` and `utils/sdp` list
+their files in the comment of their `lib.rs`). Each application in `apps/` and each module in
+`modules/<repo>/` lists its own files.
+
+| File | Job |
+|---|---|
+| `host/src/main.rs` | The entry point: the command line, `plug_all()`, the self-test (`--check`), the signal handlers, the start |
+| `host/src/http.rs` | The routes of the Tap port: the guard, the demand, GET / POST to the plugins, `/api/abandon`, the bind |
+| `host/src/server.rs` | The HTTP/1.1 transport: the worker pool, the request parse, the response, the stream slots |
+| `host/src/guard.rs` | Which callers can talk to the Tap: the Origin and Host checks, the CORS headers |
+| `host/src/site.rs` | The site files (an XTM `dist/`) from disk: locale paths, app routes, cache headers |
+| `host/src/panels.rs` | The intercom panel sockets (M7880 on 7881 … 7888, M7886 on 7891 … 7898) |
+| `host/src/sockets.rs` | The WebSockets: the ingest socket (`/api/ingest/…`) and the egress socket (`/api/egress/…`) |
+| `host/src/stream.rs` | The Server-Sent Events: the meter stream and the flow (`/api/stream/flow`, `/api/stream/want`) |
+| `host/build.rs` | Writes `plug_all()` from the `[dependencies]` of `host/Cargo.toml` |
+| `host/tests/modular.rs` | The modularity test: no crate depends on a plugin |
+| `host/web/tap.html` | The Tap page |
+| `plugin/src/lib.rs` | The plugin contract: the `Plugin` trait, `Endpoint`, `Device`, `Egress`, `endpoints!()` |
+| `plugin/src/registry.rs` | The list of plugged-in plugins, and the calls that route each request and start-up step to them |
+| `plugin/src/services.rs` | The services that the applications offer each other, each with an inert default |
+| `plugin/src/params.rs` | The parameter registry (`/api/params`, `/api/plugins`) |
+| `plugin/src/path.rs` | The signal path of each MXL flow, for the SDP of the transmitters |
+| `plugin/src/reply.rs` | The answer of a route, and the query / body helpers |
+| `plugin/src/buses.rs` | The names and channel maps of the TAP buses |
+| `plugin/src/batch.rs` | The Bit Spitter batch flows and their multicast groups |
+| `utils/common/src/lib.rs` | The process settings (port, MXL root, dry run), the shutdown flag, the panic guard, dB helpers |
+| `utils/common/src/cmd.rs` | Run a command with a timeout; find a program on PATH |
+| `utils/common/src/pactl.rs` | The audio-graph commands, with the dry run |
+| `utils/common/src/lock.rs` | The re-entrant state lock (Python STATE_LOCK) |
+| `utils/common/src/clock.rs` | Unix time and TAI time |
+| `utils/common/src/demand.rs` | The demand gate: the Tap works only while something needs it (XTM #36) |
+| `utils/common/src/profile.rs` | The install profile, its gates and `tap.json` |
+| `utils/common/src/profile/upstream.rs` | The UPSTREAM lamp: the Tap hears its own announcements |
+| `utils/common/src/site.rs` | The lookup of the site that the Tap serves |
+| `utils/pyshim/src/lib.rs` | Python json.dumps / str / repr / truthiness / round / int / float |
+| `utils/pyshim/src/json.rs` | Byte-exact Python json.dumps, with indent |
+| `utils/pyshim/src/text.rs` | Python str.strip / splitlines / isspace |
+| `utils/pyshim/src/sock.rs` | Python OSError names and text, if_nameindex, inet_ntop, Event.wait |
+| `utils/pyshim/src/values.rs` | The Python value helpers of the AoIP listener and the test point (re-exported by `sock`) |
+| `utils/log/src/lib.rs` | The log: console, rotating file, in-memory tail, limited repeats, failed commands |
+| `utils/log/src/clients.rs` | The clients of the Tap: who connects, and the summary of each minute |
+| `utils/sys/src/lib.rs` | The OS calls: signals, sessions, file locks, symlinks, SO_REUSEPORT, interfaces |
+| `utils/sys/src/loopback.rs` | Windows only: the WASAPI loopback capture |
+| `utils/net/src/lib.rs` | The address of this host and the RFC 7273 reference clock |
+| `utils/plugin-build/src/lib.rs` | The build step of a plugin: its endpoint catalogue |
 
 ---
 

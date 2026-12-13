@@ -1,91 +1,104 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The plugin contract of the Ward-Beck Audio Tap.
+//! The plugin contract of the Ward-Beck Audio Tap (crate wbs-plugin).
 //!
-//! Every application (apps/<name>) is a crate that depends only on this contract and on the
-//! utilities (utils/<name>), never on another application. It plugs into the host in two ways:
+//! Why: each application (apps/<name>) and each module is a crate that depends only on this contract and on the
+//! utilities (utils/<name>), never on another application (DOCUMENTATION.md section 4). An application plugs into
+//! the host in two ways:
 //!
-//! - **Plugin**: its HTTP routes and its background start-up, registered with the host
-//!   (`register`). The host offers each request to every plugin in turn.
-//! - **Services**: what it offers the other applications (`services::provide_*`), and what it
-//!   asks of them (`services::mxl()`, `services::aoip()`, ...). A service nobody provides
-//!   answers with an inert default, so any application can be left out of a build.
+//! - **Plugin**: its HTTP routes and its background start-up. It registers them with the host (`register`). The
+//!   host offers each request to each plugin in turn.
+//! - **Services**: what it offers the other applications (`services::provide_*`), and what it asks of them
+//!   (`services::mxl()`, `services::aoip()`, ...). A service that no application provides answers with an inert
+//!   default. Thus a build can leave out any application.
+//!
+//! This file holds the contract: the `Plugin` trait and the types that it uses. registry.rs holds the list of the
+//! plugged-in plugins and sends the requests to them.
 
 pub mod batch;
 pub mod buses;
 pub mod params;
 pub mod path;
+mod registry;
 pub mod reply;
 pub mod services;
 
+pub use registry::{boot_all, catalogue, check_all, plugins, quiet_post, register, route_egress, route_get, route_post, route_post_bytes, start_all};
 pub use reply::{json_reply, Reply, RouteResult};
 
-use std::sync::{OnceLock, RwLock};
-
-/// One application plugged into the host.
+/// One application plugged into the host. All methods have a default, so a plugin implements only what it needs.
+///
+/// Why: the host knows the applications only through this trait. Thus a module goes in or out of the Tap without a
+/// change to the host.
 pub trait Plugin: Send + Sync {
-    /// Short name, for the log and the diagnostics report.
+    /// The short name, for the log and the diagnostics report.
     fn name(&self) -> &'static str;
-    /// Background work, once every plugin is registered and every service provided.
+    /// Starts the background work, after all plugins are registered and all services are provided.
     fn start(&self) {}
-    /// GET `path` (`query` is the raw query string): Some(answer) if this plugin owns the route.
+    /// Answers GET `path` (`query` is the raw query string). Gives Some(answer) if this plugin owns the route.
     fn get(&self, _path: &str, _query: &str) -> Option<RouteResult> {
         None
     }
-    /// POST `path` with its body: Some(answer) if this plugin owns the route.
+    /// Answers POST `path` with its body. Gives Some(answer) if this plugin owns the route.
     fn post(&self, _path: &str, _body: &str) -> Option<RouteResult> {
         None
     }
-    /// POST `path` with a binary body (the host sends /api/ingest/… here, unread as text and unlogged: audio from
-    /// the page, many a second): Some(answer) if this plugin owns the route.
+    /// Answers POST `path` with a binary body. Gives Some(answer) if this plugin owns the route.
+    /// The host sends /api/ingest/… here: audio from the page, many times each second. The host does not read it as
+    /// text and does not log it.
     fn post_bytes(&self, _path: &str, _body: &[u8]) -> Option<RouteResult> {
         None
     }
-    /// GET `path` upgraded to a WebSocket that sends (the host sends /api/egress/… here: audio to the page, XTM #83):
-    /// Some(the source of its messages) if this plugin owns the route, Some(Err) if it does but refuses.
+    /// Answers GET `path` upgraded to a WebSocket on which the Tap sends. The host sends /api/egress/… here: audio
+    /// to the page (XTM #83). Gives Some(the source of the messages) if this plugin owns the route, Some(Err) if it
+    /// owns the route but refuses.
     fn egress(&self, _path: &str, _query: &str) -> Option<Result<Box<dyn Egress>, String>> {
         None
     }
-    /// Before the port opens: what this plugin has to say at start-up (the diagnostics' banner).
+    /// Prints the start-up text of this plugin, before the port opens (the banner of the diagnostics).
     fn boot(&self) {}
-    /// `--check`: this plugin's own self-test. Ok(a line for the report, or "" for none), Err(why it failed).
+    /// Runs the self-test of this plugin for `--check`. Gives Ok(a line for the report, or "" for none) or
+    /// Err(the cause of the failure).
     fn check(&self) -> Result<String, String> {
         Ok(String::new())
     }
-    /// A POST that reports rather than changes (the pages' lamps as IS-07 tallies): not logged by the host.
+    /// Tells if a POST is a report, not a change (the lamps of the pages as IS-07 tallies). The host does not log it.
     fn quiet_post(&self, _path: &str, _body: &str) -> bool {
         false
     }
-    /// The HTTP endpoints this plugin answers (its own catalogue: `endpoints!()` writes it from the plugin's sources
-    /// at build time). NMOS IS-12, the diagnostics and /api/plugins read it; nobody reads another crate's sources.
+    /// Gives the HTTP endpoints that this plugin answers (its own catalogue: `endpoints!()` writes it from the
+    /// sources of the plugin at build time). NMOS IS-12, the diagnostics and /api/plugins read it. Thus no crate
+    /// reads the sources of a different crate.
     fn endpoints(&self) -> Vec<Endpoint> {
         Vec::new()
     }
-    /// The devices this plugin has made (a receiver, a cart player, a DA …), as it has them now.
+    /// Gives the devices that this plugin made (a receiver, a cart player, a DA …), in their current state.
     fn devices(&self) -> Vec<Device> {
         Vec::new()
     }
 }
 
-/// One message of an egress WebSocket.
+/// One message of an egress WebSocket. Why: an Egress source gives text, audio, or nothing yet.
 pub enum EgressMsg {
-    /// a text message (JSON: what follows)
+    /// A text message (JSON: what follows).
     Text(String),
-    /// a binary message (audio)
+    /// A binary message (audio).
     Binary(Vec<u8>),
-    /// nothing yet: the host looks at the socket and asks again
+    /// Nothing yet. The host looks at the socket and asks again.
     Idle,
 }
 
-/// The source of an egress WebSocket's messages (Plugin::egress); dropped when the page goes.
+/// The source of the messages of an egress WebSocket (Plugin::egress). The host drops it when the page closes.
+///
+/// Why: the host owns the socket, and the plugin owns the audio. This trait joins them.
 pub trait Egress: Send {
-    /// The next message, within ~50 ms (Idle when there is none yet); None: the stream is over.
+    /// Gives the next message, in approx. 50 ms (Idle when there is none yet). None: the stream is at its end.
     fn next(&mut self) -> Option<EgressMsg>;
 }
 
-/// One HTTP endpoint of a plugin.
+/// One HTTP endpoint of a plugin. Why: NMOS IS-12, the diagnostics and GET /api/plugins list them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Endpoint {
-    /// `/api/…` (a path ending in `/` is a prefix: `/api/receivers/` + an id)
+    /// `/api/…` (a path that ends in `/` is a prefix: `/api/receivers/` + an id)
     pub path: String,
     /// answers GET (reads: safe for a controller to poll)
     pub get: bool,
@@ -94,20 +107,22 @@ pub struct Endpoint {
 }
 
 impl Endpoint {
-    /// From a build-time catalogue row (path, get, post).
+    /// Makes the endpoints from the build-time catalogue rows (path, get, post). Why: the `endpoints!` macro calls it.
     pub fn of(rows: &[(&str, bool, bool)]) -> Vec<Endpoint> {
         rows.iter().map(|(p, g, po)| Endpoint { path: p.to_string(), get: *g, post: *po }).collect()
     }
 }
 
-/// One device a plugin made: its own instance, its own endpoints and flows.
+/// One device that a plugin made: its own instance, its own endpoints and flows.
+///
+/// Why: NMOS, the diagnostics and GET /api/plugins list each receiver, player and DA as a device.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Device {
-    /// stable id within the plugin (`rx1`, `pl400-3`, `da-2` …)
+    /// stable id in the plugin (`rx1`, `pl400-3`, `da-2` …)
     pub id: String,
     /// what a person reads (`RX 1`, `PL400 3`)
     pub label: String,
-    /// what it is (`receiver`, `player`, `distribution-amp`, `generator` …)
+    /// the type (`receiver`, `player`, `distribution-amp`, `generator` …)
     pub kind: String,
     /// on (running / enabled) or idle
     pub on: bool,
@@ -117,11 +132,12 @@ pub struct Device {
     pub reads: Vec<String>,
     /// the endpoints that control this one device (`/api/receivers` with `{"id":"rx1"}` → "/api/receivers#rx1")
     pub endpoints: Vec<String>,
-    /// anything else worth listing (its stream's group:port, its SAP name …)
+    /// other data for the list (the group:port of its stream, its SAP name …)
     pub extra: serde_json::Value,
 }
 
 impl Device {
+    /// Gives the device as JSON. Why: GET /api/plugins and the protocol plugins list it.
     pub fn json(&self) -> serde_json::Value {
         serde_json::json!({
             "id": self.id, "label": self.label, "kind": self.kind, "on": self.on,
@@ -130,8 +146,10 @@ impl Device {
     }
 }
 
-/// The plugin's endpoint catalogue, written at build time by `wbs_plugin_build::endpoints()` (the plugin crate's
-/// build.rs) from its own sources: `wbs_plugin::endpoints!()` inside `impl Plugin` gives `fn endpoints`.
+/// Gives `fn endpoints` inside `impl Plugin`: the endpoint catalogue of the plugin. `wbs_plugin_build::endpoints()`
+/// (in the build.rs of the plugin crate) writes the catalogue from the sources of the crate at build time.
+///
+/// Why: each plugin lists its endpoints with one line, and the list is always the same as the code.
 #[macro_export]
 macro_rules! endpoints {
     () => {
@@ -142,94 +160,4 @@ macro_rules! endpoints {
             $crate::Endpoint::of(&rows)
         }
     };
-}
-
-fn registry() -> &'static RwLock<Vec<&'static dyn Plugin>> {
-    static R: OnceLock<RwLock<Vec<&'static dyn Plugin>>> = OnceLock::new();
-    // the parameter registry's own routes (/api/params) first
-    R.get_or_init(|| RwLock::new(vec![&params::Params as &'static dyn Plugin]))
-}
-
-/// Plug an application in (the host does this for every application it is built with).
-pub fn register(p: &'static dyn Plugin) {
-    registry().write().unwrap_or_else(|e| e.into_inner()).push(p);
-}
-
-/// Every plugged-in application, in registration order.
-pub fn plugins() -> Vec<&'static dyn Plugin> {
-    registry().read().unwrap_or_else(|e| e.into_inner()).clone()
-}
-
-/// Start every plugin's background work.
-pub fn start_all() {
-    for p in plugins() {
-        p.start();
-        wbs_log::info("plugin", &format!("{} ready", p.name()));
-    }
-}
-
-/// The first plugin that owns GET `path`.
-pub fn route_get(path: &str, query: &str) -> Option<RouteResult> {
-    plugins().into_iter().find_map(|p| p.get(path, query))
-}
-
-/// The first plugin that owns POST `path`.
-pub fn route_post(path: &str, body: &str) -> Option<RouteResult> {
-    let r = plugins().into_iter().find_map(|p| p.post(path, body));
-    // the parameters this path sets are read again at once
-    if r.is_some() {
-        params::touched(path);
-    }
-    r
-}
-
-/// Every plugin's start-up words, before the port opens.
-pub fn boot_all() {
-    for p in plugins() {
-        p.boot();
-    }
-}
-
-/// `--check`: every plugin's self-test, in order. The lines to print, or the first failure (plugin name, why).
-pub fn check_all() -> Result<Vec<String>, (String, String)> {
-    let mut lines = Vec::new();
-    for p in plugins() {
-        match p.check() {
-            Ok(l) if l.is_empty() => {}
-            Ok(l) => lines.push(l),
-            Err(e) => return Err((p.name().to_string(), e)),
-        }
-    }
-    Ok(lines)
-}
-
-/// Is POST `path` a report some plugin keeps out of the log?
-pub fn quiet_post(path: &str, body: &str) -> bool {
-    plugins().into_iter().any(|p| p.quiet_post(path, body))
-}
-
-/// Every plugin, its endpoints and its devices: GET /api/plugins.
-pub fn catalogue() -> serde_json::Value {
-    serde_json::Value::Array(
-        plugins()
-            .into_iter()
-            .map(|p| {
-                serde_json::json!({
-                    "name": p.name(),
-                    "endpoints": p.endpoints().iter().map(|e| serde_json::json!({"path": e.path, "get": e.get, "post": e.post})).collect::<Vec<_>>(),
-                    "devices": p.devices().iter().map(Device::json).collect::<Vec<_>>(),
-                })
-            })
-            .collect(),
-    )
-}
-
-/// The first plugin that owns egress `path` (/api/egress/…, a WebSocket the host sends on).
-pub fn route_egress(path: &str, query: &str) -> Option<Result<Box<dyn Egress>, String>> {
-    plugins().into_iter().find_map(|p| p.egress(path, query))
-}
-
-/// The first plugin that owns binary POST `path` (/api/ingest/…).
-pub fn route_post_bytes(path: &str, body: &[u8]) -> Option<RouteResult> {
-    plugins().into_iter().find_map(|p| p.post_bytes(path, body))
 }

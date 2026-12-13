@@ -1,18 +1,23 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The modularity rule, checked on every `cargo test`: nothing depends on anything but the shell and the shell
-//! libraries. A plugin crate (it has a `plug()`: an app or a module) depends only on library crates (the plugin
-//! contract, utils/*, the generators, a module's own core library), never on another plugin; a library depends only
-//! on libraries. The host alone takes the plugins in (its build.rs plugs every one its Cargo.toml lists). And no
-//! build script reads another crate's sources.
+//! The modularity rule. Each `cargo test` checks it: a crate depends only on the shell and the shell libraries.
+//!
+//! - A plugin crate (it has a `plug()`: an app or a module) depends only on library crates: the plugin contract,
+//!   utils/*, the generators, or the module's own core library. It never depends on another plugin.
+//! - A library depends only on libraries.
+//! - Only the host takes in the plugins. Its build.rs plugs in each plugin that its Cargo.toml lists.
+//! - No build script reads the sources of a different crate.
+//!
+//! Why: DOCUMENTATION.md section 4. A module repository must stand alone.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+/// Gives the workspace root. Why: all checks read the manifests from it.
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
 }
 
-/// workspace dependency name → its path (path dependencies only).
+/// Gives the map of workspace dependency name → folder (path dependencies only). Why: each check walks all crates.
 fn crates() -> BTreeMap<String, PathBuf> {
     let ws = std::fs::read_to_string(root().join("Cargo.toml")).unwrap();
     let mut m = BTreeMap::new();
@@ -30,6 +35,7 @@ fn crates() -> BTreeMap<String, PathBuf> {
     m
 }
 
+/// Tells if the crate in `dir` is a plugin (its lib has a `plug()`). Why: the rule is different for plugins and libraries.
 fn is_plugin(dir: &Path) -> bool {
     let toml = std::fs::read_to_string(dir.join("Cargo.toml")).unwrap_or_default();
     let lib = toml
@@ -42,7 +48,8 @@ fn is_plugin(dir: &Path) -> bool {
     src.contains("pub fn plug()") || src.contains("pub use plugin::plug;") || src.contains("pub use crate::plugin::plug;")
 }
 
-/// The wbs-* crates `dir`'s Cargo.toml depends on: to build, to test or in its build step.
+/// Gives the wbs-* crates that the Cargo.toml in `dir` depends on: to build, to test or in its build step.
+/// Why: a plugin dependency in any of these sections breaks the rule.
 fn deps(dir: &Path) -> Vec<String> {
     let toml = std::fs::read_to_string(dir.join("Cargo.toml")).unwrap_or_default();
     let mut out = Vec::new();
@@ -62,11 +69,14 @@ fn deps(dir: &Path) -> Vec<String> {
     out
 }
 
-/// The one exception (user, 2026-12-12: "Allow IS-07/IS-12"): the control protocols that re-serve the console's NMOS
-/// trees read them from the plugins that keep them. Ember+ and SNMP mirror the IS-12 device tree, SNMP the IS-07
-/// tallies; they add no state of their own to those trees.
+/// The one exception (user, 2026-12-12: "Allow IS-07/IS-12"). The control protocols that serve the console's NMOS
+/// trees again read the trees from the plugins that keep them.
+///
+/// Why: Ember+ and SNMP mirror the IS-12 device tree. SNMP also mirrors the IS-07 tallies. They add no state of
+/// their own to those trees.
 const MIRRORS: &[(&str, &str)] = &[("wbs-ember", "wbs-is12"), ("wbs-snmp", "wbs-is12"), ("wbs-snmp", "wbs-is07")];
 
+/// Fails when a crate depends on a plugin (except MIRRORS). Why: a plugin must not depend on another plugin.
 #[test]
 fn plugins_depend_only_on_the_shell_and_its_libraries() {
     let all = crates();
@@ -88,12 +98,13 @@ fn plugins_depend_only_on_the_shell_and_its_libraries() {
     assert!(bad.is_empty(), "modularity: only the shell and its libraries may be depended on:\n  {}", bad.join("\n  "));
 }
 
+/// Fails when a host source file names a plugin crate. Why: the host takes in plugins only through its Cargo.toml.
 #[test]
 fn the_host_names_no_plugin_in_its_source() {
     let all = crates();
     let plugins: Vec<String> = all.iter().filter(|(_, d)| is_plugin(d)).map(|(n, _)| n.replace('-', "_")).collect();
     let mut bad = Vec::new();
-    for f in ["main.rs", "http.rs", "server.rs", "guard.rs"] {
+    for f in ["main.rs", "http.rs", "server.rs", "guard.rs", "site.rs", "panels.rs", "sockets.rs", "stream.rs"] {
         let src = std::fs::read_to_string(root().join("host/src").join(f)).unwrap_or_default();
         for p in &plugins {
             if src.contains(&format!("{p}::")) || src.contains(&format!("use {p}")) {
@@ -104,6 +115,7 @@ fn the_host_names_no_plugin_in_its_source() {
     assert!(bad.is_empty(), "the host takes plugins in only through its Cargo.toml (build.rs):\n  {}", bad.join("\n  "));
 }
 
+/// Fails when a build.rs reads a path outside its own crate. Why: a module repository must build alone.
 #[test]
 fn no_build_script_reads_another_crate() {
     let mut bad = Vec::new();
@@ -113,7 +125,7 @@ fn no_build_script_reads_another_crate() {
             bad.push(dir.display().to_string());
         }
     }
-    // the host's build.rs reads the workspace manifest and each dependency's lib.rs to find plug(): that is its job
+    // The host's build.rs reads the workspace manifest and the lib.rs of each dependency to find plug(). That is its job.
     bad.retain(|d| !d.ends_with("/host"));
     assert!(bad.is_empty(), "a build step reads only its own crate:\n  {}", bad.join("\n  "));
 }

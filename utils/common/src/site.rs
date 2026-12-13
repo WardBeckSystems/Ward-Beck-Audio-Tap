@@ -1,7 +1,10 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The site: an XTM `dist/` the Tap serves on its own port ("Tap with benefits", docs/INSTALL-PROFILES.md §1, Tap #2).
+//! The site: an XTM `dist/` that the Tap serves on its own port ("Tap with benefits", docs/INSTALL-PROFILES.md §1,
+//! Tap #2).
 //!
-//! Where it is, first found wins (a folder counts only when it holds `index.html`):
+//! Why a separate file: to find the site is one job. The host (main.rs, http.rs) and the status routes use it.
+//!
+//! The lookup order is below. The first folder found wins. A folder counts only when it holds `index.html`.
 //!
 //! 1. `--site <dir>` (or `--site=<dir>`)
 //! 2. `WBS_SITE`, then its old name `WBS_XTM_DIR`
@@ -10,28 +13,29 @@
 //! 5. `xtm/` beside the binary (the old name)
 //! 6. the data folder's `site/`: Linux `${XDG_DATA_HOME:-~/.local/share}/ward-beck-audio-tap/site`, macOS
 //!    `~/Library/Application Support/Ward-Beck/Audio Tap/site`, Windows `%LOCALAPPDATA%\Ward-Beck\Audio Tap\site`
-//!    (the Linux binary sits in `~/.local/bin`, where a `site/` does not belong)
+//!    (the Linux binary is in `~/.local/bin`, which is not a place for a `site/`)
 //!
-//! `off` from the flag, the environment or the file wins over everything: no site, `/` is the Tap page.
+//! `off` from the flag, the environment or the file wins over all: no site, and `/` is the Tap page.
 //!
-//! The site's `site-version.json` ({xtm_version, xtm_commit, built}, written by the release's `site` job) is read once
-//! at start, so `/api/status` and `/api/version` can say which XTM this Tap carries.
+//! The Tap reads `site-version.json` of the site ({xtm_version, xtm_commit, built}, written by the `site` job of the
+//! release) one time at start. Thus `/api/status` and `/api/version` can tell which XTM this Tap has.
 
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+/// The result of the lookup. Why: the host serves the folder, or the Tap page.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Site {
-    /// switched off on purpose
+    /// switched off by the user
     Off,
     /// found: the folder and the step that found it ("flag", "env", "file", "beside", "beside-xtm", "data")
     Dir { path: PathBuf, source: &'static str },
-    /// nowhere
+    /// not found
     None,
 }
 
-/// The environment variables the lookup reads (passed in, so tests need not set them).
+/// The environment variables that the lookup reads. Why: the caller gives them, so that the tests need not set them.
 #[derive(Clone, Debug, Default)]
 pub struct Env {
     pub site: Option<String>,
@@ -39,21 +43,24 @@ pub struct Env {
 }
 
 impl Env {
+    /// Reads WBS_SITE and WBS_XTM_DIR (an empty value is None). Why: the real lookup uses the process environment.
     pub fn from_process() -> Env {
         let get = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
         Env { site: get("WBS_SITE"), xtm_dir: get("WBS_XTM_DIR") }
     }
 }
 
+/// Tells if a value switches the site off ("off", "none", "no", "0"). Why: each source can turn the site off.
 fn is_off(v: &str) -> bool {
     matches!(v.trim().to_ascii_lowercase().as_str(), "off" | "none" | "no" | "0")
 }
 
+/// Tells if `d` holds index.html. Why: a folder without it is not a site.
 fn has_index(d: &Path) -> bool {
     d.join("index.html").is_file()
 }
 
-/// The lookup (see the module docs).
+/// Runs the lookup (see the module docs). Why: `find` calls it with the real values, and the tests with their own.
 pub fn resolve(arg: Option<&str>, env: &Env, cfg: Option<&str>, exe_dir: &Path, data_dir: &Path) -> Site {
     let named: [(Option<&str>, &'static str); 4] =
         [(arg, "flag"), (env.site.as_deref(), "env"), (env.xtm_dir.as_deref(), "env"), (cfg, "file")];
@@ -72,7 +79,8 @@ pub fn resolve(arg: Option<&str>, env: &Env, cfg: Option<&str>, exe_dir: &Path, 
     Site::None
 }
 
-/// This OS's data folder for the Tap (the site an installer puts there lives in its `site/`).
+/// Gives the data folder of the Tap for this OS. An installer puts the site in its `site/`.
+/// Why: the last step of the lookup.
 pub fn data_dir() -> PathBuf {
     let home = || std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
     if cfg!(target_os = "windows") {
@@ -84,7 +92,7 @@ pub fn data_dir() -> PathBuf {
     }
 }
 
-/// `site-version.json`: which XTM build the site is.
+/// The content of `site-version.json`: the XTM build of the site. Why: the status routes show it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Version {
     pub xtm_version: Option<String>,
@@ -92,7 +100,7 @@ pub struct Version {
     pub built: Option<String>,
 }
 
-/// Parse `site-version.json`'s text: None when it is not a JSON object.
+/// Parses the text of `site-version.json`. None when it is not a JSON object. Why: read_version and the tests use it.
 pub fn parse_version(text: &str) -> Option<Version> {
     let v: Value = serde_json::from_str(text).ok()?;
     let o = v.as_object()?;
@@ -100,18 +108,21 @@ pub fn parse_version(text: &str) -> Option<Version> {
     Some(Version { xtm_version: s("xtm_version"), xtm_commit: s("xtm_commit"), built: s("built") })
 }
 
-/// The site's `site-version.json`, or None (missing or malformed).
+/// Reads `site-version.json` of the site, or None (missing or malformed). Why: the start reads it one time.
 pub fn read_version(dir: &Path) -> Option<Version> {
     parse_version(&std::fs::read_to_string(dir.join("site-version.json")).ok()?)
 }
 
+/// The site and its version, found one time. Why: all getters read it.
 struct Found {
     site: Site,
     version: Option<Version>,
 }
 
+/// The result of the one lookup. Why: the site does not change while the Tap runs.
 static FOUND: OnceLock<Found> = OnceLock::new();
 
+/// Runs the lookup with the command line, the environment, tap.json and the folders. Why: init and found call it.
 fn find(args: &[String]) -> Found {
     let exe_dir = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)).unwrap_or_default();
     let cfg = crate::profile::config().site;
@@ -123,7 +134,8 @@ fn find(args: &[String]) -> Found {
     Found { site, version }
 }
 
-/// Look once, at start (main, after profile::init).
+/// Finds the site one time, at start (main, after profile::init), and logs the result.
+/// Why: `--site` is only on the command line, so main must give the args.
 pub fn init(args: &[String]) {
     let f = FOUND.get_or_init(|| find(args));
     match &f.site {
@@ -133,15 +145,17 @@ pub fn init(args: &[String]) {
     }
 }
 
+/// Gives the result. Without init, it looks without args. Why: tests and tools can call the getters.
 fn found() -> &'static Found {
     FOUND.get_or_init(|| find(&[]))
 }
 
+/// Gives the result of the lookup. Why: the status routes tell off, none, or the folder.
 pub fn site() -> &'static Site {
     &found().site
 }
 
-/// The site's folder, if there is one.
+/// Gives the folder of the site, if there is one. Why: http.rs serves the files from it.
 pub fn current() -> Option<&'static Path> {
     match &found().site {
         Site::Dir { path, .. } => Some(path.as_path()),
@@ -149,11 +163,13 @@ pub fn current() -> Option<&'static Path> {
     }
 }
 
+/// Gives the version of the site, if known. Why: /api/version shows it.
 pub fn version() -> Option<&'static Version> {
     found().version.as_ref()
 }
 
-/// {dir, source, xtm_version, xtm_commit, built}, or null with no site (/api/status, /api/diagnostics, /api/version).
+/// Gives {dir, source, xtm_version, xtm_commit, built}, or null with no site.
+/// Why: /api/status, /api/diagnostics and /api/version show it.
 pub fn json() -> Value {
     match &found().site {
         Site::Dir { path, source } => {
@@ -168,21 +184,24 @@ pub fn json() -> Value {
 mod tests {
     use super::*;
 
+    /// A temporary folder tree. The drop removes it.
     struct Tree(PathBuf);
     impl Tree {
+        /// Makes an empty tree for the test `tag`.
         fn new(tag: &str) -> Tree {
             let d = std::env::temp_dir().join(format!("wbs-site-test-{tag}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&d);
             std::fs::create_dir_all(&d).unwrap();
             Tree(d)
         }
-        /// a folder with index.html
+        /// Makes a folder with index.html.
         fn site(&self, rel: &str) -> String {
             let d = self.0.join(rel);
             std::fs::create_dir_all(&d).unwrap();
             std::fs::write(d.join("index.html"), "<div id=app>").unwrap();
             d.display().to_string()
         }
+        /// Makes an empty folder.
         fn empty(&self, rel: &str) -> String {
             let d = self.0.join(rel);
             std::fs::create_dir_all(&d).unwrap();
@@ -195,6 +214,7 @@ mod tests {
         }
     }
 
+    /// Gives the source name of a result.
     fn src(s: &Site) -> &'static str {
         match s {
             Site::Dir { source, .. } => source,

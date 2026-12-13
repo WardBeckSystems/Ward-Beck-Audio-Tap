@@ -1,7 +1,10 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The install profile (docs/INSTALL-PROFILES.md §2, Tap #6): what this Tap may do on the network.
+//! The install profile (docs/INSTALL-PROFILES.md §2, Tap #6): what this Tap can do on the network.
 //!
-//! One profile of four, each a set of gates:
+//! Why a separate file: the profile is one job. main.rs, the host and each plugin that receives, transmits or
+//! announces read its gates. The UPSTREAM lamp is in profile/upstream.rs.
+//!
+//! There are four profiles. Each profile is a set of gates:
 //!
 //! | gate          | listen | local | full | lab |
 //! |---------------|--------|-------|------|-----|
@@ -12,24 +15,28 @@
 //! | panel_fetch   | yes    | no    | yes  | yes |
 //! | docker_extras | no     | no    | no   | yes |
 //!
-//! `loopback_only` forces the bind to 127.0.0.1 whatever WBS_BIND says (Local only). Listen binds 127.0.0.1 by
-//! default like every profile; a container may still set WBS_BIND.
+//! `loopback_only` forces the bind to 127.0.0.1, for all values of WBS_BIND (Local only). Listen binds 127.0.0.1 by
+//! default, as all profiles do. A container can still set WBS_BIND.
 //!
-//! Where it comes from, first found wins: `--profile <p>` > `WBS_PROFILE` > `profile` in `tap.json` > `full`. A bad
-//! value is logged and the next source is asked. `overrides.announce` / `overrides.transmit` in `tap.json` apply after
-//! the table. The existing `WBS_*` switches of each item (`WBS_AES67_SAP=0`, `WBS_DISCOVERY_LIVE=1` …) stay final.
+//! The source order (the first found wins): `--profile <p>` > `WBS_PROFILE` > `profile` in `tap.json` > `full`. The
+//! Tap logs a bad value and asks the next source. `overrides.announce` / `overrides.transmit` in `tap.json` apply
+//! after the table. The `WBS_*` switches of each item (`WBS_AES67_SAP=0`, `WBS_DISCOVERY_LIVE=1` …) stay final.
 //!
 //! `tap.json` (`config_path()`): Linux `${XDG_CONFIG_HOME:-~/.config}/ward-beck-audio-tap/`, macOS
-//! `~/Library/Application Support/Ward-Beck Audio Tap/`, Windows `%APPDATA%\Ward-Beck Audio Tap\`; `WBS_CONFIG`
-//! names another file (tests, Docker).
+//! `~/Library/Application Support/Ward-Beck Audio Tap/`, Windows `%APPDATA%\Ward-Beck Audio Tap\`. `WBS_CONFIG`
+//! names a different file (tests, Docker).
 //!
-//! The live state: `init(args)` once in main, then `current()`, `gates()`, `set()` (saves `tap.json` and tells the
-//! watchers registered with `on_change`, so transmitters and announcers stop at once).
+//! The live state: `init(args)` one time in main, then `current()`, `gates()`, `set()`. `set()` saves `tap.json` and
+//! tells the watchers registered with `on_change`, so that transmitters and announcers stop at once.
 
 use serde_json::{json, Map, Value};
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock, RwLock};
 
+mod upstream;
+pub use upstream::{heard_self, upstream, upstream_of, UPSTREAM_WINDOW_S};
+
+/// The four install profiles. Why: the installer and the user pick one; the gates follow from it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Profile {
     Listen,
@@ -39,8 +46,10 @@ pub enum Profile {
 }
 
 impl Profile {
+    /// All profiles, in the order of the table. Why: parse and /api/profile list them.
     pub const ALL: [Profile; 4] = [Profile::Listen, Profile::Local, Profile::Full, Profile::Lab];
 
+    /// Gives the name of the profile ("listen" …). Why: the JSON, tap.json and the log use it.
     pub fn name(self) -> &'static str {
         match self {
             Profile::Listen => "listen",
@@ -50,31 +59,32 @@ impl Profile {
         }
     }
 
-    /// "listen", "Listen ", "LOCAL" …; None for anything else.
+    /// Parses "listen", "Listen ", "LOCAL" … Gives None for other text. Why: the flag, the environment and the file.
     pub fn parse(s: &str) -> Option<Profile> {
         let s = s.trim().to_ascii_lowercase();
         Profile::ALL.into_iter().find(|p| p.name() == s)
     }
 }
 
-/// What a profile allows.
+/// The gates: what a profile allows. Why: each plugin asks one gate before it acts on the network.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Gates {
     /// join multicast: AoIP/AES67 rx, SAP listen, mDNS browse, PTP sniff
     pub receive: bool,
-    /// put media on the wire: AES67 / ipMXL / DIST / batch / arpeggio / ANC
+    /// send media on the network: AES67 / ipMXL / DIST / batch / arpeggio / ANC
     pub transmit: bool,
-    /// tell the network: SAP send, RAVENNA/NMOS mDNS, RTSP 9010/9011, IS-07 :9013 / IS-12 :9014, toolkit registry
+    /// announce on the network: SAP send, RAVENNA/NMOS mDNS, RTSP 9010/9011, IS-07 :9013 / IS-12 :9014, toolkit registry
     pub announce: bool,
-    /// bind 127.0.0.1 whatever WBS_BIND says
+    /// bind 127.0.0.1, for all values of WBS_BIND
     pub loopback_only: bool,
-    /// panel ports may fetch the XTM from the web when there is no site
+    /// panel ports can fetch the XTM from the web when there is no site
     pub panel_fetch: bool,
     /// start the lab's Docker extras (NMOS toolkit, CBC stack)
     pub docker_extras: bool,
 }
 
 impl Gates {
+    /// Gives the gates as JSON. Why: /api/profile and /api/status show them.
     pub fn json(&self) -> Value {
         json!({
             "receive": self.receive, "transmit": self.transmit, "announce": self.announce,
@@ -83,7 +93,7 @@ impl Gates {
     }
 }
 
-/// The table of docs/INSTALL-PROFILES.md §2.
+/// Gives the gates of profile `p`: the table of docs/INSTALL-PROFILES.md §2. Why: the one source of the table.
 pub fn table(p: Profile) -> Gates {
     let (receive, transmit, announce, loopback_only, panel_fetch, docker_extras) = match p {
         Profile::Listen => (true, false, false, false, true, false),
@@ -94,18 +104,19 @@ pub fn table(p: Profile) -> Gates {
     Gates { receive, transmit, announce, loopback_only, panel_fetch, docker_extras }
 }
 
-/// Where the profile came from.
+/// The source of the profile. Why: the log and /api/profile show it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
     Flag,
     Env,
     File,
     Default,
-    /// set while running (POST /api/profile); also saved to the file
+    /// set while the Tap runs (POST /api/profile); also saved to the file
     Live,
 }
 
 impl Source {
+    /// Gives the name of the source ("flag" …). Why: the JSON and the log use it.
     pub fn name(self) -> &'static str {
         match self {
             Source::Flag => "flag",
@@ -117,7 +128,7 @@ impl Source {
     }
 }
 
-/// Per-item overrides in `tap.json` (null = the table decides).
+/// The overrides of single gates in `tap.json` (null = the table decides). Why: a plant can open or close one gate.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Overrides {
     pub announce: Option<bool>,
@@ -125,7 +136,9 @@ pub struct Overrides {
 }
 
 /// `tap.json`: { "profile": "full", "test_mode": false, "site": null, "overrides": { "announce": null, "transmit": null } }.
-/// Unknown keys are kept as they were when the file is written again.
+/// When the Tap writes the file again, it keeps unknown keys as they were.
+///
+/// Why: the installers and the user keep the settings of the Tap in this one file.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Config {
     pub profile: Option<String>,
@@ -136,6 +149,7 @@ pub struct Config {
 }
 
 impl Config {
+    /// Reads a config from JSON. Missing keys get the defaults. Why: load and the tests use it.
     pub fn from_json(v: &Value) -> Config {
         let o = v.as_object().cloned().unwrap_or_default();
         let ov = &v["overrides"];
@@ -148,6 +162,7 @@ impl Config {
         }
     }
 
+    /// Gives the config as JSON, with the unknown keys. Why: save writes it.
     pub fn to_json(&self) -> Value {
         let mut m = self.rest.clone();
         m.insert("profile".into(), json!(self.profile));
@@ -157,7 +172,7 @@ impl Config {
         Value::Object(m)
     }
 
-    /// The file, or the defaults when it is missing or not JSON (logged).
+    /// Reads the file, or gives the defaults when it is missing or not JSON (logged). Why: the start reads tap.json.
     pub fn load(path: &std::path::Path) -> Config {
         match std::fs::read_to_string(path) {
             Ok(t) => match serde_json::from_str::<Value>(&t) {
@@ -171,7 +186,7 @@ impl Config {
         }
     }
 
-    /// Write atomically: `<file>.tmp`, then rename over the file.
+    /// Writes the file atomically: `<file>.tmp`, then a rename over the file. Why: a crash must not leave half a file.
     pub fn save(&self, path: &std::path::Path) -> Result<(), String> {
         if let Some(d) = path.parent() {
             std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
@@ -183,12 +198,13 @@ impl Config {
     }
 }
 
-/// The table, then the overrides.
+/// Applies the overrides to the gates of the table. Why: the gates in force are the table, then the overrides.
 pub fn apply(g: Gates, o: &Overrides) -> Gates {
     Gates { announce: o.announce.unwrap_or(g.announce), transmit: o.transmit.unwrap_or(g.transmit), ..g }
 }
 
-/// `--profile` > `WBS_PROFILE` > the file > `full`. A value that names no profile is logged and passed over.
+/// Picks the profile: `--profile` > `WBS_PROFILE` > the file > `full`. The function logs a value that names no
+/// profile and goes to the next source. Why: the start of the Tap and the tests use the same order.
 pub fn resolve(flag: Option<&str>, env: Option<&str>, file: Option<&str>) -> (Profile, Source) {
     for (v, src) in [(flag, Source::Flag), (env, Source::Env), (file, Source::File)] {
         let Some(v) = v else { continue };
@@ -200,7 +216,7 @@ pub fn resolve(flag: Option<&str>, env: Option<&str>, file: Option<&str>) -> (Pr
     (Profile::Full, Source::Default)
 }
 
-/// `--profile X` or `--profile=X`.
+/// Gives the value of a flag: `--profile X` or `--profile=X`. Why: `--profile` and `--site` have both forms.
 pub fn flag_value<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
     let eq = format!("{name}=");
     args.iter().enumerate().find_map(|(i, a)| {
@@ -212,7 +228,7 @@ pub fn flag_value<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
     })
 }
 
-/// `tap.json`'s folder on this OS (WBS_CONFIG names the file itself).
+/// Gives the path of `tap.json` on this OS (WBS_CONFIG names the file itself). Why: load and save use it.
 pub fn config_path() -> PathBuf {
     if let Some(p) = std::env::var_os("WBS_CONFIG").filter(|p| !p.is_empty()) {
         return PathBuf::from(p);
@@ -228,6 +244,7 @@ pub fn config_path() -> PathBuf {
     dir.join("tap.json")
 }
 
+/// The live state: the profile, its source, the config and the path of the file. Why: one lock holds it.
 struct Live {
     profile: Profile,
     source: Source,
@@ -235,11 +252,13 @@ struct Live {
     path: PathBuf,
 }
 
+/// Gives the live state. Without init, it loads without args. Why: tests and tools can read the gates.
 fn live() -> &'static RwLock<Live> {
     static L: OnceLock<RwLock<Live>> = OnceLock::new();
     L.get_or_init(|| RwLock::new(load_live(&[])))
 }
 
+/// Loads the live state from the args, the environment and tap.json. Why: init and live call it.
 fn load_live(args: &[String]) -> Live {
     let path = config_path();
     let config = Config::load(&path);
@@ -248,60 +267,73 @@ fn load_live(args: &[String]) -> Live {
     Live { profile, source, config, path }
 }
 
-/// Read the flag, the environment and `tap.json` (main, before the plugins start).
+/// Reads the flag, the environment and `tap.json`, and logs the result (main, before the plugins start).
+/// Why: the plugins read the gates when they start.
 pub fn init(args: &[String]) {
     let l = load_live(args);
     wbs_log::info("profile", &format!("profile {} (from {}), config {}", l.profile.name(), l.source.name(), l.path.display()));
     *live().write().unwrap_or_else(|e| e.into_inner()) = l;
 }
 
+/// Reads the live state under the lock. Why: the getters below use it.
 fn read<T>(f: impl FnOnce(&Live) -> T) -> T {
     f(&live().read().unwrap_or_else(|e| e.into_inner()))
 }
 
+/// Gives the current profile. Why: the messages and the JSON name it.
 pub fn current() -> Profile {
     read(|l| l.profile)
 }
 
+/// Gives the source of the current profile. Why: /api/profile shows it.
 pub fn source() -> Source {
     read(|l| l.source)
 }
 
-/// The table for the current profile, then `tap.json`'s overrides.
+/// Gives the gates in force: the table of the current profile, then the overrides of `tap.json`.
+/// Why: each plugin asks it before it acts on the network.
 pub fn gates() -> Gates {
     read(|l| apply(table(l.profile), &l.config.overrides))
 }
 
+/// Gives a copy of the config. Why: site.rs reads `site` from it.
 pub fn config() -> Config {
     read(|l| l.config.clone())
 }
 
+/// Gives the path of tap.json. Why: the status pages show it.
 pub fn path() -> PathBuf {
     read(|l| l.path.clone())
 }
 
+/// Tells if TEST MODE is on. Why: the plugins of #11 read it.
 pub fn test_mode() -> bool {
     read(|l| l.config.test_mode)
 }
 
+/// A function that the Tap calls with (old, new) gates after a live change. Why: see on_change.
 type Watcher = Box<dyn Fn(&Gates, &Gates) + Send + Sync>;
 
+/// Gives the registered watchers. Why: set and set_unsaved call them.
 fn watchers() -> &'static Mutex<Vec<Watcher>> {
     static W: OnceLock<Mutex<Vec<Watcher>>> = OnceLock::new();
     W.get_or_init(Default::default)
 }
 
-/// Call `f(old, new)` after every live change of the gates (transmitters stop, announcers say goodbye …).
+/// Registers `f(old, new)`, which the Tap calls after each live change of the gates.
+/// Why: transmitters stop and announcers send their goodbye at once.
 pub fn on_change(f: impl Fn(&Gates, &Gates) + Send + Sync + 'static) {
     watchers().lock().unwrap_or_else(|e| e.into_inner()).push(Box::new(f));
 }
 
-/// A change between these gates needs the Tap started again (the bind address) or the installer (the firewall).
+/// Tells if a change between these gates needs a restart of the Tap (the bind address) or the installer (the firewall).
+/// Why: POST /api/profile tells the user.
 pub fn restart_needed(old: &Gates, new: &Gates) -> bool {
     old.loopback_only != new.loopback_only || old.receive != new.receive
 }
 
-/// Switch the profile live: saved to `tap.json` and the watchers told. Ok(restart needed).
+/// Switches the profile live: it saves `tap.json` and tells the watchers. Gives Ok(restart needed).
+/// Why: POST /api/profile changes the profile without a restart.
 pub fn set(p: Profile) -> Result<bool, String> {
     let (old, new, cfg, path) = {
         let mut l = live().write().unwrap_or_else(|e| e.into_inner());
@@ -321,7 +353,8 @@ pub fn set(p: Profile) -> Result<bool, String> {
     Ok(restart_needed(&old, &new))
 }
 
-/// Switch the profile in this process only, nothing saved, the watchers told (unit tests of the gated plugins).
+/// Switches the profile in this process only. It saves nothing, and tells the watchers.
+/// Why: the unit tests of the gated plugins.
 pub fn set_unsaved(p: Profile) {
     let (old, new) = {
         let mut l = live().write().unwrap_or_else(|e| e.into_inner());
@@ -337,7 +370,7 @@ pub fn set_unsaved(p: Profile) {
     }
 }
 
-/// TEST MODE (#11 builds on it): kept in `tap.json`.
+/// Sets TEST MODE (#11 builds on it) and saves it in `tap.json`. Why: the setting stays after a restart.
 pub fn set_test_mode(on: bool) -> Result<(), String> {
     let (cfg, path) = {
         let mut l = live().write().unwrap_or_else(|e| e.into_inner());
@@ -347,7 +380,7 @@ pub fn set_test_mode(on: bool) -> Result<(), String> {
     cfg.save(&path)
 }
 
-/// Why a transmitter may not start now, or None when it may.
+/// Gives the reason why a transmitter cannot start now, or None when it can. Why: each transmitter asks it.
 pub fn refuse_transmit() -> Option<String> {
     if gates().transmit {
         None
@@ -356,23 +389,28 @@ pub fn refuse_transmit() -> Option<String> {
     }
 }
 
-/// May the Tap announce itself (SAP, mDNS, RTSP, NMOS nodes)? The profile's gate (with the override); WBS_DRY_RUN
-/// keeps a test Tap quiet as before; `escape` (WBS_DISCOVERY_LIVE, WBS_IS07_LIVE …) =1 is final and lets it speak.
+/// Tells if the Tap can announce itself (SAP, mDNS, RTSP, NMOS nodes).
+///
+/// - The gate of the profile (with the override) decides first.
+/// - WBS_DRY_RUN keeps a test Tap quiet, as before.
+/// - `escape` (WBS_DISCOVERY_LIVE, WBS_IS07_LIVE …) =1 is final and allows the announcement.
+///
+/// Why: each announcer asks it with its own escape.
 pub fn announce_with(escape: Option<&str>) -> bool {
     announce_rule(gates().announce, crate::dry_run(), escape.and_then(|k| std::env::var(k).ok()).as_deref() == Some("1"))
 }
 
-/// announce_with() with no module escape.
+/// Tells if the Tap can announce, as announce_with() with no escape. Why: the announcers without an escape.
 pub fn announce() -> bool {
     announce_with(None)
 }
 
-/// The rule behind announce_with: an escape is final, else the gate and not a dry run.
+/// The rule of announce_with: an escape is final, else the gate and not a dry run. Why: the tests check the rule alone.
 pub fn announce_rule(gate: bool, dry_run: bool, escape: bool) -> bool {
     escape || (gate && !dry_run)
 }
 
-/// Why the Tap stays quiet now, or None (for the status pages).
+/// Gives the reason why the Tap does not announce now, or None. Why: the status pages and the UPSTREAM lamp show it.
 pub fn quiet_reason() -> Option<String> {
     if !gates().announce {
         Some(format!("profile {}: no announcements", current().name()))
@@ -383,56 +421,7 @@ pub fn quiet_reason() -> Option<String> {
     }
 }
 
-// ── UPSTREAM: the Tap hears itself (owner, 2026-12-11: "hear itself and filter itself out. hearing itself green
-// lights upstream") ──
-
-/// Two SAP intervals (30 s each) and a little: one lost announcement is forgiven.
-pub const UPSTREAM_WINDOW_S: f64 = 65.0;
-
-fn heard() -> &'static Mutex<Vec<(&'static str, std::time::Instant)>> {
-    static H: OnceLock<Mutex<Vec<(&'static str, std::time::Instant)>>> = OnceLock::new();
-    H.get_or_init(Default::default)
-}
-
-/// The Tap heard its own announcement come back ("sap", "ravenna", "nmos"): the network path works. The listener
-/// that heard it keeps it out of its list of what is out there.
-pub fn heard_self(kind: &'static str) {
-    let mut h = heard().lock().unwrap_or_else(|e| e.into_inner());
-    let now = std::time::Instant::now();
-    match h.iter_mut().find(|(k, _)| *k == kind) {
-        Some(e) => e.1 = now,
-        None => h.push((kind, now)),
-    }
-}
-
-/// The UPSTREAM lamp from what was heard: (kind, seconds ago) of each kind, the announcing state and its reason.
-pub fn upstream_of(heard: &[(&str, f64)], announcing: bool, quiet: Option<String>) -> Value {
-    let fresh = heard.iter().filter(|(_, age)| *age <= UPSTREAM_WINDOW_S).min_by(|a, b| a.1.total_cmp(&b.1));
-    let lit = fresh.is_some();
-    let reason = if lit {
-        None
-    } else if !announcing {
-        Some(format!("{}: nothing announced, nothing to hear back", quiet.unwrap_or_else(|| "quiet".into())))
-    } else {
-        match heard.iter().map(|(_, a)| *a).reduce(f64::min) {
-            Some(age) => Some(format!("own announcement not heard back for {age:.0} s")),
-            None => Some("own announcement not heard back yet".into()),
-        }
-    };
-    let mut by_kind = Map::new();
-    for (k, age) in heard {
-        by_kind.insert((*k).into(), json!((age * 10.0).round() / 10.0));
-    }
-    json!({"lit": lit, "by": fresh.map(|(k, _)| *k), "heard_s_ago": by_kind, "reason": reason, "window_s": UPSTREAM_WINDOW_S})
-}
-
-/// GET: {lit, by, heard_s_ago: {sap, ravenna, nmos}, reason}: green when the Tap heard itself lately.
-pub fn upstream() -> Value {
-    let h: Vec<(&str, f64)> = heard().lock().unwrap_or_else(|e| e.into_inner()).iter().map(|(k, t)| (*k, t.elapsed().as_secs_f64())).collect();
-    upstream_of(&h, announce(), quiet_reason())
-}
-
-/// {name, source, gates, upstream}: what /api/status and /api/diagnostics show.
+/// Gives {name, source, gates, upstream}. Why: /api/status and /api/diagnostics show it.
 pub fn summary() -> Value {
     let mut v = read(|l| json!({"name": l.profile.name(), "source": l.source.name(), "gates": apply(table(l.profile), &l.config.overrides).json()}));
     v["announce"] = json!(announce());
@@ -440,7 +429,7 @@ pub fn summary() -> Value {
     v
 }
 
-/// GET /api/profile.
+/// Gives the answer of GET /api/profile. Why: the profile card of the XTM.
 pub fn json() -> Value {
     let v = read(|l| {
         json!({
@@ -552,21 +541,6 @@ mod tests {
         assert!(!announce_rule(false, true, false), "listen + DRY_RUN");
         assert!(announce_rule(true, true, true), "the module's *_LIVE escape is final");
         assert!(announce_rule(false, false, true), "an env switch beats the profile");
-    }
-
-    #[test]
-    fn upstream_lamp() {
-        let lit = upstream_of(&[("sap", 12.0), ("ravenna", 300.0)], true, None);
-        assert_eq!((lit["lit"].as_bool(), lit["by"].as_str()), (Some(true), Some("sap")));
-        assert!(lit["reason"].is_null());
-        let stale = upstream_of(&[("sap", 90.0)], true, None);
-        assert_eq!(stale["lit"], false);
-        assert!(stale["reason"].as_str().unwrap().contains("90 s"));
-        let never = upstream_of(&[], true, None);
-        assert!(never["reason"].as_str().unwrap().contains("not heard back yet"));
-        let quiet = upstream_of(&[], false, Some("profile listen: no announcements".into()));
-        assert_eq!(quiet["lit"], false);
-        assert!(quiet["reason"].as_str().unwrap().starts_with("profile listen"));
     }
 
     #[test]
