@@ -170,7 +170,7 @@ pub fn cors_headers(origin: Option<&str>) -> Vec<(String, String)> {
         h.push(("Access-Control-Allow-Methods".into(), "GET, POST, OPTIONS".into()));
         h.push((
             "Access-Control-Allow-Headers".into(),
-            "Content-Type, Cache-Control, Access-Control-Request-Private-Network, Authorization".into(),
+            "Content-Type, Cache-Control, Access-Control-Request-Private-Network, Authorization, X-WBS-Client".into(),
         ));
         h.push(("Access-Control-Allow-Private-Network".into(), "true".into()));
     }

@@ -27,11 +27,15 @@
 //!                                               (?since: only the parameters whose value changed after rev)
 //!   POST /api/params  {path, value}             Sets the value through its POST (a number is clamped, an enum is
 //!                                               checked). {path} alone starts an action.
+//!
+//! Each value that a read changes goes into the change log (rewindle.rs), with the client of the POST before the read
+//! (else "tap"). The first read of a value and a parameter that cannot be set are not logged: they cannot be undone.
 
 use crate::reply::{json_reply, loads_obj, qs_first, qs_int, Reply};
 use crate::{Plugin, RouteResult};
 use serde_json::{json, Map, Value};
-use std::collections::{BTreeSet, HashMap};
+use crate::rewindle::{self, Change, Who};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
@@ -223,8 +227,8 @@ struct Reg {
     values: Vec<Value>,
     revs: Vec<u64>,
     rev: u64,
-    /// GET paths to read again at once (a POST went to a path that sets them)
-    poked: BTreeSet<String>,
+    /// GET paths to read again at once (a POST went to a path that sets them), with the client of that POST
+    poked: BTreeMap<String, Who>,
     /// the last time that someone looked (GET /api/params, an IS-07 / IS-12 listener)
     wanted: Option<Instant>,
 }
@@ -283,6 +287,14 @@ pub fn since(since: u64) -> (u64, Vec<Entry>) {
     (r.rev, list)
 }
 
+/// Takes a new revision of the registry for a change that is not a parameter (a statebase key in the change log).
+/// Why: all changes in the log have revisions in one row, so that GET /api/params/history?since=rev misses none.
+pub fn next_rev() -> u64 {
+    let mut r = reg();
+    r.rev += 1;
+    r.rev
+}
+
 /// Tells the registry that someone looks. It reads at the quick rate for the next 10 s.
 /// Why: the values must be fresh only while someone shows them.
 pub fn want() {
@@ -293,14 +305,16 @@ pub fn want() {
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
 /// Tells the registry that a POST went to `path` (route_post calls it). The registry reads again, at once, the
-/// parameters that the path sets. Why: the views show a change at once.
+/// parameters that the path sets, and logs their changes as made by the client of this thread (rewindle::client).
+/// Why: the views show a change at once, and the change log knows who made it.
 pub fn touched(path: &str) {
     if !RUNNING.load(Ordering::Relaxed) {
         return;
     }
+    let who = rewindle::client();
     let mut r = reg();
     let gets: Vec<String> = r.params.iter().filter(|p| p.set.as_ref().is_some_and(|(s, _)| s == path)).filter_map(|p| p.get.as_ref().map(|g| g.0.clone())).collect();
-    r.poked.extend(gets);
+    r.poked.extend(gets.into_iter().map(|g| (g, who.clone())));
 }
 
 /// Gives the answer of a route as JSON (None: no JSON, or an error status). Why: the registry reads values from it.
@@ -312,10 +326,16 @@ pub fn reply_value(r: &RouteResult) -> Option<Value> {
 }
 
 /// Applies one GET answer: each parameter read from `get` takes its value. Gives the number of changed parameters.
-/// Why: one GET can give the values of many parameters.
-fn apply(get: &str, answer: &Value) -> usize {
+/// Each change of a parameter that can be set goes into the change log as made by the client of a POST that poked
+/// `get` and is not read yet, else by `who`.
+/// Why: one GET can give the values of many parameters. A full read that is slow can read a change before the reader
+/// takes the poke: the poke still names the client.
+fn apply(get: &str, answer: &Value, who: &Who) -> usize {
     let mut r = reg();
+    let who = r.poked.get(get).cloned().unwrap_or_else(|| who.clone());
     let mut n = 0;
+    let now = rewindle::now_ms();
+    let mut changes = Vec::new();
     for i in 0..r.params.len() {
         let Some((g, ptr)) = &r.params[i].get else { continue };
         if g != get {
@@ -325,17 +345,38 @@ fn apply(get: &str, answer: &Value) -> usize {
         if v != r.values[i] {
             r.rev += 1;
             let rev = r.rev;
-            r.values[i] = v;
+            let old = std::mem::replace(&mut r.values[i], v.clone());
             r.revs[i] = rev;
             n += 1;
+            // The first read (Null before) and a parameter that cannot be set are not changes that one can undo.
+            let p = &r.params[i];
+            if !old.is_null() && !v.is_null() && p.set.is_some() && p.kind != Kind::Action {
+                changes.push(Change { rev, path: p.path.clone(), label: p.label.clone(), old, new: v, at: now, who: who.clone(), undone: false });
+            }
+        }
+    }
+    drop(r);
+    if !changes.is_empty() {
+        let mut log = rewindle::log();
+        for c in changes {
+            log.push(c, now);
         }
     }
     n
 }
 
 /// Reads each GET path one time (or only the paths in `only`). Gives the number of changed parameters.
-/// Why: the reader thread and `set` call it.
+/// A change on a path that a POST poked is logged as made by that POST's client, else by "tap".
+/// Why: the reader thread, `set` and the tests call it.
 pub fn refresh(only: Option<&BTreeSet<String>>) -> usize {
+    let whos = reg().poked.clone();
+    read(only, &whos)
+}
+
+/// Reads each GET path one time (or only the paths in `only`), and tags its changes with the client in `whos`
+/// (else "tap"). Gives the number of changed parameters. Why: `refresh`, the reader thread and `set` call it.
+fn read(only: Option<&BTreeSet<String>>, whos: &BTreeMap<String, Who>) -> usize {
+    let tap = Who::named("tap");
     let gets: BTreeSet<String> = {
         let r = reg();
         r.params.iter().filter_map(|p| p.get.as_ref().map(|g| g.0.clone())).filter(|g| only.is_none_or(|o| o.contains(g))).collect()
@@ -345,7 +386,7 @@ pub fn refresh(only: Option<&BTreeSet<String>>) -> usize {
         // The lock is not held while a module answers, because its GET can take its own locks.
         let ans = crate::plugins().into_iter().find_map(|p| p.get(&g, ""));
         if let Some(v) = ans.as_ref().and_then(reply_value) {
-            n += apply(&g, &v);
+            n += apply(&g, &v, whos.get(&g).unwrap_or(&tap));
         }
     }
     n
@@ -356,7 +397,7 @@ pub fn refresh(only: Option<&BTreeSet<String>>) -> usize {
 ///
 /// Why: the values must be ready before a page opens.
 fn run() {
-    refresh(None);
+    read(None, &BTreeMap::new());
     let mut last = Instant::now();
     while !wbs_common::is_shutting_down() {
         std::thread::sleep(Duration::from_millis(50));
@@ -366,19 +407,20 @@ fn run() {
         };
         // The Tap sleeps (#36: nothing needs the Tap). Only a POST changes a value (a POST is a want, and pokes its
         // paths). Thus no full read until the Tap wakes, and a slower look.
+        let paths: BTreeSet<String> = poked.keys().cloned().collect();
         if !wbs_common::demand::awake() {
             if !poked.is_empty() {
-                refresh(Some(&poked));
+                read(Some(&paths), &poked);
             }
             std::thread::sleep(Duration::from_millis(250));
             continue;
         }
         let every = if quick { Duration::from_millis(250) } else { Duration::from_secs(2) };
         if last.elapsed() >= every {
-            refresh(None);
+            read(None, &poked);
             last = Instant::now();
         } else if !poked.is_empty() {
-            refresh(Some(&poked));
+            read(Some(&paths), &poked);
         }
     }
 }
@@ -395,9 +437,9 @@ pub fn set(path: &str, value: &Value) -> Result<Value, String> {
             Err(v["error"].as_str().map(String::from).unwrap_or_else(|| format!("{post}: HTTP {s}")))
         }
         Ok(_) => {
-            // Read back at once, so that the answer (and each view) has the new value.
+            // Read back at once, so that the answer (and each view) has the new value. The change is the caller's.
             if let Some((g, _)) = &p.get {
-                refresh(Some(&BTreeSet::from([g.clone()])));
+                read(Some(&BTreeSet::from([g.clone()])), &BTreeMap::from([(g.clone(), rewindle::client())]));
             }
             Ok(reply_value(&r).unwrap_or(json!({"ok": true})))
         }
@@ -504,15 +546,36 @@ mod tests {
             Param::number("rt", "rt/1/level", "RT 1 · LEVEL", -80.0, 0.0, "dB", 0.1).read("/api/rt", "/channels/0/level_db"),
             Param::boolean("rt", "rt/1/on", "RT 1 · ON").read("/api/rt", "/channels/0/on"),
         ]);
-        assert_eq!(apply("/api/rt", &json!({"channels": [{"level_db": -6.0, "on": true}]})), 2);
-        assert_eq!(apply("/api/rt", &json!({"channels": [{"level_db": -6.0, "on": true}]})), 0);
+        let tap = Who::named("tap");
+        assert_eq!(apply("/api/rt", &json!({"channels": [{"level_db": -6.0, "on": true}]}), &tap), 2);
+        assert_eq!(apply("/api/rt", &json!({"channels": [{"level_db": -6.0, "on": true}]}), &tap), 0);
         let (rev, _) = since(0);
-        assert_eq!(apply("/api/rt", &json!({"channels": [{"level_db": -3.0, "on": true}]})), 1);
+        assert_eq!(apply("/api/rt", &json!({"channels": [{"level_db": -3.0, "on": true}]}), &tap), 1);
         let (_, ch) = since(rev);
         assert_eq!(ch.len(), 1);
         assert_eq!(ch[0].param.path, "rt/1/level");
         assert_eq!(value("rt/1/level"), json!(-3.0));
         assert_eq!(find("rt/1/on").unwrap().value, json!(true));
+    }
+
+    #[test]
+    fn a_change_goes_into_the_log_with_its_client() {
+        declare(vec![
+            Param::number("rw", "rw/1/level", "RW 1 · LEVEL", -80.0, 0.0, "dB", 0.1).read("/api/rw", "/level").write("/api/rw", r#"{"level": $v}"#),
+            Param::number("rw", "rw/1/meter", "RW 1 · METER", -80.0, 0.0, "dB", 0.1).read("/api/rw", "/meter"),
+        ]);
+        let of = |p: &str| rewindle::log().changes.iter().filter(|c| c.path == p).cloned().collect::<Vec<_>>();
+        apply("/api/rw", &json!({"level": -12.0, "meter": -20.0}), &Who::named("tap"));
+        assert!(of("rw/1/level").is_empty(), "the first read is not a change");
+        apply("/api/rw", &json!({"level": -6.0, "meter": -18.0}), &Who::named("xtm:a"));
+        let l = of("rw/1/level");
+        assert_eq!((l.len(), l[0].old.clone(), l[0].new.clone(), l[0].who.name.as_str()), (1, json!(-12.0), json!(-6.0), "xtm:a"));
+        assert!(of("rw/1/meter").is_empty(), "a value that cannot be set is not logged");
+        // A slow full read ("tap") sees a change before the reader takes its poke: the poke names the client.
+        reg().poked.insert("/api/rw".into(), Who::named("xtm:p"));
+        apply("/api/rw", &json!({"level": -3.0, "meter": -18.0}), &Who::named("tap"));
+        reg().poked.remove("/api/rw");
+        assert_eq!(of("rw/1/level").last().unwrap().who.name, "xtm:p");
     }
 
     #[test]

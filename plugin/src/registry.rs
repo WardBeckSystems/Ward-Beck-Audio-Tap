@@ -4,15 +4,15 @@
 //! Why a separate file: the contract (lib.rs) says what a plugin is. This file holds the plugins and routes to them.
 //! The host (main.rs, http.rs, sockets.rs) and each `plug()` use it, through the re-exports in lib.rs.
 
-use crate::{params, Device, Egress, Plugin, RouteResult};
+use crate::{params, undo, Device, Egress, Plugin, RouteResult};
 use std::sync::{OnceLock, RwLock};
 
-/// Gives the list of plugged-in plugins. The parameter registry (/api/params) is first.
+/// Gives the list of plugged-in plugins. The parameter registry (/api/params) and its change log are first.
 /// Why: all route and start functions walk this list.
 fn registry() -> &'static RwLock<Vec<&'static dyn Plugin>> {
     static R: OnceLock<RwLock<Vec<&'static dyn Plugin>>> = OnceLock::new();
-    // The routes of the parameter registry (/api/params) are first.
-    R.get_or_init(|| RwLock::new(vec![&params::Params as &'static dyn Plugin]))
+    // The routes of the parameter registry (/api/params) and of its change log (/api/params/history, /undo) are first.
+    R.get_or_init(|| RwLock::new(vec![&params::Params as &'static dyn Plugin, &undo::Undo as &'static dyn Plugin]))
 }
 
 /// Plugs in an application. Why: the `plug()` of each plugin calls it. The host calls each `plug()` (build.rs).

@@ -20,7 +20,9 @@ pub mod params;
 pub mod path;
 mod registry;
 pub mod reply;
+pub mod rewindle;
 pub mod services;
+mod undo;
 
 pub use registry::{boot_all, catalogue, check_all, plugins, quiet_post, register, route_egress, route_get, route_post, route_post_bytes, start_all};
 pub use reply::{json_reply, Reply, RouteResult};

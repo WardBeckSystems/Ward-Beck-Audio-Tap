@@ -221,11 +221,11 @@ pub(crate) fn handle(conn: &mut Conn, rq: Req, _panel: Option<&'static str>) -> 
                 // The wants of a flow change when views open and close. This changes no setting, so the Tap does not log it.
                 Ok(body) if path == "/api/stream/want" => want(&body),
                 // A report, not a change (the lamps of the pages as IS-07 tallies). Its plugin tells this (Plugin::quiet_post).
-                Ok(body) if wbs_plugin::quiet_post(&path, &body) => do_post(&path, &body),
+                Ok(body) if wbs_plugin::quiet_post(&path, &body) => do_post(&path, &body, &rq),
                 Ok(body) => {
                     // Each POST changes something. The Tap always logs it, with the caller.
                     wbs_log::info("http", &format!("POST {path} from {ip} {origin} {}", body.chars().take(160).collect::<String>()));
-                    do_post(&path, &body)
+                    do_post(&path, &body, &rq)
                 }
                 Err(e) => Err(e),
             }
@@ -307,9 +307,19 @@ pub(crate) fn do_get(path: &str, query: &str) -> RouteResult {
     }
 }
 
-/// Answers a POST through the plugin that owns `path`, else 404. Why: the host has no POST routes of its own.
-fn do_post(path: &str, body: &str) -> RouteResult {
-    wbs_plugin::route_post(path, body).unwrap_or(Ok(Reply::Empty(404)))
+/// Answers a POST through the plugin that owns `path`, else 404, as the client of `rq` (client_of).
+/// Why: the host has no POST routes of its own, and the change log (REWINDLE) tags each change with its client.
+fn do_post(path: &str, body: &str, rq: &Req) -> RouteResult {
+    wbs_plugin::rewindle::as_client(wbs_plugin::rewindle::Who::named(client_of(rq)), || wbs_plugin::route_post(path, body).unwrap_or(Ok(Reply::Empty(404))))
+}
+
+/// Gives the client of a request: its X-WBS-Client header (the XTM window, max. 64 characters), else the peer address.
+/// Why: the change log says who made each change, and Ctrl+Z undoes only this client's changes.
+fn client_of(rq: &Req) -> String {
+    match rq.header("X-WBS-Client").map(str::trim).filter(|h| !h.is_empty()) {
+        Some(h) => h.chars().filter(|c| !c.is_control()).take(64).collect(),
+        None => rq.remote.map(|a| a.ip().to_string()).unwrap_or_else(|| "tap".into()),
+    }
 }
 
 #[cfg(test)]

@@ -24,9 +24,11 @@ pub(crate) fn get(path: &str, query: &str) -> Option<Value> {
 
 /// Calls POST `path` with `body` in the process. A missing route or a status of 400 or more gives an error.
 ///
+/// The change log (REWINDLE) tags what it changes "logic".
+///
 /// Why: an ARMED program writes with it (tallies, any /api path, IS-12 set). The error goes into the LOGIC log.
 pub(crate) fn post(path: &str, body: &Value) -> Result<(), String> {
-    match wbs_plugin::route_post(path, &body.to_string()) {
+    match wbs_plugin::rewindle::as_client(wbs_plugin::rewindle::Who::named("logic"), || wbs_plugin::route_post(path, &body.to_string())) {
         None => Err(format!("no route {path}")),
         Some(Err(e)) => Err(e),
         Some(Ok(Reply::Json(c, b))) if c >= 400 => Err(format!("{c} {}", String::from_utf8_lossy(&b))),
