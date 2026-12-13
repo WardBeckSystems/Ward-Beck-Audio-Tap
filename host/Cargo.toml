@@ -76,6 +76,8 @@ wbs-midi.workspace = true
 wbs-mxl-explorer.workspace = true
 # WEB RTC: WebRTC (Opus) in and out of the MXL pool, after COMS whose A/B select reads its flows (WebRTC.WBSps.ca)
 wbs-webrtc.workspace = true
+# M429 CODEC LINK: MP3 / AAC / Opus to and from one far address, after WEB RTC (Codec-Link.WBSps.ca)
+wbs-codec.workspace = true
 wbs-bluetooth.workspace = true
 wbs-microcom.workspace = true
 wbs-cbc.workspace = true

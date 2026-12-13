@@ -136,3 +136,6 @@
 [submodule "modules/Parametric-EQ.WBSps.ca"]
 	path = modules/Parametric-EQ.WBSps.ca
 	url = https://github.com/WardBeckSystems/Parametric-EQ.WBSps.ca.git
+[submodule "modules/Codec-Link.WBSps.ca"]
+	path = modules/Codec-Link.WBSps.ca
+	url = https://github.com/WardBeckSystems/Codec-Link.WBSps.ca.git

@@ -3301,6 +3301,7 @@ dependencies = [
  "wbs-carts",
  "wbs-cbc",
  "wbs-cld",
+ "wbs-codec",
  "wbs-common",
  "wbs-computer",
  "wbs-coms",
@@ -3568,6 +3569,23 @@ dependencies = [
  "wbs-plugin",
  "wbs-plugin-build",
  "wbs-pyshim",
+ "wbs-rackio",
+]
+
+[[package]]
+name = "wbs-codec"
+version = "26.12.12"
+dependencies = [
+ "libc",
+ "opus-codec",
+ "serde_json",
+ "ureq",
+ "wbs-common",
+ "wbs-log",
+ "wbs-mxl",
+ "wbs-net",
+ "wbs-plugin",
+ "wbs-plugin-build",
  "wbs-rackio",
 ]
 
