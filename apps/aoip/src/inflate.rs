@@ -1,7 +1,11 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! Minimal zlib (RFC 1950) / DEFLATE (RFC 1951) decoder for compressed SAP payloads
-//! (Python: zlib.decompress). Stored, fixed and dynamic Huffman blocks; Adler-32 checked.
+//! A small zlib (RFC 1950) / DEFLATE (RFC 1951) decoder for compressed SAP payloads (Python: zlib.decompress).
+//! It decodes stored, fixed and dynamic Huffman blocks, and checks the Adler-32.
+//!
+//! Why a separate file: to inflate is one job, apart from the SAP parser. sap.rs calls `zlib_decompress`. The Tap
+//! needs no zlib library for this.
 
+/// A reader of the bits of a DEFLATE stream, LSB first. Why: DEFLATE packs its codes in bits, not bytes.
 struct Bits<'a> {
     d: &'a [u8],
     pos: usize,
@@ -10,6 +14,7 @@ struct Bits<'a> {
 }
 
 impl<'a> Bits<'a> {
+    /// Loads bytes until `n` bits are ready. Gives Err at the end of the data. Why: `get` and `Huff::decode`.
     fn need(&mut self, n: u32) -> Result<(), String> {
         while self.nbits < n {
             let b = *self.d.get(self.pos).ok_or("incomplete or truncated stream")?;
@@ -19,6 +24,7 @@ impl<'a> Bits<'a> {
         }
         Ok(())
     }
+    /// Reads `n` bits. Why: the block headers, the extra bits and the code lengths.
     fn get(&mut self, n: u32) -> Result<u32, String> {
         if n == 0 {
             return Ok(0);
@@ -29,18 +35,21 @@ impl<'a> Bits<'a> {
         self.nbits -= n;
         Ok(v)
     }
+    /// Skips to the next byte. Why: a stored block starts on a byte.
     fn align(&mut self) {
         self.bit = 0;
         self.nbits = 0;
     }
 }
 
+/// A canonical Huffman table. Why: the fixed and dynamic blocks code their symbols with it.
 struct Huff {
     counts: [u16; 16],
     symbols: Vec<u16>,
 }
 
 impl Huff {
+    /// Makes the table from the code lengths. Why: RFC 1951 gives the codes by their lengths only.
     fn new(lengths: &[u8]) -> Huff {
         let mut counts = [0u16; 16];
         for &l in lengths {
@@ -60,6 +69,7 @@ impl Huff {
         }
         Huff { counts, symbols }
     }
+    /// Reads one symbol. Gives Err for a code that is not in the table. Why: `codes` and the dynamic header.
     fn decode(&self, b: &mut Bits) -> Result<u16, String> {
         let (mut code, mut first, mut index) = (0i32, 0i32, 0i32);
         for len in 1..16 {
@@ -81,11 +91,18 @@ impl Huff {
     }
 }
 
+/// The base lengths of the length codes 257 … 285 (RFC 1951). Why: `codes`.
 const LBASE: [u16; 29] = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
+/// The extra bits of the length codes. Why: `codes`.
 const LEXT: [u8; 29] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0];
+/// The base distances of the distance codes 0 … 29 (RFC 1951). Why: `codes`.
 const DBASE: [u16; 30] = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577];
+/// The extra bits of the distance codes. Why: `codes`.
 const DEXT: [u8; 30] = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13];
 
+/// Decodes the literals and the (length, distance) pairs of one Huffman block into `out`.
+///
+/// Why: the fixed and the dynamic blocks share this loop.
 fn codes(b: &mut Bits, out: &mut Vec<u8>, lit: &Huff, dist: &Huff) -> Result<(), String> {
     loop {
         let sym = lit.decode(b)? as usize;
@@ -116,7 +133,7 @@ fn codes(b: &mut Bits, out: &mut Vec<u8>, lit: &Huff, dist: &Huff) -> Result<(),
     }
 }
 
-/// Raw DEFLATE stream -> (bytes, bytes consumed).
+/// Decodes a raw DEFLATE stream. Gives (bytes, bytes read). Why: `zlib_decompress` checks the Adler-32 after it.
 pub fn inflate_raw(data: &[u8]) -> Result<(Vec<u8>, usize), String> {
     let mut b = Bits { d: data, pos: 0, bit: 0, nbits: 0 };
     let mut out = Vec::new();
@@ -158,6 +175,7 @@ pub fn inflate_raw(data: &[u8]) -> Result<(Vec<u8>, usize), String> {
                 let hlit = b.get(5)? as usize + 257;
                 let hdist = b.get(5)? as usize + 1;
                 let hclen = b.get(4)? as usize + 4;
+                /// The order of the code length codes (RFC 1951). Why: the dynamic block header.
                 const ORD: [usize; 19] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
                 let mut cl = [0u8; 19];
                 for &o in ORD.iter().take(hclen) {
@@ -200,6 +218,7 @@ pub fn inflate_raw(data: &[u8]) -> Result<(Vec<u8>, usize), String> {
     Ok((out, b.pos))
 }
 
+/// Gives the Adler-32 of `d`. Why: the zlib trailer.
 fn adler32(d: &[u8]) -> u32 {
     let (mut a, mut b) = (1u32, 0u32);
     for &x in d {
@@ -209,7 +228,9 @@ fn adler32(d: &[u8]) -> u32 {
     (b << 16) | a
 }
 
-/// Python zlib.decompress(data) (zlib wrapper).
+/// Decodes zlib data, as Python zlib.decompress(data) does (zlib wrapper). Gives Err for bad data.
+///
+/// Why: a SAP packet can have a compressed SDP.
 pub fn zlib_decompress(data: &[u8]) -> Result<Vec<u8>, String> {
     if data.len() < 2 {
         return Err("incomplete or truncated stream".into());
@@ -237,16 +258,19 @@ pub fn zlib_decompress(data: &[u8]) -> Result<Vec<u8>, String> {
 mod tests {
     use super::*;
 
+    /// Decodes a hex string. Why: the test vectors are hex.
     fn hex(s: &str) -> Vec<u8> {
         (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
     }
 
+    /// Gives the first sample text. Why: the test vectors compress it.
     fn sample1() -> Vec<u8> {
         let mut d = b"v=0\r\ns=hello hello hello hello\r\n".repeat(20);
         d.extend(0u8..=255);
         d
     }
 
+    /// Gives the second sample text. Why: the test vectors compress it.
     fn sample2() -> Vec<u8> {
         (0..60)
             .map(|i| format!("a=x-line:{} some text here {}", i, "abcdefghij".chars().nth(i % 10).unwrap().to_string().repeat(i % 7)))
@@ -255,7 +279,7 @@ mod tests {
             .into_bytes()
     }
 
-    // Generated with Python zlib.compress at levels 0 (stored), 1 (fixed) and 9 (dynamic).
+    // Python zlib.compress made these at levels 0 (stored), 1 (fixed) and 9 (dynamic).
     const Z0: &str = "78010180037ffc763d300d0a733d68656c6c6f2068656c6c6f2068656c6c6f2068656c6c6f0d0a763d300d0a733d68656c6c6f2068656c6c6f2068656c6c6f2068656c6c6f0d0a763d300d0a733d68656c6c6f2068656c6c6f2068656c6c6f2068656c6c6f0d0a763d300d0a733d68656c6c6f2068656c6c6f2068656c6c6f2068656c6c6f0d0a763d300d0a733d68656c6c6f2068656c6c6f2068656c6c6f2068656c6c6f0d0a763d300d0a733d68656c6c6f2068656c6c6f2068656c6c6f2068656c6c6f0d0a763d300d0a733d68656c6c6f2068656c6c6f2068656c6c6f2068656c6c6f0d0a763d300d0a733d68656c6c6f2068656c6c6f2068656c6c6f2068656c6c6f0d0a763d300d0a733d68656c6c6f2068656c6c6f2068656c6c6f2068656c6c6f0d0a763d300d0a733d68656c6c6f2068656c6c6f2068656c6c6f2068656c6c6f0d0a763d300d0a733d68656c6c6f2068656c6c6f2068656c6c6f2068656c6c6f0d0a763d300d0a733d68656c6c6f2068656c6c6f2068656c6c6f2068656c6c6f0d0a763d300d0a733d68656c6c6f2068656c6c6f2068656c6c6f2068656c6c6f0d0a763d300d0a733d68656c6c6f2068656c6c6f2068656c6c6f2068656c6c6f0d0a763d300d0a733d68656c6c6f2068656c6c6f2068656c6c6f2068656c6c6f0d0a763d300d0a733d68656c6c6f2068656c6c6f2068656c6c6f2068656c6c6f0d0a763d300d0a733d68656c6c6f2068656c6c6f2068656c6c6f2068656c6c6f0d0a763d300d0a733d68656c6c6f2068656c6c6f2068656c6c6f2068656c6c6f0d0a763d300d0a733d68656c6c6f2068656c6c6f2068656c6c6f2068656c6c6f0d0a763d300d0a733d68656c6c6f2068656c6c6f2068656c6c6f2068656c6c6f0d0a000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeffe58c5064";
     const Z1: &str = "78012bb335e0e52ab6cd48cdc9c957c02079b9ca46e547c38786e9838191899985958d9d83938b9b87978f5f4050485844544c5c42524a5a46564e5e4151495945554d5d43534b5b47574fdfc0d0c8d8c4d4ccdcc2d2cadac6d6cedec1d1c9d9c5d5cdddc3d3cbdbc7d7cf3f2030283824342c3c22322a3a26362e3e2131293925352d3d23332b3b27372fbfa0b0a8b8a4b4acbca2b2aabaa6b6aebea1b1a9b9a5b5adbda3b3abbba7b7af7fc2c44993a74c9d367dc6cc59b3e7cc9d377fc1c2458b972c5db67cc5ca55abd7ac5db77ec3c64d9bb76cddb67dc7ce5dbbf7ecddb7ffc0c143878f1c3d76fcc4c953a7cf9c3d77fec2c54b97af5cbd76fdc6cd5bb7efdcbd77ffc1c3478f9f3c7df6fcc5cb57afdfbc7df7fec3c74f9fbf7cfdf6fdc7cf5fbffffcfdf71f00e58c5064";
     const Z2: &str = "78da7d95cb0ac2301045f782ffd01f106c9afa023f26b6d15a7c80baf0f3ad827092b964b6e76ee6f44e1af6efc5e57c8bbb65f5bc5f63f58aef5735c447ace6b3f06775ce0e802e875d07dae4b4ef7b609fe3380d789bf3e3771058e581d36f90581716dbe4ec0cb8cde138d28911164220b7d2a6614088eb1277b59297faab7de9b3597ba4421db1f1360c03b975370d03c2df9828744a616ad1d585fd9c35482aec11abea91cbea31a0abc78452985a749bd27ed6202f4bd82356fd2397f56340b78f0979bd89c5a62decd75883a4c21eb1ea1fb9ac1f9f1edd3e26e4092716bd2bece7ad4152618f58f58f5cd68f01dd3e26e4092716fdb6b05f6b0d920a7bc4aa7fe4b27e0ce8f631a1ff1eb4d8ae4afb5983a4c21eb1eadf07e4ef6e1c";

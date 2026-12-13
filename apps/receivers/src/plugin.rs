@@ -1,6 +1,10 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The receivers plug in /api/testpoint and /api/receiver, and offer their rings and audio
-//! (the MXL engine serves them next to its own flows).
+//! The plugin that connects the receivers to the Tap host: /api/testpoint, /api/receiver, /api/ams81, the
+//! receivers service and the signal path.
+//!
+//! Why a separate file: the host contract (routes, services, devices) is one job, apart from the receivers.
+//! lib.rs re-exports `plug`, and the host calls it at the start. The MXL engine serves the rings and the audio
+//! of the receivers with its own flows.
 
 use serde_json::{json, Map, Value};
 use wbs_common::PcmChunk;
@@ -10,17 +14,21 @@ use wbs_pyshim as py;
 
 use crate::{ams81, SLOTS, TEST_POINT};
 
+/// The plugin and the receivers service. Why: the host calls the `Plugin` and `services::Receivers` traits.
 struct Receivers;
 
 impl Plugin for Receivers {
     wbs_plugin::endpoints!();
+    /// Gives "receivers". Why: the host and GET /api/plugins name the plugin.
     fn name(&self) -> &'static str {
         "receivers"
     }
+    /// Gives each slot as a device. Why: GET /api/plugins.
     fn devices(&self) -> Vec<wbs_plugin::Device> {
         crate::devices()
     }
 
+    /// Serves GET /api/testpoint, /api/receiver and /api/ams81. Why: the XTM faces read the state.
     fn get(&self, path: &str, _query: &str) -> Option<RouteResult> {
         match path {
             "/api/testpoint" => Some(Ok(json_reply(&crate::status()))),
@@ -30,10 +38,11 @@ impl Plugin for Receivers {
         }
     }
 
+    /// Serves POST /api/testpoint, /api/receiver and /api/ams81. Why: the XTM faces start, stop and set the slots.
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         match path {
             "/api/testpoint" => Some((|| {
-                // {kind: hw|pw|mxl|aoip, ref, label} clips the test point on; {stop: true} lifts it
+                // {kind: hw|pw|mxl|aoip, ref, label} connects the test point. {stop: true} disconnects it.
                 let data = loads_obj(body)?;
                 let payload = if data.get("stop").map(py::truthy).unwrap_or(false) {
                     crate::stop_point();
@@ -45,8 +54,8 @@ impl Plugin for Receivers {
                 Ok(json_reply(&payload))
             })()),
             "/api/receiver" => Some((|| {
-                // {slot: network|moip|rx1..rx8, kind: aoip (default), ref, label} starts that receiver;
-                // {slot, stop: true} stops it. The reply is every receiver's status.
+                // {slot: network|moip|rx1..rx16, kind: aoip (default), ref, label} starts that receiver.
+                // {slot, stop: true} stops it. The reply is the status of each receiver.
                 let data = loads_obj(body)?;
                 let s = |k: &str| data.get(k).map(py::str_of).unwrap_or_default();
                 let slot = match crate::slot_named(&s("slot")) {
@@ -67,11 +76,15 @@ impl Plugin for Receivers {
     }
 }
 
-/// {slot, select: "1/2".."7/8" | "A".."D" | "LoRo"} picks what the fold-down plays;
-/// {slot, preset, side: L|R, ch: 1-8, db: number | null} sets one gain (null = off): the selected
-/// preset's live mix, or a pair's own mix; {slot, store: "A".."D"} stores what is playing into a
-/// preset (the held preset key) and selects it, with `stream` (the receiver's ref) kept beside it.
-/// Saved after each change; the reply is every receiver's fold-down.
+/// Serves POST /api/ams81. Saves ams81.json after each change. The reply is the fold-down of each receiver.
+///
+/// - {slot, select: "1/2".."7/8" | "A".."D" | "LoRo"} selects what the fold-down plays.
+/// - {slot, preset, side: L|R, ch: 1-8, db: number | null} sets one gain (null = off): in the live mix of the
+///   selected preset, or in the own mix of a pair.
+/// - {slot, store: "A".."D"} stores what plays into a preset (the held preset key) and selects it. The preset
+///   keeps `stream` (the receiver's ref).
+///
+/// Why: the keys and faders of the AMS-81 face. The function is apart from `post` so that the tests can call it.
 fn ams81_post(data: &Map<String, Value>) -> Result<Value, String> {
     let s = |k: &str| data.get(k).map(py::str_of).unwrap_or_default();
     let slot = match crate::slot_named(&s("slot")) {
@@ -103,43 +116,55 @@ fn ams81_post(data: &Map<String, Value>) -> Result<Value, String> {
     Ok(crate::ams81_status())
 }
 
+/// The receivers service. Why: the MXL engine and the shutdown use the receivers without a dependency on this crate.
 impl services::Receivers for Receivers {
+    /// Stops the test point. Why: the service contract.
     fn stop_point(&self) -> bool {
         crate::stop_point()
     }
+    /// Stops each receiver. Why: the service contract.
     fn stop_receivers(&self) -> bool {
         crate::stop_receivers()
     }
+    /// Gives the ring of the test point, and the rings and fold rings of the receivers. Why: the MXL engine lists them.
     fn rings(&self, bins: usize) -> (Option<Value>, Vec<Value>) {
         let rx = (1..SLOTS.len()).filter_map(|slot| crate::ring_snapshot_in(slot, bins));
         let folds = (1..SLOTS.len()).filter_map(|slot| crate::fold_snapshot_in(slot, bins));
         let others = rx.chain(folds).collect();
         (crate::ring_snapshot(bins), others)
     }
+    /// Gives the status of the test point. Why: the service contract.
     fn test_point_status(&self) -> Value {
         crate::status()
     }
+    /// Gives the status of the receivers. Why: the service contract.
     fn receivers_status(&self) -> Value {
         crate::receivers_status()
     }
+    /// Gives the new audio of a receiver's flow or fold flow. None = not a flow of this crate. Why: the /pcm route.
     fn pcm(&self, flow_id: &str, since: i64, max_frames: usize) -> Option<Option<PcmChunk>> {
         crate::slot_of_flow(flow_id)
             .map(|slot| crate::pcm_since_in(slot, since, max_frames))
             .or_else(|| crate::slot_of_fold(flow_id).map(|slot| crate::fold_pcm_since_in(slot, since, max_frames)))
     }
+    /// Gives the multicast group of a receiver's flow or fold flow. Why: the MXL engine shows it.
     fn source_group(&self, flow_id: &str) -> Option<String> {
         crate::slot_of_flow(flow_id).or_else(|| crate::slot_of_fold(flow_id)).and_then(crate::source_group_in)
     }
 }
 
-/// Plug the test point and the network / MoIP receivers into the host.
+/// Registers the plugin, the signal path and the receivers service with the host.
+///
+/// Why: the host calls this at the start, so that the test point and the receivers serve their routes.
 pub fn plug() {
     wbs_plugin::register(&Receivers);
     wbs_plugin::path::provide(hop);
     services::provide_receivers(Box::new(Receivers));
 }
 
-/// The signal path of a receiver's ring and its AMS-81 fold-down (wbs_plugin::path): what it receives, then the fold.
+/// Gives the signal path of a receiver's flow or of its AMS-81 fold-down: what it receives, then the fold.
+///
+/// Why: the XTM shows where the audio of each flow comes from (`wbs_plugin::path`).
 fn hop(flow: &str) -> Option<wbs_plugin::path::Hop> {
     use wbs_plugin::path::Hop;
     let (slot, fold) = match (crate::slot_of_flow(flow), crate::slot_of_fold(flow)) {
@@ -181,6 +206,7 @@ fn hop(flow: &str) -> Option<wbs_plugin::path::Hop> {
 mod tests {
     use super::*;
 
+    /// Posts `body` to `ams81_post`. Why: a short form for the tests.
     fn post(body: Value) -> Result<Value, String> {
         ams81_post(body.as_object().unwrap())
     }
@@ -199,7 +225,7 @@ mod tests {
         assert_eq!(rx3.endpoints[0], "/api/receiver#rx3");
     }
 
-    /// Only rejected requests here: an accepted one saves ams81.json beside the live log.
+    /// Tests only rejected requests. An accepted request saves ams81.json beside the live log.
     #[test]
     fn ams81_post_rejects() {
         assert!(post(json!({"slot": "testpoint", "select": "A"})).unwrap_err().starts_with("slot must"));

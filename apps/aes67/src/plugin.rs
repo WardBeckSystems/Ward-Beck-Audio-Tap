@@ -1,36 +1,46 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The AES67 transmitters plug in /api/aes67, offer their status, and start any that
-//! WBS_AES67 asks for.
+//! The plugin that connects the AES67 transmitters to the Tap host: /api/aes67, /api/batch and the aes67 service.
+//!
+//! Why a separate file: the host contract is one job, apart from the transmitters. lib.rs re-exports `plug`. At the
+//! start, the plugin starts the transmitters that WBS_AES67 asks for.
 
 use serde_json::Value;
 use wbs_plugin::reply::{json_error, loads_obj, refused};
 use wbs_plugin::{json_reply, services, Plugin, RouteResult};
 
+/// The plugin and the aes67 service. Why: the host calls the `Plugin` and `services::Aes67` traits.
 struct Aes67;
 
 impl Plugin for Aes67 {
     wbs_plugin::endpoints!();
+    /// Gives "aes67". Why: the host and GET /api/plugins name the plugin.
     fn name(&self) -> &'static str {
         "aes67"
     }
+    /// Gives each transmitter as a device. Why: GET /api/plugins.
     fn devices(&self) -> Vec<wbs_plugin::Device> {
         crate::devices()
     }
+    /// Registers the demand and the profile watch, then starts the transmitters of WBS_AES67. Why: the host start.
     fn start(&self) {
         wbs_common::demand::provide("an AES67 transmitter", crate::holds_awake);
-        // the profile turns transmit or announcing off live: transmitters stop / withdraw (SAP deletions as goodbyes,
-        // Bonjour withdrawn), and announce again when allowed
+        // The profile turns transmit or announcing off live: the transmitters stop or withdraw (SAP deletions as
+        // goodbyes, Bonjour withdrawn). They announce again when the profile allows it.
         wbs_common::profile::on_change(crate::profile_changed);
         crate::autostart();
     }
+    /// Serves GET /api/aes67 and /api/batch. Why: the XTM shows the transmitters.
     fn get(&self, path: &str, _query: &str) -> Option<RouteResult> {
         match path {
             "/api/aes67" => Some(Ok(json_reply(&crate::status()))),
-            // The Bit Spitter batch: its synths and transmitters together.
+            // The Bit Spitter batch: its synths and its transmitters together.
             "/api/batch" => Some(Ok(json_reply(&crate::batch_status()))),
             _ => None,
         }
     }
+    /// Serves POST /api/aes67 and /api/batch. Refuses a start with 409 when the install profile allows no transmitter.
+    ///
+    /// Why: the XTM switches the transmitters. The profile check comes before the change.
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         match path {
             "/api/aes67" => Some((|| {
@@ -54,25 +64,31 @@ impl Plugin for Aes67 {
     }
 }
 
+/// The aes67 service. Why: other plugins use the transmitters without a dependency on this crate.
 impl services::Aes67 for Aes67 {
+    /// Gives the song that plays. Why: the ANC metadata.
     fn song(&self) -> String {
         crate::current_song()
     }
+    /// Gives the status. Why: the service contract.
     fn status(&self) -> Value {
         crate::status()
     }
+    /// Stops each transmitter. Why: the teardown of the patchbay (abandon_ship).
     fn stop_all(&self) -> Vec<String> {
         crate::stop_all()
     }
+    /// Gives the groups of this Tap as text. Why: the AoIP snapshot and Discovery mark the own sessions.
     fn groups(&self) -> Vec<String> {
         crate::groups().iter().map(|g| g.to_string()).collect()
     }
+    /// Serves a control body. Why: other plugins switch their transmitters (for example the LTC generators).
     fn control(&self, body: &serde_json::Map<String, serde_json::Value>) -> Result<serde_json::Value, String> {
         crate::control(body)
     }
 }
 
-/// Plug the AES67 transmitters into the host.
+/// Registers the plugin and the aes67 service with the host. Why: the host calls this at the start.
 pub fn plug() {
     wbs_plugin::register(&Aes67);
     services::provide_aes67(Box::new(Aes67));
@@ -84,6 +100,7 @@ mod tests {
     use wbs_common::profile::{self, Profile};
     use wbs_plugin::Reply;
 
+    /// Gives the HTTP status of a route result (None = 404). Why: the tests check the status.
     fn code(r: Option<RouteResult>) -> u16 {
         match r {
             Some(Ok(Reply::Json(s, _))) | Some(Ok(Reply::Empty(s))) | Some(Ok(Reply::Raw(s, _, _))) => s,
@@ -121,7 +138,8 @@ mod tests {
             assert_eq!(code(Aes67.post("/api/aes67", &body)), 200, "{body}");
         }
         assert_eq!(code(Aes67.post("/api/batch", r#"{"active": false}"#)), 200);
-        // the engine's backstop: a start that gets past the route (a service call, a restore) is refused too
+        // The last check of the engine: it also refuses a start that does not come through the route (a service
+        // call, a restore).
         let mut m = serde_json::Map::new();
         m.insert("flow_id".into(), serde_json::json!(id));
         m.insert("enabled".into(), serde_json::json!(true));

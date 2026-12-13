@@ -1,65 +1,102 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! Port of aoip_listener.py: SAP/SDP, PTP (v1/v2), SIP multicast listeners and PTP over MQTT.
-//! CONTRACT: keep these pub signatures. Parsers may be pub for tests.
+//! The AoIP listener: SAP / SDP, PTP (v1 / v2) and SIP multicast listeners, and PTP over MQTT. This crate is the
+//! port of aoip_listener.py.
 //!
-//! Joins the real multicast groups used by Audio-over-IP networks and decodes
-//! what arrives on the wire:
+//! Why: the XTM must show which AES67 / RAVENNA / Dante streams, PTP clocks and SIP devices are on the network.
+//! The receivers find a stream by its SAP announcement, and each AES67 transmitter names the PTP leader in its SDP.
 //!
-//!   - SAP / SDP (RFC 2974 / RFC 4566): 239.255.255.255:9875, 224.2.127.254:9875
-//!     (AES67, RAVENNA, Dante in AES67 mode)
-//!   - PTP: 224.0.1.129 UDP 319 (event) and 320 (general)
-//!     PTPv2 / IEEE 1588-2008 (AES67, RAVENNA, Dante AES67 mode)
-//!     PTPv1 / IEEE 1588-2002 (Dante native clocking)
-//!   - SIP: 224.0.1.75:5060 (sip.mcast.net)
+//! CONTRACT: keep the pub signatures of this file. The parsers can be pub for the tests.
 //!
-//! Nothing here is simulated: if a socket cannot bind or join, the listener
-//! reports listening=false with the error text and an empty list.
+//! The listener joins the real multicast groups of the Audio-over-IP networks and decodes what it receives:
+//! - SAP / SDP (RFC 2974 / RFC 4566): 239.255.255.255:9875, 224.2.127.254:9875 (AES67, RAVENNA, Dante in AES67
+//!   mode).
+//! - PTP: 224.0.1.129 UDP 319 (event) and 320 (general).
+//!   - PTPv2 / IEEE 1588-2008 (AES67, RAVENNA, Dante AES67 mode).
+//!   - PTPv1 / IEEE 1588-2002 (Dante native clocking).
+//! - SIP: 224.0.1.75:5060 (sip.mcast.net).
 //!
-//! PTP comes from the APK PTP sniffer built in (crate apkaudio-ptp, submodule PTP/):
-//! PTPv1 + PTPv2 on UDP 319/320 and gPTP on raw Ethernet, listen-only. It needs
-//! cap_net_bind_service + cap_net_raw on this binary; without them the snapshot
-//! carries a `fix` prompt. AOIP_PTP_MODE=mqtt reads the apk-ptp container's topic
-//! instead, AOIP_PTP_MODE=sockets the old built-in 319/320 listener.
+//! The listener makes no data. When a socket cannot bind or join, the listener gives listening=false, the error
+//! text and an empty list.
+//!
+//! PTP comes from the built-in APK PTP sniffer (crate apkaudio-ptp, submodule PTP/). It listens only: PTPv1 and
+//! PTPv2 on UDP 319/320, and gPTP on raw Ethernet. It needs cap_net_bind_service and cap_net_raw on this binary.
+//! Without them, the snapshot has a `fix` prompt. AOIP_PTP_MODE=mqtt reads the topic of the apk-ptp container.
+//! AOIP_PTP_MODE=sockets uses the old built-in 319/320 listener.
 //!
 //! Environment:
-//!   AOIP_IFACE      optional IPv4 address of the interface to join on
-//!                   (default: join on every interface, reported as 0.0.0.0).
-//!   AOIP_PTP_MODE   "apk" (default, built-in sniffer), "mqtt" or "sockets".
-//!   MQTT_HOST/PORT  broker for the passive PTP source (127.0.0.1:1883).
-//!   AOIP_PTP_TOPIC  topic to read (APK.audio/System/Gui/Discovered/ptp).
-
-// Plugged into the host: routes, services and start-up (plugin.rs).
-pub mod plugin;
-pub use plugin::plug;
+//! - AOIP_IFACE: an optional IPv4 address of the interface to join on. The default joins on each interface and
+//!   shows 0.0.0.0.
+//! - AOIP_PTP_MODE: "apk" (default, the built-in sniffer), "mqtt" or "sockets".
+//! - MQTT_HOST / MQTT_PORT: the broker of the passive PTP source (127.0.0.1:1883).
+//! - AOIP_PTP_TOPIC: the topic to read (APK.audio/System/Gui/Discovered/ptp).
+//!
+//! This file holds the constants, the configuration, the start of the listeners, the PTP leader and the snapshot.
+//! Other files:
+//! - registry.rs: what the listeners heard (`Registry`) and its snapshot.
+//! - listen.rs: the multicast sockets and the receive threads (SAP, SIP, PTP sockets mode).
+//! - sap.rs: the SAP and SDP parsers.
+//! - inflate.rs: the zlib decoder of compressed SAP payloads.
+//! - ptp.rs: the PTPv1 / PTPv2 wire parsers.
+//! - ptp_rows.rs: the discovery rows of a PTP source to the clocks contract.
+//! - ptp_apk.rs: the built-in APK PTP sniffer.
+//! - ptp_mqtt.rs: the passive PTP source over MQTT.
+//! - sip.rs: the SIP parser.
+//! - plugin.rs: the plugin that connects the crate to the Tap host.
 
 pub(crate) mod inflate;
+mod listen;
+pub mod plugin;
+mod ptp;
+mod ptp_apk;
+mod ptp_mqtt;
+mod ptp_rows;
+mod registry;
+mod sap;
+mod sip;
+pub use plugin::plug;
+pub use ptp::parse_ptp;
+pub use ptp_apk::{apk_fix, apk_rows, ptp_events, ptp_offset};
+pub use ptp_rows::parse_ptp_discovery;
+pub use registry::Registry;
+pub use sap::{parse_sap, parse_sdp};
+pub use sip::parse_sip;
 pub use wbs_pyshim::sock as py;
 
-use serde_json::{json, Map, Value};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::io::{self, Read, Write};
-use std::net::{Ipv4Addr, SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
+use listen::{run_listener, Kind};
+use ptp_apk::run_ptp_apk;
+use ptp_mqtt::run_ptp_mqtt;
+use registry::registry;
+use serde_json::{json, Value};
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use wbs_common::now_f64;
 
+/// The SAP multicast groups and port. Why: AES67, RAVENNA and Dante (AES67 mode) announce their streams here.
 pub const SAP_GROUPS: [(&str, u16); 2] = [("239.255.255.255", 9875), ("224.2.127.254", 9875)];
+/// The PTP multicast group. Why: the sockets mode joins it.
 pub const PTP_GROUP: &str = "224.0.1.129";
+/// The PTP ports: 319 (event) and 320 (general). Why: the sockets mode binds both.
 pub const PTP_PORTS: [u16; 2] = [319, 320];
+/// The SIP multicast group and port (sip.mcast.net). Why: SIP devices announce themselves here.
 pub const SIP_GROUP: (&str, u16) = ("224.0.1.75", 5060);
 
+/// The age in seconds after which a SAP session leaves the list. Why: a sender that stops does not always send a
+/// deletion.
 pub const SAP_EXPIRY_S: f64 = 300.0;
+/// The age in seconds after which a PTP clock leaves the list (sockets mode). Why: a clock that stops sends nothing.
 pub const PTP_EXPIRY_S: f64 = 30.0;
+/// The maximum number of SIP entries. Why: the oldest entries go, so that the list does not grow without limit.
 pub const SIP_MAX_ENTRIES: usize = 50;
 
+/// A function that gives the IPs of the Dante devices. Why: the NMOS service knows them; this crate does not.
 type Provider = Box<dyn Fn() -> Vec<String> + Send + Sync>;
 
-// ---------------------------------------------------------------------------
-// Configuration (read once, like the Python module globals)
-// ---------------------------------------------------------------------------
-
+/// The configuration from the environment, read one time (as the module globals of the Python port).
+///
+/// Why: the PTP source and the MQTT broker do not change while the Tap runs.
 struct Config {
     ptp_mode: String,
     mqtt_host: String,
@@ -67,7 +104,8 @@ struct Config {
     ptp_topic: String,
 }
 
-fn config() -> &'static Config {
+/// Gives the configuration. Reads the environment at the first call. Why: each PTP source and the snapshot read it.
+pub(crate) fn config() -> &'static Config {
     static C: OnceLock<Config> = OnceLock::new();
     C.get_or_init(|| Config {
         ptp_mode: std::env::var("AOIP_PTP_MODE").unwrap_or_else(|_| "apk".into()).trim().to_lowercase(),
@@ -77,510 +115,62 @@ fn config() -> &'static Config {
     })
 }
 
-fn sockets_mode() -> bool {
+/// Gives true when AOIP_PTP_MODE=sockets. Why: `start` then opens the PTP sockets, and the registry snapshots them.
+pub(crate) fn sockets_mode() -> bool {
     config().ptp_mode == "sockets"
 }
 
-fn apk_mode() -> bool {
+/// Gives true when the built-in APK sniffer is the PTP source (the default).
+///
+/// Why: `start` starts the sniffer, and the snapshot shows its fix prompt and events.
+pub(crate) fn apk_mode() -> bool {
     !matches!(config().ptp_mode.as_str(), "sockets" | "mqtt")
 }
 
-fn iface() -> String {
+/// Gives AOIP_IFACE, or "0.0.0.0" (join on each interface). Why: the sockets and the snapshot use it.
+pub(crate) fn iface() -> String {
     let v = std::env::var("AOIP_IFACE").unwrap_or_default();
     let v = v.trim();
     if v.is_empty() { "0.0.0.0".into() } else { v.to_string() }
 }
 
-fn fmt_id(raw: &[u8]) -> String {
+/// Writes bytes as "00-1D-C1-…" (uppercase hex, joined by "-"). Why: the PTP clock identities have this form.
+pub(crate) fn fmt_id(raw: &[u8]) -> String {
     raw.iter().map(|b| format!("{:02X}", b)).collect::<Vec<_>>().join("-")
 }
 
-fn be16(d: &[u8], i: usize) -> u16 {
+/// Reads a big-endian u16 at byte `i`. Why: the SAP and PTP headers are big-endian.
+pub(crate) fn be16(d: &[u8], i: usize) -> u16 {
     u16::from_be_bytes([d[i], d[i + 1]])
 }
 
-fn nul_str(d: &[u8]) -> String {
+/// Reads an ASCII string up to the first NUL. Why: PTPv1 has fixed-size string fields.
+pub(crate) fn nul_str(d: &[u8]) -> String {
     let end = d.iter().position(|&b| b == 0).unwrap_or(d.len());
     py::decode_ascii(&d[..end])
 }
 
-// ---------------------------------------------------------------------------
-// State
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone)]
-struct ListenerState {
-    listening: bool,
-    error: Option<String>,
-    groups: Vec<String>,
-    packets: u64,
-    joined_interfaces: Vec<String>,
-    join_errors: Vec<String>,
-}
-
-impl ListenerState {
-    fn new(groups: Vec<String>) -> Self {
-        ListenerState { listening: false, error: None, groups, packets: 0, joined_interfaces: vec![], join_errors: vec![] }
-    }
-    fn public(&self) -> Map<String, Value> {
-        let mut m = Map::new();
-        m.insert("listening".into(), json!(self.listening));
-        m.insert("error".into(), json!(self.error));
-        m.insert("groups".into(), json!(self.groups));
-        m.insert("packets".into(), json!(self.packets));
-        m.insert("joined_interfaces".into(), json!(self.joined_interfaces));
-        m.insert("join_errors".into(), json!(self.join_errors));
-        m
-    }
-}
-
-/// Insertion-ordered map with Python dict semantics (update keeps position, pop + insert appends).
-#[derive(Debug, Clone, Default)]
-struct OrderedMap<K: PartialEq, V> {
-    items: Vec<(K, V)>,
-}
-
-impl<K: PartialEq, V> OrderedMap<K, V> {
-    fn get_mut(&mut self, k: &K) -> Option<&mut V> {
-        self.items.iter_mut().find(|(kk, _)| kk == k).map(|(_, v)| v)
-    }
-    fn get(&self, k: &K) -> Option<&V> {
-        self.items.iter().find(|(kk, _)| kk == k).map(|(_, v)| v)
-    }
-    fn insert(&mut self, k: K, v: V) {
-        match self.get_mut(&k) {
-            Some(slot) => *slot = v,
-            None => self.items.push((k, v)),
-        }
-    }
-    fn remove(&mut self, k: &K) {
-        self.items.retain(|(kk, _)| kk != k);
-    }
-    fn len(&self) -> usize {
-        self.items.len()
-    }
-    fn values(&self) -> impl Iterator<Item = &V> {
-        self.items.iter().map(|(_, v)| v)
-    }
-    fn clear(&mut self) {
-        self.items.clear();
-    }
-}
-
-#[derive(Debug, Clone, Default)]
-struct MqttState {
-    connected: bool,
-    error: Option<String>,
-    /// Built-in sniffer only: the runtime prompt when it can't hear the wire.
-    fix: Option<Value>,
-    /// Built-in sniffer only: what changed, newest last (ptp_events).
-    events: std::collections::VecDeque<Value>,
-    messages: u64,
-    updated: Option<f64>,
-}
-
-/// Everything heard on the multicast groups (Python: the module-level dicts).
-pub struct Registry {
-    sap: ListenerState,
-    sap_sessions: OrderedMap<(String, u16), Map<String, Value>>,
-    ptp: ListenerState,
-    ptp_errors: BTreeMap<u16, String>,
-    ptp_bound: BTreeSet<u16>,
-    ptp_clocks: OrderedMap<(i64, Value, String), Map<String, Value>>,
-    sip: ListenerState,
-    sip_messages: OrderedMap<(String, Value), Map<String, Value>>,
-    mqtt: MqttState,
-    mqtt_rows: Vec<Value>,
-    /// None = follow AOIP_PTP_MODE; Some(true) = sockets; Some(false) = mqtt (tests).
-    ptp_sockets_override: Option<bool>,
-}
-
-impl Default for Registry {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl Registry {
-    pub fn new() -> Self {
-        Registry {
-            sap: ListenerState::new(SAP_GROUPS.iter().map(|(g, p)| format!("{g}:{p}")).collect()),
-            sap_sessions: OrderedMap::default(),
-            ptp: ListenerState::new(PTP_PORTS.iter().map(|p| format!("{PTP_GROUP}:{p}")).collect()),
-            ptp_errors: BTreeMap::new(),
-            ptp_bound: BTreeSet::new(),
-            ptp_clocks: OrderedMap::default(),
-            sip: ListenerState::new(vec![format!("{}:{}", SIP_GROUP.0, SIP_GROUP.1)]),
-            sip_messages: OrderedMap::default(),
-            mqtt: MqttState::default(),
-            mqtt_rows: vec![],
-            ptp_sockets_override: None,
-        }
-    }
-
-    /// Pin the PTP source (tests: Python sets al.PTP_MODE = "sockets").
-    pub fn set_ptp_sockets_mode(&mut self, sockets: bool) {
-        self.ptp_sockets_override = Some(sockets);
-    }
-
-    pub fn clear(&mut self) {
-        self.sap_sessions.clear();
-        self.ptp_clocks.clear();
-        self.sip_messages.clear();
-    }
-
-    fn ptp_sockets(&self) -> bool {
-        self.ptp_sockets_override.unwrap_or_else(sockets_mode)
-    }
-
-    // -- SAP --
-    pub fn handle_sap(&mut self, data: &[u8], src_ip: &str, now: f64) {
-        let pkt = match parse_sap(data) {
-            Ok(p) => p,
-            Err(_) => return,
-        };
-        let origin_ip = pkt["origin_ip"].as_str().unwrap_or("").to_string();
-        let hash = pkt["msg_id_hash"].as_u64().unwrap_or(0) as u16;
-        let key = (origin_ip.clone(), hash);
-        // the Tap's own announcement came back: the UPSTREAM lamp (its session stays listed, marked "own")
-        if !pkt["deletion"].as_bool().unwrap_or(false) && origin_ip == wbs_net::host_v4().to_string() {
-            wbs_common::profile::heard_self("sap");
-        }
-        if pkt["deletion"].as_bool().unwrap_or(false) {
-            self.sap_sessions.remove(&key);
-            // A deletion may carry a different hash; also match the o= line.
-            let origin = pkt["sdp"].get("origin").cloned().unwrap_or(Value::Null);
-            if py::truthy(&origin) {
-                self.sap_sessions.items.retain(|(_, s)| s.get("origin") != Some(&origin));
-            }
-            return;
-        }
-        let sdp = match pkt["sdp"].as_object() {
-            Some(s) => s,
-            None => return,
-        };
-        let mut s = sdp.clone();
-        s.insert("id".into(), json!(format!("{}#{:04x}", origin_ip, hash)));
-        s.insert("origin_ip".into(), json!(origin_ip));
-        s.insert("source_ip".into(), json!(src_ip));
-        s.insert("last_seen".into(), json!(now));
-        let count = self
-            .sap_sessions
-            .get(&key)
-            .and_then(|p| p.get("announce_count"))
-            .and_then(|v| v.as_i64())
-            .map(|c| c + 1)
-            .unwrap_or(1);
-        s.insert("announce_count".into(), json!(count));
-        self.sap_sessions.insert(key, s);
-    }
-
-    // -- PTP (sockets) --
-    pub fn handle_ptp(&mut self, data: &[u8], src_ip: &str, now: f64) {
-        let m = match parse_ptp(data) {
-            Ok(m) => m,
-            Err(_) => return,
-        };
-        let version = m["version"].as_i64().unwrap_or(0);
-        let domain = if version == 2 { m["domain"].clone() } else { m["subdomain"].clone() };
-        let cid = m["clock_identity"].as_str().unwrap_or("").to_string();
-        let key = (version, domain.clone(), cid.clone());
-        if self.ptp_clocks.get(&key).is_none() {
-            let mut c = Map::new();
-            c.insert("clock_identity".into(), json!(cid));
-            c.insert("version".into(), json!(version));
-            c.insert("domain".into(), domain);
-            c.insert("source_ip".into(), json!(src_ip));
-            c.insert("network".into(), json!(if version == 1 { "dante" } else { "ravenna/aes67" }));
-            c.insert("grandmaster_identity".into(), Value::Null);
-            c.insert("is_grandmaster".into(), json!(false));
-            for k in ["priority1", "priority2", "clock_class", "clock_accuracy", "offset_scaled_log_variance", "steps_removed", "time_source"] {
-                c.insert(k.into(), Value::Null);
-            }
-            for k in ["sync_count", "follow_up_count", "delay_req_count", "announce_count", "other_count"] {
-                c.insert(k.into(), json!(0));
-            }
-            c.insert("last_message".into(), Value::Null);
-            c.insert("last_seen".into(), json!(now));
-            self.ptp_clocks.insert(key.clone(), c);
-        }
-        let c = self.ptp_clocks.get_mut(&key).expect("clock just inserted");
-        c.insert("source_ip".into(), json!(src_ip));
-        c.insert("last_seen".into(), json!(now));
-        c.insert("last_message".into(), m["message_name"].clone());
-        let name = m["message_name"].as_str().unwrap_or("");
-        let counter = match name {
-            "Sync" => "sync_count",
-            "Follow_Up" => "follow_up_count",
-            "Delay_Req" => "delay_req_count",
-            "Announce" => "announce_count",
-            _ => "other_count",
-        };
-        let n = c.get(counter).and_then(|v| v.as_i64()).unwrap_or(0);
-        c.insert(counter.into(), json!(n + 1));
-        if let Some(a) = m.get("announce").and_then(|a| a.as_object()) {
-            for f in ["priority1", "priority2", "clock_class", "clock_accuracy", "offset_scaled_log_variance", "steps_removed", "time_source", "grandmaster_identity"] {
-                c.insert(f.into(), a[f].clone());
-            }
-            c.insert("is_grandmaster".into(), json!(a["grandmaster_identity"] == m["clock_identity"]));
-        }
-        if let Some(s) = m.get("sync").and_then(|s| s.as_object()) {
-            if name == "Sync" {
-                c.insert("grandmaster_identity".into(), s["grandmaster_identity"].clone());
-                c.insert("steps_removed".into(), s["steps_removed"].clone());
-                c.insert("clock_class".into(), s["grandmaster_stratum"].clone());
-                c.insert("clock_identifier".into(), s["grandmaster_identifier"].clone());
-                c.insert("grandmaster_preferred".into(), s["grandmaster_preferred"].clone());
-                c.insert("is_grandmaster".into(), json!(s["grandmaster_identity"] == m["clock_identity"]));
-            }
-        }
-    }
-
-    // -- SIP --
-    pub fn handle_sip(&mut self, data: &[u8], src_ip: &str, now: f64) {
-        let m = match parse_sip(data) {
-            Ok(m) => m,
-            Err(_) => return,
-        };
-        let method = m["method"].as_str().unwrap_or("").to_string();
-        let key = (method.clone(), m["from"].clone());
-        if self.sip_messages.get(&key).is_none() {
-            let mut e = Map::new();
-            e.insert("method".into(), json!(method));
-            e.insert("from".into(), m["from"].clone());
-            e.insert("count".into(), json!(0));
-            self.sip_messages.insert(key.clone(), e);
-        }
-        let e = self.sip_messages.get_mut(&key).expect("entry just inserted");
-        for (k, src) in [("to", "to"), ("call_id", "call_id"), ("contact", "contact"), ("user_agent", "user_agent"), ("start_line", "start_line")] {
-            e.insert(k.into(), m[src].clone());
-        }
-        e.insert("source_ip".into(), json!(src_ip));
-        e.insert("last_seen".into(), json!(now));
-        let n = e.get("count").and_then(|v| v.as_i64()).unwrap_or(0);
-        e.insert("count".into(), json!(n + 1));
-        if self.sip_messages.len() > SIP_MAX_ENTRIES {
-            let excess = self.sip_messages.len() - SIP_MAX_ENTRIES;
-            let mut order: Vec<(f64, usize)> = self
-                .sip_messages
-                .items
-                .iter()
-                .enumerate()
-                .map(|(i, (_, e))| (e["last_seen"].as_f64().unwrap_or(0.0), i))
-                .collect();
-            order.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-            let drop: HashSet<usize> = order.iter().take(excess).map(|(_, i)| *i).collect();
-            let mut i = 0;
-            self.sip_messages.items.retain(|_| {
-                let keep = !drop.contains(&i);
-                i += 1;
-                keep
-            });
-        }
-    }
-
-    fn prune(&mut self, now: f64) {
-        let age = |m: &Map<String, Value>| now - m.get("last_seen").and_then(|v| v.as_f64()).unwrap_or(0.0);
-        // `!(a > b)` keeps NaN ages, like the Python comparison
-        #[allow(clippy::neg_cmp_op_on_partial_ord)]
-        self.sap_sessions.items.retain(|(_, s)| !(age(s) > SAP_EXPIRY_S));
-        #[allow(clippy::neg_cmp_op_on_partial_ord)]
-        self.ptp_clocks.items.retain(|(_, c)| !(age(c) > PTP_EXPIRY_S));
-    }
-
-    fn ptp_mqtt_snapshot(&self, now: f64) -> Value {
-        let cfg = config();
-        let online: Vec<&Value> = self.mqtt_rows.iter().filter(|c| c["online"].as_bool().unwrap_or(false)).collect();
-        let mut gms: Vec<Value> = online
-            .iter()
-            .filter(|c| {
-                // PTPv1 (Dante) masters don't announce a GM role; the clock sending Sync is the master.
-                c["is_grandmaster"].as_bool().unwrap_or(false)
-                    || (c["version"].as_i64() == Some(1) && c["sync_count"].as_i64().unwrap_or(0) > 0)
-            })
-            .map(|c| {
-                let mut g = Map::new();
-                g.insert("version".into(), c["version"].clone());
-                g.insert("domain".into(), c["domain"].clone());
-                g.insert("network".into(), c["network"].clone());
-                g.insert("identity".into(), c["clock_identity"].clone());
-                g.insert("source_ip".into(), c["source_ip"].clone());
-                g.insert("priority1".into(), c["priority1"].clone());
-                g.insert("sync_health".into(), c["sync_health"].clone());
-                g.insert("interface".into(), c["interface"].clone());
-                g.insert("ptp_offset".into(), c["ptp_offset"].clone());
-                Value::Object(g)
-            })
-            .collect();
-        gms.sort_by(|a, b| {
-            let ka = (a["version"].as_i64().unwrap_or(0), py::str_of(&a["domain"]), a["priority1"].as_i64().unwrap_or(999));
-            let kb = (b["version"].as_i64().unwrap_or(0), py::str_of(&b["domain"]), b["priority1"].as_i64().unwrap_or(999));
-            ka.cmp(&kb)
-        });
-        let upd = self.mqtt.updated;
-        let upd_v = upd.map(|u| json!(u)).unwrap_or(Value::Null);
-        let clocks: Vec<Value> = self
-            .mqtt_rows
-            .iter()
-            .map(|c| {
-                let mut d = c.as_object().cloned().unwrap_or_default();
-                d.insert("age_s".into(), Value::Null);
-                d.insert("last_seen".into(), upd_v.clone());
-                Value::Object(d)
-            })
-            .collect();
-        let mut m = Map::new();
-        m.insert("listening".into(), json!(self.mqtt.connected));
-        m.insert("error".into(), json!(self.mqtt.error));
-        // A pinned mode (tests) means the MQTT source; otherwise follow AOIP_PTP_MODE.
-        if self.ptp_sockets_override.is_none() && apk_mode() {
-            m.insert("mode".into(), json!("apk-ptp"));
-            m.insert("source".into(), json!("apk-ptp"));
-            m.insert("groups".into(), json!([format!("{PTP_GROUP}:319"), format!("{PTP_GROUP}:320"), "gPTP 0x88F7"]));
-            m.insert("fix".into(), self.mqtt.fix.clone().unwrap_or(Value::Null));
-            m.insert("events".into(), Value::Array(self.mqtt.events.iter().cloned().collect()));
-        } else {
-            m.insert("mode".into(), json!("passive"));
-            m.insert("source".into(), json!(format!("mqtt://{}:{}", cfg.mqtt_host, cfg.mqtt_port)));
-            m.insert("groups".into(), json!([cfg.ptp_topic]));
-            m.insert("fix".into(), Value::Null);
-            m.insert("events".into(), json!([]));
-        }
-        m.insert("packets".into(), json!(self.mqtt.messages));
-        m.insert("joined_interfaces".into(), json!([]));
-        m.insert("join_errors".into(), json!([]));
-        m.insert("bound_ports".into(), json!([]));
-        m.insert(
-            "updated_age_s".into(),
-            match upd {
-                Some(u) if u != 0.0 => json!(py::round(now - u, 1)),
-                _ => Value::Null,
-            },
-        );
-        m.insert("clocks".into(), Value::Array(clocks));
-        m.insert("grandmasters".into(), Value::Array(gms));
-        Value::Object(m)
-    }
-
-    /// JSON-ready view of everything heard (Python: snapshot()).
-    pub fn snapshot_at(&mut self, now: f64, dante: &HashSet<String>) -> Value {
-        self.prune(now);
-        let age = |m: &Map<String, Value>| py::round(now - m.get("last_seen").and_then(|v| v.as_f64()).unwrap_or(0.0), 1);
-        let by_age = |v: &mut Vec<Value>| {
-            v.sort_by(|a, b| a["age_s"].as_f64().unwrap_or(0.0).partial_cmp(&b["age_s"].as_f64().unwrap_or(0.0)).unwrap_or(std::cmp::Ordering::Equal))
-        };
-
-        let mut sap = self.sap.public();
-        let mut sessions: Vec<Value> = self
-            .sap_sessions
-            .values()
-            .map(|s| {
-                let mut d = s.clone();
-                d.insert("age_s".into(), json!(age(s)));
-                Value::Object(d)
-            })
-            .collect();
-        by_age(&mut sessions);
-        sap.insert("sessions".into(), Value::Array(sessions));
-
-        let mut ptp = self.ptp.public();
-        ptp.insert("listening".into(), json!(!self.ptp_bound.is_empty()));
-        ptp.insert("bound_ports".into(), json!(self.ptp_bound.iter().collect::<Vec<_>>()));
-        let mut clocks: Vec<Map<String, Value>> = self
-            .ptp_clocks
-            .values()
-            .map(|c| {
-                let mut d = c.clone();
-                if d["version"].as_i64() == Some(2) && d["source_ip"].as_str().map(|ip| dante.contains(ip)).unwrap_or(false) {
-                    d.insert("network".into(), json!("dante (aes67 mode)"));
-                }
-                d.insert("age_s".into(), json!(age(c)));
-                d
-            })
-            .collect();
-        let ckey = |c: &Map<String, Value>| {
-            (c["version"].as_i64().unwrap_or(0), py::str_of(&c["domain"]), c["clock_identity"].as_str().unwrap_or("").to_string())
-        };
-        clocks.sort_by_key(|a| ckey(a));
-
-        // grandmasters, keyed by (version, domain), built in last_seen order
-        let mut by_last: Vec<&Map<String, Value>> = clocks.iter().collect();
-        by_last.sort_by(|a, b| {
-            a["last_seen"].as_f64().unwrap_or(0.0).partial_cmp(&b["last_seen"].as_f64().unwrap_or(0.0)).unwrap_or(std::cmp::Ordering::Equal)
-        });
-        let mut gms: OrderedMap<(i64, Value), Value> = OrderedMap::default();
-        for c in by_last {
-            let gid = &c["grandmaster_identity"];
-            if !py::truthy(gid) {
-                continue;
-            }
-            let ver = c["version"].as_i64().unwrap_or(0);
-            let gm_clock = clocks.iter().rev().find(|o| {
-                o["version"].as_i64() == Some(ver) && o["domain"] == c["domain"] && &o["clock_identity"] == gid
-            });
-            let src = gm_clock.unwrap_or(c);
-            let mut g = Map::new();
-            g.insert("version".into(), json!(ver));
-            g.insert("domain".into(), c["domain"].clone());
-            g.insert("network".into(), src["network"].clone());
-            g.insert("identity".into(), gid.clone());
-            g.insert(
-                "source_ip".into(),
-                if gm_clock.is_some() || c["is_grandmaster"].as_bool().unwrap_or(false) { src["source_ip"].clone() } else { Value::Null },
-            );
-            g.insert("announced_by".into(), c["source_ip"].clone());
-            gms.insert((ver, c["domain"].clone()), Value::Object(g));
-        }
-        let mut gm_list: Vec<(i64, String, Value)> =
-            gms.items.into_iter().map(|((v, d), g)| (v, py::str_of(&d), g)).collect();
-        gm_list.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
-        ptp.insert("clocks".into(), Value::Array(clocks.into_iter().map(Value::Object).collect()));
-        ptp.insert("grandmasters".into(), Value::Array(gm_list.into_iter().map(|(_, _, g)| g).collect()));
-        ptp.insert("mode".into(), json!("sockets"));
-        let ptp = if self.ptp_sockets() { Value::Object(ptp) } else { self.ptp_mqtt_snapshot(now) };
-
-        let mut sip = self.sip.public();
-        let mut msgs: Vec<Value> = self
-            .sip_messages
-            .values()
-            .map(|e| {
-                let mut d = e.clone();
-                d.insert("age_s".into(), json!(age(e)));
-                Value::Object(d)
-            })
-            .collect();
-        by_age(&mut msgs);
-        sip.insert("messages".into(), Value::Array(msgs));
-
-        let mut out = Map::new();
-        out.insert("iface".into(), json!(iface()));
-        out.insert("sap".into(), Value::Object(sap));
-        out.insert("ptp".into(), ptp);
-        out.insert("sip".into(), Value::Object(sip));
-        Value::Object(out)
-    }
-}
-
-fn registry() -> MutexGuard<'static, Registry> {
-    static R: OnceLock<Mutex<Registry>> = OnceLock::new();
-    R.get_or_init(|| Mutex::new(Registry::new())).lock().unwrap_or_else(|e| e.into_inner())
-}
-
+/// Gives the Dante IP provider, or None. Why: the plugin sets it at the start, and `dante_ips` calls it.
 fn provider() -> &'static Mutex<Option<Arc<Provider>>> {
     static P: OnceLock<Mutex<Option<Arc<Provider>>>> = OnceLock::new();
     P.get_or_init(|| Mutex::new(None))
 }
 
-/// fn() -> Dante device IPs (used to tag PTPv2 clocks as Dante AES67 mode).
+/// Sets the function that gives the IPs of the Dante devices.
+///
+/// Why: the snapshot marks a PTPv2 clock from a Dante device as "dante (aes67 mode)".
 pub fn set_dante_ip_provider(f: Box<dyn Fn() -> Vec<String> + Send + Sync>) {
     *provider().lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(f));
 }
 
-/// Remove the provider (Python: set_dante_ip_provider(None)).
+/// Removes the Dante IP provider (Python: set_dante_ip_provider(None)). Why: the tests.
 pub fn clear_dante_ip_provider() {
     *provider().lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
+/// Gives the IPs of the Dante devices. A panic in the provider gives an empty set.
+///
+/// Why: a fault in the NMOS service must not stop the snapshot.
 fn dante_ips() -> HashSet<String> {
     let p = provider().lock().unwrap_or_else(|e| e.into_inner()).clone();
     match p {
@@ -591,1012 +181,10 @@ fn dante_ips() -> HashSet<String> {
     }
 }
 
-// ---------------------------------------------------------------------------
-// SAP / SDP
-// ---------------------------------------------------------------------------
-
-pub fn parse_sdp(text: &str) -> Value {
-    let mut out = Map::new();
-    for k in [
-        "session_name", "origin", "origin_address", "multicast_ip", "ttl", "port", "encoding", "sample_rate",
-        "channels", "ptime", "ptp_version", "ptp_grandmaster", "ptp_domain", "mediaclk",
-    ] {
-        out.insert(k.into(), Value::Null);
-    }
-    let text = text.replace("\r\n", "\n");
-    for raw in text.split('\n') {
-        let line = py::strip(raw);
-        let mut chars = line.chars();
-        let (k, eq) = (chars.next(), chars.next());
-        if line.chars().count() < 2 || eq != Some('=') {
-            continue;
-        }
-        let k = k.unwrap_or(' ');
-        let v = py::strip(&line[k.len_utf8() + 1..]);
-        match k {
-            's' => {
-                out.insert("session_name".into(), json!(v));
-            }
-            'o' => {
-                out.insert("origin".into(), json!(v));
-                let parts = py::split_ws(v);
-                if parts.len() >= 6 {
-                    out.insert("origin_address".into(), json!(parts[5]));
-                }
-            }
-            'c' => {
-                let parts = py::split_ws(v);
-                if parts.len() >= 3 && out["multicast_ip"].is_null() {
-                    let addr: Vec<&str> = parts[2].split('/').collect();
-                    out.insert("multicast_ip".into(), json!(addr[0]));
-                    if addr.len() > 1 && py::is_digits(addr[1]) {
-                        if let Ok(t) = addr[1].parse::<i64>() {
-                            out.insert("ttl".into(), json!(t));
-                        }
-                    }
-                }
-            }
-            'm' => {
-                let parts = py::split_ws(v);
-                if parts.len() >= 2 && parts[0] == "audio" && out["port"].is_null() {
-                    if let Some(p) = py::parse_int(parts[1].split('/').next().unwrap_or("")) {
-                        out.insert("port".into(), json!(p));
-                    }
-                }
-            }
-            'a' => {
-                if let Some(rest) = v.strip_prefix("rtpmap:") {
-                    if out["encoding"].is_null() {
-                        let spec = py::split_ws_once(rest);
-                        if spec.len() == 2 {
-                            let enc: Vec<&str> = spec[1].split('/').collect();
-                            out.insert("encoding".into(), json!(enc[0]));
-                            if enc.len() > 1 && py::is_digits(enc[1]) {
-                                if let Ok(r) = enc[1].parse::<i64>() {
-                                    out.insert("sample_rate".into(), json!(r));
-                                }
-                            }
-                            let ch = if enc.len() > 2 && py::is_digits(enc[2]) { enc[2].parse::<i64>().unwrap_or(1) } else { 1 };
-                            out.insert("channels".into(), json!(ch));
-                        }
-                    }
-                } else if let Some(rest) = v.strip_prefix("ptime:") {
-                    if let Some(f) = py::parse_float(rest) {
-                        out.insert("ptime".into(), json!(f));
-                    }
-                } else if let Some(rest) = v.strip_prefix("mediaclk:") {
-                    out.insert("mediaclk".into(), json!(rest));
-                } else if let Some(rest) = v.strip_prefix("ts-refclk:ptp=") {
-                    // ptp=IEEE1588-2008:00-1D-C1-FF-FE-12-34-56:0  (or ...:traceable)
-                    let fields: Vec<&str> = rest.split(':').collect();
-                    out.insert("ptp_version".into(), json!(fields[0]));
-                    if fields.len() > 1 && fields[1] != "traceable" {
-                        out.insert("ptp_grandmaster".into(), json!(fields[1].to_uppercase()));
-                    } else if fields.len() > 1 {
-                        out.insert("ptp_grandmaster".into(), json!("traceable"));
-                    }
-                    if fields.len() > 2 {
-                        if let Some(d) = py::parse_int(fields[2]) {
-                            out.insert("ptp_domain".into(), json!(d));
-                        }
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    Value::Object(out)
-}
-
-/// Decode a SAP packet (RFC 2974). Err on malformed input.
-pub fn parse_sap(data: &[u8]) -> Result<Value, String> {
-    if data.len() < 8 {
-        return Err("SAP packet too short".into());
-    }
-    let b0 = data[0];
-    let version = b0 >> 5;
-    let ipv6 = b0 & 0x10 != 0;
-    let deletion = b0 & 0x04 != 0;
-    let encrypted = b0 & 0x02 != 0;
-    let compressed = b0 & 0x01 != 0;
-    let auth_len = data[1] as usize * 4;
-    let msg_id_hash = be16(data, 2);
-    let alen = if ipv6 { 16 } else { 4 };
-    let mut pos = 4;
-    if data.len() < pos + alen {
-        return Err("SAP origin truncated".into());
-    }
-    let origin_ip = py::ntop(&data[pos..pos + alen]);
-    pos += alen + auth_len;
-    let mut payload: Vec<u8> = data.get(pos..).map(|s| s.to_vec()).unwrap_or_default();
-    if compressed {
-        payload = inflate::zlib_decompress(&payload)?;
-    }
-    let mut payload_type = "application/sdp".to_string();
-    if !payload.starts_with(b"v=0") {
-        if let Some(nul) = payload.iter().position(|&b| b == 0) {
-            payload_type = py::decode_ascii(&payload[..nul]);
-            payload = payload[nul + 1..].to_vec();
-        }
-    }
-    let mut res = Map::new();
-    res.insert("version".into(), json!(version));
-    res.insert("deletion".into(), json!(deletion));
-    res.insert("encrypted".into(), json!(encrypted));
-    res.insert("compressed".into(), json!(compressed));
-    res.insert("msg_id_hash".into(), json!(msg_id_hash));
-    res.insert("origin_ip".into(), json!(origin_ip));
-    res.insert("payload_type".into(), json!(payload_type));
-    res.insert("sdp".into(), Value::Null);
-    if !encrypted && payload_type == "application/sdp" {
-        res.insert("sdp".into(), parse_sdp(&String::from_utf8_lossy(&payload)));
-    }
-    Ok(Value::Object(res))
-}
-
-// ---------------------------------------------------------------------------
-// PTP
-// ---------------------------------------------------------------------------
-
-fn ptp2_type(t: u8) -> String {
-    match t {
-        0x0 => "Sync".into(),
-        0x1 => "Delay_Req".into(),
-        0x2 => "Pdelay_Req".into(),
-        0x3 => "Pdelay_Resp".into(),
-        0x8 => "Follow_Up".into(),
-        0x9 => "Delay_Resp".into(),
-        0xA => "Pdelay_Resp_Follow_Up".into(),
-        0xB => "Announce".into(),
-        0xC => "Signaling".into(),
-        0xD => "Management".into(),
-        _ => format!("0x{:X}", t),
-    }
-}
-
-fn ptp1_control(c: u8) -> String {
-    match c {
-        0 => "Sync".into(),
-        1 => "Delay_Req".into(),
-        2 => "Follow_Up".into(),
-        3 => "Delay_Resp".into(),
-        4 => "Management".into(),
-        _ => format!("0x{:X}", c),
-    }
-}
-
-fn time_source(t: u8) -> String {
-    match t {
-        0x10 => "ATOMIC_CLOCK".into(),
-        0x20 => "GPS".into(),
-        0x30 => "TERRESTRIAL_RADIO".into(),
-        0x40 => "PTP".into(),
-        0x50 => "NTP".into(),
-        0x60 => "HAND_SET".into(),
-        0x90 => "OTHER".into(),
-        0xA0 => "INTERNAL_OSCILLATOR".into(),
-        _ => format!("0x{:02X}", t),
-    }
-}
-
-/// Decode a PTPv1 or PTPv2 message. Err if neither.
-pub fn parse_ptp(data: &[u8]) -> Result<Value, String> {
-    if data.len() >= 40 && be16(data, 0) == 1 {
-        return Ok(parse_ptp1(data));
-    }
-    if data.len() >= 34 && (data[1] & 0x0F) == 2 {
-        return Ok(parse_ptp2(data));
-    }
-    Err("not a PTPv1/v2 message".into())
-}
-
-fn parse_ptp2(d: &[u8]) -> Value {
-    let mtype = d[0] & 0x0F;
-    let mut m = Map::new();
-    m.insert("version".into(), json!(2));
-    m.insert("message_type".into(), json!(mtype));
-    m.insert("message_name".into(), json!(ptp2_type(mtype)));
-    m.insert("domain".into(), json!(d[4]));
-    m.insert("clock_identity".into(), json!(fmt_id(&d[20..28])));
-    m.insert("port_number".into(), json!(be16(d, 28)));
-    m.insert("sequence_id".into(), json!(be16(d, 30)));
-    m.insert("log_message_interval".into(), json!(d[33] as i8));
-    if mtype == 0xB && d.len() >= 64 {
-        let mut a = Map::new();
-        a.insert("current_utc_offset".into(), json!(be16(d, 44) as i16));
-        a.insert("priority1".into(), json!(d[47]));
-        a.insert("clock_class".into(), json!(d[48]));
-        a.insert("clock_accuracy".into(), json!(format!("0x{:02X}", d[49])));
-        a.insert("offset_scaled_log_variance".into(), json!(format!("0x{:04X}", be16(d, 50))));
-        a.insert("priority2".into(), json!(d[52]));
-        a.insert("grandmaster_identity".into(), json!(fmt_id(&d[53..61])));
-        a.insert("steps_removed".into(), json!(be16(d, 61)));
-        a.insert("time_source".into(), json!(time_source(d[63])));
-        m.insert("announce".into(), Value::Object(a));
-    }
-    Value::Object(m)
-}
-
-fn parse_ptp1(d: &[u8]) -> Value {
-    let control = d[32];
-    let mut m = Map::new();
-    m.insert("version".into(), json!(1));
-    m.insert("version_network".into(), json!(be16(d, 2)));
-    m.insert("subdomain".into(), json!(nul_str(&d[4..20])));
-    m.insert("message_type".into(), json!(d[20]));
-    m.insert("control".into(), json!(control));
-    m.insert("message_name".into(), json!(ptp1_control(control)));
-    m.insert("clock_identity".into(), json!(fmt_id(&d[22..28])));
-    m.insert("port_number".into(), json!(be16(d, 28)));
-    m.insert("sequence_id".into(), json!(be16(d, 30)));
-    // Sync / Delay_Req bodies carry the grandmaster dataset (124-byte message)
-    if (control == 0 || control == 1) && d.len() >= 124 {
-        let mut s = Map::new();
-        s.insert("grandmaster_identity".into(), json!(fmt_id(&d[54..60])));
-        s.insert("grandmaster_port".into(), json!(be16(d, 60)));
-        s.insert("grandmaster_stratum".into(), json!(d[67]));
-        s.insert("grandmaster_identifier".into(), json!(nul_str(&d[68..72])));
-        s.insert("grandmaster_variance".into(), json!(be16(d, 74) as i16));
-        s.insert("grandmaster_preferred".into(), json!(d[77] != 0));
-        s.insert("grandmaster_is_boundary_clock".into(), json!(d[79] != 0));
-        s.insert("sync_interval".into(), json!(d[83] as i8));
-        s.insert("local_clock_variance".into(), json!(be16(d, 86) as i16));
-        s.insert("steps_removed".into(), json!(be16(d, 90)));
-        s.insert("local_clock_stratum".into(), json!(d[95]));
-        s.insert("local_clock_identifier".into(), json!(nul_str(&d[96..100])));
-        s.insert("parent_uuid".into(), json!(fmt_id(&d[102..108])));
-        m.insert("sync".into(), Value::Object(s));
-    }
-    Value::Object(m)
-}
-
-// ---------------------------------------------------------------------------
-// PTP, passive: read-only MQTT subscription to the apk-ptp discovery topic
-// ---------------------------------------------------------------------------
-
-fn mqtt_str(s: &str) -> Vec<u8> {
-    let b = s.as_bytes();
-    let mut v = (b.len() as u16).to_be_bytes().to_vec();
-    v.extend_from_slice(b);
-    v
-}
-
-fn mqtt_packet(ptype: u8, body: &[u8]) -> Vec<u8> {
-    let mut n = body.len();
-    let mut out = vec![ptype];
-    loop {
-        let d = (n % 128) as u8;
-        n /= 128;
-        out.push(d | if n != 0 { 0x80 } else { 0 });
-        if n == 0 {
-            break;
-        }
-    }
-    out.extend_from_slice(body);
-    out
-}
-
-enum MqttErr {
-    Timeout,
-    Fail(String),
-}
-
-impl From<io::Error> for MqttErr {
-    fn from(e: io::Error) -> Self {
-        if py::is_timeout(&e) { MqttErr::Timeout } else { MqttErr::Fail(py::os_error(&e)) }
-    }
-}
-
-/// Read one MQTT packet -> (type byte, body). A timeout before the first byte is
-/// reported as Timeout; once a packet has started, it is read to the end.
-fn mqtt_read(sock: &mut TcpStream, stop: &AtomicBool) -> Result<(u8, Vec<u8>), MqttErr> {
-    fn need(sock: &mut TcpStream, k: usize, started: bool, stop: &AtomicBool) -> Result<Vec<u8>, MqttErr> {
-        let mut buf = vec![0u8; k];
-        let mut got = 0;
-        while got < k {
-            match sock.read(&mut buf[got..]) {
-                Ok(0) => return Err(MqttErr::Fail("broker closed the connection".into())),
-                Ok(n) => got += n,
-                Err(e) if py::is_timeout(&e) => {
-                    if !started && got == 0 {
-                        return Err(MqttErr::Timeout);
-                    }
-                    if stop.load(Ordering::Relaxed) {
-                        return Err(MqttErr::Fail("stopped".into()));
-                    }
-                }
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                Err(e) => return Err(e.into()),
-            }
-        }
-        Ok(buf)
-    }
-    let head = need(sock, 1, false, stop)?[0];
-    let (mut mult, mut length) = (1usize, 0usize);
-    loop {
-        let d = need(sock, 1, true, stop)?[0];
-        length += (d & 0x7F) as usize * mult;
-        if d & 0x80 == 0 {
-            break;
-        }
-        mult *= 128;
-        if mult > 128 * 128 * 128 * 128 {
-            return Err(MqttErr::Fail("malformed remaining length".into()));
-        }
-    }
-    let body = if length > 0 { need(sock, length, true, stop)? } else { vec![] };
-    Ok((head, body))
-}
-
-/// Map apk-ptp discovery rows onto the clocks contract. Err where the Python raises
-/// (a row that is not an object, a non-string grandmaster).
-pub fn parse_ptp_discovery(rows: &Value) -> Result<Vec<Value>, String> {
-    let num = |v: Option<&Value>| -> Value {
-        let s = py::str_of(v.unwrap_or(&Value::Null));
-        py::parse_int(&s).map(|n| json!(n)).unwrap_or(Value::Null)
-    };
-    let none_if_dash = |v: Option<&Value>| -> Value {
-        match v {
-            None | Some(Value::Null) => Value::Null,
-            Some(Value::String(s)) if s == "-" => Value::Null,
-            Some(x) => x.clone(),
-        }
-    };
-    let or_none = |v: Option<&Value>| -> Value { v.filter(|x| py::truthy(x)).cloned().unwrap_or(Value::Null) };
-    let mut out = Vec::new();
-    let list = match rows.as_array() {
-        Some(l) => l,
-        None => return Ok(out),
-    };
-    for r in list {
-        let r = r.as_object().ok_or("'row' object has no attribute 'get'")?;
-        let variant = r.get("variant").map(py::str_of).unwrap_or_default();
-        let vendor_v = r
-            .get("vendor")
-            .filter(|v| py::truthy(v))
-            .or_else(|| r.get("manufacturer").filter(|v| py::truthy(v)));
-        let vendor = vendor_v.map(py::str_of).unwrap_or_default();
-        let vlow = variant.to_lowercase();
-        let v1 = vlow.contains("v1");
-        let sub = r.get("subdomain");
-        let sub_ok = matches!(sub, Some(v) if !v.is_null() && v != &json!("-"));
-        let domain = if v1 && sub_ok { sub.cloned().unwrap_or(Value::Null) } else { num(r.get("domain")) };
-        let vl = vendor.to_lowercase();
-        let network = if vlow == "gptp" {
-            "avb (gPTP)"
-        } else if v1 || ["presonus", "audinate", "focusrite", "yamaha"].iter().any(|k| vl.contains(k)) {
-            "dante"
-        } else if ["bridgeco", "archwave", "merging", "lawo", "alc networx", "digigram"].iter().any(|k| vl.contains(k)) {
-            "ravenna/aes67"
-        } else {
-            "aes67"
-        };
-        let mut msgs: BTreeMap<String, i64> = BTreeMap::new();
-        let mtext = r.get("messages").map(py::str_of).unwrap_or_default();
-        for m in mtext.split(',') {
-            if !m.contains('\u{00d7}') {
-                continue;
-            }
-            let mut sp = m.split('\u{00d7}');
-            let k = py::strip(sp.next().unwrap_or("")).to_string();
-            let n = py::strip(sp.next().unwrap_or(""));
-            if py::is_digits(n) {
-                if let Ok(v) = n.parse::<i64>() {
-                    msgs.insert(k, v);
-                }
-            }
-        }
-        let gm = match r.get("grandmaster") {
-            Some(Value::String(s)) if s.is_empty() || s == "-" => Value::Null,
-            Some(Value::String(s)) => json!(s.replace(':', "-")),
-            Some(v) if py::truthy(v) => return Err("'grandmaster' has no attribute 'replace'".into()),
-            _ => Value::Null,
-        };
-        let cid = r.get("clock_id").map(py::str_of).unwrap_or_default().replace(':', "-");
-        let mget = |k: &str| msgs.get(k).copied().unwrap_or(0);
-        let mut c = Map::new();
-        c.insert("clock_identity".into(), json!(cid));
-        c.insert("version".into(), json!(if v1 { 1 } else { 2 }));
-        c.insert("variant".into(), json!(variant));
-        c.insert("domain".into(), domain);
-        c.insert("source_ip".into(), or_none(r.get("ip")));
-        c.insert("network".into(), json!(network));
-        c.insert("vendor".into(), if vendor.is_empty() { Value::Null } else { json!(vendor) });
-        c.insert("grandmaster_identity".into(), gm);
-        c.insert("is_grandmaster".into(), json!(r.get("role") == Some(&json!("grandmaster"))));
-        c.insert("priority1".into(), num(r.get("priority1")));
-        c.insert("priority2".into(), num(r.get("priority2")));
-        c.insert("clock_class".into(), num(r.get("gm_class")));
-        c.insert("clock_accuracy".into(), none_if_dash(r.get("gm_accuracy")));
-        c.insert("steps_removed".into(), num(r.get("steps_removed")));
-        c.insert("time_source".into(), none_if_dash(r.get("time_source")));
-        c.insert("sync_health".into(), r.get("sync_health").cloned().unwrap_or(Value::Null));
-        let online = r.get("_row_state") == Some(&json!("online")) || r.get("_presence") == Some(&json!("online"));
-        c.insert("online".into(), json!(online));
-        c.insert("sync_count".into(), json!(mget("Sync")));
-        c.insert("follow_up_count".into(), json!(mget("Follow_Up")));
-        c.insert("delay_req_count".into(), json!(mget("Delay_Req") + mget("Pdelay_Req")));
-        c.insert("announce_count".into(), json!(mget("Announce")));
-        c.insert("last_seen_text".into(), r.get("last_seen").cloned().unwrap_or(Value::Null));
-        // PTP minus this host's (NTP-disciplined) clock, from the sniffer (built-in only).
-        c.insert("ptp_offset".into(), r.get("ptp_offset").filter(|v| v.is_object()).cloned().unwrap_or(Value::Null));
-        // The NIC the clock was heard on (built-in sniffer only).
-        c.insert("interface".into(), r.get("interface").filter(|v| py::truthy(v)).cloned().unwrap_or(Value::Null));
-        out.push(Value::Object(c));
-    }
-    Ok(out)
-}
-
-fn mqtt_connect(host: &str, port: u16) -> Result<TcpStream, String> {
-    let addrs: Vec<SocketAddr> = (host, port).to_socket_addrs().map_err(|e| py::os_error(&e))?.collect();
-    let mut last = "getaddrinfo returns an empty list".to_string();
-    for a in addrs {
-        match TcpStream::connect_timeout(&a, Duration::from_secs(5)) {
-            Ok(s) => return Ok(s),
-            Err(e) => last = py::os_error(&e),
-        }
-    }
-    Err(last)
-}
-
-fn mqtt_session(stop: &AtomicBool, backoff: &mut f64) -> Result<(), String> {
-    let cfg = config();
-    let mut sock = mqtt_connect(&cfg.mqtt_host, cfg.mqtt_port)?;
-    let io_err = |e: io::Error| py::os_error(&e);
-    sock.set_read_timeout(Some(Duration::from_secs(5))).map_err(io_err)?;
-    sock.set_write_timeout(Some(Duration::from_secs(5))).map_err(io_err)?;
-    let cid = format!("wbs-aoip-ptp-{}", std::process::id());
-    let mut body = mqtt_str("MQTT");
-    body.extend_from_slice(&[4, 0x02]);
-    body.extend_from_slice(&60u16.to_be_bytes());
-    body.extend(mqtt_str(&cid));
-    sock.write_all(&mqtt_packet(0x10, &body)).map_err(io_err)?; // CONNECT, clean session
-    let (head, ack) = match mqtt_read(&mut sock, stop) {
-        Ok(p) => p,
-        Err(MqttErr::Timeout) => return Err("timed out".into()),
-        Err(MqttErr::Fail(s)) => return Err(s),
-    };
-    if head >> 4 != 2 || ack.len() < 2 || ack[1] != 0 {
-        let code = if ack.len() > 1 { ack[1].to_string() } else { "?".into() };
-        return Err(format!("CONNACK refused ({code})"));
-    }
-    let mut sub = 1u16.to_be_bytes().to_vec();
-    sub.extend(mqtt_str(&cfg.ptp_topic));
-    sub.push(0);
-    sock.write_all(&mqtt_packet(0x82, &sub)).map_err(io_err)?;
-    {
-        let mut r = registry();
-        r.mqtt.connected = true;
-        r.mqtt.error = None;
-    }
-    *backoff = 1.0;
-    let mut last_ping = Instant::now();
-    sock.set_read_timeout(Some(Duration::from_secs(1))).map_err(io_err)?;
-    while !stop.load(Ordering::Relaxed) {
-        if last_ping.elapsed() > Duration::from_secs(30) {
-            sock.write_all(b"\xc0\x00").map_err(io_err)?; // PINGREQ
-            last_ping = Instant::now();
-        }
-        let (head, body) = match mqtt_read(&mut sock, stop) {
-            Ok(p) => p,
-            Err(MqttErr::Timeout) => continue,
-            Err(MqttErr::Fail(s)) => return Err(s),
-        };
-        if head >> 4 != 3 {
-            continue; // only PUBLISH matters
-        }
-        if body.len() < 2 {
-            return Err("unpack requires a buffer of 2 bytes".into());
-        }
-        let tlen = be16(&body, 0) as usize;
-        let off = 2 + tlen + if (head >> 1) & 3 != 0 { 2 } else { 0 };
-        let payload = body.get(off..).unwrap_or(&[]);
-        let rows = match std::str::from_utf8(payload)
-            .ok()
-            .and_then(|t| serde_json::from_str::<Value>(t).ok())
-            .and_then(|v| parse_ptp_discovery(&v).ok())
-        {
-            Some(r) => r,
-            None => continue,
-        };
-        let mut r = registry();
-        r.mqtt_rows = rows;
-        r.mqtt.messages += 1;
-        r.mqtt.updated = Some(now_f64());
-    }
-    Ok(())
-}
-
-/// Subscribe (QoS 0, read-only) and keep the latest retained discovery list.
-fn run_ptp_mqtt(stop: Arc<AtomicBool>) {
-    let cfg = config();
-    let mut backoff = 1.0f64;
-    while !stop.load(Ordering::Relaxed) {
-        if let Err(e) = mqtt_session(&stop, &mut backoff) {
-            let mut r = registry();
-            r.mqtt.connected = false;
-            r.mqtt.error = Some(format!("MQTT {}:{} {}: {}", cfg.mqtt_host, cfg.mqtt_port, cfg.ptp_topic, e));
-        }
-        py::wait(&stop, backoff);
-        backoff = (backoff * 2.0).min(30.0);
-    }
-}
-
-// ---------------------------------------------------------------------------
-// PTP: the APK sniffer (apkaudio-ptp), built in
-// ---------------------------------------------------------------------------
-
-/// Clocks not heard for this long leave the table (apk-ptp's clock_timeout_s).
-const APK_CLOCK_TIMEOUT: Duration = Duration::from_secs(30);
-
-/// apk-ptp's snapshot_json clocks -> the discovery rows parse_ptp_discovery reads.
-pub fn apk_rows(snapshot: &Value, vendor: &dyn Fn(&str) -> Option<String>) -> Value {
-    let rows: Vec<Value> = snapshot["clocks"]
-        .as_array()
-        .map(|cs| {
-            cs.iter()
-                .map(|c| {
-                    let id = c["clock_id"].as_str().unwrap_or("");
-                    let src = c["source"].as_str().unwrap_or("");
-                    // UDP clocks carry the sender IP; gPTP (Layer 2) only a MAC.
-                    let ip = src.parse::<Ipv4Addr>().ok().map(|_| json!(src)).unwrap_or(Value::Null);
-                    json!({
-                        "clock_id": id,
-                        "variant": c["variant"],
-                        "domain": c["domain"],
-                        "subdomain": c["subdomain"],
-                        "vendor": vendor(id),
-                        "ip": ip,
-                        "grandmaster": c["grandmaster"].as_str().unwrap_or("-"),
-                        "role": c["role"],
-                        "priority1": c["priority1"],
-                        "priority2": c["priority2"],
-                        "gm_class": c["gm_class"],
-                        "gm_accuracy": c["gm_accuracy"],
-                        "steps_removed": c["steps_removed"],
-                        "time_source": c["time_source"],
-                        "sync_health": c["diagnostics"]["verdict"],
-                        "messages": c["messages"],
-                        "interface": c["interface"],
-                        "ptp_offset": ptp_offset(&c["diagnostics"]),
-                        "_row_state": "online",
-                    })
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    Value::Array(rows)
-}
-
-/// PTP time minus this host's clock (which NTP sets), from the sniffer's apparent
-/// offset: that is (host - master) plus a few us of network and capture delay, so
-/// PTP - NTP is its negation. Null until a Sync/Follow_Up pair has been timed.
-pub fn ptp_offset(diag: &Value) -> Value {
-    let Some(apparent) = diag["apparent_offset_ns"].as_f64() else {
-        return Value::Null;
-    };
-    json!({
-        "ptp_minus_ntp_ns": -apparent,
-        "spread_ns": diag["offset_spread_ns"],
-        "drift_ns_per_s": diag["drift_ns_per_s"],
-        "samples": diag["offset_samples"],
-        "ptp_timescale": diag["ptp_timescale"],
-        "utc_offset_applied": diag["utc_offset_applied"],
-    })
-}
-
-/// What changed between two clock lists: clocks heard / gone, leaders elected,
-/// contested / settled, class or priority changes. Each event: {kind, text, port, domain}.
-pub fn ptp_events(prev: &[Value], now: &[Value]) -> Vec<Value> {
-    let key = |c: &Value| {
-        format!("{}|{}|{}|{}", c["interface"].as_str().unwrap_or(""), c["version"], py::str_of(&c["domain"]), c["clock_identity"].as_str().unwrap_or(""))
-    };
-    let name = |c: &Value| {
-        let port = c["interface"].as_str().map(|p| format!(" on {p}")).unwrap_or_default();
-        format!("PTPv{} domain {}{port}", c["version"], py::str_of(&c["domain"]))
-    };
-    let ev = |kind: &str, text: String, c: &Value| {
-        json!({"kind": kind, "text": text, "port": c["interface"], "domain": c["domain"], "version": c["version"]})
-    };
-    let old: std::collections::HashMap<String, &Value> = prev.iter().map(|c| (key(c), c)).collect();
-    let new: std::collections::HashMap<String, &Value> = now.iter().map(|c| (key(c), c)).collect();
-    let mut out = Vec::new();
-    for c in now {
-        let id = c["clock_identity"].as_str().unwrap_or("");
-        match old.get(&key(c)) {
-            None => {
-                out.push(ev("heard", format!("{id} heard ({}, {})", name(c), c["network"].as_str().unwrap_or("")), c));
-                if c["is_grandmaster"] == true {
-                    out.push(ev("leader", format!("{id} leads {}", name(c)), c));
-                }
-            }
-            Some(p) => {
-                if c["is_grandmaster"] == true && p["is_grandmaster"] != true {
-                    out.push(ev("leader", format!("{id} became leader of {}", name(c)), c));
-                }
-                if c["is_grandmaster"] != true && p["is_grandmaster"] == true {
-                    out.push(ev("follower", format!("{id} stopped leading {}", name(c)), c));
-                }
-                if c["sync_health"] == "contested" && p["sync_health"] != "contested" {
-                    out.push(ev("contested", format!("{id}: {} is contested (two leaders)", name(c)), c));
-                }
-                if p["sync_health"] == "contested" && c["sync_health"] != "contested" {
-                    out.push(ev("settled", format!("{id}: {} settled", name(c)), c));
-                }
-                for (k, label) in [("priority1", "priority1"), ("clock_class", "class")] {
-                    if !p[k].is_null() && !c[k].is_null() && p[k] != c[k] {
-                        out.push(ev("changed", format!("{id} {label} {} → {}", p[k], c[k]), c));
-                    }
-                }
-            }
-        }
-    }
-    for c in prev {
-        if !new.contains_key(&key(c)) {
-            out.push(ev("gone", format!("{} gone ({})", c["clock_identity"].as_str().unwrap_or(""), name(c)), c));
-        }
-    }
-    out
-}
-
-/// Most recent PTP events kept for the Timing tab.
-const PTP_EVENTS_MAX: usize = 200;
-
-/// The runtime prompt for a sniffer that can't open its sockets.
-pub fn apk_fix(problems: &[String], udp_blocked: bool, exe: &str) -> Option<Value> {
-    let perm = problems.iter().any(|p| {
-        let l = p.to_lowercase();
-        l.contains("permission") || l.contains("not permitted") || l.contains("cap_net")
-    });
-    if perm {
-        return Some(json!({
-            "title": "Let the TAP listen for PTP clocks",
-            "why": "PTP uses UDP ports 319/320 and gPTP raw Ethernet, which need two capabilities on the TAP program. \
-                    Granting them needs your password, so run this in a terminal.",
-            "options": [
-                {"label": "Grant and restart", "note": "kept until the TAP is reinstalled (install.sh grants it again)",
-                 "command": format!("sudo setcap cap_net_raw,cap_net_bind_service+ep {exe} && systemctl --user restart ward-beck-audio-tab")},
-            ],
-        }));
-    }
-    if udp_blocked {
-        return Some(json!({
-            "title": "Allow PTP through the firewall",
-            "why": "gPTP arrives on raw Ethernet but nothing reaches UDP 319/320: the host firewall is dropping PTPv1/PTPv2.",
-            "options": [
-                {"label": "This session only", "note": "gone at the next reboot",
-                 "command": "sudo iptables -I INPUT -p udp -d 224.0.1.129 --dport 319:320 -j ACCEPT"},
-                {"label": "Permanently", "note": "saved as a UFW rule",
-                 "command": "sudo ufw allow proto udp to 224.0.1.129 port 319:320"},
-            ],
-        }));
-    }
-    None
-}
-
-/// One short line for the status bar; the long how-to lives in the fix prompt.
-fn apk_error(problems: &[String], has_fix: bool) -> Option<String> {
-    if problems.is_empty() {
-        None
-    } else if has_fix {
-        Some("no permission to listen for PTP (UDP 319/320, raw Ethernet)".into())
-    } else {
-        Some(problems.iter().map(|p| p.lines().next().unwrap_or("")).collect::<Vec<_>>().join("; "))
-    }
-}
-
-fn run_ptp_apk(stop: Arc<AtomicBool>) {
-    use apkaudio_ptp::diagnostics::Diagnostics;
-    use apkaudio_ptp::flow::FlowTracker;
-    use apkaudio_ptp::monitor::{self, ClockTable, Observation, Transports};
-    use apkaudio_ptp::report::{snapshot_json, Counters};
-
-    let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "ward-beck-audio-tab".into());
-    #[cfg(feature = "vendors")]
-    let vendors = apkaudio_maclookup::MacVendors::start();
-    #[cfg(feature = "vendors")]
-    let vendor = |id: &str| vendors.vendor(id);
-    #[cfg(not(feature = "vendors"))]
-    let vendor = |_: &str| -> Option<String> { None };
-    while !stop.load(Ordering::Relaxed) {
-        let transports = Transports::open();
-        let open = transports.any_open();
-        {
-            let mut r = registry();
-            r.mqtt.connected = open;
-            r.mqtt.fix = apk_fix(&transports.problems, false, &exe);
-            r.mqtt.error = apk_error(&transports.problems, r.mqtt.fix.is_some());
-        }
-        if !open {
-            // Nothing to listen with; try again later (a setcap + restart is the usual cure).
-            py::wait(&stop, 10.0);
-            continue;
-        }
-        let mut tracker = FlowTracker::default();
-        let mut table = ClockTable::default();
-        let mut diagnostics = Diagnostics::default();
-        let mut counts = Counters::default();
-        let mut last = Instant::now();
-        let started = Instant::now();
-        monitor::run_paced(
-            &transports,
-            &mut tracker,
-            |obs| {
-                if let Some(obs) = obs {
-                    counts.total += 1;
-                    match obs {
-                        Observation::V2(msg, _, meta) => {
-                            if meta.port.is_some() { counts.udp += 1 } else { counts.l2 += 1 }
-                            table.record(&msg, &meta);
-                            diagnostics.observe(&msg, &meta);
-                        }
-                        Observation::V1(msg, meta) => {
-                            counts.udp += 1;
-                            table.record_v1(&msg, &meta);
-                        }
-                        Observation::Undecodable { .. } => counts.undecodable += 1,
-                    }
-                    return;
-                }
-                if last.elapsed() < Duration::from_secs(1) {
-                    return;
-                }
-                last = Instant::now();
-                table.clocks.retain(|_, c| c.last_seen.elapsed() < APK_CLOCK_TIMEOUT);
-                let snap: Value = serde_json::from_str(&snapshot_json(
-                    &table,
-                    &diagnostics,
-                    &transports,
-                    &counts,
-                    started.elapsed().as_secs_f64(),
-                ))
-                .unwrap_or(Value::Null);
-                let blocked = snap["counts"]["udp_blocked"].as_bool().unwrap_or(false);
-                let rows = parse_ptp_discovery(&apk_rows(&snap, &vendor)).unwrap_or_default();
-                let mut r = registry();
-                let at = now_f64();
-                for mut e in ptp_events(&r.mqtt_rows, &rows) {
-                    e["t"] = json!(at);
-                    r.mqtt.events.push_back(e);
-                }
-                while r.mqtt.events.len() > PTP_EVENTS_MAX {
-                    r.mqtt.events.pop_front();
-                }
-                r.mqtt_rows = rows;
-                r.mqtt.messages = counts.total;
-                r.mqtt.updated = Some(now_f64());
-                r.mqtt.fix = apk_fix(&transports.problems, blocked, &exe);
-            },
-            || stop.load(Ordering::Relaxed),
-        );
-    }
-}
-
-// ---------------------------------------------------------------------------
-// SIP
-// ---------------------------------------------------------------------------
-
-pub fn parse_sip(data: &[u8]) -> Result<Value, String> {
-    let text = String::from_utf8_lossy(data);
-    let head = text.split("\r\n\r\n").next().unwrap_or("");
-    let head = head.split("\n\n").next().unwrap_or("");
-    let lines: Vec<&str> = head.split('\n').map(|l| l.trim_end_matches('\r')).collect();
-    if lines.is_empty() || !lines[0].contains("SIP/2.0") {
-        return Err("not a SIP message".into());
-    }
-    let first = py::strip(lines[0]);
-    let parts: Vec<&str> = first.splitn(3, ' ').collect();
-    let (method, is_request) = if parts[0].to_uppercase().starts_with("SIP/") {
-        let m = if parts.len() > 2 {
-            format!("{} {}", parts[1], parts[2])
-        } else if parts.len() > 1 {
-            parts[1].to_string()
-        } else {
-            first.to_string()
-        };
-        (m, false)
-    } else {
-        (parts[0].to_uppercase(), true)
-    };
-    let mut hdrs: BTreeMap<String, String> = BTreeMap::new();
-    for l in &lines[1..] {
-        let (k, v) = match l.split_once(':') {
-            Some(kv) => kv,
-            None => continue,
-        };
-        let k = py::strip(k).to_lowercase();
-        let k = match k.as_str() {
-            "f" => "from".to_string(),
-            "t" => "to".to_string(),
-            "i" => "call-id".to_string(),
-            "m" => "contact".to_string(),
-            _ => k,
-        };
-        hdrs.entry(k).or_insert_with(|| py::strip(v).to_string());
-    }
-    let h = |k: &str| hdrs.get(k).map(|v| json!(v)).unwrap_or(Value::Null);
-    let ua = match hdrs.get("user-agent") {
-        Some(v) if !v.is_empty() => json!(v),
-        _ => h("server"),
-    };
-    let mut m = Map::new();
-    m.insert("method".into(), json!(method));
-    m.insert("is_request".into(), json!(is_request));
-    m.insert("start_line".into(), json!(first));
-    m.insert("from".into(), h("from"));
-    m.insert("to".into(), h("to"));
-    m.insert("call_id".into(), h("call-id"));
-    m.insert("contact".into(), h("contact"));
-    m.insert("user_agent".into(), ua);
-    m.insert("cseq".into(), h("cseq"));
-    Ok(Value::Object(m))
-}
-
-// ---------------------------------------------------------------------------
-// Sockets & threads
-// ---------------------------------------------------------------------------
-
-struct OpenErr {
-    class: &'static str,
-    msg: String,
-    errno: Option<i32>,
-}
-
-impl From<io::Error> for OpenErr {
-    fn from(e: io::Error) -> Self {
-        OpenErr { class: py::exc_class(&e), msg: py::os_error(&e), errno: e.raw_os_error() }
-    }
-}
-
-fn describe_error(e: &OpenErr, port: u16) -> String {
-    if e.class == "PermissionError" || matches!(e.errno, Some(1) | Some(13)) {
-        let exe = std::env::current_exe()
-            .ok()
-            .and_then(|p| std::fs::canonicalize(&p).ok().or(Some(p)))
-            .map(|p| p.display().to_string())
-            .unwrap_or_default();
-        return format!(
-            "bind UDP {port}: {}; needs CAP_NET_BIND_SERVICE (sudo setcap cap_net_bind_service=+ep {exe}) or run as root",
-            e.msg
-        );
-    }
-    format!("UDP {port}: {}: {}", e.class, e.msg)
-}
-
-fn parse_v4(s: &str) -> Result<Ipv4Addr, OpenErr> {
-    s.parse().map_err(|_| OpenErr { class: "OSError", msg: "illegal IP address string passed to inet_aton".into(), errno: None })
-}
-
-/// Bind UDP `port` and join each multicast group. Returns (sock, joined_ifaces, join_errors).
-fn open_socket(groups: &[&str], port: u16) -> Result<(UdpSocket, Vec<String>, Vec<String>), OpenErr> {
-    use socket2::{Domain, InterfaceIndexOrAddress, Protocol, SockAddr, Socket, Type};
-    let sock = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
-    sock.set_reuse_address(true)?;
-    wbs_sys::reuse_port(&sock);
-    sock.bind(&SockAddr::from(SocketAddr::from((Ipv4Addr::UNSPECIFIED, port))))?;
-    let ifc = iface();
-    let mut joined = Vec::new();
-    let mut errors = Vec::new();
-    if ifc != "0.0.0.0" {
-        let local = parse_v4(&ifc)?;
-        for g in groups {
-            sock.join_multicast_v4(&parse_v4(g)?, &local)?;
-        }
-        joined.push(ifc);
-    } else {
-        for (idx, name) in py::if_nameindex() {
-            let mut ok = false;
-            for g in groups {
-                // struct ip_mreqn {multiaddr, address, ifindex} (Linux)
-                match sock.join_multicast_v4_n(&parse_v4(g)?, &InterfaceIndexOrAddress::Index(idx)) {
-                    Ok(()) => ok = true,
-                    Err(e) => errors.push(format!("{name}: {}", py::os_error(&e))),
-                }
-            }
-            if ok {
-                joined.push(name);
-            }
-        }
-        if joined.is_empty() {
-            for g in groups {
-                sock.join_multicast_v4(&parse_v4(g)?, &Ipv4Addr::UNSPECIFIED)?;
-            }
-            joined.push("INADDR_ANY".into());
-        }
-    }
-    sock.set_read_timeout(Some(Duration::from_secs(1)))?;
-    Ok((sock.into(), joined, errors))
-}
-
-#[derive(Clone, Copy)]
-enum Kind {
-    Sap,
-    Sip,
-    Ptp(u16),
-}
-
-fn rx_loop(sock: UdpSocket, kind: Kind, stop: &AtomicBool) {
-    let mut buf = vec![0u8; 65535];
-    while !stop.load(Ordering::Relaxed) {
-        let (n, addr) = match sock.recv_from(&mut buf) {
-            Ok(r) => r,
-            Err(e) if py::is_timeout(&e) => continue,
-            Err(_) => {
-                if stop.load(Ordering::Relaxed) {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(500));
-                continue;
-            }
-        };
-        let ip = addr.ip().to_string();
-        let data = &buf[..n];
-        let now = now_f64();
-        let mut r = registry();
-        match kind {
-            Kind::Sap => {
-                r.sap.packets += 1;
-                r.handle_sap(data, &ip, now);
-            }
-            Kind::Sip => {
-                r.sip.packets += 1;
-                r.handle_sip(data, &ip, now);
-            }
-            Kind::Ptp(_) => {
-                r.ptp.packets += 1;
-                r.handle_ptp(data, &ip, now);
-            }
-        }
-    }
-}
-
-fn run_listener(groups: Vec<&'static str>, port: u16, kind: Kind, stop: Arc<AtomicBool>) {
-    let (sock, joined, join_errors) = match open_socket(&groups, port) {
-        Ok(v) => v,
-        Err(e) => {
-            let mut r = registry();
-            let msg = describe_error(&e, port);
-            match kind {
-                Kind::Ptp(p) => {
-                    r.ptp_errors.insert(p, msg);
-                    let joined = r.ptp_errors.values().cloned().collect::<Vec<_>>().join("; ");
-                    r.ptp.error = Some(joined);
-                }
-                Kind::Sap => {
-                    r.sap.listening = false;
-                    r.sap.error = Some(msg);
-                }
-                Kind::Sip => {
-                    r.sip.listening = false;
-                    r.sip.error = Some(msg);
-                }
-            }
-            return;
-        }
-    };
-    {
-        let mut r = registry();
-        let r = &mut *r;
-        let st = match kind {
-            Kind::Sap => &mut r.sap,
-            Kind::Sip => &mut r.sip,
-            Kind::Ptp(_) => &mut r.ptp,
-        };
-        st.listening = true;
-        for j in joined {
-            if !st.joined_interfaces.contains(&j) {
-                st.joined_interfaces.push(j);
-            }
-        }
-        st.join_errors.extend(join_errors.into_iter().take(20));
-        if let Kind::Ptp(p) = kind {
-            r.ptp_bound.insert(p);
-        }
-    }
-    rx_loop(sock, kind, &stop);
-}
-
-/// Start SAP + SIP listeners and the PTP source (passive MQTT by default) (idempotent).
+/// Starts the SAP and SIP listeners and the PTP source. A second call does nothing.
+///
+/// Why: the plugin start and each user of the aoip service call this. The PTP source is the APK sniffer, the MQTT
+/// topic or the PTP sockets, from AOIP_PTP_MODE.
 pub fn start(stop: Arc<AtomicBool>) {
     static STARTED: AtomicBool = AtomicBool::new(false);
     if STARTED.swap(true, Ordering::SeqCst) {
@@ -1622,9 +210,11 @@ pub fn start(stop: Arc<AtomicBool>) {
     }
 }
 
-/// The PTP leader an AES67 sender should name: a PTPv2 grandmaster (not gPTP, not
-/// Dante PTPv1) on the NIC the streams leave from, AES67/RAVENNA networks first,
-/// then the best priority1, then domain.
+/// Gives the PTP leader (identity, domain) that an AES67 sender names in its SDP.
+///
+/// Why: a receiver must lock to the same clock as the sender. The leader is a PTPv2 grandmaster (not gPTP, not
+/// Dante PTPv1). The function prefers the NIC that the streams leave from, then AES67 / RAVENNA networks, then the
+/// best priority1, then the lowest domain.
 pub fn pick_ptp_leader(gms: &Value, tx_iface: Option<&str>) -> Option<(String, i64)> {
     let mut v2: Vec<&Value> = gms
         .as_array()?
@@ -1643,9 +233,11 @@ pub fn pick_ptp_leader(gms: &Value, tx_iface: Option<&str>) -> Option<(String, i
     v2.first().map(|g| (g["identity"].as_str().unwrap_or("").to_string(), g["domain"].as_i64().unwrap_or(0)))
 }
 
-/// The PTP leader heard right now, if any. Kept for a second: every AES67 transmitter's SDP names it, and
-/// GET /api/aes67 builds ~150 of them; each look lists the interfaces (GetAdaptersAddresses on Windows, tens of ms) and
-/// copies everything heard, so uncached the request took over 10 s on the Windows CI runner.
+/// Gives the PTP leader that the Tap hears now, or None. The value is kept for 1 s.
+///
+/// Why: the SDP of each AES67 transmitter names it, and GET /api/aes67 makes approx. 150 of them. Each look lists the
+/// interfaces (GetAdaptersAddresses on Windows: tens of ms) and copies all that the Tap heard. Without the cache,
+/// the request took more than 10 s on the Windows CI runner.
 pub fn ptp_leader() -> Option<(String, i64)> {
     static LAST: Mutex<Option<(Instant, Option<(String, i64)>)>> = Mutex::new(None);
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
@@ -1659,6 +251,7 @@ pub fn ptp_leader() -> Option<(String, i64)> {
     v
 }
 
+/// Finds the PTP leader now, on the interface of this host's IPv4 address. Why: `ptp_leader` caches it.
 fn ptp_leader_now() -> Option<(String, i64)> {
     let host = wbs_net::host_v4();
     let iface = apkaudio_ptp::net::list_interfaces()
@@ -1669,8 +262,10 @@ fn ptp_leader_now() -> Option<(String, i64)> {
     pick_ptp_leader(&snapshot()["ptp"]["grandmasters"], iface.as_deref())
 }
 
-/// Thread-safe JSON-ready view of everything heard on the multicast groups. SAP sessions
-/// this TAP announces itself carry "own": true (a receiver of one would loop).
+/// Gives all that the listeners heard on the multicast groups, as JSON. It is thread-safe.
+///
+/// Why: GET /api/aoip, the receivers and the Discovery tab read it. The SAP sessions that this Tap announces have
+/// "own": true, because a receiver of one of them makes a loop.
 pub fn snapshot() -> Value {
     let now = now_f64();
     let dante = dante_ips();
@@ -1682,7 +277,9 @@ pub fn snapshot() -> Value {
     v
 }
 
-/// "own": true on the sessions announced from `host` to one of `groups`.
+/// Sets "own": true on each session that `host` announces to one of `groups`, else "own": false.
+///
+/// Why: `snapshot` marks the sessions of this Tap's own transmitters.
 fn mark_own(sessions: &mut [Value], host: &str, groups: &[String]) {
     for s in sessions.iter_mut() {
         let own = s["origin_ip"].as_str() == Some(host)
@@ -1693,13 +290,13 @@ fn mark_own(sessions: &mut [Value], host: &str, groups: &[String]) {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Tests (port of test_aoip_listener.py: hand-built packets, no network)
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::listen::*;
+    use crate::ptp_mqtt::*;
+    use std::io;
 
     #[test]
     fn own_sessions_marked() {
@@ -1712,9 +309,12 @@ mod tests {
         assert_eq!(s.iter().map(|x| x["own"].as_bool().unwrap()).collect::<Vec<_>>(), [true, false, false]);
     }
 
+    /// A grandmaster identity, as bytes. Why: the PTP packets of the tests.
     const GM: [u8; 8] = [0x00, 0x1D, 0xC1, 0xFF, 0xFE, 0x12, 0x34, 0x56];
+    /// The same identity, as the parsers write it. Why: the asserts.
     const GM_STR: &str = "00-1D-C1-FF-FE-12-34-56";
 
+    /// An AES67 SDP. Why: the SAP tests announce it.
     const SDP: &str = concat!(
         "v=0\r\n",
         "o=- 1311738121 1311738121 IN IP4 192.168.1.50\r\n",
@@ -1728,6 +328,8 @@ mod tests {
         "a=ptime:1\r\n",
     );
 
+    /// Makes a SAP packet with `sdp`, the deletion bit, the hash, the origin and an optional payload type.
+    /// Why: the SAP tests.
     fn sap_packet(sdp: &str, deletion: bool, msg_hash: u16, origin: [u8; 4], ptype: bool) -> Vec<u8> {
         let b0 = (1u8 << 5) | if deletion { 0x04 } else { 0 };
         let mut p = vec![b0, 0];
@@ -1740,10 +342,12 @@ mod tests {
         p
     }
 
+    /// Makes a SAP announcement of `sdp`. Why: the SAP tests.
     fn sap(sdp: &str) -> Vec<u8> {
         sap_packet(sdp, false, 0xBEEF, [192, 168, 1, 50], true)
     }
 
+    /// Makes a PTPv2 Announce of `clock` with the grandmaster `gm` on `domain`. Why: the PTP tests.
     fn ptp2_announce(clock: [u8; 8], gm: [u8; 8], domain: u8) -> Vec<u8> {
         let mut h = vec![0u8; 34];
         h[0] = 0x0B;
@@ -1769,27 +373,29 @@ mod tests {
         h
     }
 
+    /// Makes a PTPv1 Sync (124 bytes) of a Dante clock. Why: the PTP tests.
     fn ptp1_sync() -> Vec<u8> {
         let uuid = [0x00, 0x1D, 0xC1, 0x12, 0x34, 0x56];
         let mut p = vec![0u8; 124];
         p[0..2].copy_from_slice(&1u16.to_be_bytes());
         p[2..4].copy_from_slice(&1u16.to_be_bytes());
         p[4..9].copy_from_slice(b"_DFLT");
-        p[20] = 1; // event message
-        p[21] = 1; // ethernet
+        p[20] = 1; // Event message.
+        p[21] = 1; // Ethernet.
         p[22..28].copy_from_slice(&uuid);
         p[28..30].copy_from_slice(&1u16.to_be_bytes());
         p[30..32].copy_from_slice(&7u16.to_be_bytes());
-        p[32] = 0; // control = Sync
+        p[32] = 0; // Control = Sync.
         p[53] = 1;
         p[54..60].copy_from_slice(&uuid);
         p[60..62].copy_from_slice(&1u16.to_be_bytes());
-        p[67] = 4; // stratum
+        p[67] = 4; // Stratum.
         p[68..72].copy_from_slice(b"DFLT");
-        p[77] = 1; // preferred
+        p[77] = 1; // Preferred.
         p
     }
 
+    /// A SIP REGISTER. Why: the SIP tests.
     const SIP_REGISTER: &str = concat!(
         "REGISTER sip:sip.mcast.net SIP/2.0\r\n",
         "Via: SIP/2.0/UDP 192.168.1.60:5060\r\n",
@@ -1802,13 +408,14 @@ mod tests {
         "Content-Length: 0\r\n\r\n",
     );
 
-    /// Fresh state pinned to sockets mode (Python setUp).
+    /// Makes an empty registry set to the sockets mode (Python setUp). Why: each test starts from it.
     fn reg() -> Registry {
         let mut r = Registry::new();
         r.set_ptp_sockets_mode(true);
         r
     }
 
+    /// Gives the snapshot of `r` now, without Dante IPs. Why: the tests read the snapshot.
     fn snap(r: &mut Registry) -> Value {
         r.snapshot_at(now_f64(), &HashSet::new())
     }
@@ -1832,7 +439,7 @@ mod tests {
         assert_eq!(s["ptp_grandmaster"], GM_STR);
         assert_eq!(s["ptp_domain"], 0);
         assert_eq!(s["mediaclk"], "direct=0");
-        // without the optional payload-type string
+        // Without the optional payload-type string.
         let p2 = parse_sap(&sap_packet(SDP, false, 0xBEEF, [192, 168, 1, 50], false)).unwrap();
         assert_eq!(p2["sdp"]["port"], 5004);
     }
@@ -1893,13 +500,13 @@ mod tests {
     #[test]
     fn test_sap_expiry() {
         let mut r = reg();
-        r.handle_sap(&sap(SDP), "192.168.1.50", 1.0); // ancient
+        r.handle_sap(&sap(SDP), "192.168.1.50", 1.0); // Very old.
         assert_eq!(snap(&mut r)["sap"]["sessions"], json!([]));
     }
 
     #[test]
     fn test_sap_compressed() {
-        // zlib.compress(SDP.encode()) with the compressed bit set
+        // zlib.compress(SDP.encode()) with the compressed bit set.
         let z = inflate_test_vector();
         let mut p = vec![(1u8 << 5) | 0x01, 0];
         p.extend_from_slice(&0xBEEFu16.to_be_bytes());
@@ -1910,8 +517,9 @@ mod tests {
         assert_eq!(pkt["sdp"]["session_name"], "Stage Box 1-2");
     }
 
+    /// Gives the SDP compressed by Python zlib. Why: the compressed SAP test.
     fn inflate_test_vector() -> Vec<u8> {
-        // Python: zlib.compress(SDP.encode(), 9).hex()
+        // Python: zlib.compress(SDP.encode(), 9).hex().
         let hex = "78da4d8ec14ac4301445f785fec3fb81d7be97a4310964e1ccb45010292aee431ba56869e864c4cfb71517ee2e9c73e07e792a8bd523b064be938605ff9ffd23f48302b6a2626d2aae9a5dbffae71cde239cd66f60146531fa3f4f485b69bb6b4cb5dc41f6047b107cbee216dfc6cf0f9772f27ddbb6dc188382c83822e40b9e19bb0ebb1659a054d868f71b2e719ac3d14df316c77cbc5d7cb84df30a0d9182a797a1be7f1dc0eac3de725a427256c38350b53244548b03a43c2fd17159fc0072ce3ad1";
         (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect()
     }
@@ -2145,7 +753,7 @@ mod tests {
         assert_eq!(rows[0]["source_ip"], "44.44.44.12");
         assert_eq!(rows[0]["sync_count"], 8);
         assert_eq!(rows[0]["online"], true);
-        assert_eq!(rows[1]["source_ip"], Value::Null); // gPTP: a MAC, not an IP
+        assert_eq!(rows[1]["source_ip"], Value::Null); // gPTP: a MAC, not an IP.
         assert_eq!(rows[1]["network"], "avb (gPTP)");
         assert_eq!(rows[1]["grandmaster_identity"], Value::Null);
     }
@@ -2180,11 +788,12 @@ mod tests {
         assert_eq!(p["mode"], "passive");
         assert_eq!(p["clocks"][0]["age_s"], Value::Null);
         assert_eq!(p["clocks"][0]["last_seen"], 100.0);
-        // v1 (Dante) clock sending Sync is listed as a master and sorts first
+        // A v1 (Dante) clock that sends Sync is in the list as a master, and is first.
         assert_eq!(p["grandmasters"][0]["version"], 1);
         assert_eq!(p["grandmasters"][1]["identity"], "00-07-F5-FF-FE-42-06-A2");
     }
 
+    /// Gives two apk-ptp discovery rows: a PTPv2 grandmaster and a PTPv1 Dante clock. Why: the mapping tests.
     fn discovery_rows() -> Value {
         json!([
             {"clock_id": "00:07:F5:FF:FE:42:06:A2", "variant": "PTPv2/UDP", "vendor": "Bridgeco Co AG",
@@ -2238,7 +847,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(target_os = "linux")] // compares Linux errno numbers (macOS EADDRINUSE is 48)
+    #[cfg(target_os = "linux")] // It compares Linux errno numbers (macOS EADDRINUSE is 48).
     fn test_describe_error() {
         let e = OpenErr::from(io::Error::from_raw_os_error(libc::EACCES));
         assert!(describe_error(&e, 319).starts_with("bind UDP 319: [Errno 13] Permission denied; needs CAP_NET_BIND_SERVICE"));
@@ -2246,7 +855,7 @@ mod tests {
         assert_eq!(describe_error(&e, 9875), "UDP 9875: OSError: [Errno 98] Address already in use");
     }
 
-    /// Binds the real SAP / SIP ports and joins the groups (network; run with --ignored).
+    /// Binds the real SAP / SIP ports and joins the groups. It needs the network. Run it with --ignored.
     #[test]
     #[ignore]
     fn live_open_socket_joins() {
@@ -2254,7 +863,7 @@ mod tests {
         assert!(!joined.is_empty());
     }
 
-    /// Listens for SAP for 3 s and prints the snapshot (network; run with --ignored --nocapture).
+    /// Listens for SAP for 3 s and prints the snapshot. It needs the network. Run it with --ignored --nocapture.
     #[test]
     #[ignore]
     fn live_sap_listen() {
