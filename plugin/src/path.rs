@@ -176,6 +176,43 @@ fn walk(flow: &str, lookup: &dyn Fn(&str) -> Option<Hop>, stack: &mut Vec<String
     done.push(flow.to_string());
 }
 
+/// Gives every flow id on the path of `flow`: `flow` itself first, then each flow that feeds it, nearest first
+/// (depth first), each one time. `lookup` gives the hop of a flow. It stops at a loop and at MAX_DEPTH hops.
+///
+/// Why: a receiver must refuse a flow that its own outputs feed, also through other applications (COMS.WBSps.ca#2:
+/// a turret output sent out on NDI TX and received back on NDI RX). The step text of `chain` does not give the ids.
+pub fn upstream_with(flow: &str, lookup: &dyn Fn(&str) -> Option<Hop>) -> Vec<String> {
+    let mut out = Vec::new();
+    collect(flow, lookup, 0, &mut out);
+    out
+}
+
+/// Gives every flow id on the path of `flow`, from the registered applications (as `upstream_with`).
+///
+/// Why: the receivers' guards against feedback (COMS) use it. The caller must not hold a lock that a lookup takes.
+pub fn upstream(flow: &str) -> Vec<String> {
+    upstream_with(flow, &hop)
+}
+
+/// Adds `flow` and the flows that feed it to `out`, depth first. A flow that is already in `out` stops the walk.
+///
+/// Why: upstream_with calls it. It calls itself for each input flow.
+fn collect(flow: &str, lookup: &dyn Fn(&str) -> Option<Hop>, depth: usize, out: &mut Vec<String>) {
+    if flow.is_empty() || out.iter().any(|f| f == flow) {
+        return;
+    }
+    out.push(flow.to_string());
+    if depth >= MAX_DEPTH {
+        return;
+    }
+    let Some(h) = lookup(flow) else { return };
+    for i in &h.inputs {
+        if let Input::Flow(f) = i {
+            collect(f, lookup, depth + 1, out);
+        }
+    }
+}
+
 /// Gives text that is safe in an SDP: printable, no line breaks, max. `max` characters.
 /// Why: a line break in a step would break the SDP.
 pub fn sdp_text(t: &str, max: usize) -> String {
@@ -234,6 +271,21 @@ mod tests {
         // An endless line of new flows: the depth and step limits stop it.
         let c = chain_with("f0", &|f| Some(Hop::new().flow(format!("{f}0")).step("pass")));
         assert!(c.len() <= MAX_STEPS && !c.is_empty());
+    }
+
+    #[test]
+    fn upstream_gives_each_flow_once() {
+        // Three hops and a loop back to the start: each flow shows one time, the walk stops.
+        let m = map(&[
+            ("rx", Hop::new().flow("tx").step("NDI RX")),
+            ("tx", Hop::new().flow("out").origin("x").step("NDI TX")),
+            ("out", Hop::new().flow("rx").flow("mic").step("COMS")),
+        ]);
+        assert_eq!(upstream_with("rx", &|f| m.get(f).cloned()), vec!["rx", "tx", "out", "mic"]);
+        assert_eq!(upstream_with("x", &|_| None), vec!["x"]);
+        // An endless line of new flows: the depth limit stops it.
+        let c = upstream_with("f", &|f| Some(Hop::new().flow(format!("{f}0"))));
+        assert_eq!(c.len(), MAX_DEPTH + 1);
     }
 
     #[test]
