@@ -2519,10 +2519,13 @@ dependencies = [
 name = "wbs-computer"
 version = "26.12.12"
 dependencies = [
+ "libc",
+ "mach2",
  "serde_json",
  "wbs-log",
  "wbs-plugin",
  "wbs-plugin-build",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
