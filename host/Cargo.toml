@@ -62,6 +62,8 @@ wbs-is05.workspace = true
 wbs-is07.workspace = true
 wbs-bcp008.workspace = true
 wbs-ember.workspace = true
+# RPC: XML-RPC / JSON-RPC gets and sets of every IS-12 parameter (RPC.WBSps.ca)
+wbs-rpc.workspace = true
 # MIDI after the FADERS rack it moves (MIDI.WBSps.ca)
 wbs-midi.workspace = true
 wbs-bluetooth.workspace = true

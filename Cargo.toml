@@ -28,6 +28,7 @@ members = [
     "modules/ANC.WBSps.ca/rust",
     "modules/NDI.WBSps.ca/rust",
     "modules/Stream-Deck.WBSps.ca/rust",
+    "modules/RPC.WBSps.ca/rust",
     "modules/Computer.WBSps.ca/rust",
     "modules/Timer.WBSps.ca/rust",
     "modules/SMPTE-ST2138.WBSps.ca/rust",
@@ -86,6 +87,7 @@ wbs-mxl-sdk = { path = "apps/mxl-sdk" }
 wbs-anc = { path = "modules/ANC.WBSps.ca/rust" }
 wbs-ndi = { path = "modules/NDI.WBSps.ca/rust" }
 wbs-streamdeck = { path = "modules/Stream-Deck.WBSps.ca/rust" }
+wbs-rpc = { path = "modules/RPC.WBSps.ca/rust" }
 wbs-computer = { path = "modules/Computer.WBSps.ca/rust" }
 wbs-patchbay = { path = "apps/patchbay" }
 wbs-receivers = { path = "apps/receivers" }

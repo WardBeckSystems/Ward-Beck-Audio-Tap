@@ -100,3 +100,6 @@
 [submodule "modules/Browser.WBSps.ca"]
 	path = modules/Browser.WBSps.ca
 	url = https://github.com/WardBeckSystems/Browser.WBSps.ca.git
+[submodule "modules/RPC.WBSps.ca"]
+	path = modules/RPC.WBSps.ca
+	url = https://github.com/WardBeckSystems/RPC.WBSps.ca.git

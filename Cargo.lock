@@ -2279,6 +2279,7 @@ dependencies = [
  "wbs-racks",
  "wbs-receivers",
  "wbs-router",
+ "wbs-rpc",
  "wbs-setup",
  "wbs-snmp",
  "wbs-sprockets",
@@ -3035,6 +3036,18 @@ dependencies = [
  "wbs-plugin",
  "wbs-plugin-build",
  "wbs-rackio",
+]
+
+[[package]]
+name = "wbs-rpc"
+version = "26.12.12"
+dependencies = [
+ "serde_json",
+ "ureq",
+ "wbs-common",
+ "wbs-log",
+ "wbs-plugin",
+ "wbs-plugin-build",
 ]
 
 [[package]]
