@@ -43,10 +43,16 @@
 //!
 //! Files:
 //! - lib.rs: the destinations, the route table, the status and the POST (this file).
-//! - worker.rs: the audio thread that sums the inputs.
+//! - worker.rs: the audio thread that reads the inputs and writes the outputs.
+//! - mix.rs: the sum of one block (`mix_block`), which tests/golden.rs checks against tests/golden/.
 //! - store.rs: router.json.
 //! - plugin.rs: the host plugin, /api/router and the signal-path step.
+//!
+//! Golden files: re-write them after a meant change of the sound with
+//! `WBS_GOLDEN_BLESS=1 cargo test -p wbs-router --test golden`.
 
+mod mix;
+pub use mix::mix_block;
 mod plugin;
 pub use plugin::plug;
 

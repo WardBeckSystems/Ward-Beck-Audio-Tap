@@ -16,3 +16,6 @@ wbs-rackio.workspace = true
 
 [build-dependencies]
 wbs-plugin-build.workspace = true
+
+[dev-dependencies]
+wbs-golden.workspace = true

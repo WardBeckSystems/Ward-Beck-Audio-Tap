@@ -2360,6 +2360,7 @@ name = "wbs-a566"
 version = "26.12.12"
 dependencies = [
  "serde_json",
+ "wbs-golden",
  "wbs-log",
  "wbs-mxl",
  "wbs-plugin",
@@ -2599,6 +2600,7 @@ name = "wbs-faders"
 version = "26.12.12"
 dependencies = [
  "serde_json",
+ "wbs-golden",
  "wbs-log",
  "wbs-mxl",
  "wbs-plugin",
@@ -2610,6 +2612,13 @@ dependencies = [
 [[package]]
 name = "wbs-generators"
 version = "1.0.0"
+
+[[package]]
+name = "wbs-golden"
+version = "26.12.12"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "wbs-hardware"
@@ -3050,6 +3059,7 @@ version = "26.12.12"
 dependencies = [
  "serde_json",
  "wbs-common",
+ "wbs-golden",
  "wbs-log",
  "wbs-mxl",
  "wbs-plugin",
@@ -3136,6 +3146,7 @@ name = "wbs-stage"
 version = "26.12.12"
 dependencies = [
  "serde_json",
+ "wbs-golden",
  "wbs-log",
  "wbs-mxl",
  "wbs-plugin",

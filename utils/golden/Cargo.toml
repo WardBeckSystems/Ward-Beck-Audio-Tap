@@ -1,0 +1,10 @@
+[package]
+name = "wbs-golden"
+description = "Golden-file tests for the Tap's audio engines: the test signals, the measures and the compare, the same as Plugin-Core's inserts/tests/golden.rs"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json.workspace = true

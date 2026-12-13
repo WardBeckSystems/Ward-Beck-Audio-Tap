@@ -2,7 +2,7 @@
 //! The worker of the router: the audio thread that sums the routed inputs into each destination flow.
 //!
 //! Why a separate file: the audio loop is one job, apart from the route table and its store. `start` in lib.rs
-//! starts `worker` on its own thread.
+//! starts `worker` on its own thread. The sum itself is `mix_block` (mix.rs).
 
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use wbs_mxl::{engine, MxlFlow};
 use wbs_rackio::{lock, peaks, Reader, MAX_BLOCK, MAX_CHANNELS, RING_S};
 
-use crate::{is_return, label_of, out_id, router, Out, DESTS, RATE, REV, TICK_MS};
+use crate::{is_return, label_of, mix_block, out_id, router, Out, DESTS, RATE, REV, TICK_MS};
 
 /// Gives the absolute sample index (TAI, at 48 kHz) of the write head of a ring. The position in a ring is its time,
 /// so the head is as far behind now as its position is behind the position of the clock.
@@ -131,16 +131,14 @@ pub(crate) fn worker() {
             if n == 0 {
                 continue;
             }
-            let mut buf = vec![vec![0.0f64; n]; width];
-            for f in &ins {
-                let rd = &readers[*f];
-                let pos = (fl.next % rd.len().max(1) as u64) as usize;
-                for (d, s) in buf.iter_mut().zip(rd.read(pos, n)) {
-                    for (o, v) in d.iter_mut().zip(s) {
-                        *o += v as f64;
-                    }
-                }
-            }
+            let blocks: Vec<Vec<Vec<f32>>> = ins
+                .iter()
+                .map(|f| {
+                    let rd = &readers[*f];
+                    rd.read((fl.next % rd.len().max(1) as u64) as usize, n)
+                })
+                .collect();
+            let buf = mix_block(&blocks, width, n);
             let pk: Vec<Vec<f32>> = buf.iter().map(|c| c.iter().map(|v| *v as f32).collect()).collect();
             peaks(&pk, &mut fl.held);
             wbs_mxl::write_planar_at(&out, fl.next, &buf);
