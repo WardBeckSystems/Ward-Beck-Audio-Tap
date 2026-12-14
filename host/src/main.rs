@@ -127,13 +127,16 @@ fn install_signal_handlers() {
     });
 }
 
-/// Sets the handlers for SIGTERM and SIGINT: set the shutdown flag, abandon ship, exit 0 (Python handle_sigterm).
+/// Sets the handlers for SIGTERM and SIGINT: log who sent it, set the shutdown flag, abandon ship, exit 0 (Python
+/// handle_sigterm).
 ///
-/// Why: a stop must remove the WBS sinks and routes, so that the speakers work again without the Tap.
+/// Why: a stop must remove the WBS sinks and routes, so that the speakers work again without the Tap. The sender
+/// (pid, uid, command line) goes to the log first: a Tap that stopped by itself must say who stopped it (Tap #40).
 #[cfg(unix)]
 fn install_signal_handlers() {
     use signal_hook::consts::{SIGINT, SIGTERM};
-    let mut signals = match signal_hook::iterator::Signals::new([SIGTERM, SIGINT]) {
+    use signal_hook::iterator::{exfiltrator::WithOrigin, SignalsInfo};
+    let mut signals = match SignalsInfo::<WithOrigin>::new([SIGTERM, SIGINT]) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("[WARN] signal handlers not installed: {e}");
@@ -141,10 +144,33 @@ fn install_signal_handlers() {
         }
     };
     wbs_common::spawn_named("signals", move || {
-        if signals.forever().next().is_some() {
+        if let Some(o) = signals.forever().next() {
+            wbs_log::warn("stop", &signal_sender(&o));
             stop_and_exit();
         }
     });
+}
+
+/// Says which signal came and who sent it: "SIGTERM from pid 1234 uid 1000 (systemctl --user stop …)".
+///
+/// Why: the journal must show the cause of a stop; without it a Tap that exited 0 cannot be traced (Tap #40).
+#[cfg(unix)]
+fn signal_sender(o: &signal_hook::low_level::siginfo::Origin) -> String {
+    let name = match o.signal {
+        signal_hook::consts::SIGTERM => "SIGTERM",
+        signal_hook::consts::SIGINT => "SIGINT",
+        _ => "signal",
+    };
+    match &o.process {
+        Some(p) => {
+            let cmd = std::fs::read(format!("/proc/{}/cmdline", p.pid))
+                .map(|b| String::from_utf8_lossy(&b).replace('\0', " ").trim().to_string())
+                .unwrap_or_default();
+            let cmd = if cmd.is_empty() { "gone".to_string() } else { cmd };
+            format!("{name} from pid {} uid {} ({cmd}, {:?}): stopping", p.pid, p.uid, o.cause)
+        }
+        None => format!("{name} ({:?}, sender unknown): stopping", o.cause),
+    }
 }
 
 /// Stops the Tap and exits 0: the supervisor stops each rack (each removes its own sinks and routes), a rack or the
@@ -265,8 +291,14 @@ fn main() {
     println!("[WARD BECK TAP] Live VU meters & MXL Continuous Ring Buffers active. Signal Tap online.");
     http::serve_panels();
     http::serve(server);
+    // The accept loop only ends on a stop; ending without one is a fault: log it and exit 1 (Tap #40).
+    let asked = util::shutdown_flag().load(Ordering::SeqCst);
+    if !asked {
+        wbs_log::error("stop", "the HTTP server stopped without a stop being asked: exiting 1");
+    }
     if racks::is_supervisor() {
         racks::supervisor::stop_all();
     }
     services::patchbay().abandon_ship();
+    exit(if asked { 0 } else { 1 })
 }

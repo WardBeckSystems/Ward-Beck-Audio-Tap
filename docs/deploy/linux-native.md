@@ -298,8 +298,10 @@ ExecStartPre=/bin/sh -c 'for i in $(seq 40); do pactl info >/dev/null 2>&1 && ex
 ExecStart=/usr/bin/ward-beck-audio-tap --no-browser
 # Safety net: restore the speakers even after SIGKILL / crash.
 ExecStopPost=/usr/bin/ward-beck-audio-tap --abandon
-Restart=on-failure
+# Back up after every exit, exit 0 included (Tap #40), except an ABANDON from the page (exit 75).
+Restart=always
 RestartSec=3
+RestartPreventExitStatus=75
 TimeoutStopSec=20
 KillMode=control-group
 
@@ -329,6 +331,13 @@ Changes from the current unit, and why:
   unloads modules whose arguments contain `wbs_` (`tap.rs:1070-1078`).
 - **`--no-browser`** fixes bug B5.
 - **`StartLimitBurst`** limits the restart loop from bug B1.
+- **`Restart=always`** (was `on-failure`, Tap #40): a Tap that exits 0 by itself (a stray
+  SIGTERM, a stop nobody asked for) comes back after 3 s. `on-failure` left it down.
+  `systemctl --user stop` is never restarted. The one deliberate stop from the page,
+  POST `/api/abandon`, exits **75** (`http::EXIT_ABANDON`), and `RestartPreventExitStatus=75`
+  keeps it down. Each stop is logged first: a signal with the sender's pid, uid and
+  command line, an ABANDON with the caller's IP, User-Agent, Origin and Referer. An accept
+  loop that ends without a stop asked logs an error and exits 1.
 - **`KillMode=control-group`** (the default, stated for clarity) also reaches the `pacat`
   helpers, which leave the session with `setsid()` (`tap.rs:1481-1486`) but stay in the
   unit's cgroup.

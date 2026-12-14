@@ -105,6 +105,8 @@ wbs-siteupdate.workspace = true
 # prctl (the children of the supervisor stop with it), kill, sysconf (src/racks)
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
+# the sender of a SIGTERM/SIGINT (its pid), logged before the stop (Tap #40); C helper, so Unix only
+signal-hook = { workspace = true, features = ["extended-siginfo"] }
 
 [features]
 # Vendor names for PTP clocks (see apps/aoip).

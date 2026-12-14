@@ -2,12 +2,19 @@
 Description=Ward-Beck Audio Tap - Virtual Audio Patchbay & VU Bridge Daemon
 After=pipewire.service pulseaudio.service
 BindsTo=pipewire.service
+# At most 5 starts in 60 s, then systemd gives up (a Tap that cannot start does not loop for ever).
+StartLimitIntervalSec=60
+StartLimitBurst=5
 
 [Service]
 Type=simple
 ExecStart=%h/.local/bin/ward-beck-audio-tap
-Restart=on-failure
+# Back up after every exit, a clean one (exit 0) too (Tap #40)...
+Restart=always
 RestartSec=3
+# ...but not after an ABANDON from the page (POST /api/abandon exits 75): that stop is on purpose.
+# A `systemctl --user stop` is never restarted either.
+RestartPreventExitStatus=75
 
 [Install]
 WantedBy=default.target

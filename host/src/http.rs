@@ -283,6 +283,17 @@ pub(crate) fn handle(conn: &mut Conn, rq: Req, _panel: Option<&'static str>) -> 
                 return send(conn, &rq, wbs_plugin::json_reply(&serde_json::json!({"started": started, "roll": crate::racks::roll::json()})));
             }
             if path == "/api/abandon" {
+                // Who asked: an ABANDON stops the Tap for good, so the journal must name the page that sent it (Tap #40).
+                let h = |n: &str| rq.header(n).unwrap_or("-").to_string();
+                wbs_log::warn(
+                    "stop",
+                    &format!(
+                        "POST /api/abandon from {ip} (User-Agent {}, Origin {}, Referer {}): stopping, exit {EXIT_ABANDON}",
+                        h("user-agent"),
+                        h("origin"),
+                        h("referer")
+                    ),
+                );
                 send(conn, &rq, Reply::Empty(200));
                 shutdown_flag().store(true, std::sync::atomic::Ordering::SeqCst);
                 wbs_common::spawn_named("shutdown", shutdown_sequence);
@@ -376,15 +387,19 @@ fn read_body(rq: &Req) -> Result<String, String> {
     String::from_utf8(rq.body.clone()).map_err(|e| e.to_string())
 }
 
-/// Removes the WBS sinks and routes (the supervisor: stops each rack, which removes its own), then exits 0, 150 ms
-/// after POST /api/abandon. Why: the 200 answer must reach the page before the Tap stops.
+/// The exit code of an ABANDON (POST /api/abandon). Why: the systemd unit restarts the Tap on every exit
+/// (Restart=always) except this one (RestartPreventExitStatus=75), so a deliberate ABANDON stays stopped (Tap #40).
+pub const EXIT_ABANDON: i32 = 75;
+
+/// Removes the WBS sinks and routes (the supervisor: stops each rack, which removes its own), then exits
+/// EXIT_ABANDON, 150 ms after POST /api/abandon. Why: the 200 answer must reach the page before the Tap stops.
 fn shutdown_sequence() {
     std::thread::sleep(Duration::from_millis(150));
     if crate::racks::is_supervisor() {
         crate::racks::supervisor::stop_all();
     }
     services::patchbay().abandon_ship();
-    std::process::exit(0);
+    std::process::exit(EXIT_ABANDON);
 }
 
 /// Answers a GET. The Tap page is at /tap (always) and at / when there is no site. With a site, / and each path
