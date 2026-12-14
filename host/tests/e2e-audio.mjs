@@ -129,6 +129,9 @@ tap = spawn(tapBin, ['--no-browser'], {
     WBS_PANEL_PORTS: '0', WBS_LOG_FILE: logFile, WBS_IS07_PORT: String(is07), WBS_IS12_PORT: String(is12),
     WBS_LOGIC_FILE: join(tmp, 'logic.json'), XDG_STATE_HOME: join(tmp, 'state'),
     WBS_AES67_TTL: '0', WBS_AES67_NET: NET, WBS_AES67_PORT: String(AES_PORT), WBS_AES67_SAP: '0',
+    // The ref tone is a test transmitter: TEST MODE holds it (Tap #10), so the test Tap runs with TEST MODE on and its
+    // own tap.json (the runner's settings file is neither read nor written).
+    WBS_TEST_MODE: '1', WBS_CONFIG: join(tmp, 'tap.json'),
   },
   stdio: ['ignore', 'ignore', 'ignore'],
 });
