@@ -71,6 +71,14 @@ pub fn forget(addr: SocketAddr) {
 ///
 /// Why: the supervisor forwards each request of a page, and the racks call each other, through it.
 pub fn request(addr: SocketAddr, method: &str, target: &str, headers: &[(String, String)], body: &[u8], timeout: Duration) -> Result<Resp, String> {
+    request_with(addr, method, target, headers, body, timeout.min(Duration::from_secs(2)), timeout)
+}
+
+/// Sends like `request`, but gives up the connect after `connect` (the answer still has `timeout`).
+///
+/// Why (#39): on a loopback port a connect waits only when the rack's accept queue is full (a busy start-up). A call
+/// that can be asked again (a service call, a birth) fails fast then, instead of holding a supervisor worker 2 s.
+pub fn request_with(addr: SocketAddr, method: &str, target: &str, headers: &[(String, String)], body: &[u8], connect: Duration, timeout: Duration) -> Result<Resp, String> {
     let mut head = format!("{method} {target} HTTP/1.1\r\nHost: 127.0.0.1\r\n{}: {}\r\n", super::TOKEN, super::token());
     for (k, v) in headers {
         if !(k.eq_ignore_ascii_case("Content-Length") || k.eq_ignore_ascii_case("Host") || k.eq_ignore_ascii_case("Connection") || k.eq_ignore_ascii_case("Transfer-Encoding")) {
@@ -91,7 +99,7 @@ pub fn request(addr: SocketAddr, method: &str, target: &str, headers: &[(String,
             Err((true, e)) => return Err(e),
         }
     }
-    let s = TcpStream::connect_timeout(&addr, timeout.min(Duration::from_secs(2))).map_err(|e| format!("{addr}: {e}"))?;
+    let s = TcpStream::connect_timeout(&addr, connect.min(timeout)).map_err(|e| format!("{addr}: {e}"))?;
     let _ = s.set_nodelay(true);
     match exchange(s, &msg, timeout) {
         Ok((r, Some(s))) => {

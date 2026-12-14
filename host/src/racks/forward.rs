@@ -61,6 +61,18 @@ pub fn send_to(rack: &str, method: &str, target: &str, headers: &[(String, Strin
     client::request(addr, method, target, headers, body, ANSWER)
 }
 
+/// The longest connect for a call that may fail fast (a service call, a birth). Why (#39): see `send_to_quick`.
+const QUICK_CONNECT: Duration = Duration::from_millis(250);
+
+/// Sends like `send_to`, but gives up the connect after 250 ms and the answer after `answer`.
+///
+/// Why (#39): at start-up a rack whose accept queue is full held a supervisor worker for the 2 s connect timeout of
+/// each /__rack/svc call (logged as 2006 ms); the callers of a service take a null and ask again.
+pub fn send_to_quick(rack: &str, method: &str, target: &str, headers: &[(String, String)], body: &[u8], answer: Duration) -> Result<Resp, String> {
+    let addr = table::addr(rack).ok_or_else(|| format!("rack {rack} is not running"))?;
+    client::request_with(addr, method, target, headers, body, QUICK_CONNECT, answer)
+}
+
 /// Sends like `send_to`, but waits for a process that starts for the first time (`starting`). Why: `resolve` (a page's
 /// request, a route of another process) uses it; the broadcasts (pulse, hop, birth) do not wait.
 fn send_waiting(rack: &str, method: &str, target: &str, headers: &[(String, String)], body: &[u8]) -> Result<Resp, String> {
@@ -79,8 +91,9 @@ fn starting(rack: &str) -> Option<std::net::SocketAddr> {
     let end = std::time::Instant::now() + Duration::from_secs(20);
     while std::time::Instant::now() < end {
         let r = table::all().into_iter().find(|r| r.name == rack)?;
-        // A first start, or a rolling upgrade that replaces this process (roll.rs): wait.
-        if !r.rolling && (r.pid.is_none() || r.restarts > 0) {
+        // A first start (or a rack the staggered boot has not started yet, #39), or a rolling upgrade that replaces
+        // this process (roll.rs): wait.
+        if !r.rolling && ((r.pid.is_none() && !super::supervisor::booting()) || r.restarts > 0) {
             return None;
         }
         if let Some(a) = table::addr(rack) {
@@ -267,7 +280,8 @@ fn json(conn: &mut Conn, rq: &Req, status: u16, v: &serde_json::Value) -> Next {
 /// - GET  /__rack/hop?flow=                the hop of a flow that another rack makes
 /// - POST /__rack/svc                      a call of a service that another rack provides ({svc, m, a})
 /// - GET  /__rack/birth?flow=              a reader wants the ring of a flow that another process writes: its writer
-///   makes the ring now (rings on want across the processes)
+///   makes the ring soon (rings on want across the processes); answers {queued} at once, the search runs on the
+///   birth lane
 pub fn internal(conn: &mut Conn, rq: Req, path: &str, query: &str) -> Next {
     if !super::trusted(&rq) {
         return if server::respond(conn, rq.http11, rq.keep_alive(), 404, &[], b"") { Next::Keep } else { Next::Close };
@@ -298,7 +312,7 @@ pub fn internal(conn: &mut Conn, rq: Req, path: &str, query: &str) -> Next {
         }
         "/__rack/birth" => {
             let flow = wbs_plugin::reply::qs_first(query, "flow").unwrap_or_default();
-            json(conn, &rq, 200, &birth(&flow, from.as_deref()))
+            json(conn, &rq, 200, &queue_birth(flow, from))
         }
         "/__rack/svc" => {
             let v: serde_json::Value = serde_json::from_slice(&rq.body).unwrap_or_default();
@@ -306,7 +320,7 @@ pub fn internal(conn: &mut Conn, rq: Req, path: &str, query: &str) -> Next {
             if Some(owner) == from.as_deref() {
                 return json(conn, &rq, 200, &serde_json::Value::Null);
             }
-            match send_to(owner, "POST", "/__rack/svc", &[], &rq.body) {
+            match send_to_quick(owner, "POST", "/__rack/svc", &[], &rq.body, ANSWER) {
                 Ok(r) => relay(conn, &rq, r),
                 Err(_) => json(conn, &rq, 503, &serde_json::Value::Null),
             }
@@ -350,6 +364,67 @@ fn hop(flow: &str, from: Option<&str>) -> serde_json::Value {
     serde_json::Value::Null
 }
 
+/// The threads of the birth lane. Why: a few searches at a time; each one asks many processes at once.
+const BIRTH_LANES: usize = 3;
+/// The most births waiting in the lane. Why: a full lane drops the want; the reader asks again 2 s later (wbs_mxl).
+const BIRTH_QUEUE: usize = 256;
+/// The longest wait for one process's birth answer. Why: `birth_local` only maps a ring; a slower process is busy.
+const BIRTH_ANSWER: Duration = Duration::from_secs(5);
+
+/// The flows whose search is queued or running. Why: a second want of the same flow shares the first search.
+fn births_in_flight() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
+    static F: OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> = OnceLock::new();
+    F.get_or_init(Default::default)
+}
+
+/// Gives the birth lane: `BIRTH_LANES` named threads that run `birth` for each queued flow.
+fn birth_lane() -> &'static SyncSender<(String, Option<String>)> {
+    static L: OnceLock<SyncSender<(String, Option<String>)>> = OnceLock::new();
+    L.get_or_init(|| {
+        let (tx, rx) = sync_channel::<(String, Option<String>)>(BIRTH_QUEUE);
+        let rx = std::sync::Arc::new(std::sync::Mutex::new(rx));
+        for i in 0..BIRTH_LANES {
+            let rx = rx.clone();
+            let _ = std::thread::Builder::new().name(format!("rack-birth-{i}")).spawn(move || loop {
+                let job = rx.lock().unwrap_or_else(|e| e.into_inner()).recv();
+                let Ok((flow, from)) = job else { return };
+                let t = std::time::Instant::now();
+                let born = birth(&flow, from.as_deref());
+                births_in_flight().lock().unwrap_or_else(|e| e.into_inner()).remove(&flow);
+                if t.elapsed() > Duration::from_secs(1) {
+                    wbs_log::info("processes", &format!("birth of {flow}: {} after {} ms", born["born"].as_str().unwrap_or("no writer"), t.elapsed().as_millis()));
+                }
+            });
+        }
+        tx
+    })
+}
+
+/// Queues the search for the writer of `flow` on the birth lane and answers at once: {queued: true}, or {queued:
+/// false} when the lane is full (the reader asks again in 2 s).
+///
+/// Why (#39): each search held a supervisor worker while it asked ~80 processes, and at start-up the births filled
+/// the workers: pages got 503 after 10 s in the queue. The reader (remote.rs `birth`) never reads the answer: it finds
+/// the ring at its next look.
+fn queue_birth(flow: String, from: Option<String>) -> serde_json::Value {
+    if flow.is_empty() {
+        return serde_json::json!({"queued": false});
+    }
+    {
+        let mut f = births_in_flight().lock().unwrap_or_else(|e| e.into_inner());
+        if !f.insert(flow.clone()) {
+            return serde_json::json!({"queued": true});
+        }
+    }
+    match birth_lane().try_send((flow, from)) {
+        Ok(()) => serde_json::json!({"queued": true}),
+        Err(std::sync::mpsc::TrySendError::Full((flow, _)) | std::sync::mpsc::TrySendError::Disconnected((flow, _))) => {
+            births_in_flight().lock().unwrap_or_else(|e| e.into_inner()).remove(&flow);
+            serde_json::json!({"queued": false})
+        }
+    }
+}
+
 /// Asks the processes (the one that answered last time first) to give the flow `flow` its ring now; stops at the
 /// first that has the flow. Gives {born: process} or {born: null}.
 ///
@@ -363,7 +438,7 @@ fn birth(flow: &str, from: Option<&str>) -> serde_json::Value {
     let mut order: Vec<&'static str> = first.into_iter().collect();
     order.extend(plan::racks().into_iter().filter(|r| Some(*r) != first));
     let target = format!("/__rack/birth?flow={}", super::enc(flow));
-    let ask = |rack: &str| send_to(rack, "GET", &target, &[], b"").is_ok_and(|r| r.json()["born"] == true);
+    let ask = |rack: &str| send_to_quick(rack, "GET", &target, &[], b"", BIRTH_ANSWER).is_ok_and(|r| r.json()["born"] == true);
     // The writer that answered last time first; else all processes at once (one of 75 writes the flow: asked one by
     // one, a busy machine took seconds, and a reader saw silence that long).
     let born = match first.filter(|r| Some(*r) != from && ask(r)) {
@@ -371,7 +446,8 @@ fn birth(flow: &str, from: Option<&str>) -> serde_json::Value {
         None => std::thread::scope(|sc| {
             let asks: Vec<_> = order
                 .into_iter()
-                .filter(|r| Some(*r) != from && Some(*r) != first)
+                // A process with no port yet (starting) cannot answer: skip it, the reader asks again.
+                .filter(|r| Some(*r) != from && Some(*r) != first && table::addr(r).is_some())
                 .map(|r| (r, sc.spawn(|| ask(r))))
                 .collect();
             asks.into_iter().filter_map(|(r, h)| h.join().unwrap_or(false).then_some(r)).next()

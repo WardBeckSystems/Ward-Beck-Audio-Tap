@@ -493,17 +493,59 @@ fn backoff(n: u32) -> Duration {
     Duration::from_millis((500u64 << n.min(6)).min(30_000))
 }
 
+/// The racks started together at boot, after the master and the engine. Why (#39): see `boot`.
+const BOOT_BATCH: usize = 8;
+/// The longest wait for a boot batch to answer before the next batch starts. Why (#39): see `boot`.
+const BOOT_WAIT: Duration = Duration::from_secs(1);
+/// True while the boot starts the racks batch by batch. Why: forward.rs waits for a rack that is not started yet.
+static BOOTING: AtomicBool = AtomicBool::new(true);
+
+/// Tells if the supervisor still starts the racks of the boot. Why: forward.rs `starting` waits for such a rack
+/// (no pid yet) as for one that starts, instead of answering 503.
+pub fn booting() -> bool {
+    BOOTING.load(Ordering::Acquire)
+}
+
+/// Starts the racks of the boot: the master and the engine first, then the rest in batches of 8; each batch waits
+/// until its racks answer (a port) or 1 s. A rack that cannot start goes to `due`.
+///
+/// Why (#39): all ~80 processes at once filled the supervisor's workers with their first births, routes and service
+/// calls; pages got 503 after 10 s in the queue and the audio threads stalled. A few at a time keeps the queue short.
+fn boot(adopted: &[&'static str], due: &mut HashMap<&'static str, Instant>) {
+    let mut order: Vec<&'static str> = super::plan::racks().into_iter().filter(|r| !adopted.contains(r)).collect();
+    let first = |r: &&'static str| super::plan::is_master(r) || *r == "engine";
+    let lead: Vec<&'static str> = order.iter().copied().filter(first).collect();
+    order.retain(|r| !first(r));
+    let t0 = Instant::now();
+    for batch in std::iter::once(lead.as_slice()).chain(order.chunks(BOOT_BATCH)) {
+        if STOPPING.load(Ordering::Acquire) {
+            break;
+        }
+        let mut started = Vec::new();
+        for &rack in batch {
+            match spawn(rack) {
+                Ok(()) => started.push(rack),
+                Err(e) => {
+                    wbs_log::error("processes", &format!("rack {rack}: cannot start: {e}"));
+                    due.insert(rack, Instant::now() + backoff(0));
+                }
+            }
+        }
+        let end = Instant::now() + BOOT_WAIT;
+        while Instant::now() < end && !STOPPING.load(Ordering::Acquire) && !started.iter().all(|r| table::addr(r).is_some()) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+    BOOTING.store(false, Ordering::Release);
+    wbs_log::info("processes", &format!("supervisor: boot started {} processes in {:.1} s", super::plan::racks().len() - adopted.len(), t0.elapsed().as_secs_f64()));
+}
+
 /// Starts each rack, then watches them each 200 ms and starts again a rack that stopped. Why: see the file comment.
 fn monitor() {
     let mut due: HashMap<&'static str, Instant> = HashMap::new();
     let mut quick: HashMap<&'static str, u32> = HashMap::new();
     let adopted = adopt();
-    for rack in super::plan::racks().into_iter().filter(|r| !adopted.contains(r)) {
-        if let Err(e) = spawn(rack) {
-            wbs_log::error("processes", &format!("rack {rack}: cannot start: {e}"));
-            due.insert(rack, Instant::now() + backoff(0));
-        }
-    }
+    boot(&adopted, &mut due);
     while !STOPPING.load(Ordering::Acquire) {
         std::thread::sleep(Duration::from_millis(200));
         let mut gone: Vec<(&'static str, String, Duration)> = Vec::new();

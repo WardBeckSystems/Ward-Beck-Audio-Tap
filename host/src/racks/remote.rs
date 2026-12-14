@@ -78,7 +78,8 @@ pub fn route(c: &Call, client: &str) -> Option<RouteResult> {
 }
 
 /// The birth hook (wbs_mxl::provide_remote_birth): asks the supervisor to have the writer of `flow` give it its ring.
-/// Why: rings on want across the processes (docs/PROCESSES.md §3); wbs_mxl calls it on a thread of its own.
+/// Why: rings on want across the processes (docs/PROCESSES.md §3); wbs_mxl calls it on a thread of its own. The
+/// supervisor answers {queued} at once and searches on its birth lane (#39); the answer is not read here.
 pub fn birth(flow: &str) {
     let _ = call("GET", &format!("/__rack/birth?flow={}", super::enc(flow)), Vec::new(), b"");
 }
