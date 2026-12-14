@@ -291,14 +291,19 @@ fn main() {
     println!("[WARD BECK TAP] Live VU meters & MXL Continuous Ring Buffers active. Signal Tap online.");
     http::serve_panels();
     http::serve(server);
-    // The accept loop only ends on a stop; ending without one is a fault: log it and exit 1 (Tap #40).
-    let asked = util::shutdown_flag().load(Ordering::SeqCst);
-    if !asked {
-        wbs_log::error("stop", "the HTTP server stopped without a stop being asked: exiting 1");
+    // The accept loop only ends on a stop. A stop that was asked (signal handler, POST /api/abandon) tears down and
+    // exits from its own thread with its own code: wait for it here. Exiting 0 here would race the ABANDON's exit 75,
+    // and systemd (Restart=always) would bring an abandoned Tap back (Tap #40).
+    if util::shutdown_flag().load(Ordering::SeqCst) {
+        loop {
+            std::thread::park();
+        }
     }
+    // Ending without a stop is a fault: log it and exit 1 (Tap #40).
+    wbs_log::error("stop", "the HTTP server stopped without a stop being asked: exiting 1");
     if racks::is_supervisor() {
         racks::supervisor::stop_all();
     }
     services::patchbay().abandon_ship();
-    exit(if asked { 0 } else { 1 })
+    exit(1)
 }
