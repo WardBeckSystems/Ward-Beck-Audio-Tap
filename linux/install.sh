@@ -75,6 +75,9 @@ if [ -f "$HERE/ward-beck-audio-tap-$ARCH" ]; then
   echo "• Using the prebuilt $ARCH binary from this download"
 elif [ -f "$ROOT/host/Cargo.toml" ]; then
   command -v cargo >/dev/null || { echo "✘ cargo not found. Install Rust first: https://rustup.rs"; exit 1; }
+  # the build packages (libudev-dev for the Stream Deck driver), installed when missing
+  . "$HERE/build-deps.sh"
+  wbs_build_deps || exit 1
   if ! { [ -f "$ROOT/Generators/rust/Cargo.toml" ] && [ -f "$ROOT/PTP/SRC/Cargo.toml" ] && [ -f "$ROOT/Watermark/Cargo.toml" ] && [ -f "$ROOT/modules/COMS.WBSps.ca/rust/Cargo.toml" ]; }; then
     git -C "$ROOT" submodule update --init Generators PTP Watermark modules
   fi
