@@ -551,7 +551,13 @@ pub fn status(query: &str) -> Result<Value, String> {
     let module = qs_first(query, "module");
     let limit = qs_int(query, "limit", 0)?.max(0) as usize;
     let from = qs_int(query, "from", 0)?.max(0) as usize;
-    want();
+    // A delta (?since=rev) is a mirror of another process keeping itself in step (host racks/params.rs, each 250 ms),
+    // not someone looking: it is no want. Why: the IS-07 params loop syncs its mirror for ever, so each delta held the
+    // registry at its quick rate, a full read of every module's GET (signal presence, engine …) 4 times a second on an
+    // idle Tap (Ward-Beck-Audio-Tap#38). A mirror with a listener asks with its own want (GET ?limit=1).
+    if since_rev == 0 {
+        want();
+    }
     let r = reg();
     let mut modules: Vec<&str> = r.params.iter().map(|p| p.module).collect();
     modules.dedup();

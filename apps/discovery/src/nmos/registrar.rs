@@ -9,7 +9,7 @@
 //! Peer-to-peer mode: there is no registry, so the node is advertised as _nmos-node._tcp. AMWA nmos-testing
 //! (IS-04-01) checked both modes. nmos.rs starts `registrar` and `browse_registries`; lib.rs calls `advertise`.
 
-use super::{console, host, node_id, receivers, resources, serving, HEARTBEAT, NODE_MDNS, NODE_TYPE, REGISTERED};
+use super::{console, host, node_id, receivers, resources, serving, Console, Rx, HEARTBEAT, NODE_MDNS, NODE_TYPE, REGISTERED};
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -77,13 +77,26 @@ pub(super) fn registrar() {
     let mut no_registry_since: Option<Instant> = None;
     let order = |t: &str| ["receiver", "sender", "flow", "source", "device", "node"].iter().position(|x| *x == t).unwrap_or(9);
     let mut retry_now = false;
+    // The console and the receivers, as last built, and when, and the wrapped streams they were built with.
+    // Why: both walk every MXL flow and the router; built each 500 ms they took approx. 14 % of one core on an idle
+    // Tap (Ward-Beck-Audio-Tap#38). They are built again when the wrapped streams change, after a failed pass, and
+    // once each HEARTBEAT, so a change reaches the registry within one heartbeat.
+    let mut built: Option<(Console, Rx)> = None;
+    let mut built_at = Instant::now();
+    let mut built_on = String::new();
     loop {
-        if !std::mem::take(&mut retry_now) {
+        let retry = std::mem::take(&mut retry_now);
+        if !retry {
             std::thread::sleep(Duration::from_millis(500));
         }
         let on = crate::nmos_on();
-        let con = console();
-        let rxs = receivers(wbs_plugin::services::receivers());
+        let on_key = format!("{on:?}");
+        if retry || built.is_none() || built_at.elapsed() >= HEARTBEAT || on_key != built_on {
+            built = Some((console(), receivers(wbs_plugin::services::receivers())));
+            built_at = Instant::now();
+            built_on = on_key;
+        }
+        let Some((con, rxs)) = built.as_ref() else { continue };
         let quitting = wbs_common::is_shutting_down();
         // Nothing on NMOS, the Tap stops, or it is quiet (the install profile): leave the registry, stop the record.
         if (on.is_empty() && con.is_empty() && rxs.is_empty()) || quitting || crate::announce_off() {
@@ -146,7 +159,7 @@ pub(super) fn registrar() {
                 }
             }
         }
-        let want = resources(&on, &con, &rxs);
+        let want = resources(&on, con, rxs);
         for (t, id, ver, data) in want.iter().filter(|_| ok) {
             if sent.get(id).map(|(_, v)| v == ver).unwrap_or(false) {
                 continue;

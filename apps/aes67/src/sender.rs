@@ -148,6 +148,7 @@ pub(crate) fn sender(spec: Spec, group: Ipv4Addr, c: Counters) {
         }
         // Read all that the ring wrote since the last pass (planar f32 LE).
         let got = fetch(cursor, 4800);
+        let no_source = got.is_none();
         if got.is_none() && source == Source::LoopOut {
             cursor = -1; // The receiver stopped: anchor again on its next ring.
         }
@@ -174,7 +175,10 @@ pub(crate) fn sender(spec: Spec, group: Ipv4Addr, c: Counters) {
         }
         if !primed {
             if queue.len() < preroll {
-                std::thread::sleep(Duration::from_millis(1));
+                // No source at all (an unrouted transmitter): 20 ms between looks, not 1 ms. The 4 idle senders
+                // took approx. 15 % of one core (Ward-Beck-Audio-Tap#38). A source that is there fills the
+                // pre-roll at the 1 ms pace as before.
+                std::thread::sleep(Duration::from_millis(if no_source { 20 } else { 1 }));
                 continue;
             }
             primed = true;
