@@ -173,6 +173,8 @@ fn main() {
     let mode = racks::init(&args);
     // The supervisor runs from its named link (ward-beck-supervisor, same PID) and names its main thread.
     if mode == racks::Mode::Supervisor {
+        // Its big blocks (the racks' answers it passes on) go back to the OS at their free (Ward-Beck-Audio-Tap#31).
+        wbs_common::heap::fix_mmap_threshold(wbs_common::heap::SUPERVISOR_MMAP_THRESHOLD);
         racks::supervisor::exec_named();
         racks::child::name_process("supervisor");
     }

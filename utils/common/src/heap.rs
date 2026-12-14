@@ -65,6 +65,35 @@ pub fn trim() -> bool {
     }
 }
 
+/// The size from which the supervisor of a split Tap gets each block from the OS by itself (mmap) and gives it back
+/// at its free (munmap): 128 KiB, glibc's own start value, but fixed.
+///
+/// Why: Ward-Beck-Audio-Tap#31. The supervisor only passes the racks' answers on (forward.rs, client.rs): its big
+/// blocks are the bodies (/api/mxl/rings 0.6 MB, /api/aes67 0.4 MB, /api/params 2-3.5 MB), each copied two or three
+/// times by one of its approx. 200 HTTP workers. glibc raises its mmap threshold to the size of each mmap block that is
+/// freed (up to 32 MB), so after the first big answer every body came from an arena, and each of the 95 arenas kept
+/// the pages of the biggest bodies its threads had seen: a dry-run supervisor grew from 49 MB to 218 MB in 3 minutes
+/// of 8 polling pages, the live one from 0.99 to 1.42 GB in 30 minutes. A fixed threshold stops the raise.
+pub const SUPERVISOR_MMAP_THRESHOLD: usize = 128 << 10;
+
+/// Fixes the mmap threshold of malloc at `bytes`: each block of that size or more is its own mapping, given back to
+/// the OS at its free. Gives true when malloc took the setting (glibc only).
+///
+/// Why: the supervisor calls it at its start (SUPERVISOR_MMAP_THRESHOLD). Not the racks: their audio threads must
+/// not make a system call for a block, and their free space is in small blocks (see the head of this file).
+pub fn fix_mmap_threshold(bytes: usize) -> bool {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        // SAFETY: mallopt only changes a setting of malloc; it is thread-safe.
+        unsafe { libc::mallopt(libc::M_MMAP_THRESHOLD, bytes.min(i32::MAX as usize) as libc::c_int) == 1 }
+    }
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    {
+        let _ = bytes;
+        false
+    }
+}
+
 /// Gives the anonymous resident memory of this process in MB (RssAnon of /proc/self/status). None if it is not there.
 /// Why: the log line tells what a trim gave back, as the CM444 and `ps` see it.
 pub fn rss_anon_mb() -> Option<u64> {
@@ -128,6 +157,9 @@ pub fn start() {
 mod tests {
     use super::*;
 
+    /// One heap test at a time. Why: the tests measure the heap of the one test process.
+    static HEAP_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn the_threshold_comes_from_the_variable() {
         assert_eq!(trim_at(None), 64 << 20);
@@ -150,11 +182,29 @@ mod tests {
         assert_eq!(parse_rss_anon_kb("VmRSS:\t 1 kB\n"), None);
     }
 
+    /// With a fixed threshold, a big block that was freed goes back to the OS at once, also after malloc saw a bigger
+    /// one. Why: the supervisor's bodies must not stay in the arenas (Tap #31).
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    #[test]
+    fn a_fixed_threshold_gives_big_bodies_back_at_once() {
+        let _one = HEAP_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(fix_mmap_threshold(SUPERVISOR_MMAP_THRESHOLD));
+        let held = || stats().unwrap().held;
+        // A 4 MB body, freed: with the dynamic threshold, malloc would now keep blocks up to 4 MB in the arena.
+        drop(std::hint::black_box(vec![1u8; 4 << 20]));
+        let before = held();
+        let bodies: Vec<Vec<u8>> = (0..8).map(|i| std::hint::black_box(vec![i as u8; 1 << 20])).collect();
+        assert!(held() >= before + (8 << 20), "the bodies are mapped while they live");
+        drop(bodies);
+        assert!(held() < before + (1 << 20), "and unmapped at their free, not kept in an arena");
+    }
+
     /// Freed blocks in the middle of the heap come back to the OS after a trim. Why: this is the whole point of
     /// the file; it fails if glibc stops honouring malloc_trim(0).
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     #[test]
     fn a_trim_gives_freed_blocks_back() {
+        let _one = HEAP_TEST.lock().unwrap_or_else(|e| e.into_inner());
         // 200 MB in 1 kB blocks (the size of the parts of a JSON tree); free all but each 64th, so that the heap
         // cannot shrink from its top alone.
         let mut v: Vec<Vec<u8>> = (0..200_000).map(|i| vec![(i % 251) as u8; 1024]).collect();

@@ -294,10 +294,20 @@ pub fn respond(conn: &mut Conn, http11: bool, keep: bool, status: u16, headers: 
         head.push_str(if keep { "Connection: keep-alive\r\n" } else { "Connection: close\r\n" });
     }
     head.push_str(&format!("Content-Length: {}\r\n\r\n", body.len()));
-    let mut out = head.into_bytes();
-    out.extend_from_slice(body);
-    conn.stream.write_all(&out).and_then(|_| conn.stream.flush()).is_ok() && keep
+    // A small answer in one write (one packet); a big one without a copy of its body (Tap #31: each copy of a 0.6 MB
+    // body was one more big block in the supervisor's heap).
+    let sent = if body.len() <= SMALL_ANSWER {
+        let mut out = head.into_bytes();
+        out.extend_from_slice(body);
+        conn.stream.write_all(&out)
+    } else {
+        conn.stream.write_all(head.as_bytes()).and_then(|_| conn.stream.write_all(body))
+    };
+    sent.and_then(|_| conn.stream.flush()).is_ok() && keep
 }
+
+/// The biggest answer that `respond` copies behind its head to send both in one write. Why: see `respond`.
+const SMALL_ANSWER: usize = 16 << 10;
 
 /// The serve function of a socket: the Tap's API, or a panel (its files, then the API).
 /// Why: the pool serves the Tap's port and the panel ports with the same workers.

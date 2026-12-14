@@ -131,7 +131,10 @@ fn exchange(mut s: TcpStream, msg: &[u8], timeout: Duration) -> Result<(Resp, Op
     let headers: Vec<(String, String)> = lines.filter_map(|l| l.split_once(':').map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))).collect();
     let get = |n: &str| headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(n)).map(|(_, v)| v.to_ascii_lowercase());
     let len: usize = get("content-length").and_then(|v| v.parse().ok()).unwrap_or(0);
-    let mut body = buf[end..].to_vec();
+    // The body in one block of its own size, not grown by doubling (Tap #31: the supervisor's big blocks).
+    let mut body = Vec::with_capacity(len.max(buf.len() - end));
+    body.extend_from_slice(&buf[end..]);
+    drop(buf);
     while body.len() < len {
         match s.read(&mut chunk) {
             Ok(0) => return Err((true, "closed in the body".into())),

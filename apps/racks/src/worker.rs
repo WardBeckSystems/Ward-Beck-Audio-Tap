@@ -118,6 +118,8 @@ fn worker(id: &str, m: &Shared, stop: &AtomicBool) {
     // A split module's ways: their flows and their buffers (kept, so a block does not allocate them again).
     let mut way_flows: Vec<Arc<MxlFlow>> = Vec::new();
     let mut way_bufs: Vec<Vec<Vec<f32>>> = Vec::new();
+    // The pace of the loop: 2 ms while there is sound, one pass each 80 ms at rest (Tap #31).
+    let mut pace = Pace::new(std::time::Instant::now());
     while !stop.load(Ordering::Acquire) {
         if reader.is_none() {
             reader = Reader::open(&src);
@@ -211,15 +213,17 @@ fn worker(id: &str, m: &Shared, stop: &AtomicBool) {
                 }
                 g.error.clear();
             }
+            let heard = loud(&chans) || way_bufs.iter().any(|w| loud(w));
             for (f, w) in way_flows.iter().zip(&way_bufs) {
                 let planar: Vec<Vec<f64>> = w.iter().map(|c| c.iter().map(|v| *v as f64).collect()).collect();
                 wbs_mxl::write_planar(f, &planar);
             }
-            std::thread::sleep(Duration::from_millis(2));
+            std::thread::sleep(pace.after(heard, std::time::Instant::now()));
             continue;
         }
         close_ways(&mut way_flows);
-        let out = {
+        // `heard_in`: sound in or in the KEY this pass. Why: the module rests after TAIL with none (Pace).
+        let (out, heard_in) = {
             let mut g = lock(m);
             // The KEY level makes the key louder or softer. When the module keys from itself, the key is a copy of
             // the program.
@@ -231,6 +235,7 @@ fn worker(id: &str, m: &Shared, stop: &AtomicBool) {
             }
             if key.is_some() || key_src.is_empty() { g.error.clear(); }
             peaks(&chans, &mut g.in_peak);
+            let heard_in = loud(&chans) || loud(&keyed);
             if !keyed.is_empty() { peaks(&keyed, &mut g.key_peak); }
             if g.insert.on {
                 let mut sl: Vec<&mut [f32]> = chans.iter_mut().map(|c| c.as_mut_slice()).collect();
@@ -238,15 +243,54 @@ fn worker(id: &str, m: &Shared, stop: &AtomicBool) {
                 g.insert.dsp.process_keyed(rate, &mut sl, &ks);
             }
             peaks(&chans, &mut g.out_peak);
-            g.out.clone()
+            (g.out.clone(), heard_in)
         };
+        let heard = heard_in || loud(&chans);
         if let Some(f) = out {
             let planar: Vec<Vec<f64>> = chans.iter().map(|c| c.iter().map(|v| *v as f64).collect()).collect();
             wbs_mxl::write_planar(&f, &planar);
         }
-        std::thread::sleep(Duration::from_millis(2));
+        std::thread::sleep(pace.after(heard, std::time::Instant::now()));
     }
     close_ways(&mut way_flows);
+}
+
+/// The level under which a sample is silence (-100 dBFS). Why: the rest of a module (`Pace`).
+const QUIET: f32 = 1e-5;
+/// How long a module keeps its 2 ms pace after the last sound in or out: the tails of the DSP (release, hold, an
+/// echo) ring out first.
+const TAIL: Duration = Duration::from_secs(4);
+/// The pass of a module while there is sound: 2 ms, so that its output follows the source closely.
+const ACTIVE_WAKE: Duration = Duration::from_millis(2);
+/// The pass of a resting module: one block each 80 ms (under MAX_BLOCK, 100 ms, so the source does not skip ahead).
+const REST_WAKE: Duration = Duration::from_millis(80);
+
+/// Tells if a block carries sound. Why: a module rests only when its input, its KEY and its output are silent.
+fn loud(chans: &[Vec<f32>]) -> bool {
+    chans.iter().any(|c| c.iter().any(|v| v.abs() > QUIET))
+}
+
+/// The pace of a module's loop: 2 ms while there is sound, 80 ms once input and output were silent for `TAIL`.
+///
+/// Why: a routed module whose source commits silence each 100 frames woke approx. 455 times a second, forty of them
+/// in the COMPRESSOR / FILTERS racks (Ward-Beck-Audio-Tap#31, check of #30). At rest it still runs its DSP on every
+/// frame (bigger blocks, so the DSP state stays right) and writes its output, like a resting place (venues mix.rs).
+struct Pace {
+    sound: std::time::Instant,
+}
+
+impl Pace {
+    /// A pace that starts awake. Why: a new source plays at once.
+    fn new(now: std::time::Instant) -> Pace {
+        Pace { sound: now }
+    }
+    /// Gives the sleep after a pass that `heard` sound (in, KEY or out) at `now`. Why: the one rule of the loop's pace.
+    fn after(&mut self, heard: bool, now: std::time::Instant) -> Duration {
+        if heard {
+            self.sound = now;
+        }
+        if now.duration_since(self.sound) >= TAIL { REST_WAKE } else { ACTIVE_WAKE }
+    }
 }
 
 /// Opens the module's output flow: as many channels as its source, at the source's rate, with the label
@@ -272,4 +316,35 @@ fn open_out(id: &str, m: &Shared, r: &Reader) {
     g.channels = ch;
     g.rate = rate;
     g.out = Some(f);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    fn silence_rests_after_the_tail_and_sound_wakes_at_once() {
+        let t0 = Instant::now();
+        let mut p = Pace::new(t0);
+        assert_eq!(p.after(false, t0), ACTIVE_WAKE, "a new source starts awake");
+        assert_eq!(p.after(false, t0 + Duration::from_millis(3900)), ACTIVE_WAKE, "the tail rings out first");
+        assert_eq!(p.after(false, t0 + TAIL), REST_WAKE, "silence after the tail rests");
+        assert_eq!(p.after(true, t0 + Duration::from_secs(9)), ACTIVE_WAKE, "sound wakes at once");
+        assert_eq!(p.after(false, t0 + Duration::from_secs(10)), ACTIVE_WAKE);
+        assert_eq!(p.after(false, t0 + Duration::from_secs(13)), REST_WAKE);
+    }
+
+    #[test]
+    fn loud_is_above_minus_100_dbfs() {
+        assert!(!loud(&[vec![0.0; 64], vec![5e-6; 64]]));
+        assert!(loud(&[vec![0.0; 64], vec![0.0, -2e-5]]));
+        assert!(!loud(&[]));
+    }
+
+    #[test]
+    fn a_rest_pass_stays_under_the_skip() {
+        // At rest a pass reads approx. REST_WAKE of audio; it must stay under MAX_BLOCK, or the reader skips ahead.
+        assert!((REST_WAKE.as_secs_f64() * 48000.0) < MAX_BLOCK as f64);
+    }
 }
