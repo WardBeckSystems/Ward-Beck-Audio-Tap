@@ -153,7 +153,7 @@ each item below says what was built and where. Paths are relative to `Ward-Beck-
 8. **Gate the transmitters.** aes67, ipmxl twins, DIST, batch, arpeggio refuse with 409 when `transmit` is off.
    - Accept: listen profile, `POST /api/aes67 {start}` returns 409 and tcpdump shows no RTP.
 9. **Gate the announcers.** Discovery SAP/RAVENNA/RTSP, aes67 SAP/mDNS/RTSP, IS-07/IS-12 nodes, IS-04 registry announce. Replaces DRY_RUN as the way to keep quiet; DRY_RUN keeps its audio-graph meaning.
-   - Accept: listen profile, 10 min of `tcpdump -i <lan> 'udp port 9875 or 5353 or tcp port 9010 or 9011'` shows **no packets sent** by the Tap. RX-8 still receives and meters a SAP stream.
+   - Accept: listen profile, 10 min of `tcpdump -i <lan> 'udp port 9875 or 5353 or tcp port 9010 or 9011'` shows **no packets sent** by the Tap. An RX line (the XTM RECEIVERS tab) still receives and meters a SAP stream.
 10. **Local-only.** No multicast join/send, no mDNS browse, PTP sniffer off, bind forced to loopback, no panel fetch fallback.
     - Accept: `ip maddr` shows no Tap groups; tcpdump on the LAN shows nothing from the Tap; the XTM meters local sound cards.
     - Built (Tap #9): `profile::receive()` / `refuse_receive()`; each multicast join goes through `wbs_net::join_v4` (refused in `local`); aoip starts no SAP/SIP/PTP socket and no PTP sniffer, Discovery no SAP listener and no Bonjour browser ("Local only: not listening on the network"); every module browse (IS-04/07/12, ST 2138, Ember+) asks the gate; network receivers (aoip/gst) refuse. `/api/aoip` and `/api/discovery` give `local_only`. A live switch to `local` stops the SAP/SIP/PTP listeners and the browsers within 1 s; back on needs a restart.
