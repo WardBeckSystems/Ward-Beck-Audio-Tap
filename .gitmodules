@@ -169,3 +169,21 @@
 [submodule "modules/Loop-Player.WBSps.ca"]
 	path = modules/Loop-Player.WBSps.ca
 	url = https://github.com/WardBeckSystems/Loop-Player.WBSps.ca.git
+[submodule "modules/Expander.WBSps.ca"]
+	path = modules/Expander.WBSps.ca
+	url = https://github.com/WardBeckSystems/Expander.WBSps.ca.git
+[submodule "modules/RMS-Limiter.WBSps.ca"]
+	path = modules/RMS-Limiter.WBSps.ca
+	url = https://github.com/WardBeckSystems/RMS-Limiter.WBSps.ca.git
+[submodule "modules/Multi-Tap-Echo.WBSps.ca"]
+	path = modules/Multi-Tap-Echo.WBSps.ca
+	url = https://github.com/WardBeckSystems/Multi-Tap-Echo.WBSps.ca.git
+[submodule "modules/Flanger.WBSps.ca"]
+	path = modules/Flanger.WBSps.ca
+	url = https://github.com/WardBeckSystems/Flanger.WBSps.ca.git
+[submodule "modules/Frequency-Shifter.WBSps.ca"]
+	path = modules/Frequency-Shifter.WBSps.ca
+	url = https://github.com/WardBeckSystems/Frequency-Shifter.WBSps.ca.git
+[submodule "modules/Cinema-Processor.WBSps.ca"]
+	path = modules/Cinema-Processor.WBSps.ca
+	url = https://github.com/WardBeckSystems/Cinema-Processor.WBSps.ca.git

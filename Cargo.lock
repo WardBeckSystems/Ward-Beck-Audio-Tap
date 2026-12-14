@@ -3704,6 +3704,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "wbs-expander"
+version = "26.12.13"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "wbs-faders"
 version = "26.12.12"
 dependencies = [
@@ -3736,6 +3743,20 @@ name = "wbs-fir-filter"
 version = "26.12.13"
 dependencies = [
  "rustfft",
+ "serde_json",
+]
+
+[[package]]
+name = "wbs-flanger"
+version = "26.12.13"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
+name = "wbs-frequency-shifter"
+version = "26.12.13"
+dependencies = [
  "serde_json",
 ]
 
@@ -3792,8 +3813,11 @@ dependencies = [
  "serde_json",
  "wbs-ambient-compensator",
  "wbs-crossover",
+ "wbs-expander",
  "wbs-feedback-suppressor",
  "wbs-fir-filter",
+ "wbs-flanger",
+ "wbs-frequency-shifter",
  "wbs-graphic-eq",
  "wbs-leveler",
  "wbs-m402b",
@@ -3808,9 +3832,11 @@ dependencies = [
  "wbs-m466",
  "wbs-m467",
  "wbs-m807",
+ "wbs-multi-tap-echo",
  "wbs-parametric-eq",
  "wbs-peak-limiter",
  "wbs-pitch-shifter",
+ "wbs-rms-limiter",
  "wbs-rta",
  "wbs-transfer-function",
  "wbs-variable-filter",
@@ -4047,6 +4073,13 @@ dependencies = [
  "wbs-log",
  "wbs-plugin",
  "wbs-plugin-build",
+]
+
+[[package]]
+name = "wbs-multi-tap-echo"
+version = "26.12.13"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]
@@ -4315,6 +4348,13 @@ dependencies = [
  "wbs-plugin-build",
  "wbs-pyshim",
  "wbs-sys",
+]
+
+[[package]]
+name = "wbs-rms-limiter"
+version = "26.12.13"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]
