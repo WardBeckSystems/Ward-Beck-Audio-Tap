@@ -3496,6 +3496,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "wbs-bchain"
+version = "26.12.12"
+dependencies = [
+ "wbs-filter-design",
+]
+
+[[package]]
 name = "wbs-bcp008"
 version = "26.12.12"
 dependencies = [
@@ -3574,6 +3581,7 @@ name = "wbs-cinema"
 version = "26.12.12"
 dependencies = [
  "serde_json",
+ "wbs-bchain",
  "wbs-filter-design",
  "wbs-log",
  "wbs-mxl",

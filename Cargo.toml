@@ -43,6 +43,7 @@ members = [
     "modules/Codec-Link.WBSps.ca/rust",
     "modules/Matrix-Mixer.WBSps.ca/rust",
     "modules/Cinema-Processor.WBSps.ca/rust",
+    "modules/B-Chain-EQ.WBSps.ca/rust",
 ]
 # Submodule crates keep their own workspaces and tests.
 # MXL-SDK: the official MXL SDK (github.com/dmf-mxl/mxl), kept as it is; apps/mxl-sdk uses its Rust bindings.
@@ -166,6 +167,8 @@ wbs-codec = { path = "modules/Codec-Link.WBSps.ca/rust" }
 wbs-m826 = { path = "modules/Matrix-Mixer.WBSps.ca/rust" }
 # M419 CINEMA PROCESSOR: matrix stereo to 5.1, B-chain per loudspeaker, pink noise (Cinema-Processor.WBSps.ca, XTM#144)
 wbs-cinema = { path = "modules/Cinema-Processor.WBSps.ca/rust" }
+# M419B B-CHAIN EQ: 31 third-octave bells per cinema output, run by the M419 (B-Chain-EQ.WBSps.ca)
+wbs-bchain = { path = "modules/B-Chain-EQ.WBSps.ca/rust" }
 wbs-is04 = { path = "modules/NMOS-IS-04.WBSps.ca/rust" }
 wbs-is05 = { path = "modules/NMOS-IS-05.WBSps.ca/rust" }
 wbs-is07 = { path = "modules/NMOS-IS-07.WBSps.ca/rust" }
