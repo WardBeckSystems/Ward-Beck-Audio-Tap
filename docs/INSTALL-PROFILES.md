@@ -63,7 +63,7 @@ each item below says what was built and where. Paths are relative to `Ward-Beck-
 - XTM: `dist/` is 14 MB and self-contained (the only https links are release downloads). It is a multi-page Vite build already: `main` + `controls` (`vite.config.ts:42`). The Tap address is hard-coded as `http://localhost:8467` in several places (`src/app/params.ts:31`, `api-hover.ts:53`, `midi-layer.ts:22`, `no-sound.ts:12`, `venue/pick.ts:19`, `app.ts:186`).
 - XTM CI already builds with `submodules: recursive` (`.github/workflows/ci.yml:20, 40`), so the whole tree is public and buildable in Actions. `deploy.py` bumps `package.json` and uploads over FTP (:161-197).
 - The faces the rack needs:
-  - Receivers: RX-8 at `WebRouter/src/rx8.ts`. WebRouter is an XTM submodule, not in the Tap.
+  - Receivers: none on the Tap page (the RX-8 retired from the receivers tab, WebRouter 4ee66a7; XTM.WBSps.ca#148).
   - Generators: `Generators.WBSps.ca/web/views/bit-spitter-set-panel.ts`, `arpeggio-panel.ts`. Same repo as the Tap's `Generators/` submodule.
   - Transmitters: listed in `src/views/data-stream-view.ts`. No module face of their own.
   - Sound server: `src/app/no-sound.ts` (`/api/sound`, `apps/diagnostics/src/plugin.rs:16`).
@@ -181,13 +181,13 @@ each item below says what was built and where. Paths are relative to `Ward-Beck-
 **Design**
 - Build the page in the XTM, where the faces and theme live, as a third Vite entry `tap.html` → `src/tap/main.ts` beside `controls.html` (`vite.config.ts:42`).
 - It is one rack of ten in the wbs-ca theme (racks of ten, modules fit the height, lazy off screen, if it glows it goes), using the real faces:
-  1. RX-8 receivers (`WebRouter/src/rx8.ts`, `/api/receivers`).
-  2. TX-8 transmitters: a **new** small face (M-style, a lamp per flow from `/api/aes67`). Home: the Generators repo or a new `Transmitters.WBSps.ca`.
-  3. Bit Spitter set (`Generators…/bit-spitter-set-panel.ts`).
-  4. Arpeggio (`arpeggio-panel.ts`).
-  5. Sound server: `/api/sound`, pipewire clients and sinks, from `no-sound.ts` as a face.
-  6. Profile/network: lamps for receive/transmit/announce/multicast/site, plus the version.
-  7. Blanks to fill the rack. The existing picks/CTRL-lock/Reset become a module, or stay as the screw-hold deep settings.
+  1. TX-8 transmitters: a **new** small face (M-style, a lamp per flow from `/api/aes67`). Home: the Generators repo or a new `Transmitters.WBSps.ca`.
+  2. Bit Spitter set (`Generators…/bit-spitter-set-panel.ts`).
+  3. Arpeggio (`arpeggio-panel.ts`).
+  4. Sound server: `/api/sound`, pipewire clients and sinks, from `no-sound.ts` as a face.
+  5. Profile/network: lamps for receive/transmit/announce/multicast/site, plus the version.
+  6. Blanks to fill the rack.
+  - No RX-8: the console's receivers tab dropped it (WebRouter 4ee66a7), so the Tap page did too (XTM.WBSps.ca#148). Receivers stay in the XTM's RECEIVERS tab. The existing picks/CTRL-lock/Reset become a module, or stay as the screw-hold deep settings.
 - Delivery: a separate single-file build (`vite build --config vite.tap.config.ts`, everything inlined) produces `tap.html`.
   - The Tap's `host/build.rs` embeds `$WBS_TAP_PAGE` when set (release.yml sets it from the `site` job). Otherwise it falls back to today's `host/web/tap.html`, so a plain `cargo build` still works.
   - The plain install therefore gets the rack offline too.
