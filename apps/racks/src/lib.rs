@@ -14,7 +14,7 @@
 //! - `<source>.Denoised` (M466S)
 //! - `<source>.Gated` (M467)
 //! - `<source>.EchoFree` (AEC-1), `<source>.Transaural` (CTC-1)
-//! - `<source>.Trimmed` (M425), `<source>.Faded` (M807), `<source>.Delayed` (M423), `<source>.FeedbackFree` (M401F)
+//! - `<source>.Trimmed` (M425), `<source>.Delayed` (M423), `<source>.FeedbackFree` (M401F)
 //! - `<source>.Limited` (M466L; in TRUE PEAK the LEVEL rack's look-ahead true peak limiter, was the M466P), `<source>.Leveled` (M406L), `<source>.Compensated` (M417)
 //! - `<source>.Shifted` (M426 Pitch Shifter, REVERB rack 2)
 //! - `<source>.Expanded` (M467E Expander), `<source>.RmsLimited` (M466R RMS Limiter): LEVEL rack 3
@@ -75,7 +75,6 @@ fn word(model: &str) -> &'static str {
         "AEC-1" => "EchoFree",
         "CTC-1" => "Transaural",
         "M425" => "Trimmed",
-        "M807" => "Faded",
         "M423" => "Delayed",
         "M401F" => "FeedbackFree",
         "M466L" => "Limited",
