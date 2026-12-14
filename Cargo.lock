@@ -3300,6 +3300,7 @@ dependencies = [
  "wbs-browser",
  "wbs-carts",
  "wbs-cbc",
+ "wbs-cinema",
  "wbs-cld",
  "wbs-codec",
  "wbs-common",
@@ -3566,6 +3567,19 @@ dependencies = [
  "wbs-plugin",
  "wbs-plugin-build",
  "wbs-pyshim",
+]
+
+[[package]]
+name = "wbs-cinema"
+version = "26.12.12"
+dependencies = [
+ "serde_json",
+ "wbs-filter-design",
+ "wbs-log",
+ "wbs-mxl",
+ "wbs-plugin",
+ "wbs-plugin-build",
+ "wbs-rackio",
 ]
 
 [[package]]

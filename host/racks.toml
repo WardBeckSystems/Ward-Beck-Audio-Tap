@@ -113,3 +113,6 @@ spectrolith = ["wbs-spectrolith"]
 # TONES ▸ CARTS rack 2: the PL800 Multi-track Loop Players (Loop-Player.WBSps.ca, XTM#134). Appended, so that the
 # PID slots of the processes above stay as they were.
 loops = ["wbs-loops"]
+# MONITORING ▸ CINEMA: the M419 Cinema Processor (Cinema-Processor.WBSps.ca, XTM#144). Appended, so that the PID
+# slots of the processes above stay as they were.
+cinema = ["wbs-cinema"]

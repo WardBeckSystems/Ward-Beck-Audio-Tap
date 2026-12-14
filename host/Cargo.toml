@@ -84,6 +84,8 @@ wbs-webrtc.workspace = true
 wbs-codec.workspace = true
 # M826 MATRIX MIXER: 16 × 16 flows, mix-minus feeds and press feeds, beside the A566 (Matrix-Mixer.WBSps.ca)
 wbs-m826.workspace = true
+# M419 CINEMA PROCESSOR: Lt/Rt to 5.1, B-chain, pink noise, in MONITORING (Cinema-Processor.WBSps.ca, XTM#144)
+wbs-cinema.workspace = true
 wbs-bluetooth.workspace = true
 wbs-microcom.workspace = true
 wbs-cbc.workspace = true
