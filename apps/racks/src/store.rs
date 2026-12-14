@@ -35,6 +35,29 @@ pub(crate) fn save() {
     }
 }
 
+/// Gives the id a saved module has now, and brings its settings with it. The M466P Peak Limiter was retired into the
+/// M466L (user, 2026-12-13: "this limiter should be retired and consolidated with the M466L"): M466P, M466P.2 …
+/// M466P.10 come back as M466L.11 … M466L.20 (the LEVEL rack's M466Ls; the COMPRESSOR rack's are M466L … M466L.3) in
+/// TRUE PEAK, with the same settings; a source or KEY that was an M466P's output flow names the M466L's.
+///
+/// Why: a Tap that saved M466Ps before the retirement starts with the same limiters, the same sound, the same routing.
+pub(crate) fn retired(id: &str, v: &mut Value) -> String {
+    for k in ["source", "key"] {
+        if let Some(s) = v.get(k).and_then(Value::as_str).and_then(|s| s.strip_prefix("wbs-rack-m466p")) {
+            let n = s.strip_prefix('-').and_then(|n| n.parse::<u32>().ok()).unwrap_or(1);
+            v[k] = json!(format!("wbs-rack-m466l-{}", 10 + n));
+        }
+    }
+    let Some(rest) = id.strip_prefix("M466P") else { return id.to_string() };
+    let n = rest.strip_prefix('.').and_then(|n| n.parse::<u32>().ok()).unwrap_or(1);
+    if let Some(Value::Object(s)) = v.get_mut("settings") {
+        s.entry("tp").or_insert(json!(true));
+    } else if let Some(o) = v.as_object_mut() {
+        o.insert("settings".into(), json!({"tp": true}));
+    }
+    format!("M466L.{}", 10 + n)
+}
+
 /// Makes the racks again as racks.json keeps them: each module gets its settings and starts to receive its source.
 ///
 /// Why: plugin.rs calls it 3 s after the Tap starts, when the MXL engine is up. An unreadable file gives empty racks.
@@ -44,7 +67,8 @@ pub fn start() {
         wbs_log::warn("racks", "racks.json is not readable; the racks start empty");
         return;
     };
-    for (id, v) in saved {
+    for (id, mut v) in saved {
+        let id = retired(&id, &mut v);
         let Ok(m) = module(&id) else { continue };
         {
             let mut g = lock(&m);
@@ -58,5 +82,28 @@ pub fn start() {
         if let Some(src) = v.get("source").and_then(Value::as_str).filter(|s| !s.is_empty()) {
             set_source(&id, &m, src.to_string());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::retired;
+    use serde_json::json;
+
+    /// A saved M466P comes back as the LEVEL rack's M466L in TRUE PEAK, its settings and routing kept.
+    #[test]
+    fn a_saved_m466p_comes_back_as_an_m466l() {
+        let mut v = json!({"source": "wbs-rack-m466p-3", "settings": {"ceiling_dbtp": -2.0}});
+        assert_eq!(retired("M466P", &mut v), "M466L.11");
+        assert_eq!(v["settings"]["tp"], true);
+        assert_eq!(v["settings"]["ceiling_dbtp"], -2.0);
+        assert_eq!(v["source"], "wbs-rack-m466l-13");
+        let mut v = json!({"key": "wbs-rack-m466p"});
+        assert_eq!(retired("M466P.10", &mut v), "M466L.20");
+        assert_eq!(v["key"], "wbs-rack-m466l-11");
+        assert_eq!(v["settings"]["tp"], true);
+        let mut v = json!({"settings": {"lim_thld_db": 4.0}});
+        assert_eq!(retired("M466L.2", &mut v), "M466L.2");
+        assert!(v["settings"].get("tp").is_none());
     }
 }
