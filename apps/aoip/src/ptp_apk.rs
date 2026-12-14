@@ -262,6 +262,13 @@ pub(crate) fn run_ptp_apk(stop: Arc<AtomicBool>) {
                 let mut r = registry();
                 let at = now_f64();
                 for mut e in ptp_events(&r.mqtt_rows, &rows) {
+                    // Each change goes into the Tap's log, where the console reads it (LOGGING); the XTM has no
+                    // EVENTS module any more (user, 2026-12-13: retire the EVENTS module, its messages to the log).
+                    let text = e["text"].as_str().unwrap_or("");
+                    match e["kind"].as_str() {
+                        Some("gone") | Some("contested") => wbs_log::warn("ptp", text),
+                        _ => wbs_log::info("ptp", text),
+                    }
                     e["t"] = json!(at);
                     r.mqtt.events.push_back(e);
                 }
