@@ -65,6 +65,26 @@ pub(crate) struct Counters {
     pub(crate) impair: Arc<ImpairStats>,
 }
 
+/// How long a sending transmitter waits with no audio from its source before it idles. Why: a source that stopped
+/// (unrouted, its writer gone or stalled) must not keep a 1 ms send loop of silence running (Ward-Beck-Audio-Tap#38).
+pub(crate) const IDLE_AFTER: Duration = Duration::from_secs(2);
+/// The look of an idle (or not yet primed) transmitter whose queue is empty. Why: 50 looks a second, not 1000.
+pub(crate) const IDLE_LOOK: Duration = Duration::from_millis(20);
+/// The look while the pre-roll fills from a source that writes. Why: the pre-roll is 40 ms; it starts on time.
+pub(crate) const FILL_LOOK: Duration = Duration::from_millis(1);
+
+/// Tells if a sending transmitter idles now: its source gave no audio for IDLE_AFTER and the queue is empty (every
+/// frame it had is sent). Why: see IDLE_AFTER; it primes again (a new pre-roll, new stamps) when audio comes.
+pub(crate) fn starved(queue_empty: bool, since_audio: Duration) -> bool {
+    queue_empty && since_audio >= IDLE_AFTER
+}
+
+/// Gives the look of a transmitter that is not sending: IDLE_LOOK with nothing in the queue (no source, or a source
+/// that writes nothing), FILL_LOOK while the pre-roll fills. Why: see IDLE_LOOK.
+pub(crate) fn look(queue_empty: bool) -> Duration {
+    if queue_empty { IDLE_LOOK } else { FILL_LOOK }
+}
+
 /// Sets the error of the transmitter. Why: the status shows the last error.
 fn set_error(error: &Mutex<Option<String>>, msg: Option<String>) {
     *error.lock().unwrap() = msg;
@@ -123,6 +143,8 @@ pub(crate) fn sender(spec: Spec, group: Ipv4Addr, c: Counters) {
     let media_now = || ((current_tai_ns() as u128 * sample_rate as u128 / 1_000_000_000) & 0xffff_ffff) as u32;
     let mut ts: u32 = 0;
     let mut primed = false;
+    // The last audio from the source. Why: a transmitter with no audio for IDLE_AFTER idles (`starved`).
+    let mut last_audio = Instant::now();
     let target = preroll as f64;
     let mut fill = target;
     // Packet k goes out at t0 + k × frames / rate (exact, for each packet time).
@@ -148,7 +170,6 @@ pub(crate) fn sender(spec: Spec, group: Ipv4Addr, c: Counters) {
         }
         // Read all that the ring wrote since the last pass (planar f32 LE).
         let got = fetch(cursor, 4800);
-        let no_source = got.is_none();
         if got.is_none() && source == Source::LoopOut {
             cursor = -1; // The receiver stopped: anchor again on its next ring.
         }
@@ -166,6 +187,7 @@ pub(crate) fn sender(spec: Spec, group: Ipv4Addr, c: Counters) {
             };
             if n > 0 {
                 queue.extend(pick_frames(&chunk.payload, chunk.channels.max(1), n, spec.ch_first, nch));
+                last_audio = Instant::now();
             }
         }
         if queue.len() > max_queue {
@@ -173,12 +195,22 @@ pub(crate) fn sender(spec: Spec, group: Ipv4Addr, c: Counters) {
             queue.drain(..drop);
             trims.fetch_add(1, Ordering::Relaxed);
         }
+        // A sending transmitter whose source gave nothing for IDLE_AFTER, with all its frames sent: it idles. No
+        // packets of silence each 1 ms; it primes again when audio comes (Ward-Beck-Audio-Tap#38).
+        if primed && starved(queue.is_empty(), last_audio.elapsed()) {
+            primed = false;
+            if let Wire::Gst(g) = &mut wire {
+                // GStreamer counts its stamps from its start: a new pipeline after the idle.
+                g.pipe = None;
+            }
+            println!("[AES67] TX {}: no audio from {} for {} s: idle until it comes", spec.id, flow_id, IDLE_AFTER.as_secs());
+        }
         if !primed {
             if queue.len() < preroll {
-                // No source at all (an unrouted transmitter): 20 ms between looks, not 1 ms. The 4 idle senders
-                // took approx. 15 % of one core (Ward-Beck-Audio-Tap#38). A source that is there fills the
+                // No source, or a source that writes nothing (unrouted, stalled): 20 ms between looks, not 1 ms. The 4
+                // idle senders took approx. 15 % of one core (Ward-Beck-Audio-Tap#38). A source that writes fills the
                 // pre-roll at the 1 ms pace as before.
-                std::thread::sleep(Duration::from_millis(if no_source { 20 } else { 1 }));
+                std::thread::sleep(look(queue.is_empty()));
                 continue;
             }
             primed = true;
@@ -299,5 +331,23 @@ pub(crate) fn sender(spec: Spec, group: Ipv4Addr, c: Counters) {
         }
         let wait = due(t0, k).saturating_duration_since(Instant::now());
         std::thread::sleep(wait.min(Duration::from_millis(1)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A sending transmitter idles only when its source gave nothing for IDLE_AFTER and it sent every frame it had;
+    /// a transmitter that does not send looks each 20 ms with an empty queue, each 1 ms while its pre-roll fills.
+    /// Why: Ward-Beck-Audio-Tap#38.
+    #[test]
+    fn a_transmitter_with_no_audio_idles() {
+        assert!(!starved(true, Duration::from_millis(500)), "a short gap keeps sending (an underrun, not an idle)");
+        assert!(!starved(false, Duration::from_secs(10)), "frames still queued are sent first");
+        assert!(starved(true, IDLE_AFTER));
+        assert_eq!(look(true), IDLE_LOOK);
+        assert_eq!(look(false), FILL_LOOK);
+        assert!(IDLE_LOOK.as_millis() * 48 < crate::PREROLL_FRAMES as u128, "one idle look is shorter than the pre-roll");
     }
 }
