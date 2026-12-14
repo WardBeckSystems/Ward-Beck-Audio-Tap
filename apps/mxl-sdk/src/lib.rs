@@ -27,11 +27,15 @@
 //!
 //! This file holds the settings, the status and the devices. Other files:
 //! - sdk.rs: the libmxl bindings, the MXL reader, the writer's copy loop and the compare (Unix only).
+//! - data.rs: the ANC data flows (video/smpte291) that the ADC-40 chat room writes and reads, grain by grain
+//!   (ANC.WBSps.ca#1; Unix only).
 //! - plugin.rs: the plugin that connects the crate to the Tap host.
 
 pub mod plugin;
 pub use plugin::plug;
 
+#[cfg(unix)]
+mod data;
 #[cfg(unix)]
 mod reader;
 #[cfg(unix)]
@@ -186,15 +190,16 @@ fn devices_of(reader: bool, writer: bool, copies: &Value) -> Vec<wbs_plugin::Dev
 /// Why: the face shows the state of both sides.
 pub fn status() -> Value {
     #[cfg(unix)]
-    let (sdk, writes) = (sdk::describe(), sdk::writer_flows());
+    let (sdk, writes, data) = (sdk::describe(), sdk::writer_flows(), json!({"domain": data::DATA_DOMAIN_DIR, "writes": data::written()}));
     #[cfg(not(unix))]
-    let (sdk, writes) = (json!({"loaded": false, "error": sdk_error()}), json!([]));
+    let (sdk, writes, data) = (json!({"loaded": false, "error": sdk_error()}), json!([]), json!({"writes": []}));
     json!({
         "reader": if reader_in_play() { "MXL" } else { "WBS" },
         "writer": {"WBS": true, "MXL": writer_on(), "flows": writer_flows()},
         "sdk": sdk,
         "domain": SDK_DOMAIN_DIR,
         "writes": writes,
+        "data": data,
     })
 }
 
@@ -241,6 +246,31 @@ impl wbs_plugin::services::MxlSdk for Service {
     #[cfg(unix)]
     fn read_planar(&self, flow_id: &str, start: usize, count: usize) -> Vec<Vec<f32>> {
         sdk::reader(flow_id).map(|r| r.read_planar(start, count)).unwrap_or_default()
+    }
+    /// Tells if libmxl is loaded. Why: the ADC-40 shows MXL off without it.
+    fn sdk_loaded(&self) -> bool {
+        sdk_loaded()
+    }
+    /// Writes one ANC grain of a data flow (data.rs). Why: the ADC-40 writes each talker's lines as an MXL flow.
+    #[cfg(unix)]
+    fn data_write(&self, key: &str, label: &str, grain: &[u8]) -> Result<String, String> {
+        if !sdk_loaded() {
+            return Err(no_sdk());
+        }
+        data::data_write(key, label, grain)
+    }
+    /// Gives the ANC data flows on this machine (data.rs). Why: a chat seat can listen to one.
+    #[cfg(unix)]
+    fn data_flows(&self) -> Vec<Value> {
+        data::data_flows()
+    }
+    /// Reads the new grains of a data flow (data.rs). Why: a chat seat reads its talker's MXL flow.
+    #[cfg(unix)]
+    fn data_read(&self, flow_id: &str, after: u64) -> Result<(u64, Vec<Vec<u8>>), String> {
+        if !sdk_loaded() {
+            return Err(no_sdk());
+        }
+        data::data_read(flow_id, after)
     }
 }
 

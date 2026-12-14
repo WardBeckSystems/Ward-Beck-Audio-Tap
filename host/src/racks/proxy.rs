@@ -4,7 +4,7 @@
 //!
 //! Why: a few plugins outside the engine rack ask a service of it (docs/PROCESSES.md §3): LTC switches its AES67
 //! transmitter, SPROCKETS and the diagnostics read the NTP and PTP state, the DAs and ANC announce through discovery,
-//! ANC reads the program meters, BCP-008 reads the router, IS-07 SIG reads the flows. A stand-in sends the call as
+//! ANC reads the program meters and writes and reads its MXL data flows (mxl_sdk), BCP-008 reads the router, IS-07 SIG reads the flows. A stand-in sends the call as
 //! JSON (`{svc, m, a}` to /__rack/svc) and the provider's process answers `{r}`. The audio is never in a call: the
 //! stand-in Mxl reads the rings in shared memory itself (shm.rs, also `flow_pcm` for BPM and the watermark), and the
 //! services that move audio in place (inserts, the GStreamer pipes, the receivers' private rings) stay in the engine
@@ -442,6 +442,29 @@ impl services::Cbc for Cbc {
     }
 }
 
+/// The ANC data flows of the mxl-sdk process (libmxl). Only the data calls cross: the reader switch and the audio
+/// reads keep their inert defaults, as before this stand-in. Why: the ADC-40 chat room (anc process) writes and reads
+/// its MXL data flows through them (ANC.WBSps.ca#1). The grains go as hex text, cut to their RFC 8331 length.
+struct MxlSdk;
+impl services::MxlSdk for MxlSdk {
+    fn sdk_loaded(&self) -> bool {
+        static C: Cached = Cached::new(Duration::from_secs(5));
+        C.get(|| rpc("mxl_sdk", "sdk_loaded", json!([]))).as_bool().unwrap_or(false)
+    }
+    fn data_write(&self, key: &str, label: &str, grain: &[u8]) -> Result<String, String> {
+        result(rpc("mxl_sdk", "data_write", json!([key, label, hex(grain)])), "no MXL SDK in this TAP").map(|v| v.as_str().unwrap_or("").to_string())
+    }
+    fn data_flows(&self) -> Vec<Value> {
+        static C: Cached = Cached::new(Duration::from_secs(2));
+        C.get(|| rpc("mxl_sdk", "data_flows", json!([]))).as_array().cloned().unwrap_or_default()
+    }
+    fn data_read(&self, flow_id: &str, after: u64) -> Result<(u64, Vec<Vec<u8>>), String> {
+        let v = result(rpc("mxl_sdk", "data_read", json!([flow_id, after])), "no MXL SDK in this TAP")?;
+        let grains = v[1].as_array().map(|g| g.iter().map(|x| unhex(x.as_str().unwrap_or(""))).collect()).unwrap_or_default();
+        Ok((v[0].as_u64().unwrap_or(after), grains))
+    }
+}
+
 /// Fills each service slot that no plugin of this rack filled with its stand-in (a slot already filled keeps its
 /// plugin; wbs_plugin::services ignores a second offer). Why: child.rs calls it after the plug-in.
 pub fn install() {
@@ -458,6 +481,7 @@ pub fn install() {
     services::provide_nmos(Box::new(Nmos));
     services::provide_pipeline(Box::new(Pipeline));
     services::provide_cbc(Box::new(Cbc));
+    services::provide_mxl_sdk(Box::new(MxlSdk));
 }
 
 /// Gives an argument as a string. Why: the dispatcher reads its arguments by position.
@@ -587,6 +611,12 @@ pub fn dispatch(body: &[u8]) -> Value {
             let hr: Vec<(&str, &str)> = hs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
             res(services::cbc().get(&arg_s(a, 0), &hr, a[2].as_f64().unwrap_or(5.0)).map(|b| json!(hex(&b))))
         }
+        ("mxl_sdk", "sdk_loaded") => json!(services::mxl_sdk().sdk_loaded()),
+        ("mxl_sdk", "data_write") => res(services::mxl_sdk().data_write(&arg_s(a, 0), &arg_s(a, 1), &unhex(&arg_s(a, 2))).map(Value::from)),
+        ("mxl_sdk", "data_flows") => json!(services::mxl_sdk().data_flows()),
+        ("mxl_sdk", "data_read") => res(services::mxl_sdk()
+            .data_read(&arg_s(a, 0), a[1].as_u64().unwrap_or(0))
+            .map(|(head, g)| json!([head, g.iter().map(|b| hex(b)).collect::<Vec<_>>()]))),
         ("tally", m) => super::tally::dispatch(m, a),
         _ => Value::Null,
     };

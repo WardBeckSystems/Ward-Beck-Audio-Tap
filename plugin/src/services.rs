@@ -192,6 +192,28 @@ pub trait MxlSdk: Send + Sync {
     fn read_planar(&self, _flow_id: &str, _start: usize, _count: usize) -> Vec<Vec<f32>> {
         Vec::new()
     }
+    /// Tells if libmxl is loaded, so that the data flows below work. Why: the ADC-40 shows MXL off without it.
+    fn sdk_loaded(&self) -> bool {
+        false
+    }
+    /// Writes one grain of an ANC data flow (urn:x-nmos:format:data, video/smpte291): the RFC 8331 payload from its
+    /// Length field on, as the SDK stores it. The flow (a fixed id made from `key`, labelled `label`) is made at the
+    /// first write. Gives the flow id. Why: the ADC-40 chat room writes each talker's lines as an MXL flow
+    /// (ANC.WBSps.ca#1), and the ANC crate must not depend on apps/mxl-sdk.
+    fn data_write(&self, _key: &str, _label: &str, _grain: &[u8]) -> Result<String, String> {
+        Err("no MXL SDK in this Tap".into())
+    }
+    /// Gives the ANC data flows (video/smpte291) on this machine: [{id, label, domain}].
+    /// Why: a chat seat can listen to an MXL data flow.
+    fn data_flows(&self) -> Vec<Value> {
+        Vec::new()
+    }
+    /// Reads the grains of a data flow after index `after`, up to its head. `after` = 0 starts at the head (no old
+    /// grains). Gives the last index read and the grains (each from the Length field on).
+    /// Why: a chat seat reads its talker's MXL flow with it.
+    fn data_read(&self, _flow_id: &str, _after: u64) -> Result<(u64, Vec<Vec<u8>>), String> {
+        Err("no MXL SDK in this Tap".into())
+    }
 }
 slot!(MxlSdk, mxl_sdk, provide_mxl_sdk, MXL_SDK, NoMxlSdk);
 
