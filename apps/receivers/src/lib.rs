@@ -203,7 +203,8 @@ pub const AROUND_RX: [&str; 1] = ["wbs-cinema-out"];
 
 /// Refuses a source that goes around the receivers (`AROUND_RX`). Gives the reason, with where the flow goes instead.
 ///
-/// Why: POST /api/receiver and the IS-05 connect check it before a receiver starts.
+/// Why: POST /api/receiver checks it before a receiver starts. The IS-05 connect starts only kind aoip, so it never
+/// meets the MXL flow; an AES67 session of the 7.2.4 is not refused here.
 pub fn around_rx(kind: &str, reference: &str) -> Result<(), String> {
     if kind == "mxl" && AROUND_RX.contains(&reference) {
         return Err(format!(
