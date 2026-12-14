@@ -193,6 +193,27 @@ fn current_in(slot: usize) -> Option<Shared> {
     lock(active()).get(slot).cloned().flatten()
 }
 
+/// The MXL flows that go around the receivers: no receiver line (RX 1 … 16, NETWORK RX, MOIP RX) takes them.
+///
+/// Why: the owner's decision on XTM.WBSps.ca#148 (2026-12-14): the M419 Cinema Processor's 7.2.4 (wbs-cinema-out,
+/// 13 channels) goes around the RX lines, not through a 13-channel AMS-81. A receiver's AMS-81 has 8 strips, so
+/// channels 9 … 13 (the heights and LFE2) would drop. The 7.2.4 leaves whole: its own 13-channel AES67 transmitter
+/// (wbs-aes67 `on_demand`), a DA of the DISTRIBUTION rack, any reader of the MXL flow; the M419's own bars meter it.
+pub const AROUND_RX: [&str; 1] = ["wbs-cinema-out"];
+
+/// Refuses a source that goes around the receivers (`AROUND_RX`). Gives the reason, with where the flow goes instead.
+///
+/// Why: POST /api/receiver and the IS-05 connect check it before a receiver starts.
+pub fn around_rx(kind: &str, reference: &str) -> Result<(), String> {
+    if kind == "mxl" && AROUND_RX.contains(&reference) {
+        return Err(format!(
+            "{reference} goes around the RX lines (XTM.WBSps.ca#148): its 7.2.4 is 13 channels and an AMS-81 takes 8; \
+             take it whole from its own AES67 transmitter, a DA of the DISTRIBUTION rack or the MXL flow"
+        ));
+    }
+    Ok(())
+}
+
 /// Stops slot `slot`, then starts it on the source `reference` of the kind `kind`. Gives the info of the point.
 ///
 /// Why: POST /api/testpoint and POST /api/receiver connect a slot to a new source. The 150 ms wait lets the
@@ -587,6 +608,13 @@ mod tests {
         let r = receivers_status();
         assert_eq!(r["moip"]["flow_id"], "wbs-moip-rx");
         assert_eq!(r["network"]["active"], false);
+    }
+
+    #[test]
+    fn cinema_goes_around_the_rx_lines() {
+        assert!(around_rx("mxl", "wbs-cinema-out").unwrap_err().contains("around the RX lines"));
+        assert!(around_rx("mxl", "wbs-rack-m466-1").is_ok());
+        assert!(around_rx("aoip", "wbs-cinema-out").is_ok(), "only the MXL flow id is known here");
     }
 
     #[test]

@@ -63,6 +63,7 @@ impl Plugin for Receivers {
                     crate::stop_in(slot);
                 } else {
                     let kind = if s("kind").is_empty() { "aoip".to_string() } else { s("kind") };
+                    crate::around_rx(&kind, &s("ref"))?;
                     crate::set_in(slot, &kind, &s("ref"), &s("label"));
                 }
                 Ok(json_reply(&crate::receivers_status()))

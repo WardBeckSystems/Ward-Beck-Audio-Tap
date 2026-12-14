@@ -212,9 +212,10 @@ pub fn ltc_slot(flow_id: &str) -> Option<usize> {
 ///
 /// Why: `adopt` makes the transmitters of these flows. They include the six buses of the PRE-MIXERS and the three of
 /// the FADERS (2026-12-06), the eight PL400s of the CARTS rack (wbs-carts-pl400-*), and the mixes of the ARENA,
-/// STADIUM and STUDIO (wbs-<place>-mix).
+/// STADIUM and STUDIO (wbs-<place>-mix). And the M419 Cinema Processor's 7.2.4 (wbs-cinema-out, 13 channels at 125 µs):
+/// it goes around the RX lines (XTM.WBSps.ca#148, 2026-12-14), so it leaves whole on its own transmitter.
 pub fn on_demand(flow_id: &str) -> bool {
-    ["wbs-rack-", "wbs-pod-", "wbs-flow-8ch-", "wbs-ltc-", "wbs-premix-", "wbs-faders-", "wbs-carts-", "wbs-arena-", "wbs-stadium-", "wbs-studio-", "wbs-gathering-", "wbs-audience-", "wbs-router-"].iter().any(|p| flow_id.starts_with(p))
+    ["wbs-cinema-", "wbs-rack-", "wbs-pod-", "wbs-flow-8ch-", "wbs-ltc-", "wbs-premix-", "wbs-faders-", "wbs-carts-", "wbs-arena-", "wbs-stadium-", "wbs-studio-", "wbs-gathering-", "wbs-audience-", "wbs-router-"].iter().any(|p| flow_id.starts_with(p))
 }
 /// Gives the frames in each packet for `channels`: 1 ms up to 8 channels, else 125 µs.
 ///
@@ -739,6 +740,8 @@ mod info_tests {
     fn on_demand_transmitters() {
         assert!(on_demand("wbs-rack-m466-2") && on_demand("wbs-pod-pod16-2") && on_demand("wbs-flow-8ch-id"));
         assert!(on_demand("wbs-premix-master-a") && on_demand("wbs-faders-sub"));
+        assert!(on_demand("wbs-cinema-out"), "the M419's 7.2.4 has its own transmitter, around the RX lines");
+        assert_eq!(frames_for(13, 48000), 6, "13 channels at 125 µs");
         assert_eq!((ltc_slot("wbs-ltc-24-utc"), ltc_slot("wbs-ltc-29df-computer"), ltc_slot("wbs-ltc-100-offset")), (Some(0), Some(7), Some(20)));
         assert!(!on_demand("wbs-flow-master-stereo") && !on_demand("wbs-flow-bit-spitter-8"));
         assert_eq!(frames_for(2, 48000), 48);
