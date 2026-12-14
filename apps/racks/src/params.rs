@@ -134,6 +134,9 @@ fn known(model: &str, key: &str) -> Option<Known> {
         ("CM-15", "ch") => Num("CH", 1.0, 64.0, "", 1.0),
         ("CM-15", "view") => Num("VIEW (0 TF, 1 IR)", 0.0, 1.0, "", 1.0),
         ("CM-15", "reset") => Action("RESET"),
+        ("M468S", "preset") => Num("PRESET (0 THRU, 1 SWAP L/R, 2 MONO, 3 L>BOTH, 4 R>BOTH, 5 FILM>SMPTE, 6 SMPTE>FILM; -1 none)", -1.0, 6.0, "", 1.0),
+        ("M468S", "law_db") => Num("SUM LAW (3 or 6)", 3.0, 6.0, "dB", 3.0),
+        ("M468S", "ch") => Num("CHANNELS (read only)", 0.0, 16.0, "", 1.0),
         _ => return None,
     })
 }

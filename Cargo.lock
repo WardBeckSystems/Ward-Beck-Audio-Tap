@@ -3845,6 +3845,7 @@ dependencies = [
  "wbs-m464",
  "wbs-m466",
  "wbs-m467",
+ "wbs-m468s",
  "wbs-multi-tap-echo",
  "wbs-parametric-eq",
  "wbs-pitch-shifter",
@@ -4043,6 +4044,13 @@ version = "26.12.12"
 [[package]]
 name = "wbs-m467"
 version = "26.12.12"
+
+[[package]]
+name = "wbs-m468s"
+version = "26.12.13"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "wbs-m826"

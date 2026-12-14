@@ -181,3 +181,6 @@
 [submodule "modules/Cinema-Processor.WBSps.ca"]
 	path = modules/Cinema-Processor.WBSps.ca
 	url = https://github.com/WardBeckSystems/Cinema-Processor.WBSps.ca.git
+[submodule "modules/Channel-Shuffler.WBSps.ca"]
+	path = modules/Channel-Shuffler.WBSps.ca
+	url = https://github.com/WardBeckSystems/Channel-Shuffler.WBSps.ca.git
