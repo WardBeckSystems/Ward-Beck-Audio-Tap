@@ -81,6 +81,15 @@ only the plugins of the process. A crate that no line names goes into the first 
 `turret = { crate = "wbs-coms", worker = "stn", count = 8 }` makes the worker processes `turret-1` … `turret-8`: each
 runs one worker of the crate and no routes.
 
+`lazy = ["turret", "panel", "line"]` makes those worker processes start on their first want, not at boot
+(Ward-Beck-Audio-Tap#38): the plugin that owns them calls `wbs_plugin::process::wake_worker(crate, kind, n)`, the
+child asks the supervisor (`GET /__rack/wake?rack=turret-3`), and the supervisor's monitor starts it within 200 ms.
+COMS wants an endpoint once it has a receiver or a WebRTC backup leg (endpoint.rs `wake_split`). From then on it runs
+and restarts as any other process. `/api/processes` marks one that nobody wanted yet `asleep: true` (no pid). A roll
+leaves an asleep process out (it starts from the new binary on its want). `WBS_LAZY_RACKS=0` starts them all at boot.
+Only worker processes can be lazy: the supervisor routes the pages by the catalogue that a running process gives.
+Why: 24 endpoint processes ran with nothing routed to them.
+
 Why a file beside `Cargo.toml`: a module goes in or out in one place, and the host source still names no plugin
 (`host/tests/modular.rs` also checks `host/src/racks/*.rs`).
 

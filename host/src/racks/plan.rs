@@ -82,6 +82,20 @@ pub fn stops_first(rack: &str) -> bool {
     STOP_FIRST.contains(&rack)
 }
 
+/// Tells if `rack` starts on its first want, not at boot (racks.toml `lazy`, a worker process), unless
+/// WBS_LAZY_RACKS=0. Why: a worker with nothing routed to it needs no process (Ward-Beck-Audio-Tap#38).
+pub fn is_lazy(rack: &str) -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("WBS_LAZY_RACKS").map_or(true, |v| v.trim() != "0")) && LAZY.contains(&rack)
+}
+
+/// Gives the worker process that runs the worker `kind` number `n` of the crate `krate`. Why: a plugin asks the
+/// supervisor to start its worker by crate, kind and number (wbs_plugin::process::wake_worker); the supervisor knows
+/// processes by name.
+pub fn worker_rack(krate: &str, kind: &str, n: u32) -> Option<&'static str> {
+    PLAN.iter().find(|p| p.worker == Some((kind, n)) && p.crates.first() == Some(&krate)).map(|p| p.name)
+}
+
 /// Gives the file name of the process `name`: `ward-beck-<name>`. Why: the hard link that a child runs from and its
 /// argv[0] carry it; a system monitor shows it (user, 2026-12-13: "Ward-beck=thing-that-is-doing-things").
 pub fn exe_name(name: &str) -> String {
@@ -155,5 +169,23 @@ mod tests {
         assert_eq!(pid_for(PLAN.len() as u32, 9), 444_900 + PLAN.len() as u32);
         assert_eq!(pid_for(5, 10), pid_for(5, 0));
         assert!(stops_first("engine"), "the engine holds the rings: it stops first");
+    }
+
+    /// The intercom endpoints start on their first want (racks.toml `lazy`); only worker processes are lazy, and a
+    /// worker is found by its crate, kind and number. Why: Ward-Beck-Audio-Tap#38.
+    #[test]
+    fn lazy_workers() {
+        for n in ["turret-1", "turret-8", "panel-3", "line-8"] {
+            assert!(LAZY.contains(&n), "{n} is lazy");
+        }
+        for r in LAZY {
+            assert!(worker_of(r).is_some(), "{r}: only a worker process can be lazy");
+        }
+        assert!(!LAZY.contains(&"coms") && !LAZY.contains(&MASTER) && !LAZY.contains(&"engine"));
+        assert_eq!(worker_rack("wbs-coms", "stn", 3), Some("turret-3"));
+        assert_eq!(worker_rack("wbs-coms", "pnl", 8), Some("panel-8"));
+        assert_eq!(worker_rack("wbs-coms", "stn", 9), None);
+        assert_eq!(worker_rack("wbs-faders", "stn", 1), None);
+        assert!(!racks().contains(&"lazy"), "`lazy` is not a process");
     }
 }

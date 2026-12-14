@@ -75,12 +75,13 @@ impl Drop for Tap {
 
 /// Starts the binary in racks mode on a free port with scratch folders. Why: see the file comment.
 fn start() -> (Tap, u16) {
-    start_from(None)
+    start_from(None, false)
 }
 
 /// Starts the Tap like `start`, from a copy of the binary in the scratch folder when `copy` (the rolling upgrade
-/// test swaps that file). Why: the test must never replace the built binary itself.
-fn start_from(copy: Option<&str>) -> (Tap, u16) {
+/// test swaps that file). Why: the test must never replace the built binary itself. `eager`: the lazy processes start at
+/// boot too (WBS_LAZY_RACKS=0), so that a roll replaces every process of the plan.
+fn start_from(copy: Option<&str>, eager: bool) -> (Tap, u16) {
     let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
     assert_ne!(port, 8467);
     let dir = std::env::temp_dir().join(format!("wbs-racks-test-{}-{port}", std::process::id()));
@@ -112,6 +113,7 @@ fn start_from(copy: Option<&str>) -> (Tap, u16) {
         .env("WBS_AES67_TTL", "0")
         .env("WBS_NO_BROWSER", "1")
         .env("WBS_PANEL_PORTS", "0")
+        .env("WBS_LAZY_RACKS", if eager { "0" } else { "1" })
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -129,8 +131,9 @@ fn plan_names() -> Vec<String> {
     for l in text.lines().map(|l| l.split('#').next().unwrap_or("").trim()) {
         let Some((k, v)) = l.split_once('=') else { continue };
         let (k, v) = (k.trim(), v.trim());
-        // `stop_first = [...]` names processes for the rolling upgrade; it is not a process.
-        if v.starts_with('[') && k != "stop_first" {
+        // `stop_first = [...]` names processes for the rolling upgrade, `lazy = [...]` the ones that start on want;
+        // neither is a process.
+        if v.starts_with('[') && k != "stop_first" && k != "lazy" {
             out.push(k.to_string());
         } else if v.starts_with('{') {
             let n: u32 = v.split("count").nth(1).and_then(|c| c.trim_start_matches([' ', '=']).split(|c: char| !c.is_ascii_digit()).next()).and_then(|c| c.parse().ok()).unwrap_or(1);
@@ -171,19 +174,36 @@ fn every_process_named_restart_alone_and_stop() {
     let sup = tap.child.id() as i32;
     let names = plan_names();
     assert!(names.len() >= 60, "the plan has {} processes", names.len());
+    // The intercom endpoints are lazy (racks.toml `lazy`, #38): no process until COMS wants one.
+    let lazy = |n: &str| ["turret-", "panel-", "line-"].iter().any(|k| n.starts_with(k));
 
-    // Every process of the plan is up, each in its own process.
+    // Every process of the plan is up, each in its own process, but the lazy ones: asleep, with no process.
     let p = wait(240, || {
         let p = processes(port);
         let racks = p["racks"].as_array()?;
-        (racks.len() == names.len() && racks.iter().all(|r| r["up"] == true)).then_some(p)
+        (racks.len() == names.len() && racks.iter().all(|r| r["up"] == !lazy(r["name"].as_str().unwrap_or("")))).then_some(p)
     })
-    .unwrap_or_else(|| panic!("all {} processes up in 240 s: {}", names.len(), processes(port)));
+    .unwrap_or_else(|| panic!("all {} processes up (the lazy ones asleep) in 240 s: {}", names.len(), processes(port)));
     assert_eq!(p["mode"], "racks");
     let up = pids(&p);
     for n in &names {
-        assert!(up.contains_key(n), "process {n} is up");
+        assert_eq!(up.contains_key(n), !lazy(n), "process {n} is up (a lazy one asleep)");
     }
+    for r in p["racks"].as_array().unwrap().iter().filter(|r| lazy(r["name"].as_str().unwrap_or(""))) {
+        assert_eq!(r["asleep"], true, "{} is asleep", r["name"]);
+        assert!(r["pid"].is_null());
+    }
+
+    // A receiver for turret 3: COMS wants its endpoint, and only that one starts.
+    let set = post_body(port, "/api/coms", r#"{"rx": {"stn3": "wbs-flow-ref-tone"}}"#).map(|r| r.0);
+    assert_eq!(set, Some(200), "POST /api/coms gives turret 3 its receiver");
+    let p = wait(60, || {
+        let p = processes(port);
+        pid_of(&p, "turret-3").map(|_| p)
+    })
+    .unwrap_or_else(|| panic!("turret-3 starts on its want: {}", processes(port)));
+    let up = pids(&p);
+    assert!(!up.contains_key("turret-4") && !up.contains_key("panel-3"), "only the wanted endpoint starts: {up:?}");
     let mut distinct: Vec<i32> = up.values().copied().collect();
     distinct.sort();
     distinct.dedup();
@@ -283,9 +303,14 @@ fn arg0(pid: i32) -> String {
 
 /// Sends one POST with an empty JSON body and gives (status, body). Why: the upgrade is a POST.
 fn post(port: u16, path: &str) -> Option<(u16, String)> {
+    post_body(port, path, "{}")
+}
+
+/// Sends one POST with the JSON `body` and gives (status, body). Why: the lazy test gives a turret its receiver.
+fn post_body(port: u16, path: &str, body: &str) -> Option<(u16, String)> {
     let mut s = TcpStream::connect(("127.0.0.1", port)).ok()?;
     s.set_read_timeout(Some(Duration::from_secs(30))).ok()?;
-    write!(s, "POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}").ok()?;
+    write!(s, "POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).ok()?;
     let mut buf = Vec::new();
     s.read_to_end(&mut buf).ok()?;
     let text = String::from_utf8_lossy(&buf).into_owned();
@@ -305,7 +330,7 @@ fn exe_ino(pid: i32) -> u64 {
 /// the port answers every request throughout.
 #[test]
 fn rolling_upgrade_one_at_a_time() {
-    let (tap, port) = start_from(Some("ward-beck-audio-tap"));
+    let (tap, port) = start_from(Some("ward-beck-audio-tap"), true);
     let sup = tap.child.id() as i32;
     let names = plan_names();
     let p = wait(240, || {

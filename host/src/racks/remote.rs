@@ -84,6 +84,14 @@ pub fn birth(flow: &str) {
     let _ = call("GET", &format!("/__rack/birth?flow={}", super::enc(flow)), Vec::new(), b"");
 }
 
+/// The wake hook (wbs_plugin::process::provide_wake): asks the supervisor to start the worker process of the worker
+/// `kind` number `n` of `krate` (a lazy one, racks.toml). Gives true when it runs or starts now.
+/// Why: Ward-Beck-Audio-Tap#38: the lazy workers start on their plugin's first want.
+pub fn wake(krate: &str, kind: &str, n: u32) -> bool {
+    let Some(rack) = super::plan::worker_rack(krate, kind, n) else { return false };
+    call("GET", &format!("/__rack/wake?rack={}", super::enc(rack)), Vec::new(), b"").is_ok_and(|r| r.status == 200 && r.json()["running"] == true)
+}
+
 /// The hops of other racks that this rack asked for in the last 2 s (None = no rack makes the flow).
 /// Why: the signal map walks each flow; the AES67 SDP walks a chain each time it is made.
 fn hops() -> &'static Mutex<HashMap<String, (Instant, Option<Hop>)>> {

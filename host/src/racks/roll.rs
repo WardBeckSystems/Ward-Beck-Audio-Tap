@@ -253,7 +253,9 @@ fn begin() {
         return;
     }
     GEN.fetch_add(1, Ordering::AcqRel);
-    let mut queue: VecDeque<&'static str> = plan::racks().into_iter().collect();
+    // A lazy rack that nobody wanted yet has no process to replace: it starts from the new binary on its want (#38).
+    let asleep = |r: &&'static str| plan::is_lazy(r) && !supervisor::woken(r) && table::all().iter().any(|t| t.name == *r && t.pid.is_none());
+    let mut queue: VecDeque<&'static str> = plan::racks().into_iter().filter(|r| !asleep(r)).collect();
     queue = queue.into_iter().rev().collect();
     st.roll = Some(Roll { queue, step: None });
     st.log.clear();

@@ -105,3 +105,26 @@ pub fn worker_elsewhere(krate: &str, kind: &str, n: u32) -> bool {
     let key = format!("{krate}:{kind}:{n}");
     SPLIT.get().is_some_and(|l| l.contains(&key))
 }
+
+/// The hook that asks the supervisor to start the worker process of the worker `kind` number `n` of the crate
+/// `krate`. Gives true when that process runs now (or starts). Why: the host of a split Tap gives it.
+pub type WakeWorker = fn(krate: &str, kind: &str, n: u32) -> bool;
+/// The wake hook of the host (empty in one process). Why: `wake_worker` calls it.
+static WAKE: OnceLock<WakeWorker> = OnceLock::new();
+
+/// Gives the wake hook (one time, by the host of a rack process). Why: see `WakeWorker`.
+pub fn provide_wake(f: WakeWorker) {
+    let _ = WAKE.set(f);
+}
+
+/// Asks for the worker `kind` number `n` of the crate `krate` to run: in a split Tap a worker process can start on
+/// its first want (host/racks.toml `lazy`), and this is that want. Gives true when it runs (or starts) now; false
+/// without the hook (one process: the plugin runs its workers itself) or when the supervisor cannot start it. Blocks
+/// for one call to the supervisor: call it from a thread of the plugin, never from an audio loop.
+///
+/// Why: Ward-Beck-Audio-Tap#38: a worker with nothing routed to it (an intercom endpoint) costs a process and a
+/// loop. Its plugin knows when it gets something to do, and wakes it then.
+pub fn wake_worker(krate: &str, kind: &str, n: u32) -> bool {
+    WAKE.get().is_some_and(|f| f(krate, kind, n))
+}
+

@@ -81,6 +81,8 @@ fn write_rack_plan(host: &Path, plugged: &[String]) {
     let mut master = String::new();
     let mut tally = String::new();
     let mut stop_first: Vec<String> = Vec::new();
+    // `lazy = [...]`: worker lines (or single worker processes) that start on their first want, not at boot.
+    let mut lazy: Vec<String> = Vec::new();
     // (name, crates, worker: (kind, n))
     let mut procs: Vec<(String, Vec<String>, Option<(String, u32)>)> = Vec::new();
     let mut rest = clean.as_str();
@@ -92,6 +94,8 @@ fn write_rack_plan(host: &Path, plugged: &[String]) {
             let crates: Vec<String> = body[..end].split(',').map(|c| c.trim().trim_matches('"').to_string()).filter(|c| !c.is_empty()).collect();
             if key == "stop_first" {
                 stop_first = crates;
+            } else if key == "lazy" {
+                lazy = crates;
             } else {
                 procs.push((key, crates, None));
             }
@@ -148,6 +152,19 @@ fn write_rack_plan(host: &Path, plugged: &[String]) {
     out.push_str(&format!("/// The process that holds the tally store (wbs_tally).\npub const TALLY: &str = {tally:?};\n"));
     stop_first.retain(|n| procs.iter().any(|(p, _, _)| p == n));
     out.push_str(&format!("/// The processes that a rolling upgrade stops before their new one starts (host/racks.toml).\npub const STOP_FIRST: &[&str] = &{stop_first:?};\n"));
+    // A lazy name is a worker line (`turret` → turret-1 … turret-8) or one worker process; a plugin process cannot
+    // be lazy (the supervisor routes by the catalogue that a running process gives).
+    let lazy_procs: Vec<String> = procs
+        .iter()
+        .filter(|(p, _, w)| w.is_some() && lazy.iter().any(|l| p == l || p.strip_prefix(l.as_str()).is_some_and(|r| r.starts_with('-'))))
+        .map(|(p, _, _)| p.clone())
+        .collect();
+    for l in &lazy {
+        if !lazy_procs.iter().any(|p| p == l || p.starts_with(&format!("{l}-"))) {
+            println!("cargo:warning=racks.toml: lazy {l} is no worker process: left out");
+        }
+    }
+    out.push_str(&format!("/// The worker processes that start on their first want, not at boot (host/racks.toml `lazy`).\npub const LAZY: &[&str] = &{lazy_procs:?};\n"));
     out.push_str("/// Each process, in the start order (host/racks.toml).\npub const PLAN: &[Proc] = &[\n");
     for (name, crates, worker) in &procs {
         let w = match worker {

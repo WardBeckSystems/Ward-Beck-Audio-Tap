@@ -30,6 +30,12 @@ tally = "is07"
 # the patchbay, a USB device (STREAM DECK, MIDI) or the Bluetooth adapter. Two at once would fight; a request to them
 # waits for the new one (a second or two).
 stop_first = ["engine", "patchbay", "hardware", "discovery", "bluetooth", "streamdeck", "midi", "rpc", "is07", "is12", "st2138", "snmp", "ember"]
+# `lazy` names worker lines (or worker processes) that the supervisor does not start at boot: the plugin that owns
+# them asks for one (wbs_plugin::process::wake_worker → /__rack/wake) at its first use; from then on it runs and is
+# restarted as any other. WBS_LAZY_RACKS=0 starts them all at boot as before.
+# Why: 24 intercom endpoints ran with nothing routed to them (Ward-Beck-Audio-Tap#38). A plugin process cannot be
+# lazy: the supervisor routes the pages by the catalogue that a running process gives.
+lazy = ["turret", "panel", "line"]
 
 # ENGINE: the MXL engine and the official MXL SDK reader, the receivers, the inserts, the GStreamer pipes and the AES67
 # transmitters. Why one process: they hand audio by pointer. The receivers run each insert in place on their audio
@@ -104,6 +110,8 @@ explorer = ["wbs-mxl-explorer"]
 siteupdate = ["wbs-siteupdate"]
 # INTERCOM endpoints, each its own process (COMS.WBSps.ca rust/src/endpoint.rs): the receive of each M7886 announcer
 # turret (with its mic chain), of each M7880 line panel and of each M494 line module, with the A/B WebRTC failover.
+# They start on their first want (`lazy`, above): the COMS process asks for an endpoint once it has a receiver or a
+# WebRTC backup leg (Ward-Beck-Audio-Tap#38). Nothing routed: no process.
 turret = { crate = "wbs-coms", worker = "stn", count = 8 }
 panel = { crate = "wbs-coms", worker = "pnl", count = 8 }
 line = { crate = "wbs-coms", worker = "line", count = 8 }

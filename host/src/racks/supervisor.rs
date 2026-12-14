@@ -473,6 +473,8 @@ fn adopt() -> Vec<&'static str> {
                 r.started = Some(Instant::now());
             });
             procs().lock().unwrap_or_else(|e| e.into_inner()).insert(rack, Proc { pid, child: None, life, out_fd: outfd });
+            // A lazy rack that runs was wanted: it stays in the care of the monitor and the next roll (#38).
+            woken_set().lock().unwrap_or_else(|e| e.into_inner()).insert(rack);
             if port != 0 {
                 wbs_common::spawn_named("rack-adopt", move || ready(rack, pid, port));
             }
@@ -491,6 +493,60 @@ fn adopt() -> Vec<&'static str> {
 /// Why: a rack that stops at once must not take the CPU with starts.
 fn backoff(n: u32) -> Duration {
     Duration::from_millis((500u64 << n.min(6)).min(30_000))
+}
+
+/// The lazy racks (racks.toml `lazy`) that a plugin wanted: started, and from then on restarted as any other.
+/// Why: a lazy rack starts one time, on its first want (Ward-Beck-Audio-Tap#38).
+fn woken_set() -> &'static Mutex<std::collections::HashSet<&'static str>> {
+    static W: OnceLock<Mutex<std::collections::HashSet<&'static str>>> = OnceLock::new();
+    W.get_or_init(Default::default)
+}
+
+/// Tells if the lazy rack `rack` was wanted (it runs, or restarts). Why: GET /api/processes tells an asleep rack
+/// from a stopped one.
+pub fn woken(rack: &str) -> bool {
+    woken_set().lock().unwrap_or_else(|e| e.into_inner()).contains(rack)
+}
+
+/// The lazy racks wanted since the monitor's last pass: the monitor starts them. Why: a child must be started by the
+/// monitor thread, which lives as long as the supervisor (PR_SET_PDEATHSIG follows the thread that forked), not by
+/// the HTTP worker that heard the want.
+static WANTED: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+
+/// Asks for the lazy rack `rack` to run (GET /__rack/wake): on its first want the monitor starts it within 200 ms.
+/// Gives Ok(true) when this want starts it, Ok(false) when it already runs or starts (or is not lazy: it started at
+/// boot), Err when there is no such rack or the Tap stops.
+///
+/// Why: Ward-Beck-Audio-Tap#38: the intercom endpoints with nothing routed to them have no process; COMS wants one
+/// when it gets a receiver.
+pub fn wake(rack: &str) -> Result<bool, String> {
+    let Some(p) = super::plan::find(rack) else { return Err(format!("no rack {rack}")) };
+    let rack: &'static str = p.name;
+    if !super::plan::is_lazy(rack) {
+        return Ok(false);
+    }
+    if STOPPING.load(Ordering::Acquire) {
+        return Err("the Tap stops".into());
+    }
+    // One start: the first want inserts; a rack that runs already (adopted after a rolling upgrade) only joins.
+    let running = procs().lock().unwrap_or_else(|e| e.into_inner()).contains_key(rack);
+    if !woken_set().lock().unwrap_or_else(|e| e.into_inner()).insert(rack) || running {
+        return Ok(false);
+    }
+    WANTED.lock().unwrap_or_else(|e| e.into_inner()).push(rack);
+    wbs_log::info("processes", &format!("rack {rack}: wanted, starts (lazy)"));
+    Ok(true)
+}
+
+/// Gives the lazy racks wanted since the last call, for the monitor to start. Why: see `WANTED`.
+fn take_wanted() -> Vec<&'static str> {
+    std::mem::take(&mut *WANTED.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// Gives the racks that the boot starts: every rack of the plan but the adopted ones and the lazy ones (they start on
+/// their first want, `wake`). Why: see `boot` and `wake`.
+fn boot_order(adopted: &[&'static str]) -> Vec<&'static str> {
+    super::plan::racks().into_iter().filter(|r| !adopted.contains(r) && !super::plan::is_lazy(r)).collect()
 }
 
 /// The racks started together at boot, after the master and the engine. Why (#39): see `boot`.
@@ -512,7 +568,8 @@ pub fn booting() -> bool {
 /// Why (#39): all ~80 processes at once filled the supervisor's workers with their first births, routes and service
 /// calls; pages got 503 after 10 s in the queue and the audio threads stalled. A few at a time keeps the queue short.
 fn boot(adopted: &[&'static str], due: &mut HashMap<&'static str, Instant>) {
-    let mut order: Vec<&'static str> = super::plan::racks().into_iter().filter(|r| !adopted.contains(r)).collect();
+    let mut order = boot_order(adopted);
+    let count = order.len();
     let first = |r: &&'static str| super::plan::is_master(r) || *r == "engine";
     let lead: Vec<&'static str> = order.iter().copied().filter(first).collect();
     order.retain(|r| !first(r));
@@ -537,7 +594,8 @@ fn boot(adopted: &[&'static str], due: &mut HashMap<&'static str, Instant>) {
         }
     }
     BOOTING.store(false, Ordering::Release);
-    wbs_log::info("processes", &format!("supervisor: boot started {} processes in {:.1} s", super::plan::racks().len() - adopted.len(), t0.elapsed().as_secs_f64()));
+    let lazy = super::plan::racks().into_iter().filter(|r| super::plan::is_lazy(r) && !adopted.contains(r)).count();
+    wbs_log::info("processes", &format!("supervisor: boot started {count} processes in {:.1} s; {lazy} lazy ones start on their first want", t0.elapsed().as_secs_f64()));
 }
 
 /// Starts each rack, then watches them each 200 ms and starts again a rack that stopped. Why: see the file comment.
@@ -583,6 +641,16 @@ fn monitor() {
         // A rolling upgrade goes one step (roll.rs).
         super::roll::tick();
         let now = Instant::now();
+        // The lazy racks wanted since the last pass (`wake`): they start now, or after a back-off when they cannot.
+        for rack in take_wanted() {
+            if procs().lock().unwrap_or_else(|e| e.into_inner()).contains_key(rack) || due.contains_key(rack) {
+                continue;
+            }
+            if let Err(e) = spawn(rack) {
+                wbs_log::error("processes", &format!("rack {rack}: wanted, cannot start: {e}"));
+                due.insert(rack, now + backoff(0));
+            }
+        }
         let start: Vec<&'static str> = due.iter().filter(|(_, t)| **t <= now).map(|(r, _)| *r).collect();
         for rack in start {
             due.remove(rack);
@@ -656,6 +724,26 @@ mod tests {
         assert_eq!(super::backoff(0).as_millis(), 500);
         assert_eq!(super::backoff(1).as_millis(), 1000);
         assert_eq!(super::backoff(9).as_millis(), 30_000);
+    }
+
+    /// The boot leaves the lazy racks (the intercom endpoints) to their first want, and an adopted rack to its
+    /// old process. Why: Ward-Beck-Audio-Tap#38.
+    #[test]
+    fn boot_leaves_the_lazy_racks() {
+        let order = super::boot_order(&["router"]);
+        assert!(!order.contains(&"router"), "adopted");
+        assert!(order.contains(&"coms") && order.contains(&"engine"));
+        for r in super::super::plan::LAZY {
+            assert!(!order.contains(r), "{r} starts on want");
+        }
+        assert_eq!(super::wake("router"), Ok(false), "not lazy: it started at boot");
+        assert!(super::wake("no-such-rack").is_err());
+        // The first want of a lazy rack queues its start for the monitor; a second want does not start it again.
+        assert_eq!(super::wake("turret-5"), Ok(true));
+        assert_eq!(super::wake("turret-5"), Ok(false));
+        assert!(super::woken("turret-5") && !super::woken("turret-6"));
+        assert_eq!(super::take_wanted(), vec!["turret-5"]);
+        assert!(super::take_wanted().is_empty());
     }
 
     /// Without CAP_CHECKPOINT_RESTORE (the test binary has no capabilities) the aim gives false and changes nothing;
