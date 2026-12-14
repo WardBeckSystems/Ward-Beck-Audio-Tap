@@ -173,13 +173,14 @@ fn state() -> &'static Mutex<BTreeMap<String, Shared>> {
     S.get_or_init(|| Mutex::new(BTreeMap::new()))
 }
 
-/// Tells if a rack id is valid: a model with DSP and an optional copy number (M466, M466.2 … M466.99).
+/// Tells if a rack id is valid: a model with DSP and an optional copy number (M466, M466.2 … M466.999).
 ///
-/// Why: the API must refuse an id that the XTM cannot show.
+/// Why: the API must refuse an id that the XTM cannot show. Up to .999 since 2026-12-13: the 128-channel console's
+/// CH 49-128 inserts are copies 100 + n (Faders.WBSps.ca names.rs insert_module, M466.149 … M466.228).
 fn valid_id(id: &str) -> bool {
     let mut p = id.split('.');
     let model = p.next().unwrap_or_default();
-    let copy_ok = p.next().is_none_or(|n| n.parse::<u32>().is_ok_and(|n| (2..100).contains(&n)));
+    let copy_ok = p.next().is_none_or(|n| n.parse::<u32>().is_ok_and(|n| (2..1000).contains(&n)));
     MODULES.iter().any(|m| m.id == model) && copy_ok && p.next().is_none()
 }
 
@@ -188,7 +189,7 @@ fn valid_id(id: &str) -> bool {
 /// Why: a POST or racks.json can name a module that is not made yet.
 fn module(id: &str) -> Result<Shared, String> {
     if !valid_id(id) {
-        return Err(format!("no rack module '{id}' (a model of {} with an optional .2 … .99)", MODULES.iter().map(|m| m.id).collect::<Vec<_>>().join(", ")));
+        return Err(format!("no rack module '{id}' (a model of {} with an optional .2 … .999)", MODULES.iter().map(|m| m.id).collect::<Vec<_>>().join(", ")));
     }
     let mut s = lock(state());
     if let Some(m) = s.get(id) {
@@ -349,6 +350,7 @@ mod tests {
     fn ids_and_words() {
         assert!(valid_id("M466") && valid_id("M466.2") && valid_id("M462B.5"));
         assert!(!valid_id("M466.1") && !valid_id("M999") && !valid_id("M466.2.3"));
+        assert!(valid_id("M466.228") && valid_id("M462B.149") && !valid_id("M466.1000"), "the console's CH 49-128 inserts");
         assert_eq!(out_flow_id("M462A.3"), "wbs-rack-m462a-3");
         assert_eq!(word("M464"), "Filtered");
         assert_eq!(word("M462B"), "Equalized");

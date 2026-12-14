@@ -19,21 +19,21 @@
 //!
 //! The INSERT RETURNS. The user, 2026-12-10: "if it's routed there to that input in the input section, this is the
 //! way"; "each insert return is a destination in the INPUTS router, whatever you route there comes back in".
-//! - There are 56 more destinations after the twelve outputs.
-//! - Out 13 … 60 = INS CH 1 … 48 (wbs-router-ins-ch-<n>), the insert returns of the FADERS strips. 25 … 48 are there
-//!   since 2026-12-12.
-//! - Out 61 … 68 = INS SG 1 … 8 (wbs-router-ins-sg-<n>), the returns of the M473 sub-groups.
+//! - There are 136 more destinations after the twelve outputs.
+//! - Out 13 … 140 = INS CH 1 … 128 (wbs-router-ins-ch-<n>), the insert returns of the FADERS strips. 25 … 48 are there
+//!   since 2026-12-12, 49 … 128 since 2026-12-13.
+//! - Out 141 … 148 = INS SG 1 … 8 (wbs-router-ins-sg-<n>), the returns of the M473 sub-groups.
 //! - The worker sums a return in the same way. But a return has a flow only while something is routed to it. With
 //!   no route there is no flow, so the insert passes dry. A return is not a transmitter.
 //!
 //! API:
 //! ```text
 //! GET  /api/router   {outputs: [{out, flow, label, kind: "out"|"ins_ch"|"ins_sg", n, inputs: [flow], channels,
-//!                    dbfs: [..], error}] ×44, tick_ms, latency_samples}
-//! POST /api/router   {out: 1…44, inputs: [flow]}          the whole list
-//!                    {out: 1…44, flow, on: bool}           one crosspoint
-//!                    {out: 1…44, label}                    its name (the transmitter's)
-//!                    {ins_ch: 1…48, …} / {ins_sg: 1…8, …}  an insert return by name, in place of `out`
+//!                    dbfs: [..], error}] ×148, tick_ms, latency_samples}
+//! POST /api/router   {out: 1…148, inputs: [flow]}          the whole list
+//!                    {out: 1…148, flow, on: bool}           one crosspoint
+//!                    {out: 1…148, label}                    its name (the transmitter's)
+//!                    {ins_ch: 1…128, …} / {ins_sg: 1…8, …}  an insert return by name, in place of `out`
 //! ```
 //! The routes stay in router.json beside the log.
 //!
@@ -74,13 +74,14 @@ const RATE: u32 = 48000;
 /// The time between two passes of the worker, in milliseconds. Why: it sets the latency in wall time (approx. 1 ms).
 pub const TICK_MS: u64 = 1;
 
-/// The number of channel insert returns: one for each FADERS strip (48; 25 … 48 are the user's own, user 2026-12-12).
+/// The number of channel insert returns: one for each FADERS strip (128; 25 … 128 are the user's own, user 2026-12-12
+/// and 2026-12-13: "Make the console 128 channels wide").
 ///
 /// Why: each strip insert needs a return destination. A return is written only while something is routed to it, so
 /// the unused returns cost nothing.
-pub const INS_CH: usize = 48;
-/// The value of INS_CH before 2026-12-12. Why: in a router.json of that time, the sub-group returns come directly
-/// after CH 24.
+pub const INS_CH: usize = 128;
+/// The value of INS_CH before 2026-12-12. Why: in a router.json of that time (no {kind, n}), the sub-group returns
+/// come directly after CH 24. The files of the 48-channel console carry {kind, n}, so they keep their places.
 const INS_CH_WAS: usize = 24;
 /// The number of sub-group insert returns: one for each M473 sub-group. Why: each sub-group insert needs a return.
 pub const INS_SG: usize = 8;
@@ -287,6 +288,9 @@ mod tests {
         assert_eq!(saved_dest(5, DESTS, &json!({"kind": "ins_sg", "n": 8})), Some(DESTS), "by kind");
         assert_eq!(saved_dest(5, DESTS, &json!({"kind": "ins_ch", "n": 30})), Some(OUTS + 30));
         assert_eq!(saved_dest(OUTS + 24, DESTS, &e), Some(OUTS + 25), "a new file by place");
+        // A router.json of the 48-channel console (68 entries, each with {kind, n}): INS SG 1 past CH 128, CH 48 kept.
+        assert_eq!(saved_dest(OUTS + 48, 68, &json!({"kind": "ins_sg", "n": 1})), Some(OUTS + INS_CH + 1), "INS SG 1 of a 48-wide file");
+        assert_eq!(saved_dest(OUTS + 47, 68, &json!({"kind": "ins_ch", "n": 48})), Some(OUTS + 48), "INS CH 48 of a 48-wide file");
     }
 
     use super::*;
@@ -299,14 +303,15 @@ mod tests {
         assert!(!usable("wbs-router-out-3") && !usable("") && usable("wbs-flow-ref-tone"));
         // The insert returns come after the twelve outputs.
         assert_eq!(out_id(13), "wbs-router-ins-ch-1");
-        assert_eq!(out_id(OUTS + INS_CH), "wbs-router-ins-ch-48");
+        assert_eq!(out_id(OUTS + INS_CH), "wbs-router-ins-ch-128");
+        assert_eq!(out_id(OUTS + 48), "wbs-router-ins-ch-48");
         assert_eq!(out_id(OUTS + 24), "wbs-router-ins-ch-24");
         assert_eq!(out_id(OUTS + INS_CH + 1), "wbs-router-ins-sg-1");
         assert_eq!(out_id(DESTS), "wbs-router-ins-sg-8");
-        assert_eq!(DESTS, 68);
+        assert_eq!(DESTS, 148);
         assert!(!is_return(12) && is_return(13) && !usable("wbs-router-ins-ch-1"), "a return never feeds the router");
         assert_eq!(label_of(14, &Out::default()), "INS CH 2");
-        assert_eq!(label_of(68, &Out::default()), "INS SG 8");
+        assert_eq!(label_of(148, &Out::default()), "INS SG 8");
     }
 
     /// Checks that a POST can name an insert return by `ins_ch` or `ins_sg`.

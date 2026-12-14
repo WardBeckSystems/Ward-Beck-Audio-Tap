@@ -59,7 +59,7 @@ pub fn plug() {
 }
 
 /// Gives the signal-path step of a router destination (`wbs_plugin::path`): an output (OUT 1-12) or an insert return
-/// (INS CH 1-48, INS SG 1-8), and the inputs that it sums.
+/// (INS CH 1-128, INS SG 1-8), and the inputs that it sums.
 /// Why: the signal-path view follows a flow back through the router. The insert returns are destinations too, so
 /// they have a hop as well (else they show as islands on the signal map, XTM #25).
 fn hop(flow: &str) -> Option<wbs_plugin::path::Hop> {
