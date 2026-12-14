@@ -231,6 +231,8 @@ that this table does not name. A variable set in the environment wins over `tap.
 | `WBS_LOGIC_FILE` | `logic.json` beside the log | LOGIC programs. |
 | `WBS_MIDI_FILE` | `midi.json` beside the log | MIDI settings. |
 | `WBS_CARTS_DIR` | `~/Music/Carts` | The cart files. |
+| `WBS_LOOPS_DIR` | `~/Music/Loops` | The LOOP PLAYER library: the loop files, each with its stems. |
+| `WBS_PAGING_DIR` | `~/Music/Paging` | The PAGING ROUTER message files (the pickers list them). |
 
 **Build and tests only**
 
