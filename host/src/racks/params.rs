@@ -81,7 +81,8 @@ fn sync() -> std::sync::MutexGuard<'static, Mirror> {
         }
         m.rev = rev.unwrap_or(0);
     } else {
-        let v = get(&format!("since={}", m.rev));
+        // mirror=1: the master does not take this delta as someone looking (plugin params.rs `status`, Tap #38).
+        let v = get(&format!("since={}&mirror=1", m.rev));
         if v.is_object() {
             for p in v["params"].as_array().cloned().unwrap_or_default() {
                 if let Some(e) = entry(&p) {
