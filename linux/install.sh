@@ -175,6 +175,14 @@ fi
 mv -f "$BIN_DIR/ward-beck-audio-tap.new" "$BIN_DIR/ward-beck-audio-tap"
 echo "✔ Executable installed to: $BIN_DIR/ward-beck-audio-tap"
 
+# The ALSA card "wbs_tap" (REAPER in ALSA mode): brought up to date where ~/.asoundrc includes it.
+ALSA_DIR="$HOME/.config/ward-beck"
+if [ -f "$ALSA_DIR/wbs-tap.asoundrc" ] && [ -f "$HERE/alsa/wbs-tap.asoundrc" ]; then
+  install -m 755 "$HERE/alsa/wbs-tap-card.sh" "$ALSA_DIR/wbs-tap-card.sh"
+  install -m 644 "$HERE/alsa/wbs-tap.asoundrc" "$ALSA_DIR/wbs-tap.asoundrc"
+  echo "✔ ALSA card wbs_tap: 16 channels into the MXL flow wbs-tap-card"
+fi
+
 # Stream Deck (CONTROL rack, PUSH TO STREAM DECK): the Tap opens the deck through hidraw. A udev rule for
 # vendor 0fd9 (Elgato) lets the service user open it: the logged-in seat (uaccess) and the user's own group.
 UDEV_RULE=/etc/udev/rules.d/70-ward-beck-streamdeck.rules

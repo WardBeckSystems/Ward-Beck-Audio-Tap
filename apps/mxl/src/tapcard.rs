@@ -5,15 +5,15 @@
 //! Why: user, 2026-12-14: "i created these outputs to the tap from reaper those should show up in the venn inputs as
 //! well". Before, the ALSA card played into the stereo "To Tap" bus: 16 outputs folded to two, in no flow.
 //!
-//! How: a 16-channel null sink `wbs_tap_card` (AUX0 … AUX15); ~/.config/ward-beck/wbs-tap.asoundrc sends the card's
-//! playback there; parec reads its monitor into the flow (Linux only). Channels 1 / 2 go on into "To Tap" too
-//! (module-loopback), so what was heard before is still heard.
+//! How: a 16-channel null sink `wbs_tap_card` (AUX0 … AUX15), and parec reads its monitor into the flow (Linux only).
+//! linux/alsa/wbs-tap.asoundrc copies the raw 16 channels of the card there (linux/alsa/wbs-tap-card.sh) and plays them
+//! into "To Tap" as before. The copy comes before PipeWire: its ALSA plugins lose the channels 9 … 16 or 3 … 16.
 
 use super::*;
 
 /// The flow id. Why: pickers and the XTM name it.
 pub const FLOW_ID: &str = "wbs-tap-card";
-/// The null sink the ALSA card plays into. Why: the asoundrc names it.
+/// The null sink of the card. Why: wbs-tap-card.sh names it.
 pub const SINK: &str = "wbs_tap_card";
 /// The channels of the card. Why: REAPER opens 16.
 pub const CHANNELS: usize = 16;
@@ -22,7 +22,7 @@ fn aux_map() -> String {
     (0..CHANNELS).map(|i| format!("aux{i}")).collect::<Vec<_>>().join(",")
 }
 
-/// Makes the sink and the loopback into "To Tap" when they are missing. Why: the card must exist before an app opens it.
+/// Makes the sink when it is missing. Why: the card must exist before an app opens it.
 pub fn ensure_sink() {
     if cfg!(test) || !cfg!(target_os = "linux") {
         return;
@@ -44,25 +44,6 @@ pub fn ensure_sink() {
             .stderr(Stdio::null())
             .status();
     }
-    if !have("modules", &format!("source={SINK}.monitor")) {
-        // channels 1 / 2 of the card on L / R of "To Tap", as the card was heard before
-        let _ = Command::new("pactl")
-            .args([
-                "load-module",
-                "module-loopback",
-                &format!("source={SINK}.monitor"),
-                "sink=wbs_input_bus",
-                "channels=2",
-                "channel_map=front-left,front-right",
-                "remix=no",
-                "latency_msec=40",
-                "source_dont_move=true",
-                "sink_dont_move=true",
-            ])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-    }
 }
 
 impl Inner {
@@ -70,6 +51,8 @@ impl Inner {
     pub(crate) fn tap_card_worker(self: Arc<Self>, flow: Arc<MxlFlow>) {
         const QUANTUM: usize = 256;
         while self.running() {
+            // The card first, also while the Tap sleeps: an app must be able to open it.
+            ensure_sink();
             util::demand::wait_awake();
             if !self.running() {
                 break;
@@ -82,6 +65,9 @@ impl Inner {
                 .arg(format!("--channels={CHANNELS}"))
                 .arg(format!("--channel-map={}", aux_map()))
                 .arg("--latency-msec=40")
+                // When the card goes, parec ends and starts again on the new one. Without this PipeWire moves it to the
+                // default device, and the flow carries the wrong sound (found 2026-12-14).
+                .arg("--property=node.dont-reconnect=true")
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null())
