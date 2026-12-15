@@ -76,6 +76,8 @@ if [ -f "$HERE/ward-beck-audio-tap-$ARCH" ]; then
 elif [ -f "$ROOT/host/Cargo.toml" ]; then
   command -v cargo >/dev/null || { echo "✘ cargo not found. Install Rust first: https://rustup.rs"; exit 1; }
   # the build packages (libudev-dev for the Stream Deck driver), installed when missing
+  # shellcheck source-path=SCRIPTDIR
+  # shellcheck source=build-deps.sh
   . "$HERE/build-deps.sh"
   wbs_build_deps || exit 1
   if ! { [ -f "$ROOT/Generators/rust/Cargo.toml" ] && [ -f "$ROOT/PTP/SRC/Cargo.toml" ] && [ -f "$ROOT/Watermark/Cargo.toml" ] && [ -f "$ROOT/modules/COMS.WBSps.ca/rust/Cargo.toml" ]; }; then

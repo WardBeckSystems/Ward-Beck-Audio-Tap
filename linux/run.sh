@@ -5,6 +5,8 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"   # the repo root (the Rust workspace)
 BIN="$HERE/target/release/ward-beck-audio-tap"
 # its build packages (libudev-dev), checked every start; installed only when missing
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=build-deps.sh
 . "$HERE/linux/build-deps.sh"
 wbs_build_deps || true
 if [ ! -x "$BIN" ] || [ -n "$(find "$HERE/host" "$HERE/plugin" "$HERE/apps" "$HERE/utils" "$HERE/Cargo.toml" -newer "$BIN" -print -quit)" ]; then
