@@ -252,25 +252,9 @@ pub fn flows() -> Value {
         }
     };
     let e = engine();
-    // every flow folder of the home domain too: a process with no engine (WBS_PROCESSES=racks) lists only its own
-    let mut ids = e.flow_ids();
-    if let Ok(rd) = std::fs::read_dir(std::path::Path::new(&e.shm_base_dir()).join(e.domain_id())) {
-        for d in rd.flatten() {
-            if d.path().join("flow_def.json").is_file() {
-                if let Some(n) = d.file_name().to_str() {
-                    ids.push(n.trim_end_matches(".mxl-flow").to_string());
-                }
-            }
-        }
-    }
-    for id in ids {
+    for id in e.flow_ids() {
         if let Some(f) = e.flow(&id) {
             add(id, f.label.clone(), f.channel_count as u64, f.sample_rate as u64, e.domain_id());
-        } else if let Some(f) = e.external_flow(&id) {
-            // a flow another TAP process writes (WBS_PROCESSES=racks: the console's MASTER / SUB / AUX, COMS, the
-            // router …): listed too, so every picker sees every output (user, 2026-12-14: "this stream manager is not
-            // showing everything")
-            add(id, f.label, f.channel_count as u64, f.sample_rate as u64, f.domain_id);
         }
     }
     if let Value::Object(domains) = e.scan_all_domains() {
@@ -287,7 +271,60 @@ pub fn flows() -> Value {
             }
         }
     }
+    // A process with no engine (WBS_PROCESSES=racks) has no scan: the flows of the other TAP processes, of the plugins
+    // (REAPER's tracks) and of other MXL programs come from their flow_def.json (user, 2026-12-14: "this stream manager
+    // is not showing everything", "I can see the reaper in the rx-8 router... but not in the console inputs").
+    listed(std::path::Path::new(&e.shm_base_dir()), 0, &mut add);
     json!({"flows": out})
+}
+
+/// Gives `add` each audio flow that has a flow_def.json below `dir` (domains in domains, at most 4 deep):
+/// (id, label, channels, rate, domain folder).
+///
+/// Why: it reads the descriptions only. Opening a flow asks its writer to make its ring (rings on want), so a list
+/// that opened each one would wake every flow of the Tap.
+fn listed(dir: &std::path::Path, depth: usize, add: &mut dyn FnMut(String, String, u64, u64, String)) {
+    let mut dirs: Vec<_> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|d| d.path()).filter(|p| p.is_dir()).collect();
+    dirs.sort();
+    for p in dirs {
+        let Ok(b) = std::fs::read(p.join("flow_def.json")) else {
+            if depth < 4 {
+                listed(&p, depth + 1, add);
+            }
+            continue;
+        };
+        let Ok(f) = serde_json::from_slice::<Value>(&b) else { continue };
+        if f["format"].as_str().is_some_and(|x| !x.contains("audio")) {
+            continue;
+        }
+        let num = |v: &Value| v.as_u64().or_else(|| v["numerator"].as_u64()).unwrap_or(0);
+        let name = |p: Option<&std::path::Path>| p.and_then(|p| p.file_name()).and_then(|n| n.to_str()).unwrap_or_default().to_string();
+        let id = f["flow_id"].as_str().or_else(|| f["id"].as_str()).map(String::from).unwrap_or_else(|| name(Some(&p)).trim_end_matches(".mxl-flow").to_string());
+        let label = f["label"].as_str().unwrap_or(&id).to_string();
+        add(id, label, num(&f["channel_count"]), num(&f["sample_rate"]), name(p.parent()));
+    }
+}
+
+#[cfg(test)]
+mod flow_list_tests {
+    #[test]
+    fn every_domain_is_listed_and_video_is_not() {
+        let base = std::env::temp_dir().join(format!("wbs-racks-flows-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        for (d, def) in [
+            ("domain-home/wbs-a", r#"{"label":"A","channel_count":2,"sample_rate":48000}"#),
+            ("domain-wbs-plugins/u-1.mxl-flow", r#"{"id":"u-1","label":"REAPER 1 kick","format":"urn:x-nmos:format:audio","channel_count":2,"sample_rate":{"numerator":48000,"denominator":1}}"#),
+            ("domain-x/domain-y/v.mxl-flow", r#"{"id":"v","format":"urn:x-nmos:format:video"}"#),
+        ] {
+            std::fs::create_dir_all(base.join(d)).unwrap();
+            std::fs::write(base.join(d).join("flow_def.json"), def).unwrap();
+        }
+        let mut got = Vec::new();
+        super::listed(&base, 0, &mut |id, label, ch, rate, dom| got.push((id, label, ch, rate, dom)));
+        let s = |x: &str| x.to_string();
+        assert_eq!(got, vec![(s("wbs-a"), s("A"), 2, 48000, s("domain-home")), (s("u-1"), s("REAPER 1 kick"), 2, 48000, s("domain-wbs-plugins"))]);
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }
 
 /// Does one POST /api/racks (on, settings, key_db, key, source) and gives the module.
