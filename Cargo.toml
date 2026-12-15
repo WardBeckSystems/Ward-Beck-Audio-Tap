@@ -25,7 +25,7 @@ members = [
     "modules/NMOS-IS-05.WBSps.ca/rust",
     "modules/NMOS-IS-07.WBSps.ca/rust",
     "modules/NMOS-BCP-008.WBSps.ca/rust",
-    "modules/ANC.WBSps.ca/rust",
+    "modules/ANC.WBSps.ca/rust", "modules/ANC.WBSps.ca/rust/wire", "modules/ANC.WBSps.ca/rust/captions",
     "modules/NDI.WBSps.ca/rust",
     "modules/Stream-Deck.WBSps.ca/rust",
     "modules/RPC.WBSps.ca/rust",
@@ -104,6 +104,10 @@ wbs-mxl-app = { path = "apps/mxl" }
 # the MXL reader and writer: the official SDK (MXL-SDK) beside the WBS one above
 wbs-mxl-sdk = { path = "apps/mxl-sdk" }
 wbs-anc = { path = "modules/ANC.WBSps.ca/rust" }
+# the wire format of the ANC rack (a library): wbs-anc and wbs-captions both write it
+wbs-anc-wire = { path = "modules/ANC.WBSps.ca/rust/wire" }
+# ACC-40 ANC CLOSED CAPTIONER: speech to text in Rust (Whisper on candle), a crate of its own for its own process
+wbs-captions = { path = "modules/ANC.WBSps.ca/rust/captions" }
 wbs-ndi = { path = "modules/NDI.WBSps.ca/rust" }
 wbs-streamdeck = { path = "modules/Stream-Deck.WBSps.ca/rust" }
 wbs-rpc = { path = "modules/RPC.WBSps.ca/rust" }

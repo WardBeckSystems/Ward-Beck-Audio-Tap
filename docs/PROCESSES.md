@@ -109,6 +109,7 @@ Why a file beside `Cargo.toml`: a module goes in or out in one place, and the ho
 | carts | TONES ▸ CARTS (PL400 players, the cart library) |
 | browser, bluetooth, ndi | The page's audio in and out, Bluetooth, NDI |
 | dist, anc | DISTRIBUTION, ANC |
+| captions | the ACC-40 closed captioner of the ANC rack (speech to text, low priority) |
 | statebase (master) | STATEBASE + the parameter registry, its change log (REWINDLE), `/api/plugins` |
 | logic, streamdeck, midi, rpc | CONTROL: LOGIC, STREAM DECK, MIDI, RPC |
 | is04, is05, is07 (tally), is12, bcp008, st2138, snmp, ember | One for each NMOS spec and each protocol; `is07` holds the tally store |

@@ -61,6 +61,7 @@ wbs-aes67.workspace = true
 wbs-discovery.workspace = true
 wbs-dist.workspace = true
 wbs-anc.workspace = true
+wbs-captions.workspace = true
 wbs-ndi.workspace = true
 wbs-streamdeck = { workspace = true, features = ["device"] }   # the USB driver (Linux: libudev-dev to build, libudev1 to run)
 wbs-computer.workspace = true
