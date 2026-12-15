@@ -23,8 +23,10 @@ Linux is the one download: the only build proven to tap the computer's own sound
 **Two installs of each build:** `ward-beck-audio-tap-<os>` is the Tap alone (the XTM comes from the web), and
 `ward-beck-audio-tap-<os>-site` (for example [ward-beck-audio-tap-linux-site.tar.gz](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-linux-site.tar.gz))
 is the Tap with the XTM beside it: <http://localhost:8467/> is then the XTM with no network, and the Tap's own page is
-`/tap`. **Each new install asks the profile** (Listen only, Full node, Local only, Lab on Linux), with no default, and
-opens the firewall for it. The profile table is in [docs/INSTALL-PROFILES.md](docs/INSTALL-PROFILES.md#2-install-profiles);
+`/tap`. **Each new install asks the profile** (Listen only, Full node, Local only, Lab on Linux), with no default. Then
+it shows **one list of everything it will change** (packages, services, policy files, firewall rules) and asks once: Enter
+= all, numbers = leave those out. Nothing is installed before the answer, and the computer's clock service changes only if
+you choose chrony. Scripts give `--yes` (`-Yes`). The profile table is in [docs/INSTALL-PROFILES.md](docs/INSTALL-PROFILES.md#2-install-profiles);
 `tap.json`, the flags, TEST MODE and every `WBS_*` variable are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ### Developer previews (system audio written, not yet tested)
@@ -335,7 +337,7 @@ In **XTM-4** ([xtm.wbsps.ca](https://xtm.wbsps.ca)), open the Settings Drawer (t
 
 ### Option B: 1-Step Installation (systemd User Service)
 ```bash
-linux/install.sh
+linux/install.sh      # lists what it will change, then asks once; from a script: --profile full --yes
 ```
 This installs `ward-beck-audio-tap` to `~/.local/bin/` and registers a systemd user service that automatically starts with your desktop session.
 

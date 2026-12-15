@@ -13,6 +13,29 @@ cd ward-beck-audio-tap-linux
 bash install.sh        # installs ~/.local/bin/ward-beck-audio-tap and a systemd user service
 ```
 
+**One list, one question.** After the profile, the installer prints everything it will change and asks once. Nothing is
+installed or written before the answer. Enter = as marked (all but chrony), numbers (`2 5`) = change those lines, `n` = stop.
+Only what this computer needs is on the list:
+
+| Name | What it is | Left out |
+|---|---|---|
+| `gstreamer` | the GStreamer packages | the GStreamer streams stay off |
+| `caps` | permission to hear PTP (setcap on the program) | no PTP until you run the command on the Timing tab |
+| `udev` | `/etc/udev/rules.d/70-ward-beck-streamdeck.rules` | no Stream Deck |
+| `browsers` | browser policy for the Ward-Beck sites | the browser asks once |
+| `firewall` | the profile's ufw or firewalld rules | the firewall stays as it is; the installer prints the ports |
+| `bridge` | user service `xtm-audio-bridge` | the XTM page asks to share the screen's sound |
+| `snmp` | SNMP in the Tap | no SNMP |
+| `site` | the XTM (the `-site` download) | use https://xtm.wbsps.ca |
+| `nvidia` | the NVIDIA image (lab) | no NVIDIA controller |
+| `spectrolith` | the spectrolith worker, listed only with `--spectrolith` | no spectrolith |
+| `chrony` | **off unless you choose it**: it takes the place of the computer's clock service (systemd-timesyncd on Debian and Ubuntu) | the clock service stays, and the Timing tab reads it |
+
+From a script: `bash install.sh --profile full --yes` accepts the list; `--without NAME,NAME` leaves lines out, `--with chrony`
+puts one in. An update starts from your choices (`tap.json`: `"left_out"`, `"snmp"`). With no terminal and no `--yes`, an
+update keeps them and a new install stops with exit 2. A rule, policy or package that an earlier install put in stays when its line is
+left out later (`uninstall.sh` removes the rules and the policy); the bridge, SNMP and the XTM do go.
+
 **With the XTM, offline** ("Tap with benefits"): [ward-beck-audio-tap-linux-site.tar.gz](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-linux-site.tar.gz)
 carries the XTM in `site/`; `install.sh` puts it in `~/.local/share/ward-beck-audio-tap/site` and then
 http://localhost:8467/ is the XTM (the Tap's own page moves to http://localhost:8467/tap). `--site` / `--no-site`
@@ -20,11 +43,11 @@ choose by hand; the plain download over a with-site install keeps the site; `uni
 
 **SNMP** is an install option ([SNMP.WBSps.ca](https://github.com/WardBeckSystems/SNMP.WBSps.ca)): MIB receivers (a link, a name, a password: v2c or v3,
 every object walked) and an agent on UDP 161 sending the NMOS IS-12 tree, the IS-07 tallies and the MIBs picked for
-re-transmission. A new install asks; `--snmp` / `--no-snmp` choose by hand; an upgrade keeps the choice (`"snmp"` in `tap.json`).
+re-transmission. It is a line of the list; `--snmp` / `--no-snmp` choose by hand; an upgrade keeps the choice (`"snmp"` in `tap.json`).
 
 **Profile** ([docs/INSTALL-PROFILES.md](../docs/INSTALL-PROFILES.md) §2): what the Tap may do on the network, and the
 firewall rules (ufw or firewalld) that go with it. A new install asks with a menu, with no default; without a terminal
-give `--profile`. An upgrade keeps the profile in `tap.json`; `--profile` changes it, and the rules of every other
+give `--profile` (and `--yes`). An upgrade keeps the profile in `tap.json`; `--profile` changes it, and the rules of every other
 profile are removed first.
 
 | `--profile` | the Tap | firewall, in |
@@ -46,11 +69,10 @@ Product Agreement; the Tap ships none of them, and your key accepts those terms.
 **TEST MODE** (off on a new install): the test transmitters (tones, Bit Spitter, batch, arpeggio, DA outputs, wrapped
 streams) stay off the network until you light TEST MODE in the XTM's SETTINGS. See [docs/DEPLOYMENT.md](../docs/DEPLOYMENT.md).
 
-`install.sh` picks the binary for this CPU and starts the Tap at login. It uses sudo for the parts that belong to the
-system: GStreamer and chrony when they are missing (on Debian and Ubuntu chrony takes the place of systemd-timesyncd),
-the capabilities PTP listening needs, a udev rule for the Stream Deck (vendor `0fd9`,
-`/etc/udev/rules.d/70-ward-beck-streamdeck.rules`; `uninstall.sh` removes it), a browser policy that lets the Ward-Beck
-sites reach the Tap, and the profile's firewall rules. Without sudo the Tap is still installed and says what it left out. From a git checkout it builds the workspace (`host/`, `apps/`, `utils/`) instead.
+`install.sh` picks the binary for this CPU and starts the Tap at login. After your answer it uses sudo for the lines that
+belong to the system (packages, the PTP permission, the udev rule, the browser policy, the firewall). Without sudo the Tap is
+still installed and says what it left out. From a git checkout it builds the workspace (`host/`, `apps/`, `utils/`)
+instead; the build packages are then on the list, and cannot be left out.
 
 | | |
 |---|---|

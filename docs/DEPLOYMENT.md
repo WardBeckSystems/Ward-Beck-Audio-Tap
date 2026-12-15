@@ -125,7 +125,9 @@ The site self-update (Tap #16) keeps the user's choice in `"site_update": {"neve
 | `--abandon` (`--teardown`, `--stop`) | Removes every Ward-Beck sink and route, gives the sound back to the speakers, then stops. |
 
 The installers take `--profile`, `--site` / `--no-site` and `--snmp` / `--no-snmp` (`install.ps1`: `-Profile`, `-Site`,
-`-NoSite`, `-Snmp`, `-NoSnmp`); see each OS's README. The Linux installer also takes `--spectrolith` /
+`-NoSite`, `-Snmp`, `-NoSnmp`); see each OS's README. They print one list
+of everything they will change and ask once; `--yes` accepts it with no question, `--without NAME,NAME` / `--with NAME`
+(`-Yes`, `-Without`, `-With`) change its lines, and `tap.json` keeps the lines left out (`"left_out"`). The Linux installer also takes `--spectrolith` /
 `--no-spectrolith` (the analysis worker on the GPU, [GPU.md](GPU.md) §5.6; off unless asked).
 
 ## Environment variables

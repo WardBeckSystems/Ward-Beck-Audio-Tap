@@ -38,16 +38,9 @@ cd ward-beck-audio-tap-linux</code></pre>
       <h3>Run the installer</h3>
       <pre><code>bash install.sh</code></pre>
       <p>It picks the binary for your CPU, installs it to <code>~/.local/bin</code>, and sets up a systemd
-        <em>user</em> service that starts at login. It asks for your <strong>sudo password</strong> for the parts that belong to the system:</p>
-      <ul>
-        <li>GStreamer (the ipMXL streams) and chrony (the NTP readout), when they are missing. On Debian and Ubuntu chrony takes the place of systemd-timesyncd.</li>
-        <li>The permission to listen for PTP (ports 319/320 and raw Ethernet).</li>
-        <li>A udev rule, so the Tap can open a Stream Deck.</li>
-        <li>A browser policy that lets the Ward-Beck sites reach the Tap on this computer.</li>
-        <li>The firewall rules of your profile.</li>
-      </ul>
-      <p>Without sudo the Tap is still installed and meters this computer's sound; the installer says what it left out, and
-        the Timing tab shows the PTP command to run later.</p>
+        <em>user</em> service that starts at login.</p>
+      <p>It asks at most two things, and <strong>installs and changes nothing before you answer</strong>: the profile, then one
+        list of everything it will do.</p>
       <p>A new install <strong>asks the profile</strong>: what this Tap may do on the network. There is no default;
         type the number. An update keeps the profile you chose.</p>
       <pre><code>Install profile (what this Tap may do on the network):
@@ -64,18 +57,47 @@ Profile [1-4]: </code></pre>
         <tr><td>Local only</td><td>this computer only</td><td>nothing</td></tr>
         <tr><td>Lab</td><td>Full node + the Docker lab (below)</td><td>Full + TCP 3000, 5000, 8010, 8011, 9012, 9600-9602, 9699</td></tr>
       </table></div>
-      <p>Without a terminal (a script), give it: <code>bash install.sh --profile full</code>. To change it later, run
+      <p>To change it later, run
         <code>bash install.sh --profile listen</code> again, or switch it with the PROFILE module of the Tap page, <a href="http://127.0.0.1:8467/tap">127.0.0.1:8467/tap</a> (the bind address and the
         firewall follow only from the installer). Every gate of each profile:
         <a href="https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/blob/main/docs/INSTALL-PROFILES.md#2-install-profiles">INSTALL-PROFILES.md</a>.</p>
-      <p>It also asks whether to install <strong>SNMP</strong> (<code>--snmp</code> / <code>--no-snmp</code>).</p>
+      <p>Then it prints <strong>the list</strong>. This one is of a clean Ubuntu:</p>
+      <pre><code>Nothing is installed or changed yet. This install will do these:
+  •     the Tap, its uninstaller and its settings
+  •     its user service, started now and at every login
+  •     the default sound input, only if one of the Tap's own monitors holds it
+ [x]  1  gstreamer   packages for the GStreamer streams
+ [x]  2  caps        permission for the Tap to hear PTP
+ [x]  3  udev        device rule that lets the Tap open a Stream Deck
+ [x]  4  browsers    browser policy: the Ward-Beck sites may reach the Tap
+ [x]  5  firewall    firewall rules of the full profile
+ [x]  6  bridge      the computer's sound as an input the XTM page can open
+ [x]  7  snmp        SNMP in the Tap: MIB receivers, and an agent on UDP 161
+This computer's clock service (off unless you choose it):
+ [ ]  8  chrony      takes the place of the clock service here now
+Enter = go on as marked, numbers (like: 2 5) = change those lines and go on, n = stop:</code></pre>
+      <ul>
+        <li><kbd>Enter</kbd> does everything that is marked <code>[x]</code>.</li>
+        <li>Numbers change their lines: <code>4 5</code> leaves out the browser policy and the firewall rules, and <code>8</code> puts chrony in.</li>
+        <li><code>n</code> stops. Nothing was installed.</li>
+      </ul>
+      <p>The list has only what this computer needs: a package that is there already is not on it. <strong>chrony</strong> gives
+        the Timing tab more detail about NTP, but it takes the place of the computer's own clock service
+        (systemd-timesyncd on Debian and Ubuntu), so it is off unless you choose it.</p>
+      <p>After your answer it asks for your <strong>sudo password</strong> if a line needs it. Without sudo, or with lines left
+        out, the Tap is still installed and meters this computer's sound; the installer says what each missing part means, and
+        the Timing tab shows the PTP command to run later.</p>
+      <p>An update shows the list again and starts from your choices. From a script:
+        <code>bash install.sh --profile full --yes</code> accepts the list (chrony stays off); <code>--without firewall,snmp</code>
+        leaves lines out and <code>--with chrony</code> puts one in. With no terminal, a new install needs both
+        <code>--profile</code> and <code>--yes</code>; an update needs neither and keeps your choices.</p>
       <figure>
         <svg viewBox="0 0 640 240" role="img" aria-labelledby="l2">
-          <title id="l2">Terminal output of install.sh: prebuilt binary used, PTP capabilities granted, executable installed, user service installed and started, active at 127.0.0.1 port 8467</title>
+          <title id="l2">Terminal output of install.sh after the answer: prebuilt binary used, PTP capabilities granted, executable installed, user service installed and started, active at 127.0.0.1 port 8467</title>
           <rect class="term" x="1" y="1" width="638" height="238" rx="8"/>
           <g class="mono" font-size="12.5">
-            <text class="t-soft" x="16" y="26">$ bash install.sh</text>
-            <text class="t-ink" x="16" y="46"> Installing Ward-Beck Audio Tap</text>
+            <text class="t-ink" x="16" y="26">Left out: chrony</text>
+            <text class="t-soft" x="16" y="46">----------------------------------------------------------------</text>
             <text class="t-ink" x="16" y="70">• Using the prebuilt x86_64 binary from this download</text>
             <text class="t-warn" x="16" y="90">[sudo] password for you:</text>
             <text class="t-ok" x="16" y="110">✔</text><text class="t-ink" x="34" y="110">PTP capabilities and the 444nnn PIDs granted</text>

@@ -1,0 +1,204 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2015,SC2016  # "check && pass || bad": pass only prints; the stand-ins expand their own variables
+# Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+# The installers' one list of changes and one question (Tap #46): linux/install.sh and macos/install.sh from end to
+# end, with nothing of this computer touched. (windows/install.ps1: install-list.ps1.)
+#
+# Each install runs with its own HOME and with a PATH that has only plain file tools and stand-ins: sudo, apt-get,
+# setcap, systemctl, brew, launchctl … only write their arguments to a log. So the test shows, for each answer, what
+# the installer ran and wrote: nothing before the answer or after "n", all but chrony on Enter, each line left out on
+# its number, chrony only when chosen, the choices kept on an update, and no wait without a terminal.
+#
+#   bash host/tests/install-list.sh
+#   BASH_UNDER_TEST=/usr/local/bin/bash bash host/tests/install-list.sh   the installers on another bash (macOS has 3.2)
+set -uo pipefail
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+SH=${BASH_UNDER_TEST:-$(command -v bash)}
+fail=0
+pass() { echo "  ok  $1"; }
+bad() { echo "  FAIL $1"; fail=1; sed 's/^/       | /' "$TMP/out" 2>/dev/null | tail -60; }
+eq() { if [ "$2" = "$3" ]; then pass "$1"; else bad "$1: got [$2] want [$3]"; fi; }
+ran() { if grep -qE -- "$2" "$CALLS"; then pass "$1"; else bad "$1: not run: $2"; fi; }
+not_ran() { if grep -qE -- "$2" "$CALLS"; then bad "$1: ran $(grep -E -- "$2" "$CALLS" | head -1)"; else pass "$1"; fi; }
+says() { if grep -qF -- "$2" "$TMP/out"; then pass "$1"; else bad "$1: no line [$2]"; fi; }
+
+# --- the closed PATH --------------------------------------------------------------------------------------------------
+B=$TMP/bin; CALLS=$TMP/calls.log; export CALLS
+mkdir -p "$B"
+for t in awk cat cp cut dirname basename false grep head id install ln ls mkdir mv paste perl python3 rm rmdir sed seq sort tail tr true uname; do
+  p=$(command -v "$t") && ln -s "$p" "$B/$t"
+done
+ln -s "$SH" "$B/bash"
+[ -x /bin/sh ] && ln -s /bin/sh "$B/sh"
+stub() { printf '#!%s\necho "%s $*" >> "$CALLS"\n%s\n' "$SH" "$1" "${2:-}" > "$B/$1"; chmod +x "$B/$1"; }
+# sudo runs nothing; it reads what is piped to it (the rule and the policy texts)
+stub sudo 'case " $* " in *" sh -c "*) cat >/dev/null ;; esac; exit 0'
+for t in apt-get setcap systemctl udevadm pw-loopback ufw brew launchctl xattr open xdg-open docker; do stub "$t"; done
+stub curl 'exit 1'
+stub sleep
+stub ditto 'cp -R "$1" "$2"'
+stub pactl 'exit 1'
+
+# --- a download of each system ----------------------------------------------------------------------------------------
+package() {  # package <linux|macos> <name> [site]
+  local d="$TMP/$2"
+  mkdir -p "$d"
+  for f in "$ROOT/$1"/*; do [ -d "$f" ] || cp -L "$f" "$d/"; done
+  for a in "" -x86_64 -arm64; do printf '#!/bin/sh\nexit 0\n' > "$d/ward-beck-audio-tap$a"; chmod +x "$d/ward-beck-audio-tap$a"; done
+  [ "${3:-}" = site ] && { mkdir -p "$d/site"; echo xtm > "$d/site/index.html"; }
+  return 0
+}
+package linux lin; package linux lin-site site
+package macos mac; package macos mac-site site
+
+H=$TMP/home
+new_home() { rm -rf "$H"; mkdir -p "$H"; }
+# run <package> <answers, or - for no terminal> [arguments]: the installer's output in $TMP/out, what it ran in $CALLS
+run() {
+  local pkg="$1" ans="$2"; shift 2
+  : > "$CALLS"
+  local -a e=(HOME="$H" PATH="$B" CALLS="$CALLS" TAP_FW=ufw USER=tester)
+  if [ "$ans" = - ]; then
+    env -i "${e[@]}" "$SH" "$TMP/$pkg/install.sh" "$@" </dev/null >"$TMP/out" 2>&1
+  else
+    printf '%b' "$ans" | env -i "${e[@]}" WBS_INSTALL_TTY=1 "$SH" "$TMP/$pkg/install.sh" "$@" >"$TMP/out" 2>&1
+  fi
+  RC=$?
+}
+changed() { find "$H" -type f | wc -l | tr -d ' '; cat "$CALLS"; }
+json() { sed -n "s/.*\"$1\": *\"\\{0,1\\}\\([a-z ]*\\).*/\\1/p" "$J" | head -1; }
+line() { sed -n "s/^ \\[.\\] *\\([0-9]*\\)  $1 .*/\\1/p" "$TMP/out" | head -1; }  # the number of a line
+mark() { sed -n "s/^ \\[\\(.\\)\\] *[0-9]*  $1 .*/\\1/p" "$TMP/out" | head -1; }  # x or a space
+
+# --- Linux ------------------------------------------------------------------------------------------------------------
+echo "Linux: nothing before the answer"
+J=$H/.config/ward-beck-audio-tap/tap.json
+new_home; run lin - --profile full
+eq "new install, no terminal, no --yes: exit 2" "$RC" 2
+eq "  nothing written, nothing run" "$(changed)" 0
+says "  it says to give --yes" "give --yes"
+run lin "" --profile full
+eq "the input ends at the question: exit 2" "$RC" 2
+eq "  nothing written, nothing run" "$(changed)" 0
+run lin "n\n" --profile full
+eq "n: exit 2" "$RC" 2
+eq "  nothing written, nothing run" "$(changed)" 0
+run lin - --profile full --without nonsense
+eq "a name that is not on the list: exit 2, nothing run" "$RC $(changed)" "2 0"
+# the question is one, after the profile menu
+run lin "2\nn\n"
+eq "the profile menu, then the one question" "$(grep -c 'Enter = go on' "$TMP/out")" 1
+eq "  nothing written, nothing run" "$(changed)" 0
+
+echo "Linux: Enter"
+run lin "\n" --profile full
+eq "installs" "$RC" 0
+ran "GStreamer" "^sudo -n apt-get install -y gstreamer"
+not_ran "not chrony" "chrony"
+ran "the PTP right" "^sudo -n setcap"
+ran "the Stream Deck rule or no rules folder here" "$([ -d /etc/udev/rules.d ] && echo '70-ward-beck-streamdeck' || echo setcap)"
+ran "the browser policy" "/etc/opt/chrome/policies/managed"
+ran "the firewall" "^sudo -n ufw allow .* 9010"
+ran "SNMP's port with it" "^sudo -n ufw allow .* 161"
+ran "the audio bridge" "enable xtm-audio-bridge"
+eq "tap.json: SNMP on, nothing left out" "$(json snmp)/$(json left_out)" "true/"
+[ -x "$H/.local/bin/ward-beck-audio-tap" ] && pass "the Tap" || bad "no Tap"
+
+echo "Linux: --yes"
+new_home; run lin - --profile full --yes
+eq "installs with no terminal" "$RC" 0
+ran "GStreamer" "^sudo -n apt-get install -y gstreamer"
+not_ran "not chrony" "chrony"
+new_home; run lin - --profile full --yes --with chrony
+ran "--with chrony: chrony" "^sudo -n apt-get install -y chrony"
+run lin - --yes
+not_ran "the next update does not choose chrony again" "chrony"
+
+echo "Linux: numbers"
+new_home; run lin "n\n" --profile full
+all="$(line gstreamer) $(line caps) $(line browsers) $(line firewall) $(line bridge) $(line snmp) $(line udev)"
+C=$(line chrony)
+eq "chrony is the last line, and off" "$(mark chrony)/$C" " /$(grep -cE '^ \[.\]' "$TMP/out")"
+run lin "99\nabc\n$all\n" --profile full
+eq "a wrong number and a word are asked again; then it installs" "$RC" 0
+not_ran "every line left out: no sudo at all" "^sudo"
+not_ran "  no bridge" "enable xtm-audio-bridge"
+for w in "GStreamer not installed" "chrony not installed" "PTP permission left out" "Browser policy left out" "Firewall (ufw) left as it is" "audio bridge left out" "SNMP not installed"; do says "  it says: $w" "$w"; done
+[ -x "$H/.local/bin/ward-beck-audio-tap" ] && pass "  the Tap is installed" || bad "no Tap"
+eq "  kept in tap.json" "$(json snmp)/$(json left_out | tr ' ' '\n' | grep -v '^udev$' | sort | tr '\n' ' ')" "false/bridge browsers caps firewall gstreamer "
+new_home; run lin "$C\n" --profile full
+ran "chrony's number puts it in" "^sudo -n apt-get install -y chrony"
+ran "  with the rest" "^sudo -n setcap"
+
+echo "Linux: an update keeps the choices"
+new_home; run lin "$(line firewall) $(line snmp)\n" --profile full
+run lin -
+eq "no terminal, no --yes: it goes on" "$RC" 0
+not_ran "  the firewall stays left out" "ufw"
+eq "  SNMP stays off" "$(json snmp)/$(json left_out)" "false/firewall"
+ran "  the rest is done" "^sudo -n setcap"
+run lin "\n"
+not_ran "Enter: the same" "ufw"
+run lin - --yes
+not_ran "--yes: the same" "ufw"
+run lin - --yes --with firewall,snmp
+ran "--with puts them in" "^sudo -n ufw allow .* 161"
+eq "  and tap.json says so" "$(json snmp)/$(json left_out)" "true/"
+rm -f "$B/pw-loopback"; printf '{"profile": "full", "snmp": true, "left_out": "bridge"}\n' > "$J"; run lin - --yes
+eq "a choice for a line that is not on this list stays" "$(json left_out)" bridge
+stub pw-loopback
+printf '{"profile": "full", "snmp": false}\n' > "$J"; run lin -
+eq "an install from before the list: SNMP stays off" "$RC/$(json snmp)" "0/false"
+
+echo "Linux: the XTM"
+new_home; run lin-site "\n" --profile local
+[ -f "$H/.local/share/ward-beck-audio-tap/site/index.html" ] && pass "Enter installs it" || bad "no site"
+run lin -
+[ -f "$H/.local/share/ward-beck-audio-tap/site/index.html" ] && pass "the plain download keeps it" || bad "site lost"
+run lin-site "$(run lin-site "n\n"; line site)\n"
+[ -e "$H/.local/share/ward-beck-audio-tap/site" ] && bad "the site is left" || pass "its number leaves it out"
+run lin-site - --yes
+[ -e "$H/.local/share/ward-beck-audio-tap/site" ] && bad "the update put it in" || pass "an update leaves it out too"
+run lin-site - --yes --site
+[ -f "$H/.local/share/ward-beck-audio-tap/site/index.html" ] && pass "--site puts it in" || bad "no site"
+
+# --- macOS ------------------------------------------------------------------------------------------------------------
+echo "macOS"
+J="$H/Library/Application Support/Ward-Beck Audio Tap/tap.json"
+D="$H/Library/Application Support/Ward-Beck/Audio Tap"
+new_home; run mac - --profile full
+eq "new install, no terminal, no --yes: exit 2, nothing written or run" "$RC $(changed)" "2 0"
+run mac "n\n" --profile full
+eq "n: exit 2, nothing written or run" "$RC $(changed)" "2 0"
+grep -q chrony "$TMP/out" && bad "a clock line" || pass "no clock service on the list"
+run mac "\n" --profile full
+eq "Enter installs" "$RC" 0
+ran "GStreamer" "^brew install gstreamer"
+ran "the firewall" "^sudo .*socketfilterfw --unblockapp"
+ran "the browser policy" "^sudo defaults write"
+ran "the LaunchAgent" "^launchctl bootstrap"
+eq "tap.json" "$(json profile)/$(json snmp)/$(json left_out)/$(json test_mode)" "full/true//false"
+new_home; run mac "n\n" --profile full
+run mac "$(line gstreamer) $(line firewall) $(line browsers) $(line snmp)\n" --profile full
+eq "every line left out: installs" "$RC" 0
+not_ran "  no brew, no sudo" "^(brew|sudo)"
+eq "  kept in tap.json" "$(json snmp)/$(json left_out)" "false/gstreamer firewall browsers"
+[ -x "$D/ward-beck-audio-tap" ] && pass "  the Tap is installed" || bad "no Tap"
+run mac -
+eq "an update with no terminal goes on" "$RC" 0
+not_ran "  and leaves them out" "^(brew|sudo)"
+run mac - --yes --with firewall
+ran "--with firewall puts it in" "^sudo .*socketfilterfw --unblockapp"
+not_ran "  only that" "defaults write"
+eq "  kept in tap.json" "$(json left_out)" "gstreamer browsers"
+new_home; run mac-site - --profile local --yes
+[ -f "$D/site/index.html" ] && pass "--yes installs the XTM of the -site download" || bad "no site"
+ran "local: the firewall blocks the Tap" "^sudo .*socketfilterfw --blockapp"
+run mac-site - --no-site --yes
+[ -e "$D/site" ] && bad "the site is left" || pass "--no-site removes it"
+
+echo
+if [ "$fail" = 0 ]; then echo "install-list: all passed"; else echo "install-list: FAILED"; fi
+exit "$fail"

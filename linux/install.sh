@@ -6,7 +6,7 @@
 #   bash install.sh --site      the Tap with the XTM ("Tap with benefits": http://localhost:8467/ is the XTM, offline)
 #   bash install.sh --no-site   the Tap only (a site installed before is removed)
 #   bash install.sh --snmp      with SNMP (MIB receivers, and an agent on UDP 161 sending the IS-12 tree and tallies)
-#   bash install.sh --no-snmp   without it (a new install asks; an upgrade keeps the choice)
+#   bash install.sh --no-snmp   without it (an upgrade keeps the choice)
 #   bash install.sh --spectrolith     with the spectrolith (BS.1770 meters + spectra of every MXL flow, its worker on
 #                                     the GPU; docs/GPU.md §5.6)
 #   bash install.sh --no-spectrolith  without it (off unless asked; an upgrade keeps the choice)
@@ -15,6 +15,16 @@
 #                               (docs/INSTALL-PROFILES.md §2, table in tap-profile.sh). A new install asks with a menu
 #                               (no default); without a terminal --profile is required (exit 2). An upgrade keeps the
 #                               profile in tap.json unless --profile is given.
+#   bash install.sh --yes       no question: accepts the list of changes below (for scripts; with --profile on a new install)
+#   bash install.sh --without NAME[,NAME]   leaves lines of the list out
+#   bash install.sh --with NAME[,NAME]      puts lines in (chrony, or one that was left out before)
+#                               names: gstreamer caps udev browsers firewall bridge snmp site nvidia spectrolith chrony
+#
+# After the profile, the installer prints one list of everything it will change (packages, services, policy files,
+# firewall rules) and asks one time (install-list.sh): Enter = as marked, numbers = change those lines. Nothing is
+# installed or written before the answer. chrony takes the place of the computer's clock service: off unless chosen,
+# with --yes too. An update starts from the choices made before. With no terminal and no --yes, an update keeps those
+# choices and a new install stops with exit 2.
 #
 # The site goes to ~/.local/share/ward-beck-audio-tap/site (the binary's ~/.local/bin is no place for it; the Tap
 # looks there, and the service's drop-in names it with WBS_SITE). Installing the plain package over a with-site
@@ -33,18 +43,34 @@ SITE_MODE=auto
 SNMP_MODE=auto
 SPECTRO_MODE=auto
 PROFILE_FLAG=""
+YES=no
+# The one list of changes and its question
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=install-list.sh
+. "$HERE/install-list.sh"
+NAMES="gstreamer caps udev browsers firewall bridge snmp site nvidia spectrolith chrony"
+# Why: --snmp, --site and --spectrolith are the same choices as --with; their own code below reads these modes.
+# choose <with|without> <names>
+choose() {
+  local n m=yes
+  list_flag "$1" "$2" "$NAMES" || exit 2
+  [ "$1" = with ] || m=no
+  for n in ${2//,/ }; do
+    case "$n" in snmp) SNMP_MODE=$m ;; site) SITE_MODE=$m ;; spectrolith) SPECTRO_MODE=$m ;; esac
+  done
+}
 while [ $# -gt 0 ]; do
   case "$1" in
-    --site) SITE_MODE=yes ;;
-    --no-site) SITE_MODE=no ;;
-    --snmp) SNMP_MODE=yes ;;
-    --no-snmp) SNMP_MODE=no ;;
-    --spectrolith) SPECTRO_MODE=yes ;;
-    --no-spectrolith) SPECTRO_MODE=no ;;
+    --site|--snmp|--spectrolith) choose with "${1#--}" ;;
+    --no-site|--no-snmp|--no-spectrolith) choose without "${1#--no-}" ;;
+    --with|--without) choose "${1#--}" "${2:-}"; shift ;;
+    --with=*) choose with "${1#*=}" ;;
+    --without=*) choose without "${1#*=}" ;;
+    -y|--yes) YES=yes ;;
     --profile) PROFILE_FLAG="${2:-}"; [ -n "$PROFILE_FLAG" ] || { echo "✘ --profile needs listen, local, full or lab"; exit 2; }; shift ;;
     --profile=*) PROFILE_FLAG="${1#--profile=}" ;;
-    -h|--help) sed -n '3,23p' "$0"; exit 0 ;;
-    *) echo "✘ unknown option: $1 (--site, --no-site, --snmp, --no-snmp, --spectrolith, --no-spectrolith, --profile)"; exit 1 ;;
+    -h|--help) awk 'NR > 2 { if (!/^#/) exit; print }' "$0"; exit 0 ;;
+    *) echo "✘ unknown option: $1 (--site, --no-site, --snmp, --no-snmp, --spectrolith, --no-spectrolith, --profile, --yes, --with, --without)"; exit 1 ;;
   esac
   shift
 done
@@ -57,7 +83,9 @@ fi
 # shellcheck source=tap-profile.sh
 . "$HERE/tap-profile.sh"
 TAP_JSON="${XDG_CONFIG_HOME:-$HOME/.config}/ward-beck-audio-tap/tap.json"
-PROFILE=$(tap_profile_choose "$PROFILE_FLAG" "$(tap_profile_read "$TAP_JSON")" yes) || exit 2
+PROFILE_NOW=$(tap_profile_read "$TAP_JSON")
+PROFILE=$(tap_profile_choose "$PROFILE_FLAG" "$PROFILE_NOW" yes) || exit 2
+UPDATE=no; if tap_profile_valid "$PROFILE_NOW"; then UPDATE=yes; fi
 
 echo "===================================================================="
 echo " Installing Ward-Beck Audio Tap"
@@ -70,64 +98,134 @@ case "$(uname -m)" in
   aarch64|arm64) ARCH=arm64 ;;
   *) ARCH="$(uname -m)" ;;
 esac
+BUILD=no
 if [ -f "$HERE/ward-beck-audio-tap-$ARCH" ]; then
   BIN_SRC="$HERE/ward-beck-audio-tap-$ARCH"
-  echo "• Using the prebuilt $ARCH binary from this download"
 elif [ -f "$ROOT/host/Cargo.toml" ]; then
   command -v cargo >/dev/null || { echo "✘ cargo not found. Install Rust first: https://rustup.rs"; exit 1; }
-  # the build packages (libudev-dev for the Stream Deck driver), installed when missing
+  BUILD=yes
   # shellcheck source-path=SCRIPTDIR
   # shellcheck source=build-deps.sh
   . "$HERE/build-deps.sh"
+else
+  echo "✘ No prebuilt binary for $ARCH in this download (have: $(cd "$HERE" && printf '%s ' ward-beck-audio-tap-*))"; exit 1
+fi
+
+# 2. The list of changes, and the one question. Up to list_ask this script only looks; it installs and writes nothing.
+list_read "$TAP_JSON"
+if command -v apt-get >/dev/null; then PKG="apt-get install -y"
+elif command -v dnf >/dev/null; then PKG="dnf install -y"
+elif command -v pacman >/dev/null; then PKG="pacman -S --noconfirm"
+else PKG=""; fi
+HAVE=""
+OLD=ward-beck-audio-tab
+OLD_HERE=no
+if [ -e "$SERVICE_DIR/$OLD.service" ] || [ -e "$BIN_DIR/$OLD" ] || [ -d "$SERVICE_DIR/$OLD.service.d" ]; then OLD_HERE=yes; fi
+ALSA_DIR="$HOME/.config/ward-beck"
+
+if [ "$BUILD" = yes ]; then
+  wbs_build_missing
+  if [ ${#WBS_BUILD_CMD[@]} -gt 0 ]; then list_always "build packages, needed to build from this checkout (sudo ${WBS_BUILD_CMD[*]})"; fi
+  list_always "build the Tap from this checkout (cargo)"
+fi
+list_always "the Tap: $BIN_DIR/ward-beck-audio-tap, its uninstaller and its settings ($TAP_JSON)"
+list_always "its user service, started now and at every login ($SERVICE_DIR/ward-beck-audio-tap.service)"
+[ "$OLD_HERE" = no ] || list_always "the old $OLD service and program removed, its settings kept"
+[ ! -f "$ALSA_DIR/wbs-tap.asoundrc" ] || list_always "the ALSA card wbs_tap brought up to date ($ALSA_DIR)"
+[ ! -f "$HERE/lab/docker-compose.mxl-demo.yml" ] || list_always "the lab profile's CBC test files ($DATA_DIR/lab)"
+list_always "the default sound input, only if one of the Tap's own monitors holds it: back to a real input"
+if [ -f "$HERE/site/index.html" ]; then
+  list_add site yes "the XTM web app, offline copy ($DATA_DIR/site)"
+elif [ "$SITE_MODE" = no ] && [ -d "$DATA_DIR/site" ]; then
+  list_always "the XTM removed (--no-site: $DATA_DIR/site)"
+fi
+# GStreamer (optional, ipMXL-67-30-gst): it runs the twin transmitters (.101 …) and the gst receivers. Without it the
+# Tap runs as before and GET /api/ipmxl says how to add it.
+case "$PKG" in
+  apt*) GST="$PKG gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good" ;;
+  dnf*) GST="$PKG gstreamer1 gstreamer1-plugins-base gstreamer1-plugins-good" ;;
+  pacman*) GST="$PKG gstreamer gst-plugins-base gst-plugins-good" ;;
+  *) GST="" ;;
+esac
+if command -v gst-launch-1.0 >/dev/null; then HAVE="$HAVE GStreamer"
+elif [ -n "$GST" ]; then list_add gstreamer yes "packages for the GStreamer streams (sudo $GST)"; fi
+list_add caps yes "permission for the Tap to hear PTP, UDP 319/320 and raw Ethernet (sudo setcap on the program)"
+UDEV_RULE=/etc/udev/rules.d/70-ward-beck-streamdeck.rules
+[ ! -d /etc/udev/rules.d ] || list_add udev yes "device rule that lets the Tap open a Stream Deck (sudo, $UDEV_RULE)"
+LNA_DIRS=()
+for d in /etc/opt/chrome /etc/chromium /etc/chromium-browser /etc/brave /etc/opt/edge; do
+  if [ -d "$d" ] || [ "$d" = /etc/opt/chrome ]; then LNA_DIRS+=("$d/policies/managed"); fi
+done
+list_add browsers yes "browser policy: the Ward-Beck sites may reach the Tap on this computer (sudo, ward-beck-audio-tap.json in ${LNA_DIRS[*]})"
+FW_KIND=$(tap_fw_kind)
+FW_RULES=$(tap_fw_rules "$PROFILE" false | sed 's/^rtp /udp multicast /' | paste -sd, - | sed 's/,/, /g')
+case "$PROFILE" in full|lab) FW_RULES="$FW_RULES, udp 161 with SNMP" ;; esac
+if [ "$FW_KIND" != none ]; then
+  list_add firewall yes "firewall rules of the $PROFILE profile (sudo $FW_KIND): ${FW_RULES:-none open, the rules of other profiles removed}"
+fi
+if command -v pw-loopback >/dev/null 2>&1; then
+  list_add bridge yes "user service xtm-audio-bridge: the computer's sound as an input the XTM page can open"
+fi
+# SNMP (SNMP.WBSps.ca) has its own key "snmp" in tap.json: an update starts from it
+SNMP_NOW=$(sed -n 's/.*"snmp": *\(true\|false\).*/\1/p' "$TAP_JSON" 2>/dev/null | head -1 || true)
+list_add snmp "$([ "$SNMP_NOW" = false ] && echo no || echo yes)" "SNMP in the Tap: MIB receivers, and an agent on UDP 161 sending the IS-12 tree and the tallies"
+# The spectrolith (Tap #36) has its own key too, and is on the list only when it was asked for
+SPECTRO_NOW=$(sed -n 's/.*"spectrolith": *\(true\|false\).*/\1/p' "$TAP_JSON" 2>/dev/null | head -1 || true)
+if [ "$SPECTRO_MODE" = yes ] || { [ "$SPECTRO_MODE" = auto ] && [ "$SPECTRO_NOW" = true ]; }; then
+  list_add spectrolith yes "the spectrolith worker ($BIN_DIR/ward-beck-spectrolith)"
+fi
+if [ "$PROFILE" = lab ] && tap_nv_missing; then
+  list_add nvidia yes "Docker image of the NVIDIA NMOS controller (asks for your NGC key; Enter there skips it)"
+fi
+# chrony: the Timing tab's NTP tracking asks chronyc. It is the computer's clock service, not the Tap's: last on the
+# list, on its own, and off unless chosen.
+CHR="${PKG:+$PKG chrony}"
+if command -v chronyc >/dev/null; then HAVE="$HAVE chrony"
+elif [ -n "$CHR" ]; then list_add chrony no "takes the place of the clock service here now, such as systemd-timesyncd (sudo $CHR)"; fi
+[ -z "$HAVE" ] || echo "Already here, not touched:$HAVE"
+list_ask "$YES" "$UPDATE" || exit 2
+echo "--------------------------------------------------------------------"
+
+# 3. The answer is given: from here on the script installs and writes.
+if [ "$BUILD" = no ]; then
+  echo "• Using the prebuilt $ARCH binary from this download"
+else
+  # the build packages (libudev-dev for the Stream Deck driver), installed when missing
   wbs_build_deps || exit 1
   if ! { [ -f "$ROOT/Generators/rust/Cargo.toml" ] && [ -f "$ROOT/PTP/SRC/Cargo.toml" ] && [ -f "$ROOT/Watermark/Cargo.toml" ] && [ -f "$ROOT/modules/COMS.WBSps.ca/rust/Cargo.toml" ]; }; then
     git -C "$ROOT" submodule update --init Generators PTP Watermark modules
   fi
   cargo build --release --manifest-path "$ROOT/Cargo.toml"
   BIN_SRC="$ROOT/target/release/ward-beck-audio-tap"
-else
-  echo "✘ No prebuilt binary for $ARCH in this download (have: $(cd "$HERE" && printf '%s ' ward-beck-audio-tap-*))"; exit 1
 fi
+tap_json_set "$TAP_JSON" left_out "\"$(list_left_out)\""
 command -v pactl >/dev/null || echo "⚠ pactl not found: the Tap needs PipeWire (pipewire-pulse) or PulseAudio for its audio buses"
 
-# ipMXL-67-30-gst (optional): GStreamer runs the twin transmitters (.101 …) and the gst
-# receivers. Without it the Tap runs as before and GET /api/ipmxl says how to add it.
+# ipMXL-67-30-gst (optional): GStreamer
+# shellcheck disable=SC2086  # $GST is a command line: split on purpose
 if command -v gst-launch-1.0 >/dev/null; then
   echo "✔ GStreamer $(gst-launch-1.0 --version | sed -n 's/^GStreamer //p') found (ipMXL-67-30-gst)"
+elif list_on gstreamer && { sudo -n $GST >/dev/null 2>&1 || { [ -t 0 ] && sudo $GST; }; }; then
+  echo "✔ GStreamer installed (ipMXL-67-30-gst)"
 else
-  if command -v apt-get >/dev/null; then GST="apt-get install -y gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good"
-  elif command -v dnf >/dev/null; then GST="dnf install -y gstreamer1 gstreamer1-plugins-base gstreamer1-plugins-good"
-  elif command -v pacman >/dev/null; then GST="pacman -S --noconfirm gstreamer gst-plugins-base gst-plugins-good"
-  else GST=""; fi
-  # shellcheck disable=SC2086  # $GST is a command line: split on purpose
-  if [ -n "$GST" ] && { sudo -n $GST >/dev/null 2>&1 || { [ -t 0 ] && sudo $GST; }; }; then
-    echo "✔ GStreamer installed (ipMXL-67-30-gst)"
-  else
-    echo "• GStreamer not installed: the ipMXL-67-30-gst twins wait for it${GST:+ (sudo $GST)}"
-  fi
+  echo "• GStreamer not installed: the ipMXL-67-30-gst twins and the gst receivers stay off; the rest of the Tap works${GST:+ (add it: sudo $GST)}"
 fi
-# chrony: the Timing tab's NTP tracking and the clock features ask chronyc (chronyc -c tracking); without it they
-# stay off. On Debian / Ubuntu it takes the place of systemd-timesyncd as the clock's NTP client.
+# chrony (NTP tracking): only when chosen
+# shellcheck disable=SC2086  # $CHR is a command line: split on purpose
 if command -v chronyc >/dev/null; then
   echo "✔ chrony found ($(chronyc -v 2>/dev/null | head -1))"
+elif ! list_on chrony; then
+  echo "• chrony not installed: the clock service here stays as it is, and the Timing tab reads systemd-timesyncd (add chrony: install again with --with chrony)"
+elif sudo -n $CHR >/dev/null 2>&1 || { [ -t 0 ] && sudo $CHR; }; then
+  sudo -n systemctl enable --now chronyd 2>/dev/null || sudo -n systemctl enable --now chrony 2>/dev/null || true
+  echo "✔ chrony installed (NTP tracking)"
 else
-  if command -v apt-get >/dev/null; then CHR="apt-get install -y chrony"
-  elif command -v dnf >/dev/null; then CHR="dnf install -y chrony"
-  elif command -v pacman >/dev/null; then CHR="pacman -S --noconfirm chrony"
-  else CHR=""; fi
-  # shellcheck disable=SC2086  # $CHR is a command line: split on purpose
-  if [ -n "$CHR" ] && { sudo -n $CHR >/dev/null 2>&1 || { [ -t 0 ] && sudo $CHR; }; }; then
-    sudo -n systemctl enable --now chronyd 2>/dev/null || sudo -n systemctl enable --now chrony 2>/dev/null || true
-    echo "✔ chrony installed (NTP tracking)"
-  else
-    echo "• chrony not installed: NTP tracking stays off${CHR:+ (sudo $CHR)}"
-  fi
+  echo "• chrony not installed (no sudo): NTP tracking stays off (sudo $CHR)"
 fi
 mkdir -p "$BIN_DIR"
 # The old name (ward-beck-audio-tab, until 2026-12-13): stop and disable its service, move its drop-ins (site.conf,
 # racks.conf) to the new unit's folder, remove its binary, unit and uninstaller. The new unit is enabled below.
-OLD=ward-beck-audio-tab
-if [ -e "$SERVICE_DIR/$OLD.service" ] || [ -e "$BIN_DIR/$OLD" ] || [ -d "$SERVICE_DIR/$OLD.service.d" ]; then
+if [ "$OLD_HERE" = yes ]; then
   systemctl --user stop "$OLD.service" 2>/dev/null || true
   systemctl --user disable "$OLD.service" 2>/dev/null || true
   if [ -d "$SERVICE_DIR/$OLD.service.d" ]; then
@@ -167,7 +265,9 @@ echo "✔ Uninstall later with:  ward-beck-audio-tap-uninstall"
 CAPS="cap_net_raw,cap_net_bind_service,cap_checkpoint_restore+ep"
 CAPS_OLD="cap_net_raw,cap_net_bind_service+ep"
 grant() { sudo -n setcap "$1" "$BIN_DIR/ward-beck-audio-tap.new" 2>/dev/null || { [ -t 0 ] && sudo setcap "$1" "$BIN_DIR/ward-beck-audio-tap.new"; }; }
-if grant "$CAPS"; then
+if ! list_on caps; then
+  echo "• PTP permission left out: the Tap does not hear PTP until the command on the Timing tab is run"
+elif grant "$CAPS"; then
   echo "✔ PTP capabilities and the 444nnn PIDs granted"
 elif grant "$CAPS_OLD"; then
   echo "✔ PTP capabilities granted (this kernel has no cap_checkpoint_restore: the kernel picks the PIDs)"
@@ -178,7 +278,6 @@ mv -f "$BIN_DIR/ward-beck-audio-tap.new" "$BIN_DIR/ward-beck-audio-tap"
 echo "✔ Executable installed to: $BIN_DIR/ward-beck-audio-tap"
 
 # The ALSA card "wbs_tap" (REAPER in ALSA mode): brought up to date where ~/.asoundrc includes it.
-ALSA_DIR="$HOME/.config/ward-beck"
 if [ -f "$ALSA_DIR/wbs-tap.asoundrc" ] && [ -f "$HERE/alsa/wbs-tap.asoundrc" ]; then
   install -m 755 "$HERE/alsa/wbs-tap-card.sh" "$ALSA_DIR/wbs-tap-card.sh"
   install -m 644 "$HERE/alsa/wbs-tap.asoundrc" "$ALSA_DIR/wbs-tap.asoundrc"
@@ -187,31 +286,22 @@ fi
 
 # Stream Deck (CONTROL rack, PUSH TO STREAM DECK): the Tap opens the deck through hidraw. A udev rule for
 # vendor 0fd9 (Elgato) lets the service user open it: the logged-in seat (uaccess) and the user's own group.
-UDEV_RULE=/etc/udev/rules.d/70-ward-beck-streamdeck.rules
 UDEV_GROUP="$(id -gn)"
 UDEV_TEXT="# Ward-Beck Audio Tap: Stream Deck (vendor 0fd9) for the Tap's service user. Removed by ward-beck-audio-tap-uninstall.
 SUBSYSTEM==\"hidraw\", ATTRS{idVendor}==\"0fd9\", MODE=\"0660\", GROUP=\"$UDEV_GROUP\", TAG+=\"uaccess\"
 SUBSYSTEM==\"usb\", ATTRS{idVendor}==\"0fd9\", MODE=\"0660\", GROUP=\"$UDEV_GROUP\", TAG+=\"uaccess\""
 udev_put() { printf '%s\n' "$UDEV_TEXT" | "$@" sh -c "cat > '$UDEV_RULE' && { udevadm control --reload-rules && udevadm trigger --attr-match=idVendor=0fd9; } >/dev/null 2>&1 || true"; }
-if [ -d /etc/udev/rules.d ] && { udev_put sudo -n 2>/dev/null || { [ -t 0 ] && udev_put sudo; }; }; then
+if [ -d /etc/udev/rules.d ] && ! list_on udev; then
+  if [ -e "$UDEV_RULE" ]; then echo "• Stream Deck rule left out: the one from an earlier install stays ($UDEV_RULE; the uninstaller removes it)"
+  else echo "• Stream Deck rule left out: PUSH TO STREAM DECK cannot open the deck (add it: install again with --with udev)"; fi
+elif [ -d /etc/udev/rules.d ] && { udev_put sudo -n 2>/dev/null || { [ -t 0 ] && udev_put sudo; }; }; then
   echo "✔ Stream Deck udev rule installed ($UDEV_RULE, group $UDEV_GROUP)"
 else
   echo "• Stream Deck udev rule not installed (no sudo): PUSH TO STREAM DECK cannot open the deck"
 fi
 
-# SNMP, an install option (SNMP.WBSps.ca): "snmp" in tap.json. A new install asks (no terminal: off); an upgrade
-# keeps what tap.json says unless --snmp / --no-snmp is given.
-SNMP_NOW=$(sed -n 's/.*"snmp": *\(true\|false\).*/\1/p' "$TAP_JSON" 2>/dev/null | head -1 || true)
-if [ "$SNMP_MODE" = auto ]; then
-  if [ -n "$SNMP_NOW" ]; then
-    SNMP_MODE=$([ "$SNMP_NOW" = true ] && echo yes || echo no)
-  elif [ -t 0 ]; then
-    read -r -p "Install SNMP? MIB receivers, and an agent on UDP 161 sending the IS-12 tree and the tallies [y/N] " ans
-    case "$ans" in [yY]*) SNMP_MODE=yes ;; *) SNMP_MODE=no ;; esac
-  else
-    SNMP_MODE=no
-  fi
-fi
+# SNMP, an install option (SNMP.WBSps.ca): "snmp" in tap.json
+if list_on snmp; then SNMP_MODE=yes; else SNMP_MODE=no; fi
 SNMP_ON=$([ "$SNMP_MODE" = yes ] && echo true || echo false)
 tap_json_set "$TAP_JSON" snmp "$SNMP_ON"
 [ "$SNMP_ON" = true ] && echo "✔ SNMP installed (UDP 161; the Discovery bay's SNMP tab)" || echo "• SNMP not installed (install again with --snmp to add it)"
@@ -219,10 +309,7 @@ tap_json_set "$TAP_JSON" snmp "$SNMP_ON"
 # The spectrolith, an install option (apps/spectrolith, Tap #36): "spectrolith" in tap.json and its worker
 # ward-beck-spectrolith beside the Tap (it links the GPU library, so it is its own binary: prebuilt in a download,
 # else built from apps/spectrolith/worker). Off unless asked; an upgrade keeps what tap.json says.
-SPECTRO_NOW=$(sed -n 's/.*"spectrolith": *\(true\|false\).*/\1/p' "$TAP_JSON" 2>/dev/null | head -1 || true)
-if [ "$SPECTRO_MODE" = auto ]; then
-  SPECTRO_MODE=$([ "$SPECTRO_NOW" = true ] && echo yes || echo no)
-fi
+if list_on spectrolith; then SPECTRO_MODE=yes; else SPECTRO_MODE=no; fi
 if [ "$SPECTRO_MODE" = yes ]; then
   if [ -f "$HERE/ward-beck-spectrolith-$ARCH" ]; then
     install -m 755 "$HERE/ward-beck-spectrolith-$ARCH" "$BIN_DIR/ward-beck-spectrolith"
@@ -247,29 +334,39 @@ fi
 tap_json_set "$TAP_JSON" profile "\"$PROFILE\""
 tap_json_set "$TAP_JSON" test_mode false keep
 echo "✔ Profile: $PROFILE (in $TAP_JSON; install again with --profile to change it and its firewall rules)"
-if [ "$PROFILE" = lab ]; then tap_lab_check; fi
+if [ "$PROFILE" = lab ]; then
+  if list_on nvidia && [ "$YES" = no ]; then tap_lab_check ask; else tap_lab_check; fi
+fi
 
 # Browsers: Chrome's Local Network Access blocks a public page (xtm.wbsps.ca, ward-beck.ca) from
 # reaching the Tap on localhost until the user allows it. A browser policy allows the Ward-Beck
 # sites up front (Chrome, Chromium, Brave, Edge read /etc/<browser>/policies/managed/*.json).
 LNA_JSON='{ "LocalNetworkAccessAllowedForUrls": ["https://[*.]wbsps.ca", "https://[*.]ward-beck.ca", "https://[*.]ward-beck.com", "https://wardbecksystems.github.io", "https://[*.]apk.audio", "https://[*.]like.audio", "https://[*.]mccurdyradio.com", "https://[*.]mccurdyradio.ca", "https://[*.]mediaexchangelayer.com"] }'
 lna_ok=""
-for d in /etc/opt/chrome /etc/chromium /etc/chromium-browser /etc/brave /etc/opt/edge; do
-  [ -d "$d" ] || [ "$d" = /etc/opt/chrome ] || continue
-  if printf '%s\n' "$LNA_JSON" | { sudo -n sh -c "mkdir -p '$d/policies/managed' && cat > '$d/policies/managed/ward-beck-audio-tap.json'" 2>/dev/null \
-       || { [ -t 0 ] && sudo sh -c "mkdir -p '$d/policies/managed' && cat > '$d/policies/managed/ward-beck-audio-tap.json'"; }; }; then
-    lna_ok="$lna_ok ${d##*/}"
-  fi
-done
+if list_on browsers; then
+  for d in "${LNA_DIRS[@]}"; do
+    if printf '%s\n' "$LNA_JSON" | { sudo -n sh -c "mkdir -p '$d' && cat > '$d/ward-beck-audio-tap.json'" 2>/dev/null \
+         || { [ -t 0 ] && sudo sh -c "mkdir -p '$d' && cat > '$d/ward-beck-audio-tap.json'"; }; }; then
+      b="${d%/policies/managed}"
+      lna_ok="$lna_ok ${b##*/}"
+    fi
+  done
+fi
 if [ -n "$lna_ok" ]; then
   echo "✔ Browsers allow the Ward-Beck sites to reach the Tap (policy:$lna_ok; restart the browser)"
+elif ! list_on browsers; then
+  echo "• Browser policy left out: a browser asks once if a Ward-Beck site may reach this computer; choose Allow. A policy from an earlier install stays (the uninstaller removes it)"
 else
   echo "• Browser policy not written (no sudo): Chrome asks once, choose Allow (or Site settings > Local network access)"
 fi
 
 # Firewall per profile (tap-profile.sh): the Tap's rules of every profile removed, then the profile's own opened.
 # Only touches a firewall that is running.
-tap_fw_apply "$PROFILE" "$SNMP_ON"
+if [ "$FW_KIND" = none ] || list_on firewall; then
+  tap_fw_apply "$PROFILE" "$SNMP_ON"
+else
+  echo "• Firewall ($FW_KIND) left as it is, rules of an earlier install too. The $PROFILE profile needs, in: ${FW_RULES:-nothing}"
+fi
 
 # The site (the XTM, "Tap with benefits"): copied beside as site.new, then swapped in, the one before kept as site.prev
 remove_site() {
@@ -277,8 +374,10 @@ remove_site() {
   rm -f "$DROPIN_DIR/site.conf"
   rmdir "$DROPIN_DIR" 2>/dev/null || true
 }
+if [ -f "$HERE/site/index.html" ] && ! list_on site; then SITE_MODE=no; fi
 if [ "$SITE_MODE" = no ]; then
-  [ -d "$DATA_DIR/site" ] && echo "✔ The XTM removed (--no-site)"
+  if [ -d "$DATA_DIR/site" ]; then echo "✔ The XTM removed (left out)"
+  else echo "• The XTM left out: use https://xtm.wbsps.ca, or install again with --site"; fi
   remove_site
 elif [ -f "$HERE/site/index.html" ]; then
   mkdir -p "$DATA_DIR"
@@ -301,7 +400,7 @@ if [ -f "$HERE/lab/docker-compose.mxl-demo.yml" ]; then
   echo "✔ CBC test stack files installed to: $DATA_DIR/lab"
 fi
 
-# 2. Install systemd user service
+# 4. Install systemd user service
 mkdir -p "$SERVICE_DIR"
 cp "$HERE/ward-beck-audio-tap.service" "$SERVICE_DIR/ward-beck-audio-tap.service"
 if [ -n "$SITE" ]; then
@@ -312,10 +411,17 @@ fi
 systemctl --user daemon-reload
 echo "✔ User service installed: $SERVICE_DIR/ward-beck-audio-tap.service${SITE:+ (with the XTM: $DROPIN_DIR/site.conf)}"
 
-# 2b. The XTM audio bridge (pw-loopback: the desktop's sound as a capture source the XTM page can open without a
+# 4b. The XTM audio bridge (pw-loopback: the desktop's sound as a capture source the XTM page can open without a
 #     sharing banner). Installed at the lowest priority, passive, no reconnect: it can never become the default input
 #     (a stalled bridge as the default hung every app recording from the default, REAPER included, 2026-12-11).
-if command -v pw-loopback >/dev/null 2>&1; then
+if command -v pw-loopback >/dev/null 2>&1 && ! list_on bridge; then
+  if [ -f "$SERVICE_DIR/xtm-audio-bridge.service" ]; then
+    systemctl --user disable --now xtm-audio-bridge.service >/dev/null 2>&1 || true
+    rm -f "$SERVICE_DIR/xtm-audio-bridge.service"
+    systemctl --user daemon-reload
+  fi
+  echo "• XTM audio bridge left out: the XTM page asks to share the screen's sound instead; the Tap's own meters work (add it: install again with --with bridge)"
+elif command -v pw-loopback >/dev/null 2>&1; then
   cp "$HERE/xtm-audio-bridge.service" "$SERVICE_DIR/xtm-audio-bridge.service"
   systemctl --user daemon-reload
   systemctl --user enable xtm-audio-bridge.service >/dev/null 2>&1 || true
@@ -343,7 +449,7 @@ if command -v pactl >/dev/null 2>&1; then
   esac
 fi
 
-# 3. Enable and start service
+# 5. Enable and start service
 systemctl --user enable ward-beck-audio-tap.service
 if [ "$ROLL" = 1 ] && curl -s -m 5 -X POST "http://127.0.0.1:$TAP_PORT/api/processes/upgrade" 2>/dev/null | grep -q '"started": *true'; then
   echo "• Rolling upgrade: one process at a time (the log says each step; /api/processes shows the roll)"

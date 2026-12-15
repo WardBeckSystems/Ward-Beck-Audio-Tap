@@ -100,10 +100,12 @@
       <em>Full node</em>: receive, transmit and announce. <em>Local only</em>: this computer only, no network at all.
       <em>Lab</em> (Linux): Full node plus the NMOS toolkit and the CBC stack in Docker. The firewall is opened for that profile only.
       Every gate: <a href="https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/blob/main/docs/INSTALL-PROFILES.md#2-install-profiles">INSTALL-PROFILES.md</a>.</td></tr>
-    <tr><td><strong>SNMP</strong></td><td>An SNMP agent and MIB receivers, or none.</td></tr>
+    <tr><td><strong>The list</strong> (one question, on each install)</td><td>Everything the installer will change, each with a number: packages, the firewall
+      rules, the browser policy, SNMP. Enter does all of it, numbers leave those lines out, <code>n</code> stops. Nothing is installed
+      or changed before the answer. On Linux <em>chrony</em>, which takes the place of the computer's clock service, is off unless you choose it.</td></tr>
     <tr><td><strong>Site</strong> (the <code>-site</code> download)</td><td>The XTM web app on this computer: <a href="http://localhost:8467/">localhost:8467</a> is the XTM with no internet, and the Tap's own page is <a href="http://localhost:8467/tap">/tap</a>.</td></tr>
   </table></div>
-  <p>An update keeps every choice. <strong>TEST MODE</strong> is not asked: it starts off, so the test transmitters stay
+  <p>An update starts from your choices. <strong>TEST MODE</strong> is not asked: it starts off, so the test transmitters stay
     off the network until you light TEST MODE in the XTM's SETTINGS.</p>
 
   <h2 id="expect">What to expect on each system</h2>

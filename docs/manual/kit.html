@@ -48,7 +48,7 @@ bash kit-test.sh</code></pre>
   <div class="tablewrap card"><table>
     <thead><tr><th>#</th><th>Step</th><th>What you do</th><th>What the script checks</th></tr></thead>
     <tr><td>1</td><td>Download</td><td>The commands above.</td><td>The newest Linux release unpacks.</td></tr>
-    <tr><td>2</td><td>Install</td><td>Choose <strong>2 Full node</strong> when it asks the profile (Listen only and Local only send nothing, so steps 6-8 check that nothing is sent instead). Type your sudo password once (PTP clock access, firewall, Chrome's permission for the Ward-Beck sites).</td><td><code>install.sh</code> finishes; a user service starts at login.</td></tr>
+    <tr><td>2</td><td>Install</td><td>Choose <strong>2 Full node</strong> when it asks the profile (Listen only and Local only send nothing, so steps 6-8 check that nothing is sent instead). Then it lists what it will change: press <kbd>Enter</kbd>. Type your sudo password once (PTP clock access, firewall, Chrome's permission for the Ward-Beck sites).</td><td><code>install.sh</code> finishes; a user service starts at login.</td></tr>
     <tr><td>3</td><td>The Tap runs</td><td>Nothing.</td><td>The Tap answers on <code>127.0.0.1:8467</code>, with its version.</td></tr>
     <tr><td>4</td><td>XTM opens</td><td>The script opens <a href="https://xtm.wbsps.ca">xtm.wbsps.ca</a>. If Chrome asks to reach devices on your network, allow it.</td><td>The site answers and the Tap lets it in (CORS and Chrome private-network access).</td></tr>
     <tr><td>5</td><td>Meters move</td><td>Play something (YouTube, a song). The meters move with it.</td><td>The meter stream runs and the test-signal generators have level.</td></tr>
@@ -61,7 +61,7 @@ bash kit-test.sh</code></pre>
   <pre><code>bash kit-test.sh --check             # steps 3–8 against the Tap already running, no questions
 bash kit-test.sh --check --install   # download and install first, then the same</code></pre>
   <p>Every step that needs no person runs on its own; the exit status is 0 only when they all pass. Other
-    options: <code>--profile=full</code> (given to the installer; a new install without a terminal needs it),
+    options: <code>--profile=full</code> (given to the installer; a new install with <code>--check</code> needs it, and accepts the installer's list of changes with no question),
     <code>--nightly</code> (the newest build), <code>--keep</code> (leave the test sender on),
     <code>--port=N</code>.</p>
 

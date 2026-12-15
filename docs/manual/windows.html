@@ -22,7 +22,7 @@
 
 <main class="wrap">
   <h1>Windows setup</h1>
-  <p class="lede">Windows 10 or 11, 64-bit. Installs for you only, with one administrator prompt that you may decline; no driver.
+  <p class="lede">Windows 10 or 11, 64-bit. Installs for you only, shows one list of what it will change before it does anything, with one administrator prompt that you may decline; no driver.
     About two minutes. <span class="ver">version <span data-tap-version>shown in each download</span> · preview</span></p>
 
   <div class="note warn">
@@ -89,18 +89,29 @@
   3  Local only    this computer only: no network at all
 Profile [1-3]: </code></pre>
       <p>The firewall rule follows it: <em>Local only</em> opens nothing; <em>Listen only</em> opens UDP in only (319, 320,
-        5353, 9875, 5004-65535); <em>Full node</em> allows the Tap's program. The Lab profile is Linux only. From a
-        script: <code>install.ps1 -Profile full</code>. Every gate of each profile:
+        5353, 9875, 5004-65535); <em>Full node</em> allows the Tap's program. The Lab profile is Linux only. Every gate of each profile:
         <a href="https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/blob/main/docs/INSTALL-PROFILES.md#2-install-profiles">INSTALL-PROFILES.md</a>.</p>
+      <p>Then it prints <strong>one list of everything it will do</strong> and asks once. Nothing is installed or changed
+        before your answer:</p>
+      <pre><code> [x]  1  gstreamer   program for the GStreamer streams (with winget)
+ [x]  2  firewall    Windows Firewall rule of the full profile
+ [x]  3  browsers    Chrome and Edge policy: the Ward-Beck sites may reach the Tap
+ [x]  4  snmp        SNMP in the Tap: MIB receivers, and an agent on UDP 161
+Enter = go on as marked, numbers (like: 2 5) = change those lines and go on, n = stop:</code></pre>
+      <p><kbd>Enter</kbd> does all of it. Numbers leave those lines out (<code>3 4</code>). <code>n</code> stops. GStreamer is
+        not on the list when it is there already. The computer's own clock service is never touched.</p>
+      <p>An update shows the list again and starts from your choices. From a script:
+        <code>install.ps1 -Profile full -Yes</code> accepts the list, and <code>-Without firewall,snmp</code> /
+        <code>-With firewall</code> change it. With no console, a new install needs both <code>-Profile</code> and
+        <code>-Yes</code>; an update needs neither.</p>
     </li>
     <li>
       <h3>Answer the administrator prompt</h3>
-      <p>Windows asks once whether <em>Windows PowerShell</em> may make changes. Press <strong>Yes</strong>. With these
-        rights the installer does two things and no more: it sets the Tap's firewall rule for the profile you picked
+      <p>It comes only if the firewall or the browser line is on. Windows asks once whether <em>Windows PowerShell</em> may make changes. Press <strong>Yes</strong>. With these
+        rights the installer does those two things and no more: it sets the Tap's firewall rule for the profile you picked
         (Private and Domain networks), and a Chrome and Edge policy that lets the Ward-Beck sites reach the Tap on this
-        PC. The Tap itself is installed for you only and runs without administrator rights. (If GStreamer is missing,
-        the installer also adds it with <code>winget</code>; GStreamer's own setup may ask too.)</p>
-      <p><strong>If you press No</strong>, the Tap is installed all the same. Windows Firewall may then ask about
+        PC. The Tap itself is installed for you only and runs without administrator rights. (GStreamer's own setup may ask too, if its line is on.)</p>
+      <p><strong>If you press No</strong>, or left those lines out, the Tap is installed all the same. Windows Firewall may then ask about
         <em>ward-beck-audio-tap</em> when it starts: tick <strong>Private networks</strong> and press
         <strong>Allow</strong>. The browser asks once too: allow it. SAP, PTP and AES67 need the firewall open; the web
         app and the test tones on this PC work either way.</p>
@@ -203,7 +214,7 @@ Profile [1-3]: </code></pre>
 
   <h2 id="update">Update</h2>
   <p>Download the new zip, extract it, and run its <code>install.ps1</code> the same way. It stops the running
-    copy, replaces it and starts the new one. The administrator prompt comes again. Logs are kept.</p>
+    copy, replaces it and starts the new one. It shows the list again with your choices, and the administrator prompt comes again. Logs are kept.</p>
 
   <h2 id="remove">Remove</h2>
   <p>Right-click <code>uninstall.ps1</code> (in the download, or in <code>%LOCALAPPDATA%\Ward-Beck\Audio Tap</code>)

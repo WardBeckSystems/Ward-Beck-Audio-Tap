@@ -169,7 +169,7 @@ tap_fw_apply() {
 }
 
 # Why: the lab profile runs the NMOS toolkit and the CBC stack in Docker as this user; say now what is missing
-# rather than leave the lab racks dark.
+# rather than leave the lab racks dark. tap_lab_check [ask]: "ask" also asks for the NVIDIA key (tap_nv_pull).
 tap_lab_check() {
   if ! command -v docker >/dev/null; then
     echo "• Lab: Docker not found. Install Docker Engine (docs.docker.com/engine/install), then: sudo usermod -aG docker $USER, and log out and in"
@@ -181,19 +181,25 @@ tap_lab_check() {
     fi
   else
     echo "✔ Lab: Docker ready (for the NMOS toolkit and the CBC stack)"
-    tap_nv_pull
+    tap_nv_pull "${1:-}"
   fi
+}
+
+# Why: the installer lists the NVIDIA image only when Docker works here and the image is not in it yet.
+TAP_NV_IMAGE="nvcr.io/nvidia/holoscan-for-media/controller-ui:0.8.0"
+tap_nv_missing() {
+  command -v docker >/dev/null && docker info >/dev/null 2>&1 && ! docker image inspect "$TAP_NV_IMAGE" >/dev/null 2>&1
 }
 
 # Why: NVIDIA's NMOS controller (Tap #12) is on NGC under the NVIDIA AI Product Agreement, behind a sign-in. The person
 # at the terminal signs in with their NGC API key (that accepts the terms) and pulls it; the key goes to docker login
-# only, the installer keeps nothing. No terminal, or an empty key: skipped, and the TOOLKIT key tells how later.
+# only, the installer keeps nothing. Not asked for (left out, --yes), no terminal, or an empty key: skipped, and the TOOLKIT key tells how later.
 # Keep the image in step with NV_IMAGE in modules/NMOS-IS-04.WBSps.ca/rust/src/nvidia.rs.
 tap_nv_pull() {
-  local img="nvcr.io/nvidia/holoscan-for-media/controller-ui:0.8.0" key
+  local img="$TAP_NV_IMAGE" key
   if docker image inspect "$img" >/dev/null 2>&1; then echo "✔ Lab: NVIDIA NMOS controller image here"; return 0; fi
-  if [ ! -t 0 ] && [ "${WBS_INSTALL_TTY:-}" != 1 ]; then
-    echo "• Lab: NVIDIA NMOS controller not pulled (no terminal): docker login nvcr.io -u '\$oauthtoken' && docker pull $img"; return 0
+  if [ "${1:-}" != ask ] || { [ ! -t 0 ] && [ "${WBS_INSTALL_TTY:-}" != 1 ]; }; then
+    echo "• Lab: NVIDIA NMOS controller not pulled (left out, or nobody to ask for the key): docker login nvcr.io -u '\$oauthtoken' && docker pull $img"; return 0
   fi
   echo "  The NVIDIA NMOS controller is on NVIDIA NGC under the NVIDIA AI Product Agreement." >&2
   echo "  An NGC API key signs you in and accepts those terms (Enter alone: skip)." >&2

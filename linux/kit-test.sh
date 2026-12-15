@@ -113,7 +113,15 @@ if [ "$INSTALL" = 1 ]; then
   fi
   step "2 install"
   INS=$(find "$DL" -name install.sh -path '*linux*' | head -1); [ -z "$INS" ] && INS=$(find "$DL" -name install.sh | head -1)
-  if [ -n "$INS" ] && bash "$INS" ${PROFILE_ARG:+--profile "$PROFILE_ARG"} </dev/null >"$STATE/kit-install.log" 2>&1; then
+  # The installer lists what it will change and asks one time (Tap #46). With a person it asks here; --check has no
+  # questions, so it accepts the list with --yes (an installer from before #46 does not know --yes, and asks nothing).
+  kit_install() {
+    set -- ${PROFILE_ARG:+--profile "$PROFILE_ARG"}
+    if [ "$CHECK" = 0 ]; then bash "$INS" "$@" </dev/tty 2>&1 | tee "$STATE/kit-install.log"; return; fi
+    if grep -q -- '--yes)' "$INS"; then set -- "$@" --yes; fi
+    bash "$INS" "$@" </dev/null >"$STATE/kit-install.log" 2>&1
+  }
+  if [ -n "$INS" ] && kit_install; then
     ok "installed${PROFILE_ARG:+ (profile $PROFILE_ARG)} (log: $STATE/kit-install.log)"
   else
     no "install.sh failed" "read $STATE/kit-install.log (a new install needs --profile=listen|local|full|lab)"
