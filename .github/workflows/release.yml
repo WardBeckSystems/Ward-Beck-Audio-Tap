@@ -41,9 +41,11 @@ permissions:
   contents: write
 
 concurrency:
-  # a push cancels the push before it; a hand-run or nightly run is never cancelled by a push
+  # One group per ref and event: main, each tag, each pull request, the nightly and hand runs never touch each other.
+  # A push lets the running build finish and waits; GitHub keeps only the newest waiting push (the ones between show as
+  # cancelled). For a pull request, the nightly and a hand run, the newer run replaces the one running.
   group: release-${{ github.ref }}-${{ github.event_name }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 jobs:
   build:
