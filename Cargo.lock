@@ -3515,6 +3515,7 @@ dependencies = [
  "wbs-plugin",
  "wbs-plugin-build",
  "wbs-sdp",
+ "wbs-sys",
 ]
 
 [[package]]
