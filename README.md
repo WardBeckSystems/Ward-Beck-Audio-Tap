@@ -18,7 +18,7 @@ It allows Linux users to route desktop audio, YouTube, Spotify, DAWs, and media 
 |---|---|---|---|
 | **Linux** (x86_64 + ARM64) | [ward-beck-audio-tap-linux.tar.gz](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-linux.tar.gz) | [nightly](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/download/nightly/ward-beck-audio-tap-linux.tar.gz) | [linux/README.md](linux/README.md) |
 
-Linux is the one download: the only build that taps the computer's own sound.
+Linux is the one download: the only build proven to tap the computer's own sound.
 
 **Two installs of each build:** `ward-beck-audio-tap-<os>` is the Tap alone (the XTM comes from the web), and
 `ward-beck-audio-tap-<os>-site` (for example [ward-beck-audio-tap-linux-site.tar.gz](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-linux-site.tar.gz))
@@ -27,12 +27,12 @@ is the Tap with the XTM beside it: <http://localhost:8467/> is then the XTM with
 opens the firewall for it. The profile table is in [docs/INSTALL-PROFILES.md](docs/INSTALL-PROFILES.md#2-install-profiles);
 `tap.json`, the flags, TEST MODE and every `WBS_*` variable are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
-### Developer previews (system audio not yet proven)
+### Developer previews (system audio written, not yet tested)
 
 They run the core (web app API, MXL rings, generators, AES67, SAP/NMOS/PTP/NTP, logging). **Windows** taps what
 the computer plays by WASAPI loopback (`utils/sys/src/loopback.rs`, no driver), not yet tested on a Windows
-machine with sound. **macOS** cannot capture system audio yet: the Core Audio process tap is not written. Each
-returns to the table above once it passes the install test.
+machine with sound. **macOS** (14.2+) does it by a Core Audio process tap (`utils/sys/src/process_tap.rs`, no
+driver), not yet tested on a Mac. Each returns to the table above once it passes the install test.
 
 ### Tests that pass audio
 
@@ -50,9 +50,9 @@ returns to the table above once it passes the install test.
 
 | Build | Command |
 |---|---|
-| Linux | `ward-beck-audio-tap-uninstall` (or `bash linux/uninstall.sh` from the download) |
+| Linux | `sudo -v; ward-beck-audio-tap-uninstall` (or `bash linux/uninstall.sh` from the download) |
 | Windows | PowerShell: `& "$env:LOCALAPPDATA\Ward-Beck\Audio Tap\uninstall.ps1"` |
-| macOS | `bash ~/Library/Application\ Support/Ward-Beck/Audio\ Tap/uninstall.sh` |
+| macOS | `sudo -v; bash ~/Library/Application\ Support/Ward-Beck/Audio\ Tap/uninstall.sh` |
 
 All releases: <https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases>. Every push to `main` refreshes *nightly*; every `v*` tag makes a release
 ([`.github/workflows/release.yml`](.github/workflows/release.yml)).

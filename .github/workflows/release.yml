@@ -248,7 +248,7 @@ jobs:
           mkdir -p "dist/$N"
           cp target/release/${{ matrix.exe }} LICENSE "dist/$N/"
           cp $OS/* "dist/$N/"
-          cp -r docs/manual "dist/$N/manual"
+          perl .github/scripts/package-manual.pl docs/manual Cargo.toml "dist/$N/manual"
           cd dist
           if [ $OS = windows ]; then 7z a "$N.zip" "$N" > /dev/null; else ditto -c -k --keepParent "$N" "$N.zip"; fi
           ls -l
@@ -305,7 +305,7 @@ jobs:
           mkdir -p "dist/$N"
           install -m 755 bins/ward-beck-audio-tap-* "dist/$N/"
           cp linux/install.sh linux/tap-profile.sh linux/uninstall.sh linux/kit-test.sh linux/ward-beck-audio-tap.service linux/xtm-audio-bridge.service linux/README.md LICENSE "dist/$N/"
-          cp -r docs/manual "dist/$N/manual"
+          perl .github/scripts/package-manual.pl docs/manual Cargo.toml "dist/$N/manual"
           # The lab profile's CBC stack (Tap #11): install.sh copies lab/ to the data folder, where the Tap finds it.
           # No submodule here: the Tap writes the built-in domain_def.json and fetches the 89 MB clip on the first POWER.
           mkdir -p "dist/$N/lab/mxl-hands-on/docker/exercise-4/data/Clips"
@@ -457,10 +457,11 @@ jobs:
 
           Then \`bash kit-test.sh\`: the IP Plant Kit test, from install to a working plant (\`--check\` for the self-test).
 
-          ### Developer previews (no system audio yet)
+          ### Developer previews (system audio written, not yet tested)
 
-          They run the core (web app API, MXL rings, generators, AES67, SAP/NMOS/PTP/NTP, logging) but do not capture
-          system audio yet.
+          They run the core (web app API, MXL rings, generators, AES67, SAP/NMOS/PTP/NTP, logging). Metering the
+          computer's own sound is written (WASAPI loopback on Windows, a Core Audio process tap on macOS) but not yet
+          tested on a computer with sound.
 
           | System | Tap only | With the XTM (works offline) | Install |
           |---|---|---|---|

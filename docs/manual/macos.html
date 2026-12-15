@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Audio Tap for macOS</title>
-<meta name="description" content="Set up the Ward-Beck Audio Tap 2.2.1 on macOS 14.2 or newer: download, install, network permission, check, update and remove.">
+<meta name="description" content="Set up the Ward-Beck Audio Tap on macOS 14.2 or newer: download, install, network permission, check, update and remove.">
 <link rel="stylesheet" href="manual.css">
 </head>
 <body>
@@ -22,13 +22,14 @@
 
 <main class="wrap">
   <h1>macOS setup</h1>
-  <p class="lede">macOS 14.2 (Sonoma) or newer, Apple silicon or Intel: one download for both. No administrator
-    password, no driver. About two minutes. <span class="ver">version 2.2.1 · preview</span></p>
+  <p class="lede">macOS 14.2 (Sonoma) or newer, Apple silicon or Intel: one download for both. Installs for you only;
+    asks for an administrator password once, which you may skip; no driver. About two minutes. <span class="ver">version <span data-tap-version>shown in each download</span> · preview</span></p>
 
   <div class="note warn">
     <p><strong>Preview.</strong> On macOS the Tap runs, starts at login, answers the web app, and handles
-      test tones, AES67 / SAP discovery and PTP. It does <strong>not yet meter the Mac's own sound</strong>.
-      When that arrives, macOS will ask once for permission to record system audio.
+      test tones, AES67 / SAP discovery and PTP. Metering the Mac's own sound (a Core Audio process tap, no
+      driver) is <strong>written but not yet tested</strong> on a Mac. The first time, macOS asks for permission to
+      record system audio: allow it.
       See <a href="index.html#expect">what to expect</a>.</p>
   </div>
 
@@ -75,7 +76,7 @@
       <pre><code>cd ~/Downloads/ward-beck-audio-tap-macos
 bash install.sh</code></pre>
       <p>Don't double-click <code>install.sh</code> in Finder; it opens in a text editor and does nothing.
-        The installer clears the download quarantine itself, so Gatekeeper won't block the Tap even though 2.2.1 is not yet signed.</p>
+        The installer clears the download quarantine itself, so Gatekeeper won't block the Tap even though the download is not yet signed.</p>
       <p>A new install <strong>asks the profile</strong>: what this Tap may do on the network. There is no default;
         type the number. An update keeps the profile you chose.</p>
       <pre><code>Install profile (what this Tap may do on the network):
@@ -84,7 +85,10 @@ bash install.sh</code></pre>
   3  Local only    this computer only: no network at all
 Profile [1-3]: </code></pre>
       <p>The macOS firewall works per program only: <em>Local only</em> blocks the Tap, <em>Listen only</em> and
-        <em>Full node</em> allow it (in Listen only the Tap itself keeps from sending). The Lab profile is Linux only.
+        <em>Full node</em> allow it (in Listen only the Tap itself keeps from sending). The installer asks for an
+        <strong>administrator password</strong> for this, and for a policy that lets the Ward-Beck sites reach the Tap
+        from Chrome, Edge and Brave. Skip it (<kbd>Control</kbd> <kbd>D</kbd>) and the Tap is installed all the same;
+        macOS and the browser each ask once. The Lab profile is Linux only.
         From a script: <code>bash install.sh --profile full</code>. Every gate of each profile:
         <a href="https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/blob/main/docs/INSTALL-PROFILES.md#2-install-profiles">INSTALL-PROFILES.md</a>.</p>
     </li>
@@ -157,7 +161,7 @@ Profile [1-3]: </code></pre>
     <tr><td>Activity Monitor</td><td><code>ward-beck-audio-tap</code>, a few MB of memory, under 1% CPU when idle.</td></tr>
     <tr><td>Login Items</td><td>macOS may notify you that a background item was added. That's the Tap; leave it on in System Settings › General › Login Items.</td></tr>
     <tr><td>After a restart</td><td>Starts on its own at login; if it stops, launchd starts it again.</td></tr>
-    <tr><td>Web app</td><td>Connects; test tones, AES67 / SAP stream lists and PTP clocks fill in. Meters of the Mac's own sound stay silent in 2.2.1.</td></tr>
+    <tr><td>Web app</td><td>Connects; test tones, AES67 / SAP stream lists and PTP clocks fill in. Meters of the Mac's own sound: written, not yet tested. They should move with what plays. Silent: System Settings › Privacy &amp; Security › Screen &amp; System Audio Recording › allow <em>ward-beck-audio-tap</em>; a <code>[PROCESS TAP]</code> line in the log says what failed.</td></tr>
     <tr><td>Timing tab</td><td>PTP over UDP is heard. gPTP (raw Ethernet) is not, and the card says so.</td></tr>
     <tr><td>Log</td><td><code>ERROR [cmd] 'pactl' is not installed</code> and similar lines for other Linux tools. Normal: those features are Linux-only.</td></tr>
   </table></div>
@@ -179,7 +183,9 @@ Profile [1-3]: </code></pre>
   <h2 id="remove">Remove</h2>
   <pre><code>bash ~/Downloads/ward-beck-audio-tap-macos/uninstall.sh</code></pre>
   <p>It stops the Tap, removes the LaunchAgent and the program, and keeps
-    <code>~/Library/Logs/Ward-Beck Audio Tap</code>; delete that folder by hand if you want it gone.</p>
+    <code>~/Library/Logs/Ward-Beck Audio Tap</code>; delete that folder by hand if you want it gone.
+    It removes the firewall entry and the browser policy only when it has administrator rights: run
+    <code>sudo -v</code> in the same Terminal window first.</p>
 
   <h2 id="trouble">If something is wrong</h2>
   <div class="tablewrap card"><table>

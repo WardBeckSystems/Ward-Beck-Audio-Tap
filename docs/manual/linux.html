@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Audio Tap for Linux</title>
-<meta name="description" content="Set up the Ward-Beck Audio Tap 2.2.1 on Linux (x86_64 or ARM64, PipeWire or PulseAudio): download, install, profile and firewall, the XTM offline, TEST MODE, the lab profile, check, update and remove.">
+<meta name="description" content="Set up the Ward-Beck Audio Tap on Linux (x86_64 or ARM64, PipeWire or PulseAudio): download, install, profile and firewall, the XTM offline, TEST MODE, the lab profile, check, update and remove.">
 <link rel="stylesheet" href="manual.css">
 </head>
 <body>
@@ -23,7 +23,7 @@
 <main class="wrap">
   <h1>Linux setup</h1>
   <p class="lede">x86_64 PCs and ARM64 (Raspberry Pi 4 and 5) in one download. Needs PipeWire with
-    <code>pipewire-pulse</code>, or PulseAudio. About one minute. <span class="ver">version 2.2.1 · full</span></p>
+    <code>pipewire-pulse</code>, or PulseAudio. About one minute. <span class="ver">version <span data-tap-version>shown in each download</span> · full</span></p>
 
   <h2 id="install">Install</h2>
   <ol class="steps">
@@ -38,9 +38,16 @@ cd ward-beck-audio-tap-linux</code></pre>
       <h3>Run the installer</h3>
       <pre><code>bash install.sh</code></pre>
       <p>It picks the binary for your CPU, installs it to <code>~/.local/bin</code>, and sets up a systemd
-        <em>user</em> service that starts at login. It asks for your <strong>sudo password once</strong>, to
-        let the Tap listen for PTP (ports 319/320 and raw Ethernet). Skip it and everything else still works;
-        the Timing tab shows the command to run later.</p>
+        <em>user</em> service that starts at login. It asks for your <strong>sudo password</strong> for the parts that belong to the system:</p>
+      <ul>
+        <li>GStreamer (the ipMXL streams) and chrony (the NTP readout), when they are missing. On Debian and Ubuntu chrony takes the place of systemd-timesyncd.</li>
+        <li>The permission to listen for PTP (ports 319/320 and raw Ethernet).</li>
+        <li>A udev rule, so the Tap can open a Stream Deck.</li>
+        <li>A browser policy that lets the Ward-Beck sites reach the Tap on this computer.</li>
+        <li>The firewall rules of your profile.</li>
+      </ul>
+      <p>Without sudo the Tap is still installed and meters this computer's sound; the installer says what it left out, and
+        the Timing tab shows the PTP command to run later.</p>
       <p>A new install <strong>asks the profile</strong>: what this Tap may do on the network. There is no default;
         type the number. An update keeps the profile you chose.</p>
       <pre><code>Install profile (what this Tap may do on the network):
@@ -64,15 +71,15 @@ Profile [1-4]: </code></pre>
       <p>It also asks whether to install <strong>SNMP</strong> (<code>--snmp</code> / <code>--no-snmp</code>).</p>
       <figure>
         <svg viewBox="0 0 640 240" role="img" aria-labelledby="l2">
-          <title id="l2">Terminal output of install.sh: prebuilt binary used, installed, PTP capabilities granted, user service installed and started, active at 127.0.0.1 port 8467</title>
+          <title id="l2">Terminal output of install.sh: prebuilt binary used, PTP capabilities granted, executable installed, user service installed and started, active at 127.0.0.1 port 8467</title>
           <rect class="term" x="1" y="1" width="638" height="238" rx="8"/>
           <g class="mono" font-size="12.5">
             <text class="t-soft" x="16" y="26">$ bash install.sh</text>
             <text class="t-ink" x="16" y="46"> Installing Ward-Beck Audio Tap</text>
             <text class="t-ink" x="16" y="70">• Using the prebuilt x86_64 binary from this download</text>
-            <text class="t-ok" x="16" y="90">✔</text><text class="t-ink" x="34" y="90">Executable installed to: /home/you/.local/bin/ward-beck-audio-tap</text>
-            <text class="t-warn" x="16" y="110">[sudo] password for you:</text>
-            <text class="t-ok" x="16" y="130">✔</text><text class="t-ink" x="34" y="130">PTP capabilities granted</text>
+            <text class="t-warn" x="16" y="90">[sudo] password for you:</text>
+            <text class="t-ok" x="16" y="110">✔</text><text class="t-ink" x="34" y="110">PTP capabilities and the 444nnn PIDs granted</text>
+            <text class="t-ok" x="16" y="130">✔</text><text class="t-ink" x="34" y="130">Executable installed to: /home/you/.local/bin/ward-beck-audio-tap</text>
             <text class="t-ok" x="16" y="150">✔</text><text class="t-ink" x="34" y="150">User service installed: ~/.config/systemd/user/ward-beck-audio-tap.service</text>
             <text class="t-ok" x="16" y="170">✔</text><text class="t-ink" x="34" y="170">Service enabled and started via systemctl --user</text>
             <text class="t-ink" x="16" y="198">Ward-Beck Audio Tap is now active at: http://127.0.0.1:8467</text>
@@ -139,9 +146,11 @@ Profile [1-4]: </code></pre>
     program, grants the PTP permission again (a new binary loses it) and restarts.</p>
 
   <h2 id="remove">Remove</h2>
-  <pre><code>bash uninstall.sh            # keeps tap.json (your profile)
+  <pre><code>sudo -v                      # unlocks the system parts (below)
+bash uninstall.sh            # keeps tap.json (your profile)
 bash uninstall.sh --purge    # removes it too</code></pre>
-  <p>It removes the firewall rules of every profile.</p>
+  <p>With sudo unlocked it also removes the firewall rules of every profile, the browser policy and the Stream Deck rule.
+    Without <code>sudo -v</code> first, those stay.</p>
 
   <h2 id="other">Other ways to run it</h2>
   <p>From a git checkout, <code>bash linux/install.sh</code> builds from source (needs Rust from

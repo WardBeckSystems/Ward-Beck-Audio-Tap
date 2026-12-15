@@ -46,9 +46,11 @@ Product Agreement; the Tap ships none of them, and your key accepts those terms.
 **TEST MODE** (off on a new install): the test transmitters (tones, Bit Spitter, batch, arpeggio, DA outputs, wrapped
 streams) stay off the network until you light TEST MODE in the XTM's SETTINGS. See [docs/DEPLOYMENT.md](../docs/DEPLOYMENT.md).
 
-`install.sh` picks the binary for this CPU, starts the Tap at login, and asks once (sudo) for the
-two capabilities PTP listening needs and a udev rule for the Stream Deck (vendor `0fd9`,
-`/etc/udev/rules.d/70-ward-beck-streamdeck.rules`; `uninstall.sh` removes it). From a git checkout it builds the workspace (`host/`, `apps/`, `utils/`) instead.
+`install.sh` picks the binary for this CPU and starts the Tap at login. It uses sudo for the parts that belong to the
+system: GStreamer and chrony when they are missing (on Debian and Ubuntu chrony takes the place of systemd-timesyncd),
+the capabilities PTP listening needs, a udev rule for the Stream Deck (vendor `0fd9`,
+`/etc/udev/rules.d/70-ward-beck-streamdeck.rules`; `uninstall.sh` removes it), a browser policy that lets the Ward-Beck
+sites reach the Tap, and the profile's firewall rules. Without sudo the Tap is still installed and says what it left out. From a git checkout it builds the workspace (`host/`, `apps/`, `utils/`) instead.
 
 | | |
 |---|---|
@@ -56,7 +58,7 @@ two capabilities PTP listening needs and a udev rule for the Stream Deck (vendor
 | Tap API | http://127.0.0.1:8467 |
 | Log | `~/.local/state/ward-beck-audio-tap/tap.log` · `journalctl --user -u ward-beck-audio-tap -f` |
 | Report a problem | send the file from http://127.0.0.1:8467/api/diagnostics/bundle |
-| Remove | `bash uninstall.sh` |
+| Remove | `sudo -v; bash uninstall.sh` (without `sudo -v` first, the firewall rules, the browser policy and the udev rule stay) |
 
 Also here: `run.sh` (build and run from a checkout) and `Dockerfile` / `docker-compose.yml` (the container).
 

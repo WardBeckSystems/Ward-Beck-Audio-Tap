@@ -5,7 +5,7 @@
 
 1. Unzip.
 2. Right-click `install.ps1` › **Run with PowerShell**.
-3. Accept the one administrator prompt: it opens Windows Firewall for the Tap (Private and Domain networks: SAP, PTP, AES67, RTSP) and sets a Chrome / Edge policy so xtm.wbsps.ca and ward-beck.ca may reach the Tap on localhost (Chrome's Local Network Access). Declined: Windows Firewall and Chrome each ask once; choose Allow.
+3. Accept the one administrator prompt: it sets the Tap's Windows Firewall rule for the profile you picked (Private and Domain networks; none for `local`) and a Chrome / Edge policy so xtm.wbsps.ca and ward-beck.ca may reach the Tap on localhost (Chrome's Local Network Access). Declined, the Tap is installed all the same: Windows Firewall and Chrome each ask once; choose Allow. The Tap is installed for this user only and runs without administrator rights. (Where GStreamer is missing, `install.ps1` also adds it with `winget`; its own setup may ask too.)
 
 **Profile** (`-Profile listen|local|full`, [docs/INSTALL-PROFILES.md](../docs/INSTALL-PROFILES.md) §2): a new install asks with a
 menu, with no default (without a console, `-Profile` is required); an upgrade keeps the profile in
@@ -21,7 +21,7 @@ carries the XTM in `site\`; `install.ps1` puts it beside the Tap and opens http:
 http://localhost:8467/tap). `-Site` / `-NoSite` choose by hand; `uninstall.ps1` removes it.
 
 **Preview:** the core runs (web app API, MXL rings, generators, AES67, SAP/NMOS/PTP/NTP, logging);
-capturing system audio through WASAPI loopback is written but not yet tested on a Windows PC with sound.
+metering the PC's own sound (WASAPI loopback, no driver) is written but not yet tested on a Windows PC with sound.
 
 **Test it:** `powershell -NoProfile -ExecutionPolicy Bypass -File kit-test.ps1 --check` checks the running Tap (the
 steps 3-8 of [linux/kit-test.sh](../linux/kit-test.sh)) and writes

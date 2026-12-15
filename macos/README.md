@@ -10,6 +10,10 @@ cd ward-beck-audio-tap-macos
 bash install.sh        # installs for this user and starts at login (LaunchAgent)
 ```
 
+It installs for this user only and asks for an administrator password once: for the macOS firewall, and for a policy that
+lets the Ward-Beck sites reach the Tap from Chrome, Edge and Brave. Skipped (Ctrl-D), the Tap is installed all the same:
+macOS and the browser each ask once; choose Allow.
+
 **With the XTM, offline** ("Tap with benefits"): [ward-beck-audio-tap-macos-site.zip](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-macos-site.zip)
 carries the XTM in `site/`; `install.sh` puts it beside the Tap and opens http://localhost:8467/ (the Tap's own page:
 http://localhost:8467/tap). `--site` / `--no-site` choose by hand; `uninstall.sh` removes it.
@@ -33,6 +37,6 @@ System Settings > Privacy & Security > Screen & System Audio Recording; the log 
 | Tap API | http://127.0.0.1:8467 |
 | Log | `~/Library/Logs/Ward-Beck Audio Tap/tap.log` |
 | Report a problem | send the file from http://127.0.0.1:8467/api/diagnostics/bundle |
-| Remove | `bash uninstall.sh` |
+| Remove | `sudo -v; bash uninstall.sh` (without `sudo -v` first, the firewall entry and the browser policy stay) |
 
 **Setup manual with pictures:** `manual/macos.html` in the download ([docs/manual/macos.html](../docs/manual/macos.html) here).

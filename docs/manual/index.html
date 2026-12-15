@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Audio Tap Manual</title>
-<meta name="description" content="Ward-Beck Audio Tap 2.2.1 manual: what it is, how to install it on Linux, Windows and macOS, and what to expect on each.">
+<meta name="description" content="Ward-Beck Audio Tap manual: what it is, how to install it on Linux, Windows and macOS, and what to expect on each.">
 <link rel="stylesheet" href="manual.css">
 </head>
 <body>
@@ -24,7 +24,7 @@
   <h1>Audio Tap manual</h1>
   <p class="lede">The Tap is a small program that runs on your computer and gives the Ward-Beck web meters
     (<a href="https://ward-beck.ca">ward-beck.ca</a>, <a href="https://xtm.wbsps.ca">xtm.wbsps.ca</a>)
-    real audio, real network streams and real clocks to look at. <span class="ver">version 2.2.1</span></p>
+    real audio, real network streams and real clocks to look at. <span class="ver">version <span data-tap-version>shown in each download</span></span></p>
 
   <a class="card" id="kit" href="kit.html">
     <h3>New here? The first 15 minutes</h3>
@@ -79,17 +79,17 @@
       <p>x86_64 or ARM64 (Raspberry Pi 4/5), PipeWire or PulseAudio. <code>bash install.sh</code>. <span class="pill yes">full</span></p>
     </a>
   </div>
-  <h3>Developer previews (no system audio yet)</h3>
+  <h3>Developer previews (system audio written, not yet tested)</h3>
   <div class="grid">
     <a class="card os-card" href="windows.html">
       <svg viewBox="0 0 44 44" aria-hidden="true"><rect class="d-accent" x="4" y="4" width="17" height="17"/><rect class="d-accent" x="23" y="4" width="17" height="17"/><rect class="d-accent" x="4" y="23" width="17" height="17"/><rect class="d-accent" x="23" y="23" width="17" height="17"/></svg>
       <h3>Windows 10 / 11</h3>
-      <p>64-bit PC. Unzip, right-click <code>install.ps1</code>, Run with PowerShell. About 2 minutes. <span class="pill no">developer preview: no system audio yet</span></p>
+      <p>64-bit PC. Unzip, right-click <code>install.ps1</code>, Run with PowerShell. About 2 minutes. <span class="pill part">developer preview: system audio not yet tested</span></p>
     </a>
     <a class="card os-card" href="macos.html">
       <svg viewBox="0 0 44 44" aria-hidden="true"><rect class="d-panel" x="3" y="6" width="38" height="26" rx="3"/><rect class="d-accent" x="7" y="10" width="30" height="18" rx="1"/><path class="d-accent" d="M14 38 h16 l-2 -6 h-12 z"/></svg>
       <h3>macOS 14.2 or newer</h3>
-      <p>Apple silicon or Intel. Unzip, run <code>bash install.sh</code> in Terminal. About 2 minutes. <span class="pill no">developer preview: no system audio yet</span></p>
+      <p>Apple silicon or Intel. Unzip, run <code>bash install.sh</code> in Terminal. About 2 minutes. <span class="pill part">developer preview: system audio not yet tested</span></p>
     </a>
   </div>
 
@@ -107,10 +107,10 @@
     off the network until you light TEST MODE in the XTM's SETTINGS.</p>
 
   <h2 id="expect">What to expect on each system</h2>
-  <p>Linux is the one download: the reference system, with everything. Windows and macOS are <strong>previews</strong> in
-    2.2.1: the Tap installs, starts at login, answers the web app and handles network audio and clocks, but it
-    <strong>does not yet capture the computer's own sound</strong>. That comes in a later release, without any
-    extra driver to install.</p>
+  <p>Linux is the one download: the reference system, with everything. Windows and macOS are <strong>previews</strong>:
+    the Tap installs, starts at login, answers the web app and handles network audio and clocks. Metering the
+    computer's own sound is <strong>written but not yet tested</strong> on a computer with sound: WASAPI loopback on
+    Windows, a Core Audio process tap on macOS. Neither needs a driver.</p>
   <div class="tablewrap card">
   <table>
     <thead><tr><th>Feature</th><th>Linux</th><th>Windows</th><th>macOS</th></tr></thead>
@@ -121,7 +121,7 @@
       <tr><td>AES67 / SAP stream discovery on the network</td><td><span class="pill yes">yes</span></td><td><span class="pill yes">yes</span></td><td><span class="pill yes">yes</span></td></tr>
       <tr><td>PTP over UDP (ports 319/320)</td><td><span class="pill yes">yes</span> after one sudo</td><td><span class="pill yes">yes</span></td><td><span class="pill yes">yes</span></td></tr>
       <tr><td>gPTP / PTP over raw Ethernet</td><td><span class="pill yes">yes</span></td><td><span class="pill no">no</span></td><td><span class="pill no">no</span></td></tr>
-      <tr><td>Meter the computer's own sound (YouTube, DAW, players)</td><td><span class="pill yes">yes</span></td><td><span class="pill no">not yet</span></td><td><span class="pill no">not yet</span></td></tr>
+      <tr><td>Meter the computer's own sound (YouTube, DAW, players)</td><td><span class="pill yes">yes</span></td><td><span class="pill part">written, not tested</span></td><td><span class="pill part">written, not tested</span></td></tr>
       <tr><td>Virtual buses, patchbay, sound-card (ALSA) controls</td><td><span class="pill yes">yes</span></td><td><span class="pill no">no</span></td><td><span class="pill no">no</span></td></tr>
       <tr><td>Dante discovery</td><td><span class="pill yes">yes</span> (avahi)</td><td><span class="pill no">no</span></td><td><span class="pill no">no</span></td></tr>
       <tr><td>NTP clock readout and "take time from the NRC" fix</td><td><span class="pill yes">yes</span></td><td><span class="pill part">partial</span></td><td><span class="pill part">partial</span></td></tr>
@@ -140,7 +140,7 @@
   <h2 id="check">Check that it is running</h2>
   <p>On any system, open <a href="http://127.0.0.1:8467/api/diagnostics">http://127.0.0.1:8467/api/diagnostics</a> in a
     browser on the same computer. You should see a page of text that starts like this:</p>
-  <pre><code>{"tap": {"version": "2.2.1", "os": "windows", "arch": "x86_64", ... "port": 8467,
+  <pre><code>{"tap": {"version": "<span data-tap-version>shown in each download</span>", "os": "windows", "arch": "x86_64", ... "port": 8467,
  "audio_backend": "WASAPI loopback (driverless)", ...</code></pre>
   <p><code>os</code> is <code>linux</code>, <code>windows</code> or <code>macos</code>. If the page does not open, the Tap is not running: see the
     "If something is wrong" section of your system's page.</p>
@@ -168,8 +168,8 @@
   <div class="tablewrap card"><table>
     <tr><th>System</th><th>Download</th></tr>
     <tr><td>Linux x86_64 and ARM64</td><td><a href="https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-linux.tar.gz">ward-beck-audio-tap-linux.tar.gz</a></td></tr>
-    <tr><td>Windows 10/11 x64 · developer preview, no system audio yet</td><td><a href="https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-windows.zip">ward-beck-audio-tap-windows.zip</a></td></tr>
-    <tr><td>macOS 14.2+ (Apple silicon and Intel) · developer preview, no system audio yet</td><td><a href="https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-macos.zip">ward-beck-audio-tap-macos.zip</a></td></tr>
+    <tr><td>Windows 10/11 x64 · developer preview, system audio not yet tested</td><td><a href="https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-windows.zip">ward-beck-audio-tap-windows.zip</a></td></tr>
+    <tr><td>macOS 14.2+ (Apple silicon and Intel) · developer preview, system audio not yet tested</td><td><a href="https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-macos.zip">ward-beck-audio-tap-macos.zip</a></td></tr>
   </table></div>
   <p>Each also comes <strong>with the XTM</strong>, to use with no internet:
     <a href="https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-linux-site.tar.gz">linux-site.tar.gz</a> ·
