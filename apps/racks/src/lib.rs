@@ -252,9 +252,25 @@ pub fn flows() -> Value {
         }
     };
     let e = engine();
-    for id in e.flow_ids() {
+    // every flow folder of the home domain too: a process with no engine (WBS_PROCESSES=racks) lists only its own
+    let mut ids = e.flow_ids();
+    if let Ok(rd) = std::fs::read_dir(std::path::Path::new(&e.shm_base_dir()).join(e.domain_id())) {
+        for d in rd.flatten() {
+            if d.path().join("flow_def.json").is_file() {
+                if let Some(n) = d.file_name().to_str() {
+                    ids.push(n.trim_end_matches(".mxl-flow").to_string());
+                }
+            }
+        }
+    }
+    for id in ids {
         if let Some(f) = e.flow(&id) {
             add(id, f.label.clone(), f.channel_count as u64, f.sample_rate as u64, e.domain_id());
+        } else if let Some(f) = e.external_flow(&id) {
+            // a flow another TAP process writes (WBS_PROCESSES=racks: the console's MASTER / SUB / AUX, COMS, the
+            // router …): listed too, so every picker sees every output (user, 2026-12-14: "this stream manager is not
+            // showing everything")
+            add(id, f.label, f.channel_count as u64, f.sample_rate as u64, f.domain_id);
         }
     }
     if let Value::Object(domains) = e.scan_all_domains() {

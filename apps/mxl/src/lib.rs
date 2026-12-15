@@ -49,6 +49,7 @@ mod service;
 #[cfg(test)]
 mod tests;
 mod testsignals;
+mod tapcard;
 mod workers;
 pub use testsignals::{synthesize_test_signal_buffer, test_signals_catalog, test_signals_catalog_for, TestSignalFlow};
 use readout::ExtEntry;
@@ -211,6 +212,8 @@ impl MxlEngine {
         // The POD-33's REF 2 … 4, each in its own flow (reftones.rs). REF 1 is wbs-flow-ref-tone above.
         flows.extend((1..reftones::REFS).map(|n| mk(&reftones::flow_id(n), &reftones::label(n), "generator")));
         flows.extend(multichannel::flows(shm_base, domain_id));
+        // the TAP CARD: the 16 outputs of the ALSA card "wbs_tap" (tapcard.rs), last so no index above moves
+        flows.push(Arc::new(MxlFlow::new(shm_base, domain_id, tapcard::FLOW_ID, "TAP CARD 16 (ALSA wbs_tap)", 48000, tapcard::CHANNELS, 480000, 256, "program")));
         let e = MxlEngine {
             inner: Arc::new(Inner {
                 base: shm_base.to_string(),
@@ -289,7 +292,7 @@ impl MxlEngine {
         v.push(dev(i.low_tone(), tone, vec!["/api/mxl/low_tone".into()]));
         v.push(dev(i.bit_spitter(), bit, vec![]));
         let first_8ch = 3 + reftones::REFS;
-        v.extend(i.flows.iter().skip(first_8ch).enumerate().map(|(k, f)| dev(f, multichannel::running(i, k), vec![])));
+        v.extend(i.flows.iter().skip(first_8ch).filter(|f| f.flow_id != tapcard::FLOW_ID).enumerate().map(|(k, f)| dev(f, multichannel::running(i, k), vec![])));
         v.extend(spitters::devices());
         v.push(arpeggio::device());
         v.extend(batch::devices());
@@ -379,6 +382,16 @@ impl MxlEngine {
             *inner.meter_thread.lock().unwrap() = Some(wbs_common::spawn_named("mxl-meter", move || i.meter_worker()));
         }
         spitters::on_engine_start(&inner.base, &inner.domain_id);
+        if let Some(f) = inner.flows.iter().find(|f| f.flow_id == tapcard::FLOW_ID).cloned() {
+            static CARD: AtomicBool = AtomicBool::new(false);
+            if !CARD.swap(true, Ordering::AcqRel) {
+                let i = inner.clone();
+                wbs_common::spawn_named("mxl-tapcard", move || {
+                    i.tap_card_worker(f);
+                    CARD.store(false, Ordering::Release);
+                });
+            }
+        }
     }
 
     /// Stops all workers, stops the parec bridge, closes the flows and releases the flocks.
