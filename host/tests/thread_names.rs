@@ -91,7 +91,9 @@ impl Drop for Tap {
     }
 }
 
-/// Starts the binary in the mode `processes` (one | racks) on a free port with scratch folders. Why: see the file comment.
+/// Starts the binary in the mode `processes` (one | racks) on a free port with scratch folders. In racks mode the lazy
+/// processes (racks.toml `lazy`) start at boot too (WBS_LAZY_RACKS=0). Why: see the file comment; the threads and the
+/// names of the 24 intercom endpoints are checked as those of every other process.
 fn start(processes: &str) -> Tap {
     let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
     assert_ne!(port, 8467);
@@ -103,6 +105,7 @@ fn start(processes: &str) -> Tap {
     let child = Command::new(env!("CARGO_BIN_EXE_ward-beck-audio-tap"))
         .arg("--headless")
         .env("WBS_PROCESSES", processes)
+        .env("WBS_LAZY_RACKS", "0")
         .env("WBS_PORT", port.to_string())
         .env("WBS_SHM_BASE", dir.join("shm"))
         .env("WBS_LOG_FILE", dir.join("log/tap.log"))
@@ -122,6 +125,28 @@ fn start(processes: &str) -> Tap {
         .spawn()
         .unwrap();
     Tap { child, dir, port }
+}
+
+/// Gives (name, pid when it is up, restarts) of each process of the plan, from GET /api/processes; empty when it does
+/// not answer. Why: the test waits for the plan itself, not for a number that a change of racks.toml makes wrong.
+fn plan(port: u16) -> Vec<(String, Option<i32>, u64)> {
+    let v: serde_json::Value = get(port, "/api/processes").and_then(|b| serde_json::from_str(&b).ok()).unwrap_or_default();
+    let racks = v["racks"].as_array().cloned().unwrap_or_default();
+    racks.iter().map(|r| (r["name"].as_str().unwrap_or("").to_string(), r["pid"].as_i64().filter(|_| r["up"] == true).map(|p| p as i32), r["restarts"].as_u64().unwrap_or(0))).collect()
+}
+
+/// Waits until every process of the plan is up, max. 240 s, prints how many and how long, and gives their number.
+/// Why: a failure must name the processes that are missing (Ward-Beck-Audio-Tap#44: the log did not even give the count).
+fn wait_for_plan(tap: &Tap) -> usize {
+    let t0 = Instant::now();
+    let up = wait(240, || Some(plan(tap.port)).filter(|p| !p.is_empty() && p.iter().all(|r| r.1.is_some())));
+    let all = up.unwrap_or_else(|| {
+        let p = plan(tap.port);
+        let missing: Vec<_> = p.iter().filter(|r| r.1.is_none()).map(|r| format!("{} ({} restarts)", r.0, r.2)).collect();
+        panic!("{} of {} processes are up after 240 s ({} children); not up: {missing:?}", p.len() - missing.len(), p.len(), children(tap.child.id() as i32).len())
+    });
+    println!("{} processes up in {:.1} s", all.len(), t0.elapsed().as_secs_f64());
+    all.len()
 }
 
 /// Gives, for each process of the Tap, its pid and its threads named as the process, when more than MAX_UNNAMED.
@@ -161,14 +186,17 @@ fn every_thread_has_a_name() {
 
     // Split mode: the supervisor and each process.
     let tap = start("racks");
-    assert!(wait(240, || (children(tap.child.id() as i32).len() >= 60).then_some(())).is_some(), "the processes are up in 240 s");
+    let planned = wait_for_plan(&tap);
+    assert!(planned >= 60, "the plan has {planned} processes, the intercom endpoints with them");
     let bad = settle_and_count(&tap);
     assert!(bad.is_empty(), "threads named as their process (pid, count), max. {MAX_UNNAMED}: {bad:?}");
     // Each process says what it is in a process list: argv[0] ward-beck-<name>, comm ward-beck-<name> (or wb-<name>
     // when that is over 15 bytes). Never "audio", never "tap" (user, 2026-12-13).
     assert_eq!(comm(tap.child.id() as i32), "wb-supervisor", "the supervisor's name");
     let is_rack = |p: &i32| std::fs::read(format!("/proc/{p}/cmdline")).map(|c| c.split(|b| *b == 0).any(|a| a == b"--rack")).unwrap_or(false);
-    for p in children(tap.child.id() as i32).into_iter().filter(is_rack) {
+    let racks: Vec<i32> = children(tap.child.id() as i32).into_iter().filter(is_rack).collect();
+    assert_eq!(racks.len(), planned, "every process of the plan is still up and its name is checked");
+    for p in racks {
         let (c, a) = (comm(p), arg0(p));
         let name = a.strip_prefix("ward-beck-").unwrap_or_else(|| panic!("pid {p}: argv[0] {a:?} is not ward-beck-<name>"));
         let want = if a.len() <= 15 { a.clone() } else { format!("wb-{name}").chars().take(15).collect() };
