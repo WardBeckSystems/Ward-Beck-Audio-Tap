@@ -140,6 +140,58 @@ impl MxlFlow {
         quantum: usize,
         kind: &str,
     ) -> MxlFlow {
+        let f = MxlFlow::make(shm_base, domain_id, flow_id, label, sample_rate, channel_count, buffer_length, quantum, kind);
+        if f.born_at_start() {
+            f.birth();
+        } else {
+            f.start_unborn();
+        }
+        f
+    }
+
+    /// Makes the flow like `new`, but always unborn, also where `new` gives every flow its ring at once
+    /// (`rings_eager`). For unit tests of a plugin that acts on the birth of a flow.
+    ///
+    /// Why: the feature `unlocked-clock` of one crate's tests reaches every crate of a `cargo test` of the workspace
+    /// (Cargo joins the features), and there `new` gives a born flow: the test of wbs-venues passed alone and failed
+    /// in the release build (Ward-Beck-Audio-Tap#44).
+    #[doc(hidden)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_unborn(
+        shm_base: &str,
+        domain_id: &str,
+        flow_id: &str,
+        label: &str,
+        sample_rate: u32,
+        channel_count: usize,
+        buffer_length: usize,
+        quantum: usize,
+        kind: &str,
+    ) -> MxlFlow {
+        let f = MxlFlow::make(shm_base, domain_id, flow_id, label, sample_rate, channel_count, buffer_length, quantum, kind);
+        f.start_unborn();
+        f
+    }
+
+    /// Clears the files of an earlier run and writes the listing of the unborn flow. Why: `new` and `new_unborn`.
+    fn start_unborn(&self) {
+        self.remove_stale_files();
+        self.write_listing();
+    }
+
+    /// Makes the flow's state in memory, with no file. Why: `new` and `new_unborn` make the same flow.
+    #[allow(clippy::too_many_arguments)]
+    fn make(
+        shm_base: &str,
+        domain_id: &str,
+        flow_id: &str,
+        label: &str,
+        sample_rate: u32,
+        channel_count: usize,
+        buffer_length: usize,
+        quantum: usize,
+        kind: &str,
+    ) -> MxlFlow {
         let flow_dir = join(&join(shm_base, domain_id), flow_id);
         let data_size = channel_count * buffer_length * 4;
         let f = MxlFlow {
@@ -179,12 +231,6 @@ impl MxlFlow {
             let maps = f.maps.read().unwrap();
             let hdr = f.header_bytes();
             unsafe { std::ptr::copy_nonoverlapping(hdr.as_ptr(), maps.hdr_w, HEADER_SIZE) };
-        }
-        if f.born_at_start() {
-            f.birth();
-        } else {
-            f.remove_stale_files();
-            f.write_listing();
         }
         f
     }
