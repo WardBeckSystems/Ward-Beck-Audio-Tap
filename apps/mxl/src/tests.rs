@@ -30,7 +30,7 @@ fn devices_every_generator() {
     let d = e.devices();
     let ids: Vec<&str> = d.iter().map(|x| x.id.as_str()).collect();
     let mut want = vec!["ref-tone", "ref-tone-2", "ref-tone-3", "ref-tone-4", "ref-tone-low", "bit-spitter", "8ch-id", "8ch-diagonal"];
-    want.extend(["bit-spitter-1", "bit-spitter-2", "bit-spitter-4", "bit-spitter-8", "bit-spitter-16", "bit-spitter-8-44k1", "bit-spitter-4-88k2", "bit-spitter-4-96k", "bit-spitter-arp"]);
+    want.extend(["bit-spitter-1", "bit-spitter-2", "bit-spitter-4", "bit-spitter-8", "bit-spitter-16", "bit-spitter-8-44k1", "bit-spitter-4-88k2", "bit-spitter-4-96k", "bit-spitter-arp", "shepard-up", "shepard-down"]);
     assert_eq!(&ids[..want.len()], &want[..]);
     assert_eq!(ids.len(), want.len() + wbs_plugin::batch::FLOWS.len());
     assert!(ids[want.len()..].iter().all(|i| i.starts_with("batch-")));

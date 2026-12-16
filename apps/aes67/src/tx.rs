@@ -9,7 +9,7 @@ use crate::info::sdp_info;
 use crate::quality::{ImpairStats, Quality};
 use crate::sdp::{refclk, sdp, SdpInfo};
 use crate::{fnv, frames_for, group_for, host_v4, ltc_slot, on_demand, port, ptime_text, router_slot, rx8_fold, rx8_index};
-use crate::{BATCH, BATCH_INDEX, DYN_INDEX, DYN_MAX, ENGINE_FLOWS, EXTRA_INDEX, GST_OFFSET, GST_SUFFIX, LOOP_OUTS};
+use crate::{dyn_indexes, BATCH, BATCH_INDEX, ENGINE_FLOWS, EXTRA_INDEX, GST_OFFSET, GST_SUFFIX, LOOP_OUTS};
 use crate::{Engine, LTC_INDEX, LTC_MAX, PTIME_FRAMES, ROUTER_INDEX, ROUTER_MAX, RX8_OUTS, SPITTER_EXTRA};
 use crate::{ttl, PAYLOAD_TYPE, SPITTER_FLOWS, SPITTER_INDEX};
 use serde_json::{json, Value};
@@ -326,11 +326,10 @@ pub(crate) fn adopt(st: &mut State) {
             continue;
         }
         let taken: Vec<usize> = st.txs.iter().map(|t| t.spec.index).collect();
-        let h = fnv(&id) as usize % DYN_MAX;
         let index = match (ltc_slot(&id), router_slot(&id)) {
             (Some(k), _) if k < LTC_MAX => LTC_INDEX + k,
             (_, Some(k)) if k < ROUTER_MAX => ROUTER_INDEX + k,
-            _ => match (0..DYN_MAX).map(|k| DYN_INDEX + (h + k) % DYN_MAX).find(|i| !taken.contains(i)) {
+            _ => match dyn_indexes(&id).find(|i| !taken.contains(i)) {
                 Some(i) => i,
                 None => continue,
             },

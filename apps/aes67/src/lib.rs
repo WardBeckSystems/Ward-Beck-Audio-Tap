@@ -172,12 +172,27 @@ pub use wbs_plugin::batch::FLOWS as BATCH;
 /// The group index of the first transmitter made on demand (.61).
 ///
 /// Why: the user asked for more transmitters (user, 2026-12-03: "a bunch more transmitters … the filters and the
-/// compressors"): the 8-channel test flows (wbs-flow-8ch-*), the output of each rack module (wbs-rack-*), of each
+/// compressors"): the 8-channel test flows (wbs-flow-8ch-*, wbs-flow-shepard-*), the output of each rack module
+/// (wbs-rack-*), of each
 /// POD16 (wbs-pod-*), and the buses of the PRE-MIXERS and FADERS (wbs-premix-*, wbs-faders-*), groups .61 … .100.
 /// A flow keeps its group (a hash of its id; the next free group on a clash). They have no gst twins.
 pub const DYN_INDEX: usize = 60;
 /// The number of groups for the transmitters made on demand. Why: the block .61 … .100.
 pub const DYN_MAX: usize = 40;
+/// The group index of the second block of transmitters made on demand (.203).
+///
+/// Why: 40 were not enough (2026-12-16): with the places and the FADERS on, the first block was full, and each later
+/// flow (the Shepard tones, the racks, the POD16s) had no transmitter. A flow takes the second block only when the
+/// first is full.
+pub const DYN_INDEX_2: usize = 202;
+/// The number of groups in the second block. Why: the block .203 … .250.
+pub const DYN_MAX_2: usize = 48;
+/// Gives the group indexes that a flow tries, in their order: the first block from the hash of its id, then the second.
+/// Why: a flow gets the same group at each start while no other flow has it.
+pub(crate) fn dyn_indexes(flow_id: &str) -> impl Iterator<Item = usize> {
+    let h = fnv(flow_id) as usize;
+    (0..DYN_MAX).map(move |k| DYN_INDEX + (h % DYN_MAX + k) % DYN_MAX).chain((0..DYN_MAX_2).map(move |k| DYN_INDEX_2 + (h % DYN_MAX_2 + k) % DYN_MAX_2))
+}
 /// The group index of the first LTC transmitter (.161).
 ///
 /// Why: the LTC generators have mono transmitters (LTC.WBSps.ca/rust: 7 rates × UTC / COMPUTER / OFFSET, then
@@ -215,7 +230,7 @@ pub fn ltc_slot(flow_id: &str) -> Option<usize> {
 /// STADIUM and STUDIO (wbs-<place>-mix). And the M419 Cinema Processor's 7.2.4 (wbs-cinema-out, 13 channels at 125 µs):
 /// it goes around the RX lines (XTM.WBSps.ca#148, 2026-12-14), so it leaves whole on its own transmitter.
 pub fn on_demand(flow_id: &str) -> bool {
-    ["wbs-cinema-", "wbs-rack-", "wbs-pod-", "wbs-flow-8ch-", "wbs-ltc-", "wbs-premix-", "wbs-faders-", "wbs-carts-", "wbs-arena-", "wbs-stadium-", "wbs-studio-", "wbs-gathering-", "wbs-audience-", "wbs-router-"].iter().any(|p| flow_id.starts_with(p))
+    ["wbs-cinema-", "wbs-rack-", "wbs-pod-", "wbs-flow-8ch-", "wbs-flow-shepard-", "wbs-ltc-", "wbs-premix-", "wbs-faders-", "wbs-carts-", "wbs-arena-", "wbs-stadium-", "wbs-studio-", "wbs-gathering-", "wbs-audience-", "wbs-router-"].iter().any(|p| flow_id.starts_with(p))
 }
 /// Gives the frames in each packet for `channels`: 1 ms up to 8 channels, else 125 µs.
 ///
@@ -348,6 +363,7 @@ pub fn groups() -> Vec<Ipv4Addr> {
         .chain((DYN_INDEX..DYN_INDEX + DYN_MAX).map(group_for))
         .chain((LTC_INDEX..LTC_INDEX + LTC_MAX).map(group_for))
         .chain((ROUTER_INDEX..ROUTER_INDEX + ROUTER_MAX).map(group_for))
+        .chain((DYN_INDEX_2..DYN_INDEX_2 + DYN_MAX_2).map(group_for))
         .collect()
 }
 
@@ -573,7 +589,9 @@ mod tests {
         let native: Vec<u8> = [1, 2, 3, 4, 5, 6].into_iter().chain(11..=22).collect();
         let want: Vec<u8> = native.iter().copied().chain(native.iter().map(|n| n + 100)).collect();
         assert_eq!(g.iter().take(want.len()).map(|x| x.octets()[3]).collect::<Vec<_>>(), want);
-        assert_eq!(g.len(), want.len() + BATCH.len() + RX8_OUTS + DYN_MAX + LTC_MAX + ROUTER_MAX, "then the batch's own groups, the RX-8's, the on-demand ones, the LTC's, the router's");
+        assert_eq!(g.len(), want.len() + BATCH.len() + RX8_OUTS + DYN_MAX + LTC_MAX + ROUTER_MAX + DYN_MAX_2, "then the batch's own groups, the RX-8's, the on-demand ones, the LTC's, the router's, the second on-demand block");
+        assert_eq!(g.last().unwrap().octets()[3], 250, "the second on-demand block .203 … .250");
+        let g = &g[..g.len() - DYN_MAX_2];
         let rx8 = &g[want.len() + BATCH.len()..want.len() + BATCH.len() + RX8_OUTS];
         assert_eq!(rx8.iter().map(|x| x.octets()[3]).collect::<Vec<_>>(), (23..=30).chain(45..=52).collect::<Vec<u8>>(), "the fold-downs .23 … .30, .45 … .52");
         assert_eq!((rx8_fold(7), rx8_fold(15)), ("wbs-rx8-ams81".to_string(), "wbs-rx16-ams81".to_string()));
@@ -592,6 +610,10 @@ mod tests {
     #[test]
     fn groups() {
         assert_eq!(group_for(0).octets()[0..2], [239, 69]);
+        // Each on-demand flow can try each group one time, its own place in the first block first.
+        let d: Vec<usize> = dyn_indexes("wbs-flow-shepard-up").collect();
+        assert_eq!(d.iter().collect::<std::collections::HashSet<_>>().len(), DYN_MAX + DYN_MAX_2);
+        assert!(d[..DYN_MAX].iter().all(|i| (DYN_INDEX..DYN_INDEX + DYN_MAX).contains(i)));
         assert_eq!(group_for(2).octets()[3], 3);
     }
 

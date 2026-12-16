@@ -371,10 +371,10 @@ pub fn test_mode() -> bool {
     read(|l| l.test_mode)
 }
 
-/// Gives true for a flow of a test signal: the REF tones, the Bit Spitters (and the arpeggio) and the batch.
+/// Gives true for a flow of a test signal: the REF tones, the Bit Spitters (and the arpeggio), the batch and the Shepard tones.
 /// Why: an AES67 transmitter of such a flow is a test transmitter, held while TEST MODE is off.
 pub fn test_flow(flow_id: &str) -> bool {
-    ["wbs-flow-ref-tone", "wbs-flow-bit-spitter", "wbs-flow-batch-"].iter().any(|p| flow_id.starts_with(p))
+    ["wbs-flow-ref-tone", "wbs-flow-bit-spitter", "wbs-flow-batch-", "wbs-flow-shepard-"].iter().any(|p| flow_id.starts_with(p))
 }
 
 /// A function that the Tap calls with (old, new) gates after a live change. Why: see on_change.

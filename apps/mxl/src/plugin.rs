@@ -12,7 +12,7 @@
 //! - GET /api/mxl/rings?bins=<60…720>&full=<id>,…: the ring state of every flow.
 //! - GET /api/graph: the signal map (graph.rs).
 //! - GET /api/mxl/waveform, /api/mxl/flow/<id>/waveform | /pcm | /levels | /slice.
-//! - GET, POST /api/bitspitters, /api/bitspitter/<n>, /api/arpeggio.
+//! - GET, POST /api/bitspitters, /api/bitspitter/<n>, /api/arpeggio, /api/shepard.
 //! - POST /api/mxl/low_tone {hz: 400 | 100}.
 use serde_json::{json, Map, Value};
 use wbs_common::PcmChunk;
@@ -180,6 +180,7 @@ impl Plugin for Mxl {
             "/api/graph" => graph(query),
             "/api/bitspitters" => Ok(json_reply(&crate::spitters::status_all())),
             "/api/arpeggio" => Ok(json_reply(&crate::arpeggio::status())),
+            "/api/shepard" => Ok(json_reply(&crate::shepard::status())),
             p if spitter_size(p).is_some() => match crate::spitters::status(&spitter_size(p).unwrap()) {
                 Ok(v) => Ok(json_reply(&v)),
                 Err(e) => Ok(json_error(404, &e)),
@@ -225,6 +226,14 @@ impl Plugin for Mxl {
             "/api/arpeggio" => Some(loads_obj(body).map(|m| match refuse(&m) {
                 Some(r) => r,
                 None => match crate::arpeggio::post(&m) {
+                    Ok(v) => json_reply(&v),
+                    Err(e) => json_error(400, &e),
+                },
+            })),
+            // The two Shepard diagonals: {dir: "up" | "down", active?, level_db?, octave_s?}.
+            "/api/shepard" => Some(loads_obj(body).map(|m| match refuse(&m) {
+                Some(r) => r,
+                None => match crate::shepard::post(&m) {
                     Ok(v) => json_reply(&v),
                     Err(e) => json_error(400, &e),
                 },

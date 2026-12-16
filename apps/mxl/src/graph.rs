@@ -242,7 +242,7 @@ pub(crate) fn idle_by_inputs(nodes: &mut [Value], edges: &[Value]) {
 ///
 /// Why: a stopped generator writes nothing by design. The map marks its flow idle, not stalled.
 fn generator_off(flow: &str) -> bool {
-    crate::spitters::devices().into_iter().chain(crate::batch::devices()).chain([crate::arpeggio::device()]).any(|d| !d.on && d.writes.iter().any(|w| w == flow))
+    crate::spitters::devices().into_iter().chain(crate::batch::devices()).chain([crate::arpeggio::device()]).chain(crate::shepard::devices()).any(|d| !d.on && d.writes.iter().any(|w| w == flow))
 }
 
 /// Gives the signal path of the engine's own flows (wbs_plugin::path): the edge bridge into the master, and every
@@ -267,6 +267,7 @@ pub(crate) fn hop(flow: &str) -> Option<Hop> {
         "wbs-flow-bit-spitter" => gen("ABP-1 Bit Spitter", "ABP-1 Bit Spitter walking ones: one bit a second, a 1 kHz square at that bit's weight (-6 ... -60 dBFS), all six channels".into()),
         "wbs-flow-8ch-id" => gen("8-Channel ID", "8-Channel ID: channel n at n x 100 Hz, -18 dBFS".into()),
         "wbs-flow-8ch-diagonal" => gen("8-Channel Diagonal", "8-Channel Diagonal: 1 kHz, -38 ... -3 dBFS rising across channels 1-8, mirrored every 2 s".into()),
+        f if crate::shepard::what(f).is_some() => crate::shepard::what(f).and_then(|(name, what)| gen(name, what.into())),
         f if f.starts_with("wbs-flow-batch-") && crate::batch::describe(f).is_none() => {
             gen("ABS-1 Bit Spitter batch", "ABS-1 Bit Spitter batch bank, each pair its own source and tone at -20 dBFS (sent once the batch is switched on)".into())
         }
@@ -301,10 +302,12 @@ mod tests {
             "wbs-flow-bit-spitter",
             "wbs-flow-8ch-id",
             "wbs-flow-8ch-diagonal",
+            "wbs-flow-shepard-up",
+            "wbs-flow-shepard-down",
         ];
         let flows: Vec<Value> = ids.iter().map(|i| flow(i)).collect();
         let (nodes, edges, n, o) = build(&flows, &hop);
-        assert_eq!((n, o), (8, 8));
+        assert_eq!((n, o), (10, 10));
         let isl = islands(&nodes, &edges);
         assert_eq!(isl["islands"], 0, "{isl}");
         assert!(edges.contains(&json!({"from": "origin:generator: POD-33 REF 3", "to": "wbs-flow-ref-tone-3"})));

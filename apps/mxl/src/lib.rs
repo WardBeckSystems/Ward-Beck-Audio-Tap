@@ -24,7 +24,7 @@
 //! - testsignals.rs: the Ward-Beck Test Signals domain and its catalog.
 //! - scan.rs: the scan of all domains, the home domain of each flow, and the external flows.
 //! - readout.rs: the PCM, the levels and the waveform of one flow, for the API.
-//! - multichannel.rs, reftones.rs, spitters.rs, arpeggio.rs, batch.rs: the other generators.
+//! - multichannel.rs, reftones.rs, spitters.rs, arpeggio.rs, shepard.rs, batch.rs: the other generators.
 //! - plugin.rs: the plugin that connects the engine to the Tap host.
 //! - tests.rs: the unit tests.
 
@@ -35,6 +35,7 @@ pub use plugin::plug;
 mod multichannel;
 // The Bit Spitter's own flows, 1 / 2 / 4 / 8 / 16 channels (GET / POST /api/bitspitter/<n>), the arpeggio and the batch.
 pub mod arpeggio;
+pub mod shepard;
 pub mod spitters;
 pub mod batch;
 /// The POD-33's four REFs, each its own flow.
@@ -295,6 +296,7 @@ impl MxlEngine {
         v.extend(i.flows.iter().skip(first_8ch).filter(|f| f.flow_id != tapcard::FLOW_ID).enumerate().map(|(k, f)| dev(f, multichannel::running(i, k), vec![])));
         v.extend(spitters::devices());
         v.push(arpeggio::device());
+        v.extend(shepard::devices());
         v.extend(batch::devices());
         v
     }

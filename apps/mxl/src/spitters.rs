@@ -129,6 +129,7 @@ fn out(key: &str) -> Result<&'static Arc<SpitterOut>, String> {
 pub fn live_flows() -> Vec<Arc<MxlFlow>> {
     let mut v: Vec<Arc<MxlFlow>> = OUTS.get().map(|v| v.iter().map(|o| o.flow.clone()).collect()).unwrap_or_default();
     v.extend(super::arpeggio::live_flow());
+    v.extend(super::shepard::live_flows());
     v.extend(super::batch::live_flows());
     v.extend(super::registered_flows());
     v
@@ -140,6 +141,7 @@ pub fn live_flows() -> Vec<Arc<MxlFlow>> {
 /// Why: `MxlEngine::start` calls it.
 pub fn on_engine_start(base: &str, domain_id: &str) {
     super::arpeggio::on_engine_start(base, domain_id);
+    super::shepard::on_engine_start(base, domain_id);
     super::batch::on_engine_start(base, domain_id);
     restore(outs_for(base, domain_id));
 }
@@ -167,6 +169,7 @@ pub fn would_start(body: &Map<String, Value>) -> bool {
 /// Why: a Tap that must not transmit, or with TEST MODE off, must not play a generator that the router can send.
 pub fn on_transmit(allowed: bool) {
     super::arpeggio::on_transmit(allowed);
+    super::shepard::on_transmit(allowed);
     super::batch::on_transmit(allowed);
     follow(OUTS.get().map(|v| v.as_slice()).unwrap_or_default(), allowed);
 }
@@ -191,6 +194,7 @@ fn follow(outs: &[Arc<SpitterOut>], allowed: bool) {
 /// Why: `MxlEngine::stop` calls it.
 pub fn on_engine_stop() {
     super::arpeggio::on_engine_stop();
+    super::shepard::on_engine_stop();
     super::batch::on_engine_stop();
     for o in OUTS.get().map(|v| v.as_slice()).unwrap_or_default() {
         o.stop_worker();
