@@ -13,6 +13,8 @@ pub use wbs_common::demand;
 /// Real-time priority for a module's 1 ms thread (`rt::promote(rt::PRIO)` as its first line, Tap #34). Why: re-exported so that modules need only this crate.
 pub use wbs_common::rt;
 /// The dropout counts of the loops (late passes, live-edge jumps). Why: docs/ELASTIC-DSP.md step 1 (Tap #17).
+/// The clock of a mixing module. Why: an input in a loop must not stop the mixer.
+pub mod lead;
 pub mod dropouts;
 use std::sync::{Arc, Mutex};
 use wbs_mxl::{engine, MxlFlow};
