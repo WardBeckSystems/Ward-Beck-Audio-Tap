@@ -64,7 +64,7 @@ pub(crate) fn retired(id: &str, v: &mut Value) -> String {
 pub fn start() {
     let Ok(text) = std::fs::read_to_string(file()) else { return };
     let Ok(Value::Object(saved)) = serde_json::from_str::<Value>(&text) else {
-        wbs_log::warn("racks", "racks.json is not readable; the racks start empty");
+        wbs_log::warn("racks", "racks.json is not readable; the buckets start empty");
         return;
     };
     for (id, mut v) in saved {

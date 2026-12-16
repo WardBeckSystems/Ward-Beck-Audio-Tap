@@ -1,4 +1,4 @@
-# Ward-Beck Audio Tap: install profiles, "Tap with benefits", the Tap's own rack
+# Ward-Beck Audio Tap: install profiles, "Tap with benefits", the Tap's own bucket
 
 The reference for the install profiles, the two installs and the Tap page. Written as a plan on 2026-12-10;
 each item below says what was built and where. Paths are relative to `Ward-Beck-Audio-Tap/` (Tap) or
@@ -57,12 +57,12 @@ each item below says what was built and where. Paths are relative to `Ward-Beck-
 - NVIDIA NMOS: **not in any repo** (grep for nvnmos/holoscan/deepstream finds nothing).
 
 **The Tap's own page and serving the site**
-- `GET /` returns the built-in `host/web/tap.html` (`host/src/http.rs:28, 290-291`). That is 349 lines of vanilla HTML in the XTM-4 look: app/input picks, a CTRL-hold lock, Reset All, and a link to "Local XTM :8080" (`tap.html:165`). Other built-in page: `/CBC` (the rack alone; each check module's SETUP key carries the deployment guide that was `/setup`).
+- `GET /` returns the built-in `host/web/tap.html` (`host/src/http.rs:28, 290-291`). That is 349 lines of vanilla HTML in the XTM-4 look: app/input picks, a CTRL-hold lock, Reset All, and a link to "Local XTM :8080" (`tap.html:165`). Other built-in page: `/CBC` (the bucket alone; each check module's SETUP key carries the deployment guide that was `/setup`).
 - **Half of "with benefits" already exists.** `xtm_file()` (`host/src/http.rs:82-127`) serves an XTM `dist/` from `WBS_XTM_DIR`, or from `xtm/` beside the binary. Failing both, it **fetches from `WBS_LAUNCH_URL` (ward-beck.ca)**, so it does not work offline. The path falls back to index.html for app routes. Only the M7880/M7886 panel ports 7881-7898 use it (`http.rs:57-153`); `:8467` does not.
 - Guard: loopback origins on any port are allowed (`host/src/guard.rs:9, 107-111`). An XTM served from `http://localhost:8467` passes with no changes.
 - XTM: `dist/` is 14 MB and self-contained (the only https links are release downloads). It is a multi-page Vite build already: `main` + `controls` (`vite.config.ts:42`). The Tap address is hard-coded as `http://localhost:8467` in several places (`src/app/params.ts:31`, `api-hover.ts:53`, `midi-layer.ts:22`, `no-sound.ts:12`, `venue/pick.ts:19`, `app.ts:186`).
 - XTM CI already builds with `submodules: recursive` (`.github/workflows/ci.yml:20, 40`), so the whole tree is public and buildable in Actions. `deploy.py` bumps `package.json` and uploads over FTP (:161-197).
-- The faces the rack needs:
+- The faces the bucket needs:
   - Receivers: none on the Tap page (the RX-8 retired from the receivers tab, WebRouter 4ee66a7; XTM.WBSps.ca#148).
   - Generators: `Generators.WBSps.ca/web/views/bit-spitter-set-panel.ts`, `arpeggio-panel.ts`. Same repo as the Tap's `Generators/` submodule.
   - Transmitters: listed in `src/views/data-stream-view.ts`. No module face of their own.
@@ -136,7 +136,7 @@ each item below says what was built and where. Paths are relative to `Ward-Beck-
 - **TEST MODE** (user, 2026-12-10: "this is for a place called TEST MODE"): one switch, in any profile, set locally (Tap page, XTM SETTINGS, `POST /api/profile {test_mode}`), kept in `tap.json` (`"test_mode": false`):
   - What it holds: the ref tones, the Bit Spitter set, batch, the arpeggio, the DA outputs and Discovery's wrapped streams.
   - Off: none of them is on the wire, at boot or after; their keys answer with the yellow dot alarm "TEST MODE".
-  - On: they all come back as they were left (today's restore), and a TEST MODE lamp glows on the Tap rack and the XTM.
+  - On: they all come back as they were left (today's restore), and a TEST MODE lamp glows on the Tap bucket and the XTM.
 - **Lab profile** (Linux only; on other OSes the installer says so): full, plus the Tap starting and supervising, via the existing `toolkit.rs` Docker runner:
   - **QC:** the AMWA NMOS toolkit (`rhastie/nmos-cpp` registry :8010 + `amwa/nmos-testing` :5000), already in `toolkit.rs`, launched at start instead of by a button.
   - **CBC:** the cbcrc MXL hands-on stack (`docker-compose.mxl-demo.yml` + `start-mxl-demo.sh` logic moved into `apps/cbc` as a start/stop, with `/dev/shm/mxl` domain setup). amd64 only.
@@ -177,36 +177,36 @@ each item below says what was built and where. Paths are relative to `Ward-Beck-
 
 ---
 
-## 3. The Tap page's own rack
+## 3. The Tap page's own bucket
 
 **Design**
 - Build the page in the XTM, where the faces and theme live, as a third Vite entry `tap.html` → `src/tap/main.ts` beside `controls.html` (`vite.config.ts:42`).
-- It is one rack of ten in the wbs-ca theme (racks of ten, modules fit the height, lazy off screen, if it glows it goes), using the real faces:
+- It is one bucket of ten in the wbs-ca theme (buckets of ten, modules fit the height, lazy off screen, if it glows it goes), using the real faces:
   1. TX-8 transmitters: a **new** small face (M-style, a lamp per flow from `/api/aes67`). Home: the Generators repo or a new `Transmitters.WBSps.ca`.
   2. Bit Spitter set (`Generators…/bit-spitter-set-panel.ts`).
   3. Arpeggio (`arpeggio-panel.ts`).
   4. Sound server: `/api/sound`, pipewire clients and sinks, from `no-sound.ts` as a face.
   5. Profile/network: lamps for receive/transmit/announce/multicast/site, plus the version.
-  6. Blanks to fill the rack.
+  6. Blanks to fill the bucket.
   - No RX-8: the console's receivers tab dropped it (WebRouter 4ee66a7), so the Tap page did too (XTM.WBSps.ca#148). Receivers stay in the XTM's RECEIVERS tab. The existing picks/CTRL-lock/Reset become a module, or stay as the screw-hold deep settings.
 - Delivery: a separate single-file build (`vite build --config vite.tap.config.ts`, everything inlined) produces `tap.html`.
   - The Tap's `host/build.rs` embeds `$WBS_TAP_PAGE` when set (release.yml sets it from the `site` job). Otherwise it falls back to today's `host/web/tap.html`, so a plain `cargo build` still works.
-  - The plain install therefore gets the rack offline too.
+  - The plain install therefore gets the bucket offline too.
   - In the with-benefits install, `/tap` may serve `site/tap.html` instead, which is the same build.
 
 **Issues**
-15. **XTM `tap.html` entry and rack shell.** Rack of ten, theme, lazy flow, single-file config.
+15. **XTM `tap.html` entry and bucket shell.** Bucket of ten, theme, lazy flow, single-file config.
     - Accept: `dist-tap/tap.html` under ~1.5 MB, no external requests; screenshot at 1920 and at phone width, modules' tops and bottoms visible.
 16. **TX-8 transmitters face.** New module face plus test/module-test.json in its repo.
     - Accept: lamps follow `/api/aes67` within 1 s; a flow refused by the profile shows the yellow dot alarm.
 17. **Sound-server and Profile faces.**
     - Accept: killing pipewire-pulse shows the fault; switching profile in `tap.json` and restarting changes the lamps.
 18. **Tap embeds the built page.** `build.rs` + `WBS_TAP_PAGE`, release.yml wiring, `self_test` still checks `api/stream/meters` (`http.rs:323-325`).
-    - Accept: a release binary's `/tap` is the rack; a bare `cargo build` serves the old page; CI green.
+    - Accept: a release binary's `/tap` is the bucket; a bare `cargo build` serves the old page; CI green.
     - Done (Tap #14): `host/build.rs` copies the page to OUT_DIR and names it in a build warning; `host/src/tap_page.rs` holds it and its checks. `/api/status` and `/api/diagnostics` (`tap.tap_page`) give `tap_page`: `xtm` or `built-in`. The XTM page needs no live URL but must carry `data-wbs-tap-rack` and open `api/stream/` (it uses `/api/stream/flow`). Both pages: no script or style from another host. The `site` job builds `tap-page`, and the `build` job sets `WBS_TAP_PAGE` from it. The page arrives when `XTM_REF` reaches XTM.WBSps.ca#48 or later.
-19. **Docs.** Tap README/DEPLOYMENT/manual (profiles, two installs), XTM `docs/DESIGN.md` + `MODULE-CONTRACT.md` (Tap page rack).
+19. **Docs.** Tap README/DEPLOYMENT/manual (profiles, two installs), XTM `docs/DESIGN.md` + `MODULE-CONTRACT.md` (Tap page bucket).
     - Accept: link-qc clean.
-    - Done (Tap #15): this file is the reference (status table above, the profile table in §2 only). `docs/DEPLOYMENT.md` has the profiles, the site, TEST MODE, `tap.json`, the order of precedence, the flags and one table of every `WBS_*` variable; `host/tests/env-vars-documented.sh` (CI) fails when the code reads one the table does not name. The manual (`docs/manual/*.html`) has the installer's profile menu, the firewall per profile, the two downloads and TEST MODE; `docs/deploy/linux-docker.md` has `WBS_PROFILE` and `:site`. XTM `docs/DESIGN.md` § The Tap page rack and `MODULE-CONTRACT.md` § The Tap page.
+    - Done (Tap #15): this file is the reference (status table above, the profile table in §2 only). `docs/DEPLOYMENT.md` has the profiles, the site, TEST MODE, `tap.json`, the order of precedence, the flags and one table of every `WBS_*` variable; `host/tests/env-vars-documented.sh` (CI) fails when the code reads one the table does not name. The manual (`docs/manual/*.html`) has the installer's profile menu, the firewall per profile, the two downloads and TEST MODE; `docs/deploy/linux-docker.md` has `WBS_PROFILE` and `:site`. XTM `docs/DESIGN.md` § The Tap page bucket and `MODULE-CONTRACT.md` § The Tap page.
 
 ---
 

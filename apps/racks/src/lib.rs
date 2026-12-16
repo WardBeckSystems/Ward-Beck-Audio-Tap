@@ -189,7 +189,7 @@ fn valid_id(id: &str) -> bool {
 /// Why: a POST or racks.json can name a module that is not made yet.
 fn module(id: &str) -> Result<Shared, String> {
     if !valid_id(id) {
-        return Err(format!("no rack module '{id}' (a model of {} with an optional .2 … .999)", MODULES.iter().map(|m| m.id).collect::<Vec<_>>().join(", ")));
+        return Err(format!("no bucket module '{id}' (a model of {} with an optional .2 … .999)", MODULES.iter().map(|m| m.id).collect::<Vec<_>>().join(", ")));
     }
     let mut s = lock(state());
     if let Some(m) = s.get(id) {

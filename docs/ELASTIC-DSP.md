@@ -28,7 +28,7 @@ Measured from the code on 2026-12-12 (file:line references are in the survey on 
 | COMS `modules/COMS.WBSps.ca` | 1 (`coms`) + 1 per sound-card input | free-running `Instant` | fixed 8 lines / 8 panels / 8 IFB / 8 stations, 57 dests | All flows made at start |
 | MICROCOM `modules/Microcom-Simulator` | none (routing state only) | — | 150 productions × 64 ports | No audio yet |
 | Venues `PLACE.STAGE` | 1 per venue (15), always started | lead input, else wall clock | 16 positions | A thread each, used or not |
-| Racks (EQ/COMP modules) | 1 per module instance | source head | ids .2 … .99 | Only when given a source |
+| Buckets (EQ/COMP modules) | 1 per module instance | source head | ids .2 … .99 | Only when given a source |
 | Receivers + inserts | 1 per receiver | TAI cursor | — | — |
 
 **What causes dropouts today when things grow.** These are the risks found:
@@ -36,7 +36,7 @@ Measured from the code on 2026-12-12 (file:line references are in the survey on 
 | # | Risk | Where | Effect |
 |---|---|---|---|
 | R1 | A new output flow is made **on the router thread** (`ensure_out`): `/dev/shm` files, `posix_fallocate` of ~1.9 MB per channel, 4 mmaps | router `:230-245` | All 68 destinations stall for that pass |
-| R2 | The faders rack lock is held across the whole mix and also taken by every POST; sends are written inside it, and a write can park up to 2 s in `demand::may_write` | faders `:1198-1336`, `utils/common/src/demand.rs:159` | A fader move can hold the mix up, and a park can hold the mix for seconds |
+| R2 | The faders bucket lock is held across the whole mix and also taken by every POST; sends are written inside it, and a write can park up to 2 s in `demand::may_write` | faders `:1198-1336`, `utils/common/src/demand.rs:159` | A fader move can hold the mix up, and a park can hold the mix for seconds |
 | R3 | COMS holds its state lock through the mix and may spawn `parec`/run `pactl` inside it | coms `:773-820`, `:553-569` | An input change stalls every intercom destination |
 | R4 | Allocations every block in every loop: new `Vec`s per read, `HashMap`s per router pass, `format!` keys per COMS pass, a `String` per meter bin (`py_round` = `format!` + `parse`) in every ring write | `utils/mxl/src/lib.rs:113-161`, router `:268-327`, coms `:830-897` | Allocator jitter grows with channel count |
 | R5 | No real-time priority, CPU affinity or `mlockall`; all loops sleep 2–5 ms and catch up | all | Scheduler-dependent: fine at idle, fragile under load |
@@ -100,14 +100,14 @@ The intercom becomes **another set of strips and buses in the same mix engine**.
 | Step | What | Fixes | Size |
 |---|---|---|---|
 | 0 | **Done 2026-12-12:** Faders strips 25-48; a strip costs nothing until assigned; router INS CH 1-48, returns made only when routed | rule 1 for the console | — |
-| 1 | **Done 2026-12-13 (Tap #17), but the CM444 view:** writers count clock slips (50 ms – 1 s) as `underrun_count` / `overrun_count` in the shared ring header (GET /api/mxl, every process); `wbs_rackio::dropouts` counts late passes and live-edge jumps per thread (router, coms, microcom-mix) and logs one line per thread at most each 10 s. Left: the other module loops (racks, A566, PreMix, CLD, NDI) and a CM444 view of the counts | R6. Needed to prove the rest | 1 day |
+| 1 | **Done 2026-12-13 (Tap #17), but the CM444 view:** writers count clock slips (50 ms – 1 s) as `underrun_count` / `overrun_count` in the shared ring header (GET /api/mxl, every process); `wbs_rackio::dropouts` counts late passes and live-edge jumps per thread (router, coms, microcom-mix) and logs one line per thread at most each 10 s. Left: the other module loops (buckets, A566, PreMix, CLD, NDI) and a CM444 view of the counts | R6. Needed to prove the rest | 1 day |
 | 2 | **Done 2026-12-13 for the ring path, the router, COMS and the intercom mix:** `py_round` on the stack, `write_seg` straight into the map, `read_planar_into` / `Reader::read_into`, kept per-destination buffers. Left: the other module loops and `Ret::take` (COMS chain returns) | R4 | 2 days |
 | 3 | Make flows off the audio thread: `ensure_out` / `ensure_send` / `sync_dyn_outs` move to a `dsp-grow` thread; audio threads only read the published table | R1 | 2 days |
 | 4 | Config by snapshot, not lock: POST writes a new config and swaps it in; the mix never holds a lock a request can take; `demand::may_write` never parks under a lock | R2, R3 | 3 days |
 | 5 | Pools with factor F = 1.5 and hysteresis, for Faders strips, router destinations, venues (start venue threads on demand) | rules 2–3, R7 | 3 days |
 | 6 | Admission control on the CM444 budget; amber "waiting" and yellow "refused" on the keys | §3.3 | 2 days |
 | 7 | MICROCOM audio: productions as pool units in the same engine; SUB MIC/AUX fed by SWEEP DN, still unrouted by default. **Done 2026-12-13** (Microcom-Simulator `audio.rs`, `kept.rs`): chunks per visited venue, the mix in MXL flows on the TAI clock, one `microcom-mix` thread, plan built off the audio thread and swapped by one `Arc`, active venues kept in the STATEBASE. Admission on the CM444 budget waits for step 6 | Tap #17 | 1–2 weeks |
-| 8 | Real-time scheduling where allowed: `SCHED_FIFO` (rtkit) for mix threads, `mlockall` of the pools, optional affinity. **Done 2026-12-13 for the scheduling (Tap #34), Linux:** `wbs_common::rt::promote` (utils/common/src/rt.rs) as the first line of the router, COMS mix and endpoints, MICROCOM mix, faders, STAGE, venue mixes, rack modules and AES67 TX: SCHED_FIFO 30 (an `rtprio` limit), else rtkit SCHED_RR, else SCHED_OTHER with one log line and the CM444 bottleneck `tap-rt`; `RLIMIT_RTTIME` 200 / 500 ms, a runaway drops to SCHED_OTHER at the soft limit. `WBS_RT=off` / `fifo`. Left: `mlockall`, affinity, Windows (MMCSS) and macOS (time-constraint) | R5 | 1 day + per-OS work |
+| 8 | Real-time scheduling where allowed: `SCHED_FIFO` (rtkit) for mix threads, `mlockall` of the pools, optional affinity. **Done 2026-12-13 for the scheduling (Tap #34), Linux:** `wbs_common::rt::promote` (utils/common/src/rt.rs) as the first line of the router, COMS mix and endpoints, MICROCOM mix, faders, STAGE, venue mixes, bucket modules and AES67 TX: SCHED_FIFO 30 (an `rtprio` limit), else rtkit SCHED_RR, else SCHED_OTHER with one log line and the CM444 bottleneck `tap-rt`; `RLIMIT_RTTIME` 200 / 500 ms, a runaway drops to SCHED_OTHER at the soft limit. `WBS_RT=off` / `fifo`. Left: `mlockall`, affinity, Windows (MMCSS) and macOS (time-constraint) | R5 | 1 day + per-OS work |
 | 9 | Soak test: script venues joining 1 → 150 while a tone runs through console + intercom; zero dropouts counted (step 1), CPU follows in-use × cost | proof | 1 day |
 
 ## 5. Acceptance

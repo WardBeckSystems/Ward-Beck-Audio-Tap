@@ -142,7 +142,7 @@ that this table does not name. A variable set in the environment wins over `tap.
 | `WBS_PORT` | `8467` | The HTTP port. The plugins write it in their URLs. |
 | `WBS_BIND` | `127.0.0.1` | Listen address. `0.0.0.0` only in a bridge-network container published as `127.0.0.1:8467:8467`. The `local` profile forces `127.0.0.1`. |
 | `WBS_PROFILE` | `full` | The install profile: `listen`, `local`, `full` or `lab` (lab: Linux only, else `full`). |
-| `WBS_PROCESSES` | `racks` on Linux, `one` on Windows and macOS (docs/PROCESSES.md §1) | `racks`: the split Tap, a supervisor on the port (`ward-beck-supervisor`) and one child process for each plugin, each turret, panel and line (`ward-beck-<name>`, host/racks.toml, docs/PROCESSES.md); `one`: the whole Tap in one process. |
+| `WBS_PROCESSES` | `buckets` on Linux, `one` on Windows and macOS (docs/PROCESSES.md §1) | `buckets`: the split Tap, a supervisor on the port (`ward-beck-supervisor`) and one child process for each plugin, each turret, panel and line (`ward-beck-<name>`, host/racks.toml, docs/PROCESSES.md); `one`: the whole Tap in one process. |
 | `WBS_RT` | (both) | Real-time priority of the 1 ms audio threads (`wbs_common::rt`, issue 34): unset = the direct SCHED_FIFO request, else rtkit for router / coms / microcom-mix / faders; `fifo` = the direct request only; `off` = no request. Needs an `rtprio` limit (the `pipewire` group or `@audio rtprio`); without it COMPUTER lists `tap-rt`. |
 | `WBS_RACK_TOKEN` | made by the supervisor | Internal: the shared secret between the supervisor and its rack processes. Do not set it. |
 | `WBS_RACK_SUPERVISOR` | set by the supervisor | Internal: the address a rack process calls the supervisor on. Do not set it. |
@@ -153,7 +153,7 @@ that this table does not name. A variable set in the environment wins over `tap.
 | `WBS_ADOPT` | — | Internal: the children (rack, pid, port, life line, stdout) that the supervisor's new image takes over after a rolling upgrade. Never set it by hand. |
 | `WBS_ROLL_GEN` | — | Internal: the PID generation of the processes after a rolling upgrade (444000 + 100 × gen + slot). Never set it by hand. |
 | `WBS_ROLL_LOG` | — | Internal: the log of the rolling upgrade, carried to the supervisor's new image for `/api/processes`. Never set it by hand. |
-| `WBS_RINGS_LISTED` | `0` (`1` in each process of `racks` mode) | `1`: an unborn MXL flow writes its `flow_def.json` (with `"unborn": true`) at once, without its ring, so a reader in another process lists it and asks its writer for the ring (`/__rack/birth`). Rings on want across the processes (docs/PROCESSES.md). |
+| `WBS_RINGS_LISTED` | `0` (`1` in each process of `buckets` mode) | `1`: an unborn MXL flow writes its `flow_def.json` (with `"unborn": true`) at once, without its ring, so a reader in another process lists it and asks its writer for the ring (`/__rack/birth`). Rings on want across the processes (docs/PROCESSES.md). |
 | `WBS_CONFIG` | per OS (above) | The path of `tap.json`. |
 | `WBS_TEST_MODE` | `tap.json`, else off | `1` / `0`: TEST MODE on or off. |
 | `WBS_SITE` | none | The folder of the XTM that the port serves (the site). |
@@ -164,7 +164,7 @@ that this table does not name. A variable set in the environment wins over `tap.
 | `WBS_ALLOW_ORIGINS` | none | More web origins that may call the Tap, comma list (`https://studio.example,https://*.plant.example`). |
 | `WBS_ALLOW_HOSTS` | none | More `Host` names the Tap answers, comma list. |
 | `WBS_PANEL_PORTS` | on at port 8467 | `0` opens none of the M7880 / M7886 panel ports (7881-7898); `1` opens them on another `WBS_PORT`. |
-| `WBS_HTTP_WORKERS` | 4 × cores, 8 to 64 (a `racks` supervisor: at least 2 for each process + 32; its children: 2 for a worker, 16 for the master, 8 for the others) | HTTP worker threads. In `racks` mode each call between processes holds a supervisor worker while it waits (docs/PROCESSES.md §6). |
+| `WBS_HTTP_WORKERS` | 4 × cores, 8 to 64 (a `buckets` supervisor: at least 2 for each process + 32; its children: 2 for a worker, 16 for the master, 8 for the others) | HTTP worker threads. In `buckets` mode each call between processes holds a supervisor worker while it waits (docs/PROCESSES.md §6). |
 | `WBS_HTTP_STREAMS` | `64` | Open streams (meters, flows) at the same time. |
 | `WBS_IDLE_SECS` | `20` | Seconds after the last request before the Tap sleeps; `0` never sleeps. |
 | `WBS_HEAP_TRIM_MB` | `64` | Linux (glibc): when malloc holds this many MB of freed memory, the `heap-trim` thread gives it back to the OS (`malloc_trim`, each 10 s); `0` turns it off (Ward-Beck-Audio-Tap#20). |
@@ -172,7 +172,7 @@ that this table does not name. A variable set in the environment wins over `tap.
 | `WBS_DRY_RUN` | `0` | `1` changes nothing in the live audio graph and announces nothing, for a second Tap beside a running one. |
 | `WBS_LOG_FILE` | per OS | The log file. The saved settings of the modules (`*.json`) are beside it. |
 | `WBS_SHM_BASE` | `/dev/shm/mxl` (Linux), temp folder `mxl` (others) | The MXL ring root. |
-| `WBS_RINGS_EAGER` | `0` | `1` makes every MXL ring at the start, not when it is first wanted (for external MXL readers that expect all flows on disk). The `racks` mode does not need it any more: a reader asks the writer's process for the ring (`WBS_RINGS_LISTED`, docs/PROCESSES.md). |
+| `WBS_RINGS_EAGER` | `0` | `1` makes every MXL ring at the start, not when it is first wanted (for external MXL readers that expect all flows on disk). The `buckets` mode does not need it any more: a reader asks the writer's process for the ring (`WBS_RINGS_LISTED`, docs/PROCESSES.md). |
 | `WBS_MXL_IP` | the host's first IPv4 | The address written in the SDPs and used for multicast. |
 | `WBS_TAP_REPO` | none | The Tap checkout, where `apps/cbc` finds the lab compose file first. |
 

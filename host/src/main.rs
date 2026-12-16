@@ -235,7 +235,7 @@ fn main() {
         wbs_plugin::boot_all();
         wbs_common::spawn_named("log-summary", wbs_log::client_summary_loop);
         let names: Vec<&str> = wbs_plugin::plugins().iter().map(|p| p.name()).collect();
-        wbs_log::info("start", &format!("rack {r} (pid {}): plugins: {}", std::process::id(), names.join(" ")));
+        wbs_log::info("start", &format!("bucket {r} (pid {}): plugins: {}", std::process::id(), names.join(" ")));
         wbs_common::demand::enable();
         racks::child::serve(r);
         services::patchbay().abandon_ship();
@@ -246,7 +246,7 @@ fn main() {
     wbs_common::spawn_named("log-summary", wbs_log::client_summary_loop);
     let names: Vec<&str> = wbs_plugin::plugins().iter().map(|p| p.name()).collect();
     if racks::is_supervisor() {
-        wbs_log::info("start", &format!("supervisor (pid {}): one process for each rack: {}", std::process::id(), racks::plan::racks().join(" ")));
+        wbs_log::info("start", &format!("supervisor (pid {}): one process for each bucket: {}", std::process::id(), racks::plan::racks().join(" ")));
     } else {
         wbs_log::info("start", &format!("plugins: {}", names.join(" ")));
     }

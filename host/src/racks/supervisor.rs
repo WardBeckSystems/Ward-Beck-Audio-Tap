@@ -125,7 +125,7 @@ pub fn stop_proc(rack: &str, mut p: Proc) -> String {
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-    wbs_log::warn("processes", &format!("rack {rack}: pid {} still running 5 s after the stop: killed", p.pid));
+    wbs_log::warn("processes", &format!("bucket {rack}: pid {} still running 5 s after the stop: killed", p.pid));
     p.kill();
     "killed".into()
 }
@@ -371,7 +371,7 @@ pub fn spawn(rack: &'static str) -> Result<(), String> {
     procs().lock().unwrap_or_else(|e| e.into_inner()).insert(rack, p);
     // The ready line may have come before the table knew the pid (a quick child).
     apply_ready(rack, pid);
-    wbs_log::info("processes", &format!("rack {rack}: started, pid {pid}"));
+    wbs_log::info("processes", &format!("bucket {rack}: started, pid {pid}"));
     Ok(())
 }
 
@@ -416,7 +416,7 @@ pub fn ready(rack: &'static str, pid: u32, port: u16) {
     let n = plugins.len();
     let r = Ready { port, plugins, services, version: cat["version"].as_str().unwrap_or("").to_string(), binary: cat["binary"].as_u64().unwrap_or(0) };
     readies().lock().unwrap_or_else(|e| e.into_inner()).insert(pid, r);
-    wbs_log::info("processes", &format!("rack {rack}: ready, pid {pid}, port {port}, {n} plugins"));
+    wbs_log::info("processes", &format!("bucket {rack}: ready, pid {pid}, port {port}, {n} plugins"));
     apply_ready(rack, pid);
 }
 
@@ -520,7 +520,7 @@ static WANTED: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
 /// Why: Ward-Beck-Audio-Tap#38: the intercom endpoints with nothing routed to them have no process; COMS wants one
 /// when it gets a receiver.
 pub fn wake(rack: &str) -> Result<bool, String> {
-    let Some(p) = super::plan::find(rack) else { return Err(format!("no rack {rack}")) };
+    let Some(p) = super::plan::find(rack) else { return Err(format!("no bucket {rack}")) };
     let rack: &'static str = p.name;
     if !super::plan::is_lazy(rack) {
         return Ok(false);
@@ -534,7 +534,7 @@ pub fn wake(rack: &str) -> Result<bool, String> {
         return Ok(false);
     }
     WANTED.lock().unwrap_or_else(|e| e.into_inner()).push(rack);
-    wbs_log::info("processes", &format!("rack {rack}: wanted, starts (lazy)"));
+    wbs_log::info("processes", &format!("bucket {rack}: wanted, starts (lazy)"));
     Ok(true)
 }
 
@@ -583,7 +583,7 @@ fn boot(adopted: &[&'static str], due: &mut HashMap<&'static str, Instant>) {
             match spawn(rack) {
                 Ok(()) => started.push(rack),
                 Err(e) => {
-                    wbs_log::error("processes", &format!("rack {rack}: cannot start: {e}"));
+                    wbs_log::error("processes", &format!("bucket {rack}: cannot start: {e}"));
                     due.insert(rack, Instant::now() + backoff(0));
                 }
             }
@@ -635,7 +635,7 @@ fn monitor() {
                 r.restarts += 1;
                 r.last_exit = Some((why.clone(), wbs_common::now_f64()));
             });
-            wbs_log::warn("processes", &format!("rack {rack}: stopped ({why}) after {:.1} s; start again in {:.1} s", up.as_secs_f64(), wait.as_secs_f64()));
+            wbs_log::warn("processes", &format!("bucket {rack}: stopped ({why}) after {:.1} s; start again in {:.1} s", up.as_secs_f64(), wait.as_secs_f64()));
             due.insert(rack, Instant::now() + wait);
         }
         // A rolling upgrade goes one step (roll.rs).
@@ -647,7 +647,7 @@ fn monitor() {
                 continue;
             }
             if let Err(e) = spawn(rack) {
-                wbs_log::error("processes", &format!("rack {rack}: wanted, cannot start: {e}"));
+                wbs_log::error("processes", &format!("bucket {rack}: wanted, cannot start: {e}"));
                 due.insert(rack, now + backoff(0));
             }
         }
@@ -655,7 +655,7 @@ fn monitor() {
         for rack in start {
             due.remove(rack);
             if let Err(e) = spawn(rack) {
-                wbs_log::error("processes", &format!("rack {rack}: cannot start again: {e}"));
+                wbs_log::error("processes", &format!("bucket {rack}: cannot start again: {e}"));
                 due.insert(rack, now + backoff(quick.get(rack).copied().unwrap_or(0)));
             }
         }
@@ -710,7 +710,7 @@ pub fn stop_all() {
     }
     for (rack, pr) in p.iter_mut() {
         if !ended.contains(rack) {
-            wbs_log::warn("processes", &format!("rack {rack}: still running 5 s after the stop: killed"));
+            wbs_log::warn("processes", &format!("bucket {rack}: still running 5 s after the stop: killed"));
             pr.kill();
         }
     }

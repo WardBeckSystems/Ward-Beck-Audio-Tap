@@ -498,8 +498,8 @@ pub fn pulse() {
         }
         if now_held != held {
             match &now_held {
-                Some(h) => wbs_log::info("processes", &format!("all racks awake: held by {h}")),
-                None => wbs_log::info("processes", "no rack holds the Tap awake"),
+                Some(h) => wbs_log::info("processes", &format!("all buckets awake: held by {h}")),
+                None => wbs_log::info("processes", "no bucket holds the Tap awake"),
             }
         }
         held = now_held;

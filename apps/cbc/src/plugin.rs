@@ -190,7 +190,7 @@ mod tests {
 
     /// Tells if GET `path` gives the page. Why: the route tests use it.
     fn html(path: &str) -> bool {
-        matches!(Cbc.get(path, ""), Some(Ok(Reply::Html(h))) if h.contains("<title>The TAP's Rack · Ward-Beck Audio Tap</title>"))
+        matches!(Cbc.get(path, ""), Some(Ok(Reply::Html(h))) if h.contains("<title>The TAP's Bucket · Ward-Beck Audio Tap</title>"))
     }
 
     /// Checks the page paths, and that other paths do not give the page.
