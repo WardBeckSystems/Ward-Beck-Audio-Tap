@@ -4168,6 +4168,7 @@ dependencies = [
  "wbs-bluetooth",
  "wbs-bpm",
  "wbs-browser",
+ "wbs-c303",
  "wbs-captions",
  "wbs-carts",
  "wbs-cbc",
@@ -4435,19 +4436,30 @@ dependencies = [
 ]
 
 [[package]]
-name = "wbs-captions"
+name = "wbs-c303"
 version = "26.12.12"
 dependencies = [
- "candle-core",
- "candle-nn",
- "candle-transformers",
- "libc",
- "rayon",
  "schemars",
  "serde",
  "serde_json",
- "sha2 0.10.9",
- "tokenizers 0.22.2",
+ "wbs-anc-wire",
+ "wbs-common",
+ "wbs-log",
+ "wbs-net",
+ "wbs-plugin",
+ "wbs-plugin-build",
+ "wbs-rackio",
+ "wbs-sdp",
+ "wbs-speech",
+]
+
+[[package]]
+name = "wbs-captions"
+version = "26.12.12"
+dependencies = [
+ "schemars",
+ "serde",
+ "serde_json",
  "wbs-anc-wire",
  "wbs-common",
  "wbs-log",
@@ -4457,6 +4469,7 @@ dependencies = [
  "wbs-plugin-build",
  "wbs-rackio",
  "wbs-sdp",
+ "wbs-speech",
 ]
 
 [[package]]
@@ -5384,6 +5397,21 @@ dependencies = [
  "wbs-log",
  "wbs-plugin",
  "wbs-plugin-build",
+]
+
+[[package]]
+name = "wbs-speech"
+version = "26.12.12"
+dependencies = [
+ "candle-core",
+ "candle-nn",
+ "candle-transformers",
+ "libc",
+ "rayon",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokenizers 0.22.2",
+ "wbs-log",
 ]
 
 [[package]]

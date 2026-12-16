@@ -194,3 +194,6 @@
 	path = OBS
 	url = https://github.com/WardBeckSystems/Ward-Beck-OBS-Plugin.git
 	branch = main
+[submodule "modules/Captioner.WBSps.ca"]
+	path = modules/Captioner.WBSps.ca
+	url = https://github.com/WardBeckSystems/Captioner.WBSps.ca.git

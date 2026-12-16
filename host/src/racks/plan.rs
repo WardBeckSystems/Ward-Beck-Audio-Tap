@@ -69,12 +69,12 @@ pub fn slot(rack: &str) -> Option<u32> {
     PLAN.iter().position(|p| p.name == rack).map(|i| i as u32 + 1)
 }
 
-/// Gives the PID that the process in `slot` aims at in the generation `gen` of the processes: 444000 + 100 × (gen mod
-/// 10) + slot. Generation 0 is the first start; each rolling upgrade is the next (roll.rs).
+/// Gives the PID that the process in `slot` aims at in the generation `gen` of the processes: 444000 + 200 × (gen mod
+/// 5) + slot. Generation 0 is the first start; each rolling upgrade is the next (roll.rs).
 /// Why: during a rolling upgrade the old process still holds its PID while its new one starts, so the new one takes
-/// the same slot in the next hundred: every PID stays 444nnn (user, 2026-12-13: "start all the processes with 444").
+/// the same slot in the next two hundred: every PID stays 444nnn (user, 2026-12-13: "start all the processes with 444").
 pub fn pid_for(slot: u32, gen: u32) -> u32 {
-    PID_BASE + 100 * (gen % 10) + slot
+    PID_BASE + 200 * (gen % 5) + slot
 }
 
 /// Tells if a rolling upgrade stops `rack` before its new process starts (racks.toml `stop_first`). Why: roll.rs.
@@ -162,12 +162,12 @@ mod tests {
         assert_eq!(slot(PLAN[0].name), Some(1));
         assert_eq!(slot(PLAN[PLAN.len() - 1].name), Some(PLAN.len() as u32));
         assert!(PID_BASE + PLAN.len() as u32 <= 444_999);
-        // Each generation in its own hundred, every PID 444nnn, and a slot never runs into the next hundred.
-        assert!(PLAN.len() < 100);
+        // Each generation in its own two hundred, every PID 444nnn, and a slot never runs into the next two hundred.
+        assert!(PLAN.len() < 200);
         assert_eq!(pid_for(1, 0), 444_001);
-        assert_eq!(pid_for(3, 1), 444_103);
-        assert_eq!(pid_for(PLAN.len() as u32, 9), 444_900 + PLAN.len() as u32);
-        assert_eq!(pid_for(5, 10), pid_for(5, 0));
+        assert_eq!(pid_for(3, 1), 444_203);
+        assert_eq!(pid_for(PLAN.len() as u32, 4), 444_800 + PLAN.len() as u32);
+        assert_eq!(pid_for(5, 5), pid_for(5, 0));
         assert!(stops_first("engine"), "the engine holds the rings: it stops first");
     }
 
@@ -183,6 +183,7 @@ mod tests {
         }
         assert!(!LAZY.contains(&"coms") && !LAZY.contains(&MASTER) && !LAZY.contains(&"engine"));
         assert_eq!(worker_rack("wbs-coms", "stn", 3), Some("turret-3"));
+        assert_eq!(worker_rack("wbs-c303", "stn", 3), Some("cc-turret-3"));
         assert_eq!(worker_rack("wbs-coms", "pnl", 8), Some("panel-8"));
         assert_eq!(worker_rack("wbs-coms", "stn", 9), None);
         assert_eq!(worker_rack("wbs-faders", "stn", 1), None);

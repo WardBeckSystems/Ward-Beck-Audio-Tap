@@ -35,7 +35,7 @@ stop_first = ["engine", "patchbay", "hardware", "discovery", "bluetooth", "strea
 # restarted as any other. WBS_LAZY_RACKS=0 starts them all at boot as before.
 # Why: 24 intercom endpoints ran with nothing routed to them (Ward-Beck-Audio-Tap#38). A plugin process cannot be
 # lazy: the supervisor routes the pages by the catalogue that a running process gives.
-lazy = ["turret", "panel", "line"]
+lazy = ["turret", "panel", "line", "cc-turret", "cc-panel", "cc-line"]
 
 # ENGINE: the MXL engine and the official MXL SDK reader, the receivers, the inserts, the GStreamer pipes and the AES67
 # transmitters. Why one process: they hand audio by pointer. The receivers run each insert in place on their audio
@@ -130,3 +130,10 @@ captions = ["wbs-captions"]
 # LOGIC ▸ TOUCH PANEL BUILDER (Touch-Panel-Builder.WBSps.ca). Appended, so that the PID slots of the processes above
 # stay as they were.
 touchpanel = ["wbs-touchpanel"]
+# INTERCOM: the C303 Captioning Modules (Captioner.WBSps.ca), one for each turret, panel and line, each its own process
+# with its own Whisper (user, 2026-12-16: "each whisper module should be independent"). `c303` has the API; a worker
+# starts when its talker first talks (`lazy`). Appended, so that the PID slots of the processes above stay as they were.
+c303 = ["wbs-c303"]
+cc-turret = { crate = "wbs-c303", worker = "stn", count = 8 }
+cc-panel = { crate = "wbs-c303", worker = "pnl", count = 8 }
+cc-line = { crate = "wbs-c303", worker = "line", count = 8 }

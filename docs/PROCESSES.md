@@ -81,7 +81,7 @@ only the plugins of the process. A crate that no line names goes into the first 
 `turret = { crate = "wbs-coms", worker = "stn", count = 8 }` makes the worker processes `turret-1` … `turret-8`: each
 runs one worker of the crate and no routes.
 
-`lazy = ["turret", "panel", "line"]` makes those worker processes start on their first want, not at boot
+`lazy = ["turret", "panel", "line", "cc-turret", "cc-panel", "cc-line"]` makes those worker processes start on their first want, not at boot
 (Ward-Beck-Audio-Tap#38): the plugin that owns them calls `wbs_plugin::process::wake_worker(crate, kind, n)`, the
 child asks the supervisor (`GET /__rack/wake?rack=turret-3`), and the supervisor's monitor starts it within 200 ms.
 COMS wants an endpoint once it has a receiver or a WebRTC backup leg (endpoint.rs `wake_split`). From then on it runs
@@ -110,13 +110,14 @@ Why a file beside `Cargo.toml`: a module goes in or out in one place, and the ho
 | browser, bluetooth, ndi | The page's audio in and out, Bluetooth, NDI |
 | dist, anc | DISTRIBUTION, ANC |
 | captions | the ACC-40 closed captioner of the ANC rack (speech to text, low priority) |
+| c303, cc-turret-1 … 8, cc-panel-1 … 8, cc-line-1 … 8 | INTERCOM: the C303 Captioning Modules. `c303` has `/api/c303`; each other one is one C303 with its own Whisper, started when its talker first talks |
 | statebase (master) | STATEBASE + the parameter registry, its change log (REWINDLE), `/api/plugins` |
 | logic, streamdeck, touchpanel, midi, rpc | CONTROL: LOGIC, STREAM DECK, TOUCH PANEL BUILDER, MIDI, RPC |
 | is04, is05, is07 (tally), is12, bcp008, st2138, snmp, ember | One for each NMOS spec and each protocol; `is07` holds the tally store |
 | computer, diagnostics, explorer, siteupdate | CM444 COMPUTER, diagnostics + `/api/log`, the MXL explorer, the site update |
 | spectrolith | The spectrolith (an install option): `/api/spectrolith`; when installed, its worker `ward-beck-spectrolith` (the meters and spectra of every flow on the GPU, [GPU.md](GPU.md) §5.6) is this process's child |
 
-That is 77 children and the supervisor: 78 processes (79 with the spectrolith's worker). The plan order gives each its PID slot (§3).
+With the 25 of the C303s that is 103 children and the supervisor (one more with the spectrolith's worker); the 24 C303s and the 24 intercom endpoints run only when wanted. The plan order gives each its PID slot (§3).
 
 **What still shares a process, and why:** only `engine`. Its six plugins hand audio to each other by pointer, many
 times each second: the receivers run each insert in place on their audio (`Inserts::process`), a GStreamer pipe is a
@@ -265,8 +266,8 @@ Code: `host/src/racks/roll.rs`. Test: `host/tests/racks.rs` `rolling_upgrade_one
   the same listening socket (`WBS_LISTEN_FD`), and each child handed over with its pid, port, life line and stdout
   (`WBS_ADOPT`), the shared secret, the PID generation and the roll's log. The children go on. Why: the port 8467 never
   closes; the test asks two APIs every 100 ms through the whole roll and every answer must come.
-- **PIDs.** Each roll is the next generation: the new process of slot n aims at 444000 + 100 × gen + n (444101 … in
-  the first roll, back to 444001 after ten). Why: the old process still holds its PID while its new one starts.
+- **PIDs.** Each roll is the next generation: the new process of slot n aims at 444000 + 200 × gen + n (444201 … in
+  the first roll, back to 444001 after five). Why: the old process still holds its PID while its new one starts.
 - **What shows.** `GET /api/processes`: `version` and `binary` (the file's inode) of each process and of the
   supervisor, `rolling` while a stop-first process is replaced, and `roll`: `state`, `why`, `gen`, `current` (name,
   old and new pid), `left`, and `steps` (each with its mode, pids, start, end, ok, note). The log has one `roll` line

@@ -175,7 +175,7 @@ fn every_process_named_restart_alone_and_stop() {
     let names = plan_names();
     assert!(names.len() >= 60, "the plan has {} processes", names.len());
     // The intercom endpoints are lazy (racks.toml `lazy`, #38): no process until COMS wants one.
-    let lazy = |n: &str| ["turret-", "panel-", "line-"].iter().any(|k| n.starts_with(k));
+    let lazy = |n: &str| ["turret-", "panel-", "line-", "cc-"].iter().any(|k| n.starts_with(k));
 
     // Every process of the plan is up, each in its own process, but the lazy ones: asleep, with no process.
     let p = wait(240, || {
@@ -422,9 +422,9 @@ fn rolling_upgrade_one_at_a_time() {
         assert!(a + 0.001 >= end, "step {} started before the one before ended", s["name"]);
         end = b;
     }
-    // The next generation of PIDs: 444100 + slot.
+    // The next generation of PIDs: 444200 + slot.
     for (i, r) in done["racks"].as_array().unwrap().iter().enumerate() {
-        assert_eq!(r["pid_slot"].as_u64(), Some(444_101 + i as u64), "slot of {}", r["name"]);
+        assert_eq!(r["pid_slot"].as_u64(), Some(444_201 + i as u64), "slot of {}", r["name"]);
         assert_eq!(r["binary"].as_u64(), Some(new_ino), "{} reports the new binary", r["name"]);
     }
     assert_eq!(done["roll"]["gen"], 1);
