@@ -223,6 +223,7 @@ impl Plugin for Patchbay {
         tap::full_restart();
         wbs_common::spawn_named("patch-meters", tap::meter_reader_loop);
         wbs_common::spawn_named("patch-watchdog", tap::client_watchdog_loop);
+        wbs_common::spawn_named("patch-outcards", crate::outcards::worker);
     }
 
     /// Answers the patchbay's GETs: /api/status, /api/version, /api/bitbuddy and /api/test_tone. Others: None.
@@ -233,6 +234,7 @@ impl Plugin for Patchbay {
             "/api/status" => json_reply(&status_payload(wbs_plugin::reply::qs_list(query, "fields").as_deref())),
             // Fast (not the whole /api/status): the XTM compares its own build with the site that this Tap carries.
             "/api/version" => json_reply(&version_payload()),
+            "/api/soundcards" => json_reply(&crate::outcards::status()),
             "/api/bitbuddy" => {
                 let _g = state_lock();
                 // The test tone is in the reply too, so one generator poll of a page sees both.

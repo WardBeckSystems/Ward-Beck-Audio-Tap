@@ -12,21 +12,25 @@ pub const HW2: &str = "wbs_hw2";
 /// The WBS sinks: (name, description, short name). The patchbay makes them in this order.
 ///
 /// Why: the sound menu of the desktop then shows the signal path. Apps play into "To Tap". The TAP sends HW 1 / HW 2
-/// to the sound cards. The internal buses are last.
+/// to the sound cards. The internal buses are last. Each name is short and starts with WBS (user, 2026-12-16: "all
+/// virtual sound cards should be WBS not Ward-Beck", "shorter"). The XTM finds "HW 1 (Speakers)" and "HW 2 (Cue/HP)".
 pub const WBS_SINKS: [(&str, &str, &str); 6] = [
-    ("wbs_input_bus", "Ward-Beck TAP: To Tap (apps play here)", "To Tap"),
-    ("wbs_hw1", "Ward-Beck TAP: HW 1 (Speakers)", "TAP HW 1 Speakers"),
-    ("wbs_hw2", "Ward-Beck TAP: HW 2 (Cue/HP)", "TAP HW 2 Cue/HP"),
-    ("wbs_insert_bus", "Ward-Beck TAP: internal Insert (not for apps)", "TAP internal Insert"),
-    ("wbs_meter_tap", "Ward-Beck TAP: internal Meter Tap (not for apps)", "TAP internal Meter Tap"),
-    ("wbs_test_point", "Ward-Beck TAP: internal Test Point (not for apps)", "TAP internal Test Point"),
+    ("wbs_input_bus", "WBS TAP IN", "To Tap"),
+    ("wbs_hw1", "WBS HW 1 (Speakers)", "WBS HW 1 Speakers"),
+    ("wbs_hw2", "WBS HW 2 (Cue/HP)", "WBS HW 2 Cue/HP"),
+    ("wbs_insert_bus", "WBS internal Insert", "WBS internal Insert"),
+    ("wbs_meter_tap", "WBS internal Meter", "WBS internal Meter"),
+    ("wbs_test_point", "WBS internal Test Point", "WBS internal Test Point"),
 ];
 
 /// The buses of the TAP that are not for apps ("internal" in their names). They are never the default output of the
 /// desktop, and the TAP never keeps one as the picked output.
 ///
 /// Why: found 2026-12-11: the default output had moved to wbs_insert_bus, and the TAP kept it across restarts.
-pub const INTERNAL_SINKS: [&str; 3] = ["wbs_insert_bus", "wbs_meter_tap", "wbs_test_point"];
+pub const INTERNAL_SINKS: [&str; 4] = ["wbs_insert_bus", "wbs_meter_tap", "wbs_test_point", OUT_CARD];
+
+/// The card that carries MASTER, the SUBs and the AUXes to the named sound card inputs (wbs-patchbay outcards.rs).
+pub const OUT_CARD: &str = "wbs_out_card";
 
 /// Tells if `sink` is one of the internal buses of the TAP (not for apps). Why: the output pick must skip them.
 pub fn is_internal_sink(sink: &str) -> bool {

@@ -242,6 +242,8 @@ pub fn aoip_sources(aoip: &Value) -> Vec<Value> {
 pub fn list_sources() -> Vec<Value> {
     let (code, out, _) = run_cmd(&["pactl", "list", "sources"]);
     let mut sources = if code == 0 { parse_pactl_sources(&out) } else { Vec::new() };
+    // The named outputs (outcards.rs) are for other apps: a meter that records one would start its player for nothing.
+    sources.retain(|s| !sget(s, "name").and_then(|n| n.as_str()).is_some_and(|n| n.starts_with(crate::outcards::PREFIX)));
 
     let nodes = {
         let _g = state_lock();

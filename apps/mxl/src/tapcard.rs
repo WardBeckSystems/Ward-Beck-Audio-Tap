@@ -38,7 +38,7 @@ pub fn ensure_sink() {
                 format!("sink_name={SINK}"),
                 format!("channels={CHANNELS}"),
                 format!("channel_map={}", aux_map()),
-                "sink_properties='device.description=\"Ward-Beck TAP: TAP CARD 16 (ALSA wbs_tap)\" node.nick=\"TAP CARD 16\" priority.session=0 priority.driver=0'".to_string(),
+                "sink_properties='device.description=\"WBS TAP CARD 16\" node.nick=\"WBS TAP CARD 16\" priority.session=0 priority.driver=0'".to_string(),
             ])
             .stdout(Stdio::null())
             .stderr(Stdio::null())

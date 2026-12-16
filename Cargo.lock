@@ -5159,6 +5159,7 @@ dependencies = [
  "wbs-plugin",
  "wbs-plugin-build",
  "wbs-pyshim",
+ "wbs-rackio",
  "wbs-sys",
 ]
 

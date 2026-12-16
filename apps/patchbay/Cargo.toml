@@ -14,6 +14,8 @@ wbs-log.workspace = true
 wbs-plugin.workspace = true
 wbs-pyshim.workspace = true
 wbs-generators.workspace = true
+# the named outputs read the buses of the faders (src/outcards.rs)
+wbs-rackio.workspace = true
 
 [build-dependencies]
 wbs-plugin-build.workspace = true

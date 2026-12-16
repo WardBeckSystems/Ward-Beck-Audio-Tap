@@ -33,6 +33,7 @@ pub use plugin::plug;
 
 mod bitbuddy;
 mod meters;
+mod outcards;
 mod routes;
 mod sources;
 mod tone;

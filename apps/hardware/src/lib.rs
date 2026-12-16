@@ -92,13 +92,13 @@ pub fn status() -> Value {
             })
         })
         .collect();
-    // The rows: the two outputs of the Tap to hardware ("Ward-Beck TAP: HW 1 (Speakers)" -> tag "HW 1", label
+    // The rows: the two outputs of the Tap to hardware ("WBS HW 1 (Speakers)" -> tag "HW 1", label
     // "Speakers"), then the hardware inputs.
     let mut sources: Vec<Value> = wbs_plugin::buses::WBS_SINKS
         .iter()
         .filter(|(bus, ..)| *bus == wbs_plugin::buses::HW1 || *bus == wbs_plugin::buses::HW2)
         .map(|(bus, desc, _)| {
-            let after = desc.split_once(": ").map_or(*desc, |x| x.1);
+            let after = desc.strip_prefix("WBS ").unwrap_or(desc);
             let (tag, label) = after.split_once(" (").unwrap_or((after, ""));
             json!({"name": format!("{bus}.monitor"), "tag": tag, "label": label.trim_end_matches(')'), "kind": "out"})
         })
@@ -206,7 +206,7 @@ fn tap_rows() -> Vec<wbs_plugin::Device> {
             let src = format!("{bus}.monitor");
             wbs_plugin::Device {
                 id: bus.to_string(),
-                label: nick.trim_start_matches("TAP ").to_string(),
+                label: nick.trim_start_matches("WBS ").to_string(),
                 kind: "hardware-output".into(),
                 on: true,
                 writes: Vec::new(),
