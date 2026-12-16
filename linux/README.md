@@ -14,7 +14,7 @@ bash install.sh        # installs ~/.local/bin/ward-beck-audio-tap and a systemd
 ```
 
 **One list, one question.** After the profile, the installer prints everything it will change and asks once. Nothing is
-installed or written before the answer. Enter = as marked (all but chrony), numbers (`2 5`) = change those lines, `n` = stop.
+installed or written before the answer. Enter = as marked (all but SNMP and chrony), numbers (`2 5`) = change those lines, `n` = stop.
 Only what this computer needs is on the list:
 
 | Name | What it is | Left out |
@@ -25,14 +25,14 @@ Only what this computer needs is on the list:
 | `browsers` | browser policy for the Ward-Beck sites | the browser asks once |
 | `firewall` | the profile's ufw or firewalld rules | the firewall stays as it is; the installer prints the ports |
 | `bridge` | user service `xtm-audio-bridge` | the XTM page asks to share the screen's sound |
-| `snmp` | SNMP in the Tap | no SNMP |
+| `snmp` | **off unless you choose it**: SNMP in the Tap | no SNMP |
 | `site` | the XTM (the `-site` download) | use https://xtm.wbsps.ca |
 | `nvidia` | the NVIDIA image (lab) | no NVIDIA controller |
 | `spectrolith` | the spectrolith worker, listed only with `--spectrolith` | no spectrolith |
 | `chrony` | **off unless you choose it**: it takes the place of the computer's clock service (systemd-timesyncd on Debian and Ubuntu) | the clock service stays, and the Timing tab reads it |
 
-From a script: `bash install.sh --profile full --yes` accepts the list; `--without NAME,NAME` leaves lines out, `--with chrony`
-puts one in. An update starts from your choices (`tap.json`: `"left_out"`, `"snmp"`). With no terminal and no `--yes`, an
+From a script: `bash install.sh --profile full --yes` accepts the list; `--without NAME,NAME` leaves lines out, `--with snmp,chrony`
+puts lines in. An update starts from your choices (`tap.json`: `"left_out"`, `"snmp"`). With no terminal and no `--yes`, an
 update keeps them and a new install stops with exit 2. A rule, policy or package that an earlier install put in stays when its line is
 left out later (`uninstall.sh` removes the rules and the policy); the bridge, SNMP and the XTM do go.
 
@@ -43,7 +43,7 @@ choose by hand; the plain download over a with-site install keeps the site; `uni
 
 **SNMP** is an install option ([SNMP.WBSps.ca](https://github.com/WardBeckSystems/SNMP.WBSps.ca)): MIB receivers (a link, a name, a password: v2c or v3,
 every object walked) and an agent on UDP 161 sending the NMOS IS-12 tree, the IS-07 tallies and the MIBs picked for
-re-transmission. It is a line of the list; `--snmp` / `--no-snmp` choose by hand; an upgrade keeps the choice (`"snmp"` in `tap.json`).
+re-transmission. It is a line of the list, off unless you choose it; `--snmp` / `--no-snmp` choose by hand; an upgrade keeps the choice (`"snmp"` in `tap.json`).
 
 **Profile** ([docs/INSTALL-PROFILES.md](../docs/INSTALL-PROFILES.md) §2): what the Tap may do on the network, and the
 firewall rules (ufw or firewalld) that go with it. A new install asks with a menu, with no default; without a terminal

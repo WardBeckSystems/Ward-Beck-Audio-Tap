@@ -96,13 +96,13 @@ Profile [1-3]: </code></pre>
       <pre><code> [x]  1  gstreamer   program for the GStreamer streams (with winget)
  [x]  2  firewall    Windows Firewall rule of the full profile
  [x]  3  browsers    Chrome and Edge policy: the Ward-Beck sites may reach the Tap
- [x]  4  snmp        SNMP in the Tap: MIB receivers, and an agent on UDP 161
+ [ ]  4  snmp        SNMP in the Tap (off unless you choose it): MIB receivers, and an agent on UDP 161
 Enter = go on as marked, numbers (like: 2 5) = change those lines and go on, n = stop:</code></pre>
-      <p><kbd>Enter</kbd> does all of it. Numbers leave those lines out (<code>3 4</code>). <code>n</code> stops. GStreamer is
+      <p><kbd>Enter</kbd> does everything that is marked <code>[x]</code>. Numbers change their lines: <code>3</code> leaves out the browser policy, <code>4</code> puts SNMP in. <code>n</code> stops. GStreamer is
         not on the list when it is there already. The computer's own clock service is never touched.</p>
       <p>An update shows the list again and starts from your choices. From a script:
-        <code>install.ps1 -Profile full -Yes</code> accepts the list, and <code>-Without firewall,snmp</code> /
-        <code>-With firewall</code> change it. With no console, a new install needs both <code>-Profile</code> and
+        <code>install.ps1 -Profile full -Yes</code> accepts the list (SNMP stays off), and <code>-Without firewall</code> /
+        <code>-With snmp</code> change it. With no console, a new install needs both <code>-Profile</code> and
         <code>-Yes</code>; an update needs neither.</p>
     </li>
     <li>

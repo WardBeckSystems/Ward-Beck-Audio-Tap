@@ -11,7 +11,7 @@
 # installed before; the plain download over a with-site install keeps the site.
 #
 # SNMP (-Snmp / -NoSnmp): MIB receivers, and an agent on UDP 161 sending the IS-12 tree and the tallies (1161 when the
-# Windows SNMP service holds 161). An upgrade keeps the choice ("snmp" in tap.json).
+# Windows SNMP service holds 161). Off unless asked; an upgrade keeps the choice ("snmp" in tap.json).
 #
 # Profile (-Profile listen|local|full): what the Tap may do on the network (docs\INSTALL-PROFILES.md section 2).
 # A new install asks with a menu (no default); without a console -Profile is required (exit 2). An upgrade keeps the
@@ -25,7 +25,7 @@
 # tap.json ("left_out"); an update starts from it. Windows' own clock service is never touched.
 #   -Yes                 no question: accepts the list (for scripts; with -Profile on a new install)
 #   -Without NAME,NAME   leaves lines of the list out
-#   -With NAME,NAME      puts lines in that were left out before
+#   -With NAME,NAME      puts lines in (snmp, or one that was left out before)
 #                        names: gstreamer browsers firewall snmp site
 # With no console and no -Yes, an update keeps the choices made before and a new install stops with exit 2.
 param([switch]$Site, [switch]$NoSite, [switch]$Snmp, [switch]$NoSnmp, [Alias('Profile')][string]$TapProfile,
@@ -122,7 +122,8 @@ $fwText = switch ($profileName) {
 }
 Add-Line 'firewall' $true "Windows Firewall rule of the $profileName profile (administrator; Private and Domain networks): $fwText"
 Add-Line 'browsers' $true 'Chrome and Edge policy: the Ward-Beck sites may reach the Tap on this computer (administrator, registry)'
-Add-Line 'snmp' $(if ($cfg.Contains('snmp')) { [bool]$cfg['snmp'] } else { $true }) 'SNMP in the Tap: MIB receivers, and an agent on UDP 161 sending the IS-12 tree and the tallies'
+# SNMP: an update starts from tap.json; a new install leaves it out unless it is chosen (user, 2026-12-16)
+Add-Line 'snmp' ($cfg.Contains('snmp') -and [bool]$cfg['snmp']) 'SNMP in the Tap (off unless you choose it): MIB receivers, and an agent on UDP 161 sending the IS-12 tree and the tallies'
 if ($gst) { Write-Host 'Already here, not touched: GStreamer' }
 Write-Host 'Nothing is installed or changed yet. This install will do these:'
 foreach ($a in $always) { Write-Host "  -     $a" }

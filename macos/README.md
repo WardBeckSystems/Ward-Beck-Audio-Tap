@@ -11,8 +11,8 @@ bash install.sh        # installs for this user and starts at login (LaunchAgent
 ```
 
 After the profile it prints one list of everything it will change and asks once; nothing is installed before the answer.
-Enter = all, numbers (`2 3`) = leave those lines out, `n` = stop. The lines: `gstreamer` (Homebrew), `firewall`, `browsers`
-(the policy), `snmp`, and `site` in the `-site` download. The Mac's clock service is never touched. From a script:
+Enter = all but SNMP, numbers (`2 3`) = change those lines, `n` = stop. The lines: `gstreamer` (Homebrew), `firewall`, `browsers`
+(the policy), `snmp` (off unless you choose it), and `site` in the `-site` download. The Mac's clock service is never touched. From a script:
 `bash install.sh --profile full --yes`, with `--without NAME,NAME` / `--with NAME`. An update starts from your choices; with no
 terminal and no `--yes` it keeps them, and a new install stops with exit 2.
 

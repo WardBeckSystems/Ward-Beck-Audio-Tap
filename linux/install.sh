@@ -6,7 +6,7 @@
 #   bash install.sh --site      the Tap with the XTM ("Tap with benefits": http://localhost:8467/ is the XTM, offline)
 #   bash install.sh --no-site   the Tap only (a site installed before is removed)
 #   bash install.sh --snmp      with SNMP (MIB receivers, and an agent on UDP 161 sending the IS-12 tree and tallies)
-#   bash install.sh --no-snmp   without it (an upgrade keeps the choice)
+#   bash install.sh --no-snmp   without it (off unless asked; an upgrade keeps the choice)
 #   bash install.sh --spectrolith     with the spectrolith (BS.1770 meters + spectra of every MXL flow, its worker on
 #                                     the GPU; docs/GPU.md §5.6)
 #   bash install.sh --no-spectrolith  without it (off unless asked; an upgrade keeps the choice)
@@ -17,13 +17,13 @@
 #                               profile in tap.json unless --profile is given.
 #   bash install.sh --yes       no question: accepts the list of changes below (for scripts; with --profile on a new install)
 #   bash install.sh --without NAME[,NAME]   leaves lines of the list out
-#   bash install.sh --with NAME[,NAME]      puts lines in (chrony, or one that was left out before)
+#   bash install.sh --with NAME[,NAME]      puts lines in (chrony, snmp, or one that was left out before)
 #                               names: gstreamer caps udev browsers firewall bridge snmp site nvidia spectrolith chrony
 #
 # After the profile, the installer prints one list of everything it will change (packages, services, policy files,
 # firewall rules) and asks one time (install-list.sh): Enter = as marked, numbers = change those lines. Nothing is
 # installed or written before the answer. chrony takes the place of the computer's clock service: off unless chosen,
-# with --yes too. An update starts from the choices made before. With no terminal and no --yes, an update keeps those
+# with --yes too, and so is SNMP on a new install. An update starts from the choices made before. With no terminal and no --yes, an update keeps those
 # choices and a new install stops with exit 2.
 #
 # The site goes to ~/.local/share/ward-beck-audio-tap/site (the binary's ~/.local/bin is no place for it; the Tap
@@ -166,9 +166,10 @@ fi
 if command -v pw-loopback >/dev/null 2>&1; then
   list_add bridge yes "user service xtm-audio-bridge: the computer's sound as an input the XTM page can open"
 fi
-# SNMP (SNMP.WBSps.ca) has its own key "snmp" in tap.json: an update starts from it
+# SNMP (SNMP.WBSps.ca) has its own key "snmp" in tap.json: an update starts from it.
+# A new install leaves it out unless it is chosen (user, 2026-12-16), as the Tap does when the key is not there.
 SNMP_NOW=$(sed -n 's/.*"snmp": *\(true\|false\).*/\1/p' "$TAP_JSON" 2>/dev/null | head -1 || true)
-list_add snmp "$([ "$SNMP_NOW" = false ] && echo no || echo yes)" "SNMP in the Tap: MIB receivers, and an agent on UDP 161 sending the IS-12 tree and the tallies"
+list_add snmp "$([ "$SNMP_NOW" = true ] && echo yes || echo no)" "SNMP in the Tap (off unless you choose it): MIB receivers, and an agent on UDP 161 sending the IS-12 tree and the tallies"
 # The spectrolith (Tap #36) has its own key too, and is on the list only when it was asked for
 SPECTRO_NOW=$(sed -n 's/.*"spectrolith": *\(true\|false\).*/\1/p' "$TAP_JSON" 2>/dev/null | head -1 || true)
 if [ "$SPECTRO_MODE" = yes ] || { [ "$SPECTRO_MODE" = auto ] && [ "$SPECTRO_NOW" = true ]; }; then

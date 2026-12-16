@@ -72,13 +72,13 @@ Profile [1-4]: </code></pre>
  [x]  4  browsers    browser policy: the Ward-Beck sites may reach the Tap
  [x]  5  firewall    firewall rules of the full profile
  [x]  6  bridge      the computer's sound as an input the XTM page can open
- [x]  7  snmp        SNMP in the Tap: MIB receivers, and an agent on UDP 161
+ [ ]  7  snmp        SNMP in the Tap (off unless you choose it): MIB receivers, and an agent on UDP 161
 This computer's clock service (off unless you choose it):
  [ ]  8  chrony      takes the place of the clock service here now
 Enter = go on as marked, numbers (like: 2 5) = change those lines and go on, n = stop:</code></pre>
       <ul>
         <li><kbd>Enter</kbd> does everything that is marked <code>[x]</code>.</li>
-        <li>Numbers change their lines: <code>4 5</code> leaves out the browser policy and the firewall rules, and <code>8</code> puts chrony in.</li>
+        <li>Numbers change their lines: <code>4 5</code> leaves out the browser policy and the firewall rules, <code>7</code> puts SNMP in and <code>8</code> puts chrony in.</li>
         <li><code>n</code> stops. Nothing was installed.</li>
       </ul>
       <p>The list has only what this computer needs: a package that is there already is not on it. <strong>chrony</strong> gives
@@ -88,15 +88,15 @@ Enter = go on as marked, numbers (like: 2 5) = change those lines and go on, n =
         out, the Tap is still installed and meters this computer's sound; the installer says what each missing part means, and
         the Timing tab shows the PTP command to run later.</p>
       <p>An update shows the list again and starts from your choices. From a script:
-        <code>bash install.sh --profile full --yes</code> accepts the list (chrony stays off); <code>--without firewall,snmp</code>
-        leaves lines out and <code>--with chrony</code> puts one in. With no terminal, a new install needs both
+        <code>bash install.sh --profile full --yes</code> accepts the list (SNMP and chrony stay off); <code>--without firewall,udev</code>
+        leaves lines out and <code>--with snmp</code> puts one in. With no terminal, a new install needs both
         <code>--profile</code> and <code>--yes</code>; an update needs neither and keeps your choices.</p>
       <figure>
         <svg viewBox="0 0 640 240" role="img" aria-labelledby="l2">
           <title id="l2">Terminal output of install.sh after the answer: prebuilt binary used, PTP capabilities granted, executable installed, user service installed and started, active at 127.0.0.1 port 8467</title>
           <rect class="term" x="1" y="1" width="638" height="238" rx="8"/>
           <g class="mono" font-size="12.5">
-            <text class="t-ink" x="16" y="26">Left out: chrony</text>
+            <text class="t-ink" x="16" y="26">Left out: snmp chrony</text>
             <text class="t-soft" x="16" y="46">----------------------------------------------------------------</text>
             <text class="t-ink" x="16" y="70">• Using the prebuilt x86_64 binary from this download</text>
             <text class="t-warn" x="16" y="90">[sudo] password for you:</text>

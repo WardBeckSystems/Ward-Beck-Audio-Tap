@@ -26,7 +26,7 @@ is the Tap with the XTM beside it: <http://localhost:8467/> is then the XTM with
 `/tap`. **Each new install asks the profile** (Listen only, Full node, Local only, Lab on Linux), with no default. Then
 it shows **one list of everything it will change** (packages, services, policy files, firewall rules) and asks once: Enter
 = all, numbers = leave those out. Nothing is installed before the answer, and the computer's clock service changes only if
-you choose chrony. Scripts give `--yes` (`-Yes`). The profile table is in [docs/INSTALL-PROFILES.md](docs/INSTALL-PROFILES.md#2-install-profiles);
+you choose chrony; SNMP too is off unless you choose it. Scripts give `--yes` (`-Yes`). The profile table is in [docs/INSTALL-PROFILES.md](docs/INSTALL-PROFILES.md#2-install-profiles);
 `tap.json`, the flags, TEST MODE and every `WBS_*` variable are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ### Developer previews (system audio written, not yet tested)

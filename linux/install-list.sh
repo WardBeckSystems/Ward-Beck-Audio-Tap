@@ -5,7 +5,7 @@
 #
 # The installer adds its lines (list_always, list_add), asks one time (list_ask), then does only the lines that are
 # on (list_on). Nothing is installed or written before list_ask gives 0.
-#   Enter           goes on with the lines as they are marked: all on, the clock service off
+#   Enter           goes on with the lines as they are marked: all on, the clock service and SNMP off
 #   "2 5"           changes those lines: one that is on is left out, one that is off goes in
 #   n, or Ctrl+C    stops; nothing is changed
 # --yes is Enter. With no terminal and no --yes, an update goes on with the choices made before, and a new install

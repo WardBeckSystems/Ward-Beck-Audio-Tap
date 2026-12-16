@@ -6,8 +6,8 @@
 #
 # Each install runs with its own HOME and with a PATH that has only plain file tools and stand-ins: sudo, apt-get,
 # setcap, systemctl, brew, launchctl … only write their arguments to a log. So the test shows, for each answer, what
-# the installer ran and wrote: nothing before the answer or after "n", all but chrony on Enter, each line left out on
-# its number, chrony only when chosen, the choices kept on an update, and no wait without a terminal.
+# the installer ran and wrote: nothing before the answer or after "n", all but chrony and SNMP on Enter, each line left out on
+# its number, chrony and SNMP only when chosen, the choices kept on an update, and no wait without a terminal.
 #
 #   bash host/tests/install-list.sh
 #   BASH_UNDER_TEST=/usr/local/bin/bash bash host/tests/install-list.sh   the installers on another bash (macOS has 3.2)
@@ -101,9 +101,10 @@ ran "the PTP right" "^sudo -n setcap"
 ran "the Stream Deck rule or no rules folder here" "$([ -d /etc/udev/rules.d ] && echo '70-ward-beck-streamdeck' || echo setcap)"
 ran "the browser policy" "/etc/opt/chrome/policies/managed"
 ran "the firewall" "^sudo -n ufw allow .* 9010"
-ran "SNMP's port with it" "^sudo -n ufw allow .* 161"
+not_ran "not SNMP's port" "ufw allow .* 161"
 ran "the audio bridge" "enable xtm-audio-bridge"
-eq "tap.json: SNMP on, nothing left out" "$(json snmp)/$(json left_out)" "true/"
+eq "tap.json: no SNMP, nothing else left out" "$(json snmp)/$(json left_out)" "false/"
+eq "  its line was there, not marked" "$(mark snmp)" " "
 [ -x "$H/.local/bin/ward-beck-audio-tap" ] && pass "the Tap" || bad "no Tap"
 
 echo "Linux: --yes"
@@ -111,6 +112,22 @@ new_home; run lin - --profile full --yes
 eq "installs with no terminal" "$RC" 0
 ran "GStreamer" "^sudo -n apt-get install -y gstreamer"
 not_ran "not chrony" "chrony"
+eq "no SNMP" "$(json snmp)" false
+for how in --snmp --with=snmp; do
+  new_home; run lin - --profile full --yes "$how"
+  eq "$how: SNMP" "$(json snmp)" true
+  ran "  its port" "^sudo -n ufw allow .* 161"
+done
+run lin -
+eq "an update with no terminal: SNMP stays on" "$(json snmp)" true
+run lin - --yes
+eq "an update with --yes: SNMP stays on" "$(json snmp)" true
+run lin "\n"
+eq "an update with Enter: SNMP stays on" "$(json snmp)" true
+run lin "$(line snmp)\n"
+eq "an update with its number: SNMP off" "$(json snmp)" false
+printf '{"profile": "full"}\n' > "$J"; run lin - --yes
+eq "an update of a tap.json with no SNMP in it: off" "$(json snmp)" false
 new_home; run lin - --profile full --yes --with chrony
 ran "--with chrony: chrony" "^sudo -n apt-get install -y chrony"
 run lin - --yes
@@ -118,7 +135,7 @@ not_ran "the next update does not choose chrony again" "chrony"
 
 echo "Linux: numbers"
 new_home; run lin "n\n" --profile full
-all="$(line gstreamer) $(line caps) $(line browsers) $(line firewall) $(line bridge) $(line snmp) $(line udev)"
+all="$(line gstreamer) $(line caps) $(line browsers) $(line firewall) $(line bridge) $(line udev)"
 C=$(line chrony)
 eq "chrony is the last line, and off" "$(mark chrony)/$C" " /$(grep -cE '^ \[.\]' "$TMP/out")"
 run lin "99\nabc\n$all\n" --profile full
@@ -131,9 +148,11 @@ eq "  kept in tap.json" "$(json snmp)/$(json left_out | tr ' ' '\n' | grep -v '^
 new_home; run lin "$C\n" --profile full
 ran "chrony's number puts it in" "^sudo -n apt-get install -y chrony"
 ran "  with the rest" "^sudo -n setcap"
+run lin "n\n" --profile full; new_home; run lin "$(line snmp)\n" --profile full
+eq "SNMP's number puts it in" "$(json snmp)/$(json left_out)" "true/"
 
 echo "Linux: an update keeps the choices"
-new_home; run lin "$(line firewall) $(line snmp)\n" --profile full
+new_home; run lin "$(line firewall)\n" --profile full
 run lin -
 eq "no terminal, no --yes: it goes on" "$RC" 0
 not_ran "  the firewall stays left out" "ufw"
@@ -179,9 +198,9 @@ ran "GStreamer" "^brew install gstreamer"
 ran "the firewall" "^sudo .*socketfilterfw --unblockapp"
 ran "the browser policy" "^sudo defaults write"
 ran "the LaunchAgent" "^launchctl bootstrap"
-eq "tap.json" "$(json profile)/$(json snmp)/$(json left_out)/$(json test_mode)" "full/true//false"
+eq "tap.json" "$(json profile)/$(json snmp)/$(json left_out)/$(json test_mode)" "full/false//false"
 new_home; run mac "n\n" --profile full
-run mac "$(line gstreamer) $(line firewall) $(line browsers) $(line snmp)\n" --profile full
+run mac "$(line gstreamer) $(line firewall) $(line browsers)\n" --profile full
 eq "every line left out: installs" "$RC" 0
 not_ran "  no brew, no sudo" "^(brew|sudo)"
 eq "  kept in tap.json" "$(json snmp)/$(json left_out)" "false/gstreamer firewall browsers"
@@ -193,6 +212,12 @@ run mac - --yes --with firewall
 ran "--with firewall puts it in" "^sudo .*socketfilterfw --unblockapp"
 not_ran "  only that" "defaults write"
 eq "  kept in tap.json" "$(json left_out)" "gstreamer browsers"
+new_home; run mac - --profile full --yes
+eq "--yes: no SNMP" "$(json snmp)" false
+new_home; run mac - --profile full --yes --snmp
+eq "--snmp: SNMP" "$(json snmp)" true
+run mac -
+eq "  an update keeps it" "$(json snmp)" true
 new_home; run mac-site - --profile local --yes
 [ -f "$D/site/index.html" ] && pass "--yes installs the XTM of the -site download" || bad "no site"
 ran "local: the firewall blocks the Tap" "^sudo .*socketfilterfw --blockapp"

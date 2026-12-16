@@ -5,7 +5,7 @@
 
 1. Unzip.
 2. Right-click `install.ps1` › **Run with PowerShell**.
-3. Pick the profile, then answer the one list of everything it will change; nothing is installed before the answer. Enter = all, numbers (`2 3`) = leave those lines out, `n` = stop. The lines: `gstreamer` (winget), `firewall`, `browsers` (the policy), `snmp`, and `site` in the `-site` download. The computer's clock service is never touched.
+3. Pick the profile, then answer the one list of everything it will change; nothing is installed before the answer. Enter = all but SNMP, numbers (`2 3`) = change those lines, `n` = stop. The lines: `gstreamer` (winget), `firewall`, `browsers` (the policy), `snmp` (off unless you choose it), and `site` in the `-site` download. The computer's clock service is never touched.
 4. Accept the one administrator prompt (it comes if `firewall` or `browsers` is on): it sets the Tap's Windows Firewall rule for the profile you picked (Private and Domain networks; none for `local`) and a Chrome / Edge policy so xtm.wbsps.ca and ward-beck.ca may reach the Tap on localhost (Chrome's Local Network Access). Declined or left out, the Tap is installed all the same: Windows Firewall and Chrome each ask once; choose Allow. The Tap is installed for this user only and runs without administrator rights. (GStreamer's own setup may ask too.)
 
 From a script: `install.ps1 -Profile full -Yes`, with `-Without NAME,NAME` / `-With NAME`. An update starts from your choices
