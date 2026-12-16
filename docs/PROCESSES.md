@@ -117,7 +117,7 @@ Why a file beside `Cargo.toml`: a module goes in or out in one place, and the ho
 | computer, diagnostics, explorer, siteupdate | CM444 COMPUTER, diagnostics + `/api/log`, the MXL explorer, the site update |
 | spectrolith | The spectrolith (an install option): `/api/spectrolith`; when installed, its worker `ward-beck-spectrolith` (the meters and spectra of every flow on the GPU, [GPU.md](GPU.md) §5.6) is this process's child |
 
-With the 25 of the C303s that is 103 children and the supervisor (one more with the spectrolith's worker); the 24 C303s and the 24 intercom endpoints run only when wanted. The plan order gives each its PID slot (§3).
+With the 25 of the C303s (2026-12-16) the plan has 108 processes beside the supervisor (one more with the spectrolith's worker); the 24 C303s and the 24 intercom endpoints run only when wanted. The plan order gives each its PID slot (§3).
 
 **What still shares a process, and why:** only `engine`. Its six plugins hand audio to each other by pointer, many
 times each second: the receivers run each insert in place on their audio (`Inserts::process`), a GStreamer pipe is a
