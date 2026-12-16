@@ -75,6 +75,7 @@ pub(crate) fn tick() {
             }
         }
     }
+    panel(&on);
     let now = Instant::now();
     for p in &on {
         for hat in p.tops() {
@@ -168,5 +169,64 @@ pub(crate) fn on_midi(port: &str, bytes: &[u8]) {
             }
             fire(&p, &hat, format!("MIDI {kind} {n} = {v} ch {ch} from {port}"), v as f64);
         }
+    }
+}
+
+/// Tells whether a block of the touch panel is in the JSON `v` of a program. Why: the tick reads the panel only then.
+fn has_panel(v: &Value) -> bool {
+    match v {
+        Value::Object(o) => o.get("type").and_then(Value::as_str).is_some_and(|t| t.starts_with("wbs_panel_") || t == "wbs_when_panel") || o.values().any(has_panel),
+        Value::Array(a) => a.iter().any(has_panel),
+        _ => false,
+    }
+}
+
+/// Reads the touch panel (TOUCH PANEL BUILDER, /api/touchpanel/events): the values, and each press, release and
+/// change since the last tick. It fires the "when touch panel" hats in the order of the events.
+///
+/// Why: the panel gives numbered events, not only values. A button that a hand presses and releases between two ticks
+/// still starts its script. The first read only takes the number, so a press from before the program was on fires nothing.
+fn panel(on: &[Program]) {
+    if !on.iter().any(|p| has_panel(&p.ws)) {
+        state().panel_seq = None;
+        return;
+    }
+    let since = state().panel_seq;
+    let Some(d) = get("/api/touchpanel/events", &since.map(|n| format!("since={n}")).unwrap_or_default()) else { return };
+    {
+        let mut s = state();
+        s.panel_seq = d["seq"].as_u64();
+        s.panel = d["values"].as_object().cloned().unwrap_or_default();
+    }
+    for e in d["events"].as_array().into_iter().flatten() {
+        let (id, what) = (e["id"].as_str().unwrap_or_default(), e["what"].as_str().unwrap_or_default());
+        for p in on {
+            for hat in p.tops() {
+                if panel_hit(&hat, id, what) {
+                    fire(p, &hat, format!("{id} {what} {}", if what == "change" { e["value"].to_string() } else { String::new() }).trim().to_string(), num(&e["value"]));
+                }
+            }
+        }
+    }
+}
+
+/// Tells whether the hat waits for event `what` of control `id`. Why: `panel` and the test use the same rule.
+pub(crate) fn panel_hit(hat: &Value, id: &str, what: &str) -> bool {
+    hat["type"] == "wbs_when_panel" && fs(hat, "CONTROL") == id && fs(hat, "EDGE") == what
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_panel_hat_waits_for_its_own_event() {
+        let hat = json!({"type": "wbs_when_panel", "fields": {"CONTROL": "button-6", "EDGE": "press"}});
+        assert!(panel_hit(&hat, "button-6", "press"));
+        assert!(!panel_hit(&hat, "button-6", "release") && !panel_hit(&hat, "button-60", "press"));
+        // The block is found at any depth: here a value in an IF under another hat.
+        let ws = json!({"blocks": {"blocks": [{"type": "wbs_when_every", "next": {"block": {"type": "controls_if", "inputs": {"IF0": {"block": {"type": "wbs_panel_value"}}}}}}]}});
+        assert!(has_panel(&ws));
+        assert!(!has_panel(&json!({"blocks": {"blocks": [{"type": "wbs_when_midi"}]}})));
     }
 }

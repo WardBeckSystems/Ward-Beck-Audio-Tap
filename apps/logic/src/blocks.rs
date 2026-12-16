@@ -5,7 +5,7 @@
 //! Why a separate file: the interpreter is one job, apart from the events that start a script (events.rs) and the
 //! API (lib.rs). lib.rs and events.rs call `fire`.
 
-use crate::routes::post;
+use crate::routes::{get, post};
 use crate::values::{fnum, fs, input, is07_value, is12_prop, num, pointer, truth};
 use crate::{matches, midi, say, state, Mode, Program};
 use serde_json::{json, Value};
@@ -153,6 +153,12 @@ fn val_of(c: &mut Ctx, b: &Value) -> Result<Value, String> {
             let v = is12_prop(s.is12.get(&href), fnum(b, "OID") as u64, &fs(b, "PROP"));
             s.is12.entry(href).or_insert(Value::Null);
             v
+        }
+        "wbs_panel_value" => {
+            let id = fs(b, "CONTROL");
+            let known = state().panel.get(&id).cloned();
+            // Before the first tick of a program (its "when this program starts" hat) the values are not read yet.
+            known.or_else(|| get("/api/touchpanel/values", "").and_then(|d| d["by"].get(&id).cloned())).unwrap_or(Value::Null)
         }
         "wbs_is07_value" => is07_value(&state(), &fs(b, "SOURCE")),
         "wbs_api_value" => {
@@ -303,6 +309,10 @@ fn run_stack(c: &mut Ctx, mut b: Option<&Value>) -> Result<(), String> {
                     Ok(v) => write(c, format!("POST {path} {body}"), || post(&path, &v)),
                     Err(_) => say(&mut state(), &c.name, &format!("POST {path}: the body is not JSON ({body})"), "error"),
                 }
+            }
+            "wbs_panel_set" => {
+                let (id, v) = (fs(blk, "CONTROL"), val(c, input(blk, "V"))?);
+                write(c, format!("set {id} = {v}"), || post("/api/touchpanel", &json!({"set": {"id": id.as_str(), "value": v}})));
             }
             "wbs_is12_set" => {
                 let v = val(c, input(blk, "V"))?;

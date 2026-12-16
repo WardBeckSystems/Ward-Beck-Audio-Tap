@@ -187,3 +187,6 @@
 [submodule "modules/B-Chain-EQ.WBSps.ca"]
 	path = modules/B-Chain-EQ.WBSps.ca
 	url = https://github.com/WardBeckSystems/B-Chain-EQ.WBSps.ca.git
+[submodule "modules/Touch-Panel-Builder.WBSps.ca"]
+	path = modules/Touch-Panel-Builder.WBSps.ca
+	url = https://github.com/WardBeckSystems/Touch-Panel-Builder.WBSps.ca.git

@@ -4228,6 +4228,7 @@ dependencies = [
  "wbs-tally",
  "wbs-tap-inserts",
  "wbs-timer",
+ "wbs-touchpanel",
  "wbs-venues",
  "wbs-watermark-app",
  "wbs-webrtc",
@@ -5491,6 +5492,16 @@ dependencies = [
  "wbs-generators",
  "wbs-log",
  "wbs-mxl",
+ "wbs-plugin",
+ "wbs-plugin-build",
+]
+
+[[package]]
+name = "wbs-touchpanel"
+version = "26.12.12"
+dependencies = [
+ "serde_json",
+ "wbs-log",
  "wbs-plugin",
  "wbs-plugin-build",
 ]

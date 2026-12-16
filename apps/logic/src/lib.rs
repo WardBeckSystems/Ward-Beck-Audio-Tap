@@ -22,6 +22,8 @@
 //! - wbs_when_is07: an IS-07 sender in the WILD list, or TALLY IN (the one outside source that the IS-07 module
 //!   subscribes to).
 //! - wbs_when_is12: a property of an IS-12 device, read through the IS-12 controller.
+//! - wbs_when_panel: a control of the TOUCH PANEL BUILDER pressed, released or changed. The panel gives numbered
+//!   events, so a short press is never lost.
 //! - wbs_when_api: a value of the Tap's API (a GET path and a JSON pointer), read each 1 s while a program asks.
 //!
 //! Writes: the program's own tallies (the IS-07 sources logic/<program>/<name> on the IS-07 node), a POST to an /api
@@ -147,6 +149,10 @@ struct State {
     is12: HashMap<String, Value>,
     /// The API paths that a running program reads, and their JSON.
     api: HashMap<String, Value>,
+    /// The number of the last touch panel event read. None: the next read only takes the number, and fires nothing.
+    panel_seq: Option<u64>,
+    /// The value of each control of the touch panel, by its id. Read at each tick while a program has a panel block.
+    panel: Map<String, Value>,
     /// The IS-07 senders in the WILD list.
     wild: Value,
     /// The TALLY IN source of the IS-07 module.
@@ -359,6 +365,8 @@ pub fn start() {
                     tick();
                     std::thread::sleep(TICK);
                 } else {
+                    // Presses that came while no program was on must not fire later.
+                    state().panel_seq = None;
                     if listening && !state().learn {
                         midi::quiet();
                         listening = false;

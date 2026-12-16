@@ -28,6 +28,7 @@ members = [
     "modules/ANC.WBSps.ca/rust", "modules/ANC.WBSps.ca/rust/wire", "modules/ANC.WBSps.ca/rust/captions",
     "modules/NDI.WBSps.ca/rust",
     "modules/Stream-Deck.WBSps.ca/rust",
+    "modules/Touch-Panel-Builder.WBSps.ca/rust",
     "modules/RPC.WBSps.ca/rust",
     "modules/Computer.WBSps.ca/rust",
     "modules/Timer.WBSps.ca/rust",
@@ -110,6 +111,7 @@ wbs-anc-wire = { path = "modules/ANC.WBSps.ca/rust/wire" }
 wbs-captions = { path = "modules/ANC.WBSps.ca/rust/captions" }
 wbs-ndi = { path = "modules/NDI.WBSps.ca/rust" }
 wbs-streamdeck = { path = "modules/Stream-Deck.WBSps.ca/rust" }
+wbs-touchpanel = { path = "modules/Touch-Panel-Builder.WBSps.ca/rust" }
 wbs-rpc = { path = "modules/RPC.WBSps.ca/rust" }
 wbs-computer = { path = "modules/Computer.WBSps.ca/rust" }
 wbs-patchbay = { path = "apps/patchbay" }

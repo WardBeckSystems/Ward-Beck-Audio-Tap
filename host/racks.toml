@@ -127,3 +127,6 @@ cinema = ["wbs-cinema"]
 # MOIP ▸ ANC: the ACC-40 closed captioner (ANC.WBSps.ca/rust/captions): speech to text, at a low priority beside the
 # audio. Appended, so that the PID slots of the processes above stay as they were.
 captions = ["wbs-captions"]
+# LOGIC ▸ TOUCH PANEL BUILDER (Touch-Panel-Builder.WBSps.ca). Appended, so that the PID slots of the processes above
+# stay as they were.
+touchpanel = ["wbs-touchpanel"]
