@@ -18,7 +18,7 @@
 #   bash install.sh --yes       no question: accepts the list of changes below (for scripts; with --profile on a new install)
 #   bash install.sh --without NAME[,NAME]   leaves lines of the list out
 #   bash install.sh --with NAME[,NAME]      puts lines in (chrony, snmp, or one that was left out before)
-#                               names: gstreamer caps udev browsers firewall bridge snmp site nvidia spectrolith chrony
+#                               names: gstreamer caps udev browsers firewall bridge obs snmp site nvidia spectrolith chrony
 #
 # After the profile, the installer prints one list of everything it will change (packages, services, policy files,
 # firewall rules) and asks one time (install-list.sh): Enter = as marked, numbers = change those lines. Nothing is
@@ -48,7 +48,7 @@ YES=no
 # shellcheck source-path=SCRIPTDIR
 # shellcheck source=install-list.sh
 . "$HERE/install-list.sh"
-NAMES="gstreamer caps udev browsers firewall bridge snmp site nvidia spectrolith chrony"
+NAMES="gstreamer caps udev browsers firewall bridge obs snmp site nvidia spectrolith chrony"
 # Why: --snmp, --site and --spectrolith are the same choices as --with; their own code below reads these modes.
 # choose <with|without> <names>
 choose() {
@@ -165,6 +165,16 @@ if [ "$FW_KIND" != none ]; then
 fi
 if command -v pw-loopback >/dev/null 2>&1; then
   list_add bridge yes "user service xtm-audio-bridge: the computer's sound as an input the XTM page can open"
+fi
+# WBS TAP for OBS (submodule OBS/): MASTER, SUB 1-8 and AUX 1-4 in OBS Studio, and every OBS sound in the Tap.
+# On the list when this user has OBS, or with --with obs (OBS may come later: the folder waits for it).
+OBS_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/obs-studio"
+OBS_PLUGIN="$OBS_DIR/plugins/wbs-tap"
+OBS_SO="$HERE/wbs-tap-obs-$ARCH.so"
+if [ "$BUILD" = yes ] || [ -f "$OBS_SO" ]; then
+  if command -v obs >/dev/null || [ -d "$OBS_DIR" ] || [[ "$LIST_WITH" == *" obs "* ]]; then
+    list_add obs yes "the OBS Studio plugin WBS TAP: the console's MASTER, SUBs and AUXes in OBS, the OBS sounds in the Tap ($OBS_PLUGIN)"
+  fi
 fi
 # SNMP (SNMP.WBSps.ca) has its own key "snmp" in tap.json: an update starts from it.
 # A new install leaves it out unless it is chosen (user, 2026-12-16), as the Tap does when the key is not there.
@@ -430,6 +440,25 @@ elif command -v pw-loopback >/dev/null 2>&1; then
   echo "✔ XTM audio bridge installed (XTM_Audio_Source, never the default input)"
 else
   echo "  (no pw-loopback: the XTM audio bridge is left out; PipeWire provides it)"
+fi
+
+# 4c. The OBS Studio plugin. Why the new name first, then the rename: an OBS that runs keeps the old file open.
+#     A failure here never stops the Tap's install.
+if list_on obs; then
+  if [ "$BUILD" = yes ]; then
+    OBS_SO="$ROOT/OBS/target/release/libwbs_tap.so"
+    { [ -f "$ROOT/OBS/Cargo.toml" ] || git -C "$ROOT" submodule update --init OBS; } \
+      && cargo build --release --manifest-path "$ROOT/OBS/Cargo.toml" --target-dir "$ROOT/OBS/target" -p wbs-obs || OBS_SO=""
+  fi
+  if [ -n "$OBS_SO" ] && mkdir -p "$OBS_PLUGIN/bin/64bit" && cp "$OBS_SO" "$OBS_PLUGIN/bin/64bit/wbs-tap.so.new" \
+    && mv -f "$OBS_PLUGIN/bin/64bit/wbs-tap.so.new" "$OBS_PLUGIN/bin/64bit/wbs-tap.so"; then
+    echo "✔ OBS plugin installed: in OBS, Sources > + > WBS TAP (start OBS again if it runs)"
+  else
+    echo "• OBS plugin not installed; the Tap works without it"
+  fi
+elif [ -d "$OBS_PLUGIN" ] && [[ " $(list_left_out) " == *" obs "* ]]; then
+  rm -rf "$OBS_PLUGIN"
+  echo "• OBS plugin left out (add it: install again with --with obs)"
 fi
 # The default input back on a real one if the bridge, or one of the Tap's own monitors, holds it (after the bridge's
 # restart has settled: the session manager falls back to its remembered choices for a moment).

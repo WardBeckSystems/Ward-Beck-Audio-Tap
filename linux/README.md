@@ -25,6 +25,7 @@ Only what this computer needs is on the list:
 | `browsers` | browser policy for the Ward-Beck sites | the browser asks once |
 | `firewall` | the profile's ufw or firewalld rules | the firewall stays as it is; the installer prints the ports |
 | `bridge` | user service `xtm-audio-bridge` | the XTM page asks to share the screen's sound |
+| `obs` | the OBS Studio plugin [WBS TAP](https://github.com/WardBeckSystems/Ward-Beck-OBS-Plugin), listed when you have OBS (or `--with obs`): MASTER, SUB 1-8 and AUX 1-4 in OBS, the OBS sounds in the Tap | no WBS TAP source in OBS; the `WBS …` sound cards still work there |
 | `snmp` | **off unless you choose it**: SNMP in the Tap | no SNMP |
 | `site` | the XTM (the `-site` download) | use https://xtm.wbsps.ca |
 | `nvidia` | the NVIDIA image (lab) | no NVIDIA controller |
@@ -34,7 +35,7 @@ Only what this computer needs is on the list:
 From a script: `bash install.sh --profile full --yes` accepts the list; `--without NAME,NAME` leaves lines out, `--with snmp,chrony`
 puts lines in. An update starts from your choices (`tap.json`: `"left_out"`, `"snmp"`). With no terminal and no `--yes`, an
 update keeps them and a new install stops with exit 2. A rule, policy or package that an earlier install put in stays when its line is
-left out later (`uninstall.sh` removes the rules and the policy); the bridge, SNMP and the XTM do go.
+left out later (`uninstall.sh` removes the rules and the policy); the bridge, the OBS plugin, SNMP and the XTM do go.
 
 **With the XTM, offline** ("Tap with benefits"): [ward-beck-audio-tap-linux-site.tar.gz](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-linux-site.tar.gz)
 carries the XTM in `site/`; `install.sh` puts it in `~/.local/share/ward-beck-audio-tap/site` and then

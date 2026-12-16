@@ -76,7 +76,7 @@ jobs:
 
       # Generators/ and PTP/ are path dependencies, modules/ the XTM modules' plugins (workspace members); mxl-hands-on is large and not needed.
       - name: Submodules
-        run: git submodule update --init Generators PTP Watermark modules MXL-SDK
+        run: git submodule update --init Generators PTP Watermark modules MXL-SDK OBS
 
       - name: ALSA headers (LOGIC's MIDI) + libudev (the Stream Deck driver)
         if: runner.os == 'Linux'
@@ -232,13 +232,19 @@ jobs:
         run: |
           mkdir -p dist
           cp target/release/ward-beck-audio-tap "dist/ward-beck-audio-tap-${MATRIX_NAME#linux-}"
+          # the OBS Studio plugin (submodule OBS/), in the same download: install.sh puts it into OBS
+          cargo test --release --manifest-path OBS/Cargo.toml -p wbs-obs-core
+          cargo build --release --manifest-path OBS/Cargo.toml -p wbs-obs
+          cp OBS/target/release/libwbs_tap.so "dist/wbs-tap-obs-${MATRIX_NAME#linux-}.so"
         env:
           MATRIX_NAME: ${{ matrix.name }}
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Linux'
         with:
           name: linux-bin-${{ matrix.name }}
-          path: dist/ward-beck-audio-tap-*
+          path: |
+            dist/ward-beck-audio-tap-*
+            dist/wbs-tap-obs-*
 
       - name: Package (Windows, macOS)
         if: runner.os != 'Linux'
@@ -303,7 +309,7 @@ jobs:
         run: |
           N=ward-beck-audio-tap-linux
           mkdir -p "dist/$N"
-          install -m 755 bins/ward-beck-audio-tap-* "dist/$N/"
+          install -m 755 bins/ward-beck-audio-tap-* bins/wbs-tap-obs-*.so "dist/$N/"
           cp linux/install.sh linux/install-list.sh linux/tap-profile.sh linux/uninstall.sh linux/kit-test.sh linux/ward-beck-audio-tap.service linux/xtm-audio-bridge.service linux/README.md LICENSE "dist/$N/"
           perl .github/scripts/package-manual.pl docs/manual Cargo.toml "dist/$N/manual"
           # The lab profile's CBC stack (Tap #11): install.sh copies lab/ to the data folder, where the Tap finds it.

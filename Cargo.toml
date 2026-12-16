@@ -50,7 +50,7 @@ members = [
 # MXL-SDK: the official MXL SDK (github.com/dmf-mxl/mxl), kept as it is; apps/mxl-sdk uses its Rust bindings.
 # utils/gpu: experimental, with its own lock file (wgpu); see docs/GPU.md. apps/spectrolith/worker: the spectrolith
 # worker (links wgpu), a child process of the spectrolith plugin, with its own lock file (Tap #36).
-exclude = ["PTP", "Generators", "Watermark", "mxl-hands-on", "MXL-SDK", "utils/gpu", "apps/spectrolith/worker"]
+exclude = ["OBS", "PTP", "Generators", "Watermark", "mxl-hands-on", "MXL-SDK", "utils/gpu", "apps/spectrolith/worker"]
 resolver = "2"
 
 [workspace.package]

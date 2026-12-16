@@ -46,6 +46,7 @@ package() {  # package <linux|macos> <name> [site]
   local d="$TMP/$2"
   mkdir -p "$d"
   for f in "$ROOT/$1"/*; do [ -d "$f" ] || cp -L "$f" "$d/"; done
+  for a in x86_64 arm64; do echo plugin > "$d/wbs-tap-obs-$a.so"; done
   for a in "" -x86_64 -arm64; do printf '#!/bin/sh\nexit 0\n' > "$d/ward-beck-audio-tap$a"; chmod +x "$d/ward-beck-audio-tap$a"; done
   [ "${3:-}" = site ] && { mkdir -p "$d/site"; echo xtm > "$d/site/index.html"; }
   return 0
@@ -182,6 +183,20 @@ run lin-site - --yes
 [ -e "$H/.local/share/ward-beck-audio-tap/site" ] && bad "the update put it in" || pass "an update leaves it out too"
 run lin-site - --yes --site
 [ -f "$H/.local/share/ward-beck-audio-tap/site/index.html" ] && pass "--site puts it in" || bad "no site"
+
+echo "Linux: the OBS plugin"
+P=$H/.config/obs-studio/plugins/wbs-tap/bin/64bit/wbs-tap.so
+new_home; run lin - --profile local --yes
+grep -q "  obs  " "$TMP/out" && bad "no OBS: no line" || pass "no OBS: no line"
+[ -e "$P" ] && bad "  and no plugin" || pass "  and no plugin"
+run lin - --yes --with obs
+[ -f "$P" ] && pass "--with obs: installed before OBS is there" || bad "no plugin"
+new_home; mkdir -p "$H/.config/obs-studio"; run lin "\n" --profile local
+[ -f "$P" ] && pass "OBS is here: Enter installs it" || bad "no plugin"
+run lin "$(run lin "n\n"; line obs)\n"
+[ -e "$P" ] && bad "the plugin is left" || pass "its number takes it away"
+run lin - --yes
+eq "  an update leaves it out" "$([ -e "$P" ] && echo there)/$(json left_out)" "/obs"
 
 # --- macOS ------------------------------------------------------------------------------------------------------------
 echo "macOS"

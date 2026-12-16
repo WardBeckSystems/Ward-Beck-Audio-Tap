@@ -71,6 +71,7 @@ rm -f "$SERVICE_DIR/ward-beck-audio-tap.service" "$SERVICE_DIR/ward-beck-audio-t
 # the XTM audio bridge, if the installer put it there
 systemctl --user disable --now xtm-audio-bridge.service 2>/dev/null || true
 rm -f "$SERVICE_DIR/xtm-audio-bridge.service"
+rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/obs-studio/plugins/wbs-tap"   # the OBS Studio plugin
 rm -rf "$DATA_DIR/site" "$DATA_DIR/site.new" "$DATA_DIR/site.prev" "$DATA_DIR/lab" "$SERVICE_DIR/ward-beck-audio-tap.service.d" "$SERVICE_DIR/ward-beck-audio-tab.service.d"
 rmdir "$DATA_DIR" 2>/dev/null || true
 TAP_JSON="${XDG_CONFIG_HOME:-$HOME/.config}/ward-beck-audio-tap/tap.json"

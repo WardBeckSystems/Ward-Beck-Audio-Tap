@@ -12,8 +12,8 @@
 
 # ---- build: the Rust daemon ----
 FROM rust:1-slim-bookworm AS build
-# ALSA headers: LOGIC's MIDI in / out (midir). libudev: the Stream Deck driver (hidapi).
-RUN apt-get update && apt-get install -y --no-install-recommends libasound2-dev libudev-dev pkg-config libclang-dev && rm -rf /var/lib/apt/lists/*
+# g++ and cmake: the Opus codec builds its C library (opus-codec). ALSA headers: LOGIC's MIDI in / out (midir). libudev: the Stream Deck driver (hidapi).
+RUN apt-get update && apt-get install -y --no-install-recommends g++ make cmake libasound2-dev libudev-dev pkg-config libclang-dev && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 # The crate depends on Generators/rust (path dependency, crate wbs-generators),
 # whose license-file is Generators/LICENSE.

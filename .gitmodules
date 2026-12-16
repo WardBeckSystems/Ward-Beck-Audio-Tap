@@ -190,3 +190,7 @@
 [submodule "modules/Touch-Panel-Builder.WBSps.ca"]
 	path = modules/Touch-Panel-Builder.WBSps.ca
 	url = https://github.com/WardBeckSystems/Touch-Panel-Builder.WBSps.ca.git
+[submodule "OBS"]
+	path = OBS
+	url = https://github.com/WardBeckSystems/Ward-Beck-OBS-Plugin.git
+	branch = main

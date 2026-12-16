@@ -170,6 +170,9 @@ that this table does not name. A variable set in the environment wins over `tap.
 | `WBS_HEAP_TRIM_MB` | `64` | Linux (glibc): when malloc holds this many MB of freed memory, the `heap-trim` thread gives it back to the OS (`malloc_trim`, each 10 s); `0` turns it off (Ward-Beck-Audio-Tap#20). |
 | `WBS_CLIENT_TIMEOUT` | `12` | Safety stop: the test tone and Bit Spitter stop when no browser has checked in for this many seconds (`0` disables). Scripts keep a tone alive with `POST /api/heartbeat`. |
 | `WBS_DRY_RUN` | `0` | `1` changes nothing in the live audio graph and announces nothing, for a second Tap beside a running one. |
+| `WBS_LAZY_RACKS` | `1` | `0` starts every worker process at the start, not when it is first wanted (docs/PROCESSES.md). |
+| `WBS_TAP` | `127.0.0.1:8467` | The OBS Studio plugin: the address of the Tap that it asks for a stream. |
+| `WBS_WHISPER`, `WBS_SPEECH` | none | Tests only: the speech model folder and a 16 kHz mono WAV for the caption tests that run by hand. |
 | `WBS_LOG_FILE` | per OS | The log file. The saved settings of the modules (`*.json`) are beside it. |
 | `WBS_SHM_BASE` | `/dev/shm/mxl` (Linux), temp folder `mxl` (others) | The MXL ring root. |
 | `WBS_RINGS_EAGER` | `0` | `1` makes every MXL ring at the start, not when it is first wanted (for external MXL readers that expect all flows on disk). The `buckets` mode does not need it any more: a reader asks the writer's process for the ring (`WBS_RINGS_LISTED`, docs/PROCESSES.md). |
