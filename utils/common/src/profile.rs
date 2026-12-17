@@ -258,10 +258,14 @@ pub fn flag_value<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
     })
 }
 
-/// Gives the path of `tap.json` on this OS (WBS_CONFIG names the file itself). Why: load and save use it.
+/// Gives the path of `tap.json` on this OS (WBS_CONFIG names the file itself; a test has its own, `wbs_log::test_dir`).
+/// Why: load and save use it.
 pub fn config_path() -> PathBuf {
     if let Some(p) = std::env::var_os("WBS_CONFIG").filter(|p| !p.is_empty()) {
         return PathBuf::from(p);
+    }
+    if let Some(d) = wbs_log::test_dir() {
+        return d.join("tap.json");
     }
     let home = || std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
     let dir = if cfg!(target_os = "windows") {
@@ -674,6 +678,16 @@ mod tests {
         std::fs::write(&f, "not json").unwrap();
         assert_eq!(Config::load(&f), Config::default());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A test never opens the live flows, the user's tap.json or the Tap's log and settings (Tap #64).
+    #[test]
+    fn a_test_has_its_own_places() {
+        let d = wbs_log::test_dir().expect("this is a test");
+        assert!(d.starts_with(std::env::temp_dir()) && d.ends_with(std::process::id().to_string()));
+        for (var, p) in [("WBS_CONFIG", config_path()), ("WBS_LOG_FILE", wbs_log::log_path()), ("WBS_SHM_BASE", crate::shm_base().into())] {
+            assert!(std::env::var_os(var).is_some() || p.starts_with(&d), "{var}: {}", p.display());
+        }
     }
 
     #[test]

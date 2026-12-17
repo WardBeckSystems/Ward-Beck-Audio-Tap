@@ -155,7 +155,7 @@ that this table does not name. A variable set in the environment wins over `tap.
 | `WBS_ROLL_GEN` | — | Internal: the PID generation of the processes after a rolling upgrade (444000 + 100 × gen + slot). Never set it by hand. |
 | `WBS_ROLL_LOG` | — | Internal: the log of the rolling upgrade, carried to the supervisor's new image for `/api/processes`. Never set it by hand. |
 | `WBS_RINGS_LISTED` | `0` (`1` in each process of `buckets` mode) | `1`: an unborn MXL flow writes its `flow_def.json` (with `"unborn": true`) at once, without its ring, so a reader in another process lists it and asks its writer for the ring (`/__rack/birth`). Rings on want across the processes (docs/PROCESSES.md). |
-| `WBS_CONFIG` | per OS (above) | The path of `tap.json`. |
+| `WBS_CONFIG` | per OS (above) | The path of `tap.json`. A `cargo test` has its own (`<temp>/wbs-tests/<pid>/`). |
 | `WBS_TEST_MODE` | `tap.json`, else off | `1` / `0`: TEST MODE on or off. |
 | `WBS_SITE` | none | The folder of the XTM that the port serves (the site). |
 | `WBS_XTM_DIR` | none | The old name of `WBS_SITE`. |
@@ -176,8 +176,8 @@ that this table does not name. A variable set in the environment wins over `tap.
 | `WBS_WHISPER` | none | Tests only: the speech model folder for the caption tests that run by hand. |
 | `WBS_SPEECH` | none | Tests only: a 16 kHz mono WAV for the same tests. |
 | `WBS_THREADS` | `4` | Tests only: the number of threads of the speech model in the timing test `how_fast`. |
-| `WBS_LOG_FILE` | per OS | The log file. The saved settings of the modules (`*.json`) are beside it. |
-| `WBS_SHM_BASE` | `/dev/shm/mxl` (Linux), temp folder `mxl` (others) | The MXL ring root. |
+| `WBS_LOG_FILE` | per OS | The log file. The saved settings of the modules (`*.json`) are beside it. A `cargo test` has its own. |
+| `WBS_SHM_BASE` | `/dev/shm/mxl` (Linux), temp folder `mxl` (others) | The MXL ring root. A `cargo test` has its own. A second Tap on the same root does not get a flow that a live Tap writes: the log names the owner's PID. |
 | `WBS_RINGS_EAGER` | `0` | `1` makes every MXL ring at the start, not when it is first wanted (for external MXL readers that expect all flows on disk). The `buckets` mode does not need it any more: a reader asks the writer's process for the ring (`WBS_RINGS_LISTED`, docs/PROCESSES.md). |
 | `WBS_MXL_IP` | the host's first IPv4 | The address written in the SDPs and used for multicast. |
 | `WBS_TAP_REPO` | none | The Tap checkout, where `apps/cbc` finds the lab compose file first. |

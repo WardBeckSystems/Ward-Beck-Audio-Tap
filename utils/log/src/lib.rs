@@ -70,11 +70,48 @@ fn sink() -> &'static Mutex<Sink> {
     })
 }
 
-/// Gives the path of the log file: WBS_LOG_FILE, else the folder of this OS for the logs of a user.
+/// Gives the private folder of this process when it is a test of `cargo test` (or a bench), else None: the program is
+/// in `target/<profile>/deps/`, where only Cargo puts programs. The folders of tests that ended are removed.
+///
+/// Why: a test of any crate asks for the default places: the MXL rings, tap.json, the log and the settings beside it.
+/// Beside a live Tap those are the Tap's own, and a test replaced three of its flows (Ward-Beck-Audio-Tap#64). Cargo
+/// gives a library no sign that it is built for another crate's test, so the place of the program is the sign.
+pub fn test_dir() -> Option<PathBuf> {
+    static D: OnceLock<Option<PathBuf>> = OnceLock::new();
+    D.get_or_init(|| {
+        let exe = std::env::current_exe().ok()?;
+        if exe.parent()?.file_name()? != "deps" {
+            return None;
+        }
+        let all = std::env::temp_dir().join("wbs-tests");
+        let me = std::process::id().to_string();
+        for e in fs::read_dir(&all).into_iter().flatten().flatten() {
+            let name = e.file_name();
+            let ended = if cfg!(target_os = "linux") {
+                name.to_str() == Some(&me) || !std::path::Path::new("/proc").join(&name).exists()
+            } else {
+                e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|t| t.as_secs() > 86_400)
+            };
+            if ended {
+                let _ = fs::remove_dir_all(e.path());
+            }
+        }
+        let dir = all.join(me);
+        let _ = fs::create_dir_all(&dir);
+        Some(dir)
+    })
+    .clone()
+}
+
+/// Gives the path of the log file: WBS_LOG_FILE, else the private folder of a test (`test_dir`), else the folder of this
+/// OS for the logs of a user.
 /// Why: the user and the diagnostics find the log there.
 pub fn log_path() -> PathBuf {
     if let Ok(p) = std::env::var("WBS_LOG_FILE") {
         return PathBuf::from(p);
+    }
+    if let Some(d) = test_dir() {
+        return d.join("tap.log");
     }
     let home = || std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
     if cfg!(windows) {

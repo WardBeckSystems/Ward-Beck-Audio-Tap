@@ -117,6 +117,7 @@ impl MxlFlow {
             return;
         }
         let mut def = self.flow_def();
+        claim::claim(&mut def);
         def["unborn"] = Value::Bool(true);
         if fs::create_dir_all(&self.flow_dir).is_ok() {
             let _ = write_json_file(Path::new(&self.def_path), &def);
@@ -131,7 +132,7 @@ impl MxlFlow {
     }
 
     /// Makes the flow's files and maps now, if it has none (and opens it again if it was closed). A second call
-    /// does nothing more. When shared memory is not available, the flow uses private memory and logs a message.
+    /// does nothing more. A flow that another live Tap writes stays unborn (claim.rs). When shared memory is not available, the flow uses private memory and logs a message.
     ///
     /// Why: a want (a read, a page, a transmitter) calls it, so that only the flows that are used take /dev/shm.
     pub fn birth(&self) {
@@ -140,7 +141,7 @@ impl MxlFlow {
             return;
         }
         let mut maps = self.maps.write().unwrap();
-        if self.born.load(Ordering::Acquire) {
+        if self.born.load(Ordering::Acquire) || !self.may_have_files() {
             return;
         }
         *maps = match self.init_files() {
