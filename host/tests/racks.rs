@@ -372,15 +372,15 @@ fn is12_devices(port: u16) -> Vec<serde_json::Value> {
 
 /// Gives every object of every IS-12 device of the Tap on `port`: "<module> <uuid> <oid> <role>" (not the BCP-008
 /// monitors, which come and go with the streams: they are in blocks of their own), once the list stands
-/// still for 12 s (the parameters of the other processes come after the devices). Why: the handles must be the same too.
+/// still for 30 s (the parameters of the other processes come after the devices). Why: the handles must be the same too.
 fn is12_objects(port: u16, node: u16) -> std::collections::BTreeSet<String> {
     let (mut last, mut since) = (Vec::new(), Instant::now());
-    let list = wait(180, || {
+    let list = wait(300, || {
         let now = is12_devices(port);
         if now != last {
             (last, since) = (now, Instant::now());
         }
-        (!last.is_empty() && since.elapsed() > Duration::from_secs(12)).then(|| last.clone())
+        (!last.is_empty() && since.elapsed() > Duration::from_secs(30)).then(|| last.clone())
     })
     .expect("the IS-12 device list stands still");
     let mut out = std::collections::BTreeSet::new();
@@ -406,6 +406,12 @@ fn is12_gives_the_same_devices_split_or_not() {
     let (tap, port) = start_from(None, false, "racks", node);
     let faders = || is12_devices(port).iter().any(|d| d["module"] == "faders").then_some(());
     assert!(wait(240, faders).is_some(), "the split Tap lists the faders: {:?}", is12_devices(port).iter().map(|d| d["module"].clone()).collect::<Vec<_>>());
+    // Every process that runs must have reported first: on a busy machine the last one comes minutes after the first.
+    let all_up = || {
+        let p = processes(port);
+        p["racks"].as_array()?.iter().all(|r| r["up"] == true || r["asleep"] == true).then_some(())
+    };
+    assert!(wait(240, all_up).is_some(), "all processes up or asleep: {}", processes(port));
     let split = is12_objects(port, node);
 
     // Set and Get of a parameter of another process.
