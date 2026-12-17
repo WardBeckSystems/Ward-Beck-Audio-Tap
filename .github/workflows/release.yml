@@ -33,6 +33,12 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      e2e_runs:
+        description: 10-minute end-to-end audio runs, one after the other (1 to 3; the proof of Tap #48 is 3)
+        type: choice
+        options: ["1", "2", "3"]
+        default: "1"
   # nightly: the 10-minute end-to-end audio run (publishes nothing: only a push publishes)
   schedule:
     - cron: "17 7 * * *"
@@ -158,7 +164,7 @@ jobs:
           echo "--- log ---"; cat smoke/tap.log || true
           exit $ok
 
-      # A web page that is not a Ward-Beck page cannot drive the Tap (host/src/guard.rs): a hostile page in headless
+      # A web page that is not a Ward-Beck page cannot drive the Tap (utils/common/src/guard.rs): a hostile page in headless
       # Chrome POSTs /api/abandon, reads the API, opens the streams; every one refused, the Tap still running.
       - uses: actions/setup-node@v4
         if: matrix.name == 'linux-x86_64'
@@ -173,16 +179,6 @@ jobs:
       - name: Site served offline
         if: matrix.name == 'linux-x86_64'
         run: bash host/tests/site-offline.sh ./target/release/ward-beck-audio-tap
-
-      # One tone end to end (host/tests/e2e-audio.mjs): POD-33 1 kHz flow → AES67 TX (host-only multicast) → network
-      # receiver → M462 insert → level within 0.1 dB of the tone, no dropouts. 60 s on a push / PR; the full 10 minutes
-      # nightly (schedule) and when run by hand (workflow_dispatch).
-      - name: End-to-end audio
-        if: matrix.name == 'linux-x86_64'
-        run: |
-          mkdir -p smoke
-          E2E_REPORT=smoke/e2e-audio.json node host/tests/e2e-audio.mjs ./target/release/ward-beck-audio-tap \
-            --seconds ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '600' || '60' }}
 
       - name: Smoke logs
         if: always()
@@ -264,6 +260,55 @@ jobs:
           name: package-${{ matrix.name }}
           path: dist/*.zip
 
+  # One tone end to end (host/tests/e2e-audio.mjs) on the binary the linux-x86_64 build made: POD-33 1 kHz flow → AES67
+  # TX (host-only multicast) → network receiver → M462 insert → level within 0.1 dB of the tone, no dropouts. 60 s on a
+  # push / PR; the full 10 minutes nightly (schedule) and when run by hand (workflow_dispatch: 1 to 3 in a row).
+  # The test watches the machine beside the Tap (Tap #48). Exit 3 = the builder itself stalled: not measured. Such a run
+  # is made again, up to 3 times; it never counts as passed. Exit 1 = the Tap failed: no second try.
+  # A job of its own: in the build job a failure here left the Linux package without its x86_64 binary.
+  e2e-audio:
+    name: end-to-end audio
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-bin-linux-x86_64
+          path: bins
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: End-to-end audio
+        env:
+          SECONDS_EACH: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '600' || '60' }}
+          RUNS: ${{ inputs.e2e_runs || '1' }}
+        run: |
+          mkdir -p e2e
+          chmod +x bins/ward-beck-audio-tap-x86_64
+          for run in $(seq "$RUNS"); do
+            for try in 1 2 3; do
+              echo "── run $run of $RUNS, try $try: $SECONDS_EACH s"
+              rc=0
+              E2E_REPORT="e2e/run$run-try$try.json" node host/tests/e2e-audio.mjs ./bins/ward-beck-audio-tap-x86_64 --seconds "$SECONDS_EACH" || rc=$?
+              case $rc in
+                0) echo "- run $run, try $try: passed" ;;
+                3) echo "- run $run, try $try: **not measured** (the builder stalled)"; echo "::warning::end-to-end audio run $run, try $try: not measured, the builder stalled" >&2 ;;
+                *) echo "- run $run, try $try: **failed**" ;;
+              esac >> "$GITHUB_STEP_SUMMARY"
+              [ "$rc" = 3 ] || break
+            done
+            if [ "$rc" = 3 ]; then echo "::error::end-to-end audio: not measured in 3 tries, the builder stalled in each"; fi
+            [ "$rc" = 0 ] || exit "$rc"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-audio
+          path: e2e/
+
   # Real audio through the operating system's sound server (host/tests/system-audio.mjs), on the binary the
   # linux-x86_64 build made: a private PipeWire in a namespace of its own; a card in → the Tap's crosspoint → a card
   # out, and a player → the Tap's input bus → HW 1, each level within 0.1 dB, clean, no dropouts; the Tap's test
@@ -307,6 +352,8 @@ jobs:
           path: bins
       - name: Package
         run: |
+          # A package without its x86_64 binary is no package: say so here, not in the jobs that unpack it.
+          test -f bins/ward-beck-audio-tap-x86_64 || { echo "::error::no x86_64 binary: the linux-x86_64 build failed"; exit 1; }
           N=ward-beck-audio-tap-linux
           mkdir -p "dist/$N"
           install -m 755 bins/ward-beck-audio-tap-* bins/wbs-tap-obs-*.so "dist/$N/"
@@ -405,12 +452,13 @@ jobs:
           path: dist/*
 
   publish:
-    needs: [build, linux, package-site, system-audio]
+    needs: [build, linux, package-site, system-audio, e2e-audio]
     # A v* release needs every build. The nightly ships whatever built, so a macOS runner
-    # shortage (GitHub capacity) does not hold back Linux and Windows. Neither goes out when the system
-    # audio test failed or did not run (Tap #55).
+    # shortage (GitHub capacity) does not hold back Linux and Windows. Neither goes out when an audio test failed
+    # or did not run (Tap #55).
     if: >-
-      ${{ !cancelled() && github.event_name == 'push' && needs.linux.result == 'success' && needs.system-audio.result == 'success' &&
+      ${{ !cancelled() && github.event_name == 'push' && needs.linux.result == 'success' &&
+      needs.system-audio.result == 'success' && needs.e2e-audio.result == 'success' &&
       (github.ref == 'refs/heads/main' || (startsWith(github.ref, 'refs/tags/v') && needs.build.result == 'success')) }}
     runs-on: ubuntu-latest
     env:

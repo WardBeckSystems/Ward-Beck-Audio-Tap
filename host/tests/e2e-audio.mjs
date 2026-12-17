@@ -16,6 +16,11 @@
  *     keep up with the clock (≥ 99.5 % of wall time × 48 kHz), the receiver counts no lost packets and the transmitter
  *     no underruns.
  *
+ * The machine is watched too (Tap #48): on each CPU a plain process outside the Tap sleeps 5 ms again and again and
+ * notes when it wakes late. The transmitter holds 40 ms of audio, so when the machine itself stands still for longer,
+ * a dropout says nothing about the Tap. Such a run is "not measured": not passed, not failed (exit 3), run it again.
+ * A dropout that no stall of the machine explains is the Tap's, and the test fails.
+ *
  * The Tap runs beside anything else: dry run (no system audio touched), its own port, shared-memory folder, state and
  * log folder, no panel ports, NMOS nodes on free ports; AES67 is host-only (WBS_AES67_TTL=0: nothing leaves the
  * machine), on its own group 239.199.77.x port 5977 (WBS_AES67_NET / WBS_AES67_PORT, away from the plant's 239.69.*
@@ -27,15 +32,34 @@
  * Needs:   Node 22+, a host with multicast loopback (any Linux / macOS / Windows machine or CI runner)
  * Usage:   node host/tests/e2e-audio.mjs [path/to/ward-beck-audio-tap] [--seconds 600]
  *          E2E_SECONDS=60 node host/tests/e2e-audio.mjs        (CI runs 60 s; the 10-minute run is --seconds 600)
- * Exit:    0 when every check passes, 1 otherwise (each check printed ✔ / ✘), 2 when it cannot start
+ * Exit:    0 when every check passes, 1 when one fails (each check printed ✔ / ✘), 2 when it cannot start, 3 when the
+ *          machine stalled: not measured
  */
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync, writeSync } from 'node:fs';
 import { createServer, request } from 'node:http';
-import { tmpdir } from 'node:os';
+import { cpus, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const args = process.argv.slice(2);
+
+// The watch of one CPU (this file again, started below): it writes a line {at, late, queued} for each sleep that ended
+// 20 ms late or more. `late` is the machine's part: the time that this process stood ready behind other work on the CPU
+// (`queued`, the kernel's count in /proc/self/schedstat) is taken off, because in CI that other work is the Tap itself,
+// and a Tap that fills the machine must not be excused by it.
+const NOTED_MS = 20;           // a stall worth a line; it explains a dropout at the same moment
+if (args[0] === '--stall-watch') {
+  const cell = new Int32Array(new SharedArrayBuffer(4));
+  const queuedMs = () => { try { return Number(readFileSync('/proc/self/schedstat', 'utf8').split(' ')[1]) / 1e6; } catch { return 0; } };
+  for (;;) {
+    const q = queuedMs(), t = performance.now();
+    Atomics.wait(cell, 0, 0, 5);
+    const over = performance.now() - t - 5;
+    if (over < NOTED_MS) continue;
+    const queued = Math.min(over, queuedMs() - q);
+    writeSync(1, `${JSON.stringify({ at: Date.now(), late: Math.round(over - queued), queued: Math.round(queued) })}\n`);
+  }
+}
 const flag = (name) => { const i = args.indexOf(name); return i >= 0 ? args.splice(i, 2)[1] : undefined; };
 const SECONDS = Number(flag('--seconds') || process.env.E2E_SECONDS || 600);
 const tapBin = args[0] || (process.platform === 'win32' ? 'target/release/ward-beck-audio-tap.exe' : 'target/release/ward-beck-audio-tap');
@@ -44,6 +68,7 @@ if (!existsSync(tapBin)) { console.error(`no Tap binary at ${tapBin} (cargo buil
 const TOLERANCE_DB = 0.1;      // received level vs the tone flow's
 const DROPOUT_DB = 1.0;        // a 10 ms block this far under the level is a dropout
 const BLOCK = 480;             // 10 ms at 48 kHz
+const STALL_MS = 40;            // the transmitter's pre-roll (PREROLL_FRAMES, apps/aes67): a longer stall is past its margin
 const SETTLE_MS = 3000;        // the receiver's jitter buffer fills, the insert's state settles
 const SOURCE = 'wbs-flow-ref-tone';
 const RX_FLOW = 'wbs-network-rx';
@@ -54,6 +79,9 @@ const tmp = mkdtempSync(join(tmpdir(), 'wbs-e2e-'));
 const logFile = join(tmp, 'tap.log');
 let failed = 0;
 const check = (ok, what, detail = '') => { console.log(`${ok ? '✔' : '✘'} ${what}${detail ? `  (${detail})` : ''}`); if (!ok) failed++; return ok; };
+// a check of the unbroken audio: the one thing that a stall of the machine can fail without the Tap
+let broken = 0;
+const unbroken = (ok, what, detail) => { if (!check(ok, what, detail)) broken++; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const freePort = () => new Promise((res) => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
 const db = (x) => (x > 0 ? 20 * Math.log10(x) : -Infinity);
@@ -103,7 +131,7 @@ class Meter {
         buf.splice(0, BLOCK);
         this.minBlock[c] = Math.min(this.minBlock[c], Math.sqrt(s / BLOCK));
         // a block well under the level so far (after the first second): when, for the report
-        if (c === 0 && this.blocks > 100 && db(Math.sqrt(s / BLOCK)) < this.rmsDb(0) - DROPOUT_DB && this.drops.length < 20) {
+        if (c === 0 && this.blocks > 100 && db(Math.sqrt(s / BLOCK)) < this.rmsDb(0) - DROPOUT_DB && this.drops.length < 5000) {
           this.drops.push({ at_s: +(this.blocks * BLOCK / 48000).toFixed(2), db: +db(Math.sqrt(s / BLOCK)).toFixed(2), wall: new Date().toISOString() });
         }
         if (c === 0) this.blocks++;
@@ -114,8 +142,30 @@ class Meter {
   minDb(c) { return db(this.minBlock[c]); }
 }
 
+/** The stall watch: one plain process on each CPU (Linux: pinned with taskset). {cpu, at (ms, its end), late, queued}:
+ *  `stalls` the machine stood still, `waits` the CPU was only busy. */
+const stalls = [], waits = [];
+const watchers = [];
+function watchMachine() {
+  const self = [process.execPath, process.argv[1], '--stall-watch'];
+  cpus().forEach((_, cpu) => {
+    const argv = process.platform === 'linux' ? ['taskset', '-c', String(cpu), ...self] : self;
+    const w = spawn(argv[0], argv.slice(1), { stdio: ['ignore', 'pipe', 'ignore'] });
+    let rest = '';
+    w.on('error', () => {});
+    w.stdout.on('data', (d) => {
+      const lines = (rest + d).split('\n'); rest = lines.pop();
+      for (const l of lines) { const s = { cpu, ...JSON.parse(l) }; (s.late >= NOTED_MS ? stalls : waits).push(s); }
+    });
+    watchers.push(w);
+  });
+}
+/** The time that the hypervisor took from this machine so far, ms over all CPUs (Linux /proc/stat "steal"), or null. */
+const stealMs = () => { try { return Number(readFileSync('/proc/stat', 'utf8').split('\n')[0].split(/\s+/)[8]) * 10; } catch { return null; } };
+
 let tap;
 function cleanup() {
+  for (const w of watchers) try { w.kill('SIGKILL'); } catch {}
   try { tap?.kill('SIGINT'); } catch {}
   return new Promise((r) => setTimeout(() => { try { tap?.kill('SIGKILL'); } catch {} if (process.env.E2E_KEEP) console.log(`kept ${tmp}`); else try { rmSync(tmp, { recursive: true, force: true }); } catch {} r(); }, 1500));
 }
@@ -140,6 +190,10 @@ for (let i = 0; i < 90 && !up; i++) { up = (await http(port, 'GET', '/api/status
 if (!check(up, `Tap answers on :${port} (pid ${tap.pid})`)) await bail(2);
 
 // ── the chain ────────────────────────────────────────────────────────────────────────────────────────────────────────
+watchMachine();
+await sleep(1000);
+stalls.length = waits.length = 0;             // the watchers' own start
+const steal0 = stealMs();
 let r = await postJson(port, '/api/aes67', { flow_id: SOURCE, enabled: true });
 const tx = r.json?.transmitters?.find((t) => t.flow_id === SOURCE);
 if (!check(r.status === 200 && tx?.running, `AES67 TX ${SOURCE} running`, tx ? `${tx.multicast_ip}:${tx.port}, ${tx.channels} ch, ttl ${tx.ttl}` : r.text.slice(0, 200))) await bail(1);
@@ -186,6 +240,8 @@ while (Date.now() - t0 < SECONDS * 1000) {
   }
 }
 const elapsed = (Date.now() - t0) / 1000;
+const steal = stealMs() - steal0;
+const watched = watchers.filter((w) => w.pid && w.exitCode === null && w.signalCode === null).length;
 const rxEnd = (await getJson(port, '/api/receiver'))?.network?.point ?? {};
 const txEnd = (await getJson(port, '/api/aes67'))?.transmitters?.find((t) => t.flow_id === SOURCE) ?? {};
 
@@ -195,16 +251,17 @@ check(chans > 0, `${chans} channel(s) measured at both ends`);
 for (let c = 0; c < chans; c++) {
   const s = mSrc.rmsDb(c); const x = mRx.rmsDb(c); const d = x - s;
   check(Number.isFinite(d) && Math.abs(d) <= TOLERANCE_DB, `ch ${c + 1}: received level within ${TOLERANCE_DB} dB of the tone`, `tone ${s.toFixed(3)}, received ${x.toFixed(3)}, Δ ${d.toFixed(3)} dB`);
-  check(mRx.minDb(c) >= x - DROPOUT_DB, `ch ${c + 1}: no dropouts (no 10 ms block over ${DROPOUT_DB} dB down)`, `quietest ${mRx.minDb(c).toFixed(3)} dBFS over ${mRx.blocks} blocks`);
+  unbroken(mRx.minDb(c) >= x - DROPOUT_DB, `ch ${c + 1}: no dropouts (no 10 ms block over ${DROPOUT_DB} dB down)`, `quietest ${mRx.minDb(c).toFixed(3)} dBFS over ${mRx.blocks} blocks`);
 }
-if (mRx.drops.length) console.log(`  received dropouts (first ${mRx.drops.length}): ${mRx.drops.map((d) => `${d.wall} (${d.at_s} s, ${d.db} dBFS)`).join(', ')}`);
-if (mSrc.drops.length) console.log(`  dropouts in the tone flow itself (first ${mSrc.drops.length}): ${mSrc.drops.map((d) => `${d.wall} (${d.at_s} s, ${d.db} dBFS)`).join(', ')}`);
-check(mSrc.minDb(0) >= mSrc.rmsDb(0) - DROPOUT_DB, 'the tone flow itself has no gaps', `quietest ${mSrc.minDb(0).toFixed(3)} dBFS`);
+if (mRx.drops.length) console.log(`  received dropouts (first 20 of ${mRx.drops.length}): ${mRx.drops.slice(0, 20).map((d) => `${d.wall} (${d.at_s} s, ${d.db} dBFS)`).join(', ')}`);
+if (mSrc.drops.length) console.log(`  dropouts in the tone flow itself (first 20 of ${mSrc.drops.length}): ${mSrc.drops.slice(0, 20).map((d) => `${d.wall} (${d.at_s} s, ${d.db} dBFS)`).join(', ')}`);
+unbroken(mSrc.minDb(0) >= mSrc.rmsDb(0) - DROPOUT_DB, 'the tone flow itself has no gaps', `quietest ${mSrc.minDb(0).toFixed(3)} dBFS`);
 const want = elapsed * 48000;
-check(rx.frames >= want * 0.995, 'received frames keep up with the clock', `${rx.frames} of ${Math.round(want)} (${(100 * rx.frames / want).toFixed(2)} %)`);
+unbroken(rx.frames >= want * 0.995, 'received frames keep up with the clock', `${rx.frames} of ${Math.round(want)} (${(100 * rx.frames / want).toFixed(2)} %)`);
 const lost = Number(rxEnd.lost_packets ?? 0) - lost0;
-check(lost === 0, 'receiver lost no packets', `lost ${lost}, packets ${rxEnd.packets}`);
-check(Number(txEnd.underruns ?? 0) === 0, 'transmitter had no underruns', `underruns ${txEnd.underruns}, packets ${txEnd.packets}`);
+check(rxEnd.packets !== undefined && txEnd.packets !== undefined, 'the receiver and the transmitter gave their counters');
+unbroken(lost === 0, 'receiver lost no packets', `lost ${lost}, packets ${rxEnd.packets}`);
+unbroken(Number(txEnd.underruns ?? 0) === 0, 'transmitter had no underruns', `underruns ${txEnd.underruns}, packets ${txEnd.packets}`);
 
 // the M462 is really in the path: its mid band +6 dB at 1.2 kHz lifts the received 1 kHz tone (the tone itself not)
 r = await postJson(port, '/api/inserts', { slot: 'network', index: 0, settings: { mf_gain_db: 6 } });
@@ -215,8 +272,26 @@ const rise = lift.rmsDb(0) - liftSrc.rmsDb(0);
 check(r.status === 200 && rise > 1, 'M462 is in the path: mid band +6 dB lifts the received tone', `+${rise.toFixed(2)} dB`);
 check(tap.exitCode === null, 'Tap still running');
 
-if (process.env.E2E_REPORT) writeFileSync(process.env.E2E_REPORT, JSON.stringify({ seconds: SECONDS, elapsed, tone_db: mSrc.rmsDb(0), received_db: mRx.rmsDb(0), lost, tx: txEnd, rx: rxEnd, every_10s: seconds }, null, 2));
-console.log(failed ? `✘ ${failed} check(s) failed` : `✔ end to end: ${elapsed.toFixed(0)} s, tone → AES67 → receiver → M462 → level`);
-if (failed) await bail(1);
+// ── the machine (Tap #48) ────────────────────────────────────────────────────────────────────────────────────────────
+// A dropout is read up to 100 ms after the receiver played it, and the stall before it ended just before: 1 s is ample.
+check(watched === watchers.length && watched > 0, 'the machine was watched for the whole run', `${watched} of ${watchers.length} CPUs`);
+const worst = stalls.reduce((m, s) => Math.max(m, s.late), 0);
+const explained = (d) => stalls.some((s) => s.at <= Date.parse(d.wall) + 100 && s.at >= Date.parse(d.wall) - 1000);
+const alone = [...mRx.drops, ...mSrc.drops].filter((d) => !explained(d));
+console.log(`  machine: ${stalls.length} stall(s) of ${NOTED_MS} ms or more, worst ${worst} ms; ${waits.length} wait(s) behind other work on a busy CPU, worst ${waits.reduce((m, s) => Math.max(m, s.queued), 0)} ms${Number.isFinite(steal) ? `; the hypervisor took ${steal} ms of CPU time` : ''}`);
+for (const s of stalls.slice(0, 40)) console.log(`    ${new Date(s.at).toISOString()} (${((s.at - t0) / 1000).toFixed(2)} s) CPU ${s.cpu}: stood still ${s.late} ms`);
+if (alone.length) console.log(`  ${alone.length} dropout(s) with no stall of the machine beside them, first ${alone[0].wall}: the Tap's own`);
+// failed for another reason, or the audio broke and the machine does not explain all of it → failed (1);
+// else the machine stalled past the transmitter's margin, or explains each dropout → not measured (3)
+const stalled = worst >= STALL_MS || (broken > 0 && stalls.length > 0 && mRx.drops.length > 0);
+const verdict = failed > broken || alone.length || (broken && !stalled) ? 'failed' : stalled ? 'not measured' : 'passed';
+
+if (process.env.E2E_REPORT) writeFileSync(process.env.E2E_REPORT, JSON.stringify({ verdict, stalls, waits, steal_ms: steal, dropouts: mRx.drops, seconds: SECONDS, elapsed, tone_db: mSrc.rmsDb(0), received_db: mRx.rmsDb(0), lost, tx: txEnd, rx: rxEnd, every_10s: seconds }, null, 2));
+if (verdict === 'not measured') {
+  console.log(`○ not measured: the machine stalled for ${worst} ms (the transmitter holds ${STALL_MS} ms); this run says nothing about the Tap, run it again`);
+  await bail(3);
+}
+console.log(verdict === 'failed' ? `✘ ${failed} check(s) failed` : `✔ end to end: ${elapsed.toFixed(0)} s, tone → AES67 → receiver → M462 → level`);
+if (verdict === 'failed') await bail(1);
 await cleanup();
 process.exit(0);
