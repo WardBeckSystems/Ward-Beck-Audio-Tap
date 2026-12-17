@@ -399,7 +399,26 @@ fn shutdown_sequence() {
         crate::racks::supervisor::stop_all();
     }
     services::patchbay().abandon_ship();
-    std::process::exit(EXIT_ABANDON);
+    quit(EXIT_ABANDON);
+}
+
+/// Ends this process with `code` at once, without the exit handlers of the libraries on Windows.
+///
+/// Why: ExitProcess first ends all other threads, then calls each DLL. A thread that held a lock (the loader's, the
+/// heap's, WASAPI's) holds it for ever, and the process hangs: an ABANDON while the Tap still started left it there,
+/// with port 8467 gone (install-roundtrip, 2026-12-17). All that the Tap must put back is put back before this call.
+pub fn quit(code: i32) -> ! {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetCurrentProcess() -> *mut std::ffi::c_void;
+            fn TerminateProcess(process: *mut std::ffi::c_void, code: u32) -> i32;
+        }
+        // Safety: the handle of GetCurrentProcess is always valid and is not closed; nothing runs after the call.
+        unsafe { TerminateProcess(GetCurrentProcess(), code as u32) };
+    }
+    std::process::exit(code)
 }
 
 /// Answers a GET. The Tap page is at /tap (always) and at / when there is no site. With a site, / and each path

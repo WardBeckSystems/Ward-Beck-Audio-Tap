@@ -178,4 +178,6 @@ jobs:
         if: failure()
         run: |
           Get-ScheduledTask -TaskName 'Ward-Beck Audio Tap' -ErrorAction SilentlyContinue | Get-ScheduledTaskInfo
+          Get-CimInstance Win32_Process -Filter "Name='ward-beck-audio-tap.exe'" | Select-Object ProcessId, ParentProcessId, CreationDate, CommandLine | Format-List
+          Select-String -Path "$env:LOCALAPPDATA\Ward-Beck\Audio Tap\logs\tap.log" -Pattern '\[(stop|keep)\]' -ErrorAction SilentlyContinue | ForEach-Object { $_.Line }
           Get-Content -Tail 100 "$env:LOCALAPPDATA\Ward-Beck\Audio Tap\logs\tap.log" -ErrorAction SilentlyContinue

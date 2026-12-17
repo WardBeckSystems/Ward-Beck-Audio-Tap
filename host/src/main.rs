@@ -187,7 +187,7 @@ fn stop_and_exit() -> ! {
     } else {
         services::patchbay().abandon_ship();
     }
-    exit(0)
+    http::quit(0)
 }
 
 /// Reads the options, plugs in the plugins, binds the port and serves HTTP until the Tap stops.
@@ -311,5 +311,5 @@ fn main() {
         racks::supervisor::stop_all();
     }
     services::patchbay().abandon_ship();
-    exit(1)
+    http::quit(1)
 }

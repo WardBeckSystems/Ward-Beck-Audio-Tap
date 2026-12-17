@@ -133,6 +133,8 @@ list_ask "$YES" "$UPDATE" || exit 2
 echo "--------------------------------------------------------------------"
 
 launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
+# bootout returns before the old Tap has stopped: wait until launchd has forgotten it (at most 30 s)
+for _ in $(seq 60); do launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1 || break; sleep 0.5; done
 mkdir -p "$DEST" "$HOME/Library/LaunchAgents" "$(dirname "$LOG")"
 install -m 755 "$HERE/ward-beck-audio-tap" "$DEST/ward-beck-audio-tap"
 for f in README.md LICENSE uninstall.sh; do [ -f "$HERE/$f" ] && cp "$HERE/$f" "$DEST/"; done
@@ -249,7 +251,12 @@ cat > "$PLIST" <<EOF
 </dict>
 </plist>
 EOF
-launchctl bootstrap "gui/$(id -u)" "$PLIST"
+# "Bootstrap failed: 5" while launchd still lets go of the old one: try again, 5 times, 2 s apart
+for try in 1 2 3 4 5; do
+  launchctl bootstrap "gui/$(id -u)" "$PLIST" && break
+  [ "$try" = 5 ] && { echo "✘ The Tap is installed, but launchd did not start it. Log out and in, or run: launchctl bootstrap gui/$(id -u) \"$PLIST\""; exit 5; }
+  sleep 2
+done
 echo "✔ Starts at login (LaunchAgent $LABEL) and is running now"
 
 sleep 3
