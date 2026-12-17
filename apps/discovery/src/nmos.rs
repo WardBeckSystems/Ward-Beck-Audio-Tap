@@ -336,7 +336,8 @@ pub fn serving() -> Option<u16> {
                                 let mut body = String::new();
                                 let _ = std::io::Read::read_to_string(req.as_reader(), &mut body);
                                 let peer = req.remote_addr().map(|a| a.to_string()).unwrap_or_else(|| "?".into());
-                                match write(req.url(), &body, &peer) {
+                                let hdr = |name: &'static str| req.headers().iter().find(|h| h.field.equiv(name)).map(|h| h.value.as_str());
+                                match write(req.url(), &body, &peer, hdr("Origin"), hdr("Host")) {
                                     Ok(v) => tiny_http::Response::from_string(v.to_string())
                                         .with_header(tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap()),
                                     Err((code, msg)) => err(code, &msg),
@@ -375,10 +376,14 @@ pub fn serving() -> Option<u16> {
 /// Serves a PATCH from the peer `peer`: only a receiver's `staged`, and only in the `full` and `lab` profiles. Each
 /// PATCH is logged with the peer and the result.
 ///
-/// Why: a writable IS-05 is a control path from the network; the profile keeps it shut on a listening Tap.
-fn write(path: &str, body: &str, peer: &str) -> Result<Value, (u16, String)> {
+/// Why: a writable IS-05 is a control path from the network; the profile keeps it shut on a listening Tap. A web page
+/// that is not known may read the node, as IS-04 and IS-05 require, and not write (wbs_common::guard, "The node ports").
+fn write(path: &str, body: &str, peer: &str, origin: Option<&str>, host: Option<&str>) -> Result<Value, (u16, String)> {
+    use wbs_common::guard;
     let prof = wbs_common::profile::current();
-    let r = if rx::writable(prof) {
+    let r = if !guard::node_may_write(origin, host, guard::policy()) {
+        Err((403, format!("the web page {} may not write (WBS_ALLOW_ORIGINS)", origin.unwrap_or("?"))))
+    } else if rx::writable(prof) {
         let svc = wbs_plugin::services::receivers();
         rx::patch(&receivers(svc), path, body, svc)
     } else {
@@ -469,6 +474,17 @@ mod tests {
         assert_eq!(a.len(), 36);
         assert_eq!(&a[14..15], "5");
         assert!(matches!(&a[19..20], "8" | "9" | "a" | "b"));
+    }
+
+    /// The PATCH of a foreign page stops before the receivers; the one of a program goes on to them (no such path: 404).
+    #[test]
+    fn a_foreign_page_does_not_write() {
+        let host = Some("192.168.1.5:9012");
+        let w = |o| write("/x-nmos/connection/v1.1/single/receivers/none/staged", "{}", "test", o, host).unwrap_err();
+        assert!(w(Some("https://evil.example")).1.contains("may not write"));
+        for o in [None, Some("https://xtm.wbsps.ca")] {
+            assert!(!w(o).1.contains("may not write"), "{o:?}");
+        }
     }
 
     #[test]
