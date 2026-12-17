@@ -3,7 +3,7 @@
 	url = https://github.com/cbcrc/mxl-hands-on
 [submodule "Generators"]
 	path = Generators
-	url = https://github.com/WardBeckSystems/Ward-Beck-Generators.git
+	url = https://github.com/WardBeckSystems/M452S-Generators.WBSps.ca.git
 [submodule "PTP"]
 	path = PTP
 	url = https://github.com/LikeDotAudio/APK.plugin.clock.PTP.git
@@ -12,188 +12,188 @@
 	url = https://github.com/WardBeckSystems/Ward-Beck-Watermark.git
 [submodule "modules/COMS.WBSps.ca"]
 	path = modules/COMS.WBSps.ca
-	url = https://github.com/WardBeckSystems/COMS.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/M451-COMS.WBSps.ca.git
 [submodule "modules/Sprockets.WBSps.ca"]
 	path = modules/Sprockets.WBSps.ca
-	url = https://github.com/WardBeckSystems/Sprockets.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/M411-Sprockets.WBSps.ca.git
 [submodule "modules/Cart-Library.WBSps.ca"]
 	path = modules/Cart-Library.WBSps.ca
-	url = https://github.com/WardBeckSystems/Cart-Library.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/M748L-Cart-Library.WBSps.ca.git
 [submodule "modules/P160.WBSps.ca"]
 	path = modules/P160.WBSps.ca
-	url = https://github.com/WardBeckSystems/P160.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/P160-AutoFader.WBSps.ca.git
 [submodule "modules/PreMix.WBSps.ca"]
 	path = modules/PreMix.WBSps.ca
-	url = https://github.com/WardBeckSystems/PreMix.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/M457-PreMix.WBSps.ca.git
 [submodule "modules/Faders.WBSps.ca"]
 	path = modules/Faders.WBSps.ca
-	url = https://github.com/WardBeckSystems/Faders.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/M470F-Faders.WBSps.ca.git
 [submodule "modules/LTC.WBSps.ca"]
 	path = modules/LTC.WBSps.ca
-	url = https://github.com/WardBeckSystems/LTC.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/M752G-LTC.WBSps.ca.git
 [submodule "modules/PLACE.STAGE.WBSps.ca"]
 	path = modules/PLACE.STAGE.WBSps.ca
 	url = https://github.com/WardBeckSystems/PLACE.STAGE.WBSps.ca.git
 [submodule "modules/Distribution.WBSps.ca"]
 	path = modules/Distribution.WBSps.ca
-	url = https://github.com/WardBeckSystems/Distribution.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/M605N-Distribution.WBSps.ca.git
 [submodule "modules/Microcom-Simulator"]
 	path = modules/Microcom-Simulator
 	url = https://github.com/WardBeckSystems/Microcom-Simulator.git
 [submodule "modules/Monitor.WBSps.ca"]
 	path = modules/Monitor.WBSps.ca
-	url = https://github.com/WardBeckSystems/Monitor.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/M475A-Monitor.WBSps.ca.git
 [submodule "modules/A566.WBSps.ca"]
 	path = modules/A566.WBSps.ca
-	url = https://github.com/WardBeckSystems/A566.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/A566-Automixer.WBSps.ca.git
 [submodule "modules/Statebase.WBSps.ca"]
 	path = modules/Statebase.WBSps.ca
-	url = https://github.com/WardBeckSystems/Statebase.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/M749S-Statebase.WBSps.ca.git
 [submodule "modules/NMOS-IS-07.WBSps.ca"]
 	path = modules/NMOS-IS-07.WBSps.ca
-	url = https://github.com/WardBeckSystems/NMOS-IS-07.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/N9013-NMOS-IS-07.WBSps.ca.git
 [submodule "modules/NMOS-IS-12.WBSps.ca"]
 	path = modules/NMOS-IS-12.WBSps.ca
-	url = https://github.com/WardBeckSystems/NMOS-IS-12.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/N9014-NMOS-IS-12.WBSps.ca.git
 [submodule "modules/NMOS-IS-04.WBSps.ca"]
 	path = modules/NMOS-IS-04.WBSps.ca
-	url = https://github.com/WardBeckSystems/NMOS-IS-04.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/N9012-NMOS-IS-04.WBSps.ca.git
 [submodule "modules/NMOS-IS-05.WBSps.ca"]
 	path = modules/NMOS-IS-05.WBSps.ca
-	url = https://github.com/WardBeckSystems/NMOS-IS-05.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/N705-NMOS-IS-05.WBSps.ca.git
 [submodule "modules/CLD.WBSps.ca"]
 	path = modules/CLD.WBSps.ca
-	url = https://github.com/WardBeckSystems/CLD.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/M423C-CLD.WBSps.ca.git
 [submodule "MXL-SDK"]
 	path = MXL-SDK
 	url = https://github.com/dmf-mxl/mxl.git
 [submodule "modules/ANC.WBSps.ca"]
 	path = modules/ANC.WBSps.ca
-	url = https://github.com/WardBeckSystems/ANC.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/M5040-ANC.WBSps.ca.git
 [submodule "modules/Timer.WBSps.ca"]
 	path = modules/Timer.WBSps.ca
-	url = https://github.com/WardBeckSystems/Timer.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/M752U-Timer.WBSps.ca.git
 [submodule "modules/SNMP.WBSps.ca"]
 	path = modules/SNMP.WBSps.ca
-	url = https://github.com/WardBeckSystems/SNMP.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/M161-SNMP.WBSps.ca.git
 [submodule "modules/Ember-Plus.WBSps.ca"]
 	path = modules/Ember-Plus.WBSps.ca
-	url = https://github.com/WardBeckSystems/Ember-Plus.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/E9000-Ember-Plus.WBSps.ca.git
 [submodule "modules/NMOS-BCP-008.WBSps.ca"]
 	path = modules/NMOS-BCP-008.WBSps.ca
-	url = https://github.com/WardBeckSystems/NMOS-BCP-008.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/N708-NMOS-BCP-008.WBSps.ca.git
 [submodule "modules/SMPTE-ST2138.WBSps.ca"]
 	path = modules/SMPTE-ST2138.WBSps.ca
-	url = https://github.com/WardBeckSystems/SMPTE-ST2138.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/M9015-SMPTE-ST2138.WBSps.ca.git
 [submodule "modules/NDI.WBSps.ca"]
 	path = modules/NDI.WBSps.ca
-	url = https://github.com/WardBeckSystems/NDI.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/M776-NDI.WBSps.ca.git
 [submodule "modules/MIDI.WBSps.ca"]
 	path = modules/MIDI.WBSps.ca
-	url = https://github.com/WardBeckSystems/MIDI.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/M5202-MIDI.WBSps.ca.git
 [submodule "modules/Stream-Deck.WBSps.ca"]
 	path = modules/Stream-Deck.WBSps.ca
-	url = https://github.com/WardBeckSystems/Stream-Deck.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/M5203-Stream-Deck.WBSps.ca.git
 [submodule "modules/Computer.WBSps.ca"]
 	path = modules/Computer.WBSps.ca
-	url = https://github.com/WardBeckSystems/Computer.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/CM444-Computer.WBSps.ca.git
 [submodule "modules/Browser.WBSps.ca"]
 	path = modules/Browser.WBSps.ca
-	url = https://github.com/WardBeckSystems/Browser.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/M490W-Browser.WBSps.ca.git
 [submodule "modules/RPC.WBSps.ca"]
 	path = modules/RPC.WBSps.ca
-	url = https://github.com/WardBeckSystems/RPC.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/M9016-RPC.WBSps.ca.git
 [submodule "modules/MXL-Explorer.WBSps.ca"]
 	path = modules/MXL-Explorer.WBSps.ca
-	url = https://github.com/WardBeckSystems/MXL-Explorer.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/X700-MXL-Explorer.WBSps.ca.git
 [submodule "modules/WebRTC.WBSps.ca"]
 	path = modules/WebRTC.WBSps.ca
-	url = https://github.com/WardBeckSystems/WebRTC.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/M775-WebRTC.WBSps.ca.git
 [submodule "modules/Variable-Filter.WBSps.ca"]
 	path = modules/Variable-Filter.WBSps.ca
-	url = https://github.com/WardBeckSystems/Variable-Filter.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/M464V-Variable-Filter.WBSps.ca.git
 [submodule "modules/Trim.WBSps.ca"]
 	path = modules/Trim.WBSps.ca
-	url = https://github.com/WardBeckSystems/Trim.WBSps.ca
+	url = https://github.com/WardBeckSystems/M425-Trim.WBSps.ca
 [submodule "modules/Signal-Presence.WBSps.ca"]
 	path = modules/Signal-Presence.WBSps.ca
-	url = https://github.com/WardBeckSystems/Signal-Presence.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/M458S-Signal-Presence.WBSps.ca.git
 [submodule "modules/Feedback-Suppressor.WBSps.ca"]
 	path = modules/Feedback-Suppressor.WBSps.ca
-	url = https://github.com/WardBeckSystems/Feedback-Suppressor.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/M401F-Feedback-Suppressor.WBSps.ca.git
 [submodule "modules/Ambient-Compensator.WBSps.ca"]
 	path = modules/Ambient-Compensator.WBSps.ca
-	url = https://github.com/WardBeckSystems/Ambient-Compensator.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/M417-Ambient-Compensator.WBSps.ca.git
 [submodule "modules/Long-Delay.WBSps.ca"]
 	path = modules/Long-Delay.WBSps.ca
-	url = https://github.com/WardBeckSystems/Long-Delay.WBSps.ca
+	url = https://github.com/WardBeckSystems/M423-Long-Delay.WBSps.ca
 [submodule "modules/Parametric-EQ.WBSps.ca"]
 	path = modules/Parametric-EQ.WBSps.ca
-	url = https://github.com/WardBeckSystems/Parametric-EQ.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/M462P-Parametric-EQ.WBSps.ca.git
 [submodule "modules/Codec-Link.WBSps.ca"]
 	path = modules/Codec-Link.WBSps.ca
-	url = https://github.com/WardBeckSystems/Codec-Link.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/M429-Codec-Link.WBSps.ca.git
 [submodule "modules/Matrix-Mixer.WBSps.ca"]
 	path = modules/Matrix-Mixer.WBSps.ca
-	url = https://github.com/WardBeckSystems/Matrix-Mixer.WBSps.ca
+	url = https://github.com/WardBeckSystems/M826-Matrix-Mixer.WBSps.ca
 [submodule "modules/Paging-Router.WBSps.ca"]
 	path = modules/Paging-Router.WBSps.ca
-	url = https://github.com/WardBeckSystems/Paging-Router.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/M718P-Paging-Router.WBSps.ca.git
 [submodule "modules/Graphic-EQ.WBSps.ca"]
 	path = modules/Graphic-EQ.WBSps.ca
-	url = https://github.com/WardBeckSystems/Graphic-EQ.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/M402G-Graphic-EQ.WBSps.ca.git
 [submodule "modules/Crossover.WBSps.ca"]
 	path = modules/Crossover.WBSps.ca
-	url = https://github.com/WardBeckSystems/Crossover.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/M418-Crossover.WBSps.ca.git
 [submodule "modules/Leveler.WBSps.ca"]
 	path = modules/Leveler.WBSps.ca
-	url = https://github.com/WardBeckSystems/Leveler.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/M406L-Leveler.WBSps.ca.git
 [submodule "modules/FIR-Filter.WBSps.ca"]
 	path = modules/FIR-Filter.WBSps.ca
-	url = https://github.com/WardBeckSystems/FIR-Filter.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/M404F-FIR-Filter.WBSps.ca.git
 [submodule "modules/Pitch-Shifter.WBSps.ca"]
 	path = modules/Pitch-Shifter.WBSps.ca
-	url = https://github.com/WardBeckSystems/Pitch-Shifter.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/M426-Pitch-Shifter.WBSps.ca.git
 [submodule "modules/RTA.WBSps.ca"]
 	path = modules/RTA.WBSps.ca
-	url = https://github.com/WardBeckSystems/RTA.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/CM-14-RTA.WBSps.ca.git
 [submodule "modules/Transfer-Function.WBSps.ca"]
 	path = modules/Transfer-Function.WBSps.ca
-	url = https://github.com/WardBeckSystems/Transfer-Function.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/CM-15-Transfer-Function.WBSps.ca.git
 [submodule "modules/Loop-Player.WBSps.ca"]
 	path = modules/Loop-Player.WBSps.ca
-	url = https://github.com/WardBeckSystems/Loop-Player.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/PL800-Loop-Player.WBSps.ca.git
 [submodule "modules/Expander.WBSps.ca"]
 	path = modules/Expander.WBSps.ca
-	url = https://github.com/WardBeckSystems/Expander.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/M467E-Expander.WBSps.ca.git
 [submodule "modules/RMS-Limiter.WBSps.ca"]
 	path = modules/RMS-Limiter.WBSps.ca
-	url = https://github.com/WardBeckSystems/RMS-Limiter.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/M466R-RMS-Limiter.WBSps.ca.git
 [submodule "modules/Multi-Tap-Echo.WBSps.ca"]
 	path = modules/Multi-Tap-Echo.WBSps.ca
-	url = https://github.com/WardBeckSystems/Multi-Tap-Echo.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/M465E-Multi-Tap-Echo.WBSps.ca.git
 [submodule "modules/Flanger.WBSps.ca"]
 	path = modules/Flanger.WBSps.ca
-	url = https://github.com/WardBeckSystems/Flanger.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/M427-Flanger.WBSps.ca.git
 [submodule "modules/Frequency-Shifter.WBSps.ca"]
 	path = modules/Frequency-Shifter.WBSps.ca
-	url = https://github.com/WardBeckSystems/Frequency-Shifter.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/M428-Frequency-Shifter.WBSps.ca.git
 [submodule "modules/Cinema-Processor.WBSps.ca"]
 	path = modules/Cinema-Processor.WBSps.ca
-	url = https://github.com/WardBeckSystems/Cinema-Processor.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/M419-Cinema-Processor.WBSps.ca.git
 [submodule "modules/Channel-Shuffler.WBSps.ca"]
 	path = modules/Channel-Shuffler.WBSps.ca
-	url = https://github.com/WardBeckSystems/Channel-Shuffler.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/M468S-Channel-Shuffler.WBSps.ca.git
 [submodule "modules/B-Chain-EQ.WBSps.ca"]
 	path = modules/B-Chain-EQ.WBSps.ca
-	url = https://github.com/WardBeckSystems/B-Chain-EQ.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/M419B-B-Chain-EQ.WBSps.ca.git
 [submodule "modules/Touch-Panel-Builder.WBSps.ca"]
 	path = modules/Touch-Panel-Builder.WBSps.ca
-	url = https://github.com/WardBeckSystems/Touch-Panel-Builder.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/M5204-Touch-Panel-Builder.WBSps.ca.git
 [submodule "OBS"]
 	path = OBS
 	url = https://github.com/WardBeckSystems/Ward-Beck-OBS-Plugin.git
 	branch = main
 [submodule "modules/Captioner.WBSps.ca"]
 	path = modules/Captioner.WBSps.ca
-	url = https://github.com/WardBeckSystems/Captioner.WBSps.ca.git
+	url = https://github.com/WardBeckSystems/C303-Captioner.WBSps.ca.git
