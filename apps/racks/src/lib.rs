@@ -8,14 +8,14 @@
 //! A module reads the flow that it gets (any domain, 1 … 64 channels, any rate). It writes its own flow with the
 //! same number of channels at the same rate. The label of the output comes from the source:
 //! - `<source>.Filtered` (M404, M464, M464V, M404F)
-//! - `<source>.Equalized` (M462, M462A, M462B, M462P, M402G)
+//! - `<source>.Equalized` (M402B, M462, M462A, M462B, M462P, M402G)
 //! - the M418 Crossover: no one output; each way its own flow `wbs-xov-<n>-<way>`, `<source>.Way<k>` (worker.rs)
-//! - `<source>.Compressed` (M466)
+//! - `<source>.Compressed` (M466, M466C, M406B), `<source>.DeEssed` (M466D)
 //! - `<source>.Denoised` (M466S)
 //! - `<source>.Gated` (M467)
 //! - `<source>.EchoFree` (M705E), `<source>.Transaural` (M705C)
 //! - `<source>.Shuffled` (M468S Channel Shuffler, beside TRIM)
-//! - `<source>.Trimmed` (M425), `<source>.Delayed` (M423), `<source>.FeedbackFree` (M401F)
+//! - `<source>.Trimmed` (M425), `<source>.Delayed` (M423, M423K), `<source>.Reverbed` (M465S, M465P), `<source>.Defective` (M400F), `<source>.Distorted` (M459S), `<source>.FeedbackFree` (M401F)
 //! - `<source>.Limited` (M466L; in TRUE PEAK the LEVEL rack's look-ahead true peak limiter, was the M466P), `<source>.Leveled` (M406L), `<source>.Compensated` (M417)
 //! - `<source>.Shifted` (M426 Pitch Shifter, REVERB rack 2)
 //! - `<source>.Expanded` (M467E Expander), `<source>.RmsLimited` (M466R RMS Limiter): LEVEL rack 3
@@ -70,14 +70,18 @@ use worker::set_source;
 fn word(model: &str) -> &'static str {
     match model {
         "M404" | "M464" | "M464V" | "M404F" => "Filtered",
-        "M466" => "Compressed",
+        "M466" | "M466C" | "M406B" => "Compressed",
+        "M466D" => "DeEssed",
         "M466S" => "Denoised",
         "M467" => "Gated",
         "AEC-1" => "EchoFree",
         "CTC-1" => "Transaural",
         "M425" => "Trimmed",
         "M468S" => "Shuffled",
-        "M423" => "Delayed",
+        "M423" | "DLY-1K" => "Delayed",
+        "RBX30" | "REMT" => "Reverbed",
+        "RMA-404" => "Defective",
+        "SONIC" => "Distorted",
         "M401F" => "FeedbackFree",
         "M466L" => "Limited",
         "M406L" => "Leveled",
@@ -432,5 +436,8 @@ mod tests {
         assert_eq!(out_flow_id("M462A.3"), "wbs-rack-m462a-3");
         assert_eq!(word("M464"), "Filtered");
         assert_eq!(word("M462B"), "Equalized");
+        // Only an equalizer says Equalized: a new module gets its own word.
+        let eq: Vec<&str> = MODULES.iter().map(|m| m.id).filter(|id| word(id) == "Equalized").collect();
+        assert_eq!(eq, ["M402B", "M462", "M462A", "M462B", "M462P", "M402G", "M418"]);
     }
 }
