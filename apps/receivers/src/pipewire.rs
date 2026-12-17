@@ -19,10 +19,7 @@ use wbs_pyshim::sock as py;
 /// means "no answer", not "each object is gone".
 fn pw_objects() -> Vec<Value> {
     for _ in 0..3 {
-        let objs = serde_json::from_str::<Value>(&run(&["pw-dump"], 8.0))
-            .ok()
-            .and_then(|v| v.as_array().cloned())
-            .unwrap_or_default();
+        let objs = wbs_common::parse_pw_dump(&run(&["pw-dump"], 8.0));
         if !objs.is_empty() {
             return objs;
         }

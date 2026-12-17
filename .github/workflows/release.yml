@@ -405,11 +405,12 @@ jobs:
           path: dist/*
 
   publish:
-    needs: [build, linux, package-site]
+    needs: [build, linux, package-site, system-audio]
     # A v* release needs every build. The nightly ships whatever built, so a macOS runner
-    # shortage (GitHub capacity) does not hold back Linux and Windows.
+    # shortage (GitHub capacity) does not hold back Linux and Windows. Neither goes out when the system
+    # audio test failed or did not run (Tap #55).
     if: >-
-      ${{ !cancelled() && github.event_name == 'push' && needs.linux.result == 'success' &&
+      ${{ !cancelled() && github.event_name == 'push' && needs.linux.result == 'success' && needs.system-audio.result == 'success' &&
       (github.ref == 'refs/heads/main' || (startsWith(github.ref, 'refs/tags/v') && needs.build.result == 'success')) }}
     runs-on: ubuntu-latest
     env:
