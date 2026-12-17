@@ -260,6 +260,9 @@ Code: `host/src/racks/roll.rs`. Test: `host/tests/racks.rs` `rolling_upgrade_one
   rpc, is07, is12, st2138, snmp, ember). The old process stops, then the new one starts. Requests to it wait for it
   (up to 20 s, forward.rs `starting`). Why: each holds what only one process can hold at a time: a fixed port, the
   MXL rings and AES67 transmitters, the PipeWire sinks, a USB device or the Bluetooth adapter.
+- **The flows.** For that moment two processes write the same flows. A flow belongs to one Tap (its flow_def.json
+  names the writer and the supervisor), so the new process takes them from the old one; another Tap is refused
+  (utils/mxl/src/claim.rs). A process that crashed holds nothing.
 - **Failure.** When the new process stops, or is not ready in 60 s, it stops; the old one keeps running (a stop-first
   process stays under the restarts), and the roll stops there. The log says why, and `/api/processes` `roll.state`
   is `failed at <name>: …`. The watch does not try that file again. Why: a broken binary must not take the Tap down.

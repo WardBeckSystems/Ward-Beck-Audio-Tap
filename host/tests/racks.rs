@@ -82,13 +82,14 @@ impl Drop for Tap {
 
 /// Starts the binary in racks mode on a free port with scratch folders. Why: see the file comment.
 fn start() -> (Tap, u16) {
-    start_from(None, false)
+    start_from(None, false, "racks", 0)
 }
 
 /// Starts the Tap like `start`, from a copy of the binary in the scratch folder when `copy` (the rolling upgrade
 /// test swaps that file). Why: the test must never replace the built binary itself. `eager`: the lazy processes start at
-/// boot too (WBS_LAZY_RACKS=0), so that a roll replaces every process of the plan.
-fn start_from(copy: Option<&str>, eager: bool) -> (Tap, u16) {
+/// boot too (WBS_LAZY_RACKS=0), so that a roll replaces every process of the plan. `processes`: "racks" or "one".
+/// `is12`: the port of the IS-12 node (0: the default one).
+fn start_from(copy: Option<&str>, eager: bool, processes: &str, is12: u16) -> (Tap, u16) {
     let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
     assert_ne!(port, 8467);
     let dir = std::env::temp_dir().join(format!("wbs-racks-test-{}-{port}", std::process::id()));
@@ -105,9 +106,13 @@ fn start_from(copy: Option<&str>, eager: bool) -> (Tap, u16) {
         }
         None => PathBuf::from(env!("CARGO_BIN_EXE_ward-beck-audio-tap")),
     };
-    let child = Command::new(&bin)
+    let mut cmd = Command::new(&bin);
+    if is12 != 0 {
+        cmd.env("WBS_IS12_PORT", is12.to_string());
+    }
+    let child = cmd
         .arg("--headless")
-        .env("WBS_PROCESSES", "racks")
+        .env("WBS_PROCESSES", processes)
         .env("WBS_PORT", port.to_string())
         .env("WBS_SHM_BASE", dir.join("shm"))
         .env("WBS_LOG_FILE", dir.join("log/tap.log"))
@@ -332,6 +337,113 @@ fn every_process_named_restart_alone_and_stop() {
     assert!(wait(15, || now.iter().all(|p| !alive(*p)).then_some(())).is_some(), "no process left: {now:?}");
 }
 
+/// Fails with the first objects that only one of two lists has. Why: a list has 11,000 objects.
+fn same(a: &std::collections::BTreeSet<String>, b: &std::collections::BTreeSet<String>, what: &str) {
+    let only = |a: &std::collections::BTreeSet<String>, b| a.difference(b).take(20).cloned().collect::<Vec<_>>();
+    assert!(a == b, "{what}: {} and {} objects; only the first: {:#?}; only the second: {:#?}", a.len(), b.len(), only(a, b), only(b, a));
+}
+
+/// Opens the IS-12 device `module` of the test Tap. Why: the test reads and sets its objects as a controller does.
+fn is12(port: u16, module: &str) -> tungstenite::WebSocket<TcpStream> {
+    let s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+    tungstenite::client(format!("ws://127.0.0.1:{port}/x-nmos/ncp/v1.0/{module}"), s).unwrap_or_else(|e| panic!("IS-12 session on {module}: {e}")).0
+}
+
+/// Sends one IS-12 command and gives its result. Why: Get is the method 1m1, Set 1m2 (MS-05-02).
+fn command(ws: &mut tungstenite::WebSocket<TcpStream>, oid: u64, method: u32, args: serde_json::Value) -> serde_json::Value {
+    let m = serde_json::json!({"messageType": 0, "commands": [{"handle": 1, "oid": oid, "methodId": {"level": 1, "index": method}, "arguments": args}]});
+    ws.send(tungstenite::Message::text(m.to_string())).unwrap();
+    loop {
+        if let tungstenite::Message::Text(t) = ws.read().unwrap() {
+            let v: serde_json::Value = serde_json::from_str(t.as_str()).unwrap();
+            if v["messageType"] == 1 {
+                return v["responses"][0]["result"].clone();
+            }
+        }
+    }
+}
+
+/// Gives the IS-12 devices that GET /api/is12 lists. Why: the test waits for them.
+fn is12_devices(port: u16) -> Vec<serde_json::Value> {
+    let v: serde_json::Value = get(port, "/api/is12").and_then(|(_, b)| serde_json::from_str(&b).ok()).unwrap_or_default();
+    v["transmit"]["devices"].as_array().cloned().unwrap_or_default()
+}
+
+/// Gives every object of every IS-12 device of the Tap on `port`: "<module> <uuid> <oid> <role>" (not the BCP-008
+/// monitors, which come and go with the streams: they are in blocks of their own), once the list stands
+/// still for 12 s (the parameters of the other processes come after the devices). Why: the handles must be the same too.
+fn is12_objects(port: u16, node: u16) -> std::collections::BTreeSet<String> {
+    let (mut last, mut since) = (Vec::new(), Instant::now());
+    let list = wait(180, || {
+        let now = is12_devices(port);
+        if now != last {
+            (last, since) = (now, Instant::now());
+        }
+        (!last.is_empty() && since.elapsed() > Duration::from_secs(12)).then(|| last.clone())
+    })
+    .expect("the IS-12 device list stands still");
+    let mut out = std::collections::BTreeSet::new();
+    for d in list {
+        let module = d["module"].as_str().unwrap();
+        let members = command(&mut is12(node, module), 1, 1, serde_json::json!({"id": {"level": 2, "index": 2}}));
+        for m in members["value"].as_array().unwrap_or_else(|| panic!("the members of {module}: {members}")) {
+            if m["classId"] == serde_json::json!([1, 1]) {
+                continue;
+            }
+            out.insert(format!("{module} {} {} {}", d["uuid"].as_str().unwrap(), m["oid"], m["role"].as_str().unwrap()));
+        }
+    }
+    out
+}
+
+/// A Tap split in processes and a Tap in one process give the same IS-12 devices with the same handles, and a Set goes
+/// to the process that owns the module (Ward-Beck-Audio-Tap#63).
+#[test]
+fn is12_gives_the_same_devices_split_or_not() {
+    let free = || std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
+    let node = free();
+    let (tap, port) = start_from(None, false, "racks", node);
+    let faders = || is12_devices(port).iter().any(|d| d["module"] == "faders").then_some(());
+    assert!(wait(240, faders).is_some(), "the split Tap lists the faders: {:?}", is12_devices(port).iter().map(|d| d["module"].clone()).collect::<Vec<_>>());
+    let split = is12_objects(port, node);
+
+    // Set and Get of a parameter of another process.
+    assert_eq!(post_body(port, "/api/is12", r#"{"control": true}"#).map(|r| r.0), Some(200));
+    let pan = split.iter().find(|o| o.starts_with("faders ") && o.ends_with(" faders-1-pan")).expect("the pan of fader 1");
+    let oid: u64 = pan.split(' ').nth(2).unwrap().parse().unwrap();
+    let mut ws = is12(node, "faders");
+    let value = serde_json::json!({"level": 3, "index": 3});
+    let set = command(&mut ws, oid, 2, serde_json::json!({"id": value, "value": 0.5}));
+    assert_eq!(set["status"], 200, "{set}");
+    let faders: serde_json::Value = serde_json::from_str(&get(port, "/api/faders").unwrap().1).unwrap();
+    assert_eq!(faders["channels"][0]["pan"], 0.5, "the faders' own process has the new value");
+    assert!(wait(10, || (command(&mut ws, oid, 1, serde_json::json!({"id": value}))["value"] == 0.5).then_some(())).is_some(), "Get gives it");
+
+    // The faders' process starts again: the device and its handles stay.
+    let old = pid_of(&processes(port), "faders").expect("faders");
+    // SAFETY: kill of a child of our test Tap.
+    unsafe {
+        libc::kill(old, 9);
+    }
+    assert!(wait(60, || pid_of(&processes(port), "faders").filter(|p| *p != old)).is_some(), "faders started again");
+    same(&split, &is12_objects(port, node), "before and after the restart of one process");
+    drop(ws);
+    drop(tap);
+
+    let node = free();
+    let (_tap, port) = start_from(None, false, "one", node);
+    assert!(wait(120, || get(port, "/api/is12").filter(|r| r.0 == 200)).is_some(), "the Tap in one process answers");
+    let one = is12_objects(port, node);
+    assert!(split.len() > 5000, "{} objects", split.len());
+    // The copies of the bucket modules (M466.34 …) are declared when COMS and the faders make them, in an order that
+    // differs from start to start in both modes: their objects are compared without the handle.
+    let names = |l: &std::collections::BTreeSet<String>| -> std::collections::BTreeSet<String> {
+        l.iter().map(|o| if o.starts_with("racks ") { o.split(' ').enumerate().filter(|(i, _)| *i != 2).map(|(_, w)| w).collect::<Vec<_>>().join(" ") } else { o.clone() }).collect()
+    };
+    same(&names(&split), &names(&one), "split and in one process");
+}
+
 /// Gives argv[0] of `pid`. Why: ps shows it (`ward-beck-<name>`).
 fn arg0(pid: i32) -> String {
     std::fs::read(format!("/proc/{pid}/cmdline")).map(|c| String::from_utf8_lossy(c.split(|b| *b == 0).next().unwrap_or(&[])).into_owned()).unwrap_or_default()
@@ -366,7 +478,7 @@ fn exe_ino(pid: i32) -> u64 {
 /// the port answers every request throughout.
 #[test]
 fn rolling_upgrade_one_at_a_time() {
-    let (tap, port) = start_from(Some("ward-beck-audio-tap"), true);
+    let (tap, port) = start_from(Some("ward-beck-audio-tap"), true, "racks", 0);
     let sup = tap.child.id() as i32;
     let names = plan_names();
     let p = wait(240, || {
@@ -444,6 +556,10 @@ fn rolling_upgrade_one_at_a_time() {
         assert_eq!(exe_ino(*pid), new_ino, "{n} runs the new binary");
         assert_eq!(exe_name(*pid), format!("ward-beck-{n}"), "{n} keeps its name");
     }
+    // The new process takes the flows from the old one beside it: within one Tap no writer is refused (#64).
+    let log = std::fs::read_to_string(tap.dir.join("log/tap.log")).unwrap_or_default();
+    let refused: Vec<&str> = log.lines().filter(|l| l.contains(": refused, the process")).take(5).collect();
+    assert!(refused.is_empty(), "no flow was refused in the roll: {refused:?}");
     assert!(alive(sup), "the supervisor kept its PID");
     assert_eq!(exe_ino(sup), new_ino, "the supervisor runs the new binary");
     assert_eq!(exe_name(sup), "ward-beck-supervisor");

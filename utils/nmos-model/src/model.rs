@@ -192,7 +192,8 @@ impl Device {
     ///
     /// Why: each parameter of the module is an IS-12 object.
     pub fn add_params(&mut self, params: &[Param]) {
-        let mut oid = self.objs.keys().max().copied().unwrap_or(3) + 1;
+        // The oid of a monitor that went stays its own.
+        let mut oid = self.objs.keys().chain(self.monitor_oids.values()).max().copied().unwrap_or(3) + 1;
         let mut roles: Vec<String> = self.objs.values().map(|o| o.role.clone()).collect();
         let mut added = Vec::new();
         for p in params {

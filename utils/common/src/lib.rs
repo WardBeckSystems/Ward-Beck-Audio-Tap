@@ -53,17 +53,16 @@ pub fn port() -> u16 {
     std::env::var("WBS_PORT").ok().and_then(|v| v.parse().ok()).unwrap_or(8467)
 }
 
-/// Gives the MXL shared-memory root (Python: SHM_BASE_DIR = "/dev/shm/mxl"). WBS_SHM_BASE changes it.
+/// Gives the MXL shared-memory root (Python: SHM_BASE_DIR = "/dev/shm/mxl"). WBS_SHM_BASE changes it; a test has its own
+/// (`wbs_log::test_dir`), unless it sets WBS_SHM_BASE.
 ///
 /// Why: Linux keeps the rings in RAM under /dev/shm. macOS and Windows have no /dev/shm, so the rings are
 /// memory-mapped files in the temp folder (the page cache of the OS holds them).
 pub fn shm_base() -> String {
-    std::env::var("WBS_SHM_BASE").unwrap_or_else(|_| {
-        if cfg!(target_os = "linux") {
-            "/dev/shm/mxl".to_string()
-        } else {
-            std::env::temp_dir().join("mxl").display().to_string()
-        }
+    std::env::var("WBS_SHM_BASE").unwrap_or_else(|_| match wbs_log::test_dir() {
+        Some(d) => d.join("mxl").display().to_string(),
+        None if cfg!(target_os = "linux") => "/dev/shm/mxl".to_string(),
+        None => std::env::temp_dir().join("mxl").display().to_string(),
     })
 }
 

@@ -97,6 +97,8 @@ pub struct MxlFlow {
     /// The write head is phase-locked to TAI (see `clock_position`). It is off in unit tests, which count frames
     /// from 0.
     pub clock_locked: AtomicBool,
+    /// Another live Tap writes this flow: the TAI time (ns) of the next question (claim.rs). 0 = not refused.
+    pub refused_until: AtomicU64,
 }
 
 /// The maximum slip of a writer from the clock, in seconds. A writer that slips further is set back to the clock.
@@ -173,8 +175,12 @@ impl MxlFlow {
         f
     }
 
-    /// Clears the files of an earlier run and writes the listing of the unborn flow. Why: `new` and `new_unborn`.
+    /// Clears the files of an earlier run and writes the listing of the unborn flow. It leaves the files of another live
+    /// Tap (claim.rs). Why: `new` and `new_unborn`.
     fn start_unborn(&self) {
+        if !self.may_have_files() {
+            return;
+        }
         self.remove_stale_files();
         self.write_listing();
     }
@@ -225,6 +231,7 @@ impl MxlFlow {
             }),
             meter: Mutex::new(Meter { head: 0, peak: vec![0.0; channel_count], rms: vec![0.0; channel_count], phase: 0.0 }),
             write_lock: Mutex::new(()),
+            refused_until: AtomicU64::new(0),
         };
         // The unborn header shows the flow's format, so that a reader of the header sees a real ring.
         {
@@ -285,7 +292,9 @@ impl MxlFlow {
     pub fn init_files(&self) -> std::io::Result<Maps> {
         fs::create_dir_all(&self.flow_dir)?;
         // Step 1: flow_def.json.
-        write_json_file(Path::new(&self.def_path), &self.flow_def())?;
+        let mut def = self.flow_def();
+        claim::claim(&mut def);
+        write_json_file(Path::new(&self.def_path), &def)?;
 
         // Step 2: ring.header (64 bytes).
         let hdr = self.header_bytes();
@@ -368,7 +377,8 @@ impl MxlFlow {
     }
 
     /// Makes the files and maps again when the flow was closed (Python: ensure_open). It does not give an unborn
-    /// flow its files: only a want does that (`birth`).
+    /// flow its files: only a want does that (`birth`). A refused flow asks again (claim.rs), also with no new want: the
+    /// readers of the writer that ended hold its ring.
     ///
     /// Why: each read and write calls it, so that a closed flow opens again at its next use.
     pub fn ensure_open(&self) {
@@ -376,6 +386,8 @@ impl MxlFlow {
             if let Ok(m) = self.init_files() {
                 *self.maps.write().unwrap() = m;
             }
+        } else if self.refused_until.load(Ordering::Relaxed) != 0 {
+            self.birth();
         }
     }
 

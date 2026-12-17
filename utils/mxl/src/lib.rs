@@ -26,6 +26,7 @@
 #![allow(clippy::too_many_arguments)]
 
 mod birth;
+mod claim;
 mod clocked;
 mod ext;
 mod flow;
