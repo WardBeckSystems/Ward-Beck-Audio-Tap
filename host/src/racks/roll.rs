@@ -310,7 +310,7 @@ fn start_step(rack: &'static str) {
             Err(e) => return fail(step, &format!("cannot start: {e}")),
         }
     }
-    STATE.lock().unwrap_or_else(|e| e.into_inner()).roll.as_mut().map(|r| r.step = Some(step));
+    keep(step);
 }
 
 /// Checks the step that runs: the new process ready (then it takes over), stopped or late (then the roll fails).
@@ -473,7 +473,7 @@ fn exec_supervisor(log: &[Done], why: &str, started: f64) -> Result<(), String> 
         let addr: std::net::SocketAddr = supervisor::own_addr().parse().map_err(|e| format!("{e}"))?;
         // The port drains: new connections wait in the socket's queue for the new image.
         if !crate::server::drain(addr, Duration::from_secs(3)) {
-            wbs_log::warn("roll", "answers still in flight after 3 s: the supervisor runs its new binary anyway");
+            wbs_log::warn("roll", "answers still in flight (long polls, calls between processes): the supervisor runs its new binary anyway");
         }
         inherit(listener);
         let carried = json!({"log": log.iter().map(Done::to_json).collect::<Vec<_>>(), "why": why, "started": started});

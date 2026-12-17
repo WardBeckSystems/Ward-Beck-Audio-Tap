@@ -17,15 +17,22 @@ use std::time::{Duration, Instant};
 
 /// Sends one GET to the test Tap and gives (status, body). None when it does not answer. Why: std only.
 fn get(port: u16, path: &str) -> Option<(u16, String)> {
-    let mut s = TcpStream::connect(("127.0.0.1", port)).ok()?;
-    s.set_read_timeout(Some(Duration::from_secs(30))).ok()?;
-    write!(s, "GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n").ok()?;
+    try_get(port, path).ok()
+}
+
+/// Sends one GET as `get`; the error says what broke. Why: the roll test names the request that it lost, and how.
+fn try_get(port: u16, path: &str) -> Result<(u16, String), String> {
+    let t = Instant::now();
+    let lost = |what: &str, e: String| format!("{what} after {:.1} s: {e}", t.elapsed().as_secs_f64());
+    let mut s = TcpStream::connect(("127.0.0.1", port)).map_err(|e| lost("connect", e.to_string()))?;
+    s.set_read_timeout(Some(Duration::from_secs(30))).map_err(|e| lost("timeout", e.to_string()))?;
+    write!(s, "GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n").map_err(|e| lost("send", e.to_string()))?;
     let mut buf = Vec::new();
-    s.read_to_end(&mut buf).ok()?;
+    s.read_to_end(&mut buf).map_err(|e| lost("answer", e.to_string()))?;
     let text = String::from_utf8_lossy(&buf).into_owned();
-    let status = text.split_whitespace().nth(1)?.parse().ok()?;
+    let status = text.split_whitespace().nth(1).and_then(|s| s.parse().ok()).ok_or_else(|| lost("answer", format!("{} bytes, no status", buf.len())))?;
     let body = text.split_once("\r\n\r\n").map(|(_, b)| b.to_string()).unwrap_or_default();
-    Some((status, body))
+    Ok((status, body))
 }
 
 /// Gives GET /api/processes as JSON. Why: the test reads the pids and restarts from it.
@@ -359,8 +366,8 @@ fn rolling_upgrade_one_at_a_time() {
             while !stop.load(std::sync::atomic::Ordering::Acquire) {
                 for path in ["/api/timer", "/api/processes"] {
                     asked += 1;
-                    match get(port, path) {
-                        Some((200, _)) => {}
+                    match try_get(port, path) {
+                        Ok((200, _)) => {}
                         other => failed.push(format!("{path}: {:?}", other.map(|o| o.0))),
                     }
                 }
@@ -382,6 +389,12 @@ fn rolling_upgrade_one_at_a_time() {
     .unwrap_or_else(|| panic!("the roll ends in 15 min: {}", processes(port)["roll"]));
     stop.store(true, std::sync::atomic::Ordering::Release);
     let (asked, failed) = poller.join().unwrap();
+    if !failed.is_empty() {
+        // Why: the folder goes with the test; the roll's last lines say what the supervisor did at that moment.
+        let log = std::fs::read_to_string(tap.dir.join("log/tap.log")).unwrap_or_default();
+        let lines: Vec<&str> = log.lines().filter(|l| ["[roll]", "[http]", "[processes]"].iter().any(|k| l.contains(k))).collect();
+        eprintln!("{}", lines[lines.len().saturating_sub(40)..].join("\n"));
+    }
     assert!(failed.is_empty(), "the port answered every request during the roll: {} of {asked} failed: {failed:?}", failed.len());
     let steps_n = done["roll"]["steps"].as_array().map(Vec::len).unwrap_or(0);
     let took = done["roll"]["steps"].as_array().and_then(|a| Some(a.last()?["end"].as_f64()? - a.first()?["start"].as_f64()?)).unwrap_or(0.0);

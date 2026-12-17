@@ -104,7 +104,8 @@ const f1 = (x) => (Number.isFinite(x) ? x.toFixed(2) : String(x));
 const children = [];
 let tapProc = null;
 const start = (cmd, argv, opts = {}) => { const c = spawn(cmd, argv, { env, stdio: ['ignore', 'ignore', 'ignore'], ...opts }); children.push(c); return c; };
-const sh = (cmd, argv) => spawnSync(cmd, argv, { env, encoding: 'utf8' });
+// maxBuffer: pw-dump of the Tap's graph is over 1.5 MB, and spawnSync cuts at 1 MB (the whole answer was lost, Tap #55)
+const sh = (cmd, argv) => spawnSync(cmd, argv, { env, encoding: 'utf8', maxBuffer: 256 << 20 });
 async function cleanup() {
   for (const c of children.reverse()) { try { c.kill(c === tapProc ? 'SIGINT' : 'SIGTERM'); } catch { /* gone */ } }
   if (tapProc && tapProc.exitCode === null) await Promise.race([new Promise((r) => tapProc.once('exit', r)), sleep(5000)]);
@@ -243,9 +244,10 @@ function steady(name, rec, freqs, wall) {
   const [a, b] = [rec.at('steady'), rec.at('steady-end')];
   if (process.env.SYSTEST_DEBUG) for (const c of [0, 1]) { const g = glitches(ch[c], freqs[c], a, b); console.log(`  ${name} ${c ? 'R' : 'L'}: ${g.count} glitchy 100 ms windows${g.first >= 0 ? ` (first at ${g.first.toFixed(2)} s)` : ''}; strongest: ${peaksOf(ch[c], a).map(([f, d]) => `${f} Hz ${f1(d)}`).join(' · ')}`); }
   check(b - a > RATE * (SECONDS - 1), `${name}: the recording covers the steady run`, `${((b - a) / RATE).toFixed(1)} s`);
-  // the frames recorded between the marks against the time between them (a recorder or a path losing audio)
+  // the frames recorded between the marks against the time between them (a recorder or a path losing audio). parec
+  // hands them over in blocks of its 200 ms latency, so each count can miss up to one block that is not here yet
   const secs = (rec.when('steady-end') - rec.when('steady')) / 1000;
-  check((b - a) >= 0.99 * secs * RATE, `${name}: the recording keeps up with the clock`, `${(b - a)} frames in ${secs.toFixed(2)} s = ${Math.round((b - a) / secs)} /s`);
+  check((b - a) >= (0.99 * secs - 0.2) * RATE, `${name}: the recording keeps up with the clock`, `${(b - a)} frames in ${secs.toFixed(2)} s = ${Math.round((b - a) / secs)} /s`);
   for (const c of [0, 1]) {
     const side = `${name} ${c ? 'right' : 'left'}`;
     const own = fit(ch[c], freqs[c], a, b), other = fit(ch[c], freqs[1 - c], a, b);
@@ -295,7 +297,7 @@ for (let i = 0; i < 20 && !node; i++) {
 const on = await http('POST', '/api/hw', { source: 'systest_mic', sink: 'systest_spk', on: true });
 check(on.status === 200, 'A: the Tap makes the crosspoint systest_mic → systest_spk', `HTTP ${on.status}`);
 const tpOn = await http('POST', '/api/testpoint', { kind: 'pw', ref: node, label: 'SYSTEST MIC' });
-check(tpOn.status === 200, 'A: the Tap clips its test point on systest_mic', `PipeWire node ${node}`);
+check(tpOn.status === 200 && node !== '', 'A: the Tap clips its test point on systest_mic', node ? `PipeWire node ${node}` : 'pw-dump does not show systest_mic');
 await sleep(SETTLE_S * 1000);
 recA.mark('steady'); recA0?.mark('steady');
 const tpReads = [];

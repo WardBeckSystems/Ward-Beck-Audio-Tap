@@ -65,12 +65,10 @@ pub fn inspect_pipewire() -> Value {
     let mut graph_quantum = json!(256);
     let graph_rate = 48000;
     let (code, dump) = run(&["pw-dump", "Node"], 2.0);
-    if code == 0 && !py_strip(&dump).is_empty() {
-        if let Ok(Value::Array(nodes)) = serde_json::from_str::<Value>(&dump) {
-            for node in &nodes {
-                if let Some(q) = node.get("info").and_then(|i| i.get("props")).and_then(|p| p.get("clock.quantum-limit")) {
-                    graph_quantum = q.clone();
-                }
+    if code == 0 {
+        for node in &wbs_common::parse_pw_dump(&dump) {
+            if let Some(q) = node.get("info").and_then(|i| i.get("props")).and_then(|p| p.get("clock.quantum-limit")) {
+                graph_quantum = q.clone();
             }
         }
     }

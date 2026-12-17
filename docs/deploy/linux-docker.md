@@ -134,11 +134,12 @@ The ones a container needs. Every `WBS_*` variable is in [DEPLOYMENT.md](../DEPL
 
 - `main` gets `:latest`, `:main` and `:sha-<short>`.
 - A tag such as `v2.0.0` gets `:2.0.0`, `:2.0` and `:2`.
-- With the XTM (job `image-site`, Dockerfile target `site`, the XTM at `XTM_REF`; not for pull requests): `main` gets
+- With the XTM (Dockerfile target `site`, the XTM at `XTM_REF`; not for pull requests): `main` gets
   `:site`, `:main-site` and `:sha-<short>-site`; a tag `v2.0.0` gets `:2.0.0-site`, `:2.0-site` and `:2-site`.
 
-The arm64 build runs under QEMU, which is feasible because the crate has no C or TLS
-dependencies. The Dockerfile builds natively for whichever platform it targets.
+Each CPU is built on a runner of its own kind (job `build`, amd64 and arm64; under QEMU the arm64 build did not end in
+90 minutes). The Tap in each image must answer `/api/status` before the image is pushed. The job `publish` then joins
+the two CPUs under each tag.
 
 The first push creates a **private** GHCR package. To make it public, go to the
 organization's Packages, open `ward-beck-audio-tap`, then Package settings → Change
@@ -164,8 +165,8 @@ visibility. Anonymous `docker compose pull` works only after that.
   - The healthcheck reported `healthy`.
   - `docker stop` ran a clean teardown (exit 0, 0.14 s), and the container was then removed.
 - **arm64.** `cargo check --release --locked --target aarch64-unknown-linux-gnu` passed in
-  `rust:1-slim-bookworm`. The full multi-arch image is built only in CI, because this host
-  has no buildx or QEMU.
+  `rust:1-slim-bookworm`. The arm64 image is built only in CI, because this host
+  has no arm64 CPU.
 - **Compose.** `docker compose config` validates. `docker compose pull` returns `denied`
   until the first CI push publishes the image.
 - **Not tested here.** Neither compose file was run against live PipeWire, because that

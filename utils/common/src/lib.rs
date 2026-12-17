@@ -12,6 +12,7 @@ use std::sync::OnceLock;
 mod clock;
 mod cmd;
 mod lock;
+mod pwdump;
 
 /// Work only while something needs the Tap: the request of a page, a LOGIC program, a transmitter on (XTM #36).
 pub mod demand;
@@ -43,6 +44,7 @@ pub mod tap_page;
 pub use clock::{current_tai_ns, now_f64, TAI_OFFSET_SEC};
 pub use cmd::{run_cmd, run_cmd_full, which};
 pub use lock::{state_lock, RLock, RLockGuard};
+pub use pwdump::parse_pw_dump;
 pub use thread::spawn_named;
 
 /// Gives the HTTP port (Python: PORT = 8467). WBS_PORT changes it, for a test Tap beside the real one.

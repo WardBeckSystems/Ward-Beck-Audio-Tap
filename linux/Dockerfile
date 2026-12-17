@@ -7,7 +7,7 @@
 # See docker-compose.yml and docs/deploy/linux-docker.md.
 #
 # Builds natively for whatever platform the builder targets (linux/amd64, linux/arm64);
-# CI builds arm64 under QEMU. Needs the repo plus the Generators/ and PTP/ submodules:
+# CI builds each on a runner of its own kind. Needs the repo plus the Generators/ and PTP/ submodules:
 #   git submodule update --init Generators PTP Watermark modules && docker build -f linux/Dockerfile -t ward-beck-audio-tap .
 
 # ---- build: the Rust daemon ----

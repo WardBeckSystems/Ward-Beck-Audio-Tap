@@ -235,6 +235,6 @@ mod tests {
         .unwrap();
         let mut l: libc::rlimit = unsafe { std::mem::zeroed() };
         unsafe { libc::getrlimit(libc::RLIMIT_RTTIME, &mut l) };
-        assert!(l.rlim_max as u64 <= RTTIME_HARD_US && l.rlim_cur as u64 <= RTTIME_SOFT_US, "{} / {}", l.rlim_cur, l.rlim_max);
+        assert!(l.rlim_max <= RTTIME_HARD_US && l.rlim_cur <= RTTIME_SOFT_US, "{} / {}", l.rlim_cur, l.rlim_max);
     }
 }

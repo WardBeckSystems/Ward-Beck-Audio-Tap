@@ -129,6 +129,7 @@ pub fn resolve(method: &str, target: &str, path: &str, headers: &[(String, Strin
         }
     }
     order.retain(|r| Some(*r) != exclude);
+    let mut silent = false;
     for (i, rack) in order.iter().enumerate() {
         // The first owner may still start; the others are asked only when they run.
         let sent = if i == 0 { send_waiting(rack, method, target, headers, body) } else { send_to(rack, method, target, headers, body) };
@@ -143,10 +144,11 @@ pub fn resolve(method: &str, target: &str, path: &str, headers: &[(String, Strin
                 wbs_log::log_limited(wbs_log::Level::Warn, "processes", &format!("down:{rack}"), Duration::from_secs(10), &format!("{method} {path}: {e}"));
                 return Some(Resp { status: 503, headers: vec![("Retry-After".into(), "2".into())], body: Vec::new() });
             }
-            Err(_) => continue,
+            Err(_) => silent = true,
         }
     }
-    if probe && order.len() + exclude.iter().count() >= all.len() {
+    // Only when each of them said no: a process that did not answer may own it.
+    if probe && !silent && order.len() + exclude.iter().count() >= all.len() {
         table::learn(path, None);
     }
     None
