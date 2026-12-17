@@ -251,6 +251,8 @@ that this table does not name. A variable set in the environment wins over `tap.
 | `WBS_GOLDEN_BLESS` | `0` | `1`: the golden tests write their files instead of comparing. |
 | `WBS_SCHEMA_BLESS` | `0` | `1`: the API schema tests (FADERS, COMS) write the schema files. |
 | `WBS_TEST_SCRATCH` | temp folder | Scratch folder of the MXL tests. |
+| `WBS_TEST_SECONDS` | 60 | Only the ignored test of COMPUTER that watches a running Tap: how long it watches |
+| `WBS_TEST_SUPERVISOR` | (none) | Only that test: the PID of the supervisor to watch |
 | `WBS_EMBER_TEST_ADDR` | `127.0.0.1:9000` | The live Ember+ tree for the ignored wire test. |
 | `WBS_EXPLORER_FLOW` | the first audio flow | MXL Explorer test: `<domain>/<flow>` to meter. |
 | `WBS_EXPLORER_DUMP` | none | MXL Explorer test: folder for its two replies. |
