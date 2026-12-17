@@ -189,7 +189,7 @@ if ($QUIET) {
     if (Post-Tap '/api/aes67' '{"flow_id":"wbs-flow-bit-spitter-2","enabled":true}') { $STARTED = 'wbs-flow-bit-spitter-2'; Start-Sleep 3; $TX = Pick-Tx }
   }
   if ($TX) {
-    # the Bit Spitter's synth (ABS-1 on MXL) must run too, or its transmitter sends nothing
+    # the Bit Spitter's synth (M452S on MXL) must run too, or its transmitter sends nothing
     if ($TX.flow_id -match '^wbs-flow-bit-spitter-(\d+)') {
       $SIZE = $Matches[1]; $bs = Get-Tap "/api/bitspitter/$SIZE"
       if (-not ($bs -and $bs.active) -and (Post-Tap "/api/bitspitter/$SIZE" '{"active":true}')) { $SYNTH = 'started'; Start-Sleep 2 }

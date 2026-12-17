@@ -4,7 +4,7 @@
 //! - The odd rates (`VARIANTS`): 8 ch at 44.1 kHz, 4 ch at 88.2 kHz and 4 ch at 96 kHz
 //!   (`wbs-flow-bit-spitter-<key>`, key "8-44k1" …, /api/bitspitter/<key>).
 //!
-//! Each flow is a bank of ABS-1 pairs (Generators crate, `spitter8::SpitterBank`), written directly into its MXL
+//! Each flow is a bank of M452S pairs (Generators crate, `spitter8::SpitterBank`), written directly into its MXL
 //! flow in the engine's domain. Each pair has its own source, level, tone, channel B and line fault. Each flow has
 //! its own AES67 transmitter (aes67, the Bit Spitter set), which can make the flow GOOD, BAD or UGLY.
 //!
@@ -41,9 +41,9 @@ pub fn flow_id(n: usize) -> String {
     format!("wbs-flow-bit-spitter-{n}")
 }
 
-/// Gives the label of the `n`-channel spitter, for example "ABS-1 Bit Spitter (8 ch)". Why: the router shows it.
+/// Gives the label of the `n`-channel spitter, for example "M452S Bit Spitter (8 ch)". Why: the router shows it.
 pub fn label(n: usize) -> String {
-    format!("ABS-1 Bit Spitter ({n} ch)")
+    format!("M452S Bit Spitter ({n} ch)")
 }
 
 /// The odd-rate spitters: (key, channels, rate). Each fits one 1500-byte packet for each approx. 1 ms (48 frames at
@@ -56,10 +56,10 @@ pub fn flow_id_of(key: &str) -> String {
     format!("wbs-flow-bit-spitter-{key}")
 }
 
-/// Gives the label of an odd-rate spitter, for example "ABS-1 Bit Spitter (8 ch, 44.1 kHz)". Why: the router shows it.
+/// Gives the label of an odd-rate spitter, for example "M452S Bit Spitter (8 ch, 44.1 kHz)". Why: the router shows it.
 fn variant_label(channels: usize, rate: u32) -> String {
     let k = rate as f64 / 1000.0;
-    format!("ABS-1 Bit Spitter ({channels} ch, {} kHz)", if k.fract() == 0.0 { format!("{k:.0}") } else { format!("{k}") })
+    format!("M452S Bit Spitter ({channels} ch, {} kHz)", if k.fract() == 0.0 { format!("{k:.0}") } else { format!("{k}") })
 }
 /// The rate of the size spitters, in Hz. Why: the usual AES67 rate.
 const SAMPLE_RATE: u32 = 48000;
@@ -651,8 +651,8 @@ mod tests {
             assert_eq!(o.flow.sample_rate, r);
             assert_eq!(o.flow.buffer_length, r as usize * 10);
         }
-        assert_eq!(variant_label(8, 44100), "ABS-1 Bit Spitter (8 ch, 44.1 kHz)");
-        assert_eq!(variant_label(4, 96000), "ABS-1 Bit Spitter (4 ch, 96 kHz)");
+        assert_eq!(variant_label(8, 44100), "M452S Bit Spitter (8 ch, 44.1 kHz)");
+        assert_eq!(variant_label(4, 96000), "M452S Bit Spitter (4 ch, 96 kHz)");
         let _ = std::fs::remove_dir_all(&base);
     }
 }

@@ -150,7 +150,7 @@ impl Inner {
         &self.flows[1]
     }
 
-    /// Gives the POD-33 400 / 100 Hz flow (the router's MXL67-3). Why: the tone worker writes it with the 1 kHz tone.
+    /// Gives the POD-33 400 / 100 Hz flow (the router's X67-3). Why: the tone worker writes it with the 1 kHz tone.
     fn low_tone(&self) -> &Arc<MxlFlow> {
         &self.flows[2]
     }
@@ -169,10 +169,10 @@ pub fn source_channels(src: &str) -> usize {
     wbs_plugin::buses::bus_channels(src)
 }
 
-/// The frequency of the POD-33 low tone flow, in Hz (400 or 100). Why: the router's MXL67-3 switch sets it.
+/// The frequency of the POD-33 low tone flow, in Hz (400 or 100). Why: the router's X67-3 switch sets it.
 static LOW_TONE_HZ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(400);
 
-/// Gives the frequency of the POD-33 low tone flow (400 or 100 Hz, the router's MXL67-3 switch).
+/// Gives the frequency of the POD-33 low tone flow (400 or 100 Hz, the router's X67-3 switch).
 /// Why: the tone worker and the flow description read it.
 pub fn low_tone_hz() -> u32 {
     LOW_TONE_HZ.load(Ordering::Relaxed)
@@ -180,7 +180,7 @@ pub fn low_tone_hz() -> u32 {
 
 /// Sets the low tone frequency. Only 400 and 100 Hz are accepted.
 ///
-/// Why: POST /api/mxl/low_tone (the router's MXL67-3 switch) sets it.
+/// Why: POST /api/mxl/low_tone (the router's X67-3 switch) sets it.
 pub fn set_low_tone_hz(hz: u32) -> Result<u32, String> {
     if hz != 400 && hz != 100 {
         return Err("hz must be 400 or 100".into());
@@ -195,7 +195,7 @@ impl MxlEngine {
     ///
     /// Why: `engine()` makes the process engine with it, and the tests make engines in their own folders.
     pub fn with_base(domain_id: &str, shm_base: &str) -> MxlEngine {
-        // The router's transmitters MXL67-1 … 4 are 5.1: L R C LFE Ls Rs, with a stereo source on L / R
+        // The router's transmitters X67-1 … 4 are 5.1: L R C LFE Ls Rs, with a stereo source on L / R
         // (user, 2026-12-04: "make them 6-ch"). The ids stay the same for the readers that know them.
         let mk = |id: &str, label: &str, kind: &str| {
             Arc::new(MxlFlow::new(shm_base, domain_id, id, label, 48000, 6, 480000, 256, kind))
@@ -203,11 +203,11 @@ impl MxlEngine {
         let mut flows = vec![
             mk("wbs-flow-master-stereo", "Ward-Beck Master Bus (Float32 5.1)", "program"),
             mk("wbs-flow-ref-tone", "Ward-Beck POD-33 Precision Tone Flow (Float32 5.1)", "generator"),
-            // The router's transmitters in order (MXL67-1 … 4). The AES67 groups .1 … .4 follow this list.
+            // The router's transmitters in order (X67-1 … 4). The AES67 groups .1 … .4 follow this list.
             mk("wbs-flow-ref-tone-low", "Ward-Beck POD-33 400 / 100 Hz Tone Flow (Float32 5.1)", "generator"),
             mk(
                 "wbs-flow-bit-spitter",
-                "Ward-Beck ABB-1 Audio Bit Buddy & ABP-1 Bit Spitter Flow (Float32 5.1)",
+                "Ward-Beck M452S Bit Spitter Flow (Float32 5.1)",
                 "generator",
             ),
         ];

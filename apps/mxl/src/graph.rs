@@ -246,7 +246,7 @@ fn generator_off(flow: &str) -> bool {
 }
 
 /// Gives the signal path of the engine's own flows (wbs_plugin::path): the edge bridge into the master, and every
-/// generator (POD-33 tones, ABP-1 Bit Spitter, the 8-channel test flows, the spitters, batch and arpeggio).
+/// generator (POD-33 tones, M452S Bit Spitter, the 8-channel test flows, the spitters, batch and arpeggio).
 ///
 /// Why: the graph, the SDP i= lines and the pages show where each flow comes from.
 /// Each generator is an origin of its own (`generator: <name>`), so its flow has an edge back to an origin.
@@ -264,12 +264,12 @@ pub(crate) fn hop(flow: &str) -> Option<Hop> {
         "wbs-flow-ref-tone" => gen("POD-33 REF 1", "POD-33 REF 1: its own tone as set on its panel (default 1 kHz at -18 dBFS), L on L C Ls, R on R LFE Rs".into()),
         "wbs-flow-ref-tone-2" | "wbs-flow-ref-tone-3" | "wbs-flow-ref-tone-4" => gen(&format!("POD-33 REF {}", &flow[flow.len() - 1..]), format!("POD-33 REF {}: its own tone as set on its panel (default 1 kHz at -18 dBFS), L on L C Ls, R on R LFE Rs", &flow[flow.len() - 1..])),
         "wbs-flow-ref-tone-low" => gen("POD-33 low tone", format!("POD-33 tone, {} Hz sine at -18 dBFS, the same on all six channels", crate::low_tone_hz())),
-        "wbs-flow-bit-spitter" => gen("ABP-1 Bit Spitter", "ABP-1 Bit Spitter walking ones: one bit a second, a 1 kHz square at that bit's weight (-6 ... -60 dBFS), all six channels".into()),
+        "wbs-flow-bit-spitter" => gen("M452S Bit Spitter", "M452S Bit Spitter walking ones: one bit a second, a 1 kHz square at that bit's weight (-6 ... -60 dBFS), all six channels".into()),
         "wbs-flow-8ch-id" => gen("8-Channel ID", "8-Channel ID: channel n at n x 100 Hz, -18 dBFS".into()),
         "wbs-flow-8ch-diagonal" => gen("8-Channel Diagonal", "8-Channel Diagonal: 1 kHz, -38 ... -3 dBFS rising across channels 1-8, mirrored every 2 s".into()),
         f if crate::shepard::what(f).is_some() => crate::shepard::what(f).and_then(|(name, what)| gen(name, what.into())),
         f if f.starts_with("wbs-flow-batch-") && crate::batch::describe(f).is_none() => {
-            gen("ABS-1 Bit Spitter batch", "ABS-1 Bit Spitter batch bank, each pair its own source and tone at -20 dBFS (sent once the batch is switched on)".into())
+            gen("M452F Bit Spitter batch", "M452F Bit Spitter batch bank, each pair its own source and tone at -20 dBFS (sent once the batch is switched on)".into())
         }
         _ => {
             let d = crate::spitters::describe(flow).or_else(|| crate::batch::describe(flow)).or_else(|| crate::arpeggio::describe(flow))?;

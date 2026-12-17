@@ -1,6 +1,6 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! The patchbay: the WBS virtual sinks and routes, the source list and the meter of each source, the POD-33 test
-//! tone (four REFs), the ABB-1 Bit Buddy, and Reset All / restart / abandon.
+//! tone (four REFs), the M452S Bit Buddy, and Reset All / restart / abandon.
 //!
 //! Why: this crate is the port of the daemon core of ward-beck-audio-tab.py. The XTM and the TAP page show the
 //! sources, the routes, the meters and the generators through its API. The other plugins reach the patchbay only
@@ -23,7 +23,7 @@
 //! - routes.rs: the four routes (loopbacks) of the selected source.
 //! - meters.rs: the 5.1 meter tap reader.
 //! - tone.rs: the POD-33 test tone and its four REFs.
-//! - bitbuddy.rs: the ABB-1 Bit Buddy / ABS-1 Bit Spitter.
+//! - bitbuddy.rs: the M452S Bit Buddy (Bit Spitter).
 //! - watchdog.rs: the client watchdog.
 //! - plugin.rs: the plugin that connects the crate to the Tap host.
 
@@ -347,7 +347,7 @@ pub fn get_cached_pipeline() -> Value {
 }
 
 /// Gives the patchbay's devices for GET /api/plugins: its six virtual sinks (To Tap, HW 1, HW 2, and the internal
-/// insert bus, meter tap and test point), the POD-33's four REFs and the Bit Buddy (ABB-1 / ABS-1 Bit Spitter).
+/// insert bus, meter tap and test point), the POD-33's four REFs and the Bit Buddy (M452S Bit Spitter).
 ///
 /// Why: the plugins list shows each instance of each plugin. The call is fast: it reads its own state under its lock
 /// (no pactl).
@@ -403,7 +403,7 @@ pub fn devices() -> Vec<wbs_plugin::Device> {
     }
     v.push(Device {
         id: "bitbuddy".into(),
-        label: "ABB-1 BIT BUDDY".into(),
+        label: "M452S BIT BUDDY".into(),
         kind: "test-signal-generator".into(),
         on: g.bb_active,
         writes: Vec::new(),

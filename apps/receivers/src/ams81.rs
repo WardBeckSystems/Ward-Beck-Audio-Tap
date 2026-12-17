@@ -10,7 +10,7 @@
 //! - PRESETS A–D are stored L / R mixes. Each channel is −15 … +15 dB or off on each side.
 //! - Lo/Ro folds L R C LFE Ls Rs to stereo (the AMS8-1A MODE1 downmix).
 //!
-//! The receiver writes the result as its own ring: the loop out (MXL67-5 / 6), 5.1 (`loop_out`). It has the mix on
+//! The receiver writes the result as its own ring: the loop out (X67-5 / 6), 5.1 (`loop_out`). It has the mix on
 //! L / R, or on Lo/Ro the received 5.1 as it is. A reader that needs stereo folds it at its edge.
 //!
 //! A selected preset goes into the live mix. The faders, CH ON and the pans change only the live mix (what the user
@@ -125,7 +125,7 @@ impl Ams81 {
         out
     }
 
-    /// Gives the loop out (MXL67-5 / 6), 5.1.
+    /// Gives the loop out (X67-5 / 6), 5.1.
     ///
     /// Why: the user asked for it (user, 2026-12-04: "6-ch, Lo/Ro passes 5.1"). On Lo/Ro, the received
     /// L R C LFE Ls Rs go through as they are. On a pair or a preset, its stereo mix is on L / R, and C … Rs are

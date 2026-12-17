@@ -61,7 +61,7 @@ pub struct ChannelDesc {
 /// Why: the SDP of a transmitter tells the source, the fault and each channel.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FlowDesc {
-    /// The source in a few words ("ABS-1 Bit Spitter 8 ch", "ABS-1 Arpeggio 120 BPM")
+    /// The source in a few words ("M452S Bit Spitter 8 ch", "M452M Bit Spitter Arpeggio, 120 BPM")
     pub source: String,
     /// The line fault that is on ("Clean", "Jitter on AES 3/4"). Empty when there is none.
     pub fault: String,
@@ -192,13 +192,13 @@ pub trait MxlSdk: Send + Sync {
     fn read_planar(&self, _flow_id: &str, _start: usize, _count: usize) -> Vec<Vec<f32>> {
         Vec::new()
     }
-    /// Tells if libmxl is loaded, so that the data flows below work. Why: the ADC-40 shows MXL off without it.
+    /// Tells if libmxl is loaded, so that the data flows below work. Why: the M5040T shows MXL off without it.
     fn sdk_loaded(&self) -> bool {
         false
     }
     /// Writes one grain of an ANC data flow (urn:x-nmos:format:data, video/smpte291): the RFC 8331 payload from its
     /// Length field on, as the SDK stores it. The flow (a fixed id made from `key`, labelled `label`) is made at the
-    /// first write. Gives the flow id. Why: the ADC-40 chat room writes each talker's lines as an MXL flow
+    /// first write. Gives the flow id. Why: the M5040T chat room writes each talker's lines as an MXL flow
     /// (ANC.WBSps.ca#1), and the ANC crate must not depend on apps/mxl-sdk.
     fn data_write(&self, _key: &str, _label: &str, _grain: &[u8]) -> Result<String, String> {
         Err("no MXL SDK in this Tap".into())

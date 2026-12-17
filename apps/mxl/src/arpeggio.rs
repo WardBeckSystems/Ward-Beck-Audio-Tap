@@ -33,7 +33,7 @@ use super::{sleep_until, MxlFlow};
 /// The id of the arpeggio flow. Why: the transmitter and the router find the flow by it.
 pub const FLOW_ID: &str = "wbs-flow-bit-spitter-arp";
 /// The label of the arpeggio flow. Why: the router and the meters show it.
-pub const LABEL: &str = "ABS-1 Bit Spitter Arpeggio (8 ch)";
+pub const LABEL: &str = "M452M Bit Spitter Arpeggio (8 ch)";
 /// The sample rate of the flow, in Hz. Why: the synth and the flow use the same rate.
 const RATE: u32 = 48000;
 /// The frames of each pass of the worker. Why: the pace of the worker is one quantum.
@@ -422,7 +422,7 @@ pub fn describe(flow_id: &str) -> Option<wbs_plugin::services::FlowDesc> {
             }
         })
         .collect();
-    Some(FlowDesc { source: format!("ABS-1 Bit Spitter Arpeggio, {} BPM{}", s.bpm, if s.seed != 0 { format!(", song {}", s.seed) } else { String::new() }), fault: String::new(), channels })
+    Some(FlowDesc { source: format!("M452M Bit Spitter Arpeggio, {} BPM{}", s.bpm, if s.seed != 0 { format!(", song {}", s.seed) } else { String::new() }), fault: String::new(), channels })
 }
 
 #[cfg(test)]

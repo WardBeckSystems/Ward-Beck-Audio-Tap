@@ -141,7 +141,7 @@ impl Inner {
         }
     }
 
-    /// Runs the ABP-1 walking 1s (Ward-Beck Generators crate): one bit each second, a 1 kHz bipolar square at the
+    /// Runs the M452S walking 1s (Ward-Beck Generators crate): one bit each second, a 1 kHz bipolar square at the
     /// bit's weight (−6, −12 … −60 dBFS). The steps are locked to the ring position.
     ///
     /// Why: the Bit Spitter flow tests the bit path of each receiver.

@@ -24,7 +24,7 @@ pub struct TestSignalFlow {
 /// Why: the UUIDs depend on the host IP, so `test_signals_catalog_for` adds them.
 const CATALOG_SRC: [(&str, &str, &str, &str, &str); 9] = [
     ("wbs-abb1-bit-spitter", "ABB-1-Bit-Spitter", "Ward-Beck:Bit-Spitter",
-     "Ward-Beck ABB-1 Audio Bit Buddy & ABP-1 Bit Spitter (Walking 1s / PRBS-15 / Polarity)", "bitbuddy"),
+     "Ward-Beck M452S Bit Spitter (Walking 1s / PRBS-15 / Polarity)", "bitbuddy"),
     ("wbs-pod33-1k-cal", "POD-33-1kHz-Reference", "Ward-Beck:POD-33",
      "Ward-Beck POD-33 Calibrated 1 kHz Reference Tone (0 VU / -18 dBFS EBU / -20 dBFS SMPTE)", "sine_1000"),
     ("wbs-pod33-400-tone", "POD-33-400Hz-Alignment", "Ward-Beck:POD-33",
@@ -97,7 +97,7 @@ impl MxlEngine {
         let dom_def = json!({
             "id": dom_id,
             "label": WBS_TEST_SIGNALS_DOMAIN_LABEL,
-            "description": "Ward-Beck Systems Broadcast Calibration & Precision Test Signal Domain (POD-33, ABB-1 Bit Spitter, Sweep, Noise, DARS)",
+            "description": "Ward-Beck Systems Broadcast Calibration & Precision Test Signal Domain (POD-33, M452S Bit Spitter, Sweep, Noise, DARS)",
         });
         let options_def = json!({
             "urn:x-mxl:option:history_duration/v1.0":

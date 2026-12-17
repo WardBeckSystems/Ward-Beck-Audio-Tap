@@ -380,8 +380,8 @@ From `tap.rs:1934-1985`, `http.rs:159-161, 493` and `main.rs:116`:
 - **What counts as a check-in:** any request with a `Sec-Fetch-Mode` header (every request a
   browser sends), or `POST /api/heartbeat`. The heartbeat replies
   `{"idle_limit_s": <limit>}`. XTM polls every 4.5 s and the TAP page every 4 s.
-- **The rule:** a 1 s loop stops the **POD-33 test tone** and the **ABB-1 Bit Buddy / ABP-1
-  Bit Spitter** when either is on and no client has checked in within `WBS_CLIENT_TIMEOUT`
+- **The rule:** a 1 s loop stops the **POD-33 test tone** and the **M452S Bit Buddy
+  (Bit Spitter)** when either is on and no client has checked in within `WBS_CLIENT_TIMEOUT`
   seconds (default 12; `0` turns the watchdog off). If no client has checked in since
   start-up, the limit counts as already passed (`watchdog_expired`, `tap.rs:1962`).
 - **What it does not cover:** the WBS buses and routes, the speaker split, MXL generators, and

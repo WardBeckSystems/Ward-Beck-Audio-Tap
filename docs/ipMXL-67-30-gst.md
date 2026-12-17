@@ -13,7 +13,7 @@ step 48 at 44.1 kHz, step 96 at 96 kHz); gst TX → gst RX at 96 kHz: no loss, �
 
 It answers four requests:
 
-1. Every MXL67 transmitter (MXL67-1 … 6 and the Bit Spitter set .11 … .15) becomes a GStreamer transmitter (first called **gMXL-67**).
+1. Every MXL67 transmitter (X67-1 … 6 and the Bit Spitter set .11 … .15) becomes a GStreamer transmitter (first called **gMXL-67**).
 2. A **GStreamer receiver** beside it.
 3. **IPMX** (VSF TR-10) audio, done with open stacks and Rust, PTP-independent and syntonous-capable.
 4. All of it is **one streamer**, named **ipMXL-67-30-gst**.
@@ -36,7 +36,7 @@ Each transmitter and each receiver is one ipMXL-67-30-gst, with a **profile** pe
 | `2110-30` | conformance level (A / B / C), 125 µs ptime for wide channel counts, NMOS IS-05 transport file |
 | `ipmx` | everything in `2110-30`, plus RTCP Sender Reports with the IPMX Info Block, `mediaclk:sender` / `localmac` when there is no PTP, an NMOS IS-04 / IS-05 node |
 
-The router keeps its names (MXL67-1 … 6); "ipMXL-67-30-gst" is the engine behind them. The status JSON gains
+The router keeps its names (X67-1 … 6 on its face, `MXL67-1` … `MXL67-6` as keys); "ipMXL-67-30-gst" is the engine behind them. The status JSON gains
 `"engine": "gst" | "native"` and `"profile"`.
 
 ## 1. What the Tap has today (`apps/aes67`, `apps/receivers`)

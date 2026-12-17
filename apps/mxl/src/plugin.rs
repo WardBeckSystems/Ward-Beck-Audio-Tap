@@ -245,7 +245,7 @@ impl Plugin for Mxl {
                     Err(e) => json_error(400, &e),
                 },
             })),
-            // The POD-33 low tone flow (MXL67-3): {hz: 400 | 100}.
+            // The POD-33 low tone flow (X67-3): {hz: 400 | 100}.
             "/api/mxl/low_tone" => Some(loads_obj(body).map(|m| {
                 let hz = m.get("hz").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
                 match crate::set_low_tone_hz(hz) {

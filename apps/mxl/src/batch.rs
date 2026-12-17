@@ -1,5 +1,5 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The flows of the Bit Spitter batch (wbs_plugin::batch::FLOWS): one ABS-1 bank for each flow
+//! The flows of the Bit Spitter batch (wbs_plugin::batch::FLOWS): one M452F bank for each flow
 //! (`wbs-flow-batch-<key>`, with its own width and rate). Each pair plays a different source and tone at −20 dBFS,
 //! so that each flow sounds and looks different from the others. The AES67 transmitters (aes67, /api/batch) send
 //! them to their groups. This file only plays them.
@@ -46,11 +46,11 @@ fn pairs(i: usize, b: &BatchFlow) -> Vec<Pair8> {
         .collect()
 }
 
-/// Gives the label of a batch flow, for example "ABS-1 Batch 239.255 local (2 ch, 48 kHz)".
+/// Gives the label of a batch flow, for example "M452F Batch 239.255 local (2 ch, 48 kHz)".
 /// Why: the router and the meters show it.
 fn label(b: &BatchFlow) -> String {
     let k = b.rate as f64 / 1000.0;
-    format!("ABS-1 {} ({} ch, {} kHz)", b.name, b.channels, if k.fract() == 0.0 { format!("{k:.0}") } else { format!("{k}") })
+    format!("M452F {} ({} ch, {} kHz)", b.name, b.channels, if k.fract() == 0.0 { format!("{k:.0}") } else { format!("{k}") })
 }
 
 /// Gives the batch banks, and makes them at the first call. Why: the banks are made only when they are used.
@@ -170,7 +170,7 @@ mod tests {
             assert_eq!(p.len(), pairs_for(b.channels));
             assert!(p.iter().all(|x| x.level_db == Some(-20.0) && x.fault == "clean"));
         }
-        assert_eq!(label(&FLOWS[1]), "ABS-1 Batch 239.254 local (8 ch, 44.1 kHz)");
+        assert_eq!(label(&FLOWS[1]), "M452F Batch 239.254 local (8 ch, 44.1 kHz)");
         assert_eq!(FLOWS[0].flow_id(), "wbs-flow-batch-239-255");
     }
 

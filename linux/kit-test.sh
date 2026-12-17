@@ -224,7 +224,7 @@ if [ -z "$QUIET" ] && [ -z "$TX" ]; then
   fi
 fi
 IFS=$'\t' read -r TXID TXIP TXPORT TXCH TXENC TXSRC TXLABEL <<<"$TX"
-# the Bit Spitter's synth (ABS-1 on MXL) must run too, or its transmitter sends nothing
+# the Bit Spitter's synth (M452S on MXL) must run too, or its transmitter sends nothing
 SIZE=$(sed -E 's/^wbs-flow-bit-spitter-([0-9]+).*/\1/' <<<"${TXID:-}")
 if [[ "$SIZE" =~ ^[0-9]+$ ]]; then
   SYNTH=$(get /api/bitspitter/"$SIZE" | py 'import json,sys;print("on" if json.load(sys.stdin).get("active") else "")' 2>/dev/null)

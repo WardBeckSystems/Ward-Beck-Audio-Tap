@@ -210,7 +210,7 @@ impl Plugin for Patchbay {
             return Err("Bit Buddy config invalid".into());
         }
         Ok(format!(
-            "Detected audio subsystem ({} available audio sources).\n[WARD BECK TAP] \u{2714} ABB-1 Bit Buddy & ABP-1 Bit Spitter engine verified.",
+            "Detected audio subsystem ({} available audio sources).\n[WARD BECK TAP] \u{2714} M452S Bit Buddy engine verified.",
             crate::list_sources().len()
         ))
     }

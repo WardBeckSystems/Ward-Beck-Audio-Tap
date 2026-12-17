@@ -6,10 +6,10 @@
 //! each transmitter on POST /api/aes67.
 //!
 //! The transmitters:
-//! - One for each engine MXL flow: the router's MXL67-1 … 4 (Repeater, POD-33 1 kHz, POD-33 400 / 100 Hz, Bit
+//! - One for each engine MXL flow: the router's X67-1 … 4 (Repeater, POD-33 1 kHz, POD-33 400 / 100 Hz, Bit
 //!   Spitter).
 //! - The Bit Spitter's own set: its 1, 2, 4, 8 and 16-channel flows, groups .11 … .15.
-//! - The loop outs MXL67-5 / 6. They send again the AMS-81 stereo fold-downs of the network and MoIP receivers (read
+//! - The loop outs X67-5 / 6. They send again the AMS-81 stereo fold-downs of the network and MoIP receivers (read
 //!   through the receivers service).
 //! - The stereo fold-downs (L / R) of the receivers: .23 … .30 (rx1 … rx8) and .45 … .52 (rx9 … rx16).
 //!
@@ -97,7 +97,7 @@ const PREROLL_FRAMES: usize = 1920;
 ///
 /// Why: when the source clock is fast, the queue must not grow without limit.
 const MAX_QUEUE_FRAMES: usize = 9600;
-/// The engine flows that transmit, in the order of the router (MXL67-1 … 4 = groups .1 … .4).
+/// The engine flows that transmit, in the order of the router (X67-1 … 4 = groups .1 … .4).
 ///
 /// Why: these are the router's outputs. Other flows (the 8-channel Bit Spitter, the multichannel test flows) do
 /// not transmit.
@@ -116,7 +116,7 @@ pub const SPITTER_FLOWS: [(usize, &str); 5] = [
 ];
 /// The group index of the first Bit Spitter transmitter (.11). Why: the group plan.
 pub const SPITTER_INDEX: usize = 10;
-/// The loop outs, MXL67-5 / 6 (groups .5 / .6): the AMS-81 outputs of the network and MoIP receivers, 48 kHz 5.1.
+/// The loop outs, X67-5 / 6 (groups .5 / .6): the AMS-81 outputs of the network and MoIP receivers, 48 kHz 5.1.
 ///
 /// Why: the network can receive again what the receivers fold down.
 pub const LOOP_OUTS: [(&str, &str); 2] = [("wbs-network-ams81", "Network loop out"), ("wbs-moip-ams81", "MoIP loop out")];
@@ -718,14 +718,14 @@ mod info_tests {
     fn i_lines_and_channel_block() {
         let ch = |l: &str| ChannelDesc { label: l.into(), track: format!("{l} X"), info: format!("{l} sweep"), params: "Pattern=sweep".into() };
         let info = SdpInfo {
-            session: "Source: ABS-1 · Playing: Zara Larsson - Midnight Sun · Line fault: Clean".into(),
+            session: "Source: M452S · Playing: Zara Larsson - Midnight Sun · Line fault: Clean".into(),
             routed_from: "Browser Tab".into(),
             channels: channel_lines(&[ch("AES 1/2 A"), ch("AES 1/2 B"), ch("AES 3/4 A")], 1, 2),
             path: vec!["Received: sound card hw:1 inputs 1-2".into(), "Router input 1".into(), "MXL flow wbs-flow-x".into()],
             tape: "#3a78d8 DAN".into(),
         };
         let s = sdp("f", "wbs-flow-x", Engine::Native, "N", 0, Ipv4Addr::new(239, 69, 1, 1), 2, 48000, 48, &refclk(None), &info);
-        assert!(s.contains("\r\ni=Source: ABS-1 · Playing: Zara Larsson - Midnight Sun · Line fault: Clean\r\nc="), "{s}");
+        assert!(s.contains("\r\ni=Source: M452S · Playing: Zara Larsson - Midnight Sun · Line fault: Clean\r\nc="), "{s}");
         assert!(s.contains("m=audio 5004 RTP/AVP 96\r\ni=Routed from Browser Tab → MXL flow wbs-flow-x → Ward-Beck AES67\r\na=rtpmap"), "{s}");
         // Channels 2..3 of the flow, numbered again from 01.
         assert!(s.contains("a=Channel:01\r\na=label:AES 1/2 B\r\na=track-name:AES_1/2_B_X\r\na=i:AES 1/2 B sweep\r\na=synth-info:Pattern=sweep\r\na=Channel:02\r\na=label:AES 3/4 A"), "{s}");

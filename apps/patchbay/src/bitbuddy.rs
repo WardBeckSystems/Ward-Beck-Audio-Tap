@@ -1,5 +1,5 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The ABB-1 Bit Buddy / ABS-1 Bit Spitter: the test-signal generator that plays into wbs_input_bus, and its looped
+//! The M452S Bit Buddy (Bit Spitter): the test-signal generator that plays into wbs_input_bus, and its looped
 //! file.
 //!
 //! Why a separate file: the Bit Buddy is one job, apart from the test tone (tone.rs). lib.rs re-exports the pub
@@ -157,10 +157,10 @@ fn bitbuddy_worker() {
     let sr = cfg.get("sample_rate").and_then(|v| v.as_i64()).unwrap_or(48000);
     let params = spitter_params(&cfg);
     if dry_run() {
-        println!("[DRY RUN] pacat --playback --device=wbs_input_bus (Ward-Beck ABS-1 Bit Spitter {} @ {sr})", params.pattern);
+        println!("[DRY RUN] pacat --playback --device=wbs_input_bus (Ward-Beck M452S Bit Spitter {} @ {sr})", params.pattern);
         return;
     }
-    let mut child = match spawn_pacat(sr, "Ward-Beck ABS-1 Bit Spitter") {
+    let mut child = match spawn_pacat(sr, "Ward-Beck M452S Bit Spitter") {
         Ok(c) => c,
         Err(_) => return, // As in the Python: an OSError is ignored.
     };

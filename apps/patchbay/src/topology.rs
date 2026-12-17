@@ -295,7 +295,7 @@ pub fn reset_all() -> Value {
         }
         stop_test_tone();
         if bitbuddy_active() {
-            generators.push("ABB-1 Bit Buddy".into());
+            generators.push("M452S Bit Buddy".into());
         }
         stop_bit_buddy();
     }

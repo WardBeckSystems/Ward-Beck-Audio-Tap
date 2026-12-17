@@ -259,7 +259,7 @@ fn engine_publish_and_pcm_cursor() {
     let ch: Vec<f64> = (0..1000).map(|i| i as f64 / 1000.0).collect();
     m.write_frames(&ch, &ch);
     let c = e.get_flow_pcm("wbs-flow-master-stereo", 0, 9600).unwrap();
-    assert_eq!((c.cursor, c.frames, c.channels, c.payload.len()), (1000, 1000, 6, 24000), "MXL67-1 is 5.1");
+    assert_eq!((c.cursor, c.frames, c.channels, c.payload.len()), (1000, 1000, 6, 24000), "X67-1 is 5.1");
     assert_eq!(&c.payload[4..8], &(0.001f64 as f32).to_le_bytes());
     let c = e.get_flow_pcm("wbs-flow-master-stereo", 1000, 9600).unwrap();
     assert_eq!(c.frames, 0);

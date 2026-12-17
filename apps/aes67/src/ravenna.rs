@@ -126,7 +126,7 @@ pub(crate) fn bonjour_unregister(t: &mut Tx) {
 #[derive(Debug, PartialEq)]
 pub enum RtspTarget {
     ByName(String),
-    /// The by-id (1-based, the group index + 1): for example the router's MXL67-n (1 … 6), the Bit Spitter set,
+    /// The by-id (1-based, the group index + 1): for example the router's X67-n (1 … 6), the Bit Spitter set,
     /// and the twins at + 100.
     ById(usize),
 }

@@ -34,7 +34,7 @@ fn hop_of(flow: &str) -> Option<path::Hop> {
     }
     if !from.is_empty() {
         let mut r = h.take().unwrap_or_default();
-        let x = ROUTER_OUTS.iter().position(|f| *f == flow).map(|k| format!(" MXL67-{}", k + 1)).unwrap_or_default();
+        let x = ROUTER_OUTS.iter().position(|f| *f == flow).map(|k| format!(" X67-{}", k + 1)).unwrap_or_default();
         let step = format!("Web Router{x}: crosspoints from {}, summed", from.join(" + "));
         // The master: the router sums into the sound card, and then the edge bridge captures it.
         if flow == ENGINE_FLOWS[0] { r.steps.insert(0, step) } else { r.steps.push(step) }
@@ -43,7 +43,7 @@ fn hop_of(flow: &str) -> Option<path::Hop> {
     h
 }
 
-/// The outputs of the router, MXL67-1 … 6, in order. Why: the path names the output of a routed flow.
+/// The outputs of the router, X67-1 … 6, in order. Why: the path names the output of a routed flow.
 const ROUTER_OUTS: [&str; 6] = [ENGINE_FLOWS[0], ENGINE_FLOWS[1], ENGINE_FLOWS[2], ENGINE_FLOWS[3], LOOP_OUTS[0].0, LOOP_OUTS[1].0];
 
 /// Gives what the XTM says feeds each MXL flow (POST /api/aes67 {"routed_from": {flow: [inputs]}}).
