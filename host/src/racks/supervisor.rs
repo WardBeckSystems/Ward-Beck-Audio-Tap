@@ -210,12 +210,18 @@ pub fn named_link(exe: &std::path::Path, name: &str) -> Option<std::path::PathBu
         if m.ino() == bin.ino() && m.dev() == bin.dev() {
             return Some(link);
         }
-        let _ = std::fs::remove_file(&link);
     }
     let _ = std::fs::create_dir_all(&dir);
     // The links of the old names go (one time): they hold the old binary's inode on disk.
     let _ = std::fs::remove_dir_all(bin_dir.join(OLD_LINK_DIR));
-    match std::fs::hard_link(exe, &link) {
+    // A new name first, then one rename over the old link: a second Tap of the same binary that starts at the same
+    // moment finds the old link or the new one, never none. (A rename onto the same file does nothing: the new name
+    // is removed after it.)
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let fresh = dir.join(format!(".{}.{}.{}", super::plan::exe_name(name), std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    let made = std::fs::hard_link(exe, &fresh).and_then(|()| std::fs::rename(&fresh, &link));
+    let _ = std::fs::remove_file(&fresh);
+    match made {
         Ok(()) => Some(link),
         Err(e) => {
             wbs_log::log_limited(wbs_log::Level::Warn, "processes", "named-link", Duration::from_secs(3600), &format!("{name}: no named link ({e}); the process runs as the binary itself"));
@@ -814,5 +820,29 @@ mod tests {
         // A child still starts: the fallback is the kernel's own PID.
         let c = std::process::Command::new("true").spawn().and_then(|mut c| c.wait());
         assert!(c.is_ok());
+    }
+
+    /// Taps of one binary that start at the same moment all get the named link. Why: the second start found the link
+    /// there, gave up and kept the binary's name (CI, 2026-12-17).
+    #[cfg(unix)]
+    #[test]
+    fn starts_at_the_same_moment_all_get_the_link() {
+        let dir = std::env::temp_dir().join(format!("wbs-named-link-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("tap");
+        std::fs::write(&exe, "x").unwrap();
+        for _ in 0..200 {
+            // The links of the binary before the install are still there.
+            let link = dir.join(super::LINK_DIR).join(super::super::plan::exe_name("supervisor"));
+            let _ = std::fs::remove_dir_all(dir.join(super::LINK_DIR));
+            std::fs::create_dir_all(dir.join(super::LINK_DIR)).unwrap();
+            std::fs::write(&link, "old").unwrap();
+            let go = std::sync::Barrier::new(8);
+            std::thread::scope(|s| {
+                let all: Vec<_> = (0..8).map(|_| s.spawn(|| { go.wait(); super::named_link(&exe, "supervisor").and_then(|l| std::fs::read(l).ok()) })).collect();
+                assert!(all.into_iter().all(|t| t.join().unwrap().as_deref() == Some(b"x")), "each start can run the new file from its link");
+            });
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

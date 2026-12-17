@@ -62,6 +62,13 @@ fn wait<T>(secs: u64, mut f: impl FnMut() -> Option<T>) -> Option<T> {
     None
 }
 
+/// Holds the other tests of this file until the returned guard goes. Why: a split Tap is 65 processes; three at once
+/// took longer than the waits on a busy machine, and too much memory.
+fn one_tap() -> std::sync::MutexGuard<'static, ()> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    ONE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// The test Tap: its supervisor and scratch folder. The drop kills its whole process group and removes the folder.
 /// Why: a failed assert must not leave a Tap running.
 struct Tap {
@@ -184,6 +191,7 @@ fn pids(p: &serde_json::Value) -> std::collections::BTreeMap<String, i32> {
 
 #[test]
 fn every_process_named_restart_alone_and_stop() {
+    let _one = one_tap();
     let (mut tap, port) = start();
     let sup = tap.child.id() as i32;
     let names = plan_names();
@@ -401,6 +409,7 @@ fn is12_objects(port: u16, node: u16) -> std::collections::BTreeSet<String> {
 /// to the process that owns the module (Ward-Beck-Audio-Tap#63).
 #[test]
 fn is12_gives_the_same_devices_split_or_not() {
+    let _one = one_tap();
     let free = || std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
     let node = free();
     let (tap, port) = start_from(None, false, "racks", node);
@@ -484,6 +493,7 @@ fn exe_ino(pid: i32) -> u64 {
 /// the port answers every request throughout.
 #[test]
 fn rolling_upgrade_one_at_a_time() {
+    let _one = one_tap();
     let (tap, port) = start_from(Some("ward-beck-audio-tap"), true, "racks", 0);
     let sup = tap.child.id() as i32;
     let names = plan_names();
