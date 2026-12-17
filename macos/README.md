@@ -43,6 +43,6 @@ System Settings > Privacy & Security > Screen & System Audio Recording; the log 
 | Tap API | http://127.0.0.1:8467 |
 | Log | `~/Library/Logs/Ward-Beck Audio Tap/tap.log` |
 | Report a problem | send the file from http://127.0.0.1:8467/api/diagnostics/bundle |
-| Remove | `sudo -v; bash uninstall.sh` (without `sudo -v` first, the firewall entry and the browser policy stay) |
+| Remove | `bash uninstall.sh` (it asks for your password one time, for the firewall entry and the browser policy; without it, it names what stays and the command that removes it) |
 
 **Setup manual with pictures:** `manual/macos.html` in the download ([docs/manual/macos.html](../docs/manual/macos.html) here).

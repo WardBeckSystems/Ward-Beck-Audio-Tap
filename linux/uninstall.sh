@@ -2,6 +2,7 @@
 # Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 # Uninstaller for Ward-Beck Audio Tap.
 #   ward-beck-audio-tap-uninstall           removes the Tap and its firewall rules (every profile's); tap.json stays
+#                                           (asks for your password one time; without it, names what stays and how to remove it)
 #   ward-beck-audio-tap-uninstall --purge   the same, and tap.json too (profile, TEST MODE, SNMP choice)
 
 set -euo pipefail
@@ -10,7 +11,7 @@ PURGE=0
 for a in "$@"; do
   case "$a" in
     --purge) PURGE=1 ;;
-    -h|--help) sed -n '3,5p' "$0"; exit 0 ;;
+    -h|--help) sed -n '3,6p' "$0"; exit 0 ;;
     *) echo "✘ unknown option: $a (--purge)"; exit 1 ;;
   esac
 done
@@ -21,6 +22,40 @@ SERVICE_DIR="$HOME/.config/systemd/user"
 echo "===================================================================="
 echo " Uninstalling Ward-Beck Audio Tap"
 echo "===================================================================="
+
+# The system parts of the install (browser policy, Stream Deck rule, firewall rules) need the administrator (Tap #51).
+# Why here: the password is asked one time, before anything is removed. With no terminal, or no password, the rest is
+# removed all the same, and the end of this script names each part that stays and the command that removes it.
+POLICIES=()
+for d in /etc/opt/chrome /etc/chromium /etc/chromium-browser /etc/brave /etc/opt/edge; do
+  [ ! -e "$d/policies/managed/ward-beck-audio-tap.json" ] || POLICIES+=("$d/policies/managed/ward-beck-audio-tap.json")
+done
+UDEV_RULE=/etc/udev/rules.d/70-ward-beck-streamdeck.rules
+# every profile's ports (tap_fw_all in tap-profile.sh: host/tests/install-profile.sh checks this list matches)
+FW_PORTS=" 319/udp 320/udp 5353/udp 9875/udp 9010/tcp 9011/tcp 161/udp 8010/tcp 8011/tcp 5000/tcp 9600-9602/tcp 9699/tcp 3000/tcp 9012/tcp"
+# One command for root for each firewall, also the one printed when it did not run: no single quotes inside, it is
+# printed in them. ufw running or not: its rules are in files that only root reads.
+UFW_CMD=""; FWD_CMD=""
+if command -v ufw >/dev/null; then
+  # shellcheck disable=SC2016  # root's shell expands these
+  UFW_CMD='ufw show added | sed -n "s/^ufw \(.*\) comment .Ward-Beck Audio Tap.*/\1/p" | while read -r r; do ufw --force delete $r </dev/null; done; ! ufw show added | grep "Ward-Beck Audio Tap"'
+fi
+if command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then
+  FWD_CMD="for p in$FW_PORTS; do firewall-cmd --permanent --remove-port=\$p; done; firewall-cmd --permanent --remove-rich-rule=\"rule family=ipv4 destination address=224.0.0.0/4 port port=5004-65535 protocol=udp accept\"; firewall-cmd --reload"
+fi
+ROOT=no
+if [ ${#POLICIES[@]} -gt 0 ] || [ -e "$UDEV_RULE" ] || [ -n "$UFW_CMD$FWD_CMD" ]; then
+  if sudo -n true 2>/dev/null; then ROOT=yes
+  elif [ -t 0 ] && command -v sudo >/dev/null; then
+    echo "Your password removes the system parts too: browser policy, Stream Deck rule, firewall rules (Ctrl+D leaves them)."
+    if sudo -v; then ROOT=yes; fi
+  fi
+fi
+# Why: runs one command as root; "no" without the administrator, so the part goes on the list of what stays.
+as_root() { [ "$ROOT" = yes ] && sudo "$@" >/dev/null 2>&1; }
+LEFT=""
+# Why: one entry of that list. stays <what> <command>
+stays() { LEFT="$LEFT  • $1"$'\n'"      $2"$'\n'; }
 
 # 1. Stop service and abandon virtual buses (the old name ward-beck-audio-tab too, until 2026-12-13)
 for unit in ward-beck-audio-tap ward-beck-audio-tab; do
@@ -39,25 +74,19 @@ for b in ward-beck-audio-tap ward-beck-audio-tab; do
   fi
 done
 
-# Browser policy + firewall rules from the install (sudo; skipped without it)
-for d in /etc/opt/chrome /etc/chromium /etc/chromium-browser /etc/brave /etc/opt/edge; do
-  sudo -n rm -f "$d/policies/managed/ward-beck-audio-tap.json" 2>/dev/null || true
+# The browser policy, the Stream Deck rule and the firewall rules from the install
+for f in ${POLICIES[@]+"${POLICIES[@]}"}; do
+  as_root rm -f "$f" || stays "the browser policy $f" "sudo rm $f"
 done
-# the Stream Deck udev rule
-if [ -f /etc/udev/rules.d/70-ward-beck-streamdeck.rules ]; then
-  if sudo -n rm -f /etc/udev/rules.d/70-ward-beck-streamdeck.rules 2>/dev/null; then
-    sudo -n udevadm control --reload-rules 2>/dev/null || true
-  fi
+if [ -e "$UDEV_RULE" ]; then
+  if as_root rm -f "$UDEV_RULE"; then as_root udevadm control --reload-rules || true
+  else stays "the Stream Deck rule $UDEV_RULE" "sudo rm $UDEV_RULE && sudo udevadm control --reload-rules"; fi
 fi
-if command -v ufw >/dev/null; then
-  sudo -n ufw status numbered 2>/dev/null | grep "Ward-Beck Audio Tap" | grep -o '^\[ *[0-9]*' | tr -d '[ ' | sort -rn \
-    | while read -r n; do sudo -n ufw --force delete "$n" >/dev/null 2>&1; done || true
+if [ -n "$UFW_CMD" ] && ! as_root sh -c "$UFW_CMD"; then
+  stays "any ufw rules marked \"Ward-Beck Audio Tap\" (UDP 319, 320, 5353, 9875, 161 and multicast 5004-65535; TCP 9010, 9011 and the lab ports)" "sudo sh -c '$UFW_CMD'"
 fi
-if command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then
-  # every profile's ports (tap_fw_all in tap-profile.sh: host/tests/install-profile.sh checks this list matches)
-  for p in 319/udp 320/udp 5353/udp 9875/udp 9010/tcp 9011/tcp 161/udp 8010/tcp 8011/tcp 5000/tcp 9600-9602/tcp 9699/tcp 3000/tcp 9012/tcp; do sudo -n firewall-cmd --permanent --remove-port="$p" >/dev/null 2>&1 || true; done
-  sudo -n firewall-cmd --permanent --remove-rich-rule='rule family=ipv4 destination address=224.0.0.0/4 port port=5004-65535 protocol=udp accept' >/dev/null 2>&1 || true
-  sudo -n firewall-cmd --reload >/dev/null 2>&1 || true
+if [ -n "$FWD_CMD" ] && ! as_root sh -c "$FWD_CMD"; then
+  stays "the Tap's firewalld ports, those of them that are open:$FW_PORTS, and UDP multicast 5004-65535" "sudo sh -c '$FWD_CMD'"
 fi
 
 # 3. Remove files (the XTM site and its drop-in too; the logs in ~/.local/state stay)
@@ -88,4 +117,8 @@ case " $(id -nG "$(id -un)" 2>/dev/null) " in
 esac
 
 echo "✔ Ward-Beck Audio Tap uninstalled and hardware audio restored."
+if [ -n "$LEFT" ]; then
+  echo "⚠ These parts need the administrator and are still here. Each command removes its part:"
+  printf '%s' "$LEFT"
+fi
 echo "===================================================================="

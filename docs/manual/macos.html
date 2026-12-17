@@ -196,8 +196,8 @@ Enter = go on as marked, numbers (like: 2 5) = change those lines and go on, n =
   <pre><code>bash ~/Downloads/ward-beck-audio-tap-macos/uninstall.sh</code></pre>
   <p>It stops the Tap, removes the LaunchAgent and the program, and keeps
     <code>~/Library/Logs/Ward-Beck Audio Tap</code>; delete that folder by hand if you want it gone.
-    It removes the firewall entry and the browser policy only when it has administrator rights: run
-    <code>sudo -v</code> in the same Terminal window first.</p>
+    It asks for your password one time, for the firewall entry and the browser policy. Without the password it removes
+    the rest, and names what stays with the command that removes it.</p>
 
   <h2 id="trouble">If something is wrong</h2>
   <div class="tablewrap card"><table>

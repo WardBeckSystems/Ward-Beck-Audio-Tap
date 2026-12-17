@@ -52,9 +52,12 @@ driver), not yet tested on a Mac. Each returns to the table above once it passes
 
 | Build | Command |
 |---|---|
-| Linux | `sudo -v; ward-beck-audio-tap-uninstall` (or `bash linux/uninstall.sh` from the download) |
+| Linux | `ward-beck-audio-tap-uninstall` (or `bash linux/uninstall.sh` from the download) |
 | Windows | PowerShell: `& "$env:LOCALAPPDATA\Ward-Beck\Audio Tap\uninstall.ps1"` |
-| macOS | `sudo -v; bash ~/Library/Application\ Support/Ward-Beck/Audio\ Tap/uninstall.sh` |
+| macOS | `bash ~/Library/Application\ Support/Ward-Beck/Audio\ Tap/uninstall.sh` |
+
+On Linux and macOS it asks for your password one time, for the system parts. Without it, it names each part that stays
+and the command that removes it.
 
 All releases: <https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases>. Every push to `main` refreshes *nightly*; every `v*` tag makes a release
 ([`.github/workflows/release.yml`](.github/workflows/release.yml)).

@@ -173,11 +173,10 @@ Enter = go on as marked, numbers (like: 2 5) = change those lines and go on, n =
     program, grants the PTP permission again (a new binary loses it) and restarts.</p>
 
   <h2 id="remove">Remove</h2>
-  <pre><code>sudo -v                      # unlocks the system parts (below)
-bash uninstall.sh            # keeps tap.json (your profile)
+  <pre><code>bash uninstall.sh            # keeps tap.json (your profile)
 bash uninstall.sh --purge    # removes it too</code></pre>
-  <p>With sudo unlocked it also removes the firewall rules of every profile, the browser policy and the Stream Deck rule.
-    Without <code>sudo -v</code> first, those stay.</p>
+  <p>It asks for your password one time, for the firewall rules of every profile, the browser policy and the Stream Deck
+    rule. Without the password it removes the rest, and names each of those that stays with the command that removes it.</p>
   <p>You stay in the group <code>pipewire</code>, because other audio programs use it too. To leave it:
     <code>sudo gpasswd -d $USER pipewire</code>, then log out and in.</p>
 
