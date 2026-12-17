@@ -603,6 +603,13 @@ fn rolling_upgrade_one_at_a_time() {
     }
     assert_eq!(done["roll"]["gen"], 1);
     for path in ["/api/faders", "/api/router", "/api/carts", "/api/coms", "/api/statebase"] {
-        assert_eq!(get(port, path).map(|r| r.0), Some(200), "{path} after the roll");
+        let got = get(port, path).map(|r| r.0);
+        if got != Some(200) {
+            // Why: the folder goes with the test; the last lines say which process did not answer, and why.
+            let log = std::fs::read_to_string(tap.dir.join("log/tap.log")).unwrap_or_default();
+            let lines: Vec<&str> = log.lines().filter(|l| ["[roll]", "[http]", "[processes]", "WARN", "ERROR"].iter().any(|k| l.contains(k))).collect();
+            eprintln!("{}\n{}", lines[lines.len().saturating_sub(40)..].join("\n"), processes(port));
+        }
+        assert_eq!(got, Some(200), "{path} after the roll");
     }
 }
