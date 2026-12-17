@@ -4,7 +4,14 @@
 //! Why: on a loaded machine (all 12 cores at 100 %, 7.5 GB swapped) the COMS mix lost 35,964 passes in 73 min. Its
 //! thread ran SCHED_OTHER, so it waited its turn behind every page, build and indexer. A real-time thread runs first.
 //! The limit: a thread that holds a core for 200 ms without a pause is a runaway; it drops back to SCHED_OTHER
-//! (`RLIMIT_RTTIME` soft, SIGXCPU, `on_xcpu`) and the kernel kills the process only at the hard limit (500 ms).
+//! (`RLIMIT_RTTIME` soft, SIGXCPU, `on_xcpu`), long before the hard limit (500 ms), where the kernel kills the process.
+//!
+//! Two rules of the kernel made the hard limit kill the Tap all the same (a one-process Tap under load, 3 s after its
+//! start; COMS in a split Tap, #38), in a release build as in a debug one. `on_xcpu` keeps both:
+//! - A user who is not root may not clear SCHED_RESET_ON_FORK, which the FIFO request and rtkit set. The drop to
+//!   SCHED_OTHER must carry the flag, else it is refused (EPERM) and the thread runs on to the hard limit.
+//! - The kernel raises the soft limit of the whole process by 1 s each time it sends SIGXCPU (`check_thread_timers`).
+//!   It is then over the hard one, and the next thread that runs away gets no SIGXCPU. `on_xcpu` puts it back.
 //!
 //! How (Linux), in order: (1) `sched_setscheduler(SCHED_FIFO | SCHED_RESET_ON_FORK, prio)`, which works where the
 //! user has an `rtprio` limit (the `pipewire` group's `@pipewire rtprio 95`, or `@audio rtprio`); (2) else ask
@@ -26,7 +33,7 @@ pub const PRIO: i32 = 30;
 
 /// The soft and hard `RLIMIT_RTTIME` in µs (the issue: 200,000 soft / 500,000 hard). Why: a 1 ms loop that runs
 /// 200 ms without a pause has lost its way; the soft limit sends SIGXCPU (the thread drops to SCHED_OTHER), the hard
-/// limit kills the process (the supervisor or systemd starts it again).
+/// limit kills the process (the supervisor or systemd starts it again): no Tap thread gets there (file comment).
 pub const RTTIME_SOFT_US: u64 = 200_000;
 pub const RTTIME_HARD_US: u64 = 500_000;
 
@@ -85,17 +92,28 @@ mod imp {
 
     pub(super) static DEMOTED: AtomicU64 = AtomicU64::new(0);
 
+    /// The soft limit in µs that this process runs with. Why: `on_xcpu` puts it back after the kernel raised it.
+    static SOFT_US: AtomicU64 = AtomicU64::new(RTTIME_SOFT_US);
+
     /// The soft limit reached: the kernel sends SIGXCPU to the thread that ran (it is `current` when the tick sees
-    /// the limit). It drops itself to SCHED_OTHER. Why: a runaway must not hold a core, and must not kill the Tap.
+    /// the limit). It drops itself to SCHED_OTHER, and puts back the soft limit that the kernel raised (file comment).
+    /// Why: a runaway must not hold a core, and neither it nor the next one may kill the Tap.
     extern "C" fn on_xcpu(_: libc::c_int) {
-        // SAFETY: sched_getscheduler / sched_setscheduler are system calls; async-signal-safe.
+        // SAFETY: sched_getscheduler, sched_setscheduler, getrlimit and setrlimit are plain system calls here: no lock,
+        // no allocation. The errno of the interrupted code is put back.
         unsafe {
+            let errno = *libc::__errno_location();
             let pol = libc::sched_getscheduler(0) & !libc::SCHED_RESET_ON_FORK;
             if pol == libc::SCHED_FIFO || pol == libc::SCHED_RR {
                 let p = libc::sched_param { sched_priority: 0 };
-                libc::sched_setscheduler(0, libc::SCHED_OTHER, &p);
-                DEMOTED.fetch_add(1, Ordering::Relaxed);
+                // With the flag: a user who is not root may not clear it, and without it the kernel says EPERM and the
+                // thread runs on to the hard limit.
+                if libc::sched_setscheduler(0, libc::SCHED_OTHER | libc::SCHED_RESET_ON_FORK, &p) == 0 {
+                    DEMOTED.fetch_add(1, Ordering::Relaxed);
+                }
             }
+            set_rttime(SOFT_US.load(Ordering::Relaxed), u64::MAX);
+            *libc::__errno_location() = errno;
         }
     }
 
@@ -153,7 +171,8 @@ mod imp {
             let max_prio = rtkit_prop("MaxRealtimePriority").ok_or("rtkit not on the system bus")?;
             let max_rttime = rtkit_prop("RTTimeUSecMax").unwrap_or(200_000).max(1) as u64;
             // rtkit refuses a process whose hard RLIMIT_RTTIME is over its RTTimeUSecMax.
-            set_rttime((max_rttime / 2).min(RTTIME_SOFT_US), max_rttime.min(RTTIME_HARD_US));
+            SOFT_US.store((max_rttime / 2).min(RTTIME_SOFT_US), Ordering::Relaxed);
+            set_rttime(SOFT_US.load(Ordering::Relaxed), max_rttime.min(RTTIME_HARD_US));
             let (pid, tid, prio) = (std::process::id().to_string(), tid().to_string(), prio.min(max_prio as i32).to_string());
             let args = [
                 "busctl", "--system", "call", "org.freedesktop.RealtimeKit1", "/org/freedesktop/RealtimeKit1",
@@ -204,21 +223,21 @@ mod imp {
 mod tests {
     use super::*;
 
-    /// Either answer is fine on this machine; what must hold: Ok leaves the thread real time, Err leaves it
-    /// SCHED_OTHER with the errno in the reason. (No rtkit here: the test must not change the user's session.)
+    /// Either answer is fine on this machine; what must hold: Ok leaves the thread real time, Err leaves it as it was
+    /// (SCHED_OTHER, or SCHED_IDLE when the test runs at a low priority) with the errno in the reason. (No rtkit here: the test must not change the user's session.)
     #[cfg(target_os = "linux")]
     #[test]
     fn promote_is_true_to_proc() {
-        let (r, pol) = std::thread::spawn(|| {
-            let r = imp::promote(PRIO, false);
-            (r, unsafe { libc::sched_getscheduler(0) } & !libc::SCHED_RESET_ON_FORK)
+        let (before, r, pol) = std::thread::spawn(|| {
+            let pol = || unsafe { libc::sched_getscheduler(0) } & !libc::SCHED_RESET_ON_FORK;
+            (pol(), imp::promote(PRIO, false), pol())
         })
         .join()
         .unwrap();
         match r {
             Ok(_) => assert!(pol == libc::SCHED_FIFO || pol == libc::SCHED_RR),
             Err(e) => {
-                assert_eq!(pol, libc::SCHED_OTHER);
+                assert_eq!(pol, before);
                 assert!(e.starts_with("SCHED_FIFO 30:"), "{e}");
             }
         }
@@ -236,5 +255,86 @@ mod tests {
         let mut l: libc::rlimit = unsafe { std::mem::zeroed() };
         unsafe { libc::getrlimit(libc::RLIMIT_RTTIME, &mut l) };
         assert!(l.rlim_max <= RTTIME_HARD_US && l.rlim_cur <= RTTIME_SOFT_US, "{} / {}", l.rlim_cur, l.rlim_max);
+    }
+
+    /// Starts `n` real-time threads, then each in its turn runs for 1 s with no pause. Why: the test below.
+    #[cfg(target_os = "linux")]
+    fn runaways(n: usize) -> Result<u64, String> {
+        use std::sync::{Arc, Barrier, Mutex};
+        // All are real time before the first one runs away: a later request to rtkit would set the limits again.
+        let (ready, turn) = (Arc::new(Barrier::new(n)), Arc::new(Mutex::new(())));
+        let threads: Vec<_> = (0..n)
+            .map(|_| {
+                let (ready, turn) = (ready.clone(), turn.clone());
+                let run = move || {
+                    let r = imp::promote(PRIO, std::env::var("WBS_RT_TEST").as_deref() == Ok("rtkit"));
+                    ready.wait();
+                    let _turn = turn.lock().unwrap();
+                    let t = std::time::Instant::now();
+                    while r.is_ok() && t.elapsed() < std::time::Duration::from_secs(1) {
+                        std::hint::spin_loop();
+                    }
+                    r
+                };
+                std::thread::Builder::new().name("router".into()).spawn(run).unwrap()
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap()?;
+        }
+        Ok(demotions())
+    }
+
+    /// Three runaway real-time threads in one process: each drops to SCHED_OTHER, and the process lives. The threads run in a process of their
+    /// own, this test binary again. Where real time is refused there is no runaway to test; WBS_RT_TEST=rtkit also
+    /// asks rtkit (by hand: it takes the user's real-time budget for some seconds).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn runaways_do_not_kill_the_process() {
+        const CHILD: &str = "WBS_RT_TEST_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            match runaways(3) {
+                Ok(n) => println!("demoted {n}"),
+                Err(e) => println!("refused {e}"),
+            }
+            return;
+        }
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["runaways_do_not_kill_the_process", "--nocapture"])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success(), "the process of the runaways died: {} {text}", out.status);
+        if text.contains("refused") {
+            eprintln!("not tested, real time is refused here: {text}");
+        } else {
+            assert!(text.contains("demoted 3"), "{text}");
+        }
+    }
+
+    /// SIGXCPU puts the soft limit back. Why: the part of the fix that a test can check with no real-time permission.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn sigxcpu_puts_the_soft_limit_back() {
+        std::thread::spawn(|| {
+            let _ = imp::promote(PRIO, false);
+        })
+        .join()
+        .unwrap();
+        let get = || {
+            let mut l: libc::rlimit = unsafe { std::mem::zeroed() };
+            unsafe { libc::getrlimit(libc::RLIMIT_RTTIME, &mut l) };
+            l
+        };
+        let mut l = get();
+        let soft = l.rlim_cur;
+        l.rlim_cur = l.rlim_max; // as far as a user can raise it; the kernel goes over the hard limit
+        assert!(soft < l.rlim_cur);
+        unsafe {
+            libc::setrlimit(libc::RLIMIT_RTTIME, &l);
+            libc::raise(libc::SIGXCPU);
+        }
+        assert_eq!(get().rlim_cur, soft);
     }
 }

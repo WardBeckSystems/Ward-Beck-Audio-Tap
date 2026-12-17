@@ -203,6 +203,15 @@ fn every_process_named_restart_alone_and_stop() {
         assert!(r["pid"].is_null());
     }
 
+    // Each plugin process has the plugins of all others, so it reads the supervisor's table no more, though the lazy
+    // workers sleep: only the master goes on (#38; a process read it each 2 s for ever, half of an idle Tap).
+    let syncing = || -> Vec<String> {
+        let tasks = |pid: i32| std::fs::read_dir(format!("/proc/{pid}/task")).into_iter().flatten().flatten();
+        let reads = |pid: i32| tasks(pid).any(|t| std::fs::read_to_string(t.path().join("comm")).is_ok_and(|c| c.trim_end() == "racks-sync"));
+        up.iter().filter(|(_, pid)| reads(**pid)).map(|(n, _)| n.clone()).collect()
+    };
+    assert!(wait(30, || (syncing() == ["statebase"]).then_some(())).is_some(), "only the master still reads the table: {:?}", syncing());
+
     // A receiver for turret 3: COMS wants its endpoint, and only that one starts.
     let set = post_body(port, "/api/coms", r#"{"rx": {"stn3": "wbs-flow-ref-tone"}}"#).map(|r| r.0);
     assert_eq!(set, Some(200), "POST /api/coms gives turret 3 its receiver");

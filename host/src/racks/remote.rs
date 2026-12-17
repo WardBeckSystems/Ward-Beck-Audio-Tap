@@ -191,10 +191,17 @@ pub fn locals() -> Vec<&'static dyn Plugin> {
     wbs_plugin::plugins().into_iter().filter(|p| !s.contains(p.name())).collect()
 }
 
-/// Runs in each plugin process: each 2 s until all processes are up, it reads the supervisor's table and adds a
+/// Tells if the process `rack` has plugins: `master_sync` waits for it. A worker process has none.
+/// Why: a lazy worker sleeps until its first want (racks.toml `lazy`), so "all up" never came: each process read the
+/// whole table each 2 s for ever, 60 processes, half of an idle Tap (Ward-Beck-Audio-Tap#38).
+fn has_plugins(rack: &str) -> bool {
+    super::plan::worker_of(rack).is_none()
+}
+
+/// Runs in each plugin process: each 2 s until all processes with plugins are up, it reads the supervisor's table and adds a
 /// stand-in for each new plugin of another process. In the master it goes on each 10 s, and also reads the new
 /// parameter declarations of each process into the registry (then starts the registry's reader if it did not run yet).
-/// Elsewhere it ends when all processes are up (the plugins of a process never change while the Tap runs).
+/// Elsewhere it ends when all processes with plugins are up (the plugins of a process never change while the Tap runs).
 ///
 /// Why: the registry and the catalogue of the master must hold the whole Tap, and the protocol plugins in their own
 /// processes (IS-12, ST 2138, SNMP, Ember+, BCP-008, NDI) list every plugin with `wbs_plugin::plugins()` (see the file
@@ -214,7 +221,7 @@ pub fn master_sync() {
                 continue;
             }
             if !r["up"].as_bool().unwrap_or(false) {
-                all_up = false;
+                all_up &= !has_plugins(&rack);
                 continue;
             }
             let rack_s: &'static str = intern(&rack);

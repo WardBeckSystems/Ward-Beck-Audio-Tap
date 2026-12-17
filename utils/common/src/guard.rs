@@ -22,6 +22,23 @@
 //!   origin. Thus the `Host` must be 127.0.0.1, localhost, [::1], the `WBS_BIND` address, or one of `WBS_ALLOW_HOSTS`.
 //! - **CORS headers** echo the origin of the request (never `*`), with `Vary: Origin`.
 //!
+//! **The node ports** (IS-07 :9013, IS-12 :9014, DISCOVERY's NMOS node :9012, ST 2138 :9015) are open to the LAN, for
+//! controllers that are programs and send no Origin. `node_may_write` is their rule for a web page:
+//!
+//! - *Reads, NMOS:* `Access-Control-Allow-Origin: *` stays, on every answer, also on an error. IS-04, IS-05 and IS-07
+//!   say that "all NMOS APIs MUST implement valid CORS HTTP headers in responses to all requests", so that a control
+//!   page hosted elsewhere can read a node, and they require an answer to the preflight of `staged` and `bulk`.
+//! - *Writes, NMOS* (PATCH `staged`, POST `bulk`): the same paragraph calls the `*` headers "very relaxed and possibly
+//!   not suitable for a production deployment": no text says that every page in the world must be able to write. Any page
+//!   that the user visits could switch a receiver of the Tap. Thus a write with the Origin of an unknown page gets 403. A
+//!   control page of the plant is one line in `WBS_ALLOW_ORIGINS`. The preflight still names the methods of the API
+//!   (the AMWA test suite checks them); the write itself is refused. The suite sends `Origin: null`, as a sandboxed
+//!   frame of a hostile page does: `WBS_ALLOW_ORIGINS=null` lets it write, on these ports only, for a test run.
+//! - *IS-12* is a WebSocket: CORS does not cover it, the specification asks for nothing, and its session writes. An
+//!   unknown page gets 403 at the upgrade. The IS-07 WebSocket has no command that writes: it stays open.
+//! - *ST 2138* requires no CORS, and its values hold the answer of each GET of the Tap, which the Tap port gives to
+//!   known pages only: an unknown page gets no CORS headers and no write.
+//!
 //! The guard logs each refusal one time for each origin (or host), with the path of the request.
 
 use std::collections::HashSet;
@@ -148,6 +165,23 @@ pub fn host_allowed(host: Option<&str>, p: &Policy) -> bool {
     LOOPBACK.contains(&name.as_str())
         || (bind != "0.0.0.0" && bind != "::" && name == bind)
         || p.hosts.iter().any(|x| x.trim_start_matches('[').trim_end_matches(']') == name)
+}
+
+/// Tells if a request with this Origin and Host may write on a node port (NMOS, ST 2138), or open an IS-12 session.
+///
+/// - No Origin: a program, not a page.
+/// - A page that the Tap port answers (`origin_allowed`), or `null` when `WBS_ALLOW_ORIGINS` names it.
+/// - The node's own address as the Origin: the WebSocket libraries of controllers send it. Only an IP address or a name
+///   that `host_allowed` knows, because a hostile name that resolves to the node is its own origin too (DNS rebinding).
+///
+/// Why: the file comment, "The node ports".
+pub fn node_may_write(origin: Option<&str>, host: Option<&str>, p: &Policy) -> bool {
+    let Some(o) = origin else { return true };
+    if origin_allowed(o, p) || (o.trim() == "null" && p.origins.iter().any(|x| x == "null")) {
+        return true;
+    }
+    let own = split_origin(o).map(|(_, h, port)| (h, port));
+    own.is_some() && own == host.and_then(split_host) && (own.is_some_and(|(h, _)| h.parse::<std::net::IpAddr>().is_ok()) || host_allowed(host, p))
 }
 
 /// The decision for one request. Why: the server answers, refuses, or sends a bare preflight from it.
@@ -285,6 +319,24 @@ mod tests {
         assert!(host_allowed(Some("tap.plant.example:8467"), &bound));
         let any = Policy { bind: "0.0.0.0".into(), ..p };
         assert!(!host_allowed(Some("0.0.0.0:8467"), &any), "0.0.0.0 is not a name to answer to");
+    }
+
+    /// The node ports: a program and a known page write, an unknown page and a rebound name do not.
+    #[test]
+    fn node_writes() {
+        let p = p();
+        let lan = Some("192.168.1.5:9014");
+        for o in [None, Some("https://xtm.wbsps.ca"), Some("http://localhost:5173"), Some("http://192.168.1.5:9014")] {
+            assert!(node_may_write(o, lan, &p), "{o:?}");
+        }
+        assert!(node_may_write(Some("http://[fe80::1]:9014"), Some("[fe80::1]:9014"), &p));
+        for o in ["https://evil.example", "null", "", "http://192.168.1.5:8080", "http://192.168.1.6:9014"] {
+            assert!(!node_may_write(Some(o), lan, &p), "{o}");
+        }
+        assert!(!node_may_write(Some("http://evil.example:9014"), Some("evil.example:9014"), &p), "DNS rebinding");
+        assert!(!node_may_write(Some("http://evil.example"), None, &p));
+        let test = Policy { origins: vec!["null".into()], ..p };
+        assert!(node_may_write(Some("null"), lan, &test) && !origin_allowed("null", &test), "the AMWA suite: the node ports only");
     }
 
     #[test]
