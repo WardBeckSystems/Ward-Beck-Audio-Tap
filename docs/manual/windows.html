@@ -183,8 +183,8 @@ Enter = go on as marked, numbers (like: 2 5) = change those lines and go on, n =
   <div class="tablewrap card"><table>
     <tr><th>Where</th><th>Expect</th></tr>
     <tr><td>Desktop</td><td>No window and no tray icon. The Tap runs hidden from Task Scheduler.</td></tr>
-    <tr><td>Task Manager</td><td><code>ward-beck-audio-tap.exe</code>, a few MB of memory, under 1% CPU when idle.</td></tr>
-    <tr><td>After a restart</td><td>It starts on its own when you sign in. If it ever stops, Windows restarts it within a minute.</td></tr>
+    <tr><td>Task Manager</td><td><code>ward-beck-audio-tap.exe</code>, two times (the Tap, and the keeper that starts it again), a few MB of memory, under 1% CPU when idle.</td></tr>
+    <tr><td>After a restart</td><td>It starts on its own when you sign in. If it ever stops, it is back 3 seconds later (at most 5 starts in a minute). After an ABANDON it stays stopped until you sign in again.</td></tr>
     <tr><td>Web app</td><td>Connects; test tones, AES67 / SAP stream lists and PTP clocks fill in. Meters of the PC's own sound: written, not yet tested. They should move with what plays; tell us if they stay silent.</td></tr>
     <tr><td>Timing tab</td><td>PTP over UDP is heard. gPTP (raw Ethernet) is not, and the card says so.</td></tr>
     <tr><td>Log</td><td><code>ERROR [cmd] 'pactl' is not installed</code> and similar lines for other Linux tools. Normal: those features are Linux-only.</td></tr>

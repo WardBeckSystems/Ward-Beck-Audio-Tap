@@ -43,10 +43,10 @@ function Start-Process {
   if ($Verb) { Log "ELEVATED $([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($ArgumentList[-1])))" } else { Log "open $FilePath" }
   [pscustomobject]@{ ExitCode = 0 }
 }
-function New-ScheduledTaskAction { param($Execute, $Argument) 1 }
+function New-ScheduledTaskAction { param($Execute, $Argument) $Argument }
 function New-ScheduledTaskTrigger { param([switch]$AtLogOn, $User) 1 }
 function New-ScheduledTaskSettingsSet { param([switch]$AllowStartIfOnBatteries, [switch]$DontStopIfGoingOnBatteries, $RestartCount, $RestartInterval, $ExecutionTimeLimit) 1 }
-function Register-ScheduledTask { param($TaskName, $Action, $Trigger, $Settings, [switch]$Force) Log "task $TaskName" }
+function Register-ScheduledTask { param($TaskName, $Action, $Trigger, $Settings, [switch]$Force) Log "task $TaskName runs $Action" }
 function Start-ScheduledTask { param($TaskName) Log "start $TaskName" }
 function Invoke-RestMethod { throw 'no Tap here' }
 $script = $args[0]; $named = @{}
@@ -90,7 +90,7 @@ Write-Host 'Windows: Enter, -Yes'
 foreach ($how in 'Enter', '-Yes') {
   New-Home
   if ($how -eq 'Enter') { Run 'plain' '' 'TapProfile=full' } else { Run 'plain' $null 'TapProfile=full', 'Yes' }
-  Check "${how}: GStreamer, firewall, browser policy, task" ($rc -eq 0 -and (Ran 'winget install') -and (Ran 'New-NetFirewallRule') -and (Ran 'Policies\\Google\\Chrome') -and (Ran 'task Ward-Beck'))
+  Check "${how}: GStreamer, firewall, browser policy, task" ($rc -eq 0 -and (Ran 'winget install') -and (Ran 'New-NetFirewallRule') -and (Ran 'Policies\\Google\\Chrome') -and (Ran 'task Ward-Beck Audio Tap runs --keep --no-browser'))
   Check "${how}: the Tap and tap.json, no SNMP" ((Test-Path "$D/ward-beck-audio-tap.exe") -and (Cfg).snmp -eq $false -and (Cfg).left_out -eq '' -and (Cfg).profile -eq 'full')
 }
 $elevated = ($calls -join "`n") -replace '(?s)^.*?ELEVATED ' -replace '(?s)\ntask Ward-Beck.*$'

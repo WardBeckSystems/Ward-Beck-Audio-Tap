@@ -248,11 +248,12 @@ if ((Test-Line 'firewall') -or (Test-Line 'browsers')) {
   }
 }
 
-# Start at sign-in, for this user, hidden, restarted if it stops.
-$action = New-ScheduledTaskAction -Execute $exe -Argument '--no-browser'
+# Start at sign-in, for this user, hidden. --keep starts the Tap again after every exit (3 s later, at most 5 starts in
+# 60 s) except an ABANDON (exit 75), as the Linux service does (#41). Task Scheduler's own restart has no such rule (no
+# restart after exit 0, no exception for 75), so it is not set.
+$action = New-ScheduledTaskAction -Execute $exe -Argument '--keep --no-browser'
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
-$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
-  -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero)
+$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)
 Register-ScheduledTask -TaskName $task -Action $action -Trigger $trigger -Settings $settings -Force | Out-Null
 Start-ScheduledTask -TaskName $task
 Write-Host "OK Starts at sign-in (Task Scheduler: '$task') and is running now"
