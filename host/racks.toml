@@ -26,10 +26,10 @@ tally = "is07"
 # `stop_first` names the processes that a rolling upgrade (an install while the Tap runs, docs/PROCESSES.md) stops
 # before their new process starts; every other process gets its new one first, ready, then the old one stops.
 # Why: these hold something that only one process can hold at a time: a fixed port (RAVENNA RTSP, the NMOS IS-07 and
-# IS-12 servers, ST 2138, Ember+, RPC, SNMP), the MXL rings and AES67 transmitters of the engine, the PipeWire sinks of
+# IS-12 servers, ST 2138, Ember+, RPC, OSC, SNMP), the MXL rings and AES67 transmitters of the engine, the PipeWire sinks of
 # the patchbay, a USB device (STREAM DECK, MIDI) or the Bluetooth adapter. Two at once would fight; a request to them
 # waits for the new one (a second or two).
-stop_first = ["engine", "patchbay", "hardware", "discovery", "bluetooth", "streamdeck", "midi", "rpc", "is07", "is12", "st2138", "snmp", "ember"]
+stop_first = ["engine", "patchbay", "hardware", "discovery", "bluetooth", "streamdeck", "midi", "rpc", "osc", "is07", "is12", "st2138", "snmp", "ember"]
 # `lazy` names worker lines (or worker processes) that the supervisor does not start at boot: the plugin that owns
 # them asks for one (wbs_plugin::process::wake_worker → /__rack/wake) at its first use; from then on it runs and is
 # restarted as any other. WBS_LAZY_RACKS=0 starts them all at boot as before.
@@ -141,3 +141,6 @@ cc-line = { crate = "wbs-c303", worker = "line", count = 8 }
 # dialogue-gated by its own Whisper, at a low priority. Appended, so that the PID slots of the processes above stay as
 # they were.
 programme = ["wbs-programme"]
+# CONTROL ▸ OSC: Open Sound Control, one more protocol of the tree (OSC.WBSps.ca/rust): every parameter an OSC address
+# on UDP and TCP :9017. Appended, so that the PID slots of the processes above stay as they were.
+osc = ["wbs-osc"]

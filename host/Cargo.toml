@@ -78,6 +78,8 @@ wbs-bcp008.workspace = true
 wbs-ember.workspace = true
 # RPC: XML-RPC / JSON-RPC gets and sets of every IS-12 parameter (RPC.WBSps.ca)
 wbs-rpc.workspace = true
+# OSC: Open Sound Control, one more protocol of the tree: every IS-12 parameter an OSC address on :9017 (OSC.WBSps.ca)
+wbs-osc.workspace = true
 # MIDI after the FADERS rack it moves (MIDI.WBSps.ca)
 wbs-midi.workspace = true
 # MXL DOMAIN EXPLORER: every domain and flow on this machine, their state and loudness (MXL-Explorer.WBSps.ca)

@@ -115,7 +115,7 @@ Why a file beside `Cargo.toml`: a module goes in or out in one place, and the ho
 | programme | ANALYZERS ▸ LOUDNESS: the M437 PROGRAMME loudness of ATSC A/85 (`/api/programme`): the flow the XTM meters, dialogue-gated by its own Whisper, only while a page asks |
 | c303, cc-turret-1 … 8, cc-panel-1 … 8, cc-line-1 … 8 | INTERCOM: the C303 Captioning Modules. `c303` has `/api/c303`; each other one is one C303 with its own Whisper, started when its talker first talks |
 | statebase (master) | STATEBASE + the parameter registry, its change log (REWINDLE), `/api/plugins` |
-| logic, streamdeck, touchpanel, midi, rpc | CONTROL: LOGIC, STREAM DECK, TOUCH PANEL BUILDER, MIDI, RPC |
+| logic, streamdeck, touchpanel, midi, rpc, osc | CONTROL: LOGIC, STREAM DECK, TOUCH PANEL BUILDER, MIDI, RPC, OSC |
 | is04, is05, is07 (tally), is12, bcp008, st2138, snmp, ember | One for each NMOS spec and each protocol; `is07` holds the tally store |
 | computer, diagnostics, explorer, siteupdate | CM444 COMPUTER, diagnostics + `/api/log`, the MXL explorer, the site update |
 | spectrolith | The spectrolith (an install option): `/api/spectrolith`; when installed, its worker `ward-beck-spectrolith` (the meters and spectra of every flow on the GPU, [GPU.md](GPU.md) §5.6) is this process's child |
@@ -258,7 +258,7 @@ Code: `host/src/racks/roll.rs`. Test: `host/tests/racks.rs` `rolling_upgrade_one
   the old one. Then it takes the routes in the table, and 1 s later the old one stops (SIGTERM, a kill after 5 s;
   this is not counted as a restart). Why: the requests never wait.
 - **A step, stop first** (racks.toml `stop_first`: engine, patchbay, hardware, discovery, bluetooth, streamdeck, midi,
-  rpc, is07, is12, st2138, snmp, ember). The old process stops, then the new one starts. Requests to it wait for it
+  rpc, osc, is07, is12, st2138, snmp, ember). The old process stops, then the new one starts. Requests to it wait for it
   (up to 20 s, forward.rs `starting`). Why: each holds what only one process can hold at a time: a fixed port, the
   MXL rings and AES67 transmitters, the PipeWire sinks, a USB device or the Bluetooth adapter.
 - **The flows.** For that moment two processes write the same flows. A flow belongs to one Tap (its flow_def.json

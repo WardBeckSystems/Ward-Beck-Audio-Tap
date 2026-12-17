@@ -4205,6 +4205,7 @@ dependencies = [
  "wbs-ndi",
  "wbs-nmos",
  "wbs-ntp",
+ "wbs-osc",
  "wbs-paging",
  "wbs-patchbay",
  "wbs-pipeline",
@@ -5163,6 +5164,21 @@ dependencies = [
  "wbs-plugin-build",
  "wbs-pyshim",
 ]
+
+[[package]]
+name = "wbs-osc"
+version = "26.12.12"
+dependencies = [
+ "mdns-sd",
+ "serde_json",
+ "wbs-common",
+ "wbs-log",
+ "wbs-net",
+ "wbs-plugin",
+ "wbs-plugin-build",
+ "wbs-sdp",
+]
+
 
 [[package]]
 name = "wbs-paging"

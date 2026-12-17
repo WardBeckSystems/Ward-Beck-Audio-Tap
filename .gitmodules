@@ -200,3 +200,6 @@
 [submodule "modules/Loudness.WBSps.ca"]
 	path = modules/Loudness.WBSps.ca
 	url = https://github.com/WardBeckSystems/M437-Loudness.WBSps.ca.git
+[submodule "modules/OSC.WBSps.ca"]
+	path = modules/OSC.WBSps.ca
+	url = https://github.com/WardBeckSystems/M9017-OSC.WBSps.ca.git
