@@ -70,8 +70,22 @@ fn sink() -> &'static Mutex<Sink> {
     })
 }
 
+/// Says if `exe` is in a folder of Cargo's own: `target/<profile>/deps/<name>-<hash>`, or since the build folder of
+/// 2026 `target/<profile>/build/<crate>/<hash>/out/<name>-<hash>`. Why: both layouts are in use (GitHub has the new
+/// one), and a program that is run or installed has neither the folder nor the hash in its name.
+fn cargo_made_for_itself(exe: &std::path::Path) -> bool {
+    let name = |p: Option<&std::path::Path>| p.and_then(|p| p.file_name()).and_then(|n| n.to_str()).unwrap_or("").to_string();
+    let dir = name(exe.parent());
+    if dir == "deps" {
+        return true;
+    }
+    let hash = name(exe.ancestors().nth(2));
+    let stem = exe.file_stem().and_then(|n| n.to_str()).unwrap_or("");
+    dir == "out" && name(exe.ancestors().nth(4)) == "build" && hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit()) && stem.ends_with(&format!("-{hash}"))
+}
+
 /// Gives the private folder of this process when it is a test of `cargo test` (or a bench), else None: the program is
-/// in `target/<profile>/deps/`, where only Cargo puts programs. The folders of tests that ended are removed.
+/// in a folder where only Cargo puts programs (`cargo_made_for_itself`). The folders of tests that ended are removed.
 ///
 /// Why: a test of any crate asks for the default places: the MXL rings, tap.json, the log and the settings beside it.
 /// Beside a live Tap those are the Tap's own, and a test replaced three of its flows (Ward-Beck-Audio-Tap#64). Cargo
@@ -80,7 +94,7 @@ pub fn test_dir() -> Option<PathBuf> {
     static D: OnceLock<Option<PathBuf>> = OnceLock::new();
     D.get_or_init(|| {
         let exe = std::env::current_exe().ok()?;
-        if exe.parent()?.file_name()? != "deps" {
+        if !cargo_made_for_itself(&exe) {
             return None;
         }
         let all = std::env::temp_dir().join("wbs-tests");
@@ -331,6 +345,18 @@ pub fn command_failed(args: &[&str], code: i32, stderr: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Both folders of Cargo are known, and no place of an installed or a built Tap is one (Tap #64).
+    #[test]
+    fn knows_the_programs_of_cargo() {
+        let is = |p: &str| super::cargo_made_for_itself(std::path::Path::new(p));
+        assert!(is("/w/target/debug/deps/wbs_log-0123456789abcdef"));
+        assert!(is("/w/target/release/build/wbs-a566/ad99c6abf1a3226b/out/wbs_a566-ad99c6abf1a3226b"));
+        assert!(is("/w/target/release/build/wbs-a566/ad99c6abf1a3226b/out/wbs_a566-ad99c6abf1a3226b.exe"));
+        for p in ["/usr/local/bin/ward-beck-audio-tap", "/w/target/release/ward-beck-audio-tap", "/w/target/debug/ward-beck.processes/ward-beck-faders", "/opt/build/tap/1/out/ward-beck-audio-tap"] {
+            assert!(!is(p), "{p}");
+        }
+    }
 
     #[test]
     fn timestamp_is_iso_utc() {
