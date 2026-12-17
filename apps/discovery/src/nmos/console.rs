@@ -16,7 +16,8 @@ use serde_json::{json, Value};
 use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 use wbs_plugin::services;
 
 /// The NMOS transport of an MXL flow. Why: the console's senders and receivers use MXL (shared memory), not RTP.
@@ -80,6 +81,21 @@ pub(crate) fn console() -> Console {
         }
     }
     Console { flows, dests }
+}
+
+/// Gives the console as it was at most 1 s ago. Why: a controller asks the node for its devices, sources, flows, senders
+/// and receivers one after the other, and each answer built the whole console (Ward-Beck-Audio-Tap#38).
+pub(crate) fn console_recent() -> Arc<Console> {
+    static C: Mutex<Option<(Instant, Arc<Console>)>> = Mutex::new(None);
+    let mut c = C.lock().unwrap_or_else(|e| e.into_inner());
+    match c.as_ref() {
+        Some((t, v)) if t.elapsed() < Duration::from_secs(1) => v.clone(),
+        _ => {
+            let v = Arc::new(console());
+            *c = Some((Instant::now(), v.clone()));
+            v
+        }
+    }
 }
 
 /// Sets the resource's version: the time when its JSON last changed.

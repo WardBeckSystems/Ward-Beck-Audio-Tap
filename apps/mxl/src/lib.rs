@@ -51,6 +51,7 @@ mod service;
 mod tests;
 mod testsignals;
 mod tapcard;
+mod burst;
 mod workers;
 pub use testsignals::{synthesize_test_signal_buffer, test_signals_catalog, test_signals_catalog_for, TestSignalFlow};
 use readout::ExtEntry;

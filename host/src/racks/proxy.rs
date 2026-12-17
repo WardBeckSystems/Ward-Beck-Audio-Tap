@@ -270,7 +270,8 @@ impl services::Mxl for Mxl {
         super::shm::flow_ids()
     }
     fn flow_info(&self, flow_id: &str) -> Option<FlowInfo> {
-        Some(match Mxl::ring(flow_id)? {
+        // The facts only: a list of all flows must not make every ring (Ward-Beck-Audio-Tap#38).
+        Some(match wbs_mxl::facts_only(|| Mxl::ring(flow_id))? {
             Ring::Own(f) => FlowInfo { flow_id: f.flow_id.clone(), label: f.label.clone(), domain_id: f.domain_id.clone(), channel_count: f.channel_count, sample_rate: f.sample_rate, quantum: f.quantum, buffer_length: f.buffer_length },
             Ring::Ext(f) => FlowInfo { flow_id: f.flow_id, label: f.label, domain_id: f.domain_id, channel_count: f.channel_count, sample_rate: f.sample_rate, quantum: f.quantum, buffer_length: f.buffer_length },
         })

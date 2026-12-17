@@ -82,6 +82,8 @@ pub(super) fn registrar() {
     // Tap (Ward-Beck-Audio-Tap#38). They are built again when the wrapped streams change, after a failed pass, and
     // once each HEARTBEAT, so a change reaches the registry within one heartbeat.
     let mut built: Option<(Console, Rx)> = None;
+    // The resources of `built`, made when a registry wants them. Why: 400 flows as JSON, each 500 ms, for nothing new.
+    let mut want = None;
     let mut built_at = Instant::now();
     let mut built_on = String::new();
     loop {
@@ -95,6 +97,7 @@ pub(super) fn registrar() {
             built = Some((console(), receivers(wbs_plugin::services::receivers())));
             built_at = Instant::now();
             built_on = on_key;
+            want = None;
         }
         let Some((con, rxs)) = built.as_ref() else { continue };
         let quitting = wbs_common::is_shutting_down();
@@ -159,7 +162,7 @@ pub(super) fn registrar() {
                 }
             }
         }
-        let want = resources(&on, con, rxs);
+        let want = want.get_or_insert_with(|| resources(&on, con, rxs));
         for (t, id, ver, data) in want.iter().filter(|_| ok) {
             if sent.get(id).map(|(_, v)| v == ver).unwrap_or(false) {
                 continue;

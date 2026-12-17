@@ -63,7 +63,12 @@ impl Lead {
         if n == 0 {
             return 0;
         }
-        self.last = now;
+        // The wall clock keeps the part of a frame that is left. Why: at 5 ms a pass, half a frame lost each time is 2 ms
+        // a second, and the output slipped 50 ms (a gap) every 15 s (Ward-Beck-Audio-Tap#52).
+        self.last = match self.at {
+            None if n < max => (self.last + Duration::from_secs_f64(n as f64 / self.rate)).min(now),
+            _ => now,
+        };
         self.frames += n;
         let t = now - self.from;
         if t >= CHECK {
@@ -145,6 +150,19 @@ mod tests {
         // The loop as it was on the console: it gives nothing at all.
         let (n, at) = run(5, |_, _| vec![0]);
         assert!(near(n, 5) && at.is_none(), "{n}");
+    }
+
+    /// Why: the matrix and the places lost part of a frame each pass, and their outputs slipped (5,819 times in a day).
+    #[test]
+    fn the_wall_clock_loses_no_frames() {
+        let t0 = Instant::now();
+        let mut l = Lead::new(48000, t0);
+        let mut all = 0;
+        for k in 1..=10_000u64 {
+            all += l.frames(&[None], 4800, t0 + Duration::from_micros(k * 5063));
+        }
+        let want = (10_000.0 * 0.005063 * 48000.0) as usize;
+        assert!(all.abs_diff(want) <= 1, "{all} of {want}");
     }
 
     #[test]

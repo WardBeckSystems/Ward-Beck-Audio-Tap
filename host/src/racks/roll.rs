@@ -58,6 +58,11 @@ pub fn keep_listener(fd: i32) {
     LISTENER.store(fd, Ordering::Release);
 }
 
+/// Tells if a roll runs now. Why: a lazy rack is not put to sleep while the roll replaces the processes.
+pub fn running() -> bool {
+    STATE.lock().unwrap_or_else(|e| e.into_inner()).roll.is_some()
+}
+
 /// Asks for a rolling upgrade. Gives false when one runs already or the Tap is not split. Why: the API and SIGHUP.
 pub fn request(why: &str) -> bool {
     if !super::is_supervisor() || STATE.lock().unwrap_or_else(|e| e.into_inner()).roll.is_some() {

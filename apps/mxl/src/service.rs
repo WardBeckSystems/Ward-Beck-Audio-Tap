@@ -38,7 +38,8 @@ fn flow_info_in(eng: &MxlEngine, flow_id: &str) -> Option<FlowInfo> {
             buffer_length: f.buffer_length,
         });
     }
-    eng.external_flow(flow_id).map(|f| FlowInfo {
+    // The facts only: a list of all flows must not make every ring (Ward-Beck-Audio-Tap#38).
+    wbs_mxl::facts_only(|| eng.external_flow(flow_id)).map(|f| FlowInfo {
         flow_id: f.flow_id,
         label: f.label,
         domain_id: f.domain_id,

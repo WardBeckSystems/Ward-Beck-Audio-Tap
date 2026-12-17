@@ -128,3 +128,20 @@ pub fn wake_worker(krate: &str, kind: &str, n: u32) -> bool {
     WAKE.get().is_some_and(|f| f(krate, kind, n))
 }
 
+/// The sleep hook of the host (empty in one process). Why: `sleep_worker` calls it.
+static SLEEP: OnceLock<WakeWorker> = OnceLock::new();
+
+/// Gives the sleep hook (one time, by the host of a rack process). Why: see `sleep_worker`.
+pub fn provide_sleep(f: WakeWorker) {
+    let _ = SLEEP.set(f);
+}
+
+/// Tells the supervisor that nothing wants the worker `kind` number `n` of the crate `krate` any more: its lazy process
+/// stops until the next `wake_worker`. Gives true when the supervisor took it; false without the hook, or while a
+/// rolling upgrade runs (ask again). Blocks for one call to the supervisor, as `wake_worker`.
+///
+/// Why: Ward-Beck-Audio-Tap#38: an intercom endpoint that was unrouted kept its process for good.
+pub fn sleep_worker(krate: &str, kind: &str, n: u32) -> bool {
+    SLEEP.get().is_some_and(|f| f(krate, kind, n))
+}
+

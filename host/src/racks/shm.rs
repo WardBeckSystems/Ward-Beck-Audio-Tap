@@ -45,6 +45,24 @@ fn flow_dirs(base: &Path) -> Vec<(PathBuf, serde_json::Value)> {
     out
 }
 
+/// The walk of `flow_dirs`, kept 1 s.
+/// Why: a list of all flows asks for the facts of each one, and each look walked all folders: 400 flows read 160,000
+/// files, half a second of one core each time (Ward-Beck-Audio-Tap#38). A flow that is not found is looked up again
+/// after 1 s anyway, as the engine does (apps/mxl scan.rs).
+fn flows_now(base: &Path) -> Arc<Vec<(PathBuf, serde_json::Value)>> {
+    type Walk = (Instant, PathBuf, Arc<Vec<(PathBuf, serde_json::Value)>>);
+    static WALK: Mutex<Option<Walk>> = Mutex::new(None);
+    let mut w = WALK.lock().unwrap_or_else(|e| e.into_inner());
+    match w.as_ref() {
+        Some((t, b, v)) if t.elapsed() < Duration::from_secs(1) && b == base => v.clone(),
+        _ => {
+            let v = Arc::new(flow_dirs(base));
+            *w = Some((Instant::now(), base.to_path_buf(), v.clone()));
+            v
+        }
+    }
+}
+
 /// Tells if the flow folder `dir` with `def` is the flow `id` (by its flow_id, id or folder name).
 /// Why: the writers name their folders `<id>` or `<id>.mxl-flow`.
 fn is_flow(dir: &Path, def: &serde_json::Value, id: &str) -> bool {
@@ -59,13 +77,18 @@ pub fn find(id: &str) -> Option<ExtFlow> {
     static CACHE: OnceLock<Mutex<HashMap<String, (Instant, ExtFlow)>>> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
     if let Some((t, f)) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(id) {
-        if t.elapsed() < KEEP && (f.exists() || (t.elapsed() < Duration::from_secs(1) && f.listed())) {
+        let born = f.exists();
+        if t.elapsed() < KEEP && (born || (t.elapsed() < Duration::from_secs(1) && f.listed())) {
+            if !born {
+                // A look for the facts may have found it first: a reader still asks for its ring.
+                wbs_mxl::want_remote(id);
+            }
             return Some(f.clone());
         }
     }
     let base = PathBuf::from(wbs_mxl::engine().shm_base_dir());
     let home = wbs_mxl::engine().domain_id();
-    let mut hits: Vec<(PathBuf, serde_json::Value)> = flow_dirs(&base).into_iter().filter(|(d, v)| is_flow(d, v, id)).collect();
+    let mut hits: Vec<(PathBuf, serde_json::Value)> = flows_now(&base).iter().filter(|(d, v)| is_flow(d, v, id)).cloned().collect();
     // The copy in the home domain first.
     hits.sort_by_key(|(d, _)| !d.to_string_lossy().contains(&home));
     let (dir, def) = hits.into_iter().next()?;
@@ -109,7 +132,7 @@ pub fn find(id: &str) -> Option<ExtFlow> {
 /// Gives the ids of all flows in shared memory (each id one time). Why: a stand-in Mxl lists them (IS-07 SIG).
 pub fn flow_ids() -> Vec<String> {
     let base = PathBuf::from(wbs_mxl::engine().shm_base_dir());
-    let mut ids: Vec<String> = flow_dirs(&base).into_iter().filter_map(|(d, v)| v["flow_id"].as_str().or(v["id"].as_str()).map(String::from).or_else(|| d.file_name().and_then(|n| n.to_str()).map(|n| n.trim_end_matches(".mxl-flow").to_string()))).collect();
+    let mut ids: Vec<String> = flows_now(&base).iter().filter_map(|(d, v)| v["flow_id"].as_str().or(v["id"].as_str()).map(String::from).or_else(|| d.file_name().and_then(|n| n.to_str()).map(|n| n.trim_end_matches(".mxl-flow").to_string()))).collect();
     ids.sort();
     ids.dedup();
     ids
