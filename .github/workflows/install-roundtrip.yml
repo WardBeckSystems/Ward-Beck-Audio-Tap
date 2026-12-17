@@ -185,7 +185,9 @@ jobs:
           for ($i = 0; $i -lt 30 -and -not ($new -and $new -ne $old); $i++) { Start-Sleep 1; $new = Get-TapPid }
           if (-not $new -or $new -eq $old) { throw 'the Tap did not come back after an exit' }
           Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8467/api/abandon' -ContentType 'application/json' -Body '{}' | Out-Null
-          Start-Sleep 12
+          # A busy runner takes a while to stop it (seen: 14 s at 100 % CPU): up to 45 s to go, then it must stay away
+          for ($i = 0; $i -lt 45 -and (Get-Process -Name 'ward-beck-audio-tap' -ErrorAction SilentlyContinue); $i++) { Start-Sleep 1 }
+          Start-Sleep 10
           if (Get-Process -Name 'ward-beck-audio-tap' -ErrorAction SilentlyContinue) { throw 'the Tap or its keeper runs after an ABANDON' }
       - name: Uninstall leaves no site
         run: |
