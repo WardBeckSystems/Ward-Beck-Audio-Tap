@@ -4,7 +4,8 @@
 #   2. install with the site (--profile local, no SNMP): the installer's own service / LaunchAgent / task starts it;
 #   3. / is the XTM (text/html with the module script), /tap is the Tap's page, /api/status names the site;
 #   4. install the plain package (no site/) over it, with no --yes and no terminal: the choices and the site stay;
-#   5. uninstall: no site, site.new or site.prev is left (Linux: no drop-in either).
+#   5. uninstall: no site, site.new or site.prev is left (Linux: no drop-in either; without the administrator the
+#      output names the browser policy and the Stream Deck rule that stay, with the administrator nothing stays: Tap #51).
 # Windows also: the Tap is back after an exit, and stays stopped after an ABANDON (#41).
 # The binary serving the site with no network is proven in release.yml (host/tests/site-offline.sh, Linux namespace);
 # this proves the installers. A clean VM with the network cut is still the hand test (docs/INSTALL-PROFILES.md, 6).
@@ -73,9 +74,26 @@ jobs:
           bash host/tests/site-roundtrip-check.sh served "$HOME/.local/share/ward-beck-audio-tap"
       - name: Uninstall leaves no site
         run: |
-          bash "$HOME/.local/bin/ward-beck-audio-tap-uninstall"
+          # Tap #51: the system parts are there for sure (the browser policy, the Stream Deck rule)
+          for d in /etc/opt/chrome /etc/chromium; do sudo mkdir -p $d/policies/managed; echo '{}' | sudo tee $d/policies/managed/ward-beck-audio-tap.json >/dev/null; done
+          echo '# test' | sudo tee /etc/udev/rules.d/70-ward-beck-streamdeck.rules >/dev/null
+          cp "$HOME/.local/bin/ward-beck-audio-tap-uninstall" "$RUNNER_TEMP/uninstall.sh"
+          # 1. without the administrator (a sudo that refuses, no terminal): the output names each part that stays
+          mkdir -p "$RUNNER_TEMP/nosudo"; printf '#!/bin/sh\nexit 1\n' > "$RUNNER_TEMP/nosudo/sudo"; chmod +x "$RUNNER_TEMP/nosudo/sudo"
+          PATH="$RUNNER_TEMP/nosudo:$PATH" bash "$HOME/.local/bin/ward-beck-audio-tap-uninstall" < /dev/null | tee "$RUNNER_TEMP/out.txt"
+          for f in /etc/opt/chrome/policies/managed/ward-beck-audio-tap.json /etc/chromium/policies/managed/ward-beck-audio-tap.json /etc/udev/rules.d/70-ward-beck-streamdeck.rules; do
+            grep -qF "sudo rm $f" "$RUNNER_TEMP/out.txt" || { echo "✘ the output does not name $f"; exit 1; }
+            [ -e "$f" ] || { echo "✘ $f went without the administrator"; exit 1; }
+          done
           bash host/tests/site-roundtrip-check.sh gone "$HOME/.local/share/ward-beck-audio-tap"
           if [ -e "$HOME/.config/systemd/user/ward-beck-audio-tap.service.d" ]; then echo "✘ the drop-in is left"; exit 1; fi
+          # 2. with the administrator: nothing of the Tap stays, and the output lists nothing
+          bash "$RUNNER_TEMP/uninstall.sh" < /dev/null | tee "$RUNNER_TEMP/out2.txt"
+          if grep -q "still here" "$RUNNER_TEMP/out2.txt"; then echo "✘ parts named as left with the administrator"; exit 1; fi
+          left=$(ls /etc/opt/chrome/policies/managed/ward-beck-audio-tap.json /etc/chromium/policies/managed/ward-beck-audio-tap.json /etc/udev/rules.d/70-ward-beck-streamdeck.rules 2>/dev/null || true)
+          [ -z "$left" ] || { echo "✘ left: $left"; exit 1; }
+          if command -v ufw >/dev/null && sudo ufw show added | grep -q "Ward-Beck Audio Tap"; then echo "✘ ufw rules left"; exit 1; fi
+          echo "✔ Tap #51: named without the administrator, all gone with it"
       - name: Logs
         if: failure()
         run: journalctl --user -u ward-beck-audio-tap.service --no-pager | tail -100 || true
