@@ -226,7 +226,7 @@ pub fn ltc_slot(flow_id: &str) -> Option<usize> {
 /// Gives true when the flow gets a transmitter on demand.
 ///
 /// Why: `adopt` makes the transmitters of these flows. They include the six buses of the PRE-MIXERS and the three of
-/// the FADERS (2026-12-06), the eight PL400s of the CARTS rack (wbs-carts-pl400-*), and the mixes of the ARENA,
+/// the FADERS (2026-12-06), the four PL400s of the CARTS rack (wbs-carts-pl400-*), and the mixes of the ARENA,
 /// STADIUM and STUDIO (wbs-<place>-mix). And the M419 Cinema Processor's 7.2.4 (wbs-cinema-out, 13 channels at 125 µs):
 /// it goes around the RX lines (XTM.WBSps.ca#148, 2026-12-14), so it leaves whole on its own transmitter.
 pub fn on_demand(flow_id: &str) -> bool {

@@ -54,6 +54,25 @@ pub(crate) fn rings_value(query: &str) -> Result<Value, String> {
         // The router's network / MoIP receivers come after the TAP's own flows.
         if let Some(a) = o.get_mut("flows").and_then(|f| f.as_array_mut()) {
             a.extend(others.into_iter().filter(py::truthy));
+            // A module's own flow (registered: the PL400 and PL800 players …) when a page names it in full=, for
+            // its eye (user, 2026-12-17: "these all should have audio eyes"); never all of them, the answer stays small.
+            if let Some(full) = query.split('&').find_map(|kv| kv.strip_prefix("full=")) {
+                let named = wbs_plugin::reply::unquote_plus(full);
+                let reg = wbs_mxl::registered_flows();
+                for id in named.split(',').filter(|s| !s.is_empty()) {
+                    if a.iter().any(|x| x["flow_id"].as_str() == Some(id)) {
+                        continue;
+                    }
+                    // in this process, else (a split Tap) its ring in shared memory, written by its own process
+                    if let Some(f) = reg.iter().find(|f| f.flow_id == id) {
+                        a.push(f.ring_snapshot(bins));
+                    } else if let Some(x) = engine().external_flow(id).filter(|x| x.flow_id.starts_with("wbs-")) {
+                        if let Some(v) = ext_snapshot(&x, bins) {
+                            a.push(v);
+                        }
+                    }
+                }
+            }
         }
         // Lazy flow (user, 2026-12-07: "lazy load... = lazy flow", "the request for the flow has to be made").
         // With full=<id>,<id>…, only the named flows keep their min/max bins (the rings that an eye draws). All
@@ -81,6 +100,71 @@ pub(crate) fn rings_value(query: &str) -> Result<Value, String> {
     Ok(rep)
 }
 
+/// The eye bins of the rings of other processes, kept between polls: the head read last, and the min / max of each
+/// channel in each bin of the ring.
+struct ExtBins {
+    head: usize,
+    bins: usize,
+    min: Vec<Vec<f32>>,
+    max: Vec<Vec<f32>>,
+}
+
+/// Gives the ring snapshot (the form of `MxlFlow::ring_snapshot`) of a Ward-Beck flow that another process writes: the
+/// bins are kept here and updated with the frames written since the last poll (at most one ring), so that a poll reads
+/// a tenth of a second of audio, not the whole ring. None while the ring is not born.
+///
+/// Why: in a split Tap a module player (PL400, PL800 …) writes its flow in its own process; its audio eye on the page
+/// needs the rings of that flow (user, 2026-12-17: "these all should have audio eyes").
+fn ext_snapshot(x: &wbs_mxl::ExtFlow, bins: usize) -> Option<Value> {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    static KEPT: Mutex<Option<HashMap<String, ExtBins>>> = Mutex::new(None);
+    if !x.exists() {
+        return None;
+    }
+    let (len, chs) = (x.buffer_length.max(1), x.channel_count);
+    let head = x.write_head()?;
+    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    let kept = kept.get_or_insert_with(HashMap::new);
+    let k = kept.entry(x.flow_id.clone()).or_insert_with(|| ExtBins { head, bins: 0, min: Vec::new(), max: Vec::new() });
+    let fresh = k.bins != bins || k.min.len() != chs;
+    if fresh {
+        *k = ExtBins { head: (head + 1) % len, bins, min: vec![vec![0.0; bins]; chs], max: vec![vec![0.0; bins]; chs] };
+    }
+    let n = (head + len - k.head) % len; // the frames written since the last poll (a whole ring the first time)
+    let n = if fresh { len } else { n };
+    let start = if fresh { (head + 1) % len } else { k.head };
+    let audio = x.read_planar(start, n);
+    let (mut peak, mut sq) = (vec![0f64; chs], vec![0f64; chs]);
+    // the bins that these frames reach start again, then take each frame
+    for i in 0..n {
+        let b = (start + i) % len * bins / len;
+        let first = i == 0 || (start + i - 1) % len * bins / len != b;
+        for (c, ch) in audio.iter().enumerate().take(chs) {
+            let v = ch.get(i).copied().unwrap_or(0.0);
+            if first {
+                k.min[c][b] = v;
+                k.max[c][b] = v;
+            } else {
+                k.min[c][b] = k.min[c][b].min(v);
+                k.max[c][b] = k.max[c][b].max(v);
+            }
+            peak[c] = peak[c].max(v.abs() as f64);
+            sq[c] += (v as f64) * (v as f64);
+        }
+    }
+    k.head = head;
+    let list = |v: &[f32]| Value::Array(v.iter().map(|&x| json!((x as f64 * 1e4).round() / 1e4)).collect());
+    let db = |v: f64| if v > 1e-6 { (20.0 * v.log10() * 10.0).round() / 10.0 } else { -120.0 };
+    let channels: Vec<Value> = (0..chs)
+        .map(|c| json!({"min": list(&k.min[c]), "max": list(&k.max[c]), "peak_db": db(peak[c]), "rms_db": db((sq[c] / n.max(1) as f64).sqrt())}))
+        .collect();
+    Some(json!({
+        "flow_id": x.flow_id, "label": x.label, "kind": "module", "sample_rate": x.sample_rate, "channel_count": chs,
+        "buffer_length": len, "write_head": head, "meter_head": head, "born": true, "channels": channels,
+    }))
+}
+
 /// Gives a ring to each engine flow that `full=<id>,<id>…` names (the rings that an eye draws). The bare list
 /// births nothing: its bars are only a look.
 ///
@@ -88,7 +172,7 @@ pub(crate) fn rings_value(query: &str) -> Result<Value, String> {
 fn birth_named(query: &str) {
     let Some(full) = query.split('&').find_map(|kv| kv.strip_prefix("full=")) else { return };
     for id in wbs_plugin::reply::unquote_plus(full).split(',').filter(|s| !s.is_empty()) {
-        if let Some(f) = engine().flow(id) {
+        if let Some(f) = engine().flow(id).or_else(|| wbs_mxl::registered_flows().into_iter().find(|f| f.flow_id == id)) {
             f.birth();
         }
     }
