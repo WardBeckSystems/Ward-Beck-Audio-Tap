@@ -5088,6 +5088,7 @@ dependencies = [
  "serde_json",
  "wbs-common",
  "wbs-log",
+ "wbs-mxl",
  "wbs-plugin",
  "wbs-plugin-build",
 ]

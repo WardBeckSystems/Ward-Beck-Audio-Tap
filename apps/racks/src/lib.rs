@@ -249,7 +249,11 @@ fn device(id: &str, m: &Module) -> wbs_plugin::Device {
         label: face_number(id),
         kind: format!("rack-{}", word(model_of(id)).to_ascii_lowercase()),
         on: m.insert.on && m.out.is_some(),
-        writes: vec![m.out.as_ref().map(|f| f.flow_id.clone()).unwrap_or_else(|| out_flow_id(id))],
+        // (a crossover writes one flow for each way, and no other: worker.rs)
+        writes: match m.insert.dsp.ways() {
+            n if n > 1 => (1..=n).map(|k| worker::way_flow_id(id, k)).collect(),
+            _ => vec![m.out.as_ref().map(|f| f.flow_id.clone()).unwrap_or_else(|| out_flow_id(id))],
+        },
         reads: [&m.source, &m.key].into_iter().filter(|f| !f.is_empty()).cloned().collect(),
         endpoints: vec![format!("/api/racks#{id}"), format!("/api/racks/{id}")],
         extra: json!({"module": m.insert.module, "source_label": m.source_label, "key_label": m.key_label,
@@ -414,6 +418,9 @@ mod tests {
         let d = device("M466.2", &m);
         assert_eq!((d.kind.as_str(), d.writes[0].as_str(), d.reads[0].as_str()), ("rack-compressed", "wbs-rack-m466-2", "wbs-router-out-1"));
         assert!(!d.on, "no output flow yet");
+        // The M418 writes its ways, not an output of its own (XTM.WBSps.ca#165: its OUT meter stayed SILENT).
+        let x = device("M418.3", &Module::new("M418.3").unwrap());
+        assert!(x.writes.len() > 1 && x.writes[0] == "wbs-xov-3-1", "{:?}", x.writes);
         assert_eq!(d.endpoints[0], "/api/racks#M466.2");
     }
 
