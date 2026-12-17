@@ -82,6 +82,10 @@ elif [ -f "$TAP_JSON" ]; then
   echo "• Kept $TAP_JSON (the profile for a reinstall; --purge removes it)"
 fi
 systemctl --user daemon-reload 2>/dev/null || true
+# Why it stays: other audio programs use the same group, and the user may have been in it before the Tap (Tap #59).
+case " $(id -nG "$(id -un)" 2>/dev/null) " in
+  *" pipewire "*) echo "• Kept: you are in the system group pipewire (real-time priority for audio; other audio programs use it too). To leave it: sudo gpasswd -d $(id -un) pipewire, then log out and in" ;;
+esac
 
 echo "✔ Ward-Beck Audio Tap uninstalled and hardware audio restored."
 echo "===================================================================="

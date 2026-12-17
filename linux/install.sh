@@ -18,7 +18,7 @@
 #   bash install.sh --yes       no question: accepts the list of changes below (for scripts; with --profile on a new install)
 #   bash install.sh --without NAME[,NAME]   leaves lines of the list out
 #   bash install.sh --with NAME[,NAME]      puts lines in (chrony, snmp, or one that was left out before)
-#                               names: gstreamer caps udev browsers firewall bridge obs snmp site nvidia spectrolith chrony
+#                               names: gstreamer caps realtime udev browsers firewall bridge obs snmp site nvidia spectrolith chrony
 #
 # After the profile, the installer prints one list of everything it will change (packages, services, policy files,
 # firewall rules) and asks one time (install-list.sh): Enter = as marked, numbers = change those lines. Nothing is
@@ -48,7 +48,7 @@ YES=no
 # shellcheck source-path=SCRIPTDIR
 # shellcheck source=install-list.sh
 . "$HERE/install-list.sh"
-NAMES="gstreamer caps udev browsers firewall bridge obs snmp site nvidia spectrolith chrony"
+NAMES="gstreamer caps realtime udev browsers firewall bridge obs snmp site nvidia spectrolith chrony"
 # Why: --snmp, --site and --spectrolith are the same choices as --with; their own code below reads these modes.
 # choose <with|without> <names>
 choose() {
@@ -150,6 +150,21 @@ esac
 if command -v gst-launch-1.0 >/dev/null; then HAVE="$HAVE GStreamer"
 elif [ -n "$GST" ]; then list_add gstreamer yes "packages for the GStreamer streams (sudo $GST)"; fi
 list_add caps yes "permission for the Tap to hear PTP, UDP 319/320 and raw Ethernet (sudo setcap on the program)"
+# Real-time priority for the 1 ms audio threads (Tap #59). PipeWire's package brings the group "pipewire" and the limits
+# file that gives it rtprio, but puts nobody in the group. Offered only where both are there and this user is not in it.
+# Test hook: TAP_LIMITS=<folder> stands in for /etc/security.
+RT_GROUP=pipewire
+RT_USER=$(id -un)
+rt_missing() {
+  getent group "$RT_GROUP" >/dev/null 2>&1 || return 1
+  case " $(id -nG "$RT_USER" 2>/dev/null) " in *" $RT_GROUP "*) return 1 ;; esac
+  # the Tap asks for priority 30 (utils/common/src/rt.rs PRIO)
+  { cat "${TAP_LIMITS:-/etc/security}"/limits.conf "${TAP_LIMITS:-/etc/security}"/limits.d/*.conf 2>/dev/null || true; } \
+    | awk -v g="@$RT_GROUP" '$1 == g && $2 == "-" && $3 == "rtprio" && $4 >= 30 { ok = 1 } END { exit !ok }'
+}
+if rt_missing; then
+  list_add realtime yes "real-time priority for the audio: adds you to the system group $RT_GROUP (sudo usermod -aG $RT_GROUP $RT_USER); it works after the next login"
+fi
 UDEV_RULE=/etc/udev/rules.d/70-ward-beck-streamdeck.rules
 [ ! -d /etc/udev/rules.d ] || list_add udev yes "device rule that lets the Tap open a Stream Deck (sudo, $UDEV_RULE)"
 LNA_DIRS=()
@@ -287,6 +302,19 @@ else
 fi
 mv -f "$BIN_DIR/ward-beck-audio-tap.new" "$BIN_DIR/ward-beck-audio-tap"
 echo "✔ Executable installed to: $BIN_DIR/ward-beck-audio-tap"
+
+# Real-time priority for the audio threads: the group membership, only when the line is on
+RT_ADDED=no
+if list_on realtime; then
+  if sudo -n usermod -aG "$RT_GROUP" "$RT_USER" 2>/dev/null || { [ -t 0 ] && sudo usermod -aG "$RT_GROUP" "$RT_USER"; }; then
+    RT_ADDED=yes
+    echo "✔ Real-time priority: $RT_USER is in the group $RT_GROUP from the next login"
+  else
+    echo "• Real-time priority not set (no sudo): the audio can drop out on a busy computer (add it: sudo usermod -aG $RT_GROUP $RT_USER, then log out and in)"
+  fi
+elif rt_missing; then
+  echo "• Real-time priority left out: the audio can drop out on a busy computer (add it: install again with --with realtime)"
+fi
 
 # The ALSA card "wbs_tap" (REAPER in ALSA mode): brought up to date where ~/.asoundrc includes it.
 if [ -f "$ALSA_DIR/wbs-tap.asoundrc" ] && [ -f "$HERE/alsa/wbs-tap.asoundrc" ]; then
@@ -504,6 +532,9 @@ else
   echo "Installed: the Tap only. Open https://ward-beck.ca or https://xtm.wbsps.ca"
 fi
 echo "Ward-Beck Audio Tap is now active at: http://127.0.0.1:8467"
+if [ "$RT_ADDED" = yes ]; then
+  echo "Log out and log in again (or restart the computer): the real-time priority for the audio starts to work then."
+fi
 echo "To view service logs: journalctl --user -u ward-beck-audio-tap.service -f"
 echo "Log file:             ~/.local/state/ward-beck-audio-tap/tap.log  (diagnostics: http://127.0.0.1:8467/api/diagnostics)"
 echo "===================================================================="

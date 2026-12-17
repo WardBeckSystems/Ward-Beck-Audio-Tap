@@ -60,7 +60,7 @@ new_home() { rm -rf "$H"; mkdir -p "$H"; }
 run() {
   local pkg="$1" ans="$2"; shift 2
   : > "$CALLS"
-  local -a e=(HOME="$H" PATH="$B" CALLS="$CALLS" TAP_FW=ufw USER=tester)
+  local -a e=(HOME="$H" PATH="$B" CALLS="$CALLS" TAP_FW=ufw USER=tester TAP_LIMITS="${TAP_LIMITS:-}")
   if [ "$ans" = - ]; then
     env -i "${e[@]}" "$SH" "$TMP/$pkg/install.sh" "$@" </dev/null >"$TMP/out" 2>&1
   else
@@ -171,6 +171,37 @@ eq "a choice for a line that is not on this list stays" "$(json left_out)" bridg
 stub pw-loopback
 printf '{"profile": "full", "snmp": false}\n' > "$J"; run lin -
 eq "an install from before the list: SNMP stays off" "$RC/$(json snmp)" "0/false"
+
+echo "Linux: real-time priority (the group pipewire)"
+GROUPS_NOW=$TMP/groups; echo tester > "$GROUPS_NOW"; export GROUPS_NOW
+L=$TMP/limits; mkdir -p "$L/limits.d"
+rm -f "$B/id"; ID=$(command -v id)
+stub getent 'case "$2" in pipewire) echo "pipewire:x:118:"; exit 0 ;; esac; exit 2'
+printf '#!%s\ncase "$1" in -un) echo tester ;; -nG) cat "%s" ;; *) exec "%s" "$@" ;; esac\n' "$SH" "$GROUPS_NOW" "$ID" > "$B/id"; chmod +x "$B/id"
+export TAP_LIMITS=$L
+new_home; run lin "n\n" --profile full
+eq "the group gives no priority: no line" "$(line realtime)" ""
+echo '#@pipewire - rtprio 95' > "$L/limits.d/25-pw-rlimits.conf"; run lin "n\n" --profile full
+eq "the limit is commented out: no line" "$(line realtime)" ""
+printf '# PipeWire\n@pipewire   - rtprio  95\n@pipewire   - nice    -19\n' > "$L/limits.d/25-pw-rlimits.conf"
+run lin "n\n" --profile full
+eq "the group gives it: the line, marked" "$(mark realtime)" x
+says "  it names the group and the login" "adds you to the system group pipewire (sudo usermod -aG pipewire tester); it works after the next login"
+not_ran "  nothing run before the answer" "usermod"
+run lin "\n" --profile full
+ran "Enter: added to the group" "^sudo -n usermod -aG pipewire tester"
+says "  the end says to log in again" "Log out and log in again (or restart the computer)"
+new_home; run lin "$(run lin "n\n" --profile full; line realtime)\n" --profile full
+not_ran "its number leaves it out" "usermod"
+says "  it says so" "Real-time priority left out"
+grep -q "Log out and log in again" "$TMP/out" && bad "  and no login line" || pass "  and no login line"
+run lin -
+not_ran "  an update leaves it out too" "usermod"
+new_home; echo "tester pipewire" > "$GROUPS_NOW"; run lin "\n" --profile full
+eq "in the group already: no line, nothing run" "$(line realtime)$(grep -c usermod "$CALLS")" 0
+rm -f "$B/getent"; echo tester > "$GROUPS_NOW"; run lin "\n" --profile full
+eq "no such group: no line, nothing run" "$(line realtime)$(grep -c usermod "$CALLS")" 0
+unset TAP_LIMITS; rm -f "$B/id"; ln -s "$ID" "$B/id"
 
 echo "Linux: the XTM"
 new_home; run lin-site "\n" --profile local

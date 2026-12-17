@@ -21,6 +21,7 @@ Only what this computer needs is on the list:
 |---|---|---|
 | `gstreamer` | the GStreamer packages | the GStreamer streams stay off |
 | `caps` | permission to hear PTP (setcap on the program) | no PTP until you run the command on the Timing tab |
+| `realtime` | real-time priority for the audio threads: adds you to the system group `pipewire`, so it works after the next login. Listed only where that group gives the priority (`@pipewire - rtprio 95` in `/etc/security/limits.d`) and you are not in it | the audio can drop out on a busy computer |
 | `udev` | `/etc/udev/rules.d/70-ward-beck-streamdeck.rules` | no Stream Deck |
 | `browsers` | browser policy for the Ward-Beck sites | the browser asks once |
 | `firewall` | the profile's ufw or firewalld rules | the firewall stays as it is; the installer prints the ports |
@@ -71,7 +72,7 @@ Product Agreement; the Tap ships none of them, and your key accepts those terms.
 streams) stay off the network until you light TEST MODE in the XTM's SETTINGS. See [docs/DEPLOYMENT.md](../docs/DEPLOYMENT.md).
 
 `install.sh` picks the binary for this CPU and starts the Tap at login. After your answer it uses sudo for the lines that
-belong to the system (packages, the PTP permission, the udev rule, the browser policy, the firewall). Without sudo the Tap is
+belong to the system (packages, the PTP permission, the group `pipewire`, the udev rule, the browser policy, the firewall). Without sudo the Tap is
 still installed and says what it left out. From a git checkout it builds the workspace (`host/`, `apps/`, `utils/`)
 instead; the build packages are then on the list, and cannot be left out.
 

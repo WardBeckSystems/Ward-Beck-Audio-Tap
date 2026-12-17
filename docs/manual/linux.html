@@ -68,22 +68,27 @@ Profile [1-4]: </code></pre>
   •     the default sound input, only if one of the Tap's own monitors holds it
  [x]  1  gstreamer   packages for the GStreamer streams
  [x]  2  caps        permission for the Tap to hear PTP
- [x]  3  udev        device rule that lets the Tap open a Stream Deck
- [x]  4  browsers    browser policy: the Ward-Beck sites may reach the Tap
- [x]  5  firewall    firewall rules of the full profile
- [x]  6  bridge      the computer's sound as an input the XTM page can open
- [ ]  7  snmp        SNMP in the Tap (off unless you choose it): MIB receivers, and an agent on UDP 161
+ [x]  3  realtime    real-time priority for the audio: adds you to the system group pipewire
+ [x]  4  udev        device rule that lets the Tap open a Stream Deck
+ [x]  5  browsers    browser policy: the Ward-Beck sites may reach the Tap
+ [x]  6  firewall    firewall rules of the full profile
+ [x]  7  bridge      the computer's sound as an input the XTM page can open
+ [ ]  8  snmp        SNMP in the Tap (off unless you choose it): MIB receivers, and an agent on UDP 161
 This computer's clock service (off unless you choose it):
- [ ]  8  chrony      takes the place of the clock service here now
+ [ ]  9  chrony      takes the place of the clock service here now
 Enter = go on as marked, numbers (like: 2 5) = change those lines and go on, n = stop:</code></pre>
       <ul>
         <li><kbd>Enter</kbd> does everything that is marked <code>[x]</code>.</li>
-        <li>Numbers change their lines: <code>4 5</code> leaves out the browser policy and the firewall rules, <code>7</code> puts SNMP in and <code>8</code> puts chrony in.</li>
+        <li>Numbers change their lines: <code>5 6</code> leaves out the browser policy and the firewall rules, <code>8</code> puts SNMP in and <code>9</code> puts chrony in.</li>
         <li><code>n</code> stops. Nothing was installed.</li>
       </ul>
       <p>The list has only what this computer needs: a package that is there already is not on it. <strong>chrony</strong> gives
         the Timing tab more detail about NTP, but it takes the place of the computer's own clock service
         (systemd-timesyncd on Debian and Ubuntu), so it is off unless you choose it.</p>
+      <p><strong>realtime</strong> lets the audio run before everything else on a busy computer, so that it does not drop
+        out. It adds you to the system group <code>pipewire</code>, and it starts to work <strong>after you log out and log
+        in again</strong> (or restart the computer); the installer says so at the end. The line is there only where that
+        group gives the priority and you are not in it.</p>
       <p>After your answer it asks for your <strong>sudo password</strong> if a line needs it. Without sudo, or with lines left
         out, the Tap is still installed and meters this computer's sound; the installer says what each missing part means, and
         the Timing tab shows the PTP command to run later.</p>
@@ -173,6 +178,8 @@ bash uninstall.sh            # keeps tap.json (your profile)
 bash uninstall.sh --purge    # removes it too</code></pre>
   <p>With sudo unlocked it also removes the firewall rules of every profile, the browser policy and the Stream Deck rule.
     Without <code>sudo -v</code> first, those stay.</p>
+  <p>You stay in the group <code>pipewire</code>, because other audio programs use it too. To leave it:
+    <code>sudo gpasswd -d $USER pipewire</code>, then log out and in.</p>
 
   <h2 id="other">Other ways to run it</h2>
   <p>From a git checkout, <code>bash linux/install.sh</code> builds from source (needs Rust from
@@ -186,6 +193,7 @@ bash uninstall.sh --purge    # removes it too</code></pre>
     <tr><td><code>⚠ pactl not found</code></td><td>Install <code>pipewire-pulse</code> (or <code>pulseaudio-utils</code>) and run <code>install.sh</code> again.</td></tr>
     <tr><td>Meters do not move</td><td>Choose a Ward-Beck output in the app's or system's sound settings, or route it in the web app's patchbay.</td></tr>
     <tr><td>Timing tab asks for a command</td><td>PTP permission was skipped. Run the command it shows once (it uses <code>sudo setcap</code>).</td></tr>
+    <tr><td>The log says <code>real-time refused</code></td><td>Log out and in once after the install. Still there: run <code>install.sh</code> again and keep the line <code>realtime</code>.</td></tr>
     <tr><td>Service will not start</td><td><code>journalctl --user -u ward-beck-audio-tap -n 50</code> and send the output.</td></tr>
   </table></div>
   <p>For any report, send the file from <a href="http://127.0.0.1:8467/api/diagnostics/bundle">127.0.0.1:8467/api/diagnostics/bundle</a>
