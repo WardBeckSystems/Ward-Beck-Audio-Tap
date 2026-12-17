@@ -267,7 +267,7 @@ mod tests {
             .map(|_| {
                 let (ready, turn) = (ready.clone(), turn.clone());
                 let run = move || {
-                    let r = imp::promote(PRIO, std::env::var("WBS_RT_TEST").as_deref() == Ok("rtkit"));
+                    let r = imp::promote(PRIO, std::env::var("RT_TEST").as_deref() == Ok("rtkit"));
                     ready.wait();
                     let _turn = turn.lock().unwrap();
                     let t = std::time::Instant::now();
@@ -286,12 +286,12 @@ mod tests {
     }
 
     /// Three runaway real-time threads in one process: each drops to SCHED_OTHER, and the process lives. The threads run in a process of their
-    /// own, this test binary again. Where real time is refused there is no runaway to test; WBS_RT_TEST=rtkit also
+    /// own, this test binary again. Where real time is refused there is no runaway to test; RT_TEST=rtkit also
     /// asks rtkit (by hand: it takes the user's real-time budget for some seconds).
     #[cfg(target_os = "linux")]
     #[test]
     fn runaways_do_not_kill_the_process() {
-        const CHILD: &str = "WBS_RT_TEST_CHILD";
+        const CHILD: &str = "RT_TEST_CHILD";
         if std::env::var_os(CHILD).is_some() {
             match runaways(3) {
                 Ok(n) => println!("demoted {n}"),
