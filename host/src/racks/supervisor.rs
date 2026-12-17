@@ -162,7 +162,11 @@ static ARGS: OnceLock<Vec<String>> = OnceLock::new();
 pub fn start(args: &[String]) {
     let _ = ARGS.set(args.iter().filter(|a| !matches!(a.as_str(), "--local" | "--local-only" | "--telemetry")).cloned().collect());
     super::roll::install_hup();
-    wbs_common::spawn_named("racks-supervisor", monitor);
+    // After a rolling upgrade the port waits here until the children are taken over (no network call: milliseconds).
+    // Why: a page that asked before knew no process yet and got 404 for a route that the Tap has (Tap #49).
+    let (done, taken) = std::sync::mpsc::channel();
+    wbs_common::spawn_named("racks-supervisor", move || monitor(done));
+    let _ = taken.recv_timeout(Duration::from_secs(5));
 }
 
 /// Gives the address that the children call the supervisor on (the port, on loopback when the bind is any address).
@@ -598,11 +602,13 @@ fn boot(adopted: &[&'static str], due: &mut HashMap<&'static str, Instant>) {
     wbs_log::info("processes", &format!("supervisor: boot started {count} processes in {:.1} s; {lazy} lazy ones start on their first want", t0.elapsed().as_secs_f64()));
 }
 
-/// Starts each rack, then watches them each 200 ms and starts again a rack that stopped. Why: see the file comment.
-fn monitor() {
+/// Starts each rack, then watches them each 200 ms and starts again a rack that stopped. It tells `taken` when it has
+/// the children of the earlier image. Why: see the file comment and `start`.
+fn monitor(taken: std::sync::mpsc::Sender<()>) {
     let mut due: HashMap<&'static str, Instant> = HashMap::new();
     let mut quick: HashMap<&'static str, u32> = HashMap::new();
     let adopted = adopt();
+    let _ = taken.send(());
     boot(&adopted, &mut due);
     while !STOPPING.load(Ordering::Acquire) {
         std::thread::sleep(Duration::from_millis(200));

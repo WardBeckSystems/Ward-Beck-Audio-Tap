@@ -383,6 +383,7 @@ fn work(job: Job) {
                     _ => String::new(),
                 };
                 let (what, t0) = (format!("{} {}{inner}", rq.method, rq.url.split('?').next().unwrap_or("")), Instant::now());
+                let _page = PageAnswer::of(&rq);
                 let next = (job.serve)(&mut conn, rq, job.panel);
                 // A stream (SSE, WebSocket) leaves the pool at once. A slow answer gets a line in the log.
                 if t0.elapsed() > SLOW && !matches!(next, Next::Gone) {
@@ -421,7 +422,34 @@ impl Drop for Busy {
     }
 }
 
-/// Stops the accept thread of the main port and waits (max. `wait`) until no connection is queued or answered.
+/// The requests of pages that are being answered, without the long polls (`?wait=`). Why: `drain` gives them more time.
+static PAGES: AtomicUsize = AtomicUsize::new(0);
+/// The longest wait of `drain` for the answers in PAGES. Why: on a slow machine an answer took more than 3 s, and the
+/// exec cut it: the page got no answer at all (Tap #49).
+const PAGE_WAIT: Duration = Duration::from_secs(20);
+
+/// One request that counts in PAGES; its drop takes the count off. Why: also on a panic, as `Busy`.
+struct PageAnswer;
+impl PageAnswer {
+    /// Counts `rq` when a page waits for it. None for a call between the processes and for a long poll: both can hold
+    /// 30 s, and their callers ask again.
+    fn of(rq: &Req) -> Option<PageAnswer> {
+        let long_poll = rq.url.split_once('?').is_some_and(|(_, q)| q.split('&').any(|p| p.starts_with("wait=")));
+        if long_poll || rq.has_header(crate::racks::TOKEN) {
+            return None;
+        }
+        PAGES.fetch_add(1, Ordering::AcqRel);
+        Some(PageAnswer)
+    }
+}
+impl Drop for PageAnswer {
+    fn drop(&mut self) {
+        PAGES.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// Stops the accept thread of the main port and waits (max. `wait`) until no connection is queued or answered,
+/// and up to PAGE_WAIT for the answers to pages.
 /// Gives true when it drained in time. `addr` is the port: a connection to it wakes the accept thread.
 ///
 /// Why: a rolling upgrade (roll.rs) runs the supervisor's new binary in place with the same listening socket; the
@@ -431,8 +459,8 @@ pub fn drain(addr: std::net::SocketAddr, wait: Duration) -> bool {
     DRAIN.store(true, Ordering::Release);
     // The accept thread waits in accept(): one connection wakes it, and it parks after it queued that one.
     let _ = TcpStream::connect_timeout(&addr, Duration::from_millis(500));
-    let end = Instant::now() + wait;
-    while Instant::now() < end {
+    let t0 = Instant::now();
+    while t0.elapsed() < wait || (t0.elapsed() < PAGE_WAIT && PAGES.load(Ordering::Acquire) > 0) {
         if PARKED.load(Ordering::Acquire) && ACTIVE.load(Ordering::Acquire) == 0 {
             return true;
         }
@@ -545,6 +573,27 @@ mod tests {
         let mut r = String::new();
         c.read_to_string(&mut r).unwrap();
         assert!(r.starts_with("HTTP/1.1 503"), "{r}");
+    }
+
+    /// The drain waits for a page's answer past its normal limit, but not for a long poll or a call between processes
+    /// (Tap #49: a page lost its answer when the supervisor ran its new binary).
+    #[test]
+    fn a_drain_waits_for_a_page_not_for_a_long_poll() {
+        let rq = |url: &str, headers: Vec<(String, String)>| Req { method: "GET".into(), url: url.into(), http11: true, headers, remote: None, body: Vec::new(), body_err: None };
+        assert!(PageAnswer::of(&rq("/api/statebase?since=4&wait=30000", vec![])).is_none());
+        assert!(PageAnswer::of(&rq("/__rack/svc", vec![(crate::racks::TOKEN.into(), "x".into())])).is_none());
+        let page = PageAnswer::of(&rq("/api/timer", vec![])).expect("a page's request counts");
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let (addr, t0) = (l.local_addr().unwrap(), Instant::now());
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(600));
+            drop(page);
+        });
+        drain(addr, Duration::from_millis(50));
+        undrain();
+        let took = t0.elapsed();
+        assert!(took >= Duration::from_millis(600) && took < Duration::from_secs(5), "{took:?}");
+        t.join().unwrap();
     }
 
     #[test]

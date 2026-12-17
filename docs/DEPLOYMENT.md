@@ -161,8 +161,8 @@ that this table does not name. A variable set in the environment wins over `tap.
 | `WBS_SITE_UPDATE_NOW` | the clock | Unix seconds: fakes the clock of the site self-update, to test "Later" (asks again the next day). |
 | `WBS_LAUNCH_URL` | `https://ward-beck.ca` | The page opened at the start when there is no site. The panel ports fetch the XTM from it when no site is on disk (not in `local`). |
 | `WBS_NO_BROWSER` | `0` | `1` opens no browser (as `--no-browser`). |
-| `WBS_ALLOW_ORIGINS` | none | More web origins that may call the Tap, comma list (`https://studio.example,https://*.plant.example`). |
-| `WBS_ALLOW_HOSTS` | none | More `Host` names the Tap answers, comma list. |
+| `WBS_ALLOW_ORIGINS` | none | More web origins that may call the Tap (its port and the RPC port, `WBS_RPC_PORT`), comma list (`https://studio.example,https://*.plant.example`). |
+| `WBS_ALLOW_HOSTS` | none | More `Host` names that the Tap answers (its port and the RPC port), comma list. |
 | `WBS_PANEL_PORTS` | on at port 8467 | `0` opens none of the M7880 / M7886 panel ports (7881-7898); `1` opens them on another `WBS_PORT`. |
 | `WBS_HTTP_WORKERS` | 4 × cores, 8 to 64 (a `buckets` supervisor: at least 2 for each process + 32; its children: 2 for a worker, 16 for the master, 8 for the others) | HTTP worker threads. In `buckets` mode each call between processes holds a supervisor worker while it waits (docs/PROCESSES.md §6). |
 | `WBS_HTTP_STREAMS` | `64` | Open streams (meters, flows) at the same time. |
@@ -174,6 +174,7 @@ that this table does not name. A variable set in the environment wins over `tap.
 | `WBS_TAP` | `127.0.0.1:8467` | The OBS Studio plugin: the address of the Tap that it asks for a stream. |
 | `WBS_WHISPER` | none | Tests only: the speech model folder for the caption tests that run by hand. |
 | `WBS_SPEECH` | none | Tests only: a 16 kHz mono WAV for the same tests. |
+| `WBS_THREADS` | `4` | Tests only: the number of threads of the speech model in the timing test `how_fast`. |
 | `WBS_LOG_FILE` | per OS | The log file. The saved settings of the modules (`*.json`) are beside it. |
 | `WBS_SHM_BASE` | `/dev/shm/mxl` (Linux), temp folder `mxl` (others) | The MXL ring root. |
 | `WBS_RINGS_EAGER` | `0` | `1` makes every MXL ring at the start, not when it is first wanted (for external MXL readers that expect all flows on disk). The `buckets` mode does not need it any more: a reader asks the writer's process for the ring (`WBS_RINGS_LISTED`, docs/PROCESSES.md). |
