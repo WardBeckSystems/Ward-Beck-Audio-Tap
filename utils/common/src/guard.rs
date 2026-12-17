@@ -2,8 +2,8 @@
 //! The guard: it decides which callers can talk to the Tap.
 //!
 //! Why: the business case audit 2026-12-10, finding 1.1: "any web page can POST to :8467, /api/abandon included".
-//! Why a separate file: the guard is one job, apart from the routes (http.rs) and the socket server (server.rs).
-//! server.rs, http.rs and main.rs (the self-test) use it.
+//! Why here: the Tap port (host/src/http.rs) and the remote procedure port (modules/RPC.WBSps.ca) answer web pages by
+//! the same rule (Tap #53). host/src/main.rs (the self-test) uses it too.
 //!
 //! The Tap binds to loopback. But a web page in the user's browser is on loopback too. Thus the guard checks each
 //! request:

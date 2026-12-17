@@ -32,7 +32,6 @@ use std::process::{exit, Command, Stdio};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-mod guard;
 mod http;
 mod pages;
 mod racks;
@@ -44,7 +43,7 @@ mod stream;
 mod stream_share;
 mod tap_page;
 
-use wbs_common as util;
+use wbs_common::{self as util, guard};
 use wbs_plugin::services;
 
 /// Plugs in each plugin. The list is the host's [dependencies]: build.rs finds the `plug()` of each one. Each call

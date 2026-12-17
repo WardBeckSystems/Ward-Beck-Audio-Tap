@@ -16,6 +16,9 @@ mod lock;
 /// Work only while something needs the Tap: the request of a page, a LOGIC program, a transmitter on (XTM #36).
 pub mod demand;
 
+/// Which callers can talk to the Tap: the Origin and Host checks, the CORS headers (the Tap port and the RPC port, Tap #53).
+pub mod guard;
+
 /// pactl and the other audio-graph commands: 2.5 s timeout, (code, stdout, stderr).
 pub mod pactl;
 

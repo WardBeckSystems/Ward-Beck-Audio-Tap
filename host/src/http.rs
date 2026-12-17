@@ -46,8 +46,8 @@ fn origin_of(rq: &Req) -> Option<String> {
 ///
 /// Why: each answer of the Tap, the streams included, gets the same CORS headers.
 pub fn cors_for(rq: &Req) -> Vec<(String, String)> {
-    let o = origin_of(rq).filter(|o| crate::guard::origin_allowed(o, crate::guard::policy()));
-    crate::guard::cors_headers(o.as_deref())
+    let o = origin_of(rq).filter(|o| wbs_common::guard::origin_allowed(o, wbs_common::guard::policy()));
+    wbs_common::guard::cors_headers(o.as_deref())
 }
 
 /// Binds WBS_BIND:PORT (default 127.0.0.1, loopback only).
@@ -207,11 +207,11 @@ pub(crate) fn handle(conn: &mut Conn, rq: Req, _panel: Option<&'static str>) -> 
         wbs_log::client_request(&ip, &origin, &method, &path);
         // Only Ward-Beck pages, scripts on this machine, and the names of this machine (crate::guard).
         let host = rq.header("Host").map(str::to_string);
-        match crate::guard::check(&method, sent_origin.as_deref(), host.as_deref(), crate::guard::policy()) {
-            crate::guard::Verdict::Allow(_) => {}
-            crate::guard::Verdict::Preflight => return send(conn, &rq, Reply::Empty(204)),
-            crate::guard::Verdict::Refuse(why) => {
-                crate::guard::log_refusal(&why, &method, &path, &ip);
+        match wbs_common::guard::check(&method, sent_origin.as_deref(), host.as_deref(), wbs_common::guard::policy()) {
+            wbs_common::guard::Verdict::Allow(_) => {}
+            wbs_common::guard::Verdict::Preflight => return send(conn, &rq, Reply::Empty(204)),
+            wbs_common::guard::Verdict::Refuse(why) => {
+                wbs_common::guard::log_refusal(&why, &method, &path, &ip);
                 return send(conn, &rq, Reply::Empty(403));
             }
         }

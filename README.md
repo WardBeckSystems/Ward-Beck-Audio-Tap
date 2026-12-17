@@ -252,13 +252,14 @@ The transmitters walk those hops back to the sources and print the whole chain i
 - **Stop:** `SIGINT` / `SIGTERM` / `POST /api/abandon` / `--abandon` all end in `abandon_ship()`: every Tap sink and
   loopback unloaded, playback handed back to the real speakers. The computer is never left silent.
 - **Only Ward-Beck pages:** the Tap is on loopback, but so is every web page in the browser. So each request is
-  checked (`host/src/guard.rs`): a page's `Origin` must be a Ward-Beck site over https (the domains the installers
+  checked (`utils/common/src/guard.rs`): a page's `Origin` must be a Ward-Beck site over https (the domains the installers
   give local-network access, and their subdomains) or this machine (`http://127.0.0.1:*`, `localhost`); its own
   origin is echoed back, never `*`. Any other page gets 403, its preflight no CORS headers. A request with no
   `Origin` (curl, scripts, plugins) is a process on this machine and is answered. The `Host` must name this machine
   (DNS rebinding). Each refusal is logged once per origin. Add your own with `WBS_ALLOW_ORIGINS`
   (`https://studio.example,https://*.plant.example`) and `WBS_ALLOW_HOSTS`. CI proves it with a hostile page in
-  headless Chrome (`host/tests/hostile-origin.mjs`).
+  headless Chrome (`host/tests/hostile-origin.mjs`). The remote procedure port (`:9016`) has the same rule for web
+  pages; a program that sends no `Origin` is answered there under any host name, from the network too.
 - **Feedback guard:** a microphone source is metered but never looped to the speakers.
 - **Dry run:** `WBS_DRY_RUN=1` changes nothing in the live audio graph, for a second Tap beside a running one
   (`WBS_PORT`, `WBS_SHM_BASE`). It starts the same applications as a real Tap.
@@ -484,7 +485,6 @@ their files in the comment of their `lib.rs`). Each application in `apps/` and e
 | `host/src/main.rs` | The entry point: the command line, `plug_all()`, the self-test (`--check`), the signal handlers, the start |
 | `host/src/http.rs` | The routes of the Tap port: the guard, the demand, GET / POST to the plugins, `/api/abandon`, the bind |
 | `host/src/server.rs` | The HTTP/1.1 transport: the worker pool, the request parse, the response, the stream slots |
-| `host/src/guard.rs` | Which callers can talk to the Tap: the Origin and Host checks, the CORS headers |
 | `host/src/site.rs` | The site files (an XTM `dist/`) from disk: locale paths, app routes, cache headers |
 | `host/src/panels.rs` | The intercom panel sockets (M7880 on 7881 … 7888, M7886 on 7891 … 7898) |
 | `host/src/sockets.rs` | The WebSockets: the ingest socket (`/api/ingest/…`) and the egress socket (`/api/egress/…`) |
@@ -503,6 +503,7 @@ their files in the comment of their `lib.rs`). Each application in `apps/` and e
 | `plugin/src/batch.rs` | The Bit Spitter batch flows and their multicast groups |
 | `utils/common/src/lib.rs` | The process settings (port, MXL root, dry run), the shutdown flag, the panic guard, dB helpers |
 | `utils/common/src/cmd.rs` | Run a command with a timeout; find a program on PATH |
+| `utils/common/src/guard.rs` | Which callers can talk to the Tap port and the RPC port: the Origin and Host checks, the CORS headers |
 | `utils/common/src/pactl.rs` | The audio-graph commands, with the dry run |
 | `utils/common/src/lock.rs` | The re-entrant state lock (Python STATE_LOCK) |
 | `utils/common/src/clock.rs` | Unix time and TAI time |

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 /**
- * hostile-origin.mjs: a web page that is not a Ward-Beck page cannot drive the Tap (host/src/guard.rs).
+ * hostile-origin.mjs: a web page that is not a Ward-Beck page cannot drive the Tap (utils/common/src/guard.rs).
  *
  * Starts the Tap given (dry run, its own port and shared-memory folder, no panel ports, so it can run beside a
  * live Tap), then:
@@ -11,7 +11,9 @@
  *      machine) sends POST /api/abandon as a no-cors simple request, reads /api/status, opens the meter stream and the
  *      ingest WebSocket: every one refused;
  *   3. an allowed page (http://127.0.0.1:<port>) reads /api/status and gets a POST answer;
- *   4. the Tap is still running (abandon was refused) and its log names the refusal.
+ *   4. the remote procedure port (RPC, Tap #53): an unknown origin or a rebound host from a page 403 with no CORS headers,
+ *      a program with no Origin answered, a Ward-Beck page answered with its own origin;
+ *   5. the Tap is still running (abandon was refused) and its log names the refusal.
  *
  * Reads:   the Tap binary (argument 1, default target/release/ward-beck-audio-tap)
  * Writes:  a temporary folder (shared memory, log, Chrome profile), removed at the end
@@ -57,9 +59,10 @@ function cleanup() {
 }
 
 const tapPort = await freePort();
+const rpcPort = await freePort();
 const tap = spawn(tapBin, ['--no-browser'], {
   env: { ...process.env, WBS_PORT: String(tapPort), WBS_SHM_BASE: join(tmp, 'mxl'), WBS_DRY_RUN: '1', WBS_NO_BROWSER: '1',
-    WBS_PANEL_PORTS: '0', WBS_LOG_FILE: logFile },
+    WBS_PANEL_PORTS: '0', WBS_LOG_FILE: logFile, WBS_RPC_PORT: String(rpcPort), WBS_RPC_FILE: join(tmp, 'rpc.json') },
   stdio: ['ignore', 'ignore', 'ignore'],
 });
 procs.push(tap);
@@ -142,7 +145,26 @@ check(allowed?.status === 200 && allowed?.json === true, 'allowed page (this mac
 check(allowed?.post === 404, 'allowed page gets its POST answered (/api/stream/want: no such flow, 404)', JSON.stringify(allowed?.post));
 pages.close();
 
-// ── 4. the Tap survived, and said why ────────────────────────────────────────────────────────────────────────────
+// ── 4. the remote procedure port ─────────────────────────────────────────────────────────────────────────────────
+const alive = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'GetAlive', params: ['T1'] });
+const answered = (x) => { try { return x.status === 200 && JSON.parse(x.body).result.Alive === true; } catch { return false; } };
+const cors = (x) => Object.keys(x.headers).filter((k) => k.startsWith('access-control-allow-'));
+r = await raw(rpcPort, 'POST', '/', {}, alive);
+check(answered(r), 'RPC: a program with no Origin is answered', `${r.status} ${r.body}`);
+r = await raw(rpcPort, 'POST', '/', { Host: `studio-pc.example:${rpcPort}` }, alive);
+check(answered(r), 'RPC: a program with no Origin is answered under any host name', `${r.status} ${r.body}`);
+r = await raw(rpcPort, 'POST', '/', { Origin: evil, 'Content-Type': 'text/plain' }, alive);
+check(r.status === 403 && !cors(r).length && !/Alive/.test(r.body), 'RPC: unknown origin 403, no CORS headers', `${r.status} ${JSON.stringify(r.headers)}`);
+r = await raw(rpcPort, 'OPTIONS', '/', { Origin: evil, 'Access-Control-Request-Method': 'POST' });
+check(!cors(r).length, 'RPC: hostile preflight: no CORS headers', JSON.stringify(r.headers));
+r = await raw(rpcPort, 'POST', '/', { Origin: `http://rebound.example:${rpcPort}`, Host: `rebound.example:${rpcPort}` }, alive);
+check(r.status === 403 && !cors(r).length, 'RPC: a page on a rebound name: 403', `${r.status} ${JSON.stringify(r.headers)}`);
+r = await raw(rpcPort, 'POST', '/', { Origin: good, Host: `rebound.example:${rpcPort}` }, alive);
+check(r.status === 403 && !cors(r).length, 'RPC: an allowed origin under a rebound host: 403', `${r.status} ${JSON.stringify(r.headers)}`);
+r = await raw(rpcPort, 'POST', '/', { Origin: good }, alive);
+check(answered(r) && r.headers['access-control-allow-origin'] === good, 'RPC: xtm.wbsps.ca is answered, its origin echoed', `${r.status} ${JSON.stringify(r.headers)}`);
+
+// ── 5. the Tap survived, and said why ────────────────────────────────────────────────────────────────────────────
 await sleep(500);
 r = await raw(tapPort, 'GET', '/api/status');
 check(r.status === 200, 'Tap still running: every abandon was refused', String(r.status));
@@ -150,7 +172,11 @@ const log = existsSync(logFile) ? readFileSync(logFile, 'utf8') : '';
 check(/refused POST \/api\/abandon .*origin https:\/\/evil\.example/.test(log), 'log names the hostile origin and path');
 check(/refused POST \/api\/abandon .*origin http:\/\/hostile\.test/.test(log), 'log names the hostile page from the browser (its request reached the Tap and was refused)');
 check(/refused POST \/api\/abandon .*host evil\.example/.test(log), 'log names the rebound host');
-check((log.match(/origin https:\/\/evil\.example is not a Ward-Beck page/g) || []).length === 1, 'each refused origin logged once');
+// RPC runs in its own process of the split Tap, so each port logs an origin for itself
+const evilLines = (log.match(/refused .*origin https:\/\/evil\.example is not a Ward-Beck page/g) || []);
+for (const [port, n] of [['the Tap port', evilLines.filter((l) => !/on the RPC port/.test(l)).length], ['the RPC port', evilLines.filter((l) => /on the RPC port/.test(l)).length]]) {
+  check(n === 1, `${port}: the refused origin logged once`, String(n));
+}
 
 cleanup();
 console.log(failed ? `\n${failed} check(s) failed` : '\nevery check passed');
