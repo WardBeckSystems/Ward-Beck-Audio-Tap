@@ -176,6 +176,8 @@ that this table does not name. A variable set in the environment wins over `tap.
 | `WBS_WHISPER` | none | Tests only: the speech model folder for the caption tests that run by hand. |
 | `WBS_SPEECH` | none | Tests only: a 16 kHz mono WAV for the same tests. |
 | `WBS_THREADS` | `4` | Tests only: the number of threads of the speech model in the timing test `how_fast`. |
+| `WBS_RT_TEST` | none | Tests only: `rtkit` lets the test of the real-time guard (`wbs-common`) ask rtkit for real time too. |
+| `WBS_RT_TEST_CHILD` | none | Tests only: set by the same test for its child process. Never set it by hand. |
 | `WBS_LOG_FILE` | per OS | The log file. The saved settings of the modules (`*.json`) are beside it. |
 | `WBS_SHM_BASE` | `/dev/shm/mxl` (Linux), temp folder `mxl` (others) | The MXL ring root. |
 | `WBS_RINGS_EAGER` | `0` | `1` makes every MXL ring at the start, not when it is first wanted (for external MXL readers that expect all flows on disk). The `buckets` mode does not need it any more: a reader asks the writer's process for the ring (`WBS_RINGS_LISTED`, docs/PROCESSES.md). |
