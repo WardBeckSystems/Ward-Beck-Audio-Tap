@@ -18,7 +18,8 @@ menu, with no default (without a console, `-Profile` and `-Yes` are required); a
 only. `uninstall.ps1` removes every `Ward-Beck Audio Tap*` rule and keeps `tap.json`; `-Purge` removes it too.
 
 The Tap installs to `%LOCALAPPDATA%\Ward-Beck\Audio Tap` and starts at sign-in (Task Scheduler:
-"Ward-Beck Audio Tap").
+"Ward-Beck Audio Tap"). The task runs `ward-beck-audio-tap.exe --keep`: it starts the Tap again 3 s after every exit, at
+most 5 starts in 60 s, but not after an ABANDON (exit 75).
 
 **With the XTM, offline** ("Tap with benefits"): [ward-beck-audio-tap-windows-site.zip](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-windows-site.zip)
 carries the XTM in `site\`; `install.ps1` puts it beside the Tap and opens http://localhost:8467/ (the Tap's own page:

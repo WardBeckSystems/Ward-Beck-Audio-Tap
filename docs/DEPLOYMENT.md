@@ -120,6 +120,7 @@ The site self-update (Tap #16) keeps the user's choice in `"site_update": {"neve
 | `--profile listen\|local\|full\|lab` | The install profile (see above). |
 | `--site <dir>` / `--site off` | The XTM that the port serves, or none. |
 | `--no-browser` (`--headless`, `--daemon`) | Opens no browser at the start. The installers' services use it. |
+| `--keep` | Runs the Tap as a child and starts it again 3 s after every exit, at most 5 starts in 60 s, but not after an ABANDON (exit 75). The Windows task uses it; on Linux systemd has the same rule. |
 | `--local` (`--local-only`, `--telemetry`) | Opens `http://127.0.0.1:<port>` instead of `WBS_LAUNCH_URL`. Not the `local` profile. |
 | `--check` (`--test`, `--self-test`) | Checks the build and the audio system, then stops. |
 | `--abandon` (`--teardown`, `--stop`) | Removes every Ward-Beck sink and route, gives the sound back to the speakers, then stops. |

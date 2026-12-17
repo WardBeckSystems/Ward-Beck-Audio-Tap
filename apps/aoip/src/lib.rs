@@ -740,6 +740,26 @@ mod tests {
         assert!(ptp_events(&a, &a).is_empty());
     }
 
+    /// One clock that two network ports hear is one clock (Tap #60).
+    #[test]
+    fn a_clock_on_two_ports_is_one_clock() {
+        let on = |port: &str, lead: bool| {
+            json!({"clock_identity": "A", "interface": port, "version": 2, "variant": "gPTP", "domain": 0, "network": "avb (gPTP)",
+                   "is_grandmaster": lead, "sync_health": "stable", "priority1": 20, "clock_class": 6})
+        };
+        let (f0, f1) = (vec![on("enp5s0f0", true)], vec![on("enp12s0", true)]);
+        for _ in 0..3 {
+            assert!(ptp_events(&f0, &f1).is_empty());
+            assert!(ptp_events(&f1, &f0).is_empty());
+        }
+        // Two rows (two ports of the clock itself), one of them without an Announce: one clock, and one leader.
+        let both = vec![on("enp5s0f0", true), on("enp12s0", false)];
+        assert_eq!(ptp_events(&[], &both).iter().filter(|e| e["kind"] == "heard").count(), 1);
+        assert!(ptp_events(&both, &both).is_empty() && ptp_events(&both, &f1).is_empty());
+        let gone = ptp_events(&both, &[]);
+        assert_eq!(gone.iter().map(|e| e["kind"].as_str().unwrap()).collect::<Vec<_>>(), ["gone"]);
+    }
+
     #[test]
     fn ptp_offset_is_ptp_minus_host() {
         let o = ptp_offset(&json!({"apparent_offset_ns": 1500, "offset_spread_ns": 20.0, "offset_samples": 9}));

@@ -5,6 +5,7 @@
 #   3. / is the XTM (text/html with the module script), /tap is the Tap's page, /api/status names the site;
 #   4. install the plain package (no site/) over it, with no --yes and no terminal: the choices and the site stay;
 #   5. uninstall: no site, site.new or site.prev is left (Linux: no drop-in either).
+# Windows also: the Tap is back after an exit, and stays stopped after an ABANDON (#41).
 # The binary serving the site with no network is proven in release.yml (host/tests/site-offline.sh, Linux namespace);
 # this proves the installers. A clean VM with the network cut is still the hand test (docs/INSTALL-PROFILES.md, 6).
 #
@@ -155,6 +156,19 @@ jobs:
         run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File plain\ward-beck-audio-tap-windows\install.ps1; if ($LASTEXITCODE) { exit $LASTEXITCODE }
           bash host/tests/site-roundtrip-check.sh served "$env:LOCALAPPDATA/Ward-Beck/Audio Tap"; exit $LASTEXITCODE
+      - name: The Tap comes back after an exit, and not after an ABANDON (#41)
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Get-TapPid { (Get-NetTCPConnection -LocalPort 8467 -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1).OwningProcess }
+          $old = Get-TapPid
+          if (-not $old) { throw 'no Tap on 8467' }
+          Stop-Process -Id $old -Force
+          $new = $null
+          for ($i = 0; $i -lt 30 -and -not ($new -and $new -ne $old); $i++) { Start-Sleep 1; $new = Get-TapPid }
+          if (-not $new -or $new -eq $old) { throw 'the Tap did not come back after an exit' }
+          Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8467/api/abandon' -ContentType 'application/json' -Body '{}' | Out-Null
+          Start-Sleep 12
+          if (Get-Process -Name 'ward-beck-audio-tap' -ErrorAction SilentlyContinue) { throw 'the Tap or its keeper runs after an ABANDON' }
       - name: Uninstall leaves no site
         run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Ward-Beck\Audio Tap\uninstall.ps1"

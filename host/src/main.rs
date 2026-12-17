@@ -8,6 +8,8 @@
 //!   --check / --test / --self-test       Validate the build and the audio subsystem, then exit.
 //!   --abandon / --teardown / --stop      Remove each WBS sink and route, restore the speakers, then exit.
 //!   --no-browser / --headless / --daemon Do not open a browser (also WBS_NO_BROWSER=1).
+//!   --keep                               Run the Tap as a child and start it again after each exit but an ABANDON (the
+//!                                        Windows task; crate::keep).
 //!   --local / --local-only / --telemetry Open http://127.0.0.1:<port>, not WBS_LAUNCH_URL.
 //!
 //!   --profile listen|local|full|lab      The install profile (also WBS_PROFILE, `profile` in tap.json). The default is full.
@@ -33,6 +35,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 mod http;
+mod keep;
 mod pages;
 mod racks;
 mod panels;
@@ -194,6 +197,10 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let has = |names: &[&str]| args.iter().any(|a| names.contains(&a.as_str()));
 
+    // The keeper is not a Tap: it only starts one and waits for it.
+    if has(&["--keep"]) {
+        exit(keep::run(&args));
+    }
     // The process mode first: plug_all asks it for each plugin (crate::racks).
     let mode = racks::init(&args);
     // The supervisor runs from its named link (ward-beck-supervisor, same PID) and names its main thread.
