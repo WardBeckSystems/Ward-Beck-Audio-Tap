@@ -27,7 +27,7 @@
 //!
 //! This file holds the settings, the status and the devices. Other files:
 //! - sdk.rs: the libmxl bindings, the MXL reader, the writer's copy loop and the compare (Unix only).
-//! - data.rs: the ANC data flows (video/smpte291) that the ADC-40 chat room writes and reads, grain by grain
+//! - data.rs: the ANC data flows (video/smpte291) that the M5040T chat room writes and reads, grain by grain
 //!   (ANC.WBSps.ca#1; Unix only).
 //! - plugin.rs: the plugin that connects the crate to the Tap host.
 
@@ -247,11 +247,11 @@ impl wbs_plugin::services::MxlSdk for Service {
     fn read_planar(&self, flow_id: &str, start: usize, count: usize) -> Vec<Vec<f32>> {
         sdk::reader(flow_id).map(|r| r.read_planar(start, count)).unwrap_or_default()
     }
-    /// Tells if libmxl is loaded. Why: the ADC-40 shows MXL off without it.
+    /// Tells if libmxl is loaded. Why: the M5040T shows MXL off without it.
     fn sdk_loaded(&self) -> bool {
         sdk_loaded()
     }
-    /// Writes one ANC grain of a data flow (data.rs). Why: the ADC-40 writes each talker's lines as an MXL flow.
+    /// Writes one ANC grain of a data flow (data.rs). Why: the M5040T writes each talker's lines as an MXL flow.
     #[cfg(unix)]
     fn data_write(&self, key: &str, label: &str, grain: &[u8]) -> Result<String, String> {
         if !sdk_loaded() {

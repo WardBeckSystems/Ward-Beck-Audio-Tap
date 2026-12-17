@@ -111,7 +111,7 @@ Why a file beside `Cargo.toml`: a module goes in or out in one place, and the ho
 | carts | TONES ▸ CARTS (PL400 players, the cart library) |
 | browser, bluetooth, ndi | The page's audio in and out, Bluetooth, NDI |
 | dist, anc | DISTRIBUTION, ANC |
-| captions | the ACC-40 closed captioner of the ANC rack (speech to text, low priority) |
+| captions | the M5040C closed captioner of the ANC rack (speech to text, low priority) |
 | c303, cc-turret-1 … 8, cc-panel-1 … 8, cc-line-1 … 8 | INTERCOM: the C303 Captioning Modules. `c303` has `/api/c303`; each other one is one C303 with its own Whisper, started when its talker first talks |
 | statebase (master) | STATEBASE + the parameter registry, its change log (REWINDLE), `/api/plugins` |
 | logic, streamdeck, touchpanel, midi, rpc | CONTROL: LOGIC, STREAM DECK, TOUCH PANEL BUILDER, MIDI, RPC |

@@ -444,7 +444,7 @@ impl services::Cbc for Cbc {
 }
 
 /// The ANC data flows of the mxl-sdk process (libmxl). Only the data calls cross: the reader switch and the audio
-/// reads keep their inert defaults, as before this stand-in. Why: the ADC-40 chat room (anc process) writes and reads
+/// reads keep their inert defaults, as before this stand-in. Why: the M5040T chat room (anc process) writes and reads
 /// its MXL data flows through them (ANC.WBSps.ca#1). The grains go as hex text, cut to their RFC 8331 length.
 struct MxlSdk;
 impl services::MxlSdk for MxlSdk {

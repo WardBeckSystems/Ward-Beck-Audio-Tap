@@ -14,7 +14,7 @@ processing, lets explore that." And: "yes there should be a tap no tap core no c
 - The GPU is faster only for batched FFT work and for meters of more than about 1000 channels, in blocks of 5–20 ms.
 - The GPU is slower for the real mixes (they are sparse) and for all IIR inserts.
 - No GPU path meets a 1 ms deadline at p99 on this machine.
-- The cheapest gain is on the CPU: rustfft in place of the radix-2 FFT of M466S and AEC-1 uses about 5× less CPU.
+- The cheapest gain is on the CPU: rustfft in place of the radix-2 FFT of M466S and M705E (its id: AEC-1) uses about 5× less CPU.
 - The spectrolith (§5.6, Tap #36) is the first GPU path in the Tap: the BS.1770 meters of 1,000 stereo flows cost
   7.1 % of one core on the GPU path, against 27.4 % on the CPU path.
 
@@ -34,7 +34,7 @@ any machine.
 | 7 | `aes67-tx` (core) | 3.8 | packets |
 | 8 | `router` (core) | 3.6 | yes, sparse sum |
 
-Each insert alone (wbs-inserts, 2 channels, 48 kHz, 1 ms blocks), in % of one core: AEC-1 3.47, M466S 1.28,
+Each insert alone (wbs-inserts, 2 channels, 48 kHz, 1 ms blocks), in % of one core: M705E 3.47, M466S 1.28,
 M466C 0.28, M466 / M466L / M466D / M467 0.19–0.20, reverbs 0.17–0.20, M462B / M462A / M402B 0.09–0.10, the others
 0.01–0.08. A `rack-*` thread costs about two times its DSP: the other half is the ring I/O and the wake-up.
 
@@ -49,7 +49,7 @@ M466C 0.28, M466 / M466L / M466D / M467 0.19–0.20, reverbs 0.17–0.20, M462B 
 | MICROCOM mix | `modules/Microcom-Simulator/rust/src/mix.rs:61` | no | 8 crosspoints for each output: 1024 outputs need 5 % of one core |
 | IIR inserts, compressors | `Ward-Beck-Plugin-Core/inserts/src/lib.rs:48` | no | Serial by sample, 1–3 µs of work against 50–150 µs of transfer and dispatch |
 | M466S spectral NR | `Ward-Beck-Plugin-Core/inserts/src/m466s.rs:55`, `:188`, `:265` | yes, batched | Independent frames. Use rustfft first |
-| AEC-1 | `Ward-Beck-Plugin-Core/inserts/src/aec.rs:155`–`:266` | many rooms only | Batched FFTs. Use rustfft first |
+| M705E | `Ward-Beck-Plugin-Core/inserts/src/aec.rs:155`–`:266` | many rooms only | Batched FFTs. Use rustfft first |
 | Analyzers, visualizers | SCANALYZERS, CM-8…13 | yes | Many flows, 20–100 ms grain, a late frame is not heard |
 | BS.1770 meters | `modules/MXL-Explorer.WBSps.ca/rust/src/loudness.rs:137` | yes from about 1000 channels | 1024 ch, 5 ms: CPU 19.6 % against GPU 2.9 % |
 
@@ -296,7 +296,7 @@ which lists every module with its deadline and "CPU" or "GPU allowed".
 | Use | Deadline | Decision |
 |---|---|---|
 | Router, COMS, MICROCOM, faders, STAGE, inserts | 1 ms, each block | CPU only. GPU p99 is 1–20 ms |
-| M466S, AEC-1 | 5.3 ms hop (5–21 ms late by design) | CPU with rustfft. GPU only for ≥ 64 channels in a 20 ms batch, with a CPU fallback |
+| M466S, M705E | 5.3 ms hop (5–21 ms late by design) | CPU with rustfft. GPU only for ≥ 64 channels in a 20 ms batch, with a CPU fallback |
 | Analyzers, visualizers, BPM, watermark detection | 20–100 ms; a late frame is dropped | GPU when many flows are analysed |
 | Loudness and peak meters | 100 ms block, 200 ms bars | GPU from about 1000 channels, else CPU |
 | Offline (Self-Test, file analysis) | none | GPU: 5–20× the FFT throughput of the CPU |
@@ -315,7 +315,7 @@ which lists every module with its deadline and "CPU" or "GPU allowed".
 ## 8. Next steps, in order
 
 1. Give the audio threads real-time priority, stop the swap, and fix the HTTP and NMOS loops (130 % in `core`).
-2. Put rustfft (or realfft) in `Ward-Beck-Plugin-Core/inserts/src/m466s.rs:55` (`fft`, used by M466S and AEC-1).
+2. Put rustfft (or realfft) in `Ward-Beck-Plugin-Core/inserts/src/m466s.rs:55` (`fft`, used by M466S and M705E).
 3. Run all modules of one rack in one thread (69 `rack-*` threads now).
 4. For the analysis of many flows: a GPU worker (`StftPlan`, `MeterPlan`) in the analysis plugins only, behind an
    install option, with the CPU fallback. Done for the meters and the spectra of every flow: the spectrolith (§5.6).

@@ -28,7 +28,7 @@ pub fn mix(g: &[f32], x: &[f32], out: &mut [f32], n: usize, m: usize, t: usize) 
 
 /// An in-place radix-2 FFT of FRAME points (forward, unscaled).
 ///
-/// Why: the same transform as the M466S and the AEC-1 (Plugin-Core inserts/src/m466s.rs `fft`: bit reversal, then
+/// Why: the same transform as the M466S and the M705E (Plugin-Core inserts/src/m466s.rs `fft`: bit reversal, then
 /// the twiddles by recurrence), so that the bench times the Tap's own FFT; the GPU kernel gives the same bins.
 pub fn fft(re: &mut [f32], im: &mut [f32]) {
     let n = re.len();

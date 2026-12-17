@@ -1,7 +1,7 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! The MXL data flows: ANC (urn:x-nmos:format:data, video/smpte291) written and read grain by grain through the SDK.
 //!
-//! Why: the ADC-40 ANC chat room writes each talker's lines as an MXL flow, and a seat can listen to an MXL data
+//! Why: the M5040T ANC chat room writes each talker's lines as an MXL flow, and a seat can listen to an MXL data
 //! flow (ANC.WBSps.ca#1: "ANC being written and created as MXL flows"). The ANC crate reaches this file through
 //! `services::mxl_sdk()` (data_write, data_flows, data_read), so it does not depend on this crate.
 //!
@@ -247,20 +247,20 @@ mod tests {
         std::fs::create_dir_all(&dom).unwrap();
         // An RFC 8331 payload from the Length field: length 8, one packet, field 0, then 8 bytes of packet.
         let g1 = [0u8, 8, 1, 0, 0, 0, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88];
-        let id = write_in(&dom, "test-room:me", "ADC-40 TEST", &g1).unwrap();
+        let id = write_in(&dom, "test-room:me", "M5040T TEST", &g1).unwrap();
         assert_eq!(id, mxl_flow_id("anc-data:test-room:me"), "a fixed id from the key");
         let def: Value = serde_json::from_slice(&std::fs::read(dom.join(format!("{id}.mxl-flow")).join("flow_def.json")).unwrap()).unwrap();
         assert_eq!((def["format"].as_str(), def["media_type"].as_str()), (Some("urn:x-nmos:format:data"), Some("video/smpte291")));
         let listed = flows_under(&root);
         assert_eq!(listed.len(), 1);
-        assert_eq!((listed[0]["id"].as_str(), listed[0]["label"].as_str(), listed[0]["domain"].as_str()), (Some(id.as_str()), Some("ADC-40 TEST"), Some("domain-test")));
+        assert_eq!((listed[0]["id"].as_str(), listed[0]["label"].as_str(), listed[0]["domain"].as_str()), (Some(id.as_str()), Some("M5040T TEST"), Some("domain-test")));
         // The first read gives only the head; the next reads give the grains after it.
         let (head, none) = read_in(&dom, &id, 0).unwrap();
         assert!(head > 0 && none.is_empty());
         let mut g2 = g1;
         g2[6] = 0x99;
-        assert_eq!(write_in(&dom, "test-room:me", "ADC-40 TEST", &g2).unwrap(), id, "the same flow");
-        write_in(&dom, "test-room:me", "ADC-40 TEST", &g1).unwrap();
+        assert_eq!(write_in(&dom, "test-room:me", "M5040T TEST", &g2).unwrap(), id, "the same flow");
+        write_in(&dom, "test-room:me", "M5040T TEST", &g1).unwrap();
         let (head2, got) = read_in(&dom, &id, head).unwrap();
         assert!(head2 > head);
         assert_eq!(got.len(), 2, "two grains after the head");

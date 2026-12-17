@@ -22,7 +22,7 @@ pollster = { version = "0.4", optional = true }
 bytemuck = { version = "1", optional = true }
 
 [dev-dependencies]
-# the CPU reference of the benchmark: the Tap's own insert DSP (M466S, M466, M462B, AEC-1)
+# the CPU reference of the benchmark: the Tap's own insert DSP (M466S, M466, M462B, M705E)
 wbs-inserts = { path = "../../../Ward-Beck-Plugin-Core/inserts" }
 libc = "0.2"
 serde_json = "1"

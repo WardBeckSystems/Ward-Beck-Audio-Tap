@@ -108,8 +108,8 @@ wbs-mxl-sdk = { path = "apps/mxl-sdk" }
 wbs-anc = { path = "modules/ANC.WBSps.ca/rust" }
 # the wire format of the ANC rack (a library): wbs-anc and wbs-captions both write it
 wbs-anc-wire = { path = "modules/ANC.WBSps.ca/rust/wire" }
-# ACC-40 ANC CLOSED CAPTIONER: speech to text in Rust (Whisper on candle), a crate of its own for its own process
-# speech to text (a library): the ACC-40 and each C303 are built on it
+# M5040C ANC CLOSED CAPTIONER: speech to text in Rust (Whisper on candle), a crate of its own for its own process
+# speech to text (a library): the M5040C and each C303 are built on it
 wbs-speech = { path = "modules/ANC.WBSps.ca/rust/speech" }
 wbs-captions = { path = "modules/ANC.WBSps.ca/rust/captions" }
 wbs-ndi = { path = "modules/NDI.WBSps.ca/rust" }
