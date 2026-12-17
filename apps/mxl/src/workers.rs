@@ -6,6 +6,7 @@
 //! engine's state and switches are in lib.rs. Users: lib.rs (`start`, `stop`, `set_source`, `start_generator`).
 
 use super::*;
+use crate::burst::{off_clock, Burst, Hold};
 
 /// Sends SIGTERM to the capture child. Why: `stop` and `set_source` end the capture; the bridge reaps the child.
 pub(crate) fn terminate(child: &Child) {
@@ -37,7 +38,6 @@ impl Inner {
     ///
     /// Why: the master flow carries what the computer plays to the router and the meters.
     pub(crate) fn edge_bridge_worker(self: Arc<Self>) {
-        const QUANTUM: usize = 256;
         while self.running() {
             // While the Tap sleeps (wbs_common::demand): no capture and no parec, until something needs the Tap.
             util::demand::wait_awake();
@@ -72,7 +72,7 @@ impl Inner {
                 }
                 cmd
                     // 10 ms here sets the whole PipeWire graph to a 256-sample cycle, and the speakers underrun.
-                    // 40 ms only groups the 256-frame reads below.
+                    // With 40 ms, parec gives its audio in bursts of approx. 40 ms (see Burst).
                     .arg("--latency-msec=40")
                     .stdin(Stdio::null())
                     .stdout(Stdio::piped())
@@ -85,25 +85,16 @@ impl Inner {
                 let mut out = Some(out);
                 *self.bridge_child.lock().unwrap() = child;
                 if let Some(out) = out.as_mut() {
-                    let mut buf = vec![0u8; QUANTUM * 2 * ch];
-                    let mut six = vec![vec![0.0f64; QUANTUM]; 6];
+                    let mut burst = Burst::new(ch);
+                    let mut hold = Hold::default();
                     while self.running() && util::demand::awake() {
-                        if out.read_exact(&mut buf).is_err() {
-                            break;
-                        }
-                        for i in 0..QUANTUM {
-                            for (c, v) in six.iter_mut().enumerate() {
-                                v[i] = if c < ch {
-                                    let o = (i * ch + c) * 2;
-                                    i16::from_le_bytes([buf[o], buf[o + 1]]) as f64 / 32768.0
-                                } else {
-                                    0.0
-                                };
-                            }
-                        }
+                        let Ok(six) = burst.read(out.as_mut()) else { break };
+                        let six = hold.fit(six);
                         // The master flow carries all six channels. The readers that need stereo (headphones,
                         // meters) fold it on read (wbs_plugin::buses::fold_51).
-                        write_planar(self.master(), &six);
+                        let master = self.master();
+                        write_planar(master, six);
+                        hold.wrote(off_clock(master));
                     }
                 }
                 drop(out);

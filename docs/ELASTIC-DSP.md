@@ -24,7 +24,7 @@ Measured from the code on 2026-12-12 (file:line references are in the survey on 
 | Engine | Threads | Clock | Capacity | Costs when unassigned |
 |---|---|---|---|---|
 | Router `apps/router` | 1 (`router`), 1 ms tick | TAI sample index, 0 latency | 12 outs + 48 INS CH + 8 INS SG = 68 | Returns: none (flow made only when routed). Outs: their flows |
-| Faders `modules/Faders.WBSps.ca` | 1 (`faders`) | first open input, else wall clock | 48 strips, 8 sub-groups, 8 subs, 4 aux | **Since 2026-12-12: none.** Inserts wired, sends made and DSP run only while a strip has a flow |
+| Faders `modules/Faders.WBSps.ca` | 1 (`faders`) | an input in real time, else wall clock (`wbs_rackio::lead`) | 48 strips, 8 sub-groups, 8 subs, 4 aux | **Since 2026-12-12: none.** Inserts wired, sends made and DSP run only while a strip has a flow |
 | COMS `modules/COMS.WBSps.ca` | 1 (`coms`) + 1 per sound-card input | free-running `Instant` | fixed 8 lines / 8 panels / 8 IFB / 8 stations, 57 dests | All flows made at start |
 | MICROCOM `modules/Microcom-Simulator` | none (routing state only) | — | 150 productions × 64 ports | No audio yet |
 | Venues `PLACE.STAGE` | 1 per venue (15), always started | lead input, else wall clock | 16 positions | A thread each, used or not |
@@ -100,7 +100,7 @@ The intercom becomes **another set of strips and buses in the same mix engine**.
 | Step | What | Fixes | Size |
 |---|---|---|---|
 | 0 | **Done 2026-12-12:** Faders strips 25-48; a strip costs nothing until assigned; router INS CH 1-48, returns made only when routed | rule 1 for the console | — |
-| 1 | **Done 2026-12-13 (Tap #17), but the CM444 view:** writers count clock slips (50 ms – 1 s) as `underrun_count` / `overrun_count` in the shared ring header (GET /api/mxl, every process); `wbs_rackio::dropouts` counts late passes and live-edge jumps per thread (router, coms, microcom-mix) and logs one line per thread at most each 10 s. Left: the other module loops (buckets, A566, PreMix, CLD, NDI) and a CM444 view of the counts | R6. Needed to prove the rest | 1 day |
+| 1 | **Done 2026-12-13 (Tap #17), but the CM444 view:** writers count clock slips (50 ms – 1 s) as `underrun_count` / `overrun_count` in the shared ring header (GET /api/mxl, every process); `wbs_rackio::dropouts` counts late passes and live-edge jumps per thread (router, coms, microcom-mix) and logs one line per thread at most each 10 s, with each input of the intercom that jumped and how far its writer was (Tap #62). Left: the other module loops (buckets, A566, PreMix, CLD, NDI) and a CM444 view of the counts | R6. Needed to prove the rest | 1 day |
 | 2 | **Done 2026-12-13 for the ring path, the router, COMS and the intercom mix:** `py_round` on the stack, `write_seg` straight into the map, `read_planar_into` / `Reader::read_into`, kept per-destination buffers. Left: the other module loops and `Ret::take` (COMS chain returns) | R4 | 2 days |
 | 3 | Make flows off the audio thread: `ensure_out` / `ensure_send` / `sync_dyn_outs` move to a `dsp-grow` thread; audio threads only read the published table | R1 | 2 days |
 | 4 | Config by snapshot, not lock: POST writes a new config and swaps it in; the mix never holds a lock a request can take; `demand::may_write` never parks under a lock | R2, R3 | 3 days |
