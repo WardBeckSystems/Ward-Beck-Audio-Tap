@@ -226,6 +226,9 @@ that this table does not name. A variable set in the environment wins over `tap.
 | `WBS_RPC_PORT` | `9016` | The RPC server. |
 | `WBS_RPC_FILE` | `rpc.json` beside the log | RPC settings. |
 | `WBS_RPC_LIVE` | none | `1` serves RPC on every interface whatever the profile or a dry run says. |
+| `WBS_OSC_PORT` | `9017` | The OSC server (UDP and TCP, OSCQuery on the same TCP port). |
+| `WBS_OSC_FILE` | `osc.json` beside the log | OSC settings (CONTROL). |
+| `WBS_OSC_LIVE` | none | `1` serves OSC on every interface whatever the profile or a dry run says. |
 | `WBS_SNMP` | `tap.json`, else not installed | `1` / `0`: SNMP installed or not. |
 | `WBS_SNMP_PORT` | `161` | The SNMP agent's UDP port. |
 | `WBS_SNMP_ROOT` | `1.3.6.1.4.1.32473.1` | The root OID of the Tap's tree (two arcs or more). |
