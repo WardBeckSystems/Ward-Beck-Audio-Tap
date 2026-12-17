@@ -84,11 +84,14 @@ pub fn quiet_post(path: &str, body: &str) -> bool {
     plugins().into_iter().any(|p| p.quiet_post(path, body))
 }
 
-/// Gives each plugin, its endpoints and its devices: GET /api/plugins. Why: the XTM and the protocol plugins list them.
-pub fn catalogue() -> serde_json::Value {
+/// Gives each plugin, its endpoints and its devices: GET /api/plugins. With `only`: that plugin alone.
+/// Why: the XTM and the protocol plugins list them. The circuit board of a module (XTM #165) asks for its own plugin:
+/// then no other plugin makes its devices.
+pub fn catalogue(only: Option<&str>) -> serde_json::Value {
     serde_json::Value::Array(
         plugins()
             .into_iter()
+            .filter(|p| only.is_none_or(|n| n == p.name()))
             .map(|p| {
                 serde_json::json!({
                     "name": p.name(),

@@ -539,7 +539,10 @@ pub fn set(path: &str, value: &Value) -> Result<Value, String> {
     }
 }
 
-/// Answers GET /api/params[?since=rev][&module=m][&limit=n&from=i][&mirror=1].
+/// Answers GET /api/params[?since=rev][&module=m][&path=a,b][&limit=n&from=i][&mirror=1].
+///
+/// `path`: only the parameters under one of these paths (faders/1 gives faders/1/level, not faders/10/level). Why: the
+/// circuit board of a module (XTM #165) reads the settings of its one device; the module's whole list is 1 MB for FADERS.
 ///
 /// With `limit` (max. 500), the list comes in pages in the registry's order: `more` is the `from` of the next page, or
 /// null when all came. `rev` stays the registry's revision when the first page was asked, so a client asks
@@ -549,6 +552,7 @@ pub fn set(path: &str, value: &Value) -> Result<Value, String> {
 pub fn status(query: &str) -> Result<Value, String> {
     let since_rev = qs_int(query, "since", 0)?.max(0) as u64;
     let module = qs_first(query, "module");
+    let under = qs_first(query, "path");
     let limit = qs_int(query, "limit", 0)?.max(0) as usize;
     let from = qs_int(query, "from", 0)?.max(0) as usize;
     // The delta of a mirror (?since=rev&mirror=1) is another process keeping itself in step (host racks/params.rs,
@@ -568,6 +572,9 @@ pub fn status(query: &str) -> Result<Value, String> {
     for (i, p) in r.params.iter().enumerate().skip(from) {
         // ?since=0 (or none): every parameter, also one not read yet (an action, a rack module not made yet)
         if !((since_rev == 0 || r.revs[i] > since_rev) && module.as_deref().is_none_or(|m| m == p.module)) {
+            continue;
+        }
+        if under.as_deref().is_some_and(|u| !u.split(',').any(|x| !x.is_empty() && p.path.strip_prefix(x).is_some_and(|rest| rest.starts_with('/')))) {
             continue;
         }
         if list.len() == page {
@@ -600,8 +607,8 @@ impl Plugin for Params {
     }
     fn get(&self, path: &str, query: &str) -> Option<RouteResult> {
         match path {
-            // Each plugin, its endpoints and its devices (the catalogue of the registry).
-            "/api/plugins" => Some(Ok(json_reply(&crate::catalogue()))),
+            // Each plugin, its endpoints and its devices (the catalogue of the registry); ?plugin=NAME: only that one.
+            "/api/plugins" => Some(Ok(json_reply(&crate::catalogue(qs_first(query, "plugin").as_deref())))),
             _ => (path == "/api/params").then(|| status(query).map(|v| json_reply(&v))),
         }
     }
@@ -684,6 +691,16 @@ mod tests {
         apply("/api/rw", &json!({"level": -3.0, "meter": -18.0}), &Who::named("tap"));
         reg().poked.remove("/api/rw");
         assert_eq!(of("rw/1/level").last().unwrap().who.name, "xtm:p");
+    }
+
+    #[test]
+    fn a_path_gives_only_the_parameters_under_it() {
+        declare(["up/1/on", "up/1/eq/on", "up/10/on", "up/2/on"].iter().map(|p| Param::boolean("up", p.to_string(), "UP")).collect());
+        let of = |q: &str| status(q).unwrap()["params"].as_array().unwrap().iter().map(|p| p["path"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(of("module=up&path=up/1"), ["up/1/on", "up/1/eq/on"]);
+        assert_eq!(of("module=up&path=up/2,up/10"), ["up/10/on", "up/2/on"]);
+        assert_eq!(of("module=up&path=up/3"), [""; 0]);
+        assert_eq!(of("module=up").len(), 4);
     }
 
     #[test]
