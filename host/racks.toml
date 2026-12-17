@@ -137,3 +137,7 @@ c303 = ["wbs-c303"]
 cc-turret = { crate = "wbs-c303", worker = "stn", count = 8 }
 cc-panel = { crate = "wbs-c303", worker = "pnl", count = 8 }
 cc-line = { crate = "wbs-c303", worker = "line", count = 8 }
+# ANALYZERS ▸ LOUDNESS: the M437 PROGRAMME loudness of ATSC A/85 (Loudness.WBSps.ca/rust): the flow the XTM meters,
+# dialogue-gated by its own Whisper, at a low priority. Appended, so that the PID slots of the processes above stay as
+# they were.
+programme = ["wbs-programme"]

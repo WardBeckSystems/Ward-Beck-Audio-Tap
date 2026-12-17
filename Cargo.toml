@@ -30,6 +30,7 @@ members = [
     "modules/Stream-Deck.WBSps.ca/rust",
     "modules/Touch-Panel-Builder.WBSps.ca/rust",
     "modules/Captioner.WBSps.ca/rust",
+    "modules/Loudness.WBSps.ca/rust",
     "modules/RPC.WBSps.ca/rust",
     "modules/Computer.WBSps.ca/rust",
     "modules/Timer.WBSps.ca/rust",
@@ -115,6 +116,8 @@ wbs-captions = { path = "modules/ANC.WBSps.ca/rust/captions" }
 wbs-ndi = { path = "modules/NDI.WBSps.ca/rust" }
 wbs-streamdeck = { path = "modules/Stream-Deck.WBSps.ca/rust" }
 wbs-c303 = { path = "modules/Captioner.WBSps.ca/rust" }
+# M437 PROGRAMME loudness (ATSC A/85): dialogue-gated by Whisper, and the dialnorm that agrees with it
+wbs-programme = { path = "modules/Loudness.WBSps.ca/rust" }
 wbs-touchpanel = { path = "modules/Touch-Panel-Builder.WBSps.ca/rust" }
 wbs-rpc = { path = "modules/RPC.WBSps.ca/rust" }
 wbs-computer = { path = "modules/Computer.WBSps.ca/rust" }
