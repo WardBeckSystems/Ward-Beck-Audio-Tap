@@ -14,10 +14,13 @@
 //! `<id>` is the rack id in lower case with `-` for `.` (M466.2 → m466-2), so `racks/ctc-1/spkr_m` is the RPC
 //! procedures GetRacksCtc1SpkrM / SetRacksCtc1SpkrM.
 //!
-//! The ranges: the controls whose ranges are known here (CTC-1, AEC-1, the input and output stage every insert has)
+//! The ranges: the controls whose ranges are known here (M705C, M705E, the input and output stage every insert has)
 //! carry them, as the DSP checks them. Any other number is declared with an open range (the DSP still refuses a value
-//! out of its own range), a bool as a bool. Settings that are lists or objects (CTC-1's rooms) are left out. `reset`
-//! (AEC-1) is an action.
+//! out of its own range), a bool as a bool. Settings that are lists or objects (the M705C's rooms) are left out. `reset`
+//! (M705E) is an action.
+//!
+//! The labels carry the number on the face (`M705E · TAIL`); the paths and the bodies keep the id (`AEC-1`), which saved
+//! settings and clients use.
 //!
 //! Every model's first copy is declared at once (its controls work before its face is ever opened: a POST makes the
 //! module); a further copy (M466.2) when it is made.
@@ -54,7 +57,7 @@ fn known(model: &str, key: &str) -> Option<Known> {
         ("AEC-1", "adapt") => Num("ADAPT", 0.0, 100.0, "%", 1.0),
         ("AEC-1", "suppress_db") => Num("SUPPRESS", 0.0, 40.0, "dB", 0.5),
         ("AEC-1", "key_ms") => Num("KEY DELAY", 0.0, 1000.0, "ms", 1.0),
-        ("AEC-1", "tail_ms") => Num("TAIL", 20.0, 1000.0, "ms", 1.0),
+        ("AEC-1", "tail_ms") => Num("TAIL", 20.0, 500.0, "ms", 1.0),
         ("AEC-1", "reset") => Action("RESET"),
         ("M401F", "depth_db") => Num("DEPTH", 6.0, 18.0, "dB", 0.5),
         ("M401F", "width") => Num("WIDTH", 10.0, 80.0, "1/oct", 1.0),
@@ -153,7 +156,8 @@ pub(crate) fn of(id: &str, settings: &Value) -> Vec<Param> {
     let model = crate::model_of(id);
     let base = format!("racks/{}", slug(id));
     let idj = Value::String(id.to_string()).to_string();
-    let mut out = vec![Param::boolean("racks", format!("{base}/on"), format!("{id} · IN"))
+    let name = crate::face_number(id);
+    let mut out = vec![Param::boolean("racks", format!("{base}/on"), format!("{name} · IN"))
         .read("/api/racks", format!("/racks/{id}/on"))
         .write("/api/racks", format!(r#"{{"id": {idj}, "on": $v}}"#))];
     let Some(m) = settings.as_object() else { return out };
@@ -163,16 +167,16 @@ pub(crate) fn of(id: &str, settings: &Value) -> Vec<Param> {
         let write = format!(r#"{{"id": {idj}, "settings": {{"{k}": $v}}}}"#);
         let word = k.replace('_', " ").to_ascii_uppercase();
         let p = match known(model, k) {
-            Some(Known::Num(l, lo, hi, unit, step)) => Param::number("racks", path, format!("{id} · {l}"), lo, hi, unit, step),
-            Some(Known::Opts(l, o)) => Param::options("racks", path, format!("{id} · {l}"), o),
-            Some(Known::Bool(l)) => Param::boolean("racks", path, format!("{id} · {l}")),
+            Some(Known::Num(l, lo, hi, unit, step)) => Param::number("racks", path, format!("{name} · {l}"), lo, hi, unit, step),
+            Some(Known::Opts(l, o)) => Param::options("racks", path, format!("{name} · {l}"), o),
+            Some(Known::Bool(l)) => Param::boolean("racks", path, format!("{name} · {l}")),
             Some(Known::Action(l)) => {
-                out.push(Param::action("racks", path, format!("{id} · {l}")).write("/api/racks", format!(r#"{{"id": {idj}, "settings": {{"{k}": true}}}}"#)));
+                out.push(Param::action("racks", path, format!("{name} · {l}")).write("/api/racks", format!(r#"{{"id": {idj}, "settings": {{"{k}": true}}}}"#)));
                 continue;
             }
             None => match v {
-                Value::Bool(_) => Param::boolean("racks", path, format!("{id} · {word}")),
-                Value::Number(_) => Param::number("racks", path, format!("{id} · {word}"), -OPEN, OPEN, "", 0.0),
+                Value::Bool(_) => Param::boolean("racks", path, format!("{name} · {word}")),
+                Value::Number(_) => Param::number("racks", path, format!("{name} · {word}"), -OPEN, OPEN, "", 0.0),
                 _ => continue,
             },
         };
@@ -186,7 +190,7 @@ pub(crate) fn declare_module(id: &str, settings: &Value) {
     declare(of(id, settings));
 }
 
-/// Declares every model's first copy (M404, M466, AEC-1, CTC-1 …). Why: plugin.rs calls it at plug time, so their
+/// Declares every model's first copy (M404, M466, M705E, M705C …). Why: plugin.rs calls it at plug time, so their
 /// controls are there before any face is opened.
 pub(crate) fn declare_models() {
     for d in wbs_insert_dsp::MODULES.iter() {
@@ -209,7 +213,7 @@ mod tests {
         assert_eq!(paths, ["racks/ctc-1/on", "racks/ctc-1/insert", "racks/ctc-1/room", "racks/ctc-1/spkr_m", "racks/ctc-1/dist_m", "racks/ctc-1/head_m", "racks/ctc-1/depth", "racks/ctc-1/low_hz"]);
         let spkr = ps.iter().find(|p| p.path == "racks/ctc-1/spkr_m").unwrap();
         assert_eq!(spkr.kind.range(), Some((0.1, 5.0)));
-        assert_eq!(spkr.label, "CTC-1 · SPKR");
+        assert_eq!(spkr.label, "M705C · SPKR");
         assert_eq!(spkr.get, Some(("/api/racks".into(), "/racks/CTC-1/settings/spkr_m".into())));
         let (post, body) = spkr.body(&json!(0.5)).unwrap();
         assert_eq!((post.as_str(), body), ("/api/racks", json!({"id": "CTC-1", "settings": {"spkr_m": 0.5}})));
@@ -226,6 +230,29 @@ mod tests {
         let reset = aec.iter().find(|p| p.path == "racks/aec-1/reset").unwrap();
         assert_eq!(reset.kind.name(), "action");
         assert_eq!(reset.body(&Value::Null).unwrap().1, json!({"id": "AEC-1", "settings": {"reset": true}}));
+    }
+
+    /// Why: the M705E's TAIL said 1000 ms here while its DSP refuses more than 500: a client's value was then an error.
+    #[test]
+    fn the_cancellers_ranges_are_the_ones_their_dsp_takes() {
+        for id in ["AEC-1", "CTC-1"] {
+            let mut i = wbs_insert_dsp::Insert::new(id).unwrap();
+            let ps = of(id, &i.dsp.settings());
+            let mut seen = 0;
+            for p in ps.iter().filter(|p| !p.path.ends_with("_gain_db") && !p.path.ends_with("_drive") && !p.path.ends_with("out_db")) {
+                let Some((lo, hi)) = p.kind.range() else { continue };
+                let key = p.path.rsplit('/').next().unwrap();
+                // Only a value out of its own range counts: HEAD must also be less than SPKR, whatever their ranges.
+                let mut outside = |v: f64| i.dsp.set(json!({key: v}).as_object().unwrap()).is_err_and(|e| e.contains("is outside"));
+                assert!(!outside(lo) && !outside(hi), "{}: the DSP refuses an end of {lo} … {hi}", p.path);
+                assert!(outside(lo - 1.0) && outside(hi + 1.0), "{}: the DSP takes more than {lo} … {hi}", p.path);
+                seen += 1;
+            }
+            assert!(seen >= 4, "{id}: {seen} ranges checked");
+        }
+        let aec = of("AEC-1.2", &json!({"tail_ms": 200.0}));
+        assert_eq!(aec[1].kind.range(), Some((20.0, 500.0)));
+        assert_eq!((aec[1].label.as_str(), aec[1].path.as_str()), ("M705E.2 · TAIL", "racks/aec-1-2/tail_ms"));
     }
 
     #[test]

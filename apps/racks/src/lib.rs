@@ -13,7 +13,7 @@
 //! - `<source>.Compressed` (M466)
 //! - `<source>.Denoised` (M466S)
 //! - `<source>.Gated` (M467)
-//! - `<source>.EchoFree` (AEC-1), `<source>.Transaural` (CTC-1)
+//! - `<source>.EchoFree` (M705E), `<source>.Transaural` (M705C)
 //! - `<source>.Shuffled` (M468S Channel Shuffler, beside TRIM)
 //! - `<source>.Trimmed` (M425), `<source>.Delayed` (M423), `<source>.FeedbackFree` (M401F)
 //! - `<source>.Limited` (M466L; in TRUE PEAK the LEVEL rack's look-ahead true peak limiter, was the M466P), `<source>.Leveled` (M406L), `<source>.Compensated` (M417)
@@ -91,6 +91,24 @@ fn word(model: &str) -> &'static str {
         "CM-14" | "CM-15" => "Analyzed",
         _ => "Equalized",
     }
+}
+
+/// Gives what the face of a rack module shows: the id with the model number of today (AEC-1.2 → M705E.2).
+///
+/// Why: ids are for good (saved settings, flows and the API use them); the faces got Ward-Beck numbers on 2026-12-17.
+fn face_number(id: &str) -> String {
+    let model = model_of(id);
+    let face = match model {
+        "AEC-1" => "M705E",
+        "CTC-1" => "M705C",
+        "RBX30" => "M465S",
+        "REMT" => "M465P",
+        "DLY-1K" => "M423K",
+        "RMA-404" => "M400F",
+        "SONIC" => "M459S",
+        _ => return id.to_string(),
+    };
+    format!("{face}{}", &id[model.len()..])
 }
 
 /// Gives the model of a rack id (M466.2 → M466). Why: the DSP and the label word depend on the model only.
@@ -228,7 +246,7 @@ pub fn devices() -> Vec<wbs_plugin::Device> {
 fn device(id: &str, m: &Module) -> wbs_plugin::Device {
     wbs_plugin::Device {
         id: id.to_string(),
-        label: id.to_string(),
+        label: face_number(id),
         kind: format!("rack-{}", word(model_of(id)).to_ascii_lowercase()),
         on: m.insert.on && m.out.is_some(),
         writes: vec![m.out.as_ref().map(|f| f.flow_id.clone()).unwrap_or_else(|| out_flow_id(id))],
