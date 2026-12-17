@@ -120,6 +120,8 @@ fn start_from(copy: Option<&str>, eager: bool) -> (Tap, u16) {
         .env("WBS_AES67_TTL", "0")
         .env("WBS_NO_BROWSER", "1")
         .env("WBS_PANEL_PORTS", "0")
+        // As shipped: a test build of the workspace would make every ring at the start (wbs_mxl `rings_eager`).
+        .env("WBS_RINGS_EAGER", "0")
         .env("WBS_LAZY_RACKS", if eager { "0" } else { "1" })
         .stdin(Stdio::null())
         .stdout(Stdio::null())

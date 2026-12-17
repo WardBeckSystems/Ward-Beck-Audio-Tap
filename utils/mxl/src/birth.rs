@@ -20,11 +20,17 @@ use super::*;
 /// `unlocked-clock`). The unit tests of this crate always test the unborn rings.
 ///
 /// Why: an external MXL reader (apps/mxl-sdk, another process) cannot ask for a flow; it expects every flow on disk.
-/// A writer's unit test writes and then reads back, so its ring must exist before the first write.
+/// A writer's unit test writes and then reads back, so its ring must exist before the first write. `WBS_RINGS_EAGER=0`
+/// wins over the feature: a `cargo test` of the workspace builds the Tap itself with it (Cargo joins the features), and
+/// a test that starts that Tap needs it as shipped, with the rings on want (Ward-Beck-Audio-Tap#38).
 pub fn rings_eager() -> bool {
     static EAGER: OnceLock<bool> = OnceLock::new();
     *EAGER.get_or_init(|| {
-        (cfg!(feature = "unlocked-clock") && !cfg!(test)) || std::env::var("WBS_RINGS_EAGER").is_ok_and(|v| v.trim() == "1")
+        match std::env::var("WBS_RINGS_EAGER").as_deref().map(str::trim) {
+            Ok("1") => true,
+            Ok("0") => false,
+            _ => cfg!(feature = "unlocked-clock") && !cfg!(test),
+        }
     })
 }
 
