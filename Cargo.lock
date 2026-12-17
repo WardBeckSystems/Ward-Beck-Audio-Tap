@@ -4684,7 +4684,7 @@ dependencies = [
 [[package]]
 name = "wbs-filter-design"
 version = "26.12.13"
-source = "git+https://github.com/WardBeckSystems/Ward-Beck-Plugin-Core#1045bd952655f55154203643e266c8c8727626e8"
+source = "git+https://github.com/WardBeckSystems/Ward-Beck-Plugin-Core#09e47325c29afc030c88cdd784b62a41daa58521"
 
 [[package]]
 name = "wbs-fir-filter"
@@ -4760,7 +4760,7 @@ dependencies = [
 [[package]]
 name = "wbs-inserts"
 version = "26.12.12"
-source = "git+https://github.com/WardBeckSystems/Ward-Beck-Plugin-Core#1045bd952655f55154203643e266c8c8727626e8"
+source = "git+https://github.com/WardBeckSystems/Ward-Beck-Plugin-Core#09e47325c29afc030c88cdd784b62a41daa58521"
 dependencies = [
  "rustfft",
  "serde_json",
