@@ -49,12 +49,31 @@ pub fn provide_remote_birth(f: RemoteBirth) {
     let _ = REMOTE_BIRTH.set(f);
 }
 
+thread_local! {
+    /// True while this thread looks up facts only (`facts_only`). Why: `want_remote` then asks for nothing.
+    static FACTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `look`, which finds flows only for their facts (label, channels, rate): no flow is asked for its ring.
+///
+/// Why: a list of all flows (the NMOS node, the AES67 transmitters, DISCOVERY) asked each flow for its ring, so every
+/// ring was made at the start and every place ran its worker, with nobody listening (Ward-Beck-Audio-Tap#38).
+pub fn facts_only<T>(look: impl FnOnce() -> T) -> T {
+    let was = FACTS.replace(true);
+    let t = look();
+    FACTS.set(was);
+    t
+}
+
 /// Asks the writer of the unborn flow `flow_id` (in another process) for its ring, at most one time each 2 s for each
 /// flow, on a short thread of its own (the caller never waits). Does nothing without the hook (one process).
 ///
 /// Why: a finder (the engine's `external_flow`, the shared-memory finder of a process) calls it when it sees the
 /// flow_def.json of a flow with no ring. The ring is there at its next look.
 pub fn want_remote(flow_id: &str) {
+    if FACTS.get() {
+        return;
+    }
     let Some(f) = REMOTE_BIRTH.get().copied() else { return };
     static ASKED: Mutex<Option<std::collections::HashMap<String, std::time::Instant>>> = Mutex::new(None);
     {
@@ -182,6 +201,20 @@ mod tests {
         let p = f.read_planar(100, 50);
         assert!(p[0].iter().all(|&v| v == 0.25) && p[1].iter().all(|&v| v == -0.25), "writes after birth stay");
         let _ = fs::remove_dir_all(&b);
+    }
+
+    /// A look for the facts asks no writer for a ring; a reader's look does. Why: Ward-Beck-Audio-Tap#38.
+    #[test]
+    fn facts_want_no_ring() {
+        static ASKED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+        provide_remote_birth(|id| ASKED.lock().unwrap().push(id.to_string()));
+        assert_eq!(facts_only(|| { want_remote("wbs-facts"); 7 }), 7);
+        want_remote("wbs-read");
+        let t = std::time::Instant::now();
+        while ASKED.lock().unwrap().is_empty() && t.elapsed().as_secs() < 5 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(*ASKED.lock().unwrap(), ["wbs-read"]);
     }
 
     #[test]

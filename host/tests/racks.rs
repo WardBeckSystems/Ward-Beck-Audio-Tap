@@ -272,6 +272,24 @@ fn every_process_named_restart_alone_and_stop() {
         assert_eq!(get(port, path).map(|r| r.0), Some(200), "{path} after the restart");
     }
 
+    // Its receiver is taken away: turret-3 goes back to sleep, and only it; a new receiver starts it again (#38).
+    let rx3 = |flow: &str| post_body(port, "/api/coms", &format!("{{\"rx\": {{\"stn3\": \"{flow}\"}}}}")).map(|r| r.0);
+    let turret3 = |p: &serde_json::Value| p["racks"].as_array().and_then(|a| a.iter().find(|r| r["name"] == "turret-3").cloned()).unwrap_or_default();
+    assert_eq!(rx3(""), Some(200));
+    let slept = wait(60, || Some(processes(port)).filter(|p| turret3(p)["asleep"] == true)).expect("turret-3 sleeps once it is unrouted");
+    for (n, pid) in &after {
+        if n != "turret-3" {
+            assert_eq!(pids(&slept).get(n), Some(pid), "{n} runs on while turret-3 sleeps");
+        }
+    }
+    assert_eq!(rx3("wbs-flow-ref-tone"), Some(200));
+    assert!(wait(60, || (turret3(&processes(port))["up"] == true).then_some(())).is_some(), "turret-3 wakes on its next want");
+
+    // Nothing is routed to a place and nothing reads one: none of them runs (#38).
+    let log = std::fs::read_to_string(tap.dir.join("log/tap.log")).unwrap_or_default();
+    let ran: Vec<&str> = log.lines().filter(|l| l.contains("in use, its worker starts")).collect();
+    assert!(ran.is_empty(), "no place is in use: {ran:?}");
+
     // Kill a plugin process (faders): it starts again and answers.
     let old = pid_of(&processes(port), "faders").expect("faders");
     // SAFETY: kill of a child of our test Tap.

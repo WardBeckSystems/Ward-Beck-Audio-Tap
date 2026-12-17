@@ -251,7 +251,12 @@ impl MxlEngine {
             if let Some((at, f)) = c.get(flow_id) {
                 // Look up again a flow that its writer removed. Its ring can be different when it comes back.
                 // A listed, unborn flow of another process (no ring yet) stays 1 s.
-                if util::now_f64() - at < 5.0 && (f.exists() || (util::now_f64() - at < 1.0 && f.listed())) {
+                let born = f.exists();
+                if util::now_f64() - at < 5.0 && (born || (util::now_f64() - at < 1.0 && f.listed())) {
+                    if !born {
+                        // A look for the facts may have found it first: a reader still asks for its ring.
+                        wbs_mxl::want_remote(flow_id);
+                    }
                     return Some(f.clone());
                 }
             }
@@ -330,22 +335,22 @@ impl MxlEngine {
         let mut other_copy = None; // A copy outside the flow's home domain, when there is no home copy.
         // One walk of the domains serves the look-ups of 1 s. Why: a split Tap lists hundreds of flows of its other
         // processes, and a caller that asks each one (the AES67 adopt) walked every domain for each (docs/PROCESSES.md).
-        static SCAN: std::sync::Mutex<Option<(f64, String, Value)>> = std::sync::Mutex::new(None);
+        static SCAN: std::sync::Mutex<Option<(f64, String, std::sync::Arc<Value>)>> = std::sync::Mutex::new(None);
         let now = util::now_f64();
         let scan = if wbs_mxl::rings_listed() {
             let mut g = SCAN.lock().unwrap();
             match g.as_ref() {
                 Some((t, b, v)) if now - t < 1.0 && *b == self.inner.base => v.clone(),
                 _ => {
-                    let v = self.scan_all_domains();
+                    let v = std::sync::Arc::new(self.scan_all_domains());
                     *g = Some((now, self.inner.base.clone(), v.clone()));
                     v
                 }
             }
         } else {
-            self.scan_all_domains()
+            std::sync::Arc::new(self.scan_all_domains())
         };
-        if let Value::Object(domains) = scan {
+        if let Value::Object(domains) = &*scan {
             for dom in domains.values() {
                 if let Some(Value::Array(flows)) = dom.get("flows") {
                     for f in flows {

@@ -281,6 +281,8 @@ fn json(conn: &mut Conn, rq: &Req, status: u16, v: &serde_json::Value) -> Next {
 /// - POST /__rack/svc                      a call of a service that another rack provides ({svc, m, a})
 /// - GET  /__rack/wake?rack=               a plugin wants its lazy worker process (racks.toml `lazy`) to run: it
 ///   starts now if it does not run; answers {rack, running, started}
+/// - GET  /__rack/sleep?rack=              a plugin no longer wants its lazy worker process: it stops until the next
+///   want; answers {rack, stopped}
 /// - GET  /__rack/birth?flow=              a reader wants the ring of a flow that another process writes: its writer
 ///   makes the ring soon (rings on want across the processes); answers {queued} at once, the search runs on the
 ///   birth lane
@@ -317,6 +319,13 @@ pub fn internal(conn: &mut Conn, rq: Req, path: &str, query: &str) -> Next {
             match super::supervisor::wake(&rack) {
                 Ok(started) => json(conn, &rq, 200, &serde_json::json!({"rack": rack, "running": true, "started": started})),
                 Err(e) => json(conn, &rq, 409, &serde_json::json!({"rack": rack, "running": false, "error": e})),
+            }
+        }
+        "/__rack/sleep" => {
+            let rack = wbs_plugin::reply::qs_first(query, "rack").unwrap_or_default();
+            match super::supervisor::sleep(&rack) {
+                Ok(stopped) => json(conn, &rq, 200, &serde_json::json!({"rack": rack, "stopped": stopped})),
+                Err(e) => json(conn, &rq, 409, &serde_json::json!({"rack": rack, "error": e})),
             }
         }
         "/__rack/birth" => {
@@ -538,8 +547,8 @@ pub fn processes() -> serde_json::Value {
                 "crates": plan::crates_of(r.name), "plugins": r.plugins.iter().map(|p| &p.0).collect::<Vec<_>>(),
                 "worker": plan::worker_of(r.name).map(|(k, n)| serde_json::json!({"kind": k, "n": n})),
                 "master": plan::is_master(r.name),
-                // A lazy worker that nobody wanted yet: no process, by design (racks.toml `lazy`, #38).
-                "asleep": plan::is_lazy(r.name) && r.pid.is_none() && r.restarts == 0 && !super::supervisor::woken(r.name),
+                // A lazy worker that nobody wants: no process, by design (racks.toml `lazy`, #38).
+                "asleep": plan::is_lazy(r.name) && r.pid.is_none() && !super::supervisor::woken(r.name),
                 "stats": r.pid.map(super::procstat::of),
             })
         })

@@ -63,6 +63,7 @@ pub fn prepare(rack: &str) {
     wbs_plugin::process::provide_remote(remote::route);
     wbs_plugin::process::provide_remote_hop(remote::hop);
     wbs_plugin::process::provide_wake(remote::wake);
+    wbs_plugin::process::provide_sleep(remote::sleep);
     wbs_mxl::provide_remote_birth(remote::birth);
     super::tally::install(rack);
     super::params::install(rack);

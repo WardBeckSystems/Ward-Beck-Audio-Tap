@@ -92,6 +92,14 @@ pub fn wake(krate: &str, kind: &str, n: u32) -> bool {
     call("GET", &format!("/__rack/wake?rack={}", super::enc(rack)), Vec::new(), b"").is_ok_and(|r| r.status == 200 && r.json()["running"] == true)
 }
 
+/// The sleep hook (wbs_plugin::process::provide_sleep): asks the supervisor to stop the lazy worker process of the
+/// worker `kind` number `n` of `krate` until its next want. Gives true when the supervisor took it.
+/// Why: Ward-Beck-Audio-Tap#38: a worker that lost its last want must not run on.
+pub fn sleep(krate: &str, kind: &str, n: u32) -> bool {
+    let Some(rack) = super::plan::worker_rack(krate, kind, n) else { return false };
+    call("GET", &format!("/__rack/sleep?rack={}", super::enc(rack)), Vec::new(), b"").is_ok_and(|r| r.status == 200)
+}
+
 /// The hops of other racks that this rack asked for in the last 2 s (None = no rack makes the flow).
 /// Why: the signal map walks each flow; the AES67 SDP walks a chain each time it is made.
 fn hops() -> &'static Mutex<HashMap<String, (Instant, Option<Hop>)>> {

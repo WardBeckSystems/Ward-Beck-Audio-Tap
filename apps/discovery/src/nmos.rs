@@ -34,7 +34,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use crate::{sdp, Wrapped};
-use console::{console, Console, MXL_TRANSPORT};
+use console::{console, console_recent, Console, MXL_TRANSPORT};
 pub use registrar::advertise;
 use registrar::{browse_registries, registrar};
 use rx::{receivers, Rx};
@@ -229,7 +229,7 @@ fn answer_with(path: &str, on: &[Wrapped], rx: &Rx) -> Option<Answer> {
     let p = path.split('?').next().unwrap_or("").trim_end_matches('/');
     let list = |v: &[&str]| Some(Answer::Json(json!(v.iter().map(|s| format!("{s}/")).collect::<Vec<_>>())));
     let find = |id: &str, f: &dyn Fn(&Wrapped) -> String| on.iter().find(|w| f(w) == id);
-    let all = || resources(on, &console(), rx);
+    let all = || resources(on, &console_recent(), rx);
     match p {
         "" => list(&["x-nmos"]),
         "/x-nmos" => list(&["node", "connection"]),

@@ -538,6 +538,32 @@ pub fn wake(rack: &str) -> Result<bool, String> {
     Ok(true)
 }
 
+/// Puts the lazy rack `rack` to sleep (GET /__rack/sleep): its process gets the stop, and the monitor does not start it
+/// again before the next want. Gives Ok(true) when a process stops, Ok(false) when none runs or the rack is not lazy,
+/// Err when there is no such rack, a roll runs, or the Tap stops.
+///
+/// Why: Ward-Beck-Audio-Tap#38: an intercom endpoint whose receiver was taken away ran on with nothing to do. The
+/// process stays in `procs` until it ended, so a want in between starts the new one after the old one, never beside it.
+pub fn sleep(rack: &str) -> Result<bool, String> {
+    let Some(p) = super::plan::find(rack) else { return Err(format!("no bucket {rack}")) };
+    let rack: &'static str = p.name;
+    if !super::plan::is_lazy(rack) {
+        return Ok(false);
+    }
+    if STOPPING.load(Ordering::Acquire) || super::roll::running() {
+        return Err("the Tap stops or rolls".into());
+    }
+    let was = woken_set().lock().unwrap_or_else(|e| e.into_inner()).remove(rack);
+    WANTED.lock().unwrap_or_else(|e| e.into_inner()).retain(|r| *r != rack);
+    let mut procs = procs().lock().unwrap_or_else(|e| e.into_inner());
+    let Some(pr) = procs.get_mut(rack) else { return Ok(false) };
+    if was {
+        wbs_log::info("processes", &format!("bucket {rack}: no longer wanted, stops (lazy)"));
+    }
+    pr.term();
+    Ok(true)
+}
+
 /// Gives the lazy racks wanted since the last call, for the monitor to start. Why: see `WANTED`.
 fn take_wanted() -> Vec<&'static str> {
     std::mem::take(&mut *WANTED.lock().unwrap_or_else(|e| e.into_inner()))
@@ -622,7 +648,21 @@ fn monitor() {
         if STOPPING.load(Ordering::Acquire) {
             break;
         }
+        // A lazy rack put to sleep does not wait for a new start.
+        due.retain(|r, _| !super::plan::is_lazy(r) || woken(r));
         for (rack, why, up) in gone {
+            if super::plan::is_lazy(rack) && !woken(rack) {
+                // Put to sleep (`sleep`): it stops by design and starts on its next want.
+                if let Some(a) = table::addr(rack) {
+                    client::forget(a);
+                }
+                table::update(rack, |r| {
+                    r.port = None;
+                    r.pid = None;
+                });
+                wbs_log::info("processes", &format!("bucket {rack}: asleep ({why}) after {:.1} s", up.as_secs_f64()));
+                continue;
+            }
             let n = if up >= Duration::from_secs(60) { 0 } else { quick.get(rack).copied().unwrap_or(0) + 1 };
             quick.insert(rack, n);
             let wait = backoff(n.saturating_sub(1));
@@ -744,6 +784,14 @@ mod tests {
         assert!(super::woken("turret-5") && !super::woken("turret-6"));
         assert_eq!(super::take_wanted(), vec!["turret-5"]);
         assert!(super::take_wanted().is_empty());
+        // No longer wanted: asleep again, and the next want starts it again.
+        assert_eq!(super::wake("turret-7"), Ok(true));
+        assert_eq!(super::sleep("turret-7"), Ok(false), "no process yet: only the want goes");
+        assert!(!super::woken("turret-7") && super::take_wanted().is_empty());
+        assert_eq!(super::wake("turret-7"), Ok(true));
+        assert_eq!(super::take_wanted(), vec!["turret-7"]);
+        assert_eq!(super::sleep("router"), Ok(false), "not lazy: it never sleeps");
+        assert!(super::sleep("no-such-rack").is_err());
     }
 
     /// Without CAP_CHECKPOINT_RESTORE (the test binary has no capabilities) the aim gives false and changes nothing;

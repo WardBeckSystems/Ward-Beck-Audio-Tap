@@ -85,7 +85,9 @@ runs one worker of the crate and no routes.
 (Ward-Beck-Audio-Tap#38): the plugin that owns them calls `wbs_plugin::process::wake_worker(crate, kind, n)`, the
 child asks the supervisor (`GET /__rack/wake?rack=turret-3`), and the supervisor's monitor starts it within 200 ms.
 COMS wants an endpoint once it has a receiver or a WebRTC backup leg (endpoint.rs `wake_split`). From then on it runs
-and restarts as any other process. `/api/processes` marks one that nobody wanted yet `asleep: true` (no pid). A roll
+and restarts as any other process, until its plugin no longer wants it: COMS puts an endpoint to sleep 10 s after its
+receiver and its backup leg went (`sleep_worker` → `GET /__rack/sleep?rack=`), and its next want starts it again.
+`/api/processes` marks one that nobody wants `asleep: true` (no pid). A roll
 leaves an asleep process out (it starts from the new binary on its want). `WBS_LAZY_RACKS=0` starts them all at boot.
 Only worker processes can be lazy: the supervisor routes the pages by the catalogue that a running process gives.
 Why: 24 endpoint processes ran with nothing routed to them.
