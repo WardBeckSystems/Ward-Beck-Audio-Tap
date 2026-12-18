@@ -25,7 +25,7 @@ use wbs_rackio::{Reader, MAX_BLOCK};
 use crate::{load_module, HW1};
 
 /// The streams on the card, in the order of its channels: flow, channels. Why: the bucket of the faders writes them.
-const FEED: [(&str, usize); 3] = [("wbs-faders-master", 2), ("wbs-faders-sub", 8), ("wbs-faders-aux", 8)];
+const FEED: [(&str, usize); 3] = [("wbs-faders-master", 2), ("wbs-faders-sub", 8), ("wbs-faders-aux", 4)]; // the card carries AUX 1-4 (its 14 channels); AUX 5-8 are on the flow;
 /// The channels of the card.
 const CHANNELS: usize = 14;
 /// The start of the name of each source. Why: the meters and the pickers of the Tap leave these sources out.
