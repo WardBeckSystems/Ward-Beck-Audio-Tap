@@ -117,6 +117,16 @@ fn start_from(copy: Option<&str>, eager: bool, processes: &str, is12: u16) -> (T
     if is12 != 0 {
         cmd.env("WBS_IS12_PORT", is12.to_string());
     }
+    // Every control protocol on a free port of its own: on the live ports (ST 2138 :9015, OSC :9017, RPC :9016,
+    // Ember+ :9000…) the test Tap took them from the live Tap, whose faces then said PORT TAKEN (2026-12-18).
+    let free = || std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port().to_string();
+    for v in ["WBS_ST2138_PORT", "WBS_OSC_PORT", "WBS_RPC_PORT", "WBS_EMBER_PORT", "WBS_SNMP_PORT", "WBS_IS07_PORT", "WBS_NMOS_PORT",
+              "WBS_NV_CONTROLLER_PORT", "WBS_AES67_RTSP_PORT", "WBS_DISCOVERY_RTSP_PORT"] {
+        cmd.env(v, free());
+    }
+    if is12 == 0 {
+        cmd.env("WBS_IS12_PORT", free());
+    }
     let child = cmd
         .arg("--headless")
         .env("WBS_PROCESSES", processes)
