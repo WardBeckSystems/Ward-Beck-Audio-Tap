@@ -79,7 +79,7 @@ fn word(model: &str) -> &'static str {
         "M425" => "Trimmed",
         "M468S" => "Shuffled",
         "M423" | "DLY-1K" => "Delayed",
-        "RBX30" | "REMT" => "Reverbed",
+        "RBX30" | "REMT" | "M465M" => "Reverbed",
         "RMA-404" => "Defective",
         "SONIC" => "Distorted",
         "M401F" => "FeedbackFree",
