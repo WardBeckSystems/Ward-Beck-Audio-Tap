@@ -14,6 +14,7 @@
 pub mod plugin;
 pub use plugin::plug;
 
+mod consoles;
 mod profile;
 mod settings;
 

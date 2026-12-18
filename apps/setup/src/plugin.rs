@@ -31,6 +31,7 @@ impl Plugin for Setup {
         match path {
             "/api/settings" => Some(Ok(json_reply(&settings()))),
             "/api/profile" => Some(Ok(json_reply(&profile::json()))),
+            "/api/consoles" => Some(crate::consoles::get(_query).map(|v| json_reply(&v))),
             _ => None,
         }
     }
@@ -40,6 +41,8 @@ impl Plugin for Setup {
         match path {
             "/api/settings" => Some(loads_obj(body).and_then(|d| restore(&d)).map(|v| json_reply(&v))),
             "/api/profile" => Some(loads_obj(body).and_then(|d| set_profile(&d))),
+            // the CONSOLES database: whole consoles saved under a name (consoles.rs)
+            "/api/consoles" => Some(loads_obj(body).and_then(|d| crate::consoles::post(&d)).map(|v| json_reply(&v))),
             _ => None,
         }
     }
