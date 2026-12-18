@@ -30,7 +30,7 @@ pub use plugin::plug;
 
 use format::*;
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
@@ -64,21 +64,57 @@ fn worker_name() -> &'static str {
     }
 }
 
+/// The folder of the split Tap's named links (host/src/racks/supervisor.rs LINK_DIR). Why: `ward-beck-spectrolith`
+/// there is the Tap itself (the bucket named spectrolith), never the worker.
+const LINK_DIR: &str = "ward-beck.processes";
+
 /// Finds the worker: WBS_SPECTROLITH_BIN, else beside the Tap's binary (or one folder up, for the process names of a
 /// split Tap), else on the PATH. Why: the installers put it beside the Tap.
 pub fn worker_path() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("WBS_SPECTROLITH_BIN").filter(|p| !p.is_empty()) {
         return Some(PathBuf::from(p));
     }
-    let exe = std::env::current_exe().ok()?;
-    for d in exe.ancestors().skip(1).take(2) {
-        let p = d.join(worker_name());
-        if p.is_file() {
-            return Some(p);
+    pick_worker(&std::env::current_exe().ok()?, std::env::var_os("PATH").as_deref())
+}
+
+/// Gives the first real worker for the Tap binary `exe`: beside it, one folder up, then on `path`. Skips a candidate
+/// that is the Tap itself: in a `ward-beck.processes` folder, or the same file (device + inode) as `exe`.
+///
+/// Why: Tap #70. In a split Tap the bucket runs from `ward-beck.processes/ward-beck-spectrolith`, a hard link of the
+/// Tap; found first, it started a second Tap every 5 s (which could not bind and stopped) and the GPU worker never ran.
+fn pick_worker(exe: &Path, path: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+    let me = std::fs::metadata(exe).ok();
+    let here = exe.ancestors().skip(1).take(2).map(|d| d.join(worker_name()));
+    let on_path = path.into_iter().flat_map(std::env::split_paths).map(|d| d.join(worker_name()));
+    here.chain(on_path).find(|p| p.is_file() && !is_the_tap(p, me.as_ref()))
+}
+
+/// True when `p` is the Tap and not a worker: it sits in the links folder, or is the same file as `me` (the Tap).
+fn is_the_tap(p: &Path, me: Option<&std::fs::Metadata>) -> bool {
+    if p.parent().and_then(Path::file_name).is_some_and(|n| n == LINK_DIR) {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if let (Some(me), Ok(m)) = (me, std::fs::metadata(p)) {
+            return m.dev() == me.dev() && m.ino() == me.ino();
         }
     }
-    std::env::var_os("PATH").and_then(|path| std::env::split_paths(&path).map(|d| d.join(worker_name())).find(|p| p.is_file()))
+    #[cfg(not(unix))]
+    let _ = me;
+    false
 }
+
+/// Gives (the pause before the worker is started again, the pause after that) for a worker that ran `ran`: 5 s, doubled
+/// after each short run (under 60 s) up to 5 min, back to 5 s after a run of 60 s or more.
+/// Why: a worker that cannot start must not fill the log (Tap #70: 720 starts an hour).
+fn next_pause(pause: Duration, ran: Duration) -> (Duration, Duration) {
+    let wait = if ran >= Duration::from_secs(60) { FIRST_PAUSE } else { pause };
+    (wait, (wait * 2).min(Duration::from_secs(300)))
+}
+
+const FIRST_PAUSE: Duration = Duration::from_secs(5);
 
 /// The worker as this plugin sees it. Why: the API shows it.
 #[derive(Default)]
@@ -99,60 +135,77 @@ fn lock() -> std::sync::MutexGuard<'static, Worker> {
     worker().lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Starts the worker and keeps it running (started again 5 s after it stops), when installed.
+/// Starts the worker and keeps it running (started again 5 s after it stops, longer when it keeps stopping:
+/// next_pause), when installed.
 ///
 /// Why: the plugin's start. The worker dies with the Tap (Linux: PR_SET_PDEATHSIG from this thread, which never ends).
 pub fn start() {
     if !installed() {
         return;
     }
-    wbs_common::spawn_named("spectrolith", || loop {
-        let Some(path) = worker_path() else {
-            lock().error = Some(format!("{} not found beside the Tap (WBS_SPECTROLITH_BIN names it)", worker_name()));
-            std::thread::sleep(Duration::from_secs(30));
-            continue;
-        };
-        let mut cmd = Command::new(&path);
-        cmd.arg("--out").arg(out_dir()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
-        #[cfg(target_os = "linux")]
-        unsafe {
-            use std::os::unix::process::CommandExt;
-            cmd.pre_exec(|| {
-                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
-                Ok(())
-            });
-        }
-        match cmd.spawn() {
-            Ok(mut child) => {
-                {
-                    let mut w = lock();
-                    w.pid = Some(child.id());
-                    w.starts += 1;
-                    w.error = None;
-                    w.path = Some(path.clone());
-                }
-                wbs_log::info("spectrolith", &format!("worker {} started (pid {})", path.display(), child.id()));
-                if let Some(err) = child.stderr.take() {
-                    use std::io::BufRead;
-                    for line in std::io::BufReader::new(err).lines().map_while(Result::ok) {
-                        wbs_log::info("spectrolith", &line);
+    wbs_common::spawn_named("spectrolith", || {
+        let mut pause = FIRST_PAUSE;
+        loop {
+            let Some(path) = worker_path() else {
+                lock().error =
+                    Some(format!("{} not found beside the Tap (WBS_SPECTROLITH_BIN names it)", worker_name()));
+                std::thread::sleep(Duration::from_secs(30));
+                continue;
+            };
+            let mut cmd = Command::new(&path);
+            cmd.arg("--out").arg(out_dir()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+            #[cfg(target_os = "linux")]
+            unsafe {
+                use std::os::unix::process::CommandExt;
+                cmd.pre_exec(|| {
+                    libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+                    Ok(())
+                });
+            }
+            let began = std::time::Instant::now();
+            let wait = match cmd.spawn() {
+                Ok(mut child) => {
+                    {
                         let mut w = lock();
-                        w.last.push(line);
-                        let n = w.last.len();
-                        if n > 8 {
-                            w.last.drain(..n - 8);
+                        w.pid = Some(child.id());
+                        w.starts += 1;
+                        w.error = None;
+                        w.path = Some(path.clone());
+                    }
+                    wbs_log::info("spectrolith", &format!("worker {} started (pid {})", path.display(), child.id()));
+                    if let Some(err) = child.stderr.take() {
+                        use std::io::BufRead;
+                        for line in std::io::BufReader::new(err).lines().map_while(Result::ok) {
+                            wbs_log::info("spectrolith", &line);
+                            let mut w = lock();
+                            w.last.push(line);
+                            let n = w.last.len();
+                            if n > 8 {
+                                w.last.drain(..n - 8);
+                            }
                         }
                     }
+                    let st = child.wait();
+                    let wait;
+                    (wait, pause) = next_pause(pause, began.elapsed());
+                    let mut w = lock();
+                    w.pid = None;
+                    w.error = Some(format!("worker stopped: {st:?}"));
+                    wbs_log::warn(
+                        "spectrolith",
+                        &format!("worker stopped ({st:?}); starting it again in {} s", wait.as_secs()),
+                    );
+                    wait
                 }
-                let st = child.wait();
-                let mut w = lock();
-                w.pid = None;
-                w.error = Some(format!("worker stopped: {st:?}"));
-                wbs_log::warn("spectrolith", &format!("worker stopped ({st:?}); starting it again in 5 s"));
-            }
-            Err(e) => lock().error = Some(format!("{}: {e}", path.display())),
+                Err(e) => {
+                    let wait;
+                    (wait, pause) = next_pause(pause, Duration::ZERO);
+                    lock().error = Some(format!("{}: {e}", path.display()));
+                    wait
+                }
+            };
+            std::thread::sleep(wait);
         }
-        std::thread::sleep(Duration::from_secs(5));
     });
 }
 
@@ -291,6 +344,66 @@ pub fn devices() -> Vec<wbs_plugin::Device> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A fresh folder beside the test binary (same file system, so a hard link of it can be made).
+    fn scratch(tag: &str) -> PathBuf {
+        let exe = std::env::current_exe().unwrap();
+        let d = exe.parent().unwrap().join(format!("spectrolith-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// Tap #70: a hard link of the Tap named like the worker is skipped; the separate worker one folder up is chosen.
+    #[cfg(unix)]
+    #[test]
+    fn the_worker_is_never_the_tap_itself() {
+        let me = std::env::current_exe().unwrap();
+        let d = scratch("inode");
+        let sub = d.join("links");
+        std::fs::create_dir_all(&sub).unwrap();
+        let tap = sub.join("tap");
+        std::fs::hard_link(&me, &tap).unwrap();
+        std::fs::hard_link(&me, sub.join(worker_name())).unwrap();
+        // only the Tap's own link: nothing beside it, nothing on the (empty) PATH
+        assert_eq!(pick_worker(&tap, None), None);
+        let real = d.join(worker_name());
+        std::fs::write(&real, b"worker").unwrap();
+        assert_eq!(pick_worker(&tap, None), Some(real.clone()));
+        // and on the PATH: the link folder is skipped there too, the real one found
+        let path = std::env::join_paths([&sub, &d]).unwrap();
+        assert_eq!(pick_worker(&d.join("elsewhere/tap"), Some(&path)), Some(real));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A file in `ward-beck.processes/` is a bucket's link, never the worker, even when it is another file.
+    #[test]
+    fn the_links_folder_is_skipped() {
+        let d = scratch("links");
+        let links = d.join(LINK_DIR);
+        std::fs::create_dir_all(&links).unwrap();
+        std::fs::write(links.join(worker_name()), b"old tap").unwrap();
+        let tap = links.join("ward-beck-supervisor");
+        assert_eq!(pick_worker(&tap, None), None);
+        std::fs::write(d.join(worker_name()), b"worker").unwrap();
+        assert_eq!(pick_worker(&tap, None), Some(d.join(worker_name())));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn restarts_back_off_to_five_minutes_and_reset_after_a_minute() {
+        let s = Duration::from_secs;
+        let mut pause = FIRST_PAUSE;
+        let mut waits = Vec::new();
+        for _ in 0..9 {
+            let wait;
+            (wait, pause) = next_pause(pause, s(1));
+            waits.push(wait.as_secs());
+        }
+        assert_eq!(waits, [5, 10, 20, 40, 80, 160, 300, 300, 300]);
+        assert_eq!(next_pause(pause, s(60)), (s(5), s(10)));
+        assert_eq!(next_pause(pause, Duration::ZERO).0, s(300));
+    }
 
     #[test]
     fn slots_follow_the_header_and_stay_aligned() {
