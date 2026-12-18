@@ -25,8 +25,7 @@ it runs decides what it can do. Start here, then read the document for your plat
   1. Bind the port *before* rewiring audio, so a second instance cannot re-route the first.
   2. Harden HTTP: origin allow-list, JSON content-type and Host checks (any web page can POST today).
   3. Reset All treats children of `systemd --user` as orphans and kills other apps' audio helpers.
-  4. The unit file: `BindsTo=pipewire.service` fails on PulseAudio-only hosts; add `--no-browser`
-     and an `ExecStopPost` that runs `--abandon` so a crash never leaves the desktop silent.
+  4. The unit file: add `--no-browser` and an `ExecStopPost` that runs `--abandon` so a crash never leaves the desktop silent.
 
 ## Windows
 
@@ -179,6 +178,7 @@ that this table does not name. A variable set in the environment wins over `tap.
 | `WBS_LOG_FILE` | per OS | The log file. The saved settings of the modules (`*.json`) are beside it. A `cargo test` has its own. |
 | `WBS_SHM_BASE` | `/dev/shm/mxl` (Linux), temp folder `mxl` (others) | The MXL ring root. A `cargo test` has its own. A second Tap on the same root does not get a flow that a live Tap writes: the log names the owner's PID. |
 | `WBS_RINGS_EAGER` | `0` | `1` makes every MXL ring at the start, not when it is first wanted (for external MXL readers that expect all flows on disk). The `buckets` mode does not need it any more: a reader asks the writer's process for the ring (`WBS_RINGS_LISTED`, docs/PROCESSES.md). |
+| `WBS_MXL_SWEEP_HOURS` | `24` | A flow's shared memory is removed when no writer has touched it for this many hours and nothing holds it (at start, then hourly). `0` turns the sweep off. |
 | `WBS_MXL_IP` | the host's first IPv4 | The address written in the SDPs and used for multicast. |
 | `WBS_TAP_REPO` | none | The Tap checkout, where `apps/cbc` finds the lab compose file first. |
 
