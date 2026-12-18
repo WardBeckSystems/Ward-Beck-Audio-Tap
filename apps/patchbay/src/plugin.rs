@@ -24,7 +24,7 @@ struct Patchbay;
 /// two keys asks for them alone (XTM#42); a key that is not asked for is not made either.
 fn status_payload(only: Option<&[String]>) -> Value {
     let want = |k: &str| only.is_none_or(|o| o.iter().any(|x| x == k));
-    let pipeline_data = if want("pipeline") { tap::get_cached_pipeline() } else { Value::Null };
+    let pipeline_data = if want("pipeline") { without_flow_lists(tap::get_cached_pipeline(), &["layers", "layer3_shared_memory_mxl", "telemetry"]) } else { Value::Null };
     let _g = state_lock();
     let mut m = Map::new();
     let mut put = |k: &str, v: &dyn Fn() -> Value| {
@@ -50,7 +50,9 @@ fn status_payload(only: Option<&[String]>) -> Value {
     put("aoip", &|| services::nmos().aoip_or_inspect());
     put("cbc_generator", &|| services::cbc().state());
     put("all_domains", &|| services::mxl().scan_all_domains());
-    put("mxl", &|| services::mxl().telemetry());
+    // Each flow once: in `all_domains` (Tap #80). The MXL telemetry and the pipeline's MXL layer carried the same
+    // lists two more times (853 kB); GET /api/mxl and /api/pipeline still give them whole.
+    put("mxl", &|| without_flow_lists(services::mxl().telemetry(), &[]));
     put("pipeline", &|| pipeline_data.clone());
     put("profile", &wbs_common::profile::summary);
     put("tap_version", &|| json!(env!("CARGO_PKG_VERSION")));
@@ -58,6 +60,21 @@ fn status_payload(only: Option<&[String]>) -> Value {
     // The page at /tap: "xtm" (the XTM's rack) or "built-in" (Tap #14).
     put("tap_page", &|| json!(wbs_common::tap_page::source()));
     Value::Object(m)
+}
+
+/// Gives `v` without the `domains` and `flows` of the object at `path` in it (nothing changes when it is not there).
+///
+/// Why: GET /api/status lists each MXL flow once, in `all_domains` (Tap #80).
+fn without_flow_lists(mut v: Value, path: &[&str]) -> Value {
+    let mut at = Some(&mut v);
+    for k in path {
+        at = at.and_then(|x| x.get_mut(*k));
+    }
+    if let Some(Value::Object(o)) = at {
+        o.remove("domains");
+        o.remove("flows");
+    }
+    v
 }
 
 /// Gives GET /api/version: {tap_version, site: {dir, source, xtm_version, xtm_commit, built} | null} (Tap #4).
@@ -311,6 +328,18 @@ mod tests {
         assert_eq!(v["tap_version"], env!("CARGO_PKG_VERSION"));
         assert!(v.get("site").is_some(), "site: an object or null");
         assert_eq!(v.as_object().unwrap().len(), 2);
+    }
+
+    /// The status drops the copies of the flow lists, at their place only (Tap #80).
+    #[test]
+    fn status_lists_flows_once() {
+        use serde_json::json;
+        let t = json!({"domain_id": "d", "flows": [1], "domains": {"a": {}}});
+        assert_eq!(super::without_flow_lists(t, &[]), json!({"domain_id": "d"}));
+        let p = json!({"layers": {"layer3_shared_memory_mxl": {"name": "n", "telemetry": {"flows": [1], "domains": {}, "tai_epoch_ns": 1}}, "layer4": {"flows": [2]}}});
+        let p = super::without_flow_lists(p, &["layers", "layer3_shared_memory_mxl", "telemetry"]);
+        assert_eq!(p, json!({"layers": {"layer3_shared_memory_mxl": {"name": "n", "telemetry": {"tai_epoch_ns": 1}}, "layer4": {"flows": [2]}}}));
+        assert_eq!(super::without_flow_lists(json!({}), &["layers", "x"]), json!({}));
     }
 
     /// ?fields= gives only the keys asked for (XTM#42: a reader of two keys does not get 800 kB).

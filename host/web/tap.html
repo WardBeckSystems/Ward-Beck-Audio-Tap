@@ -359,9 +359,9 @@
     }).finally(() => { resetBtn.disabled = false; });
   });
 
-  // 2. Poll /api/status for pipeline & AoIP metadata
+  // 2. Poll /api/status for the source, sink and AoIP counts: only those four keys (the whole is hundreds of kB, Tap #80)
   function refreshStatus() {
-    fetch('/api/status').then(r => r.json()).then(data => {
+    fetch('/api/status?fields=selected_source,physical_sink,aoip,nmos').then(r => r.json()).then(data => {
       if (srcEl && data.selected_source) srcEl.textContent = data.selected_source;
       if (sinkEl && data.physical_sink) sinkEl.textContent = data.physical_sink;
       if (aoipEl && data.aoip) {

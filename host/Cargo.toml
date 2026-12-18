@@ -14,6 +14,8 @@ path = "src/main.rs"
 tungstenite.workspace = true
 serde_json.workspace = true
 ureq = { workspace = true, features = ["tls"] }
+# gzip of the big JSON answers when the page asks (src/http.rs gzip_json, Tap #80); already in the tree through ureq/zip
+flate2 = "1"
 signal-hook.workspace = true
 wbs-log.workspace = true
 wbs-common.workspace = true

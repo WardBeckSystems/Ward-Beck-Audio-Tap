@@ -115,15 +115,53 @@ pub fn split_target(target: &str) -> (String, String) {
 /// Writes `reply` with the CORS headers. Gives Keep when the connection can carry another request.
 /// Why: each route answers through it.
 pub(crate) fn send(conn: &mut Conn, rq: &Req, reply: Reply) -> Next {
-    let (status, mut headers, body) = reply_parts(reply);
-    // A rack answers only the supervisor, which adds its own CORS headers (crate::racks).
+    let (status, mut headers, mut body) = reply_parts(reply);
+    // A rack answers only the supervisor, which adds its own CORS headers (crate::racks) and gzips for the page.
     if crate::racks::rack().is_none() {
         headers.extend(cors_for(rq));
+        gzip_json(rq, &mut headers, &mut body);
     }
     if server::respond(conn, rq.http11, rq.keep_alive(), status, &headers, &body) {
         Next::Keep
     } else {
         Next::Close
+    }
+}
+
+/// The smallest JSON body that `gzip_json` compresses. Why: below it the gzip header costs more than it saves.
+const GZIP_FROM: usize = 1024;
+
+/// Tells if the client takes gzip (Accept-Encoding lists `gzip` or `*`, without `q=0`). Why: `gzip_json`.
+fn accepts_gzip(rq: &Req) -> bool {
+    rq.header("Accept-Encoding").is_some_and(|a| {
+        a.split(',').any(|part| {
+            let mut it = part.split(';').map(str::trim);
+            let coding = it.next().unwrap_or("");
+            let q0 = it.any(|p| p.strip_prefix("q=").and_then(|q| q.trim().parse::<f32>().ok()) == Some(0.0));
+            (coding.eq_ignore_ascii_case("gzip") || coding == "*") && !q0
+        })
+    })
+}
+
+/// Gzips a JSON body of GZIP_FROM bytes or more when the client asks for it (Content-Encoding: gzip, Vary:
+/// Accept-Encoding). Not a body that has its own Content-Encoding, and never a stream: the SSE and WebSocket routes
+/// do not answer through `send`.
+///
+/// Why: GET /api/status was 853,736 B as sent, 51,837 B gzipped, and the Tap page polls it every 4 s (Tap #80).
+fn gzip_json(rq: &Req, headers: &mut Vec<(String, String)>, body: &mut Vec<u8>) {
+    let has = |h: &[(String, String)], name: &str| h.iter().any(|(k, _)| k.eq_ignore_ascii_case(name));
+    let json = headers.iter().any(|(k, v)| k.eq_ignore_ascii_case("Content-Type") && v.trim_start().starts_with("application/json"));
+    if !json || body.len() < GZIP_FROM || has(headers, "Content-Encoding") || !accepts_gzip(rq) {
+        return;
+    }
+    use std::io::Write;
+    let mut z = flate2::write::GzEncoder::new(Vec::with_capacity(body.len() / 8), flate2::Compression::default());
+    let Ok(packed) = z.write_all(body).and_then(|_| z.finish()) else { return };
+    *body = packed;
+    headers.push(("Content-Encoding".into(), "gzip".into()));
+    match headers.iter_mut().find(|(k, _)| k.eq_ignore_ascii_case("Vary")) {
+        Some((_, v)) => v.push_str(", Accept-Encoding"),
+        None => headers.push(("Vary".into(), "Accept-Encoding".into())),
     }
 }
 
@@ -504,6 +542,38 @@ mod tests {
         assert_eq!(split_target("/api/mxl/rings?bins=60"), ("/api/mxl/rings".into(), "bins=60".into()));
         assert_eq!(split_target("/"), ("/".into(), "".into()));
         assert_eq!(split_target("http://h:1/x?y=1"), ("/x".into(), "y=1".into()));
+    }
+
+    /// A big JSON answer is gzipped when asked, and only then; a small one, another type or `q=0` stays as it is
+    /// (Tap #80).
+    #[test]
+    fn gzips_big_json_when_asked() {
+        use std::io::Read;
+        let rq = |ae: Option<&str>| Req {
+            method: "GET".into(),
+            url: "/api/status".into(),
+            http11: true,
+            headers: ae.map(|a| vec![("Accept-Encoding".to_string(), a.to_string())]).unwrap_or_default(),
+            remote: None,
+            body: Vec::new(),
+            body_err: None,
+        };
+        let big = serde_json::to_vec(&serde_json::json!({"flows": vec!["a flow id"; 2000]})).unwrap();
+        let run = |r: &Req, ct: &str, b: &[u8]| {
+            let (mut h, mut body) = (vec![("Content-Type".to_string(), ct.to_string()), ("Vary".to_string(), "Origin".to_string())], b.to_vec());
+            gzip_json(r, &mut h, &mut body);
+            (h, body)
+        };
+        let (h, body) = run(&rq(Some("gzip, deflate, br")), "application/json", &big);
+        assert!(h.iter().any(|(k, v)| k == "Content-Encoding" && v == "gzip") && body.len() < big.len() / 10, "{h:?}");
+        assert!(h.iter().any(|(k, v)| k == "Vary" && v == "Origin, Accept-Encoding"), "{h:?}");
+        let mut back = Vec::new();
+        flate2::read::GzDecoder::new(body.as_slice()).read_to_end(&mut back).unwrap();
+        assert_eq!(back, big);
+        for (ae, ct, b) in [(None, "application/json", &big[..]), (Some("gzip;q=0, br"), "application/json", &big[..]), (Some("gzip"), "text/html", &big[..]), (Some("gzip"), "application/json", &b"{}"[..])] {
+            let (h, body) = run(&rq(ae), ct, b);
+            assert!(!h.iter().any(|(k, _)| k == "Content-Encoding") && body == b, "{ae:?} {ct}");
+        }
     }
 
     #[test]

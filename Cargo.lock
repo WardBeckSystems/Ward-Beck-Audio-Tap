@@ -4155,6 +4155,7 @@ dependencies = [
 name = "ward-beck-audio-tap"
 version = "26.12.19"
 dependencies = [
+ "flate2",
  "libc",
  "serde_json",
  "signal-hook",
