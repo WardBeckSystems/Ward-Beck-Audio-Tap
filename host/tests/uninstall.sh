@@ -62,6 +62,8 @@ PY
   tty() { su tester -c 'sudo -k'; python3 -I /tmp/tty.py "$1" "$2"; }
   POLICY=/etc/opt/chrome/policies/managed/ward-beck-audio-tap.json
   UDEV=/etc/udev/rules.d/70-ward-beck-streamdeck.rules
+  # The full profile's ufw rules: 7, and SNMP's UDP 161 (every line of the list starts ticked since faae21e, Tap #78).
+  RULES=8
   here() { echo "$([ -e $POLICY ] && echo policy) $([ -e $UDEV ] && echo udev) $(ufw show added | grep -c 'Ward-Beck Audio Tap')"; }
   UN=/home/tester/.local/bin/ward-beck-audio-tap-uninstall
   install_it() { tty secret 'TAP_FW=ufw bash /tmp/dl/install.sh --profile full --yes --without gstreamer' >/dev/null; }
@@ -70,7 +72,7 @@ PY
   ufw allow 2222/tcp comment 'somebody else' >/dev/null
   eq "no real-time priority before" "$(su - tester -c 'ulimit -r')" 0
   install_it
-  eq "the policy, the rule, the firewall rules" "$(here)" "policy udev 7"
+  eq "the policy, the rule, the firewall rules" "$(here)" "policy udev $RULES"
   says "it says to log in again" "Log out and log in again (or restart the computer)"
   eq "the next login has the priority" "$(su - tester -c 'id -nG | grep -cw pipewire; ulimit -r' | paste -sd/)" 1/95
   eq "  and gets SCHED_FIFO 30" "$(su - tester -c 'chrt -f 30 echo yes' 2>&1)" yes
@@ -78,7 +80,7 @@ PY
   echo "Linux: the uninstall with no terminal and no password"
   su tester -c 'sudo -k'; su - tester -c "bash $UN" </dev/null >$OUT 2>&1
   eq "it ends well, the program is gone" "$?/$([ -e /home/tester/.local/bin/ward-beck-audio-tap ] && echo here)" 0/
-  eq "the system parts are still here" "$(here)" "policy udev 7"
+  eq "the system parts are still here" "$(here)" "policy udev $RULES"
   says "it names the policy" "sudo rm $POLICY"
   says "it names the Stream Deck rule" "sudo rm $UDEV"
   says "it names the firewall rules" 'any ufw rules marked "Ward-Beck Audio Tap"'
@@ -90,9 +92,9 @@ PY
   eq "  and no other rule" "$(ufw show added | grep -c 2222)" 1
 
   echo "Linux: the uninstall with the password refused"
-  install_it; eq "installed again" "$(here)" "policy udev 7"
+  install_it; eq "installed again" "$(here)" "policy udev $RULES"
   eq "it asks (three tries), and ends well" "$(tty wrong "bash $UN")" "0 3"
-  eq "the system parts are still here" "$(here)" "policy udev 7"
+  eq "the system parts are still here" "$(here)" "policy udev $RULES"
   says "it names the policy" "sudo rm $POLICY"; says "it names the firewall rules" 'any ufw rules marked'
 
   echo "Linux: the uninstall at a terminal"
