@@ -11,7 +11,7 @@
 # installed before; the plain download over a with-site install keeps the site.
 #
 # SNMP (-Snmp / -NoSnmp): MIB receivers, and an agent on UDP 161 sending the IS-12 tree and the tallies (1161 when the
-# Windows SNMP service holds 161). Off unless asked; an upgrade keeps the choice ("snmp" in tap.json).
+# Windows SNMP service holds 161). On like every line of the list; -NoSnmp (or its number) leaves it out ("snmp" in tap.json).
 #
 # Profile (-Profile listen|local|full): what the Tap may do on the network (docs\INSTALL-PROFILES.md section 2).
 # A new install asks with a menu (no default); without a console -Profile is required (exit 2). An upgrade keeps the
@@ -21,13 +21,14 @@
 #   full    the program rule (everything the Tap listens on), as before
 #
 # After the profile, the installer prints one list of everything it will change and asks one time: Enter = as marked,
-# numbers = change those lines. Nothing is installed or written before the answer. What was left out is kept in
-# tap.json ("left_out"); an update starts from it. Windows' own clock service is never touched.
+# numbers = change those lines. Nothing is installed or written before the answer. Every line starts ticked, on an
+# update too (user, 2026-12-17: "select all should be the default"); what was left out is noted in tap.json
+# ("left_out"). Windows' own clock service is never touched.
 #   -Yes                 no question: accepts the list (for scripts; with -Profile on a new install)
 #   -Without NAME,NAME   leaves lines of the list out
-#   -With NAME,NAME      puts lines in (snmp, or one that was left out before)
+#   -With NAME,NAME      puts lines in (they start ticked; kept for scripts)
 #                        names: gstreamer browsers firewall snmp site
-# With no console and no -Yes, an update keeps the choices made before and a new install stops with exit 2.
+# With no console and no -Yes, an update goes on with every line ticked and a new install stops with exit 2.
 param([switch]$Site, [switch]$NoSite, [switch]$Snmp, [switch]$NoSnmp, [Alias('Profile')][string]$TapProfile,
   [switch]$Yes, [string[]]$With, [string[]]$Without)
 
@@ -122,8 +123,8 @@ $fwText = switch ($profileName) {
 }
 Add-Line 'firewall' $true "Windows Firewall rule of the $profileName profile (administrator; Private and Domain networks): $fwText"
 Add-Line 'browsers' $true 'Chrome and Edge policy: the Ward-Beck sites may reach the Tap on this computer (administrator, registry)'
-# SNMP: an update starts from tap.json; a new install leaves it out unless it is chosen (user, 2026-12-16)
-Add-Line 'snmp' ($cfg.Contains('snmp') -and [bool]$cfg['snmp']) 'SNMP in the Tap: MIB receivers, and an agent on UDP 161 sending the IS-12 tree and the tallies'
+# SNMP: ticked like every line, on an update too; -NoSnmp or its number leaves it out (user, 2026-12-17)
+Add-Line 'snmp' $true 'SNMP in the Tap: MIB receivers, and an agent on UDP 161 sending the IS-12 tree and the tallies'
 if ($gst) { Write-Host 'Already here, not touched: GStreamer' }
 Write-Host 'Nothing is installed or changed yet. This install will do these:'
 foreach ($a in $always) { Write-Host "  -     $a" }
@@ -144,7 +145,7 @@ elseif ($interactive) {
     foreach ($n in $picked) { $l = $lines[[int]$n - 1]; $l.On = -not $l.On }
     break
   }
-} elseif ($update) { Write-Host 'Update with no console to ask: going on as marked (your choices before)' }
+} elseif ($update) { Write-Host 'Update with no console to ask: going on as marked' }
 else {
   Write-Host 'X New install and no console to ask: give -Yes to accept the list (-Without NAME leaves a line out, -With NAME puts one in). Nothing was installed.'; exit 2
 }
