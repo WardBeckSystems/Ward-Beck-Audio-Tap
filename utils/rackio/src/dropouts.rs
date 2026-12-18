@@ -6,7 +6,9 @@
 //! - A **jump**: a reader was more than `MAX_BLOCK` behind its input and skipped to the live edge. That is a gap in
 //!   the audio: a dropout. `jump_on` also keeps the input that jumped and how far its writer was (Tap #62).
 //! - A **quiet skip**: the same jump, but all that was skipped is silence. No audio is lost, so it is no dropout; the
-//!   log names it all the same.
+//!   log names it all the same, in one line a minute at most (`QUIET_EVERY`).
+//! - A **hold**: the writer's head went back behind the reader. The reader waits for it (no audio is skipped nor
+//!   played twice); the log names the input and how far its writer went back.
 //!
 //! The loop also counts a jump on the flow that it writes (`MxlFlow::count_underrun`), in the
 //!   shared ring header, where every process and GET /api/mxl see it.
@@ -27,6 +29,11 @@ use std::time::{Duration, Instant};
 /// not fill (the same rule as the COMPUTER bottlenecks, Tap #27).
 pub const LOG_EVERY: Duration = Duration::from_secs(10);
 
+/// The shortest time between two lines of quiet skips alone (no dropout, no late pass, no hold).
+///
+/// Why: a resting source skipped over silence 10 times a second wrote 2,489 INFO lines in 8 h (Tap #62).
+pub const QUIET_EVERY: Duration = Duration::from_secs(60);
+
 /// The counts of one audio loop. Why: one per thread, kept for the life of the process.
 pub struct Counts {
     name: &'static str,
@@ -43,8 +50,12 @@ pub struct Counts {
     logged_us: AtomicU64,
     /// The quiet skips: jumps over silence alone.
     pub quiet: AtomicU64,
-    /// The late passes, jumps and quiet skips at the last log line.
-    logged: Mutex<(u64, u64, u64)>,
+    /// The holds: the reader waited for a writer that went back.
+    pub held: AtomicU64,
+    /// The process clock (µs since `epoch`) of the last line of quiet skips alone.
+    quiet_logged_us: AtomicU64,
+    /// The late passes, jumps, quiet skips and holds at the last log line.
+    logged: Mutex<(u64, u64, u64, u64)>,
     /// The inputs that jumped since the last log line.
     inputs: Mutex<Vec<Jumped>>,
 }
@@ -54,6 +65,7 @@ struct Jumped {
     input: String,
     jumps: u32,
     quiet: u32,
+    held: u32,
     /// The furthest that its writer was ahead of the reader (a late reader or a burst), in ms.
     behind_ms: f64,
     /// The furthest that its writer went back behind the reader (its head was set back), in ms.
@@ -95,7 +107,9 @@ pub fn counter(name: &'static str) -> &'static Counts {
         last_us: AtomicU64::new(0),
         logged_us: AtomicU64::new(0),
         quiet: AtomicU64::new(0),
-        logged: Mutex::new((0, 0, 0)),
+        held: AtomicU64::new(0),
+        quiet_logged_us: AtomicU64::new(0),
+        logged: Mutex::new((0, 0, 0, 0)),
         inputs: Mutex::new(Vec::new()),
     }));
     all.push(c);
@@ -145,18 +159,31 @@ impl Counts {
     /// Why: 1,231 jumps in the log did not tell which of 50 inputs to look at (Tap #62).
     pub fn jump_on(&self, input: &str, ms: f64, quiet: bool) {
         (if quiet { &self.quiet } else { &self.jumps }).fetch_add(1, Ordering::Relaxed);
-        {
-            let mut l = crate::lock(&self.inputs);
-            let i = l.iter().position(|j| j.input == input).unwrap_or_else(|| {
-                l.push(Jumped { input: input.to_string(), jumps: 0, quiet: 0, behind_ms: 0.0, back_ms: 0.0 });
-                l.len() - 1
-            });
-            let j = &mut l[i];
-            *(if quiet { &mut j.quiet } else { &mut j.jumps }) += 1;
-            j.behind_ms = j.behind_ms.max(ms);
-            j.back_ms = j.back_ms.max(-ms);
-        }
+        self.note(input, ms, |j| *(if quiet { &mut j.quiet } else { &mut j.jumps }) += 1);
         self.maybe_log(now_us());
+    }
+
+    /// Counts one hold of the input `input`: its writer went back `back_ms` behind the reader, and the reader waits for
+    /// it. A hold skips nothing and plays nothing twice: it is no live-edge jump, but the log line names it.
+    ///
+    /// Why: before, the reader jumped back and played that audio again, a jump each time (Tap #62).
+    pub fn held_on(&self, input: &str, back_ms: f64) {
+        self.held.fetch_add(1, Ordering::Relaxed);
+        self.note(input, -back_ms.abs(), |j| j.held += 1);
+        self.maybe_log(now_us());
+    }
+
+    /// Notes one event of `input` at distance `ms` in the list of the next log line. It allocates, but only then.
+    fn note(&self, input: &str, ms: f64, count: impl FnOnce(&mut Jumped)) {
+        let mut l = crate::lock(&self.inputs);
+        let i = l.iter().position(|j| j.input == input).unwrap_or_else(|| {
+            l.push(Jumped { input: input.to_string(), jumps: 0, quiet: 0, held: 0, behind_ms: 0.0, back_ms: 0.0 });
+            l.len() - 1
+        });
+        let j = &mut l[i];
+        count(j);
+        j.behind_ms = j.behind_ms.max(ms);
+        j.back_ms = j.back_ms.max(-ms);
     }
 
     /// Gives the inputs that jumped since the last log line, as text, and forgets them. Why: the end of the log line.
@@ -169,6 +196,9 @@ impl Counts {
             }
             if j.quiet > 0 {
                 s += &format!(" {}x in silence", j.quiet);
+            }
+            if j.held > 0 {
+                s += &format!(" held {}x", j.held);
             }
             if j.behind_ms > 0.0 {
                 s += &format!(" up to {:.0} ms behind", j.behind_ms);
@@ -190,22 +220,34 @@ impl Counts {
         if self.logged_us.compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed).is_err() {
             return;
         }
-        let (late, jumps) = (self.late.load(Ordering::Relaxed), self.jumps.load(Ordering::Relaxed));
+        let ld = |a: &AtomicU64| a.load(Ordering::Relaxed);
+        let (late, jumps, quiet, held) = (ld(&self.late), ld(&self.jumps), ld(&self.quiet), ld(&self.held));
         let mut l = crate::lock(&self.logged);
-        let quiet = self.quiet.load(Ordering::Relaxed);
-        let (dl, dj, dq) = (late - l.0, jumps - l.1, quiet - l.2);
-        *l = (late, jumps, quiet);
-        drop(l);
-        let worst = self.worst_us.load(Ordering::Relaxed) as f64 / 1000.0;
-        let inputs = self.take_inputs();
-        if dj == 0 && dl == 0 {
-            // Skips over silence alone: no audio was lost.
+        let (dl, dj, dq, dh) = (late - l.0, jumps - l.1, quiet - l.2, held - l.3);
+        if dj == 0 && dl == 0 && dh == 0 {
+            // Skips over silence alone: no audio was lost. One line a minute at most, with all the skips since.
+            let q = self.quiet_logged_us.load(Ordering::Relaxed);
+            if dq == 0 || (q != 0 && now.saturating_sub(q) < QUIET_EVERY.as_micros() as u64) {
+                return;
+            }
+            self.quiet_logged_us.store(now, Ordering::Relaxed);
+            *l = (late, jumps, quiet, held);
+            drop(l);
+            let inputs = self.take_inputs();
             wbs_log::info("dropouts", &format!("{}: {dq} skip(s) over silence since the last line{inputs}", self.name));
             return;
         }
+        *l = (late, jumps, quiet, held);
+        drop(l);
+        let worst = ld(&self.worst_us) as f64 / 1000.0;
+        let inputs = self.take_inputs();
+        let holds = if dh > 0 { format!(", {dh} hold(s) for a writer that went back") } else { String::new() };
         wbs_log::warn(
             "dropouts",
-            &format!("{}: {dj} dropout(s) (live-edge jumps) and {dl} late pass(es) since the last line; worst gap {worst:.1} ms{inputs}", self.name),
+            &format!(
+                "{}: {dj} dropout(s) (live-edge jumps) and {dl} late pass(es){holds} since the last line; worst gap {worst:.1} ms{inputs}",
+                self.name
+            ),
         );
     }
 }
@@ -259,6 +301,28 @@ mod tests {
         c.jump_on("stn2", 105.4, true);
         assert_eq!((c.jumps.load(Ordering::Relaxed), c.quiet.load(Ordering::Relaxed)), (3, 1), "silence is no dropout");
         assert_eq!(c.take_inputs(), "; MXL67-1 (wbs-flow-master-stereo): 2x up to 113 ms behind its writer went back up to 12 ms; stn2: 1x in silence up to 105 ms behind");
+        assert_eq!(c.take_inputs(), "");
+        c.held_on("MXL67-5 (wbs-network-ams81)", 24.6);
+        assert_eq!((c.jumps.load(Ordering::Relaxed), c.held.load(Ordering::Relaxed)), (3, 1), "a hold is no jump");
+        assert_eq!(c.take_inputs(), "; MXL67-5 (wbs-network-ams81): held 1x its writer went back up to 25 ms");
+    }
+
+    /// Why: skips over silence alone write one line a minute at most; their count is kept for that line (Tap #62).
+    #[test]
+    fn quiet_skips_log_once_a_minute() {
+        let c = counter("test-quiet");
+        c.jump_on("cue1 (wbs-pod-pod16)", 63.0, true);
+        let first = c.quiet_logged_us.load(Ordering::Relaxed);
+        assert_ne!(first, 0, "the first quiet line is written");
+        assert_eq!(*crate::lock(&c.logged), (0, 0, 1, 0));
+        // 10 s later (the next LOG_EVERY): no new quiet line, the skips wait for the minute.
+        c.jump_on("cue1 (wbs-pod-pod16)", 63.0, true);
+        c.maybe_log(first + LOG_EVERY.as_micros() as u64 + 1);
+        assert_eq!(c.quiet_logged_us.load(Ordering::Relaxed), first);
+        assert_eq!(*crate::lock(&c.logged), (0, 0, 1, 0), "the skip waits for the next quiet line");
+        // A minute after the first: one line with both.
+        c.maybe_log(first + QUIET_EVERY.as_micros() as u64 + 1);
+        assert_eq!(*crate::lock(&c.logged), (0, 0, 2, 0));
         assert_eq!(c.take_inputs(), "");
     }
 }

@@ -10,8 +10,8 @@ use std::sync::Arc;
 ///
 /// Why: the router and each other reader take a receiver's audio from the MXL pool (found by the Self-Test,
 /// 2026-12-11: "wbs-rx1 not found"). The receiver writes on the TAI media clock at a running cursor
-/// (`wbs_mxl::ClockedWriter`, the same rule as the NDI receivers). The packets come in bursts. The cursor keeps them
-/// without gaps, and goes back to "now" when it drifts more than 100 ms.
+/// (`wbs_mxl::ClockedWriter::write`). The packets come in bursts. The cursor keeps them without gaps, slews one sample
+/// at a time toward "now", drops a backlog more than 40 ms ahead and never goes back (Tap #62).
 pub(crate) struct Published {
     pub(crate) flow: Arc<wbs_mxl::MxlFlow>,
     channels: usize,
