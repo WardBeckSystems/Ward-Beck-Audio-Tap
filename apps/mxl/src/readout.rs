@@ -19,6 +19,26 @@ pub(crate) struct ExtEntry {
     chans: Arc<Vec<Vec<f32>>>,
 }
 
+/// Asks the writer of the flow in `dir` for its ring when the folder is a listing of an unborn flow of another
+/// process (flow_def.json with `"unborn": true`, no ring.header, no `data`): wbs_mxl `want_remote`, at most one ask
+/// each 2 s for each flow. Any other folder (a born ring, the CBC layout, a grain) asks nothing.
+///
+/// Why: in a split Tap (WBS_PROCESSES=racks, the default on Linux) the engine reads the flows of the other processes
+/// here, for the levels, the PCM and every AES67 transmitter; without the want the flow stayed unborn, its
+/// transmitter sent nothing and its meters stayed empty (Self-Test stages 2-6, 2026-12-18).
+pub(crate) fn want_listed(flow_id: &str, dir: &Path) {
+    if dir.join("ring.header").exists() || dir.join("data").exists() {
+        return;
+    }
+    let unborn = fs::read(dir.join("flow_def.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .is_some_and(|d| d.get("unborn") == Some(&Value::Bool(true)));
+    if unborn {
+        wbs_mxl::want_remote(flow_id);
+    }
+}
+
 impl MxlEngine {
     /// Gives the new audio of one flow since the caller's cursor, as planar little-endian Float32.
     /// - Engine flows: the ring behind the write head.
@@ -139,6 +159,9 @@ impl MxlEngine {
                 .max(1) as usize;
             let mut chans: Vec<Vec<f32>> = Vec::new();
             if let Some(p) = target.get("path").and_then(|v| v.as_str()) {
+                // A read of the levels (and of the PCM, below) is a want: a listed, unborn flow of another process
+                // gets its ring now, and the levels come with its next audio.
+                want_listed(flow_id, Path::new(p));
                 // The CBC continuous layout keeps the samples in `channels`; a Ward-Beck ring of another rack (one
                 // process per rack, docs/PROCESSES.md) in ring.data. Both are planar.
                 let path = [Path::new(p).join("channels"), Path::new(p).join("ring.data")].into_iter().find(|f| is_file(f)).unwrap_or_default();
@@ -153,7 +176,9 @@ impl MxlEngine {
                 }
             }
             let entry = ExtEntry {
-                at: util::now_f64(),
+                // No samples yet (an unborn flow, a ring not readable): kept 1 s, not 5, so the next look soon reads
+                // the ring that the want above makes.
+                at: util::now_f64() - if chans.iter().any(|c| !c.is_empty()) { 0.0 } else { 4.0 },
                 label: target.get("label").cloned().unwrap_or_else(|| json!(flow_id)),
                 sr,
                 nch,

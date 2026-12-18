@@ -543,3 +543,43 @@ fn master_51_channels_and_fold() {
     let (l, r) = fold_51(0.0, 0.0, 0.5, 0.0, 0.5);
     assert!((l - 0.3536).abs() < 1e-3 && (r - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-3);
 }
+
+/// A read of the levels of a listed, unborn flow of another process asks its writer for the ring; a born ring asks
+/// nothing. Why: in a split Tap the PL400 1 cart played into a flow that stayed unborn: its levels were empty and its
+/// AES67 transmitter sent nothing (Self-Test stages 2-6 failed, 2026-12-18).
+#[test]
+fn levels_of_an_unborn_flow_of_another_process_want_its_ring() {
+    static ASKED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    wbs_mxl::provide_remote_birth(|id| ASKED.lock().unwrap().push(id.to_string()));
+    let base = scratch("unborn-levels");
+    let dom = "domain-wbs-dmf-01";
+    // The writer is another process: its flows are not this engine's. A listing (WBS_RINGS_LISTED) has only
+    // flow_def.json with "unborn": true.
+    let other = wbs_mxl::MxlFlow::new(&base, dom, "wbs-other-unborn", "OTHER", 48000, 2, 4800, 256, "generator");
+    let mut def = other.flow_def();
+    def["unborn"] = serde_json::Value::Bool(true);
+    fs::create_dir_all(other.flow_dir()).unwrap();
+    // (A test build may make every ring at once, WBS_RINGS_EAGER / unlocked-clock: take them away again.)
+    for f in ["ring.header", "ring.data"] {
+        let _ = fs::remove_file(Path::new(&other.flow_dir()).join(f));
+    }
+    fs::write(Path::new(&other.flow_dir()).join("flow_def.json"), serde_json::to_vec(&def).unwrap()).unwrap();
+    // A born ring of another process: read as it is, no ask.
+    let born = wbs_mxl::MxlFlow::new(&base, dom, "wbs-other-born", "BORN", 48000, 2, 4800, 256, "generator");
+    born.birth();
+    let e = MxlEngine::with_base(dom, &base);
+    assert!(e.flow("wbs-other-unborn").is_none() && e.flow("wbs-other-born").is_none(), "flows of another process");
+    let lv = e.get_flow_levels("wbs-other-unborn");
+    assert!(lv["peak_db"].as_array().unwrap().iter().all(|v| v.as_f64() <= Some(-120.0)), "no ring yet: no levels ({lv})");
+    e.get_flow_levels("wbs-other-born");
+    let t = std::time::Instant::now();
+    while !ASKED.lock().unwrap().iter().any(|x| x == "wbs-other-unborn") && t.elapsed().as_secs() < 5 {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    let asked = ASKED.lock().unwrap().clone();
+    assert!(asked.iter().any(|x| x == "wbs-other-unborn"), "the levels asked the writer for the ring: {asked:?}");
+    assert!(!asked.iter().any(|x| x == "wbs-other-born"), "a born ring is not asked for: {asked:?}");
+    e.stop();
+    let _ = fs::remove_dir_all(&base);
+}
