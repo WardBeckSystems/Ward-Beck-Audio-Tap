@@ -1,7 +1,9 @@
 [Unit]
 Description=Ward-Beck Audio Tap - Virtual Audio Patchbay & VU Bridge Daemon
 After=pipewire.service pulseaudio.service
-BindsTo=pipewire.service
+# Either sound server (Tap #71): Wants=, not BindsTo=pipewire.service, which stopped the Tap on PulseAudio-only systems.
+# A missing unit is no error here; with no sound server at all the Tap still starts and says NO SOUND (GET /api/sound).
+Wants=pipewire.service pulseaudio.service
 # At most 5 starts in 60 s, then systemd gives up (a Tap that cannot start does not loop for ever).
 StartLimitIntervalSec=60
 StartLimitBurst=5
