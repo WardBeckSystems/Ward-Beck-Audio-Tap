@@ -145,7 +145,8 @@ fn futex_wait(_w: &AtomicU32, _seen: u32, timeout: Duration) {
     std::thread::sleep(timeout);
 }
 
-#[cfg(test)]
+// Linux only: CommitWatch::open gives None on other systems, and the count uses getrusage(RUSAGE_THREAD) (Tap #56).
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
     use std::time::Instant;

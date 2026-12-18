@@ -61,7 +61,8 @@ jobs:
     needs: site
     if: ${{ !cancelled() }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    # macOS builds twice (arm64 + x86_64) after the tests: from a cold cache that took more than 60 min (Tap #56).
+    timeout-minutes: ${{ matrix.name == 'macos-universal' && 100 || 60 }}
     strategy:
       fail-fast: false
       matrix:
@@ -119,7 +120,8 @@ jobs:
         # The suite was written against Linux; on Windows / macOS its results are kept but
         # do not fail the build until those platforms have their own audio back ends.
         continue-on-error: ${{ runner.os != 'Linux' }}
-        run: cargo test --release 2>&1 | tee test-output.txt
+        # macOS: tested for the arm64 target, so that its build below reuses what the tests compiled (Tap #56).
+        run: cargo test --release ${{ matrix.name == 'macos-universal' && '--target aarch64-apple-darwin' || '' }} 2>&1 | tee test-output.txt
 
       - name: Build
         run: |
@@ -430,6 +432,8 @@ jobs:
           for f in plain/*; do
             n=$(basename "$f"); rm -rf work/*
             case "$n" in
+              # A re-run downloads this job's own package-site from the attempt before: never package a package.
+              *-site.tar.gz|*-site.zip) continue ;;
               *.tar.gz)
                 b=${n%.tar.gz}
                 tar -C work -xzf "$f" && cp -r site "work/$b/site"
