@@ -453,13 +453,15 @@ jobs:
 
   publish:
     needs: [build, linux, package-site, system-audio, e2e-audio]
-    # A v* release needs every build. The nightly ships whatever built, so a macOS runner
-    # shortage (GitHub capacity) does not hold back Linux and Windows. Neither goes out when an audio test failed
-    # or did not run (Tap #55).
+    # A v* release and the nightly both need every build leg and the -site packages: a run with one missing does not
+    # publish, so the nightly before it stays in place whole (Tap #67; before, a failed ARM64 leg or site job
+    # published a nightly without the ARM64 binary and without the -site downloads its notes linked). Neither goes out
+    # when an audio test failed or did not run (Tap #55).
     if: >-
       ${{ !cancelled() && github.event_name == 'push' && needs.linux.result == 'success' &&
+      needs.build.result == 'success' && needs.package-site.result == 'success' &&
       needs.system-audio.result == 'success' && needs.e2e-audio.result == 'success' &&
-      (github.ref == 'refs/heads/main' || (startsWith(github.ref, 'refs/tags/v') && needs.build.result == 'success')) }}
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -500,15 +502,28 @@ jobs:
           fi
           bash .github/scripts/size-gate.sh "${args[@]}" assets last.json
       - name: Release notes
+        # Written from the files in assets/ (what this run attaches): a row, a link and ARM64 only when they are there.
         run: |
           base="https://github.com/$REPO/releases"
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then dl="$base/latest/download"; else dl="$base/download/nightly"; fi
+          link() { if [ -f "assets/$1" ]; then echo "[$1]($dl/$1)"; else echo "not in this build"; fi; }
+          row() { # row <system> <package base> <ext> <install>
+            [ -f "assets/$2.$3" ] || [ -f "assets/$2-site.$3" ] || return 0
+            echo "| $1 | $(link "$2.$3") | $(link "$2-site.$3") | $4 |"
+          }
+          lin="x86_64"
+          if [ -f assets/ward-beck-audio-tap-linux.tar.gz ] && tar -tzf assets/ward-beck-audio-tap-linux.tar.gz | grep -q '/ward-beck-audio-tap-arm64$'; then
+            lin="x86_64 and ARM64 / Raspberry Pi 4-5"
+          fi
+          linux_row=$(row "Linux ($lin; PipeWire or PulseAudio)" ward-beck-audio-tap-linux tar.gz '`bash install.sh`')
+          preview_rows=$(row "Windows 10/11 x64" ward-beck-audio-tap-windows zip 'right-click `install.ps1` > Run with PowerShell'
+            row "macOS 14.2+ (Apple silicon and Intel)" ward-beck-audio-tap-macos zip '`bash install.sh`')
           cat > notes.md <<EOF
           ## Downloads
 
           | System | Tap only | With the XTM (works offline) | Install |
           |---|---|---|---|
-          | Linux (x86_64 and ARM64 / Raspberry Pi 4-5; PipeWire or PulseAudio) | [ward-beck-audio-tap-linux.tar.gz]($dl/ward-beck-audio-tap-linux.tar.gz) | [ward-beck-audio-tap-linux-site.tar.gz]($dl/ward-beck-audio-tap-linux-site.tar.gz) | \`bash install.sh\` |
+          $linux_row
 
           Then \`bash kit-test.sh\`: the IP Plant Kit test, from install to a working plant (\`--check\` for the self-test).
 
@@ -520,8 +535,7 @@ jobs:
 
           | System | Tap only | With the XTM (works offline) | Install |
           |---|---|---|---|
-          | Windows 10/11 x64 | [ward-beck-audio-tap-windows.zip]($dl/ward-beck-audio-tap-windows.zip) | [ward-beck-audio-tap-windows-site.zip]($dl/ward-beck-audio-tap-windows-site.zip) | right-click \`install.ps1\` > Run with PowerShell |
-          | macOS 14.2+ (Apple silicon and Intel) | [ward-beck-audio-tap-macos.zip]($dl/ward-beck-audio-tap-macos.zip) | [ward-beck-audio-tap-macos-site.zip]($dl/ward-beck-audio-tap-macos-site.zip) | \`bash install.sh\` |
+          $preview_rows
 
           Setup manual (pictures, what to expect on each system): open \`manual/index.html\` in the download,
           or read it at https://github.com/$REPO/tree/main/docs/manual.
