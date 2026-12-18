@@ -39,9 +39,59 @@ pub(crate) fn want_listed(flow_id: &str, dir: &Path) {
     }
 }
 
+/// A map of the ring of another process's flow (wbs_mxl `RingMap`), with its folder and the times it was last checked
+/// and last read.
+///
+/// Why: Tap #82: the levels and the PCM of such a flow come from its ring at the live edge, not from a copy.
+pub(crate) struct RingEntry {
+    map: Arc<wbs_mxl::RingMap>,
+    dir: std::path::PathBuf,
+    checked: f64,
+    used: f64,
+}
+
+/// The time after which a map is checked against its folder again (a ring made again, a ring removed).
+/// Why: a stat of two files each 1 s, not at each read (an AES67 transmitter reads each 1 ms).
+const RING_CHECK_S: f64 = 1.0;
+/// The time after which a map that nobody read is let go (its lock too). Why: a page that left must not hold the ring
+/// from the sweep (sweep.rs).
+const RING_IDLE_S: f64 = 10.0;
+
 impl MxlEngine {
+    /// Gives the map of the ring of `flow_id` when another process of this Tap writes it and it is born (a Ward-Beck
+    /// ring: ring.header + ring.data); None for an engine flow, an unborn listing, the CBC layout, a grain.
+    ///
+    /// Why: Tap #82: the readouts of such a flow read its writer's commits at once. A map is kept while it is read
+    /// (RING_IDLE_S), checked against its folder each RING_CHECK_S.
+    pub(crate) fn ext_ring(&self, flow_id: &str) -> Option<Arc<wbs_mxl::RingMap>> {
+        let now = util::now_f64();
+        {
+            let mut rings = self.inner.ext_rings.lock().unwrap();
+            if let Some(e) = rings.get_mut(flow_id) {
+                if now - e.checked < RING_CHECK_S || e.map.current(&e.dir) {
+                    if now - e.checked >= RING_CHECK_S {
+                        e.checked = now;
+                    }
+                    e.used = now;
+                    return Some(e.map.clone());
+                }
+                rings.remove(flow_id);
+            }
+        }
+        let f = self.external_flow(flow_id)?;
+        if !f.is_native() {
+            return None;
+        }
+        let map = Arc::new(wbs_mxl::RingMap::open(&f.dir)?);
+        let mut rings = self.inner.ext_rings.lock().unwrap();
+        rings.retain(|_, e| now - e.used < RING_IDLE_S);
+        rings.insert(flow_id.to_string(), RingEntry { map: map.clone(), dir: f.dir, checked: now, used: now });
+        Some(map)
+    }
+
     /// Gives the new audio of one flow since the caller's cursor, as planar little-endian Float32.
     /// - Engine flows: the ring behind the write head.
+    /// - Flows of another process of this Tap (a split Tap): their ring behind its head, mapped (`ext_ring`).
     /// - Test Signals grains: they play on a wall clock (the cursor is an absolute frame count).
     ///
     /// When `since` is below 0, it starts at "now" with no frames. It gives 256 … 48000 frames at most.
@@ -72,6 +122,27 @@ impl MxlEngine {
                 }
             }
             return Some(PcmChunk { payload: out, cursor: w, channels: nch, sample_rate: f.sample_rate, frames: avail as usize });
+        }
+
+        // A flow of another process: its ring at the live edge, with the ring position as the cursor (as above).
+        if let Some(m) = self.ext_ring(flow_id) {
+            let l = m.buffer_length as i64;
+            let w = m.head() as i64;
+            let nch = m.channel_count;
+            if since < 0 {
+                return Some(PcmChunk { payload: Vec::new(), cursor: w, channels: nch, sample_rate: m.sample_rate, frames: 0 });
+            }
+            let mut since = since.rem_euclid(l);
+            let mut avail = (w - since).rem_euclid(l);
+            if avail > max_frames as i64 {
+                since = (w - max_frames as i64).rem_euclid(l);
+                avail = max_frames as i64;
+            }
+            let mut out = Vec::with_capacity(nch * avail as usize * 4);
+            for c in 0..nch {
+                m.read_raw(c, since as usize, avail as usize, &mut out);
+            }
+            return Some(PcmChunk { payload: out, cursor: w, channels: nch, sample_rate: m.sample_rate, frames: avail as usize });
         }
 
         self.get_flow_levels(flow_id); // This fills or refreshes the grain cache.
@@ -117,6 +188,7 @@ impl MxlEngine {
 
     /// Gives the peak and the RMS (dBFS) of each channel of one MXL flow.
     /// - Engine flows: the values of their meter.
+    /// - Flows of another process of this Tap: the last 100 ms before the head of their ring, read now (`ext_ring`).
     /// - External flows (Test Signals grains): a 100 ms window that moves through the flow's channels in real time.
     ///
     /// Why: the meters show the level of every flow, from all writers.
@@ -129,6 +201,24 @@ impl MxlEngine {
                 "flow_id": flow_id,
                 "label": f.label,
                 "channel_count": f.channel_count,
+                "peak_db": peak.iter().map(|&v| f64v(to_db(v))).collect::<Vec<_>>(),
+                "rms_db": rms.iter().map(|&v| f64v(to_db(v))).collect::<Vec<_>>(),
+            });
+        }
+
+        // A flow of another process: the last 100 ms before its head, read now (Tap #82).
+        if let Some(m) = self.ext_ring(flow_id) {
+            // A writer that stopped (no commit for 1 s) is silent, not its last 100 ms for ever.
+            let (peak, rms) = if current_tai_ns().saturating_sub(m.tai_ns()) > 1_000_000_000 {
+                (vec![0.0; m.channel_count], vec![0.0; m.channel_count])
+            } else {
+                m.levels((m.sample_rate / 10).max(1) as usize)
+            };
+            let label = self.external_flow(flow_id).map(|f| f.label).unwrap_or_else(|| flow_id.to_string());
+            return json!({
+                "flow_id": flow_id,
+                "label": label,
+                "channel_count": m.channel_count,
                 "peak_db": peak.iter().map(|&v| f64v(to_db(v))).collect::<Vec<_>>(),
                 "rms_db": rms.iter().map(|&v| f64v(to_db(v))).collect::<Vec<_>>(),
             });

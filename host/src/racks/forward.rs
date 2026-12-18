@@ -420,6 +420,85 @@ fn birth_lane() -> &'static SyncSender<(String, Option<String>)> {
     })
 }
 
+/// The birth asks since the start: the asks, and for each flow its count, its asks in the current 2 s window (with
+/// the window's start), and the processes that asked; the most asks of one flow in one 2 s window, and that flow.
+/// Why: Tap #82: a flow asked for its ring again and again (thousands in one Self-Test) shows here.
+#[derive(Default)]
+struct BirthTally {
+    asks: u64,
+    flows: std::collections::HashMap<String, FlowAsks>,
+    worst: (u64, String),
+    logged: Option<std::time::Instant>,
+}
+
+/// The asks of one flow. Why: see `BirthTally`.
+#[derive(Default)]
+struct FlowAsks {
+    count: u64,
+    window: Option<(std::time::Instant, u64)>,
+    from: std::collections::BTreeSet<String>,
+}
+
+/// The window of the ask rate. Why: each reader asks at most once each 2 s (wbs_mxl `want_remote`); the goal of #82 is
+/// one ask for each flow in it, across every process.
+const BIRTH_WINDOW: Duration = Duration::from_secs(2);
+/// The time between two tally lines. Why: one line a minute at the most, and only while asks come.
+const BIRTH_TALLY: Duration = Duration::from_secs(60);
+
+/// The birth tally of this supervisor. Why: see `BirthTally`.
+fn birth_tally() -> std::sync::MutexGuard<'static, BirthTally> {
+    static T: OnceLock<std::sync::Mutex<BirthTally>> = OnceLock::new();
+    T.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Counts one ask for `flow` from the process `from`; logs the tally at most once a minute while asks come.
+///
+/// Why: Tap #82: the line (and GET /api/processes `births`) names a flow asked more than once in 2 s, by many
+/// processes at once or because it never gets its ring.
+fn tally_birth_ask(flow: &str, from: Option<&str>) {
+    let now = std::time::Instant::now();
+    let mut t = birth_tally();
+    t.asks += 1;
+    if t.flows.len() < 4096 || t.flows.contains_key(flow) {
+        let f = t.flows.entry(flow.to_string()).or_default();
+        f.count += 1;
+        f.from.insert(from.unwrap_or("?").to_string());
+        let n = match f.window {
+            Some((at, n)) if now.duration_since(at) < BIRTH_WINDOW => n + 1,
+            _ => 1,
+        };
+        f.window = Some((if n == 1 { now } else { f.window.map_or(now, |w| w.0) }, n));
+        if n > t.worst.0 {
+            t.worst = (n, flow.to_string());
+        }
+    }
+    if t.logged.is_some_and(|at| now.duration_since(at) < BIRTH_TALLY) {
+        return;
+    }
+    t.logged = Some(now);
+    let line = birth_line(&t);
+    drop(t);
+    wbs_log::info("processes", &line);
+}
+
+/// Gives the tally line: the asks, the flows, the most asked flow with its askers, and the worst 2 s window.
+fn birth_line(t: &BirthTally) -> String {
+    let top = t.flows.iter().max_by_key(|(_, f)| f.count);
+    let top = top.map_or(String::new(), |(id, f)| {
+        format!("; most: {id} ×{} (from {})", f.count, f.from.iter().map(String::as_str).collect::<Vec<_>>().join(", "))
+    });
+    format!("birth asks since start: {} for {} flows{top}; most in 2 s: {} ×{}", t.asks, t.flows.len(), t.worst.1, t.worst.0)
+}
+
+/// Gives the birth tally for GET /api/processes: {asks, flows, most_in_2s, most_in_2s_flow, top: [[flow, asks] …10]}.
+fn births_json() -> serde_json::Value {
+    let t = birth_tally();
+    let mut top: Vec<(&String, u64)> = t.flows.iter().map(|(k, f)| (k, f.count)).collect();
+    top.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    top.truncate(10);
+    serde_json::json!({"asks": t.asks, "flows": t.flows.len(), "most_in_2s": t.worst.0, "most_in_2s_flow": t.worst.1, "top": top})
+}
+
 /// Queues the search for the writer of `flow` on the birth lane and answers at once: {queued: true}, or {queued:
 /// false} when the lane is full (the reader asks again in 2 s).
 ///
@@ -429,6 +508,20 @@ fn birth_lane() -> &'static SyncSender<(String, Option<String>)> {
 fn queue_birth(flow: String, from: Option<String>) -> serde_json::Value {
     if flow.is_empty() {
         return serde_json::json!({"queued": false});
+    }
+    tally_birth_ask(&flow, from.as_deref());
+    // One search for each flow each 2 s, whatever the number of processes that read it (#82): each reader asks at
+    // most once each 2 s, and a search asks every process.
+    {
+        static LAST: OnceLock<std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>> = OnceLock::new();
+        let mut last = LAST.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+        if last.get(&flow).is_some_and(|t| t.elapsed() < BIRTH_WINDOW) {
+            return serde_json::json!({"queued": true});
+        }
+        if last.len() > 4096 {
+            last.clear();
+        }
+        last.insert(flow.clone(), std::time::Instant::now());
     }
     {
         let mut f = births_in_flight().lock().unwrap_or_else(|e| e.into_inner());
@@ -560,5 +653,5 @@ pub fn processes() -> serde_json::Value {
             })
         })
         .collect();
-    serde_json::json!({"mode": "racks", "supervisor": sup, "racks": racks, "roll": super::roll::json()})
+    serde_json::json!({"mode": "racks", "supervisor": sup, "racks": racks, "roll": super::roll::json(), "births": births_json()})
 }

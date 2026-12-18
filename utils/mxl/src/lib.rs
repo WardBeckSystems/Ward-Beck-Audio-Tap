@@ -18,6 +18,7 @@
 //! - clocked.rs: `ClockedWriter`, a running cursor on the TAI media clock for the receivers (AES67, NDI), with slips.
 //! - multichannel.rs: the planar writer and the ring snapshot for channels 3 and up.
 //! - ext.rs: `ExtFlow`, a flow that another writer owns.
+//! - ringmap.rs: `RingMap`, a reader's own map of a ring of another process, read at the live edge (Tap #82).
 //! - home.rs: the home domain (`engine()`), the flow finder (`Locate`) and the registered flows.
 //! - header.rs: the 64-byte ring header and the 2064-byte MXL data header.
 //! - ids.rs: the Ward-Beck Test Signal UUIDs.
@@ -36,6 +37,7 @@ mod helpers;
 mod home;
 mod ids;
 mod multichannel;
+mod ringmap;
 mod sweep;
 mod view;
 #[cfg(test)]
@@ -50,6 +52,7 @@ pub use helpers::*;
 pub use home::*;
 pub use ids::*;
 pub use multichannel::SNAPSHOT_WINDOW;
+pub use ringmap::RingMap;
 pub use sweep::{sweep_idle_flows, sweep_idle_from_env, sweep_line, Swept, SWEEP_EVERY, SWEEP_IDLE};
 pub use wake::*;
 

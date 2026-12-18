@@ -583,3 +583,67 @@ fn levels_of_an_unborn_flow_of_another_process_want_its_ring() {
     e.stop();
     let _ = fs::remove_dir_all(&base);
 }
+
+/// A level change in a flow that another process writes shows through the engine within 100 ms: its levels and its
+/// PCM read the writer's ring at the live edge (wbs_mxl RingMap). Why: Tap #82: the engine read such a flow from a copy
+/// of the whole ring kept up to 5 s, so its meters and its AES67 transmitter could be 5 s late. The writer here is a
+/// flow that is not the engine's (as a flow of another process is): the engine reads it by its folder only.
+#[test]
+fn a_level_change_of_another_process_shows_within_100_ms() {
+    use std::sync::atomic::{AtomicBool, AtomicU32};
+    let base = scratch("live-edge");
+    let dom = "domain-wbs-dmf-01";
+    let w = Arc::new(wbs_mxl::MxlFlow::new(&base, dom, "wbs-other-live", "OTHER", 48000, 2, 480_000, 256, "generator"));
+    w.set_clock_locked(false);
+    w.birth();
+    let level = Arc::new(AtomicU32::new(0.1f32.to_bits()));
+    let stop = Arc::new(AtomicBool::new(false));
+    // The writer: 5 ms blocks at their real pace.
+    let writer = {
+        let (w, level, stop) = (w.clone(), level.clone(), stop.clone());
+        std::thread::spawn(move || {
+            while !stop.load(Ordering::Acquire) {
+                let v = f32::from_bits(level.load(Ordering::Acquire)) as f64;
+                wbs_mxl::write_planar(&w, &[vec![v; 240], vec![-v; 240]]);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        })
+    };
+    let e = MxlEngine::with_base(dom, &base);
+    assert!(e.flow("wbs-other-live").is_none(), "a flow of another process");
+    let peak = |e: &MxlEngine| e.get_flow_levels("wbs-other-live")["peak_db"][0].as_f64().unwrap_or(-120.0);
+    let t = std::time::Instant::now();
+    while (peak(&e) - -20.0).abs() > 0.1 && t.elapsed().as_secs() < 5 {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!((peak(&e) - -20.0).abs() <= 0.1, "the first level is read ({})", peak(&e));
+    let cursor = e.get_flow_pcm("wbs-other-live", -1, 9600).unwrap().cursor;
+    // The change: -20 dBFS → -6.02 dBFS.
+    level.store(0.5f32.to_bits(), Ordering::Release);
+    let t = std::time::Instant::now();
+    let (mut seen_level, mut seen_pcm) = (None, None);
+    while (seen_level.is_none() || seen_pcm.is_none()) && t.elapsed().as_millis() < 1000 {
+        if seen_level.is_none() && (peak(&e) - -6.02).abs() <= 0.1 {
+            seen_level = Some(t.elapsed());
+        }
+        if seen_pcm.is_none() {
+            let c = e.get_flow_pcm("wbs-other-live", cursor, 48000).unwrap();
+            let n = c.frames;
+            let last = (n > 0).then(|| f32::from_le_bytes(c.payload[(n - 1) * 4..n * 4].try_into().unwrap()));
+            if last == Some(0.5) {
+                seen_pcm = Some(t.elapsed());
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    stop.store(true, Ordering::Release);
+    writer.join().unwrap();
+    println!("level change seen: levels after {seen_level:?}, PCM after {seen_pcm:?}");
+    assert!(seen_level.is_some_and(|d| d.as_millis() < 100), "the levels show the change within 100 ms: {seen_level:?}");
+    assert!(seen_pcm.is_some_and(|d| d.as_millis() < 100), "the PCM carries the change within 100 ms: {seen_pcm:?}");
+    // A writer that stopped is silent after 1 s, not its last level for ever.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    assert!(peak(&e) <= -120.0, "a stopped writer reads silent ({})", peak(&e));
+    e.stop();
+    let _ = fs::remove_dir_all(&base);
+}

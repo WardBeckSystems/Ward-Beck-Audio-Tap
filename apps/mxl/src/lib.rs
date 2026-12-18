@@ -92,6 +92,7 @@ struct Inner {
     active_source: Mutex<String>,
     lock_fds: Mutex<Vec<File>>,
     ext_cache: Mutex<HashMap<String, ExtEntry>>,
+    ext_rings: Mutex<HashMap<String, readout::RingEntry>>,
     ext_flows: Mutex<HashMap<String, (f64, ExtFlow)>>,
     multi: multichannel::Generators,
 }
@@ -232,6 +233,7 @@ impl MxlEngine {
                 active_source: Mutex::new(DEFAULT_SOURCE.to_string()),
                 lock_fds: Mutex::new(Vec::new()),
                 ext_cache: Mutex::new(HashMap::new()),
+                ext_rings: Mutex::new(HashMap::new()),
                 ext_flows: Mutex::new(HashMap::new()),
                 multi: multichannel::Generators::new(),
             }),
