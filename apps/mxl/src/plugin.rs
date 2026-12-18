@@ -246,6 +246,25 @@ impl Plugin for Mxl {
     /// Follows the transmit switch of the install profile and TEST MODE. Why: the synths must stop when either goes
     /// off.
     fn start(&self) {
+        // The sweep of idle flows (Tap #79): at start and each hour, the rings that no writer touched for a day and
+        // that no process holds leave /dev/shm. Only the engine process has this plugin, so one sweep per Tap.
+        if let Some(idle) = wbs_mxl::sweep_idle_from_env() {
+            let _ = std::thread::Builder::new().name("mxl-sweep".into()).spawn(move || {
+                let stop = wbs_common::shutdown_flag();
+                loop {
+                    let base = engine().shm_base_dir();
+                    let s = wbs_mxl::sweep_idle_flows(std::path::Path::new(&base), idle);
+                    wbs_log::info("mxl", &wbs_mxl::sweep_line(&s, idle));
+                    let next = std::time::Instant::now() + wbs_mxl::SWEEP_EVERY;
+                    while std::time::Instant::now() < next {
+                        if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                            return;
+                        }
+                        std::thread::sleep(std::time::Duration::from_secs(5));
+                    }
+                }
+            });
+        }
         // The install profile switches transmit, or the user switches TEST MODE: the arpeggio, the Bit Spitters and
         // the batch stop, or play again as they were.
         wbs_common::profile::on_change(|old, new| {

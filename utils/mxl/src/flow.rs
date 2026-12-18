@@ -25,6 +25,8 @@ pub struct Maps {
 pub enum MapHold {
     Mut(MmapMut),
     Ro(Mmap),
+    /// The shared lock on ring.header while the maps live. Why: the sweep never removes a held flow (sweep.rs).
+    Lock(File),
 }
 
 // The maps are shared memory. The code uses them through raw pointers. Access from many threads follows the
@@ -290,6 +292,9 @@ impl MxlFlow {
     /// Why: `birth` and `ensure_open` make the files. The files are written so that a live map never gets SIGBUS.
     #[doc(hidden)]
     pub fn init_files(&self) -> std::io::Result<Maps> {
+        // Step 0: hold ring.header (made when new) for as long as the maps live. Why: the sweep of idle flows
+        // (sweep.rs) never removes a flow that a writer or a reader holds.
+        let lock = sweep::hold_new(Path::new(&self.header_path));
         fs::create_dir_all(&self.flow_dir)?;
         // Step 1: flow_def.json.
         let mut def = self.flow_def();
@@ -339,13 +344,10 @@ impl MxlFlow {
         let hr = unsafe { memmap2::MmapOptions::new().len(HEADER_SIZE).map(&frh)? };
         let frd = File::open(&self.data_path)?;
         let dr = unsafe { memmap2::MmapOptions::new().len(self.data_size).map(&frd)? };
-        Ok(Maps {
-            hdr_w: hw.as_mut_ptr(),
-            data_w: dw.as_mut_ptr(),
-            hdr_r: hr.as_ptr(),
-            data_r: dr.as_ptr(),
-            _hold: vec![MapHold::Mut(hw), MapHold::Mut(dw), MapHold::Ro(hr), MapHold::Ro(dr)],
-        })
+        let (hw_p, dw_p, hr_p, dr_p) = (hw.as_mut_ptr(), dw.as_mut_ptr(), hr.as_ptr(), dr.as_ptr());
+        let mut hold = vec![MapHold::Mut(hw), MapHold::Mut(dw), MapHold::Ro(hr), MapHold::Ro(dr)];
+        hold.extend(lock.map(MapHold::Lock));
+        Ok(Maps { hdr_w: hw_p, data_w: dw_p, hdr_r: hr_p, data_r: dr_p, _hold: hold })
     }
 
     /// Gives the ring's pages back to the system's shared memory while the Tap sleeps (wbs_common::demand).
@@ -357,7 +359,7 @@ impl MxlFlow {
         #[cfg(target_os = "linux")]
         {
             let maps = self.maps.read().unwrap();
-            if maps._hold.len() != 4 {
+            if maps._hold.len() < 4 {
                 return;
             }
             for p in [maps.data_w as *const u8, maps.data_r] {

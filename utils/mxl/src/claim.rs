@@ -78,6 +78,13 @@ pub(crate) fn owner(def_path: &str) -> Option<Writer> {
     w.bars(&Writer::me()?).then_some(w)
 }
 
+/// Tells if the writer named in the flow_def.json at `def_path` still runs (any Tap, this one too). False with no
+/// file, no `writer` in it, or a writer that ended. Why: a running writer maps its ring, so the sweep keeps the flow
+/// (sweep.rs), also when it writes nothing and holds no lock (a Tap older than the lock).
+pub(crate) fn writer_runs(def_path: &Path) -> bool {
+    read_json_file(def_path).and_then(|d| Writer::of(&d)).is_some_and(|w| start_of(w.pid) == Some(w.start))
+}
+
 /// The time between two questions of a refused flow. Why: the audio threads ask at each write.
 const ASK_AGAIN_NS: u64 = 1_000_000_000;
 

@@ -22,6 +22,7 @@
 //! - header.rs: the 64-byte ring header and the 2064-byte MXL data header.
 //! - ids.rs: the Ward-Beck Test Signal UUIDs.
 //! - helpers.rs: the helpers that copy the Python engine's numbers and files.
+//! - sweep.rs: the sweep of idle flows: a flow no writer touched for a day and no process holds goes (Tap #79).
 //! - wake.rs: the commit wake: the writer wakes the readers that wait for its next commit (Tap #30).
 #![allow(clippy::too_many_arguments)]
 
@@ -35,6 +36,7 @@ mod helpers;
 mod home;
 mod ids;
 mod multichannel;
+mod sweep;
 mod view;
 #[cfg(test)]
 mod dropout_tests;
@@ -48,6 +50,7 @@ pub use helpers::*;
 pub use home::*;
 pub use ids::*;
 pub use multichannel::SNAPSHOT_WINDOW;
+pub use sweep::{sweep_idle_flows, sweep_idle_from_env, sweep_line, Swept, SWEEP_EVERY, SWEEP_IDLE};
 pub use wake::*;
 
 use memmap2::{Mmap, MmapMut};

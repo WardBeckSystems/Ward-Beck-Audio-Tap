@@ -65,6 +65,9 @@ fn futex_wake(_w: &AtomicU32) {}
 /// the same for a ring of this process and a ring of another process.
 pub struct CommitWatch {
     map: MmapMut,
+    /// The shared lock on ring.header while the watch lives. Why: the sweep never removes a ring that a reader
+    /// holds (sweep.rs, Tap #79).
+    _lock: File,
 }
 
 impl CommitWatch {
@@ -76,13 +79,13 @@ impl CommitWatch {
         if !cfg!(target_os = "linux") {
             return None;
         }
-        let f = OpenOptions::new().read(true).write(true).open(header).ok()?;
+        let f = sweep::hold(OpenOptions::new().read(true).write(true).open(header).ok()?, header)?;
         if f.metadata().ok()?.len() < HEADER_SIZE as u64 {
             return None;
         }
         // SAFETY: a shared map of a ring.header; the writer changes it only through the atomic words and the head.
         let map = unsafe { memmap2::MmapOptions::new().len(HEADER_SIZE).map_mut(&f).ok()? };
-        (unpack_header(&map).magic == HEADER_MAGIC).then_some(CommitWatch { map })
+        (unpack_header(&map).magic == HEADER_MAGIC).then_some(CommitWatch { map, _lock: f })
     }
 
     /// Gives the commit counter now. Read it before the head: a commit after it then ends the next wait at once.
