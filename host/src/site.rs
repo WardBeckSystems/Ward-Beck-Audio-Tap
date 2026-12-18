@@ -39,6 +39,12 @@ fn is_locale(seg: &str) -> bool {
         && parts.all(|p| (2..=4).contains(&p.len()) && p.chars().all(|c| c.is_ascii_alphanumeric()))
 }
 
+/// The header that marks each page the Tap serves: `Server-Timing: wbs-tap` (XTM src/core/tap-base.ts TAP_MARK).
+///
+/// Why: a Tap on a port that is not 8467 (a test Tap with WBS_PORT on a free port) must still be the page's own Tap.
+/// The page reads the mark from its navigation entry when it loads, and then calls only its own origin (XTM #183).
+pub const TAP_MARK: (&str, &str) = ("Server-Timing", "wbs-tap");
+
 /// Gives the time that a browser can keep a site file. The hashed `assets/*` is kept for a year. The browser asks
 /// again each time for all other files (index.html, *.html, sw.js, manifest.json …).
 ///
@@ -72,7 +78,13 @@ pub fn site_file(dir: &std::path::Path, path: &str) -> Reply {
         .or_else(|| (!rel.rsplit('/').next().unwrap_or("").contains('.')).then(|| "index.html".to_string()).filter(|r| dir.join(r).is_file()));
     let Some(rel) = rel else { return Reply::Empty(404) };
     match std::fs::read(dir.join(&rel)) {
-        Ok(body) => Reply::Raw(200, vec![("Content-Type".into(), mime(&rel).into()), ("Cache-Control".into(), cache_control(&rel).into())], body),
+        Ok(body) => {
+            let mut h = vec![("Content-Type".into(), mime(&rel).into()), ("Cache-Control".into(), cache_control(&rel).into())];
+            if rel.ends_with(".html") {
+                h.push((TAP_MARK.0.into(), TAP_MARK.1.into()));
+            }
+            Reply::Raw(200, h, body)
+        }
         Err(_) => Reply::Empty(404),
     }
 }
@@ -113,6 +125,13 @@ mod tests {
             assert_eq!((s, ct.as_str(), cc.as_str()), (200, "text/javascript; charset=utf-8", "public, max-age=31536000, immutable"), "{p}");
         }
         assert_eq!(served(&d, "/sw.js").2, "no-cache");
+        // Each page carries the Tap mark (XTM #183); a script does not.
+        let mark = |p: &str| match site_file(&d, p) {
+            Reply::Raw(_, h, _) => h.iter().any(|(n, v)| n == TAP_MARK.0 && v == TAP_MARK.1),
+            _ => false,
+        };
+        assert!(mark("/") && mark("/fr-CA/routing"), "pages carry Server-Timing: wbs-tap");
+        assert!(!mark("/sw.js"), "scripts carry no mark");
         assert_eq!(served(&d, "/assets/x.js").0, 404, "a missing file with an extension is missing, not the page");
         assert_eq!(served(&d, "/../etc/passwd").0, 404);
         assert_eq!(served(&d, "/fr-CA/nothing.css").0, 404);
