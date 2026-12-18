@@ -123,6 +123,9 @@ impl Req {
 pub struct Conn {
     pub stream: TcpStream,
     pub buf: Vec<u8>,
+    /// The number of answers `respond` began on this connection. Why: after a panic in a route the worker answers
+    /// 500 only when the route had not begun its own answer (Tap #75).
+    answers: usize,
 }
 
 /// Gives the end of the request head (after the blank line), if the buffer holds it. Why: next_request parses up to it.
@@ -135,7 +138,7 @@ impl Conn {
     fn new(stream: TcpStream) -> Conn {
         let _ = stream.set_nodelay(true);
         let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
-        Conn { stream, buf: Vec::new() }
+        Conn { stream, buf: Vec::new(), answers: 0 }
     }
 
     /// Reads up to 8 KiB more into the buffer. Gives 0 when the client closed. Why: the parse functions read through it.
@@ -276,6 +279,7 @@ pub fn reason(status: u16) -> &'static str {
 /// Why: all routes answer through it, so the Connection and Content-Length headers are always correct.
 pub fn respond(conn: &mut Conn, http11: bool, keep: bool, status: u16, headers: &[(String, String)], body: &[u8]) -> bool {
     let mut keep = keep;
+    conn.answers += 1;
     let mut head = format!("HTTP/{} {status} {}\r\n", if http11 { "1.1" } else { "1.0" }, reason(status));
     let mut said_connection = false;
     for (k, v) in headers {
@@ -384,7 +388,10 @@ fn work(job: Job) {
                 };
                 let (what, t0) = (format!("{} {}{inner}", rq.method, rq.url.split('?').next().unwrap_or("")), Instant::now());
                 let _page = PageAnswer::of(&rq);
-                let next = (job.serve)(&mut conn, rq, job.panel);
+                let next = match serve_caught(job.serve, &mut conn, rq, job.panel, &what) {
+                    Some(n) => n,
+                    None => return,
+                };
                 // A stream (SSE, WebSocket) leaves the pool at once. A slow answer gets a line in the log.
                 if t0.elapsed() > SLOW && !matches!(next, Next::Gone) {
                     wbs_log::warn("http", &format!("slow: {what} took {} ms", t0.elapsed().as_millis()));
@@ -401,6 +408,26 @@ fn work(job: Job) {
                 respond(&mut conn, true, false, status, &[], b"");
                 return;
             }
+        }
+    }
+}
+
+/// Runs one route and catches its panic: the worker lives on (Tap #75: each panic took one worker of the pool for
+/// good; at none left every request waited, then got 503). After a panic it logs the route and the panic once, answers
+/// 500 when the route had not begun an answer, and gives None: the connection closes (its state is not known).
+///
+/// Why: a bug in one route must cost one answer, not the pool.
+fn serve_caught(serve: Serve, conn: &mut Conn, rq: Req, panel: Option<&'static str>, what: &str) -> Option<Next> {
+    let (before, http11) = (conn.answers, rq.http11);
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| serve(conn, rq, panel))) {
+        Ok(next) => Some(next),
+        Err(e) => {
+            let why = e.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| e.downcast_ref::<String>().cloned()).unwrap_or_default();
+            wbs_log::error("http", &format!("panic in {what}: {why} (answered 500, the worker goes on)"));
+            if conn.answers == before {
+                respond(conn, http11, false, 500, &[("Connection".into(), "close".into())], b"");
+            }
+            None
         }
     }
 }
@@ -594,6 +621,37 @@ mod tests {
         let took = t0.elapsed();
         assert!(took >= Duration::from_millis(600) && took < Duration::from_secs(5), "{took:?}");
         t.join().unwrap();
+    }
+
+    /// A route that panics 100 times (more than the workers of the pool) leaves the server answering: each panic gets
+    /// 500, and the next request 200 (Tap #75).
+    #[test]
+    fn a_panic_in_a_route_keeps_the_worker() {
+        fn route(conn: &mut Conn, rq: Req, _: Option<&'static str>) -> Next {
+            if rq.url == "/panic" {
+                panic!("test route panics");
+            }
+            respond(conn, rq.http11, false, 200, &[], b"ok");
+            Next::Close
+        }
+        let ask = |addr: SocketAddr, path: &str| {
+            let mut c = TcpStream::connect(addr).unwrap();
+            c.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            write!(c, "GET {path} HTTP/1.1\r\nHost: h\r\n\r\n").unwrap();
+            let mut r = String::new();
+            let _ = c.read_to_string(&mut r);
+            r
+        };
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap();
+        std::thread::spawn(move || accept(l, route, Some("panic-test")));
+        assert!(100 > workers(), "the test must panic more times than there are workers");
+        for i in 0..100 {
+            let r = ask(addr, "/panic");
+            assert!(r.starts_with("HTTP/1.1 500"), "panic {i}: {r}");
+        }
+        let r = ask(addr, "/ok");
+        assert!(r.starts_with("HTTP/1.1 200") && r.ends_with("ok"), "{r}");
     }
 
     #[test]
