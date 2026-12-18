@@ -252,7 +252,10 @@ impl MxlEngine {
                 // Look up again a flow that its writer removed. Its ring can be different when it comes back.
                 // A listed, unborn flow of another process (no ring yet) stays 1 s.
                 let born = f.exists();
-                if util::now_f64() - at < 5.0 && (born || (util::now_f64() - at < 1.0 && f.listed())) {
+                // A ring that its writer made again with another shape (an unborn listing at 48 kHz born at 88.2 kHz)
+                // is looked up again: a reader with the old shape jumps at each wrap (Ward-Beck-Audio-Tap#62).
+                let fresh = !born || f.ring_unchanged();
+                if fresh && util::now_f64() - at < 5.0 && (born || (util::now_f64() - at < 1.0 && f.listed())) {
                     if !born {
                         // A look for the facts may have found it first: a reader still asks for its ring.
                         wbs_mxl::want_remote(flow_id);
