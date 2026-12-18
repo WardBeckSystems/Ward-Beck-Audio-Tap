@@ -48,7 +48,8 @@ fn rtsp_listening() -> Option<u16> {
     }
     *RTSP.get_or_init(|| {
         let port = rtsp_port();
-        match TcpListener::bind(("0.0.0.0", port)) {
+        // every interface only where the profile's firewall opens :9010 (linux/tap-ports.tsv, Tap #83)
+        match TcpListener::bind((wbs_common::profile::bind_ip("rtsp-aes67", None), port)) {
             Ok(l) => {
                 wbs_common::spawn_named("aes67-rtsp", move || {
                     for c in l.incoming().flatten() {

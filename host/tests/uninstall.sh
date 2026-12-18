@@ -62,8 +62,9 @@ PY
   tty() { su tester -c 'sudo -k'; python3 -I /tmp/tty.py "$1" "$2"; }
   POLICY=/etc/opt/chrome/policies/managed/ward-beck-audio-tap.json
   UDEV=/etc/udev/rules.d/70-ward-beck-streamdeck.rules
-  # The full profile's ufw rules: 7, and SNMP's UDP 161 (every line of the list starts ticked since faae21e, Tap #78).
-  RULES=8
+  # The full profile's ufw rules: 15 (listen 5 + RTSP and the control ports 10, Tap #83), and SNMP's UDP 161 (every
+  # line of the list starts ticked since faae21e, Tap #78).
+  RULES=16
   here() { echo "$([ -e $POLICY ] && echo policy) $([ -e $UDEV ] && echo udev) $(ufw show added | grep -c 'Ward-Beck Audio Tap')"; }
   UN=/home/tester/.local/bin/ward-beck-audio-tap-uninstall
   install_it() { tty secret 'TAP_FW=ufw bash /tmp/dl/install.sh --profile full --yes --without gstreamer' >/dev/null; }
@@ -112,7 +113,7 @@ PY
   says "with no password it names the ports" "the Tap's firewalld ports, those of them that are open: 319/udp"
   eq "  and changes nothing" "$(grep -c permanent /tmp/fwd.log)" 0
   install_it; : > /tmp/fwd.log; tty secret "bash $UN" >/dev/null
-  eq "at a terminal: every port, the multicast rule, the reload" "$(grep -c -- --remove-port= /tmp/fwd.log)/$(grep -c 'remove-rich-rule=rule family=ipv4 destination address=224.0.0.0/4 ' /tmp/fwd.log)/$(grep -c -- --reload /tmp/fwd.log)" 14/1/1
+  eq "at a terminal: every port, the multicast rule, the reload" "$(grep -c -- --remove-port= /tmp/fwd.log)/$(grep -c 'remove-rich-rule=rule family=ipv4 destination address=224.0.0.0/4 ' /tmp/fwd.log)/$(grep -c -- --reload /tmp/fwd.log)" 21/1/1
   says_not "  it names nothing" "still here"
   exit "$fail"
 }

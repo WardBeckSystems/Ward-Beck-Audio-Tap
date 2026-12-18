@@ -15,6 +15,9 @@
 //! | panel_fetch   | yes    | no    | yes  | yes |
 //! | docker_extras | no     | no    | no   | yes |
 //!
+//! The ports each profile opens in the firewall, and so binds on every interface, are in linux/tap-ports.tsv
+//! (profile/ports.rs, Tap #83): a control port binds 0.0.0.0 only in a profile that opens it (`bind_ip`).
+//!
 //! `loopback_only` forces the bind to 127.0.0.1, for all values of WBS_BIND (Local only). Listen binds 127.0.0.1 by
 //! default, as all profiles do. A container can still set WBS_BIND.
 //!
@@ -42,6 +45,8 @@ use serde_json::{json, Map, Value};
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock, RwLock};
 
+mod ports;
+pub use ports::{bind_ip, lan, opened, rows as port_rows, PortRow, Tier};
 mod upstream;
 pub use upstream::{heard_self, upstream, upstream_of, UPSTREAM_WINDOW_S};
 

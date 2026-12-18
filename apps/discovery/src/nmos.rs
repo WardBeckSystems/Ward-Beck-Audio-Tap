@@ -316,7 +316,8 @@ pub fn serving() -> Option<u16> {
     }
     *S.get_or_init(|| {
         let p = port();
-        match tiny_http::Server::http(("0.0.0.0", p)) {
+        // every interface only where the profile's firewall opens :9012 (linux/tap-ports.tsv, Tap #83)
+        match tiny_http::Server::http((wbs_common::profile::bind_ip("nmos-node", Some("WBS_DISCOVERY_LIVE")), p)) {
             Ok(srv) => {
                 std::thread::Builder::new()
                     .name("discovery-nmos".into())

@@ -51,9 +51,21 @@ echo "firewall table"
 rules() { tap_fw_rules "$1" "$2" | tr '\n' ' ' | sed 's/ $//'; }
 eq "local opens nothing" "$(rules local true)" ""
 eq "listen: UDP + RTP, no TCP, no SNMP" "$(rules listen true)" "udp 319 udp 320 udp 5353 udp 9875 rtp 5004-65535"
-eq "full: listen + RTSP" "$(rules full false)" "udp 319 udp 320 udp 5353 udp 9875 rtp 5004-65535 tcp 9010 tcp 9011"
-eq "full + SNMP" "$(rules full true)" "udp 319 udp 320 udp 5353 udp 9875 rtp 5004-65535 tcp 9010 tcp 9011 udp 161"
-eq "lab: full + toolkit + CBC" "$(rules lab false)" "udp 319 udp 320 udp 5353 udp 9875 rtp 5004-65535 tcp 9010 tcp 9011 tcp 8010 tcp 8011 tcp 5000 tcp 9600-9602 tcp 9699 tcp 3000 tcp 9012"
+# full opens every control port that it announces on (Tap #83): RTSP, Ember+, NMOS, IS-07, IS-12, ST 2138, RPC, OSC
+eq "full: listen + the control ports" "$(rules full false)" "udp 319 udp 320 udp 5353 udp 9875 rtp 5004-65535 tcp 9010 tcp 9011 tcp 9000 tcp 9012 tcp 9013 tcp 9014 tcp 9015 tcp 9016 udp 9017 tcp 9017"
+eq "full + SNMP" "$(rules full true)" "udp 319 udp 320 udp 5353 udp 9875 rtp 5004-65535 tcp 9010 tcp 9011 tcp 9000 tcp 9012 tcp 9013 tcp 9014 tcp 9015 tcp 9016 udp 9017 tcp 9017 udp 161"
+eq "lab: full + toolkit + CBC" "$(rules lab false)" "udp 319 udp 320 udp 5353 udp 9875 rtp 5004-65535 tcp 9010 tcp 9011 tcp 9000 tcp 9012 tcp 9013 tcp 9014 tcp 9015 tcp 9016 udp 9017 tcp 9017 tcp 8010 tcp 8011 tcp 5000 tcp 9600-9602 tcp 9699 tcp 3000"
+# the binds come from the same table (profile::bind_ip / lan; cargo test -p wbs-common checks the rule per profile):
+# each control port of the Tap names its row, and none binds 0.0.0.0 by itself
+while read -r tier proto port owner service _; do
+  case "$tier" in ''|'#'*) continue ;; esac
+  [ "$owner" = tap ] && [ "$tier" != listen ] || continue
+  if grep -rqE "profile::(bind_ip|lan)\(\"$service\"" "$ROOT/apps" "$ROOT/modules" --include=*.rs; then pass "$service ($proto $port) binds from the table"
+  else bad "$service ($proto $port): no profile::bind_ip(\"$service\") / lan(\"$service\") in the sources"; fi
+done < "$ROOT/linux/tap-ports.tsv"
+for f in apps/discovery/src/nmos.rs apps/discovery/src/rtsp.rs apps/aes67/src/ravenna.rs modules/NMOS-IS-07.WBSps.ca/rust/src/http.rs modules/SNMP.WBSps.ca/rust/src/lib.rs; do
+  grep -q '"0.0.0.0", ' "$ROOT/$f" && bad "$f binds 0.0.0.0 by itself" || pass "$f: no bind of its own on 0.0.0.0"
+done
 for p in listen local full lab; do
   for s in true false; do
     extra=$(comm -23 <(tap_fw_rules "$p" "$s" | sort) <(tap_fw_all | sort))
@@ -72,7 +84,7 @@ out=$(TAP_FW=firewalld TAP_FW_DRY=1 tap_fw_apply listen true)
 first_add=$(grep -n -- '--add' <<<"$out" | head -1 | cut -d: -f1)
 last_remove=$(grep -n -- '--remove' <<<"$out" | tail -1 | cut -d: -f1)
 [ "$last_remove" -lt "$first_add" ] && pass "firewalld: every remove before the first add" || bad "firewalld: adds before removes"
-eq "firewalld: listen removes all 15 then adds 5" "$(grep -c -- '--remove' <<<"$out") $(grep -c -- '--add' <<<"$out")" "15 5"
+eq "firewalld: listen removes all 22 then adds 5" "$(grep -c -- '--remove' <<<"$out") $(grep -c -- '--add' <<<"$out")" "22 5"
 grep -q -- '--add-port=9010/tcp' <<<"$out" && bad "listen opens TCP 9010" || pass "listen opens no TCP"
 out=$(TAP_FW=ufw TAP_FW_DRY=1 tap_fw_apply full false)
 eq "ufw: the old rules go first" "$(sed -n 1p <<<"$out")" "ufw delete (every rule commented Ward-Beck Audio Tap)"
@@ -83,7 +95,7 @@ eq "no firewall: nothing done" "$(TAP_FW=none tap_fw_apply full true)" "✔ No f
 echo "install.sh"
 # a copy of linux/ with no binary and no source beside it: past the profile step it stops at "no prebuilt binary"
 # (exit 1) before it touches anything, so a broken profile step can never reach the live service
-mkdir -p "$TMP/pkg/linux"; cp "$ROOT"/linux/*.sh "$TMP/pkg/linux/"
+mkdir -p "$TMP/pkg/linux"; cp "$ROOT"/linux/*.sh "$ROOT"/linux/*.tsv "$TMP/pkg/linux/"
 HOME=$TMP/home XDG_CONFIG_HOME=$TMP/home/.config bash "$TMP/pkg/linux/install.sh" </dev/null >"$TMP/ins.log" 2>&1
 eq "new install, no --profile, no terminal: exit 2" "$?" 2
 grep -q "give --profile" "$TMP/ins.log" && pass "it says why" || bad "no reason: $(cat "$TMP/ins.log")"

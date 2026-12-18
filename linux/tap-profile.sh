@@ -3,12 +3,14 @@
 # The install profile for the Linux installer (sourced by install.sh and host/tests/install-profile.sh):
 # which profile, the keys in tap.json, and the firewall rules each profile opens (docs/INSTALL-PROFILES.md §2).
 #
-#   profile   firewall, in from the network
+#   profile   firewall, in from the network: the rows of tap-ports.tsv (the one table of the firewall and the binds,
+#             Tap #83: a control port of the Tap binds 0.0.0.0 only in a profile that opens it, else 127.0.0.1)
 #   local     nothing
 #   listen    UDP 319/320 (PTP), 5353 (mDNS), 9875 (SAP), RTP multicast 224.0.0.0/4 ports 5004-65535; no TCP
-#   full      listen + TCP 9010/9011 (RTSP) + UDP 161 when SNMP is installed
+#   full      listen + TCP 9010/9011 (RTSP), 9000 (Ember+), 9012-9016 (NMOS node, IS-07, IS-12, ST 2138, RPC),
+#             UDP+TCP 9017 (OSC), and UDP 161 when SNMP is installed
 #   lab       full + TCP 8010/8011 (NMOS registry), 5000 (AMWA testing), 9600-9602 and 9699 (CBC MXL stack),
-#             3000 (NVIDIA NMOS controller page), 9012 (the Tap's NMOS node: IS-05 connects RX 1-16)
+#             3000 (NVIDIA NMOS controller page)
 #
 # Every rule carries the comment "Ward-Beck Audio Tap…" (ufw), and tap_fw_apply first removes every rule of every
 # profile, so a profile change (listen -> full -> listen) leaves no stale rule.
@@ -91,16 +93,22 @@ PY
   fi
 }
 
-# Why: one table drives both the rules a profile opens and the ones every change removes.
-# tap_fw_rules <profile> <snmp true|false>: one rule a line, "<udp|tcp|rtp> <port or first-last>".
+# Why: one table drives the rules a profile opens, the ones every change removes, and the Tap's binds (tap-ports.tsv,
+# beside this file; TAP_PORTS names another). tap_fw_rules <profile> <snmp true|false>: one rule a line,
+# "<udp|tcp|rtp> <port or first-last>", in the order of the table.
+TAP_PORTS=${TAP_PORTS:-$(dirname "${BASH_SOURCE[0]}")/tap-ports.tsv}
 tap_fw_rules() {
-  [ "$1" = local ] && return 0
-  printf '%s\n' "udp 319" "udp 320" "udp 5353" "udp 9875" "rtp 5004-65535"
-  [ "$1" = listen ] && return 0
-  printf '%s\n' "tcp 9010" "tcp 9011"
-  [ "$2" = true ] && echo "udp 161"
-  [ "$1" = lab ] && printf '%s\n' "tcp 8010" "tcp 8011" "tcp 5000" "tcp 9600-9602" "tcp 9699" "tcp 3000" "tcp 9012"
-  return 0
+  local profile="$1" snmp="$2" tier proto port
+  [ -r "$TAP_PORTS" ] || { echo "✘ $TAP_PORTS: missing (the table of the firewall)" >&2; return 1; }
+  while read -r tier proto port _; do
+    case "$tier" in ''|'#'*) continue ;; esac
+    case "$profile:$tier" in
+      listen:listen|full:listen|full:full|lab:listen|lab:full|lab:lab) ;;
+      full:snmp|lab:snmp) [ "$snmp" = true ] || continue ;;
+      *) continue ;;
+    esac
+    echo "$proto $port"
+  done < "$TAP_PORTS"
 }
 
 # Why: the rules of every profile together: what a profile change, and the uninstaller, take away.

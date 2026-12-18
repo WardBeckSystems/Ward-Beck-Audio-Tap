@@ -24,7 +24,8 @@ pub(crate) fn rtsp_listening() -> Option<u16> {
     }
     *RTSP.get_or_init(|| {
         let port = rtsp_port();
-        match TcpListener::bind(("0.0.0.0", port)) {
+        // every interface only where the profile's firewall opens :9011 (linux/tap-ports.tsv, Tap #83)
+        match TcpListener::bind((wbs_common::profile::bind_ip("rtsp-discovery", Some("WBS_DISCOVERY_LIVE")), port)) {
             Ok(l) => {
                 wbs_common::spawn_named("discovery-rtsp", move || {
                     for c in l.incoming().flatten() {

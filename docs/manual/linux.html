@@ -54,9 +54,9 @@ Profile [1-4]: </code></pre>
       <div class="tablewrap card"><table>
         <tr><th>Profile</th><th>The Tap</th><th>Firewall, in</th></tr>
         <tr><td>Listen only</td><td>receives and meters; sends and announces nothing</td><td>UDP 319, 320, 5353, 9875 and RTP multicast 5004-65535</td></tr>
-        <tr><td>Full node</td><td>receives, transmits, announces</td><td>Listen + TCP 9010, 9011 (RTSP); UDP 161 with SNMP</td></tr>
+        <tr><td>Full node</td><td>receives, transmits, announces</td><td>Listen + TCP 9000 and 9010-9017 (RTSP, Ember+, NMOS, ST 2138, RPC, OSC), UDP 9017 (OSC); UDP 161 with SNMP</td></tr>
         <tr><td>Local only</td><td>this computer only</td><td>nothing</td></tr>
-        <tr><td>Lab</td><td>Full node + the Docker lab (below)</td><td>Full + TCP 3000, 5000, 8010, 8011, 9012, 9600-9602, 9699</td></tr>
+        <tr><td>Lab</td><td>Full node + the Docker lab (below)</td><td>Full + TCP 3000, 5000, 8010, 8011, 9600-9602, 9699</td></tr>
       </table></div>
       <p>To change it later, run
         <code>bash install.sh --profile listen</code> again, or switch it with the PROFILE module of the Tap page, <a href="http://127.0.0.1:8467/tap">127.0.0.1:8467/tap</a> (the bind address and the
@@ -181,7 +181,9 @@ Enter = go on as marked, numbers (like: 2 5) = change those lines and go on, n =
 
   <h2 id="ports">Ports</h2>
   <p>Every port the Tap listens on. <em>This computer</em> means 127.0.0.1 only; no other computer can reach it.
-    Local only: everything on this computer. Lab: as Full node.</p>
+    Local only: everything on this computer. Lab: as Full node. One table gives both the firewall rules and the
+    binds (<code>linux/tap-ports.tsv</code>): a port listens on every interface only in a profile whose firewall rules
+    open it.</p>
   <div class="tablewrap card"><table>
     <tr><th>Port</th><th>What</th><th>Listen only</th><th>Full node</th><th>The installer opens it</th></tr>
     <tr><td>TCP 8467</td><td>The XTM and the Tap API</td><td>this computer</td><td>this computer</td><td>no</td></tr>
@@ -192,18 +194,17 @@ Enter = go on as marked, numbers (like: 2 5) = change those lines and go on, n =
     <tr><td>UDP 5004-65535</td><td>RTP audio, multicast</td><td>every interface</td><td>every interface</td><td>yes</td></tr>
     <tr><td>TCP 9010</td><td>RTSP of this Tap's transmitters</td><td>closed</td><td>every interface</td><td>yes</td></tr>
     <tr><td>TCP 9011</td><td>RTSP of the streams Discovery wraps (opened at the first one)</td><td>closed</td><td>every interface</td><td>yes</td></tr>
-    <tr><td>TCP 9012</td><td>NMOS node (IS-04, IS-05)</td><td>closed</td><td>every interface</td><td>Lab only</td></tr>
-    <tr><td>TCP 9013</td><td>NMOS IS-07 (tallies)</td><td>closed</td><td>every interface</td><td>no</td></tr>
-    <tr><td>TCP 9014</td><td>NMOS IS-12 (control)</td><td>this computer</td><td>every interface</td><td>no</td></tr>
-    <tr><td>TCP 9000</td><td>Ember+</td><td>this computer</td><td>every interface</td><td>no</td></tr>
-    <tr><td>TCP 9015</td><td>SMPTE ST 2138</td><td>this computer</td><td>every interface</td><td>no</td></tr>
-    <tr><td>TCP 9016</td><td>XML-RPC and JSON-RPC</td><td>this computer</td><td>every interface</td><td>no</td></tr>
-    <tr><td>UDP and TCP 9017</td><td>OSC</td><td>this computer</td><td>every interface</td><td>no</td></tr>
-    <tr><td>UDP 161 (1161 when 161 is refused)</td><td>SNMP, only when it is on</td><td>every interface</td><td>every interface</td><td>Full node, with SNMP</td></tr>
+    <tr><td>TCP 9012</td><td>NMOS node (IS-04, IS-05)</td><td>closed</td><td>every interface</td><td>yes</td></tr>
+    <tr><td>TCP 9013</td><td>NMOS IS-07 (tallies)</td><td>closed</td><td>every interface</td><td>yes</td></tr>
+    <tr><td>TCP 9014</td><td>NMOS IS-12 (control)</td><td>closed</td><td>every interface</td><td>yes</td></tr>
+    <tr><td>TCP 9000</td><td>Ember+</td><td>this computer</td><td>every interface</td><td>yes</td></tr>
+    <tr><td>TCP 9015</td><td>SMPTE ST 2138</td><td>this computer</td><td>every interface</td><td>yes</td></tr>
+    <tr><td>TCP 9016</td><td>XML-RPC and JSON-RPC</td><td>this computer</td><td>every interface</td><td>yes</td></tr>
+    <tr><td>UDP and TCP 9017</td><td>OSC</td><td>this computer</td><td>every interface</td><td>yes</td></tr>
+    <tr><td>UDP 161 (1161 when 161 is refused)</td><td>SNMP, only when it is on</td><td>this computer</td><td>every interface</td><td>yes, with SNMP</td></tr>
   </table></div>
-  <p>A controller on another computer needs the port of its protocol open: for example
-    <code>sudo ufw allow proto tcp to any port 9016</code>. With no firewall running, every port that says
-    <em>every interface</em> is open to the network.</p>
+  <p>With no firewall running, every port that says <em>every interface</em> is open to the network. A test Tap
+    (<code>WBS_DRY_RUN=1</code>) keeps its control ports on this computer.</p>
 
   <h2 id="disk-memory">Disk and memory</h2>
   <div class="tablewrap card"><table>

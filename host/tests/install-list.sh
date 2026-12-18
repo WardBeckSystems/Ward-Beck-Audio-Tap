@@ -109,6 +109,29 @@ eq "tap.json: SNMP, nothing left out" "$(json snmp)/$(json left_out)" "true/"
 eq "  its line was marked" "$(mark snmp)" "x"
 [ -x "$H/.local/bin/ward-beck-audio-tap" ] && pass "the Tap" || bad "no Tap"
 
+echo "Linux: the firewall opens exactly the profile's rows of tap-ports.tsv (Tap #83)"
+# What the table says, read here on its own: a profile opens its tier and the tiers below (listen < full < lab), snmp
+# rows with full and lab when SNMP is on (it is with --yes). The Tap binds 0.0.0.0 from the same rows (cargo test -p
+# wbs-common: each_control_port_binds_what_its_profile_opens), so what listens on every interface is what is opened.
+table_rows() {  # table_rows <profile>: "proto port" a line, sorted
+  awk -v p="$1" '$1 !~ /^#/ && NF >= 6 {
+    t = $1; ok = 0
+    if (t == "listen") ok = (p == "listen" || p == "full" || p == "lab")
+    if (t == "full" || t == "snmp") ok = (p == "full" || p == "lab")
+    if (t == "lab") ok = (p == "lab")
+    if (ok) print $2, $3 }' "$ROOT/linux/tap-ports.tsv" | sort
+}
+ufw_opened() {  # what the installer opened, as "proto port", sorted
+  sed -n 's/^sudo -n ufw allow proto \([a-z]*\) to \([^ ]*\) port \([0-9:]*\) .*/\1 \2 \3/p' "$CALLS" \
+    | awk '{ port = $3; gsub(":", "-", port); print ($2 == "any" ? $1 : "rtp"), port }' | sort
+}
+for p in local listen full lab; do
+  new_home; run lin - --profile "$p" --yes
+  eq "$p: installs" "$RC" 0
+  eq "$p: the ufw rules equal the table" "$(ufw_opened | paste -sd' ')" "$(table_rows "$p" | paste -sd' ')"
+done
+eq "full opens the control ports it announces on" "$(new_home; run lin - --profile full --yes; ufw_opened | grep -cE '^(tcp (9000|901[0-7])|udp 9017)$')" 10
+
 echo "Linux: --yes"
 new_home; run lin - --profile full --yes
 eq "installs with no terminal" "$RC" 0
