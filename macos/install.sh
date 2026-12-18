@@ -6,7 +6,7 @@
 #   bash install.sh --no-site   the Tap only (a site installed before is removed)
 #   bash install.sh --snmp      with SNMP (MIB receivers, and an agent sending the IS-12 tree and tallies; macOS gives
 #                               a user's process no port under 1024, so the agent answers on UDP 1161)
-#   bash install.sh --no-snmp   without it (off unless asked; an upgrade keeps the choice)
+#   bash install.sh --no-snmp   without it (every line starts ticked)
 #   bash install.sh --profile listen|local|full
 #                               what the Tap may do on the network (docs/INSTALL-PROFILES.md §2). A new install asks
 #                               with a menu (no default); without a terminal --profile is required (exit 2). An upgrade
@@ -124,10 +124,9 @@ if [ "$PROFILE" = local ]; then FW_TEXT="the macOS firewall blocks the Tap from 
 else FW_TEXT="the macOS firewall lets the Tap take connections from the network ($PROFILE)"; fi
 list_add firewall yes "$FW_TEXT (sudo socketfilterfw)"
 list_add browsers yes "browser policy for Chrome, Edge and Brave: the Ward-Beck sites may reach the Tap on this Mac (sudo, /Library/Managed Preferences)"
-# SNMP (SNMP.WBSps.ca) has its own key "snmp" in tap.json: an update starts from it.
-# A new install leaves it out unless it is chosen (user, 2026-12-16), as the Tap does when the key is not there.
+# SNMP (SNMP.WBSps.ca) has its own key "snmp" in tap.json. On the list ticked, like every line (user, 2026-12-17).
 SNMP_NOW=$(sed -n 's/.*"snmp": *\([a-z]*\).*/\1/p' "$TAP_JSON" 2>/dev/null | head -1 || true)
-list_add snmp "$([ "$SNMP_NOW" = true ] && echo yes || echo no)" "SNMP in the Tap (off unless you choose it): MIB receivers, and an agent on UDP 1161 sending the IS-12 tree and the tallies"
+list_add snmp "$([ "$SNMP_NOW" = true ] && echo yes || echo no)" "SNMP in the Tap: MIB receivers, and an agent on UDP 1161 sending the IS-12 tree and the tallies"
 [ -z "$HAVE" ] || echo "Already here, not touched:$HAVE"
 list_ask "$YES" "$UPDATE" || exit 2
 echo "--------------------------------------------------------------------"

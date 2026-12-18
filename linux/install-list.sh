@@ -5,11 +5,11 @@
 #
 # The installer adds its lines (list_always, list_add), asks one time (list_ask), then does only the lines that are
 # on (list_on). Nothing is installed or written before list_ask gives 0.
-#   Enter           goes on with the lines as they are marked: all on, the clock service and SNMP off
+#   Enter           goes on with the lines as they are marked: all on (user, 2026-12-17: "select all should be the default")
 #   "2 5"           changes those lines: one that is on is left out, one that is off goes in
 #   n, or Ctrl+C    stops; nothing is changed
-# --yes is Enter. With no terminal and no --yes, an update goes on with the choices made before, and a new install
-# stops with exit 2. What was left out is kept in tap.json ("left_out"), so that an update leaves it out too.
+# --yes is Enter. With no terminal and no --yes, an update goes on as marked, and a new install stops with exit 2.
+# Every line starts on, an update too: only --without NAME, or its number at the question, leaves one out.
 #
 # macOS has bash 3.2: no associative arrays, and no "${array[@]}" of an empty array under set -u.
 # Test hook: WBS_INSTALL_TTY=1 asks as if stdin were a terminal.
@@ -45,8 +45,8 @@ list_always() { LIST_ALWAYS="$LIST_ALWAYS  •     $1"$'\n'; }
 
 # Why: one line of the list. list_add <name> <yes|no: how it stands when nobody chose> <text>
 list_add() {
-  local on="$2"
-  case "$LIST_OLD" in *" $1 "*) on=no ;; esac
+  # every line starts on (user, 2026-12-17: "select all should be the default"); $2 is kept for the callers
+  local on=yes
   case "$LIST_WITH" in *" $1 "*) on=yes ;; esac
   case "$LIST_WITHOUT" in *" $1 "*) on=no ;; esac
   LIST_KEY[LIST_N]="$1"; LIST_ON[LIST_N]="$on"; LIST_TEXT[LIST_N]="$3"
@@ -71,7 +71,7 @@ list_show() {
   printf '%s' "$LIST_ALWAYS"
   while [ "$i" -lt "$LIST_N" ]; do
     if [ "${LIST_KEY[i]}" = chrony ]; then
-      echo "This computer's clock service (off unless you choose it):"
+      echo "This computer's clock service:"
     fi
     if [ "${LIST_ON[i]}" = yes ]; then mark=x; else mark=" "; fi
     printf ' [%s] %2d  %-11s %s\n' "$mark" "$((i + 1))" "${LIST_KEY[i]}" "${LIST_TEXT[i]}"
@@ -98,7 +98,7 @@ list_ask() {
   if [ "$1" = yes ]; then echo "--yes: going on as marked"; list_summary; return 0; fi
   if [ ! -t 0 ] && [ "${WBS_INSTALL_TTY:-}" != 1 ]; then
     if [ "$2" = yes ]; then
-      echo "Update with no terminal to ask: going on as marked (your choices before)"; list_summary; return 0
+      echo "Update with no terminal to ask: going on as marked"; list_summary; return 0
     fi
     echo "✘ New install and no terminal to ask: give --yes to accept the list (--without NAME leaves a line out, --with NAME puts one in). Nothing was installed." >&2
     return 2

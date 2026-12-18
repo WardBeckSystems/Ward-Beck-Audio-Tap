@@ -101,9 +101,9 @@ $always = @(
   "its start at sign-in, and started now (Task Scheduler: '$task')"
 )
 $lines = New-Object System.Collections.ArrayList
-# Why: how a line stands: -With / -Without, else the choice made before, else on
+# Why: how a line stands: -With / -Without, else on (user, 2026-12-17: "select all should be the default")
 function Add-Line([string]$name, [bool]$on, [string]$text) {
-  if ($name -in $leftBefore) { $on = $false }
+  $on = $true
   if ($name -in $putIn) { $on = $true }
   if ($name -in $takeOut) { $on = $false }
   [void]$lines.Add([pscustomobject]@{ Name = $name; On = $on; Text = $text })
@@ -123,7 +123,7 @@ $fwText = switch ($profileName) {
 Add-Line 'firewall' $true "Windows Firewall rule of the $profileName profile (administrator; Private and Domain networks): $fwText"
 Add-Line 'browsers' $true 'Chrome and Edge policy: the Ward-Beck sites may reach the Tap on this computer (administrator, registry)'
 # SNMP: an update starts from tap.json; a new install leaves it out unless it is chosen (user, 2026-12-16)
-Add-Line 'snmp' ($cfg.Contains('snmp') -and [bool]$cfg['snmp']) 'SNMP in the Tap (off unless you choose it): MIB receivers, and an agent on UDP 161 sending the IS-12 tree and the tallies'
+Add-Line 'snmp' ($cfg.Contains('snmp') -and [bool]$cfg['snmp']) 'SNMP in the Tap: MIB receivers, and an agent on UDP 161 sending the IS-12 tree and the tallies'
 if ($gst) { Write-Host 'Already here, not touched: GStreamer' }
 Write-Host 'Nothing is installed or changed yet. This install will do these:'
 foreach ($a in $always) { Write-Host "  -     $a" }

@@ -6,10 +6,10 @@
 #   bash install.sh --site      the Tap with the XTM ("Tap with benefits": http://localhost:8467/ is the XTM, offline)
 #   bash install.sh --no-site   the Tap only (a site installed before is removed)
 #   bash install.sh --snmp      with SNMP (MIB receivers, and an agent on UDP 161 sending the IS-12 tree and tallies)
-#   bash install.sh --no-snmp   without it (off unless asked; an upgrade keeps the choice)
+#   bash install.sh --no-snmp   without it (every line starts ticked)
 #   bash install.sh --spectrolith     with the spectrolith (BS.1770 meters + spectra of every MXL flow, its worker on
 #                                     the GPU; docs/GPU.md §5.6)
-#   bash install.sh --no-spectrolith  without it (off unless asked; an upgrade keeps the choice)
+#   bash install.sh --no-spectrolith  without it (every line starts ticked)
 #   bash install.sh --profile listen|local|full|lab
 #                               what the Tap may do on the network, and the firewall rules that go with it
 #                               (docs/INSTALL-PROFILES.md §2, table in tap-profile.sh). A new install asks with a menu
@@ -22,9 +22,9 @@
 #
 # After the profile, the installer prints one list of everything it will change (packages, services, policy files,
 # firewall rules) and asks one time (install-list.sh): Enter = as marked, numbers = change those lines. Nothing is
-# installed or written before the answer. chrony takes the place of the computer's clock service: off unless chosen,
-# with --yes too, and so is SNMP on a new install. An update starts from the choices made before. With no terminal and no --yes, an update keeps those
-# choices and a new install stops with exit 2.
+# installed or written before the answer. Every line starts ticked, chrony (it takes the place of the computer's clock
+# service), SNMP and the spectrolith too (user, 2026-12-17: "select all should be the default"). With no terminal and
+# no --yes, an update goes on as marked and a new install stops with exit 2.
 #
 # The site goes to ~/.local/share/ward-beck-audio-tap/site (the binary's ~/.local/bin is no place for it; the Tap
 # looks there, and the service's drop-in names it with WBS_SITE). Installing the plain package over a with-site
@@ -191,23 +191,22 @@ if [ "$BUILD" = yes ] || [ -f "$OBS_SO" ]; then
     list_add obs yes "the OBS Studio plugin WBS TAP: the console's MASTER, SUBs and AUXes in OBS, the OBS sounds in the Tap ($OBS_PLUGIN)"
   fi
 fi
-# SNMP (SNMP.WBSps.ca) has its own key "snmp" in tap.json: an update starts from it.
-# A new install leaves it out unless it is chosen (user, 2026-12-16), as the Tap does when the key is not there.
+# SNMP (SNMP.WBSps.ca) has its own key "snmp" in tap.json. On the list ticked, like every line (user, 2026-12-17:
+# "select all should be the default").
 SNMP_NOW=$(sed -n 's/.*"snmp": *\(true\|false\).*/\1/p' "$TAP_JSON" 2>/dev/null | head -1 || true)
-list_add snmp "$([ "$SNMP_NOW" = true ] && echo yes || echo no)" "SNMP in the Tap (off unless you choose it): MIB receivers, and an agent on UDP 161 sending the IS-12 tree and the tallies"
-# The spectrolith (Tap #36) has its own key too, and is on the list only when it was asked for
-SPECTRO_NOW=$(sed -n 's/.*"spectrolith": *\(true\|false\).*/\1/p' "$TAP_JSON" 2>/dev/null | head -1 || true)
-if [ "$SPECTRO_MODE" = yes ] || { [ "$SPECTRO_MODE" = auto ] && [ "$SPECTRO_NOW" = true ]; }; then
+list_add snmp "$([ "$SNMP_NOW" = true ] && echo yes || echo no)" "SNMP in the Tap: MIB receivers, and an agent on UDP 161 sending the IS-12 tree and the tallies"
+# The spectrolith (Tap #36) has its own key too; on the list ticked, unless --no-spectrolith
+if [ "$SPECTRO_MODE" != no ]; then
   list_add spectrolith yes "the spectrolith worker ($BIN_DIR/ward-beck-spectrolith)"
 fi
 if [ "$PROFILE" = lab ] && tap_nv_missing; then
   list_add nvidia yes "Docker image of the NVIDIA NMOS controller (asks for your NGC key; Enter there skips it)"
 fi
 # chrony: the Timing tab's NTP tracking asks chronyc. It is the computer's clock service, not the Tap's: last on the
-# list, on its own, and off unless chosen.
+# list, on its own, ticked like the rest.
 CHR="${PKG:+$PKG chrony}"
 if command -v chronyc >/dev/null; then HAVE="$HAVE chrony"
-elif [ -n "$CHR" ]; then list_add chrony no "takes the place of the clock service here now, such as systemd-timesyncd (sudo $CHR)"; fi
+elif [ -n "$CHR" ]; then list_add chrony yes "takes the place of the clock service here now, such as systemd-timesyncd (sudo $CHR)"; fi
 [ -z "$HAVE" ] || echo "Already here, not touched:$HAVE"
 list_ask "$YES" "$UPDATE" || exit 2
 echo "--------------------------------------------------------------------"
@@ -347,13 +346,13 @@ tap_json_set "$TAP_JSON" snmp "$SNMP_ON"
 
 # The spectrolith, an install option (apps/spectrolith, Tap #36): "spectrolith" in tap.json and its worker
 # ward-beck-spectrolith beside the Tap (it links the GPU library, so it is its own binary: prebuilt in a download,
-# else built from apps/spectrolith/worker). Off unless asked; an upgrade keeps what tap.json says.
+# else built from apps/spectrolith/worker). Ticked by default; a build that fails leaves it out, not the install.
 if list_on spectrolith; then SPECTRO_MODE=yes; else SPECTRO_MODE=no; fi
 if [ "$SPECTRO_MODE" = yes ]; then
   if [ -f "$HERE/ward-beck-spectrolith-$ARCH" ]; then
     install -m 755 "$HERE/ward-beck-spectrolith-$ARCH" "$BIN_DIR/ward-beck-spectrolith"
-  elif [ -f "$ROOT/apps/spectrolith/worker/Cargo.toml" ] && command -v cargo >/dev/null; then
-    cargo build --release --manifest-path "$ROOT/apps/spectrolith/worker/Cargo.toml"
+  elif [ -f "$ROOT/apps/spectrolith/worker/Cargo.toml" ] && command -v cargo >/dev/null \
+       && cargo build --release --manifest-path "$ROOT/apps/spectrolith/worker/Cargo.toml"; then
     install -m 755 "$ROOT/apps/spectrolith/worker/target/release/ward-beck-spectrolith" "$BIN_DIR/ward-beck-spectrolith"
   else
     echo "⚠ the spectrolith worker is not in this download and cannot be built here: spectrolith not installed"
