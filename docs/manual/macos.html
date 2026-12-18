@@ -171,7 +171,7 @@ Enter = go on as marked, numbers (like: 2 5) = change those lines and go on, n =
   <div class="tablewrap card"><table>
     <tr><th>Where</th><th>Expect</th></tr>
     <tr><td>Dock and menu bar</td><td>Nothing. The Tap runs in the background as a LaunchAgent.</td></tr>
-    <tr><td>Activity Monitor</td><td><code>ward-beck-audio-tap</code>, a few MB of memory, under 1% CPU when idle.</td></tr>
+    <tr><td>Activity Monitor</td><td><code>ward-beck-audio-tap</code>, processor and memory not measured yet on this system; on Linux the same Tap uses 11-23% of one core and 1.0 GB idle, and about one core and 1.2 GB with one XTM page open (<a href="linux.html#expect">measured 2026-12-18</a>).</td></tr>
     <tr><td>Login Items</td><td>macOS may notify you that a background item was added. That's the Tap; leave it on in System Settings › General › Login Items.</td></tr>
     <tr><td>After a restart</td><td>Starts on its own at login; if it stops, launchd starts it again.</td></tr>
     <tr><td>Web app</td><td>Connects; test tones, AES67 / SAP stream lists and PTP clocks fill in. Meters of the Mac's own sound: written, not yet tested. They should move with what plays. Silent: System Settings › Privacy &amp; Security › Screen &amp; System Audio Recording › allow <em>ward-beck-audio-tap</em>; a <code>[PROCESS TAP]</code> line in the log says what failed.</td></tr>

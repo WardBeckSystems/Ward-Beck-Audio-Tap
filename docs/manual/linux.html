@@ -60,7 +60,7 @@ Profile [1-4]: </code></pre>
       </table></div>
       <p>To change it later, run
         <code>bash install.sh --profile listen</code> again, or switch it with the PROFILE module of the Tap page, <a href="http://127.0.0.1:8467/tap">127.0.0.1:8467/tap</a> (the bind address and the
-        firewall follow only from the installer). Every gate of each profile:
+        firewall follow only from the installer). Every port the Tap listens on: <a href="#ports">Ports</a>. Every gate of each profile:
         <a href="https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/blob/main/docs/INSTALL-PROFILES.md#2-install-profiles">INSTALL-PROFILES.md</a>.</p>
       <p>Then it prints <strong>the list</strong>. This one is of a clean Ubuntu:</p>
       <pre><code>Nothing is installed or changed yet. This install will do these:
@@ -155,7 +155,17 @@ Enter = go on as marked, numbers (like: 2 5) = change those lines and go on, n =
     <tr><th>Where</th><th>Expect</th></tr>
     <tr><td>Sound settings</td><td>New Ward-Beck virtual outputs (the <code>wbs_…</code> buses). Your normal speakers keep working; the Tap mirrors to them with a feedback guard.</td></tr>
     <tr><td>Web app</td><td>Everything: meters of the computer's sound, patchbay, generators, AES67 / SAP, Dante discovery, PTP / gPTP, NTP.</td></tr>
-    <tr><td>System monitor</td><td><code>ward-beck-audio-tap</code>, about 0.7% CPU while metering.</td></tr>
+    <tr><td>System monitor</td><td>About 64 processes named <code>ward-beck-…</code> (one for each bucket), about 1,400 threads.</td></tr>
+    <tr><td>Processor and memory</td><td>Measured 2026-12-18 on an AMD Ryzen 5 9600X (6 cores, 12 threads), a clean install, the Tap in
+      processes (as installed), no sound routed. 100% is one core, a twelfth of this processor. Two runs of 60 s each:
+      <div class="tablewrap"><table>
+        <tr><th></th><th>Listen only</th><th>Full node</th></tr>
+        <tr><td>Idle, no page open</td><td>11-13% CPU, 1.0 GB</td><td>21-23% CPU, 1.0 GB</td></tr>
+        <tr><td>One XTM page open, meters running</td><td>97-98% CPU, 1.2 GB</td><td>107-108% CPU, 1.2 GB</td></tr>
+      </table></div>
+      Memory is the proportional set of all the Tap's processes (shared pages counted once). The computer was busy with other
+      work (load 9 to 38). A Tap that has run for days, with sound playing, many streams and the page open, used 80% to 200%
+      and 3.5 GB. See also <a href="#disk-memory">Disk and memory</a>.</td></tr>
     <tr><td>After a restart</td><td>Starts at login with your user session.</td></tr>
   </table></div>
 
@@ -167,6 +177,42 @@ Enter = go on as marked, numbers (like: 2 5) = change those lines and go on, n =
     <tr><td>Service</td><td><code>systemctl --user status ward-beck-audio-tap</code></td></tr>
     <tr><td>API</td><td><a href="http://127.0.0.1:8467">http://127.0.0.1:8467</a></td></tr>
     <tr><td>Settings (profile, TEST MODE, SNMP)</td><td><code>~/.config/ward-beck-audio-tap/tap.json</code></td></tr>
+  </table></div>
+
+  <h2 id="ports">Ports</h2>
+  <p>Every port the Tap listens on. <em>This computer</em> means 127.0.0.1 only; no other computer can reach it.
+    Local only: everything on this computer. Lab: as Full node.</p>
+  <div class="tablewrap card"><table>
+    <tr><th>Port</th><th>What</th><th>Listen only</th><th>Full node</th><th>The installer opens it</th></tr>
+    <tr><td>TCP 8467</td><td>The XTM and the Tap API</td><td>this computer</td><td>this computer</td><td>no</td></tr>
+    <tr><td>TCP 7881-7888, 7891-7898</td><td>One page each intercom panel (lines, turrets)</td><td>this computer</td><td>this computer</td><td>no</td></tr>
+    <tr><td>UDP 319, 320</td><td>PTP</td><td>every interface</td><td>every interface</td><td>yes</td></tr>
+    <tr><td>UDP 5353</td><td>mDNS (Bonjour, RAVENNA, NMOS)</td><td>every interface</td><td>every interface</td><td>yes</td></tr>
+    <tr><td>UDP 9875</td><td>SAP</td><td>every interface</td><td>every interface</td><td>yes</td></tr>
+    <tr><td>UDP 5004-65535</td><td>RTP audio, multicast</td><td>every interface</td><td>every interface</td><td>yes</td></tr>
+    <tr><td>TCP 9010</td><td>RTSP of this Tap's transmitters</td><td>closed</td><td>every interface</td><td>yes</td></tr>
+    <tr><td>TCP 9011</td><td>RTSP of the streams Discovery wraps (opened at the first one)</td><td>closed</td><td>every interface</td><td>yes</td></tr>
+    <tr><td>TCP 9012</td><td>NMOS node (IS-04, IS-05)</td><td>closed</td><td>every interface</td><td>Lab only</td></tr>
+    <tr><td>TCP 9013</td><td>NMOS IS-07 (tallies)</td><td>closed</td><td>every interface</td><td>no</td></tr>
+    <tr><td>TCP 9014</td><td>NMOS IS-12 (control)</td><td>this computer</td><td>every interface</td><td>no</td></tr>
+    <tr><td>TCP 9000</td><td>Ember+</td><td>this computer</td><td>every interface</td><td>no</td></tr>
+    <tr><td>TCP 9015</td><td>SMPTE ST 2138</td><td>this computer</td><td>every interface</td><td>no</td></tr>
+    <tr><td>TCP 9016</td><td>XML-RPC and JSON-RPC</td><td>this computer</td><td>every interface</td><td>no</td></tr>
+    <tr><td>UDP and TCP 9017</td><td>OSC</td><td>this computer</td><td>every interface</td><td>no</td></tr>
+    <tr><td>UDP 161 (1161 when 161 is refused)</td><td>SNMP, only when it is on</td><td>every interface</td><td>every interface</td><td>Full node, with SNMP</td></tr>
+  </table></div>
+  <p>A controller on another computer needs the port of its protocol open: for example
+    <code>sudo ufw allow proto tcp to any port 9016</code>. With no firewall running, every port that says
+    <em>every interface</em> is open to the network.</p>
+
+  <h2 id="disk-memory">Disk and memory</h2>
+  <div class="tablewrap card"><table>
+    <tr><th>What</th><th>Size</th></tr>
+    <tr><td>Program</td><td>55 MB</td></tr>
+    <tr><td>The XTM (site)</td><td>20 MB, and the one before an update kept beside it</td></tr>
+    <tr><td>Captioner models, <code>~/.local/state/ward-beck-audio-tap/models</code></td><td>Downloaded when a captioner is first turned on: tiny 147 MB, base 280 MB, small 925 MB. A size you no longer use can be deleted.</td></tr>
+    <tr><td>Shared memory, <code>/dev/shm/mxl</code></td><td>Counts as memory, not disk. About 220 MB after a clean start; each new stream, bucket or placement adds up to about 11 MB. A Tap that has run for days with many streams: 1.5 GB.</td></tr>
+    <tr><td>Memory of the Tap</td><td>See <a href="#expect">What you will see</a>.</td></tr>
   </table></div>
 
   <h2 id="update">Update</h2>
