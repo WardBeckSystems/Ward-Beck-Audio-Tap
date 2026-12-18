@@ -13,6 +13,7 @@
   <a class="brand" href="index.html">Ward-Beck Audio Tap</a>
   <nav>
     <a href="kit.html" aria-current="page">First 15 minutes</a>
+    <a href="first-stream.html">First stream</a>
     <a href="index.html">Manual</a>
     <a href="windows.html">Windows</a>
     <a href="macos.html">macOS</a>
@@ -53,7 +54,7 @@ bash kit-test.sh</code></pre>
     <tr><td>4</td><td>XTM opens</td><td>The script opens <a href="https://xtm.wbsps.ca">xtm.wbsps.ca</a>. If Chrome asks to reach devices on your network, allow it.</td><td>The site answers and the Tap lets it in (CORS and Chrome private-network access).</td></tr>
     <tr><td>5</td><td>Meters move</td><td>Play something (YouTube, a song). The meters move with it.</td><td>The meter stream runs and the test-signal generators have level.</td></tr>
     <tr><td>6</td><td>Your own AES67 sender</td><td>Light <strong>TEST MODE</strong> in XTM SETTINGS (off, the Tap holds its test senders and the script skips step 7). Then nothing: if no Bit Spitter is sending, the script switches one on (a −20 dBFS sweep onto the network) and off again at the end.</td><td>Discovery lists it, and its SAP announcement is on the network.</td></tr>
-    <tr><td>7</td><td>A receiver plays it back</td><td>In XTM: INPUTS → RECEIVERS → RX-8: pick the Bit Spitter on a line and press its CH key (router CH 8) → listen on Cue/HP (MONITORING).</td><td>RTP packets from the Tap arrive, with audio in them.</td></tr>
+    <tr><td>7</td><td>A receiver plays it back</td><td>In XTM: INPUTS → RECEIVERS: on an S482 AUDIO MONITOR pick a stream on its red screen and press its CH 8 key (router CH 8) → listen on Cue/HP (MONITORING). The XTM does not offer this Tap's own streams to its receivers (a loop), so the Bit Spitter of step 6 needs a second computer to receive it. Step by step: <a href="first-stream.html">Your first AES67 stream</a>.</td><td>RTP packets from the Tap arrive, with audio in them.</td></tr>
     <tr><td>8</td><td>NMOS</td><td>In XTM: NMOS → NMOS IS-04 → <strong>TOOLKIT</strong> (INSTALL, then LAUNCH; DOCKER if Docker is missing).</td><td>The toolkit's registry runs and lists the Tap's IS-04 node.</td></tr>
   </table></div>
 
