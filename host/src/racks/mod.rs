@@ -169,3 +169,22 @@ pub fn binary_id() -> u64 {
         0
     }
 }
+
+/// Gives `(bytes, mtime)` of the binary file with inode `ino`: this process's file, else the installed one (a bucket
+/// started from it). None when neither is that inode (an old binary, removed by an install).
+///
+/// Why: GET /api/processes shows which build each bucket runs; the inode alone told a person nothing (Tap #61).
+pub fn binary_file(ino: u64) -> Option<(u64, u64)> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let mine = std::fs::metadata("/proc/self/exe").ok();
+        let installed = supervisor::binary().and_then(|b| std::fs::metadata(b).ok());
+        mine.into_iter().chain(installed).find(|m| m.ino() == ino && ino != 0).map(|m| (m.len(), m.mtime().max(0) as u64))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = ino;
+        None
+    }
+}

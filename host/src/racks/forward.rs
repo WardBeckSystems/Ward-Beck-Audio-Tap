@@ -518,7 +518,8 @@ pub fn pulse() {
 }
 
 /// Gives GET /api/processes: the mode, the supervisor and each process with its name (`ward-beck-<name>`), comm,
-/// PID (and the 444nnn PID it aims for), port, uptime, restarts, last exit, plugins or worker, CPU %, memory and
+/// PID (and the 444nnn PID it aims for), port, uptime, restarts, last exit, plugins or worker, version, binary (inode,
+/// bytes, mtime), CPU %, memory and
 /// threads. In one process: the one process.
 ///
 /// Why: CM444 COMPUTER and a person see which process is busy, which one grew and which one restarted.
@@ -536,14 +537,18 @@ pub fn processes() -> serde_json::Value {
     sup["pid_slot"] = serde_json::json!(plan::PID_BASE);
     sup["version"] = serde_json::json!(env!("CARGO_PKG_VERSION"));
     sup["binary"] = serde_json::json!(super::binary_id());
+    let file = super::binary_file(super::binary_id());
+    sup["binary_bytes"] = serde_json::json!(file.map(|f| f.0));
+    sup["binary_mtime"] = serde_json::json!(file.map(|f| f.1));
     let racks: Vec<serde_json::Value> = table::all()
         .iter()
         .map(|r| {
             let slot = plan::slot(r.name);
+            let file = super::binary_file(r.binary);
             serde_json::json!({
                 "name": r.name, "exe": plan::exe_name(r.name), "comm": plan::comm_name(r.name),
                 "pid": r.pid, "pid_slot": slot.map(|s| plan::pid_for(s, super::roll::gen())), "port": r.port, "up": r.port.is_some(),
-                "version": r.version, "binary": r.binary, "rolling": r.rolling,
+                "version": r.version, "binary": r.binary, "binary_bytes": file.map(|f| f.0), "binary_mtime": file.map(|f| f.1), "rolling": r.rolling,
                 "up_s": r.started.map(|t| t.elapsed().as_secs()), "restarts": r.restarts,
                 "last_exit": r.last_exit.as_ref().map(|e| &e.0), "last_exit_at": r.last_exit.as_ref().map(|e| e.1),
                 "crates": plan::crates_of(r.name), "plugins": r.plugins.iter().map(|p| &p.0).collect::<Vec<_>>(),
