@@ -102,7 +102,12 @@ fn start(processes: &str) -> Tap {
         std::fs::create_dir_all(dir.join(d)).unwrap();
     }
     use std::os::unix::process::CommandExt;
-    let child = Command::new(env!("CARGO_BIN_EXE_ward-beck-audio-tap"))
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_ward-beck-audio-tap"));
+    // Every control port on a free port of its own (host/tests/test-tap-ports.txt): the live Tap keeps its own (Tap #69).
+    for v in include_str!("test-tap-ports.txt").lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        cmd.env(v, std::net::TcpListener::bind(("0.0.0.0", 0)).unwrap().local_addr().unwrap().port().to_string());
+    }
+    let child = cmd
         .arg("--headless")
         .env("WBS_PROCESSES", processes)
         .env("WBS_LAZY_RACKS", "0")

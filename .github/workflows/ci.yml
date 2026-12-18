@@ -36,6 +36,8 @@ jobs:
         run: bash host/tests/uninstall.sh
       - name: Docs name every WBS_* variable (docs/DEPLOYMENT.md)
         run: bash host/tests/env-vars-documented.sh
+      - name: Every test Tap moves every control port (host/tests/test-tap-ports.txt, Tap #69)
+        run: bash host/tests/test-tap-ports.sh
       - name: Tests
         run: cargo test --workspace
       - name: Clippy

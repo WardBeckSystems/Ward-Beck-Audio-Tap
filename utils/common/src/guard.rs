@@ -279,11 +279,13 @@ pub fn check(method: &str, origin: Option<&str>, host: Option<&str>, p: &Policy)
     }
 }
 
-/// Logs a refusal, one time for each origin or host.
-/// Why: the user must see why a page cannot reach the Tap. A page that polls must not fill the log.
+/// Logs a refusal, one time for each origin or host on each port (the callers end the path with " on the RPC port"…).
+/// Why: the user must see why a page cannot reach the Tap. A page that polls must not fill the log. One process can
+/// serve several ports (WBS_PROCESSES=one), and a refusal on the RPC port must not hide one on the Tap port.
 pub fn log_refusal(why: &str, method: &str, path: &str, ip: &str) {
     static SEEN: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
-    let first = SEEN.get_or_init(Default::default).lock().map(|mut s| s.insert(why.to_string())).unwrap_or(true);
+    let key = format!("{why} on {}", path.rsplit_once(" on the ").map_or("the Tap port", |(_, port)| port));
+    let first = SEEN.get_or_init(Default::default).lock().map(|mut s| s.insert(key)).unwrap_or(true);
     if first {
         wbs_log::error("http", &format!("refused {method} {path} from {ip}: {why} is not a Ward-Beck page (WBS_ALLOW_ORIGINS / WBS_ALLOW_HOSTS to add one); further refusals for it are not logged"));
     }

@@ -1,0 +1,23 @@
+# The port variables a test Tap sets to free ports of its own, one per line (Ward-Beck-Audio-Tap#69).
+#
+# Why: a test Tap (racks test, Self-Test, hostile-origin, e2e-audio…) runs beside the live Tap on :8467. On the
+# default ports (Ember+ :9000, RTSP :9010/:9011, NMOS :9012-:9014, ST 2138 :9015, RPC :9016, OSC :9017, SNMP UDP 161
+# or 1161) it took them first and the live Tap's control protocols stayed off (2026-12-18).
+#
+# Read by: test-tap-ports.mjs (Node), test_tap_ports.py (Python), racks.rs and thread_names.rs (include_str!) and
+# WBSps.ca/Self-Test/self_test.py. test-tap-ports.sh (CI) fails when the code reads a "WBS_*_PORT" that is not here,
+# or when a script under host/tests, tools, apps or utils starts a Tap (sets WBS_PORT) without these.
+#
+# Not here, on purpose: WBS_PORT (each test picks its own), WBS_AES67_PORT (the RTP port of the multicast audio,
+# shared by every receiver on a host; a test moves it only to keep its streams apart, as e2e-audio.mjs does).
+WBS_EMBER_PORT
+WBS_AES67_RTSP_PORT
+WBS_DISCOVERY_RTSP_PORT
+WBS_NMOS_PORT
+WBS_IS07_PORT
+WBS_IS12_PORT
+WBS_ST2138_PORT
+WBS_RPC_PORT
+WBS_OSC_PORT
+WBS_SNMP_PORT
+WBS_NV_CONTROLLER_PORT

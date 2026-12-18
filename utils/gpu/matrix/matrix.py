@@ -74,6 +74,9 @@ import threading
 import time
 import urllib.request
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'host', 'tests'))
+from test_tap_ports import tap_port_env  # noqa: E402  every control port free, the live Tap keeps its own (Tap #69)
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 GPU = os.path.dirname(HERE)
 REPO = os.path.dirname(os.path.dirname(GPU))
@@ -224,7 +227,7 @@ def run_tap(mode, port, rep, args):
     # a copy of the binary, so that `racks` makes its hard-link names here and not beside the installed one
     exe = f'{d}/bin/ward-beck-audio-tap'
     shutil.copy2(args.bin, exe)
-    env = dict(os.environ, WBS_PROCESSES=mode, WBS_PORT=str(port), WBS_SHM_BASE=f'{d}/shm',
+    env = dict(os.environ, **tap_port_env(), WBS_PROCESSES=mode, WBS_PORT=str(port), WBS_SHM_BASE=f'{d}/shm',
                WBS_LOG_FILE=f'{d}/log/tap.log', WBS_CARTS_DIR=f'{d}/carts',
                WBS_CONFIG=f'{d}/config/ward-beck-audio-tap/tap.json', XDG_CONFIG_HOME=f'{d}/config',
                XDG_DATA_HOME=f'{d}/data', XDG_STATE_HOME=f'{d}/state', WBS_DRY_RUN='1', WBS_AES67_TTL='0',

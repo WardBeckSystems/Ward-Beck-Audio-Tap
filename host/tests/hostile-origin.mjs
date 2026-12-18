@@ -12,7 +12,7 @@
  *      ingest WebSocket: every one refused;
  *   3. an allowed page (http://127.0.0.1:<port>) reads /api/status and gets a POST answer;
  *   4. the remote procedure port (RPC, Tap #53): an unknown origin or a rebound host from a page 403 with no CORS headers,
- *      a program with no Origin answered, a Ward-Beck page answered with its own origin;
+ *      a program with no Origin answered on this machine's names and refused under a foreign one (Tap #72), a Ward-Beck page answered with its own origin;
  *   5. the Tap is still running (abandon was refused) and its log names the refusal.
  *
  * Reads:   the Tap binary (argument 1, default target/release/ward-beck-audio-tap)
@@ -26,6 +26,7 @@ import { mkdtempSync, rmSync, readFileSync, existsSync } from 'node:fs';
 import { createServer, request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { tapPortEnv } from './test-tap-ports.mjs';
 
 const tapBin = process.argv[2] || 'target/release/ward-beck-audio-tap';
 if (!existsSync(tapBin)) { console.error(`no Tap binary at ${tapBin} (cargo build --release)`); process.exit(2); }
@@ -59,10 +60,13 @@ function cleanup() {
 }
 
 const tapPort = await freePort();
-const rpcPort = await freePort();
+// every control port free (Ember+, NMOS, ST 2138, RPC, OSC, SNMP…: Tap #69), so the live Tap keeps its own
+const ports = await tapPortEnv();
+const rpcPort = Number(ports.WBS_RPC_PORT);
 const tap = spawn(tapBin, ['--no-browser'], {
-  env: { ...process.env, WBS_PORT: String(tapPort), WBS_SHM_BASE: join(tmp, 'mxl'), WBS_DRY_RUN: '1', WBS_NO_BROWSER: '1',
-    WBS_PANEL_PORTS: '0', WBS_LOG_FILE: logFile, WBS_RPC_PORT: String(rpcPort), WBS_RPC_FILE: join(tmp, 'rpc.json') },
+  env: { ...process.env, ...ports, WBS_PORT: String(tapPort), WBS_SHM_BASE: join(tmp, 'mxl'), WBS_DRY_RUN: '1', WBS_NO_BROWSER: '1',
+    WBS_PANEL_PORTS: '0', WBS_LOG_FILE: logFile, WBS_RPC_FILE: join(tmp, 'rpc.json'), WBS_CONFIG: join(tmp, 'tap.json'),
+    XDG_CONFIG_HOME: join(tmp, 'config'), XDG_DATA_HOME: join(tmp, 'data'), XDG_STATE_HOME: join(tmp, 'state') },
   stdio: ['ignore', 'ignore', 'ignore'],
 });
 procs.push(tap);
@@ -152,7 +156,8 @@ const cors = (x) => Object.keys(x.headers).filter((k) => k.startsWith('access-co
 r = await raw(rpcPort, 'POST', '/', {}, alive);
 check(answered(r), 'RPC: a program with no Origin is answered', `${r.status} ${r.body}`);
 r = await raw(rpcPort, 'POST', '/', { Host: `studio-pc.example:${rpcPort}` }, alive);
-check(answered(r), 'RPC: a program with no Origin is answered under any host name', `${r.status} ${r.body}`);
+// Tap #72: the Host is checked with or without an Origin (a page under a rebound name sends no Origin on a simple GET)
+check(r.status === 403 && !/Alive/.test(r.body), 'RPC: a program with no Origin under a foreign host name: 403', `${r.status} ${r.body}`);
 r = await raw(rpcPort, 'POST', '/', { Origin: evil, 'Content-Type': 'text/plain' }, alive);
 check(r.status === 403 && !cors(r).length && !/Alive/.test(r.body), 'RPC: unknown origin 403, no CORS headers', `${r.status} ${JSON.stringify(r.headers)}`);
 r = await raw(rpcPort, 'OPTIONS', '/', { Origin: evil, 'Access-Control-Request-Method': 'POST' });

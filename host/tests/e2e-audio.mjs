@@ -40,6 +40,7 @@ import { mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync, writeSync
 import { createServer, request } from 'node:http';
 import { cpus, tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { tapPortEnv } from './test-tap-ports.mjs';
 
 const args = process.argv.slice(2);
 
@@ -172,11 +173,13 @@ function cleanup() {
 const bail = async (code) => { console.log(`--- Tap log (last 40 lines) ---\n${existsSync(logFile) ? readFileSync(logFile, 'utf8').split('\n').slice(-40).join('\n') : '(none)'}`); await cleanup(); process.exit(code); };
 process.on('SIGINT', () => bail(1));
 
-const [port, is07, is12] = [await freePort(), await freePort(), await freePort()];
+const port = await freePort();
+// every control port free (Ember+, NMOS, ST 2138, RPC, OSC, SNMP…: Tap #69), so the live Tap keeps its own
+const ports = await tapPortEnv();
 tap = spawn(tapBin, ['--no-browser'], {
   env: {
-    ...process.env, WBS_PORT: String(port), WBS_SHM_BASE: join(tmp, 'shm'), WBS_DRY_RUN: '1', WBS_NO_BROWSER: '1',
-    WBS_PANEL_PORTS: '0', WBS_LOG_FILE: logFile, WBS_IS07_PORT: String(is07), WBS_IS12_PORT: String(is12),
+    ...process.env, ...ports, WBS_PORT: String(port), WBS_SHM_BASE: join(tmp, 'shm'), WBS_DRY_RUN: '1', WBS_NO_BROWSER: '1',
+    WBS_PANEL_PORTS: '0', WBS_LOG_FILE: logFile,
     WBS_LOGIC_FILE: join(tmp, 'logic.json'), XDG_STATE_HOME: join(tmp, 'state'),
     WBS_AES67_TTL: '0', WBS_AES67_NET: NET, WBS_AES67_PORT: String(AES_PORT), WBS_AES67_SAP: '0',
     // The ref tone is a test transmitter: TEST MODE holds it (Tap #10), so the test Tap runs with TEST MODE on and its

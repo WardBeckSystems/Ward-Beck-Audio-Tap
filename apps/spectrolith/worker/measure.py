@@ -14,6 +14,9 @@ is not touched. Everything runs at nice 19. When other measurements share the ma
 """
 import json, os, shutil, signal, struct, subprocess, sys, time, urllib.request
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'host', 'tests'))
+from test_tap_ports import tap_port_env  # noqa: E402  every control port free, the live Tap keeps its own (Tap #69)
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 W = os.path.join(HERE, 'target/release/ward-beck-spectrolith')
 TAP = os.path.join(HERE, '../../../target/release/ward-beck-audio-tap')
@@ -93,7 +96,7 @@ def main():
             exe = f'{d}/tap/bin/ward-beck-audio-tap'
             shutil.copy2(TAP, exe)
             shutil.copy2(W, f'{d}/tap/bin/ward-beck-spectrolith')
-            env = dict(os.environ, WBS_PROCESSES='one', WBS_PORT=str(PORT), WBS_SHM_BASE=f'{d}/tap/shm',
+            env = dict(os.environ, **tap_port_env(), WBS_PROCESSES='one', WBS_PORT=str(PORT), WBS_SHM_BASE=f'{d}/tap/shm',
                        WBS_LOG_FILE=f'{d}/tap/log/tap.log', WBS_CARTS_DIR=f'{d}/tap/carts',
                        WBS_CONFIG=f'{d}/tap/config/ward-beck-audio-tap/tap.json', XDG_CONFIG_HOME=f'{d}/tap/config',
                        XDG_DATA_HOME=f'{d}/tap/data', XDG_STATE_HOME=f'{d}/tap/state', WBS_DRY_RUN='1',

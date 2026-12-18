@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+# Every test Tap moves every control port (Ward-Beck-Audio-Tap#69).
+#
+# Why: a test Tap beside the live one took Ember+ :9000, IS-12 :9014, ST 2138 :9015, RPC :9016, OSC :9017 and SNMP
+# UDP 1161 first, and the live Tap's control protocols stayed off. So:
+#   1. every "WBS_*_PORT" the Rust code reads is in host/tests/test-tap-ports.txt (but WBS_PORT and WBS_AES67_PORT,
+#      see that file);
+#   2. every script or Rust test that starts a Tap (sets WBS_PORT) uses that list (test-tap-ports.txt /
+#      test-tap-ports.mjs tapPortEnv / test_tap_ports.py tap_port_env), unless it runs the Tap in a network namespace
+#      of its own (unshare -n / -rn: no port it opens is the live Tap's).
+# Reads: every *.rs, *.mjs, *.js, *.py, *.sh of the repo (submodules included, target/ and node_modules/ left out).
+# Usage: bash host/tests/test-tap-ports.sh   (exit 1 and what is missing)
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+list=host/tests/test-tap-ports.txt
+fail=0
+want=$(grep -rhoE --include='*.rs' --exclude-dir=target --exclude-dir=.git '"WBS_[A-Z0-9_]+_PORT"' . | tr -d '"' | sort -u \
+  | grep -vxE 'WBS_PORT|WBS_AES67_PORT' || true)
+for v in $want; do
+  grep -qx "$v" "$list" || { echo "✘ $v is read by the code but not in $list"; fail=1; }
+done
+launchers=$(grep -rlE '\.env\("WBS_PORT"|WBS_PORT\s*[:=]\s*(str\(|String\(|[0-9]|f?["'"'"'])' \
+  --include='*.rs' --include='*.mjs' --include='*.js' --include='*.py' --include='*.sh' \
+  --exclude-dir=target --exclude-dir=node_modules --exclude-dir=.git --exclude-dir=src . \
+  | grep -vE '^\./host/tests/(test-tap-ports\.(mjs|sh)|test_tap_ports\.py)$' | sort || true)
+n=0
+for f in $launchers; do
+  n=$((n + 1))
+  if grep -qE 'unshare' "$f"; then continue; fi
+  grep -qE 'test-tap-ports|tapPortEnv|tap_port_env' "$f" || { echo "✘ $f starts a Tap (WBS_PORT) without the free control ports of $list"; fail=1; }
+done
+[ "$fail" = 0 ] || exit 1
+echo "✔ $(echo "$want" | wc -w) control port variables in $list; all $n Tap launchers move them (or run in a namespace of their own)"
