@@ -29,6 +29,12 @@ pub mod profile;
 /// The heap of the process: malloc_trim of the freed memory that glibc keeps, `heap-trim` thread (Tap #20).
 pub mod heap;
 
+/// The request head of the module ports' small HTTP servers, with its size limit, and the one percent-decoder (Tap #76).
+pub mod request;
+
+/// A control port that is taken at the start is tried again each 30 s (`keep_bound`, Tap #74).
+pub mod bind;
+
 /// Real-time priority for the 1 ms audio threads, with the runaway limit (`rt::promote`, Tap #34).
 pub mod rt;
 
@@ -45,6 +51,7 @@ pub use clock::{current_tai_ns, now_f64, TAI_OFFSET_SEC};
 pub use cmd::{run_cmd, run_cmd_full, which};
 pub use lock::{state_lock, RLock, RLockGuard};
 pub use pwdump::parse_pw_dump;
+pub use request::pct_decode;
 pub use thread::spawn_named;
 
 /// Gives the HTTP port (Python: PORT = 8467). WBS_PORT changes it, for a test Tap beside the real one.

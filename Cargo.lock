@@ -5379,6 +5379,9 @@ dependencies = [
 [[package]]
 name = "wbs-sdp"
 version = "26.12.19"
+dependencies = [
+ "wbs-common",
+]
 
 [[package]]
 name = "wbs-setup"

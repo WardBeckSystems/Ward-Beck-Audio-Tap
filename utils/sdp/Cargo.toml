@@ -7,3 +7,5 @@ license-file.workspace = true
 publish.workspace = true
 
 [dependencies]
+# the one percent-decoder of the Tap (wbs_common::pct_decode, Tap #76)
+wbs-common.workspace = true

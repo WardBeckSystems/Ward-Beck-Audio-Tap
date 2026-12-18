@@ -169,6 +169,59 @@ pub fn host_allowed(host: Option<&str>, p: &Policy) -> bool {
         || p.hosts.iter().any(|x| x.trim_start_matches('[').trim_end_matches(']') == name)
 }
 
+/// The name of this machine (`<hostname>`, lower case, no domain), or None. It is allowed bare and as `<hostname>.local`.
+///
+/// Why: a LAN controller, or one that found a module port by Bonjour, may name the machine so. A rebinding page needs a
+/// name in public DNS that it owns; a single-label name and `.local` are not served by public DNS.
+fn machine_name() -> Option<&'static str> {
+    static N: OnceLock<Option<String>> = OnceLock::new();
+    N.get_or_init(|| {
+        #[cfg(unix)]
+        let h = {
+            let mut buf = [0u8; 256];
+            // SAFETY: the buffer is writable for its length; gethostname writes a NUL-terminated name into it.
+            let rc = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) };
+            if rc != 0 {
+                return None;
+            }
+            let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+            String::from_utf8_lossy(&buf[..end]).trim().to_ascii_lowercase()
+        };
+        #[cfg(not(unix))]
+        let h = std::env::var("COMPUTERNAME").unwrap_or_default().trim().to_ascii_lowercase();
+        let h = h.split('.').next().unwrap_or("").to_string();
+        (!h.is_empty() && h != "localhost").then_some(h)
+    })
+    .as_deref()
+}
+
+/// Tells if the `Host` names this machine on a module port that a caller reached at the address `local` (the address
+/// of the accepted socket: 127.0.0.1, or a LAN address when the port is served on every interface).
+///
+/// Allowed: no Host (a script), the names of `host_allowed`, the address `local` itself, and the machine's own name
+/// (`<hostname>`, `<hostname>.local`).
+///
+/// Why: a module port (OSC :9017, RPC :9016, ST 2138 :9015) answers reads with no Origin, so it must check the Host
+/// even then, or a DNS-rebinding page reads it (business case audit 2026-12-18, F4; Ward-Beck-Audio-Tap#72). A LAN
+/// controller names the machine by its address, which is `local`.
+pub fn host_allowed_at(host: Option<&str>, local: &str) -> bool {
+    let p = Policy { bind: local.to_ascii_lowercase(), ..policy().clone() };
+    host_allowed(host, &p) || host.and_then(split_host).zip(machine_name()).is_some_and(|((h, _), m)| h == m || h.strip_suffix(".local") == Some(m))
+}
+
+/// The guard's verdict on a module port reached at `local`: the Host is checked on every request (`host_allowed_at`),
+/// with or without an Origin; then the Origin as `check` does.
+///
+/// Why: OSC and RPC used to allow each request with no Origin before any Host check (#72).
+pub fn check_at(method: &str, origin: Option<&str>, host: Option<&str>, local: &str) -> Verdict {
+    if !host_allowed_at(host, local) {
+        return Verdict::Refuse(format!("host {}", host.unwrap_or("")));
+    }
+    let p = Policy { bind: local.to_ascii_lowercase(), ..policy().clone() };
+    // the Host is checked above, by the wider rule of a module port
+    check(method, origin, None, &p)
+}
+
 /// Tells if a request with this Origin and Host may write on a node port (NMOS, ST 2138), or open an IS-12 session.
 ///
 /// - No Origin: a program, not a page.
@@ -340,6 +393,28 @@ mod tests {
         assert!(!node_may_write(Some("http://evil.example"), None, &p));
         let test = Policy { origins: vec!["null".into()], ..p };
         assert!(node_may_write(Some("null"), lan, &test) && !origin_allowed("null", &test), "the AMWA suite: the node ports only");
+    }
+
+    /// A module port: the Host is checked without an Origin too; the address the caller reached is allowed.
+    #[test]
+    fn module_port_host_check() {
+        assert!(host_allowed_at(Some("127.0.0.1:9017"), "127.0.0.1"));
+        assert!(host_allowed_at(None, "127.0.0.1"));
+        assert!(host_allowed_at(Some("192.168.1.5:9017"), "192.168.1.5"), "the bound LAN address");
+        assert!(host_allowed_at(Some("[fe80::1]:9017"), "fe80::1"));
+        assert!(!host_allowed_at(Some("rebound.example"), "127.0.0.1"));
+        assert!(!host_allowed_at(Some("rebound.example:9015"), "192.168.1.5"));
+        assert!(!host_allowed_at(Some("192.168.1.6:9017"), "192.168.1.5"), "another machine's address");
+        if let Some(m) = machine_name() {
+            assert!(host_allowed_at(Some(&format!("{m}.local:9017")), "192.168.1.5"), "{m}");
+            assert!(host_allowed_at(Some(&format!("{m}:9016")), "127.0.0.1"), "{m}");
+            assert!(!host_allowed_at(Some(&format!("{m}.rebound.example")), "127.0.0.1"), "{m}");
+        }
+        assert!(matches!(check_at("GET", None, Some("rebound.example"), "127.0.0.1"), Verdict::Refuse(_)));
+        assert_eq!(check_at("GET", None, Some("127.0.0.1:9017"), "127.0.0.1"), Verdict::Allow(cors_headers(None)));
+        assert!(matches!(check_at("GET", Some("https://xtm.wbsps.ca"), Some("192.168.1.5:9016"), "192.168.1.5"), Verdict::Allow(_)));
+        assert!(matches!(check_at("POST", Some("https://evil.example"), Some("127.0.0.1:9016"), "127.0.0.1"), Verdict::Refuse(_)));
+        assert_eq!(check_at("OPTIONS", Some("https://evil.example"), Some("127.0.0.1:9016"), "127.0.0.1"), Verdict::Preflight);
     }
 
     #[test]

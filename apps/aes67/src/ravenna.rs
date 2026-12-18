@@ -156,26 +156,6 @@ pub fn parse_rtsp_request(text: &str) -> Option<RtspRequest> {
     Some(RtspRequest { method: method.to_ascii_uppercase(), url: url.to_string(), cseq })
 }
 
-/// Decodes the %XX escapes of a URL part. Why: a /by-name/ URL encodes the name.
-fn pct_decode(s: &str) -> String {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        let hex = |c: u8| (c as char).to_digit(16);
-        if b[i] == b'%' && i + 2 < b.len() {
-            if let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2])) {
-                out.push((h * 16 + l) as u8);
-                i += 3;
-                continue;
-            }
-        }
-        out.push(b[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
 /// Reads the target of rtsp://host:port/by-name/<url-encoded name> or /by-id/<n> (a path alone works too).
 /// Why: `rtsp_reply` finds the transmitter.
 pub fn rtsp_target(url: &str) -> Option<RtspTarget> {
@@ -185,7 +165,7 @@ pub fn rtsp_target(url: &str) -> Option<RtspTarget> {
     };
     let path = path.split(['?', '#']).next().unwrap_or("").trim_end_matches('/');
     if let Some(n) = path.strip_prefix("/by-name/") {
-        let n = pct_decode(n);
+        let n = wbs_common::pct_decode(n);
         return (!n.is_empty()).then_some(RtspTarget::ByName(n));
     }
     let id: usize = path.strip_prefix("/by-id/")?.parse().ok()?;
