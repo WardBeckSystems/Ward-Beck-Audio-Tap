@@ -53,7 +53,7 @@ pub use home::*;
 pub use ids::*;
 pub use multichannel::SNAPSHOT_WINDOW;
 pub use ringmap::RingMap;
-pub use sweep::{sweep_idle_flows, sweep_idle_from_env, sweep_line, Swept, SWEEP_EVERY, SWEEP_IDLE};
+pub use sweep::{sweep_every_from_env, sweep_idle_flows, sweep_idle_from_env, sweep_line, Swept, SWEEP_EVERY, SWEEP_IDLE};
 pub use wake::*;
 
 use memmap2::{Mmap, MmapMut};

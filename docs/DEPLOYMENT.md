@@ -179,6 +179,7 @@ that this table does not name. A variable set in the environment wins over `tap.
 | `WBS_SHM_BASE` | `/dev/shm/mxl` (Linux), temp folder `mxl` (others) | The MXL ring root. A `cargo test` has its own. A second Tap on the same root does not get a flow that a live Tap writes: the log names the owner's PID. |
 | `WBS_RINGS_EAGER` | `0` | `1` makes every MXL ring at the start, not when it is first wanted (for external MXL readers that expect all flows on disk). The `buckets` mode does not need it any more: a reader asks the writer's process for the ring (`WBS_RINGS_LISTED`, docs/PROCESSES.md). |
 | `WBS_MXL_SWEEP_HOURS` | `24` | A flow's shared memory is removed when no writer has touched it for this many hours and nothing holds it (at start, then hourly). `0` turns the sweep off. |
+| `WBS_MXL_SWEEP_EVERY_S` | `3600` | Seconds between two sweeps of idle flows (a test Tap sets a few, to measure the sweep in minutes). |
 | `WBS_MXL_IP` | the host's first IPv4 | The address written in the SDPs and used for multicast. |
 | `WBS_TAP_REPO` | none | The Tap checkout, where `apps/cbc` finds the lab compose file first. |
 

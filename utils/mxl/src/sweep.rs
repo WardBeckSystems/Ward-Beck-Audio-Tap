@@ -23,7 +23,7 @@
 //! - Unix only (Linux, macOS): on Windows the sweep does nothing (see `hold`).
 //!
 //! Where: apps/mxl runs it at the start of the engine process and every hour (WBS_MXL_SWEEP_HOURS sets the idle
-//! time, 24 by default; 0 turns the sweep off). One log line each time: the count and the bytes freed.
+//! time, 24 by default; 0 turns the sweep off; WBS_MXL_SWEEP_EVERY_S sets the time between sweeps, 3600 s by default). One log line each time: the count and the bytes freed.
 
 use super::*;
 use std::time::{Duration, SystemTime};
@@ -49,6 +49,20 @@ pub struct Swept {
 pub fn sweep_idle_from_env() -> Option<Duration> {
     let h = std::env::var("WBS_MXL_SWEEP_HOURS").ok().and_then(|v| v.trim().parse::<f64>().ok()).unwrap_or(24.0);
     (h.is_finite() && h > 0.0).then(|| Duration::from_secs_f64(h * 3600.0))
+}
+
+/// Gives the time between two sweeps: WBS_MXL_SWEEP_EVERY_S seconds (at least 1), or SWEEP_EVERY (an hour) when it
+/// is not set or not a number. Why: a test Tap measures the sweep in minutes, not in hours.
+pub fn sweep_every_from_env() -> Duration {
+    every_from(std::env::var("WBS_MXL_SWEEP_EVERY_S").ok().as_deref())
+}
+
+/// The parse of sweep_every_from_env. Why: the test reads it without setting the process's environment.
+fn every_from(v: Option<&str>) -> Duration {
+    v.and_then(|v| v.trim().parse::<f64>().ok())
+        .filter(|s| s.is_finite() && *s > 0.0)
+        .map(|s| Duration::from_secs_f64(s.max(1.0)))
+        .unwrap_or(SWEEP_EVERY)
 }
 
 /// Takes a shared lock on the open ring.header `f` at `path`, and gives the file back while it holds the lock. Gives
@@ -361,6 +375,11 @@ mod tests {
         if std::env::var("WBS_MXL_SWEEP_HOURS").is_err() {
             assert_eq!(sweep_idle_from_env(), Some(SWEEP_IDLE));
         }
+        assert_eq!(every_from(None), SWEEP_EVERY);
+        assert_eq!(every_from(Some("60")), Duration::from_secs(60));
+        assert_eq!(every_from(Some("0.2")), Duration::from_secs(1), "one second at the least");
+        assert_eq!(every_from(Some("0")), SWEEP_EVERY);
+        assert_eq!(every_from(Some("soon")), SWEEP_EVERY);
         let line = sweep_line(&Swept { flows: 2, bytes: 23_040_000, held: 1 }, SWEEP_IDLE);
         assert_eq!(line, "sweep: 2 idle flows removed, 23.0 MB freed (untouched 24 h, no holder); 1 idle kept, held");
     }

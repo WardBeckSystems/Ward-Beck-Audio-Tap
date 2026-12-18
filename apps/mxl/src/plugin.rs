@@ -249,18 +249,19 @@ impl Plugin for Mxl {
         // The sweep of idle flows (Tap #79): at start and each hour, the rings that no writer touched for a day and
         // that no process holds leave /dev/shm. Only the engine process has this plugin, so one sweep per Tap.
         if let Some(idle) = wbs_mxl::sweep_idle_from_env() {
+            let every = wbs_mxl::sweep_every_from_env();
             let _ = std::thread::Builder::new().name("mxl-sweep".into()).spawn(move || {
                 let stop = wbs_common::shutdown_flag();
                 loop {
                     let base = engine().shm_base_dir();
                     let s = wbs_mxl::sweep_idle_flows(std::path::Path::new(&base), idle);
                     wbs_log::info("mxl", &wbs_mxl::sweep_line(&s, idle));
-                    let next = std::time::Instant::now() + wbs_mxl::SWEEP_EVERY;
+                    let next = std::time::Instant::now() + every;
                     while std::time::Instant::now() < next {
                         if stop.load(std::sync::atomic::Ordering::Relaxed) {
                             return;
                         }
-                        std::thread::sleep(std::time::Duration::from_secs(5));
+                        std::thread::sleep(every.min(std::time::Duration::from_secs(5)));
                     }
                 }
             });
