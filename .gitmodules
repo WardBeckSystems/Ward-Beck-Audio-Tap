@@ -203,3 +203,6 @@
 [submodule "modules/OSC.WBSps.ca"]
 	path = modules/OSC.WBSps.ca
 	url = https://github.com/WardBeckSystems/M9017-OSC.WBSps.ca.git
+[submodule "modules/Studio-Clock.WBSps.ca"]
+	path = modules/Studio-Clock.WBSps.ca
+	url = https://github.com/WardBeckSystems/M752C-Studio-Clock.WBSps.ca.git

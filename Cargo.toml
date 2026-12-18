@@ -35,6 +35,7 @@ members = [
     "modules/OSC.WBSps.ca/rust",
     "modules/Computer.WBSps.ca/rust",
     "modules/Timer.WBSps.ca/rust",
+    "modules/Studio-Clock.WBSps.ca/rust",
     "modules/Paging-Router.WBSps.ca/rust",
     "modules/Signal-Presence.WBSps.ca/rust",
     "modules/SMPTE-ST2138.WBSps.ca/rust",
@@ -150,6 +151,7 @@ wbs-pods = { path = "modules/P160.WBSps.ca/rust" }
 wbs-cld = { path = "modules/CLD.WBSps.ca/rust" }
 wbs-ltc = { path = "modules/LTC.WBSps.ca/rust" }
 wbs-timer = { path = "modules/Timer.WBSps.ca/rust" }
+wbs-clocks = { path = "modules/Studio-Clock.WBSps.ca/rust" }
 wbs-paging = { path = "modules/Paging-Router.WBSps.ca/rust" }
 wbs-signal-presence = { path = "modules/Signal-Presence.WBSps.ca/rust" }
 wbs-premix = { path = "modules/PreMix.WBSps.ca/rust" }

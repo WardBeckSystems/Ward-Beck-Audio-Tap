@@ -34,6 +34,7 @@ wbs-pods.workspace = true
 wbs-cld.workspace = true
 wbs-ltc.workspace = true
 wbs-timer.workspace = true
+wbs-clocks.workspace = true
 # the M458S dead-air detectors (Signal-Presence.WBSps.ca, XTM#117)
 wbs-signal-presence.workspace = true
 wbs-premix.workspace = true

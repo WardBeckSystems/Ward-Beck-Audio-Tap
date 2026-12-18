@@ -144,3 +144,6 @@ programme = ["wbs-programme"]
 # CONTROL ▸ OSC: Open Sound Control, one more protocol of the tree (OSC.WBSps.ca/rust): every parameter an OSC address
 # on UDP and TCP :9017. Appended, so that the PID slots of the processes above stay as they were.
 osc = ["wbs-osc"]
+# TIMING ▸ LEITCH CLOCKS: the M752C clocks and the M752R readers sending LTC and ANC (Studio-Clock.WBSps.ca). Appended,
+# so that the PID slots of the processes above stay as they were.
+clocks = ["wbs-clocks"]
