@@ -30,6 +30,34 @@ pub use reply::{json_reply, Reply, RouteResult};
 /// The named thread, for the crates that depend only on this contract. Why: the CM444 SPREAD groups threads by name.
 pub use wbs_common::spawn_named;
 
+/// The plugins that are a control protocol or a finder of other devices, not a module of the Tap.
+///
+/// Why: the user (2026-12-17: "control protocols only pass on real data not data from others", "none contain
+/// eachothers", "just the modules", "conversion can happen but only via the patching of the scratch logic"). Each
+/// protocol serves the Tap's modules only: never another protocol, never what a finder heard from other devices (two
+/// Taps would echo each other, a feedback cascade). Another device's data goes on only through LOGIC's Scratch blocks.
+pub const PROTOCOLS: &[&str] = &[
+    "is04", "is05", "is07", "is12", "bcp008", "st2138", "ember", "snmp", "osc", "rpc", "midi", "nmos", "discovery",
+    "params",
+];
+
+/// Tells if plugin `name` is a control protocol or a finder (PROTOCOLS).
+pub fn is_protocol(name: &str) -> bool {
+    PROTOCOLS.contains(&name)
+}
+
+/// Tells if a protocol makes plugin `name` a device: each module, and `bcp008` for its own monitors (the status of the
+/// Tap's own receivers and senders, NMOS BCP-008). Not a registry route ("params", a name with / . or a space).
+pub fn device_served(name: &str) -> bool {
+    !name.contains(['/', '.', ' ']) && (!is_protocol(name) || name == "bcp008")
+}
+
+/// Tells if a protocol serves the API replies of plugin `name` (its endpoint objects): the modules' only. Why: a
+/// protocol's or a finder's reply holds what other devices said.
+pub fn endpoints_served(name: &str) -> bool {
+    device_served(name) && !is_protocol(name)
+}
+
 /// One application plugged into the host. All methods have a default, so a plugin implements only what it needs.
 ///
 /// Why: the host knows the applications only through this trait. Thus a module goes in or out of the Tap without a
@@ -165,4 +193,20 @@ macro_rules! endpoints {
             $crate::Endpoint::of(&rows)
         }
     };
+}
+
+#[cfg(test)]
+mod protocol_tests {
+    /// Just the modules: a protocol serves a module, never another protocol or a finder; bcp008 its own monitors only.
+    #[test]
+    fn protocols_serve_just_the_modules() {
+        use super::{device_served, endpoints_served};
+        for m in ["faders", "coms", "programme", "codec"] {
+            assert!(device_served(m) && endpoints_served(m), "{m}");
+        }
+        for p in ["is04", "is05", "is07", "is12", "st2138", "ember", "snmp", "osc", "rpc", "nmos", "discovery", "params", "a/b"] {
+            assert!(!device_served(p) && !endpoints_served(p), "{p}");
+        }
+        assert!(device_served("bcp008") && !endpoints_served("bcp008"), "its own monitors, not its reply");
+    }
 }

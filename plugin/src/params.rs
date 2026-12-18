@@ -358,6 +358,23 @@ pub fn value(path: &str) -> Value {
     r.index.get(path).map(|i| r.values[*i].clone()).unwrap_or(Value::Null)
 }
 
+/// Gives the parameters a control protocol serves: the modules' only, never a protocol's own (crate::device_served).
+/// Why: the user (2026-12-17): the protocols do not contain each other, "just the modules".
+pub fn served() -> Vec<Entry> {
+    all().into_iter().filter(|e| crate::device_served(e.param.module)).collect()
+}
+
+/// Gives the parameter at `path` when a control protocol serves it (served()).
+pub fn find_served(path: &str) -> Option<Entry> {
+    find(path).filter(|e| crate::device_served(e.param.module))
+}
+
+/// Gives the changes since `since` that a control protocol serves (served()).
+pub fn since_served(since: u64) -> (u64, Vec<Entry>) {
+    let (rev, list) = self::since(since);
+    (rev, list.into_iter().filter(|e| crate::device_served(e.param.module)).collect())
+}
+
 /// Gives the revision of the registry and each parameter whose value changed after `since`.
 /// Why: the IS-07 tallies send only the changes.
 pub fn since(since: u64) -> (u64, Vec<Entry>) {
