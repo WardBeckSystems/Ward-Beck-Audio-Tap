@@ -16,6 +16,8 @@ pub use wbs_common::rt;
 /// The clock of a mixing module. Why: an input in a loop must not stop the mixer.
 pub mod lead;
 pub mod dropouts;
+/// The pace of a loop: short passes with sound, long ones at rest (Tap #31, #38).
+pub mod pace;
 use std::sync::{Arc, Mutex};
 use wbs_mxl::{engine, MxlFlow};
 

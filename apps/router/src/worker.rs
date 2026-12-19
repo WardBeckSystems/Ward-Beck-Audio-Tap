@@ -9,6 +9,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use wbs_mxl::{engine, MxlFlow};
+use wbs_rackio::pace::{loud64, Pace, MIXER_REST};
 use wbs_rackio::{lock, peaks_f64, Reader, MAX_BLOCK, MAX_CHANNELS, RING_S};
 
 use crate::{is_return, label_of, mix_into, out_id, router, Out, DESTS, RATE, REV, TICK_MS};
@@ -87,12 +88,17 @@ pub(crate) fn worker() {
         .collect();
     let mut gone: Vec<String> = Vec::new();
     let dropouts = wbs_rackio::dropouts::counter("router");
+    // The pace: each 1 ms while sound goes through, each 20 ms once every output was silent for 4 s (Tap #38). Why:
+    // with nothing routed the router wrote silence 1,000 times a second. A route change wakes it at once.
+    let mut pace = Pace::new(Instant::now(), Duration::from_millis(TICK_MS), MIXER_REST);
+    let mut heard = false;
     loop {
         // A pass is due each TICK_MS; one 20 ms late has lost its margin (docs/ELASTIC-DSP.md step 1).
         dropouts.tick(Duration::from_millis(20));
         let now_rev = REV.load(Ordering::Acquire);
         if now_rev != rev {
             rev = now_rev;
+            pace.wake(Instant::now());
             cfg = lock(router()).outs.clone();
             readers.retain(|k, _| cfg.iter().any(|o| o.inputs.contains(k)));
         }
@@ -170,6 +176,7 @@ pub(crate) fn worker() {
                 k += 1;
             }
             mix_into(&fl.blocks[..k], width, n, &mut fl.buf);
+            heard |= loud64(&fl.buf);
             peaks_f64(&fl.buf, &mut fl.held);
             wbs_mxl::write_planar_at(&out, fl.next, &fl.buf);
             fl.next = end;
@@ -191,6 +198,10 @@ pub(crate) fn worker() {
                 }
             }
         }
-        std::thread::sleep(Duration::from_millis(TICK_MS));
+        let wait = pace.after(std::mem::take(&mut heard), Instant::now());
+        if wait > Duration::from_millis(TICK_MS) {
+            dropouts.rest(); // a rest pass is no late pass
+        }
+        std::thread::sleep(wait);
     }
 }
