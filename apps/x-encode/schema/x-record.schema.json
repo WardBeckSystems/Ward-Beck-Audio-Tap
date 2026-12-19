@@ -1,0 +1,77 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "RecordState",
+  "description": "GET /api/x-record: the X757 RECORD DESTINATION.",
+  "type": "object",
+  "required": [
+    "link",
+    "paused",
+    "recording",
+    "scene",
+    "scenes",
+    "timecode"
+  ],
+  "properties": {
+    "link": {
+      "$ref": "#/definitions/Link"
+    },
+    "recording": {
+      "description": "OBS records (REC lamp).",
+      "type": "boolean"
+    },
+    "paused": {
+      "type": "boolean"
+    },
+    "timecode": {
+      "description": "The record time, \"HH:MM:SS\" (\"\" when not recording).",
+      "type": "string"
+    },
+    "scenes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Scene"
+      }
+    },
+    "scene": {
+      "description": "The SCENE ring's place: the programme scene.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0.0
+    }
+  },
+  "definitions": {
+    "Link": {
+      "description": "A far end, as each reply carries it.",
+      "type": "object",
+      "required": [
+        "error",
+        "online",
+        "url"
+      ],
+      "properties": {
+        "online": {
+          "type": "boolean"
+        },
+        "error": {
+          "description": "Its error in words, \"\" when none.",
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      }
+    },
+    "Scene": {
+      "description": "One OBS scene.",
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

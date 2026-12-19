@@ -1,0 +1,26 @@
+# Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+[package]
+name = "wbs-x-conditioning"
+description = "CONDITIONING (MXL VIDEO ▸ CONDITIONING BUCKET): FRAME SYNC and COLOUR CORRECT on the mxl-color-corrector, FRAME RATE on the mxl-frame-rate-converter (both MIT, their own containers, driven over HTTP); each control an IS-12 parameter"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[lib]
+name = "wbs_x_conditioning"
+
+[dependencies]
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+ureq.workspace = true
+wbs-log.workspace = true
+wbs-plugin.workspace = true
+
+[dev-dependencies]
+tiny_http.workspace = true
+
+[build-dependencies]
+wbs-plugin-build.workspace = true

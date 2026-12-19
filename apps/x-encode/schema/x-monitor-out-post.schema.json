@@ -1,0 +1,31 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "MonitorPost",
+  "description": "POST /api/x-monitor-out.",
+  "type": "object",
+  "properties": {
+    "url": {
+      "description": "The monitor's address.",
+      "type": "string"
+    },
+    "nmos": {
+      "description": "Its NMOS Node API address.",
+      "type": "string"
+    },
+    "channel": {
+      "description": "The CHANNEL ring's place (1 … 4).",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0.0
+    },
+    "source": {
+      "description": "A flow id: routed to the channel's video or audio leg by its kind. \"\" (with `leg`) takes a leg off.",
+      "type": "string"
+    },
+    "leg": {
+      "description": "For `source` \"\": \"video\" or \"audio\".",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false
+}

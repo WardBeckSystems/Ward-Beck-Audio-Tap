@@ -1,0 +1,25 @@
+# Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+[package]
+name = "wbs-x-vmix"
+description = "VISION MIXER (MXL VIDEO ▸ VISION MIXER BUCKET, X730-X737): PGM/PST buses, M/E transition, keyers, DSKs, aux buses, ME presets / macros / scenes and stills / clips, as keys and levers driving the FlowXer vision mixer over its HTTP API (/api/v1) only; each control an IS-12 parameter, PGM / PVW of each source an IS-07 tally"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[lib]
+name = "wbs_x_vmix"
+
+[dependencies]
+serde_json.workspace = true
+ureq.workspace = true
+wbs-log.workspace = true
+wbs-plugin.workspace = true
+wbs-tally.workspace = true
+
+[dev-dependencies]
+tiny_http.workspace = true
+
+[build-dependencies]
+wbs-plugin-build.workspace = true

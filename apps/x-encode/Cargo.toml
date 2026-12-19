@@ -1,0 +1,29 @@
+# Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+[package]
+name = "wbs-x-encode"
+description = "MXL VIDEO ▸ ENCODE: X755 ENCODER (mxl-srt-gateway egress), X756 MONITOR OUT (mxl-webrtc-monitor channel routing by IS-05), X757 RECORD DESTINATION (OBS over obs-websocket). HTTP / WebSocket control only"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[lib]
+name = "wbs_x_encode"
+
+[dependencies]
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+ureq.workspace = true
+tungstenite.workspace = true
+wbs-log.workspace = true
+wbs-plugin.workspace = true
+# obs-websocket v5 authentication: base64(sha256(password + salt)), then base64(sha256(that + challenge))
+sha2 = "0.10"
+base64 = "0.22"
+
+[dev-dependencies]
+tiny_http.workspace = true
+
+[build-dependencies]
+wbs-plugin-build.workspace = true

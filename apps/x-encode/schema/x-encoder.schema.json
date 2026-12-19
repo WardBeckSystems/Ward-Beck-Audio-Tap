@@ -1,0 +1,123 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "EncoderState",
+  "description": "GET /api/x-encoder: the X755 ENCODER.",
+  "type": "object",
+  "required": [
+    "auto",
+    "connected",
+    "dest",
+    "dests",
+    "drm",
+    "egress_mbps",
+    "failover_s",
+    "leg",
+    "link",
+    "on_air",
+    "primary",
+    "secondary",
+    "state"
+  ],
+  "properties": {
+    "link": {
+      "$ref": "#/definitions/Link"
+    },
+    "dests": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Dest"
+      }
+    },
+    "dest": {
+      "description": "The DESTINATION ring's place.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0.0
+    },
+    "state": {
+      "description": "The driven channel's state: \"idle\", \"connecting\", \"waiting\", \"connected\" … (\"\" unknown).",
+      "type": "string"
+    },
+    "on_air": {
+      "description": "The channel is enabled (ON AIR key).",
+      "type": "boolean"
+    },
+    "connected": {
+      "description": "Its SRT link is up (the green lamp).",
+      "type": "boolean"
+    },
+    "leg": {
+      "description": "\"primary\" or \"secondary\": the leg it calls now (\"\" when its address is neither).",
+      "type": "string"
+    },
+    "primary": {
+      "description": "The two legs' addresses (the Tap's; set by POST {\"primary\": …, \"secondary\": …}).",
+      "type": "string"
+    },
+    "secondary": {
+      "type": "string"
+    },
+    "auto": {
+      "description": "AUTO failover is on.",
+      "type": "boolean"
+    },
+    "failover_s": {
+      "description": "Seconds PRIMARY may be down before AUTO moves to SECONDARY.",
+      "type": "number",
+      "format": "double"
+    },
+    "drm": {
+      "description": "SRT encryption is on (DRM key).",
+      "type": "boolean"
+    },
+    "egress_mbps": {
+      "description": "The egress rate, Mbit/s (-1 unknown).",
+      "type": "number",
+      "format": "double"
+    }
+  },
+  "definitions": {
+    "Link": {
+      "description": "A far end, as each reply carries it.",
+      "type": "object",
+      "required": [
+        "error",
+        "online",
+        "url"
+      ],
+      "properties": {
+        "online": {
+          "type": "boolean"
+        },
+        "error": {
+          "description": "Its error in words, \"\" when none.",
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      }
+    },
+    "Dest": {
+      "description": "One egress channel of the SRT gateway: a DESTINATION.",
+      "type": "object",
+      "required": [
+        "id",
+        "label",
+        "peer"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "peer": {
+          "description": "The SRT address it calls now (\"host:port\"; \"\" for a listener).",
+          "type": "string"
+        }
+      }
+    }
+  }
+}

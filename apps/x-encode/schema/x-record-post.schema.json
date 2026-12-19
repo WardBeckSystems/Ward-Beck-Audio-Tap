@@ -1,0 +1,27 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "RecordPost",
+  "description": "POST /api/x-record.",
+  "type": "object",
+  "properties": {
+    "url": {
+      "description": "obs-websocket's address (\"ws://host:4455\").",
+      "type": "string"
+    },
+    "password": {
+      "description": "Its password. Kept in the Tap; never answered.",
+      "type": "string"
+    },
+    "key": {
+      "description": "A key: \"rec\", \"stop\", \"pause\".",
+      "type": "string"
+    },
+    "scene": {
+      "description": "The SCENE ring's place: OBS's programme scene.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0.0
+    }
+  },
+  "additionalProperties": false
+}

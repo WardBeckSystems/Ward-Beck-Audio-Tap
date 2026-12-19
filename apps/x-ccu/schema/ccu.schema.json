@@ -1,0 +1,224 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "CcuState",
+  "description": "The GET /api/ccu reply. Why: the face paints the two RCPs from it; the parameters read it.",
+  "type": "object",
+  "required": [
+    "cams",
+    "rcps"
+  ],
+  "properties": {
+    "rcps": {
+      "description": "The two RCPs and the camera each paints.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/RcpState"
+      }
+    },
+    "cams": {
+      "description": "The eight cameras.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/CamState"
+      }
+    }
+  },
+  "definitions": {
+    "RcpState": {
+      "description": "One RCP. Why: CAM picks which camera its four modules paint.",
+      "type": "object",
+      "required": [
+        "cam",
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "description": "\"A\" or \"B\"",
+          "type": "string"
+        },
+        "cam": {
+          "description": "The camera it paints, 1-8.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        }
+      }
+    },
+    "CamState": {
+      "description": "One camera. Why: the RCP modules show its paint, where each control goes and its scenes.",
+      "type": "object",
+      "required": [
+        "fault",
+        "link",
+        "n",
+        "name",
+        "paint",
+        "scenes",
+        "via"
+      ],
+      "properties": {
+        "n": {
+          "description": "1-8",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "name": {
+          "description": "The yellow user label (\"\" = CAM n).",
+          "type": "string"
+        },
+        "paint": {
+          "$ref": "#/definitions/Paint"
+        },
+        "link": {
+          "$ref": "#/definitions/Link"
+        },
+        "scenes": {
+          "description": "SCENE 1-4: true when stored.",
+          "type": "array",
+          "items": {
+            "type": "boolean"
+          }
+        },
+        "via": {
+          "description": "Where each control goes now: visca, cc or held.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/Via"
+          }
+        },
+        "fault": {
+          "description": "The last send's error (\"\" = none): a dot alarm on the face.",
+          "type": "string"
+        }
+      }
+    },
+    "Paint": {
+      "description": "The paint of one camera: every shading value. Why: a scene stores a whole Paint; the routes read it.",
+      "type": "object",
+      "required": [
+        "b_black",
+        "b_gain",
+        "bars",
+        "g_black",
+        "g_gain",
+        "gamma",
+        "gamut_clip",
+        "iris",
+        "m_black",
+        "m_gain",
+        "r_black",
+        "r_gain",
+        "saturation",
+        "shutter_hz"
+      ],
+      "properties": {
+        "iris": {
+          "type": "number",
+          "format": "double"
+        },
+        "m_black": {
+          "type": "number",
+          "format": "double"
+        },
+        "m_gain": {
+          "type": "number",
+          "format": "double"
+        },
+        "gamma": {
+          "type": "number",
+          "format": "double"
+        },
+        "shutter_hz": {
+          "type": "number",
+          "format": "double"
+        },
+        "r_gain": {
+          "type": "number",
+          "format": "double"
+        },
+        "g_gain": {
+          "type": "number",
+          "format": "double"
+        },
+        "b_gain": {
+          "type": "number",
+          "format": "double"
+        },
+        "r_black": {
+          "type": "number",
+          "format": "double"
+        },
+        "g_black": {
+          "type": "number",
+          "format": "double"
+        },
+        "b_black": {
+          "type": "number",
+          "format": "double"
+        },
+        "saturation": {
+          "type": "number",
+          "format": "double"
+        },
+        "bars": {
+          "type": "boolean"
+        },
+        "gamut_clip": {
+          "type": "boolean"
+        }
+      }
+    },
+    "Link": {
+      "description": "Where a camera's paint goes: its VISCA address and / or its colour-corrector channel.\n\nWhy: issue #194: \"camera paint over its own protocol where it has one; else applied on the flow by mxl-color-corrector\". Empty = not linked.",
+      "type": "object",
+      "required": [
+        "cc",
+        "cc_channel",
+        "visca"
+      ],
+      "properties": {
+        "visca": {
+          "description": "`host:port` of the camera's VISCA: port 52381 = VISCA over IP (Sony framing), any other port = raw VISCA on UDP.",
+          "type": "string"
+        },
+        "cc": {
+          "description": "the base address of the mxl-color-corrector on this camera's flow (`http://127.0.0.1:8140`)",
+          "type": "string"
+        },
+        "cc_channel": {
+          "description": "the corrector's channel that reads this camera's flow (1-16)",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        }
+      }
+    },
+    "Via": {
+      "description": "Where one control goes. Why: the face dims a control that goes nowhere; the tooltip names the path.",
+      "oneOf": [
+        {
+          "description": "to the camera's head over VISCA",
+          "type": "string",
+          "enum": [
+            "visca"
+          ]
+        },
+        {
+          "description": "onto the flow through the mxl-color-corrector",
+          "type": "string",
+          "enum": [
+            "cc"
+          ]
+        },
+        {
+          "description": "held in the Tap: no link takes it",
+          "type": "string",
+          "enum": [
+            "held"
+          ]
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<!-- Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca). -->
+<!-- The X772 PROMPTER output: the script as plain text scrolling up, for the talent's monitor flow, rendered by an
+     mxl-browser-source. The Tap serves it at /api/gfx/page/prompter and keeps the read (pos_px at 1080 lines, SPEED,
+     PLAY); this page only draws where the Tap says the read is. This is the graphic, not a face. -->
+<html><head><meta charset="utf-8"><title>WBS PROMPTER</title>
+<style>
+html, body { margin: 0; width: 100vw; height: 100vh; overflow: hidden; background: #000; color: #fff; }
+#w { position: absolute; inset: 0; }
+#w.mirror { transform: scaleX(-1); }
+#t { position: absolute; left: 8vw; right: 8vw; top: 33vh; white-space: pre-wrap; line-height: 1.3; font-family: "DejaVu Sans", sans-serif; font-weight: 600; }
+#t.up { text-transform: uppercase; }
+#cue { position: absolute; left: 1vw; top: 33vh; width: 0; height: 0; border: 1.2vh solid transparent; border-left: 2.4vh solid #ffd21f; }
+</style></head>
+<body><div id="w"><div id="t"></div></div><i id="cue"></i>
+<script>
+'use strict';
+let p = { speed: 0, size: 34, playing: false, mirror: false, uppercase: true, rev: 0, pos_px: 0 }, at = performance.now(), rev = -1;
+const j = (u) => fetch(u, { cache: 'no-store' }).then((r) => r.json());
+async function poll() {
+  try { p = (await j('/api/gfx')).prompter; at = performance.now(); } catch (e) { return; }
+  if (p.rev !== rev) { try { const s = await j('/api/gfx/script'); document.getElementById('t').textContent = s.text; rev = s.rev; } catch (e) { /* next poll */ } }
+}
+function draw() {
+  const k = innerHeight / 1080, t = document.getElementById('t');
+  const pos = p.pos_px + (p.playing ? (performance.now() - at) / 1000 * p.speed : 0);
+  t.style.fontSize = `${p.size * k}px`;
+  t.style.transform = `translateY(${-pos * k}px)`;
+  t.className = p.uppercase ? 'up' : '';
+  document.getElementById('w').className = p.mirror ? 'mirror' : '';
+  requestAnimationFrame(draw);
+}
+setInterval(poll, 250); poll(); requestAnimationFrame(draw);
+</script></body></html>

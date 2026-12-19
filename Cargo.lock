@@ -4215,6 +4215,7 @@ dependencies = [
  "wbs-pods",
  "wbs-premix",
  "wbs-programme",
+ "wbs-ptz",
  "wbs-pyshim",
  "wbs-racks",
  "wbs-receivers",
@@ -4237,8 +4238,20 @@ dependencies = [
  "wbs-venues",
  "wbs-watermark-app",
  "wbs-webrtc",
+ "wbs-x-ccu",
+ "wbs-x-conditioning",
+ "wbs-x-encode",
+ "wbs-x-gateways",
+ "wbs-x-gfx",
  "wbs-x-lighting",
  "wbs-x-meter-sacn",
+ "wbs-x-mv",
+ "wbs-x-replay",
+ "wbs-x-tally",
+ "wbs-x-tsig",
+ "wbs-x-vmeasure",
+ "wbs-x-vmix",
+ "wbs-x-vrouter",
 ]
 
 [[package]]

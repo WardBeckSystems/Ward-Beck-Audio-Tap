@@ -1,0 +1,130 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "CcuPost",
+  "description": "The POST /api/ccu body. Why: the face's knobs and keys and the IS-12 parameters send it.\n\n- `{\"cam\": 1, \"set\": {\"iris\": 60}}`: paint (sent on at once) - `{\"cam\": 1, \"auto_wb\": true}`: one-push white balance at the camera - `{\"cam\": 1, \"scene\": 2, \"store\": true}` / `{\"cam\": 1, \"scene\": 2}`: SCENE store / recall - `{\"cam\": 1, \"name\": \"WIDE\"}`: the yellow label - `{\"cam\": 1, \"link\": {\"visca\": \"10.0.0.20:52381\", \"cc\": \"http://127.0.0.1:8140\", \"cc_channel\": 1}}` - `{\"rcp\": \"A\", \"pick\": 3}`: RCP A paints camera 3",
+  "type": "object",
+  "properties": {
+    "cam": {
+      "description": "The camera, 1-8 (for everything but `rcp`).",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0.0
+    },
+    "set": {
+      "$ref": "#/definitions/PaintSet"
+    },
+    "auto_wb": {
+      "type": "boolean"
+    },
+    "scene": {
+      "description": "SCENE 1-4: recall, or store with `store: true`.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0.0
+    },
+    "store": {
+      "type": "boolean"
+    },
+    "name": {
+      "type": "string"
+    },
+    "link": {
+      "$ref": "#/definitions/LinkSet"
+    },
+    "rcp": {
+      "description": "\"A\" or \"B\" with `pick`.",
+      "type": "string"
+    },
+    "pick": {
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0.0
+    },
+    "resend": {
+      "description": "true: send the whole paint again (after the camera or the corrector restarted).",
+      "type": "boolean"
+    }
+  },
+  "additionalProperties": false,
+  "definitions": {
+    "PaintSet": {
+      "description": "The numbers and switches a POST may set (each optional: a key not sent is no change). Values are clamped.",
+      "type": "object",
+      "properties": {
+        "iris": {
+          "type": "number",
+          "format": "double"
+        },
+        "m_black": {
+          "type": "number",
+          "format": "double"
+        },
+        "m_gain": {
+          "type": "number",
+          "format": "double"
+        },
+        "gamma": {
+          "type": "number",
+          "format": "double"
+        },
+        "shutter_hz": {
+          "type": "number",
+          "format": "double"
+        },
+        "r_gain": {
+          "type": "number",
+          "format": "double"
+        },
+        "g_gain": {
+          "type": "number",
+          "format": "double"
+        },
+        "b_gain": {
+          "type": "number",
+          "format": "double"
+        },
+        "r_black": {
+          "type": "number",
+          "format": "double"
+        },
+        "g_black": {
+          "type": "number",
+          "format": "double"
+        },
+        "b_black": {
+          "type": "number",
+          "format": "double"
+        },
+        "saturation": {
+          "type": "number",
+          "format": "double"
+        },
+        "bars": {
+          "type": "boolean"
+        },
+        "gamut_clip": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "LinkSet": {
+      "description": "A new link for a camera (each optional).",
+      "type": "object",
+      "properties": {
+        "visca": {
+          "type": "string"
+        },
+        "cc": {
+          "type": "string"
+        },
+        "cc_channel": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ReplayPost",
+  "description": "POST /api/x-replay: any of these keys; each one sent is one command, in this order.",
+  "type": "object",
+  "properties": {
+    "url": {
+      "description": "The replay's address (\"http://host:8150\").",
+      "type": "string"
+    },
+    "channel": {
+      "description": "The LSM channel to drive (\"A\" … \"D\").",
+      "type": "string"
+    },
+    "window_s": {
+      "description": "The lever's travel, 5 … 600 s.",
+      "type": "number",
+      "format": "double"
+    },
+    "speed": {
+      "description": "A SPEED key: \"25\", \"50\", \"75\", \"100\".",
+      "type": "string"
+    },
+    "angle": {
+      "description": "An ANGLE key: the camera, 1-based.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0.0
+    },
+    "position": {
+      "description": "The lever, 0 … 100 % (100 = live edge): the channel scrubs there, paused.",
+      "type": "number",
+      "format": "double"
+    },
+    "play": {
+      "description": "PLAY (true) or PAUSE (false).",
+      "type": "boolean"
+    },
+    "key": {
+      "description": "A key: \"mark_in\", \"mark_out\", \"goto_in\", \"live\", \"stop\", \"to_air\".",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false
+}

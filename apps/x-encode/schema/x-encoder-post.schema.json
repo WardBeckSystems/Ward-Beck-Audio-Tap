@@ -1,0 +1,51 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "EncoderPost",
+  "description": "POST /api/x-encoder.",
+  "type": "object",
+  "properties": {
+    "url": {
+      "description": "The gateway's address.",
+      "type": "string"
+    },
+    "dest": {
+      "description": "The DESTINATION ring's place.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0.0
+    },
+    "primary": {
+      "description": "The PRIMARY leg's SRT address (\"host:port\") of the driven channel.",
+      "type": "string"
+    },
+    "secondary": {
+      "description": "The SECONDARY leg's.",
+      "type": "string"
+    },
+    "leg": {
+      "description": "The leg to call: \"primary\" or \"secondary\".",
+      "type": "string"
+    },
+    "auto": {
+      "description": "AUTO failover.",
+      "type": "boolean"
+    },
+    "failover_s": {
+      "type": "number",
+      "format": "double"
+    },
+    "drm": {
+      "description": "DRM: SRT AES-256 with the Tap's passphrase (true) or clear (false).",
+      "type": "boolean"
+    },
+    "passphrase": {
+      "description": "The passphrase the DRM key uses (10 … 79 characters). Kept in the Tap; never answered.",
+      "type": "string"
+    },
+    "on_air": {
+      "description": "ON AIR: the channel enabled.",
+      "type": "boolean"
+    }
+  },
+  "additionalProperties": false
+}

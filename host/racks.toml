@@ -151,3 +151,31 @@ clocks = ["wbs-clocks"]
 # so that the PID slots of the processes above stay as they were.
 meter-sacn = ["wbs-x-meter-sacn"]
 lighting = ["wbs-x-lighting"]
+# MXL VIDEO: one process a bucket, control only (XTM MXL-Video/<BUCKET>). Appended, so that the PID slots of the
+# processes above stay as they were.
+# PTZ: cameras over VISCA / Pelco-D, FreeD read-back
+ptz = ["wbs-ptz"]
+# CCU: paint (iris, shutter, RGB gain/black) over VISCA or the colour corrector
+ccu = ["wbs-x-ccu"]
+# VISION MIXER: buses, transitions, keyers, DSK, AUX over FlowXer
+vmix = ["wbs-x-vmix"]
+# VIDEO ROUTER: X/Y, salvos, fabric mirrors over IS-05
+vrouter = ["wbs-x-vrouter"]
+# MULTIVIEWER: layouts, tiles, UMDs, TSL in
+mv = ["wbs-x-mv"]
+# REPLAY / ISO: LSM control, ISO record, clips over mxl-replay HTTP
+x-replay = ["wbs-x-replay"]
+# GATEWAYS: ST 2110, SRT, SDI, intercom bridge
+gateways = ["wbs-x-gateways"]
+# CONDITIONING: frame sync, colour correct, frame rate
+conditioning = ["wbs-x-conditioning"]
+# TEST SIGNALS: TSG, test player, AV sync
+tsig = ["wbs-x-tsig"]
+# GRAPHICS: CG over OGraf, clock / timer page, prompter
+gfx = ["wbs-x-gfx"]
+# TALLY: master and TSL 3.1 / 5 outputs
+xtally = ["wbs-x-tally"]
+# ENCODE: SRT encoder with failover, monitor out, OBS record
+x-encode = ["wbs-x-encode"]
+# VIDEO MEASURE: luma, edits, scope setup
+vmeasure = ["wbs-x-vmeasure"]

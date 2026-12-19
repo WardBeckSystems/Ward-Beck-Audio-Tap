@@ -1,0 +1,149 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ReplayState",
+  "description": "GET /api/x-replay: the X750 REPLAY CONTROL.",
+  "type": "object",
+  "required": [
+    "angle",
+    "cameras",
+    "channel",
+    "channels",
+    "link",
+    "live",
+    "playing",
+    "position",
+    "speed",
+    "window_s"
+  ],
+  "properties": {
+    "link": {
+      "$ref": "#/definitions/Link"
+    },
+    "channel": {
+      "description": "The driven channel's id (\"A\").",
+      "type": "string"
+    },
+    "channels": {
+      "description": "The channels the replay has.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/ReplayChan"
+      }
+    },
+    "cameras": {
+      "description": "The camera labels, 1-based by place (\"CAM 1\" …).",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "angle": {
+      "description": "The ANGLE lit (1-based).",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0.0
+    },
+    "speed": {
+      "description": "The SPEED key lit (\"25\", \"50\", \"75\", \"100\").",
+      "type": "string"
+    },
+    "position": {
+      "description": "The lever, 0 … 100 % (100 = live edge).",
+      "type": "number",
+      "format": "double"
+    },
+    "window_s": {
+      "description": "The lever's travel, seconds (orange WINDOW knob).",
+      "type": "number",
+      "format": "double"
+    },
+    "playing": {
+      "description": "The driven channel plays (PLAY lamp).",
+      "type": "boolean"
+    },
+    "live": {
+      "description": "The driven channel follows its camera live (LIVE lamp).",
+      "type": "boolean"
+    }
+  },
+  "definitions": {
+    "Link": {
+      "description": "The far end, as every reply carries it. Why: the faces light NO REPLAY and show the error on a dot screen.",
+      "type": "object",
+      "required": [
+        "error",
+        "online",
+        "url"
+      ],
+      "properties": {
+        "online": {
+          "description": "The replay answered its status.",
+          "type": "boolean"
+        },
+        "error": {
+          "description": "Its error in words, \"\" when none.",
+          "type": "string"
+        },
+        "url": {
+          "description": "Its address.",
+          "type": "string"
+        }
+      }
+    },
+    "ReplayChan": {
+      "description": "One LSM channel of the replay, as its status gives it.",
+      "type": "object",
+      "required": [
+        "camera",
+        "clip_left_s",
+        "id",
+        "in_tc",
+        "label",
+        "out_tc",
+        "position_tc",
+        "speed",
+        "state"
+      ],
+      "properties": {
+        "id": {
+          "description": "\"A\", \"B\" …",
+          "type": "string"
+        },
+        "label": {
+          "description": "\"LSM A\" (the replay's CH<n>_LABEL)",
+          "type": "string"
+        },
+        "state": {
+          "description": "\"live\", \"playing\", \"paused\", \"cued\", \"ended\", \"stopped\" … (\"\" unknown)",
+          "type": "string"
+        },
+        "speed": {
+          "description": "The speed now (1 = 100 %).",
+          "type": "number",
+          "format": "double"
+        },
+        "camera": {
+          "description": "The camera it shows (1-based, 0 unknown).",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "position_tc": {
+          "description": "The source timecode of its position, IN and OUT (\"\" unknown).",
+          "type": "string"
+        },
+        "in_tc": {
+          "type": "string"
+        },
+        "out_tc": {
+          "type": "string"
+        },
+        "clip_left_s": {
+          "description": "Seconds to the clip's OUT at its speed (-1: nothing to count).",
+          "type": "number",
+          "format": "double"
+        }
+      }
+    }
+  }
+}

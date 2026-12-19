@@ -1,0 +1,21 @@
+# Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+[package]
+name = "wbs-x-tally"
+description = "TALLY (MXL VIDEO ▸ TALLY BUCKET, X738-X739): TALLY MASTER (LIVE / REH, source-to-lamp map, TEST ALL) from the VISION MIXER's PGM / PVW tallies, and TSL UMD v3.1 / v5.0 out over UDP or TCP to the multiviewer, replay and cameras; each lamp an IS-07 tally, each control an IS-12 parameter"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[lib]
+name = "wbs_x_tally"
+
+[dependencies]
+serde_json.workspace = true
+wbs-log.workspace = true
+wbs-plugin.workspace = true
+wbs-tally.workspace = true
+
+[build-dependencies]
+wbs-plugin-build.workspace = true

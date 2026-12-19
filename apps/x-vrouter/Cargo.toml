@@ -1,0 +1,25 @@
+# Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+[package]
+name = "wbs-x-vrouter"
+description = "VIDEO ROUTER (MXL VIDEO ▸ VIDEO ROUTER BUCKET): X740 VIDEO X/Y (NMOS IS-05 with the MXL transport, video + audio follow), X741 SALVOS (IS-05 scheduled activations on TAI) and X742 FABRIC MIRRORS (mxl-fabrics-agent peers, lag and mirror mode); each control an IS-12 parameter"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[lib]
+name = "wbs_x_vrouter"
+
+[dependencies]
+serde_json.workspace = true
+ureq.workspace = true
+wbs-common.workspace = true
+wbs-log.workspace = true
+wbs-plugin.workspace = true
+
+[dev-dependencies]
+tiny_http.workspace = true
+
+[build-dependencies]
+wbs-plugin-build.workspace = true

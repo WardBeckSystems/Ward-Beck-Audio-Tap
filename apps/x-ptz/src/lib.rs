@@ -1,0 +1,28 @@
+// Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+//! PTZ (MXL VIDEO, the first video bucket): robotic cameras moved, framed and recalled from the console.
+//!
+//! Why: WardBeckSystems/XTM.WBSps.ca #187 / #188 ("the Tap app every PTZ module talks to"). The faces (CAMERA SELECT,
+//! JOYSTICK, LENS, PED / DOLLY, PRESETS; XTM MXL-Video/PTZ) only send controls; this crate talks to the heads.
+//! Control only: PTZ never touches a picture. The cameras' video reaches the console as MXL flows through the
+//! GATEWAYS bucket; a camera here only names its flow (`flow_id`) for the POOL MANAGER.
+//!
+//! Files:
+//! - engine.rs: the cameras, a worker thread each, latest-wins velocity, presets, fly-to, PATH, LOOK-AT, tallies.
+//! - driver.rs: VISCA over IP and Pelco-D drivers (commands out, read-back in).
+//! - visca.rs, pelco.rs, freed.rs: the wire formats (FreeD D1 in for position read-back).
+//! - api.rs: the HTTP replies and bodies; plugin.rs: the host plugin and the IS-12 parameters.
+//! - sim.rs: a VISCA over IP camera for the tests and the `ptz-sim` binary.
+
+pub mod api;
+pub mod driver;
+pub mod engine;
+pub mod freed;
+pub mod pelco;
+pub mod plugin;
+pub mod sim;
+pub mod visca;
+
+pub use plugin::plug;
+
+#[cfg(test)]
+mod tests;

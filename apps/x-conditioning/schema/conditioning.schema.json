@@ -1,0 +1,384 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "CondState",
+  "description": "The GET /api/conditioning reply.",
+  "type": "object",
+  "required": [
+    "cc",
+    "cc_up",
+    "frc",
+    "frc_up",
+    "fs",
+    "links",
+    "read_offset_grains",
+    "simd_running"
+  ],
+  "properties": {
+    "fs": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/FsState"
+      }
+    },
+    "cc": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/CcState"
+      }
+    },
+    "frc": {
+      "$ref": "#/definitions/FrcState"
+    },
+    "links": {
+      "$ref": "#/definitions/Links"
+    },
+    "cc_up": {
+      "description": "the corrector answers",
+      "type": "boolean"
+    },
+    "frc_up": {
+      "description": "the converter answers",
+      "type": "boolean"
+    },
+    "simd_running": {
+      "description": "the corrector's CPU code now (status simd.level; \"\" when not known)",
+      "type": "string"
+    },
+    "read_offset_grains": {
+      "description": "CC_READ_OFFSET_GRAINS for the corrector's next start: the most of the FRAME SYNCs' grains",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0.0
+    }
+  },
+  "definitions": {
+    "FsState": {
+      "description": "One FRAME SYNC in the reply.",
+      "type": "object",
+      "required": [
+        "fault",
+        "grains",
+        "unit"
+      ],
+      "properties": {
+        "unit": {
+          "$ref": "#/definitions/FrameSync"
+        },
+        "grains": {
+          "description": "DELAY as the corrector's whole-grain read offset at its input's rate",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "live": {
+          "description": "its channel as the corrector says it (none when the corrector does not answer)",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ChanLive"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fault": {
+          "description": "the last send's error (\"\" = none)",
+          "type": "string"
+        }
+      }
+    },
+    "FrameSync": {
+      "description": "One FRAME SYNC. Why: it conditions one remote feed on one corrector channel.",
+      "type": "object",
+      "required": [
+        "black",
+        "bypass",
+        "cc_channel",
+        "delay_ms",
+        "gain",
+        "hue",
+        "name",
+        "reference",
+        "sat"
+      ],
+      "properties": {
+        "name": {
+          "description": "the yellow user label (8 characters)",
+          "type": "string"
+        },
+        "cc_channel": {
+          "description": "the corrector's channel (1-16)",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "bypass": {
+          "type": "boolean"
+        },
+        "reference": {
+          "description": "house | input | freerun",
+          "type": "string"
+        },
+        "delay_ms": {
+          "type": "number",
+          "format": "double"
+        },
+        "gain": {
+          "type": "number",
+          "format": "double"
+        },
+        "black": {
+          "type": "number",
+          "format": "double"
+        },
+        "sat": {
+          "type": "number",
+          "format": "double"
+        },
+        "hue": {
+          "type": "number",
+          "format": "double"
+        }
+      }
+    },
+    "ChanLive": {
+      "description": "What the corrector says about one of its channels (GET /api/v1/channels).",
+      "type": "object",
+      "required": [
+        "channel",
+        "clipped_ratio",
+        "interlaced",
+        "rate",
+        "state"
+      ],
+      "properties": {
+        "channel": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "state": {
+          "description": "running | whole_grain | holding | no_signal | unsupported | waiting",
+          "type": "string"
+        },
+        "rate": {
+          "description": "frames a second of its input (rate_num / rate_den), 0 when not known",
+          "type": "number",
+          "format": "double"
+        },
+        "interlaced": {
+          "type": "boolean"
+        },
+        "clipped_ratio": {
+          "description": "the share of samples clipped (0 … 1)",
+          "type": "number",
+          "format": "double"
+        }
+      }
+    },
+    "CcState": {
+      "description": "One COLOUR CORRECT in the reply.",
+      "type": "object",
+      "required": [
+        "fault",
+        "unit"
+      ],
+      "properties": {
+        "unit": {
+          "$ref": "#/definitions/ColourCorrect"
+        },
+        "live": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ChanLive"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fault": {
+          "type": "string"
+        }
+      }
+    },
+    "ColourCorrect": {
+      "description": "One COLOUR CORRECT. Why: the corrector's own controls on one channel.",
+      "type": "object",
+      "required": [
+        "bypass",
+        "cc_channel",
+        "clip",
+        "gain",
+        "gamut_clip",
+        "name",
+        "pedestal",
+        "saturation"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "cc_channel": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "bypass": {
+          "type": "boolean"
+        },
+        "gain": {
+          "type": "number",
+          "format": "double"
+        },
+        "pedestal": {
+          "type": "number",
+          "format": "double"
+        },
+        "saturation": {
+          "type": "number",
+          "format": "double"
+        },
+        "gamut_clip": {
+          "description": "RGB gamut clip",
+          "type": "boolean"
+        },
+        "clip": {
+          "description": "legal | extended | off",
+          "type": "string"
+        }
+      }
+    },
+    "FrcState": {
+      "description": "The FRAME RATE in the reply.",
+      "type": "object",
+      "required": [
+        "fault",
+        "restart",
+        "unit"
+      ],
+      "properties": {
+        "unit": {
+          "$ref": "#/definitions/FrameRate"
+        },
+        "live": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/FrcLive"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "restart": {
+          "description": "a setting changed that the converter takes only at its restart (FRC_OUTPUT_RATE, FRC_DELAY_MS)",
+          "type": "boolean"
+        },
+        "fault": {
+          "type": "string"
+        }
+      }
+    },
+    "FrameRate": {
+      "description": "The FRAME RATE. Why: the converter's three settings.",
+      "type": "object",
+      "required": [
+        "delay_ms",
+        "mode",
+        "name",
+        "rate"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "rate": {
+          "description": "FRC_OUTPUT_RATE (restart)",
+          "type": "string"
+        },
+        "mode": {
+          "description": "FRC_MODE (at once)",
+          "type": "string"
+        },
+        "delay_ms": {
+          "description": "FRC_DELAY_MS (restart)",
+          "type": "number",
+          "format": "double"
+        }
+      }
+    },
+    "FrcLive": {
+      "description": "What the converter says (GET /api/v1/status).",
+      "type": "object",
+      "required": [
+        "conversion",
+        "deinterlace",
+        "delay_ms",
+        "gpu",
+        "input_format",
+        "input_state",
+        "mode_effective",
+        "output_format"
+      ],
+      "properties": {
+        "input_state": {
+          "description": "input.state",
+          "type": "string"
+        },
+        "input_format": {
+          "description": "input.format, e.g. 1080i59.94",
+          "type": "string"
+        },
+        "output_format": {
+          "description": "output.format, e.g. 1920x1080p50",
+          "type": "string"
+        },
+        "conversion": {
+          "description": "converter.conversion, e.g. 1080i59.94 → 1080p50",
+          "type": "string"
+        },
+        "mode_effective": {
+          "description": "converter.mode_effective (blend without a GPU)",
+          "type": "string"
+        },
+        "deinterlace": {
+          "description": "converter.deinterlace: motion_adaptive, line_average or \"\" (progressive input)",
+          "type": "string"
+        },
+        "delay_ms": {
+          "description": "converter.delay_ms: the delay D that runs",
+          "type": "number",
+          "format": "double"
+        },
+        "gpu": {
+          "description": "converter.gpu (\"\" = none)",
+          "type": "string"
+        }
+      }
+    },
+    "Links": {
+      "description": "Where the two functions answer, and what the corrector should start with.",
+      "type": "object",
+      "required": [
+        "cc",
+        "frc",
+        "simd"
+      ],
+      "properties": {
+        "cc": {
+          "description": "the corrector's base address (WEB_PORT 8140)",
+          "type": "string"
+        },
+        "frc": {
+          "description": "the converter's base address (WEB_PORT 8200)",
+          "type": "string"
+        },
+        "simd": {
+          "description": "CC_SIMD wanted at the corrector's next start",
+          "type": "string"
+        }
+      }
+    }
+  }
+}

@@ -112,6 +112,20 @@ wbs-mxl-app = { path = "apps/mxl" }
 wbs-x-meter-sacn = { path = "apps/x-meter-sacn" }
 # LIGHTING (MXL VIDEO): scenes, cues, KEY / FILL / BACK / SET a floor, over sACN
 wbs-x-lighting = { path = "apps/x-lighting" }
+# MXL VIDEO: the audio guys' take on video, control only (XTM MXL-Video/<BUCKET>, issues #185-#206)
+wbs-ptz = { path = "apps/x-ptz" }
+wbs-x-ccu = { path = "apps/x-ccu" }
+wbs-x-vmix = { path = "apps/x-vmix" }
+wbs-x-vrouter = { path = "apps/x-vrouter" }
+wbs-x-mv = { path = "apps/x-mv" }
+wbs-x-replay = { path = "apps/x-replay" }
+wbs-x-gateways = { path = "apps/x-gateways" }
+wbs-x-conditioning = { path = "apps/x-conditioning" }
+wbs-x-tsig = { path = "apps/x-tsig" }
+wbs-x-gfx = { path = "apps/x-gfx" }
+wbs-x-tally = { path = "apps/x-tally" }
+wbs-x-encode = { path = "apps/x-encode" }
+wbs-x-vmeasure = { path = "apps/x-vmeasure" }
 # the MXL reader and writer: the official SDK (MXL-SDK) beside the WBS one above
 wbs-mxl-sdk = { path = "apps/mxl-sdk" }
 wbs-anc = { path = "modules/ANC.WBSps.ca/rust" }

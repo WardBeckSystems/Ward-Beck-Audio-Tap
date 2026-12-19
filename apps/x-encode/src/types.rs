@@ -1,0 +1,173 @@
+// Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+//! The typed GET replies and POST bodies of the three ENCODE plugins (XTM.WBSps.ca#22).
+//!
+//! Why: the faces (XTM MXL-Video/ENCODE/web) read these replies. The structs give the JSON Schemas in schema/ (test
+//! `schemas_are_current`), from which the XTM's tools/gen-types.mjs makes the TypeScript. Every reply key is always
+//! sent. No reply carries a passphrase or a password.
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+/// A far end, as each reply carries it.
+#[derive(Serialize, JsonSchema, Debug, Clone, Default, PartialEq)]
+pub struct Link {
+    pub online: bool,
+    /// Its error in words, "" when none.
+    pub error: String,
+    pub url: String,
+}
+
+/// One egress channel of the SRT gateway: a DESTINATION.
+#[derive(Serialize, JsonSchema, Debug, Clone, Default, PartialEq)]
+pub struct Dest {
+    pub id: String,
+    pub label: String,
+    /// The SRT address it calls now ("host:port"; "" for a listener).
+    pub peer: String,
+}
+
+/// GET /api/x-encoder: the X755 ENCODER.
+#[derive(Serialize, JsonSchema, Debug, Clone, Default, PartialEq)]
+pub struct EncoderState {
+    pub link: Link,
+    pub dests: Vec<Dest>,
+    /// The DESTINATION ring's place.
+    pub dest: u32,
+    /// The driven channel's state: "idle", "connecting", "waiting", "connected" … ("" unknown).
+    pub state: String,
+    /// The channel is enabled (ON AIR key).
+    pub on_air: bool,
+    /// Its SRT link is up (the green lamp).
+    pub connected: bool,
+    /// "primary" or "secondary": the leg it calls now ("" when its address is neither).
+    pub leg: String,
+    /// The two legs' addresses (the Tap's; set by POST {"primary": …, "secondary": …}).
+    pub primary: String,
+    pub secondary: String,
+    /// AUTO failover is on.
+    pub auto: bool,
+    /// Seconds PRIMARY may be down before AUTO moves to SECONDARY.
+    pub failover_s: f64,
+    /// SRT encryption is on (DRM key).
+    pub drm: bool,
+    /// The egress rate, Mbit/s (-1 unknown).
+    pub egress_mbps: f64,
+}
+
+/// One leg (video or audio) of a monitor channel.
+#[derive(Serialize, JsonSchema, Debug, Clone, Default, PartialEq)]
+pub struct MonLeg {
+    /// The IS-05 receiver ("" not found).
+    pub receiver: String,
+    /// "not_routed", "waiting", "no_signal", "running", "unsupported" ("" unknown).
+    pub state: String,
+    /// The flow it takes ("" none).
+    pub flow: String,
+    /// Media arrives (state "running"): the green lamp.
+    pub live: bool,
+}
+
+/// One channel of the WebRTC monitor.
+#[derive(Serialize, JsonSchema, Debug, Clone, Default, PartialEq)]
+pub struct MonChan {
+    /// 1-based.
+    pub n: u32,
+    pub label: String,
+    pub video: MonLeg,
+    pub audio: MonLeg,
+}
+
+/// One MXL flow the SOURCE ring offers.
+#[derive(Serialize, JsonSchema, Debug, Clone, Default, PartialEq)]
+pub struct Source {
+    pub flow: String,
+    pub domain: String,
+    pub label: String,
+    /// "video", "audio" or "data".
+    pub kind: String,
+}
+
+/// GET /api/x-monitor-out: the X756 MONITOR OUT.
+#[derive(Serialize, JsonSchema, Debug, Clone, Default, PartialEq)]
+pub struct MonitorState {
+    pub link: Link,
+    /// The CHANNEL ring's place: the channel 1 … 4 the SOURCE ring routes to.
+    pub channel: u32,
+    pub channels: Vec<MonChan>,
+    pub sources: Vec<Source>,
+}
+
+/// One OBS scene.
+#[derive(Serialize, JsonSchema, Debug, Clone, Default, PartialEq)]
+pub struct Scene {
+    pub name: String,
+}
+
+/// GET /api/x-record: the X757 RECORD DESTINATION.
+#[derive(Serialize, JsonSchema, Debug, Clone, Default, PartialEq)]
+pub struct RecordState {
+    pub link: Link,
+    /// OBS records (REC lamp).
+    pub recording: bool,
+    pub paused: bool,
+    /// The record time, "HH:MM:SS" ("" when not recording).
+    pub timecode: String,
+    pub scenes: Vec<Scene>,
+    /// The SCENE ring's place: the programme scene.
+    pub scene: u32,
+}
+
+/// POST /api/x-encoder.
+#[derive(Deserialize, JsonSchema, Debug, Clone, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct EncoderPost {
+    /// The gateway's address.
+    pub url: Option<String>,
+    /// The DESTINATION ring's place.
+    pub dest: Option<u32>,
+    /// The PRIMARY leg's SRT address ("host:port") of the driven channel.
+    pub primary: Option<String>,
+    /// The SECONDARY leg's.
+    pub secondary: Option<String>,
+    /// The leg to call: "primary" or "secondary".
+    pub leg: Option<String>,
+    /// AUTO failover.
+    pub auto: Option<bool>,
+    pub failover_s: Option<f64>,
+    /// DRM: SRT AES-256 with the Tap's passphrase (true) or clear (false).
+    pub drm: Option<bool>,
+    /// The passphrase the DRM key uses (10 … 79 characters). Kept in the Tap; never answered.
+    pub passphrase: Option<String>,
+    /// ON AIR: the channel enabled.
+    pub on_air: Option<bool>,
+}
+
+/// POST /api/x-monitor-out.
+#[derive(Deserialize, JsonSchema, Debug, Clone, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MonitorPost {
+    /// The monitor's address.
+    pub url: Option<String>,
+    /// Its NMOS Node API address.
+    pub nmos: Option<String>,
+    /// The CHANNEL ring's place (1 … 4).
+    pub channel: Option<u32>,
+    /// A flow id: routed to the channel's video or audio leg by its kind. "" (with `leg`) takes a leg off.
+    pub source: Option<String>,
+    /// For `source` "": "video" or "audio".
+    pub leg: Option<String>,
+}
+
+/// POST /api/x-record.
+#[derive(Deserialize, JsonSchema, Debug, Clone, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RecordPost {
+    /// obs-websocket's address ("ws://host:4455").
+    pub url: Option<String>,
+    /// Its password. Kept in the Tap; never answered.
+    pub password: Option<String>,
+    /// A key: "rec", "stop", "pause".
+    pub key: Option<String>,
+    /// The SCENE ring's place: OBS's programme scene.
+    pub scene: Option<u32>,
+}

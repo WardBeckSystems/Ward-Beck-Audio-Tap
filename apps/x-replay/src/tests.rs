@@ -1,0 +1,276 @@
+// Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+//! The tests of the REPLAY / ISO bucket, each against a mock replay (http::mock) on a free port: never a real
+//! replay, never the live Tap.
+//!
+//! The state is one for the process, so the tests take a lock and reset it at their start.
+
+use crate::http::mock::{serve, Seen};
+use crate::{clips, iso, replay, state};
+use serde_json::{json, Value};
+use std::sync::{Mutex, MutexGuard};
+
+/// One test at a time (the shared state).
+fn one() -> MutexGuard<'static, ()> {
+    static L: Mutex<()> = Mutex::new(());
+    L.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The status of a replay with two channels and four cameras, a disk with 60 GB free written at 10 MB/s.
+fn status_doc() -> Value {
+    json!({
+        "channels": [
+            {"label": "LSM A", "state": "paused", "speed": 0.5, "camera": 2, "position_tc": "10:00:00:00", "in_tc": "09:59:50:00", "out_tc": "", "clip_remaining_ns": null},
+            {"label": "LSM B", "state": "playing", "speed": 1.0, "camera": 1, "position_tc": "10:00:01:00", "playlist_remaining_ns": 12_500_000_000u64}
+        ],
+        "cameras": [
+            {"label": "WIDE", "record": true, "last_frame_age_s": 0.02},
+            {"label": "TIGHT", "record": "false", "last_frame_age_s": 9.0},
+            {"label": "CAM 3", "last_frame_age_s": 0.04},
+            {"label": "CAM 4", "write_error": "disk full", "last_frame_age_s": 0.04}
+        ],
+        "storage": {"free_bytes": 60e9, "write_bytes_per_second": 10e6}
+    })
+}
+
+/// A mock replay: the status, two clips, one playlist "7" with one entry, the config export, and 200 {} for the rest.
+fn replay_mock(with_playlist: bool) -> (String, Seen) {
+    serve(move |m, p, _b| match (m, p) {
+        ("GET", "/api/v1/status") => (200, status_doc()),
+        ("GET", "/api/v1/clips") => (200, json!([{"id": "c1", "name": "GOAL", "in_ns": 1_000_000_000u64, "out_ns": 6_500_000_000u64}, {"id": 2, "name": ""}])),
+        ("GET", "/api/v1/playlists") => (200, if with_playlist { json!([{"id": "7", "name": "HIGHLIGHTS", "entries": 1, "clip_ids": ["c1"], "loop": true}]) } else { json!([]) }),
+        ("GET", "/api/v1/playlists/7") => (200, json!({"id": "7", "entries": [{"clip_id": "c1", "speed": 0.5}]})),
+        ("GET", "/api/v1/config/export") => (200, json!({"version": 3, "settings": {"CAM2_RECORD": "false", "CAM1_RECORD": true}, "clips": [], "playlists": []})),
+        ("POST", "/api/v1/config/import") => (200, json!({"restart_required": false})),
+        ("POST", "/api/v1/channels/9/speed") => (404, json!({"error": "unknown channel"})),
+        _ => (200, json!({})),
+    })
+}
+
+/// Gives the commands the mock was sent (POST, PUT, PATCH), in order.
+fn sent(seen: &Seen) -> Vec<(String, String, Value)> {
+    seen.lock().unwrap().iter().filter(|(m, _, _)| m != "GET").cloned().collect()
+}
+
+/// A replay that does not answer: the bucket still answers, NO REPLAY, the default cameras.
+#[test]
+fn offline_replay_answers_offline() {
+    let _g = one();
+    state::reset("http://127.0.0.1:9");
+    let s = replay::status();
+    assert!(!s.link.online);
+    assert!(s.link.error.contains("not reachable"), "{}", s.link.error);
+    assert_eq!(s.cameras.len(), 4);
+    assert_eq!(s.channel, "A");
+    assert!(iso::status().disk_left_min < 0.0);
+    assert!(clips::status().clips.is_empty());
+}
+
+/// The status is read into the typed reply: channels, cameras, the angle, the PLAY lamp.
+#[test]
+fn status_reads_the_replay() {
+    let _g = one();
+    let (base, _) = replay_mock(true);
+    state::reset(&base);
+    let s = replay::status();
+    assert!(s.link.online, "{}", s.link.error);
+    assert_eq!(s.channels.len(), 2);
+    assert_eq!(s.channels[0].label, "LSM A");
+    assert_eq!(s.cameras, ["WIDE", "TIGHT", "CAM 3", "CAM 4"]);
+    assert_eq!(s.angle, 2, "the channel's own camera");
+    assert!(!s.playing && !s.live);
+    replay::post(&json!({"channel": "B"})).unwrap();
+    assert!(replay::status().playing);
+}
+
+/// Each key of the X750 sends its command to the driven channel (1-based in the replay's paths).
+#[test]
+fn replay_keys_send_their_commands() {
+    let _g = one();
+    let (base, seen) = replay_mock(true);
+    state::reset(&base);
+    replay::post(&json!({"speed": "50"})).unwrap();
+    replay::post(&json!({"channel": "B", "angle": 3})).unwrap();
+    replay::post(&json!({"play": false})).unwrap();
+    replay::post(&json!({"key": "mark_in"})).unwrap();
+    replay::post(&json!({"key": "live"})).unwrap();
+    let s = sent(&seen);
+    assert_eq!(s[0], ("POST".into(), "/api/v1/channels/1/speed".into(), json!({"speed": 0.5})));
+    assert_eq!(s[1], ("POST".into(), "/api/v1/channels/2/angle".into(), json!({"camera": 3})));
+    assert_eq!(s[2], ("POST".into(), "/api/v1/channels/2/transport".into(), json!({"command": "pause"})));
+    assert_eq!(s[3], ("POST".into(), "/api/v1/channels/2/marks".into(), json!({"which": "in"})));
+    assert_eq!(s[4], ("POST".into(), "/api/v1/channels/2/transport".into(), json!({"command": "live"})));
+}
+
+/// TO AIR: go to IN, the SPEED lit, play.
+#[test]
+fn to_air_rolls_from_in_at_the_speed() {
+    let _g = one();
+    let (base, seen) = replay_mock(true);
+    state::reset(&base);
+    replay::post(&json!({"speed": "75"})).unwrap();
+    seen.lock().unwrap().clear();
+    replay::post(&json!({"key": "to_air"})).unwrap();
+    let s: Vec<(String, Value)> = sent(&seen).into_iter().map(|(_, p, b)| (p, b)).collect();
+    assert_eq!(
+        s,
+        [
+            ("/api/v1/channels/1/marks".to_string(), json!({"which": "goto-in"})),
+            ("/api/v1/channels/1/speed".to_string(), json!({"speed": 0.75})),
+            ("/api/v1/channels/1/transport".to_string(), json!({"command": "play"})),
+        ]
+    );
+}
+
+/// The lever: 100 % is now, 0 % is the window back; the replay gets an absolute TAI time.
+#[test]
+fn lever_sets_a_tai_position() {
+    assert_eq!(replay::lever_tai(100.0, 60.0, 1_000_000_000_000), 1_000_000_000_000);
+    assert_eq!(replay::lever_tai(0.0, 60.0, 1_000_000_000_000), 940_000_000_000);
+    assert_eq!(replay::lever_tai(50.0, 10.0, 0), -5_000_000_000);
+    let _g = one();
+    let (base, seen) = replay_mock(true);
+    state::reset(&base);
+    let before = state::tai_now_ns() as i64;
+    let s = replay::post(&json!({"position": 75.0, "window_s": 40})).unwrap();
+    assert_eq!((s.position, s.window_s), (75.0, 40.0));
+    let (_, p, b) = sent(&seen).pop().unwrap();
+    assert_eq!(p, "/api/v1/channels/1/position");
+    let back = before - b["tai_ns"].as_i64().unwrap();
+    assert!((9_000_000_000..=10_500_000_000).contains(&back), "10 s back, got {back} ns");
+}
+
+/// A bad body changes nothing and sends nothing; the replay's own error comes back in words.
+#[test]
+fn bad_bodies_send_nothing() {
+    let _g = one();
+    let (base, seen) = replay_mock(true);
+    state::reset(&base);
+    for b in [json!({"speed": "60"}), json!({"channel": "Z"}), json!({"angle": 0}), json!({"key": "eject"}), json!({"bogus": 1}), json!({"speed": "50", "key": "nope"})] {
+        assert!(replay::post(&b).is_err(), "{b}");
+    }
+    assert!(sent(&seen).is_empty());
+    assert!(iso::post(&json!({"cam": 1})).is_err());
+    assert!(iso::post(&json!({"cam": 99, "record": true})).is_err());
+    assert!(clips::post(&json!({"key": "eject"})).is_err());
+    assert!(sent(&seen).is_empty());
+    state::lock().channel = 8; // the replay's own 404, in words
+    let e = crate::cmd::speed(9, 1.0).unwrap_err();
+    assert!(e.contains("404") && e.contains("unknown channel"), "{e}");
+    state::lock().channel = 0;
+}
+
+/// ISO: REC per camera from the status, the red lamp from the frame age, the disk left, and REC through a config
+/// import of `version` and the changed key alone, in the export's own type.
+#[test]
+fn iso_record_and_disk_left() {
+    let _g = one();
+    let (base, seen) = replay_mock(true);
+    state::reset(&base);
+    let s = iso::status();
+    assert_eq!(s.cameras.len(), 4);
+    assert!(s.cameras[0].record && s.cameras[0].recording);
+    assert!(!s.cameras[1].record && !s.cameras[1].recording);
+    assert!(s.cameras[2].record, "no record key: on (the replay's default)");
+    assert_eq!(s.cameras[3].write_error, "disk full");
+    assert_eq!(s.disk_left_min, 100.0, "60 GB at 10 MB/s");
+    iso::post(&json!({"cam": 2, "record": true})).unwrap();
+    iso::post(&json!({"stop": true})).unwrap();
+    let s = sent(&seen);
+    assert_eq!(s[0].2, json!({"version": 3, "settings": {"CAM2_RECORD": "true"}}));
+    assert_eq!(s[1].2["settings"], json!({"CAM1_RECORD": false, "CAM2_RECORD": "false", "CAM3_RECORD": false, "CAM4_RECORD": false}));
+    assert_eq!(iso::disk_left_min(Some(1.0), Some(0.0)), -1.0);
+}
+
+/// CLIPS: the lists, MAKE CLIP, SHOT, ADD TO LIST (into the playlist, or a new one), CUE, PLAY, NEXT.
+#[test]
+fn clips_keys() {
+    let _g = one();
+    let (base, seen) = replay_mock(true);
+    state::reset(&base);
+    let s = clips::status();
+    assert_eq!(s.clips.len(), 2);
+    assert_eq!((s.clips[0].name.as_str(), s.clips[0].duration_s), ("GOAL", 5.5));
+    assert_eq!(s.clips[1].name, "CLIP 2");
+    assert_eq!((s.playlists[0].name.as_str(), s.playlists[0].entries, s.playlists[0].looped), ("HIGHLIGHTS", 1, true));
+    clips::post(&json!({"key": "make"})).unwrap();
+    clips::post(&json!({"clip": 1, "key": "shot"})).unwrap();
+    clips::post(&json!({"key": "add"})).unwrap();
+    clips::post(&json!({"key": "cue"})).unwrap();
+    clips::post(&json!({"key": "next"})).unwrap();
+    let s = sent(&seen);
+    assert_eq!(s[0], ("POST".into(), "/api/v1/clips".into(), json!({"channel": 1, "name": "WBS A 3"})));
+    assert_eq!(s[1], ("POST".into(), "/api/v1/shotbox/2".into(), json!({"channel": 1})));
+    assert_eq!(s[2], ("PUT".into(), "/api/v1/playlists/7".into(), json!({"entries": [{"clip_id": "c1", "speed": 0.5}, {"clip_id": "2"}]})));
+    assert_eq!(s[3], ("POST".into(), "/api/v1/playlists/7/cue".into(), json!({"channel": 1})));
+    assert_eq!(s[4], ("POST".into(), "/api/v1/channels/1/transport".into(), json!({"command": "play"})));
+    let (base, seen) = replay_mock(false);
+    state::reset(&base);
+    clips::post(&json!({"key": "add"})).unwrap();
+    assert_eq!(sent(&seen)[0], ("POST".into(), "/api/v1/playlists".into(), json!({"name": "WBS LIST", "clips": ["c1"]})));
+    assert!(clips::post(&json!({"key": "play"})).is_err(), "no playlist to play");
+}
+
+/// Each parameter's read pointer finds a value in its GET reply, and each write template makes a body its POST takes.
+#[test]
+fn every_parameter_reads_and_writes() {
+    let _g = one();
+    let (base, _) = replay_mock(true);
+    state::reset(&base);
+    let replies = [
+        ("x-replay", serde_json::to_value(replay::status()).unwrap()),
+        ("x-iso", serde_json::to_value(iso::status()).unwrap()),
+        ("x-clips", serde_json::to_value(clips::status()).unwrap()),
+    ];
+    let params: Vec<_> = replay::params().into_iter().chain(iso::params()).chain(clips::params()).collect();
+    for p in &params {
+        let reply = &replies.iter().find(|(m, _)| *m == p.module).unwrap().1;
+        if let Some((_, ptr)) = &p.get {
+            // cameras 5-8 are not there on a replay of four: null is the registry's "not there"
+            if !p.path.starts_with("x-iso/cam/") || *p.path < *"x-iso/cam/5" {
+                assert!(reply.pointer(ptr).is_some(), "{} reads nothing at {ptr}", p.path);
+            }
+        }
+        if p.set.is_some() {
+            let v = match &p.kind {
+                wbs_plugin::params::Kind::Bool => json!(true),
+                wbs_plugin::params::Kind::Number { min, .. } => json!(min.max(1.0)),
+                wbs_plugin::params::Kind::Enum(o) => json!(o[0]),
+                _ => Value::Null,
+            };
+            let (_, body) = p.body(&v).unwrap();
+            let typed = match p.module {
+                "x-replay" => serde_json::from_value::<crate::types::ReplayPost>(body.clone()).map(|_| ()),
+                "x-iso" => serde_json::from_value::<crate::types::IsoPost>(body.clone()).map(|_| ()),
+                _ => serde_json::from_value::<crate::types::ClipsPost>(body.clone()).map(|_| ()),
+            };
+            assert!(typed.is_ok(), "{}: {body} is not a body its POST takes", p.path);
+        }
+    }
+    assert!(params.iter().all(|p| p.path.starts_with(p.module)));
+}
+
+/// Checks a schema file against `text`, or writes it with WBS_SCHEMA_BLESS=1.
+fn check_schema(name: &str, text: String) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("schema").join(name);
+    if std::env::var("WBS_SCHEMA_BLESS").is_ok() {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, &text).unwrap();
+        return;
+    }
+    let old = std::fs::read_to_string(&path).unwrap_or_default();
+    assert_eq!(old, text, "schema/{name} is stale: WBS_SCHEMA_BLESS=1 cargo test -p wbs-x-replay schemas_are_current");
+}
+
+/// The JSON Schemas of the three replies and bodies are the committed ones (the XTM makes the faces' types from them).
+#[test]
+fn schemas_are_current() {
+    use crate::types::*;
+    let pretty = |s: schemars::schema::RootSchema| serde_json::to_string_pretty(&s).unwrap() + "\n";
+    let body = || schemars::gen::SchemaSettings::draft07().with(|s| s.option_add_null_type = false).into_generator();
+    check_schema("x-replay.schema.json", pretty(schemars::schema_for!(ReplayState)));
+    check_schema("x-iso.schema.json", pretty(schemars::schema_for!(IsoState)));
+    check_schema("x-clips.schema.json", pretty(schemars::schema_for!(ClipsState)));
+    check_schema("x-replay-post.schema.json", pretty(body().into_root_schema_for::<ReplayPost>()));
+    check_schema("x-iso-post.schema.json", pretty(body().into_root_schema_for::<IsoPost>()));
+    check_schema("x-clips-post.schema.json", pretty(body().into_root_schema_for::<ClipsPost>()));
+}

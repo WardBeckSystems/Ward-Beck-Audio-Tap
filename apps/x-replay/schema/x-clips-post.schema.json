@@ -1,0 +1,25 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ClipsPost",
+  "description": "POST /api/x-clips.",
+  "type": "object",
+  "properties": {
+    "clip": {
+      "description": "The CLIP ring's place.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0.0
+    },
+    "playlist": {
+      "description": "The PLAYLIST ring's place.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0.0
+    },
+    "key": {
+      "description": "A key: \"make\" (a clip from the channel's IN/OUT), \"shot\" (the clip to the channel), \"add\" (the clip to the end of the playlist; a new playlist when there is none), \"cue\", \"play\", \"next\".",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false
+}

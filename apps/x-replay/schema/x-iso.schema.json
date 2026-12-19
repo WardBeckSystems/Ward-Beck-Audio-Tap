@@ -1,0 +1,98 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "IsoState",
+  "description": "GET /api/x-iso: the X751 ISO RECORD.",
+  "type": "object",
+  "required": [
+    "cameras",
+    "disk_free_bytes",
+    "disk_left_min",
+    "link",
+    "restart_required"
+  ],
+  "properties": {
+    "link": {
+      "$ref": "#/definitions/Link"
+    },
+    "cameras": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/IsoCam"
+      }
+    },
+    "disk_free_bytes": {
+      "description": "Free bytes on the replay's storage (-1 unknown).",
+      "type": "number",
+      "format": "double"
+    },
+    "disk_left_min": {
+      "description": "Minutes left at the rate it writes now (-1 unknown; the ring then overwrites the oldest unprotected frames).",
+      "type": "number",
+      "format": "double"
+    },
+    "restart_required": {
+      "description": "The last change needs a restart of the replay to take effect.",
+      "type": "boolean"
+    }
+  },
+  "definitions": {
+    "Link": {
+      "description": "The far end, as every reply carries it. Why: the faces light NO REPLAY and show the error on a dot screen.",
+      "type": "object",
+      "required": [
+        "error",
+        "online",
+        "url"
+      ],
+      "properties": {
+        "online": {
+          "description": "The replay answered its status.",
+          "type": "boolean"
+        },
+        "error": {
+          "description": "Its error in words, \"\" when none.",
+          "type": "string"
+        },
+        "url": {
+          "description": "Its address.",
+          "type": "string"
+        }
+      }
+    },
+    "IsoCam": {
+      "description": "One camera of the ISO RECORD.",
+      "type": "object",
+      "required": [
+        "label",
+        "n",
+        "record",
+        "recording",
+        "write_error"
+      ],
+      "properties": {
+        "n": {
+          "description": "1-based, as CAM<n>_ keys count.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "label": {
+          "description": "\"CAM 1\" (CAM<n>_LABEL)",
+          "type": "string"
+        },
+        "record": {
+          "description": "Record is on (CAM<n>_RECORD): the REC key latched.",
+          "type": "boolean"
+        },
+        "recording": {
+          "description": "Frames are arriving now (the newest is under 1 s old): the red lamp.",
+          "type": "boolean"
+        },
+        "write_error": {
+          "description": "The write error, \"\" when none.",
+          "type": "string"
+        }
+      }
+    }
+  }
+}

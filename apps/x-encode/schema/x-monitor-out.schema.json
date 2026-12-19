@@ -1,0 +1,138 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "MonitorState",
+  "description": "GET /api/x-monitor-out: the X756 MONITOR OUT.",
+  "type": "object",
+  "required": [
+    "channel",
+    "channels",
+    "link",
+    "sources"
+  ],
+  "properties": {
+    "link": {
+      "$ref": "#/definitions/Link"
+    },
+    "channel": {
+      "description": "The CHANNEL ring's place: the channel 1 … 4 the SOURCE ring routes to.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0.0
+    },
+    "channels": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/MonChan"
+      }
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Source"
+      }
+    }
+  },
+  "definitions": {
+    "Link": {
+      "description": "A far end, as each reply carries it.",
+      "type": "object",
+      "required": [
+        "error",
+        "online",
+        "url"
+      ],
+      "properties": {
+        "online": {
+          "type": "boolean"
+        },
+        "error": {
+          "description": "Its error in words, \"\" when none.",
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      }
+    },
+    "MonChan": {
+      "description": "One channel of the WebRTC monitor.",
+      "type": "object",
+      "required": [
+        "audio",
+        "label",
+        "n",
+        "video"
+      ],
+      "properties": {
+        "n": {
+          "description": "1-based.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "label": {
+          "type": "string"
+        },
+        "video": {
+          "$ref": "#/definitions/MonLeg"
+        },
+        "audio": {
+          "$ref": "#/definitions/MonLeg"
+        }
+      }
+    },
+    "MonLeg": {
+      "description": "One leg (video or audio) of a monitor channel.",
+      "type": "object",
+      "required": [
+        "flow",
+        "live",
+        "receiver",
+        "state"
+      ],
+      "properties": {
+        "receiver": {
+          "description": "The IS-05 receiver (\"\" not found).",
+          "type": "string"
+        },
+        "state": {
+          "description": "\"not_routed\", \"waiting\", \"no_signal\", \"running\", \"unsupported\" (\"\" unknown).",
+          "type": "string"
+        },
+        "flow": {
+          "description": "The flow it takes (\"\" none).",
+          "type": "string"
+        },
+        "live": {
+          "description": "Media arrives (state \"running\"): the green lamp.",
+          "type": "boolean"
+        }
+      }
+    },
+    "Source": {
+      "description": "One MXL flow the SOURCE ring offers.",
+      "type": "object",
+      "required": [
+        "domain",
+        "flow",
+        "kind",
+        "label"
+      ],
+      "properties": {
+        "flow": {
+          "type": "string"
+        },
+        "domain": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "kind": {
+          "description": "\"video\", \"audio\" or \"data\".",
+          "type": "string"
+        }
+      }
+    }
+  }
+}

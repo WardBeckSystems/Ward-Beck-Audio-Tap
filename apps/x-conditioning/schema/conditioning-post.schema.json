@@ -1,0 +1,106 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "CondPost",
+  "description": "The POST /api/conditioning body.\n\n- `{\"unit\": \"fs1\", \"set\": {\"gain\": 104}}` (units fs1 fs2 cc1 cc2 frc) - `{\"unit\": \"cc2\", \"name\": \"TRUCK\"}` - `{\"links\": {\"cc\": \"http://10.0.0.5:8140\"}}` - `{\"resend\": true}`: send every unit again (after a function restarted)",
+  "type": "object",
+  "properties": {
+    "unit": {
+      "type": "string"
+    },
+    "set": {
+      "$ref": "#/definitions/UnitSet"
+    },
+    "name": {
+      "type": "string"
+    },
+    "links": {
+      "$ref": "#/definitions/LinksSet"
+    },
+    "resend": {
+      "type": "boolean"
+    }
+  },
+  "additionalProperties": false,
+  "definitions": {
+    "UnitSet": {
+      "description": "A change to one unit (each key optional; a key the unit does not have is an error).",
+      "type": "object",
+      "properties": {
+        "bypass": {
+          "type": "boolean"
+        },
+        "reference": {
+          "description": "FRAME SYNC: house | input | freerun",
+          "type": "string"
+        },
+        "delay_ms": {
+          "description": "FRAME SYNC 0-1000, FRAME RATE 40-200",
+          "type": "number",
+          "format": "double"
+        },
+        "gain": {
+          "type": "number",
+          "format": "double"
+        },
+        "black": {
+          "type": "number",
+          "format": "double"
+        },
+        "sat": {
+          "type": "number",
+          "format": "double"
+        },
+        "hue": {
+          "type": "number",
+          "format": "double"
+        },
+        "pedestal": {
+          "type": "number",
+          "format": "double"
+        },
+        "saturation": {
+          "type": "number",
+          "format": "double"
+        },
+        "gamut_clip": {
+          "type": "boolean"
+        },
+        "clip": {
+          "description": "COLOUR CORRECT: legal | extended | off",
+          "type": "string"
+        },
+        "rate": {
+          "description": "FRAME RATE: 23.98 … 60",
+          "type": "string"
+        },
+        "mode": {
+          "description": "FRAME RATE: motion | blend | nearest",
+          "type": "string"
+        },
+        "cc_channel": {
+          "description": "FRAME SYNC / COLOUR CORRECT: the corrector's channel 1-16",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        }
+      },
+      "additionalProperties": false
+    },
+    "LinksSet": {
+      "description": "New addresses of the functions, and the corrector's CPU code for its next start.",
+      "type": "object",
+      "properties": {
+        "cc": {
+          "type": "string"
+        },
+        "frc": {
+          "type": "string"
+        },
+        "simd": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

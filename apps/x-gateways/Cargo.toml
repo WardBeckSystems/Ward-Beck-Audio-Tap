@@ -1,0 +1,25 @@
+# Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+[package]
+name = "wbs-x-gateways"
+description = "GATEWAYS (MXL VIDEO ▸ GATEWAYS BUCKET): video in and out of the MXL domain. X760 ST 2110 IN/OUT (mxl-st2110-gateway), X761 SRT IN/OUT (mxl-srt-gateway), X762 SDI IN/OUT (mxl-decklink), X763 INTERCOM BRIDGE (mxl-talktome-bridge): MIT, their own containers, HTTP + NMOS IS-05; each control an IS-12 parameter"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[lib]
+name = "wbs_x_gateways"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+ureq.workspace = true
+wbs-log.workspace = true
+wbs-plugin.workspace = true
+
+[dev-dependencies]
+tiny_http.workspace = true
+
+[build-dependencies]
+wbs-plugin-build.workspace = true

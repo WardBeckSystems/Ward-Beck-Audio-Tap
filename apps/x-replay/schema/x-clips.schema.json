@@ -1,0 +1,132 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ClipsState",
+  "description": "GET /api/x-clips: the X752 CLIPS / PLAYLIST.",
+  "type": "object",
+  "required": [
+    "channel",
+    "clip",
+    "clips",
+    "link",
+    "list_left_s",
+    "playing",
+    "playlist",
+    "playlists"
+  ],
+  "properties": {
+    "link": {
+      "$ref": "#/definitions/Link"
+    },
+    "channel": {
+      "description": "The channel CUE / PLAY / NEXT / SHOT go to (the REPLAY CONTROL's).",
+      "type": "string"
+    },
+    "clips": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Clip"
+      }
+    },
+    "clip": {
+      "description": "The CLIP ring's place.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0.0
+    },
+    "playlists": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Playlist"
+      }
+    },
+    "playlist": {
+      "description": "The PLAYLIST ring's place.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0.0
+    },
+    "list_left_s": {
+      "description": "Seconds to the end of the playlist on the channel (-1: nothing to count).",
+      "type": "number",
+      "format": "double"
+    },
+    "playing": {
+      "description": "The channel plays.",
+      "type": "boolean"
+    }
+  },
+  "definitions": {
+    "Link": {
+      "description": "The far end, as every reply carries it. Why: the faces light NO REPLAY and show the error on a dot screen.",
+      "type": "object",
+      "required": [
+        "error",
+        "online",
+        "url"
+      ],
+      "properties": {
+        "online": {
+          "description": "The replay answered its status.",
+          "type": "boolean"
+        },
+        "error": {
+          "description": "Its error in words, \"\" when none.",
+          "type": "string"
+        },
+        "url": {
+          "description": "Its address.",
+          "type": "string"
+        }
+      }
+    },
+    "Clip": {
+      "description": "One clip of the library.",
+      "type": "object",
+      "required": [
+        "duration_s",
+        "id",
+        "name"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "duration_s": {
+          "description": "OUT − IN, seconds (-1 unknown).",
+          "type": "number",
+          "format": "double"
+        }
+      }
+    },
+    "Playlist": {
+      "description": "One playlist.",
+      "type": "object",
+      "required": [
+        "entries",
+        "id",
+        "looped",
+        "name"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "entries": {
+          "description": "How many entries.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "looped": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

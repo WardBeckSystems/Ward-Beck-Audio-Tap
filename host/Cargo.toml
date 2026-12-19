@@ -113,6 +113,20 @@ wbs-siteupdate.workspace = true
 # LIGHTING over sACN: the meters' lamps (METERS AS sACN) and the LIGHTING bucket of MXL VIDEO (docs/SACN.md)
 wbs-x-meter-sacn.workspace = true
 wbs-x-lighting.workspace = true
+# MXL VIDEO buckets (control only)
+wbs-ptz.workspace = true
+wbs-x-ccu.workspace = true
+wbs-x-vmix.workspace = true
+wbs-x-vrouter.workspace = true
+wbs-x-mv.workspace = true
+wbs-x-replay.workspace = true
+wbs-x-gateways.workspace = true
+wbs-x-conditioning.workspace = true
+wbs-x-tsig.workspace = true
+wbs-x-gfx.workspace = true
+wbs-x-tally.workspace = true
+wbs-x-encode.workspace = true
+wbs-x-vmeasure.workspace = true
 
 # prctl (the children of the supervisor stop with it), kill, sysconf (src/racks)
 [target.'cfg(unix)'.dependencies]

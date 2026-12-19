@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<!-- Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca). -->
+<!-- The X771 CLOCK / TIMER GFX output: plain text over a transparent raster, rendered by an mxl-browser-source
+     (fill and key). The Tap serves it at /api/gfx/page/clock; it reads the X771 settings (/api/gfx), the Tap's local
+     time of day (/api/clocks, the LEITCH clocks) and the UP/DOWN TIMERs (/api/timer). This is the graphic, not a face. -->
+<html><head><meta charset="utf-8"><title>WBS CLOCK GFX</title>
+<style>
+html, body { margin: 0; width: 100vw; height: 100vh; overflow: hidden; background: transparent; }
+#g { position: absolute; display: flex; gap: 1.2em; color: #fff; font: 700 5vh/1.1 "DejaVu Sans Mono", monospace; letter-spacing: .04em;
+     background: rgba(0, 0, 0, .62); padding: .25em .6em; border-radius: .15em; white-space: nowrap; }
+#g small { display: block; font-size: .42em; opacity: .8; letter-spacing: .12em; }
+#g.bug-tr { top: 5vh; right: 5vw; }
+#g.bug-tl { top: 5vh; left: 5vw; }
+#g.lower { left: 10vw; bottom: 10vh; font-size: 7vh; }
+#g.full { left: 50%; top: 50%; transform: translate(-50%, -50%); font-size: 18vh; background: none; }
+#g.dn b { color: #ffd21f; }
+</style></head>
+<body><div id="g" class="bug-tr"></div>
+<script>
+'use strict';
+let set = { face: 'clock', zone: 'local', style: 'bug-tr' }, timers = [], local = '';
+const j = (u) => fetch(u, { cache: 'no-store' }).then((r) => r.json());
+async function poll() {
+  try { const s = await j('/api/gfx'); set = s.clock; } catch (e) { /* keep the last */ }
+  if (/timer|a-b|clock-a/.test(set.face)) { try { timers = (await j('/api/timer')).chans || []; } catch (e) { timers = []; } }
+  if (set.zone === 'local') { try { const c = await j('/api/clocks'); local = ((c.outputs || [])[0] || {}).tc || ''; } catch (e) { local = ''; } }
+}
+function time() {
+  if (set.zone === 'local' && local) return local.slice(0, 8);
+  const o = { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' };
+  if (set.zone !== 'local') o.timeZone = set.zone;
+  try { return new Intl.DateTimeFormat('en-GB', o).format(new Date()); } catch (e) { return new Date().toISOString().slice(11, 19); }
+}
+const zoneName = () => (set.zone === 'local' ? 'LOCAL' : set.zone.split('/').pop().replace(/_/g, ' ').toUpperCase());
+const cell = (label, text, dn) => `<span class="${dn ? 'dn' : ''}"><small>${label}</small><b>${text}</b></span>`;
+const timer = (i) => { const t = timers[i]; return t ? cell(`TIMER ${t.id}`, t.display, t.dir === 'down') : cell(`TIMER ${'AB'[i]}`, '--:--:--'); };
+function draw() {
+  const g = document.getElementById('g');
+  g.className = set.style;
+  const clock = cell(zoneName(), time());
+  g.innerHTML = { clock, 'timer-a': timer(0), 'timer-b': timer(1), 'clock-a': clock + timer(0), 'a-b': timer(0) + timer(1) }[set.face] || clock;
+}
+setInterval(poll, 250); setInterval(draw, 100); poll();
+</script></body></html>

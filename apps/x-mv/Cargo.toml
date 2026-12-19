@@ -1,0 +1,25 @@
+# Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+[package]
+name = "wbs-x-mv"
+description = "MULTIVIEWER (MXL VIDEO ▸ MULTIVIEWER BUCKET): X745 MV LAYOUT, X746 MV TILES (IS-05 routes to the multiviewer's inputs, UMD labels, audio bars) and X747 MV TALLY IN (TSL), driving mxl-multiviewer (Apache-2.0, its own container) over its HTTP API; each control an IS-12 parameter"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[lib]
+name = "wbs_x_mv"
+
+[dependencies]
+serde_json.workspace = true
+ureq.workspace = true
+wbs-common.workspace = true
+wbs-log.workspace = true
+wbs-plugin.workspace = true
+
+[dev-dependencies]
+tiny_http.workspace = true
+
+[build-dependencies]
+wbs-plugin-build.workspace = true
