@@ -190,13 +190,25 @@ mod tests {
         let _one = HEAP_TEST.lock().unwrap_or_else(|e| e.into_inner());
         assert!(fix_mmap_threshold(SUPERVISOR_MMAP_THRESHOLD));
         let held = || stats().unwrap().held;
-        // A 4 MB body, freed: with the dynamic threshold, malloc would now keep blocks up to 4 MB in the arena.
-        drop(std::hint::black_box(vec![1u8; 4 << 20]));
-        let before = held();
-        let bodies: Vec<Vec<u8>> = (0..8).map(|i| std::hint::black_box(vec![i as u8; 1 << 20])).collect();
-        assert!(held() >= before + (8 << 20), "the bodies are mapped while they live");
-        drop(bodies);
-        assert!(held() < before + (1 << 20), "and unmapped at their free, not kept in an arena");
+        // The heap is the whole test process's: the other tests of this crate allocate and free on their own threads
+        // meanwhile, so one round can be off by their blocks (the release gate failed so, 2026-12-19). A round that
+        // shows both halves proves the rule; five rounds that all miss do not happen by chance.
+        let mut last = String::new();
+        for _ in 0..5 {
+            // A 4 MB body, freed: with the dynamic threshold, malloc would now keep blocks up to 4 MB in the arena.
+            drop(std::hint::black_box(vec![1u8; 4 << 20]));
+            let before = held();
+            let bodies: Vec<Vec<u8>> = (0..8).map(|i| std::hint::black_box(vec![i as u8; 1 << 20])).collect();
+            let live = held();
+            drop(bodies);
+            let after = held();
+            if live >= before + (8 << 20) && after < before + (1 << 20) {
+                return;
+            }
+            last = format!("before {before}, while the bodies live {live}, after their free {after}");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        panic!("the bodies are mapped while they live and unmapped at their free, not kept in an arena: {last}");
     }
 
     /// Freed blocks in the middle of the heap come back to the OS after a trim. Why: this is the whole point of
