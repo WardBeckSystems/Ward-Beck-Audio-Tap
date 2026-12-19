@@ -110,6 +110,9 @@ wbs-diagnostics.workspace = true
 wbs-setup.workspace = true
 # the site self-update with the user's OK (Tap #16)
 wbs-siteupdate.workspace = true
+# LIGHTING over sACN: the meters' lamps (METERS AS sACN) and the LIGHTING bucket of MXL VIDEO (docs/SACN.md)
+wbs-x-meter-sacn.workspace = true
+wbs-x-lighting.workspace = true
 
 # prctl (the children of the supervisor stop with it), kill, sysconf (src/racks)
 [target.'cfg(unix)'.dependencies]

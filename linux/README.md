@@ -33,6 +33,8 @@ Only what this computer needs is on the list:
 | `spectrolith` | the spectrolith worker, listed only with `--spectrolith` | no spectrolith |
 | `chrony` | **off unless you choose it**: it takes the place of the computer's clock service (systemd-timesyncd on Debian and Ubuntu) | the clock service stays, and the Timing tab reads it |
 
+sACN (lighting, UDP 5568) only sends; a network that filters outbound multicast must let 239.255.0.0/16 : 5568 out.
+
 From a script: `bash install.sh --profile full --yes` accepts the list; `--without NAME,NAME` leaves lines out, `--with snmp,chrony`
 puts lines in. An update starts from your choices (`tap.json`: `"left_out"`, `"snmp"`). With no terminal and no `--yes`, an
 update keeps them and a new install stops with exit 2. A rule, policy or package that an earlier install put in stays when its line is

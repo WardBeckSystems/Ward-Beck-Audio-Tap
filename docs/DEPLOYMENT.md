@@ -84,6 +84,11 @@ Three settings decide what a Tap does beyond the audio of its own computer. Each
   API answers 409 `{"refused": "TEST MODE off"}`). On: they come back as they were left. The switch is the TEST MODE
   key in the XTM's SETTINGS (lit = on), or `POST /api/profile {"test_mode": true}`. The REF tones keep playing on this
   computer in both; only their transmitters are held.
+- **sACN** (the meters' lamps and LIGHTING, [SACN.md](SACN.md)) is a transmitter: it sends only in `full` and `lab`
+  (`refused` in `/api/meter-sacn` and `/api/lighting` otherwise). It sends UDP 5568 **out** to 239.255.hi.lo (one
+  group a universe, TTL 1) or one unicast address; it listens on nothing, so no firewall port is opened for it.
+  Its settings: `meter-sacn.json` (on / off, universe, address, mode, scale, law, colours, unlit, level, priority,
+  destination, the meters, the CID) and `lighting.json` (floors, faders, scenes, cue, fade, master), beside the log.
 
 ### `tap.json`
 

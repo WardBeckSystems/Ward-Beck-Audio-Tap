@@ -1,0 +1,22 @@
+# Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+[package]
+name = "wbs-x-meter-sacn"
+description = "METERS AS sACN: every lamp of every bar meter (POD-22, micro POD-22, needle VU as a bar) a DMX fixture in its colour, from the Tap's meter levels, sent as ANSI E1.31"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[lib]
+name = "wbs_x_meter_sacn"
+
+[dependencies]
+serde_json.workspace = true
+wbs-common.workspace = true
+wbs-log.workspace = true
+wbs-mxl.workspace = true
+wbs-plugin.workspace = true
+wbs-sacn = { path = "../../utils/sacn" }
+
+[build-dependencies]
+wbs-plugin-build.workspace = true

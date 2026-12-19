@@ -147,3 +147,7 @@ osc = ["wbs-osc"]
 # TIMING ▸ LEITCH CLOCKS: the M752C clocks and the M752R readers sending LTC and ANC (Studio-Clock.WBSps.ca). Appended,
 # so that the PID slots of the processes above stay as they were.
 clocks = ["wbs-clocks"]
+# LIGHTING over sACN (UDP 5568 out, docs/SACN.md): the meters' lamps, and the LIGHTING bucket of MXL VIDEO. Appended,
+# so that the PID slots of the processes above stay as they were.
+meter-sacn = ["wbs-x-meter-sacn"]
+lighting = ["wbs-x-lighting"]

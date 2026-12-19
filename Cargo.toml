@@ -94,6 +94,8 @@ wbs-pyshim = { path = "utils/pyshim" }
 wbs-net = { path = "utils/net" }
 wbs-rackio = { path = "utils/rackio" }
 wbs-sdp = { path = "utils/sdp" }
+# sACN (ANSI E1.31 streaming DMX): the packet, the CID and the sender (the meters' lamps and the LIGHTING bucket)
+wbs-sacn = { path = "utils/sacn" }
 # the NMOS IS-12 device model and ids (IS-12 serves it; SNMP and Ember+ mirror it) and the store of IS-07 tallies (IS-07
 # serves it; SNMP mirrors it): libraries, so that no plugin depends on another (Tap #19)
 wbs-nmos-model = { path = "utils/nmos-model" }
@@ -106,6 +108,10 @@ wbs-plugin = { path = "plugin" }
 # applications
 wbs-mxl = { path = "utils/mxl" }
 wbs-mxl-app = { path = "apps/mxl" }
+# METERS AS sACN: every lamp of every bar meter a DMX fixture in its colour (docs/SACN.md)
+wbs-x-meter-sacn = { path = "apps/x-meter-sacn" }
+# LIGHTING (MXL VIDEO): scenes, cues, KEY / FILL / BACK / SET a floor, over sACN
+wbs-x-lighting = { path = "apps/x-lighting" }
 # the MXL reader and writer: the official SDK (MXL-SDK) beside the WBS one above
 wbs-mxl-sdk = { path = "apps/mxl-sdk" }
 wbs-anc = { path = "modules/ANC.WBSps.ca/rust" }

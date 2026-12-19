@@ -146,6 +146,11 @@
     <p>On the NTP card the suggested fix commands are the Linux ones; on Windows and macOS set the time server in the system's own Date &amp; Time settings instead.</p>
   </div>
 
+  <p><b>Lighting.</b> The Tap can send the meters as lighting: every lamp of every meter becomes one DMX fixture in its
+  own colour, over sACN (ANSI E1.31) on the network. Press <b>SACN DMX OUTPUT</b> (SETTINGS ▸ METERS, the POD-22's
+  board, or the Tap page). Patch 41 RGB fixtures a bar in your lighting desk from universe 1. It is off until you
+  press it, and only the <i>full</i> and <i>lab</i> profiles send. <a href="https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/blob/main/docs/SACN.md">The map and the settings</a>.</p>
+
   <h2 id="check">Check that it is running</h2>
   <p>On any system, open <a href="http://127.0.0.1:8467/api/diagnostics">http://127.0.0.1:8467/api/diagnostics</a> in a
     browser on the same computer. You should see a page of text that starts like this:</p>
@@ -153,6 +158,8 @@
  "audio_backend": "WASAPI loopback (driverless)", ...</code></pre>
   <p><code>os</code> is <code>linux</code>, <code>windows</code> or <code>macos</code>. If the page does not open, the Tap is not running: see the
     "If something is wrong" section of your system's page.</p>
+  <p>Lighting: with SACN DMX OUTPUT lit, its screen shows the packets a second (about 44 for each universe while the
+    meters move).</p>
 
   <h2 id="help">If something is wrong</h2>
   <ol class="steps">
