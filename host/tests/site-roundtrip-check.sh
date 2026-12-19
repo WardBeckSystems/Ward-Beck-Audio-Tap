@@ -27,9 +27,11 @@ case "$MODE" in
     [ "$up" = 1 ] || { no "the installed Tap does not answer on $TAP"; exit 1; }
     ok "the installed Tap answers on $TAP"
     if [ -f "$DIR/site/index.html" ]; then ok "the site is installed: $DIR/site"; else no "no $DIR/site/index.html"; fi
-    curl -sS -m 10 "$TAP/api/status" -o "$TMP/status.json"
-    if tr -d '\n' < "$TMP/status.json" | grep -q '"site": *{[^}]*"dir": *"[^"]'; then ok "/api/status names the site"
-    else no "/api/status names no site: $(head -c 300 "$TMP/status.json")"; fi
+    # Why /api/version: it names the site and costs nothing; the whole /api/status took over 10 s on the macOS runner
+    # just after boot (install-roundtrip run 50389801816), and timed out with the site in it.
+    curl -sS -m 10 "$TAP/api/version" -o "$TMP/version.json"
+    if tr -d '\n' < "$TMP/version.json" | grep -q '"site": *{[^}]*"dir": *"[^"]'; then ok "/api/version names the site"
+    else no "/api/version names no site: $(head -c 300 "$TMP/version.json")"; fi
     H=$(curl -sS -m 10 -D - -o "$TMP/index.html" "$TAP/" | tr -d '\r')
     if grep -qi '^content-type: text/html' <<<"$H" && grep -q 'type="module"' "$TMP/index.html"; then ok "/ is the XTM"
     else no "/ is not the XTM: $(head -c 300 "$TMP/index.html")"; fi
