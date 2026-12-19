@@ -36,9 +36,15 @@ pub(crate) struct Mxl;
 /// page's stream: 228 kB, new on every tick for the write heads (2.27 MB/s on 2026-12-18, XTM#42). With the names
 /// alone it is about 50 kB and changes only when a flow comes, goes or ages.
 fn lean_flows(mut v: Value, query: &str) -> Value {
-    let Some(raw) = query.split('&').find_map(|kv| kv.strip_prefix("fields=")) else { return v };
+    let Some(raw) = query.split('&').find_map(|kv| kv.strip_prefix("fields=")) else {
+        return v;
+    };
     let raw = wbs_plugin::reply::unquote_plus(raw);
-    let keep: Vec<&str> = raw.split(',').map(str::trim).filter(|k| !k.is_empty()).collect();
+    let keep: Vec<&str> = raw
+        .split(',')
+        .map(str::trim)
+        .filter(|k| !k.is_empty())
+        .collect();
     if keep.is_empty() {
         return v;
     }
@@ -102,7 +108,10 @@ pub(crate) fn rings_value(query: &str) -> Result<Value, String> {
                     // in this process, else (a split Tap) its ring in shared memory, written by its own process
                     if let Some(f) = reg.iter().find(|f| f.flow_id == id) {
                         a.push(f.ring_snapshot(bins));
-                    } else if let Some(x) = engine().external_flow(id).filter(|x| x.flow_id.starts_with("wbs-")) {
+                    } else if let Some(x) = engine()
+                        .external_flow(id)
+                        .filter(|x| x.flow_id.starts_with("wbs-"))
+                    {
                         if let Some(v) = ext_snapshot(&x, bins) {
                             a.push(v);
                         }
@@ -115,10 +124,17 @@ pub(crate) fn rings_value(query: &str) -> Result<Value, String> {
         // other flows keep only their heads and peak / RMS (what the bars of a transmitter need). Without full=,
         // every flow is whole, as before.
         if let Some(full) = query.split('&').find_map(|kv| kv.strip_prefix("full=")) {
-            let want: Vec<String> = wbs_plugin::reply::unquote_plus(full).split(',').filter(|s| !s.is_empty()).map(str::to_string).collect();
+            let want: Vec<String> = wbs_plugin::reply::unquote_plus(full)
+                .split(',')
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect();
             if let Some(a) = o.get_mut("flows").and_then(|f| f.as_array_mut()) {
                 for f in a.iter_mut() {
-                    if want.iter().any(|w| f["flow_id"].as_str() == Some(w.as_str())) {
+                    if want
+                        .iter()
+                        .any(|w| f["flow_id"].as_str() == Some(w.as_str()))
+                    {
                         continue;
                     }
                     if let Some(chs) = f.get_mut("channels").and_then(|c| c.as_array_mut()) {
@@ -162,10 +178,20 @@ fn ext_snapshot(x: &wbs_mxl::ExtFlow, bins: usize) -> Option<Value> {
     let head = x.write_head()?;
     let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
     let kept = kept.get_or_insert_with(HashMap::new);
-    let k = kept.entry(x.flow_id.clone()).or_insert_with(|| ExtBins { head, bins: 0, min: Vec::new(), max: Vec::new() });
+    let k = kept.entry(x.flow_id.clone()).or_insert_with(|| ExtBins {
+        head,
+        bins: 0,
+        min: Vec::new(),
+        max: Vec::new(),
+    });
     let fresh = k.bins != bins || k.min.len() != chs;
     if fresh {
-        *k = ExtBins { head: (head + 1) % len, bins, min: vec![vec![0.0; bins]; chs], max: vec![vec![0.0; bins]; chs] };
+        *k = ExtBins {
+            head: (head + 1) % len,
+            bins,
+            min: vec![vec![0.0; bins]; chs],
+            max: vec![vec![0.0; bins]; chs],
+        };
     }
     let n = (head + len - k.head) % len; // the frames written since the last poll (a whole ring the first time)
     let n = if fresh { len } else { n };
@@ -190,8 +216,20 @@ fn ext_snapshot(x: &wbs_mxl::ExtFlow, bins: usize) -> Option<Value> {
         }
     }
     k.head = head;
-    let list = |v: &[f32]| Value::Array(v.iter().map(|&x| json!((x as f64 * 1e4).round() / 1e4)).collect());
-    let db = |v: f64| if v > 1e-6 { (20.0 * v.log10() * 10.0).round() / 10.0 } else { -120.0 };
+    let list = |v: &[f32]| {
+        Value::Array(
+            v.iter()
+                .map(|&x| json!((x as f64 * 1e4).round() / 1e4))
+                .collect(),
+        )
+    };
+    let db = |v: f64| {
+        if v > 1e-6 {
+            (20.0 * v.log10() * 10.0).round() / 10.0
+        } else {
+            -120.0
+        }
+    };
     let channels: Vec<Value> = (0..chs)
         .map(|c| json!({"min": list(&k.min[c]), "max": list(&k.max[c]), "peak_db": db(peak[c]), "rms_db": db((sq[c] / n.max(1) as f64).sqrt())}))
         .collect();
@@ -206,9 +244,18 @@ fn ext_snapshot(x: &wbs_mxl::ExtFlow, bins: usize) -> Option<Value> {
 ///
 /// Why: rings on want (XTM.WBSps.ca#62). A flow that a page draws must have audio in its ring.
 fn birth_named(query: &str) {
-    let Some(full) = query.split('&').find_map(|kv| kv.strip_prefix("full=")) else { return };
-    for id in wbs_plugin::reply::unquote_plus(full).split(',').filter(|s| !s.is_empty()) {
-        if let Some(f) = engine().flow(id).or_else(|| wbs_mxl::registered_flows().into_iter().find(|f| f.flow_id == id)) {
+    let Some(full) = query.split('&').find_map(|kv| kv.strip_prefix("full=")) else {
+        return;
+    };
+    for id in wbs_plugin::reply::unquote_plus(full)
+        .split(',')
+        .filter(|s| !s.is_empty())
+    {
+        if let Some(f) = engine().flow(id).or_else(|| {
+            wbs_mxl::registered_flows()
+                .into_iter()
+                .find(|f| f.flow_id == id)
+        }) {
             f.birth();
         }
     }
@@ -228,7 +275,10 @@ fn pcm_reply(res: Option<PcmChunk>) -> Reply {
                 ("X-Channels".into(), c.channels.to_string()),
                 ("X-Sample-Rate".into(), c.sample_rate.to_string()),
                 ("X-Frames".into(), c.frames.to_string()),
-                ("Access-Control-Expose-Headers".into(), "X-Cursor, X-Channels, X-Sample-Rate, X-Frames".into()),
+                (
+                    "Access-Control-Expose-Headers".into(),
+                    "X-Cursor, X-Channels, X-Sample-Rate, X-Frames".into(),
+                ),
             ],
             c.payload,
         ),
@@ -246,7 +296,9 @@ fn slice(p: &str, query: &str) -> RouteResult {
     // A reader's slice is a want: the flow gets its ring now (rings on want).
     flow.birth();
     let slice = flow.get_samples(tail, count);
-    let Some(o) = slice.as_object() else { return Err("slice is not a dict".into()) };
+    let Some(o) = slice.as_object() else {
+        return Err("slice is not a dict".into());
+    };
     let preview = |k: &str| -> Result<Value, String> {
         match o.get(k) {
             Some(Value::Array(a)) => Ok(Value::Array(a.iter().take(8).cloned().collect())),
@@ -258,7 +310,11 @@ fn slice(p: &str, query: &str) -> RouteResult {
     let p1 = preview("samples_ch1")?;
     let mut out = Map::new();
     for (k, v) in o {
-        if k != "samples_ch0" && k != "samples_ch1" && k != "samples_ch0_preview" && k != "samples_ch1_preview" {
+        if k != "samples_ch0"
+            && k != "samples_ch1"
+            && k != "samples_ch0_preview"
+            && k != "samples_ch1_preview"
+        {
             out.insert(k.clone(), v.clone());
         }
     }
@@ -286,21 +342,23 @@ impl Plugin for Mxl {
         // that no process holds leave /dev/shm. Only the engine process has this plugin, so one sweep per Tap.
         if let Some(idle) = wbs_mxl::sweep_idle_from_env() {
             let every = wbs_mxl::sweep_every_from_env();
-            let _ = std::thread::Builder::new().name("mxl-sweep".into()).spawn(move || {
-                let stop = wbs_common::shutdown_flag();
-                loop {
-                    let base = engine().shm_base_dir();
-                    let s = wbs_mxl::sweep_idle_flows(std::path::Path::new(&base), idle);
-                    wbs_log::info("mxl", &wbs_mxl::sweep_line(&s, idle));
-                    let next = std::time::Instant::now() + every;
-                    while std::time::Instant::now() < next {
-                        if stop.load(std::sync::atomic::Ordering::Relaxed) {
-                            return;
+            let _ = std::thread::Builder::new()
+                .name("mxl-sweep".into())
+                .spawn(move || {
+                    let stop = wbs_common::shutdown_flag();
+                    loop {
+                        let base = engine().shm_base_dir();
+                        let s = wbs_mxl::sweep_idle_flows(std::path::Path::new(&base), idle);
+                        wbs_log::info("mxl", &wbs_mxl::sweep_line(&s, idle));
+                        let next = std::time::Instant::now() + every;
+                        while std::time::Instant::now() < next {
+                            if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                                return;
+                            }
+                            std::thread::sleep(every.min(std::time::Duration::from_secs(5)));
                         }
-                        std::thread::sleep(every.min(std::time::Duration::from_secs(5)));
                     }
-                }
-            });
+                });
         }
         // The install profile switches transmit, or the user switches TEST MODE: the arpeggio, the Bit Spitters and
         // the batch stop, or play again as they were.
@@ -321,11 +379,15 @@ impl Plugin for Mxl {
             "/api/bitspitters" => Ok(json_reply(&crate::spitters::status_all())),
             "/api/arpeggio" => Ok(json_reply(&crate::arpeggio::status())),
             "/api/shepard" => Ok(json_reply(&crate::shepard::status())),
-            p if spitter_size(p).is_some() => match crate::spitters::status(&spitter_size(p).unwrap()) {
-                Ok(v) => Ok(json_reply(&v)),
-                Err(e) => Ok(json_error(404, &e)),
-            },
-            p if p == "/api/mxl/waveform" || (p.starts_with("/api/mxl/flow/") && p.contains("/waveform")) => {
+            p if spitter_size(p).is_some() => {
+                match crate::spitters::status(&spitter_size(p).unwrap()) {
+                    Ok(v) => Ok(json_reply(&v)),
+                    Err(e) => Ok(json_error(404, &e)),
+                }
+            }
+            p if p == "/api/mxl/waveform"
+                || (p.starts_with("/api/mxl/flow/") && p.contains("/waveform")) =>
+            {
                 let flow_id = match seg(p, 4) {
                     Some(s) if s != "waveform" => s.to_string(),
                     _ => "wbs-flow-master-stereo".to_string(),
@@ -350,9 +412,9 @@ impl Plugin for Mxl {
                     .unwrap_or_else(|| engine().get_flow_pcm(flow_id, since, max_frames));
                 Ok(pcm_reply(res))
             })(),
-            p if p.starts_with("/api/mxl/flow/") && p.ends_with("/levels") => {
-                Ok(json_reply(&engine().get_flow_levels(seg(p, 4).unwrap_or(""))))
-            }
+            p if p.starts_with("/api/mxl/flow/") && p.ends_with("/levels") => Ok(json_reply(
+                &engine().get_flow_levels(seg(p, 4).unwrap_or("")),
+            )),
             p if p.starts_with("/api/mxl/flow/") && p.contains("/slice") => slice(p, query),
             _ => return None,
         })
@@ -402,7 +464,9 @@ impl Plugin for Mxl {
 /// stop always passes.
 /// Why: a Tap that must not transmit must not start a generator that the router can send.
 fn refuse(body: &Map<String, Value>) -> Option<Reply> {
-    wbs_common::profile::refuse_test_signal().filter(|_| crate::spitters::would_start(body)).map(|why| refused(&why))
+    wbs_common::profile::refuse_test_signal()
+        .filter(|_| crate::spitters::would_start(body))
+        .map(|why| refused(&why))
 }
 
 /// Gives the key of a Bit Spitter path: /api/bitspitter/<key>, where the key is a size ("8") or a size and an odd
@@ -413,26 +477,38 @@ fn spitter_size(path: &str) -> Option<String> {
         return Some("8".into());
     }
     let k = path.strip_prefix("/api/bitspitter/")?.trim_end_matches('/');
-    (!k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')).then(|| k.to_string())
+    (!k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+        .then(|| k.to_string())
 }
-
 
 /// The finder of the home domain for the ring library (wbs_mxl::engine()). The engine answers.
 /// Why: the plugins find flows through wbs-mxl, without a dependency on this application.
 struct Home;
 impl wbs_mxl::Locate for Home {
     /// The engine answers. Why: see `Locate`.
-    fn shm_base_dir(&self) -> String { crate::engine().shm_base_dir() }
+    fn shm_base_dir(&self) -> String {
+        crate::engine().shm_base_dir()
+    }
     /// The engine answers. Why: see `Locate`.
-    fn domain_id(&self) -> String { crate::engine().domain_id() }
+    fn domain_id(&self) -> String {
+        crate::engine().domain_id()
+    }
     /// The engine answers. Why: see `Locate`.
-    fn flow(&self, id: &str) -> Option<std::sync::Arc<wbs_mxl::MxlFlow>> { crate::engine().flow(id) }
+    fn flow(&self, id: &str) -> Option<std::sync::Arc<wbs_mxl::MxlFlow>> {
+        crate::engine().flow(id)
+    }
     /// The engine answers. Why: see `Locate`.
-    fn external_flow(&self, id: &str) -> Option<wbs_mxl::ExtFlow> { crate::engine().external_flow(id) }
+    fn external_flow(&self, id: &str) -> Option<wbs_mxl::ExtFlow> {
+        crate::engine().external_flow(id)
+    }
     /// The engine answers. Why: see `Locate`.
-    fn scan_all_domains(&self) -> serde_json::Value { crate::engine().scan_all_domains() }
+    fn scan_all_domains(&self) -> serde_json::Value {
+        crate::engine().scan_all_domains()
+    }
     /// The engine answers. Why: see `Locate`.
-    fn flow_ids(&self) -> Vec<String> { crate::engine().flow_ids() }
+    fn flow_ids(&self) -> Vec<String> {
+        crate::engine().flow_ids()
+    }
 }
 
 /// Registers the MXL engine with the host: the home finder, the plugin, the `services::Mxl` service and the signal
@@ -455,11 +531,17 @@ mod lean_tests {
             "domains": {"d": {"label": "D", "flows": [{"flow_id": "b", "write_head": 7, "active": true}]}}});
         let lean = lean_flows(v.clone(), "fields=flow_id,label,active");
         assert_eq!(lean["flows"][0], json!({"flow_id": "a", "label": "A"}));
-        assert_eq!(lean["domains"]["d"]["flows"][0], json!({"flow_id": "b", "active": true}));
+        assert_eq!(
+            lean["domains"]["d"]["flows"][0],
+            json!({"flow_id": "b", "active": true})
+        );
         assert_eq!(lean["domains"]["d"]["label"], "D");
         assert_eq!(lean["domain_id"], "d");
         assert_eq!(lean_flows(v.clone(), ""), v);
         assert_eq!(lean_flows(v.clone(), "fields="), v);
-        assert_eq!(lean_flows(v.clone(), "bins=1&fields=flow_id%2Clabel")["flows"][0], json!({"flow_id": "a", "label": "A"}));
+        assert_eq!(
+            lean_flows(v.clone(), "bins=1&fields=flow_id%2Clabel")["flows"][0],
+            json!({"flow_id": "a", "label": "A"})
+        );
     }
 }
