@@ -75,3 +75,38 @@ fn a_slip_counts_in_the_header() {
     assert_eq!(f.read_header()["underrun_count"], 2);
     let _ = fs::remove_dir_all(&b);
 }
+
+/// Writers that make one flow's files at the same time, each with another size, never fault: each makes its new
+/// ring.data under its own name before the rename.
+///
+/// Why: with one shared `ring.data.new`, a writer's open truncated another writer's new file after its set_len; that
+/// one renamed it into place, mapped it and faulted on its first write (SIGBUS, Ward-Beck-Audio-Tap#66: two tests of
+/// one test process wrote one receiver flow). A fault ends the whole test process, so the old code fails here at once.
+#[test]
+fn writers_that_make_one_flow_at_once_never_fault() {
+    let b = base("makers");
+    // Four writers of one flow, each with its own channel count, so that each make finds the other's size and makes
+    // the ring again. All are made before any starts (a new flow clears the folder of an earlier run).
+    let flows: Vec<_> = (1..=4usize).map(|ch| (ch, MxlFlow::new(&b, "dom", "wbs-flow-made-at-once", "SAME", 48000, ch, 2400, 256, "generator"))).collect();
+    let go = std::sync::Arc::new(std::sync::Barrier::new(flows.len()));
+    let all: Vec<_> = flows
+        .into_iter()
+        .map(|(ch, f)| {
+            let go = go.clone();
+            std::thread::spawn(move || {
+                go.wait();
+                for _ in 0..300 {
+                    let m = f.init_files().expect("the files");
+                    // SAFETY: the writer's own map of ch × 2400 Float32 (init_files maps that size).
+                    unsafe { std::ptr::write_bytes(m.data_w, 0x3f, ch * 2400 * 4) };
+                }
+            })
+        })
+        .collect();
+    for h in all {
+        h.join().unwrap();
+    }
+    let left: Vec<_> = fs::read_dir(Path::new(&b).join("dom").join("wbs-flow-made-at-once")).unwrap().flatten().map(|e| e.file_name()).collect();
+    assert!(left.iter().all(|n| !n.to_string_lossy().starts_with("ring.data.new")), "no new file left: {left:?}");
+    let _ = fs::remove_dir_all(&b);
+}

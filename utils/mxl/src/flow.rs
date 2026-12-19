@@ -312,38 +312,51 @@ impl MxlFlow {
             f.write_all(&hdr)?;
         }
 
-        // Step 3: ring.data (channel_count * buffer_length * 4 bytes), not sparse.
-        let size_ok = fs::metadata(&self.data_path).map(|m| m.len() == self.data_size as u64).unwrap_or(false);
-        if !size_ok {
-            // Make a new file of the new size and rename it over the old file. The maps of the old file keep their
-            // own (unlinked) file. A shorter file in place would give them SIGBUS.
-            let tmp = format!("{}.new", self.data_path);
-            let mut f = File::create(&tmp)?;
-            f.set_len(self.data_size as u64)?;
-            // Linux reserves the blocks at the start. On other systems, a write of the last byte sets the size.
-            #[cfg(target_os = "linux")]
-            let r = unsafe { libc::posix_fallocate(f.as_raw_fd(), 0, self.data_size as libc::off_t) };
-            #[cfg(not(target_os = "linux"))]
-            let r = 1;
-            if r != 0 && self.data_size > 0 {
-                use std::io::Seek;
-                f.seek(std::io::SeekFrom::Start(self.data_size as u64 - 1))?;
-                f.write_all(&[0u8])?;
+        // Step 3: ring.data (channel_count * buffer_length * 4 bytes), not sparse. The file of the right size that is
+        // in place now, else a new one; the maps below are of this open file, never of the path again.
+        // Why: two writers of one flow at once (two tests of one process, two Taps on one shm base) each put their
+        // own file in place. A writer that opened the path again after its rename could map the other writer's file
+        // of another size, and its first write past that file's end faulted: SIGBUS (Ward-Beck-Audio-Tap#66).
+        let in_place = OpenOptions::new().read(true).write(true).open(&self.data_path).ok().filter(|f| f.metadata().is_ok_and(|m| m.len() == self.data_size as u64));
+        let fd = match in_place {
+            Some(f) => f,
+            None => {
+                // Make a new file of the new size and rename it over the old file. The maps of the old file keep their
+                // own (unlinked) file. A shorter file in place would give them SIGBUS.
+                // The new file's name is this writer's own (process and count). Why: with one `ring.data.new`, a
+                // second writer's open truncated the first one's new file after its set_len, and the first mapped it.
+                static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                let tmp = format!("{}.new.{}-{}", self.data_path, std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+                let made = (|| -> std::io::Result<File> {
+                    let mut f = OpenOptions::new().read(true).write(true).create_new(true).open(&tmp)?;
+                    f.set_len(self.data_size as u64)?;
+                    // Linux reserves the blocks at the start. On other systems, a write of the last byte sets the size.
+                    #[cfg(target_os = "linux")]
+                    let r = unsafe { libc::posix_fallocate(f.as_raw_fd(), 0, self.data_size as libc::off_t) };
+                    #[cfg(not(target_os = "linux"))]
+                    let r = 1;
+                    if r != 0 && self.data_size > 0 {
+                        use std::io::Seek;
+                        f.seek(std::io::SeekFrom::Start(self.data_size as u64 - 1))?;
+                        f.write_all(&[0u8])?;
+                    }
+                    fs::rename(&tmp, &self.data_path)?;
+                    Ok(f)
+                })();
+                if made.is_err() {
+                    let _ = fs::remove_file(&tmp);
+                }
+                made?
             }
-            drop(f);
-            fs::rename(&tmp, &self.data_path)?;
-        }
+        };
 
-        // The writer maps.
+        // The writer maps. ring.header is written in place and never made shorter, so its path is the same file.
         let fh = OpenOptions::new().read(true).write(true).open(&self.header_path)?;
         let mut hw = unsafe { memmap2::MmapOptions::new().len(HEADER_SIZE).map_mut(&fh)? };
-        let fd = OpenOptions::new().read(true).write(true).open(&self.data_path)?;
         let mut dw = unsafe { memmap2::MmapOptions::new().len(self.data_size).map_mut(&fd)? };
-        // The reader maps (PROT_READ, so that a reader cannot write).
-        let frh = File::open(&self.header_path)?;
-        let hr = unsafe { memmap2::MmapOptions::new().len(HEADER_SIZE).map(&frh)? };
-        let frd = File::open(&self.data_path)?;
-        let dr = unsafe { memmap2::MmapOptions::new().len(self.data_size).map(&frd)? };
+        // The reader maps (PROT_READ, so that a reader cannot write), of the same open files.
+        let hr = unsafe { memmap2::MmapOptions::new().len(HEADER_SIZE).map(&fh)? };
+        let dr = unsafe { memmap2::MmapOptions::new().len(self.data_size).map(&fd)? };
         let (hw_p, dw_p, hr_p, dr_p) = (hw.as_mut_ptr(), dw.as_mut_ptr(), hr.as_ptr(), dr.as_ptr());
         let mut hold = vec![MapHold::Mut(hw), MapHold::Mut(dw), MapHold::Ro(hr), MapHold::Ro(dr)];
         hold.extend(lock.map(MapHold::Lock));

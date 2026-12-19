@@ -121,6 +121,23 @@ fn size_on_disk(m: &fs::Metadata) -> u64 {
 /// The files of a Ward-Beck flow folder. Why: the sweep removes these and no other file.
 const FLOW_FILES: [&str; 4] = ["ring.data", "ring.data.new", "flow_def.json", "ring.header"];
 
+/// Removes the new ring files that a writer left half made in the flow folder `dir` (`ring.data.new`, and
+/// `ring.data.new.<pid>-<n>` since each writer names its own: flow.rs init_files). Gives their bytes on disk.
+/// Why: a writer that stopped between the make and the rename leaves one; the folder must still empty.
+pub(crate) fn remove_new_data(dir: &Path) -> u64 {
+    let mut bytes = 0;
+    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+        if e.file_name().to_str().is_some_and(|n| n.starts_with("ring.data.new")) {
+            if let Ok(m) = fs::symlink_metadata(e.path()) {
+                if fs::remove_file(e.path()).is_ok() {
+                    bytes += size_on_disk(&m);
+                }
+            }
+        }
+    }
+    bytes
+}
+
 /// Gives how long ago the flow in `dir` was touched: the newest of the header's TAI stamp and the files' times.
 /// Why: see the file comment (a map write does not change a file's time).
 fn idle_for(dir: &Path) -> Duration {
@@ -179,6 +196,7 @@ fn sweep_flow(dir: &Path, idle: Duration) -> Fate {
             }
         }
     }
+    bytes += remove_new_data(dir);
     drop(lock);
     let _ = fs::remove_dir(dir);
     Fate::Removed(bytes)

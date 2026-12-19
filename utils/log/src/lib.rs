@@ -367,7 +367,9 @@ mod tests {
 
     #[test]
     fn lines_reach_the_tail_and_repeats_are_limited() {
-        std::env::set_var("WBS_LOG_FILE", std::env::temp_dir().join("wbs-tap-test.log"));
+        // The log file is this test process's own (`test_dir`). Why: the fixed /tmp/wbs-tap-test.log was shared by
+        // every run of the workspace tests at once, and a set_var while other test threads read the environment is
+        // not safe (Ward-Beck-Audio-Tap#66).
         let (seq0, _) = tail_since(u64::MAX, 0);
         warn("test", "first problem");
         log_limited(Level::Warn, "test", "k", Duration::from_secs(60), "limited once");

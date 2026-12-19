@@ -170,9 +170,10 @@ impl MxlFlow {
     /// readers must see only the flows that are born. Maps of these files that are still alive keep their own
     /// (unlinked) files, so they never fault.
     pub(crate) fn remove_stale_files(&self) {
-        for p in [&self.data_path, &format!("{}.new", self.data_path), &self.header_path, &self.def_path] {
+        for p in [&self.data_path, &self.header_path, &self.def_path] {
             let _ = fs::remove_file(p);
         }
+        sweep::remove_new_data(std::path::Path::new(&self.flow_dir));
         let _ = fs::remove_dir(&self.flow_dir);
     }
 }
