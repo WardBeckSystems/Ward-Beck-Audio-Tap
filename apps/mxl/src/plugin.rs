@@ -8,7 +8,8 @@
 //! signal path are in graph.rs. lib.rs re-exports `plug`; the host calls it.
 //!
 //! API:
-//! - GET /api/mxl: the telemetry (engine flows and all domains).
+//! - GET /api/mxl: the telemetry (engine flows and all domains); `?fields=flow_id,label,…` keeps only those keys of
+//!   each flow, in `flows` and in every domain's `flows` (XTM#42).
 //! - GET /api/mxl/rings?bins=<60…720>&full=<id>,…: the ring state of every flow.
 //! - GET /api/graph: the signal map (graph.rs).
 //! - GET /api/mxl/waveform, /api/mxl/flow/<id>/waveform | /pcm | /levels | /slice.
@@ -27,6 +28,41 @@ use crate::graph::{graph, hop};
 /// The plugin and the `services::Mxl` service. Why: the host calls its routes, and the other plugins call its
 /// service (service.rs).
 pub(crate) struct Mxl;
+
+/// Keeps only the asked keys (`fields=a,b`) of each flow, in `flows` and in every domain's `flows`; the rest of the
+/// answer as it is. No `fields`: the whole answer.
+///
+/// Why: the router's MXL picker reads only the names of the domains' flows, but polled the whole /api/mxl through the
+/// page's stream: 228 kB, new on every tick for the write heads (2.27 MB/s on 2026-12-18, XTM#42). With the names
+/// alone it is about 50 kB and changes only when a flow comes, goes or ages.
+fn lean_flows(mut v: Value, query: &str) -> Value {
+    let Some(raw) = query.split('&').find_map(|kv| kv.strip_prefix("fields=")) else { return v };
+    let raw = wbs_plugin::reply::unquote_plus(raw);
+    let keep: Vec<&str> = raw.split(',').map(str::trim).filter(|k| !k.is_empty()).collect();
+    if keep.is_empty() {
+        return v;
+    }
+    let trim = |flows: &mut Value| {
+        if let Some(a) = flows.as_array_mut() {
+            for f in a.iter_mut() {
+                if let Some(o) = f.as_object_mut() {
+                    o.retain(|k, _| keep.contains(&k.as_str()));
+                }
+            }
+        }
+    };
+    if let Some(f) = v.get_mut("flows") {
+        trim(f);
+    }
+    if let Some(doms) = v.get_mut("domains").and_then(|d| d.as_object_mut()) {
+        for d in doms.values_mut() {
+            if let Some(f) = d.get_mut("flows") {
+                trim(f);
+            }
+        }
+    }
+    v
+}
 
 /// Answers GET /api/mxl/rings. Why: the eye and the bars of the pages draw the rings.
 fn rings(query: &str) -> RouteResult {
@@ -279,7 +315,7 @@ impl Plugin for Mxl {
     fn get(&self, path: &str, query: &str) -> Option<RouteResult> {
         let p = path;
         Some(match p {
-            "/api/mxl" => Ok(json_reply(&engine().get_telemetry())),
+            "/api/mxl" => Ok(json_reply(&lean_flows(engine().get_telemetry(), query))),
             "/api/mxl/rings" => rings(query),
             "/api/graph" => graph(query),
             "/api/bitspitters" => Ok(json_reply(&crate::spitters::status_all())),
@@ -408,4 +444,22 @@ pub fn plug() {
     wbs_plugin::register(&Mxl);
     services::provide_mxl(Box::new(Mxl));
     wbs_plugin::path::provide(hop);
+}
+#[cfg(test)]
+mod lean_tests {
+    use super::*;
+
+    #[test]
+    fn fields_keep_only_those_keys_of_every_flow() {
+        let v = json!({"domain_id": "d", "flows": [{"flow_id": "a", "write_head": 9, "label": "A"}],
+            "domains": {"d": {"label": "D", "flows": [{"flow_id": "b", "write_head": 7, "active": true}]}}});
+        let lean = lean_flows(v.clone(), "fields=flow_id,label,active");
+        assert_eq!(lean["flows"][0], json!({"flow_id": "a", "label": "A"}));
+        assert_eq!(lean["domains"]["d"]["flows"][0], json!({"flow_id": "b", "active": true}));
+        assert_eq!(lean["domains"]["d"]["label"], "D");
+        assert_eq!(lean["domain_id"], "d");
+        assert_eq!(lean_flows(v.clone(), ""), v);
+        assert_eq!(lean_flows(v.clone(), "fields="), v);
+        assert_eq!(lean_flows(v.clone(), "bins=1&fields=flow_id%2Clabel")["flows"][0], json!({"flow_id": "a", "label": "A"}));
+    }
 }
