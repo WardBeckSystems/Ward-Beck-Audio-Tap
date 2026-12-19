@@ -221,6 +221,11 @@ transmitter and a monitor can all listen to one fader at once.
   of each wanted target (the busiest first).
 - **Meters.** `GET /api/stream/meters` pushes the meter tap's levels (stereo + `channels_db`) and the MXL write head
   about 60 times a second; `layout`, `channels` and `selected_source` come in the first line and when they change.
+- **MXL VIDEO and the SPOG.** The thirteen `apps/x-*` video plugins (PTZ, CCU, VISION MIXER, VIDEO ROUTER,
+  MULTIVIEWER, REPLAY / ISO, GATEWAYS, CONDITIONING, TEST SIGNALS, GRAPHICS, TALLY, ENCODE, VIDEO MEASURE) and LIGHTING
+  each carry the controls of one module of Like.audio's [SPOG](https://github.com/LikeDotAudio/APK.softapp.SPOG)
+  (Single Pane of Glass), the project's largest single influence: the one-pane idea and the catalogue of what a plant
+  needs come from it. Only the elements of control were taken, never its graphics.
 - **Meters as lighting.** With SACN DMX OUTPUT on, `meter-sacn` reads the same rings the meters read and sends every
   segment of every bar as an RGB fixture (41 a bar, four bars a universe), [docs/SACN.md](docs/SACN.md).
 - **Audio from the page.** A browser tab's own audio comes in on `/api/ingest/…` (a WebSocket of binary frames) and
