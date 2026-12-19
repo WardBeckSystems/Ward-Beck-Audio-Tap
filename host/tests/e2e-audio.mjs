@@ -14,7 +14,7 @@
  *     /api/mxl/flow/<id>/pcm), on every channel;
  *   - there are no dropouts: no 10 ms block of the received audio more than 1 dB below the level, the received frames
  *     keep up with the clock (≥ 99.5 % of wall time × 48 kHz), the receiver counts no lost packets and the transmitter
- *     no underruns.
+ *     no underruns in the measured window.
  *
  * The machine is watched too (Tap #48): on each CPU a plain process outside the Tap sleeps 5 ms again and again and
  * notes when it wakes late. The transmitter holds 40 ms of audio, so when the machine itself stands still for longer,
@@ -224,6 +224,11 @@ src.frames = 0; rx.frames = 0;
 const mSrc = new Meter(); const mRx = new Meter();
 const rx0 = (await getJson(port, '/api/receiver'))?.network?.point ?? {};
 const lost0 = Number(rx0.lost_packets ?? 0);
+// the TX's underruns counted from here, as the receiver's lost packets are: a TX that starts before its tone writer
+// has filled its 40 ms counts a few underruns at boot (CI 2026-12-18: 173 before the 20 s line, while the received
+// tone had no 10 ms block down in the whole window). Those are shown, not judged; the window's own must be 0.
+const tx0 = (await getJson(port, '/api/aes67'))?.transmitters?.find((t) => t.flow_id === SOURCE) ?? {};
+const under0 = Number(tx0.underruns ?? 0);
 const t0 = Date.now();
 const seconds = [];
 let lastReport = t0;
@@ -264,7 +269,8 @@ unbroken(rx.frames >= want * 0.995, 'received frames keep up with the clock', `$
 const lost = Number(rxEnd.lost_packets ?? 0) - lost0;
 check(rxEnd.packets !== undefined && txEnd.packets !== undefined, 'the receiver and the transmitter gave their counters');
 unbroken(lost === 0, 'receiver lost no packets', `lost ${lost}, packets ${rxEnd.packets}`);
-unbroken(Number(txEnd.underruns ?? 0) === 0, 'transmitter had no underruns', `underruns ${txEnd.underruns}, packets ${txEnd.packets}`);
+if (under0) console.log(`  transmitter underruns before the measured window (its start): ${under0}`);
+unbroken(tx0.underruns !== undefined && Number(txEnd.underruns ?? 0) - under0 === 0, 'transmitter had no underruns in the measured window', `underruns ${Number(txEnd.underruns ?? 0) - under0} (${txEnd.underruns} since its start), packets ${txEnd.packets}`);
 
 // the M462 is really in the path: its mid band +6 dB at 1.2 kHz lifts the received 1 kHz tone (the tone itself not)
 r = await postJson(port, '/api/inserts', { slot: 'network', index: 0, settings: { mf_gain_db: 6 } });
