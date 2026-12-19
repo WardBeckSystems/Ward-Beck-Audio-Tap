@@ -336,8 +336,9 @@ pub fn launch(rack: &'static str) -> Result<Proc, String> {
             });
         }
     }
-    // The PID 444000 + its slot (user, 2026-12-13: "start all the processes with 444"), when the kernel lets us aim.
-    let want = super::plan::slot(rack).map(|s| super::plan::pid_for(s, super::roll::gen()));
+    // The PID 444000 + its slot (user, 2026-12-13: "start all the processes with 444"), when the kernel lets us aim,
+    // and only for the Tap on the house port: a second Tap must not take the live Tap's slots (plan::aims_pids).
+    let want = super::plan::slot(rack).filter(|_| super::plan::aims_pids()).map(|s| super::plan::pid_for(s, super::roll::gen()));
     let mut child = {
         let _one = SPAWN.lock().unwrap_or_else(|e| e.into_inner());
         let aimed = want.is_some_and(aim_pid);

@@ -260,13 +260,14 @@ fn every_process_named_restart_alone_and_stop() {
     assert_eq!(exe_name(sup), "ward-beck-supervisor", "the supervisor's file");
     assert_eq!(comm(sup), "wb-supervisor", "the supervisor's comm");
 
-    // The PID slots: 444000 + the place in the plan. Without CAP_CHECKPOINT_RESTORE (a test cannot grant it) the
-    // kernel picks the PIDs, and every process still runs.
-    for (i, r) in p["racks"].as_array().unwrap().iter().enumerate() {
-        assert_eq!(r["pid_slot"].as_u64(), Some(444_001 + i as u64), "slot of {}", r["name"]);
+    // No PID slots: the 444nnn slots are the Tap's on the house port 8467, and this test Tap is on a port of its own
+    // (plan::aims_pids), so the kernel picks its PIDs and every process still runs. Why: a second Tap that aimed took
+    // the live Tap's slots (Ward-Beck-Audio-Tap#65). plan.rs tests the slot numbers themselves.
+    for r in p["racks"].as_array().unwrap() {
+        assert!(r["pid_slot"].is_null(), "no PID slot for {} in a test Tap: {}", r["name"], r["pid_slot"]);
         assert_eq!(r["exe"], format!("ward-beck-{}", r["name"].as_str().unwrap()));
     }
-    assert_eq!(p["supervisor"]["pid_slot"], 444_000);
+    assert!(p["supervisor"]["pid_slot"].is_null(), "no PID slot for the test Tap's supervisor");
 
     // APIs of different processes answer through the supervisor's port.
     for path in ["/api/faders", "/api/statebase", "/api/router", "/api/carts", "/api/timer", "/api/computer", "/api/coms", "/api/is07", "/api/snmp"] {
@@ -605,9 +606,10 @@ fn rolling_upgrade_one_at_a_time() {
         assert!(a + 0.001 >= end, "step {} started before the one before ended", s["name"]);
         end = b;
     }
-    // The next generation of PIDs: 444200 + slot.
-    for (i, r) in done["racks"].as_array().unwrap().iter().enumerate() {
-        assert_eq!(r["pid_slot"].as_u64(), Some(444_201 + i as u64), "slot of {}", r["name"]);
+    // Every process runs the new binary. (The next generation of PID slots, 444200 + slot, is the house Tap's only:
+    // this test Tap has none, plan::aims_pids; plan.rs tests pid_for.)
+    for r in done["racks"].as_array().unwrap() {
+        assert!(r["pid_slot"].is_null(), "no PID slot for {} in a test Tap", r["name"]);
         assert_eq!(r["binary"].as_u64(), Some(new_ino), "{} reports the new binary", r["name"]);
     }
     assert_eq!(done["roll"]["gen"], 1);

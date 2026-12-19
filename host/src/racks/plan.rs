@@ -77,6 +77,21 @@ pub fn pid_for(slot: u32, gen: u32) -> u32 {
     PID_BASE + 200 * (gen % 5) + slot
 }
 
+/// Tells if this Tap aims its processes at the PIDs 444nnn: the Tap on the house port 8467 does, a Tap on another
+/// WBS_PORT does not (the kernel picks its PIDs). WBS_PID_AIM=1 or 0 says it outright.
+///
+/// Why: the slots are one set for the whole machine. A second split Tap beside the live one (the Self-Test on :18467,
+/// a racks test) aimed at the same 444nnn PIDs, so the two took each other's slots and a log or a person read a test
+/// Tap's process as the live Tap's (Ward-Beck-Audio-Tap#65).
+pub fn aims_pids() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| match std::env::var("WBS_PID_AIM").map(|v| v.trim().to_string()).as_deref() {
+        Ok("1") => true,
+        Ok("0") => false,
+        _ => wbs_common::port() == 8467,
+    })
+}
+
 /// Tells if a rolling upgrade stops `rack` before its new process starts (racks.toml `stop_first`). Why: roll.rs.
 pub fn stops_first(rack: &str) -> bool {
     STOP_FIRST.contains(&rack)

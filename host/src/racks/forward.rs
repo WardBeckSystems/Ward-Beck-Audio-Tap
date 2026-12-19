@@ -627,7 +627,7 @@ pub fn processes() -> serde_json::Value {
     sup["name"] = serde_json::json!("supervisor");
     sup["exe"] = serde_json::json!(plan::exe_name("supervisor"));
     sup["comm"] = serde_json::json!(plan::comm_name("supervisor"));
-    sup["pid_slot"] = serde_json::json!(plan::PID_BASE);
+    sup["pid_slot"] = serde_json::json!(plan::aims_pids().then_some(plan::PID_BASE));
     sup["version"] = serde_json::json!(env!("CARGO_PKG_VERSION"));
     sup["binary"] = serde_json::json!(super::binary_id());
     let file = super::binary_file(super::binary_id());
@@ -640,7 +640,7 @@ pub fn processes() -> serde_json::Value {
             let file = super::binary_file(r.binary);
             serde_json::json!({
                 "name": r.name, "exe": plan::exe_name(r.name), "comm": plan::comm_name(r.name),
-                "pid": r.pid, "pid_slot": slot.map(|s| plan::pid_for(s, super::roll::gen())), "port": r.port, "up": r.port.is_some(),
+                "pid": r.pid, "pid_slot": slot.filter(|_| plan::aims_pids()).map(|s| plan::pid_for(s, super::roll::gen())), "port": r.port, "up": r.port.is_some(),
                 "version": r.version, "binary": r.binary, "binary_bytes": file.map(|f| f.0), "binary_mtime": file.map(|f| f.1), "rolling": r.rolling,
                 "up_s": r.started.map(|t| t.elapsed().as_secs()), "restarts": r.restarts,
                 "last_exit": r.last_exit.as_ref().map(|e| &e.0), "last_exit_at": r.last_exit.as_ref().map(|e| e.1),

@@ -147,6 +147,9 @@ instance's audio on its own ring, its state over the plugin's API.
   gives `cap_net_raw,cap_net_bind_service,cap_checkpoint_restore+ep` (the old set when the kernel does not know it),
   and the runtime setcap prompts name it. Without it, or when another process takes the PID first, the child keeps
   the PID it got, the log says so one time, and the start never fails. `/api/processes` gives `pid_slot`.
+  **Only the Tap on the house port 8467 aims** (`WBS_PID_AIM=1`/`0` says it outright): a second Tap on its own
+  `WBS_PORT` (the Self-Test, a racks test) gets the kernel's PIDs and `pid_slot` null. Why: the slots are one set for
+  the machine; a test Tap that aimed took the live Tap's slots, and its processes read as the live Tap's (Tap #65).
   **The supervisor's PID cannot be chosen:** systemd starts it (its slot is 444000 in the list, for the order only).
   Why: user, 2026-12-13: "if possible, can we start all the processes with 444" (CM444 COMPUTER).
 
