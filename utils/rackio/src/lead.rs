@@ -51,7 +51,9 @@ impl Lead {
     pub fn frames(&mut self, avail: &[Option<usize>], max: usize, now: Instant) -> usize {
         let n = match self.at {
             Some(i) => match avail.get(i).copied().flatten() {
-                Some(n) if n > 0 => n,
+                // Not more than `max`: a mixer that may write only so much now (wbs_mxl `ClockedWriter::room`) leaves
+                // the rest in the input for the next block (Tap #62).
+                Some(n) if n > 0 => n.min(max),
                 Some(_) if now - self.last < STALL => return 0,
                 _ => {
                     self.drop_lead(i, now);
@@ -173,5 +175,24 @@ mod tests {
         let (n, at) = run(20, |_, _| vec![24, 48]);
         assert!(n > 19 * 48000, "{n}");
         assert_eq!(at, Some(1));
+    }
+
+    /// Why: the faders take only the frames that keep their outputs within 40 ms of the clock (wbs_mxl
+    /// `ClockedWriter::room`). The clock input must give no more than that, and keep its place as the clock: the rest
+    /// waits in the input (Tap #62).
+    #[test]
+    fn the_clock_input_gives_no_more_than_max() {
+        let t0 = Instant::now();
+        let mut l = Lead::new(48000, t0);
+        assert_eq!(l.frames(&[Some(960)], 4800, t0 + Duration::from_millis(20)), 960);
+        assert_eq!(l.at(), Some(0));
+        assert_eq!(l.frames(&[Some(3863)], 1000, t0 + Duration::from_millis(40)), 1000);
+        assert_eq!(l.at(), Some(0));
+        let mut all = 0;
+        for k in 3..=200u64 {
+            all += l.frames(&[Some(1960)], 1000, t0 + Duration::from_millis(k * 20));
+        }
+        assert_eq!(all, 198 * 1000, "each block at most max, and the input stays the clock");
+        assert_eq!(l.at(), Some(0));
     }
 }

@@ -79,6 +79,21 @@ impl ClockedWriter {
         at
     }
 
+    /// Gives the most samples that a writer may `place` at `now` without its cursor going more than `HOLD_MS` ahead
+    /// of `now` (no limit before the first block). A block of at most this many samples never sets the cursor back,
+    /// and the flow never sets the head back either (`HOLD_MS` < `CLOCK_SLIP_MAX_S`).
+    ///
+    /// Why: a mixer mixes the frames that its clock input gives, and an input that came in a burst (a writer that
+    /// rests 20 ms on silence) put the head of the faders' AUX outputs more than 50 ms ahead: the flow set it back to
+    /// the clock, 9 … 20 ms behind where it was, and each intercom reader held (Tap #62). The rest of the burst waits
+    /// in the input for the next block.
+    pub fn room(&self, now: u64, rate: u32) -> usize {
+        if self.cursor == 0 {
+            return usize::MAX;
+        }
+        (now + hold(rate)).saturating_sub(self.cursor) as usize
+    }
+
     /// Gives the number of samples from the cursor to `now`: the samples that a paced writer must write now. A
     /// cursor that is not anchored, or more than `HOLD_MS` from `now`, goes back to `now − 5 ms` (a slip, after the
     /// first time).
@@ -280,6 +295,37 @@ mod tests {
         }
         assert!(ends.windows(2).all(|p| p[1] > p[0]), "the head only goes forward");
         assert!(ends.last().unwrap().abs_diff(now) <= hold(rate));
+    }
+
+    /// Why: a mixer that writes no more than `room` never puts its cursor back, whatever bursts its input gives
+    /// (Tap #62: the faders' AUX outputs went back 9 … 20 ms each time a burst put them more than 50 ms ahead).
+    #[test]
+    fn room_keeps_a_bursty_mixer_from_going_back() {
+        let rate = 48_000;
+        let mut w = ClockedWriter::default();
+        assert_eq!(w.room(1_000_000, rate), usize::MAX, "no limit before the first block");
+        let mut now = 10_000_000_000u64;
+        let (mut have, mut given, mut taken, mut end) = (0usize, 0usize, 0usize, None::<u64>);
+        // Each 20 ms a block. First the input gives 960 frames each time; then it gives the frames of 100 ms at once,
+        // at the start of the 100 ms (an input that rests on silence and runs ahead of the clock).
+        for i in 0..5000u64 {
+            now += 960;
+            let got = if i < 100 { 960 } else if i % 5 == 0 { 4800 } else { 0 };
+            (have, given) = (have + got, given + got);
+            let n = have.min(4800).min(w.room(now, rate));
+            if n == 0 {
+                continue;
+            }
+            let at = w.place(now, n, rate);
+            if let Some(e) = end {
+                assert!(at >= e, "the cursor went back {} samples", e - at);
+            }
+            assert!(at + n as u64 <= now + hold(rate), "never more than HOLD_MS ahead");
+            end = Some(at + n as u64);
+            (have, taken) = (have - n, taken + n);
+        }
+        assert_eq!(w.slips, 0);
+        assert!(given - taken <= 4800, "nothing lost: the rest waits in the input ({} frames)", given - taken);
     }
 
     /// Why: a writer that stays under `HOLD_MS` from the clock is never put back by the flow (`CLOCK_SLIP_MAX_S`).
