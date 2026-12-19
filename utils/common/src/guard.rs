@@ -48,7 +48,7 @@ use std::sync::{Mutex, OnceLock};
 /// macos/install.sh: LocalNetworkAccessAllowedForUrls), each with its subdomains, over https.
 ///
 /// Why: the browser lets these pages reach the Tap, so the Tap must answer them too.
-pub const LNA_DOMAINS: [&str; 10] = [
+pub const LNA_DOMAINS: [&str; 12] = [
     "wbsps.ca",
     "ward-beck.ca",
     "ward-beck.com",
@@ -60,6 +60,8 @@ pub const LNA_DOMAINS: [&str; 10] = [
     "mediaexchangelayer.com",
     // LEITCHclocks.com, served with the XTM (user, 2026-12-17: "it is part of the family now")
     "leitchclocks.com",
+    "leitchtechnology.com",
+    "leitchtechnology.ca",
 ];
 
 /// The names of this machine. Why: a page or a Host with one of these names is local.
@@ -315,6 +317,8 @@ mod tests {
             "https://www.mccurdyradio.ca",
             "https://mediaexchangelayer.com",
             "https://leitchclocks.com",
+            "https://www.leitchtechnology.com",
+            "https://leitchtechnology.ca",
             "HTTPS://XTM.WBSPS.CA",
         ] {
             assert!(origin_allowed(o, &p), "{o}");

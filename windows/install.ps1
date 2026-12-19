@@ -219,7 +219,7 @@ switch ($profileName) {
   'listen' { $fwRule = "New-NetFirewallRule -DisplayName 'Ward-Beck Audio Tap UDP' -Direction Inbound -Program '$exe' -Protocol UDP -LocalPort '319','320','5353','9875','5004-65535' -Action Allow -Profile Private,Domain | Out-Null" }
   default { $fwRule = "New-NetFirewallRule -DisplayName 'Ward-Beck Audio Tap' -Direction Inbound -Program '$exe' -Action Allow -Profile Private,Domain | Out-Null" }
 }
-$sites = @('https://[*.]wbsps.ca', 'https://[*.]ward-beck.ca', 'https://[*.]ward-beck.com', 'https://wardbecksystems.github.io', 'https://[*.]apk.audio', 'https://[*.]like.audio', 'https://[*.]mccurdyradio.com', 'https://[*.]mccurdyradio.ca', 'https://[*.]mediaexchangelayer.com', 'https://[*.]leitchclocks.com')
+$sites = @('https://[*.]wbsps.ca', 'https://[*.]ward-beck.ca', 'https://[*.]ward-beck.com', 'https://wardbecksystems.github.io', 'https://[*.]apk.audio', 'https://[*.]like.audio', 'https://[*.]mccurdyradio.com', 'https://[*.]mccurdyradio.ca', 'https://[*.]mediaexchangelayer.com', 'https://[*.]leitchclocks.com', 'https://[*.]leitchtechnology.com', 'https://[*.]leitchtechnology.ca')
 $admin = "`$ErrorActionPreference = 'Stop'`n"
 if (Test-Line 'firewall') {
   $admin += @"
