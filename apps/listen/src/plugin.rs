@@ -23,10 +23,10 @@ impl Plugin for Listen {
     fn devices(&self) -> Vec<wbs_plugin::Device> {
         crate::devices()
     }
-    /// Answers GET /api/listen. It moves the streams first, under the state lock. Why: the XTM picker polls it.
+    /// Answers GET /api/listen. It moves the streams first, under the state lock. Why: the XTM (Ward-Beck XTM console) picker polls it.
     fn get(&self, path: &str, _query: &str) -> Option<RouteResult> {
         (path == "/api/listen").then(|| {
-            let _g = state_lock();
+            let _state_guard = state_lock();
             crate::enforce();
             Ok(json_reply(&crate::state()))
         })
@@ -36,7 +36,7 @@ impl Plugin for Listen {
         (path == "/api/listen").then(|| {
             let data = loads(body)?;
             let ok = {
-                let _g = state_lock();
+                let _state_guard = state_lock();
                 crate::listen(&data)
             };
             Ok(Reply::Json(if ok { 200 } else { 400 }, py::dumps(&json!({"ok": ok})).into_bytes()))
