@@ -19,50 +19,51 @@ fn root() -> PathBuf {
 
 /// Gives the map of workspace dependency name → folder (path dependencies only). Why: each check walks all crates.
 fn crates() -> BTreeMap<String, PathBuf> {
-    let ws = std::fs::read_to_string(root().join("Cargo.toml")).unwrap();
-    let mut m = BTreeMap::new();
-    for l in ws.lines() {
-        let t = l.trim_start();
-        let Some(name) = t.split([' ', '=']).next().filter(|n| n.starts_with("wbs-")) else { continue };
-        if let Some(i) = t.find("path") {
-            let rest = &t[i..];
-            if let Some(q) = rest.find('"') {
-                let p = &rest[q + 1..];
-                m.insert(name.to_string(), root().join(&p[..p.find('"').unwrap()]));
+    let workspace_manifest = std::fs::read_to_string(root().join("Cargo.toml")).unwrap();
+    let mut folders = BTreeMap::new();
+    for line in workspace_manifest.lines() {
+        let trimmed = line.trim_start();
+        let Some(name) = trimmed.split([' ', '=']).next().filter(|name| name.starts_with("wbs-")) else { continue };
+        if let Some(path_start) = trimmed.find("path") {
+            let rest = &trimmed[path_start..];
+            if let Some(quote_start) = rest.find('"') {
+                let quoted = &rest[quote_start + 1..];
+                folders.insert(name.to_string(), root().join(&quoted[..quoted.find('"').unwrap()]));
             }
         }
     }
-    m
+    folders
 }
 
-/// Tells if the crate in `dir` is a plugin (its lib has a `plug()`). Why: the rule is different for plugins and libraries.
-fn is_plugin(dir: &Path) -> bool {
-    let toml = std::fs::read_to_string(dir.join("Cargo.toml")).unwrap_or_default();
-    let lib = toml
+/// Tells if the crate in `folder` is a plugin (its library has a `plug()`). Why: the rule is different for plugins and
+/// libraries.
+fn is_plugin(folder: &Path) -> bool {
+    let toml = std::fs::read_to_string(folder.join("Cargo.toml")).unwrap_or_default();
+    let library_path = toml
         .split("[lib]")
         .nth(1)
-        .and_then(|s| s.lines().find(|l| l.trim_start().starts_with("path")))
-        .and_then(|l| l.split('"').nth(1).map(String::from))
+        .and_then(|library_section| library_section.lines().find(|line| line.trim_start().starts_with("path")))
+        .and_then(|line| line.split('"').nth(1).map(String::from))
         .unwrap_or_else(|| "src/lib.rs".into());
-    let src = std::fs::read_to_string(dir.join(lib)).unwrap_or_default();
-    src.contains("pub fn plug()") || src.contains("pub use plugin::plug;") || src.contains("pub use crate::plugin::plug;")
+    let source = std::fs::read_to_string(folder.join(library_path)).unwrap_or_default();
+    source.contains("pub fn plug()") || source.contains("pub use plugin::plug;") || source.contains("pub use crate::plugin::plug;")
 }
 
-/// Gives the wbs-* crates that the Cargo.toml in `dir` depends on: to build, to test or in its build step.
+/// Gives the wbs-* crates that the Cargo.toml in `folder` depends on: to build, to test or in its build step.
 /// Why: a plugin dependency in any of these sections breaks the rule.
-fn deps(dir: &Path) -> Vec<String> {
-    let toml = std::fs::read_to_string(dir.join("Cargo.toml")).unwrap_or_default();
+fn dependencies(folder: &Path) -> Vec<String> {
+    let toml = std::fs::read_to_string(folder.join("Cargo.toml")).unwrap_or_default();
     let mut out = Vec::new();
-    let mut on = false;
-    for l in toml.lines() {
-        let t = l.trim();
-        if t.starts_with('[') {
-            on = matches!(t, "[dependencies]" | "[dev-dependencies]" | "[build-dependencies]");
+    let mut in_dependency_section = false;
+    for line in toml.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') {
+            in_dependency_section = matches!(trimmed, "[dependencies]" | "[dev-dependencies]" | "[build-dependencies]");
             continue;
         }
-        if on {
-            if let Some(n) = t.split(['.', ' ', '=']).next().filter(|n| n.starts_with("wbs-")) {
-                out.push(n.to_string());
+        if in_dependency_section {
+            if let Some(name) = trimmed.split(['.', ' ', '=']).next().filter(|name| name.starts_with("wbs-")) {
+                out.push(name.to_string());
             }
         }
     }
@@ -70,21 +71,21 @@ fn deps(dir: &Path) -> Vec<String> {
 }
 
 /// Fails when a crate depends on a plugin. Why: a plugin must not depend on another plugin. There is no exception: Ember+
-/// and SNMP read the IS-12 model and the IS-07 tallies from libraries (utils/nmos-model, utils/tally; Tap #19).
+/// and SNMP (Simple Network Management Protocol) read the IS-12 model and the IS-07 tallies from libraries (utils/nmos-model, utils/tally; Tap #19).
 #[test]
 fn plugins_depend_only_on_the_shell_and_its_libraries() {
     let all = crates();
     let host = root().join("host");
     let mut bad = Vec::new();
-    for (name, dir) in &all {
-        if *dir == host {
+    for (name, folder) in &all {
+        if *folder == host {
             continue;
         }
-        let me = if is_plugin(dir) { "plugin" } else { "library" };
-        for d in deps(dir) {
-            if let Some(ddir) = all.get(&d) {
-                if is_plugin(ddir) {
-                    bad.push(format!("{me} {name} depends on the plugin {d}"));
+        let kind = if is_plugin(folder) { "plugin" } else { "library" };
+        for dependency in dependencies(folder) {
+            if let Some(dependency_folder) = all.get(&dependency) {
+                if is_plugin(dependency_folder) {
+                    bad.push(format!("{kind} {name} depends on the plugin {dependency}"));
                 }
             }
         }
@@ -96,15 +97,16 @@ fn plugins_depend_only_on_the_shell_and_its_libraries() {
 #[test]
 fn the_host_names_no_plugin_in_its_source() {
     let all = crates();
-    let plugins: Vec<String> = all.iter().filter(|(_, d)| is_plugin(d)).map(|(n, _)| n.replace('-', "_")).collect();
+    let plugins: Vec<String> = all.iter().filter(|(_, folder)| is_plugin(folder)).map(|(name, _)| name.replace('-', "_")).collect();
     let mut bad = Vec::new();
-    let racks = ["mod.rs", "plan.rs", "client.rs", "supervisor.rs", "table.rs", "forward.rs", "child.rs", "remote.rs", "proxy.rs", "shm.rs", "procstat.rs"].map(|f| format!("racks/{f}"));
+    let racks = ["mod.rs", "plan.rs", "client.rs", "supervisor.rs", "table.rs", "forward.rs", "child.rs", "remote.rs", "proxy.rs", "shm.rs", "procstat.rs"]
+        .map(|file_name| format!("racks/{file_name}"));
     let files = ["main.rs", "http.rs", "server.rs", "site.rs", "panels.rs", "sockets.rs", "stream.rs"].map(String::from);
-    for f in files.iter().chain(racks.iter()) {
-        let src = std::fs::read_to_string(root().join("host/src").join(f)).unwrap_or_default();
-        for p in &plugins {
-            if src.contains(&format!("{p}::")) || src.contains(&format!("use {p}")) {
-                bad.push(format!("host/src/{f} names {p}"));
+    for file_name in files.iter().chain(racks.iter()) {
+        let source = std::fs::read_to_string(root().join("host/src").join(file_name)).unwrap_or_default();
+        for plugin in &plugins {
+            if source.contains(&format!("{plugin}::")) || source.contains(&format!("use {plugin}")) {
+                bad.push(format!("host/src/{file_name} names {plugin}"));
             }
         }
     }
@@ -115,18 +117,18 @@ fn the_host_names_no_plugin_in_its_source() {
 #[test]
 fn no_build_script_reads_another_crate() {
     let mut bad = Vec::new();
-    for dir in crates().values() {
-        let Ok(b) = std::fs::read_to_string(dir.join("build.rs")) else { continue };
-        if b.contains("\"../") || b.contains("join(\"..") || b.contains("../../") {
-            bad.push(dir.display().to_string());
+    for folder in crates().values() {
+        let Ok(build_script) = std::fs::read_to_string(folder.join("build.rs")) else { continue };
+        if build_script.contains("\"../") || build_script.contains("join(\"..") || build_script.contains("../../") {
+            bad.push(folder.display().to_string());
         }
     }
     // The host's build.rs reads the workspace manifest and the lib.rs of each dependency to find plug(). That is its job.
-    bad.retain(|d| !d.ends_with("/host"));
+    bad.retain(|folder| !folder.ends_with("/host"));
     assert!(bad.is_empty(), "a build step reads only its own crate:\n  {}", bad.join("\n  "));
 }
 
-/// The graphics crates that must never be in the Tap's build. Why: GPU audit 1.3 (Tap #32): wgpu is ~110 crates and its
+/// The graphics crates that must never be in the Tap's build. Why: GPU (Graphics Processing Unit) audit 1.3 (Tap #32): wgpu is about 110 crates and its
 /// own lock file; utils/gpu stays experimental and out of the workspace (Cargo.toml `exclude`, docs/GPU.md).
 const NO_GRAPHICS: [&str; 6] = ["wgpu", "wgpu-core", "wgpu-hal", "ash", "metal", "naga"];
 
@@ -142,43 +144,43 @@ fn no_graphics_library_in_the_build() {
         .output()
         .expect("cargo metadata runs");
     assert!(out.status.success(), "cargo metadata failed:\n{}", String::from_utf8_lossy(&out.stderr));
-    let meta: serde_json::Value = serde_json::from_slice(&out.stdout).expect("cargo metadata gives JSON");
-    let name_of: BTreeMap<&str, &str> = meta["packages"]
+    let metadata: serde_json::Value = serde_json::from_slice(&out.stdout).expect("cargo metadata gives JSON");
+    let name_of: BTreeMap<&str, &str> = metadata["packages"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|p| (p["id"].as_str().unwrap(), p["name"].as_str().unwrap()))
+        .map(|package| (package["id"].as_str().unwrap(), package["name"].as_str().unwrap()))
         .collect();
-    let deps: BTreeMap<&str, Vec<&str>> = meta["resolve"]["nodes"]
+    let dependencies: BTreeMap<&str, Vec<&str>> = metadata["resolve"]["nodes"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|n| (n["id"].as_str().unwrap(), n["dependencies"].as_array().unwrap().iter().filter_map(|d| d.as_str()).collect()))
+        .map(|node| (node["id"].as_str().unwrap(), node["dependencies"].as_array().unwrap().iter().filter_map(|dependency| dependency.as_str()).collect()))
         .collect();
-    let members: Vec<&str> = meta["workspace_members"].as_array().unwrap().iter().filter_map(|m| m.as_str()).collect();
+    let members: Vec<&str> = metadata["workspace_members"].as_array().unwrap().iter().filter_map(|member| member.as_str()).collect();
     let mut bad = Vec::new();
-    for m in &members {
+    for member in &members {
         // breadth first from the member, keeping each package's parent, so that the report shows the path
         let mut parent: BTreeMap<&str, &str> = BTreeMap::new();
-        let mut queue = std::collections::VecDeque::from([*m]);
-        while let Some(id) = queue.pop_front() {
-            for d in deps.get(id).map(Vec::as_slice).unwrap_or(&[]) {
-                if *d == *m || parent.contains_key(d) {
+        let mut queue = std::collections::VecDeque::from([*member]);
+        while let Some(package_id) = queue.pop_front() {
+            for dependency in dependencies.get(package_id).map(Vec::as_slice).unwrap_or(&[]) {
+                if *dependency == *member || parent.contains_key(dependency) {
                     continue;
                 }
-                parent.insert(d, id);
-                if NO_GRAPHICS.contains(&name_of[d]) {
-                    let mut chain = vec![name_of[d]];
-                    let mut at = id;
-                    while at != *m {
+                parent.insert(dependency, package_id);
+                if NO_GRAPHICS.contains(&name_of[dependency]) {
+                    let mut chain = vec![name_of[dependency]];
+                    let mut at = package_id;
+                    while at != *member {
                         chain.push(name_of[at]);
                         at = parent[at];
                     }
-                    chain.push(name_of[*m]);
+                    chain.push(name_of[*member]);
                     chain.reverse();
-                    bad.push(format!("{} pulls in {} ({})", name_of[*m], name_of[d], chain.join(" -> ")));
-                } else if !members.contains(d) {
-                    queue.push_back(d);
+                    bad.push(format!("{} pulls in {} ({})", name_of[*member], name_of[dependency], chain.join(" -> ")));
+                } else if !members.contains(dependency) {
+                    queue.push_back(dependency);
                 }
             }
         }
