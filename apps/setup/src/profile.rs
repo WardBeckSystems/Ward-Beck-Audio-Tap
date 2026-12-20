@@ -12,19 +12,19 @@ use wbs_plugin::{json_reply, RouteResult};
 /// address or the firewall must follow the change, the answer has restart_needed: true. An unknown profile gives 400.
 ///
 /// Why: the install profile and the test mode must change with no new install (docs/INSTALL-PROFILES.md).
-pub(crate) fn set_profile(d: &Map<String, Value>) -> RouteResult {
+pub(crate) fn set_profile(body: &Map<String, Value>) -> RouteResult {
     let mut restart_needed = false;
-    if let Some(p) = d.get("profile") {
-        let Some(p) = p.as_str().and_then(profile::Profile::parse) else {
+    if let Some(requested) = body.get("profile") {
+        let Some(profile_choice) = requested.as_str().and_then(profile::Profile::parse) else {
             return Ok(wbs_plugin::reply::json_error(400, "profile: listen, local, full or lab"));
         };
-        restart_needed = profile::set(p)?;
+        restart_needed = profile::set(profile_choice)?;
     }
-    if let Some(t) = d.get("test_mode") {
-        let Some(t) = t.as_bool() else {
+    if let Some(requested) = body.get("test_mode") {
+        let Some(test_mode) = requested.as_bool() else {
             return Ok(wbs_plugin::reply::json_error(400, "test_mode: true or false"));
         };
-        profile::set_test_mode(t)?;
+        profile::set_test_mode(test_mode)?;
     }
     let mut out = profile::json();
     out["restart_needed"] = json!(restart_needed);

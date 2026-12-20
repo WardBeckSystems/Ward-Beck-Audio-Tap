@@ -4,7 +4,7 @@
 //! - /api/profile: the install profile (`wbs_common::profile`). GET, and POST {profile?, test_mode?} from this machine
 //!   only. The host refuses any other address.
 //! - /api/settings: the saved state of the whole Tap (each app's <name>.json beside the log: router, faders, coms,
-//!   carts, stage, racks …). GET reads it in one request for the .WBS console file of the XTM; POST writes it back
+//!   carts, stage, racks …). GET reads it in one request for the .WBS console file of the XTM (Ward-Beck XTM console); POST writes it back
 //!   from one. The user, 2026-12-07: the .WBS "needs rack settings... ins and outs... the routes".
 //!
 //! Why a separate file: the host contract (wbs_plugin) is one job. The host calls `plug` when it starts.
@@ -31,7 +31,7 @@ impl Plugin for Setup {
         match path {
             "/api/settings" => Some(Ok(json_reply(&settings()))),
             "/api/profile" => Some(Ok(json_reply(&profile::json()))),
-            "/api/consoles" => Some(crate::consoles::get(_query).map(|v| json_reply(&v))),
+            "/api/consoles" => Some(crate::consoles::get(_query).map(|answer| json_reply(&answer))),
             _ => None,
         }
     }
@@ -39,10 +39,10 @@ impl Plugin for Setup {
     /// profile (docs/INSTALL-PROFILES.md).
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         match path {
-            "/api/settings" => Some(loads_obj(body).and_then(|d| restore(&d)).map(|v| json_reply(&v))),
-            "/api/profile" => Some(loads_obj(body).and_then(|d| set_profile(&d))),
+            "/api/settings" => Some(loads_obj(body).and_then(|body| restore(&body)).map(|answer| json_reply(&answer))),
+            "/api/profile" => Some(loads_obj(body).and_then(|fields| set_profile(&fields))),
             // the CONSOLES database: whole consoles saved under a name (consoles.rs)
-            "/api/consoles" => Some(loads_obj(body).and_then(|d| crate::consoles::post(&d)).map(|v| json_reply(&v))),
+            "/api/consoles" => Some(loads_obj(body).and_then(|fields| crate::consoles::post(&fields)).map(|answer| json_reply(&answer))),
             _ => None,
         }
     }

@@ -4,7 +4,7 @@
 //! Why a separate file: each layer of the report is one job. lib.rs (the full report) and plugin.rs
 //! (GET /api/pipeline/pipewire) call `inspect_pipewire`.
 
-use crate::text::{py_round, run};
+use crate::text::{python_round, run};
 use serde_json::{json, Value};
 use wbs_pyshim::text::{py_is_space, py_splitlines, py_strip};
 
@@ -13,8 +13,8 @@ use wbs_pyshim::text::{py_is_space, py_splitlines, py_strip};
 ///
 /// Why: the report lists the node names without the tree drawing.
 fn clean_tree_line(line: &str) -> &str {
-    let t = line.trim_start_matches(|c: char| py_is_space(c) || matches!(c, '│' | '*' | '├' | '─' | '└'));
-    py_strip(t)
+    let trimmed = line.trim_start_matches(|character: char| py_is_space(character) || matches!(character, '│' | '*' | '├' | '─' | '└'));
+    py_strip(trimmed)
 }
 
 /// Reads `wpctl status` into four lists: devices, sinks, sources and streams. It does the same as the Python.
@@ -24,30 +24,30 @@ pub(crate) fn parse_wpctl(out: &str) -> [Vec<String>; 4] {
     let mut lists: [Vec<String>; 4] = Default::default();
     let mut section: Option<usize> = None;
     for line in py_splitlines(out) {
-        let s = py_strip(line);
-        if s.contains("Devices:") {
+        let stripped = py_strip(line);
+        if stripped.contains("Devices:") {
             section = Some(0);
             continue;
-        } else if s.contains("Sinks:") {
+        } else if stripped.contains("Sinks:") {
             section = Some(1);
             continue;
-        } else if s.contains("Sources:") {
+        } else if stripped.contains("Sources:") {
             section = Some(2);
             continue;
-        } else if s.contains("Streams:") {
+        } else if stripped.contains("Streams:") {
             section = Some(3);
             continue;
-        } else if s.starts_with("Video") || s.starts_with("Settings") {
+        } else if stripped.starts_with("Video") || stripped.starts_with("Settings") {
             section = None;
             continue;
         }
-        if let Some(idx) = section {
-            if !s.is_empty() && !s.starts_with('├') && !s.starts_with('└') && !s.starts_with('│') {
+        if let Some(section_index) = section {
+            if !stripped.is_empty() && !stripped.starts_with('├') && !stripped.starts_with('└') && !stripped.starts_with('│') {
                 let cleaned = clean_tree_line(line);
                 if cleaned.is_empty() {
                     continue;
                 }
-                lists[idx].push(cleaned.to_string());
+                lists[section_index].push(cleaned.to_string());
             }
         }
     }
@@ -58,21 +58,21 @@ pub(crate) fn parse_wpctl(out: &str) -> [Vec<String>; 4] {
 ///
 /// Why: the pipeline inspector shows the graph layer second. The report gives the first 12 streams only.
 pub fn inspect_pipewire() -> Value {
-    let (code, wp_out) = run(&["wpctl", "status"], 2.0);
+    let (code, wpctl_output) = run(&["wpctl", "status"], 2.0);
     let [devices, sinks, sources, mut streams] =
-        if code == 0 { parse_wpctl(&wp_out) } else { Default::default() };
+        if code == 0 { parse_wpctl(&wpctl_output) } else { Default::default() };
 
     let mut graph_quantum = json!(256);
     let graph_rate = 48000;
     let (code, dump) = run(&["pw-dump", "Node"], 2.0);
     if code == 0 {
         for node in &wbs_common::parse_pw_dump(&dump) {
-            if let Some(q) = node.get("info").and_then(|i| i.get("props")).and_then(|p| p.get("clock.quantum-limit")) {
-                graph_quantum = q.clone();
+            if let Some(quantum_limit) = node.get("info").and_then(|information| information.get("props")).and_then(|properties| properties.get("clock.quantum-limit")) {
+                graph_quantum = quantum_limit.clone();
             }
         }
     }
-    let q = graph_quantum.as_f64().unwrap_or(256.0);
+    let quantum = graph_quantum.as_f64().unwrap_or(256.0);
     streams.truncate(12);
 
     json!({
@@ -80,7 +80,7 @@ pub fn inspect_pipewire() -> Value {
         "server": "PipeWire 1.0 (with WirePlumber)",
         "graph_sample_rate": graph_rate,
         "graph_quantum": graph_quantum,
-        "graph_quantum_ms": py_round((q / graph_rate as f64) * 1000.0, 2),
+        "graph_quantum_ms": python_round((quantum / graph_rate as f64) * 1000.0, 2),
         "devices": devices,
         "sinks": sinks,
         "sources": sources,

@@ -11,7 +11,7 @@ use wbs_plugin::{json_reply, services, Plugin, RouteResult};
 /// The pipeline inspector as a host plugin. Why: the host registers one value for each plugin.
 struct Pipeline;
 
-/// Gives the four layers, with the MXL engine's telemetry when an MXL engine is plugged in.
+/// Gives the four layers, with the MXL (Media eXchange Layer) engine's telemetry when an MXL engine is plugged in.
 ///
 /// Why: GET /api/pipeline and the service both give this report.
 pub fn full() -> Value {
@@ -24,7 +24,7 @@ impl Plugin for Pipeline {
     fn name(&self) -> &'static str {
         "pipeline"
     }
-    /// Answers `--check`: the layers answer, and the ALSA cards are counted.
+    /// Answers `--check`: the layers answer, and the ALSA (Advanced Linux Sound Architecture) cards are counted.
     ///
     /// Why: the `--check` command shows that the inspector works on this machine.
     fn check(&self) -> Result<String, String> {
@@ -34,7 +34,7 @@ impl Plugin for Pipeline {
     }
     /// Answers GET /api/pipeline, /api/pipeline/alsa and /api/pipeline/pipewire.
     ///
-    /// Why: the XTM pipeline view reads the layers by these paths.
+    /// Why: the XTM (Ward-Beck XTM console) pipeline view reads the layers by these paths.
     fn get(&self, path: &str, _query: &str) -> Option<RouteResult> {
         Some(Ok(json_reply(&match path {
             "/api/pipeline" => full(),

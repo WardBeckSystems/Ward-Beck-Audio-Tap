@@ -8,38 +8,38 @@ use std::time::Duration;
 use wbs_common::run_cmd_full;
 use wbs_pyshim::text::py_strip;
 
-/// Rounds `x` to `n` decimals as Python `round(x, n)` does: correct rounding, ties to even on the exact binary value.
+/// Rounds `value` to `digits` decimals as Python `round(x, n)` does: correct rounding, ties to even on the exact binary value.
 ///
 /// Why: the reports must give the same numbers as the Python inspector. Rust's `{:.n}` format rounds the same way.
-pub(crate) fn py_round(x: f64, n: usize) -> f64 {
-    if !x.is_finite() {
-        return x;
+pub(crate) fn python_round(value: f64, digits: usize) -> f64 {
+    if !value.is_finite() {
+        return value;
     }
-    format!("{:.*}", n, x).parse().unwrap_or(x)
+    format!("{:.*}", digits, value).parse().unwrap_or(value)
 }
 
 /// Runs a command and gives (return code, stripped stdout). The return code is -1 on a failure or a time-out.
 ///
 /// Why: this is pipeline_inspector.run_cmd. Each layer reads a command's output with it, and a missing tool
 /// gives an empty layer, not an error.
-pub(crate) fn run(args: &[&str], timeout: f64) -> (i32, String) {
-    match run_cmd_full(args, Duration::from_secs_f64(timeout)) {
+pub(crate) fn run(arguments: &[&str], timeout: f64) -> (i32, String) {
+    match run_cmd_full(arguments, Duration::from_secs_f64(timeout)) {
         Some((out, code)) => (code, py_strip(&out).to_string()),
         None => (-1, String::new()),
     }
 }
 
-/// Gives the content of the first `[...]` group whose inside satisfies `pred`.
+/// Gives the content of the first `[...]` group whose inside satisfies `accept`.
 ///
-/// Why: it does the job of `re.search(r"\[(PATTERN)\]")` for patterns without brackets. The ALSA layer reads the
-/// volume, the dB value and the on/off state of a mixer control with it.
-pub(crate) fn first_bracket(s: &str, pred: impl Fn(&str) -> bool) -> Option<String> {
-    let mut rest = s;
-    while let Some(i) = rest.find('[') {
-        let after = &rest[i + 1..];
-        if let Some(j) = after.find(']') {
-            let inner = &after[..j];
-            if !inner.contains('[') && pred(inner) {
+/// Why: it does the job of `re.search(r"\[(PATTERN)\]")` for patterns without brackets. The ALSA (Advanced Linux Sound Architecture) layer reads the
+/// volume, the decibels value and the on/off state of a mixer control with it.
+pub(crate) fn first_bracket(text: &str, accept: impl Fn(&str) -> bool) -> Option<String> {
+    let mut rest = text;
+    while let Some(open_at) = rest.find('[') {
+        let after = &rest[open_at + 1..];
+        if let Some(close_at) = after.find(']') {
+            let inner = &after[..close_at];
+            if !inner.contains('[') && accept(inner) {
                 return Some(inner.to_string());
             }
         }
@@ -48,24 +48,24 @@ pub(crate) fn first_bracket(s: &str, pred: impl Fn(&str) -> bool) -> Option<Stri
     None
 }
 
-/// Tells if `s` has one or more characters and all are ASCII digits (`\d+`).
+/// Tells if `text` has one or more characters and all are ASCII (American Standard Code for Information Interchange) digits (`\d+`).
 ///
 /// Why: the pattern helpers below use it.
-fn all_digits(s: &str) -> bool {
-    !s.is_empty() && s.chars().all(|c| c.is_ascii_digit())
+fn all_digits(text: &str) -> bool {
+    !text.is_empty() && text.chars().all(|character| character.is_ascii_digit())
 }
 
-/// Tells if `s` matches `\d+%`. Why: the ALSA layer finds a mixer control's volume with it.
-pub(crate) fn is_percent(s: &str) -> bool {
-    s.strip_suffix('%').map(all_digits).unwrap_or(false)
+/// Tells if `text` matches `\d+%`. Why: the ALSA layer finds a mixer control's volume with it.
+pub(crate) fn is_percent(text: &str) -> bool {
+    text.strip_suffix('%').map(all_digits).unwrap_or(false)
 }
 
-/// Tells if `s` matches `-?\d+\.\d+dB`. Why: the ALSA layer finds a mixer control's level in dB with it.
-pub(crate) fn is_db(s: &str) -> bool {
-    let Some(body) = s.strip_suffix("dB") else { return false };
+/// Tells if `text` matches `-?\d+\.\d+dB`. Why: the ALSA layer finds a mixer control's level in decibels with it.
+pub(crate) fn is_decibels(text: &str) -> bool {
+    let Some(body) = text.strip_suffix("dB") else { return false };
     let body = body.strip_prefix('-').unwrap_or(body);
     match body.split_once('.') {
-        Some((a, b)) => all_digits(a) && all_digits(b),
+        Some((whole, fraction)) => all_digits(whole) && all_digits(fraction),
         None => false,
     }
 }
@@ -75,11 +75,11 @@ pub(crate) fn is_db(s: &str) -> bool {
 /// Why: `amixer scontrols` gives each control's name in quotes. The ALSA layer asks `amixer sget` for each name.
 pub(crate) fn first_quoted(line: &str) -> Option<String> {
     let mut rest = line;
-    while let Some(i) = rest.find('\'') {
-        let after = &rest[i + 1..];
+    while let Some(open_at) = rest.find('\'') {
+        let after = &rest[open_at + 1..];
         match after.find('\'') {
             Some(0) => rest = after,
-            Some(j) => return Some(after[..j].to_string()),
+            Some(close_at) => return Some(after[..close_at].to_string()),
             None => return None,
         }
     }
@@ -92,18 +92,18 @@ mod tests {
 
     #[test]
     fn rounding_matches_python() {
-        assert_eq!(py_round(8192.0 / 48000.0 * 1000.0, 2), 170.67);
-        assert_eq!(py_round(256.0 / 48000.0 * 1000.0, 2), 5.33);
-        assert_eq!(py_round(2.675, 2), 2.67); // Python: round(2.675, 2) == 2.67
-        assert_eq!(py_round(0.125, 2), 0.12); // An exact tie goes to the even digit.
+        assert_eq!(python_round(8192.0 / 48000.0 * 1000.0, 2), 170.67);
+        assert_eq!(python_round(256.0 / 48000.0 * 1000.0, 2), 5.33);
+        assert_eq!(python_round(2.675, 2), 2.67); // Python: round(2.675, 2) == 2.67
+        assert_eq!(python_round(0.125, 2), 0.12); // An exact tie goes to the even digit.
     }
 
     #[test]
     fn amixer_brackets() {
-        let sc = "Simple mixer control 'Master',0\n  Front Left: Playback 55705 [85%] [-4.20dB] [on]\n";
-        assert_eq!(first_bracket(sc, is_percent).as_deref(), Some("85%"));
-        assert_eq!(first_bracket(sc, is_db).as_deref(), Some("-4.20dB"));
-        assert_eq!(first_bracket(sc, |s| s == "on" || s == "off").as_deref(), Some("on"));
+        let control_text = "Simple mixer control 'Master',0\n  Front Left: Playback 55705 [85%] [-4.20dB] [on]\n";
+        assert_eq!(first_bracket(control_text, is_percent).as_deref(), Some("85%"));
+        assert_eq!(first_bracket(control_text, is_decibels).as_deref(), Some("-4.20dB"));
+        assert_eq!(first_bracket(control_text, |word| word == "on" || word == "off").as_deref(), Some("on"));
         assert_eq!(first_quoted("Simple mixer control 'Master',0").as_deref(), Some("Master"));
         assert_eq!(first_quoted("x '' 'A'").as_deref(), Some(" "));
     }

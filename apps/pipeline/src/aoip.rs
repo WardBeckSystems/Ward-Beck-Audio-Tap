@@ -1,5 +1,5 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! Layer 4, the AoIP network layer: Dante, RAVENNA / AES67, NMOS IS-04 and SAP, found with avahi-browse.
+//! Layer 4, the AoIP network layer: Dante, RAVENNA (RAVENNA audio-over-IP technology) / AES67, NMOS (Networked Media Open Specifications) IS-04 and SAP (Session Announcement Protocol), found with avahi-browse.
 //!
 //! Why a separate file: each layer of the report is one job. This layer also keeps a 15 s cache.
 //! lib.rs (the full report) and plugin.rs (`services::Pipeline::inspect_aoip`) call `inspect_aoip`.
@@ -18,53 +18,53 @@ static AOIP_CACHE: Mutex<Option<(Value, f64)>> = Mutex::new(None);
 /// Gives the text after the first `key` that has one or more characters before the next quote, as
 /// `re.search(KEY + r'([^"]+)', txt)` does.
 ///
-/// Why: an avahi TXT record holds "key=value" items in quotes. The Dante devices give mf=, router_info= and
+/// Why: an avahi text record holds "key=value" items in quotes. The Dante devices give mf=, router_info= and
 /// router_vers= this way.
-fn txt_value(txt: &str, key: &str) -> Option<String> {
-    let mut pos = 0;
-    while let Some(i) = txt[pos..].find(key) {
-        let start = pos + i + key.len();
-        let v: &str = match txt[start..].find('"') {
-            Some(j) => &txt[start..start + j],
-            None => &txt[start..],
+fn text_record_value(text_record: &str, key: &str) -> Option<String> {
+    let mut position = 0;
+    while let Some(found_at) = text_record[position..].find(key) {
+        let start = position + found_at + key.len();
+        let value: &str = match text_record[start..].find('"') {
+            Some(quote_at) => &text_record[start..start + quote_at],
+            None => &text_record[start..],
         };
-        if !v.is_empty() {
-            return Some(v.to_string());
+        if !value.is_empty() {
+            return Some(value.to_string());
         }
-        pos = pos + i + 1;
+        position = position + found_at + 1;
     }
     None
 }
 
 /// Gives the integer after the first `key` that has digits, as `re.search(KEY + r'(\d+)', txt)` does.
 ///
-/// Why: a Dante channel gives its rate (rate=) and its bit depth (enc=) in its TXT record.
-fn txt_int(txt: &str, key: &str) -> Option<i64> {
-    let mut pos = 0;
-    while let Some(i) = txt[pos..].find(key) {
-        let start = pos + i + key.len();
-        let d: String = txt[start..].chars().take_while(|c| c.is_ascii_digit()).collect();
-        if !d.is_empty() {
-            return d.parse().ok();
+/// Why: a Dante channel gives its rate (rate=) and its bit depth (encoder=) in its text record.
+fn text_record_integer(text_record: &str, key: &str) -> Option<i64> {
+    let mut position = 0;
+    while let Some(found_at) = text_record[position..].find(key) {
+        let start = position + found_at + key.len();
+        let digits: String = text_record[start..].chars().take_while(|character| character.is_ascii_digit()).collect();
+        if !digits.is_empty() {
+            return digits.parse().ok();
         }
-        pos = pos + i + 1;
+        position = position + found_at + 1;
     }
     None
 }
 
 /// One resolved avahi-browse -p record (a "=" line with 9 or more fields).
 ///
-/// Why: the four browse loops read the same fields (name, host, address, port, TXT) from it.
-struct AvahiRec {
+/// Why: the four browse loops read the same fields (name, host, address, port, text) from it.
+struct AvahiRecord {
     parts: Vec<String>,
     port: i64,
 }
 
-impl AvahiRec {
-    /// Gives the TXT part of the record (field 10 and after, joined with ";").
+impl AvahiRecord {
+    /// Gives the text part of the record (field 10 and after, joined with ";").
     ///
-    /// Why: `txt_value` and `txt_int` read the TXT items from this text.
-    fn txt(&self) -> String {
+    /// Why: `text_record_value` and `text_record_integer` read the text items from this text.
+    fn text_record(&self) -> String {
         if self.parts.len() > 9 { self.parts[9..].join(";") } else { String::new() }
     }
 }
@@ -74,27 +74,27 @@ impl AvahiRec {
 ///
 /// Why: `browse` uses it. The parse is a separate function so that a test can check it.
 pub(crate) fn parse_avahi(out: &str) -> Vec<(Vec<String>, i64)> {
-    let mut recs = Vec::new();
+    let mut records = Vec::new();
     for line in py_splitlines(out) {
         let parts: Vec<String> = line.split(';').map(str::to_string).collect();
         if parts.len() >= 9 && parts[0] == "=" {
             if let Ok(port) = py_strip(&parts[8]).parse::<i64>() {
-                recs.push((parts, port));
+                records.push((parts, port));
             }
         }
     }
-    recs
+    records
 }
 
 /// Runs avahi-browse for one service type (time-out 1.8 s) and gives the resolved records.
 ///
 /// Why: each AoIP protocol announces one mDNS service type. A missing avahi-browse gives no records.
-fn browse(service: &str) -> Vec<AvahiRec> {
+fn browse(service: &str) -> Vec<AvahiRecord> {
     let (code, out) = run(&["avahi-browse", "-r", "-t", "-p", service], 1.8);
     if code != 0 {
         return Vec::new();
     }
-    parse_avahi(&out).into_iter().map(|(parts, port)| AvahiRec { parts, port }).collect()
+    parse_avahi(&out).into_iter().map(|(parts, port)| AvahiRecord { parts, port }).collect()
 }
 
 /// Reads the AoIP layer: the Dante devices and channels, the RAVENNA streams, the NMOS nodes and the SAP entry.
@@ -106,10 +106,10 @@ fn browse(service: &str) -> Vec<AvahiRec> {
 pub fn inspect_aoip(use_cache: bool) -> Value {
     let now = now_f64();
     if use_cache {
-        if let Some((v, t)) = AOIP_CACHE.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-            let non_empty = v.as_object().map(|o| !o.is_empty()).unwrap_or(false);
-            if non_empty && now - t < 15.0 {
-                return v.clone();
+        if let Some((report, made_at)) = AOIP_CACHE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_ref() {
+            let non_empty = report.as_object().map(|object| !object.is_empty()).unwrap_or(false);
+            if non_empty && now - made_at < 15.0 {
+                return report.clone();
             }
             // The report is old (for example, the Tap slept, see wbs_common::demand). Give the last report and
             // make a new one in the background. Thus a page's first request after a sleep does not wait for
@@ -122,7 +122,7 @@ pub fn inspect_aoip(use_cache: bool) -> Value {
                         LOOKING.store(false, std::sync::atomic::Ordering::Release);
                     });
                 }
-                return v.clone();
+                return report.clone();
             }
         }
     }
@@ -133,57 +133,57 @@ pub fn inspect_aoip(use_cache: bool) -> Value {
     let mut nmos_nodes: Vec<Value> = Vec::new();
 
     // 1. The Dante devices.
-    for r in browse("_netaudio-arc._udp") {
-        let txt = r.txt();
+    for record in browse("_netaudio-arc._udp") {
+        let text_record = record.text_record();
         dante_devices.push(json!({
-            "name": r.parts[3],
-            "host": r.parts[6],
-            "ip": r.parts[7],
-            "port": r.port,
-            "manufacturer": txt_value(&txt, "mf=").unwrap_or_else(|| "Audinate / OEM".into()),
-            "engine": txt_value(&txt, "router_info=").unwrap_or_else(|| "DCM".into()),
-            "version": txt_value(&txt, "router_vers=").unwrap_or_else(|| "4.0".into()),
+            "name": record.parts[3],
+            "host": record.parts[6],
+            "ip": record.parts[7],
+            "port": record.port,
+            "manufacturer": text_record_value(&text_record, "mf=").unwrap_or_else(|| "Audinate / OEM".into()),
+            "engine": text_record_value(&text_record, "router_info=").unwrap_or_else(|| "DCM".into()),
+            "version": text_record_value(&text_record, "router_vers=").unwrap_or_else(|| "4.0".into()),
         }));
     }
 
     // The Dante channels.
-    for r in browse("_netaudio-chan._udp") {
-        let txt = r.txt();
+    for record in browse("_netaudio-chan._udp") {
+        let text_record = record.text_record();
         dante_channels.push(json!({
-            "channel": r.parts[3].replace("\\064", "@"),
-            "sample_rate": txt_int(&txt, "rate=").unwrap_or(48000),
-            "bit_depth": txt_int(&txt, "enc=").unwrap_or(24),
-            "ip": r.parts[7],
+            "channel": record.parts[3].replace("\\064", "@"),
+            "sample_rate": text_record_integer(&text_record, "rate=").unwrap_or(48000),
+            "bit_depth": text_record_integer(&text_record, "enc=").unwrap_or(24),
+            "ip": record.parts[7],
         }));
     }
 
-    // 2. The RAVENNA / RTSP streams.
-    for r in browse("_rtsp._tcp") {
-        let (sname, ip) = (&r.parts[3], &r.parts[7]);
+    // 2. The RAVENNA / RTSP (Real Time Streaming Protocol) streams.
+    for record in browse("_rtsp._tcp") {
+        let (stream_name, ip) = (&record.parts[3], &record.parts[7]);
         ravenna_streams.push(json!({
-            "name": sname,
-            "host": r.parts[6],
+            "name": stream_name,
+            "host": record.parts[6],
             "ip": ip,
-            "port": r.port,
-            "url": format!("rtsp://{}:{}/{}", ip, r.port, sname),
+            "port": record.port,
+            "url": format!("rtsp://{}:{}/{}", ip, record.port, stream_name),
             "standard": "RAVENNA / AES67",
         }));
     }
 
     // 3. The NMOS IS-04 nodes.
-    for r in browse("_nmos-node._tcp") {
-        let ip = &r.parts[7];
+    for record in browse("_nmos-node._tcp") {
+        let ip = &record.parts[7];
         nmos_nodes.push(json!({
-            "name": r.parts[3],
-            "host": r.parts[6],
+            "name": record.parts[3],
+            "host": record.parts[6],
             "ip": ip,
-            "port": r.port,
-            "api": format!("http://{}:{}/x-nmos/node/v1.3/self", ip, r.port),
+            "port": record.port,
+            "api": format!("http://{}:{}/x-nmos/node/v1.3/self", ip, record.port),
         }));
     }
 
     let result = aoip_report(dante_devices, dante_channels, ravenna_streams, nmos_nodes);
-    *AOIP_CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((result.clone(), now_f64()));
+    *AOIP_CACHE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((result.clone(), now_f64()));
     result
 }
 
@@ -191,13 +191,13 @@ pub fn inspect_aoip(use_cache: bool) -> Value {
 ///
 /// Why: avahi-browse gives the same service once for each network interface.
 fn dedupe(list: Vec<Value>) -> Vec<Value> {
-    let mut out: Vec<Value> = Vec::with_capacity(list.len());
-    for v in list {
-        if !out.contains(&v) {
-            out.push(v);
+    let mut unique: Vec<Value> = Vec::with_capacity(list.len());
+    for value in list {
+        if !unique.contains(&value) {
+            unique.push(value);
         }
     }
-    out
+    unique
 }
 
 /// Puts the browsed Dante devices and channels, RAVENNA streams and NMOS nodes into the AoIP report.
@@ -250,39 +250,39 @@ mod tests {
     use super::*;
 
     #[test]
-    fn avahi_txt() {
+    fn avahi_text_records() {
         let out = "+;eth0;IPv4;x;_rtsp._tcp;local\n=;eth0;IPv4;Ch1\\064Dev;_netaudio-chan._udp;local;dev.local;10.0.0.1;4455;\"rate=96000\" \"enc=32\"\n";
-        let recs = parse_avahi(out);
-        assert_eq!(recs.len(), 1);
-        let txt = recs[0].0[9..].join(";");
-        assert_eq!(txt_int(&txt, "rate="), Some(96000));
-        assert_eq!(txt_int(&txt, "enc="), Some(32));
-        assert_eq!(txt_value("\"mf=\" \"mf=PreSonus\"", "mf=").as_deref(), Some("PreSonus"));
+        let records = parse_avahi(out);
+        assert_eq!(records.len(), 1);
+        let text_record = records[0].0[9..].join(";");
+        assert_eq!(text_record_integer(&text_record, "rate="), Some(96000));
+        assert_eq!(text_record_integer(&text_record, "enc="), Some(32));
+        assert_eq!(text_record_value("\"mf=\" \"mf=PreSonus\"", "mf=").as_deref(), Some("PreSonus"));
     }
 
-    /// Why: XTM#96. When avahi finds nothing, the report must not add fixed hardware or a fixed SAP session.
+    /// Why: XTM (Ward-Beck XTM console)#96. When avahi finds nothing, the report must not add fixed hardware or a fixed SAP session.
     #[test]
     fn no_fixed_entries_when_avahi_finds_nothing() {
-        let r = aoip_report(Vec::new(), Vec::new(), Vec::new(), Vec::new());
-        assert_eq!(r["dante"]["device_count"], 0);
-        assert_eq!(r["dante"]["devices"], json!([]));
-        assert_eq!(r["ravenna"]["streams"], json!([]));
-        assert_eq!(r["nmos"]["nodes"], json!([]));
-        assert_eq!(r["aes67_sap"]["active_announcements"], json!([]));
-        assert!(!r.to_string().contains("Metro16"));
-        assert!(!r.to_string().contains("Ward-Beck-AES67-Master"));
+        let report = aoip_report(Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        assert_eq!(report["dante"]["device_count"], 0);
+        assert_eq!(report["dante"]["devices"], json!([]));
+        assert_eq!(report["ravenna"]["streams"], json!([]));
+        assert_eq!(report["nmos"]["nodes"], json!([]));
+        assert_eq!(report["aes67_sap"]["active_announcements"], json!([]));
+        assert!(!report.to_string().contains("Metro16"));
+        assert!(!report.to_string().contains("Ward-Beck-AES67-Master"));
     }
 
     /// Why: the report keeps every Dante channel (a page counts them for each device), and a record that avahi
     /// gave for two interfaces is kept once.
     #[test]
     fn report_keeps_all_channels_once() {
-        let mut ch: Vec<Value> = (1..=32).map(|i| json!({"channel": format!("Ch{i}@Dev")})).collect();
-        ch.extend(ch.clone());
-        let dev = json!({"name": "Dev"});
-        let r = aoip_report(vec![dev.clone(), dev], ch, Vec::new(), Vec::new());
-        assert_eq!(r["dante"]["channel_count"], 32);
-        assert_eq!(r["dante"]["channels"].as_array().map(Vec::len), Some(32));
-        assert_eq!(r["dante"]["device_count"], 1);
+        let mut channels: Vec<Value> = (1..=32).map(|channel_number| json!({"channel": format!("Ch{channel_number}@Dev")})).collect();
+        channels.extend(channels.clone());
+        let device = json!({"name": "Dev"});
+        let report = aoip_report(vec![device.clone(), device], channels, Vec::new(), Vec::new());
+        assert_eq!(report["dante"]["channel_count"], 32);
+        assert_eq!(report["dante"]["channels"].as_array().map(Vec::len), Some(32));
+        assert_eq!(report["dante"]["device_count"], 1);
     }
 }
