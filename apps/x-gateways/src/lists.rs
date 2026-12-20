@@ -16,28 +16,28 @@ pub const SDI_FORMATS: [&str; 23] = [
     "4K2160p25", "4K2160p2997", "4K2160p30", "4K2160p50", "4K2160p5994",
 ];
 
-/// The SRT ports of the ring: the first 16 of the gateway's SRT_PORT_RANGE (9000-9099). Why: the PORT ring.
+/// The SRT (Secure Reliable Transport) ports of the ring: the first 16 of the gateway's SRT_PORT_RANGE (9000-9099). Why: the PORT ring.
 pub fn srt_ports() -> Vec<u16> {
     (9000..9016).collect()
 }
 
-/// The SRT latencies of the orange knob's detents, in ms (libsrt's usual 4 × RTT range). Why: LATENCY.
+/// The SRT latencies of the orange knob's detents, in milliseconds (libsrt's usual 4 × RTT (Round-Trip Time) range). Why: LATENCY.
 pub const SRT_LATENCIES: [u32; 14] = [20, 40, 60, 80, 120, 160, 200, 250, 300, 400, 500, 750, 1000, 2000];
 
-/// Gives a stable UUID for the Tap's name of a flow (`wbs-video-sdi-1`): two FNV-1a hashes, UUID version 8.
+/// Gives a stable UUID (Universally Unique Identifier) for the Tap's name of a flow (`wbs-video-sdi-1`): two FNV-1a hashes, UUID version 8.
 ///
-/// Why: an SDI input's flow needs a UUID (mxl-decklink refuses the nil one), and the same input must keep its flow id
+/// Why: an SDI (Serial Digital Interface) input's flow needs a UUID (mxl-decklink refuses the nil one), and the same input must keep its flow id
 /// across restarts, so that every picker that took it still finds it.
 pub fn uuid_of(name: &str) -> String {
-    let fnv = |seed: u64| name.bytes().fold(seed, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3));
-    let (a, b) = (fnv(0xcbf2_9ce4_8422_2325), fnv(0x8422_2325_cbf2_9ce4));
-    let mut x = [0u8; 16];
-    x[..8].copy_from_slice(&a.to_be_bytes());
-    x[8..].copy_from_slice(&b.to_be_bytes());
-    x[6] = (x[6] & 0x0f) | 0x80;
-    x[8] = (x[8] & 0x3f) | 0x80;
-    let h: String = x.iter().map(|b| format!("{b:02x}")).collect();
-    format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32])
+    let fnv = |seed: u64| name.bytes().fold(seed, |hash, byte| (hash ^ byte as u64).wrapping_mul(0x0100_0000_01b3));
+    let (first_hash, second_hash) = (fnv(0xcbf2_9ce4_8422_2325), fnv(0x8422_2325_cbf2_9ce4));
+    let mut uuid_bytes = [0u8; 16];
+    uuid_bytes[..8].copy_from_slice(&first_hash.to_be_bytes());
+    uuid_bytes[8..].copy_from_slice(&second_hash.to_be_bytes());
+    uuid_bytes[6] = (uuid_bytes[6] & 0x0f) | 0x80;
+    uuid_bytes[8] = (uuid_bytes[8] & 0x3f) | 0x80;
+    let hexadecimal: String = uuid_bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    format!("{}-{}-{}-{}-{}", &hexadecimal[0..8], &hexadecimal[8..12], &hexadecimal[12..16], &hexadecimal[16..20], &hexadecimal[20..32])
 }
 
 #[cfg(test)]
@@ -45,10 +45,10 @@ mod tests {
     /// The UUID is stable, well formed and differs by name.
     #[test]
     fn uuids_are_stable() {
-        let a = super::uuid_of("wbs-video-sdi-1");
-        assert_eq!(a, super::uuid_of("wbs-video-sdi-1"));
-        assert_ne!(a, super::uuid_of("wbs-video-sdi-2"));
-        assert_eq!(a.len(), 36);
-        assert_eq!(&a[14..15], "8");
+        let first = super::uuid_of("wbs-video-sdi-1");
+        assert_eq!(first, super::uuid_of("wbs-video-sdi-1"));
+        assert_ne!(first, super::uuid_of("wbs-video-sdi-2"));
+        assert_eq!(first.len(), 36);
+        assert_eq!(&first[14..15], "8");
     }
 }

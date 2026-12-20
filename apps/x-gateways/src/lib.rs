@@ -86,7 +86,7 @@ impl Default for Configuration {
 }
 
 impl Configuration {
-    /// Reads the settings from JSON (missing keys: the defaults). Why: gateways.json after a restart.
+    /// Reads the settings from JSON (JavaScript Object Notation) (missing keys: the defaults). Why: gateways.json after a restart.
     fn from_json(document: &Value) -> Configuration {
         let mut configuration = Configuration::default();
         let text = |key: &str, target: &mut String| {
@@ -198,7 +198,8 @@ pub struct Srt {
     pub passphrase_set: bool,
     pub enable: bool,
     pub connected: bool,
-    pub bitrate_mbps: f64,
+    #[serde(rename = "bitrate_mbps")]
+    pub bitrate_megabits_per_second: f64,
     pub state: String,
     pub source: String,
     pub source_label: String,
@@ -398,7 +399,7 @@ impl Gateways {
                     passphrase_set: channel_value["srt"]["passphrase_set"].as_bool().unwrap_or(false),
                     enable: channel_value["enabled"].as_bool().unwrap_or(false),
                     connected: status["srt"]["connected"].as_bool().unwrap_or(false),
-                    bitrate_mbps: (status["srt"]["bitrate_bps"].as_f64().unwrap_or(0.0) / 1e4).round() / 100.0,
+                    bitrate_megabits_per_second: (status["srt"]["bitrate_bps"].as_f64().unwrap_or(0.0) / 1e4).round() / 100.0,
                     state: text_of(&status, "state"),
                     source: configuration.srt_source[number - 1].0.clone(),
                     source_label: configuration.srt_source[number - 1].1.clone(),

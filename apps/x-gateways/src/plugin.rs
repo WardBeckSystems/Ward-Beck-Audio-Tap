@@ -12,20 +12,20 @@ use wbs_plugin::reply::loads_obj;
 use wbs_plugin::{json_reply, Plugin, Reply, RouteResult};
 
 /// The one controller of the Tap, its settings in gateways.json beside the Tap log.
-fn gw() -> &'static Gateways {
-    static G: OnceLock<Gateways> = OnceLock::new();
-    G.get_or_init(|| Gateways::load(wbs_log::log_path().with_file_name("gateways.json")))
+fn gateways() -> &'static Gateways {
+    static GATEWAYS: OnceLock<Gateways> = OnceLock::new();
+    GATEWAYS.get_or_init(|| Gateways::load(wbs_log::log_path().with_file_name("gateways.json")))
 }
 
 /// True after the first `start`.
 static STARTED: AtomicBool = AtomicBool::new(false);
 
-/// Gives the SDP text of DISCOVERY's session `tag`, through the host's routes (DISCOVERY serves
+/// Gives the SDP (Session Description Protocol) text of DISCOVERY's session `tag`, through the host's routes (DISCOVERY serves
 /// /api/discovery/sdp/<tag>.sdp). Why: no crate depends on another; the host's registry joins them.
 fn sdp_of(tag: &str) -> Option<String> {
-    let r = wbs_plugin::route_get(&format!("/api/discovery/sdp/{tag}.sdp"), "")?.ok()?;
-    match r {
-        Reply::Raw(200, _, body) | Reply::Json(200, body) => String::from_utf8(body).ok().filter(|t| t.contains("v=0")),
+    let reply = wbs_plugin::route_get(&format!("/api/discovery/sdp/{tag}.sdp"), "")?.ok()?;
+    match reply {
+        Reply::Raw(200, _, body) | Reply::Json(200, body) => String::from_utf8(body).ok().filter(|text| text.contains("v=0")),
         _ => None,
     }
 }
@@ -39,30 +39,30 @@ impl Plugin for GatewaysPlugin {
         "gateways"
     }
     fn devices(&self) -> Vec<wbs_plugin::Device> {
-        gw().devices()
+        gateways().devices()
     }
     fn start(&self) {
         if STARTED.swap(true, Ordering::AcqRel) {
             return;
         }
         wbs_plugin::spawn_named("gateways-poll", || loop {
-            gw().refresh();
+            gateways().refresh();
             std::thread::sleep(std::time::Duration::from_secs(1));
         });
     }
     fn get(&self, path: &str, _query: &str) -> Option<RouteResult> {
-        (path == "/api/gateways").then(|| Ok(json_reply(&gw().status_json())))
+        (path == "/api/gateways").then(|| Ok(json_reply(&gateways().status_json())))
     }
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         (path == "/api/gateways").then(|| {
             let scan = || wbs_plugin::services::mxl().scan_all_domains();
-            let env = Environment { scan: &scan, sdp: &sdp_of };
-            loads_obj(body).and_then(|d| gw().post(&d, &env)).map(|v| json_reply(&v))
+            let environment = Environment { scan: &scan, sdp: &sdp_of };
+            loads_obj(body).and_then(|fields| gateways().post(&fields, &environment)).map(|answer| json_reply(&answer))
         })
     }
     fn check(&self) -> Result<String, String> {
-        let l = gw().status().links;
-        let on = [l.st2110.online, l.srt.online, l.sdi.online, l.intercom.online].iter().filter(|b| **b).count();
+        let links = gateways().status().links;
+        let on = [links.st2110.online, links.srt.online, links.sdi.online, links.intercom.online].iter().filter(|online| **online).count();
         Ok(format!("GATEWAYS: {on} of 4 MXL functions answer"))
     }
 }
@@ -73,46 +73,46 @@ pub fn plug() {
     wbs_plugin::params::declare(params());
 }
 
-/// Gives every control of the bucket as an IS-12 parameter (each bool also an IS-07 tally).
+/// Gives every control of the bucket as an IS-12 parameter (each boolean also an IS-07 tally).
 ///
-/// Why: XTM #185: "each control is an IS-12 parameter of its Tap plugin; each lamp an IS-07 tally".
+/// Why: XTM (Ward-Beck XTM console) #185: "each control is an IS-12 parameter of its Tap plugin; each lamp an IS-07 tally".
 pub fn params() -> Vec<Param> {
-    const M: &str = "gateways";
-    const A: &str = "/api/gateways";
-    let w = |k: &str, n: usize, f: &str| format!(r#"{{"{k}": {{"n": {n}, "{f}": $v}}}}"#);
-    let mut p = Vec::new();
-    for n in 1..=lists::ST2110 {
-        let (r, l) = (|f: &str| format!("/st2110/{}/{f}", n - 1), |c: &str| format!("X760 ST 2110 {n} · {c}"));
-        p.push(Param::text(M, format!("gateways/st2110/{n}/source"), l("SOURCE")).read(A, r("source")).write(A, w("st2110", n, "source")).on_air());
-        p.push(Param::boolean(M, format!("gateways/st2110/{n}/enable"), l("ENABLE")).read(A, r("enable")).write(A, w("st2110", n, "enable")).on_air());
-        p.push(Param::boolean(M, format!("gateways/st2110/{n}/red"), l("2022-7 RED")).read(A, r("red")).write(A, w("st2110", n, "red")));
-        p.push(Param::boolean(M, format!("gateways/st2110/{n}/loss_p"), l("LOSS P")).read(A, r("loss_p")));
-        p.push(Param::boolean(M, format!("gateways/st2110/{n}/loss_r"), l("LOSS R")).read(A, r("loss_r")));
+    const MODULE: &str = "gateways";
+    const API: &str = "/api/gateways";
+    let write_body = |kind: &str, number: usize, field: &str| format!(r#"{{"{kind}": {{"n": {number}, "{field}": $v}}}}"#);
+    let mut parameters = Vec::new();
+    for number in 1..=lists::ST2110 {
+        let (read_pointer, label_of) = (|field: &str| format!("/st2110/{}/{field}", number - 1), |control: &str| format!("X760 ST 2110 {number} · {control}"));
+        parameters.push(Param::text(MODULE, format!("gateways/st2110/{number}/source"), label_of("SOURCE")).read(API, read_pointer("source")).write(API, write_body("st2110", number, "source")).on_air());
+        parameters.push(Param::boolean(MODULE, format!("gateways/st2110/{number}/enable"), label_of("ENABLE")).read(API, read_pointer("enable")).write(API, write_body("st2110", number, "enable")).on_air());
+        parameters.push(Param::boolean(MODULE, format!("gateways/st2110/{number}/red"), label_of("2022-7 RED")).read(API, read_pointer("red")).write(API, write_body("st2110", number, "red")));
+        parameters.push(Param::boolean(MODULE, format!("gateways/st2110/{number}/loss_p"), label_of("LOSS P")).read(API, read_pointer("loss_p")));
+        parameters.push(Param::boolean(MODULE, format!("gateways/st2110/{number}/loss_r"), label_of("LOSS R")).read(API, read_pointer("loss_r")));
     }
-    for n in 1..=lists::SRT {
-        let (r, l) = (|f: &str| format!("/srt/{}/{f}", n - 1), |c: &str| format!("X761 SRT {n} · {c}"));
-        p.push(Param::options(M, format!("gateways/srt/{n}/direction"), l("IN/OUT"), &["ingest", "egress"]).read(A, r("direction")).write(A, w("srt", n, "direction")).on_air());
-        p.push(Param::options(M, format!("gateways/srt/{n}/mode"), l("CALLER/LISTENER"), &["caller", "listener"]).read(A, r("mode")).write(A, w("srt", n, "mode")).on_air());
-        p.push(Param::number(M, format!("gateways/srt/{n}/port"), l("PORT"), 1.0, 65535.0, "", 1.0).read(A, r("port")).write(A, w("srt", n, "port")).on_air());
-        p.push(Param::text(M, format!("gateways/srt/{n}/host"), l("HOST")).read(A, r("host")).write(A, w("srt", n, "host")).on_air());
-        p.push(Param::number(M, format!("gateways/srt/{n}/latency_ms"), l("LATENCY"), 20.0, 8000.0, "ms", 1.0).read(A, r("latency_ms")).write(A, w("srt", n, "latency_ms")).on_air());
-        p.push(Param::boolean(M, format!("gateways/srt/{n}/enable"), l("ENABLE")).read(A, r("enable")).write(A, w("srt", n, "enable")).on_air());
-        p.push(Param::text(M, format!("gateways/srt/{n}/source"), l("SOURCE")).read(A, r("source")).write(A, w("srt", n, "source")).on_air());
-        p.push(Param::boolean(M, format!("gateways/srt/{n}/connected"), l("CONNECTED")).read(A, r("connected")));
-        p.push(Param::number(M, format!("gateways/srt/{n}/bitrate"), l("BITRATE"), 0.0, 100000.0, "Mb/s", 0.01).read(A, r("bitrate_mbps")));
+    for number in 1..=lists::SRT {
+        let (read_pointer, label_of) = (|field: &str| format!("/srt/{}/{field}", number - 1), |control: &str| format!("X761 SRT {number} · {control}"));
+        parameters.push(Param::options(MODULE, format!("gateways/srt/{number}/direction"), label_of("IN/OUT"), &["ingest", "egress"]).read(API, read_pointer("direction")).write(API, write_body("srt", number, "direction")).on_air());
+        parameters.push(Param::options(MODULE, format!("gateways/srt/{number}/mode"), label_of("CALLER/LISTENER"), &["caller", "listener"]).read(API, read_pointer("mode")).write(API, write_body("srt", number, "mode")).on_air());
+        parameters.push(Param::number(MODULE, format!("gateways/srt/{number}/port"), label_of("PORT"), 1.0, 65535.0, "", 1.0).read(API, read_pointer("port")).write(API, write_body("srt", number, "port")).on_air());
+        parameters.push(Param::text(MODULE, format!("gateways/srt/{number}/host"), label_of("HOST")).read(API, read_pointer("host")).write(API, write_body("srt", number, "host")).on_air());
+        parameters.push(Param::number(MODULE, format!("gateways/srt/{number}/latency_ms"), label_of("LATENCY"), 20.0, 8000.0, "ms", 1.0).read(API, read_pointer("latency_ms")).write(API, write_body("srt", number, "latency_ms")).on_air());
+        parameters.push(Param::boolean(MODULE, format!("gateways/srt/{number}/enable"), label_of("ENABLE")).read(API, read_pointer("enable")).write(API, write_body("srt", number, "enable")).on_air());
+        parameters.push(Param::text(MODULE, format!("gateways/srt/{number}/source"), label_of("SOURCE")).read(API, read_pointer("source")).write(API, write_body("srt", number, "source")).on_air());
+        parameters.push(Param::boolean(MODULE, format!("gateways/srt/{number}/connected"), label_of("CONNECTED")).read(API, read_pointer("connected")));
+        parameters.push(Param::number(MODULE, format!("gateways/srt/{number}/bitrate"), label_of("BITRATE"), 0.0, 100000.0, "Mb/s", 0.01).read(API, read_pointer("bitrate_mbps")));
     }
-    for n in 1..=lists::SDI {
-        let (r, l) = (|f: &str| format!("/sdi/{}/{f}", n - 1), |c: &str| format!("X762 SDI {n} · {c}"));
-        p.push(Param::options(M, format!("gateways/sdi/{n}/direction"), l("IN/OUT"), &["input", "output"]).read(A, r("direction")).write(A, w("sdi", n, "direction")).on_air());
-        p.push(Param::options(M, format!("gateways/sdi/{n}/format"), l("FORMAT"), &lists::SDI_FORMATS).read(A, r("format")).write(A, w("sdi", n, "format")).on_air());
-        p.push(Param::boolean(M, format!("gateways/sdi/{n}/enable"), l("ENABLE")).read(A, r("enable")).write(A, w("sdi", n, "enable")).on_air());
-        p.push(Param::text(M, format!("gateways/sdi/{n}/source"), l("SOURCE")).read(A, r("source")).write(A, w("sdi", n, "source")).on_air());
-        p.push(Param::boolean(M, format!("gateways/sdi/{n}/signal"), l("SIGNAL")).read(A, r("signal")));
+    for number in 1..=lists::SDI {
+        let (read_pointer, label_of) = (|field: &str| format!("/sdi/{}/{field}", number - 1), |control: &str| format!("X762 SDI {number} · {control}"));
+        parameters.push(Param::options(MODULE, format!("gateways/sdi/{number}/direction"), label_of("IN/OUT"), &["input", "output"]).read(API, read_pointer("direction")).write(API, write_body("sdi", number, "direction")).on_air());
+        parameters.push(Param::options(MODULE, format!("gateways/sdi/{number}/format"), label_of("FORMAT"), &lists::SDI_FORMATS).read(API, read_pointer("format")).write(API, write_body("sdi", number, "format")).on_air());
+        parameters.push(Param::boolean(MODULE, format!("gateways/sdi/{number}/enable"), label_of("ENABLE")).read(API, read_pointer("enable")).write(API, write_body("sdi", number, "enable")).on_air());
+        parameters.push(Param::text(MODULE, format!("gateways/sdi/{number}/source"), label_of("SOURCE")).read(API, read_pointer("source")).write(API, write_body("sdi", number, "source")).on_air());
+        parameters.push(Param::boolean(MODULE, format!("gateways/sdi/{number}/signal"), label_of("SIGNAL")).read(API, read_pointer("signal")));
     }
-    let l = |c: &str| format!("X763 INTERCOM BRIDGE · {c}");
-    p.push(Param::text(M, "gateways/intercom/talker", l("TALKER")).read(A, "/intercom/talker").write(A, r#"{"intercom": {"talker": $v}}"#));
-    p.push(Param::boolean(M, "gateways/intercom/talk", l("TALK")).read(A, "/intercom/talk").write(A, r#"{"intercom": {"talk": $v}}"#).on_air());
-    p.push(Param::boolean(M, "gateways/intercom/listen", l("LISTEN")).read(A, "/intercom/listen"));
-    p.push(Param::boolean(M, "gateways/intercom/tally", l("TALLY OUT")).read(A, "/intercom/tally").write(A, r#"{"intercom": {"tally": $v}}"#));
-    p
+    let label_of = |control: &str| format!("X763 INTERCOM BRIDGE · {control}");
+    parameters.push(Param::text(MODULE, "gateways/intercom/talker", label_of("TALKER")).read(API, "/intercom/talker").write(API, r#"{"intercom": {"talker": $v}}"#));
+    parameters.push(Param::boolean(MODULE, "gateways/intercom/talk", label_of("TALK")).read(API, "/intercom/talk").write(API, r#"{"intercom": {"talk": $v}}"#).on_air());
+    parameters.push(Param::boolean(MODULE, "gateways/intercom/listen", label_of("LISTEN")).read(API, "/intercom/listen"));
+    parameters.push(Param::boolean(MODULE, "gateways/intercom/tally", label_of("TALLY OUT")).read(API, "/intercom/tally").write(API, r#"{"intercom": {"tally": $v}}"#));
+    parameters
 }
