@@ -113,7 +113,7 @@ fn outs_for(base: &str, domain_id: &str) -> &'static [Arc<SpitterOut>] {
 /// Gives the spitters in the engine's domain. Why: the API uses them.
 fn outs() -> &'static [Arc<SpitterOut>] {
     let e = super::engine();
-    outs_for(&e.shm_base_dir(), &e.domain_id())
+    outs_for(&e.shared_memory_base_directory(), &e.domain_id())
 }
 
 /// Gives the spitter of a key, or an error that lists the keys. Why: the routes select one spitter.

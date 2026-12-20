@@ -269,7 +269,7 @@ fn hop_of(e: &crate::MxlEngine, flow: &str) -> Option<Hop> {
         }
         "wbs-flow-ref-tone" => gen("POD-33 REF 1", "POD-33 REF 1: its own tone as set on its panel (default 1 kHz at -18 dBFS), L on L C Ls, R on R LFE Rs".into()),
         "wbs-flow-ref-tone-2" | "wbs-flow-ref-tone-3" | "wbs-flow-ref-tone-4" => gen(&format!("POD-33 REF {}", &flow[flow.len() - 1..]), format!("POD-33 REF {}: its own tone as set on its panel (default 1 kHz at -18 dBFS), L on L C Ls, R on R LFE Rs", &flow[flow.len() - 1..])),
-        "wbs-flow-ref-tone-low" => gen("POD-33 low tone", format!("POD-33 tone, {} Hz sine at -18 dBFS, the same on all six channels", crate::low_tone_hz())),
+        "wbs-flow-ref-tone-low" => gen("POD-33 low tone", format!("POD-33 tone, {} Hz sine at -18 dBFS, the same on all six channels", crate::low_tone_hertz())),
         "wbs-flow-bit-spitter" => gen("M452S Bit Spitter", "M452S Bit Spitter walking ones: one bit a second, a 1 kHz square at that bit's weight (-6 ... -60 dBFS), all six channels".into()),
         "wbs-flow-8ch-id" => gen("8-Channel ID", "8-Channel ID: channel n at n x 100 Hz, -18 dBFS".into()),
         "wbs-flow-8ch-diagonal" => gen("8-Channel Diagonal", "8-Channel Diagonal: 1 kHz, -38 ... -3 dBFS rising across channels 1-8, mirrored every 2 s".into()),

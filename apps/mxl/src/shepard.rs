@@ -107,7 +107,7 @@ fn make(base: &str, domain_id: &str, specs: [Spec; 2]) -> Vec<Arc<Out>> {
 /// Gives the pair in the engine's domain. Why: the API uses it.
 fn outs() -> &'static [Arc<Out>] {
     let e = super::engine();
-    outs_for(&e.shm_base_dir(), &e.domain_id())
+    outs_for(&e.shared_memory_base_directory(), &e.domain_id())
 }
 
 /// Gives the pair if it is made. Why: the hooks and the lists must not make it.

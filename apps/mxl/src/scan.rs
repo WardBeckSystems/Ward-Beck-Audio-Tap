@@ -247,7 +247,7 @@ impl MxlEngine {
     /// Why: the receivers and the modules read flows of other writers (`Locate::external_flow`).
     pub fn external_flow(&self, flow_id: &str) -> Option<ExtFlow> {
         {
-            let c = self.inner.ext_flows.lock().unwrap();
+            let c = self.inner.external_flows.lock().unwrap();
             if let Some((at, f)) = c.get(flow_id) {
                 // Look up again a flow that its writer removed. Its ring can be different when it comes back.
                 // A listed, unborn flow of another process (no ring yet) stays 1 s.
@@ -305,7 +305,7 @@ impl MxlEngine {
                     f
                 }
             };
-            self.inner.ext_flows.lock().unwrap().insert(flow_id.to_string(), (util::now_f64(), f.clone()));
+            self.inner.external_flows.lock().unwrap().insert(flow_id.to_string(), (util::now_f64(), f.clone()));
             return Some(f);
         }
         let mut hdr = vec![0u8; 0x90];
@@ -326,7 +326,7 @@ impl MxlEngine {
         if f.buffer_length == 0 {
             return None;
         }
-        self.inner.ext_flows.lock().unwrap().insert(flow_id.to_string(), (util::now_f64(), f.clone()));
+        self.inner.external_flows.lock().unwrap().insert(flow_id.to_string(), (util::now_f64(), f.clone()));
         Some(f)
     }
 

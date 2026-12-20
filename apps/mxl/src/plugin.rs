@@ -347,7 +347,7 @@ impl Plugin for Mxl {
                 .spawn(move || {
                     let stop = wbs_common::shutdown_flag();
                     loop {
-                        let base = engine().shm_base_dir();
+                        let base = engine().shared_memory_base_directory();
                         let s = wbs_mxl::sweep_idle_flows(std::path::Path::new(&base), idle);
                         wbs_log::info("mxl", &wbs_mxl::sweep_line(&s, idle));
                         let next = std::time::Instant::now() + every;
@@ -450,7 +450,7 @@ impl Plugin for Mxl {
             // The POD-33 low tone flow (X67-3): {hz: 400 | 100}.
             "/api/mxl/low_tone" => Some(loads_obj(body).map(|m| {
                 let hz = m.get("hz").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
-                match crate::set_low_tone_hz(hz) {
+                match crate::set_low_tone_hertz(hz) {
                     Ok(h) => json_reply(&serde_json::json!({"hz": h})),
                     Err(e) => json_error(400, &e),
                 }
@@ -487,7 +487,7 @@ struct Home;
 impl wbs_mxl::Locate for Home {
     /// The engine answers. Why: see `Locate`.
     fn shm_base_dir(&self) -> String {
-        crate::engine().shm_base_dir()
+        crate::engine().shared_memory_base_directory()
     }
     /// The engine answers. Why: see `Locate`.
     fn domain_id(&self) -> String {

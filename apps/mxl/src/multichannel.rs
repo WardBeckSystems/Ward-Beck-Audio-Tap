@@ -6,8 +6,8 @@
 //! - `start_generator("8ch_id")` / `start_generator("8ch_diagonal")` starts them again.
 //!
 //! The flows:
-//! - `wbs-flow-8ch-id`: channel n at n x 100 Hz, −18 dBFS.
-//! - `wbs-flow-8ch-diagonal`: 1 kHz, −38 … −3 dBFS, rising across channels 1 … 8, mirrored every 2 s.
+//! - `wbs-flow-8ch-id`: channel number N at N × 100 hertz, −18 dBFS (decibels relative to full scale).
+//! - `wbs-flow-8ch-diagonal`: 1 kilohertz, −38 … −3 dBFS, rising across channels 1 … 8, mirrored every 2 seconds.
 //!
 //! The sample arithmetic is in the Ward-Beck Generators crate (`wbs_generators::multichannel`).
 //!
@@ -16,7 +16,8 @@
 use super::*;
 use wbs_generators::multichannel::{ChannelId, Diagonal, CHANNELS};
 
-/// The two generators: (generator name, flow id, label). Why: the switches, the flows and the API use these names.
+/// The two generators: (generator name, flow id, label). Why: the switches, the flows and the API (Application Programming Interface) use these
+/// names.
 pub(crate) const GENERATORS: [(&str, &str, &str); 2] = [
     ("8ch_id", "wbs-flow-8ch-id", "WBS 8-Channel ID 100\u{2013}800 Hz"),
     ("8ch_diagonal", "wbs-flow-8ch-diagonal", "WBS 8-Channel Diagonal"),
@@ -36,33 +37,33 @@ impl Generators {
     }
 }
 
-/// Makes the two 8-channel engine flows (10 s rings at 48 kHz, like the others). Why: `with_base` adds them.
-pub(crate) fn flows(shm_base: &str, domain_id: &str) -> Vec<Arc<MxlFlow>> {
+/// Makes the two 8-channel engine flows (10-second rings at 48 kilohertz, like the others). Why: `with_base` adds them.
+pub(crate) fn flows(shared_memory_base: &str, domain_id: &str) -> Vec<Arc<MxlFlow>> {
     GENERATORS
         .iter()
-        .map(|&(_, id, label)| Arc::new(MxlFlow::new(shm_base, domain_id, id, label, 48000, CHANNELS, 480000, 256, "generator")))
+        .map(|&(_, id, label)| Arc::new(MxlFlow::new(shared_memory_base, domain_id, id, label, 48000, CHANNELS, 480000, 256, "generator")))
         .collect()
 }
 
 /// Gives the switches of the two generators by name. Why: `MxlEngine::generators_enabled` adds them.
 pub(crate) fn generators_enabled(inner: &Inner) -> Vec<(String, bool)> {
-    GENERATORS.iter().zip(&inner.multi.on).map(|(g, on)| (g.0.to_string(), on.load(Ordering::Acquire))).collect()
+    GENERATORS.iter().zip(&inner.multi.on).map(|(generator, on)| (generator.0.to_string(), on.load(Ordering::Acquire))).collect()
 }
 
-/// Gives true when 8-channel generator `k` is on and its worker runs. Why: the devices list shows it.
-pub(crate) fn running(inner: &Inner, k: usize) -> bool {
-    inner.multi.on[k].load(Ordering::Acquire) && alive(&inner.multi.threads[k])
+/// Gives true when 8-channel generator `generator_index` is on and its worker runs. Why: the devices list shows it.
+pub(crate) fn running(inner: &Inner, generator_index: usize) -> bool {
+    inner.multi.on[generator_index].load(Ordering::Acquire) && alive(&inner.multi.threads[generator_index])
 }
 
 /// Starts one 8-channel generator by name. Other names are ignored. Why: `MxlEngine::start_generator` calls it.
 pub(crate) fn start_generator(inner: &Arc<Inner>, name: &str) {
-    let Some(k) = GENERATORS.iter().position(|g| g.0 == name) else { return };
-    inner.multi.on[k].store(true, Ordering::Release);
-    if alive(&inner.multi.threads[k]) {
+    let Some(generator_index) = GENERATORS.iter().position(|generator| generator.0 == name) else { return };
+    inner.multi.on[generator_index].store(true, Ordering::Release);
+    if alive(&inner.multi.threads[generator_index]) {
         return;
     }
-    let i = inner.clone();
-    *inner.multi.threads[k].lock().unwrap() = Some(wbs_common::spawn_named(&format!("mxl-multi-{}", k + 1), move || worker(i, k)));
+    let inner_for_thread = inner.clone();
+    *inner.multi.threads[generator_index].lock().unwrap() = Some(wbs_common::spawn_named(&format!("mxl-multi-{}", generator_index + 1), move || worker(inner_for_thread, generator_index)));
 }
 
 /// Stops both 8-channel generators and silences their rings. Gives the ids of the cleared flows.
@@ -72,46 +73,46 @@ pub(crate) fn stop_generators(inner: &Inner) -> Vec<String> {
         on.store(false, Ordering::Release);
     }
     for slot in &inner.multi.threads {
-        let t0 = Instant::now();
-        while alive(slot) && t0.elapsed() < Duration::from_secs(1) {
+        let waited_since = Instant::now();
+        while alive(slot) && waited_since.elapsed() < Duration::from_secs(1) {
             std::thread::sleep(Duration::from_millis(2));
         }
     }
     let mut cleared = Vec::new();
     for &(_, id, _) in &GENERATORS {
-        if let Some(f) = inner.flows.iter().find(|f| f.flow_id == id) {
-            f.clear();
-            cleared.push(f.flow_id.clone());
+        if let Some(flow) = inner.flows.iter().find(|flow| flow.flow_id == id) {
+            flow.clear();
+            cleared.push(flow.flow_id.clone());
         }
     }
     cleared
 }
 
-/// Runs 8-channel generator `k` until it goes off or the engine stops: 256 frames for each pass, paced in real time.
-/// Why: the flow must carry live audio on the MXL clock.
-fn worker(inner: Arc<Inner>, k: usize) {
+/// Runs 8-channel generator `generator_index` until it goes off or the engine stops: 256 frames for each pass, paced in real time.
+/// Why: the flow must carry live audio on the MXL (Media eXchange Layer) clock.
+fn worker(inner: Arc<Inner>, generator_index: usize) {
     const QUANTUM: usize = 256;
-    let Some(flow) = inner.flows.iter().find(|f| f.flow_id == GENERATORS[k].1).cloned() else { return };
-    let sr = flow.sample_rate;
-    // Start at the TAI sample index, so that the diagonal turns on even TAI seconds.
-    let at = ((current_tai_ns() as u128 * sr as u128) / 1_000_000_000u128) as u64;
-    let mut id = ChannelId::new(sr);
-    let mut diag = Diagonal::new(sr);
-    id.set_position(at);
-    diag.set_position(at);
-    let interval = QUANTUM as f64 / sr as f64;
+    let Some(flow) = inner.flows.iter().find(|candidate| candidate.flow_id == GENERATORS[generator_index].1).cloned() else { return };
+    let sample_rate = flow.sample_rate;
+    // Start at the TAI (International Atomic Time) sample index, so that the diagonal turns on even TAI seconds.
+    let start_sample = ((current_tai_ns() as u128 * sample_rate as u128) / 1_000_000_000u128) as u64;
+    let mut channel_identifier = ChannelId::new(sample_rate);
+    let mut diagonal = Diagonal::new(sample_rate);
+    channel_identifier.set_position(start_sample);
+    diagonal.set_position(start_sample);
+    let interval = QUANTUM as f64 / sample_rate as f64;
     let mut start = Instant::now();
-    let mut n = 0u64;
-    let mut bufs = vec![vec![0.0f64; QUANTUM]; CHANNELS];
-    while inner.running() && inner.multi.on[k].load(Ordering::Acquire) {
-        if k == 0 {
-            id.fill(&mut bufs);
+    let mut block_index = 0u64;
+    let mut channel_buffers = vec![vec![0.0f64; QUANTUM]; CHANNELS];
+    while inner.running() && inner.multi.on[generator_index].load(Ordering::Acquire) {
+        if generator_index == 0 {
+            channel_identifier.fill(&mut channel_buffers);
         } else {
-            diag.fill(&mut bufs);
+            diagonal.fill(&mut channel_buffers);
         }
-        flow.write_planar(&bufs);
-        n += 1;
-        sleep_until(&mut start, &mut n, interval);
+        flow.write_planar(&channel_buffers);
+        block_index += 1;
+        sleep_until(&mut start, &mut block_index, interval);
     }
 }
 
@@ -123,32 +124,32 @@ mod tests {
     /// Gives a new empty scratch folder for one test. Why: each test writes its own flows.
     fn scratch(name: &str) -> String {
         let root = std::env::var("WBS_TEST_SCRATCH").unwrap_or_else(|_| std::env::temp_dir().to_string_lossy().into_owned());
-        let p = Path::new(&root).join(format!("mxl-unit-8ch-{}-{}", name, std::process::id()));
-        let _ = fs::remove_dir_all(&p);
-        fs::create_dir_all(&p).unwrap();
-        p.to_string_lossy().into_owned()
+        let folder = Path::new(&root).join(format!("mxl-unit-8ch-{}-{}", name, std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder).unwrap();
+        folder.to_string_lossy().into_owned()
     }
 
     /// Checks that the two flows are 8-channel engine flows with rings. Why: the router and the eye read them.
     #[test]
     fn eight_channel_flows_are_engine_flows() {
         let base = scratch("engine");
-        let e = MxlEngine::with_base("domain-test", &base);
+        let test_engine = MxlEngine::with_base("domain-test", &base);
         for &(name, id, label) in &GENERATORS {
-            let f = e.flow(id).expect(id);
-            assert_eq!(f.channel_count, 8);
-            assert_eq!(f.label, label);
-            let def = read_json_file(&Path::new(f.flow_dir()).join("flow_def.json")).unwrap();
-            assert_eq!(def["channel_count"], 8);
-            assert_eq!(fs::metadata(Path::new(f.flow_dir()).join("ring.data")).unwrap().len(), 8 * 480000 * 4);
-            assert!(e.generators_enabled().contains(&(name.to_string(), true)));
+            let flow = test_engine.flow(id).expect(id);
+            assert_eq!(flow.channel_count, 8);
+            assert_eq!(flow.label, label);
+            let definition = read_json_file(&Path::new(flow.flow_dir()).join("flow_def.json")).unwrap();
+            assert_eq!(definition["channel_count"], 8);
+            assert_eq!(fs::metadata(Path::new(flow.flow_dir()).join("ring.data")).unwrap().len(), 8 * 480000 * 4);
+            assert!(test_engine.generators_enabled().contains(&(name.to_string(), true)));
         }
-        let rings = e.get_rings(60);
+        let rings = test_engine.get_rings(60);
         for &(_, id, _) in &GENERATORS {
-            let r = rings["flows"].as_array().unwrap().iter().find(|r| r["flow_id"] == id).expect(id);
-            assert_eq!(r["channel_count"], 8);
-            assert_eq!(r["channels"].as_array().unwrap().len(), 8);
-            assert_eq!(r["channels"][7]["min"].as_array().unwrap().len(), 60);
+            let ring_entry = rings["flows"].as_array().unwrap().iter().find(|ring_entry| ring_entry["flow_id"] == id).expect(id);
+            assert_eq!(ring_entry["channel_count"], 8);
+            assert_eq!(ring_entry["channels"].as_array().unwrap().len(), 8);
+            assert_eq!(ring_entry["channels"][7]["min"].as_array().unwrap().len(), 60);
         }
         let _ = fs::remove_dir_all(&base);
     }
@@ -157,15 +158,15 @@ mod tests {
     #[test]
     fn generators_write_eight_channels_and_stop() {
         let base = scratch("run");
-        let e = MxlEngine::with_base("domain-test", &base);
-        e.start_generator("8ch_id");
-        e.start_generator("8ch_diagonal");
+        let test_engine = MxlEngine::with_base("domain-test", &base);
+        test_engine.start_generator("8ch_id");
+        test_engine.start_generator("8ch_diagonal");
         std::thread::sleep(Duration::from_millis(150));
-        let cleared = e.stop_generators();
+        let cleared = test_engine.stop_generators();
         for &(_, id, _) in &GENERATORS {
-            assert!(cleared.iter().any(|c| c == id), "{id} not cleared");
+            assert!(cleared.iter().any(|cleared_id| cleared_id == id), "{id} not cleared");
         }
-        assert!(e.generators_enabled().iter().all(|(_, on)| !on));
+        assert!(test_engine.generators_enabled().iter().all(|(_, on)| !on));
         let _ = fs::remove_dir_all(&base);
     }
 
@@ -173,23 +174,23 @@ mod tests {
     #[test]
     fn planar_write_lands_per_channel() {
         let base = scratch("planar");
-        let f = MxlFlow::new(&base, "dom", "fl8", "Flow", 48000, 8, 4800, 256, "generator");
-        let mut g = ChannelId::new(48000);
-        let mut bufs = vec![vec![0.0f64; 4800]; 8];
-        g.fill(&mut bufs);
-        f.write_planar(&bufs);
-        assert_eq!(f.write_head(), 0);
-        assert_eq!(f.header().channel_count, 8);
-        let back = f.read_planar(0, 4800);
+        let flow = MxlFlow::new(&base, "dom", "fl8", "Flow", 48000, 8, 4800, 256, "generator");
+        let mut generator = ChannelId::new(48000);
+        let mut channel_buffers = vec![vec![0.0f64; 4800]; 8];
+        generator.fill(&mut channel_buffers);
+        flow.write_planar(&channel_buffers);
+        assert_eq!(flow.write_head(), 0);
+        assert_eq!(flow.header().channel_count, 8);
+        let back = flow.read_planar(0, 4800);
         assert_eq!(back.len(), 8);
-        for ch in 0..8 {
-            assert_eq!(back[ch][123], bufs[ch][123] as f32);
-            let peak = back[ch].iter().fold(0.0f32, |m, v| m.max(v.abs())) as f64;
-            assert!((20.0 * peak.log10() + 18.0).abs() < 0.01, "ch{}", ch + 1);
+        for channel in 0..8 {
+            assert_eq!(back[channel][123], channel_buffers[channel][123] as f32);
+            let peak = back[channel].iter().fold(0.0f32, |maximum, sample| maximum.max(sample.abs())) as f64;
+            assert!((20.0 * peak.log10() + 18.0).abs() < 0.01, "ch{}", channel + 1);
         }
-        // PCM: planar, all 8 channels.
-        let c = f.read_planar(100, 10);
-        assert_eq!(c.iter().map(|c| c.len()).sum::<usize>(), 80);
+        // PCM (Pulse-Code Modulation): planar, all 8 channels.
+        let pcm_channels = flow.read_planar(100, 10);
+        assert_eq!(pcm_channels.iter().map(|channel_samples| channel_samples.len()).sum::<usize>(), 80);
         let _ = fs::remove_dir_all(&base);
     }
 
@@ -197,25 +198,25 @@ mod tests {
     #[test]
     fn diagonal_ring_rises_then_falls() {
         let base = scratch("diag");
-        let f = MxlFlow::new(&base, "dom", "fl8d", "Flow", 48000, 8, 480000, 256, "generator");
-        let mut g = Diagonal::new(48000);
-        let mut bufs = vec![vec![0.0f64; 4800]; 8];
-        // 0.1 s into the rising half, then 0.1 s into the falling half.
-        g.set_position(4800);
-        g.fill(&mut bufs);
-        f.write_planar(&bufs);
-        g.set_position(96000 + 4800);
-        g.fill(&mut bufs);
-        f.write_planar(&bufs);
-        let db = |v: &[f32]| 20.0 * (v.iter().fold(0.0f32, |m, x| m.max(x.abs())) as f64).log10();
-        let a = f.read_planar(0, 4800);
-        let b = f.read_planar(4800, 4800);
-        for ch in 1..8 {
-            assert!(db(&a[ch]) > db(&a[ch - 1]));
-            assert!(db(&b[ch]) < db(&b[ch - 1]));
+        let flow = MxlFlow::new(&base, "dom", "fl8d", "Flow", 48000, 8, 480000, 256, "generator");
+        let mut generator = Diagonal::new(48000);
+        let mut channel_buffers = vec![vec![0.0f64; 4800]; 8];
+        // 0.1 second into the rising half, then 0.1 second into the falling half.
+        generator.set_position(4800);
+        generator.fill(&mut channel_buffers);
+        flow.write_planar(&channel_buffers);
+        generator.set_position(96000 + 4800);
+        generator.fill(&mut channel_buffers);
+        flow.write_planar(&channel_buffers);
+        let peak_decibels = |samples: &[f32]| 20.0 * (samples.iter().fold(0.0f32, |maximum, sample| maximum.max(sample.abs())) as f64).log10();
+        let rising = flow.read_planar(0, 4800);
+        let falling = flow.read_planar(4800, 4800);
+        for channel in 1..8 {
+            assert!(peak_decibels(&rising[channel]) > peak_decibels(&rising[channel - 1]));
+            assert!(peak_decibels(&falling[channel]) < peak_decibels(&falling[channel - 1]));
         }
-        assert!((db(&a[0]) + 38.0).abs() < 0.01 && (db(&a[7]) + 3.0).abs() < 0.01);
-        assert!((db(&b[0]) + 3.0).abs() < 0.01 && (db(&b[7]) + 38.0).abs() < 0.01);
+        assert!((peak_decibels(&rising[0]) + 38.0).abs() < 0.01 && (peak_decibels(&rising[7]) + 3.0).abs() < 0.01);
+        assert!((peak_decibels(&falling[0]) + 3.0).abs() < 0.01 && (peak_decibels(&falling[7]) + 38.0).abs() < 0.01);
         let _ = fs::remove_dir_all(&base);
     }
 }

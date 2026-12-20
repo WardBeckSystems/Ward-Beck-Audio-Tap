@@ -2,31 +2,31 @@
 //! The descriptions of the Bit Spitter pairs: the words of the patterns and the faults, and the description of a
 //! flow pair by pair.
 //!
-//! Why a separate file: the description text (for the SDP and the pages) is one job, apart from the spitters'
-//! synths and API (spitters.rs). Users: spitters.rs (`SpitterOut::describe`, also for the batch).
+//! Why a separate file: the description text (for the SDP (Session Description Protocol) and the pages) is one job, apart from the
+//! spitters' synthesizers and API (Application Programming Interface) (spitters.rs). Users: spitters.rs (`SpitterOut::describe`, also for the batch).
 
 use wbs_generators::spitter8::Pair8;
 
 /// Gives the words of a pair's pattern, as the panel shows them. Why: the descriptions use the same words.
-pub(crate) fn pattern_words(p: &Pair8) -> String {
-    match p.pattern.as_str() {
+pub(crate) fn pattern_words(pair: &Pair8) -> String {
+    match pair.pattern.as_str() {
         "sweep" => "Sweep 20 Hz-20 kHz".into(),
         "sweepdown" => "Sweep 20 kHz-20 Hz".into(),
         "sweeplin" => "Linear sweep 20 Hz-20 kHz".into(),
-        "tone" => format!("Tone {} Hz", p.tone_hz),
+        "tone" => format!("Tone {} Hz", pair.tone_hz),
         "pink" => "Pink noise".into(),
         "white" => "White noise".into(),
         "brown" => "Brown noise".into(),
         "walk1s" => "Walking 1s".into(),
         "prbs" => "PRBS-15".into(),
         "minmax" => "Min/Max".into(),
-        o => o.to_string(),
+        other => other.to_string(),
     }
 }
 
 /// Gives the words of a line fault, as the panel shows them. Why: the descriptions use the same words.
-pub(crate) fn fault_words(f: &str) -> &str {
-    match f {
+pub(crate) fn fault_words(fault: &str) -> &str {
+    match fault {
         "clean" => "Clean",
         "noise" => "Noise",
         "badeq" => "Bad EQ",
@@ -35,52 +35,52 @@ pub(crate) fn fault_words(f: &str) -> &str {
         "slip" => "Slips",
         "biphase" => "Bi-phase",
         "noclock" => "No clock",
-        o => o,
+        other => other,
     }
 }
 
-/// Gives the description of a spitter's flow, pair by pair: A and B of each AES pair, with its pattern, level,
+/// Gives the description of a spitter's flow, pair by pair: A and B of each AES (Audio Engineering Society) pair, with its pattern, level,
 /// channel B and line fault (the SDP's a=label / a=track-name / a=i / a=synth-info).
 ///
 /// Why: the receivers of the stream and the pages see what each channel carries.
 pub(crate) fn describe_pairs(source: String, channels: usize, pairs: &[Pair8]) -> wbs_plugin::services::FlowDesc {
     use wbs_plugin::services::{ChannelDesc, FlowDesc};
-    let slug = |s: &str| s.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' }).collect::<String>();
-    let mut chans = Vec::new();
-    for ch in 0..channels {
-        let Some(p) = pairs.get(ch / 2) else { break };
-        let (a, b) = (2 * (ch / 2) + 1, 2 * (ch / 2) + 2);
-        let side = if channels == 1 { "" } else if ch % 2 == 0 { " A" } else { " B" };
-        let pair = if channels == 1 { "AES 1".to_string() } else { format!("AES {a}/{b}") };
-        let level = p.level_db.map(|l| format!("{l} dBFS")).unwrap_or_else(|| "Off".into());
-        let b_words = match p.ch_b.as_str() {
+    let slug = |text: &str| text.chars().map(|character| if character.is_ascii_alphanumeric() { character.to_ascii_uppercase() } else { '_' }).collect::<String>();
+    let mut channel_descriptions = Vec::new();
+    for channel_index in 0..channels {
+        let Some(pair_settings) = pairs.get(channel_index / 2) else { break };
+        let (first_channel, second_channel) = (2 * (channel_index / 2) + 1, 2 * (channel_index / 2) + 2);
+        let side = if channels == 1 { "" } else if channel_index % 2 == 0 { " A" } else { " B" };
+        let pair_label = if channels == 1 { "AES 1".to_string() } else { format!("AES {first_channel}/{second_channel}") };
+        let level = pair_settings.level_db.map(|level_decibels| format!("{level_decibels} dBFS")).unwrap_or_else(|| "Off".into());
+        let second_of_pair_words = match pair_settings.ch_b.as_str() {
             "same" => "same as A",
             "cycle" => "cycle",
             "invert" => "Ø 180°",
             "off" => "muted",
-            o => o,
+            other => other,
         };
-        let what = pattern_words(p);
-        let mut info = if p.level_db.is_none() { format!("{what}, level Off") } else { format!("{what} at {level}") };
-        if ch % 2 == 1 {
-            info.push_str(&format!(", channel B {b_words}"));
+        let what = pattern_words(pair_settings);
+        let mut information = if pair_settings.level_db.is_none() { format!("{what}, level Off") } else { format!("{what} at {level}") };
+        if channel_index % 2 == 1 {
+            information.push_str(&format!(", channel B {second_of_pair_words}"));
         }
-        info.push_str(&format!(", line fault {}", fault_words(&p.fault)));
-        chans.push(ChannelDesc {
-            label: format!("{pair}{side}"),
-            track: slug(&format!("{pair}{side} {}", p.pattern)).replace("__", "_"),
-            info,
+        information.push_str(&format!(", line fault {}", fault_words(&pair_settings.fault)));
+        channel_descriptions.push(ChannelDesc {
+            label: format!("{pair_label}{side}"),
+            track: slug(&format!("{pair_label}{side} {}", pair_settings.pattern)).replace("__", "_"),
+            info: information,
             params: format!(
                 "Pattern={}; Level={}; Tone={} Hz; ChB={}; Fault={}",
-                p.pattern, level, p.tone_hz, p.ch_b, p.fault
+                pair_settings.pattern, level, pair_settings.tone_hz, pair_settings.ch_b, pair_settings.fault
             ),
         });
     }
-    let faults: Vec<&str> = pairs.iter().map(|p| p.fault.as_str()).collect();
-    let fault = if faults.iter().all(|f| *f == faults[0]) {
-        faults.first().map(|f| fault_words(f).to_string()).unwrap_or_default()
+    let faults: Vec<&str> = pairs.iter().map(|pair_settings| pair_settings.fault.as_str()).collect();
+    let fault = if faults.iter().all(|pair_fault| *pair_fault == faults[0]) {
+        faults.first().map(|pair_fault| fault_words(pair_fault).to_string()).unwrap_or_default()
     } else {
-        pairs.iter().enumerate().filter(|(_, p)| p.fault != "clean").map(|(i, p)| format!("{} on AES {}/{}", fault_words(&p.fault), 2 * i + 1, 2 * i + 2)).collect::<Vec<_>>().join(", ")
+        pairs.iter().enumerate().filter(|(_, pair_settings)| pair_settings.fault != "clean").map(|(pair_index, pair_settings)| format!("{} on AES {}/{}", fault_words(&pair_settings.fault), 2 * pair_index + 1, 2 * pair_index + 2)).collect::<Vec<_>>().join(", ")
     };
-    FlowDesc { source, fault, channels: chans }
+    FlowDesc { source, fault, channels: channel_descriptions }
 }

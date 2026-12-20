@@ -66,7 +66,7 @@ impl MxlEngine {
     pub(crate) fn ext_ring(&self, flow_id: &str) -> Option<Arc<wbs_mxl::RingMap>> {
         let now = util::now_f64();
         {
-            let mut rings = self.inner.ext_rings.lock().unwrap();
+            let mut rings = self.inner.external_rings.lock().unwrap();
             if let Some(e) = rings.get_mut(flow_id) {
                 if now - e.checked < RING_CHECK_S || e.map.current(&e.dir) {
                     if now - e.checked >= RING_CHECK_S {
@@ -83,7 +83,7 @@ impl MxlEngine {
             return None;
         }
         let map = Arc::new(wbs_mxl::RingMap::open(&f.dir)?);
-        let mut rings = self.inner.ext_rings.lock().unwrap();
+        let mut rings = self.inner.external_rings.lock().unwrap();
         rings.retain(|_, e| now - e.used < RING_IDLE_S);
         rings.insert(flow_id.to_string(), RingEntry { map: map.clone(), dir: f.dir, checked: now, used: now });
         Some(map)
@@ -147,7 +147,7 @@ impl MxlEngine {
 
         self.get_flow_levels(flow_id); // This fills or refreshes the grain cache.
         let (sr, chans) = {
-            let cache = self.inner.ext_cache.lock().unwrap();
+            let cache = self.inner.external_cache.lock().unwrap();
             let e = cache.get(flow_id)?;
             (e.sr, e.chans.clone())
         };
@@ -225,7 +225,7 @@ impl MxlEngine {
         }
 
         let fresh = {
-            let cache = self.inner.ext_cache.lock().unwrap();
+            let cache = self.inner.external_cache.lock().unwrap();
             cache.get(flow_id).map(|e| util::now_f64() - e.at <= 5.0).unwrap_or(false)
         };
         if !fresh {
@@ -274,10 +274,10 @@ impl MxlEngine {
                 nch,
                 chans: Arc::new(chans),
             };
-            self.inner.ext_cache.lock().unwrap().insert(flow_id.to_string(), entry);
+            self.inner.external_cache.lock().unwrap().insert(flow_id.to_string(), entry);
         }
 
-        let cache = self.inner.ext_cache.lock().unwrap();
+        let cache = self.inner.external_cache.lock().unwrap();
         let e = match cache.get(flow_id) {
             Some(e) => e,
             None => return json!({"flow_id": flow_id, "error": "flow not found", "channel_count": 0, "peak_db": [], "rms_db": []}),

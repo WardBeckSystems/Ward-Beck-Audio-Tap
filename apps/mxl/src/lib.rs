@@ -1,29 +1,32 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The MXL application (crate wbs-mxl-app): the engine, its generators and its /api/mxl routes. It is the port of
-//! mxl_engine.py: MXL (EBU DMF) domains and flows in POSIX shared memory.
+//! The MXL (Media eXchange Layer) application (crate wbs-mxl-app): the engine, its generators and its /api/mxl routes. It is the port of
+//! mxl_engine.py: MXL domains and flows (the EBU (European Broadcasting Union) DMF (Dynamic Media Facility)) in
+//! POSIX (Portable Operating System Interface) shared memory.
 //!
 //! Why: the Tap carries all audio through MXL flows. This engine writes the program bus and the generators, scans
 //! all domains, and gives the flows to the router, the meters and the pages. The ring format itself is in the shell
 //! library wbs-mxl (utils/mxl), so that no plugin depends on this application.
 //!
-//! CONTRACT: other modules use the pub items. Keep their signatures. The layout on disk under util::shm_base() must
+//! CONTRACT: other modules use the pub items. Keep their signatures. The layout on disk under wbs_common::shm_base() must
 //! stay byte-identical to the Python (domain_def.json, flow_def.json, 64-byte "MXL1" data header, planar Float32
 //! channels).
 //!
 //! The engine has:
-//! - The domain and flow hierarchy in POSIX shared memory (<shm_base>/<domain>/<flow>/).
+//! - The domain and flow hierarchy in POSIX shared memory (<shared memory base>/<domain>/<flow>/).
 //! - De-interleaved ring buffers for continuous Float32 audio (audio/float32).
-//! - SMPTE 2059-1 (TAI) timestamp indexes in ns.
+//! - SMPTE (Society of Motion Picture and Television Engineers) 2059-1 timestamp indexes in nanoseconds of
+//!   TAI (International Atomic Time).
 //! - Lock-free ring writes, and read-only (PROT_READ) maps for the readers.
 //! - The slices at the ring end (wrappedMultiBufferSlice).
-//! - The live capture from PipeWire / ALSA (parec) into MXL shared memory.
+//! - The live capture from PipeWire / ALSA (Advanced Linux Sound Architecture) (parec) into MXL shared memory.
 //!
 //! This file holds the engine (`MxlEngine`), its flows, its start and stop, and its generators' switches. Other
 //! files:
 //! - workers.rs: the threads of the engine (the capture bridge, the tones, the Bit Spitter, the meters).
 //! - testsignals.rs: the Ward-Beck Test Signals domain and its catalog.
 //! - scan.rs: the scan of all domains, the home domain of each flow, and the external flows.
-//! - readout.rs: the PCM, the levels and the waveform of one flow, for the API.
+//! - readout.rs: the PCM (Pulse-Code Modulation), the levels and the waveform of one flow, for the API (Application
+//!   Programming Interface).
 //! - multichannel.rs, reftones.rs, spitters.rs, arpeggio.rs, shepard.rs, batch.rs: the other generators.
 //! - plugin.rs: the plugin that connects the engine to the Tap host.
 //! - tests.rs: the unit tests.
@@ -38,7 +41,7 @@ pub mod arpeggio;
 pub mod shepard;
 pub mod spitters;
 pub mod batch;
-/// The POD-33's four REFs, each its own flow.
+/// The POD-33's four reference tones, each its own flow.
 pub mod reftones;
 mod graph;
 // The fault folding of the signal map (GET /api/graph).
@@ -80,7 +83,7 @@ use wbs_common::{self as util, PcmChunk};
 struct Inner {
     base: String,
     domain_id: String,
-    flows: Vec<Arc<MxlFlow>>, // master, tone, low tone, bit spitter, REF 2 … 4, then the 8-channel flows
+    flows: Vec<Arc<MxlFlow>>, // master, tone, low tone, bit spitter, reference 2 … 4, then the 8-channel flows
     tone_enabled: AtomicBool,
     bit_enabled: AtomicBool,
     tone_thread: Mutex<Option<JoinHandle<()>>>,
@@ -90,10 +93,10 @@ struct Inner {
     bridge_child: Mutex<Option<Child>>,
     shutdown: AtomicBool,
     active_source: Mutex<String>,
-    lock_fds: Mutex<Vec<File>>,
-    ext_cache: Mutex<HashMap<String, ExtEntry>>,
-    ext_rings: Mutex<HashMap<String, readout::RingEntry>>,
-    ext_flows: Mutex<HashMap<String, (f64, ExtFlow)>>,
+    lock_files: Mutex<Vec<File>>,
+    external_cache: Mutex<HashMap<String, ExtEntry>>,
+    external_rings: Mutex<HashMap<String, readout::RingEntry>>,
+    external_flows: Mutex<HashMap<String, (f64, ExtFlow)>>,
     multi: multichannel::Generators,
 }
 
@@ -114,21 +117,21 @@ pub fn engine() -> &'static MxlEngine {
 
 /// Gives true when the thread in `slot` runs. Why: the engine starts a thread only when none runs.
 fn alive(slot: &Mutex<Option<JoinHandle<()>>>) -> bool {
-    slot.lock().unwrap().as_ref().map(|h| !h.is_finished()).unwrap_or(false)
+    slot.lock().unwrap().as_ref().map(|handle| !handle.is_finished()).unwrap_or(false)
 }
 
 /// Paces a generator: block `k` is due at `k * interval` after `start`. While the Tap sleeps (wbs_common::demand),
 /// it waits until something needs the Tap. Then it starts its clock again, and does not try to catch up.
 ///
 /// Why: the generators write in real time. After a sleep, a fast catch-up would write many blocks at once.
-fn sleep_until(start: &mut Instant, k: &mut u64, interval: f64) {
+fn sleep_until(start: &mut Instant, block_index: &mut u64, interval: f64) {
     if util::demand::wait_awake() {
         *start = Instant::now();
-        *k = 0;
+        *block_index = 0;
         return;
     }
-    let (start, k) = (*start, *k);
-    let target = start + Duration::from_secs_f64(interval * k as f64);
+    let (start, block_index) = (*start, *block_index);
+    let target = start + Duration::from_secs_f64(interval * block_index as f64);
     let now = Instant::now();
     if target > now {
         std::thread::sleep(target - now);
@@ -146,12 +149,12 @@ impl Inner {
         &self.flows[0]
     }
 
-    /// Gives the POD-33 tone flow (REF 1). Why: the tone worker writes it.
+    /// Gives the POD-33 tone flow (reference 1). Why: the tone worker writes it.
     fn tone(&self) -> &Arc<MxlFlow> {
         &self.flows[1]
     }
 
-    /// Gives the POD-33 400 / 100 Hz flow (the router's X67-3). Why: the tone worker writes it with the 1 kHz tone.
+    /// Gives the POD-33 400 / 100 hertz flow (the router's X67-3). Why: the tone worker writes it with the 1 kilohertz tone.
     fn low_tone(&self) -> &Arc<MxlFlow> {
         &self.flows[2]
     }
@@ -166,60 +169,60 @@ impl Inner {
 
 /// Gives the number of channels that the bridge reads from a source: six from the TAP's 5.1 points, else two.
 /// Why: the bridge reads a 5.1 point whole.
-pub fn source_channels(src: &str) -> usize {
-    wbs_plugin::buses::bus_channels(src)
+pub fn source_channels(source: &str) -> usize {
+    wbs_plugin::buses::bus_channels(source)
 }
 
-/// The frequency of the POD-33 low tone flow, in Hz (400 or 100). Why: the router's X67-3 switch sets it.
-static LOW_TONE_HZ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(400);
+/// The frequency of the POD-33 low tone flow, in hertz (400 or 100). Why: the router's X67-3 switch sets it.
+static LOW_TONE_HERTZ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(400);
 
-/// Gives the frequency of the POD-33 low tone flow (400 or 100 Hz, the router's X67-3 switch).
+/// Gives the frequency of the POD-33 low tone flow (400 or 100 hertz, the router's X67-3 switch).
 /// Why: the tone worker and the flow description read it.
-pub fn low_tone_hz() -> u32 {
-    LOW_TONE_HZ.load(Ordering::Relaxed)
+pub fn low_tone_hertz() -> u32 {
+    LOW_TONE_HERTZ.load(Ordering::Relaxed)
 }
 
-/// Sets the low tone frequency. Only 400 and 100 Hz are accepted.
+/// Sets the low tone frequency. Only 400 and 100 hertz are accepted.
 ///
 /// Why: POST /api/mxl/low_tone (the router's X67-3 switch) sets it.
-pub fn set_low_tone_hz(hz: u32) -> Result<u32, String> {
-    if hz != 400 && hz != 100 {
+pub fn set_low_tone_hertz(hertz: u32) -> Result<u32, String> {
+    if hertz != 400 && hertz != 100 {
         return Err("hz must be 400 or 100".into());
     }
-    LOW_TONE_HZ.store(hz, Ordering::Relaxed);
-    Ok(hz)
+    LOW_TONE_HERTZ.store(hertz, Ordering::Relaxed);
+    Ok(hertz)
 }
 
 impl MxlEngine {
-    /// Makes an engine under `shm_base` (Python: MxlEngine(domain_id) with SHM_BASE_DIR). It makes the engine flows
+    /// Makes an engine under `shared_memory_base` (Python: MxlEngine(domain_id) with SHM_BASE_DIR). It makes the engine flows
     /// and publishes the Ward-Beck Test Signals domain.
     ///
     /// Why: `engine()` makes the process engine with it, and the tests make engines in their own folders.
-    pub fn with_base(domain_id: &str, shm_base: &str) -> MxlEngine {
-        // The router's transmitters X67-1 … 4 are 5.1: L R C LFE Ls Rs, with a stereo source on L / R
+    pub fn with_base(domain_id: &str, shared_memory_base: &str) -> MxlEngine {
+        // The router's transmitters X67-1 … 4 are 5.1: L R C LFE (Low-Frequency Effects) Ls Rs, with a stereo source on L / R
         // (user, 2026-12-04: "make them 6-ch"). The ids stay the same for the readers that know them.
-        let mk = |id: &str, label: &str, kind: &str| {
-            Arc::new(MxlFlow::new(shm_base, domain_id, id, label, 48000, 6, 480000, 256, kind))
+        let make_flow = |id: &str, label: &str, kind: &str| {
+            Arc::new(MxlFlow::new(shared_memory_base, domain_id, id, label, 48000, 6, 480000, 256, kind))
         };
         let mut flows = vec![
-            mk("wbs-flow-master-stereo", "Ward-Beck Master Bus (Float32 5.1)", "program"),
-            mk("wbs-flow-ref-tone", "Ward-Beck POD-33 Precision Tone Flow (Float32 5.1)", "generator"),
+            make_flow("wbs-flow-master-stereo", "Ward-Beck Master Bus (Float32 5.1)", "program"),
+            make_flow("wbs-flow-ref-tone", "Ward-Beck POD-33 Precision Tone Flow (Float32 5.1)", "generator"),
             // The router's transmitters in order (X67-1 … 4). The AES67 groups .1 … .4 follow this list.
-            mk("wbs-flow-ref-tone-low", "Ward-Beck POD-33 400 / 100 Hz Tone Flow (Float32 5.1)", "generator"),
-            mk(
+            make_flow("wbs-flow-ref-tone-low", "Ward-Beck POD-33 400 / 100 Hz Tone Flow (Float32 5.1)", "generator"),
+            make_flow(
                 "wbs-flow-bit-spitter",
                 "Ward-Beck M452S Bit Spitter Flow (Float32 5.1)",
                 "generator",
             ),
         ];
-        // The POD-33's REF 2 … 4, each in its own flow (reftones.rs). REF 1 is wbs-flow-ref-tone above.
-        flows.extend((1..reftones::REFS).map(|n| mk(&reftones::flow_id(n), &reftones::label(n), "generator")));
-        flows.extend(multichannel::flows(shm_base, domain_id));
+        // The POD-33's reference tones 2 … 4, each in its own flow (reftones.rs). Reference 1 is wbs-flow-ref-tone above.
+        flows.extend((1..reftones::REFS).map(|tone_index| make_flow(&reftones::flow_id(tone_index), &reftones::label(tone_index), "generator")));
+        flows.extend(multichannel::flows(shared_memory_base, domain_id));
         // the TAP CARD: the 16 outputs of the ALSA card "wbs_tap" (tapcard.rs), last so no index above moves
-        flows.push(Arc::new(MxlFlow::new(shm_base, domain_id, tapcard::FLOW_ID, "TAP CARD 16 (ALSA wbs_tap)", 48000, tapcard::CHANNELS, 480000, 256, "program")));
-        let e = MxlEngine {
+        flows.push(Arc::new(MxlFlow::new(shared_memory_base, domain_id, tapcard::FLOW_ID, "TAP CARD 16 (ALSA wbs_tap)", 48000, tapcard::CHANNELS, 480000, 256, "program")));
+        let made_engine = MxlEngine {
             inner: Arc::new(Inner {
-                base: shm_base.to_string(),
+                base: shared_memory_base.to_string(),
                 domain_id: domain_id.to_string(),
                 flows,
                 tone_enabled: AtomicBool::new(true),
@@ -231,15 +234,15 @@ impl MxlEngine {
                 bridge_child: Mutex::new(None),
                 shutdown: AtomicBool::new(false),
                 active_source: Mutex::new(DEFAULT_SOURCE.to_string()),
-                lock_fds: Mutex::new(Vec::new()),
-                ext_cache: Mutex::new(HashMap::new()),
-                ext_rings: Mutex::new(HashMap::new()),
-                ext_flows: Mutex::new(HashMap::new()),
+                lock_files: Mutex::new(Vec::new()),
+                external_cache: Mutex::new(HashMap::new()),
+                external_rings: Mutex::new(HashMap::new()),
+                external_flows: Mutex::new(HashMap::new()),
                 multi: multichannel::Generators::new(),
             }),
         };
-        e.publish_wbs_test_signals_domain();
-        e
+        made_engine.publish_wbs_test_signals_domain();
+        made_engine
     }
 
     /// Gives the engine's domain id. Why: new flows and the API use it.
@@ -248,7 +251,7 @@ impl MxlEngine {
     }
 
     /// Gives the shared-memory root of this engine. Why: the scans and the other writers use it.
-    pub fn shm_base_dir(&self) -> String {
+    pub fn shared_memory_base_directory(&self) -> String {
         self.inner.base.clone()
     }
 
@@ -262,52 +265,52 @@ impl MxlEngine {
     ///
     /// Why: `start` starts the generators that are on, and the API shows the switches.
     pub fn generators_enabled(&self) -> Vec<(String, bool)> {
-        let mut g = vec![
+        let mut switches = vec![
             ("tone".into(), self.inner.tone_enabled.load(Ordering::Acquire)),
             ("bit_spitter".into(), self.inner.bit_enabled.load(Ordering::Acquire)),
         ];
-        g.extend(multichannel::generators_enabled(&self.inner));
-        g
+        switches.extend(multichannel::generators_enabled(&self.inner));
+        switches
     }
 
-    /// Gives the engine's generators as devices (GET /api/plugins): REF 1 … 4, the 400 / 100 Hz tone, the walking-1s
+    /// Gives the engine's generators as devices (GET /api/plugins): reference tones 1 … 4, the 400 / 100 hertz tone, the walking-1s
     /// Bit Spitter, the two 8-channel generators, then the Bit Spitters, the arpeggio and the batch. It is fast: it
     /// reads flags and thread handles, and makes nothing.
     ///
     /// Why: each plugin lists its instances (Plugin::devices).
     pub fn devices(&self) -> Vec<wbs_plugin::Device> {
-        let i = &self.inner;
-        let tone = i.tone_enabled.load(Ordering::Acquire) && alive(&i.tone_thread);
-        let bit = i.bit_enabled.load(Ordering::Acquire) && alive(&i.bit_thread);
-        let dev = |f: &Arc<MxlFlow>, on: bool, endpoints: Vec<String>| wbs_plugin::Device {
-            id: f.flow_id.trim_start_matches("wbs-flow-").to_string(),
-            label: f.label.clone(),
+        let inner = &self.inner;
+        let tone = inner.tone_enabled.load(Ordering::Acquire) && alive(&inner.tone_thread);
+        let bit = inner.bit_enabled.load(Ordering::Acquire) && alive(&inner.bit_thread);
+        let device_of = |flow: &Arc<MxlFlow>, on: bool, endpoints: Vec<String>| wbs_plugin::Device {
+            id: flow.flow_id.trim_start_matches("wbs-flow-").to_string(),
+            label: flow.label.clone(),
             kind: "generator".into(),
             on,
-            writes: vec![f.flow_id.clone()],
+            writes: vec![flow.flow_id.clone()],
             endpoints,
-            extra: json!({"channels": f.channel_count, "rate": f.sample_rate}),
+            extra: json!({"channels": flow.channel_count, "rate": flow.sample_rate}),
             ..Default::default()
         };
-        // REF 1 is flows[1]. REF 2 … 4 are flows[4 …].
-        let mut v: Vec<wbs_plugin::Device> = (0..reftones::REFS)
-            .filter_map(|n| i.flows.get(if n == 0 { 1 } else { 3 + n }).map(|f| dev(f, tone && reftones::is_on(n), vec![])))
+        // Reference 1 is flows[1]. References 2 … 4 are flows[4 …].
+        let mut devices: Vec<wbs_plugin::Device> = (0..reftones::REFS)
+            .filter_map(|tone_index| inner.flows.get(if tone_index == 0 { 1 } else { 3 + tone_index }).map(|flow| device_of(flow, tone && reftones::is_on(tone_index), vec![])))
             .collect();
-        v.push(dev(i.low_tone(), tone, vec!["/api/mxl/low_tone".into()]));
-        v.push(dev(i.bit_spitter(), bit, vec![]));
-        let first_8ch = 3 + reftones::REFS;
-        v.extend(i.flows.iter().skip(first_8ch).filter(|f| f.flow_id != tapcard::FLOW_ID).enumerate().map(|(k, f)| dev(f, multichannel::running(i, k), vec![])));
-        v.extend(spitters::devices());
-        v.push(arpeggio::device());
-        v.extend(shepard::devices());
-        v.extend(batch::devices());
-        v
+        devices.push(device_of(inner.low_tone(), tone, vec!["/api/mxl/low_tone".into()]));
+        devices.push(device_of(inner.bit_spitter(), bit, vec![]));
+        let first_eight_channel_flow = 3 + reftones::REFS;
+        devices.extend(inner.flows.iter().skip(first_eight_channel_flow).filter(|flow| flow.flow_id != tapcard::FLOW_ID).enumerate().map(|(generator_index, flow)| device_of(flow, multichannel::running(inner, generator_index), vec![])));
+        devices.extend(spitters::devices());
+        devices.push(arpeggio::device());
+        devices.extend(shepard::devices());
+        devices.extend(batch::devices());
+        devices
     }
 
     /// Gives an engine flow, or a live generator or registered flow (spitters::live_flows), by its id. Why: `Locate::flow` and the API find flows with it.
     pub fn flow(&self, flow_id: &str) -> Option<Arc<MxlFlow>> {
-        self.inner.flows.iter().find(|f| f.flow_id == flow_id).cloned()
-            .or_else(|| spitters::live_flows().into_iter().find(|f| f.flow_id == flow_id))
+        self.inner.flows.iter().find(|flow| flow.flow_id == flow_id).cloned()
+            .or_else(|| spitters::live_flows().into_iter().find(|flow| flow.flow_id == flow_id))
     }
 
     /// Gives the master flow. Why: the callers read the program bus.
@@ -315,7 +318,7 @@ impl MxlEngine {
         self.inner.master().clone()
     }
 
-    /// Gives the POD-33 tone flow (REF 1). Why: the callers read the reference tone.
+    /// Gives the POD-33 tone flow (reference 1). Why: the callers read the reference tone.
     pub fn tone_flow(&self) -> Arc<MxlFlow> {
         self.inner.tone().clone()
     }
@@ -329,15 +332,15 @@ impl MxlEngine {
     /// also gives the flows that the other racks write in the home domain (`rack_flow_ids`). Why: the pickers, the
     /// AES67 transmitters and `Locate::flow_ids` list them.
     pub fn flow_ids(&self) -> Vec<String> {
-        let mut v: Vec<String> = self.inner.flows.iter().chain(spitters::live_flows().iter()).map(|f| f.flow_id.clone()).collect();
+        let mut flow_ids: Vec<String> = self.inner.flows.iter().chain(spitters::live_flows().iter()).map(|flow| flow.flow_id.clone()).collect();
         if wbs_plugin::process::rack().is_some() {
             for id in self.rack_flow_ids() {
-                if !v.contains(&id) {
-                    v.push(id);
+                if !flow_ids.contains(&id) {
+                    flow_ids.push(id);
                 }
             }
         }
-        v
+        flow_ids
     }
 
     /// Gives the ids of the Ward-Beck rings in the home domain folder (a folder with ring.header or a listed
@@ -347,15 +350,15 @@ impl MxlEngine {
     /// Why: a flow of another rack (a PL400 player, a fader output) is a flow of the Tap, as in one process
     /// (docs/PROCESSES.md §3). The reads go through `external_flow` (wbs_mxl::ExtFlow::native).
     fn rack_flow_ids(&self) -> Vec<String> {
-        let Some(home) = std::path::Path::new(self.inner.master().flow_dir()).parent().map(|p| p.to_path_buf()) else { return Vec::new() };
-        let Ok(rd) = std::fs::read_dir(home) else { return Vec::new() };
-        let id_of = |d: std::path::PathBuf| -> Option<String> {
-            let def: serde_json::Value = serde_json::from_slice(&std::fs::read(d.join("flow_def.json")).ok()?).ok()?;
-            def["flow_id"].as_str().map(String::from)
+        let Some(home) = std::path::Path::new(self.inner.master().flow_dir()).parent().map(|parent| parent.to_path_buf()) else { return Vec::new() };
+        let Ok(entries) = std::fs::read_dir(home) else { return Vec::new() };
+        let id_of = |folder: std::path::PathBuf| -> Option<String> {
+            let definition: serde_json::Value = serde_json::from_slice(&std::fs::read(folder.join("flow_def.json")).ok()?).ok()?;
+            definition["flow_id"].as_str().map(String::from)
         };
         // A folder with a ring, or with only the flow_def.json of an unborn flow of another process (WBS_RINGS_LISTED):
         // its ring is born at its first read (external_flow asks its writer).
-        let mut ids: Vec<String> = rd.flatten().map(|e| e.path()).filter(|d| d.join("ring.header").exists() || d.join("flow_def.json").exists()).filter_map(id_of).collect();
+        let mut ids: Vec<String> = entries.flatten().map(|entry| entry.path()).filter(|folder| folder.join("ring.header").exists() || folder.join("flow_def.json").exists()).filter_map(id_of).collect();
         ids.sort();
         ids
     }
@@ -368,14 +371,14 @@ impl MxlEngine {
         let inner = &self.inner;
         *inner.active_source.lock().unwrap() = source_device.to_string();
         inner.shutdown.store(false, Ordering::Release);
-        for f in &inner.flows {
-            f.ensure_open();
+        for flow in &inner.flows {
+            flow.ensure_open();
         }
         self.publish_wbs_test_signals_domain();
 
         if !alive(&inner.bridge_thread) {
-            let i = inner.clone();
-            *inner.bridge_thread.lock().unwrap() = Some(wbs_common::spawn_named("mxl-bridge", move || i.edge_bridge_worker()));
+            let inner_for_thread = inner.clone();
+            *inner.bridge_thread.lock().unwrap() = Some(wbs_common::spawn_named("mxl-bridge", move || inner_for_thread.edge_bridge_worker()));
         }
         for (name, on) in self.generators_enabled() {
             if on {
@@ -383,16 +386,16 @@ impl MxlEngine {
             }
         }
         if !alive(&inner.meter_thread) {
-            let i = inner.clone();
-            *inner.meter_thread.lock().unwrap() = Some(wbs_common::spawn_named("mxl-meter", move || i.meter_worker()));
+            let inner_for_thread = inner.clone();
+            *inner.meter_thread.lock().unwrap() = Some(wbs_common::spawn_named("mxl-meter", move || inner_for_thread.meter_worker()));
         }
         spitters::on_engine_start(&inner.base, &inner.domain_id);
-        if let Some(f) = inner.flows.iter().find(|f| f.flow_id == tapcard::FLOW_ID).cloned() {
+        if let Some(flow) = inner.flows.iter().find(|flow| flow.flow_id == tapcard::FLOW_ID).cloned() {
             static CARD: AtomicBool = AtomicBool::new(false);
             if !CARD.swap(true, Ordering::AcqRel) {
-                let i = inner.clone();
+                let inner_for_thread = inner.clone();
                 wbs_common::spawn_named("mxl-tapcard", move || {
-                    i.tap_card_worker(f);
+                    inner_for_thread.tap_card_worker(flow);
                     CARD.store(false, Ordering::Release);
                 });
             }
@@ -405,26 +408,26 @@ impl MxlEngine {
     pub fn stop(&self) {
         let inner = &self.inner;
         inner.shutdown.store(true, Ordering::Release);
-        if let Some(c) = inner.bridge_child.lock().unwrap().as_ref() {
-            terminate(c);
+        if let Some(child) = inner.bridge_child.lock().unwrap().as_ref() {
+            terminate(child);
         }
-        for f in &inner.flows {
-            f.close();
+        for flow in &inner.flows {
+            flow.close();
         }
         spitters::on_engine_stop();
-        release_locks(&mut inner.lock_fds.lock().unwrap());
+        release_locks(&mut inner.lock_files.lock().unwrap());
     }
 
     /// Sets a new source device. The bridge stops its capture and starts again on the new source.
     ///
     /// Why: the user selects the source of the master flow.
     pub fn set_source(&self, source_device: &str) {
-        let mut cur = self.inner.active_source.lock().unwrap();
-        if *cur != source_device {
-            *cur = source_device.to_string();
-            drop(cur);
-            if let Some(c) = self.inner.bridge_child.lock().unwrap().as_ref() {
-                terminate(c);
+        let mut current = self.inner.active_source.lock().unwrap();
+        if *current != source_device {
+            *current = source_device.to_string();
+            drop(current);
+            if let Some(child) = self.inner.bridge_child.lock().unwrap().as_ref() {
+                terminate(child);
             }
         }
     }
@@ -443,13 +446,13 @@ impl MxlEngine {
         if alive(slot) {
             return;
         }
-        let i = inner.clone();
-        let h = if name == "tone" {
-            wbs_common::spawn_named("mxl-tone", move || i.tone_worker())
+        let inner_for_thread = inner.clone();
+        let handle = if name == "tone" {
+            wbs_common::spawn_named("mxl-tone", move || inner_for_thread.tone_worker())
         } else {
-            wbs_common::spawn_named("mxl-bitspitter", move || i.bit_spitter_worker())
+            wbs_common::spawn_named("mxl-bitspitter", move || inner_for_thread.bit_spitter_worker())
         };
-        *slot.lock().unwrap() = Some(h);
+        *slot.lock().unwrap() = Some(handle);
     }
 
     /// Stops every internal ring generator and silences its ring. Gives the ids of the cleared flows.
@@ -460,15 +463,15 @@ impl MxlEngine {
         inner.tone_enabled.store(false, Ordering::Release);
         inner.bit_enabled.store(false, Ordering::Release);
         for slot in [&inner.tone_thread, &inner.bit_thread] {
-            let t0 = Instant::now();
-            while alive(slot) && t0.elapsed() < Duration::from_secs(1) {
+            let waited_since = Instant::now();
+            while alive(slot) && waited_since.elapsed() < Duration::from_secs(1) {
                 std::thread::sleep(Duration::from_millis(2));
             }
         }
         let mut cleared = Vec::new();
-        for f in [inner.tone(), inner.bit_spitter(), inner.low_tone()].into_iter().chain(inner.flows.iter().skip(4).take(reftones::REFS - 1)) {
-            f.clear();
-            cleared.push(f.flow_id.clone());
+        for flow in [inner.tone(), inner.bit_spitter(), inner.low_tone()].into_iter().chain(inner.flows.iter().skip(4).take(reftones::REFS - 1)) {
+            flow.clear();
+            cleared.push(flow.flow_id.clone());
         }
         cleared.extend(multichannel::stop_generators(inner));
         cleared
@@ -481,7 +484,7 @@ impl MxlEngine {
         json!({
             "tai_ns": current_tai_ns(),
             "ntp_sec": f64v(util::now_f64()),
-            "flows": self.inner.flows.iter().chain(spitters::live_flows().iter()).map(|f| f.ring_snapshot(bins)).collect::<Vec<_>>(),
+            "flows": self.inner.flows.iter().chain(spitters::live_flows().iter()).map(|flow| flow.ring_snapshot(bins)).collect::<Vec<_>>(),
         })
     }
 
@@ -489,27 +492,27 @@ impl MxlEngine {
     ///
     /// Why: the MXL status page shows it.
     pub fn get_telemetry(&self) -> Value {
-        let flows_info: Vec<Value> = self
+        let flows_information: Vec<Value> = self
             .inner
             .flows
             .iter()
-            .map(|f| {
-                let h = f.header();
+            .map(|flow| {
+                let header = flow.header();
                 json!({
-                    "flow_id": f.flow_id,
-                    "label": f.label,
+                    "flow_id": flow.flow_id,
+                    "label": flow.label,
                     "media_type": "audio/float32",
-                    "sample_rate": f.sample_rate,
-                    "channel_count": f.channel_count,
-                    "buffer_length": f.buffer_length,
-                    "quantum": f.quantum,
-                    "write_head": h.write_head,
-                    "write_seq": h.write_seq,
-                    "tai_timestamp_ns": h.tai_timestamp_ns,
-                    "overrun_count": h.overrun_count,
-                    "underrun_count": h.underrun_count,
-                    "shm_path": f.flow_dir,
-                    "born": f.is_born(),
+                    "sample_rate": flow.sample_rate,
+                    "channel_count": flow.channel_count,
+                    "buffer_length": flow.buffer_length,
+                    "quantum": flow.quantum,
+                    "write_head": header.write_head,
+                    "write_seq": header.write_seq,
+                    "tai_timestamp_ns": header.tai_timestamp_ns,
+                    "overrun_count": header.overrun_count,
+                    "underrun_count": header.underrun_count,
+                    "shm_path": flow.flow_dir,
+                    "born": flow.is_born(),
                 })
             })
             .collect();
@@ -520,7 +523,7 @@ impl MxlEngine {
             "domain_id": self.inner.domain_id,
             "shm_base_dir": self.inner.base,
             "active_source": self.active_source(),
-            "flows": flows_info,
+            "flows": flows_information,
             "domains": domains,
             "tai_epoch_ns": tai,
             "ntp_sec": f64v(ntp_now),

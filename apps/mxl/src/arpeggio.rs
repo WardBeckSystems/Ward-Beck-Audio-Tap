@@ -76,7 +76,7 @@ fn out_for(base: &str, domain_id: &str) -> &'static Arc<ArpOut> {
 /// Gives the output in the engine's domain. Why: the API uses it.
 fn out() -> &'static Arc<ArpOut> {
     let e = super::engine();
-    out_for(&e.shm_base_dir(), &e.domain_id())
+    out_for(&e.shared_memory_base_directory(), &e.domain_id())
 }
 
 /// Gives the flow, after it is made (None before). Why: the hook of spitters.rs lists it.
