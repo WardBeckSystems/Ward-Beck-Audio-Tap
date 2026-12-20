@@ -82,6 +82,8 @@ fn status_of(g: &Gfx, now: Instant, timer: impl Fn(&str) -> Value) -> Value {
         "cg": {
             "model": MODELS[0], "base": c.base, "online": c.online, "error": c.error, "mode": c.mode,
             "layer": c.layer, "layers": LAYERS, "template": c.template, "field": c.field,
+            // FIELD TEXT: the picked field's text ("" before one is typed), so its parameter has a value on every protocol
+            "value": typed.and_then(|typed_fields| typed_fields.get(&c.field)).map_or("", String::as_str),
             "name": picked.map_or("", |g| g.name.as_str()),
             "fields": picked.map(|g| g.fields.iter().map(|f| json!({"key": f.key, "label": f.label,
                 "value": typed.and_then(|t| t.get(&f.key)).cloned().unwrap_or_default()})).collect::<Vec<_>>()).unwrap_or_default(),

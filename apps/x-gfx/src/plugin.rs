@@ -62,7 +62,7 @@ pub fn params() -> Vec<Param> {
         Param::number(M, "gfx/cg/layer", "X770 CG · LAYER", 1.0, LAYERS as f64, "", 1.0).read(P, "/cg/layer").write(P, r#"{"cg": {"layer": $v}}"#),
         Param::text(M, "gfx/cg/template", "X770 CG · TEMPLATE").read(P, "/cg/template").write(P, r#"{"cg": {"template": $v}}"#),
         Param::text(M, "gfx/cg/field", "X770 CG · FIELD").read(P, "/cg/field").write(P, r#"{"cg": {"field": $v}}"#),
-        Param::text(M, "gfx/cg/value", "X770 CG · FIELD TEXT").write(P, r#"{"cg": {"value": $v}}"#),
+        Param::text(M, "gfx/cg/value", "X770 CG · FIELD TEXT").read(P, "/cg/value").write(P, r#"{"cg": {"value": $v}}"#),
         act("gfx/cg/take", "X770 CG · TAKE", r#"{"cg": {"take": true}}"#).on_air(),
         act("gfx/cg/next", "X770 CG · NEXT", r#"{"cg": {"next": true}}"#).on_air(),
         act("gfx/cg/clear", "X770 CG · CLEAR", r#"{"cg": {"clear": true}}"#).on_air(),

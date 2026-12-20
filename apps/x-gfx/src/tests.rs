@@ -190,6 +190,8 @@ fn settings_are_checked_before_anything_changes() {
     apply(&mut g, &obj(json!({"cg": {"field": "n", "value": "12"}})), now).unwrap();
     assert_eq!(g.cg.layer, 3);
     assert_eq!(g.cg.data(), json!({"n": 12.0, "name": "TONY KUZUB"}));
+    // FIELD TEXT reads back the picked field's text (its parameter's value on every control protocol of the Tap)
+    assert_eq!(crate::status_of(&g, now, |_| Value::Null)["cg"]["value"], "12");
     let a = apply(&mut g, &obj(json!({"cg": {"take": true}, "clock": {"page": 1, "timer": {"chan": "b", "run": true}}})), now).unwrap();
     assert!(a.take && a.clock_page && !a.clear && a.timer == Some(("B".into(), true)));
 }
