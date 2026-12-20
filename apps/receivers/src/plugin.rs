@@ -297,4 +297,35 @@ mod tests {
         assert!(post(json!({"slot": "moip", "preset": "A", "side": "L", "ch": 1, "db": "loud"})).unwrap_err().starts_with("db must"));
         assert!(post(json!({"slot": "moip"})).unwrap_err().starts_with("give"));
     }
+
+    /// The SDP contract (host/tests/sdp_paths.rs): a receiver's path follows the source put on it and taken off it,
+    /// and its AMS-81 fold-down's path follows the selection.
+    #[test]
+    fn the_path_follows_what_is_added_and_taken() {
+        use wbs_plugin::path::Input;
+        let slot = crate::slot_named("rx13").unwrap();
+        let (flow, fold) = (SLOTS[slot].flow_id, SLOTS[slot].fold_flow_id);
+        let words = |h: &wbs_plugin::path::Hop| format!("{:?} {:?}", h.inputs, h.steps);
+        assert_eq!(hop("wbs-not-a-receiver"), None);
+        let empty = hop(flow).unwrap();
+        assert!(empty.inputs.is_empty() && words(&empty).contains("nothing received"), "{}", words(&empty));
+        // an MXL flow added (a point that is not started: the real table, no thread)
+        crate::lock(crate::active())[slot] = Some(crate::TestPoint::new(slot, "mxl", "wbs-test-src", ""));
+        let on = hop(flow).unwrap();
+        assert_eq!(on.inputs, vec![Input::Flow("wbs-test-src".into())], "{}", words(&on));
+        // … swapped for a sound card input
+        crate::lock(crate::active())[slot] = Some(crate::TestPoint::new(slot, "hw", "hw:9,0", "CARD 9"));
+        let hw = hop(flow).unwrap();
+        assert!(matches!(&hw.inputs[..], [Input::Origin(o)] if o.contains("sound card input CARD 9")), "{}", words(&hw));
+        // … and taken
+        assert!(crate::stop_in(slot));
+        assert_eq!(hop(flow).unwrap(), empty, "taken: nothing received again");
+        // the fold-down follows its selection (in memory, not saved)
+        ams81::settings()[slot].select(ams81::Select::Pair(1));
+        let pair = hop(fold).unwrap();
+        assert!(pair.inputs == vec![Input::Flow(flow.into())] && words(&pair).contains("INPUTS 3/4"), "{}", words(&pair));
+        ams81::settings()[slot].select(ams81::Select::LoRo);
+        let loro = hop(fold).unwrap();
+        assert!(words(&loro).contains("Lo/Ro") && loro != pair, "{}", words(&loro));
+    }
 }
