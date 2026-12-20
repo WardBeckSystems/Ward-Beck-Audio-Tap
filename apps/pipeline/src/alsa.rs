@@ -6,7 +6,7 @@
 
 use crate::text::{first_bracket, first_quoted, is_decibels, is_percent, run};
 use serde_json::{json, Value};
-use wbs_pyshim::text::{py_splitlines, py_strip};
+use wbs_pyshim::text::{python_splitlines, python_strip};
 
 /// Reads the ALSA layer: the cards from `aplay -l`, each mixer control from `amixer`, and if a PCM capture device
 /// is there.
@@ -16,8 +16,8 @@ pub fn inspect_alsa() -> Value {
     let mut cards: Vec<Value> = Vec::new();
     let (code, out) = run(&["aplay", "-l"], 2.0);
     if code == 0 {
-        for line in py_splitlines(&out) {
-            let line = py_strip(line);
+        for line in python_splitlines(&out) {
+            let line = python_strip(line);
             if line.starts_with("card ") {
                 cards.push(Value::String(line.to_string()));
             }
@@ -27,7 +27,7 @@ pub fn inspect_alsa() -> Value {
     let mut mixer_controls: Vec<Value> = Vec::new();
     let (code, simple_controls) = run(&["amixer", "scontrols"], 2.0);
     if code == 0 {
-        for line in py_splitlines(&simple_controls) {
+        for line in python_splitlines(&simple_controls) {
             if let Some(control_name) = first_quoted(line) {
                 let (_, control_text) = run(&["amixer", "sget", &control_name], 2.0);
                 let not_available = || "N/A".to_string();

@@ -26,7 +26,7 @@ pub fn shown_age(age_seconds: f64) -> f64 {
 ///
 /// Why: the bins and the API (Application Programming Interface) values must be the same as the values of the Python engine. Why no allocation: every
 /// ring write rounds four bins with it, on the audio threads (docs/ELASTIC-DSP.md R4, Tap #17).
-pub fn py_round(value: f64, digits: usize) -> f64 {
+pub fn python_round(value: f64, digits: usize) -> f64 {
     use std::io::Write;
     if !value.is_finite() {
         return value;
@@ -42,46 +42,46 @@ pub fn py_round(value: f64, digits: usize) -> f64 {
 
 /// Gives the minimum like Python `min(a, b)`: gives `first`, except when `second` < `first`. Why: the NaN cases are then the same as in Python.
 #[doc(hidden)]
-pub fn py_min(first: f64, second: f64) -> f64 {
+pub fn python_minimum(first: f64, second: f64) -> f64 {
     if second < first { second } else { first }
 }
 
 /// Gives the maximum like Python `max(a, b)`: gives `first`, except when `second` > `first`. Why: the NaN cases are then the same as in Python.
 #[doc(hidden)]
-pub fn py_max(first: f64, second: f64) -> f64 {
+pub fn python_maximum(first: f64, second: f64) -> f64 {
     if second > first { second } else { first }
 }
 
 /// Gives the minimum of a slice like Python `min(s)`. The slice must not be empty. Why: the waveform bins use it.
 #[doc(hidden)]
-pub fn seq_min(values: &[f64]) -> f64 {
-    values.iter().skip(1).fold(values[0], |minimum, &value| py_min(minimum, value))
+pub fn sequence_minimum(values: &[f64]) -> f64 {
+    values.iter().skip(1).fold(values[0], |minimum, &value| python_minimum(minimum, value))
 }
 
 /// Gives the maximum of a slice like Python `max(s)`. The slice must not be empty. Why: the waveform bins use it.
 #[doc(hidden)]
-pub fn seq_max(values: &[f64]) -> f64 {
-    values.iter().skip(1).fold(values[0], |maximum, &value| py_max(maximum, value))
+pub fn sequence_maximum(values: &[f64]) -> f64 {
+    values.iter().skip(1).fold(values[0], |maximum, &value| python_maximum(maximum, value))
 }
 
 /// Changes a linear amplitude to dBFS, rounded to 0.01 decibels. Gives −120 at 1e-6 and below.
 ///
 /// Why: the meters of the API show dBFS, the same as the Python lambda in ring_snapshot / get_flow_levels.
 #[doc(hidden)]
-pub fn to_db(level: f64) -> f64 {
-    if level > 1e-6 { py_round(20.0 * level.log10(), 2) } else { -120.0 }
+pub fn to_decibels(level: f64) -> f64 {
+    if level > 1e-6 { python_round(20.0 * level.log10(), 2) } else { -120.0 }
 }
 
 /// Changes an f64 to a JSON number, or to null when it is not finite. Why: JSON has no NaN or infinity.
 #[doc(hidden)]
-pub fn f64v(value: f64) -> Value {
+pub fn json_number(value: f64) -> Value {
     serde_json::Number::from_f64(value).map(Value::Number).unwrap_or(Value::Null)
 }
 
-/// Changes a slice of f64 to a JSON array (see `f64v`). Why: the API sends the bins as arrays.
+/// Changes a slice of f64 to a JSON array (see `json_number`). Why: the API sends the bins as arrays.
 #[doc(hidden)]
-pub fn f64_list(values: &[f64]) -> Value {
-    Value::Array(values.iter().map(|&value| f64v(value)).collect())
+pub fn json_number_list(values: &[f64]) -> Value {
+    Value::Array(values.iter().map(|&value| json_number(value)).collect())
 }
 
 /// Gives the Python truth value of a JSON value. Why: the port keeps the Python `a or b` choices.
@@ -97,12 +97,12 @@ pub fn truthy(value: &Value) -> bool {
     }
 }
 
-pub use wbs_pyshim::json::{py_float_repr, py_json_dumps};
+pub use wbs_pyshim::json::{python_float_repr, python_json_dumps};
 
 /// Writes `value` to `path` as JSON with an indent of 2, the same as Python json.dump. Why: flow_def.json must be the same as the Python file.
 #[doc(hidden)]
 pub fn write_json_file(path: &Path, value: &Value) -> std::io::Result<()> {
-    fs::write(path, py_json_dumps(value, Some(2)))
+    fs::write(path, python_json_dumps(value, Some(2)))
 }
 
 /// Reads a JSON file. Gives None when the file is missing or is not JSON. Why: the scans read flow_def.json files.
@@ -114,7 +114,7 @@ pub fn read_json_file(path: &Path) -> Option<Value> {
 
 /// Gives true when `path` is a folder (Python os.path.isdir). Why: the domain scans use it.
 #[doc(hidden)]
-pub fn is_dir(path: &Path) -> bool {
+pub fn is_folder(path: &Path) -> bool {
     fs::metadata(path).map(|metadata| metadata.is_dir()).unwrap_or(false)
 }
 
@@ -146,7 +146,7 @@ pub fn flow_started_at(flow_folder: &Path) -> Option<f64> {
 
 /// Gives the names in a folder, or none when the folder cannot be read (Python os.listdir). Why: the domain scans use it.
 #[doc(hidden)]
-pub fn list_dir(path: &Path) -> Vec<String> {
+pub fn list_folder(path: &Path) -> Vec<String> {
     match fs::read_dir(path) {
         Ok(entries) => entries.filter_map(|entry| entry.ok()).map(|entry| entry.file_name().to_string_lossy().into_owned()).collect(),
         Err(_) => Vec::new(),
@@ -155,6 +155,6 @@ pub fn list_dir(path: &Path) -> Vec<String> {
 
 /// Changes little-endian bytes to f32 samples. Extra bytes at the end are ignored. Why: the rings hold Float32 LE.
 #[doc(hidden)]
-pub fn bytes_to_f32(raw: &[u8]) -> Vec<f32> {
+pub fn bytes_to_samples(raw: &[u8]) -> Vec<f32> {
     raw.chunks_exact(4).map(|sample_bytes| f32::from_le_bytes([sample_bytes[0], sample_bytes[1], sample_bytes[2], sample_bytes[3]])).collect()
 }

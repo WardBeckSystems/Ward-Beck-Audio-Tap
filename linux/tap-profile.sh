@@ -101,10 +101,10 @@ PY
 }
 
 # Why: one table drives the rules a profile opens, the ones every change removes, and the Tap's binds (tap-ports.tsv,
-# beside this file; TAP_PORTS names another). tap_fw_rules <profile> <snmp true|false>: one rule a line,
+# beside this file; TAP_PORTS names another). tap_firewall_rules <profile> <snmp true|false>: one rule a line,
 # "<udp|tcp|rtp> <port or first-last>", in the order of the table.
 TAP_PORTS=${TAP_PORTS:-$(dirname "${BASH_SOURCE[0]}")/tap-ports.tsv}
-tap_fw_rules() {
+tap_firewall_rules() {
   local profile="$1" snmp="$2" tier protocol port
   [ -r "$TAP_PORTS" ] || { echo "✘ $TAP_PORTS: missing (the table of the firewall)" >&2; return 1; }
   while read -r tier protocol port _; do
@@ -120,7 +120,7 @@ tap_fw_rules() {
 
 # Why: the rules of every profile together: what a profile change, and the uninstaller, take away.
 tap_firewall_all() {
-  tap_fw_rules lab true
+  tap_firewall_rules lab true
 }
 
 # Why: the firewall needs root; sudo without a password, else with one when a person is at the terminal.
@@ -178,7 +178,7 @@ tap_firewall_apply() {
       firewalld:rtp) tap_firewall_run firewall-cmd --permanent --add-rich-rule="rule family=ipv4 destination address=224.0.0.0/4 port port=$port protocol=udp accept" || succeeded="" ;;
       firewalld:*) tap_firewall_run firewall-cmd --permanent --add-port="$port/$protocol" || succeeded="" ;;
     esac
-  done < <(tap_fw_rules "$profile" "$snmp")
+  done < <(tap_firewall_rules "$profile" "$snmp")
   [ "$kind" = firewalld ] && { tap_firewall_run firewall-cmd --reload || succeeded=""; }
   if [ -z "$succeeded" ]; then echo "• Firewall ($kind) not changed (no sudo)"
   elif [ "$profile" = local ]; then echo "✔ Firewall ($kind): nothing open for the Tap (local only)"

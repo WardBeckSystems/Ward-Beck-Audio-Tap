@@ -54,11 +54,11 @@ impl MxlFlow {
             let first_channel = &channels[0][..frame_count];
             let second_channel = &channels.get(1).unwrap_or(&channels[0])[..frame_count];
             let mut bins = self.bins.lock().unwrap();
-            let frames_per_bin = buffer_length as f64 / NUM_BINS as f64;
+            let frames_per_bin = buffer_length as f64 / BIN_COUNT as f64;
             let mut offset = 0usize;
             while offset < frame_count {
                 let position = (head + offset) % buffer_length;
-                let bin_index = ((position as f64 / frames_per_bin) as usize) % NUM_BINS;
+                let bin_index = ((position as f64 / frames_per_bin) as usize) % BIN_COUNT;
                 let bin_end = buffer_length.min(((bin_index + 1) as f64 * frames_per_bin) as usize);
                 let run = (frame_count - offset).min((bin_end as i64 - position as i64).max(1) as usize);
                 let (first_slice, second_slice) = (&first_channel[offset..offset + run], &second_channel[offset..offset + run]);
@@ -69,10 +69,10 @@ impl MxlFlow {
                     bins.second_channel_maximum[bin_index] = 0.0;
                     bins.last_bin = bin_index as i64;
                 }
-                bins.first_channel_minimum[bin_index] = py_round(py_min(bins.first_channel_minimum[bin_index], seq_min(first_slice)), 5);
-                bins.first_channel_maximum[bin_index] = py_round(py_max(bins.first_channel_maximum[bin_index], seq_max(first_slice)), 5);
-                bins.second_channel_minimum[bin_index] = py_round(py_min(bins.second_channel_minimum[bin_index], seq_min(second_slice)), 5);
-                bins.second_channel_maximum[bin_index] = py_round(py_max(bins.second_channel_maximum[bin_index], seq_max(second_slice)), 5);
+                bins.first_channel_minimum[bin_index] = python_round(python_minimum(bins.first_channel_minimum[bin_index], sequence_minimum(first_slice)), 5);
+                bins.first_channel_maximum[bin_index] = python_round(python_maximum(bins.first_channel_maximum[bin_index], sequence_maximum(first_slice)), 5);
+                bins.second_channel_minimum[bin_index] = python_round(python_minimum(bins.second_channel_minimum[bin_index], sequence_minimum(second_slice)), 5);
+                bins.second_channel_maximum[bin_index] = python_round(python_maximum(bins.second_channel_maximum[bin_index], sequence_maximum(second_slice)), 5);
                 offset += run;
             }
         }
@@ -98,8 +98,8 @@ impl MxlFlow {
         if self.channel_count <= 2 {
             return Vec::new();
         }
-        let frames_per_bin = self.buffer_length as f64 / NUM_BINS as f64;
-        let starts: Vec<usize> = (0..NUM_BINS).step_by(step.max(1)).map(|bin_index| (bin_index as f64 * frames_per_bin) as usize).collect();
+        let frames_per_bin = self.buffer_length as f64 / BIN_COUNT as f64;
+        let starts: Vec<usize> = (0..BIN_COUNT).step_by(step.max(1)).map(|bin_index| (bin_index as f64 * frames_per_bin) as usize).collect();
         let window = SNAPSHOT_WINDOW.min(self.buffer_length);
         let maps = self.maps.read().unwrap();
         (2..self.channel_count)
@@ -107,14 +107,14 @@ impl MxlFlow {
                 let (mut minimums, mut maximums) = (Vec::with_capacity(starts.len()), Vec::with_capacity(starts.len()));
                 for &start in &starts {
                     let window_samples: Vec<f64> = self.read_channel(&maps, channel, start, window).into_iter().map(f64::from).collect();
-                    minimums.push(py_round(py_min(0.0, seq_min(&window_samples)), 5));
-                    maximums.push(py_round(py_max(0.0, seq_max(&window_samples)), 5));
+                    minimums.push(python_round(python_minimum(0.0, sequence_minimum(&window_samples)), 5));
+                    maximums.push(python_round(python_maximum(0.0, sequence_maximum(&window_samples)), 5));
                 }
                 json!({
-                    "min": f64_list(&minimums),
-                    "max": f64_list(&maximums),
-                    "peak_db": f64v(to_db(peak.get(channel).copied().unwrap_or(0.0))),
-                    "rms_db": f64v(to_db(rms.get(channel).copied().unwrap_or(0.0))),
+                    "min": json_number_list(&minimums),
+                    "max": json_number_list(&maximums),
+                    "peak_db": json_number(to_decibels(peak.get(channel).copied().unwrap_or(0.0))),
+                    "rms_db": json_number(to_decibels(rms.get(channel).copied().unwrap_or(0.0))),
                 })
             })
             .collect()

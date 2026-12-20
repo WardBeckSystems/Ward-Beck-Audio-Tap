@@ -53,7 +53,7 @@ pub use home::*;
 pub use ids::*;
 pub use multichannel::SNAPSHOT_WINDOW;
 pub use ringmap::RingMap;
-pub use sweep::{sweep_every_from_env, sweep_idle_flows, sweep_idle_from_env, sweep_line, Swept, SWEEP_EVERY, SWEEP_IDLE};
+pub use sweep::{sweep_every_from_environment, sweep_idle_flows, sweep_idle_from_environment, sweep_line, Swept, SWEEP_EVERY, SWEEP_IDLE};
 pub use wake::*;
 
 use memmap2::{Mmap, MmapMut};
@@ -74,9 +74,9 @@ pub const HEADER_MAGIC: u32 = 0x4D58_4C31;
 pub const HEADER_SIZE: usize = 64;
 pub use wbs_common::{current_tai_ns, TAI_OFFSET_SEC};
 /// The number of waveform bins of the 10-second polar visualizer (72 bins/s). Why: the eye draws one segment for each bin.
-pub const NUM_BINS: usize = 720;
+pub const BIN_COUNT: usize = 720;
 /// The folder of the Ward-Beck Test Signals domain. Why: the generators write their flows into it.
-pub const WBS_TEST_SIGNALS_DOMAIN_DIR: &str = "domain-wbs-test-signals";
+pub const WBS_TEST_SIGNALS_DOMAIN_FOLDER: &str = "domain-wbs-test-signals";
 /// The first digits of each Ward-Beck Test Signal UUID (Universally Unique Identifier). Why: `wbs_uuid` starts each UUID with it.
 pub const WBS_UUID_PREFIX: &str = "25030";
 /// The label of the Ward-Beck Test Signals domain. Why: the pages show it.

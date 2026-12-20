@@ -156,14 +156,14 @@ fn dump_into(out: &mut String, value: &Value) {
 }
 
 /// Gives Python json.dumps(value) with the default settings (", " / ": " separators, ensure_ascii).
-/// The implementation is crate::json::py_json_dumps.
+/// The implementation is crate::json::python_json_dumps.
 ///
 /// Why: each JSON answer of the Tap uses it.
 pub fn dumps(value: &Value) -> String {
-    crate::json::py_json_dumps(value, None)
+    crate::json::python_json_dumps(value, None)
 }
 
-/// Gives JSON from an independent reference serializer. Why: the tests cross-check json::py_json_dumps with it.
+/// Gives JSON from an independent reference serializer. Why: the tests cross-check json::python_json_dumps with it.
 #[doc(hidden)]
 pub fn dumps_local(value: &Value) -> String {
     let mut out = String::new();

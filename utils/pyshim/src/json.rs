@@ -7,7 +7,7 @@
 use serde_json::Value;
 
 /// Gives Python repr(float), with NaN and Infinity as json.dumps writes them. Why: json_write writes floats with it.
-pub fn py_float_repr(value: f64) -> String {
+pub fn python_float_repr(value: f64) -> String {
     if value.is_nan() {
         return "NaN".into();
     }
@@ -78,7 +78,7 @@ fn json_string(out: &mut String, text: &str) {
     out.push('"');
 }
 
-/// Writes `value` with the Python separators, and the indent when one is given. Why: py_json_dumps calls it.
+/// Writes `value` with the Python separators, and the indent when one is given. Why: python_json_dumps calls it.
 fn json_write(out: &mut String, value: &Value, indent: Option<usize>, level: usize) {
     match value {
         Value::Null => out.push_str("null"),
@@ -87,7 +87,7 @@ fn json_write(out: &mut String, value: &Value, indent: Option<usize>, level: usi
             if number.is_i64() || number.is_u64() {
                 out.push_str(&number.to_string());
             } else {
-                out.push_str(&py_float_repr(number.as_f64().unwrap_or(0.0)));
+                out.push_str(&python_float_repr(number.as_f64().unwrap_or(0.0)));
             }
         }
         Value::String(text) => json_string(out, text),
@@ -150,7 +150,7 @@ fn json_write(out: &mut String, value: &Value, indent: Option<usize>, level: usi
 
 /// Gives byte-exact Python `json.dumps(value)` (indent None: ", " / ": " separators) or `json.dump(v, f, indent=n)`,
 /// with ensure_ascii escapes and the Python float repr. Why: each JSON text of the Tap is the same as the Python.
-pub fn py_json_dumps(value: &Value, indent: Option<usize>) -> String {
+pub fn python_json_dumps(value: &Value, indent: Option<usize>) -> String {
     let mut out = String::new();
     json_write(&mut out, value, indent, 0);
     out

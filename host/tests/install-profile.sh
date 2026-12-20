@@ -48,7 +48,7 @@ eq "profile changed, snmp + test_mode + site kept" "$(python3 -I -c 'import json
 eq "no tap.json reads as nothing" "$(tap_profile_read "$TEMPORARY_FOLDER/none.json")" ""
 
 echo "firewall table"
-rules() { tap_fw_rules "$1" "$2" | tr '\n' ' ' | sed 's/ $//'; }
+rules() { tap_firewall_rules "$1" "$2" | tr '\n' ' ' | sed 's/ $//'; }
 eq "local opens nothing" "$(rules local true)" ""
 eq "listen: UDP + RTP, no TCP, no SNMP" "$(rules listen true)" "udp 319 udp 320 udp 5353 udp 9875 rtp 5004-65535"
 # full opens every control port that it announces on (Tap #83): RTSP (Real Time Streaming Protocol), Ember+, NMOS
@@ -69,7 +69,7 @@ for source_file in apps/discovery/src/nmos.rs apps/discovery/src/rtsp.rs apps/ae
 done
 for profile in listen local full lab; do
   for snmp in true false; do
-    extra=$(comm -23 <(tap_fw_rules "$profile" "$snmp" | sort) <(tap_firewall_all | sort))
+    extra=$(comm -23 <(tap_firewall_rules "$profile" "$snmp" | sort) <(tap_firewall_all | sort))
     [ -z "$extra" ] || bad "$profile snmp=$snmp has rules the change/uninstall would not remove: $extra"
   done
 done

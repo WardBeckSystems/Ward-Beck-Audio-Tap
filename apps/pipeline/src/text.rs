@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 use wbs_common::run_cmd_full;
-use wbs_pyshim::text::py_strip;
+use wbs_pyshim::text::python_strip;
 
 /// Rounds `value` to `digits` decimals as Python `round(x, n)` does: correct rounding, ties to even on the exact binary value.
 ///
@@ -24,7 +24,7 @@ pub(crate) fn python_round(value: f64, digits: usize) -> f64 {
 /// gives an empty layer, not an error.
 pub(crate) fn run(arguments: &[&str], timeout: f64) -> (i32, String) {
     match run_cmd_full(arguments, Duration::from_secs_f64(timeout)) {
-        Some((out, code)) => (code, py_strip(&out).to_string()),
+        Some((out, code)) => (code, python_strip(&out).to_string()),
         None => (-1, String::new()),
     }
 }

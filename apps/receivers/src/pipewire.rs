@@ -19,7 +19,7 @@ use wbs_pyshim::socket as py;
 /// means "no answer", not "each object is gone".
 fn pipewire_objects() -> Vec<Value> {
     for _ in 0..3 {
-        let objects = wbs_common::parse_pw_dump(&run(&["pw-dump"], 8.0));
+        let objects = wbs_common::parse_pipewire_dump(&run(&["pw-dump"], 8.0));
         if !objects.is_empty() {
             return objects;
         }

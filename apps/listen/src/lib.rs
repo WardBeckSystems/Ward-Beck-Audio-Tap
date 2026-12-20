@@ -35,7 +35,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use wbs_plugin::services::{self, Patchbay};
-use wbs_pyshim::text::{py_splitlines, py_strip};
+use wbs_pyshim::text::{python_splitlines, python_strip};
 
 /// Gives the patchbay service. Why: the picker sets the meter source and the routes through it.
 fn tap() -> &'static dyn Patchbay {
@@ -75,7 +75,7 @@ pub(crate) fn run(command: &[&str], timeout: f64) -> String {
 /// Reads a decimal string as Python `int(text)`: spaces around it, a sign and underscores are accepted.
 /// Why: the process id property of a stream must parse as the Python Tap parsed it.
 fn python_integer(text: &str) -> Option<i64> {
-    let trimmed = py_strip(text);
+    let trimmed = python_strip(text);
     let digits = trimmed.strip_prefix(['+', '-']).unwrap_or(trimmed);
     if digits.is_empty() || digits.starts_with('_') || digits.ends_with('_') || digits.contains("__") {
         return None;
@@ -227,7 +227,7 @@ pub fn enforce() {
         (pick.app.clone(), pick.input.clone())
     };
     let mut sinks: HashMap<String, String> = HashMap::new();
-    for line in py_splitlines(&run(&["pactl", "list", "short", "sinks"], 2.0)) {
+    for line in python_splitlines(&run(&["pactl", "list", "short", "sinks"], 2.0)) {
         let parts: Vec<&str> = line.split('\t').collect();
         if parts.len() >= 2 {
             sinks.insert(parts[0].to_string(), parts[1].to_string());

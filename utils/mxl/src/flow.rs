@@ -236,10 +236,10 @@ impl MxlFlow {
             closed: AtomicBool::new(false),
             born: AtomicBool::new(false),
             bins: Mutex::new(Bins {
-                first_channel_minimum: vec![0.0; NUM_BINS],
-                first_channel_maximum: vec![0.0; NUM_BINS],
-                second_channel_minimum: vec![0.0; NUM_BINS],
-                second_channel_maximum: vec![0.0; NUM_BINS],
+                first_channel_minimum: vec![0.0; BIN_COUNT],
+                first_channel_maximum: vec![0.0; BIN_COUNT],
+                second_channel_minimum: vec![0.0; BIN_COUNT],
+                second_channel_maximum: vec![0.0; BIN_COUNT],
                 last_bin: -1,
             }),
             meter: Mutex::new(Meter { head: 0, peak: vec![0.0; channel_count], rms: vec![0.0; channel_count], phase: 0.0 }),
@@ -662,11 +662,11 @@ impl MxlFlow {
         // newest (about 13.9 milliseconds) ring data at that ring position. An unborn flow keeps no bins (no history).
         if self.is_born() {
             let mut bins = self.bins.lock().unwrap();
-            let frames_per_bin = ring_length as f64 / NUM_BINS as f64;
+            let frames_per_bin = ring_length as f64 / BIN_COUNT as f64;
             let mut frame_index = 0usize;
             while frame_index < frame_count {
                 let position = (head + frame_index) % ring_length;
-                let bin_index = ((position as f64 / frames_per_bin) as usize) % NUM_BINS;
+                let bin_index = ((position as f64 / frames_per_bin) as usize) % BIN_COUNT;
                 let bin_end = ring_length.min(((bin_index + 1) as f64 * frames_per_bin) as usize);
                 let run = (frame_count - frame_index).min((bin_end as i64 - position as i64).max(1) as usize);
                 let first_samples = &first_channel[frame_index..frame_index + run];
@@ -679,13 +679,13 @@ impl MxlFlow {
                     bins.last_bin = bin_index as i64;
                 }
                 bins.first_channel_minimum[bin_index] =
-                    py_round(py_min(bins.first_channel_minimum[bin_index], seq_min(first_samples)), 5);
+                    python_round(python_minimum(bins.first_channel_minimum[bin_index], sequence_minimum(first_samples)), 5);
                 bins.first_channel_maximum[bin_index] =
-                    py_round(py_max(bins.first_channel_maximum[bin_index], seq_max(first_samples)), 5);
+                    python_round(python_maximum(bins.first_channel_maximum[bin_index], sequence_maximum(first_samples)), 5);
                 bins.second_channel_minimum[bin_index] =
-                    py_round(py_min(bins.second_channel_minimum[bin_index], seq_min(second_samples)), 5);
+                    python_round(python_minimum(bins.second_channel_minimum[bin_index], sequence_minimum(second_samples)), 5);
                 bins.second_channel_maximum[bin_index] =
-                    py_round(py_max(bins.second_channel_maximum[bin_index], seq_max(second_samples)), 5);
+                    python_round(python_maximum(bins.second_channel_maximum[bin_index], sequence_maximum(second_samples)), 5);
                 frame_index += run;
             }
         }
@@ -790,11 +790,11 @@ pub fn write_planar(flow: &MxlFlow, channels: &[Vec<f64>]) {
     }
     if flow.is_born() {
         let mut bins = flow.bins.lock().unwrap();
-        let frames_per_bin = ring_length as f64 / NUM_BINS as f64;
+        let frames_per_bin = ring_length as f64 / BIN_COUNT as f64;
         let mut frame_index = 0usize;
         while frame_index < frame_count {
             let position = (head + frame_index) % ring_length;
-            let bin_index = ((position as f64 / frames_per_bin) as usize) % NUM_BINS;
+            let bin_index = ((position as f64 / frames_per_bin) as usize) % BIN_COUNT;
             let bin_end = ring_length.min(((bin_index + 1) as f64 * frames_per_bin) as usize);
             let run = (frame_count - frame_index).min((bin_end as i64 - position as i64).max(1) as usize);
             let first_samples = &channels[0][frame_index..frame_index + run];
@@ -807,13 +807,13 @@ pub fn write_planar(flow: &MxlFlow, channels: &[Vec<f64>]) {
                 bins.last_bin = bin_index as i64;
             }
             bins.first_channel_minimum[bin_index] =
-                py_round(py_min(bins.first_channel_minimum[bin_index], seq_min(first_samples)), 5);
+                python_round(python_minimum(bins.first_channel_minimum[bin_index], sequence_minimum(first_samples)), 5);
             bins.first_channel_maximum[bin_index] =
-                py_round(py_max(bins.first_channel_maximum[bin_index], seq_max(first_samples)), 5);
+                python_round(python_maximum(bins.first_channel_maximum[bin_index], sequence_maximum(first_samples)), 5);
             bins.second_channel_minimum[bin_index] =
-                py_round(py_min(bins.second_channel_minimum[bin_index], seq_min(second_samples)), 5);
+                python_round(python_minimum(bins.second_channel_minimum[bin_index], sequence_minimum(second_samples)), 5);
             bins.second_channel_maximum[bin_index] =
-                py_round(py_max(bins.second_channel_maximum[bin_index], seq_max(second_samples)), 5);
+                python_round(python_maximum(bins.second_channel_maximum[bin_index], sequence_maximum(second_samples)), 5);
             frame_index += run;
         }
     }

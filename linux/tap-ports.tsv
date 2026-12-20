@@ -1,7 +1,7 @@
 # Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 # The ports of each install profile: the one table that both the firewall rules and the binds come from (Tap #83).
 #
-#   - linux/tap-profile.sh (tap_fw_rules) opens a profile's rows in ufw / firewalld; linux/uninstall.sh removes them all.
+#   - linux/tap-profile.sh (tap_firewall_rules) opens a profile's rows in ufw / firewalld; linux/uninstall.sh removes them all.
 #   - utils/common/src/profile.rs (include_str!) reads it: profile::lan(service) is true only in a profile that opens
 #     the row, and each control port binds 0.0.0.0 then, else 127.0.0.1 (profile::bind_ip).
 #   - host/tests/install-profile.sh and install-list.sh check the firewall; cargo test -p wbs-common the binds.

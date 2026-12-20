@@ -483,7 +483,7 @@ impl MxlEngine {
     pub fn get_rings(&self, bins: usize) -> Value {
         json!({
             "tai_ns": current_tai_ns(),
-            "ntp_sec": f64v(util::now_f64()),
+            "ntp_sec": json_number(util::now_f64()),
             "flows": self.inner.flows.iter().chain(spitters::live_flows().iter()).map(|flow| flow.ring_snapshot(bins)).collect::<Vec<_>>(),
         })
     }
@@ -526,8 +526,8 @@ impl MxlEngine {
             "flows": flows_information,
             "domains": domains,
             "tai_epoch_ns": tai,
-            "ntp_sec": f64v(ntp_now),
-            "second_of_10": f64v(py_round(ntp_now % 10.0, 4)),
+            "ntp_sec": json_number(ntp_now),
+            "second_of_10": json_number(python_round(ntp_now % 10.0, 4)),
             "buffer_duration_sec": 10.0,
         })
     }

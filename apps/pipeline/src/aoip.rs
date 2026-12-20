@@ -8,7 +8,7 @@ use crate::text::run;
 use serde_json::{json, Value};
 use std::sync::Mutex;
 use wbs_common::now_f64;
-use wbs_pyshim::text::{py_splitlines, py_strip};
+use wbs_pyshim::text::{python_splitlines, python_strip};
 
 /// The last AoIP report and the time (s) when it was made.
 ///
@@ -75,10 +75,10 @@ impl AvahiRecord {
 /// Why: `browse` uses it. The parse is a separate function so that a test can check it.
 pub(crate) fn parse_avahi(out: &str) -> Vec<(Vec<String>, i64)> {
     let mut records = Vec::new();
-    for line in py_splitlines(out) {
+    for line in python_splitlines(out) {
         let parts: Vec<String> = line.split(';').map(str::to_string).collect();
         if parts.len() >= 9 && parts[0] == "=" {
-            if let Ok(port) = py_strip(&parts[8]).parse::<i64>() {
+            if let Ok(port) = python_strip(&parts[8]).parse::<i64>() {
                 records.push((parts, port));
             }
         }

@@ -46,18 +46,18 @@ pub struct Swept {
 
 /// Gives the idle time of WBS_MXL_SWEEP_HOURS (24 by default), or None when it is 0 (the sweep is off).
 /// Why: an operator can measure the sweep with a shorter time, or turn it off.
-pub fn sweep_idle_from_env() -> Option<Duration> {
+pub fn sweep_idle_from_environment() -> Option<Duration> {
     let hours = std::env::var("WBS_MXL_SWEEP_HOURS").ok().and_then(|value| value.trim().parse::<f64>().ok()).unwrap_or(24.0);
     (hours.is_finite() && hours > 0.0).then(|| Duration::from_secs_f64(hours * 3600.0))
 }
 
 /// Gives the time between two sweeps: WBS_MXL_SWEEP_EVERY_S seconds (at least 1), or SWEEP_EVERY (an hour) when it
 /// is not set or not a number. Why: a test Tap measures the sweep in minutes, not in hours.
-pub fn sweep_every_from_env() -> Duration {
+pub fn sweep_every_from_environment() -> Duration {
     every_from_text(std::env::var("WBS_MXL_SWEEP_EVERY_S").ok().as_deref())
 }
 
-/// The parse of sweep_every_from_env. Why: the test reads it without setting the process's environment.
+/// The parse of sweep_every_from_environment. Why: the test reads it without setting the process's environment.
 fn every_from_text(value: Option<&str>) -> Duration {
     value.and_then(|value| value.trim().parse::<f64>().ok())
         .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
@@ -391,7 +391,7 @@ mod tests {
     fn the_environment_sets_or_stops_the_sweep() {
         // Not set in the test run: one day.
         if std::env::var("WBS_MXL_SWEEP_HOURS").is_err() {
-            assert_eq!(sweep_idle_from_env(), Some(SWEEP_IDLE));
+            assert_eq!(sweep_idle_from_environment(), Some(SWEEP_IDLE));
         }
         assert_eq!(every_from_text(None), SWEEP_EVERY);
         assert_eq!(every_from_text(Some("60")), Duration::from_secs(60));

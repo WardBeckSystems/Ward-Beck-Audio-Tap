@@ -161,7 +161,7 @@ impl ExtFlow {
                     if !ok {
                         raw.iter_mut().for_each(|byte| *byte = 0);
                     }
-                    out.extend(bytes_to_f32(&raw));
+                    out.extend(bytes_to_samples(&raw));
                     left -= take;
                     position = 0;
                 }

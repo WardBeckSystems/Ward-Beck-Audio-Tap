@@ -39,7 +39,7 @@ use wbs_common::{now_f64, shm_base};
 /// The Python-compatible string helpers (they are in wbs_pyshim::text).
 ///
 /// Why: this crate gave them before they moved to wbs_pyshim. The re-export keeps the public API.
-pub use wbs_pyshim::text::{py_is_space, py_splitlines, py_strip};
+pub use wbs_pyshim::text::{python_is_space, python_splitlines, python_strip};
 
 /// Gives the layer-3 telemetry when no MXL engine runs: the domain folders under the MXL root.
 ///
@@ -109,8 +109,8 @@ mod tests {
 
     #[test]
     fn splitlines_like_python() {
-        assert_eq!(py_splitlines("a\r\nb\rc\n"), vec!["a", "b", "c"]);
-        assert_eq!(py_splitlines(""), Vec::<&str>::new());
+        assert_eq!(python_splitlines("a\r\nb\rc\n"), vec!["a", "b", "c"]);
+        assert_eq!(python_splitlines(""), Vec::<&str>::new());
     }
 
     /// Prints the live JSON (JavaScript Object Notation), to compare with the Python daemon: cargo test --lib -- --ignored --nocapture

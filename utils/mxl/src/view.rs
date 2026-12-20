@@ -20,18 +20,18 @@ impl MxlFlow {
             "sample_rate": self.sample_rate,
             "channel_count": self.channel_count,
             "buffer_length": self.buffer_length,
-            "duration_sec": f64v(self.buffer_length as f64 / self.sample_rate as f64),
+            "duration_sec": json_number(self.buffer_length as f64 / self.sample_rate as f64),
             "write_head": header.write_head,
             "write_seq": header.write_seq,
             "tai_timestamp_ns": tai_now,
-            "ntp_sec": f64v(ntp_seconds),
-            "second_of_10": f64v(py_round(ntp_seconds % 10.0, 4)),
-            "head_sec": f64v(py_round(header.write_head as f64 / self.sample_rate as f64, 4)),
-            "bins": NUM_BINS,
-            "ch0_min": f64_list(&bins.first_channel_minimum),
-            "ch0_max": f64_list(&bins.first_channel_maximum),
-            "ch1_min": f64_list(&bins.second_channel_minimum),
-            "ch1_max": f64_list(&bins.second_channel_maximum),
+            "ntp_sec": json_number(ntp_seconds),
+            "second_of_10": json_number(python_round(ntp_seconds % 10.0, 4)),
+            "head_sec": json_number(python_round(header.write_head as f64 / self.sample_rate as f64, 4)),
+            "bins": BIN_COUNT,
+            "ch0_min": json_number_list(&bins.first_channel_minimum),
+            "ch0_max": json_number_list(&bins.first_channel_maximum),
+            "ch1_min": json_number_list(&bins.second_channel_minimum),
+            "ch1_max": json_number_list(&bins.second_channel_maximum),
         })
     }
 
@@ -70,12 +70,12 @@ impl MxlFlow {
             let mut square_sum = 0.0f64;
             for &sample in &samples {
                 let sample = sample as f64;
-                peak = py_max(peak, sample.abs());
+                peak = python_maximum(peak, sample.abs());
                 square_sum += sample * sample;
             }
             let rms = (square_sum / available as f64).sqrt();
             // Peak: instant attack, approximately 1.5 s fall. RMS: approximately 300 milliseconds ballistics.
-            meter.peak[channel] = py_max(peak, meter.peak[channel] * 0.92);
+            meter.peak[channel] = python_maximum(peak, meter.peak[channel] * 0.92);
             meter.rms[channel] += (rms - meter.rms[channel]) * 0.35;
         }
         if let [left, right] = &pair[..] {
@@ -104,15 +104,15 @@ impl MxlFlow {
     ///
     /// Why: the radial view of a flow draws what is in the ring, not a model of it.
     pub fn ring_snapshot(&self, bins: usize) -> Value {
-        let step = (NUM_BINS / bins.max(1)).max(1);
+        let step = (BIN_COUNT / bins.max(1)).max(1);
         let down = |minimums: &[f64], maximums: &[f64]| {
             let mut lows = Vec::new();
             let mut highs = Vec::new();
             let mut bin = 0;
-            while bin < NUM_BINS {
-                let end = (bin + step).min(NUM_BINS);
-                lows.push(seq_min(&minimums[bin..end]));
-                highs.push(seq_max(&maximums[bin..end]));
+            while bin < BIN_COUNT {
+                let end = (bin + step).min(BIN_COUNT);
+                lows.push(sequence_minimum(&minimums[bin..end]));
+                highs.push(sequence_maximum(&maximums[bin..end]));
                 bin += step;
             }
             (lows, highs)
@@ -127,10 +127,10 @@ impl MxlFlow {
         for (channel, (minimums, maximums)) in pairs.iter().enumerate().take(self.channel_count) {
             let (lows, highs) = down(minimums, maximums);
             channels.push(json!({
-                "min": f64_list(&lows),
-                "max": f64_list(&highs),
-                "peak_db": f64v(to_db(peak[channel])),
-                "rms_db": f64v(to_db(rms[channel])),
+                "min": json_number_list(&lows),
+                "max": json_number_list(&highs),
+                "peak_db": json_number(to_decibels(peak[channel])),
+                "rms_db": json_number(to_decibels(rms[channel])),
             }));
         }
         channels.extend(self.extra_channel_snapshots(step, &peak, &rms));
@@ -143,7 +143,7 @@ impl MxlFlow {
             "buffer_length": self.buffer_length,
             "write_head": self.write_head(),
             "meter_head": meter_head,
-            "phase": if self.channel_count == 2 { f64v(py_round(phase, 3)) } else { Value::Null },
+            "phase": if self.channel_count == 2 { json_number(python_round(phase, 3)) } else { Value::Null },
             "write_seq": self.write_seq(),
             "born": self.is_born(),
             "channels": channels,
@@ -166,7 +166,7 @@ impl MxlFlow {
             let maps = self.maps.read().unwrap();
             (self.read_channel(&maps, 0, tail, count), self.read_channel(&maps, 1, tail, count))
         };
-        let to_list = |samples: &[f32]| Value::Array(samples.iter().map(|&sample| f64v(sample as f64)).collect());
+        let to_list = |samples: &[f32]| Value::Array(samples.iter().map(|&sample| json_number(sample as f64)).collect());
         json!({
             "flow_id": self.flow_id,
             "sample_rate": self.sample_rate,
@@ -177,7 +177,7 @@ impl MxlFlow {
             "tail_index": tail,
             "requested_count": count,
             "lead_frames": lead_frames,
-            "lead_ms": f64v(py_round((lead_frames as f64 / self.sample_rate as f64) * 1000.0, 2)),
+            "lead_ms": json_number(python_round((lead_frames as f64 / self.sample_rate as f64) * 1000.0, 2)),
             "is_wrapped": is_wrapped,
             "slice1": {"start": tail, "length": first_slice_length},
             "slice2": if is_wrapped { json!({"start": 0, "length": second_slice_length}) } else { Value::Null },

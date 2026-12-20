@@ -33,6 +33,10 @@ pub struct ClockedWriter {
 /// 11.4 million clock corrections on wbs-network-ams81 in 13 h, and 598 jumps of the intercom in 8 h (Tap #62).
 pub const HOLD_MILLISECONDS: u64 = 40;
 
+/// The old name of `HOLD_MILLISECONDS`, kept while the Faders module (another repository) still reads it.
+#[doc(hidden)]
+pub const HOLD_MS: u64 = HOLD_MILLISECONDS;
+
 /// A burst writer further than this from "now" (in milliseconds) drops or repeats one sample each `SLEW_EVERY_MILLISECONDS`.
 ///
 /// Why: the sender's clock is not this computer's clock; a cursor that follows the sender drifts away from "now"

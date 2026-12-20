@@ -106,15 +106,15 @@ fn test_signal_synthesis() {
     for signal_type in ["sine_1000", "sine_400", "sine_100", "silence", "pink_noise", "sweep", "bitbuddy", "master", "demarc"] {
         let buffer = synthesize_test_signal_buffer(signal_type, frame_count, 48000);
         assert_eq!(buffer.len(), 155_648, "{}", signal_type);
-        let floats = bytes_to_f32(&buffer);
+        let floats = bytes_to_samples(&buffer);
         // Interleaved stereo, with the two channels identical.
         assert!(floats.chunks(2).all(|pair| pair[0].to_bits() == pair[1].to_bits()), "{}", signal_type);
         assert!(floats.iter().all(|sample| sample.abs() <= 0.1 + 1e-6), "{}", signal_type);
     }
-    let samples = bytes_to_f32(&synthesize_test_signal_buffer("sine_1000", 64, 48000));
+    let samples = bytes_to_samples(&synthesize_test_signal_buffer("sine_1000", 64, 48000));
     assert_eq!(samples[0], 0.0);
     assert_eq!(samples[2], (0.1 * (2.0 * std::f64::consts::PI * 1000.0 / 48000.0).sin()) as f32);
-    let bit_buddy_samples = bytes_to_f32(&synthesize_test_signal_buffer("bitbuddy", 4, 48000));
+    let bit_buddy_samples = bytes_to_samples(&synthesize_test_signal_buffer("bitbuddy", 4, 48000));
     // LFSR (linear-feedback shift register) 0x7ACE: bit 0 XOR bit 1 = 0 XOR 1 = 1 -> plus the amplitude.
     assert_eq!(bit_buddy_samples[0], 0.1f32);
     // It is the same as the grain that Python wrote on this host, when that grain is there.
@@ -136,20 +136,20 @@ fn test_signal_synthesis() {
 /// the Python answers.
 #[test]
 fn python_formatting() {
-    assert_eq!(py_float_repr(0.0), "0.0");
-    assert_eq!(py_float_repr(-0.0), "-0.0");
-    assert_eq!(py_float_repr(10.0), "10.0");
-    assert_eq!(py_float_repr(1e-5), "1e-05");
-    assert_eq!(py_float_repr(0.0001), "0.0001");
-    assert_eq!(py_float_repr(1e16), "1e+16");
-    assert_eq!(py_float_repr(1795398043.5198543), "1795398043.5198543");
-    assert_eq!(py_float_repr(-0.10902614146471024), "-0.10902614146471024");
-    assert_eq!(py_round(0.125, 2), 0.12);
-    assert_eq!(py_round(-0.00001, 4).to_bits(), (-0.0f64).to_bits());
-    assert_eq!(py_round(2.6453333, 4), 2.6453);
+    assert_eq!(python_float_repr(0.0), "0.0");
+    assert_eq!(python_float_repr(-0.0), "-0.0");
+    assert_eq!(python_float_repr(10.0), "10.0");
+    assert_eq!(python_float_repr(1e-5), "1e-05");
+    assert_eq!(python_float_repr(0.0001), "0.0001");
+    assert_eq!(python_float_repr(1e16), "1e+16");
+    assert_eq!(python_float_repr(1795398043.5198543), "1795398043.5198543");
+    assert_eq!(python_float_repr(-0.10902614146471024), "-0.10902614146471024");
+    assert_eq!(python_round(0.125, 2), 0.12);
+    assert_eq!(python_round(-0.00001, 4).to_bits(), (-0.0f64).to_bits());
+    assert_eq!(python_round(2.6453333, 4), 2.6453);
     let value = json!({"a": [1, 2.5, "x\u{b7}"], "b": {}, "c": []});
-    assert_eq!(py_json_dumps(&value, None), "{\"a\": [1, 2.5, \"x\\u00b7\"], \"b\": {}, \"c\": []}");
-    assert_eq!(py_json_dumps(&json!({"k": [1]}), Some(2)), "{\n  \"k\": [\n    1\n  ]\n}");
+    assert_eq!(python_json_dumps(&value, None), "{\"a\": [1, 2.5, \"x\\u00b7\"], \"b\": {}, \"c\": []}");
+    assert_eq!(python_json_dumps(&json!({"k": [1]}), Some(2)), "{\n  \"k\": [\n    1\n  ]\n}");
 }
 
 /// Checks the ring writes, the reads at the ring end, the slices, the bins and the meters of a flow. Why: all readers use them.
@@ -195,7 +195,7 @@ fn flow_ring_bins_and_slices() {
     assert_eq!(waveform["bins"], 720);
     assert_eq!(waveform["duration_sec"].as_f64(), Some(0.1));
     let first_channel_maxima = waveform["ch0_max"].as_array().unwrap();
-    assert_eq!(first_channel_maxima[0].as_f64(), Some(py_round(806.0 / 8000.0, 5)));
+    assert_eq!(first_channel_maxima[0].as_f64(), Some(python_round(806.0 / 8000.0, 5)));
     assert_eq!(waveform["ch1_max"][0].as_f64(), Some(0.0));
 
     // The meter reader integrates the newest window.
@@ -218,11 +218,11 @@ fn engine_publish_and_pcm_cursor() {
     fs::create_dir_all(format!("{}/domain_1", base)).unwrap();
     fs::write(format!("{}/domain_1/domain_def.json", base), "{\"id\":\"x-id\",\"label\":\"exercise-4\"}").unwrap();
     let test_engine = MxlEngine::with_base("domain-wbs-dmf-01", &base);
-    let domain_folder = format!("{}/{}", base, WBS_TEST_SIGNALS_DOMAIN_DIR);
+    let domain_folder = format!("{}/{}", base, WBS_TEST_SIGNALS_DOMAIN_FOLDER);
     assert_eq!(fs::read_to_string(format!("{}/options.json", domain_folder)).unwrap(),
                "{\n  \"urn:x-mxl:option:history_duration/v1.0\": 405333333\n}");
     let uuid1 = &test_signals_catalog()[0].uuid;
-    for folder in [domain_folder.clone(), format!("{}/domain_1", base), format!("{}/domain_1/{}", base, WBS_TEST_SIGNALS_DOMAIN_DIR)] {
+    for folder in [domain_folder.clone(), format!("{}/domain_1", base), format!("{}/domain_1/{}", base, WBS_TEST_SIGNALS_DOMAIN_FOLDER)] {
         let flow_folder = format!("{}/{}.mxl-flow", folder, uuid1);
         assert_eq!(fs::metadata(format!("{}/data", flow_folder)).unwrap().len(), 2064);
         assert_eq!(fs::metadata(format!("{}/channels", flow_folder)).unwrap().len(), 155_648);
@@ -231,7 +231,7 @@ fn engine_publish_and_pcm_cursor() {
     assert_eq!(cbc["domain_id"], "x-id");
 
     // A CBC container (MXL root = domain_1) that writes into the nested test-signals domain.
-    let clip = format!("{}/domain_1/{}/d72362ef-aec9-5b0f-a18d-91210871703d.mxl-flow", base, WBS_TEST_SIGNALS_DOMAIN_DIR);
+    let clip = format!("{}/domain_1/{}/d72362ef-aec9-5b0f-a18d-91210871703d.mxl-flow", base, WBS_TEST_SIGNALS_DOMAIN_FOLDER);
     fs::create_dir_all(&clip).unwrap();
     fs::write(format!("{}/flow_def.json", clip),
               "{\"id\":\"d72362ef-aec9-5b0f-a18d-91210871703d\",\"label\":\"clip-player-audio\",\"format\":\"urn:x-nmos:format:audio\",\"channel_count\":1}").unwrap();
@@ -310,8 +310,8 @@ fn live_engine() {
     let live = engine();
     live.start("wbs_meter_tap.monitor");
     std::thread::sleep(Duration::from_secs(2));
-    println!("{}", py_json_dumps(&live.get_rings(4), None));
-    println!("{}", py_json_dumps(&live.get_flow_levels("wbs-flow-ref-tone"), None));
+    println!("{}", python_json_dumps(&live.get_rings(4), None));
+    println!("{}", python_json_dumps(&live.get_flow_levels("wbs-flow-ref-tone"), None));
     live.stop();
     std::thread::sleep(Duration::from_millis(700));
 }

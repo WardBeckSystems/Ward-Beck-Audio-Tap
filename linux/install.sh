@@ -175,7 +175,7 @@ for browser_folder in /etc/opt/chrome /etc/chromium /etc/chromium-browser /etc/b
 done
 list_add browsers yes "browser policy: the Ward-Beck sites may reach the Tap on this computer (sudo, ward-beck-audio-tap.json in ${BROWSER_POLICY_FOLDERS[*]})"
 FIREWALL_KIND=$(tap_firewall_kind)
-FIREWALL_RULES=$(tap_fw_rules "$PROFILE" false | sed 's/^rtp /udp multicast /' | paste -sd, - | sed 's/,/, /g')
+FIREWALL_RULES=$(tap_firewall_rules "$PROFILE" false | sed 's/^rtp /udp multicast /' | paste -sd, - | sed 's/,/, /g')
 case "$PROFILE" in full|lab) FIREWALL_RULES="$FIREWALL_RULES, udp 161 with SNMP" ;; esac
 if [ "$FIREWALL_KIND" != none ]; then
   list_add firewall yes "firewall rules of the $PROFILE profile (sudo $FIREWALL_KIND): ${FIREWALL_RULES:-none open, the rules of other profiles removed}"

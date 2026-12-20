@@ -51,7 +51,7 @@ pub mod tap_page;
 pub use clock::{current_tai_ns, now_f64, TAI_OFFSET_SEC};
 pub use command::{run_cmd, run_cmd_full, which};
 pub use lock::{state_lock, ReentrantLock, ReentrantLockGuard};
-pub use pwdump::parse_pw_dump;
+pub use pwdump::parse_pipewire_dump;
 pub use request::pct_decode;
 pub use thread::spawn_named;
 

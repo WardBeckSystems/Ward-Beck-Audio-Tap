@@ -147,7 +147,7 @@ mod tests {
     use crate::profile::table;
     use std::collections::BTreeSet;
 
-    /// The control ports of the Tap and the service each module asks for (the issue'service list, and SNMP).
+    /// The control ports of the Tap and the service each module asks for (the issue's list, and SNMP).
     const CONTROL: [(&str, &str, &str); 10] = [
         ("ember", "tcp", "9000"),
         ("rtsp-aes67", "tcp", "9010"),
@@ -194,14 +194,14 @@ mod tests {
                 assert_eq!(lan_rule(service, &profile_gates, profile_gates.announce), want, "{profile:?} {service}");
             }
         }
-        // a dry run (announce off) keeps a full Tap'service control ports on 127.0.0.1; local with announce forced: still
+        // a dry run (announce off) keeps a full Tap's control ports on 127.0.0.1; local with announce forced: still
         let full = table(Profile::Full);
         assert!(!lan_rule("ember", &full, false));
         assert!(!lan_rule("ember", &table(Profile::Local), true));
         assert!(!lan_rule("no-such-service", &full, true));
     }
 
-    /// The installer'service firewall (linux/tap-profile.script tap_fw_rules) opens exactly `opened` for each profile.
+    /// The installer's firewall (linux/tap-profile.sh tap_firewall_rules) opens exactly `opened` for each profile.
     #[cfg(unix)]
     #[test]
     fn the_installer_opens_what_the_binds_follow() {
@@ -209,7 +209,7 @@ mod tests {
         for profile in Profile::ALL {
             for snmp in [true, false] {
                 let out = std::process::Command::new("bash")
-                    .args(["-c", &format!(". '{script}' && tap_fw_rules {} {snmp}", profile.name())])
+                    .args(["-c", &format!(". '{script}' && tap_firewall_rules {} {snmp}", profile.name())])
                     .output()
                     .expect("bash");
                 assert!(out.status.success(), "{profile:?}: {}", String::from_utf8_lossy(&out.stderr));

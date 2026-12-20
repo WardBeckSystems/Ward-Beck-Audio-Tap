@@ -201,8 +201,8 @@ impl MxlEngine {
                 "flow_id": flow_id,
                 "label": flow.label,
                 "channel_count": flow.channel_count,
-                "peak_db": peak.iter().map(|&value| f64v(to_db(value))).collect::<Vec<_>>(),
-                "rms_db": rms.iter().map(|&value| f64v(to_db(value))).collect::<Vec<_>>(),
+                "peak_db": peak.iter().map(|&value| json_number(to_decibels(value))).collect::<Vec<_>>(),
+                "rms_db": rms.iter().map(|&value| json_number(to_decibels(value))).collect::<Vec<_>>(),
             });
         }
 
@@ -219,8 +219,8 @@ impl MxlEngine {
                 "flow_id": flow_id,
                 "label": label,
                 "channel_count": ring_map.channel_count,
-                "peak_db": peak.iter().map(|&value| f64v(to_db(value))).collect::<Vec<_>>(),
-                "rms_db": rms.iter().map(|&value| f64v(to_db(value))).collect::<Vec<_>>(),
+                "peak_db": peak.iter().map(|&value| json_number(to_decibels(value))).collect::<Vec<_>>(),
+                "rms_db": rms.iter().map(|&value| json_number(to_decibels(value))).collect::<Vec<_>>(),
             });
         }
 
@@ -258,7 +258,7 @@ impl MxlEngine {
                 if is_file(&path) {
                     if let Ok(raw) = fs::read(&path) {
                         if raw.len() % 4 == 0 {
-                            let floats = bytes_to_f32(&raw);
+                            let floats = bytes_to_samples(&raw);
                             let frames_per_channel = floats.len() / channel_count;
                             channels = (0..channel_count).map(|channel_index| floats[channel_index * frames_per_channel..(channel_index + 1) * frames_per_channel].to_vec()).collect();
                         }
@@ -288,8 +288,8 @@ impl MxlEngine {
             let frames_per_channel = channel.len();
             let window = frames_per_channel.min((entry.sample_rate / 10) as usize);
             if frames_per_channel == 0 || window == 0 {
-                peaks.push(f64v(-120.0));
-                rms_values.push(f64v(-120.0));
+                peaks.push(json_number(-120.0));
+                rms_values.push(json_number(-120.0));
                 continue;
             }
             // The MXL media time is TAI (International Atomic Time) (index = TAI × rate, as clock_position and libmxl
@@ -299,11 +299,11 @@ impl MxlEngine {
             let mut sum_of_squares = 0.0f64;
             for offset in 0..window {
                 let value = channel[(start + offset) % frames_per_channel] as f64;
-                peak = py_max(peak, value.abs());
+                peak = python_maximum(peak, value.abs());
                 sum_of_squares += value * value;
             }
-            peaks.push(f64v(to_db(peak)));
-            rms_values.push(f64v(to_db((sum_of_squares / window as f64).sqrt())));
+            peaks.push(json_number(to_decibels(peak)));
+            rms_values.push(json_number(to_decibels((sum_of_squares / window as f64).sqrt())));
         }
         json!({
             "flow_id": flow_id,
@@ -320,7 +320,7 @@ impl MxlEngine {
     pub fn get_external_flow_waveform(&self, flow_id: &str) -> Value {
         let tai_now = current_tai_ns();
         let wall_seconds = util::now_f64();
-        let bins = NUM_BINS;
+        let bins = BIN_COUNT;
         let mut first_channel_minimum = vec![0.0f64; bins];
         let mut first_channel_maximum = vec![0.0f64; bins];
         let mut second_channel_minimum = vec![0.0f64; bins];
@@ -336,7 +336,7 @@ impl MxlEngine {
                 if is_file(&channels_file) {
                     if let Ok(raw) = fs::read(&channels_file) {
                         if raw.len() % 4 == 0 {
-                            let floats: Vec<f64> = bytes_to_f32(&raw).into_iter().map(|value| value as f64).collect();
+                            let floats: Vec<f64> = bytes_to_samples(&raw).into_iter().map(|value| value as f64).collect();
                             let frames_per_channel = floats.len() / 2;
                             buffer_length = if frames_per_channel > 0 { frames_per_channel } else { TEST_SIGNAL_FRAMES };
                             let first_channel = &floats[..frames_per_channel];
@@ -349,13 +349,13 @@ impl MxlEngine {
                             for bin in 0..bins {
                                 let (start, end) = bin_bounds(first_channel, bin);
                                 if end > start {
-                                    first_channel_minimum[bin] = py_round(seq_min(&first_channel[start..end]), 4);
-                                    first_channel_maximum[bin] = py_round(seq_max(&first_channel[start..end]), 4);
+                                    first_channel_minimum[bin] = python_round(sequence_minimum(&first_channel[start..end]), 4);
+                                    first_channel_maximum[bin] = python_round(sequence_maximum(&first_channel[start..end]), 4);
                                 }
                                 let (start, end) = bin_bounds(second_channel, bin);
                                 if end > start {
-                                    second_channel_minimum[bin] = py_round(seq_min(&second_channel[start..end]), 4);
-                                    second_channel_maximum[bin] = py_round(seq_max(&second_channel[start..end]), 4);
+                                    second_channel_minimum[bin] = python_round(sequence_minimum(&second_channel[start..end]), 4);
+                                    second_channel_maximum[bin] = python_round(sequence_maximum(&second_channel[start..end]), 4);
                                 }
                             }
                         }
@@ -369,18 +369,18 @@ impl MxlEngine {
             "sample_rate": sample_rate_value,
             "channel_count": 2,
             "buffer_length": buffer_length,
-            "duration_sec": f64v(py_round(buffer_length as f64 / sample_rate_divisor, 3)),
+            "duration_sec": json_number(python_round(buffer_length as f64 / sample_rate_divisor, 3)),
             "write_head": buffer_length,
             "write_seq": 1,
             "tai_timestamp_ns": tai_now,
-            "ntp_sec": f64v(wall_seconds),
-            "second_of_10": f64v(py_round(wall_seconds % 10.0, 4)),
-            "head_sec": f64v(py_round(buffer_length as f64 / sample_rate_divisor, 4)),
+            "ntp_sec": json_number(wall_seconds),
+            "second_of_10": json_number(python_round(wall_seconds % 10.0, 4)),
+            "head_sec": json_number(python_round(buffer_length as f64 / sample_rate_divisor, 4)),
             "bins": bins,
-            "ch0_min": f64_list(&first_channel_minimum),
-            "ch0_max": f64_list(&first_channel_maximum),
-            "ch1_min": f64_list(&second_channel_minimum),
-            "ch1_max": f64_list(&second_channel_maximum),
+            "ch0_min": json_number_list(&first_channel_minimum),
+            "ch0_max": json_number_list(&first_channel_maximum),
+            "ch1_min": json_number_list(&second_channel_minimum),
+            "ch1_max": json_number_list(&second_channel_maximum),
         })
     }
 }

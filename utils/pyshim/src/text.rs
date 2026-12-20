@@ -3,18 +3,18 @@
 //!
 //! Why a separate file: the text helpers are one job. The pipeline and the listen reports use them.
 
-/// Tells if `character` is a space for Python str.isspace(). Why: py_strip uses it.
-pub fn py_is_space(character: char) -> bool {
+/// Tells if `character` is a space for Python str.isspace(). Why: python_strip uses it.
+pub fn python_is_space(character: char) -> bool {
     character.is_whitespace() || ('\x1c'..='\x1f').contains(&character)
 }
 
 /// Gives Python str.strip(). Why: the report lines are stripped as in Python.
-pub fn py_strip(text: &str) -> &str {
-    text.trim_matches(py_is_space)
+pub fn python_strip(text: &str) -> &str {
+    text.trim_matches(python_is_space)
 }
 
 /// Gives Python str.splitlines() (no keepends). Why: the command output splits into lines as in Python.
-pub fn py_splitlines(text: &str) -> Vec<&str> {
+pub fn python_splitlines(text: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut start = 0;
     let mut characters = text.char_indices().peekable();

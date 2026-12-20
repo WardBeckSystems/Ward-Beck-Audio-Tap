@@ -91,7 +91,7 @@ impl MxlEngine {
         release_locks(&mut locked_files);
 
         let base = inner.base.as_str();
-        let wbs_domain_directory = join(base, WBS_TEST_SIGNALS_DOMAIN_DIR);
+        let wbs_domain_directory = join(base, WBS_TEST_SIGNALS_DOMAIN_FOLDER);
         let _ = fs::create_dir_all(&wbs_domain_directory);
 
         let domain_id = wbs_test_signals_domain_id();
@@ -113,13 +113,13 @@ impl MxlEngine {
         // A symlink for ease of use: <base>/wbs-test-signals -> domain-wbs-test-signals.
         let symlink_path = join(base, "wbs-test-signals");
         if fs::metadata(&symlink_path).is_err() {
-            let _ = wbs_sys::symlink(WBS_TEST_SIGNALS_DOMAIN_DIR, &symlink_path);
+            let _ = wbs_sys::symlink(WBS_TEST_SIGNALS_DOMAIN_FOLDER, &symlink_path);
         }
 
         let mut targets: Vec<(String, Value, Value)> =
             vec![(wbs_domain_directory.clone(), domain_definition["id"].clone(), domain_definition["label"].clone())];
         let cbc_domain_directory = join(base, "domain_1");
-        if is_dir(Path::new(&cbc_domain_directory)) {
+        if is_folder(Path::new(&cbc_domain_directory)) {
             let mut cbc_id = json!("61ef9b5c-98c1-4f98-9def-1d61ee9a4fdb");
             let mut cbc_label = json!("exercise-4");
             let cbc_domain_definition_path = join(&cbc_domain_directory, "domain_def.json");
@@ -134,7 +134,7 @@ impl MxlEngine {
                 }
             }
             targets.push((cbc_domain_directory.clone(), cbc_id, cbc_label));
-            let nested = join(&cbc_domain_directory, WBS_TEST_SIGNALS_DOMAIN_DIR);
+            let nested = join(&cbc_domain_directory, WBS_TEST_SIGNALS_DOMAIN_FOLDER);
             let _ = fs::create_dir_all(&nested);
             write_domain(&nested);
             targets.push((nested, domain_definition["id"].clone(), domain_definition["label"].clone()));
@@ -144,7 +144,7 @@ impl MxlEngine {
         let catalog = test_signals_catalog();
         let current: Vec<String> = catalog.iter().map(|flow| format!("{}.mxl-flow", flow.uuid)).collect();
         for (directory, _, _) in &targets {
-            for name in list_dir(Path::new(directory)) {
+            for name in list_folder(Path::new(directory)) {
                 if name.ends_with(".mxl-flow")
                     && (name.starts_with("e4a78120-") || name.starts_with(WBS_UUID_PREFIX))
                     && !current.contains(&name)

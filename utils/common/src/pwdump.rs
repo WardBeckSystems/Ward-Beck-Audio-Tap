@@ -11,7 +11,7 @@ use serde_json::Value;
 /// one after the other: the whole graph, and before or after it a short array for each change. A removed object comes
 /// again as `{"id": n, "info": null}`. Read as one JSON value, the whole answer was refused, and a point said
 /// "PipeWire did not answer" (Ward-Beck-Audio-Tap#55).
-pub fn parse_pw_dump(text: &str) -> Vec<Value> {
+pub fn parse_pipewire_dump(text: &str) -> Vec<Value> {
     let mut objects: Vec<Value> = Vec::new();
     let mut at = std::collections::HashMap::new();
     // A cut or bad array ends the read; the arrays before it count.
@@ -42,9 +42,9 @@ mod tests {
 [ { "id": 2, "info": null } ]
 [ { "id": 3, "info": {"n": 4} }, { "id": 5, "info": {"n": 5} } ]
 "#;
-        let got: Vec<(i64, i64)> = parse_pw_dump(text).iter().map(|object| (object["id"].as_i64().unwrap(), object["info"]["n"].as_i64().unwrap())).collect();
+        let got: Vec<(i64, i64)> = parse_pipewire_dump(text).iter().map(|object| (object["id"].as_i64().unwrap(), object["info"]["n"].as_i64().unwrap())).collect();
         assert_eq!(got, vec![(1, 1), (3, 4), (5, 5)]);
-        assert!(parse_pw_dump("").is_empty());
-        assert!(parse_pw_dump("can't connect: Host is down").is_empty());
+        assert!(parse_pipewire_dump("").is_empty());
+        assert!(parse_pipewire_dump("can't connect: Host is down").is_empty());
     }
 }
