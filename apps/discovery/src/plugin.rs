@@ -19,7 +19,7 @@ impl Plugin for Discovery {
     fn name(&self) -> &'static str {
         "discovery"
     }
-    /// Gives the wrapped streams, the RTSP responder and the NMOS node. Why: GET /api/plugins lists them.
+    /// Gives the wrapped streams, the RTSP (Real Time Streaming Protocol) responder and the NMOS (Networked Media Open Specifications) node. Why: GET /api/plugins lists them.
     fn devices(&self) -> Vec<wbs_plugin::Device> {
         crate::devices()
     }
@@ -36,13 +36,13 @@ impl Plugin for Discovery {
         match path {
             "/api/discovery" => Some(Ok(json_reply(&crate::status()))),
             "/api/discovery/export" => Some(Ok(json_reply(&serde_json::json!({"r2s": crate::export()})))),
-            // a heard session's SDP as a file (its wild entry's sdp_url): VLC, ffplay, GStreamer open it
+            // a heard session's SDP (Session Description Protocol) as a file (its wild entry's sdp_url): VLC (VideoLAN Client), ffplay, GStreamer open it
             p if p.starts_with("/api/discovery/sdp/") && p.ends_with(".sdp") => {
                 let tag = &p["/api/discovery/sdp/".len()..p.len() - 4];
                 Some(Ok(match crate::sdp_of(tag) {
                     Some((name, text)) => {
-                        let file: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '.' { c } else { '_' }).collect();
-                        let body = text.lines().map(|l| l.trim_end_matches('\r')).collect::<Vec<_>>().join("\r\n") + "\r\n";
+                        let file: String = name.chars().map(|character| if character.is_ascii_alphanumeric() || character == '-' || character == '.' { character } else { '_' }).collect();
+                        let body = text.lines().map(|line| line.trim_end_matches('\r')).collect::<Vec<_>>().join("\r\n") + "\r\n";
                         wbs_plugin::Reply::Raw(200, vec![
                             ("Content-Type".into(), "application/sdp".into()),
                             ("Content-Disposition".into(), format!("inline; filename=\"{}.sdp\"", if file.is_empty() { "stream" } else { &file })),
@@ -57,10 +57,10 @@ impl Plugin for Discovery {
     /// Answers POST /api/discovery. Why: the DISCOVERY tab makes and changes the wrapped streams with it.
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         match path {
-            "/api/discovery" => Some(loads_obj(body).and_then(|d| match wbs_common::profile::refuse_test_mode().filter(|_| crate::would_announce(&d)) {
-                // TEST MODE off: no new wrap and no side switched on (Tap #10). The XTM shows the yellow dot alarm.
+            "/api/discovery" => Some(loads_obj(body).and_then(|request| match wbs_common::profile::refuse_test_mode().filter(|_| crate::would_announce(&request)) {
+                // TEST MODE off: no new wrap and no side switched on (Tap #10). The XTM (Ward-Beck XTM console) shows the yellow dot alarm.
                 Some(why) => Ok(wbs_plugin::reply::refused(&why)),
-                None => crate::control(&d).map(|v| json_reply(&v)),
+                None => crate::control(&request).map(|value| json_reply(&value)),
             })),
             _ => None,
         }
@@ -81,8 +81,8 @@ impl services::Discovery for Discovery {
         crate::sources()
     }
     /// Sets an owner's streams. Why: DISTRIBUTION gives its DA outputs to announce.
-    fn put_owned(&self, owner: &str, outs: Vec<Value>) {
-        crate::put_owned(owner, &outs)
+    fn put_owned(&self, owner: &str, outputs: Vec<Value>) {
+        crate::put_owned(owner, &outputs)
     }
     /// Gives the state of an owner's streams. Why: the DISTRIBUTION tab shows each output's state.
     fn owned(&self, owner: &str) -> Value {
@@ -97,7 +97,7 @@ pub fn plug() {
     wbs_plugin::register(&Discovery);
     services::provide_discovery(Box::new(Discovery));
     // The NMOS node is up from the start, so the console's flows and routes are on NMOS without a wrap. The wait of
-    // 5 s lets the MXL engine and the router start first.
+    // 5 s lets the MXL (Media eXchange Layer) engine and the router start first.
     wbs_common::spawn_named("discovery-start", || {
         std::thread::sleep(std::time::Duration::from_secs(5));
         if !crate::announce_off() {

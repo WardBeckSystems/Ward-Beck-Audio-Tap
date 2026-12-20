@@ -11,7 +11,7 @@ use crate::{event, nmos, sdp, state, State, Wild, Wrapped, SAP_WAIT};
 use serde_json::{json, Value};
 use wbs_common::now_f64;
 
-/// A wrapped stream that another plugin wants announced: its id ("DA.2/3"), the name that it wants, and the SDP with
+/// A wrapped stream that another plugin wants announced: its id ("DA.2/3"), the name that it wants, and the SDP (Session Description Protocol) with
 /// that name.
 ///
 /// Why: DISTRIBUTION gives its DA outputs in this form. Discovery keeps the last list of each owner.
@@ -20,9 +20,9 @@ pub struct Owned {
     pub owner: String,
     pub id: String,
     pub name: String,
-    /// The stream that it is a copy of (a wild key, "mine:<flow>"). `src` is that stream's name (for the log).
+    /// The stream that it is a copy of (a wild key, "mine:<flow>"). `source_name` is that stream's name (for the log; the JSON (JavaScript Object Notation) key `src`).
     pub from: String,
-    pub src: String,
+    pub source_name: String,
     pub sdp: String,
     pub sap: bool,
     pub ravenna: bool,
@@ -31,10 +31,10 @@ pub struct Owned {
 
 impl Owned {
     /// Reads one output from the owner's JSON. Why: the service takes JSON; an output with no id or SDP is skipped.
-    fn from_json(owner: &str, v: &Value) -> Option<Owned> {
-        let s = |k: &str| v[k].as_str().unwrap_or_default().to_string();
-        let b = |k: &str| v[k].as_bool().unwrap_or(false);
-        Some(Owned { owner: owner.to_string(), id: v["id"].as_str()?.to_string(), name: s("name"), from: s("from"), src: s("src"), sdp: v["sdp"].as_str()?.to_string(), sap: b("sap"), ravenna: b("ravenna"), nmos: b("nmos") })
+    fn from_json(owner: &str, output: &Value) -> Option<Owned> {
+        let text = |key: &str| output[key].as_str().unwrap_or_default().to_string();
+        let flag = |key: &str| output[key].as_bool().unwrap_or(false);
+        Some(Owned { owner: owner.to_string(), id: output["id"].as_str()?.to_string(), name: text("name"), from: text("from"), source_name: text("src"), sdp: output["sdp"].as_str()?.to_string(), sap: flag("sap"), ravenna: flag("ravenna"), nmos: flag("nmos") })
     }
 }
 
@@ -43,37 +43,37 @@ impl Owned {
 /// Why: a DA can take one of these streams as its source.
 pub fn sources() -> Vec<Value> {
     let st = state();
-    let mut v: Vec<&Wild> = st.wild.iter().filter(|w| w.sdp.is_some()).collect();
-    v.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.protocol.cmp(b.protocol)));
-    v.into_iter().map(|w| json!({"key": w.key, "name": w.name, "protocol": w.protocol, "sdp": w.sdp})).collect()
+    let mut streams: Vec<&Wild> = st.wild.iter().filter(|wild| wild.sdp.is_some()).collect();
+    streams.sort_by(|first, second| first.name.to_lowercase().cmp(&second.name.to_lowercase()).then(first.protocol.cmp(second.protocol)));
+    streams.into_iter().map(|wild| json!({"key": wild.key, "name": wild.name, "protocol": wild.protocol, "sdp": wild.sdp})).collect()
 }
 
 /// Sets the streams of `owner` to `outs`: new streams are made, changed ones are renamed or announced again, and
 /// streams that are not in `outs` are withdrawn.
 ///
 /// Why: DISTRIBUTION gives its whole list each time. Nothing goes on the wire before SAP_WAIT after the start.
-pub fn put_owned(owner: &str, outs: &[Value]) {
+pub fn put_owned(owner: &str, outputs: &[Value]) {
     let mut st = state();
-    st.owned.retain(|o| o.owner != owner);
-    let new: Vec<Owned> = outs.iter().filter_map(|v| Owned::from_json(owner, v)).collect();
+    st.owned.retain(|owned| owned.owner != owner);
+    let new: Vec<Owned> = outputs.iter().filter_map(|output| Owned::from_json(owner, output)).collect();
     st.owned.extend(new);
-    let ready = started().is_some_and(|t| now_f64() - t >= SAP_WAIT);
+    let ready = started().is_some_and(|start_time| now_f64() - start_time >= SAP_WAIT);
     sync_owned(&mut st, ready);
 }
 
 /// Gives the state on the wire of each stream of `owner`, by id.
 ///
-/// Why: the DISTRIBUTION tab shows each DA output's state (SAP, RAVENNA, NMOS, double, error).
+/// Why: the DISTRIBUTION tab shows each DA output's state (SAP (Session Announcement Protocol), RAVENNA (RAVENNA audio-over-IP technology), NMOS (Networked Media Open Specifications), double, error).
 pub fn owned_status(owner: &str) -> Value {
     let st = state();
     Value::Object(
         st.wrapped
             .iter()
-            .filter(|w| w.dist.as_deref() == Some(owner))
-            .map(|w| {
-                (w.id.clone(), json!({
-                    "name": w.name, "on_sap": w.sap_sent, "on_ravenna": w.mdns.is_some(), "on_nmos": w.nmos && nmos::live(),
-                    "double": w.dup, "error": w.error, "sdp": w.sdp,
+            .filter(|wrapped_entry| wrapped_entry.distribution_owner.as_deref() == Some(owner))
+            .map(|wrapped_entry| {
+                (wrapped_entry.id.clone(), json!({
+                    "name": wrapped_entry.name, "on_sap": wrapped_entry.sap_sent, "on_ravenna": wrapped_entry.mdns.is_some(), "on_nmos": wrapped_entry.nmos && nmos::live(),
+                    "double": wrapped_entry.double, "error": wrapped_entry.error, "sdp": wrapped_entry.sdp,
                 }))
             })
             .collect(),
@@ -89,53 +89,53 @@ pub(crate) fn sync_owned(st: &mut State, ready: bool) {
         .wrapped
         .iter()
         .enumerate()
-        .filter(|(_, w)| w.dist.as_ref().is_some_and(|o| !st.owned.iter().any(|x| &x.owner == o && x.id == w.id)))
-        .map(|(i, _)| i)
+        .filter(|(_, wrapped_entry)| wrapped_entry.distribution_owner.as_ref().is_some_and(|owned| !st.owned.iter().any(|owned_output| &owned_output.owner == owned && owned_output.id == wrapped_entry.id)))
+        .map(|(index, _)| index)
         .rev()
         .collect();
-    for i in gone {
-        remove_wrapped(st, i);
+    for index in gone {
+        remove_wrapped(st, index);
     }
     let want = st.owned.clone();
-    for o in want {
-        let name = unique_name(st, &o.name, Some(&o.id));
-        let sdp_now = if name == o.name { o.sdp.clone() } else { sdp::rename(&o.sdp, &name) };
-        let i = match st.wrapped.iter().position(|w| w.id == o.id) {
-            Some(i) => i,
+    for owned in want {
+        let name = unique_name(st, &owned.name, Some(&owned.id));
+        let sdp_now = if name == owned.name { owned.sdp.clone() } else { sdp::rename(&owned.sdp, &name) };
+        let index = match st.wrapped.iter().position(|wrapped_entry| wrapped_entry.id == owned.id) {
+            Some(index) => index,
             None => {
                 st.wrapped.push(Wrapped {
-                    id: o.id.clone(), name: name.clone(), from: o.from.clone(), rtsp_source: None, sdp: sdp_now.clone(),
+                    id: owned.id.clone(), name: name.clone(), from: owned.from.clone(), rtsp_source: None, sdp: sdp_now.clone(),
                     sap: false, ravenna: false, nmos: false, nmos_at: now_f64(), auto: false, version: 0, mdns: None,
-                    sap_sent: false, dup: None, error: None, dist: Some(o.owner.clone()),
+                    sap_sent: false, double: None, error: None, distribution_owner: Some(owned.owner.clone()),
                 });
-                event(st, format!("{}: {name} (the stream of {})", o.id.replace('/', " OUT "), o.src));
+                event(st, format!("{}: {name} (the stream of {})", owned.id.replace('/', " OUT "), owned.source_name));
                 st.wrapped.len() - 1
             }
         };
-        if st.wrapped[i].name != name {
+        if st.wrapped[index].name != name {
             // A new name is a new announcement. Withdraw the old announcement first.
-            set_announce(st, i, Some(false), Some(false));
-            st.wrapped[i].name = name.clone();
-            st.wrapped[i].version = st.wrapped[i].version.wrapping_add(1);
-            st.wrapped[i].nmos_at = now_f64();
+            set_announce(st, index, Some(false), Some(false));
+            st.wrapped[index].name = name.clone();
+            st.wrapped[index].version = st.wrapped[index].version.wrapping_add(1);
+            st.wrapped[index].nmos_at = now_f64();
         }
-        if st.wrapped[i].sdp != sdp_now {
-            // The source changed. Send the SAP announcement again with a new version (RTSP gives the new SDP).
-            if st.wrapped[i].sap_sent {
-                let w = st.wrapped[i].clone();
-                send_sap(&w, true);
-                st.wrapped[i].sap_sent = false;
+        if st.wrapped[index].sdp != sdp_now {
+            // The source changed. Send the SAP announcement again with a new version (RTSP (Real Time Streaming Protocol) gives the new SDP).
+            if st.wrapped[index].sap_sent {
+                let wrapped_entry = st.wrapped[index].clone();
+                send_sap(&wrapped_entry, true);
+                st.wrapped[index].sap_sent = false;
             }
-            st.wrapped[i].sdp = sdp_now;
-            st.wrapped[i].version = st.wrapped[i].version.wrapping_add(1);
-            st.wrapped[i].nmos_at = now_f64();
-            st.wrapped[i].from = o.from.clone();
+            st.wrapped[index].sdp = sdp_now;
+            st.wrapped[index].version = st.wrapped[index].version.wrapping_add(1);
+            st.wrapped[index].nmos_at = now_f64();
+            st.wrapped[index].from = owned.from.clone();
         }
-        st.wrapped[i].sap = o.sap;
-        st.wrapped[i].ravenna = o.ravenna;
+        st.wrapped[index].sap = owned.sap;
+        st.wrapped[index].ravenna = owned.ravenna;
         if ready {
-            reconcile(st, i);
-            set_nmos(st, i, o.nmos);
+            reconcile(st, index);
+            set_nmos(st, index, owned.nmos);
         }
     }
 }

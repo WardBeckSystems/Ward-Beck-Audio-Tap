@@ -1,18 +1,18 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! Discovery: the flow discovery engine, in three columns. The XTM shows it in the DISCOVERY tab.
+//! Discovery: the flow discovery engine, in three columns. The XTM (Ward-Beck XTM console) shows it in the DISCOVERY tab.
 //!
 //! Why: the user must see each stream on the network, and must be able to announce a stream again on the other
 //! protocol (the job of ALC NetworX's RAVENNA-2-SAP converter, "RAV2SAP").
 //!
 //! The columns and the rules:
 //! - wild: the sources in the wild, each stream heard on the network. Nothing is made up: only what answered.
-//!   - SAP: its own listener on 239.255.255.255 and 224.2.127.254 (:9875). It keeps the raw SDP, and writes each
-//!     session as an `.sdp` file in `sdp/` beside the log (WBS_SDP_DIR; empty: off) for VLC and the like.
-//!   - RAVENNA sessions: Bonjour _ravenna_session._sub._rtsp._tcp. The SDP comes by RTSP DESCRIBE.
-//!   - The devices that announce no stream themselves: NMOS nodes (_nmos-node._tcp) and Dante (_netaudio-arc._udp).
+//!   - SAP (Session Announcement Protocol): its own listener on 239.255.255.255 and 224.2.127.254 (:9875). It keeps the raw SDP (Session Description Protocol), and writes each
+//!     session as an `.sdp` file in `sdp/` beside the log (WBS_SDP_DIR; empty: off) for VLC (VideoLAN Client) and the like.
+//!   - RAVENNA (RAVENNA audio-over-IP technology) sessions: Bonjour _ravenna_session._sub._rtsp._tcp. The SDP comes by RTSP (Real Time Streaming Protocol) DESCRIBE.
+//!   - The devices that announce no stream themselves: NMOS (Networked Media Open Specifications) nodes (_nmos-node._tcp) and Dante (_netaudio-arc._udp).
 //! - mine: the transmitters that this Tap makes (apps/aes67, native and ipMXL-67-30-gst). They are interpreted and
 //!   never listed as wild.
-//! - wrapped: the pseudo devices. A wrapped stream is a wild stream, a pasted SDP or an RTSP URL. Discovery
+//! - wrapped: the pseudo devices. A wrapped stream is a wild stream, a pasted SDP or an RTSP URL (Uniform Resource Locator). Discovery
 //!   homogenizes its SDP (one SDP form, in the line order that Dante accepts). It announces the stream again on SAP
 //!   and / or RAVENNA (Bonjour and this crate's RTSP responder, :9011, WBS_DISCOVERY_RTSP_PORT). The Tap keeps the
 //!   wrapped streams in discovery.json beside the log.
@@ -24,7 +24,7 @@
 //!   - The saved wraps wait 35 s after the start (one SAP round) before they are announced again.
 //! - nmos: a wrapped stream can also go on NMOS (nmos.rs). This is a read-only IS-04 node (v1.3) with a source, a
 //!   flow and a sender for each stream, and their IS-05 transport files. It is on :9012 on each interface
-//!   (WBS_NMOS_PORT; the Tap's own API stays on loopback). It is advertised as _nmos-node._tcp while a stream is on
+//!   (WBS_NMOS_PORT; the Tap's own API (Application Programming Interface) stays on loopback). It is advertised as _nmos-node._tcp while a stream is on
 //!   it.
 //! - auto: {"sap": each RAVENNA session also on SAP, "ravenna": each SAP session also on RAVENNA, "local": a new
 //!   wrapped stream on both}. A RAVENNA session waits 35 s ("W") before it goes on SAP, because its device can
@@ -121,14 +121,14 @@ const EVENTS: usize = 200;
 ///
 /// Why: the responder binds it and the RAVENNA records and URLs give it.
 pub fn rtsp_port() -> u16 {
-    std::env::var("WBS_DISCOVERY_RTSP_PORT").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(9011)
+    std::env::var("WBS_DISCOVERY_RTSP_PORT").ok().and_then(|value| value.trim().parse().ok()).unwrap_or(9011)
 }
 
 /// Gives the RTSP port of the aes67 transmitters: WBS_AES67_RTSP_PORT, default 9010.
 ///
 /// Why: the browser knows our own transmitters' RAVENNA records by this port.
 fn aes67_rtsp_port() -> u16 {
-    std::env::var("WBS_AES67_RTSP_PORT").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(9010)
+    std::env::var("WBS_AES67_RTSP_PORT").ok().and_then(|value| value.trim().parse().ok()).unwrap_or(9010)
 }
 
 /// Tells if Discovery must only listen and announce nothing: the install profile says so, or WBS_DRY_RUN=1.
@@ -150,15 +150,15 @@ static GOODBYE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 ///
 /// Why: the user can change the profile and TEST MODE while the Tap runs (plugin.rs registers this function).
 pub fn profile_changed(old: &wbs_common::profile::Gates, new: &wbs_common::profile::Gates) {
-    let escape = std::env::var("WBS_DISCOVERY_LIVE").map(|v| v.trim() == "1").unwrap_or(false);
+    let escape = std::env::var("WBS_DISCOVERY_LIVE").map(|value| value.trim() == "1").unwrap_or(false);
     let was = wbs_common::profile::announce_rule(old.announce, wbs_common::dry_run(), escape);
     let now = wbs_common::profile::announce_rule(new.announce, wbs_common::dry_run(), escape);
     if old.test_mode != new.test_mode && now {
         // TEST MODE: the wraps are withdrawn (and stay saved), or announced again as they were left.
         let mut st = state();
         event(&mut st, format!("TEST MODE {}: the wrapped streams are {}", if new.test_mode { "on" } else { "off" }, if new.test_mode { "back" } else { "held" }));
-        for i in 0..st.wrapped.len() {
-            reconcile(&mut st, i);
+        for index in 0..st.wrapped.len() {
+            reconcile(&mut st, index);
         }
     }
     if was && !now {
@@ -170,8 +170,8 @@ pub fn profile_changed(old: &wbs_common::profile::Gates, new: &wbs_common::profi
     } else if !was && now {
         let mut st = state();
         event(&mut st, format!("Announcing on (profile {})", wbs_common::profile::current().name()));
-        for i in 0..st.wrapped.len() {
-            reconcile(&mut st, i);
+        for index in 0..st.wrapped.len() {
+            reconcile(&mut st, index);
         }
         drop(st);
         nmos::serving();
@@ -201,30 +201,30 @@ impl Wild {
     ///
     /// Why: two announcements of one stream have the same address. The doubles are found by it.
     pub fn stream(&self) -> Option<String> {
-        let f = sdp::facts(self.sdp.as_deref()?);
-        Some(format!("{}:{}", f.group?, f.port?))
+        let facts = sdp::facts(self.sdp.as_deref()?);
+        Some(format!("{}:{}", facts.group?, facts.port?))
     }
 
     /// Gives the source as the wild column shows it. Why: GET /api/discovery lists it.
     fn json(&self, now: f64, wrapped: &[Wrapped], wild: &[Wild]) -> Value {
-        let f = self.sdp.as_deref().map(sdp::facts).unwrap_or_default();
-        let by = wrapped.iter().find(|w| w.from == self.key);
+        let facts = self.sdp.as_deref().map(sdp::facts).unwrap_or_default();
+        let by = wrapped.iter().find(|wrapped_entry| wrapped_entry.from == self.key);
         json!({
             "key": self.key,
             "protocol": self.protocol,
             "name": self.name,
             "origin_ip": self.origin_ip,
-            "multicast_ip": f.group,
-            "port": f.port,
-            "encoding": f.encoding,
-            "sample_rate": f.sample_rate,
-            "channels": f.channels,
-            "ptime": f.ptime,
+            "multicast_ip": facts.group,
+            "port": facts.port,
+            "encoding": facts.encoding,
+            "sample_rate": facts.sample_rate,
+            "channels": facts.channels,
+            "ptime": facts.ptime,
             "rtsp": self.rtsp,
             "age_s": ((now - self.last_seen) * 10.0).round() / 10.0,
             "error": self.error,
             // RAV2SAP's status letters: "" not translated, "W" waiting, "A" announced.
-            "translated": by.map(|w| w.id.clone()),
+            "translated": by.map(|wrapped_entry| wrapped_entry.id.clone()),
             // → wraps it: it has an SDP, it is not wrapped, and the other side does not have it.
             "translatable": by.is_none() && self.sdp.is_some() && other_side(self, wild).is_none(),
             "state": state_letter(self, by, now),
@@ -239,16 +239,16 @@ impl Wild {
 /// /api/discovery/sdp/<tag>.sdp serves it as an `application/sdp` file, for VLC.
 pub fn sdp_of(tag: &str) -> Option<(String, String)> {
     let st = state();
-    st.wild.iter().find(|w| sdp::files::tag(&w.key) == tag).and_then(|w| Some((w.name.clone(), w.sdp.clone()?)))
+    st.wild.iter().find(|wild_entry| sdp::files::tag(&wild_entry.key) == tag).and_then(|wild_entry| Some((wild_entry.name.clone(), wild_entry.sdp.clone()?)))
 }
 
 /// Gives RAV2SAP's status letter of a source: "A" announced, "W" waiting (a new RAVENNA session), "" not translated.
 ///
 /// Why: the wild column shows the letter, as RAV2SAP did.
-fn state_letter(w: &Wild, by: Option<&Wrapped>, now: f64) -> &'static str {
+fn state_letter(wild_entry: &Wild, by: Option<&Wrapped>, now: f64) -> &'static str {
     match by {
         Some(x) if x.sap_sent || x.mdns.is_some() => "A",
-        _ if w.protocol == "ravenna" && w.sdp.is_some() && now - w.first_seen < SAP_WAIT => "W",
+        _ if wild_entry.protocol == "ravenna" && wild_entry.sdp.is_some() && now - wild_entry.first_seen < SAP_WAIT => "W",
         _ => "",
     }
 }
@@ -277,10 +277,10 @@ pub struct Wrapped {
     /// A SAP announcement is out. A deletion must go out when it stops.
     pub sap_sent: bool,
     /// Why a wanted side is not announced: another device already announces it.
-    pub dup: Option<String>,
+    pub double: Option<String>,
     pub error: Option<String>,
     /// One of a DA's outputs (dist.rs): the owner's id. It is made from the DA and is not saved by Discovery.
-    pub dist: Option<String>,
+    pub distribution_owner: Option<String>,
 }
 
 impl Wrapped {
@@ -294,18 +294,18 @@ impl Wrapped {
 
     /// Gives the wrapped stream as the wrapped column shows it. Why: GET /api/discovery lists it.
     fn json(&self) -> Value {
-        let f = sdp::facts(&self.sdp);
+        let facts = sdp::facts(&self.sdp);
         json!({
             "id": self.id,
             "name": self.name,
             "from": self.from,
             "rtsp_source": self.rtsp_source,
-            "multicast_ip": f.group,
-            "port": f.port,
-            "encoding": f.encoding,
-            "sample_rate": f.sample_rate,
-            "channels": f.channels,
-            "ptime": f.ptime,
+            "multicast_ip": facts.group,
+            "port": facts.port,
+            "encoding": facts.encoding,
+            "sample_rate": facts.sample_rate,
+            "channels": facts.channels,
+            "ptime": facts.ptime,
             "sap": self.sap,
             "ravenna": self.ravenna,
             // What is on the wire now. A double is wanted but not sent.
@@ -314,9 +314,9 @@ impl Wrapped {
             "nmos": self.nmos,
             "on_nmos": self.nmos && nmos::live(),
             "nmos_sender": self.nmos.then(|| nmos::ids(self).2),
-            "double": self.dup,
+            "double": self.double,
             "auto": self.auto,
-            "dist": self.dist,
+            "dist": self.distribution_owner,
             "rtsp": self.ravenna.then(|| format!("rtsp://{}:{}/by-name/{}", wbs_net::host_v4(), rtsp_port(), sdp::percent_encode(&self.name))),
             "error": self.error,
             "sdp": self.sdp,
@@ -348,28 +348,28 @@ struct State {
     owned: Vec<Owned>,
     /// The DAs as discovery.json kept them before DISTRIBUTION had its own file. Discovery writes them back with no
     /// change, so that DISTRIBUTION can still take them over (Distribution.WBSps.ca rust/).
-    legacy_dist: Value,
+    legacy_distribution: Value,
 }
 
 /// Locks and gives the state. The first call reads discovery.json. A poisoned lock still gives the state.
 ///
 /// Why: all files of the crate read and write the state through this one call.
 fn state() -> MutexGuard<'static, State> {
-    static S: OnceLock<Mutex<State>> = OnceLock::new();
-    S.get_or_init(|| {
-        let (wrapped, auto, next_id, legacy_dist) = load();
-        Mutex::new(State { wild: Vec::new(), wrapped, auto, events: VecDeque::new(), next_id, owned: Vec::new(), legacy_dist })
+    static STATE: OnceLock<Mutex<State>> = OnceLock::new();
+    STATE.get_or_init(|| {
+        let (wrapped, auto, next_id, legacy_distribution) = load();
+        Mutex::new(State { wild: Vec::new(), wrapped, auto, events: VecDeque::new(), next_id, owned: Vec::new(), legacy_distribution })
     })
     .lock()
-    .unwrap_or_else(|e| e.into_inner())
+    .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// Adds an event to the list (max. EVENTS) and to the log.
+/// Adds an event to the list (at most EVENTS) and to the log.
 ///
 /// Why: the message area shows each announcement in and out, as RAV2SAP did.
-fn event(st: &mut State, msg: String) {
-    wbs_log::info("Discovery", &msg);
-    st.events.push_back((now_f64(), msg));
+fn event(st: &mut State, message: String) {
+    wbs_log::info("Discovery", &message);
+    st.events.push_back((now_f64(), message));
     while st.events.len() > EVENTS {
         st.events.pop_front();
     }
@@ -381,7 +381,7 @@ pub(crate) fn nmos_on() -> Vec<Wrapped> {
     if held() {
         return Vec::new();
     }
-    state().wrapped.iter().filter(|w| w.nmos).cloned().collect()
+    state().wrapped.iter().filter(|wrapped_entry| wrapped_entry.nmos).cloned().collect()
 }
 
 /// Tells if TEST MODE is off, so that every wrapped stream is held off the wire (its settings stay).
@@ -393,7 +393,7 @@ pub(crate) fn held() -> bool {
 /// Gives true when this POST /api/discovery body puts a wrap on the wire: a new wrap, or SAP / RAVENNA / NMOS
 /// switched on. Why: while TEST MODE is off the route refuses it with 409; a stop or a rename passes.
 pub fn would_announce(body: &Map<String, Value>) -> bool {
-    let on = |k: &str| body.get(k).and_then(Value::as_bool) == Some(true);
+    let on = |key: &str| body.get(key).and_then(Value::as_bool) == Some(true);
     body.contains_key("wrap") || (body.contains_key("id") && (on("sap") || on("ravenna") || on("nmos")))
 }
 
@@ -411,19 +411,19 @@ pub(crate) fn host_name() -> String {
 ///
 /// Why: the mine column shows them. They are never wild.
 fn mine() -> Vec<Value> {
-    let st = services::aes67().status();
-    st["transmitters"]
+    let aes67_status = services::aes67().status();
+    aes67_status["transmitters"]
         .as_array()
-        .map(|a| {
-            a.iter()
-                .map(|t| {
+        .map(|transmitters| {
+            transmitters.iter()
+                .map(|transmitter| {
                     json!({
-                        "key": t["flow_id"], "name": t["name"], "engine": t["engine"], "running": t["running"],
-                        "by_id": t["by_id"], "multicast_ip": t["multicast_ip"], "port": t["port"],
-                        "channels": t["channels"], "sample_rate": t["sample_rate"], "ptime": t["ptime_ms"],
-                        "quality": t["quality"], "source_flow": t["source_flow"], "error": t["error"],
+                        "key": transmitter["flow_id"], "name": transmitter["name"], "engine": transmitter["engine"], "running": transmitter["running"],
+                        "by_id": transmitter["by_id"], "multicast_ip": transmitter["multicast_ip"], "port": transmitter["port"],
+                        "channels": transmitter["channels"], "sample_rate": transmitter["sample_rate"], "ptime": transmitter["ptime_ms"],
+                        "quality": transmitter["quality"], "source_flow": transmitter["source_flow"], "error": transmitter["error"],
                         // A running transmitter is on SAP and RAVENNA.
-                        "sap": t["running"], "ravenna": t["running"],
+                        "sap": transmitter["running"], "ravenna": transmitter["running"],
                     })
                 })
                 .collect()
@@ -439,12 +439,12 @@ pub fn status() -> Value {
     let mine = mine();
     let st = state();
     let mut wild: Vec<&Wild> = st.wild.iter().collect();
-    wild.sort_by(|a, b| a.protocol.cmp(b.protocol).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+    wild.sort_by(|first, second| first.protocol.cmp(second.protocol).then(first.name.to_lowercase().cmp(&second.name.to_lowercase())));
     json!({
-        "wild": wild.iter().map(|w| w.json(now, &st.wrapped, &st.wild)).collect::<Vec<_>>(),
+        "wild": wild.iter().map(|wrapped_entry| wrapped_entry.json(now, &st.wrapped, &st.wild)).collect::<Vec<_>>(),
         "mine": mine,
         // The DISTRIBUTION tab (/api/dist) shows a DA's outputs. They are not shown twice.
-        "wrapped": st.wrapped.iter().filter(|w| w.dist.is_none()).map(|w| w.json()).collect::<Vec<_>>(),
+        "wrapped": st.wrapped.iter().filter(|wrapped_entry| wrapped_entry.distribution_owner.is_none()).map(|wrapped_entry| wrapped_entry.json()).collect::<Vec<_>>(),
         "auto": {"sap": st.auto.sap, "ravenna": st.auto.ravenna, "local": st.auto.local},
         "rtsp_port": RTSP.get().copied().flatten(),
         "nmos_port": nmos::live().then(nmos::port),
@@ -460,7 +460,7 @@ pub fn status() -> Value {
         "refused": wbs_common::profile::refuse_test_mode(),
         // UPSTREAM: this Tap heard its own announcement come back (wbs_common::profile::heard_self).
         "upstream": wbs_common::profile::upstream(),
-        "events": st.events.iter().map(|(t, m)| json!({"t": t, "msg": m})).collect::<Vec<_>>(),
+        "events": st.events.iter().map(|(time, message)| json!({"t": time, "msg": message})).collect::<Vec<_>>(),
     })
 }
 
@@ -469,91 +469,91 @@ pub fn status() -> Value {
 /// Why: the user can keep the list or load it into RAV2SAP or into another Tap ({"import"}).
 pub fn export() -> String {
     let st = state();
-    sdp::join_ravenna_to_sap_list(&st.wrapped.iter().filter(|w| w.dist.is_none()).map(|w| w.sdp.clone()).collect::<Vec<_>>())
+    sdp::join_ravenna_to_sap_list(&st.wrapped.iter().filter(|wrapped_entry| wrapped_entry.distribution_owner.is_none()).map(|wrapped_entry| wrapped_entry.sdp.clone()).collect::<Vec<_>>())
 }
 
 /// Does one POST /api/discovery: auto, wrap, import, or a change to one wrapped stream. It gives the new status.
 ///
 /// Why: the DISCOVERY tab makes and changes the pseudo devices with this call.
 pub fn control(body: &Map<String, Value>) -> Result<Value, String> {
-    let b = |k: &str| body.get(k).and_then(|v| v.as_bool());
-    let name = body.get("name").and_then(|v| v.as_str()).and_then(clean_name);
-    if let Some(a) = body.get("auto").and_then(|v| v.as_object()) {
+    let flag = |key: &str| body.get(key).and_then(|value| value.as_bool());
+    let name = body.get("name").and_then(|value| value.as_str()).and_then(clean_name);
+    if let Some(auto_settings) = body.get("auto").and_then(|value| value.as_object()) {
         let mut st = state();
-        let g = |k: &str, d: bool| a.get(k).and_then(|v| v.as_bool()).unwrap_or(d);
-        st.auto = Auto { sap: g("sap", st.auto.sap), ravenna: g("ravenna", st.auto.ravenna), local: g("local", st.auto.local) };
-        let msg = format!("AUTO: RAVENNA→SAP {}, SAP→RAVENNA {}, local→both {}", st.auto.sap, st.auto.ravenna, st.auto.local);
-        event(&mut st, msg);
+        let setting = |key: &str, fallback: bool| auto_settings.get(key).and_then(|value| value.as_bool()).unwrap_or(fallback);
+        st.auto = Auto { sap: setting("sap", st.auto.sap), ravenna: setting("ravenna", st.auto.ravenna), local: setting("local", st.auto.local) };
+        let message = format!("AUTO: RAVENNA→SAP {}, SAP→RAVENNA {}, local→both {}", st.auto.sap, st.auto.ravenna, st.auto.local);
+        event(&mut st, message);
         save(&st);
-    } else if let Some(w) = body.get("wrap").and_then(|v| v.as_object()) {
+    } else if let Some(wrap_request) = body.get("wrap").and_then(|value| value.as_object()) {
         // Fetch an RTSP URL without the lock.
-        let fetched = match w.get("rtsp").and_then(|v| v.as_str()) {
-            Some(url) => Some((url.to_string(), sdp::describe(url.trim(), Duration::from_secs(3)).map_err(|e| format!("Get SDP for {url} failed, {e}"))?)),
+        let fetched = match wrap_request.get("rtsp").and_then(|value| value.as_str()) {
+            Some(url) => Some((url.to_string(), sdp::describe(url.trim(), Duration::from_secs(3)).map_err(|error| format!("Get SDP for {url} failed, {error}"))?)),
             None => None,
         };
         let mut st = state();
         let local = st.auto.local;
-        let (sap, rav) = (b("sap").unwrap_or(local), b("ravenna").unwrap_or(local));
+        let (sap, ravenna) = (flag("sap").unwrap_or(local), flag("ravenna").unwrap_or(local));
         let id = if let Some((url, text)) = fetched {
-            add_wrapped(&mut st, &text, name, "rtsp".into(), Some(url), sap, rav, false)?
-        } else if let Some(text) = w.get("sdp").and_then(|v| v.as_str()) {
-            add_wrapped(&mut st, text, name, "sdp".into(), None, sap, rav, false)?
-        } else if let Some(key) = w.get("from").and_then(|v| v.as_str()) {
-            let src = st.wild.iter().find(|x| x.key == key).cloned().ok_or_else(|| format!("no source {key}"))?;
-            let text = src.sdp.clone().ok_or_else(|| format!("{} has no SDP (yet)", src.name))?;
-            if let Some(dup) = st.wrapped.iter().find(|x| x.from == key) {
-                return Err(format!("{} is already wrapped as {}", src.name, dup.name));
+            add_wrapped(&mut st, &text, name, "rtsp".into(), Some(url), sap, ravenna, false)?
+        } else if let Some(text) = wrap_request.get("sdp").and_then(|value| value.as_str()) {
+            add_wrapped(&mut st, text, name, "sdp".into(), None, sap, ravenna, false)?
+        } else if let Some(key) = wrap_request.get("from").and_then(|value| value.as_str()) {
+            let source = st.wild.iter().find(|entry| entry.key == key).cloned().ok_or_else(|| format!("no source {key}"))?;
+            let text = source.sdp.clone().ok_or_else(|| format!("{} has no SDP (yet)", source.name))?;
+            if let Some(duplicate) = st.wrapped.iter().find(|entry| entry.from == key) {
+                return Err(format!("{} is already wrapped as {}", source.name, duplicate.name));
             }
             // Never a double: the other side must not have it.
-            if let Some(d) = other_side(&src, &st.wild) {
-                return Err(format!("{} is already {d}: wrapping it would announce it twice", src.name));
+            if let Some(other) = other_side(&source, &st.wild) {
+                return Err(format!("{} is already {other}: wrapping it would announce it twice", source.name));
             }
             // From RAVENNA: SAP by default. From SAP: RAVENNA by default.
-            let (sap, rav) = (b("sap").unwrap_or(src.protocol == "ravenna"), b("ravenna").unwrap_or(src.protocol == "sap"));
-            add_wrapped(&mut st, &text, name, key.to_string(), src.rtsp.clone(), sap, rav, false)?
+            let (sap, ravenna) = (flag("sap").unwrap_or(source.protocol == "ravenna"), flag("ravenna").unwrap_or(source.protocol == "sap"));
+            add_wrapped(&mut st, &text, name, key.to_string(), source.rtsp.clone(), sap, ravenna, false)?
         } else {
             return Err("wrap needs from, sdp or rtsp".into());
         };
-        if b("nmos") == Some(true) {
-            if let Some(i) = st.wrapped.iter().position(|w| w.id == id) {
-                set_nmos(&mut st, i, true);
+        if flag("nmos") == Some(true) {
+            if let Some(index) = st.wrapped.iter().position(|wrap_request| wrap_request.id == id) {
+                set_nmos(&mut st, index, true);
             }
         }
         save(&st);
-    } else if let Some(text) = body.get("import").and_then(|v| v.as_str()) {
+    } else if let Some(text) = body.get("import").and_then(|value| value.as_str()) {
         let mut st = state();
-        let mut n = 0;
-        for s in sdp::split_ravenna_to_sap_list(text) {
-            let f = sdp::facts(&s);
-            let dup = st.wrapped.iter().any(|w| sdp::facts(&w.sdp).group == f.group && sdp::facts(&w.sdp).port == f.port);
-            if !dup && add_wrapped(&mut st, &s, None, "sdp".into(), None, false, false, false).is_ok() {
-                n += 1;
+        let mut count = 0;
+        for sdp_text in sdp::split_ravenna_to_sap_list(text) {
+            let facts = sdp::facts(&sdp_text);
+            let duplicate = st.wrapped.iter().any(|wrap_request| sdp::facts(&wrap_request.sdp).group == facts.group && sdp::facts(&wrap_request.sdp).port == facts.port);
+            if !duplicate && add_wrapped(&mut st, &sdp_text, None, "sdp".into(), None, false, false, false).is_ok() {
+                count += 1;
             }
         }
-        event(&mut st, format!("imported {n} SDP records"));
+        event(&mut st, format!("imported {count} SDP records"));
         save(&st);
-    } else if let Some(id) = body.get("id").and_then(|v| v.as_str()) {
+    } else if let Some(id) = body.get("id").and_then(|value| value.as_str()) {
         let mut st = state();
-        let i = st.wrapped.iter().position(|w| w.id == id).ok_or_else(|| format!("no wrapped stream {id}"))?;
-        if b("remove") == Some(true) {
-            remove_wrapped(&mut st, i);
+        let index = st.wrapped.iter().position(|wrap_request| wrap_request.id == id).ok_or_else(|| format!("no wrapped stream {id}"))?;
+        if flag("remove") == Some(true) {
+            remove_wrapped(&mut st, index);
         } else {
-            if let Some(text) = body.get("sdp").and_then(|v| v.as_str()) {
+            if let Some(text) = body.get("sdp").and_then(|value| value.as_str()) {
                 // As in RAV2SAP: the user can edit the SDP only while it is not announced.
-                if st.wrapped[i].sap || st.wrapped[i].ravenna {
+                if st.wrapped[index].sap || st.wrapped[index].ravenna {
                     return Err("withdraw it from SAP and RAVENNA before editing its SDP".into());
                 }
-                let h = sdp::homogenize(text);
-                let n = st.wrapped[i].name.clone();
-                st.wrapped[i].sdp = sdp::rename(&h, &n);
+                let homogenized = sdp::homogenize(text);
+                let count = st.wrapped[index].name.clone();
+                st.wrapped[index].sdp = sdp::rename(&homogenized, &count);
             }
-            if let Some(n) = name {
-                rename_wrapped(&mut st, i, &n);
+            if let Some(count) = name {
+                rename_wrapped(&mut st, index, &count);
             }
-            st.wrapped[i].auto = false; // The user changed it by hand: keep it.
-            set_announce(&mut st, i, b("sap"), b("ravenna"));
-            if let Some(on) = b("nmos") {
-                set_nmos(&mut st, i, on);
+            st.wrapped[index].auto = false; // The user changed it by hand: keep it.
+            set_announce(&mut st, index, flag("sap"), flag("ravenna"));
+            if let Some(on) = flag("nmos") {
+                set_nmos(&mut st, index, on);
             }
         }
         save(&st);
@@ -577,27 +577,27 @@ pub fn devices() -> Vec<wbs_plugin::Device> {
 ///
 /// Why: a test can check it with no network.
 fn devices_of(wrapped: &[Wrapped], rtsp: Option<u16>, nmos_live: bool) -> Vec<wbs_plugin::Device> {
-    let mut v: Vec<wbs_plugin::Device> = wrapped
+    let mut devices: Vec<wbs_plugin::Device> = wrapped
         .iter()
-        .map(|w| {
-            let f = sdp::facts(&w.sdp);
+        .map(|wrapped_entry| {
+            let facts = sdp::facts(&wrapped_entry.sdp);
             wbs_plugin::Device {
-                id: w.id.clone(),
-                label: w.name.clone(),
+                id: wrapped_entry.id.clone(),
+                label: wrapped_entry.name.clone(),
                 kind: "wrapped-stream".into(),
-                on: w.sap_sent || w.mdns.is_some() || (w.nmos && nmos_live),
+                on: wrapped_entry.sap_sent || wrapped_entry.mdns.is_some() || (wrapped_entry.nmos && nmos_live),
                 writes: Vec::new(),
                 reads: Vec::new(),
-                endpoints: vec![format!("/api/discovery#{}", w.id)],
-                extra: json!({"from": w.from, "group": f.group, "port": f.port, "channels": f.channels, "sample_rate": f.sample_rate,
-                              "on_sap": w.sap_sent, "on_ravenna": w.mdns.is_some(), "on_nmos": w.nmos && nmos_live,
-                              "auto": w.auto, "dist": w.dist, "double": w.dup, "error": w.error}),
+                endpoints: vec![format!("/api/discovery#{}", wrapped_entry.id)],
+                extra: json!({"from": wrapped_entry.from, "group": facts.group, "port": facts.port, "channels": facts.channels, "sample_rate": facts.sample_rate,
+                              "on_sap": wrapped_entry.sap_sent, "on_ravenna": wrapped_entry.mdns.is_some(), "on_nmos": wrapped_entry.nmos && nmos_live,
+                              "auto": wrapped_entry.auto, "dist": wrapped_entry.distribution_owner, "double": wrapped_entry.double, "error": wrapped_entry.error}),
             }
         })
         .collect();
-    let on_ravenna = wrapped.iter().filter(|w| w.ravenna).count();
-    let on_nmos = wrapped.iter().filter(|w| w.nmos).count();
-    v.push(wbs_plugin::Device {
+    let on_ravenna = wrapped.iter().filter(|wrapped_entry| wrapped_entry.ravenna).count();
+    let on_nmos = wrapped.iter().filter(|wrapped_entry| wrapped_entry.nmos).count();
+    devices.push(wbs_plugin::Device {
         id: "rtsp".into(),
         label: "RTSP RESPONDER".into(),
         kind: "rtsp-server".into(),
@@ -607,7 +607,7 @@ fn devices_of(wrapped: &[Wrapped], rtsp: Option<u16>, nmos_live: bool) -> Vec<wb
         endpoints: vec!["/api/discovery#rtsp".into()],
         extra: json!({"port": rtsp.unwrap_or_else(rtsp_port), "streams": on_ravenna}),
     });
-    v.push(wbs_plugin::Device {
+    devices.push(wbs_plugin::Device {
         id: "nmos-node".into(),
         label: "NMOS NODE".into(),
         kind: "nmos-node".into(),
@@ -617,7 +617,7 @@ fn devices_of(wrapped: &[Wrapped], rtsp: Option<u16>, nmos_live: bool) -> Vec<wb
         endpoints: vec!["/api/discovery#nmos".into()],
         extra: json!({"port": nmos::port(), "streams": on_nmos, "api": "IS-04 v1.3 + IS-05 (transport files; RX 1-16 connect in full and lab)"}),
     });
-    v
+    devices
 }
 
 /// Withdraws each announcement (SAP, RAVENNA, the NMOS node) and gives what was announced.
@@ -629,20 +629,20 @@ pub fn stop_all() -> Vec<String> {
     if nmos::live() {
         out.push("Discovery NMOS node".into());
     }
-    if let Ok(mut m) = nmos::NODE_MDNS.lock() {
-        nmos::advertise(false, &mut m);
+    if let Ok(mut node_mdns) = nmos::NODE_MDNS.lock() {
+        nmos::advertise(false, &mut node_mdns);
     }
-    for i in 0..st.wrapped.len() {
-        let (s, r) = (st.wrapped[i].sap_sent, st.wrapped[i].mdns.is_some());
-        if s || r {
-            out.push(format!("Discovery {}", st.wrapped[i].name));
-            if s {
-                let w = st.wrapped[i].clone();
-                send_sap(&w, true);
-                st.wrapped[i].sap_sent = false;
+    for index in 0..st.wrapped.len() {
+        let (sap_was_sent, registered) = (st.wrapped[index].sap_sent, st.wrapped[index].mdns.is_some());
+        if sap_was_sent || registered {
+            out.push(format!("Discovery {}", st.wrapped[index].name));
+            if sap_was_sent {
+                let wrapped = st.wrapped[index].clone();
+                send_sap(&wrapped, true);
+                st.wrapped[index].sap_sent = false;
             }
-            if r {
-                bonjour_unregister(&mut st.wrapped[i]);
+            if registered {
+                bonjour_unregister(&mut st.wrapped[index]);
             }
         }
     }
@@ -655,8 +655,8 @@ pub fn stop_all() -> Vec<String> {
 pub fn start() {
     {
         let mut st = state();
-        let n = st.wrapped.len();
-        event(&mut st, format!("Discovery started: {n} wrapped stream(s) restored, announced after {SAP_WAIT:.0} s unless they are doubles"));
+        let wrapped_count = st.wrapped.len();
+        event(&mut st, format!("Discovery started: {wrapped_count} wrapped stream(s) restored, announced after {SAP_WAIT:.0} s unless they are doubles"));
         if !wbs_common::profile::receive() {
             event(&mut st, "Local only: not listening on the network".into());
         }
@@ -664,8 +664,8 @@ pub fn start() {
     // Local only (Tap #9): no SAP listener and no Bonjour browsers. A switch back to a listening profile needs a restart.
     if wbs_common::profile::receive() {
         std::thread::Builder::new().name("discovery-sap".into()).spawn(sap_listener).ok();
-        for (ty, p) in [(RAVENNA, "ravenna"), (NMOS, "nmos"), (DANTE, "dante")] {
-            std::thread::Builder::new().name(format!("discovery-{p}")).spawn(move || browser(ty, p)).ok();
+        for (service_type, protocol_name) in [(RAVENNA, "ravenna"), (NMOS, "nmos"), (DANTE, "dante")] {
+            std::thread::Builder::new().name(format!("discovery-{protocol_name}")).spawn(move || browser(service_type, protocol_name)).ok();
         }
     }
     std::thread::Builder::new().name("discovery-announce".into()).spawn(announcer).ok();
@@ -680,7 +680,7 @@ mod tests {
         use wbs_common::profile::{self, Profile};
         // The test process is no dry run, except when the environment says so. Then all stays quiet.
         let dry = wbs_common::dry_run() && std::env::var("WBS_DISCOVERY_LIVE").as_deref() != Ok("1");
-        let _g = profile::serial();
+        let _serial_guard = profile::serial();
         profile::set_unsaved(Profile::Listen);
         assert!(quiet() && announce_off(), "listen announces nothing");
         assert!(nmos::serving().is_none(), "no NMOS node while quiet");
@@ -702,22 +702,22 @@ mod tests {
     fn test_mode_off_holds_the_wraps() {
         use wbs_common::profile::{self, Profile};
         use wbs_plugin::{Plugin, Reply};
-        let _g = profile::serial();
+        let _serial_guard = profile::serial();
         profile::set_unsaved(Profile::Full);
         profile::set_test_mode_unsaved(false);
         assert!(held());
-        let mut st = State { wild: Vec::new(), wrapped: Vec::new(), auto: Auto::default(), events: VecDeque::new(), next_id: 0, owned: Vec::new(), legacy_dist: Value::Null };
+        let mut st = State { wild: Vec::new(), wrapped: Vec::new(), auto: Auto::default(), events: VecDeque::new(), next_id: 0, owned: Vec::new(), legacy_distribution: Value::Null };
         let sdp = wild("x", "sap", "239.9.9.9", 0.0).sdp.unwrap();
         st.wrapped.push(Wrapped {
             id: "W1".into(), name: "HELD".into(), from: "sdp".into(), rtsp_source: None, sdp,
-            sap: true, ravenna: true, nmos: false, nmos_at: 0.0, auto: false, version: 0, mdns: None, sap_sent: false, dup: None, error: None, dist: None,
+            sap: true, ravenna: true, nmos: false, nmos_at: 0.0, auto: false, version: 0, mdns: None, sap_sent: false, double: None, error: None, distribution_owner: None,
         });
         reconcile(&mut st, 0);
-        let w = &st.wrapped[0];
-        assert!(w.sap && w.ravenna, "the wanted sides stay saved");
-        assert!(!w.sap_sent && w.mdns.is_none(), "nothing on the wire");
+        let wrapped = &st.wrapped[0];
+        assert!(wrapped.sap && wrapped.ravenna, "the wanted sides stay saved");
+        assert!(!wrapped.sap_sent && wrapped.mdns.is_none(), "nothing on the wire");
         assert!(nmos_on().is_empty());
-        let code = |b: &str| match plugin::Discovery.post("/api/discovery", b) {
+        let code = |body: &str| match plugin::Discovery.post("/api/discovery", body) {
             Some(Ok(Reply::Json(c, _))) => c,
             Some(Ok(_)) => 200,
             Some(Err(_)) => 400,
@@ -734,22 +734,22 @@ mod tests {
     #[test]
     fn an_owned_copy_is_not_a_double_of_its_source() {
         // A DA output (DISTRIBUTION, owner "dist"): the source's stream with its own session and name.
-        const SRC: &str = "v=0\r\no=- 1234 7 IN IP4 10.0.0.9\r\ns=32ME STREAM\r\nc=IN IP4 239.1.1.1/32\r\nt=0 0\r\nm=audio 5004 RTP/AVP 97\r\na=rtpmap:97 L24/48000/8\r\n";
-        let src = Wild {
+        const SOURCE_SDP: &str = "v=0\r\no=- 1234 7 IN IP4 10.0.0.9\r\ns=32ME STREAM\r\nc=IN IP4 239.1.1.1/32\r\nt=0 0\r\nm=audio 5004 RTP/AVP 97\r\na=rtpmap:97 L24/48000/8\r\n";
+        let source = Wild {
             key: "sap:10.0.0.9#0001".into(), protocol: "sap", name: "32ME STREAM".into(), origin_ip: "10.0.0.9".into(), port: None,
-            sdp: Some(SRC.into()), rtsp: None, first_seen: 0.0, last_seen: 0.0, error: None,
+            sdp: Some(SOURCE_SDP.into()), rtsp: None, first_seen: 0.0, last_seen: 0.0, error: None,
         };
-        let copy = sdp::rename(&SRC.replace("o=- 1234 ", "o=- 99887766 "), "STUDIO A");
-        let w = Wrapped {
-            id: "DA/1".into(), name: "STUDIO A".into(), from: src.key.clone(), rtsp_source: None, sdp: copy,
-            sap: true, ravenna: true, nmos: false, nmos_at: 0.0, auto: false, version: 0, mdns: None, sap_sent: false, dup: None, error: None, dist: Some("dist".into()),
+        let copy = sdp::rename(&SOURCE_SDP.replace("o=- 1234 ", "o=- 99887766 "), "STUDIO A");
+        let wrapped = Wrapped {
+            id: "DA/1".into(), name: "STUDIO A".into(), from: source.key.clone(), rtsp_source: None, sdp: copy,
+            sap: true, ravenna: true, nmos: false, nmos_at: 0.0, auto: false, version: 0, mdns: None, sap_sent: false, double: None, error: None, distribution_owner: Some("dist".into()),
         };
-        assert_eq!(doubles(&w, std::slice::from_ref(&src)), (None, None));
+        assert_eq!(doubles(&wrapped, std::slice::from_ref(&source)), (None, None));
         // A RAVENNA name that another device has is still taken.
-        let mut r = src.clone();
-        r.protocol = "ravenna";
-        r.name = "STUDIO A".into();
-        assert!(doubles(&w, &[r]).1.is_some());
+        let mut copy = source.clone();
+        copy.protocol = "ravenna";
+        copy.name = "STUDIO A".into();
+        assert!(doubles(&wrapped, &[copy]).1.is_some());
     }
 
     fn wild(key: &str, protocol: &'static str, group: &str, first: f64) -> Wild {
@@ -769,46 +769,46 @@ mod tests {
 
     #[test]
     fn auto_waits_and_never_doubles() {
-        let a = Auto { sap: true, ravenna: true, local: false };
-        let w = vec![
+        let auto_settings = Auto { sap: true, ravenna: true, local: false };
+        let wild_entries = vec![
             wild("ravenna:A", "ravenna", "239.1.1.1", 100.0),
             wild("ravenna:B", "ravenna", "239.1.1.2", 100.0),
             wild("sap:B", "sap", "239.1.1.2", 100.0), // B's device is already on SAP.
             wild("sap:C", "sap", "239.1.1.3", 100.0),
         ];
         // Before the wait: no RAVENNA -> SAP. SAP -> RAVENNA at once (C only: B is on RAVENNA).
-        assert_eq!(auto_wanted(&w, &[], a, 110.0), vec![("sap:C".to_string(), false, true)]);
+        assert_eq!(auto_wanted(&wild_entries, &[], auto_settings, 110.0), vec![("sap:C".to_string(), false, true)]);
         // After the wait: A goes to SAP, B does not (it is already there).
-        assert_eq!(auto_wanted(&w, &[], a, 100.0 + SAP_WAIT), vec![("ravenna:A".to_string(), true, false), ("sap:C".to_string(), false, true)]);
-        assert!(auto_wanted(&w, &[], Auto::default(), 1000.0).is_empty(), "AUTO off: nothing");
-        assert_eq!(state_letter(&w[0], None, 110.0), "W");
-        assert_eq!(state_letter(&w[0], None, 200.0), "");
+        assert_eq!(auto_wanted(&wild_entries, &[], auto_settings, 100.0 + SAP_WAIT), vec![("ravenna:A".to_string(), true, false), ("sap:C".to_string(), false, true)]);
+        assert!(auto_wanted(&wild_entries, &[], Auto::default(), 1000.0).is_empty(), "AUTO off: nothing");
+        assert_eq!(state_letter(&wild_entries[0], None, 110.0), "W");
+        assert_eq!(state_letter(&wild_entries[0], None, 200.0), "");
     }
 
-    fn wrapped_of(w: &Wild) -> Wrapped {
-        Wrapped { id: "w1".into(), name: w.name.clone(), from: "sdp".into(), rtsp_source: None, sdp: w.sdp.clone().unwrap(), sap: true, ravenna: true, nmos: false, nmos_at: 0.0, auto: false, version: 0, mdns: None, sap_sent: false, dup: None, error: None, dist: None }
+    fn wrapped_of(wild_entry: &Wild) -> Wrapped {
+        Wrapped { id: "w1".into(), name: wild_entry.name.clone(), from: "sdp".into(), rtsp_source: None, sdp: wild_entry.sdp.clone().unwrap(), sap: true, ravenna: true, nmos: false, nmos_at: 0.0, auto: false, version: 0, mdns: None, sap_sent: false, double: None, error: None, distribution_owner: None }
     }
 
     #[test]
     fn devices_wrapped_streams_rtsp_and_node() {
-        let src = wild("sap:A", "sap", "239.1.1.1", 0.0);
-        let mut w = wrapped_of(&src);
-        w.sap_sent = true;
-        let d = devices_of(&[w], Some(9011), false);
-        assert_eq!(d.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), ["w1", "rtsp", "nmos-node"]);
-        assert!(d[0].on && d[1].on && !d[2].on);
-        assert_eq!((d[0].kind.as_str(), d[0].endpoints[0].as_str()), ("wrapped-stream", "/api/discovery#w1"));
-        assert_eq!(d[0].extra["group"], "239.1.1.1");
-        assert_eq!(d[1].extra["streams"], 1);
+        let source = wild("sap:A", "sap", "239.1.1.1", 0.0);
+        let mut wrapped = wrapped_of(&source);
+        wrapped.sap_sent = true;
+        let devices = devices_of(&[wrapped], Some(9011), false);
+        assert_eq!(devices.iter().map(|device| device.id.as_str()).collect::<Vec<_>>(), ["w1", "rtsp", "nmos-node"]);
+        assert!(devices[0].on && devices[1].on && !devices[2].on);
+        assert_eq!((devices[0].kind.as_str(), devices[0].endpoints[0].as_str()), ("wrapped-stream", "/api/discovery#w1"));
+        assert_eq!(devices[0].extra["group"], "239.1.1.1");
+        assert_eq!(devices[1].extra["streams"], 1);
     }
 
     #[test]
     fn never_a_double() {
         // A device that announces the same stream on both sides (the 32ME, the preMO).
         let both = vec![wild("sap:A", "sap", "239.1.1.1", 0.0), {
-            let mut r = wild("ravenna:A", "ravenna", "239.1.1.1", 0.0);
-            r.name = "Stage".into();
-            r
+            let mut ravenna_double = wild("ravenna:A", "ravenna", "239.1.1.1", 0.0);
+            ravenna_double.name = "Stage".into();
+            ravenna_double
         }];
         assert!(other_side(&both[0], &both).unwrap().starts_with("on RAVENNA from"));
         assert!(other_side(&both[1], &both).unwrap().starts_with("on SAP from"));
@@ -816,14 +816,14 @@ mod tests {
         let only = vec![wild("sap:B", "sap", "239.1.1.2", 0.0)];
         assert_eq!(other_side(&only[0], &only), None);
         // A wrap of it: a SAP double (the device), RAVENNA free.
-        let (s, r) = doubles(&wrapped_of(&only[0]), &only);
-        assert!(s.unwrap().starts_with("already on SAP from 10.0.0.9"));
-        assert_eq!(r, None);
+        let (sap_double, ravenna_double) = doubles(&wrapped_of(&only[0]), &only);
+        assert!(sap_double.unwrap().starts_with("already on SAP from 10.0.0.9"));
+        assert_eq!(ravenna_double, None);
         // A RAVENNA name that another device has is a double, also on another stream.
         let mut other = wild("ravenna:C", "ravenna", "239.9.9.9", 0.0);
         other.name = "sap:B".into();
-        let (_, r) = doubles(&wrapped_of(&only[0]), &[other]);
-        assert!(r.is_some(), "same Bonjour name");
+        let (_, ravenna_double) = doubles(&wrapped_of(&only[0]), &[other]);
+        assert!(ravenna_double.is_some(), "same Bonjour name");
     }
 
     #[test]
