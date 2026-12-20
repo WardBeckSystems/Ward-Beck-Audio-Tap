@@ -6,7 +6,7 @@
 
 use super::*;
 
-pub use wbs_net::{wbs_host_ip, wbs_host_ipv4};
+pub use wbs_net::{wbs_host_ip, wbs_host_ip_lookup};
 
 /// Makes a Ward-Beck Test Signal UUID: "25030", then each IPv4 octet as 3 digits with zeros in front, then the
 /// instance number with zeros in front (32 digits in total). An address that is not IPv4 gives 127.0.0.1.
