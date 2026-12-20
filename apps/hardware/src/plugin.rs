@@ -39,10 +39,10 @@ impl Plugin for Hardware {
         if path == "/api/system_volume" {
             // {"percent": 0-100}
             return Some(loads(body).map(|data| {
-                let p = data.get("percent").and_then(|v| v.as_f64()).unwrap_or(f64::NAN);
-                match crate::set_system_volume(p) {
-                    Ok(v) => json_reply(&v),
-                    Err(e) => Reply::Json(400, py::dumps(&json!({"error": e})).into_bytes()),
+                let percent = data.get("percent").and_then(|value| value.as_f64()).unwrap_or(f64::NAN);
+                match crate::set_system_volume(percent) {
+                    Ok(value) => json_reply(&value),
+                    Err(error) => Reply::Json(400, py::dumps(&json!({"error": error})).into_bytes()),
                 }
             }));
         }
@@ -51,35 +51,35 @@ impl Plugin for Hardware {
         }
         // A crosspoint: {"source": "...", "sink": "...", "on": true|false}.
         Some(loads(body).map(|data| {
-            let g = |k: &str| data.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let text_field = |key: &str| data.get(key).and_then(|value| value.as_str()).unwrap_or("").to_string();
             let on = data.get("on").map(py::truthy).unwrap_or(true);
-            let out = {
-                let _g = state_lock();
-                crate::set(&g("source"), &g("sink"), on)
+            let outcome = {
+                let _state_guard = state_lock();
+                crate::set(&text_field("source"), &text_field("sink"), on)
             };
-            match out {
-                Ok(v) => json_reply(&v),
-                Err(e) => Reply::Json(400, py::dumps(&json!({"error": e})).into_bytes()),
+            match outcome {
+                Ok(value) => json_reply(&value),
+                Err(error) => Reply::Json(400, py::dumps(&json!({"error": error})).into_bytes()),
             }
         }))
     }
 }
 
 impl services::Hardware for Hardware {
-    /// Makes or breaks a crosspoint. Why: at start, the patchbay links HW 1 to the speakers through this service.
+    /// Makes or breaks a crosspoint. Why: at start, the patchbay links hardware 1 (wbs_hw1) to the speakers through this service.
     fn set(&self, source: &str, sink: &str, on: bool) -> Result<Value, String> {
         crate::set(source, sink, on)
     }
-    /// Tells if a source has a link to hardware. Why: the patchbay links HW 1 to the speakers only when HW 1 has no link.
+    /// Tells if a source has a link to hardware. Why: the patchbay links hardware 1 to the speakers only when hardware 1 has no link.
     fn has_link_from(&self, source: &str) -> bool {
-        let mods = wbs_common::pactl::run_cmd(&["pactl", "list", "short", "modules"]).1;
+        let module_list = wbs_common::pactl::run_cmd(&["pactl", "list", "short", "modules"]).1;
         // An M475A of an output that listens to the bus also counts (it carries the same audio as the link).
-        crate::loopbacks(&mods).iter().any(|(_, src, ..)| src == source)
-            || source.strip_suffix(".monitor").is_some_and(|b| services::headphones().feeds_from(b))
+        crate::loopbacks(&module_list).iter().any(|(_, loopback_source, ..)| loopback_source == source)
+            || source.strip_suffix(".monitor").is_some_and(|bus| services::headphones().feeds_from(bus))
     }
     /// Parses the loopbacks. Why: the headphones module (M475A) reads the links with the same parse.
-    fn loopbacks(&self, mods: &str) -> Vec<(String, String, String, bool)> {
-        crate::loopbacks(mods)
+    fn loopbacks(&self, module_list: &str) -> Vec<(String, String, String, bool)> {
+        crate::loopbacks(module_list)
     }
 }
 

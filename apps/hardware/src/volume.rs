@@ -13,10 +13,10 @@ use wbs_common::pactl::{run_cmd, run_mut};
 ///
 /// Why: the MONITOR knob of the XTM-4 shows the system volume (GET /api/system_volume).
 pub fn system_volume() -> Value {
-    let vol = run_cmd(&["pactl", "get-sink-volume", "@DEFAULT_SINK@"]).1;
+    let volume_line = run_cmd(&["pactl", "get-sink-volume", "@DEFAULT_SINK@"]).1;
     let muted = run_cmd(&["pactl", "get-sink-mute", "@DEFAULT_SINK@"]).1.contains("yes");
     let sink = run_cmd(&["pactl", "get-default-sink"]).1.trim().to_string();
-    json!({"percent": parse_percent(&vol), "muted": muted, "sink": sink})
+    json!({"percent": parse_percent(&volume_line), "muted": muted, "sink": sink})
 }
 
 /// Sets the system volume (0-100 %), as the volume keys do. A level above 0 also cancels the mute.
@@ -25,9 +25,9 @@ pub fn set_system_volume(percent: f64) -> Result<Value, String> {
     if !percent.is_finite() {
         return Err("percent must be a number".into());
     }
-    let p = percent.clamp(0.0, 100.0).round() as i64;
-    run_mut(&["pactl", "set-sink-volume", "@DEFAULT_SINK@", &format!("{p}%")]);
-    if p > 0 {
+    let rounded_percent = percent.clamp(0.0, 100.0).round() as i64;
+    run_mut(&["pactl", "set-sink-volume", "@DEFAULT_SINK@", &format!("{rounded_percent}%")]);
+    if rounded_percent > 0 {
         run_mut(&["pactl", "set-sink-mute", "@DEFAULT_SINK@", "0"]);
     }
     Ok(system_volume())
@@ -35,9 +35,9 @@ pub fn set_system_volume(percent: f64) -> Result<Value, String> {
 
 /// Reads the first "NN%" in the volume line of pactl ("Volume: front-left: 45875 /  70% / -9.29 dB, ...").
 /// Why: `system_volume` gives the level as a number.
-pub fn parse_percent(s: &str) -> Option<f64> {
-    let i = s.find('%')?;
-    let digits: String = s[..i].chars().rev().skip_while(|c| c.is_whitespace()).take_while(|c| c.is_ascii_digit()).collect();
+pub fn parse_percent(volume_line: &str) -> Option<f64> {
+    let percent_position = volume_line.find('%')?;
+    let digits: String = volume_line[..percent_position].chars().rev().skip_while(|character| character.is_whitespace()).take_while(|character| character.is_ascii_digit()).collect();
     digits.chars().rev().collect::<String>().parse().ok()
 }
 
