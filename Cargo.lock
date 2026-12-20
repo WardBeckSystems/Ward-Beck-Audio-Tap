@@ -5731,6 +5731,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "wbs-x-control-protocols"
+version = "26.12.21"
+dependencies = [
+ "serde_json",
+ "wbs-ember",
+ "wbs-is07",
+ "wbs-is12",
+ "wbs-nmos-model",
+ "wbs-osc",
+ "wbs-plugin",
+ "wbs-ptz",
+ "wbs-rpc",
+ "wbs-snmp",
+ "wbs-st2138",
+ "wbs-tally",
+ "wbs-x-ccu",
+ "wbs-x-conditioning",
+ "wbs-x-encode",
+ "wbs-x-gateways",
+ "wbs-x-gfx",
+ "wbs-x-lighting",
+ "wbs-x-meter-sacn",
+ "wbs-x-mv",
+ "wbs-x-replay",
+ "wbs-x-tally",
+ "wbs-x-tsig",
+ "wbs-x-vmeasure",
+ "wbs-x-vmix",
+ "wbs-x-vrouter",
+]
+
+[[package]]
 name = "wbs-x-encode"
 version = "26.12.21"
 dependencies = [
