@@ -71,6 +71,41 @@ pub fn loopbacks(mods: &str) -> Vec<(String, String, String, bool)> {
         .collect()
 }
 
+/// The links of the paths of the crosspoints made here: (source, sink, the Link), one per live `wbs_hwout` loopback.
+///
+/// Why: the SDP contract (user, 2026-12-19): each crosspoint is a link of the paths (wbs_plugin::path::link) while
+/// its loopback lives, and one that would close a loop (feedback) is never loaded.
+static HELD: std::sync::Mutex<Vec<(String, String, wbs_plugin::path::Link)>> = std::sync::Mutex::new(Vec::new());
+
+/// Registers the crosspoint (source -> sink) as a link of the paths, once. Err: it would be feedback.
+/// Why: `set` calls it before the loopback is loaded, `sync_links` for a loopback found live.
+fn hold(source: &str, sink: &str) -> Result<(), String> {
+    let mut h = HELD.lock().unwrap_or_else(|e| e.into_inner());
+    if h.iter().any(|(a, b, _)| a == source && b == sink) {
+        return Ok(());
+    }
+    let l = wbs_plugin::path::link(source, sink, "HW OUT crosspoint: module-loopback")?;
+    h.push((source.to_string(), sink.to_string(), l));
+    Ok(())
+}
+
+/// Takes the crosspoint (source -> sink) out of the paths. Why: its loopback is unloaded.
+fn release(source: &str, sink: &str) {
+    HELD.lock().unwrap_or_else(|e| e.into_inner()).retain(|(a, b, _)| !(a == source && b == sink));
+}
+
+/// Makes the held links match the live loopbacks made here (`wbs_hwout`): a link for each one (also one loaded
+/// before this process started), none for one that is gone. Why: each scan sees what PipeWire really has.
+fn sync_links(loops: &[(String, String, String, bool)]) {
+    let live: Vec<(&str, &str)> = loops.iter().filter(|l| l.3).map(|l| (l.1.as_str(), l.2.as_str())).collect();
+    HELD.lock().unwrap_or_else(|e| e.into_inner()).retain(|(a, b, _)| live.contains(&(a.as_str(), b.as_str())));
+    for (src, sink) in live {
+        if let Err(e) = hold(src, sink) {
+            eprintln!("[HW] a live crosspoint is not on the paths: {e}");
+        }
+    }
+}
+
 /// Scans the sinks, the sources and the loopbacks, and gives GET /api/hw. It also refreshes the card cache.
 /// Why: the hardware grid of the XTM shows it.
 pub fn status() -> Value {
@@ -112,7 +147,9 @@ pub fn status() -> Value {
         sources.push(json!({"name": name, "label": s(&x, "description"), "card": card, "card_name": card_name, "kind": "input"}));
     }
     let mods = run_cmd(&["pactl", "list", "short", "modules"]).1;
-    let links: Vec<Value> = loopbacks(&mods)
+    let loops = loopbacks(&mods);
+    sync_links(&loops);
+    let links: Vec<Value> = loops
         .into_iter()
         .map(|(id, src, sink, ours)| json!({"module": id, "source": src, "sink": sink, "tap": !ours}))
         .collect();
@@ -134,18 +171,25 @@ pub fn set(source: &str, sink: &str, on: bool) -> Result<Value, String> {
         .map(|(id, ..)| id)
         .collect();
     if on && existing.is_empty() {
+        // The link of the paths first: a crosspoint that would be feedback is never loaded.
+        if let Err(e) = hold(source, sink) {
+            eprintln!("[HW] crosspoint refused: {e}");
+            return Err(e);
+        }
         let (code, _, err) = run_mut(&[
             "pactl", "load-module", "module-loopback",
             &format!("source={source}"), &format!("sink={sink}"),
             "latency_msec=40", "source_dont_move=true", "sink_dont_move=true", MARK,
         ]);
         if code != 0 && code != -1 {
+            release(source, sink);
             return Err(format!("load-module failed: {}", err.trim()));
         }
     } else if !on {
         for id in existing {
             run_mut(&["pactl", "unload-module", &id]);
         }
+        release(source, sink);
     }
     Ok(status())
 }
@@ -256,5 +300,19 @@ mod tests {
         assert_eq!(l.len(), 2);
         assert_eq!(l[0], ("7".into(), "wbs_insert_bus.monitor".into(), "alsa_output.x".into(), false));
         assert_eq!(l[1], ("12".into(), "alsa_input.mic".into(), "alsa_output.y".into(), true));
+    }
+
+    /// Checks that a crosspoint is a link of the paths while its loopback lives, and that a loop is refused.
+    #[test]
+    fn crosspoints_are_links_and_refuse_a_loop() {
+        let on_paths = |a: &str, b: &str| wbs_plugin::path::links().iter().any(|i| i.from == a && i.to == b);
+        let m = "31\tmodule-loopback\tsource=wbs_test_hw_a.monitor sink=wbs_test_hw_b sink_input_properties=media.name=wbs_hwout\t";
+        super::sync_links(&loopbacks(m));
+        assert!(on_paths("pw:wbs_test_hw_a", "pw:wbs_test_hw_b"));
+        // b's monitor back into a closes a loop: refused, never loaded.
+        assert!(super::hold("wbs_test_hw_b.monitor", "wbs_test_hw_a").is_err());
+        // The loopback gone: the link leaves the paths.
+        super::sync_links(&[]);
+        assert!(!on_paths("pw:wbs_test_hw_a", "pw:wbs_test_hw_b"));
     }
 }
