@@ -10,7 +10,7 @@ use std::net::TcpListener;
 use std::time::Duration;
 
 use crate::http::{bind_host, handle, send, split_target};
-use crate::server::{self, Conn, Next, Req};
+use crate::server::{self, Connection, Next, Request};
 use crate::site::{mime, site_folder, site_file};
 use wbs_common::{demand, port};
 use wbs_plugin::Reply;
@@ -97,7 +97,7 @@ pub fn serve_panels() {
 
 /// Serves one request on a panel socket: the files of the XTM, else the API of the Tap.
 /// Why: this is the serve function of each panel socket.
-fn panel_request(connection: &mut Conn, request: Req, panel: Option<&'static str>) -> Next {
+fn panel_request(connection: &mut Connection, request: Request, panel: Option<&'static str>) -> Next {
     let (path, _) = split_target(&request.url);
     if request.method != "GET" || path.starts_with("/api/") {
         return handle(connection, request, panel);

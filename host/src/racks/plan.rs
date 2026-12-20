@@ -7,7 +7,7 @@
 
 /// One process of the plan. Why: the supervisor starts one child for each.
 #[derive(Clone, Copy, Debug)]
-pub struct Proc {
+pub struct PlannedProcess {
     /// The name: `ward-beck-<name>` in a process list ("router", "is04", "turret-3").
     pub name: &'static str,
     /// Its plugin crates. A worker process has the one crate of its worker.
@@ -24,7 +24,7 @@ include!(concat!(env!("OUT_DIR"), "/racks_plan.rs"));
 pub const PROCESS_ID_BASE: u32 = 444_000;
 
 /// Gives the process of `name`. Why: each part of the host finds a process by its name.
-pub fn find(name: &str) -> Option<&'static Proc> {
+pub fn find(name: &str) -> Option<&'static PlannedProcess> {
     PLAN.iter().find(|process| process.name == name)
 }
 

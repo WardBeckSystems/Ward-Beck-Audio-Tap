@@ -86,7 +86,7 @@ impl Drop for StreamSlot {
 }
 
 /// One parsed request. The server reads the full body. Why: the routes in http.rs get each request in this form.
-pub struct Req {
+pub struct Request {
     pub method: String,
     pub url: String,
     pub http11: bool,
@@ -97,7 +97,7 @@ pub struct Req {
     pub body_error: Option<String>,
 }
 
-impl Req {
+impl Request {
     /// Gives the value of the header `name` (case is not important). Why: the routes and the guard read headers.
     pub fn header(&self, name: &str) -> Option<&str> {
         self.headers.iter().find(|(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, value)| value.as_str())
@@ -120,9 +120,9 @@ impl Req {
 
 /// A connection: its socket and the bytes that the server read after the last request.
 /// Why: a client can send the next request in the same read (pipelining).
-pub struct Conn {
+pub struct Connection {
     pub stream: TcpStream,
-    pub buf: Vec<u8>,
+    pub buffer: Vec<u8>,
     /// The number of answers `respond` began on this connection. Why: after a panic in a route the worker answers
     /// 500 only when the route had not begun its own answer (Tap #75).
     answers: usize,
@@ -133,40 +133,40 @@ fn find_head_end(bytes: &[u8]) -> Option<usize> {
     bytes.windows(4).position(|window| window == b"\r\n\r\n").map(|position| position + 4)
 }
 
-impl Conn {
+impl Connection {
     /// Wraps an accepted socket: no delay, a write timeout. Why: each worker serves the socket through it.
-    fn new(stream: TcpStream) -> Conn {
+    fn new(stream: TcpStream) -> Connection {
         let _ = stream.set_nodelay(true);
         let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
-        Conn { stream, buf: Vec::new(), answers: 0 }
+        Connection { stream, buffer: Vec::new(), answers: 0 }
     }
 
     /// Reads up to 8 KiB more into the buffer. Gives 0 when the client closed. Why: the parse functions read through it.
     fn fill(&mut self) -> io::Result<usize> {
         let mut chunk = [0u8; 8192];
         let byte_count = self.stream.read(&mut chunk)?;
-        self.buf.extend_from_slice(&chunk[..byte_count]);
+        self.buffer.extend_from_slice(&chunk[..byte_count]);
         Ok(byte_count)
     }
 
     /// Takes exactly `byte_count` bytes from the connection. Why: a body with a Content-Length, and each chunk.
     fn take_exact(&mut self, byte_count: usize) -> io::Result<Vec<u8>> {
-        while self.buf.len() < byte_count {
+        while self.buffer.len() < byte_count {
             if self.fill()? == 0 {
                 return Err(io::ErrorKind::UnexpectedEof.into());
             }
         }
-        Ok(self.buf.drain(..byte_count).collect())
+        Ok(self.buffer.drain(..byte_count).collect())
     }
 
     /// Takes one CRLF (Carriage Return Line Feed) line. Why: the chunk sizes and trailers are lines.
     fn take_line(&mut self) -> io::Result<String> {
         loop {
-            if let Some(line_end) = self.buf.windows(2).position(|window| window == b"\r\n") {
-                let line: Vec<u8> = self.buf.drain(..line_end + 2).collect();
+            if let Some(line_end) = self.buffer.windows(2).position(|window| window == b"\r\n") {
+                let line: Vec<u8> = self.buffer.drain(..line_end + 2).collect();
                 return Ok(String::from_utf8_lossy(&line[..line_end]).into_owned());
             }
-            if self.buf.len() > MAXIMUM_HEAD || self.fill()? == 0 {
+            if self.buffer.len() > MAXIMUM_HEAD || self.fill()? == 0 {
                 return Err(io::ErrorKind::InvalidData.into());
             }
         }
@@ -176,13 +176,13 @@ impl Conn {
     /// It gives Err(status) for a request to refuse (431, 413, 400) before the connection closes.
     ///
     /// Why: the worker loops on it for each request of a connection.
-    pub fn next_request(&mut self, first: bool) -> Result<Option<Req>, u16> {
+    pub fn next_request(&mut self, first: bool) -> Result<Option<Request>, u16> {
         let _ = self.stream.set_read_timeout(Some(if first { IO_TIMEOUT } else { KEEP_ALIVE }));
         let end = loop {
-            if let Some(head_end) = find_head_end(&self.buf) {
+            if let Some(head_end) = find_head_end(&self.buffer) {
                 break head_end;
             }
-            if self.buf.len() > MAXIMUM_HEAD {
+            if self.buffer.len() > MAXIMUM_HEAD {
                 return Err(431);
             }
             match self.fill() {
@@ -191,7 +191,7 @@ impl Conn {
             }
         };
         let _ = self.stream.set_read_timeout(Some(IO_TIMEOUT));
-        let head: Vec<u8> = self.buf.drain(..end).collect();
+        let head: Vec<u8> = self.buffer.drain(..end).collect();
         let head = String::from_utf8_lossy(&head[..end - 4]).into_owned();
         let mut lines = head.split("\r\n");
         let mut request_line = lines.next().unwrap_or("").split_whitespace();
@@ -202,7 +202,7 @@ impl Conn {
         let headers: Vec<(String, String)> = lines
             .filter_map(|line| line.split_once(':').map(|(name, value)| (name.trim().to_string(), value.trim().to_string())))
             .collect();
-        let mut request = Req {
+        let mut request = Request {
             method: method.to_string(),
             url: url.to_string(),
             http11: version != "HTTP/1.0",
@@ -277,7 +277,7 @@ pub fn reason(status: u16) -> &'static str {
 
 /// Writes one response with its Content-Length. Gives true when the connection can carry another request.
 /// Why: all routes answer through it, so the Connection and Content-Length headers are always correct.
-pub fn respond(connection: &mut Conn, http11: bool, keep: bool, status: u16, headers: &[(String, String)], body: &[u8]) -> bool {
+pub fn respond(connection: &mut Connection, http11: bool, keep: bool, status: u16, headers: &[(String, String)], body: &[u8]) -> bool {
     let mut keep = keep;
     connection.answers += 1;
     let mut head = format!("HTTP/{} {status} {}\r\n", if http11 { "1.1" } else { "1.0" }, reason(status));
@@ -315,7 +315,7 @@ const SMALL_ANSWER: usize = 16 << 10;
 
 /// The serve function of a socket: the Tap's API (Application Programming Interface), or a panel (its files, then the API).
 /// Why: the pool serves the Tap's port and the panel ports with the same workers.
-pub type Serve = fn(&mut Conn, Req, Option<&'static str>) -> Next;
+pub type Serve = fn(&mut Connection, Request, Option<&'static str>) -> Next;
 
 /// The state after a request: keep the connection for the next, close it, or it went to its own stream thread.
 /// Why: the worker must know if it still owns the connection.
@@ -367,7 +367,7 @@ fn work(job: Job) {
         busy(job.stream);
         return;
     }
-    let mut connection = Conn::new(job.stream);
+    let mut connection = Connection::new(job.stream);
     let mut first = true;
     loop {
         if !first && busy_now.0 {
@@ -417,7 +417,7 @@ fn work(job: Job) {
 /// 500 when the route had not begun an answer, and gives None: the connection closes (its state is not known).
 ///
 /// Why: a bug in one route must cost one answer, not the pool.
-fn serve_caught(serve: Serve, connection: &mut Conn, request: Req, panel: Option<&'static str>, what: &str) -> Option<Next> {
+fn serve_caught(serve: Serve, connection: &mut Connection, request: Request, panel: Option<&'static str>, what: &str) -> Option<Next> {
     let (before, http11) = (connection.answers, request.http11);
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| serve(connection, request, panel))) {
         Ok(next) => Some(next),
@@ -460,7 +460,7 @@ struct PageAnswer;
 impl PageAnswer {
     /// Counts `request` when a page waits for it. None for a call between the processes and for a long poll: both can hold
     /// 30 seconds, and their callers ask again.
-    fn of(request: &Req) -> Option<PageAnswer> {
+    fn of(request: &Request) -> Option<PageAnswer> {
         let long_poll = request.url.split_once('?').is_some_and(|(_, query)| query.split('&').any(|pair| pair.starts_with("wait=")));
         if long_poll || request.has_header(crate::racks::TOKEN) {
             return None;
@@ -550,11 +550,11 @@ mod tests {
     use super::*;
 
     /// A connected client socket and its server connection.
-    fn pair() -> (TcpStream, Conn) {
+    fn pair() -> (TcpStream, Connection) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
         let (server_side, _) = listener.accept().unwrap();
-        (client, Conn::new(server_side))
+        (client, Connection::new(server_side))
     }
 
     #[test]
@@ -588,7 +588,7 @@ mod tests {
 
     #[test]
     fn a_connection_stale_in_the_queue_is_answered_503_not_run() {
-        fn never(_: &mut Conn, _: Req, _: Option<&'static str>) -> Next {
+        fn never(_: &mut Connection, _: Request, _: Option<&'static str>) -> Next {
             panic!("a stale connection must not be served");
         }
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -606,7 +606,7 @@ mod tests {
     /// (Tap #49: a page lost its answer when the supervisor ran its new binary).
     #[test]
     fn a_drain_waits_for_a_page_not_for_a_long_poll() {
-        let request_of = |url: &str, headers: Vec<(String, String)>| Req { method: "GET".into(), url: url.into(), http11: true, headers, remote: None, body: Vec::new(), body_error: None };
+        let request_of = |url: &str, headers: Vec<(String, String)>| Request { method: "GET".into(), url: url.into(), http11: true, headers, remote: None, body: Vec::new(), body_error: None };
         assert!(PageAnswer::of(&request_of("/api/statebase?since=4&wait=30000", vec![])).is_none());
         assert!(PageAnswer::of(&request_of("/__rack/svc", vec![(crate::racks::TOKEN.into(), "x".into())])).is_none());
         let page = PageAnswer::of(&request_of("/api/timer", vec![])).expect("a page's request counts");
@@ -627,7 +627,7 @@ mod tests {
     /// 500, and the next request 200 (Tap #75).
     #[test]
     fn a_panic_in_a_route_keeps_the_worker() {
-        fn route(connection: &mut Conn, request: Req, _: Option<&'static str>) -> Next {
+        fn route(connection: &mut Connection, request: Request, _: Option<&'static str>) -> Next {
             if request.url == "/panic" {
                 panic!("test route panics");
             }

@@ -10,13 +10,13 @@ use std::net::TcpStream;
 use std::time::Duration;
 
 use crate::http::split_target;
-use crate::server::Req;
+use crate::server::Request;
 use wbs_common::{demand, shutdown_flag};
 
 /// Serves GET /api/ingest/<what> as a WebSocket. Each binary message is one chunk, the same as a POST.
 ///
 /// Why: the audio of a page as one socket is less load than many POSTs each second (user, 2026-12-09).
-pub(crate) fn ingest_socket(request: Req, mut stream: TcpStream, rest: Vec<u8>) {
+pub(crate) fn ingest_socket(request: Request, mut stream: TcpStream, rest: Vec<u8>) {
     let (path, _) = split_target(&request.url);
     let Some(key) = request.header("Sec-WebSocket-Key").map(str::to_string) else {
         let _ = stream.write_all(b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
@@ -53,7 +53,7 @@ pub(crate) fn ingest_socket(request: Req, mut stream: TcpStream, rest: Vec<u8>) 
 ///
 /// Why: the headphone monitor of the BROWSER rack (XTM (Ward-Beck XTM console) #83; user, 2026-12-12: "web browser microphone and heahone
 /// monitor").
-pub(crate) fn egress_socket(request: Req, mut stream: TcpStream, rest: Vec<u8>) {
+pub(crate) fn egress_socket(request: Request, mut stream: TcpStream, rest: Vec<u8>) {
     let (path, query) = split_target(&request.url);
     let Some(key) = request.header("Sec-WebSocket-Key").map(str::to_string) else {
         let _ = stream.write_all(b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");

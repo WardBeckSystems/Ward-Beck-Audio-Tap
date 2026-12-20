@@ -1,19 +1,20 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! The entry point of the WARD BECK TAP daemon (the port of `__main__` in ward-beck-audio-tab.py).
 //!
-//! Why: the Tap is one binary. This file reads the command line, plugs in the plugins, starts them and serves HTTP.
+//! Why: the Tap is one binary. This file reads the command line, plugs in the plugins, starts them and serves HTTP (HyperText
+//! Transfer Protocol).
 //!
 //! Command-line options:
 //!
 //!   --check / --test / --self-test       Validate the build and the audio subsystem, then exit.
-//!   --abandon / --teardown / --stop      Remove each WBS sink and route, restore the speakers, then exit.
+//!   --abandon / --teardown / --stop      Remove each WBS (Ward-Beck Systems) sink and route, restore the speakers, then exit.
 //!   --no-browser / --headless / --daemon Do not open a browser (also WBS_NO_BROWSER=1).
 //!   --keep                               Run the Tap as a child and start it again after each exit but an ABANDON (the
 //!                                        Windows task; crate::keep).
 //!   --local / --local-only / --telemetry Open http://127.0.0.1:<port>, not WBS_LAUNCH_URL.
 //!
 //!   --profile listen|local|full|lab      The install profile (also WBS_PROFILE, `profile` in tap.json). The default is full.
-//!   --site <dir> | --site off            The XTM that the port serves (also WBS_SITE / WBS_XTM_DIR, `site` in tap.json,
+//!   --site <folder> | --site off         The XTM (Ward-Beck XTM console) that the port serves (also WBS_SITE / WBS_XTM_DIR, `site` in tap.json,
 //!                                        site/ or xtm/ beside the binary, site/ in the data folder; see wbs_common::site).
 //!                                        With a site, / is the XTM and /tap is the Tap page. Without a site, / is the Tap page.
 //!
@@ -64,21 +65,22 @@ fn plug_all() {
 /// Why: `--check` (the installers and CI) must know that the build is complete before the Tap runs.
 fn self_test() -> ! {
     println!("[WARD BECK TAP] Validating configuration and self-test...");
-    // The checks of the shell: its page (crate::tap_page, the XTM's rack or the built-in page) and its CORS guard.
+    // The checks of the shell: its page (crate::tap_page, the XTM's rack or the built-in page) and its CORS
+    // (Cross-Origin Resource Sharing) guard.
     println!("[WARD BECK TAP] Tap page: {} ({} bytes)", tap_page::TAP_PAGE_SOURCE, http::TAP_HTML.len());
     let mut checks = tap_page::checks(http::TAP_HTML, tap_page::TAP_PAGE_SOURCE);
     checks.push((guard::cors_headers(Some("https://xtm.wbsps.ca")).len() == 5 && !guard::origin_allowed("https://evil.example", guard::policy()), "CORS guard missing"));
-    for (ok, msg) in checks {
+    for (ok, message) in checks {
         if !ok {
-            eprintln!("AssertionError: {msg}");
+            eprintln!("AssertionError: {message}");
             exit(1);
         }
     }
     // Then the checks of each plugin (Plugin::check).
     match wbs_plugin::check_all() {
-        Ok(lines) => lines.iter().for_each(|l| println!("[WARD BECK TAP] {l}")),
-        Err((p, e)) => {
-            eprintln!("AssertionError: {p}: {e}");
+        Ok(lines) => lines.iter().for_each(|line| println!("[WARD BECK TAP] {line}")),
+        Err((plugin, check_error)) => {
+            eprintln!("AssertionError: {plugin}: {check_error}");
             exit(1);
         }
     }
@@ -101,24 +103,24 @@ fn launch_browser(url: String, delay: Duration) {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
-            .map(|mut c| {
+            .map(|mut child| {
                 wbs_common::spawn_named("browser-wait", move || {
-                    let _ = c.wait();
+                    let _ = child.wait();
                 })
             });
     });
 }
 
-/// Sets the handlers for Ctrl-C and a service stop on Windows. The shutdown is the same as on Unix.
+/// Sets the handlers for Control-C and a service stop on Windows. The shutdown is the same as on Unix.
 ///
 /// Why: signal-hook has no iterator on Windows. Thus the handler sets a flag, and a thread watches the flag.
 #[cfg(windows)]
 fn install_signal_handlers() {
     use signal_hook::consts::{SIGINT, SIGTERM};
     let hit = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    for sig in [SIGINT, SIGTERM] {
-        if let Err(e) = signal_hook::flag::register(sig, hit.clone()) {
-            eprintln!("[WARN] signal handler {sig} not installed: {e}");
+    for signal in [SIGINT, SIGTERM] {
+        if let Err(register_error) = signal_hook::flag::register(signal, hit.clone()) {
+            eprintln!("[WARN] signal handler {signal} not installed: {register_error}");
         }
     }
     wbs_common::spawn_named("signals", move || loop {
@@ -133,21 +135,21 @@ fn install_signal_handlers() {
 /// handle_sigterm).
 ///
 /// Why: a stop must remove the WBS sinks and routes, so that the speakers work again without the Tap. The sender
-/// (pid, uid, command line) goes to the log first: a Tap that stopped by itself must say who stopped it (Tap #40).
+/// (process id, user id, command line) goes to the log first: a Tap that stopped by itself must say who stopped it (Tap #40).
 #[cfg(unix)]
 fn install_signal_handlers() {
     use signal_hook::consts::{SIGINT, SIGTERM};
     use signal_hook::iterator::{exfiltrator::WithOrigin, SignalsInfo};
     let mut signals = match SignalsInfo::<WithOrigin>::new([SIGTERM, SIGINT]) {
-        Ok(s) => s,
-        Err(e) => {
-            eprintln!("[WARN] signal handlers not installed: {e}");
+        Ok(signals) => signals,
+        Err(signals_error) => {
+            eprintln!("[WARN] signal handlers not installed: {signals_error}");
             return;
         }
     };
     wbs_common::spawn_named("signals", move || {
-        if let Some(o) = signals.forever().next() {
-            wbs_log::warn("stop", &signal_sender(&o));
+        if let Some(origin) = signals.forever().next() {
+            wbs_log::warn("stop", &signal_sender(&origin));
             stop_and_exit();
         }
     });
@@ -157,21 +159,21 @@ fn install_signal_handlers() {
 ///
 /// Why: the journal must show the cause of a stop; without it a Tap that exited 0 cannot be traced (Tap #40).
 #[cfg(unix)]
-fn signal_sender(o: &signal_hook::low_level::siginfo::Origin) -> String {
-    let name = match o.signal {
+fn signal_sender(origin: &signal_hook::low_level::siginfo::Origin) -> String {
+    let name = match origin.signal {
         signal_hook::consts::SIGTERM => "SIGTERM",
         signal_hook::consts::SIGINT => "SIGINT",
         _ => "signal",
     };
-    match &o.process {
-        Some(p) => {
-            let cmd = std::fs::read(format!("/proc/{}/cmdline", p.pid))
-                .map(|b| String::from_utf8_lossy(&b).replace('\0', " ").trim().to_string())
+    match &origin.process {
+        Some(sender) => {
+            let command_line = std::fs::read(format!("/proc/{}/cmdline", sender.pid))
+                .map(|bytes| String::from_utf8_lossy(&bytes).replace('\0', " ").trim().to_string())
                 .unwrap_or_default();
-            let cmd = if cmd.is_empty() { "gone".to_string() } else { cmd };
-            format!("{name} from pid {} uid {} ({cmd}, {:?}): stopping", p.pid, p.uid, o.cause)
+            let command_line = if command_line.is_empty() { "gone".to_string() } else { command_line };
+            format!("{name} from pid {} uid {} ({command_line}, {:?}): stopping", sender.pid, sender.uid, origin.cause)
         }
-        None => format!("{name} ({:?}, sender unknown): stopping", o.cause),
+        None => format!("{name} ({:?}, sender unknown): stopping", origin.cause),
     }
 }
 
@@ -194,30 +196,30 @@ fn stop_and_exit() -> ! {
 ///
 /// Why: this is the binary's entry point.
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let has = |names: &[&str]| args.iter().any(|a| names.contains(&a.as_str()));
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let has = |names: &[&str]| arguments.iter().any(|argument| names.contains(&argument.as_str()));
 
     // The keeper is not a Tap: it only starts one and waits for it.
     if has(&["--keep"]) {
-        exit(keep::run(&args));
+        exit(keep::run(&arguments));
     }
     // The process mode first: plug_all asks it for each plugin (crate::racks).
-    let mode = racks::init(&args);
-    // The supervisor runs from its named link (ward-beck-supervisor, same PID) and names its main thread.
+    let mode = racks::initialise(&arguments);
+    // The supervisor runs from its named link (ward-beck-supervisor, same process id) and names its main thread.
     if mode == racks::Mode::Supervisor {
         // Its big blocks (the racks' answers it passes on) go back to the OS at their free (Ward-Beck-Audio-Tap#31).
         wbs_common::heap::fix_mmap_threshold(wbs_common::heap::SUPERVISOR_MMAP_THRESHOLD);
-        racks::supervisor::exec_named();
+        racks::supervisor::execute_named();
         racks::child::name_process("supervisor");
     }
-    if let racks::Mode::Rack(r) = &mode {
-        racks::child::name_process(r);
-        racks::child::prepare(r);
+    if let racks::Mode::Rack(rack) = &mode {
+        racks::child::name_process(rack);
+        racks::child::prepare(rack);
     }
     // The install profile is first, because the plugins read its gates when they start.
-    util::profile::init(&args);
+    util::profile::init(&arguments);
     // The site (an XTM dist/) that the port serves, if there is one.
-    util::site::init(&args);
+    util::site::init(&arguments);
     // Which page /tap serves, for /api/status and /api/diagnostics.
     util::tap_page::set(tap_page::TAP_PAGE_SOURCE);
     plug_all();
@@ -236,21 +238,21 @@ fn main() {
     // Gives the freed memory that malloc keeps back to the OS, in each process (Ward-Beck-Audio-Tap#20).
     wbs_common::heap::start();
     // A rack: its stand-ins and finders after the plug-in, then its private port. It never opens a browser.
-    if let racks::Mode::Rack(r) = &mode {
-        racks::child::after_plug(r);
+    if let racks::Mode::Rack(rack) = &mode {
+        racks::child::after_plug(rack);
         wbs_plugin::boot_all();
         wbs_common::spawn_named("log-summary", wbs_log::client_summary_loop);
-        let names: Vec<&str> = wbs_plugin::plugins().iter().map(|p| p.name()).collect();
-        wbs_log::info("start", &format!("bucket {r} (pid {}): plugins: {}", std::process::id(), names.join(" ")));
+        let names: Vec<&str> = wbs_plugin::plugins().iter().map(|plugin| plugin.name()).collect();
+        wbs_log::info("start", &format!("bucket {rack} (pid {}): plugins: {}", std::process::id(), names.join(" ")));
         wbs_common::demand::enable();
-        racks::child::serve(r);
+        racks::child::serve(rack);
         services::patchbay().abandon_ship();
         return;
     }
     // The start-up text of each plugin (the banner of the diagnostics).
     wbs_plugin::boot_all();
     wbs_common::spawn_named("log-summary", wbs_log::client_summary_loop);
-    let names: Vec<&str> = wbs_plugin::plugins().iter().map(|p| p.name()).collect();
+    let names: Vec<&str> = wbs_plugin::plugins().iter().map(|plugin| plugin.name()).collect();
     if racks::is_supervisor() {
         wbs_log::info("start", &format!("supervisor (pid {}): one process for each bucket: {}", std::process::id(), racks::plan::racks().join(" ")));
     } else {
@@ -276,16 +278,16 @@ fn main() {
 
     // As in Python: a bind failure stops here, before the serve_forever try/finally.
     let server = match http::bind() {
-        Ok(s) => s,
-        Err(e) => {
-            eprintln!("OSError: {e}");
+        Ok(listener) => listener,
+        Err(bind_error) => {
+            eprintln!("OSError: {bind_error}");
             exit(1);
         }
     };
     // The port answers now. The applications start behind it: here (one process), or in one child for each rack.
     // A route waits on the state lock until they have started.
     if racks::is_supervisor() {
-        racks::supervisor::start(&args);
+        racks::supervisor::start(&arguments);
         wbs_common::spawn_named("racks-pulse", racks::forward::pulse);
     } else {
         wbs_common::spawn_named("start-all", wbs_plugin::start_all);

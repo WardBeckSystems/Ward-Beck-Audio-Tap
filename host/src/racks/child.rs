@@ -16,7 +16,7 @@ use std::io::Read;
 use std::net::TcpListener;
 
 use super::{plan, proxy, remote, shared_memory, UNROUTED};
-use crate::server::{self, Conn, Next, Req};
+use crate::server::{self, Connection, Next, Request};
 use wbs_plugin::{services, Reply, RouteResult};
 
 /// Gives the process name (the command name) of the process `rack`: `ward-beck-<name>`, or `wb-<name>` when that does
@@ -182,7 +182,7 @@ pub fn unrouted() -> Reply {
 
 /// Writes a route result to the supervisor: the reply, or 500 with X-WBS-Error (one line) for a failed route.
 /// Why: a stand-in or a hook of another rack gets back the same Ok / Err as the plugin gave.
-fn write_result(connection: &mut Conn, request: &Req, result: Option<RouteResult>) -> Next {
+fn write_result(connection: &mut Connection, request: &Request, result: Option<RouteResult>) -> Next {
     let (status, headers, body) = match result {
         None => crate::http::reply_parts(unrouted()),
         Some(Ok(reply)) => crate::http::reply_parts(reply),
@@ -196,7 +196,7 @@ fn write_result(connection: &mut Conn, request: &Req, result: Option<RouteResult
 }
 
 /// Writes a JSON (JavaScript Object Notation) answer. Why: most /__rack/ routes answer JSON.
-fn json(connection: &mut Conn, request: &Req, value: &serde_json::Value) -> Next {
+fn json(connection: &mut Connection, request: &Request, value: &serde_json::Value) -> Next {
     write_result(connection, request, Some(Ok(wbs_plugin::json_reply(value))))
 }
 
@@ -231,7 +231,7 @@ pub fn apply_profile(body: &[u8]) {
 /// - POST /__rack/profile            the new profile / TEST MODE
 ///
 /// Why: the supervisor and the other racks reach this rack's plugins, services and state through these.
-pub fn internal(connection: &mut Conn, request: Req, path: &str, query: &str) -> Next {
+pub fn internal(connection: &mut Connection, request: Request, path: &str, query: &str) -> Next {
     let query_value = |key: &str| wbs_plugin::reply::qs_first(query, key).unwrap_or_default();
     let header = |name: &str| request.header(name).unwrap_or("").to_string();
     match path {

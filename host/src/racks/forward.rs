@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use super::client::{self, Response};
 use super::{plan, table, REMOTE, TOKEN, UNROUTED};
-use crate::server::{self, Conn, Next, Req, StreamSlot};
+use crate::server::{self, Connection, Next, Request, StreamSlot};
 use wbs_plugin::Reply;
 
 /// The longest wait for a rack's answer (a STATEBASE long poll holds 30 seconds). Why: a slow route must still answer.
@@ -47,7 +47,7 @@ pub fn mark_want(checkin: bool) {
 
 /// Gives the headers of a page request to pass to a rack: all but the transport and the internal ones, plus the
 /// page's address. Why: the rack logs and checks the page (Origin, X-WBS-Client, Sec-Fetch-Mode) as in one process.
-fn pass_headers(request: &Req) -> Vec<(String, String)> {
+fn pass_headers(request: &Request) -> Vec<(String, String)> {
     let skip = ["host", "connection", "content-length", "transfer-encoding", "keep-alive", TOKEN, REMOTE];
     let mut headers: Vec<(String, String)> = request.headers.iter().filter(|(key, _)| !skip.iter().any(|skipped| key.eq_ignore_ascii_case(skipped))).cloned().collect();
     if let Some(address) = request.remote {
@@ -172,7 +172,7 @@ pub fn to_reply(response: Response) -> Reply {
 
 /// Answers a page's GET or POST through the rack that owns it. None: no rack owns the path. Why: http.rs calls it
 /// for each route that is not the supervisor's own. A POST that changed a module in another rack tells the master.
-pub fn page(request: &Req, path: &str, query: &str, body: &[u8]) -> Option<Reply> {
+pub fn page(request: &Request, path: &str, query: &str, body: &[u8]) -> Option<Reply> {
     let target = if query.is_empty() { path.to_string() } else { format!("{path}?{query}") };
     let headers = pass_headers(request);
     let response = resolve(&request.method, &target, path, &headers, body, None, true)?;
@@ -192,7 +192,7 @@ pub fn get(path: &str, query: &str, probe: bool) -> Option<Reply> {
 
 /// Gives the client of a page request: its X-WBS-Client (at most 64 characters), else its address (as http.rs does).
 /// Why: the master's change log names the client of each change.
-fn client_of(request: &Req) -> String {
+fn client_of(request: &Request) -> String {
     request.header("X-WBS-Client").map(str::trim).filter(|client| !client.is_empty()).map(|client| client.chars().filter(|character| !character.is_control()).take(64).collect()).unwrap_or_else(|| request.remote.map(|address| address.ip().to_string()).unwrap_or_else(|| "tap".into()))
 }
 
@@ -223,7 +223,7 @@ fn after_post(path: &str, client: &str, body: &[u8]) {
 /// Moves a page's stream (SSE (Server-Sent Events), WebSocket) to its own thread and joins it to the rack `rack`.
 /// Why: the streams go byte for byte; the rack answers the head (its own CORS, from the page's Origin, the same guard
 /// rules).
-pub fn tunnel(connection: &mut Conn, request: Req, rack: &str) -> Next {
+pub fn tunnel(connection: &mut Connection, request: Request, rack: &str) -> Next {
     let Some(address) = table::address(rack) else {
         let ok = server::respond(connection, request.http11, false, 503, &[("Retry-After".into(), "2".into())], b"");
         return if ok { Next::Keep } else { Next::Close };
@@ -242,7 +242,7 @@ pub fn tunnel(connection: &mut Conn, request: Req, rack: &str) -> Next {
     }
     head.push_str("\r\n");
     let Ok(stream) = connection.stream.try_clone() else { return Next::Close };
-    let rest = std::mem::take(&mut connection.buf);
+    let rest = std::mem::take(&mut connection.buffer);
     // The page that holds the stream, for the CM444 list (crate::pages, XTM.WBSps.ca#102).
     let page = crate::pages::open(&request);
     let spawned = std::thread::Builder::new().name("http-stream".into()).spawn(move || {
@@ -257,7 +257,7 @@ pub fn tunnel(connection: &mut Conn, request: Req, rack: &str) -> Next {
 }
 
 /// Writes a rack's answer, as it is, to a rack that asked through /__rack/. Why: the internal routes relay answers.
-fn relay(connection: &mut Conn, request: &Req, response: Response) -> Next {
+fn relay(connection: &mut Connection, request: &Request, response: Response) -> Next {
     let headers: Vec<(String, String)> = response.headers.into_iter().filter(|(key, _)| !["content-length", "connection"].iter().any(|dropped| key.eq_ignore_ascii_case(dropped))).collect();
     if server::respond(connection, request.http11, request.keep_alive(), response.status, &headers, &response.body) {
         Next::Keep
@@ -267,7 +267,7 @@ fn relay(connection: &mut Conn, request: &Req, response: Response) -> Next {
 }
 
 /// Writes a JSON (JavaScript Object Notation) answer to a rack. Why: the internal routes of the supervisor answer JSON.
-fn json(connection: &mut Conn, request: &Req, status: u16, value: &serde_json::Value) -> Next {
+fn json(connection: &mut Connection, request: &Request, status: u16, value: &serde_json::Value) -> Next {
     let headers = [("Content-Type".to_string(), "application/json".to_string())];
     if server::respond(connection, request.http11, request.keep_alive(), status, &headers, value.to_string().as_bytes()) {
         Next::Keep
@@ -292,7 +292,7 @@ fn json(connection: &mut Conn, request: &Req, status: u16, value: &serde_json::V
 /// - GET  /__rack/birth?flow=              a reader wants the ring of a flow that another process writes: its writer
 ///   makes the ring soon (rings on want across the processes); answers {queued} at once, the search runs on the
 ///   birth lane
-pub fn internal(connection: &mut Conn, request: Req, path: &str, query: &str) -> Next {
+pub fn internal(connection: &mut Connection, request: Request, path: &str, query: &str) -> Next {
     if !super::trusted(&request) {
         return if server::respond(connection, request.http11, request.keep_alive(), 404, &[], b"") { Next::Keep } else { Next::Close };
     }

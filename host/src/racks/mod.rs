@@ -44,7 +44,7 @@ pub enum Mode {
     Rack(String),
 }
 
-/// The mode, set one time by `init` (the start of the process). Why: a test or a tool that does not call it gets One.
+/// The mode, set one time by `initialise` (the start of the process). Why: a test or a tool that does not call it gets One.
 static MODE: OnceLock<Mode> = OnceLock::new();
 
 /// The header that carries the shared secret of the processes. Why: only the supervisor and the racks talk on the
@@ -70,7 +70,7 @@ pub const UNROUTED: &str = "X-WBS-Unrouted";
 /// Windows and macOS stay one: racks is not tested there yet.
 ///
 /// Why: main.rs calls it first, because plug_all asks `plugs` for each plugin.
-pub fn init(arguments: &[String]) -> Mode {
+pub fn initialise(arguments: &[String]) -> Mode {
     MODE.get_or_init(|| {
         if let Some(flag_position) = arguments.iter().position(|argument| argument == "--rack") {
             if let Some(name) = arguments.get(flag_position + 1) {
@@ -91,7 +91,7 @@ pub fn init(arguments: &[String]) -> Mode {
     .clone()
 }
 
-/// Gives the mode (One before `init`). Why: each part of the host asks it.
+/// Gives the mode (One before `initialise`). Why: each part of the host asks it.
 pub fn mode() -> &'static Mode {
     static ONE: Mode = Mode::One;
     MODE.get().unwrap_or(&ONE)
@@ -149,7 +149,7 @@ pub fn token() -> &'static str {
 }
 
 /// Tells if the request carries the shared secret. Why: the racks and /__rack/ of the supervisor accept only these.
-pub fn trusted(request: &crate::server::Req) -> bool {
+pub fn trusted(request: &crate::server::Request) -> bool {
     request.header(TOKEN).is_some_and(|given| given == token())
 }
 

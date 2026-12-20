@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::http::{cors_for, do_get, split_target};
-use crate::server::Req;
+use crate::server::Request;
 use crate::stream_share::{answer, Answer, Shared};
 use wbs_common::demand;
 use wbs_common::is_shutting_down;
@@ -22,7 +22,7 @@ use wbs_pyshim as python;
 
 /// Gives the head of a Server-Sent Events stream (HTTP (HyperText Transfer Protocol) version 1.0: the stream ends when the connection ends).
 /// Why: the meter stream and the flow start with it.
-pub(crate) fn sse_head(request: &Req) -> String {
+pub(crate) fn sse_head(request: &Request) -> String {
     let mut head = String::from("HTTP/1.0 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\n");
     for (name, value) in cors_for(request) {
         head.push_str(&format!("{name}: {value}\r\n"));
@@ -41,7 +41,7 @@ const METER_LINE_AGE: Duration = Duration::from_millis(15);
 /// All subscribers share one frame for each frame (`meter_frame`), so N pages take the state lock one time for each
 /// frame, not N times (Ward-Beck-Audio-Tap#20). Each subscriber sends the lean line, and the full line (with `layout`,
 /// `channels` and `selected_source`) as its first line and when these change (Ward-Beck-Audio-Tap#25).
-pub(crate) fn stream_meters(request: Req, mut stream: TcpStream, _rest: Vec<u8>) {
+pub(crate) fn stream_meters(request: Request, mut stream: TcpStream, _rest: Vec<u8>) {
     static FRAME: Shared<Arc<MeterFrame>> = Shared::new();
     if stream.write_all(sse_head(&request).as_bytes()).and_then(|_| stream.flush()).is_err() {
         return;
@@ -292,7 +292,7 @@ pub(crate) fn want(body: &str) -> RouteResult {
 /// - A comment each 5 seconds keeps the line open. When the page closes, the flow and its wants end.
 ///
 /// Why: one connection for all the GETs of a page is less load than many polls.
-pub(crate) fn stream_flow(request: Req, mut stream: TcpStream, _rest: Vec<u8>) {
+pub(crate) fn stream_flow(request: Request, mut stream: TcpStream, _rest: Vec<u8>) {
     let (_, query) = split_target(&request.url);
     let id: String = query.split('&').find_map(|pair| pair.strip_prefix("id=")).map(wbs_plugin::reply::unquote_plus).unwrap_or_default();
     let raw = query.split('&').any(|pair| pair == "raw=1");

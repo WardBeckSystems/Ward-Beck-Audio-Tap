@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use crate::server::Req;
+use crate::server::Request;
 
 /// A page with no stream open stays in the table this long (not listed). Why: a stream that opens again (a lost
 /// connection, a tab that shows again) keeps its page's "connected since".
@@ -92,7 +92,7 @@ pub(crate) fn is_headless(user_agent: &str, client_hint_brands: &str) -> bool {
 ///
 /// Why: the Tap's own page (same origin) sends no Origin. The Host header can be an IP address, and the list shows
 /// no IP addresses.
-fn origin_name(request: &Req) -> String {
+fn origin_name(request: &Request) -> String {
     match request.header("Origin").map(str::trim) {
         Some(origin) if !origin.is_empty() && origin != "null" => origin.chars().filter(|character| !character.is_control()).take(80).collect(),
         _ => "this Tap's page".into(),
@@ -103,7 +103,7 @@ fn origin_name(request: &Req) -> String {
 /// not a page stream, and in a rack process (the supervisor keeps the table).
 ///
 /// Why: http.rs and racks/forward.rs call it when they move a stream to its own thread.
-pub(crate) fn open(request: &Req) -> Option<Open> {
+pub(crate) fn open(request: &Request) -> Option<Open> {
     if crate::racks::rack().is_some() {
         return None;
     }

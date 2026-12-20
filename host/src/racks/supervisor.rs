@@ -253,7 +253,7 @@ fn rack_executable(executable: &std::path::Path, _rack: &str) -> std::path::Path
 /// Why: a system monitor shows the file name; the supervisor is started by systemd as the installed binary
 /// (ward-beck-audio-tap), and the user wants every process named ward-beck-<thing>. The execute call keeps the process
 /// id, so systemd still tracks it. WBS_TAP_BINARY keeps the binary's own path for the children's links.
-pub fn exec_named() {
+pub fn execute_named() {
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::process::CommandExt;

@@ -19,7 +19,7 @@
 use std::net::{TcpListener, TcpStream};
 use std::time::Duration;
 
-use crate::server::{self, Conn, Next, Req, StreamSlot};
+use crate::server::{self, Connection, Next, Request, StreamSlot};
 use crate::site::{site_folder, site_file};
 use crate::sockets::{egress_socket, ingest_socket};
 use crate::stream::{stats as stream_stats, stream_flow, stream_meters, want};
@@ -37,7 +37,7 @@ pub use wbs_plugin::{Reply, RouteResult};
 pub use crate::tap_page::TAP_HTML;
 
 /// Gives the Origin header of the request, if it has one. Why: the guard and the CORS (Cross-Origin Resource Sharing) headers use it.
-fn origin_of(request: &Req) -> Option<String> {
+fn origin_of(request: &Request) -> Option<String> {
     request.header("Origin").map(str::to_string)
 }
 
@@ -45,7 +45,7 @@ fn origin_of(request: &Req) -> Option<String> {
 /// `*`. Else only `Vary: Origin`.
 ///
 /// Why: each answer of the Tap, the streams included, gets the same CORS headers.
-pub fn cors_for(request: &Req) -> Vec<(String, String)> {
+pub fn cors_for(request: &Request) -> Vec<(String, String)> {
     let allowed_origin = origin_of(request).filter(|origin| wbs_common::guard::origin_allowed(origin, wbs_common::guard::policy()));
     wbs_common::guard::cors_headers(allowed_origin.as_deref())
 }
@@ -115,7 +115,7 @@ pub fn split_target(target: &str) -> (String, String) {
 
 /// Writes `reply` with the CORS headers. Gives Keep when the connection can carry another request.
 /// Why: each route answers through it.
-pub(crate) fn send(connection: &mut Conn, request: &Req, reply: Reply) -> Next {
+pub(crate) fn send(connection: &mut Connection, request: &Request, reply: Reply) -> Next {
     let (status, mut headers, mut body) = reply_parts(reply);
     // A rack answers only the supervisor, which adds its own CORS headers (crate::racks) and gzips for the page.
     if crate::racks::rack().is_none() {
@@ -133,7 +133,7 @@ pub(crate) fn send(connection: &mut Conn, request: &Req, reply: Reply) -> Next {
 const GZIP_FROM: usize = 1024;
 
 /// Tells if the client takes gzip (Accept-Encoding lists `gzip` or `*`, without `q=0`). Why: `gzip_json`.
-fn accepts_gzip(request: &Req) -> bool {
+fn accepts_gzip(request: &Request) -> bool {
     request.header("Accept-Encoding").is_some_and(|accepted| {
         accepted.split(',').any(|part| {
             let mut pieces = part.split(';').map(str::trim);
@@ -149,7 +149,7 @@ fn accepts_gzip(request: &Req) -> bool {
 /// do not answer through `send`.
 ///
 /// Why: GET /api/status was 853,736 bytes as sent, 51,837 bytes gzipped, and the Tap page polls it every 4 seconds (Tap #80).
-fn gzip_json(request: &Req, headers: &mut Vec<(String, String)>, body: &mut Vec<u8>) {
+fn gzip_json(request: &Request, headers: &mut Vec<(String, String)>, body: &mut Vec<u8>) {
     let has = |list: &[(String, String)], name: &str| list.iter().any(|(key, _)| key.eq_ignore_ascii_case(name));
     let json = headers.iter().any(|(key, value)| key.eq_ignore_ascii_case("Content-Type") && value.trim_start().starts_with("application/json"));
     if !json || body.len() < GZIP_FROM || has(headers, "Content-Encoding") || !accepts_gzip(request) {
@@ -179,13 +179,13 @@ pub(crate) fn reply_parts(reply: Reply) -> (u16, Vec<(String, String)>, Vec<u8>)
 
 /// Moves a long-lived stream from the pool to its own thread (at most WBS_HTTP_STREAMS at a time, then 503).
 /// Why: a stream must not hold a worker of the pool.
-fn to_stream(connection: &mut Conn, request: Req, run: fn(Req, TcpStream, Vec<u8>)) -> Next {
+fn to_stream(connection: &mut Connection, request: Request, run: fn(Request, TcpStream, Vec<u8>)) -> Next {
     let Some(slot) = StreamSlot::take() else {
         wbs_log::warn("http", &format!("{}: {} streams open, no room for another (503)", request.url, server::maximum_streams()));
         return send(connection, &request, Reply::Raw(503, vec![("Retry-After".into(), "2".into()), ("Connection".into(), "close".into())], Vec::new()));
     };
     let Ok(stream) = connection.stream.try_clone() else { return Next::Close };
-    let rest = std::mem::take(&mut connection.buf);
+    let rest = std::mem::take(&mut connection.buffer);
     // The page that holds the stream, for the CM444 list (crate::pages, XTM.WBSps.ca#102).
     let page = crate::pages::open(&request);
     let spawned = std::thread::Builder::new().name("http-stream".into()).spawn(move || {
@@ -215,7 +215,7 @@ fn unsupported(method: &str) -> Reply {
 /// Serves one request on the Tap port (or a panel's /api/…): the guard, the demand, then the GET or POST route.
 ///
 /// Why: this is the serve function of the Tap port. panels.rs also calls it for the API.
-pub(crate) fn handle(connection: &mut Conn, request: Req, _panel: Option<&'static str>) -> Next {
+pub(crate) fn handle(connection: &mut Connection, request: Request, _panel: Option<&'static str>) -> Next {
     let mut request = request;
     let (path, query) = split_target(&request.url);
     // One process per rack (crate::racks): a rack answers only the supervisor (the shared secret), and takes the
@@ -403,7 +403,7 @@ fn is_loopback(ip: Option<std::net::IpAddr>) -> bool {
 }
 
 /// Gives a binary body (Content-Length, at most 4 mebibytes). Why: the audio of a page comes as POST /api/ingest/<what>.
-fn read_bytes(request: &Req) -> Result<&[u8], String> {
+fn read_bytes(request: &Request) -> Result<&[u8], String> {
     const MAXIMUM: usize = 4 << 20;
     if let Some(body_error) = &request.body_error {
         return Err(body_error.clone());
@@ -416,7 +416,7 @@ fn read_bytes(request: &Req) -> Result<&[u8], String> {
 
 /// Gives the body as text, as Python did: the length is the whole number in Content-Length (else 0), and the body is
 /// the decoded bytes of that length, or "{}" when the length is 0. Why: the plugin routes take the POST body as JSON text.
-fn read_body(request: &Req) -> Result<String, String> {
+fn read_body(request: &Request) -> Result<String, String> {
     if let Some(content_length) = request.header("Content-Length") {
         python::parse_int(content_length)?;
     }
@@ -502,7 +502,7 @@ fn route_get(path: &str, query: &str) -> RouteResult {
 
 /// Answers a POST through the plugin that owns `path`, else 404, as the client of `request` (client_of).
 /// Why: the host has no POST routes of its own, and the change log (REWINDLE) tags each change with its client.
-fn do_post(path: &str, body: &str, request: &Req) -> RouteResult {
+fn do_post(path: &str, body: &str, request: &Request) -> RouteResult {
     let who = wbs_plugin::rewindle::Who::named(client_of(request));
     if crate::racks::rack().is_some() {
         return wbs_plugin::rewindle::as_client(who, || crate::racks::child::local_post(path, body).unwrap_or_else(|| Ok(crate::racks::child::unrouted())));
@@ -512,7 +512,7 @@ fn do_post(path: &str, body: &str, request: &Req) -> RouteResult {
 
 /// Gives the client of a request: its X-WBS-Client header (the XTM window, at most 64 characters), else the peer address.
 /// Why: the change log says who made each change, and Control+Z undoes only this client's changes.
-fn client_of(request: &Req) -> String {
+fn client_of(request: &Request) -> String {
     match request.header("X-WBS-Client").map(str::trim).filter(|client| !client.is_empty()) {
         Some(client) => client.chars().filter(|character| !character.is_control()).take(64).collect(),
         None => request.remote.map(|address| address.ip().to_string()).unwrap_or_else(|| "tap".into()),
@@ -550,7 +550,7 @@ mod tests {
     #[test]
     fn gzips_big_json_when_asked() {
         use std::io::Read;
-        let request_of = |accept_encoding: Option<&str>| Req {
+        let request_of = |accept_encoding: Option<&str>| Request {
             method: "GET".into(),
             url: "/api/status".into(),
             http11: true,
@@ -560,7 +560,7 @@ mod tests {
             body_error: None,
         };
         let big = serde_json::to_vec(&serde_json::json!({"flows": vec!["a flow id"; 2000]})).unwrap();
-        let run = |request: &Req, content_type: &str, original: &[u8]| {
+        let run = |request: &Request, content_type: &str, original: &[u8]| {
             let (mut headers, mut body) = (vec![("Content-Type".to_string(), content_type.to_string()), ("Vary".to_string(), "Origin".to_string())], original.to_vec());
             gzip_json(request, &mut headers, &mut body);
             (headers, body)
