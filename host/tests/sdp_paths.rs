@@ -104,3 +104,49 @@ fn no_stale_exception() {
         assert!(!src.iter().any(|(_, s)| s.contains("path::provide(")), "{name} provides now: take it out of DESCRIBED_ELSEWHERE");
     }
 }
+
+/// Gives the test code of a crate: what follows `#[cfg(test)]` in each file under src, and the files named tests.rs or
+/// in a folder named tests (under src and beside it).
+fn test_sources(dir: &Path) -> String {
+    let mut out = String::new();
+    let mut todo = vec![dir.join("src"), dir.join("tests")];
+    while let Some(d) = todo.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                todo.push(p);
+            } else if p.extension().is_some_and(|x| x == "rs") {
+                let s = std::fs::read_to_string(&p).unwrap_or_default();
+                let all_test = p.file_name().is_some_and(|n| n == "tests.rs") || p.components().any(|c| c.as_os_str() == "tests");
+                out.push_str(if all_test { &s } else { s.split_once("#[cfg(test)]").map(|(_, t)| t).unwrap_or("") });
+            }
+        }
+    }
+    out
+}
+
+/// Fails when a crate that makes MXL flows has no test that reads its path. Why: a lookup that is registered but
+/// stays the same when a source is added to or taken from a bus tells nothing (user, 2026-12-19: "a mix and a sub and a
+/// sub group should update the sdp and the signalling as things are added and taken from the busses"). Each crate has
+/// a test (the_path_follows_what_is_added_and_taken, or …_follows_its_source) that changes its state and reads the hop
+/// again: it calls its lookup (hop…() or path::chain…()).
+#[test]
+fn every_flow_maker_tests_that_its_path_follows_it() {
+    let mut bad = Vec::new();
+    for (name, dir) in crates() {
+        if dir.starts_with(root().join("utils")) || DESCRIBED_ELSEWHERE.iter().any(|(n, _)| *n == name) {
+            continue;
+        }
+        let src = sources(&dir);
+        if !src.iter().any(|(_, s)| s.contains("MxlFlow::new(") || s.contains("MxlFlow::new_unborn(")) {
+            continue;
+        }
+        let t = test_sources(&dir);
+        let reads = ["hop(", "hop_in(", "hop_of(", "path::chain", "chain_with(", "path::hop("].iter().any(|k| t.contains(k));
+        if !reads {
+            bad.push(format!("{name} ({}) makes MXL flows but no test reads its path as its state changes", dir.strip_prefix(root()).unwrap_or(&dir).display()));
+        }
+    }
+    assert!(bad.is_empty(), "The SDP contract: each flow maker tests that its path follows what is added and taken.\n{}", bad.join("\n"));
+}

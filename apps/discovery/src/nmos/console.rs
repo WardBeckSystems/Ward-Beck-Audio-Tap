@@ -10,6 +10,9 @@
 //! subscription: sender_id is the first input routed to it (the other inputs of the sum are in the tag
 //! urn:x-wbs:sums). The subscription is active while an input is routed. A changed route posts that receiver again:
 //! its version is the time when its JSON last changed. nmos.rs calls `console` for `answer` and the registrar.
+//!
+//! Each sender, flow and source carries the flow's path (tag urn:x-wbs:path, the words of the SDP's a=x-wbs-path): a
+//! changed path (a strip on or off a bus) is a changed JSON, so a new version, posted again to the registry.
 
 use super::{base, iface_cached, node_id, uuid, version};
 use serde_json::{json, Value};
@@ -28,6 +31,20 @@ pub(crate) struct ConsoleFlow {
     id: String,
     label: String,
     channels: usize,
+    /// How the flow is made, source first (the same words as the SDP's a=x-wbs-path, wbs_plugin::path::chain).
+    path: Vec<String>,
+}
+
+impl ConsoleFlow {
+    /// Gives the IS-04 tags of the flow: its MXL id and its path (urn:x-wbs:path, one step a value, as in its SDP).
+    ///
+    /// Why: the SDP contract (host/tests/sdp_paths.rs; user, 2026-12-19: "a mix and a sub and a sub group should
+    /// update the sdp and the signalling as things are added and taken from the busses"). The version of each resource
+    /// is the time its JSON last changed (`stamped`), so a strip added to or taken from a bus changes the path, the
+    /// sender's version moves, and the registrar posts it again: NMOS signals the change as SAP does for AES67.
+    fn tags(&self) -> Value {
+        if self.path.is_empty() { json!({"urn:x-wbs:mxl-flow": [self.id]}) } else { json!({"urn:x-wbs:mxl-flow": [self.id], "urn:x-wbs:path": self.path}) }
+    }
 }
 
 /// One router destination (a receiver) and the flows routed to it. Why: each destination is one receiver.
@@ -54,7 +71,7 @@ pub(crate) fn console() -> Console {
     /// Adds a flow once (the label is the id when it has no label). Why: a flow can be in many places.
     fn add(flows: &mut Vec<ConsoleFlow>, id: &str, label: &str, channels: usize) {
         if !id.is_empty() && !flows.iter().any(|f| f.id == id) {
-            flows.push(ConsoleFlow { id: id.into(), label: if label.is_empty() { id.into() } else { label.into() }, channels: channels.max(1) });
+            flows.push(ConsoleFlow { id: id.into(), label: if label.is_empty() { id.into() } else { label.into() }, channels: channels.max(1), path: wbs_plugin::path::chain(id) });
         }
     }
     let known = |id: &str| mx.flow_info(id).map(|i| (i.label, i.channel_count)).unwrap_or_default();
@@ -147,7 +164,7 @@ impl Console {
     pub(super) fn source(&self, f: &ConsoleFlow) -> Value {
         stamped(json!({
             "id": console_id("source", &f.id), "label": f.label, "description": format!("MXL flow {}", f.id),
-            "tags": {"urn:x-wbs:mxl-flow": [f.id]}, "caps": {}, "device_id": Self::device_id(), "parents": [], "clock_name": "clk0",
+            "tags": f.tags(), "caps": {}, "device_id": Self::device_id(), "parents": [], "clock_name": "clk0",
             "format": "urn:x-nmos:format:audio", "channels": (1..=f.channels).map(|c| json!({"label": format!("CH {c}")})).collect::<Vec<_>>(),
         }))
     }
@@ -156,7 +173,7 @@ impl Console {
     pub(super) fn flow(&self, f: &ConsoleFlow) -> Value {
         stamped(json!({
             "id": console_id("flow", &f.id), "label": f.label, "description": format!("MXL flow {}", f.id),
-            "tags": {"urn:x-wbs:mxl-flow": [f.id]}, "source_id": console_id("source", &f.id), "device_id": Self::device_id(), "parents": [],
+            "tags": f.tags(), "source_id": console_id("source", &f.id), "device_id": Self::device_id(), "parents": [],
             "format": "urn:x-nmos:format:audio", "media_type": "audio/L24", "sample_rate": {"numerator": 48000}, "bit_depth": 24,
         }))
     }
@@ -165,7 +182,7 @@ impl Console {
     pub(super) fn sender(&self, f: &ConsoleFlow) -> Value {
         stamped(json!({
             "id": console_id("sender", &f.id), "label": f.label, "description": format!("MXL flow {}", f.id),
-            "tags": {"urn:x-wbs:mxl-flow": [f.id]}, "flow_id": console_id("flow", &f.id), "transport": MXL_TRANSPORT,
+            "tags": f.tags(), "flow_id": console_id("flow", &f.id), "transport": MXL_TRANSPORT,
             "device_id": Self::device_id(), "manifest_href": null,
             "interface_bindings": iface_cached().map(|(n, _)| vec![n]).unwrap_or_default(), "subscription": {"receiver_id": null, "active": true},
         }))
@@ -182,5 +199,32 @@ impl Console {
             "interface_bindings": iface_cached().map(|(n, _)| vec![n]).unwrap_or_default(),
             "subscription": {"sender_id": d.inputs.first().map(|i| console_id("sender", i)), "active": !d.inputs.is_empty()},
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A bus's sender as a strip is added to and taken from the bus.
+    fn bus(path: &[&str]) -> Value {
+        let f = ConsoleFlow { id: "wbs-test-sub-5".into(), label: "SUB 5".into(), channels: 2, path: path.iter().map(|s| s.to_string()).collect() };
+        Console { flows: vec![], dests: vec![] }.sender(&f)
+    }
+
+    #[test]
+    fn a_bus_sender_signals_each_change_of_its_path() {
+        let empty = bus(&["SUB 5: summing"]);
+        std::thread::sleep(Duration::from_millis(5));
+        let added = bus(&["CH 3: mic pre", "SUB 5: summing CH 3"]);
+        assert_eq!(added["tags"]["urn:x-wbs:path"][1], "SUB 5: summing CH 3");
+        assert_ne!(empty["version"], added["version"], "a strip on the bus is a new version");
+        std::thread::sleep(Duration::from_millis(5));
+        let same = bus(&["CH 3: mic pre", "SUB 5: summing CH 3"]);
+        assert_eq!(added["version"], same["version"], "no change, no new version");
+        std::thread::sleep(Duration::from_millis(5));
+        let taken = bus(&["SUB 5: summing"]);
+        assert_ne!(added["version"], taken["version"], "the strip taken off is a new version");
+        assert_eq!(taken["tags"]["urn:x-wbs:path"], json!(["SUB 5: summing"]));
     }
 }
