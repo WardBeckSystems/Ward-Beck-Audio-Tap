@@ -41,12 +41,12 @@ impl services::Ipmxl for Ipmxl {
         crate::probe().ok()
     }
     /// Starts a GStreamer transmitter. Why: the AES67 transmitters call it.
-    fn tx(&self, p: &GstTxParams) -> Result<GstPipe, String> {
-        crate::tx(p)
+    fn tx(&self, parameters: &GstTxParams) -> Result<GstPipe, String> {
+        crate::transmit(parameters)
     }
     /// Starts a GStreamer receiver. Why: the receivers call it.
-    fn rx(&self, p: &GstRxParams) -> Result<GstPipe, String> {
-        crate::rx(p)
+    fn rx(&self, parameters: &GstRxParams) -> Result<GstPipe, String> {
+        crate::receive(parameters)
     }
 }
 

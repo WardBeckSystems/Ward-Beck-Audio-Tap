@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use crate::ELEMENTS;
 
 /// The file name of gst-launch-1.0 on this system. Why: `find_launch` looks for it.
-const EXE: &str = if cfg!(windows) { "gst-launch-1.0.exe" } else { "gst-launch-1.0" };
+const LAUNCH_EXECUTABLE: &str = if cfg!(windows) { "gst-launch-1.0.exe" } else { "gst-launch-1.0" };
 /// The file name of gst-inspect-1.0 on this system. Why: the probe checks the elements with it.
 const INSPECT: &str = if cfg!(windows) { "gst-inspect-1.0.exe" } else { "gst-inspect-1.0" };
 
@@ -34,77 +34,77 @@ impl Probe {
 
 /// Gives the folders that the official installers use (Windows and macOS; none on Linux).
 /// Why: these folders are often not in PATH.
-fn known_dirs() -> Vec<PathBuf> {
-    let mut v = Vec::new();
+fn known_directories() -> Vec<PathBuf> {
+    let mut directories = Vec::new();
     if cfg!(windows) {
-        for k in ["GSTREAMER_1_0_ROOT_MSVC_X86_64", "GSTREAMER_1_0_ROOT_X86_64", "GSTREAMER_1_0_ROOT_MINGW_X86_64"] {
-            if let Ok(r) = std::env::var(k) {
-                v.push(Path::new(&r).join("bin"));
+        for variable_name in ["GSTREAMER_1_0_ROOT_MSVC_X86_64", "GSTREAMER_1_0_ROOT_X86_64", "GSTREAMER_1_0_ROOT_MINGW_X86_64"] {
+            if let Ok(root) = std::env::var(variable_name) {
+                directories.push(Path::new(&root).join("bin"));
             }
         }
-        v.push(PathBuf::from(r"C:\gstreamer\1.0\msvc_x86_64\bin"));
-        v.push(PathBuf::from(r"C:\Program Files\gstreamer\1.0\msvc_x86_64\bin"));
+        directories.push(PathBuf::from(r"C:\gstreamer\1.0\msvc_x86_64\bin"));
+        directories.push(PathBuf::from(r"C:\Program Files\gstreamer\1.0\msvc_x86_64\bin"));
     } else if cfg!(target_os = "macos") {
-        v.push(PathBuf::from("/Library/Frameworks/GStreamer.framework/Versions/1.0/bin"));
-        v.push(PathBuf::from("/opt/homebrew/bin"));
-        v.push(PathBuf::from("/usr/local/bin"));
+        directories.push(PathBuf::from("/Library/Frameworks/GStreamer.framework/Versions/1.0/bin"));
+        directories.push(PathBuf::from("/opt/homebrew/bin"));
+        directories.push(PathBuf::from("/usr/local/bin"));
     }
-    v
+    directories
 }
 
 /// Finds gst-launch-1.0: WBS_GST_LAUNCH (alone, when it is set), then PATH, then the installers' folders.
 /// Why: the user can set the path, else the Tap finds the usual installs.
 pub fn find_launch() -> Option<PathBuf> {
-    if let Ok(p) = std::env::var("WBS_GST_LAUNCH") {
-        let p = PathBuf::from(p.trim());
-        return p.is_file().then_some(p);
+    if let Ok(launch_path) = std::env::var("WBS_GST_LAUNCH") {
+        let launch_path = PathBuf::from(launch_path.trim());
+        return launch_path.is_file().then_some(launch_path);
     }
     let path = std::env::var_os("PATH").unwrap_or_default();
-    std::env::split_paths(&path).chain(known_dirs()).map(|d| d.join(EXE)).find(|p| p.is_file())
+    std::env::split_paths(&path).chain(known_directories()).map(|directory| directory.join(LAUNCH_EXECUTABLE)).find(|launch_path| launch_path.is_file())
 }
 
 /// Runs the probe now: finds gst-launch-1.0, reads its version, and checks each element with gst-inspect-1.0.
-/// Each command waits at most 5 s. It logs the result.
+/// Each command waits at most 5 seconds. It logs the result.
 ///
 /// Why: `probe` calls it when its result is old.
 fn probe_now() -> Probe {
     let Some(launch) = find_launch() else {
-        return Probe { missing: ELEMENTS.iter().map(|s| s.to_string()).collect(), at: Some(Instant::now()), ..Default::default() };
+        return Probe { missing: ELEMENTS.iter().map(|element| element.to_string()).collect(), at: Some(Instant::now()), ..Default::default() };
     };
-    let t = Duration::from_secs(5);
-    let l = launch.to_string_lossy().to_string();
-    let version = wbs_common::run_cmd(&[&l, "--version"], t)
-        .and_then(|o| o.lines().find(|x| x.starts_with("GStreamer ")).map(|x| x.trim_start_matches("GStreamer ").trim().to_string()));
+    let timeout = Duration::from_secs(5);
+    let launch_text = launch.to_string_lossy().to_string();
+    let version = wbs_common::run_cmd(&[&launch_text, "--version"], timeout)
+        .and_then(|output| output.lines().find(|line| line.starts_with("GStreamer ")).map(|line| line.trim_start_matches("GStreamer ").trim().to_string()));
     let inspect = launch.with_file_name(INSPECT).to_string_lossy().to_string();
     let missing = ELEMENTS
         .iter()
-        .filter(|e| wbs_common::run_cmd_full(&[&inspect, e], t).map(|(_, code)| code != 0).unwrap_or(true))
-        .map(|s| s.to_string())
+        .filter(|element| wbs_common::run_cmd_full(&[&inspect, element], timeout).map(|(_, code)| code != 0).unwrap_or(true))
+        .map(|element| element.to_string())
         .collect::<Vec<_>>();
-    let p = Probe { launch: Some(launch), version, missing, at: Some(Instant::now()) };
-    if p.ok() {
-        wbs_log::info("ipMXL", &format!("GStreamer {} at {}", p.version.as_deref().unwrap_or("?"), l));
+    let probe_result = Probe { launch: Some(launch), version, missing, at: Some(Instant::now()) };
+    if probe_result.ok() {
+        wbs_log::info("ipMXL", &format!("GStreamer {} at {}", probe_result.version.as_deref().unwrap_or("?"), launch_text));
     } else {
-        wbs_log::warn("ipMXL", &format!("GStreamer at {l} lacks {}", p.missing.join(", ")));
+        wbs_log::warn("ipMXL", &format!("GStreamer at {launch_text} lacks {}", probe_result.missing.join(", ")));
     }
-    p
+    probe_result
 }
 
-/// Gives the probe result. The probe runs at the first call. While GStreamer is not ready, it runs again after 60 s.
+/// Gives the probe result. The probe runs at the first call. While GStreamer is not ready, it runs again after 60 seconds.
 ///
 /// Why: the user can install GStreamer while the Tap runs.
 pub fn probe() -> Probe {
-    static P: OnceLock<Mutex<Probe>> = OnceLock::new();
-    let m = P.get_or_init(|| Mutex::new(Probe::default()));
-    let mut p = m.lock().unwrap_or_else(|e| e.into_inner());
-    let stale = match p.at {
+    static PROBE_RESULT: OnceLock<Mutex<Probe>> = OnceLock::new();
+    let probe_cell = PROBE_RESULT.get_or_init(|| Mutex::new(Probe::default()));
+    let mut probe_result = probe_cell.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let stale = match probe_result.at {
         None => true,
-        Some(at) => !p.ok() && at.elapsed() > Duration::from_secs(60),
+        Some(at) => !probe_result.ok() && at.elapsed() > Duration::from_secs(60),
     };
     if stale {
-        let was = p.launch.is_some();
-        *p = probe_now();
-        if !was && p.launch.is_none() && p.at.is_some() {
+        let was = probe_result.launch.is_some();
+        *probe_result = probe_now();
+        if !was && probe_result.launch.is_none() && probe_result.at.is_some() {
             wbs_log::log_limited(
                 wbs_log::Level::Info,
                 "ipMXL",
@@ -114,7 +114,7 @@ pub fn probe() -> Probe {
             );
         }
     }
-    p.clone()
+    probe_result.clone()
 }
 
 /// Gives the install command for GStreamer on this system. Why: the status shows it when GStreamer is missing.
