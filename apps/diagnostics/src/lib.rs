@@ -1,5 +1,5 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! What a tester sends back: GET /api/diagnostics (JSON) and GET /api/diagnostics/bundle (one text file: the report,
+//! What a tester sends back: GET /api/diagnostics (JSON (JavaScript Object Notation)) and GET /api/diagnostics/bundle (one text file: the report,
 //! each recent problem and the end of the log).
 //!
 //! User request: a report from a machine that nobody here can see. Thus the report gives all that the Tap can find out
@@ -24,8 +24,8 @@ use wbs_plugin::services;
 
 /// Gives the start time of the Tap. Why: the report gives the uptime.
 fn started() -> &'static Instant {
-    static T: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
-    T.get_or_init(Instant::now)
+    static START_TIME: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    START_TIME.get_or_init(Instant::now)
 }
 
 /// Sets the start time. Call it one time when the Tap starts. Why: the uptime counts from the start.
@@ -34,17 +34,17 @@ pub fn mark_start() {
 }
 
 /// The macOS back end: the Core Audio process tap of wbs_sys::process_tap. It is written and builds, but no Mac has
-/// played sound through it yet (XTM#7; the test is in Ward-Beck-Audio-Tap#31), and the label says so.
+/// played sound through it yet (XTM (Ward-Beck XTM console) issue 7; the test is in Ward-Beck-Audio-Tap issue 31), and the label says so.
 const MACOS_BACKEND: &str = "Core Audio process tap (driverless, macOS 14.2+; not yet tested on a Mac)";
 
-/// Gives the audio back end that this build uses on this OS. Why: the report and the banner name it.
+/// Gives the audio back end that this build uses on this operating system. Why: the report and the banner name it.
 pub fn audio_backend() -> &'static str {
     if cfg!(target_os = "linux") {
         "PipeWire / PulseAudio (pactl, parec, pacat)"
     } else if cfg!(windows) {
         "WASAPI loopback (driverless)"
     } else if cfg!(target_os = "macos") {
-        // Name only what the code does. Drop "not yet tested" when a Mac passes the kit test (Tap#31).
+        // Name only what the code does. Drop "not yet tested" when a Mac passes the kit test (Tap issue 31).
         MACOS_BACKEND
     } else {
         "none"
@@ -55,11 +55,11 @@ pub fn audio_backend() -> &'static str {
 /// Why: `tools` lists them and the start log names a missing one as an error.
 const REQUIRED_AUDIO_TOOLS: &str = "pactl parec pacat";
 
-/// Gives the programs that the Tap calls on this OS, and if each is on PATH.
+/// Gives the programs that the Tap calls on this operating system, and if each is on PATH.
 /// Why: a missing program is a frequent cause of a fault on a tester's machine.
 pub fn tools() -> Value {
     // Linux: the names as one string (REQUIRED_AUDIO_TOOLS first). Why: these are only looked up on PATH, never
-    // started here; the SDP contract test takes each such name in quotes as a program that a crate starts.
+    // started here; the SDP (Session Description Protocol) contract test takes each such name in quotes as a program that a crate starts.
     let linux = format!("{REQUIRED_AUDIO_TOOLS} pw-cli pw-dump pw-top ip timedatectl chronyc docker setcap getcap");
     let names: Vec<&str> = if cfg!(target_os = "linux") {
         linux.split(' ').collect()
@@ -68,39 +68,40 @@ pub fn tools() -> Value {
     } else {
         vec!["sntp", "systemsetup", "docker"]
     };
-    Value::Object(names.iter().map(|n| (n.to_string(), json!(util::which(n)))).collect())
+    Value::Object(names.iter().map(|name| (name.to_string(), json!(util::which(name)))).collect())
 }
 
-/// Gives the capabilities of the binary (`getcap`). Linux only; other OSes give Null.
-/// Why: the PTP sniffer needs cap_net_raw; a new install loses it.
+/// Gives the capabilities of the binary (`getcap`). Linux only; other operating systems give Null.
+/// Why: the PTP (Precision Time Protocol) sniffer needs cap_net_raw; a new install loses it.
 fn capabilities() -> Value {
     if !cfg!(target_os = "linux") {
         return Value::Null;
     }
-    let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
-    json!(util::run_cmd(&["getcap", &exe], std::time::Duration::from_secs(2)).unwrap_or_default().trim())
+    let executable = std::env::current_exe().map(|path| path.display().to_string()).unwrap_or_default();
+    json!(util::run_cmd(&["getcap", &executable], std::time::Duration::from_secs(2)).unwrap_or_default().trim())
 }
 
 /// Gives GET /api/diagnostics: the Tap, the profile, the tools, the capabilities, the sound server, the clients, PTP,
-/// SAP, NTP, the AES67 transmitters and the recent problems.
+/// SAP (Session Announcement Protocol), NTP (Network Time Protocol), the AES67 (Audio Engineering Society
+/// standard 67) transmitters and the recent problems.
 ///
 /// Why: a tester sends this report. The report also gives the time of each part in "timing_ms".
 pub fn report() -> Value {
-    // Time each part. When the report takes more than 1 s, the log names the slow parts (and "timing_ms" gives them).
+    // Time each part. When the report takes more than 1 second, the log names the slow parts (and "timing_ms" gives them).
     let mut timing = serde_json::Map::new();
-    let mut timed = |name: &str, f: &mut dyn FnMut() -> Value| -> Value {
-        let t0 = std::time::Instant::now();
-        let v = f();
-        timing.insert(name.into(), json!(t0.elapsed().as_millis() as u64));
-        v
+    let mut timed = |name: &str, measure: &mut dyn FnMut() -> Value| -> Value {
+        let part_start = std::time::Instant::now();
+        let value = measure();
+        timing.insert(name.into(), json!(part_start.elapsed().as_millis() as u64));
+        value
     };
-    let t_all = std::time::Instant::now();
+    let report_start = std::time::Instant::now();
     let aoip = timed("aoip", &mut || services::aoip().snapshot());
     let ptp = &aoip["ptp"];
     let host = std::env::var("HOSTNAME")
         .or_else(|_| std::env::var("COMPUTERNAME"))
         .unwrap_or_else(|_| util::run_cmd(&["hostname"], std::time::Duration::from_secs(2)).unwrap_or_default().trim().to_string());
-    let mut out = json!({
+    let mut report = json!({
         "tap": {
             "version": env!("CARGO_PKG_VERSION"),
             "os": std::env::consts::OS,
@@ -108,7 +109,7 @@ pub fn report() -> Value {
             "host": host,
             "uptime_s": started().elapsed().as_secs(),
             "port": util::port(),
-            "exe": std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default(),
+            "exe": std::env::current_exe().map(|path| path.display().to_string()).unwrap_or_default(),
             "log_file": wbs_log::log_path().display().to_string(),
             "audio_backend": audio_backend(),
             "shm_base": util::shm_base(),
@@ -123,23 +124,23 @@ pub fn report() -> Value {
         "clients": wbs_log::clients_json(),
         "ptp": {
             "mode": ptp["mode"], "listening": ptp["listening"], "error": ptp["error"],
-            "clocks": ptp["clocks"].as_array().map(|a| a.len()).unwrap_or(0),
+            "clocks": ptp["clocks"].as_array().map(|list| list.len()).unwrap_or(0),
             "grandmasters": ptp["grandmasters"],
-            "leader": timed("ptp_leader", &mut || json!(services::aoip().ptp_leader().map(|(gm, d)| json!({"identity": gm, "domain": d})))),
+            "leader": timed("ptp_leader", &mut || json!(services::aoip().ptp_leader().map(|(grandmaster, domain)| json!({"identity": grandmaster, "domain": domain})))),
         },
-        "sap": {"listening": aoip["sap"]["listening"], "error": aoip["sap"]["error"], "sessions": aoip["sap"]["sessions"].as_array().map(|a| a.len()).unwrap_or(0)},
+        "sap": {"listening": aoip["sap"]["listening"], "error": aoip["sap"]["error"], "sessions": aoip["sap"]["sessions"].as_array().map(|list| list.len()).unwrap_or(0)},
         "ntp": timed("ntp", &mut || services::ntp().status()),
-        "aes67": timed("aes67", &mut || services::aes67().status())["transmitters"].as_array().map(|t| t.iter().map(|x| json!({"flow": x["flow_id"], "running": x["running"], "error": x["error"], "packets": x["packets"]})).collect::<Vec<_>>()),
+        "aes67": timed("aes67", &mut || services::aes67().status())["transmitters"].as_array().map(|transmitters| transmitters.iter().map(|transmitter| json!({"flow": transmitter["flow_id"], "running": transmitter["running"], "error": transmitter["error"], "packets": transmitter["packets"]})).collect::<Vec<_>>()),
         "recent_problems": wbs_log::recent_problems(50),
     });
-    if t_all.elapsed() > std::time::Duration::from_secs(1) {
-        let parts: Vec<String> = timing.iter().filter(|(_, ms)| ms.as_u64().unwrap_or(0) >= 100).map(|(k, ms)| format!("{k} {ms} ms")).collect();
-        wbs_log::warn("diagnostics", &format!("the report took {} ms: {}", t_all.elapsed().as_millis(), parts.join(", ")));
+    if report_start.elapsed() > std::time::Duration::from_secs(1) {
+        let parts: Vec<String> = timing.iter().filter(|(_, milliseconds)| milliseconds.as_u64().unwrap_or(0) >= 100).map(|(part_name, milliseconds)| format!("{part_name} {milliseconds} ms")).collect();
+        wbs_log::warn("diagnostics", &format!("the report took {} ms: {}", report_start.elapsed().as_millis(), parts.join(", ")));
     }
-    if let Some(m) = out.as_object_mut() {
-        m.insert("timing_ms".into(), Value::Object(timing));
+    if let Some(object) = report.as_object_mut() {
+        object.insert("timing_ms".into(), Value::Object(timing));
     }
-    out
+    report
 }
 
 /// Gives one text file for a bug report: the report, then the last 1500 log lines.
@@ -157,10 +158,10 @@ pub fn bundle() -> String {
 }
 
 /// Writes the first lines of each log: what runs where, and what is missing.
-/// Why: a log from a tester then starts with the version, the OS, the port and the missing tools.
+/// Why: a log from a tester then starts with the version, the operating system, the port and the missing tools.
 pub fn startup_banner() {
     mark_start();
-    let log = |m: &str| wbs_log::info("start", m);
+    let log = |line: &str| wbs_log::info("start", line);
     log(&format!(
         "Ward-Beck Audio Tap {} on {} {} · port {} · audio: {}",
         env!("CARGO_PKG_VERSION"),
@@ -171,24 +172,24 @@ pub fn startup_banner() {
     ));
     log(&format!("log file: {}", wbs_log::log_path().display()));
     log(&format!("MXL shared memory: {}", util::shm_base()));
-    if let Value::Object(t) = tools() {
-        let missing: Vec<&String> = t.iter().filter(|(_, v)| *v == &json!(false)).map(|(k, _)| k).collect();
-        let found: Vec<&String> = t.iter().filter(|(_, v)| *v == &json!(true)).map(|(k, _)| k).collect();
-        log(&format!("tools found: {}", if found.is_empty() { "none".into() } else { found.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(" ") }));
+    if let Value::Object(found_tools) = tools() {
+        let missing: Vec<&String> = found_tools.iter().filter(|(_, found)| *found == &json!(false)).map(|(tool_name, _)| tool_name).collect();
+        let found: Vec<&String> = found_tools.iter().filter(|(_, found)| *found == &json!(true)).map(|(tool_name, _)| tool_name).collect();
+        log(&format!("tools found: {}", if found.is_empty() { "none".into() } else { found.iter().map(|tool_name| tool_name.as_str()).collect::<Vec<_>>().join(" ") }));
         // The audio tools are necessary. The Tap uses the other tools when they are there (chrony, docker, ...).
-        let (need, opt): (Vec<&&String>, Vec<&&String>) = missing.iter().partition(|m| REQUIRED_AUDIO_TOOLS.split(' ').any(|r| r == m.as_str()));
+        let (need, optional): (Vec<&&String>, Vec<&&String>) = missing.iter().partition(|line| REQUIRED_AUDIO_TOOLS.split(' ').any(|required| required == line.as_str()));
         if !need.is_empty() {
-            wbs_log::error("start", &format!("required tools missing: {} (no audio buses, meters or MXL input without them)", need.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(" ")));
+            wbs_log::error("start", &format!("required tools missing: {} (no audio buses, meters or MXL input without them)", need.iter().map(|tool_name| tool_name.as_str()).collect::<Vec<_>>().join(" ")));
         }
-        if !opt.is_empty() {
-            log(&format!("optional tools not installed: {}", opt.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(" ")));
+        if !optional.is_empty() {
+            log(&format!("optional tools not installed: {}", optional.iter().map(|tool_name| tool_name.as_str()).collect::<Vec<_>>().join(" ")));
         }
     }
-    if let Value::String(c) = capabilities() {
-        if c.is_empty() {
+    if let Value::String(capability_text) = capabilities() {
+        if capability_text.is_empty() {
             wbs_log::warn("start", "no PTP capabilities on this binary (the Timing tab shows the setcap command)");
         } else {
-            log(&format!("capabilities: {c}"));
+            log(&format!("capabilities: {capability_text}"));
         }
     }
 }
@@ -197,7 +198,7 @@ pub fn startup_banner() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    /// Checks that the macOS label names the process tap and says that it is not yet tested (XTM#7).
+    /// Checks that the macOS label names the process tap and says that it is not yet tested (XTM issue 7).
     /// Why: /api/diagnostics on a Mac must not claim more than the Tap has proven.
     #[test]
     fn macos_label_says_untested() {
@@ -215,9 +216,9 @@ mod tests {
     #[test]
     fn tools_list_the_required_audio_tools() {
         if cfg!(target_os = "linux") {
-            let t = tools();
-            for n in REQUIRED_AUDIO_TOOLS.split(' ') {
-                assert!(t.get(n).is_some(), "{n} is listed");
+            let tool_list = tools();
+            for tool_name in REQUIRED_AUDIO_TOOLS.split(' ') {
+                assert!(tool_list.get(tool_name).is_some(), "{tool_name} is listed");
             }
         }
     }

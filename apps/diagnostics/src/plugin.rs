@@ -21,8 +21,8 @@ impl Plugin for Diagnostics {
     fn boot(&self) {
         crate::startup_banner();
     }
-    /// Answers /api/diagnostics, /api/sound, /api/diagnostics/bundle and /api/log[?since=seq].
-    /// Why: the XTM, the testers and the log view read them.
+    /// Answers /api/diagnostics, /api/sound, /api/diagnostics/bundle and /api/log[?since=sequence number].
+    /// Why: the XTM (Ward-Beck XTM console), the testers and the log view read them.
     fn get(&self, path: &str, query: &str) -> Option<RouteResult> {
         Some(Ok(match path {
             "/api/diagnostics" => json_reply(&crate::report()),
@@ -36,9 +36,9 @@ impl Plugin for Diagnostics {
                 crate::bundle().into_bytes(),
             ),
             "/api/log" => {
-                let since = qs_first(query, "since").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
-                let (seq, lines) = wbs_log::tail_since(since, 1000);
-                json_reply(&serde_json::json!({"seq": seq, "lines": lines, "file": wbs_log::log_path().display().to_string()}))
+                let since = qs_first(query, "since").and_then(|value| value.parse::<u64>().ok()).unwrap_or(0);
+                let (sequence, lines) = wbs_log::tail_since(since, 1000);
+                json_reply(&serde_json::json!({"seq": sequence, "lines": lines, "file": wbs_log::log_path().display().to_string()}))
             }
             _ => return None,
         }))

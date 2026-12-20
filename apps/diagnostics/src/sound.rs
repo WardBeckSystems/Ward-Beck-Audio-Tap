@@ -10,11 +10,11 @@
 //!
 //! The answer tells if the Tap can reach the sound server, how full it is, and which other Taps hold slots. When
 //! something is wrong, it gives a runtime prompt ({title, why, options:[{label, note, command}]}, the pg-fix of the
-//! XTM):
-//! - Now: stop the other Taps, restart this Tap, and grant the PTP capabilities again if they are lost.
+//! XTM (Ward-Beck XTM console)):
+//! - Now: stop the other Taps, restart this Tap, and grant the PTP (Precision Time Protocol) capabilities again if they are lost.
 //! - For good: pipewire-pulse accepts 256 clients.
 //!
-//! The answer stays in a cache for 2 s, because the XTM asks each few seconds.
+//! The answer stays in a cache for 2 seconds, because the XTM asks each few seconds.
 //!
 //! Why a separate file: the sound-server check is one job, apart from the report. lib.rs puts it in the report;
 //! plugin.rs gives it at /api/sound.
@@ -25,15 +25,15 @@ use std::time::{Duration, Instant};
 
 use wbs_common as util;
 
-/// The default client limit of pipewire-pulse. Why: `max_clients` uses it when no configuration sets one.
-const DEFAULT_MAX: u32 = 64;
+/// The default client limit of pipewire-pulse. Why: `maximum_clients` uses it when no configuration sets one.
+const DEFAULT_MAXIMUM_CLIENTS: u32 = 64;
 /// The fill level of "nearly full". Why: the prompt warns before the server refuses clients.
 const NEAR: f64 = 0.85;
 
-/// Another Tap on this machine: its PID, its port, and how many audio programs it runs (each is a PipeWire client).
+/// Another Tap on this machine: its process identifier, its port, and how many audio programs it runs (each is a PipeWire client).
 /// Why: the prompt names the other Taps and stops them.
 struct Stray {
-    pid: u32,
+    process_id: u32,
     port: String,
     streams: usize,
     test: bool,
@@ -47,65 +47,65 @@ fn read(path: &str) -> String {
 /// The audio stream programs that a Tap runs, by process name; the first is the capture (parec). Read only: names
 /// matched in /proc, never started here, so no connection (no wbs_plugin::path::link).
 ///
-/// Why one string: the SDP contract test (host/tests/sdp_paths.rs) takes each such name in quotes as a program that a
+/// Why one string: the SDP (Session Description Protocol) contract test (host/tests/sdp_paths.rs) takes each such name in quotes as a program that a
 /// crate starts.
 #[cfg(target_os = "linux")]
 const STREAM_TOOLS: &str = "parec pacat pactl pw-cat pw-record";
 
-/// Tells if process name `c` is an audio stream program (STREAM_TOOLS). Why: the streams that a stray Tap holds.
+/// Tells if the process name is an audio stream program (STREAM_TOOLS). Why: the streams that a stray Tap holds.
 #[cfg(target_os = "linux")]
-fn stream_tool(c: &str) -> bool {
-    STREAM_TOOLS.split(' ').any(|t| t == c)
+fn stream_tool(process_name: &str) -> bool {
+    STREAM_TOOLS.split(' ').any(|tool| tool == process_name)
 }
 
-/// Tells if process name `c` is the capture program (the first of STREAM_TOOLS). Why: a renamed Tap has one.
+/// Tells if the process name is the capture program (the first of STREAM_TOOLS). Why: a renamed Tap has one.
 #[cfg(target_os = "linux")]
-fn capture_tool(c: &str) -> bool {
-    STREAM_TOOLS.split(' ').next() == Some(c)
+fn capture_tool(process_name: &str) -> bool {
+    STREAM_TOOLS.split(' ').next() == Some(process_name)
 }
 
-/// Finds each other `ward-beck-audio-tap` process (the kernel cuts comm to 15 characters; a rack is `tap-<rack>`).
+/// Finds each other `ward-beck-audio-tap` process (the kernel cuts the command name to 15 characters; a rack is `tap-<rack>`).
 /// Why: other Taps that still run are the most frequent cause of NO SOUND.
 #[cfg(target_os = "linux")]
 fn strays() -> Vec<Stray> {
     let me = std::process::id();
-    let mut parents: Vec<(u32, u32, String)> = Vec::new(); // (pid, ppid, comm) of each process.
-    let Ok(dir) = std::fs::read_dir("/proc") else { return Vec::new() };
-    for e in dir.flatten() {
-        let Ok(pid) = e.file_name().to_string_lossy().parse::<u32>() else { continue };
-        let stat = read(&format!("/proc/{pid}/stat"));
-        // The format is "pid (comm) state ppid …". comm can have spaces, so split after the last ')'.
-        let Some(close) = stat.rfind(')') else { continue };
-        let comm = stat[stat.find('(').map(|i| i + 1).unwrap_or(0)..close].to_string();
-        let ppid = stat[close + 1..].split_whitespace().nth(1).and_then(|v| v.parse().ok()).unwrap_or(0);
-        parents.push((pid, ppid, comm));
+    let mut parents: Vec<(u32, u32, String)> = Vec::new(); // (process identifier, parent process identifier, command name) of each process.
+    let Ok(entries) = std::fs::read_dir("/proc") else { return Vec::new() };
+    for entry in entries.flatten() {
+        let Ok(process_id) = entry.file_name().to_string_lossy().parse::<u32>() else { continue };
+        let status_line = read(&format!("/proc/{process_id}/stat"));
+        // The format is "process-identifier (command-name) state parent-process-identifier …". The command name can have spaces, so split after the last ')'.
+        let Some(close) = status_line.rfind(')') else { continue };
+        let command_name = status_line[status_line.find('(').map(|open_position| open_position + 1).unwrap_or(0)..close].to_string();
+        let parent_process_id = status_line[close + 1..].split_whitespace().nth(1).and_then(|value| value.parse().ok()).unwrap_or(0);
+        parents.push((process_id, parent_process_id, command_name));
     }
     // This Tap's own processes are no strays: its supervisor and the other racks (racks mode, WBS_RACK_PARENT).
-    let sup: Option<u32> = std::env::var("WBS_RACK_PARENT").ok().and_then(|v| v.parse().ok());
-    let family = |pid: u32, ppid: u32| ppid == me || sup.is_some_and(|s| pid == s || ppid == s);
+    let supervisor: Option<u32> = std::env::var("WBS_RACK_PARENT").ok().and_then(|value| value.parse().ok());
+    let family = |process_id: u32, parent_process_id: u32| parent_process_id == me || supervisor.is_some_and(|supervisor_id| process_id == supervisor_id || parent_process_id == supervisor_id);
     // A Tap by its name (ward-beck-audio, or tap-<rack> for a rack), or a copy with another name that has the Tap's own settings (WBS_PORT) and a parec child.
-    let env_of = |pid: u32| std::fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
-    let has_port = |env: &[u8]| env.split(|b| *b == 0).any(|v| v.starts_with(b"WBS_PORT="));
+    let environment_of = |process_id: u32| std::fs::read(format!("/proc/{process_id}/environ")).unwrap_or_default();
+    let has_port = |environment: &[u8]| environment.split(|byte| *byte == 0).any(|value| value.starts_with(b"WBS_PORT="));
     parents
         .iter()
-        .filter(|(pid, ppid, comm)| *pid != me && !family(*pid, *ppid) && (comm.starts_with("ward-beck-audio") || comm.starts_with("tap-") || (!comm.starts_with("node") && !comm.starts_with("bash") && has_port(&env_of(*pid)) && parents.iter().any(|(_, pp, c)| pp == pid && capture_tool(c)))))
-        .map(|(pid, _, _)| {
-            let env = env_of(*pid);
-            let var = |k: &str| {
-                env.split(|b| *b == 0)
-                    .filter_map(|v| std::str::from_utf8(v).ok())
-                    .find_map(|v| v.strip_prefix(&format!("{k}=")).map(str::to_string))
+        .filter(|(process_id, parent_process_id, command_name)| *process_id != me && !family(*process_id, *parent_process_id) && (command_name.starts_with("ward-beck-audio") || command_name.starts_with("tap-") || (!command_name.starts_with("node") && !command_name.starts_with("bash") && has_port(&environment_of(*process_id)) && parents.iter().any(|(_, child_parent, child_name)| child_parent == process_id && capture_tool(child_name)))))
+        .map(|(process_id, _, _)| {
+            let environment = environment_of(*process_id);
+            let variable = |key: &str| {
+                environment.split(|byte| *byte == 0)
+                    .filter_map(|value| std::str::from_utf8(value).ok())
+                    .find_map(|value| value.strip_prefix(&format!("{key}=")).map(str::to_string))
             };
             Stray {
-                pid: *pid,
-                port: var("WBS_PORT").unwrap_or_else(|| "8467".into()),
-                streams: parents.iter().filter(|(_, pp, c)| pp == pid && stream_tool(c)).count(),
-                test: var("WBS_DRY_RUN").as_deref() == Some("1"),
+                process_id: *process_id,
+                port: variable("WBS_PORT").unwrap_or_else(|| "8467".into()),
+                streams: parents.iter().filter(|(_, child_parent, child_name)| child_parent == process_id && stream_tool(child_name)).count(),
+                test: variable("WBS_DRY_RUN").as_deref() == Some("1"),
             }
         })
         .collect()
 }
-/// Gives no other Taps on other OSes. Why: the check is for PipeWire on Linux only.
+/// Gives no other Taps on other operating systems. Why: the check is for PipeWire on Linux only.
 #[cfg(not(target_os = "linux"))]
 fn strays() -> Vec<Stray> {
     Vec::new()
@@ -113,72 +113,72 @@ fn strays() -> Vec<Stray> {
 
 /// Gives the client limit of pipewire-pulse. A user or system copy of its configuration can set max-clients on
 /// unix:native. Why: the check compares the clients with this limit.
-fn max_clients() -> u32 {
+fn maximum_clients() -> u32 {
     let home = std::env::var("HOME").unwrap_or_default();
-    for p in [format!("{home}/.config/pipewire/pipewire-pulse.conf"), "/etc/pipewire/pipewire-pulse.conf".into()] {
-        let text = read(&p);
+    for path in [format!("{home}/.config/pipewire/pipewire-pulse.conf"), "/etc/pipewire/pipewire-pulse.conf".into()] {
+        let text = read(&path);
         for line in text.lines() {
-            let l = line.trim();
-            if l.starts_with('#') || !l.contains("unix:native") {
+            let trimmed = line.trim();
+            if trimmed.starts_with('#') || !trimmed.contains("unix:native") {
                 continue;
             }
-            if let Some(n) = l.split("max-clients").nth(1).and_then(|r| r.trim_start_matches([' ', '=']).split_whitespace().next()).and_then(|v| v.parse().ok()) {
-                return n;
+            if let Some(limit) = trimmed.split("max-clients").nth(1).and_then(|rest| rest.trim_start_matches([' ', '=']).split_whitespace().next()).and_then(|value| value.parse().ok()) {
+                return limit;
             }
         }
     }
-    DEFAULT_MAX
+    DEFAULT_MAXIMUM_CLIENTS
 }
 
 /// Gives the number of clients of the sound server: the open connections on its socket (one for each client).
 ///
 /// Why: the check needs the fill level. On PipeWire 1.0 the client list of pactl shows only pactl (each stream says
 /// "Client: n/a"), so the count must come from the socket.
-fn clients(t: Duration) -> Option<usize> {
-    let sock = format!("{}/pulse/native", std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| format!("/run/user/{}", util::run_cmd(&["id", "-u"], t).unwrap_or_default().trim())));
-    util::run_cmd(&["ss", "-xH", "state", "connected"], t).map(|out| out.lines().filter(|l| l.contains(&sock)).count())
+fn clients(timeout: Duration) -> Option<usize> {
+    let socket_path = format!("{}/pulse/native", std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| format!("/run/user/{}", util::run_cmd(&["id", "-u"], timeout).unwrap_or_default().trim())));
+    util::run_cmd(&["ss", "-xH", "state", "connected"], timeout).map(|out| out.lines().filter(|line| line.contains(&socket_path)).count())
 }
 
 /// Gives the binary that the service runs (the restart starts it): the installed one, else this one.
 /// Why: the prompt grants the capabilities to this binary.
 fn installed() -> String {
     let home = std::env::var("HOME").unwrap_or_default();
-    let p = format!("{home}/.local/bin/ward-beck-audio-tap");
-    if std::path::Path::new(&p).exists() { p } else { std::env::current_exe().map(|p| p.display().to_string()).unwrap_or(p) }
+    let path = format!("{home}/.local/bin/ward-beck-audio-tap");
+    if std::path::Path::new(&path).exists() { path } else { std::env::current_exe().map(|path| path.display().to_string()).unwrap_or(path) }
 }
 
-/// Runs the whole check, with no cache. Why: `sound` calls it when the cache is older than 2 s.
+/// Runs the whole check, with no cache. Why: `sound` calls it when the cache is older than 2 seconds.
 fn check() -> Value {
     if !cfg!(target_os = "linux") {
         return json!({"ok": true, "connected": true, "fix": Value::Null});
     }
-    let t = Duration::from_secs(2);
-    let connected = matches!(util::run_cmd_full(&["pactl", "info"], t), Some((_, 0)));
-    let clients = if connected { clients(t) } else { None };
-    let max = max_clients();
+    let timeout = Duration::from_secs(2);
+    let connected = matches!(util::run_cmd_full(&["pactl", "info"], timeout), Some((_, 0)));
+    let clients = if connected { clients(timeout) } else { None };
+    let maximum = maximum_clients();
     let strays = strays();
-    let near = clients.map(|c| c as f64 >= max as f64 * NEAR).unwrap_or(false);
-    let caps = !util::run_cmd(&["getcap", &installed()], t).unwrap_or_default().trim().is_empty();
-    let fix = if !connected || near { fix(connected, clients, max, &strays, caps) } else { Value::Null };
+    let near = clients.map(|client_count| client_count as f64 >= maximum as f64 * NEAR).unwrap_or(false);
+    let capabilities_granted = !util::run_cmd(&["getcap", &installed()], timeout).unwrap_or_default().trim().is_empty();
+    let fix = if !connected || near { fix(connected, clients, maximum, &strays, capabilities_granted) } else { Value::Null };
     json!({
         "ok": connected,
         "connected": connected,
         "clients": clients,
-        "max_clients": max,
+        "max_clients": maximum,
         "near_limit": near,
-        "other_taps": strays.iter().map(|s| json!({"pid": s.pid, "port": s.port, "streams": s.streams, "test": s.test})).collect::<Vec<_>>(),
+        "other_taps": strays.iter().map(|stray| json!({"pid": stray.process_id, "port": stray.port, "streams": stray.streams, "test": stray.test})).collect::<Vec<_>>(),
         "fix": fix,
     })
 }
 
 /// Gives the runtime prompt: why there is no sound, the "Now" command, and the "For good" command when the limit is
 /// less than 256. Why: the fix needs sudo or a restart, so the user runs it.
-fn fix(connected: bool, clients: Option<usize>, max: u32, strays: &[Stray], caps: bool) -> Value {
-    let held: usize = strays.iter().map(|s| s.streams).sum();
+fn fix(connected: bool, clients: Option<usize>, maximum: u32, strays: &[Stray], capabilities_granted: bool) -> Value {
+    let held: usize = strays.iter().map(|stray| stray.streams).sum();
     let mut why = if connected {
-        format!("The sound server has {} of its {max} client slots in use. When they run out it turns the TAP away and every meter, input and output goes silent.", clients.unwrap_or(0))
+        format!("The sound server has {} of its {maximum} client slots in use. When they run out it turns the TAP away and every meter, input and output goes silent.", clients.unwrap_or(0))
     } else {
-        format!("The sound server (PipeWire's PulseAudio, {max} client slots) is turning the TAP away, so nothing plays and nothing meters.")
+        format!("The sound server (PipeWire's PulseAudio, {maximum} client slots) is turning the TAP away, so nothing plays and nothing meters.")
     };
     if !strays.is_empty() {
         why.push_str(&format!(
@@ -187,23 +187,23 @@ fn fix(connected: bool, clients: Option<usize>, max: u32, strays: &[Stray], caps
             if strays.len() == 1 { "" } else { "s" },
             if strays.len() == 1 { "s" } else { "" },
             if held == 1 { "" } else { "s" },
-            strays.iter().map(|s| format!("pid {} on port {}{}", s.pid, s.port, if s.test { " (a test copy)" } else { "" })).collect::<Vec<_>>().join(", ")
+            strays.iter().map(|stray| format!("pid {} on port {}{}", stray.process_id, stray.port, if stray.test { " (a test copy)" } else { "" })).collect::<Vec<_>>().join(", ")
         ));
     }
     let restart = "systemctl --user restart ward-beck-audio-tap";
     // A binary that is installed again loses its capabilities. Grant them again with the restart, as the user did.
-    let caps_cmd = if caps {
+    let capabilities_command = if capabilities_granted {
         String::new()
     } else {
         format!("sudo setcap cap_net_raw,cap_net_bind_service,cap_checkpoint_restore+ep {} && ", installed())
     };
-    let kill = if strays.is_empty() { String::new() } else { format!("kill {} ; ", strays.iter().map(|s| s.pid.to_string()).collect::<Vec<_>>().join(" ")) };
+    let kill = if strays.is_empty() { String::new() } else { format!("kill {} ; ", strays.iter().map(|stray| stray.process_id.to_string()).collect::<Vec<_>>().join(" ")) };
     let mut options = vec![json!({
         "label": "Now",
         "note": if strays.is_empty() { "restart the TAP: it connects again".to_string() } else { "stop the other TAPs and restart this one".to_string() },
-        "command": format!("{kill}{caps_cmd}{restart}"),
+        "command": format!("{kill}{capabilities_command}{restart}"),
     })];
-    if max < 256 {
+    if maximum < 256 {
         options.push(json!({
             "label": "For good",
             "note": "the sound server takes 256 clients (your own copy of pipewire-pulse.conf; every audio program reconnects once)",
@@ -217,30 +217,30 @@ fn fix(connected: bool, clients: Option<usize>, max: u32, strays: &[Stray], caps
     })
 }
 
-/// Gives GET /api/sound: the check, max. one time each 2 s. The log gets one line for each change.
+/// Gives GET /api/sound: the check, at most one time each 2 seconds. The log gets one line for each change.
 /// Why: the XTM and the report ask often; the log must not repeat the same state.
 pub fn sound() -> Value {
     static LAST: Mutex<Option<(Instant, Value)>> = Mutex::new(None);
-    let mut g = LAST.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((t, v)) = g.as_ref() {
-        if t.elapsed() < Duration::from_secs(2) {
-            return v.clone();
+    let mut last = LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some((checked_at, status)) = last.as_ref() {
+        if checked_at.elapsed() < Duration::from_secs(2) {
+            return status.clone();
         }
     }
-    let v = check();
-    let was = g.as_ref().map(|(_, p)| (p["ok"].clone(), p["near_limit"].clone()));
-    let now = (v["ok"].clone(), v["near_limit"].clone());
+    let status = check();
+    let was = last.as_ref().map(|(_, previous)| (previous["ok"].clone(), previous["near_limit"].clone()));
+    let now = (status["ok"].clone(), status["near_limit"].clone());
     if was.as_ref() != Some(&now) {
-        if v["ok"] == json!(false) {
-            wbs_log::error("sound", &format!("NO SOUND: the sound server turns the TAP away ({})", v["fix"]["why"].as_str().unwrap_or("")));
-        } else if v["near_limit"] == json!(true) {
-            wbs_log::warn("sound", &format!("sound server nearly full: {} of {} clients", v["clients"], v["max_clients"]));
+        if status["ok"] == json!(false) {
+            wbs_log::error("sound", &format!("NO SOUND: the sound server turns the TAP away ({})", status["fix"]["why"].as_str().unwrap_or("")));
+        } else if status["near_limit"] == json!(true) {
+            wbs_log::warn("sound", &format!("sound server nearly full: {} of {} clients", status["clients"], status["max_clients"]));
         } else if was.is_some() {
             wbs_log::info("sound", "the sound server takes the TAP again");
         }
     }
-    *g = Some((Instant::now(), v.clone()));
-    v
+    *last = Some((Instant::now(), status.clone()));
+    status
 }
 
 /// The unit test of the prompt.
@@ -257,12 +257,12 @@ mod tests {
     /// Checks that the prompt names the other Taps and gives the kill, setcap and max-clients commands.
     #[test]
     fn the_prompt_names_the_strays_and_the_commands() {
-        let s = [Stray { pid: 11, port: "8499".into(), streams: 14, test: true }];
-        let f = fix(false, None, 64, &s, false);
-        println!("{}", serde_json::to_string_pretty(&f).unwrap());
-        assert_eq!(f["title"], "NO SOUND");
-        assert!(f["options"][0]["command"].as_str().unwrap().starts_with("kill 11 ; sudo setcap"));
-        assert!(f["options"][1]["command"].as_str().unwrap().contains("max-clients = 256"));
+        let strays = [Stray { process_id: 11, port: "8499".into(), streams: 14, test: true }];
+        let prompt = fix(false, None, 64, &strays, false);
+        println!("{}", serde_json::to_string_pretty(&prompt).unwrap());
+        assert_eq!(prompt["title"], "NO SOUND");
+        assert!(prompt["options"][0]["command"].as_str().unwrap().starts_with("kill 11 ; sudo setcap"));
+        assert!(prompt["options"][1]["command"].as_str().unwrap().contains("max-clients = 256"));
         assert!(fix(true, Some(60), 256, &[], true)["options"].as_array().unwrap().len() == 1);
     }
 }
