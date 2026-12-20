@@ -12,18 +12,18 @@ use wbs_mxl::{engine, MxlFlow};
 use wbs_rackio::pace::{loud64, Pace, MIXER_REST};
 use wbs_rackio::{lock, peaks_f64, Reader, MAX_BLOCK, MAX_CHANNELS, RING_S};
 
-use crate::{is_return, label_of, mix_into, out_id, router, Out, DESTS, RATE, REV, TICK_MS};
+use crate::{is_return, label_of, mix_into, output_flow_id, router, Output, DESTINATIONS, SAMPLE_RATE, REVISION, TICK_MILLISECONDS};
 
-/// Gives the absolute sample index (TAI, at 48 kHz) of the write head of a ring. The position in a ring is its time,
+/// Gives the absolute sample index (TAI (International Atomic Time), at 48 kHz) of the write head of a ring. The position in a ring is its time,
 /// so the head is as far behind now as its position is behind the position of the clock.
 ///
 /// Why: the worker writes each output at the sample index of its inputs (0 samples of latency).
-fn head_abs(now_abs: u64, rd: &Reader) -> Option<u64> {
-    let len = rd.len().max(1) as u64;
-    let h = rd.head()? as u64;
-    let behind = (now_abs % len + len - h) % len;
+fn head_absolute(now_absolute: u64, reader: &Reader) -> Option<u64> {
+    let length = reader.len().max(1) as u64;
+    let head = reader.head()? as u64;
+    let behind = (now_absolute % length + length - head) % length;
     // A head ahead of the clock (a writer that stamps the future) counts as now.
-    Some(now_abs - if behind > len / 2 { 0 } else { behind })
+    Some(now_absolute - if behind > length / 2 { 0 } else { behind })
 }
 
 /// The write state of one destination in the worker, with its buffers kept from pass to pass.
@@ -39,167 +39,167 @@ struct Flowing {
     /// One block of each input, read into these buffers.
     blocks: Vec<Vec<Vec<f32>>>,
     /// The sum, `width` channels.
-    buf: Vec<Vec<f64>>,
+    mixed: Vec<Vec<f64>>,
     /// The error text of this pass, built here and copied to the state only when it changed.
-    err: String,
+    error: String,
 }
 
 /// One open input of the router: its reader and its head (absolute sample index) at this pass.
 /// Why: the head is read once per pass for all the destinations that take the input.
 struct Open {
-    rd: Reader,
+    reader: Reader,
     head: Option<u64>,
 }
 
-/// Gives the MXL flow of destination `n` with `ch` channels. It opens or opens again the flow when the width changes.
+/// Gives the MXL (Media eXchange Layer) flow of destination `destination` with `channel_count` channels. It opens or opens again the flow when the width changes.
 /// The label is made only for a new flow. Why: an output is as wide as its widest input; a pass must not allocate.
-fn ensure_out(n: usize, ch: usize, label: impl FnOnce() -> String, cur: &mut Option<Arc<MxlFlow>>) -> Arc<MxlFlow> {
-    if let Some(f) = cur {
-        if f.channel_count == ch {
-            return f.clone();
+fn ensure_output(destination: usize, channel_count: usize, label: impl FnOnce() -> String, current: &mut Option<Arc<MxlFlow>>) -> Arc<MxlFlow> {
+    if let Some(flow) = current {
+        if flow.channel_count == channel_count {
+            return flow.clone();
         }
-        wbs_mxl::unregister_flow(&f.flow_id);
-        f.close();
+        wbs_mxl::unregister_flow(&flow.flow_id);
+        flow.close();
     }
-    let e = engine();
-    let id = out_id(n);
-    let f = Arc::new(MxlFlow::new(&e.shm_base_dir(), &e.domain_id(), &id, &label(), RATE, ch, RATE as usize * RING_S, 256, "router"));
-    wbs_mxl::register_flow(f.clone());
-    wbs_log::info("router", &format!("writing {id} ({ch} ch)"));
-    *cur = Some(f.clone());
-    f
+    let mxl_engine = engine();
+    let id = output_flow_id(destination);
+    let flow = Arc::new(MxlFlow::new(&mxl_engine.shm_base_dir(), &mxl_engine.domain_id(), &id, &label(), SAMPLE_RATE, channel_count, SAMPLE_RATE as usize * RING_S, 256, "router"));
+    wbs_mxl::register_flow(flow.clone());
+    wbs_log::info("router", &format!("writing {id} ({channel_count} ch)"));
+    *current = Some(flow.clone());
+    flow
 }
 
-/// Runs the router on its own thread: each 1 ms it opens the routed inputs, sums them into each destination and
+/// Runs the router on its own thread: each 1 millisecond it opens the routed inputs, sums them into each destination and
 /// writes the levels into the state. It does not return.
 ///
 /// Why: the user, 2026-12-06: "it shall map as close to 0 latency ... the in to the out". The loop writes at the
 /// sample index of the inputs, so a route change sounds from the next pass.
 pub(crate) fn worker() {
-    // Real-time first: a 1 ms loop must not wait behind the load (Ward-Beck-Audio-Tap#34).
+    // Real-time first: a 1 millisecond loop must not wait behind the load (Ward-Beck-Audio-Tap#34).
     let _ = wbs_rackio::rt::promote(wbs_rackio::rt::PRIO);
-    let mut rev = 0u64;
-    let mut cfg: Vec<Out> = Vec::new();
+    let mut revision = 0u64;
+    let mut outputs: Vec<Output> = Vec::new();
     let mut readers: HashMap<String, Open> = HashMap::new();
-    // The flows that could not be opened, with why, from the last try (max. one try each second for each flow).
+    // The flows that could not be opened, with why, from the last try (at most one try each second for each flow).
     let mut missing: HashMap<String, (Instant, String)> = HashMap::new();
-    let mut flows: Vec<Flowing> = (0..DESTS)
-        .map(|_| Flowing { flow: None, next: 0, held: Vec::new(), blocks: Vec::new(), buf: Vec::new(), err: String::new() })
+    let mut flows: Vec<Flowing> = (0..DESTINATIONS)
+        .map(|_| Flowing { flow: None, next: 0, held: Vec::new(), blocks: Vec::new(), mixed: Vec::new(), error: String::new() })
         .collect();
     let mut gone: Vec<String> = Vec::new();
     let dropouts = wbs_rackio::dropouts::counter("router");
-    // The pace: each 1 ms while sound goes through, each 20 ms once every output was silent for 4 s (Tap #38). Why:
+    // The pace: each 1 millisecond while sound goes through, each 20 milliseconds once every output was silent for 4 s (Tap #38). Why:
     // with nothing routed the router wrote silence 1,000 times a second. A route change wakes it at once.
-    let mut pace = Pace::new(Instant::now(), Duration::from_millis(TICK_MS), MIXER_REST);
+    let mut pace = Pace::new(Instant::now(), Duration::from_millis(TICK_MILLISECONDS), MIXER_REST);
     let mut heard = false;
     loop {
-        // A pass is due each TICK_MS; one 20 ms late has lost its margin (docs/ELASTIC-DSP.md step 1).
+        // A pass is due each TICK_MILLISECONDS; one 20 milliseconds late has lost its margin (docs/ELASTIC-DSP.md step 1).
         dropouts.tick(Duration::from_millis(20));
-        let now_rev = REV.load(Ordering::Acquire);
-        if now_rev != rev {
-            rev = now_rev;
+        let now_revision = REVISION.load(Ordering::Acquire);
+        if now_revision != revision {
+            revision = now_revision;
             pace.wake(Instant::now());
-            cfg = lock(router()).outs.clone();
-            readers.retain(|k, _| cfg.iter().any(|o| o.inputs.contains(k)));
+            outputs = lock(router()).outputs.clone();
+            readers.retain(|flow_id, _| outputs.iter().any(|output| output.inputs.contains(flow_id)));
         }
-        // Open each routed flow that is not open yet (max. one try each second for each flow).
-        for o in &cfg {
-            for f in &o.inputs {
-                if readers.contains_key(f) || missing.get(f).is_some_and(|(t, _)| t.elapsed() < Duration::from_secs(1)) {
+        // Open each routed flow that is not open yet (at most one try each second for each flow).
+        for output in &outputs {
+            for flow_id in &output.inputs {
+                if readers.contains_key(flow_id) || missing.get(flow_id).is_some_and(|(since, _)| since.elapsed() < Duration::from_secs(1)) {
                     continue;
                 }
-                let why = match Reader::open(f) {
-                    Some(rd) if rd.rate() != RATE => format!("{f}: {} Hz (the router runs at 48 kHz)", rd.rate()),
-                    Some(rd) if !(1..=MAX_CHANNELS).contains(&rd.channels()) => format!("{f}: {} channels", rd.channels()),
-                    Some(rd) => {
-                        missing.remove(f);
-                        readers.insert(f.clone(), Open { rd, head: None });
+                let why = match Reader::open(flow_id) {
+                    Some(reader) if reader.rate() != SAMPLE_RATE => format!("{flow_id}: {} Hz (the router runs at 48 kHz)", reader.rate()),
+                    Some(reader) if !(1..=MAX_CHANNELS).contains(&reader.channels()) => format!("{flow_id}: {} channels", reader.channels()),
+                    Some(reader) => {
+                        missing.remove(flow_id);
+                        readers.insert(flow_id.clone(), Open { reader, head: None });
                         continue;
                     }
-                    None => format!("{f} not found"),
+                    None => format!("{flow_id} not found"),
                 };
-                missing.insert(f.clone(), (Instant::now(), why));
+                missing.insert(flow_id.clone(), (Instant::now(), why));
             }
         }
-        let now_abs = ((wbs_common::current_tai_ns() as u128 * RATE as u128) / 1_000_000_000u128) as u64;
-        for (k, o) in readers.iter_mut() {
-            o.head = head_abs(now_abs, &o.rd);
-            if o.head.is_none() {
-                gone.push(k.clone());
+        let now_absolute = ((wbs_common::current_tai_ns() as u128 * SAMPLE_RATE as u128) / 1_000_000_000u128) as u64;
+        for (flow_id, open) in readers.iter_mut() {
+            open.head = head_absolute(now_absolute, &open.reader);
+            if open.head.is_none() {
+                gone.push(flow_id.clone());
             }
         }
-        for (i, o) in cfg.iter().enumerate() {
-            let fl = &mut flows[i];
-            fl.err.clear();
-            for f in &o.inputs {
-                if let Some((_, why)) = missing.get(f).filter(|_| !readers.contains_key(f)) {
-                    if !fl.err.is_empty() {
-                        fl.err.push_str("; ");
+        for (index, output) in outputs.iter().enumerate() {
+            let flowing = &mut flows[index];
+            flowing.error.clear();
+            for flow_id in &output.inputs {
+                if let Some((_, why)) = missing.get(flow_id).filter(|_| !readers.contains_key(flow_id)) {
+                    if !flowing.error.is_empty() {
+                        flowing.error.push_str("; ");
                     }
-                    fl.err.push_str(why);
+                    flowing.error.push_str(why);
                 }
             }
-            let live = || o.inputs.iter().filter_map(|f| readers.get(f).filter(|r| r.head.is_some()));
+            let live = || output.inputs.iter().filter_map(|flow_id| readers.get(flow_id).filter(|open| open.head.is_some()));
             // The output goes as far as its slowest input has written. With no input, it writes silence on the clock.
-            let end = live().filter_map(|r| r.head).min().unwrap_or(now_abs);
-            let width = live().map(|r| r.rd.channels()).max().unwrap_or(1).clamp(1, MAX_CHANNELS);
+            let end = live().filter_map(|open| open.head).min().unwrap_or(now_absolute);
+            let width = live().map(|open| open.reader.channels()).max().unwrap_or(1).clamp(1, MAX_CHANNELS);
             // An insert return with no open input has no flow, so the insert passes dry.
-            if is_return(i + 1) && live().next().is_none() {
-                if let Some(f) = fl.flow.take() {
-                    wbs_mxl::unregister_flow(&f.flow_id);
-                    f.close();
-                    wbs_log::info("router", &format!("{} closed (nothing routed to it)", f.flow_id));
+            if is_return(index + 1) && live().next().is_none() {
+                if let Some(flow) = flowing.flow.take() {
+                    wbs_mxl::unregister_flow(&flow.flow_id);
+                    flow.close();
+                    wbs_log::info("router", &format!("{} closed (nothing routed to it)", flow.flow_id));
                 }
-                fl.next = 0;
-                fl.held.clear();
+                flowing.next = 0;
+                flowing.held.clear();
                 continue;
             }
-            let out = ensure_out(i + 1, width, || label_of(i + 1, o), &mut fl.flow);
-            if fl.next == 0 || fl.next > end || end - fl.next > MAX_BLOCK as u64 {
+            let out = ensure_output(index + 1, width, || label_of(index + 1, output), &mut flowing.flow);
+            if flowing.next == 0 || flowing.next > end || end - flowing.next > MAX_BLOCK as u64 {
                 // A start or a stall: continue from the live edge. A stall is a dropout on this output.
-                if fl.next != 0 && end - fl.next.min(end) > MAX_BLOCK as u64 {
+                if flowing.next != 0 && end - flowing.next.min(end) > MAX_BLOCK as u64 {
                     dropouts.jump(Some(&out));
                 }
-                fl.next = end;
+                flowing.next = end;
                 continue;
             }
-            let n = (end - fl.next) as usize;
-            if n == 0 {
+            let frame_count = (end - flowing.next) as usize;
+            if frame_count == 0 {
                 continue;
             }
-            let mut k = 0;
-            for r in live() {
-                if fl.blocks.len() <= k {
-                    fl.blocks.push(Vec::new());
+            let mut block_count = 0;
+            for open in live() {
+                if flowing.blocks.len() <= block_count {
+                    flowing.blocks.push(Vec::new());
                 }
-                r.rd.read_into((fl.next % r.rd.len().max(1) as u64) as usize, n, &mut fl.blocks[k]);
-                k += 1;
+                open.reader.read_into((flowing.next % open.reader.len().max(1) as u64) as usize, frame_count, &mut flowing.blocks[block_count]);
+                block_count += 1;
             }
-            mix_into(&fl.blocks[..k], width, n, &mut fl.buf);
-            heard |= loud64(&fl.buf);
-            peaks_f64(&fl.buf, &mut fl.held);
-            wbs_mxl::write_planar_at(&out, fl.next, &fl.buf);
-            fl.next = end;
+            mix_into(&flowing.blocks[..block_count], width, frame_count, &mut flowing.mixed);
+            heard |= loud64(&flowing.mixed);
+            peaks_f64(&flowing.mixed, &mut flowing.held);
+            wbs_mxl::write_planar_at(&out, flowing.next, &flowing.mixed);
+            flowing.next = end;
         }
-        for k in gone.drain(..) {
-            readers.remove(&k);
+        for flow_id in gone.drain(..) {
+            readers.remove(&flow_id);
         }
         {
-            let mut r = lock(router());
-            for (i, o) in r.outs.iter_mut().enumerate() {
-                let fl = &flows[i];
-                o.channels = fl.flow.as_ref().map_or(0, |f| f.channel_count);
-                o.dbfs.resize(fl.held.len(), 0.0);
-                for (d, p) in o.dbfs.iter_mut().zip(&fl.held) {
-                    *d = if *p > 0.0 { (20.0 * (*p as f64).log10() * 10.0).round() / 10.0 } else { -120.0 };
+            let mut locked = lock(router());
+            for (index, output) in locked.outputs.iter_mut().enumerate() {
+                let flowing = &flows[index];
+                output.channels = flowing.flow.as_ref().map_or(0, |flow| flow.channel_count);
+                output.dbfs.resize(flowing.held.len(), 0.0);
+                for (decibels, peak) in output.dbfs.iter_mut().zip(&flowing.held) {
+                    *decibels = if *peak > 0.0 { (20.0 * (*peak as f64).log10() * 10.0).round() / 10.0 } else { -120.0 };
                 }
-                if o.error != fl.err {
-                    o.error.clone_from(&fl.err);
+                if output.error != flowing.error {
+                    output.error.clone_from(&flowing.error);
                 }
             }
         }
         let wait = pace.after(std::mem::take(&mut heard), Instant::now());
-        if wait > Duration::from_millis(TICK_MS) {
+        if wait > Duration::from_millis(TICK_MILLISECONDS) {
             dropouts.rest(); // a rest pass is no late pass
         }
         std::thread::sleep(wait);

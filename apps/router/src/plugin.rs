@@ -28,7 +28,7 @@ impl Plugin for RouterPlugin {
         crate::devices()
     }
 
-    /// Answers GET /api/router. Why: the XTM ROUTER polls it.
+    /// Answers GET /api/router. Why: the XTM (Ward-Beck XTM console) ROUTER polls it.
     fn get(&self, path: &str, _query: &str) -> Option<RouteResult> {
         match path {
             "/api/router" => Some(Ok(json_reply(&crate::status()))),
@@ -39,7 +39,7 @@ impl Plugin for RouterPlugin {
     /// Answers POST /api/router. Why: the XTM ROUTER sets the routes with it.
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         match path {
-            "/api/router" => Some(loads_obj(body).and_then(|d| crate::post(&d)).map(|v| json_reply(&v))),
+            "/api/router" => Some(loads_obj(body).and_then(|fields| crate::post(&fields)).map(|answer| json_reply(&answer))),
             _ => None,
         }
     }
@@ -55,7 +55,7 @@ pub fn plug() {
     wbs_plugin::services::provide_router(Box::new(RouterPlugin));
     wbs_plugin::path::provide(hop);
     wbs_plugin::shape::declare(&APP);
-    // The outputs are written when the MXL engine is up.
+    // The outputs are written when the MXL (Media eXchange Layer) engine is up.
     wbs_common::spawn_named("router-start", || {
         std::thread::sleep(std::time::Duration::from_secs(3));
         crate::start();
@@ -63,28 +63,28 @@ pub fn plug() {
 }
 
 /// Gives the signal-path step of a router destination (`wbs_plugin::path`): an output (OUT 1-12) or an insert return
-/// (INS CH 1-128, INS SG 1-8), and the inputs that it sums.
+/// (insert channel 1-128, insert SG 1-8), and the inputs that it sums.
 /// Why: the signal-path view follows a flow back through the router. The insert returns are destinations too, so
 /// they have a hop as well (else they show as islands on the signal map, XTM #25).
 fn hop(flow: &str) -> Option<wbs_plugin::path::Hop> {
     use wbs_plugin::path::Hop;
-    let n = (1..=crate::DESTS).find(|n| crate::out_id(*n) == flow)?;
-    let st = crate::status();
-    let o = &st["outputs"][n - 1];
-    let mut h = Hop::new();
-    let ins: Vec<&str> = o["inputs"].as_array()?.iter().filter_map(|v| v.as_str()).collect();
-    for f in &ins {
-        h = h.flow(*f);
+    let destination = (1..=crate::DESTINATIONS).find(|candidate| crate::output_flow_id(*candidate) == flow)?;
+    let state = crate::status();
+    let output = &state["outputs"][destination - 1];
+    let mut hop = Hop::new();
+    let inputs: Vec<&str> = output["inputs"].as_array()?.iter().filter_map(|value| value.as_str()).collect();
+    for flow in &inputs {
+        hop = hop.flow(*flow);
     }
-    let what = if ins.is_empty() { "nothing routed (silence)".to_string() } else { format!("{} summed at unity, at their own sample index (0 samples late)", ins.join(" + ")) };
-    let name = match crate::dest_kind(n) {
-        ("out", k) => format!("ROUTER OUT {k}"),
-        ("ins_ch", k) => format!("ROUTER INS CH {k}"),
-        (_, k) => format!("ROUTER INS SG {k}"),
+    let what = if inputs.is_empty() { "nothing routed (silence)".to_string() } else { format!("{} summed at unity, at their own sample index (0 samples late)", inputs.join(" + ")) };
+    let name = match crate::destination_kind(destination) {
+        ("out", number) => format!("ROUTER OUT {number}"),
+        ("ins_ch", number) => format!("ROUTER INS CH {number}"),
+        (_, number) => format!("ROUTER INS SG {number}"),
     };
-    let h = h.step(format!("{name}: {what}"));
+    let hop = hop.step(format!("{name}: {what}"));
     // Nothing routed: the destination waits for a source by design (idle on the signal map, XTM #25).
-    Some(if ins.is_empty() { h.idle() } else { h })
+    Some(if inputs.is_empty() { hop.idle() } else { hop })
 }
 
 /// The unit test of the devices.
@@ -95,36 +95,36 @@ mod tests {
     /// Checks that the devices start with the twelve outputs, then the routed insert returns.
     #[test]
     fn devices_list_the_twelve_outputs() {
-        let d = super::RouterPlugin.devices();
+        let device_list = super::RouterPlugin.devices();
         // The insert returns follow only while they are routed (the other tests route some).
-        let ids: Vec<String> = d.iter().take(crate::OUTS).map(|d| d.id.clone()).collect();
-        assert!(d[crate::OUTS..].iter().all(|d| d.kind == "insert-return" && d.on));
-        assert_eq!(ids, (1..=crate::OUTS).map(|n| format!("rtr{n}")).collect::<Vec<_>>());
-        assert_eq!((d[0].kind.as_str(), d[0].writes[0].as_str(), d[0].label.as_str()), ("router-output", "wbs-router-out-1", "ROUTER OUT 1"));
-        assert!(!d[11].on && d[11].reads.is_empty());
+        let ids: Vec<String> = device_list.iter().take(crate::OUTPUTS).map(|device| device.id.clone()).collect();
+        assert!(device_list[crate::OUTPUTS..].iter().all(|device| device.kind == "insert-return" && device.on));
+        assert_eq!(ids, (1..=crate::OUTPUTS).map(|number| format!("rtr{number}")).collect::<Vec<_>>());
+        assert_eq!((device_list[0].kind.as_str(), device_list[0].writes[0].as_str(), device_list[0].label.as_str()), ("router-output", "wbs-router-out-1", "ROUTER OUT 1"));
+        assert!(!device_list[11].on && device_list[11].reads.is_empty());
     }
 
     /// Checks that an insert return has a hop: its routed input, or idle with nothing routed (XTM #25).
     #[test]
     fn insert_returns_have_a_hop() {
-        let mut d = serde_json::Map::new();
-        d.insert("ins_ch".into(), serde_json::json!(5));
-        d.insert("inputs".into(), serde_json::json!(["wbs-rack-m404"]));
-        crate::post(&d).unwrap();
-        let h = super::hop("wbs-router-ins-ch-5").unwrap();
-        assert_eq!(h.inputs, [wbs_plugin::path::Input::Flow("wbs-rack-m404".into())]);
-        assert!(!h.idle && h.steps[0].starts_with("ROUTER INS CH 5: "));
-        let h = super::hop("wbs-router-ins-sg-7").unwrap();
-        assert!(h.idle && h.inputs.is_empty());
+        let mut fields = serde_json::Map::new();
+        fields.insert("ins_ch".into(), serde_json::json!(5));
+        fields.insert("inputs".into(), serde_json::json!(["wbs-rack-m404"]));
+        crate::post(&fields).unwrap();
+        let hop = super::hop("wbs-router-ins-ch-5").unwrap();
+        assert_eq!(hop.inputs, [wbs_plugin::path::Input::Flow("wbs-rack-m404".into())]);
+        assert!(!hop.idle && hop.steps[0].starts_with("ROUTER INS CH 5: "));
+        let hop = super::hop("wbs-router-ins-sg-7").unwrap();
+        assert!(hop.idle && hop.inputs.is_empty());
         assert!(super::hop("wbs-router-ins-sg-9").is_none());
     }
 
     #[test]
     fn the_app_declares_itself() {
         wbs_plugin::shape::declare(&super::APP);
-        let a = wbs_plugin::shape::app_of("wbs-router-out-1").unwrap();
-        assert_eq!((a.name, a.domain.name()), ("ROUTER", "INPUTS"), "wbs-router-out-1");
-        let a = wbs_plugin::shape::app_of("wbs-router-ins-sg-8").unwrap();
-        assert_eq!((a.name, a.domain.name()), ("ROUTER", "INPUTS"), "wbs-router-ins-sg-8");
+        let app = wbs_plugin::shape::app_of("wbs-router-out-1").unwrap();
+        assert_eq!((app.name, app.domain.name()), ("ROUTER", "INPUTS"), "wbs-router-out-1");
+        let app = wbs_plugin::shape::app_of("wbs-router-ins-sg-8").unwrap();
+        assert_eq!((app.name, app.domain.name()), ("ROUTER", "INPUTS"), "wbs-router-ins-sg-8");
     }
 }
