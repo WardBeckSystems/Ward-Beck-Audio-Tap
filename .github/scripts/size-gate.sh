@@ -13,7 +13,7 @@
 # Exit:   1 with --enforce when an archive grew more than 10 % and the note has no SIZE: line; else 0.
 #         An archive that the latest release does not have is shown as "new" and never fails the gate.
 # Usage:  bash .github/scripts/size-gate.sh [--enforce] [--note NOTE_FILE] ASSETS_DIR LAST_JSON
-# Needs:  jq, awk, stat (GNU or BSD).
+# Needs:  jq, awk, `stat` (GNU or BSD).
 set -euo pipefail
 
 enforce=0
@@ -34,32 +34,32 @@ assets=$1
 last_json=$2
 limit=10
 
-# The size of a file in bytes. Why: GNU stat (Linux runners) and BSD stat (a Mac) take different options.
+# The size of a file in bytes. Why: the GNU `stat` (Linux runners) and the BSD `stat` (a Mac) take different options.
 size_of() { stat -c %s "$1" 2>/dev/null || stat -f %z "$1"; }
 
-# 19119175 -> "19.1 MB". Why: the table is read by a person; MB with one decimal is the precision that matters.
-mb() { awk -v b="$1" 'BEGIN { printf "%.1f MB", b / 1000000 }'; }
+# 19119175 -> "19.1 MB". Why: the table is read by a person; megabytes with one decimal is the precision that matters.
+megabytes() { awk -v bytes="$1" 'BEGIN { printf "%.1f MB", bytes / 1000000 }'; }
 
 last_tag=$(jq -r '.tagName // "none"' "$last_json")
 table="| Asset | Last ($last_tag) | Now | Change |
 |---|---:|---:|---:|"
 grew=""
 shopt -s nullglob
-for f in "$assets"/*.tar.gz "$assets"/*.zip; do
-  name=$(basename "$f")
-  now=$(size_of "$f")
-  last=$(jq -r --arg n "$name" '[.assets[]? | select(.name == $n) | .size][0] // empty' "$last_json")
+for archive in "$assets"/*.tar.gz "$assets"/*.zip; do
+  name=$(basename "$archive")
+  now=$(size_of "$archive")
+  last=$(jq -r --arg name "$name" '[.assets[]? | select(.name == $name) | .size][0] // empty' "$last_json")
   if [ -z "$last" ] || [ "$last" -eq 0 ]; then
-    table+=$'\n'"| $name | - | $(mb "$now") | new |"
+    table+=$'\n'"| $name | - | $(megabytes "$now") | new |"
     continue
   fi
-  change=$(awk -v n="$now" -v l="$last" 'BEGIN { printf "%+.1f %%", (n - l) * 100 / l }')
+  change=$(awk -v now="$now" -v last="$last" 'BEGIN { printf "%+.1f %%", (now - last) * 100 / last }')
   # Integer test (now * 100 > last * 110). Why: no floating point in the shell, and awk prints only the text.
   if [ $((now * 100)) -gt $((last * (100 + limit))) ]; then
     change="$change (over $limit %)"
     grew+="$name "
   fi
-  table+=$'\n'"| $name | $(mb "$last") | $(mb "$now") | $change |"
+  table+=$'\n'"| $name | $(megabytes "$last") | $(megabytes "$now") | $change |"
 done
 
 echo "$table"

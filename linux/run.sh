@@ -2,13 +2,13 @@
 # Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 # Quick launcher for Ward-Beck Audio Tap: builds the release binary if needed, then runs it.
 set -euo pipefail
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"   # the repo root (the Rust workspace)
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"   # the repository root (the Rust workspace)
 BIN="$HERE/target/release/ward-beck-audio-tap"
 # its build packages (libudev-dev), checked every start; installed only when missing
 # shellcheck source-path=SCRIPTDIR
 # shellcheck source=build-deps.sh
 . "$HERE/linux/build-deps.sh"
-wbs_build_deps || true
+wbs_build_dependencies || true
 if [ ! -x "$BIN" ] || [ -n "$(find "$HERE/host" "$HERE/plugin" "$HERE/apps" "$HERE/utils" "$HERE/Cargo.toml" -newer "$BIN" -print -quit)" ]; then
     if ! { [ -f "$HERE/Generators/rust/Cargo.toml" ] && [ -f "$HERE/PTP/SRC/Cargo.toml" ] && [ -f "$HERE/Watermark/Cargo.toml" ] && [ -f "$HERE/modules/COMS.WBSps.ca/rust/Cargo.toml" ]; }; then
       git -C "$HERE" submodule update --init Generators PTP Watermark modules

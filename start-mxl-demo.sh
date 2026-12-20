@@ -1,37 +1,37 @@
 #!/bin/bash
 # ==============================================================================
-# Ward-Beck Systems - CBC/Radio-Canada MXL Hands-on Demo Launcher
+# Ward-Beck Systems - CBC/Radio-Canada MXL (Media eXchange Layer) Hands-on Demo Launcher
 # ==============================================================================
 set -e
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-DOMAIN_DIR="/dev/shm/mxl/domain_1"
-CLIPS_DIR="${SCRIPT_DIR}/mxl-hands-on/docker/exercise-4/data/Clips"
+SCRIPT_FOLDER="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+DOMAIN_FOLDER="/dev/shm/mxl/domain_1"
+CLIPS_FOLDER="${SCRIPT_FOLDER}/mxl-hands-on/docker/exercise-4/data/Clips"
 
 # The Tap's POWER makes the domain and puts the clip in place before it runs this script (apps/cbc/src/domain.rs,
 # Tap #11: it also fetches the clip in an installed lab/ folder). Run alone, the script does the same from the submodule.
-if [ ! -f "${DOMAIN_DIR}/domain_def.json" ]; then
+if [ ! -f "${DOMAIN_FOLDER}/domain_def.json" ]; then
     echo "=== Initializing MXL Shared-Memory Domain ==="
-    mkdir -p "${DOMAIN_DIR}"
-    cp "${SCRIPT_DIR}/mxl-hands-on/docker/exercise-4/domain_def.json" "${DOMAIN_DIR}/"
+    mkdir -p "${DOMAIN_FOLDER}"
+    cp "${SCRIPT_FOLDER}/mxl-hands-on/docker/exercise-4/domain_def.json" "${DOMAIN_FOLDER}/"
 fi
 
-mkdir -p "${CLIPS_DIR}"
-if [ ! -f "${CLIPS_DIR}/sizzle.ts" ] && [ -f "${SCRIPT_DIR}/mxl-hands-on/build-images/sizzle.ts" ]; then
+mkdir -p "${CLIPS_FOLDER}"
+if [ ! -f "${CLIPS_FOLDER}/sizzle.ts" ] && [ -f "${SCRIPT_FOLDER}/mxl-hands-on/build-images/sizzle.ts" ]; then
     echo "Copying demo sizzle clip..."
-    cp "${SCRIPT_DIR}/mxl-hands-on/build-images/sizzle.ts" "${CLIPS_DIR}/sizzle.ts"
+    cp "${SCRIPT_FOLDER}/mxl-hands-on/build-images/sizzle.ts" "${CLIPS_FOLDER}/sizzle.ts"
 fi
 
 echo "=== Starting MXL Demo Containers ==="
-cd "${SCRIPT_DIR}"
+cd "${SCRIPT_FOLDER}"
 mkdir -p /dev/shm/mxl/domain-wbs-test-signals
 # each application on its own (the TAP's POWER, user 2026-12-11: "i cant run them"): an image that cannot be pulled
 # (a registry down) stops only its own application, not the rest
 COMPOSE="docker compose -f docker-compose.mxl-demo.yml"
 $COMPOSE pull --ignore-pull-failures || true
 started=0
-for svc in test-generator file-player mxl-info-gui mediamtx mxl2webrtc; do
-    if $COMPOSE up -d --no-deps "$svc"; then started=$((started + 1)); else echo "!! $svc did not start"; fi
+for service in test-generator file-player mxl-info-gui mediamtx mxl2webrtc; do
+    if $COMPOSE up -d --no-deps "$service"; then started=$((started + 1)); else echo "!! $service did not start"; fi
 done
 [ "$started" -gt 0 ] || { echo "nothing started"; exit 1; }
 

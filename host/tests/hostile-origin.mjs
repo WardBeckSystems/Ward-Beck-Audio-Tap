@@ -6,12 +6,12 @@
  * Starts the Tap given (dry run, its own port and shared-memory folder, no panel ports, so it can run beside a
  * live Tap), then:
  *   1. headers, from Node: an allowed origin gets its own origin echoed (never *), Vary: Origin and Private-Network;
- *      a hostile origin's preflight gets no CORS headers, its POST /api/abandon 403, a rebound Host 403, Origin null 403;
+ *      a hostile origin's preflight gets no CORS (Cross-Origin Resource Sharing) headers, its POST /api/abandon 403, a rebound Host 403, Origin null 403;
  *   2. a hostile page in headless Chrome (http://hostile.test, mapped to 127.0.0.1, the worst case: it is on this
  *      machine) sends POST /api/abandon as a no-cors simple request, reads /api/status, opens the meter stream and the
  *      ingest WebSocket: every one refused;
  *   3. an allowed page (http://127.0.0.1:<port>) reads /api/status and gets a POST answer;
- *   4. the remote procedure port (RPC, Tap #53): an unknown origin or a rebound host from a page 403 with no CORS headers,
+ *   4. the remote procedure port (RPC (Remote Procedure Call), Tap #53): an unknown origin or a rebound host from a page 403 with no CORS headers,
  *      a program with no Origin answered on this machine's names and refused under a foreign one (Tap #72), a Ward-Beck page answered with its own origin;
  *   5. the Tap is still running (abandon was refused) and its log names the refusal.
  *
@@ -31,68 +31,77 @@ import { tapPortEnv } from './test-tap-ports.mjs';
 const tapBin = process.argv[2] || 'target/release/ward-beck-audio-tap';
 if (!existsSync(tapBin)) { console.error(`no Tap binary at ${tapBin} (cargo build --release)`); process.exit(2); }
 const chromeBin = process.env.CHROME || ['google-chrome', 'chromium', 'chromium-browser', 'google-chrome-stable']
-  .find((c) => { try { execFileSync('which', [c], { stdio: 'ignore' }); return true; } catch { return false; } });
+  .find((candidate) => { try { execFileSync('which', [candidate], { stdio: 'ignore' }); return true; } catch { return false; } });
 if (!chromeBin) { console.error('no Chrome found (set CHROME=/path/to/chrome)'); process.exit(2); }
 
-const tmp = mkdtempSync(join(tmpdir(), 'wbs-hostile-'));
-const logFile = join(tmp, 'tap.log');
-const procs = [];
+const temporaryFolder = mkdtempSync(join(tmpdir(), 'wbs-hostile-'));
+const logFile = join(temporaryFolder, 'tap.log');
+const children = [];
 let failed = 0;
 const check = (ok, what, detail = '') => { console.log(`${ok ? '✔' : '✘'} ${what}${ok || !detail ? '' : `  (${detail})`}`); if (!ok) failed++; };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const freePort = () => new Promise((res) => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
+const sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+const freePort = () => new Promise((resolve) => {
+  const server = createServer();
+  server.listen(0, '127.0.0.1', () => { const listeningPort = server.address().port; server.close(() => resolve(listeningPort)); });
+});
 
-/** One raw HTTP request (Node's own, so Origin and Host can be set): {status, headers, body}. */
+/** One raw HTTP (HyperText Transfer Protocol) request (Node's own, so Origin and Host can be set): {status, headers, body}. */
 function raw(port, method, path, headers = {}, body = '') {
-  return new Promise((res) => {
-    const rq = request({ host: '127.0.0.1', port, method, path, headers: { ...headers, 'Content-Length': Buffer.byteLength(body) } }, (r) => {
-      let b = ''; r.on('data', (c) => (b += c)); r.on('end', () => res({ status: r.statusCode, headers: r.headers, body: b }));
+  return new Promise((resolve) => {
+    const outgoing = request({ host: '127.0.0.1', port, method, path, headers: { ...headers, 'Content-Length': Buffer.byteLength(body) } }, (response) => {
+      let responseBody = '';
+      response.on('data', (chunk) => (responseBody += chunk));
+      response.on('end', () => resolve({ status: response.statusCode, headers: response.headers, body: responseBody }));
     });
-    rq.on('error', (e) => res({ status: 0, headers: {}, body: String(e) }));
-    rq.setTimeout(10000, () => rq.destroy(new Error('timeout')));
-    rq.end(body);
+    outgoing.on('error', (error) => resolve({ status: 0, headers: {}, body: String(error) }));
+    outgoing.setTimeout(10000, () => outgoing.destroy(new Error('timeout')));
+    outgoing.end(body);
   });
 }
 
 function cleanup() {
-  for (const p of procs) { try { p.kill('SIGINT'); } catch {} }
-  setTimeout(() => { for (const p of procs) { try { p.kill('SIGKILL'); } catch {} } try { rmSync(tmp, { recursive: true, force: true }); } catch {} }, 1500);
+  for (const child of children) { try { child.kill('SIGINT'); } catch {} }
+  setTimeout(() => {
+    for (const child of children) { try { child.kill('SIGKILL'); } catch {} }
+    try { rmSync(temporaryFolder, { recursive: true, force: true }); } catch {}
+  }, 1500);
 }
 
 const tapPort = await freePort();
-// every control port free (Ember+, NMOS, ST 2138, RPC, OSC, SNMP…: Tap #69), so the live Tap keeps its own
+// every control port free (Ember+, NMOS (Networked Media Open Specifications), ST 2138, RPC, OSC (Open Sound Control),
+// SNMP (Simple Network Management Protocol)…: Tap #69), so the live Tap keeps its own
 const ports = await tapPortEnv();
 const rpcPort = Number(ports.WBS_RPC_PORT);
 const tap = spawn(tapBin, ['--no-browser'], {
-  env: { ...process.env, ...ports, WBS_PORT: String(tapPort), WBS_SHM_BASE: join(tmp, 'mxl'), WBS_DRY_RUN: '1', WBS_NO_BROWSER: '1',
-    WBS_PANEL_PORTS: '0', WBS_LOG_FILE: logFile, WBS_RPC_FILE: join(tmp, 'rpc.json'), WBS_CONFIG: join(tmp, 'tap.json'),
-    XDG_CONFIG_HOME: join(tmp, 'config'), XDG_DATA_HOME: join(tmp, 'data'), XDG_STATE_HOME: join(tmp, 'state') },
+  env: { ...process.env, ...ports, WBS_PORT: String(tapPort), WBS_SHM_BASE: join(temporaryFolder, 'mxl'), WBS_DRY_RUN: '1', WBS_NO_BROWSER: '1',
+    WBS_PANEL_PORTS: '0', WBS_LOG_FILE: logFile, WBS_RPC_FILE: join(temporaryFolder, 'rpc.json'), WBS_CONFIG: join(temporaryFolder, 'tap.json'),
+    XDG_CONFIG_HOME: join(temporaryFolder, 'config'), XDG_DATA_HOME: join(temporaryFolder, 'data'), XDG_STATE_HOME: join(temporaryFolder, 'state') },
   stdio: ['ignore', 'ignore', 'ignore'],
 });
-procs.push(tap);
+children.push(tap);
 let up = false;
-for (let i = 0; i < 90 && !up; i++) { up = (await raw(tapPort, 'GET', '/api/status')).status === 200; if (!up) await sleep(1000); }
+for (let attempt = 0; attempt < 90 && !up; attempt++) { up = (await raw(tapPort, 'GET', '/api/status')).status === 200; if (!up) await sleep(1000); }
 check(up, `Tap answers a script (no Origin) on :${tapPort}`);
 if (!up) { cleanup(); process.exit(1); }
 
 // ── 1. headers ────────────────────────────────────────────────────────────────────────────────────────────────────
 const good = 'https://xtm.wbsps.ca';
 const evil = 'https://evil.example';
-let r = await raw(tapPort, 'OPTIONS', '/api/status', { Origin: good, 'Access-Control-Request-Method': 'GET', 'Access-Control-Request-Private-Network': 'true' });
-check(r.status === 204 && r.headers['access-control-allow-origin'] === good && r.headers['access-control-allow-private-network'] === 'true',
-  'xtm.wbsps.ca preflight: its origin echoed, private network allowed', JSON.stringify(r.headers));
-r = await raw(tapPort, 'GET', '/api/status', { Origin: good });
-check(r.status === 200 && r.headers['access-control-allow-origin'] === good && /origin/i.test(r.headers.vary || ''),
-  'xtm.wbsps.ca GET: 200, origin echoed, Vary: Origin', `${r.status} ${JSON.stringify(r.headers)}`);
-check(!Object.values(r.headers).includes('*'), 'never Access-Control-Allow-Origin: *');
-r = await raw(tapPort, 'OPTIONS', '/api/abandon', { Origin: evil, 'Access-Control-Request-Method': 'POST' });
-check(!r.headers['access-control-allow-origin'] && !r.headers['access-control-allow-private-network'], 'hostile preflight: no CORS headers', JSON.stringify(r.headers));
-r = await raw(tapPort, 'POST', '/api/abandon', { Origin: evil, 'Content-Type': 'text/plain' }, '{}');
-check(r.status === 403, 'hostile POST /api/abandon: 403', String(r.status));
-r = await raw(tapPort, 'POST', '/api/abandon', { Host: `evil.example:${tapPort}` }, '{}');
-check(r.status === 403, 'rebound Host (DNS rebinding) POST /api/abandon: 403', String(r.status));
-r = await raw(tapPort, 'GET', '/api/status', { Origin: 'null' });
-check(r.status === 403, 'Origin null (file://, sandboxed frame): 403', String(r.status));
+let reply = await raw(tapPort, 'OPTIONS', '/api/status', { Origin: good, 'Access-Control-Request-Method': 'GET', 'Access-Control-Request-Private-Network': 'true' });
+check(reply.status === 204 && reply.headers['access-control-allow-origin'] === good && reply.headers['access-control-allow-private-network'] === 'true',
+  'xtm.wbsps.ca preflight: its origin echoed, private network allowed', JSON.stringify(reply.headers));
+reply = await raw(tapPort, 'GET', '/api/status', { Origin: good });
+check(reply.status === 200 && reply.headers['access-control-allow-origin'] === good && /origin/i.test(reply.headers.vary || ''),
+  'xtm.wbsps.ca GET: 200, origin echoed, Vary: Origin', `${reply.status} ${JSON.stringify(reply.headers)}`);
+check(!Object.values(reply.headers).includes('*'), 'never Access-Control-Allow-Origin: *');
+reply = await raw(tapPort, 'OPTIONS', '/api/abandon', { Origin: evil, 'Access-Control-Request-Method': 'POST' });
+check(!reply.headers['access-control-allow-origin'] && !reply.headers['access-control-allow-private-network'], 'hostile preflight: no CORS headers', JSON.stringify(reply.headers));
+reply = await raw(tapPort, 'POST', '/api/abandon', { Origin: evil, 'Content-Type': 'text/plain' }, '{}');
+check(reply.status === 403, 'hostile POST /api/abandon: 403', String(reply.status));
+reply = await raw(tapPort, 'POST', '/api/abandon', { Host: `evil.example:${tapPort}` }, '{}');
+check(reply.status === 403, 'rebound Host (DNS rebinding) POST /api/abandon: 403', String(reply.status));
+reply = await raw(tapPort, 'GET', '/api/status', { Origin: 'null' });
+check(reply.status === 403, 'Origin null (file://, sandboxed frame): 403', String(reply.status));
 
 // ── 2 + 3. pages in headless Chrome ──────────────────────────────────────────────────────────────────────────────
 const reports = {};
@@ -103,37 +112,39 @@ const send = () => fetch('/report?kind=${kind}', { method: 'POST', body: JSON.st
 (async () => {
   if ('${kind}' === 'hostile') {
     // a simple request: no preflight, the browser sends it whatever the CORS answer
-    try { await fetch(tap + '/api/abandon', { method: 'POST', mode: 'no-cors', body: '{}' }); out.abandonSent = true; } catch (e) { out.abandonSent = 'blocked: ' + e; }
-    try { const r = await fetch(tap + '/api/status'); out.status = r.status; } catch (e) { out.status = 'refused'; }
-    out.ws = await new Promise((res) => { try { const w = new WebSocket('ws://127.0.0.1:${tapPort}/api/ingest/hostile');
-      w.onopen = () => { w.close(); res('open'); }; w.onerror = () => res('refused'); } catch (e) { res('refused'); } setTimeout(() => res('timeout'), 4000); });
-    out.sse = await new Promise((res) => { const s = new EventSource(tap + '/api/stream/meters');
-      s.onmessage = () => { s.close(); res('data'); }; s.onerror = () => { s.close(); res('refused'); }; setTimeout(() => { s.close(); res('timeout'); }, 4000); });
+    try { await fetch(tap + '/api/abandon', { method: 'POST', mode: 'no-cors', body: '{}' }); out.abandonSent = true; } catch (error) { out.abandonSent = 'blocked: ' + error; }
+    try { const response = await fetch(tap + '/api/status'); out.status = response.status; } catch (error) { out.status = 'refused'; }
+    out.ws = await new Promise((resolve) => { try { const socket = new WebSocket('ws://127.0.0.1:${tapPort}/api/ingest/hostile');
+      socket.onopen = () => { socket.close(); resolve('open'); }; socket.onerror = () => resolve('refused'); } catch (error) { resolve('refused'); } setTimeout(() => resolve('timeout'), 4000); });
+    out.sse = await new Promise((resolve) => { const source = new EventSource(tap + '/api/stream/meters');
+      source.onmessage = () => { source.close(); resolve('data'); }; source.onerror = () => { source.close(); resolve('refused'); }; setTimeout(() => { source.close(); resolve('timeout'); }, 4000); });
   } else {
-    try { const r = await fetch(tap + '/api/status'); const j = await r.json(); out.status = r.status; out.json = typeof j === 'object'; } catch (e) { out.status = 'refused: ' + e; }
-    try { const r = await fetch(tap + '/api/stream/want', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"id":"hostile-origin-test","want":[]}' }); out.post = r.status; } catch (e) { out.post = 'refused: ' + e; }
+    try { const response = await fetch(tap + '/api/status'); const parsed = await response.json(); out.status = response.status; out.json = typeof parsed === 'object'; } catch (error) { out.status = 'refused: ' + error; }
+    try { const response = await fetch(tap + '/api/stream/want', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"id":"hostile-origin-test","want":[]}' }); out.post = response.status; } catch (error) { out.post = 'refused: ' + error; }
   }
   await send();
 })();
 </script>`;
-const pages = createServer((rq, rs) => {
-  const u = new URL(rq.url, 'http://x');
-  if (u.pathname === '/report') {
-    let b = ''; rq.on('data', (c) => (b += c)); rq.on('end', () => { try { reports[u.searchParams.get('kind')] = JSON.parse(b); } catch {} rs.end('ok'); });
+const pages = createServer((incoming, outgoing) => {
+  const requestUrl = new URL(incoming.url, 'http://x');
+  if (requestUrl.pathname === '/report') {
+    let body = '';
+    incoming.on('data', (chunk) => (body += chunk));
+    incoming.on('end', () => { try { reports[requestUrl.searchParams.get('kind')] = JSON.parse(body); } catch {} outgoing.end('ok'); });
     return;
   }
-  const kind = u.pathname.slice(1).replace('.html', '');
-  rs.writeHead(200, { 'Content-Type': 'text/html' }); rs.end(page(kind));
+  const kind = requestUrl.pathname.slice(1).replace('.html', '');
+  outgoing.writeHead(200, { 'Content-Type': 'text/html' }); outgoing.end(page(kind));
 });
-await new Promise((res) => pages.listen(pagePort, '127.0.0.1', res));
+await new Promise((resolve) => pages.listen(pagePort, '127.0.0.1', resolve));
 
 async function visit(url, kind) {
-  const profile = join(tmp, `chrome-${kind}`);
-  const c = spawn(chromeBin, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${profile}`,
+  const profile = join(temporaryFolder, `chrome-${kind}`);
+  const chrome = spawn(chromeBin, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${profile}`,
     '--remote-debugging-port=0', `--host-resolver-rules=MAP hostile.test 127.0.0.1`, ...(process.env.CI ? ['--no-sandbox'] : []), url], { stdio: 'ignore' });
-  procs.push(c);
-  for (let i = 0; i < 60 && !reports[kind]; i++) await sleep(500);
-  try { c.kill('SIGKILL'); } catch {}
+  children.push(chrome);
+  for (let attempt = 0; attempt < 60 && !reports[kind]; attempt++) await sleep(500);
+  try { chrome.kill('SIGKILL'); } catch {}
   return reports[kind];
 }
 
@@ -151,36 +162,40 @@ pages.close();
 
 // ── 4. the remote procedure port ─────────────────────────────────────────────────────────────────────────────────
 const alive = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'GetAlive', params: ['T1'] });
-const answered = (x) => { try { return x.status === 200 && JSON.parse(x.body).result.Alive === true; } catch { return false; } };
-const cors = (x) => Object.keys(x.headers).filter((k) => k.startsWith('access-control-allow-'));
-r = await raw(rpcPort, 'POST', '/', {}, alive);
-check(answered(r), 'RPC: a program with no Origin is answered', `${r.status} ${r.body}`);
-r = await raw(rpcPort, 'POST', '/', { Host: `studio-pc.example:${rpcPort}` }, alive);
+const answered = (rpcReply) => { try { return rpcReply.status === 200 && JSON.parse(rpcReply.body).result.Alive === true; } catch { return false; } };
+const cors = (rpcReply) => Object.keys(rpcReply.headers).filter((headerName) => headerName.startsWith('access-control-allow-'));
+reply = await raw(rpcPort, 'POST', '/', {}, alive);
+check(answered(reply), 'RPC: a program with no Origin is answered', `${reply.status} ${reply.body}`);
+reply = await raw(rpcPort, 'POST', '/', { Host: `studio-pc.example:${rpcPort}` }, alive);
 // Tap #72: the Host is checked with or without an Origin (a page under a rebound name sends no Origin on a simple GET)
-check(r.status === 403 && !/Alive/.test(r.body), 'RPC: a program with no Origin under a foreign host name: 403', `${r.status} ${r.body}`);
-r = await raw(rpcPort, 'POST', '/', { Origin: evil, 'Content-Type': 'text/plain' }, alive);
-check(r.status === 403 && !cors(r).length && !/Alive/.test(r.body), 'RPC: unknown origin 403, no CORS headers', `${r.status} ${JSON.stringify(r.headers)}`);
-r = await raw(rpcPort, 'OPTIONS', '/', { Origin: evil, 'Access-Control-Request-Method': 'POST' });
-check(!cors(r).length, 'RPC: hostile preflight: no CORS headers', JSON.stringify(r.headers));
-r = await raw(rpcPort, 'POST', '/', { Origin: `http://rebound.example:${rpcPort}`, Host: `rebound.example:${rpcPort}` }, alive);
-check(r.status === 403 && !cors(r).length, 'RPC: a page on a rebound name: 403', `${r.status} ${JSON.stringify(r.headers)}`);
-r = await raw(rpcPort, 'POST', '/', { Origin: good, Host: `rebound.example:${rpcPort}` }, alive);
-check(r.status === 403 && !cors(r).length, 'RPC: an allowed origin under a rebound host: 403', `${r.status} ${JSON.stringify(r.headers)}`);
-r = await raw(rpcPort, 'POST', '/', { Origin: good }, alive);
-check(answered(r) && r.headers['access-control-allow-origin'] === good, 'RPC: xtm.wbsps.ca is answered, its origin echoed', `${r.status} ${JSON.stringify(r.headers)}`);
+check(reply.status === 403 && !/Alive/.test(reply.body), 'RPC: a program with no Origin under a foreign host name: 403', `${reply.status} ${reply.body}`);
+reply = await raw(rpcPort, 'POST', '/', { Origin: evil, 'Content-Type': 'text/plain' }, alive);
+check(reply.status === 403 && !cors(reply).length && !/Alive/.test(reply.body), 'RPC: unknown origin 403, no CORS headers', `${reply.status} ${JSON.stringify(reply.headers)}`);
+reply = await raw(rpcPort, 'OPTIONS', '/', { Origin: evil, 'Access-Control-Request-Method': 'POST' });
+check(!cors(reply).length, 'RPC: hostile preflight: no CORS headers', JSON.stringify(reply.headers));
+reply = await raw(rpcPort, 'POST', '/', { Origin: `http://rebound.example:${rpcPort}`, Host: `rebound.example:${rpcPort}` }, alive);
+check(reply.status === 403 && !cors(reply).length, 'RPC: a page on a rebound name: 403', `${reply.status} ${JSON.stringify(reply.headers)}`);
+reply = await raw(rpcPort, 'POST', '/', { Origin: good, Host: `rebound.example:${rpcPort}` }, alive);
+check(reply.status === 403 && !cors(reply).length, 'RPC: an allowed origin under a rebound host: 403', `${reply.status} ${JSON.stringify(reply.headers)}`);
+reply = await raw(rpcPort, 'POST', '/', { Origin: good }, alive);
+check(answered(reply) && reply.headers['access-control-allow-origin'] === good, 'RPC: xtm.wbsps.ca is answered, its origin echoed', `${reply.status} ${JSON.stringify(reply.headers)}`);
 
 // ── 5. the Tap survived, and said why ────────────────────────────────────────────────────────────────────────────
 await sleep(500);
-r = await raw(tapPort, 'GET', '/api/status');
-check(r.status === 200, 'Tap still running: every abandon was refused', String(r.status));
+reply = await raw(tapPort, 'GET', '/api/status');
+check(reply.status === 200, 'Tap still running: every abandon was refused', String(reply.status));
 const log = existsSync(logFile) ? readFileSync(logFile, 'utf8') : '';
 check(/refused POST \/api\/abandon .*origin https:\/\/evil\.example/.test(log), 'log names the hostile origin and path');
 check(/refused POST \/api\/abandon .*origin http:\/\/hostile\.test/.test(log), 'log names the hostile page from the browser (its request reached the Tap and was refused)');
 check(/refused POST \/api\/abandon .*host evil\.example/.test(log), 'log names the rebound host');
 // RPC runs in its own process of the split Tap, so each port logs an origin for itself
 const evilLines = (log.match(/refused .*origin https:\/\/evil\.example is not a Ward-Beck page/g) || []);
-for (const [port, n] of [['the Tap port', evilLines.filter((l) => !/on the RPC port/.test(l)).length], ['the RPC port', evilLines.filter((l) => /on the RPC port/.test(l)).length]]) {
-  check(n === 1, `${port}: the refused origin logged once`, String(n));
+const evilCounts = [
+  ['the Tap port', evilLines.filter((line) => !/on the RPC port/.test(line)).length],
+  ['the RPC port', evilLines.filter((line) => /on the RPC port/.test(line)).length],
+];
+for (const [port, loggedCount] of evilCounts) {
+  check(loggedCount === 1, `${port}: the refused origin logged once`, String(loggedCount));
 }
 
 cleanup();

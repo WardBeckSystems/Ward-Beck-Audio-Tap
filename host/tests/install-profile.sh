@@ -13,8 +13,8 @@
 #   bash host/tests/install-profile.sh
 set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
-TMP=$(mktemp -d)
-trap 'kill "${MOCK:-0}" 2>/dev/null; rm -rf "$TMP"' EXIT
+TEMPORARY_FOLDER=$(mktemp -d)
+trap 'kill "${MOCK:-0}" 2>/dev/null; rm -rf "$TEMPORARY_FOLDER"' EXIT
 fail=0
 pass() { echo "  ok  $1"; }
 bad() { echo "  FAIL $1"; fail=1; }
@@ -36,81 +36,82 @@ eq "menu: 4 refused where lab is not offered, then 1" "$(printf '4\n1\n' | WBS_I
 printf '' | WBS_INSTALL_TTY=1 tap_profile_choose "" "" yes >/dev/null 2>&1; eq "menu: end of input is exit 2" "$?" 2
 
 echo "tap.json"
-J=$TMP/cfg/tap.json
-tap_json_set "$J" snmp true
-tap_json_set "$J" profile '"listen"'
-tap_json_set "$J" test_mode false keep
-eq "read back" "$(tap_profile_read "$J")" listen
-printf '{"snmp": true, "test_mode": true, "profile": "full", "site": null}\n' > "$J"
-tap_json_set "$J" profile '"lab"'
-tap_json_set "$J" test_mode false keep
-eq "profile changed, snmp + test_mode + site kept" "$(python3 -I -c 'import json,sys;d=json.load(open(sys.argv[1]));print(d["profile"],d["snmp"],d["test_mode"],d["site"])' "$J")" "lab True True None"
-eq "no tap.json reads as nothing" "$(tap_profile_read "$TMP/none.json")" ""
+TAP_JSON_FILE=$TEMPORARY_FOLDER/configuration/tap.json
+tap_json_set "$TAP_JSON_FILE" snmp true
+tap_json_set "$TAP_JSON_FILE" profile '"listen"'
+tap_json_set "$TAP_JSON_FILE" test_mode false keep
+eq "read back" "$(tap_profile_read "$TAP_JSON_FILE")" listen
+printf '{"snmp": true, "test_mode": true, "profile": "full", "site": null}\n' > "$TAP_JSON_FILE"
+tap_json_set "$TAP_JSON_FILE" profile '"lab"'
+tap_json_set "$TAP_JSON_FILE" test_mode false keep
+eq "profile changed, snmp + test_mode + site kept" "$(python3 -I -c 'import json,sys;document=json.load(open(sys.argv[1]));print(document["profile"],document["snmp"],document["test_mode"],document["site"])' "$TAP_JSON_FILE")" "lab True True None"
+eq "no tap.json reads as nothing" "$(tap_profile_read "$TEMPORARY_FOLDER/none.json")" ""
 
 echo "firewall table"
 rules() { tap_fw_rules "$1" "$2" | tr '\n' ' ' | sed 's/ $//'; }
 eq "local opens nothing" "$(rules local true)" ""
 eq "listen: UDP + RTP, no TCP, no SNMP" "$(rules listen true)" "udp 319 udp 320 udp 5353 udp 9875 rtp 5004-65535"
-# full opens every control port that it announces on (Tap #83): RTSP, Ember+, NMOS, IS-07, IS-12, ST 2138, RPC, OSC
+# full opens every control port that it announces on (Tap #83): RTSP (Real Time Streaming Protocol), Ember+, NMOS
+# (Networked Media Open Specifications), IS-07, IS-12, ST 2138, RPC (Remote Procedure Call), OSC (Open Sound Control)
 eq "full: listen + the control ports" "$(rules full false)" "udp 319 udp 320 udp 5353 udp 9875 rtp 5004-65535 tcp 9010 tcp 9011 tcp 9000 tcp 9012 tcp 9013 tcp 9014 tcp 9015 tcp 9016 udp 9017 tcp 9017"
 eq "full + SNMP" "$(rules full true)" "udp 319 udp 320 udp 5353 udp 9875 rtp 5004-65535 tcp 9010 tcp 9011 tcp 9000 tcp 9012 tcp 9013 tcp 9014 tcp 9015 tcp 9016 udp 9017 tcp 9017 udp 161"
 eq "lab: full + toolkit + CBC" "$(rules lab false)" "udp 319 udp 320 udp 5353 udp 9875 rtp 5004-65535 tcp 9010 tcp 9011 tcp 9000 tcp 9012 tcp 9013 tcp 9014 tcp 9015 tcp 9016 udp 9017 tcp 9017 tcp 8010 tcp 8011 tcp 5000 tcp 9600-9602 tcp 9699 tcp 3000"
 # the binds come from the same table (profile::bind_ip / lan; cargo test -p wbs-common checks the rule per profile):
 # each control port of the Tap names its row, and none binds 0.0.0.0 by itself
-while read -r tier proto port owner service _; do
+while read -r tier protocol port owner service _; do
   case "$tier" in ''|'#'*) continue ;; esac
   [ "$owner" = tap ] && [ "$tier" != listen ] || continue
-  if grep -rqE "profile::(bind_ip|lan)\(\"$service\"" "$ROOT/apps" "$ROOT/modules" --include=*.rs; then pass "$service ($proto $port) binds from the table"
-  else bad "$service ($proto $port): no profile::bind_ip(\"$service\") / lan(\"$service\") in the sources"; fi
+  if grep -rqE "profile::(bind_ip|lan)\(\"$service\"" "$ROOT/apps" "$ROOT/modules" --include=*.rs; then pass "$service ($protocol $port) binds from the table"
+  else bad "$service ($protocol $port): no profile::bind_ip(\"$service\") / lan(\"$service\") in the sources"; fi
 done < "$ROOT/linux/tap-ports.tsv"
-for f in apps/discovery/src/nmos.rs apps/discovery/src/rtsp.rs apps/aes67/src/ravenna.rs modules/NMOS-IS-07.WBSps.ca/rust/src/http.rs modules/SNMP.WBSps.ca/rust/src/lib.rs; do
-  grep -q '"0.0.0.0", ' "$ROOT/$f" && bad "$f binds 0.0.0.0 by itself" || pass "$f: no bind of its own on 0.0.0.0"
+for source_file in apps/discovery/src/nmos.rs apps/discovery/src/rtsp.rs apps/aes67/src/ravenna.rs modules/NMOS-IS-07.WBSps.ca/rust/src/http.rs modules/SNMP.WBSps.ca/rust/src/lib.rs; do
+  grep -q '"0.0.0.0", ' "$ROOT/$source_file" && bad "$source_file binds 0.0.0.0 by itself" || pass "$source_file: no bind of its own on 0.0.0.0"
 done
-for p in listen local full lab; do
-  for s in true false; do
-    extra=$(comm -23 <(tap_fw_rules "$p" "$s" | sort) <(tap_fw_all | sort))
-    [ -z "$extra" ] || bad "$p snmp=$s has rules the change/uninstall would not remove: $extra"
+for profile in listen local full lab; do
+  for snmp in true false; do
+    extra=$(comm -23 <(tap_fw_rules "$profile" "$snmp" | sort) <(tap_firewall_all | sort))
+    [ -z "$extra" ] || bad "$profile snmp=$snmp has rules the change/uninstall would not remove: $extra"
   done
 done
-pass "every profile's rules are in tap_fw_all (removed on a change)"
-while read -r proto port; do
-  [ "$proto" = rtp ] && continue
-  grep -q " $port/$proto" "$ROOT/linux/uninstall.sh" || bad "uninstall.sh does not remove $port/$proto"
-done < <(tap_fw_all)
+pass "every profile's rules are in tap_firewall_all (removed on a change)"
+while read -r protocol port; do
+  [ "$protocol" = rtp ] && continue
+  grep -q " $port/$protocol" "$ROOT/linux/uninstall.sh" || bad "uninstall.sh does not remove $port/$protocol"
+done < <(tap_firewall_all)
 pass "uninstall.sh removes every port of every profile (firewalld)"
 
 echo "profile change, dry run"
-out=$(TAP_FW=firewalld TAP_FW_DRY=1 tap_fw_apply listen true)
+out=$(TAP_FW=firewalld TAP_FW_DRY=1 tap_firewall_apply listen true)
 first_add=$(grep -n -- '--add' <<<"$out" | head -1 | cut -d: -f1)
 last_remove=$(grep -n -- '--remove' <<<"$out" | tail -1 | cut -d: -f1)
 [ "$last_remove" -lt "$first_add" ] && pass "firewalld: every remove before the first add" || bad "firewalld: adds before removes"
 eq "firewalld: listen removes all 22 then adds 5" "$(grep -c -- '--remove' <<<"$out") $(grep -c -- '--add' <<<"$out")" "22 5"
 grep -q -- '--add-port=9010/tcp' <<<"$out" && bad "listen opens TCP 9010" || pass "listen opens no TCP"
-out=$(TAP_FW=ufw TAP_FW_DRY=1 tap_fw_apply full false)
+out=$(TAP_FW=ufw TAP_FW_DRY=1 tap_firewall_apply full false)
 eq "ufw: the old rules go first" "$(sed -n 1p <<<"$out")" "ufw delete (every rule commented Ward-Beck Audio Tap)"
 grep -q "ufw allow proto udp to 224.0.0.0/4 port 5004:65535 comment Ward-Beck Audio Tap RTP" <<<"$out" && pass "ufw: RTP range in ufw form" || bad "ufw RTP rule: $out"
-eq "local: nothing opened" "$(TAP_FW=ufw TAP_FW_DRY=1 tap_fw_apply local true | grep -c 'allow')" 0
-eq "no firewall: nothing done" "$(TAP_FW=none tap_fw_apply full true)" "✔ No firewall running: nothing to open"
+eq "local: nothing opened" "$(TAP_FW=ufw TAP_FW_DRY=1 tap_firewall_apply local true | grep -c 'allow')" 0
+eq "no firewall: nothing done" "$(TAP_FW=none tap_firewall_apply full true)" "✔ No firewall running: nothing to open"
 
 echo "install.sh"
 # a copy of linux/ with no binary and no source beside it: past the profile step it stops at "no prebuilt binary"
 # (exit 1) before it touches anything, so a broken profile step can never reach the live service
-mkdir -p "$TMP/pkg/linux"; cp "$ROOT"/linux/*.sh "$ROOT"/linux/*.tsv "$TMP/pkg/linux/"
-HOME=$TMP/home XDG_CONFIG_HOME=$TMP/home/.config bash "$TMP/pkg/linux/install.sh" </dev/null >"$TMP/ins.log" 2>&1
+mkdir -p "$TEMPORARY_FOLDER/pkg/linux"; cp "$ROOT"/linux/*.sh "$ROOT"/linux/*.tsv "$TEMPORARY_FOLDER/pkg/linux/"
+HOME=$TEMPORARY_FOLDER/home XDG_CONFIG_HOME=$TEMPORARY_FOLDER/home/.config bash "$TEMPORARY_FOLDER/pkg/linux/install.sh" </dev/null >"$TEMPORARY_FOLDER/ins.log" 2>&1
 eq "new install, no --profile, no terminal: exit 2" "$?" 2
-grep -q "give --profile" "$TMP/ins.log" && pass "it says why" || bad "no reason: $(cat "$TMP/ins.log")"
-[ -e "$TMP/home/.local/bin/ward-beck-audio-tap" ] && bad "it installed before asking" || pass "nothing installed"
-HOME=$TMP/home bash "$TMP/pkg/linux/install.sh" --profile nope </dev/null >/dev/null 2>&1
+grep -q "give --profile" "$TEMPORARY_FOLDER/ins.log" && pass "it says why" || bad "no reason: $(cat "$TEMPORARY_FOLDER/ins.log")"
+[ -e "$TEMPORARY_FOLDER/home/.local/bin/ward-beck-audio-tap" ] && bad "it installed before asking" || pass "nothing installed"
+HOME=$TEMPORARY_FOLDER/home bash "$TEMPORARY_FOLDER/pkg/linux/install.sh" --profile nope </dev/null >/dev/null 2>&1
 eq "--profile nope: exit 2" "$?" 2
-HOME=$TMP/home XDG_CONFIG_HOME=$TMP/home/.config bash "$TMP/pkg/linux/install.sh" --profile listen </dev/null >"$TMP/ins2.log" 2>&1
+HOME=$TEMPORARY_FOLDER/home XDG_CONFIG_HOME=$TEMPORARY_FOLDER/home/.config bash "$TEMPORARY_FOLDER/pkg/linux/install.sh" --profile listen </dev/null >"$TEMPORARY_FOLDER/ins2.log" 2>&1
 eq "--profile listen passes the profile step (then: no binary here, exit 1)" "$?" 1
-grep -q "No prebuilt binary" "$TMP/ins2.log" && pass "stopped at the binary" || bad "$(cat "$TMP/ins2.log")"
+grep -q "No prebuilt binary" "$TEMPORARY_FOLDER/ins2.log" && pass "stopped at the binary" || bad "$(cat "$TEMPORARY_FOLDER/ins2.log")"
 
 echo "kit-test.sh --check, listen profile (stand-in Tap)"
-cat > "$TMP/mock.py" <<'PY'
+cat > "$TEMPORARY_FOLDER/mock.py" <<'PY'
 import json, sys, http.server
 posts = open(sys.argv[2], "a")
-R = {
+REPLIES = {
   "/api/status": {"source_meters": {"ref": {"db": -18.0}}},
   "/api/diagnostics": {"tap": {"version": "mock", "os": "linux", "arch": "x86_64"}},
   "/api/profile": {"profile": "listen", "test_mode": False, "gates": {"announce": False, "transmit": False}},
@@ -118,34 +119,34 @@ R = {
   "/api/discovery": {"mine": []},
   "/api/nmos-toolkit": {"running": False},
 }
-class H(http.server.BaseHTTPRequestHandler):
-    def log_message(self, *a): pass
+class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *arguments): pass
     def do_GET(self):
         if self.path == "/api/stream/meters":
             self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.end_headers()
             for _ in range(3): self.wfile.write(b"data: {}\n\n")
             return
-        b = json.dumps(R.get(self.path, {})).encode()
-        self.send_response(200 if self.path in R else 404); self.send_header("Content-Type", "application/json"); self.end_headers(); self.wfile.write(b)
+        body = json.dumps(REPLIES.get(self.path, {})).encode()
+        self.send_response(200 if self.path in REPLIES else 404); self.send_header("Content-Type", "application/json"); self.end_headers(); self.wfile.write(body)
     def do_POST(self):
         posts.write(self.path + "\n"); posts.flush()
         self.send_response(409); self.end_headers()
-s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
-open(sys.argv[1], "w").write(str(s.server_address[1]))
-s.serve_forever()
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+open(sys.argv[1], "w").write(str(server.server_address[1]))
+server.serve_forever()
 PY
-: > "$TMP/posts"
-python3 -I "$TMP/mock.py" "$TMP/port" "$TMP/posts" & MOCK=$!
-for _ in $(seq 1 50); do [ -s "$TMP/port" ] && break; sleep 0.1; done
-XDG_STATE_HOME=$TMP/state timeout 120 bash "$ROOT/linux/kit-test.sh" --check --port="$(cat "$TMP/port")" >"$TMP/kit.log" 2>&1
-grep -q "Profile: listen · TEST MODE off · announce no" "$TMP/kit.log" && pass "the profile is shown" || bad "no profile line"
-grep -q "listen: the Tap transmits nothing: no AES67 transmitter runs" "$TMP/kit.log" && pass "step 6: no transmitter runs" || bad "step 6 not inverted"
-grep -q "Discovery announces nothing of the Tap's" "$TMP/kit.log" && pass "step 6: nothing announced" || bad "step 6 discovery"
-grep -q "– nothing to receive: listen" "$TMP/kit.log" && pass "step 7 skipped" || bad "step 7 not skipped"
-grep -q "listen announces nothing" "$TMP/kit.log" && pass "step 8 skipped (no registry)" || bad "step 8"
-eq "no POST to a listen Tap" "$(wc -l < "$TMP/posts")" 0
-grep -q "END .* profile=listen" "$TMP"/state/ward-beck-audio-tap/kit-test-*.txt && pass "report names the profile" || bad "report"
+: > "$TEMPORARY_FOLDER/posts"
+python3 -I "$TEMPORARY_FOLDER/mock.py" "$TEMPORARY_FOLDER/port" "$TEMPORARY_FOLDER/posts" & MOCK=$!
+for _ in $(seq 1 50); do [ -s "$TEMPORARY_FOLDER/port" ] && break; sleep 0.1; done
+XDG_STATE_HOME=$TEMPORARY_FOLDER/state timeout 120 bash "$ROOT/linux/kit-test.sh" --check --port="$(cat "$TEMPORARY_FOLDER/port")" >"$TEMPORARY_FOLDER/kit.log" 2>&1
+grep -q "Profile: listen · TEST MODE off · announce no" "$TEMPORARY_FOLDER/kit.log" && pass "the profile is shown" || bad "no profile line"
+grep -q "listen: the Tap transmits nothing: no AES67 transmitter runs" "$TEMPORARY_FOLDER/kit.log" && pass "step 6: no transmitter runs" || bad "step 6 not inverted"
+grep -q "Discovery announces nothing of the Tap's" "$TEMPORARY_FOLDER/kit.log" && pass "step 6: nothing announced" || bad "step 6 discovery"
+grep -q "– nothing to receive: listen" "$TEMPORARY_FOLDER/kit.log" && pass "step 7 skipped" || bad "step 7 not skipped"
+grep -q "listen announces nothing" "$TEMPORARY_FOLDER/kit.log" && pass "step 8 skipped (no registry)" || bad "step 8"
+eq "no POST to a listen Tap" "$(wc -l < "$TEMPORARY_FOLDER/posts")" 0
+grep -q "END .* profile=listen" "$TEMPORARY_FOLDER"/state/ward-beck-audio-tap/kit-test-*.txt && pass "report names the profile" || bad "report"
 
 echo
-if [ "$fail" = 0 ]; then echo "install-profile: all passed"; else echo "install-profile: FAILED"; sed 's/^/    kit | /' "$TMP/kit.log"; fi
+if [ "$fail" = 0 ]; then echo "install-profile: all passed"; else echo "install-profile: FAILED"; sed 's/^/    kit | /' "$TEMPORARY_FOLDER/kit.log"; fi
 exit "$fail"

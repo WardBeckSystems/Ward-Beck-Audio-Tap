@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 #
-# Build the official MXL SDK (submodule MXL-SDK = github.com/dmf-mxl/mxl, untouched) exactly as its
+# Build the official MXL (Media eXchange Layer) SDK (Software Development Kit; submodule MXL-SDK = github.com/dmf-mxl/mxl, untouched) exactly as its
 # docs/Building.md says: vcpkg + the Linux-Clang-Release preset. The library lands where the SDK's own
 # Rust bindings look for it: MXL-SDK/build/Linux-Clang-Release/lib/libmxl.so.
 #
@@ -23,7 +23,8 @@ if [ ! -x "$VCPKG_ROOT/vcpkg" ]; then
 fi
 
 cd "$sdk"
-# the library only: its tools and utils need the GStreamer dev packages (TOOLS=ON builds them too, mxl-info among them)
+# the library only: its tools and utilities need the GStreamer development packages (TOOLS=ON builds them too, mxl-info
+# among them)
 tools="${TOOLS:-OFF}"
 # no clang-scan-deps (Ubuntu's clang-tools): the SDK uses no C++ modules, so CMake need not scan for them
 scan=(); command -v clang-scan-deps >/dev/null || scan=(-DCMAKE_CXX_SCAN_FOR_MODULES=OFF)

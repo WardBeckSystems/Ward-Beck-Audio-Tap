@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 # Ward-Beck Audio Tap for macOS: installs the Tap for this user and starts it at login.
-#   bash install.sh             the Tap; with the XTM too when this download has site/ beside it (the -site package)
+#   bash install.sh             the Tap; with the XTM (Ward-Beck XTM console) too when this download has site/ beside it (the -site package)
 #   bash install.sh --site      the Tap with the XTM ("Tap with benefits": http://localhost:8467/ is the XTM, offline)
 #   bash install.sh --no-site   the Tap only (a site installed before is removed)
-#   bash install.sh --snmp      with SNMP (MIB receivers, and an agent sending the IS-12 tree and tallies; macOS gives
-#                               a user's process no port under 1024, so the agent answers on UDP 1161)
+#   bash install.sh --snmp      with SNMP (Simple Network Management Protocol): MIB (Management Information Base)
+#                               receivers, and an agent sending the IS-12 tree and tallies; macOS gives a user's
+#                               process no port under 1024, so the agent answers on UDP (User Datagram Protocol) 1161
 #   bash install.sh --no-snmp   without it (every line starts ticked)
 #   bash install.sh --profile listen|local|full
 #                               what the Tap may do on the network (docs/INSTALL-PROFILES.md §2). A new install asks
@@ -22,8 +23,8 @@
 # Enter = as marked, numbers = change those lines. Nothing is installed or written before the answer. An update starts
 # from the choices made before. With no terminal and no --yes, an update keeps those choices and a new install stops
 # with exit 2. The Mac's own clock service is never touched.
-# The site goes beside the binary ($DEST/site), where the Tap looks; the plain download over a with-site install
-# keeps it. uninstall.sh removes $DEST whole, the site with it.
+# The site goes beside the binary ($DESTINATION/site), where the Tap looks; the plain download over a with-site install
+# keeps it. uninstall.sh removes $DESTINATION whole, the site with it.
 # The first time it captures audio, macOS asks for permission to record system audio:
 # allow it (System Settings > Privacy & Security > Screen & System Audio Recording).
 
@@ -39,10 +40,10 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 NAMES="gstreamer browsers firewall snmp site"
 # Why: --site is the same choice as --with site; the site code below reads its mode. choose <with|without> <names>
 choose() {
-  local n
+  local name
   list_flag "$1" "$2" "$NAMES" || exit 2
-  for n in ${2//,/ }; do
-    if [ "$n" = site ]; then if [ "$1" = with ]; then SITE_MODE=yes; else SITE_MODE=no; fi; fi
+  for name in ${2//,/ }; do
+    if [ "$name" = site ]; then if [ "$1" = with ]; then SITE_MODE=yes; else SITE_MODE=no; fi; fi
   done
 }
 while [ $# -gt 0 ]; do
@@ -62,7 +63,7 @@ done
 if [ "$SITE_MODE" = yes ] && [ ! -f "$HERE/site/index.html" ]; then
   echo "✘ --site: this download has no site/ (get ward-beck-audio-tap-macos-site.zip)"; exit 1
 fi
-DEST="$HOME/Library/Application Support/Ward-Beck/Audio Tap"
+DESTINATION="$HOME/Library/Application Support/Ward-Beck/Audio Tap"
 LABEL="ca.ward-beck.audio-tap"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 LOG="$HOME/Library/Logs/Ward-Beck Audio Tap/tap.log"
@@ -85,8 +86,8 @@ elif [ -t 0 ]; then
   echo "  3  Local only    this computer only: no network at all"
   PROFILE=""
   while [ -z "$PROFILE" ]; do
-    read -r -p "Profile [1-3]: " ans || { echo; echo "✘ No profile chosen"; exit 2; }
-    case "$ans" in
+    read -r -p "Profile [1-3]: " answer || { echo; echo "✘ No profile chosen"; exit 2; }
+    case "$answer" in
       1|listen) PROFILE=listen ;;
       2|full) PROFILE=full ;;
       3|local) PROFILE=local ;;
@@ -106,23 +107,23 @@ UPDATE=no
 case "$PROFILE_NOW" in listen|local|full) UPDATE=yes ;; esac
 list_read "$TAP_JSON"
 HAVE=""
-list_always "the Tap: $DEST, and its settings ($TAP_JSON)"
+list_always "the Tap: $DESTINATION, and its settings ($TAP_JSON)"
 list_always "its LaunchAgent, started now and at every login ($PLIST)"
-[ ! -e "$DEST/ward-beck-audio-tab" ] || list_always "the old ward-beck-audio-tab program removed, with its firewall entry"
+[ ! -e "$DESTINATION/ward-beck-audio-tab" ] || list_always "the old ward-beck-audio-tab program removed, with its firewall entry"
 if [ -f "$HERE/site/index.html" ]; then
-  list_add site yes "the XTM web app, offline copy ($DEST/site)"
-elif [ "$SITE_MODE" = no ] && [ -d "$DEST/site" ]; then
-  list_always "the XTM removed (--no-site: $DEST/site)"
+  list_add site yes "the XTM web app, offline copy ($DESTINATION/site)"
+elif [ "$SITE_MODE" = no ] && [ -d "$DESTINATION/site" ]; then
+  list_always "the XTM removed (--no-site: $DESTINATION/site)"
 fi
-GST_FOUND=no
+GSTREAMER_FOUND=no
 if command -v gst-launch-1.0 >/dev/null || [ -x /Library/Frameworks/GStreamer.framework/Versions/1.0/bin/gst-launch-1.0 ]; then
-  GST_FOUND=yes; HAVE="$HAVE GStreamer"
+  GSTREAMER_FOUND=yes; HAVE="$HAVE GStreamer"
 elif command -v brew >/dev/null; then
   list_add gstreamer yes "package for the GStreamer streams (brew install gstreamer)"
 fi
-if [ "$PROFILE" = local ]; then FW_TEXT="the macOS firewall blocks the Tap from the network (local only)"
-else FW_TEXT="the macOS firewall lets the Tap take connections from the network ($PROFILE)"; fi
-list_add firewall yes "$FW_TEXT (sudo socketfilterfw)"
+if [ "$PROFILE" = local ]; then FIREWALL_TEXT="the macOS firewall blocks the Tap from the network (local only)"
+else FIREWALL_TEXT="the macOS firewall lets the Tap take connections from the network ($PROFILE)"; fi
+list_add firewall yes "$FIREWALL_TEXT (sudo socketfilterfw)"
 list_add browsers yes "browser policy for Chrome, Edge and Brave: the Ward-Beck sites may reach the Tap on this Mac (sudo, /Library/Managed Preferences)"
 # SNMP (SNMP.WBSps.ca) has its own key "snmp" in tap.json. On the list ticked, like every line (user, 2026-12-17).
 SNMP_NOW=$(sed -n 's/.*"snmp": *\([a-z]*\).*/\1/p' "$TAP_JSON" 2>/dev/null | head -1 || true)
@@ -132,37 +133,37 @@ list_ask "$YES" "$UPDATE" || exit 2
 echo "--------------------------------------------------------------------"
 
 launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
-# bootout returns before the old Tap has stopped: wait until launchd has forgotten it (at most 30 s)
+# bootout returns before the old Tap has stopped: wait until launchd has forgotten it (at most 30 seconds)
 for _ in $(seq 60); do launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1 || break; sleep 0.5; done
-mkdir -p "$DEST" "$HOME/Library/LaunchAgents" "$(dirname "$LOG")"
-install -m 755 "$HERE/ward-beck-audio-tap" "$DEST/ward-beck-audio-tap"
-for f in README.md LICENSE uninstall.sh; do [ -f "$HERE/$f" ] && cp "$HERE/$f" "$DEST/"; done
+mkdir -p "$DESTINATION" "$HOME/Library/LaunchAgents" "$(dirname "$LOG")"
+install -m 755 "$HERE/ward-beck-audio-tap" "$DESTINATION/ward-beck-audio-tap"
+for file_name in README.md LICENSE uninstall.sh; do [ -f "$HERE/$file_name" ] && cp "$HERE/$file_name" "$DESTINATION/"; done
 # A download is quarantined by Gatekeeper; an unsigned build will not start until it is cleared.
-xattr -dr com.apple.quarantine "$DEST/ward-beck-audio-tap" 2>/dev/null || true
+xattr -dr com.apple.quarantine "$DESTINATION/ward-beck-audio-tap" 2>/dev/null || true
 # The old name (ward-beck-audio-tab, until 2026-12-13): its binary and its firewall entry go (the LaunchAgent keeps
 # its label and is written again below with the new path).
-if [ -e "$DEST/ward-beck-audio-tab" ]; then
-  /usr/libexec/ApplicationFirewall/socketfilterfw --remove "$DEST/ward-beck-audio-tab" >/dev/null 2>&1 || sudo -n /usr/libexec/ApplicationFirewall/socketfilterfw --remove "$DEST/ward-beck-audio-tab" >/dev/null 2>&1 || true
-  rm -f "$DEST/ward-beck-audio-tab"
+if [ -e "$DESTINATION/ward-beck-audio-tab" ]; then
+  /usr/libexec/ApplicationFirewall/socketfilterfw --remove "$DESTINATION/ward-beck-audio-tab" >/dev/null 2>&1 || sudo -n /usr/libexec/ApplicationFirewall/socketfilterfw --remove "$DESTINATION/ward-beck-audio-tab" >/dev/null 2>&1 || true
+  rm -f "$DESTINATION/ward-beck-audio-tab"
   echo "✔ The old ward-beck-audio-tab removed"
 fi
-echo "✔ Executable installed to: $DEST/ward-beck-audio-tap"
+echo "✔ Executable installed to: $DESTINATION/ward-beck-audio-tap"
 
 # The site (the XTM): copied as site.new, swapped in, the one before kept as site.prev
 if [ -f "$HERE/site/index.html" ] && ! list_on site; then SITE_MODE=no; fi
 if [ "$SITE_MODE" = no ]; then
   echo "• The XTM left out: use https://xtm.wbsps.ca, or install again with --site"
-  rm -rf "$DEST/site" "$DEST/site.new" "$DEST/site.prev"
+  rm -rf "$DESTINATION/site" "$DESTINATION/site.new" "$DESTINATION/site.prev"
 elif [ -f "$HERE/site/index.html" ]; then
-  rm -rf "$DEST/site.new" "$DEST/site.prev"
-  ditto "$HERE/site" "$DEST/site.new"
-  [ -d "$DEST/site" ] && mv "$DEST/site" "$DEST/site.prev"
-  mv "$DEST/site.new" "$DEST/site"
-  xattr -dr com.apple.quarantine "$DEST/site" 2>/dev/null || true
-  echo "✔ The XTM installed to: $DEST/site"
+  rm -rf "$DESTINATION/site.new" "$DESTINATION/site.prev"
+  ditto "$HERE/site" "$DESTINATION/site.new"
+  [ -d "$DESTINATION/site" ] && mv "$DESTINATION/site" "$DESTINATION/site.prev"
+  mv "$DESTINATION/site.new" "$DESTINATION/site"
+  xattr -dr com.apple.quarantine "$DESTINATION/site" 2>/dev/null || true
+  echo "✔ The XTM installed to: $DESTINATION/site"
 fi
 SITE=""
-[ -f "$DEST/site/index.html" ] && SITE="$DEST/site"
+[ -f "$DESTINATION/site/index.html" ] && SITE="$DESTINATION/site"
 
 # SNMP, an install option (SNMP.WBSps.ca): "snmp" in tap.json
 if list_on snmp; then SNMP_ON=true; else SNMP_ON=false; fi
@@ -191,8 +192,8 @@ grep -q '"test_mode"' "$TAP_JSON" || perl -0pi -e 's/\{/{\n  "test_mode": false,
 echo "✔ Profile: $PROFILE (in $TAP_JSON; install again with --profile to change it and the firewall)"
 [ "$SNMP_ON" = true ] && echo "✔ SNMP installed (UDP 1161; the Discovery bay's SNMP tab)" || echo "• SNMP not installed (install again with --snmp to add it)"
 
-# ipMXL-67-30-gst (optional): GStreamer runs the twin transmitters and the gst receivers.
-if [ "$GST_FOUND" = yes ]; then
+# `ipMXL-67-30-gst` (optional): GStreamer runs the twin transmitters and the GStreamer receivers.
+if [ "$GSTREAMER_FOUND" = yes ]; then
   echo "✔ GStreamer found (ipMXL-67-30-gst)"
 elif list_on gstreamer && brew install gstreamer; then
   echo "✔ GStreamer installed with Homebrew (ipMXL-67-30-gst)"
@@ -201,11 +202,12 @@ else
 fi
 
 # Firewall + browsers, each only when it is on (administrator password once, skipped without a terminal):
-#  - the application firewall lets the Tap take SAP / PTP / AES67 / RTSP from the network;
+#  - the application firewall lets the Tap take SAP (Session Announcement Protocol) / PTP (Precision Time Protocol) /
+#    AES67 / RTSP (Real Time Streaming Protocol) from the network;
 #  - a Chrome / Edge / Brave policy lets the Ward-Beck sites reach the Tap on localhost
 #    (Chrome's Local Network Access would otherwise block them until the user allows it).
 SITES=(https://[*.]wbsps.ca https://[*.]ward-beck.ca https://[*.]ward-beck.com https://wardbecksystems.github.io https://[*.]apk.audio https://[*.]like.audio https://[*.]mccurdyradio.com https://[*.]mccurdyradio.ca https://[*.]mediaexchangelayer.com https://[*.]leitchclocks.com https://[*.]leitchtechnology.com https://[*.]leitchtechnology.ca)
-FWT=/usr/libexec/ApplicationFirewall/socketfilterfw
+FIREWALL_TOOL=/usr/libexec/ApplicationFirewall/socketfilterfw
 list_on firewall || echo "• Firewall left as it is: macOS asks once if the Tap may take connections; choose Allow$([ "$PROFILE" != local ] || echo ' or Deny (local only needs none)')"
 list_on browsers || echo "• Browser policy left out: a browser asks once if a Ward-Beck site may reach this Mac; choose Allow. A policy from an earlier install stays (uninstall.sh removes it)"
 if ! list_on firewall && ! list_on browsers; then
@@ -213,8 +215,8 @@ if ! list_on firewall && ! list_on browsers; then
 elif { sudo -n true 2>/dev/null || { [ -t 0 ] && sudo -v; }; }; then
   if list_on firewall; then
     # per application only: local blocks the Tap, listen and full allow it (macOS cannot open UDP alone)
-    FWA=--unblockapp; [ "$PROFILE" = local ] && FWA=--blockapp
-    if sudo "$FWT" --add "$DEST/ward-beck-audio-tap" >/dev/null && sudo "$FWT" "$FWA" "$DEST/ward-beck-audio-tap" >/dev/null; then
+    FIREWALL_ACTION=--unblockapp; [ "$PROFILE" = local ] && FIREWALL_ACTION=--blockapp
+    if sudo "$FIREWALL_TOOL" --add "$DESTINATION/ward-beck-audio-tap" >/dev/null && sudo "$FIREWALL_TOOL" "$FIREWALL_ACTION" "$DESTINATION/ward-beck-audio-tap" >/dev/null; then
       if [ "$PROFILE" = local ]; then echo "✔ Firewall blocks the Tap from the network (local only)"; else echo "✔ Firewall lets the Tap listen ($PROFILE)"; fi
     else
       echo "• Firewall not changed"
@@ -223,12 +225,12 @@ elif { sudo -n true 2>/dev/null || { [ -t 0 ] && sudo -v; }; }; then
   if list_on browsers; then
     sudo mkdir -p "/Library/Managed Preferences"
     # defaults reads each value as a plist string: "[*.]" does not parse bare, so each site goes in double quotes
-    QSITES=(); for s in "${SITES[@]}"; do QSITES+=("\"$s\""); done
-    lna=1
-    for b in com.google.Chrome com.microsoft.Edge com.brave.Browser; do
-      sudo defaults write "/Library/Managed Preferences/$b" LocalNetworkAccessAllowedForUrls -array "${QSITES[@]}" || lna=0
+    QUOTED_SITES=(); for site in "${SITES[@]}"; do QUOTED_SITES+=("\"$site\""); done
+    policies_written=1
+    for browser_domain in com.google.Chrome com.microsoft.Edge com.brave.Browser; do
+      sudo defaults write "/Library/Managed Preferences/$browser_domain" LocalNetworkAccessAllowedForUrls -array "${QUOTED_SITES[@]}" || policies_written=0
     done
-    if [ "$lna" = 1 ]; then echo "✔ Chrome, Edge and Brave allow the Ward-Beck sites to reach the Tap (restart the browser)"
+    if [ "$policies_written" = 1 ]; then echo "✔ Chrome, Edge and Brave allow the Ward-Beck sites to reach the Tap (restart the browser)"
     else echo "• Browser policy not written: Chrome asks once, choose Allow"; fi
   fi
 else
@@ -242,7 +244,7 @@ cat > "$PLIST" <<EOF
 <dict>
   <key>Label</key><string>$LABEL</string>
   <key>ProgramArguments</key>
-  <array><string>$DEST/ward-beck-audio-tap</string><string>--no-browser</string></array>
+  <array><string>$DESTINATION/ward-beck-audio-tap</string><string>--no-browser</string></array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>StandardOutPath</key><string>$LOG.stdout</string>
@@ -250,7 +252,7 @@ cat > "$PLIST" <<EOF
 </dict>
 </plist>
 EOF
-# "Bootstrap failed: 5" while launchd still lets go of the old one: try again, 5 times, 2 s apart
+# "Bootstrap failed: 5" while launchd still lets go of the old one: try again, 5 times, 2 seconds apart
 for try in 1 2 3 4 5; do
   launchctl bootstrap "gui/$(id -u)" "$PLIST" && break
   [ "$try" = 5 ] && { echo "✘ The Tap is installed, but launchd did not start it. Log out and in, or run: launchctl bootstrap gui/$(id -u) \"$PLIST\""; exit 5; }
