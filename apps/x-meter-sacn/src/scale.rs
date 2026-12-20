@@ -253,18 +253,18 @@ mod tests {
             return;
         };
         let scale = std::fs::read_to_string(dir.join("pod22/scale.ts")).unwrap();
-        assert_eq!(strings(array_text(&scale, "SCALE_STD")), SCALE_STD);
-        assert_eq!(strings(array_text(&scale, "SCALE_EXT")), SCALE_EXT);
-        assert_eq!(numbers(array_text(&scale, "THRESHOLDS_STD")), THRESHOLDS_STD);
-        assert_eq!(numbers(array_text(&scale, "THRESHOLDS_EXT")), THRESHOLDS_EXT);
+        assert_eq!(strings(array_text(&scale, "SCALE_STANDARD")), SCALE_STD);
+        assert_eq!(strings(array_text(&scale, "SCALE_EXTENDED")), SCALE_EXT);
+        assert_eq!(numbers(array_text(&scale, "THRESHOLDS_STANDARD")), THRESHOLDS_STD);
+        assert_eq!(numbers(array_text(&scale, "THRESHOLDS_EXTENDED")), THRESHOLDS_EXT);
         assert!(scale.contains("return extended ? -8 : 0;") && scale.contains("return extended ? 48 : 40;"), "minPos / maxPos");
-        assert!(scale.contains("db < (extended ? -110 : -55)"), "dbToSegmentIndex floor");
+        assert!(scale.contains("decibels < (extended ? -110 : -55)"), "dbToSegmentIndex floor");
 
         let micro = std::fs::read_to_string(dir.join("pod22-micro.ts")).unwrap();
-        assert_eq!(strings(array_text(&micro, "WIDE_SEGS")), WIDE_SEGS);
+        assert_eq!(strings(array_text(&micro, "WIDE_SEGMENTS")), WIDE_SEGS);
 
         let colors = std::fs::read_to_string(dir.join("pod22/colors.ts")).unwrap();
-        let body = fn_body(&colors, "segBase");
+        let body = fn_body(&colors, "segmentBase");
         let code: String = body.lines().map(|l| l.split("//").next().unwrap_or("")).collect::<Vec<_>>().join("\n");
         let hexes: Vec<&str> = code.split('\'').skip(1).step_by(2).collect();
         let mut want = vec![PK_COLOUR];
