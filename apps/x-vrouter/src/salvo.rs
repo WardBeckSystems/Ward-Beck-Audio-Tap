@@ -101,5 +101,5 @@ pub fn fire(a: &ureq::Agent, s: &Salvo, at: Tai) -> Value {
             Err((_, e)) => failed.push(json!({ "rx": t.rx, "label": t.label, "error": e })),
         }
     }
-    json!({ "at": at.text(), "at_unix_ms": at.unix_ms(), "sent": sent, "immediate": now, "failed": failed })
+    json!({ "at": at.text(), "at_unix_ms": at.unix_milliseconds(), "sent": sent, "immediate": now, "failed": failed })
 }

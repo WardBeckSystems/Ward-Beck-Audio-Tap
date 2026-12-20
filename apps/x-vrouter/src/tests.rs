@@ -133,7 +133,7 @@ fn salvo_store_and_fire_on_one_tai_time() {
     assert_eq!(times.len(), 2);
     assert_eq!(times[0], times[1], "one TAI time for the whole salvo");
     let secs: u64 = times[0].split(':').next().unwrap().parse().unwrap();
-    assert!(secs >= before.secs + 4 && secs <= before.secs + 6, "{secs} vs {}", before.secs);
+    assert!(secs >= before.seconds + 4 && secs <= before.seconds + 6, "{secs} vs {}", before.seconds);
     assert_eq!(r["pending"]["salvo"], 3);
     let r = post(&o(json!({"clear": 3}))).unwrap();
     assert!(r["salvos"][2].is_null());
