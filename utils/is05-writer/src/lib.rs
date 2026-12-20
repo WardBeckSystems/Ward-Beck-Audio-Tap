@@ -1,10 +1,15 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The IS-05 writer of the MULTIVIEWER's tiles: one PATCH of an input receiver's `staged` with the MXL transport (AMWA
-//! BCP-007-03: `transport_params` `mxl_domain_id`, `mxl_flow_id`), activated now.
+//! The IS-05 writer of the MXL VIDEO plugins (crate wbs-is05-writer): one PATCH of a receiver's `staged` with the MXL
+//! transport (AMWA BCP-007-03: `transport_params` `mxl_domain_id`, `mxl_flow_id`), activated now or at one TAI time.
 //!
-//! Why a copy: this file is x-vrouter's is05.rs word for word below this note. The Tap's IS-05 rack only reads, and no
-//! plugin depends on another plugin's crate; the two buckets install apart (one Tap process each), so each carries
-//! its own small writer. A change to one is made to both.
+//! Why a library: the Tap's IS-05 rack (NMOS-IS-05.WBSps.ca) only reads, by its own rule ("it never sends a PATCH"),
+//! and the Discovery app serves PATCHes but sends none. The VIDEO ROUTER (x-vrouter: X/Y takes and salvos) and the
+//! MULTIVIEWER (x-mv: its tiles' inputs) both write; a plugin must not depend on another plugin
+//! (host/tests/modular.rs), so the one writer is a library that both use (XTM.WBSps.ca#197: before, each kept a copy).
+//! It holds the URLs, the body, the TAI time and the two HTTP calls, small. The finding of receivers and their
+//! Connection API stays the IS-04 rack's (each plugin asks /api/is04 through the plugin API).
+//!
+//! Users: apps/x-vrouter (`wbs_x_vrouter::is05`), apps/x-mv (`wbs_x_mv::is05`), both re-exported under that name.
 
 use serde_json::{json, Value};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};

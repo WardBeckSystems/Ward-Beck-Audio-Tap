@@ -1,0 +1,15 @@
+# Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+[package]
+name = "wbs-is05-writer"
+description = "The one NMOS IS-05 writer of the Tap's MXL VIDEO plugins: a receiver's staged PATCH with the MXL transport (AMWA BCP-007-03), activated now or at one TAI time; x-vrouter and x-mv use it"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[lib]
+name = "wbs_is05_writer"
+
+[dependencies]
+serde_json.workspace = true
+ureq.workspace = true

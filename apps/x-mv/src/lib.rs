@@ -24,9 +24,11 @@
 //!   | {route: {source: flow_id, domain?, tile?}} | {umd: {text, tile?}} | {bars: {on, tile?}} | {tsl: bool}
 //!   | {tsl_port: p}
 //!
-//! Files: mv.rs (the multiviewer's API), is05.rs (the PATCH), store.rs (mv.json), plugin.rs.
+//! Files: mv.rs (the multiviewer's API), store.rs (mv.json), plugin.rs. The PATCH is the shared IS-05 writer
+//! (utils/is05-writer, crate wbs-is05-writer, also the VIDEO ROUTER's), re-exported here as `is05`.
 
-pub mod is05;
+/// The shared IS-05 writer (utils/is05-writer). Why: one copy for the MULTIVIEWER and the VIDEO ROUTER (XTM.WBSps.ca#197).
+pub use wbs_is05_writer as is05;
 pub mod mv;
 mod plugin;
 mod store;

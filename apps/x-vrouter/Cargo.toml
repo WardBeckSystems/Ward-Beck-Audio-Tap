@@ -15,6 +15,7 @@ name = "wbs_x_vrouter"
 serde_json.workspace = true
 ureq.workspace = true
 wbs-common.workspace = true
+wbs-is05-writer.workspace = true
 wbs-log.workspace = true
 wbs-plugin.workspace = true
 

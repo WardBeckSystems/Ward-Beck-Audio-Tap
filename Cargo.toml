@@ -99,6 +99,8 @@ wbs-sacn = { path = "utils/sacn" }
 # the NMOS IS-12 device model and ids (IS-12 serves it; SNMP and Ember+ mirror it) and the store of IS-07 tallies (IS-07
 # serves it; SNMP mirrors it): libraries, so that no plugin depends on another (Tap #19)
 wbs-nmos-model = { path = "utils/nmos-model" }
+# the one IS-05 writer (MXL transport) of the VIDEO ROUTER and the MULTIVIEWER (XTM.WBSps.ca#197)
+wbs-is05-writer = { path = "utils/is05-writer" }
 wbs-tally = { path = "utils/tally" }
 wbs-plugin-build = { path = "utils/plugin-build" }
 # the golden-file tests of the engines (dev-dependency only)

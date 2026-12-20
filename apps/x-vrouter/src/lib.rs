@@ -23,11 +23,13 @@
 //!   mode, api}]}
 //! - POST /api/vrouter/fabric: {agent: "host[:port]"} | {mode: "eager" | "lazy", host_id}
 //!
-//! Files: catalog.rs (the lists), is05.rs (the PATCH), salvo.rs, fabric.rs, store.rs (vrouter.json), plugin.rs.
+//! Files: catalog.rs (the lists), salvo.rs, fabric.rs, store.rs (vrouter.json), plugin.rs. The PATCH is the shared
+//! IS-05 writer (utils/is05-writer, crate wbs-is05-writer, also the MULTIVIEWER's), re-exported here as `is05`.
 
 pub mod catalog;
 pub mod fabric;
-pub mod is05;
+/// The shared IS-05 writer (utils/is05-writer). Why: one copy for the VIDEO ROUTER and the MULTIVIEWER (XTM.WBSps.ca#197).
+pub use wbs_is05_writer as is05;
 mod plugin;
 pub mod salvo;
 mod store;

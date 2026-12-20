@@ -4862,6 +4862,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "wbs-is05-writer"
+version = "26.12.21"
+dependencies = [
+ "serde_json",
+ "ureq",
+]
+
+[[package]]
 name = "wbs-is07"
 version = "26.12.21"
 dependencies = [
@@ -5787,6 +5795,7 @@ dependencies = [
  "tiny_http",
  "ureq",
  "wbs-common",
+ "wbs-is05-writer",
  "wbs-log",
  "wbs-plugin",
  "wbs-plugin-build",
@@ -5863,6 +5872,7 @@ dependencies = [
  "tiny_http",
  "ureq",
  "wbs-common",
+ "wbs-is05-writer",
  "wbs-log",
  "wbs-plugin",
  "wbs-plugin-build",
