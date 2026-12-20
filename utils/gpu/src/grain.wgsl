@@ -4,7 +4,7 @@
 // out[3c] = the sum of the squares, out[3c + 1] = the sample peak, out[3c + 2] = the true peak (ITU-R BS.1770-4
 // Annex 2: 4x oversampled, the 48-tap interpolator, the largest |y| of the four phases and |x|; XTM#116).
 // The filter state and the interpolator's ring (tp: 12 samples + its position, 16 floats a channel) stay on the GPU
-// between grains. The same steps in the same order as lib.rs `tp_step` (the CPU path).
+// between grains. The same steps in the same order as lib.rs `true_peak_step` (the CPU path).
 // Why: the flows of a grain bring different counts of new samples (each writer has its own quantum and phase); each
 // sample must go through the filter exactly once (the spectrolith worker, apps/spectrolith).
 struct Dims { c: u32, slot: u32, pad0: u32, pad1: u32 }

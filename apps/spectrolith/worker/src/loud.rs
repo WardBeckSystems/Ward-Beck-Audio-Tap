@@ -192,7 +192,7 @@ mod tests {
             let n = [960, 1024, 896, 960, 1000][k % 5].min(len - at);
             let mut fill = |s: &mut dyn GrainSink| {
                 for (ch, x) in chans.iter().enumerate() {
-                    s.set_len(ch, n);
+                    s.set_length(ch, n);
                     s.meter(ch, 0, &x[at..at + n]);
                 }
             };

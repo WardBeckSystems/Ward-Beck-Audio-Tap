@@ -101,7 +101,7 @@ impl Flow {
         let n = ((head + len - pos) % len).min(SLOT);
         for ch in 0..self.channels {
             let r = self.chan(ch);
-            s.set_len(first + ch, n);
+            s.set_length(first + ch, n);
             let a = (len - pos).min(n);
             s.meter(first + ch, 0, &r[pos..pos + a]);
             if a < n {
