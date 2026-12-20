@@ -372,7 +372,8 @@ pub trait Hardware: Send + Sync {
     fn has_link_from(&self, _source: &str) -> bool {
         false
     }
-    /// Gives each module-loopback in the output of `pactl list short modules`: (module id, source, sink, made by the grid).
+    /// Gives each loopback module in the output of `pactl list short modules`: (module id, source, sink, made by the grid).
+    /// (A query: the links themselves are registered by the implementation, apps/hardware, with `path::link`.)
     fn loopbacks(&self, _mods: &str) -> Vec<(String, String, String, bool)> {
         Vec::new()
     }
