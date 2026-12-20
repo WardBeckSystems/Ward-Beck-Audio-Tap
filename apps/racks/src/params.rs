@@ -140,6 +140,20 @@ fn known(model: &str, key: &str) -> Option<Known> {
         ("M468S", "preset") => Num("PRESET (0 THRU, 1 SWAP L/R, 2 MONO, 3 L>BOTH, 4 R>BOTH, 5 FILM>SMPTE, 6 SMPTE>FILM; -1 none)", -1.0, 6.0, "", 1.0),
         ("M468S", "law_db") => Num("SUM LAW (3 or 6)", 3.0, 6.0, "dB", 3.0),
         ("M468S", "ch") => Num("CHANNELS (read only)", 0.0, 16.0, "", 1.0),
+        // The McCurdy filters (Ward-Beck-Plugin-Core inserts/src/mccurdy.rs): switch positions, their meaning read only
+        ("M462N" | "M462D" | "M462S", "high_step") => Num("HF (0 … 4 CUT 15 … 3, 5 FLAT, 6 … 10 BOOST 2 … 10)", 0.0, 10.0, "", 1.0),
+        ("M462N" | "M462D" | "M462S", "low_step") => Num("LF (0 … 4 CUT 15 … 3, 5 FLAT, 6 … 10 BOOST 2 … 10)", 0.0, 10.0, "", 1.0),
+        ("M462N" | "M462D", "presence_frequency") => Num("PRESENCE f", 700.0, 5000.0, "Hz", 1.0),
+        ("M462N" | "M462D", "presence_quality") => Num("PRESENCE Q (0 MIN … 1 MAX)", 0.0, 1.0, "", 0.01),
+        ("M462N" | "M462D", "presence_level") => Num("LEVEL", 0.0, 10.0, "dB", 0.1),
+        ("M462N" | "M462D", "presence_boost") => Bool("LEVEL + (off: −)"),
+        ("M462N" | "M462D", "hum_reject") => Bool("60 Hz REJ"),
+        ("M462S", "presence_step") => Num("PRES (0 … 3 PRES 8 … 2, 4 FLAT, 5 … 8 MLF 2 … 8)", 0.0, 8.0, "", 1.0),
+        ("M462S", "presence_high") => Bool("6K Hz (off: 3K Hz)"),
+        ("M462T", "high_step") => Num("HF (0 … 4 CUT 10 … 2, 5 OFF, 6 … 10 BOOST 2 … 10)", 0.0, 10.0, "", 1.0),
+        ("M462T", "middle_step") => Num("MID (0 … 4 CUT 10 … 2, 5 OFF, 6 … 10 BOOST 2 … 10)", 0.0, 10.0, "", 1.0),
+        ("M462T", "low_step") => Num("LF (0 … 4 CUT 10 … 2, 5 OFF, 6 … 10 BOOST 2 … 10)", 0.0, 10.0, "", 1.0),
+        ("M462T", "middle_low") => Bool("3 KHz (off: 6 KHz)"),
         _ => return None,
     })
 }

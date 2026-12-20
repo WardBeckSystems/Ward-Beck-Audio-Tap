@@ -8,7 +8,7 @@
 //! A module reads the flow that it gets (any domain, 1 … 64 channels, any rate). It writes its own flow with the
 //! same number of channels at the same rate. The label of the output comes from the source:
 //! - `<source>.Filtered` (M404, M464, M464V, M404F)
-//! - `<source>.Equalized` (M402B, M462, M462A, M462B, M462P, M402G)
+//! - `<source>.Equalized` (M402B, M462, M462A, M462B, M462P, M402G, and the McCurdy filters M462N, M462D, M462S, M462T)
 //! - the M418 Crossover: no one output; each way its own flow `wbs-xov-<n>-<way>`, `<source>.Way<k>` (worker.rs)
 //! - `<source>.Compressed` (M466, M466C, M406B), `<source>.DeEssed` (M466D)
 //! - `<source>.Denoised` (M466S)
@@ -438,6 +438,6 @@ mod tests {
         assert_eq!(word("M462B"), "Equalized");
         // Only an equalizer says Equalized: a new module gets its own word.
         let eq: Vec<&str> = MODULES.iter().map(|module| module.id).filter(|id| word(id) == "Equalized").collect();
-        assert_eq!(eq, ["M402B", "M462", "M462A", "M462B", "M462P", "M402G", "M418"]);
+        assert_eq!(eq, ["M402B", "M462", "M462A", "M462B", "M462P", "M462N", "M462D", "M462S", "M462T", "M402G", "M418"]);
     }
 }

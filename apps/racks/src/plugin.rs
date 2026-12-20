@@ -119,6 +119,10 @@ mod shape_tests {
         wbs_plugin::shape::declare(&super::CROSSOVER);
         let of = |flow: &str| wbs_plugin::shape::app_of(flow).map(|app| (app.name, app.domain));
         assert_eq!(of(&crate::out_flow_id("M462P.1")), Some(("RACKS", wbs_plugin::shape::Domain::Processing)));
+        // the McCurdy filters (EQ155A, EQ155D, EQ150, three-band) are rack modules too: Processing, declared by the racks
+        for model in ["M462N", "M462D.2", "M462S", "M462T.4"] {
+            assert_eq!(of(&crate::out_flow_id(model)), Some(("RACKS", wbs_plugin::shape::Domain::Processing)), "{model}");
+        }
         assert_eq!(of(&crate::worker::way_flow_id("M418.2", 3)), Some(("CROSSOVER", wbs_plugin::shape::Domain::Processing)));
     }
 }
