@@ -75,6 +75,7 @@ pub fn apply_routes() {
         if let Some(i) = g.managed_modules.iter().position(|m| m == mid) {
             g.managed_modules.remove(i);
         }
+        g.module_links.remove(mid);
     }
 
     let (sel, routes, phys) = {

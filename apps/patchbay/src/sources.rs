@@ -343,6 +343,15 @@ pub fn source_meter_worker(src_name: String) {
         if demand::wait_wanted(&key) {
             continue;
         }
+        // The parec is a link of the paths while it reads (wbs_plugin::path::link, the SDP contract).
+        let link = match wbs_plugin::path::link(&src_name, &format!("wbs-patchbay.source-meter({src_name})"), format!("patchbay source meter {src_name}: parec")) {
+            Ok(l) => l,
+            Err(e) => {
+                println!("[SAFEGUARD] source meter parec not started: {e}");
+                thread::sleep(Duration::from_secs(5));
+                continue;
+            }
+        };
         let spawned = Command::new("parec")
             .args([
                 &format!("--device={src_name}"),
@@ -391,6 +400,7 @@ pub fn source_meter_worker(src_name: String) {
             }
             let _ = child.wait();
         }
+        drop(link);
         thread::sleep(Duration::from_millis(500));
     }
 }

@@ -49,6 +49,15 @@ pub fn meter_reader_loop() {
         if demand::wait_awake() {
             continue;
         }
+        // The parec is a link of the paths while it reads (wbs_plugin::path::link, the SDP contract).
+        let link = match wbs_plugin::path::link("wbs_meter_tap.monitor", "wbs-patchbay.meter-tap-reader", "patchbay main meters: parec") {
+            Ok(l) => l,
+            Err(e) => {
+                println!("[SAFEGUARD] meter tap parec not started: {e}");
+                thread::sleep(Duration::from_secs(5));
+                continue;
+            }
+        };
         let spawned = Command::new("parec")
             .args([
                 "--device=wbs_meter_tap.monitor",
@@ -107,6 +116,7 @@ pub fn meter_reader_loop() {
             wbs_sys::kill(child.id(), wbs_sys::SIGTERM);
             let _ = child.wait();
         }
+        drop(link);
         thread::sleep(Duration::from_millis(500));
     }
 }

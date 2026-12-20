@@ -12,10 +12,14 @@ use std::process::{Command, Stdio};
 use wbs_common::{dry_run, guard};
 use wbs_plugin::services;
 
-/// Starts a pacat that plays s16le stereo at `rate` into wbs_input_bus, in its own session.
+/// Starts a pacat that plays s16le stereo at `rate` into wbs_input_bus, in its own session, with its path link
+/// (stream -> wbs_input_bus). Keep the link while the pacat plays. Err: the link was refused (a loop) or the spawn
+/// failed; nothing plays.
 ///
-/// Why: the monitor stream and the Bit Buddy play into the TAP's input this way.
-pub(crate) fn spawn_pacat(rate: i64, stream_name: &str) -> std::io::Result<std::process::Child> {
+/// Why: the monitor stream and the Bit Buddy play into the TAP's input this way; each PipeWire connection is a link
+/// of the paths (wbs_plugin::path::link, the SDP contract).
+pub(crate) fn spawn_pacat(rate: i64, stream_name: &str) -> Result<(std::process::Child, wbs_plugin::path::Link), String> {
+    let link = wbs_plugin::path::link(stream_name, "wbs_input_bus", format!("patchbay {stream_name}: pacat"))?;
     let mut cmd = Command::new("pacat");
     cmd.args([
         "--playback".to_string(),
@@ -30,7 +34,7 @@ pub(crate) fn spawn_pacat(rate: i64, stream_name: &str) -> std::io::Result<std::
     .stdout(Stdio::null())
     .stderr(Stdio::null());
     wbs_sys::new_session(&mut cmd);
-    cmd.spawn()
+    cmd.spawn().map(|c| (c, link)).map_err(|e| e.to_string())
 }
 
 /// Sends SIGTERM and then SIGKILL to a process (Python Popen.terminate(); Popen.kill()).
@@ -247,7 +251,7 @@ fn tone_stream_worker(specs: Vec<ToneSpec>) {
         println!("[DRY RUN] pacat --playback --device=wbs_input_bus (Ward-Beck Test Tone {freq} Hz)");
         return;
     }
-    let mut child = match spawn_pacat(48000, "Ward-Beck Test Tone") {
+    let (mut child, _link) = match spawn_pacat(48000, "Ward-Beck Test Tone") {
         Ok(c) => c,
         Err(e) => {
             eprintln!("[Ward-Beck Tone] Error: {e}");

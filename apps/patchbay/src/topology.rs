@@ -89,17 +89,46 @@ pub fn move_all_streams_to(target_sink: &str) {
 ///
 /// Why: the teardown unloads only the modules that the patchbay loaded.
 pub fn load_module(args: &[String]) -> Option<i64> {
+    // A module that connects sound is a link of the paths first; a loop (feedback) is not loaded.
+    let link = match module_link(args) {
+        Some(Ok(l)) => Some(l),
+        Some(Err(e)) => {
+            println!("[SAFEGUARD] pactl load-module {} not loaded: {e}", args.join(" "));
+            return None;
+        }
+        None => None,
+    };
     let mut cmd: Vec<&str> = vec!["pactl", "load-module"];
     cmd.extend(args.iter().map(|s| s.as_str()));
     let (code, out, err) = run_mut(&cmd);
     if code == 0 && py::isdigit(&out) {
         if let Ok(id) = out.parse::<i64>() {
-            d().managed_modules.push(id);
+            let mut g = d();
+            g.managed_modules.push(id);
+            if let Some(l) = link {
+                g.module_links.insert(id, l);
+            }
             return Some(id);
         }
     }
     println!("[WARN] pactl load-module {} failed: {}", args.join(" "), err);
     None
+}
+
+/// Registers the path link of a module that connects sound: a module-loopback (source= -> sink=) or a
+/// module-remap-source (master= -> source_name=). None: the module connects nothing (a null sink, a card).
+///
+/// Why: user, 2026-12-19: "all pipewire and all hardware should be using SDP to signal connections". The loopbacks of
+/// the routes are hops of the paths, and one that would close a loop is refused (wbs_plugin::path::link).
+pub(crate) fn module_link(args: &[String]) -> Option<Result<wbs_plugin::path::Link, String>> {
+    let arg = |k: &str| args.iter().find_map(|a| a.strip_prefix(&format!("{k}=")).map(String::from));
+    let (from, to) = match args.first().map(String::as_str) {
+        Some("module-loopback") => (arg("source")?, arg("sink")?),
+        Some("module-remap-source") => (arg("master")?, arg("source_name")?),
+        _ => return None,
+    };
+    let what = format!("patchbay {} {from} -> {to}: pactl load-module", args[0]);
+    Some(wbs_plugin::path::link(&from, &to, what))
 }
 
 /// Gives the ids of the modules in `pactl list short modules` whose arguments contain "wbs_", newest first.
@@ -179,6 +208,7 @@ pub fn abandon_ship() {
     let managed: Vec<i64> = std::mem::take(&mut d().managed_modules);
     for mod_id in managed.iter().rev() {
         run_mut(&["pactl", "unload-module", &mod_id.to_string()]);
+        d().module_links.remove(mod_id);
     }
 
     let (_, mods_out, _) = run_cmd(&["pactl", "list", "short", "modules"]);

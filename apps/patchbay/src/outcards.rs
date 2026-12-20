@@ -147,6 +147,18 @@ fn feed(run: Arc<AtomicBool>) {
             .spawn()
             .ok()
     };
+    // The player is a link of the paths from each bus flow into the card while it plays (wbs_plugin::path::link,
+    // the SDP contract). A refused link (feedback): no player.
+    let mut links = Vec::new();
+    for (id, _) in FEED {
+        match wbs_plugin::path::link(&format!("flow:{id}"), OUT_CARD, format!("patchbay WBS OUTPUTS {id} -> {OUT_CARD}: pacat")) {
+            Ok(l) => links.push(l),
+            Err(e) => {
+                println!("[SAFEGUARD] WBS OUTPUTS player not started: {e}");
+                return;
+            }
+        }
+    }
     let Some(mut child) = spawn() else { return };
     let mut pipe = child.stdin.take();
     let mut ins: [Option<(Reader, usize)>; 3] = [None, None, None];
@@ -190,6 +202,7 @@ fn feed(run: Arc<AtomicBool>) {
     drop(pipe);
     let _ = child.kill();
     let _ = child.wait();
+    drop(links);
 }
 
 /// Keeps the card and its sources there, and plays the buses while an app records one. It runs until shutdown.

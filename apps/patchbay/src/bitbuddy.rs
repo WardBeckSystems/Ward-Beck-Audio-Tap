@@ -160,9 +160,13 @@ fn bitbuddy_worker() {
         println!("[DRY RUN] pacat --playback --device=wbs_input_bus (Ward-Beck M452S Bit Spitter {} @ {sr})", params.pattern);
         return;
     }
-    let mut child = match spawn_pacat(sr, "Ward-Beck M452S Bit Spitter") {
+    let (mut child, _link) = match spawn_pacat(sr, "Ward-Beck M452S Bit Spitter") {
         Ok(c) => c,
-        Err(_) => return, // As in the Python: an OSError is ignored.
+        Err(e) => {
+            // As in the Python: an OSError is ignored (logged); a refused link (feedback) plays nothing.
+            eprintln!("[WARD BECK TAP] Bit Buddy not started: {e}");
+            return;
+        }
     };
     let pid = child.id();
     d().bb_pid = Some(pid);

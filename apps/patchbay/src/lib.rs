@@ -89,6 +89,9 @@ struct ProcSlot {
 /// Why: the API, the meter threads and the generators share this state through one mutex.
 struct Data {
     managed_modules: Vec<i64>,
+    /// The path link of each managed module that connects sound (a loopback, a remap), by module id: dropped when
+    /// the module is unloaded (wbs_plugin::path::link, the SDP contract).
+    module_links: HashMap<i64, wbs_plugin::path::Link>,
     meter_levels: [f64; 4], // left_db, right_db, left_vu, right_vu
     meter_51: [f64; 6],     // The meter tap's 5.1 channels, dBFS (L R C LFE Ls Rs).
     routes: [bool; 4],      // In the order of ROUTE_NAMES.
@@ -128,6 +131,7 @@ fn d() -> MutexGuard<'static, Data> {
     DATA.get_or_init(|| {
         Mutex::new(Data {
             managed_modules: Vec::new(),
+            module_links: HashMap::new(),
             meter_levels: [-60.0, -60.0, -42.0, -42.0],
             meter_51: [-60.0; 6],
             routes: [true; 4],
@@ -420,6 +424,24 @@ mod tests {
     use crate::bitbuddy::{base64_decode, spitter_params};
     use wbs_common::state_lock;
     use wbs_generators::spitter::SpitterSynth;
+
+    /// The route loopbacks are links of the paths (the SDP contract): a loopback is a link while it is held, one into
+    /// itself or one that closes a loop is refused, and a null sink connects nothing. No PipeWire: only the paths.
+    #[test]
+    fn module_loopbacks_are_links_of_the_paths() {
+        use crate::topology::module_link;
+        let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<String>>();
+        let fwd = module_link(&a(&["module-loopback", "source=pbtest_a.monitor", "sink=pbtest_b", "latency_msec=40"])).unwrap().unwrap();
+        assert!(wbs_plugin::path::links().iter().any(|l| l.from == "pw:pbtest_a" && l.to == "pw:pbtest_b"));
+        let back = module_link(&a(&["module-loopback", "source=pbtest_b.monitor", "sink=pbtest_a"])).unwrap();
+        assert!(back.unwrap_err().contains("feedback"), "b -> a closes the loop a -> b");
+        assert!(module_link(&a(&["module-loopback", "source=pbtest_c.monitor", "sink=pbtest_c"])).unwrap().is_err());
+        assert!(module_link(&a(&["module-null-sink", "sink_name=pbtest_d"])).is_none());
+        let remap = module_link(&a(&["module-remap-source", "source_name=pbtest_out", "master=pbtest_b.monitor"])).unwrap().unwrap();
+        drop(fwd);
+        assert!(!wbs_plugin::path::links().iter().any(|l| l.from == "pw:pbtest_a"), "the unload drops the link");
+        drop(remap);
+    }
 
     #[test]
     fn devices_list_sinks_refs_and_bit_buddy() {
