@@ -45,12 +45,16 @@ impl Plugin for RouterPlugin {
     }
 }
 
+/// The application, as it declares itself (wbs_plugin::shape). Why: the router outputs and the insert returns are its flows.
+static APP: wbs_plugin::shape::App = wbs_plugin::shape::App { name: "ROUTER", model: "POD02", domain: wbs_plugin::shape::Domain::Inputs, flows: &["wbs-router-"] };
+
 /// Plugs the router into the host, offers the router service and the path step, and starts the router after 3 s.
 /// Why: the host calls each crate's `plug` when it starts.
 pub fn plug() {
     wbs_plugin::register(&RouterPlugin);
     wbs_plugin::services::provide_router(Box::new(RouterPlugin));
     wbs_plugin::path::provide(hop);
+    wbs_plugin::shape::declare(&APP);
     // The outputs are written when the MXL engine is up.
     wbs_common::spawn_named("router-start", || {
         std::thread::sleep(std::time::Duration::from_secs(3));
@@ -113,5 +117,14 @@ mod tests {
         let h = super::hop("wbs-router-ins-sg-7").unwrap();
         assert!(h.idle && h.inputs.is_empty());
         assert!(super::hop("wbs-router-ins-sg-9").is_none());
+    }
+
+    #[test]
+    fn the_app_declares_itself() {
+        wbs_plugin::shape::declare(&super::APP);
+        let a = wbs_plugin::shape::app_of("wbs-router-out-1").unwrap();
+        assert_eq!((a.name, a.domain.name()), ("ROUTER", "INPUTS"), "wbs-router-out-1");
+        let a = wbs_plugin::shape::app_of("wbs-router-ins-sg-8").unwrap();
+        assert_eq!((a.name, a.domain.name()), ("ROUTER", "INPUTS"), "wbs-router-ins-sg-8");
     }
 }
