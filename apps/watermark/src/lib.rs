@@ -1,15 +1,15 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! Watermark: the Nielsen watermark on any flow or HLS stream. The decoders are in the Watermark/ submodule, crate
+//! Watermark: the Nielsen watermark on any flow or HLS (HTTP (HyperText Transfer Protocol) Live Streaming) stream. The decoders are in the Watermark/ submodule, crate
 //! wbs-watermark.
 //!
 //! A *watch* is one input to the decoder:
-//! - A **flow**: any MXL flow or receiver flow, read through the services as /api/mxl/flow/<id>/pcm. Its channels 1
-//!   and 2 go to the PCM decoder (the licensed Nielsen library, when one is installed). Any source of the XTM pickers
+//! - A **flow**: any MXL (Media eXchange Layer) flow or receiver flow, read through the services as /api/mxl/flow/<id>/pcm. Its channels 1
+//!   and 2 go to the PCM (Pulse-Code Modulation) decoder (the licensed Nielsen library, when one is installed). Any source of the XTM (Ward-Beck XTM console) pickers
 //!   is such a flow (flow.rs says which). A watch runs only while a decoder of the XTM has it as its source.
-//! - An **HLS** stream (a playlist URL): the watch reads each new segment for Nielsen ID3 tags.
+//! - An **HLS** stream (a playlist URL (Uniform Resource Locator)): the watch reads each new segment for Nielsen ID3 tags.
 //!
 //! ```text
-//! GET  /api/watermark                       the decoder, every watch, what was found (?since=<ms>)
+//! GET  /api/watermark                       the decoder, every watch, what was found (?since=<milliseconds>)
 //! POST /api/watermark {"flow": "<id>"}      watch a flow
 //! POST /api/watermark {"hls": "<url>"}      watch an HLS stream
 //! POST /api/watermark {"stop": "<watch id>"} end a watch
@@ -40,10 +40,10 @@ use wbs_watermark::Detection;
 
 /// The number of detections kept (newest last). Why: the list of finds must have a limit.
 const KEEP: usize = 500;
-/// The time between two reads of a flow. Why: it keeps the CPU load of each flow watch low.
+/// The time between two reads of a flow. Why: it keeps the CPU (Central Processing Unit) load of each flow watch low.
 const TICK: Duration = Duration::from_millis(100);
 /// The largest playlist or segment that the HLS watch reads, in bytes. Why: a bad server must not fill the memory.
-const MAX_BYTES: u64 = 64 << 20;
+const MAXIMUM_BYTES: u64 = 64 << 20;
 
 /// One watch: its ID ("flow:<id>" or "hls:<url>"), kind, source, status, count of finds and stop flag.
 /// Why: the thread of the watch writes the status and the count; the routes read them.
@@ -65,95 +65,95 @@ struct State {
 
 /// Gives the state. Why: the watch threads and the routes share it.
 fn state() -> &'static Mutex<State> {
-    static S: OnceLock<Mutex<State>> = OnceLock::new();
-    S.get_or_init(Default::default)
+    static STATE: OnceLock<Mutex<State>> = OnceLock::new();
+    STATE.get_or_init(Default::default)
 }
 
 /// Locks the state. Why: the watch threads and the routes run on different threads.
 fn lock() -> std::sync::MutexGuard<'static, State> {
-    state().lock().unwrap_or_else(|e| e.into_inner())
+    state().lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// Adds detections to the list of finds and to the count of the watch, and logs each one.
 /// Why: the flow and HLS watches call it for each find.
-fn record(watch: &str, found: &Arc<Mutex<u64>>, ds: Vec<Detection>) {
-    if ds.is_empty() {
+fn record(watch: &str, found: &Arc<Mutex<u64>>, detections: Vec<Detection>) {
+    if detections.is_empty() {
         return;
     }
-    *found.lock().unwrap_or_else(|e| e.into_inner()) += ds.len() as u64;
-    let mut s = lock();
-    for d in ds {
-        wbs_log::info("watermark", &format!("{watch}: {} {}", d.system, d.code));
-        s.found.push_back((watch.to_string(), d));
+    *found.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) += detections.len() as u64;
+    let mut state = lock();
+    for detection in detections {
+        wbs_log::info("watermark", &format!("{watch}: {} {}", detection.system, detection.code));
+        state.found.push_back((watch.to_string(), detection));
     }
-    while s.found.len() > KEEP {
-        s.found.pop_front();
+    while state.found.len() > KEEP {
+        state.found.pop_front();
     }
 }
 
 /// Sets the status text of a watch. Why: the face shows what each watch does now.
-fn set(status: &Mutex<String>, s: impl Into<String>) {
-    *status.lock().unwrap_or_else(|e| e.into_inner()) = s.into();
+fn set(status: &Mutex<String>, text: impl Into<String>) {
+    *status.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = text.into();
 }
 
 /// Gives the PCM decoder: what is installed, and where the Tap looks for it.
 /// Why: the face tells the user if the licensed decoder is missing.
 pub fn decoder_json() -> Value {
-    let paths: Vec<String> = wbs_watermark::pcm::search_paths().iter().map(|p| p.display().to_string()).collect();
+    let paths: Vec<String> = wbs_watermark::pcm::search_paths().iter().map(|path| path.display().to_string()).collect();
     match wbs_watermark::pcm::decoder() {
         Ok((name, path)) => json!({"pcm": true, "name": name, "path": path, "search": paths}),
         Err(why) => json!({"pcm": false, "why": why, "search": paths}),
     }
 }
 
-/// Gives GET /api/watermark: the decoder, each watch and the detections newer than `since_ms`.
+/// Gives GET /api/watermark: the decoder, each watch and the detections newer than `since_milliseconds`.
 /// Why: the watermark face polls it.
-pub fn snapshot(since_ms: u64) -> Value {
-    let s = lock();
-    let watches: Vec<Value> = s
+pub fn snapshot(since_milliseconds: u64) -> Value {
+    let state = lock();
+    let watches: Vec<Value> = state
         .watches
         .iter()
-        .map(|w| {
+        .map(|watch| {
             json!({
-                "id": w.id, "kind": w.kind, "source": w.source,
-                "status": *w.status.lock().unwrap_or_else(|e| e.into_inner()),
-                "found": *w.found.lock().unwrap_or_else(|e| e.into_inner()),
+                "id": watch.id, "kind": watch.kind, "source": watch.source,
+                "status": *watch.status.lock().unwrap_or_else(|poisoned| poisoned.into_inner()),
+                "found": *watch.found.lock().unwrap_or_else(|poisoned| poisoned.into_inner()),
             })
         })
         .collect();
-    let found: Vec<Value> = s
+    let found: Vec<Value> = state
         .found
         .iter()
-        .filter(|(_, d)| d.at_ms > since_ms)
-        .map(|(w, d)| {
-            let mut v: Value = serde_json::from_str(&d.to_json()).unwrap_or(Value::Null);
-            v["watch"] = json!(w);
-            v
+        .filter(|(_, detection)| detection.at_ms > since_milliseconds)
+        .map(|(watch, detection)| {
+            let mut value: Value = serde_json::from_str(&detection.to_json()).unwrap_or(Value::Null);
+            value["watch"] = json!(watch);
+            value
         })
         .collect();
     json!({"decoder": decoder_json(), "watches": watches, "found": found, "now_ms": wbs_watermark::now_ms()})
 }
 
 /// Gives each watch as a device: one decoder for each flow or HLS stream, what it reads and how many marks it found.
-/// The encoder is the Watermark plugin in a DAW, not an instance of the Tap.
+/// The encoder is the Watermark plugin in a DAW (Digital Audio Workstation), not an instance of the Tap.
 ///
 /// Why: GET /api/plugins lists them. It only reads the watches under the lock, so it is fast.
 pub fn devices() -> Vec<wbs_plugin::Device> {
-    let s = lock();
-    s.watches
+    let state = lock();
+    state.watches
         .iter()
-        .map(|w| {
-            let status = w.status.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        .map(|watch| {
+            let status = watch.status.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
             wbs_plugin::Device {
-                id: w.id.clone(),
-                label: format!("WATERMARK {}", w.source),
+                id: watch.id.clone(),
+                label: format!("WATERMARK {}", watch.source),
                 kind: "watermark-decoder".into(),
-                on: !w.stop.load(Ordering::Relaxed),
+                on: !watch.stop.load(Ordering::Relaxed),
                 writes: Vec::new(),
-                reads: if w.kind == "flow" { vec![w.source.clone()] } else { Vec::new() },
-                endpoints: vec![format!("/api/watermark#{}", w.id)],
-                extra: json!({"input": w.kind, "source": w.source, "status": status,
-                              "found": *w.found.lock().unwrap_or_else(|e| e.into_inner())}),
+                reads: if watch.kind == "flow" { vec![watch.source.clone()] } else { Vec::new() },
+                endpoints: vec![format!("/api/watermark#{}", watch.id)],
+                extra: json!({"input": watch.kind, "source": watch.source, "status": status,
+                              "found": *watch.found.lock().unwrap_or_else(|poisoned| poisoned.into_inner())}),
             }
         })
         .collect()
@@ -163,11 +163,11 @@ pub fn devices() -> Vec<wbs_plugin::Device> {
 /// gives `Err`. Why: the flow and HLS watches call it before they start their thread.
 fn add(kind: &'static str, source: &str) -> Result<(String, Arc<Mutex<String>>, Arc<Mutex<u64>>, Arc<AtomicBool>), String> {
     let id = format!("{kind}:{source}");
-    let mut s = lock();
-    if s.watches.iter().any(|w| w.id == id) {
+    let mut state = lock();
+    if state.watches.iter().any(|watch| watch.id == id) {
         return Err(format!("already watching {source}"));
     }
-    let w = Watch {
+    let watch = Watch {
         id: id.clone(),
         kind,
         source: source.to_string(),
@@ -175,23 +175,23 @@ fn add(kind: &'static str, source: &str) -> Result<(String, Arc<Mutex<String>>, 
         found: Arc::new(Mutex::new(0)),
         stop: Arc::new(AtomicBool::new(false)),
     };
-    let out = (id, w.status.clone(), w.found.clone(), w.stop.clone());
-    s.watches.push(w);
+    let out = (id, watch.status.clone(), watch.found.clone(), watch.stop.clone());
+    state.watches.push(watch);
     Ok(out)
 }
 
 /// Ends a watch. Gives false when there is no such watch. Why: POST /api/watermark {"stop"} calls it.
 pub fn stop(id: &str) -> bool {
-    let mut s = lock();
-    let before = s.watches.len();
-    s.watches.retain(|w| {
-        let hit = w.id == id;
+    let mut state = lock();
+    let before = state.watches.len();
+    state.watches.retain(|watch| {
+        let hit = watch.id == id;
         if hit {
-            w.stop.store(true, Ordering::SeqCst);
+            watch.stop.store(true, Ordering::SeqCst);
         }
         !hit
     });
-    s.watches.len() != before
+    state.watches.len() != before
 }
 
 /// One test at a time on the shared state. Why: the tests of lib.rs and flow.rs add watches to the one state.
@@ -206,17 +206,17 @@ mod tests {
     /// Checks that a watch shows as a device, that its finds show in the snapshot, and that it stops.
     #[test]
     fn watches_listed_as_devices_and_stopped() {
-        let _one = TEST_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = TEST_STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let (id, ..) = add("hls", "http://example.invalid/x.m3u8").unwrap();
         assert!(add("hls", "http://example.invalid/x.m3u8").is_err());
         record(&id, &Arc::new(Mutex::new(0)), wbs_watermark::nielsen_in_tag(&wbs_watermark::id3::build_priv_tag("www.nielsen.com", b"/a/b"), None, 42));
-        let s = snapshot(0);
-        assert_eq!(s["watches"][0]["id"], id);
-        let d = devices();
-        assert_eq!((d[0].id.as_str(), d[0].kind.as_str(), d[0].extra["found"].as_u64()), (id.as_str(), "watermark-decoder", Some(0)));
-        assert!(d[0].reads.is_empty(), "an HLS watch reads no flow");
-        assert_eq!(s["found"][0]["fields"], json!(["a", "b"]));
-        assert_eq!(s["found"][0]["watch"], id);
+        let first_snapshot = snapshot(0);
+        assert_eq!(first_snapshot["watches"][0]["id"], id);
+        let device_list = devices();
+        assert_eq!((device_list[0].id.as_str(), device_list[0].kind.as_str(), device_list[0].extra["found"].as_u64()), (id.as_str(), "watermark-decoder", Some(0)));
+        assert!(device_list[0].reads.is_empty(), "an HLS watch reads no flow");
+        assert_eq!(first_snapshot["found"][0]["fields"], json!(["a", "b"]));
+        assert_eq!(first_snapshot["found"][0]["watch"], id);
         assert!(snapshot(42)["found"].as_array().unwrap().is_empty());
         assert!(stop(&id));
         assert!(!stop(&id));

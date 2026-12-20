@@ -32,20 +32,20 @@ impl Plugin for Watermark {
     /// Why: the face starts and stops watches.
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         (path == "/api/watermark").then(|| {
-            let o = loads_obj(body)?;
-            let s = |k: &str| o.get(k).and_then(|v| v.as_str()).map(str::trim).filter(|v| !v.is_empty());
-            let res = if let Some(id) = s("stop") {
+            let fields = loads_obj(body)?;
+            let field = |key: &str| fields.get(key).and_then(|value| value.as_str()).map(str::trim).filter(|text| !text.is_empty());
+            let result = if let Some(id) = field("stop") {
                 if crate::stop(id) { Ok(id.to_string()) } else { Err(format!("no watch {id}")) }
-            } else if let Some(f) = s("flow") {
-                crate::watch_flow(f)
-            } else if let Some(u) = s("hls") {
-                crate::watch_hls(u)
+            } else if let Some(flow) = field("flow") {
+                crate::watch_flow(flow)
+            } else if let Some(url) = field("hls") {
+                crate::watch_hls(url)
             } else {
                 Err("send {\"flow\": id}, {\"hls\": url} or {\"stop\": watch id}".into())
             };
-            Ok(match res {
+            Ok(match result {
                 Ok(id) => json_reply(&json!({"ok": true, "id": id})),
-                Err(e) => json_error(400, &e),
+                Err(error) => json_error(400, &error),
             })
         })
     }
