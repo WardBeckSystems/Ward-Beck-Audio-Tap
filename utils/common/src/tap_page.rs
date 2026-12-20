@@ -1,5 +1,5 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! Which Tap page the host has: "xtm" (the XTM's one-file rack, WBS_TAP_PAGE at build time) or "built-in"
+//! Which Tap page the host has: "xtm" (the XTM (Ward-Beck XTM console)'s one-file rack, WBS_TAP_PAGE at build time) or "built-in"
 //! (host/web/tap.html). The host sets it one time at start; /api/status and /api/diagnostics show it.
 //!
 //! Why a separate file: the host knows the page (host/build.rs), but the status routes are in plugins, and a plugin

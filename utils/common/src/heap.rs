@@ -3,8 +3,8 @@
 //!
 //! Why: Ward-Beck-Audio-Tap#20. The Tap held 9.7 GB of anonymous memory (RssAnon) on the live machine. A dry-run
 //! Tap under the load of 4 pages (the flows of the big answers: /api/params, /api/is07, /api/mxl/rings, 2-3.5 MB of
-//! JSON each) showed why: glibc malloc held 705 MB, of which 175 MB was in use. The rest was freed memory in the
-//! middle of the arenas of the ~300 threads (one arena per thread, up to 8 per core). glibc gives back only the top
+//! JSON (JavaScript Object Notation) each) showed why: glibc malloc held 705 MB, of which 175 MB was in use. The rest was freed memory in the
+//! middle of the arenas of the approximately 300 threads (one arena per thread, up to 8 per core). glibc gives back only the top
 //! of an arena by itself; malloc_trim(0) gives back the free pages in the middle too. One malloc_trim took the test
 //! Tap from 682 MB to 215 MB. A smaller M_ARENA_MAX and a fixed M_MMAP_THRESHOLD did not help (720 MB, the same
 //! load): the free space is in small blocks (the serde_json trees of the answers), not in the big buffers.
@@ -42,8 +42,12 @@ pub fn stats() -> Option<Heap> {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     {
         // SAFETY: mallinfo2 takes no argument and only reads the counters of malloc (glibc 2.33 or later).
-        let m = unsafe { libc::mallinfo2() };
-        Some(Heap { held: (m.arena + m.hblkhd) as u64, in_use: (m.uordblks + m.hblkhd) as u64, free: m.fordblks as u64 })
+        let malloc_counters = unsafe { libc::mallinfo2() };
+        Some(Heap {
+            held: (malloc_counters.arena + malloc_counters.hblkhd) as u64,
+            in_use: (malloc_counters.uordblks + malloc_counters.hblkhd) as u64,
+            free: malloc_counters.fordblks as u64,
+        })
     }
     #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
     {
@@ -70,7 +74,7 @@ pub fn trim() -> bool {
 ///
 /// Why: Ward-Beck-Audio-Tap#31. The supervisor only passes the racks' answers on (forward.rs, client.rs): its big
 /// blocks are the bodies (/api/mxl/rings 0.6 MB, /api/aes67 0.4 MB, /api/params 2-3.5 MB), each copied two or three
-/// times by one of its approx. 200 HTTP workers. glibc raises its mmap threshold to the size of each mmap block that is
+/// times by one of its approximately 200 HTTP (Hypertext Transfer Protocol) workers. glibc raises its mmap threshold to the size of each mmap block that is
 /// freed (up to 32 MB), so after the first big answer every body came from an arena, and each of the 95 arenas kept
 /// the pages of the biggest bodies its threads had seen: a dry-run supervisor grew from 49 MB to 218 MB in 3 minutes
 /// of 8 polling pages, the live one from 0.99 to 1.42 GB in 30 minutes. A fixed threshold stops the raise.
@@ -97,26 +101,27 @@ pub fn fix_mmap_threshold(bytes: usize) -> bool {
 /// Gives the anonymous resident memory of this process in MB (RssAnon of /proc/self/status). None if it is not there.
 /// Why: the log line tells what a trim gave back, as the CM444 and `ps` see it.
 pub fn rss_anon_mb() -> Option<u64> {
-    let s = std::fs::read_to_string("/proc/self/status").ok()?;
-    parse_rss_anon_kb(&s).map(|kb| kb / 1024)
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    parse_rss_anon_kibibytes(&status).map(|kibibytes| kibibytes / 1024)
 }
 
-/// Reads the RssAnon line (kB) of a /proc/<pid>/status text. Why: rss_anon_mb and the test read it.
-fn parse_rss_anon_kb(status: &str) -> Option<u64> {
-    let line = status.lines().find(|l| l.starts_with("RssAnon:"))?;
+/// Reads the RssAnon line (in kibibytes) of a /proc/<process identifier>/status text. Why: rss_anon_mb and the test
+/// read it.
+fn parse_rss_anon_kibibytes(status: &str) -> Option<u64> {
+    let line = status.lines().find(|status_line| status_line.starts_with("RssAnon:"))?;
     line.split_whitespace().nth(1)?.parse().ok()
 }
 
 /// Gives the free memory (bytes) that starts a trim, from WBS_HEAP_TRIM_MB (default 64). 0: no trim.
 /// Why: a machine with little memory can trim sooner, and a test can turn the trim off to see the heap grow.
-fn trim_at(var: Option<String>) -> u64 {
-    var.and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(TRIM_MB_DEFAULT) * 1024 * 1024
+fn trim_at(variable: Option<String>) -> u64 {
+    variable.and_then(|value| value.trim().parse::<u64>().ok()).unwrap_or(TRIM_MB_DEFAULT) * 1024 * 1024
 }
 
 /// Tells if the heap must be trimmed now: the free memory in it is at least `at` bytes (`at` 0: never).
 /// Why: one place for the rule, so that the test checks the same rule as the thread.
-fn should_trim(h: &Heap, at: u64) -> bool {
-    at > 0 && h.free >= at
+fn should_trim(heap: &Heap, at: u64) -> bool {
+    at > 0 && heap.free >= at
 }
 
 /// Starts the thread `heap-trim`: each 10 s it looks at the heap, and trims it when it holds WBS_HEAP_TRIM_MB or more
@@ -131,22 +136,22 @@ pub fn start() {
     crate::spawn_named("heap-trim", move || {
         while !crate::is_shutting_down() {
             std::thread::sleep(EVERY);
-            let Some(h) = stats() else { return };
-            if !should_trim(&h, at) {
+            let Some(heap) = stats() else { return };
+            if !should_trim(&heap, at) {
                 continue;
             }
             let before = rss_anon_mb();
             trim();
             let after = rss_anon_mb();
-            if let (Some(b), Some(a)) = (before, after) {
-                if b >= a + 64 {
-                    let msg = format!(
-                        "trim gave back {} MB (RssAnon {b} → {a} MB; malloc held {} MB, {} MB in use)",
-                        b - a,
-                        h.held >> 20,
-                        h.in_use >> 20
+            if let (Some(before_megabytes), Some(after_megabytes)) = (before, after) {
+                if before_megabytes >= after_megabytes + 64 {
+                    let message = format!(
+                        "trim gave back {} MB (RssAnon {before_megabytes} → {after_megabytes} MB; malloc held {} MB, {} MB in use)",
+                        before_megabytes - after_megabytes,
+                        heap.held >> 20,
+                        heap.in_use >> 20
                     );
-                    wbs_log::log_limited(wbs_log::Level::Info, "heap", "trim", Duration::from_secs(600), &msg);
+                    wbs_log::log_limited(wbs_log::Level::Info, "heap", "trim", Duration::from_secs(600), &message);
                 }
             }
         }
@@ -170,16 +175,16 @@ mod tests {
 
     #[test]
     fn a_trim_needs_enough_free_memory() {
-        let h = Heap { held: 900 << 20, in_use: 200 << 20, free: 700 << 20 };
-        assert!(should_trim(&h, 64 << 20));
-        assert!(!should_trim(&h, 0), "0 turns the trim off");
-        assert!(!should_trim(&Heap { free: 10 << 20, ..h }, 64 << 20));
+        let heap = Heap { held: 900 << 20, in_use: 200 << 20, free: 700 << 20 };
+        assert!(should_trim(&heap, 64 << 20));
+        assert!(!should_trim(&heap, 0), "0 turns the trim off");
+        assert!(!should_trim(&Heap { free: 10 << 20, ..heap }, 64 << 20));
     }
 
     #[test]
     fn rss_anon_is_read_from_the_status_text() {
-        assert_eq!(parse_rss_anon_kb("VmRSS:\t 12428524 kB\nRssAnon:\t 9748268 kB\n"), Some(9748268));
-        assert_eq!(parse_rss_anon_kb("VmRSS:\t 1 kB\n"), None);
+        assert_eq!(parse_rss_anon_kibibytes("VmRSS:\t 12428524 kB\nRssAnon:\t 9748268 kB\n"), Some(9748268));
+        assert_eq!(parse_rss_anon_kibibytes("VmRSS:\t 1 kB\n"), None);
     }
 
     /// With a fixed threshold, a big block that was freed goes back to the OS at once, also after malloc saw a bigger
@@ -187,7 +192,7 @@ mod tests {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     #[test]
     fn a_fixed_threshold_gives_big_bodies_back_at_once() {
-        let _one = HEAP_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = HEAP_TEST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         assert!(fix_mmap_threshold(SUPERVISOR_MMAP_THRESHOLD));
         let held = || stats().unwrap().held;
         // The heap is the whole test process's: the other tests of this crate allocate and free on their own threads
@@ -198,7 +203,7 @@ mod tests {
             // A 4 MB body, freed: with the dynamic threshold, malloc would now keep blocks up to 4 MB in the arena.
             drop(std::hint::black_box(vec![1u8; 4 << 20]));
             let before = held();
-            let bodies: Vec<Vec<u8>> = (0..8).map(|i| std::hint::black_box(vec![i as u8; 1 << 20])).collect();
+            let bodies: Vec<Vec<u8>> = (0..8).map(|body_index| std::hint::black_box(vec![body_index as u8; 1 << 20])).collect();
             let live = held();
             drop(bodies);
             let after = held();
@@ -216,14 +221,14 @@ mod tests {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     #[test]
     fn a_trim_gives_freed_blocks_back() {
-        let _one = HEAP_TEST.lock().unwrap_or_else(|e| e.into_inner());
-        // 200 MB in 1 kB blocks (the size of the parts of a JSON tree); free all but each 64th, so that the heap
+        let _one = HEAP_TEST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        // 200 MB in 1 kibibyte blocks (the size of the parts of a JSON tree); free all but each 64th, so that the heap
         // cannot shrink from its top alone.
-        let mut v: Vec<Vec<u8>> = (0..200_000).map(|i| vec![(i % 251) as u8; 1024]).collect();
+        let mut blocks: Vec<Vec<u8>> = (0..200_000).map(|block_index| vec![(block_index % 251) as u8; 1024]).collect();
         let mut keep = Vec::new();
-        for (i, b) in v.drain(..).enumerate() {
-            if i % 64 == 0 {
-                keep.push(b);
+        for (block_index, block) in blocks.drain(..).enumerate() {
+            if block_index % 64 == 0 {
+                keep.push(block);
             }
         }
         let before = rss_anon_mb().unwrap();

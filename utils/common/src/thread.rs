@@ -8,25 +8,26 @@
 
 use std::thread::JoinHandle;
 
-/// The longest name that Linux keeps (`/proc/<pid>/task/<tid>/comm` holds 15 bytes and a NUL).
-pub const NAME_MAX: usize = 15;
+/// The longest name that Linux keeps (`/proc/<process identifier>/task/<thread identifier>/comm` holds 15 bytes and a
+/// NUL (the null character)).
+pub const NAME_MAXIMUM: usize = 15;
 
-/// Starts `f` on a new thread with the name `name`, as `std::thread::spawn` does.
+/// Starts `body` on a new thread with the name `name`, as `std::thread::spawn` does.
 /// A name longer than 15 bytes is cut at a character boundary, so that the SPREAD shows the same name that we give.
 /// If the thread cannot start, it writes an error to the log and panics (as `std::thread::spawn`).
 ///
 /// Why: the SPREAD groups the threads by name. Use it in place of `std::thread::spawn`.
-pub fn spawn_named<F, T>(name: &str, f: F) -> JoinHandle<T>
+pub fn spawn_named<Body, Output>(name: &str, body: Body) -> JoinHandle<Output>
 where
-    F: FnOnce() -> T + Send + 'static,
-    T: Send + 'static,
+    Body: FnOnce() -> Output + Send + 'static,
+    Output: Send + 'static,
 {
     let name = short_name(name);
-    match std::thread::Builder::new().name(name.clone()).spawn(f) {
-        Ok(h) => h,
-        Err(e) => {
-            wbs_log::error("thread", &format!("the thread {name} did not start: {e}"));
-            panic!("failed to spawn thread {name}: {e}");
+    match std::thread::Builder::new().name(name.clone()).spawn(body) {
+        Ok(handle) => handle,
+        Err(spawn_error) => {
+            wbs_log::error("thread", &format!("the thread {name} did not start: {spawn_error}"));
+            panic!("failed to spawn thread {name}: {spawn_error}");
         }
     }
 }
@@ -34,7 +35,7 @@ where
 /// Gives the name cut to 15 bytes at a character boundary.
 /// Why: Linux cuts the name itself at 15 bytes, and could cut a character in two.
 pub fn short_name(name: &str) -> String {
-    let mut end = name.len().min(NAME_MAX);
+    let mut end = name.len().min(NAME_MAXIMUM);
     while !name.is_char_boundary(end) {
         end -= 1;
     }
@@ -47,8 +48,8 @@ mod tests {
 
     #[test]
     fn the_thread_has_its_name() {
-        let h = spawn_named("test-named", || std::thread::current().name().map(str::to_string));
-        assert_eq!(h.join().unwrap().as_deref(), Some("test-named"));
+        let handle = spawn_named("test-named", || std::thread::current().name().map(str::to_string));
+        assert_eq!(handle.join().unwrap().as_deref(), Some("test-named"));
     }
 
     #[test]

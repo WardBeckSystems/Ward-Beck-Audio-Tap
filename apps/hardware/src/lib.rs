@@ -29,7 +29,7 @@ pub use volume::{parse_percent, set_system_volume, system_volume};
 
 use serde_json::{json, Value};
 
-use wbs_common::pactl::{run_cmd, run_mut};
+use wbs_common::pactl::{run_cmd, run_mutating};
 
 /// The mark in the arguments of each link made here. Why: the teardown removes it and `apply_routes` leaves it.
 const MARK: &str = "sink_input_properties=media.name=wbs_hwout";
@@ -176,7 +176,7 @@ pub fn set(source: &str, sink: &str, on: bool) -> Result<Value, String> {
             eprintln!("[HW] crosspoint refused: {error}");
             return Err(error);
         }
-        let (code, _, error_output) = run_mut(&[
+        let (code, _, error_output) = run_mutating(&[
             "pactl", "load-module", "module-loopback",
             &format!("source={source}"), &format!("sink={sink}"),
             "latency_msec=40", "source_dont_move=true", "sink_dont_move=true", MARK,
@@ -187,7 +187,7 @@ pub fn set(source: &str, sink: &str, on: bool) -> Result<Value, String> {
         }
     } else if !on {
         for id in existing {
-            run_mut(&["pactl", "unload-module", &id]);
+            run_mutating(&["pactl", "unload-module", &id]);
         }
         release(source, sink);
     }

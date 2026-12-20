@@ -6,7 +6,7 @@
 
 use serde_json::{json, Value};
 
-use wbs_common::pactl::{run_cmd, run_mut};
+use wbs_common::pactl::{run_cmd, run_mutating};
 
 /// Gives the system volume, which the volume keys of the keyboard move: the level (%) and the mute of the default
 /// output. While the Tap runs, the default output is its "To Tap" bus.
@@ -26,9 +26,9 @@ pub fn set_system_volume(percent: f64) -> Result<Value, String> {
         return Err("percent must be a number".into());
     }
     let rounded_percent = percent.clamp(0.0, 100.0).round() as i64;
-    run_mut(&["pactl", "set-sink-volume", "@DEFAULT_SINK@", &format!("{rounded_percent}%")]);
+    run_mutating(&["pactl", "set-sink-volume", "@DEFAULT_SINK@", &format!("{rounded_percent}%")]);
     if rounded_percent > 0 {
-        run_mut(&["pactl", "set-sink-mute", "@DEFAULT_SINK@", "0"]);
+        run_mutating(&["pactl", "set-sink-mute", "@DEFAULT_SINK@", "0"]);
     }
     Ok(system_volume())
 }

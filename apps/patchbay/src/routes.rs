@@ -7,7 +7,7 @@
 
 use crate::topology::load_module;
 use crate::{d, py, tab_lines, HW1};
-use wbs_common::pactl::{run_cmd, run_mut};
+use wbs_common::pactl::{run_cmd, run_mutating};
 use wbs_common::{guard, state_lock};
 use wbs_plugin::services;
 
@@ -70,7 +70,7 @@ pub fn apply_routes() {
         .filter(|mid| managed.contains(mid))
         .collect();
     for mid in loopback_ids.iter().rev() {
-        run_mut(&["pactl", "unload-module", &mid.to_string()]);
+        run_mutating(&["pactl", "unload-module", &mid.to_string()]);
         let mut g = d();
         if let Some(i) = g.managed_modules.iter().position(|m| m == mid) {
             g.managed_modules.remove(i);

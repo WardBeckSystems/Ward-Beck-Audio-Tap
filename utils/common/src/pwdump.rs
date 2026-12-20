@@ -5,30 +5,30 @@
 
 use serde_json::Value;
 
-/// Gives the objects of a `pw-dump` answer, each id once, as it was last. Empty when the text has no JSON array.
+/// Gives the objects of a `pw-dump` answer, each id once, as it was last. Empty when the text has no JSON (JavaScript Object Notation) array.
 ///
 /// Why: when the graph changes while `pw-dump` runs (a stream starts, a module loads), it writes more than one array,
 /// one after the other: the whole graph, and before or after it a short array for each change. A removed object comes
 /// again as `{"id": n, "info": null}`. Read as one JSON value, the whole answer was refused, and a point said
 /// "PipeWire did not answer" (Ward-Beck-Audio-Tap#55).
 pub fn parse_pw_dump(text: &str) -> Vec<Value> {
-    let mut objs: Vec<Value> = Vec::new();
+    let mut objects: Vec<Value> = Vec::new();
     let mut at = std::collections::HashMap::new();
     // A cut or bad array ends the read; the arrays before it count.
     for array in serde_json::Deserializer::from_str(text).into_iter::<Vec<Value>>().map_while(Result::ok) {
-        for o in array {
-            let id = o["id"].as_i64();
+        for object in array {
+            let id = object["id"].as_i64();
             match at.get(&id) {
-                Some(&i) => objs[i] = o,
+                Some(&index) => objects[index] = object,
                 None => {
-                    at.insert(id, objs.len());
-                    objs.push(o);
+                    at.insert(id, objects.len());
+                    objects.push(object);
                 }
             }
         }
     }
-    objs.retain(|o| !o["info"].is_null());
-    objs
+    objects.retain(|object| !object["info"].is_null());
+    objects
 }
 
 #[cfg(test)]
@@ -42,7 +42,7 @@ mod tests {
 [ { "id": 2, "info": null } ]
 [ { "id": 3, "info": {"n": 4} }, { "id": 5, "info": {"n": 5} } ]
 "#;
-        let got: Vec<(i64, i64)> = parse_pw_dump(text).iter().map(|o| (o["id"].as_i64().unwrap(), o["info"]["n"].as_i64().unwrap())).collect();
+        let got: Vec<(i64, i64)> = parse_pw_dump(text).iter().map(|object| (object["id"].as_i64().unwrap(), object["info"]["n"].as_i64().unwrap())).collect();
         assert_eq!(got, vec![(1, 1), (3, 4), (5, 5)]);
         assert!(parse_pw_dump("").is_empty());
         assert!(parse_pw_dump("can't connect: Host is down").is_empty());

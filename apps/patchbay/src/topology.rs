@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::thread;
 use std::time::Duration;
-use wbs_common::pactl::{run_cmd, run_mut};
+use wbs_common::pactl::{run_cmd, run_mutating};
 use wbs_common::{dry_run, guard, state_lock};
 use wbs_plugin::services;
 
@@ -80,7 +80,7 @@ pub fn move_all_streams_to(target_sink: &str) {
     let (_, inputs_out, _) = run_cmd(&["pactl", "list", "short", "sink-inputs"]);
     for p in tab_lines(&inputs_out) {
         if py::isdigit(p[0]) {
-            run_mut(&["pactl", "move-sink-input", p[0], target_sink]);
+            run_mutating(&["pactl", "move-sink-input", p[0], target_sink]);
         }
     }
 }
@@ -100,7 +100,7 @@ pub fn load_module(args: &[String]) -> Option<i64> {
     };
     let mut cmd: Vec<&str> = vec!["pactl", "load-module"];
     cmd.extend(args.iter().map(|s| s.as_str()));
-    let (code, out, err) = run_mut(&cmd);
+    let (code, out, err) = run_mutating(&cmd);
     if code == 0 && py::isdigit(&out) {
         if let Ok(id) = out.parse::<i64>() {
             let mut g = d();
@@ -201,19 +201,19 @@ pub fn abandon_ship() {
         phys = physical_sink();
     }
     if !phys.is_empty() {
-        run_mut(&["pactl", "set-default-sink", &phys]);
+        run_mutating(&["pactl", "set-default-sink", &phys]);
         move_all_streams_to(&phys);
     }
 
     let managed: Vec<i64> = std::mem::take(&mut d().managed_modules);
     for mod_id in managed.iter().rev() {
-        run_mut(&["pactl", "unload-module", &mod_id.to_string()]);
+        run_mutating(&["pactl", "unload-module", &mod_id.to_string()]);
         d().module_links.remove(mod_id);
     }
 
     let (_, mods_out, _) = run_cmd(&["pactl", "list", "short", "modules"]);
     for mod_id in wbs_module_ids(&mods_out) {
-        run_mut(&["pactl", "unload-module", &mod_id.to_string()]);
+        run_mutating(&["pactl", "unload-module", &mod_id.to_string()]);
     }
 
     // Stop all source meter readers.
@@ -357,7 +357,7 @@ pub fn reset_all() -> Value {
             let Ok(mid) = p[0].parse::<i64>() else { continue };
             let managed = d().managed_modules.contains(&mid);
             if STRAY_MODULE_TYPES.contains(&p[1]) && !managed {
-                let (code, _, _) = run_mut(&["pactl", "unload-module", &mid.to_string()]);
+                let (code, _, _) = run_mutating(&["pactl", "unload-module", &mid.to_string()]);
                 if code == 0 {
                     let arg = if p.len() > 2 { p[2] } else { "" };
                     modules.push(format!("{} {}", p[1], arg).trim().to_string());
@@ -443,7 +443,7 @@ pub fn guard_default_sink() {
     if wbs_plugin::buses::is_internal_sink(&def) {
         let out = chosen_sink();
         wbs_log::warn("patchbay", &format!("the default output was {def} (internal, not for apps): back to {out}"));
-        run_mut(&["pactl", "set-default-sink", &out]);
+        run_mutating(&["pactl", "set-default-sink", &out]);
     }
 }
 
@@ -466,7 +466,7 @@ pub fn full_restart() {
 
     // The output picked before the restart, else "To Tap".
     let out = chosen_sink();
-    run_mut(&["pactl", "set-default-sink", &out]);
+    run_mutating(&["pactl", "set-default-sink", &out]);
     move_all_streams_to(&out);
     // An old pick of an internal bus goes away with this. The next keep writes a good one.
     guard_default_sink();
