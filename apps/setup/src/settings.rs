@@ -77,7 +77,7 @@ fn relaunch() {
     }
     #[cfg(not(unix))]
     {
-        if std::process::Command::new(&exe).args(&args).spawn().is_ok() {
+        if std::process::Command::new(&executable).args(&arguments).spawn().is_ok() {
             std::process::exit(0);
         }
     }

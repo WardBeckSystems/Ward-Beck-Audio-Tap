@@ -236,6 +236,23 @@ that this table does not name. A variable set in the environment wins over `tap.
 | `WBS_OSC_PORT` | `9017` | The OSC server (UDP and TCP, OSCQuery on the same TCP port). |
 | `WBS_OSC_FILE` | `osc.json` beside the log | OSC settings (CONTROL). |
 | `WBS_OSC_LIVE` | none | `1` serves OSC on every interface whatever the profile or a dry run says. |
+| `WBS_MOS_LOWER` | `10540` | MOS (Media Object Server protocol) 2.8.5 lower port (TCP). |
+| `WBS_MOS_UPPER` | `10541` | MOS upper port (TCP). |
+| `WBS_MOS_QUERY` | `10542` | MOS query port (TCP). |
+| `WBS_MOS_WEBSOCKET` | `10543` | MOS 4.0 WebSocket, and the media files of profile 6 (`GET /mos/media/<file>`). |
+| `WBS_MOS_FILE` | `mos.json` beside the log | MOS settings, peers, running orders and objects. |
+| `WBS_MOS_LIVE` | none | `1` serves MOS on every interface whatever the profile or a dry run says. |
+| `WBS_MOS_MEDIA` | `mos-media` beside the log | The folder of the Tap's MOS media files (profile 6). |
+| `WBS_MOS_MEDIA_BASE` | `http://<host>.local:<WebSocket port>/mos/media/` | The address that the Tap's MOS objects give for their files. |
+| `WBS_MXL_REPLAY_URL` | none | The replay server (http://…) for the M5040 replay face. |
+| `WBS_MXL_SRT_GATEWAY_URL` | none | The SRT (Secure Reliable Transport) gateway of the encode face. |
+| `WBS_SRT_PASSPHRASE` | none | The SRT passphrase of the encode face. |
+| `WBS_MXL_WEBRTC_MONITOR_URL` | none | The WebRTC (Web Real-Time Communication) monitor of the encode face. |
+| `WBS_MXL_WEBRTC_MONITOR_NMOS_URL` | none | The NMOS (Networked Media Open Specifications) address of that monitor. |
+| `WBS_OBS_WEBSOCKET_URL` | none | The OBS (Open Broadcaster Software) WebSocket that the encode face drives. |
+| `WBS_OBS_PASSWORD` | none | The password of that OBS WebSocket. |
+| `WBS_PTZ_FREED` | none | `<address>:<port>` to read FreeD camera positions back (for example `0.0.0.0:40000`). |
+| `WBS_WRITE_README` | none | Tests only: `1` lets `cargo test -p wbs-x-control-protocols` write each crate's "Control by a protocol" block. |
 | `WBS_SNMP` | `tap.json`, else not installed | `1` / `0`: SNMP installed or not. |
 | `WBS_SNMP_PORT` | `161` | The SNMP agent's UDP port. |
 | `WBS_SNMP_ROOT` | `1.3.6.1.4.1.32473.1` | The root OID of the Tap's tree (two arcs or more). |
