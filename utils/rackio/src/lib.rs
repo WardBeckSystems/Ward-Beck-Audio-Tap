@@ -2,7 +2,7 @@
 //! The parts that every rack module shares (crate wbs-rackio): the MXL (Media eXchange Layer) reader of a module, the limits of a pass,
 //! the held peaks of its meters, and a lock that does not fail on a poisoned mutex.
 //!
-//! Why: each rack module (apps/racks, apps/router, P160, COMS, Sprockets, NDI (Network Device Interface), CLD, Faders, A566 and others) reads
+//! Why: each rack module (apps/racks, apps/router, P160, COMS, Sprockets, NDI (Network Device Interface), CLD (Crazy Long Delay, the M423C rack), Faders, A566 and others) reads
 //! MXL flows and shows peak meters. This crate gives them one reader and one meter, so that a module does not
 //! depend on another module (DOCUMENTATION.md section 4).
 //!
