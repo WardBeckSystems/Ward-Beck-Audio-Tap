@@ -30,7 +30,7 @@ use streams::{list_streams, Stream};
 use windows::{ancestors, pick_title, windows};
 
 use serde_json::{json, Map, Value};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -233,17 +233,52 @@ pub fn enforce() {
             sinks.insert(parts[0].to_string(), parts[1].to_string());
         }
     }
-    for st in list_streams() {
+    let streams = list_streams();
+    let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+    held.retain(|id, _| streams.iter().any(|s| s.id == *id));
+    for st in streams {
         let want = if wanted_sink(&app, &input, &st.key(), &speakers) == METER_BUS {
             METER_BUS.to_string()
         } else {
             speakers.clone()
         };
+        if !hold(&mut held, &st, &want) {
+            continue;
+        }
         let current = sinks.get(&st.sink).unwrap_or(&st.sink);
         if *current != want {
             run(&["pactl", "move-sink-input", &st.id, &want], 2.0);
         }
     }
+}
+
+/// The links of the streams that the picker sends (stream id -> its sink, and its link; None: refused).
+///
+/// Why: the SDP contract (user, 2026-12-19: "all pipewire and all hardware should be using SDP to signal
+/// connections"): each stream that the picker puts on a sink is a link of the paths while it is there.
+static HELD: Mutex<BTreeMap<String, (String, Option<wbs_plugin::path::Link>)>> = Mutex::new(BTreeMap::new());
+
+/// Gives the PipeWire node of a stream: its node.name, else its app key. Why: the link names the stream.
+fn stream_node(st: &Stream) -> String {
+    Some(st.prop("node.name")).filter(|n| !n.is_empty()).map(String::from).unwrap_or_else(|| st.key())
+}
+
+/// Holds the link of stream `st` to sink `want` in `held` (a new one when its sink changed), and tells whether the
+/// stream may go there. A link that closes a loop (the sink feeds the stream: feedback) is refused, logged once, and
+/// the stream is not moved. Why: `enforce` calls it before each move.
+fn hold(held: &mut BTreeMap<String, (String, Option<wbs_plugin::path::Link>)>, st: &Stream, want: &str) -> bool {
+    if held.get(&st.id).is_none_or(|(s, _)| s != want) {
+        held.remove(&st.id);
+        let link = match wbs_plugin::path::link(&stream_node(st), want, format!("Listen picker: {} stream: pactl move-sink-input", st.key())) {
+            Ok(l) => Some(l),
+            Err(e) => {
+                wbs_log::warn("listen", &format!("{}: not moved, {e}", st.key()));
+                None
+            }
+        };
+        held.insert(st.id.clone(), (want.to_string(), link));
+    }
+    held.get(&st.id).is_some_and(|(_, l)| l.is_some())
 }
 
 /// Gives GET /api/listen: the apps, the inputs, the outputs and the pick.
@@ -322,6 +357,21 @@ mod tests {
 
     /// A fixed output of `pactl list sink-inputs`: one app that plays, one parec, one corked app.
     const PACTL: &str = "Sink Input #42\n\tDriver: PipeWire\n\tSink: 84\n\tCorked: no\n\tProperties:\n\t\tapplication.name = \"Google Chrome\"\n\t\tapplication.process.id = \"1234\"\n\t\tmedia.name = \"Playback\"\n\nSink Input #43\n\tSink: 84\n\tCorked: yes\n\tProperties:\n\t\tapplication.process.binary = \"parec\"\n\nSink Input #44\n\tSink: 12\n\tCorked: yes\n\tProperties:\n\t\tapplication.name = \"Firefox\"\n\t\tapplication.process.id = \"x\"\n";
+
+    /// A stream on a sink is a link of the paths while it is there; a move that closes a loop is refused (no move).
+    #[test]
+    fn a_stream_is_a_link_and_a_loop_is_not_moved() {
+        let st = |id: &str, node: &str| Stream { id: id.into(), sink: String::new(), corked: false, props: HashMap::from([("node.name".to_string(), node.to_string())]) };
+        let mut held = BTreeMap::new();
+        assert!(hold(&mut held, &st("901", "wbs_test_listen_app"), "wbs_test_listen_bus"));
+        assert!(wbs_plugin::path::links().iter().any(|l| l.from == "pw:wbs_test_listen_app" && l.to == "pw:wbs_test_listen_bus"));
+        // The bus's monitor plays into a stream that would go back onto the bus: a loop.
+        let back = wbs_plugin::path::link("wbs_test_listen_bus.monitor", "wbs_test_listen_echo", "test").expect("a link");
+        assert!(!hold(&mut held, &st("902", "wbs_test_listen_echo"), "wbs_test_listen_bus"), "a loop is refused");
+        held.clear();
+        drop(back);
+        assert!(!wbs_plugin::path::links().iter().any(|l| l.from == "pw:wbs_test_listen_app"));
+    }
 
     /// Checks that the device is the one picker on the meter bus.
     #[test]
