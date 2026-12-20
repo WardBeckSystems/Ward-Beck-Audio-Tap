@@ -6,7 +6,7 @@
 //! running transmitter.
 
 use crate::quality::{ImpairmentCounts, Impairment, Quality};
-use crate::transmitters::{Source, Spec};
+use crate::transmitters::{Source, Specification};
 use crate::wire::{linear_24_payload, multicast_socket, rtp_packet};
 use crate::{dry_run, fnv, groups, host_v4, is_loop, port, ttl, Engine, LOOP_ERROR, MAXIMUM_QUEUE_FRAMES, PAYLOAD_TYPE};
 use crate::PREROLL_FRAMES;
@@ -24,36 +24,36 @@ use wbs_plugin::services;
 /// Why: the native transmitter and its twin share the sender.
 enum Wire {
     Native(Option<Socket>),
-    Gst(GstWire),
+    Gst(GstreamerWire),
 }
 
 /// The GStreamer leg of a twin.
 ///
-/// Why: the sender starts the pipeline again when the quality mode changes (GOOD: GStreamer packs the RTP; BAD /
+/// Why: the sender starts the pipeline again when the quality mode changes (GOOD: GStreamer packs the RTP (Real-time Transport Protocol); BAD /
 /// UGLY: the Tap packs and impairs, and GStreamer sends), when the stamps get a new anchor, and after a failure
 /// (5 s later, so that the sender does not try a missing GStreamer again and again).
-struct GstWire {
+struct GstreamerWire {
     pipe: Option<services::GstPipe>,
     stream: bool,
     retry_at: Instant,
 }
 
-/// Gives interleaved frames of `channels` channels from planar f32 LE (`nch` channels × `n` frames), from channel
+/// Gives interleaved frames of `channels` channels from planar f32 LE (`channel_count` channels × `frame_count` frames), from channel
 /// `first`. A channel that the chunk does not have is silent.
 ///
 /// Why: the ring gives planar audio; a packet needs interleaved frames of only the sent channels.
-pub fn pick_frames(payload: &[u8], nch: usize, n: usize, first: usize, channels: usize) -> Vec<Vec<f32>> {
-    let at = |c: usize, i: usize| {
-        if c >= nch {
+pub fn pick_frames(payload: &[u8], channel_count: usize, frame_count: usize, first: usize, channels: usize) -> Vec<Vec<f32>> {
+    let sample_at = |channel: usize, frame_index: usize| {
+        if channel >= channel_count {
             return 0.0;
         }
-        let o = (c * n + i) * 4;
-        payload.get(o..o + 4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).unwrap_or(0.0)
+        let offset = (channel * frame_count + frame_index) * 4;
+        payload.get(offset..offset + 4).map(|bytes| f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])).unwrap_or(0.0)
     };
-    (0..n).map(|i| (first..first + channels).map(|c| at(c, i)).collect()).collect()
+    (0..frame_count).map(|frame_index| (first..first + channels).map(|channel| sample_at(channel, frame_index)).collect()).collect()
 }
 
-/// The shared counters and settings of one transmitter. Why: the sender writes them, and the API reads them.
+/// The shared counters and settings of one transmitter. Why: the sender writes them, and the API (Application Programming Interface) reads them.
 pub(crate) struct Counters {
     pub(crate) running: Arc<AtomicBool>,
     pub(crate) packets: Arc<AtomicU64>,
@@ -62,15 +62,15 @@ pub(crate) struct Counters {
     pub(crate) rate: Arc<AtomicU64>,
     pub(crate) error: Arc<Mutex<Option<String>>>,
     pub(crate) quality: Arc<AtomicU8>,
-    pub(crate) impair: Arc<ImpairmentCounts>,
+    pub(crate) impairments: Arc<ImpairmentCounts>,
 }
 
 /// How long a sending transmitter waits with no audio from its source before it idles. Why: a source that stopped
-/// (unrouted, its writer gone or stalled) must not keep a 1 ms send loop of silence running (Ward-Beck-Audio-Tap#38).
+/// (unrouted, its writer gone or stalled) must not keep a 1 millisecond send loop of silence running (Ward-Beck-Audio-Tap#38).
 pub(crate) const IDLE_AFTER: Duration = Duration::from_secs(2);
 /// The look of an idle (or not yet primed) transmitter whose queue is empty. Why: 50 looks a second, not 1000.
 pub(crate) const IDLE_LOOK: Duration = Duration::from_millis(20);
-/// The look while the pre-roll fills from a source that writes. Why: the pre-roll is 40 ms; it starts on time.
+/// The look while the pre-roll fills from a source that writes. Why: the pre-roll is 40 milliseconds; it starts on time.
 pub(crate) const FILL_LOOK: Duration = Duration::from_millis(1);
 
 /// Tells if a sending transmitter idles now: its source gave no audio for IDLE_AFTER and the queue is empty (every
@@ -86,85 +86,85 @@ pub(crate) fn look(queue_empty: bool) -> Duration {
 }
 
 /// Sets the error of the transmitter. Why: the status shows the last error.
-fn set_error(error: &Mutex<Option<String>>, msg: Option<String>) {
-    *error.lock().unwrap() = msg;
+fn set_error(error: &Mutex<Option<String>>, message: Option<String>) {
+    *error.lock().unwrap() = message;
 }
 
-/// Runs the sender of one transmitter until it stops: it sends one packet each packet time (1 ms, 125 µs,
-/// 1.088 ms …) from a queue that the ring fills.
+/// Runs the sender of one transmitter until it stops: it sends one packet each packet time (1 millisecond, 125 µs,
+/// 1.088 milliseconds …) from a queue that the ring fills.
 ///
 /// Why: AES67 needs packets at the exact media clock rate, while the ring writer runs on its own clock.
-pub(crate) fn sender(spec: Spec, group: Ipv4Addr, c: Counters) {
-    // Real-time first: a 1 ms loop must not wait behind the load (Ward-Beck-Audio-Tap#34).
+pub(crate) fn sender(specification: Specification, group: Ipv4Addr, counters: Counters) {
+    // Real-time first: a 1 millisecond loop must not wait behind the load (Ward-Beck-Audio-Tap#34).
     let _ = wbs_common::rt::promote(wbs_common::rt::PRIO);
-    let Counters { running, packets, underruns, trims, rate, error, quality, impair } = c;
-    let (flow_id, source, sample_rate, frames_pp) = (spec.flow.clone(), spec.source, spec.sample_rate.max(1), spec.frames.max(1));
-    let mut wire = match spec.engine {
+    let Counters { running, packets, underruns, trims, rate, error, quality, impairments } = counters;
+    let (flow_id, source, sample_rate, frames_per_packet) = (specification.flow.clone(), specification.source, specification.sample_rate.max(1), specification.frames.max(1));
+    let mut wire = match specification.engine {
         Engine::Native if dry_run() => Wire::Native(None),
         Engine::Native => match multicast_socket() {
-            Ok(s) => Wire::Native(Some(s)),
-            Err(e) => {
-                set_error(&error, Some(format!("socket: {e}")));
+            Ok(socket) => Wire::Native(Some(socket)),
+            Err(socket_error) => {
+                set_error(&error, Some(format!("socket: {socket_error}")));
                 running.store(false, Ordering::Release);
                 return;
             }
         },
-        Engine::Gst => Wire::Gst(GstWire { pipe: None, stream: false, retry_at: Instant::now() }),
+        Engine::Gst => Wire::Gst(GstreamerWire { pipe: None, stream: false, retry_at: Instant::now() }),
     };
-    let dest = SockAddr::from(SocketAddrV4::new(group, port()));
-    let ssrc = fnv(&spec.id);
-    let mut net = Impairment::new(ssrc as u64 ^ current_tai_ns()).with_frames(frames_pp);
-    let eng = services::mxl();
-    let fetch = |since: i64, max: usize| match source {
-        Source::Engine => eng.flow_pcm(&flow_id, since, max),
-        Source::LoopOut => services::receivers().pcm(&flow_id, since, max).flatten(),
+    let destination = SockAddr::from(SocketAddrV4::new(group, port()));
+    let ssrc = fnv(&specification.id);
+    let mut impairment = Impairment::new(ssrc as u64 ^ current_tai_ns()).with_frames(frames_per_packet);
+    let engine = services::mxl();
+    let fetch = |since: i64, maximum_frames: usize| match source {
+        Source::Engine => engine.flow_pcm(&flow_id, since, maximum_frames),
+        Source::LoopOut => services::receivers().pcm(&flow_id, since, maximum_frames).flatten(),
     };
     // A loop out starts without an anchor (-1): its receiver can be stopped.
     let mut cursor: i64 = match source {
-        Source::Engine => fetch(-1, 256).map(|c| c.cursor).unwrap_or(0),
-        Source::LoopOut => fetch(-1, 256).map(|c| c.cursor).unwrap_or(-1),
+        Source::Engine => fetch(-1, 256).map(|chunk| chunk.cursor).unwrap_or(0),
+        Source::LoopOut => fetch(-1, 256).map(|chunk| chunk.cursor).unwrap_or(-1),
     };
     let ours = groups();
     let mut looped = false;
     let mut loop_check = Instant::now();
-    // The queue limits are in time, so that each rate works the same: 40 ms pre-roll, 200 ms maximum,
-    // ±10 ms before a frame slip.
-    let preroll = (sample_rate as usize * PREROLL_FRAMES / 48000).max(frames_pp * 2);
-    let max_queue = sample_rate as usize * MAXIMUM_QUEUE_FRAMES / 48000;
+    // The queue limits are in time, so that each rate works the same: 40 milliseconds pre-roll, 200 milliseconds maximum,
+    // ±10 milliseconds before a frame slip.
+    let preroll = (sample_rate as usize * PREROLL_FRAMES / 48000).max(frames_per_packet * 2);
+    let maximum_queue = sample_rate as usize * MAXIMUM_QUEUE_FRAMES / 48000;
     let band = sample_rate as f64 / 100.0;
-    let nch = spec.channels.max(1);
-    let mut queue: VecDeque<Vec<f32>> = VecDeque::with_capacity(max_queue * 2);
-    let mut seq: u16 = (ssrc & 0xffff) as u16;
-    // The AES67 media clock: RTP timestamp = TAI x sample rate (mediaclk:direct=0). The packet rate is exactly that
-    // clock. A receiver plays each packet at its timestamp + its link offset (Dante: 1-10 ms). Thus the receiver drops
+    let channel_count = specification.channels.max(1);
+    let mut queue: VecDeque<Vec<f32>> = VecDeque::with_capacity(maximum_queue * 2);
+    let mut sequence_number: u16 = (ssrc & 0xffff) as u16;
+    // The AES67 media clock: RTP timestamp = TAI (International Atomic Time) x sample rate (mediaclk:direct=0). The packet rate is exactly that
+    // clock. A receiver plays each packet at its timestamp + its link offset (Dante: 1-10 milliseconds). Thus the receiver drops
     // a stamp that is behind the wire as late. The ring's writer runs on its own clock (parec follows the sound card,
     // 1-2 % off). The queue absorbs the difference: it skips or repeats single frames. It never changes the packet
     // rate or the timestamps.
     let media_now = || ((current_tai_ns() as u128 * sample_rate as u128 / 1_000_000_000) & 0xffff_ffff) as u32;
-    let mut ts: u32 = 0;
+    let mut timestamp: u32 = 0;
     let mut primed = false;
     // The last audio from the source. Why: a transmitter with no audio for IDLE_AFTER idles (`starved`).
     let mut last_audio = Instant::now();
     let target = preroll as f64;
     let mut fill = target;
     // Packet k goes out at t0 + k × frames / rate (exact, for each packet time).
-    let mut t0 = Instant::now();
-    let mut k: u64 = 0;
-    let due = |t0: Instant, k: u64| t0 + Duration::from_nanos((k as u128 * frames_pp as u128 * 1_000_000_000 / sample_rate as u128) as u64);
+    let mut start = Instant::now();
+    let mut packet_index: u64 = 0;
+    let due = |start: Instant, packet_index: u64| start + Duration::from_nanos((packet_index as u128 * frames_per_packet as u128 * 1_000_000_000 / sample_rate as u128) as u64);
 
     while running.load(Ordering::Acquire) && !wbs_common::is_shutting_down() {
-        // Loop outs: do not send while the receiver takes one of our own groups.
+        // Loop outputs: do not send while the receiver takes one of our own groups.
         if source == Source::LoopOut && loop_check.elapsed() >= Duration::from_millis(250) {
             loop_check = Instant::now();
             let now_looped = is_loop(services::receivers().source_group(&flow_id).as_deref(), &ours);
             if now_looped != looped {
                 looped = now_looped;
-                let mut e = error.lock().unwrap();
+                let mut error_text = error.lock().unwrap();
                 if looped {
-                    *e = Some(LOOP_ERROR.into());
-                    println!("[AES67] TX {}: {LOOP_ERROR}, not sending", spec.id);
-                } else if e.as_deref() == Some(LOOP_ERROR) {
-                    *e = None;
+                    *error_text = Some(LOOP_ERROR.into());
+                    println!("[AES67] TX {}: {LOOP_ERROR}, not sending", specification.id);
+                } else if error_text.as_deref() == Some(LOOP_ERROR) {
+                    *error_text = None;
                 }
             }
         }
@@ -175,161 +175,161 @@ pub(crate) fn sender(spec: Spec, group: Ipv4Addr, c: Counters) {
         }
         if let Some(chunk) = got {
             cursor = chunk.cursor;
-            let n = if chunk.sample_rate != sample_rate {
+            let frame_count = if chunk.sample_rate != sample_rate {
                 set_error(&error, Some(format!("receiver at {} Hz: this transmitter sends {sample_rate} Hz only", chunk.sample_rate)));
                 0
             } else {
-                let mut e = error.lock().unwrap();
-                if e.as_deref().is_some_and(|m| m.starts_with("receiver at ")) {
-                    *e = None;
+                let mut error_text = error.lock().unwrap();
+                if error_text.as_deref().is_some_and(|message| message.starts_with("receiver at ")) {
+                    *error_text = None;
                 }
                 chunk.frames
             };
-            if n > 0 {
-                queue.extend(pick_frames(&chunk.payload, chunk.channels.max(1), n, spec.channel_first, nch));
+            if frame_count > 0 {
+                queue.extend(pick_frames(&chunk.payload, chunk.channels.max(1), frame_count, specification.channel_first, channel_count));
                 last_audio = Instant::now();
             }
         }
-        if queue.len() > max_queue {
+        if queue.len() > maximum_queue {
             let drop = queue.len() - preroll;
             queue.drain(..drop);
             trims.fetch_add(1, Ordering::Relaxed);
         }
         // A sending transmitter whose source gave nothing for IDLE_AFTER, with all its frames sent: it idles. No
-        // packets of silence each 1 ms; it primes again when audio comes (Ward-Beck-Audio-Tap#38).
+        // packets of silence each 1 millisecond; it primes again when audio comes (Ward-Beck-Audio-Tap#38).
         if primed && starved(queue.is_empty(), last_audio.elapsed()) {
             primed = false;
-            if let Wire::Gst(g) = &mut wire {
+            if let Wire::Gst(gstreamer) = &mut wire {
                 // GStreamer counts its stamps from its start: a new pipeline after the idle.
-                g.pipe = None;
+                gstreamer.pipe = None;
             }
-            println!("[AES67] TX {}: no audio from {} for {} s: idle until it comes", spec.id, flow_id, IDLE_AFTER.as_secs());
+            println!("[AES67] TX {}: no audio from {} for {} s: idle until it comes", specification.id, flow_id, IDLE_AFTER.as_secs());
         }
         if !primed {
             if queue.len() < preroll {
-                // No source, or a source that writes nothing (unrouted, stalled): 20 ms between looks, not 1 ms. The 4
-                // idle senders took approx. 15 % of one core (Ward-Beck-Audio-Tap#38). A source that writes fills the
-                // pre-roll at the 1 ms pace as before.
+                // No source, or a source that writes nothing (unrouted, stalled): 20 milliseconds between looks, not 1 millisecond. The 4
+                // idle senders took about 15 % of one core (Ward-Beck-Audio-Tap#38). A source that writes fills the
+                // pre-roll at the 1 millisecond pace as before.
                 std::thread::sleep(look(queue.is_empty()));
                 continue;
             }
             primed = true;
-            t0 = Instant::now();
-            k = 0;
-            ts = media_now(); // The stamp of the first send, after the pre-roll.
+            start = Instant::now();
+            packet_index = 0;
+            timestamp = media_now(); // The stamp of the first send, after the pre-roll.
         }
 
         // Send each packet that is due (this catches up after a late wake-up).
         let now = Instant::now();
-        while due(t0, k) <= now {
+        while due(start, packet_index) <= now {
             // Frame slip: a fast writer -> skip one frame; a slow writer -> repeat one frame.
-            if fill > target + band && queue.len() > frames_pp + 1 {
+            if fill > target + band && queue.len() > frames_per_packet + 1 {
                 queue.pop_front();
-            } else if fill < target - band && queue.len() >= frames_pp {
-                if let Some(f) = queue.front().cloned() {
-                    queue.push_front(f);
+            } else if fill < target - band && queue.len() >= frames_per_packet {
+                if let Some(first_frame) = queue.front().cloned() {
+                    queue.push_front(first_frame);
                 }
             }
-            let frames: Vec<Vec<f32>> = if queue.len() >= frames_pp {
-                queue.drain(..frames_pp).collect()
+            let frames: Vec<Vec<f32>> = if queue.len() >= frames_per_packet {
+                queue.drain(..frames_per_packet).collect()
             } else {
                 underruns.fetch_add(1, Ordering::Relaxed);
-                let mut f: Vec<Vec<f32>> = queue.drain(..).collect();
-                f.resize(frames_pp, vec![0.0; nch]);
-                f
+                let mut frames: Vec<Vec<f32>> = queue.drain(..).collect();
+                frames.resize(frames_per_packet, vec![0.0; channel_count]);
+                frames
             };
-            let q = Quality::from_number(quality.load(Ordering::Relaxed));
+            let packet_quality = Quality::from_number(quality.load(Ordering::Relaxed));
             match &mut wire {
-                Wire::Native(sock) => {
-                    for pkt in net.step(q, rtp_packet(seq, ts, ssrc, &frames), &impair) {
-                        if let Some(s) = sock.as_ref().filter(|_| !looped) {
-                            if let Err(e) = s.send_to(&pkt, &dest) {
-                                set_error(&error, Some(format!("send: {e}")));
+                Wire::Native(socket) => {
+                    for packet in impairment.step(packet_quality, rtp_packet(sequence_number, timestamp, ssrc, &frames), &impairments) {
+                        if let Some(socket) = socket.as_ref().filter(|_| !looped) {
+                            if let Err(send_error) = socket.send_to(&packet, &destination) {
+                                set_error(&error, Some(format!("send: {send_error}")));
                             }
                         }
                     }
                 }
-                Wire::Gst(g) => {
-                    let stream = q != Quality::Good;
-                    if g.pipe.is_some() && g.stream != stream {
-                        g.pipe = None; // GOOD <-> BAD / UGLY: the other pipeline.
-                        g.retry_at = Instant::now();
+                Wire::Gst(gstreamer) => {
+                    let stream = packet_quality != Quality::Good;
+                    if gstreamer.pipe.is_some() && gstreamer.stream != stream {
+                        gstreamer.pipe = None; // GOOD <-> BAD / UGLY: the other pipeline.
+                        gstreamer.retry_at = Instant::now();
                     }
-                    if g.pipe.is_none() && Instant::now() >= g.retry_at && !dry_run() {
-                        let p = services::GstTxParams {
-                            label: spec.id.clone(),
+                    if gstreamer.pipe.is_none() && Instant::now() >= gstreamer.retry_at && !dry_run() {
+                        let parameters = services::GstTxParams {
+                            label: specification.id.clone(),
                             group,
                             port: port(),
                             ttl: ttl(),
                             host: host_v4(),
                             sample_rate,
-                            channels: nch,
-                            frames: frames_pp,
+                            channels: channel_count,
+                            frames: frames_per_packet,
                             payload_type: PAYLOAD_TYPE,
                             ssrc,
-                            seq,
-                            timestamp: ts,
+                            seq: sequence_number,
+                            timestamp: timestamp,
                             rtp_stream: stream,
                         };
-                        match services::ipmxl().tx(&p) {
+                        match services::ipmxl().tx(&parameters) {
                             Ok(pipe) => {
-                                g.pipe = Some(pipe);
-                                g.stream = stream;
-                                let mut e = error.lock().unwrap();
-                                if e.as_deref().is_some_and(|m| m.starts_with("gst")) {
-                                    *e = None;
+                                gstreamer.pipe = Some(pipe);
+                                gstreamer.stream = stream;
+                                let mut error_text = error.lock().unwrap();
+                                if error_text.as_deref().is_some_and(|message| message.starts_with("gst")) {
+                                    *error_text = None;
                                 }
                             }
-                            Err(e) => {
-                                wbs_log::log_limited(wbs_log::Level::Warn, "AES67", &spec.id, Duration::from_secs(300), &format!("TX {}: {e}", spec.id));
-                                set_error(&error, Some(format!("gst: {e}")));
-                                g.retry_at = Instant::now() + Duration::from_secs(5);
+                            Err(pipeline_error) => {
+                                wbs_log::log_limited(wbs_log::Level::Warn, "AES67", &specification.id, Duration::from_secs(300), &format!("TX {}: {pipeline_error}", specification.id));
+                                set_error(&error, Some(format!("gst: {pipeline_error}")));
+                                gstreamer.retry_at = Instant::now() + Duration::from_secs(5);
                             }
                         }
                     }
-                    if let Some(pipe) = g.pipe.as_mut() {
+                    if let Some(pipe) = gstreamer.pipe.as_mut() {
                         let mut bytes = Vec::new();
                         if stream {
-                            for pkt in net.step(q, rtp_packet(seq, ts, ssrc, &frames), &impair) {
-                                bytes.extend_from_slice(&(pkt.len() as u16).to_be_bytes());
-                                bytes.extend_from_slice(&pkt);
+                            for packet in impairment.step(packet_quality, rtp_packet(sequence_number, timestamp, ssrc, &frames), &impairments) {
+                                bytes.extend_from_slice(&(packet.len() as u16).to_be_bytes());
+                                bytes.extend_from_slice(&packet);
                             }
                         } else {
                             bytes = linear_24_payload(&frames);
                         }
                         // A loop out that would loop writes nothing to the pipeline.
-                        let w = if looped { Ok(()) } else { pipe.stdin.as_mut().map(|w| w.write_all(&bytes)).unwrap_or(Ok(())) };
-                        if let Err(e) = w {
-                            let tail = pipe.stderr_tail.lock().map(|t| t.clone()).unwrap_or_default();
-                            set_error(&error, Some(format!("gst: pipeline ended ({e}){}", if tail.is_empty() { String::new() } else { format!(": {tail}") })));
-                            g.pipe = None;
-                            g.retry_at = Instant::now() + Duration::from_secs(1);
+                        let written = if looped { Ok(()) } else { pipe.stdin.as_mut().map(|written| written.write_all(&bytes)).unwrap_or(Ok(())) };
+                        if let Err(write_error) = written {
+                            let tail = pipe.stderr_tail.lock().map(|tail| tail.clone()).unwrap_or_default();
+                            set_error(&error, Some(format!("gst: pipeline ended ({write_error}){}", if tail.is_empty() { String::new() } else { format!(": {tail}") })));
+                            gstreamer.pipe = None;
+                            gstreamer.retry_at = Instant::now() + Duration::from_secs(1);
                         }
                     }
                 }
             }
-            seq = seq.wrapping_add(1);
-            ts = ts.wrapping_add(frames_pp as u32);
+            sequence_number = sequence_number.wrapping_add(1);
+            timestamp = timestamp.wrapping_add(frames_per_packet as u32);
             packets.fetch_add(1, Ordering::Relaxed);
             fill = 0.998 * fill + 0.002 * queue.len() as f64;
             // The status gives it as rate_ppm: how far the writer's clock is from the media clock.
             let factor = (1.0 + 0.5 * (fill - target) / target).clamp(0.9, 1.1);
             rate.store(factor.to_bits(), Ordering::Relaxed);
-            k += 1;
-            // Keep the stamps on TAI: anchor again when the system clock moved more than 10 ms away from the
+            packet_index += 1;
+            // Keep the stamps on TAI: anchor again when the system clock moved more than 10 milliseconds away from the
             // monotonic pacing clock (a step or a slew).
-            let drift = media_now().wrapping_sub(ts) as i32;
+            let drift = media_now().wrapping_sub(timestamp) as i32;
             if drift.unsigned_abs() as f64 > band {
-                ts = media_now();
-                if let Wire::Gst(g) = &mut wire {
+                timestamp = media_now();
+                if let Wire::Gst(gstreamer) = &mut wire {
                     // GStreamer counts its own stamps from the offset that it started with.
-                    if !g.stream {
-                        g.pipe = None;
+                    if !gstreamer.stream {
+                        gstreamer.pipe = None;
                     }
                 }
             }
         }
-        let wait = due(t0, k).saturating_duration_since(Instant::now());
+        let wait = due(start, packet_index).saturating_duration_since(Instant::now());
         std::thread::sleep(wait.min(Duration::from_millis(1)));
     }
 }
@@ -339,7 +339,7 @@ mod tests {
     use super::*;
 
     /// A sending transmitter idles only when its source gave nothing for IDLE_AFTER and it sent every frame it had;
-    /// a transmitter that does not send looks each 20 ms with an empty queue, each 1 ms while its pre-roll fills.
+    /// a transmitter that does not send looks each 20 milliseconds with an empty queue, each 1 millisecond while its pre-roll fills.
     /// Why: Ward-Beck-Audio-Tap#38.
     #[test]
     fn a_transmitter_with_no_audio_idles() {

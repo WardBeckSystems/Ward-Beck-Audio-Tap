@@ -44,7 +44,7 @@ pub(crate) fn ensure_sap_thread(transmitter_state: &mut State) {
     transmitter_state.sap_thread = Some(wbs_common::spawn_named("aes67-sap", || loop {
         let live: Vec<(String, u32, String)> = {
             let transmitter_state = state().lock().unwrap();
-            transmitter_state.txs
+            transmitter_state.transmitters
                 .iter()
                 .filter(|transmitter| transmitter.running.load(Ordering::Acquire))
                 .map(|transmitter| (transmitter.id().to_string(), transmitter.version, transmitter.sdp()))

@@ -70,10 +70,10 @@ pub use quality::{ImpairmentCounts, Impairment, Quality};
 pub use ravenna::{parse_rtsp_request, rtsp_reply, rtsp_response, rtsp_target, RtspRequest, RtspTarget};
 pub use sdp::{channel_lines, path_lines, refclk, sdp, SdpInformation};
 pub use sender::pick_frames;
-pub use transmitters::dyn_label;
+pub use transmitters::on_demand_label;
 pub use wire::{linear_24_payload, rtp_packet, sap_packet};
 
-use control::start_tx;
+use control::start_transmitter;
 use std::net::Ipv4Addr;
 use std::time::Duration;
 use transmitters::state;
@@ -405,11 +405,11 @@ pub fn autostart() {
         return;
     }
     let mut table = state().lock().unwrap();
-    for index in 0..table.txs.len() {
-        let id = table.txs[index].id().to_string();
-        let batch = table.txs[index].spec.group.is_some();
+    for index in 0..table.transmitters.len() {
+        let id = table.transmitters[index].id().to_string();
+        let batch = table.transmitters[index].specification.group.is_some();
         if (!batch && (wanted == "all" || wanted == "1")) || wanted.split(',').any(|item| item.trim() == id) {
-            start_tx(&mut table, index);
+            start_transmitter(&mut table, index);
         }
     }
 }
@@ -418,7 +418,7 @@ pub fn autostart() {
 mod tests {
     use super::*;
     use crate::control::wanted_on;
-    use crate::transmitters::{short_label, specs, Spec, Tx};
+    use crate::transmitters::{short_label, specifications, Specification, Transmitter};
     use serde_json::json;
     use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -499,9 +499,9 @@ mod tests {
 
     #[test]
     fn twins_mirror_every_native() {
-        let all_specifications = specs();
-        let natives: Vec<&Spec> = all_specifications.iter().filter(|specification| specification.engine == Engine::Native && specification.group.is_none() && !(0..RECEIVER_FOLD_OUTPUTS).map(receiver_fold_index).any(|index| index == specification.index)).collect(); // The RX-8 transmitters have no twins.
-        let twins: Vec<&Spec> = all_specifications.iter().filter(|specification| specification.engine == Engine::Gst).collect();
+        let all_specifications = specifications();
+        let natives: Vec<&Specification> = all_specifications.iter().filter(|specification| specification.engine == Engine::Native && specification.group.is_none() && !(0..RECEIVER_FOLD_OUTPUTS).map(receiver_fold_index).any(|index| index == specification.index)).collect(); // The RX-8 transmitters have no twins.
+        let twins: Vec<&Specification> = all_specifications.iter().filter(|specification| specification.engine == Engine::Gst).collect();
         assert_eq!(natives.len(), twins.len());
         for (native, twin) in natives.iter().zip(&twins) {
             assert_eq!(twin.index, native.index + TWIN_OFFSET);
@@ -621,8 +621,8 @@ mod tests {
 
     #[test]
     fn batch_has_its_own_groups() {
-        let all_specifications = specs();
-        let batch: Vec<&Spec> = all_specifications.iter().filter(|specification| specification.group.is_some()).collect();
+        let all_specifications = specifications();
+        let batch: Vec<&Specification> = all_specifications.iter().filter(|specification| specification.group.is_some()).collect();
         assert_eq!(batch.len(), BATCH.len());
         assert!(batch.iter().all(|specification| specification.engine == Engine::Native && specification.index >= BATCH_INDEX && specification.index < TWIN_OFFSET));
         assert_eq!(batch[0].id, "wbs-flow-batch-239-255");
@@ -633,7 +633,7 @@ mod tests {
             assert!(ours.contains(&group), "{group} in groups()");
             assert!(group.octets()[0] >= 224 && group.octets()[0] <= 239, "{group}");
             assert!(12 + specification.frames * specification.channels * 3 <= 1472, "{}", specification.id);
-            let transmitter = Tx::new((*specification).clone());
+            let transmitter = Transmitter::new((*specification).clone());
             assert_eq!(transmitter.group, group);
             assert!(transmitter.sdp().contains(&format!("c=IN IP4 {group}/")), "SDP names its own group");
         }
@@ -773,9 +773,9 @@ mod information_tests {
         assert_eq!((ltc_slot("wbs-ltc-24-utc"), ltc_slot("wbs-ltc-29df-computer"), ltc_slot("wbs-ltc-100-offset")), (Some(0), Some(7), Some(20)));
         assert!(!on_demand("wbs-flow-master-stereo") && !on_demand("wbs-flow-bit-spitter-8"));
         assert_eq!(frames_for(2, 48000), 48);
-        assert_eq!(dyn_label("Ward-Beck Master Bus (Float32 Stereo).Compressed"), "Master Bus Stereo.Compressed");
-        assert_eq!(dyn_label("Ward-Beck Master Bus (Float32 5.1)"), "Master Bus 5.1");
-        assert_eq!(dyn_label("WBS-Signal-Tap.Filtered"), "WBS-Signal-Tap.Filtered");
+        assert_eq!(on_demand_label("Ward-Beck Master Bus (Float32 Stereo).Compressed"), "Master Bus Stereo.Compressed");
+        assert_eq!(on_demand_label("Ward-Beck Master Bus (Float32 5.1)"), "Master Bus 5.1");
+        assert_eq!(on_demand_label("WBS-Signal-Tap.Filtered"), "WBS-Signal-Tap.Filtered");
         assert_eq!(frames_for(64, 48000), 6);
         assert!(64 * frames_for(64, 48000) * 3 + 12 < 1500);
     }
