@@ -29,7 +29,7 @@ impl Plugin for Multiviewer {
         }
     }
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
-        (path == "/api/mv").then(|| loads_obj(body).and_then(|d| crate::post(&d)).map(|v| json_reply(&v)))
+        (path == "/api/mv").then(|| loads_obj(body).and_then(|fields| crate::post(&fields)).map(|answer| json_reply(&answer)))
     }
 }
 
@@ -39,28 +39,28 @@ pub fn plug() {
     wbs_plugin::params::declare(params());
 }
 
-/// The IS-12 parameters: HEAD, TILE, LAYOUT, STORE / RECALL 1-8 (and which are stored), TSL ON, TSL PORT, the address.
+/// The IS-12 parameters: HEAD, TILE, LAYOUT, STORE / RECALL 1-8 (and which are stored), TSL (Television Systems Limited tally protocol) ON, TSL PORT, the address.
 ///
-/// Why: each control of the faces is an IS-12 parameter (issue #185); IS-07, Ember+, OSC and LOGIC reach them too.
+/// Why: each control of the faces is an IS-12 parameter (issue #185); IS-07, Ember+, OSC (Open Sound Control) and LOGIC reach them too.
 pub fn params() -> Vec<wbs_plugin::params::Param> {
     use wbs_plugin::params::Param;
-    const M: &str = "mv";
-    const P: &str = "/api/mv";
-    const K: &str = "/api/mv/keys";
-    let mut v = vec![
-        Param::number(M, "mv/head", "X745 · HEAD", 1.0, 4.0, "", 1.0).read(K, "/head").write(P, r#"{"head": $v}"#),
-        Param::text(M, "mv/layout", "X745 · LAYOUT").read(K, "/layout").write(P, r#"{"layout": $v}"#),
-        Param::number(M, "mv/tile", "X746 · TILE", 1.0, crate::mv::MAX_INPUTS as f64, "", 1.0).read(K, "/tile").write(P, r#"{"tile": $v}"#),
-        Param::boolean(M, "mv/tsl", "X747 · TSL ON").read(K, "/tsl").write(P, r#"{"tsl": $v}"#),
-        Param::number(M, "mv/tsl_port", "X747 · TSL PORT", 1024.0, 65534.0, "", 1.0).read(K, "/tsl_port").write(P, r#"{"tsl_port": $v}"#),
-        Param::text(M, "mv/url", "X745 · MULTIVIEWER").read(K, "/url").write(P, r#"{"url": $v}"#),
+    const MODULE: &str = "mv";
+    const POST_PATH: &str = "/api/mv";
+    const KEYS_PATH: &str = "/api/mv/keys";
+    let mut parameters = vec![
+        Param::number(MODULE, "mv/head", "X745 · HEAD", 1.0, 4.0, "", 1.0).read(KEYS_PATH, "/head").write(POST_PATH, r#"{"head": $v}"#),
+        Param::text(MODULE, "mv/layout", "X745 · LAYOUT").read(KEYS_PATH, "/layout").write(POST_PATH, r#"{"layout": $v}"#),
+        Param::number(MODULE, "mv/tile", "X746 · TILE", 1.0, crate::multiviewer::MAXIMUM_INPUTS as f64, "", 1.0).read(KEYS_PATH, "/tile").write(POST_PATH, r#"{"tile": $v}"#),
+        Param::boolean(MODULE, "mv/tsl", "X747 · TSL ON").read(KEYS_PATH, "/tsl").write(POST_PATH, r#"{"tsl": $v}"#),
+        Param::number(MODULE, "mv/tsl_port", "X747 · TSL PORT", 1024.0, 65534.0, "", 1.0).read(KEYS_PATH, "/tsl_port").write(POST_PATH, r#"{"tsl_port": $v}"#),
+        Param::text(MODULE, "mv/url", "X745 · MULTIVIEWER").read(KEYS_PATH, "/url").write(POST_PATH, r#"{"url": $v}"#),
     ];
-    for n in 1..=crate::MEMORIES {
-        v.push(Param::boolean(M, format!("mv/memory/{n}/stored"), format!("X745 · MEMORY {n} · STORED")).read(K, format!("/memories/{}", n - 1)));
-        v.push(Param::action(M, format!("mv/memory/{n}/store"), format!("X745 · MEMORY {n} · STORE")).write(P, format!(r#"{{"store": {n}}}"#)));
-        v.push(Param::action(M, format!("mv/memory/{n}/recall"), format!("X745 · MEMORY {n} · RECALL")).write(P, format!(r#"{{"recall": {n}}}"#)));
+    for memory in 1..=crate::MEMORIES {
+        parameters.push(Param::boolean(MODULE, format!("mv/memory/{memory}/stored"), format!("X745 · MEMORY {memory} · STORED")).read(KEYS_PATH, format!("/memories/{}", memory - 1)));
+        parameters.push(Param::action(MODULE, format!("mv/memory/{memory}/store"), format!("X745 · MEMORY {memory} · STORE")).write(POST_PATH, format!(r#"{{"store": {memory}}}"#)));
+        parameters.push(Param::action(MODULE, format!("mv/memory/{memory}/recall"), format!("X745 · MEMORY {memory} · RECALL")).write(POST_PATH, format!(r#"{{"recall": {memory}}}"#)));
     }
-    v
+    parameters
 }
 
 #[cfg(test)]
@@ -70,15 +70,15 @@ mod tests {
     /// Each parameter's read pointer finds a key in GET /api/mv/keys, and the endpoints are catalogued.
     #[test]
     fn every_parameter_reads_a_key() {
-        let k = crate::keys();
-        for p in super::params() {
-            if let Some((path, ptr)) = &p.get {
+        let keys = crate::keys();
+        for parameter in super::params() {
+            if let Some((path, pointer)) = &parameter.get {
                 assert_eq!(path, "/api/mv/keys");
-                assert!(k.pointer(ptr).is_some(), "{} reads nothing at {ptr}", p.path);
+                assert!(keys.pointer(pointer).is_some(), "{} reads nothing at {pointer}", parameter.path);
             }
         }
-        let e: Vec<String> = super::Multiviewer.endpoints().into_iter().map(|e| e.path).collect();
-        assert!(e.iter().any(|x| x == "/api/mv") && e.iter().any(|x| x == "/api/mv/keys"), "{e:?}");
+        let endpoint_paths: Vec<String> = super::Multiviewer.endpoints().into_iter().map(|endpoint| endpoint.path).collect();
+        assert!(endpoint_paths.iter().any(|endpoint_path| endpoint_path == "/api/mv") && endpoint_paths.iter().any(|endpoint_path| endpoint_path == "/api/mv/keys"), "{endpoint_paths:?}");
         assert_eq!(super::Multiviewer.devices().len(), 3);
     }
 }
