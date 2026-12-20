@@ -5,8 +5,8 @@
 //! Why: every new flow id (a stream, a bucket, a placement) left its ring in /dev/shm for good: 1.5 GB in 404 flows on
 //! 2026-12-18, 67 of them untouched for more than 10 h, from runs before.
 //!
-//! The rules, for each Ward-Beck flow folder (ring.header / ring.data / flow_def.json) under the shm base:
-//! - Touched: the newest of the writer's TAI stamp in ring.header (bytes 24 … 31, written at every commit) and the
+//! The rules, for each Ward-Beck flow folder (ring.header / ring.data / flow_def.json) under the shared memory base:
+//! - Touched: the newest of the writer's TAI (International Atomic Time) stamp in ring.header (bytes 24 … 31, written at every commit) and the
 //!   files' change times. The file times alone are not enough: a write through a map does not change them on tmpfs.
 //! - Held, by a writer: the process named in flow_def.json (`writer`, claim.rs) still runs, also when it writes
 //!   nothing (an unrouted output, a sleeping Tap).

@@ -7,7 +7,7 @@
 
 use super::*;
 
-/// Gives a new empty shm base for one test. Why: the tests must not touch /dev/shm/mxl of the live Tap.
+/// Gives a new empty shared memory base for one test. Why: the tests must not touch /dev/shm/mxl of the live Tap.
 fn base(name: &str) -> String {
     let d = std::env::temp_dir().join(format!("wbs-mxl-drop-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&d);
@@ -97,7 +97,7 @@ fn writers_that_make_one_flow_at_once_never_fault() {
                 go.wait();
                 for _ in 0..300 {
                     let m = f.initialise_files().expect("the files");
-                    // SAFETY: the writer's own map of ch × 2400 Float32 (initialise_files maps that size).
+                    // SAFETY: the writer's own map of channel count × 2400 Float32 (initialise_files maps that size).
                     unsafe { std::ptr::write_bytes(m.data_writer, 0x3f, ch * 2400 * 4) };
                 }
             })

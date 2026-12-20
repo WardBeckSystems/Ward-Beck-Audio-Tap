@@ -9,7 +9,7 @@
 //! - `birth()` from any other caller.
 //!
 //! The house timecode (wbs-ltc-*) is born at once, and with `WBS_RINGS_EAGER=1` every flow is born at once (for
-//! external MXL readers that expect all flows on disk from the start).
+//! external MXL (Media eXchange Layer) readers that expect all flows on disk from the start).
 //!
 //! Why a separate file: when a flow gets its files is one job. The files and the writers are in flow.rs.
 //! Users: flow.rs (`MxlFlow::new`, the read and write paths), apps/mxl (the routes that name a flow).
@@ -42,7 +42,7 @@ pub fn rings_eager() -> bool {
 /// the rings are born on want across the processes, and no process makes all rings at start.
 pub fn rings_listed() -> bool {
     static LISTED: OnceLock<bool> = OnceLock::new();
-    *LISTED.get_or_init(|| std::env::var("WBS_RINGS_LISTED").is_ok_and(|v| v.trim() == "1"))
+    *LISTED.get_or_init(|| std::env::var("WBS_RINGS_LISTED").is_ok_and(|value| value.trim() == "1"))
 }
 
 /// The hook that asks the process that writes `flow_id` to give it its ring now. Why: the host of a split Tap gives it.
@@ -51,8 +51,8 @@ pub type RemoteBirth = fn(flow_id: &str);
 static REMOTE_BIRTH: OnceLock<RemoteBirth> = OnceLock::new();
 
 /// Gives the hook that asks another process for the ring of a flow (one time, by the host). Why: see `RemoteBirth`.
-pub fn provide_remote_birth(f: RemoteBirth) {
-    let _ = REMOTE_BIRTH.set(f);
+pub fn provide_remote_birth(hook: RemoteBirth) {
+    let _ = REMOTE_BIRTH.set(hook);
 }
 
 thread_local! {
@@ -62,13 +62,13 @@ thread_local! {
 
 /// Runs `look`, which finds flows only for their facts (label, channels, rate): no flow is asked for its ring.
 ///
-/// Why: a list of all flows (the NMOS node, the AES67 transmitters, DISCOVERY) asked each flow for its ring, so every
+/// Why: a list of all flows (the NMOS (Networked Media Open Specifications) node, the AES67 transmitters, DISCOVERY) asked each flow for its ring, so every
 /// ring was made at the start and every place ran its worker, with nobody listening (Ward-Beck-Audio-Tap#38).
-pub fn facts_only<T>(look: impl FnOnce() -> T) -> T {
+pub fn facts_only<Answer>(look: impl FnOnce() -> Answer) -> Answer {
     let was = FACTS.replace(true);
-    let t = look();
+    let answer = look();
     FACTS.set(was);
-    t
+    answer
 }
 
 /// Asks the writer of the unborn flow `flow_id` (in another process) for its ring, at most one time each 2 s for each
@@ -80,29 +80,29 @@ pub fn want_remote(flow_id: &str) {
     if FACTS.get() {
         return;
     }
-    let Some(f) = REMOTE_BIRTH.get().copied() else { return };
+    let Some(hook) = REMOTE_BIRTH.get().copied() else { return };
     static ASKED: Mutex<Option<std::collections::HashMap<String, std::time::Instant>>> = Mutex::new(None);
     {
-        let mut a = ASKED.lock().unwrap_or_else(|e| e.into_inner());
-        let m = a.get_or_insert_with(Default::default);
-        if m.get(flow_id).is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(2)) {
+        let mut asked = ASKED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let asked_at = asked.get_or_insert_with(Default::default);
+        if asked_at.get(flow_id).is_some_and(|asked_time| asked_time.elapsed() < std::time::Duration::from_secs(2)) {
             return;
         }
-        if m.len() > 4096 {
-            m.clear();
+        if asked_at.len() > 4096 {
+            asked_at.clear();
         }
-        m.insert(flow_id.to_string(), std::time::Instant::now());
+        asked_at.insert(flow_id.to_string(), std::time::Instant::now());
     }
     let id = flow_id.to_string();
-    let _ = std::thread::Builder::new().name("mxl-want".into()).spawn(move || f(&id));
+    let _ = std::thread::Builder::new().name("mxl-want".into()).spawn(move || hook(&id));
 }
 
 /// Gives the flow `flow_id` of this process its ring, when this process writes it (a registered flow). Gives true
 /// when it does. Why: the host answers the want of another process (`/__rack/birth`) with it.
 pub fn birth_local(flow_id: &str) -> bool {
-    match registered_flows().into_iter().find(|f| f.flow_id == flow_id).or_else(|| engine().flow(flow_id)) {
-        Some(f) => {
-            f.birth();
+    match registered_flows().into_iter().find(|flow| flow.flow_id == flow_id).or_else(|| engine().flow(flow_id)) {
+        Some(flow) => {
+            flow.birth();
             true
         }
         None => false,
@@ -116,11 +116,11 @@ impl MxlFlow {
         if !rings_listed() {
             return;
         }
-        let mut def = self.flow_def();
-        claim::claim(&mut def);
-        def["unborn"] = Value::Bool(true);
+        let mut definition = self.flow_def();
+        claim::claim(&mut definition);
+        definition["unborn"] = Value::Bool(true);
         if fs::create_dir_all(&self.flow_dir).is_ok() {
-            let _ = write_json_file(Path::new(&self.definition_path), &def);
+            let _ = write_json_file(Path::new(&self.definition_path), &definition);
         }
     }
 
@@ -145,9 +145,9 @@ impl MxlFlow {
             return;
         }
         *maps = match self.initialise_files() {
-            Ok(m) => m,
-            Err(e) => {
-                eprintln!("[MXL] {}: shared memory unavailable ({}); using private memory", self.flow_dir, e);
+            Ok(maps) => maps,
+            Err(error) => {
+                eprintln!("[MXL] {}: shared memory unavailable ({}); using private memory", self.flow_dir, error);
                 Maps::anonymous(self.data_size)
             }
         };
@@ -158,7 +158,7 @@ impl MxlFlow {
 
     /// Gives true when the flow is born at once: the house timecode, or every flow with `rings_eager()`.
     ///
-    /// Why: TC100 UTC is always on and every recording carries it, so its ring must always exist.
+    /// Why: TC100 UTC (Coordinated Universal Time) is always on and every recording carries it, so its ring must always exist.
     pub(crate) fn born_at_start(&self) -> bool {
         self.flow_id.starts_with("wbs-ltc") || rings_eager()
     }
@@ -170,8 +170,8 @@ impl MxlFlow {
     /// readers must see only the flows that are born. Maps of these files that are still alive keep their own
     /// (unlinked) files, so they never fault.
     pub(crate) fn remove_stale_files(&self) {
-        for p in [&self.data_path, &self.header_path, &self.definition_path] {
-            let _ = fs::remove_file(p);
+        for path in [&self.data_path, &self.header_path, &self.definition_path] {
+            let _ = fs::remove_file(path);
         }
         sweep::remove_new_data(std::path::Path::new(&self.flow_dir));
         let _ = fs::remove_dir(&self.flow_dir);
@@ -182,33 +182,33 @@ impl MxlFlow {
 mod tests {
     use super::*;
 
-    /// Gives a new empty shm base for one test. Why: the tests must not touch /dev/shm/mxl of the live Tap.
+    /// Gives a new empty shared memory base for one test. Why: the tests must not touch /dev/shm/mxl of the live Tap.
     fn base(name: &str) -> String {
-        let d = std::env::temp_dir().join(format!("wbs-mxl-birth-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&d);
-        d.to_string_lossy().into_owned()
+        let folder = std::env::temp_dir().join(format!("wbs-mxl-birth-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        folder.to_string_lossy().into_owned()
     }
 
     #[test]
     fn no_files_until_birth_and_writes_before_birth_are_dropped() {
-        let b = base("want");
-        let f = MxlFlow::new(&b, "dom", "wbs-flow-test", "TEST", 48000, 2, 4800, 256, "generator");
-        assert!(!f.is_born());
-        assert!(!Path::new(&f.data_path).exists() && !Path::new(&f.definition_path).exists(), "no files before birth");
+        let base = base("want");
+        let flow = MxlFlow::new(&base, "dom", "wbs-flow-test", "TEST", 48000, 2, 4800, 256, "generator");
+        assert!(!flow.is_born());
+        assert!(!Path::new(&flow.data_path).exists() && !Path::new(&flow.definition_path).exists(), "no files before birth");
         // Unborn: the head moves (readers see audio come), the samples are dropped.
-        f.set_clock_locked(false);
-        write_planar(&f, &[vec![0.5; 100], vec![-0.5; 100]]);
-        assert_eq!(f.write_head(), 100);
-        assert_eq!(f.header().channel_count, 2, "the private header shows the format");
-        assert!(f.read_planar(0, 100).iter().all(|c| c.iter().all(|&v| v == 0.0)), "writes before birth are dropped");
+        flow.set_clock_locked(false);
+        write_planar(&flow, &[vec![0.5; 100], vec![-0.5; 100]]);
+        assert_eq!(flow.write_head(), 100);
+        assert_eq!(flow.header().channel_count, 2, "the private header shows the format");
+        assert!(flow.read_planar(0, 100).iter().all(|channel| channel.iter().all(|&sample| sample == 0.0)), "writes before birth are dropped");
         // The read was a want: the flow is born, with its files.
-        assert!(f.is_born());
-        assert!(Path::new(&f.data_path).exists() && Path::new(&f.definition_path).exists());
-        assert_eq!(fs::metadata(&f.data_path).unwrap().len(), 2 * 4800 * 4);
-        write_planar(&f, &[vec![0.25; 50], vec![-0.25; 50]]);
-        let p = f.read_planar(100, 50);
-        assert!(p[0].iter().all(|&v| v == 0.25) && p[1].iter().all(|&v| v == -0.25), "writes after birth stay");
-        let _ = fs::remove_dir_all(&b);
+        assert!(flow.is_born());
+        assert!(Path::new(&flow.data_path).exists() && Path::new(&flow.definition_path).exists());
+        assert_eq!(fs::metadata(&flow.data_path).unwrap().len(), 2 * 4800 * 4);
+        write_planar(&flow, &[vec![0.25; 50], vec![-0.25; 50]]);
+        let planar = flow.read_planar(100, 50);
+        assert!(planar[0].iter().all(|&sample| sample == 0.25) && planar[1].iter().all(|&sample| sample == -0.25), "writes after birth stay");
+        let _ = fs::remove_dir_all(&base);
     }
 
     /// A look for the facts asks no writer for a ring; a reader's look does. Why: Ward-Beck-Audio-Tap#38.
@@ -218,8 +218,8 @@ mod tests {
         provide_remote_birth(|id| ASKED.lock().unwrap().push(id.to_string()));
         assert_eq!(facts_only(|| { want_remote("wbs-facts"); 7 }), 7);
         want_remote("wbs-read");
-        let t = std::time::Instant::now();
-        while ASKED.lock().unwrap().is_empty() && t.elapsed().as_secs() < 5 {
+        let start = std::time::Instant::now();
+        while ASKED.lock().unwrap().is_empty() && start.elapsed().as_secs() < 5 {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         assert_eq!(*ASKED.lock().unwrap(), ["wbs-read"]);
@@ -227,21 +227,21 @@ mod tests {
 
     #[test]
     fn an_unborn_flow_deletes_the_last_runs_files() {
-        let b = base("stale");
-        let old = MxlFlow::new(&b, "dom", "wbs-flow-old", "OLD", 48000, 1, 480, 256, "generator");
+        let base = base("stale");
+        let old = MxlFlow::new(&base, "dom", "wbs-flow-old", "OLD", 48000, 1, 480, 256, "generator");
         old.birth();
         assert!(Path::new(&old.data_path).exists());
         drop(old);
-        let f = MxlFlow::new(&b, "dom", "wbs-flow-old", "OLD", 48000, 1, 480, 256, "generator");
-        assert!(!Path::new(&f.data_path).exists() && !Path::new(&f.flow_dir).exists(), "the last run's ring is gone");
-        let _ = fs::remove_dir_all(&b);
+        let flow = MxlFlow::new(&base, "dom", "wbs-flow-old", "OLD", 48000, 1, 480, 256, "generator");
+        assert!(!Path::new(&flow.data_path).exists() && !Path::new(&flow.flow_dir).exists(), "the last run's ring is gone");
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]
     fn the_house_timecode_is_born_at_once() {
-        let b = base("ltc");
-        let f = MxlFlow::new(&b, "dom", "wbs-ltc-test", "LTC", 48000, 1, 480, 256, "generator");
-        assert!(f.is_born() && Path::new(&f.data_path).exists());
-        let _ = fs::remove_dir_all(&b);
+        let base = base("ltc");
+        let flow = MxlFlow::new(&base, "dom", "wbs-ltc-test", "LTC", 48000, 1, 480, 256, "generator");
+        assert!(flow.is_born() && Path::new(&flow.data_path).exists());
+        let _ = fs::remove_dir_all(&base);
     }
 }

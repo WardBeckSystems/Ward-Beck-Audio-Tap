@@ -1,5 +1,5 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The helpers that copy the numbers and the files of the Python engine: rounding, min and max, dBFS, JSON values,
+//! The helpers that copy the numbers and the files of the Python engine: rounding, minimum and maximum, dBFS, JSON (JavaScript Object Notation) values,
 //! and small file functions.
 //!
 //! Why a separate file: the engine was ported from Python. These helpers make the Rust answers the same as the
@@ -8,12 +8,12 @@
 
 use super::*;
 
-/// Gives a flow's age as the pages show it: whole seconds below 90 s, minutes below 90 min, hours below 48 h, then
+/// Gives a flow's age as the pages show it: whole seconds below 90 s, minutes below 90 minimum, hours below 48 h, then
 /// days.
 ///
 /// Why: the answer must change at most one time each minute, not at each tick. The stream (/api/stream/flow) sends
-/// an answer only when it changed. An age in 0.1 s steps made /api/mxl and /api/status (430 kB) new ten times each
-/// second (2026-12-11 HAR: 436 MB in 63 s).
+/// an answer only when it changed. An age in 0.1 s steps made /api/mxl and /api/status (430 kilobytes) new ten times each
+/// second (2026-12-11 HAR (HTTP (HyperText Transfer Protocol) Archive): 436 MB in 63 s).
 pub fn shown_age(s: f64) -> f64 {
     let unit = if s < 90.0 { 1.0 } else if s < 5400.0 { 60.0 } else if s < 172800.0 { 3600.0 } else { 86400.0 };
     (s / unit).floor() * unit
@@ -24,7 +24,7 @@ pub fn shown_age(s: f64) -> f64 {
 /// It formats into a buffer on the stack and parses that back, so it does not allocate. Only a number whose text is
 /// longer than the buffer (|x| above about 1e300 with many places) goes through a `String`.
 ///
-/// Why: the bins and the API values must be the same as the values of the Python engine. Why no allocation: every
+/// Why: the bins and the API (Application Programming Interface) values must be the same as the values of the Python engine. Why no allocation: every
 /// ring write rounds four bins with it, on the audio threads (docs/ELASTIC-DSP.md R4, Tap #17).
 pub fn py_round(x: f64, n: usize) -> f64 {
     use std::io::Write;
@@ -40,31 +40,31 @@ pub fn py_round(x: f64, n: usize) -> f64 {
     std::str::from_utf8(&buf[..used]).ok().and_then(|t| t.parse().ok()).unwrap_or(x)
 }
 
-/// Gives the minimum like Python min(a, b): gives a, except when b < a. Why: the NaN cases are then the same as in Python.
+/// Gives the minimum like Python `min(a, b)`: gives a, except when b < a. Why: the NaN cases are then the same as in Python.
 #[doc(hidden)]
 pub fn py_min(a: f64, b: f64) -> f64 {
     if b < a { b } else { a }
 }
 
-/// Gives the maximum like Python max(a, b): gives a, except when b > a. Why: the NaN cases are then the same as in Python.
+/// Gives the maximum like Python `max(a, b)`: gives a, except when b > a. Why: the NaN cases are then the same as in Python.
 #[doc(hidden)]
 pub fn py_max(a: f64, b: f64) -> f64 {
     if b > a { b } else { a }
 }
 
-/// Gives the minimum of a slice like Python min(s). The slice must not be empty. Why: the waveform bins use it.
+/// Gives the minimum of a slice like Python `min(s)`. The slice must not be empty. Why: the waveform bins use it.
 #[doc(hidden)]
 pub fn seq_min(s: &[f64]) -> f64 {
     s.iter().skip(1).fold(s[0], |a, &b| py_min(a, b))
 }
 
-/// Gives the maximum of a slice like Python max(s). The slice must not be empty. Why: the waveform bins use it.
+/// Gives the maximum of a slice like Python `max(s)`. The slice must not be empty. Why: the waveform bins use it.
 #[doc(hidden)]
 pub fn seq_max(s: &[f64]) -> f64 {
     s.iter().skip(1).fold(s[0], |a, &b| py_max(a, b))
 }
 
-/// Changes a linear amplitude to dBFS, rounded to 0.01 dB. Gives −120 at 1e-6 and below.
+/// Changes a linear amplitude to dBFS, rounded to 0.01 decibels. Gives −120 at 1e-6 and below.
 ///
 /// Why: the meters of the API show dBFS, the same as the Python lambda in ring_snapshot / get_flow_levels.
 #[doc(hidden)]

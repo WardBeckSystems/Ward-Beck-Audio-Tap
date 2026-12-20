@@ -1,11 +1,11 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The MXL ring library (crate wbs-mxl, a shell library in utils/mxl): the EBU DMF / MXL shared-memory ring format
+//! The MXL (Media eXchange Layer) ring library (crate wbs-mxl, a shell library in utils/mxl): the EBU (European Broadcasting Union) DMF (Dynamic Media Facility (EBU)) / MXL shared-memory ring format
 //! and its writer.
 //!
 //! The format:
-//! - Domains and flows are folders under util::shm_base(): `<domain>/<flow>/`.
+//! - Domains and flows are folders under utility::shm_base(): `<domain>/<flow>/`.
 //! - Each flow has a 64-byte "MXL1" header (ring.header) and planar Float32 channels (ring.data).
-//! - The write head is indexed to TAI.
+//! - The write head is indexed to TAI (International Atomic Time).
 //!
 //! Why: every application and module that writes or reads a flow uses this crate. None of them uses the MXL
 //! application (apps/mxl: the engine and its /api/mxl routes). The rule is "plugins depend only on the shell and the
@@ -14,10 +14,10 @@
 //! This file holds the constants of the format. Other files:
 //! - flow.rs: `MxlFlow`, one flow that this Tap writes: its files, its maps, its writers and readers.
 //! - birth.rs: rings on want: a flow gets its files at its first want (`birth`), not when it is made.
-//! - view.rs: what the API shows of a flow: the waveform bins, the meters, the ring snapshot, the sample slices.
-//! - clocked.rs: `ClockedWriter`, a running cursor on the TAI media clock for the receivers (AES67, NDI), with slips.
+//! - view.rs: what the API (Application Programming Interface) shows of a flow: the waveform bins, the meters, the ring snapshot, the sample slices.
+//! - clocked.rs: `ClockedWriter`, a running cursor on the TAI media clock for the receivers (AES67, NDI (Network Device Interface)), with slips.
 //! - multichannel.rs: the planar writer and the ring snapshot for channels 3 and up.
-//! - ext.rs: `ExtFlow`, a flow that another writer owns.
+//! - external_flow.rs: `ExtFlow`, a flow that another writer owns.
 //! - ringmap.rs: `RingMap`, a reader's own map of a ring of another process, read at the live edge (Tap #82).
 //! - home.rs: the home domain (`engine()`), the flow finder (`Locate`) and the registered flows.
 //! - header.rs: the 64-byte ring header and the 2064-byte MXL data header.
@@ -30,7 +30,7 @@
 mod birth;
 mod claim;
 mod clocked;
-mod ext;
+mod external_flow;
 mod flow;
 mod header;
 mod helpers;
@@ -45,7 +45,7 @@ mod dropout_tests;
 mod wake;
 pub use birth::*;
 pub use clocked::*;
-pub use ext::*;
+pub use external_flow::*;
 pub use flow::*;
 pub use header::*;
 pub use helpers::*;
@@ -68,7 +68,7 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use wbs_common::{self as util};
 
-/// ASCII 'MXL1'. Why: the first 4 bytes of each ring.header; a reader checks them.
+/// ASCII (American Standard Code for Information Interchange) 'MXL1'. Why: the first 4 bytes of each ring.header; a reader checks them.
 pub const HEADER_MAGIC: u32 = 0x4D58_4C31;
 /// The size of the ring header: exactly 64 bytes, aligned (struct `<IIIIQQIIIIII8s`). Why: the readers map this size.
 pub const HEADER_SIZE: usize = 64;
@@ -77,7 +77,7 @@ pub use wbs_common::{current_tai_ns, TAI_OFFSET_SEC};
 pub const NUM_BINS: usize = 720;
 /// The folder of the Ward-Beck Test Signals domain. Why: the generators write their flows into it.
 pub const WBS_TEST_SIGNALS_DOMAIN_DIR: &str = "domain-wbs-test-signals";
-/// The first digits of each Ward-Beck Test Signal UUID. Why: `wbs_uuid` starts each UUID with it.
+/// The first digits of each Ward-Beck Test Signal UUID (Universally Unique Identifier). Why: `wbs_uuid` starts each UUID with it.
 pub const WBS_UUID_PREFIX: &str = "25030";
 /// The label of the Ward-Beck Test Signals domain. Why: the pages show it.
 pub const WBS_TEST_SIGNALS_DOMAIN_LABEL: &str = "Ward-Beck Test Signals";

@@ -7,8 +7,8 @@
 //!
 //! The rules:
 //! - Free: no flow_def.json, no `writer` in it (an older Tap), or a writer that ended. The kernel's start time goes with
-//!   the PID, so a crashed writer's flow is free at once, also when another program has its PID now.
-//! - Free: the same Tap. In a Tap split in processes (docs/PROCESSES.md) the supervisor gives its PID to each child
+//!   the process id, so a crashed writer's flow is free at once, also when another program has its process id now.
+//! - Free: the same Tap. In a Tap split in processes (docs/PROCESSES.md) the supervisor gives its process id to each child
 //!   (WBS_RACK_PARENT). A rolling upgrade starts the new process before it stops the old one, and the new one takes the
 //!   flows. A child whose supervisor ended is on its way out: its flows are free too.
 //! - Else the flow is refused: it stays unborn (it writes no file, its audio is dropped), the log names the owner, and
@@ -20,8 +20,8 @@
 
 use super::*;
 
-/// A process that writes flows: its PID, its start time (clock ticks after the boot) and the PID of its Tap (the
-/// supervisor, or itself). Why: the PID alone can belong to another program later.
+/// A process that writes flows: its process id, its start time (clock ticks after the boot) and the process id of its Tap (the
+/// supervisor, or itself). Why: the process id alone can belong to another program later.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Writer {
     pub pid: u32,
@@ -89,7 +89,7 @@ pub(crate) fn writer_runs(def_path: &Path) -> bool {
 const ASK_AGAIN_NS: u64 = 1_000_000_000;
 
 impl MxlFlow {
-    /// Tells if this flow may have its files now; a refusal is logged one time with the owner's PID, and the next
+    /// Tells if this flow may have its files now; a refusal is logged one time with the owner's process id, and the next
     /// question reads the file again only after a second. Why: `birth` and `new` call it before they touch a file.
     pub(crate) fn may_have_files(&self) -> bool {
         let (next, now) = (self.refused_until.load(Ordering::Relaxed), current_tai_ns());

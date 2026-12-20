@@ -1,8 +1,8 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The clocked writer: a running cursor on the TAI media clock, for a writer whose audio comes from a network.
+//! The clocked writer: a running cursor on the TAI (International Atomic Time) media clock, for a writer whose audio comes from a network.
 //!
 //! Why a separate file: the rule "write at a running cursor, never more than `HOLD_MS` from now" is one
-//! job. The AES67 receivers (apps/receivers publish.rs) and the NDI receivers (NDI.WBSps.ca rx.rs) use this one
+//! job. The AES67 receivers (apps/receivers publish.rs) and the NDI (Network Device Interface) receivers (NDI.WBSps.ca rx.rs) use this one
 //! copy of the rule (NDI.WBSps.ca#2).
 
 use crate::{write_planar_at, MxlFlow};
@@ -25,22 +25,22 @@ pub struct ClockedWriter {
     since_slew: u64,
 }
 
-/// The most that the cursor may be from "now" before it goes back to "now", in ms. It must stay under the flow's own
-/// limit (`CLOCK_SLIP_MAXIMUM_SECONDS`, 50 ms).
+/// The most that the cursor may be from "now" before it goes back to "now", in milliseconds. It must stay under the flow's own
+/// limit (`CLOCK_SLIP_MAXIMUM_SECONDS`, 50 milliseconds).
 ///
-/// Why: with 100 ms here and 50 ms in `clock_head`, a cursor 50 … 100 ms off was put back on the clock by the flow at
+/// Why: with 100 milliseconds here and 50 milliseconds in `clock_head`, a cursor 50 … 100 milliseconds off was put back on the clock by the flow at
 /// each packet, then the next packets went back to the cursor: the head of each receiver flow went back and forth.
 /// 11.4 million clock corrections on wbs-network-ams81 in 13 h, and 598 jumps of the intercom in 8 h (Tap #62).
 pub const HOLD_MS: u64 = 40;
 
-/// A burst writer further than this from "now" (in ms) drops or repeats one sample each `SLEW_EVERY_MS`.
+/// A burst writer further than this from "now" (in milliseconds) drops or repeats one sample each `SLEW_EVERY_MS`.
 ///
 /// Why: the sender's clock is not this computer's clock; a cursor that follows the sender drifts away from "now"
-/// (24 ppm measured on the desk receiver, Tap #62). One sample in 10 ms (0.2 %) cannot be heard, and it keeps the
+/// (24 ppm measured on the desk receiver, Tap #62). One sample in 10 milliseconds (0.2 %) cannot be heard, and it keeps the
 /// cursor near the clock, so that it never needs a jump.
 pub const SLEW_FROM_MS: u64 = 10;
 
-/// The shortest time between two slews of a burst writer, in ms of audio. Why: see `SLEW_FROM_MS`.
+/// The shortest time between two slews of a burst writer, in milliseconds of audio. Why: see `SLEW_FROM_MS`.
 pub const SLEW_EVERY_MS: u64 = 10;
 
 /// What a burst writer does with one packet (`ClockedWriter::burst`).
@@ -54,7 +54,7 @@ pub enum Burst {
     Drop,
 }
 
-/// Gives "now" on the TAI media clock at `rate` Hz, in samples since the epoch.
+/// Gives "now" on the TAI media clock at `rate` hertz, in samples since the epoch.
 ///
 /// Why: the cursor and the flow's head use the same clock, so that a reader finds the samples at their time.
 pub fn media_now(rate: u32) -> u64 {
@@ -84,8 +84,8 @@ impl ClockedWriter {
     /// and the flow never sets the head back either (`HOLD_MS` < `CLOCK_SLIP_MAXIMUM_SECONDS`).
     ///
     /// Why: a mixer mixes the frames that its clock input gives, and an input that came in a burst (a writer that
-    /// rests 20 ms on silence) put the head of the faders' AUX outputs more than 50 ms ahead: the flow set it back to
-    /// the clock, 9 … 20 ms behind where it was, and each intercom reader held (Tap #62). The rest of the burst waits
+    /// rests 20 milliseconds on silence) put the head of the faders' auxiliary outputs more than 50 milliseconds ahead: the flow set it back to
+    /// the clock, 9 … 20 milliseconds behind where it was, and each intercom reader held (Tap #62). The rest of the burst waits
     /// in the input for the next block.
     pub fn room(&self, now: u64, rate: u32) -> usize {
         if self.cursor == 0 {
@@ -206,7 +206,7 @@ mod tests {
         assert_eq!(w.slips, 0);
     }
 
-    /// Why: after a 200 ms gap the cursor is 200 ms in the past; it goes back to "now" one time.
+    /// Why: after a 200 milliseconds gap the cursor is 200 milliseconds in the past; it goes back to "now" one time.
     #[test]
     fn gap_reanchors_once() {
         let rate = 48000;
@@ -218,7 +218,7 @@ mod tests {
         assert_eq!(w.slips, 1);
     }
 
-    /// Why: a paced writer that asks each 5 ms writes exactly the samples of 5 ms, and a stall of 200 ms is one slip.
+    /// Why: a paced writer that asks each 5 milliseconds writes exactly the samples of 5 milliseconds, and a stall of 200 milliseconds is one slip.
     #[test]
     fn due_paces_and_slips() {
         let rate = 48000;
@@ -254,7 +254,7 @@ mod tests {
         let mut w = ClockedWriter::default();
         let now = 10_000_000_000u64;
         let mut last = 0;
-        // 10 minutes of 1 ms packets, each 48.048 samples of the sender come in 48 of ours.
+        // 10 minutes of 1 milliseconds packets, each 48.048 samples of the sender come in 48 of ours.
         let mut t = 0.0f64;
         for _ in 0..600_000 {
             t += 48.0 / 1.001;
@@ -271,7 +271,7 @@ mod tests {
 
     /// Why: after a stall of this computer, the backlog of packets comes at once. The first one late goes to "now";
     /// the rest, more than `HOLD_MS` ahead, are dropped: the head never goes back (Tap #62, before: it went back to the
-    /// clock at each packet 50 … 100 ms ahead).
+    /// clock at each packet 50 … 100 milliseconds ahead).
     #[test]
     fn a_backlog_after_a_stall_is_dropped_not_set_back() {
         let rate = 48_000;
@@ -282,7 +282,7 @@ mod tests {
             now += 48;
             ends.extend(end(w.burst(now, 48, rate), 48));
         }
-        // 150 ms stall: 150 packets wait in the socket, then all come in the same ms.
+        // 150 milliseconds stall: 150 packets wait in the socket, then all come in the same milliseconds.
         now += 150 * 48;
         for _ in 0..150 {
             ends.extend(end(w.burst(now, 48, rate), 48));
@@ -298,7 +298,7 @@ mod tests {
     }
 
     /// Why: a mixer that writes no more than `room` never puts its cursor back, whatever bursts its input gives
-    /// (Tap #62: the faders' AUX outputs went back 9 … 20 ms each time a burst put them more than 50 ms ahead).
+    /// (Tap #62: the faders' auxiliary outputs went back 9 … 20 milliseconds each time a burst put them more than 50 milliseconds ahead).
     #[test]
     fn room_keeps_a_bursty_mixer_from_going_back() {
         let rate = 48_000;
@@ -306,8 +306,8 @@ mod tests {
         assert_eq!(w.room(1_000_000, rate), usize::MAX, "no limit before the first block");
         let mut now = 10_000_000_000u64;
         let (mut have, mut given, mut taken, mut end) = (0usize, 0usize, 0usize, None::<u64>);
-        // Each 20 ms a block. First the input gives 960 frames each time; then it gives the frames of 100 ms at once,
-        // at the start of the 100 ms (an input that rests on silence and runs ahead of the clock).
+        // Each 20 milliseconds a block. First the input gives 960 frames each time; then it gives the frames of 100 milliseconds at once,
+        // at the start of the 100 milliseconds (an input that rests on silence and runs ahead of the clock).
         for i in 0..5000u64 {
             now += 960;
             let got = if i < 100 { 960 } else if i % 5 == 0 { 4800 } else { 0 };

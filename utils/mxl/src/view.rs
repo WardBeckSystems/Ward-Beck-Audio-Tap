@@ -1,5 +1,5 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! What the API shows of a flow: the waveform bins, the meters, the ring snapshot and the sample slices.
+//! What the API (Application Programming Interface) shows of a flow: the waveform bins, the meters, the ring snapshot and the sample slices.
 //!
 //! Why a separate file: these views read the ring for the pages. They are a different job from the writers and the
 //! files of the flow (flow.rs). Users: apps/mxl (/api/mxl, /api/status, the eye and the meters).
@@ -7,7 +7,7 @@
 use super::*;
 
 impl MxlFlow {
-    /// Gives the 720-bin radial waveform of the 10-second ring, phase-aligned to NTP and TAI.
+    /// Gives the 720-bin radial waveform of the 10-second ring, phase-aligned to NTP (Network Time Protocol) and TAI (International Atomic Time).
     ///
     /// Why: the eye (the polar visualizer) draws the ring with it.
     pub fn get_waveform_bins(&self) -> Value {
@@ -36,7 +36,7 @@ impl MxlFlow {
     }
 
     /// Moves the meter's read position to the write head. It reads the ring through the PROT_READ map and
-    /// integrates the peak and the RMS of each channel. It reads at most `max_frames`; older frames are skipped.
+    /// integrates the peak and the RMS (Root Mean Square) of each channel. It reads at most `max_frames`; older frames are skipped.
     ///
     /// Why: the engine meters every flow at each tick, with the same ballistics for all flows.
     pub fn meter_read(&self, max_frames: usize) {
@@ -74,7 +74,7 @@ impl MxlFlow {
                 sq += v * v;
             }
             let rms = (sq / avail as f64).sqrt();
-            // Peak: instant attack, approx. 1.5 s fall. RMS: approx. 300 ms ballistics.
+            // Peak: instant attack, approximately 1.5 s fall. RMS: approximately 300 milliseconds ballistics.
             m.peak[ch] = py_max(pk, m.peak[ch] * 0.92);
             m.rms[ch] += (rms - m.rms[ch]) * 0.35;
         }
@@ -152,7 +152,7 @@ impl MxlFlow {
 
     /// Gives samples like mxlFlowReaderGetSamples(): an mxlWrappedMultiBufferSlice, split in two at the ring end.
     ///
-    /// Why: the API shows how an MXL reader sees the ring (the lead and the two slices).
+    /// Why: the API shows how an MXL (Media eXchange Layer) reader sees the ring (the lead and the two slices).
     pub fn get_samples(&self, tail_index: i64, count: usize) -> Value {
         let hdr = self.header();
         let w_head = hdr.write_head as usize;

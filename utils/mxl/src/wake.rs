@@ -1,11 +1,11 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! The commit wake of a ring (Ward-Beck-Audio-Tap#30): the writer counts each commit in the ring header and wakes
-//! the readers that wait for it; a reader sleeps until the next commit, or 20 ms at the most.
+//! the readers that wait for it; a reader sleeps until the next commit, or 20 milliseconds at the most.
 //!
 //! Why a separate file: the wake rule is one job, the same for every ring, apart from the header layout (header.rs)
-//! and the writers (flow.rs, multichannel.rs). Before it, each reader slept 2 … 5 ms and looked at the head again:
-//! the Tap made approx. 40,000 voluntary context switches a second, most of them for nothing. With it, a reader
-//! wakes when audio comes, so silence and unrouted modules cost no wakes. The 20 ms timeout bounds a missed wake
+//! and the writers (flow.rs, multichannel.rs). Before it, each reader slept 2 … 5 milliseconds and looked at the head again:
+//! the Tap made approximately 40,000 voluntary context switches a second, most of them for nothing. With it, a reader
+//! wakes when audio comes, so silence and unrouted modules cost no wakes. The 20 milliseconds timeout bounds a missed wake
 //! (a writer that made its ring again, a header that was written over): it costs one block, not silence.
 //!
 //! The two words are in the reserved bytes of the 64-byte ring.header, so that readers that do not know them are
@@ -31,17 +31,17 @@ pub const WAKE_TIMEOUT: Duration = Duration::from_millis(20);
 ///
 /// Why: the counter and the waiter count are shared words; the writer and the readers use them atomically.
 /// Safety: `hdr` points to a live map of at least HEADER_SIZE bytes (page-aligned, so the words are 4-aligned).
-unsafe fn word<'a>(hdr: *const u8, off: usize) -> &'a AtomicU32 {
-    &*(hdr.add(off) as *const AtomicU32)
+unsafe fn word<'a>(header: *const u8, offset: usize) -> &'a AtomicU32 {
+    &*(header.add(offset) as *const AtomicU32)
 }
 
 /// Counts one commit in the header at `hdr` and wakes the readers that wait for it. The writer calls it after it
 /// wrote the head, so that a woken reader sees the new head.
 ///
 /// Why: this is the writer's half of the wake rule; flow.rs and multichannel.rs call it at the end of each write.
-pub(crate) fn commit(hdr: *mut u8) {
+pub(crate) fn commit(header: *mut u8) {
     // SAFETY: the writer's maps live while it holds the maps lock; the header is HEADER_SIZE bytes.
-    let (count, waiters) = unsafe { (word(hdr, COMMIT_OFFSET), word(hdr, WAITERS_OFFSET)) };
+    let (count, waiters) = unsafe { (word(header, COMMIT_OFFSET), word(header, WAITERS_OFFSET)) };
     count.fetch_add(1, Ordering::SeqCst);
     if waiters.load(Ordering::SeqCst) != 0 {
         futex_wake(count);
@@ -49,15 +49,15 @@ pub(crate) fn commit(hdr: *mut u8) {
 }
 
 #[cfg(target_os = "linux")]
-fn futex_wake(w: &AtomicU32) {
+fn futex_wake(word: &AtomicU32) {
     // SAFETY: a FUTEX_WAKE on a valid shared word. It wakes all waiters: each reader of the ring needs the commit.
     unsafe {
-        libc::syscall(libc::SYS_futex, w.as_ptr(), libc::FUTEX_WAKE, i32::MAX, std::ptr::null::<libc::timespec>(), 0usize, 0u32);
+        libc::syscall(libc::SYS_futex, word.as_ptr(), libc::FUTEX_WAKE, i32::MAX, std::ptr::null::<libc::timespec>(), 0usize, 0u32);
     }
 }
 
 #[cfg(not(target_os = "linux"))]
-fn futex_wake(_w: &AtomicU32) {}
+fn futex_wake(_word: &AtomicU32) {}
 
 /// A reader's own map of a ring.header, to wait for the writer's next commit.
 ///
@@ -79,13 +79,13 @@ impl CommitWatch {
         if !cfg!(target_os = "linux") {
             return None;
         }
-        let f = sweep::hold(OpenOptions::new().read(true).write(true).open(header).ok()?, header)?;
-        if f.metadata().ok()?.len() < HEADER_SIZE as u64 {
+        let held_file = sweep::hold(OpenOptions::new().read(true).write(true).open(header).ok()?, header)?;
+        if held_file.metadata().ok()?.len() < HEADER_SIZE as u64 {
             return None;
         }
         // SAFETY: a shared map of a ring.header; the writer changes it only through the atomic words and the head.
-        let map = unsafe { memmap2::MmapOptions::new().len(HEADER_SIZE).map_mut(&f).ok()? };
-        (unpack_header(&map).magic == HEADER_MAGIC).then_some(CommitWatch { map, _lock: f })
+        let map = unsafe { memmap2::MmapOptions::new().len(HEADER_SIZE).map_mut(&held_file).ok()? };
+        (unpack_header(&map).magic == HEADER_MAGIC).then_some(CommitWatch { map, _lock: held_file })
     }
 
     /// Gives the commit counter now. Read it before the head: a commit after it then ends the next wait at once.
@@ -107,7 +107,7 @@ impl CommitWatch {
             futex_wait(count, seen, timeout);
         }
         // A writer that made its header again set the count to 0: do not go below 0.
-        let _ = waiters.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
+        let _ = waiters.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |waiter_count| waiter_count.checked_sub(1));
         count.load(Ordering::SeqCst) != seen
     }
 }
@@ -122,7 +122,7 @@ impl MxlFlow {
 }
 
 impl ExtFlow {
-    /// Gives a watch of this flow's commits: only a Ward-Beck ring (ring.header) has them, not the CBC layout.
+    /// Gives a watch of this flow's commits: only a Ward-Beck ring (ring.header) has them, not the CBC (Canadian Broadcasting Corporation) layout.
     ///
     /// Why: a rack reads the rings of the other racks (one process per rack) and waits for their commits.
     pub fn watch(&self) -> Option<CommitWatch> {
@@ -131,17 +131,17 @@ impl ExtFlow {
 }
 
 #[cfg(target_os = "linux")]
-fn futex_wait(w: &AtomicU32, seen: u32, timeout: Duration) {
-    let ts = libc::timespec { tv_sec: timeout.as_secs() as libc::time_t, tv_nsec: timeout.subsec_nanos() as libc::c_long };
+fn futex_wait(word: &AtomicU32, seen: u32, timeout: Duration) {
+    let relative_timeout = libc::timespec { tv_sec: timeout.as_secs() as libc::time_t, tv_nsec: timeout.subsec_nanos() as libc::c_long };
     // SAFETY: a FUTEX_WAIT on a valid shared word with a relative timeout. EAGAIN (the word changed), EINTR and
     // ETIMEDOUT all end the wait; the caller looks at the head again.
     unsafe {
-        libc::syscall(libc::SYS_futex, w.as_ptr(), libc::FUTEX_WAIT, seen, &ts as *const libc::timespec, 0usize, 0u32);
+        libc::syscall(libc::SYS_futex, word.as_ptr(), libc::FUTEX_WAIT, seen, &relative_timeout as *const libc::timespec, 0usize, 0u32);
     }
 }
 
 #[cfg(not(target_os = "linux"))]
-fn futex_wait(_w: &AtomicU32, _seen: u32, timeout: Duration) {
+fn futex_wait(_word: &AtomicU32, _seen: u32, timeout: Duration) {
     std::thread::sleep(timeout);
 }
 
@@ -152,91 +152,91 @@ mod tests {
     use std::time::Instant;
 
     fn ring(tag: &str) -> (std::path::PathBuf, MxlFlow) {
-        let b = std::env::temp_dir().join(format!("wbs-mxl-wake-{tag}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&b);
-        let f = MxlFlow::new(&b.to_string_lossy(), "dom", "wbs-flow-wake", "WAKE", 48000, 2, 4800, 256, "generator");
-        f.set_clock_locked(false);
-        f.birth();
-        (b, f)
+        let base = std::env::temp_dir().join(format!("wbs-mxl-wake-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let flow = MxlFlow::new(&base.to_string_lossy(), "dom", "wbs-flow-wake", "WAKE", 48000, 2, 4800, 256, "generator");
+        flow.set_clock_locked(false);
+        flow.birth();
+        (base, flow)
     }
 
     /// A commit wakes a waiting reader at once; with no commit the wait ends at its timeout.
     /// Why: this is the whole contract of S14: wakes follow the audio, and a missed wake costs one block.
     #[test]
     fn a_commit_wakes_the_reader_and_silence_times_out() {
-        let (b, f) = ring("wake");
-        let w = f.watch().expect("map of ring.header");
-        let e = ExtFlow::native("wbs-flow-wake", "WAKE", "dom", std::path::PathBuf::from(f.flow_dir())).expect("ring.header");
-        assert!(e.watch().is_some(), "a ring of another process has a watch too");
-        let seen = w.seen();
-        let t = Instant::now();
-        assert!(!w.wait(seen, Duration::from_millis(30)));
-        assert!(t.elapsed() >= Duration::from_millis(25), "silence waits the whole timeout");
-        let f = Arc::new(f);
-        let g = f.clone();
-        let th = std::thread::spawn(move || {
+        let (base, flow) = ring("wake");
+        let watch = flow.watch().expect("map of ring.header");
+        let external = ExtFlow::native("wbs-flow-wake", "WAKE", "dom", std::path::PathBuf::from(flow.flow_dir())).expect("ring.header");
+        assert!(external.watch().is_some(), "a ring of another process has a watch too");
+        let seen = watch.seen();
+        let start = Instant::now();
+        assert!(!watch.wait(seen, Duration::from_millis(30)));
+        assert!(start.elapsed() >= Duration::from_millis(25), "silence waits the whole timeout");
+        let flow = Arc::new(flow);
+        let writer = flow.clone();
+        let writer_thread = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(10));
-            write_planar(&g, &[vec![0.1; 48], vec![0.1; 48]]);
+            write_planar(&writer, &[vec![0.1; 48], vec![0.1; 48]]);
         });
-        let t = Instant::now();
-        assert!(w.wait(seen, Duration::from_secs(2)));
-        assert!(t.elapsed() < Duration::from_millis(500), "the commit woke the reader");
-        th.join().unwrap();
-        assert_eq!(f.header().write_head, 48);
+        let start = Instant::now();
+        assert!(watch.wait(seen, Duration::from_secs(2)));
+        assert!(start.elapsed() < Duration::from_millis(500), "the commit woke the reader");
+        writer_thread.join().unwrap();
+        assert_eq!(flow.header().write_head, 48);
         // A commit before the wait ends it at once (no lost wake).
-        let seen = w.seen();
-        write_planar(&f, &[vec![0.1; 48], vec![0.1; 48]]);
-        let t = Instant::now();
-        assert!(w.wait(seen, Duration::from_secs(2)));
-        assert!(t.elapsed() < Duration::from_millis(50));
-        let _ = fs::remove_dir_all(&b);
+        let seen = watch.seen();
+        write_planar(&flow, &[vec![0.1; 48], vec![0.1; 48]]);
+        let start = Instant::now();
+        assert!(watch.wait(seen, Duration::from_secs(2)));
+        assert!(start.elapsed() < Duration::from_millis(50));
+        let _ = fs::remove_dir_all(&base);
     }
 
     /// The wakes of a reader follow the commits: one wake for each block of audio, 50 a second in silence (the
-    /// 20 ms timeout), against 200 a second for the old 5 ms poll in both. Run with --nocapture for the numbers.
+    /// 20 milliseconds timeout), against 200 a second for the old 5 milliseconds poll in both. Run with --nocapture for the numbers.
     /// Why: the measure of S14 (voluntary context switches follow the audio), counted with getrusage(RUSAGE_THREAD).
     #[test]
     fn wakes_follow_the_audio() {
         fn nvcsw() -> i64 {
             // SAFETY: getrusage fills the zeroed struct.
-            let mut u: libc::rusage = unsafe { std::mem::zeroed() };
-            unsafe { libc::getrusage(libc::RUSAGE_THREAD, &mut u) };
-            u.ru_nvcsw
+            let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+            unsafe { libc::getrusage(libc::RUSAGE_THREAD, &mut usage) };
+            usage.ru_nvcsw
         }
-        let (b, f) = ring("count");
-        let f = Arc::new(f);
-        let w = f.watch().expect("map of ring.header");
+        let (base, flow) = ring("count");
+        let flow = Arc::new(flow);
+        let commit_watch = flow.watch().expect("map of ring.header");
         let span = Duration::from_millis(500);
-        // One reader pass: `watch` waits for the commit, else the old 5 ms sleep-poll. Gives (wakes, frames read).
+        // One reader pass: `watch` waits for the commit, else the old 5 milliseconds sleep-poll. Gives (wakes, frames read).
         let pass = |watch: bool| {
-            let (c0, t) = (nvcsw(), Instant::now());
-            let mut cursor = f.write_head();
+            let (switches_before, start) = (nvcsw(), Instant::now());
+            let mut cursor = flow.write_head();
             let mut frames = 0usize;
-            while t.elapsed() < span {
-                let seen = w.seen();
-                let head = f.write_head();
-                let avail = (head + f.buffer_length - cursor) % f.buffer_length;
+            while start.elapsed() < span {
+                let seen = commit_watch.seen();
+                let head = flow.write_head();
+                let avail = (head + flow.buffer_length - cursor) % flow.buffer_length;
                 if avail == 0 {
-                    if watch { w.wait(seen, WAKE_TIMEOUT); } else { std::thread::sleep(Duration::from_millis(5)); }
+                    if watch { commit_watch.wait(seen, WAKE_TIMEOUT); } else { std::thread::sleep(Duration::from_millis(5)); }
                     continue;
                 }
                 frames += avail;
                 cursor = head;
             }
-            ((nvcsw() - c0) as f64 / span.as_secs_f64(), frames)
+            ((nvcsw() - switches_before) as f64 / span.as_secs_f64(), frames)
         };
         let (old_quiet, _) = pass(false);
         let (new_quiet, _) = pass(true);
-        // A writer of 1024-frame blocks at 48 kHz (approx. 47 commits a second).
+        // A writer of 1024-frame blocks at 48 kHz (approximately 47 commits a second).
         let stop = Arc::new(AtomicBool::new(false));
-        let (g, st) = (f.clone(), stop.clone());
+        let (writer, st) = (flow.clone(), stop.clone());
         let th = std::thread::spawn(move || {
-            let t = Instant::now();
+            let start = Instant::now();
             let mut sent = 0usize;
             while !st.load(Ordering::Relaxed) {
-                let due = (t.elapsed().as_secs_f64() * 48000.0) as usize;
+                let due = (start.elapsed().as_secs_f64() * 48000.0) as usize;
                 if due >= sent + 1024 {
-                    write_planar(&g, &[vec![0.1; 1024], vec![0.1; 1024]]);
+                    write_planar(&writer, &[vec![0.1; 1024], vec![0.1; 1024]]);
                     sent += 1024;
                 }
                 std::thread::sleep(Duration::from_millis(1));
@@ -250,6 +250,6 @@ mod tests {
         assert!(new_quiet <= 60.0, "{new_quiet} wakes/s in silence");
         assert!(new_audio < old_audio, "watch {new_audio} vs poll {old_audio} wakes/s with audio");
         assert!(new_frames >= 1024 * 15, "the watch read the audio ({new_frames} frames)");
-        let _ = fs::remove_dir_all(&b);
+        let _ = fs::remove_dir_all(&base);
     }
 }
