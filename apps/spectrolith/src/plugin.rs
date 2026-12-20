@@ -26,7 +26,7 @@ impl Plugin for Spectrolith {
             return Ok(String::new());
         }
         match crate::worker_path() {
-            Some(p) => Ok(format!("spectrolith: worker {}", p.display())),
+            Some(path) => Ok(format!("spectrolith: worker {}", path.display())),
             None => Err("spectrolith is installed but ward-beck-spectrolith is not beside the Tap".into()),
         }
     }
