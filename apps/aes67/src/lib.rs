@@ -723,6 +723,7 @@ mod info_tests {
             channels: channel_lines(&[ch("AES 1/2 A"), ch("AES 1/2 B"), ch("AES 3/4 A")], 1, 2),
             path: vec!["Received: sound card hw:1 inputs 1-2".into(), "Router input 1".into(), "MXL flow wbs-flow-x".into()],
             tape: "#3a78d8 DAN".into(),
+            app: Some(wbs_plugin::shape::AppTag { name: "FADERS".into(), model: "M470F".into(), domain: "CONSOLE".into(), svg: wbs_plugin::shape::Domain::Console.svg() }),
         };
         let s = sdp("f", "wbs-flow-x", Engine::Native, "N", 0, Ipv4Addr::new(239, 69, 1, 1), 2, 48000, 48, &refclk(None), &info);
         assert!(s.contains("\r\ni=Source: M452S · Playing: Zara Larsson - Midnight Sun · Line fault: Clean\r\nc="), "{s}");
@@ -732,7 +733,10 @@ mod info_tests {
         assert!(!s.contains("a=Channel:03"));
         assert!(s.ends_with("\r\n"));
         // The tape of the source, then the signal path at the session level (before m=).
-        assert!(s.contains("a=recvonly\r\na=x-wbs-tape:#3a78d8 DAN\r\na=x-wbs-path:Received: sound card hw:1 inputs 1-2 → Router input 1 → MXL flow wbs-flow-x → Sent as AES67 L24/48000/2"), "{s}");
+        // the app and its domain's shape first, the top level (shape.rs)
+        assert!(s.contains("a=recvonly\r\na=x-wbs-app:M470F FADERS\r\na=x-wbs-domain:CONSOLE\r\na=x-wbs-shape:<svg "), "{s}");
+        assert!(s.contains("a=x-wbs-shape:<svg") && s.contains("</svg>\r\na=x-wbs-tape:#3a78d8 DAN\r\na=x-wbs-path:"), "{s}");
+        assert!(s.contains("a=x-wbs-tape:#3a78d8 DAN\r\na=x-wbs-path:Received: sound card hw:1 inputs 1-2 → Router input 1 → MXL flow wbs-flow-x → Sent as AES67 L24/48000/2"), "{s}");
         assert!(s.contains("a=x-wbs-step:1 Received: sound card hw:1 inputs 1-2\r\na=x-wbs-step:2 Router input 1\r\na=x-wbs-step:3 MXL flow wbs-flow-x\r\na=x-wbs-step:4 Sent as AES67"), "{s}");
         assert!(s.find("a=x-wbs-step:4").unwrap() < s.find("m=audio").unwrap());
         // It still parses as an AES67 stream.

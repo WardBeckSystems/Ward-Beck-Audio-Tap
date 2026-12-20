@@ -111,6 +111,7 @@ pub(crate) fn sdp_info(spec: &Spec, q: Quality) -> SdpInfo {
     SdpInfo {
         session: parts.join(" · "),
         routed_from: from.join(", "),
+        app: path::hop(&spec.flow).and_then(|h| h.app),
         tape: tape.map(|(t, c)| format!("{} {t}", if c.is_empty() { "-".into() } else { c })).unwrap_or_default(),
         channels: desc.map(|d| channel_lines(&d.channels, spec.ch_first, spec.channels)).unwrap_or_default(),
         path: {

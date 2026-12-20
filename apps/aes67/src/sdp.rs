@@ -46,7 +46,7 @@ pub fn sdp(
          c=IN IP4 {group}/{ttl}\r\n\
          t=0 0\r\n\
          a=recvonly\r\n\
-         {tape}{path}m=audio {port} RTP/AVP {PAYLOAD_TYPE}\r\n\
+         {app}{tape}{path}m=audio {port} RTP/AVP {PAYLOAD_TYPE}\r\n\
          i={media_i}\r\n\
          a=rtpmap:{PAYLOAD_TYPE} L24/{sample_rate}/{channels}\r\n\
          a=ptime:{ptime}\r\n\
@@ -57,6 +57,11 @@ pub fn sdp(
         session_i = info_line(if info.session.is_empty() { format!("Ward-Beck {by}") } else { info.session.clone() }),
         media_i = info_line(format!("{}MXL flow {flow} → Ward-Beck {by}", if info.routed_from.is_empty() { String::new() } else { format!("Routed from {} → ", info.routed_from) })),
         chans = info.channels,
+        app = info.app.as_ref().map(|a| format!(
+            "a=x-wbs-app:{} {}\r\na=x-wbs-domain:{}\r\na=x-wbs-shape:{}\r\n",
+            info_line(a.model.clone()), info_line(a.name.clone()), info_line(a.domain.clone()),
+            a.svg.chars().filter(|c| !c.is_control()).collect::<String>()
+        )).unwrap_or_default(),
         tape = if info.tape.is_empty() { String::new() } else { format!("a=x-wbs-tape:{}\r\n", info_line(info.tape.clone())) },
         path = path_lines(&info.path, &format!("Sent as AES67 L24/{sample_rate}/{channels} ({by}), {ptime} ms packets, to {group}:{port} TTL {ttl}, as \"{name}\""), &format!("http://{host}:{}", wbs_common::port())),
     )
@@ -105,6 +110,10 @@ pub struct SdpInfo {
     /// Why: the label travels with the stream, colour and all (user, 2026-12-12: "the masking tape of the SDP should
     /// also travel with the masking tape inside it... a colours label that transfers").
     pub tape: String,
+    /// The application that makes the flow and its domain's shape (wbs_plugin::shape): the top level that other
+    /// machines see, printed first (a=x-wbs-app, a=x-wbs-domain, a=x-wbs-shape with the SVG on one line). None: not
+    /// declared.
+    pub app: Option<wbs_plugin::shape::AppTag>,
 }
 
 /// Cleans one SDP text field: no line breaks, at most 240 characters. Why: a line break breaks the SDP.

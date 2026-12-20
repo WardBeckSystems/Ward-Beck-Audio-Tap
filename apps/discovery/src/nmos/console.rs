@@ -33,6 +33,8 @@ pub(crate) struct ConsoleFlow {
     channels: usize,
     /// How the flow is made, source first (the same words as the SDP's a=x-wbs-path, wbs_plugin::path::chain).
     path: Vec<String>,
+    /// The application that makes it and its domain's shape (wbs_plugin::shape), as other machines see it.
+    app: Option<wbs_plugin::shape::AppTag>,
 }
 
 impl ConsoleFlow {
@@ -43,7 +45,17 @@ impl ConsoleFlow {
     /// is the time its JSON last changed (`stamped`), so a strip added to or taken from a bus changes the path, the
     /// sender's version moves, and the registrar posts it again: NMOS signals the change as SAP does for AES67.
     fn tags(&self) -> Value {
-        if self.path.is_empty() { json!({"urn:x-wbs:mxl-flow": [self.id]}) } else { json!({"urn:x-wbs:mxl-flow": [self.id], "urn:x-wbs:path": self.path}) }
+        let mut t = json!({"urn:x-wbs:mxl-flow": [self.id]});
+        if !self.path.is_empty() {
+            t["urn:x-wbs:path"] = json!(self.path);
+        }
+        // the app, its domain and the domain's shape (shape.rs): the top level, as in the SDP
+        if let Some(a) = &self.app {
+            t["urn:x-wbs:app"] = json!([format!("{} {}", a.model, a.name)]);
+            t["urn:x-wbs:domain"] = json!([a.domain]);
+            t["urn:x-wbs:shape"] = json!([a.svg]);
+        }
+        t
     }
 }
 
@@ -71,7 +83,7 @@ pub(crate) fn console() -> Console {
     /// Adds a flow once (the label is the id when it has no label). Why: a flow can be in many places.
     fn add(flows: &mut Vec<ConsoleFlow>, id: &str, label: &str, channels: usize) {
         if !id.is_empty() && !flows.iter().any(|f| f.id == id) {
-            flows.push(ConsoleFlow { id: id.into(), label: if label.is_empty() { id.into() } else { label.into() }, channels: channels.max(1), path: wbs_plugin::path::chain(id) });
+            flows.push(ConsoleFlow { id: id.into(), label: if label.is_empty() { id.into() } else { label.into() }, channels: channels.max(1), path: wbs_plugin::path::chain(id), app: wbs_plugin::path::hop(id).and_then(|h| h.app) });
         }
     }
     let known = |id: &str| mx.flow_info(id).map(|i| (i.label, i.channel_count)).unwrap_or_default();
@@ -208,7 +220,8 @@ mod tests {
 
     /// A bus's sender as a strip is added to and taken from the bus.
     fn bus(path: &[&str]) -> Value {
-        let f = ConsoleFlow { id: "wbs-test-sub-5".into(), label: "SUB 5".into(), channels: 2, path: path.iter().map(|s| s.to_string()).collect() };
+        let app = Some(wbs_plugin::shape::AppTag { name: "FADERS".into(), model: "M470F".into(), domain: "CONSOLE".into(), svg: wbs_plugin::shape::Domain::Console.svg() });
+        let f = ConsoleFlow { id: "wbs-test-sub-5".into(), label: "SUB 5".into(), channels: 2, path: path.iter().map(|s| s.to_string()).collect(), app };
         Console { flows: vec![], dests: vec![] }.sender(&f)
     }
 
@@ -218,6 +231,8 @@ mod tests {
         std::thread::sleep(Duration::from_millis(5));
         let added = bus(&["CH 3: mic pre", "SUB 5: summing CH 3"]);
         assert_eq!(added["tags"]["urn:x-wbs:path"][1], "SUB 5: summing CH 3");
+        assert_eq!(added["tags"]["urn:x-wbs:domain"][0], "CONSOLE");
+        assert!(added["tags"]["urn:x-wbs:shape"][0].as_str().unwrap().starts_with("<svg"));
         assert_ne!(empty["version"], added["version"], "a strip on the bus is a new version");
         std::thread::sleep(Duration::from_millis(5));
         let same = bus(&["CH 3: mic pre", "SUB 5: summing CH 3"]);

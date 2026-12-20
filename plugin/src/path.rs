@@ -34,6 +34,9 @@ pub struct Hop {
     /// The flow carries nothing by design now (a router output with nothing routed, a place with no live position).
     /// The signal map (GET /api/graph) does not count it as an island or a fault.
     pub idle: bool,
+    /// The application that makes the flow, as it declared itself (shape.rs): what other machines see of the flow at
+    /// the top of its SDP. None: not declared (or a PipeWire node).
+    pub app: Option<crate::shape::AppTag>,
 }
 
 impl Hop {
@@ -122,7 +125,13 @@ pub fn local_hop(flow: &str) -> Option<Hop> {
         return link_hop(flow);
     }
     let v = PROVIDERS.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    let own = v.iter().find_map(|p| p(flow));
+    let own = v.iter().find_map(|p| p(flow)).map(|mut h| {
+        // the app that declared the flow (shape.rs), on its hop
+        if h.app.is_none() {
+            h.app = crate::shape::app_of(flow).map(|a| a.tag());
+        }
+        h
+    });
     // the links into the flow (a card read into it: link(card, "flow:<id>")) are inputs too, so a loop through
     // PipeWire and back into the flow is seen
     match (own, link_hop(flow)) {
@@ -242,7 +251,8 @@ impl Hop {
                 Input::Origin(o) => serde_json::json!({"origin": o}),
             })
             .collect();
-        serde_json::json!({"inputs": inputs, "steps": self.steps, "idle": self.idle})
+        let app = self.app.as_ref().map(|a| serde_json::json!({"name": a.name, "model": a.model, "domain": a.domain, "svg": a.svg}));
+        serde_json::json!({"inputs": inputs, "steps": self.steps, "idle": self.idle, "app": app})
     }
     /// Makes a hop from its JSON (`json`). None when it is not a hop. Why: the process that asked reads it.
     pub fn from_json(v: &serde_json::Value) -> Option<Hop> {
@@ -257,6 +267,10 @@ impl Hop {
         }
         h.steps = v.get("steps").and_then(|s| s.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
         h.idle = v.get("idle").and_then(|b| b.as_bool()).unwrap_or(false);
+        h.app = v.get("app").filter(|a| a.is_object()).map(|a| {
+            let s = |k: &str| a.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+            crate::shape::AppTag { name: s("name"), model: s("model"), domain: s("domain"), svg: s("svg") }
+        });
         Some(h)
     }
 }
