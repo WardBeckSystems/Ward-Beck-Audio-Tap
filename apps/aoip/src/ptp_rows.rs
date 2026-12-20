@@ -1,5 +1,5 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The discovery rows of a PTP source (the apk-ptp topic, or the built-in sniffer) to the clocks contract.
+//! The discovery rows of a PTP (Precision Time Protocol) source (the apk-ptp topic, or the built-in sniffer) to the clocks contract.
 //!
 //! Why a separate file: the two PTP sources give the same rows, and both need the same mapping. ptp_mqtt.rs and
 //! ptp_apk.rs call `parse_ptp_discovery`.
@@ -11,101 +11,101 @@ use std::collections::BTreeMap;
 /// Maps the discovery rows of apk-ptp to the clocks contract. Gives Err where the Python port raises an error (a row
 /// that is not an object, a grandmaster that is not a string).
 ///
-/// Why: the snapshot shows the clocks of the APK and MQTT sources in the same form as the clocks of the sockets.
+/// Why: the snapshot shows the clocks of the APK (APK.audio (the two-rack APK.audio layout and site)) and MQTT (Message Queuing Telemetry Transport) sources in the same form as the clocks of the sockets.
 /// The function finds the network (dante, ravenna/aes67, aes67, avb) from the variant and the vendor.
 pub fn parse_ptp_discovery(rows: &Value) -> Result<Vec<Value>, String> {
-    let num = |v: Option<&Value>| -> Value {
-        let s = py::str_of(v.unwrap_or(&Value::Null));
-        py::parse_int(&s).map(|n| json!(n)).unwrap_or(Value::Null)
+    let number_of = |value: Option<&Value>| -> Value {
+        let text = py::str_of(value.unwrap_or(&Value::Null));
+        py::parse_int(&text).map(|number| json!(number)).unwrap_or(Value::Null)
     };
-    let none_if_dash = |v: Option<&Value>| -> Value {
-        match v {
+    let none_if_dash = |value: Option<&Value>| -> Value {
+        match value {
             None | Some(Value::Null) => Value::Null,
-            Some(Value::String(s)) if s == "-" => Value::Null,
-            Some(x) => x.clone(),
+            Some(Value::String(text)) if text == "-" => Value::Null,
+            Some(other) => other.clone(),
         }
     };
-    let or_none = |v: Option<&Value>| -> Value { v.filter(|x| py::truthy(x)).cloned().unwrap_or(Value::Null) };
+    let or_none = |value: Option<&Value>| -> Value { value.filter(|other| py::truthy(other)).cloned().unwrap_or(Value::Null) };
     let mut out = Vec::new();
     let list = match rows.as_array() {
-        Some(l) => l,
+        Some(list_items) => list_items,
         None => return Ok(out),
     };
-    for r in list {
-        let r = r.as_object().ok_or("'row' object has no attribute 'get'")?;
-        let variant = r.get("variant").map(py::str_of).unwrap_or_default();
-        let vendor_v = r
+    for row in list {
+        let row = row.as_object().ok_or("'row' object has no attribute 'get'")?;
+        let variant = row.get("variant").map(py::str_of).unwrap_or_default();
+        let vendor_value = row
             .get("vendor")
-            .filter(|v| py::truthy(v))
-            .or_else(|| r.get("manufacturer").filter(|v| py::truthy(v)));
-        let vendor = vendor_v.map(py::str_of).unwrap_or_default();
-        let vlow = variant.to_lowercase();
-        let v1 = vlow.contains("v1");
-        let sub = r.get("subdomain");
-        let sub_ok = matches!(sub, Some(v) if !v.is_null() && v != &json!("-"));
-        let domain = if v1 && sub_ok { sub.cloned().unwrap_or(Value::Null) } else { num(r.get("domain")) };
-        let vl = vendor.to_lowercase();
-        let network = if vlow == "gptp" {
+            .filter(|value| py::truthy(value))
+            .or_else(|| row.get("manufacturer").filter(|value| py::truthy(value)));
+        let vendor = vendor_value.map(py::str_of).unwrap_or_default();
+        let variant_lowercase = variant.to_lowercase();
+        let is_version_1 = variant_lowercase.contains("v1");
+        let subdomain = row.get("subdomain");
+        let subdomain_set = matches!(subdomain, Some(value) if !value.is_null() && value != &json!("-"));
+        let domain = if is_version_1 && subdomain_set { subdomain.cloned().unwrap_or(Value::Null) } else { number_of(row.get("domain")) };
+        let vendor_lowercase = vendor.to_lowercase();
+        let network = if variant_lowercase == "gptp" {
             "avb (gPTP)"
-        } else if v1 || ["presonus", "audinate", "focusrite", "yamaha"].iter().any(|k| vl.contains(k)) {
+        } else if is_version_1 || ["presonus", "audinate", "focusrite", "yamaha"].iter().any(|name| vendor_lowercase.contains(name)) {
             "dante"
-        } else if ["bridgeco", "archwave", "merging", "lawo", "alc networx", "digigram"].iter().any(|k| vl.contains(k)) {
+        } else if ["bridgeco", "archwave", "merging", "lawo", "alc networx", "digigram"].iter().any(|name| vendor_lowercase.contains(name)) {
             "ravenna/aes67"
         } else {
             "aes67"
         };
-        let mut msgs: BTreeMap<String, i64> = BTreeMap::new();
-        let mtext = r.get("messages").map(py::str_of).unwrap_or_default();
-        for m in mtext.split(',') {
-            if !m.contains('\u{00d7}') {
+        let mut message_counts: BTreeMap<String, i64> = BTreeMap::new();
+        let messages_text = row.get("messages").map(py::str_of).unwrap_or_default();
+        for item in messages_text.split(',') {
+            if !item.contains('\u{00d7}') {
                 continue;
             }
-            let mut sp = m.split('\u{00d7}');
-            let k = py::strip(sp.next().unwrap_or("")).to_string();
-            let n = py::strip(sp.next().unwrap_or(""));
-            if py::is_digits(n) {
-                if let Ok(v) = n.parse::<i64>() {
-                    msgs.insert(k, v);
+            let mut parts = item.split('\u{00d7}');
+            let name = py::strip(parts.next().unwrap_or("")).to_string();
+            let number = py::strip(parts.next().unwrap_or(""));
+            if py::is_digits(number) {
+                if let Ok(value) = number.parse::<i64>() {
+                    message_counts.insert(name, value);
                 }
             }
         }
-        let gm = match r.get("grandmaster") {
-            Some(Value::String(s)) if s.is_empty() || s == "-" => Value::Null,
-            Some(Value::String(s)) => json!(s.replace(':', "-")),
-            Some(v) if py::truthy(v) => return Err("'grandmaster' has no attribute 'replace'".into()),
+        let grandmaster = match row.get("grandmaster") {
+            Some(Value::String(text)) if text.is_empty() || text == "-" => Value::Null,
+            Some(Value::String(text)) => json!(text.replace(':', "-")),
+            Some(value) if py::truthy(value) => return Err("'grandmaster' has no attribute 'replace'".into()),
             _ => Value::Null,
         };
-        let cid = r.get("clock_id").map(py::str_of).unwrap_or_default().replace(':', "-");
-        let mget = |k: &str| msgs.get(k).copied().unwrap_or(0);
-        let mut c = Map::new();
-        c.insert("clock_identity".into(), json!(cid));
-        c.insert("version".into(), json!(if v1 { 1 } else { 2 }));
-        c.insert("variant".into(), json!(variant));
-        c.insert("domain".into(), domain);
-        c.insert("source_ip".into(), or_none(r.get("ip")));
-        c.insert("network".into(), json!(network));
-        c.insert("vendor".into(), if vendor.is_empty() { Value::Null } else { json!(vendor) });
-        c.insert("grandmaster_identity".into(), gm);
-        c.insert("is_grandmaster".into(), json!(r.get("role") == Some(&json!("grandmaster"))));
-        c.insert("priority1".into(), num(r.get("priority1")));
-        c.insert("priority2".into(), num(r.get("priority2")));
-        c.insert("clock_class".into(), num(r.get("gm_class")));
-        c.insert("clock_accuracy".into(), none_if_dash(r.get("gm_accuracy")));
-        c.insert("steps_removed".into(), num(r.get("steps_removed")));
-        c.insert("time_source".into(), none_if_dash(r.get("time_source")));
-        c.insert("sync_health".into(), r.get("sync_health").cloned().unwrap_or(Value::Null));
-        let online = r.get("_row_state") == Some(&json!("online")) || r.get("_presence") == Some(&json!("online"));
-        c.insert("online".into(), json!(online));
-        c.insert("sync_count".into(), json!(mget("Sync")));
-        c.insert("follow_up_count".into(), json!(mget("Follow_Up")));
-        c.insert("delay_req_count".into(), json!(mget("Delay_Req") + mget("Pdelay_Req")));
-        c.insert("announce_count".into(), json!(mget("Announce")));
-        c.insert("last_seen_text".into(), r.get("last_seen").cloned().unwrap_or(Value::Null));
-        // PTP minus the clock of this host (which NTP sets), from the sniffer (the built-in sniffer only).
-        c.insert("ptp_offset".into(), r.get("ptp_offset").filter(|v| v.is_object()).cloned().unwrap_or(Value::Null));
-        // The NIC that the Tap heard the clock on (the built-in sniffer only).
-        c.insert("interface".into(), r.get("interface").filter(|v| py::truthy(v)).cloned().unwrap_or(Value::Null));
-        out.push(Value::Object(c));
+        let clock_identity = row.get("clock_id").map(py::str_of).unwrap_or_default().replace(':', "-");
+        let message_count = |name: &str| message_counts.get(name).copied().unwrap_or(0);
+        let mut clock = Map::new();
+        clock.insert("clock_identity".into(), json!(clock_identity));
+        clock.insert("version".into(), json!(if is_version_1 { 1 } else { 2 }));
+        clock.insert("variant".into(), json!(variant));
+        clock.insert("domain".into(), domain);
+        clock.insert("source_ip".into(), or_none(row.get("ip")));
+        clock.insert("network".into(), json!(network));
+        clock.insert("vendor".into(), if vendor.is_empty() { Value::Null } else { json!(vendor) });
+        clock.insert("grandmaster_identity".into(), grandmaster);
+        clock.insert("is_grandmaster".into(), json!(row.get("role") == Some(&json!("grandmaster"))));
+        clock.insert("priority1".into(), number_of(row.get("priority1")));
+        clock.insert("priority2".into(), number_of(row.get("priority2")));
+        clock.insert("clock_class".into(), number_of(row.get("gm_class")));
+        clock.insert("clock_accuracy".into(), none_if_dash(row.get("gm_accuracy")));
+        clock.insert("steps_removed".into(), number_of(row.get("steps_removed")));
+        clock.insert("time_source".into(), none_if_dash(row.get("time_source")));
+        clock.insert("sync_health".into(), row.get("sync_health").cloned().unwrap_or(Value::Null));
+        let online = row.get("_row_state") == Some(&json!("online")) || row.get("_presence") == Some(&json!("online"));
+        clock.insert("online".into(), json!(online));
+        clock.insert("sync_count".into(), json!(message_count("Sync")));
+        clock.insert("follow_up_count".into(), json!(message_count("Follow_Up")));
+        clock.insert("delay_req_count".into(), json!(message_count("Delay_Req") + message_count("Pdelay_Req")));
+        clock.insert("announce_count".into(), json!(message_count("Announce")));
+        clock.insert("last_seen_text".into(), row.get("last_seen").cloned().unwrap_or(Value::Null));
+        // PTP minus the clock of this host (which NTP (Network Time Protocol) sets), from the sniffer (the built-in sniffer only).
+        clock.insert("ptp_offset".into(), row.get("ptp_offset").filter(|value| value.is_object()).cloned().unwrap_or(Value::Null));
+        // The NIC (Network Interface Card) that the Tap heard the clock on (the built-in sniffer only).
+        clock.insert("interface".into(), row.get("interface").filter(|value| py::truthy(value)).cloned().unwrap_or(Value::Null));
+        out.push(Value::Object(clock));
     }
     Ok(out)
 }

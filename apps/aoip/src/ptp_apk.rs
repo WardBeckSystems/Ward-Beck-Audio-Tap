@@ -1,5 +1,5 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The built-in PTP source: the APK sniffer (crate apkaudio-ptp), its rows, its events and its fix prompt.
+//! The built-in PTP (Precision Time Protocol) source: the APK (APK.audio (the two-rack APK.audio layout and site)) sniffer (crate apkaudio-ptp), its rows, its events and its fix prompt.
 //!
 //! Why a separate file: the sniffer is one PTP source job (the default). lib.rs starts `run_ptp_apk`; the tests
 //! call `apk_rows`, `ptp_offset`, `ptp_events` and `apk_fix` with fixed data.
@@ -24,37 +24,37 @@ const APK_CLOCK_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Changes the clocks of the snapshot_json of apk-ptp into the discovery rows that `parse_ptp_discovery` reads.
 ///
-/// Why: the built-in sniffer and the MQTT topic then share one mapping to the clocks contract. `vendor` gives the
+/// Why: the built-in sniffer and the MQTT (Message Queuing Telemetry Transport) topic then share one mapping to the clocks contract. `vendor` gives the
 /// vendor of a clock id (MAC lookup).
 pub fn apk_rows(snapshot: &Value, vendor: &dyn Fn(&str) -> Option<String>) -> Value {
     let rows: Vec<Value> = snapshot["clocks"]
         .as_array()
-        .map(|cs| {
-            cs.iter()
-                .map(|c| {
-                    let id = c["clock_id"].as_str().unwrap_or("");
-                    let src = c["source"].as_str().unwrap_or("");
-                    // A UDP clock has the IP of the sender. A gPTP (Layer 2) clock has only a MAC.
-                    let ip = src.parse::<Ipv4Addr>().ok().map(|_| json!(src)).unwrap_or(Value::Null);
+        .map(|clocks| {
+            clocks.iter()
+                .map(|clock| {
+                    let id = clock["clock_id"].as_str().unwrap_or("");
+                    let source = clock["source"].as_str().unwrap_or("");
+                    // A UDP (User Datagram Protocol) clock has the IP (Internet Protocol) of the sender. A gPTP (Layer 2) clock has only a MAC.
+                    let address = source.parse::<Ipv4Addr>().ok().map(|_| json!(source)).unwrap_or(Value::Null);
                     json!({
                         "clock_id": id,
-                        "variant": c["variant"],
-                        "domain": c["domain"],
-                        "subdomain": c["subdomain"],
+                        "variant": clock["variant"],
+                        "domain": clock["domain"],
+                        "subdomain": clock["subdomain"],
                         "vendor": vendor(id),
-                        "ip": ip,
-                        "grandmaster": c["grandmaster"].as_str().unwrap_or("-"),
-                        "role": c["role"],
-                        "priority1": c["priority1"],
-                        "priority2": c["priority2"],
-                        "gm_class": c["gm_class"],
-                        "gm_accuracy": c["gm_accuracy"],
-                        "steps_removed": c["steps_removed"],
-                        "time_source": c["time_source"],
-                        "sync_health": c["diagnostics"]["verdict"],
-                        "messages": c["messages"],
-                        "interface": c["interface"],
-                        "ptp_offset": ptp_offset(&c["diagnostics"]),
+                        "ip": address,
+                        "grandmaster": clock["grandmaster"].as_str().unwrap_or("-"),
+                        "role": clock["role"],
+                        "priority1": clock["priority1"],
+                        "priority2": clock["priority2"],
+                        "gm_class": clock["gm_class"],
+                        "gm_accuracy": clock["gm_accuracy"],
+                        "steps_removed": clock["steps_removed"],
+                        "time_source": clock["time_source"],
+                        "sync_health": clock["diagnostics"]["verdict"],
+                        "messages": clock["messages"],
+                        "interface": clock["interface"],
+                        "ptp_offset": ptp_offset(&clock["diagnostics"]),
                         "_row_state": "online",
                     })
                 })
@@ -64,21 +64,21 @@ pub fn apk_rows(snapshot: &Value, vendor: &dyn Fn(&str) -> Option<String>) -> Va
     Value::Array(rows)
 }
 
-/// Gives the PTP time minus the clock of this host (which NTP sets), from the apparent offset of the sniffer.
+/// Gives the PTP time minus the clock of this host (which NTP (Network Time Protocol) sets), from the apparent offset of the sniffer.
 ///
 /// Why: the Timing tab shows how far the host clock is from PTP. The apparent offset is (host - master) plus some µs
 /// of network and capture delay. Thus PTP - NTP is its negative. Null until the sniffer timed a Sync/Follow_Up pair.
-pub fn ptp_offset(diag: &Value) -> Value {
-    let Some(apparent) = diag["apparent_offset_ns"].as_f64() else {
+pub fn ptp_offset(diagnostics: &Value) -> Value {
+    let Some(apparent) = diagnostics["apparent_offset_ns"].as_f64() else {
         return Value::Null;
     };
     json!({
         "ptp_minus_ntp_ns": -apparent,
-        "spread_ns": diag["offset_spread_ns"],
-        "drift_ns_per_s": diag["drift_ns_per_s"],
-        "samples": diag["offset_samples"],
-        "ptp_timescale": diag["ptp_timescale"],
-        "utc_offset_applied": diag["utc_offset_applied"],
+        "spread_ns": diagnostics["offset_spread_ns"],
+        "drift_ns_per_s": diagnostics["drift_ns_per_s"],
+        "samples": diagnostics["offset_samples"],
+        "ptp_timescale": diagnostics["ptp_timescale"],
+        "utc_offset_applied": diagnostics["utc_offset_applied"],
     })
 }
 
@@ -89,59 +89,59 @@ pub fn ptp_offset(diag: &Value) -> Value {
 /// clock, and a change of port is not an event (Tap #60). `PortWatch` tells of a port that lost its clock.
 ///
 /// Why: the Timing tab shows a log of the PTP changes.
-pub fn ptp_events(prev: &[Value], now: &[Value]) -> Vec<Value> {
-    let key = |c: &Value| {
-        format!("{}|{}|{}|{}", c["version"], py::str_of(&c["variant"]), py::str_of(&c["domain"]), c["clock_identity"].as_str().unwrap_or(""))
+pub fn ptp_events(previous: &[Value], now: &[Value]) -> Vec<Value> {
+    let key = |clock: &Value| {
+        format!("{}|{}|{}|{}", clock["version"], py::str_of(&clock["variant"]), py::str_of(&clock["domain"]), clock["clock_identity"].as_str().unwrap_or(""))
     };
-    let name = |c: &Value| {
-        let port = c["interface"].as_str().map(|p| format!(" on {p}")).unwrap_or_default();
-        format!("PTPv{} domain {}{port}", c["version"], py::str_of(&c["domain"]))
+    let name = |clock: &Value| {
+        let port = clock["interface"].as_str().map(|previous_clock| format!(" on {previous_clock}")).unwrap_or_default();
+        format!("PTPv{} domain {}{port}", clock["version"], py::str_of(&clock["domain"]))
     };
-    let ev = |kind: &str, text: String, c: &Value| {
-        json!({"kind": kind, "text": text, "port": c["interface"], "domain": c["domain"], "version": c["version"]})
+    let event = |kind: &str, text: String, clock: &Value| {
+        json!({"kind": kind, "text": text, "port": clock["interface"], "domain": clock["domain"], "version": clock["version"]})
     };
     // The rows of one clock (one for each of its own ports) become the first: the leader's row comes first.
     let once = |rows: &[Value]| -> Vec<(String, Value)> {
         let mut seen = std::collections::HashSet::new();
-        rows.iter().map(|c| (key(c), c)).filter(|(k, _)| seen.insert(k.clone())).map(|(k, c)| (k, c.clone())).collect()
+        rows.iter().map(|clock| (key(clock), clock)).filter(|(clock_key, _)| seen.insert(clock_key.clone())).map(|(clock_key, clock)| (clock_key, clock.clone())).collect()
     };
-    let (prev, now) = (once(prev), once(now));
-    let old: HashMap<&str, &Value> = prev.iter().map(|(k, c)| (k.as_str(), c)).collect();
-    let new: std::collections::HashSet<&str> = now.iter().map(|(k, _)| k.as_str()).collect();
+    let (previous, now) = (once(previous), once(now));
+    let old: HashMap<&str, &Value> = previous.iter().map(|(clock_key, clock)| (clock_key.as_str(), clock)).collect();
+    let new: std::collections::HashSet<&str> = now.iter().map(|(clock_key, _)| clock_key.as_str()).collect();
     let mut out = Vec::new();
-    for (k, c) in &now {
-        let id = c["clock_identity"].as_str().unwrap_or("");
-        match old.get(k.as_str()) {
+    for (clock_key, clock) in &now {
+        let id = clock["clock_identity"].as_str().unwrap_or("");
+        match old.get(clock_key.as_str()) {
             None => {
-                out.push(ev("heard", format!("{id} heard ({}, {})", name(c), c["network"].as_str().unwrap_or("")), c));
-                if c["is_grandmaster"] == true {
-                    out.push(ev("leader", format!("{id} leads {}", name(c)), c));
+                out.push(event("heard", format!("{id} heard ({}, {})", name(clock), clock["network"].as_str().unwrap_or("")), clock));
+                if clock["is_grandmaster"] == true {
+                    out.push(event("leader", format!("{id} leads {}", name(clock)), clock));
                 }
             }
-            Some(p) => {
-                if c["is_grandmaster"] == true && p["is_grandmaster"] != true {
-                    out.push(ev("leader", format!("{id} became leader of {}", name(c)), c));
+            Some(previous_clock) => {
+                if clock["is_grandmaster"] == true && previous_clock["is_grandmaster"] != true {
+                    out.push(event("leader", format!("{id} became leader of {}", name(clock)), clock));
                 }
-                if c["is_grandmaster"] != true && p["is_grandmaster"] == true {
-                    out.push(ev("follower", format!("{id} stopped leading {}", name(c)), c));
+                if clock["is_grandmaster"] != true && previous_clock["is_grandmaster"] == true {
+                    out.push(event("follower", format!("{id} stopped leading {}", name(clock)), clock));
                 }
-                if c["sync_health"] == "contested" && p["sync_health"] != "contested" {
-                    out.push(ev("contested", format!("{id}: {} is contested (two leaders)", name(c)), c));
+                if clock["sync_health"] == "contested" && previous_clock["sync_health"] != "contested" {
+                    out.push(event("contested", format!("{id}: {} is contested (two leaders)", name(clock)), clock));
                 }
-                if p["sync_health"] == "contested" && c["sync_health"] != "contested" {
-                    out.push(ev("settled", format!("{id}: {} settled", name(c)), c));
+                if previous_clock["sync_health"] == "contested" && clock["sync_health"] != "contested" {
+                    out.push(event("settled", format!("{id}: {} settled", name(clock)), clock));
                 }
-                for (k, label) in [("priority1", "priority1"), ("clock_class", "class")] {
-                    if !p[k].is_null() && !c[k].is_null() && p[k] != c[k] {
-                        out.push(ev("changed", format!("{id} {label} {} → {}", p[k], c[k]), c));
+                for (field, label) in [("priority1", "priority1"), ("clock_class", "class")] {
+                    if !previous_clock[field].is_null() && !clock[field].is_null() && previous_clock[field] != clock[field] {
+                        out.push(event("changed", format!("{id} {label} {} → {}", previous_clock[field], clock[field]), clock));
                     }
                 }
             }
         }
     }
-    for (k, c) in &prev {
-        if !new.contains(k.as_str()) {
-            out.push(ev("gone", format!("{} gone ({})", c["clock_identity"].as_str().unwrap_or(""), name(c)), c));
+    for (clock_key, clock) in &previous {
+        if !new.contains(clock_key.as_str()) {
+            out.push(event("gone", format!("{} gone ({})", clock["clock_identity"].as_str().unwrap_or(""), name(clock)), clock));
         }
     }
     out
@@ -194,18 +194,18 @@ impl PortWatch {
 }
 
 /// The number of the newest PTP events that the registry keeps. Why: the Timing tab log has a limit.
-const PTP_EVENTS_MAX: usize = 200;
+const PTP_EVENTS_MAXIMUM: usize = 200;
 
 /// Gives the runtime prompt for a sniffer that cannot open its sockets, or None.
 ///
 /// Why: only the user can grant the capabilities or open the firewall (it needs sudo). The prompt gives the
 /// command. A permission problem comes first; a blocked UDP path comes next.
-pub fn apk_fix(problems: &[String], udp_blocked: bool, exe: &str) -> Option<Value> {
-    let perm = problems.iter().any(|p| {
-        let l = p.to_lowercase();
-        l.contains("permission") || l.contains("not permitted") || l.contains("cap_net")
+pub fn apk_fix(problems: &[String], udp_blocked: bool, executable: &str) -> Option<Value> {
+    let permission_problem = problems.iter().any(|problem| {
+        let lowercase = problem.to_lowercase();
+        lowercase.contains("permission") || lowercase.contains("not permitted") || lowercase.contains("cap_net")
     });
-    if perm {
+    if permission_problem {
         return Some(json!({
             "title": "Let the TAP listen for PTP clocks",
             "why": "PTP uses UDP ports 319/320 and gPTP raw Ethernet, which need two capabilities on the TAP program \
@@ -213,7 +213,7 @@ pub fn apk_fix(problems: &[String], udp_blocked: bool, exe: &str) -> Option<Valu
                     Granting them needs your password, so run this in a terminal.",
             "options": [
                 {"label": "Grant and restart", "note": "kept until the TAP is reinstalled (install.sh grants it again)",
-                 "command": format!("sudo setcap cap_net_raw,cap_net_bind_service,cap_checkpoint_restore+ep {exe} && systemctl --user restart ward-beck-audio-tap")},
+                 "command": format!("sudo setcap cap_net_raw,cap_net_bind_service,cap_checkpoint_restore+ep {executable} && systemctl --user restart ward-beck-audio-tap")},
             ],
         }));
     }
@@ -239,7 +239,7 @@ fn apk_error(problems: &[String], has_fix: bool) -> Option<String> {
     } else if has_fix {
         Some("no permission to listen for PTP (UDP 319/320, raw Ethernet)".into())
     } else {
-        Some(problems.iter().map(|p| p.lines().next().unwrap_or("")).collect::<Vec<_>>().join("; "))
+        Some(problems.iter().map(|problem| problem.lines().next().unwrap_or("")).collect::<Vec<_>>().join("; "))
     }
 }
 
@@ -253,7 +253,7 @@ pub(crate) fn run_ptp_apk(stop: Arc<AtomicBool>) {
     use apkaudio_ptp::monitor::{self, ClockTable, Observation, Transports};
     use apkaudio_ptp::report::{snapshot_json, Counters};
 
-    let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "ward-beck-audio-tap".into());
+    let executable = std::env::current_exe().map(|path| path.display().to_string()).unwrap_or_else(|_| "ward-beck-audio-tap".into());
     #[cfg(feature = "vendors")]
     let vendors = apkaudio_maclookup::MacVendors::start();
     #[cfg(feature = "vendors")]
@@ -266,10 +266,10 @@ pub(crate) fn run_ptp_apk(stop: Arc<AtomicBool>) {
         let transports = Transports::open();
         let open = transports.any_open();
         {
-            let mut r = registry();
-            r.mqtt.connected = open;
-            r.mqtt.fix = apk_fix(&transports.problems, false, &exe);
-            r.mqtt.error = apk_error(&transports.problems, r.mqtt.fix.is_some());
+            let mut registry_guard = registry();
+            registry_guard.mqtt.connected = open;
+            registry_guard.mqtt.fix = apk_fix(&transports.problems, false, &executable);
+            registry_guard.mqtt.error = apk_error(&transports.problems, registry_guard.mqtt.fix.is_some());
         }
         if !open {
             // No transport is open. Try again later (usually a setcap and a restart repair it).
@@ -286,19 +286,19 @@ pub(crate) fn run_ptp_apk(stop: Arc<AtomicBool>) {
         monitor::run_paced(
             &transports,
             &mut tracker,
-            |obs| {
-                if let Some(obs) = obs {
+            |observation| {
+                if let Some(observation) = observation {
                     counts.total += 1;
-                    match obs {
-                        Observation::V2(msg, _, meta) => {
-                            if meta.port.is_some() { counts.udp += 1 } else { counts.l2 += 1 }
-                            table.record(&msg, &meta);
-                            ports.hear(PortKey::of(&msg), &meta.interface, meta.at);
-                            diagnostics.observe(&msg, &meta);
+                    match observation {
+                        Observation::V2(message, _, metadata) => {
+                            if metadata.port.is_some() { counts.udp += 1 } else { counts.l2 += 1 }
+                            table.record(&message, &metadata);
+                            ports.hear(PortKey::of(&message), &metadata.interface, metadata.at);
+                            diagnostics.observe(&message, &metadata);
                         }
-                        Observation::V1(msg, meta) => {
+                        Observation::V1(message, metadata) => {
                             counts.udp += 1;
-                            table.record_v1(&msg, &meta);
+                            table.record_v1(&message, &metadata);
                         }
                         Observation::Undecodable { .. } => counts.undecodable += 1,
                     }
@@ -308,8 +308,8 @@ pub(crate) fn run_ptp_apk(stop: Arc<AtomicBool>) {
                     return;
                 }
                 last = Instant::now();
-                table.clocks.retain(|_, c| c.last_seen.elapsed() < APK_CLOCK_TIMEOUT);
-                let snap: Value = serde_json::from_str(&snapshot_json(
+                table.clocks.retain(|_, clock| clock.last_seen.elapsed() < APK_CLOCK_TIMEOUT);
+                let snapshot: Value = serde_json::from_str(&snapshot_json(
                     &table,
                     &diagnostics,
                     &transports,
@@ -317,35 +317,35 @@ pub(crate) fn run_ptp_apk(stop: Arc<AtomicBool>) {
                     started.elapsed().as_secs_f64(),
                 ))
                 .unwrap_or(Value::Null);
-                let blocked = snap["counts"]["udp_blocked"].as_bool().unwrap_or(false);
-                let rows = parse_ptp_discovery(&apk_rows(&snap, &vendor)).unwrap_or_default();
-                let mut r = registry();
+                let blocked = snapshot["counts"]["udp_blocked"].as_bool().unwrap_or(false);
+                let rows = parse_ptp_discovery(&apk_rows(&snapshot, &vendor)).unwrap_or_default();
+                let mut registry_guard = registry();
                 let at = now_f64();
-                for mut e in ptp_events(&r.mqtt_rows, &rows).into_iter().chain(ports.lost(last)) {
-                    // Each change goes into the Tap's log, where the console reads it (LOGGING); the XTM has no
+                for mut event in ptp_events(&registry_guard.mqtt_rows, &rows).into_iter().chain(ports.lost(last)) {
+                    // Each change goes into the Tap's log, where the console reads it (LOGGING); the XTM (Ward-Beck XTM console) has no
                     // EVENTS module any more (user, 2026-12-13: retire the EVENTS module, its messages to the log).
-                    let text = e["text"].as_str().unwrap_or("");
-                    match e["kind"].as_str() {
+                    let text = event["text"].as_str().unwrap_or("");
+                    match event["kind"].as_str() {
                         Some("gone" | "contested" | "port-lost") => wbs_log::warn("ptp", text),
                         _ => wbs_log::info("ptp", text),
                     }
-                    e["t"] = json!(at);
-                    r.mqtt.events.push_back(e);
+                    event["t"] = json!(at);
+                    registry_guard.mqtt.events.push_back(event);
                 }
-                while r.mqtt.events.len() > PTP_EVENTS_MAX {
-                    r.mqtt.events.pop_front();
+                while registry_guard.mqtt.events.len() > PTP_EVENTS_MAXIMUM {
+                    registry_guard.mqtt.events.pop_front();
                 }
-                r.mqtt_rows = rows;
-                r.mqtt.messages = counts.total;
-                r.mqtt.updated = Some(now_f64());
-                r.mqtt.fix = apk_fix(&transports.problems, blocked, &exe);
+                registry_guard.mqtt_rows = rows;
+                registry_guard.mqtt.messages = counts.total;
+                registry_guard.mqtt.updated = Some(now_f64());
+                registry_guard.mqtt.fix = apk_fix(&transports.problems, blocked, &executable);
             },
             off,
         );
     }
-    let mut r = registry();
-    r.mqtt.connected = false;
-    r.mqtt.fix = None;
+    let mut registry_guard = registry();
+    registry_guard.mqtt.connected = false;
+    registry_guard.mqtt.fix = None;
 }
 
 /// The unit tests of the watch of the network ports.
@@ -360,35 +360,35 @@ mod tests {
     }
 
     /// Runs the watch from second `from` to `to`, where each port in `hear` hears the clock each second.
-    fn run(w: &mut PortWatch, t0: Instant, from: u64, to: u64, hear: &[&str]) -> Vec<String> {
+    fn run(watch: &mut PortWatch, start: Instant, from: u64, to: u64, hear: &[&str]) -> Vec<String> {
         (from..to)
-            .flat_map(|s| {
-                let at = t0 + Duration::from_secs(s);
-                for (n, p) in hear.iter().enumerate() {
-                    w.hear(clock(n as u16 + 1), p, at);
+            .flat_map(|second| {
+                let at = start + Duration::from_secs(second);
+                for (port_index, port) in hear.iter().enumerate() {
+                    watch.hear(clock(port_index as u16 + 1), port, at);
                 }
-                w.lost(at).into_iter().map(|e| e["text"].as_str().unwrap().to_string()).collect::<Vec<_>>()
+                watch.lost(at).into_iter().map(|event| event["text"].as_str().unwrap().to_string()).collect::<Vec<_>>()
             })
             .collect()
     }
 
     #[test]
     fn a_port_that_loses_the_clock_is_told_one_time() {
-        let (mut w, t0) = (PortWatch::default(), Instant::now());
-        assert!(run(&mut w, t0, 0, 100, &["enp5s0f0", "enp12s0"]).is_empty());
-        assert!(run(&mut w, t0, 100, 159, &["enp5s0f0"]).is_empty(), "less than a minute");
+        let (mut watch, start) = (PortWatch::default(), Instant::now());
+        assert!(run(&mut watch, start, 0, 100, &["enp5s0f0", "enp12s0"]).is_empty());
+        assert!(run(&mut watch, start, 100, 159, &["enp5s0f0"]).is_empty(), "less than a minute");
         let line = "00-0A-92-FF-FE-01-56-A3 not heard on enp12s0 for a minute (PTPv2 domain 0), still heard on enp5s0f0";
-        assert_eq!(run(&mut w, t0, 159, 600, &["enp5s0f0"]), [line]);
+        assert_eq!(run(&mut watch, start, 159, 600, &["enp5s0f0"]), [line]);
         // The path comes back and goes again: one more line.
-        assert!(run(&mut w, t0, 600, 610, &["enp5s0f0", "enp12s0"]).is_empty());
-        assert_eq!(run(&mut w, t0, 610, 900, &["enp5s0f0"]), [line]);
+        assert!(run(&mut watch, start, 600, 610, &["enp5s0f0", "enp12s0"]).is_empty());
+        assert_eq!(run(&mut watch, start, 610, 900, &["enp5s0f0"]), [line]);
     }
 
     #[test]
     fn a_clock_gone_from_both_ports_is_not_a_lost_port() {
-        let (mut w, t0) = (PortWatch::default(), Instant::now());
-        run(&mut w, t0, 0, 10, &["enp5s0f0", "enp12s0"]);
-        assert!(run(&mut w, t0, 10, 200, &[]).is_empty(), "ptp_events tells that the clock is gone");
-        assert!(w.heard.is_empty());
+        let (mut watch, start) = (PortWatch::default(), Instant::now());
+        run(&mut watch, start, 0, 10, &["enp5s0f0", "enp12s0"]);
+        assert!(run(&mut watch, start, 10, 200, &[]).is_empty(), "ptp_events tells that the clock is gone");
+        assert!(watch.heard.is_empty());
     }
 }

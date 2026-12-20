@@ -1,9 +1,9 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! The plugin that connects the AoIP listener to the Tap host: /api/aoip, /api/aoip/multicast and the aoip
-//! service (snapshot, PTP leader, SDP parser).
+//! service (snapshot, PTP (Precision Time Protocol) leader, SDP (Session Description Protocol) parser).
 //!
 //! Why a separate file: the host contract is one job, apart from the listeners. lib.rs re-exports `plug`. At the
-//! start, the plugin starts the SAP / SIP / PTP listeners. The IPs of the Dante devices come from the NMOS service.
+//! start, the plugin starts the SAP (Session Announcement Protocol) / SIP / PTP listeners. The IPs of the Dante devices come from the NMOS (Networked Media Open Specifications) service.
 
 use serde_json::Value;
 use wbs_common::{shutdown_flag, state_lock};
@@ -18,7 +18,7 @@ impl Plugin for Aoip {
     fn name(&self) -> &'static str {
         "aoip"
     }
-    /// Sets the Dante IP provider and starts the listeners. Why: the host calls it at the start.
+    /// Sets the Dante IP (Internet Protocol) provider and starts the listeners. Why: the host calls it at the start.
     fn start(&self) {
         crate::set_dante_ip_provider(Box::new(|| services::nmos().dante_ips()));
         crate::start(shutdown_flag());
@@ -30,13 +30,13 @@ impl Plugin for Aoip {
         match path {
             "/api/aoip" => Some((|| {
                 let mut payload = {
-                    let _g = state_lock();
+                    let _state_guard = state_lock();
                     services::nmos().aoip_or_inspect()
                 };
-                let mc = crate::snapshot();
+                let multicast = crate::snapshot();
                 match payload.as_object_mut() {
-                    Some(o) => {
-                        o.insert("multicast".into(), mc);
+                    Some(object) => {
+                        object.insert("multicast".into(), multicast);
                     }
                     None => return Err("dict() of a non-dict AoIP report".into()),
                 }
@@ -62,7 +62,7 @@ impl services::Aoip for Aoip {
     fn ptp_leader(&self) -> Option<(String, i64)> {
         crate::ptp_leader()
     }
-    /// Gives the build features: {vendors}. Why: the XTM shows if the MAC vendor lookup is in the build.
+    /// Gives the build features: {vendors}. Why: the XTM (Ward-Beck XTM console) shows if the MAC vendor lookup is in the build.
     fn features(&self) -> Value {
         serde_json::json!({"vendors": cfg!(feature = "vendors")})
     }

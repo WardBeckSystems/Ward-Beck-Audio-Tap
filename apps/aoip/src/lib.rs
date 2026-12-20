@@ -874,15 +874,15 @@ mod tests {
         let big = vec![0u8; 321];
         let packet = mqtt_packet(0x30, &big);
         assert_eq!(&packet[..3], &[0x30, 0xC1, 0x02]);
-        assert_eq!(mqtt_str("MQTT"), b"\x00\x04MQTT".to_vec());
+        assert_eq!(mqtt_string("MQTT"), b"\x00\x04MQTT".to_vec());
     }
 
     #[test]
     #[cfg(target_os = "linux")] // It compares Linux errno numbers (macOS EADDRINUSE is 48).
     fn test_describe_error() {
-        let error = OpenErr::from(io::Error::from_raw_os_error(libc::EACCES));
+        let error = OpenError::from(io::Error::from_raw_os_error(libc::EACCES));
         assert!(describe_error(&error, 319).starts_with("bind UDP 319: [Errno 13] Permission denied; needs CAP_NET_BIND_SERVICE"));
-        let error = OpenErr::from(io::Error::from_raw_os_error(libc::EADDRINUSE));
+        let error = OpenError::from(io::Error::from_raw_os_error(libc::EADDRINUSE));
         assert_eq!(describe_error(&error, 9875), "UDP 9875: OSError: [Errno 98] Address already in use");
     }
 
