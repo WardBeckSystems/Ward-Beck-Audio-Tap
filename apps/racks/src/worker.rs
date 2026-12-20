@@ -1,12 +1,12 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The thread of one rack module: it receives the source flow (and the KEY flow), runs the module's DSP and writes
+//! The thread of one rack module: it receives the source flow (and the KEY flow), runs the module's DSP (Digital Signal Processing) and writes
 //! the output flow.
 //!
 //! A module that splits its input into ways (the M418 Crossover, XTM.WBSps.ca#127: `Dsp::ways()` > 1) writes each
 //! way as its own flow, `wbs-xov-<n>-<way>` (n: the module's copy, M418 → 1, M418.3 → 3), labelled
 //! `<source>.Way<k>`, instead of the one output flow. Out (the rack's IN off): its ways are silent.
 //!
-//! Why a separate file: the audio thread is one job, apart from the API (lib.rs) and the settings (store.rs).
+//! Why a separate file: the audio thread is one job, apart from the API (Application Programming Interface) (lib.rs) and the settings (store.rs).
 //! lib.rs (`post`) and store.rs (`start`) call `set_source`.
 
 use crate::{model_of, out_flow_id, word, Shared};
@@ -16,83 +16,83 @@ use std::time::Duration;
 use wbs_mxl::{engine, MxlFlow};
 use wbs_rackio::{lock, peaks, IdleWait, Reader, MAX_BLOCK, MAX_CHANNELS, RING_S};
 
-/// Points module `id` at the flow `src` (empty: no flow). The module's thread stops and, with a source, starts again.
+/// Points module `id` at the flow `source` (empty: no flow). The module's thread stops and, with a source, starts again.
 ///
 /// Why: a new SOURCE or a new KEY needs a new thread, because the thread opens both flows when it starts.
 /// With no source, the module's output flow goes away.
-pub(crate) fn set_source(id: &str, m: &Shared, src: String) {
+pub(crate) fn set_source(id: &str, module: &Shared, source: String) {
     let old = {
-        let mut g = lock(m);
-        if g.source == src && (src.is_empty() || g.stop.is_some()) {
+        let mut locked = lock(module);
+        if locked.source == source && (source.is_empty() || locked.stop.is_some()) {
             return;
         }
-        g.source = src.clone();
-        g.error.clear();
-        g.stop.take()
+        locked.source = source.clone();
+        locked.error.clear();
+        locked.stop.take()
     };
     if let Some(stop) = old {
         stop.store(true, Ordering::Release);
     }
-    if src.is_empty() {
-        close_out(m);
+    if source.is_empty() {
+        close_output(module);
         wbs_log::info("racks", &format!("{id}: no source; its flow is gone"));
         return;
     }
     let stop = Arc::new(AtomicBool::new(false));
-    lock(m).stop = Some(stop.clone());
-    let (id, m) = (id.to_string(), m.clone());
-    wbs_log::info("racks", &format!("{id}: receiving {src}"));
-    std::thread::Builder::new().name(format!("rack-{id}")).spawn(move || worker(&id, &m, &stop)).ok();
+    lock(module).stop = Some(stop.clone());
+    let (id, module) = (id.to_string(), module.clone());
+    wbs_log::info("racks", &format!("{id}: receiving {source}"));
+    std::thread::Builder::new().name(format!("rack-{id}")).spawn(move || worker(&id, &module, &stop)).ok();
 }
 
-/// Removes the module's output flow from the MXL pool and clears its channels and peaks.
+/// Removes the module's output flow from the MXL (Media eXchange Layer) pool and clears its channels and peaks.
 ///
 /// Why: a module with no source must not leave an old flow that the router or the meters can still patch.
-fn close_out(m: &Shared) {
+fn close_output(module: &Shared) {
     let out = {
-        let mut g = lock(m);
-        g.channels = 0;
-        g.in_peak.clear();
-        g.out_peak.clear();
-        g.out.take()
+        let mut locked = lock(module);
+        locked.channels = 0;
+        locked.in_peak.clear();
+        locked.out_peak.clear();
+        locked.out.take()
     };
-    if let Some(f) = out {
-        wbs_mxl::unregister_flow(&f.flow_id);
-        f.close();
+    if let Some(flow) = out {
+        wbs_mxl::unregister_flow(&flow.flow_id);
+        flow.close();
     }
 }
 
 /// Gives the flow id of way `k` (1-based) of split module `id`: wbs-xov-<n>-<k>. Why: the zones and the router find
 /// a crossover's ways by these ids (issue #127: "2…6 output flows named wbs-xov-<n>-<way>").
-pub fn way_flow_id(id: &str, k: usize) -> String {
-    let n = id.split_once('.').and_then(|(_, n)| n.parse::<usize>().ok()).unwrap_or(1);
-    format!("wbs-xov-{n}-{k}")
+pub fn way_flow_id(id: &str, way: usize) -> String {
+    let copy_number = id.split_once('.').and_then(|(_, copy_text)| copy_text.parse::<usize>().ok()).unwrap_or(1);
+    format!("wbs-xov-{copy_number}-{way}")
 }
 
 /// Fits the ways' flows of split module `id` to `n` ways of the reader's width and rate, labelled
 /// `<source label>.Way<k>`. Why: the ways follow the source (any width, any rate) and the WAYS knob.
-fn fit_ways(id: &str, flows: &mut Vec<Arc<MxlFlow>>, n: usize, r: &Reader) {
-    let (ch, rate) = (r.channels(), r.rate());
-    let ok = |f: &Arc<MxlFlow>, k: usize| f.channel_count == ch && f.sample_rate == rate && f.flow_id == way_flow_id(id, k + 1);
-    if flows.len() == n && flows.iter().enumerate().all(|(k, f)| ok(f, k)) {
+fn fit_ways(id: &str, flows: &mut Vec<Arc<MxlFlow>>, way_count: usize, reader: &Reader) {
+    let (channel_count, rate) = (reader.channels(), reader.rate());
+    let fits = |flow: &Arc<MxlFlow>, index: usize| flow.channel_count == channel_count && flow.sample_rate == rate && flow.flow_id == way_flow_id(id, index + 1);
+    if flows.len() == way_count && flows.iter().enumerate().all(|(index, flow)| fits(flow, index)) {
         return;
     }
     close_ways(flows);
-    let e = engine();
-    for k in 1..=n {
-        let label = format!("{}.Way{k}", r.label());
-        let f = Arc::new(MxlFlow::new(&e.shm_base_dir(), &e.domain_id(), &way_flow_id(id, k), &label, rate, ch, rate as usize * RING_S, 256, "rack"));
-        wbs_mxl::register_flow(f.clone());
-        flows.push(f);
+    let mxl_engine = engine();
+    for way in 1..=way_count {
+        let label = format!("{}.Way{way}", reader.label());
+        let flow = Arc::new(MxlFlow::new(&mxl_engine.shm_base_dir(), &mxl_engine.domain_id(), &way_flow_id(id, way), &label, rate, channel_count, rate as usize * RING_S, 256, "rack"));
+        wbs_mxl::register_flow(flow.clone());
+        flows.push(flow);
     }
-    wbs_log::info("racks", &format!("{id}: writing {n} ways ({ch} ch, {rate} Hz) as {}", way_flow_id(id, 1).trim_end_matches("-1")));
+    wbs_log::info("racks", &format!("{id}: writing {way_count} ways ({channel_count} ch, {rate} Hz) as {}", way_flow_id(id, 1).trim_end_matches("-1")));
 }
 
 /// Removes the ways' flows from the MXL pool. Why: a stopped crossover leaves no flow to patch.
 fn close_ways(flows: &mut Vec<Arc<MxlFlow>>) {
-    for f in flows.drain(..) {
-        wbs_mxl::unregister_flow(&f.flow_id);
-        f.close();
+    for flow in flows.drain(..) {
+        wbs_mxl::unregister_flow(&flow.flow_id);
+        flow.close();
     }
 }
 
@@ -100,10 +100,10 @@ fn close_ways(flows: &mut Vec<Arc<MxlFlow>>) {
 ///
 /// Why: each rack module is an MXL receiver, its DSP and an MXL transmitter. The thread opens the source again when
 /// the writer goes away or when 2 s pass with no frame (the flow can be made again in a different place).
-fn worker(id: &str, m: &Shared, stop: &AtomicBool) {
-    // Real-time first: a 1 ms loop must not wait behind the load (Ward-Beck-Audio-Tap#34).
+fn worker(id: &str, module: &Shared, stop: &AtomicBool) {
+    // Real-time first: a 1 millisecond loop must not wait behind the load (Ward-Beck-Audio-Tap#34).
     let _ = wbs_rackio::rt::promote(wbs_rackio::rt::PRIO);
-    let (src, key_src) = { let g = lock(m); (g.source.clone(), g.key.clone()) };
+    let (source, key_source) = { let locked = lock(module); (locked.source.clone(), locked.key.clone()) };
     let mut reader: Option<Reader> = None;
     // The KEY input. The thread reads it beside the source, as far as the KEY flow has data. Where the KEY flow
     // has no data, the module keys from itself.
@@ -113,51 +113,51 @@ fn worker(id: &str, m: &Shared, stop: &AtomicBool) {
     let mut cursor = 0usize;
     // The last frame that came. Why: 2 s with no frame opens the source again.
     let mut last_frame = std::time::Instant::now();
-    // The thread sleeps until the source writes again (Tap #30), not a 5 ms poll.
+    // The thread sleeps until the source writes again (Tap #30), not a 5 milliseconds poll.
     let mut idle = IdleWait::new(Duration::from_millis(5));
     // A split module's ways: their flows and their buffers (kept, so a block does not allocate them again).
     let mut way_flows: Vec<Arc<MxlFlow>> = Vec::new();
-    let mut way_bufs: Vec<Vec<Vec<f32>>> = Vec::new();
-    // The pace of the loop: 2 ms while there is sound, one pass each 80 ms at rest (Tap #31).
+    let mut way_buffers: Vec<Vec<Vec<f32>>> = Vec::new();
+    // The pace of the loop: 2 milliseconds while there is sound, one pass each 80 milliseconds at rest (Tap #31).
     let mut pace = Pace::new(std::time::Instant::now());
     while !stop.load(Ordering::Acquire) {
         if reader.is_none() {
-            reader = Reader::open(&src);
+            reader = Reader::open(&source);
             match &reader {
-                Some(r) if (1..=MAX_CHANNELS).contains(&r.channels()) => {
-                    cursor = r.head().unwrap_or(0);
-                    idle.follow(r);
+                Some(opened) if (1..=MAX_CHANNELS).contains(&opened.channels()) => {
+                    cursor = opened.head().unwrap_or(0);
+                    idle.follow(opened);
                     last_frame = std::time::Instant::now();
-                    open_out(id, m, r);
+                    open_output(id, module, opened);
                 }
-                Some(r) => {
-                    lock(m).error = format!("{} has {} channels (1 … {MAX_CHANNELS})", src, r.channels());
+                Some(opened) => {
+                    lock(module).error = format!("{} has {} channels (1 … {MAX_CHANNELS})", source, opened.channels());
                     reader = None;
                     std::thread::sleep(Duration::from_secs(2));
                     continue;
                 }
                 None => {
-                    lock(m).error = format!("{src}: not found");
+                    lock(module).error = format!("{source}: not found");
                     std::thread::sleep(Duration::from_secs(1));
                     continue;
                 }
             }
         }
-        let r = reader.as_ref().unwrap();
+        let reader_now = reader.as_ref().unwrap();
         // The commit count before the head, so that a commit after this look ends the wait at once.
         let seen = idle.seen();
-        let Some(head) = r.head() else {
+        let Some(head) = reader_now.head() else {
             // The writer went away. Look for the flow again.
             reader = None;
             continue;
         };
-        let len = r.len().max(1);
-        let mut avail = (head + len - cursor) % len;
-        if avail > MAX_BLOCK {
-            cursor = (head + len - MAX_BLOCK) % len;
-            avail = MAX_BLOCK;
+        let length = reader_now.len().max(1);
+        let mut available = (head + length - cursor) % length;
+        if available > MAX_BLOCK {
+            cursor = (head + length - MAX_BLOCK) % length;
+            available = MAX_BLOCK;
         }
-        if avail == 0 {
+        if available == 0 {
             if last_frame.elapsed() > Duration::from_secs(2) {
                 // 2 s with no frame. Another writer can have made the flow again: open it again.
                 reader = None;
@@ -165,58 +165,58 @@ fn worker(id: &str, m: &Shared, stop: &AtomicBool) {
                 last_frame = std::time::Instant::now();
                 continue;
             }
-            idle.wait(seen, r);
+            idle.wait(seen, reader_now);
             continue;
         }
         last_frame = std::time::Instant::now();
-        let mut chans = r.read(cursor, avail);
-        cursor = (cursor + avail) % len;
-        let rate = r.rate();
-        if !key_src.is_empty() && key.is_none() && key_tried.elapsed() >= Duration::from_secs(1) {
+        let mut channels = reader_now.read(cursor, available);
+        cursor = (cursor + available) % length;
+        let rate = reader_now.rate();
+        if !key_source.is_empty() && key.is_none() && key_tried.elapsed() >= Duration::from_secs(1) {
             key_tried = std::time::Instant::now();
-            key = Reader::open(&key_src).filter(|k| (1..=MAX_CHANNELS).contains(&k.channels()));
+            key = Reader::open(&key_source).filter(|candidate| (1..=MAX_CHANNELS).contains(&candidate.channels()));
             match &key {
-                Some(k) => { key_cursor = k.head().unwrap_or(0); lock(m).key_label = k.label(); }
-                None => lock(m).error = format!("KEY {key_src}: not found (keying from itself)"),
+                Some(opened) => { key_cursor = opened.head().unwrap_or(0); lock(module).key_label = opened.label(); }
+                None => lock(module).error = format!("KEY {key_source}: not found (keying from itself)"),
             }
         }
         let keyed: Vec<Vec<f32>> = match &key {
-            Some(k) => match k.head() {
-                Some(h) => {
-                    let kl = k.len().max(1);
-                    let mut ka = (h + kl - key_cursor) % kl;
-                    if ka > MAX_BLOCK { key_cursor = (h + kl - MAX_BLOCK) % kl; ka = MAX_BLOCK; }
-                    let ka = ka.min(avail);
-                    let b = k.read(key_cursor, ka);
-                    key_cursor = (key_cursor + ka) % kl;
-                    b
+            Some(key_reader) => match key_reader.head() {
+                Some(key_head) => {
+                    let key_length = key_reader.len().max(1);
+                    let mut key_available = (key_head + key_length - key_cursor) % key_length;
+                    if key_available > MAX_BLOCK { key_cursor = (key_head + key_length - MAX_BLOCK) % key_length; key_available = MAX_BLOCK; }
+                    let key_available = key_available.min(available);
+                    let block = key_reader.read(key_cursor, key_available);
+                    key_cursor = (key_cursor + key_available) % key_length;
+                    block
                 }
                 None => { key = None; Vec::new() }
             },
             None => Vec::new(),
         };
-        let ways = lock(m).insert.dsp.ways();
+        let ways = lock(module).insert.dsp.ways();
         if ways > 1 {
-            fit_ways(id, &mut way_flows, ways, r);
+            fit_ways(id, &mut way_flows, ways, reader_now);
             {
-                let mut g = lock(m);
-                peaks(&chans, &mut g.in_peak);
-                if g.insert.on {
-                    let ins: Vec<&[f32]> = chans.iter().map(|c| c.as_slice()).collect();
-                    g.insert.dsp.split(rate, &ins, &mut way_bufs);
+                let mut locked = lock(module);
+                peaks(&channels, &mut locked.in_peak);
+                if locked.insert.on {
+                    let inputs: Vec<&[f32]> = channels.iter().map(|channel| channel.as_slice()).collect();
+                    locked.insert.dsp.split(rate, &inputs, &mut way_buffers);
                 } else {
-                    way_bufs.resize_with(ways, Vec::new);
-                    for w in way_bufs.iter_mut() {
-                        w.resize_with(chans.len(), Vec::new);
-                        w.iter_mut().zip(&chans).for_each(|(o, i)| { o.clear(); o.resize(i.len(), 0.0); });
+                    way_buffers.resize_with(ways, Vec::new);
+                    for way in way_buffers.iter_mut() {
+                        way.resize_with(channels.len(), Vec::new);
+                        way.iter_mut().zip(&channels).for_each(|(output, input)| { output.clear(); output.resize(input.len(), 0.0); });
                     }
                 }
-                g.error.clear();
+                locked.error.clear();
             }
-            let heard = loud(&chans) || way_bufs.iter().any(|w| loud(w));
-            for (f, w) in way_flows.iter().zip(&way_bufs) {
-                let planar: Vec<Vec<f64>> = w.iter().map(|c| c.iter().map(|v| *v as f64).collect()).collect();
-                wbs_mxl::write_planar(f, &planar);
+            let heard = loud(&channels) || way_buffers.iter().any(|way| loud(way));
+            for (flow, way) in way_flows.iter().zip(&way_buffers) {
+                let planar: Vec<Vec<f64>> = way.iter().map(|channel| channel.iter().map(|sample| *sample as f64).collect()).collect();
+                wbs_mxl::write_planar(flow, &planar);
             }
             std::thread::sleep(pace.after(heard, std::time::Instant::now()));
             continue;
@@ -224,31 +224,31 @@ fn worker(id: &str, m: &Shared, stop: &AtomicBool) {
         close_ways(&mut way_flows);
         // `heard_in`: sound in or in the KEY this pass. Why: the module rests after TAIL with none (Pace).
         let (out, heard_in) = {
-            let mut g = lock(m);
+            let mut locked = lock(module);
             // The KEY level makes the key louder or softer. When the module keys from itself, the key is a copy of
             // the program.
             let mut keyed = keyed;
-            if g.key_db != 0.0 && g.insert.dsp.keyed() {
-                let k = 10f32.powf(g.key_db / 20.0);
-                if keyed.is_empty() { keyed = chans.clone(); }
-                keyed.iter_mut().for_each(|c| c.iter_mut().for_each(|v| *v *= k));
+            if locked.key_decibels != 0.0 && locked.insert.dsp.keyed() {
+                let gain = 10f32.powf(locked.key_decibels / 20.0);
+                if keyed.is_empty() { keyed = channels.clone(); }
+                keyed.iter_mut().for_each(|channel| channel.iter_mut().for_each(|sample| *sample *= gain));
             }
-            if key.is_some() || key_src.is_empty() { g.error.clear(); }
-            peaks(&chans, &mut g.in_peak);
-            let heard_in = loud(&chans) || loud(&keyed);
-            if !keyed.is_empty() { peaks(&keyed, &mut g.key_peak); }
-            if g.insert.on {
-                let mut sl: Vec<&mut [f32]> = chans.iter_mut().map(|c| c.as_mut_slice()).collect();
-                let ks: Vec<&[f32]> = keyed.iter().map(|c| c.as_slice()).collect();
-                g.insert.dsp.process_keyed(rate, &mut sl, &ks);
+            if key.is_some() || key_source.is_empty() { locked.error.clear(); }
+            peaks(&channels, &mut locked.in_peak);
+            let heard_in = loud(&channels) || loud(&keyed);
+            if !keyed.is_empty() { peaks(&keyed, &mut locked.key_peak); }
+            if locked.insert.on {
+                let mut slices: Vec<&mut [f32]> = channels.iter_mut().map(|channel| channel.as_mut_slice()).collect();
+                let key_slices: Vec<&[f32]> = keyed.iter().map(|channel| channel.as_slice()).collect();
+                locked.insert.dsp.process_keyed(rate, &mut slices, &key_slices);
             }
-            peaks(&chans, &mut g.out_peak);
-            (g.out.clone(), heard_in)
+            peaks(&channels, &mut locked.out_peak);
+            (locked.out.clone(), heard_in)
         };
-        let heard = heard_in || loud(&chans);
-        if let Some(f) = out {
-            let planar: Vec<Vec<f64>> = chans.iter().map(|c| c.iter().map(|v| *v as f64).collect()).collect();
-            wbs_mxl::write_planar(&f, &planar);
+        let heard = heard_in || loud(&channels);
+        if let Some(flow) = out {
+            let planar: Vec<Vec<f64>> = channels.iter().map(|channel| channel.iter().map(|sample| *sample as f64).collect()).collect();
+            wbs_mxl::write_planar(&flow, &planar);
         }
         std::thread::sleep(pace.after(heard, std::time::Instant::now()));
     }
@@ -257,22 +257,22 @@ fn worker(id: &str, m: &Shared, stop: &AtomicBool) {
 
 /// The level under which a sample is silence (-100 dBFS). Why: the rest of a module (`Pace`).
 const QUIET: f32 = 1e-5;
-/// How long a module keeps its 2 ms pace after the last sound in or out: the tails of the DSP (release, hold, an
+/// How long a module keeps its 2 milliseconds pace after the last sound in or out: the tails of the DSP (release, hold, an
 /// echo) ring out first.
 const TAIL: Duration = Duration::from_secs(4);
-/// The pass of a module while there is sound: 2 ms, so that its output follows the source closely.
+/// The pass of a module while there is sound: 2 milliseconds, so that its output follows the source closely.
 const ACTIVE_WAKE: Duration = Duration::from_millis(2);
-/// The pass of a resting module: one block each 80 ms (under MAX_BLOCK, 100 ms, so the source does not skip ahead).
+/// The pass of a resting module: one block each 80 milliseconds (under MAX_BLOCK, 100 milliseconds, so the source does not skip ahead).
 const REST_WAKE: Duration = Duration::from_millis(80);
 
 /// Tells if a block carries sound. Why: a module rests only when its input, its KEY and its output are silent.
-fn loud(chans: &[Vec<f32>]) -> bool {
-    chans.iter().any(|c| c.iter().any(|v| v.abs() > QUIET))
+fn loud(channels: &[Vec<f32>]) -> bool {
+    channels.iter().any(|channel| channel.iter().any(|sample| sample.abs() > QUIET))
 }
 
-/// The pace of a module's loop: 2 ms while there is sound, 80 ms once input and output were silent for `TAIL`.
+/// The pace of a module's loop: 2 milliseconds while there is sound, 80 milliseconds once input and output were silent for `TAIL`.
 ///
-/// Why: a routed module whose source commits silence each 100 frames woke approx. 455 times a second, forty of them
+/// Why: a routed module whose source commits silence each 100 frames woke approximately 455 times a second, forty of them
 /// in the COMPRESSOR / FILTERS racks (Ward-Beck-Audio-Tap#31, check of #30). At rest it still runs its DSP on every
 /// frame (bigger blocks, so the DSP state stays right) and writes its output, like a resting place (venues mix.rs).
 struct Pace {
@@ -297,25 +297,25 @@ impl Pace {
 /// "<source label>.<word>". It keeps the flow when nothing changed.
 ///
 /// Why: the output follows the source, so that the module works for any width and any rate.
-fn open_out(id: &str, m: &Shared, r: &Reader) {
-    let (ch, rate) = (r.channels(), r.rate());
-    let label = format!("{}.{}", r.label(), word(model_of(id)));
+fn open_output(id: &str, module: &Shared, reader: &Reader) {
+    let (channel_count, rate) = (reader.channels(), reader.rate());
+    let label = format!("{}.{}", reader.label(), word(model_of(id)));
     {
-        let mut g = lock(m);
-        g.source_label = r.label();
-        if g.out.as_ref().is_some_and(|f| f.channel_count == ch && f.sample_rate == rate && f.label == label) {
+        let mut locked = lock(module);
+        locked.source_label = reader.label();
+        if locked.out.as_ref().is_some_and(|flow| flow.channel_count == channel_count && flow.sample_rate == rate && flow.label == label) {
             return;
         }
     }
-    close_out(m);
-    let e = engine();
-    let f = Arc::new(MxlFlow::new(&e.shm_base_dir(), &e.domain_id(), &out_flow_id(id), &label, rate, ch, rate as usize * RING_S, 256, "rack"));
-    wbs_mxl::register_flow(f.clone());
-    wbs_log::info("racks", &format!("{id}: writing {} ({ch} ch, {rate} Hz) as '{label}'", f.flow_id));
-    let mut g = lock(m);
-    g.channels = ch;
-    g.rate = rate;
-    g.out = Some(f);
+    close_output(module);
+    let mxl_engine = engine();
+    let flow = Arc::new(MxlFlow::new(&mxl_engine.shm_base_dir(), &mxl_engine.domain_id(), &out_flow_id(id), &label, rate, channel_count, rate as usize * RING_S, 256, "rack"));
+    wbs_mxl::register_flow(flow.clone());
+    wbs_log::info("racks", &format!("{id}: writing {} ({channel_count} ch, {rate} Hz) as '{label}'", flow.flow_id));
+    let mut locked = lock(module);
+    locked.channels = channel_count;
+    locked.rate = rate;
+    locked.out = Some(flow);
 }
 
 #[cfg(test)]
@@ -325,14 +325,14 @@ mod tests {
 
     #[test]
     fn silence_rests_after_the_tail_and_sound_wakes_at_once() {
-        let t0 = Instant::now();
-        let mut p = Pace::new(t0);
-        assert_eq!(p.after(false, t0), ACTIVE_WAKE, "a new source starts awake");
-        assert_eq!(p.after(false, t0 + Duration::from_millis(3900)), ACTIVE_WAKE, "the tail rings out first");
-        assert_eq!(p.after(false, t0 + TAIL), REST_WAKE, "silence after the tail rests");
-        assert_eq!(p.after(true, t0 + Duration::from_secs(9)), ACTIVE_WAKE, "sound wakes at once");
-        assert_eq!(p.after(false, t0 + Duration::from_secs(10)), ACTIVE_WAKE);
-        assert_eq!(p.after(false, t0 + Duration::from_secs(13)), REST_WAKE);
+        let start = Instant::now();
+        let mut pace = Pace::new(start);
+        assert_eq!(pace.after(false, start), ACTIVE_WAKE, "a new source starts awake");
+        assert_eq!(pace.after(false, start + Duration::from_millis(3900)), ACTIVE_WAKE, "the tail rings out first");
+        assert_eq!(pace.after(false, start + TAIL), REST_WAKE, "silence after the tail rests");
+        assert_eq!(pace.after(true, start + Duration::from_secs(9)), ACTIVE_WAKE, "sound wakes at once");
+        assert_eq!(pace.after(false, start + Duration::from_secs(10)), ACTIVE_WAKE);
+        assert_eq!(pace.after(false, start + Duration::from_secs(13)), REST_WAKE);
     }
 
     #[test]
@@ -344,7 +344,7 @@ mod tests {
 
     #[test]
     fn a_rest_pass_stays_under_the_skip() {
-        // At rest a pass reads approx. REST_WAKE of audio; it must stay under MAX_BLOCK, or the reader skips ahead.
+        // At rest a pass reads approximately REST_WAKE of audio; it must stay under MAX_BLOCK, or the reader skips ahead.
         assert!((REST_WAKE.as_secs_f64() * 48000.0) < MAX_BLOCK as f64);
     }
 }

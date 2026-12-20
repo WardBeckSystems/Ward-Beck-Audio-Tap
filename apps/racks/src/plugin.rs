@@ -25,7 +25,7 @@ impl Plugin for RacksPlugin {
 
     /// Answers GET /api/racks, /api/racks/flows and /api/racks/<id>?<settings>.
     ///
-    /// Why: the FILTERS and COMPRESSOR tabs read the racks, and the SDP's control URL sets a module.
+    /// Why: the FILTERS and COMPRESSOR tabs read the racks, and the SDP (Session Description Protocol)'s control URL (Uniform Resource Locator) sets a module.
     fn get(&self, path: &str, query: &str) -> Option<RouteResult> {
         match path {
             "/api/racks" => Some(Ok(json_reply(&crate::status()))),
@@ -40,7 +40,7 @@ impl Plugin for RacksPlugin {
     /// Answers POST /api/racks. Why: the face of each module sends its changes with it.
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         match path {
-            "/api/racks" => Some(loads_obj(body).and_then(|d| crate::post(&d)).map(|v| json_reply(&v))),
+            "/api/racks" => Some(loads_obj(body).and_then(|fields| crate::post(&fields)).map(|answer| json_reply(&answer))),
             _ => None,
         }
     }
@@ -53,27 +53,27 @@ impl Plugin for RacksPlugin {
 fn by_url(id: &str, query: &str) -> RouteResult {
     use serde_json::{Map, Value};
     let id = unquote_plus(id);
-    let mut d = Map::new();
+    let mut fields = Map::new();
     let mut set = Map::new();
-    for part in query.split('&').filter(|p| !p.is_empty()) {
-        let (k, v) = part.split_once('=').unwrap_or((part, ""));
-        let (k, v) = (unquote_plus(k), unquote_plus(v));
-        let val = match v.as_str() {
+    for part in query.split('&').filter(|part| !part.is_empty()) {
+        let (key, value) = part.split_once('=').unwrap_or((part, ""));
+        let (key, value) = (unquote_plus(key), unquote_plus(value));
+        let parsed = match value.as_str() {
             "true" | "on" => Value::Bool(true),
             "false" | "off" => Value::Bool(false),
-            _ => v.parse::<f64>().ok().and_then(|x| serde_json::Number::from_f64(x).map(Value::Number)).unwrap_or(Value::String(v.clone())),
+            _ => value.parse::<f64>().ok().and_then(|number| serde_json::Number::from_f64(number).map(Value::Number)).unwrap_or(Value::String(value.clone())),
         };
-        match k.as_str() {
-            "source" | "key" => { d.insert(k, Value::String(v)); }
-            "on" | "key_db" => { d.insert(k, val); }
-            _ => { set.insert(k, val); }
+        match key.as_str() {
+            "source" | "key" => { fields.insert(key, Value::String(value)); }
+            "on" | "key_db" => { fields.insert(key, parsed); }
+            _ => { set.insert(key, parsed); }
         }
     }
     if !set.is_empty() {
-        d.insert("settings".into(), Value::Object(set));
+        fields.insert("settings".into(), Value::Object(set));
     }
-    d.insert("id".into(), Value::String(id));
-    crate::post(&d).map(|v| json_reply(&v))
+    fields.insert("id".into(), Value::String(id));
+    crate::post(&fields).map(|answer| json_reply(&answer))
 }
 
 /// Plugs the racks into the host: the routes, the signal path, and the start of the saved modules 3 s later.
@@ -85,7 +85,7 @@ pub fn plug() {
     wbs_plugin::path::provide(hop);
     wbs_plugin::shape::declare(&APP);
     wbs_plugin::shape::declare(&CROSSOVER);
-    // The racks' modules receive again when the MXL engine is up.
+    // The racks' modules receive again when the MXL (Media eXchange Layer) engine is up.
     wbs_plugin::spawn_named("racks-start", || {
         std::thread::sleep(std::time::Duration::from_secs(3));
         crate::start();
@@ -117,7 +117,7 @@ mod shape_tests {
     fn the_racks_declare_themselves() {
         wbs_plugin::shape::declare(&super::APP);
         wbs_plugin::shape::declare(&super::CROSSOVER);
-        let of = |f: &str| wbs_plugin::shape::app_of(f).map(|a| (a.name, a.domain));
+        let of = |flow: &str| wbs_plugin::shape::app_of(flow).map(|app| (app.name, app.domain));
         assert_eq!(of(&crate::out_flow_id("M462P.1")), Some(("RACKS", wbs_plugin::shape::Domain::Processing)));
         assert_eq!(of(&crate::worker::way_flow_id("M418.2", 3)), Some(("CROSSOVER", wbs_plugin::shape::Domain::Processing)));
     }

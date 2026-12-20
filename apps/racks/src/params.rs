@@ -1,14 +1,14 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The rack modules' controls as parameters of the Tap's registry: each one an object of the racks' NMOS IS-12
-//! device, an IS-07 tally, a key or knob for the STREAM DECK, LOGIC, and its own RPC procedures (user, 2026-12-12:
+//! The rack modules' controls as parameters of the Tap's registry: each one an object of the racks' NMOS (Networked Media Open Specifications) IS-12
+//! device, an IS-07 tally, a key or knob for the STREAM DECK, LOGIC, and its own RPC (Remote Procedure Call) procedures (user, 2026-12-12:
 //! "sure", to "should I declare the insert settings as parameters, so CTC-1's settings get IS-12 objects and RPC
 //! procedures").
 //!
-//! Why a separate file: the declaration is one job, apart from the API (lib.rs) and the store (store.rs).
+//! Why a separate file: the declaration is one job, apart from the API (Application Programming Interface) (lib.rs) and the store (store.rs).
 //!
 //! Each rack module `id` gives:
-//! - `racks/<id>/on`: IN or OUT (bool), POST {id, on}.
-//! - `racks/<id>/<setting>`: each setting its DSP has (POST {id, settings: {<setting>: v}}), read from GET /api/racks
+//! - `racks/<id>/on`: IN or OUT (boolean), POST {id, on}.
+//! - `racks/<id>/<setting>`: each setting its DSP (Digital Signal Processing) has (POST {id, settings: {<setting>: v}}), read from GET /api/racks
 //!   at `/racks/<id>/settings/<setting>`.
 //!
 //! `<id>` is the rack id in lower case with `-` for `.` (M466.2 → m466-2), so `racks/ctc-1/spkr_m` is the RPC
@@ -16,7 +16,7 @@
 //!
 //! The ranges: the controls whose ranges are known here (M705C, M705E, the input and output stage every insert has)
 //! carry them, as the DSP checks them. Any other number is declared with an open range (the DSP still refuses a value
-//! out of its own range), a bool as a bool. Settings that are lists or objects (the M705C's rooms) are left out. `reset`
+//! out of its own range), a boolean as a boolean. Settings that are lists or objects (the M705C's rooms) are left out. `reset`
 //! (M705E) is an action.
 //!
 //! The labels carry the number on the face (`M705E · TAIL`); the paths and the bodies keep the id (`AEC-1`), which saved
@@ -155,32 +155,32 @@ fn slug(id: &str) -> String {
 pub(crate) fn of(id: &str, settings: &Value) -> Vec<Param> {
     let model = crate::model_of(id);
     let base = format!("racks/{}", slug(id));
-    let idj = Value::String(id.to_string()).to_string();
+    let id_json = Value::String(id.to_string()).to_string();
     let name = crate::face_number(id);
     let mut out = vec![Param::boolean("racks", format!("{base}/on"), format!("{name} · IN"))
         .read("/api/racks", format!("/racks/{id}/on"))
-        .write("/api/racks", format!(r#"{{"id": {idj}, "on": $v}}"#))];
-    let Some(m) = settings.as_object() else { return out };
-    for (k, v) in m {
-        let path = format!("{base}/{k}");
-        let read = format!("/racks/{id}/settings/{k}");
-        let write = format!(r#"{{"id": {idj}, "settings": {{"{k}": $v}}}}"#);
-        let word = k.replace('_', " ").to_ascii_uppercase();
-        let p = match known(model, k) {
+        .write("/api/racks", format!(r#"{{"id": {id_json}, "on": $v}}"#))];
+    let Some(settings_map) = settings.as_object() else { return out };
+    for (key, value) in settings_map {
+        let path = format!("{base}/{key}");
+        let read = format!("/racks/{id}/settings/{key}");
+        let write = format!(r#"{{"id": {id_json}, "settings": {{"{key}": $v}}}}"#);
+        let word = key.replace('_', " ").to_ascii_uppercase();
+        let parameter = match known(model, key) {
             Some(Known::Num(l, lo, hi, unit, step)) => Param::number("racks", path, format!("{name} · {l}"), lo, hi, unit, step),
             Some(Known::Opts(l, o)) => Param::options("racks", path, format!("{name} · {l}"), o),
             Some(Known::Bool(l)) => Param::boolean("racks", path, format!("{name} · {l}")),
             Some(Known::Action(l)) => {
-                out.push(Param::action("racks", path, format!("{name} · {l}")).write("/api/racks", format!(r#"{{"id": {idj}, "settings": {{"{k}": true}}}}"#)));
+                out.push(Param::action("racks", path, format!("{name} · {l}")).write("/api/racks", format!(r#"{{"id": {id_json}, "settings": {{"{key}": true}}}}"#)));
                 continue;
             }
-            None => match v {
+            None => match value {
                 Value::Bool(_) => Param::boolean("racks", path, format!("{name} · {word}")),
                 Value::Number(_) => Param::number("racks", path, format!("{name} · {word}"), -OPEN, OPEN, "", 0.0),
                 _ => continue,
             },
         };
-        out.push(p.read("/api/racks", read).write("/api/racks", write));
+        out.push(parameter.read("/api/racks", read).write("/api/racks", write));
     }
     out
 }
@@ -193,9 +193,9 @@ pub(crate) fn declare_module(id: &str, settings: &Value) {
 /// Declares every model's first copy (M404, M466, M705E, M705C …). Why: plugin.rs calls it at plug time, so their
 /// controls are there before any face is opened.
 pub(crate) fn declare_models() {
-    for d in wbs_insert_dsp::MODULES.iter() {
-        if let Some(i) = wbs_insert_dsp::Insert::new(d.id) {
-            declare_module(d.id, &i.dsp.settings());
+    for module in wbs_insert_dsp::MODULES.iter() {
+        if let Some(insert) = wbs_insert_dsp::Insert::new(module.id) {
+            declare_module(module.id, &insert.dsp.settings());
         }
     }
 }
@@ -207,45 +207,45 @@ mod tests {
 
     #[test]
     fn ctc1_controls_are_parameters_with_their_ranges() {
-        let s = json!({"insert": false, "room": "A", "rooms": {"A": {}}, "spkr_m": 0.42, "dist_m": 0.6, "head_m": 0.215, "depth": 100.0, "low_hz": 250.0});
-        let ps = of("CTC-1", &s);
-        let paths: Vec<&str> = ps.iter().map(|p| p.path.as_str()).collect();
+        let settings = json!({"insert": false, "room": "A", "rooms": {"A": {}}, "spkr_m": 0.42, "dist_m": 0.6, "head_m": 0.215, "depth": 100.0, "low_hz": 250.0});
+        let parameters = of("CTC-1", &settings);
+        let paths: Vec<&str> = parameters.iter().map(|parameter| parameter.path.as_str()).collect();
         assert_eq!(paths, ["racks/ctc-1/on", "racks/ctc-1/insert", "racks/ctc-1/room", "racks/ctc-1/spkr_m", "racks/ctc-1/dist_m", "racks/ctc-1/head_m", "racks/ctc-1/depth", "racks/ctc-1/low_hz"]);
-        let spkr = ps.iter().find(|p| p.path == "racks/ctc-1/spkr_m").unwrap();
-        assert_eq!(spkr.kind.range(), Some((0.1, 5.0)));
-        assert_eq!(spkr.label, "M705C · SPKR");
-        assert_eq!(spkr.get, Some(("/api/racks".into(), "/racks/CTC-1/settings/spkr_m".into())));
-        let (post, body) = spkr.body(&json!(0.5)).unwrap();
+        let speaker = parameters.iter().find(|parameter| parameter.path == "racks/ctc-1/spkr_m").unwrap();
+        assert_eq!(speaker.kind.range(), Some((0.1, 5.0)));
+        assert_eq!(speaker.label, "M705C · SPKR");
+        assert_eq!(speaker.get, Some(("/api/racks".into(), "/racks/CTC-1/settings/spkr_m".into())));
+        let (post, body) = speaker.body(&json!(0.5)).unwrap();
         assert_eq!((post.as_str(), body), ("/api/racks", json!({"id": "CTC-1", "settings": {"spkr_m": 0.5}})));
-        let (_, body) = ps[0].body(&json!(true)).unwrap();
+        let (_, body) = parameters[0].body(&json!(true)).unwrap();
         assert_eq!(body, json!({"id": "CTC-1", "on": true}));
     }
 
     #[test]
     fn a_copy_and_an_unknown_model_and_an_action() {
-        let ps = of("M466.2", &json!({"threshold_db": -20.0, "auto": true, "name": "x"}));
-        assert_eq!(ps.iter().map(|p| p.path.as_str()).collect::<Vec<_>>(), ["racks/m466-2/on", "racks/m466-2/threshold_db", "racks/m466-2/auto"]);
-        assert_eq!(ps[1].kind.range(), Some((-OPEN, OPEN)));
+        let parameters = of("M466.2", &json!({"threshold_db": -20.0, "auto": true, "name": "x"}));
+        assert_eq!(parameters.iter().map(|parameter| parameter.path.as_str()).collect::<Vec<_>>(), ["racks/m466-2/on", "racks/m466-2/threshold_db", "racks/m466-2/auto"]);
+        assert_eq!(parameters[1].kind.range(), Some((-OPEN, OPEN)));
         let aec = of("AEC-1", &json!({"reset": false, "tail_ms": 200.0}));
-        let reset = aec.iter().find(|p| p.path == "racks/aec-1/reset").unwrap();
+        let reset = aec.iter().find(|parameter| parameter.path == "racks/aec-1/reset").unwrap();
         assert_eq!(reset.kind.name(), "action");
         assert_eq!(reset.body(&Value::Null).unwrap().1, json!({"id": "AEC-1", "settings": {"reset": true}}));
     }
 
-    /// Why: the M705E's TAIL said 1000 ms here while its DSP refuses more than 500: a client's value was then an error.
+    /// Why: the M705E's TAIL said 1000 milliseconds here while its DSP refuses more than 500: a client's value was then an error.
     #[test]
     fn the_cancellers_ranges_are_the_ones_their_dsp_takes() {
         for id in ["AEC-1", "CTC-1"] {
-            let mut i = wbs_insert_dsp::Insert::new(id).unwrap();
-            let ps = of(id, &i.dsp.settings());
+            let mut insert = wbs_insert_dsp::Insert::new(id).unwrap();
+            let parameters = of(id, &insert.dsp.settings());
             let mut seen = 0;
-            for p in ps.iter().filter(|p| !p.path.ends_with("_gain_db") && !p.path.ends_with("_drive") && !p.path.ends_with("out_db")) {
-                let Some((lo, hi)) = p.kind.range() else { continue };
-                let key = p.path.rsplit('/').next().unwrap();
-                // Only a value out of its own range counts: HEAD must also be less than SPKR, whatever their ranges.
-                let mut outside = |v: f64| i.dsp.set(json!({key: v}).as_object().unwrap()).is_err_and(|e| e.contains("is outside"));
-                assert!(!outside(lo) && !outside(hi), "{}: the DSP refuses an end of {lo} … {hi}", p.path);
-                assert!(outside(lo - 1.0) && outside(hi + 1.0), "{}: the DSP takes more than {lo} … {hi}", p.path);
+            for parameter in parameters.iter().filter(|candidate| !candidate.path.ends_with("_gain_db") && !candidate.path.ends_with("_drive") && !candidate.path.ends_with("out_db")) {
+                let Some((low, high)) = parameter.kind.range() else { continue };
+                let key = parameter.path.rsplit('/').next().unwrap();
+                // Only a value out of its own range counts: HEAD must also be less than speaker, whatever their ranges.
+                let mut outside = |value: f64| insert.dsp.set(json!({key: value}).as_object().unwrap()).is_err_and(|error| error.contains("is outside"));
+                assert!(!outside(low) && !outside(high), "{}: the DSP refuses an end of {low} … {high}", parameter.path);
+                assert!(outside(low - 1.0) && outside(high + 1.0), "{}: the DSP takes more than {low} … {high}", parameter.path);
                 seen += 1;
             }
             assert!(seen >= 4, "{id}: {seen} ranges checked");
@@ -257,9 +257,9 @@ mod tests {
 
     #[test]
     fn every_model_declares() {
-        for d in wbs_insert_dsp::MODULES.iter() {
-            let i = wbs_insert_dsp::Insert::new(d.id).unwrap();
-            assert!(of(d.id, &i.dsp.settings()).len() > 1, "{} has controls", d.id);
+        for module in wbs_insert_dsp::MODULES.iter() {
+            let insert = wbs_insert_dsp::Insert::new(module.id).unwrap();
+            assert!(of(module.id, &insert.dsp.settings()).len() > 1, "{} has controls", module.id);
         }
     }
 }
