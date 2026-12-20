@@ -1,5 +1,5 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The NRC time servers: their names, their addresses, and the test "is this server the NRC's?".
+//! The NRC (National Research Council Canada time service) time servers: their names, their addresses, and the test "is this server the NRC's?".
 //!
 //! Why a separate file: the detection of the NRC is one job. `status()` in lib.rs, the standby probes (standby.rs) and
 //! the runtime prompts (fix.rs) use it.
@@ -24,46 +24,46 @@ pub fn uses_nrc(server: &str) -> bool {
 ///
 /// Why: chrony names its sources by address. Thus the Tap knows the NRC by these addresses and by its own network,
 /// 132.246.0.0/16.
-static NRC_ADDRS: Mutex<Option<(std::time::Instant, Vec<(String, Vec<String>)>)>> = Mutex::new(None);
+static NRC_ADDRESSES: Mutex<Option<(std::time::Instant, Vec<(String, Vec<String>)>)>> = Mutex::new(None);
 
 /// Gives each NRC server name with its addresses. The result stays in a cache for 600 s.
 ///
-/// Why: `is_nrc` and `nrc_report` compare the addresses of chrony's sources with these. The cache keeps DNS
+/// Why: `is_nrc` and `nrc_report` compare the addresses of chrony's sources with these. The cache keeps DNS (Domain Name System)
 /// lookups out of each status request.
-pub fn nrc_addrs() -> Vec<(String, Vec<String>)> {
+pub fn nrc_addresses() -> Vec<(String, Vec<String>)> {
     use std::net::ToSocketAddrs;
-    let mut g = NRC_ADDRS.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((at, v)) = g.as_ref() {
-        if at.elapsed() < Duration::from_secs(600) && v.iter().any(|(_, a)| !a.is_empty()) {
-            return v.clone();
+    let mut cache = NRC_ADDRESSES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some((looked_up_at, addresses)) = cache.as_ref() {
+        if looked_up_at.elapsed() < Duration::from_secs(600) && addresses.iter().any(|(_, server_addresses)| !server_addresses.is_empty()) {
+            return addresses.clone();
         }
     }
-    let v: Vec<(String, Vec<String>)> = NRC_SERVERS
+    let addresses: Vec<(String, Vec<String>)> = NRC_SERVERS
         .iter()
-        .map(|n| {
-            let mut a: Vec<String> = format!("{n}:123").to_socket_addrs().map(|it| it.map(|s| s.ip().to_string()).collect()).unwrap_or_default();
-            a.dedup();
-            (n.to_string(), a)
+        .map(|server_name| {
+            let mut server_addresses: Vec<String> = format!("{server_name}:123").to_socket_addrs().map(|resolved| resolved.map(|socket_address| socket_address.ip().to_string()).collect()).unwrap_or_default();
+            server_addresses.dedup();
+            (server_name.to_string(), server_addresses)
         })
         .collect();
-    *g = Some((std::time::Instant::now(), v.clone()));
-    v
+    *cache = Some((std::time::Instant::now(), addresses.clone()));
+    addresses
 }
 
 /// Tells if a server (a name or an address) is an NRC server.
 ///
 /// Why: chrony gives an address, timesyncd gives a name. This test accepts both, so that `status()` can set
 /// `nrc` and `nrc_primary` for each daemon.
-pub fn is_nrc(server: &str, addrs: &[(String, Vec<String>)]) -> bool {
-    let s = server.split_whitespace().next().unwrap_or("");
-    uses_nrc(server) || s.starts_with("132.246.") || addrs.iter().any(|(_, a)| a.iter().any(|x| x == s))
+pub fn is_nrc(server: &str, addresses: &[(String, Vec<String>)]) -> bool {
+    let first_word = server.split_whitespace().next().unwrap_or("");
+    uses_nrc(server) || first_word.starts_with("132.246.") || addresses.iter().any(|(_, server_addresses)| server_addresses.iter().any(|address| address == first_word))
 }
 
 /// Gives the NRC servers for the report: each name, its addresses, and if the clock follows it now (`primary`).
 ///
-/// Why: the XTM must show which NRC server is the primary. The user, 2026-12-12: "the NRC should always be the one
+/// Why: the XTM (Ward-Beck XTM console) must show which NRC server is the primary. The user, 2026-12-12: "the NRC should always be the one
 /// with the receipts on the time line ... always the primary".
-pub(crate) fn nrc_report(server: &str, addrs: &[(String, Vec<String>)]) -> Value {
-    let s = server.split_whitespace().next().unwrap_or("");
-    Value::Array(addrs.iter().map(|(n, a)| json!({"name": n, "addresses": a, "primary": server.contains(n.as_str()) || a.iter().any(|x| x == s)})).collect())
+pub(crate) fn nrc_report(server: &str, addresses: &[(String, Vec<String>)]) -> Value {
+    let first_word = server.split_whitespace().next().unwrap_or("");
+    Value::Array(addresses.iter().map(|(name, server_addresses)| json!({"name": name, "addresses": server_addresses, "primary": server.contains(name.as_str()) || server_addresses.iter().any(|address| address == first_word)})).collect())
 }

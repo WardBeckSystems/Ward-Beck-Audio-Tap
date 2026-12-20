@@ -1,5 +1,5 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The plugin that connects NTP to the Tap host: the /api/ntp route, the NTP service and the start of the log threads.
+//! The plugin that connects NTP (Network Time Protocol) to the Tap host: the /api/ntp route, the NTP service and the start of the log threads.
 //!
 //! Why a separate file: the host contract (wbs_plugin) is one job, apart from the NTP reads. The host calls `plug`
 //! when it starts. Other plugins get the NTP status through `services::Ntp`.

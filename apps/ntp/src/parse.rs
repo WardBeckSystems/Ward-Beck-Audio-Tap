@@ -8,14 +8,14 @@ use serde_json::{json, Map, Value};
 
 /// Changes a systemd time span ("34min 8s", "45s", "1h 2min", "500ms") into seconds. An unknown unit gives `None`.
 ///
-/// Why: `status()` compares timesyncd's `PollIntervalMaxUSec` with `POLL_WANT_S` to decide on the poll prompt.
-pub fn parse_timespan(v: &str) -> Option<f64> {
+/// Why: `status()` compares timesyncd's `PollIntervalMaxUSec` with `POLL_WANTED_SECONDS` to decide on the poll prompt.
+pub fn parse_timespan(text: &str) -> Option<f64> {
     let mut total = 0.0;
     let mut any = false;
-    for tok in v.split_whitespace() {
-        let i = tok.find(|c: char| !(c.is_ascii_digit() || c == '.'))?;
-        let n: f64 = tok[..i].parse().ok()?;
-        total += n * match &tok[i..] {
+    for token in text.split_whitespace() {
+        let unit_start = token.find(|character: char| !(character.is_ascii_digit() || character == '.'))?;
+        let number: f64 = token[..unit_start].parse().ok()?;
+        total += number * match &token[unit_start..] {
             "us" | "usec" => 1e-6,
             "ms" | "msec" => 1e-3,
             "s" | "sec" => 1.0,
@@ -31,11 +31,11 @@ pub fn parse_timespan(v: &str) -> Option<f64> {
 
 /// Changes `Key=Value` lines (`timedatectl show` and `show-timesync`) into a map.
 ///
-/// Why: `status()` reads the NTP state, the timezone and the server lists from these keys.
-pub fn parse_kv(text: &str) -> Map<String, Value> {
+/// Why: `status()` reads the NTP (Network Time Protocol) state, the timezone and the server lists from these keys.
+pub fn parse_key_values(text: &str) -> Map<String, Value> {
     text.lines()
-        .filter_map(|l| l.split_once('='))
-        .map(|(k, v)| (k.trim().to_string(), json!(v.trim())))
+        .filter_map(|line| line.split_once('='))
+        .map(|(key, value)| (key.trim().to_string(), json!(value.trim())))
         .collect()
 }
 
@@ -44,8 +44,8 @@ pub fn parse_kv(text: &str) -> Map<String, Value> {
 /// Why: `status()` reads timesyncd's offset, delay, jitter and server from these lines.
 pub fn parse_colon(text: &str) -> Map<String, Value> {
     text.lines()
-        .filter_map(|l| l.split_once(": "))
-        .map(|(k, v)| (k.trim().to_lowercase().replace(' ', "_"), json!(v.trim())))
+        .filter_map(|line| line.split_once(": "))
+        .map(|(key, value)| (key.trim().to_lowercase().replace(' ', "_"), json!(value.trim())))
         .collect()
 }
 
@@ -55,31 +55,31 @@ pub fn parse_colon(text: &str) -> Map<String, Value> {
 pub fn active_lines(text: &str) -> Vec<String> {
     text.lines()
         .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with(';'))
+        .filter(|line| !line.is_empty() && !line.starts_with('#') && !line.starts_with(';'))
         .map(String::from)
         .collect()
 }
 
-/// Changes the CSV of `chronyc -c tracking` into the status fields. Fewer than 14 fields give an empty map.
+/// Changes the CSV (Comma-Separated Values) of `chronyc -c tracking` into the status fields. Fewer than 14 fields give an empty map.
 ///
-/// Why: `status()` gives the same fields for chrony as for timesyncd, so that the XTM reads one shape.
+/// Why: `status()` gives the same fields for chrony as for timesyncd, so that the XTM (Ward-Beck XTM console) reads one shape.
 pub fn parse_chrony_tracking(csv: &str) -> Map<String, Value> {
-    let f: Vec<&str> = csv.trim().split(',').collect();
-    let mut m = Map::new();
-    if f.len() < 14 {
-        return m;
+    let fields: Vec<&str> = csv.trim().split(',').collect();
+    let mut map = Map::new();
+    if fields.len() < 14 {
+        return map;
     }
-    let secs = |s: &str| s.parse::<f64>().ok();
-    let us = |s: &str| secs(s).map(|v| format!("{:+.0}us", v * 1e6));
-    m.insert("server".into(), json!(f[1]));
-    m.insert("server_name".into(), json!(f[1])); // The source that chrony follows, as its sources list names it.
-    m.insert("stratum".into(), json!(f[2]));
-    m.insert("ref_time".into(), json!(f[3])); // This value changes on each update from the server.
-    m.insert("offset".into(), json!(us(f[4])));
-    m.insert("jitter".into(), json!(us(f[6])));
-    m.insert("frequency".into(), json!(format!("{}ppm", f[7])));
-    m.insert("root_distance".into(), json!(secs(f[10]).zip(secs(f[11])).map(|(d, e)| format!("{:.3}ms", (d / 2.0 + e) * 1e3))));
-    m.insert("poll_interval".into(), json!(format!("{}s", f[12])));
-    m.insert("leap".into(), json!(f[13].to_lowercase()));
-    m
+    let seconds = |text: &str| text.parse::<f64>().ok();
+    let microseconds = |text: &str| seconds(text).map(|value| format!("{:+.0}us", value * 1e6));
+    map.insert("server".into(), json!(fields[1]));
+    map.insert("server_name".into(), json!(fields[1])); // The source that chrony follows, as its sources list names it.
+    map.insert("stratum".into(), json!(fields[2]));
+    map.insert("ref_time".into(), json!(fields[3])); // This value changes on each update from the server.
+    map.insert("offset".into(), json!(microseconds(fields[4])));
+    map.insert("jitter".into(), json!(microseconds(fields[6])));
+    map.insert("frequency".into(), json!(format!("{}ppm", fields[7])));
+    map.insert("root_distance".into(), json!(seconds(fields[10]).zip(seconds(fields[11])).map(|(root_delay, root_dispersion)| format!("{:.3}ms", (root_delay / 2.0 + root_dispersion) * 1e3))));
+    map.insert("poll_interval".into(), json!(format!("{}s", fields[12])));
+    map.insert("leap".into(), json!(fields[13].to_lowercase()));
+    map
 }

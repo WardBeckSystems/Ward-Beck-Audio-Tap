@@ -1,5 +1,5 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The NMOS IS-04 node discovery: mDNS (avahi-browse), the known nodes, and the Node API of each node.
+//! The NMOS (Networked Media Open Specifications) IS-04 node discovery: mDNS (avahi-browse), the known nodes, and the Node API (Application Programming Interface) of each node.
 //!
 //! Why a separate file: the IS-04 discovery is one job, apart from the AoIP registries and the loop. lib.rs calls
 //! `discover_nmos_nodes` in each round.
@@ -12,7 +12,7 @@ use wbs_common::{now_f64, run_cmd_full, state_lock};
 use wbs_plugin::services;
 use wbs_pyshim as py;
 
-use crate::reg;
+use crate::registries;
 
 /// Changes the resolved lines of `avahi-browse -r -t -p _nmos-node._tcp` into [{name, host, ip, port}].
 /// Why: the discovery finds the NMOS nodes by mDNS. A bad port ends the scan, as in the Python Tap.
@@ -28,7 +28,7 @@ pub fn parse_avahi(out: &str) -> Vec<Value> {
     nodes
 }
 
-/// Reads JSON from a URL with a time limit of 1.2 s, through the HTTP client of the CBC service.
+/// Reads JSON (JavaScript Object Notation) from a URL (Uniform Resource Locator) with a time limit of 1.2 s, through the HTTP (HyperText Transfer Protocol) client of the CBC (Canadian Broadcasting Corporation) service.
 /// Why: the discovery reads the IS-04 Node API of each node.
 fn fetch_json(url: &str) -> Option<Value> {
     let body = services::cbc().get(
@@ -37,8 +37,8 @@ fn fetch_json(url: &str) -> Option<Value> {
         1.2,
     )
     .ok()?;
-    let s = String::from_utf8(body).ok()?;
-    serde_json::from_str(&s).ok()
+    let text = String::from_utf8(body).ok()?;
+    serde_json::from_str(&text).ok()
 }
 
 /// The Tap's own NMOS nodes: the variable of each port and its default (Discovery, IS-07, IS-12).
@@ -47,12 +47,12 @@ const OWN_NODES: [(&str, u16); 3] = [("WBS_NMOS_PORT", 9012), ("WBS_IS07_PORT", 
 /// Gives the ports of the Tap's own NMOS nodes. Why: in a split Tap the nodes are in other processes, but each process
 /// has the same environment, so the ports are the same in each.
 fn own_ports() -> Vec<u16> {
-    OWN_NODES.iter().map(|(var, def)| std::env::var(var).ok().and_then(|p| p.trim().parse().ok()).unwrap_or(*def)).collect()
+    OWN_NODES.iter().map(|(variable_name, default_port)| std::env::var(variable_name).ok().and_then(|port_text| port_text.trim().parse().ok()).unwrap_or(*default_port)).collect()
 }
 
 /// Tells if `ip` is an address of this computer. Why: the system binds a socket only to an address that it has.
 fn is_this_host(ip: &str) -> bool {
-    ip.parse::<IpAddr>().is_ok_and(|a| UdpSocket::bind((a, 0)).is_ok())
+    ip.parse::<IpAddr>().is_ok_and(|address| UdpSocket::bind((address, 0)).is_ok())
 }
 
 /// Tells if a found node is one of the Tap's own: one of `ports` on this computer.
@@ -60,7 +60,7 @@ fn is_this_host(ip: &str) -> bool {
 /// Why: the IS-07 node has a sender for each lamp and key (10,310: 12.5 MB of lists), and it filled /api/nmos and
 /// /api/status with the Tap's own tallies (Tap #58). A Tap on another computer has the same ports, and it stays listed.
 fn is_own_node(node: &Value, ports: &[u16]) -> bool {
-    node["port"].as_u64().is_some_and(|p| ports.iter().any(|o| u64::from(*o) == p)) && is_this_host(node["ip"].as_str().unwrap_or(""))
+    node["port"].as_u64().is_some_and(|port| ports.iter().any(|own_port| u64::from(*own_port) == port)) && is_this_host(node["ip"].as_str().unwrap_or(""))
 }
 
 /// Finds the NMOS IS-04 nodes that announce by mDNS, and the known nodes. It reads the Node API of each node and
@@ -79,14 +79,14 @@ pub fn discover_nmos_nodes() {
     // 2. Add the known targets on the broadcast subnet.
     let known_targets = [("WBS-32me", "WBS-32me.local", "44.44.44.158", 80)];
     for (name, host, ip, port) in known_targets {
-        if !nodes_found.iter().any(|n| n["ip"] == ip) {
+        if !nodes_found.iter().any(|found| found["ip"] == ip) {
             nodes_found.push(json!({"name": name, "host": host, "ip": ip, "port": port}));
         }
     }
 
     // 3. Leave out the Tap's own nodes, before their lists are read.
     let own = own_ports();
-    nodes_found.retain(|n| !is_own_node(n, &own));
+    nodes_found.retain(|found| !is_own_node(found, &own));
 
     // 4. Ask the IS-04 Node API of each node.
     for node in &nodes_found {
@@ -99,10 +99,10 @@ pub fn discover_nmos_nodes() {
         ];
         let mut node_self = None;
         let mut used_base = None;
-        for b in &base_urls {
-            if let Some(v) = fetch_json(&format!("{b}/self")) {
-                node_self = Some(v);
-                used_base = Some(b.clone());
+        for base_url in &base_urls {
+            if let Some(answer) = fetch_json(&format!("{base_url}/self")) {
+                node_self = Some(answer);
+                used_base = Some(base_url.clone());
                 break;
             }
         }
@@ -110,35 +110,35 @@ pub fn discover_nmos_nodes() {
         if !py::truthy(&node_self) {
             continue;
         }
-        let Some(ns) = node_self.as_object() else { continue };
+        let Some(node_object) = node_self.as_object() else { continue };
 
         let mut lists: Vec<Vec<Value>> = Vec::new();
-        for ep in ["sources", "flows", "senders"] {
-            let mut trg = Vec::new();
-            match fetch_json(&format!("{used_base}/{ep}")) {
-                Some(Value::Array(a)) => trg.extend(a),
-                Some(Value::Object(o)) => trg.extend(o.keys().map(|k| Value::String(k.clone()))),
+        for resource in ["sources", "flows", "senders"] {
+            let mut entries = Vec::new();
+            match fetch_json(&format!("{used_base}/{resource}")) {
+                Some(Value::Array(array)) => entries.extend(array),
+                Some(Value::Object(object)) => entries.extend(object.keys().map(|key| Value::String(key.clone()))),
                 _ => {}
             }
-            lists.push(trg);
+            lists.push(entries);
         }
-        let mut m = Map::new();
-        m.insert("id".into(), ns.get("id").cloned().unwrap_or(Value::Null));
-        m.insert("label".into(), ns.get("label").cloned().unwrap_or_else(|| node["name"].clone()));
-        m.insert("hostname".into(), ns.get("hostname").cloned().unwrap_or_else(|| node["host"].clone()));
-        m.insert("ip".into(), json!(ip));
-        m.insert("port".into(), port);
-        m.insert("api_base".into(), json!(used_base));
-        m.insert("node".into(), node_self.clone());
-        m.insert("sources".into(), Value::Array(std::mem::take(&mut lists[0])));
-        m.insert("flows".into(), Value::Array(std::mem::take(&mut lists[1])));
-        m.insert("senders".into(), Value::Array(std::mem::take(&mut lists[2])));
-        m.insert("last_seen".into(), json!(now_f64()));
-        discovered.insert(ip, Value::Object(m));
+        let mut record = Map::new();
+        record.insert("id".into(), node_object.get("id").cloned().unwrap_or(Value::Null));
+        record.insert("label".into(), node_object.get("label").cloned().unwrap_or_else(|| node["name"].clone()));
+        record.insert("hostname".into(), node_object.get("hostname").cloned().unwrap_or_else(|| node["host"].clone()));
+        record.insert("ip".into(), json!(ip));
+        record.insert("port".into(), port);
+        record.insert("api_base".into(), json!(used_base));
+        record.insert("node".into(), node_self.clone());
+        record.insert("sources".into(), Value::Array(std::mem::take(&mut lists[0])));
+        record.insert("flows".into(), Value::Array(std::mem::take(&mut lists[1])));
+        record.insert("senders".into(), Value::Array(std::mem::take(&mut lists[2])));
+        record.insert("last_seen".into(), json!(now_f64()));
+        discovered.insert(ip, Value::Object(record));
     }
 
-    let _g = state_lock();
-    reg().nmos = discovered;
+    let _state_guard = state_lock();
+    registries().nmos = discovered;
 }
 
 /// The unit tests of the avahi parse and of the Tap's own nodes.
@@ -151,8 +151,8 @@ mod tests {
     fn avahi_lines() {
         let out = "+;eth0;IPv4;WBS-32me;_nmos-node._tcp;local\n\
                    =;eth0;IPv4;WBS-32me;_nmos-node._tcp;local;WBS-32me.local;44.44.44.158;80;\"api_ver=v1.3\"\n";
-        let n = parse_avahi(out);
-        assert_eq!(py::dumps(&Value::Array(n)), r#"[{"name": "WBS-32me", "host": "WBS-32me.local", "ip": "44.44.44.158", "port": 80}]"#);
+        let nodes = parse_avahi(out);
+        assert_eq!(py::dumps(&Value::Array(nodes)), r#"[{"name": "WBS-32me", "host": "WBS-32me.local", "ip": "44.44.44.158", "port": 80}]"#);
     }
 
     /// Checks that the Tap's own nodes are skipped, and that another node here or another Tap is not.

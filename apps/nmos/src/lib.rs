@@ -1,8 +1,8 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The NMOS IS-04 and AoIP discovery. This is the port of ward-beck-audio-tab.py (NMOS_REGISTRY, DANTE_REGISTRY,
+//! The NMOS (Networked Media Open Specifications) IS-04 and AoIP discovery. This is the port of ward-beck-audio-tab.py (NMOS_REGISTRY, DANTE_REGISTRY,
 //! RAVENNA_REGISTRY, AOIP_TELEMETRY, nmos_discovery_loop).
 //!
-//! User request: the Tap finds the NMOS nodes, the Dante devices and the RAVENNA streams on the network.
+//! User request: the Tap finds the NMOS nodes, the Dante devices and the RAVENNA (RAVENNA audio-over-IP technology) streams on the network.
 //!
 //! Files:
 //! - lib.rs: the registries, the AoIP round and the discovery loop (this file).
@@ -38,9 +38,9 @@ struct Registries {
 }
 
 /// Locks the registries. Why: the discovery thread writes them and the routes read them.
-fn reg() -> MutexGuard<'static, Registries> {
-    static R: OnceLock<Mutex<Registries>> = OnceLock::new();
-    R.get_or_init(|| {
+fn registries() -> MutexGuard<'static, Registries> {
+    static REGISTRIES: OnceLock<Mutex<Registries>> = OnceLock::new();
+    REGISTRIES.get_or_init(|| {
         Mutex::new(Registries {
             nmos: Map::new(),
             dante: Map::new(),
@@ -49,68 +49,68 @@ fn reg() -> MutexGuard<'static, Registries> {
         })
     })
     .lock()
-    .unwrap_or_else(|e| e.into_inner())
+    .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// Gives the NMOS nodes: `list(NMOS_REGISTRY.values())`. Why: GET /api/nmos and the NMOS service give them.
 pub fn nmos_nodes() -> Vec<Value> {
-    reg().nmos.values().cloned().collect()
+    registries().nmos.values().cloned().collect()
 }
 
 /// Gives the number of NMOS nodes: `len(NMOS_REGISTRY)`. Why: GET /api/nmos gives the count.
 pub fn nmos_count() -> usize {
-    reg().nmos.len()
+    registries().nmos.len()
 }
 
 /// Gives the AoIP telemetry (AOIP_TELEMETRY). Why: `aoip_or_inspect` and `dante_ips` read it.
 pub fn aoip_telemetry() -> Value {
-    reg().aoip.clone()
+    registries().aoip.clone()
 }
 
 /// Gives the telemetry, or a new inspection when it is empty: Python `AOIP_TELEMETRY if AOIP_TELEMETRY else
 /// inspect_aoip()`. Why: the NMOS service gives the AoIP state before the first round ends.
 pub fn aoip_or_inspect() -> Value {
-    let t = aoip_telemetry();
-    if py::truthy(&t) {
-        t
+    let telemetry = aoip_telemetry();
+    if py::truthy(&telemetry) {
+        telemetry
     } else {
         services::pipeline().inspect_aoip(true)
     }
 }
 
-/// Gives the IP addresses of the Dante devices in the telemetry (the Dante IP provider of aoip_listener).
+/// Gives the IP (Internet Protocol) addresses of the Dante devices in the telemetry (the Dante IP provider of aoip_listener).
 /// Why: the NMOS service gives them to the AoIP listener.
-pub fn dante_ips() -> Vec<String> {
-    let t = aoip_telemetry();
-    t.get("dante")
-        .and_then(|d| d.get("devices"))
-        .and_then(|d| d.as_array())
-        .map(|a| a.iter().filter_map(|d| d.get("ip").and_then(|i| i.as_str()).map(String::from)).collect())
+pub fn dante_ip_addresses() -> Vec<String> {
+    let telemetry = aoip_telemetry();
+    telemetry.get("dante")
+        .and_then(|dante| dante.get("devices"))
+        .and_then(|devices| devices.as_array())
+        .map(|device_list| device_list.iter().filter_map(|device| device.get("ip").and_then(|address| address.as_str()).map(String::from)).collect())
         .unwrap_or_default()
 }
 
-/// Finds the AoIP announcements on the network: NMOS IS-04, Dante, RAVENNA, AES67 SAP, SIP.
+/// Finds the AoIP announcements on the network: NMOS IS-04, Dante, RAVENNA, AES67 SAP (Session Announcement Protocol), SIP.
 /// Why: each round of the discovery loop calls it.
 pub fn discover_aoip_network() {
     discover_nmos_nodes();
     let Some(aoip_data) = guard(|| services::pipeline().inspect_aoip(true)) else { return };
-    let _g = state_lock();
-    let mut r = reg();
-    r.aoip = aoip_data.clone();
-    let list = |k: &str, k2: &str| -> Vec<Value> {
-        aoip_data.get(k).and_then(|d| d.get(k2)).and_then(|d| d.as_array()).cloned().unwrap_or_default()
+    let _state_guard = state_lock();
+    let mut locked_registries = registries();
+    locked_registries.aoip = aoip_data.clone();
+    let list = |section_key: &str, list_key: &str| -> Vec<Value> {
+        aoip_data.get(section_key).and_then(|section| section.get(list_key)).and_then(|list| list.as_array()).cloned().unwrap_or_default()
     };
-    for dev in list("dante", "devices") {
-        let Some(name) = dev.get("name") else { return }; // In Python, a KeyError ended the round.
-        r.dante.insert(py::str_of(name), dev.clone());
+    for device in list("dante", "devices") {
+        let Some(name) = device.get("name") else { return }; // In Python, a KeyError ended the round.
+        locked_registries.dante.insert(py::str_of(name), device.clone());
     }
-    for rst in list("ravenna", "streams") {
-        let Some(name) = rst.get("name") else { return };
-        r.ravenna.insert(py::str_of(name), rst.clone());
+    for stream in list("ravenna", "streams") {
+        let Some(name) = stream.get("name") else { return };
+        locked_registries.ravenna.insert(py::str_of(name), stream.clone());
     }
 }
 
-/// Runs in the background: each 5 s it refreshes the NMOS, Dante and RAVENNA announcements, the CBC Test Generator and
+/// Runs in the background: each 5 s it refreshes the NMOS, Dante and RAVENNA announcements, the CBC (Canadian Broadcasting Corporation) Test Generator and
 /// the sources of the patchbay. It stops when the Tap shuts down.
 ///
 /// Why: the pages find the devices of the network with no scan of their own.
