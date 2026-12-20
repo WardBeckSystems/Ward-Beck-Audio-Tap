@@ -48,8 +48,8 @@ pub fn params() -> Vec<wbs_plugin::params::Param> {
     let scene_refs: Vec<&str> = scenes.iter().map(|s| s.as_str()).collect();
     let mut v = vec![
         Param::boolean(M, "lighting/enabled", "LIGHTING SACN · ON").read(P, "/enabled").write(P, w("enabled")),
-        Param::number(M, "lighting/universe", "LIGHTING SACN · UNIVERSE", 1.0, wbs_sacn::UNIVERSE_MAX as f64, "", 1.0).read(P, "/universe").write(P, w("universe")),
-        Param::number(M, "lighting/priority", "LIGHTING SACN · PRIORITY", 0.0, wbs_sacn::PRIORITY_MAX as f64, "", 1.0).read(P, "/priority").write(P, w("priority")),
+        Param::number(M, "lighting/universe", "LIGHTING SACN · UNIVERSE", 1.0, wbs_sacn::UNIVERSE_MAXIMUM as f64, "", 1.0).read(P, "/universe").write(P, w("universe")),
+        Param::number(M, "lighting/priority", "LIGHTING SACN · PRIORITY", 0.0, wbs_sacn::PRIORITY_MAXIMUM as f64, "", 1.0).read(P, "/priority").write(P, w("priority")),
         Param::text(M, "lighting/dest", "LIGHTING SACN · DESTINATION").read(P, "/dest").write(P, w("dest")),
         Param::options(M, "lighting/armed", "LIGHT SCENES · SCENE", &scene_refs).read(P, "/armed_name").write(P, w("armed")),
         Param::action(M, "lighting/go", "LIGHT SCENES · CUE GO").write(P, r#"{"go": true}"#),

@@ -87,7 +87,7 @@ impl Settings {
         if let Some(v) = d.get("enabled") {
             n.enabled = v.as_bool().ok_or("enabled: true or false")?;
         }
-        if let Some(x) = num("universe", 1.0, wbs_sacn::UNIVERSE_MAX as f64)? {
+        if let Some(x) = num("universe", 1.0, wbs_sacn::UNIVERSE_MAXIMUM as f64)? {
             n.universe = x as u16;
         }
         if let Some(x) = num("address", 1.0, 512.0)? {
@@ -115,11 +115,11 @@ impl Settings {
         if let Some(x) = num("level", 0.0, 100.0)? {
             n.level = x;
         }
-        if let Some(x) = num("priority", 0.0, wbs_sacn::PRIORITY_MAX as f64)? {
+        if let Some(x) = num("priority", 0.0, wbs_sacn::PRIORITY_MAXIMUM as f64)? {
             n.priority = x as u8;
         }
         if let Some(s) = word("dest")? {
-            wbs_sacn::Dest::parse(s)?;
+            wbs_sacn::Destination::parse(s)?;
             n.dest = if s.trim().eq_ignore_ascii_case("multicast") { String::new() } else { s.trim().to_string() };
         }
         if let Some(v) = d.get("meters") {

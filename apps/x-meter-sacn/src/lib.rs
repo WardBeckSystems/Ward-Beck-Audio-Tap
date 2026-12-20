@@ -42,9 +42,9 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 /// The highest data universe (re-export for the patch).
-pub(crate) const UNIVERSE_MAX: u16 = wbs_sacn::UNIVERSE_MAX;
+pub(crate) const UNIVERSE_MAX: u16 = wbs_sacn::UNIVERSE_MAXIMUM;
 /// The tick: 44 Hz, the sACN limit for one universe.
-const TICK: Duration = wbs_sacn::MIN_INTERVAL;
+const TICK: Duration = wbs_sacn::MINIMUM_INTERVAL;
 /// How often the list of flows is read again.
 const RESCAN: Duration = Duration::from_secs(2);
 
@@ -147,7 +147,7 @@ fn run() {
         let now = Instant::now();
         let r = REV.load(Ordering::Acquire);
         // the sender: made at SACN on, its destination and priority follow the settings
-        let dest = wbs_sacn::Dest::parse(&s.dest).unwrap_or(wbs_sacn::Dest::Multicast);
+        let dest = wbs_sacn::Destination::parse(&s.dest).unwrap_or(wbs_sacn::Destination::Multicast);
         if sender.is_none() {
             let cid = wbs_sacn::Cid::parse(&s.cid).unwrap_or_else(wbs_sacn::Cid::random);
             match wbs_sacn::Sender::new(cid, &s.name, dest) {
@@ -163,7 +163,7 @@ fn run() {
             }
         }
         let tx = sender.as_mut().expect("made");
-        tx.set_dest(dest);
+        tx.set_destination(dest);
         tx.set_priority(s.priority);
         tx.set_name(&s.name);
         // the patch: again after a change of the settings, and each RESCAN for flows that came or went
@@ -274,7 +274,7 @@ mod tests {
         let rx = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
         rx.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
         let port = rx.local_addr().unwrap().port();
-        let mut tx = wbs_sacn::Sender::new(wbs_sacn::Cid::random(), "WBS METERS", wbs_sacn::Dest::Unicast("127.0.0.1".parse().unwrap())).unwrap().with_port(port);
+        let mut tx = wbs_sacn::Sender::new(wbs_sacn::Cid::random(), "WBS METERS", wbs_sacn::Destination::Unicast("127.0.0.1".parse().unwrap())).unwrap().with_port(port);
         let p = patch::patch(&[Meter { flow: "pgm".into(), label: "PGM".into(), channels: 2 }], Scale::Std, Mode::Rgb, 3, 1, 64);
         let mut rig = patch::Rig::new(p);
         let look = patch::Look { mode: Mode::Rgb, scale: Scale::Std, mxl: false, unlit: 0.0, level: 1.0 };

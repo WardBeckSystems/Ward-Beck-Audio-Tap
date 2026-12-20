@@ -45,11 +45,11 @@ pub fn params() -> Vec<wbs_plugin::params::Param> {
     let w = |k: &str| format!(r#"{{"{k}": $v}}"#);
     vec![
         Param::boolean(M, "meter-sacn/enabled", "METERS SACN · ON").read(P, "/enabled").write(P, w("enabled")),
-        Param::number(M, "meter-sacn/universe", "METERS SACN · UNIVERSE", 1.0, wbs_sacn::UNIVERSE_MAX as f64, "", 1.0).read(P, "/universe").write(P, w("universe")),
+        Param::number(M, "meter-sacn/universe", "METERS SACN · UNIVERSE", 1.0, wbs_sacn::UNIVERSE_MAXIMUM as f64, "", 1.0).read(P, "/universe").write(P, w("universe")),
         Param::number(M, "meter-sacn/address", "METERS SACN · ADDRESS", 1.0, 512.0, "", 1.0).read(P, "/address").write(P, w("address")),
         Param::options(M, "meter-sacn/mode", "METERS SACN · FIXTURE", &crate::Mode::NAMES).read(P, "/mode").write(P, w("mode")),
         Param::number(M, "meter-sacn/unlit", "METERS SACN · UNLIT", 0.0, 100.0, "%", 1.0).read(P, "/unlit").write(P, w("unlit")),
-        Param::number(M, "meter-sacn/priority", "METERS SACN · PRIORITY", 0.0, wbs_sacn::PRIORITY_MAX as f64, "", 1.0).read(P, "/priority").write(P, w("priority")),
+        Param::number(M, "meter-sacn/priority", "METERS SACN · PRIORITY", 0.0, wbs_sacn::PRIORITY_MAXIMUM as f64, "", 1.0).read(P, "/priority").write(P, w("priority")),
         Param::text(M, "meter-sacn/dest", "METERS SACN · DESTINATION").read(P, "/dest").write(P, w("dest")),
         Param::options(M, "meter-sacn/scale", "METERS SACN · SCALE", &crate::Scale::NAMES).read(P, "/scale").write(P, w("scale")),
         Param::options(M, "meter-sacn/law", "METERS SACN · LAW", &crate::Law::NAMES).read(P, "/law").write(P, w("law")),

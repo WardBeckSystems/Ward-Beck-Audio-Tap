@@ -140,7 +140,7 @@ pub fn post(d: &Map<String, Value>) -> Result<Value, String> {
         if let Some(v) = d.get("enabled") {
             o.enabled = v.as_bool().ok_or("enabled: true or false")?;
         }
-        if let Some(x) = num("universe", 1.0, wbs_sacn::UNIVERSE_MAX as f64)? {
+        if let Some(x) = num("universe", 1.0, wbs_sacn::UNIVERSE_MAXIMUM as f64)? {
             o.universe = x as u16;
         }
         if let Some(x) = num("address", 1.0, 512.0)? {
@@ -150,12 +150,12 @@ pub fn post(d: &Map<String, Value>) -> Result<Value, String> {
             let f = v.as_str().and_then(|f| FOOTPRINTS.iter().position(|x| x.eq_ignore_ascii_case(f))).ok_or("footprint: DIM or DIM+CCT")?;
             o.footprint = f + 1;
         }
-        if let Some(x) = num("priority", 0.0, wbs_sacn::PRIORITY_MAX as f64)? {
+        if let Some(x) = num("priority", 0.0, wbs_sacn::PRIORITY_MAXIMUM as f64)? {
             o.priority = x as u8;
         }
         if let Some(v) = d.get("dest") {
             let s = v.as_str().ok_or("dest: text")?;
-            wbs_sacn::Dest::parse(s)?;
+            wbs_sacn::Destination::parse(s)?;
             o.dest = if s.trim().eq_ignore_ascii_case("multicast") { String::new() } else { s.trim().into() };
         }
         if let Some(v) = d.get("name") {
@@ -254,7 +254,7 @@ fn load() -> State {
         address: o["address"].as_u64().unwrap_or(1).clamp(1, 512) as usize,
         footprint: o["footprint"].as_u64().unwrap_or(2).clamp(1, 2) as usize,
         priority: o["priority"].as_u64().unwrap_or(100).min(200) as u8,
-        dest: o["dest"].as_str().filter(|d| wbs_sacn::Dest::parse(d).is_ok()).unwrap_or("").into(),
+        dest: o["dest"].as_str().filter(|d| wbs_sacn::Destination::parse(d).is_ok()).unwrap_or("").into(),
         name: o["name"].as_str().unwrap_or("WBS LIGHTING").into(),
         cid: o["cid"].as_str().filter(|c| wbs_sacn::Cid::parse(c).is_some()).unwrap_or("").into(),
     };
@@ -284,7 +284,7 @@ pub fn frames(desk: &mut Desk, o: &Out, t: f64) -> Vec<(u16, [u8; 512])> {
         .enumerate()
         .filter_map(|(n, lv)| {
             let u = o.universe as usize + n;
-            if u > wbs_sacn::UNIVERSE_MAX as usize {
+            if u > wbs_sacn::UNIVERSE_MAXIMUM as usize {
                 return None;
             }
             let mut dmx = [0u8; 512];
@@ -337,7 +337,7 @@ pub fn start() {
                 std::thread::sleep(Duration::from_millis(250));
                 continue;
             }
-            let dest = wbs_sacn::Dest::parse(&o.dest).unwrap_or(wbs_sacn::Dest::Multicast);
+            let dest = wbs_sacn::Destination::parse(&o.dest).unwrap_or(wbs_sacn::Destination::Multicast);
             if tx.is_none() {
                 let cid = wbs_sacn::Cid::parse(&o.cid).unwrap_or_else(wbs_sacn::Cid::random);
                 match wbs_sacn::Sender::new(cid, &o.name, dest) {
@@ -350,7 +350,7 @@ pub fn start() {
                 }
             }
             let x = tx.as_mut().expect("made");
-            x.set_dest(dest);
+            x.set_destination(dest);
             x.set_priority(o.priority);
             x.set_name(&o.name);
             let unis: Vec<u16> = fr.iter().map(|(u, _)| *u).collect();
@@ -373,7 +373,7 @@ pub fn start() {
             }
             RUNNING.store(true, Ordering::Relaxed);
             *last_error() = err;
-            std::thread::sleep(wbs_sacn::MIN_INTERVAL);
+            std::thread::sleep(wbs_sacn::MINIMUM_INTERVAL);
         }
     });
 }
@@ -441,7 +441,7 @@ mod tests {
         let rx = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
         rx.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
         let port = rx.local_addr().unwrap().port();
-        let mut tx = wbs_sacn::Sender::new(wbs_sacn::Cid::random(), "WBS LIGHTING", wbs_sacn::Dest::Unicast("127.0.0.1".parse().unwrap())).unwrap().with_port(port);
+        let mut tx = wbs_sacn::Sender::new(wbs_sacn::Cid::random(), "WBS LIGHTING", wbs_sacn::Destination::Unicast("127.0.0.1".parse().unwrap())).unwrap().with_port(port);
         let mut d = Desk::default();
         for (u, dmx) in frames(&mut d, &Out::default(), 0.0) {
             tx.offer(u, &dmx, Instant::now()).unwrap();
