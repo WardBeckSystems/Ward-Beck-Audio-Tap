@@ -83,9 +83,42 @@ pub fn plug() {
     wbs_plugin::register(&RacksPlugin);
     crate::params::declare_models();
     wbs_plugin::path::provide(hop);
+    wbs_plugin::shape::declare(&APP);
+    wbs_plugin::shape::declare(&CROSSOVER);
     // The racks' modules receive again when the MXL engine is up.
     wbs_plugin::spawn_named("racks-start", || {
         std::thread::sleep(std::time::Duration::from_secs(3));
         crate::start();
     });
+}
+
+/// The racks, as they declare themselves (plugin/src/shape.rs): each module's output `wbs-rack-<model>-<n>`, and the
+/// M418 Crossover's ways `wbs-xov-<n>-<way>`.
+///
+/// Why: each application that makes MXL flows declares its name, model and domain (the SDP contract). The racks hold
+/// many models; the FILTERS rack's first, the M404, names them.
+static APP: wbs_plugin::shape::App = wbs_plugin::shape::App {
+    name: "RACKS",
+    model: "M404",
+    domain: wbs_plugin::shape::Domain::Processing,
+    flows: &["wbs-rack-"],
+};
+static CROSSOVER: wbs_plugin::shape::App = wbs_plugin::shape::App {
+    name: "CROSSOVER",
+    model: "M418",
+    domain: wbs_plugin::shape::Domain::Processing,
+    flows: &["wbs-xov-"],
+};
+
+#[cfg(test)]
+mod shape_tests {
+    /// A module's output and a crossover way are the racks'.
+    #[test]
+    fn the_racks_declare_themselves() {
+        wbs_plugin::shape::declare(&super::APP);
+        wbs_plugin::shape::declare(&super::CROSSOVER);
+        let of = |f: &str| wbs_plugin::shape::app_of(f).map(|a| (a.name, a.domain));
+        assert_eq!(of(&crate::out_flow_id("M462P.1")), Some(("RACKS", wbs_plugin::shape::Domain::Processing)));
+        assert_eq!(of(&crate::worker::way_flow_id("M418.2", 3)), Some(("CROSSOVER", wbs_plugin::shape::Domain::Processing)));
+    }
 }
