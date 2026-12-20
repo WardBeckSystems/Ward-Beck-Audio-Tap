@@ -216,7 +216,7 @@ impl MxlEngine {
             ),
         ];
         // The POD-33's reference tones 2 … 4, each in its own flow (reftones.rs). Reference 1 is wbs-flow-ref-tone above.
-        flows.extend((1..reftones::REFS).map(|tone_index| make_flow(&reftones::flow_id(tone_index), &reftones::label(tone_index), "generator")));
+        flows.extend((1..reftones::REFERENCE_TONES).map(|tone_index| make_flow(&reftones::flow_id(tone_index), &reftones::label(tone_index), "generator")));
         flows.extend(multichannel::flows(shared_memory_base, domain_id));
         // the TAP CARD: the 16 outputs of the ALSA card "wbs_tap" (tapcard.rs), last so no index above moves
         flows.push(Arc::new(MxlFlow::new(shared_memory_base, domain_id, tapcard::FLOW_ID, "TAP CARD 16 (ALSA wbs_tap)", 48000, tapcard::CHANNELS, 480000, 256, "program")));
@@ -293,12 +293,12 @@ impl MxlEngine {
             ..Default::default()
         };
         // Reference 1 is flows[1]. References 2 … 4 are flows[4 …].
-        let mut devices: Vec<wbs_plugin::Device> = (0..reftones::REFS)
+        let mut devices: Vec<wbs_plugin::Device> = (0..reftones::REFERENCE_TONES)
             .filter_map(|tone_index| inner.flows.get(if tone_index == 0 { 1 } else { 3 + tone_index }).map(|flow| device_of(flow, tone && reftones::is_on(tone_index), vec![])))
             .collect();
         devices.push(device_of(inner.low_tone(), tone, vec!["/api/mxl/low_tone".into()]));
         devices.push(device_of(inner.bit_spitter(), bit, vec![]));
-        let first_eight_channel_flow = 3 + reftones::REFS;
+        let first_eight_channel_flow = 3 + reftones::REFERENCE_TONES;
         devices.extend(inner.flows.iter().skip(first_eight_channel_flow).filter(|flow| flow.flow_id != tapcard::FLOW_ID).enumerate().map(|(generator_index, flow)| device_of(flow, multichannel::running(inner, generator_index), vec![])));
         devices.extend(spitters::devices());
         devices.push(arpeggio::device());
@@ -469,7 +469,7 @@ impl MxlEngine {
             }
         }
         let mut cleared = Vec::new();
-        for flow in [inner.tone(), inner.bit_spitter(), inner.low_tone()].into_iter().chain(inner.flows.iter().skip(4).take(reftones::REFS - 1)) {
+        for flow in [inner.tone(), inner.bit_spitter(), inner.low_tone()].into_iter().chain(inner.flows.iter().skip(4).take(reftones::REFERENCE_TONES - 1)) {
             flow.clear();
             cleared.push(flow.flow_id.clone());
         }

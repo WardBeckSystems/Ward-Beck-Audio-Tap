@@ -43,7 +43,7 @@ pub(crate) fn graph(query: &str) -> RouteResult {
     if query.split('&').any(|kv| kv == "islands=1" || kv == "islands=true") {
         return Ok(json_reply(&islands(&nodes, &edges)));
     }
-    let prev = crate::faults::previous_seqs(&nodes);
+    let prev = crate::faults::previous_write_sequences(&nodes);
     let faults = crate::faults::fold(&mut nodes, &edges, &prev);
     Ok(json_reply(&json!({"nodes": nodes, "edges": edges, "flows": n_flows, "origins": n_origins, "faults": faults})))
 }

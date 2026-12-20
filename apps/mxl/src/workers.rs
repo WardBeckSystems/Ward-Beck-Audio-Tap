@@ -146,7 +146,7 @@ impl Inner {
     pub(crate) fn tone_worker(self: Arc<Self>) {
         const QUANTUM: usize = 256;
         let sample_rate = 48000.0f64;
-        let mut gens: Vec<reftones::Gen> = (0..reftones::REFS).map(|_| reftones::Gen::new()).collect();
+        let mut generators: Vec<reftones::ToneGenerator> = (0..reftones::REFERENCE_TONES).map(|_| reftones::ToneGenerator::new()).collect();
         let (mut left, mut right) = (vec![0.0f64; QUANTUM], vec![0.0f64; QUANTUM]);
         let mut low_hertz = low_tone_hertz();
         let mut low = wbs_generators::Tone::new(low_hertz as f64, -18.0, sample_rate);
@@ -155,7 +155,7 @@ impl Inner {
         let mut block_index = 0u64;
         let mut low_samples = vec![0.0f64; QUANTUM];
         while self.running() && self.tone_enabled.load(Ordering::Acquire) {
-            for (tone_index, generator) in gens.iter_mut().enumerate() {
+            for (tone_index, generator) in generators.iter_mut().enumerate() {
                 generator.fill(tone_index, &mut left, &mut right);
                 // A 5.1 chain is aligned in one step: L on L C Ls, R on R LFE (Low-Frequency Effects) Rs.
                 let six = vec![left.clone(), right.clone(), left.clone(), right.clone(), left.clone(), right.clone()];
