@@ -46,6 +46,12 @@ pub fn ensure_sink() {
     }
 }
 
+/// Registers the card's capture, the sink's monitor into the flow `flow_id`, as a link of the paths.
+/// Why: the SDP contract (user, 2026-12-19): every PipeWire connection is signalled, and a loop is refused.
+pub(crate) fn card_link(flow_id: &str) -> Result<wbs_plugin::path::Link, String> {
+    wbs_plugin::path::link(&format!("{SINK}.monitor"), &format!("flow:{flow_id}"), "TAP CARD: parec of the card into its flow")
+}
+
 impl Inner {
     /// Runs the TAP CARD: parec on the card's monitor, 16 channels, into the flow. Why: see the file.
     pub(crate) fn tap_card_worker(self: Arc<Self>, flow: Arc<MxlFlow>) {
@@ -58,6 +64,15 @@ impl Inner {
                 break;
             }
             ensure_sink();
+            // The capture is a link of the paths (the SDP contract), held while parec lives; never made as a loop.
+            let held = match card_link(&flow.flow_id) {
+                Ok(l) => l,
+                Err(e) => {
+                    eprintln!("[TAP CARD] not started: {e}");
+                    std::thread::sleep(Duration::from_millis(1000));
+                    continue;
+                }
+            };
             let child = Command::new("parec")
                 .arg(format!("--device={SINK}.monitor"))
                 .arg("--format=float32le")
@@ -92,7 +107,19 @@ impl Inner {
                 terminate(&child);
                 let _ = child.wait();
             }
+            drop(held);
             std::thread::sleep(Duration::from_millis(1000));
         }
+    }
+}
+
+#[cfg(test)]
+mod link_tests {
+    #[test]
+    fn the_card_is_a_link_from_its_sink() {
+        let l = super::card_link("wbs-test-tap-card").expect("a link");
+        assert!(wbs_plugin::path::links().iter().any(|i| i.from == format!("pw:{}", super::SINK) && i.to == "wbs-test-tap-card"));
+        drop(l);
+        assert!(!wbs_plugin::path::links().iter().any(|i| i.to == "wbs-test-tap-card"));
     }
 }

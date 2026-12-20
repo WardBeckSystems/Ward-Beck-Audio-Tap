@@ -13,6 +13,15 @@ pub(crate) fn terminate(child: &Child) {
     wbs_sys::kill(child.id(), wbs_sys::SIGTERM);
 }
 
+/// Registers the edge bridge's capture, from the selected source `src` into the master flow `flow_id`, as a link of
+/// the paths (wbs_plugin::path::link). Err: the capture would close a loop (the source is fed by the master flow).
+///
+/// Why: the SDP contract (user, 2026-12-19): every PipeWire connection is signalled on the paths, and one that would
+/// be feedback is never made.
+pub(crate) fn bridge_link(src: &str, flow_id: &str) -> Result<wbs_plugin::path::Link, String> {
+    wbs_plugin::path::link(src, &format!("flow:{flow_id}"), "edge bridge: parec into the master flow")
+}
+
 /// Sends SIGTERM, then reaps the child (SIGKILL after 1 s).
 /// Why: no zombie parec process must stay.
 fn terminate_and_reap(mut child: Child) {
@@ -38,6 +47,9 @@ impl Inner {
     ///
     /// Why: the master flow carries what the computer plays to the router and the meters.
     pub(crate) fn edge_bridge_worker(self: Arc<Self>) {
+        // The last refusal of the link, logged once. Why: the loop retries every 500 ms.
+        #[cfg(not(any(windows, target_os = "macos")))]
+        let mut refused: Option<String> = None;
         while self.running() {
             // While the Tap sleeps (wbs_common::demand): no capture and no parec, until something needs the Tap.
             util::demand::wait_awake();
@@ -60,6 +72,22 @@ impl Inner {
             #[cfg(target_os = "macos")]
             let opened: Option<(Box<dyn Read>, Option<Child>)> =
                 wbs_sys::process_tap::open(ch).map(|t| (Box::new(t) as Box<dyn Read>, None));
+            // Linux: the capture is a link of the paths, made only when it is not a loop, held while parec lives.
+            #[cfg(not(any(windows, target_os = "macos")))]
+            let held = match bridge_link(&src, &self.master().flow_id) {
+                Ok(l) => {
+                    refused = None;
+                    l
+                }
+                Err(e) => {
+                    if refused.as_deref() != Some(e.as_str()) {
+                        eprintln!("[MXL] edge bridge not started: {e}");
+                        refused = Some(e);
+                    }
+                    std::thread::sleep(Duration::from_millis(500));
+                    continue;
+                }
+            };
             #[cfg(not(any(windows, target_os = "macos")))]
             let opened: Option<(Box<dyn Read>, Option<Child>)> = {
                 let mut cmd = Command::new("parec");
@@ -103,6 +131,9 @@ impl Inner {
                     terminate_and_reap(c);
                 }
             }
+            // The capture has ended: its link leaves the paths.
+            #[cfg(not(any(windows, target_os = "macos")))]
+            drop(held);
             std::thread::sleep(Duration::from_millis(500));
         }
     }
@@ -188,5 +219,20 @@ impl Inner {
             }
             std::thread::sleep(Duration::from_secs_f64(1.0 / 30.0));
         }
+    }
+}
+
+#[cfg(test)]
+mod link_tests {
+    use super::bridge_link;
+
+    #[test]
+    fn the_bridge_is_a_link_and_refuses_a_loop() {
+        let l = bridge_link("wbs_test_bridge_sink.monitor", "wbs-test-bridge-master").expect("a link");
+        assert!(wbs_plugin::path::links().iter().any(|i| i.to == "wbs-test-bridge-master" && i.from == "pw:wbs_test_bridge_sink"));
+        // The master flow as its own source (the bridge reading the master into itself) is refused: feedback.
+        assert!(bridge_link("flow:wbs-test-bridge-master", "wbs-test-bridge-master").is_err());
+        drop(l);
+        assert!(!wbs_plugin::path::links().iter().any(|i| i.to == "wbs-test-bridge-master"));
     }
 }
