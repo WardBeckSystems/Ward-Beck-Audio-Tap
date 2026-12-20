@@ -17,7 +17,7 @@ impl Plugin for Logic {
     fn name(&self) -> &'static str {
         "logic"
     }
-    /// Gives the programs and the MIDI client. Why: GET /api/plugins lists them.
+    /// Gives the programs and the MIDI (Musical Instrument Digital Interface) client. Why: GET /api/plugins lists them.
     fn devices(&self) -> Vec<wbs_plugin::Device> {
         crate::devices()
     }
@@ -25,7 +25,7 @@ impl Plugin for Logic {
     fn start(&self) {
         crate::start();
     }
-    /// Answers GET /api/logic[?since=rev]. Why: the XTM's LOGIC canvas polls it.
+    /// Answers GET /api/logic[?since=rev]. Why: the XTM (Ward-Beck XTM console)'s LOGIC canvas polls it.
     fn get(&self, path: &str, query: &str) -> Option<RouteResult> {
         (path == "/api/logic").then(|| {
             let since = qs_int(query, "since", 0)?.max(0) as u64;
@@ -35,10 +35,10 @@ impl Plugin for Logic {
     /// Answers POST /api/logic. A bad request gives status 400. Why: the canvas saves and arms programs with it.
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         (path == "/api/logic").then(|| {
-            let o = loads_obj(body)?;
-            Ok(match crate::control(&o) {
-                Ok(v) => json_reply(&v),
-                Err(e) => json_error(400, &e),
+            let object = loads_obj(body)?;
+            Ok(match crate::control(&object) {
+                Ok(value) => json_reply(&value),
+                Err(error) => json_error(400, &error),
             })
         })
     }

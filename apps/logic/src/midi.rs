@@ -1,8 +1,8 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! LOGIC's MIDI: LOGIC listens to each input port of the computer (only while a program is on). It can send to each
+//! LOGIC's MIDI (Musical Instrument Digital Interface): LOGIC listens to each input port of the computer (only while a program is on). It can send to each
 //! output port.
 //!
-//! Why a separate file: the MIDI ports are one job, apart from the programs. midir gives the ALSA sequencer on Linux,
+//! Why a separate file: the MIDI ports are one job, apart from the programs. midir gives the ALSA (Advanced Linux Sound Architecture) sequencer on Linux,
 //! CoreMIDI on macOS and WinMM on Windows. LOGIC looks at the ports again each 5 s, so that it hears a surface that
 //! the user connects later. lib.rs, blocks.rs and events.rs use this file.
 
@@ -22,14 +22,14 @@ struct Midi {
     error: Option<String>,
 }
 
-/// Gives the MIDI state. Why: the MIDI callbacks and the API share one state.
+/// Gives the MIDI state. Why: the MIDI callbacks and the API (Application Programming Interface) share one state.
 fn midi() -> &'static Mutex<Midi> {
-    static M: OnceLock<Mutex<Midi>> = OnceLock::new();
-    M.get_or_init(|| Mutex::new(Midi { inputs: BTreeMap::new(), outputs: BTreeMap::new(), error: None }))
+    static MIDI_STATE: OnceLock<Mutex<Midi>> = OnceLock::new();
+    MIDI_STATE.get_or_init(|| Mutex::new(Midi { inputs: BTreeMap::new(), outputs: BTreeMap::new(), error: None }))
 }
 /// Locks the MIDI state. A poisoned lock still gives the state. Why: a panic in a callback must not stop MIDI.
 fn lock() -> std::sync::MutexGuard<'static, Midi> {
-    midi().lock().unwrap_or_else(|e| e.into_inner())
+    midi().lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// Tells if a port is one of our own ports. Why: LOGIC must not listen to what it sends.
@@ -41,9 +41,9 @@ fn ours(name: &str) -> bool {
 ///
 /// Why: `listen`, `send` and the face's port lists need the ports of this time.
 pub fn ports() -> (Vec<String>, Vec<String>) {
-    let ins = MidiInput::new(CLIENT).map(|m| m.ports().iter().filter_map(|p| m.port_name(p).ok()).filter(|n| !ours(n)).collect()).unwrap_or_default();
-    let outs = MidiOutput::new(CLIENT).map(|m| m.ports().iter().filter_map(|p| m.port_name(p).ok()).filter(|n| !ours(n)).collect()).unwrap_or_default();
-    (ins, outs)
+    let inputs = MidiInput::new(CLIENT).map(|midi_port| midi_port.ports().iter().filter_map(|port| midi_port.port_name(port).ok()).filter(|name| !ours(name)).collect()).unwrap_or_default();
+    let outputs = MidiOutput::new(CLIENT).map(|midi_port| midi_port.ports().iter().filter_map(|port| midi_port.port_name(port).ok()).filter(|name| !ours(name)).collect()).unwrap_or_default();
+    (inputs, outputs)
 }
 
 /// Listens to each input port, new ports too, and closes the ports that went away. `on` gets (port, bytes) for each
@@ -51,23 +51,23 @@ pub fn ports() -> (Vec<String>, Vec<String>) {
 ///
 /// Why: the "when MIDI" hats and MIDI LEARN must hear each surface.
 pub fn listen(on: fn(&str, &[u8])) {
-    let (ins, _) = ports();
-    let mut m = lock();
-    m.inputs.retain(|name, _| ins.contains(name));
-    for name in ins {
-        if m.inputs.contains_key(&name) {
+    let (inputs, _) = ports();
+    let mut midi_state = lock();
+    midi_state.inputs.retain(|name, _| inputs.contains(name));
+    for name in inputs {
+        if midi_state.inputs.contains_key(&name) {
             continue;
         }
-        let Ok(mut inp) = MidiInput::new(CLIENT) else { continue };
-        inp.ignore(midir::Ignore::All);
-        let Some(port) = inp.ports().into_iter().find(|p| inp.port_name(p).ok().as_deref() == Some(name.as_str())) else { continue };
+        let Ok(mut midi_input) = MidiInput::new(CLIENT) else { continue };
+        midi_input.ignore(midir::Ignore::All);
+        let Some(port) = midi_input.ports().into_iter().find(|candidate| midi_input.port_name(candidate).ok().as_deref() == Some(name.as_str())) else { continue };
         let label = name.clone();
-        match inp.connect(&port, "LOGIC in", move |_, bytes, _| on(&label, bytes), ()) {
-            Ok(c) => {
+        match midi_input.connect(&port, "LOGIC in", move |_, bytes, _| on(&label, bytes), ()) {
+            Ok(connection) => {
                 wbs_log::info("logic", &format!("MIDI in: listening to {name}"));
-                m.inputs.insert(name, c);
+                midi_state.inputs.insert(name, connection);
             }
-            Err(e) => m.error = Some(format!("MIDI in {name}: {e}")),
+            Err(error) => midi_state.error = Some(format!("MIDI in {name}: {error}")),
         }
     }
 }
@@ -81,23 +81,23 @@ pub fn quiet() {
 ///
 /// Why: the "MIDI send" block writes with it. A failed send closes the connection, so that the next send opens it again.
 pub fn send(port: &str, bytes: &[u8]) -> Result<(), String> {
-    let (_, outs) = ports();
-    let want: Vec<String> = outs.into_iter().filter(|n| port == "*" || n == port).collect();
+    let (_, outputs) = ports();
+    let want: Vec<String> = outputs.into_iter().filter(|name| port == "*" || name == port).collect();
     if want.is_empty() {
         return Err(format!("no MIDI output {port}"));
     }
-    let mut m = lock();
+    let mut midi_state = lock();
     for name in want {
-        if !m.outputs.contains_key(&name) {
-            let out = MidiOutput::new(CLIENT).map_err(|e| e.to_string())?;
-            let p = out.ports().into_iter().find(|p| out.port_name(p).ok().as_deref() == Some(name.as_str())).ok_or(format!("MIDI output {name} went"))?;
-            let c = out.connect(&p, "LOGIC out").map_err(|e| format!("MIDI out {name}: {e}"))?;
-            m.outputs.insert(name.clone(), c);
+        if !midi_state.outputs.contains_key(&name) {
+            let midi_output = MidiOutput::new(CLIENT).map_err(|error| error.to_string())?;
+            let port = midi_output.ports().into_iter().find(|port| midi_output.port_name(port).ok().as_deref() == Some(name.as_str())).ok_or(format!("MIDI output {name} went"))?;
+            let connection = midi_output.connect(&port, "LOGIC out").map_err(|error| format!("MIDI out {name}: {error}"))?;
+            midi_state.outputs.insert(name.clone(), connection);
         }
-        if let Some(c) = m.outputs.get_mut(&name) {
-            if let Err(e) = c.send(bytes) {
-                m.outputs.remove(&name);
-                return Err(format!("MIDI out {name}: {e}"));
+        if let Some(connection) = midi_state.outputs.get_mut(&name) {
+            if let Err(error) = connection.send(bytes) {
+                midi_state.outputs.remove(&name);
+                return Err(format!("MIDI out {name}: {error}"));
             }
         }
     }
@@ -109,31 +109,31 @@ pub fn send(port: &str, bytes: &[u8]) -> Result<(), String> {
 ///
 /// Why: GET /api/plugins must be fast.
 pub fn open() -> (Vec<String>, Vec<String>) {
-    let m = lock();
-    (m.inputs.keys().cloned().collect(), m.outputs.keys().cloned().collect())
+    let midi_state = lock();
+    (midi_state.inputs.keys().cloned().collect(), midi_state.outputs.keys().cloned().collect())
 }
 
 /// Gives what the face shows: the ports, the ports that LOGIC listens to and the last error.
 ///
 /// Why: GET /api/logic gives it as `midi`.
 pub fn status() -> serde_json::Value {
-    let (ins, outs) = ports();
-    let m = lock();
-    serde_json::json!({"in": ins, "out": outs, "listening": m.inputs.keys().collect::<Vec<_>>(), "error": m.error})
+    let (inputs, outputs) = ports();
+    let midi_state = lock();
+    serde_json::json!({"in": inputs, "out": outputs, "listening": midi_state.inputs.keys().collect::<Vec<_>>(), "error": midi_state.error})
 }
 
 /// Reads a message as (kind, number, value, channel 1 … 16): a control change or a note (a note off has value 0).
 ///
 /// Why: the "when MIDI" hats and MIDI LEARN compare these four values. Other messages give None.
-pub fn parse(b: &[u8]) -> Option<(&'static str, u8, u8, u8)> {
-    if b.len() < 3 {
+pub fn parse(bytes: &[u8]) -> Option<(&'static str, u8, u8, u8)> {
+    if bytes.len() < 3 {
         return None;
     }
-    let ch = (b[0] & 15) + 1;
-    match b[0] & 0xf0 {
-        0xb0 => Some(("cc", b[1], b[2], ch)),
-        0x90 => Some(("note", b[1], b[2], ch)),
-        0x80 => Some(("note", b[1], 0, ch)),
+    let channel = (bytes[0] & 15) + 1;
+    match bytes[0] & 0xf0 {
+        0xb0 => Some(("cc", bytes[1], bytes[2], channel)),
+        0x90 => Some(("note", bytes[1], bytes[2], channel)),
+        0x80 => Some(("note", bytes[1], 0, channel)),
         _ => None,
     }
 }
@@ -141,14 +141,14 @@ pub fn parse(b: &[u8]) -> Option<(&'static str, u8, u8, u8)> {
 /// Gives the bytes of a control change or a note (value 0: a note off).
 ///
 /// Why: the "MIDI send" block makes its message with it.
-pub fn message(kind: &str, num: u8, value: u8, ch: u8) -> [u8; 3] {
-    let c = (ch.clamp(1, 16) - 1) & 15;
+pub fn message(kind: &str, note_number: u8, value: u8, channel: u8) -> [u8; 3] {
+    let channel_bits = (channel.clamp(1, 16) - 1) & 15;
     let status = match kind {
         "note" if value > 0 => 0x90,
         "note" => 0x80,
         _ => 0xb0,
     };
-    [status | c, num & 127, value & 127]
+    [status | channel_bits, note_number & 127, value & 127]
 }
 
 #[cfg(test)]
