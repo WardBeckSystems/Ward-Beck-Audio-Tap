@@ -115,7 +115,7 @@ pub(crate) fn browser(ty: &'static str, protocol: &'static str) {
                 let ip = addrs.iter().filter(|a| !a.is_loopback()).chain(addrs.iter()).next().map(|a| a.to_string()).unwrap_or_default();
                 let name = instance_of(&full);
                 let key = format!("{protocol}:{full}");
-                let rtsp = (protocol == "ravenna").then(|| format!("rtsp://{ip}:{port}/by-name/{}", sdp::pct(&name)));
+                let rtsp = (protocol == "ravenna").then(|| format!("rtsp://{ip}:{port}/by-name/{}", sdp::percent_encode(&name)));
                 let now = now_f64();
                 {
                     let mut st = state();

@@ -317,7 +317,7 @@ impl Wrapped {
             "double": self.dup,
             "auto": self.auto,
             "dist": self.dist,
-            "rtsp": self.ravenna.then(|| format!("rtsp://{}:{}/by-name/{}", wbs_net::host_v4(), rtsp_port(), sdp::pct(&self.name))),
+            "rtsp": self.ravenna.then(|| format!("rtsp://{}:{}/by-name/{}", wbs_net::host_v4(), rtsp_port(), sdp::percent_encode(&self.name))),
             "error": self.error,
             "sdp": self.sdp,
         })
@@ -469,7 +469,7 @@ pub fn status() -> Value {
 /// Why: the user can keep the list or load it into RAV2SAP or into another Tap ({"import"}).
 pub fn export() -> String {
     let st = state();
-    sdp::join_r2s(&st.wrapped.iter().filter(|w| w.dist.is_none()).map(|w| w.sdp.clone()).collect::<Vec<_>>())
+    sdp::join_ravenna_to_sap_list(&st.wrapped.iter().filter(|w| w.dist.is_none()).map(|w| w.sdp.clone()).collect::<Vec<_>>())
 }
 
 /// Does one POST /api/discovery: auto, wrap, import, or a change to one wrapped stream. It gives the new status.
@@ -523,7 +523,7 @@ pub fn control(body: &Map<String, Value>) -> Result<Value, String> {
     } else if let Some(text) = body.get("import").and_then(|v| v.as_str()) {
         let mut st = state();
         let mut n = 0;
-        for s in sdp::split_r2s(text) {
+        for s in sdp::split_ravenna_to_sap_list(text) {
             let f = sdp::facts(&s);
             let dup = st.wrapped.iter().any(|w| sdp::facts(&w.sdp).group == f.group && sdp::facts(&w.sdp).port == f.port);
             if !dup && add_wrapped(&mut st, &s, None, "sdp".into(), None, false, false, false).is_ok() {
