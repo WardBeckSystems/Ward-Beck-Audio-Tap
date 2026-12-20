@@ -75,3 +75,35 @@ fn setting(k: &str, v: &str) -> String {
     };
     format!("{} {v}{unit}", name.replace('_', " ").to_uppercase())
 }
+
+#[cfg(test)]
+mod tests {
+    use wbs_plugin::path::Input;
+
+    /// The SDP contract (host/tests/sdp_paths.rs): a rack module's output path follows the source put on it and taken
+    /// off it, and its IN / OUT.
+    #[test]
+    fn the_path_follows_what_is_added_and_taken() {
+        let id = "M466.997";
+        let flow = crate::out_flow_id(id);
+        assert_eq!(super::hop("not-a-rack"), None);
+        assert_eq!(super::hop(&flow), None, "not made yet: no path");
+        // the module made, its source set on the real module (no worker thread)
+        let m = crate::module(id).unwrap();
+        let empty = super::hop(&flow).unwrap();
+        assert!(empty.inputs.is_empty(), "{empty:?}");
+        crate::lock(&m).source = "wbs-test-src".into();
+        let fed = super::hop(&flow).unwrap();
+        assert_eq!(fed.inputs, vec![Input::Flow("wbs-test-src".into())], "added: {fed:?}");
+        // IN, then OUT: the step and its control follow
+        crate::lock(&m).insert.on = true;
+        let inn = super::hop(&flow).unwrap();
+        assert!(inn.steps[0].contains(" IN") && inn.steps[0].contains("on=true"), "{:?}", inn.steps);
+        crate::lock(&m).insert.on = false;
+        let out = super::hop(&flow).unwrap();
+        assert!(out.steps[0].contains("OUT (bypassed)") && out.steps[0].contains("on=false"), "{:?}", out.steps);
+        // the source taken
+        crate::lock(&m).source.clear();
+        assert!(super::hop(&flow).unwrap().inputs.is_empty(), "taken: no input");
+    }
+}
