@@ -5900,9 +5900,11 @@ dependencies = [
  "serde_json",
  "tiny_http",
  "ureq",
+ "wbs-common",
  "wbs-log",
  "wbs-plugin",
  "wbs-plugin-build",
+ "wbs-ptz",
  "wbs-tally",
 ]
 

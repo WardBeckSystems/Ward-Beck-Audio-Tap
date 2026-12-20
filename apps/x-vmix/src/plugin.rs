@@ -116,7 +116,45 @@ pub fn params() -> Vec<Param> {
         v.push(Param::action(M, format!("vmix/player/{p}/cue"), format!("{name} · CUE")).write(API, format!(r#"{{"player": {p}, "do": "cue"}}"#)));
         v.push(Param::action(M, format!("vmix/player/{p}/stop"), format!("{name} · STOP")).write(API, format!(r#"{{"player": {p}, "do": "stop"}}"#)));
     }
+    v.extend(follow_parameters());
     v
+}
+
+/// The AUDIO FOLLOW's parameters (X737, XTM.WBSps.ca#225 / #226): the module's keys and, for each GPI
+/// (General Purpose Interface), its lamp, its detector pick, its knobs and its two cameras.
+///
+/// Why: "every setting an IS-12 parameter, every lamp an IS-07 tally". AUTO-FOLLOW cuts the programme, so it is
+/// `on_air` (LOGIC needs ARM); the picks only say what a later cut takes.
+fn follow_parameters() -> Vec<Param> {
+    use crate::follow::{Detector, ATTACK_RANGE, GPIS, HOLD_OFF_RANGE, PTZ_PRESETS, RELEASE_RANGE, THRESHOLD_RANGE, WIDE_AFTER_RANGE};
+    let sources = SOURCES as f64;
+    let mut list = vec![
+        Param::boolean(M, "vmix/follow/auto", "AUDIO FOLLOW · AUTO-FOLLOW").read(API, "/follow/auto_follow").write(API, r#"{"auto_follow": $v}"#).on_air(),
+        Param::options(M, "vmix/follow/set", "AUDIO FOLLOW · CAMERA SET", &["A", "B"]).read(API, "/follow/set").write(API, r#"{"follow_set": $v}"#),
+        Param::options(M, "vmix/follow/take", "AUDIO FOLLOW · TAKE", &["cut", "auto"]).read(API, "/follow/take").write(API, r#"{"follow_take": $v}"#),
+        Param::number(M, "vmix/follow/wide", "AUDIO FOLLOW · WIDE", 0.0, sources, "", 1.0).read(API, "/follow/wide").write(API, r#"{"wide": $v}"#),
+        Param::number(M, "vmix/follow/wide_after", "AUDIO FOLLOW · WIDE AFTER", WIDE_AFTER_RANGE.0, WIDE_AFTER_RANGE.1, "s", 0.5).read(API, "/follow/wide_after_s").write(API, r#"{"wide_after_s": $v}"#),
+        Param::number(M, "vmix/follow/followed", "AUDIO FOLLOW · FOLLOWED GPI", 0.0, GPIS as f64, "", 1.0).read(API, "/follow/followed"),
+    ];
+    let words: Vec<String> = Detector::every().into_iter().map(Detector::word).collect();
+    let word_list: Vec<&str> = words.iter().map(String::as_str).collect();
+    for number in 1..=GPIS {
+        let index = number - 1;
+        let path = |setting: &str| format!("vmix/gpi/{number}/{setting}");
+        let label = |setting: &str| format!("GPI {number} · {setting}");
+        let read = |key: &str| format!("/follow/gpis/{index}/{key}");
+        let write = |key: &str| format!(r#"{{"gpi": {number}, "{key}": $v}}"#);
+        list.push(Param::boolean(M, path("on"), label("ON")).read(API, read("on")));
+        list.push(Param::options(M, path("source"), label("SOURCE"), &word_list).read(API, read("source")).write(API, write("source")));
+        list.push(Param::number(M, path("threshold"), label("THRESHOLD"), THRESHOLD_RANGE.0, THRESHOLD_RANGE.1, "dB", 1.0).read(API, read("threshold_db")).write(API, write("threshold_db")));
+        list.push(Param::number(M, path("attack"), label("ATTACK"), ATTACK_RANGE.0, ATTACK_RANGE.1, "ms", 10.0).read(API, read("attack_ms")).write(API, write("attack_ms")));
+        list.push(Param::number(M, path("release"), label("RELEASE"), RELEASE_RANGE.0, RELEASE_RANGE.1, "ms", 10.0).read(API, read("release_ms")).write(API, write("release_ms")));
+        list.push(Param::number(M, path("hold_off"), label("HOLD-OFF"), HOLD_OFF_RANGE.0, HOLD_OFF_RANGE.1, "s", 0.1).read(API, read("hold_off_s")).write(API, write("hold_off_s")));
+        list.push(Param::number(M, path("camera_a"), label("CAMERA SET A"), 0.0, sources, "", 1.0).read(API, read("camera_a")).write(API, write("camera_a")));
+        list.push(Param::number(M, path("camera_b"), label("CAMERA SET B"), 0.0, sources, "", 1.0).read(API, read("camera_b")).write(API, write("camera_b")));
+        list.push(Param::number(M, path("preset"), label("PTZ PRESET"), 0.0, PTZ_PRESETS as f64, "", 1.0).read(API, read("preset")).write(API, write("preset")));
+    }
+    list
 }
 
 #[cfg(test)]

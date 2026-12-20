@@ -5,6 +5,25 @@ VISION MIXER (MXL VIDEO ▸ VISION MIXER BUCKET, X730-X737): PGM/PST buses, M/E 
 The crate `wbs-x-vmix` is a plugin of the Ward-Beck Audio Tap (MXL VIDEO). Its face is in the XTM; its engine, routes and
 parameters are here (`src/plugin.rs` declares the parameters).
 
+## AUDIO FOLLOW (X737): the announcers cut their own cameras
+
+XTM.WBSps.ca#225 and #226. Each of the eight M7886 Announcer Turrets of COMS has an audio detector that drives a
+GPI (General Purpose Interface) input of the VISION MIXER (GPI n = turret n by default); each GPI names the camera in
+front of its announcer in SET A (camera n by default) and a second one in SET B (camera n + 8).
+
+- **Detector**: a GPI is on while its announcer talks: the turret's mic flow `wbs-coms-mic<n>` (gated by the turret's
+  MIC keys in COMS, read through the Tap's MXL reader) peaks over the THRESHOLD for the ATTACK; it goes off after the
+  RELEASE. A GPI may follow an M458S SIGNAL PRESENCE detector ("present") or an A566 input's DIALOG lamp instead, or OFF.
+- **AUTO-FOLLOW** on: a GPI coming on puts its camera on preset (and recalls its PTZ preset, when one is picked); once
+  it has stayed on for its HOLD-OFF, and the last take is HOLD-OFF old, the camera goes to air by CUT or AUTO. The last
+  announcer to start talking wins. All quiet for WIDE AFTER: the WIDE camera (0 = stay on the last). Off: the lamps
+  only. The other set stands in when the picked camera is OFF or a PTZ that is still moving.
+- **Tally**: the cut goes through the mixer's own keys, so the IS-07 tallies `vmix/src/<n>/program` and the TALLY
+  bucket's `tally.cams` map light the PTZ keys. Each GPI also has `vmix/gpi/<n>/on` and `vmix/gpi/<n>/program`.
+- **Kept**: in vmix.json (the whole-console .WBS) and in the STATEBASE under `vmix.follow`.
+- **Tests**: `src/follow.rs` (fake detector states: attack, release, HOLD-OFF, SET A / B, WIDE), `src/follow_thread.rs`
+  (a fake MXL reader), `tests/audio_follow.rs` (a mock FlowXer and the `ptz-sim` VISCA simulator).
+
 <!-- made:protocols (cargo test -p wbs-x-control-protocols, WBS_WRITE_README=1 writes it) -->
 ## Control by a protocol
 
@@ -52,4 +71,19 @@ Module (device name): `vmix`.
 | `vmix/player/<n>/loop` | STILL <n> · LOOP | bool | yes | yes | `GetVmixPlayer1Loop`, `SetVmixPlayer1Loop` (first of 4) |
 | `vmix/player/<n>/cue` | STILL <n> · CUE | action | – | yes | `FireVmixPlayer1Cue` (first of 4) |
 | `vmix/player/<n>/stop` | STILL <n> · STOP | action | – | yes | `FireVmixPlayer1Stop` (first of 4) |
+| `vmix/follow/auto` | AUDIO FOLLOW · AUTO-FOLLOW | bool | yes | yes (on air) | `GetVmixFollowAuto`, `SetVmixFollowAuto` |
+| `vmix/follow/set` | AUDIO FOLLOW · CAMERA SET | enum: A, B | yes | yes | `GetVmixFollowSet`, `SetVmixFollowSet` |
+| `vmix/follow/take` | AUDIO FOLLOW · TAKE | enum: cut, auto | yes | yes | `GetVmixFollowTake`, `SetVmixFollowTake` |
+| `vmix/follow/wide` | AUDIO FOLLOW · WIDE | number 0 … 28, step 1 | yes | yes | `GetVmixFollowWide`, `SetVmixFollowWide` |
+| `vmix/follow/wide_after` | AUDIO FOLLOW · WIDE AFTER | number 0.5 … 60 s, step 0.5 | yes | yes | `GetVmixFollowWideAfter`, `SetVmixFollowWideAfter` |
+| `vmix/follow/followed` | AUDIO FOLLOW · FOLLOWED GPI | number 0 … 8, step 1 | yes | – | `GetVmixFollowFollowed` |
+| `vmix/gpi/<n>/on` | GPI <n> · ON | bool | yes | – | `GetVmixGpi1On` (first of 8) |
+| `vmix/gpi/<n>/source` | GPI <n> · SOURCE | enum: off, turret-1, turret-2, turret-3 … (25 values) | yes | yes | `GetVmixGpi1Source`, `SetVmixGpi1Source` (first of 8) |
+| `vmix/gpi/<n>/threshold` | GPI <n> · THRESHOLD | number -70 … 0 dB, step 1 | yes | yes | `GetVmixGpi1Threshold`, `SetVmixGpi1Threshold` (first of 8) |
+| `vmix/gpi/<n>/attack` | GPI <n> · ATTACK | number 0 … 2000 ms, step 10 | yes | yes | `GetVmixGpi1Attack`, `SetVmixGpi1Attack` (first of 8) |
+| `vmix/gpi/<n>/release` | GPI <n> · RELEASE | number 0 … 5000 ms, step 10 | yes | yes | `GetVmixGpi1Release`, `SetVmixGpi1Release` (first of 8) |
+| `vmix/gpi/<n>/hold_off` | GPI <n> · HOLD-OFF | number 0 … 10 s, step 0.1 | yes | yes | `GetVmixGpi1HoldOff`, `SetVmixGpi1HoldOff` (first of 8) |
+| `vmix/gpi/<n>/camera_a` | GPI <n> · CAMERA SET A | number 0 … 28, step 1 | yes | yes | `GetVmixGpi1CameraA`, `SetVmixGpi1CameraA` (first of 8) |
+| `vmix/gpi/<n>/camera_b` | GPI <n> · CAMERA SET B | number 0 … 28, step 1 | yes | yes | `GetVmixGpi1CameraB`, `SetVmixGpi1CameraB` (first of 8) |
+| `vmix/gpi/<n>/preset` | GPI <n> · PTZ PRESET | number 0 … 6, step 1 | yes | yes | `GetVmixGpi1Preset`, `SetVmixGpi1Preset` (first of 8) |
 <!-- /made:protocols -->

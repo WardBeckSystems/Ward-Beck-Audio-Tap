@@ -12,23 +12,33 @@
 //!   X734 AUX BUSES           6 aux rows, a source ring each, each a plain IS-05 route
 //!   X735 ME PRESETS / MACROS 8 presets (STORE / recall = FlowXer snapshots 1-8), MACRO REC / PLAY, SCENE ring (21-28)
 //!   X736 STILLS / CLIPS      STILL 1-2 / CLIP 1-2 ring, PLAY / STOP / LOOP / CUE
-//!   X737 (FLOWXER LINK)      reserved: the link settings sit under the X731's bottom screw
+//!   X737 AUDIO FOLLOW        8 GPI (General Purpose Interface) lamps, one per announcer turret, SOURCE / THRESHOLD /
+//!                            ATTACK / RELEASE / HOLD-OFF and the SET A / SET B cameras of each, SET A / SET B,
+//!                            AUTO-FOLLOW, CUT / AUTO, WIDE (follow.rs, follow_thread.rs; XTM.WBSps.ca#225, #226).
+//!                            The FlowXer link settings sit under the X731's bottom screw.
 //!
 //! API:
 //! ```text
 //! GET  /api/vmix         the whole state (`status`).
 //! POST /api/vmix         one body of keys (engine.rs `apply`), {"macro": m, "record"|"play"|"clear": true},
-//!                          {"link": {"base", "token", "enabled"}}. The reply is the new GET.
+//!                          {"link": {"base", "token", "enabled"}}, the AUDIO FOLLOW's keys (follow.rs `apply`:
+//!                          {"gpi": n, "source" | "threshold_db" | "attack_ms" | "release_ms" | "hold_off_s" |
+//!                          "camera_a" | "camera_b" | "preset"}, {"auto_follow", "follow_set", "follow_take", "wide",
+//!                          "wide_after_s"}). The reply is the new GET (the follow under "follow").
 //! GET  /api/vmix/tally   what is on air, for the PTZ CAMERA SELECT lamps, the POOL MANAGER and the TALLY bucket:
 //!                          {online, pgm: {n, id, name}, pvw: {n, id, name}, program: [n], preview: [n], in_transition}.
 //!   The same as IS-07 tallies, readable in any process with `wbs_tally::value`:
 //!     vmix/src/<n>/program  (bool)   vmix/src/<n>/preview (bool)   vmix/src/<n>/name (string), n = 1 … 28
 //!     vmix/pgm, vmix/pvw (number: the source on each bus)
+//!     vmix/gpi/<n>/on (bool: announcer n talks)   vmix/gpi/<n>/program (bool: a camera of GPI n is on air), n = 1 … 8
 //! ```
 //!
-//! Files: engine.rs (the keys, no I/O), flowxer.rs (the HTTP client), store.rs (vmix.json), plugin.rs (the host).
+//! Files: engine.rs (the keys, no I/O), flowxer.rs (the HTTP client), store.rs (vmix.json), plugin.rs (the host),
+//! follow.rs (the AUDIO FOLLOW, no I/O), follow_thread.rs (its detectors, its actions, the STATEBASE).
 
 mod engine;
+pub mod follow;
+pub mod follow_thread;
 mod flowxer;
 mod plugin;
 mod store;
@@ -53,14 +63,16 @@ struct State {
     error: String,
     /// when the macro being recorded last got a step
     rec_at: Option<Instant>,
+    /// the AUDIO FOLLOW (X737): the GPIs of the announcers and the cameras they cut to
+    follow: follow::AudioFollow,
 }
 
 /// The one state, loaded from vmix.json on first use. Why: the API, the poll and the tallies share it.
 fn lock() -> MutexGuard<'static, State> {
     static S: OnceLock<Mutex<State>> = OnceLock::new();
     S.get_or_init(|| {
-        let (m, link) = store::load();
-        Mutex::new(State { m, link, online: false, error: String::new(), rec_at: None })
+        let (m, link, follow) = store::load();
+        Mutex::new(State { m, link, online: false, error: String::new(), rec_at: None, follow })
     })
     .lock()
     .unwrap_or_else(|e| e.into_inner())
@@ -97,6 +109,7 @@ fn reply(s: &State) -> Value {
         "player": m.player,
         "players": m.players.iter().enumerate().map(|(i, p)| json!({"n": i + 1, "source": LIVE + i + 1, "name": m.sources[LIVE + i].name, "playing": p.playing, "looped": p.looped})).collect::<Vec<_>>(),
         "patterns": PATTERNS.iter().map(|(c, n)| json!([c, n])).collect::<Vec<_>>(),
+        "follow": s.follow.json(),
     })
 }
 
@@ -160,6 +173,16 @@ fn post_from(d: &Map<String, Value>, from_macro: bool) -> Result<Value, String> 
     if let Some(mv) = d.get("macro") {
         return macro_key(mv, d);
     }
+    // the AUDIO FOLLOW's settings are the Tap's own too
+    if follow::AudioFollow::is_follow_body(d) {
+        let mut state = lock();
+        if state.follow.apply(d)? {
+            store::save(&state.m, &state.link, &state.follow);
+            follow_thread::save_statebase(&state.follow);
+            follow_thread::publish(&state.follow);
+        }
+        return Ok(reply(&state));
+    }
     if let Some(l) = d.get("link").and_then(Value::as_object) {
         let mut s = lock();
         if let Some(b) = l.get("base").and_then(Value::as_str) {
@@ -175,7 +198,7 @@ fn post_from(d: &Map<String, Value>, from_macro: bool) -> Result<Value, String> 
             s.link.enabled = e;
         }
         s.online = false;
-        store::save(&s.m, &s.link);
+        store::save(&s.m, &s.link, &s.follow);
         return Ok(reply(&s));
     }
     let (reqs, link) = {
@@ -192,7 +215,7 @@ fn post_from(d: &Map<String, Value>, from_macro: bool) -> Result<Value, String> 
             }
         }
         publish(&s.m);
-        store::save(&s.m, &s.link);
+        store::save(&s.m, &s.link, &s.follow);
         (reqs, s.link.clone())
     };
     if link.enabled && !reqs.is_empty() {
@@ -244,7 +267,7 @@ fn macro_key(mv: &Value, d: &Map<String, Value>) -> Result<Value, String> {
                 lock().m.playing = 0;
             });
         }
-        store::save(&s.m, &s.link);
+        store::save(&s.m, &s.link, &s.follow);
     }
     Ok(status())
 }
@@ -259,6 +282,7 @@ pub fn start() {
         return;
     }
     publish(&lock().m);
+    follow_thread::start();
     wbs_plugin::spawn_named("vmix-readback", || loop {
         let link = lock().link.clone();
         if !link.enabled {
@@ -277,6 +301,7 @@ pub fn start() {
                     }
                     if s.m.readback(&c) {
                         publish(&s.m);
+                        follow_thread::publish(&s.follow);
                     }
                     s.online = true;
                 }

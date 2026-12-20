@@ -14,12 +14,14 @@ name = "wbs_x_vmix"
 [dependencies]
 serde_json.workspace = true
 ureq.workspace = true
+wbs-common.workspace = true
 wbs-log.workspace = true
 wbs-plugin.workspace = true
 wbs-tally.workspace = true
 
 [dev-dependencies]
 tiny_http.workspace = true
+wbs-ptz.workspace = true
 
 [build-dependencies]
 wbs-plugin-build.workspace = true
