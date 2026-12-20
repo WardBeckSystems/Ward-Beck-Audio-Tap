@@ -33,6 +33,7 @@ members = [
     "modules/Loudness.WBSps.ca/rust",
     "modules/RPC.WBSps.ca/rust",
     "modules/OSC.WBSps.ca/rust",
+    "modules/MOS.WBSps.ca/rust",
     "modules/Computer.WBSps.ca/rust",
     "modules/Timer.WBSps.ca/rust",
     "modules/Studio-Clock.WBSps.ca/rust",
@@ -145,6 +146,7 @@ wbs-programme = { path = "modules/Loudness.WBSps.ca/rust" }
 wbs-touchpanel = { path = "modules/Touch-Panel-Builder.WBSps.ca/rust" }
 wbs-rpc = { path = "modules/RPC.WBSps.ca/rust" }
 wbs-osc = { path = "modules/OSC.WBSps.ca/rust" }
+wbs-mos = { path = "modules/MOS.WBSps.ca/rust" }
 wbs-computer = { path = "modules/Computer.WBSps.ca/rust" }
 wbs-patchbay = { path = "apps/patchbay" }
 wbs-receivers = { path = "apps/receivers" }

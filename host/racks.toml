@@ -29,7 +29,7 @@ tally = "is07"
 # IS-12 servers, ST 2138, Ember+, RPC, OSC, SNMP), the MXL rings and AES67 transmitters of the engine, the PipeWire sinks of
 # the patchbay, a USB device (STREAM DECK, MIDI) or the Bluetooth adapter. Two at once would fight; a request to them
 # waits for the new one (a second or two).
-stop_first = ["engine", "patchbay", "hardware", "discovery", "bluetooth", "streamdeck", "midi", "rpc", "osc", "is07", "is12", "st2138", "snmp", "ember"]
+stop_first = ["engine", "patchbay", "hardware", "discovery", "bluetooth", "streamdeck", "midi", "rpc", "osc", "is07", "is12", "st2138", "snmp", "ember", "mos"]
 # `lazy` names worker lines (or worker processes) that the supervisor does not start at boot: the plugin that owns
 # them asks for one (wbs_plugin::process::wake_worker → /__rack/wake) at its first use; from then on it runs and is
 # restarted as any other. WBS_LAZY_RACKS=0 starts them all at boot as before.
@@ -183,3 +183,7 @@ vmeasure = ["wbs-x-vmeasure"]
 # XTM's M5212 DOWNLOADS module (user, 2026-12-19). Appended, so that the PID (Process IDentifier) slots of the
 # processes above stay as they were.
 daw = ["wbs-daw"]
+# CONTROL ▸ MOS: the Media Object Server protocol both ways (MOS.WBSps.ca/rust): the Tap a MOS device and a newsroom
+# system, on TCP :10540-:10542 and the MOS 4.0 WebSocket :10543 (user, 2026-12-20). Appended, so that the PID
+# (Process IDentifier) slots of the processes above stay as they were.
+mos = ["wbs-mos"]

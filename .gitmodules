@@ -206,3 +206,6 @@
 [submodule "modules/Studio-Clock.WBSps.ca"]
 	path = modules/Studio-Clock.WBSps.ca
 	url = https://github.com/WardBeckSystems/M752C-Studio-Clock.WBSps.ca.git
+[submodule "modules/MOS.WBSps.ca"]
+	path = modules/MOS.WBSps.ca
+	url = https://github.com/WardBeckSystems/M10540-MOS.WBSps.ca.git

@@ -4201,6 +4201,7 @@ dependencies = [
  "wbs-m826",
  "wbs-microcom",
  "wbs-midi",
+ "wbs-mos",
  "wbs-mxl",
  "wbs-mxl-app",
  "wbs-mxl-explorer",
@@ -5070,6 +5071,19 @@ dependencies = [
  "wbs-log",
  "wbs-plugin",
  "wbs-plugin-build",
+]
+
+[[package]]
+name = "wbs-mos"
+version = "26.12.21"
+dependencies = [
+ "serde_json",
+ "tungstenite",
+ "wbs-common",
+ "wbs-log",
+ "wbs-plugin",
+ "wbs-plugin-build",
+ "wbs-sdp",
 ]
 
 [[package]]
