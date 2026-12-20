@@ -2,11 +2,11 @@
 //! The Tap page that this binary serves at /tap, and the checks of that page (docs/INSTALL-PROFILES.md item 18, Tap
 //! #14).
 //!
-//! Why a separate file: host/build.rs chooses the page (the XTM's one-file rack when `WBS_TAP_PAGE` names it, else
+//! Why a separate file: host/build.rs chooses the page (the XTM (Ward-Beck XTM console) one-file rack when `WBS_TAP_PAGE` names it, else
 //! host/web/tap.html). This file holds the result, and the self-test and the unit tests ask the same checks of it.
 //!
 //! - The built-in page links to the live XTM (ward-beck.ca, xtm.wbsps.ca) and opens /api/stream/meters.
-//! - The XTM page is same-origin: it needs no live URL. It opens a stream of the Tap (/api/stream/flow) and carries
+//! - The XTM page is same-origin: it needs no live URL (Uniform Resource Locator). It opens a stream of the Tap (/api/stream/flow) and carries
 //!   the marker `data-wbs-tap-rack` (XTM tap.html), which the release smoke run looks for.
 //! - Both pages must work offline: no script or style from another host.
 
@@ -41,16 +41,16 @@ pub fn checks(html: &str, source: &str) -> Vec<(bool, &'static str)> {
 /// Why: the Tap page must work with no network (the plain install, the Local-only profile). A link `<a href>` to the
 /// live site is allowed: it loads nothing.
 pub fn offline(html: &str) -> bool {
-    let low = html.to_ascii_lowercase();
-    for (tag, attr) in [("<script", "src="), ("<link", "href=")] {
+    let lower = html.to_ascii_lowercase();
+    for (tag, attribute) in [("<script", "src="), ("<link", "href=")] {
         let mut from = 0;
-        while let Some(i) = low[from..].find(tag) {
-            let start = from + i;
-            let end = low[start..].find('>').map_or(low.len(), |e| start + e);
-            let el = &low[start..end];
-            if let Some(a) = el.find(attr) {
-                let v = el[a + attr.len()..].trim_start_matches(['"', '\'']);
-                if v.starts_with("http:") || v.starts_with("https:") || v.starts_with("//") {
+        while let Some(offset) = lower[from..].find(tag) {
+            let start = from + offset;
+            let end = lower[start..].find('>').map_or(lower.len(), |tag_end| start + tag_end);
+            let element = &lower[start..end];
+            if let Some(attribute_at) = element.find(attribute) {
+                let value = element[attribute_at + attribute.len()..].trim_start_matches(['"', '\'']);
+                if value.starts_with("http:") || value.starts_with("https:") || value.starts_with("//") {
                     return false;
                 }
             }
@@ -72,8 +72,8 @@ mod tests {
     #[test]
     fn embedded_page_passes_its_checks() {
         assert!(TAP_PAGE_SOURCE == "xtm" || TAP_PAGE_SOURCE == "built-in");
-        for (ok, msg) in checks(TAP_HTML, TAP_PAGE_SOURCE) {
-            assert!(ok, "{TAP_PAGE_SOURCE} page: {msg}");
+        for (ok, message) in checks(TAP_HTML, TAP_PAGE_SOURCE) {
+            assert!(ok, "{TAP_PAGE_SOURCE} page: {message}");
         }
     }
 
@@ -84,7 +84,7 @@ mod tests {
         // The built-in checks ask for the live URL and the meter stream.
         assert!(!checks(&rack, "built-in").iter().all(|(ok, _)| *ok));
         let no_marker = page(r#"<script type="module">fetch("/api/stream/flow")</script>"#);
-        assert!(checks(&no_marker, "xtm").iter().any(|(ok, m)| !ok && m.contains("marker")));
+        assert!(checks(&no_marker, "xtm").iter().any(|(ok, message)| !ok && message.contains("marker")));
     }
 
     #[test]

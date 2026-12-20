@@ -1,33 +1,33 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The routes of the HTTP API and UI on :8467 (the port of WBSHandler in ward-beck-audio-tab.py).
+//! The routes of the HTTP (HyperText Transfer Protocol) API (Application Programming Interface) and UI (User Interface) on :8467 (the port of WBSHandler in ward-beck-audio-tab.py).
 //!
 //! Why a separate file: this file decides what each request gets. The socket transport is in server.rs, the site
-//! files in site.rs, the panel sockets in panels.rs, the WebSockets in sockets.rs and the SSE streams in stream.rs.
+//! files in site.rs, the panel sockets in panels.rs, the WebSockets in sockets.rs and the SSE (Server-Sent Events) streams in stream.rs.
 //! main.rs calls `bind`, `serve` and `serve_panels`.
 //!
 //! The host owns only the transport: the front page, the SSE meter stream and the shutdown. Each other route belongs
 //! to a plugged-in application (wbs_plugin::route_get / route_post).
 //!
 //! - The transport is crate::server: a fixed pool of workers. The long-lived streams (the SSE meters and flow, the
-//!   ingest WebSocket) have their own threads, with a limit. When the limit is full, the answer is 503 (XTM #27).
+//!   ingest WebSocket) have their own threads, with a limit. When the limit is full, the answer is 503 (XTM (Ward-Beck XTM console) #27).
 //! - Each request, and each tick of an open stream, is a want (wbs_common::demand, XTM #36). The Tap works only
 //!   while something needs it.
-//! - The JSON bodies have the format of Python's json.dumps.
-//! - A route that stops with an error in the Python (bad JSON body, int("abc"), ...) answers 500 with no body. It
+//! - The JSON (JavaScript Object Notation) bodies have the format of Python's json.dumps.
+//! - A route that stops with an error in the Python (a bad JSON body, a Content-Length that is not a whole number, and so on) answers 500 with no body. It
 //!   does not drop the socket.
 
 use std::net::{TcpListener, TcpStream};
 use std::time::Duration;
 
 use crate::server::{self, Conn, Next, Req, StreamSlot};
-use crate::site::{site_dir, site_file};
+use crate::site::{site_folder, site_file};
 use crate::sockets::{egress_socket, ingest_socket};
 use crate::stream::{stats as stream_stats, stream_flow, stream_meters, want};
 use wbs_common::demand;
 
 use wbs_common::{port, shutdown_flag};
 use wbs_plugin::services;
-use wbs_pyshim as py;
+use wbs_pyshim as python;
 
 pub use crate::panels::serve_panels;
 pub use wbs_plugin::{Reply, RouteResult};
@@ -36,18 +36,18 @@ pub use wbs_plugin::{Reply, RouteResult};
 /// when there is no site.
 pub use crate::tap_page::TAP_HTML;
 
-/// Gives the Origin header of the request, if it has one. Why: the guard and the CORS headers use it.
-fn origin_of(rq: &Req) -> Option<String> {
-    rq.header("Origin").map(str::to_string)
+/// Gives the Origin header of the request, if it has one. Why: the guard and the CORS (Cross-Origin Resource Sharing) headers use it.
+fn origin_of(request: &Req) -> Option<String> {
+    request.header("Origin").map(str::to_string)
 }
 
-/// Gives the CORS headers for the response to `rq`: its own origin when it is a Ward-Beck page (crate::guard), never
+/// Gives the CORS headers for the response to `request`: its own origin when it is a Ward-Beck page (crate::guard), never
 /// `*`. Else only `Vary: Origin`.
 ///
 /// Why: each answer of the Tap, the streams included, gets the same CORS headers.
-pub fn cors_for(rq: &Req) -> Vec<(String, String)> {
-    let o = origin_of(rq).filter(|o| wbs_common::guard::origin_allowed(o, wbs_common::guard::policy()));
-    wbs_common::guard::cors_headers(o.as_deref())
+pub fn cors_for(request: &Req) -> Vec<(String, String)> {
+    let allowed_origin = origin_of(request).filter(|origin| wbs_common::guard::origin_allowed(origin, wbs_common::guard::policy()));
+    wbs_common::guard::cors_headers(allowed_origin.as_deref())
 }
 
 /// Binds WBS_BIND:PORT (default 127.0.0.1, loopback only).
@@ -58,32 +58,33 @@ pub fn cors_for(rq: &Req) -> Vec<(String, String)> {
 pub fn bind() -> Result<TcpListener, String> {
     // A supervisor that a rolling upgrade ran again keeps its listening socket (roll.rs): the port never closes.
     #[cfg(unix)]
-    if let Some(fd) = std::env::var("WBS_LISTEN_FD").ok().and_then(|f| f.parse::<i32>().ok()) {
+    if let Some(file_descriptor) = std::env::var("WBS_LISTEN_FD").ok().and_then(|text| text.parse::<i32>().ok()) {
         std::env::remove_var("WBS_LISTEN_FD");
         use std::os::unix::io::FromRawFd;
-        // SAFETY: the old image of this process handed this fd over (a listening TCP socket, close-on-exec off).
-        let l = unsafe { TcpListener::from_raw_fd(fd) };
-        if l.local_addr().is_ok() {
-            crate::racks::roll::keep_listener(fd);
-            return Ok(l);
+        // SAFETY: the old image of this process handed this file descriptor over (a listening TCP (Transmission Control
+        // Protocol) socket, close-on-exec off).
+        let listener = unsafe { TcpListener::from_raw_fd(file_descriptor) };
+        if listener.local_addr().is_ok() {
+            crate::racks::roll::keep_listener(file_descriptor);
+            return Ok(listener);
         }
     }
     let host = bind_host();
-    let l = TcpListener::bind((host.as_str(), port())).map_err(|e| e.to_string())?;
+    let listener = TcpListener::bind((host.as_str(), port())).map_err(|bind_error| bind_error.to_string())?;
     #[cfg(unix)]
     {
         use std::os::unix::io::AsRawFd;
-        crate::racks::roll::keep_listener(l.as_raw_fd());
+        crate::racks::roll::keep_listener(listener.as_raw_fd());
     }
-    Ok(l)
+    Ok(listener)
 }
 
 /// Gives the address to bind: WBS_BIND, else 127.0.0.1. It is always 127.0.0.1 when the profile is loopback only.
 /// Why: the Tap port and the panel sockets bind to the same address.
 pub fn bind_host() -> String {
-    let asked = std::env::var("WBS_BIND").ok().map(|h| h.trim().to_string()).filter(|h| !h.is_empty());
+    let asked = std::env::var("WBS_BIND").ok().map(|host| host.trim().to_string()).filter(|host| !host.is_empty());
     if wbs_common::profile::gates().loopback_only {
-        if asked.as_deref().is_some_and(|h| h != "127.0.0.1") {
+        if asked.as_deref().is_some_and(|host| host != "127.0.0.1") {
             wbs_log::warn("http", &format!("profile {}: bound to 127.0.0.1, WBS_BIND={} ignored", wbs_common::profile::current().name(), asked.as_deref().unwrap_or("")));
         }
         return "127.0.0.1".into();
@@ -97,31 +98,31 @@ pub fn serve(listener: TcpListener) {
 }
 
 /// Splits a request target into (path, query), as urllib.parse.urlparse does.
-/// Why: the routes match the path. An absolute URL and a fragment give the same path.
+/// Why: the routes match the path. An absolute URL (Uniform Resource Locator) and a fragment give the same path.
 pub fn split_target(target: &str) -> (String, String) {
-    let mut t = target;
+    let mut remaining = target;
     for scheme in ["http://", "https://"] {
-        if let Some(rest) = t.strip_prefix(scheme) {
-            t = rest.find('/').map(|i| &rest[i..]).unwrap_or("");
+        if let Some(rest) = remaining.strip_prefix(scheme) {
+            remaining = rest.find('/').map(|slash| &rest[slash..]).unwrap_or("");
         }
     }
-    let t = t.split('#').next().unwrap_or("");
-    match t.split_once('?') {
-        Some((p, q)) => (p.to_string(), q.to_string()),
-        None => (t.to_string(), String::new()),
+    let remaining = remaining.split('#').next().unwrap_or("");
+    match remaining.split_once('?') {
+        Some((path, query)) => (path.to_string(), query.to_string()),
+        None => (remaining.to_string(), String::new()),
     }
 }
 
 /// Writes `reply` with the CORS headers. Gives Keep when the connection can carry another request.
 /// Why: each route answers through it.
-pub(crate) fn send(conn: &mut Conn, rq: &Req, reply: Reply) -> Next {
+pub(crate) fn send(connection: &mut Conn, request: &Req, reply: Reply) -> Next {
     let (status, mut headers, mut body) = reply_parts(reply);
     // A rack answers only the supervisor, which adds its own CORS headers (crate::racks) and gzips for the page.
     if crate::racks::rack().is_none() {
-        headers.extend(cors_for(rq));
-        gzip_json(rq, &mut headers, &mut body);
+        headers.extend(cors_for(request));
+        gzip_json(request, &mut headers, &mut body);
     }
-    if server::respond(conn, rq.http11, rq.keep_alive(), status, &headers, &body) {
+    if server::respond(connection, request.http11, request.keep_alive(), status, &headers, &body) {
         Next::Keep
     } else {
         Next::Close
@@ -132,13 +133,13 @@ pub(crate) fn send(conn: &mut Conn, rq: &Req, reply: Reply) -> Next {
 const GZIP_FROM: usize = 1024;
 
 /// Tells if the client takes gzip (Accept-Encoding lists `gzip` or `*`, without `q=0`). Why: `gzip_json`.
-fn accepts_gzip(rq: &Req) -> bool {
-    rq.header("Accept-Encoding").is_some_and(|a| {
-        a.split(',').any(|part| {
-            let mut it = part.split(';').map(str::trim);
-            let coding = it.next().unwrap_or("");
-            let q0 = it.any(|p| p.strip_prefix("q=").and_then(|q| q.trim().parse::<f32>().ok()) == Some(0.0));
-            (coding.eq_ignore_ascii_case("gzip") || coding == "*") && !q0
+fn accepts_gzip(request: &Req) -> bool {
+    request.header("Accept-Encoding").is_some_and(|accepted| {
+        accepted.split(',').any(|part| {
+            let mut pieces = part.split(';').map(str::trim);
+            let coding = pieces.next().unwrap_or("");
+            let quality_zero = pieces.any(|piece| piece.strip_prefix("q=").and_then(|quality| quality.trim().parse::<f32>().ok()) == Some(0.0));
+            (coding.eq_ignore_ascii_case("gzip") || coding == "*") && !quality_zero
         })
     })
 }
@@ -147,20 +148,20 @@ fn accepts_gzip(rq: &Req) -> bool {
 /// Accept-Encoding). Not a body that has its own Content-Encoding, and never a stream: the SSE and WebSocket routes
 /// do not answer through `send`.
 ///
-/// Why: GET /api/status was 853,736 B as sent, 51,837 B gzipped, and the Tap page polls it every 4 s (Tap #80).
-fn gzip_json(rq: &Req, headers: &mut Vec<(String, String)>, body: &mut Vec<u8>) {
-    let has = |h: &[(String, String)], name: &str| h.iter().any(|(k, _)| k.eq_ignore_ascii_case(name));
-    let json = headers.iter().any(|(k, v)| k.eq_ignore_ascii_case("Content-Type") && v.trim_start().starts_with("application/json"));
-    if !json || body.len() < GZIP_FROM || has(headers, "Content-Encoding") || !accepts_gzip(rq) {
+/// Why: GET /api/status was 853,736 bytes as sent, 51,837 bytes gzipped, and the Tap page polls it every 4 seconds (Tap #80).
+fn gzip_json(request: &Req, headers: &mut Vec<(String, String)>, body: &mut Vec<u8>) {
+    let has = |list: &[(String, String)], name: &str| list.iter().any(|(key, _)| key.eq_ignore_ascii_case(name));
+    let json = headers.iter().any(|(key, value)| key.eq_ignore_ascii_case("Content-Type") && value.trim_start().starts_with("application/json"));
+    if !json || body.len() < GZIP_FROM || has(headers, "Content-Encoding") || !accepts_gzip(request) {
         return;
     }
     use std::io::Write;
-    let mut z = flate2::write::GzEncoder::new(Vec::with_capacity(body.len() / 8), flate2::Compression::default());
-    let Ok(packed) = z.write_all(body).and_then(|_| z.finish()) else { return };
+    let mut encoder = flate2::write::GzEncoder::new(Vec::with_capacity(body.len() / 8), flate2::Compression::default());
+    let Ok(packed) = encoder.write_all(body).and_then(|_| encoder.finish()) else { return };
     *body = packed;
     headers.push(("Content-Encoding".into(), "gzip".into()));
-    match headers.iter_mut().find(|(k, _)| k.eq_ignore_ascii_case("Vary")) {
-        Some((_, v)) => v.push_str(", Accept-Encoding"),
+    match headers.iter_mut().find(|(key, _)| key.eq_ignore_ascii_case("Vary")) {
+        Some((_, value)) => value.push_str(", Accept-Encoding"),
         None => headers.push(("Vary".into(), "Accept-Encoding".into())),
     }
 }
@@ -169,28 +170,28 @@ fn gzip_json(rq: &Req, headers: &mut Vec<(String, String)>, body: &mut Vec<u8>) 
 /// without CORS.
 pub(crate) fn reply_parts(reply: Reply) -> (u16, Vec<(String, String)>, Vec<u8>) {
     match reply {
-        Reply::Empty(s) => (s, vec![], Vec::new()),
-        Reply::Json(s, b) => (s, vec![("Content-Type".into(), "application/json".into())], b),
-        Reply::Html(h) => (200, vec![("Content-Type".into(), "text/html; charset=utf-8".into())], h.as_bytes().to_vec()),
-        Reply::Raw(s, h, b) => (s, h, b),
+        Reply::Empty(status) => (status, vec![], Vec::new()),
+        Reply::Json(status, body) => (status, vec![("Content-Type".into(), "application/json".into())], body),
+        Reply::Html(html) => (200, vec![("Content-Type".into(), "text/html; charset=utf-8".into())], html.as_bytes().to_vec()),
+        Reply::Raw(status, headers, body) => (status, headers, body),
     }
 }
 
-/// Moves a long-lived stream from the pool to its own thread (max. WBS_HTTP_STREAMS at a time, then 503).
+/// Moves a long-lived stream from the pool to its own thread (at most WBS_HTTP_STREAMS at a time, then 503).
 /// Why: a stream must not hold a worker of the pool.
-fn to_stream(conn: &mut Conn, rq: Req, run: fn(Req, TcpStream, Vec<u8>)) -> Next {
+fn to_stream(connection: &mut Conn, request: Req, run: fn(Req, TcpStream, Vec<u8>)) -> Next {
     let Some(slot) = StreamSlot::take() else {
-        wbs_log::warn("http", &format!("{}: {} streams open, no room for another (503)", rq.url, server::max_streams()));
-        return send(conn, &rq, Reply::Raw(503, vec![("Retry-After".into(), "2".into()), ("Connection".into(), "close".into())], Vec::new()));
+        wbs_log::warn("http", &format!("{}: {} streams open, no room for another (503)", request.url, server::maximum_streams()));
+        return send(connection, &request, Reply::Raw(503, vec![("Retry-After".into(), "2".into()), ("Connection".into(), "close".into())], Vec::new()));
     };
-    let Ok(stream) = conn.stream.try_clone() else { return Next::Close };
-    let rest = std::mem::take(&mut conn.buf);
+    let Ok(stream) = connection.stream.try_clone() else { return Next::Close };
+    let rest = std::mem::take(&mut connection.buf);
     // The page that holds the stream, for the CM444 list (crate::pages, XTM.WBSps.ca#102).
-    let page = crate::pages::open(&rq);
+    let page = crate::pages::open(&request);
     let spawned = std::thread::Builder::new().name("http-stream".into()).spawn(move || {
         let _slot = slot;
         let _page = page;
-        run(rq, stream, rest);
+        run(request, stream, rest);
     });
     if spawned.is_err() {
         return Next::Close;
@@ -214,49 +215,49 @@ fn unsupported(method: &str) -> Reply {
 /// Serves one request on the Tap port (or a panel's /api/…): the guard, the demand, then the GET or POST route.
 ///
 /// Why: this is the serve function of the Tap port. panels.rs also calls it for the API.
-pub(crate) fn handle(conn: &mut Conn, rq: Req, _panel: Option<&'static str>) -> Next {
-    let mut rq = rq;
-    let (path, query) = split_target(&rq.url);
+pub(crate) fn handle(connection: &mut Conn, request: Req, _panel: Option<&'static str>) -> Next {
+    let mut request = request;
+    let (path, query) = split_target(&request.url);
     // One process per rack (crate::racks): a rack answers only the supervisor (the shared secret), and takes the
     // page's address from it. /__rack/ is the processes' own API; without the secret it is not there.
     let rack = crate::racks::rack().is_some();
     if rack {
-        if !crate::racks::trusted(&rq) {
-            return send(conn, &rq, Reply::Empty(403));
+        if !crate::racks::trusted(&request) {
+            return send(connection, &request, Reply::Empty(403));
         }
         if path.starts_with("/__rack/") {
-            return crate::racks::child::internal(conn, rq, &path, &query);
+            return crate::racks::child::internal(connection, request, &path, &query);
         }
-        if let Some(a) = rq.header(crate::racks::REMOTE).and_then(|a| a.parse().ok()) {
-            rq.remote = Some(a);
+        if let Some(page_address) = request.header(crate::racks::REMOTE).and_then(|text| text.parse().ok()) {
+            request.remote = Some(page_address);
         }
     } else if path.starts_with("/__rack/") {
         if crate::racks::is_supervisor() {
-            return crate::racks::forward::internal(conn, rq, &path, &query);
+            return crate::racks::forward::internal(connection, request, &path, &query);
         }
-        return send(conn, &rq, Reply::Empty(404));
+        return send(connection, &request, Reply::Empty(404));
     }
-    let method = rq.method.clone();
-    let ip = rq.remote.map(|a| a.ip().to_string()).unwrap_or_default();
-    let sent_origin = origin_of(&rq);
+    let method = request.method.clone();
+    let ip = request.remote.map(|address| address.ip().to_string()).unwrap_or_default();
+    let sent_origin = origin_of(&request);
     let origin = sent_origin.clone().unwrap_or_default();
     // The supervisor already logged and guarded a request that it forwards to a rack.
     if !rack {
         wbs_log::client_request(&ip, &origin, &method, &path);
         // Only Ward-Beck pages, scripts on this machine, and the names of this machine (crate::guard).
-        let host = rq.header("Host").map(str::to_string);
+        let host = request.header("Host").map(str::to_string);
         match wbs_common::guard::check(&method, sent_origin.as_deref(), host.as_deref(), wbs_common::guard::policy()) {
             wbs_common::guard::Verdict::Allow(_) => {}
-            wbs_common::guard::Verdict::Preflight => return send(conn, &rq, Reply::Empty(204)),
+            wbs_common::guard::Verdict::Preflight => return send(connection, &request, Reply::Empty(204)),
             wbs_common::guard::Verdict::Refuse(why) => {
                 wbs_common::guard::log_refusal(&why, &method, &path, &ip);
-                return send(conn, &rq, Reply::Empty(403));
+                return send(connection, &request, Reply::Empty(403));
             }
         }
     }
-    // A page needs the Tap (wbs_common::demand). The work that it asks for runs, and runs approx. 20 s after.
+    // A page needs the Tap (wbs_common::demand). The work that it asks for runs, and runs approximately 20 seconds after.
     // A page or a site file is not a want. The API calls and the streams of the page are wants.
-    let checkin = path == "/api/heartbeat" || rq.has_header("Sec-Fetch-Mode");
+    let checkin = path == "/api/heartbeat" || request.has_header("Sec-Fetch-Mode");
     if path.starts_with("/api/") {
         demand::want();
         if crate::racks::is_supervisor() {
@@ -269,35 +270,35 @@ pub(crate) fn handle(conn: &mut Conn, rq: Req, _panel: Option<&'static str>) -> 
     let result = match method.as_str() {
         "OPTIONS" => Ok(Reply::Empty(204)),
         "GET" => {
-            // The processes of the Tap, their CPU and memory (crate::racks).
+            // The processes of the Tap, their CPU (Central Processing Unit) and memory (crate::racks).
             if path == "/api/processes" {
-                return send(conn, &rq, wbs_plugin::json_reply(&crate::racks::forward::processes()));
+                return send(connection, &request, wbs_plugin::json_reply(&crate::racks::forward::processes()));
             }
             if crate::racks::is_supervisor() {
                 // The meters come from the rack of the patchbay; the page's audio sockets from the rack that owns them.
                 if path == "/api/stream/meters" {
-                    return crate::racks::forward::tunnel(conn, rq, crate::racks::table::service_owner("patchbay"));
+                    return crate::racks::forward::tunnel(connection, request, crate::racks::table::service_owner("patchbay"));
                 }
-                let upgrade = rq.header("Upgrade").is_some_and(|u| u.eq_ignore_ascii_case("websocket"));
+                let upgrade = request.header("Upgrade").is_some_and(|upgrade_to| upgrade_to.eq_ignore_ascii_case("websocket"));
                 if upgrade && (path.starts_with("/api/ingest/") || path.starts_with("/api/egress/")) {
                     let owner = crate::racks::table::ranked(&path).first().copied().unwrap_or(crate::racks::plan::MASTER);
-                    return crate::racks::forward::tunnel(conn, rq, owner);
+                    return crate::racks::forward::tunnel(connection, request, owner);
                 }
             }
             if path == "/api/stream/meters" {
-                return to_stream(conn, rq, stream_meters);
+                return to_stream(connection, request, stream_meters);
             }
             if path == "/api/stream/flow" {
-                return to_stream(conn, rq, stream_flow);
+                return to_stream(connection, request, stream_flow);
             }
             // The audio of the page as one WebSocket (binary messages, the same bytes as a POST), not 25 POSTs each
             // second (user, 2026-12-09: a page of browser-tab 204s).
-            if path.starts_with("/api/ingest/") && rq.header("Upgrade").is_some_and(|u| u.eq_ignore_ascii_case("websocket")) {
-                return to_stream(conn, rq, ingest_socket);
+            if path.starts_with("/api/ingest/") && request.header("Upgrade").is_some_and(|upgrade_to| upgrade_to.eq_ignore_ascii_case("websocket")) {
+                return to_stream(connection, request, ingest_socket);
             }
             // A flow back to the page (the headphone monitor of the BROWSER rack, XTM #83).
-            if path.starts_with("/api/egress/") && rq.header("Upgrade").is_some_and(|u| u.eq_ignore_ascii_case("websocket")) {
-                return to_stream(conn, rq, egress_socket);
+            if path.starts_with("/api/egress/") && request.header("Upgrade").is_some_and(|upgrade_to| upgrade_to.eq_ignore_ascii_case("websocket")) {
+                return to_stream(connection, request, egress_socket);
             }
             // The bytes/s of each target of the flows (XTM #42): what fills them.
             if path == "/api/stream/stats" {
@@ -308,81 +309,81 @@ pub(crate) fn handle(conn: &mut Conn, rq: Req, _panel: Option<&'static str>) -> 
         }
         "POST" => {
             // Only this machine can change the profile (docs/INSTALL-PROFILES.md §2) or update the site (Tap #16).
-            if LOOPBACK_POSTS.contains(&path.as_str()) && !is_loopback(rq.remote.map(|a| a.ip())) {
+            if LOOPBACK_POSTS.contains(&path.as_str()) && !is_loopback(request.remote.map(|address| address.ip())) {
                 wbs_log::warn("http", &format!("POST {path} from {ip} refused: only from this machine"));
-                return send(conn, &rq, wbs_plugin::reply::json_error(403, "only this machine can do this"));
+                return send(connection, &request, wbs_plugin::reply::json_error(403, "only this machine can do this"));
             }
             // A rolling upgrade: the supervisor of a split Tap replaces its processes one at a time (racks/roll.rs).
             if path == "/api/processes/upgrade" {
                 if !crate::racks::is_supervisor() {
-                    return send(conn, &rq, wbs_plugin::reply::json_error(409, "the Tap runs as one process: restart it"));
+                    return send(connection, &request, wbs_plugin::reply::json_error(409, "the Tap runs as one process: restart it"));
                 }
                 let started = crate::racks::roll::request("POST /api/processes/upgrade");
-                return send(conn, &rq, wbs_plugin::json_reply(&serde_json::json!({"started": started, "roll": crate::racks::roll::json()})));
+                return send(connection, &request, wbs_plugin::json_reply(&serde_json::json!({"started": started, "roll": crate::racks::roll::json()})));
             }
             if path == "/api/abandon" {
                 // Who asked: an ABANDON stops the Tap for good, so the journal must name the page that sent it (Tap #40).
-                let h = |n: &str| rq.header(n).unwrap_or("-").to_string();
+                let header_text = |name: &str| request.header(name).unwrap_or("-").to_string();
                 wbs_log::warn(
                     "stop",
                     &format!(
                         "POST /api/abandon from {ip} (User-Agent {}, Origin {}, Referer {}): stopping, exit {EXIT_ABANDON}",
-                        h("user-agent"),
-                        h("origin"),
-                        h("referer")
+                        header_text("user-agent"),
+                        header_text("origin"),
+                        header_text("referer")
                     ),
                 );
-                send(conn, &rq, Reply::Empty(200));
+                send(connection, &request, Reply::Empty(200));
                 shutdown_flag().store(true, std::sync::atomic::Ordering::SeqCst);
                 wbs_common::spawn_named("shutdown", shutdown_sequence);
                 return Next::Close;
             }
             // The supervisor keeps the wants of its flows; each other POST goes to the rack that owns it (crate::racks).
             if crate::racks::is_supervisor() && path != "/api/stream/want" {
-                if let Some(e) = &rq.body_err {
-                    wbs_log::error("http", &format!("POST {path} from {ip} failed: {e}"));
-                    return send(conn, &rq, Reply::Empty(400));
+                if let Some(body_error) = &request.body_error {
+                    wbs_log::error("http", &format!("POST {path} from {ip} failed: {body_error}"));
+                    return send(connection, &request, Reply::Empty(400));
                 }
-                let body = std::mem::take(&mut rq.body);
-                let r = crate::racks::forward::page(&rq, &path, &query, &body);
-                return send(conn, &rq, r.unwrap_or(Reply::Empty(404)));
+                let body = std::mem::take(&mut request.body);
+                let reply = crate::racks::forward::page(&request, &path, &query, &body);
+                return send(connection, &request, reply.unwrap_or(Reply::Empty(404)));
             }
             // Audio from the page: the browser tab into the router (user, 2026-12-09: "i cant seem to route the browser
             // to the other modules"). The body is binary and comes many times each second. Thus the Tap does not
             // read it as text and does not log it.
             if path.starts_with("/api/ingest/") {
-                let r = read_bytes(&rq).and_then(|b| {
+                let result = read_bytes(&request).and_then(|bytes| {
                     if rack {
-                        crate::racks::child::local_post_bytes(&path, b).unwrap_or_else(|| Ok(crate::racks::child::unrouted()))
+                        crate::racks::child::local_post_bytes(&path, bytes).unwrap_or_else(|| Ok(crate::racks::child::unrouted()))
                     } else {
-                        wbs_plugin::route_post_bytes(&path, b).unwrap_or(Ok(Reply::Empty(404)))
+                        wbs_plugin::route_post_bytes(&path, bytes).unwrap_or(Ok(Reply::Empty(404)))
                     }
                 });
-                if let Err(e) = &r {
-                    wbs_log::error("http", &format!("POST {path} from {ip} failed: {e}"));
+                if let Err(post_error) = &result {
+                    wbs_log::error("http", &format!("POST {path} from {ip} failed: {post_error}"));
                 }
-                return send(conn, &rq, r.unwrap_or(Reply::Empty(400)));
+                return send(connection, &request, result.unwrap_or(Reply::Empty(400)));
             }
-            match read_body(&rq) {
+            match read_body(&request) {
                 // The wants of a flow change when views open and close. This changes no setting, so the Tap does not log it.
                 Ok(body) if path == "/api/stream/want" => want(&body),
                 // A report, not a change (the lamps of the pages as IS-07 tallies). Its plugin tells this (Plugin::quiet_post).
-                Ok(body) if wbs_plugin::quiet_post(&path, &body) => do_post(&path, &body, &rq),
+                Ok(body) if wbs_plugin::quiet_post(&path, &body) => do_post(&path, &body, &request),
                 Ok(body) => {
                     // Each POST changes something. The Tap always logs it, with the caller.
                     wbs_log::info("http", &format!("POST {path} from {ip} {origin} {}", body.chars().take(160).collect::<String>()));
-                    do_post(&path, &body, &rq)
+                    do_post(&path, &body, &request)
                 }
-                Err(e) => Err(e),
+                Err(read_error) => Err(read_error),
             }
         }
-        m => Ok(unsupported(m)),
+        other_method => Ok(unsupported(other_method)),
     };
     match result {
-        Ok(reply) => send(conn, &rq, reply),
-        Err(e) => {
-            wbs_log::error("http", &format!("{method} {path} from {ip} failed: {e}"));
-            send(conn, &rq, Reply::Empty(500))
+        Ok(reply) => send(connection, &request, reply),
+        Err(route_error) => {
+            wbs_log::error("http", &format!("{method} {path} from {ip} failed: {route_error}"));
+            send(connection, &request, Reply::Empty(500))
         }
     }
 }
@@ -395,42 +396,42 @@ const LOOPBACK_POSTS: [&str; 3] = ["/api/profile", "/api/site/update", "/api/pro
 /// Why: only this machine can POST /api/profile.
 fn is_loopback(ip: Option<std::net::IpAddr>) -> bool {
     match ip {
-        Some(std::net::IpAddr::V4(a)) => a.is_loopback(),
-        Some(std::net::IpAddr::V6(a)) => a.is_loopback() || a.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback()),
+        Some(std::net::IpAddr::V4(address)) => address.is_loopback(),
+        Some(std::net::IpAddr::V6(address)) => address.is_loopback() || address.to_ipv4_mapped().is_some_and(|mapped| mapped.is_loopback()),
         None => false,
     }
 }
 
-/// Gives a binary body (Content-Length, max. 4 MiB). Why: the audio of a page comes as POST /api/ingest/<what>.
-fn read_bytes(rq: &Req) -> Result<&[u8], String> {
-    const MAX: usize = 4 << 20;
-    if let Some(e) = &rq.body_err {
-        return Err(e.clone());
+/// Gives a binary body (Content-Length, at most 4 mebibytes). Why: the audio of a page comes as POST /api/ingest/<what>.
+fn read_bytes(request: &Req) -> Result<&[u8], String> {
+    const MAXIMUM: usize = 4 << 20;
+    if let Some(body_error) = &request.body_error {
+        return Err(body_error.clone());
     }
-    if rq.body.len() > MAX {
-        return Err(format!("{} bytes: at most {MAX}", rq.body.len()));
+    if request.body.len() > MAXIMUM {
+        return Err(format!("{} bytes: at most {MAXIMUM}", request.body.len()));
     }
-    Ok(&rq.body)
+    Ok(&request.body)
 }
 
-/// Gives the body as text, as Python did: length = int(Content-Length or 0); body = rfile.read(length).decode() if
-/// length else "{}". Why: the plugin routes take the POST body as JSON text.
-fn read_body(rq: &Req) -> Result<String, String> {
-    if let Some(v) = rq.header("Content-Length") {
-        py::parse_int(v)?;
+/// Gives the body as text, as Python did: the length is the whole number in Content-Length (else 0), and the body is
+/// the decoded bytes of that length, or "{}" when the length is 0. Why: the plugin routes take the POST body as JSON text.
+fn read_body(request: &Req) -> Result<String, String> {
+    if let Some(content_length) = request.header("Content-Length") {
+        python::parse_int(content_length)?;
     }
-    if rq.body.is_empty() {
+    if request.body.is_empty() {
         return Ok("{}".into());
     }
-    String::from_utf8(rq.body.clone()).map_err(|e| e.to_string())
+    String::from_utf8(request.body.clone()).map_err(|decode_error| decode_error.to_string())
 }
 
 /// The exit code of an ABANDON (POST /api/abandon). Why: the systemd unit restarts the Tap on every exit
 /// (Restart=always) except this one (RestartPreventExitStatus=75), so a deliberate ABANDON stays stopped (Tap #40).
 pub const EXIT_ABANDON: i32 = 75;
 
-/// Removes the WBS sinks and routes (the supervisor: stops each rack, which removes its own), then exits
-/// EXIT_ABANDON, 150 ms after POST /api/abandon. Why: the 200 answer must reach the page before the Tap stops.
+/// Removes the WBS (Ward-Beck Systems) sinks and routes (the supervisor: stops each rack, which removes its own), then exits
+/// EXIT_ABANDON, 150 milliseconds after POST /api/abandon. Why: the 200 answer must reach the page before the Tap stops.
 fn shutdown_sequence() {
     std::thread::sleep(Duration::from_millis(150));
     if crate::racks::is_supervisor() {
@@ -442,8 +443,8 @@ fn shutdown_sequence() {
 
 /// Ends this process with `code` at once, without the exit handlers of the libraries on Windows.
 ///
-/// Why: ExitProcess first ends all other threads, then calls each DLL. A thread that held a lock (the loader's, the
-/// heap's, WASAPI's) holds it for ever, and the process hangs: an ABANDON while the Tap still started left it there,
+/// Why: ExitProcess first ends all other threads, then calls each DLL (Dynamic-Link Library). A thread that held a lock (the loader's, the
+/// heap's, WASAPI's (Windows Audio Session Application Programming Interface)) holds it for ever, and the process hangs: an ABANDON while the Tap still started left it there,
 /// with port 8467 gone (install-roundtrip, 2026-12-17). All that the Tap must put back is put back before this call.
 pub fn quit(code: i32) -> ! {
     #[cfg(windows)]
@@ -473,10 +474,10 @@ fn route_get(path: &str, query: &str) -> RouteResult {
     if path == "/tap" || path == "/tap.html" {
         return Ok(Reply::Html(TAP_HTML));
     }
-    let site = site_dir();
+    let site = site_folder();
     if path == "/" {
         return Ok(match site {
-            Some(dir) => site_file(&dir, path),
+            Some(folder) => site_file(&folder, path),
             None => Reply::Html(TAP_HTML),
         });
     }
@@ -487,34 +488,34 @@ fn route_get(path: &str, query: &str) -> RouteResult {
     if crate::racks::is_supervisor() {
         // With a site, a path outside /api/ is asked only of the racks that claim it (a site file is not probed).
         let probe = path.starts_with("/api/") || site.is_none();
-        if let Some(r) = crate::racks::forward::get(path, query, probe) {
-            return Ok(r);
+        if let Some(reply) = crate::racks::forward::get(path, query, probe) {
+            return Ok(reply);
         }
-    } else if let Some(r) = wbs_plugin::route_get(path, query) {
-        return r;
+    } else if let Some(result) = wbs_plugin::route_get(path, query) {
+        return result;
     }
     match site {
-        Some(dir) if !path.starts_with("/api/") => Ok(site_file(&dir, path)),
+        Some(folder) if !path.starts_with("/api/") => Ok(site_file(&folder, path)),
         _ => Ok(Reply::Empty(404)),
     }
 }
 
-/// Answers a POST through the plugin that owns `path`, else 404, as the client of `rq` (client_of).
+/// Answers a POST through the plugin that owns `path`, else 404, as the client of `request` (client_of).
 /// Why: the host has no POST routes of its own, and the change log (REWINDLE) tags each change with its client.
-fn do_post(path: &str, body: &str, rq: &Req) -> RouteResult {
-    let who = wbs_plugin::rewindle::Who::named(client_of(rq));
+fn do_post(path: &str, body: &str, request: &Req) -> RouteResult {
+    let who = wbs_plugin::rewindle::Who::named(client_of(request));
     if crate::racks::rack().is_some() {
         return wbs_plugin::rewindle::as_client(who, || crate::racks::child::local_post(path, body).unwrap_or_else(|| Ok(crate::racks::child::unrouted())));
     }
     wbs_plugin::rewindle::as_client(who, || wbs_plugin::route_post(path, body).unwrap_or(Ok(Reply::Empty(404))))
 }
 
-/// Gives the client of a request: its X-WBS-Client header (the XTM window, max. 64 characters), else the peer address.
-/// Why: the change log says who made each change, and Ctrl+Z undoes only this client's changes.
-fn client_of(rq: &Req) -> String {
-    match rq.header("X-WBS-Client").map(str::trim).filter(|h| !h.is_empty()) {
-        Some(h) => h.chars().filter(|c| !c.is_control()).take(64).collect(),
-        None => rq.remote.map(|a| a.ip().to_string()).unwrap_or_else(|| "tap".into()),
+/// Gives the client of a request: its X-WBS-Client header (the XTM window, at most 64 characters), else the peer address.
+/// Why: the change log says who made each change, and Control+Z undoes only this client's changes.
+fn client_of(request: &Req) -> String {
+    match request.header("X-WBS-Client").map(str::trim).filter(|client| !client.is_empty()) {
+        Some(client) => client.chars().filter(|character| !character.is_control()).take(64).collect(),
+        None => request.remote.map(|address| address.ip().to_string()).unwrap_or_else(|| "tap".into()),
     }
 }
 
@@ -524,7 +525,7 @@ mod tests {
 
     #[test]
     fn tap_page_at_tap() {
-        assert!(matches!(do_get("/tap", ""), Ok(Reply::Html(h)) if h.contains("api/stream/")));
+        assert!(matches!(do_get("/tap", ""), Ok(Reply::Html(html)) if html.contains("api/stream/")));
         assert!(matches!(do_get("/tap.html", ""), Ok(Reply::Html(_))));
     }
 
@@ -549,30 +550,30 @@ mod tests {
     #[test]
     fn gzips_big_json_when_asked() {
         use std::io::Read;
-        let rq = |ae: Option<&str>| Req {
+        let request_of = |accept_encoding: Option<&str>| Req {
             method: "GET".into(),
             url: "/api/status".into(),
             http11: true,
-            headers: ae.map(|a| vec![("Accept-Encoding".to_string(), a.to_string())]).unwrap_or_default(),
+            headers: accept_encoding.map(|accepted| vec![("Accept-Encoding".to_string(), accepted.to_string())]).unwrap_or_default(),
             remote: None,
             body: Vec::new(),
-            body_err: None,
+            body_error: None,
         };
         let big = serde_json::to_vec(&serde_json::json!({"flows": vec!["a flow id"; 2000]})).unwrap();
-        let run = |r: &Req, ct: &str, b: &[u8]| {
-            let (mut h, mut body) = (vec![("Content-Type".to_string(), ct.to_string()), ("Vary".to_string(), "Origin".to_string())], b.to_vec());
-            gzip_json(r, &mut h, &mut body);
-            (h, body)
+        let run = |request: &Req, content_type: &str, original: &[u8]| {
+            let (mut headers, mut body) = (vec![("Content-Type".to_string(), content_type.to_string()), ("Vary".to_string(), "Origin".to_string())], original.to_vec());
+            gzip_json(request, &mut headers, &mut body);
+            (headers, body)
         };
-        let (h, body) = run(&rq(Some("gzip, deflate, br")), "application/json", &big);
-        assert!(h.iter().any(|(k, v)| k == "Content-Encoding" && v == "gzip") && body.len() < big.len() / 10, "{h:?}");
-        assert!(h.iter().any(|(k, v)| k == "Vary" && v == "Origin, Accept-Encoding"), "{h:?}");
+        let (headers, body) = run(&request_of(Some("gzip, deflate, br")), "application/json", &big);
+        assert!(headers.iter().any(|(key, value)| key == "Content-Encoding" && value == "gzip") && body.len() < big.len() / 10, "{headers:?}");
+        assert!(headers.iter().any(|(key, value)| key == "Vary" && value == "Origin, Accept-Encoding"), "{headers:?}");
         let mut back = Vec::new();
         flate2::read::GzDecoder::new(body.as_slice()).read_to_end(&mut back).unwrap();
         assert_eq!(back, big);
-        for (ae, ct, b) in [(None, "application/json", &big[..]), (Some("gzip;q=0, br"), "application/json", &big[..]), (Some("gzip"), "text/html", &big[..]), (Some("gzip"), "application/json", &b"{}"[..])] {
-            let (h, body) = run(&rq(ae), ct, b);
-            assert!(!h.iter().any(|(k, _)| k == "Content-Encoding") && body == b, "{ae:?} {ct}");
+        for (accept_encoding, content_type, original) in [(None, "application/json", &big[..]), (Some("gzip;q=0, br"), "application/json", &big[..]), (Some("gzip"), "text/html", &big[..]), (Some("gzip"), "application/json", &b"{}"[..])] {
+            let (headers, body) = run(&request_of(accept_encoding), content_type, original);
+            assert!(!headers.iter().any(|(key, _)| key == "Content-Encoding") && body == original, "{accept_encoding:?} {content_type}");
         }
     }
 

@@ -24,7 +24,7 @@ struct Starts(VecDeque<Instant>);
 impl Starts {
     /// Counts a start at `now`. It gives false, and does not count, when STARTS starts are in the last WINDOW.
     fn allow(&mut self, now: Instant) -> bool {
-        while self.0.front().is_some_and(|t| now.duration_since(*t) >= WINDOW) {
+        while self.0.front().is_some_and(|started| now.duration_since(*started) >= WINDOW) {
             self.0.pop_front();
         }
         let ok = self.0.len() < STARTS;
@@ -47,19 +47,19 @@ fn keep(clock: impl Fn() -> Instant, pause: impl Fn(), mut tap: impl FnMut() -> 
             wbs_log::info("keep", "the Tap was abandoned: it is not started again");
             return 0;
         }
-        wbs_log::warn("keep", &format!("the Tap stopped ({}): starting it again", code.map_or("no exit code".into(), |c| format!("exit {c}"))));
+        wbs_log::warn("keep", &format!("the Tap stopped ({}): starting it again", code.map_or("no exit code".into(), |exit_code| format!("exit {exit_code}"))));
         pause();
     }
     wbs_log::error("keep", &format!("{STARTS} starts in {} s: the Tap is not started again", WINDOW.as_secs()));
     1
 }
 
-/// Runs this binary with `args` (without `--keep`) and keeps it up. It returns the exit code of the keeper.
-pub fn run(args: &[String]) -> i32 {
-    let args: Vec<&String> = args.iter().filter(|a| *a != "--keep").collect();
+/// Runs this binary with `arguments` (without `--keep`) and keeps it up. It returns the exit code of the keeper.
+pub fn run(arguments: &[String]) -> i32 {
+    let arguments: Vec<&String> = arguments.iter().filter(|argument| *argument != "--keep").collect();
     keep(Instant::now, || std::thread::sleep(PAUSE), || {
-        let exe = std::env::current_exe().ok()?;
-        Command::new(exe).args(&args).status().ok()?.code()
+        let executable = std::env::current_exe().ok()?;
+        Command::new(executable).args(&arguments).status().ok()?.code()
     })
 }
 
@@ -70,18 +70,18 @@ mod tests {
 
     /// Runs the keeper with these exit codes, each run `up` seconds long. Gives (the keeper's exit code, the starts).
     fn runs(codes: &[Option<i32>], up: u64) -> (i32, usize) {
-        let (t0, s, n) = (Instant::now(), Cell::new(0), Cell::new(0));
-        let add = |x: u64| s.set(s.get() + x);
+        let (start, elapsed_seconds, start_count) = (Instant::now(), Cell::new(0), Cell::new(0));
+        let add = |seconds: u64| elapsed_seconds.set(elapsed_seconds.get() + seconds);
         let code = keep(
-            || t0 + Duration::from_secs(s.get()),
+            || start + Duration::from_secs(elapsed_seconds.get()),
             || add(PAUSE.as_secs()),
             || {
                 add(up);
-                n.set(n.get() + 1);
-                codes[(n.get() - 1).min(codes.len() - 1)]
+                start_count.set(start_count.get() + 1);
+                codes[(start_count.get() - 1).min(codes.len() - 1)]
             },
         );
-        (code, n.get())
+        (code, start_count.get())
     }
 
     #[test]

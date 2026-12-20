@@ -1,17 +1,17 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The HTTP/1.1 transport under crate::http (XTM #27): a fixed pool of workers, never a thread for each request.
+//! The HTTP (HyperText Transfer Protocol) version 1.1 transport under crate::http (XTM (Ward-Beck XTM console) #27): a fixed pool of workers, never a thread for each request.
 //!
 //! Why a separate file: the transport (sockets, parse, pool) is one job. The routes are in http.rs, which uses this file.
 //!
 //! - Each socket (the Tap's port and the ports of the intercom panels) has one accept thread.
 //! - The accept thread puts each connection in the queue of the pool. The pool has `WBS_HTTP_WORKERS` workers
 //!   (default 4 × cores, 8 … 64). The queue holds 4 × that number.
-//! - A worker keeps a connection for all its requests (keep-alive, 5 s idle). Then it takes the next connection.
+//! - A worker keeps a connection for all its requests (keep-alive, 5 seconds idle). Then it takes the next connection.
 //! - When the queue is full, the connection gets 503 at once.
 //! - A long-lived stream (the Server-Sent Events of the meters and the flow, the ingest WebSocket) leaves the pool
-//!   for its own thread. Max. `WBS_HTTP_STREAMS` (64) streams run at a time. More get 503.
+//!   for its own thread. At most `WBS_HTTP_STREAMS` (64) streams run at a time. More get 503.
 //!
-//! Thus the number of threads is max. workers + streams + one for each socket, for any number of clients.
+//! Thus the number of threads is at most workers + streams + one for each socket, for any number of clients.
 
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -21,9 +21,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 /// The maximum length of a request head (request line + headers). Why: a client must not fill the memory.
-const MAX_HEAD: usize = 64 << 10;
+const MAXIMUM_HEAD: usize = 64 << 10;
 /// The maximum size of a request body that the server reads. Why: a client must not fill the memory.
-pub const MAX_BODY: usize = 16 << 20;
+pub const MAXIMUM_BODY: usize = 16 << 20;
 /// The time that a kept-alive connection waits for its next request. Then the server closes it.
 /// Why: an idle client must not hold a worker.
 const KEEP_ALIVE: Duration = Duration::from_secs(5);
@@ -33,8 +33,8 @@ const IO_TIMEOUT: Duration = Duration::from_secs(10);
 const SLOW: Duration = Duration::from_secs(2);
 
 /// Reads a positive number from the environment variable `name`. Why: the pool sizes come from the environment.
-fn env_usize(name: &str) -> Option<usize> {
-    std::env::var(name).ok().and_then(|v| v.trim().parse().ok()).filter(|n| *n > 0)
+fn environment_count(name: &str) -> Option<usize> {
+    std::env::var(name).ok().and_then(|value| value.trim().parse().ok()).filter(|count| *count > 0)
 }
 
 /// Gives the number of workers in the pool: WBS_HTTP_WORKERS, else 4 × cores (8 … 64). The supervisor of a split Tap
@@ -43,14 +43,14 @@ fn env_usize(name: &str) -> Option<usize> {
 /// while it waits for its answer, and a call can lead to another (a route that reads a service); with 75 processes a
 /// pool of 48 filled at the start and pages got 503.
 pub fn workers() -> usize {
-    static N: OnceLock<usize> = OnceLock::new();
-    *N.get_or_init(|| {
-        env_usize("WBS_HTTP_WORKERS").unwrap_or_else(|| {
-            let n = (4 * std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2)).clamp(8, 64);
+    static WORKER_COUNT: OnceLock<usize> = OnceLock::new();
+    *WORKER_COUNT.get_or_init(|| {
+        environment_count("WBS_HTTP_WORKERS").unwrap_or_else(|| {
+            let worker_count = (4 * std::thread::available_parallelism().map(|parallelism| parallelism.get()).unwrap_or(2)).clamp(8, 64);
             if crate::racks::is_supervisor() {
-                n.max(2 * crate::racks::plan::racks().len() + 32)
+                worker_count.max(2 * crate::racks::plan::racks().len() + 32)
             } else {
-                n
+                worker_count
             }
         })
     })
@@ -58,23 +58,23 @@ pub fn workers() -> usize {
 
 /// Gives the maximum number of long-lived streams at a time: WBS_HTTP_STREAMS, else 64.
 /// Why: each stream has its own thread, so the number must have a limit.
-pub fn max_streams() -> usize {
-    static N: OnceLock<usize> = OnceLock::new();
-    *N.get_or_init(|| env_usize("WBS_HTTP_STREAMS").unwrap_or(64))
+pub fn maximum_streams() -> usize {
+    static STREAM_LIMIT: OnceLock<usize> = OnceLock::new();
+    *STREAM_LIMIT.get_or_init(|| environment_count("WBS_HTTP_STREAMS").unwrap_or(64))
 }
 
-/// The number of streams that run now. Why: StreamSlot counts against max_streams().
+/// The number of streams that run now. Why: StreamSlot counts against maximum_streams().
 static STREAMS: AtomicUsize = AtomicUsize::new(0);
 
-/// The place of one stream in the `max_streams()`. The drop frees the place.
+/// The place of one stream in the `maximum_streams()`. The drop frees the place.
 /// Why: http.rs takes a slot before it starts a stream thread, so that the stream count has a limit.
 pub struct StreamSlot(());
 
 impl StreamSlot {
     /// Takes a slot, or gives None when all slots are in use. Why: a stream past the limit gets 503.
     pub fn take() -> Option<StreamSlot> {
-        let max = max_streams();
-        STREAMS.fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| (n < max).then_some(n + 1)).ok().map(|_| StreamSlot(()))
+        let limit = maximum_streams();
+        STREAMS.fetch_update(Ordering::AcqRel, Ordering::Acquire, |running| (running < limit).then_some(running + 1)).ok().map(|_| StreamSlot(()))
     }
 }
 
@@ -94,13 +94,13 @@ pub struct Req {
     pub remote: Option<SocketAddr>,
     pub body: Vec<u8>,
     /// The server could not read the body as sent (for example, a bad Content-Length). The route answers it.
-    pub body_err: Option<String>,
+    pub body_error: Option<String>,
 }
 
 impl Req {
     /// Gives the value of the header `name` (case is not important). Why: the routes and the guard read headers.
     pub fn header(&self, name: &str) -> Option<&str> {
-        self.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
+        self.headers.iter().find(|(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, value)| value.as_str())
     }
     /// Tells if the request has the header `name`. Why: a short form for the routes.
     pub fn has_header(&self, name: &str) -> bool {
@@ -109,11 +109,11 @@ impl Req {
     /// Tells if the client keeps the connection for another request (the HTTP/1.0 and 1.1 rules).
     /// Why: the worker keeps or closes the connection from it.
     pub fn keep_alive(&self) -> bool {
-        let c = self.header("Connection").unwrap_or("").to_ascii_lowercase();
+        let connection_header = self.header("Connection").unwrap_or("").to_ascii_lowercase();
         if self.http11 {
-            !c.contains("close")
+            !connection_header.contains("close")
         } else {
-            c.contains("keep-alive")
+            connection_header.contains("keep-alive")
         }
     }
 }
@@ -129,8 +129,8 @@ pub struct Conn {
 }
 
 /// Gives the end of the request head (after the blank line), if the buffer holds it. Why: next_request parses up to it.
-fn find_head_end(b: &[u8]) -> Option<usize> {
-    b.windows(4).position(|w| w == b"\r\n\r\n").map(|i| i + 4)
+fn find_head_end(bytes: &[u8]) -> Option<usize> {
+    bytes.windows(4).position(|window| window == b"\r\n\r\n").map(|position| position + 4)
 }
 
 impl Conn {
@@ -144,29 +144,29 @@ impl Conn {
     /// Reads up to 8 KiB more into the buffer. Gives 0 when the client closed. Why: the parse functions read through it.
     fn fill(&mut self) -> io::Result<usize> {
         let mut chunk = [0u8; 8192];
-        let n = self.stream.read(&mut chunk)?;
-        self.buf.extend_from_slice(&chunk[..n]);
-        Ok(n)
+        let byte_count = self.stream.read(&mut chunk)?;
+        self.buf.extend_from_slice(&chunk[..byte_count]);
+        Ok(byte_count)
     }
 
-    /// Takes exactly `n` bytes from the connection. Why: a body with a Content-Length, and each chunk.
-    fn take_exact(&mut self, n: usize) -> io::Result<Vec<u8>> {
-        while self.buf.len() < n {
+    /// Takes exactly `byte_count` bytes from the connection. Why: a body with a Content-Length, and each chunk.
+    fn take_exact(&mut self, byte_count: usize) -> io::Result<Vec<u8>> {
+        while self.buf.len() < byte_count {
             if self.fill()? == 0 {
                 return Err(io::ErrorKind::UnexpectedEof.into());
             }
         }
-        Ok(self.buf.drain(..n).collect())
+        Ok(self.buf.drain(..byte_count).collect())
     }
 
-    /// Takes one CRLF line. Why: the chunk sizes and trailers are lines.
+    /// Takes one CRLF (Carriage Return Line Feed) line. Why: the chunk sizes and trailers are lines.
     fn take_line(&mut self) -> io::Result<String> {
         loop {
-            if let Some(i) = self.buf.windows(2).position(|w| w == b"\r\n") {
-                let l: Vec<u8> = self.buf.drain(..i + 2).collect();
-                return Ok(String::from_utf8_lossy(&l[..i]).into_owned());
+            if let Some(line_end) = self.buf.windows(2).position(|window| window == b"\r\n") {
+                let line: Vec<u8> = self.buf.drain(..line_end + 2).collect();
+                return Ok(String::from_utf8_lossy(&line[..line_end]).into_owned());
             }
-            if self.buf.len() > MAX_HEAD || self.fill()? == 0 {
+            if self.buf.len() > MAXIMUM_HEAD || self.fill()? == 0 {
                 return Err(io::ErrorKind::InvalidData.into());
             }
         }
@@ -179,10 +179,10 @@ impl Conn {
     pub fn next_request(&mut self, first: bool) -> Result<Option<Req>, u16> {
         let _ = self.stream.set_read_timeout(Some(if first { IO_TIMEOUT } else { KEEP_ALIVE }));
         let end = loop {
-            if let Some(e) = find_head_end(&self.buf) {
-                break e;
+            if let Some(head_end) = find_head_end(&self.buf) {
+                break head_end;
             }
-            if self.buf.len() > MAX_HEAD {
+            if self.buf.len() > MAXIMUM_HEAD {
                 return Err(431);
             }
             match self.fill() {
@@ -194,40 +194,40 @@ impl Conn {
         let head: Vec<u8> = self.buf.drain(..end).collect();
         let head = String::from_utf8_lossy(&head[..end - 4]).into_owned();
         let mut lines = head.split("\r\n");
-        let mut rl = lines.next().unwrap_or("").split_whitespace();
-        let (Some(method), Some(url), Some(version)) = (rl.next(), rl.next(), rl.next()) else { return Err(400) };
+        let mut request_line = lines.next().unwrap_or("").split_whitespace();
+        let (Some(method), Some(url), Some(version)) = (request_line.next(), request_line.next(), request_line.next()) else { return Err(400) };
         if !version.starts_with("HTTP/1.") {
             return Err(400);
         }
         let headers: Vec<(String, String)> = lines
-            .filter_map(|l| l.split_once(':').map(|(k, v)| (k.trim().to_string(), v.trim().to_string())))
+            .filter_map(|line| line.split_once(':').map(|(name, value)| (name.trim().to_string(), value.trim().to_string())))
             .collect();
-        let mut rq = Req {
+        let mut request = Req {
             method: method.to_string(),
             url: url.to_string(),
             http11: version != "HTTP/1.0",
             headers,
             remote: self.stream.peer_addr().ok(),
             body: Vec::new(),
-            body_err: None,
+            body_error: None,
         };
-        let chunked = rq.header("Transfer-Encoding").is_some_and(|t| t.to_ascii_lowercase().contains("chunked"));
-        let length = rq.header("Content-Length").map(|v| v.trim().parse::<usize>());
-        if !chunked && !matches!(length, Some(Ok(n)) if n > 0) {
-            if let Some(Err(e)) = length {
-                rq.body_err = Some(e.to_string());
+        let chunked = request.header("Transfer-Encoding").is_some_and(|encoding| encoding.to_ascii_lowercase().contains("chunked"));
+        let length = request.header("Content-Length").map(|value| value.trim().parse::<usize>());
+        if !chunked && !matches!(length, Some(Ok(byte_count)) if byte_count > 0) {
+            if let Some(Err(parse_error)) = length {
+                request.body_error = Some(parse_error.to_string());
             }
-            return Ok(Some(rq));
+            return Ok(Some(request));
         }
-        if rq.header("Expect").is_some_and(|e| e.eq_ignore_ascii_case("100-continue")) {
+        if request.header("Expect").is_some_and(|expectation| expectation.eq_ignore_ascii_case("100-continue")) {
             let _ = self.stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n");
         }
-        if let Some(Ok(n)) = length.filter(|_| !chunked) {
-            if n > MAX_BODY {
+        if let Some(Ok(byte_count)) = length.filter(|_| !chunked) {
+            if byte_count > MAXIMUM_BODY {
                 return Err(413);
             }
-            rq.body = self.take_exact(n).map_err(|_| 400u16)?;
-            return Ok(Some(rq));
+            request.body = self.take_exact(byte_count).map_err(|_| 400u16)?;
+            return Ok(Some(request));
         }
         loop {
             let size = self.take_line().map_err(|_| 400u16)?;
@@ -237,13 +237,13 @@ impl Conn {
                 while !self.take_line().map_err(|_| 400u16)?.is_empty() {}
                 break;
             }
-            if rq.body.len() + size > MAX_BODY {
+            if request.body.len() + size > MAXIMUM_BODY {
                 return Err(413);
             }
             let part = self.take_exact(size + 2).map_err(|_| 400u16)?;
-            rq.body.extend_from_slice(&part[..size]);
+            request.body.extend_from_slice(&part[..size]);
         }
-        Ok(Some(rq))
+        Ok(Some(request))
     }
 }
 
@@ -277,43 +277,43 @@ pub fn reason(status: u16) -> &'static str {
 
 /// Writes one response with its Content-Length. Gives true when the connection can carry another request.
 /// Why: all routes answer through it, so the Connection and Content-Length headers are always correct.
-pub fn respond(conn: &mut Conn, http11: bool, keep: bool, status: u16, headers: &[(String, String)], body: &[u8]) -> bool {
+pub fn respond(connection: &mut Conn, http11: bool, keep: bool, status: u16, headers: &[(String, String)], body: &[u8]) -> bool {
     let mut keep = keep;
-    conn.answers += 1;
+    connection.answers += 1;
     let mut head = format!("HTTP/{} {status} {}\r\n", if http11 { "1.1" } else { "1.0" }, reason(status));
     let mut said_connection = false;
-    for (k, v) in headers {
-        if k.eq_ignore_ascii_case("Content-Length") {
+    for (name, value) in headers {
+        if name.eq_ignore_ascii_case("Content-Length") {
             continue;
         }
-        if k.eq_ignore_ascii_case("Connection") {
+        if name.eq_ignore_ascii_case("Connection") {
             said_connection = true;
-            if v.eq_ignore_ascii_case("close") {
+            if value.eq_ignore_ascii_case("close") {
                 keep = false;
             }
         }
-        head.push_str(&format!("{k}: {v}\r\n"));
+        head.push_str(&format!("{name}: {value}\r\n"));
     }
     if !said_connection {
         head.push_str(if keep { "Connection: keep-alive\r\n" } else { "Connection: close\r\n" });
     }
     head.push_str(&format!("Content-Length: {}\r\n\r\n", body.len()));
-    // A small answer in one write (one packet); a big one without a copy of its body (Tap #31: each copy of a 0.6 MB
+    // A small answer in one write (one packet); a big one without a copy of its body (Tap #31: each copy of a 0.6 megabyte
     // body was one more big block in the supervisor's heap).
     let sent = if body.len() <= SMALL_ANSWER {
         let mut out = head.into_bytes();
         out.extend_from_slice(body);
-        conn.stream.write_all(&out)
+        connection.stream.write_all(&out)
     } else {
-        conn.stream.write_all(head.as_bytes()).and_then(|_| conn.stream.write_all(body))
+        connection.stream.write_all(head.as_bytes()).and_then(|_| connection.stream.write_all(body))
     };
-    sent.and_then(|_| conn.stream.flush()).is_ok() && keep
+    sent.and_then(|_| connection.stream.flush()).is_ok() && keep
 }
 
 /// The biggest answer that `respond` copies behind its head to send both in one write. Why: see `respond`.
 const SMALL_ANSWER: usize = 16 << 10;
 
-/// The serve function of a socket: the Tap's API, or a panel (its files, then the API).
+/// The serve function of a socket: the Tap's API (Application Programming Interface), or a panel (its files, then the API).
 /// Why: the pool serves the Tap's port and the panel ports with the same workers.
 pub type Serve = fn(&mut Conn, Req, Option<&'static str>) -> Next;
 
@@ -327,7 +327,7 @@ pub enum Next {
 
 /// One accepted connection in the queue of the pool. Why: the accept thread gives it to a worker.
 struct Job {
-    conn: TcpStream,
+    stream: TcpStream,
     /// The time of the accept. A job that waited in the queue for more than IO_TIMEOUT gets 503 and does not run.
     /// (Its client has stopped. To run it only makes the jobs behind it wait longer.)
     queued: Instant,
@@ -337,21 +337,21 @@ struct Job {
 
 /// Gives the queue of the pool. The first call starts the workers. Why: all sockets share one pool.
 fn queue() -> &'static SyncSender<Job> {
-    static Q: OnceLock<SyncSender<Job>> = OnceLock::new();
-    Q.get_or_init(|| {
-        let (tx, rx) = sync_channel::<Job>(4 * workers());
-        let rx: Arc<Mutex<Receiver<Job>>> = Arc::new(Mutex::new(rx));
-        for i in 0..workers() {
-            let rx = rx.clone();
-            let _ = std::thread::Builder::new().name(format!("http-{i}")).spawn(move || loop {
-                let job = match rx.lock().unwrap_or_else(|e| e.into_inner()).recv() {
-                    Ok(j) => j,
+    static QUEUE: OnceLock<SyncSender<Job>> = OnceLock::new();
+    QUEUE.get_or_init(|| {
+        let (sender, receiver) = sync_channel::<Job>(4 * workers());
+        let receiver: Arc<Mutex<Receiver<Job>>> = Arc::new(Mutex::new(receiver));
+        for worker_index in 0..workers() {
+            let receiver = receiver.clone();
+            let _ = std::thread::Builder::new().name(format!("http-{worker_index}")).spawn(move || loop {
+                let job = match receiver.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).recv() {
+                    Ok(job) => job,
                     Err(_) => return,
                 };
                 work(job);
             });
         }
-        tx
+        sender
     })
 }
 
@@ -364,37 +364,37 @@ fn work(job: Job) {
     let waited = job.queued.elapsed();
     if waited > IO_TIMEOUT {
         wbs_log::warn("http", &format!("a connection waited {} ms in the queue: answered 503", waited.as_millis()));
-        busy(job.conn);
+        busy(job.stream);
         return;
     }
-    let mut conn = Conn::new(job.conn);
+    let mut connection = Conn::new(job.stream);
     let mut first = true;
     loop {
         if !first && busy_now.0 {
             busy_now.0 = false;
             ACTIVE.fetch_sub(1, Ordering::AcqRel);
         }
-        match conn.next_request(first) {
-            Ok(Some(rq)) => {
+        match connection.next_request(first) {
+            Ok(Some(request)) => {
                 if !busy_now.0 {
                     busy_now.0 = true;
                     ACTIVE.fetch_add(1, Ordering::AcqRel);
                 }
                 // A call between the processes of a split Tap names its route and its caller.
-                let inner = match (rq.header("X-WBS-Target"), rq.header("X-WBS-Rack-From")) {
-                    (Some(t), f) => format!(" ({}{})", t.split('?').next().unwrap_or(""), f.map(|f| format!(" from {f}")).unwrap_or_default()),
-                    (None, Some(f)) => format!(" (from {f})"),
+                let inner = match (request.header("X-WBS-Target"), request.header("X-WBS-Rack-From")) {
+                    (Some(target), from) => format!(" ({}{})", target.split('?').next().unwrap_or(""), from.map(|caller| format!(" from {caller}")).unwrap_or_default()),
+                    (None, Some(caller)) => format!(" (from {caller})"),
                     _ => String::new(),
                 };
-                let (what, t0) = (format!("{} {}{inner}", rq.method, rq.url.split('?').next().unwrap_or("")), Instant::now());
-                let _page = PageAnswer::of(&rq);
-                let next = match serve_caught(job.serve, &mut conn, rq, job.panel, &what) {
-                    Some(n) => n,
+                let (what, started) = (format!("{} {}{inner}", request.method, request.url.split('?').next().unwrap_or("")), Instant::now());
+                let _page = PageAnswer::of(&request);
+                let next = match serve_caught(job.serve, &mut connection, request, job.panel, &what) {
+                    Some(next) => next,
                     None => return,
                 };
-                // A stream (SSE, WebSocket) leaves the pool at once. A slow answer gets a line in the log.
-                if t0.elapsed() > SLOW && !matches!(next, Next::Gone) {
-                    wbs_log::warn("http", &format!("slow: {what} took {} ms", t0.elapsed().as_millis()));
+                // A stream (SSE (Server-Sent Events), WebSocket) leaves the pool at once. A slow answer gets a line in the log.
+                if started.elapsed() > SLOW && !matches!(next, Next::Gone) {
+                    wbs_log::warn("http", &format!("slow: {what} took {} ms", started.elapsed().as_millis()));
                 }
                 match next {
                     // While the port drains (a rolling upgrade, roll.rs) a kept-alive connection closes after its
@@ -405,7 +405,7 @@ fn work(job: Job) {
             }
             Ok(None) => return,
             Err(status) => {
-                respond(&mut conn, true, false, status, &[], b"");
+                respond(&mut connection, true, false, status, &[], b"");
                 return;
             }
         }
@@ -417,15 +417,15 @@ fn work(job: Job) {
 /// 500 when the route had not begun an answer, and gives None: the connection closes (its state is not known).
 ///
 /// Why: a bug in one route must cost one answer, not the pool.
-fn serve_caught(serve: Serve, conn: &mut Conn, rq: Req, panel: Option<&'static str>, what: &str) -> Option<Next> {
-    let (before, http11) = (conn.answers, rq.http11);
-    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| serve(conn, rq, panel))) {
+fn serve_caught(serve: Serve, connection: &mut Conn, request: Req, panel: Option<&'static str>, what: &str) -> Option<Next> {
+    let (before, http11) = (connection.answers, request.http11);
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| serve(connection, request, panel))) {
         Ok(next) => Some(next),
-        Err(e) => {
-            let why = e.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| e.downcast_ref::<String>().cloned()).unwrap_or_default();
+        Err(panic_payload) => {
+            let why = panic_payload.downcast_ref::<&str>().map(|message| message.to_string()).or_else(|| panic_payload.downcast_ref::<String>().cloned()).unwrap_or_default();
             wbs_log::error("http", &format!("panic in {what}: {why} (answered 500, the worker goes on)"));
-            if conn.answers == before {
-                respond(conn, http11, false, 500, &[("Connection".into(), "close".into())], b"");
+            if connection.answers == before {
+                respond(connection, http11, false, 500, &[("Connection".into(), "close".into())], b"");
             }
             None
         }
@@ -451,18 +451,18 @@ impl Drop for Busy {
 
 /// The requests of pages that are being answered, without the long polls (`?wait=`). Why: `drain` gives them more time.
 static PAGES: AtomicUsize = AtomicUsize::new(0);
-/// The longest wait of `drain` for the answers in PAGES. Why: on a slow machine an answer took more than 3 s, and the
-/// exec cut it: the page got no answer at all (Tap #49).
+/// The longest wait of `drain` for the answers in PAGES. Why: on a slow machine an answer took more than 3 seconds, and the
+/// execution of the new binary cut it: the page got no answer at all (Tap #49).
 const PAGE_WAIT: Duration = Duration::from_secs(20);
 
 /// One request that counts in PAGES; its drop takes the count off. Why: also on a panic, as `Busy`.
 struct PageAnswer;
 impl PageAnswer {
-    /// Counts `rq` when a page waits for it. None for a call between the processes and for a long poll: both can hold
-    /// 30 s, and their callers ask again.
-    fn of(rq: &Req) -> Option<PageAnswer> {
-        let long_poll = rq.url.split_once('?').is_some_and(|(_, q)| q.split('&').any(|p| p.starts_with("wait=")));
-        if long_poll || rq.has_header(crate::racks::TOKEN) {
+    /// Counts `request` when a page waits for it. None for a call between the processes and for a long poll: both can hold
+    /// 30 seconds, and their callers ask again.
+    fn of(request: &Req) -> Option<PageAnswer> {
+        let long_poll = request.url.split_once('?').is_some_and(|(_, query)| query.split('&').any(|pair| pair.starts_with("wait=")));
+        if long_poll || request.has_header(crate::racks::TOKEN) {
             return None;
         }
         PAGES.fetch_add(1, Ordering::AcqRel);
@@ -475,19 +475,19 @@ impl Drop for PageAnswer {
     }
 }
 
-/// Stops the accept thread of the main port and waits (max. `wait`) until no connection is queued or answered,
+/// Stops the accept thread of the main port and waits (at most `wait`) until no connection is queued or answered,
 /// and up to PAGE_WAIT for the answers to pages.
-/// Gives true when it drained in time. `addr` is the port: a connection to it wakes the accept thread.
+/// Gives true when it drained in time. `address` is the port: a connection to it wakes the accept thread.
 ///
 /// Why: a rolling upgrade (roll.rs) runs the supervisor's new binary in place with the same listening socket; the
 /// connections that arrive meanwhile wait in the socket's queue, and none is cut in the middle of its answer (user,
 /// 2026-12-13: "each process should be replaced one at a time"; the port must answer throughout).
-pub fn drain(addr: std::net::SocketAddr, wait: Duration) -> bool {
+pub fn drain(address: std::net::SocketAddr, wait: Duration) -> bool {
     DRAIN.store(true, Ordering::Release);
     // The accept thread waits in accept(): one connection wakes it, and it parks after it queued that one.
-    let _ = TcpStream::connect_timeout(&addr, Duration::from_millis(500));
-    let t0 = Instant::now();
-    while t0.elapsed() < wait || (t0.elapsed() < PAGE_WAIT && PAGES.load(Ordering::Acquire) > 0) {
+    let _ = TcpStream::connect_timeout(&address, Duration::from_millis(500));
+    let started = Instant::now();
+    while started.elapsed() < wait || (started.elapsed() < PAGE_WAIT && PAGES.load(Ordering::Acquire) > 0) {
         if PARKED.load(Ordering::Acquire) && ACTIVE.load(Ordering::Acquire) == 0 {
             return true;
         }
@@ -496,7 +496,7 @@ pub fn drain(addr: std::net::SocketAddr, wait: Duration) -> bool {
     false
 }
 
-/// Takes connections again after a `drain` whose exec failed. Why: the port must not stay deaf.
+/// Takes connections again after a `drain` whose execution of the new binary failed. Why: the port must not stay deaf.
 pub fn undrain() {
     DRAIN.store(false, Ordering::Release);
 }
@@ -506,28 +506,28 @@ static PARKED: AtomicBool = AtomicBool::new(false);
 
 /// Answers 503 on the accept thread, and does not wait for the client.
 /// Why: when the queue is full, the client must know at once, and the accept thread must not stop.
-fn busy(mut s: TcpStream) {
-    let _ = s.set_nonblocking(true);
+fn busy(mut stream: TcpStream) {
+    let _ = stream.set_nonblocking(true);
     let mut sink = [0u8; 16384];
-    let _ = s.read(&mut sink);
-    let _ = s.set_nonblocking(false);
-    let _ = s.set_write_timeout(Some(Duration::from_millis(200)));
-    let _ = s.write_all(b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
-    let _ = s.shutdown(std::net::Shutdown::Write);
+    let _ = stream.read(&mut sink);
+    let _ = stream.set_nonblocking(false);
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
+    let _ = stream.write_all(b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+    let _ = stream.shutdown(std::net::Shutdown::Write);
 }
 
 /// Accepts connections on `listener` until the Tap stops, and gives each one to the pool (503 when the queue is full).
 /// Why: http.rs starts one accept thread for each socket.
 pub fn accept(listener: TcpListener, serve: Serve, panel: Option<&'static str>) {
-    let q = queue();
-    for s in listener.incoming() {
-        let Ok(s) = s else { continue };
+    let queue_sender = queue();
+    for incoming in listener.incoming() {
+        let Ok(stream) = incoming else { continue };
         ACTIVE.fetch_add(1, Ordering::AcqRel);
-        match q.try_send(Job { conn: s, queued: Instant::now(), serve, panel }) {
+        match queue_sender.try_send(Job { stream, queued: Instant::now(), serve, panel }) {
             Ok(()) => {}
-            Err(TrySendError::Full(j)) => {
+            Err(TrySendError::Full(job)) => {
                 ACTIVE.fetch_sub(1, Ordering::AcqRel);
-                busy(j.conn)
+                busy(job.stream)
             }
             Err(TrySendError::Disconnected(_)) => return,
         }
@@ -549,41 +549,41 @@ pub fn accept(listener: TcpListener, serve: Serve, panel: Option<&'static str>) 
 mod tests {
     use super::*;
 
-    /// A connected client socket and its server Conn.
+    /// A connected client socket and its server connection.
     fn pair() -> (TcpStream, Conn) {
-        let l = TcpListener::bind("127.0.0.1:0").unwrap();
-        let c = TcpStream::connect(l.local_addr().unwrap()).unwrap();
-        let (s, _) = l.accept().unwrap();
-        (c, Conn::new(s))
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (server_side, _) = listener.accept().unwrap();
+        (client, Conn::new(server_side))
     }
 
     #[test]
     fn parses_length_chunked_and_keep_alive() {
-        let (mut c, mut conn) = pair();
-        c.write_all(b"POST /api/x?y=1 HTTP/1.1\r\nHost: h\r\nContent-Length: 3\r\n\r\nabcGET / HTTP/1.0\r\n\r\n").unwrap();
-        let r = conn.next_request(true).unwrap().unwrap();
-        assert_eq!((r.method.as_str(), r.url.as_str(), r.body.as_slice(), r.keep_alive()), ("POST", "/api/x?y=1", &b"abc"[..], true));
-        let r = conn.next_request(false).unwrap().unwrap();
-        assert_eq!((r.method.as_str(), r.keep_alive(), r.http11), ("GET", false, false));
-        c.write_all(b"POST /c HTTP/1.1\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n").unwrap();
-        let r = conn.next_request(false).unwrap().unwrap();
-        assert_eq!((r.body.as_slice(), r.keep_alive()), (&b"abcde"[..], false));
-        c.write_all(b"POST /b HTTP/1.1\r\nContent-Length: x\r\n\r\n").unwrap();
-        assert!(conn.next_request(false).unwrap().unwrap().body_err.is_some());
-        drop(c);
-        assert!(conn.next_request(false).unwrap().is_none());
+        let (mut client, mut connection) = pair();
+        client.write_all(b"POST /api/x?y=1 HTTP/1.1\r\nHost: h\r\nContent-Length: 3\r\n\r\nabcGET / HTTP/1.0\r\n\r\n").unwrap();
+        let request = connection.next_request(true).unwrap().unwrap();
+        assert_eq!((request.method.as_str(), request.url.as_str(), request.body.as_slice(), request.keep_alive()), ("POST", "/api/x?y=1", &b"abc"[..], true));
+        let request = connection.next_request(false).unwrap().unwrap();
+        assert_eq!((request.method.as_str(), request.keep_alive(), request.http11), ("GET", false, false));
+        client.write_all(b"POST /c HTTP/1.1\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n").unwrap();
+        let request = connection.next_request(false).unwrap().unwrap();
+        assert_eq!((request.body.as_slice(), request.keep_alive()), (&b"abcde"[..], false));
+        client.write_all(b"POST /b HTTP/1.1\r\nContent-Length: x\r\n\r\n").unwrap();
+        assert!(connection.next_request(false).unwrap().unwrap().body_error.is_some());
+        drop(client);
+        assert!(connection.next_request(false).unwrap().is_none());
     }
 
     #[test]
     fn responds_with_length() {
-        let (mut c, mut conn) = pair();
-        assert!(respond(&mut conn, true, true, 200, &[("Content-Type".into(), "text/plain".into())], b"hi"));
-        assert!(!respond(&mut conn, true, true, 501, &[("Connection".into(), "close".into())], b""));
-        drop(conn);
-        let mut s = String::new();
-        c.read_to_string(&mut s).unwrap();
-        assert!(s.starts_with("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nConnection: keep-alive\r\nContent-Length: 2\r\n\r\nhi"));
-        assert!(s.contains("HTTP/1.1 501 Not Implemented\r\nConnection: close\r\nContent-Length: 0"));
+        let (mut client, mut connection) = pair();
+        assert!(respond(&mut connection, true, true, 200, &[("Content-Type".into(), "text/plain".into())], b"hi"));
+        assert!(!respond(&mut connection, true, true, 501, &[("Connection".into(), "close".into())], b""));
+        drop(connection);
+        let mut text = String::new();
+        client.read_to_string(&mut text).unwrap();
+        assert!(text.starts_with("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nConnection: keep-alive\r\nContent-Length: 2\r\n\r\nhi"));
+        assert!(text.contains("HTTP/1.1 501 Not Implemented\r\nConnection: close\r\nContent-Length: 0"));
     }
 
     #[test]
@@ -591,73 +591,73 @@ mod tests {
         fn never(_: &mut Conn, _: Req, _: Option<&'static str>) -> Next {
             panic!("a stale connection must not be served");
         }
-        let l = TcpListener::bind("127.0.0.1:0").unwrap();
-        let mut c = TcpStream::connect(l.local_addr().unwrap()).unwrap();
-        let (s, _) = l.accept().unwrap();
-        c.write_all(b"GET /api/diagnostics HTTP/1.1\r\n\r\n").unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (server_side, _) = listener.accept().unwrap();
+        client.write_all(b"GET /api/diagnostics HTTP/1.1\r\n\r\n").unwrap();
         let queued = Instant::now().checked_sub(IO_TIMEOUT + Duration::from_secs(1)).unwrap();
-        work(Job { conn: s, queued, serve: never, panel: None });
-        let mut r = String::new();
-        c.read_to_string(&mut r).unwrap();
-        assert!(r.starts_with("HTTP/1.1 503"), "{r}");
+        work(Job { stream: server_side, queued, serve: never, panel: None });
+        let mut answer = String::new();
+        client.read_to_string(&mut answer).unwrap();
+        assert!(answer.starts_with("HTTP/1.1 503"), "{answer}");
     }
 
     /// The drain waits for a page's answer past its normal limit, but not for a long poll or a call between processes
     /// (Tap #49: a page lost its answer when the supervisor ran its new binary).
     #[test]
     fn a_drain_waits_for_a_page_not_for_a_long_poll() {
-        let rq = |url: &str, headers: Vec<(String, String)>| Req { method: "GET".into(), url: url.into(), http11: true, headers, remote: None, body: Vec::new(), body_err: None };
-        assert!(PageAnswer::of(&rq("/api/statebase?since=4&wait=30000", vec![])).is_none());
-        assert!(PageAnswer::of(&rq("/__rack/svc", vec![(crate::racks::TOKEN.into(), "x".into())])).is_none());
-        let page = PageAnswer::of(&rq("/api/timer", vec![])).expect("a page's request counts");
-        let l = TcpListener::bind("127.0.0.1:0").unwrap();
-        let (addr, t0) = (l.local_addr().unwrap(), Instant::now());
-        let t = std::thread::spawn(move || {
+        let request_of = |url: &str, headers: Vec<(String, String)>| Req { method: "GET".into(), url: url.into(), http11: true, headers, remote: None, body: Vec::new(), body_error: None };
+        assert!(PageAnswer::of(&request_of("/api/statebase?since=4&wait=30000", vec![])).is_none());
+        assert!(PageAnswer::of(&request_of("/__rack/svc", vec![(crate::racks::TOKEN.into(), "x".into())])).is_none());
+        let page = PageAnswer::of(&request_of("/api/timer", vec![])).expect("a page's request counts");
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let (address, started) = (listener.local_addr().unwrap(), Instant::now());
+        let page_thread = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(600));
             drop(page);
         });
-        drain(addr, Duration::from_millis(50));
+        drain(address, Duration::from_millis(50));
         undrain();
-        let took = t0.elapsed();
+        let took = started.elapsed();
         assert!(took >= Duration::from_millis(600) && took < Duration::from_secs(5), "{took:?}");
-        t.join().unwrap();
+        page_thread.join().unwrap();
     }
 
     /// A route that panics 100 times (more than the workers of the pool) leaves the server answering: each panic gets
     /// 500, and the next request 200 (Tap #75).
     #[test]
     fn a_panic_in_a_route_keeps_the_worker() {
-        fn route(conn: &mut Conn, rq: Req, _: Option<&'static str>) -> Next {
-            if rq.url == "/panic" {
+        fn route(connection: &mut Conn, request: Req, _: Option<&'static str>) -> Next {
+            if request.url == "/panic" {
                 panic!("test route panics");
             }
-            respond(conn, rq.http11, false, 200, &[], b"ok");
+            respond(connection, request.http11, false, 200, &[], b"ok");
             Next::Close
         }
-        let ask = |addr: SocketAddr, path: &str| {
-            let mut c = TcpStream::connect(addr).unwrap();
-            c.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
-            write!(c, "GET {path} HTTP/1.1\r\nHost: h\r\n\r\n").unwrap();
-            let mut r = String::new();
-            let _ = c.read_to_string(&mut r);
-            r
+        let ask = |address: SocketAddr, path: &str| {
+            let mut client = TcpStream::connect(address).unwrap();
+            client.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            write!(client, "GET {path} HTTP/1.1\r\nHost: h\r\n\r\n").unwrap();
+            let mut answer = String::new();
+            let _ = client.read_to_string(&mut answer);
+            answer
         };
-        let l = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = l.local_addr().unwrap();
-        std::thread::spawn(move || accept(l, route, Some("panic-test")));
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        std::thread::spawn(move || accept(listener, route, Some("panic-test")));
         assert!(100 > workers(), "the test must panic more times than there are workers");
-        for i in 0..100 {
-            let r = ask(addr, "/panic");
-            assert!(r.starts_with("HTTP/1.1 500"), "panic {i}: {r}");
+        for panic_index in 0..100 {
+            let answer = ask(address, "/panic");
+            assert!(answer.starts_with("HTTP/1.1 500"), "panic {panic_index}: {answer}");
         }
-        let r = ask(addr, "/ok");
-        assert!(r.starts_with("HTTP/1.1 200") && r.ends_with("ok"), "{r}");
+        let answer = ask(address, "/ok");
+        assert!(answer.starts_with("HTTP/1.1 200") && answer.ends_with("ok"), "{answer}");
     }
 
     #[test]
     fn stream_slots_are_bounded() {
-        let held: Vec<StreamSlot> = std::iter::from_fn(StreamSlot::take).take(max_streams() + 5).collect();
-        assert_eq!(held.len(), max_streams());
+        let held: Vec<StreamSlot> = std::iter::from_fn(StreamSlot::take).take(maximum_streams() + 5).collect();
+        assert_eq!(held.len(), maximum_streams());
         assert!(StreamSlot::take().is_none());
         drop(held);
         assert!(StreamSlot::take().is_some());
