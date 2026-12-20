@@ -118,8 +118,117 @@ pub fn hop(flow: &str) -> Option<Hop> {
 /// Gives the hop of `flow` from the lookups of this process only. Why: the host answers another rack's question
 /// with it, and must not ask the other racks again.
 pub fn local_hop(flow: &str) -> Option<Hop> {
+    if flow.starts_with(PW) {
+        return link_hop(flow);
+    }
     let v = PROVIDERS.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    v.iter().find_map(|p| p(flow))
+    let own = v.iter().find_map(|p| p(flow));
+    // the links into the flow (a card read into it: link(card, "flow:<id>")) are inputs too, so a loop through
+    // PipeWire and back into the flow is seen
+    match (own, link_hop(flow)) {
+        (Some(mut h), Some(l)) => {
+            for i in l.inputs {
+                if !h.inputs.contains(&i) {
+                    h.inputs.push(i);
+                }
+            }
+            h.steps.extend(l.steps);
+            Some(h)
+        }
+        (h, l) => h.or(l),
+    }
+}
+
+// ── PipeWire and hardware links ──────────────────────────────────────────────────────────────────────────────────
+//
+// Why: user, 2026-12-19: "all pipewire and all hardware should be using SDP to signal connections", "if that were the
+// case this loop would have been prevented" (a headphone feed, parec of a sink's monitor, fell back to the HDMI
+// monitor that it played into: a loop that no path described). Each connection that the Tap makes outside MXL (a
+// parec | pacat feed, a pw-link, a loopback, a sound card read into a flow or a flow played to a card) is a link, by
+// the [`link`] call that makes it. A PipeWire node is a path node `pw:<node.name>` (a sink's monitor is the sink), so
+// `chain` and `upstream` walk through PipeWire as through MXL, the transmitters print it in their SDP, and a link
+// that would close a loop is refused before it is made. The contract test (host/tests/sdp_paths.rs) fails a crate
+// that starts such a connection without `path::link`.
+
+/// The prefix of a PipeWire node as a path node. Why: a node and an MXL flow can have the same name.
+pub const PW: &str = "pw:";
+
+/// Gives the path node of PipeWire node or source `name` (`pw:<name>`); a sink's monitor source is its sink, and an
+/// id that is already a path node (an MXL flow id is given as `flow:<id>`) is kept.
+///
+/// Why: parec reads `<sink>.monitor`, which is the sound that goes into `<sink>`: one node, or a loop hides.
+pub fn pw(name: &str) -> String {
+    if let Some(f) = name.strip_prefix("flow:") {
+        return f.to_string();
+    }
+    if name.starts_with(PW) {
+        return name.to_string();
+    }
+    format!("{PW}{}", name.strip_suffix(".monitor").unwrap_or(name))
+}
+
+/// One live link: from a path node to a path node, and what makes it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LinkInfo {
+    pub id: u64,
+    pub from: String,
+    pub to: String,
+    pub what: String,
+}
+
+/// The live links. Why: `link` adds, a `Link` dropped removes, `link_hop` and `links` read.
+static LINKS: Mutex<Vec<LinkInfo>> = Mutex::new(Vec::new());
+static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// A link while it lives: dropping it (the feed ends, the loopback is unloaded) takes it out of the paths.
+#[derive(Debug)]
+pub struct Link(u64);
+
+impl Drop for Link {
+    fn drop(&mut self) {
+        LINKS.lock().unwrap_or_else(|e| e.into_inner()).retain(|l| l.id != self.0);
+    }
+}
+
+/// Registers a connection that the Tap makes from `from` to `to` (PipeWire node names, `<sink>.monitor`, or
+/// `flow:<MXL flow id>`), with what makes it in words ("M475A headphones feed: parec | pacat"). Gives the Link to keep
+/// while the connection lives, or the refusal: a link from a node to itself, or one whose source is already fed by
+/// its destination (a loop: feedback).
+///
+/// Why: see the section above. Call it before the connection is made, and do not make it on Err.
+pub fn link(from: &str, to: &str, what: impl Into<String>) -> Result<Link, String> {
+    let (f, t) = (pw(from), pw(to));
+    if f == t {
+        return Err(format!("{from} -> {to}: a link into itself (feedback)"));
+    }
+    if upstream(&f).iter().any(|n| *n == t) {
+        return Err(format!("{from} -> {to}: {to} already feeds {from} (a loop: feedback)"));
+    }
+    let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    LINKS.lock().unwrap_or_else(|e| e.into_inner()).push(LinkInfo { id, from: f, to: t, what: what.into() });
+    Ok(Link(id))
+}
+
+/// Gives the live links. Why: the signal map and the diagnostics show them.
+pub fn links() -> Vec<LinkInfo> {
+    LINKS.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// Gives the hop of a PipeWire node: the live links into it, each an input, and what makes them. None: no link of
+/// the Tap goes into it (a node of its own, a card: the path stops there, as at an origin).
+fn link_hop(node: &str) -> Option<Hop> {
+    let into: Vec<LinkInfo> = links().into_iter().filter(|l| l.to == node).collect();
+    if into.is_empty() {
+        return None;
+    }
+    let mut h = Hop::new();
+    for l in &into {
+        h = h.flow(l.from.clone());
+    }
+    for l in &into {
+        h = h.step(format!("{} ({} -> {})", l.what, l.from, l.to));
+    }
+    Some(h)
 }
 
 impl Hop {
@@ -268,6 +377,32 @@ pub fn sdp_text(t: &str, max: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_link_that_would_close_a_loop_is_refused() {
+        use super::{chain, link, links, pw};
+        assert_eq!(pw("wbs_hw1.monitor"), "pw:wbs_hw1");
+        assert_eq!(pw("flow:wbs-flow-x"), "wbs-flow-x");
+        // the headphones feed of the feedback (2026-12-19): the sink's monitor played back into the same sink
+        assert!(link("t_hdmi.monitor", "t_hdmi", "feed").is_err());
+        let a = link("t_hw1.monitor", "t_hp", "M475A headphones feed").unwrap();
+        let b = link("t_hp.monitor", "t_hdmi", "loopback").unwrap();
+        // the HDMI back into hw1 would close the loop hw1 -> hp -> hdmi -> hw1
+        assert!(link("t_hdmi.monitor", "t_hw1", "feed").is_err());
+        let c = chain("pw:t_hdmi");
+        assert!(c.iter().any(|s| s.contains("M475A headphones feed")), "{c:?}");
+        drop(a);
+        // the feed ended: the link is out of the paths, and the other way is free
+        assert!(!links().iter().any(|l| l.what == "M475A headphones feed"));
+        let d = link("t_hdmi.monitor", "t_hw1", "feed");
+        assert!(d.is_ok());
+        drop((b, d));
+        // a card read into a flow, the flow played to a sink, the sink's monitor back into the card: refused
+        let e = link("t_card", "flow:t-flow", "read").unwrap();
+        let f = link("flow:t-flow", "t_out", "play").unwrap();
+        assert!(link("t_out.monitor", "t_card", "back").is_err());
+        drop((e, f));
+    }
+
     use super::*;
     use std::collections::HashMap;
 

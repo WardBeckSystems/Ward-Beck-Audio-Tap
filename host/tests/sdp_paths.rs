@@ -150,3 +150,27 @@ fn every_flow_maker_tests_that_its_path_follows_it() {
     }
     assert!(bad.is_empty(), "The SDP contract: each flow maker tests that its path follows what is added and taken.\n{}", bad.join("\n"));
 }
+
+/// The commands that connect sound outside MXL: a feed (parec | pacat, pw-cat), a PipeWire link, a loopback.
+const LINKERS: &[&str] = &["\"parec\"", "\"pacat\"", "\"pw-link\"", "\"pw-loopback\"", "\"pw-cat\"", "\"pw-record\"", "\"pw-play\"", "module-loopback"];
+
+/// Fails when a crate starts a PipeWire or hardware connection and does not register it with `wbs_plugin::path::link`.
+///
+/// Why: user, 2026-12-19: "all pipewire and all hardware should be using SDP to signal connections", "if that were the
+/// case this loop would have been prevented": a link is a hop of the paths (pw:<node>), shown in the SDP of what it
+/// feeds, and a link that would close a loop is refused before it is made (plugin/src/path.rs `link`).
+#[test]
+fn every_pipewire_connection_is_a_link_of_the_paths() {
+    let mut bad = Vec::new();
+    for (name, dir) in crates() {
+        let src = sources(&dir);
+        let at: Vec<String> = src.iter().filter(|(_, s)| LINKERS.iter().any(|k| s.contains(k))).map(|(p, _)| p.strip_prefix(root()).unwrap_or(p).display().to_string()).collect();
+        if at.is_empty() {
+            continue;
+        }
+        if !src.iter().any(|(_, s)| s.contains("path::link(")) {
+            bad.push(format!("{name} connects sound outside MXL ({}) but registers no wbs_plugin::path::link", at.join(", ")));
+        }
+    }
+    assert!(bad.is_empty(), "The SDP contract: every PipeWire and hardware connection is a link of the paths.\n{}", bad.join("\n"));
+}
