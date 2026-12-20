@@ -1,7 +1,8 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! The build step of the host. It does two jobs:
 //! - It writes the plugin list. Each [dependencies] entry of host/Cargo.toml whose crate has a `plug()` is a plugin.
-//!   plug_all() in main.rs calls them in that order.
+//!   plug_all() in main.rs calls them in that order. A plugin is an optional dependency: it is in when its feature is
+//!   on (all are by default, the feature `plugins`; a member build of XTM#184 picks some).
 //! - It writes the process plan (racks_plan.rs) from host/racks.toml: which plugin runs in which process when the Tap
 //!   runs split (docs/PROCESSES.md). plug_all() plugs only the plugins of the process.
 //! - It puts the Tap page into OUT_DIR (embed_tap_page): the XTM's one-file Tap page when `WBS_TAP_PAGE` names it,
@@ -28,6 +29,8 @@ fn main() {
     println!("cargo:rerun-if-changed=../Cargo.toml");
     // The dependencies of the host, in order.
     let mut deps: Vec<String> = Vec::new();
+    // the optional plugins whose feature is off (a member build): their racks.toml lines go without a warning
+    let mut off: Vec<String> = Vec::new();
     let mut in_deps = false;
     for l in me.lines() {
         let t = l.trim();
@@ -37,6 +40,12 @@ fn main() {
         }
         if in_deps {
             if let Some(n) = t.split(['.', ' ', '=']).next().filter(|n| n.starts_with("wbs-")) {
+                // An optional plugin is in only when its feature is on (XTM#184: a member build). Cargo sets
+                // CARGO_FEATURE_<NAME> for each optional dependency that is built; the default (`plugins`) sets all.
+                if t.contains("optional = true") && !feature_on(n) {
+                    off.push(n.to_string());
+                    continue;
+                }
                 deps.push(n.to_string());
             }
         }
@@ -61,18 +70,19 @@ fn main() {
     }
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("plug_all.rs");
     std::fs::write(out, format!("{{\n{calls}}}\n")).unwrap();
-    write_rack_plan(&host, &plugged);
+    write_rack_plan(&host, &plugged, &off);
 }
 
 /// Writes `racks_plan.rs` into OUT_DIR from host/racks.toml: `MASTER` (the process of the parameter registry) and
 /// `PLAN` (each process: its name, its plugin crates, and for a worker process its worker kind and number, in the
 /// start order). A line `<name> = { crate = "c", worker = "k", count = N }` gives N worker processes `<name>-1` …
 /// `<name>-N`. A plugged crate that no line names goes into the first process. A line that names a crate that is not
-/// plugged is dropped (with a warning).
+/// plugged is dropped (with a warning; without one when its feature is off: a member build), and a process left with
+/// no crate by the features is dropped.
 ///
 /// Why: src/racks/plan.rs includes it, so the process of each plugin is decided in one file beside Cargo.toml, and
 /// the host source still names no plugin.
-fn write_rack_plan(host: &Path, plugged: &[String]) {
+fn write_rack_plan(host: &Path, plugged: &[String], off: &[String]) {
     let file = host.join("racks.toml");
     println!("cargo:rerun-if-changed={}", file.display());
     let text = std::fs::read_to_string(&file).unwrap_or_default();
@@ -125,13 +135,17 @@ fn write_rack_plan(host: &Path, plugged: &[String]) {
             rest = &after[line_end..];
         }
     }
+    // A process whose every crate is a plugin turned off by a feature (a member build, XTM#184) is not started at all.
+    // Why: a member's Tap runs only the processes of its recipe. The default build turns every plugin on: no change.
+    let gone: Vec<String> = procs.iter().filter(|(_, cs, _)| !cs.is_empty() && cs.iter().all(|c| off.contains(c))).map(|(n, _, _)| n.clone()).collect();
+    procs.retain(|(n, _, _)| !gone.contains(n));
     if procs.is_empty() {
         procs.push(("engine".into(), Vec::new(), None));
     }
     for (name, crates, _) in procs.iter_mut() {
         crates.retain(|c| {
             let ok = plugged.contains(c);
-            if !ok {
+            if !ok && !off.contains(c) {
                 println!("cargo:warning=racks.toml: {c} in process {name} is not a plugin of host/Cargo.toml: left out");
             }
             ok
@@ -160,7 +174,8 @@ fn write_rack_plan(host: &Path, plugged: &[String]) {
         .map(|(p, _, _)| p.clone())
         .collect();
     for l in &lazy {
-        if !lazy_procs.iter().any(|p| p == l || p.starts_with(&format!("{l}-"))) {
+        let dropped = gone.iter().any(|p| p == l || p.starts_with(&format!("{l}-")));
+        if !dropped && !lazy_procs.iter().any(|p| p == l || p.starts_with(&format!("{l}-"))) {
             println!("cargo:warning=racks.toml: lazy {l} is no worker process: left out");
         }
     }
@@ -220,6 +235,14 @@ fn embed_tap_page() {
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("tap.html");
     std::fs::write(out, page).unwrap();
     println!("cargo:rustc-env=WBS_TAP_PAGE_SOURCE={source}");
+}
+
+/// Tells if the feature of the optional dependency `dep` is on in this build (its CARGO_FEATURE_ variable is set).
+///
+/// Why: each plugin crate is optional (host/Cargo.toml [features]); a member build turns on only the crates of its
+/// recipe, and the plugin list and the process plan must then name only those.
+fn feature_on(dep: &str) -> bool {
+    std::env::var_os(format!("CARGO_FEATURE_{}", dep.to_uppercase().replace('-', "_"))).is_some()
 }
 
 /// Gives the path of `name = { path = "…" }` (or a `package = …` alias) in the workspace's [workspace.dependencies].

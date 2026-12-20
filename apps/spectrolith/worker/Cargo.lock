@@ -959,45 +959,129 @@ dependencies = [
 ]
 
 [[patch.unused]]
-name = "wbs-m402b"
-version = "26.12.12"
-
-[[patch.unused]]
-name = "wbs-m462b"
-version = "26.12.12"
-
-[[patch.unused]]
-name = "wbs-m462a"
-version = "26.12.12"
+name = "wbs-m464"
+version = "26.12.20"
 
 [[patch.unused]]
 name = "wbs-m467"
-version = "26.12.12"
+version = "26.12.20"
 
 [[patch.unused]]
-name = "wbs-m462"
-version = "26.12.12"
-
-[[patch.unused]]
-name = "wbs-m464"
-version = "26.12.12"
-
-[[patch.unused]]
-name = "wbs-m404"
-version = "26.12.12"
+name = "wbs-filter-design"
+version = "26.12.20"
 
 [[patch.unused]]
 name = "wbs-inserts"
-version = "26.12.12"
+version = "26.12.20"
 
 [[patch.unused]]
 name = "wbs-panel"
-version = "26.12.12"
+version = "26.12.20"
+
+[[patch.unused]]
+name = "wbs-m468s"
+version = "26.12.13"
+
+[[patch.unused]]
+name = "wbs-m462b"
+version = "26.12.20"
+
+[[patch.unused]]
+name = "wbs-rms-limiter"
+version = "26.12.13"
+
+[[patch.unused]]
+name = "wbs-m404"
+version = "26.12.20"
+
+[[patch.unused]]
+name = "wbs-leveler"
+version = "26.12.13"
+
+[[patch.unused]]
+name = "wbs-parametric-eq"
+version = "26.12.13"
 
 [[patch.unused]]
 name = "wbs-m466"
-version = "26.12.12"
+version = "26.12.20"
+
+[[patch.unused]]
+name = "wbs-transfer-function"
+version = "26.12.13"
+
+[[patch.unused]]
+name = "wbs-feedback-suppressor"
+version = "26.12.13"
+
+[[patch.unused]]
+name = "wbs-m462"
+version = "26.12.20"
+
+[[patch.unused]]
+name = "wbs-m402b"
+version = "26.12.20"
+
+[[patch.unused]]
+name = "wbs-flanger"
+version = "26.12.13"
+
+[[patch.unused]]
+name = "wbs-expander"
+version = "26.12.13"
+
+[[patch.unused]]
+name = "wbs-fir-filter"
+version = "26.12.13"
+
+[[patch.unused]]
+name = "wbs-pitch-shifter"
+version = "26.12.13"
+
+[[patch.unused]]
+name = "wbs-crossover"
+version = "26.12.13"
+
+[[patch.unused]]
+name = "wbs-ambient-compensator"
+version = "26.12.13"
+
+[[patch.unused]]
+name = "wbs-m425"
+version = "26.12.13"
+
+[[patch.unused]]
+name = "wbs-variable-filter"
+version = "26.12.13"
+
+[[patch.unused]]
+name = "wbs-frequency-shifter"
+version = "26.12.13"
+
+[[patch.unused]]
+name = "wbs-generators"
+version = "1.0.0"
+
+[[patch.unused]]
+name = "wbs-m423"
+version = "26.12.13"
+
+[[patch.unused]]
+name = "wbs-graphic-eq"
+version = "26.12.13"
 
 [[patch.unused]]
 name = "wbs-m406b"
-version = "26.12.12"
+version = "26.12.20"
+
+[[patch.unused]]
+name = "wbs-rta"
+version = "26.12.13"
+
+[[patch.unused]]
+name = "wbs-multi-tap-echo"
+version = "26.12.13"
+
+[[patch.unused]]
+name = "wbs-m462a"
+version = "26.12.20"

@@ -26,107 +26,109 @@ wbs-tally.workspace = true
 # the MXL ring format: a rack without the engine finds the flows of the other racks in shared memory (src/racks/shm.rs)
 wbs-mxl.workspace = true
 # --- the plugins, in the order they plug in (build.rs: each crate with a plug() is called in this order) ---
-wbs-mxl-app.workspace = true
-wbs-mxl-sdk.workspace = true
-wbs-patchbay.workspace = true
-wbs-receivers.workspace = true
-wbs-inserts.workspace = true
-wbs-racks.workspace = true
-wbs-pods.workspace = true
-wbs-cld.workspace = true
-wbs-ltc.workspace = true
-wbs-timer.workspace = true
-wbs-clocks.workspace = true
+# Each is optional, a feature of its own name (XTM#184: a member build takes only the crates of its recipe,
+# tools/member-build.sh in the XTM); the default feature `plugins` takes them all, so a bare `cargo build` is the whole Tap.
+wbs-mxl-app = { workspace = true, optional = true }
+wbs-mxl-sdk = { workspace = true, optional = true }
+wbs-patchbay = { workspace = true, optional = true }
+wbs-receivers = { workspace = true, optional = true }
+wbs-inserts = { workspace = true, optional = true }
+wbs-racks = { workspace = true, optional = true }
+wbs-pods = { workspace = true, optional = true }
+wbs-cld = { workspace = true, optional = true }
+wbs-ltc = { workspace = true, optional = true }
+wbs-timer = { workspace = true, optional = true }
+wbs-clocks = { workspace = true, optional = true }
 # the M458S dead-air detectors (Signal-Presence.WBSps.ca, XTM#117)
-wbs-signal-presence.workspace = true
-wbs-premix.workspace = true
-wbs-router.workspace = true
+wbs-signal-presence = { workspace = true, optional = true }
+wbs-premix = { workspace = true, optional = true }
+wbs-router = { workspace = true, optional = true }
 # the page's own audio in and out: the browser tab and microphone ingests, the headphone monitor's egress (Browser.WBSps.ca)
-wbs-browser.workspace = true
-wbs-carts.workspace = true
+wbs-browser = { workspace = true, optional = true }
+wbs-carts = { workspace = true, optional = true }
 # the PL800 Multi-track Loop Players (Loop-Player.WBSps.ca, XTM#134): CARTS rack 2
-wbs-loops.workspace = true
-wbs-stage.workspace = true
-wbs-venues.workspace = true
+wbs-loops = { workspace = true, optional = true }
+wbs-stage = { workspace = true, optional = true }
+wbs-venues = { workspace = true, optional = true }
 # the M718P Paging Router (Paging-Router.WBSps.ca, XTM#122): pages to the venue PA zones
-wbs-paging.workspace = true
-wbs-faders.workspace = true
-wbs-a566.workspace = true
-wbs-coms.workspace = true
-wbs-sprockets.workspace = true
-wbs-hardware.workspace = true
-wbs-headphones.workspace = true
-wbs-ntp.workspace = true
-wbs-nmos.workspace = true
-wbs-aoip.workspace = true
-wbs-ipmxl.workspace = true
-wbs-aes67.workspace = true
-wbs-discovery.workspace = true
-wbs-dist.workspace = true
-wbs-anc.workspace = true
-wbs-captions.workspace = true
-wbs-ndi.workspace = true
-wbs-streamdeck = { workspace = true, features = ["device"] }   # the USB driver (Linux: libudev-dev to build, libudev1 to run)
-wbs-touchpanel.workspace = true
-wbs-c303.workspace = true
-wbs-programme.workspace = true
-wbs-computer.workspace = true
-wbs-is12.workspace = true
-wbs-st2138.workspace = true
-wbs-snmp.workspace = true
-wbs-is04.workspace = true
-wbs-is05.workspace = true
-wbs-is07.workspace = true
-wbs-bcp008.workspace = true
-wbs-ember.workspace = true
+wbs-paging = { workspace = true, optional = true }
+wbs-faders = { workspace = true, optional = true }
+wbs-a566 = { workspace = true, optional = true }
+wbs-coms = { workspace = true, optional = true }
+wbs-sprockets = { workspace = true, optional = true }
+wbs-hardware = { workspace = true, optional = true }
+wbs-headphones = { workspace = true, optional = true }
+wbs-ntp = { workspace = true, optional = true }
+wbs-nmos = { workspace = true, optional = true }
+wbs-aoip = { workspace = true, optional = true }
+wbs-ipmxl = { workspace = true, optional = true }
+wbs-aes67 = { workspace = true, optional = true }
+wbs-discovery = { workspace = true, optional = true }
+wbs-dist = { workspace = true, optional = true }
+wbs-anc = { workspace = true, optional = true }
+wbs-captions = { workspace = true, optional = true }
+wbs-ndi = { workspace = true, optional = true }
+wbs-streamdeck = { workspace = true, features = ["device"], optional = true }   # the USB driver (Linux: libudev-dev to build, libudev1 to run)
+wbs-touchpanel = { workspace = true, optional = true }
+wbs-c303 = { workspace = true, optional = true }
+wbs-programme = { workspace = true, optional = true }
+wbs-computer = { workspace = true, optional = true }
+wbs-is12 = { workspace = true, optional = true }
+wbs-st2138 = { workspace = true, optional = true }
+wbs-snmp = { workspace = true, optional = true }
+wbs-is04 = { workspace = true, optional = true }
+wbs-is05 = { workspace = true, optional = true }
+wbs-is07 = { workspace = true, optional = true }
+wbs-bcp008 = { workspace = true, optional = true }
+wbs-ember = { workspace = true, optional = true }
 # RPC: XML-RPC / JSON-RPC gets and sets of every IS-12 parameter (RPC.WBSps.ca)
-wbs-rpc.workspace = true
+wbs-rpc = { workspace = true, optional = true }
 # OSC: Open Sound Control, one more protocol of the tree: every IS-12 parameter an OSC address on :9017 (OSC.WBSps.ca)
-wbs-osc.workspace = true
+wbs-osc = { workspace = true, optional = true }
 # MIDI after the FADERS rack it moves (MIDI.WBSps.ca)
-wbs-midi.workspace = true
+wbs-midi = { workspace = true, optional = true }
 # MXL DOMAIN EXPLORER: every domain and flow on this machine, their state and loudness (MXL-Explorer.WBSps.ca)
-wbs-mxl-explorer.workspace = true
+wbs-mxl-explorer = { workspace = true, optional = true }
 # WEB RTC: WebRTC (Opus) in and out of the MXL pool, after COMS whose A/B select reads its flows (WebRTC.WBSps.ca)
-wbs-webrtc.workspace = true
+wbs-webrtc = { workspace = true, optional = true }
 # M429 CODEC LINK: MP3 / AAC / Opus to and from one far address, after WEB RTC (Codec-Link.WBSps.ca)
-wbs-codec.workspace = true
+wbs-codec = { workspace = true, optional = true }
 # M826 MATRIX MIXER: 16 × 16 flows, mix-minus feeds and press feeds, beside the A566 (Matrix-Mixer.WBSps.ca)
-wbs-m826.workspace = true
+wbs-m826 = { workspace = true, optional = true }
 # M419 CINEMA PROCESSOR: Lt/Rt to 5.1, B-chain, pink noise, in MONITORING (Cinema-Processor.WBSps.ca, XTM#144)
-wbs-cinema.workspace = true
-wbs-bluetooth.workspace = true
-wbs-microcom.workspace = true
-wbs-cbc.workspace = true
-wbs-pipeline.workspace = true
-wbs-listen.workspace = true
-wbs-watermark-app.workspace = true
-wbs-bpm.workspace = true
+wbs-cinema = { workspace = true, optional = true }
+wbs-bluetooth = { workspace = true, optional = true }
+wbs-microcom = { workspace = true, optional = true }
+wbs-cbc = { workspace = true, optional = true }
+wbs-pipeline = { workspace = true, optional = true }
+wbs-listen = { workspace = true, optional = true }
+wbs-watermark-app = { workspace = true, optional = true }
+wbs-bpm = { workspace = true, optional = true }
 # the spectrolith (an install option; its worker runs on the GPU in its own process, Tap #36)
-wbs-spectrolith.workspace = true
-wbs-logic.workspace = true
-wbs-statebase.workspace = true
-wbs-diagnostics.workspace = true
-wbs-setup.workspace = true
+wbs-spectrolith = { workspace = true, optional = true }
+wbs-logic = { workspace = true, optional = true }
+wbs-statebase = { workspace = true, optional = true }
+wbs-diagnostics = { workspace = true, optional = true }
+wbs-setup = { workspace = true, optional = true }
 # the site self-update with the user's OK (Tap #16)
-wbs-siteupdate.workspace = true
+wbs-siteupdate = { workspace = true, optional = true }
 # LIGHTING over sACN: the meters' lamps (METERS AS sACN) and the LIGHTING bucket of MXL VIDEO (docs/SACN.md)
-wbs-x-meter-sacn.workspace = true
-wbs-x-lighting.workspace = true
+wbs-x-meter-sacn = { workspace = true, optional = true }
+wbs-x-lighting = { workspace = true, optional = true }
 # MXL VIDEO buckets (control only)
-wbs-ptz.workspace = true
-wbs-x-ccu.workspace = true
-wbs-x-vmix.workspace = true
-wbs-x-vrouter.workspace = true
-wbs-x-mv.workspace = true
-wbs-x-replay.workspace = true
-wbs-x-gateways.workspace = true
-wbs-x-conditioning.workspace = true
-wbs-x-tsig.workspace = true
-wbs-x-gfx.workspace = true
-wbs-x-tally.workspace = true
-wbs-x-encode.workspace = true
-wbs-x-vmeasure.workspace = true
+wbs-ptz = { workspace = true, optional = true }
+wbs-x-ccu = { workspace = true, optional = true }
+wbs-x-vmix = { workspace = true, optional = true }
+wbs-x-vrouter = { workspace = true, optional = true }
+wbs-x-mv = { workspace = true, optional = true }
+wbs-x-replay = { workspace = true, optional = true }
+wbs-x-gateways = { workspace = true, optional = true }
+wbs-x-conditioning = { workspace = true, optional = true }
+wbs-x-tsig = { workspace = true, optional = true }
+wbs-x-gfx = { workspace = true, optional = true }
+wbs-x-tally = { workspace = true, optional = true }
+wbs-x-encode = { workspace = true, optional = true }
+wbs-x-vmeasure = { workspace = true, optional = true }
 
 # prctl (the children of the supervisor stop with it), kill, sysconf (src/racks)
 [target.'cfg(unix)'.dependencies]
@@ -136,5 +138,31 @@ signal-hook = { workspace = true, features = ["extended-siginfo"] }
 
 [features]
 # Vendor names for PTP clocks (see apps/aoip).
-default = ["vendors"]
-vendors = ["wbs-aoip/vendors"]
+# The default is the whole Tap: every plugin crate (`plugins`). A member build (XTM#184, tools/member-build.sh in the
+# XTM) builds with --no-default-features --features vendors,core,<the crates of its recipe>; build.rs plugs only the
+# plugin crates whose feature is on, and racks.toml lines of the others are left out.
+default = ["vendors", "plugins"]
+vendors = ["wbs-aoip?/vendors"]
+# every plugin crate of [dependencies]: the full Tap (host/tests/features.rs checks that none is missing)
+plugins = [
+    "wbs-mxl-app", "wbs-mxl-sdk", "wbs-patchbay", "wbs-receivers", "wbs-inserts", "wbs-racks", "wbs-pods", "wbs-cld",
+    "wbs-ltc", "wbs-timer", "wbs-clocks", "wbs-signal-presence", "wbs-premix", "wbs-router", "wbs-browser",
+    "wbs-carts", "wbs-loops", "wbs-stage", "wbs-venues", "wbs-paging", "wbs-faders", "wbs-a566", "wbs-coms",
+    "wbs-sprockets", "wbs-hardware", "wbs-headphones", "wbs-ntp", "wbs-nmos", "wbs-aoip", "wbs-ipmxl", "wbs-aes67",
+    "wbs-discovery", "wbs-dist", "wbs-anc", "wbs-captions", "wbs-ndi", "wbs-touchpanel", "wbs-c303", "wbs-programme",
+    "wbs-computer", "wbs-is12", "wbs-st2138", "wbs-snmp", "wbs-is04", "wbs-is05", "wbs-is07", "wbs-bcp008",
+    "wbs-ember", "wbs-rpc", "wbs-osc", "wbs-midi", "wbs-mxl-explorer", "wbs-webrtc", "wbs-codec", "wbs-m826",
+    "wbs-cinema", "wbs-bluetooth", "wbs-microcom", "wbs-cbc", "wbs-pipeline", "wbs-listen", "wbs-watermark-app",
+    "wbs-bpm", "wbs-spectrolith", "wbs-logic", "wbs-statebase", "wbs-diagnostics", "wbs-setup", "wbs-siteupdate",
+    "wbs-x-meter-sacn", "wbs-x-lighting", "wbs-ptz", "wbs-x-ccu", "wbs-x-vmix", "wbs-x-vrouter", "wbs-x-mv",
+    "wbs-x-replay", "wbs-x-gateways", "wbs-x-conditioning", "wbs-x-tsig", "wbs-x-gfx", "wbs-x-tally", "wbs-x-encode",
+    "wbs-x-vmeasure", "wbs-streamdeck",
+]
+# the base every member build has: the engine process (racks.toml `engine`), the patchbay, the router and the hardware,
+# the monitor out, AoIP and its clock, the computer's meters, the parameter registry (STATEBASE, racks.toml `master`),
+# setup, diagnostics and the self-update
+core = [
+    "wbs-mxl-app", "wbs-mxl-sdk", "wbs-patchbay", "wbs-receivers", "wbs-inserts", "wbs-ipmxl", "wbs-aes67",
+    "wbs-router", "wbs-hardware", "wbs-headphones", "wbs-aoip", "wbs-ntp", "wbs-computer", "wbs-statebase",
+    "wbs-setup", "wbs-diagnostics", "wbs-siteupdate",
+]
