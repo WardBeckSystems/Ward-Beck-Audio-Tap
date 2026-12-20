@@ -99,7 +99,7 @@ fn the_host_names_no_plugin_in_its_source() {
     let all = crates();
     let plugins: Vec<String> = all.iter().filter(|(_, folder)| is_plugin(folder)).map(|(name, _)| name.replace('-', "_")).collect();
     let mut bad = Vec::new();
-    let racks = ["mod.rs", "plan.rs", "client.rs", "supervisor.rs", "table.rs", "forward.rs", "child.rs", "remote.rs", "proxy.rs", "shm.rs", "procstat.rs"]
+    let racks = ["mod.rs", "plan.rs", "client.rs", "supervisor.rs", "table.rs", "forward.rs", "child.rs", "remote.rs", "proxy.rs", "shared_memory.rs", "procstat.rs"]
         .map(|file_name| format!("racks/{file_name}"));
     let files = ["main.rs", "http.rs", "server.rs", "site.rs", "panels.rs", "sockets.rs", "stream.rs"].map(String::from);
     for file_name in files.iter().chain(racks.iter()) {
