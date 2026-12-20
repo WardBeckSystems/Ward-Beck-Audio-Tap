@@ -61,7 +61,7 @@ pub struct Pick {
 impl Pick {
     /// Reads `fields` and `flow` from a query. Why: GET /api/aes67.
     pub fn from_query(query: &str) -> Pick {
-        Pick { fields: wbs_plugin::reply::qs_list(query, "fields"), flows: wbs_plugin::reply::qs_list(query, "flow") }
+        Pick { fields: wbs_plugin::reply::query_list(query, "fields"), flows: wbs_plugin::reply::query_list(query, "flow") }
     }
 
     /// Reads `fields` and `flow` from a POST body: a comma list or a list of strings. Why: the answer of a POST.

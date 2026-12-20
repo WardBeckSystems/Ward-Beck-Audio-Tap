@@ -5,7 +5,7 @@
 //! utilities (utils/<name>), never on another application (DOCUMENTATION.md section 4). An application plugs into
 //! the host in two ways:
 //!
-//! - **Plugin**: its HTTP routes and its background start-up. It registers them with the host (`register`). The
+//! - **Plugin**: its HTTP (HyperText Transfer Protocol) routes and its background start-up. It registers them with the host (`register`). The
 //!   host offers each request to each plugin in turn.
 //! - **Services**: what it offers the other applications (`services::provide_*`), and what it asks of them
 //!   (`services::mxl()`, `services::aoip()`, ...). A service that no application provides answers with an inert
@@ -48,12 +48,12 @@ pub fn is_protocol(name: &str) -> bool {
 }
 
 /// Tells if a protocol makes plugin `name` a device: each module, and `bcp008` for its own monitors (the status of the
-/// Tap's own receivers and senders, NMOS BCP-008). Not a registry route ("params", a name with / . or a space).
+/// Tap's own receivers and senders, NMOS (Networked Media Open Specifications) BCP-008). Not a registry route ("params", a name with / . or a space).
 pub fn device_served(name: &str) -> bool {
     !name.contains(['/', '.', ' ']) && (!is_protocol(name) || name == "bcp008")
 }
 
-/// Tells if a protocol serves the API replies of plugin `name` (its endpoint objects): the modules' only. Why: a
+/// Tells if a protocol serves the API (Application Programming Interface) replies of plugin `name` (its endpoint objects): the modules' only. Why: a
 /// protocol's or a finder's reply holds what other devices said.
 pub fn endpoints_served(name: &str) -> bool {
     device_served(name) && !is_protocol(name)
@@ -83,7 +83,7 @@ pub trait Plugin: Send + Sync {
         None
     }
     /// Answers GET `path` upgraded to a WebSocket on which the Tap sends. The host sends /api/egress/… here: audio
-    /// to the page (XTM #83). Gives Some(the source of the messages) if this plugin owns the route, Some(Err) if it
+    /// to the page (XTM (Ward-Beck XTM console) #83). Gives Some(the source of the messages) if this plugin owns the route, Some(Err) if it
     /// owns the route but refuses.
     fn egress(&self, _path: &str, _query: &str) -> Option<Result<Box<dyn Egress>, String>> {
         None
@@ -113,7 +113,7 @@ pub trait Plugin: Send + Sync {
 
 /// One message of an egress WebSocket. Why: an Egress source gives text, audio, or nothing yet.
 pub enum EgressMsg {
-    /// A text message (JSON: what follows).
+    /// A text message (JSON (JavaScript Object Notation): what follows).
     Text(String),
     /// A binary message (audio).
     Binary(Vec<u8>),
@@ -125,7 +125,7 @@ pub enum EgressMsg {
 ///
 /// Why: the host owns the socket, and the plugin owns the audio. This trait joins them.
 pub trait Egress: Send {
-    /// Gives the next message, in approx. 50 ms (Idle when there is none yet). None: the stream is at its end.
+    /// Gives the next message, in approximately 50 milliseconds (Idle when there is none yet). None: the stream is at its end.
     fn next(&mut self) -> Option<EgressMsg>;
 }
 
@@ -143,7 +143,7 @@ pub struct Endpoint {
 impl Endpoint {
     /// Makes the endpoints from the build-time catalogue rows (path, get, post). Why: the `endpoints!` macro calls it.
     pub fn of(rows: &[(&str, bool, bool)]) -> Vec<Endpoint> {
-        rows.iter().map(|(p, g, po)| Endpoint { path: p.to_string(), get: *g, post: *po }).collect()
+        rows.iter().map(|(path, get, post)| Endpoint { path: path.to_string(), get: *get, post: *post }).collect()
     }
 }
 
@@ -160,13 +160,13 @@ pub struct Device {
     pub kind: String,
     /// on (running / enabled) or idle
     pub on: bool,
-    /// the MXL flows it writes
+    /// the MXL (Media eXchange Layer) flows it writes
     pub writes: Vec<String>,
     /// the MXL flows (or streams) it reads
     pub reads: Vec<String>,
     /// the endpoints that control this one device (`/api/receivers` with `{"id":"rx1"}` → "/api/receivers#rx1")
     pub endpoints: Vec<String>,
-    /// other data for the list (the group:port of its stream, its SAP name …)
+    /// other data for the list (the group:port of its stream, its SAP (Session Announcement Protocol) name …)
     pub extra: serde_json::Value,
 }
 
@@ -190,7 +190,7 @@ macro_rules! endpoints {
         fn endpoints(&self) -> Vec<$crate::Endpoint> {
             const ROWS: &[(&str, &str, bool, bool)] = include!(concat!(env!("OUT_DIR"), "/wbs_endpoints.rs"));
             let me = $crate::Plugin::name(self);
-            let rows: Vec<(&str, bool, bool)> = ROWS.iter().filter(|r| r.0 == me).map(|r| (r.1, r.2, r.3)).collect();
+            let rows: Vec<(&str, bool, bool)> = ROWS.iter().filter(|row| row.0 == me).map(|row| (row.1, row.2, row.3)).collect();
             $crate::Endpoint::of(&rows)
         }
     };
@@ -202,11 +202,11 @@ mod protocol_tests {
     #[test]
     fn protocols_serve_just_the_modules() {
         use super::{device_served, endpoints_served};
-        for m in ["faders", "coms", "programme", "codec"] {
-            assert!(device_served(m) && endpoints_served(m), "{m}");
+        for module in ["faders", "coms", "programme", "codec"] {
+            assert!(device_served(module) && endpoints_served(module), "{module}");
         }
-        for p in ["is04", "is05", "is07", "is12", "st2138", "ember", "snmp", "osc", "rpc", "nmos", "discovery", "params", "a/b"] {
-            assert!(!device_served(p) && !endpoints_served(p), "{p}");
+        for protocol in ["is04", "is05", "is07", "is12", "st2138", "ember", "snmp", "osc", "rpc", "nmos", "discovery", "params", "a/b"] {
+            assert!(!device_served(protocol) && !endpoints_served(protocol), "{protocol}");
         }
         assert!(device_served("bcp008") && !endpoints_served("bcp008"), "its own monitors, not its reply");
     }

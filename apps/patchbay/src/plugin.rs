@@ -248,7 +248,7 @@ impl Plugin for Patchbay {
     /// Why: the faces poll the state of the Tap and of the generators.
     fn get(&self, path: &str, query: &str) -> Option<RouteResult> {
         Some(Ok(match path {
-            "/api/status" => json_reply(&status_payload(wbs_plugin::reply::qs_list(query, "fields").as_deref())),
+            "/api/status" => json_reply(&status_payload(wbs_plugin::reply::query_list(query, "fields").as_deref())),
             // Fast (not the whole /api/status): the XTM compares its own build with the site that this Tap carries.
             "/api/version" => json_reply(&version_payload()),
             "/api/soundcards" => json_reply(&crate::outcards::status()),

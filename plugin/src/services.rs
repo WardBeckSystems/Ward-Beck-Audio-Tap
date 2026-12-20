@@ -21,12 +21,12 @@ macro_rules! slot {
         impl $Trait for $Absent {}
         /// Gives the provider of this service (an inert default when none is plugged in).
         pub fn $get() -> &'static dyn $Trait {
-            $SLOT.get().map(|b| b.as_ref()).unwrap_or(&$Absent)
+            $SLOT.get().map(|provider| provider.as_ref()).unwrap_or(&$Absent)
         }
         /// Offers this service (one time, at start-up). A second call does nothing.
-        pub fn $provide(s: Box<dyn $Trait>) {
-            if $SLOT.set(s).is_ok() {
-                PROVIDED.lock().unwrap_or_else(|e| e.into_inner()).push(stringify!($get));
+        pub fn $provide(service: Box<dyn $Trait>) {
+            if $SLOT.set(service).is_ok() {
+                PROVIDED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(stringify!($get));
             }
         }
     };
@@ -40,16 +40,16 @@ static PROVIDED: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec
 /// Gives the names of the services offered in this process (`provided` = the getter names: "mxl", "patchbay" …).
 /// Why: see PROVIDED.
 pub fn provided() -> Vec<&'static str> {
-    PROVIDED.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    PROVIDED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
 }
 
-/// The description of one channel of a flow, for its SDP (a=label, a=track-name, a=i, a=synth-info).
+/// The description of one channel of a flow, for its SDP (Session Description Protocol) (a=label, a=track-name, a=i, a=synth-info).
 /// Why: the AES67 transmitters describe each channel of a generator flow.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ChannelDesc {
     /// Console label ("AES 1/2 A", "Lead")
     pub label: String,
-    /// DAW slug, no spaces ("AES12_A_SWEEP")
+    /// DAW (Digital Audio Workstation) slug, no spaces ("AES12_A_SWEEP")
     pub track: String,
     /// One sentence for a person ("Sweep 20 Hz-20 kHz at -20 dBFS")
     pub info: String,
@@ -68,7 +68,7 @@ pub struct FlowDesc {
     pub channels: Vec<ChannelDesc>,
 }
 
-/// One MXL flow, as other applications see it. Why: the readers size their buffers from it.
+/// One MXL (Media eXchange Layer) flow, as other applications see it. Why: the readers size their buffers from it.
 #[derive(Clone, Debug, Default)]
 pub struct FlowInfo {
     pub flow_id: String,
@@ -80,7 +80,7 @@ pub struct FlowInfo {
     pub buffer_length: usize,
 }
 
-/// The MXL / EBU DMF engine (apps/mxl): the shared-memory data plane.
+/// The MXL / EBU (European Broadcasting Union) DMF (Dynamic Media Facility) engine (apps/mxl): the shared-memory data plane.
 /// Why: all applications read and write audio through MXL flows.
 pub trait Mxl: Send + Sync {
     /// Starts the engine with `source`.
@@ -91,8 +91,9 @@ pub trait Mxl: Send + Sync {
     fn set_source(&self, _source: &str) {}
     /// Starts the generator `name`.
     fn start_generator(&self, _name: &str) {}
-    /// Sets REF n (0 … 3) of the POD-33 on with its setting (the /api/test_tone body), or off (None). Each REF has its own flow.
-    fn set_ref_tone(&self, _n: usize, _spec: Option<Value>) {}
+    /// Sets reference tone `_number` (0 … 3, the reference keys of the POD-33) on with its setting (the /api/test_tone body), or off
+    /// (None). Each reference tone has its own flow.
+    fn set_ref_tone(&self, _number: usize, _setting: Option<Value>) {}
     /// Stops all generators. Gives the names of the stopped generators.
     fn stop_generators(&self) -> Vec<String> {
         Vec::new()
@@ -130,19 +131,19 @@ pub trait Mxl: Send + Sync {
     fn write_index(&self, _flow_id: &str) -> Option<u64> {
         None
     }
-    /// Reads `count` frames from `start`, one Vec for each channel.
+    /// Reads `count` frames from `start`, one vector for each channel.
     fn read_planar(&self, _flow_id: &str, _start: usize, _count: usize) -> Vec<Vec<f32>> {
         Vec::new()
     }
-    /// Gives the audio of a flow after `since`, max. `max_frames`.
-    fn flow_pcm(&self, _flow_id: &str, _since: i64, _max_frames: usize) -> Option<PcmChunk> {
+    /// Gives the audio of a flow after `since`, at most `_maximum_frames`.
+    fn flow_pcm(&self, _flow_id: &str, _since: i64, _maximum_frames: usize) -> Option<PcmChunk> {
         None
     }
     /// Gives (write head, write sequence) of the master flow, for the meter stream.
     fn master_head(&self) -> (usize, u64) {
         (0, 0)
     }
-    /// Gives the head as a ring position from the WBS reader, for any reader in play (the compare of the MXL reader).
+    /// Gives the head as a ring position from the WBS (Ward-Beck Systems) reader, for any reader in play (the compare of the MXL reader).
     fn wbs_write_head(&self, _flow_id: &str) -> Option<usize> {
         None
     }
@@ -150,13 +151,13 @@ pub trait Mxl: Send + Sync {
     fn wbs_read_planar(&self, _flow_id: &str, _start: usize, _count: usize) -> Vec<Vec<f32>> {
         Vec::new()
     }
-    /// Sets the synths of the Bit Spitter batch (crate::batch::FLOWS) on or off.
+    /// Sets the synthesizers of the Bit Spitter batch (crate::batch::FLOWS) on or off.
     fn set_batch(&self, _on: bool) {}
-    /// Tells if the synths of the batch play.
+    /// Tells if the synthesizers of the batch play.
     fn batch_active(&self) -> bool {
         false
     }
-    /// Switches on the generator behind a flow, if there is one (a Bit Spitter synth).
+    /// Switches on the generator behind a flow, if there is one (a Bit Spitter synthesizer).
     /// Why: a transmitter that comes on must send audio, not silence.
     fn wake_generator(&self, _flow_id: &str) {}
     /// Gives the description of a generator flow, channel by channel (None: not a generator flow).
@@ -166,7 +167,7 @@ pub trait Mxl: Send + Sync {
 }
 slot!(Mxl, mxl, provide_mxl, MXL, NoMxl);
 
-/// The MXL reader and writer (apps/mxl-sdk): the official MXL SDK (submodule MXL-SDK, github.com/dmf-mxl/mxl) with
+/// The MXL reader and writer (apps/mxl-sdk): the official MXL SDK (Software Development Kit) (submodule MXL-SDK, github.com/dmf-mxl/mxl) with
 /// no change, beside the WBS reader and writer (apps/mxl).
 ///
 /// Why: this service has the switch for the reader in play. The WBS engine asks `reader_in_play()`. When the answer
@@ -196,7 +197,7 @@ pub trait MxlSdk: Send + Sync {
     fn sdk_loaded(&self) -> bool {
         false
     }
-    /// Writes one grain of an ANC data flow (urn:x-nmos:format:data, video/smpte291): the RFC 8331 payload from its
+    /// Writes one grain of an ANC (Ancillary data) data flow (urn:x-nmos:format:data, video/smpte291): the RFC 8331 payload from its
     /// Length field on, as the SDK stores it. The flow (a fixed id made from `key`, labelled `label`) is made at the
     /// first write. Gives the flow id. Why: the M5040T chat room writes each talker's lines as an MXL flow
     /// (ANC.WBSps.ca#1), and the ANC crate must not depend on apps/mxl-sdk.
@@ -257,7 +258,8 @@ pub trait Patchbay: Send + Sync {
 }
 slot!(Patchbay, patchbay, provide_patchbay, PATCHBAY, NoPatchbay);
 
-/// The AoIP listener (apps/aoip): SAP / SDP, SIP, the PTP sniffer.
+/// The AoIP listener (apps/aoip): SAP (Session Announcement Protocol) / SDP, SIP, the PTP (Precision Time Protocol)
+/// sniffer.
 /// Why: receivers, discovery and the diagnostics need the streams and the clock on the network.
 pub trait Aoip: Send + Sync {
     /// Gives the state of the listeners: streams, SIP, PTP.
@@ -282,7 +284,7 @@ pub trait Aoip: Send + Sync {
 slot!(Aoip, aoip, provide_aoip, AOIP, NoAoip);
 
 /// The receivers (apps/receivers): the test point and the network / MoIP receivers.
-/// Why: the MXL rings report, the PCM API and the transmitters read the receivers.
+/// Why: the MXL rings report, the PCM (Pulse-Code Modulation) API (Application Programming Interface) and the transmitters read the receivers.
 pub trait Receivers: Send + Sync {
     /// Stops the test point. Gives true when it ran.
     fn stop_point(&self) -> bool {
@@ -305,7 +307,7 @@ pub trait Receivers: Send + Sync {
         Value::Null
     }
     /// Gives audio of the flow of a receiver. None when `flow_id` is not the flow of a receiver.
-    fn pcm(&self, _flow_id: &str, _since: i64, _max_frames: usize) -> Option<Option<PcmChunk>> {
+    fn pcm(&self, _flow_id: &str, _since: i64, _maximum_frames: usize) -> Option<Option<PcmChunk>> {
         None
     }
     /// Gives the multicast group that the receiver of `flow_id` (its own flow or its AMS-81 fold-down flow) receives
@@ -315,7 +317,7 @@ pub trait Receivers: Send + Sync {
     }
     /// Connects the receiver `slot` (rx1 …) to the stream `reference` (an SDP, or "group:port"), or stops it (None).
     ///
-    /// Why: an NMOS controller connects a receiver through the IS-05 node (apps/discovery, Tap #12), as
+    /// Why: an NMOS (Networked Media Open Specifications) controller connects a receiver through the IS-05 node (apps/discovery, Tap #12), as
     /// POST /api/receiver does.
     fn connect(&self, _slot: &str, _reference: Option<&str>, _label: &str) -> Result<(), String> {
         Err("no receivers in this build".into())
@@ -353,7 +355,7 @@ pub trait Aes67: Send + Sync {
     fn control(&self, _body: &Map<String, Value>) -> Result<Value, String> {
         Err("no AES67 transmitters in this TAP".into())
     }
-    /// Gives the song that the browser plays (MPRIS "Artist - Title", "" when none): the SDP i= of the transmitters,
+    /// Gives the song that the browser plays (MPRIS (Media Player Remote Interfacing Specification) "Artist - Title", "" when none): the SDP i= of the transmitters,
     /// the ANC metadata.
     fn song(&self) -> String {
         String::new()
@@ -383,7 +385,7 @@ slot!(Hardware, hardware, provide_hardware, HARDWARE, NoHardware);
 /// The headphones on Cue/HP and the M475A monitor of each hardware output (Monitor.WBSps.ca rust/headphones).
 /// Why: the hardware grid must know what a monitor already listens to.
 pub trait Headphones: Send + Sync {
-    /// Tells if the M475A of an output listens to `bus` (it carries the same audio as a HW OUT link from `bus`).
+    /// Tells if the M475A of an output listens to `bus` (it carries the same audio as a hardware output link from `bus`).
     fn feeds_from(&self, _bus: &str) -> bool {
         false
     }
@@ -420,7 +422,8 @@ pub trait Pipeline: Send + Sync {
 }
 slot!(Pipeline, pipeline, provide_pipeline, PIPELINE, NoPipeline);
 
-/// The CBC / Radio-Canada MXL test set (apps/cbc). Why: other apps reach the test set through its HTTP client.
+/// The CBC (Canadian Broadcasting Corporation) / Radio-Canada MXL test set (apps/cbc). Why: other apps reach the test set
+/// through its HTTP (HyperText Transfer Protocol) client.
 pub trait Cbc: Send + Sync {
     /// Gives the state of the test set.
     fn state(&self) -> Value {
@@ -439,7 +442,7 @@ pub trait Cbc: Send + Sync {
 }
 slot!(Cbc, cbc, provide_cbc, CBC, NoCbc);
 
-/// The NTP client (apps/ntp). Why: the diagnostics show the clock state.
+/// The NTP (Network Time Protocol) client (apps/ntp). Why: the diagnostics show the clock state.
 pub trait Ntp: Send + Sync {
     /// Gives the state of the NTP client.
     fn status(&self) -> Value {
@@ -452,7 +455,7 @@ slot!(Ntp, ntp, provide_ntp, NTP, NoNtp);
 /// writes to its `stdin`. A receiver reads its `stdout`. The drop ends the child.
 ///
 /// Why: the transmitters and receivers use GStreamer without a dependency on apps/ipmxl.
-pub struct GstPipe {
+pub struct GstreamerPipe {
     pub pid: u32,
     pub stdin: Option<Box<dyn std::io::Write + Send>>,
     pub stdout: Option<Box<dyn std::io::Read + Send>>,
@@ -462,9 +465,9 @@ pub struct GstPipe {
     pub guard: Box<dyn Send>,
 }
 
-/// The settings of an ipMXL-67-30-gst transmitter. Why: Ipmxl::tx makes the pipeline from them.
+/// The settings of an ipMXL-67-30-gst transmitter. Why: `Ipmxl::transmit` makes the pipeline from them.
 #[derive(Clone, Debug)]
-pub struct GstTxParams {
+pub struct GstreamerTransmitParameters {
     pub label: String,
     pub group: std::net::Ipv4Addr,
     pub port: u16,
@@ -473,12 +476,12 @@ pub struct GstTxParams {
     pub host: std::net::Ipv4Addr,
     pub sample_rate: u32,
     pub channels: usize,
-    /// Frames per packet (48 = 1 ms at 48 kHz, 6 = 125 µs).
+    /// Frames per packet (48 = 1 millisecond at 48 kilohertz, 6 = 125 microseconds).
     pub frames: usize,
     pub payload_type: u8,
     pub ssrc: u32,
-    /// The first sequence number and RTP timestamp (the Tap continues to count them).
-    pub seq: u16,
+    /// The first sequence number and RTP (Real-time Transport Protocol) timestamp (the Tap continues to count them).
+    pub sequence: u16,
     pub timestamp: u32,
     /// false: stdin takes L24 (S24BE interleaved, `frames` for each write), and GStreamer makes the RTP.
     /// true: stdin takes finished RTP packets, RFC 4571 framed (2-byte length), and GStreamer only sends them
@@ -486,7 +489,7 @@ pub struct GstTxParams {
     pub rtp_stream: bool,
 }
 
-/// The settings of an ipMXL-67-30-gst receiver. Why: Ipmxl::rx makes the pipeline from them.
+/// The settings of an ipMXL-67-30-gst receiver. Why: `Ipmxl::rx` (receive) makes the pipeline from them.
 #[derive(Clone, Debug)]
 pub struct GstRxParams {
     pub label: String,
@@ -498,7 +501,7 @@ pub struct GstRxParams {
     pub encoding: String,
     /// None: any (the SDP parser does not keep it).
     pub payload_type: Option<u8>,
-    /// The jitter buffer, in ms.
+    /// The jitter buffer, in milliseconds.
     pub latency_ms: u32,
 }
 
@@ -514,11 +517,11 @@ pub trait Ipmxl: Send + Sync {
         false
     }
     /// Starts a transmitter pipeline. Its stdin takes the audio.
-    fn tx(&self, _p: &GstTxParams) -> Result<GstPipe, String> {
+    fn transmit(&self, _parameters: &GstreamerTransmitParameters) -> Result<GstreamerPipe, String> {
         Err("ipMXL-67-30-gst is not in this build".into())
     }
     /// Starts a receiver pipeline. Its stdout gives F32LE interleaved frames.
-    fn rx(&self, _p: &GstRxParams) -> Result<GstPipe, String> {
+    fn rx(&self, _parameters: &GstRxParams) -> Result<GstreamerPipe, String> {
         Err("ipMXL-67-30-gst is not in this build".into())
     }
 }
@@ -542,7 +545,7 @@ pub trait Discovery: Send + Sync {
     /// Announces only these wrapped streams for `owner` (DISTRIBUTION: "dist"), and withdraws its other streams:
     /// `[{id, name, from, src, sdp, sap, ravenna, nmos}]`. The `sdp` already has the name `name` (a name that is in
     /// use becomes unique).
-    fn put_owned(&self, _owner: &str, _outs: Vec<Value>) {}
+    fn put_owned(&self, _owner: &str, _outputs: Vec<Value>) {}
     /// Gives the state of the wrapped streams of `owner`: `{id: {name, on_sap, on_ravenna, on_nmos, double, error, sdp}}`.
     fn owned(&self, _owner: &str) -> Value {
         Value::Object(Map::new())

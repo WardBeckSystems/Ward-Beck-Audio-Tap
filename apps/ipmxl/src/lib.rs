@@ -38,7 +38,7 @@ use serde_json::{json, Value};
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
-use wbs_plugin::services::{GstPipe, GstRxParams, GstTxParams};
+use wbs_plugin::services::{GstreamerPipe, GstRxParams, GstreamerTransmitParameters};
 
 /// The name of the streamer. Why: the status and the logs show it.
 pub const NAME: &str = "ipMXL-67-30-gst";
@@ -80,7 +80,7 @@ impl Drop for Reaper {
 /// A thread logs the stderr lines and keeps the last line. Gives an error when GStreamer or an element is missing.
 ///
 /// Why: the transmitters and the receivers use the same start, logs and clean-up.
-fn spawn(label: &str, arguments: Vec<String>, transmitter: bool) -> Result<GstPipe, String> {
+fn spawn(label: &str, arguments: Vec<String>, transmitter: bool) -> Result<GstreamerPipe, String> {
     let probe_result = probe();
     let Some(launch) = probe_result.launch.clone() else {
         return Err(format!("GStreamer not installed: {}", install_hint()));
@@ -124,13 +124,13 @@ fn spawn(label: &str, arguments: Vec<String>, transmitter: bool) -> Result<GstPi
     }
     let stdin = child.stdin.take().map(|pipe| Box::new(pipe) as Box<dyn std::io::Write + Send>);
     let stdout = child.stdout.take().map(|pipe| Box::new(pipe) as Box<dyn std::io::Read + Send>);
-    Ok(GstPipe { pid: process_id, stdin, stdout, stderr_tail: tail, guard: Box::new(Reaper(child, label.to_string())) })
+    Ok(GstreamerPipe { pid: process_id, stdin, stdout, stderr_tail: tail, guard: Box::new(Reaper(child, label.to_string())) })
 }
 
 /// Starts a GStreamer transmitter. The install profile can refuse it.
 ///
 /// Why: the transmitters (apps/aes67) call it through `services::Ipmxl`.
-pub fn transmit(parameters: &GstTxParams) -> Result<GstPipe, String> {
+pub fn transmit(parameters: &GstreamerTransmitParameters) -> Result<GstreamerPipe, String> {
     // The last check of the install profile: a Tap that must not transmit opens no sender (wbs_common::profile).
     if let Some(why) = wbs_common::profile::refuse_transmit() {
         return Err(why);
@@ -142,7 +142,7 @@ pub fn transmit(parameters: &GstTxParams) -> Result<GstPipe, String> {
 /// Starts a GStreamer receiver on the interface of the host's IPv4 address.
 ///
 /// Why: the receivers (apps/receivers) call it through `services::Ipmxl`.
-pub fn receive(parameters: &GstRxParams) -> Result<GstPipe, String> {
+pub fn receive(parameters: &GstRxParams) -> Result<GstreamerPipe, String> {
     let interface = interface_of_host(wbs_net::host_v4());
     spawn(&format!("RX {}", parameters.label), receive_arguments(parameters, interface.as_deref()), false)
 }

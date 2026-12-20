@@ -33,7 +33,7 @@ enum Wire {
 /// UGLY: the Tap packs and impairs, and GStreamer sends), when the stamps get a new anchor, and after a failure
 /// (5 s later, so that the sender does not try a missing GStreamer again and again).
 struct GstreamerWire {
-    pipe: Option<services::GstPipe>,
+    pipe: Option<services::GstreamerPipe>,
     stream: bool,
     retry_at: Instant,
 }
@@ -256,7 +256,7 @@ pub(crate) fn sender(specification: Specification, group: Ipv4Addr, counters: Co
                         gstreamer.retry_at = Instant::now();
                     }
                     if gstreamer.pipe.is_none() && Instant::now() >= gstreamer.retry_at && !dry_run() {
-                        let parameters = services::GstTxParams {
+                        let parameters = services::GstreamerTransmitParameters {
                             label: specification.id.clone(),
                             group,
                             port: port(),
@@ -267,11 +267,11 @@ pub(crate) fn sender(specification: Specification, group: Ipv4Addr, counters: Co
                             frames: frames_per_packet,
                             payload_type: PAYLOAD_TYPE,
                             ssrc,
-                            seq: sequence_number,
+                            sequence: sequence_number,
                             timestamp: timestamp,
                             rtp_stream: stream,
                         };
-                        match services::ipmxl().tx(&parameters) {
+                        match services::ipmxl().transmit(&parameters) {
                             Ok(pipe) => {
                                 gstreamer.pipe = Some(pipe);
                                 gstreamer.stream = stream;

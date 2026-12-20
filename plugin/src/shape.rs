@@ -1,12 +1,13 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! The applications on the machine declare themselves: their name, their model number and their DOMAIN, and each
 //! domain has a SHAPE of itself, an emblem built from simple parts (a centre and a ring of petals) the way a broadcast
-//! gem is built. It is the top level that other machines see of a flow: the AES67 SDP prints it at the session level,
-//! above the path (`a=x-wbs-app`, `a=x-wbs-shape` with the SVG), and the NMOS senders tag it. Audio within the machine
-//! does not need it (MXL readers never look at it).
+//! gem is built. It is the top level that other machines see of a flow: the AES67 SDP (Session Description Protocol)
+//! prints it at the session level, above the path (`a=x-wbs-app`, `a=x-wbs-shape` with the SVG (Scalable Vector
+//! Graphics)), and the NMOS (Networked Media Open Specifications) senders tag it. Audio within the machine does not need
+//! it (MXL (Media eXchange Layer) readers never look at it).
 //!
 //! Why: user, 2026-12-19: "make each domain declare a shape of itself", "I want the domains to look like the CBC
-//! logo", "I want that SVG in the sdp", "the intercom, the console, the timers are all different domains", "the
+//! (Canadian Broadcasting Corporation) logo", "I want that SVG in the sdp", "the intercom, the console, the timers are all different domains", "the
 //! applications on the machine should declare themselves", "it's sort of the top level to other machines", "it could
 //! be filtered out completely for the audio within the same machine".
 //!
@@ -17,7 +18,7 @@
 
 use std::sync::Mutex;
 
-/// The domains: the buckets of the console (the XTM's footer groups). Each has its own shape.
+/// The domains: the buckets of the console (the footer groups of the XTM (Ward-Beck XTM console)). Each has its own shape.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Domain {
     Inputs,
@@ -47,15 +48,15 @@ pub enum Domain {
 /// The part that a petal of a shape is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Petal {
-    /// A half disc, its round side out
+    /// A half circle, its round side out
     Half,
-    /// A quarter disc
+    /// A quarter circle
     Quarter,
     /// A rounded bar, pointing out
     Bar,
     /// A square, turned to point out
     Diamond,
-    /// A disc
+    /// A filled circle
     Dot,
     /// A triangle, pointing out
     Wedge,
@@ -124,14 +125,14 @@ impl Domain {
         }
     }
 
-    /// Gives the SVG of the domain's shape: a 100 × 100 emblem, a disc in the centre and its petals round it, in one
+    /// Gives the SVG of the domain's shape: a 100 × 100 emblem, a filled circle in the centre and its petals round it, in one
     /// colour, one line (it goes on one SDP line).
     pub fn svg(self) -> String {
-        let (n, petal, col) = self.shape();
+        let (petal_count, petal, colour) = self.shape();
         let mut parts = String::new();
-        for i in 0..n {
-            let a = 360.0 * i as f64 / n as f64;
-            let p = match petal {
+        for petal_index in 0..petal_count {
+            let angle = 360.0 * petal_index as f64 / petal_count as f64;
+            let petal_element = match petal {
                 Petal::Half => "<path d=\"M-11 -22A11 11 0 0 1 11 -22Z\" transform=\"translate(0 -8)\"/>".to_string(),
                 Petal::Quarter => "<path d=\"M-10 -20L-10 -38A18 18 0 0 1 8 -20Z\"/>".to_string(),
                 Petal::Bar => "<rect x=\"-4\" y=\"-42\" width=\"8\" height=\"18\" rx=\"4\"/>".to_string(),
@@ -139,10 +140,10 @@ impl Domain {
                 Petal::Dot => "<circle cy=\"-32\" r=\"7\"/>".to_string(),
                 Petal::Wedge => "<path d=\"M-10 -21L0 -42L10 -21Z\"/>".to_string(),
             };
-            parts.push_str(&format!("<g transform=\"rotate({a:.1})\">{p}</g>"));
+            parts.push_str(&format!("<g transform=\"rotate({angle:.1})\">{petal_element}</g>"));
         }
         format!(
-            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"-50 -50 100 100\" aria-label=\"{}\"><g fill=\"{col}\"><circle r=\"12\"/>{parts}</g></svg>",
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"-50 -50 100 100\" aria-label=\"{}\"><g fill=\"{colour}\"><circle r=\"12\"/>{parts}</g></svg>",
             self.name()
         )
     }
@@ -162,7 +163,7 @@ pub struct App {
 }
 
 /// What a hop says of the app of its flow: name, model, domain name and the domain's SVG. Why: it crosses processes
-/// in the hop's JSON, and the transmitters print it.
+/// in the hop's JSON (JavaScript Object Notation), and the transmitters print it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AppTag {
     pub name: String,
@@ -185,19 +186,19 @@ static APPS: Mutex<Vec<&'static App>> = Mutex::new(Vec::new());
 ///
 /// Why: see the file comment. Each application that makes MXL flows calls it.
 pub fn declare(app: &'static App) {
-    let mut v = APPS.lock().unwrap_or_else(|e| e.into_inner());
-    if !v.iter().any(|a| std::ptr::eq(*a, app)) {
-        v.push(app);
+    let mut apps = APPS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if !apps.iter().any(|declared| std::ptr::eq(*declared, app)) {
+        apps.push(app);
     }
 }
 
 /// Gives the app declared in this process that makes `flow` (the longest prefix wins), or None.
 pub fn app_of(flow: &str) -> Option<&'static App> {
-    let v = APPS.lock().unwrap_or_else(|e| e.into_inner());
-    v.iter()
-        .flat_map(|a| a.flows.iter().filter(|p| flow.starts_with(**p)).map(move |p| (p.len(), *a)))
-        .max_by_key(|(n, _)| *n)
-        .map(|(_, a)| a)
+    let apps = APPS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    apps.iter()
+        .flat_map(|app| app.flows.iter().filter(|prefix| flow.starts_with(**prefix)).map(move |prefix| (prefix.len(), *app)))
+        .max_by_key(|(prefix_length, _)| *prefix_length)
+        .map(|(_, app)| app)
 }
 
 #[cfg(test)]
@@ -211,13 +212,13 @@ mod tests {
 
     #[test]
     fn every_domain_has_a_shape_of_its_own() {
-        for (i, a) in ALL.iter().enumerate() {
-            for b in &ALL[i + 1..] {
-                let (sa, sb) = (a.shape(), b.shape());
-                assert!((sa.0, sa.1) != (sb.0, sb.1), "{} and {} have the same shape", a.name(), b.name());
+        for (position, domain) in ALL.iter().enumerate() {
+            for other in &ALL[position + 1..] {
+                let (domain_shape, other_shape) = (domain.shape(), other.shape());
+                assert!((domain_shape.0, domain_shape.1) != (other_shape.0, other_shape.1), "{} and {} have the same shape", domain.name(), other.name());
             }
-            let s = a.svg();
-            assert!(s.starts_with("<svg") && s.ends_with("</svg>") && !s.contains('\n') && s.len() < 2000, "{s}");
+            let svg = domain.svg();
+            assert!(svg.starts_with("<svg") && svg.ends_with("</svg>") && !svg.contains('\n') && svg.len() < 2000, "{svg}");
         }
     }
 

@@ -17,7 +17,7 @@
 //! - POST /api/mxl/low_tone {"hz": 400 | 100} (the frequency in hertz).
 use serde_json::{json, Map, Value};
 use wbs_common::PcmChunk;
-use wbs_plugin::reply::{json_error, loads_obj, qs_int, refused, seg};
+use wbs_plugin::reply::{json_error, loads_obj, path_segment, qs_int, refused};
 use wbs_plugin::services;
 use wbs_plugin::{json_reply, Plugin, Reply, RouteResult};
 use wbs_pyshim as py;
@@ -288,7 +288,7 @@ fn pcm_reply(chunk: Option<PcmChunk>) -> Reply {
 /// Answers GET /api/mxl/flow/<flow_id>/slice?tail=479900&count=256: an MXL reader's slices, with a preview.
 /// Why: the MXL page shows how a reader sees the ring end.
 fn slice(path: &str, query: &str) -> RouteResult {
-    let flow_id = seg(path, 4).unwrap_or("wbs-flow-master-stereo");
+    let flow_id = path_segment(path, 4).unwrap_or("wbs-flow-master-stereo");
     let tail = qs_int(query, "tail", 479900)?;
     let count = qs_int(query, "count", 256)?.max(0) as usize;
     let media_engine = engine();
@@ -388,7 +388,7 @@ impl Plugin for Mxl {
             route if route == "/api/mxl/waveform"
                 || (route.starts_with("/api/mxl/flow/") && route.contains("/waveform")) =>
             {
-                let flow_id = match seg(route, 4) {
+                let flow_id = match path_segment(route, 4) {
                     Some(segment) if segment != "waveform" => segment.to_string(),
                     _ => "wbs-flow-master-stereo".to_string(),
                 };
@@ -404,7 +404,7 @@ impl Plugin for Mxl {
             }
             route if route.starts_with("/api/mxl/flow/") && route.ends_with("/pcm") => (|| {
                 // /api/mxl/flow/<flow_id>/pcm?since=<cursor>&max=<frames> -> planar Float32 little-endian.
-                let flow_id = seg(route, 4).unwrap_or("");
+                let flow_id = path_segment(route, 4).unwrap_or("");
                 let since = qs_int(query, "since", -1)?;
                 let maximum_frames = qs_int(query, "max", 9600)?.max(0) as usize;
                 let chunk = services::receivers()
@@ -413,7 +413,7 @@ impl Plugin for Mxl {
                 Ok(pcm_reply(chunk))
             })(),
             route if route.starts_with("/api/mxl/flow/") && route.ends_with("/levels") => Ok(json_reply(
-                &engine().get_flow_levels(seg(route, 4).unwrap_or("")),
+                &engine().get_flow_levels(path_segment(route, 4).unwrap_or("")),
             )),
             route if route.starts_with("/api/mxl/flow/") && route.contains("/slice") => slice(route, query),
             _ => return None,

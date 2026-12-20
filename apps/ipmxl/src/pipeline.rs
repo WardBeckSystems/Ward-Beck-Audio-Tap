@@ -6,7 +6,7 @@
 
 use std::net::Ipv4Addr;
 use std::time::Duration;
-use wbs_plugin::services::{GstRxParams, GstTxParams};
+use wbs_plugin::services::{GstRxParams, GstreamerTransmitParameters};
 
 /// Gives the packet time in nanoseconds, rounded up.
 ///
@@ -49,7 +49,7 @@ pub fn interface_in_address_listing(address_listing: &str, host: Ipv4Addr) -> Op
 /// rtpstreamdepay (`rtp_stream`, BAD / UGLY), then udpsink.
 ///
 /// Why: `transmit` starts the pipeline with these arguments.
-pub fn transmit_arguments(parameters: &GstTxParams, interface: Option<&str>) -> Vec<String> {
+pub fn transmit_arguments(parameters: &GstreamerTransmitParameters, interface: Option<&str>) -> Vec<String> {
     let mut arguments: Vec<String> = vec!["-q".into(), "fdsrc".into(), "fd=0".into()];
     if parameters.rtp_stream {
         arguments.push("!".into());
@@ -79,7 +79,7 @@ pub fn transmit_arguments(parameters: &GstTxParams, interface: Option<&str>) -> 
         arguments.push(format!("max-ptime={packet_nanoseconds}"));
         arguments.push("mtu=9000".into());
         arguments.push(format!("ssrc={}", parameters.ssrc));
-        arguments.push(format!("seqnum-offset={}", parameters.seq));
+        arguments.push(format!("seqnum-offset={}", parameters.sequence));
         arguments.push(format!("timestamp-offset={}", parameters.timestamp));
         arguments.push("perfect-rtptime=true".into());
     }
@@ -124,8 +124,8 @@ mod tests {
     use super::*;
 
     /// Gives transmitter parameters for the tests. Why: two tests use the same values.
-    fn transmitter_parameters(rtp_stream: bool) -> GstTxParams {
-        GstTxParams {
+    fn transmitter_parameters(rtp_stream: bool) -> GstreamerTransmitParameters {
+        GstreamerTransmitParameters {
             label: "t".into(),
             group: Ipv4Addr::new(239, 69, 1, 101),
             port: 5004,
@@ -136,7 +136,7 @@ mod tests {
             frames: 48,
             payload_type: 96,
             ssrc: 7,
-            seq: 9,
+            sequence: 9,
             timestamp: 11,
             rtp_stream,
         }
