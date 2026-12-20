@@ -511,6 +511,55 @@ impl wbs_mxl::Locate for Home {
     }
 }
 
+/// The applications of the engine, as they declare themselves (plugin/src/shape.rs): the engine's own flows (the
+/// master bus, the POD-33 reference tones, the 8-channel generators, the TAP CARD) and the generators that have
+/// their own models.
+///
+/// Why: each application that makes MXL flows declares its name, model and domain (the SDP contract).
+static APP: wbs_plugin::shape::App = wbs_plugin::shape::App {
+    name: "MXL",
+    model: "POD-33",
+    domain: wbs_plugin::shape::Domain::Mxl,
+    flows: &["wbs-flow-master-stereo", "wbs-flow-ref-tone", "wbs-flow-8ch-", crate::tapcard::FLOW_ID],
+};
+static BIT_SPITTER: wbs_plugin::shape::App = wbs_plugin::shape::App {
+    name: "BIT SPITTER",
+    model: "M452S",
+    domain: wbs_plugin::shape::Domain::Mxl,
+    flows: &["wbs-flow-bit-spitter"],
+};
+static ARPEGGIO: wbs_plugin::shape::App = wbs_plugin::shape::App {
+    name: "ARPEGGIO",
+    model: "M452M",
+    domain: wbs_plugin::shape::Domain::Mxl,
+    flows: &[crate::arpeggio::FLOW_ID],
+};
+static BATCH: wbs_plugin::shape::App = wbs_plugin::shape::App {
+    name: "BIT FLOODING BATCH",
+    model: "M452F",
+    domain: wbs_plugin::shape::Domain::Mxl,
+    flows: &["wbs-flow-batch-"],
+};
+static SHEPARD_UP: wbs_plugin::shape::App = wbs_plugin::shape::App {
+    name: "SHEPARD UP",
+    model: "POD-33A",
+    domain: wbs_plugin::shape::Domain::Mxl,
+    flows: &["wbs-flow-shepard-up"],
+};
+static SHEPARD_DOWN: wbs_plugin::shape::App = wbs_plugin::shape::App {
+    name: "SHEPARD DOWN",
+    model: "POD-33D",
+    domain: wbs_plugin::shape::Domain::Mxl,
+    flows: &["wbs-flow-shepard-down"],
+};
+
+/// Declares the engine's applications. Why: plug() and the test call it.
+fn declare() {
+    for a in [&APP, &BIT_SPITTER, &ARPEGGIO, &BATCH, &SHEPARD_UP, &SHEPARD_DOWN] {
+        wbs_plugin::shape::declare(a);
+    }
+}
+
 /// Registers the MXL engine with the host: the home finder, the plugin, the `services::Mxl` service and the signal
 /// path.
 ///
@@ -520,6 +569,26 @@ pub fn plug() {
     wbs_plugin::register(&Mxl);
     services::provide_mxl(Box::new(Mxl));
     wbs_plugin::path::provide(hop);
+    declare();
+}
+
+#[cfg(test)]
+mod shape_tests {
+    use wbs_plugin::shape::{app_of, Domain};
+
+    /// The engine's flows are known by their applications, the longest prefix first.
+    #[test]
+    fn the_engine_declares_its_applications() {
+        super::declare();
+        let of = |f: &str| app_of(f).map(|a| (a.name, a.model, a.domain));
+        assert_eq!(of("wbs-flow-master-stereo"), Some(("MXL", "POD-33", Domain::Mxl)));
+        assert_eq!(of(&crate::reftones::flow_id(2)), Some(("MXL", "POD-33", Domain::Mxl)));
+        assert_eq!(of("wbs-tap-card"), Some(("MXL", "POD-33", Domain::Mxl)));
+        assert_eq!(of(&crate::spitters::flow_id(8)), Some(("BIT SPITTER", "M452S", Domain::Mxl)));
+        assert_eq!(of(crate::arpeggio::FLOW_ID), Some(("ARPEGGIO", "M452M", Domain::Mxl)));
+        assert_eq!(of("wbs-flow-batch-239-255"), Some(("BIT FLOODING BATCH", "M452F", Domain::Mxl)));
+        assert_eq!(of("wbs-flow-shepard-down"), Some(("SHEPARD DOWN", "POD-33D", Domain::Mxl)));
+    }
 }
 #[cfg(test)]
 mod lean_tests {
