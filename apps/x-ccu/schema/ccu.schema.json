@@ -25,7 +25,7 @@
   },
   "definitions": {
     "RcpState": {
-      "description": "One RCP. Why: CAM picks which camera its four modules paint.",
+      "description": "One RCP (Remote Control Panel). Why: CAM picks which camera its four modules paint.",
       "type": "object",
       "required": [
         "cam",
@@ -170,7 +170,7 @@
       }
     },
     "Link": {
-      "description": "Where a camera's paint goes: its VISCA address and / or its colour-corrector channel.\n\nWhy: issue #194: \"camera paint over its own protocol where it has one; else applied on the flow by mxl-color-corrector\". Empty = not linked.",
+      "description": "Where a camera's paint goes: its VISCA (Video System Control Architecture) address and / or its colour-corrector channel.\n\nWhy: issue #194: \"camera paint over its own protocol where it has one; else applied on the flow by mxl-color-corrector\". Empty = not linked.",
       "type": "object",
       "required": [
         "cc",
@@ -179,7 +179,7 @@
       ],
       "properties": {
         "visca": {
-          "description": "`host:port` of the camera's VISCA: port 52381 = VISCA over IP (Sony framing), any other port = raw VISCA on UDP.",
+          "description": "`host:port` of the camera's VISCA: port 52381 = VISCA over IP (Internet Protocol) (Sony framing), any other port = raw VISCA on UDP (User Datagram Protocol).",
           "type": "string"
         },
         "cc": {

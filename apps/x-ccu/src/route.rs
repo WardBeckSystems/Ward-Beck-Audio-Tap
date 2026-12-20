@@ -1,5 +1,5 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! Where each shading value goes: to the camera's head over VISCA, onto its flow through the mxl-color-corrector, or
+//! Where each shading value goes: to the camera's head over VISCA (Video System Control Architecture), onto its flow through the mxl-color-corrector, or
 //! nowhere yet (held in the Tap until a link can take it).
 //!
 //! Why: issue #194: "camera paint over its own protocol where it has one; else applied on the flow by
@@ -54,7 +54,7 @@ pub fn via(key: &str, link: &Link) -> Via {
 
 /// Every control key, numbers then switches. Why: a scene recall or a new link sends them all.
 pub fn all_keys() -> Vec<&'static str> {
-    CONTROLS.iter().map(|c| c.key).chain(SWITCHES.iter().map(|s| s.0)).collect()
+    CONTROLS.iter().map(|control| control.key).chain(SWITCHES.iter().map(|switch| switch.0)).collect()
 }
 
 /// What one change sends: the VISCA commands, in order, and the PATCH body of the corrector (None: nothing to it).
@@ -64,88 +64,88 @@ pub struct Plan {
     pub cc: Option<Value>,
 }
 
-/// Gives what to send for the controls `keys` of `paint` on `link`; `auto_wb` adds the one-push white balance.
+/// Gives what to send for the controls `keys` of `paint` on `link`; `auto_white_balance` adds the one-push white balance.
 ///
-/// Why: the API sends only what changed; a scene recall sends the whole paint. Pure, so the tests read the bytes and the
+/// Why: the API (Application Programming Interface) sends only what changed; a scene recall sends the whole paint. Pure, so the tests read the bytes and the
 /// body without a camera.
-pub fn plan(paint: &Paint, link: &Link, keys: &[&str], auto_wb: bool) -> Plan {
-    let mut p = Plan::default();
-    let mut ae = false;
-    let mut wb = false;
+pub fn plan(paint: &Paint, link: &Link, keys: &[&str], auto_white_balance: bool) -> Plan {
+    let mut plan_out = Plan::default();
+    let mut exposure_manual_sent = false;
+    let mut white_balance_manual_sent = false;
     let mut cc = Map::new();
-    let trim = |cc: &mut Map<String, Value>, group: &str, ch: &str, v: f64| {
-        let g = cc.entry(group.to_string()).or_insert_with(|| json!({}));
-        g[ch] = json!(v);
+    let trim = |cc: &mut Map<String, Value>, group: &str, channel: &str, value: f64| {
+        let group_entry = cc.entry(group.to_string()).or_insert_with(|| json!({}));
+        group_entry[channel] = json!(value);
     };
     for key in keys {
         match via(key, link) {
             Via::Visca => {
-                let v = paint.get(key).unwrap_or(0.0);
-                if matches!(*key, "iris" | "shutter_hz" | "m_gain") && !ae {
-                    ae = true;
-                    p.visca.push(visca::ae_manual());
+                let value = paint.get(key).unwrap_or(0.0);
+                if matches!(*key, "iris" | "shutter_hz" | "m_gain") && !exposure_manual_sent {
+                    exposure_manual_sent = true;
+                    plan_out.visca.push(visca::exposure_manual());
                 }
-                if matches!(*key, "r_gain" | "b_gain") && !wb {
-                    wb = true;
-                    p.visca.push(visca::wb_manual());
+                if matches!(*key, "r_gain" | "b_gain") && !white_balance_manual_sent {
+                    white_balance_manual_sent = true;
+                    plan_out.visca.push(visca::white_balance_manual());
                 }
-                p.visca.push(match *key {
-                    "iris" => visca::iris(v),
-                    "shutter_hz" => visca::shutter(v),
-                    "m_gain" => visca::gain(v),
-                    "r_gain" => visca::rb_gain(true, v),
-                    "b_gain" => visca::rb_gain(false, v),
-                    _ => visca::saturation(v),
+                plan_out.visca.push(match *key {
+                    "iris" => visca::iris(value),
+                    "shutter_hz" => visca::shutter(value),
+                    "m_gain" => visca::gain(value),
+                    "r_gain" => visca::red_blue_gain(true, value),
+                    "b_gain" => visca::red_blue_gain(false, value),
+                    _ => visca::saturation(value),
                 });
             }
             Via::Cc => {
-                let v = paint.get(key).unwrap_or(0.0);
+                let value = paint.get(key).unwrap_or(0.0);
                 match *key {
                     "m_gain" => {
-                        cc.insert("gain".into(), json!(100.0 + v));
+                        cc.insert("gain".into(), json!(100.0 + value));
                     }
                     "m_black" => {
-                        cc.insert("pedestal".into(), json!(v));
+                        cc.insert("pedestal".into(), json!(value));
                     }
                     "saturation" => {
-                        cc.insert("saturation".into(), json!(v));
+                        cc.insert("saturation".into(), json!(value));
                     }
                     "gamut_clip" => {
                         cc.insert("rgb_clip".into(), json!(paint.gamut_clip));
                     }
-                    k => {
-                        let (ch, group) = k.split_once('_').unwrap_or(("r", "gain"));
-                        trim(&mut cc, if group == "gain" { "white" } else { "black" }, ch, v);
+                    other_key => {
+                        let (channel, group) = other_key.split_once('_').unwrap_or(("r", "gain"));
+                        trim(&mut cc, if group == "gain" { "white" } else { "black" }, channel, value);
                     }
                 }
             }
             Via::Held => {}
         }
     }
-    if auto_wb && !link.visca.trim().is_empty() {
-        p.visca.extend(visca::auto_wb());
+    if auto_white_balance && !link.visca.trim().is_empty() {
+        plan_out.visca.extend(visca::auto_white_balance());
     }
     if !cc.is_empty() {
-        p.cc = Some(Value::Object(cc));
+        plan_out.cc = Some(Value::Object(cc));
     }
-    p
+    plan_out
 }
 
 /// Sends a plan to the camera and to the corrector. Gives the first error. Why: the API's background apply calls it.
 pub fn send(link: &Link, plan: &Plan) -> Result<(), String> {
-    let mut err = None;
+    let mut first_error = None;
     if !plan.visca.is_empty() {
-        if let Err(e) = visca::send(link.visca.trim(), &plan.visca) {
-            err = Some(e);
+        if let Err(error) = visca::send(link.visca.trim(), &plan.visca) {
+            first_error = Some(error);
         }
     }
     if let Some(body) = &plan.cc {
         let url = http::join(link.cc.trim(), &format!("/api/v1/channels/{}/controls", link.cc_channel.max(1)));
-        if let Err(e) = http::send("PATCH", &url, Some(body)) {
-            err.get_or_insert(format!("COLOUR CORRECTOR: {e}"));
+        if let Err(error) = http::send("PATCH", &url, Some(body)) {
+            first_error.get_or_insert(format!("COLOUR CORRECTOR: {error}"));
         }
     }
-    err.map_or(Ok(()), Err)
+    first_error.map_or(Ok(()), Err)
 }
 
 #[cfg(test)]
@@ -169,8 +169,8 @@ mod tests {
     #[test]
     fn corrector_body_maps_the_shading() {
         let link = Link { cc: "http://x".into(), cc_channel: 2, ..Link::default() };
-        let p = Paint { m_gain: 10.0, r_gain: 4.0, b_black: -2.0, gamut_clip: true, ..Paint::default() };
-        let plan = plan(&p, &link, &["m_gain", "r_gain", "b_black", "gamut_clip", "iris"], false);
+        let paint = Paint { master_gain: 10.0, red_gain: 4.0, blue_black: -2.0, gamut_clip: true, ..Paint::default() };
+        let plan = plan(&paint, &link, &["m_gain", "r_gain", "b_black", "gamut_clip", "iris"], false);
         assert!(plan.visca.is_empty());
         assert_eq!(plan.cc.unwrap(), json!({"gain": 110.0, "white": {"r": 4.0}, "black": {"b": -2.0}, "rgb_clip": true}));
     }
@@ -180,10 +180,10 @@ mod tests {
     fn visca_plan_puts_the_modes_first() {
         let link = Link { visca: "cam:1259".into(), ..Link::default() };
         let plan = plan(&Paint::default(), &link, &["iris", "m_gain", "r_gain"], true);
-        assert_eq!(plan.visca[0], visca::ae_manual());
+        assert_eq!(plan.visca[0], visca::exposure_manual());
         assert_eq!(plan.visca[1][3], 0x4B);
         assert_eq!(plan.visca[2][3], 0x4C);
-        assert_eq!(plan.visca[3], visca::wb_manual());
+        assert_eq!(plan.visca[3], visca::white_balance_manual());
         assert_eq!(plan.visca.last().unwrap()[3], 0x10);
         assert!(plan.cc.is_none());
     }

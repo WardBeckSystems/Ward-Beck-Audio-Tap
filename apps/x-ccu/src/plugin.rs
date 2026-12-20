@@ -1,5 +1,5 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The CCU's plugin for the Tap host: the route /api/ccu, the cameras as devices, and every control as a parameter.
+//! The CCU's (Camera Control Unit) plugin for the Tap host: the route /api/ccu, the cameras as devices, and every control as a parameter.
 //!
 //! Why a separate file: the connection to the host is one job, apart from the CCU (lib.rs). The host calls `plug`.
 
@@ -26,7 +26,7 @@ impl Plugin for CcuPlugin {
     }
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         (path == "/api/ccu").then(|| {
-            serde_json::from_str::<serde_json::Value>(body).map_err(|e| e.to_string()).and_then(|v| crate::post(&v)).map(|v| json_reply(&v))
+            serde_json::from_str::<serde_json::Value>(body).map_err(|error| error.to_string()).and_then(|body_value| crate::post(&body_value)).map(|body_value| json_reply(&body_value))
         })
     }
 }
@@ -37,46 +37,46 @@ pub fn plug() {
     wbs_plugin::params::declare(params());
 }
 
-/// Gives every control as a parameter: per camera each number and switch, AUTO WB, SCENE 1-4 STORE / RECALL; per RCP
+/// Gives every control as a parameter: per camera each number and switch, AUTO WB, SCENE 1-4 STORE / RECALL; per RCP (Remote Control Panel)
 /// its CAM. Paths `ccu/<cam>/<key>`, `ccu/rcp/<a|b>/cam`.
 ///
-/// Why: issue #185: each control an IS-12 parameter (and so an IS-07 tally, a LOGIC block, an API card row).
+/// Why: issue #185: each control an IS-12 parameter (and so an IS-07 tally, a LOGIC block, an API (Application Programming Interface) card row).
 pub fn params() -> Vec<Param> {
-    let mut v = Vec::new();
-    for n in 1..=CAMS {
-        let i = n - 1;
-        for c in CONTROLS {
-            v.push(
-                Param::number("ccu", format!("ccu/{n}/{}", c.key), format!("CCU CAM {n} · {}", c.label), c.min, c.max, c.unit, c.step)
-                    .read("/api/ccu", format!("/cams/{i}/paint/{}", c.key))
-                    .write("/api/ccu", format!(r#"{{"cam": {n}, "set": {{"{}": $v}}}}"#, c.key)),
+    let mut parameters = Vec::new();
+    for camera in 1..=CAMS {
+        let index = camera - 1;
+        for control in CONTROLS {
+            parameters.push(
+                Param::number("ccu", format!("ccu/{camera}/{}", control.key), format!("CCU CAM {camera} · {}", control.label), control.minimum, control.maximum, control.unit, control.step)
+                    .read("/api/ccu", format!("/cams/{index}/paint/{}", control.key))
+                    .write("/api/ccu", format!(r#"{{"cam": {camera}, "set": {{"{}": $v}}}}"#, control.key)),
             );
         }
-        for (k, label) in SWITCHES {
-            v.push(
-                Param::boolean("ccu", format!("ccu/{n}/{k}"), format!("CCU CAM {n} · {label}"))
-                    .read("/api/ccu", format!("/cams/{i}/paint/{k}"))
-                    .write("/api/ccu", format!(r#"{{"cam": {n}, "set": {{"{k}": $v}}}}"#)),
+        for (key, label) in SWITCHES {
+            parameters.push(
+                Param::boolean("ccu", format!("ccu/{camera}/{key}"), format!("CCU CAM {camera} · {label}"))
+                    .read("/api/ccu", format!("/cams/{index}/paint/{key}"))
+                    .write("/api/ccu", format!(r#"{{"cam": {camera}, "set": {{"{key}": $v}}}}"#)),
             );
         }
-        v.push(Param::action("ccu", format!("ccu/{n}/auto_wb"), format!("CCU CAM {n} · AUTO WB")).write("/api/ccu", format!(r#"{{"cam": {n}, "auto_wb": true}}"#)));
-        for s in 1..=SCENES {
-            v.push(Param::action("ccu", format!("ccu/{n}/scene/{s}/recall"), format!("CCU CAM {n} · SCENE {s}")).write("/api/ccu", format!(r#"{{"cam": {n}, "scene": {s}}}"#)));
-            v.push(
-                Param::action("ccu", format!("ccu/{n}/scene/{s}/store"), format!("CCU CAM {n} · SCENE {s} STORE"))
-                    .write("/api/ccu", format!(r#"{{"cam": {n}, "scene": {s}, "store": true}}"#)),
+        parameters.push(Param::action("ccu", format!("ccu/{camera}/auto_wb"), format!("CCU CAM {camera} · AUTO WB")).write("/api/ccu", format!(r#"{{"cam": {camera}, "auto_wb": true}}"#)));
+        for scene in 1..=SCENES {
+            parameters.push(Param::action("ccu", format!("ccu/{camera}/scene/{scene}/recall"), format!("CCU CAM {camera} · SCENE {scene}")).write("/api/ccu", format!(r#"{{"cam": {camera}, "scene": {scene}}}"#)));
+            parameters.push(
+                Param::action("ccu", format!("ccu/{camera}/scene/{scene}/store"), format!("CCU CAM {camera} · SCENE {scene} STORE"))
+                    .write("/api/ccu", format!(r#"{{"cam": {camera}, "scene": {scene}, "store": true}}"#)),
             );
         }
-        v.push(Param::text("ccu", format!("ccu/{n}/name"), format!("CCU CAM {n} · NAME")).read("/api/ccu", format!("/cams/{i}/name")).write("/api/ccu", format!(r#"{{"cam": {n}, "name": $v}}"#)));
+        parameters.push(Param::text("ccu", format!("ccu/{camera}/name"), format!("CCU CAM {camera} · NAME")).read("/api/ccu", format!("/cams/{index}/name")).write("/api/ccu", format!(r#"{{"cam": {camera}, "name": $v}}"#)));
     }
-    for (i, r) in RCPS.iter().enumerate() {
-        v.push(
-            Param::number("ccu", format!("ccu/rcp/{}/cam", r.to_lowercase()), format!("CCU RCP {r} · CAM"), 1.0, CAMS as f64, "", 1.0)
-                .read("/api/ccu", format!("/rcps/{i}/cam"))
-                .write("/api/ccu", format!(r#"{{"rcp": "{r}", "pick": $v}}"#)),
+    for (index, panel) in RCPS.iter().enumerate() {
+        parameters.push(
+            Param::number("ccu", format!("ccu/rcp/{}/cam", panel.to_lowercase()), format!("CCU RCP {panel} · CAM"), 1.0, CAMS as f64, "", 1.0)
+                .read("/api/ccu", format!("/rcps/{index}/cam"))
+                .write("/api/ccu", format!(r#"{{"rcp": "{panel}", "pick": $v}}"#)),
         );
     }
-    v
+    parameters
 }
 
 #[cfg(test)]
@@ -86,19 +86,19 @@ mod tests {
     /// Every parameter's read pointer finds a value, and every write template makes a body that parses.
     #[test]
     fn every_parameter_reads_and_writes() {
-        let st = serde_json::to_value(crate::engine::Engine::new(Default::default()).reply()).unwrap();
-        for p in params() {
-            if let Some((_, ptr)) = &p.get {
-                assert!(st.pointer(ptr).is_some(), "{} reads nothing at {ptr}", p.path);
+        let state = serde_json::to_value(crate::engine::Engine::new(Default::default()).reply()).unwrap();
+        for parameter in params() {
+            if let Some((_, pointer)) = &parameter.get {
+                assert!(state.pointer(pointer).is_some(), "{} reads nothing at {pointer}", parameter.path);
             }
-            let sample = match &p.kind {
+            let sample = match &parameter.kind {
                 wbs_plugin::params::Kind::Number { min, .. } => serde_json::json!(min),
                 wbs_plugin::params::Kind::Bool => serde_json::json!(true),
                 wbs_plugin::params::Kind::Text => serde_json::json!("WIDE"),
                 _ => serde_json::Value::Null,
             };
-            let (_, body) = p.body(&sample).unwrap();
-            crate::types::parse(&body).unwrap_or_else(|e| panic!("{}: {e}", p.path));
+            let (_, body) = parameter.body(&sample).unwrap();
+            crate::types::parse(&body).unwrap_or_else(|error| panic!("{}: {error}", parameter.path));
         }
         assert_eq!(params().len(), CAMS * (CONTROLS.len() + SWITCHES.len() + 2 + 2 * SCENES) + RCPS.len());
     }
@@ -108,6 +108,6 @@ mod tests {
     fn routes() {
         assert!(CcuPlugin.get("/api/ccu", "").is_some());
         assert!(CcuPlugin.get(&format!("{}x", "/api/ccu"), "").is_none());
-        assert_eq!(CcuPlugin.endpoints().iter().map(|e| e.path.as_str()).collect::<Vec<_>>(), ["/api/ccu"]);
+        assert_eq!(CcuPlugin.endpoints().iter().map(|endpoint| endpoint.path.as_str()).collect::<Vec<_>>(), ["/api/ccu"]);
     }
 }

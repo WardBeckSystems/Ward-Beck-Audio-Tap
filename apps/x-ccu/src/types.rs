@@ -19,7 +19,7 @@ pub struct CcuState {
     pub cams: Vec<CamState>,
 }
 
-/// One RCP. Why: CAM picks which camera its four modules paint.
+/// One RCP (Remote Control Panel). Why: CAM picks which camera its four modules paint.
 #[derive(Serialize, JsonSchema, Clone, Debug, PartialEq)]
 pub struct RcpState {
     /// "A" or "B"
@@ -32,7 +32,8 @@ pub struct RcpState {
 #[derive(Serialize, JsonSchema, Clone, Debug, PartialEq)]
 pub struct CamState {
     /// 1-8
-    pub n: u32,
+    #[serde(rename = "n")]
+    pub number: u32,
     /// The yellow user label ("" = CAM n).
     pub name: String,
     pub paint: Paint,
@@ -52,25 +53,34 @@ pub struct PaintSet {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub iris: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub m_black: Option<f64>,
+    #[serde(rename = "m_black")]
+    pub master_black: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub m_gain: Option<f64>,
+    #[serde(rename = "m_gain")]
+    pub master_gain: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gamma: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub shutter_hz: Option<f64>,
+    #[serde(rename = "shutter_hz")]
+    pub shutter_hertz: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub r_gain: Option<f64>,
+    #[serde(rename = "r_gain")]
+    pub red_gain: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub g_gain: Option<f64>,
+    #[serde(rename = "g_gain")]
+    pub green_gain: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub b_gain: Option<f64>,
+    #[serde(rename = "b_gain")]
+    pub blue_gain: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub r_black: Option<f64>,
+    #[serde(rename = "r_black")]
+    pub red_black: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub g_black: Option<f64>,
+    #[serde(rename = "g_black")]
+    pub green_black: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub b_black: Option<f64>,
+    #[serde(rename = "b_black")]
+    pub blue_black: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub saturation: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -82,13 +92,13 @@ pub struct PaintSet {
 impl PaintSet {
     /// Gives the (key, number) and (key, switch) pairs that were sent. Why: `apply` sets them one by one.
     pub fn pairs(&self) -> (Vec<(&'static str, f64)>, Vec<(&'static str, bool)>) {
-        let n = [
-            ("iris", self.iris), ("m_black", self.m_black), ("m_gain", self.m_gain), ("gamma", self.gamma),
-            ("shutter_hz", self.shutter_hz), ("r_gain", self.r_gain), ("g_gain", self.g_gain), ("b_gain", self.b_gain),
-            ("r_black", self.r_black), ("g_black", self.g_black), ("b_black", self.b_black), ("saturation", self.saturation),
+        let numbers = [
+            ("iris", self.iris), ("m_black", self.master_black), ("m_gain", self.master_gain), ("gamma", self.gamma),
+            ("shutter_hz", self.shutter_hertz), ("r_gain", self.red_gain), ("g_gain", self.green_gain), ("b_gain", self.blue_gain),
+            ("r_black", self.red_black), ("g_black", self.green_black), ("b_black", self.blue_black), ("saturation", self.saturation),
         ];
-        let s = [("bars", self.bars), ("gamut_clip", self.gamut_clip)];
-        (n.into_iter().filter_map(|(k, v)| v.map(|v| (k, v))).collect(), s.into_iter().filter_map(|(k, v)| v.map(|v| (k, v))).collect())
+        let switches = [("bars", self.bars), ("gamut_clip", self.gamut_clip)];
+        (numbers.into_iter().filter_map(|(key, value)| value.map(|value| (key, value))).collect(), switches.into_iter().filter_map(|(key, value)| value.map(|value| (key, value))).collect())
     }
 }
 
@@ -121,7 +131,8 @@ pub struct CcuPost {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub set: Option<PaintSet>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub auto_wb: Option<bool>,
+    #[serde(rename = "auto_wb")]
+    pub auto_white_balance: Option<bool>,
     /// SCENE 1-4: recall, or store with `store: true`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scene: Option<u32>,
@@ -144,36 +155,36 @@ pub struct CcuPost {
 /// Reads a POST body whole, before anything changes. Errors: the field that is wrong.
 ///
 /// Why: a bad key leaves the state as it was; an unknown key is an error, not a silent no-op.
-pub fn parse(v: &serde_json::Value) -> Result<CcuPost, String> {
-    let b: CcuPost = serde_json::from_value(v.clone()).map_err(|e| e.to_string())?;
-    let needs_cam = b.set.is_some() || b.auto_wb.is_some() || b.scene.is_some() || b.name.is_some() || b.link.is_some() || b.resend.is_some();
-    match b.cam {
-        Some(c) if !(1..=crate::model::CAMS as u32).contains(&c) => return Err(format!("cam: {c} is not 1-8")),
+pub fn parse(body_value: &serde_json::Value) -> Result<CcuPost, String> {
+    let body: CcuPost = serde_json::from_value(body_value.clone()).map_err(|error| error.to_string())?;
+    let needs_cam = body.set.is_some() || body.auto_white_balance.is_some() || body.scene.is_some() || body.name.is_some() || body.link.is_some() || body.resend.is_some();
+    match body.cam {
+        Some(camera) if !(1..=crate::model::CAMS as u32).contains(&camera) => return Err(format!("cam: {camera} is not 1-8")),
         None if needs_cam => return Err("cam: 1-8".into()),
         _ => {}
     }
-    if let Some(s) = b.scene {
-        if !(1..=crate::model::SCENES as u32).contains(&s) {
-            return Err(format!("scene: {s} is not 1-4"));
+    if let Some(scene) = body.scene {
+        if !(1..=crate::model::SCENES as u32).contains(&scene) {
+            return Err(format!("scene: {scene} is not 1-4"));
         }
     }
-    if b.rcp.is_some() != b.pick.is_some() {
+    if body.rcp.is_some() != body.pick.is_some() {
         return Err("rcp and pick go together".into());
     }
-    if let Some(r) = &b.rcp {
-        if !crate::model::RCPS.contains(&r.to_uppercase().as_str()) {
-            return Err(format!("rcp: {r} is not A | B"));
+    if let Some(panel) = &body.rcp {
+        if !crate::model::RCPS.contains(&panel.to_uppercase().as_str()) {
+            return Err(format!("rcp: {panel} is not A | B"));
         }
     }
-    if let Some(p) = b.pick {
-        if !(1..=crate::model::CAMS as u32).contains(&p) {
-            return Err(format!("pick: {p} is not 1-8"));
+    if let Some(pick) = body.pick {
+        if !(1..=crate::model::CAMS as u32).contains(&pick) {
+            return Err(format!("pick: {pick} is not 1-8"));
         }
     }
-    if let Some(ch) = b.link.as_ref().and_then(|l| l.cc_channel) {
-        if !(1..=16).contains(&ch) {
-            return Err(format!("cc_channel: {ch} is not 1-16"));
+    if let Some(channel) = body.link.as_ref().and_then(|link| link.cc_channel) {
+        if !(1..=16).contains(&channel) {
+            return Err(format!("cc_channel: {channel} is not 1-16"));
         }
     }
-    Ok(b)
+    Ok(body)
 }
