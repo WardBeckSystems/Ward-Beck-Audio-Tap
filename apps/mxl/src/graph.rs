@@ -251,13 +251,19 @@ fn generator_off(flow: &str) -> bool {
 /// Why: the graph, the SDP i= lines and the pages show where each flow comes from.
 /// Each generator is an origin of its own (`generator: <name>`), so its flow has an edge back to an origin.
 pub(crate) fn hop(flow: &str) -> Option<Hop> {
+    hop_of(engine(), flow)
+}
+
+/// Gives the hop of `flow` from the state of engine `e` (`hop` with the engine of the process).
+/// Why: a test drives an engine of its own (its source) and reads the path that follows it (host/tests/sdp_paths.rs).
+fn hop_of(e: &crate::MxlEngine, flow: &str) -> Option<Hop> {
     let gen = |name: &str, what: String| {
         let h = Hop::new().origin(format!("generator: {name}")).step(format!("Generated on the MXL clock (PTP / TAI): {what}"));
         Some(if generator_off(flow) { h.idle() } else { h })
     };
     match flow {
         "wbs-flow-master-stereo" => {
-            let src = engine().active_source();
+            let src = e.active_source();
             let ch = if crate::source_channels(&src) == 6 { "5.1 whole (L R C LFE Ls Rs)" } else { "stereo, onto L / R" };
             Some(Hop::new().origin(format!("PipeWire source {src}")).step(format!("Edge bridge (parec): captured 48 kHz 16-bit, {ch}, into the Master Bus")))
         }
@@ -288,6 +294,30 @@ mod tests {
     /// Makes a flow of the rings reply.
     fn flow(id: &str) -> Value {
         json!({"flow_id": id, "label": id, "channel_count": 2, "write_seq": 1, "channels": [{"peak_db": -20.0, "rms_db": -23.0}]})
+    }
+
+    /// The path of the Master Bus follows its source (the SDP contract, host/tests/sdp_paths.rs): the PipeWire source
+    /// set on the engine is the origin of wbs-flow-master-stereo, and another source set changes the hop. An engine
+    /// of its own in a scratch folder (no bridge runs, the live flows are not touched). Why: the SDP and NMOS print
+    /// this path.
+    #[test]
+    fn the_path_follows_its_source() {
+        use wbs_plugin::path::Input;
+        let e = crate::MxlEngine::with_base("domain-path-test", &crate::tests::scratch("path-follows"));
+        let master = "wbs-flow-master-stereo";
+        e.set_source("wbs_test_a.monitor");
+        let a = hop_of(&e, master).expect("the engine makes the Master Bus");
+        assert_eq!(a.inputs, vec![Input::Origin("PipeWire source wbs_test_a.monitor".into())]);
+        assert!(a.steps[0].starts_with("Edge bridge (parec)"), "{a:?}");
+
+        e.set_source("wbs_test_b.monitor");
+        let b = hop_of(&e, master).unwrap();
+        assert_eq!(b.inputs, vec![Input::Origin("PipeWire source wbs_test_b.monitor".into())]);
+        assert_ne!(b, a, "the hop must change when the source changes");
+
+        e.set_source("wbs_test_a.monitor");
+        assert_eq!(hop_of(&e, master), Some(a), "the source set back gives the path back");
+        assert!(hop_of(&e, "wbs-not-the-engines").is_none());
     }
 
     /// The ratchet of XTM #25: each generator flow of the engine has an origin, so none is an island.
