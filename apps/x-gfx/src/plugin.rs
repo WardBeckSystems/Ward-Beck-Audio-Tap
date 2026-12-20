@@ -1,6 +1,6 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! The plugin of the GRAPHICS bucket for the Tap host: the routes, the three devices and the parameters (each control
-//! of the X770, X771 and X772 one IS-12 property, IS-07 tally, LOGIC block and API card line).
+//! of the X770, X771 and X772 one IS-12 property, IS-07 tally, LOGIC block and API (Application Programming Interface) card line).
 //!
 //! Why a separate file: the connection to the host is one job, apart from the bucket (lib.rs). The host calls `plug`.
 
@@ -14,9 +14,9 @@ const CLOCK_HTML: &str = include_str!("../pages/clock.html");
 const PROMPTER_HTML: &str = include_str!("../pages/prompter.html");
 
 /// The GRAPHICS plugin. Why: the host finds the routes, the devices and the start through the `Plugin` trait.
-struct GfxPlugin;
+struct GraphicsPlugin;
 
-impl Plugin for GfxPlugin {
+impl Plugin for GraphicsPlugin {
     wbs_plugin::endpoints!();
     fn name(&self) -> &'static str {
         "gfx"
@@ -32,7 +32,7 @@ impl Plugin for GfxPlugin {
             "/api/gfx" => Some(Ok(json_reply(&crate::status()))),
             "/api/gfx/script" => Some(Ok(json_reply(&crate::script()))),
             // the graphic pages: a prefix, so the IS-12 catalogue does not list them as values
-            p if p.starts_with("/api/gfx/page/") => match &p["/api/gfx/page/".len()..] {
+            path_value if path_value.starts_with("/api/gfx/page/") => match &path_value["/api/gfx/page/".len()..] {
                 "clock" => Some(Ok(Reply::Html(CLOCK_HTML))),
                 "prompter" => Some(Ok(Reply::Html(PROMPTER_HTML))),
                 _ => Some(Ok(Reply::Empty(404))),
@@ -41,48 +41,48 @@ impl Plugin for GfxPlugin {
         }
     }
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
-        (path == "/api/gfx").then(|| loads_obj(body).and_then(|d| crate::post(&d)).map(|v| json_reply(&v)))
+        (path == "/api/gfx").then(|| loads_obj(body).and_then(|fields| crate::post(&fields)).map(|answer| json_reply(&answer)))
     }
 }
 
 /// Registers the plugin and its parameters with the host. Why: the Tap calls this once at the start.
 pub fn plug() {
-    wbs_plugin::register(&GfxPlugin);
+    wbs_plugin::register(&GraphicsPlugin);
     wbs_plugin::params::declare(params());
 }
 
 /// Gives every control of the three modules as a parameter. Why: IS-12, IS-07, the API card and LOGIC drive them.
 pub fn params() -> Vec<Param> {
-    use crate::model::{FACES, LAYERS, SPEED_MAX, STYLES, ZONES};
-    const M: &str = "gfx";
-    const P: &str = "/api/gfx";
-    let act = |path: &str, label: &str, body: &str| Param::action(M, path, label).write(P, body);
+    use crate::model::{FACES, LAYERS, SPEED_MAXIMUM, STYLES, ZONES};
+    const MODULE: &str = "gfx";
+    const API_PATH: &str = "/api/gfx";
+    let act = |path: &str, label: &str, body: &str| Param::action(MODULE, path, label).write(API_PATH, body);
     vec![
         // X770 CG
-        Param::number(M, "gfx/cg/layer", "X770 CG · LAYER", 1.0, LAYERS as f64, "", 1.0).read(P, "/cg/layer").write(P, r#"{"cg": {"layer": $v}}"#),
-        Param::text(M, "gfx/cg/template", "X770 CG · TEMPLATE").read(P, "/cg/template").write(P, r#"{"cg": {"template": $v}}"#),
-        Param::text(M, "gfx/cg/field", "X770 CG · FIELD").read(P, "/cg/field").write(P, r#"{"cg": {"field": $v}}"#),
-        Param::text(M, "gfx/cg/value", "X770 CG · FIELD TEXT").read(P, "/cg/value").write(P, r#"{"cg": {"value": $v}}"#),
+        Param::number(MODULE, "gfx/cg/layer", "X770 CG · LAYER", 1.0, LAYERS as f64, "", 1.0).read(API_PATH, "/cg/layer").write(API_PATH, r#"{"cg": {"layer": $v}}"#),
+        Param::text(MODULE, "gfx/cg/template", "X770 CG · TEMPLATE").read(API_PATH, "/cg/template").write(API_PATH, r#"{"cg": {"template": $v}}"#),
+        Param::text(MODULE, "gfx/cg/field", "X770 CG · FIELD").read(API_PATH, "/cg/field").write(API_PATH, r#"{"cg": {"field": $v}}"#),
+        Param::text(MODULE, "gfx/cg/value", "X770 CG · FIELD TEXT").read(API_PATH, "/cg/value").write(API_PATH, r#"{"cg": {"value": $v}}"#),
         act("gfx/cg/take", "X770 CG · TAKE", r#"{"cg": {"take": true}}"#).on_air(),
         act("gfx/cg/next", "X770 CG · NEXT", r#"{"cg": {"next": true}}"#).on_air(),
         act("gfx/cg/clear", "X770 CG · CLEAR", r#"{"cg": {"clear": true}}"#).on_air(),
-        Param::boolean(M, "gfx/cg/on_air", "X770 CG · ON AIR").read(P, "/cg/on_air"),
-        // X771 CLOCK / TIMER GFX
-        Param::options(M, "gfx/clock/face", "X771 CLOCK GFX · FACE", FACES).read(P, "/clock/face").write(P, r#"{"clock": {"face": $v}}"#),
-        Param::options(M, "gfx/clock/zone", "X771 CLOCK GFX · ZONE", ZONES).read(P, "/clock/zone").write(P, r#"{"clock": {"zone": $v}}"#),
-        Param::options(M, "gfx/clock/style", "X771 CLOCK GFX · STYLE", STYLES).read(P, "/clock/style").write(P, r#"{"clock": {"style": $v}}"#),
+        Param::boolean(MODULE, "gfx/cg/on_air", "X770 CG · ON AIR").read(API_PATH, "/cg/on_air"),
+        // X771 CLOCK / TIMER GRAPHICS
+        Param::options(MODULE, "gfx/clock/face", "X771 CLOCK GFX · FACE", FACES).read(API_PATH, "/clock/face").write(API_PATH, r#"{"clock": {"face": $v}}"#),
+        Param::options(MODULE, "gfx/clock/zone", "X771 CLOCK GFX · ZONE", ZONES).read(API_PATH, "/clock/zone").write(API_PATH, r#"{"clock": {"zone": $v}}"#),
+        Param::options(MODULE, "gfx/clock/style", "X771 CLOCK GFX · STYLE", STYLES).read(API_PATH, "/clock/style").write(API_PATH, r#"{"clock": {"style": $v}}"#),
         act("gfx/clock/page", "X771 CLOCK GFX · PAGE", r#"{"clock": {"page": true}}"#).on_air(),
-        Param::boolean(M, "gfx/clock/shows_page", "X771 CLOCK GFX · PAGE LAMP").read(P, "/clock/shows_page"),
+        Param::boolean(MODULE, "gfx/clock/shows_page", "X771 CLOCK GFX · PAGE LAMP").read(API_PATH, "/clock/shows_page"),
         // X772 PROMPTER
-        Param::number(M, "gfx/prompter/speed", "X772 PROMPTER · SPEED", 0.0, SPEED_MAX, "px/s", 5.0).read(P, "/prompter/speed").write(P, r#"{"prompter": {"speed": $v}}"#),
-        Param::number(M, "gfx/prompter/size", "X772 PROMPTER · SIZE", 24.0, 120.0, "px", 1.0).read(P, "/prompter/size").write(P, r#"{"prompter": {"size": $v}}"#),
-        Param::boolean(M, "gfx/prompter/playing", "X772 PROMPTER · PLAY").read(P, "/prompter/playing").write(P, r#"{"prompter": {"play": $v}}"#),
-        Param::boolean(M, "gfx/prompter/mirror", "X772 PROMPTER · MIRROR").read(P, "/prompter/mirror").write(P, r#"{"prompter": {"mirror": $v}}"#),
-        Param::boolean(M, "gfx/prompter/uppercase", "X772 PROMPTER · UPPERCASE").read(P, "/prompter/uppercase").write(P, r#"{"prompter": {"uppercase": $v}}"#),
-        Param::text(M, "gfx/prompter/script", "X772 PROMPTER · SCRIPT").read(P, "/prompter/script").write(P, r#"{"prompter": {"script": $v}}"#),
+        Param::number(MODULE, "gfx/prompter/speed", "X772 PROMPTER · SPEED", 0.0, SPEED_MAXIMUM, "px/s", 5.0).read(API_PATH, "/prompter/speed").write(API_PATH, r#"{"prompter": {"speed": $v}}"#),
+        Param::number(MODULE, "gfx/prompter/size", "X772 PROMPTER · SIZE", 24.0, 120.0, "px", 1.0).read(API_PATH, "/prompter/size").write(API_PATH, r#"{"prompter": {"size": $v}}"#),
+        Param::boolean(MODULE, "gfx/prompter/playing", "X772 PROMPTER · PLAY").read(API_PATH, "/prompter/playing").write(API_PATH, r#"{"prompter": {"play": $v}}"#),
+        Param::boolean(MODULE, "gfx/prompter/mirror", "X772 PROMPTER · MIRROR").read(API_PATH, "/prompter/mirror").write(API_PATH, r#"{"prompter": {"mirror": $v}}"#),
+        Param::boolean(MODULE, "gfx/prompter/uppercase", "X772 PROMPTER · UPPERCASE").read(API_PATH, "/prompter/uppercase").write(API_PATH, r#"{"prompter": {"uppercase": $v}}"#),
+        Param::text(MODULE, "gfx/prompter/script", "X772 PROMPTER · SCRIPT").read(API_PATH, "/prompter/script").write(API_PATH, r#"{"prompter": {"script": $v}}"#),
         act("gfx/prompter/home", "X772 PROMPTER · HOME", r#"{"prompter": {"home": true}}"#),
         act("gfx/prompter/page", "X772 PROMPTER · PAGE", r#"{"prompter": {"page": true}}"#).on_air(),
-        Param::number(M, "gfx/prompter/line", "X772 PROMPTER · LINE", 0.0, 1e6, "", 1.0).read(P, "/prompter/line"),
+        Param::number(MODULE, "gfx/prompter/line", "X772 PROMPTER · LINE", 0.0, 1e6, "", 1.0).read(API_PATH, "/prompter/line"),
     ]
 }
 
@@ -93,10 +93,10 @@ mod tests {
     /// Checks that each parameter's read pointer finds a value in GET.
     #[test]
     fn every_parameter_reads_a_value() {
-        let st = crate::status();
-        for p in super::params() {
-            if let Some((_, ptr)) = p.get.as_ref() {
-                assert!(st.pointer(ptr).is_some(), "{} reads nothing at {ptr}", p.path);
+        let state = crate::status();
+        for parameter in super::params() {
+            if let Some((_, pointer)) = parameter.get.as_ref() {
+                assert!(state.pointer(pointer).is_some(), "{} reads nothing at {pointer}", parameter.path);
             }
         }
     }
@@ -105,17 +105,17 @@ mod tests {
     #[test]
     fn every_template_is_a_body() {
         use serde_json::json;
-        for p in super::params() {
-            let v = match &p.kind {
-                wbs_plugin::params::Kind::Enum(o) => json!(o[0]),
+        for parameter in super::params() {
+            let sample = match &parameter.kind {
+                wbs_plugin::params::Kind::Enum(options) => json!(options[0]),
                 wbs_plugin::params::Kind::Number { min, .. } => json!(min),
                 wbs_plugin::params::Kind::Bool => json!(false),
                 _ => json!("X"),
             };
-            if p.set.is_some() {
-                let (path, body) = p.body(&v).unwrap_or_else(|e| panic!("{}: {e}", p.path));
+            if parameter.set.is_some() {
+                let (path, body) = parameter.body(&sample).unwrap_or_else(|error| panic!("{}: {error}", parameter.path));
                 assert_eq!(path, "/api/gfx");
-                assert!(body.is_object(), "{}", p.path);
+                assert!(body.is_object(), "{}", parameter.path);
             }
         }
     }
@@ -123,14 +123,14 @@ mod tests {
     /// Checks the routes: the state, the script, both pages, and nothing else.
     #[test]
     fn routes_answer() {
-        let pl = super::GfxPlugin;
-        assert!(matches!(pl.get("/api/gfx", ""), Some(Ok(_))));
-        assert!(matches!(pl.get("/api/gfx/script", ""), Some(Ok(_))));
-        assert!(matches!(pl.get("/api/gfx/page/clock", ""), Some(Ok(wbs_plugin::Reply::Html(h))) if h.contains("WBS CLOCK GFX")));
-        assert!(matches!(pl.get("/api/gfx/page/prompter", ""), Some(Ok(wbs_plugin::Reply::Html(h))) if h.contains("WBS PROMPTER")));
-        assert!(matches!(pl.get("/api/gfx/page/x", ""), Some(Ok(wbs_plugin::Reply::Empty(404)))));
-        assert!(pl.get("/api/other", "").is_none());
-        let ids: Vec<String> = pl.devices().into_iter().map(|d| d.id).collect();
+        let plugin = super::GraphicsPlugin;
+        assert!(matches!(plugin.get("/api/gfx", ""), Some(Ok(_))));
+        assert!(matches!(plugin.get("/api/gfx/script", ""), Some(Ok(_))));
+        assert!(matches!(plugin.get("/api/gfx/page/clock", ""), Some(Ok(wbs_plugin::Reply::Html(html))) if html.contains("WBS CLOCK GFX")));
+        assert!(matches!(plugin.get("/api/gfx/page/prompter", ""), Some(Ok(wbs_plugin::Reply::Html(html))) if html.contains("WBS PROMPTER")));
+        assert!(matches!(plugin.get("/api/gfx/page/x", ""), Some(Ok(wbs_plugin::Reply::Empty(404)))));
+        assert!(plugin.get("/api/other", "").is_none());
+        let ids: Vec<String> = plugin.devices().into_iter().map(|device| device.id).collect();
         assert_eq!(ids, ["cg", "clock", "prompter"]);
     }
 }
