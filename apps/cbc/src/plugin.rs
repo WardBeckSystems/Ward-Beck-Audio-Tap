@@ -1,6 +1,6 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The plugin that connects the CBC test set to the Tap host: the proxy routes, the page (/CBC), the endpoint index
-//! (/api/cbc), and the CBC service (the state and the HTTP helpers).
+//! The plugin that connects the CBC (Canadian Broadcasting Corporation) test set to the Tap host: the proxy routes, the page (/CBC), the endpoint index
+//! (/api/cbc), and the CBC service (the state and the HTTP (HyperText Transfer Protocol) helpers).
 //!
 //! Why a separate file: the host contract (wbs_plugin) and the routes are one job, apart from the generator state and
 //! the HTTP client. The host calls `plug` when it starts.
@@ -15,7 +15,7 @@ use crate::{cbc_default_domain, cbc_request, poll_cbc_generator, post_raw};
 /// The CBC test set as a host plugin. Why: the host registers one value for each plugin.
 struct Cbc;
 
-/// Sends a POST to the CBC generator and polls it again. Gives 200 and the body, or 500 {"error": str(e)}.
+/// Sends a POST to the CBC generator and polls it again. Gives 200 and the body, or 500 {"error": the error text}.
 /// Why: the pattern and level routes use it.
 fn cbc_post_reply(url: &str, payload: &Value) -> Reply {
     match post_raw(url, py::dumps(payload).as_bytes(), 2.0) {
@@ -23,7 +23,7 @@ fn cbc_post_reply(url: &str, payload: &Value) -> Reply {
             poll_cbc_generator();
             Reply::Json(200, body)
         }
-        Err(e) => Reply::Json(500, py::dumps(&json!({"error": e})).into_bytes()),
+        Err(error) => Reply::Json(500, py::dumps(&json!({"error": error})).into_bytes()),
     }
 }
 
@@ -46,7 +46,7 @@ impl Plugin for Cbc {
         Ok("\u{2714} CBC Radio-Canada MXL Test Generator (:9600) & Pattern Studio verified.".into())
     }
 
-    /// Answers the page, the index, the status and the GET pass-through. Why: the page and the XTM read the test set.
+    /// Answers the page, the index, the status and the GET pass-through. Why: the page and the XTM (Ward-Beck XTM console) read the test set.
     fn get(&self, path: &str, query: &str) -> Option<RouteResult> {
         if is_page(path) {
             return Some(Ok(Reply::Html(crate::CBC_HTML)));
@@ -55,19 +55,19 @@ impl Plugin for Cbc {
             return Some(Ok(json_reply(&crate::api_index())));
         }
         if path == "/api/cbc/status" {
-            let mut v = crate::state();
-            v["stack"] = crate::stack::state();
-            return Some(Ok(json_reply(&v)));
+            let mut status = crate::state();
+            status["stack"] = crate::stack::state();
+            return Some(Ok(json_reply(&status)));
         }
         let rest = path.strip_prefix("/api/cbc/svc/")?;
-        // The GET pass-through to a CBC service API: /api/cbc/svc/<generator|player|webrtc|info>/<path>.
-        let (svc_name, svc_path) = rest.split_once('/').unwrap_or((rest, ""));
-        let mut svc_path = svc_path.to_string();
+        // The GET pass-through to a CBC service API (Application Programming Interface): /api/cbc/svc/<generator|player|webrtc|info>/<path>.
+        let (service_name, service_path) = rest.split_once('/').unwrap_or((rest, ""));
+        let mut service_path = service_path.to_string();
         if !query.is_empty() {
-            svc_path.push('?');
-            svc_path.push_str(query);
+            service_path.push('?');
+            service_path.push_str(query);
         }
-        let (status, body) = cbc_request(svc_name, &svc_path, None, 3.0);
+        let (status, body) = cbc_request(service_name, &service_path, None, 3.0);
         Some(Ok(Reply::Json(status, body)))
     }
 
@@ -75,9 +75,9 @@ impl Plugin for Cbc {
     /// generator with these routes.
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         if path == "/api/cbc/stack" {
-            return Some(loads_obj(body).and_then(|d| {
-                let on = d.get("power").and_then(Value::as_bool).ok_or("{\"power\": true|false}")?;
-                Ok(match crate::stack::power(on) { Ok(v) => json_reply(&v), Err(e) => Reply::Json(409, py::dumps(&json!({"error": e})).into_bytes()) })
+            return Some(loads_obj(body).and_then(|data| {
+                let on = data.get("power").and_then(Value::as_bool).ok_or("{\"power\": true|false}")?;
+                Ok(match crate::stack::power(on) { Ok(status) => json_reply(&status), Err(error) => Reply::Json(409, py::dumps(&json!({"error": error})).into_bytes()) })
             }));
         }
         let ours = matches!(path, "/api/cbc/pattern" | "/api/cbc/pipeline/start" | "/api/cbc/pipeline/stop" | "/api/cbc/audio_level")
@@ -109,8 +109,8 @@ fn post(path: &str, body: &str) -> RouteResult {
         "/api/cbc/pipeline/start" | "/api/cbc/pipeline/stop" => {
             // Start or stop the pipeline of the CBC test generator (or of the file player, with {"service":"player"}).
             let mut data = match loads(body) {
-                Ok(Value::Object(o)) => o,
-                Ok(v) => return Err(format!("'{}' object has no attribute 'pop'", py::type_name(&v))),
+                Ok(Value::Object(object)) => object,
+                Ok(other) => return Err(format!("'{}' object has no attribute 'pop'", py::type_name(&other))),
                 Err(_) => Map::new(),
             };
             let service = data.shift_remove("service").unwrap_or(json!("generator"));
@@ -135,23 +135,23 @@ fn post(path: &str, body: &str) -> RouteResult {
                     }
                 }
             }
-            let (status, resp) = cbc_request(&service, &format!("/pipeline/{action}"), Some(&Value::Object(data)), 8.0);
+            let (status, response) = cbc_request(&service, &format!("/pipeline/{action}"), Some(&Value::Object(data)), 8.0);
             poll_cbc_generator();
-            Reply::Json(status, resp)
+            Reply::Json(status, response)
         }
-        p if p.starts_with("/api/cbc/svc/") => {
+        pass_through_path if pass_through_path.starts_with("/api/cbc/svc/") => {
             // The POST pass-through to a CBC service API.
-            let rest = &p["/api/cbc/svc/".len()..];
-            let (svc_name, svc_path) = rest.split_once('/').unwrap_or((rest, ""));
+            let rest = &pass_through_path["/api/cbc/svc/".len()..];
+            let (service_name, service_path) = rest.split_once('/').unwrap_or((rest, ""));
             let data = loads(body).unwrap_or_else(|_| json!({}));
-            let (status, resp) = cbc_request(svc_name, svc_path, Some(&data), 3.0);
+            let (status, response) = cbc_request(service_name, service_path, Some(&data), 3.0);
             poll_cbc_generator();
-            Reply::Json(status, resp)
+            Reply::Json(status, response)
         }
         "/api/cbc/audio_level" => {
             let data = loads_obj(body)?;
-            let level_db = py::float_of(data.get("level_db").unwrap_or(&json!(-20.0)))?;
-            cbc_post_reply("http://127.0.0.1:9600/audio/flow1/level", &json!({"level_db": level_db}))
+            let level_decibels = py::float_of(data.get("level_db").unwrap_or(&json!(-20.0)))?;
+            cbc_post_reply("http://127.0.0.1:9600/audio/flow1/level", &json!({"level_db": level_decibels}))
         }
         _ => Reply::Empty(404),
     })
@@ -190,7 +190,7 @@ mod tests {
 
     /// Tells if GET `path` gives the page. Why: the route tests use it.
     fn html(path: &str) -> bool {
-        matches!(Cbc.get(path, ""), Some(Ok(Reply::Html(h))) if h.contains("<title>The TAP's Bucket · Ward-Beck Audio Tap</title>"))
+        matches!(Cbc.get(path, ""), Some(Ok(Reply::Html(page))) if page.contains("<title>The TAP's Bucket · Ward-Beck Audio Tap</title>"))
     }
 
     /// Checks the page paths, and that other paths do not give the page.
@@ -208,22 +208,22 @@ mod tests {
     #[test]
     fn api_index_route() {
         let Some(Ok(Reply::Json(200, body))) = Cbc.get("/api/cbc", "") else { panic!("no index") };
-        let v: Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(v["page"], "/CBC");
-        let paths: Vec<&str> = v["endpoints"].as_array().unwrap().iter().map(|e| e["path"].as_str().unwrap()).collect();
-        for p in ["/api/cbc/status", "/api/cbc/pattern", "/api/cbc/audio_level", "/api/cbc/pipeline/start", "/api/cbc/pipeline/stop"] {
-            assert!(paths.contains(&p), "{p}");
+        let index: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(index["page"], "/CBC");
+        let paths: Vec<&str> = index["endpoints"].as_array().unwrap().iter().map(|endpoint| endpoint["path"].as_str().unwrap()).collect();
+        for path in ["/api/cbc/status", "/api/cbc/pattern", "/api/cbc/audio_level", "/api/cbc/pipeline/start", "/api/cbc/pipeline/stop"] {
+            assert!(paths.contains(&path), "{path}");
         }
-        assert_eq!(v["services"].as_array().unwrap().len(), 4);
+        assert_eq!(index["services"].as_array().unwrap().len(), 4);
     }
 
     /// Checks that the page uses only the /api/cbc routes and no external assets.
     #[test]
     fn page_uses_only_the_api() {
-        let h = crate::CBC_HTML;
-        for p in ["/api/cbc/status", "/api/cbc/pattern", "/api/cbc/audio_level", "/api/cbc/pipeline/start", "/api/cbc/pipeline/stop"] {
-            assert!(h.contains(p), "{p}");
+        let page = crate::CBC_HTML;
+        for path in ["/api/cbc/status", "/api/cbc/pattern", "/api/cbc/audio_level", "/api/cbc/pipeline/start", "/api/cbc/pipeline/stop"] {
+            assert!(page.contains(path), "{path}");
         }
-        assert!(!h.contains("src=\"http") && !h.contains("href=\"http"), "no external assets");
+        assert!(!page.contains("src=\"http") && !page.contains("href=\"http"), "no external assets");
     }
 }

@@ -1,7 +1,8 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The supervision of the CBC test stack in the lab profile (gate `docker_extras`, Tap #11).
+//! The supervision of the CBC (Canadian Broadcasting Corporation) test stack in the lab profile (gate `docker_extras`,
+//! Tap issue 11).
 //!
-//! - At the start of the Tap, the supervision powers the stack on (the MXL domain in /dev/shm is gone after a boot).
+//! - At the start of the Tap, the supervision powers the stack on (the MXL (Media eXchange Layer) domain in /dev/shm is gone after a boot).
 //! - Then it counts the stack's containers that run, each minute. When fewer run than after the last POWER on, it
 //!   powers the stack on again, at most one time each minute. An application whose image could not be pulled thus
 //!   does not start a loop.
@@ -30,7 +31,7 @@ pub fn restarts() -> u32 {
 fn running() -> Option<usize> {
     let label = format!("label=com.docker.compose.project={PROJECT}");
     let (out, code) = wbs_common::run_cmd_full(&["docker", "ps", "-q", "--filter", &label, "--filter", "status=running"], Duration::from_secs(10))?;
-    (code == 0).then(|| out.lines().filter(|l| !l.trim().is_empty()).count())
+    (code == 0).then(|| out.lines().filter(|line| !line.trim().is_empty()).count())
 }
 
 /// Tells if the supervision powers the stack on now.
@@ -41,9 +42,9 @@ fn running() -> Option<usize> {
 ///
 /// Why: one rule, which the watcher uses and the tests check.
 fn should_power(ok: bool, up: Option<usize>, now: Option<usize>, since: Option<Duration>) -> bool {
-    ok && since.is_none_or(|d| d >= EVERY) && match up {
+    ok && since.is_none_or(|elapsed| elapsed >= EVERY) && match up {
         None => true,
-        Some(up) => now.is_some_and(|n| n < up),
+        Some(up) => now.is_some_and(|running_now| running_now < up),
     }
 }
 
@@ -60,14 +61,14 @@ pub fn start() {
                 up = running();
             }
             was_busy = busy;
-            if checked.is_some_and(|t| t.elapsed() < EVERY) {
+            if checked.is_some_and(|time| time.elapsed() < EVERY) {
                 continue;
             }
             checked = Some(Instant::now());
             let gate = wbs_common::profile::gates().docker_extras;
-            let ok = gate && crate::stack::refused().is_none() && !crate::stack::stopped_by_user() && !busy && crate::stack::dir().is_some();
+            let ok = gate && crate::stack::refused().is_none() && !crate::stack::stopped_by_user() && !busy && crate::stack::stack_folder().is_some();
             let now = if up.is_some() && ok { running() } else { None };
-            if !should_power(ok, up, now, last.map(|t| t.elapsed())) {
+            if !should_power(ok, up, now, last.map(|time| time.elapsed())) {
                 continue;
             }
             if last.is_some() {
@@ -77,8 +78,8 @@ pub fn start() {
                 wbs_log::info("cbc", "the lab profile powers the CBC stack on");
             }
             last = Some(Instant::now());
-            if let Err(e) = crate::stack::start(true) {
-                wbs_log::warn("cbc", &format!("CBC stack: {e}"));
+            if let Err(error) = crate::stack::start(true) {
+                wbs_log::warn("cbc", &format!("CBC stack: {error}"));
             }
         }
     });
