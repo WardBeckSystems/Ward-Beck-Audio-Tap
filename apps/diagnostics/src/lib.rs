@@ -59,7 +59,7 @@ const REQUIRED_AUDIO_TOOLS: &str = "pactl parec pacat";
 /// Why: a missing program is a frequent cause of a fault on a tester's machine.
 pub fn tools() -> Value {
     // Linux: the names as one string (REQUIRED_AUDIO_TOOLS first). Why: these are only looked up on PATH, never
-    // started here; the SDP contract test takes a quoted "parec" or "pacat" as a program that a crate starts.
+    // started here; the SDP contract test takes each such name in quotes as a program that a crate starts.
     let linux = format!("{REQUIRED_AUDIO_TOOLS} pw-cli pw-dump pw-top ip timedatectl chronyc docker setcap getcap");
     let names: Vec<&str> = if cfg!(target_os = "linux") {
         linux.split(' ').collect()
