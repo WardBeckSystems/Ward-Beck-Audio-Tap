@@ -12,7 +12,7 @@ use std::io::Read;
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::time::Duration;
 use wbs_common::now_f64;
-use wbs_pyshim::sock as py;
+use wbs_pyshim::socket as py;
 
 /// Gives true when the UFW firewall is on. Why: UFW drops multicast audio; the diagnosis then gives the fix.
 fn ufw_enabled() -> bool {
@@ -24,7 +24,7 @@ fn ufw_enabled() -> bool {
 /// Gives the network interface of the route to `group` ("" when unknown). Why: the diagnosis reads its counter.
 fn route_iface(group: &str) -> String {
     let out = run(&["ip", "-o", "route", "get", group], 3.0);
-    let parts = py::split_ws(&out);
+    let parts = py::split_whitespace(&out);
     match parts.iter().position(|&p| p == "dev") {
         Some(i) if i + 1 < parts.len() => parts[i + 1].to_string(),
         Some(_) => String::new(),
@@ -227,12 +227,12 @@ impl TestPoint {
         let bps = if enc == "L24" { 3 } else { 2 };
         let or_int = |k: &str, d: i64| -> Result<i64, PyErr> {
             let v = get(k);
-            if py::truthy(v) { Ok(py::int_of(v)?) } else { Ok(d) }
+            if py::truthy(v) { Ok(py::integer_of(v)?) } else { Ok(d) }
         };
         let channels = or_int("channels", 2)?.clamp(i64::MIN, MAX_CHANNELS as i64).max(1) as usize;
         let sample_rate = or_int("sample_rate", 48000)? as u32;
         let grp = py::str_of(get("multicast_ip"));
-        let port = py::int_of(get("port"))?;
+        let port = py::integer_of(get("port"))?;
         let ptime_v = get("ptime");
         let ptime = if py::truthy(ptime_v) { ptime_v.as_f64().unwrap_or(1.0) } else { 1.0 };
         let ptime_txt = if py::truthy(ptime_v) { py::str_of(ptime_v) } else { "1.0".into() };
@@ -243,7 +243,7 @@ impl TestPoint {
             port,
             channels,
             enc,
-            py::fmt_g(sample_rate as f64 / 1000.0),
+            py::format_general(sample_rate as f64 / 1000.0),
             ptime_txt
         );
         let packet_frames = ((sample_rate as f64 * ptime / 1000.0).round_ties_even() as i64).max(1) as usize;

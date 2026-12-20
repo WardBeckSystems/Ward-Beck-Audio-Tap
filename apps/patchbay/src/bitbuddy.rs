@@ -21,7 +21,7 @@ use wbs_plugin::services;
 pub fn start_bit_buddy(cfg: Map<String, Value>) -> Result<(), String> {
     stop_bit_buddy();
     // The Bit Buddy can run at the same time as the POD-33 tone generator (two flows).
-    let sr = py::int_of(cfg.get("sample_rate").unwrap_or(&json!(48000)))?;
+    let sr = py::integer_of(cfg.get("sample_rate").unwrap_or(&json!(48000)))?;
     d().bb_active = true;
     let _ = guard(|| services::mxl().start_generator("bit_spitter"));
     {

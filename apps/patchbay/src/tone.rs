@@ -107,7 +107,7 @@ impl ToneSpec {
     pub fn from_body(data: &Map<String, Value>) -> Result<Self, String> {
         let d = ToneSpec::default();
         Ok(ToneSpec {
-            freq: py::int_of(data.get("freq").unwrap_or(&json!(1000)))? as f64,
+            freq: py::integer_of(data.get("freq").unwrap_or(&json!(1000)))? as f64,
             freq_r: data.get("freq_r").and_then(|v| v.as_f64()).filter(|f| *f > 0.0),
             level_db: data.get("level_db").and_then(|v| v.as_f64()).unwrap_or(d.level_db),
             channel: data.get("channel").and_then(|v| v.as_str()).unwrap_or("stereo").to_string(),

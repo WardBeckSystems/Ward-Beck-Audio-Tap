@@ -500,9 +500,9 @@ mod tests {
         assert_eq!(py::parse_int("1_000").unwrap(), 1000);
         assert!(py::parse_int("1.5").is_err());
         assert!(py::parse_int("").is_err());
-        assert_eq!(py::int_of(&json!(1000.9)).unwrap(), 1000);
-        assert_eq!(py::int_of(&json!("48000")).unwrap(), 48000);
-        assert!(py::int_of(&json!(null)).is_err());
+        assert_eq!(py::integer_of(&json!(1000.9)).unwrap(), 1000);
+        assert_eq!(py::integer_of(&json!("48000")).unwrap(), 48000);
+        assert!(py::integer_of(&json!(null)).is_err());
         assert_eq!(py::float_of(&json!("-12.5")).unwrap(), -12.5);
     }
 

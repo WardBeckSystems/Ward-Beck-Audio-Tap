@@ -5,7 +5,7 @@
 //! starts `run_listener` for each listener.
 
 use crate::registry::registry;
-use crate::{iface, py};
+use crate::{interface_address, py};
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -25,7 +25,7 @@ pub(crate) struct OpenErr {
 /// Makes the error from an I/O error. Why: `?` on the socket calls.
 impl From<io::Error> for OpenErr {
     fn from(e: io::Error) -> Self {
-        OpenErr { class: py::exc_class(&e), msg: py::os_error(&e), errno: e.raw_os_error() }
+        OpenErr { class: py::exception_class(&e), msg: py::os_error(&e), errno: e.raw_os_error() }
     }
 }
 
@@ -62,7 +62,7 @@ pub(crate) fn open_socket(groups: &[&str], port: u16) -> Result<(UdpSocket, Vec<
     sock.set_reuse_address(true)?;
     wbs_sys::reuse_port(&sock);
     sock.bind(&SockAddr::from(SocketAddr::from((Ipv4Addr::UNSPECIFIED, port))))?;
-    let ifc = iface();
+    let ifc = interface_address();
     let mut joined = Vec::new();
     let mut errors = Vec::new();
     if ifc != "0.0.0.0" {

@@ -62,7 +62,7 @@ pub fn nmos_sources(nodes: &[Value]) -> Vec<Value> {
     let mut out = Vec::new();
     for n in nodes {
         let node_name = py::or(py::or(sget(n, "hostname"), sget(n, "label")), sget(n, "ip")).cloned().unwrap_or(Value::Null);
-        let ip = py::str_or(sget(n, "ip"), "None");
+        let ip = py::string_or(sget(n, "ip"), "None");
         for flw in arr(sget(n, "flows")) {
             let id = sget(flw, "id").cloned().unwrap_or(Value::Null);
             let flw_lbl = match sget(flw, "label") {
@@ -166,7 +166,7 @@ pub fn mxl_sources(all_domains: &Value, own_domain: &str) -> Vec<Value> {
                     "{}: {} \u{2014} {}",
                     prefix,
                     py::str_of(&flw_lbl),
-                    py::str_or(sget(flw, "description"), "")
+                    py::string_or(sget(flw, "description"), "")
                 )),
             );
             m.insert("mxl".into(), json!(true));
@@ -186,8 +186,8 @@ pub fn mxl_sources(all_domains: &Value, own_domain: &str) -> Vec<Value> {
 pub fn aoip_sources(aoip: &Value) -> Vec<Value> {
     let mut out = Vec::new();
     for dev in arr(sget(aoip, "dante").and_then(|x| sget(x, "devices"))) {
-        let dname = py::str_or(sget(dev, "name"), "Metro16-DANTE2AVB");
-        let engine = py::str_or(sget(dev, "engine"), "DCM");
+        let dname = py::string_or(sget(dev, "name"), "Metro16-DANTE2AVB");
+        let engine = py::string_or(sget(dev, "engine"), "DCM");
         let ip = sget(dev, "ip").cloned().unwrap_or(Value::Null);
         for (pair, label) in [("Ch1-Ch2", "Ch 1 & 2"), ("Ch3-Ch4", "Ch 3 & 4")] {
             let mut m = Map::new();
@@ -203,9 +203,9 @@ pub fn aoip_sources(aoip: &Value) -> Vec<Value> {
         }
     }
     for rst in arr(sget(aoip, "ravenna").and_then(|x| sget(x, "streams"))) {
-        let rname = py::str_or(sget(rst, "name"), "Stream");
-        let ip = py::str_or(sget(rst, "ip"), "None");
-        let port = py::str_or(sget(rst, "port"), "None");
+        let rname = py::string_or(sget(rst, "name"), "Stream");
+        let ip = py::string_or(sget(rst, "ip"), "None");
+        let port = py::string_or(sget(rst, "port"), "None");
         let mut m = Map::new();
         m.insert("name".into(), json!(format!("ravenna:{ip}:{rname}")));
         m.insert(
@@ -218,9 +218,9 @@ pub fn aoip_sources(aoip: &Value) -> Vec<Value> {
         out.push(Value::Object(m));
     }
     for sap in arr(sget(aoip, "aes67_sap").and_then(|x| sget(x, "active_announcements"))) {
-        let sname = py::str_or(sget(sap, "session_name"), "Ward-Beck-AES67-Master");
-        let mip = py::str_or(sget(sap, "multicast_ip"), "None");
-        let port = py::str_or(sget(sap, "port"), "None");
+        let sname = py::string_or(sget(sap, "session_name"), "Ward-Beck-AES67-Master");
+        let mip = py::string_or(sget(sap, "multicast_ip"), "None");
+        let port = py::string_or(sget(sap, "port"), "None");
         let mut m = Map::new();
         m.insert("name".into(), json!(format!("aes67:{sname}")));
         m.insert(

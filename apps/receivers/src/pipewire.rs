@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::io::Read;
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
-use wbs_pyshim::sock as py;
+use wbs_pyshim::socket as py;
 
 /// Gives the PipeWire graph (pw-dump). Tries three times, 8 s each. Empty when pw-dump never answered.
 ///
@@ -103,7 +103,7 @@ pub fn resolve_pipewire_in(kind: &str, reference: &str, objs: Vec<Value>) -> Res
         let mc = gs("media.class");
         let name = gs("node.name");
         let chv = p.get("audio.channels").cloned().unwrap_or(Value::Null);
-        let ch = if py::truthy(&chv) { py::int_of(&chv)? } else { 2 };
+        let ch = if py::truthy(&chv) { py::integer_of(&chv)? } else { 2 };
         if mc.starts_with("Audio/Source") {
             return Ok(Some((vec![format!("--device={name}")], format!("{name} (source)"), ch)));
         }
@@ -157,7 +157,7 @@ pub fn resolve_pipewire_in(kind: &str, reference: &str, objs: Vec<Value>) -> Res
         .ok_or_else(|| PyErr::lookup(format!("not a PipeWire object id: {reference}")))?;
     let o = by_id.get(&Some(oid)).copied().ok_or_else(|| PyErr::lookup(format!("PipeWire object {oid} is gone")))?;
     if typ(o).ends_with("Port") {
-        oid = py::int_of(props(o).get("node.id").unwrap_or(&json!(-1)))?;
+        oid = py::integer_of(props(o).get("node.id").unwrap_or(&json!(-1)))?;
     }
     match node_target(Some(oid), 0, &objs, &by_id, &props)? {
         Some(t) => Ok((t, objs.clone())),

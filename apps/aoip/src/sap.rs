@@ -4,7 +4,7 @@
 //! Why a separate file: to decode an announcement is one job, apart from the socket and the registry.
 //! registry.rs calls `parse_sap`; the aoip service gives `parse_sdp` to the receivers and to AES67.
 
-use crate::{be16, inflate, py};
+use crate::{big_endian_unsigned_16, inflate, py};
 use serde_json::{json, Map, Value};
 
 /// Reads the fields of an SDP (RFC 4566) that the receivers need: session name, origin, group, TTL, port,
@@ -35,13 +35,13 @@ pub fn parse_sdp(text: &str) -> Value {
             }
             'o' => {
                 out.insert("origin".into(), json!(v));
-                let parts = py::split_ws(v);
+                let parts = py::split_whitespace(v);
                 if parts.len() >= 6 {
                     out.insert("origin_address".into(), json!(parts[5]));
                 }
             }
             'c' => {
-                let parts = py::split_ws(v);
+                let parts = py::split_whitespace(v);
                 if parts.len() >= 3 && out["multicast_ip"].is_null() {
                     let addr: Vec<&str> = parts[2].split('/').collect();
                     out.insert("multicast_ip".into(), json!(addr[0]));
@@ -53,7 +53,7 @@ pub fn parse_sdp(text: &str) -> Value {
                 }
             }
             'm' => {
-                let parts = py::split_ws(v);
+                let parts = py::split_whitespace(v);
                 if parts.len() >= 2 && parts[0] == "audio" && out["port"].is_null() {
                     if let Some(p) = py::parse_int(parts[1].split('/').next().unwrap_or("")) {
                         out.insert("port".into(), json!(p));
@@ -63,7 +63,7 @@ pub fn parse_sdp(text: &str) -> Value {
             'a' => {
                 if let Some(rest) = v.strip_prefix("rtpmap:") {
                     if out["encoding"].is_null() {
-                        let spec = py::split_ws_once(rest);
+                        let spec = py::split_whitespace_once(rest);
                         if spec.len() == 2 {
                             let enc: Vec<&str> = spec[1].split('/').collect();
                             out.insert("encoding".into(), json!(enc[0]));
@@ -118,7 +118,7 @@ pub fn parse_sap(data: &[u8]) -> Result<Value, String> {
     let encrypted = b0 & 0x02 != 0;
     let compressed = b0 & 0x01 != 0;
     let auth_len = data[1] as usize * 4;
-    let msg_id_hash = be16(data, 2);
+    let msg_id_hash = big_endian_unsigned_16(data, 2);
     let alen = if ipv6 { 16 } else { 4 };
     let mut pos = 4;
     if data.len() < pos + alen {

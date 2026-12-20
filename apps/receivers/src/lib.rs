@@ -52,7 +52,7 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
 use wbs_common::{run_cmd, PcmChunk};
-use wbs_pyshim::sock as py;
+use wbs_pyshim::socket as py;
 
 /// The number of packets in a ring when the ring has no fixed time (`seconds` = 0 in `TapRing::new`).
 ///
@@ -162,7 +162,7 @@ impl PyErr {
 /// Makes the Python OSError class (or its subclass) from an I/O error. Why: `?` on socket and process calls.
 impl From<std::io::Error> for PyErr {
     fn from(e: std::io::Error) -> Self {
-        PyErr { class: py::exc_class(&e), msg: py::os_error(&e) }
+        PyErr { class: py::exception_class(&e), msg: py::os_error(&e) }
     }
 }
 

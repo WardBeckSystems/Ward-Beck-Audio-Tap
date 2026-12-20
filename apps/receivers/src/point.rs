@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use wbs_common::now_f64;
-use wbs_pyshim::sock as py;
+use wbs_pyshim::socket as py;
 
 /// The live state of one point: its source, status, ring and flows.
 ///

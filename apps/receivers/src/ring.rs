@@ -7,7 +7,7 @@
 use crate::RING_PACKETS;
 use serde_json::{json, Map, Value};
 use wbs_common::PcmChunk;
-use wbs_pyshim::sock as py;
+use wbs_pyshim::socket as py;
 
 /// A planar Float32 ring for each channel, with waveform bins and meters.
 ///
@@ -92,9 +92,9 @@ impl TapRing {
                 self.data[c][..n - first].copy_from_slice(&src[first..n]);
             }
             // The meters of this packet.
-            let pk = py::max2(py::max_of(src), -py::min_of(src));
+            let pk = py::maximum_of_two(py::maximum_of(src), -py::minimum_of(src));
             let ms = py::fsum_neumaier(src.iter().map(|&v| (v as f64) * (v as f64))) / n as f64;
-            self.peak[c] = py::max2(pk, self.peak[c] * self.peak_fall);
+            self.peak[c] = py::maximum_of_two(pk, self.peak[c] * self.peak_fall);
             self.rms[c] += (ms.sqrt() - self.rms[c]) * self.rms_k;
         }
         // Bins: the write head resets a bin when it first goes into it.
@@ -108,7 +108,7 @@ impl TapRing {
             self.last_bin = b as i64;
             for c in 0..self.channels {
                 let seg = &planar[c][off + i..off + i + run];
-                let (lo, hi) = (py::min_of(seg) as f32, py::max_of(seg) as f32);
+                let (lo, hi) = (py::minimum_of(seg) as f32, py::maximum_of(seg) as f32);
                 if fresh {
                     self.bmin[c][b] = lo;
                     self.bmax[c][b] = hi;
@@ -137,8 +137,8 @@ impl TapRing {
         (0..self.channels)
             .map(|c| {
                 let (mins, maxs) = (&self.bmin[c], &self.bmax[c]);
-                let lo: Vec<f64> = (0..self.nb).step_by(step).map(|i| py::round(py::min_of(&mins[i..(i + step).min(self.nb)]), 5)).collect();
-                let hi: Vec<f64> = (0..self.nb).step_by(step).map(|i| py::round(py::max_of(&maxs[i..(i + step).min(self.nb)]), 5)).collect();
+                let lo: Vec<f64> = (0..self.nb).step_by(step).map(|i| py::round(py::minimum_of(&mins[i..(i + step).min(self.nb)]), 5)).collect();
+                let hi: Vec<f64> = (0..self.nb).step_by(step).map(|i| py::round(py::maximum_of(&maxs[i..(i + step).min(self.nb)]), 5)).collect();
                 let mut m = Map::new();
                 m.insert("min".into(), json!(lo));
                 m.insert("max".into(), json!(hi));
