@@ -114,9 +114,12 @@ pub fn from_json(json: &Value) -> Option<Tally> {
 const EVENTS_MAXIMUM: usize = 64;
 /// The maximum number of tallies in one Tap.
 ///
-/// Why: a page with a fault must not make the store grow without end. The registry's parameters (approximately 3,600)
-/// and the face's lamps (approximately 6,000) both fit.
-const TALLIES_MAXIMUM: usize = 16000;
+/// Why: a page with a fault must not make the store grow without end. The registry's parameters, each a tally from the
+/// start since NMOS-IS-07 8f47bdb (user, 2026-12-20), and the face's lamps (approximately 6,000) all fit with room;
+/// the live Tap held 12,083 before every parameter had its tally.
+const TALLIES_MAXIMUM: usize = 32000;
+/// Set when the store first refuses a tally for being full. Why: the warning is written one time, not on every refusal.
+static CAP_WARNING_GIVEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Gives the one store. Why: IS-07's files read or change the tallies through it; SNMP reads them.
 pub fn state() -> &'static Mutex<State> {
@@ -160,6 +163,9 @@ pub fn set(path: &str, label: &str, group: &str, value: Value, from: &'static st
     }
     if !store.tallies.contains_key(path) {
         if store.tallies.len() >= TALLIES_MAXIMUM {
+            if !CAP_WARNING_GIVEN.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                eprintln!("[TALLY] the store is full ({TALLIES_MAXIMUM} tallies): new tallies are refused, first refused: {path}");
+            }
             return false;
         }
         store.resources_at = now;
