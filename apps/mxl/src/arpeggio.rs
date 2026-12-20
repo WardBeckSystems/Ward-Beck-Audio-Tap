@@ -378,8 +378,8 @@ impl ArpeggioOutput {
 /// a=synthesizer-info): the wave, the level, the number of notes and their range.
 ///
 /// Why: the receivers of the stream see what each channel carries.
-pub fn describe(flow_id: &str) -> Option<wbs_plugin::services::FlowDesc> {
-    use wbs_plugin::services::{ChannelDesc, FlowDesc};
+pub fn describe(flow_id: &str) -> Option<wbs_plugin::services::FlowDescription> {
+    use wbs_plugin::services::{ChannelDescription, FlowDescription};
     if flow_id != FLOW_ID {
         return None;
     }
@@ -402,10 +402,10 @@ pub fn describe(flow_id: &str) -> Option<wbs_plugin::services::FlowDesc> {
                 let tune = if track.tune_hz >= 1000.0 { format!("{} kHz", (track.tune_hz / 100.0).round() / 10.0) } else { format!("{} Hz", track.tune_hz.round()) };
                 let decay = format!("{} ms", track.decay_ms.round());
                 let who = if track.name.eq_ignore_ascii_case(voice) { voice.to_string() } else { format!("{} ({voice})", track.name) };
-                return ChannelDesc {
+                return ChannelDescription {
                     label: track.name.clone(),
                     track: format!("ARP{:02}_{}", track_index + 1, slug(&track.name)),
-                    info: format!("{who} at {level}, tune {tune}, decay {decay}, {} hits", track.notes.len()),
+                    information: format!("{who} at {level}, tune {tune}, decay {decay}, {} hits", track.notes.len()),
                     params: format!("Voice={voice}; Level={level}; Tune={tune}; Decay={decay}; Hits={}", track.notes.len()),
                 };
             }
@@ -414,15 +414,15 @@ pub fn describe(flow_id: &str) -> Option<wbs_plugin::services::FlowDesc> {
                 (Some(lowest), _) => format!(", {}", note(lowest)),
                 _ => String::new(),
             };
-            ChannelDesc {
+            ChannelDescription {
                 label: track.name.clone(),
                 track: format!("ARP{:02}_{}", track_index + 1, slug(&track.name)),
-                info: format!("{} {} at {level}, {} notes{range}", track.name, track.wave.name(), track.notes.len()),
+                information: format!("{} {} at {level}, {} notes{range}", track.name, track.wave.name(), track.notes.len()),
                 params: format!("Wave={}; Level={level}; Notes={}; BPM={}", track.wave.name(), track.notes.len(), song.bpm),
             }
         })
         .collect();
-    Some(FlowDesc { source: format!("M452M Bit Spitter Arpeggio, {} BPM{}", song.bpm, if song.seed != 0 { format!(", song {}", song.seed) } else { String::new() }), fault: String::new(), channels })
+    Some(FlowDescription { source: format!("M452M Bit Spitter Arpeggio, {} BPM{}", song.bpm, if song.seed != 0 { format!(", song {}", song.seed) } else { String::new() }), fault: String::new(), channels })
 }
 
 #[cfg(test)]

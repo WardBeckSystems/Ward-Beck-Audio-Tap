@@ -6,7 +6,7 @@
 //! should start on").
 //!
 //! - Each reference tone plays its own setting. apps/patchbay's /api/test_tone {"ref": …} gives the setting through
-//!   services::Mxl::set_ref_tone.
+//!   services::Mxl::set_reference_tone.
 //! - A reference tone that is off is silent.
 //! - All four start on: 1 kilohertz, −18 dBFS (decibels relative to full scale), stereo.
 //! - The engine's tone worker (workers.rs) writes them on the MXL (Media eXchange Layer) clock: L on the odd channels (L C
@@ -84,7 +84,7 @@ pub fn is_on(tone_index: usize) -> bool {
     tone_settings().get(tone_index).is_some_and(Option::is_some)
 }
 
-/// Sets reference tone `tone_index` on (with its setting) or off (None). Why: services::Mxl::set_ref_tone calls it.
+/// Sets reference tone `tone_index` on (with its setting) or off (None). Why: services::Mxl::set_reference_tone calls it.
 pub fn set(tone_index: usize, settings_body: Option<Value>) {
     if tone_index < REFERENCE_TONES { tone_settings()[tone_index] = settings_body.as_ref().map(ToneSettings::from_json); }
 }

@@ -44,7 +44,7 @@ impl services::Nmos for Nmos {
         crate::aoip_or_inspect()
     }
     /// Gives the Dante IP (Internet Protocol) addresses. Why: the AoIP listener reads them through this service.
-    fn dante_ips(&self) -> Vec<String> {
+    fn dante_addresses(&self) -> Vec<String> {
         crate::dante_ip_addresses()
     }
 }

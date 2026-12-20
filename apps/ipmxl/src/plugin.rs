@@ -6,7 +6,7 @@
 //! re-exports `plug`; the host calls it.
 
 use serde_json::Value;
-use wbs_plugin::services::{self, GstreamerPipe, GstRxParams, GstreamerTransmitParameters};
+use wbs_plugin::services::{self, GstreamerPipe, GstreamerReceiveParameters, GstreamerTransmitParameters};
 use wbs_plugin::{json_reply, Plugin, RouteResult};
 
 /// The plugin and the `services::Ipmxl` service. Why: the host and the transmitters and receivers call it.
@@ -45,7 +45,7 @@ impl services::Ipmxl for Ipmxl {
         crate::transmit(parameters)
     }
     /// Starts a GStreamer receiver. Why: the receivers call it.
-    fn rx(&self, parameters: &GstRxParams) -> Result<GstreamerPipe, String> {
+    fn receive(&self, parameters: &GstreamerReceiveParameters) -> Result<GstreamerPipe, String> {
         crate::receive(parameters)
     }
 }

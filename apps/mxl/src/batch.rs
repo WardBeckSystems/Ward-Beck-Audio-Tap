@@ -155,7 +155,7 @@ pub fn devices() -> Vec<wbs_plugin::Device> {
 }
 
 /// Gives the description of a batch flow (None: not a batch flow). Why: the SDP (Session Description Protocol) i= line and the pages show it.
-pub fn describe(flow_id: &str) -> Option<wbs_plugin::services::FlowDesc> {
+pub fn describe(flow_id: &str) -> Option<wbs_plugin::services::FlowDescription> {
     BANKS.get()?.iter().find(|bank| bank.flow.flow_id == flow_id)?.describe()
 }
 

@@ -43,8 +43,8 @@ pub(crate) fn fault_words(fault: &str) -> &str {
 /// channel B and line fault (the SDP's a=label / a=track-name / a=i / a=synth-info).
 ///
 /// Why: the receivers of the stream and the pages see what each channel carries.
-pub(crate) fn describe_pairs(source: String, channels: usize, pairs: &[Pair8]) -> wbs_plugin::services::FlowDesc {
-    use wbs_plugin::services::{ChannelDesc, FlowDesc};
+pub(crate) fn describe_pairs(source: String, channels: usize, pairs: &[Pair8]) -> wbs_plugin::services::FlowDescription {
+    use wbs_plugin::services::{ChannelDescription, FlowDescription};
     let slug = |text: &str| text.chars().map(|character| if character.is_ascii_alphanumeric() { character.to_ascii_uppercase() } else { '_' }).collect::<String>();
     let mut channel_descriptions = Vec::new();
     for channel_index in 0..channels {
@@ -66,10 +66,10 @@ pub(crate) fn describe_pairs(source: String, channels: usize, pairs: &[Pair8]) -
             information.push_str(&format!(", channel B {second_of_pair_words}"));
         }
         information.push_str(&format!(", line fault {}", fault_words(&pair_settings.fault)));
-        channel_descriptions.push(ChannelDesc {
+        channel_descriptions.push(ChannelDescription {
             label: format!("{pair_label}{side}"),
             track: slug(&format!("{pair_label}{side} {}", pair_settings.pattern)).replace("__", "_"),
-            info: information,
+            information,
             params: format!(
                 "Pattern={}; Level={}; Tone={} Hz; ChB={}; Fault={}",
                 pair_settings.pattern, level, pair_settings.tone_hz, pair_settings.ch_b, pair_settings.fault
@@ -82,5 +82,5 @@ pub(crate) fn describe_pairs(source: String, channels: usize, pairs: &[Pair8]) -
     } else {
         pairs.iter().enumerate().filter(|(_, pair_settings)| pair_settings.fault != "clean").map(|(pair_index, pair_settings)| format!("{} on AES {}/{}", fault_words(&pair_settings.fault), 2 * pair_index + 1, 2 * pair_index + 2)).collect::<Vec<_>>().join(", ")
     };
-    FlowDesc { source, fault, channels: channel_descriptions }
+    FlowDescription { source, fault, channels: channel_descriptions }
 }

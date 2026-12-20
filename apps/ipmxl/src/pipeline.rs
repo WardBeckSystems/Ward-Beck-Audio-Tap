@@ -6,7 +6,7 @@
 
 use std::net::Ipv4Addr;
 use std::time::Duration;
-use wbs_plugin::services::{GstRxParams, GstreamerTransmitParameters};
+use wbs_plugin::services::{GstreamerReceiveParameters, GstreamerTransmitParameters};
 
 /// Gives the packet time in nanoseconds, rounded up.
 ///
@@ -100,7 +100,7 @@ pub fn transmit_arguments(parameters: &GstreamerTransmitParameters, interface: O
 /// Gives the gst-launch-1.0 arguments of a receiver: udpsrc, jitter buffer, L16 or L24 depay, F32LE to stdout.
 ///
 /// Why: `receive` starts the pipeline with these arguments.
-pub fn receive_arguments(parameters: &GstRxParams, interface: Option<&str>) -> Vec<String> {
+pub fn receive_arguments(parameters: &GstreamerReceiveParameters, interface: Option<&str>) -> Vec<String> {
     let encoding = if parameters.encoding.eq_ignore_ascii_case("L16") { "L16" } else { "L24" };
     let mut arguments: Vec<String> = vec!["-q".into(), "udpsrc".into()];
     arguments.push(format!("address={}", parameters.group));
@@ -113,7 +113,7 @@ pub fn receive_arguments(parameters: &GstRxParams, interface: Option<&str>) -> V
     let payload_suffix = parameters.payload_type.map(|payload_type| format!(",payload={payload_type}")).unwrap_or_default();
     arguments.push(format!("caps=application/x-rtp,media=audio,clock-rate={},encoding-name={encoding},channels={}{payload_suffix}", parameters.sample_rate, parameters.channels));
     arguments.extend(["!".into(), "rtpjitterbuffer".into()]);
-    arguments.push(format!("latency={}", parameters.latency_ms.max(1)));
+    arguments.push(format!("latency={}", parameters.latency_milliseconds.max(1)));
     arguments.extend(["!".into(), format!("rtp{encoding}depay"), "!".into(), "audioconvert".into(), "!".into()]);
     arguments.push(format!("audio/x-raw,format=F32LE,layout=interleaved,rate={},channels={}", parameters.sample_rate, parameters.channels));
     arguments.extend(["!", "fdsink", "fd=1", "sync=false"].map(String::from));
@@ -167,7 +167,7 @@ mod tests {
 
     #[test]
     fn receive_pipeline() {
-        let parameters = GstRxParams {
+        let parameters = GstreamerReceiveParameters {
             label: "r".into(),
             group: Ipv4Addr::new(239, 1, 2, 3),
             port: 5004,
@@ -175,7 +175,7 @@ mod tests {
             channels: 2,
             encoding: "l16".into(),
             payload_type: Some(97),
-            latency_ms: 5,
+            latency_milliseconds: 5,
         };
         let arguments = receive_arguments(&parameters, None).join(" ");
         assert!(arguments.contains("encoding-name=L16,channels=2,payload=97 ! rtpjitterbuffer latency=5 ! rtpL16depay ! audioconvert"), "{arguments}");

@@ -347,7 +347,7 @@ impl TestPoint {
     #[allow(clippy::too_many_arguments)]
     fn run_gstreamer(&self, group_text: &str, port: i64, channels: usize, sample_rate: u32, encoding: &str, packet_frames: usize) -> Result<(), PythonError> {
         let group: Ipv4Addr = group_text.parse().map_err(|_| PythonError { class: "OSError", message: format!("{group_text} is not an IPv4 group") })?;
-        let parameters = wbs_plugin::services::GstRxParams {
+        let parameters = wbs_plugin::services::GstreamerReceiveParameters {
             label: format!("{} {}", SLOTS[self.slot].name, self.label),
             group,
             port: u16::try_from(port).map_err(|_| PythonError { class: "OverflowError", message: "port must be 0-65535".into() })?,
@@ -355,12 +355,12 @@ impl TestPoint {
             channels,
             encoding: encoding.to_string(),
             payload_type: None,
-            latency_ms: 10,
+            latency_milliseconds: 10,
         };
-        let mut pipeline = wbs_plugin::services::ipmxl().rx(&parameters).map_err(|error| PythonError { class: "RuntimeError", message: format!("ipMXL-67-30-gst: {error}") })?;
-        *lock(&self.child_process_id) = Some(pipeline.pid);
+        let mut pipeline = wbs_plugin::services::ipmxl().receive(&parameters).map_err(|error| PythonError { class: "RuntimeError", message: format!("ipMXL-67-30-gst: {error}") })?;
+        *lock(&self.child_process_id) = Some(pipeline.process_id);
         if self.stopped() {
-            wbs_sys::kill(pipeline.pid, wbs_sys::SIGTERM);
+            wbs_sys::kill(pipeline.process_id, wbs_sys::SIGTERM);
         }
         {
             let mut state = lock(&self.state);

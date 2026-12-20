@@ -20,7 +20,7 @@ impl Plugin for Aoip {
     }
     /// Sets the Dante IP (Internet Protocol) provider and starts the listeners. Why: the host calls it at the start.
     fn start(&self) {
-        crate::set_dante_ip_provider(Box::new(|| services::nmos().dante_ips()));
+        crate::set_dante_ip_provider(Box::new(|| services::nmos().dante_addresses()));
         crate::start(shutdown_flag());
     }
     /// Serves GET /api/aoip (the NMOS AoIP report with the multicast snapshot) and GET /api/aoip/multicast.

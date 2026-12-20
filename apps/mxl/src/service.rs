@@ -93,7 +93,7 @@ impl services::Mxl for Mxl {
         engine().start_generator(name)
     }
     /// Sets the tone of POD-33 reference `tone_index`. Why: the POD-33 panel sets it.
-    fn set_ref_tone(&self, tone_index: usize, specification: Option<Value>) {
+    fn set_reference_tone(&self, tone_index: usize, specification: Option<Value>) {
         crate::reftones::set(tone_index, specification)
     }
     /// Stops all generators. Why: the user stops all test signals.
@@ -181,7 +181,7 @@ impl services::Mxl for Mxl {
         crate::spitters::wake(flow_id)
     }
     /// Gives the source and the fault of a generator flow. Why: the SDP (Session Description Protocol) i= line and the pages show them.
-    fn describe(&self, flow_id: &str) -> Option<services::FlowDesc> {
+    fn describe(&self, flow_id: &str) -> Option<services::FlowDescription> {
         crate::spitters::describe(flow_id).or_else(|| crate::batch::describe(flow_id)).or_else(|| crate::arpeggio::describe(flow_id))
     }
 }

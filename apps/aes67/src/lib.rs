@@ -705,7 +705,7 @@ mod information_tests {
     use crate::information::parse_mpris;
     use crate::sdp::{information_line, sap_sdp};
     use wbs_plugin::path;
-    use wbs_plugin::services::ChannelDesc;
+    use wbs_plugin::services::ChannelDescription;
 
     #[test]
     fn control_url_under_its_step() {
@@ -718,7 +718,7 @@ mod information_tests {
 
     #[test]
     fn information_lines_and_channel_block() {
-        let channel = |label: &str| ChannelDesc { label: label.into(), track: format!("{label} X"), info: format!("{label} sweep"), params: "Pattern=sweep".into() };
+        let channel = |label: &str| ChannelDescription { label: label.into(), track: format!("{label} X"), information: format!("{label} sweep"), params: "Pattern=sweep".into() };
         let information = SdpInformation {
             session: "Source: M452S · Playing: Zara Larsson - Midnight Sun · Line fault: Clean".into(),
             routed_from: "Browser Tab".into(),

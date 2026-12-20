@@ -124,7 +124,7 @@ pub(crate) fn information_line(text: String) -> String {
 
 /// Gives the block of each channel for channels `first .. first+n` of a described flow, numbered from 01.
 /// Why: a receiver sees the label and the content of each channel.
-pub fn channel_lines(channel_descriptions: &[services::ChannelDesc], first: usize, channel_count: usize) -> String {
+pub fn channel_lines(channel_descriptions: &[services::ChannelDescription], first: usize, channel_count: usize) -> String {
     let mut out = String::new();
     for (channel_index, channel) in channel_descriptions.iter().skip(first).take(channel_count).enumerate() {
         out.push_str(&format!(
@@ -132,7 +132,7 @@ pub fn channel_lines(channel_descriptions: &[services::ChannelDesc], first: usiz
             channel_index + 1,
             information_line(channel.label.clone()),
             information_line(channel.track.replace(' ', "_")),
-            information_line(channel.info.clone()),
+            information_line(channel.information.clone()),
             if channel.params.is_empty() { String::new() } else { format!("a=synth-info:{}\r\n", information_line(channel.params.clone())) }
         ));
     }

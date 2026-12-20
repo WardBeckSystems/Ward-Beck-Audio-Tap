@@ -5,7 +5,7 @@
 //! Why a separate file: the test tone is one job, apart from the Bit Buddy (bitbuddy.rs). lib.rs re-exports the pub
 //! items; plugin.rs calls them for /api/test_tone; bitbuddy.rs uses `spawn_pacat` and `term_kill`.
 
-use crate::{d, kill_pid, py, REFS};
+use crate::{patchbay_data, kill_process, py, REFERENCE_TONES};
 use serde_json::{json, Map, Value};
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -41,8 +41,8 @@ pub(crate) fn spawn_pacat(rate: i64, stream_name: &str) -> Result<(std::process:
 ///
 /// Why: a generator's pacat must stop at once.
 pub(crate) fn term_kill(pid: u32) {
-    kill_pid(pid, wbs_sys::SIGTERM);
-    kill_pid(pid, wbs_sys::SIGKILL);
+    kill_process(pid, wbs_sys::SIGTERM);
+    kill_process(pid, wbs_sys::SIGKILL);
 }
 
 /// The setting of one POD-33 output: the left frequency, an optional different right frequency (split tones such as
@@ -125,7 +125,7 @@ impl ToneSpec {
     }
 }
 
-/// Starts the old single tone (a body with no `ref`): REF 1 on with `spec`, in the monitor stream.
+/// Starts the old single tone (a body with no `ref`): REF 1 on with `specification`, in the monitor stream.
 ///
 /// Why: older pages and the old toggle use one tone.
 pub fn start_test_tone(spec: ToneSpec) -> Result<(), String> {
@@ -137,24 +137,24 @@ pub fn start_test_tone(spec: ToneSpec) -> Result<(), String> {
 ///
 /// Why: each REF works alone (user, 2026-12-09: "none of these should work in partnership with one another").
 pub fn set_ref(n: usize, active: bool, listen: Option<bool>, spec: Option<ToneSpec>) -> Result<(), String> {
-    if n >= REFS {
-        return Err(format!("ref {n}: the POD-33 has REF 0 … {}", REFS - 1));
+    if n >= REFERENCE_TONES {
+        return Err(format!("ref {n}: the POD-33 has REF 0 … {}", REFERENCE_TONES - 1));
     }
     let flow = {
-        let mut g = d();
-        let r = &mut g.refs[n];
+        let mut g = patchbay_data();
+        let r = &mut g.reference_tones[n];
         // The same setting again (a page sends what it has when it connects): nothing starts again. (User, 2026-12-09:
         // "no tap for a few seconds": four REFs that each started the tone and the monitor again held the page's
         // connections for approx. 5 s.)
-        if r.active == active && listen.is_none_or(|l| l == r.listen) && spec.as_ref().is_none_or(|s| *s == r.spec) {
+        if r.active == active && listen.is_none_or(|l| l == r.listen) && spec.as_ref().is_none_or(|s| *s == r.specification) {
             return Ok(());
         }
         r.active = active;
         if let Some(l) = listen { r.listen = l; }
-        if let Some(s) = spec { r.spec = s; }
-        r.active.then(|| r.spec.to_json())
+        if let Some(s) = spec { r.specification = s; }
+        r.active.then(|| r.specification.to_json())
     };
-    let _ = guard(|| services::mxl().set_ref_tone(n, flow.clone()));
+    let _ = guard(|| services::mxl().set_reference_tone(n, flow.clone()));
     let _ = guard(|| services::mxl().start_generator("tone"));
     restart_monitor();
     Ok(())
@@ -165,11 +165,11 @@ pub fn set_ref(n: usize, active: bool, listen: Option<bool>, spec: Option<ToneSp
 /// Why: a change of a REF changes what the monitor plays.
 fn restart_monitor() {
     let specs: Vec<ToneSpec> = {
-        let mut g = d();
-        if let Some(pid) = g.tone_pid.take() {
+        let mut g = patchbay_data();
+        if let Some(pid) = g.tone_process_id.take() {
             term_kill(pid);
         }
-        g.refs.iter().filter(|r| r.active && r.listen).map(|r| r.spec.clone()).collect()
+        g.reference_tones.iter().filter(|r| r.active && r.listen).map(|r| r.specification.clone()).collect()
     };
     if !specs.is_empty() {
         wbs_common::spawn_named("patch-tone", move || tone_stream_worker(specs));
@@ -217,11 +217,11 @@ pub fn tone_spec_chunk(spec: &ToneSpec, phase: &mut (f64, f64, u64), chunk: usiz
 ///
 /// Why: the toggle, Reset All, the teardown and the watchdog stop the sound into the TAP's input.
 pub fn stop_test_tone() {
-    let mut g = d();
-    for r in g.refs.iter_mut() {
+    let mut g = patchbay_data();
+    for r in g.reference_tones.iter_mut() {
         r.listen = false;
     }
-    if let Some(pid) = g.tone_pid.take() {
+    if let Some(pid) = g.tone_process_id.take() {
         term_kill(pid);
     }
 }
@@ -259,11 +259,11 @@ fn tone_stream_worker(specs: Vec<ToneSpec>) {
         }
     };
     let pid = child.id();
-    d().tone_pid = Some(pid);
+    patchbay_data().tone_process_id = Some(pid);
     let mut ps = vec![(0.0f64, 0.0f64, 0u64); specs.len()];
     let mut stdin = child.stdin.take();
     loop {
-        let active = d().tone_pid == Some(pid);
+        let active = patchbay_data().tone_process_id == Some(pid);
         if !active || !matches!(child.try_wait(), Ok(None)) {
             break;
         }
@@ -294,10 +294,10 @@ fn tone_stream_worker(specs: Vec<ToneSpec>) {
         }
     }
     {
-        let mut g = d();
-        if g.tone_pid == Some(pid) {
-            kill_pid(pid, wbs_sys::SIGTERM);
-            g.tone_pid = None;
+        let mut g = patchbay_data();
+        if g.tone_process_id == Some(pid) {
+            kill_process(pid, wbs_sys::SIGTERM);
+            g.tone_process_id = None;
         }
     }
     drop(stdin);

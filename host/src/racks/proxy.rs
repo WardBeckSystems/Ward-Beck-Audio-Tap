@@ -19,7 +19,7 @@
 use serde_json::{json, Map, Value};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use wbs_plugin::services::{self, FlowDesc, FlowInfo, ChannelDesc};
+use wbs_plugin::services::{self, FlowDescription, FlowInfo, ChannelDescription};
 
 /// Calls method `method` of service `service` in the rack that provides it, with the arguments `arguments`. Null when
 /// no rack answers. Why: each stand-in method is one call.
@@ -252,8 +252,8 @@ impl services::Mxl for Mxl {
     fn start_generator(&self, name: &str) {
         remote_call("mxl", "start_generator", json!([name]));
     }
-    fn set_ref_tone(&self, tone_number: usize, specification: Option<Value>) {
-        remote_call("mxl", "set_ref_tone", json!([tone_number, specification]));
+    fn set_reference_tone(&self, tone_number: usize, specification: Option<Value>) {
+        remote_call("mxl", "set_reference_tone", json!([tone_number, specification]));
     }
     fn stop_generators(&self) -> Vec<String> {
         strings(&remote_call("mxl", "stop_generators", json!([])))
@@ -352,13 +352,13 @@ impl services::Mxl for Mxl {
     fn wake_generator(&self, flow_id: &str) {
         remote_call("mxl", "wake_generator", json!([flow_id]));
     }
-    fn describe(&self, flow_id: &str) -> Option<FlowDesc> {
+    fn describe(&self, flow_id: &str) -> Option<FlowDescription> {
         let description = remote_call("mxl", "describe", json!([flow_id]));
         let text = |object: &Value, key: &str| object[key].as_str().unwrap_or("").to_string();
-        description.is_object().then(|| FlowDesc {
+        description.is_object().then(|| FlowDescription {
             source: text(&description, "source"),
             fault: text(&description, "fault"),
-            channels: description["channels"].as_array().map(|channels| channels.iter().map(|channel| ChannelDesc { label: text(channel, "label"), track: text(channel, "track"), info: text(channel, "info"), params: text(channel, "params") }).collect()).unwrap_or_default(),
+            channels: description["channels"].as_array().map(|channels| channels.iter().map(|channel| ChannelDescription { label: text(channel, "label"), track: text(channel, "track"), information: text(channel, "info"), params: text(channel, "params") }).collect()).unwrap_or_default(),
         })
     }
 }
@@ -412,9 +412,9 @@ impl services::Nmos for Nmos {
         static CACHE: Cached = Cached::new(Duration::from_secs(1));
         object_or_empty(CACHE.get(|| remote_call("nmos", "aoip_or_inspect", json!([]))))
     }
-    fn dante_ips(&self) -> Vec<String> {
+    fn dante_addresses(&self) -> Vec<String> {
         static CACHE: Cached = Cached::new(Duration::from_secs(2));
-        strings(&CACHE.get(|| remote_call("nmos", "dante_ips", json!([]))))
+        strings(&CACHE.get(|| remote_call("nmos", "dante_addresses", json!([]))))
     }
 }
 
@@ -572,8 +572,8 @@ pub fn dispatch(body: &[u8]) -> Value {
             services::mxl().start_generator(&argument_text(arguments, 0));
             Value::Null
         }
-        ("mxl", "set_ref_tone") => {
-            services::mxl().set_ref_tone(arguments[0].as_u64().unwrap_or(0) as usize, Some(arguments[1].clone()).filter(|specification| !specification.is_null()));
+        ("mxl", "set_reference_tone") => {
+            services::mxl().set_reference_tone(arguments[0].as_u64().unwrap_or(0) as usize, Some(arguments[1].clone()).filter(|specification| !specification.is_null()));
             Value::Null
         }
         ("mxl", "stop_generators") => json!(services::mxl().stop_generators()),
@@ -595,7 +595,7 @@ pub fn dispatch(body: &[u8]) -> Value {
         }
         ("mxl", "describe") => services::mxl()
             .describe(&argument_text(arguments, 0))
-            .map(|description| json!({"source": description.source, "fault": description.fault, "channels": description.channels.iter().map(|channel| json!({"label": channel.label, "track": channel.track, "info": channel.info, "params": channel.params})).collect::<Vec<_>>()}))
+            .map(|description| json!({"source": description.source, "fault": description.fault, "channels": description.channels.iter().map(|channel| json!({"label": channel.label, "track": channel.track, "info": channel.information, "params": channel.params})).collect::<Vec<_>>()}))
             .unwrap_or(Value::Null),
         ("hardware", "set") => result_value(services::hardware().set(&argument_text(arguments, 0), &argument_text(arguments, 1), arguments[2].as_bool().unwrap_or(false))),
         ("hardware", "has_link_from") => json!(services::hardware().has_link_from(&argument_text(arguments, 0))),
@@ -603,7 +603,7 @@ pub fn dispatch(body: &[u8]) -> Value {
         ("headphones", "feeds_from") => json!(services::headphones().feeds_from(&argument_text(arguments, 0))),
         ("nmos", "nodes") => json!(services::nmos().nodes()),
         ("nmos", "aoip_or_inspect") => services::nmos().aoip_or_inspect(),
-        ("nmos", "dante_ips") => json!(services::nmos().dante_ips()),
+        ("nmos", "dante_addresses") => json!(services::nmos().dante_addresses()),
         ("pipeline", "inspect_full") => services::pipeline().inspect_full(),
         ("pipeline", "inspect_aoip") => services::pipeline().inspect_aoip(arguments[0].as_bool().unwrap_or(true)),
         ("cbc", "state") => services::cbc().state(),

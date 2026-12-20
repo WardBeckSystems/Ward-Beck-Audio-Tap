@@ -38,7 +38,7 @@ use serde_json::{json, Value};
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
-use wbs_plugin::services::{GstreamerPipe, GstRxParams, GstreamerTransmitParameters};
+use wbs_plugin::services::{GstreamerPipe, GstreamerReceiveParameters, GstreamerTransmitParameters};
 
 /// The name of the streamer. Why: the status and the logs show it.
 pub const NAME: &str = "ipMXL-67-30-gst";
@@ -124,7 +124,7 @@ fn spawn(label: &str, arguments: Vec<String>, transmitter: bool) -> Result<Gstre
     }
     let stdin = child.stdin.take().map(|pipe| Box::new(pipe) as Box<dyn std::io::Write + Send>);
     let stdout = child.stdout.take().map(|pipe| Box::new(pipe) as Box<dyn std::io::Read + Send>);
-    Ok(GstreamerPipe { pid: process_id, stdin, stdout, stderr_tail: tail, guard: Box::new(Reaper(child, label.to_string())) })
+    Ok(GstreamerPipe { process_id, stdin, stdout, stderr_tail: tail, guard: Box::new(Reaper(child, label.to_string())) })
 }
 
 /// Starts a GStreamer transmitter. The install profile can refuse it.
@@ -142,7 +142,7 @@ pub fn transmit(parameters: &GstreamerTransmitParameters) -> Result<GstreamerPip
 /// Starts a GStreamer receiver on the interface of the host's IPv4 address.
 ///
 /// Why: the receivers (apps/receivers) call it through `services::Ipmxl`.
-pub fn receive(parameters: &GstRxParams) -> Result<GstreamerPipe, String> {
+pub fn receive(parameters: &GstreamerReceiveParameters) -> Result<GstreamerPipe, String> {
     let interface = interface_of_host(wbs_net::host_v4());
     spawn(&format!("RX {}", parameters.label), receive_arguments(parameters, interface.as_deref()), false)
 }

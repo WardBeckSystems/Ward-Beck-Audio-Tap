@@ -62,7 +62,7 @@ pub fn nmos_count() -> usize {
     registries().nmos.len()
 }
 
-/// Gives the AoIP telemetry (AOIP_TELEMETRY). Why: `aoip_or_inspect` and `dante_ips` read it.
+/// Gives the AoIP telemetry (AOIP_TELEMETRY). Why: `aoip_or_inspect` and `dante_addresses` read it.
 pub fn aoip_telemetry() -> Value {
     registries().aoip.clone()
 }

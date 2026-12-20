@@ -465,14 +465,14 @@ pub fn wake(flow_id: &str) {
 
 /// Gives the description of the spitter that writes `flow_id` (None: not a spitter flow).
 /// Why: the SDP (Session Description Protocol) i= lines and the pages show what each channel carries.
-pub fn describe(flow_id: &str) -> Option<wbs_plugin::services::FlowDesc> {
+pub fn describe(flow_id: &str) -> Option<wbs_plugin::services::FlowDescription> {
     let spitter = SPITTERS.get()?.iter().find(|spitter| spitter.flow.flow_id == flow_id)?;
     spitter.describe()
 }
 
 impl SpitterOut {
     /// Gives the description of its flow, pair by pair. Why: `describe` and the batch use it.
-    pub(crate) fn describe(&self) -> Option<wbs_plugin::services::FlowDesc> {
+    pub(crate) fn describe(&self) -> Option<wbs_plugin::services::FlowDescription> {
         let state = self.state.lock().ok()?;
         Some(describe_pairs(self.flow.label.clone(), self.channels, &state.pairs))
     }

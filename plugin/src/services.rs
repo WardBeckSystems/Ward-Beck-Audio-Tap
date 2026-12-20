@@ -46,13 +46,13 @@ pub fn provided() -> Vec<&'static str> {
 /// The description of one channel of a flow, for its SDP (Session Description Protocol) (a=label, a=track-name, a=i, a=synth-info).
 /// Why: the AES67 transmitters describe each channel of a generator flow.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct ChannelDesc {
+pub struct ChannelDescription {
     /// Console label ("AES 1/2 A", "Lead")
     pub label: String,
     /// DAW (Digital Audio Workstation) slug, no spaces ("AES12_A_SWEEP")
     pub track: String,
     /// One sentence for a person ("Sweep 20 Hz-20 kHz at -20 dBFS")
-    pub info: String,
+    pub information: String,
     /// The parameters of the generator as "Key=Value; Key=Value" (like a=mic-info)
     pub params: String,
 }
@@ -60,12 +60,12 @@ pub struct ChannelDesc {
 /// The description of the content of a flow, from the application that makes it.
 /// Why: the SDP of a transmitter tells the source, the fault and each channel.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct FlowDesc {
+pub struct FlowDescription {
     /// The source in a few words ("M452S Bit Spitter 8 ch", "M452M Bit Spitter Arpeggio, 120 BPM")
     pub source: String,
     /// The line fault that is on ("Clean", "Jitter on AES 3/4"). Empty when there is none.
     pub fault: String,
-    pub channels: Vec<ChannelDesc>,
+    pub channels: Vec<ChannelDescription>,
 }
 
 /// One MXL (Media eXchange Layer) flow, as other applications see it. Why: the readers size their buffers from it.
@@ -93,7 +93,7 @@ pub trait Mxl: Send + Sync {
     fn start_generator(&self, _name: &str) {}
     /// Sets reference tone `_number` (0 … 3, the reference keys of the POD-33) on with its setting (the /api/test_tone body), or off
     /// (None). Each reference tone has its own flow.
-    fn set_ref_tone(&self, _number: usize, _setting: Option<Value>) {}
+    fn set_reference_tone(&self, _number: usize, _setting: Option<Value>) {}
     /// Stops all generators. Gives the names of the stopped generators.
     fn stop_generators(&self) -> Vec<String> {
         Vec::new()
@@ -161,7 +161,7 @@ pub trait Mxl: Send + Sync {
     /// Why: a transmitter that comes on must send audio, not silence.
     fn wake_generator(&self, _flow_id: &str) {}
     /// Gives the description of a generator flow, channel by channel (None: not a generator flow).
-    fn describe(&self, _flow_id: &str) -> Option<FlowDesc> {
+    fn describe(&self, _flow_id: &str) -> Option<FlowDescription> {
         None
     }
 }
@@ -403,7 +403,7 @@ pub trait Nmos: Send + Sync {
         Value::Object(Map::new())
     }
     /// Gives the addresses of the Dante devices found.
-    fn dante_ips(&self) -> Vec<String> {
+    fn dante_addresses(&self) -> Vec<String> {
         Vec::new()
     }
 }
@@ -456,7 +456,7 @@ slot!(Ntp, ntp, provide_ntp, NTP, NoNtp);
 ///
 /// Why: the transmitters and receivers use GStreamer without a dependency on apps/ipmxl.
 pub struct GstreamerPipe {
-    pub pid: u32,
+    pub process_id: u32,
     pub stdin: Option<Box<dyn std::io::Write + Send>>,
     pub stdout: Option<Box<dyn std::io::Read + Send>>,
     /// The last line that GStreamer wrote on stderr ("" while it writes nothing).
@@ -489,9 +489,9 @@ pub struct GstreamerTransmitParameters {
     pub rtp_stream: bool,
 }
 
-/// The settings of an ipMXL-67-30-gst receiver. Why: `Ipmxl::rx` (receive) makes the pipeline from them.
+/// The settings of an ipMXL-67-30-gst receiver. Why: `Ipmxl::receive` makes the pipeline from them.
 #[derive(Clone, Debug)]
-pub struct GstRxParams {
+pub struct GstreamerReceiveParameters {
     pub label: String,
     pub group: std::net::Ipv4Addr,
     pub port: u16,
@@ -502,7 +502,7 @@ pub struct GstRxParams {
     /// None: any (the SDP parser does not keep it).
     pub payload_type: Option<u8>,
     /// The jitter buffer, in milliseconds.
-    pub latency_ms: u32,
+    pub latency_milliseconds: u32,
 }
 
 /// The ipMXL-67-30-gst streamer (apps/ipmxl): GStreamer transmit and receive pipelines.
@@ -521,7 +521,7 @@ pub trait Ipmxl: Send + Sync {
         Err("ipMXL-67-30-gst is not in this build".into())
     }
     /// Starts a receiver pipeline. Its stdout gives F32LE interleaved frames.
-    fn rx(&self, _parameters: &GstRxParams) -> Result<GstreamerPipe, String> {
+    fn receive(&self, _parameters: &GstreamerReceiveParameters) -> Result<GstreamerPipe, String> {
         Err("ipMXL-67-30-gst is not in this build".into())
     }
 }
