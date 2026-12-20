@@ -165,6 +165,20 @@ pub fn resolve_pipewire_in(kind: &str, reference: &str, objs: Vec<Value>) -> Res
     }
 }
 
+/// Registers the capture of a point, from the PipeWire node of its parec args (`--device=<node>`) into the slot's MXL
+/// flow `flow_id`, as a link of the paths (wbs_plugin::path::link). Err: no device in the args, or a loop (feedback).
+///
+/// Why: the SDP contract (user, 2026-12-19): every PipeWire connection is signalled on the paths, and one that would
+/// be feedback is never made.
+pub(crate) fn point_link(dev_args: &[String], flow_id: &str, desc: &str) -> Result<wbs_plugin::path::Link, PyErr> {
+    let dev = dev_args
+        .iter()
+        .find_map(|a| a.strip_prefix("--device="))
+        .ok_or_else(|| PyErr::lookup(format!("no PipeWire device for {desc}")))?;
+    wbs_plugin::path::link(dev, &format!("flow:{flow_id}"), format!("receiver point: parec of {desc}"))
+        .map_err(|e| PyErr { class: "RuntimeError", msg: format!("not connected: {e}") })
+}
+
 /// The hw and pw sources of a point.
 impl TestPoint {
     /// Finds the node of the point in the live PipeWire graph. Why: `run_pipewire` needs the parec target.
@@ -197,6 +211,8 @@ impl TestPoint {
         args.push(format!("--channels={channels}"));
         args.push("--raw".into());
         args.push(format!("--latency-msec={lat_ms}"));
+        // The capture is a link of the paths, held until parec ends (this function returns); a loop is never made.
+        let _held = point_link(&args, crate::SLOTS[self.slot].flow_id, &desc)?;
         let mut child: Child = Command::new("parec")
             .args(&args)
             .stdout(Stdio::piped())
@@ -250,4 +266,19 @@ impl TestPoint {
         Ok(())
     }
 
+}
+
+#[cfg(test)]
+mod link_tests {
+    use super::point_link;
+
+    #[test]
+    fn a_point_is_a_link_from_its_node() {
+        let args = vec!["--device=wbs_test_point_sink.monitor".to_string(), "--raw".to_string()];
+        let l = point_link(&args, "wbs-test-point-rx", "test").ok().expect("a link");
+        assert!(wbs_plugin::path::links().iter().any(|i| i.from == "pw:wbs_test_point_sink" && i.to == "wbs-test-point-rx"));
+        drop(l);
+        assert!(!wbs_plugin::path::links().iter().any(|i| i.to == "wbs-test-point-rx"));
+        assert!(point_link(&["--raw".to_string()], "wbs-test-point-rx", "test").is_err(), "no device: no link");
+    }
 }
