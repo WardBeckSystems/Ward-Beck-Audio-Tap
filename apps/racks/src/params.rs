@@ -78,6 +78,12 @@ fn known(model: &str, key: &str) -> Option<Known> {
         ("M466L", "release_ms") => Num("RELEASE", 10.0, 1000.0, "ms", 1.0),
         ("M466L", "drive_db") => Num("DRIVE", 0.0, 20.0, "dB", 0.5),
         ("M466L", "link") => Bool("LINK"),
+        // the McCurdy compressor (Ward-Beck-Plugin-Core inserts mccurdy_compressor.rs)
+        ("M406K", "sens_db") => Num("INPUT SENS", 0.0, 30.0, "dB", 0.5),
+        ("M406K", "comp_l") => Num("COMP/L (0 3:1, 1 4:1, 2 6:1, 3 12:1, 4 L)", 0.0, 4.0, "", 1.0),
+        ("M406K", "attack_ms") => Num("ATTACK", 0.5, 50.0, "ms", 0.1),
+        ("M406K", "release_ms") => Num("RELEASE", 50.0, 3000.0, "ms", 1.0),
+        ("M406K", "output_db") => Num("OUTPUT", 0.0, 20.0, "dB", 0.5),
         ("M406L", "target_lufs") => Num("TARGET", -24.0, -16.0, "LUFS", 0.5),
         ("M406L", "max_gain_db") => Num("MAX GAIN", 0.0, 15.0, "dB", 0.5),
         ("M406L", "rise_s") => Num("RISE", 1.0, 30.0, "s", 0.5),

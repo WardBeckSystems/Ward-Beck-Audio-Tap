@@ -10,7 +10,7 @@
 //! - `<source>.Filtered` (M404, M464, M464V, M404F)
 //! - `<source>.Equalized` (M402B, M462, M462A, M462B, M462P, M402G, and the McCurdy filters M462N, M462D, M462S, M462T)
 //! - the M418 Crossover: no one output; each way its own flow `wbs-xov-<n>-<way>`, `<source>.Way<k>` (worker.rs)
-//! - `<source>.Compressed` (M466, M466C, M406B), `<source>.DeEssed` (M466D)
+//! - `<source>.Compressed` (M466, M466C, M406B, M406K the McCurdy compressor), `<source>.DeEssed` (M466D)
 //! - `<source>.Denoised` (M466S)
 //! - `<source>.Gated` (M467)
 //! - `<source>.EchoFree` (M705E), `<source>.Transaural` (M705C)
@@ -70,7 +70,7 @@ use worker::set_source;
 fn word(model: &str) -> &'static str {
     match model {
         "M404" | "M464" | "M464V" | "M404F" => "Filtered",
-        "M466" | "M466C" | "M406B" => "Compressed",
+        "M466" | "M466C" | "M406B" | "M406K" => "Compressed",
         "M466D" => "DeEssed",
         "M466S" => "Denoised",
         "M467" => "Gated",
@@ -436,6 +436,9 @@ mod tests {
         assert_eq!(out_flow_id("M462A.3"), "wbs-rack-m462a-3");
         assert_eq!(word("M464"), "Filtered");
         assert_eq!(word("M462B"), "Equalized");
+        // the McCurdy compressor (the CP159 homage) is a compressor, in any copy
+        assert_eq!(word("M406K"), "Compressed");
+        assert!(valid_id("M406K") && valid_id("M406K.8"));
         // Only an equalizer says Equalized: a new module gets its own word.
         let eq: Vec<&str> = MODULES.iter().map(|module| module.id).filter(|id| word(id) == "Equalized").collect();
         assert_eq!(eq, ["M402B", "M462", "M462A", "M462B", "M462P", "M462N", "M462D", "M462S", "M462T", "M402G", "M418"]);
