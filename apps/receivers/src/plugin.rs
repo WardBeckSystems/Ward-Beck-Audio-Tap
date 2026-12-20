@@ -198,7 +198,34 @@ impl services::Receivers for Receivers {
 pub fn plug() {
     wbs_plugin::register(&Receivers);
     wbs_plugin::path::provide(hop);
+    wbs_plugin::shape::declare(&APP);
     services::provide_receivers(Box::new(Receivers));
+}
+
+/// The receivers, as they declare themselves (plugin/src/shape.rs): the test point, NETWORK RX, MOIP RX and the
+/// sixteen S482 audio monitors (RX 1 … 16), each with its AMS-81 fold-down.
+///
+/// Why: each application that makes MXL flows declares its name, model and domain (the SDP contract).
+static APP: wbs_plugin::shape::App = wbs_plugin::shape::App {
+    name: "RECEIVERS",
+    model: "S482",
+    domain: wbs_plugin::shape::Domain::Inputs,
+    flows: &[crate::FLOW_ID, "wbs-network-rx", "wbs-network-ams81", "wbs-moip-rx", "wbs-moip-ams81", "wbs-rx"],
+};
+
+#[cfg(test)]
+mod shape_tests {
+    /// Every slot's flow and fold-down is the receivers'.
+    #[test]
+    fn the_receivers_declare_themselves() {
+        wbs_plugin::shape::declare(&super::APP);
+        for s in crate::SLOTS.iter() {
+            for f in [s.flow_id, s.fold_flow_id].into_iter().filter(|f| !f.is_empty()) {
+                let a = wbs_plugin::shape::app_of(f).unwrap_or_else(|| panic!("{f}"));
+                assert_eq!((a.name, a.domain), ("RECEIVERS", wbs_plugin::shape::Domain::Inputs), "{f}");
+            }
+        }
+    }
 }
 
 /// Gives the signal path of a receiver's flow or of its AMS-81 fold-down: what it receives, then the fold.
