@@ -1,57 +1,57 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The registrar of the NMOS node: it finds the registries on Bonjour, registers the node with the best one and
+//! The registrar of the NMOS (Networked Media Open Specifications) node: it finds the registries on Bonjour, registers the node with the best one and
 //! heartbeats. With no registry, it advertises the node peer to peer.
 //!
-//! Why a separate file: the registration is one job, apart from the node's API (nmos.rs).
+//! Why a separate file: the registration is one job, apart from the node's API (Application Programming Interface) (nmos.rs).
 //! Registered mode: when a registry announces itself (_nmos-register._tcp, api_ver v1.3, http), the node registers
 //! there (node, device, sources, flows, senders, in that order). It sends a heartbeat each 5 s (a 404 registers all
 //! again), posts again what changed, deletes what went, and does not advertise itself.
-//! Peer-to-peer mode: there is no registry, so the node is advertised as _nmos-node._tcp. AMWA nmos-testing
+//! Peer-to-peer mode: there is no registry, so the node is advertised as _nmos-node._tcp. AMWA (Advanced Media Workflow Association) nmos-testing
 //! (IS-04-01) checked both modes. nmos.rs starts `registrar` and `browse_registries`; lib.rs calls `advertise`.
 
-use super::{console, host, node_id, receivers, resources, serving, Console, Rx, HEARTBEAT, NODE_MDNS, NODE_TYPE, REGISTERED};
+use super::{console, host, node_id, receivers, resources, serving, Console, ReceiverDevice, HEARTBEAT, NODE_MDNS, NODE_TYPE, REGISTERED};
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-/// A registry heard on Bonjour: its URL and its priority. Why: the registrar tries the registries by priority.
+/// A registry heard on Bonjour: its URL (Uniform Resource Locator) and its priority. Why: the registrar tries the registries by priority.
 #[derive(Clone, Debug)]
 struct Registry {
     url: String,
-    pri: i64,
+    priority: i64,
 }
 
 /// Gives the registries heard now, by Bonjour full name. Why: the browsers write the list and the registrar reads it.
 fn registries() -> &'static Mutex<HashMap<String, Registry>> {
-    static R: OnceLock<Mutex<HashMap<String, Registry>>> = OnceLock::new();
-    R.get_or_init(|| Mutex::new(HashMap::new()))
+    static REGISTRIES: OnceLock<Mutex<HashMap<String, Registry>>> = OnceLock::new();
+    REGISTRIES.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 /// Browses one registry type and keeps the list of registries (v1.3 and http only).
 ///
 /// Why: the registrar must know each registry on the network, and when one goes away.
-pub(super) fn browse_registries(ty: &'static str) {
+pub(super) fn browse_registries(service_type: &'static str) {
     // Local only: no browse (Tap #9).
     if !wbs_common::profile::receive() {
         return;
     }
-    let Some(d) = crate::mdns() else { return };
-    let Ok(rx) = d.browse(ty) else { return };
-    while let Ok(ev) = rx.recv() {
-        match ev {
+    let Some(daemon) = crate::mdns() else { return };
+    let Ok(events) = daemon.browse(service_type) else { return };
+    while let Ok(event) = events.recv() {
+        match event {
             mdns_sd::ServiceEvent::ServiceResolved(info) => {
-                let get = |k: &str| info.get_property_val_str(k).map(|v| v.to_string());
-                let v13 = get("api_ver").map(|v| v.split(',').any(|x| x.trim() == "v1.3")).unwrap_or(false);
-                let http = get("api_proto").map(|v| v == "http").unwrap_or(true);
-                let Some(ip) = info.get_addresses_v4().into_iter().find(|a| !a.is_loopback()).or_else(|| info.get_addresses_v4().into_iter().next()) else { continue };
-                if !(v13 && http) {
+                let get = |key: &str| info.get_property_val_str(key).map(|value| value.to_string());
+                let speaks_version_1_3 = get("api_ver").map(|value| value.split(',').any(|version| version.trim() == "v1.3")).unwrap_or(false);
+                let http = get("api_proto").map(|value| value == "http").unwrap_or(true);
+                let Some(ip) = info.get_addresses_v4().into_iter().find(|address| !address.is_loopback()).or_else(|| info.get_addresses_v4().into_iter().next()) else { continue };
+                if !(speaks_version_1_3 && http) {
                     continue;
                 }
-                let pri = get("pri").and_then(|p| p.parse().ok()).unwrap_or(100);
+                let priority = get("pri").and_then(|text| text.parse().ok()).unwrap_or(100);
                 let url = format!("http://{ip}:{}", info.get_port());
-                wbs_log::info("Discovery", &format!("NMOS registry found: {url} (pri {pri})"));
-                registries().lock().unwrap().insert(info.get_fullname().to_string(), Registry { url, pri });
+                wbs_log::info("Discovery", &format!("NMOS registry found: {url} (pri {priority})"));
+                registries().lock().unwrap().insert(info.get_fullname().to_string(), Registry { url, priority });
             }
             mdns_sd::ServiceEvent::ServiceRemoved(_, full) => {
                 registries().lock().unwrap().remove(&full);
@@ -72,17 +72,17 @@ pub(super) fn registrar() {
     let mut sent: HashMap<String, (&'static str, String)> = HashMap::new();
     let mut current: Option<String> = None;
     let mut failed: HashMap<String, Instant> = HashMap::new();
-    let mut last_hb = Instant::now() - HEARTBEAT;
+    let mut last_heartbeat = Instant::now() - HEARTBEAT;
     // Peer to peer only after some time with no registry (a registry can be slow to answer).
     let mut no_registry_since: Option<Instant> = None;
-    let order = |t: &str| ["receiver", "sender", "flow", "source", "device", "node"].iter().position(|x| *x == t).unwrap_or(9);
+    let order = |resource_type: &str| ["receiver", "sender", "flow", "source", "device", "node"].iter().position(|entry| *entry == resource_type).unwrap_or(9);
     let mut retry_now = false;
     // The console and the receivers, as last built, and when, and the wrapped streams they were built with.
-    // Why: both walk every MXL flow and the router; built each 500 ms they took approx. 14 % of one core on an idle
+    // Why: both walk every MXL (Media eXchange Layer) flow and the router; built each 500 milliseconds they took about 14 % of one core on an idle
     // Tap (Ward-Beck-Audio-Tap#38). They are built again when the wrapped streams change, after a failed pass, and
     // once each HEARTBEAT, so a change reaches the registry within one heartbeat.
-    let mut built: Option<(Console, Rx)> = None;
-    // The resources of `built`, made when a registry wants them. Why: 400 flows as JSON, each 500 ms, for nothing new.
+    let mut built: Option<(Console, ReceiverDevice)> = None;
+    // The resources of `built`, made when a registry wants them. Why: 400 flows as JSON (JavaScript Object Notation), each 500 milliseconds, for nothing new.
     let mut want = None;
     let mut built_at = Instant::now();
     let mut built_on = String::new();
@@ -99,18 +99,18 @@ pub(super) fn registrar() {
             built_on = on_key;
             want = None;
         }
-        let Some((con, rxs)) = built.as_ref() else { continue };
+        let Some((console_built, receivers_built)) = built.as_ref() else { continue };
         let quitting = wbs_common::is_shutting_down();
         // Nothing on NMOS, the Tap stops, or it is quiet (the install profile): leave the registry, stop the record.
-        if (on.is_empty() && con.is_empty() && rxs.is_empty()) || quitting || crate::announce_off() {
+        if (on.is_empty() && console_built.is_empty() && receivers_built.is_empty()) || quitting || crate::announce_off() {
             if let Some(url) = current.take() {
                 let _ = agent.delete(&format!("{url}/x-nmos/registration/v1.3/resource/nodes/{}", node_id())).call();
                 wbs_log::info("Discovery", &format!("NMOS node left {url}"));
             }
             sent.clear();
             *REGISTERED.lock().unwrap() = None;
-            if let Ok(mut m) = NODE_MDNS.lock() {
-                advertise(false, &mut m);
+            if let Ok(mut node_mdns) = NODE_MDNS.lock() {
+                advertise(false, &mut node_mdns);
             }
             if quitting {
                 return;
@@ -118,18 +118,18 @@ pub(super) fn registrar() {
             continue;
         }
         if current.is_none() {
-            let mut regs: Vec<Registry> = registries().lock().unwrap().values().cloned().collect();
+            let mut registry_list: Vec<Registry> = registries().lock().unwrap().values().cloned().collect();
             // Go down the list by priority. A failed registry waits until the registrar tried each registry.
-            if !regs.is_empty() && regs.iter().all(|r| failed.contains_key(&r.url)) {
+            if !registry_list.is_empty() && registry_list.iter().all(|registry| failed.contains_key(&registry.url)) {
                 failed.clear();
             }
-            regs.retain(|r| !failed.contains_key(&r.url));
-            regs.sort_by_key(|r| r.pri);
-            if let Some(r) = regs.first() {
+            registry_list.retain(|registry| !failed.contains_key(&registry.url));
+            registry_list.sort_by_key(|registry| registry.priority);
+            if let Some(registry) = registry_list.first() {
                 // A fail-over keeps what was registered, because registries share their state. The new registry
                 // gets a heartbeat first, and all resources again only when it answers 404.
-                current = Some(r.url.clone());
-                last_hb = Instant::now() - HEARTBEAT;
+                current = Some(registry.url.clone());
+                last_heartbeat = Instant::now() - HEARTBEAT;
             }
         }
         let Some(url) = current.clone() else {
@@ -137,52 +137,52 @@ pub(super) fn registrar() {
             *REGISTERED.lock().unwrap() = None;
             let since = *no_registry_since.get_or_insert_with(Instant::now);
             if since.elapsed() >= Duration::from_secs(5) {
-                if let Ok(mut m) = NODE_MDNS.lock() {
-                    advertise(true, &mut m);
+                if let Ok(mut node_mdns) = NODE_MDNS.lock() {
+                    advertise(true, &mut node_mdns);
                 }
             }
             continue;
         };
         no_registry_since = None;
         // There is a registry: v1.3 nodes do not advertise themselves.
-        if let Ok(mut m) = NODE_MDNS.lock() {
-            advertise(false, &mut m);
+        if let Ok(mut node_mdns) = NODE_MDNS.lock() {
+            advertise(false, &mut node_mdns);
         }
         let base = format!("{url}/x-nmos/registration/v1.3");
         let mut ok = true;
         // After a fail-over, send a heartbeat first: 404 tells that this registry does not know the node.
-        if !sent.is_empty() && last_hb.elapsed() >= HEARTBEAT {
-            last_hb = Instant::now();
+        if !sent.is_empty() && last_heartbeat.elapsed() >= HEARTBEAT {
+            last_heartbeat = Instant::now();
             match agent.post(&format!("{base}/health/nodes/{}", node_id())).send_bytes(&[]) {
                 Ok(_) => {}
                 Err(ureq::Error::Status(404, _)) => sent.clear(),
-                Err(e) => {
-                    wbs_log::warn("Discovery", &format!("NMOS heartbeat to {url}: {e}"));
+                Err(error) => {
+                    wbs_log::warn("Discovery", &format!("NMOS heartbeat to {url}: {error}"));
                     ok = false;
                 }
             }
         }
-        let want = want.get_or_insert_with(|| resources(&on, con, rxs));
-        for (t, id, ver, data) in want.iter().filter(|_| ok) {
-            if sent.get(id).map(|(_, v)| v == ver).unwrap_or(false) {
+        let want = want.get_or_insert_with(|| resources(&on, console_built, receivers_built));
+        for (resource_type, id, version, data) in want.iter().filter(|_| ok) {
+            if sent.get(id).map(|(_, sent_version)| sent_version == version).unwrap_or(false) {
                 continue;
             }
-            let fresh = *t == "node" && sent.is_empty();
+            let fresh = *resource_type == "node" && sent.is_empty();
             #[allow(clippy::result_large_err)] // The large error is ureq's own Error.
-            let post = || agent.post(&format!("{base}/resource")).set("Content-Type", "application/json").send_string(&json!({"type": t, "data": data}).to_string());
-            let mut r = post();
+            let post = || agent.post(&format!("{base}/resource")).set("Content-Type", "application/json").send_string(&json!({"type": resource_type, "data": data}).to_string());
+            let mut post_result = post();
             // 200 (not 201) on a first registration: the registry still has an old copy of this node. Delete it and
             // register again.
-            if fresh && matches!(&r, Ok(resp) if resp.status() == 200) {
+            if fresh && matches!(&post_result, Ok(response) if response.status() == 200) {
                 let _ = agent.delete(&format!("{base}/resource/nodes/{id}")).call();
-                r = post();
+                post_result = post();
             }
-            match r {
+            match post_result {
                 Ok(_) => {
-                    sent.insert(id.clone(), (*t, ver.clone()));
+                    sent.insert(id.clone(), (*resource_type, version.clone()));
                 }
-                Err(e) => {
-                    wbs_log::warn("Discovery", &format!("NMOS register {t} at {url}: {e}"));
+                Err(error) => {
+                    wbs_log::warn("Discovery", &format!("NMOS register {resource_type} at {url}: {error}"));
                     ok = false;
                     break;
                 }
@@ -191,21 +191,21 @@ pub(super) fn registrar() {
         // Delete what went, children first.
         if ok {
             let mut gone: Vec<(String, &'static str)> =
-                sent.iter().filter(|(id, _)| !want.iter().any(|w| &w.1 == *id)).map(|(id, (t, _))| (id.clone(), *t)).collect();
-            gone.sort_by_key(|(_, t)| order(t));
-            for (id, t) in gone {
-                let _ = agent.delete(&format!("{base}/resource/{t}s/{id}")).call();
+                sent.iter().filter(|(id, _)| !want.iter().any(|wanted| &wanted.1 == *id)).map(|(id, (resource_type, _))| (id.clone(), *resource_type)).collect();
+            gone.sort_by_key(|(_, resource_type)| order(resource_type));
+            for (id, resource_type) in gone {
+                let _ = agent.delete(&format!("{base}/resource/{resource_type}s/{id}")).call();
                 sent.remove(&id);
             }
         }
-        if ok && last_hb.elapsed() >= HEARTBEAT {
-            last_hb = Instant::now();
+        if ok && last_heartbeat.elapsed() >= HEARTBEAT {
+            last_heartbeat = Instant::now();
             // Content-Length: 0 and no Content-Type, as the Registration API requires.
             match agent.post(&format!("{base}/health/nodes/{}", node_id())).send_bytes(&[]) {
                 Ok(_) => {}
                 Err(ureq::Error::Status(404, _)) => sent.clear(), // The registry forgot the node: register again.
-                Err(e) => {
-                    wbs_log::warn("Discovery", &format!("NMOS heartbeat to {url}: {e}"));
+                Err(error) => {
+                    wbs_log::warn("Discovery", &format!("NMOS heartbeat to {url}: {error}"));
                     ok = false;
                 }
             }
@@ -218,8 +218,8 @@ pub(super) fn registrar() {
             }
             *REGISTERED.lock().unwrap() = Some(url.clone());
             // Registered: v1.3 nodes do not advertise themselves.
-            if let Ok(mut m) = NODE_MDNS.lock() {
-                advertise(false, &mut m);
+            if let Ok(mut node_mdns) = NODE_MDNS.lock() {
+                advertise(false, &mut node_mdns);
             }
         } else {
             failed.insert(url.clone(), Instant::now());
@@ -238,21 +238,21 @@ pub fn advertise(on: bool, mdns: &mut Option<String>) {
     if !on && mdns.is_none() {
         return;
     }
-    let Some(d) = crate::mdns() else { return };
+    let Some(daemon) = crate::mdns() else { return };
     if on && mdns.is_none() {
-        let Some(p) = serving() else { return };
-        let props = [("api_proto", "http"), ("api_ver", "v1.3"), ("api_auth", "false"), ("pri", "100")];
+        let Some(node_port) = serving() else { return };
+        let properties = [("api_proto", "http"), ("api_ver", "v1.3"), ("api_auth", "false"), ("pri", "100")];
         let name = format!("Ward-Beck Tap {}", crate::host_name());
-        if let Ok(info) = mdns_sd::ServiceInfo::new(NODE_TYPE, &name, &crate::mdns_host(), host().to_string(), p, &props[..]) {
-            let full = info.get_fullname().to_string();
-            if d.register(info).is_ok() {
+        if let Ok(service_information) = mdns_sd::ServiceInfo::new(NODE_TYPE, &name, &crate::mdns_host(), host().to_string(), node_port, &properties[..]) {
+            let full = service_information.get_fullname().to_string();
+            if daemon.register(service_information).is_ok() {
                 *mdns = Some(full);
             }
         }
     } else if !on {
         if let Some(full) = mdns.take() {
-            if let Ok(rx) = d.unregister(&full) {
-                let _ = rx.recv_timeout(Duration::from_millis(500));
+            if let Ok(unregistered) = daemon.unregister(&full) {
+                let _ = unregistered.recv_timeout(Duration::from_millis(500));
             }
         }
     }
