@@ -2,15 +2,15 @@
 //! The table of the transmitters: what each one sends (`Spec`), its live state (`Tx`), the table (`State`) and the
 //! transmitters of the on-demand flows.
 //!
-//! Why a separate file: the table is one job: it holds the transmitters that control.rs, sap.rs, info.rs and
+//! Why a separate file: the table is one job: it holds the transmitters that control.rs, sap.rs, information.rs and
 //! ravenna.rs read and change.
 
-use crate::info::sdp_info;
+use crate::information::sdp_info;
 use crate::quality::{ImpairStats, Quality};
 use crate::sdp::{refclk, sdp, SdpInfo};
-use crate::{fnv, frames_for, group_for, host_v4, ltc_slot, on_demand, port, ptime_text, router_slot, rx8_fold, rx8_index};
-use crate::{dyn_indexes, BATCH, BATCH_INDEX, ENGINE_FLOWS, EXTRA_INDEX, GST_OFFSET, GST_SUFFIX, LOOP_OUTS};
-use crate::{Engine, LTC_INDEX, LTC_MAX, PTIME_FRAMES, ROUTER_INDEX, ROUTER_MAX, RX8_OUTS, SPITTER_EXTRA};
+use crate::{fnv, frames_for, group_for, host_v4, ltc_slot, on_demand, port, ptime_text, router_slot, receiver_fold_flow, receiver_fold_index};
+use crate::{on_demand_indexes, BATCH, BATCH_INDEX, ENGINE_FLOWS, EXTRA_INDEX, TWIN_OFFSET, TWIN_SUFFIX, LOOP_OUTS};
+use crate::{Engine, LTC_INDEX, LTC_COUNT, PTIME_FRAMES, ROUTER_INDEX, ROUTER_COUNT, RECEIVER_FOLD_OUTPUTS, SPITTER_EXTRA};
 use crate::{ttl, PAYLOAD_TYPE, SPITTER_FLOWS, SPITTER_INDEX};
 use serde_json::{json, Value};
 use std::net::Ipv4Addr;
@@ -42,7 +42,7 @@ pub(crate) struct Spec {
     /// The MXL flow (or receiver fold-down) that the transmitter reads.
     pub(crate) flow: String,
     pub(crate) label: String,
-    pub(crate) ch_first: usize,
+    pub(crate) channel_first: usize,
     pub(crate) channels: usize,
     pub(crate) sample_rate: u32,
     /// The frames in each packet.
@@ -57,8 +57,8 @@ impl Spec {
     /// Gives the ipMXL-67-30-gst twin of a native transmitter. Why: `specs` adds a twin for each native one.
     fn twin(&self) -> Spec {
         Spec {
-            index: self.index + GST_OFFSET,
-            id: format!("{}{GST_SUFFIX}", self.id),
+            index: self.index + TWIN_OFFSET,
+            id: format!("{}{TWIN_SUFFIX}", self.id),
             label: format!("{} (gst)", self.label),
             engine: Engine::Gst,
             ..self.clone()
@@ -198,7 +198,7 @@ impl Tx {
     fn json_core(&self) -> Value {
         let on = self.running.load(Ordering::Acquire);
         let s = &self.spec;
-        let native = s.index % GST_OFFSET;
+        let native = s.index % TWIN_OFFSET;
         json!({
             "flow_id": s.id,
             "label": s.label,
@@ -209,9 +209,9 @@ impl Tx {
             "engine": s.engine.name(),
             "profile": "aes67",
             // The native transmitter that this twin copies (twins only).
-            "mirror_of": (s.engine == Engine::Gst).then(|| s.id.trim_end_matches(GST_SUFFIX).to_string()),
+            "mirror_of": (s.engine == Engine::Gst).then(|| s.id.trim_end_matches(TWIN_SUFFIX).to_string()),
             "source_flow": s.flow,
-            "channel_first": s.ch_first,
+            "channel_first": s.channel_first,
             "quality": Quality::from_u8(self.quality.load(Ordering::Relaxed)).name(),
             "impairments": self.impair.json(),
             "name": self.name,
@@ -250,12 +250,12 @@ pub(crate) struct State {
 /// Why: `state` makes the table from it at the first use.
 pub(crate) fn specs() -> Vec<Spec> {
     let mxl = services::mxl();
-    let spec = |index: usize, id: &str, flow: &str, label: String, ch_first: usize, channels: usize, sample_rate: u32, frames: usize, source: Source| Spec {
+    let spec = |index: usize, id: &str, flow: &str, label: String, channel_first: usize, channels: usize, sample_rate: u32, frames: usize, source: Source| Spec {
         index,
         id: id.to_string(),
         flow: flow.to_string(),
         label,
-        ch_first,
+        channel_first,
         channels,
         sample_rate,
         frames,
@@ -278,14 +278,14 @@ pub(crate) fn specs() -> Vec<Spec> {
         v.push(spec(SPITTER_INDEX + k, id, id, format!("Bit Spitter {n} ch"), 0, *n, 48000, PTIME_FRAMES, Source::Engine));
     }
     for (k, e) in SPITTER_EXTRA.iter().enumerate() {
-        v.push(spec(EXTRA_INDEX + k, e.id, e.flow, e.label.to_string(), e.ch_first, e.channels, e.rate, e.frames, Source::Engine));
+        v.push(spec(EXTRA_INDEX + k, e.id, e.flow, e.label.to_string(), e.channel_first, e.channels, e.rate, e.frames, Source::Engine));
     }
     let twins: Vec<Spec> = v.iter().map(Spec::twin).collect();
     v.extend(twins);
     // The stereo fold-downs of the RX-8: L / R of the AMS-81 of each receiver (no twins).
-    for n in 0..RX8_OUTS {
-        let id = rx8_fold(n);
-        v.push(spec(rx8_index(n), &id, &id, format!("RX {} fold-down", n + 1), 0, 2, 48000, PTIME_FRAMES, Source::LoopOut));
+    for n in 0..RECEIVER_FOLD_OUTPUTS {
+        let id = receiver_fold_flow(n);
+        v.push(spec(receiver_fold_index(n), &id, &id, format!("RX {} fold-down", n + 1), 0, 2, 48000, PTIME_FRAMES, Source::LoopOut));
     }
     // The batch: its own groups and no twins.
     let host = host_v4();
@@ -327,9 +327,9 @@ pub(crate) fn adopt(st: &mut State) {
         }
         let taken: Vec<usize> = st.txs.iter().map(|t| t.spec.index).collect();
         let index = match (ltc_slot(&id), router_slot(&id)) {
-            (Some(k), _) if k < LTC_MAX => LTC_INDEX + k,
-            (_, Some(k)) if k < ROUTER_MAX => ROUTER_INDEX + k,
-            _ => match dyn_indexes(&id).find(|i| !taken.contains(i)) {
+            (Some(k), _) if k < LTC_COUNT => LTC_INDEX + k,
+            (_, Some(k)) if k < ROUTER_COUNT => ROUTER_INDEX + k,
+            _ => match on_demand_indexes(&id).find(|i| !taken.contains(i)) {
                 Some(i) => i,
                 None => continue,
             },
@@ -339,7 +339,7 @@ pub(crate) fn adopt(st: &mut State) {
             id: id.clone(),
             flow: id.clone(),
             label: dyn_label(&f.label),
-            ch_first: 0,
+            channel_first: 0,
             channels: f.channel_count,
             sample_rate: f.sample_rate,
             frames,

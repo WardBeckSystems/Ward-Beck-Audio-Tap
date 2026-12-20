@@ -97,7 +97,7 @@ impl MxlFlow {
         if next > now && next - now <= ASK_AGAIN_NS {
             return false;
         }
-        let Some(w) = owner(&self.def_path) else {
+        let Some(w) = owner(&self.definition_path) else {
             if self.refused_until.swap(0, Ordering::Relaxed) != 0 {
                 wbs_log::info("mxl", &format!("{}: its other writer ended; this Tap writes it now", self.flow_id));
             }
@@ -180,18 +180,18 @@ mod tests {
         write_planar(&f, &[vec![0.1; 480]]);
         assert!(!f.is_born());
         assert_eq!(data(&f), before, "the live flow is untouched");
-        assert_eq!(read_json_file(Path::new(&f.def_path)).unwrap()["writer"]["pid"], pid);
+        assert_eq!(read_json_file(Path::new(&f.definition_path)).unwrap()["writer"]["pid"], pid);
         let (_, log) = wbs_log::tail_since(0, 1000);
         assert!(log.iter().any(|l| l.contains("wbs-flow-one: refused") && l.contains(&format!("process {pid} "))), "the log names the owner: {log:?}");
 
         // The owner crashes: a new writer has the flow at once, and the refused one after a second.
         o.0.kill().unwrap();
         let _ = o.0.wait();
-        assert!(owner(&f.def_path).is_none());
+        assert!(owner(&f.definition_path).is_none());
         std::thread::sleep(std::time::Duration::from_millis(1050));
         write_planar(&f, &[vec![0.1; 480]]);
         assert!(f.is_born(), "the refused writer takes the flow over");
-        assert_eq!(read_json_file(Path::new(&f.def_path)).unwrap()["writer"]["pid"], std::process::id());
+        assert_eq!(read_json_file(Path::new(&f.definition_path)).unwrap()["writer"]["pid"], std::process::id());
         let _ = fs::remove_dir_all(&b);
     }
 

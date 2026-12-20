@@ -1,12 +1,12 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! The SAP announcer: one SAP packet for a transmitter, and the thread that announces each running transmitter.
 //!
-//! Why a separate file: to announce is one job, apart from the senders. control.rs, info.rs and the profile
+//! Why a separate file: to announce is one job, apart from the senders. control.rs, information.rs and the profile
 //! changes call `send_sap`; control.rs starts `ensure_sap_thread`.
 
 use crate::any_running;
 use crate::sdp::sap_sdp;
-use crate::tx::{state, State};
+use crate::transmitters::{state, State};
 use crate::wire::{multicast_socket, sap_packet};
 use crate::{dry_run, sap_on, SAP_GROUP, SAP_INTERVAL, SAP_PORT};
 use socket2::SockAddr;

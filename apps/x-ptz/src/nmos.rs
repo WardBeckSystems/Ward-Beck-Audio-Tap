@@ -92,7 +92,7 @@ fn address_host(a: &str) -> &str {
 
 /// Gives the PTZ camera that drives a sender: the one with its flow, else the one on its node's host.
 fn camera_of(cams: &[Conf], flow: &str, host: &str) -> Option<u32> {
-    cams.iter().find(|c| c.flow_id.as_deref() == Some(flow)).or_else(|| cams.iter().find(|c| !host.is_empty() && address_host(&c.address) == host)).map(|c| c.n)
+    cams.iter().find(|c| c.flow_id.as_deref() == Some(flow)).or_else(|| cams.iter().find(|c| !host.is_empty() && address_host(&c.address) == host)).map(|c| c.number)
 }
 
 /// Gives the video senders that the IS-04 rack knows, each with its flow, its node's host and the PTZ camera that
@@ -205,7 +205,7 @@ mod tests {
 
     fn conf(n: u32, address: &str, flow: Option<&str>) -> Conf {
         let mut c = conf_of(&json!({"address": address, "flow_id": flow})).unwrap();
-        c.n = n;
+        c.number = n;
         c
     }
 

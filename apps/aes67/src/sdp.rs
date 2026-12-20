@@ -2,7 +2,7 @@
 //! The SDP text of a transmitter (RFC 4566 with the AES67 / RFC 7273 clock attributes), its signal path lines, its
 //! channel block and the shorter SDP for SAP.
 //!
-//! Why a separate file: to write the SDP is one job. tx.rs makes the SDP of each transmitter; sap.rs announces it;
+//! Why a separate file: to write the SDP is one job. transmitters.rs makes the SDP of each transmitter; sap.rs announces it;
 //! ravenna.rs serves it on RTSP.
 
 use crate::{fnv, host_v4, port, ptime_text, ttl, Engine, PAYLOAD_TYPE};
@@ -93,7 +93,7 @@ pub fn path_lines(path: &[String], last: &str, base: &str) -> String {
 
 /// What the SDP of a transmitter says about its signal (the i= lines and the block of each channel).
 ///
-/// Why: info.rs finds it, and `sdp` writes it. A change makes a new announcement.
+/// Why: information.rs finds it, and `sdp` writes it. A change makes a new announcement.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SdpInfo {
     /// The session i=: "Source: … · Playing: … · Line fault: …".

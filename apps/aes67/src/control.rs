@@ -1,16 +1,16 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! The API of the transmitters: status, devices, start, stop, rename, quality, the batch and the profile changes.
 //!
-//! Why a separate file: to switch the transmitters is one job, apart from the table (tx.rs) and the sender
+//! Why a separate file: to switch the transmitters is one job, apart from the table (transmitters.rs) and the sender
 //! (sender.rs). plugin.rs calls these functions for GET and POST /api/aes67 and /api/batch.
 
-use crate::info::{ensure_info_watch, routed, sdp_info, tapes};
+use crate::information::{ensure_info_watch, routed, sdp_info, tapes};
 use crate::quality::Quality;
 use crate::ravenna::{bonjour_register, bonjour_unregister, RTSP};
 use crate::sap::{ensure_sap_thread, send_sap, GOODBYE};
 use crate::sdp::info_line;
 use crate::sender::{sender, Counters};
-use crate::tx::{adopt, state, State, Tx};
+use crate::transmitters::{adopt, state, State, Tx};
 use crate::{dry_run, no_bonjour, on_demand, port, ptime_text, sanitize_name, sap_on, SAP_GROUP, SAP_PORT};
 use serde_json::{json, Value};
 use std::sync::atomic::Ordering;
@@ -39,7 +39,7 @@ pub fn devices() -> Vec<wbs_plugin::Device> {
                 extra: json!({
                     "group": t.group.to_string(), "port": port, "group_port": format!("{}:{port}", t.group),
                     "sap": t.name, "enabled": on, "engine": s.engine.name(), "by_id": s.index + 1,
-                    "channels": s.channels, "channel_first": s.ch_first, "sample_rate": s.sample_rate,
+                    "channels": s.channels, "channel_first": s.channel_first, "sample_rate": s.sample_rate,
                     "error": t.error.lock().unwrap_or_else(|e| e.into_inner()).clone(),
                 }),
             }
@@ -256,12 +256,12 @@ pub fn would_start(body: &serde_json::Map<String, Value>) -> bool {
 
 /// Gives true for a test transmitter: one of the batch, or one that sends a test flow (REF tones, Bit Spitters,
 /// arpeggio). Why: TEST MODE holds these (Tap #10); the other transmitters follow the transmit gate only.
-pub(crate) fn is_test(spec: &crate::tx::Spec) -> bool {
+pub(crate) fn is_test(spec: &crate::transmitters::Spec) -> bool {
     spec.group.is_some() || wbs_common::profile::test_flow(&spec.flow)
 }
 
 /// Gives the reason why this transmitter cannot start now, or None. Why: start_tx asks it as its last check.
-fn refuse_spec(spec: &crate::tx::Spec) -> Option<String> {
+fn refuse_spec(spec: &crate::transmitters::Spec) -> Option<String> {
     if is_test(spec) {
         wbs_common::profile::refuse_test_signal()
     } else {

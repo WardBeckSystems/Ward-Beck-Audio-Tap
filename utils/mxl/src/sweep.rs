@@ -79,7 +79,7 @@ pub(crate) fn hold(f: File, path: &Path) -> Option<File> {
 }
 
 /// Opens (makes) ring.header at `path` and holds it (`hold`). Tries again when the sweep removed it meanwhile.
-/// Why: the writer holds the header before it writes the flow's files (flow.rs `init_files`).
+/// Why: the writer holds the header before it writes the flow's files (flow.rs `initialise_files`).
 pub(crate) fn hold_new(path: &Path) -> Option<File> {
     if !cfg!(unix) {
         return None;
@@ -122,7 +122,7 @@ fn size_on_disk(m: &fs::Metadata) -> u64 {
 const FLOW_FILES: [&str; 4] = ["ring.data", "ring.data.new", "flow_def.json", "ring.header"];
 
 /// Removes the new ring files that a writer left half made in the flow folder `dir` (`ring.data.new`, and
-/// `ring.data.new.<pid>-<n>` since each writer names its own: flow.rs init_files). Gives their bytes on disk.
+/// `ring.data.new.<pid>-<n>` since each writer names its own: flow.rs initialise_files). Gives their bytes on disk.
 /// Why: a writer that stopped between the make and the rename leaves one; the folder must still empty.
 pub(crate) fn remove_new_data(dir: &Path) -> u64 {
     let mut bytes = 0;
@@ -269,9 +269,9 @@ mod tests {
         f.set_clock_locked(false);
         f.birth();
         write_planar(&f, &[vec![0.25; 120], vec![0.25; 120]]);
-        let mut def = read_json_file(Path::new(&f.def_path)).unwrap();
+        let mut def = read_json_file(Path::new(&f.definition_path)).unwrap();
         def.as_object_mut().unwrap().remove("writer");
-        write_json_file(Path::new(&f.def_path), &def).unwrap();
+        write_json_file(Path::new(&f.definition_path), &def).unwrap();
         f
     }
 

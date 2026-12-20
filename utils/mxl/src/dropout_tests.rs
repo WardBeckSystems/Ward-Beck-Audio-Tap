@@ -52,7 +52,7 @@ fn read_into_keeps_its_buffers_and_wraps() {
     let _ = fs::remove_dir_all(&b);
 }
 
-/// A clock-locked writer that slips past CLOCK_SLIP_MAX_S counts one underrun (behind) in the shared header; the
+/// A clock-locked writer that slips past CLOCK_SLIP_MAXIMUM_SECONDS counts one underrun (behind) in the shared header; the
 /// first write and an in-time write count nothing; `count_underrun` adds one more.
 #[test]
 fn a_slip_counts_in_the_header() {
@@ -96,9 +96,9 @@ fn writers_that_make_one_flow_at_once_never_fault() {
             std::thread::spawn(move || {
                 go.wait();
                 for _ in 0..300 {
-                    let m = f.init_files().expect("the files");
-                    // SAFETY: the writer's own map of ch × 2400 Float32 (init_files maps that size).
-                    unsafe { std::ptr::write_bytes(m.data_w, 0x3f, ch * 2400 * 4) };
+                    let m = f.initialise_files().expect("the files");
+                    // SAFETY: the writer's own map of ch × 2400 Float32 (initialise_files maps that size).
+                    unsafe { std::ptr::write_bytes(m.data_writer, 0x3f, ch * 2400 * 4) };
                 }
             })
         })

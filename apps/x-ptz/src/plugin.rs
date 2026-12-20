@@ -105,13 +105,13 @@ pub fn devices(e: &Engine) -> Vec<wbs_plugin::Device> {
         .map(|c| {
             let (cf, l) = (c.conf(), c.live());
             wbs_plugin::Device {
-                id: format!("cam-{}", cf.n),
+                id: format!("cam-{}", cf.number),
                 label: cf.name.clone(),
                 kind: "ptz-camera".into(),
                 on: l.online,
                 writes: Vec::new(),
                 reads: Vec::new(),
-                endpoints: vec![format!("/api/ptz/{}/move", cf.n), format!("/api/ptz/{}/preset", cf.n), format!("/api/ptz/{}/look_at", cf.n)],
+                endpoints: vec![format!("/api/ptz/{}/move", cf.number), format!("/api/ptz/{}/preset", cf.number), format!("/api/ptz/{}/look_at", cf.number)],
                 extra: serde_json::json!({"protocol": cf.proto.name(), "address": cf.address, "flow_id": cf.flow_id, "error": l.error}),
             }
         })
@@ -130,7 +130,7 @@ pub fn plug() {
 /// late declaration reaches IS-12, IS-07 and the API card like an early one (`declared_from`). A removed camera keeps
 /// its parameters; they read nothing until a camera takes the number again.
 pub fn declare_cameras(e: &Engine) {
-    let top = e.cameras().iter().map(|c| c.conf().n).max().unwrap_or(0);
+    let top = e.cameras().iter().map(|c| c.conf().number).max().unwrap_or(0);
     let from = DECLARED.fetch_max(top, Ordering::AcqRel);
     if top > from {
         wbs_plugin::params::declare(((from + 1)..=top).flat_map(camera_params).collect());
@@ -141,11 +141,11 @@ pub fn declare_cameras(e: &Engine) {
 /// rate preset autoiris autofocus` (#188); cameras past 8 get theirs from `declare_cameras`. Why: IS-07, IS-12, the
 /// API card and LOGIC drive the bucket through these.
 pub fn params() -> Vec<wbs_plugin::params::Param> {
-    use crate::engine::FLY_MAX_S;
+    use crate::engine::FLY_MAXIMUM_SECONDS;
     use wbs_plugin::params::Param;
     let mut v = vec![
         Param::number("ptz", "ptz/camera", "PTZ · CAMERA", 1.0, 64.0, "", 1.0).read("/api/ptz", "/selected").write("/api/ptz", r#"{"select": $v}"#),
-        Param::number("ptz", "ptz/fly", "PTZ PRESETS · FLY", 0.0, FLY_MAX_S, "s", 0.1).read("/api/ptz", "/fly_s").write("/api/ptz", r#"{"fly_s": $v}"#),
+        Param::number("ptz", "ptz/fly", "PTZ PRESETS · FLY", 0.0, FLY_MAXIMUM_SECONDS, "s", 0.1).read("/api/ptz", "/fly_s").write("/api/ptz", r#"{"fly_s": $v}"#),
         Param::boolean("ptz", "ptz/path", "PTZ PRESETS · PATH").read("/api/ptz", "/path_on").write("/api/ptz", r#"{"path": $v}"#),
     ];
     for n in 1..=PARAM_SLOTS {
@@ -156,7 +156,7 @@ pub fn params() -> Vec<wbs_plugin::params::Param> {
 
 /// The eleven IS-12 parameters of camera `n`. Why: the slots of `params` and the late ones of `declare_cameras`.
 pub fn camera_params(n: u32) -> Vec<wbs_plugin::params::Param> {
-    use crate::engine::{PAN_RANGE, RATE_MAX, RATE_MIN, TILT_RANGE};
+    use crate::engine::{PAN_RANGE, RATE_MAXIMUM, RATE_MINIMUM, TILT_RANGE};
     use crate::visca::{F_OPEN, F_SHUT};
     use wbs_plugin::params::Param;
     let mut v = Vec::new();
@@ -170,7 +170,7 @@ pub fn camera_params(n: u32) -> Vec<wbs_plugin::params::Param> {
     v.push(Param::number("ptz", format!("ptz/{n}/iris"), label("IRIS"), F_OPEN, F_SHUT, "f", 0.1).read("/api/ptz", at("iris")).write(&mv, r#"{"iris": $v}"#));
     v.push(Param::number("ptz", format!("ptz/{n}/ped"), label("PED"), -1.0, 1.0, "", 0.01).read("/api/ptz", at("ped")).write(&mv, r#"{"ped": $v}"#));
     v.push(Param::number("ptz", format!("ptz/{n}/dolly"), label("DOLLY"), -1.0, 1.0, "", 0.01).read("/api/ptz", at("dolly")).write(&mv, r#"{"dolly": $v}"#));
-    v.push(Param::number("ptz", format!("ptz/{n}/rate"), label("RATE"), RATE_MIN, RATE_MAX, "×", 0.1).read("/api/ptz", at("rate")).write(&mv, r#"{"rate": $v}"#));
+    v.push(Param::number("ptz", format!("ptz/{n}/rate"), label("RATE"), RATE_MINIMUM, RATE_MAXIMUM, "×", 0.1).read("/api/ptz", at("rate")).write(&mv, r#"{"rate": $v}"#));
     v.push(Param::number("ptz", format!("ptz/{n}/preset"), label("PRESET"), 1.0, crate::engine::PRESETS as f64, "", 1.0).read("/api/ptz", at("going_to")).write(&format!("/api/ptz/{n}/preset"), r#"{"recall": $v}"#));
     v.push(Param::boolean("ptz", format!("ptz/{n}/autoiris"), label("AUTO IRIS")).read("/api/ptz", at("autoiris")).write(&mv, r#"{"autoiris": $v}"#));
     v.push(Param::boolean("ptz", format!("ptz/{n}/autofocus"), label("AF")).read("/api/ptz", at("autofocus")).write(&mv, r#"{"autofocus": $v}"#));

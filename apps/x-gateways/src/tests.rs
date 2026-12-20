@@ -5,7 +5,7 @@
 //!
 //! Why: no test may start a container or touch the live Tap.
 
-use crate::{Cfg, Env, Gateways};
+use crate::{Configuration, Environment, Gateways};
 use serde_json::{json, Map, Value};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -123,7 +123,7 @@ fn rig() -> (Gateways, [Seen; 5]) {
     let (c, cl) = mock(srt);
     let (d, dl) = mock(sdi);
     let (e, el) = mock(intercom);
-    let cfg = Cfg { st2110: a, st2110_node: b, srt: c, sdi: d, intercom: e, ..Cfg::default() };
+    let cfg = Configuration { st2110: a, st2110_node: b, srt: c, sdi: d, intercom: e, ..Configuration::default() };
     (Gateways::new(cfg, None), [al, bl, cl, dl, el])
 }
 
@@ -137,8 +137,8 @@ fn scan() -> Value {
 fn sdp(tag: &str) -> Option<String> {
     (tag == "cam1").then(|| "v=0\r\no=- 1 1 IN IP4 10.0.0.1\r\ns=CAM 1 UHD\r\nm=video 5004 RTP/AVP 96\r\n".to_string())
 }
-fn env() -> Env<'static> {
-    Env { scan: &scan, sdp: &sdp }
+fn env() -> Environment<'static> {
+    Environment { scan: &scan, sdp: &sdp }
 }
 fn body(v: Value) -> Map<String, Value> {
     v.as_object().cloned().unwrap()
@@ -156,12 +156,12 @@ fn refresh_reads_every_function() {
     let s = g.status();
     assert!(s.links.st2110.online && s.links.srt.online && s.links.sdi.online && s.links.intercom.online);
     let st = &s.st2110[0];
-    assert_eq!((st.uid.as_str(), st.direction.as_str(), st.enable, st.red), ("g1", "ingest", true, true));
-    assert!(st.loss_p && !st.loss_r, "P lost packets since the poll before");
+    assert_eq!((st.unique_id.as_str(), st.direction.as_str(), st.enable, st.red), ("g1", "ingest", true, true));
+    assert!(st.loss_primary && !st.loss_redundant, "P lost packets since the poll before");
     assert_eq!(s.st2110[1].direction, "egress");
     let r = &s.srt[0];
     assert!(r.exists && r.connected && r.passphrase_set && r.enable);
-    assert_eq!((r.mode.as_str(), r.port, r.latency_ms, r.bitrate_mbps), ("listener", 9000, 120, 12.35));
+    assert_eq!((r.mode.as_str(), r.port, r.latency_milliseconds, r.bitrate_mbps), ("listener", 9000, 120, 12.35));
     assert!(!s.srt[1].exists);
     assert!(s.sdi[0].signal && s.sdi[0].enable && s.sdi[0].direction == "input");
     assert!(!s.sdi[1].enable && s.sdi[1].direction == "output");
@@ -190,7 +190,7 @@ fn st2110_controls() {
     let inp = find(&b, "PATCH", "/x-nmos/connection/v1.1/single/receivers/rx-v/staged");
     assert!(inp["transport_file"]["data"].as_str().unwrap().contains("s=CAM 1 UHD"));
     assert_eq!(inp["transport_file"]["type"], "application/sdp");
-    let c = g.cfg();
+    let c = g.configuration();
     assert_eq!(c.st_source[0], ("rxs:cam1".to_string(), "CAM 1 UHD".to_string()));
     assert_eq!(c.st_source[1].1, "PGM video");
     assert!(g.post(&body(json!({"st2110": {"n": 1, "source": "mxl:pgm-v"}})), &env()).is_err(), "an IN takes an SDP");
@@ -253,7 +253,7 @@ fn intercom_controls() {
     assert!(maps.iter().any(|m| m["user"] == "A1 AUDIO" && m["index"] == 1));
     g.post(&body(json!({"intercom": {"talker": "user-1"}})), &env()).unwrap();
     let s = g.status().intercom;
-    assert!(s.talk && s.listen && s.tally && s.tally_pgm);
+    assert!(s.talk && s.listen && s.tally && s.tally_programme);
 }
 
 /// Each parameter reads a value in GET, and each body template is a body POST accepts.
@@ -296,7 +296,7 @@ fn devices_are_video_gateways() {
 #[test]
 fn a_dead_function_says_so() {
     let dead = "http://127.0.0.1:9".to_string();
-    let g = Gateways::new(Cfg { st2110: dead.clone(), st2110_node: dead.clone(), srt: dead.clone(), sdi: dead.clone(), intercom: dead, ..Cfg::default() }, None);
+    let g = Gateways::new(Configuration { st2110: dead.clone(), st2110_node: dead.clone(), srt: dead.clone(), sdi: dead.clone(), intercom: dead, ..Configuration::default() }, None);
     g.refresh();
     let s = g.status();
     assert!(!s.links.srt.online && !s.links.srt.error.is_empty());

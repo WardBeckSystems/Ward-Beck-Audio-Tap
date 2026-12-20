@@ -26,7 +26,7 @@ pub struct ClockedWriter {
 }
 
 /// The most that the cursor may be from "now" before it goes back to "now", in ms. It must stay under the flow's own
-/// limit (`CLOCK_SLIP_MAX_S`, 50 ms).
+/// limit (`CLOCK_SLIP_MAXIMUM_SECONDS`, 50 ms).
 ///
 /// Why: with 100 ms here and 50 ms in `clock_head`, a cursor 50 … 100 ms off was put back on the clock by the flow at
 /// each packet, then the next packets went back to the cursor: the head of each receiver flow went back and forth.
@@ -81,7 +81,7 @@ impl ClockedWriter {
 
     /// Gives the most samples that a writer may `place` at `now` without its cursor going more than `HOLD_MS` ahead
     /// of `now` (no limit before the first block). A block of at most this many samples never sets the cursor back,
-    /// and the flow never sets the head back either (`HOLD_MS` < `CLOCK_SLIP_MAX_S`).
+    /// and the flow never sets the head back either (`HOLD_MS` < `CLOCK_SLIP_MAXIMUM_SECONDS`).
     ///
     /// Why: a mixer mixes the frames that its clock input gives, and an input that came in a burst (a writer that
     /// rests 20 ms on silence) put the head of the faders' AUX outputs more than 50 ms ahead: the flow set it back to
@@ -328,9 +328,9 @@ mod tests {
         assert!(given - taken <= 4800, "nothing lost: the rest waits in the input ({} frames)", given - taken);
     }
 
-    /// Why: a writer that stays under `HOLD_MS` from the clock is never put back by the flow (`CLOCK_SLIP_MAX_S`).
+    /// Why: a writer that stays under `HOLD_MS` from the clock is never put back by the flow (`CLOCK_SLIP_MAXIMUM_SECONDS`).
     #[test]
     fn hold_is_inside_the_flow_limit() {
-        assert!((HOLD_MS as f64) / 1000.0 < crate::CLOCK_SLIP_MAX_S);
+        assert!((HOLD_MS as f64) / 1000.0 < crate::CLOCK_SLIP_MAXIMUM_SECONDS);
     }
 }

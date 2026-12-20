@@ -4,7 +4,7 @@
 //! Why a separate file: the connection to the host is one job, apart from the controller (lib.rs). The host calls
 //! `plug` (host/Cargo.toml; racks.toml line `gateways = ["wbs-x-gateways"]`: one process an install can leave out).
 
-use crate::{lists, Env, Gateways};
+use crate::{lists, Environment, Gateways};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 use wbs_plugin::params::Param;
@@ -56,7 +56,7 @@ impl Plugin for GatewaysPlugin {
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         (path == "/api/gateways").then(|| {
             let scan = || wbs_plugin::services::mxl().scan_all_domains();
-            let env = Env { scan: &scan, sdp: &sdp_of };
+            let env = Environment { scan: &scan, sdp: &sdp_of };
             loads_obj(body).and_then(|d| gw().post(&d, &env)).map(|v| json_reply(&v))
         })
     }

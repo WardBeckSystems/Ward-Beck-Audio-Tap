@@ -38,16 +38,16 @@ fn r1(v: Option<f64>) -> Value {
 fn camera_json(c: &Camera) -> Value {
     let (cf, l) = (c.conf(), c.live());
     json!({
-        "n": cf.n, "id": format!("cam-{}", cf.n), "name": cf.name, "protocol": cf.proto.name(), "address": cf.address,
+        "n": cf.number, "id": format!("cam-{}", cf.number), "name": cf.name, "protocol": cf.proto.name(), "address": cf.address,
         "flow_id": cf.flow_id, "freed_id": cf.freed_id,
-        "place": {"x": cf.place.x, "y": cf.place.y, "z": cf.place.z, "heading": cf.place.heading},
+        "place": {"x": cf.place.across, "y": cf.place.along, "z": cf.place.height, "heading": cf.place.heading},
         "online": l.online, "error": l.error,
-        "pan": r1(l.rb.pan), "tilt": r1(l.rb.tilt), "zoom": r1(l.rb.zoom), "focus": r1(l.rb.focus), "iris": r1(l.rb.iris),
-        "autofocus": l.rb.autofocus, "autoiris": l.rb.autoiris,
+        "pan": r1(l.readback.pan), "tilt": r1(l.readback.tilt), "zoom": r1(l.readback.zoom), "focus": r1(l.readback.focus), "iris": r1(l.readback.iris),
+        "autofocus": l.readback.autofocus, "autoiris": l.readback.autoiris,
         // null: not known yet; false: the head refused the PED / DOLLY inquiry (the module says so, #192)
-        "axes": l.rb.axes, "ped_mm": r1(l.rb.ped_mm), "dolly_mm": r1(l.rb.dolly_mm),
+        "axes": l.readback.axes, "ped_mm": r1(l.readback.ped_mm), "dolly_mm": r1(l.readback.dolly_mm),
         "ped": (l.want.ped * 100.0).round() / 100.0, "dolly": (l.want.dolly * 100.0).round() / 100.0,
-        "rate": (l.rate * 100.0).round() / 100.0, "pgm": l.pgm, "pvw": l.pvw,
+        "rate": (l.rate * 100.0).round() / 100.0, "pgm": l.programme, "pvw": l.preview,
         "presets": l.presets.iter().map(|p| p.is_some()).collect::<Vec<_>>(),
         "going_to": l.going_to.map(|k| k + 1), "flying": l.flying,
         "moving": !l.moving.is_still(),
@@ -58,12 +58,12 @@ fn camera_json(c: &Camera) -> Value {
 pub fn status(e: &Engine) -> Value {
     let mut cams = Map::new();
     for c in e.cameras() {
-        let n = c.conf().n;
+        let n = c.conf().number;
         cams.insert(n.to_string(), camera_json(&c));
     }
     let path = e.path_state().map(|(n, at)| json!({"camera": n, "at": at.map(|k| k + 1)}));
     json!({
-        "selected": e.selected(), "fly_s": (e.fly_s() * 10.0).round() / 10.0, "path": path,
+        "selected": e.selected(), "fly_s": (e.fly_seconds() * 10.0).round() / 10.0, "path": path,
         "path_on": path.is_some(), "freed_port": e.freed_port(),
         "event": e.events().first().map(|(_, m)| m.clone()),
         "cameras": cams,
@@ -77,8 +77,8 @@ pub fn cameras(e: &Engine) -> Value {
         .iter()
         .map(|c| {
             let (cf, l) = (c.conf(), c.live());
-            json!({"id": format!("cam-{}", cf.n), "n": cf.n, "name": cf.name, "protocol": cf.proto.name(),
-                   "address": cf.address, "flow_id": cf.flow_id, "online": l.online, "pgm": l.pgm, "pvw": l.pvw})
+            json!({"id": format!("cam-{}", cf.number), "n": cf.number, "name": cf.name, "protocol": cf.proto.name(),
+                   "address": cf.address, "flow_id": cf.flow_id, "online": l.online, "pgm": l.programme, "pvw": l.preview})
         })
         .collect();
     json!({"cameras": list})
@@ -155,7 +155,7 @@ pub fn post_bucket(e: &Engine, d: &Map<String, Value>) -> Result<Value, String> 
                 c.proto = p;
             }
             if let Some(a) = num(d, "pelco_addr") {
-                c.pelco_addr = a.clamp(1.0, 255.0) as u8;
+                c.pelco_address = a.clamp(1.0, 255.0) as u8;
             }
             if let Some(v) = d.get("flow_id") {
                 c.flow_id = v.as_str().filter(|s| !s.is_empty()).map(String::from);
@@ -164,9 +164,9 @@ pub fn post_bucket(e: &Engine, d: &Map<String, Value>) -> Result<Value, String> 
                 c.freed_id = v.as_u64().map(|v| v.min(255) as u8);
             }
             if let Some(p) = d.get("place").filter(|p| p.is_object()) {
-                c.place.x = p["x"].as_f64().unwrap_or(c.place.x);
-                c.place.y = p["y"].as_f64().unwrap_or(c.place.y);
-                c.place.z = p["z"].as_f64().unwrap_or(c.place.z);
+                c.place.across = p["x"].as_f64().unwrap_or(c.place.across);
+                c.place.along = p["y"].as_f64().unwrap_or(c.place.along);
+                c.place.height = p["z"].as_f64().unwrap_or(c.place.height);
                 c.place.heading = p["heading"].as_f64().unwrap_or(c.place.heading);
             }
         })?;
@@ -220,7 +220,7 @@ pub fn post_move(e: &Engine, n: u32, d: &Map<String, Value>) -> Result<Value, St
     let (pan, tilt) = (num(d, "pan"), num(d, "tilt"));
     if pan.is_some() || tilt.is_some() {
         // one axis alone keeps the other where it is
-        let rb = cam.live().rb;
+        let rb = cam.live().readback;
         let pan = pan.or(rb.pan).unwrap_or(0.0).clamp(-engine::PAN_RANGE, engine::PAN_RANGE);
         let tilt = tilt.or(rb.tilt).unwrap_or(0.0).clamp(-engine::TILT_RANGE, engine::TILT_RANGE);
         e.command(n, Cmd::Absolute { pan, tilt, zoom: None, speed: 1.0 })?;

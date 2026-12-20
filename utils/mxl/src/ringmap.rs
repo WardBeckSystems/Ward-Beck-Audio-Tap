@@ -52,7 +52,7 @@ impl RingMap {
             return None;
         }
         // SAFETY: a read-only shared map of a ring.header. The writer writes it in place and never makes it shorter
-        // (flow.rs init_files); the sweep removes it only without holders (we hold the lock).
+        // (flow.rs initialise_files); the sweep removes it only without holders (we hold the lock).
         let header = unsafe { memmap2::MmapOptions::new().len(HEADER_SIZE).map(&hf).ok()? };
         let h = unpack_header(&header);
         let (nch, len) = (h.channel_count as usize, h.buffer_length as usize);

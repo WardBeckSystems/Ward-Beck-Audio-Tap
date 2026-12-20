@@ -120,7 +120,7 @@ impl MxlFlow {
         claim::claim(&mut def);
         def["unborn"] = Value::Bool(true);
         if fs::create_dir_all(&self.flow_dir).is_ok() {
-            let _ = write_json_file(Path::new(&self.def_path), &def);
+            let _ = write_json_file(Path::new(&self.definition_path), &def);
         }
     }
 
@@ -144,11 +144,11 @@ impl MxlFlow {
         if self.born.load(Ordering::Acquire) || !self.may_have_files() {
             return;
         }
-        *maps = match self.init_files() {
+        *maps = match self.initialise_files() {
             Ok(m) => m,
             Err(e) => {
                 eprintln!("[MXL] {}: shared memory unavailable ({}); using private memory", self.flow_dir, e);
-                Maps::anon(self.data_size)
+                Maps::anonymous(self.data_size)
             }
         };
         // The flag changes under the write lock: a reader that holds the maps sees the flag that goes with them.
@@ -170,7 +170,7 @@ impl MxlFlow {
     /// readers must see only the flows that are born. Maps of these files that are still alive keep their own
     /// (unlinked) files, so they never fault.
     pub(crate) fn remove_stale_files(&self) {
-        for p in [&self.data_path, &self.header_path, &self.def_path] {
+        for p in [&self.data_path, &self.header_path, &self.definition_path] {
             let _ = fs::remove_file(p);
         }
         sweep::remove_new_data(std::path::Path::new(&self.flow_dir));
@@ -194,7 +194,7 @@ mod tests {
         let b = base("want");
         let f = MxlFlow::new(&b, "dom", "wbs-flow-test", "TEST", 48000, 2, 4800, 256, "generator");
         assert!(!f.is_born());
-        assert!(!Path::new(&f.data_path).exists() && !Path::new(&f.def_path).exists(), "no files before birth");
+        assert!(!Path::new(&f.data_path).exists() && !Path::new(&f.definition_path).exists(), "no files before birth");
         // Unborn: the head moves (readers see audio come), the samples are dropped.
         f.set_clock_locked(false);
         write_planar(&f, &[vec![0.5; 100], vec![-0.5; 100]]);
@@ -203,7 +203,7 @@ mod tests {
         assert!(f.read_planar(0, 100).iter().all(|c| c.iter().all(|&v| v == 0.0)), "writes before birth are dropped");
         // The read was a want: the flow is born, with its files.
         assert!(f.is_born());
-        assert!(Path::new(&f.data_path).exists() && Path::new(&f.def_path).exists());
+        assert!(Path::new(&f.data_path).exists() && Path::new(&f.definition_path).exists());
         assert_eq!(fs::metadata(&f.data_path).unwrap().len(), 2 * 4800 * 4);
         write_planar(&f, &[vec![0.25; 50], vec![-0.25; 50]]);
         let p = f.read_planar(100, 50);

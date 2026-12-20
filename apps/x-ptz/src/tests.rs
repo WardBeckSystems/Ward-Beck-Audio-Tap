@@ -203,7 +203,7 @@ fn path_runs_the_stored_presets() {
 /// #193 LOOK-AT: the aim math, and the simulator pointed at a placed position.
 #[test]
 fn look_at_aims_the_head() {
-    let p = Place { x: 0.0, y: 0.0, z: 0.0, heading: 0.0 };
+    let p = Place { across: 0.0, along: 0.0, height: 0.0, heading: 0.0 };
     let (pan, tilt) = aim(&p, 1.0, 1.0, 0.0);
     assert!((pan - 45.0).abs() < 1e-9 && tilt.abs() < 1e-9);
     let (pan, _) = aim(&Place { heading: 90.0, ..p }, 1.0, 0.0, 0.0);

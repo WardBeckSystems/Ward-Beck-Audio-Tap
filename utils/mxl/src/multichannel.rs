@@ -34,18 +34,18 @@ impl MxlFlow {
             let want = (now + buf_len - n % buf_len) % buf_len;
             let slip = (head as i64 - want as i64).rem_euclid(buf_len as i64);
             let slip = slip.min(buf_len as i64 - slip) as f64 / self.sample_rate as f64;
-            if slip > CLOCK_SLIP_MAX_S {
+            if slip > CLOCK_SLIP_MAXIMUM_SECONDS {
                 head = want;
             }
         }
         for (c, data) in chans.iter().enumerate().take(self.channel_count) {
             let data = &data[..n];
             if head + n <= buf_len {
-                self.write_seg(&maps, c, head, data);
+                self.write_segment(&maps, c, head, data);
             } else {
                 let l1 = buf_len - head;
-                self.write_seg(&maps, c, head, &data[..l1]);
-                self.write_seg(&maps, c, 0, &data[l1..]);
+                self.write_segment(&maps, c, head, &data[..l1]);
+                self.write_segment(&maps, c, 0, &data[l1..]);
             }
         }
 
@@ -63,31 +63,31 @@ impl MxlFlow {
                 let run = (n - i).min((bin_end as i64 - pos as i64).max(1) as usize);
                 let (s0, s1) = (&ch0[i..i + run], &ch1[i..i + run]);
                 if bi as i64 != b.last_bin {
-                    b.ch0_min[bi] = 0.0;
-                    b.ch0_max[bi] = 0.0;
-                    b.ch1_min[bi] = 0.0;
-                    b.ch1_max[bi] = 0.0;
+                    b.first_channel_minimum[bi] = 0.0;
+                    b.first_channel_maximum[bi] = 0.0;
+                    b.second_channel_minimum[bi] = 0.0;
+                    b.second_channel_maximum[bi] = 0.0;
                     b.last_bin = bi as i64;
                 }
-                b.ch0_min[bi] = py_round(py_min(b.ch0_min[bi], seq_min(s0)), 5);
-                b.ch0_max[bi] = py_round(py_max(b.ch0_max[bi], seq_max(s0)), 5);
-                b.ch1_min[bi] = py_round(py_min(b.ch1_min[bi], seq_min(s1)), 5);
-                b.ch1_max[bi] = py_round(py_max(b.ch1_max[bi], seq_max(s1)), 5);
+                b.first_channel_minimum[bi] = py_round(py_min(b.first_channel_minimum[bi], seq_min(s0)), 5);
+                b.first_channel_maximum[bi] = py_round(py_max(b.first_channel_maximum[bi], seq_max(s0)), 5);
+                b.second_channel_minimum[bi] = py_round(py_min(b.second_channel_minimum[bi], seq_min(s1)), 5);
+                b.second_channel_maximum[bi] = py_round(py_max(b.second_channel_maximum[bi], seq_max(s1)), 5);
                 i += run;
             }
         }
 
         let new_head = (head + n) % buf_len;
         self.write_head.store(new_head, Ordering::Release);
-        let seq = self.write_seq.fetch_add(1, Ordering::AcqRel) + 1;
+        let seq = self.write_sequence.fetch_add(1, Ordering::AcqRel) + 1;
         let tai = current_tai_ns();
         unsafe {
-            std::ptr::copy_nonoverlapping((new_head as u32).to_le_bytes().as_ptr(), maps.hdr_w.add(8), 4);
-            std::ptr::copy_nonoverlapping(seq.to_le_bytes().as_ptr(), maps.hdr_w.add(16), 8);
-            std::ptr::copy_nonoverlapping(tai.to_le_bytes().as_ptr(), maps.hdr_w.add(24), 8);
+            std::ptr::copy_nonoverlapping((new_head as u32).to_le_bytes().as_ptr(), maps.header_writer.add(8), 4);
+            std::ptr::copy_nonoverlapping(seq.to_le_bytes().as_ptr(), maps.header_writer.add(16), 8);
+            std::ptr::copy_nonoverlapping(tai.to_le_bytes().as_ptr(), maps.header_writer.add(24), 8);
         }
         // The head is in the header: wake the readers that wait for it (wake.rs).
-        wake::commit(maps.hdr_w);
+        wake::commit(maps.header_writer);
     }
 
     /// Gives the ring snapshot entries for channels 3 and up. Each bin of width `step` is the min/max of a short

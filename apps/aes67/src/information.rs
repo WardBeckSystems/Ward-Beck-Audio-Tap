@@ -2,14 +2,14 @@
 //! The signal information in the SDP of a transmitter: its source, the song, a line fault, the routing and the
 //! signal path, and the watcher that announces a change.
 //!
-//! Why a separate file: to find what a stream carries is one job, apart from the SDP text (sdp.rs). tx.rs and
+//! Why a separate file: to find what a stream carries is one job, apart from the SDP text (sdp.rs). transmitters.rs and
 //! control.rs call `sdp_info`; control.rs keeps `routed`; the aes67 service gives `current_song`.
 
 use crate::quality::Quality;
 use crate::sap::send_sap;
 use crate::sdp::{channel_lines, SdpInfo};
-use crate::tx::{state, Spec};
-use crate::{rx8_fold, ENGINE_FLOWS, LOOP_OUTS, RX8_OUTS};
+use crate::transmitters::{state, Spec};
+use crate::{receiver_fold_flow, ENGINE_FLOWS, LOOP_OUTS, RECEIVER_FOLD_OUTPUTS};
 use std::sync::atomic::Ordering;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
@@ -113,11 +113,11 @@ pub(crate) fn sdp_info(spec: &Spec, q: Quality) -> SdpInfo {
         routed_from: from.join(", "),
         app: path::hop(&spec.flow).and_then(|h| h.app),
         tape: tape.map(|(t, c)| format!("{} {t}", if c.is_empty() { "-".into() } else { c })).unwrap_or_default(),
-        channels: desc.map(|d| channel_lines(&d.channels, spec.ch_first, spec.channels)).unwrap_or_default(),
+        channels: desc.map(|d| channel_lines(&d.channels, spec.channel_first, spec.channels)).unwrap_or_default(),
         path: {
             let mut p = flow_path(&spec.flow);
-            if spec.ch_first > 0 || services::mxl().flow_info(&spec.flow).is_some_and(|f| f.channel_count > spec.channels) {
-                p.push(format!("Channels {} - {} of it", spec.ch_first + 1, spec.ch_first + spec.channels));
+            if spec.channel_first > 0 || services::mxl().flow_info(&spec.flow).is_some_and(|f| f.channel_count > spec.channels) {
+                p.push(format!("Channels {} - {} of it", spec.channel_first + 1, spec.channel_first + spec.channels));
             }
             p
         },
@@ -127,7 +127,7 @@ pub(crate) fn sdp_info(spec: &Spec, q: Quality) -> SdpInfo {
 /// Gives the source of an RX-8 transmitter: "the AMS-81 fold-down of RX 3: <what it receives>".
 /// Why: the fold-down flow has no description of its own (sdp-signal-info).
 fn rx8_source(flow: &str) -> Option<String> {
-    let n = (0..RX8_OUTS).find(|&n| rx8_fold(n) == flow)?;
+    let n = (0..RECEIVER_FOLD_OUTPUTS).find(|&n| receiver_fold_flow(n) == flow)?;
     let st = services::receivers().receivers_status();
     let point = &st[format!("rx{}", n + 1)]["point"];
     let what = point["label"].as_str().filter(|l| !l.is_empty()).or_else(|| point["ref"].as_str()).unwrap_or("nothing received");

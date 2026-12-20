@@ -4,7 +4,7 @@
 //! Why a separate file: RAVENNA discovery is one job, apart from SAP. control.rs registers and removes the record
 //! of each transmitter; the tests call the RTSP parser and the replies.
 
-use crate::tx::{state, Tx};
+use crate::transmitters::{state, Tx};
 use crate::{host_v4, no_bonjour, rtsp_port, MDNS_TYPE};
 use mdns_sd::{ServiceDaemon, ServiceInfo};
 use std::io::{BufRead, BufReader, Write};

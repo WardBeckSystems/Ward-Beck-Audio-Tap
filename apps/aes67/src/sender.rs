@@ -6,9 +6,9 @@
 //! running transmitter.
 
 use crate::quality::{ImpairStats, Impairment, Quality};
-use crate::tx::{Source, Spec};
+use crate::transmitters::{Source, Spec};
 use crate::wire::{l24, multicast_socket, rtp_packet};
-use crate::{dry_run, fnv, groups, host_v4, is_loop, port, ttl, Engine, LOOP_ERROR, MAX_QUEUE_FRAMES, PAYLOAD_TYPE};
+use crate::{dry_run, fnv, groups, host_v4, is_loop, port, ttl, Engine, LOOP_ERROR, MAXIMUM_QUEUE_FRAMES, PAYLOAD_TYPE};
 use crate::PREROLL_FRAMES;
 use socket2::{SockAddr, Socket};
 use std::collections::VecDeque;
@@ -130,7 +130,7 @@ pub(crate) fn sender(spec: Spec, group: Ipv4Addr, c: Counters) {
     // The queue limits are in time, so that each rate works the same: 40 ms pre-roll, 200 ms maximum,
     // ±10 ms before a frame slip.
     let preroll = (sample_rate as usize * PREROLL_FRAMES / 48000).max(frames_pp * 2);
-    let max_queue = sample_rate as usize * MAX_QUEUE_FRAMES / 48000;
+    let max_queue = sample_rate as usize * MAXIMUM_QUEUE_FRAMES / 48000;
     let band = sample_rate as f64 / 100.0;
     let nch = spec.channels.max(1);
     let mut queue: VecDeque<Vec<f32>> = VecDeque::with_capacity(max_queue * 2);
@@ -186,7 +186,7 @@ pub(crate) fn sender(spec: Spec, group: Ipv4Addr, c: Counters) {
                 chunk.frames
             };
             if n > 0 {
-                queue.extend(pick_frames(&chunk.payload, chunk.channels.max(1), n, spec.ch_first, nch));
+                queue.extend(pick_frames(&chunk.payload, chunk.channels.max(1), n, spec.channel_first, nch));
                 last_audio = Instant::now();
             }
         }

@@ -28,10 +28,10 @@ impl MxlFlow {
             "second_of_10": f64v(py_round(ntp_sec % 10.0, 4)),
             "head_sec": f64v(py_round(hdr.write_head as f64 / self.sample_rate as f64, 4)),
             "bins": NUM_BINS,
-            "ch0_min": f64_list(&b.ch0_min),
-            "ch0_max": f64_list(&b.ch0_max),
-            "ch1_min": f64_list(&b.ch1_min),
-            "ch1_max": f64_list(&b.ch1_max),
+            "ch0_min": f64_list(&b.first_channel_minimum),
+            "ch0_max": f64_list(&b.first_channel_maximum),
+            "ch1_min": f64_list(&b.second_channel_minimum),
+            "ch1_max": f64_list(&b.second_channel_maximum),
         })
     }
 
@@ -122,7 +122,7 @@ impl MxlFlow {
             let m = self.meter.lock().unwrap();
             (m.peak.clone(), m.rms.clone(), m.head, m.phase)
         };
-        let pairs = [(&b.ch0_min, &b.ch0_max), (&b.ch1_min, &b.ch1_max)];
+        let pairs = [(&b.first_channel_minimum, &b.first_channel_maximum), (&b.second_channel_minimum, &b.second_channel_maximum)];
         let mut ch = Vec::new();
         for (c, (mins, maxs)) in pairs.iter().enumerate().take(self.channel_count) {
             let (lo, hi) = down(mins, maxs);
