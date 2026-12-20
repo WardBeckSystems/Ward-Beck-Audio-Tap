@@ -21,7 +21,7 @@ impl Plugin for Bpm {
     fn devices(&self) -> Vec<wbs_plugin::Device> {
         crate::devices()
     }
-    /// Answers GET /api/bpm[?since=ms]. Why: the BPM face and Logging poll it.
+    /// Answers GET /api/bpm[?since=milliseconds]. Why: the BPM face and Logging poll it.
     fn get(&self, path: &str, query: &str) -> Option<RouteResult> {
         (path == "/api/bpm").then(|| {
             let since = qs_int(query, "since", 0)?.max(0) as u64;
@@ -31,18 +31,18 @@ impl Plugin for Bpm {
     /// Answers POST /api/bpm {"flow"} or {"stop"}. A bad request gives 400. Why: the face starts and stops watches.
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         (path == "/api/bpm").then(|| {
-            let o = loads_obj(body)?;
-            let s = |k: &str| o.get(k).and_then(|v| v.as_str()).map(str::trim).filter(|v| !v.is_empty());
-            let res = if let Some(f) = s("stop") {
-                if crate::stop(f) { Ok(f.to_string()) } else { Err(format!("not watching {f}")) }
-            } else if let Some(f) = s("flow") {
-                crate::watch(f)
+            let object = loads_obj(body)?;
+            let text_field = |key: &str| object.get(key).and_then(|value| value.as_str()).map(str::trim).filter(|value| !value.is_empty());
+            let outcome = if let Some(flow) = text_field("stop") {
+                if crate::stop(flow) { Ok(flow.to_string()) } else { Err(format!("not watching {flow}")) }
+            } else if let Some(flow) = text_field("flow") {
+                crate::watch(flow)
             } else {
                 Err("send {\"flow\": id} or {\"stop\": id}".into())
             };
-            Ok(match res {
+            Ok(match outcome {
                 Ok(id) => json_reply(&json!({"ok": true, "flow": id})),
-                Err(e) => json_error(400, &e),
+                Err(error) => json_error(400, &error),
             })
         })
     }
