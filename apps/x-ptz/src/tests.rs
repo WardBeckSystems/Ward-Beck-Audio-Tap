@@ -302,3 +302,29 @@ fn every_parameter_reads_a_value() {
     }
     assert_eq!(crate::plugin::params().len(), 3 + 8 * 11);
 }
+
+/// #188: a camera numbered past the eight slots gets its own eleven IS-12 parameters when it comes, once; they read
+/// its state and set it through its own routes.
+#[test]
+fn cameras_past_eight_get_parameters() {
+    let e = Engine::new(None);
+    for _ in 0..10 {
+        api::post(&e, "/api/ptz", &body(json!({"add": {"address": "127.0.0.1:9", "protocol": "pelco-d"}}))).unwrap().unwrap();
+    }
+    assert!(wbs_plugin::params::find("ptz/10/pan").is_none(), "not before declare_cameras");
+    crate::plugin::declare_cameras(&e);
+    let before = wbs_plugin::params::count();
+    crate::plugin::declare_cameras(&e);
+    assert_eq!(wbs_plugin::params::count(), before, "declared once");
+    let st = api::status(&e);
+    for n in [9, 10] {
+        let ps: Vec<_> = wbs_plugin::params::all().into_iter().filter(|p| p.param.path.starts_with(&format!("ptz/{n}/"))).collect();
+        assert_eq!(ps.len(), 11, "camera {n}");
+        for p in ps {
+            let (_, ptr) = p.param.get.as_ref().unwrap();
+            assert!(st.pointer(ptr).is_some(), "{} reads nothing at {ptr}", p.param.path);
+            assert!(p.param.set.as_ref().unwrap().0.starts_with(&format!("/api/ptz/{n}/")), "{}", p.param.path);
+        }
+    }
+    assert!(wbs_plugin::params::find("ptz/11/pan").is_none());
+}

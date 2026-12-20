@@ -10,13 +10,16 @@
 //! - engine.rs: the cameras, a worker thread each, latest-wins velocity, presets, fly-to, PATH, LOOK-AT, tallies.
 //! - driver.rs: VISCA over IP and Pelco-D drivers (commands out, read-back in).
 //! - visca.rs, pelco.rs, freed.rs: the wire formats (FreeD D1 in for position read-back).
-//! - api.rs: the HTTP replies and bodies; plugin.rs: the host plugin and the IS-12 parameters.
+//! - api.rs: the HTTP replies and bodies; plugin.rs: the host plugin and the IS-12 parameters (cameras past 8 get
+//!   theirs when they come).
+//! - nmos.rs: the NMOS IS-04 video senders as a camera list (beside the VISCA scan and the manual add).
 //! - sim.rs: a VISCA over IP camera for the tests and the `ptz-sim` binary.
 
 pub mod api;
 pub mod driver;
 pub mod engine;
 pub mod freed;
+pub mod nmos;
 pub mod pelco;
 pub mod plugin;
 pub mod sim;

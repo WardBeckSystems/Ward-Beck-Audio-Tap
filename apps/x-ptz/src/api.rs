@@ -8,9 +8,11 @@
 //! GET  /api/ptz[?watch=1]             the bucket: selected, FLY, PATH, every camera's state (watch=1: a face shows,
 //!                                     keep the read-back going)
 //! GET  /api/ptz/cameras               the camera list for the POOL MANAGER: id, name, protocol, address, flow_id
+//! GET  /api/ptz/nmos                  the NMOS IS-04 video senders, each with the camera that drives it (nmos.rs)
 //! POST /api/ptz                       {select} {fly_s} {path: bool} {add: {name, protocol, address, …}} {remove: n}
 //!                                     {camera: n, name | address | protocol | flow_id | freed_id | place | pelco_addr}
 //!                                     {tally: {camera, pgm, pvw}} {scan: "a.b.c.0/24", port?} {freed: "0.0.0.0:40000"}
+//!                                     {add_sender: id, address?, protocol?} (an IS-04 sender as a camera; plugin.rs)
 //! POST /api/ptz/<n>/move              speeds −1 … 1: {pan_speed, tilt_speed, zoom_speed, focus_speed, ped, dolly};
 //!                                     {stop: true}; positions: {pan, tilt} (degrees), {zoom}, {focus} (%), {iris}
 //!                                     (f-number); {autoiris} {autofocus} {rate}
