@@ -1,12 +1,12 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The site: an XTM `dist/` that the Tap serves on its own port ("Tap with benefits", docs/INSTALL-PROFILES.md §1,
+//! The site: an XTM (Ward-Beck XTM console) `dist/` that the Tap serves on its own port ("Tap with benefits", docs/INSTALL-PROFILES.md §1,
 //! Tap #2).
 //!
 //! Why a separate file: to find the site is one job. The host (main.rs, http.rs) and the status routes use it.
 //!
 //! The lookup order is below. The first folder found wins. A folder counts only when it holds `index.html`.
 //!
-//! 1. `--site <dir>` (or `--site=<dir>`)
+//! 1. `--site <folder>` (or `--site=<folder>`)
 //! 2. `WBS_SITE`, then its old name `WBS_XTM_DIR`
 //! 3. `site` in `tap.json` (wbs_common::profile)
 //! 4. `site/` beside the binary
@@ -18,7 +18,8 @@
 //! `off` from the flag, the environment or the file wins over all: no site, and `/` is the Tap page.
 //!
 //! The Tap reads `site-version.json` of the site ({xtm_version, xtm_commit, built}, written by the `site` job of the
-//! release) at start, and again when the site self-update (`repoint`, Tap #16) swaps in a new site. Thus `/api/status` and `/api/version` can tell which XTM this Tap has.
+//! release) at start, and again when the site self-update (`repoint`, Tap #16) swaps in a new site. Thus `/api/status` and
+//! `/api/version` can tell which XTM this Tap has.
 
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -37,40 +38,40 @@ pub enum Site {
 
 /// The environment variables that the lookup reads. Why: the caller gives them, so that the tests need not set them.
 #[derive(Clone, Debug, Default)]
-pub struct Env {
+pub struct Environment {
     pub site: Option<String>,
-    pub xtm_dir: Option<String>,
+    pub xtm_folder: Option<String>,
 }
 
-impl Env {
+impl Environment {
     /// Reads WBS_SITE and WBS_XTM_DIR (an empty value is None). Why: the real lookup uses the process environment.
-    pub fn from_process() -> Env {
-        let get = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
-        Env { site: get("WBS_SITE"), xtm_dir: get("WBS_XTM_DIR") }
+    pub fn from_process() -> Environment {
+        let get = |name: &str| std::env::var(name).ok().filter(|value| !value.trim().is_empty());
+        Environment { site: get("WBS_SITE"), xtm_folder: get("WBS_XTM_DIR") }
     }
 }
 
 /// Tells if a value switches the site off ("off", "none", "no", "0"). Why: each source can turn the site off.
-fn is_off(v: &str) -> bool {
-    matches!(v.trim().to_ascii_lowercase().as_str(), "off" | "none" | "no" | "0")
+fn is_off(value: &str) -> bool {
+    matches!(value.trim().to_ascii_lowercase().as_str(), "off" | "none" | "no" | "0")
 }
 
-/// Tells if `d` holds index.html. Why: a folder without it is not a site.
-fn has_index(d: &Path) -> bool {
-    d.join("index.html").is_file()
+/// Tells if `folder` holds index.html. Why: a folder without it is not a site.
+fn has_index(folder: &Path) -> bool {
+    folder.join("index.html").is_file()
 }
 
-/// Runs the lookup (see the module docs). Why: `find` calls it with the real values, and the tests with their own.
-pub fn resolve(arg: Option<&str>, env: &Env, cfg: Option<&str>, exe_dir: &Path, data_dir: &Path) -> Site {
+/// Runs the lookup (see the module documentation). Why: `find` calls it with the real values, and the tests with their own.
+pub fn resolve(argument: Option<&str>, environment: &Environment, configured: Option<&str>, executable_folder: &Path, data_folder: &Path) -> Site {
     let named: [(Option<&str>, &'static str); 4] =
-        [(arg, "flag"), (env.site.as_deref(), "env"), (env.xtm_dir.as_deref(), "env"), (cfg, "file")];
-    if named.iter().any(|(v, _)| v.is_some_and(is_off)) {
+        [(argument, "flag"), (environment.site.as_deref(), "env"), (environment.xtm_folder.as_deref(), "env"), (configured, "file")];
+    if named.iter().any(|(value, _)| value.is_some_and(is_off)) {
         return Site::Off;
     }
     let candidates = named
         .into_iter()
-        .filter_map(|(v, src)| v.map(|v| (PathBuf::from(v.trim()), src)))
-        .chain([(exe_dir.join("site"), "beside"), (exe_dir.join("xtm"), "beside-xtm"), (data_dir.join("site"), "data")]);
+        .filter_map(|(value, source)| value.map(|value| (PathBuf::from(value.trim()), source)))
+        .chain([(executable_folder.join("site"), "beside"), (executable_folder.join("xtm"), "beside-xtm"), (data_folder.join("site"), "data")]);
     for (path, source) in candidates {
         if has_index(&path) {
             return Site::Dir { path, source };
@@ -79,16 +80,16 @@ pub fn resolve(arg: Option<&str>, env: &Env, cfg: Option<&str>, exe_dir: &Path, 
     Site::None
 }
 
-/// Gives the data folder of the Tap for this OS. An installer puts the site in its `site/`.
+/// Gives the data folder of the Tap for this OS (operating system). An installer puts the site in its `site/`.
 /// Why: the last step of the lookup.
-pub fn data_dir() -> PathBuf {
+pub fn data_folder() -> PathBuf {
     let home = || std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
     if cfg!(target_os = "windows") {
         std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(home).join("Ward-Beck").join("Audio Tap")
     } else if cfg!(target_os = "macos") {
         home().join("Library/Application Support/Ward-Beck/Audio Tap")
     } else {
-        std::env::var_os("XDG_DATA_HOME").filter(|p| !p.is_empty()).map(PathBuf::from).unwrap_or_else(|| home().join(".local/share")).join("ward-beck-audio-tap")
+        std::env::var_os("XDG_DATA_HOME").filter(|path| !path.is_empty()).map(PathBuf::from).unwrap_or_else(|| home().join(".local/share")).join("ward-beck-audio-tap")
     }
 }
 
@@ -100,17 +101,17 @@ pub struct Version {
     pub built: Option<String>,
 }
 
-/// Parses the text of `site-version.json`. None when it is not a JSON object. Why: read_version and the tests use it.
+/// Parses the text of `site-version.json`. None when it is not a JSON (JavaScript Object Notation) object. Why: read_version and the tests use it.
 pub fn parse_version(text: &str) -> Option<Version> {
-    let v: Value = serde_json::from_str(text).ok()?;
-    let o = v.as_object()?;
-    let s = |k: &str| o.get(k).and_then(Value::as_str).map(str::to_string);
-    Some(Version { xtm_version: s("xtm_version"), xtm_commit: s("xtm_commit"), built: s("built") })
+    let parsed: Value = serde_json::from_str(text).ok()?;
+    let object = parsed.as_object()?;
+    let text_of = |key: &str| object.get(key).and_then(Value::as_str).map(str::to_string);
+    Some(Version { xtm_version: text_of("xtm_version"), xtm_commit: text_of("xtm_commit"), built: text_of("built") })
 }
 
 /// Reads `site-version.json` of the site, or None (missing or malformed). Why: the start reads it one time.
-pub fn read_version(dir: &Path) -> Option<Version> {
-    parse_version(&std::fs::read_to_string(dir.join("site-version.json")).ok()?)
+pub fn read_version(folder: &Path) -> Option<Version> {
+    parse_version(&std::fs::read_to_string(folder.join("site-version.json")).ok()?)
 }
 
 /// The site and its version. Why: all getters read it.
@@ -124,11 +125,11 @@ struct Found {
 /// in a new `site/`. Why: the lookup runs one time, but the folder and its version can change while the Tap runs.
 static FOUND: OnceLock<RwLock<Found>> = OnceLock::new();
 
-/// Runs the lookup with the command line, the environment, tap.json and the folders. Why: init and found call it.
-fn find(args: &[String]) -> Found {
-    let exe_dir = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)).unwrap_or_default();
-    let cfg = crate::profile::config().site;
-    let site = resolve(crate::profile::flag_value(args, "--site"), &Env::from_process(), cfg.as_deref(), &exe_dir, &data_dir());
+/// Runs the lookup with the command line, the environment, tap.json and the folders. Why: `init` and found call it.
+fn find(arguments: &[String]) -> Found {
+    let executable_folder = std::env::current_exe().ok().and_then(|executable| executable.parent().map(Path::to_path_buf)).unwrap_or_default();
+    let configured = crate::profile::config().site;
+    let site = resolve(crate::profile::flag_value(arguments, "--site"), &Environment::from_process(), configured.as_deref(), &executable_folder, &data_folder());
     let version = match &site {
         Site::Dir { path, .. } => read_version(path),
         _ => None,
@@ -136,42 +137,42 @@ fn find(args: &[String]) -> Found {
     Found { site, version }
 }
 
-/// Finds the site one time, at start (main, after profile::init), and logs the result.
-/// Why: `--site` is only on the command line, so main must give the args.
-pub fn init(args: &[String]) {
-    // The first call wins, so init fills the lock before any getter can fill it without the args.
-    let _ = FOUND.get_or_init(|| RwLock::new(find(args)));
-    let f = found();
-    match &f.site {
-        Site::Dir { path, source } => wbs_log::info("site", &format!("serving the XTM from {} (from {source}){}", path.display(), f.version.as_ref().and_then(|v| v.xtm_version.as_deref()).map(|v| format!(", XTM {v}")).unwrap_or_default())),
+/// Finds the site one time, at start (main, after `profile::init`), and logs the result.
+/// Why: `--site` is only on the command line, so main must give the arguments.
+pub fn init(arguments: &[String]) {
+    // The first call wins, so this fills the lock before any getter can fill it without the arguments.
+    let _ = FOUND.get_or_init(|| RwLock::new(find(arguments)));
+    let current = found();
+    match &current.site {
+        Site::Dir { path, source } => wbs_log::info("site", &format!("serving the XTM from {} (from {source}){}", path.display(), current.version.as_ref().and_then(|version| version.xtm_version.as_deref()).map(|xtm_version| format!(", XTM {xtm_version}")).unwrap_or_default())),
         Site::Off => wbs_log::info("site", "site off: / is the Tap page"),
         Site::None => {}
     }
 }
 
-/// Gives the lock of the result. Without init, it looks without args. Why: the getters and repoint use it.
+/// Gives the lock of the result. Without `init`, it looks without arguments. Why: the getters and repoint use it.
 fn lock() -> &'static RwLock<Found> {
     FOUND.get_or_init(|| RwLock::new(find(&[])))
 }
 
 /// Gives a copy of the result. Why: the getters give owned values, because repoint can change the result.
 fn found() -> Found {
-    lock().read().unwrap_or_else(|e| e.into_inner()).clone()
+    lock().read().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
 }
 
-/// Points the site at `dir` and reads its `site-version.json` again; the source stays. Gives false (and changes
-/// nothing) when `dir` holds no index.html.
+/// Points the site at `folder` and reads its `site-version.json` again; the source stays. Gives false (and changes
+/// nothing) when `folder` holds no index.html.
 /// Why: the site self-update (apps/siteupdate) swaps a new `site/` in while the Tap runs.
-pub fn repoint(dir: &Path) -> bool {
-    if !has_index(dir) {
+pub fn repoint(folder: &Path) -> bool {
+    if !has_index(folder) {
         return false;
     }
-    let mut f = lock().write().unwrap_or_else(|e| e.into_inner());
-    let source = match &f.site {
+    let mut current = lock().write().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let source = match &current.site {
         Site::Dir { source, .. } => source,
         _ => "update",
     };
-    *f = Found { site: Site::Dir { path: dir.to_path_buf(), source }, version: read_version(dir) };
+    *current = Found { site: Site::Dir { path: folder.to_path_buf(), source }, version: read_version(folder) };
     true
 }
 
@@ -193,14 +194,14 @@ pub fn version() -> Option<Version> {
     found().version
 }
 
-/// Gives {dir, source, xtm_version, xtm_commit, built}, or null with no site.
+/// Gives the folder, source, xtm_version, xtm_commit and built of the site as JSON (the keys below), or null with no site.
 /// Why: /api/status, /api/diagnostics and /api/version show it.
 pub fn json() -> Value {
-    let f = found();
-    match &f.site {
+    let current = found();
+    match &current.site {
         Site::Dir { path, source } => {
-            let v = f.version.unwrap_or_default();
-            json!({"dir": path.display().to_string(), "source": source, "xtm_version": v.xtm_version, "xtm_commit": v.xtm_commit, "built": v.built})
+            let version = current.version.unwrap_or_default();
+            json!({"dir": path.display().to_string(), "source": source, "xtm_version": version.xtm_version, "xtm_commit": version.xtm_commit, "built": version.built})
         }
         _ => Value::Null,
     }
@@ -215,23 +216,23 @@ mod tests {
     impl Tree {
         /// Makes an empty tree for the test `tag`.
         fn new(tag: &str) -> Tree {
-            let d = std::env::temp_dir().join(format!("wbs-site-test-{tag}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&d);
-            std::fs::create_dir_all(&d).unwrap();
-            Tree(d)
+            let folder = std::env::temp_dir().join(format!("wbs-site-test-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&folder);
+            std::fs::create_dir_all(&folder).unwrap();
+            Tree(folder)
         }
         /// Makes a folder with index.html.
-        fn site(&self, rel: &str) -> String {
-            let d = self.0.join(rel);
-            std::fs::create_dir_all(&d).unwrap();
-            std::fs::write(d.join("index.html"), "<div id=app>").unwrap();
-            d.display().to_string()
+        fn site(&self, relative: &str) -> String {
+            let folder = self.0.join(relative);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("index.html"), "<div id=app>").unwrap();
+            folder.display().to_string()
         }
         /// Makes an empty folder.
-        fn empty(&self, rel: &str) -> String {
-            let d = self.0.join(rel);
-            std::fs::create_dir_all(&d).unwrap();
-            d.display().to_string()
+        fn empty(&self, relative: &str) -> String {
+            let folder = self.0.join(relative);
+            std::fs::create_dir_all(&folder).unwrap();
+            folder.display().to_string()
         }
     }
     impl Drop for Tree {
@@ -241,8 +242,8 @@ mod tests {
     }
 
     /// Gives the source name of a result.
-    fn src(s: &Site) -> &'static str {
-        match s {
+    fn source_of(site: &Site) -> &'static str {
+        match site {
             Site::Dir { source, .. } => source,
             Site::Off => "off",
             Site::None => "none",
@@ -251,40 +252,40 @@ mod tests {
 
     #[test]
     fn precedence() {
-        let t = Tree::new("prec");
-        let (flag, envs, envx, file) = (t.site("flag"), t.site("env"), t.site("envx"), t.site("file"));
-        let exe = t.0.join("bin");
-        let data = t.0.join("data");
-        t.site("bin/site");
-        t.site("bin/xtm");
-        t.site("data/site");
-        let env = Env { site: Some(envs.clone()), xtm_dir: Some(envx.clone()) };
-        assert_eq!(resolve(Some(&flag), &env, Some(&file), &exe, &data), Site::Dir { path: flag.clone().into(), source: "flag" }, "flag beats env");
-        assert_eq!(resolve(None, &env, Some(&file), &exe, &data), Site::Dir { path: envs.into(), source: "env" }, "WBS_SITE beats file");
-        let env = Env { site: None, xtm_dir: Some(envx.clone()) };
-        assert_eq!(resolve(None, &env, Some(&file), &exe, &data), Site::Dir { path: envx.into(), source: "env" }, "WBS_XTM_DIR is WBS_SITE's alias");
-        assert_eq!(resolve(None, &Env::default(), Some(&file), &exe, &data), Site::Dir { path: file.into(), source: "file" }, "file beats beside");
-        assert_eq!(src(&resolve(None, &Env::default(), None, &exe, &data)), "beside", "site/ beside the binary");
-        std::fs::remove_file(exe.join("site/index.html")).unwrap();
-        assert_eq!(src(&resolve(None, &Env::default(), None, &exe, &data)), "beside-xtm", "site/ beats xtm/");
-        std::fs::remove_file(exe.join("xtm/index.html")).unwrap();
-        assert_eq!(src(&resolve(None, &Env::default(), None, &exe, &data)), "data", "beside beats the data folder");
+        let tree = Tree::new("precedence");
+        let (flag, environment_site, environment_xtm, file) = (tree.site("flag"), tree.site("env"), tree.site("envx"), tree.site("file"));
+        let executable_folder = tree.0.join("bin");
+        let data = tree.0.join("data");
+        tree.site("bin/site");
+        tree.site("bin/xtm");
+        tree.site("data/site");
+        let environment = Environment { site: Some(environment_site.clone()), xtm_folder: Some(environment_xtm.clone()) };
+        assert_eq!(resolve(Some(&flag), &environment, Some(&file), &executable_folder, &data), Site::Dir { path: flag.clone().into(), source: "flag" }, "flag beats env");
+        assert_eq!(resolve(None, &environment, Some(&file), &executable_folder, &data), Site::Dir { path: environment_site.into(), source: "env" }, "WBS_SITE beats file");
+        let environment = Environment { site: None, xtm_folder: Some(environment_xtm.clone()) };
+        assert_eq!(resolve(None, &environment, Some(&file), &executable_folder, &data), Site::Dir { path: environment_xtm.into(), source: "env" }, "WBS_XTM_DIR is WBS_SITE's alias");
+        assert_eq!(resolve(None, &Environment::default(), Some(&file), &executable_folder, &data), Site::Dir { path: file.into(), source: "file" }, "file beats beside");
+        assert_eq!(source_of(&resolve(None, &Environment::default(), None, &executable_folder, &data)), "beside", "site/ beside the binary");
+        std::fs::remove_file(executable_folder.join("site/index.html")).unwrap();
+        assert_eq!(source_of(&resolve(None, &Environment::default(), None, &executable_folder, &data)), "beside-xtm", "site/ beats xtm/");
+        std::fs::remove_file(executable_folder.join("xtm/index.html")).unwrap();
+        assert_eq!(source_of(&resolve(None, &Environment::default(), None, &executable_folder, &data)), "data", "beside beats the data folder");
         std::fs::remove_file(data.join("site/index.html")).unwrap();
-        assert_eq!(resolve(None, &Env::default(), None, &exe, &data), Site::None);
+        assert_eq!(resolve(None, &Environment::default(), None, &executable_folder, &data), Site::None);
     }
 
     #[test]
-    fn off_beats_all_and_empty_dirs_are_skipped() {
-        let t = Tree::new("off");
-        let (good, empty) = (t.site("good"), t.empty("empty"));
-        let exe = t.0.join("bin");
-        t.site("bin/site");
-        let env = Env { site: Some(good.clone()), xtm_dir: None };
-        assert_eq!(resolve(Some("off"), &env, None, &exe, &t.0), Site::Off);
-        assert_eq!(resolve(Some(&good), &Env { site: Some("off".into()), xtm_dir: None }, None, &exe, &t.0), Site::Off);
-        assert_eq!(resolve(None, &Env::default(), Some("off"), &exe, &t.0), Site::Off);
-        assert_eq!(resolve(Some(&empty), &env, None, &exe, &t.0), Site::Dir { path: good.into(), source: "env" }, "no index.html: skipped");
-        assert_eq!(src(&resolve(Some(&empty), &Env::default(), None, &exe, &t.0)), "beside");
+    fn off_beats_all_and_empty_folders_are_skipped() {
+        let tree = Tree::new("off");
+        let (good, empty) = (tree.site("good"), tree.empty("empty"));
+        let executable_folder = tree.0.join("bin");
+        tree.site("bin/site");
+        let environment = Environment { site: Some(good.clone()), xtm_folder: None };
+        assert_eq!(resolve(Some("off"), &environment, None, &executable_folder, &tree.0), Site::Off);
+        assert_eq!(resolve(Some(&good), &Environment { site: Some("off".into()), xtm_folder: None }, None, &executable_folder, &tree.0), Site::Off);
+        assert_eq!(resolve(None, &Environment::default(), Some("off"), &executable_folder, &tree.0), Site::Off);
+        assert_eq!(resolve(Some(&empty), &environment, None, &executable_folder, &tree.0), Site::Dir { path: good.into(), source: "env" }, "no index.html: skipped");
+        assert_eq!(source_of(&resolve(Some(&empty), &Environment::default(), None, &executable_folder, &tree.0)), "beside");
     }
 
     #[test]
@@ -296,23 +297,23 @@ mod tests {
         assert_eq!(parse_version(r#"{"xtm_version":"1"}"#).unwrap().xtm_commit, None);
         assert_eq!(parse_version("not json"), None);
         assert_eq!(parse_version("[1,2]"), None);
-        let t = Tree::new("ver");
-        let d = t.site("s");
-        assert_eq!(read_version(Path::new(&d)), None, "missing file");
-        std::fs::write(Path::new(&d).join("site-version.json"), "{broken").unwrap();
-        assert_eq!(read_version(Path::new(&d)), None, "malformed file");
+        let tree = Tree::new("ver");
+        let folder = tree.site("s");
+        assert_eq!(read_version(Path::new(&folder)), None, "missing file");
+        std::fs::write(Path::new(&folder).join("site-version.json"), "{broken").unwrap();
+        assert_eq!(read_version(Path::new(&folder)), None, "malformed file");
     }
 
     #[test]
     fn repoint_follows_a_swapped_site() {
-        let t = Tree::new("repoint");
-        let empty = t.empty("nothing");
+        let tree = Tree::new("repoint");
+        let empty = tree.empty("nothing");
         assert!(!repoint(Path::new(&empty)), "no index.html: no repoint");
-        let d = t.site("site");
-        std::fs::write(Path::new(&d).join("site-version.json"), r#"{"xtm_version":"26.12.13-1"}"#).unwrap();
-        assert!(repoint(Path::new(&d)));
-        assert_eq!(current(), Some(PathBuf::from(&d)));
-        assert_eq!(version().and_then(|v| v.xtm_version).as_deref(), Some("26.12.13-1"), "the version is read again");
+        let folder = tree.site("site");
+        std::fs::write(Path::new(&folder).join("site-version.json"), r#"{"xtm_version":"26.12.13-1"}"#).unwrap();
+        assert!(repoint(Path::new(&folder)));
+        assert_eq!(current(), Some(PathBuf::from(&folder)));
+        assert_eq!(version().and_then(|version| version.xtm_version).as_deref(), Some("26.12.13-1"), "the version is read again");
         assert_eq!(json()["xtm_version"], "26.12.13-1");
     }
 }

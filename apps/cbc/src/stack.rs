@@ -44,7 +44,7 @@ pub fn stack_folder() -> Option<PathBuf> {
     let beside_binary = std::env::current_exe().ok().and_then(|executable| executable.parent().map(|parent| parent.join("lab")));
     let candidates = std::env::var_os("WBS_TAP_REPO").map(PathBuf::from).into_iter()
         .chain(beside_binary)
-        .chain([wbs_common::site::data_dir().join("lab"), PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")]);
+        .chain([wbs_common::site::data_folder().join("lab"), PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")]);
     pick(candidates)
 }
 
