@@ -104,6 +104,8 @@ wbs-pipeline = { workspace = true, optional = true }
 wbs-listen = { workspace = true, optional = true }
 wbs-watermark-app = { workspace = true, optional = true }
 wbs-bpm = { workspace = true, optional = true }
+# DAW (Digital Audio Workstation) check-ins: the Ward-Beck plug-ins running on this computer, for the XTM's M5212 DOWNLOADS
+wbs-daw = { workspace = true, optional = true }
 # the spectrolith (an install option; its worker runs on the GPU in its own process, Tap #36)
 wbs-spectrolith = { workspace = true, optional = true }
 wbs-logic = { workspace = true, optional = true }
@@ -156,13 +158,13 @@ plugins = [
     "wbs-bpm", "wbs-spectrolith", "wbs-logic", "wbs-statebase", "wbs-diagnostics", "wbs-setup", "wbs-siteupdate",
     "wbs-x-meter-sacn", "wbs-x-lighting", "wbs-ptz", "wbs-x-ccu", "wbs-x-vmix", "wbs-x-vrouter", "wbs-x-mv",
     "wbs-x-replay", "wbs-x-gateways", "wbs-x-conditioning", "wbs-x-tsig", "wbs-x-gfx", "wbs-x-tally", "wbs-x-encode",
-    "wbs-x-vmeasure", "wbs-streamdeck",
+    "wbs-x-vmeasure", "wbs-streamdeck", "wbs-daw",
 ]
 # the base every member build has: the engine process (racks.toml `engine`), the patchbay, the router and the hardware,
 # the monitor out, AoIP and its clock, the computer's meters, the parameter registry (STATEBASE, racks.toml `master`),
-# setup, diagnostics and the self-update
+# setup, diagnostics, the self-update and the DAW (Digital Audio Workstation) check-ins that every XTM's DOWNLOADS reads
 core = [
     "wbs-mxl-app", "wbs-mxl-sdk", "wbs-patchbay", "wbs-receivers", "wbs-inserts", "wbs-ipmxl", "wbs-aes67",
     "wbs-router", "wbs-hardware", "wbs-headphones", "wbs-aoip", "wbs-ntp", "wbs-computer", "wbs-statebase",
-    "wbs-setup", "wbs-diagnostics", "wbs-siteupdate",
+    "wbs-setup", "wbs-diagnostics", "wbs-siteupdate", "wbs-daw",
 ]

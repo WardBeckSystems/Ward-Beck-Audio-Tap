@@ -160,6 +160,7 @@ wbs-listen = { path = "apps/listen" }
 wbs-diagnostics = { path = "apps/diagnostics" }
 wbs-watermark-app = { path = "apps/watermark" }
 wbs-bpm = { path = "apps/bpm" }
+wbs-daw = { path = "apps/daw" }
 # the spectrolith: BS.1770 meters + spectra of every flow per 20 ms grain; its worker (on the GPU) is a child process
 # built outside this workspace (apps/spectrolith/worker), an install option (Tap #36, GPU audit R.1)
 wbs-spectrolith = { path = "apps/spectrolith" }

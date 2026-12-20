@@ -179,3 +179,7 @@ xtally = ["wbs-x-tally"]
 x-encode = ["wbs-x-encode"]
 # VIDEO MEASURE: luma, edits, scope setup
 vmeasure = ["wbs-x-vmeasure"]
+# SYSTEM ▸ DOWNLOADS: the DAW (Digital Audio Workstation) check-ins of the Ward-Beck plug-ins on this computer, for the
+# XTM's M5212 DOWNLOADS module (user, 2026-12-19). Appended, so that the PID (Process IDentifier) slots of the
+# processes above stay as they were.
+daw = ["wbs-daw"]

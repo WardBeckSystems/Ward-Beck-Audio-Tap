@@ -4180,6 +4180,7 @@ dependencies = [
  "wbs-common",
  "wbs-computer",
  "wbs-coms",
+ "wbs-daw",
  "wbs-diagnostics",
  "wbs-discovery",
  "wbs-dist",
@@ -4623,6 +4624,15 @@ version = "26.12.13"
 dependencies = [
  "serde_json",
  "wbs-filter-design",
+]
+
+[[package]]
+name = "wbs-daw"
+version = "26.12.21"
+dependencies = [
+ "serde_json",
+ "wbs-plugin",
+ "wbs-plugin-build",
 ]
 
 [[package]]
