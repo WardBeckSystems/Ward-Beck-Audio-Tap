@@ -5,24 +5,26 @@
 //! User, 2026-12-13: "when the installation of the new tap happens, each process should be replaced one at a time".
 //!
 //! Why a separate file: the upgrade is one job. supervisor.rs gives the parts (launch, ready, stop, hand over); this
-//! file decides the order and each step. The monitor thread calls `tick` each 200 ms, so every child is started by
-//! that one thread (PR_SET_PDEATHSIG follows the thread that started the child, and that thread survives the exec).
+//! file decides the order and each step. The monitor thread calls `tick` each 200 milliseconds, so every child is
+//! started by that one thread (PR_SET_PDEATHSIG follows the thread that started the child, and that thread survives
+//! the execute call).
 //!
 //! - Start: `POST /api/processes/upgrade`, SIGHUP to the supervisor (install.sh does one of them after setcap), or the
-//!   binary file has a new inode and has not changed for 5 s (WBS_ROLL_WATCH=0 turns this off).
+//!   binary file has a new inode and has not changed for 5 seconds (WBS_ROLL_WATCH=0 turns this off).
 //! - Order: the plan backwards: the worker processes (lines, panels, turrets) first, the engine (the audio core) last
 //!   of the children, the supervisor after them.
 //! - A step: the new process for the slot starts from a new hard link to the new binary, waits until it is ready, takes
-//!   the routes (the table), and then the old one stops (1 s later, so its answers in flight end). A process of
+//!   the routes (the table), and then the old one stops (1 second later, so its answers in flight end). A process of
 //!   racks.toml `stop_first` (it holds a fixed port, the rings or a device) stops first, then its new one starts;
 //!   requests to it wait meanwhile (forward.rs `starting`).
-//! - A failure (the new process stops, or is not ready in 60 s): the new one stops, the old one keeps running (for a
+//! - A failure (the new process stops, or is not ready in 60 seconds): the new one stops, the old one keeps running (for a
 //!   stop-first process: the new one stays under the monitor's restarts), and the roll stops there. The log says so.
 //! - The supervisor last: the accept thread stops taking connections (they wait in the socket's queue), the answers in
-//!   flight end, and the supervisor runs the new binary with exec (same PID, so systemd keeps it). It hands over the
-//!   listening socket (WBS_LISTEN_FD), each child's pid, port, life line and stdout (WBS_ADOPT), the shared secret,
-//!   the PID generation and this log. The children go on.
-//! - PIDs: each roll is the next generation: the new process of slot n aims at 444000 + 100 × gen + n (plan.rs).
+//!   flight end, and the supervisor runs the new binary with an execute call (same process id, so systemd keeps it).
+//!   It hands over the listening socket (WBS_LISTEN_FD), each child's process id, port, life line and stdout
+//!   (WBS_ADOPT), the shared secret, the process id generation and this log. The children go on.
+//! - Process ids: each roll is the next generation: the new process of slot `slot` aims at 444000 + 200 × (generation
+//!   modulo 5) + slot (plan.rs).
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
@@ -31,18 +33,19 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::supervisor::{self, Proc, Ready};
+use super::supervisor::{self, RackProcess, Ready};
 use super::{client, plan, table};
 
 /// The wait for a new process to be ready. Why: a busy machine starts a process in seconds, not minutes.
 const READY_WAIT: Duration = Duration::from_secs(60);
 
-/// The generation of the processes: 0 at the first start, +1 for each roll. Why: the PID aim (plan::pid_for).
-static GEN: AtomicU32 = AtomicU32::new(0);
+/// The generation of the processes: 0 at the first start, +1 for each roll. Why: the process id aim
+/// (plan::process_id_for).
+static GENERATION: AtomicU32 = AtomicU32::new(0);
 
-/// Gives the generation of the processes. Why: supervisor.rs aims each new PID with it.
-pub fn gen() -> u32 {
-    GEN.load(Ordering::Acquire)
+/// Gives the generation of the processes. Why: supervisor.rs aims each new process id with it.
+pub fn generation() -> u32 {
+    GENERATION.load(Ordering::Acquire)
 }
 
 /// A roll was asked for (the API, SIGHUP, the watch). Why: `tick` starts it in the monitor thread.
@@ -50,39 +53,41 @@ static REQUEST: AtomicBool = AtomicBool::new(false);
 /// The reason of the asked roll. Why: the log and /api/processes say why it ran.
 static WHY: Mutex<String> = Mutex::new(String::new());
 
-/// The raw fd of the main port's listening socket (-1: none). Why: the exec hands it to the new image.
+/// The raw file descriptor of the main port's listening socket (-1: none). Why: the execute call hands it to the new
+/// image.
 static LISTENER: AtomicI32 = AtomicI32::new(-1);
 
-/// Keeps the raw fd of the main port's listening socket. Why: see LISTENER; http.rs calls it after the bind.
-pub fn keep_listener(fd: i32) {
-    LISTENER.store(fd, Ordering::Release);
+/// Keeps the raw file descriptor of the main port's listening socket. Why: see LISTENER; http.rs calls it after the
+/// bind.
+pub fn keep_listener(listener_descriptor: i32) {
+    LISTENER.store(listener_descriptor, Ordering::Release);
 }
 
 /// Tells if a roll runs now. Why: a lazy rack is not put to sleep while the roll replaces the processes.
 pub fn running() -> bool {
-    STATE.lock().unwrap_or_else(|e| e.into_inner()).roll.is_some()
+    STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).roll.is_some()
 }
 
 /// Asks for a rolling upgrade. Gives false when one runs already or the Tap is not split. Why: the API and SIGHUP.
 pub fn request(why: &str) -> bool {
-    if !super::is_supervisor() || STATE.lock().unwrap_or_else(|e| e.into_inner()).roll.is_some() {
+    if !super::is_supervisor() || STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).roll.is_some() {
         return false;
     }
-    *WHY.lock().unwrap_or_else(|e| e.into_inner()) = why.to_string();
+    *WHY.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = why.to_string();
     REQUEST.store(true, Ordering::Release);
     true
 }
 
-/// The SIGHUP flag of the supervisor. Why: install.sh can send SIGHUP; `tick` reads the flag.
-static HUP: OnceLock<Arc<AtomicBool>> = OnceLock::new();
+/// The SIGHUP (hang-up signal) flag of the supervisor. Why: install.sh can send SIGHUP; `tick` reads the flag.
+static HANGUP: OnceLock<Arc<AtomicBool>> = OnceLock::new();
 
-/// Makes SIGHUP ask for a roll (the supervisor only). Why: see HUP.
-pub fn install_hup() {
+/// Makes SIGHUP ask for a roll (the supervisor only). Why: see HANGUP.
+pub fn install_hangup() {
     #[cfg(unix)]
     {
-        let f = HUP.get_or_init(|| Arc::new(AtomicBool::new(false))).clone();
-        if let Err(e) = signal_hook::flag::register(signal_hook::consts::SIGHUP, f) {
-            wbs_log::warn("roll", &format!("no SIGHUP handler: {e}"));
+        let flag = HANGUP.get_or_init(|| Arc::new(AtomicBool::new(false))).clone();
+        if let Err(register_error) = signal_hook::flag::register(signal_hook::consts::SIGHUP, flag) {
+            wbs_log::warn("roll", &format!("no SIGHUP handler: {register_error}"));
         }
     }
 }
@@ -92,8 +97,8 @@ pub fn install_hup() {
 pub struct Done {
     pub name: String,
     pub mode: String,
-    pub old_pid: Option<u32>,
-    pub new_pid: Option<u32>,
+    pub old_process_id: Option<u32>,
+    pub new_process_id: Option<u32>,
     /// unix seconds of the step's start and end
     pub start: f64,
     pub end: f64,
@@ -102,22 +107,22 @@ pub struct Done {
 }
 
 impl Done {
-    /// Gives the step as JSON. Why: /api/processes and the hand-over to the new image.
+    /// Gives the step as JSON (JavaScript Object Notation). Why: /api/processes and the hand-over to the new image.
     fn to_json(&self) -> Value {
-        json!({"name": self.name, "mode": self.mode, "old_pid": self.old_pid, "new_pid": self.new_pid, "start": self.start, "end": self.end, "ok": self.ok, "note": self.note})
+        json!({"name": self.name, "mode": self.mode, "old_pid": self.old_process_id, "new_pid": self.new_process_id, "start": self.start, "end": self.end, "ok": self.ok, "note": self.note})
     }
     /// Reads a step from its JSON. Why: the new image shows the log of the roll that started it.
-    fn from_json(v: &Value) -> Done {
-        let pid = |k: &str| v[k].as_u64().map(|p| p as u32);
+    fn from_json(step: &Value) -> Done {
+        let process_id = |key: &str| step[key].as_u64().map(|number| number as u32);
         Done {
-            name: v["name"].as_str().unwrap_or("").into(),
-            mode: v["mode"].as_str().unwrap_or("").into(),
-            old_pid: pid("old_pid"),
-            new_pid: pid("new_pid"),
-            start: v["start"].as_f64().unwrap_or(0.0),
-            end: v["end"].as_f64().unwrap_or(0.0),
-            ok: v["ok"].as_bool().unwrap_or(false),
-            note: v["note"].as_str().unwrap_or("").into(),
+            name: step["name"].as_str().unwrap_or("").into(),
+            mode: step["mode"].as_str().unwrap_or("").into(),
+            old_process_id: process_id("old_pid"),
+            new_process_id: process_id("new_pid"),
+            start: step["start"].as_f64().unwrap_or(0.0),
+            end: step["end"].as_f64().unwrap_or(0.0),
+            ok: step["ok"].as_bool().unwrap_or(false),
+            note: step["note"].as_str().unwrap_or("").into(),
         }
     }
 }
@@ -126,9 +131,9 @@ impl Done {
 struct Step {
     rack: &'static str,
     stop_first: bool,
-    old_pid: Option<u32>,
-    new_pid: Option<u32>,
-    t0: Instant,
+    old_process_id: Option<u32>,
+    new_process_id: Option<u32>,
+    begun: Instant,
     start: f64,
 }
 
@@ -147,28 +152,28 @@ struct State {
     why: String,
     started: f64,
     /// a binary that failed to roll is not tried again by the watch
-    failed_ino: u64,
+    failed_inode: u64,
 }
 
-static STATE: Mutex<State> = Mutex::new(State { roll: None, log: Vec::new(), result: String::new(), why: String::new(), started: 0.0, failed_ino: 0 });
+static STATE: Mutex<State> = Mutex::new(State { roll: None, log: Vec::new(), result: String::new(), why: String::new(), started: 0.0, failed_inode: 0 });
 
 /// The new process of an overlap step, until it takes the routes. Why: supervisor.rs gives it its ready news, and
 /// stop_all stops it.
 struct Pending {
     rack: &'static str,
-    proc: Option<Proc>,
+    process: Option<RackProcess>,
     ready: Option<Ready>,
 }
 
 static PENDING: Mutex<Option<Pending>> = Mutex::new(None);
 
-/// Takes the ready news of `pid` when it is the roll's new process of `rack`. Gives true when taken. Why:
+/// Takes the ready news of `process_id` when it is the roll's new process of `rack`. Gives true when taken. Why:
 /// supervisor::apply_ready calls it for a ready child that the table does not know yet.
-pub fn pending_ready(rack: &str, pid: u32, r: &Ready) -> bool {
-    let mut p = PENDING.lock().unwrap_or_else(|e| e.into_inner());
-    match p.as_mut() {
-        Some(x) if x.rack == rack && x.proc.as_ref().is_some_and(|q| q.pid == pid) => {
-            x.ready = Some(r.clone());
+pub fn pending_ready(rack: &str, process_id: u32, ready: &Ready) -> bool {
+    let mut pending = PENDING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    match pending.as_mut() {
+        Some(waiting) if waiting.rack == rack && waiting.process.as_ref().is_some_and(|process| process.process_id == process_id) => {
+            waiting.ready = Some(ready.clone());
             true
         }
         _ => false,
@@ -176,10 +181,10 @@ pub fn pending_ready(rack: &str, pid: u32, r: &Ready) -> bool {
 }
 
 /// Takes the roll's new process out (for stop_all). Why: the stop of the supervisor must leave no child.
-pub fn take_pending() -> Option<(&'static str, Proc)> {
-    let mut p = PENDING.lock().unwrap_or_else(|e| e.into_inner());
-    let x = p.take()?;
-    Some((x.rack, x.proc?))
+pub fn take_pending() -> Option<(&'static str, RackProcess)> {
+    let mut pending = PENDING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let waiting = pending.take()?;
+    Some((waiting.rack, waiting.process?))
 }
 
 /// Gives (inode, change time) of the installed binary. Why: the watch sees a new file, and waits until it is still.
@@ -187,36 +192,37 @@ fn binary_stamp() -> Option<(u64, i64)> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        let m = std::fs::metadata(supervisor::binary()?).ok()?;
-        Some((m.ino(), m.ctime()))
+        let metadata = std::fs::metadata(supervisor::binary()?).ok()?;
+        Some((metadata.ino(), metadata.ctime()))
     }
     #[cfg(not(unix))]
     None
 }
 
-/// Watches the binary each 2 s: a new inode that has not changed for 5 s asks for a roll. Why: an install that does
-/// not call the API still gets the new binary into each process; the 5 s let setcap finish first.
+/// Watches the binary each 2 seconds: a new inode that has not changed for 5 seconds asks for a roll. Why: an install
+/// that does not call the API (Application Programming Interface) still gets the new binary into each process; the 5
+/// seconds let setcap finish first.
 fn watch() {
     static LAST: Mutex<Option<(Instant, Option<(u64, i64)>, Instant)>> = Mutex::new(None);
     static RUNNING: OnceLock<u64> = OnceLock::new();
-    if std::env::var("WBS_ROLL_WATCH").is_ok_and(|v| v == "0") {
+    if std::env::var("WBS_ROLL_WATCH").is_ok_and(|setting| setting == "0") {
         return;
     }
     let running = *RUNNING.get_or_init(super::binary_id);
-    let mut g = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    let mut last = LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let now = Instant::now();
-    if g.as_ref().is_some_and(|(t, _, _)| now.duration_since(*t) < Duration::from_secs(2)) {
+    if last.as_ref().is_some_and(|(looked_at, _, _)| now.duration_since(*looked_at) < Duration::from_secs(2)) {
         return;
     }
     let stamp = binary_stamp();
-    let since = match g.as_ref() {
-        Some((_, s, since)) if *s == stamp => *since,
+    let since = match last.as_ref() {
+        Some((_, last_stamp, since)) if *last_stamp == stamp => *since,
         _ => now,
     };
-    *g = Some((now, stamp, since));
-    let Some((ino, _)) = stamp else { return };
-    let failed = STATE.lock().unwrap_or_else(|e| e.into_inner()).failed_ino;
-    if running != 0 && ino != running && ino != failed && now.duration_since(since) >= Duration::from_secs(5) {
+    *last = Some((now, stamp, since));
+    let Some((inode, _)) = stamp else { return };
+    let failed = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).failed_inode;
+    if running != 0 && inode != running && inode != failed && now.duration_since(since) >= Duration::from_secs(5) {
         request("the installed binary is a new file");
     }
 }
@@ -227,7 +233,7 @@ pub fn tick() {
     if !super::is_supervisor() {
         return;
     }
-    if HUP.get().is_some_and(|f| f.swap(false, Ordering::AcqRel)) {
+    if HANGUP.get().is_some_and(|flag| flag.swap(false, Ordering::AcqRel)) {
         request("SIGHUP");
     }
     watch();
@@ -236,11 +242,11 @@ pub fn tick() {
     }
     // The step that runs, or the next one.
     let (rack, step_running) = {
-        let st = STATE.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(r) = st.roll.as_ref() else { return };
-        match r.step.as_ref() {
-            Some(s) => (Some(s.rack), true),
-            None => (r.queue.front().copied(), false),
+        let state = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(roll) = state.roll.as_ref() else { return };
+        match roll.step.as_ref() {
+            Some(step) => (Some(step.rack), true),
+            None => (roll.queue.front().copied(), false),
         }
     };
     match (rack, step_running) {
@@ -252,67 +258,68 @@ pub fn tick() {
 
 /// Starts a roll: the next generation, every process in the plan backwards. Why: see the file comment.
 fn begin() {
-    let why = WHY.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
-    if st.roll.is_some() {
+    let why = WHY.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+    let mut state = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if state.roll.is_some() {
         return;
     }
-    GEN.fetch_add(1, Ordering::AcqRel);
+    GENERATION.fetch_add(1, Ordering::AcqRel);
     // A lazy rack that nobody wanted yet has no process to replace: it starts from the new binary on its want (#38).
-    let asleep = |r: &&'static str| plan::is_lazy(r) && !supervisor::woken(r) && table::all().iter().any(|t| t.name == *r && t.pid.is_none());
-    let mut queue: VecDeque<&'static str> = plan::racks().into_iter().filter(|r| !asleep(r)).collect();
+    let asleep = |rack: &&'static str| plan::is_lazy(rack) && !supervisor::woken(rack) && table::all().iter().any(|entry| entry.name == *rack && entry.process_id.is_none());
+    let mut queue: VecDeque<&'static str> = plan::racks().into_iter().filter(|rack| !asleep(rack)).collect();
     queue = queue.into_iter().rev().collect();
-    st.roll = Some(Roll { queue, step: None });
-    st.log.clear();
-    st.result = "rolling".into();
-    st.why = why.clone();
-    st.started = wbs_common::now_f64();
-    wbs_log::info("roll", &format!("rolling upgrade ({why}): {} processes one at a time, then the supervisor; PID generation {}", plan::racks().len(), gen()));
+    state.roll = Some(Roll { queue, step: None });
+    state.log.clear();
+    state.result = "rolling".into();
+    state.why = why.clone();
+    state.started = wbs_common::now_f64();
+    wbs_log::info("roll", &format!("rolling upgrade ({why}): {} processes one at a time, then the supervisor; PID generation {}", plan::racks().len(), generation()));
 }
 
 /// Starts the step of `rack`: its new process beside the old one, or (stop-first) the old one stops and the new one
 /// starts. Why: see the file comment.
 fn start_step(rack: &'static str) {
     let stop_first = plan::stops_first(rack);
-    let old_pid = table::all().iter().find(|r| r.name == rack).and_then(|r| r.pid);
-    let mut step = Step { rack, stop_first, old_pid, new_pid: None, t0: Instant::now(), start: wbs_common::now_f64() };
+    let old_process_id = table::all().iter().find(|entry| entry.name == rack).and_then(|entry| entry.process_id);
+    let mut step = Step { rack, stop_first, old_process_id, new_process_id: None, begun: Instant::now(), start: wbs_common::now_f64() };
     {
-        let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(r) = st.roll.as_mut() {
-            r.queue.pop_front();
+        let mut state = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(roll) = state.roll.as_mut() {
+            roll.queue.pop_front();
         }
     }
+    let old_text = old_process_id.map(|process_id| process_id.to_string()).unwrap_or("-".into());
     if stop_first {
-        wbs_log::info("roll", &format!("{rack}: stop pid {} first (it holds a port, the rings or a device), then start the new one", old_pid.map(|p| p.to_string()).unwrap_or("-".into())));
-        table::update(rack, |r| r.rolling = true);
-        if let Some(a) = table::addr(rack) {
-            client::forget(a);
+        wbs_log::info("roll", &format!("{rack}: stop pid {old_text} first (it holds a port, the rings or a device), then start the new one"));
+        table::update(rack, |entry| entry.rolling = true);
+        if let Some(address) = table::address(rack) {
+            client::forget(address);
         }
-        table::update(rack, |r| {
-            r.pid = None;
-            r.port = None;
+        table::update(rack, |entry| {
+            entry.process_id = None;
+            entry.port = None;
         });
-        if let Some(old) = supervisor::take_proc(rack) {
-            let e = supervisor::stop_proc(rack, old);
-            wbs_log::info("roll", &format!("{rack}: old process stopped ({e})"));
+        if let Some(old) = supervisor::take_process(rack) {
+            let exit = supervisor::stop_process(rack, old);
+            wbs_log::info("roll", &format!("{rack}: old process stopped ({exit})"));
         }
         match supervisor::spawn(rack) {
-            Ok(()) => step.new_pid = table::all().iter().find(|r| r.name == rack).and_then(|r| r.pid),
-            Err(e) => {
-                table::update(rack, |r| r.rolling = false);
-                return fail(step, &format!("cannot start: {e}"));
+            Ok(()) => step.new_process_id = table::all().iter().find(|entry| entry.name == rack).and_then(|entry| entry.process_id),
+            Err(spawn_error) => {
+                table::update(rack, |entry| entry.rolling = false);
+                return fail(step, &format!("cannot start: {spawn_error}"));
             }
         }
     } else {
         match supervisor::launch(rack) {
-            Ok(p) => {
-                step.new_pid = Some(p.pid);
-                wbs_log::info("roll", &format!("{rack}: new process pid {} starts beside pid {}", p.pid, old_pid.map(|p| p.to_string()).unwrap_or("-".into())));
-                let pid = p.pid;
-                *PENDING.lock().unwrap_or_else(|e| e.into_inner()) = Some(Pending { rack, proc: Some(p), ready: None });
-                supervisor::apply_ready(rack, pid);
+            Ok(process) => {
+                let process_id = process.process_id;
+                step.new_process_id = Some(process_id);
+                wbs_log::info("roll", &format!("{rack}: new process pid {process_id} starts beside pid {old_text}"));
+                *PENDING.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Pending { rack, process: Some(process), ready: None });
+                supervisor::apply_ready(rack, process_id);
             }
-            Err(e) => return fail(step, &format!("cannot start: {e}")),
+            Err(launch_error) => return fail(step, &format!("cannot start: {launch_error}")),
         }
     }
     keep(step);
@@ -322,97 +329,98 @@ fn start_step(rack: &'static str) {
 /// Why: see the file comment.
 fn progress() {
     let step = {
-        let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
-        match st.roll.as_mut().and_then(|r| r.step.take()) {
-            Some(s) => s,
+        let mut state = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        match state.roll.as_mut().and_then(|roll| roll.step.take()) {
+            Some(step) => step,
             None => return,
         }
     };
     let rack = step.rack;
     if step.stop_first {
-        let t = table::all().into_iter().find(|r| r.name == rack);
-        if t.as_ref().is_some_and(|r| r.port.is_some() && r.pid == step.new_pid) {
-            table::update(rack, |r| r.rolling = false);
+        let entry = table::all().into_iter().find(|entry| entry.name == rack);
+        if entry.as_ref().is_some_and(|entry| entry.port.is_some() && entry.process_id == step.new_process_id) {
+            table::update(rack, |entry| entry.rolling = false);
             return done(step, true, "");
         }
-        if step.t0.elapsed() > READY_WAIT {
-            table::update(rack, |r| r.rolling = false);
+        if step.begun.elapsed() > READY_WAIT {
+            table::update(rack, |entry| entry.rolling = false);
             return fail(step, "the new process was not ready in 60 s (it stays under the restarts)");
         }
         return keep(step);
     }
     // Overlap: the new process is ready → it takes the routes, then the old one stops.
-    let mut pend = PENDING.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(p) = pend.as_mut() else { return fail(step, "the new process is gone") };
-    if let Some(r) = p.ready.take() {
-        let newp = p.proc.take();
-        *pend = None;
-        drop(pend);
-        let Some(newp) = newp else { return fail(step, "the new process is gone") };
-        let new_pid = newp.pid;
-        let old_addr = table::addr(rack);
-        table::update(rack, |t| {
-            t.pid = Some(new_pid);
-            t.port = Some(r.port);
-            t.plugins = r.plugins.clone();
-            t.services = r.services.clone();
-            t.version = r.version.clone();
-            t.binary = r.binary;
-            t.started = Some(Instant::now());
+    let mut pending_lock = PENDING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let Some(pending) = pending_lock.as_mut() else { return fail(step, "the new process is gone") };
+    if let Some(ready) = pending.ready.take() {
+        let new_process = pending.process.take();
+        *pending_lock = None;
+        drop(pending_lock);
+        let Some(new_process) = new_process else { return fail(step, "the new process is gone") };
+        let new_process_id = new_process.process_id;
+        let old_address = table::address(rack);
+        table::update(rack, |entry| {
+            entry.process_id = Some(new_process_id);
+            entry.port = Some(ready.port);
+            entry.plugins = ready.plugins.clone();
+            entry.services = ready.services.clone();
+            entry.version = ready.version.clone();
+            entry.binary = ready.binary;
+            entry.started = Some(Instant::now());
         });
-        let old = supervisor::put_proc(rack, newp);
-        if let Some(a) = old_addr {
-            client::forget(a);
+        let old = supervisor::put_process(rack, new_process);
+        if let Some(address) = old_address {
+            client::forget(address);
         }
         if let Some(old) = old {
-            // 1 s for the answers in flight of the old process, then it stops (not counted as a restart).
+            // 1 second for the answers in flight of the old process, then it stops (not counted as a restart).
             wbs_common::spawn_named("roll-stop", move || {
                 std::thread::sleep(Duration::from_secs(1));
-                let pid = old.pid;
-                let e = supervisor::stop_proc(rack, old);
-                wbs_log::info("roll", &format!("{rack}: old process pid {pid} stopped ({e})"));
+                let process_id = old.process_id;
+                let exit = supervisor::stop_process(rack, old);
+                wbs_log::info("roll", &format!("{rack}: old process pid {process_id} stopped ({exit})"));
             });
         }
         return done(step, true, "");
     }
-    let ended = p.proc.as_mut().and_then(|q| q.try_exit());
-    if ended.is_some() || step.t0.elapsed() > READY_WAIT {
-        let why = ended.map(|e| format!("the new process stopped ({e})")).unwrap_or_else(|| "the new process was not ready in 60 s".into());
-        let newp = p.proc.take();
-        *pend = None;
-        drop(pend);
-        if let Some(q) = newp {
-            supervisor::stop_proc(rack, q);
+    let ended = pending.process.as_mut().and_then(|process| process.try_exit());
+    if ended.is_some() || step.begun.elapsed() > READY_WAIT {
+        let why = ended.map(|exit| format!("the new process stopped ({exit})")).unwrap_or_else(|| "the new process was not ready in 60 s".into());
+        let new_process = pending.process.take();
+        *pending_lock = None;
+        drop(pending_lock);
+        if let Some(process) = new_process {
+            supervisor::stop_process(rack, process);
         }
         return fail(step, &format!("{why}; the old process keeps running"));
     }
-    drop(pend);
+    drop(pending_lock);
     keep(step);
 }
 
 /// Puts the step back: it is not finished. Why: the next tick looks again.
 fn keep(step: Step) {
-    if let Some(r) = STATE.lock().unwrap_or_else(|e| e.into_inner()).roll.as_mut() {
-        r.step = Some(step);
+    if let Some(roll) = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).roll.as_mut() {
+        roll.step = Some(step);
     }
 }
 
 /// Logs a finished step. Why: the log and /api/processes.
 fn done(step: Step, ok: bool, note: &str) {
-    let d = Done {
+    let finished = Done {
         name: step.rack.to_string(),
         mode: if step.stop_first { "stop-first" } else { "overlap" }.into(),
-        old_pid: step.old_pid,
-        new_pid: step.new_pid,
+        old_process_id: step.old_process_id,
+        new_process_id: step.new_process_id,
         start: step.start,
         end: wbs_common::now_f64(),
         ok,
         note: note.to_string(),
     };
     if ok {
-        wbs_log::info("roll", &format!("{}: replaced, pid {} → {} in {:.1} s", d.name, d.old_pid.map(|p| p.to_string()).unwrap_or("-".into()), d.new_pid.map(|p| p.to_string()).unwrap_or("-".into()), d.end - d.start));
+        let text = |process_id: Option<u32>| process_id.map(|process_id| process_id.to_string()).unwrap_or("-".into());
+        wbs_log::info("roll", &format!("{}: replaced, pid {} → {} in {:.1} s", finished.name, text(finished.old_process_id), text(finished.new_process_id), finished.end - finished.start));
     }
-    STATE.lock().unwrap_or_else(|e| e.into_inner()).log.push(d);
+    STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).log.push(finished);
 }
 
 /// Stops the roll at a failed step: the processes not yet replaced keep the old binary. Why: a broken new binary
@@ -421,44 +429,44 @@ fn fail(step: Step, why: &str) {
     let rack = step.rack;
     done(step, false, why);
     wbs_log::error("roll", &format!("rolling upgrade stopped at {rack}: {why}. The other processes keep their binary; install again or restart the Tap."));
-    let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
-    st.roll = None;
-    st.result = format!("failed at {rack}: {why}");
-    st.failed_ino = binary_stamp().map(|s| s.0).unwrap_or(0);
+    let mut state = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    state.roll = None;
+    state.result = format!("failed at {rack}: {why}");
+    state.failed_inode = binary_stamp().map(|stamp| stamp.0).unwrap_or(0);
 }
 
 /// Ends the roll of the children and runs the supervisor's new binary in place. Why: see the file comment.
 fn finish() {
     let (log, why, started) = {
-        let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
-        st.roll = None;
-        st.result = "children done; the supervisor runs its new binary".into();
-        (st.log.clone(), st.why.clone(), st.started)
+        let mut state = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.roll = None;
+        state.result = "children done; the supervisor runs its new binary".into();
+        (state.log.clone(), state.why.clone(), state.started)
     };
     wbs_log::info("roll", &format!("all {} processes replaced; the supervisor runs its new binary now (same PID, same port)", log.len()));
-    match exec_supervisor(&log, &why, started) {
+    match execute_supervisor(&log, &why, started) {
         Ok(()) => {}
-        Err(e) => {
-            wbs_log::warn("roll", &format!("the supervisor keeps its binary: {e}"));
-            STATE.lock().unwrap_or_else(|e| e.into_inner()).result = format!("done; the supervisor keeps its binary ({e})");
+        Err(execute_error) => {
+            wbs_log::warn("roll", &format!("the supervisor keeps its binary: {execute_error}"));
+            STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).result = format!("done; the supervisor keeps its binary ({execute_error})");
         }
     }
 }
 
-/// Clears close-on-exec of `fd`. Why: the fd must live on in the new image.
+/// Clears close-on-exec of `descriptor`. Why: the file descriptor must live on in the new image.
 #[cfg(unix)]
-fn inherit(fd: i32) {
-    if fd >= 0 {
-        // SAFETY: fcntl on an fd of this process.
+fn inherit(descriptor: i32) {
+    if descriptor >= 0 {
+        // SAFETY: fcntl on a file descriptor of this process.
         unsafe {
-            libc::fcntl(fd, libc::F_SETFD, 0);
+            libc::fcntl(descriptor, libc::F_SETFD, 0);
         }
     }
 }
 
-/// Runs the new binary in this process (exec, from its named link), with the listening socket and the children
-/// handed over. Returns only when it cannot. Why: see the file comment.
-fn exec_supervisor(log: &[Done], why: &str, started: f64) -> Result<(), String> {
+/// Runs the new binary in this process (an execute call, from its named link), with the listening socket and the
+/// children handed over. Returns only when it cannot. Why: see the file comment.
+fn execute_supervisor(log: &[Done], why: &str, started: f64) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::process::CommandExt;
@@ -466,34 +474,34 @@ fn exec_supervisor(log: &[Done], why: &str, started: f64) -> Result<(), String> 
         if listener < 0 {
             return Err("no listening socket to hand over".into());
         }
-        let bin = supervisor::binary().ok_or("no binary")?;
-        let link = supervisor::named_link(&bin, "supervisor").unwrap_or_else(|| bin.clone());
-        let ports: std::collections::HashMap<&str, u16> = table::all().iter().filter_map(|r| Some((r.name, r.port?))).collect();
+        let binary = supervisor::binary().ok_or("no binary")?;
+        let link = supervisor::named_link(&binary, "supervisor").unwrap_or_else(|| binary.clone());
+        let ports: std::collections::HashMap<&str, u16> = table::all().iter().filter_map(|entry| Some((entry.name, entry.port?))).collect();
         let mut adopt = Vec::new();
-        for (rack, pid, life, out) in supervisor::handover() {
+        for (rack, process_id, life, output) in supervisor::handover() {
             inherit(life);
-            inherit(out);
-            adopt.push(format!("{rack},{pid},{},{life},{out}", ports.get(rack).copied().unwrap_or(0)));
+            inherit(output);
+            adopt.push(format!("{rack},{process_id},{},{life},{output}", ports.get(rack).copied().unwrap_or(0)));
         }
-        let addr: std::net::SocketAddr = supervisor::own_addr().parse().map_err(|e| format!("{e}"))?;
+        let address: std::net::SocketAddr = supervisor::own_address().parse().map_err(|parse_error| format!("{parse_error}"))?;
         // The port drains: new connections wait in the socket's queue for the new image.
-        if !crate::server::drain(addr, Duration::from_secs(3)) {
+        if !crate::server::drain(address, Duration::from_secs(3)) {
             wbs_log::warn("roll", "answers still in flight (long polls, calls between processes): the supervisor runs its new binary anyway");
         }
         inherit(listener);
         let carried = json!({"log": log.iter().map(Done::to_json).collect::<Vec<_>>(), "why": why, "started": started});
-        let err = std::process::Command::new(&link)
-            .arg0(plan::exe_name("supervisor"))
+        let execute_error = std::process::Command::new(&link)
+            .arg0(plan::executable_name("supervisor"))
             .args(std::env::args_os().skip(1))
-            .env("WBS_TAP_BINARY", &bin)
+            .env("WBS_TAP_BINARY", &binary)
             .env("WBS_LISTEN_FD", listener.to_string())
             .env("WBS_ADOPT", adopt.join(";"))
-            .env("WBS_ROLL_GEN", gen().to_string())
+            .env("WBS_ROLL_GEN", generation().to_string())
             .env("WBS_ROLL_LOG", carried.to_string())
             .env("WBS_RACK_TOKEN", super::token())
             .exec();
         crate::server::undrain();
-        Err(format!("exec {}: {err}", link.display()))
+        Err(format!("exec {}: {execute_error}", link.display()))
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -503,42 +511,43 @@ fn exec_supervisor(log: &[Done], why: &str, started: f64) -> Result<(), String> 
 }
 
 /// Reads what the earlier image handed over (WBS_ADOPT, WBS_ROLL_GEN, WBS_ROLL_LOG) and gives the children to take
-/// over: (rack, pid, port, life fd, stdout fd). Why: supervisor.rs takes them over at its start.
+/// over: (rack, process id, port, life file descriptor, stdout file descriptor). Why: supervisor.rs takes them over at
+/// its start.
 pub fn adopted() -> Vec<(&'static str, u32, u16, i32, i32)> {
-    if let Some(g) = std::env::var("WBS_ROLL_GEN").ok().and_then(|g| g.parse().ok()) {
-        GEN.store(g, Ordering::Release);
+    if let Some(handed_generation) = std::env::var("WBS_ROLL_GEN").ok().and_then(|text| text.parse().ok()) {
+        GENERATION.store(handed_generation, Ordering::Release);
     }
-    if let Some(v) = std::env::var("WBS_ROLL_LOG").ok().and_then(|l| serde_json::from_str::<Value>(&l).ok()) {
-        let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
-        st.log = v["log"].as_array().map(|a| a.iter().map(Done::from_json).collect()).unwrap_or_default();
-        st.why = v["why"].as_str().unwrap_or("").to_string();
-        st.started = v["started"].as_f64().unwrap_or(0.0);
-        let ok = st.log.iter().filter(|d| d.ok).count();
-        st.result = format!("done: {ok} processes and the supervisor replaced");
+    if let Some(carried) = std::env::var("WBS_ROLL_LOG").ok().and_then(|text| serde_json::from_str::<Value>(&text).ok()) {
+        let mut state = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.log = carried["log"].as_array().map(|steps| steps.iter().map(Done::from_json).collect()).unwrap_or_default();
+        state.why = carried["why"].as_str().unwrap_or("").to_string();
+        state.started = carried["started"].as_f64().unwrap_or(0.0);
+        let ok = state.log.iter().filter(|step| step.ok).count();
+        state.result = format!("done: {ok} processes and the supervisor replaced");
         wbs_log::info("roll", &format!("rolling upgrade done: {ok} processes and the supervisor (pid {}) run the new binary", std::process::id()));
     }
     let list = std::env::var("WBS_ADOPT").unwrap_or_default();
-    for k in ["WBS_ADOPT", "WBS_ROLL_GEN", "WBS_ROLL_LOG"] {
-        std::env::remove_var(k);
+    for variable in ["WBS_ADOPT", "WBS_ROLL_GEN", "WBS_ROLL_LOG"] {
+        std::env::remove_var(variable);
     }
     list.split(';')
-        .filter_map(|e| {
-            let f: Vec<&str> = e.split(',').collect();
-            let rack = plan::find(f.first()?)?.name;
-            Some((rack, f.get(1)?.parse().ok()?, f.get(2)?.parse().ok()?, f.get(3)?.parse().ok()?, f.get(4)?.parse().ok()?))
+        .filter_map(|child| {
+            let fields: Vec<&str> = child.split(',').collect();
+            let rack = plan::find(fields.first()?)?.name;
+            Some((rack, fields.get(1)?.parse().ok()?, fields.get(2)?.parse().ok()?, fields.get(3)?.parse().ok()?, fields.get(4)?.parse().ok()?))
         })
         .collect()
 }
 
-/// Gives the roll for /api/processes: {state, why, gen, started, current, steps}. Why: CM444 COMPUTER and a person
+/// Gives the roll for /api/processes: `{state, why, gen, started, current, steps}`. Why: CM444 COMPUTER and a person
 /// follow the upgrade; during the roll each process shows its own version too.
 pub fn json() -> Value {
-    let st = STATE.lock().unwrap_or_else(|e| e.into_inner());
-    let current = st.roll.as_ref().and_then(|r| r.step.as_ref()).map(|s| json!({"name": s.rack, "mode": if s.stop_first { "stop-first" } else { "overlap" }, "old_pid": s.old_pid, "new_pid": s.new_pid, "for_s": s.t0.elapsed().as_secs_f64()}));
-    let left = st.roll.as_ref().map(|r| r.queue.len()).unwrap_or(0);
+    let state = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let current = state.roll.as_ref().and_then(|roll| roll.step.as_ref()).map(|step| json!({"name": step.rack, "mode": if step.stop_first { "stop-first" } else { "overlap" }, "old_pid": step.old_process_id, "new_pid": step.new_process_id, "for_s": step.begun.elapsed().as_secs_f64()}));
+    let left = state.roll.as_ref().map(|roll| roll.queue.len()).unwrap_or(0);
     json!({
-        "state": if st.result.is_empty() { "none" } else { st.result.as_str() },
-        "running": st.roll.is_some(),
-        "why": st.why, "gen": gen(), "started": st.started, "current": current, "left": left, "steps": st.log.iter().map(Done::to_json).collect::<Vec<_>>(),
+        "state": if state.result.is_empty() { "none" } else { state.result.as_str() },
+        "running": state.roll.is_some(),
+        "why": state.why, "gen": generation(), "started": state.started, "current": current, "left": left, "steps": state.log.iter().map(Done::to_json).collect::<Vec<_>>(),
     })
 }

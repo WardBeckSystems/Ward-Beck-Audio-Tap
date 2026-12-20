@@ -11,10 +11,11 @@
 //! - `--rack <name>`: this process is one **rack**. It plugs only the plugins of its rack and listens on a private
 //!   127.0.0.1 port that only the supervisor uses (child.rs).
 //!
-//! Files: plan.rs (the plan from host/racks.toml), client.rs (HTTP between the processes), supervisor.rs (the
+//! Files: plan.rs (the plan from host/racks.toml), client.rs (HTTP (HyperText Transfer Protocol) between the processes), supervisor.rs (the
 //! children), table.rs (who owns which route), forward.rs (the supervisor's routes), child.rs (the rack's routes),
-//! remote.rs (the hooks and stand-in plugins of a rack), proxy.rs (the services of another rack), shm.rs (MXL flows
-//! of other processes), procstat.rs (CPU and memory of each process).
+//! remote.rs (the hooks and stand-in plugins of a rack), proxy.rs (the services of another rack), shared_memory.rs
+//! (MXL (Media eXchange Layer) flows of other processes), procstat.rs (CPU (Central Processing Unit) and memory of
+//! each process).
 
 pub mod child;
 pub mod client;
@@ -23,7 +24,7 @@ pub mod plan;
 pub mod procstat;
 pub mod proxy;
 pub mod remote;
-pub mod shm;
+pub mod shared_memory;
 pub mod supervisor;
 pub mod params;
 pub mod roll;
@@ -43,7 +44,7 @@ pub enum Mode {
     Rack(String),
 }
 
-/// The mode, set one time by `init`. Why: a test or a tool that does not call init gets One.
+/// The mode, set one time by `init` (the start of the process). Why: a test or a tool that does not call it gets One.
 static MODE: OnceLock<Mode> = OnceLock::new();
 
 /// The header that carries the shared secret of the processes. Why: only the supervisor and the racks talk on the
@@ -69,15 +70,15 @@ pub const UNROUTED: &str = "X-WBS-Unrouted";
 /// Windows and macOS stay one: racks is not tested there yet.
 ///
 /// Why: main.rs calls it first, because plug_all asks `plugs` for each plugin.
-pub fn init(args: &[String]) -> Mode {
+pub fn init(arguments: &[String]) -> Mode {
     MODE.get_or_init(|| {
-        if let Some(i) = args.iter().position(|a| a == "--rack") {
-            if let Some(name) = args.get(i + 1) {
+        if let Some(flag_position) = arguments.iter().position(|argument| argument == "--rack") {
+            if let Some(name) = arguments.get(flag_position + 1) {
                 return Mode::Rack(name.clone());
             }
         }
         let once = ["--check", "--test", "--self-test", "--abandon", "--teardown", "--stop"];
-        if args.iter().any(|a| once.contains(&a.as_str())) {
+        if arguments.iter().any(|argument| once.contains(&argument.as_str())) {
             return Mode::One;
         }
         match std::env::var("WBS_PROCESSES").unwrap_or_default().trim().to_ascii_lowercase().as_str() {
@@ -104,21 +105,21 @@ pub fn is_supervisor() -> bool {
 /// Gives the rack of this process, if it is a rack. Why: http.rs and child.rs answer as the rack then.
 pub fn rack() -> Option<&'static str> {
     match mode() {
-        Mode::Rack(n) => Some(n.as_str()),
+        Mode::Rack(name) => Some(name.as_str()),
         _ => None,
     }
 }
 
-/// Tells if the plugin crate `krate` plugs in in this process: all in one process, none in the supervisor, the
+/// Tells if the plugin crate `crate_name` plugs in in this process: all in one process, none in the supervisor, the
 /// crates of its process in a plugin process, the crate of its worker in a worker process (the plugin then starts
 /// only that worker, wbs_plugin::process::worker). Why: plug_all (made by build.rs) asks it for each plugin.
-pub fn plugs(krate: &str) -> bool {
+pub fn plugs(crate_name: &str) -> bool {
     match mode() {
         Mode::One => true,
         Mode::Supervisor => false,
-        Mode::Rack(r) => match plan::worker_of(r) {
-            Some(_) => plan::crates_of(r).contains(&krate),
-            None => plan::rack_of(krate) == r,
+        Mode::Rack(rack) => match plan::worker_of(rack) {
+            Some(_) => plan::crates_of(rack).contains(&crate_name),
+            None => plan::rack_of(crate_name) == rack,
         },
     }
 }
@@ -126,34 +127,36 @@ pub fn plugs(krate: &str) -> bool {
 /// Gives the shared secret of the processes: made by the supervisor, given to each rack in WBS_RACK_TOKEN.
 ///
 /// Why: a page or another program on this machine must not reach a rack past the guard of the supervisor. The secret
-/// is 128 random bits from the OS-seeded hasher of std (no extra crate, the same on each OS).
+/// is 128 random bits from the hasher of the standard library, seeded by the operating system (no extra crate, the
+/// same on each operating system).
 pub fn token() -> &'static str {
-    static T: OnceLock<String> = OnceLock::new();
-    T.get_or_init(|| {
-        if let Ok(t) = std::env::var("WBS_RACK_TOKEN") {
-            if !t.is_empty() {
-                return t;
+    static TOKEN_TEXT: OnceLock<String> = OnceLock::new();
+    TOKEN_TEXT.get_or_init(|| {
+        if let Ok(given) = std::env::var("WBS_RACK_TOKEN") {
+            if !given.is_empty() {
+                return given;
             }
         }
         use std::hash::{BuildHasher, Hasher};
         let part = |salt: u64| {
-            let mut h = std::collections::hash_map::RandomState::new().build_hasher();
-            h.write_u64(salt ^ std::process::id() as u64);
-            h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
-            h.finish()
+            let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+            hasher.write_u64(salt ^ std::process::id() as u64);
+            hasher.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|since_epoch| since_epoch.as_nanos()).unwrap_or(0));
+            hasher.finish()
         };
         format!("{:016x}{:016x}", part(1), part(2))
     })
 }
 
 /// Tells if the request carries the shared secret. Why: the racks and /__rack/ of the supervisor accept only these.
-pub fn trusted(rq: &crate::server::Req) -> bool {
-    rq.header(TOKEN).is_some_and(|t| t == token())
+pub fn trusted(request: &crate::server::Req) -> bool {
+    request.header(TOKEN).is_some_and(|given| given == token())
 }
 
-/// Gives `s` percent-encoded for a query value (all but A-Z a-z 0-9 - _ . ~). Why: a flow id goes in /__rack/hop?flow=.
-pub fn enc(s: &str) -> String {
-    s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+/// Gives `text` percent-encoded for a query value (all but A-Z a-z 0-9 - _ . ~). Why: a flow id goes in
+/// /__rack/hop?flow=.
+pub fn percent_encode(text: &str) -> String {
+    text.bytes().map(|byte| if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) { (byte as char).to_string() } else { format!("%{byte:02X}") }).collect()
 }
 
 /// Gives the file of this process's binary as a number (its inode on Unix, else 0). Why: a rolling upgrade (roll.rs)
@@ -162,7 +165,7 @@ pub fn binary_id() -> u64 {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        std::fs::metadata("/proc/self/exe").or_else(|_| std::env::current_exe().and_then(std::fs::metadata)).map(|m| m.ino()).unwrap_or(0)
+        std::fs::metadata("/proc/self/exe").or_else(|_| std::env::current_exe().and_then(std::fs::metadata)).map(|metadata| metadata.ino()).unwrap_or(0)
     }
     #[cfg(not(unix))]
     {
@@ -170,21 +173,21 @@ pub fn binary_id() -> u64 {
     }
 }
 
-/// Gives `(bytes, mtime)` of the binary file with inode `ino`: this process's file, else the installed one (a bucket
+/// Gives `(bytes, modified time)` of the binary file with inode `inode`: this process's file, else the installed one (a bucket
 /// started from it). None when neither is that inode (an old binary, removed by an install).
 ///
 /// Why: GET /api/processes shows which build each bucket runs; the inode alone told a person nothing (Tap #61).
-pub fn binary_file(ino: u64) -> Option<(u64, u64)> {
+pub fn binary_file(inode: u64) -> Option<(u64, u64)> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
         let mine = std::fs::metadata("/proc/self/exe").ok();
-        let installed = supervisor::binary().and_then(|b| std::fs::metadata(b).ok());
-        mine.into_iter().chain(installed).find(|m| m.ino() == ino && ino != 0).map(|m| (m.len(), m.mtime().max(0) as u64))
+        let installed = supervisor::binary().and_then(|binary| std::fs::metadata(binary).ok());
+        mine.into_iter().chain(installed).find(|metadata| metadata.ino() == inode && inode != 0).map(|metadata| (metadata.len(), metadata.mtime().max(0) as u64))
     }
     #[cfg(not(unix))]
     {
-        let _ = ino;
+        let _ = inode;
         None
     }
 }

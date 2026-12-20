@@ -20,12 +20,12 @@ pub struct Rack {
     pub name: &'static str,
     /// the private port of the process (None while it starts or restarts)
     pub port: Option<u16>,
-    pub pid: Option<u32>,
+    pub process_id: Option<u32>,
     /// the start of the current process
     pub started: Option<Instant>,
     /// the number of restarts after a stop that nobody asked for
     pub restarts: u32,
-    /// the exit of the last process ("exit 101", "signal 9") and its time (unix s)
+    /// the exit of the last process ("exit 101", "signal 9") and its time (unix seconds)
     pub last_exit: Option<(String, f64)>,
     /// each plugin of the rack and its endpoints
     pub plugins: Vec<(String, Vec<wbs_plugin::Endpoint>)>,
@@ -41,12 +41,12 @@ pub struct Rack {
 
 /// Gives the table. Why: one lock for the state of all racks.
 fn table() -> &'static RwLock<Vec<Rack>> {
-    static T: OnceLock<RwLock<Vec<Rack>>> = OnceLock::new();
-    T.get_or_init(|| {
+    static TABLE: OnceLock<RwLock<Vec<Rack>>> = OnceLock::new();
+    TABLE.get_or_init(|| {
         RwLock::new(
             super::plan::racks()
                 .into_iter()
-                .map(|name| Rack { name, port: None, pid: None, started: None, restarts: 0, last_exit: None, plugins: Vec::new(), services: Vec::new(), version: String::new(), binary: 0, rolling: false })
+                .map(|name| Rack { name, port: None, process_id: None, started: None, restarts: 0, last_exit: None, plugins: Vec::new(), services: Vec::new(), version: String::new(), binary: 0, rolling: false })
                 .collect(),
         )
     })
@@ -54,46 +54,46 @@ fn table() -> &'static RwLock<Vec<Rack>> {
 
 /// Gives a copy of the table. Why: readers must not hold the lock while they forward.
 pub fn all() -> Vec<Rack> {
-    table().read().unwrap_or_else(|e| e.into_inner()).clone()
+    table().read().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
 }
 
-/// Changes the entry of `rack` with `f`. Why: supervisor.rs records start, ready and exit.
-pub fn update(rack: &str, f: impl FnOnce(&mut Rack)) {
-    if let Some(r) = table().write().unwrap_or_else(|e| e.into_inner()).iter_mut().find(|r| r.name == rack) {
-        f(r);
+/// Changes the entry of `rack` with `change`. Why: supervisor.rs records start, ready and exit.
+pub fn update(rack: &str, change: impl FnOnce(&mut Rack)) {
+    if let Some(entry) = table().write().unwrap_or_else(|poisoned| poisoned.into_inner()).iter_mut().find(|entry| entry.name == rack) {
+        change(entry);
     }
-    learned().lock().unwrap_or_else(|e| e.into_inner()).clear();
+    learned().lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clear();
 }
 
 /// Gives the private address of `rack`, when it runs. Why: forward.rs sends to it.
-pub fn addr(rack: &str) -> Option<SocketAddr> {
-    let port = table().read().unwrap_or_else(|e| e.into_inner()).iter().find(|r| r.name == rack)?.port?;
+pub fn address(rack: &str) -> Option<SocketAddr> {
+    let port = table().read().unwrap_or_else(|poisoned| poisoned.into_inner()).iter().find(|entry| entry.name == rack)?.port?;
     Some(SocketAddr::from(([127, 0, 0, 1], port)))
 }
 
-/// Gives the rack that provides the service `svc` ("patchbay" …), else the first rack. Why: the meter stream and the
-/// stand-in services of the racks go to it.
-pub fn service_owner(svc: &str) -> &'static str {
-    if svc == "tally" {
+/// Gives the rack that provides the service `service` ("patchbay" …), else the first rack. Why: the meter stream and
+/// the stand-in services of the racks go to it.
+pub fn service_owner(service: &str) -> &'static str {
+    if service == "tally" {
         return super::plan::TALLY;
     }
-    let t = table().read().unwrap_or_else(|e| e.into_inner());
-    t.iter().find(|r| r.services.iter().any(|s| s == svc)).or(t.first()).map(|r| r.name).unwrap_or("engine")
+    let racks = table().read().unwrap_or_else(|poisoned| poisoned.into_inner());
+    racks.iter().find(|entry| entry.services.iter().any(|provided| provided == service)).or(racks.first()).map(|entry| entry.name).unwrap_or("engine")
 }
 
-/// Gives the score of endpoint `ep` for `path`: exact > longest prefix; 0 = no match. Why: `ranked` sorts by it, and
-/// a stand-in plugin (remote.rs) claims a path with it.
-pub fn score(ep: &str, path: &str) -> usize {
-    let ep = ep.split('#').next().unwrap_or(ep);
-    if ep.is_empty() || ep.contains("..") {
+/// Gives the score of endpoint `endpoint` for `path`: exact > longest prefix; 0 = no match. Why: `ranked` sorts by
+/// it, and a stand-in plugin (remote.rs) claims a path with it.
+pub fn score(endpoint: &str, path: &str) -> usize {
+    let endpoint = endpoint.split('#').next().unwrap_or(endpoint);
+    if endpoint.is_empty() || endpoint.contains("..") {
         return 0;
     }
-    if ep == path {
-        return 100_000 + ep.len();
+    if endpoint == path {
+        return 100_000 + endpoint.len();
     }
-    let prefix = ep.ends_with('/') && path.starts_with(ep) || path.strip_prefix(ep).is_some_and(|r| r.starts_with('/'));
+    let prefix = endpoint.ends_with('/') && path.starts_with(endpoint) || path.strip_prefix(endpoint).is_some_and(|rest| rest.starts_with('/'));
     if prefix {
-        ep.len()
+        endpoint.len()
     } else {
         0
     }
@@ -102,55 +102,55 @@ pub fn score(ep: &str, path: &str) -> usize {
 /// Gives the racks that claim `path`, the best first: the best score of their endpoints, then a plugin whose name is
 /// in the path (`router` for /api/router), then the plan order. Why: forward.rs asks them in this order.
 pub fn ranked(path: &str) -> Vec<&'static str> {
-    let t = table().read().unwrap_or_else(|e| e.into_inner());
-    let mut v: Vec<(usize, bool, usize, &'static str)> = t
+    let racks = table().read().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut claims: Vec<(usize, bool, usize, &'static str)> = racks
         .iter()
         .enumerate()
-        .filter_map(|(i, r)| {
+        .filter_map(|(plan_position, entry)| {
             let mut best = (0usize, false);
-            for (name, eps) in &r.plugins {
-                for ep in eps {
-                    let s = score(&ep.path, path);
-                    let named = s > 0 && path.contains(name.as_str());
-                    if (s, named) > best {
-                        best = (s, named);
+            for (name, endpoints) in &entry.plugins {
+                for endpoint in endpoints {
+                    let endpoint_score = score(&endpoint.path, path);
+                    let named = endpoint_score > 0 && path.contains(name.as_str());
+                    if (endpoint_score, named) > best {
+                        best = (endpoint_score, named);
                     }
                 }
             }
-            (best.0 > 0).then_some((best.0, best.1, i, r.name))
+            (best.0 > 0).then_some((best.0, best.1, plan_position, entry.name))
         })
         .collect();
-    v.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)).then(a.2.cmp(&b.2)));
-    v.into_iter().map(|x| x.3).collect()
+    claims.sort_by(|first, second| second.0.cmp(&first.0).then(second.1.cmp(&first.1)).then(first.2.cmp(&second.2)));
+    claims.into_iter().map(|claim| claim.3).collect()
 }
 
 /// The routes that a rack answered though no catalogue names them (path → rack, or None: no rack owns it).
 /// Why: the next request for the path goes to its rack at once. It is cleared when a rack starts or stops.
 fn learned() -> &'static Mutex<HashMap<String, Option<&'static str>>> {
-    static L: OnceLock<Mutex<HashMap<String, Option<&'static str>>>> = OnceLock::new();
-    L.get_or_init(Default::default)
+    static LEARNED: OnceLock<Mutex<HashMap<String, Option<&'static str>>>> = OnceLock::new();
+    LEARNED.get_or_init(Default::default)
 }
 
 /// Gives what was learned for `path`: Some(Some(rack)), Some(None) = no rack, None = not asked yet. Why: forward.rs.
 pub fn learned_owner(path: &str) -> Option<Option<&'static str>> {
-    learned().lock().unwrap_or_else(|e| e.into_inner()).get(path).copied()
+    learned().lock().unwrap_or_else(|poisoned| poisoned.into_inner()).get(path).copied()
 }
 
-/// Keeps the owner of `path` (max. 4096 paths, then it starts again). Why: see `learned`.
+/// Keeps the owner of `path` (at most 4096 paths, then it starts again). Why: see `learned`.
 pub fn learn(path: &str, rack: Option<&'static str>) {
-    let mut l = learned().lock().unwrap_or_else(|e| e.into_inner());
-    if l.len() > 4096 {
-        l.clear();
+    let mut owners = learned().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if owners.len() > 4096 {
+        owners.clear();
     }
-    l.insert(path.to_string(), rack);
+    owners.insert(path.to_string(), rack);
 }
 
-/// Gives the table as JSON for the racks (GET /__rack/table): the master and each rack with its plugins and their
+/// Gives the table as JSON (JavaScript Object Notation) for the racks (GET /__rack/table): the master and each rack with its plugins and their
 /// endpoints. Why: the master rack makes its stand-in plugins from it (remote.rs).
 pub fn json() -> serde_json::Value {
     let racks: Vec<serde_json::Value> = all()
         .iter()
-        .map(|r| serde_json::json!({"name": r.name, "up": r.port.is_some(), "plugins": r.plugins.iter().map(|(n, e)| serde_json::json!({"name": n, "endpoints": e.iter().map(|x| serde_json::json!({"path": x.path, "get": x.get, "post": x.post})).collect::<Vec<_>>()})).collect::<Vec<_>>(), "services": r.services}))
+        .map(|entry| serde_json::json!({"name": entry.name, "up": entry.port.is_some(), "plugins": entry.plugins.iter().map(|(name, endpoints)| serde_json::json!({"name": name, "endpoints": endpoints.iter().map(|endpoint| serde_json::json!({"path": endpoint.path, "get": endpoint.get, "post": endpoint.post})).collect::<Vec<_>>()})).collect::<Vec<_>>(), "services": entry.services}))
         .collect();
     serde_json::json!({"master": super::plan::MASTER, "racks": racks})
 }
