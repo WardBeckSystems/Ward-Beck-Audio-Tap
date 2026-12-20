@@ -16,36 +16,36 @@ mod racks;
 
 /// Answers GET /api/graph: every flow that the TAP holds (its own, the test point, the receivers), with its live
 /// level and its hop, the edges between the flows, and the faults folded to their roots (faults.rs). The hop is what
-/// feeds the flow and what occurs on the way (the same hops that the transmitters write in their SDP). An input from
-/// outside the TAP is a node of its own (`origin:<words>`). There are no min/max bins: one read of the rings, peak and
-/// RMS of each channel only.
+/// feeds the flow and what occurs on the way (the same hops that the transmitters write in their SDP (Session Description Protocol)). An input from
+/// outside the TAP is a node of its own (`origin:<words>`). There are no minimum / maximum bins: one read of the rings,
+/// peak and RMS (root mean square) of each channel only.
 ///
 /// With `islands=1` it gives only the islands and the unrooted flows (`islands`).
 ///
 /// With one process per rack, the flows of the other processes come from the shared memory (graph/racks.rs), so
 /// the map has the same nodes as in one process.
 ///
-/// Why: XTM #25 (the map, then the islands and the fault folding), XTM #107 (racks mode).
+/// Why: XTM (Ward-Beck XTM console) #25 (the map, then the islands and the fault folding), XTM #107 (racks mode).
 pub(crate) fn graph(query: &str) -> RouteResult {
-    // full= with no flow named: no min/max bins, only heads and meters.
-    let rep = rings_value("bins=60&full=")?;
-    let mut flows = rep["flows"].as_array().cloned().unwrap_or_default();
+    // full= with no flow named: no minimum / maximum bins, only heads and meters.
+    let rings_reply = rings_value("bins=60&full=")?;
+    let mut flows = rings_reply["flows"].as_array().cloned().unwrap_or_default();
     let others = racks::other_flows(&flows);
     flows.extend(others.flows);
     // The hops of the other processes' flows came with them (asked once, with a deadline); the others are this
     // process's own.
     let lookup = |id: &str| match others.hops.get(id) {
-        Some(h) => h.clone(),
+        Some(other_hop) => other_hop.clone(),
         None => wbs_plugin::path::hop(id),
     };
-    let (mut nodes, edges, n_flows, n_origins) = build(&flows, &lookup);
+    let (mut nodes, edges, flow_count, origin_count) = build(&flows, &lookup);
     idle_by_inputs(&mut nodes, &edges);
-    if query.split('&').any(|kv| kv == "islands=1" || kv == "islands=true") {
+    if query.split('&').any(|pair| pair == "islands=1" || pair == "islands=true") {
         return Ok(json_reply(&islands(&nodes, &edges)));
     }
-    let prev = crate::faults::previous_write_sequences(&nodes);
-    let faults = crate::faults::fold(&mut nodes, &edges, &prev);
-    Ok(json_reply(&json!({"nodes": nodes, "edges": edges, "flows": n_flows, "origins": n_origins, "faults": faults})))
+    let previous = crate::faults::previous_write_sequences(&nodes);
+    let faults = crate::faults::fold(&mut nodes, &edges, &previous);
+    Ok(json_reply(&json!({"nodes": nodes, "edges": edges, "flows": flow_count, "origins": origin_count, "faults": faults})))
 }
 
 /// Makes the nodes and the edges of the map from the flows of the rings reply. `lookup` gives the hop of a flow.
@@ -57,41 +57,41 @@ pub(crate) fn build(flows: &[Value], lookup: &dyn Fn(&str) -> Option<Hop>) -> (V
     let mut edges = Vec::new();
     let mut origins: Vec<String> = Vec::new();
     let mut ids: Vec<String> = Vec::new();
-    for f in flows {
-        let Some(id) = f["flow_id"].as_str() else { continue };
-        if ids.iter().any(|x| x == id) {
+    for flow in flows {
+        let Some(id) = flow["flow_id"].as_str() else { continue };
+        if ids.iter().any(|seen_id| seen_id == id) {
             continue;
         }
         ids.push(id.to_string());
-        let chans = f["channels"].as_array().cloned().unwrap_or_default();
-        let peak = chans.iter().filter_map(|c| c["peak_db"].as_f64()).fold(-120.0f64, f64::max);
-        let rms = chans.iter().filter_map(|c| c["rms_db"].as_f64()).fold(-120.0f64, f64::max);
+        let channels = flow["channels"].as_array().cloned().unwrap_or_default();
+        let peak = channels.iter().filter_map(|channel| channel["peak_db"].as_f64()).fold(-120.0f64, f64::max);
+        let rms = channels.iter().filter_map(|channel| channel["rms_db"].as_f64()).fold(-120.0f64, f64::max);
         let hop = lookup(id);
         let (inputs, steps) = match &hop {
-            Some(h) => (
-                h.inputs
+            Some(found_hop) => (
+                found_hop.inputs
                     .iter()
-                    .map(|i| match i {
-                        Input::Flow(x) => json!({"flow": x}),
-                        Input::Origin(o) => json!({"origin": o}),
+                    .map(|input| match input {
+                        Input::Flow(seen_id) => json!({"flow": seen_id}),
+                        Input::Origin(origin) => json!({"origin": origin}),
                     })
                     .collect::<Vec<_>>(),
-                h.steps
+                found_hop.steps
                     .iter()
-                    .map(|st| json!({"what": wbs_plugin::path::text_of(st), "control": wbs_plugin::path::control_of(st)}))
+                    .map(|step| json!({"what": wbs_plugin::path::text_of(step), "control": wbs_plugin::path::control_of(step)}))
                     .collect::<Vec<_>>(),
             ),
             None => (Vec::new(), Vec::new()),
         };
-        if let Some(h) = &hop {
-            for i in &h.inputs {
-                let from = match i {
-                    Input::Flow(x) => x.clone(),
-                    Input::Origin(o) => {
-                        if !origins.contains(o) {
-                            origins.push(o.clone());
+        if let Some(found_hop) = &hop {
+            for input in &found_hop.inputs {
+                let from = match input {
+                    Input::Flow(seen_id) => seen_id.clone(),
+                    Input::Origin(origin) => {
+                        if !origins.contains(origin) {
+                            origins.push(origin.clone());
                         }
-                        format!("origin:{o}")
+                        format!("origin:{origin}")
                     }
                 };
                 edges.push(json!({"from": from, "to": id}));
@@ -99,22 +99,22 @@ pub(crate) fn build(flows: &[Value], lookup: &dyn Fn(&str) -> Option<Hop>) -> (V
         }
         let mut node = json!({
             "id": id,
-            "label": f["label"],
-            "kind": f.get("kind").cloned().unwrap_or(json!("flow")),
-            "channel_count": f["channel_count"],
+            "label": flow["label"],
+            "kind": flow.get("kind").cloned().unwrap_or(json!("flow")),
+            "channel_count": flow["channel_count"],
             "peak_db": peak,
             "rms_db": rms,
-            "write_seq": f["write_seq"],
+            "write_seq": flow["write_seq"],
             "inputs": inputs,
             "steps": steps,
         });
-        if hop.as_ref().is_some_and(|h| h.idle) {
+        if hop.as_ref().is_some_and(|found_hop| found_hop.idle) {
             node["idle"] = json!(true);
         }
         nodes.push(node);
     }
-    for o in &origins {
-        nodes.push(json!({"id": format!("origin:{o}"), "label": o, "kind": "origin"}));
+    for origin in &origins {
+        nodes.push(json!({"id": format!("origin:{origin}"), "label": origin, "kind": "origin"}));
     }
     (nodes, edges, ids.len(), origins.len())
 }
@@ -129,28 +129,28 @@ pub(crate) fn build(flows: &[Value], lookup: &dyn Fn(&str) -> Option<Hop>) -> (V
 /// Why: XTM #25: every flow that is not idle must have a path back to an origin. The lists tell which hops are still
 /// missing.
 pub(crate) fn islands(nodes: &[Value], edges: &[Value]) -> Value {
-    let linked: std::collections::HashSet<&str> = edges.iter().flat_map(|e| [e["from"].as_str(), e["to"].as_str()]).flatten().collect();
+    let linked: std::collections::HashSet<&str> = edges.iter().flat_map(|edge| [edge["from"].as_str(), edge["to"].as_str()]).flatten().collect();
     let rooted = rooted(nodes, edges);
     let mut idle = 0;
-    let (mut isl, mut unrooted) = (Vec::new(), Vec::new());
-    for (i, n) in nodes.iter().enumerate() {
-        let Some(id) = n["id"].as_str() else { continue };
-        if n["kind"] == "origin" {
+    let (mut island_ids, mut unrooted) = (Vec::new(), Vec::new());
+    for (node_index, node) in nodes.iter().enumerate() {
+        let Some(id) = node["id"].as_str() else { continue };
+        if node["kind"] == "origin" {
             continue;
         }
-        if n["idle"].as_bool().unwrap_or(false) {
+        if node["idle"].as_bool().unwrap_or(false) {
             idle += usize::from(!linked.contains(id));
             continue;
         }
         if !linked.contains(id) {
-            isl.push(id);
-        } else if !rooted[i] {
+            island_ids.push(id);
+        } else if !rooted[node_index] {
             unrooted.push(id);
         }
     }
-    let (groups, unrooted_groups) = (grouped(&isl), grouped(&unrooted));
+    let (groups, unrooted_groups) = (grouped(&island_ids), grouped(&unrooted));
     json!({
-        "islands": isl.len(),
+        "islands": island_ids.len(),
         "idle": idle,
         "groups": groups,
         "unrooted": unrooted.len(),
@@ -163,46 +163,46 @@ pub(crate) fn islands(nodes: &[Value], edges: &[Value]) -> Value {
 fn grouped(ids: &[&str]) -> Vec<Value> {
     let mut groups: Vec<(String, Vec<&str>)> = Vec::new();
     for id in ids {
-        let prefix = id.trim_end_matches(|c: char| c.is_ascii_digit()).trim_end_matches(['-', '_']).to_string();
-        match groups.iter_mut().find(|(p, _)| *p == prefix) {
-            Some((_, v)) => v.push(id),
+        let prefix = id.trim_end_matches(|character: char| character.is_ascii_digit()).trim_end_matches(['-', '_']).to_string();
+        match groups.iter_mut().find(|(group_prefix, _)| *group_prefix == prefix) {
+            Some((_, group_ids)) => group_ids.push(id),
             None => groups.push((prefix, vec![id])),
         }
     }
-    groups.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(a.0.cmp(&b.0)));
-    groups.iter().map(|(p, v)| json!({"prefix": p, "count": v.len(), "ids": v})).collect()
+    groups.sort_by(|first, second| second.1.len().cmp(&first.1.len()).then(first.0.cmp(&second.0)));
+    groups.iter().map(|(group_prefix, group_ids)| json!({"prefix": group_prefix, "count": group_ids.len(), "ids": group_ids})).collect()
 }
 
 /// Gives the inputs (ids) of each node, in the order of `nodes`, and the index of each id.
 /// Why: `rooted` and `idle_by_inputs` walk the edges up.
-fn ups<'a>(nodes: &'a [Value], edges: &'a [Value]) -> (Vec<Vec<&'a str>>, std::collections::HashMap<&'a str, usize>) {
-    let at: std::collections::HashMap<&str, usize> = nodes.iter().enumerate().filter_map(|(i, n)| Some((n["id"].as_str()?, i))).collect();
-    let mut ups = vec![Vec::new(); nodes.len()];
-    for e in edges {
-        if let (Some(f), Some(&t)) = (e["from"].as_str(), e["to"].as_str().and_then(|t| at.get(t))) {
-            ups[t].push(f);
+fn inputs_of_each<'a>(nodes: &'a [Value], edges: &'a [Value]) -> (Vec<Vec<&'a str>>, std::collections::HashMap<&'a str, usize>) {
+    let at: std::collections::HashMap<&str, usize> = nodes.iter().enumerate().filter_map(|(node_index, node)| Some((node["id"].as_str()?, node_index))).collect();
+    let mut inputs = vec![Vec::new(); nodes.len()];
+    for edge in edges {
+        if let (Some(from), Some(&to_index)) = (edge["from"].as_str(), edge["to"].as_str().and_then(|to_index| at.get(to_index))) {
+            inputs[to_index].push(from);
         }
     }
-    (ups, at)
+    (inputs, at)
 }
 
 /// Tells, for each node, if a path up its inputs reaches an origin node.
 /// Why: `islands` lists the flows that do not (unrooted).
 fn rooted(nodes: &[Value], edges: &[Value]) -> Vec<bool> {
-    let (ups, at) = ups(nodes, edges);
-    let mut r: Vec<bool> = nodes.iter().map(|n| n["kind"] == "origin").collect();
+    let (inputs, at) = inputs_of_each(nodes, edges);
+    let mut rooted_flags: Vec<bool> = nodes.iter().map(|node| node["kind"] == "origin").collect();
     // Grow the rooted set until it stops: a node is rooted when one of its inputs is rooted. Each pass adds at least
     // one node or ends, so the loop is bounded by the number of nodes (and safe with loops in the graph).
     loop {
         let mut grew = false;
-        for i in 0..nodes.len() {
-            if !r[i] && ups[i].iter().any(|f| at.get(f).is_some_and(|&j| r[j])) {
-                r[i] = true;
+        for node_index in 0..nodes.len() {
+            if !rooted_flags[node_index] && inputs[node_index].iter().any(|input_id| at.get(input_id).is_some_and(|&input_index| rooted_flags[input_index])) {
+                rooted_flags[node_index] = true;
                 grew = true;
             }
         }
         if !grew {
-            return r;
+            return rooted_flags;
         }
     }
 }
@@ -214,17 +214,17 @@ fn rooted(nodes: &[Value], edges: &[Value]) -> Vec<bool> {
 /// carries nothing by design too. It is neither a gap in the map nor a fault.
 pub(crate) fn idle_by_inputs(nodes: &mut [Value], edges: &[Value]) {
     let rooted = rooted(nodes, edges);
-    let (ups, at) = ups(nodes, edges);
-    let ups: Vec<Vec<Option<usize>>> = ups.iter().map(|u| u.iter().map(|f| at.get(f).copied()).collect()).collect();
-    let mut idle: Vec<bool> = nodes.iter().map(|n| n["idle"].as_bool().unwrap_or(false)).collect();
+    let (inputs, at) = inputs_of_each(nodes, edges);
+    let inputs: Vec<Vec<Option<usize>>> = inputs.iter().map(|node_inputs| node_inputs.iter().map(|input_id| at.get(input_id).copied()).collect()).collect();
+    let mut idle: Vec<bool> = nodes.iter().map(|node| node["idle"].as_bool().unwrap_or(false)).collect();
     let mut by_inputs = vec![false; nodes.len()];
     loop {
         let mut grew = false;
-        for i in 0..nodes.len() {
+        for node_index in 0..nodes.len() {
             // An input that is not on the map (None) is a gone flow: a fault, not idle.
-            if !idle[i] && !rooted[i] && !ups[i].is_empty() && ups[i].iter().all(|j| j.is_some_and(|j| idle[j])) {
-                idle[i] = true;
-                by_inputs[i] = true;
+            if !idle[node_index] && !rooted[node_index] && !inputs[node_index].is_empty() && inputs[node_index].iter().all(|input_index| input_index.is_some_and(|input_index| idle[input_index])) {
+                idle[node_index] = true;
+                by_inputs[node_index] = true;
                 grew = true;
             }
         }
@@ -232,9 +232,9 @@ pub(crate) fn idle_by_inputs(nodes: &mut [Value], edges: &[Value]) {
             break;
         }
     }
-    for (_, n) in nodes.iter_mut().enumerate().filter(|(i, _)| by_inputs[*i]) {
-        n["idle"] = json!(true);
-        n["idle_by"] = json!("inputs");
+    for (_, node) in nodes.iter_mut().enumerate().filter(|(node_index, _)| by_inputs[*node_index]) {
+        node["idle"] = json!(true);
+        node["idle_by"] = json!("inputs");
     }
 }
 
@@ -242,7 +242,7 @@ pub(crate) fn idle_by_inputs(nodes: &mut [Value], edges: &[Value]) {
 ///
 /// Why: a stopped generator writes nothing by design. The map marks its flow idle, not stalled.
 fn generator_off(flow: &str) -> bool {
-    crate::spitters::devices().into_iter().chain(crate::batch::devices()).chain([crate::arpeggio::device()]).chain(crate::shepard::devices()).any(|d| !d.on && d.writes.iter().any(|w| w == flow))
+    crate::spitters::devices().into_iter().chain(crate::batch::devices()).chain([crate::arpeggio::device()]).chain(crate::shepard::devices()).any(|device| !device.on && device.writes.iter().any(|written| written == flow))
 }
 
 /// Gives the signal path of the engine's own flows (wbs_plugin::path): the edge bridge into the master, and every
@@ -254,35 +254,35 @@ pub(crate) fn hop(flow: &str) -> Option<Hop> {
     hop_of(engine(), flow)
 }
 
-/// Gives the hop of `flow` from the state of engine `e` (`hop` with the engine of the process).
+/// Gives the hop of `flow` from the state of engine `media_engine` (`hop` with the engine of the process).
 /// Why: a test drives an engine of its own (its source) and reads the path that follows it (host/tests/sdp_paths.rs).
-fn hop_of(e: &crate::MxlEngine, flow: &str) -> Option<Hop> {
-    let gen = |name: &str, what: String| {
-        let h = Hop::new().origin(format!("generator: {name}")).step(format!("Generated on the MXL clock (PTP / TAI): {what}"));
-        Some(if generator_off(flow) { h.idle() } else { h })
+fn hop_of(media_engine: &crate::MxlEngine, flow: &str) -> Option<Hop> {
+    let generated = |name: &str, what: String| {
+        let generated_hop = Hop::new().origin(format!("generator: {name}")).step(format!("Generated on the MXL clock (PTP / TAI): {what}"));
+        Some(if generator_off(flow) { generated_hop.idle() } else { generated_hop })
     };
     match flow {
         "wbs-flow-master-stereo" => {
-            let src = e.active_source();
-            let ch = if crate::source_channels(&src) == 6 { "5.1 whole (L R C LFE Ls Rs)" } else { "stereo, onto L / R" };
-            Some(Hop::new().origin(format!("PipeWire source {src}")).step(format!("Edge bridge (parec): captured 48 kHz 16-bit, {ch}, into the Master Bus")))
+            let source = media_engine.active_source();
+            let channel_words = if crate::source_channels(&source) == 6 { "5.1 whole (L R C LFE Ls Rs)" } else { "stereo, onto L / R" };
+            Some(Hop::new().origin(format!("PipeWire source {source}")).step(format!("Edge bridge (parec): captured 48 kHz 16-bit, {channel_words}, into the Master Bus")))
         }
-        "wbs-flow-ref-tone" => gen("POD-33 REF 1", "POD-33 REF 1: its own tone as set on its panel (default 1 kHz at -18 dBFS), L on L C Ls, R on R LFE Rs".into()),
-        "wbs-flow-ref-tone-2" | "wbs-flow-ref-tone-3" | "wbs-flow-ref-tone-4" => gen(&format!("POD-33 REF {}", &flow[flow.len() - 1..]), format!("POD-33 REF {}: its own tone as set on its panel (default 1 kHz at -18 dBFS), L on L C Ls, R on R LFE Rs", &flow[flow.len() - 1..])),
-        "wbs-flow-ref-tone-low" => gen("POD-33 low tone", format!("POD-33 tone, {} Hz sine at -18 dBFS, the same on all six channels", crate::low_tone_hertz())),
-        "wbs-flow-bit-spitter" => gen("M452S Bit Spitter", "M452S Bit Spitter walking ones: one bit a second, a 1 kHz square at that bit's weight (-6 ... -60 dBFS), all six channels".into()),
-        "wbs-flow-8ch-id" => gen("8-Channel ID", "8-Channel ID: channel n at n x 100 Hz, -18 dBFS".into()),
-        "wbs-flow-8ch-diagonal" => gen("8-Channel Diagonal", "8-Channel Diagonal: 1 kHz, -38 ... -3 dBFS rising across channels 1-8, mirrored every 2 s".into()),
-        f if crate::shepard::what(f).is_some() => crate::shepard::what(f).and_then(|(name, what)| gen(name, what.into())),
-        f if f.starts_with("wbs-flow-batch-") && crate::batch::describe(f).is_none() => {
-            gen("M452F Bit Spitter batch", "M452F Bit Spitter batch bank, each pair its own source and tone at -20 dBFS (sent once the batch is switched on)".into())
+        "wbs-flow-ref-tone" => generated("POD-33 REF 1", "POD-33 REF 1: its own tone as set on its panel (default 1 kHz at -18 dBFS), L on L C Ls, R on R LFE Rs".into()),
+        "wbs-flow-ref-tone-2" | "wbs-flow-ref-tone-3" | "wbs-flow-ref-tone-4" => generated(&format!("POD-33 REF {}", &flow[flow.len() - 1..]), format!("POD-33 REF {}: its own tone as set on its panel (default 1 kHz at -18 dBFS), L on L C Ls, R on R LFE Rs", &flow[flow.len() - 1..])),
+        "wbs-flow-ref-tone-low" => generated("POD-33 low tone", format!("POD-33 tone, {} Hz sine at -18 dBFS, the same on all six channels", crate::low_tone_hertz())),
+        "wbs-flow-bit-spitter" => generated("M452S Bit Spitter", "M452S Bit Spitter walking ones: one bit a second, a 1 kHz square at that bit's weight (-6 ... -60 dBFS), all six channels".into()),
+        "wbs-flow-8ch-id" => generated("8-Channel ID", "8-Channel ID: channel n at n x 100 Hz, -18 dBFS".into()),
+        "wbs-flow-8ch-diagonal" => generated("8-Channel Diagonal", "8-Channel Diagonal: 1 kHz, -38 ... -3 dBFS rising across channels 1-8, mirrored every 2 s".into()),
+        other_flow if crate::shepard::what(other_flow).is_some() => crate::shepard::what(other_flow).and_then(|(name, what)| generated(name, what.into())),
+        other_flow if other_flow.starts_with("wbs-flow-batch-") && crate::batch::describe(other_flow).is_none() => {
+            generated("M452F Bit Spitter batch", "M452F Bit Spitter batch bank, each pair its own source and tone at -20 dBFS (sent once the batch is switched on)".into())
         }
         _ => {
-            let d = crate::spitters::describe(flow).or_else(|| crate::batch::describe(flow)).or_else(|| crate::arpeggio::describe(flow))?;
-            let fault = if d.fault.is_empty() { String::new() } else { format!(", line fault {}", d.fault) };
+            let description = crate::spitters::describe(flow).or_else(|| crate::batch::describe(flow)).or_else(|| crate::arpeggio::describe(flow))?;
+            let fault = if description.fault.is_empty() { String::new() } else { format!(", line fault {}", description.fault) };
             // The source names the generator; the arpeggio's source also tells its tempo and song, which change.
-            let name = d.source.split_once(" BPM").and_then(|(s, _)| s.rsplit_once(", ")).map_or(d.source.as_str(), |(n, _)| n);
-            gen(name, format!("{}{fault}", d.source))
+            let name = description.source.split_once(" BPM").and_then(|(before, _)| before.rsplit_once(", ")).map_or(description.source.as_str(), |(generator_name, _)| generator_name);
+            generated(name, format!("{}{fault}", description.source))
         }
     }
 }
@@ -298,26 +298,26 @@ mod tests {
 
     /// The path of the Master Bus follows its source (the SDP contract, host/tests/sdp_paths.rs): the PipeWire source
     /// set on the engine is the origin of wbs-flow-master-stereo, and another source set changes the hop. An engine
-    /// of its own in a scratch folder (no bridge runs, the live flows are not touched). Why: the SDP and NMOS print
-    /// this path.
+    /// of its own in a scratch folder (no bridge runs, the live flows are not touched). Why: the SDP and NMOS (Networked Media Open Specifications)
+    /// print this path.
     #[test]
     fn the_path_follows_its_source() {
         use wbs_plugin::path::Input;
-        let e = crate::MxlEngine::with_base("domain-path-test", &crate::tests::scratch("path-follows"));
+        let test_engine = crate::MxlEngine::with_base("domain-path-test", &crate::tests::scratch("path-follows"));
         let master = "wbs-flow-master-stereo";
-        e.set_source("wbs_test_a.monitor");
-        let a = hop_of(&e, master).expect("the engine makes the Master Bus");
-        assert_eq!(a.inputs, vec![Input::Origin("PipeWire source wbs_test_a.monitor".into())]);
-        assert!(a.steps[0].starts_with("Edge bridge (parec)"), "{a:?}");
+        test_engine.set_source("wbs_test_a.monitor");
+        let first_hop = hop_of(&test_engine, master).expect("the engine makes the Master Bus");
+        assert_eq!(first_hop.inputs, vec![Input::Origin("PipeWire source wbs_test_a.monitor".into())]);
+        assert!(first_hop.steps[0].starts_with("Edge bridge (parec)"), "{first_hop:?}");
 
-        e.set_source("wbs_test_b.monitor");
-        let b = hop_of(&e, master).unwrap();
-        assert_eq!(b.inputs, vec![Input::Origin("PipeWire source wbs_test_b.monitor".into())]);
-        assert_ne!(b, a, "the hop must change when the source changes");
+        test_engine.set_source("wbs_test_b.monitor");
+        let second_hop = hop_of(&test_engine, master).unwrap();
+        assert_eq!(second_hop.inputs, vec![Input::Origin("PipeWire source wbs_test_b.monitor".into())]);
+        assert_ne!(second_hop, first_hop, "the hop must change when the source changes");
 
-        e.set_source("wbs_test_a.monitor");
-        assert_eq!(hop_of(&e, master), Some(a), "the source set back gives the path back");
-        assert!(hop_of(&e, "wbs-not-the-engines").is_none());
+        test_engine.set_source("wbs_test_a.monitor");
+        assert_eq!(hop_of(&test_engine, master), Some(first_hop), "the source set back gives the path back");
+        assert!(hop_of(&test_engine, "wbs-not-the-engines").is_none());
     }
 
     /// The ratchet of XTM #25: each generator flow of the engine has an origin, so none is an island.
@@ -335,29 +335,29 @@ mod tests {
             "wbs-flow-shepard-up",
             "wbs-flow-shepard-down",
         ];
-        let flows: Vec<Value> = ids.iter().map(|i| flow(i)).collect();
-        let (nodes, edges, n, o) = build(&flows, &hop);
-        assert_eq!((n, o), (10, 10));
-        let isl = islands(&nodes, &edges);
-        assert_eq!(isl["islands"], 0, "{isl}");
+        let flows: Vec<Value> = ids.iter().map(|id| flow(id)).collect();
+        let (nodes, edges, flow_count, origin_count) = build(&flows, &hop);
+        assert_eq!((flow_count, origin_count), (10, 10));
+        let island_report = islands(&nodes, &edges);
+        assert_eq!(island_report["islands"], 0, "{island_report}");
         assert!(edges.contains(&json!({"from": "origin:generator: POD-33 REF 3", "to": "wbs-flow-ref-tone-3"})));
     }
 
     /// The islands come grouped by their id less its number, the biggest group first; an idle flow is not one.
     #[test]
     fn islands_are_grouped_and_idle_flows_left_out() {
-        let flows: Vec<Value> = ["wbs-a-zone-1", "wbs-a-zone-2", "wbs-b", "wbs-out-1", "wbs-fed"].iter().map(|i| flow(i)).collect();
-        let lookup = |f: &str| match f {
+        let flows: Vec<Value> = ["wbs-a-zone-1", "wbs-a-zone-2", "wbs-b", "wbs-out-1", "wbs-fed"].iter().map(|id| flow(id)).collect();
+        let lookup = |flow_id: &str| match flow_id {
             "wbs-out-1" => Some(Hop::new().idle()),
             "wbs-fed" => Some(Hop::new().origin("mic")),
             _ => None,
         };
         let (nodes, edges, _, _) = build(&flows, &lookup);
         assert_eq!(nodes[3]["idle"], true);
-        let isl = islands(&nodes, &edges);
-        assert_eq!((isl["islands"].as_u64(), isl["idle"].as_u64()), (Some(3), Some(1)));
-        assert_eq!(isl["groups"][0], json!({"prefix": "wbs-a-zone", "count": 2, "ids": ["wbs-a-zone-1", "wbs-a-zone-2"]}));
-        assert_eq!(isl["groups"][1]["prefix"], "wbs-b");
+        let island_report = islands(&nodes, &edges);
+        assert_eq!((island_report["islands"].as_u64(), island_report["idle"].as_u64()), (Some(3), Some(1)));
+        assert_eq!(island_report["groups"][0], json!({"prefix": "wbs-a-zone", "count": 2, "ids": ["wbs-a-zone-1", "wbs-a-zone-2"]}));
+        assert_eq!(island_report["groups"][1]["prefix"], "wbs-b");
     }
 
     /// A flow fed only by idle flows is idle by its inputs; a flow fed by a flow with no hop is unrooted; a flow with
@@ -365,8 +365,8 @@ mod tests {
     #[test]
     fn idle_spreads_down_and_unrooted_flows_are_listed() {
         let ids = ["wbs-mix", "wbs-zone-1", "wbs-zone-2", "wbs-raw", "wbs-chain", "wbs-tone", "wbs-bus", "wbs-gone-fed"];
-        let flows: Vec<Value> = ids.iter().map(|i| flow(i)).collect();
-        let lookup = |f: &str| match f {
+        let flows: Vec<Value> = ids.iter().map(|id| flow(id)).collect();
+        let lookup = |flow_id: &str| match flow_id {
             "wbs-mix" => Some(Hop::new().idle()),
             "wbs-zone-1" => Some(Hop::new().flow("wbs-mix")),
             "wbs-zone-2" => Some(Hop::new().flow("wbs-zone-1")),
@@ -378,14 +378,14 @@ mod tests {
         };
         let (mut nodes, edges, _, _) = build(&flows, &lookup);
         idle_by_inputs(&mut nodes, &edges);
-        let by_id = |id: &str| nodes.iter().find(|n| n["id"] == id).unwrap().clone();
+        let by_id = |id: &str| nodes.iter().find(|node| node["id"] == id).unwrap().clone();
         assert_eq!((by_id("wbs-zone-1")["idle_by"].as_str(), by_id("wbs-zone-2")["idle_by"].as_str()), (Some("inputs"), Some("inputs")));
         assert!(by_id("wbs-bus")["idle"].is_null(), "a path to an origin keeps it live");
         assert!(by_id("wbs-gone-fed")["idle"].is_null(), "a gone input is a fault, not idle");
-        let isl = islands(&nodes, &edges);
-        assert_eq!(isl["islands"], 0, "{isl}");
-        assert_eq!(isl["unrooted"], 3, "{isl}");
-        let unrooted: Vec<&str> = isl["unrooted_groups"].as_array().unwrap().iter().flat_map(|g| g["ids"].as_array().unwrap().iter().filter_map(|v| v.as_str())).collect();
+        let island_report = islands(&nodes, &edges);
+        assert_eq!(island_report["islands"], 0, "{island_report}");
+        assert_eq!(island_report["unrooted"], 3, "{island_report}");
+        let unrooted: Vec<&str> = island_report["unrooted_groups"].as_array().unwrap().iter().flat_map(|group| group["ids"].as_array().unwrap().iter().filter_map(|listed| listed.as_str())).collect();
         assert_eq!(unrooted, ["wbs-chain", "wbs-gone-fed", "wbs-raw"]);
     }
 }
