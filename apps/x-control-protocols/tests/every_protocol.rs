@@ -51,16 +51,15 @@ fn plug_every_video_plugin() -> Vec<(&'static str, Vec<&'static str>)> {
 /// The protocols, in the order of the report's columns.
 const PROTOCOLS: [&str; 7] = ["IS-12", "IS-07", "Ember+", "ST2138", "RPC", "OSC", "SNMP"];
 
-/// What one protocol carries of one plugin: the parameters found, each problem with a path, and (IS-07 only) the
-/// parameters that wait for a value.
+/// What one protocol carries of one plugin: the parameters found and each problem with a path.
+///
+/// IS-07 (NMOS-IS-07 parameters.rs) makes a tally of every parameter from the start (user, 2026-12-20): one whose device
+/// has not answered yet (a PTZ (Pan-Tilt-Zoom) camera slot with no camera, the replay server's camera 5 … 8, the
+/// monitor's channels with no link, a meter with nothing to measure) has the empty value of its type until it does.
 #[derive(Default)]
 struct Cell {
     found: usize,
     problems: Vec<String>,
-    /// IS-07 (NMOS-IS-07 params.rs) makes a tally of a parameter once it has a value: a reading of a device that is not
-    /// there yet (a PTZ (Pan-Tilt-Zoom) camera slot with no camera, the replay server's camera 5 … 8, the monitor's channels with no
-    /// link, a meter with nothing to measure) comes when the device answers. Not a problem; the report counts them.
-    waiting: usize,
 }
 
 /// Gives the IS-12 (NMOS device control) device of `plugin` as the IS-12 node builds it (NMOS-IS-12 server.rs
@@ -131,8 +130,8 @@ fn every_video_plugin_publishes_every_control_on_every_protocol() {
         by_plugin.insert(plugin, of_plugin);
     }
 
-    // IS-07: wait for the tally thread to publish each value (it runs each 100 milliseconds).
-    let wanted_tallies: BTreeSet<String> = by_plugin.values().flatten().filter(|entry| entry.param.kind != Kind::Action && !entry.value.is_null()).map(|entry| entry.param.path.clone()).collect();
+    // IS-07: wait for the tally thread to publish every parameter, with a value or not (it runs each 100 milliseconds).
+    let wanted_tallies: BTreeSet<String> = by_plugin.values().flatten().filter(|entry| entry.param.kind != Kind::Action).map(|entry| entry.param.path.clone()).collect();
     let started = Instant::now();
     let mut tallies: BTreeSet<String> = BTreeSet::new();
     while started.elapsed() < Duration::from_secs(5) {
@@ -173,7 +172,6 @@ fn every_video_plugin_publishes_every_control_on_every_protocol() {
         let is12 = is12_paths(&device);
         let ember_index = ember_modules.iter().position(|module| module.name == *plugin);
         let st2138 = st2138_devices.iter().find(|device| device.module.name == *plugin);
-        let mut waiting = 0;
         for entry in of_plugin {
             let parameter = &entry.param;
             let path = &parameter.path;
@@ -190,10 +188,8 @@ fn every_video_plugin_publishes_every_control_on_every_protocol() {
             // IS-12: a parameter object of the plugin's device.
             check("IS-12", is12.contains_key(path), "no IS-12 object");
 
-            // IS-07: each parameter with a value is a tally, a lamp for a boolean (an action is a key, no tally).
-            if !action && entry.value.is_null() {
-                waiting += 1;
-            } else if !action {
+            // IS-07: each parameter is a tally, a lamp for a boolean (an action is a key, no tally).
+            if !action {
                 check("IS-07", tallies.contains(path), "no IS-07 tally");
             }
 
@@ -204,7 +200,7 @@ fn every_video_plugin_publishes_every_control_on_every_protocol() {
             };
             let ember_ok = match &ember_element {
                 Some(element) if action => element.kind == wbs_ember::glow::Kind::Function,
-                Some(element) => element.access == Some(if parameter.set.is_some() { wbs_ember::glow::A_READ_WRITE } else { wbs_ember::glow::A_READ }),
+                Some(element) => element.access == Some(if parameter.set.is_some() { wbs_ember::glow::ACCESS_READ_WRITE } else { wbs_ember::glow::ACCESS_READ }),
                 None => false,
             };
             check("Ember+", ember_ok, if ember_element.is_some() { "wrong Ember+ access / kind" } else { "no Ember+ element" });
@@ -231,7 +227,6 @@ fn every_video_plugin_publishes_every_control_on_every_protocol() {
             // SNMP: its path in the IS-12 object table.
             check("SNMP", snmp_texts.contains(path), "no SNMP row");
         }
-        row.entry("IS-07").or_default().waiting = waiting;
     }
 
     // The report: one row for each plugin, the parameters each protocol carries of all it declares.
@@ -246,9 +241,8 @@ fn every_video_plugin_publishes_every_control_on_every_protocol() {
             let cell = row.get(protocol);
             let found = cell.map_or(0, |cell| cell.found);
             let problems = cell.map_or(0, |cell| cell.problems.len());
-            let waiting = cell.map_or(0, |cell| cell.waiting);
             let shown = if problems == 0 { format!("{found}") } else { format!("{found}/{}", found + problems) };
-            report += &format!("{:>9}", if waiting == 0 { shown } else { format!("{shown}+{waiting}") });
+            report += &format!("{shown:>9}");
         }
         report += "\n";
         for protocol in PROTOCOLS {
@@ -257,7 +251,7 @@ fn every_video_plugin_publishes_every_control_on_every_protocol() {
             }
         }
     }
-    eprintln!("{report}(n/m: n of m carried; +w: IS-07 tallies that wait for their device's first value)");
+    eprintln!("{report}(n/m: n of m carried)");
 
     // Each crate's README carries its "Control by a protocol" block, made from the same registry (WBS_WRITE_README=1
     // writes it: `WBS_WRITE_README=1 cargo test -p wbs-x-control-protocols`).
@@ -312,7 +306,7 @@ fn readme_block(plugins: &[&str], every_entry: &[Entry]) -> String {
     let mut block = format!("{README_START}\n## Control by a protocol\n\n");
     block += "Each line below is published by default, with no setting to turn on, on every control protocol of the Tap, with the \
 same path on each: NMOS IS-12 (port 9014: an object of the module's device), NMOS IS-07 (port 9013: each value a tally, each \
-bool a lamp; a value that comes from a device comes once the device answers), Ember+ (port 9000: under \
+bool a lamp; every parameter from the start, with the empty value of its type until its device answers), Ember+ (port 9000: under \
 `1.2.<module>.<oid>`, the same object ids as IS-12), SMPTE ST 2138 (port 9015, `/api/st2138`), RPC (port 9016: \
 `Get…`, `Set…`, `Fire…` for an action), OSC (port 9017: the address `/<path>`) and SNMP (port 161, read only: \
 `wbsIs12ObjectTable`).";
@@ -321,7 +315,7 @@ bool a lamp; a value that comes from a device comes once the device answers), Em
         let names: Vec<String> = [get, set].into_iter().flatten().map(|name| format!("`{name}`")).collect();
         block += &format!(" By RPC, `{}` is {}; by OSC, the address `{}`.", parameter.path, names.join(" and "), wbs_osc::tree::address(parameter));
     }
-    block += "\n\nA set (or an action) by a protocol needs that protocol's CONTROL on (off by default in each protocol module), \
+    block += "\n\nA set (or an action) by a protocol needs that protocol's CONTROL on (on by default in each protocol module; a saved off stays off), \
 and only the Full install profile opens the ports to the network (any other profile: 127.0.0.1 only).\n\n";
     block += &format!("Module (device name): {}.\n\n", plugins.iter().map(|plugin| format!("`{plugin}`")).collect::<Vec<_>>().join(", "));
     block += "| Path | Label | Kind | Read | Set | RPC |\n|---|---|---|---|---|---|\n";
