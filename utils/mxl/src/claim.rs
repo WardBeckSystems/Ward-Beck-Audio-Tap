@@ -24,21 +24,21 @@ use super::*;
 /// supervisor, or itself). Why: the process id alone can belong to another program later.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Writer {
-    pub pid: u32,
+    pub process_id: u32,
     start: u64,
     tap: u32,
 }
 
 /// Gives the start time of `pid`, or None when no such process runs (a zombie does not). Why: see `Writer`.
-fn start_of(pid: u32) -> Option<u64> {
-    let s = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+fn start_of(process_id: u32) -> Option<u64> {
+    let process_status_line = fs::read_to_string(format!("/proc/{process_id}/stat")).ok()?;
     // "<pid> (<name>) <state> <ppid> …": the name can hold any character, so count from its last ')'.
-    let mut f = s.rsplit_once(')')?.1.split_whitespace();
-    let state = f.next()?;
+    let mut fields = process_status_line.rsplit_once(')')?.1.split_whitespace();
+    let state = fields.next()?;
     if matches!(state, "Z" | "X") {
         return None;
     }
-    f.nth(18)?.parse().ok()
+    fields.nth(18)?.parse().ok()
 }
 
 impl Writer {
@@ -46,47 +46,47 @@ impl Writer {
     fn me() -> Option<Writer> {
         static ME: OnceLock<Option<Writer>> = OnceLock::new();
         *ME.get_or_init(|| {
-            let pid = std::process::id();
-            let tap = std::env::var("WBS_RACK_PARENT").ok().and_then(|p| p.trim().parse().ok()).unwrap_or(pid);
-            Some(Writer { pid, start: start_of(pid)?, tap })
+            let process_id = std::process::id();
+            let tap = std::env::var("WBS_RACK_PARENT").ok().and_then(|text| text.trim().parse().ok()).unwrap_or(process_id);
+            Some(Writer { process_id, start: start_of(process_id)?, tap })
         })
     }
 
     /// Reads the writer from a flow_def.json. Why: `owner` asks if it still runs.
-    fn of(def: &Value) -> Option<Writer> {
-        let n = |k: &str| def["writer"][k].as_u64();
-        Some(Writer { pid: n("pid")? as u32, start: n("start")?, tap: n("tap")? as u32 })
+    fn of(definition: &Value) -> Option<Writer> {
+        let number_of = |key: &str| definition["writer"][key].as_u64();
+        Some(Writer { process_id: number_of("pid")? as u32, start: number_of("start")?, tap: number_of("tap")? as u32 })
     }
 
     /// Tells if this process may not take the flow of `self`. Why: the rules of the file comment.
     fn bars(&self, me: &Writer) -> bool {
-        self.pid != me.pid && self.tap != me.tap && start_of(self.pid) == Some(self.start) && start_of(self.tap).is_some()
+        self.process_id != me.process_id && self.tap != me.tap && start_of(self.process_id) == Some(self.start) && start_of(self.tap).is_some()
     }
 }
 
 /// Puts this process into the flow definition `def` as the flow's writer. Why: another Tap reads it there.
-pub(crate) fn claim(def: &mut Value) {
-    if let Some(w) = Writer::me() {
-        def["writer"] = json!({"pid": w.pid, "start": w.start, "tap": w.tap});
+pub(crate) fn claim(definition: &mut Value) {
+    if let Some(writer) = Writer::me() {
+        definition["writer"] = json!({"pid": writer.process_id, "start": writer.start, "tap": writer.tap});
     }
 }
 
 /// Gives the live writer of another Tap that has the flow with the flow_def.json `def_path`, or None: the flow is free.
 /// Why: a flow's files are made, replaced or deleted only when it is free.
-pub(crate) fn owner(def_path: &str) -> Option<Writer> {
-    let w = Writer::of(&read_json_file(Path::new(def_path))?)?;
-    w.bars(&Writer::me()?).then_some(w)
+pub(crate) fn owner(definition_path: &str) -> Option<Writer> {
+    let writer = Writer::of(&read_json_file(Path::new(definition_path))?)?;
+    writer.bars(&Writer::me()?).then_some(writer)
 }
 
 /// Tells if the writer named in the flow_def.json at `def_path` still runs (any Tap, this one too). False with no
 /// file, no `writer` in it, or a writer that ended. Why: a running writer maps its ring, so the sweep keeps the flow
 /// (sweep.rs), also when it writes nothing and holds no lock (a Tap older than the lock).
-pub(crate) fn writer_runs(def_path: &Path) -> bool {
-    read_json_file(def_path).and_then(|d| Writer::of(&d)).is_some_and(|w| start_of(w.pid) == Some(w.start))
+pub(crate) fn writer_runs(definition_path: &Path) -> bool {
+    read_json_file(definition_path).and_then(|definition| Writer::of(&definition)).is_some_and(|writer| start_of(writer.process_id) == Some(writer.start))
 }
 
 /// The time between two questions of a refused flow. Why: the audio threads ask at each write.
-const ASK_AGAIN_NS: u64 = 1_000_000_000;
+const ASK_AGAIN_NANOSECONDS: u64 = 1_000_000_000;
 
 impl MxlFlow {
     /// Tells if this flow may have its files now; a refusal is logged one time with the owner's process id, and the next
@@ -94,17 +94,17 @@ impl MxlFlow {
     pub(crate) fn may_have_files(&self) -> bool {
         let (next, now) = (self.refused_until.load(Ordering::Relaxed), current_tai_ns());
         // A clock that was set back must not hold the question for long.
-        if next > now && next - now <= ASK_AGAIN_NS {
+        if next > now && next - now <= ASK_AGAIN_NANOSECONDS {
             return false;
         }
-        let Some(w) = owner(&self.definition_path) else {
+        let Some(owner_writer) = owner(&self.definition_path) else {
             if self.refused_until.swap(0, Ordering::Relaxed) != 0 {
                 wbs_log::info("mxl", &format!("{}: its other writer ended; this Tap writes it now", self.flow_id));
             }
             return true;
         };
-        if self.refused_until.swap(now + ASK_AGAIN_NS, Ordering::Relaxed) == 0 {
-            wbs_log::error("mxl", &format!("{}: refused, the process {} of another Tap writes it ({}); this Tap writes it when that one ends", self.flow_id, w.pid, self.flow_dir));
+        if self.refused_until.swap(now + ASK_AGAIN_NANOSECONDS, Ordering::Relaxed) == 0 {
+            wbs_log::error("mxl", &format!("{}: refused, the process {} of another Tap writes it ({}); this Tap writes it when that one ends", self.flow_id, owner_writer.process_id, self.flow_dir));
         }
         false
     }
@@ -116,15 +116,15 @@ mod tests {
     use std::process::{Child, Command, Stdio};
 
     fn base(name: &str) -> String {
-        let d = std::env::temp_dir().join(format!("wbs-mxl-claim-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&d);
-        d.to_string_lossy().into_owned()
+        let folder = std::env::temp_dir().join(format!("wbs-mxl-claim-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        folder.to_string_lossy().into_owned()
     }
 
-    fn flow(b: &str) -> MxlFlow {
-        let f = MxlFlow::new(b, "dom", "wbs-flow-one", "ONE", 48000, 1, 480, 256, "generator");
-        f.set_clock_locked(false);
-        f
+    fn flow(base_folder: &str) -> MxlFlow {
+        let ring_flow = MxlFlow::new(base_folder, "dom", "wbs-flow-one", "ONE", 48000, 1, 480, 256, "generator");
+        ring_flow.set_clock_locked(false);
+        ring_flow
     }
 
     /// The other Tap: this test program again, which writes the flow 0.75 until it is killed.
@@ -135,92 +135,92 @@ mod tests {
             let _ = self.0.wait();
         }
     }
-    fn other(b: &str, parent: Option<u32>) -> Other {
-        let mut c = Command::new(std::env::current_exe().unwrap());
-        c.args(["--exact", "claim::tests::the_other_writer", "--ignored"]).env("CLAIM_TEST_BASE", b).stdout(Stdio::null()).stderr(Stdio::null());
-        if let Some(p) = parent {
-            c.env("WBS_RACK_PARENT", p.to_string());
+    fn other(base_folder: &str, parent: Option<u32>) -> Other {
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command.args(["--exact", "claim::tests::the_other_writer", "--ignored"]).env("CLAIM_TEST_BASE", base_folder).stdout(Stdio::null()).stderr(Stdio::null());
+        if let Some(parent_process_id) = parent {
+            command.env("WBS_RACK_PARENT", parent_process_id.to_string());
         }
-        let o = Other(c.spawn().unwrap());
-        let t = std::time::Instant::now();
-        while !Path::new(b).join("ready").exists() {
-            assert!(t.elapsed().as_secs() < 20, "the other writer starts");
+        let other_process = Other(command.spawn().unwrap());
+        let start = std::time::Instant::now();
+        while !Path::new(base_folder).join("ready").exists() {
+            assert!(start.elapsed().as_secs() < 20, "the other writer starts");
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        o
+        other_process
     }
 
     /// Not a test: the process that `other` starts. Why: an owner must be a real process that can crash.
     #[test]
     #[ignore]
     fn the_other_writer() {
-        let Ok(b) = std::env::var("CLAIM_TEST_BASE") else { return };
-        let f = flow(&b);
-        f.birth();
-        write_planar(&f, &[vec![0.75; 480]]);
-        fs::write(Path::new(&b).join("ready"), "").unwrap();
+        let Ok(base_folder) = std::env::var("CLAIM_TEST_BASE") else { return };
+        let ring_flow = flow(&base_folder);
+        ring_flow.birth();
+        write_planar(&ring_flow, &[vec![0.75; 480]]);
+        fs::write(Path::new(&base_folder).join("ready"), "").unwrap();
         std::thread::sleep(std::time::Duration::from_secs(60));
     }
 
-    fn data(f: &MxlFlow) -> (u64, Vec<u8>) {
+    fn data(ring_flow: &MxlFlow) -> (u64, Vec<u8>) {
         use std::os::unix::fs::MetadataExt;
-        (fs::metadata(&f.data_path).unwrap().ino(), fs::read(&f.data_path).unwrap())
+        (fs::metadata(&ring_flow.data_path).unwrap().ino(), fs::read(&ring_flow.data_path).unwrap())
     }
 
     #[test]
     fn a_second_writer_is_refused_until_the_first_one_ends() {
-        let b = base("refused");
-        let mut o = other(&b, None);
-        let pid = o.0.id();
+        let base_folder = base("refused");
+        let mut other_process = other(&base_folder, None);
+        let process_id = other_process.0.id();
         // A new flow, its want and its writes leave the other one's files alone.
-        let f = flow(&b);
-        let before = data(&f);
+        let ring_flow = flow(&base_folder);
+        let before = data(&ring_flow);
         assert_eq!(before.1[..4], 0.75f32.to_le_bytes());
-        f.birth();
-        write_planar(&f, &[vec![0.1; 480]]);
-        assert!(!f.is_born());
-        assert_eq!(data(&f), before, "the live flow is untouched");
-        assert_eq!(read_json_file(Path::new(&f.definition_path)).unwrap()["writer"]["pid"], pid);
+        ring_flow.birth();
+        write_planar(&ring_flow, &[vec![0.1; 480]]);
+        assert!(!ring_flow.is_born());
+        assert_eq!(data(&ring_flow), before, "the live flow is untouched");
+        assert_eq!(read_json_file(Path::new(&ring_flow.definition_path)).unwrap()["writer"]["pid"], process_id);
         let (_, log) = wbs_log::tail_since(0, 1000);
-        assert!(log.iter().any(|l| l.contains("wbs-flow-one: refused") && l.contains(&format!("process {pid} "))), "the log names the owner: {log:?}");
+        assert!(log.iter().any(|line| line.contains("wbs-flow-one: refused") && line.contains(&format!("process {process_id} "))), "the log names the owner: {log:?}");
 
         // The owner crashes: a new writer has the flow at once, and the refused one after a second.
-        o.0.kill().unwrap();
-        let _ = o.0.wait();
-        assert!(owner(&f.definition_path).is_none());
+        other_process.0.kill().unwrap();
+        let _ = other_process.0.wait();
+        assert!(owner(&ring_flow.definition_path).is_none());
         std::thread::sleep(std::time::Duration::from_millis(1050));
-        write_planar(&f, &[vec![0.1; 480]]);
-        assert!(f.is_born(), "the refused writer takes the flow over");
-        assert_eq!(read_json_file(Path::new(&f.definition_path)).unwrap()["writer"]["pid"], std::process::id());
-        let _ = fs::remove_dir_all(&b);
+        write_planar(&ring_flow, &[vec![0.1; 480]]);
+        assert!(ring_flow.is_born(), "the refused writer takes the flow over");
+        assert_eq!(read_json_file(Path::new(&ring_flow.definition_path)).unwrap()["writer"]["pid"], std::process::id());
+        let _ = fs::remove_dir_all(&base_folder);
     }
 
     #[test]
     fn a_crashed_writers_flow_is_taken_over_at_once() {
-        let b = base("crash");
-        let mut o = other(&b, None);
+        let base_folder = base("crash");
+        let mut other_process = other(&base_folder, None);
         // Killed, but not yet waited for (a zombie): it writes no more.
-        o.0.kill().unwrap();
-        let t = std::time::Instant::now();
-        while start_of(o.0.id()).is_some() && t.elapsed().as_secs() < 5 {
+        other_process.0.kill().unwrap();
+        let start = std::time::Instant::now();
+        while start_of(other_process.0.id()).is_some() && start.elapsed().as_secs() < 5 {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
-        let f = flow(&b);
-        f.birth();
-        assert!(f.is_born());
-        assert!(data(&f).1.iter().all(|&x| x == 0), "a fresh ring, not the last run's");
-        let _ = fs::remove_dir_all(&b);
+        let ring_flow = flow(&base_folder);
+        ring_flow.birth();
+        assert!(ring_flow.is_born());
+        assert!(data(&ring_flow).1.iter().all(|&byte| byte == 0), "a fresh ring, not the last run's");
+        let _ = fs::remove_dir_all(&base_folder);
     }
 
     #[test]
     fn the_same_tap_hands_a_flow_over() {
-        let b = base("roll");
+        let base_folder = base("roll");
         // The old process of this Tap still runs (a rolling upgrade): this one takes the flow.
-        let _o = other(&b, Some(std::process::id()));
-        let f = flow(&b);
-        f.birth();
-        assert!(f.is_born());
-        let _ = fs::remove_dir_all(&b);
+        let _other_process = other(&base_folder, Some(std::process::id()));
+        let ring_flow = flow(&base_folder);
+        ring_flow.birth();
+        assert!(ring_flow.is_born());
+        let _ = fs::remove_dir_all(&base_folder);
     }
 
     #[test]
@@ -229,10 +229,10 @@ mod tests {
         let mut gone = Command::new("true").spawn().unwrap();
         gone.wait().unwrap();
         let live = Command::new("sleep").arg("30").spawn().map(Other).unwrap();
-        let pid = live.0.id();
-        let w = Writer { pid, start: start_of(pid).unwrap(), tap: pid };
-        assert!(w.bars(&me));
-        assert!(!Writer { tap: gone.id(), ..w }.bars(&me), "its supervisor ended");
-        assert!(!Writer { start: w.start + 1, ..w }.bars(&me), "another program has the PID now");
+        let process_id = live.0.id();
+        let writer = Writer { process_id, start: start_of(process_id).unwrap(), tap: process_id };
+        assert!(writer.bars(&me));
+        assert!(!Writer { tap: gone.id(), ..writer }.bars(&me), "its supervisor ended");
+        assert!(!Writer { start: writer.start + 1, ..writer }.bars(&me), "another program has the PID now");
     }
 }

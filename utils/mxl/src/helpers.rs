@@ -14,9 +14,9 @@ use super::*;
 /// Why: the answer must change at most one time each minute, not at each tick. The stream (/api/stream/flow) sends
 /// an answer only when it changed. An age in 0.1 s steps made /api/mxl and /api/status (430 kilobytes) new ten times each
 /// second (2026-12-11 HAR (HTTP (HyperText Transfer Protocol) Archive): 436 MB in 63 s).
-pub fn shown_age(s: f64) -> f64 {
-    let unit = if s < 90.0 { 1.0 } else if s < 5400.0 { 60.0 } else if s < 172800.0 { 3600.0 } else { 86400.0 };
-    (s / unit).floor() * unit
+pub fn shown_age(age_seconds: f64) -> f64 {
+    let unit = if age_seconds < 90.0 { 1.0 } else if age_seconds < 5400.0 { 60.0 } else if age_seconds < 172800.0 { 3600.0 } else { 86400.0 };
+    (age_seconds / unit).floor() * unit
 }
 
 /// Rounds like Python round(x, n): correctly rounded, half to even on the exact binary value.
@@ -26,108 +26,108 @@ pub fn shown_age(s: f64) -> f64 {
 ///
 /// Why: the bins and the API (Application Programming Interface) values must be the same as the values of the Python engine. Why no allocation: every
 /// ring write rounds four bins with it, on the audio threads (docs/ELASTIC-DSP.md R4, Tap #17).
-pub fn py_round(x: f64, n: usize) -> f64 {
+pub fn py_round(value: f64, digits: usize) -> f64 {
     use std::io::Write;
-    if !x.is_finite() {
-        return x;
+    if !value.is_finite() {
+        return value;
     }
-    let mut buf = [0u8; 384];
-    let mut w: &mut [u8] = &mut buf;
-    if write!(w, "{:.*}", n, x).is_err() {
-        return format!("{:.*}", n, x).parse().unwrap_or(x);
+    let mut buffer = [0u8; 384];
+    let mut writer: &mut [u8] = &mut buffer;
+    if write!(writer, "{:.*}", digits, value).is_err() {
+        return format!("{:.*}", digits, value).parse().unwrap_or(value);
     }
-    let used = 384 - w.len();
-    std::str::from_utf8(&buf[..used]).ok().and_then(|t| t.parse().ok()).unwrap_or(x)
+    let used = 384 - writer.len();
+    std::str::from_utf8(&buffer[..used]).ok().and_then(|text| text.parse().ok()).unwrap_or(value)
 }
 
-/// Gives the minimum like Python `min(a, b)`: gives a, except when b < a. Why: the NaN cases are then the same as in Python.
+/// Gives the minimum like Python `min(a, b)`: gives `first`, except when `second` < `first`. Why: the NaN cases are then the same as in Python.
 #[doc(hidden)]
-pub fn py_min(a: f64, b: f64) -> f64 {
-    if b < a { b } else { a }
+pub fn py_min(first: f64, second: f64) -> f64 {
+    if second < first { second } else { first }
 }
 
-/// Gives the maximum like Python `max(a, b)`: gives a, except when b > a. Why: the NaN cases are then the same as in Python.
+/// Gives the maximum like Python `max(a, b)`: gives `first`, except when `second` > `first`. Why: the NaN cases are then the same as in Python.
 #[doc(hidden)]
-pub fn py_max(a: f64, b: f64) -> f64 {
-    if b > a { b } else { a }
+pub fn py_max(first: f64, second: f64) -> f64 {
+    if second > first { second } else { first }
 }
 
 /// Gives the minimum of a slice like Python `min(s)`. The slice must not be empty. Why: the waveform bins use it.
 #[doc(hidden)]
-pub fn seq_min(s: &[f64]) -> f64 {
-    s.iter().skip(1).fold(s[0], |a, &b| py_min(a, b))
+pub fn seq_min(values: &[f64]) -> f64 {
+    values.iter().skip(1).fold(values[0], |minimum, &value| py_min(minimum, value))
 }
 
 /// Gives the maximum of a slice like Python `max(s)`. The slice must not be empty. Why: the waveform bins use it.
 #[doc(hidden)]
-pub fn seq_max(s: &[f64]) -> f64 {
-    s.iter().skip(1).fold(s[0], |a, &b| py_max(a, b))
+pub fn seq_max(values: &[f64]) -> f64 {
+    values.iter().skip(1).fold(values[0], |maximum, &value| py_max(maximum, value))
 }
 
 /// Changes a linear amplitude to dBFS, rounded to 0.01 decibels. Gives −120 at 1e-6 and below.
 ///
 /// Why: the meters of the API show dBFS, the same as the Python lambda in ring_snapshot / get_flow_levels.
 #[doc(hidden)]
-pub fn to_db(v: f64) -> f64 {
-    if v > 1e-6 { py_round(20.0 * v.log10(), 2) } else { -120.0 }
+pub fn to_db(level: f64) -> f64 {
+    if level > 1e-6 { py_round(20.0 * level.log10(), 2) } else { -120.0 }
 }
 
 /// Changes an f64 to a JSON number, or to null when it is not finite. Why: JSON has no NaN or infinity.
 #[doc(hidden)]
-pub fn f64v(x: f64) -> Value {
-    serde_json::Number::from_f64(x).map(Value::Number).unwrap_or(Value::Null)
+pub fn f64v(value: f64) -> Value {
+    serde_json::Number::from_f64(value).map(Value::Number).unwrap_or(Value::Null)
 }
 
 /// Changes a slice of f64 to a JSON array (see `f64v`). Why: the API sends the bins as arrays.
 #[doc(hidden)]
-pub fn f64_list(v: &[f64]) -> Value {
-    Value::Array(v.iter().map(|&x| f64v(x)).collect())
+pub fn f64_list(values: &[f64]) -> Value {
+    Value::Array(values.iter().map(|&value| f64v(value)).collect())
 }
 
 /// Gives the Python truth value of a JSON value. Why: the port keeps the Python `a or b` choices.
 #[doc(hidden)]
-pub fn truthy(v: &Value) -> bool {
-    match v {
+pub fn truthy(value: &Value) -> bool {
+    match value {
         Value::Null => false,
-        Value::Bool(b) => *b,
-        Value::Number(n) => n.as_f64().map(|x| x != 0.0).unwrap_or(true),
-        Value::String(s) => !s.is_empty(),
-        Value::Array(a) => !a.is_empty(),
-        Value::Object(o) => !o.is_empty(),
+        Value::Bool(boolean) => *boolean,
+        Value::Number(number) => number.as_f64().map(|float| float != 0.0).unwrap_or(true),
+        Value::String(text) => !text.is_empty(),
+        Value::Array(array) => !array.is_empty(),
+        Value::Object(object) => !object.is_empty(),
     }
 }
 
 pub use wbs_pyshim::json::{py_float_repr, py_json_dumps};
 
-/// Writes `v` to `path` as JSON with an indent of 2, the same as Python json.dump. Why: flow_def.json must be the same as the Python file.
+/// Writes `value` to `path` as JSON with an indent of 2, the same as Python json.dump. Why: flow_def.json must be the same as the Python file.
 #[doc(hidden)]
-pub fn write_json_file(path: &Path, v: &Value) -> std::io::Result<()> {
-    fs::write(path, py_json_dumps(v, Some(2)))
+pub fn write_json_file(path: &Path, value: &Value) -> std::io::Result<()> {
+    fs::write(path, py_json_dumps(value, Some(2)))
 }
 
 /// Reads a JSON file. Gives None when the file is missing or is not JSON. Why: the scans read flow_def.json files.
 #[doc(hidden)]
 pub fn read_json_file(path: &Path) -> Option<Value> {
-    let s = fs::read_to_string(path).ok()?;
-    serde_json::from_str(&s).ok()
+    let text = fs::read_to_string(path).ok()?;
+    serde_json::from_str(&text).ok()
 }
 
-/// Gives true when `p` is a folder (Python os.path.isdir). Why: the domain scans use it.
+/// Gives true when `path` is a folder (Python os.path.isdir). Why: the domain scans use it.
 #[doc(hidden)]
-pub fn is_dir(p: &Path) -> bool {
-    fs::metadata(p).map(|m| m.is_dir()).unwrap_or(false)
+pub fn is_dir(path: &Path) -> bool {
+    fs::metadata(path).map(|metadata| metadata.is_dir()).unwrap_or(false)
 }
 
-/// Gives true when `p` is a file (Python os.path.isfile). Why: the domain scans use it.
+/// Gives true when `path` is a file (Python os.path.isfile). Why: the domain scans use it.
 #[doc(hidden)]
-pub fn is_file(p: &Path) -> bool {
-    fs::metadata(p).map(|m| m.is_file()).unwrap_or(false)
+pub fn is_file(path: &Path) -> bool {
+    fs::metadata(path).map(|metadata| metadata.is_file()).unwrap_or(false)
 }
 
 /// Joins two path parts into a string (Python os.path.join). Why: the flow paths are strings, as in Python.
 #[doc(hidden)]
-pub fn join(a: &str, b: &str) -> String {
-    Path::new(a).join(b).to_string_lossy().into_owned()
+pub fn join(first: &str, second: &str) -> String {
+    Path::new(first).join(second).to_string_lossy().into_owned()
 }
 
 /// Gives the time, in Unix seconds, when the flow appeared. This is the birth time of the folder when the file
@@ -135,20 +135,20 @@ pub fn join(a: &str, b: &str) -> String {
 ///
 /// Why: the pages show the age of each flow (`shown_age`).
 #[doc(hidden)]
-pub fn flow_started_at(flow_dir: &Path) -> Option<f64> {
-    let secs = |t: std::time::SystemTime| t.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs_f64());
-    fs::metadata(flow_dir)
+pub fn flow_started_at(flow_folder: &Path) -> Option<f64> {
+    let seconds_of = |time: std::time::SystemTime| time.duration_since(std::time::UNIX_EPOCH).ok().map(|duration| duration.as_secs_f64());
+    fs::metadata(flow_folder)
         .ok()
-        .and_then(|m| m.created().ok())
-        .and_then(secs)
-        .or_else(|| fs::metadata(flow_dir.join("flow_def.json")).ok().and_then(|m| m.modified().ok()).and_then(secs))
+        .and_then(|metadata| metadata.created().ok())
+        .and_then(seconds_of)
+        .or_else(|| fs::metadata(flow_folder.join("flow_def.json")).ok().and_then(|metadata| metadata.modified().ok()).and_then(seconds_of))
 }
 
 /// Gives the names in a folder, or none when the folder cannot be read (Python os.listdir). Why: the domain scans use it.
 #[doc(hidden)]
-pub fn list_dir(p: &Path) -> Vec<String> {
-    match fs::read_dir(p) {
-        Ok(rd) => rd.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect(),
+pub fn list_dir(path: &Path) -> Vec<String> {
+    match fs::read_dir(path) {
+        Ok(entries) => entries.filter_map(|entry| entry.ok()).map(|entry| entry.file_name().to_string_lossy().into_owned()).collect(),
         Err(_) => Vec::new(),
     }
 }
@@ -156,5 +156,5 @@ pub fn list_dir(p: &Path) -> Vec<String> {
 /// Changes little-endian bytes to f32 samples. Extra bytes at the end are ignored. Why: the rings hold Float32 LE.
 #[doc(hidden)]
 pub fn bytes_to_f32(raw: &[u8]) -> Vec<f32> {
-    raw.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()
+    raw.chunks_exact(4).map(|sample_bytes| f32::from_le_bytes([sample_bytes[0], sample_bytes[1], sample_bytes[2], sample_bytes[3]])).collect()
 }
