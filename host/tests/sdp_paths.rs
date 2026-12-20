@@ -174,3 +174,26 @@ fn every_pipewire_connection_is_a_link_of_the_paths() {
     }
     assert!(bad.is_empty(), "The SDP contract: every PipeWire and hardware connection is a link of the paths.\n{}", bad.join("\n"));
 }
+
+/// Fails when a crate makes MXL flows and declares no application (`wbs_plugin::shape::declare`): its name, model and
+/// domain, whose shape (an SVG) tops the SDP of each of its flows for other machines.
+///
+/// Why: user, 2026-12-19: "make each domain declare a shape of itself", "the applications on the machine should
+/// declare themselves", "it's sort of the top level to other machines" (plugin/src/shape.rs).
+#[test]
+fn every_flow_maker_declares_itself() {
+    let mut bad = Vec::new();
+    for (name, dir) in crates() {
+        if dir.starts_with(root().join("utils")) {
+            continue;
+        }
+        let src = sources(&dir);
+        if !src.iter().any(|(_, s)| s.contains("MxlFlow::new(") || s.contains("MxlFlow::new_unborn(")) {
+            continue;
+        }
+        if !src.iter().any(|(_, s)| s.contains("shape::declare(")) {
+            bad.push(format!("{name} ({}) makes MXL flows but declares no application (wbs_plugin::shape::declare)", dir.strip_prefix(root()).unwrap_or(&dir).display()));
+        }
+    }
+    assert!(bad.is_empty(), "The SDP contract: each application declares itself, its domain and its shape.\n{}", bad.join("\n"));
+}
