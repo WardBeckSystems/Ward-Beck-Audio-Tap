@@ -1,13 +1,13 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! One slot's receiver (`TestPoint`): its state, its thread, its MXL source and its views.
+//! One slot's receiver (`TestPoint`): its state, its thread, its MXL (Media eXchange Layer) source and its views.
 //!
-//! Why a separate file: the receiver of a slot is one job: it owns the state that its thread writes and the API
-//! reads. The sources are in their own files: pipewire.rs (hw, pw), rtp.rs (aoip, gst) and mxl_reader.rs (mxl).
+//! Why a separate file: the receiver of a slot is one job: it owns the state that its thread writes and the API (Application Programming Interface)
+//! reads. The sources are in their own files: pipewire.rs (hardware, PipeWire), rtp.rs (aoip, GStreamer) and mxl_reader.rs (mxl).
 //! lib.rs makes, starts, stops and reads the points.
 
 use crate::mxl_reader::{MxlReader, MxlStep};
 use crate::publish::Published;
-use crate::{ams81, lock, PyErr, TapRing, RING_SECONDS, SLOTS, TEST_POINT};
+use crate::{ams81, lock, PythonError, TapRing, RING_SECONDS, SLOTS, TEST_POINT};
 use serde_json::{json, Map, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -19,7 +19,7 @@ use wbs_pyshim::socket as py;
 /// The live state of one point: its source, status, ring and flows.
 ///
 /// Why: the point's thread writes this state and the API reads it, through the mutex of the point.
-pub(crate) struct TpState {
+pub(crate) struct TestPointState {
     /// The description of the source that the point found.
     pub(crate) source: String,
     pub(crate) status: String,
@@ -36,9 +36,9 @@ pub(crate) struct TpState {
     pub(crate) lost: u64,
     /// aoip: the multicast group that the point receives.
     pub(crate) group: Option<String>,
-    /// aoip: the UDP port of the group.
+    /// aoip: the UDP (User Datagram Protocol) port of the group.
     pub(crate) port: Option<u16>,
-    /// aoip: the session name of the SDP (s=), as announced.
+    /// aoip: the session name of the SDP (Session Description Protocol) (s=), as announced.
     pub(crate) sap: Option<String>,
     /// Receivers: the MXL flow in shared memory that holds what they receive (wbs-rxN). The router and each other
     /// reader take it from there (found by the Self-Test, 2026-12-11: "wbs-rx1 not found").
@@ -47,43 +47,43 @@ pub(crate) struct TpState {
     pub(crate) fold_out: Option<Published>,
 }
 
-impl TpState {
+impl TestPointState {
     /// Writes one packet into the ring. A receiver also writes the packet into its flow, and folds it (AMS-81)
     /// into its `fold` ring and flow, at the packet size and rate of the ring.
     ///
     /// Why: each source thread gives its packets to this one function, so that each source gets the same inserts,
     /// meters, flows and fold-down.
     pub(crate) fn write_planar(&mut self, slot: usize, planar: &[Vec<f32>]) {
-        let Some(r) = self.ring.as_mut() else { return };
+        let Some(ring) = self.ring.as_mut() else { return };
         // The module inserts (M466 …) are at the input of the receiver. All that follows hears them.
-        let ins = wbs_plugin::services::inserts();
+        let inserts = wbs_plugin::services::inserts();
         let processed;
-        let planar = if slot != TEST_POINT && ins.active(SLOTS[slot].name) {
-            let mut p = planar.to_vec();
-            ins.process(SLOTS[slot].name, r.sample_rate, &mut p);
-            processed = p;
+        let planar = if slot != TEST_POINT && inserts.active(SLOTS[slot].name) {
+            let mut copy = planar.to_vec();
+            inserts.process(SLOTS[slot].name, ring.sample_rate, &mut copy);
+            processed = copy;
             &processed[..]
         } else {
             planar
         };
-        r.write(planar);
+        ring.write(planar);
         if slot != TEST_POINT {
-            let rate = r.sample_rate;
+            let rate = ring.sample_rate;
             Published::write(&mut self.out, SLOTS[slot].flow_id, SLOTS[slot].title, rate, planar);
         }
         if SLOTS[slot].fold_flow_id.is_empty() {
             return;
         }
-        let (pf, sr) = (r.packet_frames, r.sample_rate);
-        if !self.fold.as_ref().is_some_and(|f| f.packet_frames == pf && f.sample_rate == sr) {
-            self.fold = Some(TapRing::new(ams81::LOOP_CHANNELS, pf, sr, RING_SECONDS));
+        let (packet_frames, sample_rate) = (ring.packet_frames, ring.sample_rate);
+        if !self.fold.as_ref().is_some_and(|fold| fold.packet_frames == packet_frames && fold.sample_rate == sample_rate) {
+            self.fold = Some(TapRing::new(ams81::LOOP_CHANNELS, packet_frames, sample_rate, RING_SECONDS));
         }
-        let lr = ams81::settings()[slot].loop_out(planar);
-        if let Some(f) = self.fold.as_mut() {
-            f.write(&lr);
+        let loop_output = ams81::settings()[slot].loop_out(planar);
+        if let Some(fold) = self.fold.as_mut() {
+            fold.write(&loop_output);
         }
         let fold_label = format!("{} AMS-81", SLOTS[slot].title);
-        Published::write(&mut self.fold_out, SLOTS[slot].fold_flow_id, &fold_label, sr, &lr);
+        Published::write(&mut self.fold_out, SLOTS[slot].fold_flow_id, &fold_label, sample_rate, &loop_output);
     }
 }
 
@@ -96,10 +96,10 @@ pub(crate) struct TestPoint {
     pub(crate) kind: String,
     pub(crate) reference: String,
     pub(crate) label: String,
-    pub(crate) st: Mutex<TpState>,
+    pub(crate) state: Mutex<TestPointState>,
     pub(crate) stop: AtomicBool,
     /// The process id of parec or of the GStreamer pipeline. `stop` sends SIGTERM to it.
-    pub(crate) child_pid: Mutex<Option<u32>>,
+    pub(crate) child_process_id: Mutex<Option<u32>>,
     thread: Mutex<Option<JoinHandle<()>>>,
     #[allow(dead_code)]
     started: f64,
@@ -116,7 +116,7 @@ impl TestPoint {
             kind: kind.to_string(),
             reference: reference.to_string(),
             label: if label.is_empty() { reference.to_string() } else { label.to_string() },
-            st: Mutex::new(TpState {
+            state: Mutex::new(TestPointState {
                 source: String::new(),
                 status: "starting".into(),
                 error: None,
@@ -135,7 +135,7 @@ impl TestPoint {
                 fold_out: None,
             }),
             stop: AtomicBool::new(false),
-            child_pid: Mutex::new(None),
+            child_process_id: Mutex::new(None),
             thread: Mutex::new(None),
             started: now_f64(),
         })
@@ -146,9 +146,9 @@ impl TestPoint {
     /// Starts the thread of the point. Why: the source reads block, so each point has its own thread.
     pub(crate) fn start(self: &Shared) {
         let me = self.clone();
-        let h = std::thread::Builder::new().name(format!("{}-{}", SLOTS[self.slot].name, self.kind)).spawn(move || me.run());
-        if let Ok(h) = h {
-            *lock(&self.thread) = Some(h);
+        let handle = std::thread::Builder::new().name(format!("{}-{}", SLOTS[self.slot].name, self.kind)).spawn(move || me.run());
+        if let Ok(started) = handle {
+            *lock(&self.thread) = Some(started);
         }
     }
 
@@ -157,23 +157,23 @@ impl TestPoint {
     /// Why: `stop_in` must free the socket, the process and the MXL flows before a new source starts.
     pub(crate) fn stop(&self) {
         self.stop.store(true, Ordering::SeqCst);
-        if let Some(pid) = *lock(&self.child_pid) {
-            wbs_sys::kill(pid, wbs_sys::SIGTERM);
+        if let Some(process_id) = *lock(&self.child_process_id) {
+            wbs_sys::kill(process_id, wbs_sys::SIGTERM);
         }
-        let h = lock(&self.thread).take();
-        if let Some(h) = h {
+        let handle = lock(&self.thread).take();
+        if let Some(running) = handle {
             let end = Instant::now() + Duration::from_millis(1500);
-            while !h.is_finished() && Instant::now() < end {
+            while !running.is_finished() && Instant::now() < end {
                 std::thread::sleep(Duration::from_millis(10));
             }
-            if h.is_finished() {
-                let _ = h.join();
+            if running.is_finished() {
+                let _ = running.join();
             }
         }
         // The flows of the point leave shared memory with it.
-        let mut st = lock(&self.st);
-        st.out = None;
-        st.fold_out = None;
+        let mut state = lock(&self.state);
+        state.out = None;
+        state.fold_out = None;
     }
 
     /// Gives true after `stop`. Why: each read loop ends when this is true.
@@ -182,18 +182,18 @@ impl TestPoint {
     }
 
     /// Sets the status to "error" with a message and a hint. Why: the face shows why a point does not run.
-    pub(crate) fn fail(&self, msg: String, hint: Option<String>) {
-        let mut s = lock(&self.st);
-        s.status = "error".into();
-        s.error = Some(msg);
-        s.hint = hint;
+    pub(crate) fn fail(&self, message: String, hint: Option<String>) {
+        let mut state = lock(&self.state);
+        state.status = "error".into();
+        state.error = Some(message);
+        state.hint = hint;
     }
 
     /// Runs the source of the point's kind until it stops. Puts an error into the state.
     ///
     /// Why: the thread body. One kind is one source function: hw/pw, mxl, aoip/gst.
     fn run(self: Arc<Self>) {
-        let r = match self.kind.as_str() {
+        let result = match self.kind.as_str() {
             "hw" | "pw" => self.run_pipewire(),
             "mxl" => self.run_mxl(),
             // Local only (Tap #9): no network receiver joins a group.
@@ -207,8 +207,8 @@ impl TestPoint {
                 Ok(())
             }
         };
-        if let Err(e) = r {
-            self.fail(format!("{}: {}", e.class, e.msg), None);
+        if let Err(error) = result {
+            self.fail(format!("{}: {}", error.class, error.message), None);
         }
     }
 
@@ -217,19 +217,19 @@ impl TestPoint {
     /// Reads the MXL flow `reference` until the point stops.
     ///
     /// Why: an mxl point meters and receives a flow of the pool. The flow must be there at the start.
-    fn run_mxl(&self) -> Result<(), PyErr> {
+    fn run_mxl(&self) -> Result<(), PythonError> {
         let mxl = wbs_plugin::services::mxl();
         let flow = mxl
             .flow_info(&self.reference)
-            .ok_or_else(|| PyErr::lookup(format!("MXL flow {} is not in any MXL domain", self.reference)))?;
+            .ok_or_else(|| PythonError::lookup(format!("MXL flow {} is not in any MXL domain", self.reference)))?;
         if flow.buffer_length == 0 || flow.sample_rate == 0 {
-            return Err(PyErr { class: "ZeroDivisionError", msg: "integer modulo by zero".into() });
+            return Err(PythonError { class: "ZeroDivisionError", message: "integer modulo by zero".into() });
         }
-        let mut rd = MxlReader::new(&self.reference, Instant::now());
+        let mut reader = MxlReader::new(&self.reference, Instant::now());
         while !self.stopped() {
-            let st = rd.poll(mxl, Instant::now());
-            self.apply_mxl(&st);
-            std::thread::sleep(rd.interval());
+            let step = reader.poll(mxl, Instant::now());
+            self.apply_mxl(&step);
+            std::thread::sleep(reader.interval());
         }
         Ok(())
     }
@@ -237,72 +237,72 @@ impl TestPoint {
     /// Puts the result of one MXL poll into the slot: the geometry, the status, the audio and the lost packets.
     ///
     /// Why: the reader does not change the slot. This function is the one place that does.
-    pub(crate) fn apply_mxl(&self, st: &MxlStep) {
-        if st.flow.is_none() && st.status.is_none() && st.audio.is_none() && st.lost == 0 {
+    pub(crate) fn apply_mxl(&self, step: &MxlStep) {
+        if step.flow.is_none() && step.status.is_none() && step.audio.is_none() && step.lost == 0 {
             return;
         }
-        let mut s = lock(&self.st);
-        if let Some(f) = &st.flow {
-            s.sample_rate = f.sample_rate;
-            s.channels = f.channel_count;
-            s.packet_frames = f.quantum;
-            s.source = format!("{} \u{b7} {} (shared memory)", f.flow_id, f.domain_id);
-            let same = s.ring.as_ref().is_some_and(|r| {
-                (r.channels, r.packet_frames, r.sample_rate) == (f.channel_count, f.quantum, f.sample_rate)
+        let mut state = lock(&self.state);
+        if let Some(flow) = &step.flow {
+            state.sample_rate = flow.sample_rate;
+            state.channels = flow.channel_count;
+            state.packet_frames = flow.quantum;
+            state.source = format!("{} \u{b7} {} (shared memory)", flow.flow_id, flow.domain_id);
+            let same = state.ring.as_ref().is_some_and(|ring| {
+                (ring.channels, ring.packet_frames, ring.sample_rate) == (flow.channel_count, flow.quantum, flow.sample_rate)
             });
             if !same {
-                s.ring = Some(TapRing::new(f.channel_count, f.quantum, f.sample_rate, RING_SECONDS));
-                s.fold = None;
+                state.ring = Some(TapRing::new(flow.channel_count, flow.quantum, flow.sample_rate, RING_SECONDS));
+                state.fold = None;
             }
         }
-        if let Some((status, hint)) = &st.status {
-            s.status = status.clone();
-            s.hint = hint.clone();
-            s.error = None;
+        if let Some((status, hint)) = &step.status {
+            state.status = status.clone();
+            state.hint = hint.clone();
+            state.error = None;
         }
-        s.lost += st.lost;
-        if let Some(planar) = &st.audio {
-            s.write_planar(self.slot, planar);
+        state.lost += step.lost;
+        if let Some(planar) = &step.audio {
+            state.write_planar(self.slot, planar);
         }
     }
 
     // Views.
 
-    /// Gives the info of the point (see `info_locked`). Why: the replies of the API.
-    pub(crate) fn info(&self) -> Value {
-        let s = lock(&self.st);
-        self.info_locked(&s)
+    /// Gives the information of the point (see `information_locked`). Why: the replies of the API.
+    pub(crate) fn information(&self) -> Value {
+        let state = lock(&self.state);
+        self.information_locked(&state)
     }
 
-    /// Gives the info of the point from a locked state: kind, ref, label, source, status, format, ring, packets.
+    /// Gives the information of the point from a locked state: kind, reference (the reference), label, source, status, format, ring, packets.
     ///
-    /// Why: the status and the snapshot replies share these keys. The keys are a contract with the XTM.
-    fn info_locked(&self, s: &TpState) -> Value {
-        let sr = s.sample_rate as f64;
-        let mut m = Map::new();
-        m.insert("kind".into(), json!(self.kind));
-        m.insert("ref".into(), json!(self.reference));
-        m.insert("label".into(), json!(self.label));
-        m.insert("source".into(), json!(s.source));
-        m.insert("status".into(), json!(s.status));
-        m.insert("error".into(), json!(s.error));
-        m.insert("hint".into(), json!(s.hint));
-        m.insert("fix".into(), s.fix.clone());
-        m.insert("sample_rate".into(), json!(s.sample_rate));
-        m.insert("channel_count".into(), json!(s.channels));
-        m.insert("packet_frames".into(), json!(s.packet_frames));
-        m.insert(
+    /// Why: the status and the snapshot replies share these keys. The keys are a contract with the XTM (Ward-Beck XTM console).
+    fn information_locked(&self, state: &TestPointState) -> Value {
+        let sample_rate = state.sample_rate as f64;
+        let mut map = Map::new();
+        map.insert("kind".into(), json!(self.kind));
+        map.insert("ref".into(), json!(self.reference));
+        map.insert("label".into(), json!(self.label));
+        map.insert("source".into(), json!(state.source));
+        map.insert("status".into(), json!(state.status));
+        map.insert("error".into(), json!(state.error));
+        map.insert("hint".into(), json!(state.hint));
+        map.insert("fix".into(), state.fix.clone());
+        map.insert("sample_rate".into(), json!(state.sample_rate));
+        map.insert("channel_count".into(), json!(state.channels));
+        map.insert("packet_frames".into(), json!(state.packet_frames));
+        map.insert(
             "packet_ms".into(),
-            if s.packet_frames != 0 { json!(py::round(1000.0 * s.packet_frames as f64 / sr, 3)) } else { Value::Null },
+            if state.packet_frames != 0 { json!(py::round(1000.0 * state.packet_frames as f64 / sample_rate, 3)) } else { Value::Null },
         );
-        m.insert("ring_frames".into(), json!(s.ring.as_ref().map(|r| r.length).unwrap_or(0)));
-        m.insert(
+        map.insert("ring_frames".into(), json!(state.ring.as_ref().map(|ring| ring.length).unwrap_or(0)));
+        map.insert(
             "ring_ms".into(),
-            s.ring.as_ref().map(|r| json!(py::round(1000.0 * r.length as f64 / sr, 3))).unwrap_or(Value::Null),
+            state.ring.as_ref().map(|ring| json!(py::round(1000.0 * ring.length as f64 / sample_rate, 3))).unwrap_or(Value::Null),
         );
-        m.insert("packets".into(), json!(s.ring.as_ref().map(|r| r.packets).unwrap_or(0)));
-        m.insert("lost_packets".into(), json!(s.lost));
-        Value::Object(m)
+        map.insert("packets".into(), json!(state.ring.as_ref().map(|ring| ring.packets).unwrap_or(0)));
+        map.insert("lost_packets".into(), json!(state.lost));
+        Value::Object(map)
     }
 
     /// Gives the snapshot of the ring. Why: `ring_snapshot_in`.
@@ -315,37 +315,37 @@ impl TestPoint {
         self.snapshot_of(bins, true)
     }
 
-    /// Gives the info of the point with the waveform and the meters of the ring or of the fold-down.
+    /// Gives the information of the point with the waveform and the meters of the ring or of the fold-down.
     ///
     /// Why: the MXL engine shows each ring as a flow, with its flow id, label, head and channels.
     fn snapshot_of(&self, bins: usize, fold: bool) -> Option<Value> {
         let select = if fold { ams81::settings().get(self.slot)?.select_name() } else { String::new() };
-        let s = lock(&self.st);
-        let r = if fold { s.fold.as_ref()? } else { s.ring.as_ref()? };
-        let chans = r.snapshot(bins);
-        let head = r.head as i64;
-        let mut d = match self.info_locked(&s) {
-            Value::Object(m) => m,
+        let state = lock(&self.state);
+        let ring = if fold { state.fold.as_ref()? } else { state.ring.as_ref()? };
+        let channels = ring.snapshot(bins);
+        let head = ring.head as i64;
+        let mut map = match self.information_locked(&state) {
+            Value::Object(object) => object,
             _ => Map::new(),
         };
         let slot = &SLOTS[self.slot];
         if fold {
-            d.insert("channel_count".into(), json!(r.channels));
-            d.insert("flow_id".into(), json!(slot.fold_flow_id));
-            d.insert("label".into(), json!(format!("{} \u{b7} AMS-81 {} \u{b7} {}", slot.title, select, self.label)));
+            map.insert("channel_count".into(), json!(ring.channels));
+            map.insert("flow_id".into(), json!(slot.fold_flow_id));
+            map.insert("label".into(), json!(format!("{} \u{b7} AMS-81 {} \u{b7} {}", slot.title, select, self.label)));
         } else {
-            d.insert("flow_id".into(), json!(slot.flow_id));
-            d.insert("label".into(), json!(format!("{} \u{b7} {}", slot.title, self.label)));
+            map.insert("flow_id".into(), json!(slot.flow_id));
+            map.insert("label".into(), json!(format!("{} \u{b7} {}", slot.title, self.label)));
         }
-        d.insert("kind".into(), json!(slot.kind));
-        d.insert("slot".into(), json!(slot.name));
-        d.insert("buffer_length".into(), json!(r.length));
-        d.insert("write_head".into(), json!(head));
+        map.insert("kind".into(), json!(slot.kind));
+        map.insert("slot".into(), json!(slot.name));
+        map.insert("buffer_length".into(), json!(ring.length));
+        map.insert("write_head".into(), json!(head));
         // The meters read one packet behind the writer.
-        let meter_head = if r.length > 0 { (head - r.packet_frames as i64).rem_euclid(r.length as i64) } else { 0 };
-        d.insert("meter_head".into(), json!(meter_head));
-        d.insert("write_seq".into(), json!(r.packets));
-        d.insert("channels".into(), Value::Array(chans));
-        Some(Value::Object(d))
+        let meter_head = if ring.length > 0 { (head - ring.packet_frames as i64).rem_euclid(ring.length as i64) } else { 0 };
+        map.insert("meter_head".into(), json!(meter_head));
+        map.insert("write_seq".into(), json!(ring.packets));
+        map.insert("channels".into(), Value::Array(channels));
+        Some(Value::Object(map))
     }
 }

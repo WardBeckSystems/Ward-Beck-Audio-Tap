@@ -1,5 +1,5 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The MXL flows that the receivers write: wbs-rxN and its fold-down wbs-rxN-ams81.
+//! The MXL (Media eXchange Layer) flows that the receivers write: wbs-rxN and its fold-down wbs-rxN-ams81.
 //!
 //! Why a separate file: to write a flow on the media clock is one job, apart from the ring and the sources.
 //! point.rs writes each packet through `Published::write`; lib.rs lists the flows in `devices`.
@@ -9,9 +9,9 @@ use std::sync::Arc;
 /// The audio of a receiver as an MXL flow.
 ///
 /// Why: the router and each other reader take a receiver's audio from the MXL pool (found by the Self-Test,
-/// 2026-12-11: "wbs-rx1 not found"). The receiver writes on the TAI media clock at a running cursor
+/// 2026-12-11: "wbs-rx1 not found"). The receiver writes on the TAI (International Atomic Time) media clock at a running cursor
 /// (`wbs_mxl::ClockedWriter::write`). The packets come in bursts. The cursor keeps them without gaps, slews one sample
-/// at a time toward "now", drops a backlog more than 40 ms ahead and never goes back (Tap #62).
+/// at a time toward "now", drops a backlog more than 40 milliseconds ahead and never goes back (Tap #62).
 pub(crate) struct Published {
     pub(crate) flow: Arc<wbs_mxl::MxlFlow>,
     channels: usize,
@@ -24,22 +24,22 @@ impl Published {
     ///
     /// Why: each packet of a receiver goes into its flow, so that the readers get it at once.
     pub(crate) fn write(slot_out: &mut Option<Published>, id: &str, label: &str, rate: u32, planar: &[Vec<f32>]) {
-        let ch = planar.len();
-        let n = planar.first().map(Vec::len).unwrap_or(0);
-        if ch == 0 || n == 0 || rate == 0 {
+        let channel_count = planar.len();
+        let frame_count = planar.first().map(Vec::len).unwrap_or(0);
+        if channel_count == 0 || frame_count == 0 || rate == 0 {
             return;
         }
-        if !slot_out.as_ref().is_some_and(|p| p.channels == ch && p.rate == rate) {
+        if !slot_out.as_ref().is_some_and(|published| published.channels == channel_count && published.rate == rate) {
             Self::close(slot_out, id);
-            let e = wbs_mxl::engine();
-            let f = Arc::new(wbs_mxl::MxlFlow::new(&e.shm_base_dir(), &e.domain_id(), id, label, rate, ch, rate as usize * 2, 256, "receiver"));
-            f.ensure_open();
-            wbs_mxl::register_flow(f.clone());
-            *slot_out = Some(Published { flow: f, channels: ch, rate, writer: Default::default() });
+            let mxl_engine = wbs_mxl::engine();
+            let flow = Arc::new(wbs_mxl::MxlFlow::new(&mxl_engine.shm_base_dir(), &mxl_engine.domain_id(), id, label, rate, channel_count, rate as usize * 2, 256, "receiver"));
+            flow.ensure_open();
+            wbs_mxl::register_flow(flow.clone());
+            *slot_out = Some(Published { flow, channels: channel_count, rate, writer: Default::default() });
         }
-        let Some(p) = slot_out.as_mut() else { return };
-        let chans: Vec<Vec<f64>> = planar.iter().map(|c| c.iter().map(|v| *v as f64).collect()).collect();
-        p.writer.write(&p.flow, &chans);
+        let Some(published) = slot_out.as_mut() else { return };
+        let channels: Vec<Vec<f64>> = planar.iter().map(|channel| channel.iter().map(|sample| *sample as f64).collect()).collect();
+        published.writer.write(&published.flow, &channels);
     }
 
     /// Removes the flow. Why: a new format needs a new flow; the drop removes the old one from shared memory.

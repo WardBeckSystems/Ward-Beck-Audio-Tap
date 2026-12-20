@@ -1,5 +1,5 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The MXL reader of an mxl point: it follows the write head of one flow, also when its writer stops and starts
+//! The MXL (Media eXchange Layer) reader of an mxl point: it follows the write head of one flow, also when its writer stops and starts
 //! again.
 //!
 //! Why a separate file: the reader is one job (find new audio in a flow). It does not change the slot. It gives
@@ -41,7 +41,7 @@ pub(crate) struct MxlStep {
 /// at the new head, so that it does not play old audio from the ring again.
 pub(crate) struct MxlReader {
     pub(crate) id: String,
-    info: Option<FlowInfo>,
+    information: Option<FlowInfo>,
     live: bool,
     shown: Option<(String, Option<String>)>,
     cursor: usize,
@@ -63,7 +63,7 @@ impl MxlReader {
     pub(crate) fn new(id: &str, now: Instant) -> Self {
         MxlReader {
             id: id.to_string(),
-            info: None,
+            information: None,
             live: false,
             shown: None,
             cursor: 0,
@@ -76,13 +76,13 @@ impl MxlReader {
         }
     }
 
-    /// Gives the poll interval: one grain while the flow is live, 50 ms while the reader waits for the writer.
+    /// Gives the poll interval: one grain while the flow is live, 50 milliseconds while the reader waits for the writer.
     ///
-    /// Why: one grain keeps the latency low. 50 ms keeps the load low while there is nothing to read.
+    /// Why: one grain keeps the latency low. 50 milliseconds keeps the load low while there is nothing to read.
     pub(crate) fn interval(&self) -> Duration {
-        match &self.info {
-            Some(f) if self.live && f.sample_rate > 0 => {
-                Duration::from_secs_f64((f.quantum.max(1) as f64 / f.sample_rate as f64).clamp(0.0005, 0.05))
+        match &self.information {
+            Some(flow) if self.live && flow.sample_rate > 0 => {
+                Duration::from_secs_f64((flow.quantum.max(1) as f64 / flow.sample_rate as f64).clamp(0.0005, 0.05))
             }
             _ => Duration::from_millis(50),
         }
@@ -90,10 +90,10 @@ impl MxlReader {
 
     /// Puts the status into the step, but only when it changes. Why: the slot logs and shows only changes.
     fn show(&mut self, out: &mut MxlStep, status: &str, hint: Option<&str>) {
-        let st = (status.to_string(), hint.map(str::to_string));
-        if self.shown.as_ref() != Some(&st) {
-            self.shown = Some(st.clone());
-            out.status = Some(st);
+        let shown_now = (status.to_string(), hint.map(str::to_string));
+        if self.shown.as_ref() != Some(&shown_now) {
+            self.shown = Some(shown_now.clone());
+            out.status = Some(shown_now);
         }
     }
 
@@ -107,9 +107,9 @@ impl MxlReader {
     }
 
     /// Starts (again) at the writer's head. Why: the reader must not read old audio.
-    fn resume(&mut self, out: &mut MxlStep, w: usize, index: Option<u64>, now: Instant) {
+    fn resume(&mut self, out: &mut MxlStep, write_head: usize, index: Option<u64>, now: Instant) {
         self.live = true;
-        self.cursor = w;
+        self.cursor = write_head;
         self.index = index;
         self.last_move = now;
         self.last_read = now;
@@ -122,75 +122,75 @@ impl MxlReader {
     pub(crate) fn poll(&mut self, mxl: &dyn Mxl, now: Instant) -> MxlStep {
         let mut out = MxlStep::default();
         let Some(head) = mxl.write_head(&self.id) else {
-            self.info = None;
+            self.information = None;
             self.wait(&mut out, MXL_GONE);
             return out;
         };
-        let idx = mxl.write_index(&self.id);
+        let write_index = mxl.write_index(&self.id);
         // Find the flow (again): the first time, after the flow was gone, and at each MXL_RECHECK.
-        if self.info.is_none() || now.duration_since(self.last_check) >= MXL_RECHECK {
+        if self.information.is_none() || now.duration_since(self.last_check) >= MXL_RECHECK {
             self.last_check = now;
-            let Some(f) = mxl.flow_info(&self.id).filter(|f| f.buffer_length > 0 && f.sample_rate > 0) else {
-                self.info = None;
+            let Some(flow) = mxl.flow_info(&self.id).filter(|candidate| candidate.buffer_length > 0 && candidate.sample_rate > 0) else {
+                self.information = None;
                 self.wait(&mut out, MXL_GONE);
                 return out;
             };
-            let geom = |f: &FlowInfo| (f.buffer_length, f.channel_count, f.sample_rate, f.quantum);
-            let was = self.info.as_ref().map(geom);
-            if was != Some(geom(&f)) {
+            let geometry = |flow: &FlowInfo| (flow.buffer_length, flow.channel_count, flow.sample_rate, flow.quantum);
+            let was = self.information.as_ref().map(geometry);
+            if was != Some(geometry(&flow)) {
                 if was.is_some() {
                     self.restarts += 1; // The same id with a new ring: the writer started again in place.
                 }
-                let w = head % f.buffer_length;
-                self.info = Some(f.clone());
-                out.flow = Some(f);
-                self.resume(&mut out, w, idx, now);
+                let write_head = head % flow.buffer_length;
+                self.information = Some(flow.clone());
+                out.flow = Some(flow);
+                self.resume(&mut out, write_head, write_index, now);
                 return out;
             }
         }
-        let Some(f) = self.info.clone() else { return out };
-        let (l, q) = (f.buffer_length, f.quantum.max(1));
-        let w = head % l;
-        let avail = (w + l - self.cursor % l) % l;
-        let expect = now.duration_since(self.last_read).as_secs_f64() * f.sample_rate as f64;
+        let Some(flow) = self.information.clone() else { return out };
+        let (length, quantum) = (flow.buffer_length, flow.quantum.max(1));
+        let write_head = head % length;
+        let available = (write_head + length - self.cursor % length) % length;
+        let expect = now.duration_since(self.last_read).as_secs_f64() * flow.sample_rate as f64;
         // The head index jumps: the writer started again (the index goes back, or goes further than the time
         // explains). The index is more than a ring ahead in time: the reader is too far behind (overrun).
-        let (jumped, lost) = match (idx, self.index) {
-            (Some(i), Some(p)) if i < p => (true, 0),
-            (Some(i), Some(p)) if i - p > l as u64 => {
-                let d = i - p;
-                if d as f64 <= expect * 2.0 + q as f64 { (true, (d - l as u64).div_ceil(q as u64).max(1)) } else { (true, 0) }
+        let (jumped, lost) = match (write_index, self.index) {
+            (Some(index_now), Some(index_before)) if index_now < index_before => (true, 0),
+            (Some(index_now), Some(index_before)) if index_now - index_before > length as u64 => {
+                let advance = index_now - index_before;
+                if advance as f64 <= expect * 2.0 + quantum as f64 { (true, (advance - length as u64).div_ceil(quantum as u64).max(1)) } else { (true, 0) }
             }
             (Some(_), Some(_)) => (false, 0),
             // No index: a head much further than the time allows is a restart.
-            _ => (avail > l / 4 && avail as f64 > expect * 4.0 + 4.0 * q as f64, 0),
+            _ => (available > length / 4 && available as f64 > expect * 4.0 + 4.0 * quantum as f64, 0),
         };
         if jumped {
             if lost == 0 {
                 self.restarts += 1;
             }
             out.lost = lost;
-            self.resume(&mut out, w, idx, now);
+            self.resume(&mut out, write_head, write_index, now);
             return out;
         }
-        if avail == 0 {
+        if available == 0 {
             if self.live && now.duration_since(self.last_move) > MXL_STALL {
                 self.wait(&mut out, MXL_STOPPED);
             }
             return out;
         }
         if !self.live {
-            self.resume(&mut out, w, idx, now);
+            self.resume(&mut out, write_head, write_index, now);
             return out;
         }
-        let n = avail.min((RING_SECONDS * f.sample_rate as f64) as usize);
-        let start = (w + l - n % l) % l;
-        let planar = mxl.read_planar(&self.id, start, n);
-        if planar.len() == f.channel_count && planar.iter().all(|p| p.len() == n) {
+        let frame_count = available.min((RING_SECONDS * flow.sample_rate as f64) as usize);
+        let start = (write_head + length - frame_count % length) % length;
+        let planar = mxl.read_planar(&self.id, start, frame_count);
+        if planar.len() == flow.channel_count && planar.iter().all(|channel| channel.len() == frame_count) {
             out.audio = Some(planar);
         }
-        self.cursor = w;
-        self.index = idx;
+        self.cursor = write_head;
+        self.index = write_index;
         self.last_move = now;
         self.last_read = now;
         out
