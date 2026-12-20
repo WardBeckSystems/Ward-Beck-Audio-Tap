@@ -57,7 +57,7 @@ mod tapcard;
 mod burst;
 mod workers;
 pub use testsignals::{synthesize_test_signal_buffer, test_signals_catalog, test_signals_catalog_for, TestSignalFlow};
-use readout::ExtEntry;
+use readout::ExternalEntry;
 use testsignals::release_locks;
 use workers::terminate;
 
@@ -94,7 +94,7 @@ struct Inner {
     shutdown: AtomicBool,
     active_source: Mutex<String>,
     lock_files: Mutex<Vec<File>>,
-    external_cache: Mutex<HashMap<String, ExtEntry>>,
+    external_cache: Mutex<HashMap<String, ExternalEntry>>,
     external_rings: Mutex<HashMap<String, readout::RingEntry>>,
     external_flows: Mutex<HashMap<String, (f64, ExtFlow)>>,
     multi: multichannel::Generators,
