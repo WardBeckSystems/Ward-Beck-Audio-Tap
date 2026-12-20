@@ -47,7 +47,7 @@ pub struct State {
     pub tallies: BTreeMap<String, Tally>,
     pub events: VecDeque<Event>,
     /// The WebSocket connections and the MQTT client. Each one gets each change.
-    pub outs: Vec<Sender<Out>>,
+    pub output_senders: Vec<Sender<Out>>,
     /// The time when the IS-04 resources last changed (a new tally came).
     pub resources_at: f64,
     /// The time of the face's last GET. Lazy: Signal Presence and WILD run only while somebody looks or listens.
@@ -141,7 +141,7 @@ pub fn boot() -> f64 {
 /// Why: Signal Presence and the parameters work only while somebody hears them (lazy).
 pub fn listened() -> bool {
     let store = state().lock().unwrap();
-    !store.outs.is_empty() || wbs_common::now_f64() - store.watched_at < 10.0
+    !store.output_senders.is_empty() || wbs_common::now_f64() - store.watched_at < 10.0
 }
 
 /// Sets one tally (new or changed), and sends it at once to each subscriber. Gives true when it changed.
@@ -191,9 +191,9 @@ pub fn set(path: &str, label: &str, group: &str, value: Value, from: &'static st
     if changed_value {
         // Make the message only when somebody listens. The ids and the JSON of each change took most of the time of a
         // large POST.
-        if !store.outs.is_empty() {
+        if !store.output_senders.is_empty() {
             let message: Out = (tally.ids().0, Arc::new(tally.state().to_string()));
-            store.outs.retain(|out| out.send(message.clone()).is_ok());
+            store.output_senders.retain(|out| out.send(message.clone()).is_ok());
         }
         store.events.push_front(Event { at: now, path: path.into(), label: label.into(), value });
         store.events.truncate(EVENTS_MAXIMUM);
@@ -224,21 +224,21 @@ pub fn lamps(lamp_map: &Map<String, Value>) -> usize {
 /// Adds a subscriber, and gives its channel of each change from now on. Why: each WebSocket and the MQTT client use it.
 pub fn listen() -> std::sync::mpsc::Receiver<Out> {
     let (out_sender, out_receiver) = std::sync::mpsc::channel();
-    state().lock().unwrap().outs.push(out_sender);
+    state().lock().unwrap().output_senders.push(out_sender);
     out_receiver
 }
 
 /// The most tallies in one answer of GET /api/is07. Why: the whole list (15,000 tallies) was 2-5 megabytes, sent again
 /// at each change and parsed on the page's main thread (XTM (Ward-Beck XTM console) #42, agreed S3). Each tally is
 /// approximately 300 bytes, so a page stays under 256 kilobytes, the flow's limit.
-pub const PAGE_MAX: usize = 500;
+pub const PAGE_MAXIMUM: usize = 500;
 
 /// Gives one page of the tallies changed after `since`: (their JSON, the cursor for the next ask, more are left).
 ///
 /// Why: IS-07's GET /api/is07 answers with it. The cursor is the last tally's revision when the page is cut, else the
 /// store's `head`. A tally that changes while a client pages gets a new, higher revision, so it comes in a later page.
 pub fn page(tallies: &BTreeMap<String, Tally>, since: u64, limit: usize, head: u64) -> (Vec<Value>, u64, bool) {
-    let limit = limit.clamp(1, PAGE_MAX);
+    let limit = limit.clamp(1, PAGE_MAXIMUM);
     let mut newer: Vec<&Tally> = tallies.values().filter(|tally| tally.rev > since).collect();
     newer.sort_unstable_by_key(|tally| tally.rev);
     let more = newer.len() > limit;
@@ -325,11 +325,11 @@ mod tests {
         let (list, rev, more) = page(&tallies, 0, usize::MAX, 15_000);
         let bytes = serde_json::to_string(&list).unwrap().len();
         assert!(bytes < 256 * 1024, "{bytes} bytes");
-        assert_eq!((list.len(), rev, more), (PAGE_MAX, 500, true));
+        assert_eq!((list.len(), rev, more), (PAGE_MAXIMUM, 500, true));
         // The client follows the cursor until all came: each tally one time.
         let (mut since, mut seen) = (0, 0);
         loop {
-            let (page_list, cursor, more) = page(&tallies, since, PAGE_MAX, 15_000);
+            let (page_list, cursor, more) = page(&tallies, since, PAGE_MAXIMUM, 15_000);
             seen += page_list.len();
             since = cursor;
             if !more { break; }
