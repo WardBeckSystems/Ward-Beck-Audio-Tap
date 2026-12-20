@@ -7,9 +7,9 @@
 
 use crate::quality::Quality;
 use crate::sap::send_sap;
-use crate::sdp::{channel_lines, SdpInfo};
+use crate::sdp::{channel_lines, SdpInformation};
 use crate::transmitters::{state, Spec};
-use crate::{receiver_fold_flow, ENGINE_FLOWS, LOOP_OUTS, RECEIVER_FOLD_OUTPUTS};
+use crate::{receiver_fold_flow, ENGINE_FLOWS, LOOP_OUTPUTS, RECEIVER_FOLD_OUTPUTS};
 use std::sync::atomic::Ordering;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
@@ -44,7 +44,7 @@ fn hop_of(flow: &str) -> Option<path::Hop> {
 }
 
 /// The outputs of the router, X67-1 … 6, in order. Why: the path names the output of a routed flow.
-const ROUTER_OUTS: [&str; 6] = [ENGINE_FLOWS[0], ENGINE_FLOWS[1], ENGINE_FLOWS[2], ENGINE_FLOWS[3], LOOP_OUTS[0].0, LOOP_OUTS[1].0];
+const ROUTER_OUTS: [&str; 6] = [ENGINE_FLOWS[0], ENGINE_FLOWS[1], ENGINE_FLOWS[2], ENGINE_FLOWS[3], LOOP_OUTPUTS[0].0, LOOP_OUTPUTS[1].0];
 
 /// Gives what the XTM says feeds each MXL flow (POST /api/aes67 {"routed_from": {flow: [inputs]}}).
 ///
@@ -88,7 +88,7 @@ pub fn current_song() -> String {
 /// Gives the SDP info of a transmitter: source, song, line fault, network quality `q`, routing, channels and path.
 ///
 /// Why: a receiver of the stream sees what it carries, in the SDP (sdp-signal-info).
-pub(crate) fn sdp_info(spec: &Spec, q: Quality) -> SdpInfo {
+pub(crate) fn sdp_info(spec: &Spec, q: Quality) -> SdpInformation {
     let desc = services::mxl().describe(&spec.flow);
     let from = routed().lock().unwrap().get(&spec.flow).cloned().unwrap_or_default();
     let mut parts = vec![format!("Source: {}", desc.as_ref().map(|d| d.source.clone()).filter(|s| !s.is_empty()).or_else(|| rx8_source(&spec.flow)).unwrap_or_else(|| spec.label.clone()))];
@@ -108,7 +108,7 @@ pub(crate) fn sdp_info(spec: &Spec, q: Quality) -> SdpInfo {
     if q != Quality::Good {
         parts.push(format!("Network: {}", q.name()));
     }
-    SdpInfo {
+    SdpInformation {
         session: parts.join(" · "),
         routed_from: from.join(", "),
         app: path::hop(&spec.flow).and_then(|h| h.app),
@@ -194,7 +194,7 @@ pub(crate) fn ensure_info_watch() {
                 *song().lock().unwrap() = now;
                 let mut st = state().lock().unwrap();
                 for t in st.txs.iter_mut().filter(|t| t.running.load(Ordering::Acquire)) {
-                    let info = sdp_info(&t.spec, Quality::from_u8(t.quality.load(Ordering::Relaxed)));
+                    let info = sdp_info(&t.spec, Quality::from_number(t.quality.load(Ordering::Relaxed)));
                     if info == t.info {
                         continue;
                     }

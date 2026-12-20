@@ -1,24 +1,24 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The SDP text of a transmitter (RFC 4566 with the AES67 / RFC 7273 clock attributes), its signal path lines, its
-//! channel block and the shorter SDP for SAP.
+//! The SDP (Session Description Protocol) text of a transmitter (RFC 4566 with the AES67 / RFC 7273 clock attributes), its signal path lines, its
+//! channel block and the shorter SDP for SAP (Session Announcement Protocol).
 //!
 //! Why a separate file: to write the SDP is one job. transmitters.rs makes the SDP of each transmitter; sap.rs announces it;
-//! ravenna.rs serves it on RTSP.
+//! ravenna.rs serves it on RTSP (Real Time Streaming Protocol).
 
 use crate::{fnv, host_v4, port, ptime_text, ttl, Engine, PAYLOAD_TYPE};
 use std::net::Ipv4Addr;
 use wbs_plugin::{path, services};
 
-/// The ts-refclk value of the SDP (RFC 7273) from the PTP leader. Why: `sdp` names the clock of the stream.
+/// The ts-refclk value of the SDP (RFC 7273) from the PTP (Precision Time Protocol) leader. Why: `sdp` names the clock of the stream.
 pub use wbs_net::refclk;
 
 /// Gives the SDP (RFC 4566 with the AES67 / RFC 7273 clock attributes) of one transmitter.
 ///
-/// Why: SAP, RTSP and the API give this SDP to the receivers. `tx_id` makes the session id; `flow` is the MXL flow
+/// Why: SAP, RTSP and the API (Application Programming Interface) give this SDP to the receivers. `transmitter_id` makes the session identifier; `flow` is the MXL (Media eXchange Layer) flow
 /// that the media i= names.
 #[allow(clippy::too_many_arguments)]
 pub fn sdp(
-    tx_id: &str,
+    transmitter_id: &str,
     flow: &str,
     engine: Engine,
     name: &str,
@@ -27,11 +27,11 @@ pub fn sdp(
     channels: usize,
     sample_rate: u32,
     frames: usize,
-    refclk: &str,
-    info: &SdpInfo,
+    reference_clock: &str,
+    information: &SdpInformation,
 ) -> String {
     let host = host_v4();
-    let sess = fnv(tx_id);
+    let session_identifier = fnv(transmitter_id);
     let (port, ttl) = (port(), ttl());
     let ptime = ptime_text(frames, sample_rate);
     let by = match engine {
@@ -40,7 +40,7 @@ pub fn sdp(
     };
     format!(
         "v=0\r\n\
-         o=- {sess} {version} IN IP4 {host}\r\n\
+         o=- {session_identifier} {version} IN IP4 {host}\r\n\
          s={name}\r\n\
          i={session_i}\r\n\
          c=IN IP4 {group}/{ttl}\r\n\
@@ -52,18 +52,18 @@ pub fn sdp(
          a=ptime:{ptime}\r\n\
          a=maxptime:{ptime}\r\n\
          a=source-filter: incl IN IP4 {group} {host}\r\n\
-         a=ts-refclk:{refclk}\r\n\
-         a=mediaclk:direct=0\r\n{chans}",
-        session_i = info_line(if info.session.is_empty() { format!("Ward-Beck {by}") } else { info.session.clone() }),
-        media_i = info_line(format!("{}MXL flow {flow} → Ward-Beck {by}", if info.routed_from.is_empty() { String::new() } else { format!("Routed from {} → ", info.routed_from) })),
-        chans = info.channels,
-        app = info.app.as_ref().map(|a| format!(
+         a=ts-refclk:{reference_clock}\r\n\
+         a=mediaclk:direct=0\r\n{channel_descriptions}",
+        session_i = information_line(if information.session.is_empty() { format!("Ward-Beck {by}") } else { information.session.clone() }),
+        media_i = information_line(format!("{}MXL flow {flow} → Ward-Beck {by}", if information.routed_from.is_empty() { String::new() } else { format!("Routed from {} → ", information.routed_from) })),
+        channel_descriptions = information.channels,
+        app = information.app.as_ref().map(|application| format!(
             "a=x-wbs-app:{} {}\r\na=x-wbs-domain:{}\r\na=x-wbs-shape:{}\r\n",
-            info_line(a.model.clone()), info_line(a.name.clone()), info_line(a.domain.clone()),
-            a.svg.chars().filter(|c| !c.is_control()).collect::<String>()
+            information_line(application.model.clone()), information_line(application.name.clone()), information_line(application.domain.clone()),
+            application.svg.chars().filter(|character| !character.is_control()).collect::<String>()
         )).unwrap_or_default(),
-        tape = if info.tape.is_empty() { String::new() } else { format!("a=x-wbs-tape:{}\r\n", info_line(info.tape.clone())) },
-        path = path_lines(&info.path, &format!("Sent as AES67 L24/{sample_rate}/{channels} ({by}), {ptime} ms packets, to {group}:{port} TTL {ttl}, as \"{name}\""), &format!("http://{host}:{}", wbs_common::port())),
+        tape = if information.tape.is_empty() { String::new() } else { format!("a=x-wbs-tape:{}\r\n", information_line(information.tape.clone())) },
+        path = path_lines(&information.path, &format!("Sent as AES67 L24/{sample_rate}/{channels} ({by}), {ptime} ms packets, to {group}:{port} TTL {ttl}, as \"{name}\""), &format!("http://{host}:{}", wbs_common::port())),
     )
 }
 
@@ -79,13 +79,13 @@ pub fn path_lines(path: &[String], last: &str, base: &str) -> String {
     if path.is_empty() {
         return String::new();
     }
-    let steps: Vec<String> = path.iter().map(|p| path::sdp_text(p, 400)).chain(std::iter::once(path::sdp_text(last, 400))).collect();
+    let steps: Vec<String> = path.iter().map(|step_path| path::sdp_text(step_path, 400)).chain(std::iter::once(path::sdp_text(last, 400))).collect();
     let mut out = format!("a=x-wbs-path:{}\r\n", path::sdp_text(&steps.join(" → "), 2000));
-    for (k, st) in steps.iter().enumerate() {
-        out.push_str(&format!("a=x-wbs-step:{} {st}\r\n", k + 1));
-        if let Some(c) = path.get(k).and_then(|p| path::control_of(p)) {
-            let c: String = c.chars().filter(|ch| !ch.is_control() && !ch.is_whitespace()).take(1000).collect();
-            out.push_str(&format!("a=x-wbs-control:{} {base}{c}\r\n", k + 1));
+    for (step_index, step) in steps.iter().enumerate() {
+        out.push_str(&format!("a=x-wbs-step:{} {step}\r\n", step_index + 1));
+        if let Some(control) = path.get(step_index).and_then(|step_path| path::control_of(step_path)) {
+            let control: String = control.chars().filter(|character| !character.is_control() && !character.is_whitespace()).take(1000).collect();
+            out.push_str(&format!("a=x-wbs-control:{} {base}{control}\r\n", step_index + 1));
         }
     }
     out
@@ -95,64 +95,64 @@ pub fn path_lines(path: &[String], last: &str, base: &str) -> String {
 ///
 /// Why: information.rs finds it, and `sdp` writes it. A change makes a new announcement.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct SdpInfo {
+pub struct SdpInformation {
     /// The session i=: "Source: … · Playing: … · Line fault: …".
     pub session: String,
     /// What feeds the MXL flow ("Browser Tab, POD-33 REF 1"). Empty = not known.
     pub routed_from: String,
-    /// The a=Channel / a=label / a=track-name / a=i / a=synth-info lines, each ended by CRLF.
+    /// The a=Channel / a=label / a=track-name / a=i / a=synth-info lines, each ended by CRLF (Carriage Return Line Feed).
     pub channels: String,
     /// The signal path, source first (flow_path): a=x-wbs-path / a=x-wbs-step.
     pub path: Vec<String>,
-    /// The masking tape of the source: "<colour> <text>" (a=x-wbs-tape), "" = none. The colour is a CSS colour without
+    /// The masking tape of the source: "<colour> <text>" (a=x-wbs-tape), "" = none. The colour is a CSS (Cascading Style Sheets) colour without
     /// spaces ("#3a78d8"), or "-" for plain masking tape.
     ///
     /// Why: the label travels with the stream, colour and all (user, 2026-12-12: "the masking tape of the SDP should
     /// also travel with the masking tape inside it... a colours label that transfers").
     pub tape: String,
     /// The application that makes the flow and its domain's shape (wbs_plugin::shape): the top level that other
-    /// machines see, printed first (a=x-wbs-app, a=x-wbs-domain, a=x-wbs-shape with the SVG on one line). None: not
+    /// machines see, printed first (a=x-wbs-app, a=x-wbs-domain, a=x-wbs-shape with the SVG (Scalable Vector Graphics) on one line). None: not
     /// declared.
     pub app: Option<wbs_plugin::shape::AppTag>,
 }
 
 /// Cleans one SDP text field: no line breaks, at most 240 characters. Why: a line break breaks the SDP.
-pub(crate) fn info_line(t: String) -> String {
-    let t: String = t.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
-    t.trim().chars().take(240).collect()
+pub(crate) fn information_line(text: String) -> String {
+    let text: String = text.chars().map(|character| if character.is_control() { ' ' } else { character }).collect();
+    text.trim().chars().take(240).collect()
 }
 
 /// Gives the block of each channel for channels `first .. first+n` of a described flow, numbered from 01.
 /// Why: a receiver sees the label and the content of each channel.
-pub fn channel_lines(chans: &[services::ChannelDesc], first: usize, n: usize) -> String {
+pub fn channel_lines(channel_descriptions: &[services::ChannelDesc], first: usize, channel_count: usize) -> String {
     let mut out = String::new();
-    for (k, c) in chans.iter().skip(first).take(n).enumerate() {
+    for (channel_index, channel) in channel_descriptions.iter().skip(first).take(channel_count).enumerate() {
         out.push_str(&format!(
             "a=Channel:{:02}\r\na=label:{}\r\na=track-name:{}\r\na=i:{}\r\n{}",
-            k + 1,
-            info_line(c.label.clone()),
-            info_line(c.track.replace(' ', "_")),
-            info_line(c.info.clone()),
-            if c.params.is_empty() { String::new() } else { format!("a=synth-info:{}\r\n", info_line(c.params.clone())) }
+            channel_index + 1,
+            information_line(channel.label.clone()),
+            information_line(channel.track.replace(' ', "_")),
+            information_line(channel.info.clone()),
+            if channel.params.is_empty() { String::new() } else { format!("a=synth-info:{}\r\n", information_line(channel.params.clone())) }
         ));
     }
     out
 }
 
 /// The maximum SDP size in a SAP packet. Why: SAP has one datagram; a longer SDP drops its channel block on SAP only.
-const SAP_SDP_MAX: usize = 1200;
+const SAP_SDP_MAXIMUM: usize = 1200;
 
 /// Gives the SDP that SAP announces: the whole SDP, or without its channel block when it is too big.
 ///
 /// Why: the full SDP stays on RTSP and the API.
 pub(crate) fn sap_sdp(sdp: &str) -> std::borrow::Cow<'_, str> {
-    if sdp.len() <= SAP_SDP_MAX {
+    if sdp.len() <= SAP_SDP_MAXIMUM {
         return sdp.into();
     }
-    let s = sdp.find("a=Channel:").map(|i| &sdp[..i]).unwrap_or(sdp);
-    if s.len() <= SAP_SDP_MAX {
-        return s.into();
+    let shortened = sdp.find("a=Channel:").map(|channel_start| &sdp[..channel_start]).unwrap_or(sdp);
+    if shortened.len() <= SAP_SDP_MAXIMUM {
+        return shortened.into();
     }
     // Still too big: the step lines of the path go too (a=x-wbs-path keeps the whole path on one line).
-    s.split_inclusive("\r\n").filter(|l| !l.starts_with("a=x-wbs-step:")).collect::<String>().into()
+    shortened.split_inclusive("\r\n").filter(|line| !line.starts_with("a=x-wbs-step:")).collect::<String>().into()
 }

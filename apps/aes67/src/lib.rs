@@ -9,7 +9,7 @@
 //! - One for each engine MXL flow: the router's X67-1 … 4 (Repeater, POD-33 1 kilohertz, POD-33 400 / 100 hertz, Bit
 //!   Spitter).
 //! - The Bit Spitter's own set: its 1, 2, 4, 8 and 16-channel flows, groups .11 … .15.
-//! - The loop outs X67-5 / 6. They send again the AMS-81 stereo fold-downs of the network and MoIP receivers (read
+//! - The loop outputs X67-5 / 6. They send again the AMS-81 stereo fold-downs of the network and MoIP receivers (read
 //!   through the receivers service).
 //! - The stereo fold-downs (L / R) of the receivers: .23 … .30 (rx1 … rx8) and .45 … .52 (rx9 … rx16).
 //!
@@ -20,17 +20,17 @@
 //! | Item | Value |
 //! |---|---|
 //! | group | 239.69.<host octet 4>.<flow index + 1>. WBS_AES67_NET=239.69.10 changes the base. |
-//! | port | 5004 (WBS_AES67_PORT). TTL 16 (WBS_AES67_TTL). |
+//! | port | 5004 (WBS_AES67_PORT). TTL (Time To Live) 16 (WBS_AES67_TTL). |
 //! | format | L24 big-endian, payload type 96, ptime 1 millisecond (48 frames). The channels are the flow's channels. |
 //! | clock | The RTP timestamp starts on the TAI (International Atomic Time) media clock (mediaclk:direct=0, ts-refclk traceable). Then the send rate follows the writer of the flow (rate servo). |
-//! | SAP | 239.255.255.255:9875 each 30 seconds while the transmitter runs. A deletion at the stop. |
+//! | SAP (Session Announcement Protocol) | 239.255.255.255:9875 each 30 seconds while the transmitter runs. A deletion at the stop. |
 //! | Bonjour | RAVENNA style: _rtsp._tcp.local. with the subtype _ravenna_session. One record for each running transmitter. It points to a small RTSP (Real Time Streaming Protocol) responder (OPTIONS and DESCRIBE of rtsp://host:port/by-name/<name> or /by-id/<1-6>) on TCP (Transmission Control Protocol) WBS_AES67_RTSP_PORT (9010). Without a port there is no Bonjour, and SAP continues alone. |
-//! | name | Each transmitter has a name (default: the flow's short label), the s= of the SDP. A rename increases the SDP version (o=), withdraws the old SAP announcement, announces the new one at once and registers the Bonjour record again. |
+//! | name | Each transmitter has a name (default: the flow's short label), the s= of the SDP (Session Description Protocol). A rename increases the SDP version (o=), withdraws the old SAP announcement, announces the new one at once and registers the Bonjour record again. |
 //! | quality | Each transmitter sends GOOD (as is), BAD or UGLY (lost, late, re-ordered and doubled packets; UGLY adds loss bursts, wrong timestamps and damaged payloads). Its status counts them ("impairments"). Set it with POST {"flow_id", "quality": "good" \| "bad" \| "ugly"}. |
 //! | wide | The Bit Spitter's 16 channels also go out as 125 µs packets (ST 2110-30 level C, .16) and as two 8-channel halves at 1 millisecond (.17 channels 1-8, .18 channels 9-16). A 16-channel 1 millisecond packet (2,316 bytes) is IP-fragmented, and Dante drops it. |
 //! | rates | The Bit Spitter's odd rates: 8 channels at 44.1 kilohertz (.19), 4 channels at 88.2 kilohertz (.20) and 4 channels at 96 kilohertz (.21). 48 or 96 frames a packet (ptime 1.088 / 1 millisecond). |
 //! | arpeggio | The Bit Spitter's 8-channel song (mxl arpeggio, /api/arpeggio) on .22. |
-//! | batch | The Bit Spitter batch (wbs_plugin::batch, /api/batch): 14 odd flows over the multicast blocks (239.255 / .254 / .253 local, 239.192 / .193 / .195 org, 239.1 / 239.100, 232 SSM, 233.252 and 224.3 ad hoc, 234 unicast-prefix, 228 / 230 reserved). 1 … 16 channels, 44.1 … 96 kilohertz, 125 µs … 4 milliseconds; by-id 31 … 44. Their groups are their own (not 239.69), and they have no gst twins. |
+//! | batch | The Bit Spitter batch (wbs_plugin::batch, /api/batch): 14 odd flows over the multicast blocks (239.255 / .254 / .253 local, 239.192 / .193 / .195 org, 239.1 / 239.100, 232 SSM (Source-Specific Multicast), 233.252 and 224.3 ad hoc, 234 unicast-prefix, 228 / 230 reserved). 1 … 16 channels, 44.1 … 96 kilohertz, 125 µs … 4 milliseconds; by-id 31 … 44. Their groups are their own (not 239.69), and they have no GStreamer twins. |
 //! | mirrors | Each native transmitter (not the batch) has an ipMXL-67-30-gst twin (apps/ipmxl): GStreamer sends the same flow on group .index+101 (.101 … .122). Its flow id ends in ".gst", its name is "<label> (gst)", and SAP and RAVENNA announce it in the same way. Without GStreamer, a twin tells why, and the native transmitter continues. |
 //!
 //! The transmitters are off until a request starts them (POST /api/aes67, or WBS_AES67=all at the start).
@@ -66,12 +66,12 @@ pub use control::{
 };
 pub use information::{current_song, flow_path};
 pub use plugin::plug;
-pub use quality::{ImpairStats, Impairment, Quality};
+pub use quality::{ImpairmentCounts, Impairment, Quality};
 pub use ravenna::{parse_rtsp_request, rtsp_reply, rtsp_response, rtsp_target, RtspRequest, RtspTarget};
-pub use sdp::{channel_lines, path_lines, refclk, sdp, SdpInfo};
+pub use sdp::{channel_lines, path_lines, refclk, sdp, SdpInformation};
 pub use sender::pick_frames;
 pub use transmitters::dyn_label;
-pub use wire::{l24, rtp_packet, sap_packet};
+pub use wire::{linear_24_payload, rtp_packet, sap_packet};
 
 use control::start_tx;
 use std::net::Ipv4Addr;
@@ -116,16 +116,16 @@ pub const SPITTER_FLOWS: [(usize, &str); 5] = [
 ];
 /// The group index of the first Bit Spitter transmitter (.11). Why: the group plan.
 pub const SPITTER_INDEX: usize = 10;
-/// The loop outs, X67-5 / 6 (groups .5 / .6): the AMS-81 outputs of the network and MoIP receivers, 48 kHz 5.1.
+/// The loop outputs, X67-5 / 6 (groups .5 / .6): the AMS-81 outputs of the network and MoIP receivers, 48 kilohertz 5.1.
 ///
 /// Why: the network can receive again what the receivers fold down.
-pub const LOOP_OUTS: [(&str, &str); 2] = [("wbs-network-ams81", "Network loop out"), ("wbs-moip-ams81", "MoIP loop out")];
+pub const LOOP_OUTPUTS: [(&str, &str); 2] = [("wbs-network-ams81", "Network loop out"), ("wbs-moip-ams81", "MoIP loop out")];
 /// The group index of the first stereo transmitter of the RX-8 receivers (rx1, .23).
 ///
 /// Why: the user asked for them (user, 2026-12-06: "when a receiver has a fold down I would like a stereo transmitter created
 /// of its mix"; 2026-12-08: "16... so 8 and 8"). Each sends the AMS-81 fold-down of receiver rx1 … rx16, L / R only.
 /// rx1 … rx8 are on groups .23 … .30, rx9 … rx16 on .45 … .52 (the first free eight after the batch's by-ids
-/// 31 … 44). They have no gst twins. They are always in the table, and send when switched on
+/// 31 … 44). They have no GStreamer twins. They are always in the table, and send when switched on
 /// (POST /api/aes67 {flow_id: "wbs-rxN-ams81", enabled}).
 pub const RECEIVER_FOLD_INDEX: usize = 22;
 /// The group index of the transmitter of rx9 (.45). Why: the second rack of receivers.
@@ -175,7 +175,7 @@ pub use wbs_plugin::batch::FLOWS as BATCH;
 /// compressors"): the 8-channel test flows (wbs-flow-8ch-*, wbs-flow-shepard-*), the output of each rack module
 /// (wbs-rack-*), of each
 /// POD16 (wbs-pod-*), and the buses of the PRE-MIXERS and FADERS (wbs-premix-*, wbs-faders-*), groups .61 … .100.
-/// A flow keeps its group (a hash of its id; the next free group on a clash). They have no gst twins.
+/// A flow keeps its group (a hash of its id; the next free group on a clash). They have no GStreamer twins.
 pub const ON_DEMAND_INDEX: usize = 60;
 /// The number of groups for the transmitters made on demand. Why: the block .61 … .100.
 pub const ON_DEMAND_GROUPS: usize = 40;
@@ -197,7 +197,7 @@ pub(crate) fn on_demand_indexes(flow_id: &str) -> impl Iterator<Item = usize> {
 }
 /// The group index of the first LTC (Linear Timecode) transmitter (.161).
 ///
-/// Why: the LTC generators have mono transmitters (LTC.WBSps.ca/rust: 7 rates × UTC / COMPUTER / OFFSET, then
+/// Why: the LTC generators have mono transmitters (LTC.WBSps.ca/rust: 7 rates × UTC (Coordinated Universal Time) / COMPUTER / OFFSET, then
 /// TC100 TAI), groups .161 … .182. Each has its own fixed group (by-id 161 …).
 pub const LTC_INDEX: usize = 160;
 /// The number of LTC transmitters. Why: the block .161 … .182.
@@ -347,7 +347,7 @@ pub fn group_for(index: usize) -> Ipv4Addr {
 
 /// Gives each native group index: .1 … .6, .11 … .22. Why: `groups` adds their twins.
 fn native_indexes() -> impl Iterator<Item = usize> + Clone {
-    (0..ENGINE_FLOWS.len() + LOOP_OUTS.len()).chain(SPITTER_INDEX..EXTRA_INDEX + SPITTER_EXTRA.len())
+    (0..ENGINE_FLOWS.len() + LOOP_OUTPUTS.len()).chain(SPITTER_INDEX..EXTRA_INDEX + SPITTER_EXTRA.len())
 }
 
 /// Gives each group that this Tap can transmit on, running or not: the natives and their twins, the batch, the
@@ -440,7 +440,7 @@ mod tests {
         assert!(packet.windows(16).any(|window| window == b"application/sdp\0"));
         assert_eq!(sap_packet("f", 0, "", true)[0], 0x24);
         // Read it back with the SAP / SDP reader of the shell library (wbs_sdp), never with another application.
-        let (_, _, delete, text) = wbs_sdp::parse_sap(&sap_packet("f", 0, &sdp("f", "f", Engine::Native, "Master", 0, Ipv4Addr::new(239, 69, 1, 1), 2, 48000, 48, &refclk(None), &SdpInfo::default()), false)).unwrap();
+        let (_, _, delete, text) = wbs_sdp::parse_sap(&sap_packet("f", 0, &sdp("f", "f", Engine::Native, "Master", 0, Ipv4Addr::new(239, 69, 1, 1), 2, 48000, 48, &refclk(None), &SdpInformation::default()), false)).unwrap();
         assert!(!delete);
         let facts = wbs_sdp::facts(&text);
         assert_eq!(facts.group.as_deref(), Some("239.69.1.1"));
@@ -454,7 +454,7 @@ mod tests {
 
     #[test]
     fn sdp_name_and_version() {
-        let text = sdp("wbs-flow-ref-tone", "wbs-flow-ref-tone", Engine::Native, "Studio A Tone", 3, Ipv4Addr::new(239, 69, 1, 2), 2, 48000, 48, &refclk(None), &SdpInfo::default());
+        let text = sdp("wbs-flow-ref-tone", "wbs-flow-ref-tone", Engine::Native, "Studio A Tone", 3, Ipv4Addr::new(239, 69, 1, 2), 2, 48000, 48, &refclk(None), &SdpInformation::default());
         let line = |prefix: &str| text.lines().find(|candidate| candidate.starts_with(prefix)).unwrap().to_string();
         assert_eq!(line("s="), "s=Studio A Tone");
         assert_eq!(line("i="), "i=Ward-Beck AES67");
@@ -469,7 +469,7 @@ mod tests {
 
     #[test]
     fn wide_odd_rate_and_twin_sdps() {
-        let text = sdp("wbs-flow-bit-spitter-16@125us.gst", "wbs-flow-bit-spitter-16", Engine::Gst, "BS", 0, Ipv4Addr::new(239, 69, 1, 116), 16, 48000, 6, &refclk(None), &SdpInfo::default());
+        let text = sdp("wbs-flow-bit-spitter-16@125us.gst", "wbs-flow-bit-spitter-16", Engine::Gst, "BS", 0, Ipv4Addr::new(239, 69, 1, 116), 16, 48000, 6, &refclk(None), &SdpInformation::default());
         assert!(text.contains("i=Ward-Beck ipMXL-67-30-gst\r\n"), "{text}");
         assert!(text.contains("i=MXL flow wbs-flow-bit-spitter-16 → Ward-Beck ipMXL-67-30-gst\r\n"), "{text}");
         assert!(text.contains("a=rtpmap:96 L24/48000/16\r\na=ptime:0.125\r\na=maxptime:0.125\r\n"), "{text}");
@@ -585,8 +585,8 @@ mod tests {
     }
 
     #[test]
-    fn loop_outs() {
-        assert_eq!(LOOP_OUTS.map(|loop_out| loop_out.0), ["wbs-network-ams81", "wbs-moip-ams81"]);
+    fn loop_outputs() {
+        assert_eq!(LOOP_OUTPUTS.map(|loop_out| loop_out.0), ["wbs-network-ams81", "wbs-moip-ams81"]);
         let all_groups = super::groups();
         let native: Vec<u8> = [1, 2, 3, 4, 5, 6].into_iter().chain(11..=22).collect();
         let want: Vec<u8> = native.iter().copied().chain(native.iter().map(|octet| octet + 100)).collect();
@@ -661,8 +661,8 @@ mod tests {
 
     /// Sends `packet_count` packets (sequence number in the header) through an impairment. Gives what came out, in
     /// order, and the counts. Why: the quality tests.
-    fn wire(quality: Quality, packet_count: u16) -> (Vec<Vec<u8>>, ImpairStats) {
-        let stats = ImpairStats::default();
+    fn wire(quality: Quality, packet_count: u16) -> (Vec<Vec<u8>>, ImpairmentCounts) {
+        let stats = ImpairmentCounts::default();
         let mut net = Impairment::new(0x5eed);
         let mut out = Vec::new();
         for sequence in 0..packet_count {
@@ -703,7 +703,7 @@ mod tests {
 mod information_tests {
     use super::*;
     use crate::information::parse_mpris;
-    use crate::sdp::{info_line, sap_sdp};
+    use crate::sdp::{information_line, sap_sdp};
     use wbs_plugin::path;
     use wbs_plugin::services::ChannelDesc;
 
@@ -719,7 +719,7 @@ mod information_tests {
     #[test]
     fn information_lines_and_channel_block() {
         let channel = |label: &str| ChannelDesc { label: label.into(), track: format!("{label} X"), info: format!("{label} sweep"), params: "Pattern=sweep".into() };
-        let information = SdpInfo {
+        let information = SdpInformation {
             session: "Source: M452S · Playing: Zara Larsson - Midnight Sun · Line fault: Clean".into(),
             routed_from: "Browser Tab".into(),
             channels: channel_lines(&[channel("AES 1/2 A"), channel("AES 1/2 B"), channel("AES 3/4 A")], 1, 2),
@@ -761,7 +761,7 @@ mod information_tests {
         let dump = "({'CanPlay': <true>, 'Metadata': <{'mpris:length': <int64 1>, 'xesam:album': <'Midnight Sun'>, 'xesam:artist': <['Zara Larsson']>, 'xesam:title': <'Midnight Sun'>}>, 'PlaybackStatus': <'Playing'>},)";
         assert_eq!(parse_mpris(dump).as_deref(), Some("Zara Larsson - Midnight Sun"));
         assert_eq!(parse_mpris("({'Metadata': <{'xesam:title': <'Only'>}>},)").as_deref(), Some("Only"));
-        assert_eq!(info_line("a\r\nb".into()), "a  b");
+        assert_eq!(information_line("a\r\nb".into()), "a  b");
     }
 
     #[test]

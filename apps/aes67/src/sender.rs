@@ -5,9 +5,9 @@
 //! Why a separate file: the sender is one job (pace and send). control.rs starts `sender` in a thread for each
 //! running transmitter.
 
-use crate::quality::{ImpairStats, Impairment, Quality};
+use crate::quality::{ImpairmentCounts, Impairment, Quality};
 use crate::transmitters::{Source, Spec};
-use crate::wire::{l24, multicast_socket, rtp_packet};
+use crate::wire::{linear_24_payload, multicast_socket, rtp_packet};
 use crate::{dry_run, fnv, groups, host_v4, is_loop, port, ttl, Engine, LOOP_ERROR, MAXIMUM_QUEUE_FRAMES, PAYLOAD_TYPE};
 use crate::PREROLL_FRAMES;
 use socket2::{SockAddr, Socket};
@@ -62,7 +62,7 @@ pub(crate) struct Counters {
     pub(crate) rate: Arc<AtomicU64>,
     pub(crate) error: Arc<Mutex<Option<String>>>,
     pub(crate) quality: Arc<AtomicU8>,
-    pub(crate) impair: Arc<ImpairStats>,
+    pub(crate) impair: Arc<ImpairmentCounts>,
 }
 
 /// How long a sending transmitter waits with no audio from its source before it idles. Why: a source that stopped
@@ -238,7 +238,7 @@ pub(crate) fn sender(spec: Spec, group: Ipv4Addr, c: Counters) {
                 f.resize(frames_pp, vec![0.0; nch]);
                 f
             };
-            let q = Quality::from_u8(quality.load(Ordering::Relaxed));
+            let q = Quality::from_number(quality.load(Ordering::Relaxed));
             match &mut wire {
                 Wire::Native(sock) => {
                     for pkt in net.step(q, rtp_packet(seq, ts, ssrc, &frames), &impair) {
@@ -295,7 +295,7 @@ pub(crate) fn sender(spec: Spec, group: Ipv4Addr, c: Counters) {
                                 bytes.extend_from_slice(&pkt);
                             }
                         } else {
-                            bytes = l24(&frames);
+                            bytes = linear_24_payload(&frames);
                         }
                         // A loop out that would loop writes nothing to the pipeline.
                         let w = if looped { Ok(()) } else { pipe.stdin.as_mut().map(|w| w.write_all(&bytes)).unwrap_or(Ok(())) };

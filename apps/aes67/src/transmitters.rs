@@ -6,10 +6,10 @@
 //! ravenna.rs read and change.
 
 use crate::information::sdp_info;
-use crate::quality::{ImpairStats, Quality};
-use crate::sdp::{refclk, sdp, SdpInfo};
+use crate::quality::{ImpairmentCounts, Quality};
+use crate::sdp::{refclk, sdp, SdpInformation};
 use crate::{fnv, frames_for, group_for, host_v4, ltc_slot, on_demand, port, ptime_text, router_slot, receiver_fold_flow, receiver_fold_index};
-use crate::{on_demand_indexes, BATCH, BATCH_INDEX, ENGINE_FLOWS, EXTRA_INDEX, TWIN_OFFSET, TWIN_SUFFIX, LOOP_OUTS};
+use crate::{on_demand_indexes, BATCH, BATCH_INDEX, ENGINE_FLOWS, EXTRA_INDEX, TWIN_OFFSET, TWIN_SUFFIX, LOOP_OUTPUTS};
 use crate::{Engine, LTC_INDEX, LTC_COUNT, PTIME_FRAMES, ROUTER_INDEX, ROUTER_COUNT, RECEIVER_FOLD_OUTPUTS, SPITTER_EXTRA};
 use crate::{ttl, PAYLOAD_TYPE, SPITTER_FLOWS, SPITTER_INDEX};
 use serde_json::{json, Value};
@@ -80,7 +80,7 @@ pub(crate) struct Tx {
     pub(crate) group: Ipv4Addr,
     /// The quality as a u8 (the Quality::ALL index). The sender reads it for each packet.
     pub(crate) quality: Arc<AtomicU8>,
-    pub(crate) impair: Arc<ImpairStats>,
+    pub(crate) impair: Arc<ImpairmentCounts>,
     pub(crate) running: Arc<AtomicBool>,
     pub(crate) packets: Arc<AtomicU64>,
     pub(crate) underruns: Arc<AtomicU64>,
@@ -90,7 +90,7 @@ pub(crate) struct Tx {
     pub(crate) error: Arc<Mutex<Option<String>>>,
     pub(crate) thread: Option<JoinHandle<()>>,
     /// The SDP info last announced. A change announces again with a new version.
-    pub(crate) info: SdpInfo,
+    pub(crate) info: SdpInformation,
     /// The SDP and the signal path as GET /api/aes67 shows them, kept for two seconds (`described`).
     pub(crate) shown: Mutex<Option<Shown>>,
 }
@@ -120,7 +120,7 @@ impl Tx {
             version: 0,
             mdns: None,
             quality: Arc::new(AtomicU8::new(0)),
-            impair: Arc::new(ImpairStats::default()),
+            impair: Arc::new(ImpairmentCounts::default()),
             running: Arc::new(AtomicBool::new(false)),
             packets: Arc::new(AtomicU64::new(0)),
             underruns: Arc::new(AtomicU64::new(0)),
@@ -129,7 +129,7 @@ impl Tx {
             started_at: None,
             error: Arc::new(Mutex::new(None)),
             thread: None,
-            info: SdpInfo::default(),
+            info: SdpInformation::default(),
             shown: Mutex::new(None),
         }
     }
@@ -147,7 +147,7 @@ impl Tx {
         }
         let s = &self.spec;
         let good = sdp_info(s, Quality::Good);
-        let now = Quality::from_u8(q);
+        let now = Quality::from_number(q);
         let sdp = if now == Quality::Good { self.sdp_with(&good) } else { self.sdp_with(&sdp_info(s, now)) };
         let mut p = good.path;
         p.push(format!("Sent as AES67 to {}:{}", self.group, port()));
@@ -164,11 +164,11 @@ impl Tx {
     /// Gives the SDP now, with the info of the current quality. Why: SAP and RTSP.
     pub(crate) fn sdp(&self) -> String {
         let s = &self.spec;
-        self.sdp_with(&sdp_info(s, Quality::from_u8(self.quality.load(Ordering::Relaxed))))
+        self.sdp_with(&sdp_info(s, Quality::from_number(self.quality.load(Ordering::Relaxed))))
     }
 
     /// Gives the SDP with the info `info`. Why: a withdrawal must give the SDP that was announced.
-    pub(crate) fn sdp_with(&self, info: &SdpInfo) -> String {
+    pub(crate) fn sdp_with(&self, info: &SdpInformation) -> String {
         let s = &self.spec;
         sdp(&s.id, &s.flow, s.engine, &self.name, self.version, self.group, s.channels, s.sample_rate, s.frames, &refclk(services::aoip().ptp_leader()), info)
     }
@@ -212,7 +212,7 @@ impl Tx {
             "mirror_of": (s.engine == Engine::Gst).then(|| s.id.trim_end_matches(TWIN_SUFFIX).to_string()),
             "source_flow": s.flow,
             "channel_first": s.channel_first,
-            "quality": Quality::from_u8(self.quality.load(Ordering::Relaxed)).name(),
+            "quality": Quality::from_number(self.quality.load(Ordering::Relaxed)).name(),
             "impairments": self.impair.json(),
             "name": self.name,
             "version": self.version,
@@ -270,7 +270,7 @@ pub(crate) fn specs() -> Vec<Spec> {
         .map(|(i, f)| spec(i, &f.flow_id, &f.flow_id, short_label(&f.label), 0, f.channel_count, f.sample_rate, PTIME_FRAMES, Source::Engine))
         .collect();
     // The loop outs are always there (by-id 5 / 6). They send when their receiver has audio.
-    for (k, (id, label)) in LOOP_OUTS.iter().enumerate() {
+    for (k, (id, label)) in LOOP_OUTPUTS.iter().enumerate() {
         v.push(spec(ENGINE_FLOWS.len() + k, id, id, label.to_string(), 0, 6, 48000, PTIME_FRAMES, Source::LoopOut));
     }
     // The Bit Spitter's own set is always in the list (the engine makes the flows when it starts).

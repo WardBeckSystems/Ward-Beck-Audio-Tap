@@ -1,5 +1,5 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The SAP announcer: one SAP packet for a transmitter, and the thread that announces each running transmitter.
+//! The SAP (Session Announcement Protocol) announcer: one SAP packet for a transmitter, and the thread that announces each running transmitter.
 //!
 //! Why a separate file: to announce is one job, apart from the senders. control.rs, information.rs and the profile
 //! changes call `send_sap`; control.rs starts `ensure_sap_thread`.
@@ -21,15 +21,15 @@ pub(crate) static GOODBYE: AtomicBool = AtomicBool::new(false);
 
 /// Sends one SAP announcement (or deletion) of a transmitter, when SAP is on and it is not a dry run.
 ///
-/// Why: a start, a stop, a rename, an info change and the announcer thread send through this one function.
+/// Why: a start, a stop, a rename, an information change and the announcer thread send through this one function.
 pub(crate) fn send_sap(flow_id: &str, version: u32, sdp: &str, delete: bool) {
     let goodbye = delete && GOODBYE.load(Ordering::SeqCst);
     if dry_run() || !(sap_on() || goodbye) {
         return;
     }
-    if let Ok(s) = multicast_socket() {
-        let dest = SockAddr::from(SocketAddrV4::new(SAP_GROUP, SAP_PORT));
-        let _ = s.send_to(&sap_packet(flow_id, version, &sap_sdp(sdp), delete), &dest);
+    if let Ok(socket) = multicast_socket() {
+        let destination = SockAddr::from(SocketAddrV4::new(SAP_GROUP, SAP_PORT));
+        let _ = socket.send_to(&sap_packet(flow_id, version, &sap_sdp(sdp), delete), &destination);
     }
 }
 
@@ -37,24 +37,24 @@ pub(crate) fn send_sap(flow_id: &str, version: u32, sdp: &str, delete: bool) {
 ///
 /// Why: SAP (RFC 2974) announces again at an interval; this crate uses a fixed 30 s. The thread ends when no
 /// transmitter runs.
-pub(crate) fn ensure_sap_thread(st: &mut State) {
-    if st.sap_thread.as_ref().map(|h| !h.is_finished()).unwrap_or(false) {
+pub(crate) fn ensure_sap_thread(transmitter_state: &mut State) {
+    if transmitter_state.sap_thread.as_ref().map(|handle| !handle.is_finished()).unwrap_or(false) {
         return;
     }
-    st.sap_thread = Some(wbs_common::spawn_named("aes67-sap", || loop {
+    transmitter_state.sap_thread = Some(wbs_common::spawn_named("aes67-sap", || loop {
         let live: Vec<(String, u32, String)> = {
-            let st = state().lock().unwrap();
-            st.txs
+            let transmitter_state = state().lock().unwrap();
+            transmitter_state.txs
                 .iter()
-                .filter(|t| t.running.load(Ordering::Acquire))
-                .map(|t| (t.id().to_string(), t.version, t.sdp()))
+                .filter(|transmitter| transmitter.running.load(Ordering::Acquire))
+                .map(|transmitter| (transmitter.id().to_string(), transmitter.version, transmitter.sdp()))
                 .collect()
         };
         if live.is_empty() || wbs_common::is_shutting_down() {
             return;
         }
-        for (id, v, sdp) in &live {
-            send_sap(id, *v, sdp, false);
+        for (id, version, sdp) in &live {
+            send_sap(id, *version, sdp, false);
         }
         let until = Instant::now() + SAP_INTERVAL;
         while Instant::now() < until {

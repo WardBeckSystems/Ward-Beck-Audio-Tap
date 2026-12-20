@@ -8,7 +8,7 @@ use crate::information::{ensure_info_watch, routed, sdp_info, tapes};
 use crate::quality::Quality;
 use crate::ravenna::{bonjour_register, bonjour_unregister, RTSP};
 use crate::sap::{ensure_sap_thread, send_sap, GOODBYE};
-use crate::sdp::info_line;
+use crate::sdp::information_line;
 use crate::sender::{sender, Counters};
 use crate::transmitters::{adopt, state, State, Tx};
 use crate::{dry_run, no_bonjour, on_demand, port, ptime_text, sanitize_name, sap_on, SAP_GROUP, SAP_PORT};
@@ -156,7 +156,7 @@ pub(crate) fn start_tx(st: &mut State, i: usize) {
     t.impair.reset();
     t.running.store(true, Ordering::Release);
     t.started_at = Some(wbs_common::now_f64());
-    t.info = sdp_info(&t.spec, Quality::from_u8(t.quality.load(Ordering::Relaxed)));
+    t.info = sdp_info(&t.spec, Quality::from_number(t.quality.load(Ordering::Relaxed)));
     ensure_info_watch();
     let c = Counters {
         running: t.running.clone(),
@@ -315,7 +315,7 @@ fn apply(body: &serde_json::Map<String, Value>) -> Result<(), String> {
         let m = m.as_object().ok_or("tapes: {flow: {text, col}}")?;
         let mut t = tapes().lock().unwrap();
         for (flow, v) in m {
-            let text: String = info_line(v["text"].as_str().unwrap_or_default().to_string()).chars().take(48).collect();
+            let text: String = information_line(v["text"].as_str().unwrap_or_default().to_string()).chars().take(48).collect();
             // A colour is one word (#rrggbb, rgb(...) without spaces, a name): no spaces in a=x-wbs-tape's first field.
             let col: String = v["col"].as_str().unwrap_or_default().chars().filter(|c| !c.is_whitespace()).take(32).collect();
             if text.is_empty() { t.remove(flow); } else { t.insert(flow.clone(), (text, col)); }
@@ -334,7 +334,7 @@ fn apply(body: &serde_json::Map<String, Value>) -> Result<(), String> {
                 .ok_or("routed_from: each flow takes a list of inputs")?
                 .iter()
                 .filter_map(|x| x.as_str())
-                .map(|x| info_line(x.to_string()).chars().take(64).collect())
+                .map(|x| information_line(x.to_string()).chars().take(64).collect())
                 .filter(|x: &String| !x.is_empty())
                 .take(16)
                 .collect();
@@ -424,7 +424,7 @@ pub fn batch_status() -> Value {
                 "ptime_ms": ptime_text(s.frames, s.sample_rate).parse::<f64>().unwrap_or(1.0),
                 "running": t.running.load(Ordering::Acquire),
                 "packets": t.packets.load(Ordering::Relaxed),
-                "quality": Quality::from_u8(t.quality.load(Ordering::Relaxed)).name(),
+                "quality": Quality::from_number(t.quality.load(Ordering::Relaxed)).name(),
                 "error": t.error.lock().unwrap().clone(),
             })
         }).collect::<Vec<_>>(),
