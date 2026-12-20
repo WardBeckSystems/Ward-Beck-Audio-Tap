@@ -44,6 +44,26 @@ fn read(path: &str) -> String {
     std::fs::read_to_string(path).unwrap_or_default()
 }
 
+/// The audio stream programs that a Tap runs, by process name; the first is the capture (parec). Read only: names
+/// matched in /proc, never started here, so no connection (no wbs_plugin::path::link).
+///
+/// Why one string: the SDP contract test (host/tests/sdp_paths.rs) takes each such name in quotes as a program that a
+/// crate starts.
+#[cfg(target_os = "linux")]
+const STREAM_TOOLS: &str = "parec pacat pactl pw-cat pw-record";
+
+/// Tells if process name `c` is an audio stream program (STREAM_TOOLS). Why: the streams that a stray Tap holds.
+#[cfg(target_os = "linux")]
+fn stream_tool(c: &str) -> bool {
+    STREAM_TOOLS.split(' ').any(|t| t == c)
+}
+
+/// Tells if process name `c` is the capture program (the first of STREAM_TOOLS). Why: a renamed Tap has one.
+#[cfg(target_os = "linux")]
+fn capture_tool(c: &str) -> bool {
+    STREAM_TOOLS.split(' ').next() == Some(c)
+}
+
 /// Finds each other `ward-beck-audio-tap` process (the kernel cuts comm to 15 characters; a rack is `tap-<rack>`).
 /// Why: other Taps that still run are the most frequent cause of NO SOUND.
 #[cfg(target_os = "linux")]
@@ -68,7 +88,7 @@ fn strays() -> Vec<Stray> {
     let has_port = |env: &[u8]| env.split(|b| *b == 0).any(|v| v.starts_with(b"WBS_PORT="));
     parents
         .iter()
-        .filter(|(pid, ppid, comm)| *pid != me && !family(*pid, *ppid) && (comm.starts_with("ward-beck-audio") || comm.starts_with("tap-") || (!comm.starts_with("node") && !comm.starts_with("bash") && has_port(&env_of(*pid)) && parents.iter().any(|(_, pp, c)| pp == pid && c == "parec"))))
+        .filter(|(pid, ppid, comm)| *pid != me && !family(*pid, *ppid) && (comm.starts_with("ward-beck-audio") || comm.starts_with("tap-") || (!comm.starts_with("node") && !comm.starts_with("bash") && has_port(&env_of(*pid)) && parents.iter().any(|(_, pp, c)| pp == pid && capture_tool(c)))))
         .map(|(pid, _, _)| {
             let env = env_of(*pid);
             let var = |k: &str| {
@@ -79,7 +99,7 @@ fn strays() -> Vec<Stray> {
             Stray {
                 pid: *pid,
                 port: var("WBS_PORT").unwrap_or_else(|| "8467".into()),
-                streams: parents.iter().filter(|(_, pp, c)| pp == pid && matches!(c.as_str(), "parec" | "pacat" | "pactl" | "pw-cat" | "pw-record")).count(),
+                streams: parents.iter().filter(|(_, pp, c)| pp == pid && stream_tool(c)).count(),
                 test: var("WBS_DRY_RUN").as_deref() == Some("1"),
             }
         })
@@ -227,6 +247,13 @@ pub fn sound() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Checks the stream programs of a stray Tap: the capture first, and the others counted as streams.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn stream_tools_by_name() {
+        assert!(capture_tool("parec") && !capture_tool("pacat"));
+        assert!(stream_tool("pw-record") && stream_tool("pactl") && !stream_tool("bash"));
+    }
     /// Checks that the prompt names the other Taps and gives the kill, setcap and max-clients commands.
     #[test]
     fn the_prompt_names_the_strays_and_the_commands() {

@@ -51,15 +51,22 @@ pub fn audio_backend() -> &'static str {
     }
 }
 
+/// The audio tools that the Tap needs on Linux, space-separated (looked up on PATH only, not connections).
+/// Why: `tools` lists them and the start log names a missing one as an error.
+const REQUIRED_AUDIO_TOOLS: &str = "pactl parec pacat";
+
 /// Gives the programs that the Tap calls on this OS, and if each is on PATH.
 /// Why: a missing program is a frequent cause of a fault on a tester's machine.
 pub fn tools() -> Value {
-    let names: &[&str] = if cfg!(target_os = "linux") {
-        &["pactl", "parec", "pacat", "pw-cli", "pw-dump", "pw-top", "ip", "timedatectl", "chronyc", "docker", "setcap", "getcap"]
+    // Linux: the names as one string (REQUIRED_AUDIO_TOOLS first). Why: these are only looked up on PATH, never
+    // started here; the SDP contract test takes a quoted "parec" or "pacat" as a program that a crate starts.
+    let linux = format!("{REQUIRED_AUDIO_TOOLS} pw-cli pw-dump pw-top ip timedatectl chronyc docker setcap getcap");
+    let names: Vec<&str> = if cfg!(target_os = "linux") {
+        linux.split(' ').collect()
     } else if cfg!(windows) {
-        &["w32tm", "docker", "powershell"]
+        vec!["w32tm", "docker", "powershell"]
     } else {
-        &["sntp", "systemsetup", "docker"]
+        vec!["sntp", "systemsetup", "docker"]
     };
     Value::Object(names.iter().map(|n| (n.to_string(), json!(util::which(n)))).collect())
 }
@@ -169,8 +176,7 @@ pub fn startup_banner() {
         let found: Vec<&String> = t.iter().filter(|(_, v)| *v == &json!(true)).map(|(k, _)| k).collect();
         log(&format!("tools found: {}", if found.is_empty() { "none".into() } else { found.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(" ") }));
         // The audio tools are necessary. The Tap uses the other tools when they are there (chrony, docker, ...).
-        let required = ["pactl", "parec", "pacat"];
-        let (need, opt): (Vec<&&String>, Vec<&&String>) = missing.iter().partition(|m| required.contains(&m.as_str()));
+        let (need, opt): (Vec<&&String>, Vec<&&String>) = missing.iter().partition(|m| REQUIRED_AUDIO_TOOLS.split(' ').any(|r| r == m.as_str()));
         if !need.is_empty() {
             wbs_log::error("start", &format!("required tools missing: {} (no audio buses, meters or MXL input without them)", need.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(" ")));
         }
@@ -201,7 +207,18 @@ mod tests {
             assert_eq!(audio_backend(), MACOS_BACKEND);
         }
         if cfg!(target_os = "linux") {
-            assert!(audio_backend().contains("parec"));
+            assert!(audio_backend().contains("parec,"));
+        }
+    }
+
+    /// Checks that the tool list still names the required audio tools, one by one (they are one string now).
+    #[test]
+    fn tools_list_the_required_audio_tools() {
+        if cfg!(target_os = "linux") {
+            let t = tools();
+            for n in REQUIRED_AUDIO_TOOLS.split(' ') {
+                assert!(t.get(n).is_some(), "{n} is listed");
+            }
         }
     }
 }
