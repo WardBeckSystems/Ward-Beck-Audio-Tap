@@ -1,8 +1,8 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The plugin that connects the MXL reader and writer to the Tap host, at /api/mxlsdk.
+//! The plugin that connects the MXL (Media eXchange Layer) reader and writer to the Tap host, at /api/mxlsdk.
 //!
-//! API:
-//! - GET  /api/mxlsdk: the reader and the writers in use, and the loaded SDK (version, path).
+//! API (Application Programming Interface):
+//! - GET  /api/mxlsdk: the reader and the writers in use, and the loaded SDK (Software Development Kit) (version, path).
 //! - POST /api/mxlsdk {"reader": "WBS"|"MXL", "writer": true|false, "flows": [ids] | ["*"] | []}
 //! - GET  /api/mxlsdk/compare?flow=<id>&count=<n>: the same samples through both readers.
 //!
@@ -34,7 +34,7 @@ impl Plugin for MxlSdk {
         match path {
             "/api/mxlsdk" => Some(Ok(json_reply(&crate::status()))),
             "/api/mxlsdk/compare" => Some((|| {
-                let Some(flow) = qs_first(query, "flow").filter(|f| !f.is_empty()) else {
+                let Some(flow) = qs_first(query, "flow").filter(|flow_text| !flow_text.is_empty()) else {
                     return Ok(json_error(400, "send ?flow=<id>"));
                 };
                 let count = qs_int(query, "count", 480)?.clamp(1, 48_000) as usize;
@@ -47,23 +47,23 @@ impl Plugin for MxlSdk {
     /// Why: the face switches the reader and the writer.
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         (path == "/api/mxlsdk").then(|| {
-            let o = loads_obj(body)?;
-            if let Some(r) = o.get("reader").and_then(|v| v.as_str()) {
-                let mxl = match r.to_ascii_uppercase().as_str() {
+            let object = loads_obj(body)?;
+            if let Some(reader_name) = object.get("reader").and_then(|value| value.as_str()) {
+                let mxl = match reader_name.to_ascii_uppercase().as_str() {
                     "MXL" => true,
                     "WBS" => false,
                     _ => return Ok(json_error(400, "reader is \"WBS\" or \"MXL\"")),
                 };
-                if let Err(e) = crate::set_reader(mxl) {
-                    return Ok(json_error(503, &e));
+                if let Err(error) = crate::set_reader(mxl) {
+                    return Ok(json_error(503, &error));
                 }
             }
-            if let Some(f) = o.get("flows").and_then(|v| v.as_array()) {
-                crate::set_writer_flows(f.iter().filter_map(|v| v.as_str().map(str::to_string)).collect());
+            if let Some(flows) = object.get("flows").and_then(|value| value.as_array()) {
+                crate::set_writer_flows(flows.iter().filter_map(|value| value.as_str().map(str::to_string)).collect());
             }
-            if let Some(w) = o.get("writer").and_then(|v| v.as_bool()) {
-                if let Err(e) = crate::set_writer(w) {
-                    return Ok(json_error(503, &e));
+            if let Some(writer_on) = object.get("writer").and_then(|value| value.as_bool()) {
+                if let Err(error) = crate::set_writer(writer_on) {
+                    return Ok(json_error(503, &error));
                 }
             }
             Ok(json_reply(&crate::status()))
@@ -71,7 +71,7 @@ impl Plugin for MxlSdk {
     }
 }
 
-/// Registers the MXL reader and writer with the host, and gives the reader to the WBS engine.
+/// Registers the MXL reader and writer with the host, and gives the reader to the WBS (Ward-Beck Systems) engine.
 ///
 /// Why: the host calls it at start. The engine reads through the SDK only when this plugin is in the build.
 pub fn plug() {

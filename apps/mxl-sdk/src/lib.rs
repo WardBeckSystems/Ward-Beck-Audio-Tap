@@ -1,21 +1,21 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The MXL reader and writer (crate wbs-mxl-sdk).
+//! The MXL (Media eXchange Layer) reader and writer (crate wbs-mxl-sdk).
 //!
-//! Why: the user asked for it (user, 2026-12-11: "a second MXL reader and writer ... this SDK in the purest form as
+//! Why: the user asked for it (user, 2026-12-11: "a second MXL reader and writer ... this SDK (Software Development Kit) in the purest form as
 //! an SDK, used as a reference and changeable into play").
 //!
 //! There are two readers and two writers, side by side, so that each can be tested against the other:
-//! - **WBS reader and writer** (apps/mxl): the Tap's own Rust. It uses the engine's rings and a byte-offset reader of
+//! - **WBS (Ward-Beck Systems) reader and writer** (apps/mxl): the Tap's own Rust. It uses the engine's rings and a byte-offset reader of
 //!   the flows of other writers.
 //! - **MXL reader and writer** (this crate): the official MXL SDK (submodule `MXL-SDK`, github.com/dmf-mxl/mxl, not
-//!   changed). It uses its own Rust bindings to the C API of the SDK's docs/Usage.md: one instance for each domain,
+//!   changed). It uses its own Rust bindings to the C API (Application Programming Interface) of the SDK's docs/Usage.md: one instance for each domain,
 //!   one flow reader or writer for each flow, samples read and written by index, and released after use.
 //!
 //! The settings:
 //! - `reader`: "WBS" or "MXL". This reader reads every flow that the engine does not write itself. The receivers,
 //!   the meters and the router all read through the engine, which asks `services::mxl_sdk().reader_in_play()`.
 //! - `writer`: when on, the MXL writer copies the engine's flows into domain `domain-wbs-mxl-sdk`, one flow for each
-//!   flow, at the same TAI index. `flows` selects the flows (the engine's own "wbs-flow-…" flows by default). Each
+//!   flow, at the same TAI (International Atomic Time) index. `flows` selects the flows (the engine's own "wbs-flow-…" flows by default). Each
 //!   copy gets an id made from the WBS flow's id, and the label + " · MXL". The Tap finds these flows like all
 //!   other flows. Thus the WBS reader reads what the MXL writer wrote, and the MXL reader reads what the WBS writer
 //!   wrote.
@@ -27,7 +27,7 @@
 //!
 //! This file holds the settings, the status and the devices. Other files:
 //! - sdk.rs: the libmxl bindings, the MXL reader, the writer's copy loop and the compare (Unix only).
-//! - data.rs: the ANC data flows (video/smpte291) that the M5040T chat room writes and reads, grain by grain
+//! - data.rs: the ANC (Ancillary data) data flows (video/smpte291) that the M5040T chat room writes and reads, grain by grain
 //!   (ANC.WBSps.ca#1; Unix only).
 //! - plugin.rs: the plugin that connects the crate to the Tap host.
 
@@ -51,9 +51,9 @@ static READER_MXL: AtomicBool = AtomicBool::new(false);
 /// True when the MXL writer copies the engine's flows. Why: the copy loop in sdk.rs checks it.
 static WRITER_ON: AtomicBool = AtomicBool::new(false);
 /// The engine flows that the MXL writer copies.
-/// - Empty: the engine's own flows (ids "wbs-flow-…": the master, the POD-33 REFs, the 8-channel ID, the Bit
+/// - Empty: the engine's own flows (ids "wbs-flow-…": the master, the POD-33 reference tones, the 8-channel ID, the Bit
 ///   Spitters).
-/// - ["*"]: every flow that the engine writes (approx. 250 flows: approx. one more CPU core).
+/// - ["*"]: every flow that the engine writes (about 250 flows: about one more CPU (Central Processing Unit) core).
 /// - Else: the given ids.
 ///
 /// Why: a copy of all flows costs a CPU core, so the default is a small set.
@@ -61,27 +61,27 @@ static WRITER_FLOWS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::
 
 /// Gives the selected flows (see `WRITER_FLOWS`). Why: the status and the devices show them.
 pub fn writer_flows() -> Vec<String> {
-    WRITER_FLOWS.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    WRITER_FLOWS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
 }
 
 /// Gives true when the MXL writer copies the engine flow `id`. Why: the copy loop selects its flows with it.
 pub fn writer_copies(id: &str) -> bool {
-    let sel = WRITER_FLOWS.lock().unwrap_or_else(|e| e.into_inner());
-    if sel.is_empty() {
+    let selection = WRITER_FLOWS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if selection.is_empty() {
         id.starts_with("wbs-flow-")
     } else {
-        sel.iter().any(|s| s == "*" || s == id)
+        selection.iter().any(|selected| selected == "*" || selected == id)
     }
 }
 
 /// Sets the selected flows (POST /api/mxlsdk "flows"). Why: the user chooses what the writer copies.
 pub fn set_writer_flows(flows: Vec<String>) {
-    *WRITER_FLOWS.lock().unwrap_or_else(|e| e.into_inner()) = flows;
+    *WRITER_FLOWS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = flows;
 }
 
-/// The domain that the MXL writer writes into, under the MXL root (util::shm_base()).
+/// The domain that the MXL writer writes into, under the MXL root (`wbs_common::shm_base()`).
 /// Why: the copies must not mix with the engine's own domain.
-pub const SDK_DOMAIN_DIR: &str = "domain-wbs-mxl-sdk";
+pub const SDK_DOMAIN_FOLDER: &str = "domain-wbs-mxl-sdk";
 
 /// Gives true when the MXL reader is in use. Why: the engine and the status ask for it.
 pub fn reader_in_play() -> bool {
@@ -161,7 +161,7 @@ pub fn devices() -> Vec<wbs_plugin::Device> {
 
 /// Makes the two devices from the given state. Why: the unit test calls it without the SDK.
 fn devices_of(reader: bool, writer: bool, copies: &Value) -> Vec<wbs_plugin::Device> {
-    let col = |k: &str| copies.as_array().into_iter().flatten().filter_map(|c| c.get(k).and_then(Value::as_str).map(String::from)).collect::<Vec<_>>();
+    let column_of = |key: &str| copies.as_array().into_iter().flatten().filter_map(|copy| copy.get(key).and_then(Value::as_str).map(String::from)).collect::<Vec<_>>();
     vec![
         wbs_plugin::Device {
             id: "reader".into(),
@@ -178,10 +178,10 @@ fn devices_of(reader: bool, writer: bool, copies: &Value) -> Vec<wbs_plugin::Dev
             label: "MXL WRITER".into(),
             kind: "mxl-writer".into(),
             on: writer,
-            writes: col("flow"),
-            reads: col("from"),
+            writes: column_of("flow"),
+            reads: column_of("from"),
             endpoints: vec!["/api/mxlsdk#writer".into()],
-            extra: json!({"domain": SDK_DOMAIN_DIR, "flows": writer_flows()}),
+            extra: json!({"domain": SDK_DOMAIN_FOLDER, "flows": writer_flows()}),
         },
     ]
 }
@@ -190,14 +190,14 @@ fn devices_of(reader: bool, writer: bool, copies: &Value) -> Vec<wbs_plugin::Dev
 /// Why: the face shows the state of both sides.
 pub fn status() -> Value {
     #[cfg(unix)]
-    let (sdk, writes, data) = (sdk::describe(), sdk::writer_flows(), json!({"domain": data::DATA_DOMAIN_DIR, "writes": data::written()}));
+    let (sdk, writes, data) = (sdk::describe(), sdk::writer_flows(), json!({"domain": data::DATA_DOMAIN_FOLDER, "writes": data::written()}));
     #[cfg(not(unix))]
     let (sdk, writes, data) = (json!({"loaded": false, "error": sdk_error()}), json!([]), json!({"writes": []}));
     json!({
         "reader": if reader_in_play() { "MXL" } else { "WBS" },
         "writer": {"WBS": true, "MXL": writer_on(), "flows": writer_flows()},
         "sdk": sdk,
-        "domain": SDK_DOMAIN_DIR,
+        "domain": SDK_DOMAIN_FOLDER,
         "writes": writes,
         "data": data,
     })
@@ -230,7 +230,7 @@ impl wbs_plugin::services::MxlSdk for Service {
     /// Gives the facts of a flow through the MXL reader. Why: the engine sizes its reads with them.
     #[cfg(unix)]
     fn flow_info(&self, flow_id: &str) -> Option<wbs_plugin::services::FlowInfo> {
-        sdk::reader(flow_id).map(|r| r.info())
+        sdk::reader(flow_id).map(|flow_reader| flow_reader.flow_information())
     }
     /// Gives the ring position of the head through the MXL reader. Why: the engine reads up to it.
     #[cfg(unix)]
@@ -245,7 +245,7 @@ impl wbs_plugin::services::MxlSdk for Service {
     /// Reads planar frames through the MXL reader. Why: the engine reads other flows with it.
     #[cfg(unix)]
     fn read_planar(&self, flow_id: &str, start: usize, count: usize) -> Vec<Vec<f32>> {
-        sdk::reader(flow_id).map(|r| r.read_planar(start, count)).unwrap_or_default()
+        sdk::reader(flow_id).map(|flow_reader| flow_reader.read_planar(start, count)).unwrap_or_default()
     }
     /// Tells if libmxl is loaded. Why: the M5040T shows MXL off without it.
     fn sdk_loaded(&self) -> bool {
@@ -285,10 +285,10 @@ mod tests {
     #[test]
     fn devices_reader_and_writer() {
         let copies = serde_json::json!([{"from": "wbs-flow-master", "flow": "4d584c00-0000-8000-8000-000000000000"}]);
-        let d = super::devices_of(true, false, &copies);
-        assert_eq!(d.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), ["reader", "writer"]);
-        assert!(d[0].on && !d[1].on);
-        assert_eq!((d[1].reads[0].as_str(), d[1].writes[0].as_str()), ("wbs-flow-master", "4d584c00-0000-8000-8000-000000000000"));
-        assert_eq!(d[0].extra["in_play"], "MXL");
+        let devices = super::devices_of(true, false, &copies);
+        assert_eq!(devices.iter().map(|device| device.id.as_str()).collect::<Vec<_>>(), ["reader", "writer"]);
+        assert!(devices[0].on && !devices[1].on);
+        assert_eq!((devices[1].reads[0].as_str(), devices[1].writes[0].as_str()), ("wbs-flow-master", "4d584c00-0000-8000-8000-000000000000"));
+        assert_eq!(devices[0].extra["in_play"], "MXL");
     }
 }
