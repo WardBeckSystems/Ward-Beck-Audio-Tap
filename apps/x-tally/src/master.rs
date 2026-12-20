@@ -18,6 +18,8 @@ pub const LAMPS: usize = 16;
 pub const DESTS: usize = 8;
 /// The sources of the VISION MIXER (vmix/src/1 … 28).
 pub const SOURCES: usize = 28;
+/// The highest PTZ camera number a lamp can light (the PTZ bucket's CAMERA parameter goes to 64).
+pub const CAMERAS: usize = 64;
 
 /// LIVE or REH. Why: the MODE keys.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,6 +57,8 @@ pub struct Master {
     pub test: bool,
     /// lamp n ← source map[n-1] (1-based; 0 = nothing)
     pub map: [usize; LAMPS],
+    /// lamp n → PTZ camera cams[n-1] (0 = none). Kept in the STATEBASE, not tally.json (cams.rs, XTM#203).
+    pub cams: [u32; LAMPS],
     pub dests: [Dest; DESTS],
 }
 
@@ -65,6 +69,7 @@ impl Default for Master {
             mode: Mode::Live,
             test: false,
             map: std::array::from_fn(|i| i + 1),
+            cams: [0; LAMPS],
             dests: std::array::from_fn(|i| Dest {
                 name: NAMES[i].into(),
                 host: String::new(),
@@ -127,6 +132,9 @@ impl Master {
             let l = idx(v, "lamp", 1, LAMPS)?;
             if let Some(s) = g("source") {
                 self.map[l - 1] = idx(s, "source", 0, SOURCES)?;
+            }
+            if let Some(c) = g("camera") {
+                self.cams[l - 1] = idx(c, "camera", 0, CAMERAS)? as u32;
             }
         }
         if let Some(v) = g("dest") {
@@ -270,6 +278,10 @@ mod tests {
         assert_eq!(l[2], Lamp { source: 20, name: "SRC 20".into(), colour: Colour::Red });
         assert_eq!(l[3].colour, Colour::Off);
         assert!(m.apply(&b(json!({"lamp": 17, "source": 1}))).is_err());
+        m.apply(&b(json!({"lamp": 3, "camera": 2}))).unwrap();
+        assert_eq!(m.cams[2], 2);
+        assert!(m.apply(&b(json!({"lamp": 3, "camera": 65}))).is_err());
+        assert_eq!(from_json(&to_json(&m)).cams, [0; LAMPS], "the camera map is the STATEBASE's, not tally.json's");
     }
 
     /// A destination checks its host before ON, and the v3.1 address range for 16 lamps.

@@ -10,29 +10,34 @@
 //! depend on each other and may run in separate processes. Where it goes:
 //! - the Tap's IS-07 store: `tally/lamp/<n>/program`, `tally/lamp/<n>/preview` (bool), `tally/lamp/<n>/colour`
 //!   (off / red / green / amber), `tally/mode`;
-//! - TSL UMD v3.1 / v5.0 over UDP or TCP to each destination that is ON: at each change and once a second.
+//! - TSL UMD v3.1 / v5.0 over UDP or TCP to each destination that is ON: at each change and once a second;
+//! - the PTZ cameras' keys: a lamp given a camera lights that camera's key red / green (`POST /api/ptz {tally}`); the
+//!   lamp → camera map is kept in the STATEBASE (`tally.cams`; cams.rs, XTM.WBSps.ca#203).
 //!
 //! API:
 //! ```text
-//! GET  /api/tally   {mode, test, map, sources: [{n, name}], lamps: [{n, source, name, colour}], dests: [{n, name, host, port, proto,
-//!                      version, address, screen, on, sent, error}], vmix: bool (the mixer's tallies are there)}
-//! POST /api/tally   {mode: "live"|"reh"} | {test: bool} | {lamp, source} | {dest, name|host|port|proto|version|
-//!                      address|screen|on}. The reply is the new GET.
+//! GET  /api/tally   {mode, test, map, cams, sources: [{n, name}], lamps: [{n, source, camera, name, colour}], dests: [{n, name, host,
+//!                      port, proto, version, address, screen, on, sent, error}], vmix: bool (the mixer's tallies are there)}
+//! POST /api/tally   {mode: "live"|"reh"} | {test: bool} | {lamp, source?, camera?} | {dest, name|host|port|proto|version|
+//!                      address|screen|on}. The reply is the new GET. (camera: the PTZ camera the lamp lights, 0 none)
 //! ```
 //!
-//! Files: master.rs (the rules, no I/O), tsl.rs (the encoders), plugin.rs (the host).
+//! Files: master.rs (the rules, no I/O), tsl.rs (the encoders), cams.rs (the PTZ lamps and their STATEBASE key),
+//! plugin.rs (the host).
 
+pub mod cams;
 mod master;
 mod plugin;
 pub mod tsl;
 
-pub use master::{DESTS, LAMPS, SOURCES};
+pub use master::{CAMERAS, DESTS, LAMPS, SOURCES};
 pub use plugin::plug;
 
 use master::{Dest, Lamp, Master, Version};
 use serde_json::{json, Map, Value};
 use std::io::Write as _;
 use std::net::{TcpStream, ToSocketAddrs, UdpSocket};
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
@@ -53,6 +58,9 @@ struct State {
     at: Option<Instant>,
     /// the mixer's tallies were found in the store
     vmix: bool,
+    /// what each PTZ camera's key was last sent, and when all were last sent (cams.rs)
+    ptz: BTreeMap<u32, cams::Lit>,
+    ptz_at: Option<Instant>,
 }
 
 /// The one state, from tally.json. Why: the API, the loop and the tallies share it.
@@ -60,7 +68,7 @@ fn lock() -> MutexGuard<'static, State> {
     static S: OnceLock<Mutex<State>> = OnceLock::new();
     S.get_or_init(|| {
         let m = std::fs::read_to_string(path()).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()).map(|v| master::from_json(&v)).unwrap_or_default();
-        Mutex::new(State { m, out: Default::default(), last: Vec::new(), at: None, vmix: false })
+        Mutex::new(State { m, out: Default::default(), last: Vec::new(), at: None, vmix: false, ptz: BTreeMap::new(), ptz_at: None })
     })
     .lock()
     .unwrap_or_else(|e| e.into_inner())
@@ -109,9 +117,9 @@ pub fn status() -> Value {
 fn reply(s: &State, lamps: &[Lamp], found: bool) -> Value {
     let m = &s.m;
     json!({
-        "mode": if m.mode == master::Mode::Reh { "reh" } else { "live" }, "test": m.test, "map": m.map, "vmix": found,
+        "mode": if m.mode == master::Mode::Reh { "reh" } else { "live" }, "test": m.test, "map": m.map, "cams": m.cams, "vmix": found,
         "sources": (1..=SOURCES).map(|n| json!({"n": n, "name": name_of(n)})).collect::<Vec<_>>(),
-        "lamps": lamps.iter().enumerate().map(|(i, l)| json!({"n": i + 1, "source": l.source, "name": l.name, "colour": l.colour.name()})).collect::<Vec<_>>(),
+        "lamps": lamps.iter().enumerate().map(|(i, l)| json!({"n": i + 1, "source": l.source, "camera": m.cams[i], "name": l.name, "colour": l.colour.name()})).collect::<Vec<_>>(),
         "dests": m.dests.iter().enumerate().map(|(i, d)| json!({"n": i + 1, "name": d.name, "host": d.host, "port": d.port,
             "proto": if d.tcp { "tcp" } else { "udp" }, "version": if d.version == Version::V31 { "3.1" } else { "5" },
             "address": d.address, "screen": d.screen, "on": d.on, "sent": s.out[i].sent, "error": s.out[i].error,
@@ -121,15 +129,23 @@ fn reply(s: &State, lamps: &[Lamp], found: bool) -> Value {
 
 /// POST /api/tally. Why: each key of the two faces, each parameter.
 pub fn post(d: &Map<String, Value>) -> Result<Value, String> {
-    {
+    let kept = {
         let mut s = lock();
+        let before = s.m.cams;
         s.m.apply(d)?;
+        let kept = (s.m.cams != before).then_some(s.m.cams);
         let _ = std::fs::write(path(), master::to_json(&s.m).to_string());
         s.at = None; // send at once
         if let Some(i) = d.get("dest").and_then(Value::as_u64) {
             if let Some(o) = s.out.get_mut(i as usize - 1) {
                 *o = Out::default();
             }
+        }
+        kept
+    };
+    if let Some(c) = kept {
+        if !cams::save(&c) {
+            wbs_log::warn("tally", "the PTZ lamp map did not reach the STATEBASE: it holds for this run only");
         }
     }
     tick(&mut sender());
@@ -209,12 +225,39 @@ fn publish(m: &Master, lamps: &[Lamp]) {
     }
 }
 
+/// Puts the map kept in the STATEBASE into the master. Why: cams.rs restores it at the start.
+pub(crate) fn set_cams(c: [u32; LAMPS]) {
+    lock().m.cams = c;
+}
+
+/// Sends the PTZ cameras' keys what their lamps show: the changes, and all of them every `cams::RESEND`.
+fn push_ptz(m: &Master, lamps: &[Lamp]) {
+    let want = cams::wants(lamps, &m.cams);
+    let (last, all) = {
+        let s = lock();
+        (s.ptz.clone(), s.ptz_at.is_none_or(|t| t.elapsed() >= cams::RESEND))
+    };
+    let send = cams::changes(&want, &last, all);
+    if send.is_empty() {
+        return;
+    }
+    for (c, lit) in &send {
+        cams::send(*c, *lit);
+    }
+    let mut s = lock();
+    s.ptz = want;
+    if all {
+        s.ptz_at = Some(Instant::now());
+    }
+}
+
 /// One round: the lamps from the store, the tallies, and TSL to each destination that is ON when something changed
 /// or a second has passed. Why: the loop and each POST call it.
 fn tick(snd: &mut Sender) {
     let m = lock().m.clone();
     let (lamps, found) = lamps_now(&m);
     publish(&m, &lamps);
+    push_ptz(&m, &lamps);
     let due = {
         let mut s = lock();
         s.vmix = found;
@@ -253,6 +296,7 @@ pub fn start() {
     if STARTED.swap(true, Ordering::AcqRel) {
         return;
     }
+    cams::restore_later();
     wbs_plugin::spawn_named("tally-tsl", || loop {
         tick(&mut sender());
         std::thread::sleep(Duration::from_millis(100));

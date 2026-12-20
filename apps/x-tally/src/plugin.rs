@@ -3,7 +3,7 @@
 //!
 //! Why a separate file: the connection to the host is one job. The host calls `plug`.
 
-use crate::{DESTS, LAMPS, SOURCES};
+use crate::{CAMERAS, DESTS, LAMPS, SOURCES};
 use wbs_plugin::params::Param;
 use wbs_plugin::reply::loads_obj;
 use wbs_plugin::{json_reply, Plugin, RouteResult};
@@ -48,6 +48,8 @@ pub fn params() -> Vec<Param> {
     for l in 1..=LAMPS {
         v.push(Param::number(M, format!("tally/lamp/{l}/source"), format!("TALLY · LAMP {l} · SOURCE"), 0.0, SOURCES as f64, "", 1.0)
             .read(API, format!("/map/{}", l - 1)).write(API, format!(r#"{{"lamp": {l}, "source": $v}}"#)));
+        v.push(Param::number(M, format!("tally/lamp/{l}/camera"), format!("TALLY · LAMP {l} · PTZ CAMERA"), 0.0, CAMERAS as f64, "", 1.0)
+            .read(API, format!("/cams/{}", l - 1)).write(API, format!(r#"{{"lamp": {l}, "camera": $v}}"#)));
     }
     for d in 1..=DESTS {
         let i = d - 1;
