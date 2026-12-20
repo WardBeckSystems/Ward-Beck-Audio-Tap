@@ -72,7 +72,7 @@ impl Instance {
         Ok(instance)
     }
 
-    /// Gives the instance as JSON (the empty optional fields left out). Why: the XTM reads `model` and, when there,
+    /// Gives the instance as JSON (JavaScript Object Notation) (the empty optional fields left out). Why: the XTM reads `model` and, when there,
     /// `name`, `host`, `format` and `version` (XTM.WBSps.ca/src/app/settings-modules.ts, `installed`). No age: the XTM
     /// redraws when the answer changes, and an age would change it at every poll.
     pub fn json(&self) -> Value {

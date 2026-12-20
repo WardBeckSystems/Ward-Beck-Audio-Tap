@@ -32,7 +32,7 @@ impl Plugin for InsertsPlugin {
     /// Answers POST /api/inserts. Why: the inserts face changes the chains with it.
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         match path {
-            "/api/inserts" => Some(loads_obj(body).and_then(|d| crate::post(&d)).map(|v| json_reply(&v))),
+            "/api/inserts" => Some(loads_obj(body).and_then(|body| crate::post(&body)).map(|status| json_reply(&status))),
             _ => None,
         }
     }

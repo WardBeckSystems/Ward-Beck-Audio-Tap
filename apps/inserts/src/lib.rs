@@ -1,10 +1,11 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The module inserts: the DSPs of Ward-Beck modules (M404, M464, M462 / M462A / M462B, M466, M467) in the path of a
-//! receiver, in order. Each insert is switched in or out. The FILTERS / DYNAMICS racks (the same DSPs as MXL reader →
-//! DSP → MXL writer) are in apps/racks.
+//! The module inserts: the DSP (Digital Signal Processing) blocks of Ward-Beck modules (M404, M464, M462 / M462A /
+//! M462B, M466, M467) in the path of a receiver, in order. Each insert is switched in or out. The FILTERS / DYNAMICS
+//! racks (the same DSP blocks as MXL (Media eXchange Layer) reader → DSP → MXL writer) are in apps/racks.
 //!
-//! - The DSPs come from Ward-Beck-Plugin-Core/inserts. Each module's own repo (MODULES.<CATEGORY>.<Mxxx>/plugin) has
-//!   the crate that builds its VST3 / CLAP plugin. The XTM runs the same crate in the browser.
+//! - The DSP blocks come from Ward-Beck-Plugin-Core/inserts. Each module's own repository
+//!   (MODULES.<CATEGORY>.<Mxxx>/plugin) has the crate that builds its VST3 (Virtual Studio Technology 3) / CLAP (CLever
+//!   Audio Plug-in) plugin. The XTM (Ward-Beck XTM console) runs the same crate in the browser.
 //! - The receivers ask `services::inserts()` for each packet. A slot with no insert switched in costs nothing.
 //!
 //! ```text
@@ -16,7 +17,7 @@
 //! ```
 //! The settings stay in inserts.json beside the log.
 //!
-//! User request: the module DSPs as inserts in the path of a receiver.
+//! User request: the module DSP blocks as inserts in the path of a receiver.
 //!
 //! Files:
 //! - lib.rs: the chains, the POST, the devices and inserts.json (this file). The store stays here because it is
@@ -36,13 +37,13 @@ pub const SLOTS: [&str; 2] = ["network", "moip"];
 
 /// Gives the chains. The first call loads inserts.json. Why: the routes and the receivers share one set of chains.
 fn state() -> &'static Mutex<Chains> {
-    static S: OnceLock<Mutex<Chains>> = OnceLock::new();
-    S.get_or_init(|| Mutex::new(load()))
+    static CHAINS: OnceLock<Mutex<Chains>> = OnceLock::new();
+    CHAINS.get_or_init(|| Mutex::new(load()))
 }
 
 /// Locks the chains. Why: the receiver threads and the routes use them at the same time.
 fn lock() -> std::sync::MutexGuard<'static, Chains> {
-    state().lock().unwrap_or_else(|e| e.into_inner())
+    state().lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// Tells if a slot has an insert switched in. Why: a receiver skips `process` when it is false.
@@ -52,8 +53,8 @@ pub fn active(slot: &str) -> bool {
 
 /// Runs the inserts of a slot on planar audio, in place. Why: the receivers call it for each packet.
 pub fn process(slot: &str, sample_rate: u32, planar: &mut [Vec<f32>]) {
-    let mut chans: Vec<&mut [f32]> = planar.iter_mut().map(|c| c.as_mut_slice()).collect();
-    lock().process(slot, sample_rate, &mut chans);
+    let mut channels: Vec<&mut [f32]> = planar.iter_mut().map(|channel| channel.as_mut_slice()).collect();
+    lock().process(slot, sample_rate, &mut channels);
 }
 
 /// Gives GET /api/inserts: the inserts of each slot, their settings and meters, and the modules on offer.
@@ -70,22 +71,22 @@ pub fn devices() -> Vec<wbs_plugin::Device> {
 }
 
 /// Makes the devices from a set of chains. Why: the unit test can give fixed chains.
-fn devices_of(c: &Chains) -> Vec<wbs_plugin::Device> {
-    c.slots
+fn devices_of(chains: &Chains) -> Vec<wbs_plugin::Device> {
+    chains.slots
         .iter()
         .map(|slot| {
-            let chain = c.chains.get(slot).map(Vec::as_slice).unwrap_or(&[]);
+            let chain = chains.chains.get(slot).map(Vec::as_slice).unwrap_or(&[]);
             wbs_plugin::Device {
                 id: slot.clone(),
                 label: format!("{} INSERTS", slot.to_ascii_uppercase()),
                 kind: "insert-chain".into(),
-                on: chain.iter().any(|i| i.on),
+                on: chain.iter().any(|insert| insert.on),
                 writes: Vec::new(),
                 reads: Vec::new(),
                 endpoints: vec![format!("/api/inserts#{slot}")],
                 extra: serde_json::json!({
                     "receiver": slot,
-                    "modules": chain.iter().map(|i| serde_json::json!({"module": i.module, "on": i.on})).collect::<Vec<_>>(),
+                    "modules": chain.iter().map(|insert| serde_json::json!({"module": insert.module, "on": insert.on})).collect::<Vec<_>>(),
                 }),
             }
         })
@@ -93,8 +94,8 @@ fn devices_of(c: &Chains) -> Vec<wbs_plugin::Device> {
 }
 
 /// Applies one POST and saves inserts.json. Gives the whole status. Why: the inserts face changes the chains with it.
-pub fn post(d: &Map<String, Value>) -> Result<Value, String> {
-    let what = lock().post(d).inspect_err(|e| wbs_log::warn("inserts", e))?;
+pub fn post(body: &Map<String, Value>) -> Result<Value, String> {
+    let what = lock().post(body).inspect_err(|error| wbs_log::warn("inserts", error))?;
     wbs_log::info("inserts", &what);
     save();
     Ok(status())
@@ -108,30 +109,30 @@ fn file() -> PathBuf {
 /// Writes the chains to inserts.json. Why: `post` calls it after each change.
 fn save() {
     let saved = lock().save();
-    let f = file();
-    if let Some(d) = f.parent() {
-        let _ = std::fs::create_dir_all(d);
+    let path = file();
+    if let Some(folder) = path.parent() {
+        let _ = std::fs::create_dir_all(folder);
     }
-    if let Err(e) = std::fs::write(&f, serde_json::to_string_pretty(&saved).unwrap_or_default()) {
-        wbs_log::warn("inserts", &format!("could not save {}: {e}", f.display()));
+    if let Err(error) = std::fs::write(&path, serde_json::to_string_pretty(&saved).unwrap_or_default()) {
+        wbs_log::warn("inserts", &format!("could not save {}: {error}", path.display()));
     }
 }
 
 /// Reads inserts.json into new chains and logs each chain. A bad file gives no inserts.
 /// Why: `state` loads the chains one time.
 fn load() -> Chains {
-    let mut c = Chains::new(&SLOTS);
-    let Ok(text) = std::fs::read_to_string(file()) else { return c };
+    let mut chains = Chains::new(&SLOTS);
+    let Ok(text) = std::fs::read_to_string(file()) else { return chains };
     match serde_json::from_str::<Value>(&text) {
-        Ok(v) => c.load(&v),
+        Ok(value) => chains.load(&value),
         Err(_) => wbs_log::warn("inserts", "inserts.json is not readable; starting with no inserts"),
     }
-    for (slot, chain) in &c.chains {
+    for (slot, chain) in &chains.chains {
         if !chain.is_empty() {
-            wbs_log::info("inserts", &format!("{slot}: {}", chain.iter().map(|i| format!("{}{}", i.module, if i.on { "" } else { " (out)" })).collect::<Vec<_>>().join(" → ")));
+            wbs_log::info("inserts", &format!("{slot}: {}", chain.iter().map(|insert| format!("{}{}", insert.module, if insert.on { "" } else { " (out)" })).collect::<Vec<_>>().join(" → ")));
         }
     }
-    c
+    chains
 }
 
 /// The unit test of the devices.
@@ -140,12 +141,12 @@ mod tests {
     /// Checks that the devices are the slots, with their modules.
     #[test]
     fn devices_are_the_slots_with_their_modules() {
-        let mut c = wbs_insert_dsp::Chains::new(&super::SLOTS);
-        c.chains.insert("moip".into(), vec![wbs_insert_dsp::Insert::new("M466").unwrap()]);
-        let d = super::devices_of(&c);
-        assert_eq!(d.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), ["network", "moip"]);
-        assert!(!d[0].on);
-        assert_eq!((d[1].kind.as_str(), d[1].endpoints[0].as_str()), ("insert-chain", "/api/inserts#moip"));
-        assert_eq!(d[1].extra["modules"][0]["module"], "M466");
+        let mut chains = wbs_insert_dsp::Chains::new(&super::SLOTS);
+        chains.chains.insert("moip".into(), vec![wbs_insert_dsp::Insert::new("M466").unwrap()]);
+        let devices = super::devices_of(&chains);
+        assert_eq!(devices.iter().map(|device| device.id.as_str()).collect::<Vec<_>>(), ["network", "moip"]);
+        assert!(!devices[0].on);
+        assert_eq!((devices[1].kind.as_str(), devices[1].endpoints[0].as_str()), ("insert-chain", "/api/inserts#moip"));
+        assert_eq!(devices[1].extra["modules"][0]["module"], "M466");
     }
 }
