@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "CondPost",
-  "description": "The POST /api/conditioning body.\n\n- `{\"unit\": \"fs1\", \"set\": {\"gain\": 104}}` (units fs1 fs2 cc1 cc2 frc) - `{\"unit\": \"cc2\", \"name\": \"TRUCK\"}` - `{\"links\": {\"cc\": \"http://10.0.0.5:8140\"}}` - `{\"resend\": true}`: send every unit again (after a function restarted)",
+  "title": "ConditioningPost",
+  "description": "The POST /api/conditioning body.\n\n- `{\"unit\": \"fs1\", \"set\": {\"gain\": 104}}` (units fs1 fs2 cc1 cc2 frame) - `{\"unit\": \"cc2\", \"name\": \"TRUCK\"}` - `{\"links\": {\"cc\": \"http://10.0.0.5:8140\"}}` - `{\"resend\": true}`: send every unit again (after a function restarted)",
   "type": "object",
   "properties": {
     "unit": {

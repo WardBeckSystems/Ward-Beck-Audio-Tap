@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "CondState",
+  "title": "ConditioningState",
   "description": "The GET /api/conditioning reply.",
   "type": "object",
   "required": [
@@ -17,7 +17,7 @@
     "fs": {
       "type": "array",
       "items": {
-        "$ref": "#/definitions/FsState"
+        "$ref": "#/definitions/FrameSyncState"
       }
     },
     "cc": {
@@ -27,7 +27,7 @@
       }
     },
     "frc": {
-      "$ref": "#/definitions/FrcState"
+      "$ref": "#/definitions/FrameRateConverterState"
     },
     "links": {
       "$ref": "#/definitions/Links"
@@ -41,7 +41,7 @@
       "type": "boolean"
     },
     "simd_running": {
-      "description": "the corrector's CPU code now (status simd.level; \"\" when not known)",
+      "description": "the corrector's CPU (Central Processing Unit) code now (status simd.level; \"\" when not known)",
       "type": "string"
     },
     "read_offset_grains": {
@@ -52,7 +52,7 @@
     }
   },
   "definitions": {
-    "FsState": {
+    "FrameSyncState": {
       "description": "One FRAME SYNC in the reply.",
       "type": "object",
       "required": [
@@ -74,7 +74,7 @@
           "description": "its channel as the corrector says it (none when the corrector does not answer)",
           "anyOf": [
             {
-              "$ref": "#/definitions/ChanLive"
+              "$ref": "#/definitions/ChannelLive"
             },
             {
               "type": "null"
@@ -141,7 +141,7 @@
         }
       }
     },
-    "ChanLive": {
+    "ChannelLive": {
       "description": "What the corrector says about one of its channels (GET /api/v1/channels).",
       "type": "object",
       "required": [
@@ -190,7 +190,7 @@
         "live": {
           "anyOf": [
             {
-              "$ref": "#/definitions/ChanLive"
+              "$ref": "#/definitions/ChannelLive"
             },
             {
               "type": "null"
@@ -240,7 +240,7 @@
           "format": "double"
         },
         "gamut_clip": {
-          "description": "RGB gamut clip",
+          "description": "RED gamut clip",
           "type": "boolean"
         },
         "clip": {
@@ -249,7 +249,7 @@
         }
       }
     },
-    "FrcState": {
+    "FrameRateConverterState": {
       "description": "The FRAME RATE in the reply.",
       "type": "object",
       "required": [
@@ -264,7 +264,7 @@
         "live": {
           "anyOf": [
             {
-              "$ref": "#/definitions/FrcLive"
+              "$ref": "#/definitions/FrameRateConverterLive"
             },
             {
               "type": "null"
@@ -308,7 +308,7 @@
         }
       }
     },
-    "FrcLive": {
+    "FrameRateConverterLive": {
       "description": "What the converter says (GET /api/v1/status).",
       "type": "object",
       "required": [
@@ -339,7 +339,7 @@
           "type": "string"
         },
         "mode_effective": {
-          "description": "converter.mode_effective (blend without a GPU)",
+          "description": "converter.mode_effective (blend without a GPU (Graphics Processing Unit))",
           "type": "string"
         },
         "deinterlace": {

@@ -2,7 +2,7 @@
 //! The CONDITIONING engine: applies a POST to the settings, keeps what each function still needs, folds in what the
 //! functions say (the poll), and gives the reply. No I/O.
 //!
-//! Why: lib.rs holds one behind a lock and does the HTTP from worker threads; the tests make their own.
+//! Why: lib.rs holds one behind a lock and does the HTTP (HyperText Transfer Protocol) from worker threads; the tests make their own.
 //!
 //! What goes where:
 //! - FRAME SYNC n → PATCH {cc}/api/v1/channels/{ch}/controls {bypass, gain, pedestal = BLACK, saturation = SAT}.
@@ -12,8 +12,8 @@
 //! - FRAME RATE → PUT {frc}/api/v1/config {"FRC_MODE": …} (at once), {"FRC_OUTPUT_RATE": …}, {"FRC_DELAY_MS": …}
 //!   (at its restart: `restart`).
 
-use crate::model::{self, clean_name, Settings, CC_UNITS, FS_UNITS};
-use crate::types::{CcState, ChanLive, CondPost, CondState, FrcLive, FrcState, FsState, Unit};
+use crate::model::{self, clean_name, Settings, CC_UNITS, FRAME_SYNC_UNITS};
+use crate::types::{CcState, ChannelLive, ConditioningPost, ConditioningState, FrameRateConverterLive, FrameRateConverterState, FrameSyncState, Unit};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
 
@@ -30,19 +30,19 @@ pub struct Request {
 /// What the poll last read from the two functions. Why: the reply shows it; None = the function does not answer.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Live {
-    pub cc: Option<(Vec<ChanLive>, String)>,
-    pub frc: Option<FrcLive>,
+    pub cc: Option<(Vec<ChannelLive>, String)>,
+    pub frame_rate_converter: Option<FrameRateConverterLive>,
 }
 
-/// The engine. Why: one state for the API, the sender and the poll.
+/// The engine. Why: one state for the API (Application Programming Interface), the sender and the poll.
 #[derive(Clone, Debug)]
 pub struct Engine {
-    pub s: Settings,
+    pub settings: Settings,
     /// the units with settings not yet sent
     pub dirty: BTreeSet<Unit>,
-    /// the FRAME RATE config keys not yet sent
-    pub frc_keys: BTreeSet<&'static str>,
-    /// the last send's error of each unit: fs, then cc, then frc
+    /// the FRAME RATE configuration keys not yet sent
+    pub frame_rate_converter_keys: BTreeSet<&'static str>,
+    /// the last send's error of each unit: file, then cc, then frame
     pub faults: Vec<String>,
     /// a restart-only setting was changed and the converter has not restarted since
     pub restart: bool,
@@ -50,158 +50,158 @@ pub struct Engine {
 }
 
 /// The index of a unit in `faults`.
-fn slot(u: Unit) -> usize {
-    match u {
-        Unit::Fs(i) => i,
-        Unit::Cc(i) => FS_UNITS + i,
-        Unit::Frc => FS_UNITS + CC_UNITS,
+fn slot(unit: Unit) -> usize {
+    match unit {
+        Unit::FrameSync(index) => index,
+        Unit::Cc(index) => FRAME_SYNC_UNITS + index,
+        Unit::FrameRateConverter => FRAME_SYNC_UNITS + CC_UNITS,
     }
 }
 
 impl Engine {
     /// Makes the engine of (loaded) settings; every unit is to be sent once. Why: after a Tap restart the functions
     /// get the console's settings again.
-    pub fn new(mut s: Settings) -> Engine {
-        s.mend();
-        let dirty = (0..FS_UNITS).map(Unit::Fs).chain((0..CC_UNITS).map(Unit::Cc)).collect();
-        Engine { s, dirty, frc_keys: ["mode"].into_iter().collect(), faults: vec![String::new(); FS_UNITS + CC_UNITS + 1], restart: false, live: Live::default() }
+    pub fn new(mut settings: Settings) -> Engine {
+        settings.mend();
+        let dirty = (0..FRAME_SYNC_UNITS).map(Unit::FrameSync).chain((0..CC_UNITS).map(Unit::Cc)).collect();
+        Engine { settings, dirty, frame_rate_converter_keys: ["mode"].into_iter().collect(), faults: vec![String::new(); FRAME_SYNC_UNITS + CC_UNITS + 1], restart: false, live: Live::default() }
     }
 
     /// Applies a parsed POST. Why: one place for every change (the face, IS-12, LOGIC).
-    pub fn apply(&mut self, b: &CondPost, unit: Option<Unit>) {
-        if let Some(l) = &b.links {
-            if let Some(v) = &l.cc {
-                self.s.links.cc = v.trim().to_string();
-                self.dirty.extend((0..FS_UNITS).map(Unit::Fs).chain((0..CC_UNITS).map(Unit::Cc)));
+    pub fn apply(&mut self, body: &ConditioningPost, unit: Option<Unit>) {
+        if let Some(links_set) = &body.links {
+            if let Some(value) = &links_set.cc {
+                self.settings.links.cc = value.trim().to_string();
+                self.dirty.extend((0..FRAME_SYNC_UNITS).map(Unit::FrameSync).chain((0..CC_UNITS).map(Unit::Cc)));
             }
-            if let Some(v) = &l.frc {
-                self.s.links.frc = v.trim().to_string();
-                self.frc_keys.insert("mode");
+            if let Some(value) = &links_set.frame_rate_converter {
+                self.settings.links.frame_rate_converter = value.trim().to_string();
+                self.frame_rate_converter_keys.insert("mode");
             }
-            if let Some(v) = &l.simd {
-                self.s.links.simd = v.clone();
-            }
-        }
-        if b.resend == Some(true) {
-            self.dirty.extend((0..FS_UNITS).map(Unit::Fs).chain((0..CC_UNITS).map(Unit::Cc)));
-            self.frc_keys.insert("mode");
-        }
-        let Some(u) = unit else { return };
-        if let Some(name) = &b.name {
-            let n = clean_name(name);
-            match u {
-                Unit::Fs(i) => self.s.fs[i].name = n,
-                Unit::Cc(i) => self.s.cc[i].name = n,
-                Unit::Frc => self.s.frc.name = n,
+            if let Some(value) = &links_set.simd {
+                self.settings.links.simd = value.clone();
             }
         }
-        let Some(set) = &b.set else { return };
-        match u {
-            Unit::Fs(i) => {
-                let f = &mut self.s.fs[i];
-                for (k, v) in [("delay_ms", set.delay_ms), ("gain", set.gain), ("black", set.black), ("sat", set.sat), ("hue", set.hue)] {
-                    if let Some(v) = v {
-                        f.set(k, v);
+        if body.resend == Some(true) {
+            self.dirty.extend((0..FRAME_SYNC_UNITS).map(Unit::FrameSync).chain((0..CC_UNITS).map(Unit::Cc)));
+            self.frame_rate_converter_keys.insert("mode");
+        }
+        let Some(picked_unit) = unit else { return };
+        if let Some(name) = &body.name {
+            let cleaned = clean_name(name);
+            match picked_unit {
+                Unit::FrameSync(index) => self.settings.frame_syncs[index].name = cleaned,
+                Unit::Cc(index) => self.settings.cc[index].name = cleaned,
+                Unit::FrameRateConverter => self.settings.frame_rate_converter.name = cleaned,
+            }
+        }
+        let Some(set) = &body.set else { return };
+        match picked_unit {
+            Unit::FrameSync(index) => {
+                let frame_sync = &mut self.settings.frame_syncs[index];
+                for (key, value) in [("delay_ms", set.delay_milliseconds), ("gain", set.gain), ("black", set.black), ("sat", set.sat), ("hue", set.hue)] {
+                    if let Some(value) = value {
+                        frame_sync.set(key, value);
                     }
                 }
-                if let Some(v) = set.bypass {
-                    f.bypass = v;
+                if let Some(value) = set.bypass {
+                    frame_sync.bypass = value;
                 }
-                if let Some(v) = &set.reference {
-                    f.reference = v.clone();
+                if let Some(value) = &set.reference {
+                    frame_sync.reference = value.clone();
                 }
-                if let Some(v) = set.cc_channel {
-                    f.cc_channel = v;
+                if let Some(value) = set.cc_channel {
+                    frame_sync.cc_channel = value;
                 }
-                self.dirty.insert(u);
+                self.dirty.insert(picked_unit);
             }
-            Unit::Cc(i) => {
-                let c = &mut self.s.cc[i];
-                for (k, v) in [("gain", set.gain), ("pedestal", set.pedestal), ("saturation", set.saturation)] {
-                    if let Some(v) = v {
-                        c.set(k, v);
+            Unit::Cc(index) => {
+                let colour_correct = &mut self.settings.cc[index];
+                for (key, value) in [("gain", set.gain), ("pedestal", set.pedestal), ("saturation", set.saturation)] {
+                    if let Some(value) = value {
+                        colour_correct.set(key, value);
                     }
                 }
-                if let Some(v) = set.bypass {
-                    c.bypass = v;
+                if let Some(value) = set.bypass {
+                    colour_correct.bypass = value;
                 }
-                if let Some(v) = set.gamut_clip {
-                    c.gamut_clip = v;
+                if let Some(value) = set.gamut_clip {
+                    colour_correct.gamut_clip = value;
                 }
-                if let Some(v) = &set.clip {
-                    c.clip = v.clone();
+                if let Some(value) = &set.clip {
+                    colour_correct.clip = value.clone();
                 }
-                if let Some(v) = set.cc_channel {
-                    c.cc_channel = v;
+                if let Some(value) = set.cc_channel {
+                    colour_correct.cc_channel = value;
                 }
-                self.dirty.insert(u);
+                self.dirty.insert(picked_unit);
             }
-            Unit::Frc => {
-                if let Some(v) = &set.rate {
-                    self.s.frc.rate = v.clone();
-                    self.frc_keys.insert("rate");
+            Unit::FrameRateConverter => {
+                if let Some(value) = &set.rate {
+                    self.settings.frame_rate_converter.rate = value.clone();
+                    self.frame_rate_converter_keys.insert("rate");
                 }
-                if let Some(v) = &set.mode {
-                    self.s.frc.mode = v.clone();
-                    self.frc_keys.insert("mode");
+                if let Some(value) = &set.mode {
+                    self.settings.frame_rate_converter.mode = value.clone();
+                    self.frame_rate_converter_keys.insert("mode");
                 }
-                if let Some(v) = set.delay_ms {
-                    self.s.frc.delay_ms = model::clamp(&model::FRC_DELAY, v);
-                    self.frc_keys.insert("delay_ms");
+                if let Some(value) = set.delay_milliseconds {
+                    self.settings.frame_rate_converter.delay_milliseconds = model::clamp(&model::FRAME_RATE_CONVERTER_DELAY, value);
+                    self.frame_rate_converter_keys.insert("delay_ms");
                 }
             }
         }
     }
 
-    /// Gives the corrector's PATCH body of unit `u`. Why: the whole channel each time, so a lost send is mended by
+    /// Gives the corrector's PATCH body of unit `unit`. Why: the whole channel each time, so a lost send is mended by
     /// the next.
-    pub fn cc_body(&self, u: Unit) -> Value {
-        match u {
-            Unit::Fs(i) => {
-                let f = &self.s.fs[i];
-                json!({"bypass": f.bypass, "gain": f.gain, "pedestal": f.black, "saturation": f.sat})
+    pub fn cc_body(&self, unit: Unit) -> Value {
+        match unit {
+            Unit::FrameSync(index) => {
+                let frame_sync = &self.settings.frame_syncs[index];
+                json!({"bypass": frame_sync.bypass, "gain": frame_sync.gain, "pedestal": frame_sync.black, "saturation": frame_sync.sat})
             }
-            Unit::Cc(i) => {
-                let c = &self.s.cc[i];
-                json!({"bypass": c.bypass, "gain": c.gain, "pedestal": c.pedestal, "saturation": c.saturation, "rgb_clip": c.gamut_clip, "clip": c.clip})
+            Unit::Cc(index) => {
+                let colour_correct = &self.settings.cc[index];
+                json!({"bypass": colour_correct.bypass, "gain": colour_correct.gain, "pedestal": colour_correct.pedestal, "saturation": colour_correct.saturation, "rgb_clip": colour_correct.gamut_clip, "clip": colour_correct.clip})
             }
-            Unit::Frc => Value::Null,
+            Unit::FrameRateConverter => Value::Null,
         }
     }
 
     /// Takes what is to be sent, the lists emptied. Why: the worker sends them in order.
     pub fn take_sends(&mut self) -> Vec<Request> {
-        let mut out = Vec::new();
-        for u in std::mem::take(&mut self.dirty) {
-            let ch = match u {
-                Unit::Fs(i) => self.s.fs[i].cc_channel,
-                Unit::Cc(i) => self.s.cc[i].cc_channel,
-                Unit::Frc => continue,
+        let mut requests = Vec::new();
+        for unit in std::mem::take(&mut self.dirty) {
+            let channel = match unit {
+                Unit::FrameSync(index) => self.settings.frame_syncs[index].cc_channel,
+                Unit::Cc(index) => self.settings.cc[index].cc_channel,
+                Unit::FrameRateConverter => continue,
             };
-            let url = crate::http::join(&self.s.links.cc, &format!("/api/v1/channels/{ch}/controls"));
-            out.push(Request { unit: u, method: "PATCH", url, body: self.cc_body(u) });
+            let url = crate::http::join(&self.settings.links.cc, &format!("/api/v1/channels/{channel}/controls"));
+            requests.push(Request { unit: unit, method: "PATCH", url, body: self.cc_body(unit) });
         }
-        let keys = std::mem::take(&mut self.frc_keys);
+        let keys = std::mem::take(&mut self.frame_rate_converter_keys);
         if !keys.is_empty() {
-            let mut m = Map::new();
-            for k in keys {
-                let (name, v) = match k {
-                    "rate" => ("FRC_OUTPUT_RATE", self.s.frc.rate.clone()),
-                    "delay_ms" => ("FRC_DELAY_MS", format!("{}", self.s.frc.delay_ms.round() as i64)),
-                    _ => ("FRC_MODE", self.s.frc.mode.clone()),
+            let mut configuration = Map::new();
+            for key in keys {
+                let (name, value) = match key {
+                    "rate" => ("FRC_OUTPUT_RATE", self.settings.frame_rate_converter.rate.clone()),
+                    "delay_ms" => ("FRC_DELAY_MS", format!("{}", self.settings.frame_rate_converter.delay_milliseconds.round() as i64)),
+                    _ => ("FRC_MODE", self.settings.frame_rate_converter.mode.clone()),
                 };
-                m.insert(name.into(), json!(v));
+                configuration.insert(name.into(), json!(value));
             }
-            out.push(Request { unit: Unit::Frc, method: "PUT", url: crate::http::join(&self.s.links.frc, "/api/v1/config"), body: Value::Object(m) });
+            requests.push(Request { unit: Unit::FrameRateConverter, method: "PUT", url: crate::http::join(&self.settings.links.frame_rate_converter, "/api/v1/config"), body: Value::Object(configuration) });
         }
-        out
+        requests
     }
 
     /// Notes the result of a send: its fault, and the converter's "restart needed". Why: the face shows both.
-    pub fn sent(&mut self, s: &Request, r: &Result<Value, String>) {
-        self.faults[slot(s.unit)] = r.as_ref().err().cloned().unwrap_or_default();
-        if let (Unit::Frc, Ok(v)) = (s.unit, r) {
-            if v["restart_required"].as_bool() == Some(true) {
+    pub fn sent(&mut self, request: &Request, result: &Result<Value, String>) {
+        self.faults[slot(request.unit)] = result.as_ref().err().cloned().unwrap_or_default();
+        if let (Unit::FrameRateConverter, Ok(answer)) = (request.unit, result) {
+            if answer["restart_required"].as_bool() == Some(true) {
                 self.restart = true;
             }
         }
@@ -210,78 +210,78 @@ impl Engine {
     /// Folds in a poll. Why: the reply shows each channel's state; a converter that went away and came back has
     /// restarted, so it runs the saved rate and delay (the RESTART lamp goes out).
     pub fn polled(&mut self, live: Live) {
-        if self.live.frc.is_none() && live.frc.is_some() {
+        if self.live.frame_rate_converter.is_none() && live.frame_rate_converter.is_some() {
             self.restart = false;
         }
         if self.live.cc.is_none() && live.cc.is_some() {
             // the corrector (re)started: it forgot nothing (its state.json), but send the console's settings again
-            self.dirty.extend((0..FS_UNITS).map(Unit::Fs).chain((0..CC_UNITS).map(Unit::Cc)));
+            self.dirty.extend((0..FRAME_SYNC_UNITS).map(Unit::FrameSync).chain((0..CC_UNITS).map(Unit::Cc)));
         }
         self.live = live;
     }
 
-    /// Gives the corrector's view of channel `ch`, if it answered.
-    fn chan(&self, ch: u32) -> Option<ChanLive> {
-        self.live.cc.as_ref()?.0.iter().find(|c| c.channel == ch).cloned()
+    /// Gives the corrector's view of channel `channel`, if it answered.
+    fn channel_live(&self, channel: u32) -> Option<ChannelLive> {
+        self.live.cc.as_ref()?.0.iter().find(|channel_live| channel_live.channel == channel).cloned()
     }
 
     /// Gives the GET /api/conditioning reply.
-    pub fn reply(&self) -> CondState {
-        let fs: Vec<FsState> = self
-            .s
-            .fs
+    pub fn reply(&self) -> ConditioningState {
+        let frame_syncs: Vec<FrameSyncState> = self
+            .settings
+            .frame_syncs
             .iter()
             .enumerate()
-            .map(|(i, f)| {
-                let live = self.chan(f.cc_channel);
-                let rate = live.as_ref().map(|l| l.rate).unwrap_or(0.0);
-                FsState { unit: f.clone(), grains: model::grains(f.delay_ms, rate), live, fault: self.faults[slot(Unit::Fs(i))].clone() }
+            .map(|(index, frame_sync)| {
+                let live = self.channel_live(frame_sync.cc_channel);
+                let rate = live.as_ref().map(|channel_live| channel_live.rate).unwrap_or(0.0);
+                FrameSyncState { unit: frame_sync.clone(), grains: model::grains(frame_sync.delay_milliseconds, rate), live, fault: self.faults[slot(Unit::FrameSync(index))].clone() }
             })
             .collect();
-        let read_offset_grains = fs.iter().map(|f| f.grains).max().unwrap_or(1);
-        CondState {
-            cc: self.s.cc.iter().enumerate().map(|(i, c)| CcState { unit: c.clone(), live: self.chan(c.cc_channel), fault: self.faults[slot(Unit::Cc(i))].clone() }).collect(),
-            fs,
-            frc: FrcState { unit: self.s.frc.clone(), live: self.live.frc.clone(), restart: self.restart, fault: self.faults[slot(Unit::Frc)].clone() },
-            links: self.s.links.clone(),
+        let read_offset_grains = frame_syncs.iter().map(|frame_sync| frame_sync.grains).max().unwrap_or(1);
+        ConditioningState {
+            cc: self.settings.cc.iter().enumerate().map(|(index, colour_correct)| CcState { unit: colour_correct.clone(), live: self.channel_live(colour_correct.cc_channel), fault: self.faults[slot(Unit::Cc(index))].clone() }).collect(),
+            frame_syncs,
+            frame_rate_converter: FrameRateConverterState { unit: self.settings.frame_rate_converter.clone(), live: self.live.frame_rate_converter.clone(), restart: self.restart, fault: self.faults[slot(Unit::FrameRateConverter)].clone() },
+            links: self.settings.links.clone(),
             cc_up: self.live.cc.is_some(),
-            frc_up: self.live.frc.is_some(),
-            simd_running: self.live.cc.as_ref().map(|c| c.1.clone()).unwrap_or_default(),
+            frame_rate_converter_up: self.live.frame_rate_converter.is_some(),
+            simd_running: self.live.cc.as_ref().map(|colour_correct| colour_correct.1.clone()).unwrap_or_default(),
             read_offset_grains,
         }
     }
 }
 
 /// Reads the corrector's GET /api/v1/channels reply (an array of channel views). Why: the poll gives it here.
-pub fn chans_of(v: &Value) -> Vec<ChanLive> {
-    v.as_array()
+pub fn channels_of(answer: &Value) -> Vec<ChannelLive> {
+    answer.as_array()
         .into_iter()
         .flatten()
-        .map(|c| {
-            let (n, d) = (c["rate_num"].as_f64().unwrap_or(0.0), c["rate_den"].as_f64().unwrap_or(0.0));
-            ChanLive {
-                channel: c["channel"].as_u64().unwrap_or(0) as u32,
-                state: c["state"].as_str().unwrap_or("").into(),
-                rate: if d > 0.0 { n / d } else { 0.0 },
-                interlaced: c["interlaced"].as_bool().unwrap_or(false),
-                clipped_ratio: c["clipped_ratio"].as_f64().unwrap_or(0.0),
+        .map(|channel_entry| {
+            let (numerator, denominator) = (channel_entry["rate_num"].as_f64().unwrap_or(0.0), channel_entry["rate_den"].as_f64().unwrap_or(0.0));
+            ChannelLive {
+                channel: channel_entry["channel"].as_u64().unwrap_or(0) as u32,
+                state: channel_entry["state"].as_str().unwrap_or("").into(),
+                rate: if denominator > 0.0 { numerator / denominator } else { 0.0 },
+                interlaced: channel_entry["interlaced"].as_bool().unwrap_or(false),
+                clipped_ratio: channel_entry["clipped_ratio"].as_f64().unwrap_or(0.0),
             }
         })
         .collect()
 }
 
 /// Reads the converter's GET /api/v1/status reply. Why: the poll gives it here.
-pub fn frc_of(v: &Value) -> FrcLive {
-    let s = |p: &str| v.pointer(p).and_then(Value::as_str).unwrap_or("").to_string();
-    FrcLive {
-        input_state: s("/input/state"),
-        input_format: s("/input/format"),
-        output_format: s("/output/format"),
-        conversion: s("/converter/conversion"),
-        mode_effective: s("/converter/mode_effective"),
-        deinterlace: s("/converter/deinterlace"),
-        delay_ms: v.pointer("/converter/delay_ms").and_then(Value::as_f64).unwrap_or(0.0),
-        gpu: s("/converter/gpu"),
+pub fn frame_rate_converter_of(answer: &Value) -> FrameRateConverterLive {
+    let text_at = |pointer: &str| answer.pointer(pointer).and_then(Value::as_str).unwrap_or("").to_string();
+    FrameRateConverterLive {
+        input_state: text_at("/input/state"),
+        input_format: text_at("/input/format"),
+        output_format: text_at("/output/format"),
+        conversion: text_at("/converter/conversion"),
+        mode_effective: text_at("/converter/mode_effective"),
+        deinterlace: text_at("/converter/deinterlace"),
+        delay_milliseconds: answer.pointer("/converter/delay_ms").and_then(Value::as_f64).unwrap_or(0.0),
+        gpu: text_at("/converter/gpu"),
     }
 }
 
@@ -290,71 +290,71 @@ mod tests {
     use super::*;
     use crate::types::parse;
 
-    fn post(e: &mut Engine, v: Value) {
-        let (b, u) = parse(&v).unwrap();
-        e.apply(&b, u);
+    fn post(engine: &mut Engine, body_value: Value) {
+        let (body, unit) = parse(&body_value).unwrap();
+        engine.apply(&body, unit);
     }
 
     /// At the start every corrector channel and the converter's mode are sent once.
     #[test]
     fn everything_is_sent_once_at_the_start() {
-        let mut e = Engine::new(Settings::default());
-        let s = e.take_sends();
-        assert_eq!(s.len(), FS_UNITS + CC_UNITS + 1);
-        assert_eq!(s[0].url, "http://127.0.0.1:8140/api/v1/channels/1/controls");
-        assert_eq!(s.last().unwrap().body, json!({"FRC_MODE": "motion"}));
-        assert!(e.take_sends().is_empty());
+        let mut engine = Engine::new(Settings::default());
+        let requests = engine.take_sends();
+        assert_eq!(requests.len(), FRAME_SYNC_UNITS + CC_UNITS + 1);
+        assert_eq!(requests[0].url, "http://127.0.0.1:8140/api/v1/channels/1/controls");
+        assert_eq!(requests.last().unwrap().body, json!({"FRC_MODE": "motion"}));
+        assert!(engine.take_sends().is_empty());
     }
 
     /// FRAME SYNC's BLACK and SAT go out as the corrector's pedestal and saturation; GAIN is clamped to 50-150.
     #[test]
     fn frame_sync_maps_to_the_corrector() {
-        let mut e = Engine::new(Settings::default());
-        e.take_sends();
-        post(&mut e, json!({"unit": "fs2", "set": {"black": 4, "sat": 90, "gain": 400, "hue": 10, "reference": "input"}}));
-        let s = e.take_sends();
-        assert_eq!(s.len(), 1);
-        assert_eq!(s[0].method, "PATCH");
-        assert!(s[0].url.ends_with("/channels/2/controls"));
-        assert_eq!(s[0].body, json!({"bypass": false, "gain": 150.0, "pedestal": 4.0, "saturation": 90.0}));
-        assert_eq!(e.s.fs[1].reference, "input");
+        let mut engine = Engine::new(Settings::default());
+        engine.take_sends();
+        post(&mut engine, json!({"unit": "fs2", "set": {"black": 4, "sat": 90, "gain": 400, "hue": 10, "reference": "input"}}));
+        let requests = engine.take_sends();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].method, "PATCH");
+        assert!(requests[0].url.ends_with("/channels/2/controls"));
+        assert_eq!(requests[0].body, json!({"bypass": false, "gain": 150.0, "pedestal": 4.0, "saturation": 90.0}));
+        assert_eq!(engine.settings.frame_syncs[1].reference, "input");
     }
 
-    /// FRAME RATE: the rate and delay are config keys that ask for a restart; the lamp goes out when it came back.
+    /// FRAME RATE: the rate and delay are configuration keys that ask for a restart; the lamp goes out when it came back.
     #[test]
-    fn frame_rate_config_and_restart() {
-        let mut e = Engine::new(Settings::default());
-        e.take_sends();
-        post(&mut e, json!({"unit": "frc", "set": {"rate": "59.94", "delay_ms": 80}}));
-        let s = e.take_sends();
-        assert_eq!(s[0].body, json!({"FRC_OUTPUT_RATE": "59.94", "FRC_DELAY_MS": "80"}));
-        e.sent(&s[0], &Ok(json!({"ok": true, "restart_required": true})));
-        assert!(e.reply().frc.restart);
-        e.polled(Live { cc: None, frc: Some(FrcLive::default()) });
-        assert!(!e.reply().frc.restart);
+    fn frame_rate_configuration_and_restart() {
+        let mut engine = Engine::new(Settings::default());
+        engine.take_sends();
+        post(&mut engine, json!({"unit": "frc", "set": {"rate": "59.94", "delay_ms": 80}}));
+        let requests = engine.take_sends();
+        assert_eq!(requests[0].body, json!({"FRC_OUTPUT_RATE": "59.94", "FRC_DELAY_MS": "80"}));
+        engine.sent(&requests[0], &Ok(json!({"ok": true, "restart_required": true})));
+        assert!(engine.reply().frame_rate_converter.restart);
+        engine.polled(Live { cc: None, frame_rate_converter: Some(FrameRateConverterLive::default()) });
+        assert!(!engine.reply().frame_rate_converter.restart);
     }
 
     /// A unit refuses another unit's controls, and the lists are checked.
     #[test]
     fn bad_bodies_are_refused() {
-        for v in [json!({"unit": "frc", "set": {"gain": 1}}), json!({"unit": "cc1", "set": {"hue": 1}}), json!({"unit": "fs3", "set": {}}), json!({"set": {"gain": 1}}), json!({"unit": "fs1", "set": {"reference": "gps"}}), json!({"links": {"simd": "sse"}})] {
-            assert!(parse(&v).is_err(), "{v}");
+        for body_value in [json!({"unit": "frc", "set": {"gain": 1}}), json!({"unit": "cc1", "set": {"hue": 1}}), json!({"unit": "fs3", "set": {}}), json!({"set": {"gain": 1}}), json!({"unit": "fs1", "set": {"reference": "gps"}}), json!({"links": {"simd": "sse"}})] {
+            assert!(parse(&body_value).is_err(), "{body_value}");
         }
     }
 
     /// The poll's replies are read as the functions document them; FRAME SYNC's grains use the channel's rate.
     #[test]
     fn poll_replies_are_read() {
-        let mut e = Engine::new(Settings::default());
-        let chans = chans_of(&json!([{"channel": 1, "state": "running", "rate_num": 60000, "rate_den": 1001, "interlaced": false, "clipped_ratio": 0.01}]));
-        let frc = frc_of(&json!({"input": {"state": "ok", "format": "1080i59.94"}, "converter": {"deinterlace": "motion_adaptive", "delay_ms": 100, "mode_effective": "motion"}, "output": {"format": "1920x1080p50"}}));
-        e.polled(Live { cc: Some((chans, "avx2".into())), frc: Some(frc) });
-        post(&mut e, json!({"unit": "fs1", "set": {"delay_ms": 33}}));
-        let r = e.reply();
-        assert_eq!(r.fs[0].grains, 2);
-        assert_eq!(r.read_offset_grains, 2);
-        assert_eq!(r.simd_running, "avx2");
-        assert_eq!(r.frc.live.as_ref().unwrap().deinterlace, "motion_adaptive");
-        assert!(r.fs[1].live.is_none());
+        let mut engine = Engine::new(Settings::default());
+        let channels = channels_of(&json!([{"channel": 1, "state": "running", "rate_num": 60000, "rate_den": 1001, "interlaced": false, "clipped_ratio": 0.01}]));
+        let frame_rate_converter = frame_rate_converter_of(&json!({"input": {"state": "ok", "format": "1080i59.94"}, "converter": {"deinterlace": "motion_adaptive", "delay_ms": 100, "mode_effective": "motion"}, "output": {"format": "1920x1080p50"}}));
+        engine.polled(Live { cc: Some((channels, "avx2".into())), frame_rate_converter: Some(frame_rate_converter) });
+        post(&mut engine, json!({"unit": "fs1", "set": {"delay_ms": 33}}));
+        let reply_value = engine.reply();
+        assert_eq!(reply_value.frame_syncs[0].grains, 2);
+        assert_eq!(reply_value.read_offset_grains, 2);
+        assert_eq!(reply_value.simd_running, "avx2");
+        assert_eq!(reply_value.frame_rate_converter.live.as_ref().unwrap().deinterlace, "motion_adaptive");
+        assert!(reply_value.frame_syncs[1].live.is_none());
     }
 }
