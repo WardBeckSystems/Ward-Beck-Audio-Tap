@@ -16,42 +16,42 @@ use std::path::{Path, PathBuf};
 pub struct Work {
     pub zip: PathBuf,
     pub new: PathBuf,
-    pub prev: PathBuf,
+    pub previous: PathBuf,
 }
 
-/// Gives the work paths of the site `site` (`site.new.zip`, `site.new`, `site.prev`). Why: see the module docs.
+/// Gives the work paths of the site `site` (`site.new.zip`, `site.new`, `site.prev`). Why: see the module documents.
 pub fn work(site: &Path) -> Work {
-    let name = site.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "site".into());
-    let at = |ext: &str| site.with_file_name(format!("{name}.{ext}"));
-    Work { zip: at("new.zip"), new: at("new"), prev: at("prev") }
+    let name = site.file_name().map(|file_name| file_name.to_string_lossy().into_owned()).unwrap_or_else(|| "site".into());
+    let at = |extension: &str| site.with_file_name(format!("{name}.{extension}"));
+    Work { zip: at("new.zip"), new: at("new"), previous: at("prev") }
 }
 
-/// Gives the SHA-256 of a file as lowercase hex. Why: `verify` compares it with `site.zip.sha256`.
-pub fn sha256_hex(path: &Path) -> Result<String, String> {
-    let mut f = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut h = Sha256::new();
-    let mut buf = vec![0u8; 1 << 16];
+/// Gives the SHA-256 of a file as lowercase hexadecimal. Why: `verify` compares it with `site.zip.sha256`.
+pub fn sha256_hexadecimal(path: &Path) -> Result<String, String> {
+    let mut file = std::fs::File::open(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0u8; 1 << 16];
     loop {
-        let n = f.read(&mut buf).map_err(|e| e.to_string())?;
-        if n == 0 {
+        let read_count = file.read(&mut buffer).map_err(|error| error.to_string())?;
+        if read_count == 0 {
             break;
         }
-        h.update(&buf[..n]);
+        hasher.update(&buffer[..read_count]);
     }
-    Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+    Ok(hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 /// Gives the sum in the text of `site.zip.sha256` (`sha256sum` output: "<hex>  site.zip"). Why: `verify`.
 pub fn expected_sum(text: &str) -> Option<String> {
-    let s = text.split_whitespace().next()?.to_ascii_lowercase();
-    (s.len() == 64 && s.chars().all(|c| c.is_ascii_hexdigit())).then_some(s)
+    let sum = text.split_whitespace().next()?.to_ascii_lowercase();
+    (sum.len() == 64 && sum.chars().all(|character| character.is_ascii_hexdigit())).then_some(sum)
 }
 
 /// Checks the SHA-256 of `zip` against the text of `site.zip.sha256`. Err on a mismatch or a bad sum file.
 /// Why: the Tap never unpacks a download that is not the file of the release.
 pub fn verify(zip: &Path, sum_text: &str) -> Result<(), String> {
     let want = expected_sum(sum_text).ok_or("site.zip.sha256 holds no SHA-256")?;
-    let got = sha256_hex(zip)?;
+    let got = sha256_hexadecimal(zip)?;
     if got == want {
         Ok(())
     } else {
@@ -63,22 +63,22 @@ pub fn verify(zip: &Path, sum_text: &str) -> Result<(), String> {
 /// Entries that point outside the folder are refused. Why: the new site is whole before the swap.
 pub fn unpack(zip: &Path, to: &Path) -> Result<(), String> {
     let _ = std::fs::remove_dir_all(to);
-    std::fs::create_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))?;
-    let f = std::fs::File::open(zip).map_err(|e| format!("{}: {e}", zip.display()))?;
-    let mut z = zip::ZipArchive::new(f).map_err(|e| format!("site.zip: {e}"))?;
-    for i in 0..z.len() {
-        let mut e = z.by_index(i).map_err(|e| format!("site.zip: {e}"))?;
-        let rel = e.enclosed_name().ok_or_else(|| format!("site.zip: {} points outside the site", e.name()))?;
-        let out = to.join(rel);
-        if e.is_dir() {
-            std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
+    std::fs::create_dir_all(to).map_err(|error| format!("{}: {error}", to.display()))?;
+    let file = std::fs::File::open(zip).map_err(|error| format!("{}: {error}", zip.display()))?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|error| format!("site.zip: {error}"))?;
+    for entry_index in 0..archive.len() {
+        let mut entry = archive.by_index(entry_index).map_err(|error| format!("site.zip: {error}"))?;
+        let relative_path = entry.enclosed_name().ok_or_else(|| format!("site.zip: {} points outside the site", entry.name()))?;
+        let out = to.join(relative_path);
+        if entry.is_dir() {
+            std::fs::create_dir_all(&out).map_err(|error| format!("{}: {error}", out.display()))?;
             continue;
         }
-        if let Some(d) = out.parent() {
-            std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
+        if let Some(parent) = out.parent() {
+            std::fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
         }
-        let mut w = std::fs::File::create(&out).map_err(|e| format!("{}: {e}", out.display()))?;
-        std::io::copy(&mut e, &mut w).map_err(|e| format!("{}: {e}", out.display()))?;
+        let mut writer = std::fs::File::create(&out).map_err(|error| format!("{}: {error}", out.display()))?;
+        std::io::copy(&mut entry, &mut writer).map_err(|error| format!("{}: {error}", out.display()))?;
     }
     for need in ["index.html", "site-version.json"] {
         if !to.join(need).is_file() {
@@ -91,14 +91,14 @@ pub fn unpack(zip: &Path, to: &Path) -> Result<(), String> {
 /// Swaps `new` in as `site`: an older `site.prev` goes, `site` becomes `site.prev`, `new` becomes `site`.
 /// When the second rename fails, `site.prev` goes back to `site`. Why: the page never sees half a site.
 pub fn swap_in(site: &Path, new: &Path) -> Result<(), String> {
-    let prev = work(site).prev;
-    if prev.exists() {
-        std::fs::remove_dir_all(&prev).map_err(|e| format!("{}: {e}", prev.display()))?;
+    let previous = work(site).previous;
+    if previous.exists() {
+        std::fs::remove_dir_all(&previous).map_err(|error| format!("{}: {error}", previous.display()))?;
     }
-    std::fs::rename(site, &prev).map_err(|e| format!("{} to {}: {e}", site.display(), prev.display()))?;
-    if let Err(e) = std::fs::rename(new, site) {
-        let _ = std::fs::rename(&prev, site);
-        return Err(format!("{} to {}: {e}", new.display(), site.display()));
+    std::fs::rename(site, &previous).map_err(|error| format!("{} to {}: {error}", site.display(), previous.display()))?;
+    if let Err(error) = std::fs::rename(new, site) {
+        let _ = std::fs::rename(&previous, site);
+        return Err(format!("{} to {}: {error}", new.display(), site.display()));
     }
     Ok(())
 }
@@ -106,16 +106,16 @@ pub fn swap_in(site: &Path, new: &Path) -> Result<(), String> {
 /// Puts `site.prev` back as `site`; the failed site goes. Err when there is no `site.prev`.
 /// Why: POST {do: rollback}, when the new site does not load.
 pub fn rollback(site: &Path) -> Result<(), String> {
-    let prev = work(site).prev;
-    if !prev.join("index.html").is_file() {
+    let previous = work(site).previous;
+    if !previous.join("index.html").is_file() {
         return Err("there is no site before this one to go back to".into());
     }
-    let bad = site.with_file_name(format!("{}.bad", site.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
+    let bad = site.with_file_name(format!("{}.bad", site.file_name().map(|file_name| file_name.to_string_lossy().into_owned()).unwrap_or_default()));
     let _ = std::fs::remove_dir_all(&bad);
-    std::fs::rename(site, &bad).map_err(|e| format!("{} to {}: {e}", site.display(), bad.display()))?;
-    if let Err(e) = std::fs::rename(&prev, site) {
+    std::fs::rename(site, &bad).map_err(|error| format!("{} to {}: {error}", site.display(), bad.display()))?;
+    if let Err(error) = std::fs::rename(&previous, site) {
         let _ = std::fs::rename(&bad, site);
-        return Err(format!("{} to {}: {e}", prev.display(), site.display()));
+        return Err(format!("{} to {}: {error}", previous.display(), site.display()));
     }
     let _ = std::fs::remove_dir_all(&bad);
     Ok(())
@@ -125,14 +125,14 @@ pub fn rollback(site: &Path) -> Result<(), String> {
 /// called after the checksum passed. The work files go in all cases.
 /// Why: the update after the download; one call, so that a fault anywhere keeps `site/`.
 pub fn install(site: &Path, sum_text: &str, swapping: impl FnOnce()) -> Result<(), String> {
-    let w = work(site);
-    let r = verify(&w.zip, sum_text).and_then(|_| {
+    let work = work(site);
+    let result = verify(&work.zip, sum_text).and_then(|_| {
         swapping();
-        unpack(&w.zip, &w.new).and_then(|_| swap_in(site, &w.new))
+        unpack(&work.zip, &work.new).and_then(|_| swap_in(site, &work.new))
     });
-    let _ = std::fs::remove_file(&w.zip);
-    let _ = std::fs::remove_dir_all(&w.new);
-    r
+    let _ = std::fs::remove_file(&work.zip);
+    let _ = std::fs::remove_dir_all(&work.new);
+    result
 }
 
 #[cfg(test)]
@@ -141,52 +141,52 @@ mod tests {
     use std::io::Write;
 
     /// A temporary folder. The drop removes it.
-    struct Tmp(PathBuf);
-    impl Tmp {
+    struct TemporaryFolder(PathBuf);
+    impl TemporaryFolder {
         /// Makes an empty folder for the test `tag`.
-        fn new(tag: &str) -> Tmp {
-            let d = std::env::temp_dir().join(format!("wbs-siteupdate-{tag}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&d);
-            std::fs::create_dir_all(&d).unwrap();
-            Tmp(d)
+        fn new(tag: &str) -> TemporaryFolder {
+            let folder = std::env::temp_dir().join(format!("wbs-siteupdate-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&folder);
+            std::fs::create_dir_all(&folder).unwrap();
+            TemporaryFolder(folder)
         }
     }
-    impl Drop for Tmp {
+    impl Drop for TemporaryFolder {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
     }
 
-    /// Makes a site folder of version `v`.
-    fn site(dir: &Path, v: &str) {
-        std::fs::create_dir_all(dir.join("assets")).unwrap();
-        std::fs::write(dir.join("index.html"), format!("<div id=app>{v}")).unwrap();
-        std::fs::write(dir.join("site-version.json"), format!("{{\"xtm_version\":\"{v}\"}}")).unwrap();
-        std::fs::write(dir.join("assets/a.js"), v).unwrap();
+    /// Makes a site folder of version `version`.
+    fn site(folder: &Path, version: &str) {
+        std::fs::create_dir_all(folder.join("assets")).unwrap();
+        std::fs::write(folder.join("index.html"), format!("<div id=app>{version}")).unwrap();
+        std::fs::write(folder.join("site-version.json"), format!("{{\"xtm_version\":\"{version}\"}}")).unwrap();
+        std::fs::write(folder.join("assets/a.js"), version).unwrap();
     }
 
     /// Writes a zip of the files (name, text) to `at`.
     fn zip_of(at: &Path, files: &[(&str, &str)]) {
-        let mut z = zip::ZipWriter::new(std::fs::File::create(at).unwrap());
-        let o = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
-        for (n, t) in files {
-            z.start_file(*n, o).unwrap();
-            z.write_all(t.as_bytes()).unwrap();
+        let mut writer = zip::ZipWriter::new(std::fs::File::create(at).unwrap());
+        let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        for (name, text) in files {
+            writer.start_file(*name, options).unwrap();
+            writer.write_all(text.as_bytes()).unwrap();
         }
-        z.finish().unwrap();
+        writer.finish().unwrap();
     }
 
     /// Gives the "sha256sum" line of a file.
-    fn sum_line(p: &Path) -> String {
-        format!("{}  site.zip\n", sha256_hex(p).unwrap())
+    fn sum_line(path: &Path) -> String {
+        format!("{}  site.zip\n", sha256_hexadecimal(path).unwrap())
     }
 
     #[test]
     fn sums() {
-        let t = Tmp::new("sum");
-        let p = t.0.join("x");
-        std::fs::write(&p, "abc").unwrap();
-        assert_eq!(sha256_hex(&p).unwrap(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        let temporary = TemporaryFolder::new("sum");
+        let path = temporary.0.join("x");
+        std::fs::write(&path, "abc").unwrap();
+        assert_eq!(sha256_hexadecimal(&path).unwrap(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
         assert_eq!(expected_sum("BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD  site.zip").as_deref(), Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
         assert_eq!(expected_sum("not a sum"), None);
         assert_eq!(expected_sum(""), None);
@@ -194,44 +194,44 @@ mod tests {
 
     #[test]
     fn install_swaps_and_rollback_puts_the_old_site_back() {
-        let t = Tmp::new("swap");
-        let s = t.0.join("site");
-        site(&s, "26.12.12-1");
-        let w = work(&s);
-        zip_of(&w.zip, &[("index.html", "<div id=app>26.12.13-1"), ("site-version.json", "{\"xtm_version\":\"26.12.13-1\"}"), ("assets/b.js", "new")]);
-        let sum = sum_line(&w.zip);
-        install(&s, &sum, || ()).unwrap();
-        assert_eq!(std::fs::read_to_string(s.join("index.html")).unwrap(), "<div id=app>26.12.13-1", "the new site is in place");
-        assert!(s.join("assets/b.js").is_file() && !s.join("assets/a.js").exists(), "the new files only");
-        assert_eq!(std::fs::read_to_string(w.prev.join("index.html")).unwrap(), "<div id=app>26.12.12-1", "the old site is kept");
-        assert!(!w.zip.exists() && !w.new.exists(), "the work files go");
-        rollback(&s).unwrap();
-        assert_eq!(std::fs::read_to_string(s.join("index.html")).unwrap(), "<div id=app>26.12.12-1", "rollback");
-        assert!(!w.prev.exists());
-        assert!(rollback(&s).is_err(), "no second rollback");
+        let temporary = TemporaryFolder::new("swap");
+        let site_folder = temporary.0.join("site");
+        site(&site_folder, "26.12.12-1");
+        let work = work(&site_folder);
+        zip_of(&work.zip, &[("index.html", "<div id=app>26.12.13-1"), ("site-version.json", "{\"xtm_version\":\"26.12.13-1\"}"), ("assets/b.js", "new")]);
+        let sum = sum_line(&work.zip);
+        install(&site_folder, &sum, || ()).unwrap();
+        assert_eq!(std::fs::read_to_string(site_folder.join("index.html")).unwrap(), "<div id=app>26.12.13-1", "the new site is in place");
+        assert!(site_folder.join("assets/b.js").is_file() && !site_folder.join("assets/a.js").exists(), "the new files only");
+        assert_eq!(std::fs::read_to_string(work.previous.join("index.html")).unwrap(), "<div id=app>26.12.12-1", "the old site is kept");
+        assert!(!work.zip.exists() && !work.new.exists(), "the work files go");
+        rollback(&site_folder).unwrap();
+        assert_eq!(std::fs::read_to_string(site_folder.join("index.html")).unwrap(), "<div id=app>26.12.12-1", "rollback");
+        assert!(!work.previous.exists());
+        assert!(rollback(&site_folder).is_err(), "no second rollback");
     }
 
     #[test]
     fn a_bad_checksum_or_a_bad_zip_keeps_the_site() {
-        let t = Tmp::new("bad");
-        let s = t.0.join("site");
-        site(&s, "26.12.12-1");
-        let w = work(&s);
-        zip_of(&w.zip, &[("index.html", "x"), ("site-version.json", "{}")]);
+        let temporary = TemporaryFolder::new("bad");
+        let site_folder = temporary.0.join("site");
+        site(&site_folder, "26.12.12-1");
+        let work = work(&site_folder);
+        zip_of(&work.zip, &[("index.html", "x"), ("site-version.json", "{}")]);
         let wrong = format!("{}  site.zip", "0".repeat(64));
-        let e = install(&s, &wrong, || panic!("no swap after a bad checksum")).unwrap_err();
-        assert!(e.contains("checksum mismatch"), "{e}");
-        assert_eq!(std::fs::read_to_string(s.join("index.html")).unwrap(), "<div id=app>26.12.12-1", "refused: the site stays");
-        assert!(!w.prev.exists() && !w.zip.exists());
+        let error = install(&site_folder, &wrong, || panic!("no swap after a bad checksum")).unwrap_err();
+        assert!(error.contains("checksum mismatch"), "{error}");
+        assert_eq!(std::fs::read_to_string(site_folder.join("index.html")).unwrap(), "<div id=app>26.12.12-1", "refused: the site stays");
+        assert!(!work.previous.exists() && !work.zip.exists());
         // the right sum, but no site-version.json in the zip
-        zip_of(&w.zip, &[("index.html", "x")]);
-        let e = install(&s, &sum_line(&w.zip), || ()).unwrap_err();
-        assert!(e.contains("site-version.json"), "{e}");
-        assert!(s.join("assets/a.js").is_file(), "the site stays");
+        zip_of(&work.zip, &[("index.html", "x")]);
+        let error = install(&site_folder, &sum_line(&work.zip), || ()).unwrap_err();
+        assert!(error.contains("site-version.json"), "{error}");
+        assert!(site_folder.join("assets/a.js").is_file(), "the site stays");
         // an entry that climbs out of the folder
-        zip_of(&w.zip, &[("../evil.html", "x"), ("index.html", "x"), ("site-version.json", "{}")]);
-        let e = install(&s, &sum_line(&w.zip), || ()).unwrap_err();
-        assert!(e.contains("outside"), "{e}");
-        assert!(!t.0.join("evil.html").exists());
+        zip_of(&work.zip, &[("../evil.html", "x"), ("index.html", "x"), ("site-version.json", "{}")]);
+        let error = install(&site_folder, &sum_line(&work.zip), || ()).unwrap_err();
+        assert!(error.contains("outside"), "{error}");
+        assert!(!temporary.0.join("evil.html").exists());
     }
 }

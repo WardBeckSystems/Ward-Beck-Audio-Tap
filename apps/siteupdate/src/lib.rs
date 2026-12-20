@@ -1,5 +1,5 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The site self-update (Tap #16, docs/INSTALL-PROFILES.md item 20): the Tap with benefits looks for a newer XTM
+//! The site self-update (Tap #16, docs/INSTALL-PROFILES.md item 20): the Tap with benefits looks for a newer XTM (Ward-Beck XTM console)
 //! site in its release once a day, and swaps it in only when the user says OK on the page.
 //!
 //! User, 2026-12-10: "JUST UPDATE ITSELF WITH THE USERS ok".

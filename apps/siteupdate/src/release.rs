@@ -2,7 +2,7 @@
 //! The release on GitHub that carries the site: the Tap's own release (release.yml `publish` uploads `site.zip`,
 //! `site.zip.sha256` and `site-version.json` beside the packages).
 //!
-//! Why a separate file: to read the release is one job. The XTM repo has no releases of its own; the Tap's release
+//! Why a separate file: to read the release is one job. The XTM (Ward-Beck XTM console) repository has no releases of its own; the Tap's release
 //! carries the XTM that its `XTM_REF` pins.
 
 use serde_json::Value;
@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use crate::choice::Channel;
 
-/// The repo whose releases carry the site. Why: the one place of the name.
-const REPO: &str = "WardBeckSystems/Ward-Beck-Audio-Tap";
+/// The repository whose releases carry the site. Why: the one place of the name.
+const REPOSITORY: &str = "WardBeckSystems/Ward-Beck-Audio-Tap";
 
 /// The time a request of the check may take. Why: offline, the check gives up fast and quietly.
 pub const CHECK_TIMEOUT: Duration = Duration::from_secs(5);
@@ -29,7 +29,7 @@ pub struct Release {
     pub notes_url: String,
 }
 
-/// The download links of the site assets of a release. Why: `assets` finds them in the API answer.
+/// The download links of the site assets of a release. Why: `assets` finds them in the API (Application Programming Interface) answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Assets {
     pub tag: String,
@@ -42,24 +42,24 @@ pub struct Assets {
 /// Gives the API address of the release of `channel`. Why: `latest` and `nightly` are two different addresses.
 pub fn api_url(channel: Channel) -> String {
     match channel {
-        Channel::Latest => format!("https://api.github.com/repos/{REPO}/releases/latest"),
-        Channel::Nightly => format!("https://api.github.com/repos/{REPO}/releases/tags/nightly"),
+        Channel::Latest => format!("https://api.github.com/repos/{REPOSITORY}/releases/latest"),
+        Channel::Nightly => format!("https://api.github.com/repos/{REPOSITORY}/releases/tags/nightly"),
     }
 }
 
 /// Finds site.zip, site.zip.sha256 and site-version.json in the API answer of a release. None when one is missing
 /// (an older release, from before the site assets). Why: the check needs all three.
-pub fn assets(v: &Value) -> Option<Assets> {
-    let list = v["assets"].as_array()?;
+pub fn assets(release: &Value) -> Option<Assets> {
+    let list = release["assets"].as_array()?;
     let url = |name: &str| {
-        list.iter().find(|a| a["name"].as_str() == Some(name)).and_then(|a| a["browser_download_url"].as_str()).map(str::to_string)
+        list.iter().find(|asset| asset["name"].as_str() == Some(name)).and_then(|asset| asset["browser_download_url"].as_str()).map(str::to_string)
     };
     Some(Assets {
-        tag: v["tag_name"].as_str().unwrap_or_default().to_string(),
+        tag: release["tag_name"].as_str().unwrap_or_default().to_string(),
         zip_url: url("site.zip")?,
         sum_url: url("site.zip.sha256")?,
         version_url: url("site-version.json")?,
-        notes_url: v["html_url"].as_str().unwrap_or_default().to_string(),
+        notes_url: release["html_url"].as_str().unwrap_or_default().to_string(),
     })
 }
 
@@ -71,13 +71,13 @@ pub fn agent(timeout: Duration) -> ureq::Agent {
 /// Reads the release of `channel` and the site version it carries. Err offline, on a release with no site, or
 /// on any other fault. Why: the daily check compares it with the site of this Tap.
 pub fn fetch(channel: Channel) -> Result<Release, String> {
-    let a = agent(CHECK_TIMEOUT);
+    let http_agent = agent(CHECK_TIMEOUT);
     let get = |url: &str| -> Result<Value, String> {
-        let r = a.get(url).set("Accept", "application/vnd.github+json").call().map_err(|e| e.to_string())?;
-        serde_json::from_str(&r.into_string().map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+        let response = http_agent.get(url).set("Accept", "application/vnd.github+json").call().map_err(|error| error.to_string())?;
+        serde_json::from_str(&response.into_string().map_err(|error| error.to_string())?).map_err(|error| error.to_string())
     };
     let assets = assets(&get(&api_url(channel))?).ok_or("the release carries no site")?;
-    let version = wbs_common::site::parse_version(&get(&assets.version_url)?.to_string()).and_then(|v| v.xtm_version).ok_or("site-version.json names no xtm_version")?;
+    let version = wbs_common::site::parse_version(&get(&assets.version_url)?.to_string()).and_then(|parsed| parsed.xtm_version).ok_or("site-version.json names no xtm_version")?;
     Ok(Release { version, tag: assets.tag, zip_url: assets.zip_url, sum_url: assets.sum_url, notes_url: assets.notes_url })
 }
 
@@ -88,14 +88,14 @@ mod tests {
 
     #[test]
     fn finds_the_three_site_assets() {
-        let a = |n: &str| json!({"name": n, "browser_download_url": format!("https://dl/{n}")});
-        let v = json!({"tag_name": "v26.12.13", "html_url": "https://rel", "assets": [a("ward-beck-audio-tap-linux.tar.gz"), a("site.zip"), a("site.zip.sha256"), a("site-version.json")]});
-        let got = assets(&v).unwrap();
+        let asset = |name: &str| json!({"name": name, "browser_download_url": format!("https://dl/{name}")});
+        let release = json!({"tag_name": "v26.12.13", "html_url": "https://rel", "assets": [asset("ward-beck-audio-tap-linux.tar.gz"), asset("site.zip"), asset("site.zip.sha256"), asset("site-version.json")]});
+        let got = assets(&release).unwrap();
         assert_eq!(got.zip_url, "https://dl/site.zip");
         assert_eq!(got.sum_url, "https://dl/site.zip.sha256");
         assert_eq!(got.version_url, "https://dl/site-version.json");
         assert_eq!(got.tag, "v26.12.13");
-        let old = json!({"tag_name": "v26.12.12", "assets": [a("ward-beck-audio-tap-linux.tar.gz"), a("site.zip")]});
+        let old = json!({"tag_name": "v26.12.12", "assets": [asset("ward-beck-audio-tap-linux.tar.gz"), asset("site.zip")]});
         assert_eq!(assets(&old), None, "a release from before the site assets");
         assert!(api_url(Channel::Nightly).ends_with("/releases/tags/nightly"));
     }

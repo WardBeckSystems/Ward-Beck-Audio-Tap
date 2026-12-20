@@ -9,7 +9,7 @@
 use serde_json::{json, Value};
 
 /// One day in seconds. Why: "later" asks again the next day, and the check runs once a day.
-pub const DAY_S: f64 = 86_400.0;
+pub const DAY_SECONDS: f64 = 86_400.0;
 
 /// The release that the check follows. Why: a plant takes the tagged release; a tester can follow the nightly.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,7 +19,7 @@ pub enum Channel {
 }
 
 impl Channel {
-    /// Gives the name ("latest" or "nightly"). Why: the JSON and tap.json use it.
+    /// Gives the name ("latest" or "nightly"). Why: the JSON (JavaScript Object Notation) and tap.json use it.
     pub fn name(self) -> &'static str {
         match self {
             Channel::Latest => "latest",
@@ -27,8 +27,8 @@ impl Channel {
         }
     }
     /// Parses "latest" or "nightly". Why: tap.json and POST {channel}.
-    pub fn parse(s: &str) -> Option<Channel> {
-        match s.trim().to_ascii_lowercase().as_str() {
+    pub fn parse(text: &str) -> Option<Channel> {
+        match text.trim().to_ascii_lowercase().as_str() {
             "latest" => Some(Channel::Latest),
             "nightly" => Some(Channel::Nightly),
             _ => None,
@@ -54,12 +54,12 @@ impl Default for Choice {
 impl Choice {
     /// Reads the choice from the `site_update` value of tap.json; missing keys get the defaults.
     /// Why: load and the tests use it.
-    pub fn from_json(v: &Value) -> Choice {
-        let d = Choice::default();
+    pub fn from_json(saved: &Value) -> Choice {
+        let defaults = Choice::default();
         Choice {
-            never: v["never"].as_bool().unwrap_or(d.never),
-            later_until: v["later_until"].as_f64().unwrap_or(d.later_until),
-            channel: v["channel"].as_str().and_then(Channel::parse).unwrap_or(d.channel),
+            never: saved["never"].as_bool().unwrap_or(defaults.never),
+            later_until: saved["later_until"].as_f64().unwrap_or(defaults.later_until),
+            channel: saved["channel"].as_str().and_then(Channel::parse).unwrap_or(defaults.channel),
         }
     }
     /// Gives the value to save in tap.json. Why: save writes it.
@@ -73,7 +73,7 @@ impl Choice {
     }
     /// Gives the choice after "later" at `now`: ask again in one day. Why: POST {do: later}.
     pub fn later(self, now: f64) -> Choice {
-        Choice { later_until: now + DAY_S, ..self }
+        Choice { later_until: now + DAY_SECONDS, ..self }
     }
 }
 
@@ -83,14 +83,14 @@ pub fn load() -> Choice {
 }
 
 /// Saves the choice in tap.json. Why: the choice stays after a restart.
-pub fn save(c: Choice) -> Result<(), String> {
-    wbs_common::profile::set_key("site_update", c.to_json())
+pub fn save(choice: Choice) -> Result<(), String> {
+    wbs_common::profile::set_key("site_update", choice.to_json())
 }
 
 /// Gives the time now in Unix seconds; `WBS_SITE_UPDATE_NOW` (Unix seconds) fakes it.
 /// Why: a tester checks "later asks again the next day" without a wait of one day.
 pub fn now() -> f64 {
-    std::env::var("WBS_SITE_UPDATE_NOW").ok().and_then(|v| v.trim().parse().ok()).unwrap_or_else(wbs_common::now_f64)
+    std::env::var("WBS_SITE_UPDATE_NOW").ok().and_then(|text| text.trim().parse().ok()).unwrap_or_else(wbs_common::now_f64)
 }
 
 #[cfg(test)]
@@ -99,19 +99,19 @@ mod tests {
 
     #[test]
     fn later_asks_again_the_next_day_and_never_stays() {
-        let c = Choice::default();
-        assert!(c.asks(1000.0), "a new install asks");
-        let l = c.later(1000.0);
-        assert!(!l.asks(1000.0 + DAY_S - 1.0), "later: quiet for the rest of the day");
-        assert!(l.asks(1000.0 + DAY_S), "later: asks again the next day");
-        let n = Choice { never: true, ..c };
-        assert!(!n.asks(1e12), "never: never asks");
+        let choice = Choice::default();
+        assert!(choice.asks(1000.0), "a new install asks");
+        let later = choice.later(1000.0);
+        assert!(!later.asks(1000.0 + DAY_SECONDS - 1.0), "later: quiet for the rest of the day");
+        assert!(later.asks(1000.0 + DAY_SECONDS), "later: asks again the next day");
+        let never = Choice { never: true, ..choice };
+        assert!(!never.asks(1e12), "never: never asks");
     }
 
     #[test]
     fn json_round_trip_and_defaults() {
-        let c = Choice { never: true, later_until: 5.0, channel: Channel::Nightly };
-        assert_eq!(Choice::from_json(&c.to_json()), c);
+        let choice = Choice { never: true, later_until: 5.0, channel: Channel::Nightly };
+        assert_eq!(Choice::from_json(&choice.to_json()), choice);
         assert_eq!(Choice::from_json(&Value::Null), Choice::default());
         assert_eq!(Choice::from_json(&json!({"channel": "beta"})).channel, Channel::Latest, "an unknown channel is latest");
     }

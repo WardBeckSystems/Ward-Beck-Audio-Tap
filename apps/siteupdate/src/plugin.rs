@@ -2,7 +2,7 @@
 //! The plugin that connects the site self-update to the Tap host: /api/site/update.
 //!
 //! - GET /api/site/update: {available, current, latest, tag, notes_url, channel, state, error, checked, skip,
-//!   rollback}. The XTM (src/app/site-update.ts) shows its prompt when `available`.
+//!   rollback}. The XTM (Ward-Beck XTM console) (src/app/site-update.ts) shows its prompt when `available`.
 //! - POST /api/site/update {do: "now" | "later" | "never" | "ask" | "rollback" | "check"} or {channel: "latest" |
 //!   "nightly"}, from this machine only (host http.rs refuses any other address). Nothing updates without "now".
 //!
@@ -34,32 +34,32 @@ impl Plugin for SiteUpdate {
     /// Answers POST /api/site/update. Why: the buttons of the prompt.
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         match path {
-            "/api/site/update" => Some(loads_obj(body).and_then(|d| act(&d)).map(|v| json_reply(&v))),
+            "/api/site/update" => Some(loads_obj(body).and_then(|fields| act(&fields)).map(|answer| json_reply(&answer))),
             _ => None,
         }
     }
 }
 
 /// Saves a changed choice and gives the state. Why: later, never, ask and channel all end so.
-fn saved(c: Choice) -> Result<Value, String> {
-    choice::save(c)?;
+fn saved(choice: Choice) -> Result<Value, String> {
+    choice::save(choice)?;
     Ok(status::json())
 }
 
 /// Does what the body asks: {do} or {channel}. Why: one POST for the buttons and the setting.
-fn act(d: &Map<String, Value>) -> Result<Value, String> {
-    let c = choice::load();
-    if let Some(ch) = d.get("channel").and_then(Value::as_str) {
-        let channel = Channel::parse(ch).ok_or("channel is latest or nightly")?;
-        let v = saved(Choice { channel, ..c })?;
+fn act(fields: &Map<String, Value>) -> Result<Value, String> {
+    let choice = choice::load();
+    if let Some(channel_name) = fields.get("channel").and_then(Value::as_str) {
+        let channel = Channel::parse(channel_name).ok_or("channel is latest or nightly")?;
+        let answer = saved(Choice { channel, ..choice })?;
         wbs_common::spawn_named("siteupdate-check", status::check);
-        return Ok(v);
+        return Ok(answer);
     }
-    match d.get("do").and_then(Value::as_str).unwrap_or_default() {
+    match fields.get("do").and_then(Value::as_str).unwrap_or_default() {
         "now" => status::update_now(),
-        "later" => saved(c.later(choice::now())),
-        "never" => saved(Choice { never: true, ..c }),
-        "ask" => saved(Choice { never: false, later_until: 0.0, ..c }),
+        "later" => saved(choice.later(choice::now())),
+        "never" => saved(Choice { never: true, ..choice }),
+        "ask" => saved(Choice { never: false, later_until: 0.0, ..choice }),
         "rollback" => status::rollback(),
         "check" => {
             status::check();
