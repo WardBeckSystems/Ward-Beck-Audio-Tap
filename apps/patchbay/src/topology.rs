@@ -1,5 +1,5 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The WBS topology: the null sinks, the physical sink, the PipeWire modules, Reset All, the full restart and the
+//! The WBS (Ward-Beck Systems) topology: the null sinks, the physical sink, the PipeWire modules, Reset All, the full restart and the
 //! teardown ("abandon ship").
 //!
 //! Why a separate file: to build and remove the topology is one job, apart from the source list (sources.rs) and the
@@ -8,10 +8,10 @@
 
 use crate::bitbuddy::stop_bit_buddy;
 use crate::routes::apply_routes;
-use crate::sources::{refresh_sources, sget};
+use crate::sources::{refresh_sources, field_of};
 use crate::tone::stop_test_tone;
 use crate::{
-    _kill_pid, bitbuddy_active, d, kill_pid, physical_sink, py, selected_source, set_selected_source, tab_lines,
+    _kill_process, bitbuddy_active, patchbay_data, kill_process, physical_sink, py, selected_source, set_selected_source, tab_lines,
     test_tone_active, HW1, MAP_51, SURROUND_SINKS, WBS_SINKS,
 };
 use serde_json::{json, Value};
@@ -33,36 +33,36 @@ pub fn is_virtual_sink(name: &str) -> bool {
     low.starts_with("wbs_")
         || ["loopback", "aloop", "snd_aloop", "snd-aloop", "null", "dummy", "virtual", "remap", "pw-loopback", "input.pw"]
             .iter()
-            .any(|k| low.contains(k))
+            .any(|word| low.contains(word))
 }
 
 /// Picks the physical sink from the output of `pactl list short sinks` and the default sink.
 ///
-/// Why: the speakers must be a real card. The order: ALSA hardware, Bluetooth, the default sink, any real sink.
+/// Why: the speakers must be a real card. The order: ALSA (Advanced Linux Sound Architecture) hardware, Bluetooth, the default sink, any real sink.
 pub fn pick_physical_sink(sinks_out: &str, default_sink: impl FnOnce() -> String) -> String {
     let sink_names: Vec<&str> = tab_lines(sinks_out)
         .into_iter()
-        .filter(|p| p.len() >= 2 && !p[1].is_empty())
-        .map(|p| p[1])
+        .filter(|parts| parts.len() >= 2 && !parts[1].is_empty())
+        .map(|parts| parts[1])
         .collect();
     // Priority 1: a real ALSA hardware output (for example alsa_output.pci-*).
-    if let Some(s) = sink_names.iter().find(|s| s.starts_with("alsa_output.") && !is_virtual_sink(s)) {
-        return s.to_string();
+    if let Some(name) = sink_names.iter().find(|candidate| candidate.starts_with("alsa_output.") && !is_virtual_sink(candidate)) {
+        return name.to_string();
     }
     // Priority 2: a Bluetooth speaker or headphones.
-    if let Some(s) = sink_names.iter().find(|s| s.starts_with("bluez_output.") && !is_virtual_sink(s)) {
-        return s.to_string();
+    if let Some(name) = sink_names.iter().find(|candidate| candidate.starts_with("bluez_output.") && !is_virtual_sink(candidate)) {
+        return name.to_string();
     }
     // Priority 3: the default sink, when it is not virtual.
-    let def = default_sink();
-    if !def.is_empty() && !is_virtual_sink(&def) {
-        return def;
+    let default = default_sink();
+    if !default.is_empty() && !is_virtual_sink(&default) {
+        return default;
     }
     // Priority 4: any sink that is not virtual.
-    if let Some(s) = sink_names.iter().find(|s| !is_virtual_sink(s)) {
-        return s.to_string();
+    if let Some(name) = sink_names.iter().find(|candidate| !is_virtual_sink(candidate)) {
+        return name.to_string();
     }
-    sink_names.first().map(|s| s.to_string()).unwrap_or_default()
+    sink_names.first().map(|name| name.to_string()).unwrap_or_default()
 }
 
 /// Finds the physical sink now (it runs pactl). Why: the restart and the teardown need the speakers.
@@ -78,9 +78,9 @@ pub fn move_all_streams_to(target_sink: &str) {
         return;
     }
     let (_, inputs_out, _) = run_cmd(&["pactl", "list", "short", "sink-inputs"]);
-    for p in tab_lines(&inputs_out) {
-        if py::isdigit(p[0]) {
-            run_mutating(&["pactl", "move-sink-input", p[0], target_sink]);
+    for parts in tab_lines(&inputs_out) {
+        if py::isdigit(parts[0]) {
+            run_mutating(&["pactl", "move-sink-input", parts[0], target_sink]);
         }
     }
 }
@@ -88,30 +88,30 @@ pub fn move_all_streams_to(target_sink: &str) {
 /// Loads a PipeWire / PulseAudio module and keeps its id as managed. A failure gives a warning and None.
 ///
 /// Why: the teardown unloads only the modules that the patchbay loaded.
-pub fn load_module(args: &[String]) -> Option<i64> {
+pub fn load_module(arguments: &[String]) -> Option<i64> {
     // A module that connects sound is a link of the paths first; a loop (feedback) is not loaded.
-    let link = match module_link(args) {
-        Some(Ok(l)) => Some(l),
-        Some(Err(e)) => {
-            println!("[SAFEGUARD] pactl load-module {} not loaded: {e}", args.join(" "));
+    let link = match module_link(arguments) {
+        Some(Ok(held)) => Some(held),
+        Some(Err(error)) => {
+            println!("[SAFEGUARD] pactl load-module {} not loaded: {error}", arguments.join(" "));
             return None;
         }
         None => None,
     };
-    let mut cmd: Vec<&str> = vec!["pactl", "load-module"];
-    cmd.extend(args.iter().map(|s| s.as_str()));
-    let (code, out, err) = run_mutating(&cmd);
+    let mut command: Vec<&str> = vec!["pactl", "load-module"];
+    command.extend(arguments.iter().map(|argument| argument.as_str()));
+    let (code, out, error_text) = run_mutating(&command);
     if code == 0 && py::isdigit(&out) {
         if let Ok(id) = out.parse::<i64>() {
-            let mut g = d();
-            g.managed_modules.push(id);
-            if let Some(l) = link {
-                g.module_links.insert(id, l);
+            let mut data = patchbay_data();
+            data.managed_modules.push(id);
+            if let Some(held_link) = link {
+                data.module_links.insert(id, held_link);
             }
             return Some(id);
         }
     }
-    println!("[WARN] pactl load-module {} failed: {}", args.join(" "), err);
+    println!("[WARN] pactl load-module {} failed: {}", arguments.join(" "), error_text);
     None
 }
 
@@ -120,28 +120,28 @@ pub fn load_module(args: &[String]) -> Option<i64> {
 ///
 /// Why: user, 2026-12-19: "all pipewire and all hardware should be using SDP to signal connections". The loopbacks of
 /// the routes are hops of the paths, and one that would close a loop is refused (wbs_plugin::path::link).
-pub(crate) fn module_link(args: &[String]) -> Option<Result<wbs_plugin::path::Link, String>> {
-    let arg = |k: &str| args.iter().find_map(|a| a.strip_prefix(&format!("{k}=")).map(String::from));
-    let (from, to) = match args.first().map(String::as_str) {
-        Some("module-loopback") => (arg("source")?, arg("sink")?),
-        Some("module-remap-source") => (arg("master")?, arg("source_name")?),
+pub(crate) fn module_link(arguments: &[String]) -> Option<Result<wbs_plugin::path::Link, String>> {
+    let argument_value = |key: &str| arguments.iter().find_map(|argument| argument.strip_prefix(&format!("{key}=")).map(String::from));
+    let (from, to) = match arguments.first().map(String::as_str) {
+        Some("module-loopback") => (argument_value("source")?, argument_value("sink")?),
+        Some("module-remap-source") => (argument_value("master")?, argument_value("source_name")?),
         _ => return None,
     };
-    let what = format!("patchbay {} {from} -> {to}: pactl load-module", args[0]);
+    let what = format!("patchbay {} {from} -> {to}: pactl load-module", arguments[0]);
     Some(wbs_plugin::path::link(&from, &to, what))
 }
 
 /// Gives the ids of the modules in `pactl list short modules` whose arguments contain "wbs_", newest first.
 ///
 /// Why: the teardown also removes the WBS modules of an earlier run that the patchbay does not manage now.
-pub fn wbs_module_ids(mods_out: &str) -> Vec<i64> {
-    let mut ids: Vec<i64> = tab_lines(mods_out)
+pub fn wbs_module_identifiers(modules_out: &str) -> Vec<i64> {
+    let mut identifiers: Vec<i64> = tab_lines(modules_out)
         .into_iter()
-        .filter(|p| p.len() >= 3 && p[2].contains("wbs_") && py::isdigit(p[0]))
-        .filter_map(|p| p[0].parse().ok())
+        .filter(|parts| parts.len() >= 3 && parts[2].contains("wbs_") && py::isdigit(parts[0]))
+        .filter_map(|parts| parts[0].parse().ok())
         .collect();
-    ids.sort_unstable_by(|a, b| b.cmp(a));
-    ids
+    identifiers.sort_unstable_by(|first, second| second.cmp(first));
+    identifiers
 }
 
 /// Gives the file that keeps the desktop's sound output (picked while the TAP ran) across a restart.
@@ -161,12 +161,12 @@ fn keep_chosen_sink() {
         return;
     }
     let (_, sinks_out, _) = run_cmd(&["pactl", "list", "short", "sinks"]);
-    let up = tab_lines(&sinks_out).iter().any(|p| p.len() >= 2 && WBS_SINKS.iter().any(|(n, _, _)| *n == p[1]));
-    let def = run_cmd(&["pactl", "get-default-sink"]).1.trim().to_string();
+    let up = tab_lines(&sinks_out).iter().any(|parts| parts.len() >= 2 && WBS_SINKS.iter().any(|(name, _, _)| *name == parts[1]));
+    let default = run_cmd(&["pactl", "get-default-sink"]).1.trim().to_string();
     // An internal bus (not for apps) is never a pick. When it was kept, each start put the desktop's sound into the
     // insert bus.
-    if up && !def.is_empty() && !wbs_plugin::buses::is_internal_sink(&def) {
-        let _ = std::fs::write(chosen_sink_file(), &def);
+    if up && !default.is_empty() && !wbs_plugin::buses::is_internal_sink(&default) {
+        let _ = std::fs::write(chosen_sink_file(), &default);
     }
 }
 
@@ -177,7 +177,7 @@ fn keep_chosen_sink() {
 fn chosen_sink() -> String {
     let kept = std::fs::read_to_string(chosen_sink_file()).unwrap_or_default().trim().to_string();
     let (_, sinks_out, _) = run_cmd(&["pactl", "list", "short", "sinks"]);
-    if !kept.is_empty() && !wbs_plugin::buses::is_internal_sink(&kept) && tab_lines(&sinks_out).iter().any(|p| p.len() >= 2 && p[1] == kept) {
+    if !kept.is_empty() && !wbs_plugin::buses::is_internal_sink(&kept) && tab_lines(&sinks_out).iter().any(|parts| parts.len() >= 2 && parts[1] == kept) {
         kept
     } else {
         "wbs_input_bus".to_string()
@@ -185,7 +185,7 @@ fn chosen_sink() -> String {
 }
 
 /// Removes the whole topology: it keeps the user's pick, stops the generators, the transmitters, Discovery and the
-/// MXL engine, sets the hardware sink as the default, unloads each wbs_ module and stops the meter readers.
+/// MXL (Media eXchange Layer) engine, sets the hardware sink as the default, unloads each wbs_ module and stops the meter readers.
 ///
 /// Why: on shutdown and before a restart, the desktop's audio must play on the hardware again, with nothing of the
 /// TAP left.
@@ -196,43 +196,43 @@ pub fn abandon_ship() {
     let _ = guard(|| services::discovery().stop_all());
     let _ = guard(|| services::mxl().stop());
 
-    let mut phys = detect_physical_sink();
-    if phys.is_empty() {
-        phys = physical_sink();
+    let mut physical = detect_physical_sink();
+    if physical.is_empty() {
+        physical = physical_sink();
     }
-    if !phys.is_empty() {
-        run_mutating(&["pactl", "set-default-sink", &phys]);
-        move_all_streams_to(&phys);
-    }
-
-    let managed: Vec<i64> = std::mem::take(&mut d().managed_modules);
-    for mod_id in managed.iter().rev() {
-        run_mutating(&["pactl", "unload-module", &mod_id.to_string()]);
-        d().module_links.remove(mod_id);
+    if !physical.is_empty() {
+        run_mutating(&["pactl", "set-default-sink", &physical]);
+        move_all_streams_to(&physical);
     }
 
-    let (_, mods_out, _) = run_cmd(&["pactl", "list", "short", "modules"]);
-    for mod_id in wbs_module_ids(&mods_out) {
-        run_mutating(&["pactl", "unload-module", &mod_id.to_string()]);
+    let managed: Vec<i64> = std::mem::take(&mut patchbay_data().managed_modules);
+    for module_id in managed.iter().rev() {
+        run_mutating(&["pactl", "unload-module", &module_id.to_string()]);
+        patchbay_data().module_links.remove(module_id);
+    }
+
+    let (_, modules_out, _) = run_cmd(&["pactl", "list", "short", "modules"]);
+    for module_id in wbs_module_identifiers(&modules_out) {
+        run_mutating(&["pactl", "unload-module", &module_id.to_string()]);
     }
 
     // Stop all source meter readers.
     {
-        let _g = state_lock();
+        let _state = state_lock();
         stop_bit_buddy();
         stop_test_tone();
-        let mut g = d();
-        for (_, slot) in g.source_procs.iter_mut() {
+        let mut data = patchbay_data();
+        for (_, slot) in data.source_processes.iter_mut() {
             if slot.alive {
-                kill_pid(slot.pid, wbs_sys::SIGTERM);
+                kill_process(slot.process_id, wbs_sys::SIGTERM);
             }
         }
-        g.source_procs.clear();
+        data.source_processes.clear();
     }
 
     println!(
         "[WARD BECK TAP] Teardown complete. Hardware sink restored: {}",
-        if phys.is_empty() { "None" } else { &phys }
+        if physical.is_empty() { "None" } else { &physical }
     );
 }
 
@@ -248,28 +248,28 @@ pub const STRAY_MODULE_TYPES: [&str; 7] = [
     "module-virtual-sink",
     "module-virtual-source",
 ];
-/// The pw-loopback names that Reset All keeps. Why: the XTM's banner-free bridge service is deliberate.
-pub const KEEP_PW_LOOPBACK: [&str; 1] = ["XTM_Audio_Bridge"];
+/// The pw-loopback names that Reset All keeps. Why: the XTM (Ward-Beck XTM console)'s banner-free bridge service is deliberate.
+pub const KEEP_PIPEWIRE_LOOPBACK: [&str; 1] = ["XTM_Audio_Bridge"];
 
-/// Reads the (pid, ppid, args) rows of `ps -o pid=,ppid=,args=`, in the order of ps.
+/// Reads the (process identifier, parent process identifier, arguments) rows of `ps -o pid=,ppid=,args=`, in the order of ps.
 ///
 /// Why: `stray_processes` needs the parent of each process. The parse is a separate function so that a test can
 /// check it.
-pub fn parse_ps(ps_out: &str) -> Vec<(u32, u32, String)> {
+pub fn parse_process_list(process_list_out: &str) -> Vec<(u32, u32, String)> {
     let mut rows: Vec<(u32, u32, String)> = Vec::new();
-    for line in ps_out.lines() {
-        let mut it = line.trim().splitn(2, char::is_whitespace);
-        let a = it.next().unwrap_or("");
-        let rest = it.next().unwrap_or("").trim_start();
-        let mut it2 = rest.splitn(2, char::is_whitespace);
-        let b = it2.next().unwrap_or("");
-        let args = it2.next().unwrap_or("").trim_start();
-        if !args.is_empty() && py::isdigit(a) && py::isdigit(b) {
-            if let (Ok(pid), Ok(ppid)) = (a.parse(), b.parse()) {
-                if let Some(e) = rows.iter_mut().find(|r| r.0 == pid) {
-                    *e = (pid, ppid, args.to_string());
+    for line in process_list_out.lines() {
+        let mut words = line.trim().splitn(2, char::is_whitespace);
+        let process_text = words.next().unwrap_or("");
+        let rest = words.next().unwrap_or("").trim_start();
+        let mut rest_words = rest.splitn(2, char::is_whitespace);
+        let parent_text = rest_words.next().unwrap_or("");
+        let arguments = rest_words.next().unwrap_or("").trim_start();
+        if !arguments.is_empty() && py::isdigit(process_text) && py::isdigit(parent_text) {
+            if let (Ok(process_id), Ok(parent_process_id)) = (process_text.parse(), parent_text.parse()) {
+                if let Some(entry) = rows.iter_mut().find(|row| row.0 == process_id) {
+                    *entry = (process_id, parent_process_id, arguments.to_string());
                 } else {
-                    rows.push((pid, ppid, args.to_string()));
+                    rows.push((process_id, parent_process_id, arguments.to_string()));
                 }
             }
         }
@@ -277,26 +277,26 @@ pub fn parse_ps(ps_out: &str) -> Vec<(u32, u32, String)> {
     rows
 }
 
-/// Gives the stray pw-loopback cards and the orphaned stream helpers among the ps rows (`me`: our pid).
+/// Gives the stray pw-loopback cards and the orphaned stream helpers among the ps rows (`me`: our process identifier).
 ///
-/// Why: Reset All stops them. A helper is orphaned when its parent is init or systemd.
-pub fn stray_processes(rows: &[(u32, u32, String)], me: u32) -> Vec<(u32, String)> {
+/// Why: Reset All stops them. A helper is orphaned when its parent is `init` or `systemd`.
+pub fn stray_processes(rows: &[(u32, u32, String)], own_process_id: u32) -> Vec<(u32, String)> {
     let mut out = Vec::new();
-    for (pid, ppid, args) in rows {
-        if *pid == me {
+    for (process_id, parent_process_id, arguments) in rows {
+        if *process_id == own_process_id {
             continue;
         }
-        let first = args.split_whitespace().next().unwrap_or("");
-        let exe = first.rsplit('/').next().unwrap_or("");
-        let parent_args = rows.iter().find(|r| r.0 == *ppid).map(|r| r.2.as_str()).unwrap_or("");
-        let orphaned = *ppid == 1 || parent_args.contains("systemd");
-        let stray = match exe {
-            "pw-loopback" => !KEEP_PW_LOOPBACK.iter().any(|k| args.contains(k)),
-            "parec" | "pacat" | "pw-cat" | "pw-play" | "pw-record" => *ppid != me && orphaned,
+        let first = arguments.split_whitespace().next().unwrap_or("");
+        let executable = first.rsplit('/').next().unwrap_or("");
+        let parent_arguments = rows.iter().find(|row| row.0 == *parent_process_id).map(|row| row.2.as_str()).unwrap_or("");
+        let orphaned = *parent_process_id == 1 || parent_arguments.contains("systemd");
+        let stray = match executable {
+            "pw-loopback" => !KEEP_PIPEWIRE_LOOPBACK.iter().any(|kept| arguments.contains(kept)),
+            "parec" | "pacat" | "pw-cat" | "pw-play" | "pw-record" => *parent_process_id != own_process_id && orphaned,
             _ => false,
         };
         if stray {
-            out.push((*pid, args.clone()));
+            out.push((*process_id, arguments.clone()));
         }
     }
     out
@@ -310,7 +310,7 @@ pub fn reset_all() -> Value {
     let mut generators: Vec<String> = Vec::new();
     let mut modules: Vec<String> = Vec::new();
     let mut processes: Vec<String> = Vec::new();
-    let me = std::process::id();
+    let own_process_id = std::process::id();
     if services::receivers().stop_point() {
         processes.push("test point lifted".into());
     }
@@ -319,7 +319,7 @@ pub fn reset_all() -> Value {
     }
 
     {
-        let _g = state_lock();
+        let _state = state_lock();
         if test_tone_active() {
             generators.push("POD-33 test tone".into());
         }
@@ -329,14 +329,14 @@ pub fn reset_all() -> Value {
         }
         stop_bit_buddy();
     }
-    if let Some(tx) = guard(|| services::aes67().stop_all()) {
-        generators.extend(tx);
+    if let Some(stopped) = guard(|| services::aes67().stop_all()) {
+        generators.extend(stopped);
     }
-    if let Some(tx) = guard(|| services::discovery().stop_all()) {
-        generators.extend(tx);
+    if let Some(stopped) = guard(|| services::discovery().stop_all()) {
+        generators.extend(stopped);
     }
     match guard(|| services::mxl().stop_generators()) {
-        Some(g) => generators.extend(g),
+        Some(stopped) => generators.extend(stopped),
         None => println!("[WARN] MXL generator stop failed: panic"),
     }
     if dry_run() {
@@ -348,19 +348,19 @@ pub fn reset_all() -> Value {
 
     // The stray virtual cards: the pactl modules that the patchbay does not manage.
     {
-        let _g = state_lock();
-        let (_, mods_out, _) = run_cmd(&["pactl", "list", "short", "modules"]);
-        for p in tab_lines(&mods_out) {
-            if p.len() < 2 || !py::isdigit(p[0]) {
+        let _state = state_lock();
+        let (_, modules_out, _) = run_cmd(&["pactl", "list", "short", "modules"]);
+        for parts in tab_lines(&modules_out) {
+            if parts.len() < 2 || !py::isdigit(parts[0]) {
                 continue;
             }
-            let Ok(mid) = p[0].parse::<i64>() else { continue };
-            let managed = d().managed_modules.contains(&mid);
-            if STRAY_MODULE_TYPES.contains(&p[1]) && !managed {
-                let (code, _, _) = run_mutating(&["pactl", "unload-module", &mid.to_string()]);
+            let Ok(module_id) = parts[0].parse::<i64>() else { continue };
+            let managed = patchbay_data().managed_modules.contains(&module_id);
+            if STRAY_MODULE_TYPES.contains(&parts[1]) && !managed {
+                let (code, _, _) = run_mutating(&["pactl", "unload-module", &module_id.to_string()]);
                 if code == 0 {
-                    let arg = if p.len() > 2 { p[2] } else { "" };
-                    modules.push(format!("{} {}", p[1], arg).trim().to_string());
+                    let argument = if parts.len() > 2 { parts[2] } else { "" };
+                    modules.push(format!("{} {}", parts[1], argument).trim().to_string());
                 }
             }
         }
@@ -368,37 +368,37 @@ pub fn reset_all() -> Value {
 
     // The stray processes: pw-loopback cards and orphaned stream helpers.
     let user_id = wbs_sys::user_id();
-    let (_, ps_out, _) = run_cmd(&["ps", "-u", &user_id, "-o", "pid=,ppid=,args="]);
-    for (pid, args) in stray_processes(&parse_ps(&ps_out), me) {
-        if _kill_pid(pid) {
-            processes.push(format!("{} {}", pid, py::head(&args, 90)));
+    let (_, process_list_out, _) = run_cmd(&["ps", "-u", &user_id, "-o", "pid=,ppid=,args="]);
+    for (process_id, arguments) in stray_processes(&parse_process_list(&process_list_out), own_process_id) {
+        if _kill_process(process_id) {
+            processes.push(format!("{} {}", process_id, py::head(&arguments, 90)));
         }
     }
 
     thread::sleep(Duration::from_millis(300)); // Let PipeWire drop the removed nodes.
     {
-        let _g = state_lock();
+        let _state = state_lock();
         refresh_sources();
-        let mut g = d();
-        let live: HashSet<String> = g
+        let mut data = patchbay_data();
+        let live: HashSet<String> = data
             .available_sources
             .iter()
-            .filter_map(|s| sget(s, "name").and_then(|n| n.as_str()).map(String::from))
+            .filter_map(|source| field_of(source, "name").and_then(|name| name.as_str()).map(String::from))
             .collect();
-        let gone: Vec<String> = g.source_procs.iter().map(|(n, _)| n.clone()).filter(|n| !live.contains(n)).collect();
+        let gone: Vec<String> = data.source_processes.iter().map(|(name, _)| name.clone()).filter(|name| !live.contains(name)).collect();
         for name in gone {
-            g.retired.insert(name.clone());
-            if let Some(i) = g.source_procs.iter().position(|(n, _)| *n == name) {
-                let (_, slot) = g.source_procs.remove(i);
+            data.retired.insert(name.clone());
+            if let Some(index) = data.source_processes.iter().position(|(source_name, _)| *source_name == name) {
+                let (_, slot) = data.source_processes.remove(index);
                 if slot.alive {
-                    kill_pid(slot.pid, wbs_sys::SIGTERM);
+                    kill_process(slot.process_id, wbs_sys::SIGTERM);
                 }
             }
-            g.source_meters.shift_remove(&name);
-            g.source_threads.remove(&name);
+            data.source_meters.shift_remove(&name);
+            data.source_threads.remove(&name);
             processes.push(format!("meter reader for {name}"));
         }
-        drop(g);
+        drop(data);
         apply_routes();
     }
 
@@ -415,19 +415,19 @@ pub fn reset_all() -> Value {
 /// Gives the module-null-sink arguments of one WBS sink. The internal points (SURROUND_SINKS) are 5.1; the others
 /// are stereo, as PipeWire makes them.
 ///
-/// Why: the description is what the desktop's sound settings list. ASCII only: pactl refuses non-ASCII in module
+/// Why: the description is what the desktop's sound settings list. ASCII (American Standard Code for Information Interchange) only: pactl refuses non-ASCII in module
 /// arguments.
-pub fn null_sink_args(name: &str, desc: &str, nick: &str) -> Vec<String> {
-    let mut a = vec!["module-null-sink".to_string(), format!("sink_name={name}")];
+pub fn null_sink_arguments(name: &str, description: &str, nick: &str) -> Vec<String> {
+    let mut arguments = vec!["module-null-sink".to_string(), format!("sink_name={name}")];
     if SURROUND_SINKS.contains(&name) {
-        a.push("channels=6".to_string());
-        a.push(format!("channel_map={MAP_51}"));
+        arguments.push("channels=6".to_string());
+        arguments.push(format!("channel_map={MAP_51}"));
     }
     // The internal buses (not for apps) get the lowest priority, so that the session manager never makes one the
     // default output.
     let low = if wbs_plugin::buses::is_internal_sink(name) { " priority.session=0 priority.driver=0" } else { "" };
-    a.push(format!("sink_properties='device.description=\"{desc}\" node.nick=\"{nick}\" device.icon_name=audio-card{low}'"));
-    a
+    arguments.push(format!("sink_properties='device.description=\"{description}\" node.nick=\"{nick}\" device.icon_name=audio-card{low}'"));
+    arguments
 }
 
 /// Puts the desktop's default output back on the user's pick (else "To Tap") when it is one of the TAP's internal
@@ -439,29 +439,29 @@ pub fn guard_default_sink() {
     if cfg!(test) || dry_run() {
         return;
     }
-    let def = run_cmd(&["pactl", "get-default-sink"]).1.trim().to_string();
-    if wbs_plugin::buses::is_internal_sink(&def) {
+    let default = run_cmd(&["pactl", "get-default-sink"]).1.trim().to_string();
+    if wbs_plugin::buses::is_internal_sink(&default) {
         let out = chosen_sink();
-        wbs_log::warn("patchbay", &format!("the default output was {def} (internal, not for apps): back to {out}"));
+        wbs_log::warn("patchbay", &format!("the default output was {default} (internal, not for apps): back to {out}"));
         run_mutating(&["pactl", "set-default-sink", &out]);
     }
 }
 
 /// Removes the whole topology and makes it again from zero: the sinks, the default output, the sources, the routes,
-/// HW 1 to the speakers and the MXL engine.
+/// hardware 1 to the speakers and the MXL engine.
 ///
 /// Why: the Tap does this when it starts, and POST /api/restart does it on request.
 pub fn full_restart() {
-    let _g = state_lock();
+    let _state = state_lock();
     abandon_ship();
     thread::sleep(Duration::from_millis(250));
 
-    d().routes = [true; 4];
-    let phys = detect_physical_sink();
-    d().physical_sink = phys.clone();
+    patchbay_data().routes = [true; 4];
+    let physical = detect_physical_sink();
+    patchbay_data().physical_sink = physical.clone();
 
-    for (name, desc, nick) in WBS_SINKS {
-        load_module(&null_sink_args(name, desc, nick));
+    for (name, description, nick) in WBS_SINKS {
+        load_module(&null_sink_arguments(name, description, nick));
     }
 
     // The output picked before the restart, else "To Tap".
@@ -473,20 +473,20 @@ pub fn full_restart() {
     refresh_sources();
     set_selected_source("wbs_input_bus.monitor");
     apply_routes();
-    // HW 1 plays on the speakers until the hardware grid sets a different link.
-    let hw1 = format!("{HW1}.monitor");
-    let hw = services::hardware();
-    if !phys.is_empty() && !hw.has_link_from(&hw1) {
-        if let Err(e) = hw.set(&hw1, &phys, true) {
-            wbs_log::warn("hw", &format!("HW 1 -> {phys}: {e}"));
+    // hardware 1 plays on the speakers until the hardware grid sets a different link.
+    let hardware_1 = format!("{HW1}.monitor");
+    let hardware = services::hardware();
+    if !physical.is_empty() && !hardware.has_link_from(&hardware_1) {
+        if let Err(error) = hardware.set(&hardware_1, &physical, true) {
+            wbs_log::warn("hw", &format!("HW 1 -> {physical}: {error}"));
         }
     }
 
     // Start the MXL engine's continuous rings.
-    let sel = selected_source();
-    if guard(|| services::mxl().start(&sel)).is_none() {
+    let selected = selected_source();
+    if guard(|| services::mxl().start(&selected)).is_none() {
         println!("[WARN] MXL Engine start failed: panic");
     }
 
-    println!("[WARD BECK TAP] Topology active. Source={sel} -> Speakers={phys}");
+    println!("[WARD BECK TAP] Topology active. Source={selected} -> Speakers={physical}");
 }

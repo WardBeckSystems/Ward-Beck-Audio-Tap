@@ -5,8 +5,8 @@
 //! Why a separate file: the Bit Buddy is one job, apart from the test tone (tone.rs). lib.rs re-exports the pub
 //! functions; plugin.rs calls them for /api/bitbuddy.
 
-use crate::tone::{spawn_pacat, term_kill};
-use crate::{bitbuddy_config, d, kill_pid, py};
+use crate::tone::{spawn_pacat, terminate_then_kill};
+use crate::{bit_buddy_configuration, patchbay_data, kill_process, py};
 use serde_json::{json, Map, Value};
 use std::io::Write;
 use std::sync::{Mutex, MutexGuard};
@@ -14,20 +14,20 @@ use wbs_common::{dry_run, guard};
 use wbs_generators::spitter::{SpitterFile, SpitterParams, SpitterSynth};
 use wbs_plugin::services;
 
-/// Starts the Bit Buddy (POST /api/bitbuddy). `cfg` is the whole Bit Spitter setting (pattern, level_db, tone_hz, ch_b,
-/// ext, ext_locked, fault, sample_rate, pro_mode, audio_data, validity).
+/// Starts the Bit Buddy (POST /api/bitbuddy). `configuration` is the whole Bit Spitter setting (the keys `pattern`, `level_db`, `tone_hz`, `ch_b`,
+/// `ext`, `ext_locked`, `fault`, `sample_rate`, `pro_mode`, `audio_data`, `validity`).
 ///
 /// Why: the face starts the generator with its setting. A `sample_rate` that is not an integer gives an error.
-pub fn start_bit_buddy(cfg: Map<String, Value>) -> Result<(), String> {
+pub fn start_bit_buddy(configuration: Map<String, Value>) -> Result<(), String> {
     stop_bit_buddy();
     // The Bit Buddy can run at the same time as the POD-33 tone generator (two flows).
-    let sr = py::integer_of(cfg.get("sample_rate").unwrap_or(&json!(48000)))?;
-    d().bb_active = true;
+    let sample_rate = py::integer_of(configuration.get("sample_rate").unwrap_or(&json!(48000)))?;
+    patchbay_data().bit_buddy_active = true;
     let _ = guard(|| services::mxl().start_generator("bit_spitter"));
     {
-        let mut m = cfg;
-        m.insert("sample_rate".into(), json!(sr));
-        d().bb_config = m;
+        let mut map = configuration;
+        map.insert("sample_rate".into(), json!(sample_rate));
+        patchbay_data().bit_buddy_configuration = map;
     }
     wbs_common::spawn_named("bitbuddy", bitbuddy_worker);
     Ok(())
@@ -35,19 +35,19 @@ pub fn start_bit_buddy(cfg: Map<String, Value>) -> Result<(), String> {
 
 /// Stops the Bit Buddy and its pacat. Why: the face, Reset All, the teardown and the watchdog stop it.
 pub fn stop_bit_buddy() {
-    let mut g = d();
-    g.bb_active = false;
-    if let Some(pid) = g.bb_pid.take() {
-        term_kill(pid);
+    let mut data = patchbay_data();
+    data.bit_buddy_active = false;
+    if let Some(process_id) = data.bit_buddy_process_id.take() {
+        terminate_then_kill(process_id);
     }
 }
 
-/// Gives the looped file that the Bit Spitter plays (pattern "file"): its name and its stereo PCM.
+/// Gives the looped file that the Bit Spitter plays (pattern "file"): its name and its stereo PCM (Pulse-Code Modulation).
 ///
 /// Why: the file stays loaded between two starts of the Bit Buddy.
-fn bb_file() -> MutexGuard<'static, Option<(String, SpitterFile)>> {
+fn bit_buddy_file() -> MutexGuard<'static, Option<(String, SpitterFile)>> {
     static FILE: Mutex<Option<(String, SpitterFile)>> = Mutex::new(None);
-    FILE.lock().unwrap_or_else(|e| e.into_inner())
+    FILE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// Does POST /api/bitbuddy/file: {name, rate, pcm_b64: s16le stereo} loads a file; {clear: true} removes it.
@@ -55,96 +55,96 @@ fn bb_file() -> MutexGuard<'static, Option<(String, SpitterFile)>> {
 /// Why: the user can play a file of their own as the Bit Spitter's pattern.
 pub fn set_bit_buddy_file(data: &Map<String, Value>) -> Result<Value, String> {
     if data.get("clear").map(py::truthy).unwrap_or(false) {
-        *bb_file() = None;
+        *bit_buddy_file() = None;
         return Ok(json!({"file": null}));
     }
-    let b64 = data.get("pcm_b64").and_then(|v| v.as_str()).ok_or("pcm_b64 missing")?;
-    let raw = base64_decode(b64)?;
-    let pcm: Vec<f32> = raw.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect();
-    let rate = data.get("rate").and_then(|v| v.as_f64()).unwrap_or(48000.0);
-    let name = data.get("name").and_then(|v| v.as_str()).unwrap_or("file").to_string();
-    let secs = pcm.len() as f64 / 2.0 / rate;
-    wbs_log::info("bitbuddy", &format!("file loaded: {name} ({secs:.1} s)"));
-    *bb_file() = Some((name.clone(), SpitterFile { pcm: std::sync::Arc::new(pcm), rate }));
-    Ok(json!({"file": name, "seconds": secs}))
+    let base64_text = data.get("pcm_b64").and_then(|value| value.as_str()).ok_or("pcm_b64 missing")?;
+    let raw = base64_decode(base64_text)?;
+    let pcm: Vec<f32> = raw.chunks_exact(2).map(|pair| i16::from_le_bytes([pair[0], pair[1]]) as f32 / 32768.0).collect();
+    let rate = data.get("rate").and_then(|value| value.as_f64()).unwrap_or(48000.0);
+    let name = data.get("name").and_then(|value| value.as_str()).unwrap_or("file").to_string();
+    let seconds = pcm.len() as f64 / 2.0 / rate;
+    wbs_log::info("bitbuddy", &format!("file loaded: {name} ({seconds:.1} s)"));
+    *bit_buddy_file() = Some((name.clone(), SpitterFile { pcm: std::sync::Arc::new(pcm), rate }));
+    Ok(json!({"file": name, "seconds": seconds}))
 }
 
 /// Decodes standard base64 (the padding and white space are skipped). A bad character gives an error.
 ///
 /// Why: the page sends the file's PCM as base64. The crate has no base64 dependency.
-pub(crate) fn base64_decode(s: &str) -> Result<Vec<u8>, String> {
-    let val = |c: u8| -> Option<u32> {
-        Some(match c {
-            b'A'..=b'Z' => c - b'A',
-            b'a'..=b'z' => c - b'a' + 26,
-            b'0'..=b'9' => c - b'0' + 52,
+pub(crate) fn base64_decode(text: &str) -> Result<Vec<u8>, String> {
+    let value_of = |character: u8| -> Option<u32> {
+        Some(match character {
+            b'A'..=b'Z' => character - b'A',
+            b'a'..=b'z' => character - b'a' + 26,
+            b'0'..=b'9' => character - b'0' + 52,
             b'+' => 62,
             b'/' => 63,
             _ => return None,
         } as u32)
     };
-    let mut out = Vec::with_capacity(s.len() / 4 * 3);
-    let (mut acc, mut bits) = (0u32, 0u32);
-    for c in s.bytes() {
-        if c == b'=' || c.is_ascii_whitespace() {
+    let mut out = Vec::with_capacity(text.len() / 4 * 3);
+    let (mut accumulator, mut bits) = (0u32, 0u32);
+    for character in text.bytes() {
+        if character == b'=' || character.is_ascii_whitespace() {
             continue;
         }
-        acc = (acc << 6) | val(c).ok_or("bad base64")?;
+        accumulator = (accumulator << 6) | value_of(character).ok_or("bad base64")?;
         bits += 6;
         if bits >= 8 {
             bits -= 8;
-            out.push((acc >> bits) as u8);
-            acc &= (1 << bits) - 1;
+            out.push((accumulator >> bits) as u8);
+            accumulator &= (1 << bits) - 1;
         }
     }
     Ok(out)
 }
 
-/// Gives the synth's parameters from the kept setting.
+/// Gives the synthesizer's parameters from the kept setting.
 ///
-/// Why: the Bit Spitter synth (wbs_generators) takes its own parameter type.
-pub(crate) fn spitter_params(cfg: &Map<String, Value>) -> SpitterParams {
-    let s = |k: &str, d: &str| cfg.get(k).and_then(|v| v.as_str()).unwrap_or(d).to_string();
-    let b = |k: &str| cfg.get(k).map(py::truthy).unwrap_or(false);
-    let ch_b = s("ch_b", "on");
-    let pattern = s("pattern", "sweep");
+/// Why: the Bit Spitter synthesizer (wbs_generators) takes its own parameter type.
+pub(crate) fn spitter_parameters(configuration: &Map<String, Value>) -> SpitterParams {
+    let text_of = |key: &str, default: &str| configuration.get(key).and_then(|value| value.as_str()).unwrap_or(default).to_string();
+    let flag_of = |key: &str| configuration.get(key).map(py::truthy).unwrap_or(false);
+    let second_channel_mode = text_of("ch_b", "on");
+    let pattern = text_of("pattern", "sweep");
     SpitterParams {
-        file: if pattern == "file" { bb_file().as_ref().map(|(_, f)| f.clone()) } else { None },
+        file: if pattern == "file" { bit_buddy_file().as_ref().map(|(_, file)| file.clone()) } else { None },
         pattern,
-        level: match cfg.get("level_db") {
+        level: match configuration.get("level_db") {
             Some(Value::Null) => None,
-            Some(v) => v.as_f64().or(Some(-20.0)),
+            Some(value) => value.as_f64().or(Some(-20.0)),
             None => Some(-20.0),
         },
-        tone: cfg.get("tone_hz").and_then(|v| v.as_f64()).unwrap_or(1000.0),
-        cycle: ch_b.starts_with("cycle"),
-        invert: ch_b.ends_with("invert"),
-        b_off: ch_b == "off",
-        muted: b("ext") && !b("ext_locked"),
-        fault: s("fault", "clean"),
+        tone: configuration.get("tone_hz").and_then(|value| value.as_f64()).unwrap_or(1000.0),
+        cycle: second_channel_mode.starts_with("cycle"),
+        invert: second_channel_mode.ends_with("invert"),
+        b_off: second_channel_mode == "off",
+        muted: flag_of("ext") && !flag_of("ext_locked"),
+        fault: text_of("fault", "clean"),
         // the linear sweep's START / STOP / TIME (pattern sweeplin; XTM.WBSps.ca#145)
         lin: {
-            let d = wbs_generators::spitter::LinSweep::default();
-            let f = |k: &str, v: f64, lo: f64, hi: f64| cfg.get(k).and_then(|x| x.as_f64()).unwrap_or(v).clamp(lo, hi);
+            let defaults = wbs_generators::spitter::LinSweep::default();
+            let clamped = |key: &str, default: f64, low: f64, high: f64| configuration.get(key).and_then(|value| value.as_f64()).unwrap_or(default).clamp(low, high);
             wbs_generators::spitter::LinSweep {
-                start_hz: f("sweep_start_hz", d.start_hz, 1.0, 24000.0),
-                stop_hz: f("sweep_stop_hz", d.stop_hz, 1.0, 24000.0),
-                time_s: f("sweep_time_s", d.time_s, 0.1, 600.0),
+                start_hz: clamped("sweep_start_hz", defaults.start_hz, 1.0, 24000.0),
+                stop_hz: clamped("sweep_stop_hz", defaults.stop_hz, 1.0, 24000.0),
+                time_s: clamped("sweep_time_s", defaults.time_s, 0.1, 600.0),
             }
         },
     }
 }
 
-/// Gives `frames` s16le stereo frames from the synth.
+/// Gives `frames` s16le stereo frames from the synthesizer.
 ///
 /// Why: the Bit Buddy's pacat plays these frames. The function is separate so that a test can check it.
-pub fn spitter_chunk(gen: &mut SpitterSynth, frames: usize) -> Vec<u8> {
+pub fn spitter_chunk(synthesizer: &mut SpitterSynth, frames: usize) -> Vec<u8> {
     let mut raw = Vec::with_capacity(frames * 4);
     for _ in 0..frames {
-        let (l, r) = gen.next();
-        let q = |v: f64| ((v.clamp(-1.0, 1.0) * 32767.0).round() as i16).to_le_bytes();
-        raw.extend_from_slice(&q(l));
-        raw.extend_from_slice(&q(r));
+        let (left, right) = synthesizer.next();
+        let quantize = |value: f64| ((value.clamp(-1.0, 1.0) * 32767.0).round() as i16).to_le_bytes();
+        raw.extend_from_slice(&quantize(left));
+        raw.extend_from_slice(&quantize(right));
     }
     raw
 }
@@ -153,40 +153,40 @@ pub fn spitter_chunk(gen: &mut SpitterSynth, frames: usize) -> Vec<u8> {
 ///
 /// Why: the Bit Spitter's signal must reach the TAP's input. A dry run only writes a log line.
 fn bitbuddy_worker() {
-    let cfg = bitbuddy_config();
-    let sr = cfg.get("sample_rate").and_then(|v| v.as_i64()).unwrap_or(48000);
-    let params = spitter_params(&cfg);
+    let configuration = bit_buddy_configuration();
+    let sample_rate = configuration.get("sample_rate").and_then(|value| value.as_i64()).unwrap_or(48000);
+    let params = spitter_parameters(&configuration);
     if dry_run() {
-        println!("[DRY RUN] pacat --playback --device=wbs_input_bus (Ward-Beck M452S Bit Spitter {} @ {sr})", params.pattern);
+        println!("[DRY RUN] pacat --playback --device=wbs_input_bus (Ward-Beck M452S Bit Spitter {} @ {sample_rate})", params.pattern);
         return;
     }
-    let (mut child, _link) = match spawn_pacat(sr, "Ward-Beck M452S Bit Spitter") {
-        Ok(c) => c,
-        Err(e) => {
+    let (mut child, _link) = match spawn_pacat(sample_rate, "Ward-Beck M452S Bit Spitter") {
+        Ok(spawned) => spawned,
+        Err(error) => {
             // As in the Python: an OSError is ignored (logged); a refused link (feedback) plays nothing.
-            eprintln!("[WARD BECK TAP] Bit Buddy not started: {e}");
+            eprintln!("[WARD BECK TAP] Bit Buddy not started: {error}");
             return;
         }
     };
-    let pid = child.id();
-    d().bb_pid = Some(pid);
+    let process_id = child.id();
+    patchbay_data().bit_buddy_process_id = Some(process_id);
     let mut stdin = child.stdin.take();
-    if sr <= 0 {
+    if sample_rate <= 0 {
         eprintln!("[WARD BECK TAP] Bit Buddy Error: float division by zero");
     } else {
-        let mut gen = SpitterSynth::new(params, sr as f64);
+        let mut synthesizer = SpitterSynth::new(params, sample_rate as f64);
         loop {
             let active = {
-                let g = d();
-                g.bb_active && g.bb_pid == Some(pid)
+                let data = patchbay_data();
+                data.bit_buddy_active && data.bit_buddy_process_id == Some(process_id)
             };
             if !active || !matches!(child.try_wait(), Ok(None)) {
                 break;
             }
-            let raw = spitter_chunk(&mut gen, 256);
+            let raw = spitter_chunk(&mut synthesizer, 256);
             match stdin.as_mut() {
-                Some(s) => {
-                    if s.write_all(&raw).and_then(|_| s.flush()).is_err() {
+                Some(input) => {
+                    if input.write_all(&raw).and_then(|_| input.flush()).is_err() {
                         break;
                     }
                 }
@@ -195,10 +195,10 @@ fn bitbuddy_worker() {
         }
     }
     {
-        let mut g = d();
-        if g.bb_pid == Some(pid) {
-            kill_pid(pid, wbs_sys::SIGTERM);
-            g.bb_pid = None;
+        let mut data = patchbay_data();
+        if data.bit_buddy_process_id == Some(process_id) {
+            kill_process(process_id, wbs_sys::SIGTERM);
+            data.bit_buddy_process_id = None;
         }
     }
     drop(stdin);

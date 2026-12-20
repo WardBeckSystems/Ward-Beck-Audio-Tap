@@ -1,13 +1,13 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The named outputs of the console as sound card inputs: WBS MASTER, WBS SUB 1 … 8, WBS AUX 1 … 4, WBS MON SPKR and
-//! WBS MON CUE. Any app that records from a sound card (OBS, REAPER, a browser …) finds them in its list.
+//! The named outputs of the console as sound card inputs: `WBS MASTER`, `WBS SUB 1` … `8`, `WBS AUX 1` … `4`, `WBS MON SPKR` and
+//! `WBS MON CUE`. Any app that records from a sound card (OBS (Open Broadcaster Software), REAPER, a browser …) finds them in its list.
 //!
 //! Why: user, 2026-12-16: "there should be in the tap... virtual soundcard", "the named outputs of the console",
 //! "should be sources for soundcards to consume", "all virtual sound cards should be WBS not Ward-Beck", "shorter".
 //!
 //! How (Linux, PipeWire): one 14-channel sink, the output card, carries MASTER, the SUBs and the AUXes. Each name is a
 //! remap of its channels. One player feeds the card, so all the names cost one client of the sound server, which has
-//! 64. The monitors are remaps of HW 1 and HW 2. The player runs only while an app records from a bus. The sources
+//! 64. The monitors are remaps of hardware 1 and hardware 2. The player runs only while an app records from a bus. The sources
 //! have their own clock: with no Tap they give silence, and no app hangs on them (REAPER did, 2026-11-25).
 
 use std::io::{BufRead, BufReader, Write};
@@ -25,7 +25,7 @@ use wbs_rackio::{Reader, MAX_BLOCK};
 use crate::{load_module, HW1};
 
 /// The streams on the card, in the order of its channels: flow, channels. Why: the bucket of the faders writes them.
-const FEED: [(&str, usize); 3] = [("wbs-faders-master", 2), ("wbs-faders-sub", 8), ("wbs-faders-aux", 4)]; // the card carries AUX 1-4 (its 14 channels); AUX 5-8 are on the flow;
+const FEED: [(&str, usize); 3] = [("wbs-faders-master", 2), ("wbs-faders-sub", 8), ("wbs-faders-aux", 4)]; // the card carries auxiliary 1-4 (its 14 channels); auxiliary 5-8 are on the flow;
 /// The channels of the card.
 const CHANNELS: usize = 14;
 /// The start of the name of each source. Why: the meters and the pickers of the Tap leave these sources out.
@@ -44,29 +44,29 @@ pub struct Out {
     pub channels: usize,
 }
 
-/// Gives the named outputs, in the order of the console. Why: the cards, the API and the tests read one list.
-pub fn outs() -> Vec<Out> {
+/// Gives the named outputs, in the order of the console. Why: the cards, the API (Application Programming Interface) and the tests read one list.
+pub fn outputs() -> Vec<Out> {
     let bus = |id: String, label: String, at: usize, channels: usize| Out { id: format!("{PREFIX}{id}"), label, from: OUT_CARD, at: Some(at), channels };
-    let mon = |id: &str, label: &str, from: &'static str| Out { id: format!("{PREFIX}{id}"), label: label.into(), from, at: None, channels: 2 };
-    let mut v = vec![bus("master".into(), "WBS MASTER".into(), 0, 2)];
-    v.extend((1..=8).map(|n| bus(format!("sub{n}"), format!("WBS SUB {n}"), 1 + n, 1)));
-    v.extend((1..=4).map(|n| bus(format!("aux{n}"), format!("WBS AUX {n}"), 9 + n, 1)));
-    v.push(mon("mon_spkr", "WBS MON SPKR", HW1));
-    v.push(mon("mon_cue", "WBS MON CUE", wbs_plugin::buses::HW2));
-    v
+    let monitor = |id: &str, label: &str, from: &'static str| Out { id: format!("{PREFIX}{id}"), label: label.into(), from, at: None, channels: 2 };
+    let mut list = vec![bus("master".into(), "WBS MASTER".into(), 0, 2)];
+    list.extend((1..=8).map(|number| bus(format!("sub{number}"), format!("WBS SUB {number}"), 1 + number, 1)));
+    list.extend((1..=4).map(|number| bus(format!("aux{number}"), format!("WBS AUX {number}"), 9 + number, 1)));
+    list.push(monitor("mon_spkr", "WBS MON SPKR", HW1));
+    list.push(monitor("mon_cue", "WBS MON CUE", wbs_plugin::buses::HW2));
+    list
 }
 
-fn aux_map(from: usize, n: usize) -> String {
-    (from..from + n).map(|i| format!("aux{i}")).collect::<Vec<_>>().join(",")
+fn auxiliary_map(from: usize, count: usize) -> String {
+    (from..from + count).map(|index| format!("aux{index}")).collect::<Vec<_>>().join(",")
 }
 
 /// The module arguments of the card. Why: the sound server needs it before the sources.
-fn card_args() -> Vec<String> {
+fn card_arguments() -> Vec<String> {
     vec![
         "module-null-sink".into(),
         format!("sink_name={OUT_CARD}"),
         format!("channels={CHANNELS}"),
-        format!("channel_map={}", aux_map(0, CHANNELS)),
+        format!("channel_map={}", auxiliary_map(0, CHANNELS)),
         "sink_properties='device.description=\"WBS internal Outputs\" node.nick=\"WBS internal Outputs\" priority.session=0 priority.driver=0'".into(),
     ]
 }
@@ -74,18 +74,18 @@ fn card_args() -> Vec<String> {
 /// The module arguments of one source.
 ///
 /// Why priority 0: a new source must never become the default input of the desktop.
-fn source_args(o: &Out) -> Vec<String> {
-    let names = if o.channels == 2 { "front-left,front-right" } else { "mono" };
-    let master = o.at.map_or(names.to_string(), |a| aux_map(a, o.channels));
+fn source_arguments(output: &Out) -> Vec<String> {
+    let names = if output.channels == 2 { "front-left,front-right" } else { "mono" };
+    let master = output.at.map_or(names.to_string(), |first| auxiliary_map(first, output.channels));
     vec![
         "module-remap-source".into(),
-        format!("source_name={}", o.id),
-        format!("master={}.monitor", o.from),
-        format!("channels={}", o.channels),
+        format!("source_name={}", output.id),
+        format!("master={}.monitor", output.from),
+        format!("channels={}", output.channels),
         format!("channel_map={names}"),
         format!("master_channel_map={master}"),
         "remix=no".into(),
-        format!("source_properties='device.description=\"{0}\" node.nick=\"{0}\" device.icon_name=audio-card priority.session=0 priority.driver=0'", o.label),
+        format!("source_properties='device.description=\"{0}\" node.nick=\"{0}\" device.icon_name=audio-card priority.session=0 priority.driver=0'", output.label),
     ]
 }
 
@@ -93,9 +93,9 @@ fn source_args(o: &Out) -> Vec<String> {
 fn parse(short: &str) -> Vec<(String, bool)> {
     short
         .lines()
-        .filter_map(|l| {
-            let p: Vec<&str> = l.split('\t').collect();
-            (p.len() > 1 && p[1].starts_with(PREFIX)).then(|| (p[1].to_string(), p.last().is_some_and(|s| s.trim() == "RUNNING")))
+        .filter_map(|line| {
+            let parts: Vec<&str> = line.split('\t').collect();
+            (parts.len() > 1 && parts[1].starts_with(PREFIX)).then(|| (parts[1].to_string(), parts.last().is_some_and(|state| state.trim() == "RUNNING")))
         })
         .collect()
 }
@@ -105,8 +105,8 @@ static IN_USE: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// Gives the answer of GET /api/soundcards: each output, and if an app records from it.
 pub fn status() -> Value {
-    let used = IN_USE.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    json!({"outputs": outs().iter().map(|o| json!({"source": o.id, "label": o.label, "channels": o.channels, "in_use": used.contains(&o.id)})).collect::<Vec<_>>()})
+    let used = IN_USE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+    json!({"outputs": outputs().iter().map(|output| json!({"source": output.id, "label": output.label, "channels": output.channels, "in_use": used.contains(&output.id)})).collect::<Vec<_>>()})
 }
 
 /// Makes what is missing of the card and its sources, and gives the state of the sources. Why: a restart of the Tap or
@@ -117,17 +117,17 @@ fn ensure() -> Vec<(String, bool)> {
         return Vec::new();
     }
     let there = parse(&out);
-    let has_sink = |s: &str| out.lines().any(|l| l.split('\t').nth(1) == Some(&format!("{s}.monitor")));
+    let has_sink = |sink: &str| out.lines().any(|line| line.split('\t').nth(1) == Some(&format!("{sink}.monitor")));
     // While the patchbay builds its buses there is nothing to remap yet.
-    let missing: Vec<Out> = outs().into_iter().filter(|o| !there.iter().any(|t| t.0 == o.id)).collect();
+    let missing: Vec<Out> = outputs().into_iter().filter(|output| !there.iter().any(|present| present.0 == output.id)).collect();
     if missing.is_empty() || !has_sink(HW1) {
         return there;
     }
     if !has_sink(OUT_CARD) {
-        load_module(&card_args());
+        load_module(&card_arguments());
     }
-    for o in missing {
-        load_module(&source_args(&o));
+    for output in missing {
+        load_module(&source_arguments(&output));
     }
     parse(&run_cmd(&["pactl", "list", "short", "sources"]).1)
 }
@@ -137,8 +137,8 @@ fn feed(run: Arc<AtomicBool>) {
     let spawn = || -> Option<Child> {
         Command::new("pacat")
             .args(["--playback", "--raw", &format!("--device={OUT_CARD}"), "--format=float32le", "--rate=48000"])
-            .args([format!("--channels={CHANNELS}"), format!("--channel-map={}", aux_map(0, CHANNELS))])
-            // 60 ms: at 20 ms a loaded computer gave clicks (test of 2026-12-16).
+            .args([format!("--channels={CHANNELS}"), format!("--channel-map={}", auxiliary_map(0, CHANNELS))])
+            // 60 milliseconds: at 20 milliseconds a loaded computer gave clicks (test of 2026-12-16).
             // Without dont-reconnect, PipeWire moves the player to the speakers when the card goes (found 2026-12-14).
             .args(["--latency-msec=60", "--property=node.dont-reconnect=true", "--client-name=WBS OUTPUTS"])
             .stdin(Stdio::piped())
@@ -148,54 +148,54 @@ fn feed(run: Arc<AtomicBool>) {
             .ok()
     };
     // The player is a link of the paths from each bus flow into the card while it plays (wbs_plugin::path::link,
-    // the SDP contract). A refused link (feedback): no player.
+    // the SDP (Session Description Protocol) contract). A refused link (feedback): no player.
     let mut links = Vec::new();
     for (id, _) in FEED {
         match wbs_plugin::path::link(&format!("flow:{id}"), OUT_CARD, format!("patchbay WBS OUTPUTS {id} -> {OUT_CARD}: pacat")) {
-            Ok(l) => links.push(l),
-            Err(e) => {
-                println!("[SAFEGUARD] WBS OUTPUTS player not started: {e}");
+            Ok(link) => links.push(link),
+            Err(error) => {
+                println!("[SAFEGUARD] WBS OUTPUTS player not started: {error}");
                 return;
             }
         }
     }
     let Some(mut child) = spawn() else { return };
     let mut pipe = child.stdin.take();
-    let mut ins: [Option<(Reader, usize)>; 3] = [None, None, None];
+    let mut inputs: [Option<(Reader, usize)>; 3] = [None, None, None];
     let (mut tried, mut moved) = (None::<Instant>, Instant::now());
     let mut bytes: Vec<u8> = Vec::new();
     while run.load(Ordering::Acquire) && !shutdown_flag().load(Ordering::Relaxed) {
         // Open what is not open, and all again when nothing moves: the faders started again, with new rings.
-        if tried.is_none_or(|t| t.elapsed() > Duration::from_secs(1)) && (ins.iter().any(Option::is_none) || moved.elapsed() > Duration::from_secs(1)) {
+        if tried.is_none_or(|time| time.elapsed() > Duration::from_secs(1)) && (inputs.iter().any(Option::is_none) || moved.elapsed() > Duration::from_secs(1)) {
             tried = Some(Instant::now());
-            for (i, (id, _)) in ins.iter_mut().zip(FEED) {
-                *i = Reader::open(id).and_then(|r| r.head().map(|h| (r, h)));
+            for (input, (id, _)) in inputs.iter_mut().zip(FEED) {
+                *input = Reader::open(id).and_then(|reader| reader.head().map(|head| (reader, head)));
             }
         }
-        let new = |i: &Option<(Reader, usize)>| i.as_ref().and_then(|(r, c)| r.head().map(|h| (h + r.len() - c) % r.len().max(1)));
+        let new = |input: &Option<(Reader, usize)>| input.as_ref().and_then(|(reader, cursor)| reader.head().map(|head| (head + reader.len() - cursor) % reader.len().max(1)));
         // The bucket writes the three one after the other: take what all of them have.
-        let n = ins.iter().filter_map(new).min().unwrap_or(0).min(MAX_BLOCK);
-        if n == 0 {
+        let frames = inputs.iter().filter_map(new).min().unwrap_or(0).min(MAX_BLOCK);
+        if frames == 0 {
             std::thread::sleep(Duration::from_millis(3));
             continue;
         }
         moved = Instant::now();
         bytes.clear();
-        bytes.resize(n * CHANNELS * 4, 0);
+        bytes.resize(frames * CHANNELS * 4, 0);
         let mut at = 0;
-        for (i, (_, width)) in ins.iter_mut().zip(FEED) {
-            if let Some((r, c)) = i {
-                for (k, ch) in r.read(*c, n).iter().take(width).enumerate() {
-                    for (f, v) in ch.iter().take(n).enumerate() {
-                        let o = (f * CHANNELS + at + k) * 4;
-                        bytes[o..o + 4].copy_from_slice(&v.to_le_bytes());
+        for (input, (_, width)) in inputs.iter_mut().zip(FEED) {
+            if let Some((reader, cursor)) = input {
+                for (channel_index, channel) in reader.read(*cursor, frames).iter().take(width).enumerate() {
+                    for (frame, sample) in channel.iter().take(frames).enumerate() {
+                        let offset = (frame * CHANNELS + at + channel_index) * 4;
+                        bytes[offset..offset + 4].copy_from_slice(&sample.to_le_bytes());
                     }
                 }
-                *c = (*c + n) % r.len().max(1);
+                *cursor = (*cursor + frames) % reader.len().max(1);
             }
             at += width;
         }
-        if pipe.as_mut().is_none_or(|p| p.write_all(&bytes).is_err()) {
+        if pipe.as_mut().is_none_or(|stdin| stdin.write_all(&bytes).is_err()) {
             break; // the card went: the next look makes it again, and starts a player
         }
     }
@@ -213,45 +213,45 @@ pub fn worker() {
         return;
     }
     let bell: Arc<(Mutex<bool>, Condvar)> = Arc::default();
-    let b = bell.clone();
+    let ear_bell = bell.clone();
     wbs_common::spawn_named("outcards-ear", move || loop {
-        if let Ok(mut c) = Command::new("pactl").arg("subscribe").env("LC_ALL", "C").stdout(Stdio::piped()).stderr(Stdio::null()).spawn() {
-            if let Some(o) = c.stdout.take() {
-                for l in BufReader::new(o).lines().map_while(Result::ok) {
-                    if l.contains("source-output") || (l.contains("'remove'") && l.contains("module")) {
-                        *b.0.lock().unwrap_or_else(|e| e.into_inner()) = true;
-                        b.1.notify_one();
+        if let Ok(mut child) = Command::new("pactl").arg("subscribe").env("LC_ALL", "C").stdout(Stdio::piped()).stderr(Stdio::null()).spawn() {
+            if let Some(stdout) = child.stdout.take() {
+                for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                    if line.contains("source-output") || (line.contains("'remove'") && line.contains("module")) {
+                        *ear_bell.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = true;
+                        ear_bell.1.notify_one();
                     }
                 }
             }
-            let _ = c.kill();
-            let _ = c.wait();
+            let _ = child.kill();
+            let _ = child.wait();
         }
         std::thread::sleep(Duration::from_secs(2));
     });
     let mut player: Option<(Arc<AtomicBool>, std::thread::JoinHandle<()>)> = None;
     while !shutdown_flag().load(Ordering::Relaxed) {
         let now = ensure();
-        let used: Vec<String> = now.into_iter().filter(|s| s.1).map(|s| s.0).collect();
-        let want = outs().iter().any(|o| o.at.is_some() && used.contains(&o.id));
+        let used: Vec<String> = now.into_iter().filter(|source| source.1).map(|source| source.0).collect();
+        let want = outputs().iter().any(|output| output.at.is_some() && used.contains(&output.id));
         demand::hold("soundcards", !used.is_empty());
-        *IN_USE.lock().unwrap_or_else(|e| e.into_inner()) = used;
-        if player.as_ref().is_some_and(|p| !want || p.1.is_finished()) {
-            if let Some((run, h)) = player.take() {
+        *IN_USE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = used;
+        if player.as_ref().is_some_and(|running| !want || running.1.is_finished()) {
+            if let Some((run, handle)) = player.take() {
                 run.store(false, Ordering::Release);
-                let _ = h.join();
+                let _ = handle.join();
             }
         }
         if want && player.is_none() {
             let run = Arc::new(AtomicBool::new(true));
-            let r = run.clone();
-            player = Some((run, wbs_common::spawn_named("outcards-play", move || feed(r))));
+            let running = run.clone();
+            player = Some((run, wbs_common::spawn_named("outcards-play", move || feed(running))));
         }
         // A bell, or 10 s: an app that starts is heard at once. The short wait lets the state of the source settle.
-        let g = bell.0.lock().unwrap_or_else(|e| e.into_inner());
-        let (mut g, _) = bell.1.wait_timeout_while(g, Duration::from_secs(if want { 2 } else { 10 }), |rung| !*rung).unwrap_or_else(|e| e.into_inner());
-        *g = false;
-        drop(g);
+        let rung = bell.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (mut rung_guard, _) = bell.1.wait_timeout_while(rung, Duration::from_secs(if want { 2 } else { 10 }), |rung| !*rung).unwrap_or_else(|poisoned| poisoned.into_inner());
+        *rung_guard = false;
+        drop(rung_guard);
         std::thread::sleep(Duration::from_millis(150));
     }
     demand::hold("soundcards", false);
@@ -263,17 +263,17 @@ mod tests {
 
     #[test]
     fn the_names_are_short_and_cover_the_card_one_time() {
-        let v = outs();
-        assert_eq!(v.len(), 1 + 8 + 4 + 2);
-        assert!(v.iter().all(|o| o.label.starts_with("WBS ") && o.label.len() <= 12 && o.id.starts_with(PREFIX)));
-        let mut seen: Vec<usize> = v.iter().filter_map(|o| o.at.map(|a| a..a + o.channels)).flatten().collect();
+        let outputs = outputs();
+        assert_eq!(outputs.len(), 1 + 8 + 4 + 2);
+        assert!(outputs.iter().all(|output| output.label.starts_with("WBS ") && output.label.len() <= 12 && output.id.starts_with(PREFIX)));
+        let mut seen: Vec<usize> = outputs.iter().filter_map(|output| output.at.map(|first| first..first + output.channels)).flatten().collect();
         seen.sort_unstable();
         assert_eq!(seen, (0..CHANNELS).collect::<Vec<_>>());
-        assert_eq!(FEED.iter().map(|f| f.1).sum::<usize>(), CHANNELS);
-        let a3 = v.iter().find(|o| o.label == "WBS AUX 3").unwrap();
-        let args = source_args(a3).join(" ");
-        assert!(args.contains("source_name=wbs_out_aux3 master=wbs_out_card.monitor channels=1 channel_map=mono master_channel_map=aux12 "), "{args}");
-        assert!(source_args(&v[13]).join(" ").contains("master=wbs_hw1.monitor channels=2 channel_map=front-left,front-right master_channel_map=front-left,front-right"));
+        assert_eq!(FEED.iter().map(|feed| feed.1).sum::<usize>(), CHANNELS);
+        let auxiliary_3 = outputs.iter().find(|output| output.label == "WBS AUX 3").unwrap();
+        let arguments = source_arguments(auxiliary_3).join(" ");
+        assert!(arguments.contains("source_name=wbs_out_aux3 master=wbs_out_card.monitor channels=1 channel_map=mono master_channel_map=aux12 "), "{arguments}");
+        assert!(source_arguments(&outputs[13]).join(" ").contains("master=wbs_hw1.monitor channels=2 channel_map=front-left,front-right master_channel_map=front-left,front-right"));
     }
 
     #[test]

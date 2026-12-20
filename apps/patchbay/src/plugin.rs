@@ -1,9 +1,9 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! The plugin of the patchbay: it adds /api/status, the source, route and generator controls, Reset All and restart
-//! to the host. It gives its buses and sources to the other plugins as a service. At start, it builds the WBS topology,
+//! to the host. It gives its buses and sources to the other plugins as a service. At start, it builds the WBS (Ward-Beck Systems) topology,
 //! then runs the meter reader and the client watchdog.
 //!
-//! Why a separate file: the HTTP routes and the host contract are apart from the audio work in the other files. The
+//! Why a separate file: the HTTP (HyperText Transfer Protocol) routes and the host contract are apart from the audio work in the other files. The
 //! host calls `plug()` (generated plug_all()).
 
 use serde_json::{json, Map, Value};
@@ -20,23 +20,23 @@ struct Patchbay;
 /// Gives GET /api/status: the whole daemon in one report (the other plugins through their services). With `only`
 /// (`?fields=sources,selected_source`), only those keys are made and sent.
 ///
-/// Why: the TAP page reads the state of the Tap with one poll. The whole report is about 800 kB, so a reader that needs
-/// two keys asks for them alone (XTM#42); a key that is not asked for is not made either.
+/// Why: the TAP page reads the state of the Tap with one poll. The whole report is about 800 kilobytes, so a reader that needs
+/// two keys asks for them alone (XTM (Ward-Beck XTM console) issue 42); a key that is not asked for is not made either.
 fn status_payload(only: Option<&[String]>) -> Value {
-    let want = |k: &str| only.is_none_or(|o| o.iter().any(|x| x == k));
+    let want = |key: &str| only.is_none_or(|keys| keys.iter().any(|candidate| candidate == key));
     let pipeline_data = if want("pipeline") { without_flow_lists(tap::get_cached_pipeline(), &["layers", "layer3_shared_memory_mxl", "telemetry"]) } else { Value::Null };
-    let _g = state_lock();
-    let mut m = Map::new();
-    let mut put = |k: &str, v: &dyn Fn() -> Value| {
-        if want(k) {
-            m.insert(k.into(), v());
+    let _state = state_lock();
+    let mut map = Map::new();
+    let mut put = |key: &str, value: &dyn Fn() -> Value| {
+        if want(key) {
+            map.insert(key.into(), value());
         }
     };
     put("physical_sink", &|| json!(tap::physical_sink()));
     put("selected_source", &|| json!(tap::selected_source()));
     put("sources", &|| Value::Array(tap::available_sources()));
-    // The number of sources alone: with the NMOS flows of a big network the list is megabytes (7,116 sources, 2.6 MB
-    // on 2026-12-13), and the CBC check only counts them (XTM#42).
+    // The number of sources alone: with the NMOS (Networked Media Open Specifications) flows of a big network the list is megabytes (7,116 sources, 2.6 MB
+    // on 2026-12-13), and the CBC (Canadian Broadcasting Corporation) check only counts them (XTM issue 42).
     put("source_count", &|| json!(tap::available_sources().len()));
     put("routes", &tap::routes_json);
     put("meters", &tap::meter_levels_json);
@@ -50,8 +50,8 @@ fn status_payload(only: Option<&[String]>) -> Value {
     put("aoip", &|| services::nmos().aoip_or_inspect());
     put("cbc_generator", &|| services::cbc().state());
     put("all_domains", &|| services::mxl().scan_all_domains());
-    // Each flow once: in `all_domains` (Tap #80). The MXL telemetry and the pipeline's MXL layer carried the same
-    // lists two more times (853 kB); GET /api/mxl and /api/pipeline still give them whole.
+    // Each flow once: in `all_domains` (Tap #80). The MXL (Media eXchange Layer) telemetry and the pipeline's MXL layer carried the same
+    // lists two more times (853 kilobytes); GET /api/mxl and /api/pipeline still give them whole.
     put("mxl", &|| without_flow_lists(services::mxl().telemetry(), &[]));
     put("pipeline", &|| pipeline_data.clone());
     put("profile", &wbs_common::profile::summary);
@@ -59,25 +59,25 @@ fn status_payload(only: Option<&[String]>) -> Value {
     put("site", &wbs_common::site::json);
     // The page at /tap: "xtm" (the XTM's rack) or "built-in" (Tap #14).
     put("tap_page", &|| json!(wbs_common::tap_page::source()));
-    Value::Object(m)
+    Value::Object(map)
 }
 
 /// Gives `v` without the `domains` and `flows` of the object at `path` in it (nothing changes when it is not there).
 ///
 /// Why: GET /api/status lists each MXL flow once, in `all_domains` (Tap #80).
-fn without_flow_lists(mut v: Value, path: &[&str]) -> Value {
-    let mut at = Some(&mut v);
-    for k in path {
-        at = at.and_then(|x| x.get_mut(*k));
+fn without_flow_lists(mut value: Value, path: &[&str]) -> Value {
+    let mut at = Some(&mut value);
+    for key in path {
+        at = at.and_then(|node| node.get_mut(*key));
     }
-    if let Some(Value::Object(o)) = at {
-        o.remove("domains");
-        o.remove("flows");
+    if let Some(Value::Object(object)) = at {
+        object.remove("domains");
+        object.remove("flows");
     }
-    v
+    value
 }
 
-/// Gives GET /api/version: {tap_version, site: {dir, source, xtm_version, xtm_commit, built} | null} (Tap #4).
+/// Gives GET /api/version: {tap_version, site: {directory, source, xtm_version, xtm_commit, built} | null} (Tap #4).
 ///
 /// Why: the XTM compares its build with the site that this Tap carries, without the cost of /api/status.
 fn version_payload() -> Value {
@@ -91,52 +91,52 @@ fn post(path: &str, body: &str) -> RouteResult {
     Ok(match path {
         "/api/set_source" => {
             let data = loads_obj(body)?;
-            let new_src = data.get("source").cloned().unwrap_or(json!(""));
-            let _g = state_lock();
-            if let Some(s) = new_src.as_str() {
-                let valid = tap::available_sources().iter().any(|x| x.get("name").and_then(|n| n.as_str()) == Some(s));
+            let new_source = data.get("source").cloned().unwrap_or(json!(""));
+            let _state = state_lock();
+            if let Some(name) = new_source.as_str() {
+                let valid = tap::available_sources().iter().any(|source| source.get("name").and_then(|name_value| name_value.as_str()) == Some(name));
                 if valid {
-                    tap::set_selected_source(s);
+                    tap::set_selected_source(name);
                     tap::apply_routes();
                 }
             }
             Reply::Empty(200)
         }
         "/api/refresh_sources" => {
-            let _g = state_lock();
+            let _state = state_lock();
             tap::refresh_sources();
             Reply::Empty(200)
         }
         "/api/toggle" => {
             let data = loads_obj(body)?;
             let route = data.get("route").cloned().unwrap_or(Value::Null);
-            let _g = state_lock();
+            let _state = state_lock();
             tap::toggle_route(&route);
             Reply::Empty(200)
         }
-        "/api/heartbeat" => json_reply(&json!({"idle_limit_s": tap::client_timeout_secs()})),
+        "/api/heartbeat" => json_reply(&json!({"idle_limit_s": tap::client_timeout_seconds()})),
         "/api/toggle_test_tone" | "/api/test_tone" => {
             let data = loads_obj(body)?;
-            let spec = tap::ToneSpec::from_body(&data)?;
+            let specification = tap::ToneSpecification::from_body(&data)?;
             let restart = data.get("restart");
-            // One REF of the four (0 … 3), alone: {ref, restart: on / off (missing: toggle), listen?, its setting}.
-            if let Some(n) = data.get("ref") {
-                let n = n.as_u64().ok_or("ref must be 0 … 3")? as usize;
-                let _g = state_lock();
+            // One reference of the four (0 … 3), alone: `{ref, restart: on / off (missing: toggle), listen?, its setting}`.
+            if let Some(reference_value) = data.get("ref") {
+                let number = reference_value.as_u64().ok_or("ref must be 0 … 3")? as usize;
+                let _state = state_lock();
                 let on = match restart {
-                    Some(Value::Bool(b)) => *b,
-                    _ => !tap::ref_active(n),
+                    Some(Value::Bool(flag)) => *flag,
+                    _ => !tap::reference_active(number),
                 };
-                tap::set_ref(n, on, data.get("listen").and_then(|v| v.as_bool()), Some(spec))?;
+                tap::set_reference_tone(number, on, data.get("listen").and_then(|value| value.as_bool()), Some(specification))?;
                 return Ok(json_reply(&tap::test_tone_json()));
             }
             {
-                let _g = state_lock();
+                let _state = state_lock();
                 match restart {
-                    Some(Value::Bool(true)) => tap::start_test_tone(spec.clone())?,
+                    Some(Value::Bool(true)) => tap::start_test_tone(specification.clone())?,
                     Some(Value::Bool(false)) => tap::stop_test_tone(),
                     _ if tap::test_tone_active() => tap::stop_test_tone(),
-                    _ => tap::start_test_tone(spec.clone())?,
+                    _ => tap::start_test_tone(specification.clone())?,
                 }
             }
             json_reply(&tap::test_tone_json())
@@ -144,15 +144,15 @@ fn post(path: &str, body: &str) -> RouteResult {
         "/api/bitbuddy" => {
             let data = loads_obj(body)?;
             // The page sends the whole setting. A missing field keeps its last value.
-            let mut cfg = tap::bitbuddy_config();
-            for (k, v) in data.iter() {
-                if k != "active" && k != "restart" {
-                    cfg.insert(k.clone(), v.clone());
+            let mut configuration = tap::bit_buddy_configuration();
+            for (key, value) in data.iter() {
+                if key != "active" && key != "restart" {
+                    configuration.insert(key.clone(), value.clone());
                 }
             }
             {
-                let _g = state_lock();
-                let start = || tap::start_bit_buddy(cfg.clone());
+                let _state = state_lock();
+                let start = || tap::start_bit_buddy(configuration.clone());
                 match data.get("active") {
                     Some(Value::Bool(false)) => tap::stop_bit_buddy(),
                     Some(Value::Bool(true)) => start()?,
@@ -170,17 +170,17 @@ fn post(path: &str, body: &str) -> RouteResult {
         }
         "/api/bitbuddy/file" => {
             let data = loads_obj(body)?;
-            let rep = tap::set_bit_buddy_file(&data)?;
+            let reply = tap::set_bit_buddy_file(&data)?;
             // A file source that plays starts again with the new file.
-            if tap::bitbuddy_active() && tap::bitbuddy_config().get("pattern").and_then(|v| v.as_str()) == Some("file") {
-                let _g = state_lock();
-                tap::start_bit_buddy(tap::bitbuddy_config())?;
+            if tap::bitbuddy_active() && tap::bit_buddy_configuration().get("pattern").and_then(|value| value.as_str()) == Some("file") {
+                let _state = state_lock();
+                tap::start_bit_buddy(tap::bit_buddy_configuration())?;
             }
-            json_reply(&rep)
+            json_reply(&reply)
         }
         "/api/force_speakers" => {
             {
-                let _g = state_lock();
+                let _state = state_lock();
                 tap::force_speakers();
             }
             json_reply(&json!({"status": "ok", "speaker_split": true, "physical_sink": tap::physical_sink()}))
@@ -223,7 +223,7 @@ impl Plugin for Patchbay {
     ///
     /// Why: the self-test asks each plugin if it can work.
     fn check(&self) -> Result<String, String> {
-        if crate::bitbuddy_config().get("pattern").and_then(|v| v.as_str()) != Some("sweep") {
+        if crate::bit_buddy_configuration().get("pattern").and_then(|value| value.as_str()) != Some("sweep") {
             return Err("Bit Buddy config invalid".into());
         }
         Ok(format!(
@@ -253,13 +253,13 @@ impl Plugin for Patchbay {
             "/api/version" => json_reply(&version_payload()),
             "/api/soundcards" => json_reply(&crate::outcards::status()),
             "/api/bitbuddy" => {
-                let _g = state_lock();
+                let _state = state_lock();
                 // The test tone is in the reply too, so one generator poll of a page sees both.
-                let mut rep = tap::bitbuddy_json();
-                if let Some(o) = rep.as_object_mut() {
-                    o.insert("test_tone".into(), tap::test_tone_json());
+                let mut reply = tap::bitbuddy_json();
+                if let Some(object) = reply.as_object_mut() {
+                    object.insert("test_tone".into(), tap::test_tone_json());
                 }
-                json_reply(&rep)
+                json_reply(&reply)
             }
             "/api/test_tone" => json_reply(&tap::test_tone_json()),
             _ => return None,
@@ -304,7 +304,7 @@ impl services::Patchbay for Patchbay {
         tap::meter_levels_json()
     }
     fn abandon_ship(&self) {
-        let _g = state_lock();
+        let _state = state_lock();
         tap::abandon_ship()
     }
     fn client_checkin(&self) {
@@ -324,32 +324,32 @@ pub fn plug() {
 mod tests {
     #[test]
     fn version_is_small_and_names_the_tap() {
-        let v = super::version_payload();
-        assert_eq!(v["tap_version"], env!("CARGO_PKG_VERSION"));
-        assert!(v.get("site").is_some(), "site: an object or null");
-        assert_eq!(v.as_object().unwrap().len(), 2);
+        let version = super::version_payload();
+        assert_eq!(version["tap_version"], env!("CARGO_PKG_VERSION"));
+        assert!(version.get("site").is_some(), "site: an object or null");
+        assert_eq!(version.as_object().unwrap().len(), 2);
     }
 
     /// The status drops the copies of the flow lists, at their place only (Tap #80).
     #[test]
     fn status_lists_flows_once() {
         use serde_json::json;
-        let t = json!({"domain_id": "d", "flows": [1], "domains": {"a": {}}});
-        assert_eq!(super::without_flow_lists(t, &[]), json!({"domain_id": "d"}));
-        let p = json!({"layers": {"layer3_shared_memory_mxl": {"name": "n", "telemetry": {"flows": [1], "domains": {}, "tai_epoch_ns": 1}}, "layer4": {"flows": [2]}}});
-        let p = super::without_flow_lists(p, &["layers", "layer3_shared_memory_mxl", "telemetry"]);
-        assert_eq!(p, json!({"layers": {"layer3_shared_memory_mxl": {"name": "n", "telemetry": {"tai_epoch_ns": 1}}, "layer4": {"flows": [2]}}}));
+        let telemetry = json!({"domain_id": "d", "flows": [1], "domains": {"a": {}}});
+        assert_eq!(super::without_flow_lists(telemetry, &[]), json!({"domain_id": "d"}));
+        let pipeline = json!({"layers": {"layer3_shared_memory_mxl": {"name": "n", "telemetry": {"flows": [1], "domains": {}, "tai_epoch_ns": 1}}, "layer4": {"flows": [2]}}});
+        let trimmed = super::without_flow_lists(pipeline, &["layers", "layer3_shared_memory_mxl", "telemetry"]);
+        assert_eq!(trimmed, json!({"layers": {"layer3_shared_memory_mxl": {"name": "n", "telemetry": {"tai_epoch_ns": 1}}, "layer4": {"flows": [2]}}}));
         assert_eq!(super::without_flow_lists(json!({}), &["layers", "x"]), json!({}));
     }
 
-    /// ?fields= gives only the keys asked for (XTM#42: a reader of two keys does not get 800 kB).
+    /// ?fields= gives only the keys asked for (XTM issue 42: a reader of two keys does not get 800 kilobytes).
     #[test]
     fn fields_give_only_the_keys_asked_for() {
         let only = ["tap_version".to_string(), "tap_page".to_string(), "nope".to_string()];
-        let v = super::status_payload(Some(&only));
-        let mut keys: Vec<&String> = v.as_object().unwrap().keys().collect();
+        let status = super::status_payload(Some(&only));
+        let mut keys: Vec<&String> = status.as_object().unwrap().keys().collect();
         keys.sort();
         assert_eq!(keys, ["tap_page", "tap_version"]);
-        assert_eq!(v["tap_version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(status["tap_version"], env!("CARGO_PKG_VERSION"));
     }
 }
