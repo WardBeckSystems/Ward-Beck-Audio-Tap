@@ -2,10 +2,10 @@
 //! The conversion of captured device frames to the byte stream of `parec`: interleaved s16le at 48 kHz.
 //!
 //! Why: the Windows loopback (loopback.rs) and the macOS process tap (process_tap.rs) get f32 frames at the rate of
-//! the device, and the MXL edge bridge reads one format on each OS. Why a separate file: both captures use it, and
+//! the device, and the MXL (Media eXchange Layer) edge bridge reads one format on each OS. Why a separate file: both captures use it, and
 //! one file does one job. lib.rs declares it for Windows and macOS only.
 
-/// The output sample rate, in Hz. Why: the edge bridge reads 48 kHz, as from parec.
+/// The output sample rate, in hertz. Why: the edge bridge reads 48 kHz, as from parec.
 pub const RATE: u32 = 48_000;
 
 /// Converts the frames of the device to s16le at 48 kHz, `want` channels wide. It takes the first `want` channels
@@ -19,7 +19,7 @@ pub(crate) struct Convert {
 }
 
 impl Convert {
-    /// Makes a converter from `have` channels at `rate` Hz to `want` channels at [`RATE`].
+    /// Makes a converter from `have` channels at `rate` hertz to `want` channels at [`RATE`].
     /// Why: each capture makes one when it opens the device.
     pub(crate) fn new(want: usize, have: usize, rate: f64) -> Self {
         Convert { want, have, step: rate / RATE as f64, phase: 0.0, last: vec![0.0; have] }
@@ -31,11 +31,11 @@ impl Convert {
         for frame in data.chunks_exact(have) {
             // Linear interpolation between the last frame and this frame, for each 48 kHz frame between them.
             while self.phase < 1.0 {
-                for c in 0..self.want {
-                    let a = self.last.get(c).copied().unwrap_or(0.0);
-                    let b = frame.get(c).copied().unwrap_or(0.0);
-                    let v = a + (b - a) * self.phase as f32;
-                    out.extend_from_slice(&((v.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
+                for channel in 0..self.want {
+                    let before = self.last.get(channel).copied().unwrap_or(0.0);
+                    let after = frame.get(channel).copied().unwrap_or(0.0);
+                    let sample = before + (after - before) * self.phase as f32;
+                    out.extend_from_slice(&((sample.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
                 }
                 self.phase += self.step;
             }

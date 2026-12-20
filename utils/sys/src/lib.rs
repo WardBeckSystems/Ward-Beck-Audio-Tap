@@ -1,10 +1,10 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! The operating-system calls of the Tap, in one place for each OS (crate wbs-sys): signals to its own child
-//! processes, a new session for a child, file locks on MXL rings, symlinks, SO_REUSEPORT and the interface list.
+//! processes, a new session for a child, file locks on MXL (Media eXchange Layer) rings, symlinks, SO_REUSEPORT and the interface list.
 //!
-//! Why: the Tap runs on Linux, macOS and Windows. Linux and macOS use the POSIX calls. Windows has its own
+//! Why: the Tap runs on Linux, macOS and Windows. Linux and macOS use the POSIX (Portable Operating System Interface) calls. Windows has its own
 //! equivalent, or does without it and tells so in the log. The applications call this crate and have no `cfg` of
-//! their own. On Windows, [`loopback`] captures the audio that the computer plays (WASAPI loopback) for the meters;
+//! their own. On Windows, [`loopback`] captures the audio that the computer plays (WASAPI (Windows Audio Session Application Programming Interface) loopback) for the meters;
 //! on macOS, [`process_tap`] does the same with a Core Audio process tap. Both give the bytes of `parec` (convert.rs).
 
 use std::fs::File;
@@ -22,33 +22,33 @@ pub const SIGKILL: i32 = 9;
 ///
 /// Why: the Tap stops its own capture and helper processes. Windows has no SIGTERM for console programs, so both
 /// signals end the process tree there (taskkill /T /F).
-pub fn kill(pid: u32, sig: i32) -> bool {
+pub fn kill(process_id: u32, signal: i32) -> bool {
     #[cfg(unix)]
     {
-        // SAFETY: a plain kill(2) on a pid.
-        unsafe { libc::kill(pid as libc::pid_t, sig) == 0 }
+        // SAFETY: a plain kill(2) on a process identifier.
+        unsafe { libc::kill(process_id as libc::pid_t, signal) == 0 }
     }
     #[cfg(windows)]
     {
-        let _ = sig;
+        let _ = signal;
         Command::new("taskkill")
-            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .args(["/PID", &process_id.to_string(), "/T", "/F"])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status()
-            .map(|s| s.success())
+            .map(|status| status.success())
             .unwrap_or(false)
     }
 }
 
 /// Starts a child in its own session / process group. Why: a signal to the child never reaches the Tap.
-pub fn new_session(cmd: &mut Command) {
+pub fn new_session(command: &mut Command) {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
         // SAFETY: setsid is async-signal-safe (Python: preexec_fn=os.setsid).
         unsafe {
-            cmd.pre_exec(|| {
+            command.pre_exec(|| {
                 libc::setsid();
                 Ok(())
             });
@@ -59,12 +59,12 @@ pub fn new_session(cmd: &mut Command) {
         use std::os::windows::process::CommandExt;
         const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW);
+        command.creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW);
     }
 }
 
 /// Gives the user id that `ps -u` takes (empty on Windows, which has no ps). Why: the Tap finds its own processes.
-pub fn uid() -> String {
+pub fn user_id() -> String {
     #[cfg(unix)]
     {
         unsafe { libc::getuid() }.to_string()
@@ -77,13 +77,13 @@ pub fn uid() -> String {
 
 /// Takes an exclusive, non-blocking lock on an MXL ring file (flock on Unix, LockFileEx on Windows).
 /// Gives true when it has the lock. Why: two writers must not write the same ring.
-pub fn try_lock_exclusive(f: &File) -> bool {
-    f.try_lock().is_ok()
+pub fn try_lock_exclusive(ring_file: &File) -> bool {
+    ring_file.try_lock().is_ok()
 }
 
 /// Releases the lock of an MXL ring file. Why: the writer frees the ring when it stops.
-pub fn unlock(f: &File) {
-    let _ = f.unlock();
+pub fn unlock(ring_file: &File) {
+    let _ = ring_file.unlock();
 }
 
 /// Makes a convenience symlink. Windows needs developer mode or admin for one, so the call skips it there.
@@ -102,14 +102,14 @@ pub fn symlink(target: &str, link: &str) -> io::Result<()> {
 
 /// Sets SO_REUSEPORT where it exists (Windows shares a multicast port through SO_REUSEADDR alone).
 /// Why: many listeners share one multicast port.
-pub fn reuse_port(sock: &socket2::Socket) {
+pub fn reuse_port(socket: &socket2::Socket) {
     #[cfg(unix)]
     {
-        let _ = sock.set_reuse_port(true);
+        let _ = socket.set_reuse_port(true);
     }
     #[cfg(windows)]
     {
-        let _ = sock;
+        let _ = socket;
     }
 }
 

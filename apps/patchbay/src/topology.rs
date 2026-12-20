@@ -367,8 +367,8 @@ pub fn reset_all() -> Value {
     }
 
     // The stray processes: pw-loopback cards and orphaned stream helpers.
-    let uid = wbs_sys::uid();
-    let (_, ps_out, _) = run_cmd(&["ps", "-u", &uid, "-o", "pid=,ppid=,args="]);
+    let user_id = wbs_sys::user_id();
+    let (_, ps_out, _) = run_cmd(&["ps", "-u", &user_id, "-o", "pid=,ppid=,args="]);
     for (pid, args) in stray_processes(&parse_ps(&ps_out), me) {
         if _kill_pid(pid) {
             processes.push(format!("{} {}", pid, py::head(&args, 90)));
