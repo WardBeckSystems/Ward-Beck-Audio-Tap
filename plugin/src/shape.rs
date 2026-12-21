@@ -43,6 +43,19 @@ pub enum Domain {
     Tones,
     Analyzers,
     Logic,
+    /// A PLACE (a sport's place): a domain of its own, apart from the console's buckets. Its emblem has an outer ring.
+    Place(&'static PlaceShape),
+}
+
+/// A place's domain: its name and the shape of its emblem.
+///
+/// Why: user, 2026-12-21: "each sport is a domain", "each place is a domain really".
+#[derive(Debug, PartialEq, Eq)]
+pub struct PlaceShape {
+    pub name: &'static str,
+    pub petal_count: u8,
+    pub petal: Petal,
+    pub colour: &'static str,
 }
 
 /// The part that a petal of a shape is.
@@ -89,6 +102,7 @@ impl Domain {
             Tones => "TONES",
             Analyzers => "ANALYZERS",
             Logic => "LOGIC",
+            Place(place) => place.name,
         }
     }
 
@@ -122,6 +136,7 @@ impl Domain {
             Tones => (10, Dot, "#cfa63c"),
             Analyzers => (12, Dot, "#4ab0a0"),
             Logic => (3, Diamond, "#7b4a24"),
+            Place(place) => (place.petal_count, place.petal, place.colour),
         }
     }
 
@@ -141,6 +156,9 @@ impl Domain {
                 Petal::Wedge => "<path d=\"M-10 -21L0 -42L10 -21Z\"/>".to_string(),
             };
             parts.push_str(&format!("<g transform=\"rotate({angle:.1})\">{petal_element}</g>"));
+        }
+        if let Domain::Place(_) = self {
+            parts.push_str(&format!("<circle r=\"47\" fill=\"none\" stroke=\"{colour}\" stroke-width=\"3\"/>"));
         }
         format!(
             "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"-50 -50 100 100\" aria-label=\"{}\"><g fill=\"{colour}\"><circle r=\"12\"/>{parts}</g></svg>",
