@@ -71,7 +71,8 @@ pub fn discover_nmos_nodes() {
     let mut discovered = Map::new();
 
     // 1. Look for _nmos-node._tcp by mDNS.
-    let mut nodes_found = match run_cmd_full(&["avahi-browse", "-r", "-t", "-p", "_nmos-node._tcp"], Duration::from_secs(2)) {
+    // (Windows has no avahi-browse: it would only log the same missing-tool error each time.)
+    let mut nodes_found = match run_cmd_full(&["avahi-browse", "-r", "-t", "-p", "_nmos-node._tcp"], Duration::from_secs(2)).filter(|_| !cfg!(windows)) {
         Some((out, 0)) => parse_avahi(&out),
         _ => Vec::new(),
     };

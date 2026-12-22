@@ -102,6 +102,33 @@ fn say(reason: &str) {
     }
 }
 
+/// Prints a stream error, at most one time in ten seconds for each text, with how many were left out. Why: WASAPI reports
+/// each buffer underrun or overrun, and a busy machine printed dozens of the same line each second (a photo of a Windows
+/// console, 2026-12-22).
+fn say_stream_error(text: &str) {
+    use std::time::Instant;
+    static LAST: Mutex<Option<(String, Instant, u64)>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let now = Instant::now();
+    match last.as_mut() {
+        Some((previous, printed_at, left_out)) if previous == text && now.duration_since(*printed_at) < Duration::from_secs(10) => *left_out += 1,
+        Some((previous, printed_at, left_out)) => {
+            if *left_out > 0 && previous == text {
+                eprintln!("[LOOPBACK] {text} ({left_out} more in the last 10 s)");
+            } else {
+                eprintln!("[LOOPBACK] {text}");
+            }
+            *previous = text.to_string();
+            *printed_at = now;
+            *left_out = 0;
+        }
+        None => {
+            eprintln!("[LOOPBACK] {text}");
+            *last = Some((text.to_string(), now, 0));
+        }
+    }
+}
+
 /// Opens the loopback of the default output device. None (and the cause, in the log) when there is none.
 /// Why: the MXL edge bridge on Windows calls it for the meters.
 pub fn open(channels: usize) -> Option<Loopback> {
@@ -146,7 +173,7 @@ fn run(want: usize, sender: SyncSender<Vec<u8>>, ready: mpsc::Sender<Result<Stri
     let rate = device_configuration.sample_rate();
     let mut converter = Convert::new(want, have, rate as f64);
     let float_sender = sender.clone();
-    let on_error = |stream_error: cpal::Error| eprintln!("[LOOPBACK] {stream_error}");
+    let on_error = |stream_error: cpal::Error| say_stream_error(&stream_error.to_string());
     let mut scratch: Vec<f32> = Vec::new();
     let stream = match device_configuration.sample_format() {
         cpal::SampleFormat::F32 => device.build_input_stream(

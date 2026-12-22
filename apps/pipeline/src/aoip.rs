@@ -90,6 +90,10 @@ pub(crate) fn parse_avahi(out: &str) -> Vec<(Vec<String>, i64)> {
 ///
 /// Why: each AoIP protocol announces one mDNS service type. A missing avahi-browse gives no records.
 fn browse(service: &str) -> Vec<AvahiRecord> {
+    // Windows has no avahi-browse: asking would only log the same missing-tool error each time
+    if cfg!(windows) {
+        return Vec::new();
+    }
     let (code, out) = run(&["avahi-browse", "-r", "-t", "-p", service], 1.8);
     if code != 0 {
         return Vec::new();
