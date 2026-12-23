@@ -5644,6 +5644,7 @@ dependencies = [
  "wbs-plugin-build",
  "wbs-sdp",
  "wbs-sys",
+ "wbs-tally",
 ]
 
 [[package]]
