@@ -65,10 +65,13 @@ PY
   at_terminal() { su tester -c 'sudo -k'; python3 -I /tmp/at_terminal.py "$1" "$2"; }
   POLICY=/etc/opt/chrome/policies/managed/ward-beck-audio-tap.json
   UDEV=/etc/udev/rules.d/70-ward-beck-streamdeck.rules
-  # The full profile's firewall rules: 16 (listen 5 + RTSP (Real Time Streaming Protocol) and the control ports 10,
-  # Tap #83, + the MOS (Media Object Server protocol) ports 10540-10543 as one range), and the UDP (User Datagram
-  # Protocol) 161 of SNMP (Simple Network Management Protocol) (every line of the list starts ticked since faae21e, Tap #78).
-  RULES=17
+  # What the port table (linux/tap-ports.tsv) says (Tap #91), read by the installer's own function: the rules of the full
+  # profile with SNMP (Simple Network Management Protocol; every line of the list starts ticked, Tap #78), and the ports
+  # of every profile that the uninstaller closes. A row added to the table changes these counts by itself.
+  # shellcheck source=linux/tap-profile.sh
+  . /w/linux/tap-profile.sh
+  RULES=$(tap_firewall_rules full true | wc -l)
+  REMOVED_PORTS=$(tap_firewall_all | grep -vc '^rtp ')
   here() { echo "$([ -e $POLICY ] && echo policy) $([ -e $UDEV ] && echo udev) $(ufw show added | grep -c 'Ward-Beck Audio Tap')"; }
   UNINSTALLER=/home/tester/.local/bin/ward-beck-audio-tap-uninstall
   install_it() { at_terminal secret 'TAP_FW=ufw bash /tmp/dl/install.sh --profile full --yes --without gstreamer' >/dev/null; }
@@ -117,7 +120,7 @@ PY
   says "with no password it names the ports" "the Tap's firewalld ports, those of them that are open: 319/udp"
   eq "  and changes nothing" "$(grep -c permanent /tmp/fwd.log)" 0
   install_it; : > /tmp/fwd.log; at_terminal secret "bash $UNINSTALLER" >/dev/null
-  eq "at a terminal: every port, the multicast rule, the reload" "$(grep -c -- --remove-port= /tmp/fwd.log)/$(grep -c 'remove-rich-rule=rule family=ipv4 destination address=224.0.0.0/4 ' /tmp/fwd.log)/$(grep -c -- --reload /tmp/fwd.log)" 22/1/1
+  eq "at a terminal: every port, the multicast rule, the reload" "$(grep -c -- --remove-port= /tmp/fwd.log)/$(grep -c 'remove-rich-rule=rule family=ipv4 destination address=224.0.0.0/4 ' /tmp/fwd.log)/$(grep -c -- --reload /tmp/fwd.log)" "$REMOVED_PORTS/1/1"
   says_not "  it names nothing" "still here"
   exit "$fail"
 }

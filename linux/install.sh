@@ -284,6 +284,9 @@ fi
 # a running process keeps its own, and the supervisor's watch never sees a binary without capabilities.
 install -m 755 "$BINARY_SOURCE" "$BINARY_FOLDER/ward-beck-audio-tap.new"
 install -m 755 "$HERE/uninstall.sh" "$BINARY_FOLDER/ward-beck-audio-tap-uninstall"
+# The installed uninstaller has no port table beside it: its list of ports is written from the table now (Tap #91).
+FIREWALL_PORT_LIST=$(tap_firewall_all | awk '$1 != "rtp" { printf " %s/%s", $2, $1 }')
+sed -i "s|^FIREWALL_PORTS=.*|FIREWALL_PORTS=\"$FIREWALL_PORT_LIST\"|" "$BINARY_FOLDER/ward-beck-audio-tap-uninstall"
 echo "✔ Uninstall later with:  ward-beck-audio-tap-uninstall"
 
 # PTP (Precision Time Protocol) sniffer (apk-ptp): UDP 319/320 and gPTP raw Ethernet need two capabilities. The split
