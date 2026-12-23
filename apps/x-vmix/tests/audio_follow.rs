@@ -111,6 +111,13 @@ fn announcers_cut_their_cameras_on_the_mixer_and_a_ptz_preset_reaches_the_simula
     assert_eq!(wbs_x_vmix::status()["pgm"], 1);
     assert_eq!(wbs_tally::value("vmix/src/1/program"), Some(json!(true)), "the camera's tally follows (TALLY reads it)");
     assert_eq!(wbs_tally::value("vmix/gpi/1/program"), Some(json!(true)));
+    // turret 1's own lamp is red, turret 2's is not; a cut from the keys takes it off
+    assert_eq!(wbs_tally::value("vmix/program/wbs-coms-mic1"), Some(json!(true)));
+    assert_eq!(wbs_tally::value("vmix/program/wbs-coms-mic2"), Some(json!(false)));
+    wbs_x_vmix::post(&body(json!({"pgm": 20}))).unwrap();
+    assert_eq!(wbs_tally::value("vmix/program/wbs-coms-mic1"), Some(json!(false)));
+    wbs_x_vmix::post(&body(json!({"pgm": 1}))).unwrap();
+    received(&mixer);
 
     // announcer 2 → camera 2
     run(&talking(2), 10.55, 13.0);

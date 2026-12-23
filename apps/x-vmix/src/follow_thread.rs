@@ -214,6 +214,12 @@ pub fn publish(follow: &AudioFollow) {
         let on_air = program > 0 && (settings.first_set_camera == program || settings.second_set_camera == program);
         wbs_tally::set(&format!("vmix/gpi/{number}/program"), &format!("VISION MIXER · GPI {number} · CAMERA ON AIR"), "VISION MIXER", json!(on_air), "tap");
     }
+    // each turret's own lamp (COMS reads it for the M755): red while a camera of a GPI that listens to it is on air
+    for turret in 1..=GPIS {
+        let on_air = program > 0
+            && follow.gpis.iter().any(|settings| settings.detector == Detector::Turret(turret) && (settings.first_set_camera == program || settings.second_set_camera == program));
+        wbs_tally::set(&format!("vmix/program/{}", turret_flow(turret)), &format!("VISION MIXER · STATION {turret} · CAMERA ON AIR"), "VISION MIXER", json!(on_air), "tap");
+    }
 }
 
 /// Saves the follow's settings in the STATEBASE. Gives true when saved; false before the restore or with no

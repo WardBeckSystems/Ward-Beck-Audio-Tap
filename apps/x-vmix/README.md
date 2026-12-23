@@ -33,7 +33,8 @@ front of its announcer in SET A (camera n by default) and a second one in SET B 
   announcer to start talking wins. All quiet for WIDE AFTER: the WIDE camera (0 = stay on the last). Off: the lamps
   only. The other set stands in when the picked camera is OFF or a PTZ that is still moving.
 - **Tally**: the cut goes through the mixer's own keys, so the IS-07 tallies `vmix/src/<n>/program` and the TALLY
-  bucket's `tally.cams` map light the PTZ keys. Each GPI also has `vmix/gpi/<n>/on` and `vmix/gpi/<n>/program`.
+  bucket's `tally.cams` map light the PTZ keys. Each GPI also has `vmix/gpi/<n>/on` and `vmix/gpi/<n>/program`, and
+  each turret `vmix/program/wbs-coms-mic<n>`: COMS lights the M755 beside it red while its announcer's camera is on air.
 - **Kept**: in vmix.json (the whole-console .WBS) and in the STATEBASE under `vmix.follow`.
 - **Tests**: `src/follow.rs` (fake detector states: attack, release, HOLD-OFF, SET A / B, WIDE), `src/follow_thread.rs`
   (a fake MXL reader), `tests/audio_follow.rs` (a mock FlowXer and the `ptz-sim` VISCA simulator).

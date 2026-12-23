@@ -30,6 +30,7 @@
 //!   The same as IS-07 tallies, readable in any process with `wbs_tally::value`:
 //!     vmix/src/<n>/program  (bool)   vmix/src/<n>/preview (bool)   vmix/src/<n>/name (string), n = 1 … 28
 //!     vmix/pgm, vmix/pvw (number: the source on each bus)
+//!     vmix/program/wbs-coms-mic<n> (bool: a camera of turret n's announcer is on air; COMS lights its M755)
 //!     vmix/gpi/<n>/on (bool: announcer n talks)   vmix/gpi/<n>/program (bool: a camera of GPI n is on air), n = 1 … 8
 //! ```
 //!
@@ -218,6 +219,7 @@ fn post_from(d: &Map<String, Value>, from_macro: bool) -> Result<Value, String> 
             }
         }
         publish(&s.m);
+        follow_thread::publish(&s.follow);
         store::save(&s.m, &s.link, &s.follow);
         let link = s.link.clone();
         if link.enabled && !reqs.is_empty() {
