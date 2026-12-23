@@ -2,7 +2,7 @@
 //! The settings of the meters' sACN output, in meter-sacn.json beside the Tap log.
 //!
 //! Why a separate file: reading, checking and saving the settings is one job. A POST is checked whole before any of
-//! it changes, so a bad field changes nothing. SACN is OFF until someone turns it on.
+//! it changes, so a bad field changes nothing. SACN (Streaming Architecture for Control Networks) is OFF until someone turns it on.
 
 use crate::bar::Law;
 use crate::patch::Mode;
@@ -19,12 +19,12 @@ pub struct Settings {
     pub enabled: bool,
     /// the first universe (1 … 63999)
     pub universe: u16,
-    /// the first DMX address in it (1 … 512)
+    /// the first DMX (Digital Multiplex lighting control) address in it (1 … 512)
     pub address: usize,
     pub mode: Mode,
     pub scale: Scale,
     pub law: Law,
-    /// CLASSIC or MXL
+    /// CLASSIC or MXL (Media eXchange Layer)
     pub colours: String,
     /// an unlit lamp, % of its colour (0 = black)
     pub unlit: f64,
@@ -32,12 +32,12 @@ pub struct Settings {
     pub level: f64,
     /// sACN priority 0 … 200
     pub priority: u8,
-    /// "" = multicast 239.255.hi.lo, else one unicast IP address
-    pub dest: String,
+    /// "" = multicast 239.255.hi.lo, else one unicast IP (Internet Protocol) address
+    pub destination: String,
     /// the flows metered, in order; empty = every born audio flow of the home domain
     pub meters: Vec<String>,
     /// the most universes sent (a cap on the network load)
-    pub max_universes: usize,
+    pub maximum_universes: usize,
     /// the source's CID (made once, kept)
     pub cid: String,
     /// the source name a lighting desk shows
@@ -48,109 +48,109 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             enabled: false, universe: 1, address: 1, mode: Mode::Rgb, scale: Scale::Std, law: Law::Pod22,
-            colours: "CLASSIC".into(), unlit: 0.0, level: 100.0, priority: wbs_sacn::PRIORITY_DEFAULT, dest: String::new(),
-            meters: Vec::new(), max_universes: 64, cid: String::new(), name: "WBS METERS".into(),
+            colours: "CLASSIC".into(), unlit: 0.0, level: 100.0, priority: wbs_sacn::PRIORITY_DEFAULT, destination: String::new(),
+            meters: Vec::new(), maximum_universes: 64, cid: String::new(), name: "WBS METERS".into(),
         }
     }
 }
 
 impl Settings {
-    /// Gives the settings as JSON (GET and the file).
+    /// Gives the settings as JSON (JavaScript Object Notation) (GET and the file).
     pub fn json(&self) -> Value {
         json!({
             "enabled": self.enabled, "universe": self.universe, "address": self.address, "mode": self.mode.name(),
             "scale": self.scale.name(), "law": self.law.name(), "colours": self.colours, "unlit": self.unlit,
-            "level": self.level, "priority": self.priority, "dest": self.dest, "meters": self.meters,
-            "max_universes": self.max_universes, "cid": self.cid, "name": self.name,
+            "level": self.level, "priority": self.priority, "dest": self.destination, "meters": self.meters,
+            "max_universes": self.maximum_universes, "cid": self.cid, "name": self.name,
         })
     }
 
     /// Applies the fields of `d` that are there. Checks every field first: an error names the field and changes nothing.
-    pub fn apply(&mut self, d: &Map<String, Value>) -> Result<(), String> {
-        let mut n = self.clone();
-        let num = |k: &str, lo: f64, hi: f64| -> Result<Option<f64>, String> {
-            match d.get(k) {
+    pub fn apply(&mut self, fields: &Map<String, Value>) -> Result<(), String> {
+        let mut next = self.clone();
+        let number = |key: &str, low: f64, high: f64| -> Result<Option<f64>, String> {
+            match fields.get(key) {
                 None => Ok(None),
-                Some(v) => match v.as_f64() {
-                    Some(x) if (lo..=hi).contains(&x) => Ok(Some(x)),
-                    _ => Err(format!("{k}: a number {lo} … {hi}")),
+                Some(value) => match value.as_f64() {
+                    Some(number_value) if (low..=high).contains(&number_value) => Ok(Some(number_value)),
+                    _ => Err(format!("{key}: a number {low} … {high}")),
                 },
             }
         };
-        let word = |k: &str| -> Result<Option<&str>, String> {
-            match d.get(k) {
+        let word = |key: &str| -> Result<Option<&str>, String> {
+            match fields.get(key) {
                 None => Ok(None),
                 Some(Value::String(s)) => Ok(Some(s.as_str())),
-                Some(_) => Err(format!("{k}: text")),
+                Some(_) => Err(format!("{key}: text")),
             }
         };
-        if let Some(v) = d.get("enabled") {
-            n.enabled = v.as_bool().ok_or("enabled: true or false")?;
+        if let Some(value) = fields.get("enabled") {
+            next.enabled = value.as_bool().ok_or("enabled: true or false")?;
         }
-        if let Some(x) = num("universe", 1.0, wbs_sacn::UNIVERSE_MAXIMUM as f64)? {
-            n.universe = x as u16;
+        if let Some(value) = number("universe", 1.0, wbs_sacn::UNIVERSE_MAXIMUM as f64)? {
+            next.universe = value as u16;
         }
-        if let Some(x) = num("address", 1.0, 512.0)? {
-            n.address = x as usize;
+        if let Some(value) = number("address", 1.0, 512.0)? {
+            next.address = value as usize;
         }
-        if let Some(s) = word("mode")? {
-            n.mode = Mode::parse(s).ok_or("mode: RGB, RGBW or DIMMER")?;
+        if let Some(text) = word("mode")? {
+            next.mode = Mode::parse(text).ok_or("mode: RGB, RGBW or DIMMER")?;
         }
-        if let Some(s) = word("scale")? {
-            n.scale = Scale::parse(s).ok_or("scale: STD, EXT or WIDE")?;
+        if let Some(text) = word("scale")? {
+            next.scale = Scale::parse(text).ok_or("scale: STD, EXT or WIDE")?;
         }
-        if let Some(s) = word("law")? {
-            n.law = Law::parse(s).ok_or("law: POD-22, VU or PPM")?;
+        if let Some(text) = word("law")? {
+            next.law = Law::parse(text).ok_or("law: POD-22, VU or PPM")?;
         }
-        if let Some(s) = word("colours")? {
-            let s = s.to_ascii_uppercase();
-            if !COLOURS.contains(&s.as_str()) {
+        if let Some(text) = word("colours")? {
+            let text = text.to_ascii_uppercase();
+            if !COLOURS.contains(&text.as_str()) {
                 return Err("colours: CLASSIC or MXL".into());
             }
-            n.colours = s;
+            next.colours = text;
         }
-        if let Some(x) = num("unlit", 0.0, 100.0)? {
-            n.unlit = x;
+        if let Some(value) = number("unlit", 0.0, 100.0)? {
+            next.unlit = value;
         }
-        if let Some(x) = num("level", 0.0, 100.0)? {
-            n.level = x;
+        if let Some(value) = number("level", 0.0, 100.0)? {
+            next.level = value;
         }
-        if let Some(x) = num("priority", 0.0, wbs_sacn::PRIORITY_MAXIMUM as f64)? {
-            n.priority = x as u8;
+        if let Some(value) = number("priority", 0.0, wbs_sacn::PRIORITY_MAXIMUM as f64)? {
+            next.priority = value as u8;
         }
-        if let Some(s) = word("dest")? {
-            wbs_sacn::Destination::parse(s)?;
-            n.dest = if s.trim().eq_ignore_ascii_case("multicast") { String::new() } else { s.trim().to_string() };
+        if let Some(text) = word("dest")? {
+            wbs_sacn::Destination::parse(text)?;
+            next.destination = if text.trim().eq_ignore_ascii_case("multicast") { String::new() } else { text.trim().to_string() };
         }
-        if let Some(v) = d.get("meters") {
-            let list = v.as_array().ok_or("meters: a list of flow ids ([] = all)")?;
-            n.meters = list.iter().map(|x| x.as_str().map(String::from).ok_or("meters: flow ids are text")).collect::<Result<_, _>>()?;
+        if let Some(value) = fields.get("meters") {
+            let list = value.as_array().ok_or("meters: a list of flow ids ([] = all)")?;
+            next.meters = list.iter().map(|value| value.as_str().map(String::from).ok_or("meters: flow ids are text")).collect::<Result<_, _>>()?;
         }
-        if let Some(x) = num("max_universes", 1.0, 1024.0)? {
-            n.max_universes = x as usize;
+        if let Some(value) = number("max_universes", 1.0, 1024.0)? {
+            next.maximum_universes = value as usize;
         }
-        if let Some(s) = word("name")? {
-            n.name = s.chars().take(63).collect();
+        if let Some(text) = word("name")? {
+            next.name = text.chars().take(63).collect();
         }
-        *self = n;
+        *self = next;
         Ok(())
     }
 
     /// Reads the settings from a JSON file text (missing or bad fields keep their defaults; SACN stays as saved).
-    pub fn from_json(v: &Value) -> Settings {
-        let mut s = Settings::default();
-        if let Some(m) = v.as_object() {
+    pub fn from_json(value: &Value) -> Settings {
+        let mut settings = Settings::default();
+        if let Some(object) = value.as_object() {
             // each field alone, so that one bad field does not lose the others
-            for (k, x) in m {
+            for (key, field) in object {
                 let mut one = Map::new();
-                one.insert(k.clone(), x.clone());
-                let _ = s.apply(&one);
+                one.insert(key.clone(), field.clone());
+                let _ = settings.apply(&one);
             }
-            if let Some(c) = m.get("cid").and_then(|c| c.as_str()).filter(|c| wbs_sacn::Cid::parse(c).is_some()) {
-                s.cid = c.to_string();
+            if let Some(cid) = object.get("cid").and_then(|cid| cid.as_str()).filter(|cid| wbs_sacn::Cid::parse(cid).is_some()) {
+                settings.cid = cid.to_string();
             }
         }
-        s
+        settings
     }
 }
 
@@ -161,13 +161,13 @@ fn path() -> std::path::PathBuf {
 
 /// Loads the settings, and makes and saves the CID the first time.
 pub fn load() -> Settings {
-    let v = std::fs::read_to_string(path()).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).unwrap_or(Value::Null);
-    let mut s = Settings::from_json(&v);
-    if s.cid.is_empty() {
-        s.cid = wbs_sacn::Cid::random().to_string();
-        save(&s);
+    let json_value = std::fs::read_to_string(path()).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok()).unwrap_or(Value::Null);
+    let mut settings = Settings::from_json(&json_value);
+    if settings.cid.is_empty() {
+        settings.cid = wbs_sacn::Cid::random().to_string();
+        save(&settings);
     }
-    s
+    settings
 }
 
 /// Gives the path of meter-sacn-places.json: beside the Tap log.
@@ -197,8 +197,8 @@ impl Places {
 }
 
 /// Saves the settings. A write error is ignored (the settings still work until the Tap stops).
-pub fn save(s: &Settings) {
-    let _ = std::fs::write(path(), s.json().to_string());
+pub fn save(settings: &Settings) {
+    let _ = std::fs::write(path(), settings.json().to_string());
 }
 
 #[cfg(test)]
@@ -208,24 +208,24 @@ mod tests {
     /// Off by default; a good POST applies whole; a bad field changes nothing and names itself.
     #[test]
     fn apply_checks_first() {
-        let mut s = Settings::default();
-        assert!(!s.enabled);
+        let mut settings = Settings::default();
+        assert!(!settings.enabled);
         let ok = json!({"enabled": true, "universe": 20, "mode": "rgbw", "dest": "127.0.0.1", "meters": ["a", "b"]});
-        s.apply(ok.as_object().unwrap()).unwrap();
-        assert_eq!((s.enabled, s.universe, s.mode, s.dest.as_str(), s.meters.len()), (true, 20, Mode::Rgbw, "127.0.0.1", 2));
-        let before = s.clone();
+        settings.apply(ok.as_object().unwrap()).unwrap();
+        assert_eq!((settings.enabled, settings.universe, settings.mode, settings.destination.as_str(), settings.meters.len()), (true, 20, Mode::Rgbw, "127.0.0.1", 2));
+        let before = settings.clone();
         let bad = json!({"universe": 5, "priority": 201});
-        assert_eq!(s.apply(bad.as_object().unwrap()).unwrap_err(), "priority: a number 0 … 200");
-        assert_eq!(s, before);
-        assert!(s.apply(json!({"dest": "nowhere"}).as_object().unwrap()).is_err());
-        assert!(s.apply(json!({"universe": 0}).as_object().unwrap()).is_err());
+        assert_eq!(settings.apply(bad.as_object().unwrap()).unwrap_err(), "priority: a number 0 … 200");
+        assert_eq!(settings, before);
+        assert!(settings.apply(json!({"dest": "nowhere"}).as_object().unwrap()).is_err());
+        assert!(settings.apply(json!({"universe": 0}).as_object().unwrap()).is_err());
     }
 
     /// The file round trip keeps every field and the CID.
     #[test]
     fn file_round_trip() {
-        let mut s = Settings { cid: wbs_sacn::Cid::random().to_string(), ..Default::default() };
-        s.apply(json!({"scale": "WIDE", "law": "VU", "colours": "mxl", "unlit": 5, "priority": 150}).as_object().unwrap()).unwrap();
-        assert_eq!(Settings::from_json(&s.json()), s);
+        let mut settings = Settings { cid: wbs_sacn::Cid::random().to_string(), ..Default::default() };
+        settings.apply(json!({"scale": "WIDE", "law": "VU", "colours": "mxl", "unlit": 5, "priority": 150}).as_object().unwrap()).unwrap();
+        assert_eq!(Settings::from_json(&settings.json()), settings);
     }
 }

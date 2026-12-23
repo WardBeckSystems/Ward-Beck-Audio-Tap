@@ -1,6 +1,6 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! The plugin of METERS AS sACN for the Tap host: the route /api/meter-sacn, the device, and the parameters (IS-07,
-//! IS-12, LOGIC and the API card read them from the registry).
+//! IS-12, LOGIC and the API (Application Programming Interface) card read them from the registry).
 
 use wbs_plugin::reply::loads_obj;
 use wbs_plugin::{json_reply, Plugin, RouteResult};
@@ -30,7 +30,7 @@ impl Plugin for MeterSacnPlugin {
         }
     }
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
-        (path == "/api/meter-sacn").then(|| loads_obj(body).and_then(|d| crate::post(&d)).map(|v| json_reply(&v)))
+        (path == "/api/meter-sacn").then(|| loads_obj(body).and_then(|fields| crate::post(&fields)).map(|reply| json_reply(&reply)))
     }
 }
 
@@ -44,35 +44,35 @@ pub fn plug() {
 /// scale, law, colours and level of the lamps.
 pub fn params() -> Vec<wbs_plugin::params::Param> {
     use wbs_plugin::params::Param;
-    const M: &str = "meter-sacn";
-    const P: &str = "/api/meter-sacn";
-    let w = |k: &str| format!(r#"{{"{k}": $v}}"#);
+    const MODULE: &str = "meter-sacn";
+    const PATH: &str = "/api/meter-sacn";
+    let write_body = |key: &str| format!(r#"{{"{key}": $v}}"#);
     vec![
-        Param::boolean(M, "meter-sacn/enabled", "METERS SACN · ON").read(P, "/enabled").write(P, w("enabled")),
-        Param::number(M, "meter-sacn/universe", "METERS SACN · UNIVERSE", 1.0, wbs_sacn::UNIVERSE_MAXIMUM as f64, "", 1.0).read(P, "/universe").write(P, w("universe")),
-        Param::number(M, "meter-sacn/address", "METERS SACN · ADDRESS", 1.0, 512.0, "", 1.0).read(P, "/address").write(P, w("address")),
-        Param::options(M, "meter-sacn/mode", "METERS SACN · FIXTURE", &crate::Mode::NAMES).read(P, "/mode").write(P, w("mode")),
-        Param::number(M, "meter-sacn/unlit", "METERS SACN · UNLIT", 0.0, 100.0, "%", 1.0).read(P, "/unlit").write(P, w("unlit")),
-        Param::number(M, "meter-sacn/priority", "METERS SACN · PRIORITY", 0.0, wbs_sacn::PRIORITY_MAXIMUM as f64, "", 1.0).read(P, "/priority").write(P, w("priority")),
-        Param::text(M, "meter-sacn/dest", "METERS SACN · DESTINATION").read(P, "/dest").write(P, w("dest")),
-        Param::options(M, "meter-sacn/scale", "METERS SACN · SCALE", &crate::Scale::NAMES).read(P, "/scale").write(P, w("scale")),
-        Param::options(M, "meter-sacn/law", "METERS SACN · LAW", &crate::Law::NAMES).read(P, "/law").write(P, w("law")),
-        Param::options(M, "meter-sacn/colours", "METERS SACN · COLOURS", &crate::settings::COLOURS).read(P, "/colours").write(P, w("colours")),
-        Param::number(M, "meter-sacn/level", "METERS SACN · LEVEL", 0.0, 100.0, "%", 1.0).read(P, "/level").write(P, w("level")),
+        Param::boolean(MODULE, "meter-sacn/enabled", "METERS SACN · ON").read(PATH, "/enabled").write(PATH, write_body("enabled")),
+        Param::number(MODULE, "meter-sacn/universe", "METERS SACN · UNIVERSE", 1.0, wbs_sacn::UNIVERSE_MAXIMUM as f64, "", 1.0).read(PATH, "/universe").write(PATH, write_body("universe")),
+        Param::number(MODULE, "meter-sacn/address", "METERS SACN · ADDRESS", 1.0, 512.0, "", 1.0).read(PATH, "/address").write(PATH, write_body("address")),
+        Param::options(MODULE, "meter-sacn/mode", "METERS SACN · FIXTURE", &crate::Mode::NAMES).read(PATH, "/mode").write(PATH, write_body("mode")),
+        Param::number(MODULE, "meter-sacn/unlit", "METERS SACN · UNLIT", 0.0, 100.0, "%", 1.0).read(PATH, "/unlit").write(PATH, write_body("unlit")),
+        Param::number(MODULE, "meter-sacn/priority", "METERS SACN · PRIORITY", 0.0, wbs_sacn::PRIORITY_MAXIMUM as f64, "", 1.0).read(PATH, "/priority").write(PATH, write_body("priority")),
+        Param::text(MODULE, "meter-sacn/dest", "METERS SACN · DESTINATION").read(PATH, "/dest").write(PATH, write_body("dest")),
+        Param::options(MODULE, "meter-sacn/scale", "METERS SACN · SCALE", &crate::Scale::NAMES).read(PATH, "/scale").write(PATH, write_body("scale")),
+        Param::options(MODULE, "meter-sacn/law", "METERS SACN · LAW", &crate::Law::NAMES).read(PATH, "/law").write(PATH, write_body("law")),
+        Param::options(MODULE, "meter-sacn/colours", "METERS SACN · COLOURS", &crate::settings::COLOURS).read(PATH, "/colours").write(PATH, write_body("colours")),
+        Param::number(MODULE, "meter-sacn/level", "METERS SACN · LEVEL", 0.0, 100.0, "%", 1.0).read(PATH, "/level").write(PATH, write_body("level")),
     ]
 }
 
 #[cfg(test)]
 mod tests {
-    /// Each parameter reads a value in GET, and its write body is JSON once $v is filled.
+    /// Each parameter reads a value in GET, and its write body is JSON (JavaScript Object Notation) once $v is filled.
     #[test]
     fn every_parameter_reads_and_writes() {
-        let st = crate::get();
-        for p in super::params() {
-            let (_, ptr) = p.get.as_ref().unwrap();
-            assert!(st.pointer(ptr).is_some(), "{} reads nothing at {ptr}", p.path);
-            let (_, body) = p.set.as_ref().unwrap();
-            assert!(serde_json::from_str::<serde_json::Value>(&body.replace("$v", "1")).is_ok(), "{}", p.path);
+        let status = crate::get();
+        for parameter in super::params() {
+            let (_, pointer) = parameter.get.as_ref().unwrap();
+            assert!(status.pointer(pointer).is_some(), "{} reads nothing at {pointer}", parameter.path);
+            let (_, body) = parameter.set.as_ref().unwrap();
+            assert!(serde_json::from_str::<serde_json::Value>(&body.replace("$v", "1")).is_ok(), "{}", parameter.path);
         }
     }
 }

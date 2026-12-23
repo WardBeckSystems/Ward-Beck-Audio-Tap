@@ -1,26 +1,26 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! METERS AS sACN: every lamp of every bar meter is a DMX fixture, sent as sACN (ANSI E1.31) from the Tap.
+//! METERS AS sACN: every lamp of every bar meter is a DMX (Digital Multiplex lighting control) fixture, sent as sACN (ANSI (American National Standards Institute) E1.31) from the Tap.
 //!
 //! Why: the user (2026-12-19): "in the pod 22, I would like the ability to express this as SACN lighting", "so what
-//! I want is the number of lights as fixtures", "Then each is a COLOUR", "AND THE DMX gets generated for all the VU
-//! meters". Not a module of its own: a SACN key and a universe in SETTINGS ▸ METERS and on the POD-22's deep settings
+//! I want is the number of lights as fixtures", "Then each is a COLOUR", "AND THE DMX gets generated for all the VU (Volume Unit)
+//! meters". Not a module of its own: a SACN (Streaming Architecture for Control Networks) key and a universe in SETTINGS ▸ METERS and on the POD-22's deep settings
 //! (XTM.WBSps.ca/Meter-sACN/web).
 //!
 //! What it does, 44 times a second while SACN is on:
 //! 1. lists the metered flows (levels.rs): the list in the settings, or every born audio flow of the home domain;
-//! 2. reads the peak and RMS of each channel over the last tick, from the MXL rings, read-only;
-//! 3. moves one bar for each channel with the POD-22's movement (bar.rs: POD-22, VU or PPM law);
+//! 2. reads the peak and RMS (Root Mean Square) of each channel over the last tick, from the MXL (Media eXchange Layer) rings, read-only;
+//! 3. moves one bar for each channel with the POD-22's movement (bar.rs: POD-22, VU or PPM (Peak Programme Meter) law);
 //! 4. writes each segment as a fixture in its colour (scale.rs: the face's own scale and colours, checked against the
 //!    face by a test), unlit lamps black or dimmed (patch.rs);
-//! 5. sends each universe (wbs-sacn: 44 Hz limit, keep-alive, termination).
+//! 5. sends each universe (wbs-sacn: 44 hertz limit, keep-alive, termination).
 //!
-//! The map: see patch.rs (STD RGB: 41 fixtures × 3 = 123 channels a bar, four bars a universe).
+//! The map: see patch.rs (`STD` `RGB`: 41 fixtures × 3 = 123 channels a bar, four bars a universe).
 //!
-//! API:
+//! API (Application Programming Interface):
 //! - GET  /api/meter-sacn  {settings…, running, sent, error, meters, map: {fixtures_per_bar, footprint, universes,
-//!   bars: [{flow, label, ch, universe, address, last_address}], unpatched}}
+//!   bars: [{flow, label, `ch`, universe, address, last_address}], unpatched}}
 //! - POST /api/meter-sacn  {enabled?, universe?, address?, mode?, scale?, law?, colours?, unlit?, level?, priority?,
-//!   dest?, meters?, max_universes?, name?}: checked whole, then saved.
+//!   `dest?`, meters?, max_universes?, name?}: checked whole, then saved.
 //! - GET  /api/meter-sacn/flows  {flows: [{flow, label, channels}]}: every born audio flow, to pick `meters` from.
 //!
 //! While SACN is on, the universes in use are announced every ten seconds (E1.31 universe discovery).
@@ -45,8 +45,8 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 /// The highest data universe (re-export for the patch).
-pub(crate) const UNIVERSE_MAX: u16 = wbs_sacn::UNIVERSE_MAXIMUM;
-/// The tick: 44 Hz, the sACN limit for one universe.
+pub(crate) const UNIVERSE_MAXIMUM: u16 = wbs_sacn::UNIVERSE_MAXIMUM;
+/// The tick: 44 hertz, the sACN limit for one universe.
 const TICK: Duration = wbs_sacn::MINIMUM_INTERVAL;
 /// How often the list of flows is read again.
 const RESCAN: Duration = Duration::from_secs(2);
@@ -61,15 +61,15 @@ struct Status {
 }
 
 fn settings() -> &'static Mutex<Settings> {
-    static S: OnceLock<Mutex<Settings>> = OnceLock::new();
-    S.get_or_init(|| Mutex::new(if cfg!(test) { Settings::default() } else { settings::load() }))
+    static SETTINGS: OnceLock<Mutex<Settings>> = OnceLock::new();
+    SETTINGS.get_or_init(|| Mutex::new(if cfg!(test) { Settings::default() } else { settings::load() }))
 }
 fn lock() -> MutexGuard<'static, Settings> {
-    settings().lock().unwrap_or_else(|e| e.into_inner())
+    settings().lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 fn status() -> MutexGuard<'static, Status> {
-    static S: OnceLock<Mutex<Status>> = OnceLock::new();
-    S.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+    static STATUS: OnceLock<Mutex<Status>> = OnceLock::new();
+    STATUS.get_or_init(Default::default).lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 /// One more at each change of the settings: the thread builds its patch again.
 static REV: AtomicU64 = AtomicU64::new(1);
@@ -83,24 +83,24 @@ static STARTED: AtomicBool = AtomicBool::new(false);
 
 /// Gives GET /api/meter-sacn.
 pub fn get() -> Value {
-    let mut v = lock().json();
-    let st = status();
-    if let Some(m) = v.as_object_mut() {
-        m.insert("running".into(), json!(st.running));
-        m.insert("does".into(), json!(DOES));
+    let mut reply = lock().json();
+    let status = status();
+    if let Some(object) = reply.as_object_mut() {
+        object.insert("running".into(), json!(status.running));
+        object.insert("does".into(), json!(DOES));
         // the install profile: why nothing may be sent now (listen / local), or null
-        m.insert("refused".into(), json!(wbs_common::profile::refuse_transmit()));
-        m.insert("sent".into(), json!(SENT.load(Ordering::Relaxed)));
-        m.insert("packets_per_s".into(), json!(RATE.load(Ordering::Relaxed)));
-        m.insert("error".into(), json!(st.error));
-        m.insert("metered".into(), json!(st.meters));
-        m.insert("map".into(), if st.map.is_null() { json!({"universes": [], "bars": [], "unpatched": []}) } else { st.map.clone() });
-        m.insert("modes".into(), json!(Mode::NAMES));
-        m.insert("scales".into(), json!(Scale::NAMES));
-        m.insert("laws".into(), json!(Law::NAMES));
-        m.insert("colour_sets".into(), json!(settings::COLOURS));
+        object.insert("refused".into(), json!(wbs_common::profile::refuse_transmit()));
+        object.insert("sent".into(), json!(SENT.load(Ordering::Relaxed)));
+        object.insert("packets_per_s".into(), json!(RATE.load(Ordering::Relaxed)));
+        object.insert("error".into(), json!(status.error));
+        object.insert("metered".into(), json!(status.meters));
+        object.insert("map".into(), if status.map.is_null() { json!({"universes": [], "bars": [], "unpatched": []}) } else { status.map.clone() });
+        object.insert("modes".into(), json!(Mode::NAMES));
+        object.insert("scales".into(), json!(Scale::NAMES));
+        object.insert("laws".into(), json!(Law::NAMES));
+        object.insert("colour_sets".into(), json!(settings::COLOURS));
     }
-    v
+    reply
 }
 
 /// Gives GET /api/meter-sacn/flows: what `meters` can name. Why apart from GET: it reads the flow folders, so it is
@@ -111,12 +111,12 @@ pub fn flows() -> Value {
 }
 
 /// Applies POST /api/meter-sacn, saves, and gives the new GET.
-pub fn post(d: &Map<String, Value>) -> Result<Value, String> {
+pub fn post(fields: &Map<String, Value>) -> Result<Value, String> {
     {
-        let mut s = lock();
-        s.apply(d)?;
+        let mut settings = lock();
+        settings.apply(fields)?;
         if !cfg!(test) {
-            settings::save(&s);
+            settings::save(&settings);
         }
     }
     REV.fetch_add(1, Ordering::AcqRel);
@@ -136,106 +136,106 @@ fn run() {
     let reader = levels::Reader;
     let mut sender: Option<wbs_sacn::Sender> = None;
     let mut rig: Option<patch::Rig> = None;
-    let (mut rev, mut scanned, mut last) = (0u64, Instant::now() - RESCAN, Instant::now());
-    let mut prev_unis: Vec<u16> = Vec::new();
+    let (mut revision, mut scanned, mut last) = (0u64, Instant::now() - RESCAN, Instant::now());
+    let mut previous_universes: Vec<u16> = Vec::new();
     // the slot of each bar, kept over restarts (patch.rs)
     let mut kept = settings::Places::load();
     let (mut rate_at, mut rate_from) = (Instant::now(), 0u64);
     loop {
-        let s = lock().clone();
+        let current = lock().clone();
         let refused = wbs_common::profile::refuse_transmit();
-        if !s.enabled || refused.is_some() {
-            if let Some(mut tx) = sender.take() {
-                tx.terminate_all();
+        if !current.enabled || refused.is_some() {
+            if let Some(mut transmitter) = sender.take() {
+                transmitter.terminate_all();
                 wbs_log::info("meter-sacn", "SACN off: the streams are terminated");
             }
             rig = None;
-            prev_unis.clear();
-            *status() = Status { error: refused.filter(|_| s.enabled).map(|r| format!("refused: {r}")).unwrap_or_default(), ..Status::default() };
+            previous_universes.clear();
+            *status() = Status { error: refused.filter(|_| current.enabled).map(|reason| format!("refused: {reason}")).unwrap_or_default(), ..Status::default() };
             RATE.store(0, Ordering::Relaxed);
             std::thread::sleep(Duration::from_millis(250));
             continue;
         }
         let now = Instant::now();
-        let r = REV.load(Ordering::Acquire);
+        let latest_revision = REV.load(Ordering::Acquire);
         // the sender: made at SACN on, its destination and priority follow the settings
-        let dest = wbs_sacn::Destination::parse(&s.dest).unwrap_or(wbs_sacn::Destination::Multicast);
+        let destination = wbs_sacn::Destination::parse(&current.destination).unwrap_or(wbs_sacn::Destination::Multicast);
         if sender.is_none() {
-            let cid = wbs_sacn::Cid::parse(&s.cid).unwrap_or_else(wbs_sacn::Cid::random);
-            match wbs_sacn::Sender::new(cid, &s.name, dest) {
-                Ok(tx) => {
-                    wbs_log::info("meter-sacn", &format!("SACN on: universe {} …, {:?}", s.universe, dest));
-                    sender = Some(tx);
+            let cid = wbs_sacn::Cid::parse(&current.cid).unwrap_or_else(wbs_sacn::Cid::random);
+            match wbs_sacn::Sender::new(cid, &current.name, destination) {
+                Ok(transmitter) => {
+                    wbs_log::info("meter-sacn", &format!("SACN on: universe {} …, {:?}", current.universe, destination));
+                    sender = Some(transmitter);
                 }
-                Err(e) => {
-                    status().error = format!("socket: {e}");
+                Err(error) => {
+                    status().error = format!("socket: {error}");
                     std::thread::sleep(Duration::from_secs(1));
                     continue;
                 }
             }
         }
-        let tx = sender.as_mut().expect("made");
-        tx.set_destination(dest);
-        tx.set_priority(s.priority);
-        tx.set_name(&s.name);
+        let transmitter = sender.as_mut().expect("made");
+        transmitter.set_destination(destination);
+        transmitter.set_priority(current.priority);
+        transmitter.set_name(&current.name);
         // the patch: again after a change of the settings, and each RESCAN for flows that came or went
-        if r != rev || now.duration_since(scanned) >= RESCAN || rig.is_none() {
-            let meters = reader.meters(&s.meters);
+        if latest_revision != revision || now.duration_since(scanned) >= RESCAN || rig.is_none() {
+            let meters = reader.meters(&current.meters);
             let before = kept.clone();
-            if kept.meters != s.meters {
-                kept = settings::Places { meters: s.meters.clone(), places: Vec::new() };
+            if kept.meters != current.meters {
+                kept = settings::Places { meters: current.meters.clone(), places: Vec::new() };
             }
-            let p = patch::patch_kept(&meters, s.scale, s.mode, s.universe, s.address, s.max_universes, &mut kept.places);
+            let new_patch = patch::patch_kept(&meters, current.scale, current.mode, current.universe, current.address, current.maximum_universes, &mut kept.places);
             if kept != before {
                 kept.save();
             }
-            if rig.as_ref().map(|g| g.patch != p).unwrap_or(true) {
-                for u in prev_unis.iter().filter(|u| !p.universes.contains(u)) {
-                    let _ = tx.terminate(*u);
+            if rig.as_ref().map(|old_rig| old_rig.patch != new_patch).unwrap_or(true) {
+                for universe in previous_universes.iter().filter(|universe| !new_patch.universes.contains(universe)) {
+                    let _ = transmitter.terminate(*universe);
                 }
-                prev_unis = p.universes.clone();
+                previous_universes = new_patch.universes.clone();
                 let mut st = status();
-                st.map = p.json();
+                st.map = new_patch.json();
                 st.meters = meters.len();
-                rig = Some(patch::Rig::new(p));
+                rig = Some(patch::Rig::new(new_patch));
             }
-            rev = r;
+            revision = latest_revision;
             scanned = now;
         }
-        let rig_ref = rig.as_mut().expect("made");
-        let dt = now.duration_since(last).as_secs_f64();
+        let active_rig = rig.as_mut().expect("made");
+        let delta_seconds = now.duration_since(last).as_secs_f64();
         last = now;
         // the levels of each metered flow, once a tick
-        let mut lv: HashMap<String, Vec<(f64, f64)>> = HashMap::new();
-        for b in &rig_ref.patch.bars {
-            if !lv.contains_key(&b.flow) {
-                lv.insert(b.flow.clone(), reader.levels(&b.flow, TICK.as_secs_f64().max(dt)));
+        let mut levels_of_flows: HashMap<String, Vec<(f64, f64)>> = HashMap::new();
+        for bar in &active_rig.patch.bars {
+            if !levels_of_flows.contains_key(&bar.flow) {
+                levels_of_flows.insert(bar.flow.clone(), reader.levels(&bar.flow, TICK.as_secs_f64().max(delta_seconds)));
             }
         }
         let look = patch::Look {
-            mode: s.mode, scale: s.scale, mxl: s.colours == "MXL", unlit: s.unlit / 100.0, level: s.level / 100.0,
+            mode: current.mode, scale: current.scale, mxl: current.colours == "MXL", unlit: current.unlit / 100.0, level: current.level / 100.0,
         };
-        let get_lv = |f: &str, ch: usize| lv.get(f).and_then(|l| l.get(ch).copied()).unwrap_or((f64::NEG_INFINITY, f64::NEG_INFINITY));
-        let frames = rig_ref.frame(&look, s.law, dt, &get_lv);
-        let mut err = String::new();
-        for (u, dmx) in &frames {
-            if let Err(e) = tx.offer(*u, dmx, now) {
-                err = format!("universe {u}: {e}");
+        let get_levels = |flow: &str, channel: usize| levels_of_flows.get(flow).and_then(|channels| channels.get(channel).copied()).unwrap_or((f64::NEG_INFINITY, f64::NEG_INFINITY));
+        let frames = active_rig.frame(&look, current.law, delta_seconds, &get_levels);
+        let mut error_text = String::new();
+        for (universe, dmx) in &frames {
+            if let Err(error) = transmitter.offer(*universe, dmx, now) {
+                error_text = format!("universe {universe}: {error}");
             }
         }
-        if let Err(e) = tx.announce(now) {
-            err = format!("universe discovery: {e}");
+        if let Err(error) = transmitter.announce(now) {
+            error_text = format!("universe discovery: {error}");
         }
-        SENT.store(tx.sent, Ordering::Relaxed);
+        SENT.store(transmitter.sent, Ordering::Relaxed);
         if now.duration_since(rate_at) >= Duration::from_secs(1) {
-            let secs = now.duration_since(rate_at).as_secs_f64();
-            RATE.store((tx.sent.saturating_sub(rate_from) as f64 / secs).round() as u64, Ordering::Relaxed);
-            (rate_at, rate_from) = (now, tx.sent);
+            let seconds = now.duration_since(rate_at).as_secs_f64();
+            RATE.store((transmitter.sent.saturating_sub(rate_from) as f64 / seconds).round() as u64, Ordering::Relaxed);
+            (rate_at, rate_from) = (now, transmitter.sent);
         }
         {
             let mut st = status();
             st.running = true;
-            st.error = err;
+            st.error = error_text;
         }
         let spent = now.elapsed();
         std::thread::sleep(TICK.saturating_sub(spent).max(Duration::from_millis(2)));
@@ -244,20 +244,20 @@ fn run() {
 
 /// Gives the plugin's one device: the sACN source, with the flows it reads.
 pub fn devices() -> Vec<wbs_plugin::Device> {
-    let s = lock().clone();
+    let current = lock().clone();
     let st = status();
-    let reads: Vec<String> = st.map["bars"].as_array().into_iter().flatten().filter_map(|b| b["flow"].as_str().map(String::from)).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+    let reads: Vec<String> = st.map["bars"].as_array().into_iter().flatten().filter_map(|bar| bar["flow"].as_str().map(String::from)).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
     vec![wbs_plugin::Device {
         id: "meter-sacn".into(),
         label: "METERS · sACN".into(),
         kind: "sacn-source".into(),
-        on: s.enabled && st.running,
+        on: current.enabled && st.running,
         reads,
         endpoints: vec!["/api/meter-sacn".into()],
         extra: json!({
-            "does": DOES, "enabled": s.enabled, "universes": st.map["universes"], "fixtures_per_bar": st.map["fixtures_per_bar"],
-            "packets_per_s": RATE.load(Ordering::Relaxed), "dest": if s.dest.is_empty() { "multicast 239.255.x.y:5568" } else { &s.dest },
-            "priority": s.priority, "cid": s.cid,
+            "does": DOES, "enabled": current.enabled, "universes": st.map["universes"], "fixtures_per_bar": st.map["fixtures_per_bar"],
+            "packets_per_s": RATE.load(Ordering::Relaxed), "dest": if current.destination.is_empty() { "multicast 239.255.x.y:5568" } else { &current.destination },
+            "priority": current.priority, "cid": current.cid,
         }),
         ..Default::default()
     }]
@@ -265,9 +265,9 @@ pub fn devices() -> Vec<wbs_plugin::Device> {
 
 /// Gives the start-up check line: what it does and its state. Why: the host shows one line for each plugin.
 pub fn check_line() -> String {
-    let s = lock().clone();
-    if s.enabled {
-        format!("\u{2714} {DOES}: ON from universe {} ({}, {} {}).", s.universe, if s.dest.is_empty() { "multicast" } else { &s.dest }, s.scale.name(), s.mode.name())
+    let current = lock().clone();
+    if current.enabled {
+        format!("\u{2714} {DOES}: ON from universe {} ({}, {} {}).", current.universe, if current.destination.is_empty() { "multicast" } else { &current.destination }, current.scale.name(), current.mode.name())
     } else {
         format!("\u{2714} {DOES}: OFF (the SACN DMX OUTPUT key).")
     }
@@ -280,11 +280,11 @@ mod tests {
     /// GET is OFF with an empty map before anyone turns it on; POST checks and answers the new state.
     #[test]
     fn get_and_post() {
-        let v = get();
-        assert_eq!(v["enabled"], false);
-        assert_eq!(v["map"]["bars"].as_array().unwrap().len(), 0);
-        let r = post(json!({"universe": 9, "mode": "DIMMER"}).as_object().unwrap()).unwrap();
-        assert_eq!((r["universe"].as_u64(), r["mode"].as_str()), (Some(9), Some("DIMMER")));
+        let reply = get();
+        assert_eq!(reply["enabled"], false);
+        assert_eq!(reply["map"]["bars"].as_array().unwrap().len(), 0);
+        let answer = post(json!({"universe": 9, "mode": "DIMMER"}).as_object().unwrap()).unwrap();
+        assert_eq!((answer["universe"].as_u64(), answer["mode"].as_str()), (Some(9), Some("DIMMER")));
         assert!(post(json!({"mode": "LASER"}).as_object().unwrap()).is_err());
         assert_eq!(get()["mode"], "DIMMER");
     }
@@ -293,21 +293,21 @@ mod tests {
     /// on 127.0.0.1 at a random port (never the multicast group); the 0 VU fixture of the right bar arrives red.
     #[test]
     fn a_meter_arrives_over_sacn() {
-        let rx = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
-        rx.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
-        let port = rx.local_addr().unwrap().port();
-        let mut tx = wbs_sacn::Sender::new(wbs_sacn::Cid::random(), "WBS METERS", wbs_sacn::Destination::Unicast("127.0.0.1".parse().unwrap())).unwrap().with_port(port);
-        let p = patch::patch(&[Meter { flow: "pgm".into(), label: "PGM".into(), channels: 2 }], Scale::Std, Mode::Rgb, 3, 1, 64);
-        let mut rig = patch::Rig::new(p);
+        let receiver = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        receiver.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
+        let port = receiver.local_addr().unwrap().port();
+        let mut transmitter = wbs_sacn::Sender::new(wbs_sacn::Cid::random(), "WBS METERS", wbs_sacn::Destination::Unicast("127.0.0.1".parse().unwrap())).unwrap().with_port(port);
+        let new_patch = patch::patch(&[Meter { flow: "pgm".into(), label: "PGM".into(), channels: 2 }], Scale::Std, Mode::Rgb, 3, 1, 64);
+        let mut rig = patch::Rig::new(new_patch);
         let look = patch::Look { mode: Mode::Rgb, scale: Scale::Std, mxl: false, unlit: 0.0, level: 1.0 };
-        let mut fr = Vec::new();
+        let mut frames = Vec::new();
         for _ in 0..44 {
-            fr = rig.frame(&look, Law::Pod22, 1.0 / 44.0, &|_, _| (-17.9, -17.9));
+            frames = rig.frame(&look, Law::Pod22, 1.0 / 44.0, &|_, _| (-17.9, -17.9));
         }
-        tx.offer(fr[0].0, &fr[0].1, Instant::now()).unwrap();
-        let mut b = [0u8; 700];
-        let n = rx.recv(&mut b).unwrap();
-        let got = wbs_sacn::parse(&b[..n]).unwrap();
+        transmitter.offer(frames[0].0, &frames[0].1, Instant::now()).unwrap();
+        let mut buffer = [0u8; 700];
+        let length = receiver.recv(&mut buffer).unwrap();
+        let got = wbs_sacn::parse(&buffer[..length]).unwrap();
         assert_eq!(got.universe, 3);
         let right_0vu = 123 + 25 * 3; // the right bar at address 124, fixture 26 (0 VU)
         assert_eq!(&got.slots[right_0vu..right_0vu + 3], &[0xef, 0x44, 0x44]);
