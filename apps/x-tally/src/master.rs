@@ -1,8 +1,8 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The TALLY MASTER and the TSL OUT destinations, with no I/O.
+//! The TALLY MASTER and the TSL (Television Systems Limited tally protocol) OUT destinations, with no I/O.
 //!
 //! Why a separate file: who lights what is one job, apart from the sockets (lib.rs). The control elements come from
-//! SPOG's signaling editor (LikeDotAudio/APK.softapp.SPOG, ours): the LIVE / REH mode, PGM red / PVW green, a lamp
+//! SPOG (Like.audio SPOG)'s signaling editor (LikeDotAudio/APK.softapp.SPOG, ours): the LIVE / REH mode, programme red / preview green, a lamp
 //! per camera.
 //!
 //! - LIVE: programme red, preset green.
@@ -14,11 +14,11 @@ use serde_json::{json, Map, Value};
 
 /// The lamps of the TALLY MASTER (cameras, monitors …). Why: SPOG's grid of cams; 16 covers a truck.
 pub const LAMPS: usize = 16;
-/// The TSL OUT destinations (multiviewer, replay, cameras …).
-pub const DESTS: usize = 8;
+/// The TSL (Television Systems Limited tally protocol) OUT destinations (multiviewer, replay, cameras …).
+pub const DESTINATIONS: usize = 8;
 /// The sources of the VISION MIXER (vmix/src/1 … 28).
 pub const SOURCES: usize = 28;
-/// The highest PTZ camera number a lamp can light (the PTZ bucket's CAMERA parameter goes to 64).
+/// The highest PTZ (Pan-Tilt-Zoom) camera number a lamp can light (the PTZ bucket's CAMERA parameter goes to 64).
 pub const CAMERAS: usize = 64;
 
 /// LIVE or REH. Why: the MODE keys.
@@ -35,9 +35,9 @@ pub enum Version {
     V5,
 }
 
-/// One TSL destination. Why: per destination: name, host, port, UDP / TCP, version, address, ON.
+/// One TSL destination. Why: per destination: name, host, port, UDP (User Datagram Protocol) / TCP (Transmission Control Protocol), version, address, ON.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Dest {
+pub struct Destination {
     pub name: String,
     pub host: String,
     pub port: u16,
@@ -50,28 +50,28 @@ pub struct Dest {
     pub on: bool,
 }
 
-/// The whole TALLY bucket. Why: one state for the API, the lamps and the sender.
+/// The whole TALLY bucket. Why: one state for the API (Application Programming Interface), the lamps and the sender.
 #[derive(Clone, Debug)]
 pub struct Master {
     pub mode: Mode,
     pub test: bool,
     /// lamp n ← source map[n-1] (1-based; 0 = nothing)
     pub map: [usize; LAMPS],
-    /// lamp n → PTZ camera cams[n-1] (0 = none). Kept in the STATEBASE, not tally.json (cams.rs, XTM#203).
+    /// lamp n → PTZ camera cams[n-1] (0 = none). Kept in the STATEBASE, not tally.json (cams.rs, XTM (Ward-Beck XTM console)#203).
     pub cams: [u32; LAMPS],
-    pub dests: [Dest; DESTS],
+    pub destinations: [Destination; DESTINATIONS],
 }
 
 impl Default for Master {
     fn default() -> Master {
-        const NAMES: [&str; DESTS] = ["MULTIVIEWER", "REPLAY", "CAMERAS", "DEST 4", "DEST 5", "DEST 6", "DEST 7", "DEST 8"];
+        const NAMES: [&str; DESTINATIONS] = ["MULTIVIEWER", "REPLAY", "CAMERAS", "DEST 4", "DEST 5", "DEST 6", "DEST 7", "DEST 8"];
         Master {
             mode: Mode::Live,
             test: false,
-            map: std::array::from_fn(|i| i + 1),
+            map: std::array::from_fn(|index| index + 1),
             cams: [0; LAMPS],
-            dests: std::array::from_fn(|i| Dest {
-                name: NAMES[i].into(),
+            destinations: std::array::from_fn(|index| Destination {
+                name: NAMES[index].into(),
                 host: String::new(),
                 // the default TSL ports: 8900 (FlowXer's default receiver), v3.1 often 4000
                 port: 8900,
@@ -93,93 +93,93 @@ pub struct Lamp {
     pub colour: Colour,
 }
 
-fn idx(v: &Value, what: &str, lo: usize, hi: usize) -> Result<usize, String> {
-    match v.as_u64() {
-        Some(n) if (lo..=hi).contains(&(n as usize)) => Ok(n as usize),
-        _ => Err(format!("{what}: {lo} … {hi}")),
+fn whole_number_in_range(value: &Value, what: &str, lowest: usize, highest: usize) -> Result<usize, String> {
+    match value.as_u64() {
+        Some(number) if (lowest..=highest).contains(&(number as usize)) => Ok(number as usize),
+        _ => Err(format!("{what}: {lowest} … {highest}")),
     }
 }
-fn flag(v: &Value, what: &str) -> Result<bool, String> {
-    match v {
-        Value::Bool(b) => Ok(*b),
-        Value::Number(n) => Ok(n.as_f64().unwrap_or(0.0) != 0.0),
+fn flag(value: &Value, what: &str) -> Result<bool, String> {
+    match value {
+        Value::Bool(on) => Ok(*on),
+        Value::Number(number) => Ok(number.as_f64().unwrap_or(0.0) != 0.0),
         _ => Err(format!("{what}: true or false")),
     }
 }
 
 impl Master {
     /// Applies a POST body (all of it checked on a copy first). Why: the face, the parameters and LOGIC.
-    pub fn apply(&mut self, d: &Map<String, Value>) -> Result<(), String> {
-        let mut n = self.clone();
-        n.apply_inner(d)?;
-        *self = n;
+    pub fn apply(&mut self, request: &Map<String, Value>) -> Result<(), String> {
+        let mut changed = self.clone();
+        changed.apply_inner(request)?;
+        *self = changed;
         Ok(())
     }
 
-    fn apply_inner(&mut self, d: &Map<String, Value>) -> Result<(), String> {
-        let g = |k: &str| d.get(k).filter(|v| !v.is_null());
-        if let Some(v) = g("mode") {
-            self.mode = match v.as_str().unwrap_or("") {
+    fn apply_inner(&mut self, request: &Map<String, Value>) -> Result<(), String> {
+        let given = |key: &str| request.get(key).filter(|value| !value.is_null());
+        if let Some(value) = given("mode") {
+            self.mode = match value.as_str().unwrap_or("") {
                 "live" => Mode::Live,
                 "reh" => Mode::Reh,
                 _ => return Err("mode: live or reh".into()),
             };
         }
-        if let Some(v) = g("test") {
-            self.test = flag(v, "test")?;
+        if let Some(value) = given("test") {
+            self.test = flag(value, "test")?;
         }
-        if let Some(v) = g("lamp") {
-            let l = idx(v, "lamp", 1, LAMPS)?;
-            if let Some(s) = g("source") {
-                self.map[l - 1] = idx(s, "source", 0, SOURCES)?;
+        if let Some(value) = given("lamp") {
+            let lamp = whole_number_in_range(value, "lamp", 1, LAMPS)?;
+            if let Some(source) = given("source") {
+                self.map[lamp - 1] = whole_number_in_range(source, "source", 0, SOURCES)?;
             }
-            if let Some(c) = g("camera") {
-                self.cams[l - 1] = idx(c, "camera", 0, CAMERAS)? as u32;
+            if let Some(camera) = given("camera") {
+                self.cams[lamp - 1] = whole_number_in_range(camera, "camera", 0, CAMERAS)? as u32;
             }
         }
-        if let Some(v) = g("dest") {
-            let i = idx(v, "dest", 1, DESTS)? - 1;
-            let x = &mut self.dests[i];
-            if let Some(v) = g("name") {
-                x.name = v.as_str().ok_or("name: text")?.trim().to_uppercase();
+        if let Some(value) = given("dest") {
+            let index = whole_number_in_range(value, "dest", 1, DESTINATIONS)? - 1;
+            let destination = &mut self.destinations[index];
+            if let Some(value) = given("name") {
+                destination.name = value.as_str().ok_or("name: text")?.trim().to_uppercase();
             }
-            if let Some(v) = g("host") {
-                let h = v.as_str().ok_or("host: an address")?.trim().to_string();
-                if !h.is_empty() && h.parse::<std::net::IpAddr>().is_err() && !h.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-') {
+            if let Some(value) = given("host") {
+                let host = value.as_str().ok_or("host: an address")?.trim().to_string();
+                if !host.is_empty() && host.parse::<std::net::IpAddr>().is_err() && !host.chars().all(|camera| camera.is_ascii_alphanumeric() || camera == '.' || camera == '-') {
                     return Err("host: an IP address or a host name".into());
                 }
-                x.host = h;
+                destination.host = host;
             }
-            if let Some(v) = g("port") {
-                x.port = idx(v, "port", 1, 65535)? as u16;
+            if let Some(value) = given("port") {
+                destination.port = whole_number_in_range(value, "port", 1, 65535)? as u16;
             }
-            if let Some(v) = g("proto") {
-                x.tcp = match v.as_str().unwrap_or("") {
+            if let Some(value) = given("proto") {
+                destination.tcp = match value.as_str().unwrap_or("") {
                     "udp" => false,
                     "tcp" => true,
                     _ => return Err("proto: udp or tcp".into()),
                 };
             }
-            if let Some(v) = g("version") {
-                x.version = match v.as_str().unwrap_or("") {
+            if let Some(value) = given("version") {
+                destination.version = match value.as_str().unwrap_or("") {
                     "3.1" | "v3.1" => Version::V31,
                     "5" | "5.0" | "v5" => Version::V5,
                     _ => return Err("version: 3.1 or 5".into()),
                 };
             }
-            if let Some(v) = g("address") {
-                x.address = idx(v, "address", 0, 65534)? as u16;
+            if let Some(value) = given("address") {
+                destination.address = whole_number_in_range(value, "address", 0, 65534)? as u16;
             }
-            if let Some(v) = g("screen") {
-                x.screen = idx(v, "screen", 0, 65535)? as u16;
+            if let Some(value) = given("screen") {
+                destination.screen = whole_number_in_range(value, "screen", 0, 65535)? as u16;
             }
-            if let Some(v) = g("on") {
-                x.on = flag(v, "on")?;
+            if let Some(value) = given("on") {
+                destination.on = flag(value, "on")?;
             }
-            if x.on && x.host.is_empty() {
+            if destination.on && destination.host.is_empty() {
                 return Err("on: set the host first".into());
             }
-            if x.version == Version::V31 && x.address as usize + LAMPS - 1 > 126 {
+            if destination.version == Version::V31 && destination.address as usize + LAMPS - 1 > 126 {
                 return Err(format!("address: 0 … {} for TSL 3.1 (16 lamps)", 127 - LAMPS));
             }
         }
@@ -187,17 +187,17 @@ impl Master {
     }
 
     /// The colour of lamp `l` (0-based) from what is on air. Why: the one rule of the bucket (the file's header).
-    pub fn colour(&self, l: usize, program: &[usize], preview: &[usize]) -> Colour {
+    pub fn colour(&self, lamp: usize, program: &[usize], preview: &[usize]) -> Colour {
         let red = if self.mode == Mode::Reh { Colour::Amber } else { Colour::Red };
         if self.test {
             return red;
         }
-        let s = self.map[l];
-        if s == 0 {
+        let source = self.map[lamp];
+        if source == 0 {
             Colour::Off
-        } else if program.contains(&s) {
+        } else if program.contains(&source) {
             red
-        } else if preview.contains(&s) {
+        } else if preview.contains(&source) {
             Colour::Green
         } else {
             Colour::Off
@@ -207,94 +207,94 @@ impl Master {
     /// Every lamp, from what is on air and the source names. Why: the API, the tallies and TSL.
     pub fn lamps(&self, program: &[usize], preview: &[usize], names: &dyn Fn(usize) -> String) -> Vec<Lamp> {
         (0..LAMPS)
-            .map(|l| {
-                let s = self.map[l];
-                Lamp { source: s, name: if s == 0 { String::new() } else { names(s) }, colour: self.colour(l, program, preview) }
+            .map(|lamp| {
+                let source = self.map[lamp];
+                Lamp { source, name: if source == 0 { String::new() } else { names(source) }, colour: self.colour(lamp, program, preview) }
             })
             .collect()
     }
 }
 
-/// The settings as JSON (tally.json). Why: they stay after a restart.
-pub fn to_json(m: &Master) -> Value {
+/// The settings as JSON (JavaScript Object Notation) (tally.json). Why: they stay after a restart.
+pub fn to_json(master: &Master) -> Value {
     json!({
-        "mode": if m.mode == Mode::Reh { "reh" } else { "live" },
-        "map": m.map,
-        "dests": m.dests.iter().map(|d| json!({"name": d.name, "host": d.host, "port": d.port, "proto": if d.tcp { "tcp" } else { "udp" },
-            "version": if d.version == Version::V31 { "3.1" } else { "5" }, "address": d.address, "screen": d.screen, "on": d.on})).collect::<Vec<_>>(),
+        "mode": if master.mode == Mode::Reh { "reh" } else { "live" },
+        "map": master.map,
+        "dests": master.destinations.iter().map(|destination| json!({"name": destination.name, "host": destination.host, "port": destination.port, "proto": if destination.tcp { "tcp" } else { "udp" },
+            "version": if destination.version == Version::V31 { "3.1" } else { "5" }, "address": destination.address, "screen": destination.screen, "on": destination.on})).collect::<Vec<_>>(),
     })
 }
 
 /// Reads tally.json over the defaults; a bad part keeps its default. TEST is never saved on.
-pub fn from_json(v: &Value) -> Master {
-    let mut m = Master::default();
-    if v["mode"] == "reh" {
-        m.mode = Mode::Reh;
+pub fn from_json(saved: &Value) -> Master {
+    let mut master = Master::default();
+    if saved["mode"] == "reh" {
+        master.mode = Mode::Reh;
     }
-    for (x, j) in m.map.iter_mut().zip(v["map"].as_array().into_iter().flatten()) {
-        *x = j.as_u64().unwrap_or(0).min(SOURCES as u64) as usize;
+    for (slot, stored) in master.map.iter_mut().zip(saved["map"].as_array().into_iter().flatten()) {
+        *slot = stored.as_u64().unwrap_or(0).min(SOURCES as u64) as usize;
     }
-    for (i, j) in v["dests"].as_array().into_iter().flatten().enumerate().take(DESTS) {
-        if let Some(o) = j.as_object() {
-            let mut b = o.clone();
-            b.insert("dest".into(), json!(i + 1));
-            let mut t = m.clone();
-            if t.apply(&b).is_ok() {
-                m = t;
+    for (index, stored) in saved["dests"].as_array().into_iter().flatten().enumerate().take(DESTINATIONS) {
+        if let Some(object) = stored.as_object() {
+            let mut request = object.clone();
+            request.insert("dest".into(), json!(index + 1));
+            let mut trial = master.clone();
+            if trial.apply(&request).is_ok() {
+                master = trial;
             }
         }
     }
-    m
+    master
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn b(v: Value) -> Map<String, Value> {
-        v.as_object().unwrap().clone()
+    fn object_of(value: Value) -> Map<String, Value> {
+        value.as_object().unwrap().clone()
     }
 
     /// LIVE: programme red, preset green; REH: programme amber; TEST: all lit.
     #[test]
     fn colours_by_mode() {
-        let mut m = Master::default();
-        assert_eq!(m.colour(0, &[1], &[2]), Colour::Red);
-        assert_eq!(m.colour(1, &[1], &[2]), Colour::Green);
-        assert_eq!(m.colour(2, &[1], &[2]), Colour::Off);
-        m.apply(&b(json!({"mode": "reh"}))).unwrap();
-        assert_eq!(m.colour(0, &[1], &[2]), Colour::Amber);
-        m.apply(&b(json!({"test": true}))).unwrap();
-        assert_eq!(m.colour(5, &[], &[]), Colour::Amber);
+        let mut master = Master::default();
+        assert_eq!(master.colour(0, &[1], &[2]), Colour::Red);
+        assert_eq!(master.colour(1, &[1], &[2]), Colour::Green);
+        assert_eq!(master.colour(2, &[1], &[2]), Colour::Off);
+        master.apply(&object_of(json!({"mode": "reh"}))).unwrap();
+        assert_eq!(master.colour(0, &[1], &[2]), Colour::Amber);
+        master.apply(&object_of(json!({"test": true}))).unwrap();
+        assert_eq!(master.colour(5, &[], &[]), Colour::Amber);
     }
 
     /// The map: lamp 3 ← source 20; 0 is dark.
     #[test]
     fn map_lamps() {
-        let mut m = Master::default();
-        m.apply(&b(json!({"lamp": 3, "source": 20}))).unwrap();
-        m.apply(&b(json!({"lamp": 4, "source": 0}))).unwrap();
-        let l = m.lamps(&[20], &[4], &|n| format!("SRC {n}"));
-        assert_eq!(l[2], Lamp { source: 20, name: "SRC 20".into(), colour: Colour::Red });
-        assert_eq!(l[3].colour, Colour::Off);
-        assert!(m.apply(&b(json!({"lamp": 17, "source": 1}))).is_err());
-        m.apply(&b(json!({"lamp": 3, "camera": 2}))).unwrap();
-        assert_eq!(m.cams[2], 2);
-        assert!(m.apply(&b(json!({"lamp": 3, "camera": 65}))).is_err());
-        assert_eq!(from_json(&to_json(&m)).cams, [0; LAMPS], "the camera map is the STATEBASE's, not tally.json's");
+        let mut master = Master::default();
+        master.apply(&object_of(json!({"lamp": 3, "source": 20}))).unwrap();
+        master.apply(&object_of(json!({"lamp": 4, "source": 0}))).unwrap();
+        let lamps = master.lamps(&[20], &[4], &|source| format!("SRC {source}"));
+        assert_eq!(lamps[2], Lamp { source: 20, name: "SRC 20".into(), colour: Colour::Red });
+        assert_eq!(lamps[3].colour, Colour::Off);
+        assert!(master.apply(&object_of(json!({"lamp": 17, "source": 1}))).is_err());
+        master.apply(&object_of(json!({"lamp": 3, "camera": 2}))).unwrap();
+        assert_eq!(master.cams[2], 2);
+        assert!(master.apply(&object_of(json!({"lamp": 3, "camera": 65}))).is_err());
+        assert_eq!(from_json(&to_json(&master)).cams, [0; LAMPS], "the camera map is the STATEBASE's, not tally.json's");
     }
 
     /// A destination checks its host before ON, and the v3.1 address range for 16 lamps.
     #[test]
-    fn dest_checks() {
-        let mut m = Master::default();
-        assert!(m.apply(&b(json!({"dest": 1, "on": true}))).is_err());
-        m.apply(&b(json!({"dest": 1, "host": "10.0.0.7", "port": 4000, "version": "3.1", "proto": "udp", "on": true}))).unwrap();
-        assert!(m.apply(&b(json!({"dest": 1, "address": 112}))).is_err());
-        m.apply(&b(json!({"dest": 1, "address": 111}))).unwrap();
-        assert!(m.apply(&b(json!({"dest": 2, "host": "bad host!"}))).is_err());
-        let back = from_json(&to_json(&m));
-        assert_eq!(back.dests[0], m.dests[0]);
-        assert_eq!(back.map, m.map);
+    fn destination_checks() {
+        let mut master = Master::default();
+        assert!(master.apply(&object_of(json!({"dest": 1, "on": true}))).is_err());
+        master.apply(&object_of(json!({"dest": 1, "host": "10.0.0.7", "port": 4000, "version": "3.1", "proto": "udp", "on": true}))).unwrap();
+        assert!(master.apply(&object_of(json!({"dest": 1, "address": 112}))).is_err());
+        master.apply(&object_of(json!({"dest": 1, "address": 111}))).unwrap();
+        assert!(master.apply(&object_of(json!({"dest": 2, "host": "bad host!"}))).is_err());
+        let back = from_json(&to_json(&master));
+        assert_eq!(back.destinations[0], master.destinations[0]);
+        assert_eq!(back.map, master.map);
     }
 }

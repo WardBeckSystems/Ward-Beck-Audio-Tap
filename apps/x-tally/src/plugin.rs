@@ -3,7 +3,7 @@
 //!
 //! Why a separate file: the connection to the host is one job. The host calls `plug`.
 
-use crate::{CAMERAS, DESTS, LAMPS, SOURCES};
+use crate::{CAMERAS, DESTINATIONS, LAMPS, SOURCES};
 use wbs_plugin::params::Param;
 use wbs_plugin::reply::loads_obj;
 use wbs_plugin::{json_reply, Plugin, RouteResult};
@@ -26,7 +26,7 @@ impl Plugin for TallyPlugin {
         (path == "/api/tally").then(|| Ok(json_reply(&crate::status())))
     }
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
-        (path == "/api/tally").then(|| loads_obj(body).and_then(|d| crate::post(&d)).map(|v| json_reply(&v)))
+        (path == "/api/tally").then(|| loads_obj(body).and_then(|request| crate::post(&request)).map(|reply| json_reply(&reply)))
     }
 }
 
@@ -36,50 +36,50 @@ pub fn plug() {
     wbs_plugin::params::declare(params());
 }
 
-const M: &str = "xtally";
+const MODULE: &str = "xtally";
 const API: &str = "/api/tally";
 
-/// Every control of the bucket as a parameter (IS-12, IS-07, LOGIC, the API card). Why: #185.
+/// Every control of the bucket as a parameter (IS-12, IS-07, LOGIC, the API (Application Programming Interface) card). Why: #185.
 pub fn params() -> Vec<Param> {
-    let mut v = vec![
-        Param::options(M, "tally/mode", "TALLY · MODE", &["live", "reh"]).read(API, "/mode").write(API, r#"{"mode": $v}"#).on_air(),
-        Param::boolean(M, "tally/test", "TALLY · TEST ALL").read(API, "/test").write(API, r#"{"test": $v}"#).on_air(),
+    let mut parameters = vec![
+        Param::options(MODULE, "tally/mode", "TALLY · MODE", &["live", "reh"]).read(API, "/mode").write(API, r#"{"mode": $v}"#).on_air(),
+        Param::boolean(MODULE, "tally/test", "TALLY · TEST ALL").read(API, "/test").write(API, r#"{"test": $v}"#).on_air(),
     ];
-    for l in 1..=LAMPS {
-        v.push(Param::number(M, format!("tally/lamp/{l}/source"), format!("TALLY · LAMP {l} · SOURCE"), 0.0, SOURCES as f64, "", 1.0)
-            .read(API, format!("/map/{}", l - 1)).write(API, format!(r#"{{"lamp": {l}, "source": $v}}"#)));
-        v.push(Param::number(M, format!("tally/lamp/{l}/camera"), format!("TALLY · LAMP {l} · PTZ CAMERA"), 0.0, CAMERAS as f64, "", 1.0)
-            .read(API, format!("/cams/{}", l - 1)).write(API, format!(r#"{{"lamp": {l}, "camera": $v}}"#)));
+    for lamp in 1..=LAMPS {
+        parameters.push(Param::number(MODULE, format!("tally/lamp/{lamp}/source"), format!("TALLY · LAMP {lamp} · SOURCE"), 0.0, SOURCES as f64, "", 1.0)
+            .read(API, format!("/map/{}", lamp - 1)).write(API, format!(r#"{{"lamp": {lamp}, "source": $v}}"#)));
+        parameters.push(Param::number(MODULE, format!("tally/lamp/{lamp}/camera"), format!("TALLY · LAMP {lamp} · PTZ CAMERA"), 0.0, CAMERAS as f64, "", 1.0)
+            .read(API, format!("/cams/{}", lamp - 1)).write(API, format!(r#"{{"lamp": {lamp}, "camera": $v}}"#)));
     }
-    for d in 1..=DESTS {
-        let i = d - 1;
-        let p = |s: &str| format!("tally/tsl/{d}/{s}");
-        let l = |s: &str| format!("TSL OUT {d} · {s}");
-        v.push(Param::boolean(M, p("on"), l("ON")).read(API, format!("/dests/{i}/on")).write(API, format!(r#"{{"dest": {d}, "on": $v}}"#)));
-        v.push(Param::options(M, p("version"), l("VERSION"), &["3.1", "5"]).read(API, format!("/dests/{i}/version")).write(API, format!(r#"{{"dest": {d}, "version": $v}}"#)));
-        v.push(Param::options(M, p("proto"), l("PROTOCOL"), &["udp", "tcp"]).read(API, format!("/dests/{i}/proto")).write(API, format!(r#"{{"dest": {d}, "proto": $v}}"#)));
-        v.push(Param::number(M, p("address"), l("ADDRESS"), 0.0, 65534.0, "", 1.0).read(API, format!("/dests/{i}/address")).write(API, format!(r#"{{"dest": {d}, "address": $v}}"#)));
-        v.push(Param::number(M, p("port"), l("PORT"), 1.0, 65535.0, "", 1.0).read(API, format!("/dests/{i}/port")).write(API, format!(r#"{{"dest": {d}, "port": $v}}"#)));
-        v.push(Param::text(M, p("host"), l("HOST")).read(API, format!("/dests/{i}/host")).write(API, format!(r#"{{"dest": {d}, "host": $v}}"#)));
-        v.push(Param::boolean(M, p("ok"), l("SENDING")).read(API, format!("/dests/{i}/ok")));
+    for destination in 1..=DESTINATIONS {
+        let index = destination - 1;
+        let parameter_path = |suffix: &str| format!("tally/tsl/{destination}/{suffix}");
+        let label = |suffix: &str| format!("TSL OUT {destination} · {suffix}");
+        parameters.push(Param::boolean(MODULE, parameter_path("on"), label("ON")).read(API, format!("/dests/{index}/on")).write(API, format!(r#"{{"dest": {destination}, "on": $v}}"#)));
+        parameters.push(Param::options(MODULE, parameter_path("version"), label("VERSION"), &["3.1", "5"]).read(API, format!("/dests/{index}/version")).write(API, format!(r#"{{"dest": {destination}, "version": $v}}"#)));
+        parameters.push(Param::options(MODULE, parameter_path("proto"), label("PROTOCOL"), &["udp", "tcp"]).read(API, format!("/dests/{index}/proto")).write(API, format!(r#"{{"dest": {destination}, "proto": $v}}"#)));
+        parameters.push(Param::number(MODULE, parameter_path("address"), label("ADDRESS"), 0.0, 65534.0, "", 1.0).read(API, format!("/dests/{index}/address")).write(API, format!(r#"{{"dest": {destination}, "address": $v}}"#)));
+        parameters.push(Param::number(MODULE, parameter_path("port"), label("PORT"), 1.0, 65535.0, "", 1.0).read(API, format!("/dests/{index}/port")).write(API, format!(r#"{{"dest": {destination}, "port": $v}}"#)));
+        parameters.push(Param::text(MODULE, parameter_path("host"), label("HOST")).read(API, format!("/dests/{index}/host")).write(API, format!(r#"{{"dest": {destination}, "host": $v}}"#)));
+        parameters.push(Param::boolean(MODULE, parameter_path("ok"), label("SENDING")).read(API, format!("/dests/{index}/ok")));
     }
-    v
+    parameters
 }
 
 #[cfg(test)]
 mod tests {
-    /// Every parameter reads a value in GET, every write is JSON, every path once.
+    /// Every parameter reads a value in GET, every write is JSON (JavaScript Object Notation), every path once.
     #[test]
     fn parameters_read_and_write() {
-        let st = crate::status();
+        let status = crate::status();
         let mut seen = std::collections::HashSet::new();
-        for p in super::params() {
-            assert!(seen.insert(p.path.clone()), "{} twice", p.path);
-            if let Some((_, ptr)) = &p.get {
-                assert!(st.pointer(ptr).is_some(), "{} reads nothing at {ptr}", p.path);
+        for parameter in super::params() {
+            assert!(seen.insert(parameter.path.clone()), "{} twice", parameter.path);
+            if let Some((_, pointer)) = &parameter.get {
+                assert!(status.pointer(pointer).is_some(), "{} reads nothing at {pointer}", parameter.path);
             }
-            if let Some((_, b)) = &p.set {
-                assert!(serde_json::from_str::<serde_json::Value>(&b.replace("$v", "1")).is_ok(), "{}", p.path);
+            if let Some((_, body)) = &parameter.set {
+                assert!(serde_json::from_str::<serde_json::Value>(&body.replace("$v", "1")).is_ok(), "{}", parameter.path);
             }
         }
     }
