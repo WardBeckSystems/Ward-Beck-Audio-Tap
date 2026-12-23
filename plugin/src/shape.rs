@@ -34,7 +34,7 @@ pub enum Domain {
     Turrets,
     Panels,
     Timing,
-    Capture,
+    Recording,
     Playout,
     Moip,
     Mxl,
@@ -95,7 +95,7 @@ impl Domain {
             Turrets => "TURRETS",
             Panels => "PANELS",
             Timing => "TIMING",
-            Capture => "CAPTURE",
+            Recording => "RECORDING",
             Playout => "PLAYOUT",
             Moip => "MOIP",
             Mxl => "MXL",
@@ -131,7 +131,7 @@ impl Domain {
             Turrets => (5, Half, "#7bc043"),
             Panels => (4, Diamond, "#8d9095"),
             Timing => (12, Bar, "#d62c2c"),
-            Capture => (3, Wedge, "#b5472b"),
+            Recording => (3, Wedge, "#b5472b"),
             Playout => (5, Wedge, "#e07a1f"),
             Moip => (8, Dot, "#2f7fd0"),
             Mxl => (8, Quarter, "#1f5fa8"),
@@ -231,7 +231,7 @@ mod tests {
 
     const ALL: [Domain; 24] = {
         use Domain::*;
-        [Inputs, Outputs, Console, Summing, Placement, Processing, Mixers, Effects, Monitoring, Intercom, Turrets, Panels, Timing, Capture, Playout, Moip, Mxl, Nmos, Control, Tones, Analyzers, Logic, Scte, Remote]
+        [Inputs, Outputs, Console, Summing, Placement, Processing, Mixers, Effects, Monitoring, Intercom, Turrets, Panels, Timing, Recording, Playout, Moip, Mxl, Nmos, Control, Tones, Analyzers, Logic, Scte, Remote]
     };
 
     #[test]
