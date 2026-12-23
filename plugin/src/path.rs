@@ -211,7 +211,7 @@ pub fn link(from: &str, to: &str, what: impl Into<String>) -> Result<Link, Strin
     if from_node == to_node {
         return Err(format!("{from} -> {to}: a link into itself (feedback)"));
     }
-    if upstream(&from_node).iter().any(|node| *node == to_node) {
+    if upstream(&from_node).contains(&to_node) {
         return Err(format!("{from} -> {to}: {to} already feeds {from} (a loop: feedback)"));
     }
     let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

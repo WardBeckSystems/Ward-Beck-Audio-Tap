@@ -268,7 +268,7 @@ pub(crate) fn sender(specification: Specification, group: Ipv4Addr, counters: Co
                             payload_type: PAYLOAD_TYPE,
                             ssrc,
                             sequence: sequence_number,
-                            timestamp: timestamp,
+                            timestamp,
                             rtp_stream: stream,
                         };
                         match services::ipmxl().transmit(&parameters) {

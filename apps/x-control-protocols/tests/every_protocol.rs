@@ -10,7 +10,6 @@
 //! One test function: the plugin registry, the parameter registry and the tally store of NMOS (Networked Media Open
 //! Specifications) IS-07 are one per process, so the steps must not run side by side.
 
-use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 use wbs_ember::tree::Source;
@@ -215,7 +214,7 @@ fn every_video_plugin_publishes_every_control_on_every_protocol() {
             check("ST2138", st2138_ok, "no ST 2138 param");
 
             // RPC: GetX for a read, SetX for a write (FireX for an action), and the name is the parameter's alone.
-            let verbs: BTreeSet<&str> = rpc_methods.iter().filter(|method| method["path"] == Value::from(path.as_str())).filter_map(|method| method["verb"].as_str()).collect();
+            let verbs: BTreeSet<&str> = rpc_methods.iter().filter(|method| method["path"] == path.as_str()).filter_map(|method| method["verb"].as_str()).collect();
             let rpc_ok = if action { verbs.contains("Fire") } else { verbs.contains("Get") && (parameter.set.is_none() || verbs.contains("Set")) };
             let unique = rpc_names.get(&wbs_rpc::methods::camel(path)).is_none_or(|paths| paths.len() == 1);
             check("RPC", rpc_ok && unique, if unique { "no RPC Get / Set / Fire" } else { "its RPC name is another parameter's too" });

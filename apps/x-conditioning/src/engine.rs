@@ -179,7 +179,7 @@ impl Engine {
                 Unit::FrameRateConverter => continue,
             };
             let url = crate::http::join(&self.settings.links.cc, &format!("/api/v1/channels/{channel}/controls"));
-            requests.push(Request { unit: unit, method: "PATCH", url, body: self.cc_body(unit) });
+            requests.push(Request { unit, method: "PATCH", url, body: self.cc_body(unit) });
         }
         let keys = std::mem::take(&mut self.frame_rate_converter_keys);
         if !keys.is_empty() {

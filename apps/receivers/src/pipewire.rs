@@ -275,7 +275,7 @@ mod link_tests {
     #[test]
     fn a_point_is_a_link_from_its_node() {
         let arguments = vec!["--device=wbs_test_point_sink.monitor".to_string(), "--raw".to_string()];
-        let held_link = point_link(&arguments, "wbs-test-point-rx", "test").ok().expect("a link");
+        let held_link = point_link(&arguments, "wbs-test-point-rx", "test").expect("a link");
         assert!(wbs_plugin::path::links().iter().any(|link| link.from == "pw:wbs_test_point_sink" && link.to == "wbs-test-point-rx"));
         drop(held_link);
         assert!(!wbs_plugin::path::links().iter().any(|link| link.to == "wbs-test-point-rx"));
