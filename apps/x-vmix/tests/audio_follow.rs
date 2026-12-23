@@ -107,7 +107,7 @@ fn announcers_cut_their_cameras_on_the_mixer_and_a_ptz_preset_reaches_the_simula
     let got = received(&mixer);
     let paths: Vec<&str> = got.iter().map(|(path, _)| path.as_str()).collect();
     assert_eq!(paths, ["/api/v1/mixer/preview", "/api/v1/mixer/cut"]);
-    assert_eq!(got[0].1["input_id"], "in-1");
+    assert_eq!(got[0].1["input_id"], "cam-1");
     assert_eq!(wbs_x_vmix::status()["pgm"], 1);
     assert_eq!(wbs_tally::value("vmix/src/1/program"), Some(json!(true)), "the camera's tally follows (TALLY reads it)");
     assert_eq!(wbs_tally::value("vmix/gpi/1/program"), Some(json!(true)));

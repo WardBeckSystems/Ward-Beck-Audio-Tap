@@ -119,7 +119,7 @@ mod tests {
             assert_eq!(send(&link, r).unwrap(), json!({"ok": true}));
         }
         let got: Vec<Got> = rx.iter().take(3).collect();
-        assert_eq!(got[0], ("POST".into(), "/api/v1/mixer/preview".into(), "Bearer t0k".into(), json!({"input_id": "in-4", "panel_id": "me-1"})));
+        assert_eq!(got[0], ("POST".into(), "/api/v1/mixer/preview".into(), "Bearer t0k".into(), json!({"input_id": "cam-4", "panel_id": "me-1"})));
         assert_eq!(got[1], ("POST".into(), "/api/v1/mixer/cut".into(), "Bearer t0k".into(), json!({"panel_id": "me-1"})));
         assert_eq!(got[2], ("PATCH".into(), "/api/v1/keyers/me-1-key-2".into(), "Bearer t0k".into(), json!({"enabled": true})));
     }
@@ -136,7 +136,7 @@ mod tests {
     /// GET /console through the mock, then the readback takes it.
     #[test]
     fn console_readback_through_the_mock() {
-        let (base, rx) = mock(1, json!({"panels": [{"id": "me-1", "program_input_id": "in-12"}]}), 200);
+        let (base, rx) = mock(1, json!({"panels": [{"id": "me-1", "program_input_id": "cam-12"}]}), 200);
         let link = Link { base, ..Default::default() };
         let c = get(&link, "/console").unwrap();
         let mut m = crate::engine::Vmix::default();

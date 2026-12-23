@@ -5,6 +5,20 @@ VISION MIXER (MXL VIDEO ▸ VISION MIXER BUCKET, X730-X737): PGM/PST buses, M/E 
 The crate `wbs-x-vmix` is a plugin of the Ward-Beck Audio Tap (MXL VIDEO). Its face is in the XTM; its engine, routes and
 parameters are here (`src/plugin.rs` declares the parameters).
 
+## FlowXer: what the keys send
+
+- **Inputs**: FlowXer names its live inputs `cam-<n>` and its clip players `clip-<n>`. Sources 1-24 start as `cam-1` …
+  `cam-24`, STILL 1-2 as `clip-1`, `clip-2` and CLIP 1-2 as `clip-3`, `clip-4` (FlowXer has no still input: a still is a
+  library item that a clip player holds), so start FlowXer with `FLOWXER_CLIP_PLAYERS=4`. FlowXer takes at most 23 live
+  inputs and clip players together; a key for an input it does not have shows its refusal. Each source's identifier can
+  be changed (`{"source": n, "id": …}`).
+- **T-bar**: each move names the end it began at (`from`), and AUTO turns the lever to the other end, as FlowXer does.
+- **DSK TIE**: FlowXer ties upstream keyers only. A tied DSK is run by the Tap: cut with CUT, faded over RATE with
+  AUTO, cut when the T-bar arrives.
+- **Test against a running FlowXer**: `FLOWXER_TEST_URL=http://host:port/api/v1 cargo test -p wbs-x-vmix --test
+  flowxer_live` presses the keys and reads each result back (never against a mixer that is on air).
+  `tests/flowxer_live.rs` says how to run FlowXer's control plane without a GPU (Graphics Processing Unit).
+
 ## AUDIO FOLLOW (X737): the announcers cut their own cameras
 
 XTM.WBSps.ca#225 and #226. Each of the eight M7886 Announcer Turrets of COMS has an audio detector that drives a
@@ -42,7 +56,7 @@ Module (device name): `vmix`.
 | `vmix/lever` | M/E · T-BAR | number 0 … 1, step 0.01 | yes | yes (on air) | `GetVmixLever`, `SetVmixLever` |
 | `vmix/trans` | M/E · TRANSITION | enum: mix, wipe, sting | yes | yes | `GetVmixTrans`, `SetVmixTrans` |
 | `vmix/rate` | M/E · RATE | number 1 … 999 frames, step 1 | yes | yes | `GetVmixRate`, `SetVmixRate` |
-| `vmix/pattern` | M/E · WIPE PATTERN | number 1 … 201 SMPTE, step 1 | yes | yes | `GetVmixPattern`, `SetVmixPattern` |
+| `vmix/pattern` | M/E · WIPE PATTERN | number 1 … 204 SMPTE, step 1 | yes | yes | `GetVmixPattern`, `SetVmixPattern` |
 | `vmix/reverse` | M/E · REVERSE | bool | yes | yes | `GetVmixReverse`, `SetVmixReverse` |
 | `vmix/flip_flop` | M/E · FLIP FLOP | bool | yes | yes | `GetVmixFlipFlop`, `SetVmixFlipFlop` |
 | `vmix/bkgd` | M/E · NEXT BKGD | bool | yes | yes | `GetVmixBkgd`, `SetVmixBkgd` |

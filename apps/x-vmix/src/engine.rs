@@ -34,13 +34,15 @@ pub const SCENE_BASE: u32 = 20;
 /// The longest macro (steps). Why: a forgotten REC must not grow without end.
 pub const MACRO_STEPS: usize = 500;
 
-/// The SMPTE wipe codes on the PATTERN ring, with their names. Why: FlowXer's wipe takes one of the 23 SMPTE codes
-/// (its README); the face shows the name, the request sends the code.
+/// The SMPTE wipe codes on the PATTERN ring, with their names. Why: FlowXer's wipe takes one of these 23 SMPTE codes
+/// and refuses any other (its `WIPE_CODES`); the face shows the name, the request sends the code. SMPTE (Society of Motion
+/// Picture and Television Engineers).
 pub const PATTERNS: [(u16, &str); 23] = [
     (1, "BAR L-R"), (2, "BAR T-B"), (3, "CORNER TL"), (4, "CORNER TR"), (5, "CORNER BR"), (6, "CORNER BL"),
-    (7, "4 CORNER"), (8, "4 BOX"), (21, "BARN V"), (22, "BARN H"), (23, "BOX T"), (24, "BOX R"), (25, "BOX B"),
-    (26, "BOX L"), (41, "DIAG TL"), (42, "DIAG TR"), (43, "BOWTIE V"), (44, "BOWTIE H"), (45, "DIAG BARN"),
-    (46, "DIAG BARN2"), (101, "IRIS BOX"), (102, "IRIS DMND"), (201, "CLOCK"),
+    (21, "BARN V"), (22, "BARN H"), (23, "BOX T"), (24, "BOX R"), (25, "BOX B"), (26, "BOX L"),
+    (41, "DIAG TL"), (42, "DIAG TR"), (45, "DIAG BARN"), (46, "DIAG BARN2"),
+    (101, "IRIS BOX"), (102, "IRIS DMND"), (119, "CIRCLE"),
+    (201, "CLOCK 12"), (202, "CLOCK 3"), (203, "CLOCK 6"), (204, "CLOCK 9"),
 ];
 
 /// The transition of the M/E. Why: the MIX / WIPE / STING keys; FlowXer's own three kinds.
@@ -80,6 +82,13 @@ impl Kind {
 
 /// The type of a keyer (FlowXer `mode`). Why: the MODE keys of each keyer.
 pub const KEY_MODES: [&str; 3] = ["linear", "luma", "pip"];
+
+/// The FlowXer input identifier a source starts with. Why: FlowXer names its live inputs `cam-<n>` and its clip players
+/// `clip-<n>`; it has no still inputs (a still is a library item that a clip player holds), so STILL 1-2 are its players
+/// 1-2 and CLIP 1-2 its players 3-4 (set `FLOWXER_CLIP_PLAYERS=4`).
+pub fn default_identifier(number: usize) -> String {
+    if number <= LIVE { format!("cam-{number}") } else { format!("clip-{}", number - LIVE) }
+}
 
 /// One source on the buses. Why: its key, its yellow name and the FlowXer input it selects.
 #[derive(Clone, Debug, PartialEq)]
@@ -227,12 +236,12 @@ impl Default for Vmix {
     fn default() -> Vmix {
         let sources = (1..=SOURCES)
             .map(|n| {
-                let (id, name) = match n {
-                    n if n <= LIVE => (format!("in-{n}"), format!("CAM {n}")),
-                    n if n <= LIVE + 2 => (format!("still-{}", n - LIVE), format!("STILL {}", n - LIVE)),
-                    n => (format!("clip-{}", n - LIVE - 2), format!("CLIP {}", n - LIVE - 2)),
+                let name = match n {
+                    number if number <= LIVE => format!("CAM {number}"),
+                    number if number <= LIVE + 2 => format!("STILL {}", number - LIVE),
+                    number => format!("CLIP {}", number - LIVE - 2),
                 };
-                Source { id, name, sender: String::new() }
+                Source { id: default_identifier(n), name, sender: String::new() }
             })
             .collect();
         Vmix {
@@ -310,11 +319,29 @@ impl Vmix {
     pub fn dsk_id(&self, d: usize) -> String {
         if self.panel == "me-1" { format!("dsk-{d}") } else { format!("{}-dsk-{d}", self.panel) }
     }
-    /// The ids of everything tied to the next transition. Why: FlowXer's `ties`.
+    /// The identifiers of the keyers tied to the next transition. Why: FlowXer's `ties`, which take the upstream
+    /// keyers only (a tied DSK is run by `tied_downstream`).
     fn ties(&self) -> Vec<String> {
-        let k = (1..=KEYERS).filter(|k| self.keyers[k - 1].tie).map(|k| self.key_id(k));
-        let d = (1..=DSKS).filter(|d| self.dsks[d - 1].tie).map(|d| self.dsk_id(d));
-        k.chain(d).collect()
+        (1..=KEYERS).filter(|number| self.keyers[number - 1].tie).map(|number| self.key_id(number)).collect()
+    }
+    /// True when the mixer itself has something to move: the background or a tied upstream keyer. Why: with BKGD off
+    /// and only a DSK tied, CUT, AUTO and the T-bar move the DSK alone.
+    fn moves(&self) -> bool {
+        self.trans.bkgd || !self.ties().is_empty()
+    }
+    /// The requests that run each tied DSK with a transition that just completed (its `on` is already turned):
+    /// `frames` fades it over that many frames, None cuts it. Why: FlowXer cannot tie a DSK to a transition.
+    fn tied_downstream(&self, frames: Option<u32>) -> Vec<Req> {
+        (1..=DSKS)
+            .filter(|number| self.dsks[number - 1].tie)
+            .map(|number| {
+                let identifier = self.dsk_id(number);
+                match frames {
+                    Some(frames) => Req::fx("POST", format!("/keyers/{identifier}/auto"), json!({"duration_ms": self.ms(frames)})),
+                    None => Req::fx("PATCH", format!("/keyers/{identifier}"), json!({"enabled": self.dsks[number - 1].on})),
+                }
+            })
+            .collect()
     }
     /// The PATCH of the transition with all its settings. Why: each transition key sends the whole set, so FlowXer
     /// and the face never disagree on one field.
@@ -326,13 +353,21 @@ impl Vmix {
             json!({
                 "type": t.kind.flowxer(), "rate_frames": t.rate,
                 "wipe": {"pattern": t.pattern, "reverse": t.reverse, "alternate": t.flip_flop},
-                "ties": self.ties(), "background": t.bkgd,
+                // FlowXer refuses BKGD off without a tied keyer: then no transition is sent to it at all (`moves`)
+                "ties": self.ties(), "background": t.bkgd || self.ties().is_empty(),
             }),
         )
     }
     /// A rate in frames as ms at the mixer's frame rate. Why: the keyers take `rate_ms` / `duration_ms`.
     fn ms(&self, frames: u32) -> u64 {
         (frames as u64 * 1000).div_ceil(self.fps.max(1) as u64)
+    }
+
+    /// The T-bar now rests at the other end. Why: FlowXer moves its lever there when a transition ends (its
+    /// `tbar_end`), so the next move must start from that end.
+    fn turn_the_lever(&mut self) {
+        self.trans.from_top = !self.trans.from_top;
+        self.trans.lever = if self.trans.from_top { 0.0 } else { 1.0 };
     }
 
     /// The transition finished: programme and preset swap (when the background went), tied keys toggle, ties clear
@@ -494,20 +529,36 @@ impl Vmix {
         }
         // CUT / AUTO / T-bar after the settings, so that one body may set and run
         if g("cut").is_some_and(|v| flag(v, "cut").unwrap_or(false)) && g("dsk").is_none() {
-            out.push(Req::fx("POST", "/mixer/cut", json!({"panel_id": self.panel})));
+            if self.moves() {
+                out.push(Req::fx("POST", "/mixer/cut", json!({"panel_id": self.panel})));
+            }
             self.complete();
+            out.extend(self.tied_downstream(None));
+            // a cut that ends a transition held part way turns the lever too
+            if self.trans.lever > 0.0 && self.trans.lever < 1.0 {
+                self.turn_the_lever();
+            }
         }
         if g("auto").is_some_and(|v| flag(v, "auto").unwrap_or(false)) && g("dsk").is_none() && g("key").is_none() {
-            out.push(Req::fx("POST", "/mixer/auto", json!({"panel_id": self.panel, "frames": self.trans.rate})));
+            if self.moves() {
+                out.push(Req::fx("POST", "/mixer/auto", json!({"panel_id": self.panel, "frames": self.trans.rate})));
+            }
             self.complete();
+            out.extend(self.tied_downstream(Some(self.trans.rate)));
+            self.turn_the_lever();
         }
         if let Some(v) = g("lever") {
             let lever = unit(v, "lever")?;
             self.trans.lever = lever;
-            out.push(Req::fx("POST", "/mixer/position", json!({"panel_id": self.panel, "lever": lever})));
+            // `from`: the end the move began at; without it FlowXer waits for a hardware lever to come back to that end
+            let from = if self.trans.from_top { "top" } else { "bottom" };
+            if self.moves() {
+                out.push(Req::fx("POST", "/mixer/position", json!({"panel_id": self.panel, "lever": lever, "from": from})));
+            }
             let done = if self.trans.from_top { lever >= 1.0 } else { lever <= 0.0 };
             if done {
                 self.complete();
+                out.extend(self.tied_downstream(None));
                 self.trans.from_top = !self.trans.from_top;
             }
         }
@@ -711,8 +762,8 @@ mod tests {
     #[test]
     fn buses_select() {
         let mut m = Vmix::default();
-        assert_eq!(m.apply(&body(json!({"pgm": 3}))).unwrap(), [fx("POST", "/mixer/take", json!({"input_id": "in-3", "panel_id": "me-1", "transition": "cut"}))]);
-        assert_eq!(m.apply(&body(json!({"pvw": 26}))).unwrap(), [fx("POST", "/mixer/preview", json!({"input_id": "still-2", "panel_id": "me-1"}))]);
+        assert_eq!(m.apply(&body(json!({"pgm": 3}))).unwrap(), [fx("POST", "/mixer/take", json!({"input_id": "cam-3", "panel_id": "me-1", "transition": "cut"}))]);
+        assert_eq!(m.apply(&body(json!({"pvw": 26}))).unwrap(), [fx("POST", "/mixer/preview", json!({"input_id": "clip-2", "panel_id": "me-1"}))]);
         assert_eq!((m.pgm, m.pvw), (3, 26));
         assert!(m.apply(&body(json!({"pgm": 29}))).is_err());
         assert_eq!(m.pgm, 3, "an error changes nothing");
@@ -749,12 +800,32 @@ mod tests {
     #[test]
     fn tbar_completes_at_the_end() {
         let mut m = Vmix::default();
-        assert_eq!(m.apply(&body(json!({"lever": 0.5}))).unwrap(), [fx("POST", "/mixer/position", json!({"panel_id": "me-1", "lever": 0.5}))]);
+        assert_eq!(m.apply(&body(json!({"lever": 0.5}))).unwrap(), [fx("POST", "/mixer/position", json!({"panel_id": "me-1", "lever": 0.5, "from": "top"}))]);
         assert_eq!(m.program(), vec![1, 2], "both on air part way");
         m.apply(&body(json!({"lever": 1.0}))).unwrap();
         assert_eq!((m.pgm, m.pvw, m.trans.from_top), (2, 1, false));
-        m.apply(&body(json!({"lever": 0.0}))).unwrap();
+        let r = m.apply(&body(json!({"lever": 0.0}))).unwrap();
+        assert_eq!(r[0].body["from"], "bottom");
         assert_eq!((m.pgm, m.pvw, m.trans.from_top), (1, 2, true));
+        // AUTO turns the lever as FlowXer does
+        m.apply(&body(json!({"auto": true}))).unwrap();
+        assert_eq!((m.trans.from_top, m.trans.lever), (false, 1.0));
+    }
+
+    /// FlowXer ties upstream keyers only: a tied DSK stays out of `ties` and is run beside the transition.
+    #[test]
+    fn tied_downstream_keyer_runs_with_the_transition() {
+        let mut m = Vmix::default();
+        let r = m.apply(&body(json!({"dsk": 1, "tie": true}))).unwrap();
+        assert_eq!(r[0].body["ties"], json!([]));
+        let r = m.apply(&body(json!({"cut": true}))).unwrap();
+        assert_eq!(r, [fx("POST", "/mixer/cut", json!({"panel_id": "me-1"})), fx("PATCH", "/keyers/dsk-1", json!({"enabled": true}))]);
+        let r = m.apply(&body(json!({"auto": true}))).unwrap();
+        assert_eq!(r[1], fx("POST", "/keyers/dsk-1/auto", json!({"duration_ms": 500})));
+        assert!(!m.dsks[0].on);
+        m.apply(&body(json!({"bkgd": false}))).unwrap();
+        let r = m.apply(&body(json!({"cut": true}))).unwrap();
+        assert_eq!(r, [fx("PATCH", "/keyers/dsk-1", json!({"enabled": true}))], "no background and no tied keyer: the DSK only");
     }
 
     /// A keyer PATCHes only what changed; its fill is the FlowXer input id; CLIP / GAIN clamp to 0 … 1.
@@ -762,7 +833,7 @@ mod tests {
     fn keyer_patch() {
         let mut m = Vmix::default();
         let r = m.apply(&body(json!({"key": 1, "on": true, "fill": 20, "clip": 1.4}))).unwrap();
-        assert_eq!(r, [fx("PATCH", "/keyers/me-1-key-1", json!({"enabled": true, "clip": 1.0, "source_id": "in-20"}))]);
+        assert_eq!(r, [fx("PATCH", "/keyers/me-1-key-1", json!({"enabled": true, "clip": 1.0, "source_id": "cam-20"}))]);
         assert_eq!(m.program(), vec![1, 20]);
         let r = m.apply(&body(json!({"key": 4, "mode": "luma", "gain": 0.25}))).unwrap();
         assert_eq!(r, [fx("PATCH", "/keyers/me-1-key-4", json!({"mode": "luma", "gain": 0.25}))]);
@@ -825,10 +896,10 @@ mod tests {
     #[test]
     fn players() {
         let mut m = Vmix::default();
-        assert_eq!(m.apply(&body(json!({"player": 3, "do": "cue"}))).unwrap(), [fx("POST", "/players/clip-1/cue", json!({"frame": 0}))]);
-        assert_eq!(m.apply(&body(json!({"player": 3, "do": "play"}))).unwrap(), [fx("POST", "/players/clip-1/play", json!({}))]);
+        assert_eq!(m.apply(&body(json!({"player": 3, "do": "cue"}))).unwrap(), [fx("POST", "/players/clip-3/cue", json!({"frame": 0}))]);
+        assert_eq!(m.apply(&body(json!({"player": 3, "do": "play"}))).unwrap(), [fx("POST", "/players/clip-3/play", json!({}))]);
         assert!(m.players[2].playing);
-        assert_eq!(m.apply(&body(json!({"player": 4, "loop": true}))).unwrap(), [fx("PATCH", "/inputs/clip-2", json!({"loop": true}))]);
+        assert_eq!(m.apply(&body(json!({"player": 4, "loop": true}))).unwrap(), [fx("PATCH", "/inputs/clip-4", json!({"loop": true}))]);
         assert!(m.apply(&body(json!({"player": 4, "do": "rewind"}))).is_err());
     }
 
@@ -836,7 +907,7 @@ mod tests {
     #[test]
     fn readback_follows_console() {
         let mut m = Vmix::default();
-        let c = json!({"panels": [{"id": "me-1", "program_input_id": "in-9", "preview_input_id": "clip-1", "tbar": {"lever": 1.0, "end": "bottom"}}],
+        let c = json!({"panels": [{"id": "me-1", "program_input_id": "cam-9", "preview_input_id": "clip-3", "tbar": {"lever": 1.0, "end": "bottom"}}],
                        "keyers": [{"id": "dsk-2", "enabled": true}, {"id": "me-1-key-1", "enabled": true}]});
         assert!(m.readback(&c));
         assert_eq!((m.pgm, m.pvw), (9, 27));

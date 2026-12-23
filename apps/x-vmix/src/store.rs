@@ -6,7 +6,7 @@
 //! the macros, the AUDIO FOLLOW's settings (also in the STATEBASE, follow_thread.rs). Not kept: what is on air (FlowXer
 //! keeps that; the readback brings it).
 
-use crate::engine::{Keyer, Kind, Macro, Preset, Vmix, KEYERS};
+use crate::engine::{Keyer, Kind, Macro, Preset, Vmix, KEYERS, LIVE};
 use crate::flowxer::Link;
 use crate::follow::AudioFollow;
 use serde_json::{json, Value};
@@ -46,6 +46,16 @@ pub fn to_json(m: &Vmix, link: &Link, follow: &AudioFollow) -> Value {
     })
 }
 
+/// The identifier a source started with before the FlowXer names (`in-<n>`, `still-<n>`, `clip-<n>`). Why: a saved
+/// vmix.json may still hold them.
+fn earlier_identifier(number: usize) -> String {
+    match number {
+        number if number <= LIVE => format!("in-{number}"),
+        number if number <= LIVE + 2 => format!("still-{}", number - LIVE),
+        number => format!("clip-{}", number - LIVE - 2),
+    }
+}
+
 /// Reads the settings from JSON over the defaults; anything missing or wrong keeps its default.
 pub fn from_json(v: &Value) -> (Vmix, Link, AudioFollow) {
     let mut m = Vmix::default();
@@ -59,8 +69,18 @@ pub fn from_json(v: &Value) -> (Vmix, Link, AudioFollow) {
         m.panel = p.into();
     }
     m.fps = v["fps"].as_u64().filter(|f| (1..=120).contains(f)).unwrap_or(50) as u32;
-    for (s, j) in m.sources.iter_mut().zip(v["sources"].as_array().into_iter().flatten()) {
-        if let Some(x) = j["id"].as_str() { s.id = x.into(); }
+    let saved = v["sources"].as_array().map(Vec::as_slice).unwrap_or_default();
+    // a file written with the earlier default identifiers, which FlowXer does not know: those take today's defaults
+    let earlier_defaults = saved.iter().enumerate().any(|(position, one)| {
+        let identifier = one["id"].as_str().unwrap_or("");
+        identifier.starts_with("in-") && identifier == earlier_identifier(position + 1) || identifier.starts_with("still-")
+    });
+    for (position, (s, j)) in m.sources.iter_mut().zip(saved).enumerate() {
+        if let Some(identifier) = j["id"].as_str() {
+            if !(earlier_defaults && identifier == earlier_identifier(position + 1)) {
+                s.id = identifier.into();
+            }
+        }
         if let Some(x) = j["name"].as_str() { s.name = x.into(); }
         if let Some(x) = j["sender"].as_str() { s.sender = x.into(); }
     }
@@ -108,6 +128,16 @@ pub fn save(m: &Vmix, link: &Link, follow: &AudioFollow) {
 #[cfg(test)]
 mod tests {
     use serde_json::json;
+
+    /// A vmix.json with the earlier default identifiers takes FlowXer's; a name someone set stays.
+    #[test]
+    fn earlier_identifiers_become_flowxer_identifiers() {
+        let mut sources: Vec<serde_json::Value> = (1..=28).map(|number| json!({"id": super::earlier_identifier(number)})).collect();
+        sources[2] = json!({"id": "cam-jib"});
+        let (mixer, ..) = super::from_json(&json!({"sources": sources}));
+        let identifier = |number: usize| mixer.sources[number - 1].id.clone();
+        assert_eq!([identifier(1), identifier(3), identifier(25), identifier(27), identifier(28)], ["cam-1", "cam-jib", "clip-1", "clip-3", "clip-4"]);
+    }
 
     /// What is saved comes back the same.
     #[test]

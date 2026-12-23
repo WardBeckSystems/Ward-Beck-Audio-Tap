@@ -65,6 +65,9 @@ struct State {
     rec_at: Option<Instant>,
     /// the AUDIO FOLLOW (X737): the GPIs of the announcers and the cameras they cut to
     follow: follow::AudioFollow,
+    /// how many keys have changed the mixer, and how many of their requests are still on the way
+    keys_sent: u64,
+    keys_on_the_way: u32,
 }
 
 /// The one state, loaded from vmix.json on first use. Why: the API, the poll and the tallies share it.
@@ -72,7 +75,7 @@ fn lock() -> MutexGuard<'static, State> {
     static S: OnceLock<Mutex<State>> = OnceLock::new();
     S.get_or_init(|| {
         let (m, link, follow) = store::load();
-        Mutex::new(State { m, link, online: false, error: String::new(), rec_at: None, follow })
+        Mutex::new(State { m, link, online: false, error: String::new(), rec_at: None, follow, keys_sent: 0, keys_on_the_way: 0 })
     })
     .lock()
     .unwrap_or_else(|e| e.into_inner())
@@ -216,11 +219,17 @@ fn post_from(d: &Map<String, Value>, from_macro: bool) -> Result<Value, String> 
         }
         publish(&s.m);
         store::save(&s.m, &s.link, &s.follow);
-        (reqs, s.link.clone())
+        let link = s.link.clone();
+        if link.enabled && !reqs.is_empty() {
+            s.keys_sent += 1;
+            s.keys_on_the_way += 1;
+        }
+        (reqs, link)
     };
     if link.enabled && !reqs.is_empty() {
         let (ok, err) = send_all(&link, &reqs);
         let mut s = lock();
+        s.keys_on_the_way -= 1;
         s.online = ok;
         s.error = err;
     }
@@ -284,7 +293,10 @@ pub fn start() {
     publish(&lock().m);
     follow_thread::start();
     wbs_plugin::spawn_named("vmix-readback", || loop {
-        let link = lock().link.clone();
+        let (link, sent_before, settled_before) = {
+            let s = lock();
+            (s.link.clone(), s.keys_sent, s.keys_on_the_way == 0)
+        };
         if !link.enabled {
             std::thread::sleep(Duration::from_secs(1));
             continue;
@@ -299,7 +311,9 @@ pub fn start() {
                     if let Some(k) = keyers.filter(|k| k.is_array()) {
                         c["keyers"] = k;
                     }
-                    if s.m.readback(&c) {
+                    // an answer read while a key was on its way may be older than that key: the next poll reads it
+                    let current = settled_before && s.keys_sent == sent_before;
+                    if current && s.m.readback(&c) {
                         publish(&s.m);
                         follow_thread::publish(&s.follow);
                     }

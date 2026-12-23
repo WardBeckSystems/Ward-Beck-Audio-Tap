@@ -59,7 +59,7 @@ pub fn params() -> Vec<Param> {
         Param::number(M, "vmix/lever", "M/E · T-BAR", 0.0, 1.0, "", 0.01).read(API, "/trans/lever").write(API, r#"{"lever": $v}"#).on_air(),
         Param::options(M, "vmix/trans", "M/E · TRANSITION", &["mix", "wipe", "sting"]).read(API, "/trans/kind").write(API, r#"{"trans": $v}"#),
         Param::number(M, "vmix/rate", "M/E · RATE", 1.0, 999.0, "frames", 1.0).read(API, "/trans/rate").write(API, r#"{"rate": $v}"#),
-        Param::number(M, "vmix/pattern", "M/E · WIPE PATTERN", 1.0, 201.0, "SMPTE", 1.0).read(API, "/trans/pattern").write(API, r#"{"pattern": $v}"#),
+        Param::number(M, "vmix/pattern", "M/E · WIPE PATTERN", 1.0, 204.0, "SMPTE", 1.0).read(API, "/trans/pattern").write(API, r#"{"pattern": $v}"#),
         Param::boolean(M, "vmix/reverse", "M/E · REVERSE").read(API, "/trans/reverse").write(API, r#"{"reverse": $v}"#),
         Param::boolean(M, "vmix/flip_flop", "M/E · FLIP FLOP").read(API, "/trans/flip_flop").write(API, r#"{"flip_flop": $v}"#),
         Param::boolean(M, "vmix/bkgd", "M/E · NEXT BKGD").read(API, "/trans/bkgd").write(API, r#"{"bkgd": $v}"#),
