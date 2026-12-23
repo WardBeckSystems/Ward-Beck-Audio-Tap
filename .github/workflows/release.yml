@@ -10,7 +10,7 @@
 # requests (the XTM's checkout has ~50 submodules).
 #
 #   every push / PR -> build + tests + a smoke run on each OS; logs kept as artifacts
-#   push to main    -> the "nightly" pre-release is replaced with these builds
+#   push to main    -> the "nightly" pre-release is replaced with these builds, when ci.yml is green on the commit
 #   tag v1.2.3      -> a GitHub Release "v1.2.3" with every download
 #
 # Download names never carry the version, so a link to
@@ -467,10 +467,31 @@ jobs:
       needs.system-audio.result == 'success' && needs.e2e-audio.result == 'success' &&
       (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
     runs-on: ubuntu-latest
+    # actions: read, to ask for the result of ci.yml on this commit
+    permissions:
+      contents: write
+      actions: read
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       REPO: ${{ github.repository }}
     steps:
+      # Nothing is published for a commit whose checks (ci.yml) are not green (Tap #94). A run still going is not green:
+      # wait for it, 60 minutes at most (ci.yml's own limit). No run, a failed or a cancelled run stops the job here, and
+      # the nightly stays as it was. A tag is judged by the run that its commit had on main.
+      - name: CI is green on this commit
+        run: |
+          for minute in $(seq 0 60); do
+            state=$(gh run list --workflow ci.yml --commit "$GITHUB_SHA" -R "$REPO" --limit 1 --json status,conclusion --jq '.[0] | select(. != null) | "\(.status)/\(.conclusion)"')
+            echo "minute $minute: CI on ${GITHUB_SHA::7}: ${state:-no run yet}"
+            case "$state" in
+              completed/success) exit 0 ;;
+              completed/*) break ;;
+              '') [ "$minute" -lt 5 ] || break ;;
+            esac
+            sleep 60
+          done
+          echo "::error::CI on ${GITHUB_SHA::7} is not green (${state:-no run}): nothing is published"
+          exit 1
       # Only for docs/releases/<tag>.md and the size gate (no submodules needed here).
       - uses: actions/checkout@v4
         with:
