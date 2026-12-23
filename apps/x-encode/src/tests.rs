@@ -99,18 +99,21 @@ fn auto_failover_moves_to_secondary() {
     assert_eq!(s[0].2["srt"]["remote_host"], "10.0.0.2");
 }
 
-/// A stand-in monitor (`/api/v1/channels`) and its NMOS node (receivers; IS-05 PATCH).
+/// A stand-in monitor (`/api/v1/channels` and `/api/v1/nmos`, in the shapes of mxl-webrtc-monitor src/ops/api.cpp
+/// `channelsJson` and src/nmos/node.cpp `summary`) that also takes the IS-05 PATCH of its NMOS node. The labels are
+/// renamed ones, out of alphabetical order: the receiver is found by place, not by label.
 fn monitor_mock() -> (String, Seen) {
-    serve(|m, p, _| match (m, p) {
-        ("GET", "/api/v1/channels") => (200, json!([
-            {"label": "MON 1", "video": {"receiver_id": "rv1", "state": "running", "flow": "f-v"}, "audio": {"state": "not_routed"}},
-            {"label": "MON 2", "video": {"receiver_id": "rv2", "state": "waiting"}, "audio": {"receiver_id": "ra2", "state": "not_routed"}}
-        ])),
-        ("GET", "/x-nmos/node/v1.3/receivers") => (200, json!([
-            {"id": "rv1", "format": "urn:x-nmos:format:video", "label": "MON 1 Video"},
-            {"id": "ra1", "format": "urn:x-nmos:format:audio", "label": "MON 1 Audio"},
-            {"id": "ra2", "format": "urn:x-nmos:format:audio", "label": "MON 2 Audio"}
-        ])),
+    serve(|method, path, _| match (method, path) {
+        ("GET", "/api/v1/channels") => (200, json!({"channels": [
+            {"index": 1, "video_label": "ZOOM CAM", "audio_label": "ZOOM MIX", "video": {"state": "running", "mxl_flow_id": "f-v"}, "audio": {"state": "not_routed", "mxl_flow_id": null}},
+            {"index": 2, "video_label": "ALPHA CAM", "audio_label": "ALPHA MIX", "video": {"state": "waiting", "mxl_flow_id": null}, "audio": {"state": "not_routed", "mxl_flow_id": null}}
+        ]})),
+        ("GET", "/api/v1/nmos") => (200, json!({"enabled": true, "receivers": [
+            {"id": "rv1", "kind": "video", "label": "ZOOM CAM"},
+            {"id": "ra1", "kind": "audio", "label": "ZOOM MIX"},
+            {"id": "rv2", "kind": "video", "label": "ALPHA CAM"},
+            {"id": "ra2", "kind": "audio", "label": "ALPHA MIX"}
+        ]})),
         _ => (200, json!({})),
     })
 }
@@ -139,7 +142,8 @@ fn monitor_routes_by_is05() {
     assert_eq!(s.channels.len(), 2);
     assert!(s.channels[0].video.live);
     assert_eq!(s.channels[0].video.flow, "f-v");
-    assert_eq!(s.channels[0].audio.receiver, "ra1", "from the node's receivers");
+    assert_eq!(s.channels[0].audio.receiver, "ra1", "by place in the monitor's receiver list");
+    assert_eq!((s.channels[1].video.receiver.as_str(), s.channels[1].label.as_str()), ("rv2", "ALPHA CAM"));
     assert_eq!(s.sources.iter().map(|x| x.flow.as_str()).collect::<Vec<_>>(), ["f-v", "f-a"]);
     monitor::post(&json!({"source": "f-a"})).unwrap();
     monitor::post(&json!({"channel": 2, "source": "f-v"})).unwrap();
@@ -269,4 +273,23 @@ fn schemas_are_current() {
     check_schema("x-encoder-post.schema.json", pretty(body().into_root_schema_for::<EncoderPost>()));
     check_schema("x-monitor-out-post.schema.json", pretty(body().into_root_schema_for::<MonitorPost>()));
     check_schema("x-record-post.schema.json", pretty(body().into_root_schema_for::<RecordPost>()));
+}
+
+/// An egress channel whose SRT link is up but has no picture ("waiting") is connected: AUTO stays on PRIMARY.
+#[test]
+fn a_link_without_a_picture_is_connected() {
+    let _guard = one();
+    let (gateway_address, seen) = serve(|method, path, _| match (method, path) {
+        ("GET", "/api/v1/channels") => (200, json!({"channels": [{"id": "out1", "label": "CDN", "direction": "egress", "enabled": true, "srt": {"mode": "caller", "remote_host": "10.0.0.1", "remote_port": 9000, "passphrase_set": false}}]})),
+        ("GET", "/api/v1/channels/out1/status") => (200, json!({"state": "waiting", "srt": {"connected": true, "bitrate_bps": 0}})),
+        _ => (200, json!({})),
+    });
+    state::reset(&gateway_address, "http://127.0.0.1:9", "http://127.0.0.1:9", "ws://127.0.0.1:9");
+    encoder::post(&json!({"primary": "10.0.0.1:9000", "secondary": "10.0.0.2:9001", "failover_s": 1, "auto": true})).unwrap();
+    assert!(encoder::status().connected);
+    let start = Instant::now();
+    assert!(!encoder::tick(start));
+    state::stale();
+    assert!(!encoder::tick(start + Duration::from_secs(5)));
+    assert!(sent(&seen).is_empty());
 }

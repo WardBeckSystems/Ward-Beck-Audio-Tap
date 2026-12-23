@@ -1,6 +1,6 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! The far calls of the ENCODE bucket, in one place: mxl-srt-gateway's REST API (`/api/v1/…`), mxl-webrtc-monitor's
-//! REST API and its NMOS node (IS-04 Node API, IS-05 Connection API), as their READMEs list them.
+//! REST API and its NMOS node (IS-05 Connection API); the shapes are those of their sources (XTM.WBSps.ca#204).
 //!
 //! Why a separate file: the far APIs in one place; HTTP only, nothing of their code. The reads are cached 400 ms;
 //! each change forgets the cache.
@@ -41,10 +41,11 @@ pub fn mon_channels() -> Result<Value, String> {
     cached(&m, "/api/v1/channels")
 }
 
-/// The monitor node's receivers (IS-04 Node API).
+/// The monitor's own list of its NMOS receivers, in channel order: `{"receivers": [{id, kind, label, state, …}]}`.
+/// Why: `GET /api/v1/channels` names no receiver, and a receiver's label is whatever the user typed.
 pub fn mon_receivers() -> Result<Value, String> {
-    let n = lock().monitor_nmos.clone();
-    cached(&n, "/x-nmos/node/v1.3/receivers")
+    let monitor = lock().monitor.clone();
+    cached(&monitor, "/api/v1/nmos")
 }
 
 /// Stages and activates at once a route on receiver `rid` (IS-05, the MXL transport of BCP-007-03): `flow` of

@@ -116,7 +116,9 @@ pub fn status() -> EncoderState {
     if let Some((d, doc)) = list.get(i) {
         let st = cmd::gw_status(&d.id).unwrap_or(Value::Null);
         out.state = first(&st, &["/state", "/channel_state", "/srt/state"]).and_then(|v| v.as_str()).unwrap_or("").to_lowercase();
-        out.connected = up(&out.state);
+        // the link itself, not the picture: an egress channel with no source yet answers "waiting" or "no_signal" while
+        // its SRT (Secure Reliable Transport) link is up, and AUTO must not leave a good link (XTM.WBSps.ca#204)
+        out.connected = st["srt"]["connected"].as_bool().unwrap_or_else(|| up(&out.state));
         out.on_air = doc["enabled"].as_bool().unwrap_or(true);
         out.drm = encrypted(doc);
         if let Some(bps) = first(&st, &["/srt/bitrate_bps", "/bitrate_bps", "/srt_bitrate_bps", "/stats/bitrate_bps", "/srt/stats/bitrate_bps"]).and_then(|v| v.as_f64()) {

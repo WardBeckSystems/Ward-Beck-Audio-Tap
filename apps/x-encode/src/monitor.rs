@@ -91,20 +91,17 @@ pub(crate) fn sources(scan: &Value) -> Vec<Source> {
     out
 }
 
-/// Gives one leg of a monitor channel; its receiver from the channel, else the node's `n`-th receiver of that kind.
-fn leg(c: &Value, kind: &str, n: usize, receivers: &[Value]) -> MonLeg {
-    let l = first(c, &[&format!("/{kind}"), &format!("/legs/{kind}"), &format!("/receivers/{kind}"), &format!("/is05/{kind}")]).cloned().unwrap_or(Value::Null);
-    let receiver = first(&l, &["/receiver_id", "/receiver/id", "/id"]).and_then(id_text).or_else(|| {
-        let mut of: Vec<&Value> = receivers.iter().filter(|r| r["format"].as_str().is_some_and(|f| f.ends_with(kind))).collect();
-        of.sort_by_key(|r| r["label"].as_str().unwrap_or("").to_string());
-        of.get(n).and_then(|r| id_text(&r["id"]))
-    });
-    let state = first(&l, &["/state", "/status"]).and_then(|v| v.as_str()).unwrap_or("").to_lowercase();
+/// Gives one leg of a monitor channel. Its receiver is the one of that kind at the channel's place in the monitor's
+/// receiver list (mxl-webrtc-monitor src/nmos/node.cpp `summary`: each channel adds its video, then its audio).
+fn leg(channel: &Value, kind: &str, place: usize, receivers: &[Value]) -> MonLeg {
+    let route = &channel[kind];
+    let receiver = receivers.iter().filter(|receiver| receiver["kind"] == kind).nth(place).and_then(|receiver| id_text(&receiver["id"]));
+    let state = route["state"].as_str().unwrap_or("").to_string();
     MonLeg {
         receiver: receiver.unwrap_or_default(),
         live: state == "running",
         state,
-        flow: first(&l, &["/flow", "/flow_id", "/mxl_flow_id"]).and_then(id_text).unwrap_or_default(),
+        flow: id_text(&route["mxl_flow_id"]).unwrap_or_default(),
     }
 }
 
@@ -117,11 +114,11 @@ pub fn status() -> MonitorState {
     let channels = list(&st, "channels")
         .iter()
         .enumerate()
-        .map(|(i, c)| MonChan {
-            n: first(c, &["/n", "/channel", "/index"]).and_then(|v| v.as_u64()).map_or(i as u32 + 1, |n| n as u32),
-            label: c["label"].as_str().map_or_else(|| format!("CH {}", i + 1), String::from),
-            video: leg(c, "video", i, &receivers),
-            audio: leg(c, "audio", i, &receivers),
+        .map(|(place, channel)| MonChan {
+            n: channel["index"].as_u64().map_or(place as u32 + 1, |number| number as u32),
+            label: channel["video_label"].as_str().map_or_else(|| format!("CH {}", place + 1), String::from),
+            video: leg(channel, "video", place, &receivers),
+            audio: leg(channel, "audio", place, &receivers),
         })
         .collect();
     let s = lock();
