@@ -1,9 +1,9 @@
 # Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 # Build, test, smoke-run and package the Ward-Beck Audio Tap: one workspace (host/, plugin/, apps/, utils/), three
-# build types (linux/, windows/, macos/), six downloads: each OS's Tap, and the same with the XTM beside it ("Tap with
+# build types (linux/, dos/, macos/), six downloads: each OS's Tap, and the same with the XTM beside it ("Tap with
 # benefits", -site: the XTM at the commit XTM_REF pins, served on :8467, works offline):
 #   ward-beck-audio-tap-linux.tar.gz   ward-beck-audio-tap-linux-site.tar.gz     (x86_64 + arm64; install.sh picks)
-#   ward-beck-audio-tap-windows.zip    ward-beck-audio-tap-windows-site.zip      (x64)
+#   ward-beck-audio-tap-dos.zip        ward-beck-audio-tap-dos-site.zip          (x64; one .bat, no installation)
 #   ward-beck-audio-tap-macos.zip      ward-beck-audio-tap-macos-site.zip        (universal: Apple silicon + Intel)
 #
 # The site is built (job site, .github/actions/build-site) on pushes, tags, nightly and hand runs; not for pull
@@ -247,14 +247,14 @@ jobs:
       - name: Package (Windows, macOS)
         if: runner.os != 'Linux'
         run: |
-          case "${{ matrix.name }}" in windows-*) OS=windows ;; *) OS=macos ;; esac
+          case "${{ matrix.name }}" in windows-*) OS=dos ;; *) OS=macos ;; esac
           N=ward-beck-audio-tap-$OS
           mkdir -p "dist/$N"
           cp target/release/${{ matrix.exe }} LICENSE "dist/$N/"
           cp $OS/* "dist/$N/"
           perl .github/scripts/package-manual.pl docs/manual Cargo.toml "dist/$N/manual"
           cd dist
-          if [ $OS = windows ]; then 7z a "$N.zip" "$N" > /dev/null; else ditto -c -k --keepParent "$N" "$N.zip"; fi
+          if [ $OS = dos ]; then 7z a "$N.zip" "$N" > /dev/null; else ditto -c -k --keepParent "$N" "$N.zip"; fi
           ls -l
       - uses: actions/upload-artifact@v4
         if: runner.os != 'Linux'
@@ -520,7 +520,7 @@ jobs:
             lin="x86_64 and ARM64 / Raspberry Pi 4-5"
           fi
           linux_row=$(row "Linux ($lin; PipeWire or PulseAudio)" ward-beck-audio-tap-linux tar.gz '`bash install.sh`')
-          preview_rows=$(row "Windows 10/11 x64" ward-beck-audio-tap-windows zip 'right-click `install.ps1` > Run with PowerShell'
+          preview_rows=$(row "DOS release (Windows 10.0 or higher, x64)" ward-beck-audio-tap-dos zip 'double-click `WARD-BECK-TAP.bat` (no installation)'
             row "macOS 14.2+ (Apple silicon and Intel)" ward-beck-audio-tap-macos zip '`bash install.sh`')
           cat > notes.md <<EOF
           ## Downloads

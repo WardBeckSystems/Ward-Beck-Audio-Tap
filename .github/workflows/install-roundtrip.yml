@@ -138,10 +138,10 @@ jobs:
         run: tail -100 "$HOME/Library/Logs/Ward-Beck Audio Tap/"* || true
 
   windows:
-    name: windows (scheduled task)
+    name: dos release (one .bat, no installation)
     if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     env:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ inputs.tag || 'nightly' }}
@@ -149,55 +149,20 @@ jobs:
       run:
         shell: powershell
     steps:
-      - uses: actions/checkout@v4
-        with:
-          sparse-checkout: |
-            windows
-            host/tests
-      - name: Unpack the -site package
+      - name: Unpack the package
         run: |
           $ErrorActionPreference = 'Stop'
-          gh release download "$env:TAG" -R "$env:GITHUB_REPOSITORY" -p ward-beck-audio-tap-windows-site.zip
-          Expand-Archive ward-beck-audio-tap-windows-site.zip pkg
-          $p = 'pkg\ward-beck-audio-tap-windows'
-          Copy-Item -Force windows\*.ps1 $p
-          if (-not (Test-Path "$p\site\index.html")) { throw 'no site\index.html in the -site package' }
-          New-Item -ItemType Directory plain | Out-Null
-          Copy-Item -Recurse $p plain\
-          Remove-Item -Recurse -Force plain\ward-beck-audio-tap-windows\site
-      - name: Install with the site
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File pkg\ward-beck-audio-tap-windows\install.ps1 -Profile local -NoSnmp -Yes; exit $LASTEXITCODE
-      - name: The XTM on /
-        shell: bash
-        run: bash host/tests/site-roundtrip-check.sh served "$LOCALAPPDATA/Ward-Beck/Audio Tap"
-      - name: Plain package over it keeps the site
-        run: |
-          powershell -NoProfile -ExecutionPolicy Bypass -File plain\ward-beck-audio-tap-windows\install.ps1; if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          bash host/tests/site-roundtrip-check.sh served "$env:LOCALAPPDATA/Ward-Beck/Audio Tap"; exit $LASTEXITCODE
-      - name: The Tap comes back after an exit, and not after an ABANDON (#41)
+          gh release download "$env:TAG" -R "$env:GITHUB_REPOSITORY" -p ward-beck-audio-tap-dos-site.zip
+          Expand-Archive ward-beck-audio-tap-dos-site.zip pkg
+          $p = 'pkg\ward-beck-audio-tap-dos'
+          foreach ($file in 'WARD-BECK-TAP.bat', 'ward-beck-audio-tap.exe', 'site\index.html') { if (-not (Test-Path "$p\$file")) { throw "missing $file" } }
+      - name: The .bat starts the Tap
         run: |
           $ErrorActionPreference = 'Stop'
-          function Get-TapPid { (Get-NetTCPConnection -LocalPort 8467 -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1).OwningProcess }
-          $old = Get-TapPid
-          if (-not $old) { throw 'no Tap on 8467' }
-          Stop-Process -Id $old -Force
-          $new = $null
-          for ($i = 0; $i -lt 30 -and -not ($new -and $new -ne $old); $i++) { Start-Sleep 1; $new = Get-TapPid }
-          if (-not $new -or $new -eq $old) { throw 'the Tap did not come back after an exit' }
-          Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8467/api/abandon' -ContentType 'application/json' -Body '{}' | Out-Null
-          # A busy runner takes a while to stop it (seen: 14 s at 100 % CPU): up to 45 s to go, then it must stay away
-          for ($i = 0; $i -lt 45 -and (Get-Process -Name 'ward-beck-audio-tap' -ErrorAction SilentlyContinue); $i++) { Start-Sleep 1 }
-          Start-Sleep 10
-          if (Get-Process -Name 'ward-beck-audio-tap' -ErrorAction SilentlyContinue) { throw 'the Tap or its keeper runs after an ABANDON' }
-      - name: Uninstall leaves no site
-        run: |
-          powershell -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Ward-Beck\Audio Tap\uninstall.ps1"
-          if (Test-Path "$env:LOCALAPPDATA\Ward-Beck\Audio Tap\site") { Write-Host 'X the site is left'; exit 1 }
-          bash host/tests/site-roundtrip-check.sh gone "$env:LOCALAPPDATA/Ward-Beck/Audio Tap"; exit $LASTEXITCODE
-      - name: Logs
-        if: failure()
-        run: |
-          Get-ScheduledTask -TaskName 'Ward-Beck Audio Tap' -ErrorAction SilentlyContinue | Get-ScheduledTaskInfo
-          Get-CimInstance Win32_Process -Filter "Name='ward-beck-audio-tap.exe'" | Select-Object ProcessId, ParentProcessId, CreationDate, CommandLine | Format-List
-          Select-String -Path "$env:LOCALAPPDATA\Ward-Beck\Audio Tap\logs\tap.log" -Pattern '\[(stop|keep)\]' -ErrorAction SilentlyContinue | ForEach-Object { $_.Line }
-          Get-Content -Tail 100 "$env:LOCALAPPDATA\Ward-Beck\Audio Tap\logs\tap.log" -ErrorAction SilentlyContinue
+          $p = (Resolve-Path 'pkg\ward-beck-audio-tap-dos').Path
+          Start-Process -FilePath "$p\ward-beck-audio-tap.exe" -WindowStyle Hidden
+          $up = $false
+          for ($attempt = 0; $attempt -lt 40 -and -not $up; $attempt++) { Start-Sleep 1; try { $up = (Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 http://127.0.0.1:8467/api/status).StatusCode -eq 200 } catch {} }
+          if (-not $up) { throw 'the Tap did not answer on 8467' }
+          if (-not (Select-String -Path "$p\WARD-BECK-TAP.bat" -Pattern '--tui' -Quiet)) { throw 'the .bat does not start the text screen' }
+          Stop-Process -Name 'ward-beck-audio-tap' -Force

@@ -36,6 +36,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 mod http;
+mod tui;
 mod keep;
 mod pages;
 mod racks;
@@ -199,6 +200,10 @@ fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let has = |names: &[&str]| arguments.iter().any(|argument| names.contains(&argument.as_str()));
 
+    // The text screen is not a Tap either: it reads a running one (user, 2026-12-22: the TUI on Windows, Linux and macOS).
+    if has(&["--tui", "tui"]) {
+        exit(tui::run(&arguments));
+    }
     // The keeper is not a Tap: it only starts one and waits for it.
     if has(&["--keep"]) {
         exit(keep::run(&arguments));
