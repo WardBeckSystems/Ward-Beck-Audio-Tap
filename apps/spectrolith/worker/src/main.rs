@@ -39,6 +39,9 @@ use wbs_gpu::{GrainSink, FRAME, METER};
 
 const GRAIN: Duration = Duration::from_millis(20);
 const RATE: u32 = 48_000;
+/// How often the worker writes its timing line to the log. Why: fewer than sixty lines an hour (Tap #98); the live
+/// counts are in the data ring.
+const REPORT_EVERY: Duration = Duration::from_secs(120);
 
 /// The path that runs the grains. Why: the GPU when there is one, else the CPU (Central Processing Unit); the same calls for both.
 enum Backend {
@@ -327,7 +330,7 @@ fn run(configuration: Configuration) {
         writer.set(format::HEADER_LAG_MAXIMUM, lag_maximum);
         writer.set(format::HEADER_SKIPPED, skipped);
         writer.set(format::HEADER_TAI, tai_nanoseconds());
-        if last_report.elapsed() > Duration::from_secs(10) {
+        if last_report.elapsed() > REPORT_EVERY {
             let total: u32 = histogram.iter().sum();
             let percentile = |fraction: f64| {
                 let mut accumulated = 0;
