@@ -86,7 +86,7 @@ pub fn params() -> Vec<Param> {
         Param::boolean(MODULE, "tsig/avgen/generate", "X767 AV SYNC GEN · GENERATE").read(API_PATH, "/avgen/generate").write(API_PATH, write_body("avgen", "generate")).on_air(),
         Param::number(MODULE, "tsig/avgen/offset_ms", "X767 AV SYNC GEN · OFFSET", -500.0, 500.0, "ms", 1.0).read(API_PATH, "/avgen/offset_ms").write(API_PATH, write_body("avgen", "offset_ms")).on_air(),
         Param::boolean(MODULE, "tsig/avgen/muted", "X767 AV SYNC GEN · MUTE").read(API_PATH, "/avgen/muted").write(API_PATH, write_body("avgen", "muted")).on_air(),
-        Param::options(MODULE, "tsig/avgen/format", "X767 AV SYNC GEN · FORMAT", &catalog::AV_FORMATS).read(API_PATH, "/avgen/format").write(API_PATH, write_body("avgen", "format")).on_air(),
+        Param::options(MODULE, "tsig/avgen/format", "X767 AV SYNC GEN · FORMAT", &catalog::AV_FORMATS).read(API_PATH, "/avgen/format"),
         Param::text(MODULE, "tsig/avana/source", "X768 AV SYNC ANALYZER · ANALYZE").read(API_PATH, "/avana/source").write(API_PATH, write_body("avana", "source")),
         Param::number(MODULE, "tsig/avana/offset_ms", "X768 AV SYNC ANALYZER · OFFSET", -1000.0, 1000.0, "ms", 0.1).read(API_PATH, "/avana/offset_ms"),
         Param::number(MODULE, "tsig/avana/latency_ms", "X768 AV SYNC ANALYZER · LATENCY", -1000.0, 10000.0, "ms", 0.1).read(API_PATH, "/avana/latency_ms"),

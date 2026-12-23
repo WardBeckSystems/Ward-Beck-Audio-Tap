@@ -7,7 +7,8 @@
 //!
 //!   X765 TSG                 mxl-test-player output 1: pattern ring (SPOG's (Like.audio SPOG) catalogue names), IDENT burn-in, ON AIR
 //!   X766 TEST PLAYER         mxl-test-player output 1 / 2: FORMAT, AUDIO CHANNEL, CLIP (its library), PLAY, LOOP
-//!   X767 AV SYNC GENERATOR   mxl-avsync (role generator): GENERATE, FORMAT, OFFSET (orange, milliseconds), MUTE
+//!   X767 AV SYNC GENERATOR   mxl-avsync (role generator): GENERATE, OFFSET (orange, milliseconds), MUTE; FORMAT read
+//!                            only (the generator takes its raster when its container starts)
 //!   X768 AV SYNC ANALYZER    mxl-avsync (role analyzer): ANALYZE source (an MXL video flow, by NMOS (Networked Media Open Specifications) IS-05), OFFSET
 //!                            and LATENCY in milliseconds, PASS / WARN / FAIL
 //!
@@ -24,13 +25,15 @@
 //! - POST /api/tsig  {"tsg": {"pattern": "ebubars" | "ident": "CAM 1" | "on_air": true | "output": 1}}
 //!   {"player": {"output": 2 | "format": "1080p50" | "audio_channels": 16 | "clip": "<id>" |
 //!   "play": true | "loop": true}}
-//!   {"avgen": {"generate": true | "format": "1080p50" | "offset_ms": 0 | "muted": false}}
+//!   {"avgen": {"generate": true | "offset_ms": 0 | "muted": false}}
 //!   {"avana": {"source": "<MXL video flow id>"}}
 //!   {"urls": {"player": "http://…", "avgen": …, "avana": …, "avana_nmos": …}}
 
 mod catalog;
 pub mod http;
 mod plugin;
+#[cfg(test)]
+mod real;
 #[cfg(test)]
 mod tests;
 pub use plugin::plug;
@@ -336,7 +339,7 @@ impl Tsig {
         let generator = seen.generator.clone().unwrap_or(Value::Null);
         let avgen = AvSyncGenerator {
             generate: seen.generator.is_some() && !generator["stopped"].as_bool().unwrap_or(true),
-            format: string_field(&generator, "format"),
+            format: seen.generator_status.as_ref().and_then(running_format).unwrap_or_else(|| string_field(&generator, "format")),
             offset_milliseconds: generator["offset_ms"].as_f64().unwrap_or(0.0),
             muted: generator["muted"].as_bool().unwrap_or(false),
             flow_id: seen.generator_status.as_ref().map(|status| string_field(status, "video_flow")).unwrap_or_default(),
@@ -436,9 +439,6 @@ impl Tsig {
             Change::Mute(on) => {
                 http::call(agent, "PATCH", &settings.avgen, "/api/v1/generator", Some(&json!({"muted": on})))?;
             }
-            Change::AvFormat(format) => {
-                http::call(agent, "PUT", &settings.avgen, "/api/v1/config", Some(&json!({"AVSYNC_VIDEO_FORMAT": format})))?;
-            }
             Change::Source(flow) => {
                 if flow.is_empty() {
                     let mut settings_guard = lock(&self.settings);
@@ -515,6 +515,15 @@ impl Tsig {
     }
 }
 
+/// Gives the raster the generator writes now ("1080p50", "1080i25"), from its status.
+fn running_format(status: &Value) -> Option<String> {
+    let height = status["height"].as_u64()?;
+    let rate = status["video_rate_fps"].as_f64()?;
+    let scan = if status["interlaced"].as_bool() == Some(true) { "i" } else { "p" };
+    let rate = if rate.fract() == 0.0 { format!("{rate:.0}") } else { format!("{rate:.2}") };
+    Some(format!("{height}{scan}{rate}"))
+}
+
 /// Tells if `output[key]` is true (missing: true, as the functions default their senders on).
 fn is_true_or_missing(output: &Value, key: &str) -> bool {
     output[key].as_bool().unwrap_or(true)
@@ -536,7 +545,6 @@ enum Change {
     Generate(bool),
     AvOffset(f64),
     Mute(bool),
-    AvFormat(String),
     Source(String),
     Urls(Vec<(String, String)>),
 }
@@ -595,7 +603,8 @@ fn parse(body: &Map<String, Value>) -> Result<Vec<Change>, String> {
                 "generate" => Change::Generate(truthy(value)),
                 "offset_ms" => Change::AvOffset(number_of(value).filter(|number| (-500.0..=500.0).contains(number)).ok_or("avgen.offset_ms is −500 … 500")?),
                 "muted" => Change::Mute(truthy(value)),
-                "format" => Change::AvFormat(pick(value, "avgen.format", &catalog::AV_FORMATS)?),
+                // mxl-avsync 2.2 takes AVSYNC_VIDEO_FORMAT at run time but keeps its raster: refuse, do not pretend.
+                "format" => return Err("avgen.format is fixed when the generator's container starts (AVSYNC_VIDEO_FORMAT)".into()),
                 _ => return Err(format!("avgen.{key} is not a control")),
             });
         }

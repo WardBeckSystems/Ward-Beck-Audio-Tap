@@ -29,7 +29,7 @@ Module (device name): `tsig`.
 | `tsig/avgen/generate` | X767 AV SYNC GEN · GENERATE | bool | yes | yes (on air) | `GetTsigAvgenGenerate`, `SetTsigAvgenGenerate` |
 | `tsig/avgen/offset_ms` | X767 AV SYNC GEN · OFFSET | number -500 … 500 ms, step 1 | yes | yes (on air) | `GetTsigAvgenOffsetMs`, `SetTsigAvgenOffsetMs` |
 | `tsig/avgen/muted` | X767 AV SYNC GEN · MUTE | bool | yes | yes (on air) | `GetTsigAvgenMuted`, `SetTsigAvgenMuted` |
-| `tsig/avgen/format` | X767 AV SYNC GEN · FORMAT | enum: 1080p50, 1080p25, 1080p59.94, 1080i25 … (8 values) | yes | yes (on air) | `GetTsigAvgenFormat`, `SetTsigAvgenFormat` |
+| `tsig/avgen/format` | X767 AV SYNC GEN · FORMAT | enum: 1080p50, 1080p25, 1080p59.94, 1080i25 … (8 values) | yes | – | `GetTsigAvgenFormat` |
 | `tsig/avana/source` | X768 AV SYNC ANALYZER · ANALYZE | text | yes | yes | `GetTsigAvanaSource`, `SetTsigAvanaSource` |
 | `tsig/avana/offset_ms` | X768 AV SYNC ANALYZER · OFFSET | number -1000 … 1000 ms, step 0.1 | yes | – | `GetTsigAvanaOffsetMs` |
 | `tsig/avana/latency_ms` | X768 AV SYNC ANALYZER · LATENCY | number -1000 … 10000 ms, step 0.1 | yes | – | `GetTsigAvanaLatencyMs` |

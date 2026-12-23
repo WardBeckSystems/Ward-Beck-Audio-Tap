@@ -73,7 +73,7 @@ pub fn connect_mxl(agent: &ureq::Agent, node: &str, receiver: &str, domain: &str
         "sender_id": null, "master_enable": true, "activation": {"mode": "activate_immediate"},
         "transport_params": [{"mxl_domain_id": domain, "mxl_flow_id": flow}],
     });
-    call(agent, "PATCH", node, &format!("/x-nmos/connection/v1.1/single/receivers/{receiver}/staged"), Some(&body))
+    call(agent, "PATCH", node, &format!("/x-nmos/connection/v1.2/single/receivers/{receiver}/staged"), Some(&body))
 }
 
 /// Finds MXL flow `flow` in the Tap's domain scan (`services::mxl().scan_all_domains()`): its domain id, its label

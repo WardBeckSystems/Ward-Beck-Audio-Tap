@@ -153,18 +153,18 @@ fn player_controls_its_output() {
     assert_eq!(play.2["action"], "play");
 }
 
-/// AV SYNC: GENERATE starts and stops the generator; FORMAT is a live configuration key; ANALYZE connects the analyzer's
+/// AV SYNC: GENERATE starts and stops the generator; FORMAT is refused (the generator takes it at its container's start); ANALYZE connects the analyzer's
 /// two NMOS receivers to the picked video and the audio beside it.
 #[test]
 fn avsync_generates_and_analyzes() {
     let (controller, _, generator_log, analyzer_log) = rig();
     controller.post(&body(json!({"avgen": {"generate": false}})), &no_scan).unwrap();
-    controller.post(&body(json!({"avgen": {"format": "720p50"}})), &no_scan).unwrap();
+    assert!(controller.post(&body(json!({"avgen": {"format": "720p50"}})), &no_scan).is_err());
     controller.post(&body(json!({"avgen": {"offset_ms": -40, "muted": true}})), &no_scan).unwrap();
     assert!(controller.post(&body(json!({"avgen": {"offset_ms": 900}})), &no_scan).is_err());
     let generator_requests = generator_log.lock().unwrap().clone();
     assert!(generator_requests.iter().any(|(method, path, _)| method == "POST" && path == "/api/v1/generator/stop"));
-    assert!(generator_requests.iter().any(|(method, path, sent_body)| method == "PUT" && path == "/api/v1/config" && sent_body["AVSYNC_VIDEO_FORMAT"] == "720p50"));
+    assert!(!generator_requests.iter().any(|(method, path, _)| method == "PUT" && path == "/api/v1/config"));
     assert!(generator_requests.iter().any(|(method, path, sent_body)| method == "PATCH" && path == "/api/v1/generator" && sent_body["offset_ms"] == -40.0));
     assert!(generator_requests.iter().any(|(method, path, sent_body)| method == "PATCH" && path == "/api/v1/generator" && sent_body["muted"] == true));
     let scan = || json!({"Studio": {"id": "dom-1", "flows": [
