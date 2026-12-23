@@ -32,6 +32,9 @@
 //! Each value that a read changes goes into the change log (rewindle.rs), with the client of the POST before the read
 //! (else "tap"). The first read of a value and a parameter that cannot be set are not logged: they cannot be undone.
 
+#[path = "module_controls.rs"]
+pub mod module_controls;
+
 use crate::reply::{json_reply, loads_obj, qs_first, qs_int, Reply};
 use crate::{Plugin, RouteResult};
 use serde_json::{json, Map, Value};

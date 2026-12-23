@@ -57,4 +57,5 @@ impl services::Inserts for Service {
 pub fn plug() {
     services::provide_inserts(Box::new(Service));
     wbs_plugin::register(&InsertsPlugin);
+    crate::declare_parameters();
 }

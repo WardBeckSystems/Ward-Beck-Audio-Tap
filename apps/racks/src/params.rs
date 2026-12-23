@@ -26,143 +26,11 @@
 //! module); a further copy (M466.2) when it is made.
 
 use serde_json::Value;
+use wbs_plugin::params::module_controls::{known, Known};
 use wbs_plugin::params::{declare, Param};
 
 /// An open range: the DSP checks the value itself. Why: a number without a known range still needs one.
 const OPEN: f64 = 1e9;
-
-/// What is known of a control: its label, range, unit and step, or its options, or an action.
-enum Known {
-    Num(&'static str, f64, f64, &'static str, f64),
-    Opts(&'static str, &'static [&'static str]),
-    Bool(&'static str),
-    Action(&'static str),
-}
-
-/// Gives what is known of control `key` of `model`. Why: these ranges are the ones the DSP's `set` checks.
-fn known(model: &str, key: &str) -> Option<Known> {
-    use Known::*;
-    Some(match (model, key) {
-        (_, "insert") => Bool("INSERT"),
-        (_, "pre_gain_db") => Num("PRE GAIN", -20.0, 40.0, "dB", 0.5),
-        (_, "pre_drive") => Num("PRE DRIVE", 0.0, 100.0, "%", 1.0),
-        (_, "out_drive") => Num("OUT DRIVE", 0.0, 100.0, "%", 1.0),
-        (_, "out_db") => Num("OUT", -20.0, 20.0, "dB", 0.5),
-        ("CTC-1", "spkr_m") => Num("SPKR", 0.1, 5.0, "m", 0.01),
-        ("CTC-1", "dist_m") => Num("DIST", 0.2, 5.0, "m", 0.01),
-        ("CTC-1", "head_m") => Num("HEAD", 0.12, 0.3, "m", 0.005),
-        ("CTC-1", "depth") => Num("DEPTH", 0.0, 100.0, "%", 1.0),
-        ("CTC-1", "low_hz") => Num("LOW CUT", 20.0, 1000.0, "Hz", 1.0),
-        ("CTC-1", "room") => Opts("ROOM", &["A", "B", "C", "D", "E"]),
-        ("AEC-1", "adapt") => Num("ADAPT", 0.0, 100.0, "%", 1.0),
-        ("AEC-1", "suppress_db") => Num("SUPPRESS", 0.0, 40.0, "dB", 0.5),
-        ("AEC-1", "key_ms") => Num("KEY DELAY", 0.0, 1000.0, "ms", 1.0),
-        ("AEC-1", "tail_ms") => Num("TAIL", 20.0, 500.0, "ms", 1.0),
-        ("AEC-1", "reset") => Action("RESET"),
-        ("M401F", "depth_db") => Num("DEPTH", 6.0, 18.0, "dB", 0.5),
-        ("M401F", "width") => Num("WIDTH", 10.0, 80.0, "1/oct", 1.0),
-        ("M401F", "sens_db") => Num("SENS", 6.0, 24.0, "dB", 0.5),
-        ("M401F", "setup") => Bool("SETUP"),
-        ("M401F", "clear") => Action("CLEAR"),
-        ("M417", "mode") => Num("CONT / GATED", 0.0, 1.0, "", 1.0),
-        ("M417", "ratio") => Num("RATIO", 0.0, 2.0, "dB/dB", 0.05),
-        ("M417", "max_gain_db") => Num("MAX GAIN", 0.0, 20.0, "dB", 0.5),
-        ("M417", "response_s") => Num("RESPONSE", 1.0, 60.0, "s", 1.0),
-        ("M417", "ref_db") => Num("REF", -80.0, -20.0, "dBFS", 0.5),
-        ("M417", "leak_db") => Num("LEAK", -60.0, 0.0, "dB", 0.5),
-        ("M417", "set") => Action("SET"),
-        // the M466L's TRUE PEAK (the retired M466P's controls, 2026-12-13)
-        ("M466L", "tp") => Bool("TRUE PEAK"),
-        ("M466L", "ceiling_dbtp") => Num("CEILING", -12.0, 0.0, "dBTP", 0.1),
-        ("M466L", "lookahead_ms") => Num("LOOK-AHEAD", 0.5, 5.0, "ms", 0.1),
-        ("M466L", "release_ms") => Num("RELEASE", 10.0, 1000.0, "ms", 1.0),
-        ("M466L", "drive_db") => Num("DRIVE", 0.0, 20.0, "dB", 0.5),
-        ("M466L", "link") => Bool("LINK"),
-        // the McCurdy compressor (Ward-Beck-Plugin-Core inserts mccurdy_compressor.rs)
-        ("M406K", "sens_db") => Num("INPUT SENS", 0.0, 30.0, "dB", 0.5),
-        ("M406K", "comp_l") => Num("COMP/L (0 3:1, 1 4:1, 2 6:1, 3 12:1, 4 L)", 0.0, 4.0, "", 1.0),
-        ("M406K", "attack_ms") => Num("ATTACK", 0.5, 50.0, "ms", 0.1),
-        ("M406K", "release_ms") => Num("RELEASE", 50.0, 3000.0, "ms", 1.0),
-        ("M406K", "output_db") => Num("OUTPUT", 0.0, 20.0, "dB", 0.5),
-        ("M406L", "target_lufs") => Num("TARGET", -24.0, -16.0, "LUFS", 0.5),
-        ("M406L", "max_gain_db") => Num("MAX GAIN", 0.0, 15.0, "dB", 0.5),
-        ("M406L", "rise_s") => Num("RISE", 1.0, 30.0, "s", 0.5),
-        ("M406L", "fall_s") => Num("FALL", 1.0, 30.0, "s", 0.5),
-        ("M406L", "gate_lufs") => Num("GATE", -70.0, -30.0, "LUFS", 1.0),
-        ("M426", "semitones") => Num("SEMITONES", -12.0, 12.0, "st", 1.0),
-        ("M426", "cents") => Num("CENTS", -100.0, 100.0, "cents", 1.0),
-        ("M426", "mix") => Num("MIX", 0.0, 100.0, "%", 1.0),
-        ("M426", "formant") => Bool("FORMANT"),
-        ("M426", "low_latency") => Bool("LOW LAT"),
-        ("M467E", "thld_db") => Num("THRESHOLD", -80.0, 0.0, "dBFS", 0.5),
-        ("M467E", "ratio") => Num("RATIO 1:", 1.5, 4.0, "", 0.1),
-        ("M467E", "range_db") => Num("RANGE", 0.0, 80.0, "dB", 1.0),
-        ("M467E", "attack_ms") => Num("ATTACK", 0.1, 50.0, "ms", 0.1),
-        ("M467E", "release_ms") => Num("RELEASE", 10.0, 2000.0, "ms", 1.0),
-        ("M467E", "link") => Bool("LINK"),
-        ("M466R", "thld_db") => Num("THRESHOLD", -40.0, 0.0, "dBFS", 0.5),
-        ("M466R", "window_s") => Num("WINDOW", 0.1, 10.0, "s", 0.1),
-        ("M466R", "release_s") => Num("RELEASE", 0.5, 30.0, "s", 0.5),
-        ("M465E", "tap1_on") => Bool("TAP 1"),
-        ("M465E", "tap1_ms") => Num("TAP 1 TIME", 1.0, 2000.0, "ms", 1.0),
-        ("M465E", "tap1_db") => Num("TAP 1 LEVEL", -60.0, 0.0, "dB", 0.5),
-        ("M465E", "tap1_pan") => Num("TAP 1 PAN", -1.0, 1.0, "", 0.05),
-        ("M465E", "tap2_on") => Bool("TAP 2"),
-        ("M465E", "tap2_ms") => Num("TAP 2 TIME", 1.0, 2000.0, "ms", 1.0),
-        ("M465E", "tap2_db") => Num("TAP 2 LEVEL", -60.0, 0.0, "dB", 0.5),
-        ("M465E", "tap2_pan") => Num("TAP 2 PAN", -1.0, 1.0, "", 0.05),
-        ("M465E", "tap3_on") => Bool("TAP 3"),
-        ("M465E", "tap3_ms") => Num("TAP 3 TIME", 1.0, 2000.0, "ms", 1.0),
-        ("M465E", "tap3_db") => Num("TAP 3 LEVEL", -60.0, 0.0, "dB", 0.5),
-        ("M465E", "tap3_pan") => Num("TAP 3 PAN", -1.0, 1.0, "", 0.05),
-        ("M465E", "tap4_on") => Bool("TAP 4"),
-        ("M465E", "tap4_ms") => Num("TAP 4 TIME", 1.0, 2000.0, "ms", 1.0),
-        ("M465E", "tap4_db") => Num("TAP 4 LEVEL", -60.0, 0.0, "dB", 0.5),
-        ("M465E", "tap4_pan") => Num("TAP 4 PAN", -1.0, 1.0, "", 0.05),
-        ("M465E", "feedback_pct") => Num("FEEDBACK", 0.0, 95.0, "%", 1.0),
-        ("M465E", "damp_hz") => Num("DAMP", 500.0, 20000.0, "Hz", 10.0),
-        ("M465E", "mix_pct") => Num("MIX", 0.0, 100.0, "%", 1.0),
-        ("M465E", "sync") => Bool("SYNC"),
-        ("M465E", "bpm") => Num("BPM", 40.0, 240.0, "", 1.0),
-        ("M427", "delay_ms") => Num("DELAY", 0.1, 10.0, "ms", 0.01),
-        ("M427", "depth_ms") => Num("DEPTH", 0.0, 10.0, "ms", 0.01),
-        ("M427", "rate_hz") => Num("RATE", 0.02, 10.0, "Hz", 0.01),
-        ("M427", "feedback_pct") => Num("FEEDBACK", -95.0, 95.0, "%", 1.0),
-        ("M427", "mix_pct") => Num("MIX", 0.0, 100.0, "%", 1.0),
-        ("M427", "wide") => Bool("WIDE"),
-        ("M428", "shift_hz") => Num("SHIFT", -2000.0, 2000.0, "Hz", 0.01),
-        ("M428", "mix_pct") => Num("MIX", 0.0, 100.0, "%", 1.0),
-        ("CM-14", "octave") => Bool("OCT"),
-        ("CM-14", "avg") => Num("AVG (0 FAST, 1 SLOW, 2 INF)", 0.0, 2.0, "", 1.0),
-        ("CM-14", "weight") => Num("WEIGHT (0 Z, 1 A, 2 C)", 0.0, 2.0, "", 1.0),
-        ("CM-14", "peak") => Bool("PEAK"),
-        ("CM-14", "top_db") => Num("TOP", -60.0, 0.0, "dBFS", 1.0),
-        ("CM-14", "reset") => Action("RESET"),
-        ("CM-15", "avg_s") => Num("AVG", 0.5, 30.0, "s", 0.5),
-        ("CM-15", "auto") => Bool("AUTO"),
-        ("CM-15", "ch") => Num("CH", 1.0, 64.0, "", 1.0),
-        ("CM-15", "view") => Num("VIEW (0 TF, 1 IR)", 0.0, 1.0, "", 1.0),
-        ("CM-15", "reset") => Action("RESET"),
-        ("M468S", "preset") => Num("PRESET (0 THRU, 1 SWAP L/R, 2 MONO, 3 L>BOTH, 4 R>BOTH, 5 FILM>SMPTE, 6 SMPTE>FILM; -1 none)", -1.0, 6.0, "", 1.0),
-        ("M468S", "law_db") => Num("SUM LAW (3 or 6)", 3.0, 6.0, "dB", 3.0),
-        ("M468S", "ch") => Num("CHANNELS (read only)", 0.0, 16.0, "", 1.0),
-        // The McCurdy filters (Ward-Beck-Plugin-Core inserts/src/mccurdy.rs): switch positions, their meaning read only
-        ("M462N" | "M462D" | "M462S", "high_step") => Num("HF (0 … 4 CUT 15 … 3, 5 FLAT, 6 … 10 BOOST 2 … 10)", 0.0, 10.0, "", 1.0),
-        ("M462N" | "M462D" | "M462S", "low_step") => Num("LF (0 … 4 CUT 15 … 3, 5 FLAT, 6 … 10 BOOST 2 … 10)", 0.0, 10.0, "", 1.0),
-        ("M462N" | "M462D", "presence_frequency") => Num("PRESENCE f", 700.0, 5000.0, "Hz", 1.0),
-        ("M462N" | "M462D", "presence_quality") => Num("PRESENCE Q (0 MIN … 1 MAX)", 0.0, 1.0, "", 0.01),
-        ("M462N" | "M462D", "presence_level") => Num("LEVEL", 0.0, 10.0, "dB", 0.1),
-        ("M462N" | "M462D", "presence_boost") => Bool("LEVEL + (off: −)"),
-        ("M462N" | "M462D", "hum_reject") => Bool("60 Hz REJ"),
-        ("M462S", "presence_step") => Num("PRES (0 … 3 PRES 8 … 2, 4 FLAT, 5 … 8 MLF 2 … 8)", 0.0, 8.0, "", 1.0),
-        ("M462S", "presence_high") => Bool("6K Hz (off: 3K Hz)"),
-        ("M462T", "high_step") => Num("HF (0 … 4 CUT 10 … 2, 5 OFF, 6 … 10 BOOST 2 … 10)", 0.0, 10.0, "", 1.0),
-        ("M462T", "middle_step") => Num("MID (0 … 4 CUT 10 … 2, 5 OFF, 6 … 10 BOOST 2 … 10)", 0.0, 10.0, "", 1.0),
-        ("M462T", "low_step") => Num("LF (0 … 4 CUT 10 … 2, 5 OFF, 6 … 10 BOOST 2 … 10)", 0.0, 10.0, "", 1.0),
-        ("M462T", "middle_low") => Bool("3 KHz (off: 6 KHz)"),
-        _ => return None,
-    })
-}
 
 /// Gives the path word of a rack id (M466.2 → m466-2). Why: a parameter's path is lower case, no dots.
 fn slug(id: &str) -> String {
@@ -187,11 +55,11 @@ pub(crate) fn of(id: &str, settings: &Value) -> Vec<Param> {
         let write = format!(r#"{{"id": {id_json}, "settings": {{"{key}": $v}}}}"#);
         let word = key.replace('_', " ").to_ascii_uppercase();
         let parameter = match known(model, key) {
-            Some(Known::Num(l, lo, hi, unit, step)) => Param::number("racks", path, format!("{name} · {l}"), lo, hi, unit, step),
-            Some(Known::Opts(l, o)) => Param::options("racks", path, format!("{name} · {l}"), o),
-            Some(Known::Bool(l)) => Param::boolean("racks", path, format!("{name} · {l}")),
-            Some(Known::Action(l)) => {
-                out.push(Param::action("racks", path, format!("{name} · {l}")).write("/api/racks", format!(r#"{{"id": {id_json}, "settings": {{"{key}": true}}}}"#)));
+            Some(Known::Number(label, lowest, highest, unit, step)) => Param::number("racks", path, format!("{name} · {label}"), lowest, highest, unit, step),
+            Some(Known::Options(label, options)) => Param::options("racks", path, format!("{name} · {label}"), options),
+            Some(Known::Switch(label)) => Param::boolean("racks", path, format!("{name} · {label}")),
+            Some(Known::Action(label)) => {
+                out.push(Param::action("racks", path, format!("{name} · {label}")).write("/api/racks", format!(r#"{{"id": {id_json}, "settings": {{"{key}": true}}}}"#)));
                 continue;
             }
             None => match value {
@@ -273,6 +141,26 @@ mod tests {
         let aec = of("AEC-1.2", &json!({"tail_ms": 200.0}));
         assert_eq!(aec[1].kind.range(), Some((20.0, 500.0)));
         assert_eq!((aec[1].label.as_str(), aec[1].path.as_str()), ("M705E.2 · TAIL", "racks/aec-1-2/tail_ms"));
+    }
+
+    /// Why: a control surface maps a knob over the declared range (XTM.WBSps.ca#258), so each end must be a value the
+    /// DSP takes and no value outside it may be taken.
+    #[test]
+    fn the_channel_modules_ranges_are_the_ones_their_dsp_takes() {
+        for model in ["M404", "M464", "M462", "M462A", "M462B", "M466", "M467"] {
+            let settings = wbs_insert_dsp::Insert::new(model).unwrap().dsp.settings();
+            for parameter in of(model, &settings) {
+                let Some((low, high)) = parameter.kind.range() else { continue };
+                let key = parameter.path.rsplit('/').next().unwrap().to_string();
+                if settings[&key].is_number() && (key == "lf_hz" || key == "hf_hz") && (model == "M404" || model == "M464") {
+                    continue; // the frequency read-out of a switched filter: the DSP reports it, a client does not set it
+                }
+                assert!(high < OPEN, "{model} {key} has no range");
+                let takes = |value: f64| wbs_insert_dsp::Insert::new(model).unwrap().dsp.set(json!({key.clone(): value}).as_object().unwrap()).is_ok();
+                assert!(takes(low) && takes(high), "{model} {key}: the DSP refuses an end of {low} … {high}");
+                assert!(!takes(low - 1.0) && !takes(high + 1.0), "{model} {key}: the DSP takes more than {low} … {high}");
+            }
+        }
     }
 
     #[test]

@@ -14,6 +14,7 @@
 //! POST /api/inserts {slot, index, remove: true}       take it out
 //! POST /api/inserts {slot, index, on: true|false}     switch it in / out (out = bypassed)
 //! POST /api/inserts {slot, index, settings: {...}}    change any of its controls
+//! POST /api/inserts {slot, module, copy?, on | settings}   the same, the insert named by its module
 //! ```
 //! The settings stay in inserts.json beside the log.
 //!
@@ -22,8 +23,10 @@
 //! Files:
 //! - lib.rs: the chains, the POST, the devices and inserts.json (this file). The store stays here because it is
 //!   three short functions of the same state.
+//! - params.rs: the controls of the inserts as parameters of the registry (XTM.WBSps.ca#258).
 //! - plugin.rs: the host plugin, /api/inserts and the inserts service.
 
+mod params;
 mod plugin;
 pub use plugin::plug;
 
@@ -60,7 +63,10 @@ pub fn process(slot: &str, sample_rate: u32, planar: &mut [Vec<f32>]) {
 /// Gives GET /api/inserts: the inserts of each slot, their settings and meters, and the modules on offer.
 /// Why: the inserts face of the XTM shows it.
 pub fn status() -> Value {
-    lock().status()
+    let chains = lock();
+    let mut status = chains.status();
+    status["by_module"] = params::by_module(&chains);
+    status
 }
 
 /// Gives the insert chains as devices: one for each receiver slot (network, moip), with its modules in order.
@@ -95,10 +101,32 @@ fn devices_of(chains: &Chains) -> Vec<wbs_plugin::Device> {
 
 /// Applies one POST and saves inserts.json. Gives the whole status. Why: the inserts face changes the chains with it.
 pub fn post(body: &Map<String, Value>) -> Result<Value, String> {
-    let what = lock().post(body).inspect_err(|error| wbs_log::warn("inserts", error))?;
+    let what = apply(&mut lock(), body).inspect_err(|error| wbs_log::warn("inserts", error))?;
     wbs_log::info("inserts", &what);
+    params::declare_chains(&lock());
     save();
     Ok(status())
+}
+
+/// Declares the parameters of the inserts that are in the chains now. Why: `plug` calls it, so that the inserts of
+/// inserts.json have their parameters from the start.
+fn declare_parameters() {
+    params::declare_chains(&lock());
+}
+
+/// Applies one command to the chains. A command with `module` and no `index` names the insert by its module and copy
+/// number. Why: a parameter of the registry must reach the same insert after a move in the chain.
+fn apply(chains: &mut Chains, body: &Map<String, Value>) -> Result<String, String> {
+    match (body.get("module").and_then(Value::as_str), body.get("index")) {
+        (Some(module), None) => {
+            let slot = body.get("slot").and_then(Value::as_str).unwrap_or_default();
+            let copy = body.get("copy").and_then(Value::as_u64).unwrap_or(1) as usize;
+            let mut command = body.clone();
+            command.insert("index".into(), params::position(chains, slot, module, copy)?.into());
+            chains.post(&command)
+        }
+        _ => chains.post(body),
+    }
 }
 
 /// Gives the path of inserts.json, beside the log. Why: the inserts stay after a restart.
