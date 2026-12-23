@@ -1,0 +1,94 @@
+<!doctype html>
+<!-- Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca). -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Your first MOS link</title>
+<meta name="description" content="Try MOS (Media Object Server protocol) with one computer: the Audio Tap acts as a newsroom computer system and talks to itself as a MOS device. Which profiles open the MOS ports to the network.">
+<link rel="stylesheet" href="manual.css">
+</head>
+<body>
+<header class="top"><div class="wrap">
+  <a class="brand" href="index.html">Ward-Beck Audio Tap</a>
+  <nav>
+    <a href="kit.html">First 15 minutes</a>
+    <a href="first-stream.html">First stream</a>
+    <a href="index.html">Manual</a>
+    <a href="windows.html">Windows</a>
+    <a href="macos.html">macOS</a>
+    <a href="linux.html">Linux</a>
+  </nav>
+</div></header>
+
+<main class="wrap">
+  <h1>Your first MOS link</h1>
+  <p class="lede">One computer, nothing else to buy or set up: the Tap talks to itself, once as the newsroom and once as
+    the device. <span class="ver">any system · about 5 minutes</span></p>
+
+  <p><strong>MOS</strong> (Media Object Server protocol) is how a newsroom computer system (<strong>NCS</strong>), which
+    holds the running orders of a newscast, talks to the devices that play its video, sound and captions (the
+    <strong>MOS devices</strong>). The Tap is both at once: it has a <strong>MOS ID</strong> for when it is a device
+    and an <strong>NCS ID</strong> for when it is the newsroom.</p>
+
+  <div class="note">
+    <p><strong>You need:</strong> the Tap running (<a href="index.html#check">check it</a>) and the XTM open in a
+      browser on the same computer. Any profile will do: this test never leaves the computer.</p>
+  </div>
+
+  <h2 id="link">Make the link</h2>
+  <ol class="steps">
+    <li><h3>Open the MOS tab</h3>
+      <p>In the XTM's footer: <strong>CONTROL → MOS</strong>. The first module is <strong>MOS LINK</strong>.</p></li>
+    <li><h3>Keep the IDs</h3>
+      <p><strong>MOS ID</strong> and <strong>NCS ID</strong> are filled in already, from your computer's name (for
+        example <code>wbs.mycomputer.mos</code>). Press <strong>KEEP IDS</strong>. Note the MOS ID.</p></li>
+    <li><h3>Add the Tap as its own peer</h3>
+      <p>Under <strong>ADD A PEER</strong>: <strong>HOST</strong> <code>127.0.0.1</code>, <strong>ITS ID</strong> the MOS ID
+        from the field above, <strong>IT IS</strong> <em>A MOS DEVICE</em>, <strong>4.0 WEBSOCKET PORT</strong> left empty.
+        Press <strong>ADD</strong>. It shows under <strong>PEERS</strong>. A second peer, your NCS ID, appears when the
+        newsroom side first calls in: that is the Tap answering itself.</p></li>
+  </ol>
+
+  <h2 id="order">Send a running order</h2>
+  <ol class="steps">
+    <li><h3>Make it</h3>
+      <p>In <strong>RUNNING ORDERS</strong>, type a <strong>NEW ORDER ID</strong> (for example <code>FIRST</code>) and press
+        <strong>MAKE</strong>. It appears under <strong>THE TAP'S OWN</strong>, with one story.</p></li>
+    <li><h3>Send it</h3>
+      <p>With the order picked and your peer chosen in <strong>TO</strong>, press <strong>SEND</strong>. The same order now
+        appears under <strong>FROM NEWSROOMS</strong>: the device side received it.</p></li>
+    <li><h3>Say it is ready</h3>
+      <p>Press <strong>READY</strong>, beside SEND. Its row under FROM NEWSROOMS then shows <code>READY</code>.</p></li>
+    <li><h3>Read what was said</h3>
+      <p>In <strong>MONITOR</strong>, every message is a line, in and out: <code>roCreate</code> (here is a running order),
+        <code>roAck</code> (received), <code>roReadyToAir</code>. Press a line to read the whole message.</p></li>
+  </ol>
+  <p>The keys <strong>CUE</strong>, <strong>PLAY</strong> and <strong>STOP</strong> work on an <em>item</em> inside a story.
+    <strong>MAKE</strong> makes a story with no items, so there is nothing to play in this first test.</p>
+
+  <h2 id="ports">Who else can reach it</h2>
+  <p>The MOS ports are TCP <!-- ports:mos -->10540-10543<!-- /ports:mos -->. The <a href="linux.html#install">profile</a> chosen
+    at install decides who can reach them:</p>
+  <div class="tablewrap card"><table>
+    <tr><th>Profile</th><th>The MOS ports</th></tr>
+    <tr><td>Local only</td><td>this computer only</td></tr>
+    <tr><td>Listen only</td><td>this computer only</td></tr>
+    <tr><td>Full node</td><td>open to the network</td></tr>
+    <tr><td>Lab</td><td>open to the network</td></tr>
+  </table></div>
+  <p>To link a real newsroom system or MOS device on another computer, use <em>Full node</em>, and give the other side this
+    computer's network address, your two IDs and those ports.</p>
+
+  <h2 id="wrong">If it does not work</h2>
+  <ul>
+    <li>The module reads <strong>NO TAP</strong>: the Tap is not running, or it is too old to have MOS. Update it.</li>
+    <li>It reads <strong>NOT SERVED</strong>: another program holds one of the ports. Close it, or set
+      <code>WBS_MOS_LOWER</code>, <code>WBS_MOS_UPPER</code>, <code>WBS_MOS_QUERY</code> or <code>WBS_MOS_WEBSOCKET</code> to free ones.</li>
+    <li><strong>SEND</strong> reads <em>NO MOS DEVICE</em> in TO: the peer was not added as <em>A MOS DEVICE</em>.</li>
+  </ul>
+</main>
+
+<footer><div class="wrap">Copyright © 2016 Tony Kuzub, contributor and maintainer (<a href="mailto:i@like.audio">i@like.audio</a>). Licensed under the <a href="http://www.apache.org/licenses/LICENSE-2.0">Apache License 2.0</a>. Ward-Beck Systems is a trademark (<a href="https://ward-beck.com">Ward-Beck.com</a> - <a href="https://ward-beck.ca">Ward-Beck.ca</a>).</div></footer>
+</body>
+</html>
