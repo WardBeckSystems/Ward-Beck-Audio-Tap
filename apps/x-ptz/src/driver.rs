@@ -4,9 +4,9 @@
 //! Why a separate file: the engine (engine.rs) knows commands and poses; only this file knows sockets. A camera's
 //! worker owns its driver, so a slow camera never holds up another.
 //!
-//! - VISCA over IP (UDP 52381): every command waits for its ACK (150 ms at most), never for completion (a long
+//! - VISCA (Video System Control Architecture) over IP (Internet Protocol) (UDP (User Datagram Protocol) 52381): every command waits for its acknowledgement (150 milliseconds at most), never for completion (a long
 //!   absolute move would block the stick). A syntax error means "this head has no such thing" (`Ok(false)`).
-//! - Pelco-D over TCP (a serial-to-IP box) or a serial device path (set the baud with stty first): velocity and
+//! - Pelco-D over TCP (Transmission Control Protocol) (a serial-to-IP box) or a serial device path (set the baud with stty first): velocity and
 //!   presets only, no read-back.
 
 use crate::pelco;
@@ -18,26 +18,26 @@ use std::time::{Duration, Instant};
 
 /// The signed speeds of every axis, −1 … 1. Why: the stick, the rocker and the faders send one of these.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Vel {
+pub struct Velocity {
     pub pan: f64,
     pub tilt: f64,
     pub zoom: f64,
     pub focus: f64,
-    pub ped: f64,
+    pub pedestal: f64,
     pub dolly: f64,
 }
 
-impl Vel {
+impl Velocity {
     /// True when every axis is still. Why: the deadman stops only a head that moves.
     pub fn is_still(&self) -> bool {
-        [self.pan, self.tilt, self.zoom, self.focus, self.ped, self.dolly].iter().all(|v| v.abs() < 0.02)
+        [self.pan, self.tilt, self.zoom, self.focus, self.pedestal, self.dolly].iter().all(|speed| speed.abs() < 0.02)
     }
 }
 
 /// One command to a head. Why: the worker queues these; the driver sends them.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Cmd {
-    Drive(Vel),
+pub enum Command {
+    Drive(Velocity),
     Stop,
     /// pan and tilt in degrees, zoom in %, at speed 0 … 1
     Absolute { pan: f64, tilt: f64, zoom: Option<f64>, speed: f64 },
@@ -46,8 +46,8 @@ pub enum Cmd {
     Iris(f64),
     AutoFocus(bool),
     AutoIris(bool),
-    /// the head's own memory `k` (0-based): set or recall
-    Memory { set: bool, k: u8 },
+    /// the head's own memory `preset` (0-based): set or recall
+    Memory { set: bool, preset: u8 },
 }
 
 /// What a head said about itself. None: it did not say. Why: the engine keeps the last of each.
@@ -60,29 +60,29 @@ pub struct Readback {
     pub iris: Option<f64>,
     pub autofocus: Option<bool>,
     pub autoiris: Option<bool>,
-    pub ped_mm: Option<f64>,
-    pub dolly_mm: Option<f64>,
-    /// Some(true): the head drives PED / DOLLY; Some(false): it refused the inquiry
+    pub pedestal_millimetres: Option<f64>,
+    pub dolly_millimetres: Option<f64>,
+    /// Some(true): the head drives `PED` / `DOLLY`; Some(false): it refused the inquiry
     pub axes: Option<bool>,
 }
 
 /// A head's driver. Why: the worker talks to every protocol the same way.
 pub trait Driver: Send {
     /// Sends one command. Ok(false): the head has no such thing (the engine falls back or says so).
-    fn send(&mut self, c: &Cmd) -> Result<bool, String>;
+    fn send(&mut self, command: &Command) -> Result<bool, String>;
     /// Asks the head where it is. Why: the knobs follow the camera (#191).
     fn read(&mut self) -> Result<Readback, String>;
     /// True when the head takes absolute positions (a Tap-side fly-to needs them).
     fn absolute(&self) -> bool;
 }
 
-/// The VISCA over IP driver. Why: most PTZ heads speak it.
+/// The VISCA over IP driver. Why: most PTZ (Pan-Tilt-Zoom) heads speak it.
 pub struct ViscaIp {
-    sock: UdpSocket,
-    seq: u32,
+    socket: UdpSocket,
+    sequence: u32,
     reset: bool,
     /// the speeds last sent, so that only a changed axis goes out
-    last: Vel,
+    last: Velocity,
     timeout: Duration,
     profile: &'static Profile,
     /// the fastest pan and tilt speed bytes the head takes now
@@ -95,28 +95,28 @@ const BUSY_TRIES: u32 = 25;
 const BUSY_PAUSE: Duration = Duration::from_millis(20);
 
 impl ViscaIp {
-    /// Opens a socket to `addr` ("10.0.0.20" or "10.0.0.20:52381").
-    pub fn open(addr: &str, profile: &'static Profile) -> Result<ViscaIp, String> {
-        let target = if addr.contains(':') { addr.to_string() } else { format!("{addr}:{}", visca::PORT) };
-        let to = target.to_socket_addrs().map_err(|e| format!("{target}: {e}"))?.next().ok_or(format!("{target}: no address"))?;
-        let sock = UdpSocket::bind(if to.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" }).map_err(|e| e.to_string())?;
-        sock.connect(to).map_err(|e| e.to_string())?;
-        Ok(ViscaIp { sock, seq: 0, reset: false, last: Vel::default(), timeout: Duration::from_millis(150), profile, pan_maximum: visca::PAN_SPEED_MAX, tilt_maximum: visca::TILT_SPEED_MAX })
+    /// Opens a socket to `address` ("10.0.0.20" or "10.0.0.20:52381").
+    pub fn open(address: &str, profile: &'static Profile) -> Result<ViscaIp, String> {
+        let target = if address.contains(':') { address.to_string() } else { format!("{address}:{}", visca::PORT) };
+        let target_address = target.to_socket_addrs().map_err(|error| format!("{target}: {error}"))?.next().ok_or(format!("{target}: no address"))?;
+        let socket = UdpSocket::bind(if target_address.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" }).map_err(|error| error.to_string())?;
+        socket.connect(target_address).map_err(|error| error.to_string())?;
+        Ok(ViscaIp { socket, sequence: 0, reset: false, last: Velocity::default(), timeout: Duration::from_millis(150), profile, pan_maximum: visca::PAN_SPEED_MAXIMUM, tilt_maximum: visca::TILT_SPEED_MAXIMUM })
     }
 
     /// Sends one message and waits for its reply. Gives the reply message (no header), or Err on time-out.
-    fn exchange(&mut self, pt: u16, msg: &[u8]) -> Result<Vec<u8>, String> {
+    fn exchange(&mut self, payload: u16, message: &[u8]) -> Result<Vec<u8>, String> {
         if !self.reset {
             // the first message resets the head's counter, so our sequence numbers are the ones it expects
             self.reset = true;
-            let _ = self.sock.send(&visca::reset_seq(0));
+            let _ = self.socket.send(&visca::reset_sequence(0));
             let _ = self.wait(0, true);
-            self.seq = 0;
+            self.sequence = 0;
         }
-        self.seq = self.seq.wrapping_add(1);
-        let seq = self.seq;
-        self.sock.send(&visca::wrap(pt, seq, msg)).map_err(|e| e.to_string())?;
-        let answer = self.wait(seq, false);
+        self.sequence = self.sequence.wrapping_add(1);
+        let sequence = self.sequence;
+        self.socket.send(&visca::wrap(payload, sequence, message)).map_err(|error| error.to_string())?;
+        let answer = self.wait(sequence, false);
         if answer.is_err() {
             // a head that was switched off and on again wants the sequence reset once more
             self.reset = false;
@@ -124,33 +124,33 @@ impl ViscaIp {
         answer
     }
 
-    /// Waits for the reply with sequence `seq` (any control reply when `control`).
-    fn wait(&mut self, seq: u32, control: bool) -> Result<Vec<u8>, String> {
+    /// Waits for the reply with sequence `sequence` (any control reply when `control`).
+    fn wait(&mut self, sequence: u32, control: bool) -> Result<Vec<u8>, String> {
         let end = Instant::now() + self.timeout;
-        let mut buf = [0u8; 256];
+        let mut buffer = [0u8; 256];
         loop {
-            let left = end.saturating_duration_since(Instant::now());
-            if left.is_zero() {
+            let remaining = end.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
                 return Err("no answer".into());
             }
-            let _ = self.sock.set_read_timeout(Some(left));
-            let n = self.sock.recv(&mut buf).map_err(|_| "no answer".to_string())?;
-            let Some((pt, s, m)) = visca::unwrap(&buf[..n]) else { continue };
-            if control && pt == visca::PT_CONTROL_REPLY {
-                return Ok(m.to_vec());
+            let _ = self.socket.set_read_timeout(Some(remaining));
+            let length = self.socket.recv(&mut buffer).map_err(|_| "no answer".to_string())?;
+            let Some((payload, reply_sequence, message)) = visca::unwrap(&buffer[..length]) else { continue };
+            if control && payload == visca::PAYLOAD_CONTROL_REPLY {
+                return Ok(message.to_vec());
             }
-            if pt == visca::PT_REPLY && s == seq {
-                return Ok(m.to_vec());
+            if payload == visca::PAYLOAD_REPLY && reply_sequence == sequence {
+                return Ok(message.to_vec());
             }
         }
     }
 
     /// Sends a command: Ok(true) acknowledged, Ok(false) refused as unknown, Err on no answer or another error.
-    fn command(&mut self, msg: &[u8]) -> Result<bool, String> {
+    fn command(&mut self, message: &[u8]) -> Result<bool, String> {
         let mut tries = 0;
         loop {
-            let r = self.exchange(visca::PT_COMMAND, msg)?;
-            match visca::reply(&r) {
+            let reply = self.exchange(visca::PAYLOAD_COMMAND, message)?;
+            match visca::reply(&reply) {
                 Some(Reply::Ack | Reply::Done) => return Ok(true),
                 Some(Reply::Error(0x02)) => return Ok(false),
                 // 03, command buffer full: a head runs two commands at most; wait for one to finish
@@ -158,17 +158,17 @@ impl ViscaIp {
                     tries += 1;
                     std::thread::sleep(BUSY_PAUSE);
                 }
-                Some(Reply::Error(e)) => return Err(format!("camera error {e:02X}")),
+                Some(Reply::Error(code)) => return Err(format!("camera error {code:02X}")),
                 _ => return Err("bad reply".into()),
             }
         }
     }
 
     /// Sends an inquiry: Some(answer bytes), None when the head does not know it.
-    fn inquire(&mut self, msg: &[u8]) -> Result<Option<Vec<u8>>, String> {
-        let r = self.exchange(visca::PT_INQUIRY, msg)?;
-        match visca::reply(&r) {
-            Some(Reply::Answer(a)) => Ok(Some(a.to_vec())),
+    fn inquire(&mut self, message: &[u8]) -> Result<Option<Vec<u8>>, String> {
+        let reply = self.exchange(visca::PAYLOAD_INQUIRY, message)?;
+        match visca::reply(&reply) {
+            Some(Reply::Answer(answer)) => Ok(Some(answer.to_vec())),
             Some(Reply::Error(_)) => Ok(None),
             _ => Err("bad reply".into()),
         }
@@ -176,114 +176,114 @@ impl ViscaIp {
 }
 
 impl Driver for ViscaIp {
-    fn send(&mut self, c: &Cmd) -> Result<bool, String> {
-        match c {
-            Cmd::Drive(v) => {
+    fn send(&mut self, command: &Command) -> Result<bool, String> {
+        match command {
+            Command::Drive(velocity) => {
                 // only the axes that changed: a held stick sends one pan-tilt message, not five
-                let l = self.last;
+                let previous = self.last;
                 let mut ok = true;
-                if (v.pan, v.tilt) != (l.pan, l.tilt) {
-                    ok &= self.command(&visca::pan_tilt_drive_within(v.pan, v.tilt, self.pan_maximum, self.tilt_maximum))?;
+                if (velocity.pan, velocity.tilt) != (previous.pan, previous.tilt) {
+                    ok &= self.command(&visca::pan_tilt_drive_within(velocity.pan, velocity.tilt, self.pan_maximum, self.tilt_maximum))?;
                 }
-                if v.zoom != l.zoom {
-                    ok &= self.command(&visca::zoom_drive(v.zoom))?;
+                if velocity.zoom != previous.zoom {
+                    ok &= self.command(&visca::zoom_drive(velocity.zoom))?;
                 }
-                if v.focus != l.focus {
-                    ok &= self.command(&visca::focus_drive(v.focus))?;
+                if velocity.focus != previous.focus {
+                    ok &= self.command(&visca::focus_drive(velocity.focus))?;
                 }
-                if v.ped != l.ped {
-                    ok &= self.command(&visca::axis_drive(Axis::Ped, v.ped))?;
+                if velocity.pedestal != previous.pedestal {
+                    ok &= self.command(&visca::axis_drive(Axis::Pedestal, velocity.pedestal))?;
                 }
-                if v.dolly != l.dolly {
-                    ok &= self.command(&visca::axis_drive(Axis::Dolly, v.dolly))?;
+                if velocity.dolly != previous.dolly {
+                    ok &= self.command(&visca::axis_drive(Axis::Dolly, velocity.dolly))?;
                 }
-                self.last = *v;
+                self.last = *velocity;
                 Ok(ok)
             }
-            Cmd::Stop => {
-                let l = self.last;
-                self.last = Vel::default();
+            Command::Stop => {
+                let previous = self.last;
+                self.last = Velocity::default();
                 let mut ok = self.command(&visca::pan_tilt_stop())?;
                 ok &= self.command(&visca::zoom_drive(0.0))?;
                 ok &= self.command(&visca::focus_drive(0.0))?;
                 // a plain head refuses the pedestal stop: that is no failure
-                if l.ped != 0.0 || l.dolly != 0.0 {
-                    let _ = self.command(&visca::axis_drive(Axis::Ped, 0.0));
+                if previous.pedestal != 0.0 || previous.dolly != 0.0 {
+                    let _ = self.command(&visca::axis_drive(Axis::Pedestal, 0.0));
                     let _ = self.command(&visca::axis_drive(Axis::Dolly, 0.0));
                 }
                 Ok(ok)
             }
-            Cmd::Absolute { pan, tilt, zoom, speed } => {
+            Command::Absolute { pan, tilt, zoom, speed } => {
                 self.last.pan = 0.0;
                 self.last.tilt = 0.0;
                 let mut ok = self.command(&visca::pan_tilt_absolute(self.profile, *pan, *tilt, *speed, self.pan_maximum, self.tilt_maximum))?;
-                if let Some(z) = zoom {
-                    ok &= self.command(&visca::zoom_direct(*z))?;
+                if let Some(zoom) = zoom {
+                    ok &= self.command(&visca::zoom_direct(*zoom))?;
                 }
                 Ok(ok)
             }
-            Cmd::Zoom(z) => self.command(&visca::zoom_direct(*z)),
-            Cmd::Focus(f) => {
+            Command::Zoom(zoom) => self.command(&visca::zoom_direct(*zoom)),
+            Command::Focus(amount) => {
                 self.command(&visca::focus_auto(false))?;
-                self.command(&visca::focus_direct(self.profile, *f))
+                self.command(&visca::focus_direct(self.profile, *amount))
             }
-            Cmd::Iris(f) => {
+            Command::Iris(amount) => {
                 // turning IRIS takes the head out of auto (#191: "turning IRIS with AUTO IRIS lit unlights it")
-                let Some(position) = self.profile.iris_position(*f) else { return Ok(false) };
+                let Some(position) = self.profile.iris_position(*amount) else { return Ok(false) };
                 self.command(&visca::auto_iris(false))?;
                 self.command(&visca::iris_direct(position))
             }
-            Cmd::AutoFocus(on) => self.command(&visca::focus_auto(*on)),
-            Cmd::AutoIris(on) => self.command(&visca::auto_iris(*on)),
-            Cmd::Memory { set, k } => self.command(&visca::memory(*set, *k)),
+            Command::AutoFocus(on) => self.command(&visca::focus_auto(*on)),
+            Command::AutoIris(on) => self.command(&visca::auto_iris(*on)),
+            Command::Memory { set, preset } => self.command(&visca::memory(*set, *preset)),
         }
     }
 
     fn read(&mut self) -> Result<Readback, String> {
-        let mut r = Readback::default();
+        let mut readback = Readback::default();
         if self.profile.asks_speed_step {
-            if let Some(answer) = self.inquire(&visca::INQ_SPEED_STEP)? {
+            if let Some(answer) = self.inquire(&visca::INQUIRY_SPEED_STEP)? {
                 let extended = answer.first() == Some(&0x18);
-                self.pan_maximum = if extended { visca::EXTENDED_SPEED_MAX } else { visca::PAN_SPEED_MAX };
-                self.tilt_maximum = if extended { visca::EXTENDED_SPEED_MAX } else { visca::TILT_SPEED_MAX };
+                self.pan_maximum = if extended { visca::EXTENDED_SPEED_MAXIMUM } else { visca::PAN_SPEED_MAXIMUM };
+                self.tilt_maximum = if extended { visca::EXTENDED_SPEED_MAXIMUM } else { visca::TILT_SPEED_MAXIMUM };
             }
         }
-        if let Some(a) = self.inquire(&visca::INQ_PAN_TILT)? {
+        if let Some(answer) = self.inquire(&visca::INQUIRY_PAN_TILT)? {
             let (pan_nibbles, tilt_nibbles) = (self.profile.pan_nibbles, self.profile.tilt_nibbles);
-            if a.len() != pan_nibbles + tilt_nibbles {
+            if answer.len() != pan_nibbles + tilt_nibbles {
                 // never turn a head by numbers that do not fit it
-                return Err(format!("this head answers {} position digits, model {} expects {}: set the camera's model", a.len(), self.profile.name, pan_nibbles + tilt_nibbles));
+                return Err(format!("this head answers {} position digits, model {} expects {}: set the camera's model", answer.len(), self.profile.name, pan_nibbles + tilt_nibbles));
             }
-            r.pan = Some(visca::nibbles_to_degrees(&a[..pan_nibbles], self.profile.units_per_degree));
-            r.tilt = Some(visca::nibbles_to_degrees(&a[pan_nibbles..], self.profile.units_per_degree));
+            readback.pan = Some(visca::nibbles_to_degrees(&answer[..pan_nibbles], self.profile.units_per_degree));
+            readback.tilt = Some(visca::nibbles_to_degrees(&answer[pan_nibbles..], self.profile.units_per_degree));
         }
-        if let Some(a) = self.inquire(&visca::INQ_ZOOM)? {
+        if let Some(answer) = self.inquire(&visca::INQUIRY_ZOOM)? {
             // past the optical end a head counts its digital zoom; the knob stops at 100 %
-            r.zoom = visca::from_nibbles(&a).map(|u| ((u as f64 / visca::ZOOM_MAX).min(1.0) * 1000.0).round() / 10.0);
+            readback.zoom = visca::from_nibbles(&answer).map(|raw| ((raw as f64 / visca::ZOOM_MAXIMUM).min(1.0) * 1000.0).round() / 10.0);
         }
-        if let Some(a) = self.inquire(&visca::INQ_FOCUS)? {
-            r.focus = visca::from_nibbles(&a).map(|u| visca::focus_percent(self.profile, u));
+        if let Some(answer) = self.inquire(&visca::INQUIRY_FOCUS)? {
+            readback.focus = visca::from_nibbles(&answer).map(|raw| visca::focus_percent(self.profile, raw));
         }
-        if let Some(a) = self.inquire(&visca::INQ_FOCUS_MODE)? {
-            r.autofocus = a.first().map(|m| *m == 0x02);
+        if let Some(answer) = self.inquire(&visca::INQUIRY_FOCUS_MODE)? {
+            readback.autofocus = answer.first().map(|mode| *mode == 0x02);
         }
-        if let Some(a) = self.inquire(&visca::INQ_AE_MODE)? {
-            r.autoiris = a.first().map(|m| *m == 0x00);
+        if let Some(answer) = self.inquire(&visca::INQUIRY_EXPOSURE_MODE)? {
+            readback.autoiris = answer.first().map(|mode| *mode == 0x00);
         }
-        if let Some(a) = self.inquire(&visca::INQ_IRIS)? {
-            if a.len() >= 4 {
-                r.iris = self.profile.iris_f_number(((a[2] as u16 & 0xF) << 4) | (a[3] as u16 & 0xF));
+        if let Some(answer) = self.inquire(&visca::INQUIRY_IRIS)? {
+            if answer.len() >= 4 {
+                readback.iris = self.profile.iris_aperture(((answer[2] as u16 & 0xF) << 4) | (answer[3] as u16 & 0xF));
             }
         }
-        match self.inquire(&visca::INQ_AXES)? {
-            Some(a) => {
-                r.axes = Some(true);
-                r.ped_mm = visca::from_nibbles(&a).map(|u| u as i16 as f64);
-                r.dolly_mm = a.get(4..).and_then(visca::from_nibbles).map(|u| u as i16 as f64);
+        match self.inquire(&visca::INQUIRY_AXES)? {
+            Some(answer) => {
+                readback.axes = Some(true);
+                readback.pedestal_millimetres = visca::from_nibbles(&answer).map(|raw| raw as i16 as f64);
+                readback.dolly_millimetres = answer.get(4..).and_then(visca::from_nibbles).map(|raw| raw as i16 as f64);
             }
-            None => r.axes = Some(false),
+            None => readback.axes = Some(false),
         }
-        Ok(r)
+        Ok(readback)
     }
 
     fn absolute(&self) -> bool {
@@ -298,43 +298,43 @@ enum PelcoLink {
 }
 
 /// The Pelco-D driver.
-pub struct PelcoD {
+pub struct PelcoDriver {
     link: PelcoLink,
-    addr: u8,
+    address: u8,
 }
 
-impl PelcoD {
-    /// Opens `target` ("host:port" for TCP, "/dev/ttyUSB0" for a serial device) for camera address `addr`.
-    pub fn open(target: &str, addr: u8) -> Result<PelcoD, String> {
+impl PelcoDriver {
+    /// Opens `target` ("host:port" for TCP, "/dev/ttyUSB0" for a serial device) for camera address `address`.
+    pub fn open(target: &str, address: u8) -> Result<PelcoDriver, String> {
         let link = if target.starts_with('/') {
-            PelcoLink::Serial(std::fs::OpenOptions::new().write(true).open(target).map_err(|e| format!("{target}: {e}"))?)
+            PelcoLink::Serial(std::fs::OpenOptions::new().write(true).open(target).map_err(|error| format!("{target}: {error}"))?)
         } else {
-            let to = target.to_socket_addrs().map_err(|e| format!("{target}: {e}"))?.next().ok_or(format!("{target}: no address"))?;
-            let s = TcpStream::connect_timeout(&to, Duration::from_millis(500)).map_err(|e| format!("{target}: {e}"))?;
-            let _ = s.set_nodelay(true);
-            let _ = s.set_write_timeout(Some(Duration::from_millis(200)));
-            PelcoLink::Tcp(s)
+            let target_address = target.to_socket_addrs().map_err(|error| format!("{target}: {error}"))?.next().ok_or(format!("{target}: no address"))?;
+            let stream = TcpStream::connect_timeout(&target_address, Duration::from_millis(500)).map_err(|error| format!("{target}: {error}"))?;
+            let _ = stream.set_nodelay(true);
+            let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
+            PelcoLink::Tcp(stream)
         };
-        Ok(PelcoD { link, addr })
+        Ok(PelcoDriver { link, address })
     }
 
     /// Writes one frame.
-    fn put(&mut self, f: &[u8; 7]) -> Result<bool, String> {
+    fn put(&mut self, frame: &[u8; 7]) -> Result<bool, String> {
         match &mut self.link {
-            PelcoLink::Tcp(s) => s.write_all(f),
-            PelcoLink::Serial(s) => s.write_all(f),
+            PelcoLink::Tcp(stream) => stream.write_all(frame),
+            PelcoLink::Serial(stream) => stream.write_all(frame),
         }
         .map(|_| true)
-        .map_err(|e| e.to_string())
+        .map_err(|error| error.to_string())
     }
 }
 
-impl Driver for PelcoD {
-    fn send(&mut self, c: &Cmd) -> Result<bool, String> {
-        match c {
-            Cmd::Drive(v) => self.put(&pelco::drive(self.addr, v.pan, v.tilt, v.zoom, v.focus)),
-            Cmd::Stop => self.put(&pelco::stop(self.addr)),
-            Cmd::Memory { set, k } => self.put(&pelco::preset(self.addr, *set, k + 1)),
+impl Driver for PelcoDriver {
+    fn send(&mut self, command: &Command) -> Result<bool, String> {
+        match command {
+            Command::Drive(velocity) => self.put(&pelco::drive(self.address, velocity.pan, velocity.tilt, velocity.zoom, velocity.focus)),
+            Command::Stop => self.put(&pelco::stop(self.address)),
+            Command::Memory { set, preset } => self.put(&pelco::preset(self.address, *set, preset + 1)),
             // no absolute positions, no iris position, no auto modes on Pelco-D
             _ => Ok(false),
         }

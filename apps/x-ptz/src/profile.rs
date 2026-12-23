@@ -47,12 +47,12 @@ pub struct Profile {
     pub asks_speed_step: bool,
 }
 
-const BRC_X400_IRIS: &[(u8, f64)] = &[
+const SONY_X400_IRIS: &[(u8, f64)] = &[
     (0x05, 11.0), (0x06, 10.0), (0x07, 9.6), (0x08, 8.7), (0x09, 8.0), (0x0A, 7.3), (0x0B, 6.8), (0x0C, 6.2),
     (0x0D, 5.6), (0x0E, 5.2), (0x0F, 4.8), (0x10, 4.4), (0x11, 4.0), (0x12, 3.7), (0x13, 3.4), (0x14, 3.1),
     (0x15, 2.8), (0x16, 2.6), (0x17, 2.4), (0x18, 2.2), (0x19, 2.0),
 ];
-const BRC_X1000_IRIS: &[(u8, f64)] = &[
+const SONY_X1000_IRIS: &[(u8, f64)] = &[
     (0x05, 11.0), (0x06, 10.0), (0x07, 9.6), (0x08, 8.7), (0x09, 8.0), (0x0A, 7.3), (0x0B, 6.8), (0x0C, 6.2),
     (0x0D, 5.6), (0x0E, 5.2), (0x0F, 4.8), (0x10, 4.4), (0x11, 4.0), (0x12, 3.7), (0x13, 3.4), (0x14, 3.1),
     (0x15, 2.8),
@@ -70,21 +70,21 @@ pub const STANDARD: Profile = Profile {
     absolute_tilt_speed: true,
     asks_speed_step: false,
 };
-pub const BRC_X400: Profile = Profile {
+pub const SONY_X400: Profile = Profile {
     name: "sony-brc-x400",
     units_per_degree: 8704.0 / 170.0,
     focus_near: 0xF000,
-    iris: Iris::Table(BRC_X400_IRIS),
+    iris: Iris::Table(SONY_X400_IRIS),
     absolute_tilt_speed: false,
     ..STANDARD
 };
-pub const BRC_X1000: Profile = Profile {
+pub const SONY_X1000: Profile = Profile {
     name: "sony-brc-x1000",
     pan_nibbles: 5,
     units_per_degree: 40103.0 / 170.0,
     focus_near: 0xF000,
     focus_far: 0x0000,
-    iris: Iris::Table(BRC_X1000_IRIS),
+    iris: Iris::Table(SONY_X1000_IRIS),
     absolute_tilt_speed: false,
     ..STANDARD
 };
@@ -101,7 +101,7 @@ pub const ILME_FR7: Profile = Profile {
 };
 
 /// Every profile, for the API (Application Programming Interface) to list.
-pub const ALL: [&Profile; 4] = [&STANDARD, &BRC_X400, &BRC_X1000, &ILME_FR7];
+pub const ALL: [&Profile; 4] = [&STANDARD, &SONY_X400, &SONY_X1000, &ILME_FR7];
 
 impl Profile {
     /// The profile named `name`; None for an unknown name.
@@ -111,18 +111,18 @@ impl Profile {
     }
 
     /// The iris position of an f-number: the nearest the head has. None: the head has no iris position.
-    pub fn iris_position(&self, f_number: f64) -> Option<u8> {
+    pub fn iris_position(&self, aperture: f64) -> Option<u8> {
         match self.iris {
-            Iris::Even => Some(crate::visca::f_to_iris(f_number) as u8),
-            Iris::Table(table) => table.iter().min_by(|left, right| (left.1 - f_number).abs().total_cmp(&(right.1 - f_number).abs())).map(|entry| entry.0),
+            Iris::Even => Some(crate::visca::aperture_to_iris(aperture) as u8),
+            Iris::Table(table) => table.iter().min_by(|left, right| (left.1 - aperture).abs().total_cmp(&(right.1 - aperture).abs())).map(|entry| entry.0),
             Iris::None => None,
         }
     }
 
     /// The f-number of an iris position. None: the position is not in the head's table (closed, for one).
-    pub fn iris_f_number(&self, position: u16) -> Option<f64> {
+    pub fn iris_aperture(&self, position: u16) -> Option<f64> {
         match self.iris {
-            Iris::Even => Some(crate::visca::iris_to_f(position)),
+            Iris::Even => Some(crate::visca::iris_to_aperture(position)),
             Iris::Table(table) => table.iter().find(|entry| entry.0 as u16 == position).map(|entry| entry.1),
             Iris::None => None,
         }

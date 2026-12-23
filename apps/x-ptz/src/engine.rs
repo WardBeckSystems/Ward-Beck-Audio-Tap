@@ -12,7 +12,7 @@
 //! Discrete commands (presets, absolute positions, modes) queue in order. While a face shows (GET /api/ptz?watch=1
 //! within `WATCH`), each worker asks its head where it is every `READ_EVERY` (lazy off screen).
 
-use crate::driver::{Cmd, Driver, PelcoD, Readback, Vel, ViscaIp};
+use crate::driver::{Command, Driver, PelcoDriver, Readback, Velocity, ViscaIp};
 use crate::freed;
 use crate::tsl_in;
 use crate::profile::{Profile, STANDARD};
@@ -50,24 +50,24 @@ const EVENTS: usize = 32;
 
 /// The protocol a camera speaks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Proto {
+pub enum Protocol {
     Visca,
     PelcoD,
 }
 
-impl Proto {
-    /// The name in the API ("visca", "pelco-d").
+impl Protocol {
+    /// The name in the API (Application Programming Interface) ("visca", "pelco-d").
     pub fn name(self) -> &'static str {
         match self {
-            Proto::Visca => "visca",
-            Proto::PelcoD => "pelco-d",
+            Protocol::Visca => "visca",
+            Protocol::PelcoD => "pelco-d",
         }
     }
     /// Reads a name; None for an unknown one.
-    pub fn parse(text: &str) -> Option<Proto> {
+    pub fn parse(text: &str) -> Option<Protocol> {
         match text.to_ascii_lowercase().replace(['_', ' '], "-").as_str() {
-            "visca" | "visca-ip" | "visca-over-ip" => Some(Proto::Visca),
-            "pelco-d" | "pelco" | "pelcod" => Some(Proto::PelcoD),
+            "visca" | "visca-ip" | "visca-over-ip" => Some(Protocol::Visca),
+            "pelco-d" | "pelco" | "pelcod" => Some(Protocol::PelcoD),
             _ => None,
         }
     }
@@ -86,11 +86,11 @@ pub struct Place {
 
 /// What the user set for a camera (kept in ptz.json).
 #[derive(Clone, Debug, PartialEq)]
-pub struct Conf {
+pub struct Configuration {
     /// the camera's number (the key "n" in the settings file and the API)
     pub number: u32,
     pub name: String,
-    pub proto: Proto,
+    pub protocol: Protocol,
     /// the VISCA (Video System Control Architecture) head's numbers (profile.rs); Pelco-D does not use it
     pub profile: &'static Profile,
     /// "10.0.0.20", "10.0.0.20:52381", "10.0.0.30:4001" (Pelco over TCP (Transmission Control Protocol)) or
@@ -123,9 +123,9 @@ pub struct Live {
     pub error: String,
     pub readback: Readback,
     /// the speeds last sent to the head (RATE applied)
-    pub moving: Vel,
+    pub moving: Velocity,
     /// the speeds the controls ask for now (before RATE): a partial move keeps the other axes
-    pub want: Vel,
+    pub want: Velocity,
     pub rate: f64,
     /// the programme tally lamp
     pub programme: bool,
@@ -141,7 +141,7 @@ pub struct Live {
 /// One queued job for a worker.
 #[derive(Clone, Debug)]
 enum Job {
-    Cmd(Cmd),
+    Command(Command),
     Store(usize),
     Recall(usize, f64),
     Aim { pan: f64, tilt: f64, fly: f64 },
@@ -160,14 +160,14 @@ struct Fly {
 /// What waits for the worker.
 #[derive(Default)]
 struct Slot {
-    velocity: Option<Vel>,
+    velocity: Option<Velocity>,
     velocity_at: Option<Instant>,
     queue: VecDeque<Job>,
 }
 
 /// One camera: its settings, its state, its slot and its worker's stop flag.
 pub struct Camera {
-    pub conf: Mutex<Conf>,
+    pub configuration: Mutex<Configuration>,
     live: Mutex<Live>,
     slot: Mutex<Slot>,
     wake: Condvar,
@@ -185,8 +185,8 @@ impl Camera {
         lock_any(&self.live).clone()
     }
     /// The camera's settings now.
-    pub fn conf(&self) -> Conf {
-        lock_any(&self.conf).clone()
+    pub fn configuration(&self) -> Configuration {
+        lock_any(&self.configuration).clone()
     }
     /// Queues a job and wakes the worker.
     fn push(&self, job: Job) {
@@ -194,7 +194,7 @@ impl Camera {
         self.wake.notify_all();
     }
     /// Puts a velocity in the slot (the newest replaces the one waiting) and wakes the worker.
-    fn put_velocity(&self, velocity: Vel) {
+    fn put_velocity(&self, velocity: Velocity) {
         let mut slot = lock_any(&self.slot);
         slot.velocity = Some(velocity);
         slot.velocity_at = Some(Instant::now());
@@ -277,13 +277,13 @@ impl Engine {
     /// The cameras, in number order.
     pub fn cameras(&self) -> Vec<Arc<Camera>> {
         let mut cameras = lock_any(&self.cameras).clone();
-        cameras.sort_by_key(|camera| lock_any(&camera.conf).number);
+        cameras.sort_by_key(|camera| lock_any(&camera.configuration).number);
         cameras
     }
 
     /// The camera numbered `number`.
     pub fn camera(&self, number: u32) -> Option<Arc<Camera>> {
-        lock_any(&self.cameras).iter().find(|camera| lock_any(&camera.conf).number == number).cloned()
+        lock_any(&self.cameras).iter().find(|camera| lock_any(&camera.configuration).number == number).cloned()
     }
 
     /// The camera the bucket drives now (CAMERA SELECT), if it exists.
@@ -323,10 +323,10 @@ impl Engine {
     }
 
     /// Adds a camera and starts its worker. Gives its number (the lowest free one).
-    pub fn add(&self, mut settings: Conf, presets: [Option<Pose>; PRESETS], rate: f64) -> u32 {
+    pub fn add(&self, mut settings: Configuration, presets: [Option<Pose>; PRESETS], rate: f64) -> u32 {
         let number = {
             let cameras = lock_any(&self.cameras);
-            let used: Vec<u32> = cameras.iter().map(|camera| lock_any(&camera.conf).number).collect();
+            let used: Vec<u32> = cameras.iter().map(|camera| lock_any(&camera.configuration).number).collect();
             if settings.number > 0 && !used.contains(&settings.number) {
                 settings.number
             } else {
@@ -338,7 +338,7 @@ impl Engine {
             settings.name = format!("CAM {number}");
         }
         let camera = Arc::new(Camera {
-            conf: Mutex::new(settings),
+            configuration: Mutex::new(settings),
             live: Mutex::new(Live { rate: rate.clamp(RATE_MINIMUM, RATE_MAXIMUM), presets, ..Live::default() }),
             slot: Mutex::new(Slot::default()),
             wake: Condvar::new(),
@@ -353,7 +353,7 @@ impl Engine {
     /// Removes camera `number` and stops its worker. Gives false when there is none.
     pub fn remove(&self, number: u32) -> bool {
         let mut cameras = lock_any(&self.cameras);
-        let Some(position) = cameras.iter().position(|camera| lock_any(&camera.conf).number == number) else { return false };
+        let Some(position) = cameras.iter().position(|camera| lock_any(&camera.configuration).number == number) else { return false };
         let camera = cameras.remove(position);
         camera.stop.store(true, Ordering::SeqCst);
         camera.wake.notify_all();
@@ -363,22 +363,22 @@ impl Engine {
     }
 
     /// Changes a camera's settings with `change`; a new address or protocol restarts its worker's driver.
-    pub fn configure(&self, number: u32, change: impl FnOnce(&mut Conf)) -> Result<(), String> {
+    pub fn configure(&self, number: u32, change: impl FnOnce(&mut Configuration)) -> Result<(), String> {
         let camera = self.camera(number).ok_or(format!("no camera {number}"))?;
-        change(&mut lock_any(&camera.conf));
+        change(&mut lock_any(&camera.configuration));
         camera.wake.notify_all();
         self.save();
         Ok(())
     }
 
     /// Drives camera `number`: each Some speed replaces that axis, the others keep what was asked (the stick and the
-    /// ZOOM rocker held together). RATE scales pan and tilt. Why: the stick, the rocker, PED / DOLLY.
+    /// ZOOM rocker held together). RATE scales pan and tilt. Why: the stick, the rocker, `PED` / `DOLLY`.
     pub fn drive(&self, number: u32, ask: [Option<f64>; 6]) -> Result<(), String> {
         let camera = self.camera(number).ok_or(format!("no camera {number}"))?;
         let (rate, mut velocity) = {
             let mut live = lock_any(&camera.live);
             let want = &mut live.want;
-            for (slot, asked) in [&mut want.pan, &mut want.tilt, &mut want.zoom, &mut want.focus, &mut want.ped, &mut want.dolly].into_iter().zip(ask) {
+            for (slot, asked) in [&mut want.pan, &mut want.tilt, &mut want.zoom, &mut want.focus, &mut want.pedestal, &mut want.dolly].into_iter().zip(ask) {
                 if let Some(speed) = asked {
                     *slot = if speed.is_finite() { speed.clamp(-1.0, 1.0) } else { 0.0 };
                 }
@@ -397,35 +397,35 @@ impl Engine {
         if lock_any(&self.path).as_ref().is_some_and(|(_, path_camera)| *path_camera == number) {
             self.path_stop();
         }
-        lock_any(&camera.live).want = Vel::default();
+        lock_any(&camera.live).want = Velocity::default();
         {
             let mut slot = lock_any(&camera.slot);
             slot.velocity = None;
             slot.queue.retain(|job| !matches!(job, Job::Recall(..) | Job::Aim { .. }));
-            slot.queue.push_front(Job::Cmd(Cmd::Stop));
+            slot.queue.push_front(Job::Command(Command::Stop));
         }
         camera.wake.notify_all();
         Ok(())
     }
 
     /// Sends one discrete command to camera `number` (absolute pan / tilt / zoom, focus, iris, the auto keys).
-    pub fn command(&self, number: u32, command: Cmd) -> Result<(), String> {
+    pub fn command(&self, number: u32, command: Command) -> Result<(), String> {
         let camera = self.camera(number).ok_or(format!("no camera {number}"))?;
         // the knobs answer at once, before the next read-back
         {
             let mut live = lock_any(&camera.live);
             match &command {
-                Cmd::Iris(iris) => {
+                Command::Iris(iris) => {
                     live.readback.iris = Some(*iris);
                     live.readback.autoiris = Some(false);
                 }
-                Cmd::Focus(focus) => {
+                Command::Focus(focus) => {
                     live.readback.focus = Some(*focus);
                     live.readback.autofocus = Some(false);
                 }
-                Cmd::Zoom(zoom) => live.readback.zoom = Some(*zoom),
-                Cmd::AutoIris(on) => live.readback.autoiris = Some(*on),
-                Cmd::AutoFocus(on) => live.readback.autofocus = Some(*on),
+                Command::Zoom(zoom) => live.readback.zoom = Some(*zoom),
+                Command::AutoIris(on) => live.readback.autoiris = Some(*on),
+                Command::AutoFocus(on) => live.readback.autofocus = Some(*on),
                 _ => {}
             }
         }
@@ -433,11 +433,11 @@ impl Engine {
         {
             let mut slot = lock_any(&camera.slot);
             let same = |job: &Job| matches!((job, &command),
-                (Job::Cmd(Cmd::Iris(_)), Cmd::Iris(_)) | (Job::Cmd(Cmd::Focus(_)), Cmd::Focus(_)) | (Job::Cmd(Cmd::Zoom(_)), Cmd::Zoom(_))
-                | (Job::Cmd(Cmd::Absolute { .. }), Cmd::Absolute { .. }));
+                (Job::Command(Command::Iris(_)), Command::Iris(_)) | (Job::Command(Command::Focus(_)), Command::Focus(_)) | (Job::Command(Command::Zoom(_)), Command::Zoom(_))
+                | (Job::Command(Command::Absolute { .. }), Command::Absolute { .. }));
             slot.queue.retain(|job| !same(job));
         }
-        camera.push(Job::Cmd(command));
+        camera.push(Job::Command(command));
         Ok(())
     }
 
@@ -485,7 +485,7 @@ impl Engine {
     /// Aims camera `number` at a point of the placement (its own units) over the FLY time. Gives the pan and tilt.
     pub fn look_at(&self, number: u32, across: f64, along: f64, height: f64) -> Result<(f64, f64), String> {
         let camera = self.camera(number).ok_or(format!("no camera {number}"))?;
-        let (pan, tilt) = aim(&lock_any(&camera.conf).place, across, along, height);
+        let (pan, tilt) = aim(&lock_any(&camera.configuration).place, across, along, height);
         camera.push(Job::Aim { pan, tilt, fly: self.fly_seconds() });
         Ok((pan, tilt))
     }
@@ -574,12 +574,12 @@ impl Engine {
                 let Ok(length) = received else { continue };
                 let Some(packet) = freed::parse(&buffer[..length]) else { continue };
                 for camera in engine.cameras() {
-                    if lock_any(&camera.conf).freed_id == Some(packet.id) {
+                    if lock_any(&camera.configuration).freed_id == Some(packet.id) {
                         let mut live = lock_any(&camera.live);
                         live.readback.pan = Some(packet.pan);
                         live.readback.tilt = Some(packet.tilt);
-                        live.readback.ped_mm = Some(packet.z_mm);
-                        live.readback.dolly_mm = Some(packet.x_mm);
+                        live.readback.pedestal_millimetres = Some(packet.height_millimetres);
+                        live.readback.dolly_millimetres = Some(packet.track_millimetres);
                         live.freed_at = Some(Instant::now());
                         live.online = true;
                     }
@@ -614,7 +614,7 @@ impl Engine {
                 let Ok(length) = received else { continue };
                 for tally in tsl_in::parse(&buffer[..length]) {
                     for camera in engine.cameras() {
-                        if lock_any(&camera.conf).tsl_address == Some(tally.address) {
+                        if lock_any(&camera.configuration).tsl_address == Some(tally.address) {
                             let mut live = lock_any(&camera.live);
                             live.programme = tally.programme;
                             live.preview = tally.preview;
@@ -648,9 +648,9 @@ impl Engine {
             .cameras()
             .iter()
             .map(|camera| {
-                let (settings, live) = (camera.conf(), camera.live());
+                let (settings, live) = (camera.configuration(), camera.live());
                 json!({
-                    "n": settings.number, "name": settings.name, "protocol": settings.proto.name(), "model": settings.profile.name, "address": settings.address,
+                    "n": settings.number, "name": settings.name, "protocol": settings.protocol.name(), "model": settings.profile.name, "address": settings.address,
                     "pelco_addr": settings.pelco_address, "flow_id": settings.flow_id, "freed_id": settings.freed_id, "tsl_address": settings.tsl_address,
                     "place": {"x": settings.place.across, "y": settings.place.along, "z": settings.place.height, "heading": settings.place.heading},
                     "rate": live.rate,
@@ -670,7 +670,7 @@ impl Engine {
         let Some(path) = &self.save_to else { return };
         let Some(document) = std::fs::read_to_string(path).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok()) else { return };
         for camera in document["cameras"].as_array().into_iter().flatten() {
-            let Some(settings) = conf_of(camera) else { continue };
+            let Some(settings) = configuration_of(camera) else { continue };
             let mut presets = [None; PRESETS];
             for (index, preset) in camera["presets"].as_array().into_iter().flatten().enumerate().take(PRESETS) {
                 if preset.is_object() {
@@ -689,17 +689,17 @@ impl Engine {
     }
 }
 
-/// Reads a camera's settings from JSON (the settings file, or POST {add}). None without an address.
-pub fn conf_of(camera: &Value) -> Option<Conf> {
+/// Reads a camera's settings from JSON (JavaScript Object Notation) (the settings file, or POST {add}). None without an address.
+pub fn configuration_of(camera: &Value) -> Option<Configuration> {
     let address = camera["address"].as_str()?.trim().to_string();
     if address.is_empty() {
         return None;
     }
     let place = &camera["place"];
-    Some(Conf {
+    Some(Configuration {
         number: camera["n"].as_u64().unwrap_or(0) as u32,
         name: camera["name"].as_str().unwrap_or("").trim().to_uppercase(),
-        proto: camera["protocol"].as_str().and_then(Proto::parse).unwrap_or(Proto::Visca),
+        protocol: camera["protocol"].as_str().and_then(Protocol::parse).unwrap_or(Protocol::Visca),
         profile: camera["model"].as_str().and_then(Profile::parse).unwrap_or(&STANDARD),
         address,
         pelco_address: camera["pelco_addr"].as_u64().unwrap_or(1).clamp(1, 255) as u8,
@@ -716,24 +716,24 @@ pub fn conf_of(camera: &Value) -> Option<Conf> {
 }
 
 /// Opens the driver of a camera's settings.
-fn open(settings: &Conf) -> Result<Box<dyn Driver>, String> {
-    Ok(match settings.proto {
-        Proto::Visca => Box::new(ViscaIp::open(&settings.address, settings.profile)?),
-        Proto::PelcoD => Box::new(PelcoD::open(&settings.address, settings.pelco_address)?),
+fn open(settings: &Configuration) -> Result<Box<dyn Driver>, String> {
+    Ok(match settings.protocol {
+        Protocol::Visca => Box::new(ViscaIp::open(&settings.address, settings.profile)?),
+        Protocol::PelcoD => Box::new(PelcoDriver::open(&settings.address, settings.pelco_address)?),
     })
 }
 
 /// One camera's worker: it owns the driver, sends the slot, flies, reads back. Why: a slow head holds up only itself.
 fn worker(camera: Arc<Camera>, engine: Weak<Engine>) {
     let mut driver: Option<Box<dyn Driver>> = None;
-    let mut opened_for: Option<(Proto, String, u8, &str)> = None;
+    let mut opened_for: Option<(Protocol, String, u8, &str)> = None;
     let mut last_open_try: Option<Instant> = None;
     let mut last_velocity_sent: Option<Instant> = None;
     let mut last_read: Option<Instant> = None;
     let mut fly: Option<Fly> = None;
     let mut last_fly_step: Option<Instant> = None;
     let mut first_read = true;
-    let number = lock_any(&camera.conf).number;
+    let number = lock_any(&camera.configuration).number;
     let say = |message: String| {
         if let Some(engine) = engine.upgrade() {
             engine.event(message);
@@ -749,8 +749,8 @@ fn worker(camera: Arc<Camera>, engine: Weak<Engine>) {
             return;
         }
         // (re)open the driver when the settings changed or the last open failed (2 seconds apart)
-        let settings = lock_any(&camera.conf).clone();
-        let key = (settings.proto, settings.address.clone(), settings.pelco_address, settings.profile.name);
+        let settings = lock_any(&camera.configuration).clone();
+        let key = (settings.protocol, settings.address.clone(), settings.pelco_address, settings.profile.name);
         if opened_for.as_ref() != Some(&key) && last_open_try.is_none_or(|tried| tried.elapsed() > Duration::from_secs(2)) {
             last_open_try = Some(Instant::now());
             match open(&settings) {
@@ -788,7 +788,7 @@ fn worker(camera: Arc<Camera>, engine: Weak<Engine>) {
             if dead {
                 slot.velocity_at = None;
             }
-            (job.or(dead.then_some(Job::Cmd(Cmd::Stop))), velocity)
+            (job.or(dead.then_some(Job::Command(Command::Stop))), velocity)
         };
         let Some(head) = driver.as_mut() else {
             continue;
@@ -797,7 +797,7 @@ fn worker(camera: Arc<Camera>, engine: Weak<Engine>) {
             fly = None;
             lock_any(&camera.live).flying = false;
             last_velocity_sent = Some(Instant::now());
-            match head.send(&Cmd::Drive(velocity)) {
+            match head.send(&Command::Drive(velocity)) {
                 Ok(_) => lock_any(&camera.live).moving = velocity,
                 Err(error) => fail(&error),
             }
@@ -827,7 +827,7 @@ fn worker(camera: Arc<Camera>, engine: Weak<Engine>) {
                     (Some(from_zoom), Some(to_zoom)) => Some(from_zoom + (to_zoom - from_zoom) * eased),
                     (_, to_zoom) => to_zoom.filter(|_| progress >= 1.0),
                 };
-                if let Err(error) = head.send(&Cmd::Absolute { pan, tilt, zoom, speed: 1.0 }) {
+                if let Err(error) = head.send(&Command::Absolute { pan, tilt, zoom, speed: 1.0 }) {
                     fail(&error);
                 }
                 if progress >= 1.0 {
@@ -862,8 +862,8 @@ fn read_into(camera: &Camera, driver: &mut dyn Driver) {
             let readback = Readback {
                 pan: keep(live.readback.pan, reading.pan),
                 tilt: keep(live.readback.tilt, reading.tilt),
-                ped_mm: keep(live.readback.ped_mm, reading.ped_mm),
-                dolly_mm: keep(live.readback.dolly_mm, reading.dolly_mm),
+                pedestal_millimetres: keep(live.readback.pedestal_millimetres, reading.pedestal_millimetres),
+                dolly_millimetres: keep(live.readback.dolly_millimetres, reading.dolly_millimetres),
                 zoom: reading.zoom.or(live.readback.zoom),
                 focus: reading.focus.or(live.readback.focus),
                 iris: reading.iris.or(live.readback.iris),
@@ -883,17 +883,17 @@ fn read_into(camera: &Camera, driver: &mut dyn Driver) {
 
 /// Runs one queued job on the head.
 fn run_job(camera: &Camera, driver: &mut dyn Driver, job: Job, fly: &mut Option<Fly>, say: &dyn Fn(String)) -> Result<(), String> {
-    let number = lock_any(&camera.conf).number;
+    let number = lock_any(&camera.configuration).number;
     match job {
-        Job::Cmd(command) => {
-            if matches!(command, Cmd::Stop) {
+        Job::Command(command) => {
+            if matches!(command, Command::Stop) {
                 *fly = None;
                 let mut live = lock_any(&camera.live);
                 live.flying = false;
                 live.going_to = None;
-                live.moving = Vel::default();
+                live.moving = Velocity::default();
             }
-            if matches!(command, Cmd::Absolute { .. }) {
+            if matches!(command, Command::Absolute { .. }) {
                 *fly = None;
             }
             if !driver.send(&command)? {
@@ -906,7 +906,7 @@ fn run_job(camera: &Camera, driver: &mut dyn Driver, job: Job, fly: &mut Option<
             }
             let readback = lock_any(&camera.live).readback;
             let pose = Pose { pan: readback.pan, tilt: readback.tilt, zoom: readback.zoom };
-            let in_head = driver.send(&Cmd::Memory { set: true, k: preset as u8 }).unwrap_or(false);
+            let in_head = driver.send(&Command::Memory { set: true, preset: preset as u8 }).unwrap_or(false);
             if pose.pan.is_none() && !in_head {
                 return Err(format!("preset {} not stored: the head did not answer", preset + 1));
             }
@@ -918,7 +918,7 @@ fn run_job(camera: &Camera, driver: &mut dyn Driver, job: Job, fly: &mut Option<
             let to = pose.pan.zip(pose.tilt);
             lock_any(&camera.live).going_to = Some(preset);
             // a cut (no FLY time) uses the head's own memory; a FLY time, or a head without memories, flies Tap-side
-            if (fly_seconds < 0.05 || !driver.absolute() || to.is_none()) && driver.send(&Cmd::Memory { set: false, k: preset as u8 })? {
+            if (fly_seconds < 0.05 || !driver.absolute() || to.is_none()) && driver.send(&Command::Memory { set: false, preset: preset as u8 })? {
                 lock_any(&camera.live).going_to = None;
                 return Ok(());
             }
@@ -946,16 +946,16 @@ fn start_fly(camera: &Camera, driver: &mut dyn Driver, fly: &mut Option<Fly>, to
 }
 
 /// A command's name for "the head has no …".
-fn command_name(command: &Cmd) -> &'static str {
+fn command_name(command: &Command) -> &'static str {
     match command {
-        Cmd::Drive(_) => "such axis",
-        Cmd::Stop => "stop",
-        Cmd::Absolute { .. } => "absolute position",
-        Cmd::Zoom(_) => "zoom position",
-        Cmd::Focus(_) => "focus position",
-        Cmd::Iris(_) => "iris position",
-        Cmd::AutoFocus(_) => "auto focus",
-        Cmd::AutoIris(_) => "auto iris",
-        Cmd::Memory { .. } => "memories",
+        Command::Drive(_) => "such axis",
+        Command::Stop => "stop",
+        Command::Absolute { .. } => "absolute position",
+        Command::Zoom(_) => "zoom position",
+        Command::Focus(_) => "focus position",
+        Command::Iris(_) => "iris position",
+        Command::AutoFocus(_) => "auto focus",
+        Command::AutoIris(_) => "auto iris",
+        Command::Memory { .. } => "memories",
     }
 }

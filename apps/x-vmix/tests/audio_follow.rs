@@ -134,7 +134,7 @@ fn announcers_cut_their_cameras_on_the_mixer_and_a_ptz_preset_reaches_the_simula
     // the PTZ: camera 1 on the VISCA simulator with preset 3; FLY 5 s, so it is still moving at the take
     wbs_ptz::plug();
     let simulator = wbs_ptz::sim::Sim::start("127.0.0.1:0", false).unwrap();
-    let added = wbs_plugin::route_post("/api/ptz", &json!({"add": {"name": "ANNOUNCER 1", "address": simulator.addr().to_string()}}).to_string());
+    let added = wbs_plugin::route_post("/api/ptz", &json!({"add": {"name": "ANNOUNCER 1", "address": simulator.address().to_string()}}).to_string());
     assert!(matches!(added, Some(Ok(_))), "the camera is added");
     assert!(until(3000, || ptz_status()["cameras"]["1"]["online"] == true), "the simulator answers");
     assert!(matches!(wbs_plugin::route_post("/api/ptz/1/preset", r#"{"store": 3}"#), Some(Ok(_))));
