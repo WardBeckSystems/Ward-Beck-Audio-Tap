@@ -90,7 +90,8 @@ ndi = ["wbs-ndi"]
 dist = ["wbs-dist"]
 anc = ["wbs-anc"]
 # CONTROL + the protocols
-statebase = ["wbs-statebase"]
+# The snapshots and cues run with the parameter registry (master): a recall reads every setting there (XTM#253).
+statebase = ["wbs-statebase", "wbs-snapshot"]
 logic = ["wbs-logic"]
 streamdeck = ["wbs-streamdeck"]
 midi = ["wbs-midi"]

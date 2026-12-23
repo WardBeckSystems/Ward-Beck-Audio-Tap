@@ -4311,6 +4311,7 @@ dependencies = [
  "wbs-setup",
  "wbs-signal-presence",
  "wbs-siteupdate",
+ "wbs-snapshot",
  "wbs-snmp",
  "wbs-spectrolith",
  "wbs-sprockets",
@@ -5569,6 +5570,17 @@ dependencies = [
  "wbs-plugin",
  "wbs-plugin-build",
  "zip 2.4.2",
+]
+
+[[package]]
+name = "wbs-snapshot"
+version = "26.12.22"
+dependencies = [
+ "serde_json",
+ "wbs-common",
+ "wbs-log",
+ "wbs-plugin",
+ "wbs-plugin-build",
 ]
 
 [[package]]

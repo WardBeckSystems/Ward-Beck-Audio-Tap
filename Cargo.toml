@@ -184,6 +184,8 @@ wbs-paging = { path = "modules/Paging-Router.WBSps.ca/rust" }
 wbs-signal-presence = { path = "modules/Signal-Presence.WBSps.ca/rust" }
 wbs-premix = { path = "modules/PreMix.WBSps.ca/rust" }
 wbs-router = { path = "apps/router" }
+# Snapshots and cues of the console (XTM#253)
+wbs-snapshot = { path = "apps/snapshot" }
 wbs-carts = { path = "modules/Cart-Library.WBSps.ca/rust" }
 wbs-loops = { path = "modules/Loop-Player.WBSps.ca/rust" }
 wbs-stage = { path = "modules/PLACE.STAGE.WBSps.ca/rust/stage" }

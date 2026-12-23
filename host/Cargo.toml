@@ -45,6 +45,8 @@ wbs-clocks = { workspace = true, optional = true }
 wbs-signal-presence = { workspace = true, optional = true }
 wbs-premix = { workspace = true, optional = true }
 wbs-router = { workspace = true, optional = true }
+# Snapshots and cues of the console (XTM#253)
+wbs-snapshot = { workspace = true, optional = true }
 # the page's own audio in and out: the browser tab and microphone ingests, the headphone monitor's egress (Browser.WBSps.ca)
 wbs-browser = { workspace = true, optional = true }
 wbs-carts = { workspace = true, optional = true }
@@ -162,7 +164,7 @@ plugins = [
     "wbs-bpm", "wbs-spectrolith", "wbs-logic", "wbs-statebase", "wbs-diagnostics", "wbs-setup", "wbs-siteupdate",
     "wbs-x-meter-sacn", "wbs-x-lighting", "wbs-ptz", "wbs-x-ccu", "wbs-x-vmix", "wbs-x-vrouter", "wbs-x-mv",
     "wbs-x-replay", "wbs-x-gateways", "wbs-x-conditioning", "wbs-x-tsig", "wbs-x-gfx", "wbs-x-tally", "wbs-x-encode",
-    "wbs-x-vmeasure", "wbs-streamdeck", "wbs-daw",
+    "wbs-x-vmeasure", "wbs-streamdeck", "wbs-daw", "wbs-snapshot",
 ]
 # the base every member build has: the engine process (racks.toml `engine`), the patchbay, the router and the hardware,
 # the monitor out, AoIP and its clock, the computer's meters, the parameter registry (STATEBASE, racks.toml `master`),
@@ -170,5 +172,5 @@ plugins = [
 core = [
     "wbs-mxl-app", "wbs-mxl-sdk", "wbs-patchbay", "wbs-receivers", "wbs-inserts", "wbs-ipmxl", "wbs-aes67",
     "wbs-router", "wbs-hardware", "wbs-headphones", "wbs-aoip", "wbs-ntp", "wbs-computer", "wbs-statebase",
-    "wbs-setup", "wbs-diagnostics", "wbs-siteupdate", "wbs-daw",
+    "wbs-setup", "wbs-diagnostics", "wbs-siteupdate", "wbs-daw", "wbs-snapshot",
 ]
