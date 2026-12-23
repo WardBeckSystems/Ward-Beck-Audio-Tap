@@ -2,7 +2,7 @@
 //! The VISION MIXER's settings in vmix.json, beside the Tap log.
 //!
 //! Why a separate file: the settings file is one job. lib.rs calls `load` once and `save` after each POST. Kept: the
-//! link, the source names and ids, the aux names and receivers, the transition, the keyers' set-up, the presets and
+//! link, the source names and ids, the auxiliary names and receivers, the transition, the keyers' set-up, the presets and
 //! the macros, the AUDIO FOLLOW's settings (also in the STATEBASE, follow_thread.rs). Not kept: what is on air (FlowXer
 //! keeps that; the readback brings it).
 
@@ -17,31 +17,31 @@ fn path() -> std::path::PathBuf {
 }
 
 /// A keyer's set-up as JSON (not ON: that is on air).
-fn key_json(k: &Keyer) -> Value {
-    json!({"tie": k.tie, "mode": k.mode, "fill": k.fill, "clip": k.clip, "gain": k.gain, "rate": k.rate})
+fn key_json(keyer: &Keyer) -> Value {
+    json!({"tie": keyer.tie, "mode": keyer.mode, "fill": keyer.fill, "clip": keyer.clip, "gain": keyer.gain, "rate": keyer.rate})
 }
 /// Reads a keyer's set-up.
-fn key_from(k: &mut Keyer, v: &Value) {
-    k.tie = v["tie"].as_bool().unwrap_or(false);
-    k.mode = v["mode"].as_u64().unwrap_or(0).min(2) as usize;
-    k.fill = v["fill"].as_u64().unwrap_or(0).min(crate::engine::SOURCES as u64) as usize;
-    k.clip = v["clip"].as_f64().unwrap_or(0.5).clamp(0.0, 1.0);
-    k.gain = v["gain"].as_f64().unwrap_or(0.5).clamp(0.0, 1.0);
-    k.rate = v["rate"].as_u64().unwrap_or(25).clamp(1, 999) as u32;
+fn key_from(keyer: &mut Keyer, saved: &Value) {
+    keyer.tie = saved["tie"].as_bool().unwrap_or(false);
+    keyer.mode = saved["mode"].as_u64().unwrap_or(0).min(2) as usize;
+    keyer.fill = saved["fill"].as_u64().unwrap_or(0).min(crate::engine::SOURCES as u64) as usize;
+    keyer.clip = saved["clip"].as_f64().unwrap_or(0.5).clamp(0.0, 1.0);
+    keyer.gain = saved["gain"].as_f64().unwrap_or(0.5).clamp(0.0, 1.0);
+    keyer.rate = saved["rate"].as_u64().unwrap_or(25).clamp(1, 999) as u32;
 }
 
-/// Gives the settings as JSON. Why: `save` writes it; the tests read it back.
-pub fn to_json(m: &Vmix, link: &Link, follow: &AudioFollow) -> Value {
+/// Gives the settings as JSON (JavaScript Object Notation). Why: `save` writes it; the tests read it back.
+pub fn to_json(mixer: &Vmix, link: &Link, follow: &AudioFollow) -> Value {
     json!({
         "link": {"base": link.base, "token": link.token, "enabled": link.enabled},
-        "panel": m.panel, "fps": m.fps,
-        "sources": m.sources.iter().map(|s| json!({"id": s.id, "name": s.name, "sender": s.sender})).collect::<Vec<_>>(),
-        "auxes": m.auxes.iter().map(|a| json!({"name": a.name, "receiver": a.receiver, "source": a.source})).collect::<Vec<_>>(),
-        "trans": {"kind": m.trans.kind.name(), "rate": m.trans.rate, "pattern": m.trans.pattern, "reverse": m.trans.reverse, "flip_flop": m.trans.flip_flop, "bkgd": m.trans.bkgd},
-        "keyers": m.keyers.iter().map(key_json).collect::<Vec<_>>(),
-        "dsks": m.dsks.iter().map(key_json).collect::<Vec<_>>(),
-        "presets": m.presets.iter().map(|p| p.as_ref().map_or(Value::Null, |p| json!({"pgm": p.pgm, "pvw": p.pvw, "kind": p.kind.name(), "rate": p.rate, "keys": p.keys}))).collect::<Vec<_>>(),
-        "macros": m.macros.iter().map(|mc| mc.steps.iter().map(|(t, b)| json!([t, b])).collect::<Vec<_>>()).collect::<Vec<_>>(),
+        "panel": mixer.panel, "fps": mixer.fps,
+        "sources": mixer.sources.iter().map(|source| json!({"id": source.id, "name": source.name, "sender": source.sender})).collect::<Vec<_>>(),
+        "auxes": mixer.auxes.iter().map(|auxiliary| json!({"name": auxiliary.name, "receiver": auxiliary.receiver, "source": auxiliary.source})).collect::<Vec<_>>(),
+        "trans": {"kind": mixer.trans.kind.name(), "rate": mixer.trans.rate, "pattern": mixer.trans.pattern, "reverse": mixer.trans.reverse, "flip_flop": mixer.trans.flip_flop, "bkgd": mixer.trans.bkgd},
+        "keyers": mixer.keyers.iter().map(key_json).collect::<Vec<_>>(),
+        "dsks": mixer.dsks.iter().map(key_json).collect::<Vec<_>>(),
+        "presets": mixer.presets.iter().map(|preset| preset.as_ref().map_or(Value::Null, |preset| json!({"pgm": preset.program_source, "pvw": preset.preview_source, "kind": preset.kind.name(), "rate": preset.rate, "keys": preset.keys}))).collect::<Vec<_>>(),
+        "macros": mixer.macros.iter().map(|recorded| recorded.steps.iter().map(|(waited, body)| json!([waited, body])).collect::<Vec<_>>()).collect::<Vec<_>>(),
         "follow": follow.settings_json(),
     })
 }
@@ -57,72 +57,72 @@ fn earlier_identifier(number: usize) -> String {
 }
 
 /// Reads the settings from JSON over the defaults; anything missing or wrong keeps its default.
-pub fn from_json(v: &Value) -> (Vmix, Link, AudioFollow) {
-    let mut m = Vmix::default();
+pub fn from_json(value: &Value) -> (Vmix, Link, AudioFollow) {
+    let mut mixer = Vmix::default();
     let mut link = Link::default();
-    if let Some(b) = v["link"]["base"].as_str().filter(|b| b.starts_with("http://")) {
-        link.base = b.into();
+    if let Some(base) = value["link"]["base"].as_str().filter(|base| base.starts_with("http://")) {
+        link.base = base.into();
     }
-    link.token = v["link"]["token"].as_str().unwrap_or("").into();
-    link.enabled = v["link"]["enabled"].as_bool().unwrap_or(true);
-    if let Some(p) = v["panel"].as_str().filter(|p| p.starts_with("me-")) {
-        m.panel = p.into();
+    link.token = value["link"]["token"].as_str().unwrap_or("").into();
+    link.enabled = value["link"]["enabled"].as_bool().unwrap_or(true);
+    if let Some(panel) = value["panel"].as_str().filter(|panel| panel.starts_with("me-")) {
+        mixer.panel = panel.into();
     }
-    m.fps = v["fps"].as_u64().filter(|f| (1..=120).contains(f)).unwrap_or(50) as u32;
-    let saved = v["sources"].as_array().map(Vec::as_slice).unwrap_or_default();
+    mixer.fps = value["fps"].as_u64().filter(|rate| (1..=120).contains(rate)).unwrap_or(50) as u32;
+    let saved = value["sources"].as_array().map(Vec::as_slice).unwrap_or_default();
     // a file written with the earlier default identifiers, which FlowXer does not know: those take today's defaults
     let earlier_defaults = saved.iter().enumerate().any(|(position, one)| {
         let identifier = one["id"].as_str().unwrap_or("");
         identifier.starts_with("in-") && identifier == earlier_identifier(position + 1) || identifier.starts_with("still-")
     });
-    for (position, (s, j)) in m.sources.iter_mut().zip(saved).enumerate() {
-        if let Some(identifier) = j["id"].as_str() {
+    for (position, (source, stored)) in mixer.sources.iter_mut().zip(saved).enumerate() {
+        if let Some(identifier) = stored["id"].as_str() {
             if !(earlier_defaults && identifier == earlier_identifier(position + 1)) {
-                s.id = identifier.into();
+                source.id = identifier.into();
             }
         }
-        if let Some(x) = j["name"].as_str() { s.name = x.into(); }
-        if let Some(x) = j["sender"].as_str() { s.sender = x.into(); }
+        if let Some(text) = stored["name"].as_str() { source.name = text.into(); }
+        if let Some(text) = stored["sender"].as_str() { source.sender = text.into(); }
     }
-    for (a, j) in m.auxes.iter_mut().zip(v["auxes"].as_array().into_iter().flatten()) {
-        if let Some(x) = j["name"].as_str() { a.name = x.into(); }
-        if let Some(x) = j["receiver"].as_str() { a.receiver = x.into(); }
-        a.source = j["source"].as_u64().unwrap_or(0).min(crate::engine::SOURCES as u64) as usize;
+    for (auxiliary, stored) in mixer.auxes.iter_mut().zip(value["auxes"].as_array().into_iter().flatten()) {
+        if let Some(text) = stored["name"].as_str() { auxiliary.name = text.into(); }
+        if let Some(text) = stored["receiver"].as_str() { auxiliary.receiver = text.into(); }
+        auxiliary.source = stored["source"].as_u64().unwrap_or(0).min(crate::engine::SOURCES as u64) as usize;
     }
-    let t = &v["trans"];
-    m.trans.kind = t["kind"].as_str().and_then(Kind::parse).unwrap_or(Kind::Mix);
-    m.trans.rate = t["rate"].as_u64().unwrap_or(25).clamp(1, 999) as u32;
-    m.trans.pattern = t["pattern"].as_u64().map(|p| p as u16).filter(|p| crate::engine::PATTERNS.iter().any(|x| x.0 == *p)).unwrap_or(1);
-    m.trans.reverse = t["reverse"].as_bool().unwrap_or(false);
-    m.trans.flip_flop = t["flip_flop"].as_bool().unwrap_or(false);
-    m.trans.bkgd = t["bkgd"].as_bool().unwrap_or(true);
-    for (k, j) in m.keyers.iter_mut().zip(v["keyers"].as_array().into_iter().flatten()) { key_from(k, j); }
-    for (k, j) in m.dsks.iter_mut().zip(v["dsks"].as_array().into_iter().flatten()) { key_from(k, j); }
-    for (p, j) in m.presets.iter_mut().zip(v["presets"].as_array().into_iter().flatten()) {
-        if j.is_object() {
+    let transition = &value["trans"];
+    mixer.trans.kind = transition["kind"].as_str().and_then(Kind::parse).unwrap_or(Kind::Mix);
+    mixer.trans.rate = transition["rate"].as_u64().unwrap_or(25).clamp(1, 999) as u32;
+    mixer.trans.pattern = transition["pattern"].as_u64().map(|code| code as u16).filter(|code| crate::engine::PATTERNS.iter().any(|pattern| pattern.0 == *code)).unwrap_or(1);
+    mixer.trans.reverse = transition["reverse"].as_bool().unwrap_or(false);
+    mixer.trans.flip_flop = transition["flip_flop"].as_bool().unwrap_or(false);
+    mixer.trans.bkgd = transition["bkgd"].as_bool().unwrap_or(true);
+    for (keyer, stored) in mixer.keyers.iter_mut().zip(value["keyers"].as_array().into_iter().flatten()) { key_from(keyer, stored); }
+    for (keyer, stored) in mixer.dsks.iter_mut().zip(value["dsks"].as_array().into_iter().flatten()) { key_from(keyer, stored); }
+    for (preset, stored) in mixer.presets.iter_mut().zip(value["presets"].as_array().into_iter().flatten()) {
+        if stored.is_object() {
             let mut keys = [false; KEYERS];
-            for (k, b) in keys.iter_mut().zip(j["keys"].as_array().into_iter().flatten()) { *k = b.as_bool().unwrap_or(false); }
-            *p = Some(Preset {
-                pgm: j["pgm"].as_u64().unwrap_or(1) as usize, pvw: j["pvw"].as_u64().unwrap_or(2) as usize,
-                kind: j["kind"].as_str().and_then(Kind::parse).unwrap_or(Kind::Mix), rate: j["rate"].as_u64().unwrap_or(25) as u32, keys,
+            for (keyer, on) in keys.iter_mut().zip(stored["keys"].as_array().into_iter().flatten()) { *keyer = on.as_bool().unwrap_or(false); }
+            *preset = Some(Preset {
+                program_source: stored["pgm"].as_u64().unwrap_or(1) as usize, preview_source: stored["pvw"].as_u64().unwrap_or(2) as usize,
+                kind: stored["kind"].as_str().and_then(Kind::parse).unwrap_or(Kind::Mix), rate: stored["rate"].as_u64().unwrap_or(25) as u32, keys,
             });
         }
     }
-    for (mc, j) in m.macros.iter_mut().zip(v["macros"].as_array().into_iter().flatten()) {
-        *mc = Macro { steps: j.as_array().into_iter().flatten().filter_map(|s| Some((s[0].as_u64()?, s[1].clone()))).filter(|(_, b)| b.is_object()).collect() };
+    for (recorded, stored) in mixer.macros.iter_mut().zip(value["macros"].as_array().into_iter().flatten()) {
+        *recorded = Macro { steps: stored.as_array().into_iter().flatten().filter_map(|step| Some((step[0].as_u64()?, step[1].clone()))).filter(|(_, body)| body.is_object()).collect() };
     }
-    (m, link, AudioFollow::from_settings(&v["follow"]))
+    (mixer, link, AudioFollow::from_settings(&value["follow"]))
 }
 
 /// Reads vmix.json (missing or bad: the defaults). Why: the settings stay after a restart.
 pub fn load() -> (Vmix, Link, AudioFollow) {
-    let v = std::fs::read_to_string(path()).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()).unwrap_or(Value::Null);
-    from_json(&v)
+    let saved = std::fs::read_to_string(path()).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok()).unwrap_or(Value::Null);
+    from_json(&saved)
 }
 
 /// Writes vmix.json; an error is ignored. Why: after each POST.
-pub fn save(m: &Vmix, link: &Link, follow: &AudioFollow) {
-    let _ = std::fs::write(path(), to_json(m, link, follow).to_string());
+pub fn save(mixer: &Vmix, link: &Link, follow: &AudioFollow) {
+    let _ = std::fs::write(path(), to_json(mixer, link, follow).to_string());
 }
 
 #[cfg(test)]
@@ -142,20 +142,20 @@ mod tests {
     /// What is saved comes back the same.
     #[test]
     fn round_trip() {
-        let mut m = crate::engine::Vmix::default();
-        m.apply(json!({"source": 3, "name": "jib", "id": "cam-jib"}).as_object().unwrap()).unwrap();
-        m.apply(json!({"store": true, "preset": 4}).as_object().unwrap()).unwrap();
-        m.apply(json!({"trans": "wipe", "pattern": 201, "key": 2, "tie": true, "fill": 19}).as_object().unwrap()).unwrap();
-        m.macros[1].steps.push((120, json!({"cut": true})));
+        let mut mixer = crate::engine::Vmix::default();
+        mixer.apply(json!({"source": 3, "name": "jib", "id": "cam-jib"}).as_object().unwrap()).unwrap();
+        mixer.apply(json!({"store": true, "preset": 4}).as_object().unwrap()).unwrap();
+        mixer.apply(json!({"trans": "wipe", "pattern": 201, "key": 2, "tie": true, "fill": 19}).as_object().unwrap()).unwrap();
+        mixer.macros[1].steps.push((120, json!({"cut": true})));
         let link = crate::flowxer::Link { base: "http://10.0.0.5:9610/api/v1".into(), token: "x".into(), enabled: false };
         let mut follow = crate::follow::AudioFollow::default();
         follow.apply(json!({"gpi": 2, "source": "presence-5", "camera_b": 3}).as_object().unwrap()).unwrap();
-        let (b, l, kept_follow) = super::from_json(&super::to_json(&m, &link, &follow));
+        let (back, kept_link, kept_follow) = super::from_json(&super::to_json(&mixer, &link, &follow));
         assert_eq!(kept_follow.gpis, follow.gpis);
-        assert_eq!(l, link);
-        assert_eq!(b.sources[2].name, "JIB");
-        assert_eq!(b.presets[3], m.presets[3]);
-        assert_eq!((b.trans.pattern, b.keyers[1].tie, b.keyers[1].fill), (201, true, 19));
-        assert_eq!(b.macros[1], m.macros[1]);
+        assert_eq!(kept_link, link);
+        assert_eq!(back.sources[2].name, "JIB");
+        assert_eq!(back.presets[3], mixer.presets[3]);
+        assert_eq!((back.trans.pattern, back.keyers[1].tie, back.keyers[1].fill), (201, true, 19));
+        assert_eq!(back.macros[1], mixer.macros[1]);
     }
 }

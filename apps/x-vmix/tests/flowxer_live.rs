@@ -36,13 +36,13 @@ fn keyer(base: &str, identifier: &str) -> Value {
 
 /// Posts one key to the Tap's VISION MIXER and requires that the mixer took every request it made.
 fn key(body: Value) -> Value {
-    let reply = wbs_x_vmix_post(&body);
+    let reply = post_to_tap(&body);
     assert_eq!(reply["error"], "", "{body}");
     reply
 }
 
 /// The Tap's POST /api/vmix, through the plugin's own route.
-fn wbs_x_vmix_post(body: &Value) -> Value {
+fn post_to_tap(body: &Value) -> Value {
     match wbs_plugin::route_post("/api/vmix", &body.to_string()) {
         Some(Ok(wbs_plugin::Reply::Json(_, bytes))) => serde_json::from_slice(&bytes).expect("reply"),
         _ => panic!("POST /api/vmix refused: {body}"),
@@ -53,12 +53,12 @@ fn wbs_x_vmix_post(body: &Value) -> Value {
 fn every_key_reaches_a_running_flowxer() {
     let Ok(base) = std::env::var("FLOWXER_TEST_URL") else { return };
     wbs_x_vmix::plug();
-    wbs_x_vmix_post(&json!({"link": {"base": base, "enabled": true}}));
+    post_to_tap(&json!({"link": {"base": base, "enabled": true}}));
     // the readback runs as in the Tap: it brings FlowXer's buses and the end its T-bar rests at
     wbs_x_vmix::start();
     std::thread::sleep(Duration::from_secs(1));
 
-    // PGM / PST BUSES: a live source and a clip player, by the Tap's default input identifiers.
+    // `PGM / PST BUSES`: a live source and a clip player, by the Tap's default input identifiers.
     key(json!({"pgm": 3}));
     assert_eq!(panel(&base)["program_input_id"], "cam-3");
     key(json!({"pvw": 25}));
@@ -88,7 +88,7 @@ fn every_key_reaches_a_running_flowxer() {
     key(json!({"lever": 0.0}));
     assert_eq!(panel(&base)["program_input_id"], "cam-5");
     // whole throws of the T-bar: the buses swap on FlowXer too, and back again from the other end
-    let tally = wbs_x_vmix_get();
+    let tally = get_from_tap();
     let (program, preview) = (tally["pgm"].clone(), tally["pvw"].clone());
     let from_top = tally["trans"]["from_top"] == true;
     for step in [0.3, 0.7, 1.0] {
@@ -102,7 +102,7 @@ fn every_key_reaches_a_running_flowxer() {
     assert_eq!(panel(&base)["program_input_id"], format!("cam-{program}"));
     // the Tap and FlowXer agree after a readback
     std::thread::sleep(Duration::from_millis(600));
-    let state = wbs_x_vmix_get();
+    let state = get_from_tap();
     assert_eq!(panel(&base)["program_input_id"], format!("cam-{}", state["pgm"]));
     assert_eq!(panel(&base)["tbar_end"] == "top", state["trans"]["from_top"] == true);
 
@@ -176,7 +176,7 @@ fn every_key_reaches_a_running_flowxer() {
     outside(&base, "PATCH", "/keyers/dsk-2", json!({"enabled": true}));
     let end = Instant::now() + Duration::from_secs(5);
     loop {
-        let state = wbs_x_vmix_get();
+        let state = get_from_tap();
         let seen = (&state["pgm"], &state["pvw"], &state["keyers"][2]["on"], &state["dsks"][1]["on"]);
         if seen == (&json!(11), &json!(27), &json!(true), &json!(true)) {
             break;
@@ -187,7 +187,7 @@ fn every_key_reaches_a_running_flowxer() {
 }
 
 /// The Tap's GET /api/vmix, through the plugin's own route.
-fn wbs_x_vmix_get() -> Value {
+fn get_from_tap() -> Value {
     match wbs_plugin::route_get("/api/vmix", "") {
         Some(Ok(wbs_plugin::Reply::Json(_, bytes))) => serde_json::from_slice(&bytes).expect("reply"),
         _ => panic!("no VISION MIXER"),

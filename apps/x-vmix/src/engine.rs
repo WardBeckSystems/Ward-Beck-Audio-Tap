@@ -1,13 +1,13 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! The state of the VISION MIXER and what each key does to it, with no I/O.
 //!
-//! Why a separate file: the keys and levers are one job, apart from the HTTP client (flowxer.rs) and the Tap (lib.rs).
+//! Why a separate file: the keys and levers are one job, apart from the HTTP (HyperText Transfer Protocol) client (flowxer.rs) and the Tap (lib.rs).
 //! `Vmix::apply` changes the state and gives the FlowXer requests that make the mixer follow; lib.rs sends them. Thus
 //! the tests check each key's request without a network.
 //!
-//! The control elements come from SPOG's vision-mixer (LikeDotAudio/APK.softapp.SPOG, ours: `SwitcherDef` inputs 24,
+//! The control elements come from SPOG (Like.audio SPOG)'s vision-mixer (LikeDotAudio/APK.softapp.SPOG, ours: `SwitcherDef` inputs 24,
 //! keyersPerMe 4, dsks, auxes 6, mePresets, macros, scenes, stills 2, clips 2). The requests follow the FlowXer README
-//! (github.com/firesh0ot/FlowXer, its API table, read 2026-12-19); no FlowXer code is used.
+//! (github.com/firesh0ot/FlowXer, its API (Application Programming Interface) table, read 2026-12-19); no FlowXer code is used.
 
 use serde_json::{json, Map, Value};
 
@@ -19,9 +19,9 @@ pub const MEDIA: usize = 4;
 pub const SOURCES: usize = LIVE + MEDIA;
 /// The keyers of the M/E (SPOG `keyersPerMe`).
 pub const KEYERS: usize = 4;
-/// The downstream keyers (the issue: DSK 1-2).
+/// The downstream keyers, DSK (Downstream Keyer) (the issue: DSK 1-2).
 pub const DSKS: usize = 2;
-/// The aux buses (SPOG `auxes`, the issue: 6).
+/// The auxiliary buses (SPOG `auxes`, the issue: 6).
 pub const AUXES: usize = 6;
 /// The ME preset keys (the issue: 8).
 pub const PRESETS: usize = 8;
@@ -31,7 +31,7 @@ pub const MACROS: usize = 8;
 pub const SCENES: usize = 8;
 /// The FlowXer snapshot number of scene 1 (scenes are whole-switcher snapshots 21-28; the presets are 1-8).
 pub const SCENE_BASE: u32 = 20;
-/// The longest macro (steps). Why: a forgotten REC must not grow without end.
+/// The longest macro (steps). Why: a forgotten recording must not grow without end.
 pub const MACRO_STEPS: usize = 500;
 
 /// The SMPTE wipe codes on the PATTERN ring, with their names. Why: FlowXer's wipe takes one of these 23 SMPTE codes
@@ -70,8 +70,8 @@ impl Kind {
         }
     }
     /// Reads a word. Why: the POST body.
-    pub fn parse(s: &str) -> Option<Kind> {
-        match s.to_ascii_lowercase().as_str() {
+    pub fn parse(word: &str) -> Option<Kind> {
+        match word.to_ascii_lowercase().as_str() {
             "mix" => Some(Kind::Mix),
             "wipe" => Some(Kind::Wipe),
             "sting" | "stinger" => Some(Kind::Sting),
@@ -97,7 +97,7 @@ pub struct Source {
     pub id: String,
     /// the yellow dot-matrix name
     pub name: String,
-    /// the NMOS IS-05 sender id of this source, for an aux that is a plain route ("" = none)
+    /// the NMOS (Networked Media Open Specifications) IS-05 sender id of this source, for an auxiliary that is a plain route ("" = none)
     pub sender: String,
 }
 
@@ -142,11 +142,11 @@ impl Default for Keyer {
     }
 }
 
-/// One aux bus. Why: a row of source keys whose pick is a plain route over NMOS IS-05.
+/// One auxiliary bus. Why: a row of source keys whose pick is a plain route over NMOS IS-05.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Aux {
+pub struct Auxiliary {
     pub name: String,
-    /// the IS-05 staged URL of the receiver it feeds ("http://…/x-nmos/connection/v1.1/single/receivers/<id>/staged"),
+    /// the IS-05 staged URL (Uniform Resource Locator) of the receiver it feeds ("http://…/x-nmos/connection/v1.1/single/receivers/<id>/staged"),
     /// "" = not set (the pick is kept, nothing is routed)
     pub receiver: String,
     /// the source picked, 1-based; 0 = none
@@ -156,8 +156,8 @@ pub struct Aux {
 /// One ME preset. Why: STORE then a key keeps the look; the key alone brings it back.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Preset {
-    pub pgm: usize,
-    pub pvw: usize,
+    pub program_source: usize,
+    pub preview_source: usize,
     pub kind: Kind,
     pub rate: u32,
     pub keys: [bool; KEYERS],
@@ -170,13 +170,13 @@ pub struct Player {
     pub looped: bool,
 }
 
-/// What a macro records: each POST body after REC, with the time since the one before. Why: PLAY sends them again.
+/// What a macro records: each POST body after record, with the time since the one before. Why: PLAY sends them again.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Macro {
     pub steps: Vec<(u64, Value)>,
 }
 
-/// Where a request goes. Why: most go to FlowXer's /api/v1; an aux route goes to an IS-05 receiver.
+/// Where a request goes. Why: most go to FlowXer's /api/v1; an auxiliary route goes to an IS-05 receiver.
 #[derive(Clone, Debug, PartialEq)]
 pub enum To {
     /// a path under FlowXer's base (`/mixer/cut`)
@@ -187,15 +187,15 @@ pub enum To {
 
 /// One request that the mixer must get. Why: `apply` gives them, lib.rs sends them, the tests read them.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Req {
+pub struct Request {
     pub method: &'static str,
     pub to: To,
     pub body: Value,
 }
-impl Req {
+impl Request {
     /// A request to FlowXer. Why: the short form for `apply`.
-    fn fx(method: &'static str, path: impl Into<String>, body: Value) -> Req {
-        Req { method, to: To::Flowxer(path.into()), body }
+    fn to_flowxer(method: &'static str, path: impl Into<String>, body: Value) -> Request {
+        Request { method, to: To::Flowxer(path.into()), body }
     }
 }
 
@@ -204,17 +204,17 @@ impl Req {
 pub struct Vmix {
     /// FlowXer's panel id of this M/E (`me-1`)
     pub panel: String,
-    /// the video frame rate, for the rates sent in ms (the keyers' `rate_ms`)
+    /// the video frame rate, for the rates sent in milliseconds (the keyers' `rate_ms`)
     pub fps: u32,
     pub sources: Vec<Source>,
     /// the programme source, 1-based (0 none)
-    pub pgm: usize,
+    pub program_source: usize,
     /// the preset source, 1-based (0 none)
-    pub pvw: usize,
+    pub preview_source: usize,
     pub trans: Trans,
     pub keyers: [Keyer; KEYERS],
     pub dsks: [Keyer; DSKS],
-    pub auxes: [Aux; AUXES],
+    pub auxes: [Auxiliary; AUXES],
     pub presets: [Option<Preset>; PRESETS],
     /// STORE is armed: the next preset key stores
     pub store: bool,
@@ -235,25 +235,25 @@ pub struct Vmix {
 impl Default for Vmix {
     fn default() -> Vmix {
         let sources = (1..=SOURCES)
-            .map(|n| {
-                let name = match n {
+            .map(|position| {
+                let name = match position {
                     number if number <= LIVE => format!("CAM {number}"),
                     number if number <= LIVE + 2 => format!("STILL {}", number - LIVE),
                     number => format!("CLIP {}", number - LIVE - 2),
                 };
-                Source { id: default_identifier(n), name, sender: String::new() }
+                Source { id: default_identifier(position), name, sender: String::new() }
             })
             .collect();
         Vmix {
             panel: "me-1".into(),
             fps: 50,
             sources,
-            pgm: 1,
-            pvw: 2,
+            program_source: 1,
+            preview_source: 2,
             trans: Trans { kind: Kind::Mix, rate: 25, pattern: 1, reverse: false, flip_flop: false, bkgd: true, lever: 0.0, from_top: true },
             keyers: Default::default(),
             dsks: Default::default(),
-            auxes: std::array::from_fn(|i| Aux { name: format!("AUX {}", i + 1), ..Default::default() }),
+            auxes: std::array::from_fn(|index| Auxiliary { name: format!("AUX {}", index + 1), ..Default::default() }),
             presets: Default::default(),
             store: false,
             last_preset: 0,
@@ -267,57 +267,57 @@ impl Default for Vmix {
     }
 }
 
-/// Reads a 1-based index in 1 ..= max. Why: every numbered key of the body.
-fn idx(v: &Value, what: &str, max: usize) -> Result<usize, String> {
-    match v.as_u64().or_else(|| v.as_f64().map(|f| f as u64)) {
-        Some(n) if n >= 1 && n as usize <= max => Ok(n as usize),
-        _ => Err(format!("{what}: 1 … {max}")),
+/// Reads a 1-based index in 1 ..= maximum. Why: every numbered key of the body.
+fn numbered(value: &Value, what: &str, maximum: usize) -> Result<usize, String> {
+    match value.as_u64().or_else(|| value.as_f64().map(|float| float as u64)) {
+        Some(number) if number >= 1 && number as usize <= maximum => Ok(number as usize),
+        _ => Err(format!("{what}: 1 … {maximum}")),
     }
 }
-/// Reads a source number, 0 (none) allowed. Why: a fill or an aux may pick nothing.
-fn src(v: &Value, what: &str) -> Result<usize, String> {
-    match v.as_u64().or_else(|| v.as_f64().map(|f| f as u64)) {
-        Some(n) if n as usize <= SOURCES => Ok(n as usize),
+/// Reads a source number, 0 (none) allowed. Why: a fill or an auxiliary may pick nothing.
+fn source_number(value: &Value, what: &str) -> Result<usize, String> {
+    match value.as_u64().or_else(|| value.as_f64().map(|float| float as u64)) {
+        Some(number) if number as usize <= SOURCES => Ok(number as usize),
         _ => Err(format!("{what}: 0 … {SOURCES}")),
     }
 }
 /// Reads a switch (true / false / 1 / 0). Why: the keys send booleans; a script may send numbers.
-fn flag(v: &Value, what: &str) -> Result<bool, String> {
-    match v {
-        Value::Bool(b) => Ok(*b),
-        Value::Number(n) => Ok(n.as_f64().unwrap_or(0.0) != 0.0),
+fn flag(value: &Value, what: &str) -> Result<bool, String> {
+    match value {
+        Value::Bool(on) => Ok(*on),
+        Value::Number(number) => Ok(number.as_f64().unwrap_or(0.0) != 0.0),
         _ => Err(format!("{what}: true or false")),
     }
 }
 /// Reads a level 0 … 1 (clamped). Why: CLIP, GAIN and the T-bar.
-fn unit(v: &Value, what: &str) -> Result<f64, String> {
-    v.as_f64().map(|f| f.clamp(0.0, 1.0)).ok_or_else(|| format!("{what}: 0 … 1"))
+fn unit(value: &Value, what: &str) -> Result<f64, String> {
+    value.as_f64().map(|float| float.clamp(0.0, 1.0)).ok_or_else(|| format!("{what}: 0 … 1"))
 }
 /// Reads a rate in frames (clamped 1 … 999). Why: RATE knobs.
-fn frames(v: &Value, what: &str) -> Result<u32, String> {
-    v.as_f64().map(|f| f.round().clamp(1.0, 999.0) as u32).ok_or_else(|| format!("{what}: frames 1 … 999"))
+fn frames(value: &Value, what: &str) -> Result<u32, String> {
+    value.as_f64().map(|float| float.round().clamp(1.0, 999.0) as u32).ok_or_else(|| format!("{what}: frames 1 … 999"))
 }
 /// Reads a text. Why: names, ids and URLs.
-fn text(v: &Value, what: &str) -> Result<String, String> {
-    v.as_str().map(|s| s.trim().to_string()).ok_or_else(|| format!("{what}: text"))
+fn text(value: &Value, what: &str) -> Result<String, String> {
+    value.as_str().map(|words| words.trim().to_string()).ok_or_else(|| format!("{what}: text"))
 }
 
 impl Vmix {
     /// The FlowXer input id of source `n` (None: 0, out of range or not mapped). Why: each bus request names it.
-    pub fn input_id(&self, n: usize) -> Option<&str> {
-        self.sources.get(n.checked_sub(1)?).map(|s| s.id.as_str()).filter(|s| !s.is_empty())
+    pub fn input_id(&self, number: usize) -> Option<&str> {
+        self.sources.get(number.checked_sub(1)?).map(|source| source.id.as_str()).filter(|source| !source.is_empty())
     }
     /// The source number of a FlowXer input id. Why: the readback of GET /console.
     pub fn source_of(&self, id: &str) -> usize {
-        self.sources.iter().position(|s| s.id == id).map_or(0, |i| i + 1)
+        self.sources.iter().position(|source| source.id == id).map_or(0, |position| position + 1)
     }
     /// FlowXer's id of M/E keyer `k` (1-based): `me-<n>-key-<k>`. Why: the keyer routes.
-    pub fn key_id(&self, k: usize) -> String {
-        format!("{}-key-{k}", self.panel)
+    pub fn key_id(&self, keyer_number: usize) -> String {
+        format!("{}-key-{keyer_number}", self.panel)
     }
     /// FlowXer's id of DSK `d` (1-based): `dsk-<d>` on ME 1, else `me-<n>-dsk-<d>`. Why: the DSK uses the keyer routes.
-    pub fn dsk_id(&self, d: usize) -> String {
-        if self.panel == "me-1" { format!("dsk-{d}") } else { format!("{}-dsk-{d}", self.panel) }
+    pub fn dsk_id(&self, number: usize) -> String {
+        if self.panel == "me-1" { format!("dsk-{number}") } else { format!("{}-dsk-{number}", self.panel) }
     }
     /// The identifiers of the keyers tied to the next transition. Why: FlowXer's `ties`, which take the upstream
     /// keyers only (a tied DSK is run by `tied_downstream`).
@@ -331,35 +331,35 @@ impl Vmix {
     }
     /// The requests that run each tied DSK with a transition that just completed (its `on` is already turned):
     /// `frames` fades it over that many frames, None cuts it. Why: FlowXer cannot tie a DSK to a transition.
-    fn tied_downstream(&self, frames: Option<u32>) -> Vec<Req> {
+    fn tied_downstream(&self, frames: Option<u32>) -> Vec<Request> {
         (1..=DSKS)
             .filter(|number| self.dsks[number - 1].tie)
             .map(|number| {
                 let identifier = self.dsk_id(number);
                 match frames {
-                    Some(frames) => Req::fx("POST", format!("/keyers/{identifier}/auto"), json!({"duration_ms": self.ms(frames)})),
-                    None => Req::fx("PATCH", format!("/keyers/{identifier}"), json!({"enabled": self.dsks[number - 1].on})),
+                    Some(frames) => Request::to_flowxer("POST", format!("/keyers/{identifier}/auto"), json!({"duration_ms": self.frames_as_milliseconds(frames)})),
+                    None => Request::to_flowxer("PATCH", format!("/keyers/{identifier}"), json!({"enabled": self.dsks[number - 1].on})),
                 }
             })
             .collect()
     }
     /// The PATCH of the transition with all its settings. Why: each transition key sends the whole set, so FlowXer
     /// and the face never disagree on one field.
-    fn trans_patch(&self) -> Req {
-        let t = &self.trans;
-        Req::fx(
+    fn trans_patch(&self) -> Request {
+        let transition = &self.trans;
+        Request::to_flowxer(
             "PATCH",
             format!("/panels/{}/transition", self.panel),
             json!({
-                "type": t.kind.flowxer(), "rate_frames": t.rate,
-                "wipe": {"pattern": t.pattern, "reverse": t.reverse, "alternate": t.flip_flop},
+                "type": transition.kind.flowxer(), "rate_frames": transition.rate,
+                "wipe": {"pattern": transition.pattern, "reverse": transition.reverse, "alternate": transition.flip_flop},
                 // FlowXer refuses BKGD off without a tied keyer: then no transition is sent to it at all (`moves`)
-                "ties": self.ties(), "background": t.bkgd || self.ties().is_empty(),
+                "ties": self.ties(), "background": transition.bkgd || self.ties().is_empty(),
             }),
         )
     }
-    /// A rate in frames as ms at the mixer's frame rate. Why: the keyers take `rate_ms` / `duration_ms`.
-    fn ms(&self, frames: u32) -> u64 {
+    /// A rate in frames as milliseconds at the mixer's frame rate. Why: the keyers take `rate_ms` / `duration_ms`.
+    fn frames_as_milliseconds(&self, frames: u32) -> u64 {
         (frames as u64 * 1000).div_ceil(self.fps.max(1) as u64)
     }
 
@@ -374,10 +374,10 @@ impl Vmix {
     /// when the key went on air… as a switcher does. Why: CUT, AUTO and the T-bar at its end.
     fn complete(&mut self) {
         if self.trans.bkgd {
-            std::mem::swap(&mut self.pgm, &mut self.pvw);
+            std::mem::swap(&mut self.program_source, &mut self.preview_source);
         }
-        for k in self.keyers.iter_mut().chain(self.dsks.iter_mut()).filter(|k| k.tie) {
-            k.on = !k.on;
+        for keyer in self.keyers.iter_mut().chain(self.dsks.iter_mut()).filter(|keyer| keyer.tie) {
+            keyer.on = !keyer.on;
         }
     }
 
@@ -385,152 +385,152 @@ impl Vmix {
     /// on a copy first.
     ///
     /// Why: the face, the parameters (IS-12, IS-07, LOGIC) and a macro all drive the mixer through this one function.
-    pub fn apply(&mut self, d: &Map<String, Value>) -> Result<Vec<Req>, String> {
+    pub fn apply(&mut self, posted: &Map<String, Value>) -> Result<Vec<Request>, String> {
         let mut next = self.clone();
-        let reqs = next.apply_inner(d)?;
+        let requests = next.apply_inner(posted)?;
         *self = next;
-        Ok(reqs)
+        Ok(requests)
     }
 
-    fn apply_inner(&mut self, d: &Map<String, Value>) -> Result<Vec<Req>, String> {
+    fn apply_inner(&mut self, posted: &Map<String, Value>) -> Result<Vec<Request>, String> {
         let mut out = Vec::new();
-        let g = |k: &str| d.get(k).filter(|v| !v.is_null());
-        // --- PGM / PST BUSES
-        if let Some(v) = g("pgm") {
-            let n = idx(v, "pgm", SOURCES)?;
-            self.pgm = n;
-            if let Some(id) = self.input_id(n) {
-                out.push(Req::fx("POST", "/mixer/take", json!({"input_id": id, "panel_id": self.panel, "transition": "cut"})));
+        let given = |name: &str| posted.get(name).filter(|value| !value.is_null());
+        // --- `PGM / PST BUSES`
+        if let Some(value) = given("pgm") {
+            let number = numbered(value, "pgm", SOURCES)?;
+            self.program_source = number;
+            if let Some(id) = self.input_id(number) {
+                out.push(Request::to_flowxer("POST", "/mixer/take", json!({"input_id": id, "panel_id": self.panel, "transition": "cut"})));
             }
         }
-        if let Some(v) = g("pvw") {
-            let n = idx(v, "pvw", SOURCES)?;
-            self.pvw = n;
-            if let Some(id) = self.input_id(n) {
-                out.push(Req::fx("POST", "/mixer/preview", json!({"input_id": id, "panel_id": self.panel})));
+        if let Some(value) = given("pvw") {
+            let number = numbered(value, "pvw", SOURCES)?;
+            self.preview_source = number;
+            if let Some(id) = self.input_id(number) {
+                out.push(Request::to_flowxer("POST", "/mixer/preview", json!({"input_id": id, "panel_id": self.panel})));
             }
         }
         // --- M/E TRANSITION
         let mut trans_changed = false;
-        if let Some(v) = g("trans") {
-            self.trans.kind = Kind::parse(v.as_str().unwrap_or("")).ok_or("trans: mix, wipe or sting")?;
+        if let Some(value) = given("trans") {
+            self.trans.kind = Kind::parse(value.as_str().unwrap_or("")).ok_or("trans: mix, wipe or sting")?;
             trans_changed = true;
         }
-        if let Some(v) = g("rate").filter(|_| g("dsk").is_none()) {
-            self.trans.rate = frames(v, "rate")?;
+        if let Some(value) = given("rate").filter(|_| given("dsk").is_none()) {
+            self.trans.rate = frames(value, "rate")?;
             trans_changed = true;
         }
-        if let Some(v) = g("pattern") {
-            let c = v.as_u64().ok_or("pattern: a SMPTE wipe code")? as u16;
-            if !PATTERNS.iter().any(|(p, _)| *p == c) {
-                return Err(format!("pattern: one of {:?}", PATTERNS.iter().map(|p| p.0).collect::<Vec<_>>()));
+        if let Some(value) = given("pattern") {
+            let code = value.as_u64().ok_or("pattern: a SMPTE wipe code")? as u16;
+            if !PATTERNS.iter().any(|(pattern, _)| *pattern == code) {
+                return Err(format!("pattern: one of {:?}", PATTERNS.iter().map(|pattern| pattern.0).collect::<Vec<_>>()));
             }
-            self.trans.pattern = c;
+            self.trans.pattern = code;
             trans_changed = true;
         }
-        if let Some(v) = g("reverse") {
-            self.trans.reverse = flag(v, "reverse")?;
+        if let Some(value) = given("reverse") {
+            self.trans.reverse = flag(value, "reverse")?;
             trans_changed = true;
         }
-        if let Some(v) = g("flip_flop") {
-            self.trans.flip_flop = flag(v, "flip_flop")?;
+        if let Some(value) = given("flip_flop") {
+            self.trans.flip_flop = flag(value, "flip_flop")?;
             trans_changed = true;
         }
-        if let Some(v) = g("bkgd") {
-            self.trans.bkgd = flag(v, "bkgd")?;
+        if let Some(value) = given("bkgd") {
+            self.trans.bkgd = flag(value, "bkgd")?;
             trans_changed = true;
         }
         // --- KEYERS (tie changes the transition's ties too)
-        if let Some(v) = g("key") {
-            let k = idx(v, "key", KEYERS)?;
-            let id = self.key_id(k);
+        if let Some(value) = given("key") {
+            let keyer_number = numbered(value, "key", KEYERS)?;
+            let id = self.key_id(keyer_number);
             let mut patch = Map::new();
-            let key = &mut self.keyers[k - 1];
-            if let Some(v) = g("on") {
-                key.on = flag(v, "on")?;
+            let key = &mut self.keyers[keyer_number - 1];
+            if let Some(value) = given("on") {
+                key.on = flag(value, "on")?;
                 patch.insert("enabled".into(), json!(key.on));
             }
-            if let Some(v) = g("tie") {
-                key.tie = flag(v, "tie")?;
+            if let Some(value) = given("tie") {
+                key.tie = flag(value, "tie")?;
                 trans_changed = true;
             }
-            if let Some(v) = g("mode") {
-                let m = v.as_str().and_then(|s| KEY_MODES.iter().position(|x| x.eq_ignore_ascii_case(s))).ok_or("mode: linear, luma or pip")?;
-                key.mode = m;
-                patch.insert("mode".into(), json!(KEY_MODES[m]));
+            if let Some(value) = given("mode") {
+                let mode = value.as_str().and_then(|text| KEY_MODES.iter().position(|word| word.eq_ignore_ascii_case(text))).ok_or("mode: linear, luma or pip")?;
+                key.mode = mode;
+                patch.insert("mode".into(), json!(KEY_MODES[mode]));
             }
-            if let Some(v) = g("clip") {
-                key.clip = unit(v, "clip")?;
+            if let Some(value) = given("clip") {
+                key.clip = unit(value, "clip")?;
                 patch.insert("clip".into(), json!(key.clip));
             }
-            if let Some(v) = g("gain") {
-                key.gain = unit(v, "gain")?;
+            if let Some(value) = given("gain") {
+                key.gain = unit(value, "gain")?;
                 patch.insert("gain".into(), json!(key.gain));
             }
-            if let Some(v) = g("fill") {
-                key.fill = src(v, "fill")?;
+            if let Some(value) = given("fill") {
+                key.fill = source_number(value, "fill")?;
                 let fill = key.fill;
-                patch.insert("source_id".into(), self.input_id(fill).map_or(Value::Null, |s| json!(s)));
+                patch.insert("source_id".into(), self.input_id(fill).map_or(Value::Null, |input| json!(input)));
             }
             if !patch.is_empty() {
-                out.push(Req::fx("PATCH", format!("/keyers/{id}"), Value::Object(patch)));
+                out.push(Request::to_flowxer("PATCH", format!("/keyers/{id}"), Value::Object(patch)));
             }
-            if g("auto").is_some_and(|v| flag(v, "auto").unwrap_or(false)) {
-                let key = &mut self.keyers[k - 1];
+            if given("auto").is_some_and(|value| flag(value, "auto").unwrap_or(false)) {
+                let key = &mut self.keyers[keyer_number - 1];
                 key.on = !key.on;
-                let ms = self.ms(self.trans.rate);
-                out.push(Req::fx("POST", format!("/keyers/{id}/auto"), json!({"duration_ms": ms})));
+                let milliseconds = self.frames_as_milliseconds(self.trans.rate);
+                out.push(Request::to_flowxer("POST", format!("/keyers/{id}/auto"), json!({"duration_ms": milliseconds})));
             }
         }
         // --- DSK
-        if let Some(v) = g("dsk") {
-            let n = idx(v, "dsk", DSKS)?;
-            let id = self.dsk_id(n);
+        if let Some(value) = given("dsk") {
+            let number = numbered(value, "dsk", DSKS)?;
+            let id = self.dsk_id(number);
             let mut patch = Map::new();
-            let dsk = &mut self.dsks[n - 1];
-            if let Some(v) = g("tie") {
-                dsk.tie = flag(v, "tie")?;
+            let dsk = &mut self.dsks[number - 1];
+            if let Some(value) = given("tie") {
+                dsk.tie = flag(value, "tie")?;
                 trans_changed = true;
             }
-            if let Some(v) = g("rate") {
+            if let Some(value) = given("rate") {
                 // a DSK's rate is its own (the transition's rate is not changed by it)
-                dsk.rate = frames(v, "rate")?;
-                let ms = (dsk.rate as u64 * 1000).div_ceil(self.fps.max(1) as u64);
-                patch.insert("rate_ms".into(), json!(ms));
+                dsk.rate = frames(value, "rate")?;
+                let milliseconds = (dsk.rate as u64 * 1000).div_ceil(self.fps.max(1) as u64);
+                patch.insert("rate_ms".into(), json!(milliseconds));
             }
-            let dsk = &mut self.dsks[n - 1];
-            if let Some(v) = g("mode") {
-                let m = v.as_str().and_then(|s| KEY_MODES[..2].iter().position(|x| x.eq_ignore_ascii_case(s))).ok_or("mode: linear or luma")?;
-                dsk.mode = m;
-                patch.insert("mode".into(), json!(KEY_MODES[m]));
+            let dsk = &mut self.dsks[number - 1];
+            if let Some(value) = given("mode") {
+                let mode = value.as_str().and_then(|input| KEY_MODES[..2].iter().position(|word| word.eq_ignore_ascii_case(input))).ok_or("mode: linear or luma")?;
+                dsk.mode = mode;
+                patch.insert("mode".into(), json!(KEY_MODES[mode]));
             }
-            if let Some(v) = g("fill") {
-                dsk.fill = src(v, "fill")?;
+            if let Some(value) = given("fill") {
+                dsk.fill = source_number(value, "fill")?;
                 let fill = dsk.fill;
-                patch.insert("source_id".into(), self.input_id(fill).map_or(Value::Null, |s| json!(s)));
+                patch.insert("source_id".into(), self.input_id(fill).map_or(Value::Null, |input| json!(input)));
             }
-            let dsk = &mut self.dsks[n - 1];
-            if g("cut").is_some_and(|v| flag(v, "cut").unwrap_or(false)) {
+            let dsk = &mut self.dsks[number - 1];
+            if given("cut").is_some_and(|value| flag(value, "cut").unwrap_or(false)) {
                 dsk.on = !dsk.on;
                 patch.insert("enabled".into(), json!(dsk.on));
             }
             if !patch.is_empty() {
-                out.push(Req::fx("PATCH", format!("/keyers/{id}"), Value::Object(patch)));
+                out.push(Request::to_flowxer("PATCH", format!("/keyers/{id}"), Value::Object(patch)));
             }
-            if g("auto").is_some_and(|v| flag(v, "auto").unwrap_or(false)) {
-                let dsk = &mut self.dsks[n - 1];
+            if given("auto").is_some_and(|value| flag(value, "auto").unwrap_or(false)) {
+                let dsk = &mut self.dsks[number - 1];
                 dsk.on = !dsk.on;
-                let ms = (dsk.rate as u64 * 1000).div_ceil(self.fps.max(1) as u64);
-                out.push(Req::fx("POST", format!("/keyers/{id}/auto"), json!({"duration_ms": ms})));
+                let milliseconds = (dsk.rate as u64 * 1000).div_ceil(self.fps.max(1) as u64);
+                out.push(Request::to_flowxer("POST", format!("/keyers/{id}/auto"), json!({"duration_ms": milliseconds})));
             }
         }
         if trans_changed {
             out.push(self.trans_patch());
         }
         // CUT / AUTO / T-bar after the settings, so that one body may set and run
-        if g("cut").is_some_and(|v| flag(v, "cut").unwrap_or(false)) && g("dsk").is_none() {
+        if given("cut").is_some_and(|value| flag(value, "cut").unwrap_or(false)) && given("dsk").is_none() {
             if self.moves() {
-                out.push(Req::fx("POST", "/mixer/cut", json!({"panel_id": self.panel})));
+                out.push(Request::to_flowxer("POST", "/mixer/cut", json!({"panel_id": self.panel})));
             }
             self.complete();
             out.extend(self.tied_downstream(None));
@@ -539,21 +539,21 @@ impl Vmix {
                 self.turn_the_lever();
             }
         }
-        if g("auto").is_some_and(|v| flag(v, "auto").unwrap_or(false)) && g("dsk").is_none() && g("key").is_none() {
+        if given("auto").is_some_and(|value| flag(value, "auto").unwrap_or(false)) && given("dsk").is_none() && given("key").is_none() {
             if self.moves() {
-                out.push(Req::fx("POST", "/mixer/auto", json!({"panel_id": self.panel, "frames": self.trans.rate})));
+                out.push(Request::to_flowxer("POST", "/mixer/auto", json!({"panel_id": self.panel, "frames": self.trans.rate})));
             }
             self.complete();
             out.extend(self.tied_downstream(Some(self.trans.rate)));
             self.turn_the_lever();
         }
-        if let Some(v) = g("lever") {
-            let lever = unit(v, "lever")?;
+        if let Some(value) = given("lever") {
+            let lever = unit(value, "lever")?;
             self.trans.lever = lever;
             // `from`: the end the move began at; without it FlowXer waits for a hardware lever to come back to that end
             let from = if self.trans.from_top { "top" } else { "bottom" };
             if self.moves() {
-                out.push(Req::fx("POST", "/mixer/position", json!({"panel_id": self.panel, "lever": lever, "from": from})));
+                out.push(Request::to_flowxer("POST", "/mixer/position", json!({"panel_id": self.panel, "lever": lever, "from": from})));
             }
             let done = if self.trans.from_top { lever >= 1.0 } else { lever <= 0.0 };
             if done {
@@ -562,188 +562,188 @@ impl Vmix {
                 self.trans.from_top = !self.trans.from_top;
             }
         }
-        // --- AUX BUSES
-        if let Some(v) = g("aux") {
-            let a = idx(v, "aux", AUXES)?;
-            if let Some(v) = g("name") {
-                self.auxes[a - 1].name = text(v, "name")?;
+        // --- AUXILIARY BUSES
+        if let Some(value) = given("aux") {
+            let auxiliary_number = numbered(value, "aux", AUXES)?;
+            if let Some(value) = given("name") {
+                self.auxes[auxiliary_number - 1].name = text(value, "name")?;
             }
-            if let Some(v) = g("receiver") {
-                let r = text(v, "receiver")?;
-                if !r.is_empty() && !r.starts_with("http://") {
+            if let Some(value) = given("receiver") {
+                let address = text(value, "receiver")?;
+                if !address.is_empty() && !address.starts_with("http://") {
                     return Err("receiver: an http:// IS-05 staged URL".into());
                 }
-                self.auxes[a - 1].receiver = r;
+                self.auxes[auxiliary_number - 1].receiver = address;
             }
-            if let Some(v) = g("source") {
-                let n = src(v, "source")?;
-                self.auxes[a - 1].source = n;
-                let sender = self.sources.get(n.wrapping_sub(1)).map(|s| s.sender.clone()).unwrap_or_default();
-                let rx = self.auxes[a - 1].receiver.clone();
-                if !rx.is_empty() {
+            if let Some(value) = given("source") {
+                let number = source_number(value, "source")?;
+                self.auxes[auxiliary_number - 1].source = number;
+                let sender = self.sources.get(number.wrapping_sub(1)).map(|source| source.sender.clone()).unwrap_or_default();
+                let receiver = self.auxes[auxiliary_number - 1].receiver.clone();
+                if !receiver.is_empty() {
                     // IS-05: a plain route (null sender = disconnect)
-                    let sid = if n == 0 || sender.is_empty() { Value::Null } else { json!(sender) };
-                    out.push(Req {
+                    let sender_identifier = if number == 0 || sender.is_empty() { Value::Null } else { json!(sender) };
+                    out.push(Request {
                         method: "PATCH",
-                        to: To::Url(rx),
-                        body: json!({"sender_id": sid, "master_enable": !sid.is_null(), "activation": {"mode": "activate_immediate"}}),
+                        to: To::Url(receiver),
+                        body: json!({"sender_id": sender_identifier, "master_enable": !sender_identifier.is_null(), "activation": {"mode": "activate_immediate"}}),
                     });
                 }
             }
         }
         // --- ME PRESETS
-        if let Some(v) = g("store") {
-            self.store = flag(v, "store")?;
+        if let Some(value) = given("store") {
+            self.store = flag(value, "store")?;
         }
-        if let Some(v) = g("preset") {
-            let p = idx(v, "preset", PRESETS)?;
-            self.last_preset = p;
+        if let Some(value) = given("preset") {
+            let preset_number = numbered(value, "preset", PRESETS)?;
+            self.last_preset = preset_number;
             if std::mem::take(&mut self.store) {
-                self.presets[p - 1] = Some(Preset { pgm: self.pgm, pvw: self.pvw, kind: self.trans.kind, rate: self.trans.rate, keys: std::array::from_fn(|i| self.keyers[i].on) });
-                out.push(Req::fx("POST", "/snapshots", json!({"panel_id": self.panel, "number": p, "name": format!("ME PRESET {p}"), "options": {"program": true, "audio": false}})));
+                self.presets[preset_number - 1] = Some(Preset { program_source: self.program_source, preview_source: self.preview_source, kind: self.trans.kind, rate: self.trans.rate, keys: std::array::from_fn(|index| self.keyers[index].on) });
+                out.push(Request::to_flowxer("POST", "/snapshots", json!({"panel_id": self.panel, "number": preset_number, "name": format!("ME PRESET {preset_number}"), "options": {"program": true, "audio": false}})));
             } else {
-                if let Some(pr) = self.presets[p - 1].clone() {
-                    self.pgm = pr.pgm;
-                    self.pvw = pr.pvw;
-                    self.trans.kind = pr.kind;
-                    self.trans.rate = pr.rate;
-                    for (k, on) in self.keyers.iter_mut().zip(pr.keys) {
-                        k.on = on;
+                if let Some(preset) = self.presets[preset_number - 1].clone() {
+                    self.program_source = preset.program_source;
+                    self.preview_source = preset.preview_source;
+                    self.trans.kind = preset.kind;
+                    self.trans.rate = preset.rate;
+                    for (keyer, on) in self.keyers.iter_mut().zip(preset.keys) {
+                        keyer.on = on;
                     }
                 }
-                out.push(Req::fx("POST", format!("/snapshots/{p}/recall"), json!({"program": true, "audio": false})));
+                out.push(Request::to_flowxer("POST", format!("/snapshots/{preset_number}/recall"), json!({"program": true, "audio": false})));
             }
         }
         // --- SCENES (whole switcher)
-        if let Some(v) = g("scene") {
-            self.scene = idx(v, "scene", SCENES)?;
+        if let Some(value) = given("scene") {
+            self.scene = numbered(value, "scene", SCENES)?;
         }
         let snap = SCENE_BASE + self.scene as u32;
-        if g("scene_store").is_some_and(|v| flag(v, "scene_store").unwrap_or(false)) {
-            out.push(Req::fx("POST", "/snapshots", json!({"panel_id": "all", "number": snap, "name": format!("SCENE {}", self.scene), "options": {"program": true, "audio": false}})));
+        if given("scene_store").is_some_and(|value| flag(value, "scene_store").unwrap_or(false)) {
+            out.push(Request::to_flowxer("POST", "/snapshots", json!({"panel_id": "all", "number": snap, "name": format!("SCENE {}", self.scene), "options": {"program": true, "audio": false}})));
         }
-        if g("scene_recall").is_some_and(|v| flag(v, "scene_recall").unwrap_or(false)) {
-            out.push(Req::fx("POST", format!("/snapshots/{snap}/recall"), json!({"program": true, "audio": false})));
+        if given("scene_recall").is_some_and(|value| flag(value, "scene_recall").unwrap_or(false)) {
+            out.push(Request::to_flowxer("POST", format!("/snapshots/{snap}/recall"), json!({"program": true, "audio": false})));
         }
         // --- STILLS / CLIPS
-        if let Some(v) = g("player") {
-            let p = idx(v, "player", MEDIA)?;
-            self.player = p;
-            let id = self.sources[LIVE + p - 1].id.clone();
-            if let Some(v) = g("loop") {
-                let l = flag(v, "loop")?;
-                self.players[p - 1].looped = l;
-                out.push(Req::fx("PATCH", format!("/inputs/{id}"), json!({"loop": l})));
+        if let Some(value) = given("player") {
+            let player_number = numbered(value, "player", MEDIA)?;
+            self.player = player_number;
+            let id = self.sources[LIVE + player_number - 1].id.clone();
+            if let Some(value) = given("loop") {
+                let looped = flag(value, "loop")?;
+                self.players[player_number - 1].looped = looped;
+                out.push(Request::to_flowxer("PATCH", format!("/inputs/{id}"), json!({"loop": looped})));
             }
-            if let Some(v) = g("do") {
-                let act = v.as_str().unwrap_or("");
-                let body = match act {
-                    "play" => { self.players[p - 1].playing = true; json!({}) }
-                    "stop" | "pause" => { self.players[p - 1].playing = false; json!({}) }
-                    "cue" => { self.players[p - 1].playing = false; json!({"frame": 0}) }
+            if let Some(value) = given("do") {
+                let action = value.as_str().unwrap_or("");
+                let body = match action {
+                    "play" => { self.players[player_number - 1].playing = true; json!({}) }
+                    "stop" | "pause" => { self.players[player_number - 1].playing = false; json!({}) }
+                    "cue" => { self.players[player_number - 1].playing = false; json!({"frame": 0}) }
                     _ => return Err("do: play, pause, stop or cue".into()),
                 };
-                out.push(Req::fx("POST", format!("/players/{id}/{act}"), body));
+                out.push(Request::to_flowxer("POST", format!("/players/{id}/{action}"), body));
             }
         }
         // --- SETTINGS (names, ids, the panel and the frame rate)
-        if let Some(v) = g("source") {
-            if g("aux").is_none() {
-                let n = idx(v, "source", SOURCES)?;
-                let s = &mut self.sources[n - 1];
-                if let Some(v) = g("name") {
-                    s.name = text(v, "name")?.to_uppercase();
+        if let Some(value) = given("source") {
+            if given("aux").is_none() {
+                let number = numbered(value, "source", SOURCES)?;
+                let source = &mut self.sources[number - 1];
+                if let Some(value) = given("name") {
+                    source.name = text(value, "name")?.to_uppercase();
                 }
-                if let Some(v) = g("id") {
-                    s.id = text(v, "id")?;
+                if let Some(value) = given("id") {
+                    source.id = text(value, "id")?;
                 }
-                if let Some(v) = g("sender") {
-                    s.sender = text(v, "sender")?;
+                if let Some(value) = given("sender") {
+                    source.sender = text(value, "sender")?;
                 }
             }
         }
-        if let Some(v) = g("panel") {
-            let p = text(v, "panel")?;
-            if !p.starts_with("me-") {
+        if let Some(value) = given("panel") {
+            let panel = text(value, "panel")?;
+            if !panel.starts_with("me-") {
                 return Err("panel: me-<n>".into());
             }
-            self.panel = p;
+            self.panel = panel;
         }
-        if let Some(v) = g("fps") {
-            self.fps = v.as_u64().filter(|f| (1..=120).contains(f)).ok_or("fps: 1 … 120")? as u32;
+        if let Some(value) = given("fps") {
+            self.fps = value.as_u64().filter(|rate| (1..=120).contains(rate)).ok_or("fps: 1 … 120")? as u32;
         }
         Ok(out)
     }
 
-    /// The sources on programme now: the PGM bus, the fills of the keys on air, and both buses while the T-bar is
+    /// The sources on programme now: the programme bus, the fills of the keys on air, and both buses while the T-bar is
     /// part way. Why: the tallies (red) and the TALLY bucket.
     pub fn program(&self) -> Vec<usize> {
-        let mut v = vec![self.pgm];
-        let mid = self.trans.lever > 0.0 && self.trans.lever < 1.0;
-        if mid && self.trans.bkgd {
-            v.push(self.pvw);
+        let mut on_air = vec![self.program_source];
+        let part_way = self.trans.lever > 0.0 && self.trans.lever < 1.0;
+        if part_way && self.trans.bkgd {
+            on_air.push(self.preview_source);
         }
-        for k in self.keyers.iter().chain(self.dsks.iter()).filter(|k| k.on) {
-            v.push(k.fill);
+        for keyer in self.keyers.iter().chain(self.dsks.iter()).filter(|keyer| keyer.on) {
+            on_air.push(keyer.fill);
         }
-        v.retain(|n| *n >= 1 && *n <= SOURCES);
-        v.sort_unstable();
-        v.dedup();
-        v
+        on_air.retain(|number| *number >= 1 && *number <= SOURCES);
+        on_air.sort_unstable();
+        on_air.dedup();
+        on_air
     }
     /// The sources on preset now: the PST bus and the fills of keys tied to go on. Why: the tallies (green).
     pub fn preview(&self) -> Vec<usize> {
-        let mut v = vec![self.pvw];
-        for k in self.keyers.iter().chain(self.dsks.iter()).filter(|k| k.tie && !k.on) {
-            v.push(k.fill);
+        let mut ready = vec![self.preview_source];
+        for keyer in self.keyers.iter().chain(self.dsks.iter()).filter(|keyer| keyer.tie && !keyer.on) {
+            ready.push(keyer.fill);
         }
-        let pgm = self.program();
-        v.retain(|n| *n >= 1 && *n <= SOURCES && !pgm.contains(n));
-        v.sort_unstable();
-        v.dedup();
-        v
+        let on_program = self.program();
+        ready.retain(|number| *number >= 1 && *number <= SOURCES && !on_program.contains(number));
+        ready.sort_unstable();
+        ready.dedup();
+        ready
     }
 
     /// Takes what FlowXer says it does (GET /console): programme, preset, the T-bar, keyers on air. A field that is
     /// not there changes nothing. Gives true when something changed.
     ///
-    /// Why: someone may drive FlowXer from its own GUI; the keys must show what is on air. The README names the
+    /// Why: someone may drive FlowXer from its own GUI (Graphical User Interface); the keys must show what is on air. The README names the
     /// console's parts (`panels[].transition`, `tbar`, `on_air`) but not every field, so this reads the likely names
     /// and ignores the rest (to be confirmed against the OpenAPI at /docs on a test host).
-    pub fn readback(&mut self, c: &Value) -> bool {
-        let before = (self.pgm, self.pvw, self.trans.lever.to_bits(), self.keyers.clone(), self.dsks.clone());
-        let panel = c["panels"].as_array().and_then(|ps| ps.iter().find(|p| p["id"].as_str() == Some(&self.panel))).cloned().unwrap_or(Value::Null);
-        let pick = |o: &Value, keys: &[&str]| keys.iter().find_map(|k| o[*k].as_str().map(str::to_string).or_else(|| o[*k]["input_id"].as_str().map(str::to_string)));
-        if let Some(id) = pick(&panel, &["program_input_id", "program", "pgm"]) {
-            let n = self.source_of(&id);
-            if n > 0 {
-                self.pgm = n;
+    pub fn readback(&mut self, console: &Value) -> bool {
+        let before = (self.program_source, self.preview_source, self.trans.lever.to_bits(), self.keyers.clone(), self.dsks.clone());
+        let panel = console["panels"].as_array().and_then(|panels| panels.iter().find(|one| one["id"].as_str() == Some(&self.panel))).cloned().unwrap_or(Value::Null);
+        let pick = |object: &Value, names: &[&str]| names.iter().find_map(|name| object[*name].as_str().map(str::to_string).or_else(|| object[*name]["input_id"].as_str().map(str::to_string)));
+        if let Some(identifier) = pick(&panel, &["program_input_id", "program", "pgm"]) {
+            let number = self.source_of(&identifier);
+            if number > 0 {
+                self.program_source = number;
             }
         }
-        if let Some(id) = pick(&panel, &["preview_input_id", "preview", "pvw"]) {
-            let n = self.source_of(&id);
-            if n > 0 {
-                self.pvw = n;
+        if let Some(identifier) = pick(&panel, &["preview_input_id", "preview", "pvw"]) {
+            let number = self.source_of(&identifier);
+            if number > 0 {
+                self.preview_source = number;
             }
         }
-        let tbar = if panel["tbar"].is_object() { &panel["tbar"] } else { &c["tbar"][&self.panel] };
-        if let Some(l) = tbar["lever"].as_f64() {
-            self.trans.lever = l.clamp(0.0, 1.0);
+        let tbar = if panel["tbar"].is_object() { &panel["tbar"] } else { &console["tbar"][&self.panel] };
+        if let Some(lever) = tbar["lever"].as_f64() {
+            self.trans.lever = lever.clamp(0.0, 1.0);
         }
-        if let Some(e) = tbar["end"].as_str() {
+        if let Some(end) = tbar["end"].as_str() {
             // the end it rests at: the next move starts from there
-            self.trans.from_top = e == "top";
+            self.trans.from_top = end == "top";
         }
-        for k in c["keyers"].as_array().into_iter().flatten() {
-            let (Some(id), Some(on)) = (k["id"].as_str(), k["enabled"].as_bool()) else { continue };
-            if let Some(i) = (1..=KEYERS).find(|i| self.key_id(*i) == id) {
-                self.keyers[i - 1].on = on;
+        for keyer in console["keyers"].as_array().into_iter().flatten() {
+            let (Some(identifier), Some(on)) = (keyer["id"].as_str(), keyer["enabled"].as_bool()) else { continue };
+            if let Some(position) = (1..=KEYERS).find(|position| self.key_id(*position) == identifier) {
+                self.keyers[position - 1].on = on;
             }
-            if let Some(i) = (1..=DSKS).find(|i| self.dsk_id(*i) == id) {
-                self.dsks[i - 1].on = on;
+            if let Some(position) = (1..=DSKS).find(|position| self.dsk_id(*position) == identifier) {
+                self.dsks[position - 1].on = on;
             }
         }
-        before != (self.pgm, self.pvw, self.trans.lever.to_bits(), self.keyers.clone(), self.dsks.clone())
+        before != (self.program_source, self.preview_source, self.trans.lever.to_bits(), self.keyers.clone(), self.dsks.clone())
     }
 }
 
@@ -751,168 +751,168 @@ impl Vmix {
 mod tests {
     use super::*;
 
-    fn body(v: Value) -> Map<String, Value> {
-        v.as_object().unwrap().clone()
+    fn body(value: Value) -> Map<String, Value> {
+        value.as_object().unwrap().clone()
     }
-    fn fx(method: &'static str, path: &str, body: Value) -> Req {
-        Req { method, to: To::Flowxer(path.into()), body }
+    fn flowxer_request(method: &'static str, path: &str, body: Value) -> Request {
+        Request { method, to: To::Flowxer(path.into()), body }
     }
 
-    /// PGM takes a cut on FlowXer, PST selects the preview: the README's /mixer/take and /mixer/preview.
+    /// Programme takes a cut on FlowXer, PST selects the preview: the README's /mixer/take and /mixer/preview.
     #[test]
     fn buses_select() {
-        let mut m = Vmix::default();
-        assert_eq!(m.apply(&body(json!({"pgm": 3}))).unwrap(), [fx("POST", "/mixer/take", json!({"input_id": "cam-3", "panel_id": "me-1", "transition": "cut"}))]);
-        assert_eq!(m.apply(&body(json!({"pvw": 26}))).unwrap(), [fx("POST", "/mixer/preview", json!({"input_id": "clip-2", "panel_id": "me-1"}))]);
-        assert_eq!((m.pgm, m.pvw), (3, 26));
-        assert!(m.apply(&body(json!({"pgm": 29}))).is_err());
-        assert_eq!(m.pgm, 3, "an error changes nothing");
+        let mut mixer = Vmix::default();
+        assert_eq!(mixer.apply(&body(json!({"pgm": 3}))).unwrap(), [flowxer_request("POST", "/mixer/take", json!({"input_id": "cam-3", "panel_id": "me-1", "transition": "cut"}))]);
+        assert_eq!(mixer.apply(&body(json!({"pvw": 26}))).unwrap(), [flowxer_request("POST", "/mixer/preview", json!({"input_id": "clip-2", "panel_id": "me-1"}))]);
+        assert_eq!((mixer.program_source, mixer.preview_source), (3, 26));
+        assert!(mixer.apply(&body(json!({"pgm": 29}))).is_err());
+        assert_eq!(mixer.program_source, 3, "an error changes nothing");
     }
 
-    /// CUT and AUTO swap PGM and PST; AUTO sends the rate in frames.
+    /// CUT and AUTO swap programme and PST; AUTO sends the rate in frames.
     #[test]
     fn cut_and_auto_swap() {
-        let mut m = Vmix::default();
-        assert_eq!(m.apply(&body(json!({"cut": true}))).unwrap(), [fx("POST", "/mixer/cut", json!({"panel_id": "me-1"}))]);
-        assert_eq!((m.pgm, m.pvw), (2, 1));
-        m.apply(&body(json!({"rate": 30}))).unwrap();
-        let r = m.apply(&body(json!({"auto": true}))).unwrap();
-        assert_eq!(r, [fx("POST", "/mixer/auto", json!({"panel_id": "me-1", "frames": 30}))]);
-        assert_eq!((m.pgm, m.pvw), (1, 2));
+        let mut mixer = Vmix::default();
+        assert_eq!(mixer.apply(&body(json!({"cut": true}))).unwrap(), [flowxer_request("POST", "/mixer/cut", json!({"panel_id": "me-1"}))]);
+        assert_eq!((mixer.program_source, mixer.preview_source), (2, 1));
+        mixer.apply(&body(json!({"rate": 30}))).unwrap();
+        let requests = mixer.apply(&body(json!({"auto": true}))).unwrap();
+        assert_eq!(requests, [flowxer_request("POST", "/mixer/auto", json!({"panel_id": "me-1", "frames": 30}))]);
+        assert_eq!((mixer.program_source, mixer.preview_source), (1, 2));
     }
 
     /// The transition keys PATCH the whole transition: type, rate, wipe, ties and background.
     #[test]
     fn transition_patch_is_whole() {
-        let mut m = Vmix::default();
-        let r = m.apply(&body(json!({"trans": "wipe", "pattern": 23, "reverse": true}))).unwrap();
-        assert_eq!(r, [fx("PATCH", "/panels/me-1/transition", json!({
+        let mut mixer = Vmix::default();
+        let requests = mixer.apply(&body(json!({"trans": "wipe", "pattern": 23, "reverse": true}))).unwrap();
+        assert_eq!(requests, [flowxer_request("PATCH", "/panels/me-1/transition", json!({
             "type": "wipe", "rate_frames": 25, "wipe": {"pattern": 23, "reverse": true, "alternate": false},
             "ties": [], "background": true}))]);
-        let r = m.apply(&body(json!({"key": 2, "tie": true}))).unwrap();
-        assert_eq!(r[0].body["ties"], json!(["me-1-key-2"]));
-        let r = m.apply(&body(json!({"trans": "sting"}))).unwrap();
-        assert_eq!(r[0].body["type"], "stinger");
-        assert!(m.apply(&body(json!({"pattern": 9}))).is_err(), "9 is not a SMPTE code on the ring");
+        let requests = mixer.apply(&body(json!({"key": 2, "tie": true}))).unwrap();
+        assert_eq!(requests[0].body["ties"], json!(["me-1-key-2"]));
+        let requests = mixer.apply(&body(json!({"trans": "sting"}))).unwrap();
+        assert_eq!(requests[0].body["type"], "stinger");
+        assert!(mixer.apply(&body(json!({"pattern": 9}))).is_err(), "9 is not a SMPTE code on the ring");
     }
 
     /// The T-bar sends the handle (`lever`); at its far end the buses swap and the next move starts there.
     #[test]
     fn tbar_completes_at_the_end() {
-        let mut m = Vmix::default();
-        assert_eq!(m.apply(&body(json!({"lever": 0.5}))).unwrap(), [fx("POST", "/mixer/position", json!({"panel_id": "me-1", "lever": 0.5, "from": "top"}))]);
-        assert_eq!(m.program(), vec![1, 2], "both on air part way");
-        m.apply(&body(json!({"lever": 1.0}))).unwrap();
-        assert_eq!((m.pgm, m.pvw, m.trans.from_top), (2, 1, false));
-        let r = m.apply(&body(json!({"lever": 0.0}))).unwrap();
-        assert_eq!(r[0].body["from"], "bottom");
-        assert_eq!((m.pgm, m.pvw, m.trans.from_top), (1, 2, true));
+        let mut mixer = Vmix::default();
+        assert_eq!(mixer.apply(&body(json!({"lever": 0.5}))).unwrap(), [flowxer_request("POST", "/mixer/position", json!({"panel_id": "me-1", "lever": 0.5, "from": "top"}))]);
+        assert_eq!(mixer.program(), vec![1, 2], "both on air part way");
+        mixer.apply(&body(json!({"lever": 1.0}))).unwrap();
+        assert_eq!((mixer.program_source, mixer.preview_source, mixer.trans.from_top), (2, 1, false));
+        let requests = mixer.apply(&body(json!({"lever": 0.0}))).unwrap();
+        assert_eq!(requests[0].body["from"], "bottom");
+        assert_eq!((mixer.program_source, mixer.preview_source, mixer.trans.from_top), (1, 2, true));
         // AUTO turns the lever as FlowXer does
-        m.apply(&body(json!({"auto": true}))).unwrap();
-        assert_eq!((m.trans.from_top, m.trans.lever), (false, 1.0));
+        mixer.apply(&body(json!({"auto": true}))).unwrap();
+        assert_eq!((mixer.trans.from_top, mixer.trans.lever), (false, 1.0));
     }
 
     /// FlowXer ties upstream keyers only: a tied DSK stays out of `ties` and is run beside the transition.
     #[test]
     fn tied_downstream_keyer_runs_with_the_transition() {
-        let mut m = Vmix::default();
-        let r = m.apply(&body(json!({"dsk": 1, "tie": true}))).unwrap();
-        assert_eq!(r[0].body["ties"], json!([]));
-        let r = m.apply(&body(json!({"cut": true}))).unwrap();
-        assert_eq!(r, [fx("POST", "/mixer/cut", json!({"panel_id": "me-1"})), fx("PATCH", "/keyers/dsk-1", json!({"enabled": true}))]);
-        let r = m.apply(&body(json!({"auto": true}))).unwrap();
-        assert_eq!(r[1], fx("POST", "/keyers/dsk-1/auto", json!({"duration_ms": 500})));
-        assert!(!m.dsks[0].on);
-        m.apply(&body(json!({"bkgd": false}))).unwrap();
-        let r = m.apply(&body(json!({"cut": true}))).unwrap();
-        assert_eq!(r, [fx("PATCH", "/keyers/dsk-1", json!({"enabled": true}))], "no background and no tied keyer: the DSK only");
+        let mut mixer = Vmix::default();
+        let requests = mixer.apply(&body(json!({"dsk": 1, "tie": true}))).unwrap();
+        assert_eq!(requests[0].body["ties"], json!([]));
+        let requests = mixer.apply(&body(json!({"cut": true}))).unwrap();
+        assert_eq!(requests, [flowxer_request("POST", "/mixer/cut", json!({"panel_id": "me-1"})), flowxer_request("PATCH", "/keyers/dsk-1", json!({"enabled": true}))]);
+        let requests = mixer.apply(&body(json!({"auto": true}))).unwrap();
+        assert_eq!(requests[1], flowxer_request("POST", "/keyers/dsk-1/auto", json!({"duration_ms": 500})));
+        assert!(!mixer.dsks[0].on);
+        mixer.apply(&body(json!({"bkgd": false}))).unwrap();
+        let requests = mixer.apply(&body(json!({"cut": true}))).unwrap();
+        assert_eq!(requests, [flowxer_request("PATCH", "/keyers/dsk-1", json!({"enabled": true}))], "no background and no tied keyer: the DSK only");
     }
 
     /// A keyer PATCHes only what changed; its fill is the FlowXer input id; CLIP / GAIN clamp to 0 … 1.
     #[test]
     fn keyer_patch() {
-        let mut m = Vmix::default();
-        let r = m.apply(&body(json!({"key": 1, "on": true, "fill": 20, "clip": 1.4}))).unwrap();
-        assert_eq!(r, [fx("PATCH", "/keyers/me-1-key-1", json!({"enabled": true, "clip": 1.0, "source_id": "cam-20"}))]);
-        assert_eq!(m.program(), vec![1, 20]);
-        let r = m.apply(&body(json!({"key": 4, "mode": "luma", "gain": 0.25}))).unwrap();
-        assert_eq!(r, [fx("PATCH", "/keyers/me-1-key-4", json!({"mode": "luma", "gain": 0.25}))]);
+        let mut mixer = Vmix::default();
+        let requests = mixer.apply(&body(json!({"key": 1, "on": true, "fill": 20, "clip": 1.4}))).unwrap();
+        assert_eq!(requests, [flowxer_request("PATCH", "/keyers/me-1-key-1", json!({"enabled": true, "clip": 1.0, "source_id": "cam-20"}))]);
+        assert_eq!(mixer.program(), vec![1, 20]);
+        let requests = mixer.apply(&body(json!({"key": 4, "mode": "luma", "gain": 0.25}))).unwrap();
+        assert_eq!(requests, [flowxer_request("PATCH", "/keyers/me-1-key-4", json!({"mode": "luma", "gain": 0.25}))]);
     }
 
-    /// DSK CUT toggles it, AUTO runs it at its own rate in ms; DSK 1 on ME 1 is `dsk-1`.
+    /// DSK CUT toggles it, AUTO runs it at its own rate in milliseconds; DSK 1 on ME 1 is `dsk-1`.
     #[test]
     fn dsk_cut_auto() {
-        let mut m = Vmix::default();
-        assert_eq!(m.apply(&body(json!({"dsk": 1, "cut": true}))).unwrap(), [fx("PATCH", "/keyers/dsk-1", json!({"enabled": true}))]);
-        assert!(m.dsks[0].on);
-        m.apply(&body(json!({"dsk": 2, "rate": 50}))).unwrap();
-        let r = m.apply(&body(json!({"dsk": 2, "auto": true}))).unwrap();
-        assert_eq!(r, [fx("POST", "/keyers/dsk-2/auto", json!({"duration_ms": 1000}))]);
-        assert_eq!((m.pgm, m.pvw), (1, 2), "a DSK never moves the buses");
+        let mut mixer = Vmix::default();
+        assert_eq!(mixer.apply(&body(json!({"dsk": 1, "cut": true}))).unwrap(), [flowxer_request("PATCH", "/keyers/dsk-1", json!({"enabled": true}))]);
+        assert!(mixer.dsks[0].on);
+        mixer.apply(&body(json!({"dsk": 2, "rate": 50}))).unwrap();
+        let requests = mixer.apply(&body(json!({"dsk": 2, "auto": true}))).unwrap();
+        assert_eq!(requests, [flowxer_request("POST", "/keyers/dsk-2/auto", json!({"duration_ms": 1000}))]);
+        assert_eq!((mixer.program_source, mixer.preview_source), (1, 2), "a DSK never moves the buses");
     }
 
-    /// An aux pick is an IS-05 PATCH to its receiver when both ends are known; else it is kept only.
+    /// An auxiliary pick is an IS-05 PATCH to its receiver when both ends are known; else it is kept only.
     #[test]
-    fn aux_routes_over_is05() {
-        let mut m = Vmix::default();
-        assert!(m.apply(&body(json!({"aux": 1, "source": 4}))).unwrap().is_empty());
-        let rx = "http://10.0.0.9:3252/x-nmos/connection/v1.1/single/receivers/abc/staged";
-        m.apply(&body(json!({"aux": 1, "receiver": rx}))).unwrap();
-        m.apply(&body(json!({"source": 4, "sender": "s-4"}))).unwrap();
-        let r = m.apply(&body(json!({"aux": 1, "source": 4}))).unwrap();
-        assert_eq!(r, [Req { method: "PATCH", to: To::Url(rx.into()), body: json!({"sender_id": "s-4", "master_enable": true, "activation": {"mode": "activate_immediate"}}) }]);
-        let r = m.apply(&body(json!({"aux": 1, "source": 0}))).unwrap();
-        assert_eq!(r[0].body, json!({"sender_id": null, "master_enable": false, "activation": {"mode": "activate_immediate"}}));
-        assert!(m.apply(&body(json!({"aux": 2, "receiver": "ftp://x"}))).is_err());
+    fn auxiliary_routes_over_is05() {
+        let mut mixer = Vmix::default();
+        assert!(mixer.apply(&body(json!({"aux": 1, "source": 4}))).unwrap().is_empty());
+        let receiver_url = "http://10.0.0.9:3252/x-nmos/connection/v1.1/single/receivers/abc/staged";
+        mixer.apply(&body(json!({"aux": 1, "receiver": receiver_url}))).unwrap();
+        mixer.apply(&body(json!({"source": 4, "sender": "s-4"}))).unwrap();
+        let requests = mixer.apply(&body(json!({"aux": 1, "source": 4}))).unwrap();
+        assert_eq!(requests, [Request { method: "PATCH", to: To::Url(receiver_url.into()), body: json!({"sender_id": "s-4", "master_enable": true, "activation": {"mode": "activate_immediate"}}) }]);
+        let requests = mixer.apply(&body(json!({"aux": 1, "source": 0}))).unwrap();
+        assert_eq!(requests[0].body, json!({"sender_id": null, "master_enable": false, "activation": {"mode": "activate_immediate"}}));
+        assert!(mixer.apply(&body(json!({"aux": 2, "receiver": "ftp://x"}))).is_err());
     }
 
     /// STORE + a preset key stores a FlowXer snapshot; the key alone recalls it and the look comes back.
     #[test]
     fn presets_store_and_recall() {
-        let mut m = Vmix::default();
-        m.apply(&body(json!({"pgm": 5, "key": 3, "on": true}))).unwrap();
-        let r = m.apply(&body(json!({"store": true, "preset": 2}))).unwrap();
-        assert_eq!(r, [fx("POST", "/snapshots", json!({"panel_id": "me-1", "number": 2, "name": "ME PRESET 2", "options": {"program": true, "audio": false}}))]);
-        assert!(!m.store, "STORE is one shot");
-        m.apply(&body(json!({"pgm": 7, "key": 3, "on": false}))).unwrap();
-        let r = m.apply(&body(json!({"preset": 2}))).unwrap();
-        assert_eq!(r, [fx("POST", "/snapshots/2/recall", json!({"program": true, "audio": false}))]);
-        assert_eq!(m.pgm, 5);
-        assert!(m.keyers[2].on);
+        let mut mixer = Vmix::default();
+        mixer.apply(&body(json!({"pgm": 5, "key": 3, "on": true}))).unwrap();
+        let requests = mixer.apply(&body(json!({"store": true, "preset": 2}))).unwrap();
+        assert_eq!(requests, [flowxer_request("POST", "/snapshots", json!({"panel_id": "me-1", "number": 2, "name": "ME PRESET 2", "options": {"program": true, "audio": false}}))]);
+        assert!(!mixer.store, "STORE is one shot");
+        mixer.apply(&body(json!({"pgm": 7, "key": 3, "on": false}))).unwrap();
+        let requests = mixer.apply(&body(json!({"preset": 2}))).unwrap();
+        assert_eq!(requests, [flowxer_request("POST", "/snapshots/2/recall", json!({"program": true, "audio": false}))]);
+        assert_eq!(mixer.program_source, 5);
+        assert!(mixer.keyers[2].on);
     }
 
     /// Scenes are whole-switcher snapshots 21-28.
     #[test]
     fn scenes_are_snapshots() {
-        let mut m = Vmix::default();
-        let r = m.apply(&body(json!({"scene": 3, "scene_recall": true}))).unwrap();
-        assert_eq!(r, [fx("POST", "/snapshots/23/recall", json!({"program": true, "audio": false}))]);
-        let r = m.apply(&body(json!({"scene_store": true}))).unwrap();
-        assert_eq!(r[0].body["panel_id"], "all");
-        assert_eq!(r[0].body["number"], 23);
+        let mut mixer = Vmix::default();
+        let requests = mixer.apply(&body(json!({"scene": 3, "scene_recall": true}))).unwrap();
+        assert_eq!(requests, [flowxer_request("POST", "/snapshots/23/recall", json!({"program": true, "audio": false}))]);
+        let requests = mixer.apply(&body(json!({"scene_store": true}))).unwrap();
+        assert_eq!(requests[0].body["panel_id"], "all");
+        assert_eq!(requests[0].body["number"], 23);
     }
 
     /// The players: PLAY / STOP / CUE / LOOP on the input of STILL 1-2, CLIP 1-2.
     #[test]
     fn players() {
-        let mut m = Vmix::default();
-        assert_eq!(m.apply(&body(json!({"player": 3, "do": "cue"}))).unwrap(), [fx("POST", "/players/clip-3/cue", json!({"frame": 0}))]);
-        assert_eq!(m.apply(&body(json!({"player": 3, "do": "play"}))).unwrap(), [fx("POST", "/players/clip-3/play", json!({}))]);
-        assert!(m.players[2].playing);
-        assert_eq!(m.apply(&body(json!({"player": 4, "loop": true}))).unwrap(), [fx("PATCH", "/inputs/clip-4", json!({"loop": true}))]);
-        assert!(m.apply(&body(json!({"player": 4, "do": "rewind"}))).is_err());
+        let mut mixer = Vmix::default();
+        assert_eq!(mixer.apply(&body(json!({"player": 3, "do": "cue"}))).unwrap(), [flowxer_request("POST", "/players/clip-3/cue", json!({"frame": 0}))]);
+        assert_eq!(mixer.apply(&body(json!({"player": 3, "do": "play"}))).unwrap(), [flowxer_request("POST", "/players/clip-3/play", json!({}))]);
+        assert!(mixer.players[2].playing);
+        assert_eq!(mixer.apply(&body(json!({"player": 4, "loop": true}))).unwrap(), [flowxer_request("PATCH", "/inputs/clip-4", json!({"loop": true}))]);
+        assert!(mixer.apply(&body(json!({"player": 4, "do": "rewind"}))).is_err());
     }
 
     /// The readback follows FlowXer: programme, preset, the T-bar and the keyers.
     #[test]
     fn readback_follows_console() {
-        let mut m = Vmix::default();
-        let c = json!({"panels": [{"id": "me-1", "program_input_id": "cam-9", "preview_input_id": "clip-3", "tbar": {"lever": 1.0, "end": "bottom"}}],
+        let mut mixer = Vmix::default();
+        let console = json!({"panels": [{"id": "me-1", "program_input_id": "cam-9", "preview_input_id": "clip-3", "tbar": {"lever": 1.0, "end": "bottom"}}],
                        "keyers": [{"id": "dsk-2", "enabled": true}, {"id": "me-1-key-1", "enabled": true}]});
-        assert!(m.readback(&c));
-        assert_eq!((m.pgm, m.pvw), (9, 27));
-        assert!(!m.trans.from_top && m.dsks[1].on && m.keyers[0].on);
-        assert!(!m.readback(&c), "the same console changes nothing");
-        assert!(!m.readback(&json!({"panels": []})), "fields not there change nothing");
+        assert!(mixer.readback(&console));
+        assert_eq!((mixer.program_source, mixer.preview_source), (9, 27));
+        assert!(!mixer.trans.from_top && mixer.dsks[1].on && mixer.keyers[0].on);
+        assert!(!mixer.readback(&console), "the same console changes nothing");
+        assert!(!mixer.readback(&json!({"panels": []})), "fields not there change nothing");
     }
 }

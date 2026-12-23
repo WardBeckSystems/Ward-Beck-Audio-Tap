@@ -158,7 +158,7 @@ pub fn drive(reading: &Reading, now: f64) -> Vec<Action> {
     let ready = |source: usize| camera_ready(source, &ptz);
     let (actions, preview) = {
         let mut state = crate::lock();
-        let program = state.m.pgm;
+        let program = state.mixer.program_source;
         for (running, level) in state.follow.running.iter_mut().zip(reading.levels) {
             running.level_decibels = level;
         }
@@ -166,7 +166,7 @@ pub fn drive(reading: &Reading, now: f64) -> Vec<Action> {
         if !changed.is_empty() {
             publish(&state.follow);
         }
-        (actions, state.m.pvw)
+        (actions, state.mixer.preview_source)
     };
     let mut preview = preview;
     for action in &actions {
