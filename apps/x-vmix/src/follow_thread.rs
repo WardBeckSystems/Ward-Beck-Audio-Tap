@@ -6,7 +6,7 @@
 //! file is the part that reads and sends, apart from the keys (engine.rs) and the FlowXer client (flowxer.rs).
 //!
 //! What a GPI (General Purpose Interface) reads, every `TICK`:
-//! - TURRET n: the new samples of the MXL (Media eXchange Layer) flow `wbs-coms-microphone<n>`, through the Tap's MXL reader
+//! - TURRET n: the new samples of the MXL (Media eXchange Layer) flow `wbs-coms-mic<n>`, through the Tap's MXL reader
 //!   (the same `wbs_plugin::services::mxl()` the M458S detectors read); the peak of the tick over the THRESHOLD is
 //!   talking. COMS gates that flow with the turret's MICROPHONE keys, so a closed microphone is silence there.
 //! - M458S n: GET /api/signal-presence, its detector's state "present" (in this process or another rack's).

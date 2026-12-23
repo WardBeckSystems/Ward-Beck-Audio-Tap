@@ -39,7 +39,7 @@ pub const WIDE_AFTER_RANGE: (f64, f64) = (0.5, 60.0);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Detector {
     Off,
-    /// M7886 Announcer Turret n: speech over the THRESHOLD on its microphone flow `wbs-coms-microphone<n>` (the turret's MICROPHONE keys
+    /// M7886 Announcer Turret n: speech over the THRESHOLD on its microphone flow `wbs-coms-mic<n>` (the turret's MICROPHONE keys
     /// gate that flow, so speech there means the microphone is open and the announcer talks)
     Turret(usize),
     /// M458S SIGNAL PRESENCE detector n: its state is "present"
