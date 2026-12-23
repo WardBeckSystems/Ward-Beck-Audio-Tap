@@ -90,7 +90,7 @@ pub fn choose(names: &[String]) -> Choice {
     let unknown = asked.iter().filter(|name| !table().iter().any(|row| matches(row, name))).cloned().collect();
     let picked: Vec<&Row> = table().iter().filter(|row| asked.iter().any(|name| matches(row, name))).collect();
     // The processes of the picked rows, then what they need, until nothing is added.
-    let mut wanted: BTreeSet<&'static str> = picked.iter().map(|row| row.process).filter(|process| *process != "-").collect();
+    let wanted: BTreeSet<&'static str> = picked.iter().map(|row| row.process).filter(|process| *process != "-").collect();
     let mut needed: BTreeSet<&'static str> = BTreeSet::new();
     loop {
         let more: Vec<&'static str> = table()

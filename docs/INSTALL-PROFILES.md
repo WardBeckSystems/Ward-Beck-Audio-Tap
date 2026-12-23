@@ -188,12 +188,12 @@ What is not chosen is not started: no process, no thread, no poll.
 - **The XTM** reads `modules.hidden_views` from `/api/version` and takes those keys, and a bucket left with none, off the footer and the side menus.
 - **Not built:** the checklist in SETTINGS → TAP, a catalogue with each module's measured cost, and the same flags in the Windows and macOS installs (the `tap.json` key works there).
 
-**Measured** (2026-12-23, 30 s `/proc` samples of a split test Tap with nothing routed and no page, in its own network and process namespace; a 12-core computer that was also building, load 6-28, so compare the two columns, not other days):
+**Measured** (2026-12-23, 30 s `/proc` samples of a split test Tap with nothing routed and no page, in its own network and process namespace with no PipeWire; a 12-core computer, load 1 to 15):
 
-| | processes (with the supervisor) | awake, % of one core | asleep | resident |
+| | processes (with the supervisor) | awake (a GET every 5 s), % of one core | asleep | resident |
 |---|---|---|---|---|
-| every module | 81 | 39.5 and 54.4 | 15.5 | 1.8 GB |
-| `--modules router` | 6 | 2.2 | 0.3 | 0.07 GB |
+| every module, two readings | 81 | 28.6 and 29.1 | 12.0 and 12.2 | 1.85 GB |
+| `--modules router` | 6 | 1.7 | 0.2 | 0.07 GB |
 
 ---
 
