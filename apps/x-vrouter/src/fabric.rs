@@ -11,6 +11,7 @@
 //! Why a file of its own: the agent's API is one job, apart from the X/Y and the salvos.
 
 use crate::is05;
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::time::Duration;
 
@@ -45,9 +46,49 @@ pub fn agent_mode(word: &str) -> Option<&'static str> {
     }
 }
 
+/// GET /api/v1/info: the part read here. Why: the row of this host.
+#[derive(Deserialize)]
+pub struct Information {
+    pub host_id: String,
+}
+
+/// One row of GET /api/v1/peers: the part read here. Why: the LINK lamp and the key of a peer.
+#[derive(Deserialize)]
+pub struct Peer {
+    pub host_id: String,
+    #[serde(default)]
+    pub control_url: String,
+    /// the control plane answers
+    pub up: bool,
+    /// the fabric interface has carrier
+    pub link_up: bool,
+    #[serde(default)]
+    pub link_error: String,
+    /// why the control plane does not answer
+    #[serde(default)]
+    pub error: String,
+}
+
+/// One row of GET /api/v1/replications: the part read here. Why: the LAG readout.
+#[derive(Deserialize)]
+pub struct Replication {
+    pub peer: String,
+    pub lag_ms: f64,
+}
+
 /// An agent with short timeouts. Why: a peer that is down must not hold the reader for long.
 fn quick() -> ureq::Agent {
     ureq::AgentBuilder::new().timeout_connect(Duration::from_millis(800)).timeout(Duration::from_secs(2)).build()
+}
+
+/// Reads one reply of the agent into its type. Why: a reply of another shape is an error on the face, not a blank row.
+fn typed<T: serde::de::DeserializeOwned>(a: &ureq::Agent, url: &str) -> Result<T, String> {
+    serde_json::from_value(is05::get_json(a, url)?).map_err(|error| format!("THE AGENT'S REPLY IS NOT AS EXPECTED: {error}"))
+}
+
+/// Gives the largest lag of the replications with `peer` (all of them when None). Why: the LAG readout.
+fn worst_lag(replications: &[Replication], peer: Option<&str>) -> Option<f64> {
+    replications.iter().filter(|replication| peer.is_none_or(|host| replication.peer == host)).map(|replication| replication.lag_ms).reduce(f64::max)
 }
 
 /// Reads one agent's mode, or "". Why: each row's MIRROR key.
@@ -65,30 +106,31 @@ pub fn read(base: &str) -> Value {
     }
     let a = quick();
     let api = format!("{base}/api/v1");
-    let info = match is05::get_json(&a, &format!("{api}/info")) {
-        Ok(v) => v,
-        Err(e) => return json!({ "agent": base, "ok": false, "error": e, "rows": [] }),
+    let failed = |error: String| json!({ "agent": base, "ok": false, "error": error, "rows": [] });
+    let information: Information = match typed(&a, &format!("{api}/info")) {
+        Ok(value) => value,
+        Err(error) => return failed(error),
     };
-    let peers = is05::get_json(&a, &format!("{api}/peers")).unwrap_or(Value::Null);
-    let reps = is05::get_json(&a, &format!("{api}/replications")).unwrap_or(Value::Null);
-    let reps: Vec<Value> = reps.as_array().cloned().unwrap_or_default();
-    let lag = |peer: &str| reps.iter().filter(|r| r["peer"].as_str() == Some(peer)).filter_map(|r| r["lag_ms"].as_f64()).fold(None, |m: Option<f64>, x| Some(m.map_or(x, |m| m.max(x))));
-    let count = |peer: &str| reps.iter().filter(|r| r["peer"].as_str() == Some(peer)).count();
-    let me = info["host_id"].as_str().unwrap_or("THIS HOST").to_string();
-    let worst = reps.iter().filter_map(|r| r["lag_ms"].as_f64()).fold(None, |m: Option<f64>, x| Some(m.map_or(x, |m| m.max(x))));
+    let peers: Vec<Peer> = match typed(&a, &format!("{api}/peers")) {
+        Ok(value) => value,
+        Err(error) => return failed(error),
+    };
+    let replications: Vec<Replication> = match typed(&a, &format!("{api}/replications")) {
+        Ok(value) => value,
+        Err(error) => return failed(error),
+    };
     let mut rows = vec![json!({
-        "host_id": me, "me": true, "up": true, "link_up": true, "link_error": "", "lag_ms": worst,
-        "replications": reps.len(), "mode": mode_of(&a, &api), "api": api,
+        "host_id": information.host_id, "me": true, "up": true, "link_up": true, "link_error": "",
+        "lag_ms": worst_lag(&replications, None), "replications": replications.len(), "mode": mode_of(&a, &api), "api": api,
     })];
-    for p in peers.as_array().into_iter().flatten() {
-        let host = p["host_id"].as_str().unwrap_or("").to_string();
-        let ctl = p["control_url"].as_str().unwrap_or("").trim_end_matches('/').to_string();
+    for peer in peers {
+        let control = peer.control_url.trim_end_matches('/');
         rows.push(json!({
-            "host_id": host, "me": false,
-            "up": p["up"].as_bool().unwrap_or(false), "link_up": p["link_up"].as_bool().unwrap_or(false),
-            "link_error": p["link_error"].as_str().or(p["error"].as_str()).unwrap_or(""),
-            "lag_ms": lag(&host), "replications": count(&host),
-            "mode": if ctl.is_empty() { String::new() } else { mode_of(&a, &ctl) }, "api": ctl,
+            "host_id": peer.host_id, "me": false, "up": peer.up, "link_up": peer.link_up,
+            "link_error": if peer.link_error.is_empty() { &peer.error } else { &peer.link_error },
+            "lag_ms": worst_lag(&replications, Some(&peer.host_id)),
+            "replications": replications.iter().filter(|replication| replication.peer == peer.host_id).count(),
+            "mode": if control.is_empty() { String::new() } else { mode_of(&a, control) }, "api": control,
         }));
     }
     json!({ "agent": base, "ok": true, "error": null, "rows": rows })
@@ -111,6 +153,18 @@ pub fn set_mode(api: &str, word: &str) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The replies of a running mxl-fabrics-agent 1.7.6 (two agents, one replication) read into the types.
+    #[test]
+    fn replies_of_a_running_agent() {
+        let information: Information = serde_json::from_str(r#"{"boot_id":"36489beb-1f36-4a99-aecd-5839859c4c68","host_id":"node-b","libfabric_version":"2.3.1","mxl_root_tmpfs":true,"mxl_version":"release\/v1.1 218ddaa0a08c12ffe75fc475ae65aa3d9eef16d7","providers":[],"tai_offset_seconds":37,"version":"1.7.6"}"#).unwrap();
+        assert_eq!(information.host_id, "node-b");
+        let peers: Vec<Peer> = serde_json::from_str(r#"[{"boot_id":"87b49d4c-de44-419f-abd6-5782e0e75b84","control_url":"http:\/\/172.29.77.11:8095\/api\/v1","error":"","fabric_interface":"eth0","host_id":"node-a","link_error":"","link_up":true,"local_fabric_addr":"172.29.77.12","provider":"tcp","remote_fabric_addr":"172.29.77.11","up":true}]"#).unwrap();
+        assert!(peers[0].up && peers[0].link_up && peers[0].control_url.ends_with("/api/v1"));
+        let replications: Vec<Replication> = serde_json::from_str(r#"[{"bytes":12267520,"domain_id":"","errors":0,"fallback":false,"flow_id":"11111111-1111-4111-8111-111111111111","grains":2995,"head_index":44951368373,"lag_grains":0,"lag_ms":0,"last_error":"","origin_gaps":0,"peer":"node-a","provider":"tcp","replication_id":"node-a\/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\/11111111-1111-4111-8111-111111111111","restarts":0,"role":"destination","state":"active"}]"#).unwrap();
+        assert_eq!(worst_lag(&replications, Some("node-a")), Some(0.0));
+        assert_eq!(worst_lag(&replications, Some("node-c")), None);
+    }
 
     #[test]
     fn bases_and_modes() {

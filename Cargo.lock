@@ -6032,6 +6032,7 @@ dependencies = [
 name = "wbs-x-vrouter"
 version = "26.12.22"
 dependencies = [
+ "serde",
  "serde_json",
  "tiny_http",
  "ureq",
