@@ -2,7 +2,7 @@
 # shellcheck disable=SC2015,SC2016  # "check && pass || bad": pass only prints; the stand-ins expand their own variables
 # Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 # The installers' one list of changes and one question (Tap #46): linux/install.sh and macos/install.sh from end to
-# end, with nothing of this computer touched. (windows/install.ps1: install-list.ps1.)
+# end, with nothing of this computer touched. (The DOS release for Windows has no installer: dos/WARD-BECK-TAP.bat.)
 #
 # Each install runs with its own HOME and with a PATH that has only plain file tools and stand-ins: sudo, apt-get,
 # setcap, systemctl, brew, launchctl … only write their arguments to a log. So the test shows, for each answer, what

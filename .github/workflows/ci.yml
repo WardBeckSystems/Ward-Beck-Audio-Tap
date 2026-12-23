@@ -31,7 +31,7 @@ jobs:
       - name: ALSA headers (LOGIC's MIDI) + libudev (the Stream Deck driver)
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev pkg-config libclang-dev
       - name: Install profiles (installers, firewall table, kit-test per profile)
-        run: bash host/tests/install-profile.sh && bash host/tests/install-list.sh && pwsh -NoProfile -File host/tests/install-list.ps1 && shellcheck -x linux/*.sh macos/*.sh host/tests/install-profile.sh host/tests/install-list.sh host/tests/uninstall.sh host/tests/env-vars-documented.sh
+        run: bash host/tests/install-profile.sh && bash host/tests/install-list.sh && shellcheck -x linux/*.sh macos/*.sh host/tests/install-profile.sh host/tests/install-list.sh host/tests/uninstall.sh host/tests/env-vars-documented.sh
       - name: Uninstallers leave nothing behind without a word (in a clean Ubuntu container)
         run: bash host/tests/uninstall.sh
       - name: Docs name every WBS_* variable (docs/DEPLOYMENT.md)
