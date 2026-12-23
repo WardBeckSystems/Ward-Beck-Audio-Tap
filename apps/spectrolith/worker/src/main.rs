@@ -132,6 +132,23 @@ fn tai_nanoseconds() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|duration| duration.as_nanos() as u64).unwrap_or(0) + 37_000_000_000
 }
 
+/// Opens one ring for metering. None: it cannot be read, or it is not at the house rate.
+fn metered(directory: &Path, domain: &str, id: &str) -> Option<Flow> {
+    Flow::open(directory, domain, id).filter(|opened| opened.rate == RATE)
+}
+
+/// The folders under `shared_memory` that `rebuild` would keep, in its order: those already `open`, and every other ring
+/// that opens now. Why: the list of flows changed only when this differs from `open`. A ring that is refused (another
+/// rate, unreadable) is on disk at every scan; comparing the scan itself with the open flows rebuilt the backend every
+/// 2 seconds (Tap #98). A ring that was not ready at one scan is taken at a later one.
+fn meterable(shared_memory: &Path, open: &[PathBuf]) -> Vec<PathBuf> {
+    rings::scan(shared_memory)
+        .into_iter()
+        .filter(|(directory, domain, id)| open.contains(directory) || metered(directory, domain, id).is_some())
+        .map(|(directory, ..)| directory)
+        .collect()
+}
+
 /// Makes the tracks for the rings under `shared_memory`, keeping the state of the ones already open. Why: a rescan must not
 /// reset the loudness of the flows that stay.
 fn rebuild(shared_memory: &Path, old: Vec<Track>) -> Vec<Track> {
@@ -141,7 +158,7 @@ fn rebuild(shared_memory: &Path, old: Vec<Track>) -> Vec<Track> {
     for (directory, domain, id) in rings::scan(shared_memory) {
         let track = match old.remove(&directory) {
             Some(kept) => Some(kept),
-            None => Flow::open(&directory, &domain, &id).filter(|opened| opened.rate == RATE).map(|flow| Track {
+            None => metered(&directory, &domain, &id).map(|flow| Track {
                 loud: Loud::new(flow.rate),
                 weights: loud::weights(flow.channels),
                 flow,
@@ -217,9 +234,8 @@ fn run(configuration: Configuration) {
         // the list of flows, every 2 s
         if last_scan.is_none_or(|time| time.elapsed() > Duration::from_secs(2)) {
             last_scan = Some(Instant::now());
-            let now: Vec<PathBuf> = rings::scan(&configuration.shared_memory).into_iter().map(|(directory, ..)| directory).collect();
             let had: Vec<PathBuf> = tracks.iter().map(|track| track.flow.directory.clone()).collect();
-            if now != had || backend.is_none() {
+            if meterable(&configuration.shared_memory, &had) != had {
                 tracks = rebuild(&configuration.shared_memory, std::mem::take(&mut tracks));
                 let channel_count: usize = tracks.iter().map(|track| track.flow.channels).sum();
                 let spectrum_count = configuration.spectra.min(tracks.len());
@@ -336,5 +352,39 @@ fn run(configuration: Configuration) {
             histogram.iter_mut().for_each(|count| *count = 0);
             last_report = Instant::now();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Writes a ring of one channel at `rate`: the 64 bytes of the header, and the samples.
+    fn ring(base: &Path, id: &str, rate: u32) -> PathBuf {
+        let directory = base.join("domain").join(id);
+        std::fs::create_dir_all(&directory).unwrap();
+        let mut header = vec![0u8; 64];
+        header[0..4].copy_from_slice(&0x4D58_4C31u32.to_le_bytes());
+        header[44..48].copy_from_slice(&rate.to_le_bytes());
+        header[48..52].copy_from_slice(&1u32.to_le_bytes());
+        header[52..56].copy_from_slice(&9600u32.to_le_bytes());
+        std::fs::write(directory.join("ring.header"), header).unwrap();
+        std::fs::write(directory.join("ring.data"), vec![0u8; 9600 * 4]).unwrap();
+        directory
+    }
+
+    #[test]
+    fn a_refused_ring_does_not_change_the_list() {
+        let base = std::env::temp_dir().join(format!("wbs-spectrolith-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let house = ring(&base, "house", RATE);
+        ring(&base, "compact-disc", 44_100);
+        assert_eq!(meterable(&base, &[]), vec![house.clone()]);
+        let tracks = rebuild(&base, Vec::new());
+        let had: Vec<PathBuf> = tracks.iter().map(|track| track.flow.directory.clone()).collect();
+        assert_eq!(meterable(&base, &had), had, "the next scan sees no change");
+        let second = ring(&base, "second", RATE);
+        assert_eq!(meterable(&base, &had), vec![house, second], "a new flow is a change");
+        std::fs::remove_dir_all(&base).unwrap();
     }
 }
