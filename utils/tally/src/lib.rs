@@ -20,7 +20,7 @@ mod tally;
 pub use tally::*;
 
 use serde_json::{json, Map, Value};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -71,6 +71,8 @@ pub struct Remote {
     pub value: fn(path: &str) -> Option<Value>,
     /// `all` in the process of the store.
     pub all: fn() -> Vec<Tally>,
+    /// `values_under` in the process of the store.
+    pub values_under: fn(prefix: &str) -> HashMap<String, Value>,
 }
 
 /// The calls of the host, when the store is in another process. Why: `set`, `value` and `all` use them first.
@@ -261,6 +263,17 @@ pub fn all() -> Vec<Tally> {
         return (remote.all)();
     }
     state().lock().unwrap().tallies.values().cloned().collect()
+}
+
+/// Gives the values of the tallies whose path starts with `prefix`, by path.
+///
+/// Why: a plugin that reads many tallies at a fast rate asks one time, and gets only those. A `value` call for each, or
+/// `all` with every tally, costs much between processes (Ward-Beck-Audio-Tap#38).
+pub fn values_under(prefix: &str) -> HashMap<String, Value> {
+    if let Some(remote) = REMOTE.get() {
+        return (remote.values_under)(prefix);
+    }
+    state().lock().unwrap().tallies.iter().filter(|(path, _)| path.starts_with(prefix)).map(|(path, tally)| (path.to_string(), tally.value.clone())).collect()
 }
 
 /// Gives the value of the tally at `path` (None: no such tally).

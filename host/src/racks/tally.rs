@@ -54,11 +54,16 @@ fn all() -> Vec<wbs_tally::Tally> {
     remote_call("all", json!([])).as_array().map(|tallies| tallies.iter().filter_map(wbs_tally::from_json).collect()).unwrap_or_default()
 }
 
+/// `values_under` in the store's process. Why: the TALLY MASTER reads the mixer's tallies ten times a second.
+fn values_under(prefix: &str) -> HashMap<String, Value> {
+    remote_call("values_under", json!([prefix])).as_object().map(|values| values.clone().into_iter().collect()).unwrap_or_default()
+}
+
 /// Gives the remote calls to wbs_tally in each process that does not hold the store. Why: child.rs calls it before
 /// the plug-in.
 pub fn install(rack: &str) {
     if rack != super::plan::TALLY {
-        wbs_tally::provide_remote(wbs_tally::Remote { set, value, all });
+        wbs_tally::provide_remote(wbs_tally::Remote { set, value, all, values_under });
     }
 }
 
@@ -75,6 +80,7 @@ pub fn dispatch(method: &str, arguments: &Value) -> Value {
             json!(wbs_tally::set(&text(0), &text(1), &text(2), arguments[3].clone(), from))
         }
         "value" => wbs_tally::value(&text(0)).unwrap_or(Value::Null),
+        "values_under" => Value::Object(wbs_tally::values_under(&text(0)).into_iter().collect()),
         "all" => Value::Array(wbs_tally::all().iter().map(wbs_tally::to_json).collect()),
         _ => Value::Null,
     }

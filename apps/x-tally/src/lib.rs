@@ -37,7 +37,7 @@ use master::{Destination, Lamp, Master, Version};
 use serde_json::{json, Map, Value};
 use std::io::Write as _;
 use std::net::{TcpStream, ToSocketAddrs, UdpSocket};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
@@ -79,46 +79,53 @@ fn path() -> std::path::PathBuf {
     wbs_log::log_path().with_file_name("tally.json")
 }
 
-/// Reads what is on air from the store: (programme, preset, found). Why: the mixer may be in another process.
-fn on_air() -> (Vec<usize>, Vec<usize>, bool) {
+/// The mixer's tallies in the store: path to value. Why: one read of the store for each round. A read for each source and
+/// name, each 100 milliseconds, was some hundred calls a second to the process that holds the store (Tap #38).
+fn mixer_tallies() -> HashMap<String, Value> {
+    wbs_tally::values_under("vmix/src/")
+}
+
+/// What is on air in the mixer's tallies: (programme, preset, found). Why: `lamps_now` colours the lamps from it.
+fn on_air(mixer: &HashMap<String, Value>) -> (Vec<usize>, Vec<usize>, bool) {
     let (mut program, mut preview, mut found) = (Vec::new(), Vec::new(), false);
     for source in 1..=SOURCES {
-        if let Some(value) = wbs_tally::value(&format!("vmix/src/{source}/program")) {
+        if let Some(value) = mixer.get(&format!("vmix/src/{source}/program")) {
             found = true;
-            if value == json!(true) {
+            if *value == json!(true) {
                 program.push(source);
             }
         }
-        if wbs_tally::value(&format!("vmix/src/{source}/preview")) == Some(json!(true)) {
+        if mixer.get(&format!("vmix/src/{source}/preview")) == Some(&json!(true)) {
             preview.push(source);
         }
     }
     (program, preview, found)
 }
 
-/// The name of source `n` from the store ("SRC n" when the mixer has none).
-fn name_of(source: usize) -> String {
-    wbs_tally::value(&format!("vmix/src/{source}/name")).and_then(|stored| stored.as_str().map(str::to_string)).unwrap_or_else(|| format!("SRC {source}"))
+/// The name of `source` in the mixer's tallies ("SRC n" when the mixer has none).
+fn name_of(mixer: &HashMap<String, Value>, source: usize) -> String {
+    mixer.get(&format!("vmix/src/{source}/name")).and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| format!("SRC {source}"))
 }
 
 /// Gives the lamps now. Why: GET and the loop.
-fn lamps_now(master: &Master) -> (Vec<Lamp>, bool) {
-    let (program, preview, found) = on_air();
-    (master.lamps(&program, &preview, &name_of), found)
+fn lamps_now(master: &Master, mixer: &HashMap<String, Value>) -> (Vec<Lamp>, bool) {
+    let (program, preview, found) = on_air(mixer);
+    (master.lamps(&program, &preview, &|source| name_of(mixer, source)), found)
 }
 
 /// GET /api/tally.
 pub fn status() -> Value {
-    let (lamps, found) = lamps_now(&lock().master);
+    let mixer = mixer_tallies();
+    let (lamps, found) = lamps_now(&lock().master, &mixer);
     let state = lock();
-    reply(&state, &lamps, found)
+    reply(&state, &lamps, found, &mixer)
 }
 
-fn reply(state: &State, lamps: &[Lamp], found: bool) -> Value {
+fn reply(state: &State, lamps: &[Lamp], found: bool, mixer: &HashMap<String, Value>) -> Value {
     let master = &state.master;
     json!({
         "mode": if master.mode == master::Mode::Reh { "reh" } else { "live" }, "test": master.test, "map": master.map, "cams": master.cams, "vmix": found,
-        "sources": (1..=SOURCES).map(|number| json!({"n": number, "name": name_of(number)})).collect::<Vec<_>>(),
+        "sources": (1..=SOURCES).map(|number| json!({"n": number, "name": name_of(mixer, number)})).collect::<Vec<_>>(),
         "lamps": lamps.iter().enumerate().map(|(index, lamp)| json!({"n": index + 1, "source": lamp.source, "camera": master.cams[index], "name": lamp.name, "colour": lamp.colour.name()})).collect::<Vec<_>>(),
         "dests": master.destinations.iter().enumerate().map(|(index, destination)| json!({"n": index + 1, "name": destination.name, "host": destination.host, "port": destination.port,
             "proto": if destination.tcp { "tcp" } else { "udp" }, "version": if destination.version == Version::V31 { "3.1" } else { "5" },
@@ -213,6 +220,22 @@ pub fn send_destination(index: usize, destination: &Destination, lamps: &[Lamp],
     Ok(outgoing.len() as u64)
 }
 
+/// How long unchanged lamps stay unsaid. Why: a store that started again gets them back within this time.
+const PUBLISH_AGAIN: Duration = Duration::from_secs(2);
+
+/// Tells if the lamps must go to the store: the mode or a colour changed, or `PUBLISH_AGAIN` has passed. Why: the store
+/// is in another process; 49 calls each 100 milliseconds for unchanged lamps were the Tap's largest idle traffic (Tap #38).
+fn publish_due(master: &Master, lamps: &[Lamp]) -> bool {
+    static LAST: Mutex<Option<(Instant, master::Mode, Vec<tsl::Colour>)>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let colours: Vec<tsl::Colour> = lamps.iter().map(|lamp| lamp.colour).collect();
+    if last.as_ref().is_some_and(|(sent_at, mode, sent)| sent_at.elapsed() < PUBLISH_AGAIN && *mode == master.mode && *sent == colours) {
+        return false;
+    }
+    *last = Some((Instant::now(), master.mode, colours));
+    true
+}
+
 /// Publishes the lamps as IS-07 tallies (only the changes go out). Why: every lamp a tally (#185).
 fn publish(master: &Master, lamps: &[Lamp]) {
     wbs_tally::set("tally/mode", "TALLY · MODE", "TALLY", json!(if master.mode == master::Mode::Reh { "reh" } else { "live" }), "tap");
@@ -255,8 +278,10 @@ fn push_ptz(master: &Master, lamps: &[Lamp]) {
 /// or a second has passed. Why: the loop and each POST call it.
 fn tick(sockets: &mut Sender) {
     let master = lock().master.clone();
-    let (lamps, found) = lamps_now(&master);
-    publish(&master, &lamps);
+    let (lamps, found) = lamps_now(&master, &mixer_tallies());
+    if publish_due(&master, &lamps) {
+        publish(&master, &lamps);
+    }
     push_ptz(&master, &lamps);
     let due = {
         let mut state = lock();
