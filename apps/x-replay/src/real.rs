@@ -35,7 +35,7 @@ fn real_replay_answers_every_key() {
     settle();
     let library = clips::status();
     let made = library.clips.len() as u32 - 1;
-    assert!(library.clips[made as usize].duration_s > 2.0, "{:?}", library.clips);
+    assert!(library.clips[made as usize].duration_seconds > 2.0, "{:?}", library.clips);
     clips::post(&json!({"clip": made, "key": "add"})).unwrap();
     settle();
     let lists = clips::status().playlists;
@@ -62,12 +62,12 @@ fn real_replay_answers_every_key() {
     assert!(!replay::status().playing);
     clips::post(&json!({"clip": made, "key": "shot"})).unwrap();
     replay::post(&json!({"key": "stop"})).unwrap();
-    // ISO: the lamps, the disk left (the write rate needs two readings of /metrics), REC at the next start.
+    // `ISO` (isolated camera recording): the lamps, the disk left (the write rate needs two readings of /metrics), `REC` at the next start.
     let _ = iso::status();
     std::thread::sleep(Duration::from_secs(3));
     let recording = iso::status();
     assert!(recording.cameras[0].recording && recording.disk_free_bytes > 0.0);
-    assert!(recording.disk_left_min > 0.0, "DISK LEFT {}", recording.disk_left_min);
+    assert!(recording.disk_left_minutes > 0.0, "DISK LEFT {}", recording.disk_left_minutes);
     let off = iso::post(&json!({"cam": 2, "record": false})).unwrap();
     assert!(!off.cameras[1].record && off.restart_required);
     let on = iso::post(&json!({"cam": 2, "record": true})).unwrap();

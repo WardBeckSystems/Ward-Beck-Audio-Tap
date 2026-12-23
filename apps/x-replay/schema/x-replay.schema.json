@@ -91,7 +91,7 @@
       }
     },
     "ReplayChan": {
-      "description": "One LSM channel of the replay, as its status gives it.",
+      "description": "One LSM (`EVS` Live Slow Motion replay server) channel of the replay, as its status gives it.",
       "type": "object",
       "required": [
         "camera",
@@ -110,7 +110,7 @@
           "type": "string"
         },
         "label": {
-          "description": "\"LSM A\" (the replay's CH<n>_LABEL)",
+          "description": "\"LSM A\" (the replay's `CH<n>_LABEL`)",
           "type": "string"
         },
         "state": {

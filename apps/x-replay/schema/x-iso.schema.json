@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "IsoState",
-  "description": "GET /api/x-iso: the X751 ISO RECORD.",
+  "description": "GET /api/x-iso: the X751 `ISO` RECORD.",
   "type": "object",
   "required": [
     "cameras",
@@ -60,7 +60,7 @@
       }
     },
     "IsoCam": {
-      "description": "One camera of the ISO RECORD.",
+      "description": "One camera of the `ISO` RECORD (isolated camera recording).",
       "type": "object",
       "required": [
         "label",
@@ -81,7 +81,7 @@
           "type": "string"
         },
         "record": {
-          "description": "Record is on (CAM<n>_RECORD): the REC key latched.",
+          "description": "Record is on (CAM<n>_RECORD): the `REC` key latched.",
           "type": "boolean"
         },
         "recording": {

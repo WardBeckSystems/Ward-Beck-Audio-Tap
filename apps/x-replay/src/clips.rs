@@ -11,7 +11,7 @@
 //!
 //! The channel is the X750 REPLAY CONTROL's.
 
-use crate::cmd;
+use crate::commands;
 use crate::http::{id_text, list};
 use crate::replay::link;
 use crate::state::{self, lock};
@@ -30,14 +30,14 @@ impl Plugin for ClipsPlugin {
         "x-clips"
     }
     fn devices(&self) -> Vec<wbs_plugin::Device> {
-        let s = status();
+        let state = status();
         vec![wbs_plugin::Device {
             id: "x752".into(),
             label: "X752 CLIPS / PLAYLIST".into(),
             kind: "clip-player".into(),
-            on: s.playing,
+            on: state.playing,
             endpoints: vec!["/api/x-clips".into()],
-            extra: json!({"clips": s.clips.len(), "playlists": s.playlists.len()}),
+            extra: json!({"clips": state.clips.len(), "playlists": state.playlists.len()}),
             ..Default::default()
         }]
     }
@@ -46,9 +46,9 @@ impl Plugin for ClipsPlugin {
     }
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         (path == "/api/x-clips").then(|| {
-            Ok(match loads(body).and_then(|v| post(&v)) {
-                Ok(s) => json_reply(&serde_json::to_value(s).unwrap_or(Value::Null)),
-                Err(e) => json_error(400, &e),
+            Ok(match loads(body).and_then(|value| post(&value)) {
+                Ok(state) => json_reply(&serde_json::to_value(state).unwrap_or(Value::Null)),
+                Err(error) => json_error(400, &error),
             })
         })
     }
@@ -61,136 +61,136 @@ pub fn plug() {
 }
 
 /// Gives the clips of a `GET /clips` answer.
-pub(crate) fn clip_list(v: &Value) -> Vec<Clip> {
-    list(v, "clips")
+pub(crate) fn clip_list(answer: &Value) -> Vec<Clip> {
+    list(answer, "clips")
         .iter()
-        .filter_map(|c| {
-            let id = id_text(&c["id"])?;
-            let dur = match (c["in_ns"].as_f64(), c["out_ns"].as_f64()) {
-                (Some(i), Some(o)) if o > i => ((o - i) / 1e7).round() / 100.0,
-                _ => c["duration_ns"].as_f64().map_or(-1.0, |d| (d / 1e7).round() / 100.0),
+        .filter_map(|clip| {
+            let id = id_text(&clip["id"])?;
+            let duration = match (clip["in_ns"].as_f64(), clip["out_ns"].as_f64()) {
+                (Some(in_point), Some(out_point)) if out_point > in_point => ((out_point - in_point) / 1e7).round() / 100.0,
+                _ => clip["duration_ns"].as_f64().map_or(-1.0, |nanoseconds| (nanoseconds / 1e7).round() / 100.0),
             };
-            Some(Clip { name: c["name"].as_str().filter(|n| !n.is_empty()).map_or_else(|| format!("CLIP {id}"), String::from), id, duration_s: dur })
+            Some(Clip { name: clip["name"].as_str().filter(|name| !name.is_empty()).map_or_else(|| format!("CLIP {id}"), String::from), id, duration_seconds: duration })
         })
         .collect()
 }
 
 /// Gives the playlists of a `GET /playlists` answer.
-pub(crate) fn playlist_list(v: &Value) -> Vec<Playlist> {
-    list(v, "playlists")
+pub(crate) fn playlist_list(answer: &Value) -> Vec<Playlist> {
+    list(answer, "playlists")
         .iter()
-        .filter_map(|p| {
-            let id = id_text(&p["id"])?;
-            let entries = p["entries"].as_u64().or_else(|| p["entries"].as_array().map(|a| a.len() as u64)).or_else(|| p["clip_ids"].as_array().map(|a| a.len() as u64)).unwrap_or(0);
-            Some(Playlist { name: p["name"].as_str().filter(|n| !n.is_empty()).map_or_else(|| format!("LIST {id}"), String::from), id, entries: entries as u32, looped: p["loop"].as_bool().unwrap_or(false) })
+        .filter_map(|playlist| {
+            let id = id_text(&playlist["id"])?;
+            let entries = playlist["entries"].as_u64().or_else(|| playlist["entries"].as_array().map(|array| array.len() as u64)).or_else(|| playlist["clip_ids"].as_array().map(|array| array.len() as u64)).unwrap_or(0);
+            Some(Playlist { name: playlist["name"].as_str().filter(|name| !name.is_empty()).map_or_else(|| format!("LIST {id}"), String::from), id, entries: entries as u32, looped: playlist["loop"].as_bool().unwrap_or(false) })
         })
         .collect()
 }
 
 /// Gives GET /api/x-clips: the library, the playlists and the channel's countdown.
 pub fn status() -> ClipsState {
-    let r = state::status();
-    let st = r.as_ref().ok().cloned().unwrap_or(Value::Null);
-    let (clips, lists) = if r.is_ok() {
-        (cmd::clips().map(|v| clip_list(&v)).unwrap_or_default(), cmd::playlists().map(|v| playlist_list(&v)).unwrap_or_default())
+    let answer = state::status();
+    let document = answer.as_ref().ok().cloned().unwrap_or(Value::Null);
+    let (clips, lists) = if answer.is_ok() {
+        (commands::clips().map(|answer| clip_list(&answer)).unwrap_or_default(), commands::playlists().map(|answer| playlist_list(&answer)).unwrap_or_default())
     } else {
         (Vec::new(), Vec::new())
     };
-    let link = link(&r);
-    let s = lock();
-    let ch = list(&st, "channels").get(s.channel).cloned().unwrap_or(Value::Null);
+    let link = link(&answer);
+    let state = lock();
+    let channel = list(&document, "channels").get(state.channel).cloned().unwrap_or(Value::Null);
     ClipsState {
         link,
-        channel: CHANNELS[s.channel].into(),
-        clip: s.clip.min(clips.len().saturating_sub(1)) as u32,
-        playlist: s.playlist.min(lists.len().saturating_sub(1)) as u32,
+        channel: CHANNELS[state.channel].into(),
+        clip: state.clip.min(clips.len().saturating_sub(1)) as u32,
+        playlist: state.playlist.min(lists.len().saturating_sub(1)) as u32,
         clips,
         playlists: lists,
-        list_left_s: ch["playlist_remaining_ns"].as_f64().map_or(-1.0, |n| (n / 1e7).round() / 100.0),
-        playing: ch["playing"].as_bool().unwrap_or(false),
+        list_left_seconds: channel["playlist_remaining_ns"].as_f64().map_or(-1.0, |nanoseconds| (nanoseconds / 1e7).round() / 100.0),
+        playing: channel["playing"].as_bool().unwrap_or(false),
     }
 }
 
 /// Applies POST /api/x-clips: a ring's place, or a key.
-pub fn post(v: &Value) -> Result<ClipsState, String> {
-    let b: ClipsPost = serde_json::from_value(v.clone()).map_err(|e| format!("body: {e}"))?;
+pub fn post(value: &Value) -> Result<ClipsState, String> {
+    let body: ClipsPost = serde_json::from_value(value.clone()).map_err(|error| format!("body: {error}"))?;
     const KEYS: [&str; 6] = ["make", "shot", "add", "cue", "play", "next"];
-    if let Some(k) = &b.key {
-        if !KEYS.contains(&k.as_str()) {
+    if let Some(key_name) = &body.key {
+        if !KEYS.contains(&key_name.as_str()) {
             return Err(format!("key: one of {}", KEYS.join(", ")));
         }
     }
     {
-        let mut s = lock();
-        if let Some(c) = b.clip {
-            s.clip = c as usize;
+        let mut state = lock();
+        if let Some(place) = body.clip {
+            state.clip = place as usize;
         }
-        if let Some(p) = b.playlist {
-            s.playlist = p as usize;
+        if let Some(place) = body.playlist {
+            state.playlist = place as usize;
         }
     }
-    if let Some(k) = b.key.as_deref() {
-        key(k)?;
+    if let Some(key_name) = body.key.as_deref() {
+        key(key_name)?;
     }
     Ok(status())
 }
 
 /// Runs one key of the X752 on the REPLAY CONTROL's channel.
-fn key(k: &str) -> Result<(), String> {
-    let n = state::channel_no();
-    let (ci, pi) = {
-        let s = lock();
-        (s.clip, s.playlist)
+fn key(pressed: &str) -> Result<(), String> {
+    let number = state::channel_number();
+    let (clip_place, playlist_place) = {
+        let state = lock();
+        (state.clip, state.playlist)
     };
-    let clip = || -> Result<String, String> { cmd::clips().map(|v| clip_list(&v)).ok().and_then(|c| c.get(ci).map(|c| c.id.clone())).ok_or_else(|| "no clip on the ring".into()) };
-    let playlist = || -> Option<String> { cmd::playlists().ok().map(|v| playlist_list(&v)).and_then(|p| p.get(pi).map(|p| p.id.clone())) };
-    match k {
+    let clip = || -> Result<String, String> { commands::clips().map(|answer| clip_list(&answer)).ok().and_then(|found| found.get(clip_place).map(|clip| clip.id.clone())).ok_or_else(|| "no clip on the ring".into()) };
+    let playlist = || -> Option<String> { commands::playlists().ok().map(|answer| playlist_list(&answer)).and_then(|playlist| playlist.get(playlist_place).map(|playlist| playlist.id.clone())) };
+    match pressed {
         "make" => {
-            let made = cmd::clips().map(|v| clip_list(&v).len()).unwrap_or(0) + 1;
-            cmd::make_clip(n, &format!("WBS {} {made}", CHANNELS[n - 1]))?;
+            let made = commands::clips().map(|answer| clip_list(&answer).len()).unwrap_or(0) + 1;
+            commands::make_clip(number, &format!("WBS {} {made}", CHANNELS[number - 1]))?;
         }
         "shot" => {
-            cmd::shot(&clip()?, n)?;
+            commands::shot(&clip()?, number)?;
         }
         "add" => {
             let id = clip()?;
             match playlist() {
-                Some(p) => {
-                    let mut entries: Vec<Value> = cmd::playlist(&p)?["entries"].as_array().cloned().unwrap_or_default();
+                Some(playlist) => {
+                    let mut entries: Vec<Value> = commands::playlist(&playlist)?["entries"].as_array().cloned().unwrap_or_default();
                     entries.push(json!({"clip_id": id}));
-                    cmd::playlist_entries(&p, entries)?;
+                    commands::playlist_entries(&playlist, entries)?;
                 }
                 None => {
-                    cmd::playlist_new("WBS LIST", &[id])?;
+                    commands::playlist_new("WBS LIST", &[id])?;
                 }
             }
         }
         "cue" | "play" => {
-            let p = playlist().ok_or("no playlist on the ring")?;
-            cmd::playlist_go(&p, n, k == "cue")?;
+            let playlist = playlist().ok_or("no playlist on the ring")?;
+            commands::playlist_go(&playlist, number, pressed == "cue")?;
         }
         _ => {
-            cmd::transport(n, "play")?;
+            commands::transport(number, "play")?;
         }
     }
-    wbs_log::info("x-clips", &format!("{} on LSM {}", k.to_uppercase(), CHANNELS[n - 1]));
+    wbs_log::info("x-clips", &format!("{} on LSM {}", pressed.to_uppercase(), CHANNELS[number - 1]));
     Ok(())
 }
 
 /// Gives the parameters of the X752.
 pub fn params() -> Vec<wbs_plugin::params::Param> {
     use wbs_plugin::params::Param;
-    let m = "x-clips";
-    let r = "/api/x-clips";
+    let module = "x-clips";
+    let route = "/api/x-clips";
     vec![
-        Param::number(m, "x-clips/clip", "X752 CLIPS · CLIP", 0.0, 9999.0, "", 1.0).read(r, "/clip").write(r, r#"{"clip": $v}"#),
-        Param::number(m, "x-clips/playlist", "X752 CLIPS · PLAYLIST", 0.0, 999.0, "", 1.0).read(r, "/playlist").write(r, r#"{"playlist": $v}"#),
-        Param::boolean(m, "x-clips/playing", "X752 CLIPS · PLAYING").read(r, "/playing"),
-        Param::action(m, "x-clips/make", "X752 CLIPS · MAKE CLIP").write(r, r#"{"key": "make"}"#),
-        Param::action(m, "x-clips/shot", "X752 CLIPS · SHOT").write(r, r#"{"key": "shot"}"#).on_air(),
-        Param::action(m, "x-clips/add", "X752 CLIPS · ADD TO LIST").write(r, r#"{"key": "add"}"#),
-        Param::action(m, "x-clips/cue", "X752 CLIPS · CUE").write(r, r#"{"key": "cue"}"#),
-        Param::action(m, "x-clips/play", "X752 CLIPS · PLAY").write(r, r#"{"key": "play"}"#).on_air(),
-        Param::action(m, "x-clips/next", "X752 CLIPS · NEXT").write(r, r#"{"key": "next"}"#).on_air(),
+        Param::number(module, "x-clips/clip", "X752 CLIPS · CLIP", 0.0, 9999.0, "", 1.0).read(route, "/clip").write(route, r#"{"clip": $v}"#),
+        Param::number(module, "x-clips/playlist", "X752 CLIPS · PLAYLIST", 0.0, 999.0, "", 1.0).read(route, "/playlist").write(route, r#"{"playlist": $v}"#),
+        Param::boolean(module, "x-clips/playing", "X752 CLIPS · PLAYING").read(route, "/playing"),
+        Param::action(module, "x-clips/make", "X752 CLIPS · MAKE CLIP").write(route, r#"{"key": "make"}"#),
+        Param::action(module, "x-clips/shot", "X752 CLIPS · SHOT").write(route, r#"{"key": "shot"}"#).on_air(),
+        Param::action(module, "x-clips/add", "X752 CLIPS · ADD TO LIST").write(route, r#"{"key": "add"}"#),
+        Param::action(module, "x-clips/cue", "X752 CLIPS · CUE").write(route, r#"{"key": "cue"}"#),
+        Param::action(module, "x-clips/play", "X752 CLIPS · PLAY").write(route, r#"{"key": "play"}"#).on_air(),
+        Param::action(module, "x-clips/next", "X752 CLIPS · NEXT").write(route, r#"{"key": "next"}"#).on_air(),
     ]
 }

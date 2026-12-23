@@ -5,21 +5,21 @@
   "type": "object",
   "properties": {
     "cam": {
-      "description": "The camera (1-based) whose REC is set by `record`.",
+      "description": "The camera (1-based) whose `REC` is set by `record`.",
       "type": "integer",
       "format": "uint32",
       "minimum": 0.0
     },
     "record": {
-      "description": "REC on or off for `cam`.",
+      "description": "`REC` on or off for `cam`.",
       "type": "boolean"
     },
     "stop": {
-      "description": "STOP ALL (true): every camera's REC off.",
+      "description": "STOP ALL (true): every camera's `REC` off.",
       "type": "boolean"
     },
     "all": {
-      "description": "REC ALL (true): every camera's REC on.",
+      "description": "`REC ALL` (true): every camera's `REC` on.",
       "type": "boolean"
     }
   },
