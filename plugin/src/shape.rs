@@ -43,6 +43,7 @@ pub enum Domain {
     Tones,
     Analyzers,
     Logic,
+    Scte,
     /// A PLACE (a sport's place): a domain of its own, apart from the console's buckets. Its emblem has an outer ring.
     Place(&'static PlaceShape),
 }
@@ -102,6 +103,7 @@ impl Domain {
             Tones => "TONES",
             Analyzers => "ANALYZERS",
             Logic => "LOGIC",
+            Scte => "SCTE",
             Place(place) => place.name,
         }
     }
@@ -136,6 +138,7 @@ impl Domain {
             Tones => (10, Dot, "#cfa63c"),
             Analyzers => (12, Dot, "#4ab0a0"),
             Logic => (3, Diamond, "#7b4a24"),
+            Scte => (7, Half, "#d4a017"),
             Place(place) => (place.petal_count, place.petal, place.colour),
         }
     }
@@ -223,9 +226,9 @@ pub fn app_of(flow: &str) -> Option<&'static App> {
 mod tests {
     use super::*;
 
-    const ALL: [Domain; 22] = {
+    const ALL: [Domain; 23] = {
         use Domain::*;
-        [Inputs, Outputs, Console, Summing, Placement, Processing, Mixers, Effects, Monitoring, Intercom, Turrets, Panels, Timing, Capture, Playout, Moip, Mxl, Nmos, Control, Tones, Analyzers, Logic]
+        [Inputs, Outputs, Console, Summing, Placement, Processing, Mixers, Effects, Monitoring, Intercom, Turrets, Panels, Timing, Capture, Playout, Moip, Mxl, Nmos, Control, Tones, Analyzers, Logic, Scte]
     };
 
     #[test]
