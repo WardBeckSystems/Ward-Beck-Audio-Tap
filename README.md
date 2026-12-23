@@ -333,27 +333,49 @@ The transmitters walk those hops back to the sources and print the whole chain i
 
 ## 🚀 Quick Start
 
-> Docker, native Linux packaging and Windows: see **[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)**.
+> Docker and native Linux packaging: see **[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)**. Step by step with pictures: **[the manual](docs/manual/index.html)**.
 
-### Option A: Direct Run
-One native binary, written in Rust. `linux/run.sh` builds it on first use (needs [cargo](https://rustup.rs)). The generators come from the [Ward-Beck Generators](https://github.com/WardBeckSystems/M452S-Generators.WBSps.ca) submodule, so clone with `--recursive` (linux/run.sh fetches it if you forgot):
+### 1. Download and install
+
+**Linux** (x86_64 and ARM64; PipeWire or PulseAudio):
+
+```bash
+curl -LO https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-linux.tar.gz
+tar xzf ward-beck-audio-tap-linux.tar.gz
+cd ward-beck-audio-tap-linux
+bash install.sh
+```
+
+The installer asks what this Tap may do on the network (Listen only, Full node, Local only or Lab; no default), shows
+one list of everything it will change and asks once. From a script: `bash install.sh --profile full --yes`. It
+installs `ward-beck-audio-tap` to `~/.local/bin/` as a systemd user service that starts with your desktop session.
+
+**Windows** (developer preview): unzip [ward-beck-audio-tap-dos.zip](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-dos.zip)
+and double-click `WARD-BECK-TAP.bat` (no installation). **macOS** 14.2+ (developer preview): unzip
+[ward-beck-audio-tap-macos.zip](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-macos.zip)
+and run `bash install.sh` in Terminal.
+
+### 2. Open the XTM and see the meters
+
+Open **https://xtm.wbsps.ca** (or [ward-beck.ca](https://ward-beck.ca)); if the browser asks to reach devices on your
+network, allow it. Play some sound on the computer. On a meter, press an **INPUT** key: INPUT 1 to 4 are the router's
+MTR 1 to 4, and **INPUTS → ROUTING** changes what feeds them. The Tap's own page is **http://127.0.0.1:8467**.
+
+### Build from source
+
+One native binary, written in Rust. `linux/run.sh` builds it on first use (needs [cargo](https://rustup.rs), and
+`libasound2-dev libudev-dev pkg-config libclang-dev`). The generators come from the
+[Ward-Beck Generators](https://github.com/WardBeckSystems/M452S-Generators.WBSps.ca) submodule, so clone with
+`--recursive`.
+
 ```bash
 git clone --recursive https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap.git && cd Ward-Beck-Audio-Tap
 linux/run.sh             # = cargo build --release && target/release/ward-beck-audio-tap
 linux/run.sh --no-browser # headless; also --check (self-test) and --abandon (teardown)
+linux/install.sh         # or install what you built as the user service
 ```
-Then open your web browser to **https://ward-beck.ca** (or [xtm.wbsps.ca](https://xtm.wbsps.ca)) to view the live broadcast visualizer, or **http://127.0.0.1:8467** to inspect the local telemetry dashboard.
 
-In **XTM-4** ([xtm.wbsps.ca](https://xtm.wbsps.ca)), open the Settings Drawer (top-left gear) and select:
-> `🎛️ [WBS Router Active] Monitor of WBS Meter Tap`
-
-### Option B: 1-Step Installation (systemd User Service)
-```bash
-linux/install.sh      # lists what it will change, then asks once; from a script: --profile full --yes
-```
-This installs `ward-beck-audio-tap` to `~/.local/bin/` and registers a systemd user service that automatically starts with your desktop session.
-
-### Option C: Docker (deployable image)
+### Docker (deployable image)
 ```bash
 mkdir -p /dev/shm/mxl
 export UID GID=$(id -g)
