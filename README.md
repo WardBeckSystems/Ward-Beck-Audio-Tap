@@ -45,7 +45,7 @@ driver), not yet tested on a Mac. Each returns to the table above once it passes
 
 | Build | Download | Newest build | How to install |
 |---|---|---|---|
-| **DOS release** (Windows 10.0 or higher, x64; one .bat, no installation) | [ward-beck-audio-tap-dos.zip](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-dos.zip) | [nightly](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/download/nightly/ward-beck-audio-tap-dos.zip) | [windows/README.md](windows/README.md) |
+| **DOS release** (Windows 10.0 or higher, x64; one .bat, no installation) | [ward-beck-audio-tap-dos.zip](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-dos.zip) | [nightly](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/download/nightly/ward-beck-audio-tap-dos.zip) | [windows/README.md](dos/README.md) |
 | **macOS** 14.2+ universal | [ward-beck-audio-tap-macos.zip](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-macos.zip) | [nightly](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/download/nightly/ward-beck-audio-tap-macos.zip) | [macos/README.md](macos/README.md) |
 
 **Uninstall** (also removes the firewall rule and the browser policy the installer set):
