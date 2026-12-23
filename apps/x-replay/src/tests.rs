@@ -15,20 +15,22 @@ fn one() -> MutexGuard<'static, ()> {
     L.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// The status of a replay with two channels and four cameras, a disk with 60 GB free written at 10 MB/s.
+/// The status of a replay with two channels and four cameras, in mxl-replay 1.9's own field names
+/// (src/app/engine.cpp `statusJson`), with 60 GB free.
 fn status_doc() -> Value {
     json!({
+        "free_bytes": 60e9,
+        "storage_bps": 900e6,
         "channels": [
-            {"label": "LSM A", "state": "paused", "speed": 0.5, "camera": 2, "position_tc": "10:00:00:00", "in_tc": "09:59:50:00", "out_tc": "", "clip_remaining_ns": null},
-            {"label": "LSM B", "state": "playing", "speed": 1.0, "camera": 1, "position_tc": "10:00:01:00", "playlist_remaining_ns": 12_500_000_000u64}
+            {"label": "LSM A", "live": false, "playing": false, "shot": "paused", "speed": 0.5, "camera": 2, "position_tc": "10:00:00:00", "in_tc": "09:59:50:00", "out_tc": "", "clip_remaining_ns": null},
+            {"label": "LSM B", "live": false, "playing": true, "shot": "playing", "speed": 1.0, "camera": 1, "position_tc": "10:00:01:00", "playlist_remaining_ns": 12_500_000_000u64}
         ],
         "cameras": [
-            {"label": "WIDE", "record": true, "last_frame_age_s": 0.02},
-            {"label": "TIGHT", "record": "false", "last_frame_age_s": 9.0},
-            {"label": "CAM 3", "last_frame_age_s": 0.04},
-            {"label": "CAM 4", "write_error": "disk full", "last_frame_age_s": 0.04}
-        ],
-        "storage": {"free_bytes": 60e9, "write_bytes_per_second": 10e6}
+            {"label": "WIDE", "record": true, "recording": true},
+            {"label": "TIGHT", "record": false, "recording": false},
+            {"label": "CAM 3", "record": true, "recording": true},
+            {"label": "CAM 4", "record": true, "recording": false, "write_error": "disk full"}
+        ]
     })
 }
 
@@ -39,7 +41,8 @@ fn replay_mock(with_playlist: bool) -> (String, Seen) {
         ("GET", "/api/v1/clips") => (200, json!([{"id": "c1", "name": "GOAL", "in_ns": 1_000_000_000u64, "out_ns": 6_500_000_000u64}, {"id": 2, "name": ""}])),
         ("GET", "/api/v1/playlists") => (200, if with_playlist { json!([{"id": "7", "name": "HIGHLIGHTS", "entries": 1, "clip_ids": ["c1"], "loop": true}]) } else { json!([]) }),
         ("GET", "/api/v1/playlists/7") => (200, json!({"id": "7", "entries": [{"clip_id": "c1", "speed": 0.5}]})),
-        ("GET", "/api/v1/config/export") => (200, json!({"version": 3, "settings": {"CAM2_RECORD": "false", "CAM1_RECORD": true}, "clips": [], "playlists": []})),
+        ("GET", "/api/v1/config/export") => (200, json!({"version": 1, "settings": {"CAM2_RECORD": "false"}, "clips": [], "playlists": []})),
+        ("GET", "/metrics") => (200, Value::String("# TYPE mxl_replay_write_bytes_per_second gauge\nmxl_replay_write_bytes_per_second 10000000\n".into())),
         ("POST", "/api/v1/config/import") => (200, json!({"restart_required": false})),
         ("POST", "/api/v1/channels/9/speed") => (404, json!({"error": "unknown channel"})),
         _ => (200, json!({})),
@@ -159,26 +162,29 @@ fn bad_bodies_send_nothing() {
     state::lock().channel = 0;
 }
 
-/// ISO: REC per camera from the status, the red lamp from the frame age, the disk left, and REC through a config
-/// import of `version` and the changed key alone, in the export's own type.
+/// ISO: REC per camera and the red lamp from the status, the disk left from the write rate of `/metrics`, and REC
+/// through a config import of `version` and the changed keys alone, as words, with RESTART lit until they run.
 #[test]
 fn iso_record_and_disk_left() {
     let _g = one();
     let (base, seen) = replay_mock(true);
     state::reset(&base);
+    iso::forget_wanted();
     let s = iso::status();
+    assert!(!s.restart_required);
     assert_eq!(s.cameras.len(), 4);
     assert!(s.cameras[0].record && s.cameras[0].recording);
     assert!(!s.cameras[1].record && !s.cameras[1].recording);
-    assert!(s.cameras[2].record, "no record key: on (the replay's default)");
     assert_eq!(s.cameras[3].write_error, "disk full");
     assert_eq!(s.disk_left_min, 100.0, "60 GB at 10 MB/s");
-    iso::post(&json!({"cam": 2, "record": true})).unwrap();
+    let asked = iso::post(&json!({"cam": 2, "record": true})).unwrap();
+    assert!(asked.cameras[1].record && asked.restart_required, "the running replay has not taken it yet");
     iso::post(&json!({"stop": true})).unwrap();
     let s = sent(&seen);
-    assert_eq!(s[0].2, json!({"version": 3, "settings": {"CAM2_RECORD": "true"}}));
-    assert_eq!(s[1].2["settings"], json!({"CAM1_RECORD": false, "CAM2_RECORD": "false", "CAM3_RECORD": false, "CAM4_RECORD": false}));
+    assert_eq!(s[0].2, json!({"version": 1, "settings": {"CAM2_RECORD": "true"}}));
+    assert_eq!(s[1].2["settings"], json!({"CAM1_RECORD": "false", "CAM2_RECORD": "false", "CAM3_RECORD": "false", "CAM4_RECORD": "false"}));
     assert_eq!(iso::disk_left_min(Some(1.0), Some(0.0)), -1.0);
+    iso::forget_wanted();
 }
 
 /// CLIPS: the lists, MAKE CLIP, SHOT, ADD TO LIST (into the playlist, or a new one), CUE, PLAY, NEXT.

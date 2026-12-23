@@ -107,7 +107,7 @@ pub fn status() -> ClipsState {
         clips,
         playlists: lists,
         list_left_s: ch["playlist_remaining_ns"].as_f64().map_or(-1.0, |n| (n / 1e7).round() / 100.0),
-        playing: ch["state"].as_str().is_some_and(|x| x.eq_ignore_ascii_case("playing")),
+        playing: ch["playing"].as_bool().unwrap_or(false),
     }
 }
 

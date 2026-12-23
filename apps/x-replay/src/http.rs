@@ -26,6 +26,12 @@ impl Far {
         self.call("GET", path, None)
     }
 
+    /// GET `path` as plain text. Why: the replay's write rate is only in its Prometheus `/metrics`.
+    pub fn get_text(&self, path: &str) -> Result<String, String> {
+        let reply = self.agent.get(&format!("{}{}", self.base, path)).call().map_err(|error| format!("GET {path}: {error}"))?;
+        reply.into_string().map_err(|error| format!("GET {path}: {error}"))
+    }
+
     /// POST `path` with the JSON `body`. Why: every command of the replay is a POST.
     pub fn post(&self, path: &str, body: &Value) -> Result<Value, String> {
         self.call("POST", path, Some(body))
@@ -58,12 +64,6 @@ impl Far {
             Err(e) => Err(format!("{} not reachable: {e}", self.base)),
         }
     }
-}
-
-/// Gives the first value of `v` at one of the JSON `pointers` that is not null. Why: the far end's status names a
-/// value in one place or another between its releases; the modules read the first one there.
-pub fn first<'a>(v: &'a Value, pointers: &[&str]) -> Option<&'a Value> {
-    pointers.iter().filter_map(|p| v.pointer(p)).find(|x| !x.is_null())
 }
 
 /// Gives a list from `v`: `v` itself when it is an array, else the array at `key`. Why: `GET /clips` may answer
@@ -107,7 +107,9 @@ pub mod mock {
                 let path = rq.url().to_string();
                 let (code, out) = answer(&method, &path, &body);
                 log.lock().unwrap().push((method, path, body));
-                let resp = tiny_http::Response::from_string(out.to_string()).with_status_code(code);
+                // A JSON string is sent as plain text (the replay's `/metrics`).
+                let sent = out.as_str().map_or_else(|| out.to_string(), String::from);
+                let resp = tiny_http::Response::from_string(sent).with_status_code(code);
                 let _ = rq.respond(resp);
             }
         });

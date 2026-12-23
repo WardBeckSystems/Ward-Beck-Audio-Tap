@@ -84,6 +84,22 @@ pub fn cached(path: &str) -> Result<Value, String> {
     r
 }
 
+/// Gives the replay's `/metrics` text, from the cache when it is fresh (400 ms).
+pub fn metrics() -> Result<String, String> {
+    let url = {
+        let state = lock();
+        if let Some((at, answer)) = state.cache.get("/metrics") {
+            if at.elapsed() < FRESH {
+                return answer.clone().map(|value| value.as_str().unwrap_or_default().to_string());
+            }
+        }
+        state.url.clone()
+    };
+    let answer = Far::new(&url).get_text("/metrics");
+    lock().cache.insert("/metrics".into(), (Instant::now(), answer.clone().map(Value::String)));
+    answer
+}
+
 /// Forgets the cached status. Why: after a command the next read shows its result.
 pub fn stale() {
     lock().cache.clear();

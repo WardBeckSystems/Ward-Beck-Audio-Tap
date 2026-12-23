@@ -49,4 +49,6 @@ pub const SPEEDS: [&str; 4] = ["25", "50", "75", "100"];
 pub const CAMERAS: usize = 8;
 
 #[cfg(test)]
+mod real;
+#[cfg(test)]
 mod tests;

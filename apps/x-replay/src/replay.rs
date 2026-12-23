@@ -13,7 +13,6 @@
 //!             bucket): TO AIR rolls the replay, the mixer takes it.
 
 use crate::cmd;
-use crate::http::first;
 use crate::state::{self, lock, tai_now_ns};
 use crate::types::{Link, ReplayChan, ReplayPost, ReplayState};
 use crate::{CAMERAS, CHANNELS, SPEEDS};
@@ -60,26 +59,44 @@ pub fn plug() {
     wbs_plugin::params::declare(params());
 }
 
-/// Gives the channels of the replay's status, defensively (a key missing reads as unknown).
-pub(crate) fn chans(st: &Value) -> Vec<ReplayChan> {
-    crate::http::list(st, "channels")
+/// Gives the channels of the replay's status (mxl-replay 1.9: `live` and `playing` are booleans, `shot` is the
+/// clip's state). A key missing reads as unknown.
+pub(crate) fn chans(status_document: &Value) -> Vec<ReplayChan> {
+    crate::http::list(status_document, "channels")
         .iter()
         .enumerate()
-        .map(|(i, c)| {
-            let text = |ps: &[&str]| first(c, ps).and_then(|v| v.as_str()).unwrap_or("").to_string();
+        .map(|(place, channel)| {
+            let text = |key: &str| channel[key].as_str().unwrap_or("").to_string();
+            let name = CHANNELS.get(place).map_or_else(|| format!("{}", place + 1), |id| id.to_string());
             ReplayChan {
-                id: CHANNELS.get(i).map_or_else(|| format!("{}", i + 1), |s| s.to_string()),
-                label: first(c, &["/label", "/name"]).and_then(|v| v.as_str()).map_or_else(|| format!("LSM {}", CHANNELS.get(i).unwrap_or(&"?")), String::from),
-                state: text(&["/state", "/status", "/mode"]).to_lowercase(),
-                speed: first(c, &["/speed", "/target_speed"]).and_then(|v| v.as_f64()).unwrap_or(0.0),
-                camera: first(c, &["/camera", "/angle", "/camera_index"]).and_then(|v| v.as_u64()).unwrap_or(0) as u32,
-                position_tc: text(&["/position_tc", "/timecode"]),
-                in_tc: text(&["/in_tc"]),
-                out_tc: text(&["/out_tc"]),
-                clip_left_s: c["clip_remaining_ns"].as_f64().map_or(-1.0, |n| n / 1e9),
+                label: channel["label"].as_str().map_or_else(|| format!("LSM {name}"), String::from),
+                id: name,
+                state: channel_state(channel),
+                speed: channel["speed"].as_f64().unwrap_or(0.0),
+                camera: channel["camera"].as_u64().unwrap_or(0) as u32,
+                position_tc: text("position_tc"),
+                in_tc: text("in_tc"),
+                out_tc: text("out_tc"),
+                clip_left_s: channel["clip_remaining_ns"].as_f64().map_or(-1.0, |nanoseconds| nanoseconds / 1e9),
             }
         })
         .collect()
+}
+
+/// Gives one word for a channel of the status: "live", "playing", or its shot's state ("cued", "paused", "ended").
+pub(crate) fn channel_state(channel: &Value) -> String {
+    if channel["live"].as_bool() == Some(true) {
+        "live".into()
+    } else if channel["playing"].as_bool() == Some(true) {
+        "playing".into()
+    } else {
+        match channel["shot"].as_str() {
+            Some("cued") => "cued".into(),
+            Some("ended") => "ended".into(),
+            Some(_) => "paused".into(),
+            None => String::new(),
+        }
+    }
 }
 
 /// Gives the camera labels of the replay's status (CAM 1 … CAM 4 when it lists none: its default REPLAY_INPUTS).
@@ -88,7 +105,7 @@ pub(crate) fn camera_labels(st: &Value) -> Vec<String> {
         .iter()
         .enumerate()
         .take(CAMERAS)
-        .map(|(i, c)| first(c, &["/label", "/name"]).and_then(|v| v.as_str()).map_or_else(|| format!("CAM {}", i + 1), String::from))
+        .map(|(place, camera)| camera["label"].as_str().map_or_else(|| format!("CAM {}", place + 1), String::from))
         .collect();
     if cams.is_empty() {
         (1..=4).map(|i| format!("CAM {i}")).collect()
@@ -113,7 +130,7 @@ pub fn status() -> ReplayState {
     let st_of = me.map_or("", |c| c.state.as_str());
     // The lever follows the channel when the replay gives its TAI position; else it stays where it was put.
     let mut position = s.position;
-    if let Some(ns) = crate::http::list(&st, "channels").get(s.channel).and_then(|c| first(c, &["/position_ns", "/position_tai_ns"])).and_then(|v| v.as_f64()) {
+    if let Some(ns) = crate::http::list(&st, "channels").get(s.channel).and_then(|c| c["position_ns"].as_f64()) {
         let back_s = (tai_now_ns() as f64 - ns) / 1e9;
         position = (100.0 - back_s / s.window_s * 100.0).clamp(0.0, 100.0);
     }
@@ -126,7 +143,7 @@ pub fn status() -> ReplayState {
         position: (position * 10.0).round() / 10.0,
         window_s: s.window_s,
         playing: st_of == "playing",
-        live: matches!(st_of, "live" | "e2e"),
+        live: st_of == "live",
         channels: chans,
     }
 }
@@ -184,6 +201,8 @@ pub fn post(v: &Value) -> Result<ReplayState, String> {
             s.position = p;
             s.window_s
         };
+        // The replay keeps playing through a scrub (1.9): the lever pauses first, so the picture follows the hand.
+        cmd::transport(n, "pause")?;
         cmd::position(n, lever_tai(p, window, tai_now_ns()))?;
     }
     if let Some(play) = b.play {

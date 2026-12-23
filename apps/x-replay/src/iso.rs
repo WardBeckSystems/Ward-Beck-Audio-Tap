@@ -6,27 +6,39 @@
 //! RECORD ALL, the disk bar).
 //!
 //!   REC n      the camera's CAM<n>_RECORD setting, set through the replay's config import (only `version` and the
-//!              one changed key are sent). The red lamp is lit while its frames arrive (newest under 1 s old).
+//!              one changed key are sent). It applies at the replay's next start (RESTART lamp). The red lamp is lit
+//!              while its frames arrive (the status's `recording`).
 //!   DISK LEFT  minutes: free bytes ÷ the bytes it writes each second now.
 //!
 //! OBS as an ISO destination is the ENCODE bucket's X757 RECORD DESTINATION (one plugin per far program).
 
 use crate::cmd;
-use crate::http::first;
 use crate::replay::{camera_labels, link};
 use crate::state;
 use crate::types::{IsoCam, IsoPost, IsoState};
 use crate::CAMERAS;
 use serde_json::{json, Map, Value};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::BTreeMap;
+use std::sync::Mutex;
 use wbs_plugin::reply::{json_error, loads};
 use wbs_plugin::{json_reply, Plugin, RouteResult};
 
 /// The plugin of the X751.
 struct IsoPlugin;
 
-/// The last import asked for a restart of the replay. Why: the face lights RESTART until it reads a fresh change.
-static RESTART: AtomicBool = AtomicBool::new(false);
+/// The REC settings asked of the replay, by camera number. Why: they apply at its next start (see `record`).
+static WANTED: Mutex<BTreeMap<u32, bool>> = Mutex::new(BTreeMap::new());
+
+/// Locks the asked REC settings; a poisoned lock still gives them.
+fn lock_wanted() -> std::sync::MutexGuard<'static, BTreeMap<u32, bool>> {
+    WANTED.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+#[cfg(test)]
+/// Forgets the asked REC settings. Why: each test starts clean.
+pub fn forget_wanted() {
+    lock_wanted().clear();
+}
 
 impl Plugin for IsoPlugin {
     wbs_plugin::endpoints!();
@@ -64,36 +76,47 @@ pub fn plug() {
     wbs_plugin::params::declare(params());
 }
 
-/// Gives GET /api/x-iso from the replay's status.
+/// Gives GET /api/x-iso from the replay's status and its `/metrics` (the write rate is only there).
 pub fn status() -> IsoState {
-    let r = state::status();
-    let st = r.as_ref().ok().cloned().unwrap_or(Value::Null);
-    let labels = camera_labels(&st);
-    let raw = crate::http::list(&st, "cameras");
+    let answer = state::status();
+    let document = answer.as_ref().ok().cloned().unwrap_or(Value::Null);
+    let labels = camera_labels(&document);
+    let listed = crate::http::list(&document, "cameras");
+    let wanted = lock_wanted().clone();
+    let mut restart_required = false;
     let cameras = labels
         .iter()
         .enumerate()
-        .map(|(i, label)| {
-            let c = raw.get(i).cloned().unwrap_or(Value::Null);
-            let age = first(&c, &["/last_frame_age_s"]).and_then(|v| v.as_f64());
+        .map(|(place, label)| {
+            let number = place as u32 + 1;
+            let camera = listed.get(place).cloned().unwrap_or(Value::Null);
+            // `record` is the setting the running replay has; a REC press shows from the next start.
+            let running = camera["record"].as_bool().unwrap_or(true);
+            let record = wanted.get(&number).copied().unwrap_or(running);
+            restart_required |= answer.is_ok() && record != running;
             IsoCam {
-                n: i as u32 + 1,
+                n: number,
                 label: label.clone(),
-                record: first(&c, &["/record", "/record_enabled", "/recording"]).is_none_or(truthy),
-                recording: r.is_ok() && age.is_some_and(|a| a < 1.0),
-                write_error: first(&c, &["/write_error"]).and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                record,
+                recording: camera["recording"].as_bool().unwrap_or(false),
+                write_error: camera["write_error"].as_str().unwrap_or("").to_string(),
             }
         })
         .collect();
-    let free = first(&st, &["/storage/free_bytes", "/storage_free_bytes", "/free_bytes", "/storage/free"]).and_then(|v| v.as_f64());
-    let rate = first(&st, &["/storage/write_bytes_per_second", "/write_bytes_per_second", "/storage/write_bps"]).and_then(|v| v.as_f64());
+    let free = document["free_bytes"].as_f64();
+    let rate = answer.as_ref().ok().and_then(|_| write_rate(&state::metrics().unwrap_or_default()));
     IsoState {
-        link: link(&r),
+        link: link(&answer),
         cameras,
         disk_free_bytes: free.unwrap_or(-1.0),
         disk_left_min: disk_left_min(free, rate),
-        restart_required: RESTART.load(Ordering::Relaxed),
+        restart_required,
     }
+}
+
+/// Gives the bytes each second the replay writes now, from its Prometheus text.
+pub fn write_rate(metrics: &str) -> Option<f64> {
+    metrics.lines().find_map(|line| line.strip_prefix("mxl_replay_write_bytes_per_second ")?.trim().parse().ok())
 }
 
 /// Gives the minutes left on the disk at the rate written now (-1 when either is unknown or nothing writes).
@@ -101,16 +124,6 @@ pub fn disk_left_min(free: Option<f64>, rate: Option<f64>) -> f64 {
     match (free, rate) {
         (Some(f), Some(r)) if r > 0.0 && f >= 0.0 => (f / r / 60.0 * 10.0).round() / 10.0,
         _ => -1.0,
-    }
-}
-
-/// A setting's value as true / false (true, "true", 1, "1", "on").
-fn truthy(v: &Value) -> bool {
-    match v {
-        Value::Bool(b) => *b,
-        Value::Number(n) => n.as_f64().unwrap_or(0.0) != 0.0,
-        Value::String(s) => matches!(s.to_ascii_lowercase().as_str(), "true" | "1" | "on" | "yes"),
-        _ => false,
     }
 }
 
@@ -137,24 +150,18 @@ pub fn post(v: &Value) -> Result<IsoState, String> {
     Ok(status())
 }
 
-/// Sets CAM<n>_RECORD for each (n, on) through one config import: `version` and those keys alone, each in the type
-/// the export gives it (a word "true" / "false" when the export has words).
+/// Sets CAM<n>_RECORD for each (number, on) through one config import: `version` and those keys alone, as the
+/// words "true" / "false" (the replay refuses a setting that is not a string).
 ///
-/// Why only the changed keys: the whole document would import the clips and playlists again.
+/// Why only the changed keys: the whole document would import the clips and playlists again. The replay (1.9) saves
+/// the key and applies it at its next start, though it answers `restart_required: false`: so the module keeps what
+/// was asked and lights RESTART while the running setting differs.
 fn record(set: &[(u32, bool)]) -> Result<(), String> {
-    let doc = cmd::config_export()?;
-    let mut settings = Map::new();
-    for (n, on) in set {
-        let key = format!("CAM{n}_RECORD");
-        let v = match doc["settings"].get(&key) {
-            Some(Value::String(_)) => json!(if *on { "true" } else { "false" }),
-            _ => json!(on),
-        };
-        settings.insert(key, v);
-    }
-    let answer = cmd::config_import(&json!({"version": doc["version"].clone(), "settings": settings}))?;
-    RESTART.store(answer["restart_required"].as_bool().unwrap_or(false), Ordering::Relaxed);
-    wbs_log::info("x-iso", &format!("REC {}", set.iter().map(|(n, on)| format!("CAM {n} {}", if *on { "ON" } else { "OFF" })).collect::<Vec<_>>().join(", ")));
+    let document = cmd::config_export()?;
+    let settings: Map<String, Value> = set.iter().map(|(number, on)| (format!("CAM{number}_RECORD"), json!(on.to_string()))).collect();
+    cmd::config_import(&json!({"version": document["version"].clone(), "settings": settings}))?;
+    lock_wanted().extend(set.iter().copied());
+    wbs_log::info("x-iso", &format!("REC {} (from the next start of the replay)", set.iter().map(|(number, on)| format!("CAM {number} {}", if *on { "ON" } else { "OFF" })).collect::<Vec<_>>().join(", ")));
     Ok(())
 }
 
