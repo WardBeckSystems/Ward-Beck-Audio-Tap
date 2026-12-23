@@ -14,6 +14,27 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  # Windows and macOS compile (Tap #92): an arm that only they build (#[cfg(not(unix))]) is otherwise seen first by
+  # release.yml's Build step (Tap #90).
+  other-systems:
+    name: compile ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Submodules
+        run: git submodule update --init Generators PTP Watermark modules MXL-SDK
+      - uses: dtolnay/rust-toolchain@1.94.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: check-${{ matrix.os }}
+      - name: Compile
+        run: cargo check --workspace
+
   # The crates that `cargo test --workspace` does not reach (Tap #93), in a job of their own beside the main tests.
   outside-workspace:
     runs-on: ubuntu-22.04
