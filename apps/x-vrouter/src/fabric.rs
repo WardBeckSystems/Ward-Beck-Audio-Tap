@@ -8,33 +8,33 @@
 //! - MIRROR: the agent's `MIRROR_MODE` (GET <control_url>/config → config.MIRROR_MODE): EAGER (`eager`) or LAZY
 //!   (`on-demand`); the key sets it with PUT <control_url>/config {"MIRROR_MODE": …} on that peer's own agent.
 //!
-//! Why a file of its own: the agent's API is one job, apart from the X/Y and the salvos.
+//! Why a file of its own: the agent's API (Application Programming Interface) is one job, apart from the X/Y and the salvos.
 
 use crate::is05;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::time::Duration;
 
-/// The agent's default web port (its README: UI, /api/v1, health, metrics). Why: "10.0.0.12" means :8095.
+/// The agent's default web port (its README: UI (User Interface), /api/v1, health, metrics). Why: "10.0.0.12" means :8095.
 pub const AGENT_PORT: u16 = 8095;
 
-/// Gives the agent's base URL from what was typed: a host, host:port or a URL (lower case, no slash at the end).
+/// Gives the agent's base URL (Uniform Resource Locator) from what was typed: a host, host:port or a URL (lower case, no slash at the end).
 ///
 /// Why: the dot keyboard types capitals and no scheme.
 pub fn base(typed: &str) -> String {
-    let t = typed.trim().trim_end_matches('/').to_lowercase();
-    if t.is_empty() {
+    let address = typed.trim().trim_end_matches('/').to_lowercase();
+    if address.is_empty() {
         return String::new();
     }
-    let t = t.strip_suffix("/api/v1").unwrap_or(&t).to_string();
-    let with_scheme = if t.starts_with("http://") || t.starts_with("https://") { t } else { format!("http://{t}") };
+    let address = address.strip_suffix("/api/v1").unwrap_or(&address).to_string();
+    let with_scheme = if address.starts_with("http://") || address.starts_with("https://") { address } else { format!("http://{address}") };
     let host_part = with_scheme.split("://").nth(1).unwrap_or("");
     if host_part.contains(':') { with_scheme } else { format!("{with_scheme}:{AGENT_PORT}") }
 }
 
 /// Gives the key's word for an agent's mode: EAGER or LAZY. Why: the MIRROR key is one latching key.
-pub fn mode_word(m: &str) -> &'static str {
-    if m == "on-demand" { "lazy" } else if m == "eager" { "eager" } else { "" }
+pub fn mode_word(mode: &str) -> &'static str {
+    if mode == "on-demand" { "lazy" } else if mode == "eager" { "eager" } else { "" }
 }
 
 /// Gives the agent's mode for the key's word. Why: LAZY is `on-demand` on the agent.
@@ -73,7 +73,8 @@ pub struct Peer {
 #[derive(Deserialize)]
 pub struct Replication {
     pub peer: String,
-    pub lag_ms: f64,
+    #[serde(rename = "lag_ms")]
+    pub lag_milliseconds: f64,
 }
 
 /// An agent with short timeouts. Why: a peer that is down must not hold the reader for long.
@@ -82,18 +83,18 @@ fn quick() -> ureq::Agent {
 }
 
 /// Reads one reply of the agent into its type. Why: a reply of another shape is an error on the face, not a blank row.
-fn typed<T: serde::de::DeserializeOwned>(a: &ureq::Agent, url: &str) -> Result<T, String> {
-    serde_json::from_value(is05::get_json(a, url)?).map_err(|error| format!("THE AGENT'S REPLY IS NOT AS EXPECTED: {error}"))
+fn typed<Reply: serde::de::DeserializeOwned>(agent_client: &ureq::Agent, url: &str) -> Result<Reply, String> {
+    serde_json::from_value(is05::get_json(agent_client, url)?).map_err(|error| format!("THE AGENT'S REPLY IS NOT AS EXPECTED: {error}"))
 }
 
 /// Gives the largest lag of the replications with `peer` (all of them when None). Why: the LAG readout.
 fn worst_lag(replications: &[Replication], peer: Option<&str>) -> Option<f64> {
-    replications.iter().filter(|replication| peer.is_none_or(|host| replication.peer == host)).map(|replication| replication.lag_ms).reduce(f64::max)
+    replications.iter().filter(|replication| peer.is_none_or(|host| replication.peer == host)).map(|replication| replication.lag_milliseconds).reduce(f64::max)
 }
 
 /// Reads one agent's mode, or "". Why: each row's MIRROR key.
-fn mode_of(a: &ureq::Agent, api: &str) -> String {
-    is05::get_json(a, &format!("{api}/config")).ok().and_then(|v| v["config"]["MIRROR_MODE"].as_str().map(|m| mode_word(m).to_string())).unwrap_or_default()
+fn mode_of(agent_client: &ureq::Agent, api: &str) -> String {
+    is05::get_json(agent_client, &format!("{api}/config")).ok().and_then(|reply| reply["config"]["MIRROR_MODE"].as_str().map(|mode| mode_word(mode).to_string())).unwrap_or_default()
 }
 
 /// Reads the agent at `base` and its peers. Gives {agent, ok, error, rows: [{host_id, me, up, link_up, link_error,
@@ -104,24 +105,24 @@ pub fn read(base: &str) -> Value {
     if base.is_empty() {
         return json!({ "agent": base, "ok": false, "error": "NO AGENT SET", "rows": [] });
     }
-    let a = quick();
+    let agent_client = quick();
     let api = format!("{base}/api/v1");
     let failed = |error: String| json!({ "agent": base, "ok": false, "error": error, "rows": [] });
-    let information: Information = match typed(&a, &format!("{api}/info")) {
+    let information: Information = match typed(&agent_client, &format!("{api}/info")) {
         Ok(value) => value,
         Err(error) => return failed(error),
     };
-    let peers: Vec<Peer> = match typed(&a, &format!("{api}/peers")) {
+    let peers: Vec<Peer> = match typed(&agent_client, &format!("{api}/peers")) {
         Ok(value) => value,
         Err(error) => return failed(error),
     };
-    let replications: Vec<Replication> = match typed(&a, &format!("{api}/replications")) {
+    let replications: Vec<Replication> = match typed(&agent_client, &format!("{api}/replications")) {
         Ok(value) => value,
         Err(error) => return failed(error),
     };
     let mut rows = vec![json!({
         "host_id": information.host_id, "me": true, "up": true, "link_up": true, "link_error": "",
-        "lag_ms": worst_lag(&replications, None), "replications": replications.len(), "mode": mode_of(&a, &api), "api": api,
+        "lag_ms": worst_lag(&replications, None), "replications": replications.len(), "mode": mode_of(&agent_client, &api), "api": api,
     })];
     for peer in peers {
         let control = peer.control_url.trim_end_matches('/');
@@ -130,7 +131,7 @@ pub fn read(base: &str) -> Value {
             "link_error": if peer.link_error.is_empty() { &peer.error } else { &peer.link_error },
             "lag_ms": worst_lag(&replications, Some(&peer.host_id)),
             "replications": replications.iter().filter(|replication| replication.peer == peer.host_id).count(),
-            "mode": if control.is_empty() { String::new() } else { mode_of(&a, control) }, "api": control,
+            "mode": if control.is_empty() { String::new() } else { mode_of(&agent_client, control) }, "api": control,
         }));
     }
     json!({ "agent": base, "ok": true, "error": null, "rows": rows })
@@ -142,11 +143,11 @@ pub fn set_mode(api: &str, word: &str) -> Result<Value, String> {
     if api.is_empty() {
         return Err("this peer has no control URL".into());
     }
-    let a = is05::agent();
-    match a.put(&format!("{api}/config")).set("Content-Type", "application/json").send_string(&json!({ "MIRROR_MODE": mode }).to_string()) {
-        Ok(r) => Ok(r.into_string().ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null)),
-        Err(ureq::Error::Status(c, r)) => Err(format!("HTTP {c}: {}", r.into_string().unwrap_or_default().chars().take(160).collect::<String>())),
-        Err(e) => Err(e.to_string()),
+    let agent_client = is05::agent();
+    match agent_client.put(&format!("{api}/config")).set("Content-Type", "application/json").send_string(&json!({ "MIRROR_MODE": mode }).to_string()) {
+        Ok(reply) => Ok(reply.into_string().ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or(Value::Null)),
+        Err(ureq::Error::Status(code, reply)) => Err(format!("HTTP {code}: {}", reply.into_string().unwrap_or_default().chars().take(160).collect::<String>())),
+        Err(error) => Err(error.to_string()),
     }
 }
 

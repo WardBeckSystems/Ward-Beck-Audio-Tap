@@ -15,29 +15,29 @@ fn path() -> std::path::PathBuf {
 
 /// Reads vrouter.json (a missing or bad file gives the defaults). Why: the salvos must stay after a restart.
 pub(crate) fn load() -> State {
-    let mut s = State { salvos: vec![None; SALVOS], agent: crate::fabric::base("127.0.0.1"), ..Default::default() };
-    let Some(v) = std::fs::read_to_string(path()).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { return s };
-    s.follow = v["follow"].as_bool().unwrap_or(false);
-    s.schedule_s = v["schedule_s"].as_f64().unwrap_or(0.0).clamp(0.0, crate::SCHEDULE_MAX_S);
-    s.dest = v["dest"].as_str().unwrap_or("").to_string();
-    s.source = v["source"].as_str().unwrap_or("").to_string();
-    if let Some(a) = v["agent"].as_str() {
-        s.agent = a.to_string();
+    let mut state = State { salvos: vec![None; SALVOS], agent: crate::fabric::base("127.0.0.1"), ..Default::default() };
+    let Some(saved) = std::fs::read_to_string(path()).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok()) else { return state };
+    state.follow = saved["follow"].as_bool().unwrap_or(false);
+    state.schedule_seconds = saved["schedule_s"].as_f64().unwrap_or(0.0).clamp(0.0, crate::SCHEDULE_MAXIMUM_SECONDS);
+    state.destination = saved["dest"].as_str().unwrap_or("").to_string();
+    state.source = saved["source"].as_str().unwrap_or("").to_string();
+    if let Some(agent) = saved["agent"].as_str() {
+        state.agent = agent.to_string();
     }
-    for (k, n) in v["aliases"].as_object().into_iter().flatten() {
-        if let Some(n) = n.as_str() {
-            s.aliases.insert(k.clone(), n.to_string());
+    for (key, value) in saved["aliases"].as_object().into_iter().flatten() {
+        if let Some(name) = value.as_str() {
+            state.aliases.insert(key.clone(), name.to_string());
         }
     }
-    for (i, x) in v["salvos"].as_array().into_iter().flatten().enumerate().take(SALVOS) {
-        s.salvos[i] = Salvo::from_json(x);
+    for (index, entry) in saved["salvos"].as_array().into_iter().flatten().enumerate().take(SALVOS) {
+        state.salvos[index] = Salvo::from_json(entry);
     }
-    s
+    state
 }
 
 /// Writes vrouter.json. A write error is ignored. Why: `load` reads it back after a restart.
-pub(crate) fn save(s: &State) {
-    let salvos: Vec<Value> = (0..SALVOS).map(|i| s.salvos.get(i).cloned().flatten().map_or(Value::Null, |x| x.json(true))).collect();
-    let v = json!({ "follow": s.follow, "schedule_s": s.schedule_s, "dest": s.dest, "source": s.source, "agent": s.agent, "aliases": s.aliases, "salvos": salvos });
-    let _ = std::fs::write(path(), v.to_string());
+pub(crate) fn save(state: &State) {
+    let salvos: Vec<Value> = (0..SALVOS).map(|index| state.salvos.get(index).cloned().flatten().map_or(Value::Null, |salvo| salvo.json(true))).collect();
+    let saved = json!({ "follow": state.follow, "schedule_s": state.schedule_seconds, "dest": state.destination, "source": state.source, "agent": state.agent, "aliases": state.aliases, "salvos": salvos });
+    let _ = std::fs::write(path(), saved.to_string());
 }

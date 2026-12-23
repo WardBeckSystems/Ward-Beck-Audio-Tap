@@ -35,8 +35,8 @@ impl Plugin for VideoRouter {
     }
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         match path {
-            "/api/vrouter" => Some(loads_obj(body).and_then(|d| crate::post(&d)).map(|v| json_reply(&v))),
-            "/api/vrouter/fabric" => Some(loads_obj(body).and_then(|d| crate::fabric_post(&d)).map(|v| json_reply(&v))),
+            "/api/vrouter" => Some(loads_obj(body).and_then(|fields| crate::post(&fields)).map(|reply| json_reply(&reply))),
+            "/api/vrouter/fabric" => Some(loads_obj(body).and_then(|fields| crate::fabric_post(&fields)).map(|reply| json_reply(&reply))),
             _ => None,
         }
     }
@@ -44,9 +44,9 @@ impl Plugin for VideoRouter {
 
 /// GET /api/vrouter/keys: FOLLOW, SCHEDULE, the presets, the agent and which salvos are stored. Never wakes the lists.
 pub(crate) fn keys() -> serde_json::Value {
-    let s = crate::lock();
-    let stored: Vec<bool> = (0..crate::salvo::SALVOS).map(|i| s.salvos.get(i).is_some_and(Option::is_some)).collect();
-    json!({ "follow": s.follow, "schedule_s": s.schedule_s, "dest": s.dest, "source": s.source, "agent": s.agent, "stored": stored })
+    let state = crate::lock();
+    let stored: Vec<bool> = (0..crate::salvo::SALVOS).map(|index| state.salvos.get(index).is_some_and(Option::is_some)).collect();
+    json!({ "follow": state.follow, "schedule_s": state.schedule_seconds, "dest": state.destination, "source": state.source, "agent": state.agent, "stored": stored })
 }
 
 /// Registers the plugin and its parameters with the host. Why: the Tap calls this once at the start.
@@ -57,26 +57,26 @@ pub fn plug() {
 
 /// The IS-12 parameters: FOLLOW, SCHEDULE, the two presets, TAKE, and STORE / FIRE of each salvo.
 ///
-/// Why: each control of the faces is an IS-12 parameter (issue #185); IS-07, Ember+, OSC and LOGIC reach them too.
+/// Why: each control of the faces is an IS-12 parameter (issue #185); IS-07, Ember+, OSC (Open Sound Control) and LOGIC reach them too.
 pub fn params() -> Vec<wbs_plugin::params::Param> {
     use wbs_plugin::params::Param;
-    const M: &str = "vrouter";
-    const P: &str = "/api/vrouter";
-    const K: &str = "/api/vrouter/keys";
-    let mut v = vec![
-        Param::boolean(M, "vrouter/follow", "X740 · FOLLOW").read(K, "/follow").write(P, r#"{"follow": $v}"#),
-        Param::number(M, "vrouter/schedule_s", "X741 · SCHEDULE", 0.0, crate::SCHEDULE_MAX_S, "s", 1.0).read(K, "/schedule_s").write(P, r#"{"schedule_s": $v}"#),
-        Param::text(M, "vrouter/dest", "X740 · DESTINATION").read(K, "/dest").write(P, r#"{"dest": $v}"#),
-        Param::text(M, "vrouter/source", "X740 · SOURCE").read(K, "/source").write(P, r#"{"source": $v}"#),
-        Param::action(M, "vrouter/take", "X740 · TAKE").write(P, r#"{"take": true}"#).on_air(),
-        Param::text(M, "vrouter/fabric/agent", "X742 · AGENT").read(K, "/agent").write("/api/vrouter/fabric", r#"{"agent": $v}"#),
+    const MODULE: &str = "vrouter";
+    const PATH: &str = "/api/vrouter";
+    const KEYS_PATH: &str = "/api/vrouter/keys";
+    let mut parameters = vec![
+        Param::boolean(MODULE, "vrouter/follow", "X740 · FOLLOW").read(KEYS_PATH, "/follow").write(PATH, r#"{"follow": $v}"#),
+        Param::number(MODULE, "vrouter/schedule_s", "X741 · SCHEDULE", 0.0, crate::SCHEDULE_MAXIMUM_SECONDS, "s", 1.0).read(KEYS_PATH, "/schedule_s").write(PATH, r#"{"schedule_s": $v}"#),
+        Param::text(MODULE, "vrouter/dest", "X740 · DESTINATION").read(KEYS_PATH, "/dest").write(PATH, r#"{"dest": $v}"#),
+        Param::text(MODULE, "vrouter/source", "X740 · SOURCE").read(KEYS_PATH, "/source").write(PATH, r#"{"source": $v}"#),
+        Param::action(MODULE, "vrouter/take", "X740 · TAKE").write(PATH, r#"{"take": true}"#).on_air(),
+        Param::text(MODULE, "vrouter/fabric/agent", "X742 · AGENT").read(KEYS_PATH, "/agent").write("/api/vrouter/fabric", r#"{"agent": $v}"#),
     ];
-    for n in 1..=crate::salvo::SALVOS {
-        v.push(Param::boolean(M, format!("vrouter/salvo/{n}/stored"), format!("X741 · SALVO {n} · STORED")).read(K, format!("/stored/{}", n - 1)));
-        v.push(Param::action(M, format!("vrouter/salvo/{n}/store"), format!("X741 · SALVO {n} · STORE")).write(P, format!(r#"{{"store": {n}}}"#)));
-        v.push(Param::action(M, format!("vrouter/salvo/{n}/fire"), format!("X741 · SALVO {n} · FIRE")).write(P, format!(r#"{{"fire": {n}}}"#)).on_air());
+    for number in 1..=crate::salvo::SALVOS {
+        parameters.push(Param::boolean(MODULE, format!("vrouter/salvo/{number}/stored"), format!("X741 · SALVO {number} · STORED")).read(KEYS_PATH, format!("/stored/{}", number - 1)));
+        parameters.push(Param::action(MODULE, format!("vrouter/salvo/{number}/store"), format!("X741 · SALVO {number} · STORE")).write(PATH, format!(r#"{{"store": {number}}}"#)));
+        parameters.push(Param::action(MODULE, format!("vrouter/salvo/{number}/fire"), format!("X741 · SALVO {number} · FIRE")).write(PATH, format!(r#"{{"fire": {number}}}"#)).on_air());
     }
-    v
+    parameters
 }
 
 #[cfg(test)]
@@ -86,16 +86,16 @@ mod tests {
     /// Each parameter's read pointer finds a value in GET /api/vrouter/keys, and the endpoints are catalogued.
     #[test]
     fn every_parameter_reads_a_value() {
-        let k = super::keys();
-        for p in super::params() {
-            if let Some((path, ptr)) = &p.get {
+        let read_keys = super::keys();
+        for parameter in super::params() {
+            if let Some((path, ptr)) = &parameter.get {
                 assert_eq!(path, "/api/vrouter/keys");
-                assert!(k.pointer(ptr).is_some(), "{} reads nothing at {ptr}", p.path);
+                assert!(read_keys.pointer(ptr).is_some(), "{} reads nothing at {ptr}", parameter.path);
             }
         }
-        let e: Vec<String> = super::VideoRouter.endpoints().into_iter().map(|e| e.path).collect();
-        for p in ["/api/vrouter", "/api/vrouter/fabric", "/api/vrouter/keys"] {
-            assert!(e.iter().any(|x| x == p), "{p} not in {e:?}");
+        let catalogued: Vec<String> = super::VideoRouter.endpoints().into_iter().map(|catalogued| catalogued.path).collect();
+        for wanted in ["/api/vrouter", "/api/vrouter/fabric", "/api/vrouter/keys"] {
+            assert!(catalogued.iter().any(|found| found == wanted), "{wanted} not in {catalogued:?}");
         }
         assert_eq!(super::VideoRouter.devices().len(), 3);
     }
