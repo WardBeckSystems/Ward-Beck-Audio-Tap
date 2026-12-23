@@ -581,7 +581,13 @@ jobs:
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then
             gh release create "$GITHUB_REF_NAME" assets/* -R "$REPO" --title "Ward-Beck Audio Tap $GITHUB_REF_NAME" --notes-file notes.md
           else
-            gh release delete nightly -R "$REPO" --yes --cleanup-tag 2>/dev/null || true
-            gh release create nightly assets/* -R "$REPO" --prerelease --target "$GITHUB_SHA" \
+            # The new nightly is made whole beside the old one, and only then takes its name: a refused or broken upload
+            # leaves the old nightly in place. GitHub refuses the token (403) a tag on a commit whose workflow files are
+            # not main's any more, which happens when main moved while this run built.
+            gh release delete nightly-next -R "$REPO" --yes --cleanup-tag 2>/dev/null || true
+            gh release create nightly-next assets/* -R "$REPO" --prerelease --target "$GITHUB_SHA" \
               --title "Nightly build (${GITHUB_SHA::7})" --notes-file notes.md
+            gh release delete nightly -R "$REPO" --yes --cleanup-tag 2>/dev/null || true
+            gh release edit nightly-next -R "$REPO" --tag nightly --target "$GITHUB_SHA"
+            gh api -X DELETE "repos/$REPO/git/refs/tags/nightly-next" || true
           fi
