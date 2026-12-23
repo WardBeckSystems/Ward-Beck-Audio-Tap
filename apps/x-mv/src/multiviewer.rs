@@ -40,13 +40,14 @@ pub fn base(typed: &str, port: u16) -> String {
 }
 
 /// Gives the IS-05 Connection API to use: the one set, else the multiviewer's host on its NMOS port.
-/// Why: the IS-04 rack's href wins (lib.rs); this is the fallback for a multiviewer with no registry.
+/// Why: the IS-04 rack's href wins (lib.rs); this is the fallback for a multiviewer with no registry. It is v1.2: the
+/// multiviewer's receivers are v1.2 resources and it answers a v1.1 request with 409 (mxl-multiviewer 1.4.7).
 pub fn nmos_base(url: &str, set: &str) -> String {
     if !set.is_empty() {
         return set.trim_end_matches('/').to_string();
     }
     let host = url.split("://").nth(1).unwrap_or("").split('/').next().unwrap_or("").split(':').next().unwrap_or("");
-    if host.is_empty() { String::new() } else { format!("http://{host}:{NMOS_PORT}/x-nmos/connection/v1.1") }
+    if host.is_empty() { String::new() } else { format!("http://{host}:{NMOS_PORT}/x-nmos/connection/v1.2") }
 }
 
 /// %-encodes a layout name for a path ("2+8" → "2%2B8"). Why: the multiviewer's paths are percent-decoded.
@@ -168,7 +169,7 @@ mod tests {
     fn bases_names_and_tiles() {
         assert_eq!(base("10.0.0.20", WEB_PORT), "http://10.0.0.20:8110");
         assert_eq!(base("MV1:9000/", WEB_PORT), "http://mv1:9000");
-        assert_eq!(nmos_base("http://10.0.0.20:8110", ""), "http://10.0.0.20:3262/x-nmos/connection/v1.1");
+        assert_eq!(nmos_base("http://10.0.0.20:8110", ""), "http://10.0.0.20:3262/x-nmos/connection/v1.2");
         assert_eq!(nmos_base("http://x:1", "http://y:2/x-nmos/connection/v1.1/"), "http://y:2/x-nmos/connection/v1.1");
         assert_eq!(percent_encode("2+8"), "2%2B8");
         assert_eq!(percent_encode("WBS-1"), "WBS-1");

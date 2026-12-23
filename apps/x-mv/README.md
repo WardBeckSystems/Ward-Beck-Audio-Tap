@@ -5,6 +5,12 @@ MULTIVIEWER (MXL VIDEO ▸ MULTIVIEWER BUCKET): X745 MV LAYOUT, X746 MV TILES (I
 The crate `wbs-x-mv` is a plugin of the Ward-Beck Audio Tap (MXL VIDEO). Its face is in the XTM; its engine, routes and
 parameters are here (`src/plugin.rs` declares the parameters).
 
+## Tried against mxl-multiviewer 1.4.7
+
+The published container (CPU backend) took the layouts, STORE / RECALL, UMD (Under-Monitor Display) text, audio bars,
+TSL (Television Systems Limited tally protocol) settings (they need its restart) and an IS-05 route. Its IS-05 receivers
+answer on `v1.2` only, and the two identifiers of a route must be real UUIDs (Universally Unique Identifiers).
+
 <!-- made:protocols (cargo test -p wbs-x-control-protocols, WBS_WRITE_README=1 writes it) -->
 ## Control by a protocol
 
