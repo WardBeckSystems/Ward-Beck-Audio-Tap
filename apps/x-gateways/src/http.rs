@@ -44,7 +44,7 @@ pub fn call_with(agent: &ureq::Agent, method: &str, base: &str, path: &str, body
         }
         Err(ureq::Error::Status(code, resp)) => {
             let text = resp.into_string().unwrap_or_default();
-            let why = serde_json::from_str::<Value>(&text).ok().and_then(|value| value["error"].as_str().map(String::from)).unwrap_or(text);
+            let why = serde_json::from_str::<Value>(&text).ok().and_then(|value| reason(&value)).unwrap_or(text);
             Err(format!("{method} {path}: {code} {why}").trim().to_string())
         }
         Err(error) => Err(format!("{method} {path}: {error}")),
@@ -91,7 +91,13 @@ pub fn connect_mxl(agent: &ureq::Agent, node: &str, receiver: &str, domain: &str
         "sender_id": null, "master_enable": true, "activation": {"mode": "activate_immediate"},
         "transport_params": [{"mxl_domain_id": domain, "mxl_flow_id": flow}],
     });
-    call(agent, "PATCH", node, &format!("/x-nmos/connection/v1.1/single/receivers/{receiver}/staged"), Some(&body))
+    call(agent, "PATCH", node, &format!("/x-nmos/connection/v1.2/single/receivers/{receiver}/staged"), Some(&body))
+}
+
+/// Gives the most telling words of an error answer: IS-05 puts them in `debug`, the ST 2110 gateway's validation in
+/// `details`, the others in `error`.
+fn reason(answer: &Value) -> Option<String> {
+    ["/debug", "/details/0/message", "/error"].iter().find_map(|pointer| answer.pointer(pointer).and_then(Value::as_str).map(String::from))
 }
 
 /// Finds MXL flow `flow` in the Tap's domain scan (`services::mxl().scan_all_domains()`): its domain id, its label

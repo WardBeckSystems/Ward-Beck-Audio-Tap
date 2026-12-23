@@ -36,7 +36,7 @@ pub fn call(agent: &ureq::Agent, method: &str, base: &str, path: &str, body: Opt
         }
         Err(ureq::Error::Status(code, response)) => {
             let text = response.into_string().unwrap_or_default();
-            let why = serde_json::from_str::<Value>(&text).ok().and_then(|answer| answer["error"].as_str().map(String::from)).unwrap_or(text);
+            let why = serde_json::from_str::<Value>(&text).ok().and_then(|answer| answer["debug"].as_str().or_else(|| answer["error"].as_str()).map(String::from)).unwrap_or(text);
             Err(format!("{method} {path}: {code} {why}").trim().to_string())
         }
         Err(error) => Err(format!("{method} {path}: {error}")),

@@ -34,6 +34,8 @@ pub mod http;
 mod lists;
 mod plugin;
 #[cfg(test)]
+mod real;
+#[cfg(test)]
 mod tests;
 pub use plugin::plug;
 
@@ -65,6 +67,12 @@ pub struct Configuration {
     pub st_source: Vec<(String, String)>,
     pub srt_source: Vec<(String, String)>,
     pub sdi_source: Vec<(String, String)>,
+    /// the ST 2110 group (its unique id) of each X760, "" = none yet. Why: the gateway moves a group to the end of
+    /// its list when it is changed, so a place in that list is not a module.
+    pub st_groups: Vec<String>,
+    /// essence unique id → the second leg's defaults, taken out while 2022-7 RED is off. Why: the gateway refuses a
+    /// second leg on a group without redundancy, and the addresses must come back with RED.
+    pub st_second_legs: Map<String, Value>,
     pub talker: String,
 }
 
@@ -80,6 +88,8 @@ impl Default for Configuration {
             st_source: vec![Default::default(); lists::ST2110],
             srt_source: vec![Default::default(); lists::SRT],
             sdi_source: vec![Default::default(); lists::SDI],
+            st_groups: vec![String::new(); lists::ST2110],
+            st_second_legs: Map::new(),
             talker: String::new(),
         }
     }
@@ -100,6 +110,7 @@ impl Configuration {
         text("sdi", &mut configuration.sdi);
         text("intercom", &mut configuration.intercom);
         text("talker", &mut configuration.talker);
+        configuration.st_second_legs = document["st_second_legs"].as_object().cloned().unwrap_or_default();
         let pairs = |key: &str, target: &mut Vec<(String, String)>| {
             for (index, pair) in document[key].as_array().into_iter().flatten().enumerate().take(target.len()) {
                 target[index] = (pair[0].as_str().unwrap_or_default().into(), pair[1].as_str().unwrap_or_default().into());
@@ -108,12 +119,15 @@ impl Configuration {
         pairs("st_source", &mut configuration.st_source);
         pairs("srt_source", &mut configuration.srt_source);
         pairs("sdi_source", &mut configuration.sdi_source);
+        for (place, unique_id) in document["st_groups"].as_array().into_iter().flatten().enumerate().take(lists::ST2110) {
+            configuration.st_groups[place] = unique_id.as_str().unwrap_or_default().into();
+        }
         configuration
     }
     /// Gives the settings as JSON. Why: gateways.json.
     fn json(&self) -> Value {
         json!({"st2110": self.st2110, "st2110_node": self.st2110_node, "srt": self.srt, "sdi": self.sdi, "intercom": self.intercom,
-            "st_source": self.st_source, "srt_source": self.srt_source, "sdi_source": self.sdi_source, "talker": self.talker})
+            "st_source": self.st_source, "srt_source": self.srt_source, "sdi_source": self.sdi_source, "st_groups": self.st_groups, "st_second_legs": self.st_second_legs, "talker": self.talker})
     }
 }
 
@@ -121,6 +135,8 @@ impl Configuration {
 #[derive(Default, Clone)]
 struct Seen {
     st_status: Option<Value>,
+    /// the groups of the gateway's configuration (the status does not say whether a group has two legs)
+    st_configured: Vec<Value>,
     srt_channels: Option<Vec<Value>>,
     srt_status: Vec<Value>,
     sdi_status: Option<Value>,
@@ -313,6 +329,10 @@ impl Gateways {
             *ticks
         };
         let st2110_status = http::get(agent, &configuration.st2110, "/api/status");
+        let st2110_configuration = st2110_status.as_ref().ok().and_then(|_| http::get(agent, &configuration.st2110, "/api/config").ok());
+        if let Some(status) = st2110_status.as_ref().ok() {
+            self.assign_groups(status);
+        }
         let srt_channels = http::get(agent, &configuration.srt, "/api/v1/channels");
         let srt_status = srt_channels.as_ref().ok().and_then(|_| http::get(agent, &configuration.srt, "/api/v1/status").ok());
         let sdi_status = http::get(agent, &configuration.sdi, "/api/status");
@@ -326,6 +346,7 @@ impl Gateways {
         let mut seen = lock(&self.seen);
         seen.errors[0] = st2110_status.as_ref().err().cloned().unwrap_or_default();
         seen.st_status = st2110_status.ok();
+        seen.st_configured = st2110_configuration.map(|document| configured_groups(&document)).unwrap_or_default();
         if let Some(status) = seen.st_status.clone() {
             for group in status["groups"].as_array().into_iter().flatten() {
                 let unique_id = group["uid"].as_str().unwrap_or_default().to_string();
@@ -348,6 +369,32 @@ impl Gateways {
         seen.intercom_settings = intercom_settings.unwrap_or(Value::Null);
     }
 
+    /// Keeps each X760 on its group: a module whose group is gone is freed, and a free module takes the next group of
+    /// the gateway's list that no module has. Why: see `Configuration::st_groups`.
+    fn assign_groups(&self, status: &Value) {
+        let listed: Vec<String> = status["groups"].as_array().into_iter().flatten().filter_map(|group| group["uid"].as_str().map(String::from)).collect();
+        let changed = {
+            let mut configuration = lock(&self.configuration);
+            let before = configuration.st_groups.clone();
+            for place in 0..configuration.st_groups.len() {
+                if !listed.contains(&configuration.st_groups[place]) {
+                    configuration.st_groups[place].clear();
+                }
+            }
+            for place in 0..configuration.st_groups.len() {
+                if configuration.st_groups[place].is_empty() {
+                    if let Some(free) = listed.iter().find(|unique_id| !configuration.st_groups.contains(unique_id)) {
+                        configuration.st_groups[place] = free.clone();
+                    }
+                }
+            }
+            before != configuration.st_groups
+        };
+        if changed {
+            self.keep();
+        }
+    }
+
     /// Gives the state for GET /api/gateways.
     pub fn status(&self) -> State {
         let configuration = self.configuration();
@@ -355,7 +402,9 @@ impl Gateways {
         let groups = seen.st_status.as_ref().and_then(|status| status["groups"].as_array().cloned()).unwrap_or_default();
         let st2110 = (1..=lists::ST2110)
             .map(|number| {
-                let group = groups.get(number - 1).cloned().unwrap_or(Value::Null);
+                let pinned = configuration.st_groups[number - 1].as_str();
+                let group = groups.iter().find(|group| group["uid"].as_str() == Some(pinned)).cloned().unwrap_or(Value::Null);
+                let configured = seen.st_configured.iter().find(|group| group["uid"].as_str() == Some(pinned)).cloned().unwrap_or(Value::Null);
                 let unique_id = text_of(&group, "uid");
                 let (lost_primary, lost_redundant, dropped) = group_counters(&group);
                 let (loss_primary, loss_redundant) = seen.loss.get(&unique_id).copied().unwrap_or_default();
@@ -366,7 +415,7 @@ impl Gateways {
                     label: text_of(&group, "label"),
                     direction: text_of(&group, "direction"),
                     enable: group["enabled"].as_bool().unwrap_or(false),
-                    red: group["redundancy"].as_bool().unwrap_or_else(|| essences.iter().any(|essence| essence["legs"].as_array().is_some_and(|legs| legs.len() > 1))),
+                    red: configured["redundancy"].as_bool().or_else(|| group["redundancy"].as_bool()).unwrap_or_else(|| essences.iter().any(|essence| essence["legs"].as_array().is_some_and(|legs| legs.len() > 1))),
                     state: text_of(&video, "state"),
                     source: configuration.st_source[number - 1].0.clone(),
                     source_label: configuration.st_source[number - 1].1.clone(),
@@ -490,7 +539,10 @@ impl Gateways {
         let agent = &self.agent;
         match change {
             Change::St(number, St2110Change::Enable(on)) => self.st_group(number, |group| group["enabled"] = json!(on))?,
-            Change::St(number, St2110Change::Red(on)) => self.st_group(number, |group| group["redundancy"] = json!(on))?,
+            Change::St(number, St2110Change::Red(on)) => self.st_group(number, |group| {
+                group["redundancy"] = json!(on);
+                second_legs(group, on, &mut lock(&self.configuration).st_second_legs);
+            })?,
             Change::St(number, St2110Change::Source(value)) => {
                 let group = self.status().st2110[number - 1].clone();
                 if group.unique_id.is_empty() {
@@ -569,7 +621,7 @@ impl Gateways {
             return Err(format!("st2110 {number}: the gateway has no group {number}"));
         }
         let gateway_configuration = http::get(agent, &configuration.st2110, "/api/config")?;
-        let groups = gateway_configuration["file"]["groups"].as_array().or_else(|| gateway_configuration["effective"]["groups"].as_array()).cloned().unwrap_or_default();
+        let groups = configured_groups(&gateway_configuration);
         let mut group = groups.into_iter().find(|candidate| candidate["uid"].as_str() == Some(&unique_id)).ok_or_else(|| format!("st2110 {number}: group {unique_id} is not in the config"))?;
         change(&mut group);
         let etag = gateway_configuration["etag"].as_str().unwrap_or_default().to_string();
@@ -689,6 +741,28 @@ impl Gateways {
         out.push(device("x763-intercom-bridge".into(), "X763 INTERCOM BRIDGE".into(), "intercom-bridge", state.links.intercom.online, "", false, "/api/gateways#intercom".into(), json!({"function": "mxl-talktome-bridge", "talker": state.intercom.talker})));
         out
     }
+}
+
+/// Takes the second leg's defaults of every essence of `group` into `kept` (RED off), or puts them back (RED on).
+fn second_legs(group: &mut Value, on: bool, kept: &mut Map<String, Value>) {
+    for kind in ["video", "audio", "anc"] {
+        for essence in group[kind].as_array_mut().into_iter().flatten() {
+            let unique_id = essence["uid"].as_str().unwrap_or_default().to_string();
+            let Some(legs) = essence.pointer_mut("/defaults/legs").and_then(Value::as_array_mut) else { continue };
+            if !on && legs.len() > 1 {
+                kept.insert(unique_id, legs.remove(1));
+            } else if on && legs.len() == 1 {
+                if let Some(leg) = kept.remove(&unique_id) {
+                    legs.push(leg);
+                }
+            }
+        }
+    }
+}
+
+/// Gives the groups of the ST 2110 gateway's `GET /api/config` answer.
+fn configured_groups(document: &Value) -> Vec<Value> {
+    document["file"]["groups"].as_array().or_else(|| document["effective"]["groups"].as_array()).cloned().unwrap_or_default()
 }
 
 /// Gives a group's loss counters: packets lost on leg P, on leg R, and frames dropped, summed over its essences.

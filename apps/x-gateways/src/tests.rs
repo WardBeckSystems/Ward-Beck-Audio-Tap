@@ -184,7 +184,7 @@ fn st2110_controls() {
     let group_1 = find(&st2110_entries, "PUT", "/api/groups/g1");
     assert_eq!((group_1["redundancy"].as_bool(), group_1["enabled"].as_bool(), group_1["domain"].as_str()), (Some(false), Some(true), Some("gw")));
     assert_eq!(find(&st2110_entries, "PUT", "/api/groups/g2")["enabled"], true);
-    let out = find(&st2110_entries, "PATCH", "/x-nmos/connection/v1.1/single/receivers/mxl-rx-pgm/staged");
+    let out = find(&st2110_entries, "PATCH", "/x-nmos/connection/v1.2/single/receivers/mxl-rx-pgm/staged");
     assert_eq!((out["transport_params"][0]["mxl_flow_id"].as_str(), out["transport_params"][0]["mxl_domain_id"].as_str()), (Some("pgm-v"), Some("dom-1")));
     let node_entries = node_log.lock().unwrap().clone();
     let input = find(&node_entries, "PATCH", "/x-nmos/connection/v1.1/single/receivers/rx-v/staged");
