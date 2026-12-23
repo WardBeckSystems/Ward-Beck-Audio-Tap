@@ -246,6 +246,19 @@ that this table does not name. A variable set in the environment wins over `tap.
 | `WBS_MOS_MEDIA_BASE` | `http://<host>.local:<WebSocket port>/mos/media/` | The address that the Tap's MOS objects give for their files. |
 | `WBS_MXL_REPLAY_URL` | none | The replay server (http://…) for the M5040 replay face. |
 | `WBS_REAL_REPLAY_URL` | none | Tests only: a running mxl-replay server (http://host:8150) for the ignored test of the REPLAY module (`cargo test -p wbs-x-replay real -- --ignored`). |
+| `WBS_REAL_AVANA_NMOS_URL` | none | Tests only (`cargo test -p wbs-x-tsig -- --ignored`, against a running server): the NMOS (Networked Media Open Specifications) address of the sync analyser. |
+| `WBS_REAL_AVANA_URL` | none | Tests only (`cargo test -p wbs-x-tsig -- --ignored`, against a running server): the sync analyser. |
+| `WBS_REAL_AVGEN_DOMAIN` | none | Tests only (`cargo test -p wbs-x-tsig -- --ignored`, against a running server): the domain id of the generator. |
+| `WBS_REAL_AVGEN_URL` | none | Tests only (`cargo test -p wbs-x-tsig -- --ignored`, against a running server): the generator. |
+| `WBS_REAL_PLAYER_URL` | none | Tests only (`cargo test -p wbs-x-tsig -- --ignored`, against a running server): the test player. |
+| `WBS_REAL_CC_URL` | none | Tests only (`cargo test -p wbs-x-conditioning -- --ignored`, against a running server): the colour corrector. |
+| `WBS_REAL_FRC_URL` | none | Tests only (`cargo test -p wbs-x-conditioning -- --ignored`, against a running server): the frame rate converter. |
+| `WBS_REAL_SRT_URL` | none | Tests only (`cargo test -p wbs-x-gateways -- --ignored`, against a running server): the SRT (Secure Reliable Transport) gateway. |
+| `WBS_REAL_SOURCE_DOMAIN` | none | Tests only (`cargo test -p wbs-x-gateways -- --ignored`, against a running server): the domain of the source flow. |
+| `WBS_REAL_SOURCE_FLOW` | none | Tests only (`cargo test -p wbs-x-gateways -- --ignored`, against a running server): the source video flow. |
+| `WBS_REAL_ST2110_URL` | none | Tests only (`cargo test -p wbs-x-gateways -- --ignored`, against a running server): the ST 2110 gateway. |
+| `WBS_REAL_ST2110_NODE_URL` | none | Tests only (`cargo test -p wbs-x-gateways -- --ignored`, against a running server): the gateway's node address. |
+| `WBS_TALLY_CAP_CHILD` | none | Tests only: set by the tally store test on its own child process. |
 | `WBS_MXL_SRT_GATEWAY_URL` | none | The SRT (Secure Reliable Transport) gateway of the encode face. |
 | `WBS_SRT_PASSPHRASE` | none | The SRT passphrase of the encode face. |
 | `WBS_MXL_WEBRTC_MONITOR_URL` | none | The WebRTC (Web Real-Time Communication) monitor of the encode face. |
