@@ -9,7 +9,7 @@
       "type": "string"
     },
     "nmos": {
-      "description": "Its NMOS Node API address.",
+      "description": "Its NMOS (Networked Media Open Specifications) Node API (Application Programming Interface) address.",
       "type": "string"
     },
     "channel": {

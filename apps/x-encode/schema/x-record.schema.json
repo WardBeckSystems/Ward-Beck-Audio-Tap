@@ -16,7 +16,7 @@
       "$ref": "#/definitions/Link"
     },
     "recording": {
-      "description": "OBS records (REC lamp).",
+      "description": "OBS records (`REC` lamp).",
       "type": "boolean"
     },
     "paused": {
@@ -62,7 +62,7 @@
       }
     },
     "Scene": {
-      "description": "One OBS scene.",
+      "description": "One OBS (Open Broadcaster Software) scene.",
       "type": "object",
       "required": [
         "name"

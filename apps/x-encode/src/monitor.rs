@@ -2,7 +2,7 @@
 //! X756 MONITOR OUT: the plugin `x-monitor-out`, route /api/x-monitor-out.
 //!
 //! The far end is mxl-webrtc-monitor (github.com/LeeO86/mxl-webrtc-monitor, MIT): each of its channels is a pair of
-//! NMOS receivers (video, audio) with the MXL transport (BCP-007-03); a controller routes a flow to them with IS-05.
+//! NMOS (Networked Media Open Specifications) receivers (video, audio) with the MXL (Media eXchange Layer) transport (BCP-007-03); a controller routes a flow to them with IS-05.
 //! It has no source picker of its own, so this module is one:
 //!
 //!   CHANNEL  ring 1 … 4: the channel the SOURCE ring routes to
@@ -12,10 +12,10 @@
 //!
 //! Control only: the monitor shows the picture in its own page; this face shows none.
 
-use crate::cmd;
+use crate::commands;
 use crate::http::{first, id_text, list};
 use crate::state::{self, lock};
-use crate::types::{Link, MonChan, MonLeg, MonitorPost, MonitorState, Source};
+use crate::types::{Link, MonitorChannel, MonitorLeg, MonitorPost, MonitorState, Source};
 use serde_json::Value;
 use wbs_plugin::reply::{json_error, loads};
 use wbs_plugin::{json_reply, Plugin, RouteResult};
@@ -29,13 +29,13 @@ impl Plugin for MonitorPlugin {
         "x-monitor-out"
     }
     fn devices(&self) -> Vec<wbs_plugin::Device> {
-        let s = status();
+        let state = status();
         vec![wbs_plugin::Device {
             id: "x756".into(),
             label: "X756 MONITOR OUT".into(),
             kind: "monitor-router".into(),
-            on: s.channels.iter().any(|c| c.video.live || c.audio.live),
-            reads: s.channels.iter().flat_map(|c| [c.video.flow.clone(), c.audio.flow.clone()]).filter(|f| !f.is_empty()).collect(),
+            on: state.channels.iter().any(|channel| channel.video.live || channel.audio.live),
+            reads: state.channels.iter().flat_map(|channel| [channel.video.flow.clone(), channel.audio.flow.clone()]).filter(|flow| !flow.is_empty()).collect(),
             endpoints: vec!["/api/x-monitor-out".into()],
             ..Default::default()
         }]
@@ -45,9 +45,9 @@ impl Plugin for MonitorPlugin {
     }
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         (path == "/api/x-monitor-out").then(|| {
-            Ok(match loads(body).and_then(|v| post(&v)) {
-                Ok(s) => json_reply(&serde_json::to_value(s).unwrap_or(Value::Null)),
-                Err(e) => json_error(400, &e),
+            Ok(match loads(body).and_then(|value| post(&value)) {
+                Ok(state) => json_reply(&serde_json::to_value(state).unwrap_or(Value::Null)),
+                Err(error) => json_error(400, &error),
             })
         })
     }
@@ -76,28 +76,28 @@ pub(crate) fn sources(scan: &Value) -> Vec<Source> {
     let mut out: Vec<Source> = scan
         .as_object()
         .into_iter()
-        .flat_map(|m| m.values())
-        .flat_map(|d| d["flows"].as_array().cloned().unwrap_or_default())
-        .filter_map(|f| {
-            let flow = first(&f, &["/id", "/flow_id"]).and_then(id_text)?;
-            let fmt = f["format"].as_str().unwrap_or("");
-            let kind = ["video", "audio", "data"].into_iter().find(|k| fmt.ends_with(k))?;
-            Some(Source { label: f["label"].as_str().filter(|l| !l.is_empty()).unwrap_or(&flow).to_string(), domain: id_text(&f["domain_id"]).unwrap_or_default(), kind: kind.into(), flow })
+        .flat_map(|map| map.values())
+        .flat_map(|domain| domain["flows"].as_array().cloned().unwrap_or_default())
+        .filter_map(|entry| {
+            let flow = first(&entry, &["/id", "/flow_id"]).and_then(id_text)?;
+            let format_name = entry["format"].as_str().unwrap_or("");
+            let kind = ["video", "audio", "data"].into_iter().find(|kind_name| format_name.ends_with(kind_name))?;
+            Some(Source { label: entry["label"].as_str().filter(|label| !label.is_empty()).unwrap_or(&flow).to_string(), domain: id_text(&entry["domain_id"]).unwrap_or_default(), kind: kind.into(), flow })
         })
-        .filter(|s| s.kind != "data")
+        .filter(|source| source.kind != "data")
         .collect();
-    out.sort_by(|a, b| (a.kind != "video", &a.label).cmp(&(b.kind != "video", &b.label)));
-    out.dedup_by(|a, b| a.flow == b.flow);
+    out.sort_by(|left, right| (left.kind != "video", &left.label).cmp(&(right.kind != "video", &right.label)));
+    out.dedup_by(|left, right| left.flow == right.flow);
     out
 }
 
 /// Gives one leg of a monitor channel. Its receiver is the one of that kind at the channel's place in the monitor's
 /// receiver list (mxl-webrtc-monitor src/nmos/node.cpp `summary`: each channel adds its video, then its audio).
-fn leg(channel: &Value, kind: &str, place: usize, receivers: &[Value]) -> MonLeg {
+fn leg(channel: &Value, kind: &str, place: usize, receivers: &[Value]) -> MonitorLeg {
     let route = &channel[kind];
     let receiver = receivers.iter().filter(|receiver| receiver["kind"] == kind).nth(place).and_then(|receiver| id_text(&receiver["id"]));
     let state = route["state"].as_str().unwrap_or("").to_string();
-    MonLeg {
+    MonitorLeg {
         receiver: receiver.unwrap_or_default(),
         live: state == "running",
         state,
@@ -107,72 +107,72 @@ fn leg(channel: &Value, kind: &str, place: usize, receivers: &[Value]) -> MonLeg
 
 /// Gives GET /api/x-monitor-out.
 pub fn status() -> MonitorState {
-    let r = cmd::mon_channels();
-    let rx = cmd::mon_receivers().unwrap_or(Value::Null);
-    let receivers = list(&rx, "receivers").to_vec();
-    let st = r.as_ref().ok().cloned().unwrap_or(Value::Null);
-    let channels = list(&st, "channels")
+    let answer = commands::monitor_channels();
+    let node_answer = commands::monitor_receivers().unwrap_or(Value::Null);
+    let receivers = list(&node_answer, "receivers").to_vec();
+    let document = answer.as_ref().ok().cloned().unwrap_or(Value::Null);
+    let channels = list(&document, "channels")
         .iter()
         .enumerate()
-        .map(|(place, channel)| MonChan {
-            n: channel["index"].as_u64().map_or(place as u32 + 1, |number| number as u32),
+        .map(|(place, channel)| MonitorChannel {
+            number: channel["index"].as_u64().map_or(place as u32 + 1, |number| number as u32),
             label: channel["video_label"].as_str().map_or_else(|| format!("CH {}", place + 1), String::from),
             video: leg(channel, "video", place, &receivers),
             audio: leg(channel, "audio", place, &receivers),
         })
         .collect();
-    let s = lock();
-    MonitorState { link: Link { online: r.is_ok(), error: r.as_ref().err().cloned().unwrap_or_default(), url: s.monitor.clone() }, channel: s.mon_channel as u32 + 1, channels, sources: sources(&scan()) }
+    let state = lock();
+    MonitorState { link: Link { online: answer.is_ok(), error: answer.as_ref().err().cloned().unwrap_or_default(), url: state.monitor.clone() }, channel: state.monitor_channel as u32 + 1, channels, sources: sources(&scan()) }
 }
 
 /// Applies POST /api/x-monitor-out: the addresses, the CHANNEL ring, a SOURCE (routed at once).
-pub fn post(v: &Value) -> Result<MonitorState, String> {
-    let b: MonitorPost = serde_json::from_value(v.clone()).map_err(|e| format!("body: {e}"))?;
-    if let Some(c) = b.channel {
-        if !(1..=4).contains(&c) {
+pub fn post(value: &Value) -> Result<MonitorState, String> {
+    let body: MonitorPost = serde_json::from_value(value.clone()).map_err(|error| format!("body: {error}"))?;
+    if let Some(channel) = body.channel {
+        if !(1..=4).contains(&channel) {
             return Err("channel: 1 … 4".into());
         }
     }
-    for u in [&b.url, &b.nmos].into_iter().flatten() {
-        if !u.starts_with("http") {
+    for address in [&body.url, &body.nmos].into_iter().flatten() {
+        if !address.starts_with("http") {
             return Err("url: http://host:port".into());
         }
     }
-    let src = match b.source.as_deref() {
+    let source = match body.source.as_deref() {
         Some("") => {
-            let l = b.leg.as_deref().ok_or("source \"\" takes a leg: video or audio")?;
-            if l != "video" && l != "audio" {
+            let leg_name = body.leg.as_deref().ok_or("source \"\" takes a leg: video or audio")?;
+            if leg_name != "video" && leg_name != "audio" {
                 return Err("leg: video or audio".into());
             }
             Some(None)
         }
-        Some(f) => Some(Some(sources(&scan()).into_iter().find(|s| s.flow == f).ok_or_else(|| format!("{f}: not an MXL video or audio flow on this machine"))?)),
+        Some(flow_id) => Some(Some(sources(&scan()).into_iter().find(|source| source.flow == flow_id).ok_or_else(|| format!("{flow_id}: not an MXL video or audio flow on this machine"))?)),
         None => None,
     };
     {
-        let mut s = lock();
-        if let Some(u) = &b.url {
-            s.monitor = u.trim_end_matches('/').into();
+        let mut state = lock();
+        if let Some(address) = &body.url {
+            state.monitor = address.trim_end_matches('/').into();
         }
-        if let Some(u) = &b.nmos {
-            s.monitor_nmos = u.trim_end_matches('/').into();
+        if let Some(address) = &body.nmos {
+            state.monitor_nmos = address.trim_end_matches('/').into();
         }
-        if let Some(c) = b.channel {
-            s.mon_channel = c as usize - 1;
+        if let Some(channel) = body.channel {
+            state.monitor_channel = channel as usize - 1;
         }
     }
     state::stale();
-    if let Some(src) = src {
-        let st = status();
-        let n = lock().mon_channel;
-        let ch = st.channels.get(n).ok_or_else(|| format!("the monitor has no channel {}", n + 1))?;
-        let kind = src.as_ref().map_or_else(|| b.leg.clone().unwrap_or_default(), |s| s.kind.clone());
-        let rid = if kind == "video" { &ch.video.receiver } else { &ch.audio.receiver };
-        if rid.is_empty() {
-            return Err(format!("channel {}: no {kind} receiver found", n + 1));
+    if let Some(source) = source {
+        let current = status();
+        let place = lock().monitor_channel;
+        let channel = current.channels.get(place).ok_or_else(|| format!("the monitor has no channel {}", place + 1))?;
+        let kind = source.as_ref().map_or_else(|| body.leg.clone().unwrap_or_default(), |source| source.kind.clone());
+        let receiver_id = if kind == "video" { &channel.video.receiver } else { &channel.audio.receiver };
+        if receiver_id.is_empty() {
+            return Err(format!("channel {}: no {kind} receiver found", place + 1));
         }
-        cmd::mon_route(rid, src.as_ref().map(|s| (s.domain.as_str(), s.flow.as_str())))?;
-        wbs_log::info("x-monitor-out", &format!("CH {} {kind}: {}", n + 1, src.as_ref().map_or("OFF", |s| s.label.as_str())));
+        commands::monitor_route(receiver_id, source.as_ref().map(|source| (source.domain.as_str(), source.flow.as_str())))?;
+        wbs_log::info("x-monitor-out", &format!("CH {} {kind}: {}", place + 1, source.as_ref().map_or("OFF", |source| source.label.as_str())));
     }
     state::save();
     Ok(status())
@@ -181,21 +181,21 @@ pub fn post(v: &Value) -> Result<MonitorState, String> {
 /// Gives the parameters of the X756: the CHANNEL ring, each channel's video / audio flow (text: a flow id), the lamps.
 pub fn params() -> Vec<wbs_plugin::params::Param> {
     use wbs_plugin::params::Param;
-    let m = "x-monitor-out";
-    let r = "/api/x-monitor-out";
-    let mut v = vec![
-        Param::boolean(m, "x-monitor-out/online", "X756 MONITOR OUT · LINK").read(r, "/link/online"),
-        Param::number(m, "x-monitor-out/channel", "X756 MONITOR OUT · CHANNEL", 1.0, 4.0, "", 1.0).read(r, "/channel").write(r, r#"{"channel": $v}"#),
+    let module = "x-monitor-out";
+    let route = "/api/x-monitor-out";
+    let mut parameters = vec![
+        Param::boolean(module, "x-monitor-out/online", "X756 MONITOR OUT · LINK").read(route, "/link/online"),
+        Param::number(module, "x-monitor-out/channel", "X756 MONITOR OUT · CHANNEL", 1.0, 4.0, "", 1.0).read(route, "/channel").write(route, r#"{"channel": $v}"#),
     ];
-    for n in 1..=4 {
+    for number in 1..=4 {
         for kind in ["video", "audio"] {
-            v.push(
-                Param::text(m, format!("x-monitor-out/{n}/{kind}"), format!("X756 MONITOR OUT · CH {n} {}", kind.to_uppercase()))
-                    .read(r, format!("/channels/{}/{kind}/flow", n - 1))
-                    .write(r, format!(r#"{{"channel": {n}, "source": $v, "leg": "{kind}"}}"#)),
+            parameters.push(
+                Param::text(module, format!("x-monitor-out/{number}/{kind}"), format!("X756 MONITOR OUT · CH {number} {}", kind.to_uppercase()))
+                    .read(route, format!("/channels/{}/{kind}/flow", number - 1))
+                    .write(route, format!(r#"{{"channel": {number}, "source": $v, "leg": "{kind}"}}"#)),
             );
-            v.push(Param::boolean(m, format!("x-monitor-out/{n}/{kind}_live"), format!("X756 MONITOR OUT · CH {n} {} LIVE", kind.to_uppercase())).read(r, format!("/channels/{}/{kind}/live", n - 1)));
+            parameters.push(Param::boolean(module, format!("x-monitor-out/{number}/{kind}_live"), format!("X756 MONITOR OUT · CH {number} {} LIVE", kind.to_uppercase())).read(route, format!("/channels/{}/{kind}/live", number - 1)));
         }
     }
-    v
+    parameters
 }

@@ -1,9 +1,9 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The HTTP client of a far process: JSON in, JSON out, short timeouts.
+//! The HTTP (HyperText Transfer Protocol) client of a far process: JSON (JavaScript Object Notation) in, JSON out, short timeouts.
 //!
-//! Why: every module of this crate drives a separate process (mxl-srt-gateway, mxl-webrtc-monitor and its NMOS node) over its REST API, never its code
-//! (they are MIT; the image of the SRT gateway is GPL-2.0+ for x264/x265: an HTTP call joins two programs). A
-//! far end that is down must not hold a Tap thread: 400 ms to connect, 2 s for the answer.
+//! Why: every module of this crate drives a separate process (mxl-srt-gateway, mxl-webrtc-monitor and its NMOS (Networked Media Open Specifications) node) over its REST API (Application Programming Interface), never its code
+//! (they are MIT; the image of the SRT (Secure Reliable Transport) gateway is GPL-2.0+ for x264/x265: an HTTP call joins two programs). A
+//! far end that is down must not hold a Tap thread: 400 milliseconds to connect, 2 s for the answer.
 
 use serde_json::Value;
 use std::time::Duration;
@@ -32,46 +32,46 @@ impl Far {
     /// Why: the face shows the far end's own error text on its dot screen.
     pub fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, String> {
         let url = format!("{}{}", self.base, path);
-        let rq = self.agent.request(method, &url).set("Accept", "application/json");
-        let r = match body {
-            Some(b) => rq.set("Content-Type", "application/json").send_string(&b.to_string()),
-            None => rq.call(),
+        let request = self.agent.request(method, &url).set("Accept", "application/json");
+        let answer = match body {
+            Some(sent_body) => request.set("Content-Type", "application/json").send_string(&sent_body.to_string()),
+            None => request.call(),
         };
-        match r {
-            Ok(resp) => {
-                let t = resp.into_string().map_err(|e| format!("{method} {path}: {e}"))?;
-                if t.trim().is_empty() {
+        match answer {
+            Ok(response) => {
+                let text = response.into_string().map_err(|error| format!("{method} {path}: {error}"))?;
+                if text.trim().is_empty() {
                     return Ok(Value::Null);
                 }
-                serde_json::from_str(&t).map_err(|e| format!("{method} {path}: not JSON ({e})"))
+                serde_json::from_str(&text).map_err(|error| format!("{method} {path}: not JSON ({error})"))
             }
-            Err(ureq::Error::Status(code, resp)) => {
-                let t = resp.into_string().unwrap_or_default();
-                let msg = serde_json::from_str::<Value>(&t).ok().and_then(|v| v["error"].as_str().map(String::from)).unwrap_or(t);
-                Err(format!("{method} {path}: {code} {}", msg.trim()))
+            Err(ureq::Error::Status(code, response)) => {
+                let text = response.into_string().unwrap_or_default();
+                let message = serde_json::from_str::<Value>(&text).ok().and_then(|parsed| parsed["error"].as_str().map(String::from)).unwrap_or(text);
+                Err(format!("{method} {path}: {code} {}", message.trim()))
             }
-            Err(e) => Err(format!("{} not reachable: {e}", self.base)),
+            Err(error) => Err(format!("{} not reachable: {error}", self.base)),
         }
     }
 }
 
 /// Gives the first value of `v` at one of the JSON `pointers` that is not null. Why: the far end's status names a
 /// value in one place or another between its releases; the modules read the first one there.
-pub fn first<'a>(v: &'a Value, pointers: &[&str]) -> Option<&'a Value> {
-    pointers.iter().filter_map(|p| v.pointer(p)).find(|x| !x.is_null())
+pub fn first<'a>(document: &'a Value, pointers: &[&str]) -> Option<&'a Value> {
+    pointers.iter().filter_map(|pointer| document.pointer(pointer)).find(|value| !value.is_null())
 }
 
 /// Gives a list from `v`: `v` itself when it is an array, else the array at `key`. Why: `GET /channels` may answer
 /// `[…]` or `{"channels": […]}`.
-pub fn list<'a>(v: &'a Value, key: &str) -> &'a [Value] {
-    v.as_array().or_else(|| v[key].as_array()).map(|a| a.as_slice()).unwrap_or(&[])
+pub fn list<'a>(document: &'a Value, key: &str) -> &'a [Value] {
+    document.as_array().or_else(|| document[key].as_array()).map(|array| array.as_slice()).unwrap_or(&[])
 }
 
 /// Gives an id as text (a number or a string). Why: channel and receiver ids go into paths.
-pub fn id_text(v: &Value) -> Option<String> {
-    match v {
-        Value::String(s) if !s.is_empty() => Some(s.clone()),
-        Value::Number(n) => Some(n.to_string()),
+pub fn id_text(value: &Value) -> Option<String> {
+    match value {
+        Value::String(text) if !text.is_empty() => Some(text.clone()),
+        Value::Number(number) => Some(number.to_string()),
         _ => None,
     }
 }
@@ -87,23 +87,23 @@ pub mod mock {
     /// What the mock was sent: (method, path, body).
     pub type Seen = Arc<Mutex<Vec<(String, String, Value)>>>;
 
-    /// Starts a server whose answer to (method, path) is `answer`. Gives its base URL and the log of requests.
+    /// Starts a server whose answer to (method, path) is `answer`. Gives its base URL (Uniform Resource Locator) and the log of requests.
     pub fn serve(answer: impl Fn(&str, &str, &Value) -> (u16, Value) + Send + 'static) -> (String, Seen) {
         let server = tiny_http::Server::http("127.0.0.1:0").expect("a free port");
         let base = format!("http://{}", server.server_addr().to_ip().expect("ip"));
         let seen: Seen = Arc::new(Mutex::new(Vec::new()));
         let log = seen.clone();
         std::thread::spawn(move || {
-            for mut rq in server.incoming_requests() {
+            for mut request in server.incoming_requests() {
                 let mut text = String::new();
-                let _ = rq.as_reader().read_to_string(&mut text);
+                let _ = request.as_reader().read_to_string(&mut text);
                 let body: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
-                let method = rq.method().as_str().to_string();
-                let path = rq.url().to_string();
-                let (code, out) = answer(&method, &path, &body);
+                let method = request.method().as_str().to_string();
+                let path = request.url().to_string();
+                let (code, reply_body) = answer(&method, &path, &body);
                 log.lock().unwrap().push((method, path, body));
-                let resp = tiny_http::Response::from_string(out.to_string()).with_status_code(code);
-                let _ = rq.respond(resp);
+                let response = tiny_http::Response::from_string(reply_body.to_string()).with_status_code(code);
+                let _ = request.respond(response);
             }
         });
         (base, seen)

@@ -110,7 +110,7 @@
       }
     },
     "Source": {
-      "description": "One MXL flow the SOURCE ring offers.",
+      "description": "One MXL (Media eXchange Layer) flow the SOURCE ring offers.",
       "type": "object",
       "required": [
         "domain",

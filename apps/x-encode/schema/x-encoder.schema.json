@@ -67,7 +67,7 @@
       "format": "double"
     },
     "drm": {
-      "description": "SRT encryption is on (DRM key).",
+      "description": "SRT encryption is on (DRM (Digital Rights Management) key).",
       "type": "boolean"
     },
     "egress_mbps": {
@@ -99,7 +99,7 @@
       }
     },
     "Dest": {
-      "description": "One egress channel of the SRT gateway: a DESTINATION.",
+      "description": "One egress channel of the SRT (Secure Reliable Transport) gateway: a DESTINATION.",
       "type": "object",
       "required": [
         "id",

@@ -1,7 +1,7 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The typed GET replies and POST bodies of the three ENCODE plugins (XTM.WBSps.ca#22).
+//! The typed GET replies and POST bodies of the three ENCODE plugins (XTM (Ward-Beck XTM console).WBSps.ca#22).
 //!
-//! Why: the faces (XTM MXL-Video/ENCODE/web) read these replies. The structs give the JSON Schemas in schema/ (test
+//! Why: the faces (XTM MXL-Video/ENCODE/web) read these replies. The structs give the JSON (JavaScript Object Notation) Schemas in schema/ (test
 //! `schemas_are_current`), from which the XTM's tools/gen-types.mjs makes the TypeScript. Every reply key is always
 //! sent. No reply carries a passphrase or a password.
 
@@ -17,9 +17,10 @@ pub struct Link {
     pub url: String,
 }
 
-/// One egress channel of the SRT gateway: a DESTINATION.
+/// One egress channel of the SRT (Secure Reliable Transport) gateway: a DESTINATION.
 #[derive(Serialize, JsonSchema, Debug, Clone, Default, PartialEq)]
-pub struct Dest {
+#[schemars(rename = "Dest")]
+pub struct Destination {
     pub id: String,
     pub label: String,
     /// The SRT address it calls now ("host:port"; "" for a listener).
@@ -30,9 +31,11 @@ pub struct Dest {
 #[derive(Serialize, JsonSchema, Debug, Clone, Default, PartialEq)]
 pub struct EncoderState {
     pub link: Link,
-    pub dests: Vec<Dest>,
+    #[serde(rename = "dests")]
+    pub destinations: Vec<Destination>,
     /// The DESTINATION ring's place.
-    pub dest: u32,
+    #[serde(rename = "dest")]
+    pub destination: u32,
     /// The driven channel's state: "idle", "connecting", "waiting", "connected" … ("" unknown).
     pub state: String,
     /// The channel is enabled (ON AIR key).
@@ -47,16 +50,19 @@ pub struct EncoderState {
     /// AUTO failover is on.
     pub auto: bool,
     /// Seconds PRIMARY may be down before AUTO moves to SECONDARY.
-    pub failover_s: f64,
-    /// SRT encryption is on (DRM key).
+    #[serde(rename = "failover_s")]
+    pub failover_seconds: f64,
+    /// SRT encryption is on (DRM (Digital Rights Management) key).
     pub drm: bool,
     /// The egress rate, Mbit/s (-1 unknown).
-    pub egress_mbps: f64,
+    #[serde(rename = "egress_mbps")]
+    pub egress_megabits_per_second: f64,
 }
 
 /// One leg (video or audio) of a monitor channel.
 #[derive(Serialize, JsonSchema, Debug, Clone, Default, PartialEq)]
-pub struct MonLeg {
+#[schemars(rename = "MonLeg")]
+pub struct MonitorLeg {
     /// The IS-05 receiver ("" not found).
     pub receiver: String,
     /// "not_routed", "waiting", "no_signal", "running", "unsupported" ("" unknown).
@@ -69,15 +75,17 @@ pub struct MonLeg {
 
 /// One channel of the WebRTC monitor.
 #[derive(Serialize, JsonSchema, Debug, Clone, Default, PartialEq)]
-pub struct MonChan {
+#[schemars(rename = "MonChan")]
+pub struct MonitorChannel {
     /// 1-based.
-    pub n: u32,
+    #[serde(rename = "n")]
+    pub number: u32,
     pub label: String,
-    pub video: MonLeg,
-    pub audio: MonLeg,
+    pub video: MonitorLeg,
+    pub audio: MonitorLeg,
 }
 
-/// One MXL flow the SOURCE ring offers.
+/// One MXL (Media eXchange Layer) flow the SOURCE ring offers.
 #[derive(Serialize, JsonSchema, Debug, Clone, Default, PartialEq)]
 pub struct Source {
     pub flow: String,
@@ -93,11 +101,11 @@ pub struct MonitorState {
     pub link: Link,
     /// The CHANNEL ring's place: the channel 1 … 4 the SOURCE ring routes to.
     pub channel: u32,
-    pub channels: Vec<MonChan>,
+    pub channels: Vec<MonitorChannel>,
     pub sources: Vec<Source>,
 }
 
-/// One OBS scene.
+/// One OBS (Open Broadcaster Software) scene.
 #[derive(Serialize, JsonSchema, Debug, Clone, Default, PartialEq)]
 pub struct Scene {
     pub name: String,
@@ -107,7 +115,7 @@ pub struct Scene {
 #[derive(Serialize, JsonSchema, Debug, Clone, Default, PartialEq)]
 pub struct RecordState {
     pub link: Link,
-    /// OBS records (REC lamp).
+    /// OBS records (`REC` lamp).
     pub recording: bool,
     pub paused: bool,
     /// The record time, "HH:MM:SS" ("" when not recording).
@@ -124,7 +132,8 @@ pub struct EncoderPost {
     /// The gateway's address.
     pub url: Option<String>,
     /// The DESTINATION ring's place.
-    pub dest: Option<u32>,
+    #[serde(rename = "dest")]
+    pub destination: Option<u32>,
     /// The PRIMARY leg's SRT address ("host:port") of the driven channel.
     pub primary: Option<String>,
     /// The SECONDARY leg's.
@@ -133,7 +142,8 @@ pub struct EncoderPost {
     pub leg: Option<String>,
     /// AUTO failover.
     pub auto: Option<bool>,
-    pub failover_s: Option<f64>,
+    #[serde(rename = "failover_s")]
+    pub failover_seconds: Option<f64>,
     /// DRM: SRT AES-256 with the Tap's passphrase (true) or clear (false).
     pub drm: Option<bool>,
     /// The passphrase the DRM key uses (10 … 79 characters). Kept in the Tap; never answered.
@@ -148,7 +158,7 @@ pub struct EncoderPost {
 pub struct MonitorPost {
     /// The monitor's address.
     pub url: Option<String>,
-    /// Its NMOS Node API address.
+    /// Its NMOS (Networked Media Open Specifications) Node API (Application Programming Interface) address.
     pub nmos: Option<String>,
     /// The CHANNEL ring's place (1 … 4).
     pub channel: Option<u32>,
