@@ -80,10 +80,10 @@ impl Default for Configuration {
     /// The ports of the install's Compose file (INTEGRATION.md).
     fn default() -> Configuration {
         Configuration {
-            st2110: "http://127.0.0.1:8140".into(),
-            st2110_node: "http://127.0.0.1:8141".into(),
+            st2110: "http://127.0.0.1:8220".into(),
+            st2110_node: "http://127.0.0.1:8221".into(),
             srt: "http://127.0.0.1:8120".into(),
-            sdi: "http://127.0.0.1:8150".into(),
+            sdi: "http://127.0.0.1:8230".into(),
             intercom: "http://127.0.0.1:8210".into(),
             st_source: vec![Default::default(); lists::ST2110],
             srt_source: vec![Default::default(); lists::SRT],
