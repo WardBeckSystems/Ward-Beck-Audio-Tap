@@ -481,7 +481,8 @@ answers with an inert default, so any application can be left out of a build.
 | `apps/ipmxl` | `/api/ipmxl` | **ipMXL-67-30-gst**, the GStreamer streamer (IPMX · MXL · AES67 · ST 2110-30 · gst): the twin transmitters' and the `gst` receivers' pipelines. Optional: without GStreamer it says how to install it ([docs/ipMXL-67-30-gst.md](docs/ipMXL-67-30-gst.md)) |
 | `apps/hardware` | `/api/hw` | HW 1 / HW 2 and hardware inputs to the sound cards |
 | `modules/Monitor.WBSps.ca/rust/headphones` | `/api/headphones` | headphones on Cue/HP and every hardware output's M475A monitor (soft start, limiter, ceiling) |
-| `apps/inserts` | `/api/inserts` | the module DSPs (M404, M462 / A / B, M464, M466, M467) as inserts in the receivers' path |
+| `apps/inserts` | `/api/inserts` | the module DSPs (M404, M462 / A / B, M464, M466, M467) as inserts in the receivers' path; each control of an insert in a chain is a parameter `inserts/<slot>/<module>/<setting>` |
+| `apps/console1` | none | NOT YET CONNECTED: the MIDI (Musical Instrument Digital Interface) control change map and feedback of the Softube Console 1 and Console 1 Fader (Mark I and II), a library with no port and not checked against a unit (XTM#258) |
 | `apps/racks` | `/api/racks`, `/api/racks/flows` | the FILTERS / COMPRESSOR buckets: each module an MXL reader → DSP → MXL writer |
 | `modules/P160.WBSps.ca/rust` | `/api/pods` | the P160 bucket: POD16 stereo audio faders and the fader side module |
 | `modules/PreMix.WBSps.ca/rust` | `/api/premix` | the PRE-MIXERS bucket: two M457 4 × 2 pre-mixers (SENSITIVITY, MIXER LEVEL, A / B onto two summing buses) and the M457A master (MIX or EXTERNAL, MASTER LEVEL); six N-channel flows wbs-premix-… |

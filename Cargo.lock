@@ -4707,6 +4707,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "wbs-console1"
+version = "26.12.22"
+
+[[package]]
 name = "wbs-crossover"
 version = "26.12.13"
 dependencies = [

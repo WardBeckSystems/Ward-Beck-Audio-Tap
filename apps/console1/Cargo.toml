@@ -1,0 +1,9 @@
+[package]
+name = "wbs-console1"
+description = "Softube Console 1 and Console 1 Fader (Mk I / II) as a control surface: the MIDI Control Change map and its feedback"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
