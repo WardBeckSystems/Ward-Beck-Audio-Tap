@@ -23,7 +23,7 @@
 
 use std::net::{ToSocketAddrs, UdpSocket};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The port of Sony's VISCA over IP (Internet Protocol). Why: on this port a command goes in its 8-byte frame.
 pub const VISCA_IP_PORT: u16 = 52381;
@@ -104,26 +104,99 @@ pub fn port_of(address: &str) -> u16 {
     address.rsplit_once(':').and_then(|(_, port_text)| port_text.parse().ok()).unwrap_or(VISCA_IP_PORT)
 }
 
-/// Sends the commands `commands` to the camera at `address` (`host:port`), in order, 20 milliseconds apart. Gives the error, if any.
+/// The time a camera has to answer one command. Why: a camera on the local network answers within a frame or two;
+/// longer and it is not there.
+const ANSWER_WAIT: Duration = Duration::from_millis(400);
+
+/// What the camera said to a command.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Answer {
+    /// taken: y0 4z FF (acknowledge) is followed by y0 5z FF (completion)
+    Acknowledged,
+    Completed,
+    /// refused: y0 6z ee FF, with the error code ee
+    Refused(u8),
+}
+
+/// Reads one VISCA answer (no frame header). Why: acknowledge, completion and error differ in the second byte.
+pub fn answer(message: &[u8]) -> Option<Answer> {
+    if message.len() < 3 || message[0] & 0x80 == 0 || message.last() != Some(&0xFF) {
+        return None;
+    }
+    match message[1] & 0xF0 {
+        0x40 => Some(Answer::Acknowledged),
+        0x50 => Some(Answer::Completed),
+        0x60 => Some(Answer::Refused(message[2])),
+        _ => None,
+    }
+}
+
+/// Gives the words of an error code. Why: the face shows why the camera did not take a value.
+pub fn refusal(code: u8) -> &'static str {
+    match code {
+        0x01 => "MESSAGE LENGTH ERROR",
+        0x02 => "SYNTAX ERROR",
+        0x03 => "COMMAND BUFFER FULL",
+        0x04 => "COMMAND CANCELLED",
+        0x05 => "NO SOCKET",
+        0x41 => "NOT EXECUTABLE NOW",
+        _ => "REFUSED",
+    }
+}
+
+/// Waits for the camera to complete or refuse the command of frame `sequence` (None: bare VISCA, no frame).
+/// Gives None when nothing came; an acknowledge with no completion counts as taken.
+fn hear(socket: &UdpSocket, sequence: Option<u32>) -> Option<Answer> {
+    let until = Instant::now() + ANSWER_WAIT;
+    let mut heard = None;
+    let mut buffer = [0u8; 64];
+    loop {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() || socket.set_read_timeout(Some(left)).is_err() {
+            return heard;
+        }
+        let Ok(length) = socket.recv(&mut buffer) else { return heard };
+        let message = match sequence {
+            Some(sent) if length > 8 && buffer[4..8] == sent.to_be_bytes() => &buffer[8..length],
+            Some(_) => continue,
+            None => &buffer[..length],
+        };
+        match answer(message) {
+            Some(Answer::Acknowledged) => heard = Some(Answer::Acknowledged),
+            Some(other) => return Some(other),
+            None => {}
+        }
+    }
+}
+
+/// Sends the commands `commands` to the camera at `address` (`host:port`), in order, each after the answer to the one
+/// before. Gives the first error: a refusal, or no answer (then the rest is not sent).
 ///
-/// Why: UDP and no wait for the answer: a camera that is not there must not hold the face. The camera's answers
-/// (ACKNOWLEDGE / completion) are not read; a wrong address shows only as a camera that does not change.
+/// Why: the CCU's worker thread calls it, never the face; the error shows as the camera's `fault`.
 pub fn send(address: &str, commands: &[Vec<u8>]) -> Result<(), String> {
     if commands.is_empty() {
         return Ok(());
     }
     let target = if address.contains(':') { address.to_string() } else { format!("{address}:{VISCA_IP_PORT}") };
-    let destination = target.to_socket_addrs().map_err(|error| format!("VISCA {target}: {error}"))?.next().ok_or(format!("VISCA {target}: no address"))?;
-    let socket = UdpSocket::bind(if destination.is_ipv6() { "[::]:0" } else { "0.0.0.0:0" }).map_err(|error| error.to_string())?;
+    let failed = |error: &dyn std::fmt::Display| format!("VISCA {target}: {error}");
+    let destination = target.to_socket_addrs().map_err(|error| failed(&error))?.next().ok_or(failed(&"no address"))?;
+    let socket = UdpSocket::bind(if destination.is_ipv6() { "[::]:0" } else { "0.0.0.0:0" }).map_err(|error| failed(&error))?;
+    socket.connect(destination).map_err(|error| failed(&error))?;
     let framed = destination.port() == VISCA_IP_PORT;
-    for (index, command) in commands.iter().enumerate() {
-        if index > 0 {
-            std::thread::sleep(Duration::from_millis(20));
+    let mut first_refusal = None;
+    for command in commands {
+        let sequence = framed.then(|| SEQUENCE.fetch_add(1, Ordering::Relaxed));
+        let bytes = sequence.map_or_else(|| command.clone(), |number| frame(command, number));
+        socket.send(&bytes).map_err(|error| failed(&error))?;
+        match hear(&socket, sequence) {
+            Some(Answer::Refused(code)) => {
+                first_refusal.get_or_insert(failed(&refusal(code)));
+            }
+            Some(_) => {}
+            None => return Err(failed(&"NO ANSWER")),
         }
-        let bytes = if framed { frame(command, SEQUENCE.fetch_add(1, Ordering::Relaxed)) } else { command.clone() };
-        socket.send_to(&bytes, destination).map_err(|error| format!("VISCA {target}: {error}"))?;
     }
-    Ok(())
+    first_refusal.map_or(Ok(()), Err)
 }
 
 #[cfg(test)]
@@ -157,16 +230,39 @@ mod tests {
         assert_eq!(&framed[8..], &exposure_manual()[..]);
     }
 
-    /// A command reaches a listener on the loopback: bare on a port that is not 52381.
+    /// Starts a camera on the loopback that answers each command with `replies`. Gives its address and what it got.
+    fn camera(replies: Vec<Vec<u8>>) -> (String, std::thread::JoinHandle<Vec<u8>>) {
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        socket.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let address = socket.local_addr().unwrap().to_string();
+        let thread = std::thread::spawn(move || {
+            let mut buffer = [0u8; 64];
+            let (length, from) = socket.recv_from(&mut buffer).unwrap();
+            for reply in replies {
+                socket.send_to(&reply, from).unwrap();
+            }
+            buffer[..length].to_vec()
+        });
+        (address, thread)
+    }
+
+    /// A command reaches a camera on the loopback (bare on a port that is not 52381); acknowledge and completion are taken.
     #[test]
     fn send_reaches_a_loopback_camera() {
-        let camera = UdpSocket::bind("127.0.0.1:0").unwrap();
-        camera.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
-        let address = camera.local_addr().unwrap().to_string();
+        let (address, thread) = camera(vec![vec![0x90, 0x41, 0xFF], vec![0x90, 0x51, 0xFF]]);
         send(&address, &[iris(50.0)]).unwrap();
-        let mut buffer = [0u8; 64];
-        let length = camera.recv(&mut buffer).unwrap();
-        assert_eq!(&buffer[..length], &iris(50.0)[..]);
+        assert_eq!(thread.join().unwrap(), iris(50.0));
         assert_eq!(port_of("10.0.0.2"), VISCA_IP_PORT);
+    }
+
+    /// An error answer and no answer are both told.
+    #[test]
+    fn a_refusal_and_silence_are_errors() {
+        let (address, thread) = camera(vec![vec![0x90, 0x61, 0x41, 0xFF]]);
+        assert!(send(&address, &[iris(50.0)]).unwrap_err().ends_with("NOT EXECUTABLE NOW"));
+        thread.join().unwrap();
+        let (address, thread) = camera(Vec::new());
+        assert!(send(&address, &[iris(50.0)]).unwrap_err().ends_with("NO ANSWER"));
+        thread.join().unwrap();
     }
 }
