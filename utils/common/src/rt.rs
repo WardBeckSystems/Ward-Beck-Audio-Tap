@@ -245,10 +245,16 @@ mod tests {
         }
     }
 
+    /// Held by each test that reads or moves `RLIMIT_RTTIME`. Why: the limit is one per process, and the SIGXCPU test
+    /// raises the soft limit for a moment.
+    #[cfg(target_os = "linux")]
+    static LIMIT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     /// The limit is set once and never above 500 milliseconds hard.
     #[cfg(target_os = "linux")]
     #[test]
     fn the_runaway_limit_is_set() {
+        let _limit = LIMIT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         std::thread::spawn(|| {
             let _ = imp::promote(PRIO, false);
         })
@@ -319,6 +325,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn sigxcpu_puts_the_soft_limit_back() {
+        let _limit = LIMIT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         std::thread::spawn(|| {
             let _ = imp::promote(PRIO, false);
         })

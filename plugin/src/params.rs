@@ -742,6 +742,8 @@ mod tests {
         let (rev, _) = since(0);
         assert_eq!(apply("/api/rt", &json!({"channels": [{"level_db": -3.0, "on": true}]}), &tap), 1);
         let (_, changed) = since(rev);
+        // the registry is one per process, and the other tests change their own parameters at the same time
+        let changed: Vec<Entry> = changed.into_iter().filter(|entry| entry.param.path.starts_with("rt/")).collect();
         assert_eq!(changed.len(), 1);
         assert_eq!(changed[0].param.path, "rt/1/level");
         assert_eq!(value("rt/1/level"), json!(-3.0));
