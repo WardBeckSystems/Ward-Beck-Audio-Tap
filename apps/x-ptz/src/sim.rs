@@ -14,6 +14,7 @@
 //! - It keeps every VISCA message it received, so a test can count them.
 
 use crate::freed;
+use crate::profile::{Profile, STANDARD};
 use crate::visca::{self, from_nibbles};
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -38,8 +39,10 @@ pub struct SimState {
     pub tilt: f64,
     /// VISCA steps 0 … 16384
     pub zoom: f64,
-    /// VISCA steps 0 … 49152
+    /// the focus position in the head's own numbers (profile.rs)
     pub focus: f64,
+    /// which head it answers as
+    pub profile: &'static Profile,
     /// iris position 1 … 17
     pub iris: u16,
     pub autofocus: bool,
@@ -60,6 +63,8 @@ pub struct SimState {
     pub memories: [Option<(f64, f64, f64, f64)>; 16],
     /// every VISCA message received (no IP header)
     pub received: Vec<Vec<u8>>,
+    /// how many of the next commands to refuse with "command buffer full"
+    pub busy_answers: u32,
     /// where to send FreeD D1, and its camera id
     pub freed_to: Option<(SocketAddr, u8)>,
 }
@@ -71,6 +76,7 @@ impl SimState {
             tilt: 0.0,
             zoom: 0.0,
             focus: 24576.0,
+            profile: &STANDARD,
             iris: 9,
             autofocus: true,
             autoiris: true,
@@ -86,6 +92,7 @@ impl SimState {
             memories: [None; 16],
             received: Vec::new(),
             freed_to: None,
+            busy_answers: 0,
         }
     }
 
@@ -94,7 +101,8 @@ impl SimState {
         self.pan = (self.pan + self.pan_v * dt).clamp(-PAN_LIMIT, PAN_LIMIT);
         self.tilt = (self.tilt + self.tilt_v * dt).clamp(-TILT_LIMIT, TILT_LIMIT);
         self.zoom = (self.zoom + self.zoom_v * dt).clamp(0.0, visca::ZOOM_MAX);
-        self.focus = (self.focus + self.focus_v * dt).clamp(0.0, visca::FOCUS_MAX);
+        let (near, far) = (self.profile.focus_near, self.profile.focus_far);
+        self.focus = (self.focus + self.focus_v * dt).clamp(near.min(far) as f64, near.max(far) as f64);
         self.ped_mm = (self.ped_mm + self.ped_v * dt).clamp(300.0, 2200.0);
         self.dolly_mm = (self.dolly_mm + self.dolly_v * dt).clamp(-10000.0, 10000.0);
     }
@@ -109,9 +117,10 @@ impl SimState {
                 self.pan_v = match x { 0x02 => p, 0x01 => -p, _ => 0.0 };
                 self.tilt_v = match y { 0x01 => t, 0x02 => -t, _ => 0.0 };
             }
-            [0x81, 0x01, 0x06, 0x02, _, _, rest @ ..] if rest.len() == 9 => {
-                self.pan = visca::units_to_deg(from_nibbles(&rest[0..4]).unwrap_or(0)).clamp(-PAN_LIMIT, PAN_LIMIT);
-                self.tilt = visca::units_to_deg(from_nibbles(&rest[4..8]).unwrap_or(0)).clamp(-TILT_LIMIT, TILT_LIMIT);
+            [0x81, 0x01, 0x06, 0x02, _, _, rest @ ..] if rest.len() == self.profile.pan_nibbles + self.profile.tilt_nibbles + 1 => {
+                let (pan, tilt) = rest[..rest.len() - 1].split_at(self.profile.pan_nibbles);
+                self.pan = visca::nibbles_to_degrees(pan, self.profile.units_per_degree).clamp(-PAN_LIMIT, PAN_LIMIT);
+                self.tilt = visca::nibbles_to_degrees(tilt, self.profile.units_per_degree).clamp(-TILT_LIMIT, TILT_LIMIT);
                 self.pan_v = 0.0;
                 self.tilt_v = 0.0;
             }
@@ -124,7 +133,9 @@ impl SimState {
             }
             [0x81, 0x01, 0x04, 0x47, n @ .., 0xFF] if n.len() == 4 => self.zoom = from_nibbles(n).unwrap_or(0) as f64,
             [0x81, 0x01, 0x04, 0x08, b, 0xFF] => {
-                self.focus_v = match b & 0xF0 { 0x20 => var(*b) * ZOOM_STEPS_S, 0x30 => -var(*b) * ZOOM_STEPS_S, _ => 0.0 };
+                // toward far, which on the wire is usually toward zero
+                let toward_far = if self.profile.focus_far > self.profile.focus_near { ZOOM_STEPS_S } else { -ZOOM_STEPS_S };
+                self.focus_v = match b & 0xF0 { 0x20 => var(*b) * toward_far, 0x30 => -var(*b) * toward_far, _ => 0.0 };
             }
             [0x81, 0x01, 0x04, 0x48, n @ .., 0xFF] if n.len() == 4 => {
                 self.focus = from_nibbles(n).unwrap_or(0) as f64;
@@ -160,7 +171,12 @@ impl SimState {
     fn inquiry(&self, m: &[u8]) -> Option<Vec<u8>> {
         let n = |v: u16| [((v >> 12) & 0xF) as u8, ((v >> 8) & 0xF) as u8, ((v >> 4) & 0xF) as u8, (v & 0xF) as u8];
         Some(match m {
-            m if m == visca::INQ_PAN_TILT => [n(visca::deg_to_units(self.pan)), n(visca::deg_to_units(self.tilt))].concat(),
+            m if m == visca::INQ_PAN_TILT => [
+                visca::degree_nibbles(self.pan, self.profile.units_per_degree, self.profile.pan_nibbles),
+                visca::degree_nibbles(self.tilt, self.profile.units_per_degree, self.profile.tilt_nibbles),
+            ]
+            .concat(),
+            m if m == visca::INQ_SPEED_STEP && self.profile.asks_speed_step => vec![0x18],
             m if m == visca::INQ_ZOOM => n(self.zoom.round() as u16).to_vec(),
             m if m == visca::INQ_FOCUS => n(self.focus.round() as u16).to_vec(),
             m if m == visca::INQ_FOCUS_MODE => vec![if self.autofocus { 0x02 } else { 0x03 }],
@@ -243,12 +259,16 @@ fn run(sock: UdpSocket, state: Arc<Mutex<SimState>>, stop: Arc<AtomicBool>) {
         match pt {
             visca::PT_CONTROL => send(&[0x01], visca::PT_CONTROL_REPLY),
             visca::PT_COMMAND => {
-                let ok = {
+                let (busy, ok) = {
                     let mut s = lock();
                     s.received.push(m.to_vec());
-                    s.command(m)
+                    let busy = s.busy_answers > 0;
+                    s.busy_answers = s.busy_answers.saturating_sub(1);
+                    (busy, !busy && s.command(m))
                 };
-                if ok {
+                if busy {
+                    send(&[0x90, 0x60, 0x03, 0xFF], visca::PT_REPLY);
+                } else if ok {
                     send(&[0x90, 0x41, 0xFF], visca::PT_REPLY);
                     send(&[0x90, 0x51, 0xFF], visca::PT_REPLY);
                 } else {

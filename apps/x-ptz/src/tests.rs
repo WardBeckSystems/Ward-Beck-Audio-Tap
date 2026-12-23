@@ -328,3 +328,72 @@ fn cameras_past_eight_get_parameters() {
     }
     assert!(wbs_plugin::params::find("ptz/11/pan").is_none());
 }
+
+/// A Sony BRC-X1000 head: five pan nibbles, its own steps a degree, focus running backwards, an iris table.
+#[test]
+fn a_named_model_is_moved_with_its_own_numbers() {
+    let sim = Sim::start("127.0.0.1:0", false).unwrap();
+    sim.state().profile = &crate::profile::BRC_X1000;
+    sim.state().focus = 0x8000 as f64;
+    let engine = Engine::new(None);
+    let add = json!({"add": {"address": sim.addr().to_string(), "model": "sony-brc-x1000"}});
+    api::post(&engine, "/api/ptz", &body(add)).unwrap().unwrap();
+    api::post(&engine, "/api/ptz/1/move", &body(json!({"pan": 120.0, "tilt": -20.0, "focus": 100.0, "iris": 2.0}))).unwrap().unwrap();
+    assert!(until(3000, || (sim.state().pan - 120.0).abs() < 0.1 && (sim.state().tilt + 20.0).abs() < 0.1), "the head turns");
+    assert!(until(3000, || sim.state().focus == 0.0), "focus at far is wire 0000");
+    assert!(until(3000, || sim.state().iris == 0x15), "the widest iris it has");
+    assert!(until(3000, || {
+        engine.watch();
+        let status = api::status(&engine);
+        status["cameras"]["1"]["pan"] == 120.0 && status["cameras"]["1"]["focus"] == 100.0 && status["cameras"]["1"]["iris"] == 2.8
+    }), "read back in degrees");
+    assert!(api::post(&engine, "/api/ptz", &body(json!({"camera": 1, "model": "nonsense"}))).unwrap().is_err());
+}
+
+/// A head whose answers do not fit the camera's model is reported, not turned by wrong numbers.
+#[test]
+fn the_wrong_model_is_said() {
+    let sim = Sim::start("127.0.0.1:0", false).unwrap();
+    sim.state().profile = &crate::profile::ILME_FR7;
+    let engine = Engine::new(None);
+    api::post(&engine, "/api/ptz", &body(json!({"add": {"address": sim.addr().to_string()}}))).unwrap().unwrap();
+    assert!(until(3000, || {
+        engine.watch();
+        api::status(&engine)["cameras"]["1"]["error"].as_str().is_some_and(|error| error.contains("set the camera's model"))
+    }), "the fault names the model");
+}
+
+/// Both command buffers busy (error 03): the command is sent again until the head takes it.
+#[test]
+fn a_busy_head_is_asked_again() {
+    let sim = Sim::start("127.0.0.1:0", false).unwrap();
+    sim.state().busy_answers = 3;
+    let engine = Engine::new(None);
+    api::post(&engine, "/api/ptz", &body(json!({"add": {"address": sim.addr().to_string()}}))).unwrap().unwrap();
+    api::post(&engine, "/api/ptz/1/move", &body(json!({"zoom": 50.0}))).unwrap().unwrap();
+    assert!(until(3000, || (sim.state().zoom - 8192.0).abs() < 1.0), "the zoom arrives");
+    assert!(sim.count(&[0x81, 0x01, 0x04, 0x47]) >= 4);
+}
+
+/// #189: a TSL tally for camera 3 lights it red; preview lights it green; a camera with no TSL address stays dark.
+#[test]
+fn a_tsl_tally_lights_camera_3() {
+    let engine = Engine::new(None);
+    for port in [1, 2, 3] {
+        api::post(&engine, "/api/ptz", &body(json!({"add": {"address": format!("127.0.0.1:{port}"), "protocol": "pelco-d"}}))).unwrap().unwrap();
+    }
+    api::post(&engine, "/api/ptz", &body(json!({"camera": 3, "tsl_address": 7}))).unwrap().unwrap();
+    let reply = api::post(&engine, "/api/ptz", &body(json!({"tsl": "127.0.0.1:0"}))).unwrap().unwrap();
+    let port = reply["tsl_port"].as_u64().unwrap() as u16;
+    let mixer = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let mut message = [b' '; 18];
+    message[0] = 0x87;
+    message[1] = 0x31;
+    mixer.send_to(&message, ("127.0.0.1", port)).unwrap();
+    assert!(until(1000, || api::status(&engine)["cameras"]["3"]["pgm"] == true), "red");
+    assert_eq!(api::status(&engine)["cameras"]["1"]["pgm"], false);
+    message[1] = 0x32;
+    mixer.send_to(&message, ("127.0.0.1", port)).unwrap();
+    assert!(until(1000, || api::status(&engine)["cameras"]["3"]["pvw"] == true), "green");
+    assert_eq!(api::status(&engine)["cameras"]["3"]["pgm"], false);
+}

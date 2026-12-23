@@ -21,6 +21,7 @@
 //! POST /api/ptz/<n>/look_at           {x, y, z}: aim at a placement position over the FLY time
 //! ```
 
+use crate::profile::Profile;
 use crate::driver::Cmd;
 use crate::engine::{self, conf_of, Camera, Engine, Proto, PRESETS};
 use crate::visca;
@@ -38,7 +39,7 @@ fn r1(v: Option<f64>) -> Value {
 fn camera_json(c: &Camera) -> Value {
     let (cf, l) = (c.conf(), c.live());
     json!({
-        "n": cf.number, "id": format!("cam-{}", cf.number), "name": cf.name, "protocol": cf.proto.name(), "address": cf.address,
+        "n": cf.number, "id": format!("cam-{}", cf.number), "name": cf.name, "protocol": cf.proto.name(), "model": cf.profile.name, "tsl_address": cf.tsl_address, "address": cf.address,
         "flow_id": cf.flow_id, "freed_id": cf.freed_id,
         "place": {"x": cf.place.across, "y": cf.place.along, "z": cf.place.height, "heading": cf.place.heading},
         "online": l.online, "error": l.error,
@@ -64,9 +65,11 @@ pub fn status(e: &Engine) -> Value {
     let path = e.path_state().map(|(n, at)| json!({"camera": n, "at": at.map(|k| k + 1)}));
     json!({
         "selected": e.selected(), "fly_s": (e.fly_seconds() * 10.0).round() / 10.0, "path": path,
-        "path_on": path.is_some(), "freed_port": e.freed_port(),
+        "path_on": path.is_some(), "freed_port": e.freed_port(), "tsl_port": e.tsl_port(),
         "event": e.events().first().map(|(_, m)| m.clone()),
         "cameras": cams,
+        // the camera models a VISCA (Video System Control Architecture) head can be given (profile.rs)
+        "models": crate::profile::ALL.map(|profile| profile.name),
     })
 }
 
@@ -106,6 +109,11 @@ fn truthy(v: &Value) -> bool {
     }
 }
 
+/// Reads a camera model's name. Why: an unknown one must be refused, not silently taken as `standard`.
+fn model_of(name: &str) -> Result<&'static Profile, String> {
+    Profile::parse(name).ok_or(format!("model is one of {}, not {name}", crate::profile::ALL.map(|profile| profile.name).join(", ")))
+}
+
 /// POST /api/ptz.
 pub fn post_bucket(e: &Engine, d: &Map<String, Value>) -> Result<Value, String> {
     if let Some(n) = num(d, "select") {
@@ -128,6 +136,9 @@ pub fn post_bucket(e: &Engine, d: &Map<String, Value>) -> Result<Value, String> 
         if a["protocol"].as_str().is_some_and(|p| Proto::parse(p).is_none()) {
             return Err(format!("protocol is visca or pelco-d, not {}", a["protocol"]));
         }
+        if let Some(model) = a["model"].as_str() {
+            model_of(model)?;
+        }
         let n = e.add(c, [None; PRESETS], 1.0);
         e.save();
         e.event(format!("CAM {n} ADDED"));
@@ -144,7 +155,11 @@ pub fn post_bucket(e: &Engine, d: &Map<String, Value>) -> Result<Value, String> 
             Some(p) => Some(Proto::parse(p).ok_or(format!("protocol is visca or pelco-d, not {p}"))?),
             None => None,
         };
+        let profile = d.get("model").and_then(|v| v.as_str()).map(model_of).transpose()?;
         e.configure(n, |c| {
+            if let Some(profile) = profile {
+                c.profile = profile;
+            }
             if let Some(s) = d.get("name").and_then(|v| v.as_str()) {
                 c.name = s.trim().to_uppercase();
             }
@@ -162,6 +177,9 @@ pub fn post_bucket(e: &Engine, d: &Map<String, Value>) -> Result<Value, String> 
             }
             if let Some(v) = d.get("freed_id") {
                 c.freed_id = v.as_u64().map(|v| v.min(255) as u8);
+            }
+            if let Some(address) = d.get("tsl_address") {
+                c.tsl_address = address.as_u64().map(|address| address.min(65534) as u16);
             }
             if let Some(p) = d.get("place").filter(|p| p.is_object()) {
                 c.place.across = p["x"].as_f64().unwrap_or(c.place.across);
@@ -195,6 +213,10 @@ pub fn post_bucket(e: &Engine, d: &Map<String, Value>) -> Result<Value, String> 
     }
     if let Some(b) = d.get("freed").and_then(|v| v.as_str()) {
         extra.insert("freed_port".into(), json!(e.start_freed(b)?));
+    }
+    if let Some(bind) = d.get("tsl").and_then(|v| v.as_str()) {
+        extra.insert("tsl_port".into(), json!(e.start_tsl(bind)?));
+        e.save();
     }
     let mut v = status(e);
     if let Value::Object(o) = &mut v {

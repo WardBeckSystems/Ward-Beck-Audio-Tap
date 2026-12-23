@@ -5,6 +5,37 @@ PTZ (MXL VIDEO): robotic cameras moved, framed and recalled over VISCA over IP, 
 The crate `wbs-ptz` is a plugin of the Ward-Beck Audio Tap (MXL VIDEO). Its face is in the XTM; its engine, routes and
 parameters are here (`src/plugin.rs` declares the parameters).
 
+## Camera models
+
+VISCA (Video System Control Architecture) fixes the command bytes, not the numbers: how many digits a position has, how
+many steps make a degree, which way the focus numbers run, which iris positions exist. Give each VISCA camera its model:
+`POST /api/ptz {"add": {"address": "10.0.0.20", "model": "sony-brc-x1000"}}`, or
+`POST /api/ptz {"camera": 1, "model": "sony-brc-x400"}`.
+
+| `model` | Positions (pan + tilt nibbles) | Steps a degree | Focus, near … far | Iris |
+|---|---|---|---|---|
+| `standard` (when none is given) | 4 + 4 | 14.4 | C000 … 1000 | f/1.8 … f/15.8 in 17 even steps |
+| `sony-brc-x400` | 4 + 4 | 51.2 | F000 … 1000 | F2.0 … F11 |
+| `sony-brc-x1000` (also H800, H780) | 5 + 4 | 235.9 | F000 … 0000 | F2.8 … F11 |
+| `sony-ilme-fr7` | 5 + 5 | 235.9 | FFFF … 0000 | no iris position command |
+
+The three named models are taken from the maker's published VISCA command lists. `standard` is not taken from one list:
+check it against the head before trusting positions. A head whose position answer does not fit its model is reported
+(`CAM n OFFLINE: … set the camera's model`) and is not steered by the read-back.
+
+## Tally in
+
+Beside the TALLY bucket's `POST /api/ptz {"tally": …}`, the engine reads TSL (Television Systems Limited) UMD (Under
+Monitor Display) v3.1 and v5.0 over UDP (User Datagram Protocol), for a vision mixer that is not the console's. Nothing
+listens until asked: `POST /api/ptz {"tsl": "0.0.0.0:8901"}` (kept over a restart), then give each camera its display
+address: `POST /api/ptz {"camera": 3, "tsl_address": 3}`. v3.1 tally 1 (or a red or amber v5.0 tally) is programme,
+tally 2 (green) preview.
+
+## Other control protocols
+
+Not driven: ONVIF (Open Network Video Interface Forum) PTZ, NDI (Network Device Interface) PTZ and Panasonic's AW
+HTTP commands.
+
 <!-- made:protocols (cargo test -p wbs-x-control-protocols, WBS_WRITE_README=1 writes it) -->
 ## Control by a protocol
 

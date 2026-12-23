@@ -14,6 +14,8 @@
 
 use crate::driver::{Cmd, Driver, PelcoD, Readback, Vel, ViscaIp};
 use crate::freed;
+use crate::tsl_in;
+use crate::profile::{Profile, STANDARD};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::net::UdpSocket;
@@ -89,6 +91,8 @@ pub struct Conf {
     pub number: u32,
     pub name: String,
     pub proto: Proto,
+    /// the VISCA (Video System Control Architecture) head's numbers (profile.rs); Pelco-D does not use it
+    pub profile: &'static Profile,
     /// "10.0.0.20", "10.0.0.20:52381", "10.0.0.30:4001" (Pelco over TCP (Transmission Control Protocol)) or
     /// "/dev/ttyUSB0"
     pub address: String,
@@ -99,6 +103,8 @@ pub struct Conf {
     pub flow_id: Option<String>,
     /// the FreeD camera id whose D1 messages are this camera's position
     pub freed_id: Option<u8>,
+    /// the TSL (Television Systems Limited) display address whose tally is this camera's; None: no TSL tally
+    pub tsl_address: Option<u16>,
     pub place: Place,
 }
 
@@ -209,6 +215,8 @@ pub struct Engine {
     path_at: Mutex<Option<usize>>,
     events: Mutex<VecDeque<(u64, String)>>,
     freed_port: Mutex<Option<u16>>,
+    /// where TSL tally is listened for, as it was asked
+    tsl_listen: Mutex<Option<(String, u16)>>,
     save_to: Option<PathBuf>,
 }
 
@@ -250,6 +258,7 @@ impl Engine {
             path_at: Mutex::new(None),
             events: Mutex::new(VecDeque::new()),
             freed_port: Mutex::new(None),
+            tsl_listen: Mutex::new(None),
             save_to,
         });
         engine.load();
@@ -580,6 +589,48 @@ impl Engine {
         Ok(port)
     }
 
+    /// Listens for TSL (Television Systems Limited) tally, v3.1 or v5.0, on UDP (User Datagram Protocol) `bind`.
+    /// Gives the port. Only when asked (and again after a restart): nothing listens by itself. One listener; a second
+    /// call with another address is refused until the Tap restarts.
+    pub fn start_tsl(&self, bind: &str) -> Result<u16, String> {
+        let mut listen = lock_any(&self.tsl_listen);
+        if let Some((known, port)) = listen.as_ref() {
+            return if known == bind { Ok(*port) } else { Err(format!("TSL tally is already listened for on {known}")) };
+        }
+        let socket = UdpSocket::bind(bind).map_err(|error| format!("TSL {bind}: {error}"))?;
+        let port = socket.local_addr().map_err(|error| error.to_string())?.port();
+        let _ = socket.set_read_timeout(Some(Duration::from_millis(200)));
+        *listen = Some((bind.to_string(), port));
+        drop(listen);
+        let me = self.me.clone();
+        let _ = std::thread::Builder::new().name("ptz-tsl".into()).spawn(move || {
+            let mut buffer = [0u8; 2048];
+            loop {
+                if wbs_common::is_shutting_down() {
+                    return;
+                }
+                let received = socket.recv(&mut buffer);
+                let Some(engine) = me.upgrade() else { return };
+                let Ok(length) = received else { continue };
+                for tally in tsl_in::parse(&buffer[..length]) {
+                    for camera in engine.cameras() {
+                        if lock_any(&camera.conf).tsl_address == Some(tally.address) {
+                            let mut live = lock_any(&camera.live);
+                            live.programme = tally.programme;
+                            live.preview = tally.preview;
+                        }
+                    }
+                }
+            }
+        });
+        Ok(port)
+    }
+
+    /// The TSL tally port listened on, if any.
+    pub fn tsl_port(&self) -> Option<u16> {
+        lock_any(&self.tsl_listen).as_ref().map(|(_, port)| *port)
+    }
+
     /// The FreeD port listened on, if any.
     pub fn freed_port(&self) -> Option<u16> {
         *lock_any(&self.freed_port)
@@ -599,15 +650,16 @@ impl Engine {
             .map(|camera| {
                 let (settings, live) = (camera.conf(), camera.live());
                 json!({
-                    "n": settings.number, "name": settings.name, "protocol": settings.proto.name(), "address": settings.address,
-                    "pelco_addr": settings.pelco_address, "flow_id": settings.flow_id, "freed_id": settings.freed_id,
+                    "n": settings.number, "name": settings.name, "protocol": settings.proto.name(), "model": settings.profile.name, "address": settings.address,
+                    "pelco_addr": settings.pelco_address, "flow_id": settings.flow_id, "freed_id": settings.freed_id, "tsl_address": settings.tsl_address,
                     "place": {"x": settings.place.across, "y": settings.place.along, "z": settings.place.height, "heading": settings.place.heading},
                     "rate": live.rate,
                     "presets": live.presets.iter().map(|preset| preset.map(|pose| json!({"pan": pose.pan, "tilt": pose.tilt, "zoom": pose.zoom}))).collect::<Vec<_>>(),
                 })
             })
             .collect();
-        let document = json!({"selected": self.selected(), "fly_s": self.fly_seconds(), "cameras": cameras});
+        let listen = lock_any(&self.tsl_listen).as_ref().map(|(bind, _)| bind.clone());
+        let document = json!({"selected": self.selected(), "fly_s": self.fly_seconds(), "tsl": listen, "cameras": cameras});
         if let Err(error) = std::fs::write(path, document.to_string()) {
             wbs_log::log_limited(wbs_log::Level::Warn, "ptz", "save", Duration::from_secs(60), &format!("{}: {error}", path.display()));
         }
@@ -627,6 +679,11 @@ impl Engine {
             }
             self.add(settings, presets, camera["rate"].as_f64().unwrap_or(1.0));
         }
+        if let Some(bind) = document["tsl"].as_str() {
+            if let Err(error) = self.start_tsl(bind) {
+                self.event(error);
+            }
+        }
         *lock_any(&self.selected) = document["selected"].as_u64().unwrap_or(1) as u32;
         *lock_any(&self.fly_seconds) = document["fly_s"].as_f64().unwrap_or(2.0).clamp(0.0, FLY_MAXIMUM_SECONDS);
     }
@@ -643,10 +700,12 @@ pub fn conf_of(camera: &Value) -> Option<Conf> {
         number: camera["n"].as_u64().unwrap_or(0) as u32,
         name: camera["name"].as_str().unwrap_or("").trim().to_uppercase(),
         proto: camera["protocol"].as_str().and_then(Proto::parse).unwrap_or(Proto::Visca),
+        profile: camera["model"].as_str().and_then(Profile::parse).unwrap_or(&STANDARD),
         address,
         pelco_address: camera["pelco_addr"].as_u64().unwrap_or(1).clamp(1, 255) as u8,
         flow_id: camera["flow_id"].as_str().filter(|text| !text.is_empty()).map(String::from),
         freed_id: camera["freed_id"].as_u64().map(|id| id.min(255) as u8),
+        tsl_address: camera["tsl_address"].as_u64().map(|address| address.min(65534) as u16),
         place: Place {
             across: place["x"].as_f64().unwrap_or(0.0),
             along: place["y"].as_f64().unwrap_or(0.0),
@@ -659,7 +718,7 @@ pub fn conf_of(camera: &Value) -> Option<Conf> {
 /// Opens the driver of a camera's settings.
 fn open(settings: &Conf) -> Result<Box<dyn Driver>, String> {
     Ok(match settings.proto {
-        Proto::Visca => Box::new(ViscaIp::open(&settings.address)?),
+        Proto::Visca => Box::new(ViscaIp::open(&settings.address, settings.profile)?),
         Proto::PelcoD => Box::new(PelcoD::open(&settings.address, settings.pelco_address)?),
     })
 }
@@ -667,7 +726,7 @@ fn open(settings: &Conf) -> Result<Box<dyn Driver>, String> {
 /// One camera's worker: it owns the driver, sends the slot, flies, reads back. Why: a slow head holds up only itself.
 fn worker(camera: Arc<Camera>, engine: Weak<Engine>) {
     let mut driver: Option<Box<dyn Driver>> = None;
-    let mut opened_for: Option<(Proto, String, u8)> = None;
+    let mut opened_for: Option<(Proto, String, u8, &str)> = None;
     let mut last_open_try: Option<Instant> = None;
     let mut last_velocity_sent: Option<Instant> = None;
     let mut last_read: Option<Instant> = None;
@@ -691,7 +750,7 @@ fn worker(camera: Arc<Camera>, engine: Weak<Engine>) {
         }
         // (re)open the driver when the settings changed or the last open failed (2 seconds apart)
         let settings = lock_any(&camera.conf).clone();
-        let key = (settings.proto, settings.address.clone(), settings.pelco_address);
+        let key = (settings.proto, settings.address.clone(), settings.pelco_address, settings.profile.name);
         if opened_for.as_ref() != Some(&key) && last_open_try.is_none_or(|tried| tried.elapsed() > Duration::from_secs(2)) {
             last_open_try = Some(Instant::now());
             match open(&settings) {

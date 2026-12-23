@@ -7,12 +7,14 @@
 //! VISCA over IP (UDP 52381) wraps each VISCA message in an 8-byte header: the payload type (2 bytes), the payload
 //! length (2 bytes) and a sequence number (4 bytes), all big-endian. The camera answers with the same sequence number.
 //!
-//! The units: pan and tilt in degrees (`UNITS_PER_DEG` steps a degree, the common ±170° head), zoom and focus as
-//! 0 … 100 % of their travel, iris as an f-number (f/1.8 … f/15.8, `IRIS_STEPS` positions).
+//! The units: pan and tilt in degrees, zoom and focus as 0 … 100 % of their travel (focus: 0 near … 100 far), iris
+//! as an f-number. The numbers that turn these into steps differ between heads and live in profile.rs.
 //!
 //! `81 01 06 50` and `81 09 06 51` are not Sony VISCA: they are the WBS extension for a robotic pedestal or a track
 //! (PED up / down, DOLLY in / out, and their position). A head without them answers a syntax error, and the engine
 //! then hides those axes (#192).
+
+use crate::profile::Profile;
 
 /// The payload type of a VISCA command. Why: the IP header says what the payload is.
 pub const PT_COMMAND: u16 = 0x0100;
@@ -27,12 +29,8 @@ pub const PT_CONTROL_REPLY: u16 = 0x0201;
 /// The UDP port of VISCA over IP. Why: discovery and a new camera default to it.
 pub const PORT: u16 = 52381;
 
-/// VISCA position steps for one degree of pan or tilt. Why: the common ±170° head counts ±2448 steps.
-pub const UNITS_PER_DEG: f64 = 14.4;
 /// The full zoom travel in VISCA steps (wide 0 … tele 0x4000).
 pub const ZOOM_MAX: f64 = 16384.0;
-/// The focus travel in VISCA steps (near 0x1000 … far 0xC000 on most heads; 0 … 0xC000 here, clamped by the head).
-pub const FOCUS_MAX: f64 = 49152.0;
 /// The iris positions (0x00 closed … 0x11 open). Why: f/15.8 is position 1, f/1.8 is position 17.
 pub const IRIS_STEPS: f64 = 17.0;
 /// The widest and the smallest aperture this engine sends (the SPOG camera-control range).
@@ -41,6 +39,8 @@ pub const F_SHUT: f64 = 15.8;
 /// The fastest VISCA pan speed (0x18) and tilt speed (0x17).
 pub const PAN_SPEED_MAX: u8 = 0x18;
 pub const TILT_SPEED_MAX: u8 = 0x17;
+/// The fastest pan and tilt speed of a head whose speed step is "extended".
+pub const EXTENDED_SPEED_MAX: u8 = 0x32;
 /// The fastest variable speed of zoom and focus (0 … 7).
 pub const VAR_MAX: u8 = 7;
 /// The fastest speed of the WBS pedestal / track extension.
@@ -94,8 +94,13 @@ pub fn speed(v: f64, max: u8) -> (u8, i8) {
 
 /// Pan-tiltDrive: pan (+ = right) and tilt (+ = up) at signed speeds −1 … 1; 0 on both stops the head.
 pub fn pan_tilt_drive(pan: f64, tilt: f64) -> Vec<u8> {
-    let (ps, pd) = speed(pan, PAN_SPEED_MAX);
-    let (ts, td) = speed(tilt, TILT_SPEED_MAX);
+    pan_tilt_drive_within(pan, tilt, PAN_SPEED_MAX, TILT_SPEED_MAX)
+}
+
+/// Pan-tiltDrive for a head whose fastest speed bytes are `pan_maximum` and `tilt_maximum`.
+pub fn pan_tilt_drive_within(pan: f64, tilt: f64, pan_maximum: u8, tilt_maximum: u8) -> Vec<u8> {
+    let (ps, pd) = speed(pan, pan_maximum);
+    let (ts, td) = speed(tilt, tilt_maximum);
     let x = match pd { 1 => 0x02, -1 => 0x01, _ => 0x03 };
     let y = match td { 1 => 0x01, -1 => 0x02, _ => 0x03 };
     vec![0x81, 0x01, 0x06, 0x01, ps, ts, x, y, 0xFF]
@@ -106,25 +111,30 @@ pub fn pan_tilt_stop() -> Vec<u8> {
     vec![0x81, 0x01, 0x06, 0x01, 0x01, 0x01, 0x03, 0x03, 0xFF]
 }
 
-/// Degrees to VISCA steps (16-bit two's complement). Why: absolute moves and the simulator.
-pub fn deg_to_units(deg: f64) -> u16 {
-    ((deg * UNITS_PER_DEG).round() as i32).clamp(i16::MIN as i32, i16::MAX as i32) as i16 as u16
+/// Degrees to the head's steps as `nibble_count` nibbles of two's complement, held inside what they can carry.
+pub fn degree_nibbles(degrees: f64, units_per_degree: f64, nibble_count: usize) -> Vec<u8> {
+    let half = 1i64 << (nibble_count * 4 - 1);
+    let steps = ((degrees * units_per_degree).round() as i64).clamp(-half, half - 1);
+    (0..nibble_count).rev().map(|place| ((steps >> (place * 4)) & 0xF) as u8).collect()
 }
 
-/// VISCA steps to degrees. Why: the read-back.
-pub fn units_to_deg(u: u16) -> f64 {
-    (u as i16) as f64 / UNITS_PER_DEG
+/// Nibbles of two's complement to degrees. Why: the read-back.
+pub fn nibbles_to_degrees(nibble_list: &[u8], units_per_degree: f64) -> f64 {
+    let half = 1i64 << (nibble_list.len() * 4 - 1);
+    let raw = nibble_list.iter().fold(0i64, |total, nibble| (total << 4) | (*nibble as i64 & 0xF));
+    let steps = if raw >= half { raw - 2 * half } else { raw };
+    steps as f64 / units_per_degree
 }
 
 /// Pan-tiltDrive AbsolutePosition: pan and tilt in degrees at speed 0 … 1. Why: a fly-to steps through these.
-pub fn pan_tilt_absolute(pan_deg: f64, tilt_deg: f64, spd: f64) -> Vec<u8> {
-    let (ps, _) = speed(spd.max(0.05), PAN_SPEED_MAX);
-    let (ts, _) = speed(spd.max(0.05), TILT_SPEED_MAX);
-    let mut v = vec![0x81, 0x01, 0x06, 0x02, ps, ts];
-    v.extend(nibbles(deg_to_units(pan_deg)));
-    v.extend(nibbles(deg_to_units(tilt_deg)));
-    v.push(0xFF);
-    v
+pub fn pan_tilt_absolute(profile: &Profile, pan_degrees: f64, tilt_degrees: f64, rate: f64, pan_maximum: u8, tilt_maximum: u8) -> Vec<u8> {
+    let (pan_speed, _) = speed(rate.max(0.05), pan_maximum);
+    let (tilt_speed, _) = speed(rate.max(0.05), tilt_maximum);
+    let mut message = vec![0x81, 0x01, 0x06, 0x02, pan_speed, if profile.absolute_tilt_speed { tilt_speed } else { 0x00 }];
+    message.extend(degree_nibbles(pan_degrees, profile.units_per_degree, profile.pan_nibbles));
+    message.extend(degree_nibbles(tilt_degrees, profile.units_per_degree, profile.tilt_nibbles));
+    message.push(0xFF);
+    message
 }
 
 /// Zoom at a signed speed (+ = tele, − = wide, 0 = stop). Why: the ZOOM rocker.
@@ -150,9 +160,10 @@ pub fn focus_drive(v: f64) -> Vec<u8> {
     vec![0x81, 0x01, 0x04, 0x08, b, 0xFF]
 }
 
-/// Focus Direct to 0 … 100 % (near … far). Why: the FOCUS knob.
-pub fn focus_direct(pct: f64) -> Vec<u8> {
-    let u = ((pct.clamp(0.0, 100.0) / 100.0) * FOCUS_MAX).round() as u16;
+/// Focus Direct to 0 … 100 % (near … far). Why: the FOCUS knob. On the wire the numbers usually run the other way.
+pub fn focus_direct(profile: &Profile, percent: f64) -> Vec<u8> {
+    let (near, far) = (profile.focus_near as f64, profile.focus_far as f64);
+    let u = (near + (far - near) * percent.clamp(0.0, 100.0) / 100.0).round() as u16;
     let mut v = vec![0x81, 0x01, 0x04, 0x48];
     v.extend(nibbles(u));
     v.push(0xFF);
@@ -181,10 +192,15 @@ pub fn iris_to_f(p: u16) -> f64 {
     ((F_SHUT - t * (F_SHUT - F_OPEN)) * 10.0).round() / 10.0
 }
 
-/// Iris Direct to an f-number. Why: the IRIS knob.
-pub fn iris_direct(f: f64) -> Vec<u8> {
-    let p = f_to_iris(f);
-    vec![0x81, 0x01, 0x04, 0x4B, 0x00, 0x00, ((p >> 4) & 0xF) as u8, (p & 0xF) as u8, 0xFF]
+/// The head's focus position as 0 … 100 % (near … far). Why: the read-back.
+pub fn focus_percent(profile: &Profile, position: u16) -> f64 {
+    let (near, far) = (profile.focus_near as f64, profile.focus_far as f64);
+    (((position as f64 - near) / (far - near)).clamp(0.0, 1.0) * 1000.0).round() / 10.0
+}
+
+/// Iris Direct to a position. Why: the IRIS knob.
+pub fn iris_direct(position: u8) -> Vec<u8> {
+    vec![0x81, 0x01, 0x04, 0x4B, 0x00, 0x00, (position >> 4) & 0xF, position & 0xF, 0xFF]
 }
 
 /// Memory Set (`set`) or Recall of preset `k` (0-based). Why: the PRESETS keys use the head's own memories.
@@ -207,6 +223,7 @@ pub fn axis_drive(a: Axis, v: f64) -> Vec<u8> {
 }
 
 /// The inquiries the read-back sends (every 200 ms while a face shows). Why: one list for the driver and the tests.
+pub const INQ_SPEED_STEP: [u8; 5] = [0x81, 0x09, 0x06, 0x45, 0xFF];
 pub const INQ_PAN_TILT: [u8; 5] = [0x81, 0x09, 0x06, 0x12, 0xFF];
 pub const INQ_ZOOM: [u8; 5] = [0x81, 0x09, 0x04, 0x47, 0xFF];
 pub const INQ_FOCUS: [u8; 5] = [0x81, 0x09, 0x04, 0x48, 0xFF];
@@ -246,6 +263,7 @@ pub fn reply(m: &[u8]) -> Option<Reply<'_>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::profile::{BRC_X1000, BRC_X400, ILME_FR7, STANDARD};
 
     /// The header is big-endian type, length, sequence; unwrap gives it back.
     #[test]
@@ -272,13 +290,35 @@ mod tests {
     /// −10° pan is two's complement in four nibbles; it reads back to −10°.
     #[test]
     fn absolute_and_back() {
-        let m = pan_tilt_absolute(-10.0, 5.0, 1.0);
-        assert_eq!(m.len(), 15);
-        let pan = from_nibbles(&m[6..10]).unwrap();
-        assert_eq!(pan, (-144i16) as u16);
-        assert!((units_to_deg(pan) + 10.0).abs() < 0.01);
-        assert!((units_to_deg(from_nibbles(&m[10..14]).unwrap()) - 5.0).abs() < 0.01);
+        let message = pan_tilt_absolute(&STANDARD, -10.0, 5.0, 1.0, PAN_SPEED_MAX, TILT_SPEED_MAX);
+        assert_eq!(message.len(), 15);
+        assert_eq!(message[6..10], [0xF, 0xF, 0x7, 0x0]);
+        assert!((nibbles_to_degrees(&message[6..10], 14.4) + 10.0).abs() < 0.01);
+        assert!((nibbles_to_degrees(&message[10..14], 14.4) - 5.0).abs() < 0.01);
         assert_eq!(zoom_direct(100.0)[4..8], [0x4, 0x0, 0x0, 0x0]);
+    }
+
+    /// The end stops of each published command list, byte for byte.
+    #[test]
+    fn published_positions() {
+        let x400 = pan_tilt_absolute(&BRC_X400, -170.0, 0.0, 1.0, PAN_SPEED_MAX, TILT_SPEED_MAX);
+        assert_eq!(x400[5..10], [0x00, 0xD, 0xE, 0x0, 0x0], "DE00, tilt speed 00");
+        assert_eq!(degree_nibbles(170.0, BRC_X400.units_per_degree, 4), [2, 2, 0, 0]);
+        let x1000 = pan_tilt_absolute(&BRC_X1000, 170.0, 90.0, 1.0, PAN_SPEED_MAX, TILT_SPEED_MAX);
+        assert_eq!(x1000.len(), 16, "five pan nibbles, four tilt");
+        assert_eq!(x1000[6..11], [0x0, 0x9, 0xC, 0xA, 0x7]);
+        assert_eq!(x1000[11..15], [0x5, 0x2, 0xE, 0xF]);
+        assert_eq!(degree_nibbles(-170.0, BRC_X1000.units_per_degree, 5), [0xF, 0x6, 0x3, 0x5, 0x9]);
+        assert_eq!(pan_tilt_absolute(&ILME_FR7, 0.0, 0.0, 1.0, PAN_SPEED_MAX, TILT_SPEED_MAX).len(), 17);
+    }
+
+    /// The focus knob runs near to far; the head's numbers run far to near.
+    #[test]
+    fn focus_runs_backwards_on_the_wire() {
+        assert_eq!(focus_direct(&BRC_X400, 0.0)[4..8], [0xF, 0, 0, 0]);
+        assert_eq!(focus_direct(&BRC_X400, 100.0)[4..8], [0x1, 0, 0, 0]);
+        assert_eq!(focus_percent(&BRC_X400, 0x1000), 100.0);
+        assert_eq!(focus_percent(&ILME_FR7, 0xFFFF), 0.0);
     }
 
     /// The iris scale: f/1.8 is wide open (17), f/15.8 the smallest (1), and back.
@@ -288,7 +328,11 @@ mod tests {
         assert_eq!(f_to_iris(15.8), 1);
         assert_eq!(iris_to_f(17), 1.8);
         assert_eq!(iris_to_f(1), 15.8);
-        assert_eq!(iris_direct(1.8), [0x81, 0x01, 0x04, 0x4B, 0x00, 0x00, 0x01, 0x01, 0xFF]);
+        assert_eq!(iris_direct(STANDARD.iris_position(1.8).unwrap()), [0x81, 0x01, 0x04, 0x4B, 0x00, 0x00, 0x01, 0x01, 0xFF]);
+        assert_eq!(BRC_X400.iris_position(1.8), Some(0x19), "F2.0, the widest it has");
+        assert_eq!(BRC_X1000.iris_position(15.8), Some(0x05));
+        assert_eq!(BRC_X1000.iris_f_number(0x15), Some(2.8));
+        assert_eq!(ILME_FR7.iris_position(4.0), None);
     }
 
     /// ACK, completion, an answer and an error are told apart.

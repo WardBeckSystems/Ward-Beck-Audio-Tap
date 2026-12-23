@@ -10,6 +10,7 @@
 //!   presets only, no read-back.
 
 use crate::pelco;
+use crate::profile::Profile;
 use crate::visca::{self, Axis, Reply};
 use std::io::Write;
 use std::net::{TcpStream, ToSocketAddrs, UdpSocket};
@@ -83,16 +84,24 @@ pub struct ViscaIp {
     /// the speeds last sent, so that only a changed axis goes out
     last: Vel,
     timeout: Duration,
+    profile: &'static Profile,
+    /// the fastest pan and tilt speed bytes the head takes now
+    pan_maximum: u8,
+    tilt_maximum: u8,
 }
+
+/// How often, and how long apart, a command is sent again while both of the head's command buffers are busy.
+const BUSY_TRIES: u32 = 25;
+const BUSY_PAUSE: Duration = Duration::from_millis(20);
 
 impl ViscaIp {
     /// Opens a socket to `addr` ("10.0.0.20" or "10.0.0.20:52381").
-    pub fn open(addr: &str) -> Result<ViscaIp, String> {
+    pub fn open(addr: &str, profile: &'static Profile) -> Result<ViscaIp, String> {
         let target = if addr.contains(':') { addr.to_string() } else { format!("{addr}:{}", visca::PORT) };
         let to = target.to_socket_addrs().map_err(|e| format!("{target}: {e}"))?.next().ok_or(format!("{target}: no address"))?;
         let sock = UdpSocket::bind(if to.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" }).map_err(|e| e.to_string())?;
         sock.connect(to).map_err(|e| e.to_string())?;
-        Ok(ViscaIp { sock, seq: 0, reset: false, last: Vel::default(), timeout: Duration::from_millis(150) })
+        Ok(ViscaIp { sock, seq: 0, reset: false, last: Vel::default(), timeout: Duration::from_millis(150), profile, pan_maximum: visca::PAN_SPEED_MAX, tilt_maximum: visca::TILT_SPEED_MAX })
     }
 
     /// Sends one message and waits for its reply. Gives the reply message (no header), or Err on time-out.
@@ -107,7 +116,12 @@ impl ViscaIp {
         self.seq = self.seq.wrapping_add(1);
         let seq = self.seq;
         self.sock.send(&visca::wrap(pt, seq, msg)).map_err(|e| e.to_string())?;
-        self.wait(seq, false)
+        let answer = self.wait(seq, false);
+        if answer.is_err() {
+            // a head that was switched off and on again wants the sequence reset once more
+            self.reset = false;
+        }
+        answer
     }
 
     /// Waits for the reply with sequence `seq` (any control reply when `control`).
@@ -133,12 +147,20 @@ impl ViscaIp {
 
     /// Sends a command: Ok(true) acknowledged, Ok(false) refused as unknown, Err on no answer or another error.
     fn command(&mut self, msg: &[u8]) -> Result<bool, String> {
-        let r = self.exchange(visca::PT_COMMAND, msg)?;
-        match visca::reply(&r) {
-            Some(Reply::Ack | Reply::Done) => Ok(true),
-            Some(Reply::Error(0x02)) => Ok(false),
-            Some(Reply::Error(e)) => Err(format!("camera error {e:02X}")),
-            _ => Err("bad reply".into()),
+        let mut tries = 0;
+        loop {
+            let r = self.exchange(visca::PT_COMMAND, msg)?;
+            match visca::reply(&r) {
+                Some(Reply::Ack | Reply::Done) => return Ok(true),
+                Some(Reply::Error(0x02)) => return Ok(false),
+                // 03, command buffer full: a head runs two commands at most; wait for one to finish
+                Some(Reply::Error(0x03)) if tries < BUSY_TRIES => {
+                    tries += 1;
+                    std::thread::sleep(BUSY_PAUSE);
+                }
+                Some(Reply::Error(e)) => return Err(format!("camera error {e:02X}")),
+                _ => return Err("bad reply".into()),
+            }
         }
     }
 
@@ -161,7 +183,7 @@ impl Driver for ViscaIp {
                 let l = self.last;
                 let mut ok = true;
                 if (v.pan, v.tilt) != (l.pan, l.tilt) {
-                    ok &= self.command(&visca::pan_tilt_drive(v.pan, v.tilt))?;
+                    ok &= self.command(&visca::pan_tilt_drive_within(v.pan, v.tilt, self.pan_maximum, self.tilt_maximum))?;
                 }
                 if v.zoom != l.zoom {
                     ok &= self.command(&visca::zoom_drive(v.zoom))?;
@@ -194,7 +216,7 @@ impl Driver for ViscaIp {
             Cmd::Absolute { pan, tilt, zoom, speed } => {
                 self.last.pan = 0.0;
                 self.last.tilt = 0.0;
-                let mut ok = self.command(&visca::pan_tilt_absolute(*pan, *tilt, *speed))?;
+                let mut ok = self.command(&visca::pan_tilt_absolute(self.profile, *pan, *tilt, *speed, self.pan_maximum, self.tilt_maximum))?;
                 if let Some(z) = zoom {
                     ok &= self.command(&visca::zoom_direct(*z))?;
                 }
@@ -203,12 +225,13 @@ impl Driver for ViscaIp {
             Cmd::Zoom(z) => self.command(&visca::zoom_direct(*z)),
             Cmd::Focus(f) => {
                 self.command(&visca::focus_auto(false))?;
-                self.command(&visca::focus_direct(*f))
+                self.command(&visca::focus_direct(self.profile, *f))
             }
             Cmd::Iris(f) => {
                 // turning IRIS takes the head out of auto (#191: "turning IRIS with AUTO IRIS lit unlights it")
+                let Some(position) = self.profile.iris_position(*f) else { return Ok(false) };
                 self.command(&visca::auto_iris(false))?;
-                self.command(&visca::iris_direct(*f))
+                self.command(&visca::iris_direct(position))
             }
             Cmd::AutoFocus(on) => self.command(&visca::focus_auto(*on)),
             Cmd::AutoIris(on) => self.command(&visca::auto_iris(*on)),
@@ -218,15 +241,28 @@ impl Driver for ViscaIp {
 
     fn read(&mut self) -> Result<Readback, String> {
         let mut r = Readback::default();
+        if self.profile.asks_speed_step {
+            if let Some(answer) = self.inquire(&visca::INQ_SPEED_STEP)? {
+                let extended = answer.first() == Some(&0x18);
+                self.pan_maximum = if extended { visca::EXTENDED_SPEED_MAX } else { visca::PAN_SPEED_MAX };
+                self.tilt_maximum = if extended { visca::EXTENDED_SPEED_MAX } else { visca::TILT_SPEED_MAX };
+            }
+        }
         if let Some(a) = self.inquire(&visca::INQ_PAN_TILT)? {
-            r.pan = visca::from_nibbles(&a[..]).map(visca::units_to_deg);
-            r.tilt = a.get(4..).and_then(visca::from_nibbles).map(visca::units_to_deg);
+            let (pan_nibbles, tilt_nibbles) = (self.profile.pan_nibbles, self.profile.tilt_nibbles);
+            if a.len() != pan_nibbles + tilt_nibbles {
+                // never turn a head by numbers that do not fit it
+                return Err(format!("this head answers {} position digits, model {} expects {}: set the camera's model", a.len(), self.profile.name, pan_nibbles + tilt_nibbles));
+            }
+            r.pan = Some(visca::nibbles_to_degrees(&a[..pan_nibbles], self.profile.units_per_degree));
+            r.tilt = Some(visca::nibbles_to_degrees(&a[pan_nibbles..], self.profile.units_per_degree));
         }
         if let Some(a) = self.inquire(&visca::INQ_ZOOM)? {
-            r.zoom = visca::from_nibbles(&a).map(|u| (u as f64 / visca::ZOOM_MAX * 1000.0).round() / 10.0);
+            // past the optical end a head counts its digital zoom; the knob stops at 100 %
+            r.zoom = visca::from_nibbles(&a).map(|u| ((u as f64 / visca::ZOOM_MAX).min(1.0) * 1000.0).round() / 10.0);
         }
         if let Some(a) = self.inquire(&visca::INQ_FOCUS)? {
-            r.focus = visca::from_nibbles(&a).map(|u| (u as f64 / visca::FOCUS_MAX * 1000.0).round() / 10.0);
+            r.focus = visca::from_nibbles(&a).map(|u| visca::focus_percent(self.profile, u));
         }
         if let Some(a) = self.inquire(&visca::INQ_FOCUS_MODE)? {
             r.autofocus = a.first().map(|m| *m == 0x02);
@@ -236,7 +272,7 @@ impl Driver for ViscaIp {
         }
         if let Some(a) = self.inquire(&visca::INQ_IRIS)? {
             if a.len() >= 4 {
-                r.iris = Some(visca::iris_to_f(((a[2] as u16 & 0xF) << 4) | (a[3] as u16 & 0xF)));
+                r.iris = self.profile.iris_f_number(((a[2] as u16 & 0xF) << 4) | (a[3] as u16 & 0xF));
             }
         }
         match self.inquire(&visca::INQ_AXES)? {
