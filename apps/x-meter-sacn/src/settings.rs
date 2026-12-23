@@ -170,6 +170,32 @@ pub fn load() -> Settings {
     s
 }
 
+/// Gives the path of meter-sacn-places.json: beside the Tap log.
+fn places_path() -> std::path::PathBuf {
+    wbs_log::log_path().with_file_name("meter-sacn-places.json")
+}
+
+/// The slot of each bar (patch.rs) and the meter list they were made for. A new list starts the places afresh.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Places {
+    pub meters: Vec<String>,
+    pub places: Vec<String>,
+}
+
+impl Places {
+    /// Reads the file (missing or bad: no places yet).
+    pub fn load() -> Places {
+        let saved = std::fs::read_to_string(places_path()).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok()).unwrap_or(Value::Null);
+        let texts = |value: &Value| value.as_array().into_iter().flatten().filter_map(|entry| entry.as_str().map(String::from)).collect();
+        Places { meters: texts(&saved["meters"]), places: texts(&saved["places"]) }
+    }
+
+    /// Saves the file. Why: the addresses stay over a restart of the Tap. A write error is ignored.
+    pub fn save(&self) {
+        let _ = std::fs::write(places_path(), json!({"meters": self.meters, "places": self.places}).to_string());
+    }
+}
+
 /// Saves the settings. A write error is ignored (the settings still work until the Tap stops).
 pub fn save(s: &Settings) {
     let _ = std::fs::write(path(), s.json().to_string());

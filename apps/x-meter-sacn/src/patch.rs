@@ -12,10 +12,14 @@
 //!   crosses into the next universe: a bar that does not fit starts at address 1 of the next universe. So a bar is
 //!   always one block of one universe (STD RGB: 123 channels, four bars a universe: addresses 1, 124, 247, 370).
 //! - At most `max universes`; the bars past them are not patched (the API lists them).
+//! - A bar keeps its place: each (flow, channel) has a slot number, remembered while the flow is away, so no other
+//!   fixture moves when flows come and go. A new bar takes a new slot; when every slot is taken, the slot of a flow that is
+//!   not there now (Ward-Beck-Audio-Tap#85).
 
 use crate::bar::Bar;
 use crate::scale::{seg_rgb, Scale};
 use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
 
 /// The channels of one fixture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,31 +87,73 @@ pub struct Patch {
     pub footprint: usize,
 }
 
-/// Patches `meters` with the scale, the mode, the start and the limit.
+/// Patches `meters` with the scale, the mode, the start and the limit, the first bar in the first slot.
 pub fn patch(meters: &[Meter], scale: Scale, mode: Mode, start_universe: u16, start_address: usize, max_universes: usize) -> Patch {
+    patch_kept(meters, scale, mode, start_universe, start_address, max_universes, &mut Vec::new())
+}
+
+/// The key of a bar in the places: its flow and its channel.
+fn place_key(flow: &str, channel: usize) -> String {
+    format!("{flow}#{channel}")
+}
+
+/// Patches `meters` as [`patch`] does, each bar in the slot `places` remembers for it. `places[slot]` is the key of the
+/// bar that owns the slot; new bars are added to it. Why: the address of a fixture must not move when other flows come
+/// and go, or a lighting desk's patch is wrong.
+pub fn patch_kept(meters: &[Meter], scale: Scale, mode: Mode, start_universe: u16, start_address: usize, max_universes: usize, places: &mut Vec<String>) -> Patch {
     let fixtures = scale.fixtures().len();
     let span = fixtures * mode.footprint();
     let last = (start_universe as usize + max_universes.max(1) - 1).min(crate::UNIVERSE_MAX as usize);
-    let mut p = Patch { fixtures_per_bar: fixtures, footprint: mode.footprint(), ..Default::default() };
-    let (mut u, mut a) = (start_universe as usize, start_address.clamp(1, 512));
-    for m in meters {
-        for ch in 0..m.channels {
-            if a + span - 1 > 512 {
-                u += 1;
-                a = 1;
+    let start_address = start_address.clamp(1, 512);
+    // how many bars the first universe (from the start address) and each next one hold
+    let (first_holds, each_holds) = ((513 - start_address) / span, 512 / span);
+    let capacity = first_holds + (last + 1).saturating_sub(start_universe as usize + 1) * each_holds;
+    places.truncate(capacity);
+    let wanted: Vec<(&Meter, usize, String)> = meters.iter().flat_map(|meter| (0..meter.channels).map(move |channel| (meter, channel, place_key(&meter.flow, channel)))).collect();
+    let present: HashSet<&str> = wanted.iter().map(|(_, _, key)| key.as_str()).collect();
+    let mut slots: HashMap<String, usize> = places.iter().enumerate().map(|(slot, key)| (key.clone(), slot)).collect();
+    let mut patched = Patch { fixtures_per_bar: fixtures, footprint: mode.footprint(), ..Default::default() };
+    let mut placed: Vec<(usize, &Meter, usize)> = Vec::new();
+    // where the search for a slot of an absent flow goes on
+    let mut reuse_from = 0;
+    for (meter, channel, key) in &wanted {
+        let slot = if let Some(slot) = slots.get(key) {
+            Some(*slot)
+        } else if places.len() < capacity {
+            places.push(key.clone());
+            Some(places.len() - 1)
+        } else {
+            let free = (reuse_from..places.len()).find(|slot| !present.contains(places[*slot].as_str()));
+            if let Some(slot) = free {
+                reuse_from = slot + 1;
+                places[slot] = key.clone();
+            } else {
+                reuse_from = places.len();
             }
-            if u > last || span > 512 {
-                p.unpatched.push(format!("{} {}", m.flow, ch + 1));
-                continue;
+            free
+        };
+        match slot {
+            Some(slot) => {
+                slots.insert(key.clone(), slot);
+                placed.push((slot, meter, *channel));
             }
-            p.bars.push(Placed { flow: m.flow.clone(), label: m.label.clone(), ch, universe: u as u16, address: a });
-            if p.universes.last() != Some(&(u as u16)) {
-                p.universes.push(u as u16);
-            }
-            a += span;
+            None => patched.unpatched.push(format!("{} {}", meter.flow, channel + 1)),
         }
     }
-    p
+    placed.sort_by_key(|(slot, _, _)| *slot);
+    for (slot, meter, channel) in placed {
+        let (universe, address) = if slot < first_holds {
+            (start_universe as usize, start_address + slot * span)
+        } else {
+            let past = slot - first_holds;
+            (start_universe as usize + 1 + past / each_holds, 1 + past % each_holds * span)
+        };
+        patched.bars.push(Placed { flow: meter.flow.clone(), label: meter.label.clone(), ch: channel, universe: universe as u16, address });
+        if patched.universes.last() != Some(&(universe as u16)) {
+            patched.universes.push(universe as u16);
+        }
+    }
+    patched
 }
 
 impl Patch {
@@ -221,6 +267,31 @@ mod tests {
         assert_eq!(w.universes, [1], "8 bars of 16 RGBW fill one universe exactly");
         let d = patch(&[m("a", 64)], Scale::Ext, Mode::Dimmer, 1, 1, 64);
         assert_eq!(d.universes.len(), 8, "8 bars of 57 dimmers a universe");
+    }
+
+    /// A flow that leaves moves nothing; it comes back to its place; a new flow takes a new one.
+    #[test]
+    fn places_are_kept_when_flows_come_and_go() {
+        let mut places = Vec::new();
+        let at = |meters: &[Meter], places: &mut Vec<String>| {
+            patch_kept(meters, Scale::Std, Mode::Rgb, 1, 1, 64, places).bars.iter().map(|bar| (bar.flow.clone(), bar.universe, bar.address)).collect::<Vec<_>>()
+        };
+        let first = at(&[m("b", 2), m("c", 1)], &mut places);
+        assert_eq!(first, [("b".into(), 1, 1), ("b".into(), 1, 124), ("c".into(), 1, 247)]);
+        assert_eq!(at(&[m("c", 1)], &mut places), [("c".into(), 1, 247)], "b left: c stays");
+        assert_eq!(at(&[m("a", 2), m("b", 2), m("c", 1)], &mut places)[..3], first[..], "a sorts first but takes the next places");
+        assert_eq!(places, ["b#0", "b#1", "c#0", "a#0", "a#1"]);
+    }
+
+    /// When every slot is taken, a new flow takes the slot of one that is away, never of one that is there.
+    #[test]
+    fn a_full_rig_reuses_the_slots_of_absent_flows() {
+        let mut places = Vec::new();
+        patch_kept(&[m("old", 2), m("stays", 2)], Scale::Std, Mode::Rgb, 1, 1, 1, &mut places);
+        let patched = patch_kept(&[m("new", 3), m("stays", 2)], Scale::Std, Mode::Rgb, 1, 1, 1, &mut places);
+        let at: Vec<(&str, usize)> = patched.bars.iter().map(|bar| (bar.flow.as_str(), bar.address)).collect();
+        assert_eq!(at, [("new", 1), ("new", 124), ("stays", 247), ("stays", 370)]);
+        assert_eq!(patched.unpatched, ["new 3"]);
     }
 
     /// A lit fixture is its segment colour; an unlit one is its colour × unlit; RGBW splits the white; DIMMER is 255.

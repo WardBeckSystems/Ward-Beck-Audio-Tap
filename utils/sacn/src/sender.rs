@@ -13,7 +13,7 @@
 //! network). Unicast
 //! goes to one address, for a node that does not join groups, or a test on 127.0.0.1.
 
-use crate::packet::{encode, DataPacket, OPTION_TERMINATED};
+use crate::packet::{encode, encode_discovery, DataPacket, DISCOVERY_UNIVERSE, OPTION_TERMINATED, UNIVERSES_PER_PAGE};
 use crate::{multicast_address, valid_universe, Cid, PORT, PRIORITY_DEFAULT};
 use std::collections::BTreeMap;
 use std::io;
@@ -58,6 +58,9 @@ struct UniverseState {
     repeats: u8,
 }
 
+/// The time between two universe discovery announcements (E1.31 E131_UNIVERSE_DISCOVERY_INTERVAL).
+pub const DISCOVERY_INTERVAL: Duration = Duration::from_secs(10);
+
 /// The sender of one source (one CID, one name, one priority).
 pub struct Sender {
     socket: UdpSocket,
@@ -67,6 +70,8 @@ pub struct Sender {
     destination: Destination,
     port: u16,
     universe_states: BTreeMap<u16, UniverseState>,
+    /// when the universes were last announced (universe discovery)
+    announced_at: Option<Instant>,
     /// packets sent since the start (for the face's readout and the tests)
     pub sent: u64,
 }
@@ -84,6 +89,7 @@ impl Sender {
             destination,
             port: PORT,
             universe_states: BTreeMap::new(),
+            announced_at: None,
             sent: 0,
         })
     }
@@ -170,6 +176,23 @@ impl Sender {
         Ok(true)
     }
 
+    /// Announces the universes being sent (E1.31 universe discovery) when the ten seconds since the last announcement
+    /// have passed; the caller calls it at each tick. It goes to the discovery group, or to the one unicast address:
+    /// a sender set to unicast puts nothing on multicast. Gives true when it sent.
+    pub fn announce(&mut self, now: Instant) -> io::Result<bool> {
+        let universes = self.universes();
+        if universes.is_empty() || self.announced_at.is_some_and(|announced_at| now.saturating_duration_since(announced_at) < DISCOVERY_INTERVAL) {
+            return Ok(false);
+        }
+        self.announced_at = Some(now);
+        let pages: Vec<&[u16]> = universes.chunks(UNIVERSES_PER_PAGE).collect();
+        for (page, listed) in pages.iter().enumerate() {
+            let bytes = encode_discovery(self.cid, &self.name, listed, page as u8, (pages.len() - 1) as u8);
+            self.socket.send_to(&bytes, self.address(DISCOVERY_UNIVERSE))?;
+        }
+        Ok(true)
+    }
+
     /// Ends the stream of a universe: three packets with "stream terminated" (its last data), then forgets it.
     pub fn terminate(&mut self, universe: u16) -> io::Result<()> {
         let Some(last) = self.universe_states.get(&universe).map(|state| state.last.clone()) else { return Ok(()) };
@@ -221,6 +244,22 @@ mod tests {
         let mut datagram = [0u8; 700];
         let byte_count = receiver.recv(&mut datagram).unwrap();
         parse(&datagram[..byte_count]).unwrap()
+    }
+
+    /// Nothing to announce sends nothing; then the universes go at once, and again only after ten seconds.
+    #[test]
+    fn announces_every_ten_seconds() {
+        let (receiver, mut sender) = pair();
+        let start = Instant::now();
+        assert!(!sender.announce(start).unwrap());
+        sender.offer(7, &[1; 3], start).unwrap();
+        receive(&receiver);
+        assert!(sender.announce(start).unwrap());
+        let mut datagram = [0u8; 700];
+        let byte_count = receiver.recv(&mut datagram).unwrap();
+        assert_eq!(&datagram[118..byte_count], &[0, 0, 0, 7]);
+        assert!(!sender.announce(start + Duration::from_secs(9)).unwrap());
+        assert!(sender.announce(start + DISCOVERY_INTERVAL).unwrap());
     }
 
     /// Change, 3 repeats, then silence until the keep-alive; the 44 hertz limit holds; sequence counts up.

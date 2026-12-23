@@ -25,7 +25,7 @@ the buses, the module outputs). The plugin reads the same MXL rings, read-only: 
 flow. It meters:
 
 - the flows listed in the setting `meters` (in that order), or
-- when `meters` is empty (the default), **every born audio flow of the home domain**, sorted by flow id.
+- when `meters` is empty (the default), **every born audio flow of the home domain** (new ones by flow id).
 
 Each flow gives **one bar for each of its channels** (a stereo POD-22: two bars; a 5.1 flow: six).
 
@@ -65,6 +65,9 @@ fixtures are where the needle points.
 - The first bar starts at `universe` / `address` (default 1 / 1).
 - The bars follow on without gaps, but **a bar never crosses into the next universe**: a bar that does not fit starts
   at address 1 of the next universe.
+- **A bar keeps its address.** Each bar has a slot that is remembered (`meter-sacn-places.json` beside the log) while its
+  flow is away, so no other fixture moves when flows come and go; a new flow takes the next free slot, and only when all
+  slots are taken the slot of a flow that is not there. A new `meters` list starts the slots afresh, in its order.
 - At most `max_universes` (default 64); the bars past it are listed in `map.unpatched`.
 
 | Scale × mode | Channels a bar | Bars a universe | Bar addresses |
@@ -117,6 +120,7 @@ SET 3) is at `address + k × slots`: `DIM` 1 slot (intensity), `DIM+CCT` 2 slots
 | Unicast | `dest` = one IP address: every universe goes there (a node that does not join groups) |
 | Rate | at most **44 packets a second for each universe**; a changed universe goes at once, then three repeats; an unchanged one a keep-alive each 800 ms |
 | Sequence | one counter for each universe |
+| Universe discovery | every 10 s the universes being sent are listed on universe 64214 (239.255.250.214; to the one address when the destination is unicast) |
 | End | SACN off, a new destination or a smaller map: three packets with "stream terminated" for each universe, so a desk lets go at once |
 | CID | a UUID made at the first start and kept in `meter-sacn.json` / `lighting.json` beside the log |
 | Priority | 0 … 200, default 100 |
@@ -131,6 +135,7 @@ the meters move (unchanged universes drop to the keep-alive).
 | | |
 |---|---|
 | `GET /api/meter-sacn` | the settings, `does`, `running`, `sent`, `packets_per_s`, `error`, `refused`, `metered`, `map` |
+| `GET /api/meter-sacn/flows` | every born audio flow (`flow`, `label`, `channels`): what `meters` can name |
 | `POST /api/meter-sacn` | any of `enabled, universe, address, mode, scale, law, colours, unlit, level, priority, dest, meters, max_universes, name`; checked whole (a bad field changes nothing), then saved to `meter-sacn.json` |
 | `GET /api/lighting` | the desk (floors, channels, scenes, live, armed, fade, master), the output settings, `patch`, `packets_per_s` |
 | `POST /api/lighting` | settings `{enabled, universe, address, footprint, priority, dest, name, fade_s, master, floors}`, a fader `{floor, ch, level}` / `{floor, ch, cct}`, `{go: true}`, `{back: true}`, `{armed}`, `{goto}`, `{store, scene_name?, floor?}`; saved to `lighting.json` |

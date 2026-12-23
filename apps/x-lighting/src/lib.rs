@@ -365,6 +365,9 @@ pub fn start() {
                     error_text = format!("universe {universe}: {error}");
                 }
             }
+            if let Err(error) = sender_now.announce(now) {
+                error_text = format!("universe discovery: {error}");
+            }
             SENT.store(sender_now.sent, Ordering::Relaxed);
             if now.duration_since(rate_at) >= Duration::from_secs(1) {
                 let seconds = now.duration_since(rate_at).as_secs_f64();

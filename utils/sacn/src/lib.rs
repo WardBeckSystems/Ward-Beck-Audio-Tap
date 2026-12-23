@@ -23,8 +23,8 @@ mod packet;
 mod sender;
 
 pub use cid::Cid;
-pub use packet::{encode, parse, DataPacket, Parsed, OPTION_FORCE_SYNCHRONISATION, OPTION_PREVIEW, OPTION_TERMINATED};
-pub use sender::{Destination, Sender, KEEP_ALIVE, MINIMUM_INTERVAL};
+pub use packet::{encode, encode_discovery, parse, DataPacket, Parsed, DISCOVERY_UNIVERSE, OPTION_FORCE_SYNCHRONISATION, OPTION_PREVIEW, OPTION_TERMINATED, UNIVERSES_PER_PAGE};
+pub use sender::{Destination, Sender, DISCOVERY_INTERVAL, KEEP_ALIVE, MINIMUM_INTERVAL};
 
 /// The UDP port of sACN (ACN_SDT_MULTICAST_PORT, E1.31 §9.3.1).
 pub const PORT: u16 = 5568;

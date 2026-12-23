@@ -41,6 +41,16 @@ pub const ACN_ID: [u8; 12] = *b"ASC-E1.17\0\0\0";
 pub const VECTOR_ROOT_E131_DATA: u32 = 0x0000_0004;
 /// The framing vector of a data packet (E1.31 §6.2.1).
 pub const VECTOR_E131_DATA_PACKET: u32 = 0x0000_0002;
+/// The root vector of an extended packet, which universe discovery is (E1.31 §5.5).
+pub const VECTOR_ROOT_E131_EXTENDED: u32 = 0x0000_0008;
+/// The framing vector of universe discovery (E1.31 §6.2.1).
+pub const VECTOR_E131_EXTENDED_DISCOVERY: u32 = 0x0000_0002;
+/// The vector of the universe discovery layer (E1.31 §8.4).
+pub const VECTOR_UNIVERSE_DISCOVERY_UNIVERSE_LIST: u32 = 0x0000_0001;
+/// The universe that discovery packets go to (E1.31 §9.1.1).
+pub const DISCOVERY_UNIVERSE: u16 = 64214;
+/// The most universes one discovery page lists (E1.31 §8.5).
+pub const UNIVERSES_PER_PAGE: usize = 512;
 /// The DMP vector (E1.31 §7.2).
 pub const VECTOR_DMP_SET_PROPERTY: u8 = 0x02;
 /// The DMP address and data type (E1.31 §7.3).
@@ -110,6 +120,42 @@ pub fn encode(packet: &DataPacket) -> Vec<u8> {
     bytes.push(packet.start_code);
     bytes.extend_from_slice(slots);
     debug_assert_eq!(bytes.len(), length);
+    bytes
+}
+
+/// Writes page `page` of `last_page` of a universe discovery packet (E1.31 §4.3, Table 4-3): the universes this source
+/// sends, in rising order (at most [`UNIVERSES_PER_PAGE`]). Why: a desk or a monitor lists the source before it listens.
+pub fn encode_discovery(cid: Cid, source_name: &str, universes: &[u16], page: u8, last_page: u8) -> Vec<u8> {
+    let universes = &universes[..universes.len().min(UNIVERSES_PER_PAGE)];
+    let length = 120 + 2 * universes.len();
+    let mut bytes = Vec::with_capacity(length);
+    let flags_and_length = |layer_length: usize| (0x7000u16 | (layer_length as u16 & 0x0fff)).to_be_bytes();
+    // root layer
+    bytes.extend_from_slice(&0x0010u16.to_be_bytes());
+    bytes.extend_from_slice(&0x0000u16.to_be_bytes());
+    bytes.extend_from_slice(&ACN_ID);
+    bytes.extend_from_slice(&flags_and_length(length - 16));
+    bytes.extend_from_slice(&VECTOR_ROOT_E131_EXTENDED.to_be_bytes());
+    bytes.extend_from_slice(&cid.0);
+    // framing layer
+    bytes.extend_from_slice(&flags_and_length(length - 38));
+    bytes.extend_from_slice(&VECTOR_E131_EXTENDED_DISCOVERY.to_be_bytes());
+    let mut name = [0u8; 64];
+    let mut name_length = source_name.len().min(63);
+    while !source_name.is_char_boundary(name_length) {
+        name_length -= 1;
+    }
+    name[..name_length].copy_from_slice(&source_name.as_bytes()[..name_length]);
+    bytes.extend_from_slice(&name);
+    bytes.extend_from_slice(&[0; 4]);
+    // universe discovery layer
+    bytes.extend_from_slice(&flags_and_length(length - 112));
+    bytes.extend_from_slice(&VECTOR_UNIVERSE_DISCOVERY_UNIVERSE_LIST.to_be_bytes());
+    bytes.push(page);
+    bytes.push(last_page);
+    for universe in universes {
+        bytes.extend_from_slice(&universe.to_be_bytes());
+    }
     bytes
 }
 
@@ -244,6 +290,19 @@ mod tests {
         let bytes = encode(&DataPacket { cid: cid(), source_name: &name, priority: 100, sync_address: 0, sequence: 0, options: 0, universe: 1, start_code: 0, slots: &[] });
         assert_eq!(bytes[107], 0);
         assert_eq!(parse(&bytes).unwrap().source_name, "É".repeat(31));
+    }
+
+    /// A discovery packet of three universes: every field at its offset of E1.31 Table 4-3.
+    #[test]
+    fn discovery_is_byte_exact() {
+        let bytes = encode_discovery(cid(), "WBS METERS", &[1, 2, 101], 0, 0);
+        assert_eq!(bytes.len(), 126);
+        assert_eq!(&bytes[16..22], &[0x70, 110, 0, 0, 0, 8]);
+        assert_eq!(&bytes[38..44], &[0x70, 88, 0, 0, 0, 2]);
+        assert_eq!(&bytes[44..54], b"WBS METERS");
+        assert_eq!(&bytes[108..112], &[0, 0, 0, 0]);
+        assert_eq!(&bytes[112..118], &[0x70, 14, 0, 0, 0, 1]);
+        assert_eq!(&bytes[118..], &[0, 0, 0, 1, 0, 2, 0, 101]);
     }
 
     /// The reader refuses a packet with a wrong field.

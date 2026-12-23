@@ -55,6 +55,11 @@ impl Reader {
         ids.iter().filter_map(|id| find(id)).collect()
     }
 
+    /// Gives every born audio flow of the home domain, sorted by id. Why: the face picks the metered list from it.
+    pub fn flows(&self) -> Vec<Meter> {
+        self.meters(&[])
+    }
+
     /// Gives (peak, RMS) in dBFS of each channel of `flow` over the last `secs` seconds. Empty: no audio now.
     pub fn levels(&self, flow: &str, secs: f64) -> Vec<(f64, f64)> {
         let home = wbs_mxl::engine();

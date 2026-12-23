@@ -21,6 +21,9 @@
 //!   bars: [{flow, label, ch, universe, address, last_address}], unpatched}}
 //! - POST /api/meter-sacn  {enabled?, universe?, address?, mode?, scale?, law?, colours?, unlit?, level?, priority?,
 //!   dest?, meters?, max_universes?, name?}: checked whole, then saved.
+//! - GET  /api/meter-sacn/flows  {flows: [{flow, label, channels}]}: every born audio flow, to pick `meters` from.
+//!
+//! While SACN is on, the universes in use are announced every ten seconds (E1.31 universe discovery).
 
 mod bar;
 mod levels;
@@ -100,6 +103,13 @@ pub fn get() -> Value {
     v
 }
 
+/// Gives GET /api/meter-sacn/flows: what `meters` can name. Why apart from GET: it reads the flow folders, so it is
+/// asked for only while a face picks.
+pub fn flows() -> Value {
+    let flows: Vec<Value> = levels::Reader.flows().iter().map(|meter| json!({"flow": meter.flow, "label": meter.label, "channels": meter.channels})).collect();
+    json!({ "flows": flows })
+}
+
 /// Applies POST /api/meter-sacn, saves, and gives the new GET.
 pub fn post(d: &Map<String, Value>) -> Result<Value, String> {
     {
@@ -128,6 +138,8 @@ fn run() {
     let mut rig: Option<patch::Rig> = None;
     let (mut rev, mut scanned, mut last) = (0u64, Instant::now() - RESCAN, Instant::now());
     let mut prev_unis: Vec<u16> = Vec::new();
+    // the slot of each bar, kept over restarts (patch.rs)
+    let mut kept = settings::Places::load();
     let (mut rate_at, mut rate_from) = (Instant::now(), 0u64);
     loop {
         let s = lock().clone();
@@ -169,7 +181,14 @@ fn run() {
         // the patch: again after a change of the settings, and each RESCAN for flows that came or went
         if r != rev || now.duration_since(scanned) >= RESCAN || rig.is_none() {
             let meters = reader.meters(&s.meters);
-            let p = patch::patch(&meters, s.scale, s.mode, s.universe, s.address, s.max_universes);
+            let before = kept.clone();
+            if kept.meters != s.meters {
+                kept = settings::Places { meters: s.meters.clone(), places: Vec::new() };
+            }
+            let p = patch::patch_kept(&meters, s.scale, s.mode, s.universe, s.address, s.max_universes, &mut kept.places);
+            if kept != before {
+                kept.save();
+            }
             if rig.as_ref().map(|g| g.patch != p).unwrap_or(true) {
                 for u in prev_unis.iter().filter(|u| !p.universes.contains(u)) {
                     let _ = tx.terminate(*u);
@@ -203,6 +222,9 @@ fn run() {
             if let Err(e) = tx.offer(*u, dmx, now) {
                 err = format!("universe {u}: {e}");
             }
+        }
+        if let Err(e) = tx.announce(now) {
+            err = format!("universe discovery: {e}");
         }
         SENT.store(tx.sent, Ordering::Relaxed);
         if now.duration_since(rate_at) >= Duration::from_secs(1) {

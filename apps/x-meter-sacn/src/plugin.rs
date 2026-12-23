@@ -23,7 +23,11 @@ impl Plugin for MeterSacnPlugin {
         Ok(crate::check_line())
     }
     fn get(&self, path: &str, _query: &str) -> Option<RouteResult> {
-        (path == "/api/meter-sacn").then(|| Ok(json_reply(&crate::get())))
+        match path {
+            "/api/meter-sacn" => Some(Ok(json_reply(&crate::get()))),
+            "/api/meter-sacn/flows" => Some(Ok(json_reply(&crate::flows()))),
+            _ => None,
+        }
     }
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         (path == "/api/meter-sacn").then(|| loads_obj(body).and_then(|d| crate::post(&d)).map(|v| json_reply(&v)))
