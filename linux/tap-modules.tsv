@@ -33,7 +33,8 @@ paging	PLAYOUT	paging	-
 carts	PLAYOUT	carts	-
 loops	PLAYOUT	carts	-
 -	PLAYOUT	crowd,laff	-
--	GAMES	sportscontrol,sportsgame	-
+timer	GAMES	sportscontrol,sportsgame	-
+timer	INTERCOM	crew	-
 faders	CONSOLE	fadersroute,faders,consoleeq,channelpath	filters
 statebase	CONSOLE	snapshots	-
 -	CONSOLE	members	-
@@ -46,9 +47,9 @@ router	MIXERS	m460	-
 filters	PROCESSING	filters,compressor,echo,level,trim,shuffler	-
 filters	EFFECTS	reverb,longdelay	-
 cld	EFFECTS	cld	-
-sprockets	CAPTURE	sprockets	ntp
-statebase	CAPTURE	statebase	-
-diagnostics	CAPTURE	logging	-
+sprockets	RECORDING	sprockets	ntp
+statebase	RECORDING	statebase	-
+diagnostics	RECORDING	logging	-
 ltc	TIMING	ltc	-
 timer	TIMING	timer	aoip,discovery
 clocks	TIMING	clocks,timeframe	aoip,discovery,ltc
@@ -71,7 +72,7 @@ anc	CONTROL	scte	aoip,discovery
 -	CONTROL	obs,tab:AES70	-
 logic	LOGIC	logic	-
 touchpanel	LOGIC	touchpanel	logic
--	REMOTE	remote	-
+-	CONTROL	remote	-
 discovery	MOIP	discovery	router,aoip
 aoip	MOIP	-	-
 anc	MOIP	anc	aoip,discovery
