@@ -29,7 +29,7 @@ full     tcp    9016        tap     rpc             XML-RPC / JSON-RPC
 full     udp    9017        tap     osc             OSC
 full     tcp    9017        tap     osc             OSC over TCP, OSCQuery
 full     tcp    10540-10543 tap     mos             MOS (Media Object Server): lower, upper, query, 4.0 WebSocket
-snmp     udp    161         tap     snmp            SNMP agent
+snmp     udp    161         tap     snmp            SNMP agent, only when it is on (1161 when 161 is refused)
 lab      tcp    8010        docker  -               NMOS registry (toolkit)
 lab      tcp    8011        docker  -               NMOS registry (toolkit)
 lab      tcp    5000        docker  -               AMWA testing

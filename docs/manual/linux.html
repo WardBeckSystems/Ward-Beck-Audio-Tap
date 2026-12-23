@@ -53,10 +53,10 @@ Profile [1-4]: </code></pre>
       <p>The installer opens the firewall (ufw or firewalld) for that profile only, and removes the rules of the others:</p>
       <div class="tablewrap card"><table>
         <tr><th>Profile</th><th>The Tap</th><th>Firewall, in</th></tr>
-        <tr><td>Listen only</td><td>receives and meters; sends and announces nothing</td><td>UDP 319, 320, 5353, 9875 and RTP multicast 5004-65535</td></tr>
-        <tr><td>Full node</td><td>receives, transmits, announces</td><td>Listen + TCP 9000 and 9010-9017 (RTSP, Ember+, NMOS, ST 2138, RPC, OSC), UDP 9017 (OSC); UDP 161 with SNMP</td></tr>
+        <tr><td>Listen only</td><td>receives and meters; sends and announces nothing</td><td><!-- ports:listen -->UDP 319, 320, 5353, 9875 and RTP multicast 5004-65535<!-- /ports:listen --></td></tr>
+        <tr><td>Full node</td><td>receives, transmits, announces</td><td><!-- ports:full -->Listen + TCP 9000, 9010, 9011, 9012, 9013, 9014, 9015, 9016, 9017, 10540-10543; UDP 9017; UDP 161 with SNMP<!-- /ports:full --></td></tr>
         <tr><td>Local only</td><td>this computer only</td><td>nothing</td></tr>
-        <tr><td>Lab</td><td>Full node + the Docker lab (below)</td><td>Full + TCP 3000, 5000, 8010, 8011, 9600-9602, 9699</td></tr>
+        <tr><td>Lab</td><td>Full node + the Docker lab (below)</td><td><!-- ports:lab -->Full + TCP 3000, 5000, 8010, 8011, 9600-9602, 9699<!-- /ports:lab --></td></tr>
       </table></div>
       <p>To change it later, run
         <code>bash install.sh --profile listen</code> again, or switch it with the PROFILE module of the Tap page, <a href="http://127.0.0.1:8467/tap">127.0.0.1:8467/tap</a> (the bind address and the
@@ -188,20 +188,24 @@ Enter = go on as marked, numbers (like: 2 5) = change those lines and go on, n =
     <tr><th>Port</th><th>What</th><th>Listen only</th><th>Full node</th><th>The installer opens it</th></tr>
     <tr><td>TCP 8467</td><td>The XTM and the Tap API</td><td>this computer</td><td>this computer</td><td>no</td></tr>
     <tr><td>TCP 7881-7888, 7891-7898</td><td>One page each intercom panel (lines, turrets)</td><td>this computer</td><td>this computer</td><td>no</td></tr>
-    <tr><td>UDP 319, 320</td><td>PTP</td><td>every interface</td><td>every interface</td><td>yes</td></tr>
+    <!-- ports:table -->
+    <tr><td>UDP 319</td><td>PTP event (the PTP sniffer)</td><td>every interface</td><td>every interface</td><td>yes</td></tr>
+    <tr><td>UDP 320</td><td>PTP general</td><td>every interface</td><td>every interface</td><td>yes</td></tr>
     <tr><td>UDP 5353</td><td>mDNS (Bonjour, RAVENNA, NMOS)</td><td>every interface</td><td>every interface</td><td>yes</td></tr>
     <tr><td>UDP 9875</td><td>SAP</td><td>every interface</td><td>every interface</td><td>yes</td></tr>
-    <tr><td>UDP 5004-65535</td><td>RTP audio, multicast</td><td>every interface</td><td>every interface</td><td>yes</td></tr>
-    <tr><td>TCP 9010</td><td>RTSP of this Tap's transmitters</td><td>closed</td><td>every interface</td><td>yes</td></tr>
-    <tr><td>TCP 9011</td><td>RTSP of the streams Discovery wraps (opened at the first one)</td><td>closed</td><td>every interface</td><td>yes</td></tr>
-    <tr><td>TCP 9012</td><td>NMOS node (IS-04, IS-05)</td><td>closed</td><td>every interface</td><td>yes</td></tr>
-    <tr><td>TCP 9013</td><td>NMOS IS-07 (tallies)</td><td>closed</td><td>every interface</td><td>yes</td></tr>
-    <tr><td>TCP 9014</td><td>NMOS IS-12 (control)</td><td>closed</td><td>every interface</td><td>yes</td></tr>
-    <tr><td>TCP 9000</td><td>Ember+</td><td>this computer</td><td>every interface</td><td>yes</td></tr>
+    <tr><td>UDP 5004-65535</td><td>RTP multicast 224.0.0.0/4</td><td>every interface</td><td>every interface</td><td>yes</td></tr>
+    <tr><td>TCP 9010</td><td>RTSP of the AES67 transmitters (RAVENNA)</td><td>closed</td><td>every interface</td><td>yes</td></tr>
+    <tr><td>TCP 9011</td><td>RTSP of Discovery&#x27;s wrapped streams (RAVENNA)</td><td>closed</td><td>every interface</td><td>yes</td></tr>
+    <tr><td>TCP 9000</td><td>Ember+ provider</td><td>this computer</td><td>every interface</td><td>yes</td></tr>
+    <tr><td>TCP 9012</td><td>NMOS IS-04 / IS-05 node (Discovery: IS-05 connects RX 1-16)</td><td>closed</td><td>every interface</td><td>yes</td></tr>
+    <tr><td>TCP 9013</td><td>NMOS IS-07 node (tallies)</td><td>closed</td><td>every interface</td><td>yes</td></tr>
+    <tr><td>TCP 9014</td><td>NMOS IS-12 node</td><td>closed</td><td>every interface</td><td>yes</td></tr>
     <tr><td>TCP 9015</td><td>SMPTE ST 2138</td><td>this computer</td><td>every interface</td><td>yes</td></tr>
-    <tr><td>TCP 9016</td><td>XML-RPC and JSON-RPC</td><td>this computer</td><td>every interface</td><td>yes</td></tr>
-    <tr><td>UDP and TCP 9017</td><td>OSC</td><td>this computer</td><td>every interface</td><td>yes</td></tr>
-    <tr><td>UDP 161 (1161 when 161 is refused)</td><td>SNMP, only when it is on</td><td>this computer</td><td>every interface</td><td>yes, with SNMP</td></tr>
+    <tr><td>TCP 9016</td><td>XML-RPC / JSON-RPC</td><td>this computer</td><td>every interface</td><td>yes</td></tr>
+    <tr><td>UDP and TCP 9017</td><td>OSC over TCP, OSCQuery</td><td>this computer</td><td>every interface</td><td>yes</td></tr>
+    <tr><td>TCP 10540-10543</td><td>MOS (Media Object Server): lower, upper, query, 4.0 WebSocket</td><td>this computer</td><td>every interface</td><td>yes</td></tr>
+    <tr><td>UDP 161</td><td>SNMP agent, only when it is on (1161 when 161 is refused)</td><td>this computer</td><td>every interface</td><td>yes, with SNMP</td></tr>
+    <!-- /ports:table -->
   </table></div>
   <p>With no firewall running, every port that says <em>every interface</em> is open to the network. A test Tap
     (<code>WBS_DRY_RUN=1</code>) keeps its control ports on this computer.</p>
