@@ -17,6 +17,8 @@
 
 #[cfg(test)]
 mod api_tests;
+#[cfg(test)]
+mod real_tests;
 pub mod engine;
 pub mod http;
 pub mod model;
