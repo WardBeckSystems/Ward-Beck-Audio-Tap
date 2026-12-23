@@ -1,6 +1,6 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! The plugin of the VIDEO MEASURE bucket for the Tap host: the route, the two devices and the parameters (each
-//! control and each readout of the X775 and X776 one IS-12 property, IS-07 tally, LOGIC block and API card line).
+//! control and each readout of the X775 and X776 one IS-12 property, IS-07 tally, LOGIC block and API (Application Programming Interface) card line).
 //!
 //! Why a separate file: the connection to the host is one job, apart from the bucket (lib.rs). The host calls `plug`.
 
@@ -9,9 +9,9 @@ use wbs_plugin::reply::loads_obj;
 use wbs_plugin::{json_reply, Plugin, RouteResult};
 
 /// The VIDEO MEASURE plugin.
-struct VmPlugin;
+struct VideoMeasurePlugin;
 
-impl Plugin for VmPlugin {
+impl Plugin for VideoMeasurePlugin {
     wbs_plugin::endpoints!();
     fn name(&self) -> &'static str {
         "vmeasure"
@@ -26,36 +26,36 @@ impl Plugin for VmPlugin {
         (path == "/api/vmeasure").then(|| Ok(json_reply(&crate::status())))
     }
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
-        (path == "/api/vmeasure").then(|| loads_obj(body).and_then(|d| crate::post(&d)).map(|v| json_reply(&v)))
+        (path == "/api/vmeasure").then(|| loads_obj(body).and_then(|fields| crate::post(&fields)).map(|reply| json_reply(&reply)))
     }
 }
 
 /// Registers the plugin and its parameters with the host. Why: the Tap calls this once at the start.
 pub fn plug() {
-    wbs_plugin::register(&VmPlugin);
+    wbs_plugin::register(&VideoMeasurePlugin);
     wbs_plugin::params::declare(params());
 }
 
 /// Gives every control and readout of the two modules as a parameter. Why: IS-12, IS-07, the API card and LOGIC.
 pub fn params() -> Vec<Param> {
     use crate::scopes::{LAYOUTS, MODES};
-    const M: &str = "vmeasure";
-    const P: &str = "/api/vmeasure";
-    let ro = |path: &str, label: &str, max: f64, unit: &'static str, ptr: &str| Param::number(M, path, label, 0.0, max, unit, 0.1).read(P, ptr);
+    const MODULE: &str = "vmeasure";
+    const PATH: &str = "/api/vmeasure";
+    let readout = |path: &str, label: &str, maximum: f64, unit: &'static str, pointer: &str| Param::number(MODULE, path, label, 0.0, maximum, unit, 0.1).read(PATH, pointer);
     vec![
         // X775 VIDEO INPUT METER
-        Param::text(M, "vmeasure/meter/source", "X775 VIDEO INPUT METER · SOURCE").read(P, "/meter/source").write(P, r#"{"meter": {"source": $v}}"#),
-        ro("vmeasure/meter/avg_luma", "X775 VIDEO INPUT METER · AVG LUMA", 110.0, "%", "/meter/avg_luma"),
-        ro("vmeasure/meter/edits", "X775 VIDEO INPUT METER · EDITS", 1e9, "", "/meter/edits"),
-        ro("vmeasure/meter/edit_tempo", "X775 VIDEO INPUT METER · EDIT TEMPO", 600.0, "/min", "/meter/edit_tempo"),
-        ro("vmeasure/meter/below_pct", "X775 VIDEO INPUT METER · BELOW LEGAL", 100.0, "%", "/meter/below_pct"),
-        ro("vmeasure/meter/above_pct", "X775 VIDEO INPUT METER · ABOVE LEGAL", 100.0, "%", "/meter/above_pct"),
-        Param::number(M, "vmeasure/meter/sens", "X775 VIDEO INPUT METER · SENS", crate::SENS.0, crate::SENS.1, "%", 1.0).read(P, "/meter/sens").write(P, r#"{"meter": {"sens": $v}}"#),
-        Param::action(M, "vmeasure/meter/reset", "X775 VIDEO INPUT METER · RESET").write(P, r#"{"meter": {"reset": true}}"#),
+        Param::text(MODULE, "vmeasure/meter/source", "X775 VIDEO INPUT METER · SOURCE").read(PATH, "/meter/source").write(PATH, r#"{"meter": {"source": $v}}"#),
+        readout("vmeasure/meter/avg_luma", "X775 VIDEO INPUT METER · AVG LUMA", 110.0, "%", "/meter/avg_luma"),
+        readout("vmeasure/meter/edits", "X775 VIDEO INPUT METER · EDITS", 1e9, "", "/meter/edits"),
+        readout("vmeasure/meter/edit_tempo", "X775 VIDEO INPUT METER · EDIT TEMPO", 600.0, "/min", "/meter/edit_tempo"),
+        readout("vmeasure/meter/below_pct", "X775 VIDEO INPUT METER · BELOW LEGAL", 100.0, "%", "/meter/below_pct"),
+        readout("vmeasure/meter/above_pct", "X775 VIDEO INPUT METER · ABOVE LEGAL", 100.0, "%", "/meter/above_pct"),
+        Param::number(MODULE, "vmeasure/meter/sens", "X775 VIDEO INPUT METER · SENS", crate::SENS.0, crate::SENS.1, "%", 1.0).read(PATH, "/meter/sens").write(PATH, r#"{"meter": {"sens": $v}}"#),
+        Param::action(MODULE, "vmeasure/meter/reset", "X775 VIDEO INPUT METER · RESET").write(PATH, r#"{"meter": {"reset": true}}"#),
         // X776 SCOPE SETUP
-        Param::options(M, "vmeasure/scope/mode", "X776 SCOPE SETUP · MODE", MODES).read(P, "/scope/mode").write(P, r#"{"scope": {"mode": $v}}"#),
-        Param::options(M, "vmeasure/scope/layout", "X776 SCOPE SETUP · SPLIT", LAYOUTS).read(P, "/scope/layout").write(P, r#"{"scope": {"layout": $v}}"#),
-        Param::text(M, "vmeasure/scope/source", "X776 SCOPE SETUP · SOURCE").read(P, "/scope/source").write(P, r#"{"scope": {"source": $v}}"#),
+        Param::options(MODULE, "vmeasure/scope/mode", "X776 SCOPE SETUP · MODE", MODES).read(PATH, "/scope/mode").write(PATH, r#"{"scope": {"mode": $v}}"#),
+        Param::options(MODULE, "vmeasure/scope/layout", "X776 SCOPE SETUP · SPLIT", LAYOUTS).read(PATH, "/scope/layout").write(PATH, r#"{"scope": {"layout": $v}}"#),
+        Param::text(MODULE, "vmeasure/scope/source", "X776 SCOPE SETUP · SOURCE").read(PATH, "/scope/source").write(PATH, r#"{"scope": {"source": $v}}"#),
     ]
 }
 
@@ -66,25 +66,25 @@ mod tests {
     /// Checks that each parameter's read pointer finds a value in GET.
     #[test]
     fn every_parameter_reads_a_value() {
-        let st = crate::status();
-        for p in super::params() {
-            if let Some((_, ptr)) = p.get.as_ref() {
-                assert!(st.pointer(ptr).is_some(), "{} reads nothing at {ptr}", p.path);
+        let status = crate::status();
+        for parameter in super::params() {
+            if let Some((_, pointer)) = parameter.get.as_ref() {
+                assert!(status.pointer(pointer).is_some(), "{} reads nothing at {pointer}", parameter.path);
             }
         }
     }
 
-    /// Checks each write template makes a JSON body for /api/vmeasure.
+    /// Checks each write template makes a JSON (JavaScript Object Notation) body for /api/vmeasure.
     #[test]
     fn every_template_is_a_body() {
         use serde_json::json;
-        for p in super::params().into_iter().filter(|p| p.set.is_some()) {
-            let v = match &p.kind {
+        for parameter in super::params().into_iter().filter(|parameter| parameter.set.is_some()) {
+            let value = match &parameter.kind {
                 wbs_plugin::params::Kind::Enum(o) => json!(o[0]),
                 wbs_plugin::params::Kind::Number { min, .. } => json!(min),
                 _ => json!(""),
             };
-            let (path, body) = p.body(&v).unwrap_or_else(|e| panic!("{}: {e}", p.path));
+            let (path, body) = parameter.body(&value).unwrap_or_else(|error| panic!("{}: {error}", parameter.path));
             assert_eq!(path, "/api/vmeasure");
             assert!(body.is_object());
         }
@@ -93,10 +93,10 @@ mod tests {
     /// Checks the route and the two devices.
     #[test]
     fn route_and_devices() {
-        let pl = super::VmPlugin;
-        assert!(matches!(pl.get("/api/vmeasure", ""), Some(Ok(_))));
-        assert!(pl.get("/api/other", "").is_none());
-        let ids: Vec<String> = pl.devices().into_iter().map(|d| d.id).collect();
+        let plugin = super::VideoMeasurePlugin;
+        assert!(matches!(plugin.get("/api/vmeasure", ""), Some(Ok(_))));
+        assert!(plugin.get("/api/other", "").is_none());
+        let ids: Vec<String> = plugin.devices().into_iter().map(|device| device.id).collect();
         assert_eq!(ids, ["meter", "scope"]);
     }
 }

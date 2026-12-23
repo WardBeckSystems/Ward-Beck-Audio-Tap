@@ -1,10 +1,10 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The VIDEO MEASURE bucket of MXL VIDEO (XTM.WBSps.ca#205, under the umbrella #185): numbers, not pictures.
+//! The VIDEO MEASURE bucket of MXL (Media eXchange Layer) VIDEO (XTM.WBSps.ca#205, under the umbrella #185): numbers, not pictures.
 //!
 //! Two modules, each driving its own mxl-scopes (github.com/LeeO86/mxl-scopes, MIT, its own container; the Tap never
-//! links its code, it calls its REST API, its Prometheus metrics and its NMOS IS-05 receiver):
+//! links its code, it calls its REST API (Application Programming Interface), its Prometheus metrics and its NMOS (Networked Media Open Specifications) IS-05 receiver):
 //!
-//!   X775 VIDEO INPUT METER   SOURCE pick; AVG LUMA (with LOW / HIGH), EDITS, EDIT TEMPO and the legal shares on dot
+//!   X775 VIDEO INPUT METER   SOURCE pick; `AVG LUMA` (with LOW / HIGH), EDITS, EDIT TEMPO and the legal shares on dot
 //!                            matrix; SENS and RESET. Read from the scope's `/metrics` five times a second.
 //!   X776 SCOPE SETUP         MODE ring (luma, parades, overlays, vectorscope), SPLIT, SOURCE pick. The scope's own
 //!                            picture stays in the scope (its output flow goes to the MULTIVIEWER).
@@ -17,7 +17,7 @@
 //!   layout}}` (source "" = unrouted)
 //!
 //! Other files: scopes.rs (the scope's API), prom.rs (the metrics format), edits.rs (the cut detector), remote.rs
-//! (HTTP), plugin.rs (the host, the IS-12 parameters).
+//! (HTTP (HyperText Transfer Protocol)), plugin.rs (the host, the IS-12 parameters).
 
 mod edits;
 mod plugin;
@@ -37,7 +37,7 @@ use std::time::{Duration, Instant};
 
 /// The model numbers (reserved X775–X776). Why: the faces and the devices list.
 pub const MODELS: [&str; 2] = ["X775", "X776"];
-/// The SENS range of the edit detector, % of luma. Why: SPOG's SENS pills, as a knob.
+/// The SENS range of the edit detector, % of luma. Why: SPOG (Like.audio SPOG)'s SENS pills, as a knob.
 pub const SENS: (f64, f64) = (2.0, 50.0);
 
 /// One video flow the scopes can be routed to. Why: the SOURCE ring of both modules.
@@ -76,15 +76,15 @@ pub struct Scope {
 
 /// The whole bucket. Why: one lock for both modules.
 #[derive(Clone, Debug)]
-pub struct Vm {
+pub struct VideoMeasure {
     pub meter: Meter,
     pub scope: Scope,
     pub sources: Vec<Source>,
 }
 
-impl Default for Vm {
-    fn default() -> Vm {
-        Vm {
+impl Default for VideoMeasure {
+    fn default() -> VideoMeasure {
+        VideoMeasure {
             meter: Meter { base: "http://127.0.0.1:8171".into(), sens: 8.0, online: false, error: String::new(), reading: Reading::default(), input: Input::default(), edits: Edits::default() },
             scope: Scope { base: "http://127.0.0.1:8170".into(), online: false, error: String::new(), mode: String::new(), layout: "single".into(), input: Input::default() },
             sources: Vec::new(),
@@ -93,13 +93,13 @@ impl Default for Vm {
 }
 
 /// Gives the one shared state; it loads vmeasure.json on the first call.
-fn state() -> &'static Mutex<Vm> {
-    static S: OnceLock<Mutex<Vm>> = OnceLock::new();
-    S.get_or_init(|| Mutex::new(load()))
+fn state() -> &'static Mutex<VideoMeasure> {
+    static STATE: OnceLock<Mutex<VideoMeasure>> = OnceLock::new();
+    STATE.get_or_init(|| Mutex::new(load()))
 }
 /// Locks the state; a poisoned lock still gives it.
-fn lock() -> MutexGuard<'static, Vm> {
-    state().lock().unwrap_or_else(|e| e.into_inner())
+fn lock() -> MutexGuard<'static, VideoMeasure> {
+    state().lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// The path of vmeasure.json, beside the Tap log. Why: each Tap setting file is there.
@@ -107,37 +107,37 @@ fn save_path() -> std::path::PathBuf {
     wbs_log::log_path().with_file_name("vmeasure.json")
 }
 /// Reads the two bases and SENS. Why: what the scope measures and shows is the scope's own (it keeps its route).
-fn load() -> Vm {
-    let mut v = Vm::default();
-    if let Some(d) = std::fs::read_to_string(save_path()).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()) {
-        if let Some(b) = d["meter"]["base"].as_str() {
-            v.meter.base = b.into();
+fn load() -> VideoMeasure {
+    let mut loaded = VideoMeasure::default();
+    if let Some(saved) = std::fs::read_to_string(save_path()).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok()) {
+        if let Some(base_address) = saved["meter"]["base"].as_str() {
+            loaded.meter.base = base_address.into();
         }
-        if let Some(s) = d["meter"]["sens"].as_f64() {
-            v.meter.sens = s.clamp(SENS.0, SENS.1);
+        if let Some(sensitivity) = saved["meter"]["sens"].as_f64() {
+            loaded.meter.sens = sensitivity.clamp(SENS.0, SENS.1);
         }
-        if let Some(b) = d["scope"]["base"].as_str() {
-            v.scope.base = b.into();
+        if let Some(base_address) = saved["scope"]["base"].as_str() {
+            loaded.scope.base = base_address.into();
         }
     }
-    v
+    loaded
 }
 /// Writes vmeasure.json; an error is ignored.
-fn save(v: &Vm) {
-    let _ = std::fs::write(save_path(), json!({"meter": {"base": v.meter.base, "sens": v.meter.sens}, "scope": {"base": v.scope.base}}).to_string());
+fn save(measure: &VideoMeasure) {
+    let _ = std::fs::write(save_path(), json!({"meter": {"base": measure.meter.base, "sens": measure.meter.sens}, "scope": {"base": measure.scope.base}}).to_string());
 }
 
 /// Rounds to one decimal for the readouts. Why: a dot-matrix screen shows "47.3".
-fn r1(x: Option<f64>) -> Value {
-    x.map_or(Value::Null, |v| json!((v * 10.0).round() / 10.0))
+fn one_decimal(number: Option<f64>) -> Value {
+    number.map_or(Value::Null, |value| json!((value * 10.0).round() / 10.0))
 }
 
 /// Gives the label of flow `id` from the sources, else the scope's own label of its input, else the id.
-fn label_of(v: &Vm, input: &Input) -> String {
+fn label_of(measure: &VideoMeasure, input: &Input) -> String {
     if input.flow_id.is_empty() {
         return String::new();
     }
-    v.sources.iter().find(|s| s.flow_id == input.flow_id).map(|s| s.label.clone())
+    measure.sources.iter().find(|source| source.flow_id == input.flow_id).map(|source| source.label.clone())
         .or_else(|| (!input.label.is_empty()).then(|| input.label.clone()))
         .unwrap_or_else(|| input.flow_id.clone())
 }
@@ -148,51 +148,51 @@ pub fn status() -> Value {
 }
 
 /// Gives the reply of state `v`. Why: `status` and the tests share it.
-fn status_of(v: &Vm) -> Value {
-    let m = &v.meter;
-    let s = &v.scope;
+fn status_of(measure: &VideoMeasure) -> Value {
+    let meter = &measure.meter;
+    let scope = &measure.scope;
     json!({
-        "sources": v.sources.iter().map(|s| json!({"flow_id": s.flow_id, "domain_id": s.domain_id, "label": s.label})).collect::<Vec<_>>(),
+        "sources": measure.sources.iter().map(|source| json!({"flow_id": source.flow_id, "domain_id": source.domain_id, "label": source.label})).collect::<Vec<_>>(),
         "meter": {
-            "model": MODELS[0], "base": m.base, "online": m.online, "error": m.error,
-            "state": if m.input.state.is_empty() { &m.reading.state } else { &m.input.state },
-            "source": m.input.flow_id, "source_label": label_of(v, &m.input), "format": m.input.format,
-            "avg_luma": r1(m.reading.mean), "luma_min": r1(m.reading.min), "luma_max": r1(m.reading.max),
-            "low": r1(m.edits.low), "high": r1(m.edits.high),
-            "below_pct": r1(m.reading.below), "above_pct": r1(m.reading.above),
-            "edits": m.edits.count, "edit_tempo": (m.edits.tempo() * 10.0).round() / 10.0,
-            "sens": m.sens, "sens_min": SENS.0, "sens_max": SENS.1, "rate_hz": r1(m.reading.rate_hz),
+            "model": MODELS[0], "base": meter.base, "online": meter.online, "error": meter.error,
+            "state": if meter.input.state.is_empty() { &meter.reading.state } else { &meter.input.state },
+            "source": meter.input.flow_id, "source_label": label_of(measure, &meter.input), "format": meter.input.format,
+            "avg_luma": one_decimal(meter.reading.mean), "luma_min": one_decimal(meter.reading.minimum), "luma_max": one_decimal(meter.reading.maximum),
+            "low": one_decimal(meter.edits.low), "high": one_decimal(meter.edits.high),
+            "below_pct": one_decimal(meter.reading.below), "above_pct": one_decimal(meter.reading.above),
+            "edits": meter.edits.count, "edit_tempo": (meter.edits.tempo() * 10.0).round() / 10.0,
+            "sens": meter.sens, "sens_min": SENS.0, "sens_max": SENS.1, "rate_hz": one_decimal(meter.reading.rate_hertz),
         },
         "scope": {
-            "model": MODELS[1], "base": s.base, "online": s.online, "error": s.error,
-            "state": s.input.state, "source": s.input.flow_id, "source_label": label_of(v, &s.input), "format": s.input.format,
-            "mode": s.mode, "modes": MODES, "layout": s.layout, "layouts": LAYOUTS,
+            "model": MODELS[1], "base": scope.base, "online": scope.online, "error": scope.error,
+            "state": scope.input.state, "source": scope.input.flow_id, "source_label": label_of(measure, &scope.input), "format": scope.input.format,
+            "mode": scope.mode, "modes": MODES, "layout": scope.layout, "layouts": LAYOUTS,
         },
     })
 }
 
 /// Reads a switch as the Python Tap does. Why: LOGIC and the protocols send true, 1, "on" ….
-fn truthy(v: &Value) -> bool {
-    match v {
+fn truthy(value: &Value) -> bool {
+    match value {
         Value::Bool(b) => *b,
-        Value::Number(n) => n.as_f64().is_some_and(|x| x != 0.0),
+        Value::Number(number) => number.as_f64().is_some_and(|float| float != 0.0),
         Value::String(s) => !s.is_empty() && !matches!(s.to_lowercase().as_str(), "0" | "false" | "off" | "no"),
         _ => false,
     }
 }
 
-/// Checks a base address. Why: a typo must not become a URL the refresher calls five times a second.
-fn base_ok(s: &str) -> Result<String, String> {
-    let t = s.trim();
-    if !(t.starts_with("http://") || t.starts_with("https://")) || t.len() < 10 || t.contains(char::is_whitespace) {
-        return Err(format!("{t}: not http://host:port"));
+/// Checks a base address. Why: a typo must not become a URL (Uniform Resource Locator) the refresher calls five times a second.
+fn base_ok(typed: &str) -> Result<String, String> {
+    let trimmed = typed.trim();
+    if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) || trimmed.len() < 10 || trimmed.contains(char::is_whitespace) {
+        return Err(format!("{trimmed}: not http://host:port"));
     }
-    Ok(t.trim_end_matches('/').to_string())
+    Ok(trimmed.trim_end_matches('/').to_string())
 }
 
 /// What a POST asks of the far scopes, made without the lock.
 #[derive(Debug, Default, PartialEq)]
-struct Acts {
+struct Actions {
     /// route the meter's scope: Some(None) = unrouted, Some(Some((domain, flow)))
     meter_route: Option<Option<(String, String)>>,
     scope_route: Option<Option<(String, String)>>,
@@ -201,94 +201,94 @@ struct Acts {
 }
 
 /// Reads a SOURCE pick of `o`: "" → unrouted, a flow id → its domain (from `domain`, else the sources list).
-fn source_of(o: &Map<String, Value>, sources: &[Source]) -> Result<Option<Option<(String, String)>>, String> {
-    let Some(s) = o.get("source") else { return Ok(None) };
-    let id = s.as_str().ok_or("source must be text")?.trim();
+fn source_of(object: &Map<String, Value>, sources: &[Source]) -> Result<Option<Option<(String, String)>>, String> {
+    let Some(picked) = object.get("source") else { return Ok(None) };
+    let id = picked.as_str().ok_or("source must be text")?.trim();
     if id.is_empty() {
         return Ok(Some(None));
     }
-    let domain = o.get("domain").and_then(Value::as_str).map(String::from)
-        .or_else(|| sources.iter().find(|x| x.flow_id == id).map(|x| x.domain_id.clone()))
+    let domain = object.get("domain").and_then(Value::as_str).map(String::from)
+        .or_else(|| sources.iter().find(|source| source.flow_id == id).map(|source| source.domain_id.clone()))
         .ok_or_else(|| format!("{id}: not a video flow of this machine (give its domain)"))?;
     Ok(Some(Some((domain, id.to_string()))))
 }
 
 /// Applies the settings of a POST to `v`, checked before anything changes, and gives the acts that follow.
-fn apply(v: &mut Vm, d: &Map<String, Value>) -> Result<Acts, String> {
-    let mut n = v.clone();
-    let mut acts = Acts::default();
-    let obj = |k: &str| -> Result<Option<&Map<String, Value>>, String> {
-        match d.get(k) {
+fn apply(measure: &mut VideoMeasure, fields: &Map<String, Value>) -> Result<Actions, String> {
+    let mut next = measure.clone();
+    let mut acts = Actions::default();
+    let object_field = |key: &str| -> Result<Option<&Map<String, Value>>, String> {
+        match fields.get(key) {
             None => Ok(None),
-            Some(Value::Object(o)) => Ok(Some(o)),
-            Some(_) => Err(format!("{k} must be an object")),
+            Some(Value::Object(object)) => Ok(Some(object)),
+            Some(_) => Err(format!("{key} must be an object")),
         }
     };
-    if let Some(m) = obj("meter")? {
-        if let Some(b) = m.get("base") {
-            n.meter.base = base_ok(b.as_str().ok_or("base must be text")?)?;
+    if let Some(meter_fields) = object_field("meter")? {
+        if let Some(base_value) = meter_fields.get("base") {
+            next.meter.base = base_ok(base_value.as_str().ok_or("base must be text")?)?;
         }
-        if let Some(s) = m.get("sens") {
-            n.meter.sens = s.as_f64().ok_or("sens must be a number")?.clamp(SENS.0, SENS.1);
+        if let Some(sensitivity) = meter_fields.get("sens") {
+            next.meter.sens = sensitivity.as_f64().ok_or("sens must be a number")?.clamp(SENS.0, SENS.1);
         }
-        acts.meter_route = source_of(m, &n.sources)?;
-        if m.get("reset").is_some_and(truthy) || acts.meter_route.is_some() {
-            n.meter.edits.reset();
+        acts.meter_route = source_of(meter_fields, &next.sources)?;
+        if meter_fields.get("reset").is_some_and(truthy) || acts.meter_route.is_some() {
+            next.meter.edits.reset();
         }
     }
-    if let Some(s) = obj("scope")? {
-        if let Some(b) = s.get("base") {
-            n.scope.base = base_ok(b.as_str().ok_or("base must be text")?)?;
+    if let Some(scope_fields) = object_field("scope")? {
+        if let Some(base_value) = scope_fields.get("base") {
+            next.scope.base = base_ok(base_value.as_str().ok_or("base must be text")?)?;
         }
-        acts.scope_route = source_of(s, &n.sources)?;
+        acts.scope_route = source_of(scope_fields, &next.sources)?;
         let mut set = Map::new();
-        for (k, list) in [("mode", MODES), ("layout", LAYOUTS)] {
-            if let Some(x) = s.get(k) {
-                let x = x.as_str().filter(|x| list.contains(x)).ok_or_else(|| format!("{k} is one of {}", list.join(", ")))?;
-                set.insert(k.into(), json!(x));
+        for (key, list) in [("mode", MODES), ("layout", LAYOUTS)] {
+            if let Some(value) = scope_fields.get(key) {
+                let chosen = value.as_str().filter(|allowed| list.contains(allowed)).ok_or_else(|| format!("{key} is one of {}", list.join(", ")))?;
+                set.insert(key.into(), json!(chosen));
             }
         }
         if !set.is_empty() {
             acts.scope_set = Some(Value::Object(set));
         }
     }
-    *v = n;
+    *measure = next;
     Ok(acts)
 }
 
 /// Applies POST /api/vmeasure: the settings, then the calls to the scopes. Gives the new GET reply, with `error` (the
 /// first call that failed). Why: the face draws the result at once; a refusal shows as a dot alarm.
-pub fn post(d: &Map<String, Value>) -> Result<Value, String> {
-    let (acts, v) = {
-        let mut v = lock();
-        let a = apply(&mut v, d)?;
-        save(&v);
-        (a, v.clone())
+pub fn post(fields: &Map<String, Value>) -> Result<Value, String> {
+    let (acts, snapshot) = {
+        let mut measure = lock();
+        let follows = apply(&mut measure, fields)?;
+        save(&measure);
+        (follows, measure.clone())
     };
-    let mut errs = Vec::new();
-    fn pair(r: &Option<(String, String)>) -> Option<(&str, &str)> {
-        r.as_ref().map(|(d, f)| (d.as_str(), f.as_str()))
+    let mut errors = Vec::new();
+    fn pair(route_pair: &Option<(String, String)>) -> Option<(&str, &str)> {
+        route_pair.as_ref().map(|(domain, flow)| (domain.as_str(), flow.as_str()))
     }
-    if let Some(r) = &acts.meter_route {
-        if let Err(e) = scopes::route(&v.meter.base, pair(r)) {
-            errs.push(format!("METER SOURCE: {e}"));
+    if let Some(route_to) = &acts.meter_route {
+        if let Err(error) = scopes::route(&snapshot.meter.base, pair(route_to)) {
+            errors.push(format!("METER SOURCE: {error}"));
         }
     }
-    if let Some(r) = &acts.scope_route {
-        if let Err(e) = scopes::route(&v.scope.base, pair(r)) {
-            errs.push(format!("SCOPE SOURCE: {e}"));
+    if let Some(route_to) = &acts.scope_route {
+        if let Err(error) = scopes::route(&snapshot.scope.base, pair(route_to)) {
+            errors.push(format!("SCOPE SOURCE: {error}"));
         }
     }
-    if let Some(b) = &acts.scope_set {
-        if let Err(e) = scopes::set_scope(&v.scope.base, b) {
-            errs.push(format!("SCOPE: {e}"));
+    if let Some(settings) = &acts.scope_set {
+        if let Err(error) = scopes::set_scope(&snapshot.scope.base, settings) {
+            errors.push(format!("SCOPE: {error}"));
         }
     }
-    if acts != Acts::default() {
-        refresh_slow(&v);
+    if acts != Actions::default() {
+        refresh_slow(&snapshot);
     }
     let mut out = status();
-    out["error"] = errs.first().map_or(Value::Null, |e| json!(e));
+    out["error"] = errors.first().map_or(Value::Null, |error| json!(error));
     Ok(out)
 }
 
@@ -302,17 +302,17 @@ fn scan_sources() -> Vec<Source> {
 /// Why: `scan_sources` and the tests share it.
 fn sources_from(scan: &Value) -> Vec<Source> {
     let mut out = Vec::new();
-    for d in scan.as_object().into_iter().flat_map(|o| o.values()) {
-        for f in d["flows"].as_array().into_iter().flatten() {
-            let video = f["format"].as_str().is_some_and(|x| x.ends_with(":video")) || f["media_type"].as_str().is_some_and(|x| x.starts_with("video/"));
-            let Some(id) = f["flow_id"].as_str().filter(|_| video) else { continue };
-            if out.iter().any(|s: &Source| s.flow_id == id) {
+    for domain_entry in scan.as_object().into_iter().flat_map(|object| object.values()) {
+        for flow in domain_entry["flows"].as_array().into_iter().flatten() {
+            let video = flow["format"].as_str().is_some_and(|text| text.ends_with(":video")) || flow["media_type"].as_str().is_some_and(|text| text.starts_with("video/"));
+            let Some(id) = flow["flow_id"].as_str().filter(|_| video) else { continue };
+            if out.iter().any(|source: &Source| source.flow_id == id) {
                 continue;
             }
             out.push(Source {
                 flow_id: id.into(),
-                domain_id: f["_def_domain_id"].as_str().or(d["id"].as_str()).unwrap_or("").into(),
-                label: f["label"].as_str().filter(|l| !l.is_empty()).unwrap_or(id).into(),
+                domain_id: flow["_def_domain_id"].as_str().or(domain_entry["id"].as_str()).unwrap_or("").into(),
+                label: flow["label"].as_str().filter(|text| !text.is_empty()).unwrap_or(id).into(),
             });
         }
     }
@@ -320,64 +320,64 @@ fn sources_from(scan: &Value) -> Vec<Source> {
 }
 
 /// The seconds since the first call. Why: the edit detector's clock.
-fn secs() -> f64 {
-    static T0: OnceLock<Instant> = OnceLock::new();
-    T0.get_or_init(Instant::now).elapsed().as_secs_f64()
+fn seconds() -> f64 {
+    static FIRST_CALL: OnceLock<Instant> = OnceLock::new();
+    FIRST_CALL.get_or_init(Instant::now).elapsed().as_secs_f64()
 }
 
 /// Reads the meter's metrics once and feeds the edit detector. Why: five times a second, for the readouts.
 fn refresh_meter(base: &str) {
-    let r = scopes::reading(base);
-    let t = secs();
-    let mut v = lock();
-    if v.meter.base != base {
+    let outcome = scopes::reading(base);
+    let time = seconds();
+    let mut measure = lock();
+    if measure.meter.base != base {
         return;
     }
-    match r {
-        Ok(r) => {
-            let luma = r.mean.filter(|_| r.state == "running" || r.state.is_empty());
-            let sens = v.meter.sens;
-            v.meter.edits.feed(t, luma, sens);
-            v.meter.online = true;
-            v.meter.error.clear();
-            v.meter.reading = r;
+    match outcome {
+        Ok(reading) => {
+            let luma = reading.mean.filter(|_| reading.state == "running" || reading.state.is_empty());
+            let sens = measure.meter.sens;
+            measure.meter.edits.feed(time, luma, sens);
+            measure.meter.online = true;
+            measure.meter.error.clear();
+            measure.meter.reading = reading;
         }
-        Err(e) => {
-            v.meter.online = false;
-            v.meter.error = e;
-            v.meter.reading = Reading::default();
+        Err(error) => {
+            measure.meter.online = false;
+            measure.meter.error = error;
+            measure.meter.reading = Reading::default();
         }
     }
 }
 
 /// Reads the inputs of both scopes, the X776's settings and the source list once. Why: each second, and after a POST.
-fn refresh_slow(g: &Vm) {
-    let mi = scopes::input(&g.meter.base);
-    let si = scopes::input(&g.scope.base);
-    let ss = si.as_ref().ok().map(|_| scopes::scope(&g.scope.base));
+fn refresh_slow(snapshot: &VideoMeasure) {
+    let meter_input = scopes::input(&snapshot.meter.base);
+    let scope_input = scopes::input(&snapshot.scope.base);
+    let scope_settings = scope_input.as_ref().ok().map(|_| scopes::scope(&snapshot.scope.base));
     let sources = scan_sources();
-    let mut v = lock();
-    v.sources = sources;
-    if v.meter.base == g.meter.base {
-        if let Ok(i) = mi {
-            v.meter.input = i;
+    let mut measure = lock();
+    measure.sources = sources;
+    if measure.meter.base == snapshot.meter.base {
+        if let Ok(input) = meter_input {
+            measure.meter.input = input;
         } else {
-            v.meter.input = Input::default();
+            measure.meter.input = Input::default();
         }
     }
-    if v.scope.base == g.scope.base {
-        match (si, ss) {
-            (Ok(i), Some(Ok((mode, layout)))) => {
-                v.scope.online = true;
-                v.scope.error.clear();
-                v.scope.input = i;
-                v.scope.mode = mode;
-                v.scope.layout = layout;
+    if measure.scope.base == snapshot.scope.base {
+        match (scope_input, scope_settings) {
+            (Ok(input), Some(Ok((mode, layout)))) => {
+                measure.scope.online = true;
+                measure.scope.error.clear();
+                measure.scope.input = input;
+                measure.scope.mode = mode;
+                measure.scope.layout = layout;
             }
-            (Err(e), _) | (_, Some(Err(e))) => {
-                v.scope.online = false;
-                v.scope.error = e;
-                v.scope.input = Input::default();
+            (Err(error), _) | (_, Some(Err(error))) => {
+                measure.scope.online = false;
+                measure.scope.error = error;
+                measure.scope.input = Input::default();
             }
             _ => {}
         }
@@ -387,7 +387,7 @@ fn refresh_slow(g: &Vm) {
 /// True after the first `start`.
 static STARTED: AtomicBool = AtomicBool::new(false);
 
-/// Starts the refresher: the meter's metrics each 200 ms (each 2 s while it does not answer), the inputs, the
+/// Starts the refresher: the meter's metrics each 200 milliseconds (each 2 s while it does not answer), the inputs, the
 /// scope's settings and the sources each second. Why: the readouts and lamps without a page open (BCP-008, IS-07).
 pub fn start() {
     if STARTED.swap(true, Ordering::AcqRel) {
@@ -396,12 +396,12 @@ pub fn start() {
     wbs_plugin::spawn_named("vmeasure-refresh", || {
         let mut tick = 0u64;
         loop {
-            let g = lock().clone();
-            if g.meter.online || tick.is_multiple_of(10) {
-                refresh_meter(&g.meter.base);
+            let snapshot = lock().clone();
+            if snapshot.meter.online || tick.is_multiple_of(10) {
+                refresh_meter(&snapshot.meter.base);
             }
             if tick.is_multiple_of(5) {
-                refresh_slow(&g);
+                refresh_slow(&snapshot);
             }
             tick += 1;
             std::thread::sleep(Duration::from_millis(200));
@@ -411,8 +411,8 @@ pub fn start() {
 
 /// Gives the two modules as devices. Why: the devices list, NMOS and BCP-008 show each and the flow its scope reads.
 pub fn devices() -> Vec<wbs_plugin::Device> {
-    let v = lock();
-    let dev = |id: &str, model: &str, label: &str, on: bool, input: &Input, base: &str| wbs_plugin::Device {
+    let measure = lock();
+    let device_of = |id: &str, model: &str, label: &str, on: bool, input: &Input, base: &str| wbs_plugin::Device {
         id: id.into(),
         label: format!("{model} {label}"),
         kind: "video-measure".into(),
@@ -423,7 +423,7 @@ pub fn devices() -> Vec<wbs_plugin::Device> {
         ..Default::default()
     };
     vec![
-        dev("meter", MODELS[0], "VIDEO INPUT METER", v.meter.online, &v.meter.input, &v.meter.base),
-        dev("scope", MODELS[1], "SCOPE SETUP", v.scope.online, &v.scope.input, &v.scope.base),
+        device_of("meter", MODELS[0], "VIDEO INPUT METER", measure.meter.online, &measure.meter.input, &measure.meter.base),
+        device_of("scope", MODELS[1], "SCOPE SETUP", measure.scope.online, &measure.scope.input, &measure.scope.base),
     ]
 }
