@@ -14,6 +14,23 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  # The crates that `cargo test --workspace` does not reach (Tap #93), in a job of their own beside the main tests.
+  outside-workspace:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Submodules
+        run: git submodule update --init Generators PTP Watermark modules MXL-SDK
+      - name: Plugin-Core beside the Tap (utils/gpu takes it by path)
+        run: git clone --depth 1 https://github.com/WardBeckSystems/Ward-Beck-Plugin-Core ../Ward-Beck-Plugin-Core
+      - uses: dtolnay/rust-toolchain@1.94.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: outside-workspace
+      - name: Tests of the crates outside the workspace
+        run: bash .github/scripts/test-outside-workspace.sh
+
   test:
     runs-on: ubuntu-22.04
     timeout-minutes: 60
