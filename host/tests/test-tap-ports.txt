@@ -5,7 +5,7 @@
 # or 1161) it took them first and the live Tap's control protocols stayed off (2026-12-18).
 #
 # Read by: test-tap-ports.mjs (Node), test_tap_ports.py (Python), racks.rs and thread_names.rs (include_str!) and
-# WBSps.ca/Self-Test/self_test.py. test-tap-ports.sh (CI) fails when the code reads a "WBS_*_PORT" that is not here,
+# WBSps.ca/Self-Test/self_test.py. test-tap-ports.sh (CI) fails when the code reads a port setting that is not here (see that script),
 # or when a script under host/tests, tools, apps or utils starts a Tap (sets WBS_PORT) without these.
 #
 # Not here, on purpose: WBS_PORT (each test picks its own), WBS_AES67_PORT (the RTP port of the multicast audio,

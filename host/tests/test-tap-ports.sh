@@ -4,8 +4,9 @@
 #
 # Why: a test Tap beside the live one took Ember+ :9000, IS-12 :9014, ST 2138 :9015, RPC (Remote Procedure Call) :9016,
 # OSC (Open Sound Control) :9017 and SNMP (Simple Network Management Protocol) UDP (User Datagram Protocol) 1161 first, and the live Tap's control protocols stayed off. So:
-#   1. every "WBS_*_PORT" the Rust code reads is in host/tests/test-tap-ports.txt (but WBS_PORT and WBS_AES67_PORT,
-#      see that file);
+#   1. every port setting the Rust code reads is in host/tests/test-tap-ports.txt (but WBS_PORT and WBS_AES67_PORT,
+#      see that file). A port setting is a "WBS_*_PORT", or any "WBS_*" given to a function with "port" in its name
+#      (port_from("WBS_MOS_LOWER", 10540); Tap #87). Name a new one so, or the check does not see it;
 #   2. every script or Rust test that starts a Tap (sets WBS_PORT) uses that list (test-tap-ports.txt /
 #      test-tap-ports.mjs tapPortEnv / test_tap_ports.py tap_port_env), unless it runs the Tap in a network namespace
 #      of its own (unshare -n / -rn: no port it opens is the live Tap's).
@@ -15,8 +16,8 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 list=host/tests/test-tap-ports.txt
 fail=0
-want=$(grep -rhoE --include='*.rs' --exclude-dir=target --exclude-dir=.git '"WBS_[A-Z0-9_]+_PORT"' . | tr -d '"' | sort -u \
-  | grep -vxE 'WBS_PORT|WBS_AES67_PORT' || true)
+want=$(grep -rhoE --include='*.rs' --exclude-dir=target --exclude-dir=.git '"WBS_[A-Z0-9_]+_PORT"|[a-z_]*port[a-z_]*\( *"WBS_[A-Z0-9_]+"' . \
+  | grep -oE 'WBS_[A-Z0-9_]+' | sort -u | grep -vxE 'WBS_PORT|WBS_AES67_PORT' || true)
 for variable_name in $want; do
   grep -qx "$variable_name" "$list" || { echo "✘ $variable_name is read by the code but not in $list"; fail=1; }
 done
