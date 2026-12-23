@@ -47,11 +47,29 @@ pub struct MixManifest {
     pub sources: Vec<MixSource>,
 }
 
+/// Where a flow is placed in a place (a stage, a venue, a sport): its spot on the map and how late it is heard there.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Placed {
+    pub flow: String,
+    /// Across the place, -1 (left) ... +1 (right).
+    pub across: f64,
+    /// Ahead (+1) or behind (-1) the listener.
+    pub ahead: f64,
+    /// How late it is heard, in seconds, when the place has that (the sound crossing the place at 343 metres a second).
+    pub delay_seconds: Option<f64>,
+}
+
+type PlacesProvider = Box<dyn Fn() -> Vec<Placed> + Send + Sync>;
 type Provider = Box<dyn Fn() -> Vec<MixManifest> + Send + Sync>;
 type AncProvider = Box<dyn Fn() -> Value + Send + Sync>;
 
 fn providers() -> &'static Mutex<Vec<(String, Provider)>> {
     static PROVIDERS: OnceLock<Mutex<Vec<(String, Provider)>>> = OnceLock::new();
+    PROVIDERS.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn places_providers() -> &'static Mutex<Vec<(String, PlacesProvider)>> {
+    static PROVIDERS: OnceLock<Mutex<Vec<(String, PlacesProvider)>>> = OnceLock::new();
     PROVIDERS.get_or_init(|| Mutex::new(Vec::new()))
 }
 
@@ -63,6 +81,13 @@ fn anc_providers() -> &'static Mutex<Vec<(String, AncProvider)>> {
 /// Registers (or replaces) the provider named `name`. Why: a module calls it once, when it starts.
 pub fn register(name: &str, provider: impl Fn() -> Vec<MixManifest> + Send + Sync + 'static) {
     let mut list = crate::lock(providers());
+    list.retain(|(existing, _)| existing != name);
+    list.push((name.to_string(), Box::new(provider)));
+}
+
+/// Registers (or replaces) the provider of places named `name`: where the flows stand in space and time. A source with no pan or delay of its own gets them from here.
+pub fn register_places(name: &str, provider: impl Fn() -> Vec<Placed> + Send + Sync + 'static) {
+    let mut list = crate::lock(places_providers());
     list.retain(|(existing, _)| existing != name);
     list.push((name.to_string(), Box::new(provider)));
 }
@@ -82,6 +107,16 @@ pub fn snapshot() -> Vec<MixManifest> {
             match joined.iter_mut().find(|existing| existing.master == manifest.master) {
                 Some(existing) => existing.sources.extend(manifest.sources),
                 None => joined.push(manifest),
+            }
+        }
+    }
+    // where the sources stand in space and time: from the places that hold them
+    let placed: Vec<Placed> = crate::lock(places_providers()).iter().flat_map(|(_, provider)| provider()).collect();
+    for source in joined.iter_mut().flat_map(|manifest| manifest.sources.iter_mut()) {
+        if let Some(spot) = placed.iter().find(|spot| spot.flow == source.flow) {
+            source.pan.get_or_insert(spot.across.clamp(-1.0, 1.0));
+            if source.delay_samples.is_none() {
+                source.delay_samples = spot.delay_seconds.map(|seconds| (seconds * f64::from(if source.rate_hertz == 0 { 48_000 } else { source.rate_hertz })).round() as u64);
             }
         }
     }
@@ -145,6 +180,16 @@ mod tests {
 
     fn source(flow: &str) -> MixSource {
         MixSource { flow: flow.into(), label: "MIC".into(), owner: "M457".into(), view: "premix".into(), level_decibels: -6.0, channels: 2, rate_hertz: 48_000, pan: Some(-0.5), delay_samples: None }
+    }
+
+    #[test]
+    fn a_source_takes_its_place_in_space_and_time_from_the_places() {
+        register("test-place-source", || vec![MixManifest { master: "M8".into(), flow: "out".into(), label: "OUT".into(), sources: vec![source("placed-flow")] }]);
+        register_places("test-place", || vec![Placed { flow: "placed-flow".into(), across: -2.0, ahead: 0.5, delay_seconds: Some(0.1) }]);
+        let joined = snapshot().into_iter().find(|manifest| manifest.master == "M8").unwrap();
+        assert_eq!(joined.sources[0].pan, Some(-0.5), "a pan the module gave stays");
+        let json = manifest_json(&[joined]);
+        assert_eq!(json[0]["sources"][0]["delay_samples"], 4800);
     }
 
     #[test]
