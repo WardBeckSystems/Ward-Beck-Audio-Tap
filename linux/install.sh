@@ -510,6 +510,22 @@ if command -v pactl >/dev/null 2>&1; then
   esac
 fi
 
+# 4d. The text screen's launcher: a WARD-BECK TAP icon in the application menu and the dock (it opens `ward-beck-audio-tap --tui` in a terminal)
+APPLICATION_FOLDER="$HOME/.local/share/applications"
+ICON_FOLDER="$HOME/.local/share/icons/hicolor/scalable/apps"
+mkdir -p "$APPLICATION_FOLDER" "$ICON_FOLDER"
+if [ -f "$HERE/ward-beck-tap.svg" ]; then cp "$HERE/ward-beck-tap.svg" "$ICON_FOLDER/ward-beck-tap.svg"; fi
+cat > "$APPLICATION_FOLDER/ward-beck-tap.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=WARD-BECK TAP
+Comment=The Tap's text screen: cores, plugins, errors, and the sites
+Exec=$BINARY_FOLDER/ward-beck-audio-tap --tui
+Icon=ward-beck-tap
+Terminal=true
+Categories=AudioVideo;Audio;Monitor;
+DESKTOP
+
 # 5. Enable and start service
 systemctl --user enable ward-beck-audio-tap.service
 if [ "$ROLL" = 1 ] && curl -s -m 5 -X POST "http://127.0.0.1:$TAP_PORT/api/processes/upgrade" 2>/dev/null | grep -q '"started": *true'; then
