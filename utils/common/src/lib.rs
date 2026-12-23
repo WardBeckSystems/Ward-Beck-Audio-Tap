@@ -48,6 +48,9 @@ pub mod site;
 /// Which Tap page the host has embedded ("xtm" or "built-in"): set by the host, shown by /api/status (Tap #14).
 pub mod tap_page;
 
+// Which modules this Tap carries (the install choice, linux/tap-modules.tsv).
+pub mod modules;
+
 pub use clock::{current_tai_ns, now_f64, TAI_OFFSET_SEC};
 pub use command::{run_cmd, run_cmd_full, which};
 pub use lock::{state_lock, ReentrantLock, ReentrantLockGuard};

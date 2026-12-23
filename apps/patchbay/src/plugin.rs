@@ -77,11 +77,17 @@ fn without_flow_lists(mut value: Value, path: &[&str]) -> Value {
     value
 }
 
-/// Gives GET /api/version: {tap_version, site: {directory, source, xtm_version, xtm_commit, built} | null} (Tap #4).
+/// Gives GET /api/version: {tap_version, site: {directory, source, xtm_version, xtm_commit, built} | null} (Tap #4). `modules`: the install choice, only on a Tap that carries
+/// some of them (Tap #84).
 ///
 /// Why: the XTM compares its build with the site that this Tap carries, without the cost of /api/status.
 fn version_payload() -> Value {
-    json!({"tap_version": env!("CARGO_PKG_VERSION"), "site": wbs_common::site::json()})
+    let mut payload = json!({"tap_version": env!("CARGO_PKG_VERSION"), "site": wbs_common::site::json()});
+    let choice = wbs_common::modules::current();
+    if choice.limited() {
+        payload["modules"] = choice.json();
+    }
+    payload
 }
 
 /// Does one of the patchbay's POSTs (see POSTS). An unknown path gives 404.

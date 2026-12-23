@@ -499,6 +499,15 @@ fn adopt() -> Vec<&'static str> {
             if port != 0 {
                 wbs_common::spawn_named("rack-adopt", move || ready(rack, process_id, port));
             }
+            // A process that the install choice no longer has stops (Ward-Beck-Audio-Tap#84).
+            if !super::plan::find(rack).is_some_and(super::plan::chosen) {
+                if let Some(process) = take_process(rack) {
+                    wbs_common::spawn_named("rack-left-out", move || {
+                        stop_process(rack, process);
+                    });
+                }
+                continue;
+            }
             out.push(rack);
         }
         #[cfg(not(unix))]
@@ -645,6 +654,10 @@ fn boot(adopted: &[&'static str], due: &mut HashMap<&'static str, Instant>) {
     }
     BOOTING.store(false, Ordering::Release);
     let lazy = super::plan::racks().into_iter().filter(|rack| super::plan::is_lazy(rack) && !adopted.contains(rack)).count();
+    let choice = wbs_common::modules::current();
+    if choice.limited() {
+        wbs_log::info("processes", &format!("supervisor: the install choice ({}): {} processes of the plan are left out", choice.asked.join(", "), super::plan::PLAN.len() - super::plan::racks().len()));
+    }
     wbs_log::info("processes", &format!("supervisor: boot started {count} processes in {:.1} s; {lazy} lazy ones start on their first want", boot_start.elapsed().as_secs_f64()));
 }
 

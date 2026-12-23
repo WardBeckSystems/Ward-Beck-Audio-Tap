@@ -94,7 +94,7 @@ if not (keep and key in document):
 open(path, "w").write(json.dumps(document, indent=2) + "\n")
 PY
   elif grep -q "\"$key\"" "$file"; then
-    [ "$keep" = keep ] || sed -i -E "s/\"$key\": *(\"[^\"]*\"|true|false|null|[0-9]+)/\"$key\": $value/" "$file"
+    [ "$keep" = keep ] || sed -i -E "s/\"$key\": *(\"[^\"]*\"|\[[^]]*\]|true|false|null|[0-9]+)/\"$key\": $value/" "$file"
   else
     sed -i "0,/{/s//{\n  \"$key\": $value,/" "$file"
   fi

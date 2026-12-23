@@ -177,6 +177,26 @@ each item below says what was built and where. Paths are relative to `Ward-Beck-
 
 ---
 
+## 2a. The install choice: which modules the Tap carries (Tap #84)
+
+What is not chosen is not started: no process, no thread, no poll.
+
+- **The catalogue** is `linux/tap-modules.tsv`: each process of `host/racks.toml`, its footer bucket, the XTM views it serves and the processes it needs. The Tap (`utils/common/src/modules.rs`) and the installer (`linux/tap-modules.sh`) read the same table.
+- **The choice** is `"modules": [...]` in `tap.json` (`WBS_MODULES=a,b` overrides it). A name is a module (`router`, `faders`) or a bucket (`INPUTS`, `INTERCOM`), in any case. No key, `[]` or `all` = every module.
+- **Always running:** `engine`, `statebase`, `is07` and `patchbay` (the patchbay answers `/api/status` and `/api/version`, which every page reads). Needs are followed (`coms` brings `filters`).
+- **Installer (Linux):** `--modules a,b` / `--modules-file FILE`; a new install on a terminal asks for buckets after the list of changes (Enter = all); `--yes` takes every module. An upgrade keeps the choice, `--modules` again replaces it (the service restarts, no rolling upgrade).
+- **The XTM** reads `modules.hidden_views` from `/api/version` and takes those keys, and a bucket left with none, off the footer and the side menus.
+- **Not built:** the checklist in SETTINGS → TAP, a catalogue with each module's measured cost, and the same flags in the Windows and macOS installs (the `tap.json` key works there).
+
+**Measured** (2026-12-23, 30 s `/proc` samples of a split test Tap with nothing routed and no page, in its own network and process namespace; a 12-core computer that was also building, load 6-28, so compare the two columns, not other days):
+
+| | processes (with the supervisor) | awake, % of one core | asleep | resident |
+|---|---|---|---|---|
+| every module | 81 | 39.5 and 54.4 | 15.5 | 1.8 GB |
+| `--modules router` | 6 | 2.2 | 0.3 | 0.07 GB |
+
+---
+
 ## 3. The Tap page's own bucket
 
 **Design**

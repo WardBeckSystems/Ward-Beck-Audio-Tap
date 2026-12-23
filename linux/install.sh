@@ -17,6 +17,10 @@
 #                               (docs/INSTALL-PROFILES.md §2, table in tap-profile.sh). A new install asks with a menu
 #                               (no default); without a terminal --profile is required (exit 2). An upgrade keeps the
 #                               profile in tap.json unless --profile is given.
+#   bash install.sh --modules NAME[,NAME]   the modules the Tap carries: modules or buckets of tap-modules.tsv
+#                               (ROUTER, INPUTS, …); "all" is every module. What is not named is not started. A new install
+#                               on a terminal asks; an upgrade keeps the choice in tap.json unless this is given.
+#   bash install.sh --modules-file FILE      the same names from a file ("#" starts a comment)
 #   bash install.sh --yes       no question: accepts the list of changes below (for scripts; with --profile on a new install)
 #   bash install.sh --without NAME[,NAME]   leaves lines of the list out
 #   bash install.sh --with NAME[,NAME]      puts lines in (chrony, snmp, or one that was left out before)
@@ -45,6 +49,7 @@ SITE_MODE=auto
 SNMP_MODE=auto
 SPECTROLITH_MODE=auto
 PROFILE_FLAG=""
+MODULES_FLAG=""
 YES=no
 # The one list of changes and its question
 # shellcheck source-path=SCRIPTDIR
@@ -71,8 +76,12 @@ while [ $# -gt 0 ]; do
     -y|--yes) YES=yes ;;
     --profile) PROFILE_FLAG="${2:-}"; [ -n "$PROFILE_FLAG" ] || { echo "✘ --profile needs listen, local, full or lab"; exit 2; }; shift ;;
     --profile=*) PROFILE_FLAG="${1#--profile=}" ;;
+    --modules) MODULES_FLAG="$MODULES_FLAG ${2:-}"; [ -n "${2:-}" ] || { echo "✘ --modules needs a name (a module, a bucket, or all)"; exit 2; }; shift ;;
+    --modules=*) MODULES_FLAG="$MODULES_FLAG ${1#--modules=}" ;;
+    --modules-file) MODULES_FILE="${2:-}"; [ -n "$MODULES_FILE" ] || { echo "✘ --modules-file needs a file"; exit 2; }; shift ;;
+    --modules-file=*) MODULES_FILE="${1#--modules-file=}" ;;
     -h|--help) awk 'NR > 2 { if (!/^#/) exit; print }' "$0"; exit 0 ;;
-    *) echo "✘ unknown option: $1 (--site, --no-site, --snmp, --no-snmp, --spectrolith, --no-spectrolith, --profile, --yes, --with, --without)"; exit 1 ;;
+    *) echo "✘ unknown option: $1 (--site, --no-site, --snmp, --no-snmp, --spectrolith, --no-spectrolith, --profile, --modules, --modules-file, --yes, --with, --without)"; exit 1 ;;
   esac
   shift
 done
@@ -88,6 +97,18 @@ TAP_JSON="${XDG_CONFIG_HOME:-$HOME/.config}/ward-beck-audio-tap/tap.json"
 PROFILE_NOW=$(tap_profile_read "$TAP_JSON")
 PROFILE=$(tap_profile_choose "$PROFILE_FLAG" "$PROFILE_NOW" yes) || exit 2
 UPDATE=no; if tap_profile_valid "$PROFILE_NOW"; then UPDATE=yes; fi
+
+# The install choice (tap-modules.sh): a wrong name stops here, before anything is installed
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=tap-modules.sh
+. "$HERE/tap-modules.sh"
+if [ -n "${MODULES_FILE:-}" ]; then
+  FILE_NAMES=$(tap_modules_file "$MODULES_FILE") || exit 2
+  MODULES_FLAG="$MODULES_FLAG $FILE_NAMES"
+fi
+MODULES_JSON=""
+if [ -n "${MODULES_FLAG// /}" ]; then MODULES_JSON=$(tap_modules_json "$MODULES_FLAG") || exit 2; fi
+MODULES_NOW=$(tap_modules_read "$TAP_JSON")
 
 echo "===================================================================="
 echo " Installing Ward-Beck Audio Tap"
@@ -212,6 +233,10 @@ if command -v chronyc >/dev/null; then HAVE="$HAVE chrony"
 elif [ -n "$CHRONY_INSTALL" ]; then list_add chrony yes "takes the place of the clock service here now, such as systemd-timesyncd (sudo $CHRONY_INSTALL)"; fi
 [ -z "$HAVE" ] || echo "Already here, not touched:$HAVE"
 list_ask "$YES" "$UPDATE" || exit 2
+# A new install with a person at the terminal picks its modules; --yes and a script take every module
+if [ -z "$MODULES_JSON" ] && [ "$UPDATE" = no ] && [ "$YES" = no ] && { [ -t 0 ] || [ "${WBS_INSTALL_TTY:-}" = 1 ]; }; then
+  MODULES_JSON=$(tap_modules_ask)
+fi
 echo "--------------------------------------------------------------------"
 
 # 3. The answer is given: from here on the script installs and writes.
@@ -276,6 +301,10 @@ TAP_PORT="${WBS_PORT:-8467}"
 ROLL=0
 if command -v curl >/dev/null 2>&1 && curl -s -m 3 "http://127.0.0.1:$TAP_PORT/api/processes" 2>/dev/null | grep -q '"mode": *"racks"'; then
   ROLL=1
+fi
+# A new choice of modules starts and stops processes: a rolling upgrade keeps the old set, so the service restarts
+if [ -n "$MODULES_JSON" ] && [ "$MODULES_JSON" != "$MODULES_NOW" ]; then ROLL=0; fi
+if [ "$ROLL" = 1 ]; then
   echo "• The split Tap runs: its processes get the new binary one at a time (no stop)"
 else
   systemctl --user stop ward-beck-audio-tap.service 2>/dev/null || true
@@ -377,6 +406,12 @@ fi
 # The profile in tap.json (TEST MODE starts off on a new install; an upgrade keeps what it was)
 tap_json_set "$TAP_JSON" profile "\"$PROFILE\""
 tap_json_set "$TAP_JSON" test_mode false keep
+# The install choice: written only when one was made; an upgrade without one keeps what tap.json has
+if [ -n "$MODULES_JSON" ]; then
+  tap_json_set "$TAP_JSON" modules "$MODULES_JSON"
+  MODULES_NOW=$MODULES_JSON
+fi
+if [ "$MODULES_NOW" = "[]" ]; then echo "✔ Modules: all"; else echo "✔ Modules: $MODULES_NOW (in $TAP_JSON; install again with --modules to change it)"; fi
 echo "✔ Profile: $PROFILE (in $TAP_JSON; install again with --profile to change it and its firewall rules)"
 if [ "$PROFILE" = lab ]; then
   if list_on nvidia && [ "$YES" = no ]; then tap_lab_check ask; else tap_lab_check; fi

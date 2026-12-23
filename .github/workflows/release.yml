@@ -359,7 +359,7 @@ jobs:
           N=ward-beck-audio-tap-linux
           mkdir -p "dist/$N"
           install -m 755 bins/ward-beck-audio-tap-* bins/wbs-tap-obs-*.so "dist/$N/"
-          cp linux/install.sh linux/install-list.sh linux/tap-profile.sh linux/tap-ports.tsv linux/uninstall.sh linux/kit-test.sh linux/ward-beck-audio-tap.service linux/xtm-audio-bridge.service linux/README.md LICENSE "dist/$N/"
+          cp linux/install.sh linux/install-list.sh linux/tap-profile.sh linux/tap-ports.tsv linux/tap-modules.sh linux/tap-modules.tsv linux/uninstall.sh linux/kit-test.sh linux/ward-beck-audio-tap.service linux/xtm-audio-bridge.service linux/README.md LICENSE "dist/$N/"
           perl .github/scripts/package-manual.pl docs/manual Cargo.toml "dist/$N/manual"
           # The lab profile's CBC stack (Tap #11): install.sh copies lab/ to the data folder, where the Tap finds it.
           # No submodule here: the Tap writes the built-in domain_def.json and fetches the 89 MB clip on the first POWER.

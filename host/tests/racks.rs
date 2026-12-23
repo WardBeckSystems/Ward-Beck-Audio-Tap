@@ -103,6 +103,36 @@ fn start() -> (Tap, u16) {
     start_from(None, false, "racks", 0)
 }
 
+/// Starts the Tap like `start`, with an install choice (WBS_MODULES). Why: the choice test (Ward-Beck-Audio-Tap#84).
+fn start_chosen(modules: &str) -> (Tap, u16) {
+    // The one variable reaches the child through this process: the tests of this file run one at a time (`one_tap`).
+    std::env::set_var("WBS_MODULES", modules);
+    let started = start();
+    std::env::remove_var("WBS_MODULES");
+    started
+}
+
+/// A Tap installed with the router alone starts the router and the core and nothing else, says which views it leaves
+/// out, and has no route of a module that was left out. Why: Ward-Beck-Audio-Tap#84.
+#[test]
+fn a_choice_of_modules_starts_only_those() {
+    let _one = one_tap();
+    let (_tap, port) = start_chosen("ROUTER");
+    let expected: Vec<String> = ["engine", "is07", "patchbay", "router", "statebase"].iter().map(|name| name.to_string()).collect();
+    let up = wait(60, || {
+        let up: Vec<String> = process_ids(&processes(port)).keys().filter(|name| *name != "supervisor").cloned().collect();
+        (up.len() >= expected.len()).then_some(up)
+    });
+    assert_eq!(up, Some(expected.clone()));
+    let listed = processes(port)["racks"].as_array().map(|racks| racks.len());
+    assert_eq!(listed, Some(expected.len()), "a row for each process, none for a module left out");
+    let version: serde_json::Value = wait(30, || get(port, "/api/version").filter(|(status, _)| *status == 200)).and_then(|(_, body)| serde_json::from_str(&body).ok()).unwrap_or_default();
+    let hidden = version["modules"]["hidden_views"].as_array().cloned().unwrap_or_default();
+    assert!(hidden.iter().any(|view| view == "coms") && !hidden.iter().any(|view| view == "routing"), "{version}");
+    assert!(wait(30, || get(port, "/api/router").filter(|(status, _)| *status == 200)).is_some(), "the router answers");
+    assert_eq!(get(port, "/api/coms").map(|(status, _)| status), Some(404), "no route of a module left out");
+}
+
 /// Starts the Tap like `start`, from a copy of the binary in the scratch folder when `copy` (the rolling upgrade
 /// test swaps that file). Why: the test must never replace the built binary itself. `eager`: the lazy processes start at
 /// boot too (WBS_LAZY_RACKS=0), so that a roll replaces every process of the plan. `processes`: "racks" or "one".

@@ -252,6 +252,32 @@ run lin "$(run lin "n\n"; line obs)\n"
 run lin - --yes
 eq "  an update puts it in again" "$([ -e "$PLUGIN_FILE" ] && echo there)/$(json left_out)" "there/"
 
+echo "Linux: the install choice of modules (tap-modules.sh, Tap #84)"
+modules_in_json() { tr -d ' \n' < "$TAP_JSON_FILE" | sed -n 's/.*"modules":\(\[[^]]*\]\).*/\1/p'; }
+new_home; run lin - --profile full --yes
+eq "--yes and no --modules: every module, no key" "$EXIT_STATUS/$(modules_in_json)" "0/"
+new_home; run lin - --profile full --yes --modules router
+eq "--modules: kept in tap.json" "$EXIT_STATUS/$(modules_in_json)" '0/["router"]'
+run lin - --yes
+eq "  an upgrade keeps the choice" "$(modules_in_json)" '["router"]'
+run lin - --yes --modules Intercom,router
+eq "  --modules again replaces it; a bucket in any case" "$(modules_in_json)" '["INTERCOM","router"]'
+run lin - --yes --modules all
+eq "  --modules all: every module" "$(modules_in_json)" '[]'
+printf '# mine\nrouter  faders # two\n\nTONES\n' > "$TEMPORARY_FOLDER/modules.txt"
+new_home; run lin - --profile full --yes --modules-file "$TEMPORARY_FOLDER/modules.txt"
+eq "--modules-file: its names, comments left out" "$(modules_in_json)" '["router","faders","TONES"]'
+new_home; run lin - --profile full --yes --modules nonsense
+eq "a wrong name: exit 2, nothing written or run" "$EXIT_STATUS $(changed)" "2 0"
+says "  it names the buckets" "INTERCOM"
+new_home; run lin "\n\n" --profile full
+eq "a new install on a terminal asks; Enter is every module" "$EXIT_STATUS/$(modules_in_json)" '0/[]'
+says "  the question" "Enter = every module"
+new_home; run lin "\n99\n3 intercom\n" --profile full
+eq "numbers and names pick buckets (a wrong one is asked again)" "$EXIT_STATUS/$(modules_in_json)" '0/["OUTPUTS","INTERCOM"]'
+run lin "\n"
+eq "  an update does not ask" "$(grep -c 'Enter = every module' "$TEMPORARY_FOLDER/out")/$(modules_in_json)" '0/["OUTPUTS","INTERCOM"]'
+
 # --- macOS ------------------------------------------------------------------------------------------------------------
 echo "macOS"
 TAP_JSON_FILE="$TEST_HOME/Library/Application Support/Ward-Beck Audio Tap/tap.json"

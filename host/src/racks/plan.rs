@@ -34,15 +34,25 @@ pub fn rack_of(crate_name: &str) -> &'static str {
     PLAN.iter().find(|process| process.worker.is_none() && process.crates.contains(&crate_name)).map(|process| process.name).unwrap_or(PLAN[0].name)
 }
 
-/// Gives the names of the processes, in the start order. Why: the supervisor starts one child for each.
+/// Tells if this Tap carries `process` (the install choice, wbs_common::modules). A worker process goes with the
+/// process of its plugin. Why: a module that was left out has no process (Ward-Beck-Audio-Tap#84).
+pub fn chosen(process: &PlannedProcess) -> bool {
+    let name = match process.worker {
+        Some(_) => rack_of(process.crates.first().copied().unwrap_or("")),
+        None => process.name,
+    };
+    wbs_common::modules::current().runs(name)
+}
+
+/// Gives the names of the processes that run, in the start order. Why: the supervisor starts one child for each.
 pub fn racks() -> Vec<&'static str> {
-    PLAN.iter().filter(|process| !process.crates.is_empty()).map(|process| process.name).collect()
+    PLAN.iter().filter(|process| !process.crates.is_empty() && chosen(process)).map(|process| process.name).collect()
 }
 
 /// Gives the names of the processes that serve routes (no worker processes). Why: the supervisor asks only these for
 /// a route, the hop of a flow and the parameters; a worker has no plugin.
 pub fn serving() -> Vec<&'static str> {
-    PLAN.iter().filter(|process| !process.crates.is_empty() && process.worker.is_none()).map(|process| process.name).collect()
+    PLAN.iter().filter(|process| !process.crates.is_empty() && process.worker.is_none() && chosen(process)).map(|process| process.name).collect()
 }
 
 /// Gives the crates of `rack`. Why: GET /api/processes lists them.
@@ -157,6 +167,19 @@ mod tests {
         }
         assert!(serving().contains(&MASTER), "master {MASTER} is not a plugin process");
         assert!(racks().len() >= 40, "the plan has {} processes", racks().len());
+    }
+
+    /// Each plugin process has a row in the install catalogue, and each row names a process of the plan. Why: a
+    /// process with no row could not be chosen, and would be left out of every chosen set (Ward-Beck-Audio-Tap#84).
+    #[test]
+    fn catalogue_matches_the_plan() {
+        let rows = wbs_common::modules::table();
+        for process in PLAN.iter().filter(|process| process.worker.is_none()) {
+            assert!(rows.iter().any(|row| row.process == process.name), "linux/tap-modules.tsv has no row for {}", process.name);
+        }
+        for row in rows.iter().filter(|row| row.process != "-") {
+            assert!(PLAN.iter().any(|process| process.name == row.process && process.worker.is_none()), "no process {}", row.process);
+        }
     }
 
     /// The names fit: the file name is `ward-beck-<name>`, the command name is at most 15 bytes and unique. Why: a process list

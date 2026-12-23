@@ -115,7 +115,8 @@ pub fn rack() -> Option<&'static str> {
 /// only that worker, wbs_plugin::process::worker). Why: plug_all (made by build.rs) asks it for each plugin.
 pub fn plugs(crate_name: &str) -> bool {
     match mode() {
-        Mode::One => true,
+        // in one process, a module that was left out does not plug in either
+        Mode::One => wbs_common::modules::current().runs(plan::rack_of(crate_name)),
         Mode::Supervisor => false,
         Mode::Rack(rack) => match plan::worker_of(rack) {
             Some(_) => plan::crates_of(rack).contains(&crate_name),
