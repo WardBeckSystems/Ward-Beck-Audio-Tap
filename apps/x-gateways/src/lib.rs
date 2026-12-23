@@ -330,7 +330,7 @@ impl Gateways {
         };
         let st2110_status = http::get(agent, &configuration.st2110, "/api/status");
         let st2110_configuration = st2110_status.as_ref().ok().and_then(|_| http::get(agent, &configuration.st2110, "/api/config").ok());
-        if let Some(status) = st2110_status.as_ref().ok() {
+        if let Ok(status) = st2110_status.as_ref() {
             self.assign_groups(status);
         }
         let srt_channels = http::get(agent, &configuration.srt, "/api/v1/channels");
