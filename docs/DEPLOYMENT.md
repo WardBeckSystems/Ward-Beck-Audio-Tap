@@ -245,6 +245,7 @@ that this table does not name. A variable set in the environment wins over `tap.
 | `WBS_MOS_MEDIA` | `mos-media` beside the log | The folder of the Tap's MOS media files (profile 6). |
 | `WBS_MOS_MEDIA_BASE` | `http://<host>.local:<WebSocket port>/mos/media/` | The address that the Tap's MOS objects give for their files. |
 | `WBS_MXL_REPLAY_URL` | none | The replay server (http://…) for the M5040 replay face. |
+| `WBS_REAL_REPLAY_URL` | none | Tests only: a running mxl-replay server (http://host:8150) for the ignored test of the REPLAY module (`cargo test -p wbs-x-replay real -- --ignored`). |
 | `WBS_MXL_SRT_GATEWAY_URL` | none | The SRT (Secure Reliable Transport) gateway of the encode face. |
 | `WBS_SRT_PASSPHRASE` | none | The SRT passphrase of the encode face. |
 | `WBS_MXL_WEBRTC_MONITOR_URL` | none | The WebRTC (Web Real-Time Communication) monitor of the encode face. |
