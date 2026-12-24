@@ -201,3 +201,11 @@ fn the_reply_has_the_readouts() {
     assert_eq!(reply["scope"]["modes"][6], "vectorscope");
     assert_eq!(reply["meter"]["model"], "X775");
 }
+
+#[test]
+fn the_format_is_read_from_both_rate_texts() {
+    assert_eq!(scopes::format_of(1080, "50", false), "1080p50");
+    assert_eq!(scopes::format_of(1080, "60000/1001", true), "1080i59.94");
+    assert_eq!(scopes::format_of(1080, "", false), "1080");
+    assert_eq!(scopes::format_of(0, "50", false), "");
+}

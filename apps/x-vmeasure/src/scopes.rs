@@ -62,18 +62,22 @@ pub struct Input {
     pub format: String,
 }
 
+/// Gives "1080p50", "1080i59.94" and the like; "" without a height. `rate` is the scope's own text: "50" for a whole
+/// rate, "60000/1001" otherwise. Why: the SOURCE screens show the format.
+pub fn format_of(height: u64, rate: &str, interlaced: bool) -> String {
+    let (numerator, denominator) = rate.split_once('/').unwrap_or((rate, "1"));
+    let frames = numerator.parse::<f64>().ok().zip(denominator.parse::<f64>().ok()).map(|(numerator, denominator)| numerator / denominator.max(1.0));
+    match (height, frames) {
+        (0, _) => String::new(),
+        (height, Some(frames)) => format!("{height}{}{}", if interlaced { "i" } else { "p" }, (frames * 100.0).round() / 100.0),
+        (height, None) => format!("{height}"),
+    }
+}
+
 /// Reads `/api/v1/input`. Why: the SOURCE screen shows what is routed, whoever routed it.
 pub fn input(base: &str) -> Result<Input, String> {
     let reply = remote::get(&url(base, "/api/v1/input"))?;
-    let height = reply["height"].as_u64().unwrap_or(0);
-    let rate = reply["rate"].as_str().unwrap_or("");
-    // "50/1" → 50, "60000/1001" → 59.94
-    let fps = rate.split_once('/').and_then(|(numerator, denominator)| Some(numerator.parse::<f64>().ok()? / denominator.parse::<f64>().ok()?.max(1.0)));
-    let format = match (height, fps) {
-        (0, _) => String::new(),
-        (height, Some(frames)) => format!("{height}{}{}", if reply["interlaced"].as_bool() == Some(true) { "i" } else { "p" }, (frames * 100.0).round() / 100.0),
-        (height, None) => format!("{height}"),
-    };
+    let format = format_of(reply["height"].as_u64().unwrap_or(0), reply["rate"].as_str().unwrap_or(""), reply["interlaced"].as_bool() == Some(true));
     let on = reply["route"]["enable"].as_bool().unwrap_or(false);
     Ok(Input {
         state: reply["state"].as_str().unwrap_or("").into(),
