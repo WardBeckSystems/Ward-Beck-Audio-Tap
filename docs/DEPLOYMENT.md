@@ -259,6 +259,23 @@ that this table does not name. A variable set in the environment wins over `tap.
 | `WBS_REAL_SOURCE_FLOW` | none | Tests only (`cargo test -p wbs-x-gateways -- --ignored`, against a running server): the source video flow. |
 | `WBS_REAL_ST2110_URL` | none | Tests only (`cargo test -p wbs-x-gateways -- --ignored`, against a running server): the ST 2110 gateway. |
 | `WBS_REAL_ST2110_NODE_URL` | none | Tests only (`cargo test -p wbs-x-gateways -- --ignored`, against a running server): the gateway's node address. |
+| `WBS_REAL_DOMAIN` | none | Tests only (`cargo test -p wbs-x-encode -- --ignored`, against running servers): the domain id of the flows the monitor shows. |
+| `WBS_REAL_VIDEO_FLOW` | none | Tests only (`cargo test -p wbs-x-encode -- --ignored`, against running servers): the video flow the monitor shows. |
+| `WBS_REAL_AUDIO_FLOW` | none | Tests only (`cargo test -p wbs-x-encode -- --ignored`, against running servers): the audio flow the monitor plays. |
+| `WBS_REAL_MONITOR` | none | Tests only (`cargo test -p wbs-x-encode -- --ignored`, against running servers): the WebRTC monitor. |
+| `WBS_REAL_MONITOR_NMOS` | none | Tests only (`cargo test -p wbs-x-encode -- --ignored`, against running servers): the NMOS (Networked Media Open Specifications) address of the WebRTC monitor. |
+| `WBS_REAL_OBS` | none | Tests only (`cargo test -p wbs-x-encode -- --ignored`, against running servers): the WebSocket address of a throwaway OBS; the test records on it. |
+| `WBS_REAL_OBS_PASSWORD` | none | Tests only (`cargo test -p wbs-x-encode -- --ignored`, against running servers): the password of that OBS. |
+| `WBS_REAL_SRT_GATEWAY` | none | Tests only (`cargo test -p wbs-x-encode -- --ignored`, against running servers): the SRT (Secure Reliable Transport) gateway that sends. |
+| `WBS_REAL_SRT_PEER_GATEWAY` | none | Tests only (`cargo test -p wbs-x-encode -- --ignored`, against running servers): the SRT gateway at the far end. |
+| `WBS_REAL_SRT_PRIMARY` | none | Tests only (`cargo test -p wbs-x-encode -- --ignored`, against running servers): the primary SRT address. |
+| `WBS_REAL_SRT_SECONDARY` | none | Tests only (`cargo test -p wbs-x-encode -- --ignored`, against running servers): the secondary SRT address. |
+| `WBS_REAL_SDI_URL` | none | Tests only (`cargo test -p wbs-x-gateways -- --ignored`, against running servers): the SDI (Serial Digital Interface) function, with no channel set up. |
+| `WBS_REAL_INTERCOM_URL` | none | Tests only (`cargo test -p wbs-x-gateways -- --ignored`, against running servers): the intercom bridge. |
+| `WBS_REAL_INTERCOM_TSL` | none | Tests only (`cargo test -p wbs-x-gateways -- --ignored`, against running servers): the address that takes the TSL tally of the intercom bridge. |
+| `WBS_REAL_TALKTOME_URL` | none | Tests only (`cargo test -p wbs-x-gateways -- --ignored`, against running servers): the TalkToMe server. |
+| `WBS_REAL_TALKTOME_KEY` | none | Tests only (`cargo test -p wbs-x-gateways -- --ignored`, against running servers): the API key of that TalkToMe server. |
+| `WBS_CONSOLE1_FILE` | `console1.json` beside the log | Where the Console 1 settings are kept: the MIDI ports that were picked. |
 | `WBS_TALLY_CAP_CHILD` | none | Tests only: set by the tally store test on its own child process. |
 | `WBS_MXL_SRT_GATEWAY_URL` | none | The SRT (Secure Reliable Transport) gateway of the encode face. |
 | `WBS_SRT_PASSPHRASE` | none | The SRT passphrase of the encode face. |

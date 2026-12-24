@@ -422,7 +422,7 @@ fn real_obs() {
     record::post(&json!({"key": "rec"})).unwrap();
     wait_for("recording, the time running", || {
         let reply = record::status();
-        reply.recording && reply.timecode >= "00:00:02".to_string()
+        reply.recording && reply.timecode.as_str() >= "00:00:02"
     });
     record::post(&json!({"key": "pause"})).unwrap();
     wait_for("paused", || record::status().paused);
