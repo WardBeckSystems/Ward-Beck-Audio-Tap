@@ -69,6 +69,9 @@ impl Engine {
             if let Some(value) = &link_set.visca {
                 link.visca = value.trim().to_string();
             }
+            if let Some(value) = &link_set.model {
+                link.model = value.trim().to_ascii_lowercase();
+            }
             if let Some(value) = &link_set.cc {
                 link.cc = value.trim().to_string();
             }

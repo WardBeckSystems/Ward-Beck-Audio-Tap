@@ -4,7 +4,7 @@
 //! Why its own: the PTZ (Pan-Tilt-Zoom) bucket's crate (apps/x-ptz) is written at the same time and no crate depends on another
 //! application (Tap DOCUMENTATION.md §4). These are only the shading commands; pan / tilt / zoom are the PTZ's.
 //!
-//! The commands (VISCA, camera address 1, as Sony BRC / SRG and most PTZ cameras take them):
+//! The commands of a camera with no model named (head.rs has the named models' own) (VISCA, camera address 1, as Sony BRC / SRG and most PTZ cameras take them):
 //!
 //! | Control | Command | Value |
 //! |---|---|---|
@@ -51,6 +51,51 @@ pub fn exposure_manual() -> Vec<u8> {
 pub fn white_balance_manual() -> Vec<u8> {
     vec![0x81, 0x01, 0x04, 0x35, 0x05, 0xFF]
 }
+/// IRIS at a camera's own position. Why: each head has its own range (head.rs).
+pub fn iris_position(position: u16) -> Vec<u8> {
+    direct(0x4B, position)
+}
+/// GAIN at a camera's own position.
+pub fn gain_position(position: u16) -> Vec<u8> {
+    direct(0x4C, position)
+}
+/// SHUTTER at a camera's own position.
+pub fn shutter_at(position: u16) -> Vec<u8> {
+    direct(0x4A, position)
+}
+/// The master black of the BRC (Sony's remote camera) heads: 81 01 7E 04 45 0p 0p FF, 0x00 (−48) … 0x30 (0) … 0x60 (48).
+pub fn master_black(position: u16) -> Vec<u8> {
+    let [_, _, high, low] = nibbles(position);
+    vec![0x81, 0x01, 0x7E, 0x04, 0x45, high, low, 0xFF]
+}
+/// The gamma level of the BRC heads: 81 01 7E 01 71 0p 0p FF, 0x00 … 0x0E.
+pub fn gamma_level(position: u16) -> Vec<u8> {
+    let [_, _, high, low] = nibbles(position);
+    vec![0x81, 0x01, 0x7E, 0x01, 0x71, high, low, 0xFF]
+}
+/// Colour bars on (02) or off (03): 81 01 04 7D 0p FF.
+pub fn colour_bars(on: bool) -> Vec<u8> {
+    vec![0x81, 0x01, 0x04, 0x7D, if on { 0x02 } else { 0x03 }, 0xFF]
+}
+/// The ILME-FR7's master black: 81 01 05 48 0q 0q 0q 0q FF.
+pub fn cinema_master_black(level: u16) -> Vec<u8> {
+    let nibble_values = nibbles(level);
+    vec![0x81, 0x01, 0x05, 0x48, nibble_values[0], nibble_values[1], nibble_values[2], nibble_values[3], 0xFF]
+}
+/// The ILME-FR7's R black (`red`) or B black: 81 01 7E 04 43 / 44 0q 0q 0q 0q FF.
+pub fn cinema_black(red: bool, level: u16) -> Vec<u8> {
+    let nibble_values = nibbles(level);
+    vec![0x81, 0x01, 0x7E, 0x04, if red { 0x43 } else { 0x44 }, nibble_values[0], nibble_values[1], nibble_values[2], nibble_values[3], 0xFF]
+}
+/// The ILME-FR7's R gain (`red`) or B gain in white balance Memory A: 81 01 7E 04 46 / 56 02 0r 0r 0r 0r FF.
+pub fn cinema_white_gain(red: bool, level: u16) -> Vec<u8> {
+    let nibble_values = nibbles(level);
+    vec![0x81, 0x01, 0x7E, 0x04, if red { 0x46 } else { 0x56 }, 0x02, nibble_values[0], nibble_values[1], nibble_values[2], nibble_values[3], 0xFF]
+}
+/// The one-push white balance trigger (the ILME-FR7's WB SET).
+pub fn white_balance_trigger() -> Vec<u8> {
+    vec![0x81, 0x01, 0x04, 0x10, 0x05, 0xFF]
+}
 /// IRIS from `open` 0 … 100 % to position 0x00 … 0x11. Why: IRIS is a percentage on the face, as SPOG's (Like.audio SPOG).
 pub fn iris(open: f64) -> Vec<u8> {
     direct(0x4B, ((open.clamp(0.0, 100.0) / 100.0) * 17.0).round() as u16)
@@ -85,7 +130,7 @@ pub fn saturation(percent: f64) -> Vec<u8> {
 }
 /// AUTO WB (white balance): one-push mode, then the trigger. Why: the AUTO WB key (issue #194).
 pub fn auto_white_balance() -> Vec<Vec<u8>> {
-    vec![vec![0x81, 0x01, 0x04, 0x35, 0x03, 0xFF], vec![0x81, 0x01, 0x04, 0x10, 0x05, 0xFF]]
+    vec![vec![0x81, 0x01, 0x04, 0x35, 0x03, 0xFF], white_balance_trigger()]
 }
 
 /// The sequence number of the VISCA-over-IP frames. Why: the camera answers each by it.

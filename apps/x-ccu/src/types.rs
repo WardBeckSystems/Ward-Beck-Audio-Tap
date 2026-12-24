@@ -108,6 +108,9 @@ impl PaintSet {
 pub struct LinkSet {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub visca: Option<String>,
+    /// `standard`, `sony-brc-x400`, `sony-brc-x1000` or `sony-ilme-fr7`
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cc: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -179,6 +182,11 @@ pub fn parse(body_value: &serde_json::Value) -> Result<CcuPost, String> {
     if let Some(pick) = body.pick {
         if !(1..=crate::model::CAMS as u32).contains(&pick) {
             return Err(format!("pick: {pick} is not 1-8"));
+        }
+    }
+    if let Some(name) = body.link.as_ref().and_then(|link| link.model.as_deref()) {
+        if crate::head::Head::parse(name).is_none() {
+            return Err(format!("model: {name} is not {}", crate::head::HEADS.map(crate::head::Head::name).join(" | ")));
         }
     }
     if let Some(channel) = body.link.as_ref().and_then(|link| link.cc_channel) {

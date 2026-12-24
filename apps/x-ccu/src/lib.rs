@@ -13,13 +13,14 @@
 //! - GET  /api/ccu: {rcps: [{id, cam}], cams: [{n, name, paint, link, scenes, via, fault}]} (types.rs)
 //! - POST /api/ccu: see types::CcuPost. The reply is the new GET reply.
 //!
-//! Files: model.rs (the state), route.rs (where a control goes), visca.rs (the camera commands), http.rs (the
+//! Files: model.rs (the state), route.rs (where a control goes), visca.rs (the camera commands), head.rs (what each camera model takes), http.rs (the
 //! corrector's client), engine.rs (POST → state → plans), types.rs (the typed reply and body), plugin.rs (the host).
 //! The state is saved in ccu.json beside the Tap log.
 
 #[cfg(test)]
 mod api_tests;
 pub mod engine;
+pub mod head;
 pub mod http;
 pub mod model;
 mod plugin;

@@ -5,6 +5,8 @@
 //! Why: issue #194: "camera paint over its own protocol where it has one; else applied on the flow by
 //! mxl-color-corrector". The rule, per control:
 //!
+//! Which controls a camera's head takes over VISCA depends on the model it is named as (head.rs). With no model named:
+//!
 //! | Control | VISCA (first) | colour corrector (else) |
 //! |---|---|---|
 //! | IRIS, SHUTTER | iris, shutter | — (a flow has no iris) |
@@ -17,7 +19,10 @@
 //! | GAMUT CLIP | — | `rgb_clip` |
 //! | GAMMA, BARS | — | — (held: no common VISCA command, none in the corrector 1.x) |
 //! | AUTO WB | one-push WB | — |
+//!
+//! A named Sony model adds M.BLACK, GAMMA or BARS at the camera, or takes some away (head.rs).
 
+use crate::head::Head;
 use crate::model::{Link, Paint, CONTROLS, SWITCHES};
 use crate::{http, visca};
 use schemars::JsonSchema;
@@ -36,14 +41,16 @@ pub enum Via {
     Held,
 }
 
-/// The controls the camera's own VISCA paints. Why: the table above.
-const VISCA_KEYS: &[&str] = &["iris", "shutter_hz", "m_gain", "r_gain", "b_gain", "saturation"];
+/// The head of a camera. Why: an unknown name in an edited ccu.json is taken as no model named.
+fn head_of(link: &Link) -> Head {
+    Head::parse(&link.model).unwrap_or(Head::Standard)
+}
 /// The controls the colour corrector applies on the flow. Why: the table above.
 const CC_KEYS: &[&str] = &["m_gain", "m_black", "r_gain", "g_gain", "b_gain", "r_black", "g_black", "b_black", "saturation", "gamut_clip"];
 
 /// Gives where control `key` of a camera with `link` goes. Why: VISCA first, then the corrector, else held.
 pub fn via(key: &str, link: &Link) -> Via {
-    if !link.visca.trim().is_empty() && VISCA_KEYS.contains(&key) {
+    if !link.visca.trim().is_empty() && head_of(link).takes(key) {
         Via::Visca
     } else if !link.cc.trim().is_empty() && CC_KEYS.contains(&key) {
         Via::Cc
@@ -80,7 +87,6 @@ pub fn plan(paint: &Paint, link: &Link, keys: &[&str], auto_white_balance: bool)
     for key in keys {
         match via(key, link) {
             Via::Visca => {
-                let value = paint.get(key).unwrap_or(0.0);
                 if matches!(*key, "iris" | "shutter_hz" | "m_gain") && !exposure_manual_sent {
                     exposure_manual_sent = true;
                     plan_out.visca.push(visca::exposure_manual());
@@ -89,14 +95,7 @@ pub fn plan(paint: &Paint, link: &Link, keys: &[&str], auto_white_balance: bool)
                     white_balance_manual_sent = true;
                     plan_out.visca.push(visca::white_balance_manual());
                 }
-                plan_out.visca.push(match *key {
-                    "iris" => visca::iris(value),
-                    "shutter_hz" => visca::shutter(value),
-                    "m_gain" => visca::gain(value),
-                    "r_gain" => visca::red_blue_gain(true, value),
-                    "b_gain" => visca::red_blue_gain(false, value),
-                    _ => visca::saturation(value),
-                });
+                plan_out.visca.extend(head_of(link).command(key, paint));
             }
             Via::Cc => {
                 let value = paint.get(key).unwrap_or(0.0);
@@ -123,7 +122,7 @@ pub fn plan(paint: &Paint, link: &Link, keys: &[&str], auto_white_balance: bool)
         }
     }
     if auto_white_balance && !link.visca.trim().is_empty() {
-        plan_out.visca.extend(visca::auto_white_balance());
+        plan_out.visca.extend(head_of(link).auto_white_balance());
     }
     if !cc.is_empty() {
         plan_out.cc = Some(Value::Object(cc));
@@ -155,7 +154,7 @@ mod tests {
     /// A camera with VISCA paints IRIS at its head; without it, IRIS is held and M.GAIN goes to the corrector.
     #[test]
     fn visca_first_then_the_corrector() {
-        let both = Link { visca: "10.0.0.20:52381".into(), cc: "http://127.0.0.1:8140".into(), cc_channel: 1 };
+        let both = Link { visca: "10.0.0.20:52381".into(), cc: "http://127.0.0.1:8140".into(), cc_channel: 1, ..Link::default() };
         let cc_only = Link { visca: String::new(), ..both.clone() };
         assert_eq!(via("iris", &both), Via::Visca);
         assert_eq!(via("iris", &cc_only), Via::Held);
@@ -163,6 +162,11 @@ mod tests {
         assert_eq!(via("g_gain", &both), Via::Cc);
         assert_eq!(via("gamma", &both), Via::Held);
         assert_eq!(via("m_black", &Link::default()), Via::Held);
+        let named_camera = Link { model: "sony-brc-x400".into(), ..both.clone() };
+        assert_eq!(via("gamma", &named_camera), Via::Visca);
+        assert_eq!(via("bars", &named_camera), Via::Visca);
+        assert_eq!(via("m_black", &named_camera), Via::Visca);
+        assert_eq!(via("g_gain", &named_camera), Via::Cc);
     }
 
     /// The corrector's body: gain is 100 + M.GAIN, the trims grouped as white / black.

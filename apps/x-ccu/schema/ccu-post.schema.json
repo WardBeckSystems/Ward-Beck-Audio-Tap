@@ -115,6 +115,10 @@
         "visca": {
           "type": "string"
         },
+        "model": {
+          "description": "`standard`, `sony-brc-x400`, `sony-brc-x1000` or `sony-ilme-fr7`",
+          "type": "string"
+        },
         "cc": {
           "type": "string"
         },

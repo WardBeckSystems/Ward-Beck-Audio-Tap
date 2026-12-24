@@ -175,11 +175,16 @@
       "required": [
         "cc",
         "cc_channel",
+        "model",
         "visca"
       ],
       "properties": {
         "visca": {
           "description": "`host:port` of the camera's VISCA: port 52381 = VISCA over IP (Internet Protocol) (Sony framing), any other port = raw VISCA on UDP (User Datagram Protocol).",
+          "type": "string"
+        },
+        "model": {
+          "description": "the camera's model (head.rs): \"\" or `standard`, `sony-brc-x400`, `sony-brc-x1000`, `sony-ilme-fr7`",
           "type": "string"
         },
         "cc": {

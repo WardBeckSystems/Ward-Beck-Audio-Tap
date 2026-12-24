@@ -160,6 +160,8 @@ impl Paint {
 pub struct Link {
     /// `host:port` of the camera's VISCA: port 52381 = VISCA over IP (Internet Protocol) (Sony framing), any other port = raw VISCA on UDP (User Datagram Protocol).
     pub visca: String,
+    /// the camera's model (head.rs): "" or `standard`, `sony-brc-x400`, `sony-brc-x1000`, `sony-ilme-fr7`
+    pub model: String,
     /// the base address of the mxl-color-corrector on this camera's flow (`http://127.0.0.1:8140`)
     pub cc: String,
     /// the corrector's channel that reads this camera's flow (1-16)
