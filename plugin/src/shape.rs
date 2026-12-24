@@ -34,6 +34,8 @@ pub enum Domain {
     Turrets,
     Panels,
     Timing,
+    /// The clock faces.
+    Clocks,
     Recording,
     Playout,
     Moip,
@@ -95,6 +97,7 @@ impl Domain {
             Turrets => "TURRETS",
             Panels => "PANELS",
             Timing => "TIMING",
+            Clocks => "CLOCKS",
             Recording => "RECORDING",
             Playout => "PLAYOUT",
             Moip => "MOIP",
@@ -131,6 +134,7 @@ impl Domain {
             Turrets => (5, Half, "#7bc043"),
             Panels => (4, Diamond, "#8d9095"),
             Timing => (12, Bar, "#d62c2c"),
+            Clocks => (12, Wedge, "#2b8a8a"),
             Recording => (3, Wedge, "#b5472b"),
             Playout => (5, Wedge, "#e07a1f"),
             Moip => (8, Dot, "#2f7fd0"),
@@ -229,9 +233,9 @@ pub fn app_of(flow: &str) -> Option<&'static App> {
 mod tests {
     use super::*;
 
-    const ALL: [Domain; 24] = {
+    const ALL: [Domain; 25] = {
         use Domain::*;
-        [Inputs, Outputs, Console, Summing, Placement, Processing, Mixers, Effects, Monitoring, Intercom, Turrets, Panels, Timing, Recording, Playout, Moip, Mxl, Nmos, Control, Tones, Analyzers, Logic, Scte, Remote]
+        [Inputs, Outputs, Console, Summing, Placement, Processing, Mixers, Effects, Monitoring, Intercom, Turrets, Panels, Timing, Clocks, Recording, Playout, Moip, Mxl, Nmos, Control, Tones, Analyzers, Logic, Scte, Remote]
     };
 
     #[test]
