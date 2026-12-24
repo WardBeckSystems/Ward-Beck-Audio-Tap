@@ -18,8 +18,8 @@
 //! `off` from the flag, the environment or the file wins over all: no site, and `/` is the Tap page.
 //!
 //! The Tap reads `site-version.json` of the site ({xtm_version, xtm_commit, built}, written by the `site` job of the
-//! release) at start, and again when the site self-update (`repoint`, Tap #16) swaps in a new site. Thus `/api/status` and
-//! `/api/version` can tell which XTM this Tap has.
+//! release) each time it is asked. Thus `/api/status` and `/api/version` tell which XTM this Tap has, also after the
+//! site self-update (Tap #16) swapped in a new site from another process of the split Tap (docs/PROCESSES.md).
 
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -114,16 +114,18 @@ pub fn read_version(folder: &Path) -> Option<Version> {
     parse_version(&std::fs::read_to_string(folder.join("site-version.json")).ok()?)
 }
 
-/// The site and its version. Why: all getters read it.
-#[derive(Clone)]
-struct Found {
-    site: Site,
-    version: Option<Version>,
-}
-
 /// The result of the lookup, found one time at start. `repoint` changes it when the site self-update (Tap #16) swaps
-/// in a new `site/`. Why: the lookup runs one time, but the folder and its version can change while the Tap runs.
-static FOUND: OnceLock<RwLock<Found>> = OnceLock::new();
+/// in a new `site/`. Why: the lookup runs one time, but the folder can change while the Tap runs.
+static FOUND: OnceLock<RwLock<Site>> = OnceLock::new();
+
+/// Gives the version that the folder of `site` holds now, or None.
+/// Why: the self-update swaps the folder in one process of the split Tap, and each other process must tell it too.
+fn version_of(site: &Site) -> Option<Version> {
+    match site {
+        Site::Dir { path, .. } => read_version(path),
+        _ => None,
+    }
+}
 
 /// Gives the folder of the installed binary: of `tap_binary` (WBS_TAP_BINARY), else of `current_executable`.
 /// Why: in the split Tap (docs/PROCESSES.md) each process runs from its link in `ward-beck.processes/`, so the folder
@@ -134,15 +136,10 @@ fn binary_folder(tap_binary: Option<std::ffi::OsString>, current_executable: Opt
 }
 
 /// Runs the lookup with the command line, the environment, tap.json and the folders. Why: `init` and found call it.
-fn find(arguments: &[String]) -> Found {
+fn find(arguments: &[String]) -> Site {
     let executable_folder = binary_folder(std::env::var_os("WBS_TAP_BINARY"), std::env::current_exe().ok());
     let configured = crate::profile::config().site;
-    let site = resolve(crate::profile::flag_value(arguments, "--site"), &Environment::from_process(), configured.as_deref(), &executable_folder, &data_folder());
-    let version = match &site {
-        Site::Dir { path, .. } => read_version(path),
-        _ => None,
-    };
-    Found { site, version }
+    resolve(crate::profile::flag_value(arguments, "--site"), &Environment::from_process(), configured.as_deref(), &executable_folder, &data_folder())
 }
 
 /// Finds the site one time, at start (main, after `profile::init`), and logs the result.
@@ -151,24 +148,24 @@ pub fn init(arguments: &[String]) {
     // The first call wins, so this fills the lock before any getter can fill it without the arguments.
     let _ = FOUND.get_or_init(|| RwLock::new(find(arguments)));
     let current = found();
-    match &current.site {
-        Site::Dir { path, source } => wbs_log::info("site", &format!("serving the XTM from {} (from {source}){}", path.display(), current.version.as_ref().and_then(|version| version.xtm_version.as_deref()).map(|xtm_version| format!(", XTM {xtm_version}")).unwrap_or_default())),
+    match &current {
+        Site::Dir { path, source } => wbs_log::info("site", &format!("serving the XTM from {} (from {source}){}", path.display(), version_of(&current).and_then(|version| version.xtm_version).map(|xtm_version| format!(", XTM {xtm_version}")).unwrap_or_default())),
         Site::Off => wbs_log::info("site", "site off: / is the Tap page"),
         Site::None => {}
     }
 }
 
 /// Gives the lock of the result. Without `init`, it looks without arguments. Why: the getters and repoint use it.
-fn lock() -> &'static RwLock<Found> {
+fn lock() -> &'static RwLock<Site> {
     FOUND.get_or_init(|| RwLock::new(find(&[])))
 }
 
 /// Gives a copy of the result. Why: the getters give owned values, because repoint can change the result.
-fn found() -> Found {
+fn found() -> Site {
     lock().read().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
 }
 
-/// Points the site at `folder` and reads its `site-version.json` again; the source stays. Gives false (and changes
+/// Points the site at `folder`; the source stays. Gives false (and changes
 /// nothing) when `folder` holds no index.html.
 /// Why: the site self-update (apps/siteupdate) swaps a new `site/` in while the Tap runs.
 pub fn repoint(folder: &Path) -> bool {
@@ -176,22 +173,22 @@ pub fn repoint(folder: &Path) -> bool {
         return false;
     }
     let mut current = lock().write().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let source = match &current.site {
+    let source = match &*current {
         Site::Dir { source, .. } => source,
         _ => "update",
     };
-    *current = Found { site: Site::Dir { path: folder.to_path_buf(), source }, version: read_version(folder) };
+    *current = Site::Dir { path: folder.to_path_buf(), source };
     true
 }
 
 /// Gives the result of the lookup. Why: the status routes tell off, none, or the folder.
 pub fn site() -> Site {
-    found().site
+    found()
 }
 
 /// Gives the folder of the site, if there is one. Why: http.rs serves the files from it.
 pub fn current() -> Option<PathBuf> {
-    match found().site {
+    match found() {
         Site::Dir { path, .. } => Some(path),
         _ => None,
     }
@@ -199,16 +196,16 @@ pub fn current() -> Option<PathBuf> {
 
 /// Gives the version of the site, if known. Why: /api/version and the site self-update show it.
 pub fn version() -> Option<Version> {
-    found().version
+    version_of(&found())
 }
 
 /// Gives the folder, source, xtm_version, xtm_commit and built of the site as JSON (the keys below), or null with no site.
 /// Why: /api/status, /api/diagnostics and /api/version show it.
 pub fn json() -> Value {
     let current = found();
-    match &current.site {
+    match &current {
         Site::Dir { path, source } => {
-            let version = current.version.unwrap_or_default();
+            let version = version_of(&current).unwrap_or_default();
             json!({"dir": path.display().to_string(), "source": source, "xtm_version": version.xtm_version, "xtm_commit": version.xtm_commit, "built": version.built})
         }
         _ => Value::Null,
@@ -225,6 +222,18 @@ mod tests {
         assert_eq!(binary_folder(Some("/opt/tap/ward-beck-audio-tap".into()), link.clone()), PathBuf::from("/opt/tap"));
         assert_eq!(binary_folder(Some("".into()), link), PathBuf::from("/opt/tap/ward-beck.processes"));
         assert_eq!(binary_folder(None, Some(PathBuf::from("/opt/tap/ward-beck-audio-tap"))), PathBuf::from("/opt/tap"));
+    }
+
+    #[test]
+    fn a_site_swapped_by_another_process_gives_its_new_version() {
+        let tree = Tree::new("swapped");
+        let folder = tree.0.join("site");
+        std::fs::create_dir_all(&folder).unwrap();
+        let site = Site::Dir { path: folder.clone(), source: "data" };
+        for release in ["26.12.1", "26.12.22"] {
+            std::fs::write(folder.join("site-version.json"), format!("{{\"xtm_version\":\"{release}\"}}")).unwrap();
+            assert_eq!(version_of(&site).and_then(|version| version.xtm_version).as_deref(), Some(release));
+        }
     }
 
     /// A temporary folder tree. The drop removes it.
