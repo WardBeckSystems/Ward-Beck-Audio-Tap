@@ -243,6 +243,7 @@ pub(crate) fn idle_by_inputs(nodes: &mut [Value], edges: &[Value]) {
 /// Why: a stopped generator writes nothing by design. The map marks its flow idle, not stalled.
 fn generator_off(flow: &str) -> bool {
     crate::spitters::devices().into_iter().chain(crate::batch::devices()).chain([crate::arpeggio::device()]).chain(crate::shepard::devices()).any(|device| !device.on && device.writes.iter().any(|written| written == flow))
+        || (flow == crate::ot157::FLOW_ID && !crate::ot157::is_on())
 }
 
 /// Gives the signal path of the engine's own flows (wbs_plugin::path): the edge bridge into the master, and every
@@ -270,6 +271,7 @@ fn hop_of(media_engine: &crate::MxlEngine, flow: &str) -> Option<Hop> {
         "wbs-flow-ref-tone" => generated("POD-33 REF 1", "POD-33 REF 1: its own tone as set on its panel (default 1 kHz at -18 dBFS), L on L C Ls, R on R LFE Rs".into()),
         "wbs-flow-ref-tone-2" | "wbs-flow-ref-tone-3" | "wbs-flow-ref-tone-4" => generated(&format!("POD-33 REF {}", &flow[flow.len() - 1..]), format!("POD-33 REF {}: its own tone as set on its panel (default 1 kHz at -18 dBFS), L on L C Ls, R on R LFE Rs", &flow[flow.len() - 1..])),
         "wbs-flow-ref-tone-low" => generated("POD-33 low tone", format!("POD-33 tone, {} Hz sine at -18 dBFS, the same on all six channels", crate::low_tone_hertz())),
+        crate::ot157::FLOW_ID => generated("M446 OT157", "M446 McCurdy OT157 oscillator: one sine as set on its panel, all six channels".into()),
         "wbs-flow-bit-spitter" => generated("M452S Bit Spitter", "M452S Bit Spitter walking ones: one bit a second, a 1 kHz square at that bit's weight (-6 ... -60 dBFS), all six channels".into()),
         "wbs-flow-8ch-id" => generated("8-Channel ID", "8-Channel ID: channel n at n x 100 Hz, -18 dBFS".into()),
         "wbs-flow-8ch-diagonal" => generated("8-Channel Diagonal", "8-Channel Diagonal: 1 kHz, -38 ... -3 dBFS rising across channels 1-8, mirrored every 2 s".into()),
@@ -334,10 +336,11 @@ mod tests {
             "wbs-flow-8ch-diagonal",
             "wbs-flow-shepard-up",
             "wbs-flow-shepard-down",
+            "wbs-flow-ot157",
         ];
         let flows: Vec<Value> = ids.iter().map(|id| flow(id)).collect();
         let (nodes, edges, flow_count, origin_count) = build(&flows, &hop);
-        assert_eq!((flow_count, origin_count), (10, 10));
+        assert_eq!((flow_count, origin_count), (11, 11));
         let island_report = islands(&nodes, &edges);
         assert_eq!(island_report["islands"], 0, "{island_report}");
         assert!(edges.contains(&json!({"from": "origin:generator: POD-33 REF 3", "to": "wbs-flow-ref-tone-3"})));

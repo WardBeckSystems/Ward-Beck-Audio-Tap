@@ -140,7 +140,7 @@ impl Inner {
 
     /// Runs the tones: the POD-33's four reference tones, each with its own setting, into its own flow (reftones.rs:
     /// reference 1 into the tone flow, references 2 … 4 into the flows after the Bit Spitter's), and the 400 / 100 hertz
-    /// low tone.
+    /// low tone, and the M446 OT157 oscillator (ot157.rs).
     ///
     /// Why: the router and the meters need the reference tones as live flows.
     pub(crate) fn tone_worker(self: Arc<Self>) {
@@ -148,6 +148,7 @@ impl Inner {
         let sample_rate = 48000.0f64;
         let mut generators: Vec<reftones::ToneGenerator> = (0..reftones::REFERENCE_TONES).map(|_| reftones::ToneGenerator::new()).collect();
         let (mut left, mut right) = (vec![0.0f64; QUANTUM], vec![0.0f64; QUANTUM]);
+        let mut oscillator = reftones::ToneGenerator::new();
         let mut low_hertz = low_tone_hertz();
         let mut low = wbs_generators::Tone::new(low_hertz as f64, -18.0, sample_rate);
         let interval = QUANTUM as f64 / sample_rate;
@@ -161,6 +162,10 @@ impl Inner {
                 let six = vec![left.clone(), right.clone(), left.clone(), right.clone(), left.clone(), right.clone()];
                 let flow = if tone_index == 0 { Some(self.tone()) } else { self.flows.get(3 + tone_index) };
                 if let Some(tone_flow) = flow { write_planar(tone_flow, &six); }
+            }
+            if let Some(oscillator_flow) = self.oscillator() {
+                oscillator.fill_with(ot157::settings(), &mut left, &mut right);
+                write_planar(oscillator_flow, &vec![left.clone(); 6]);
             }
             if low_tone_hertz() != low_hertz {
                 low_hertz = low_tone_hertz();

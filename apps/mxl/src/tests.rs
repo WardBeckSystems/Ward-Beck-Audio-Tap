@@ -29,7 +29,7 @@ fn devices_every_generator() {
     let test_engine = MxlEngine::with_base("domain-wbs-dmf-01", &base);
     let devices = test_engine.devices();
     let ids: Vec<&str> = devices.iter().map(|device| device.id.as_str()).collect();
-    let mut want = vec!["ref-tone", "ref-tone-2", "ref-tone-3", "ref-tone-4", "ref-tone-low", "bit-spitter", "8ch-id", "8ch-diagonal"];
+    let mut want = vec!["ref-tone", "ref-tone-2", "ref-tone-3", "ref-tone-4", "ref-tone-low", "bit-spitter", "ot157", "8ch-id", "8ch-diagonal"];
     want.extend(["bit-spitter-1", "bit-spitter-2", "bit-spitter-4", "bit-spitter-8", "bit-spitter-16", "bit-spitter-8-44k1", "bit-spitter-4-88k2", "bit-spitter-4-96k", "bit-spitter-arp", "shepard-up", "shepard-down"]);
     assert_eq!(&ids[..want.len()], &want[..]);
     assert_eq!(ids.len(), want.len() + wbs_plugin::batch::FLOWS.len());

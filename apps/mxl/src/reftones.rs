@@ -107,6 +107,13 @@ impl ToneGenerator {
     /// Why: the tone worker writes these samples into the reference tone's flow.
     pub fn fill(&mut self, tone_index: usize, left: &mut [f64], right: &mut [f64]) {
         let now = tone_settings()[tone_index].clone();
+        self.fill_with(now, left, right);
+    }
+
+    /// Fills L / R with the tone of `now` (silence while it is None).
+    ///
+    /// Why: the OT157's flow (ot157.rs) plays its own setting with the same synthesizer.
+    pub fn fill_with(&mut self, now: Option<ToneSettings>, left: &mut [f64], right: &mut [f64]) {
         if now != self.settings { self.settings = now; }
         let Some(settings) = self.settings.as_ref() else {
             left.iter_mut().for_each(|sample| *sample = 0.0);

@@ -15,6 +15,7 @@
 //! - GET /api/mxl/waveform, /api/mxl/flow/<id>/waveform | /pcm | /levels | /slice.
 //! - GET, POST /api/bitspitters, /api/bitspitter/<n>, /api/arpeggio, /api/shepard.
 //! - POST /api/mxl/low_tone {"hz": 400 | 100} (the frequency in hertz).
+//! - GET and POST /api/mxl/ot157 {"on", "freq", "level_db"}: the M446 OT157 oscillator's flow (ot157.rs).
 use serde_json::{json, Map, Value};
 use wbs_common::PcmChunk;
 use wbs_plugin::reply::{json_error, loads_obj, path_segment, qs_int, refused};
@@ -375,6 +376,7 @@ impl Plugin for Mxl {
         Some(match route {
             "/api/mxl" => Ok(json_reply(&lean_flows(engine().get_telemetry(), query))),
             "/api/mxl/rings" => rings(query),
+            "/api/mxl/ot157" => Ok(json_reply(&crate::ot157::state())),
             "/api/graph" => graph(query),
             "/api/bitspitters" => Ok(json_reply(&crate::spitters::status_all())),
             "/api/arpeggio" => Ok(json_reply(&crate::arpeggio::status())),
@@ -446,6 +448,18 @@ impl Plugin for Mxl {
                     Ok(answer) => json_reply(&answer),
                     Err(error) => json_error(400, &error),
                 },
+            })),
+            // The M446 OT157 oscillator: {"on"?: true or false, "freq"?: hertz, "level_db"?: dBFS}. Switching it on is a test
+            // signal, so the install profile and TEST MODE can refuse it; off and the knobs always pass.
+            "/api/mxl/ot157" => Some(loads_obj(body).map(|fields| {
+                let on = fields.get("on").and_then(Value::as_bool);
+                match wbs_common::profile::refuse_test_signal().filter(|_| on == Some(true)) {
+                    Some(why) => refused(&why),
+                    None => {
+                        crate::ot157::set(on, fields.get("freq").and_then(Value::as_f64), fields.get("level_db").and_then(Value::as_f64));
+                        json_reply(&crate::ot157::state())
+                    }
+                }
             })),
             // The POD-33 low tone flow (X67-3): {"hz": 400 | 100}.
             "/api/mxl/low_tone" => Some(loads_obj(body).map(|fields| {

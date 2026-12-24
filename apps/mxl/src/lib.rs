@@ -43,6 +43,7 @@ pub mod spitters;
 pub mod batch;
 /// The POD-33's four reference tones, each its own flow.
 pub mod reftones;
+pub mod ot157;
 mod graph;
 // The fault folding of the signal map (GET /api/graph).
 mod faults;
@@ -159,6 +160,11 @@ impl Inner {
         &self.flows[2]
     }
 
+    /// Gives the M446 OT157 oscillator's flow. Why: the tone worker writes it.
+    fn oscillator(&self) -> Option<&Arc<MxlFlow>> {
+        self.flows.iter().find(|flow| flow.flow_id == ot157::FLOW_ID)
+    }
+
     /// Gives the Bit Spitter flow (walking 1s). Why: the Bit Spitter worker writes it.
     fn bit_spitter(&self) -> &Arc<MxlFlow> {
         &self.flows[3]
@@ -220,6 +226,8 @@ impl MxlEngine {
         flows.extend(multichannel::flows(shared_memory_base, domain_id));
         // the TAP CARD: the 16 outputs of the ALSA card "wbs_tap" (tapcard.rs), last so no index above moves
         flows.push(Arc::new(MxlFlow::new(shared_memory_base, domain_id, tapcard::FLOW_ID, "TAP CARD 16 (ALSA wbs_tap)", 48000, tapcard::CHANNELS, 480000, 256, "program")));
+        // the M446 OT157 oscillator (ot157.rs), after the TAP CARD so no index above moves
+        flows.push(Arc::new(MxlFlow::new(shared_memory_base, domain_id, ot157::FLOW_ID, ot157::LABEL, 48000, 6, 480000, 256, "generator")));
         let made_engine = MxlEngine {
             inner: Arc::new(Inner {
                 base: shared_memory_base.to_string(),
@@ -298,8 +306,9 @@ impl MxlEngine {
             .collect();
         devices.push(device_of(inner.low_tone(), tone, vec!["/api/mxl/low_tone".into()]));
         devices.push(device_of(inner.bit_spitter(), bit, vec![]));
+        devices.extend(inner.oscillator().map(|flow| device_of(flow, tone && ot157::is_on(), vec!["/api/mxl/ot157".into()])));
         let first_eight_channel_flow = 3 + reftones::REFERENCE_TONES;
-        devices.extend(inner.flows.iter().skip(first_eight_channel_flow).filter(|flow| flow.flow_id != tapcard::FLOW_ID).enumerate().map(|(generator_index, flow)| device_of(flow, multichannel::running(inner, generator_index), vec![])));
+        devices.extend(inner.flows.iter().skip(first_eight_channel_flow).filter(|flow| flow.flow_id != tapcard::FLOW_ID && flow.flow_id != ot157::FLOW_ID).enumerate().map(|(generator_index, flow)| device_of(flow, multichannel::running(inner, generator_index), vec![])));
         devices.extend(spitters::devices());
         devices.push(arpeggio::device());
         devices.extend(shepard::devices());
@@ -469,7 +478,7 @@ impl MxlEngine {
             }
         }
         let mut cleared = Vec::new();
-        for flow in [inner.tone(), inner.bit_spitter(), inner.low_tone()].into_iter().chain(inner.flows.iter().skip(4).take(reftones::REFERENCE_TONES - 1)) {
+        for flow in [inner.tone(), inner.bit_spitter(), inner.low_tone()].into_iter().chain(inner.flows.iter().skip(4).take(reftones::REFERENCE_TONES - 1)).chain(inner.oscillator()) {
             flow.clear();
             cleared.push(flow.flow_id.clone());
         }
