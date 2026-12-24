@@ -7,6 +7,7 @@
 //! - The accept thread puts each connection in the queue of the pool. The pool has `WBS_HTTP_WORKERS` workers
 //!   (default 4 × cores, 8 … 64). The queue holds 4 × that number.
 //! - A worker keeps a connection for all its requests (keep-alive, 5 seconds idle). Then it takes the next connection.
+//!   While another connection waits in the queue, a worker closes its idle connection and takes the waiting one.
 //! - When the queue is full, the connection gets 503 at once.
 //! - A long-lived stream (the Server-Sent Events of the meters and the flow, the ingest WebSocket) leaves the pool
 //!   for its own thread. At most `WBS_HTTP_STREAMS` (64) streams run at a time. More get 503.
@@ -27,6 +28,10 @@ pub const MAXIMUM_BODY: usize = 16 << 20;
 /// The time that a kept-alive connection waits for its next request. Then the server closes it.
 /// Why: an idle client must not hold a worker.
 const KEEP_ALIVE: Duration = Duration::from_secs(5);
+/// How often an idle kept-alive connection looks at the queue. Why: a waiting connection must not wait for KEEP_ALIVE.
+const IDLE_SLICE: Duration = Duration::from_millis(20);
+/// The connections in the queue that no worker has taken. Why: `wait_for_request` gives up an idle connection for them.
+static QUEUED: AtomicUsize = AtomicUsize::new(0);
 /// The maximum time for the first request on a connection, and for each write. Why: a slow client must not hold a worker.
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
 /// The server logs a request that takes longer than this (a warning with its path and time). Why: it shows slow routes.
@@ -147,6 +152,31 @@ impl Connection {
         let byte_count = self.stream.read(&mut chunk)?;
         self.buffer.extend_from_slice(&chunk[..byte_count]);
         Ok(byte_count)
+    }
+
+    /// Waits for the next request of a kept-alive connection. Gives false when the connection must close: the client
+    /// closed it, it stayed idle for KEEP_ALIVE, or it is idle while another connection waits in the queue.
+    ///
+    /// Why: the clients keep more connections than a pool has workers (racks/client.rs), and a connection that is used
+    /// again and again never reaches KEEP_ALIVE. With 8 workers and 9 callers, requests waited 10 seconds, then got 503.
+    fn wait_for_request(&mut self, queued: &AtomicUsize) -> bool {
+        if !self.buffer.is_empty() {
+            return true;
+        }
+        let _ = self.stream.set_read_timeout(Some(IDLE_SLICE));
+        let started = Instant::now();
+        while started.elapsed() < KEEP_ALIVE {
+            match self.fill() {
+                Ok(byte_count) => return byte_count > 0,
+                Err(read_error) if matches!(read_error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {
+                    if queued.load(Ordering::Acquire) > 0 {
+                        return false;
+                    }
+                }
+                Err(_) => return false,
+            }
+        }
+        false
     }
 
     /// Takes exactly `byte_count` bytes from the connection. Why: a body with a Content-Length, and each chunk.
@@ -348,6 +378,7 @@ fn queue() -> &'static SyncSender<Job> {
                     Ok(job) => job,
                     Err(_) => return,
                 };
+                QUEUED.fetch_sub(1, Ordering::AcqRel);
                 work(job);
             });
         }
@@ -373,6 +404,9 @@ fn work(job: Job) {
         if !first && busy_now.0 {
             busy_now.0 = false;
             ACTIVE.fetch_sub(1, Ordering::AcqRel);
+        }
+        if !first && !connection.wait_for_request(&QUEUED) {
+            return;
         }
         match connection.next_request(first) {
             Ok(Some(request)) => {
@@ -523,10 +557,13 @@ pub fn accept(listener: TcpListener, serve: Serve, panel: Option<&'static str>) 
     for incoming in listener.incoming() {
         let Ok(stream) = incoming else { continue };
         ACTIVE.fetch_add(1, Ordering::AcqRel);
+        // Counted before the send: a worker can take the job at once.
+        QUEUED.fetch_add(1, Ordering::AcqRel);
         match queue_sender.try_send(Job { stream, queued: Instant::now(), serve, panel }) {
             Ok(()) => {}
             Err(TrySendError::Full(job)) => {
                 ACTIVE.fetch_sub(1, Ordering::AcqRel);
+                QUEUED.fetch_sub(1, Ordering::AcqRel);
                 busy(job.stream)
             }
             Err(TrySendError::Disconnected(_)) => return,
@@ -555,6 +592,22 @@ mod tests {
         let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
         let (server_side, _) = listener.accept().unwrap();
         (client, Connection::new(server_side))
+    }
+
+    #[test]
+    fn an_idle_connection_is_given_up_for_a_waiting_one() {
+        let (_client, mut connection) = pair();
+        let started = Instant::now();
+        assert!(!connection.wait_for_request(&AtomicUsize::new(1)));
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn a_request_that_came_is_served_while_another_waits() {
+        let (mut client, mut connection) = pair();
+        client.write_all(b"GET / HTTP/1.1\r\n\r\n").unwrap();
+        assert!(connection.wait_for_request(&AtomicUsize::new(1)));
+        assert!(connection.next_request(false).unwrap().is_some());
     }
 
     #[test]
