@@ -125,9 +125,17 @@ struct Found {
 /// in a new `site/`. Why: the lookup runs one time, but the folder and its version can change while the Tap runs.
 static FOUND: OnceLock<RwLock<Found>> = OnceLock::new();
 
+/// Gives the folder of the installed binary: of `tap_binary` (WBS_TAP_BINARY), else of `current_executable`.
+/// Why: in the split Tap (docs/PROCESSES.md) each process runs from its link in `ward-beck.processes/`, so the folder
+/// of the current executable holds no `site/`; the supervisor gives the binary's own path in WBS_TAP_BINARY.
+fn binary_folder(tap_binary: Option<std::ffi::OsString>, current_executable: Option<PathBuf>) -> PathBuf {
+    let binary = tap_binary.filter(|binary| !binary.is_empty()).map(PathBuf::from).or(current_executable);
+    binary.and_then(|binary| binary.parent().map(Path::to_path_buf)).unwrap_or_default()
+}
+
 /// Runs the lookup with the command line, the environment, tap.json and the folders. Why: `init` and found call it.
 fn find(arguments: &[String]) -> Found {
-    let executable_folder = std::env::current_exe().ok().and_then(|executable| executable.parent().map(Path::to_path_buf)).unwrap_or_default();
+    let executable_folder = binary_folder(std::env::var_os("WBS_TAP_BINARY"), std::env::current_exe().ok());
     let configured = crate::profile::config().site;
     let site = resolve(crate::profile::flag_value(arguments, "--site"), &Environment::from_process(), configured.as_deref(), &executable_folder, &data_folder());
     let version = match &site {
@@ -210,6 +218,14 @@ pub fn json() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_split_tap_looks_beside_its_binary_not_beside_its_link() {
+        let link = Some(PathBuf::from("/opt/tap/ward-beck.processes/ward-beck-supervisor"));
+        assert_eq!(binary_folder(Some("/opt/tap/ward-beck-audio-tap".into()), link.clone()), PathBuf::from("/opt/tap"));
+        assert_eq!(binary_folder(Some("".into()), link), PathBuf::from("/opt/tap/ward-beck.processes"));
+        assert_eq!(binary_folder(None, Some(PathBuf::from("/opt/tap/ward-beck-audio-tap"))), PathBuf::from("/opt/tap"));
+    }
 
     /// A temporary folder tree. The drop removes it.
     struct Tree(PathBuf);
