@@ -8,7 +8,10 @@
 //!
 //! The patch (one universe for each floor):
 //! - floor n (0, 1 …) is universe `universe + n`;
-//! - channel k (KEY 0, FILL 1, BACK 2, SET 3) starts at `address + k × footprint`;
+//! - zone k (KEY 0, FILL 1, BACK 2, SET 3) has 24 fixtures; fixture n (0 … 23) starts at
+//!   `address + (k × 24 + n) × footprint`, so a floor takes 96 channels (192 slots with DIM+CCT);
+//! - a fixture's intensity is its zone's fader × its own fader × the master; a bump of the zone or of the fixture
+//!   gives full × the master while it is held;
 //! - footprint DIM: 1 slot (intensity); DIM+CCT: 2 slots (intensity, then colour temperature 3200 K = 0 … 5600 K = 255).
 //!
 //! OFF until someone turns it on; then 44 hertz with keep-alive (wbs-sacn).
@@ -18,13 +21,13 @@
 //!   patch: [{floor, universe, channels: [{name, address}]}], floors, scenes, live, armed, armed_name, live_name,
 //!   fade_s, master, fading}`
 //! - POST /api/lighting  settings `{enabled?, universe?, address?, footprint?, priority?, destination?, name?, fade_s?,
-//!   master?, floors?: [names]} | {floor, channel, level} | {floor, channel, cct} | {go: true} | {back: true} | {armed: i |
+//!   master?, floors?: [names]} | {floor, channel, level} | {floor, channel, cct} | {floor, channel, fixture, level} | {floor, channel, fixture?, bump} | {go: true} | {back: true} | {armed: i |
 //!   name} | {goto: i | name} | {store: i, scene_name?, floor?}`
 
 mod desk;
 mod plugin;
 
-pub use desk::{Desk, Scene, CHANNELS};
+pub use desk::{Desk, Scene, BUMP_SECONDS, CHANNELS, FIXTURES};
 pub use plugin::plug;
 
 use serde_json::{json, Map, Value};
@@ -86,11 +89,19 @@ fn last_error() -> MutexGuard<'static, String> {
     LAST_ERROR.get_or_init(Default::default).lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// Gives the first DMX (Digital Multiplex lighting control) slot of a fixture of a zone, counted from 1.
+fn fixture_address(output: &Out, zone: usize, fixture: usize) -> usize {
+    output.address + (zone * FIXTURES + fixture) * output.footprint
+}
+
 /// Gives the patch rows.
 fn patch_json(desk: &Desk, output: &Out) -> Value {
     json!(desk.floors.iter().enumerate().map(|(number, floor)| json!({
         "floor": floor.name, "universe": output.universe as usize + number,
-        "channels": CHANNELS.iter().enumerate().map(|(index, channel)| json!({"name": channel, "address": output.address + index * output.footprint})).collect::<Vec<_>>(),
+        "channels": CHANNELS.iter().enumerate().map(|(index, channel)| {
+            let addresses: Vec<usize> = (0..FIXTURES).map(|fixture| fixture_address(output, index, fixture)).collect();
+            json!({"name": channel, "address": addresses[0], "addresses": addresses})
+        }).collect::<Vec<_>>(),
     })).collect::<Vec<_>>())
 }
 
@@ -184,7 +195,14 @@ pub fn post(fields: &Map<String, Value>) -> Result<Value, String> {
             let floor_index = fields.get("floor").and_then(|value| value.as_u64()).ok_or("floor: its number, from 0")? as usize;
             let channel_index = fields.get("ch").and_then(|value| value.as_u64()).ok_or("ch: 0 KEY, 1 FILL, 2 BACK, 3 SET")? as usize;
             if let Some(number) = number_of("level", 0.0, 1.0)? {
-                desk.set(floor_index, channel_index, number)?;
+                match fields.get("fixture") {
+                    Some(value) => desk.set_fixture(floor_index, channel_index, value.as_u64().ok_or("fixture: 0 … 23")? as usize, number)?,
+                    None => desk.set(floor_index, channel_index, number)?,
+                }
+            }
+            if let Some(value) = fields.get("bump") {
+                let fixture = fields.get("fixture").and_then(|number| number.as_u64()).map(|number| number as usize);
+                desk.bump(floor_index, channel_index, fixture, value.as_bool().ok_or("bump: true or false")?, time)?;
             }
             if let Some(number) = number_of("cct", 0.0, 1.0)? {
                 let channel = desk.floors.get_mut(floor_index).and_then(|floor| floor.channels.get_mut(channel_index)).ok_or("no such floor or channel")?;
@@ -234,6 +252,9 @@ fn load() -> State {
         for (channel, channel_value) in floor.channels.iter_mut().zip(floor_value["channels"].as_array().into_iter().flatten()) {
             channel.level = channel_value["level"].as_f64().unwrap_or(channel.level).clamp(0.0, 1.0);
             channel.colour_temperature = channel_value["cct"].as_f64().unwrap_or(channel.colour_temperature).clamp(0.0, 1.0);
+            for (fixture, saved_level) in channel.fixtures.iter_mut().zip(channel_value["fixtures"].as_array().into_iter().flatten()) {
+                *fixture = saved_level.as_f64().unwrap_or(1.0).clamp(0.0, 1.0);
+            }
         }
     }
     let scenes: Vec<Scene> = saved["scenes"].as_array().into_iter().flatten().filter_map(|scene| {
@@ -280,6 +301,7 @@ fn save(state: &mut State, time: f64) {
 /// Gives the DMX (Digital Multiplex lighting control) of each floor's universe at time `time`.
 pub fn frames(desk: &mut Desk, output: &Out, time: f64) -> Vec<(u16, [u8; 512])> {
     let outputs = desk.outputs(time);
+    let master = desk.master;
     outputs.iter()
         .enumerate()
         .filter_map(|(floor_index, levels)| {
@@ -289,13 +311,17 @@ pub fn frames(desk: &mut Desk, output: &Out, time: f64) -> Vec<(u16, [u8; 512])>
             }
             let mut dmx = [0u8; 512];
             for (index, level) in levels.iter().enumerate() {
-                let at = output.address - 1 + index * output.footprint;
-                if at + output.footprint > 512 {
-                    break;
-                }
-                dmx[at] = desk::dmx(*level);
-                if output.footprint == 2 {
-                    dmx[at + 1] = desk::dmx(desk.floors[floor_index].channels[index].colour_temperature);
+                let channel = &desk.floors[floor_index].channels[index];
+                for (fixture, own_level) in channel.fixtures.iter().enumerate() {
+                    let at = fixture_address(output, index, fixture) - 1;
+                    if at + output.footprint > 512 {
+                        break;
+                    }
+                    let bumped = channel.bumped_until > time || channel.fixtures_bumped_until[fixture] > time;
+                    dmx[at] = desk::dmx(if bumped { master } else { *level * own_level });
+                    if output.footprint == 2 {
+                        dmx[at + 1] = desk::dmx(channel.colour_temperature);
+                    }
                 }
             }
             Some((universe as u16, dmx))
@@ -415,7 +441,8 @@ mod tests {
         let value = get();
         assert_eq!(value["enabled"], false);
         assert_eq!(value["patch"][1]["universe"], 102);
-        assert_eq!(value["patch"][0]["channels"][3]["address"], 7);
+        assert_eq!(value["patch"][0]["channels"][3]["address"], 145);
+        assert_eq!(value["patch"][0]["channels"][0]["addresses"][23], 47);
         assert!(post(json!({"master": 0.5, "priority": 999}).as_object().unwrap()).is_err());
         assert_eq!(get()["master"], 1.0);
         let answer = post(json!({"armed": "WIDE"}).as_object().unwrap()).unwrap();
@@ -424,6 +451,9 @@ mod tests {
         assert_eq!((answer["live_name"].as_str(), answer["armed_name"].as_str()), (Some("WIDE"), Some("DRAMATIC")));
         let answer = post(json!({"floor": 1, "ch": 2, "level": 0.25}).as_object().unwrap()).unwrap();
         assert_eq!(answer["floors"][1]["channels"][2]["level"], 0.25);
+        let answer = post(json!({"floor": 1, "ch": 2, "fixture": 5, "level": 0.5}).as_object().unwrap()).unwrap();
+        assert_eq!((answer["floors"][1]["channels"][2]["fixtures"][5].as_f64(), answer["floors"][1]["channels"][2]["level"].as_f64()), (Some(0.5), Some(0.25)));
+        assert!(post(json!({"floor": 1, "ch": 2, "fixture": 24, "level": 0.5}).as_object().unwrap()).is_err());
     }
 
     /// The DMX of a floor: intensity then colour temperature at each channel's address; a floor a universe.
@@ -433,9 +463,28 @@ mod tests {
         let output = Out { universe: 7, address: 10, ..Out::default() };
         let universe_frames = frames(&mut desk, &output, 0.0);
         assert_eq!(universe_frames.iter().map(|(universe, _)| *universe).collect::<Vec<_>>(), [7, 8]);
-        assert_eq!(&universe_frames[0].1[9..17], &[217, 128, 115, 128, 179, 128, 153, 128]);
+        // the first fixture of each zone: 24 fixtures of 2 slots apart
+        let firsts = |frame: &[u8; 512], footprint: usize| (0..4).flat_map(|zone| (0..footprint).map(move |slot| 9 + zone * FIXTURES * footprint + slot)).map(|at| frame[at]).collect::<Vec<_>>();
+        assert_eq!(firsts(&universe_frames[0].1, 2), [217, 128, 115, 128, 179, 128, 153, 128]);
+        assert_eq!(universe_frames[0].1[55..57], [217, 128], "the 24th KEY fixture");
+        desk.set_fixture(0, 0, 0, 0.0).unwrap();
         let universe_frames = frames(&mut desk, &Out { footprint: 1, ..output }, 0.0);
-        assert_eq!(&universe_frames[0].1[9..13], &[217, 115, 179, 153]);
+        assert_eq!(firsts(&universe_frames[0].1, 1), [0, 115, 179, 153]);
+    }
+
+    /// A bump gives full while it is held, one fixture or a zone, and ends by itself.
+    #[test]
+    fn a_bump_is_full_and_ends() {
+        let mut desk = Desk::default();
+        let output = Out { footprint: 1, ..Out::default() };
+        desk.bump(0, 1, Some(2), true, 10.0).unwrap();
+        let first = |desk: &mut Desk, time: f64| frames(desk, &output, time)[0].1[24..28].to_vec();
+        assert_eq!(first(&mut desk, 10.1), [115, 115, 255, 115]);
+        assert_eq!(first(&mut desk, 10.0 + BUMP_SECONDS), [115, 115, 115, 115]);
+        desk.bump(0, 1, None, true, 20.0).unwrap();
+        assert_eq!(first(&mut desk, 20.1), [255, 255, 255, 255]);
+        desk.bump(0, 1, None, false, 20.2).unwrap();
+        assert_eq!(first(&mut desk, 20.3), [115, 115, 115, 115]);
     }
 
     /// The whole path on the wire: the floors' universes arrive at a receiver on 127.0.0.1 (never the multicast group).

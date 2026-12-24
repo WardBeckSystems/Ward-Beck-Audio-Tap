@@ -12,6 +12,8 @@ Each line below is published by default, with no setting to turn on, on every co
 
 A set (or an action) by a protocol needs that protocol's CONTROL on (on by default in each protocol module; a saved off stays off), and only the Full install profile opens the ports to the network (any other profile: 127.0.0.1 only).
 
+Each floor's KEY, FILL, BACK and SET has 24 fixtures: fixture n (0 … 23) of zone k (KEY 0 … SET 3) starts at `address + (k × 24 + n) × slots`. Its intensity is zone × fixture × master. `POST /api/lighting {floor, ch, fixture, level}` moves one; `{floor, ch, fixture?, bump}` holds it (or the zone) at full for 1.5 s, renewed while the key is held.
+
 Module (device name): `lighting`.
 
 | Path | Label | Kind | Read | Set | RPC |

@@ -19,6 +19,11 @@ use serde_json::{json, Value};
 pub const CHANNELS: [&str; 4] = ["KEY", "FILL", "BACK", "SET"];
 /// The most floors.
 pub const MAXIMUM_FLOORS: usize = 8;
+/// The fixtures of one zone: a zone is KEY, FILL, BACK or SET of a floor (user, 2026-12-24: "break out 24 faders perzone").
+pub const FIXTURES: usize = 24;
+/// How long a bump holds after the last request of it, seconds. Why: the page renews it while the key is held, so a page
+/// that closes leaves no light at full.
+pub const BUMP_SECONDS: f64 = 1.5;
 
 /// One scene.
 #[derive(Clone, Debug, PartialEq)]
@@ -47,12 +52,17 @@ pub fn default_scenes() -> Vec<Scene> {
 pub struct Channel {
     pub level: f64,
     pub colour_temperature: f64,
+    /// each fixture's own fader, 0 … 1, under the zone's
+    pub fixtures: [f64; FIXTURES],
+    /// the times until which the zone, and each fixture, is bumped to full (not saved)
+    pub bumped_until: f64,
+    pub fixtures_bumped_until: [f64; FIXTURES],
     fade: Option<(f64, f64, f64, f64)>,
 }
 
 impl Channel {
     fn new(level: f64) -> Channel {
-        Channel { level, colour_temperature: 0.5, fade: None }
+        Channel { level, colour_temperature: 0.5, fixtures: [1.0; FIXTURES], bumped_until: 0.0, fixtures_bumped_until: [0.0; FIXTURES], fade: None }
     }
     /// The level at time `time` (the fade's level while it runs); a finished fade lands.
     pub fn at(&mut self, time: f64) -> f64 {
@@ -150,6 +160,24 @@ impl Desk {
         Ok(())
     }
 
+    /// Moves one fixture's fader. It keeps the zone's level and any fade of it.
+    pub fn set_fixture(&mut self, floor: usize, channel_index: usize, fixture: usize, level: f64) -> Result<(), String> {
+        let channel = self.floors.get_mut(floor).and_then(|floor_entry| floor_entry.channels.get_mut(channel_index)).ok_or("no such floor or channel")?;
+        *channel.fixtures.get_mut(fixture).ok_or("no such fixture")? = level.clamp(0.0, 1.0);
+        Ok(())
+    }
+
+    /// Bumps a zone, or one fixture of it, to full from `time`, or lets it go.
+    pub fn bump(&mut self, floor: usize, channel_index: usize, fixture: Option<usize>, held: bool, time: f64) -> Result<(), String> {
+        let channel = self.floors.get_mut(floor).and_then(|floor_entry| floor_entry.channels.get_mut(channel_index)).ok_or("no such floor or channel")?;
+        let until = match fixture {
+            Some(number) => channel.fixtures_bumped_until.get_mut(number).ok_or("no such fixture")?,
+            None => &mut channel.bumped_until,
+        };
+        *until = if held { time + BUMP_SECONDS } else { 0.0 };
+        Ok(())
+    }
+
     /// Stores the levels of floor `floor` (now) into scene `scene_index`, or as a new scene `name` when `scene_index` is past the end.
     pub fn store(&mut self, floor: usize, scene_index: usize, name: Option<&str>, time: f64) -> Result<(), String> {
         let floor_entry = self.floors.get_mut(floor).ok_or("no such floor")?;
@@ -185,7 +213,7 @@ impl Desk {
                 "name": floor.name,
                 "channels": floor.channels.iter_mut().enumerate().map(|(index, channel)| {
                     let level = channel.at(time);
-                    json!({"name": CHANNELS[index], "level": round(level), "cct": round(channel.colour_temperature), "kelvin": kelvin(channel.colour_temperature), "out": round(level * master)})
+                    json!({"name": CHANNELS[index], "level": round(level), "cct": round(channel.colour_temperature), "kelvin": kelvin(channel.colour_temperature), "out": round(level * master), "fixtures": channel.fixtures.map(round)})
                 }).collect::<Vec<_>>(),
             })).collect::<Vec<_>>(),
             "scenes": self.scenes.iter().map(|scene| json!({"name": scene.name, "levels": scene.levels})).collect::<Vec<_>>(),
