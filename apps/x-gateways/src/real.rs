@@ -1,15 +1,22 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! GATEWAYS against running mxl-srt-gateway and mxl-st2110-gateway containers, not mocks. Skipped unless asked for:
+//! GATEWAYS against running mxl-srt-gateway, mxl-st2110-gateway, mxl-decklink and
+//! mxl-talktome-bridge containers, not mocks.
+//! Skipped unless asked for:
 //!
 //! - SRT (Secure Reliable Transport): WBS_REAL_SRT_URL, and WBS_REAL_SOURCE_DOMAIN + WBS_REAL_SOURCE_FLOW (an MXL
 //!   (Media eXchange Layer) video flow the gateway can read). Channel 2 calls channel 1 inside the one gateway.
 //! - ST 2110: WBS_REAL_ST2110_URL + WBS_REAL_ST2110_NODE_URL, a gateway (mock NIC (Network Interface Card) will do)
 //!   with one ingest group and one egress group, and the same source flow.
+//! - SDI (Serial Digital Interface): WBS_REAL_SDI_URL, an mxl-decklink with two sub-devices and no channel set up
+//!   (its own mock card, MXL_DECKLINK_BACKEND=mock, will do).
+//! - Intercom: WBS_REAL_INTERCOM_URL, a bridge (TSL (Television Systems Limited tally protocol) input on) joined to a
+//!   real TalkToMe server with two user ports in one conference, both with the external talk trigger;
+//!   WBS_REAL_INTERCOM_TSL (address and UDP (User Datagram Protocol) port of that input), WBS_REAL_TALKTOME_URL and
+//!   WBS_REAL_TALKTOME_KEY (the server's companion API key).
 //!
 //!   cargo test -p wbs-x-gateways real -- --ignored
 //!
-//! Why: the mocks say what the module was written to expect; only the programs say what they take and answer. No SDI
-//! (Serial Digital Interface) here (mxl-decklink needs a card), no intercom (the bridge needs a TalkToMe server).
+//! Why: the mocks say what the module was written to expect; only the programs say what they take and answer.
 
 use crate::{Configuration, Environment, Gateways};
 use serde_json::{json, Value};
@@ -105,4 +112,109 @@ fn real_st2110_gateway_takes_every_control() {
     let state = gateways.status();
     println!("{:#?}", state.st2110);
     assert_eq!(state.st2110[output.number - 1].source_label, "SOURCE Video");
+}
+
+/// Sends one TSL 5.0 packet that puts display `index` on programme (`red`) or takes it off.
+fn send_tally(index: u16, red: bool) {
+    let mut body = vec![0, 0, 0, 0];
+    for word in [index, u16::from(red), 3] {
+        body.extend_from_slice(&word.to_le_bytes());
+    }
+    body.extend_from_slice(b"cam");
+    let mut packet = (body.len() as u16).to_le_bytes().to_vec();
+    packet.extend(body);
+    std::net::UdpSocket::bind("0.0.0.0:0").unwrap().send_to(&packet, environment_value("WBS_REAL_INTERCOM_TSL")).unwrap();
+}
+
+#[test]
+#[ignore = "needs a running mxl-talktome-bridge and TalkToMe: WBS_REAL_INTERCOM_URL, WBS_REAL_INTERCOM_TSL, WBS_REAL_TALKTOME_*"]
+fn real_intercom_bridge_takes_every_control() {
+    let gateways = Gateways::new(Configuration { intercom: environment_value("WBS_REAL_INTERCOM_URL"), ..Configuration::default() }, None);
+    let read = || {
+        std::thread::sleep(Duration::from_secs(2));
+        gateways.refresh();
+        gateways.status().intercom
+    };
+    let first = read();
+    assert!(gateways.status().links.intercom.online, "{:?}", gateways.status().links.intercom);
+    assert_eq!(first.talkers.len(), 2, "two user ports: {:?}", first.talkers);
+    let (mine, other) = (first.talkers[0].clone(), first.talkers[1].clone());
+    let talk = |talker: &str, on: bool| {
+        post(&gateways, json!({"intercom": {"talker": talker}}));
+        post(&gateways, json!({"intercom": {"talk": on}}));
+    };
+    // TALK and its lamp.
+    talk(&mine.id, true);
+    assert!(read().talk, "TALK lamp on");
+    talk(&mine.id, false);
+    assert!(!read().talk, "TALK lamp off");
+    // LISTEN: lit while the other port talks to this one.
+    talk(&other.id, true);
+    post(&gateways, json!({"intercom": {"talker": mine.id}}));
+    assert!(read().listen, "LISTEN lamp on");
+    talk(&other.id, false);
+    post(&gateways, json!({"intercom": {"talker": mine.id}}));
+    assert!(!read().listen, "LISTEN lamp off");
+    // TALLY OUT: the bridge takes the port's label as the TalkToMe login name, and TalkToMe shows it on programme.
+    let programme_user = || {
+        std::thread::sleep(Duration::from_secs(2));
+        let key = environment_value("WBS_REAL_TALKTOME_KEY");
+        let reply = crate::http::call_with(&crate::http::agent(), "GET", &environment_value("WBS_REAL_TALKTOME_URL"), "/api/v1/companion/state", None, &[("x-api-key", key.as_str())]).unwrap();
+        reply["cutCameraUser"].as_str().unwrap_or_default().to_string()
+    };
+    post(&gateways, json!({"intercom": {"tally": true}}));
+    assert!(read().tally, "TALLY OUT lamp on");
+    send_tally(0, true);
+    assert_eq!(programme_user(), mine.label, "TalkToMe shows the talker on programme");
+    assert!(read().tally_programme, "programme lamp");
+    send_tally(0, false);
+    assert_eq!(programme_user(), "", "off programme");
+    assert!(!read().tally_programme);
+    post(&gateways, json!({"intercom": {"tally": false}}));
+    assert!(!read().tally, "TALLY OUT lamp off");
+}
+
+#[test]
+#[ignore = "needs a running mxl-decklink with no channel set up: WBS_REAL_SDI_URL"]
+fn real_sdi_function_takes_every_control() {
+    let gateways = Gateways::new(Configuration { sdi: environment_value("WBS_REAL_SDI_URL"), ..Configuration::default() }, None);
+    gateways.refresh();
+    assert!(gateways.status().links.sdi.online, "{:?}", gateways.status().links.sdi);
+    let read = |number: usize| {
+        std::thread::sleep(Duration::from_secs(4));
+        gateways.refresh();
+        gateways.status().sdi[number - 1].clone()
+    };
+    // IN/OUT sets a fresh channel up, either way.
+    post(&gateways, json!({"sdi": {"n": 1, "direction": "input"}}));
+    let input = read(1);
+    println!("{input:#?}");
+    assert_eq!((input.direction.as_str(), input.format.as_str(), input.enable, input.signal), ("input", "auto", true, true), "{input:?}");
+    assert!(!input.flow_id.is_empty(), "the input writes a flow");
+    post(&gateways, json!({"sdi": {"n": 2, "direction": "output"}}));
+    let output = read(2);
+    println!("{output:#?}");
+    assert_eq!(output.direction, "output", "{output:?}");
+    // FORMAT and ENABLE.
+    post(&gateways, json!({"sdi": {"n": 1, "format": "HD720p50"}}));
+    let fixed = read(1);
+    assert_eq!((fixed.format.as_str(), fixed.signal), ("HD720p50", true), "{fixed:?}");
+    for on in [false, true] {
+        post(&gateways, json!({"sdi": {"n": 1, "enable": on}}));
+        assert_eq!(read(1).enable, on, "ENABLE {on}");
+    }
+    // SOURCE: the OUT plays the flow of the IN.
+    post(&gateways, json!({"sdi": {"n": 2, "format": "HD720p50"}}));
+    let flow = input.flow_id.clone();
+    let scan = || json!({"own": {"id": "own", "flows": [{"flow_id": flow, "domain_id": "own", "label": "WBS SDI 1", "media_type": "video/v210"}]}});
+    let fields = json!({"sdi": {"n": 2, "source": format!("mxl:{flow}")}});
+    gateways.post(fields.as_object().unwrap(), &Environment { scan: &scan, sdp: &description }).unwrap();
+    let playing = read(2);
+    println!("{playing:#?}");
+    assert_eq!((playing.flow_id.as_str(), playing.source_label.as_str()), (flow.as_str(), "WBS SDI 1"), "{playing:?}");
+    // One channel turned round and back again.
+    for direction in ["output", "input"] {
+        post(&gateways, json!({"sdi": {"n": 1, "direction": direction}}));
+        assert_eq!(read(1).direction, direction, "turned to {direction}");
+    }
 }

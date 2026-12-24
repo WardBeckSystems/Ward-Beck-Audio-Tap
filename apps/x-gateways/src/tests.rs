@@ -235,6 +235,12 @@ fn sdi_controls() {
     assert!(sets.iter().any(|entry| entry["CH1_MXL_VIDEO_FLOW_ID"] == "pgm-v"));
     assert!(gateways.post(&body(json!({"sdi": {"n": 2, "format": "auto"}})), &environment()).is_err(), "an output cannot detect");
     assert!(gateways.post(&body(json!({"sdi": {"n": 1, "source": "mxl:pgm-v"}})), &environment()).is_err(), "an input takes no source");
+    // What the function wants of a fresh channel: an IN its own audio flow, an OUT unassigned flows.
+    assert!(sets.iter().any(|set| set["CH0_AF0_FLOW_ID"] == crate::lists::uuid_of("wbs-audio-sdi-1") && set["CH0_AF0_MAP"] == "0,1"));
+    gateways.post(&body(json!({"sdi": {"n": 2, "direction": "output"}})), &environment()).unwrap();
+    let turned = sdi_log.lock().unwrap().iter().rev().find(|(method, _, _)| method == "PUT").unwrap().2["set"].clone();
+    let nil = "00000000-0000-0000-0000-000000000000";
+    assert_eq!((turned["CH1_MXL_VIDEO_FLOW_ID"].as_str(), turned["CH1_AF0_FLOW_ID"].as_str(), turned["CH1_VIDEO_MODE"].as_str()), (Some(nil), Some(nil), Some("HD1080p50")));
 }
 
 /// INTERCOM BRIDGE: TALK needs a talker; TALK on the talker's port; TALLY OUT maps the talker in the bridge's tally.

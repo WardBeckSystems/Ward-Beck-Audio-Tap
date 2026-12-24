@@ -284,6 +284,9 @@ fn text_of(value: &Value, key: &str) -> String {
     value[key].as_str().unwrap_or_default().to_string()
 }
 
+/// The nil id: what mxl-decklink reads as "no flow assigned" on an output.
+const NIL_ID: &str = "00000000-0000-0000-0000-000000000000";
+
 /// The SRT channel id of module `number`. Why: the Tap makes its own channels in the gateway and finds them by id.
 pub fn srt_id(number: usize) -> String {
     format!("wbs-srt-{number}")
@@ -676,13 +679,31 @@ impl Gateways {
         let mut set = Map::new();
         match change {
             SdiChange::Direction(direction) => {
+                let output = direction == "output";
+                // Read now, not from the last poll: what was set up in the function itself must not be overwritten.
+                let values = http::get(&self.agent, &configuration.sdi, "/api/config")?["values"].clone();
+                let now = |name: &str| values[key(name)]["value"].as_str().unwrap_or_default().to_string();
                 set.insert(key("DIRECTION"), json!(direction));
                 set.insert(key("SUBDEVICE_INDEX"), json!(channel_index));
                 set.insert(key("MXL_VIDEO_FLOW_LABEL"), json!(format!("WBS SDI {number}")));
-                if direction == "input" {
-                    set.insert(key("MXL_VIDEO_FLOW_ID"), json!(lists::uuid_of(&format!("wbs-video-sdi-{number}"))));
-                } else if self.status().sdi[channel_index].format == "auto" {
+                // The function wants a video flow and an audio flow either way; an OUT with no SOURCE yet takes the
+                // nil id (= unassigned). A flow that is not the Tap's own input flow is left alone.
+                let video = lists::uuid_of(&format!("wbs-video-sdi-{number}"));
+                if !output {
+                    set.insert(key("MXL_VIDEO_FLOW_ID"), json!(video));
+                    lock(&self.configuration).sdi_source[channel_index] = Default::default();
+                } else if [String::new(), video].contains(&now("MXL_VIDEO_FLOW_ID")) {
+                    set.insert(key("MXL_VIDEO_FLOW_ID"), json!(NIL_ID));
+                }
+                if output && matches!(now("VIDEO_MODE").as_str(), "" | "auto") {
                     set.insert(key("VIDEO_MODE"), json!("HD1080p50")); // an output cannot detect
+                }
+                // The first pair of the embedded audio: written by an IN, silent on an OUT.
+                let audio = lists::uuid_of(&format!("wbs-audio-sdi-{number}"));
+                if [String::new(), NIL_ID.to_string(), audio.clone()].contains(&now("AF0_FLOW_ID")) {
+                    set.insert(key("AF0_FLOW_ID"), json!(if output { NIL_ID.to_string() } else { audio }));
+                    set.insert(key("AF0_CHANNEL_COUNT"), json!(2));
+                    set.insert(key("AF0_MAP"), json!("0,1"));
                 }
             }
             SdiChange::Format(format) => {
