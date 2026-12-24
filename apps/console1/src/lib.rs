@@ -3,9 +3,12 @@
 //! of the Tap (XTM.WBSps.ca#258): which MIDI (Musical Instrument Digital Interface) CC (Control Change) controls which
 //! parameter of the registry, and what goes back to the knob rings, key lamps, motor faders and meters.
 //!
-//! NOT YET CONNECTED: no plugin opens a MIDI port with this crate, and nothing here was checked against a unit. It
-//! takes bytes and gives bytes and parameter writes, and it is tested against a stand-in for the Tap. Connecting it is
-//! the work of the MIDI layer (the user picks the port; no port is opened by default).
+//! NOT CHECKED AGAINST A UNIT: the surface takes bytes and gives bytes and parameter writes, and it is tested against a
+//! stand-in for the Tap. The user picks the port of each unit (GET / POST /api/console1, or the parameters
+//! console1/strip/in … console1/fader/out); no port is opened by default.
+//!
+//! The MIDI layer (MIDI.WBSps.ca) with its input on "*", and LOGIC, listen to each port, the ports of these units
+//! too: pick a named input or none there.
 //!
 //! The controller numbers are interface facts from public sources, none published by Softube (no code is copied):
 //! - Console 1 (Mark I and II): Ardour's surface (libs/surfaces/console1), the Reason remote codec
@@ -25,12 +28,19 @@
 //! - lib.rs: the surface state: selection, banks, touch and feedback (this file).
 //! - map.rs: the controller numbers and their targets.
 //! - scale.rs: the values: 7-bit controller values to parameter values and back, and the meter scales.
+//! - session.rs: both units together, and the Tap as they read it.
+//! - connection.rs: the port choices and the worker.
+//! - plugin.rs: the route and the parameters.
 
+mod connection;
 mod map;
+mod plugin;
 mod scale;
+mod session;
 #[cfg(test)]
 mod tests;
 
+pub use plugin::plug;
 pub use scale::{compressor_meter, level_meter};
 
 use map::{Action, Control, Target};

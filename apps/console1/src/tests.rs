@@ -192,3 +192,35 @@ fn fader_unit_moves_levels_and_holds_the_motor_while_touched() {
     turn(&mut surface, &mut stand, 100, 0);
     assert_eq!(stand.value("faders/11/level"), Value::Number(-80.0), "the second page");
 }
+
+#[test]
+fn a_select_key_moves_both_units_and_knobs_write_to_the_selected_channel() {
+    let stand = Stand::new();
+    let mut session = crate::session::Session::new();
+    let mut writes = Vec::new();
+    session.receive(1, &[0xB0, 58, 127], &stand, &mut |write| writes.push(write));
+    assert_eq!((session.surfaces[0].selected(), session.surfaces[1].selected(), writes.len()), (Some(2), Some(2), 0));
+    session.receive(0, &[0xB0, 7, 127], &stand, &mut |write| writes.push(write));
+    assert_eq!(writes.iter().map(|write| write.path.as_str()).collect::<Vec<_>>(), ["faders/2/level"]);
+}
+
+#[test]
+fn the_registry_and_the_faders_are_read_as_the_surface_needs_them() {
+    use wbs_plugin::params::Kind;
+    use serde_json::{json, Value as Json};
+    let number = Kind::Number { min: -14.0, max: 14.0, unit: "dB", step: 0.1 };
+    assert_eq!(crate::session::reading(&json!(2.5), &number).map(|reading| (reading.value, reading.range)), Some((Value::Number(2.5), Some((-14.0, 14.0)))));
+    assert!(crate::session::reading(&Json::Null, &number).is_none(), "not read yet: dark");
+    assert!(crate::session::reading(&json!("x"), &Kind::Text).is_none());
+    fn ask(path: &str) -> serde_json::Value {
+        match path {
+            "/api/faders" => serde_json::json!({"channels": [{"filt_module": "M462B.11", "comp_module": "M466", "filt": true, "comp": true, "dbfs": [-6.0]}]}),
+            _ => serde_json::json!({"racks": {"M466": {"out_dbfs": [-12.0, -24.0], "meters": {"comp_gr_db": 4.0}}}}),
+        }
+    }
+    let host = crate::session::Host::new(ask);
+    assert_eq!(host.modules(1).equalizer, "M462B.11");
+    let meters = host.meters(1).expect("meters");
+    assert_eq!((meters.input, meters.output, meters.gain_reduction), ([-6.0, -6.0], [-12.0, -24.0], 4.0));
+    assert!(host.meters(2).is_none(), "no channel 2");
+}

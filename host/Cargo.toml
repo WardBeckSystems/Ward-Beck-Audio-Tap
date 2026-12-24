@@ -93,6 +93,8 @@ wbs-osc = { workspace = true, optional = true }
 wbs-mos = { workspace = true, optional = true }
 # MIDI after the FADERS rack it moves (MIDI.WBSps.ca)
 wbs-midi = { workspace = true, optional = true }
+# the Softube Console 1 / Console 1 Fader surface, on the ports that the user picks (XTM#258)
+wbs-console1 = { workspace = true, optional = true }
 # MXL DOMAIN EXPLORER: every domain and flow on this machine, their state and loudness (MXL-Explorer.WBSps.ca)
 wbs-mxl-explorer = { workspace = true, optional = true }
 # WEB RTC: WebRTC (Opus) in and out of the MXL pool, after COMS whose A/B select reads its flows (WebRTC.WBSps.ca)
@@ -164,7 +166,7 @@ plugins = [
     "wbs-bpm", "wbs-spectrolith", "wbs-logic", "wbs-statebase", "wbs-diagnostics", "wbs-setup", "wbs-siteupdate",
     "wbs-x-meter-sacn", "wbs-x-lighting", "wbs-ptz", "wbs-x-ccu", "wbs-x-vmix", "wbs-x-vrouter", "wbs-x-mv",
     "wbs-x-replay", "wbs-x-gateways", "wbs-x-conditioning", "wbs-x-tsig", "wbs-x-gfx", "wbs-x-tally", "wbs-x-encode",
-    "wbs-x-vmeasure", "wbs-streamdeck", "wbs-daw", "wbs-snapshot",
+    "wbs-x-vmeasure", "wbs-streamdeck", "wbs-daw", "wbs-snapshot", "wbs-console1",
 ]
 # the base every member build has: the engine process (racks.toml `engine`), the patchbay, the router and the hardware,
 # the monitor out, AoIP and its clock, the computer's meters, the parameter registry (STATEBASE, racks.toml `master`),

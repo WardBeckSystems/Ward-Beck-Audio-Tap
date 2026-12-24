@@ -4264,6 +4264,7 @@ dependencies = [
  "wbs-codec",
  "wbs-common",
  "wbs-computer",
+ "wbs-console1",
  "wbs-coms",
  "wbs-daw",
  "wbs-diagnostics",
@@ -4709,6 +4710,14 @@ dependencies = [
 [[package]]
 name = "wbs-console1"
 version = "26.12.22"
+dependencies = [
+ "midir",
+ "serde_json",
+ "wbs-common",
+ "wbs-log",
+ "wbs-plugin",
+ "wbs-plugin-build",
+]
 
 [[package]]
 name = "wbs-crossover"
