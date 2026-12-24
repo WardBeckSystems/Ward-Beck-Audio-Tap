@@ -12,7 +12,7 @@
 //! - Intercom: WBS_REAL_INTERCOM_URL, a bridge (TSL (Television Systems Limited tally protocol) input on) joined to a
 //!   real TalkToMe server with two user ports in one conference, both with the external talk trigger;
 //!   WBS_REAL_INTERCOM_TSL (address and UDP (User Datagram Protocol) port of that input), WBS_REAL_TALKTOME_URL and
-//!   WBS_REAL_TALKTOME_KEY (the server's companion API key).
+//!   WBS_REAL_TALKTOME_KEY (the server's companion API (Application Programming Interface) key).
 //!
 //!   cargo test -p wbs-x-gateways real -- --ignored
 //!
