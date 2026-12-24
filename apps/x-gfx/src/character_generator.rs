@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 const TARGET: &str = "/ograf/v1/renderers/main/target/graphicInstance";
 
 /// How long an action waits for the renderer page, and the pause between tries. Why: after the source goes to mode ograf the
-/// real function answers HTTP 409 ("the renderer page is loading or recovering", docs/ograf.md §6) until its page is up.
+/// real function answers HTTP (HyperText Transfer Protocol) 409 ("the renderer page is loading or recovering", docs/ograf.md §6) until its page is up.
 const RENDERER_WAIT: Duration = Duration::from_secs(5);
 const RENDERER_PAUSE: Duration = Duration::from_millis(100);
 
