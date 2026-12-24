@@ -424,7 +424,7 @@ mod tests {
 
     #[test]
     fn rtp_header_and_linear_24_bit_payload() {
-        let packet = rtp_packet(0x1234, 0xdeadbeef, 0x01020304, &[vec![1.0, -1.0], vec![0.0, 0.5]]);
+        let packet = rtp_packet(0x1234, 0xdeadbeef, 0x01020304, &[1.0, -1.0, 0.0, 0.5]);
         assert_eq!(&packet[..12], &[0x80, 96, 0x12, 0x34, 0xde, 0xad, 0xbe, 0xef, 1, 2, 3, 4]);
         assert_eq!(&packet[12..18], &[0x7f, 0xff, 0xff, 0x80, 0x00, 0x01]);
         assert_eq!(&packet[18..21], &[0, 0, 0]);
@@ -493,8 +493,8 @@ mod tests {
     fn channels_picked_from_planar() {
         // 3 channels by 2 frames, planar: channel 0 = [1, 2], channel 1 = [3, 4], channel 2 = [5, 6].
         let planar: Vec<u8> = [1f32, 2., 3., 4., 5., 6.].iter().flat_map(|sample| sample.to_le_bytes()).collect();
-        assert_eq!(pick_frames(&planar, 3, 2, 1, 2), vec![vec![3., 5.], vec![4., 6.]]);
-        assert_eq!(pick_frames(&planar, 3, 2, 2, 2), vec![vec![5., 0.], vec![6., 0.]], "missing channels are silent");
+        assert_eq!(pick_frames(&planar, 3, 2, 1, 2).collect::<Vec<_>>(), [3., 5., 4., 6.]);
+        assert_eq!(pick_frames(&planar, 3, 2, 2, 2).collect::<Vec<_>>(), [5., 0., 6., 0.], "missing channels are silent");
     }
 
     #[test]
@@ -666,7 +666,7 @@ mod tests {
         let mut net = Impairment::new(0x5eed);
         let mut out = Vec::new();
         for sequence in 0..packet_count {
-            out.extend(net.step(quality, rtp_packet(sequence, sequence as u32 * 48, 1, &vec![vec![0.25f32, -0.25]; 48]), &stats));
+            out.extend(net.step(quality, rtp_packet(sequence, sequence as u32 * 48, 1, &[0.25f32, -0.25].repeat(48)), &stats));
         }
         (out, stats)
     }

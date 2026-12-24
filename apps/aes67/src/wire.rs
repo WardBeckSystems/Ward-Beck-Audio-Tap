@@ -27,29 +27,30 @@ pub fn sap_packet(flow_id: &str, version: u32, sdp: &str, delete: bool) -> Vec<u
     packet
 }
 
-/// Gives interleaved big-endian 24-bit samples. Why: the RTP payload, and the feed of the GStreamer pipeline.
-pub fn linear_24_payload(frames: &[Vec<f32>]) -> Vec<u8> {
-    let channel_count = frames.first().map(|frame| frame.len()).unwrap_or(0);
-    let mut packet = Vec::with_capacity(frames.len() * channel_count * 3);
-    for frame in frames {
-        for &sample in frame {
-            let value = (sample.clamp(-1.0, 1.0) as f64 * 8_388_607.0).round() as i32;
-            packet.extend_from_slice(&value.to_be_bytes()[1..4]);
-        }
-    }
+/// Gives the interleaved samples as big-endian 24-bit. Why: the RTP payload, and the feed of the GStreamer pipeline.
+pub fn linear_24_payload(samples: &[f32]) -> Vec<u8> {
+    let mut packet = Vec::with_capacity(samples.len() * 3);
+    append_linear_24(&mut packet, samples);
     packet
 }
 
+/// Appends the samples to `packet` as big-endian 24-bit. Why: the RTP packet takes its payload with no second buffer.
+fn append_linear_24(packet: &mut Vec<u8>, samples: &[f32]) {
+    for &sample in samples {
+        let value = (sample.clamp(-1.0, 1.0) as f64 * 8_388_607.0).round() as i32;
+        packet.extend_from_slice(&value.to_be_bytes()[1..4]);
+    }
+}
+
 /// Makes an RTP packet: the 12-byte header and the L24 payload. Why: the sender sends one each packet time.
-pub fn rtp_packet(sequence_number: u16, timestamp: u32, ssrc: u32, frames: &[Vec<f32>]) -> Vec<u8> {
-    let channel_count = frames.first().map(|frame| frame.len()).unwrap_or(0);
-    let mut packet = Vec::with_capacity(12 + frames.len() * channel_count * 3);
+pub fn rtp_packet(sequence_number: u16, timestamp: u32, ssrc: u32, samples: &[f32]) -> Vec<u8> {
+    let mut packet = Vec::with_capacity(12 + samples.len() * 3);
     packet.push(0x80); // V=2.
     packet.push(PAYLOAD_TYPE);
     packet.extend_from_slice(&sequence_number.to_be_bytes());
     packet.extend_from_slice(&timestamp.to_be_bytes());
     packet.extend_from_slice(&ssrc.to_be_bytes());
-    packet.extend_from_slice(&linear_24_payload(frames));
+    append_linear_24(&mut packet, samples);
     packet
 }
 

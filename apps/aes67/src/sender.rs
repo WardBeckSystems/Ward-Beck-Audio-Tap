@@ -38,19 +38,29 @@ struct GstreamerWire {
     retry_at: Instant,
 }
 
-/// Gives interleaved frames of `channels` channels from planar f32 LE (`channel_count` channels × `frame_count` frames), from channel
-/// `first`. A channel that the chunk does not have is silent.
+/// Gives the interleaved samples of `channels` channels from planar f32 LE (`channel_count` channels × `frame_count` frames), from
+/// channel `first`. A channel that the chunk does not have is silent.
 ///
-/// Why: the ring gives planar audio; a packet needs interleaved frames of only the sent channels.
-pub fn pick_frames(payload: &[u8], channel_count: usize, frame_count: usize, first: usize, channels: usize) -> Vec<Vec<f32>> {
-    let sample_at = |channel: usize, frame_index: usize| {
+/// Why: the ring gives planar audio; a packet needs interleaved samples of only the sent channels. It is an iterator, so
+/// that the queue takes the samples with no allocation for each frame (Ward-Beck-Audio-Tap#38).
+pub fn pick_frames(payload: &[u8], channel_count: usize, frame_count: usize, first: usize, channels: usize) -> impl Iterator<Item = f32> + '_ {
+    let sample_at = move |channel: usize, frame_index: usize| {
         if channel >= channel_count {
             return 0.0;
         }
         let offset = (channel * frame_count + frame_index) * 4;
         payload.get(offset..offset + 4).map(|bytes| f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])).unwrap_or(0.0)
     };
-    (0..frame_count).map(|frame_index| (first..first + channels).map(|channel| sample_at(channel, frame_index)).collect()).collect()
+    (0..frame_count).flat_map(move |frame_index| (first..first + channels).map(move |channel| sample_at(channel, frame_index)))
+}
+
+/// Repeats the first frame of the interleaved queue (`channels` samples). Why: the frame slip of a slow writer.
+fn repeat_first_frame(queue: &mut VecDeque<f32>, channels: usize) {
+    // The last channel of the first frame goes in front each time; after `channels` times the whole frame is there twice.
+    for _ in 0..channels {
+        let sample = queue[channels - 1];
+        queue.push_front(sample);
+    }
 }
 
 /// The shared counters and settings of one transmitter. Why: the sender writes them, and the API (Application Programming Interface) reads them.
@@ -133,7 +143,11 @@ pub(crate) fn sender(specification: Specification, group: Ipv4Addr, counters: Co
     let maximum_queue = sample_rate as usize * MAXIMUM_QUEUE_FRAMES / 48000;
     let band = sample_rate as f64 / 100.0;
     let channel_count = specification.channels.max(1);
-    let mut queue: VecDeque<Vec<f32>> = VecDeque::with_capacity(maximum_queue * 2);
+    // Interleaved samples, `channel_count` for each frame, and one packet buffer that each send fills again: no
+    // allocation for each frame (Ward-Beck-Audio-Tap#38).
+    let mut queue: VecDeque<f32> = VecDeque::with_capacity(maximum_queue * 2 * channel_count);
+    let packet_length = frames_per_packet * channel_count;
+    let mut samples: Vec<f32> = Vec::with_capacity(packet_length);
     let mut sequence_number: u16 = (ssrc & 0xffff) as u16;
     // The AES67 media clock: RTP timestamp = TAI (International Atomic Time) x sample rate (mediaclk:direct=0). The packet rate is exactly that
     // clock. A receiver plays each packet at its timestamp + its link offset (Dante: 1-10 milliseconds). Thus the receiver drops
@@ -190,9 +204,9 @@ pub(crate) fn sender(specification: Specification, group: Ipv4Addr, counters: Co
                 last_audio = Instant::now();
             }
         }
-        if queue.len() > maximum_queue {
-            let drop = queue.len() - preroll;
-            queue.drain(..drop);
+        if queue.len() / channel_count > maximum_queue {
+            let drop = queue.len() / channel_count - preroll;
+            queue.drain(..drop * channel_count);
             trims.fetch_add(1, Ordering::Relaxed);
         }
         // A sending transmitter whose source gave nothing for IDLE_AFTER, with all its frames sent: it idles. No
@@ -206,7 +220,7 @@ pub(crate) fn sender(specification: Specification, group: Ipv4Addr, counters: Co
             println!("[AES67] TX {}: no audio from {} for {} s: idle until it comes", specification.id, flow_id, IDLE_AFTER.as_secs());
         }
         if !primed {
-            if queue.len() < preroll {
+            if queue.len() / channel_count < preroll {
                 // No source, or a source that writes nothing (unrouted, stalled): 20 milliseconds between looks, not 1 millisecond. The 4
                 // idle senders took about 15 % of one core (Ward-Beck-Audio-Tap#38). A source that writes fills the
                 // pre-roll at the 1 millisecond pace as before.
@@ -223,25 +237,23 @@ pub(crate) fn sender(specification: Specification, group: Ipv4Addr, counters: Co
         let now = Instant::now();
         while due(start, packet_index) <= now {
             // Frame slip: a fast writer -> skip one frame; a slow writer -> repeat one frame.
-            if fill > target + band && queue.len() > frames_per_packet + 1 {
-                queue.pop_front();
-            } else if fill < target - band && queue.len() >= frames_per_packet {
-                if let Some(first_frame) = queue.front().cloned() {
-                    queue.push_front(first_frame);
-                }
+            if fill > target + band && queue.len() / channel_count > frames_per_packet + 1 {
+                queue.drain(..channel_count);
+            } else if fill < target - band && queue.len() >= packet_length {
+                repeat_first_frame(&mut queue, channel_count);
             }
-            let frames: Vec<Vec<f32>> = if queue.len() >= frames_per_packet {
-                queue.drain(..frames_per_packet).collect()
+            samples.clear();
+            if queue.len() >= packet_length {
+                samples.extend(queue.drain(..packet_length));
             } else {
                 underruns.fetch_add(1, Ordering::Relaxed);
-                let mut frames: Vec<Vec<f32>> = queue.drain(..).collect();
-                frames.resize(frames_per_packet, vec![0.0; channel_count]);
-                frames
-            };
+                samples.extend(queue.drain(..));
+                samples.resize(packet_length, 0.0);
+            }
             let packet_quality = Quality::from_number(quality.load(Ordering::Relaxed));
             match &mut wire {
                 Wire::Native(socket) => {
-                    for packet in impairment.step(packet_quality, rtp_packet(sequence_number, timestamp, ssrc, &frames), &impairments) {
+                    for packet in impairment.step(packet_quality, rtp_packet(sequence_number, timestamp, ssrc, &samples), &impairments) {
                         if let Some(socket) = socket.as_ref().filter(|_| !looped) {
                             if let Err(send_error) = socket.send_to(&packet, &destination) {
                                 set_error(&error, Some(format!("send: {send_error}")));
@@ -290,12 +302,12 @@ pub(crate) fn sender(specification: Specification, group: Ipv4Addr, counters: Co
                     if let Some(pipe) = gstreamer.pipe.as_mut() {
                         let mut bytes = Vec::new();
                         if stream {
-                            for packet in impairment.step(packet_quality, rtp_packet(sequence_number, timestamp, ssrc, &frames), &impairments) {
+                            for packet in impairment.step(packet_quality, rtp_packet(sequence_number, timestamp, ssrc, &samples), &impairments) {
                                 bytes.extend_from_slice(&(packet.len() as u16).to_be_bytes());
                                 bytes.extend_from_slice(&packet);
                             }
                         } else {
-                            bytes = linear_24_payload(&frames);
+                            bytes = linear_24_payload(&samples);
                         }
                         // A loop out that would loop writes nothing to the pipeline.
                         let written = if looped { Ok(()) } else { pipe.stdin.as_mut().map(|written| written.write_all(&bytes)).unwrap_or(Ok(())) };
@@ -311,7 +323,7 @@ pub(crate) fn sender(specification: Specification, group: Ipv4Addr, counters: Co
             sequence_number = sequence_number.wrapping_add(1);
             timestamp = timestamp.wrapping_add(frames_per_packet as u32);
             packets.fetch_add(1, Ordering::Relaxed);
-            fill = 0.998 * fill + 0.002 * queue.len() as f64;
+            fill = 0.998 * fill + 0.002 * (queue.len() / channel_count) as f64;
             // The status gives it as rate_ppm: how far the writer's clock is from the media clock.
             let factor = (1.0 + 0.5 * (fill - target) / target).clamp(0.9, 1.1);
             rate.store(factor.to_bits(), Ordering::Relaxed);
@@ -340,6 +352,13 @@ mod tests {
 
     /// A sending transmitter idles only when its source gave nothing for IDLE_AFTER and it sent every frame it had;
     /// a transmitter that does not send looks each 20 milliseconds with an empty queue, each 1 millisecond while its pre-roll fills.
+    #[test]
+    fn a_frame_slip_repeats_the_whole_first_frame() {
+        let mut queue: VecDeque<f32> = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0].into();
+        repeat_first_frame(&mut queue, 3);
+        assert_eq!(queue, [1.0, 2.0, 3.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+    }
+
     /// Why: Ward-Beck-Audio-Tap#38.
     #[test]
     fn a_transmitter_with_no_audio_idles() {
