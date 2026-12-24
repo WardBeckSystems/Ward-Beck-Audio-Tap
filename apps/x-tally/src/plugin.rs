@@ -61,6 +61,7 @@ pub fn params() -> Vec<Param> {
         parameters.push(Param::number(MODULE, parameter_path("address"), label("ADDRESS"), 0.0, 65534.0, "", 1.0).read(API, format!("/dests/{index}/address")).write(API, format!(r#"{{"dest": {destination}, "address": $v}}"#)));
         parameters.push(Param::number(MODULE, parameter_path("port"), label("PORT"), 1.0, 65535.0, "", 1.0).read(API, format!("/dests/{index}/port")).write(API, format!(r#"{{"dest": {destination}, "port": $v}}"#)));
         parameters.push(Param::text(MODULE, parameter_path("host"), label("HOST")).read(API, format!("/dests/{index}/host")).write(API, format!(r#"{{"dest": {destination}, "host": $v}}"#)));
+        parameters.push(Param::text(MODULE, parameter_path("name"), label("NAME")).read(API, format!("/dests/{index}/name")).write(API, format!(r#"{{"dest": {destination}, "name": $v}}"#)));
         parameters.push(Param::boolean(MODULE, parameter_path("ok"), label("SENDING")).read(API, format!("/dests/{index}/ok")));
     }
     parameters

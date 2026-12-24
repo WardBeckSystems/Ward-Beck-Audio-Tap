@@ -26,5 +26,6 @@ Module (device name): `xtally`.
 | `tally/tsl/<n>/address` | TSL OUT <n> · ADDRESS | number 0 … 65534, step 1 | yes | yes | `GetTallyTsl1Address`, `SetTallyTsl1Address` (first of 8) |
 | `tally/tsl/<n>/port` | TSL OUT <n> · PORT | number 1 … 65535, step 1 | yes | yes | `GetTallyTsl1Port`, `SetTallyTsl1Port` (first of 8) |
 | `tally/tsl/<n>/host` | TSL OUT <n> · HOST | text | yes | yes | `GetTallyTsl1Host`, `SetTallyTsl1Host` (first of 8) |
+| `tally/tsl/<n>/name` | TSL OUT <n> · NAME | text | yes | yes | `GetTallyTsl1Name`, `SetTallyTsl1Name` (first of 8) |
 | `tally/tsl/<n>/ok` | TSL OUT <n> · SENDING | bool | yes | – | `GetTallyTsl1Ok` (first of 8) |
 <!-- /made:protocols -->
