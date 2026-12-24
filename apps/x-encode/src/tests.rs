@@ -293,3 +293,141 @@ fn a_link_without_a_picture_is_connected() {
     assert!(!encoder::tick(start + Duration::from_secs(5)));
     assert!(sent(&seen).is_empty());
 }
+
+/// Gives the environment variable `name`, which the real far end tests need.
+fn real(name: &str) -> String {
+    std::env::var(name).unwrap_or_else(|_| panic!("set {name}"))
+}
+
+/// Waits up to 20 seconds for `ready`, looking again each 500 milliseconds with fresh reads.
+fn wait_for(what: &str, mut ready: impl FnMut() -> bool) {
+    let start = Instant::now();
+    loop {
+        state::stale();
+        if ready() {
+            return;
+        }
+        assert!(start.elapsed() < Duration::from_secs(20), "timed out: {what}");
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
+/// The ENCODER against a real mxl-srt-gateway (run 2026-12-23 with release 1.5.6). WBS_REAL_SRT_GATEWAY: a gateway with one
+/// egress channel "cdn" calling a listener. WBS_REAL_SRT_PEER_GATEWAY: a second gateway with the ingest listener
+/// channels "field" (the PRIMARY port) and "backup" (the SECONDARY port). WBS_REAL_SRT_PRIMARY and
+/// WBS_REAL_SRT_SECONDARY: "host:port" of the two listeners.
+#[test]
+#[ignore = "needs a running mxl-srt-gateway pair"]
+fn real_srt_gateway() {
+    let _guard = one();
+    state::reset(&real("WBS_REAL_SRT_GATEWAY"), "http://127.0.0.1:9", "http://127.0.0.1:9", "ws://127.0.0.1:9");
+    let primary = real("WBS_REAL_SRT_PRIMARY");
+    let secondary = real("WBS_REAL_SRT_SECONDARY");
+    encoder::post(&json!({"primary": primary, "secondary": secondary, "leg": "primary", "failover_s": 2})).unwrap();
+    wait_for("PRIMARY connected, sending", || {
+        let reply = encoder::status();
+        reply.connected && reply.on_air && reply.leg == "primary" && reply.egress_megabits_per_second > 0.0 && !reply.drm
+    });
+    encoder::post(&json!({"passphrase": "a-long-secret", "drm": true})).unwrap();
+    wait_for("DRM shown", || encoder::status().drm);
+    encoder::post(&json!({"on_air": false})).unwrap();
+    wait_for("off, the passphrase kept", || {
+        let reply = encoder::status();
+        !reply.on_air && !reply.connected && reply.drm
+    });
+    encoder::post(&json!({"drm": false})).unwrap();
+    encoder::post(&json!({"on_air": true})).unwrap();
+    wait_for("on air again, clear", || {
+        let reply = encoder::status();
+        reply.on_air && reply.connected && !reply.drm
+    });
+    encoder::post(&json!({"leg": "secondary"})).unwrap();
+    wait_for("SECONDARY connected", || encoder::status().leg == "secondary" && encoder::status().connected);
+    encoder::post(&json!({"leg": "primary"})).unwrap();
+    wait_for("PRIMARY connected again", || encoder::status().leg == "primary" && encoder::status().connected);
+    encoder::post(&json!({"auto": true})).unwrap();
+    for _ in 0..8 {
+        assert!(!encoder::tick(Instant::now()), "AUTO must stay on a good PRIMARY");
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    // PRIMARY's listener goes away
+    let peer = crate::http::Far::new(&real("WBS_REAL_SRT_PEER_GATEWAY"));
+    let mut listener = peer.get("/api/v1/channels/field").unwrap();
+    listener["enabled"] = json!(false);
+    peer.call("PUT", "/api/v1/channels/field", Some(&listener)).unwrap();
+    wait_for("AUTO moves to SECONDARY", || encoder::tick(Instant::now()));
+    wait_for("SECONDARY carries the link", || encoder::status().leg == "secondary" && encoder::status().connected);
+    listener["enabled"] = json!(true);
+    peer.call("PUT", "/api/v1/channels/field", Some(&listener)).unwrap();
+}
+
+/// MONITOR OUT against a real mxl-webrtc-monitor (run 2026-12-23 with release 1.4.3). WBS_REAL_MONITOR and
+/// WBS_REAL_MONITOR_NMOS: its two addresses, with two channels or more. WBS_REAL_DOMAIN, WBS_REAL_VIDEO_FLOW and
+/// WBS_REAL_AUDIO_FLOW: the ids of live flows the monitor reads.
+#[test]
+#[ignore = "needs a running mxl-webrtc-monitor and live flows"]
+fn real_webrtc_monitor() {
+    let _guard = one();
+    let monitor_address = real("WBS_REAL_MONITOR");
+    state::reset("http://127.0.0.1:9", &monitor_address, &real("WBS_REAL_MONITOR_NMOS"), "ws://127.0.0.1:9");
+    let (domain, video, audio) = (real("WBS_REAL_DOMAIN"), real("WBS_REAL_VIDEO_FLOW"), real("WBS_REAL_AUDIO_FLOW"));
+    *monitor::TEST_SCAN.lock().unwrap() = Some(json!({"real": {"flows": [
+        {"id": video, "label": "VIDEO", "format": "urn:x-nmos:format:video", "domain_id": domain},
+        {"id": audio, "label": "AUDIO", "format": "urn:x-nmos:format:audio", "domain_id": domain}
+    ]}}));
+    // labels out of alphabetical order: the receiver is found by its place
+    let far = crate::http::Far::new(&monitor_address);
+    far.call("PATCH", "/api/v1/channels/1", Some(&json!({"video_label": "ZOOM CAM"}))).unwrap();
+    far.call("PATCH", "/api/v1/channels/2", Some(&json!({"video_label": "ALPHA CAM"}))).unwrap();
+    for channel in [1, 2] {
+        monitor::post(&json!({"channel": channel, "source": video})).unwrap();
+        monitor::post(&json!({"source": audio})).unwrap();
+        wait_for("both legs running on the channel picked", || {
+            let reply = monitor::status();
+            let picked = &reply.channels[channel - 1];
+            picked.video.live && picked.audio.live && picked.video.flow == video && picked.audio.flow == audio
+        });
+        monitor::post(&json!({"source": "", "leg": "video"})).unwrap();
+        monitor::post(&json!({"source": "", "leg": "audio"})).unwrap();
+        wait_for("both legs off", || {
+            let reply = monitor::status();
+            !reply.channels[channel - 1].video.live && !reply.channels[channel - 1].audio.live
+        });
+    }
+    *monitor::TEST_SCAN.lock().unwrap() = None;
+}
+
+/// RECORD DESTINATION against a real OBS (run 2026-12-23 with OBS 32.2.0). WBS_REAL_OBS: "ws://host:port" of a
+/// throwaway OBS (it records!), WBS_REAL_OBS_PASSWORD: its obs-websocket password. Its Recording Quality must not be
+/// "Same as stream" (OBS's default), or it cannot pause.
+#[test]
+#[ignore = "needs a throwaway OBS: it records"]
+fn real_obs() {
+    let _guard = one();
+    let url = real("WBS_REAL_OBS");
+    let password = real("WBS_REAL_OBS_PASSWORD");
+    state::reset("http://127.0.0.1:9", "http://127.0.0.1:9", "http://127.0.0.1:9", &url);
+    state::lock().obs_password = password.clone();
+    let _ = obs::session(&url, &password, &[("CreateScene", json!({"sceneName": "WBS SECOND"}))]);
+    let _ = obs::session(&url, &password, &[("StopRecord", Value::Null)]);
+    wait_for("not recording at the start", || !record::status().recording);
+    state::stale();
+    let reply = record::status();
+    assert!(reply.link.online, "{}", reply.link.error);
+    assert!(reply.scenes.len() >= 2 && !reply.recording);
+    for place in [1, 0] {
+        record::post(&json!({"scene": place})).unwrap();
+        wait_for("the scene picked", || record::status().scene == place);
+    }
+    record::post(&json!({"key": "rec"})).unwrap();
+    wait_for("recording, the time running", || {
+        let reply = record::status();
+        reply.recording && reply.timecode >= "00:00:02".to_string()
+    });
+    record::post(&json!({"key": "pause"})).unwrap();
+    wait_for("paused", || record::status().paused);
+    record::post(&json!({"key": "pause"})).unwrap();
+    wait_for("resumed", || !record::status().paused);
+    record::post(&json!({"key": "stop"})).unwrap();
+    wait_for("stopped", || !record::status().recording);
+}

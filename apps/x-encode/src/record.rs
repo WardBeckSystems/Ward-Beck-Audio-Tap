@@ -7,7 +7,8 @@
 //!
 //!   `REC`     StartRecord (the red lamp: OBS records)
 //!   STOP    StopRecord
-//!   PAUSE   PauseRecord / ResumeRecord
+//!   PAUSE   PauseRecord / ResumeRecord (OBS cannot pause while its Recording Quality is "Same as stream", its default:
+//!           it answers the request and records on)
 //!   SCENE   ring: OBS's scenes, top first as OBS lists them; a pick is SetCurrentProgramScene
 //!   TIME    the record time (a readout)
 
