@@ -39,6 +39,7 @@ pub enum Domain {
     /// NTP (Network Time Protocol) and PTP (Precision Time Protocol).
     Synchronization,
     Captioning,
+    LabTestBench,
     Recording,
     Playout,
     Moip,
@@ -103,6 +104,7 @@ impl Domain {
             Clocks => "CLOCKS",
             Synchronization => "SYNCHRONIZATION",
             Captioning => "CAPTIONING",
+            LabTestBench => "LAB TEST BENCH",
             Recording => "RECORDING",
             Playout => "PLAYOUT",
             Moip => "MOIP",
@@ -142,6 +144,7 @@ impl Domain {
             Clocks => (12, Wedge, "#2b8a8a"),
             Synchronization => (10, Bar, "#3949ab"),
             Captioning => (9, Quarter, "#d97706"),
+            LabTestBench => (12, Diamond, "#64748b"),
             Recording => (3, Wedge, "#b5472b"),
             Playout => (5, Wedge, "#e07a1f"),
             Moip => (8, Dot, "#2f7fd0"),
@@ -240,9 +243,9 @@ pub fn app_of(flow: &str) -> Option<&'static App> {
 mod tests {
     use super::*;
 
-    const ALL: [Domain; 27] = {
+    const ALL: [Domain; 28] = {
         use Domain::*;
-        [Inputs, Outputs, Console, Summing, Placement, Processing, Mixers, Effects, Monitoring, Intercom, Turrets, Panels, Timing, Clocks, Synchronization, Captioning, Recording, Playout, Moip, Mxl, Nmos, Control, Tones, Analyzers, Logic, Scte, Remote]
+        [Inputs, Outputs, Console, Summing, Placement, Processing, Mixers, Effects, Monitoring, Intercom, Turrets, Panels, Timing, Clocks, Synchronization, Captioning, LabTestBench, Recording, Playout, Moip, Mxl, Nmos, Control, Tones, Analyzers, Logic, Scte, Remote]
     };
 
     #[test]
