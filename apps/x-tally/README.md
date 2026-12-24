@@ -29,3 +29,9 @@ Module (device name): `xtally`.
 | `tally/tsl/<n>/name` | TSL OUT <n> · NAME | text | yes | yes | `GetTallyTsl1Name`, `SetTallyTsl1Name` (first of 8) |
 | `tally/tsl/<n>/ok` | TSL OUT <n> · SENDING | bool | yes | – | `GetTallyTsl1Ok` (first of 8) |
 <!-- /made:protocols -->
+
+## What is kept
+
+The settings are in `tally.json` beside the Tap log, and the whole-console `.WBS` carries that file. The picks and names
+are also in STATEBASE: `tally.map` (lamp → source), `tally.cams` (lamp → PTZ camera) and `tally.names` (the TSL
+destinations). At the start, what STATEBASE holds wins.

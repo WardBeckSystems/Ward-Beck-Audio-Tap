@@ -12,13 +12,16 @@
 //! the STATEBASE until it answers (it can be another rack's process); saves wait until then, so a fresh start does
 //! not overwrite the kept map. The STATEBASE is another module repository, so this crate talks to it over its API (Application Programming Interface).
 //!
+//! The lamp → source map (`tally.map`) and the TSL destinations' names (`tally.names`) are kept there the same way;
+//! tally.json holds them too, and what the STATEBASE holds wins at the start.
+//!
 //! What goes to a camera: programme when its lamp is red (amber in REH, as the IS-07 lamp tally `program`), preview when green.
 //! Two lamps on one camera: either lights it. A camera that leaves the map is sent dark once. Each change goes at once;
 //! every `RESEND` all go again (a PTZ engine that restarted). No PTZ plugin in this Tap: nothing is sent.
 
-use crate::master::Lamp;
+use crate::master::{Lamp, Master};
 use crate::tsl::Colour;
-use crate::LAMPS;
+use crate::{DESTINATIONS, LAMPS};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -26,6 +29,10 @@ use std::time::{Duration, Instant};
 
 /// The STATEBASE key of the map. Why: one name for the save, the restore and the .WBS.
 pub const KEY: &str = "tally.cams";
+/// The STATEBASE key of the lamp → source map (a pick), lamp 1 first. Why: the umbrella's rule, as `KEY`.
+pub const MAP_KEY: &str = "tally.map";
+/// The STATEBASE key of the TSL (Television Systems Limited tally protocol) destinations' names, destination 1 first. Why: the umbrella's rule, as `KEY`.
+pub const NAMES_KEY: &str = "tally.names";
 /// The longest wait for the STATEBASE at the start. Why: the racks start together; after this the Tap goes on without.
 pub const WAIT: Duration = Duration::from_secs(60);
 /// All cameras' lamps go again after this time. Why: a PTZ engine that restarted has them dark.
@@ -48,36 +55,53 @@ pub fn cams_of(statebase: &Value) -> Option<[u32; LAMPS]> {
     Some(cameras)
 }
 
-/// Gives the body of the save. Why: one form for the save and the tests.
-pub fn body(cams: &[u32; LAMPS]) -> Value {
-    json!({ KEY: cams })
+/// Puts the kept lamp → source map and destination names of a GET /api/statebase answer into `master`; what the
+/// answer does not hold stays as tally.json gave it. Each goes through `Master::apply`. Why: the same checks as a POST.
+pub fn apply_kept(statebase: &Value, master: &mut Master) {
+    let values = &statebase["values"];
+    if let Some(cameras) = cams_of(statebase) {
+        master.cams = cameras;
+    }
+    for (index, source) in values[MAP_KEY].as_array().into_iter().flatten().enumerate().take(LAMPS) {
+        if let Some(request) = json!({"lamp": index + 1, "source": source}).as_object() {
+            let _ = master.apply(request);
+        }
+    }
+    for (index, name) in values[NAMES_KEY].as_array().into_iter().flatten().enumerate().take(DESTINATIONS) {
+        if let Some(request) = json!({"dest": index + 1, "name": name}).as_object() {
+            let _ = master.apply(request);
+        }
+    }
 }
 
-/// Saves the map in the STATEBASE. Gives true when it was saved, false before the restore or when the STATEBASE did
-/// not answer. Why: post() calls it after a change of a lamp's camera.
-pub fn save(cams: &[u32; LAMPS]) -> bool {
+/// Gives the body of the save: the three kept keys. Why: one form for the save and the tests.
+pub fn body(master: &Master) -> Value {
+    json!({ KEY: master.cams, MAP_KEY: master.map, NAMES_KEY: master.destinations.iter().map(|destination| destination.name.as_str()).collect::<Vec<_>>() })
+}
+
+/// Saves the picks and names in the STATEBASE. Gives true when they were saved, false before the restore or when the
+/// STATEBASE did not answer. Why: post() calls it after a change of one of them.
+pub fn save(body: &Value) -> bool {
     if !RESTORED.load(Ordering::Acquire) {
         return false;
     }
-    matches!(wbs_plugin::route_post("/api/statebase", &body(cams).to_string()), Some(Ok(_)))
+    matches!(wbs_plugin::route_post("/api/statebase", &body.to_string()), Some(Ok(_)))
 }
 
-/// Starts the restore thread: it asks the STATEBASE for the kept map and puts it in the master. Why: start() calls it.
+/// Starts the restore thread: it asks the STATEBASE for the kept picks and names and puts them in the master. Why: start() calls it.
 pub fn restore_later() {
     let spawned = std::thread::Builder::new().name("tally-cams".into()).spawn(|| {
         let started = Instant::now();
         while started.elapsed() < WAIT {
             if let Some(Ok(wbs_plugin::Reply::Json(_, body_bytes))) = wbs_plugin::route_get("/api/statebase", "") {
                 let answer: Value = serde_json::from_slice(&body_bytes).unwrap_or(Value::Null);
-                if let Some(cameras) = cams_of(&answer) {
-                    crate::set_cams(cameras);
-                }
+                crate::restore_kept(&answer);
                 RESTORED.store(true, Ordering::Release);
                 return;
             }
             std::thread::sleep(Duration::from_secs(2));
         }
-        wbs_log::warn("tally", "no STATEBASE answered: the PTZ lamp map is not kept this run");
+        wbs_log::warn("tally", "no STATEBASE answered: the lamp maps and names are not kept there this run");
         RESTORED.store(true, Ordering::Release);
     });
     if spawned.is_err() {
@@ -121,16 +145,24 @@ mod tests {
         Lamp { source: 1, name: String::new(), colour }
     }
 
-    /// The kept map comes back in range; no key gives None; the save's body is the same key.
+    /// The kept map comes back in range; no key gives None; the save's body holds the same keys.
     #[test]
     fn kept_map_in_range() {
-        let statebase = json!({"rev": 2, "values": {"tally.cams": [3, 0, 99, "x", 1]}});
+        let statebase = json!({"rev": 2, "values": {"tally.cams": [3, 0, 99, "x", 1], "tally.map": [5, 99, 0], "tally.names": ["wall"]}});
         let cameras = cams_of(&statebase).unwrap();
         assert_eq!(&cameras[..5], &[3, 0, 0, 0, 1]);
         assert_eq!(cameras[15], 0);
         assert!(cams_of(&json!({"rev": 0, "values": {}})).is_none());
-        assert_eq!(body(&cameras)["tally.cams"][0], 3);
-        assert!(!save(&cameras), "no save before the restore");
+        let mut master = Master::default();
+        apply_kept(&statebase, &mut master);
+        // a source that cannot be keeps the lamp's own
+        assert_eq!(&master.map[..4], &[5, 2, 0, 4]);
+        assert_eq!(master.destinations[0].name, "WALL");
+        assert_eq!(master.destinations[1].name, "REPLAY");
+        assert_eq!(body(&master)["tally.cams"][0], 3);
+        assert_eq!(body(&master)["tally.map"][0], 5);
+        assert_eq!(body(&master)["tally.names"][0], "WALL");
+        assert!(!save(&body(&master)), "no save before the restore");
     }
 
     /// Red and amber are programme, green preview; two lamps on one camera both count; unmapped lamps light nothing.

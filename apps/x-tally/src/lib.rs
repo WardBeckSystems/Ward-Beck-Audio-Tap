@@ -12,7 +12,8 @@
 //!   (off / red / green / amber), `tally/mode`;
 //! - TSL UMD (Under-Monitor Display) v3.1 / v5.0 over UDP or TCP to each destination that is ON: at each change and once a second;
 //! - the PTZ (Pan-Tilt-Zoom) cameras' keys: a lamp given a camera lights that camera's key red / green (`POST /api/ptz {tally}`); the
-//!   lamp → camera map is kept in the STATEBASE (`tally.cams`; cams.rs, XTM.WBSps.ca#203).
+//!   lamp → camera map is kept in the STATEBASE (`tally.cams`; cams.rs, XTM.WBSps.ca#203),
+//!   as are the lamp → source map (`tally.map`) and the destinations' names (`tally.names`).
 //!
 //! API (Application Programming Interface):
 //! ```text
@@ -138,9 +139,10 @@ fn reply(state: &State, lamps: &[Lamp], found: bool, mixer: &HashMap<String, Val
 pub fn post(request: &Map<String, Value>) -> Result<Value, String> {
     let kept = {
         let mut state = lock();
-        let before = state.master.cams;
+        let before = cams::body(&state.master);
         state.master.apply(request)?;
-        let kept = (state.master.cams != before).then_some(state.master.cams);
+        let after = cams::body(&state.master);
+        let kept = (after != before).then_some(after);
         let _ = std::fs::write(path(), master::to_json(&state.master).to_string());
         state.at = None; // send at once
         if let Some(number) = request.get("dest").and_then(Value::as_u64) {
@@ -150,9 +152,9 @@ pub fn post(request: &Map<String, Value>) -> Result<Value, String> {
         }
         kept
     };
-    if let Some(cameras) = kept {
-        if !cams::save(&cameras) {
-            wbs_log::warn("tally", "the PTZ lamp map did not reach the STATEBASE: it holds for this run only");
+    if let Some(body) = kept {
+        if !cams::save(&body) {
+            wbs_log::warn("tally", "the lamp maps and names did not reach the STATEBASE");
         }
     }
     tick(&mut sender());
@@ -248,9 +250,9 @@ fn publish(master: &Master, lamps: &[Lamp]) {
     }
 }
 
-/// Puts the map kept in the STATEBASE into the master. Why: cams.rs restores it at the start.
-pub(crate) fn set_cams(cameras: [u32; LAMPS]) {
-    lock().master.cams = cameras;
+/// Puts the picks and names kept in the STATEBASE into the master. Why: cams.rs restores them at the start.
+pub(crate) fn restore_kept(statebase: &Value) {
+    cams::apply_kept(statebase, &mut lock().master);
 }
 
 /// Sends the PTZ (Pan-Tilt-Zoom) cameras' keys what their lamps show: the changes, and all of them every `cams::RESEND`.
