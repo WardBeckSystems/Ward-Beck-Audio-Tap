@@ -17,6 +17,17 @@ tap_modules_of() {
   awk -F'\t' -v bucket="$1" '!/^#/ && $2 == bucket && $1 != "-" && !seen[$1]++ { out = out (out ? " " : "") $1 } END { print out }' "$TAP_MODULES"
 }
 
+# Why: the menu shows what a bucket costs. tap_modules_megabytes <bucket>: the measured resident memory of its
+# processes (tap-modules-cost.tsv beside the catalogue), 0 with no file.
+tap_modules_megabytes() {
+  local costs="${TAP_MODULES%.tsv}-cost.tsv"
+  [ -r "$costs" ] || { echo 0; return 0; }
+  awk -F'\t' -v bucket="$1" '
+    NR == FNR { if ($0 !~ /^#/) megabytes[$1] = $4; next }
+    !/^#/ && $2 == bucket && !seen[$1]++ { total += megabytes[$1] }
+    END { printf "%.0f\n", total }' "$costs" "$TAP_MODULES"
+}
+
 # Why: a wrong name must stop the install, not be skipped. Prints the name as the table writes it; status 2 if unknown.
 tap_module_name() {
   awk -F'\t' -v wanted="$1" '
@@ -67,7 +78,7 @@ tap_modules_ask() {
   {
     echo "Modules: what is not picked is not started. The core (engine, patchbay, parameters, tallies) always runs."
     for number in "${!buckets[@]}"; do
-      printf ' %2d  %-13s %s\n' "$((number + 1))" "${buckets[number]}" "$(tap_modules_of "${buckets[number]}")"
+      printf ' %2d  %-13s %4s MB  %s\n' "$((number + 1))" "${buckets[number]}" "$(tap_modules_megabytes "${buckets[number]}")" "$(tap_modules_of "${buckets[number]}")"
     done
   } >&2
   while :; do

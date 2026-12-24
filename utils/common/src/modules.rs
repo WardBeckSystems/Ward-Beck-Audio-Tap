@@ -20,6 +20,10 @@ const TABLE: &str = include_str!("../../../linux/tap-modules.tsv");
 /// no /api/status for the pages.
 const CORE: &str = "CORE";
 
+/// The measured cost of each process at rest (linux/tap-modules-measure.py writes it). Why: the checklist shows what a
+/// pick costs.
+const COSTS: &str = include_str!("../../../linux/tap-modules-cost.tsv");
+
 /// One row of the catalogue. Why: see the columns in linux/tap-modules.tsv.
 #[derive(Debug)]
 pub struct Row {
@@ -118,15 +122,51 @@ pub fn choose(names: &[String]) -> Choice {
     Choice { asked, processes, hidden_views, unknown }
 }
 
+/// Gives the names of `WBS_MODULES`, when it is set. Why: it overrides `tap.json`, so a change there would do nothing.
+pub fn environment_names() -> Option<Vec<String>> {
+    let text = std::env::var("WBS_MODULES").ok().filter(|text| !text.trim().is_empty())?;
+    Some(text.split(',').map(String::from).collect())
+}
+
 /// Gives the names asked for: `WBS_MODULES`, else `"modules"` of `tap.json`. Why: see the file comment.
-fn asked_names() -> Vec<String> {
-    if let Ok(text) = std::env::var("WBS_MODULES") {
-        if !text.trim().is_empty() {
-            return text.split(',').map(String::from).collect();
-        }
+pub fn asked_names() -> Vec<String> {
+    if let Some(names) = environment_names() {
+        return names;
     }
     let saved = std::fs::read_to_string(crate::profile::config_path()).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok()).unwrap_or_default();
     saved["modules"].as_array().map(|names| names.iter().filter_map(|name| name.as_str().map(String::from)).collect()).unwrap_or_default()
+}
+
+/// Saves the names as `"modules"` of `tap.json`; every other key stays. Gives the choice they make, or why not: a name
+/// that is no module and no bucket. Why: POST /api/modules; the next start of the processes reads it.
+pub fn save(names: &[String]) -> Result<Choice, String> {
+    let choice = choose(names);
+    if !choice.unknown.is_empty() {
+        return Err(format!("no module and no bucket: {}", choice.unknown.join(", ")));
+    }
+    let path = crate::profile::config_path();
+    let mut configuration = crate::profile::Configuration::load(&path);
+    configuration.rest.insert("modules".into(), json!(choice.asked));
+    configuration.save(&path)?;
+    Ok(choice)
+}
+
+/// Gives the catalogue as JSON (JavaScript Object Notation): `[{process, bucket, views, needs}]`. Why: the checklist of
+/// the XTM (Ward-Beck XTM console) is drawn from the same table as the Tap and the installer.
+pub fn catalogue_json() -> Value {
+    Value::Array(table().iter().map(|row| json!({"process": row.process, "bucket": row.bucket, "views": row.views, "needs": row.needs})).collect())
+}
+
+/// Gives the measured costs as JSON: `{process: {awake_percent, asleep_percent, megabytes}}`. Why: see COSTS.
+pub fn costs_json() -> Value {
+    let rows = COSTS.lines().filter(|line| !line.starts_with('#')).filter_map(|line| {
+        let mut columns = line.split('\t').map(str::trim);
+        let process = columns.next()?;
+        let mut number = || columns.next().and_then(|text| text.parse::<f64>().ok());
+        let (awake, asleep, megabytes) = (number()?, number()?, number()?);
+        Some((process.to_string(), json!({"awake_percent": awake, "asleep_percent": asleep, "megabytes": megabytes})))
+    });
+    Value::Object(rows.collect())
 }
 
 /// Gives the choice of this process, read one time at its first use. Why: a change takes a restart of the Tap, so the
@@ -181,6 +221,18 @@ mod tests {
         }
         assert!(!clocks.hidden_views.contains(&"ltc".to_string()), "a needed module shows");
         assert_eq!(pick("router,nothing").unknown, ["nothing"]);
+    }
+
+    /// A wrong name is refused before anything is written, and each cost line names a module of the catalogue.
+    #[test]
+    fn wrong_names_and_costs() {
+        assert!(save(&["router".to_string(), "nothing".to_string()]).unwrap_err().contains("nothing"));
+        let costs = costs_json();
+        let costs = costs.as_object().expect("an object");
+        assert!(costs.contains_key("router"), "the router was measured");
+        for process in costs.keys() {
+            assert!(table().iter().any(|row| row.process == process), "{process} has a cost and no row");
+        }
     }
 
     /// Every need names a process that has a row.

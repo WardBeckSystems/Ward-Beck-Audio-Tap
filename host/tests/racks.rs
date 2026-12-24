@@ -144,6 +144,10 @@ fn start_from(copy: Option<&str>, eager: bool, processes: &str, is12: u16) -> (T
     for subfolder in ["shm", "log", "carts", "config", "data", "state"] {
         std::fs::create_dir_all(folder.join(subfolder)).unwrap();
     }
+    // An install choice that is in tap.json at the start, as the installer leaves it (`start_saved`).
+    if let Some(saved) = SAVED_CHOICE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take() {
+        std::fs::write(folder.join("config/tap.json"), saved).unwrap();
+    }
     use std::os::unix::process::CommandExt;
     let binary = match copy {
         Some(name) => {
@@ -193,6 +197,52 @@ fn start_from(copy: Option<&str>, eager: bool, processes: &str, is12: u16) -> (T
         .spawn()
         .unwrap();
     (Tap { child, folder }, port)
+}
+
+/// The tap.json that the next `start_from` writes. Why: the choice must be in the file, not in WBS_MODULES, to be
+/// changed by POST /api/modules.
+static SAVED_CHOICE: std::sync::Mutex<Option<&'static str>> = std::sync::Mutex::new(None);
+
+/// A choice changed while the Tap runs starts the module that was added and stops the one taken away; the modules that
+/// stay keep their process. Why: Ward-Beck-Audio-Tap#84.
+#[test]
+fn a_changed_choice_starts_and_stops_only_what_changed() {
+    let _one = one_tap();
+    *SAVED_CHOICE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(r#"{"modules":["router"]}"#);
+    let (_tap, port) = start();
+    let up_with = |names: &[&str]| {
+        let expected: Vec<String> = names.iter().map(|name| name.to_string()).collect();
+        wait(90, || {
+            let up = process_ids(&processes(port));
+            let listed: Vec<&String> = up.keys().filter(|name| *name != "supervisor").collect();
+            listed.iter().copied().eq(expected.iter()).then_some(up)
+        })
+    };
+    // POST until the Tap takes it: it refuses while processes still start.
+    let choose = |names: &str| {
+        let body = format!(r#"{{"modules":[{names}]}}"#);
+        wait(90, || post_body(port, "/api/modules", &body).filter(|(status, _)| *status != 409))
+    };
+    let before = up_with(&["engine", "is07", "patchbay", "router", "statebase"]).expect("the router alone");
+    assert_eq!(choose(r#""nothing""#).map(|(status, _)| status), Some(400), "a wrong name changes nothing");
+
+    assert_eq!(choose(r#""router","paging""#).map(|(status, _)| status), Some(200));
+    let added = up_with(&["engine", "is07", "paging", "patchbay", "router", "statebase"]).expect("paging was added");
+    for name in ["engine", "is07", "router"] {
+        assert_eq!(added.get(name), before.get(name), "{name} runs on");
+    }
+    for name in ["patchbay", "statebase"] {
+        assert_ne!(added.get(name), before.get(name), "{name} reads the new choice");
+    }
+    assert!(wait(30, || get(port, "/api/version").filter(|(_, body)| body.contains("paging"))).is_some(), "/api/version says the new choice");
+
+    assert_eq!(choose(r#""router""#).map(|(status, _)| status), Some(200));
+    let removed = up_with(&["engine", "is07", "patchbay", "router", "statebase"]).expect("paging was taken away");
+    assert_eq!(removed.get("router"), before.get("router"), "the router ran on through both changes");
+    let paging = added["paging"];
+    assert!(wait(20, || (!alive(paging)).then_some(())).is_some(), "the process taken away is gone");
+    let answer: serde_json::Value = get(port, "/api/modules").and_then(|(_, body)| serde_json::from_str(&body).ok()).unwrap_or_default();
+    assert_eq!(answer["asked"], serde_json::json!(["router"]), "{answer}");
 }
 
 /// Gives the process names of the plan (host/racks.toml): each `<name> = [...]` and each worker `<name>-1 … N`.

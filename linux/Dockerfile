@@ -38,7 +38,7 @@ COPY apps ./apps
 COPY modules ./modules
 COPY utils ./utils
 # Why: wbs-common reads the ports table at compile time (include_str!, utils/common/src/profile/ports.rs, Tap #83)
-COPY linux/tap-ports.tsv linux/tap-modules.tsv ./linux/
+COPY linux/tap-ports.tsv linux/tap-modules.tsv linux/tap-modules-cost.tsv ./linux/
 # not --locked: Cargo.lock is resolved inside the WBSps.ca checkout, where .cargo/config.toml patches Plugin-Core
 # and the module crates to local paths; here they come from git, as release.yml builds them
 RUN cargo build --release \

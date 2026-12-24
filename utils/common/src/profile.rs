@@ -234,6 +234,16 @@ impl Configuration {
     }
 }
 
+/// Saves the settings of this process, with `"modules"` (the install choice) as the file has it now. Why: each process
+/// keeps the file as it read it at its start, so a later save of one setting must not undo a choice made since
+/// (Ward-Beck-Audio-Tap#84).
+fn save_keeping_choice(mut configuration: Configuration, path: &std::path::Path) -> Result<(), String> {
+    if let Some(choice) = Configuration::load(path).rest.get("modules") {
+        configuration.rest.insert("modules".into(), choice.clone());
+    }
+    configuration.save(path)
+}
+
 /// Applies the overrides to the gates of the table. Why: the gates in force are the table, then the overrides.
 pub fn apply(gates: Gates, overrides: &Overrides) -> Gates {
     Gates { announce: overrides.announce.unwrap_or(gates.announce), transmit: overrides.transmit.unwrap_or(gates.transmit), ..gates }
@@ -423,7 +433,7 @@ pub fn set(profile: Profile) -> Result<bool, String> {
         live_state.configuration.profile = Some(profile.name().into());
         (old, in_force(&live_state), live_state.configuration.clone(), live_state.path.clone())
     };
-    configuration.save(&path)?;
+    save_keeping_choice(configuration, &path)?;
     wbs_log::info("profile", &format!("profile {} set live, saved in {}", profile.name(), path.display()));
     tell(&old, &new);
     Ok(restart_needed(&old, &new))
@@ -471,7 +481,7 @@ pub fn set_test_mode(on: bool) -> Result<(), String> {
         live_state.test_mode = on;
         (old, in_force(&live_state), live_state.configuration.clone(), live_state.path.clone())
     };
-    configuration.save(&path)?;
+    save_keeping_choice(configuration, &path)?;
     wbs_log::info("profile", &format!("TEST MODE {} set live, saved in {}", if on { "on" } else { "off" }, path.display()));
     tell(&old, &new);
     Ok(())
@@ -497,7 +507,7 @@ pub fn set_key(key: &str, value: Value) -> Result<(), String> {
         live_state.configuration.rest.insert(key.into(), value);
         (live_state.configuration.clone(), live_state.path.clone())
     };
-    configuration.save(&path)
+    save_keeping_choice(configuration, &path)
 }
 
 /// Tells if the Tap can listen on the network: join multicast groups, browse Bonjour, sniff PTP (off in `local`).

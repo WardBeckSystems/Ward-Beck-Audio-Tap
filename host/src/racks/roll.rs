@@ -53,6 +53,55 @@ static REQUEST: AtomicBool = AtomicBool::new(false);
 /// The reason of the asked roll. Why: the log and /api/processes say why it ran.
 static WHY: Mutex<String> = Mutex::new(String::new());
 
+/// A new install choice was saved (POST /api/modules). Why: `tick` applies it in the monitor thread.
+static NEW_CHOICE: AtomicBool = AtomicBool::new(false);
+
+/// Tells if a saved install choice can be applied while the Tap runs, else why not. Why: POST /api/modules answers it;
+/// the listening port and the running processes are handed over by an execute call, which Linux has.
+pub fn can_apply_choice() -> Result<(), &'static str> {
+    if !cfg!(target_os = "linux") || !super::is_supervisor() || LISTENER.load(Ordering::Acquire) < 0 {
+        return Err("restart the Tap to apply it");
+    }
+    // A process that starts now would be handed over before it said its port.
+    let starting = table::all().iter().any(|entry| entry.port.is_none() && (!plan::is_lazy(entry.name) || supervisor::woken(entry.name)));
+    if running() || supervisor::booting() || starting {
+        return Err("the Tap is still starting processes: try again in a moment");
+    }
+    Ok(())
+}
+
+/// Asks the monitor to apply the saved install choice. Why: see `apply_choice`.
+pub fn request_choice() {
+    NEW_CHOICE.store(true, Ordering::Release);
+}
+
+/// Applies the saved install choice (Ward-Beck-Audio-Tap#84): the supervisor runs itself again with the children handed
+/// over, as at the end of a roll. The new image reads tap.json: it stops the processes left out (`adopt`) and starts the
+/// ones added (`boot`); every other process runs on. Two processes start again with it: the master (its parameter
+/// registry has the modules of the old choice) and the patchbay (/api/version says which views are left out).
+fn apply_choice() {
+    // The answer to the POST that asked goes out before the port drains.
+    std::thread::sleep(Duration::from_millis(300));
+    let restart = [plan::MASTER, "patchbay"];
+    for rack in restart {
+        if let Some(old) = supervisor::take_process(rack) {
+            supervisor::stop_process(rack, old);
+        }
+        table::update(rack, |entry| {
+            entry.process_id = None;
+            entry.port = None;
+        });
+    }
+    if let Err(execute_error) = execute_supervisor(&[], "a new install choice", wbs_common::now_f64()) {
+        wbs_log::warn("roll", &format!("the new install choice waits for a restart of the Tap: {execute_error}"));
+        for rack in restart {
+            if let Err(spawn_error) = supervisor::spawn(rack) {
+                wbs_log::error("roll", &format!("{rack}: cannot start again: {spawn_error}"));
+            }
+        }
+    }
+}
+
 /// The raw file descriptor of the main port's listening socket (-1: none). Why: the execute call hands it to the new
 /// image.
 static LISTENER: AtomicI32 = AtomicI32::new(-1);
@@ -237,6 +286,10 @@ pub fn tick() {
         request("SIGHUP");
     }
     watch();
+    if NEW_CHOICE.swap(false, Ordering::AcqRel) && !running() {
+        apply_choice();
+        return;
+    }
     if REQUEST.swap(false, Ordering::AcqRel) {
         begin();
     }

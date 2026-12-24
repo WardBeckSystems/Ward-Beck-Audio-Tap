@@ -38,6 +38,7 @@ use std::time::Duration;
 mod http;
 mod tui;
 mod keep;
+mod modules_api;
 mod pages;
 mod racks;
 mod panels;

@@ -186,7 +186,9 @@ What is not chosen is not started: no process, no thread, no poll.
 - **Always running:** `engine`, `statebase`, `is07` and `patchbay` (the patchbay answers `/api/status` and `/api/version`, which every page reads). Needs are followed (`coms` brings `filters`).
 - **Installer (Linux):** `--modules a,b` / `--modules-file FILE`; a new install on a terminal asks for buckets after the list of changes (Enter = all); `--yes` takes every module. An upgrade keeps the choice, `--modules` again replaces it (the service restarts, no rolling upgrade).
 - **The XTM** reads `modules.hidden_views` from `/api/version` and takes those keys, and a bucket left with none, off the footer and the side menus.
-- **Not built:** the checklist in SETTINGS → TAP, a catalogue with each module's measured cost, and the same flags in the Windows and macOS installs (the `tap.json` key works there).
+- **Change later:** SETTINGS → TAP MODULES (M8468) on the XTM, or `POST /api/modules {"modules": [...]}` from the computer that runs the Tap (`[]` = every module; `GET` gives the catalogue, the costs and the choice). A split Tap on Linux applies it at once: the port stays open, the processes added start, the ones left out stop, `patchbay` and `statebase` start again, and every other process runs on. Elsewhere it is saved and applies at the next start. Refused while `WBS_MODULES` is set.
+- **Cost of a pick:** `linux/tap-modules-cost.tsv`, written by `linux/tap-modules-measure.py target/release/ward-beck-audio-tap` (a throwaway Tap in its own namespace; rest only, no working load) and built into the Tap. The XTM checklist and the installer's question show it.
+- **Not built:** cost under working load, and the installer flags on Windows and macOS (the `tap.json` key works there).
 
 **Measured** (2026-12-23, 30 s `/proc` samples of a split test Tap with nothing routed and no page, in its own network and process namespace with no PipeWire; a 12-core computer, load 1 to 15):
 

@@ -274,6 +274,10 @@ pub(crate) fn handle(connection: &mut Connection, request: Request, _panel: Opti
             if path == "/api/processes" {
                 return send(connection, &request, wbs_plugin::json_reply(&crate::racks::forward::processes()));
             }
+            // The install choice and its catalogue (crate::modules_api).
+            if path == "/api/modules" {
+                return send(connection, &request, crate::modules_api::get());
+            }
             if crate::racks::is_supervisor() {
                 // The meters come from the rack of the patchbay; the page's audio sockets from the rack that owns them.
                 if path == "/api/stream/meters" {
@@ -320,6 +324,13 @@ pub(crate) fn handle(connection: &mut Connection, request: Request, _panel: Opti
                 }
                 let started = crate::racks::roll::request("POST /api/processes/upgrade");
                 return send(connection, &request, wbs_plugin::json_reply(&serde_json::json!({"started": started, "roll": crate::racks::roll::json()})));
+            }
+            if path == "/api/modules" {
+                let reply = match read_body(&request) {
+                    Ok(body) => crate::modules_api::post(&body),
+                    Err(body_error) => wbs_plugin::reply::json_error(400, &body_error),
+                };
+                return send(connection, &request, reply);
             }
             if path == "/api/abandon" {
                 // Who asked: an ABANDON stops the Tap for good, so the journal must name the page that sent it (Tap #40).
@@ -390,7 +401,7 @@ pub(crate) fn handle(connection: &mut Connection, request: Request, _panel: Opti
 
 /// The POST routes that only this machine can call: the profile, and the site self-update (Tap #16).
 /// Why: a page on another machine must not change the profile or swap the site.
-const LOOPBACK_POSTS: [&str; 3] = ["/api/profile", "/api/site/update", "/api/processes/upgrade"];
+const LOOPBACK_POSTS: [&str; 4] = ["/api/profile", "/api/site/update", "/api/processes/upgrade", "/api/modules"];
 
 /// Tells if `ip` is 127.0.0.1, ::1 or ::ffff:127.0.0.1. No address is not loopback.
 /// Why: only this machine can POST /api/profile.
