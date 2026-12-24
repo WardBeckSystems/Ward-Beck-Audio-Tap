@@ -1,0 +1,20 @@
+# Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+[package]
+name = "wbs-x-vlc"
+description = "VLC REMOTE (MXL VIDEO): relays the XTM's keys to the web interface of a VLC media player and gives its state back, because a web page cannot read VLC itself (no cross-origin headers)"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[lib]
+name = "wbs_x_vlc"
+
+[dependencies]
+serde_json.workspace = true
+ureq.workspace = true
+wbs-plugin.workspace = true
+
+[build-dependencies]
+wbs-plugin-build.workspace = true

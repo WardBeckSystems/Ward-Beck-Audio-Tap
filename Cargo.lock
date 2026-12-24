@@ -4338,6 +4338,7 @@ dependencies = [
  "wbs-x-replay",
  "wbs-x-tally",
  "wbs-x-tsig",
+ "wbs-x-vlc",
  "wbs-x-vmeasure",
  "wbs-x-vmix",
  "wbs-x-vrouter",
@@ -6040,6 +6041,16 @@ dependencies = [
  "tiny_http",
  "ureq",
  "wbs-log",
+ "wbs-plugin",
+ "wbs-plugin-build",
+]
+
+[[package]]
+name = "wbs-x-vlc"
+version = "26.12.22"
+dependencies = [
+ "serde_json",
+ "ureq",
  "wbs-plugin",
  "wbs-plugin-build",
 ]

@@ -189,3 +189,6 @@ daw = ["wbs-daw"]
 # system, on TCP :10540-:10542 and the MOS 4.0 WebSocket :10543 (user, 2026-12-20). Appended, so that the PID
 # (Process IDentifier) slots of the processes above stay as they were.
 mos = ["wbs-mos"]
+# VLC REMOTE: relays the XTM's keys to a VLC media player's web interface. Appended, so that the PID (Process
+# IDentifier) slots of the processes above stay as they were.
+x-vlc = ["wbs-x-vlc"]
