@@ -24,6 +24,8 @@ struct Mock {
     instance: String,
     step: i64,
     loads: u32,
+    /// How many loads still find the renderer page loading (set when the mode goes to ograf).
+    renderer_loading: u32,
 }
 
 /// Starts a mock mxl-browser-source; gives its base address and the requests it saw.
@@ -52,12 +54,17 @@ fn mock() -> (String, Seen) {
                 ("GET", "/api/v1/source") => (200, json!({"url": mock_state.page, "mode": mock_state.mode})),
                 ("PATCH", "/api/v1/source") => {
                     mock_state.mode = body["mode"].as_str().unwrap_or(&mock_state.mode).to_string();
+                    mock_state.renderer_loading = if mock_state.mode == "ograf" { 2 } else { 0 };
                     (200, json!({"mode": mock_state.mode}))
                 }
                 ("GET", "/api/v1/status") => (200, json!({"type": "status", "ready": true, "page": {"url": mock_state.page, "state": "loaded"}})),
                 ("POST", "/api/v1/source/navigate") => {
                     mock_state.page = body["url"].as_str().unwrap_or("").into();
                     (200, json!({}))
+                }
+                ("POST", request_path) if request_path == format!("{target}/load") && mock_state.renderer_loading > 0 => {
+                    mock_state.renderer_loading -= 1;
+                    (409, json!({"status": 409, "title": "Conflict", "detail": "the renderer page is loading or recovering"}))
                 }
                 ("POST", request_path) if request_path == format!("{target}/load") => {
                     mock_state.loads += 1;
@@ -130,7 +137,8 @@ fn take_loads_plays_updates_and_clear_takes_off() {
     assert_eq!(character_generator::take(&base, 1, "", &data), Err("NO TEMPLATE".into()));
     // the first TAKE: the source goes to ograf, the graphic loads and plays
     assert_eq!(character_generator::take(&base, 1, "l3rd-name", &data), Ok("LOAD"));
-    assert_eq!(actions_seen(&seen), [("PATCH".into(), "source".into()), ("POST".into(), "load".into()), ("POST".into(), "playAction".into())]);
+    // the renderer page is still loading twice (HTTP 409), as the real function after a change of mode
+    assert_eq!(actions_seen(&seen), [("PATCH".into(), "source".into()), ("POST".into(), "load".into()), ("POST".into(), "load".into()), ("POST".into(), "load".into()), ("POST".into(), "playAction".into())]);
     let load = seen.lock().unwrap().iter().find(|(_, path, _)| path.ends_with("/load")).unwrap().2.clone();
     assert_eq!(load, json!({"renderTarget": {"layer": 1}, "graphicId": "l3rd-name", "params": {"data": {"name": "TONY", "size": 3.0}}}));
     let layer = character_generator::layer(&base, 1).unwrap();

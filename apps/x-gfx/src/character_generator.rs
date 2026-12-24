@@ -16,9 +16,27 @@
 use crate::model::{Field, Graphic};
 use crate::remote::{self, url};
 use serde_json::{json, Value};
+use std::time::{Duration, Instant};
 
 /// The instance calls of the one renderer `main`. Why: every action goes there.
 const TARGET: &str = "/ograf/v1/renderers/main/target/graphicInstance";
+
+/// How long an action waits for the renderer page, and the pause between tries. Why: after the source goes to mode ograf the
+/// real function answers HTTP 409 ("the renderer page is loading or recovering", docs/ograf.md §6) until its page is up.
+const RENDERER_WAIT: Duration = Duration::from_secs(5);
+const RENDERER_PAUSE: Duration = Duration::from_millis(100);
+
+/// POSTs an OGraf action, again while the answer is HTTP 409 (nothing was done), for at most `RENDERER_WAIT`.
+/// Why: the first TAKE after a prompter or clock page must go on air, not fail.
+fn post_when_ready(address: &str, body: &Value) -> Result<Value, String> {
+    let started = Instant::now();
+    loop {
+        match remote::post(address, body) {
+            Err(error) if error.starts_with("HTTP 409") && started.elapsed() < RENDERER_WAIT => std::thread::sleep(RENDERER_PAUSE),
+            answer => return answer,
+        }
+    }
+}
 
 /// What one layer holds now. Why: TAKE plays again what is loaded, NEXT and CLEAR need its instance.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -91,7 +109,7 @@ fn target(layer_number: u8) -> Value {
 
 /// Runs an action on the instance of layer `layer_number`: playAction, stopAction or updateAction. Why: TAKE, NEXT, CLEAR.
 fn action(base: &str, layer_number: u8, instance: &str, action_name: &str, params: Value) -> Result<Value, String> {
-    remote::post(&url(base, &format!("{TARGET}/{action_name}")), &json!({"renderTarget": target(layer_number), "graphicInstanceId": instance, "params": params}))
+    post_when_ready(&url(base, &format!("{TARGET}/{action_name}")), &json!({"renderTarget": target(layer_number), "graphicInstanceId": instance, "params": params}))
 }
 
 /// TAKE: the picked graphic with the typed fields goes on air on layer `layer_number`. Loaded already: its fields are updated
@@ -115,7 +133,7 @@ pub fn take(base: &str, layer_number: u8, template: &str, data: &Value) -> Resul
         action(base, layer_number, &layer_now.instance, "playAction", json!({}))?;
         return Ok("PLAY");
     }
-    let answer = remote::post(&url(base, &format!("{TARGET}/load")), &json!({"renderTarget": target(layer_number), "graphicId": template, "params": {"data": data}}))?;
+    let answer = post_when_ready(&url(base, &format!("{TARGET}/load")), &json!({"renderTarget": target(layer_number), "graphicId": template, "params": {"data": data}}))?;
     let instance = answer["graphicInstanceId"].as_str().ok_or("LOAD GAVE NO INSTANCE")?.to_string();
     action(base, layer_number, &instance, "playAction", json!({}))?;
     Ok("LOAD")
