@@ -140,6 +140,7 @@ wbs-x-tally = { workspace = true, optional = true }
 wbs-x-encode = { workspace = true, optional = true }
 wbs-x-vmeasure = { workspace = true, optional = true }
 wbs-x-vlc = { workspace = true, optional = true }
+wbs-x-companions = { workspace = true, optional = true }
 
 # prctl (the children of the supervisor stop with it), kill, sysconf (src/racks)
 [target.'cfg(unix)'.dependencies]
@@ -168,6 +169,7 @@ plugins = [
     "wbs-x-meter-sacn", "wbs-x-lighting", "wbs-ptz", "wbs-x-ccu", "wbs-x-vmix", "wbs-x-vrouter", "wbs-x-mv",
     "wbs-x-replay", "wbs-x-gateways", "wbs-x-conditioning", "wbs-x-tsig", "wbs-x-gfx", "wbs-x-tally", "wbs-x-encode",
     "wbs-x-vmeasure", "wbs-streamdeck", "wbs-daw", "wbs-snapshot", "wbs-console1", "wbs-x-vlc",
+    "wbs-x-companions",
 ]
 # the base every member build has: the engine process (racks.toml `engine`), the patchbay, the router and the hardware,
 # the monitor out, AoIP and its clock, the computer's meters, the parameter registry (STATEBASE, racks.toml `master`),

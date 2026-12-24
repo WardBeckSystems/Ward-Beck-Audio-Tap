@@ -31,6 +31,7 @@
 set -euo pipefail
 SITE_MODE=auto
 PROFILE_FLAG=""
+COMPANIONS=no
 YES=no
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # The one list of changes and its question (the same file as Linux)
@@ -54,9 +55,10 @@ while [ $# -gt 0 ]; do
     --with=*) choose with "${1#*=}" ;;
     --without=*) choose without "${1#*=}" ;;
     -y|--yes) YES=yes ;;
+    --companions) COMPANIONS=yes ;;
     --profile) PROFILE_FLAG="${2:-}"; [ -n "$PROFILE_FLAG" ] || { echo "✘ --profile needs listen, local or full"; exit 2; }; shift ;;
     --profile=*) PROFILE_FLAG="${1#--profile=}" ;;
-    *) echo "✘ unknown option: $1 (--site, --no-site, --snmp, --no-snmp, --profile, --yes, --with, --without)"; exit 1 ;;
+    *) echo "✘ unknown option: $1 (--site, --no-site, --snmp, --no-snmp, --profile, --yes, --with, --without, --companions)"; exit 1 ;;
   esac
   shift
 done
@@ -272,6 +274,11 @@ if [ -n "$SITE" ]; then
   open "http://localhost:8467/" 2>/dev/null || true
 else
   echo "Installed: the Tap only. Open https://ward-beck.ca (or xtm.wbsps.ca) to meter and route."
+fi
+# The Companion plugins (apps/x-companions), optional: captured from Bitfocus, with their credits
+if [ "$COMPANIONS" = yes ]; then
+  if [ -f "$HERE/capture-companions.sh" ]; then CAPTURE="$HERE/capture-companions.sh"; else CAPTURE="$HERE/../apps/x-companions/capture-companions.sh"; fi
+  bash "$CAPTURE" || echo "⚠ Not every Companion plugin was captured (run install again with --companions)"
 fi
 echo "Log file:    $LOG"
 echo "Diagnostics: http://127.0.0.1:8467/api/diagnostics/bundle  (send this file with any report)"

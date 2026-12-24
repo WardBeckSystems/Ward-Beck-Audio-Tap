@@ -192,3 +192,5 @@ mos = ["wbs-mos"]
 # VLC REMOTE: relays the XTM's keys to a VLC media player's web interface. Appended, so that the PID (Process
 # IDentifier) slots of the processes above stay as they were.
 x-vlc = ["wbs-x-vlc"]
+# COMPANIONS: imports Companion plugins and runs them (Node). Appended, so the slots above stay as they were.
+x-companions = ["wbs-x-companions"]

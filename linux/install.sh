@@ -5,6 +5,7 @@
 #   bash install.sh             the Tap; with the XTM (Ward-Beck XTM console) too when this download has site/ beside it (the -site package)
 #   bash install.sh --site      the Tap with the XTM ("Tap with benefits": http://localhost:8467/ is the XTM, offline)
 #   bash install.sh --no-site   the Tap only (a site installed before is removed)
+#   bash install.sh --companions  also capture every Bitfocus Companion plugin onto this computer, with its credits
 #   bash install.sh --snmp      with SNMP (Simple Network Management Protocol): MIB (Management Information Base)
 #                               receivers, and an agent on UDP (User Datagram Protocol) 161 sending the IS-12 tree and
 #                               tallies
@@ -49,6 +50,7 @@ SITE_MODE=auto
 SNMP_MODE=auto
 SPECTROLITH_MODE=auto
 PROFILE_FLAG=""
+COMPANIONS=no
 MODULES_FLAG=""
 YES=no
 # The one list of changes and its question
@@ -74,6 +76,7 @@ while [ $# -gt 0 ]; do
     --with=*) choose with "${1#*=}" ;;
     --without=*) choose without "${1#*=}" ;;
     -y|--yes) YES=yes ;;
+    --companions) COMPANIONS=yes ;;
     --profile) PROFILE_FLAG="${2:-}"; [ -n "$PROFILE_FLAG" ] || { echo "✘ --profile needs listen, local, full or lab"; exit 2; }; shift ;;
     --profile=*) PROFILE_FLAG="${1#--profile=}" ;;
     --modules) MODULES_FLAG="$MODULES_FLAG ${2:-}"; [ -n "${2:-}" ] || { echo "✘ --modules needs a name (a module, a bucket, or all)"; exit 2; }; shift ;;
@@ -81,7 +84,7 @@ while [ $# -gt 0 ]; do
     --modules-file) MODULES_FILE="${2:-}"; [ -n "$MODULES_FILE" ] || { echo "✘ --modules-file needs a file"; exit 2; }; shift ;;
     --modules-file=*) MODULES_FILE="${1#--modules-file=}" ;;
     -h|--help) awk 'NR > 2 { if (!/^#/) exit; print }' "$0"; exit 0 ;;
-    *) echo "✘ unknown option: $1 (--site, --no-site, --snmp, --no-snmp, --spectrolith, --no-spectrolith, --profile, --modules, --modules-file, --yes, --with, --without)"; exit 1 ;;
+    *) echo "✘ unknown option: $1 (--site, --no-site, --snmp, --no-snmp, --spectrolith, --no-spectrolith, --profile, --modules, --modules-file, --yes, --with, --without, --companions)"; exit 1 ;;
   esac
   shift
 done
@@ -591,6 +594,11 @@ fi
 echo "Ward-Beck Audio Tap is now active at: http://127.0.0.1:8467"
 if [ "$REALTIME_ADDED" = yes ]; then
   echo "Log out and log in again (or restart the computer): the real-time priority for the audio starts to work then."
+fi
+# The Companion plugins (apps/x-companions), optional: captured from Bitfocus, with their credits
+if [ "$COMPANIONS" = yes ]; then
+  if [ -f "$HERE/capture-companions.sh" ]; then CAPTURE="$HERE/capture-companions.sh"; else CAPTURE="$HERE/../apps/x-companions/capture-companions.sh"; fi
+  bash "$CAPTURE" "$DATA_FOLDER/companions" || echo "⚠ Not every Companion plugin was captured (run install again with --companions)"
 fi
 echo "To view service logs: journalctl --user -u ward-beck-audio-tap.service -f"
 echo "Log file:             ~/.local/state/ward-beck-audio-tap/tap.log  (diagnostics: http://127.0.0.1:8467/api/diagnostics)"

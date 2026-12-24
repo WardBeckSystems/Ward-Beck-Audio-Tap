@@ -4328,6 +4328,7 @@ dependencies = [
  "wbs-watermark-app",
  "wbs-webrtc",
  "wbs-x-ccu",
+ "wbs-x-companions",
  "wbs-x-conditioning",
  "wbs-x-encode",
  "wbs-x-gateways",
@@ -5876,6 +5877,15 @@ dependencies = [
  "tiny_http",
  "ureq",
  "wbs-log",
+ "wbs-plugin",
+ "wbs-plugin-build",
+]
+
+[[package]]
+name = "wbs-x-companions"
+version = "26.12.22"
+dependencies = [
+ "serde_json",
  "wbs-plugin",
  "wbs-plugin-build",
 ]

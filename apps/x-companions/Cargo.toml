@@ -1,0 +1,19 @@
+# Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+[package]
+name = "wbs-x-companions"
+description = "COMPANIONS: imports connection plugins of Bitfocus Companion and runs them without Companion"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[lib]
+name = "wbs_x_companions"
+
+[dependencies]
+serde_json.workspace = true
+wbs-plugin.workspace = true
+
+[build-dependencies]
+wbs-plugin-build.workspace = true

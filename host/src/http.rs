@@ -401,7 +401,8 @@ pub(crate) fn handle(connection: &mut Connection, request: Request, _panel: Opti
 
 /// The POST routes that only this machine can call: the profile, and the site self-update (Tap #16).
 /// Why: a page on another machine must not change the profile or swap the site.
-const LOOPBACK_POSTS: [&str; 4] = ["/api/profile", "/api/site/update", "/api/processes/upgrade", "/api/modules"];
+// /api/companions downloads and runs plugin code: from this computer only
+const LOOPBACK_POSTS: [&str; 5] = ["/api/profile", "/api/site/update", "/api/processes/upgrade", "/api/modules", "/api/companions"];
 
 /// Tells if `ip` is 127.0.0.1, ::1 or ::ffff:127.0.0.1. No address is not loopback.
 /// Why: only this machine can POST /api/profile.
