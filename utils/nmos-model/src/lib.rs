@@ -10,6 +10,7 @@
 //! Files:
 //! - lib.rs (this file): the stable ids, the port and the URLs.
 //! - model.rs: the MS-05-02 device model of one module (objects, Get, Set, invoke).
+//! - methods.rs: the functions of the methods that invoke runs, one for each method identifier.
 //! - classes.rs: the class and datatype descriptors (the AMWA (Advanced Media Workflow Association) models
 //!   and the Ward-Beck classes).
 //! - models/: the AMWA MS-05-02 and monitoring (BCP-008) models (Apache 2.0, LICENSE-AMWA), bundled by build.rs.
@@ -17,6 +18,7 @@
 //! Users: NMOS-IS-12.WBSps.ca, SNMP.WBSps.ca and Ember-Plus.WBSps.ca (`wbs_nmos_model::...`).
 
 mod classes;
+mod methods;
 /// The device model. Why: IS-12 serves it; SNMP and Ember+ read the same objects.
 pub mod model;
 

@@ -20,7 +20,8 @@
 //! [1, 2, 2, 2] or NcStatusMonitor [1, 2, 2] per thing the Tap watches. Their values are the bcp008 module's (Host::monitor),
 //! the objects follow its list as it changes (Device::sync_monitors), each key keeping its oid for the run.
 //!
-//! The class and datatype descriptors are in classes.rs (re-exported here).
+//! The class and datatype descriptors are in classes.rs (re-exported here); the functions of the methods that
+//! invoke runs, one for each method identifier, are in methods.rs.
 //!
 //! Why it is a separate file: the model is the IS-12 device without a transport. IS-12 (its server.rs and session.rs) serves it;
 //! SNMP (Simple Network Management Protocol) and Ember+ read the same objects (wbs_nmos_model::model).
@@ -30,6 +31,7 @@ use std::collections::BTreeMap;
 use wbs_plugin::params::{Kind as ParameterKind, Param};
 
 use crate::classes::{ids, property, registry};
+use crate::methods::{call_monitor_method, failure, fire_action, get_control_class, get_datatype, no_method, Changes};
 pub use crate::classes::{class_descriptor, class_name, datatype_descriptor, level, parameter_class, parent};
 
 /// The MS-05-02 version that the device model gives. Why: the device manager's ncVersion.
@@ -224,13 +226,13 @@ impl Device {
     }
 
     /// Gives an object's NcBlockMemberDescriptor. Why: the block methods give it.
-    fn member_descriptor(&self, object: &Obj) -> Value {
+    pub(crate) fn member_descriptor(&self, object: &Obj) -> Value {
         json!({"description": object.description, "role": object.role, "oid": object.oid, "constantOid": true, "classId": object.class_id,
                "userLabel": object.user_label, "owner": object.owner.unwrap_or(0)})
     }
 
     /// Gives the members of block `oid`. Why: the block methods walk them.
-    fn members(&self, oid: u32) -> Vec<&Obj> {
+    pub(crate) fn members(&self, oid: u32) -> Vec<&Obj> {
         match self.objs.get(&oid).map(|object| &object.kind) {
             Some(Kind::Block(member_oids)) => member_oids.iter().filter_map(|member_oid| self.objs.get(member_oid)).collect(),
             _ => Vec::new(),
@@ -240,7 +242,7 @@ impl Device {
     /// Gives the members of block `oid` (and of the blocks inside, when `recurse`) that `keep` accepts.
     ///
     /// Why: GetMemberDescriptors and the Find methods use it.
-    fn find(&self, oid: u32, recurse: bool, keep: &dyn Fn(&Obj) -> bool) -> Vec<Value> {
+    pub(crate) fn find(&self, oid: u32, recurse: bool, keep: &dyn Fn(&Obj) -> bool) -> Vec<Value> {
         let mut out = Vec::new();
         for member in self.members(oid) {
             if keep(member) {
@@ -383,210 +385,30 @@ impl Device {
     /// Runs one command, and gives the result ({"status", "value"?, "errorMessage"?}) and the property changes that it
     /// made ((oid, (level, index), value)) for the notifications.
     ///
-    /// Why: session.rs calls it for each command of a frame.
-    pub fn invoke(&mut self, oid: u32, method: (u32, u32), args: &Value, host: &dyn Host) -> (Value, Vec<(u32, (u32, u32), Value)>) {
-        let failure = |status: u16, message: String| (json!({"status": status, "errorMessage": message}), Vec::new());
-        let success = |value: Value| (json!({"status": st::OK, "value": value}), Vec::new());
-        let Some(object) = self.objs.get(&oid).cloned() else { return failure(st::BAD_OID, format!("oid {oid} not found")) };
-        let argument = |key: &str| args.get(key);
-        let property_id = |value: Option<&Value>| -> Option<(u32, u32)> {
-            let value = value?;
-            Some((value.get("level")?.as_u64()? as u32, value.get("index")?.as_u64()? as u32))
+    /// Why: session.rs calls it for each command of a frame. It only matches the method identifier (and, where one
+    /// identifier means different things, the object's kind) and calls that method's function (methods.rs).
+    pub fn invoke(&mut self, oid: u32, method: (u32, u32), arguments: &Value, host: &dyn Host) -> (Value, Changes) {
+        let Some(object) = self.objs.get(&oid).cloned() else { return failure((st::BAD_OID, format!("oid {oid} not found"))) };
+        let answer = match (method, &object.kind) {
+            ((1, 1), _) => self.get_property(oid, arguments, host),
+            ((1, 2), _) => self.set_property(&object, arguments, host),
+            ((1, 3), _) => self.get_sequence_item(&object, arguments, host),
+            // SetSequenceItem, AddSequenceItem and RemoveSequenceItem: each sequence of this model is read only.
+            ((1, 4) | (1, 5) | (1, 6), _) => self.change_sequence(&object, arguments, host),
+            ((1, 7), _) => self.get_sequence_length(&object, arguments, host),
+            ((2, 1), Kind::Block(_)) => self.get_member_descriptors(oid, arguments),
+            ((2, 2), Kind::Block(_)) => self.find_members_by_path(oid, arguments),
+            ((2, 3), Kind::Block(_)) => self.find_members_by_role(oid, arguments),
+            ((2, 4), Kind::Block(_)) => self.find_members_by_class_id(oid, arguments),
+            ((3, 1), Kind::ClassManager) => get_control_class(arguments),
+            ((3, 2), Kind::ClassManager) => get_datatype(arguments),
+            ((3, 1), Kind::Param(parameter)) if parameter.kind == ParameterKind::Action => fire_action(&object, parameter, host),
+            ((3, 1), Kind::Endpoint { path, post, .. }) => self.post_to_endpoint(&object, path, *post, arguments, host),
+            ((3, 1), _) => Err((st::METHOD_NI, "no such method".into())),
+            ((4, _), Kind::Monitor(key)) => call_monitor_method(&object, key, method, host),
+            _ => Err(no_method(&object, method)),
         };
-        let need_id = || property_id(argument("id")).ok_or((st::INVALID, "invalid id argument".to_string()));
-        let index = || argument("index").and_then(|value| value.as_u64()).map(|value| value as usize).ok_or((st::INVALID, "invalid index argument".to_string()));
-        let sequence_value = |this: &Self, id| -> Result<Value, (u16, String)> {
-            let parameter = property(&object.class_id, id).ok_or((st::PROPERTY_NI, format!("no property {}p{}", id.0, id.1)))?;
-            if parameter["isSequence"] != true {
-                return Err((st::INVALID, format!("{} is not a sequence", parameter["name"].as_str().unwrap_or("?"))));
-            }
-            this.get(oid, id, host)
-        };
-        let result: Result<Value, (u16, String)> = match method {
-            (1, 1) => need_id().and_then(|id| self.get(oid, id, host)),
-            (1, 2) => {
-                let id = match need_id() {
-                    Ok(id) => id,
-                    Err(error) => return failure(error.0, error.1),
-                };
-                let value = argument("value").cloned().unwrap_or(Value::Null);
-                // A status monitor's own settings: the bcp008 module keeps them (no CONTROL needed: they change no audio).
-                if let Kind::Monitor(key) = &object.kind {
-                    let result = match id {
-                        (2, 1) => Err((st::INVALID, "enabled has no meaning on a status monitor (BCP-008)".to_string())),
-                        (3, 3) if value.as_u64().is_none_or(|delay| delay > u32::MAX as u64) => Err((st::PARAMETER, "statusReportingDelay wants NcUint32 (seconds)".to_string())),
-                        (4, 14) if !value.is_boolean() => Err((st::PARAMETER, "autoResetCountersAndMessages wants NcBoolean".to_string())),
-                        (3, 3) | (4, 14) if property(&object.class_id, id).is_some() => {
-                            host.monitor_set(key, &format!("{}p{}", id.0, id.1), &value).map_err(|error| (st::DEVICE_ERROR, error))
-                        }
-                        _ => Err((0, String::new())),
-                    };
-                    match result {
-                        Ok(_) => return (json!({"status": st::OK}), vec![(oid, id, value)]),
-                        Err((0, _)) => {}
-                        Err((status, message)) => return failure(status, message),
-                    }
-                }
-                // A parameter's value: written through its module.
-                if let (Kind::Param(parameter), (3, 3)) = (&object.kind, id) {
-                    if parameter.kind == ParameterKind::Action {
-                        return failure(st::PROPERTY_NI, "an action has no value (Fire it)".into());
-                    }
-                    if parameter.set.is_none() {
-                        return failure(st::READONLY, format!("{} is read only", parameter.path));
-                    }
-                    let fits = match parameter.kind {
-                        ParameterKind::Bool => value.is_boolean(),
-                        ParameterKind::Number { .. } => value.is_number(),
-                        _ => value.is_string(),
-                    };
-                    if !fits {
-                        return failure(st::PARAMETER, format!("{} wants {}", parameter.path, parameter.kind.name()));
-                    }
-                    if !host.control() {
-                        return failure(st::UNAUTHORIZED, "control from the network is off on this Tap (NMOS IS-12 tab: CONTROL)".into());
-                    }
-                    if !object.enabled {
-                        return failure(st::INVALID, "disabled".into());
-                    }
-                    return match host.param_set(&parameter.path, &value) {
-                        Ok(_) => {
-                            let now = host.param_value(&parameter.path);
-                            (json!({"status": st::OK}), vec![(oid, id, if now.is_null() { value } else { now })])
-                        }
-                        Err(error) => failure(st::DEVICE_ERROR, error),
-                    };
-                }
-                return match self.set(oid, id, &value) {
-                    Ok(changed) => (json!({"status": st::OK}), if changed { vec![(oid, id, value)] } else { Vec::new() }),
-                    Err(error) => failure(error.0, error.1),
-                };
-            }
-            (1, 3) => need_id().and_then(|id| {
-                let value = sequence_value(self, id)?;
-                let item_index = index()?;
-                match value.as_array() {
-                    Some(items) => items.get(item_index).cloned().ok_or((st::INDEX, format!("no item {item_index}"))),
-                    None => Err((st::INDEX, "the sequence is null".into())),
-                }
-            }),
-            (1, 4) | (1, 5) | (1, 6) => need_id().and_then(|id| {
-                sequence_value(self, id)?;
-                Err((st::READONLY, "read-only sequence".into()))
-            }),
-            (1, 7) => need_id().and_then(|id| {
-                let value = sequence_value(self, id)?;
-                Ok(value.as_array().map(|items| json!(items.len())).unwrap_or(Value::Null))
-            }),
-            (2, 1) if matches!(object.kind, Kind::Block(_)) => {
-                let recurse = argument("recurse").and_then(|value| value.as_bool()).unwrap_or(false);
-                Ok(json!(self.find(oid, recurse, &|_| true)))
-            }
-            (2, 2) if matches!(object.kind, Kind::Block(_)) => match argument("path").and_then(|value| value.as_array()) {
-                Some(path) if !path.is_empty() => {
-                    let mut at = oid;
-                    let mut found = None;
-                    for (step_index, step_role) in path.iter().enumerate() {
-                        let Some(member) = self.members(at).into_iter().find(|member| Some(member.role.as_str()) == step_role.as_str()) else { found = None; break };
-                        if step_index + 1 == path.len() {
-                            found = Some(self.member_descriptor(member));
-                        }
-                        at = member.oid;
-                    }
-                    Ok(json!(found.into_iter().collect::<Vec<_>>()))
-                }
-                _ => Err((st::INVALID, "invalid path argument".into())),
-            },
-            (2, 3) if matches!(object.kind, Kind::Block(_)) => match argument("role").and_then(|value| value.as_str()) {
-                Some(role) if !role.is_empty() => {
-                    let case_sensitive = argument("caseSensitive").and_then(|value| value.as_bool()).unwrap_or(false);
-                    let whole = argument("matchWholeString").and_then(|value| value.as_bool()).unwrap_or(false);
-                    let recurse = argument("recurse").and_then(|value| value.as_bool()).unwrap_or(false);
-                    let want = if case_sensitive { role.to_string() } else { role.to_lowercase() };
-                    Ok(json!(self.find(oid, recurse, &|member| {
-                        let member_role = if case_sensitive { member.role.clone() } else { member.role.to_lowercase() };
-                        if whole { member_role == want } else { member_role.contains(&want) }
-                    })))
-                }
-                _ => Err((st::INVALID, "invalid role argument".into())),
-            },
-            (2, 4) if matches!(object.kind, Kind::Block(_)) => match argument("classId").map(ids) {
-                Some(class_id) if !class_id.is_empty() => {
-                    let derived = argument("includeDerived").and_then(|value| value.as_bool()).unwrap_or(false);
-                    let recurse = argument("recurse").and_then(|value| value.as_bool()).unwrap_or(false);
-                    Ok(json!(self.find(oid, recurse, &|member| if derived { member.class_id.starts_with(&class_id) } else { member.class_id == class_id })))
-                }
-                _ => Err((st::INVALID, "invalid classId argument".into())),
-            },
-            (3, 1) if matches!(object.kind, Kind::ClassManager) => {
-                let inherited = argument("includeInherited").and_then(|value| value.as_bool()).unwrap_or(false);
-                match argument("classId").map(ids) {
-                    Some(class) if !class.is_empty() => class_descriptor(&class, inherited).ok_or((st::INVALID, format!("no class {class:?}"))),
-                    _ => Err((st::INVALID, "invalid classId argument".into())),
-                }
-            }
-            (3, 2) if matches!(object.kind, Kind::ClassManager) => {
-                let inherited = argument("includeInherited").and_then(|value| value.as_bool()).unwrap_or(false);
-                match argument("name").and_then(|value| value.as_str()) {
-                    Some(name) => datatype_descriptor(name, inherited).ok_or((st::INVALID, format!("no datatype {name}"))),
-                    None => Err((st::INVALID, "invalid name argument".into())),
-                }
-            }
-            (4, _) if matches!(object.kind, Kind::Monitor(_)) => {
-                let Kind::Monitor(key) = &object.kind else { unreachable!() };
-                let name = class_descriptor(&object.class_id, false)
-                    .and_then(|class| class["methods"].as_array()?.iter().find(|method_descriptor| method_descriptor["id"]["level"] == method.0 && method_descriptor["id"]["index"] == method.1)?["name"].as_str().map(String::from));
-                match name {
-                    Some(name) => host.monitor_call(key, &name).map_err(|error| (st::DEVICE_ERROR, error)),
-                    None => Err((st::METHOD_NI, format!("no method {}m{} on {}", method.0, method.1, class_name(&object.class_id)))),
-                }
-            }
-            (3, 1) if matches!(&object.kind, Kind::Param(parameter) if parameter.kind == ParameterKind::Action) => {
-                let Kind::Param(parameter) = &object.kind else { unreachable!() };
-                if parameter.set.is_none() {
-                    return failure(st::INVALID, format!("{} does nothing", parameter.path));
-                }
-                if !host.control() {
-                    return failure(st::UNAUTHORIZED, "control from the network is off on this Tap (NMOS IS-12 tab: CONTROL)".into());
-                }
-                if !object.enabled {
-                    return failure(st::INVALID, "disabled".into());
-                }
-                host.param_set(&parameter.path, &Value::Null).map(|_| Value::Null).map_err(|error| (st::DEVICE_ERROR, error))
-            }
-            (3, 1) => {
-                let Kind::Endpoint { path, post, .. } = &object.kind else { return failure(st::METHOD_NI, "no such method".into()) };
-                if !*post {
-                    return failure(st::INVALID, format!("{path} takes no POST"));
-                }
-                if !host.control() {
-                    return failure(st::UNAUTHORIZED, "control from the network is off on this Tap (NMOS IS-12 tab: CONTROL)".into());
-                }
-                if !object.enabled {
-                    return failure(st::INVALID, "disabled".into());
-                }
-                // JSON text (the parameter's type), or a JSON value as it is.
-                let body = match argument("body") {
-                    Some(Value::String(text)) => serde_json::from_str(text).unwrap_or_else(|_| json!(text)),
-                    Some(value) if !value.is_null() => value.clone(),
-                    _ => json!({}),
-                };
-                let result = match host.post(path, &body) {
-                    Some(Ok(value)) => value,
-                    Some(Err(error)) => return failure(st::DEVICE_ERROR, error),
-                    None => return failure(st::DEVICE_ERROR, format!("{path} has no POST")),
-                };
-                let endpoint_object = self.objs.get_mut(&oid).unwrap();
-                endpoint_object.last_result = result.clone();
-                let text = json!(result.to_string());
-                return (json!({"status": st::OK, "value": text}), vec![(oid, (3, 4), text)]);
-            }
-            _ => Err((st::METHOD_NI, format!("no method {}m{} on {}", method.0, method.1, class_name(&object.class_id)))),
-        };
-        match result {
-            Ok(value) => success(value),
-            Err((status, message)) => failure(status, message),
-        }
+        answer.unwrap_or_else(failure)
     }
 
     /// Makes the bcp008 module's monitors now (`list`: [{key, classId, group, role, label}]) the objects: one block for
