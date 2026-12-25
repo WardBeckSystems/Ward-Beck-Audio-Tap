@@ -9,7 +9,7 @@ it runs decides what it can do. Start here, then read the document for your plat
 | Linux, Docker | **Ready** | `docker compose up -d` (image `ghcr.io/wardbecksystems/ward-beck-audio-tap`) | [deploy/linux-docker.md](deploy/linux-docker.md) |
 | Linux, native | Works today, packaging planned | `install.sh` + systemd user service; `.deb`/`.rpm`/static binaries proposed | [deploy/linux-native.md](deploy/linux-native.md) |
 | Windows, WSL2 / Docker | Possible, untested on hardware | Linux build in WSL2 with mirrored networking, audio through WSLg | [deploy/windows-deploy.md](deploy/windows-deploy.md) |
-| Windows, native | Preview (no system-audio capture yet) | `install.ps1` + a scheduled task at sign-in ([windows/README.md](../windows/README.md)) | [deploy/windows-native.md](deploy/windows-native.md) |
+| Windows, native | Preview (no system-audio capture yet) | DOS release: one `.bat`, no installation ([dos/README.md](../dos/README.md)) | [deploy/windows-native.md](deploy/windows-native.md) |
 | macOS, native | Preview (no system-audio capture yet) | `install.sh` + a LaunchAgent ([macos/README.md](../macos/README.md)) | [macos/README.md](../macos/README.md) |
 
 ## Linux
@@ -129,10 +129,10 @@ The site self-update (Tap #16) keeps the user's choice in `"site_update": {"neve
 | `--check` (`--test`, `--self-test`) | Checks the build and the audio system, then stops. |
 | `--abandon` (`--teardown`, `--stop`) | Removes every Ward-Beck sink and route, gives the sound back to the speakers, then stops. |
 
-The installers take `--profile`, `--site` / `--no-site` and `--snmp` / `--no-snmp` (`install.ps1`: `-Profile`, `-Site`,
-`-NoSite`, `-Snmp`, `-NoSnmp`); see each OS's README. They print one list
+The installers take `--profile`, `--site` / `--no-site` and `--snmp` / `--no-snmp` (the Windows DOS release has no installer);
+see each OS's README. They print one list
 of everything they will change and ask once; `--yes` accepts it with no question (SNMP and chrony stay off), `--without NAME,NAME` / `--with NAME`
-(`-Yes`, `-Without`, `-With`) change its lines, and `tap.json` keeps the lines left out (`"left_out"`). The Linux installer also takes `--spectrolith` /
+change its lines, and `tap.json` keeps the lines left out (`"left_out"`). The Linux installer also takes `--spectrolith` /
 `--no-spectrolith` (the analysis worker on the GPU, [GPU.md](GPU.md) §5.6; off unless asked).
 
 ## Environment variables

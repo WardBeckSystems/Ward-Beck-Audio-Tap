@@ -1,6 +1,6 @@
 # DOS release (Windows 10.0 or higher)
 
-No installation. Unzip `ward-beck-audio-tap-dos.zip`, double-click **`WARD-BECK-TAP.bat`**.
+No installation. Unzip [ward-beck-audio-tap-dos.zip](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/download/nightly/ward-beck-audio-tap-dos.zip) (newest build), double-click **`WARD-BECK-TAP.bat`**.
 
 It starts the Tap from the folder and opens the text screen (the same screen runs on Linux and macOS: `ward-beck-audio-tap --tui`).
 Close the text screen with **Q**; the Tap that the file started stops with it.

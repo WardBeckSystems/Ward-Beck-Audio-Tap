@@ -35,6 +35,7 @@ each item below says what was built and where. Paths are relative to `Ward-Beck-
 ## 0. What exists today (short)
 
 **Install and release**
+- Since 2026-12-22 Windows ships as the DOS release (`dos/`, `-dos.zip`, no installer). What this document says about `windows/install.ps1` is history.
 - One binary `ward-beck-audio-tap` (Tap `Cargo.toml` workspace, version 26.12.7). The XTM is 26.12.10-20 (`XTM package.json:3`). The two version lines are separate today.
 - Linux: `linux/install.sh` uses the prebuilt binary or builds it (:17-32), installs GStreamer/chrony when it can (:36-70), runs setcap for PTP (:78), writes the Chrome LNA policy (:85-100), opens ufw/firewalld for UDP 319/320/5353/9875, RTP multicast and TCP 9010/9011 RTSP (:104-119), then installs and starts a systemd **user** unit (:121-131). The unit takes no arguments and has no `Environment=` (`linux/ward-beck-audio-tap.service:8`).
 - Windows: `windows/install.ps1` uses one elevated block for the firewall rule and the Chrome/Edge LNA policy (:47-65), then a scheduled task at logon running `--no-browser` (:69-74).

@@ -45,7 +45,7 @@ is the Tap with the XTM beside it: <http://localhost:8467/> is then the XTM with
 `/tap`. **Each new install asks the profile** (Listen only, Full node, Local only, Lab on Linux), with no default. Then
 it shows **one list of everything it will change** (packages, services, policy files, firewall rules) and asks once: Enter
 = all, numbers = leave those out. Nothing is installed before the answer, and the computer's clock service changes only if
-you choose chrony; SNMP too is off unless you choose it. Scripts give `--yes` (`-Yes`). The profile table is in [docs/INSTALL-PROFILES.md](docs/INSTALL-PROFILES.md#2-install-profiles);
+you choose chrony; SNMP too is off unless you choose it. Scripts give `--yes`. The DOS release for Windows has no installer and asks nothing (see [dos/README.md](dos/README.md)). The profile table is in [docs/INSTALL-PROFILES.md](docs/INSTALL-PROFILES.md#2-install-profiles);
 `tap.json`, the flags, TEST MODE and every `WBS_*` variable are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ### Developer previews (system audio written, not yet tested)
@@ -64,7 +64,7 @@ driver), not yet tested on a Mac. Each returns to the table above once it passes
 
 | Build | Download | Newest build | How to install |
 |---|---|---|---|
-| **DOS release** (Windows 10.0 or higher, x64; one .bat, no installation) | [ward-beck-audio-tap-dos.zip](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-dos.zip) | [nightly](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/download/nightly/ward-beck-audio-tap-dos.zip) | [windows/README.md](dos/README.md) |
+| **DOS release** (Windows 10.0 or higher, x64; one .bat, no installation) | not in a tagged release yet: use the newest build | [ward-beck-audio-tap-dos.zip](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/download/nightly/ward-beck-audio-tap-dos.zip) · [with the XTM](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/download/nightly/ward-beck-audio-tap-dos-site.zip) | [dos/README.md](dos/README.md) |
 | **macOS** 14.2+ universal | [ward-beck-audio-tap-macos.zip](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-macos.zip) | [nightly](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/download/nightly/ward-beck-audio-tap-macos.zip) | [macos/README.md](macos/README.md) |
 
 **Uninstall** (also removes the firewall rule and the browser policy the installer set):
@@ -369,8 +369,8 @@ The installer asks what this Tap may do on the network (Listen only, Full node, 
 one list of everything it will change and asks once. From a script: `bash install.sh --profile full --yes`. It
 installs `ward-beck-audio-tap` to `~/.local/bin/` as a systemd user service that starts with your desktop session.
 
-**Windows** (developer preview): unzip [ward-beck-audio-tap-dos.zip](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-dos.zip)
-and double-click `WARD-BECK-TAP.bat` (no installation). **macOS** 14.2+ (developer preview): unzip
+**Windows** (developer preview): unzip [ward-beck-audio-tap-dos.zip](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/download/nightly/ward-beck-audio-tap-dos.zip)
+and double-click `WARD-BECK-TAP.bat` (no installation; the link is the newest build, as no tagged release holds it yet). **macOS** 14.2+ (developer preview): unzip
 [ward-beck-audio-tap-macos.zip](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-macos.zip)
 and run `bash install.sh` in Terminal.
 

@@ -14,7 +14,7 @@
     7 playback    an AES67 receiver gets that sender (RTP packets with audio in them)
     8 nmos        the Tap's NMOS IS-04 node shows up in the NMOS toolkit's registry
 
-  Steps 1-2 (download, install) are install.ps1. The person's questions of the Linux test are not here: do them by
+  Steps 1-2 (download, start) are done by hand: unzip, double-click WARD-BECK-TAP.bat. The person's questions of the Linux test are not here: do them by
   hand (play a sound, see XTM's meters move) and write what you saw in the report.
 
   The steps follow the Tap's profile (GET /api/profile), as in the Linux test: in listen and local the Tap must send and
@@ -93,7 +93,7 @@ Step '3 tap'
 $up = $false
 for ($i = 0; $i -lt 30; $i++) { if (Get-Tap '/api/status' 5) { $up = $true; break }; Start-Sleep 1 }
 if (-not $up) {
-  No "no Tap on $TAP" 'Task Scheduler: "Ward-Beck Audio Tap"; log: %LOCALAPPDATA%\Ward-Beck\Audio Tap\logs\tap.log'
+  No "no Tap on $TAP" 'start WARD-BECK-TAP.bat; log: %LOCALAPPDATA%\Ward-Beck\Audio Tap\logs\tap.log'
   Write-Host 'The Tap is not running: the other steps need it.' -ForegroundColor Red; Log 'ABORT no tap'; exit 1
 }
 $d = Get-Tap '/api/diagnostics' 10
@@ -117,8 +117,8 @@ if ($st -and $st.site -and $st.site.dir) {
   try {
     $r = Invoke-WebRequest -Uri "$TAP/" -TimeoutSec 10 -UseBasicParsing
     if ($r.Headers['Content-Type'] -like 'text/html*' -and $r.Content -match 'type="module"') { Ok "the Tap serves the XTM on $TAP/ (site $($st.site.dir))" }
-    else { No "the Tap has a site ($($st.site.dir)) but / is not the XTM" 'reinstall with: install.ps1 -Site' }
-  } catch { No "the Tap has a site ($($st.site.dir)) but / does not answer" 'reinstall with: install.ps1 -Site' }
+    else { No "the Tap has a site ($($st.site.dir)) but / is not the XTM" 'use the ward-beck-audio-tap-dos-site download' }
+  } catch { No "the Tap has a site ($($st.site.dir)) but / does not answer" 'use the ward-beck-audio-tap-dos-site download' }
   try {
     $r = Invoke-WebRequest -Uri "$TAP/tap" -TimeoutSec 10 -UseBasicParsing
     if ($r.Content -match 'api/stream/') { Ok "the Tap page is at $TAP/tap" } else { No "no Tap page at $TAP/tap" }
@@ -130,7 +130,7 @@ try {
   $r = Invoke-WebRequest -Uri "$TAP/api/status" -TimeoutSec 10 -UseBasicParsing -Headers @{ 'Origin' = $XTM; 'Access-Control-Request-Private-Network' = 'true' }
   $acao = $r.Headers['Access-Control-Allow-Origin']; $pna = $r.Headers['Access-Control-Allow-Private-Network']
 } catch { $acao = $null; $pna = $null }
-if ($acao -eq $XTM -or $acao -eq '*') { Ok "the Tap lets $XTM in (CORS)" } else { No "the Tap does not allow $XTM" 'reinstall: install.ps1 sets the allowed origins' }
+if ($acao -eq $XTM -or $acao -eq '*') { Ok "the Tap lets $XTM in (CORS)" } else { No "the Tap does not allow $XTM" 'check that this is the newest build' }
 if ("$pna" -eq 'true') { Ok 'private-network access allowed (Chrome LNA)' } else { No 'no private-network header' 'Chrome will block the page from reaching 127.0.0.1' }
 
 # ---- 5 meters ------------------------------------------------------------------------------------
@@ -213,7 +213,7 @@ if ($QUIET) {
       $u.Close()
     } catch { }
     if ($sap) { Ok 'its SAP announcement is on the network (239.255.255.255:9875)' }
-    else { No "no SAP announcement for $($TX.multicast_ip) heard in 35 s" 'Windows Firewall may block UDP 9875 (install.ps1 opens it for the full profile), or SAP is off for this sender' }
+    else { No "no SAP announcement for $($TX.multicast_ip) heard in 35 s" 'Windows Firewall may block UDP 9875 (allow ward-beck-audio-tap on Private networks), or SAP is off for this sender' }
   } else {
     No 'the Tap sends no AES67 stream' 'AES67 card: switch a transmitter on'
   }

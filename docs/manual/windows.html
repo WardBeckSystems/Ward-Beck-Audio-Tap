@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Audio Tap for Windows</title>
-<meta name="description" content="Set up the Ward-Beck Audio Tap on Windows 10 or 11: download, install, firewall, check, update and remove.">
+<meta name="description" content="Run the Ward-Beck Audio Tap on Windows 10 or 11: download, start, firewall, check, update and remove.">
 <link rel="stylesheet" href="manual.css">
 </head>
 <body>
@@ -23,99 +23,47 @@
 
 <main class="wrap">
   <h1>Windows setup</h1>
-  <p class="lede">Windows 10 or 11, 64-bit. Installs for you only, shows one list of what it will change before it does anything, with one administrator prompt that you may decline; no driver.
-    About two minutes. <span class="ver">version <span data-tap-version>shown in each download</span> · preview</span></p>
+  <p class="lede">Windows 10 or 11, 64-bit. The <strong>DOS release</strong>: unzip and double-click one .bat file. No installation, no driver.
+    <span class="ver">version <span data-tap-version>shown in each download</span> · preview</span></p>
 
   <div class="note warn">
-    <p><strong>Preview.</strong> On Windows the Tap runs, starts at sign-in, answers the web app, and handles
+    <p><strong>Preview.</strong> On Windows the Tap runs, answers the web app, and handles
       test tones, AES67 / SAP discovery and PTP. Metering the PC's own sound (WASAPI loopback, no driver) is
       <strong>written but not yet tested</strong> on a Windows PC with sound: the <a href="#test">test</a> below proves it.
       See <a href="index.html#expect">what to expect</a>.</p>
   </div>
 
-  <h2 id="install">Install</h2>
+  <h2 id="install">Start</h2>
   <ol class="steps">
     <li>
       <h3>Download and unzip</h3>
-      <p>Download <a href="https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-windows.zip">ward-beck-audio-tap-windows.zip</a>.
-        In <em>Downloads</em>, right-click it › <strong>Extract All…</strong> › <strong>Extract</strong>.</p>
-      <figure>
-        <svg viewBox="0 0 640 224" role="img" aria-labelledby="w1">
-          <title id="w1">File Explorer: the unzipped folder holds ward-beck-audio-tap.exe, install.ps1, uninstall.ps1, kit-test.ps1, README.md, LICENSE and the manual folder</title>
-          <rect class="shot-frame" x="1" y="1" width="638" height="222" rx="8"/>
-          <rect class="shot-bar" x="1" y="1" width="638" height="30" rx="8"/>
-          <text class="d-ink" x="16" y="21" font-size="13">📁  Downloads › ward-beck-audio-tap-windows</text>
-          <g font-size="13">
-            <text class="d-ink" x="24" y="58">📁  manual</text>
-            <text class="d-ink" x="24" y="82">⚙️  ward-beck-audio-tap.exe</text>
-            <rect class="d-accent" x="16" y="92" width="300" height="24" rx="4" opacity=".18"/>
-            <text class="d-ink" x="24" y="109" font-weight="700">📄  install.ps1</text>
-            <text class="d-ink" x="24" y="134">📄  uninstall.ps1</text>
-            <text class="d-ink" x="24" y="158">📄  kit-test.ps1</text>
-            <text class="d-ink" x="24" y="182">📄  README.md</text>
-            <text class="d-ink" x="24" y="206">📄  LICENSE</text>
-          </g>
-          <text class="t-soft" x="360" y="109" font-size="13">← the one you run</text>
-        </svg>
-        <figcaption>Seven items. Run the installer from this extracted folder, not from inside the zip.</figcaption>
-      </figure>
+      <p>Download <a href="https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/download/nightly/ward-beck-audio-tap-dos.zip">ward-beck-audio-tap-dos.zip</a>.
+        This is the newest build: no tagged release holds the DOS release yet.
+        In <em>Downloads</em>, right-click it › <strong>Extract All…</strong> › <strong>Extract</strong>.
+        The folder <code>ward-beck-audio-tap-dos</code> holds:</p>
+      <div class="tablewrap card"><table>
+        <tr><th>Item</th><th>What it is</th></tr>
+        <tr><td><code>WARD-BECK-TAP.bat</code></td><td><strong>the one you run</strong></td></tr>
+        <tr><td><code>ward-beck-audio-tap.exe</code></td><td>the Tap</td></tr>
+        <tr><td><code>kit-test.ps1</code></td><td>the <a href="#test">install test</a></td></tr>
+        <tr><td><code>manual</code></td><td>this manual</td></tr>
+        <tr><td><code>README.md</code>, <code>LICENSE</code></td><td>short notes and the licence</td></tr>
+      </table></div>
+      <p>Keep the folder where you want the Tap to live, and run it from there, not from inside the zip.</p>
     </li>
     <li>
-      <h3>Run the installer</h3>
-      <p>Right-click <code>install.ps1</code> › <strong>Run with PowerShell</strong>. On Windows 11 it is under
-        <strong>Show more options</strong>. A blue PowerShell window opens.</p>
-      <figure>
-        <svg viewBox="0 0 640 170" role="img" aria-labelledby="w2">
-          <title id="w2">Right-click menu on install.ps1 with Run with PowerShell highlighted</title>
-          <rect class="shot-frame" x="1" y="1" width="638" height="168" rx="8"/>
-          <text class="d-ink" x="24" y="40" font-size="13" font-weight="700">📄  install.ps1</text>
-          <rect class="d-panel" x="150" y="30" width="250" height="128" rx="6"/>
-          <g font-size="13">
-            <text class="d-ink" x="166" y="54">Open</text>
-            <text class="d-ink" x="166" y="78">Edit</text>
-            <rect class="d-accent" x="154" y="86" width="242" height="24" rx="4"/>
-            <text class="d-accent-ink" x="166" y="103" font-weight="700">Run with PowerShell</text>
-            <text class="d-ink" x="166" y="128">Open with…</text>
-            <text class="d-ink" x="166" y="150">Properties</text>
-          </g>
-        </svg>
-      </figure>
-      <p>If Windows asks <em>"Do you want to run this file?"</em> or shows <em>"Windows protected your PC"</em>,
-        choose <strong>More info › Run anyway</strong>. That appears because the download is not yet code-signed.</p>
-      <p>A new install <strong>asks the profile</strong>: what this Tap may do on the network. There is no default;
-        type the number. An update keeps the profile you chose.</p>
-      <pre><code>Install profile (what this Tap may do on the network):
-  1  Listen only   receive and meter streams; sends and announces nothing
-  2  Full node     receive, transmit and announce (SAP, RAVENNA, NMOS, RTSP)
-  3  Local only    this computer only: no network at all
-Profile [1-3]: </code></pre>
-      <p>The firewall rule follows it: <em>Local only</em> opens nothing; <em>Listen only</em> opens UDP in only (319, 320,
-        5353, 9875, 5004-65535); <em>Full node</em> allows the Tap's program. The Lab profile is Linux only. Every gate of each profile:
-        <a href="https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/blob/main/docs/INSTALL-PROFILES.md#2-install-profiles">INSTALL-PROFILES.md</a>.</p>
-      <p>Then it prints <strong>one list of everything it will do</strong> and asks once. Nothing is installed or changed
-        before your answer:</p>
-      <pre><code> [x]  1  gstreamer   program for the GStreamer streams (with winget)
- [x]  2  firewall    Windows Firewall rule of the full profile
- [x]  3  browsers    Chrome and Edge policy: the Ward-Beck sites may reach the Tap
- [ ]  4  snmp        SNMP in the Tap (off unless you choose it): MIB receivers, and an agent on UDP 161
-Enter = go on as marked, numbers (like: 2 5) = change those lines and go on, n = stop:</code></pre>
-      <p><kbd>Enter</kbd> does everything that is marked <code>[x]</code>. Numbers change their lines: <code>3</code> leaves out the browser policy, <code>4</code> puts SNMP in. <code>n</code> stops. GStreamer is
-        not on the list when it is there already. The computer's own clock service is never touched.</p>
-      <p>An update shows the list again and starts from your choices. From a script:
-        <code>install.ps1 -Profile full -Yes</code> accepts the list (SNMP stays off), and <code>-Without firewall</code> /
-        <code>-With snmp</code> change it. With no console, a new install needs both <code>-Profile</code> and
-        <code>-Yes</code>; an update needs neither.</p>
+      <h3>Double-click <code>WARD-BECK-TAP.bat</code></h3>
+      <p>If Windows shows <em>"Windows protected your PC"</em>, choose <strong>More info › Run anyway</strong>. That
+        appears because the download is not yet code-signed.</p>
+      <p>The Tap starts in a minimised window, opens the web app in your browser, and a text screen shows its plugins and
+        errors. Keys: <kbd>TAB</kbd> plugins or errors, <kbd>O</kbd> the XTM, <kbd>T</kbd> the Tap page,
+        <kbd>Q</kbd> quit. <kbd>Q</kbd> also stops the Tap. Closing the text screen with its ✕ leaves the Tap running in
+        the minimised window: close that window to stop it.</p>
     </li>
     <li>
-      <h3>Answer the administrator prompt</h3>
-      <p>It comes only if the firewall or the browser line is on. Windows asks once whether <em>Windows PowerShell</em> may make changes. Press <strong>Yes</strong>. With these
-        rights the installer does those two things and no more: it sets the Tap's firewall rule for the profile you picked
-        (Private and Domain networks), and a Chrome and Edge policy that lets the Ward-Beck sites reach the Tap on this
-        PC. The Tap itself is installed for you only and runs without administrator rights. (GStreamer's own setup may ask too, if its line is on.)</p>
-      <p><strong>If you press No</strong>, or left those lines out, the Tap is installed all the same. Windows Firewall may then ask about
-        <em>ward-beck-audio-tap</em> when it starts: tick <strong>Private networks</strong> and press
-        <strong>Allow</strong>. The browser asks once too: allow it. SAP, PTP and AES67 need the firewall open; the web
-        app and the test tones on this PC work either way.</p>
+      <h3>Answer the Windows Firewall prompt</h3>
+      <p>Windows Firewall may ask about <em>ward-beck-audio-tap</em>: tick <strong>Private networks</strong> and press
+        <strong>Allow</strong>. SAP, PTP and AES67 need it; the web app and the test tones on this PC work either way.</p>
       <figure>
         <svg viewBox="0 0 640 210" role="img" aria-labelledby="w3">
           <title id="w3">Windows Security firewall prompt with Private networks ticked and the Allow button</title>
@@ -138,41 +86,24 @@ Enter = go on as marked, numbers (like: 2 5) = change those lines and go on, n =
       </figure>
     </li>
     <li>
-      <h3>Read the result</h3>
-      <p>The window lists each step with <code>OK</code> (the main ones are shown here). The last <code>OK</code> line says the Tap answers and gives its version.</p>
-      <figure>
-        <svg viewBox="0 0 640 230" role="img" aria-labelledby="w4">
-          <title id="w4">PowerShell output: executable installed, starts at sign-in, the Tap answers on 127.0.0.1 port 8467 with its version</title>
-          <rect class="term" x="1" y="1" width="638" height="228" rx="8"/>
-          <g class="mono" font-size="12.5">
-            <text class="t-ink" x="16" y="26">====================================================================</text>
-            <text class="t-ink" x="16" y="44"> Installing Ward-Beck Audio Tap (Windows)</text>
-            <text class="t-ink" x="16" y="62">====================================================================</text>
-            <text class="t-ok" x="16" y="86">OK</text><text class="t-ink" x="40" y="86">Executable installed to: C:\Users\you\AppData\Local\Ward-Beck\Audio Tap\…</text>
-            <text class="t-ok" x="16" y="106">OK</text><text class="t-ink" x="40" y="106">Starts at sign-in (Task Scheduler: 'Ward-Beck Audio Tap') and is running now</text>
-            <text class="t-ok" x="16" y="126">OK</text><text class="t-ink" x="40" y="126">The Tap answers on http://127.0.0.1:8467 (version <tspan data-tap-version>N</tspan>,</text>
-            <text class="t-ink" x="40" y="144">audio: WASAPI loopback (driverless))</text>
-            <text class="t-ink" x="16" y="172">Open https://ward-beck.ca (or xtm.wbsps.ca) to meter and route.</text>
-            <text class="t-soft" x="16" y="192">Log file:    %LOCALAPPDATA%\Ward-Beck\Audio Tap\logs\tap.log</text>
-            <text class="t-soft" x="16" y="212">Diagnostics: http://127.0.0.1:8467/api/diagnostics/bundle</text>
-          </g>
-        </svg>
-        <figcaption>If the last line reads <code>!! The Tap did not answer yet</code> instead, wait ten seconds and open
-          <a href="http://127.0.0.1:8467/api/diagnostics">127.0.0.1:8467/api/diagnostics</a>. A slow first start is common while the firewall prompt is open.</figcaption>
-      </figure>
-    </li>
-    <li>
       <h3>Open the web app</h3>
       <p>Go to <a href="https://ward-beck.ca">ward-beck.ca</a> or <a href="https://xtm.wbsps.ca">xtm.wbsps.ca</a>.
         If the browser asks to let the site reach devices on your local network, allow it: that is the Tap on this PC.</p>
     </li>
   </ol>
 
+  <h2 id="profile">What it may do on the network</h2>
+  <p>Nothing asks you: a new DOS release runs the <strong>Full node</strong> profile, which receives, transmits and
+    announces. To choose <em>Listen only</em> or <em>Local only</em>, open Command Prompt in the folder and type
+    <code>set WBS_PROFILE=listen</code> (or <code>local</code>), then <code>WARD-BECK-TAP.bat</code>. A
+    <code>"profile"</code> saved in <code>%APPDATA%\Ward-Beck Audio Tap\tap.json</code> is kept between starts. Every gate of each profile:
+    <a href="https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/blob/main/docs/INSTALL-PROFILES.md#2-install-profiles">INSTALL-PROFILES.md</a>.</p>
+
   <h2 id="site">With the XTM, offline</h2>
-  <p>The second download, <a href="https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-windows-site.zip">ward-beck-audio-tap-windows-site.zip</a>, is the same Tap with the XTM web
-    app in <code>site</code>. Install it the same way. Then <a href="http://localhost:8467/">http://localhost:8467/</a>
-    is the XTM, served by the Tap with no internet, and the Tap's own page is
-    <a href="http://localhost:8467/tap">http://localhost:8467/tap</a>. <code>-Site</code> / <code>-NoSite</code> choose by hand; the uninstaller removes it.</p>
+  <p>The second download, <a href="https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/download/nightly/ward-beck-audio-tap-dos-site.zip">ward-beck-audio-tap-dos-site.zip</a>
+    (newest build), is the same folder with the XTM web app in <code>site</code>. Start it the same way. Then
+    <a href="http://localhost:8467/">http://localhost:8467/</a> is the XTM, served by the Tap with no internet, and the
+    Tap's own page is <a href="http://localhost:8467/tap">http://localhost:8467/tap</a>.</p>
 
   <h2 id="test-mode">TEST MODE</h2>
   <p>The test transmitters (the tones' AES67 streams, the Bit Spitter set, the batch, the arpeggio, the DA outputs and
@@ -183,16 +114,16 @@ Enter = go on as marked, numbers (like: 2 5) = change those lines and go on, n =
   <h2 id="expect">What you will see</h2>
   <div class="tablewrap card"><table>
     <tr><th>Where</th><th>Expect</th></tr>
-    <tr><td>Desktop</td><td>No window and no tray icon. The Tap runs hidden from Task Scheduler.</td></tr>
-    <tr><td>Task Manager</td><td><code>ward-beck-audio-tap.exe</code>, two times (the Tap, and the keeper that starts it again), processor and memory not measured yet on this system; on Linux the same Tap uses 11-23% of one core and 1.0 GB idle, and about one core and 1.2 GB with one XTM page open (<a href="linux.html#expect">measured 2026-12-18</a>).</td></tr>
-    <tr><td>After a restart</td><td>It starts on its own when you sign in. If it ever stops, it is back 3 seconds later (at most 5 starts in a minute). After an ABANDON it stays stopped until you sign in again.</td></tr>
+    <tr><td>Desktop</td><td>The text screen, and the Tap's own minimised window. No tray icon.</td></tr>
+    <tr><td>Task Manager</td><td><code>ward-beck-audio-tap.exe</code> (the Tap, and the text screen), processor and memory not measured yet on this system.</td></tr>
+    <tr><td>After a restart</td><td>Nothing starts on its own. Double-click <code>WARD-BECK-TAP.bat</code> again.</td></tr>
     <tr><td>Web app</td><td>Connects; test tones, AES67 / SAP stream lists and PTP clocks fill in. Meters of the PC's own sound: written, not yet tested. They should move with what plays; tell us if they stay silent.</td></tr>
     <tr><td>Timing tab</td><td>PTP over UDP is heard. gPTP (raw Ethernet) is not, and the card says so.</td></tr>
     <tr><td>Log</td><td><code>ERROR [cmd] 'pactl' is not installed</code> and similar lines for other Linux tools. Normal: those features are Linux-only.</td></tr>
   </table></div>
 
   <h2 id="test">Test it</h2>
-  <p>The install test checks the running Tap and writes a report file. In the extracted folder, open PowerShell and run
+  <p>The install test checks the running Tap and writes a report file. Start the Tap, then in the extracted folder open PowerShell and run
     <code>powershell -NoProfile -ExecutionPolicy Bypass -File kit-test.ps1 --check</code>.</p>
   <p>It checks the same steps as the Linux test: the Tap answers, XTM may reach it, the meters run and have level,
     Discovery lists the Tap's own AES67 sender and its SAP announcement, a receiver gets audio from it, and the NMOS
@@ -206,31 +137,30 @@ Enter = go on as marked, numbers (like: 2 5) = change those lines and go on, n =
   <h2 id="where">Where things are</h2>
   <div class="tablewrap card"><table>
     <tr><th>What</th><th>Where</th></tr>
-    <tr><td>Program</td><td><code>%LOCALAPPDATA%\Ward-Beck\Audio Tap\ward-beck-audio-tap.exe</code></td></tr>
+    <tr><td>Program</td><td><code>ward-beck-audio-tap.exe</code> in the folder you extracted</td></tr>
     <tr><td>Log</td><td><code>%LOCALAPPDATA%\Ward-Beck\Audio Tap\logs\tap.log</code> (kept to 5 MB, the previous one is <code>tap.log.1</code>)</td></tr>
-    <tr><td>Start-up</td><td>Task Scheduler › Task Scheduler Library › <strong>Ward-Beck Audio Tap</strong></td></tr>
+    <tr><td>Settings</td><td><code>%APPDATA%\Ward-Beck Audio Tap\tap.json</code></td></tr>
     <tr><td>API</td><td><a href="http://127.0.0.1:8467">http://127.0.0.1:8467</a> (this PC only)</td></tr>
   </table></div>
-  <p>Paste <code>%LOCALAPPDATA%\Ward-Beck\Audio Tap</code> into the File Explorer address bar to go straight there.</p>
 
   <h2 id="update">Update</h2>
-  <p>Download the new zip, extract it, and run its <code>install.ps1</code> the same way. It stops the running
-    copy, replaces it and starts the new one. It shows the list again with your choices, and the administrator prompt comes again. Logs are kept.</p>
+  <p>Quit the Tap (<kbd>Q</kbd>), download the new zip, extract it and run its <code>WARD-BECK-TAP.bat</code>.
+    Settings and logs are kept.</p>
 
   <h2 id="remove">Remove</h2>
-  <p>Right-click <code>uninstall.ps1</code> (in the download, or in <code>%LOCALAPPDATA%\Ward-Beck\Audio Tap</code>)
-    › <strong>Run with PowerShell</strong>. It asks for administrator rights once, to remove the firewall rule
-    and the browser policy. It removes the start-up task and the program and keeps the <code>logs</code> folder; delete that folder by hand if you want it gone.</p>
+  <p>Quit the Tap and delete the folder: nothing was installed. Settings and logs stay in the two folders above, and a
+    firewall rule you allowed stays in Windows Security; delete them by hand if you want them gone.</p>
+  <p><strong>Had an earlier Windows release, installed with <code>install.ps1</code>?</strong> It still starts at
+    sign-in and holds port 8467. Right-click <code>uninstall.ps1</code> in
+    <code>%LOCALAPPDATA%\Ward-Beck\Audio Tap</code> › <strong>Run with PowerShell</strong> first.</p>
 
   <h2 id="trouble">If something is wrong</h2>
   <div class="tablewrap card"><table>
     <tr><th>You see</th><th>Do this</th></tr>
-    <tr><td>The PowerShell window flashes and closes</td><td>Open PowerShell, <code>cd</code> to the extracted folder, and run
-      <code>powershell -ExecutionPolicy Bypass -File install.ps1</code> so the message stays on screen.</td></tr>
-    <tr><td><code>!! The Tap did not answer yet</code></td><td>Wait ten seconds, then open <a href="http://127.0.0.1:8467/api/diagnostics">127.0.0.1:8467/api/diagnostics</a>. Still nothing: send <code>tap.log</code>.</td></tr>
-    <tr><td>Port 8467 already in use</td><td>Another copy is running. Run <code>install.ps1</code> again; it stops the old one first.</td></tr>
+    <tr><td>The text screen says the Tap does not answer</td><td>Look at the minimised Tap window, wait ten seconds, then open <a href="http://127.0.0.1:8467/api/diagnostics">127.0.0.1:8467/api/diagnostics</a>. Still nothing: send <code>tap.log</code>.</td></tr>
+    <tr><td>Port 8467 already in use</td><td>Another copy is running. Close its window (or end <code>ward-beck-audio-tap.exe</code> in Task Manager), then start again.</td></tr>
     <tr><td>Web app says no Tap</td><td>Check <a href="http://127.0.0.1:8467/api/diagnostics">127.0.0.1:8467/api/diagnostics</a> opens in the same browser, and allow local network access if the browser asked.</td></tr>
-    <tr><td>No streams or PTP clocks from the network</td><td>The administrator prompt was declined. Run <code>install.ps1</code> again and press Yes. Or by hand: Windows Security › Firewall &amp; network protection › Allow an app through firewall › tick <em>ward-beck-audio-tap</em> for Private. Check the network is set to Private, not Public.</td></tr>
+    <tr><td>No streams or PTP clocks from the network</td><td>Windows Security › Firewall &amp; network protection › Allow an app through firewall › tick <em>ward-beck-audio-tap</em> for Private. Check the network is set to Private, not Public.</td></tr>
   </table></div>
   <p>For any report, send the file from <a href="http://127.0.0.1:8467/api/diagnostics/bundle">127.0.0.1:8467/api/diagnostics/bundle</a>
     (see <a href="index.html#help">If something is wrong</a>).</p>
