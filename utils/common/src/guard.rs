@@ -242,8 +242,28 @@ pub const CONTROL_PEER_REFUSAL: &str = "this address may not write (WBS_CONTROL_
 
 /// Compares two secrets in a time that does not depend on where they differ. Why: a caller must not learn the token
 /// one byte at a time.
-fn same_secret(given: &[u8], wanted: &[u8]) -> bool {
+pub fn same_secret(given: &[u8], wanted: &[u8]) -> bool {
     given.len() == wanted.len() && given.iter().zip(wanted).fold(0u8, |difference, (first, second)| difference | (first ^ second)) == 0
+}
+
+/// Writes `contents` to a new file that only the owner can read (mode 0600), then puts it in the place of `path`.
+/// Windows has no file mode: there the folder of the user's profile keeps other users out.
+///
+/// Why: a secret must not be readable by another user at any moment, also not between a write and a change of the mode;
+/// and a stop in the middle of a write keeps the old file.
+pub fn write_private(path: &std::path::Path, contents: &str) -> std::io::Result<()> {
+    let temporary = path.with_extension("json.new");
+    let _ = std::fs::remove_file(&temporary);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    use std::io::Write;
+    options.open(&temporary)?.write_all(contents.as_bytes())?;
+    std::fs::rename(&temporary, path)
 }
 
 /// Decodes standard base64 (with or without `=` padding), or None. Why: the Basic credentials of a browser.
@@ -671,5 +691,27 @@ mod tests {
         // DNS rebinding: a request that looks allowed, to a hostile name.
         assert!(matches!(check("POST", None, Some("evil.example:8467"), &policy), Verdict::Refuse(_)));
         assert!(matches!(check("GET", Some("http://evil.example:8467"), Some("evil.example:8467"), &policy), Verdict::Refuse(_)));
+    }
+}
+
+/// The unit test of `write_private`.
+#[cfg(all(test, unix))]
+mod private_file_tests {
+    use super::write_private;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// Checks that a new file and an old file that everyone could read both end with mode 0600.
+    #[test]
+    fn the_file_is_for_the_owner_only() {
+        let folder = std::env::temp_dir().join(format!("wbs-private-file-test-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("secret.json");
+        let mode = || std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        write_private(&path, "first").unwrap();
+        assert_eq!(mode(), 0o600);
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        write_private(&path, "second").unwrap();
+        assert_eq!((mode(), std::fs::read_to_string(&path).unwrap().as_str()), (0o600, "second"));
+        std::fs::remove_dir_all(&folder).ok();
     }
 }

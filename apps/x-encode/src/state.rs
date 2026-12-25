@@ -122,6 +122,10 @@ fn load() -> State {
     if cfg!(test) {
         return state;
     }
+    // a file of an earlier version has the default file mode: write it again for its owner only
+    if let Some(contents) = std::fs::read_to_string(path()).ok() {
+        let _ = wbs_common::guard::write_private(&path(), &contents);
+    }
     if let Some(saved) = std::fs::read_to_string(path()).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok()) {
         let text = |key: &str| saved[key].as_str().filter(|value| !value.is_empty()).map(String::from);
         if let Some(value) = text("gateway") { state.gateway = value; }
@@ -159,7 +163,8 @@ pub fn save() {
         json!({"gateway": state.gateway, "monitor": state.monitor, "monitor_nmos": state.monitor_nmos, "obs": state.obs, "obs_password": state.obs_password,
                "passphrase": state.passphrase, "dest": state.destination, "auto": state.auto, "failover_s": state.failover_seconds, "mon_channel": state.monitor_channel, "routes": routes})
     };
-    let _ = std::fs::write(path(), document.to_string());
+    // the file holds the OBS password and the SRT passphrase: only its owner can read it
+    let _ = wbs_common::guard::write_private(&path(), &document.to_string());
 }
 
 #[cfg(test)]

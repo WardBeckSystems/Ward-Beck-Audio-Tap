@@ -116,13 +116,18 @@ pub fn from_json(value: &Value) -> (Vmix, Link, AudioFollow) {
 
 /// Reads vmix.json (missing or bad: the defaults). Why: the settings stay after a restart.
 pub fn load() -> (Vmix, Link, AudioFollow) {
+    // a file of an earlier version has the default file mode: write it again for its owner only
+    if let Ok(contents) = std::fs::read_to_string(path()) {
+        let _ = wbs_common::guard::write_private(&path(), &contents);
+    }
     let saved = std::fs::read_to_string(path()).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok()).unwrap_or(Value::Null);
     from_json(&saved)
 }
 
 /// Writes vmix.json; an error is ignored. Why: after each POST.
 pub fn save(mixer: &Vmix, link: &Link, follow: &AudioFollow) {
-    let _ = std::fs::write(path(), to_json(mixer, link, follow).to_string());
+    // the file holds the FlowXer token: only its owner can read it
+    let _ = wbs_common::guard::write_private(&path(), &to_json(mixer, link, follow).to_string());
 }
 
 #[cfg(test)]

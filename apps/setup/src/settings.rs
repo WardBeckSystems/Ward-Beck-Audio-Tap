@@ -5,6 +5,7 @@
 //! Why a separate file: the save and the restore of the state files are one job. plugin.rs gives them at
 //! /api/settings.
 
+use crate::secrets;
 use serde_json::{json, Map, Value};
 use std::path::PathBuf;
 
@@ -20,6 +21,7 @@ fn is_state_file_name(name: &str) -> bool {
 }
 
 /// Gives the saved state of each app: { "files": { "router.json": {…}, … } }.
+/// The passwords and tokens stay out (secrets.rs).
 /// Why: GET /api/settings gives it for the .WBS console file of the XTM (Ward-Beck XTM console).
 pub(crate) fn settings() -> Value {
     let mut files = Map::new();
@@ -27,7 +29,8 @@ pub(crate) fn settings() -> Value {
         let mut names: Vec<String> = entries.flatten().filter_map(|entry| entry.file_name().into_string().ok()).filter(|name| is_state_file_name(name)).collect();
         names.sort();
         for name in names {
-            if let Some(state) = std::fs::read_to_string(folder().join(&name)).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok()) {
+            if let Some(mut state) = std::fs::read_to_string(folder().join(&name)).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok()) {
+                secrets::redact(&name, &mut state);
                 files.insert(name, state);
             }
         }
@@ -46,8 +49,14 @@ pub(crate) fn restore(body: &Map<String, Value>) -> Result<Value, String> {
         if !is_state_file_name(name) {
             return Err(format!("{name}: not a state file name"));
         }
-        let text = serde_json::to_string_pretty(state).map_err(|error| error.to_string())?;
-        std::fs::write(folder().join(name), text).map_err(|error| format!("{name}: {error}"))?;
+        let path = folder().join(name);
+        let mut state = state.clone();
+        if let Some(current) = std::fs::read_to_string(&path).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok()) {
+            secrets::keep(name, &mut state, &current);
+        }
+        let text = serde_json::to_string_pretty(&state).map_err(|error| error.to_string())?;
+        let written = if secrets::holds_secrets(name) { wbs_common::guard::write_private(&path, &text) } else { std::fs::write(&path, text) };
+        written.map_err(|error| format!("{name}: {error}"))?;
         wrote.push(name.clone());
     }
     wbs_log::info("settings", &format!("restored {} state files: {}", wrote.len(), wrote.join(" ")));
@@ -99,6 +108,11 @@ mod tests {
         let saved = settings();
         assert_eq!(saved["files"]["router.json"]["outputs"][0]["label"], "X");
         assert!(saved["files"].get("tap.log").is_none());
+        std::fs::write(folder.join("vmix.json"), r#"{"link":{"base":"b","token":"t0k"}}"#).unwrap();
+        let exported = settings();
+        assert!(exported["files"]["vmix.json"]["link"].get("token").is_none(), "a token never goes into the console file");
+        restore(json!({"files": {"vmix.json": exported["files"]["vmix.json"]}, "restart": false}).as_object().unwrap()).unwrap();
+        assert!(std::fs::read_to_string(folder.join("vmix.json")).unwrap().contains("t0k"), "the restore keeps the token of this Tap");
         let body = json!({"files": {"faders.json": {"n": 1}}, "restart": false});
         let answer = restore(body.as_object().unwrap()).unwrap();
         assert_eq!(answer["restored"][0], "faders.json");

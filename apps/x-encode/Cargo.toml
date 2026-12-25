@@ -16,6 +16,7 @@ serde.workspace = true
 serde_json.workspace = true
 ureq.workspace = true
 tungstenite.workspace = true
+wbs-common.workspace = true
 wbs-log.workspace = true
 wbs-plugin.workspace = true
 # obs-websocket v5 authentication: base64(sha256(password + salt)), then base64(sha256(that + challenge))

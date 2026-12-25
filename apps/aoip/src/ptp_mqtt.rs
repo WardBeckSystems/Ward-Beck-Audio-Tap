@@ -54,6 +54,11 @@ impl From<io::Error> for MqttError {
     }
 }
 
+/// The longest MQTT (Message Queuing Telemetry Transport) packet that the Tap takes from the broker: 4 mebibytes.
+/// Why: the length comes from the broker and the Tap makes the space before the bytes arrive; the protocol allows 256
+/// mebibytes.
+const LONGEST_PACKET: usize = 4 << 20;
+
 /// Reads one MQTT packet: (type byte, body). A timeout before the first byte gives Timeout. When a packet has
 /// started, the function reads it to the end.
 ///
@@ -93,6 +98,9 @@ fn mqtt_read(socket: &mut TcpStream, stop: &AtomicBool) -> Result<(u8, Vec<u8>),
         if multiplier > 128 * 128 * 128 * 128 {
             return Err(MqttError::Fail("malformed remaining length".into()));
         }
+    }
+    if length > LONGEST_PACKET {
+        return Err(MqttError::Fail(format!("a packet of {length} bytes is too long")));
     }
     let body = if length > 0 { need(socket, length, true, stop)? } else { vec![] };
     Ok((head, body))

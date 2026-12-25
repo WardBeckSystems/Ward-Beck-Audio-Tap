@@ -5965,6 +5965,7 @@ dependencies = [
  "tiny_http",
  "tungstenite",
  "ureq",
+ "wbs-common",
  "wbs-log",
  "wbs-plugin",
  "wbs-plugin-build",

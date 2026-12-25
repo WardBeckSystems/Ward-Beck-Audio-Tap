@@ -16,5 +16,6 @@ pub use plugin::plug;
 
 mod consoles;
 mod profile;
+mod secrets;
 mod settings;
 

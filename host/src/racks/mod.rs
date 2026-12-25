@@ -151,7 +151,7 @@ pub fn token() -> &'static str {
 
 /// Tells if the request carries the shared secret. Why: the racks and /__rack/ of the supervisor accept only these.
 pub fn trusted(request: &crate::server::Request) -> bool {
-    request.header(TOKEN).is_some_and(|given| given == token())
+    request.header(TOKEN).is_some_and(|given| wbs_common::guard::same_secret(given.as_bytes(), token().as_bytes()))
 }
 
 /// Gives `text` percent-encoded for a query value (all but A-Z a-z 0-9 - _ . ~). Why: a flow id goes in
