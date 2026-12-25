@@ -66,7 +66,7 @@ pub fn plug() {
 /// (insert channel 1-128, insert SG 1-8), and the inputs that it sums.
 /// Why: the signal-path view follows a flow back through the router. The insert returns are destinations too, so
 /// they have a hop as well (else they show as islands on the signal map, XTM #25).
-fn hop(flow: &str) -> Option<wbs_plugin::path::Hop> {
+pub(crate) fn hop(flow: &str) -> Option<wbs_plugin::path::Hop> {
     use wbs_plugin::path::Hop;
     let destination = (1..=crate::DESTINATIONS).find(|candidate| crate::output_flow_id(*candidate) == flow)?;
     let state = crate::status();

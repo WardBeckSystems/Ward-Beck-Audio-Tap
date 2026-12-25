@@ -404,6 +404,11 @@ pub fn post(fields: &Map<String, Value>) -> Result<Value, String> {
         if source == out_flow_id(&id) {
             return Err(format!("{id} cannot take its own output"));
         }
+        // The other order of the same loop (Ward-Beck-Audio-Tap#118): the router takes the module first, then the
+        // module asks for that router output. No lock of the racks is held: the walk asks the racks' own lookup.
+        if wbs_plugin::path::upstream(&source).contains(&out_flow_id(&id)) {
+            return Err(format!("{id} cannot take {source}, because {source} is already fed by {id} (a loop: feedback)"));
+        }
         set_source(&id, &module, source);
     }
     save();
@@ -426,6 +431,16 @@ mod tests {
         let split_device = device("M418.3", &Module::new("M418.3").unwrap());
         assert!(split_device.writes.len() > 1 && split_device.writes[0] == "wbs-xov-3-1", "{:?}", split_device.writes);
         assert_eq!(first.endpoints[0], "/api/racks#M466.2");
+    }
+
+    /// Checks that a module refuses a source that its own output feeds (Ward-Beck-Audio-Tap#118).
+    #[test]
+    fn a_source_that_the_module_feeds_is_refused() {
+        wbs_plugin::path::provide(|flow| (flow == "test-router-after-module").then(|| wbs_plugin::path::Hop::new().flow("wbs-rack-m466-7")));
+        let fields = serde_json::json!({"id": "M466.7", "source": "test-router-after-module"});
+        let refusal = post(fields.as_object().unwrap()).unwrap_err();
+        assert_eq!(refusal, "M466.7 cannot take test-router-after-module, because test-router-after-module is already fed by M466.7 (a loop: feedback)");
+        assert!(lock(&module("M466.7").unwrap()).source.is_empty());
     }
 
     #[test]

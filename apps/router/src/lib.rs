@@ -19,6 +19,9 @@
 //! - The worker looks each 1 millisecond, so the output has the input's samples within approximately 1 millisecond of wall time.
 //! - A route change sounds from the next pass. No buffer is behind it.
 //!
+//! No feedback: a router flow is not an input, and a flow that the destination already feeds through modules is
+//! refused too (`no_loop`, Ward-Beck-Audio-Tap#118).
+//!
 //! The INSERT RETURNS. The user, 2026-12-10: "if it's routed there to that input in the input section, this is the
 //! way"; "each insert return is a destination in the INPUTS router, whatever you route there comes back in".
 //! - There are 136 more destinations after the twelve outputs.
@@ -48,6 +51,7 @@
 //! - worker.rs: the audio thread that reads the inputs and writes the outputs.
 //! - mix.rs: the sum of one block (`mix_block`), which tests/golden.rs checks against tests/golden/.
 //! - store.rs: router.json.
+//! - loop_tests.rs: the refusal of a loop through a module.
 //! - plugin.rs: the host plugin, /api/router and the signal-path step.
 //!
 //! Golden files: re-write them after a meant change of the sound with
@@ -62,6 +66,8 @@ mod store;
 mod worker;
 #[cfg(test)]
 mod stall_tests;
+#[cfg(test)]
+mod loop_tests;
 
 use store::{restore, save};
 use worker::worker;
@@ -209,8 +215,23 @@ fn usable(flow: &str) -> bool {
     !flow.is_empty() && !flow.starts_with("wbs-router-")
 }
 
+/// Refuses `flow` as a new input of destination `destination` when that destination is already on the signal path of
+/// the flow: a module takes the destination and gives the flow (Ward-Beck-Audio-Tap#118).
+///
+/// Why: the sum would feed itself and howl. The caller must not hold the lock of the router: the walk asks the router's
+/// own lookup. Limit: the walk sees only what the applications of this Tap tell (wbs_plugin::path).
+fn no_loop(destination: usize, flow: &str) -> Result<(), String> {
+    if !wbs_plugin::path::upstream(flow).contains(&output_flow_id(destination)) {
+        return Ok(());
+    }
+    let name = label_of(destination, &Output::default());
+    Err(format!("{flow}: not routed to {name}, because it is already fed by {name} (a loop: feedback)"))
+}
+
 /// Applies POST /api/router: the whole input list, one crosspoint or a label, for an output or an insert return.
 /// Gives the new status, or an error text.
+///
+/// A new input that the destination already feeds, also through modules, is refused (`no_loop`).
 ///
 /// Why: the XTM ROUTER and the insert keys set the routes with it.
 pub fn post(fields: &Map<String, Value>) -> Result<Value, String> {
@@ -227,6 +248,16 @@ pub fn post(fields: &Map<String, Value>) -> Result<Value, String> {
         return Err(format!("out: 1 … {DESTINATIONS}"));
     }
     {
+        // One change at a time. Why: two changes checked together could close a loop that neither of them sees.
+        static CHANGE: Mutex<()> = Mutex::new(());
+        let _change = lock(&CHANGE);
+        // The signal paths are walked before the router is locked. An input that is routed already is not checked.
+        let routed = lock(router()).outputs[destination - 1].inputs.clone();
+        let listed = fields.get("inputs").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str);
+        let switched_on = fields.get("flow").and_then(Value::as_str).filter(|_| fields.get("on").and_then(Value::as_bool).unwrap_or(true));
+        for flow in listed.chain(switched_on).filter(|flow| usable(flow) && !routed.iter().any(|input| input == flow)) {
+            no_loop(destination, flow)?;
+        }
         let mut locked = lock(router());
         let output = &mut locked.outputs[destination - 1];
         if let Some(list) = fields.get("inputs") {
