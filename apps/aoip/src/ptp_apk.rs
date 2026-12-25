@@ -7,6 +7,11 @@
 use crate::ptp_rows::parse_ptp_discovery;
 use crate::registry::registry;
 use crate::py;
+use crate::{PTP_MAXIMUM_CLOCKS, PTP_SOURCE_BURST, PTP_SOURCE_PER_SECOND};
+use apkaudio_ptp::diagnostics::Diagnostics;
+use apkaudio_ptp::message::PtpMessage;
+use apkaudio_ptp::monitor::ClockTable;
+use wbs_sdp::limit::SourceLimiter;
 use apkaudio_ptp::flow::PortKey;
 use apkaudio_ptp::message::format_clock_id;
 use serde_json::{json, Value};
@@ -147,6 +152,26 @@ pub fn ptp_events(previous: &[Value], now: &[Value]) -> Vec<Value> {
     out
 }
 
+/// The most grandmasters that one election (one NIC (Network Interface Card), domain and variant) keeps. Why: one clock can name a new
+/// grandmaster in each Announce, and the sniffer would keep each one.
+const APK_MAXIMUM_CLAIMS: usize = 32;
+
+/// Tells if the sniffer can take a message of the clock `key`: a known clock, or a table with room.
+fn admit_clock(table: &ClockTable, key: &PortKey) -> bool {
+    table.clocks.contains_key(key) || table.clocks.len() < PTP_MAXIMUM_CLOCKS
+}
+
+/// Tells if the elections can take `message`, heard on `interface`: no Announce, a known grandmaster, or an election
+/// with room.
+fn admit_claim(diagnostics: &Diagnostics, interface: &str, message: &PtpMessage) -> bool {
+    let Some(announce) = &message.announce else { return true };
+    diagnostics
+        .election
+        .domains
+        .get(&(interface.to_string(), message.domain, message.variant))
+        .is_none_or(|election| election.claims.len() < APK_MAXIMUM_CLAIMS || election.claims.contains_key(&announce.grandmaster_identity))
+}
+
 /// The time after which a network port that does not hear a clock any more is a lost path. Why: Tap #60, one minute.
 const PORT_LOST: Duration = Duration::from_secs(60);
 
@@ -248,9 +273,9 @@ fn apk_error(problems: &[String], has_fix: bool) -> Option<String> {
 /// Why: the default PTP source (AOIP_PTP_MODE=apk). `start` runs it in its own thread. When no transport opens, it
 /// tries again after 10 s.
 pub(crate) fn run_ptp_apk(stop: Arc<AtomicBool>) {
-    use apkaudio_ptp::diagnostics::Diagnostics;
     use apkaudio_ptp::flow::FlowTracker;
-    use apkaudio_ptp::monitor::{self, ClockTable, Observation, Transports};
+    use apkaudio_ptp::monitor::{self, Observation, Transports};
+    use apkaudio_ptp::version_1;
     use apkaudio_ptp::report::{snapshot_json, Counters};
 
     let executable = std::env::current_exe().map(|path| path.display().to_string()).unwrap_or_else(|_| "ward-beck-audio-tap".into());
@@ -276,7 +301,10 @@ pub(crate) fn run_ptp_apk(stop: Arc<AtomicBool>) {
             py::wait(&stop, 10.0);
             continue;
         }
-        let mut tracker = FlowTracker::default();
+        // The Tap does not use the pairs that the tracker finds. With no wait time, it keeps one open exchange at most,
+        // and a flood of messages cannot make it grow.
+        let mut tracker = FlowTracker::new(Duration::ZERO);
+        let mut limiter = SourceLimiter::new(PTP_SOURCE_BURST, PTP_SOURCE_PER_SECOND);
         let mut table = ClockTable::default();
         let mut ports = PortWatch::default();
         let mut diagnostics = Diagnostics::default();
@@ -292,13 +320,27 @@ pub(crate) fn run_ptp_apk(stop: Arc<AtomicBool>) {
                     match observation {
                         Observation::V2(message, _, metadata) => {
                             if metadata.port.is_some() { counts.udp += 1 } else { counts.l2 += 1 }
+                            let key = PortKey::of(&message);
+                            if !limiter.admit(&metadata.source, started.elapsed().as_secs_f64()) || !admit_clock(&table, &key) {
+                                return;
+                            }
                             table.record(&message, &metadata);
-                            ports.hear(PortKey::of(&message), &metadata.interface, metadata.at);
-                            diagnostics.observe(&message, &metadata);
+                            ports.hear(key, &metadata.interface, metadata.at);
+                            if admit_claim(&diagnostics, &metadata.interface, &message) {
+                                diagnostics.observe(&message, &metadata);
+                            }
                         }
                         Observation::V1(message, metadata) => {
                             counts.udp += 1;
-                            table.record_v1(&message, &metadata);
+                            let key = PortKey {
+                                clock_identity: version_1::uuid_as_clock_identity(&message.source_uuid),
+                                port_number: message.source_port_id,
+                                domain: version_1::subdomain_as_domain(&message.subdomain),
+                                variant: apkaudio_ptp::message::Variant::V1,
+                            };
+                            if limiter.admit(&metadata.source, started.elapsed().as_secs_f64()) && admit_clock(&table, &key) {
+                                table.record_v1(&message, &metadata);
+                            }
                         }
                         Observation::Undecodable { .. } => counts.undecodable += 1,
                     }
@@ -309,6 +351,8 @@ pub(crate) fn run_ptp_apk(stop: Arc<AtomicBool>) {
                 }
                 last = Instant::now();
                 table.clocks.retain(|_, clock| clock.last_seen.elapsed() < APK_CLOCK_TIMEOUT);
+                // The measurements of a clock that left the table go with it.
+                diagnostics.retain_ports(|key| table.clocks.contains_key(key));
                 let snapshot: Value = serde_json::from_str(&snapshot_json(
                     &table,
                     &diagnostics,
@@ -370,6 +414,29 @@ mod tests {
                 watch.lost(at).into_iter().map(|event| event["text"].as_str().unwrap().to_string()).collect::<Vec<_>>()
             })
             .collect()
+    }
+
+    #[test]
+    fn the_clock_table_and_the_elections_have_a_maximum() {
+        let (mut table, mut diagnostics) = (ClockTable::default(), Diagnostics::default());
+        for number in 0..PTP_MAXIMUM_CLOCKS as u16 + 50 {
+            // An Announce whose sender and grandmaster are new each time.
+            let mut payload = vec![0u8; 64];
+            (payload[0], payload[1]) = (0x0B, 0x02);
+            payload[2..4].copy_from_slice(&64u16.to_be_bytes());
+            payload[26..28].copy_from_slice(&number.to_be_bytes());
+            payload[59..61].copy_from_slice(&number.to_be_bytes());
+            let message = apkaudio_ptp::message::parse(&payload, Variant::V2Udp).unwrap();
+            let metadata = apkaudio_ptp::monitor::Meta { source: "10.0.0.1".into(), port: Some(320), interface: "udp".into(), at: Instant::now(), wall: std::time::SystemTime::now() };
+            if admit_clock(&table, &PortKey::of(&message)) {
+                table.record(&message, &metadata);
+            }
+            if admit_claim(&diagnostics, &metadata.interface, &message) {
+                diagnostics.observe(&message, &metadata);
+            }
+        }
+        assert_eq!(table.clocks.len(), PTP_MAXIMUM_CLOCKS);
+        assert_eq!(diagnostics.election.domains.values().map(|election| election.claims.len()).sum::<usize>(), APK_MAXIMUM_CLAIMS);
     }
 
     #[test]

@@ -104,6 +104,13 @@ const SAP_PORT: u16 = 9875;
 const SAP_INTERVAL: f64 = 30.0;
 /// The time after which a SAP session that is not heard is gone, in s. Why: RFC 2974 gives 10 announcement intervals.
 const SAP_TIMEOUT: f64 = 300.0;
+/// The maximum number of SAP sessions in the wild list, and of those from one origin. Why: any host on the network can
+/// announce sessions, and each one has a `.sdp` file.
+const SAP_MAXIMUM_SESSIONS: usize = 1024;
+const SAP_MAXIMUM_SESSIONS_PER_ORIGIN: usize = 512;
+/// The SAP packets that one sender can send at one time, and then each second (as the AoIP listener).
+const SAP_SOURCE_BURST: u32 = 512;
+const SAP_SOURCE_PER_SECOND: u32 = 64;
 /// The time that a new RAVENNA session waits before AUTO puts it on SAP ("W"), in s.
 ///
 /// Why: the session's device can announce it on SAP itself. One SAP round shows if it does.

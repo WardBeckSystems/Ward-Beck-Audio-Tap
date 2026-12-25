@@ -8,6 +8,18 @@
 //! `zlib_decompress`. It moved here from apps/aoip so Discovery's SAP listener reads compressed packets too. The
 //! Tap needs no zlib library for this.
 
+/// The most bytes that one stream can unpack to. Why: any host on the network can send a small datagram that unpacks
+/// to tens of megabytes. A real SDP (Session Description Protocol) is a few kilobytes.
+pub const MAXIMUM_INFLATED_BYTES: usize = 65536;
+
+/// Gives Err when `added` more bytes would take `out` past MAXIMUM_INFLATED_BYTES. Why: each write asks first.
+fn check_room(out: &[u8], added: usize) -> Result<(), String> {
+    if added > MAXIMUM_INFLATED_BYTES - out.len() {
+        return Err("inflated data too large".into());
+    }
+    Ok(())
+}
+
 /// A reader of the bits of a DEFLATE stream, LSB (Least Significant Bit) first. Why: DEFLATE packs its codes in bits,
 /// not bytes.
 struct Bits<'a> {
@@ -112,6 +124,7 @@ fn codes(bits: &mut Bits, out: &mut Vec<u8>, literal_table: &HuffmanTable, dista
     loop {
         let symbol = literal_table.decode(bits)? as usize;
         if symbol < 256 {
+            check_room(out, 1)?;
             out.push(symbol as u8);
         } else if symbol == 256 {
             return Ok(());
@@ -129,6 +142,7 @@ fn codes(bits: &mut Bits, out: &mut Vec<u8>, literal_table: &HuffmanTable, dista
             if distance > out.len() {
                 return Err("invalid distance too far back".into());
             }
+            check_room(out, length)?;
             let start = out.len() - distance;
             for copied in 0..length {
                 let byte = out[start + copied];
@@ -138,7 +152,7 @@ fn codes(bits: &mut Bits, out: &mut Vec<u8>, literal_table: &HuffmanTable, dista
     }
 }
 
-/// Decodes a raw DEFLATE stream. Gives (bytes, bytes read). Why: `zlib_decompress` checks the Adler-32 after it.
+/// Decodes a raw DEFLATE stream. Gives (bytes, bytes read), or Err past MAXIMUM_INFLATED_BYTES. Why: `zlib_decompress` checks the Adler-32 after it.
 pub fn inflate_raw(data: &[u8]) -> Result<(Vec<u8>, usize), String> {
     let mut bits = Bits { data, position: 0, bit: 0, bit_count: 0 };
     let mut out = Vec::new();
@@ -159,6 +173,7 @@ pub fn inflate_raw(data: &[u8]) -> Result<(Vec<u8>, usize), String> {
                 if position + 4 + length > data.len() {
                     return Err("incomplete or truncated stream".into());
                 }
+                check_room(&out, length)?;
                 out.extend_from_slice(&data[position + 4..position + 4 + length]);
                 bits.position = position + 4 + length;
             }
@@ -296,6 +311,51 @@ mod tests {
         assert_eq!(zlib_decompress(&hexadecimal(Z0)).unwrap(), sample1());
         assert_eq!(zlib_decompress(&hexadecimal(Z1)).unwrap(), sample1());
         assert_eq!(zlib_decompress(&hexadecimal(Z2)).unwrap(), sample2());
+    }
+
+    /// Makes a zlib stream of one stored block and `byte_count` zero bytes (at most 65535).
+    fn stored(byte_count: usize) -> Vec<u8> {
+        let length = (byte_count as u16).to_le_bytes();
+        let complement = (!(byte_count as u16)).to_le_bytes();
+        let mut stream = vec![0x78, 0x01, 0x01, length[0], length[1], complement[0], complement[1]];
+        stream.resize(stream.len() + byte_count, 0);
+        stream.extend_from_slice(&adler32(&vec![0; byte_count]).to_be_bytes());
+        stream
+    }
+
+    /// Makes a raw DEFLATE stream (one fixed block) that unpacks to 1 + 258 x `copies` zero bytes, then `literals`
+    /// zero bytes. Why: a small stream that unpacks to much more, as a hostile packet does.
+    fn bomb(copies: usize, literals: usize) -> Vec<u8> {
+        let mut bits: Vec<u8> = vec![1, 1, 0]; // the last block, of the fixed type (1, low bit first)
+        let literal_zero = [0, 0, 1, 1, 0, 0, 0, 0];
+        bits.extend(literal_zero);
+        for _ in 0..copies {
+            bits.extend([1, 1, 0, 0, 0, 1, 0, 1]); // length code 285: 258 bytes
+            bits.extend([0; 5]); // distance code 0: one byte back
+        }
+        for _ in 0..literals {
+            bits.extend(literal_zero);
+        }
+        bits.extend([0; 7]); // end of block
+        bits.chunks(8).map(|chunk| chunk.iter().enumerate().fold(0u8, |byte, (place, &bit)| byte | bit << place)).collect()
+    }
+
+    #[test]
+    fn output_has_a_maximum() {
+        // 1 + 258 x 254 = 65533 bytes, then 3 literals make exactly 65536.
+        assert_eq!(inflate_raw(&bomb(254, 3)).unwrap().0.len(), MAXIMUM_INFLATED_BYTES);
+        assert!(inflate_raw(&bomb(254, 4)).unwrap_err().contains("too large"), "one literal too many");
+        assert!(inflate_raw(&bomb(255, 0)).unwrap_err().contains("too large"), "one copy too many");
+        let hostile = bomb(30_000, 0);
+        assert!(hostile.len() < 65_507, "it fits in one datagram, and unpacks to 7 megabytes");
+        assert!(inflate_raw(&hostile).unwrap_err().contains("too large"));
+        assert_eq!(zlib_decompress(&stored(65535)).unwrap().len(), 65535);
+        // Two stored blocks of 40000 bytes: the second one goes past the maximum.
+        let mut two_blocks = vec![0x00, 0x40, 0x9C, 0xBF, 0x63];
+        two_blocks.resize(two_blocks.len() + 40_000, 0);
+        two_blocks.extend([0x01, 0x40, 0x9C, 0xBF, 0x63]);
+        two_blocks.resize(two_blocks.len() + 40_000, 0);
+        assert!(inflate_raw(&two_blocks).unwrap_err().contains("too large"));
     }
 
     #[test]

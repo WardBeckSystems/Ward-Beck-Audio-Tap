@@ -5,7 +5,9 @@
 //! Why a separate file: SAP is one protocol and one job, apart from Bonjour (bonjour.rs) and RTSP (Real Time Streaming Protocol) (rtsp.rs).
 //! lib.rs starts `sap_listener` and reads `LISTENING`; wrap.rs, owned.rs, announcer.rs and lib.rs call `send_sap`.
 
-use crate::{event, quiet, sdp, state, Wild, Wrapped, GOODBYE, SAP_GROUP, SAP_GROUPS, SAP_PORT, SAP_TIMEOUT};
+use crate::{event, quiet, sdp, state, State, Wild, Wrapped, GOODBYE, SAP_GROUP, SAP_GROUPS, SAP_PORT, SAP_TIMEOUT};
+use crate::{SAP_MAXIMUM_SESSIONS, SAP_MAXIMUM_SESSIONS_PER_ORIGIN, SAP_SOURCE_BURST, SAP_SOURCE_PER_SECOND};
+use sdp::limit::SourceLimiter;
 use socket2::{Domain, Protocol, SockAddr, Socket, Type};
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::path::PathBuf;
@@ -78,7 +80,8 @@ pub(crate) fn send_sap(wrapped: &Wrapped, delete: bool) {
 
 /// Runs the SAP listener until shutdown. It shares the port with the AoIP listener and joins both SAP groups (global
 /// 239.255.255.255 and the old 224.2.127.254, as the AoIP listener does) on each interface. Last run's SAP `.sdp`
-/// files are cleared first. Each 1 s with no packet, it removes the old sessions.
+/// files are cleared first. Each second, it removes the old sessions. A sender that sends too fast loses packets (before
+/// they are unpacked).
 ///
 /// Why: the wild list must show each SAP session on the network. A failed start goes into the events.
 pub(crate) fn sap_listener() {
@@ -120,15 +123,20 @@ pub(crate) fn sap_listener() {
         sdp::files::clear(&folder, "sap-");
     }
     let mut buffer = vec![0u8; 65536];
+    let mut limiter = SourceLimiter::new(SAP_SOURCE_BURST, SAP_SOURCE_PER_SECOND);
+    let mut pruned_at = now_f64();
     // A live switch to the profile `local` stops the listener (and leaves the groups) within 1 s.
     while !wbs_common::is_shutting_down() && wbs_common::profile::receive() {
-        let byte_count = match socket.recv(&mut buffer) {
-            Ok(byte_count) => byte_count,
-            Err(_) => {
-                prune();
-                continue;
-            }
-        };
+        let received = socket.recv_from(&mut buffer);
+        // Also with a packet: a steady stream of packets must not keep the old sessions.
+        if (now_f64() - pruned_at).abs() >= 1.0 {
+            pruned_at = now_f64();
+            prune();
+        }
+        let Ok((byte_count, source)) = received else { continue };
+        if !limiter.admit(&source.ip().to_string(), now_f64()) {
+            continue;
+        }
         if let Some((origin, hash, delete, text)) = sdp::parse_sap(&buffer[..byte_count]) {
             heard_sap(&origin, hash, delete, &text, now_f64());
         }
@@ -179,6 +187,14 @@ pub fn heard_sap(origin: &str, hash: u16, delete: bool, text: &str, now: f64) {
         }
         return;
     }
+    if position.is_none() && !has_room(&st, origin) {
+        remove_old(&mut st, now);
+        if !has_room(&st, origin) {
+            return;
+        }
+    }
+    // The removal of old sessions can move the entry.
+    let position = st.wild.iter().position(|wild_entry| wild_entry.key == key);
     let name_for_file = sdp::field(text, "s").unwrap_or("").trim().to_string();
     sdp_file(&key, Some((&name_for_file, text)));
     let name = sdp::field(text, "s").unwrap_or("").trim().to_string();
@@ -207,12 +223,21 @@ pub fn heard_sap(origin: &str, hash: u16, delete: bool, text: &str, now: f64) {
     }
 }
 
-/// Removes the SAP sessions that were not heard for SAP_TIMEOUT (300 s).
+/// Tells if the wild list can take one more SAP session of `origin`. Why: `heard_sap` keeps the list bounded.
+fn has_room(st: &State, origin: &str) -> bool {
+    let sessions = || st.wild.iter().filter(|wild_entry| wild_entry.protocol == "sap");
+    sessions().count() < SAP_MAXIMUM_SESSIONS && sessions().filter(|wild_entry| wild_entry.origin_ip == origin).count() < SAP_MAXIMUM_SESSIONS_PER_ORIGIN
+}
+
+/// Removes the old SAP sessions now. Why: the listener calls it each second.
+fn prune() {
+    remove_old(&mut state(), now_f64());
+}
+
+/// Removes the SAP sessions that were not heard for SAP_TIMEOUT (300 s) at the time `now`.
 ///
 /// Why: a device that stops without a deletion must leave the wild list (RFC 2974).
-fn prune() {
-    let now = now_f64();
-    let mut st = state();
+fn remove_old(st: &mut State, now: f64) {
     let before = st.wild.len();
     st.wild.retain(|wild_entry| {
         let keep = wild_entry.protocol != "sap" || now - wild_entry.last_seen < SAP_TIMEOUT;
@@ -223,13 +248,28 @@ fn prune() {
     });
     if st.wild.len() != before {
         let message = format!("{} SAP session(s) timed out", before - st.wild.len());
-        event(&mut st, message);
+        event(st, message);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_wild_list_has_a_maximum() {
+        let origin = "10.77.0.1";
+        let count = || state().wild.iter().filter(|wild_entry| wild_entry.origin_ip == origin).count();
+        for hash in 0..SAP_MAXIMUM_SESSIONS_PER_ORIGIN as u16 + 20 {
+            heard_sap(origin, hash, false, "v=0\r\ns=Flood\r\n", 1000.0);
+        }
+        assert_eq!(count(), SAP_MAXIMUM_SESSIONS_PER_ORIGIN);
+        // When the old sessions are past their time, a new one gets a place.
+        heard_sap(origin, 9999, false, "v=0\r\ns=Later\r\n", 1000.0 + SAP_TIMEOUT);
+        assert_eq!(count(), 1);
+        heard_sap(origin, 9999, true, "v=0\r\n", 1000.0 + SAP_TIMEOUT);
+        assert_eq!(count(), 0);
+    }
 
     #[test]
     fn heard_written_and_deleted_by_its_origin_line() {

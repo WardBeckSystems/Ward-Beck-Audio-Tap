@@ -7,6 +7,9 @@
 
 use crate::{apk_mode, configuration, interface_address, parse_ptp, parse_sap, parse_sip, py, sockets_mode};
 use crate::{PTP_EXPIRY_SECONDS, PTP_GROUP, PTP_PORTS, SAP_EXPIRY_SECONDS, SAP_GROUPS, SIP_GROUP, SIP_MAXIMUM_ENTRIES};
+use crate::{PTP_MAXIMUM_CLOCKS, PTP_SOURCE_BURST, PTP_SOURCE_PER_SECOND};
+use crate::{SAP_MAXIMUM_SESSIONS, SAP_MAXIMUM_SESSIONS_PER_SOURCE, SAP_SOURCE_BURST, SAP_SOURCE_PER_SECOND};
+use wbs_sdp::limit::SourceLimiter;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -106,6 +109,8 @@ pub(crate) struct MqttState {
 pub struct Registry {
     pub(crate) sap: ListenerState,
     pub(crate) sap_sessions: OrderedMap<(String, u16), Map<String, Value>>,
+    sap_limiter: SourceLimiter,
+    ptp_limiter: SourceLimiter,
     pub(crate) ptp: ListenerState,
     pub(crate) ptp_errors: BTreeMap<u16, String>,
     pub(crate) ptp_bound: BTreeSet<u16>,
@@ -131,6 +136,8 @@ impl Registry {
         Registry {
             sap: ListenerState::new(SAP_GROUPS.iter().map(|(group, port)| format!("{group}:{port}")).collect()),
             sap_sessions: OrderedMap::default(),
+            sap_limiter: SourceLimiter::new(SAP_SOURCE_BURST, SAP_SOURCE_PER_SECOND),
+            ptp_limiter: SourceLimiter::new(PTP_SOURCE_BURST, PTP_SOURCE_PER_SECOND),
             ptp: ListenerState::new(PTP_PORTS.iter().map(|port| format!("{PTP_GROUP}:{port}")).collect()),
             ptp_errors: BTreeMap::new(),
             ptp_bound: BTreeSet::new(),
@@ -163,8 +170,12 @@ impl Registry {
     /// Adds, updates or removes a SAP session from one SAP packet. A bad packet does nothing.
     ///
     /// Why: the SAP listener calls it for each packet. A session counts its announcements. A deletion removes the
-    /// session by its key or by its o= line.
+    /// session by its key or by its o= line. A sender that sends too fast loses packets (before they are unpacked),
+    /// and a full list takes no new session.
     pub fn handle_sap(&mut self, data: &[u8], source_address: &str, now: f64) {
+        if !self.sap_limiter.admit(source_address, now) {
+            return;
+        }
         let packet = match parse_sap(data) {
             Ok(parsed) => parsed,
             Err(_) => return,
@@ -189,6 +200,13 @@ impl Registry {
             Some(session) => session,
             None => return,
         };
+        if self.sap_sessions.get(&key).is_none() && !self.sap_has_room(source_address) {
+            // The list is pruned at each snapshot only, thus old sessions can still hold the places.
+            self.prune(now);
+            if !self.sap_has_room(source_address) {
+                return;
+            }
+        }
         let mut session = sdp.clone();
         session.insert("id".into(), json!(format!("{}#{:04x}", origin_ip, hash)));
         session.insert("origin_ip".into(), json!(origin_ip));
@@ -205,11 +223,21 @@ impl Registry {
         self.sap_sessions.insert(key, session);
     }
 
+    /// Tells if the list can take one more session of `source_address`. Why: `handle_sap` keeps the list bounded.
+    fn sap_has_room(&self, source_address: &str) -> bool {
+        self.sap_sessions.entry_count() < SAP_MAXIMUM_SESSIONS
+            && self.sap_sessions.values().filter(|session| session.get("source_ip").and_then(|value| value.as_str()) == Some(source_address)).count()
+                < SAP_MAXIMUM_SESSIONS_PER_SOURCE
+    }
+
     /// Adds or updates a PTP clock from one PTP message (sockets mode). A bad message does nothing.
     ///
     /// Why: the PTP listener calls it for each packet. The clock counts its messages and keeps the announce or
     /// sync data (grandmaster, priority, class).
     pub fn handle_ptp(&mut self, data: &[u8], source_address: &str, now: f64) {
+        if !self.ptp_limiter.admit(source_address, now) {
+            return;
+        }
         let message = match parse_ptp(data) {
             Ok(message) => message,
             Err(_) => return,
@@ -219,6 +247,12 @@ impl Registry {
         let clock_identity = message["clock_identity"].as_str().unwrap_or("").to_string();
         let key = (version, domain.clone(), clock_identity.clone());
         if self.ptp_clocks.get(&key).is_none() {
+            if self.ptp_clocks.entry_count() >= PTP_MAXIMUM_CLOCKS {
+                self.prune(now);
+                if self.ptp_clocks.entry_count() >= PTP_MAXIMUM_CLOCKS {
+                    return;
+                }
+            }
             let mut clock = Map::new();
             clock.insert("clock_identity".into(), json!(clock_identity));
             clock.insert("version".into(), json!(version));

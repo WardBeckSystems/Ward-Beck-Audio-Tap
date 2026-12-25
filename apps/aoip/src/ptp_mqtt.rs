@@ -6,7 +6,7 @@
 
 use crate::ptp_rows::parse_ptp_discovery;
 use crate::registry::registry;
-use crate::{big_endian_unsigned_16, configuration, py};
+use crate::{big_endian_unsigned_16, configuration, py, PTP_MAXIMUM_CLOCKS};
 use serde_json::Value;
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
@@ -167,7 +167,7 @@ fn mqtt_session(stop: &AtomicBool, backoff: &mut f64) -> Result<(), String> {
         let topic_length = big_endian_unsigned_16(&body, 0) as usize;
         let payload_offset = 2 + topic_length + if (head >> 1) & 3 != 0 { 2 } else { 0 };
         let payload = body.get(payload_offset..).unwrap_or(&[]);
-        let rows = match std::str::from_utf8(payload)
+        let mut rows = match std::str::from_utf8(payload)
             .ok()
             .and_then(|text| serde_json::from_str::<Value>(text).ok())
             .and_then(|value| parse_ptp_discovery(&value).ok())
@@ -176,6 +176,7 @@ fn mqtt_session(stop: &AtomicBool, backoff: &mut f64) -> Result<(), String> {
             None => continue,
         };
         let mut registry_guard = registry();
+        rows.truncate(PTP_MAXIMUM_CLOCKS);
         registry_guard.mqtt_rows = rows;
         registry_guard.mqtt.messages += 1;
         registry_guard.mqtt.updated = Some(now_f64());

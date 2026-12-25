@@ -92,6 +92,21 @@ pub const PTP_EXPIRY_SECONDS: f64 = 30.0;
 /// The maximum number of SIP entries. Why: the oldest entries go, so that the list does not grow without limit.
 pub const SIP_MAXIMUM_ENTRIES: usize = 50;
 
+/// The maximum number of SAP sessions, and of those from one sender. Why: any host on the network can announce
+/// sessions, and one host must not fill the list.
+pub const SAP_MAXIMUM_SESSIONS: usize = 1024;
+pub const SAP_MAXIMUM_SESSIONS_PER_SOURCE: usize = 512;
+/// The maximum number of PTP clocks (each PTP source). Why: any host on the network can send PTP with new identities.
+pub const PTP_MAXIMUM_CLOCKS: usize = 512;
+/// The SAP packets that one sender can send at one time, and then each second. Why: a sender of 512 sessions every 30
+/// seconds needs about 17 packets each second.
+pub const SAP_SOURCE_BURST: u32 = 512;
+pub const SAP_SOURCE_PER_SECOND: u32 = 64;
+/// The PTP messages that one sender can send at one time, and then each second. Why: a leader that answers hundreds of
+/// followers sends some thousands each second.
+pub const PTP_SOURCE_BURST: u32 = 8000;
+pub const PTP_SOURCE_PER_SECOND: u32 = 4000;
+
 /// A function that gives the IPs of the Dante devices. Why: the NMOS (Networked Media Open Specifications) service knows them; this crate does not.
 type Provider = Box<dyn Fn() -> Vec<String> + Send + Sync>;
 
@@ -308,6 +323,44 @@ mod tests {
     use crate::listen::*;
     use crate::ptp_mqtt::*;
     use std::io;
+
+    #[test]
+    fn sap_sessions_and_ptp_clocks_have_a_maximum() {
+        let mut registry = registry_in_sockets_mode();
+        // Many senders, so that only the maximum of the list holds them back.
+        for number in 0..SAP_MAXIMUM_SESSIONS as u16 + 50 {
+            registry.handle_sap(&sap_packet(SDP, false, number, [10, 0, 0, 1], true), &format!("10.1.0.{}", number % 8), 100.0);
+        }
+        assert_eq!(registry.sap_sessions.entry_count(), SAP_MAXIMUM_SESSIONS);
+        for number in 0..PTP_MAXIMUM_CLOCKS as u16 + 50 {
+            let mut clock = [0u8; 8];
+            clock[6..].copy_from_slice(&number.to_be_bytes());
+            registry.handle_ptp(&ptp2_announce(clock, GRANDMASTER_IDENTITY, 0), "10.2.0.1", 100.0);
+        }
+        assert_eq!(registry.ptp_clocks.entry_count(), PTP_MAXIMUM_CLOCKS);
+        // Old entries give their places to new ones, with no snapshot in between.
+        registry.handle_sap(&sap_packet(SDP, false, 60_000, [10, 0, 0, 1], true), "10.1.0.200", 101.0 + SAP_EXPIRY_SECONDS);
+        assert_eq!(registry.sap_sessions.entry_count(), 1);
+        registry.handle_ptp(&ptp2_announce(GRANDMASTER_IDENTITY, GRANDMASTER_IDENTITY, 0), "10.2.0.1", 101.0 + PTP_EXPIRY_SECONDS);
+        assert_eq!(registry.ptp_clocks.entry_count(), 1);
+    }
+
+    #[test]
+    fn one_sender_is_limited() {
+        let mut registry = registry_in_sockets_mode();
+        for number in 0..SAP_MAXIMUM_SESSIONS as u16 {
+            // The time moves, so that the rate limit does not hold this sender back.
+            registry.handle_sap(&sap_packet(SDP, false, number, [10, 0, 0, 1], true), "10.0.0.1", 100.0 + f64::from(number) / 32.0);
+        }
+        assert_eq!(registry.sap_sessions.entry_count(), SAP_MAXIMUM_SESSIONS_PER_SOURCE);
+        // All at one time: only the burst gets in.
+        for _ in 0..SAP_SOURCE_BURST + 100 {
+            registry.handle_sap(&sap(SDP), "10.0.0.2", 500.0);
+        }
+        let entry = registry.snapshot_at(500.0, &HashSet::new());
+        let heard = entry["sap"]["sessions"].as_array().unwrap().iter().find(|session| session["source_ip"] == "10.0.0.2").unwrap().clone();
+        assert_eq!(heard["announce_count"], SAP_SOURCE_BURST);
+    }
 
     #[test]
     fn own_sessions_marked() {

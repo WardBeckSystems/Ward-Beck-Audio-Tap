@@ -9,6 +9,7 @@
 //! This file holds the SDP text functions. Other files:
 //! - sap.rs: the SAP packets (RFC 2974) and the FNV (Fowler–Noll–Vo hash) hash.
 //! - inflate.rs: the zlib decoder of compressed SAP payloads.
+//! - limit.rs: the rate limit of each network source.
 //! - files.rs: a live folder of .sdp files, one a heard session (VLC (VideoLAN Client), ffplay, GStreamer open them).
 //! - rtsp.rs: the RTSP client (DESCRIBE) and the server pieces.
 //! - host.rs: the host's mDNS name.
@@ -17,6 +18,7 @@
 
 mod host;
 pub mod inflate;
+pub mod limit;
 pub mod files;
 mod rtsp;
 mod sap;
