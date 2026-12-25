@@ -1,0 +1,21 @@
+# Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+# OPT IN: mDNS (multicast Domain Name System) discovery (Dante, RAVENNA, NMOS) through the host's Avahi.
+# docker-compose.yml alone mounts no system D-Bus and keeps Docker's default AppArmor profile.
+#
+# First load the profile that lets the container talk to Avahi and to nothing else on that bus:
+#   sudo install -m 644 linux/apparmor/wbs-tap-avahi /etc/apparmor.d/wbs-tap-avahi
+#   sudo apparmor_parser --replace /etc/apparmor.d/wbs-tap-avahi
+# Then:
+#   docker compose -f linux/docker-compose.yml -f linux/docker-compose.avahi.yml up -d
+#
+# A host without AppArmor (Fedora, Arch ...): the security_opt line has no effect there and nothing limits what the
+# container can ask on the system bus, apart from the rules of the bus for your user.
+
+services:
+  tap:
+    environment:
+      DBUS_SYSTEM_BUS_ADDRESS: unix:path=/run/dbus/system_bus_socket
+    volumes:
+      - /run/dbus/system_bus_socket:/run/dbus/system_bus_socket
+    security_opt:
+      - apparmor:wbs-tap-avahi

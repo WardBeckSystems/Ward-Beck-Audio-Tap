@@ -3,7 +3,7 @@
 #
 # The TAP drives the HOST's audio server, so the container must share it:
 # host networking (multicast + :8467), the host's PipeWire/Pulse sockets,
-# /dev/shm/mxl, the D-Bus system socket (Avahi) and /dev/snd.
+# /dev/shm/mxl and /dev/snd. The D-Bus system socket (Avahi) is opt-in: docker-compose.avahi.yml.
 # See docker-compose.yml and docs/deploy/linux-docker.md.
 #
 # Builds natively for whatever platform the builder targets (linux/amd64, linux/arm64);

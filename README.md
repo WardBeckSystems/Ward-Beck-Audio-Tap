@@ -398,10 +398,11 @@ linux/install.sh         # or install what you built as the user service
 ```bash
 mkdir -p /dev/shm/mxl
 export UID GID=$(id -g)
-docker compose up -d --build      # builds ward-beck-audio-tap:latest and starts it
+docker compose -f linux/docker-compose.yml up -d --build      # builds the image and starts it
 ```
-The container shares the host network, your PipeWire/Pulse sockets, `/dev/shm/mxl`, the D-Bus
-system socket (Avahi) and `/dev/snd`, and runs as your user. PTP is read passively from the APK
+The container shares the host network, your PipeWire/Pulse sockets, `/dev/shm/mxl` and
+`/dev/snd`, and runs as your user. It gets no system D-Bus: mDNS discovery through Avahi is
+[opt-in](docs/deploy/linux-docker.md#mdns-discovery-opt-in). PTP is read passively from the APK
 MQTT broker. Step-by-step instructions for the TAP, the CBC / Radio-Canada MXL test set
 (`./start-mxl-demo.sh`), PTP, SAP/SIP, Avahi discovery and XTM, with live service checks, are
 on the TAP's own page, **http://127.0.0.1:8467**: each live check in its bucket (TAP API, SAP, PTP, SIP, MXL) has a

@@ -1,0 +1,55 @@
+# Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+# WARD BECK TAP container with mDNS (multicast Domain Name System) discovery: the AppArmor profile.
+#
+# It is Docker's default profile plus one thing: on the system D-Bus the container may talk to Avahi, and to the
+# bus itself for what a client needs to do that. Every other service on the bus (systemd, NetworkManager, logind,
+# polkit ...) is refused. Docker's own default profile refuses the whole bus, so discovery needs this.
+#
+#   sudo install -m 644 linux/apparmor/wbs-tap-avahi /etc/apparmor.d/wbs-tap-avahi    # loaded again at each boot
+#   sudo apparmor_parser --replace /etc/apparmor.d/wbs-tap-avahi                      # load it now
+#
+# Used by linux/docker-compose.avahi.yml.
+
+#include <tunables/global>
+
+profile wbs-tap-avahi flags=(attach_disconnected,mediate_deleted) {
+  #include <abstractions/base>
+
+  network,
+  capability,
+  file,
+  umount,
+
+  # docker stop / kill / exec
+  signal (receive) peer=unconfined,
+  signal (receive) peer=runc,
+  signal (receive) peer=crun,
+  signal (send,receive) peer=wbs-tap-avahi,
+  ptrace (trace,read,tracedby,readby) peer=wbs-tap-avahi,
+
+  # The system bus: the bus itself (only the calls a client needs; no activation, no monitoring, no owning a name) ...
+  dbus (send) bus=system path=/org/freedesktop/DBus interface=org.freedesktop.DBus member={Hello,AddMatch,RemoveMatch,GetNameOwner,NameHasOwner} peer=(name=org.freedesktop.DBus),
+  dbus (receive) bus=system path=/org/freedesktop/DBus interface=org.freedesktop.DBus member={NameAcquired,NameLost,NameOwnerChanged},
+  # ... and Avahi: what is sent to it, and its signals. Replies to an allowed call are allowed by AppArmor itself.
+  dbus (send) bus=system peer=(name=org.freedesktop.Avahi),
+  dbus (receive) bus=system interface=org.freedesktop.Avahi{,.*},
+
+  # as Docker's default profile: no writes to the kernel's settings, no mounts
+  deny @{PROC}/* w,
+  deny @{PROC}/{[^1-9],[^1-9][^0-9],[^1-9s][^0-9y][^0-9s],[^1-9][^0-9][^0-9][^0-9/]*}/** w,
+  deny @{PROC}/sys/[^k]** w,
+  deny @{PROC}/sys/kernel/{?,??,[^s][^h][^m]**} w,
+  deny @{PROC}/sysrq-trigger rwklx,
+  deny @{PROC}/kcore rwklx,
+
+  deny mount,
+
+  deny /sys/[^f]*/** wklx,
+  deny /sys/f[^s]*/** wklx,
+  deny /sys/fs/[^c]*/** wklx,
+  deny /sys/fs/c[^g]*/** wklx,
+  deny /sys/fs/cg[^r]*/** wklx,
+  deny /sys/firmware/** rwklx,
+  deny /sys/devices/virtual/powercap/** rwklx,
+  deny /sys/kernel/security/** rwklx,
+}

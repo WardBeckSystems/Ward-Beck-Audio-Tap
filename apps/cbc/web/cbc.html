@@ -113,25 +113,26 @@ const LOG_WORDS = { tap: null, sap: /\bSAP\b|Discovery|announce/i, ptp: /PTP|apk
 const SETUP = {
   tap: {
     title: "TAP API · RUN THE TAP",
-    why: "One TAP per machine owns port 8467. Native: a systemd user service. Docker: the container shares the host network, your PipeWire / Pulse sockets, /dev/shm/mxl, the D-Bus system socket and /dev/snd, and runs as your desktop user, not root. Needs a desktop session with PipeWire (pipewire-pulse) or PulseAudio.",
+    why: "One TAP per machine owns port 8467. Native: a systemd user service. Docker: the container shares the host network, your PipeWire / Pulse sockets, /dev/shm/mxl and /dev/snd, and runs as your desktop user, not root. Needs a desktop session with PipeWire (pipewire-pulse) or PulseAudio.",
     cmds: [
       ["Native install (systemd user service)", "linux/install.sh"],
-      ["Docker Compose: build and start", "git clone --recursive https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap.git\ncd Ward-Beck-Audio-Tap\nmkdir -p /dev/shm/mxl\nexport UID GID=$(id -g)\ndocker compose up -d --build"],
-      ["Docker run (the same, by hand)", "docker build -t ward-beck-audio-tap:latest .\nU=$(id -u); G=$(id -g)\ndocker run -d --name wbs-tap --restart unless-stopped \\\n  --network host --user $U:$G --group-add audio \\\n  --security-opt apparmor=unconfined \\\n  -e XDG_RUNTIME_DIR=/run/user/$U \\\n  -e PULSE_SERVER=unix:/run/user/$U/pulse/native \\\n  -e PIPEWIRE_RUNTIME_DIR=/run/user/$U \\\n  -e MQTT_HOST=127.0.0.1 -e MQTT_PORT=1883 -e AOIP_PTP_MODE=mqtt \\\n  -v /run/user/$U/pulse:/run/user/$U/pulse \\\n  -v /run/user/$U/pipewire-0:/run/user/$U/pipewire-0 \\\n  -v /dev/shm/mxl:/dev/shm/mxl \\\n  -v /run/dbus/system_bus_socket:/run/dbus/system_bus_socket \\\n  --device /dev/snd \\\n  ward-beck-audio-tap:latest"],
+      ["Docker Compose: build and start", "git clone --recursive https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap.git\ncd Ward-Beck-Audio-Tap\nmkdir -p /dev/shm/mxl\nexport UID GID=$(id -g)\ndocker compose -f linux/docker-compose.yml up -d --build"],
+      ["Docker run (the same, by hand)", "docker build -f linux/Dockerfile -t ward-beck-audio-tap:latest .\nU=$(id -u); G=$(id -g)\ndocker run -d --name wbs-tap --restart unless-stopped \\\n  --network host --user $U:$G --group-add audio \\\n  -e XDG_RUNTIME_DIR=/run/user/$U \\\n  -e PULSE_SERVER=unix:/run/user/$U/pulse/native \\\n  -e PIPEWIRE_RUNTIME_DIR=/run/user/$U \\\n  -e MQTT_HOST=127.0.0.1 -e MQTT_PORT=1883 -e AOIP_PTP_MODE=mqtt \\\n  -v /run/user/$U/pulse:/run/user/$U/pulse \\\n  -v /run/user/$U/pipewire-0:/run/user/$U/pipewire-0 \\\n  -v /dev/shm/mxl:/dev/shm/mxl \\\n  --device /dev/snd \\\n  ward-beck-audio-tap:latest"],
       ["Port 8467 already in use: stop the native TAP before Docker", "systemctl --user disable --now ward-beck-audio-tap"],
       ["Is the audio server there? (Connection refused = wrong UID or socket: export UID GID first, be logged in to the desktop)", "pactl info"],
       ["Check it answers", "curl -s http://127.0.0.1:8467/api/status | head -c 400"],
-      ["Docker: state and log", "docker compose ps\ndocker compose logs -f tap"],
-      ["Update / stop", "git pull && docker compose up -d --build\ndocker compose down"],
+      ["Docker: state and log", "docker compose -f linux/docker-compose.yml ps\ndocker compose -f linux/docker-compose.yml logs -f tap"],
+      ["Update / stop", "git pull && docker compose -f linux/docker-compose.yml up -d --build\ndocker compose -f linux/docker-compose.yml down"],
     ],
   },
   sap: {
     title: "SAP · STREAMS ANNOUNCED ON THE NETWORK",
-    why: "Receive-only joins on unprivileged ports: 239.255.255.255:9875 and 224.2.127.254:9875 (AES67 / RAVENNA / Dante-AES67 sessions: name, address, channels, encoding, PTP leader and domain). Dante / RAVENNA / NMOS names come from the host's Avahi over D-Bus (in Docker: the D-Bus socket mount and apparmor=unconfined). 0 sessions: not on the audio VLAN, or IGMP snooping with no querier.",
+    why: "Receive-only joins on unprivileged ports: 239.255.255.255:9875 and 224.2.127.254:9875 (AES67 / RAVENNA / Dante-AES67 sessions: name, address, channels, encoding, PTP leader and domain). Dante / RAVENNA / NMOS names come from the host's Avahi over D-Bus (in Docker this is off unless you ask for it: the commands below). 0 sessions: not on the audio VLAN, or IGMP snooping with no querier.",
     cmds: [
       ["One interface only (many Docker / veth interfaces: Linux allows 20 joins per socket)", "AOIP_IFACE=<the audio NIC's IP>"],
       ["What the TAP hears", "curl -s http://127.0.0.1:8467/api/aoip/multicast | python3 -m json.tool | head -60"],
       ["Avahi running?", "systemctl status avahi-daemon"],
+      ["Docker: let the container ask Avahi, and nothing else on the system D-Bus (from the Tap's checkout)", "sudo install -m 644 linux/apparmor/wbs-tap-avahi /etc/apparmor.d/wbs-tap-avahi\nsudo apparmor_parser --replace /etc/apparmor.d/wbs-tap-avahi\ndocker compose -f linux/docker-compose.yml -f linux/docker-compose.avahi.yml up -d"],
       ["Dante devices / RAVENNA streams", "avahi-browse -rtp _netaudio-arc._udp\navahi-browse -rtp _rtsp._tcp"],
     ],
   },

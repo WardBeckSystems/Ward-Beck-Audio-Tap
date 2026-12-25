@@ -8,6 +8,8 @@
 #   docker compose up -d --build   # ...or build from this checkout instead
 #   docker compose logs -f tap
 #
+# With mDNS discovery (Dante / RAVENNA / NMOS names): docker-compose.avahi.yml.
+#
 # Add the CBC / Radio-Canada MXL test set alongside it:
 #   ../start-mxl-demo.sh           # or: docker compose -f ../docker-compose.mxl-demo.yml up -d
 #
@@ -39,7 +41,6 @@ services:
       XDG_RUNTIME_DIR: /run/user/${UID:-1000}
       PULSE_SERVER: unix:/run/user/${UID:-1000}/pulse/native
       PIPEWIRE_RUNTIME_DIR: /run/user/${UID:-1000}
-      DBUS_SYSTEM_BUS_ADDRESS: unix:path=/run/dbus/system_bus_socket
       # Passive PTP source (apk-ptp discovery over MQTT). AOIP_PTP_MODE=sockets binds 319/320 instead.
       MQTT_HOST: 127.0.0.1
       MQTT_PORT: "1883"
@@ -51,11 +52,7 @@ services:
       - /run/user/${UID:-1000}/pipewire-0:/run/user/${UID:-1000}/pipewire-0
       # EBU DMF / MXL shared-memory domains (shared with the CBC test set)
       - /dev/shm/mxl:/dev/shm/mxl
-      # Avahi (Dante / RAVENNA / NMOS mDNS discovery) via the system D-Bus
-      - /run/dbus/system_bus_socket:/run/dbus/system_bus_socket
     devices:
       - /dev/snd:/dev/snd
-    # Docker's default AppArmor profile blocks D-Bus, which Avahi needs
-    # ("Failed to create client object: Access denied").
-    security_opt:
-      - apparmor:unconfined
+    # No system D-Bus and Docker's default AppArmor profile (security audit L12): the bus reaches every service of the
+    # host. mDNS discovery (Dante / RAVENNA / NMOS names) is opt-in: docker-compose.avahi.yml.

@@ -88,6 +88,6 @@ instead; the build packages are then on the list, and cannot be left out.
 | Report a problem | send the file from http://127.0.0.1:8467/api/diagnostics/bundle |
 | Remove | `bash uninstall.sh` (it asks for your password one time, for the firewall rules, the browser policy and the udev rule; without it, it names each one that stays and the command that removes it) |
 
-Also here: `run.sh` (build and run from a checkout) and `Dockerfile` / `docker-compose.yml` (the container).
+Also here: `run.sh` (build and run from a checkout) and `Dockerfile` / `docker-compose.yml` (the container; `docker-compose.avahi.yml` with `apparmor/wbs-tap-avahi` adds mDNS discovery).
 
 **Setup manual with pictures:** `manual/linux.html` in the download ([docs/manual/linux.html](../docs/manual/linux.html) here).

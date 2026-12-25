@@ -12,7 +12,7 @@ runs as UID 1000 by default).
 ## Quick start
 
 ```bash
-git clone https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap && cd Ward-Beck-Audio-Tap
+git clone https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap && cd Ward-Beck-Audio-Tap/linux
 export UID GID=$(id -g)           # run as the desktop user who owns the audio server
 mkdir -p /dev/shm/mxl             # create it yourself, or Docker creates it owned by root
 docker compose pull
@@ -41,12 +41,11 @@ Without compose, the same settings in one command:
 
 ```bash
 docker run -d --name wbs-tap --network host --user "$(id -u):$(id -g)" --group-add audio \
-  --security-opt apparmor=unconfined --device /dev/snd \
+  --device /dev/snd \
   -e XDG_RUNTIME_DIR=/run/user/$(id -u) -e PULSE_SERVER=unix:/run/user/$(id -u)/pulse/native \
-  -e DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket \
   -v /run/user/$(id -u)/pulse:/run/user/$(id -u)/pulse \
   -v /run/user/$(id -u)/pipewire-0:/run/user/$(id -u)/pipewire-0 \
-  -v /dev/shm/mxl:/dev/shm/mxl -v /run/dbus/system_bus_socket:/run/dbus/system_bus_socket \
+  -v /dev/shm/mxl:/dev/shm/mxl \
   ghcr.io/wardbecksystems/ward-beck-audio-tap:latest
 ```
 
@@ -60,9 +59,34 @@ docker run -d --name wbs-tap --network host --user "$(id -u):$(id -g)" --group-a
 | `/run/user/$UID/pulse` → same path | The PulseAudio socket (`pulse/native`), used by `pactl`, `parec` and `pacat`. These create the buses, loopbacks and meters. |
 | `/run/user/$UID/pipewire-0` → same path | The native PipeWire socket, used by `pw-dump`, `pw-metadata` and `wpctl` for the pipeline view. |
 | `/dev/shm/mxl` → same path | The EBU DMF / MXL shared-memory ring buffers, shared with the CBC/Radio-Canada MXL containers (`docker-compose.mxl-demo.yml`). |
-| `/run/dbus/system_bus_socket` | Lets `avahi-browse` reach the host's avahi-daemon, for Dante, RAVENNA and NMOS mDNS discovery. |
 | `devices: /dev/snd` | Lets `amixer` and `aplay` see the ALSA cards for the hardware layer of the pipeline view. |
-| `security_opt: apparmor:unconfined` | Docker's default AppArmor profile blocks D-Bus, so Avahi fails without it. |
+
+The container gets **no system D-Bus** and keeps Docker's default AppArmor profile: the bus reaches every service of
+the host (systemd, NetworkManager, logind ...), and the Tap needs none of them.
+
+### mDNS discovery (opt-in)
+
+Dante, RAVENNA and NMOS device names come from the host's Avahi over the system D-Bus. SAP, SIP, PTP, audio and MXL
+do not need it. To turn it on, load the AppArmor profile [`linux/apparmor/wbs-tap-avahi`](../../linux/apparmor/wbs-tap-avahi)
+(Docker's default profile, plus: on the system bus, Avahi and nothing else) and add the second compose file, from the
+top of the checkout:
+
+```bash
+sudo install -m 644 linux/apparmor/wbs-tap-avahi /etc/apparmor.d/wbs-tap-avahi   # loaded again at each boot
+sudo apparmor_parser --replace /etc/apparmor.d/wbs-tap-avahi                     # load it now
+docker compose -f linux/docker-compose.yml -f linux/docker-compose.avahi.yml up -d
+```
+
+With `docker run`, add:
+
+```bash
+  --security-opt apparmor=wbs-tap-avahi \
+  -e DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket \
+  -v /run/dbus/system_bus_socket:/run/dbus/system_bus_socket \
+```
+
+Do not use `apparmor=unconfined` for this: it gives the container every service on the bus that your user can reach.
+A host without AppArmor (Fedora, Arch) does not limit the bus, so mount it there only if you accept that.
 
 ### Environment variables
 
@@ -73,7 +97,7 @@ The ones a container needs. Every `WBS_*` variable is in [DEPLOYMENT.md](../DEPL
 | `XDG_RUNTIME_DIR` | `/run/user/1000` | Where the Pulse and PipeWire clients look for their sockets. |
 | `PULSE_SERVER` | unset | Explicit Pulse socket, `unix:/run/user/$UID/pulse/native`. |
 | `PIPEWIRE_RUNTIME_DIR` | unset | Directory that holds the PipeWire socket `pipewire-0`. |
-| `DBUS_SYSTEM_BUS_ADDRESS` | unset | System bus, needed by Avahi. |
+| `DBUS_SYSTEM_BUS_ADDRESS` | unset | System bus, for [mDNS discovery](#mdns-discovery-opt-in) only. |
 | `WBS_PROFILE` | `full` | The install profile: `listen`, `local`, `full` or `lab` (lab also needs the Docker socket). |
 | `WBS_TEST_MODE` | off | `1` lets the test transmitters (tones, Bit Spitter, batch, arpeggio, DA outputs, wrapped streams) on the wire. |
 | `WBS_SITE` | `/opt/wbs-tap/site` in `:site`, else unset | The XTM that the port serves. |
@@ -103,10 +127,9 @@ The ones a container needs. Every `WBS_*` variable is in [DEPLOYMENT.md](../DEPL
   podman run -d --name wbs-tap --network host --userns keep-id --group-add keep-groups \
     --device /dev/snd --security-opt label=disable \
     -e XDG_RUNTIME_DIR=/run/user/$(id -u) -e PULSE_SERVER=unix:/run/user/$(id -u)/pulse/native \
-    -e DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket \
     -v /run/user/$(id -u)/pulse:/run/user/$(id -u)/pulse \
     -v /run/user/$(id -u)/pipewire-0:/run/user/$(id -u)/pipewire-0 \
-    -v /dev/shm/mxl:/dev/shm/mxl -v /run/dbus/system_bus_socket:/run/dbus/system_bus_socket \
+    -v /dev/shm/mxl:/dev/shm/mxl \
     ghcr.io/wardbecksystems/ward-beck-audio-tap:latest
   ```
 
@@ -114,13 +137,14 @@ The ones a container needs. Every `WBS_*` variable is in [DEPLOYMENT.md](../DEPL
   as Fedora and RHEL. `podman compose` reads the same `docker-compose.yml`; add
   `userns_mode: keep-id` to it. Rootless containers cannot bind ports below 1024, so
   `AOIP_PTP_MODE=sockets` (UDP 319/320) also needs
-  `sysctl net.ipv4.ip_unprivileged_port_start=319`.
+  `sysctl net.ipv4.ip_unprivileged_port_start=319`. Rootless Podman applies no AppArmor profile, so the command
+  mounts no system D-Bus (no mDNS device names).
 
 ## Troubleshooting
 
 | Symptom | Fix |
 |---|---|
-| `avahi-browse: Failed to create client object: Access denied`, or no NMOS/Dante devices | AppArmor is blocking D-Bus. Keep `apparmor:unconfined`. Also check that the host runs avahi-daemon: `systemctl status avahi-daemon`. |
+| No NMOS / Dante device names, or `avahi-browse: Failed to create client object` | Discovery is [opt-in](#mdns-discovery-opt-in). `Daemon not running`: the bus is not mounted, or the host has no avahi-daemon (`systemctl status avahi-daemon`). `Access denied`: the container does not run under `wbs-tap-avahi`. `docker compose up` failing on the profile: load it first. |
 | `pactl: Connection refused` / `Access denied`, no WBS buses appear | The UID does not match. `export UID GID=$(id -g)` before `docker compose up`, and compare `docker exec wbs-tap id` with `stat -c %u /run/user/$UID/pulse/native`. |
 | `/run/user/$UID/pulse` is an empty directory owned by root | The host runs PipeWire without its Pulse shim, so Docker created the missing mount source. Install and enable it: `sudo apt install pipewire-pulse` (or the distro's equivalent), then `systemctl --user enable --now pipewire-pulse.socket`. Remove the empty directory and recreate the container. |
 | `/dev/shm/mxl` is owned by root, or MXL rings fail to open | Docker created the directory. Run `sudo chown $UID:$GID /dev/shm/mxl`, or create it before the first start. It does not survive a reboot, so recreate it at login. |
