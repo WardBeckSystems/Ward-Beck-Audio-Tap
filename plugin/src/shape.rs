@@ -99,7 +99,7 @@ impl Domain {
             Monitoring => "MONITORING",
             Intercom => "INTERCOM",
             Turrets => "TURRETS",
-            Panels => "PANELS",
+            Panels => "KEY PANELS",
             Timing => "TIMING",
             Clocks => "CLOCKS",
             Synchronization => "SYNCHRONIZATION",
