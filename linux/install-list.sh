@@ -43,8 +43,9 @@ list_read() {
 # Why: the width is that of the terminal the list is shown on. A log or a pipe has none: one line each there, unless
 # COLUMNS says otherwise. It is asked of /dev/tty, because the standard input may be a pipe or a here-string.
 list_width() {
-  local rows="" width=0
-  if [ -t 1 ]; then read -r rows width <<<"$({ stty size </dev/tty; } 2>/dev/null || true)"; fi
+  local size="" width
+  if [ -t 1 ]; then size=$({ stty size </dev/tty; } 2>/dev/null || true); fi   # "rows columns"
+  width=${size##* }
   [ "${width:-0}" -gt 0 ] 2>/dev/null || width=${COLUMNS:-100000}
   LIST_WIDTH=$width
 }
