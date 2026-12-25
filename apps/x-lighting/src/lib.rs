@@ -1,10 +1,12 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! LIGHTING: the studio rig by scene and cue (the MXL (Media eXchange Layer) VIDEO set, XTM.WBSps.ca issue 206), sent as sACN (ANSI (American National Standards Institute) E1.31).
+//! LIGHTING: the studio rig by scene and cue (the MXL (Media eXchange Layer) VIDEO set, XTM.WBSps.ca issue 206), sent as sACN (ANSI (American National Standards Institute) E1.31)
+//! or as Art-Net (artnet.rs).
 //!
 //! Why: XTM (Ward-Beck XTM console) issue 206: "The studio rig, by scene and cue". Two modules on the XTM's LIGHTING bucket drive this plugin:
 //! - X780 LIGHT SCENES: the SCENE ring (the armed cue), CUE GO / BACK, the master fader.
 //! - X781 LIGHT CHANNELS: KEY, FILL, BACK, SET faders for each floor.
-//! - X782 sACN OUT: SACN (Streaming Architecture for Control Networks) on, universe, priority (the output of both).
+//! - X782 sACN OUT: output on, protocol (sACN, SACN (Streaming Architecture for Control Networks), or Art-Net), universe,
+//!   priority (sACN only), and the destination (the output of both).
 //!
 //! The patch (one universe for each floor):
 //! - floor n (0, 1 …) is universe `universe + n`;
@@ -17,13 +19,14 @@
 //! OFF until someone turns it on; then 44 hertz with keep-alive (wbs-sacn).
 //!
 //! API (Application Programming Interface):
-//! - GET  /api/lighting  `{enabled, universe, address, footprint, priority, destination, name, cid, running, sent, error,
+//! - GET  /api/lighting  `{enabled, protocol, universe, address, footprint, priority, destination, name, cid, running, sent, error,
 //!   patch: [{floor, universe, channels: [{name, address}]}], floors, scenes, live, armed, armed_name, live_name,
 //!   fade_s, master, fading}`
-//! - POST /api/lighting  settings `{enabled?, universe?, address?, footprint?, priority?, destination?, name?, fade_s?,
+//! - POST /api/lighting  settings `{enabled?, protocol?, universe?, address?, footprint?, priority?, destination?, name?, fade_s?,
 //!   master?, floors?: [names]} | {floor, channel, level} | {floor, channel, cct} | {floor, channel, fixture, level} | {floor, channel, fixture?, bump} | {go: true} | {back: true} | {armed: i |
 //!   name} | {goto: i | name} | {store: i, scene_name?, floor?}`
 
+pub mod artnet;
 mod desk;
 mod plugin;
 
@@ -38,10 +41,20 @@ use std::time::{Duration, Instant};
 /// The slots of one channel.
 pub const FOOTPRINTS: [&str; 2] = ["DIM", "DIM+CCT"];
 
+/// The protocols of the output.
+pub const PROTOCOLS: [&str; 2] = ["SACN", "ART-NET"];
+
+/// Gives the node that Art-Net sends to: the destination, when it is one IPv4 address.
+fn art_net_node(destination: &str) -> Result<std::net::Ipv4Addr, String> {
+    destination.parse().map_err(|_| "ART-NET: set the node's IPv4 address as the DESTINATION".to_string())
+}
+
 /// The output settings.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Out {
     pub enabled: bool,
+    /// Art-Net in place of sACN
+    pub art_net: bool,
     pub universe: u16,
     pub address: usize,
     /// 1 (DIM) or 2 (DIM+CCT)
@@ -54,7 +67,7 @@ pub struct Out {
 
 impl Default for Out {
     fn default() -> Self {
-        Out { enabled: false, universe: 101, address: 1, footprint: 2, priority: wbs_sacn::PRIORITY_DEFAULT, destination: String::new(), name: "WBS LIGHTING".into(), cid: String::new() }
+        Out { enabled: false, art_net: false, universe: 101, address: 1, footprint: 2, priority: wbs_sacn::PRIORITY_DEFAULT, destination: String::new(), name: "WBS LIGHTING".into(), cid: String::new() }
     }
 }
 
@@ -81,7 +94,7 @@ static SENT: AtomicU64 = AtomicU64::new(0);
 /// The packets a second over the last second.
 static RATE: AtomicU64 = AtomicU64::new(0);
 /// What it does, in one line: the catalogue (/api/plugins), the start-up check and GET say it.
-pub const DOES: &str = "LIGHTING: the studio rig by scene and cue (KEY, FILL, BACK, SET a floor), sent as ANSI E1.31 sACN (UDP 5568)";
+pub const DOES: &str = "LIGHTING: the studio rig by scene and cue (KEY, FILL, BACK, SET a floor), sent as ANSI E1.31 sACN (UDP 5568) or Art-Net (UDP 6454)";
 static RUNNING: AtomicBool = AtomicBool::new(false);
 static STARTED: AtomicBool = AtomicBool::new(false);
 fn last_error() -> MutexGuard<'static, String> {
@@ -114,7 +127,7 @@ pub fn get() -> Value {
     let patch = patch_json(&state_guard.desk, &output);
     if let Some(map) = answer.as_object_mut() {
         for (key, value) in [
-            ("enabled", json!(output.enabled)), ("universe", json!(output.universe)), ("address", json!(output.address)),
+            ("enabled", json!(output.enabled)), ("protocol", json!(PROTOCOLS[usize::from(output.art_net)])), ("protocols", json!(PROTOCOLS)), ("universe", json!(output.universe)), ("address", json!(output.address)),
             ("footprint", json!(FOOTPRINTS[output.footprint - 1])), ("priority", json!(output.priority)), ("dest", json!(output.destination)),
             ("name", json!(output.name)), ("cid", json!(output.cid)), ("running", json!(RUNNING.load(Ordering::Relaxed))),
             ("sent", json!(SENT.load(Ordering::Relaxed))), ("packets_per_s", json!(RATE.load(Ordering::Relaxed))), ("does", json!(DOES)), ("refused", json!(wbs_common::profile::refuse_transmit())), ("error", json!(*last_error())), ("patch", patch),
@@ -150,6 +163,10 @@ pub fn post(fields: &Map<String, Value>) -> Result<Value, String> {
         };
         if let Some(value) = fields.get("enabled") {
             output.enabled = value.as_bool().ok_or("enabled: true or false")?;
+        }
+        if let Some(value) = fields.get("protocol") {
+            let protocol_index = value.as_str().and_then(|text| PROTOCOLS.iter().position(|protocol| protocol.eq_ignore_ascii_case(text))).ok_or("protocol: SACN or ART-NET")?;
+            output.art_net = protocol_index == 1;
         }
         if let Some(number) = number_of("universe", 1.0, wbs_sacn::UNIVERSE_MAXIMUM as f64)? {
             output.universe = number as u16;
@@ -271,6 +288,7 @@ fn load() -> State {
     let output = &saved["out"];
     let mut out = Out {
         enabled: output["enabled"].as_bool().unwrap_or(false),
+        art_net: output["protocol"].as_str() == Some(PROTOCOLS[1]),
         universe: output["universe"].as_u64().filter(|universe| wbs_sacn::valid_universe(*universe as u16) && *universe <= 63999).unwrap_or(101) as u16,
         address: output["address"].as_u64().unwrap_or(1).clamp(1, 512) as usize,
         footprint: output["footprint"].as_u64().unwrap_or(2).clamp(1, 2) as usize,
@@ -294,7 +312,7 @@ fn load() -> State {
 fn save(state: &mut State, time: f64) {
     let mut value = state.desk.json(time);
     let output = &state.out;
-    value["out"] = json!({"enabled": output.enabled, "universe": output.universe, "address": output.address, "footprint": output.footprint, "priority": output.priority, "dest": output.destination, "name": output.name, "cid": output.cid});
+    value["out"] = json!({"enabled": output.enabled, "protocol": PROTOCOLS[usize::from(output.art_net)], "universe": output.universe, "address": output.address, "footprint": output.footprint, "priority": output.priority, "dest": output.destination, "name": output.name, "cid": output.cid});
     let _ = std::fs::write(path(), value.to_string());
 }
 
@@ -336,6 +354,9 @@ pub fn start() {
     }
     wbs_plugin::spawn_named("lighting-sacn", || {
         let mut sender: Option<wbs_sacn::Sender> = None;
+        let mut art_net_sender: Option<artnet::Sender> = None;
+        // the packets of the senders that are gone
+        let mut sent_before = 0u64;
         let mut previous_universes: Vec<u16> = Vec::new();
         let (mut rate_at, mut rate_from) = (Instant::now(), 0u64);
         loop {
@@ -352,53 +373,94 @@ pub fn start() {
                 (_, false) => last_error().clear(),
                 _ => {}
             }
-            if !output.enabled || refused.is_some() {
+            let off = !output.enabled || refused.is_some();
+            if off || output.art_net {
                 if let Some(mut number) = sender.take() {
                     number.terminate_all();
+                    sent_before += number.sent;
+                    previous_universes.clear();
                     wbs_log::info("lighting", "SACN off: the streams are terminated");
                 }
+            }
+            if off || !output.art_net {
+                sent_before += art_net_sender.take().map_or(0, |number| number.sent);
+            }
+            if off {
                 RUNNING.store(false, Ordering::Relaxed);
                 RATE.store(0, Ordering::Relaxed);
                 previous_universes.clear();
                 std::thread::sleep(Duration::from_millis(250));
                 continue;
             }
-            let destination = wbs_sacn::Destination::parse(&output.destination).unwrap_or(wbs_sacn::Destination::Multicast);
-            if sender.is_none() {
-                let cid = wbs_sacn::Cid::parse(&output.cid).unwrap_or_else(wbs_sacn::Cid::random);
-                match wbs_sacn::Sender::new(cid, &output.name, destination) {
-                    Ok(number) => sender = Some(number),
-                    Err(error) => {
-                        *last_error() = format!("socket: {error}");
-                        std::thread::sleep(Duration::from_secs(1));
-                        continue;
-                    }
-                }
-            }
-            let sender_now = sender.as_mut().expect("made");
-            sender_now.set_destination(destination);
-            sender_now.set_priority(output.priority);
-            sender_now.set_name(&output.name);
-            let universes: Vec<u16> = frames.iter().map(|(universe, _)| *universe).collect();
-            for universe in previous_universes.iter().filter(|universe_value| !universes.contains(universe_value)) {
-                let _ = sender_now.terminate(*universe);
-            }
-            previous_universes = universes;
             let now = Instant::now();
             let mut error_text = String::new();
-            for (universe, frame) in &frames {
-                if let Err(error) = sender_now.offer(*universe, frame, now) {
-                    error_text = format!("universe {universe}: {error}");
+            let sent_now = if output.art_net {
+                let node = match art_net_node(&output.destination) {
+                    Ok(node) => node,
+                    Err(error) => {
+                        *last_error() = error;
+                        RUNNING.store(false, Ordering::Relaxed);
+                        RATE.store(0, Ordering::Relaxed);
+                        std::thread::sleep(Duration::from_millis(250));
+                        continue;
+                    }
+                };
+                if art_net_sender.is_none() {
+                    match artnet::Sender::new(node) {
+                        Ok(number) => art_net_sender = Some(number),
+                        Err(error) => {
+                            *last_error() = format!("socket: {error}");
+                            std::thread::sleep(Duration::from_secs(1));
+                            continue;
+                        }
+                    }
                 }
-            }
-            if let Err(error) = sender_now.announce(now) {
-                error_text = format!("universe discovery: {error}");
-            }
-            SENT.store(sender_now.sent, Ordering::Relaxed);
+                let sender_now = art_net_sender.as_mut().expect("made");
+                sender_now.set_node(node);
+                for (universe, frame) in &frames {
+                    if let Err(error) = sender_now.offer(*universe, frame, now) {
+                        error_text = format!("universe {universe}: {error}");
+                    }
+                }
+                sender_now.sent
+            } else {
+                let destination = wbs_sacn::Destination::parse(&output.destination).unwrap_or(wbs_sacn::Destination::Multicast);
+                if sender.is_none() {
+                    let cid = wbs_sacn::Cid::parse(&output.cid).unwrap_or_else(wbs_sacn::Cid::random);
+                    match wbs_sacn::Sender::new(cid, &output.name, destination) {
+                        Ok(number) => sender = Some(number),
+                        Err(error) => {
+                            *last_error() = format!("socket: {error}");
+                            std::thread::sleep(Duration::from_secs(1));
+                            continue;
+                        }
+                    }
+                }
+                let sender_now = sender.as_mut().expect("made");
+                sender_now.set_destination(destination);
+                sender_now.set_priority(output.priority);
+                sender_now.set_name(&output.name);
+                let universes: Vec<u16> = frames.iter().map(|(universe, _)| *universe).collect();
+                for universe in previous_universes.iter().filter(|universe_value| !universes.contains(universe_value)) {
+                    let _ = sender_now.terminate(*universe);
+                }
+                previous_universes = universes;
+                for (universe, frame) in &frames {
+                    if let Err(error) = sender_now.offer(*universe, frame, now) {
+                        error_text = format!("universe {universe}: {error}");
+                    }
+                }
+                if let Err(error) = sender_now.announce(now) {
+                    error_text = format!("universe discovery: {error}");
+                }
+                sender_now.sent
+            };
+            let sent = sent_before + sent_now;
+            SENT.store(sent, Ordering::Relaxed);
             if now.duration_since(rate_at) >= Duration::from_secs(1) {
                 let seconds = now.duration_since(rate_at).as_secs_f64();
-                RATE.store((sender_now.sent.saturating_sub(rate_from) as f64 / seconds).round() as u64, Ordering::Relaxed);
-                (rate_at, rate_from) = (now, sender_now.sent);
+                RATE.store((sent.saturating_sub(rate_from) as f64 / seconds).round() as u64, Ordering::Relaxed);
+                (rate_at, rate_from) = (now, sent);
             }
             RUNNING.store(true, Ordering::Relaxed);
             *last_error() = error_text;
@@ -412,8 +474,8 @@ pub fn devices() -> Vec<wbs_plugin::Device> {
     let scene = state();
     vec![wbs_plugin::Device {
         id: "lighting".into(),
-        label: "LIGHTING · sACN".into(),
-        kind: "sacn-source".into(),
+        label: if scene.out.art_net { "LIGHTING · Art-Net" } else { "LIGHTING · sACN" }.into(),
+        kind: if scene.out.art_net { "artnet-source" } else { "sacn-source" }.into(),
         on: scene.out.enabled && RUNNING.load(Ordering::Relaxed),
         endpoints: vec!["/api/lighting".into()],
         extra: json!({"does": DOES, "enabled": scene.out.enabled, "packets_per_s": RATE.load(Ordering::Relaxed), "universes": (0..scene.desk.floors.len()).map(|name| scene.out.universe as usize + name).collect::<Vec<_>>(), "floors": scene.desk.floors.iter().map(|floor| floor.name.clone()).collect::<Vec<_>>()}),
@@ -485,6 +547,15 @@ mod tests {
         assert_eq!(first(&mut desk, 20.1), [255, 255, 255, 255]);
         desk.bump(0, 1, None, false, 20.2).unwrap();
         assert_eq!(first(&mut desk, 20.3), [115, 115, 115, 115]);
+    }
+
+    /// The protocol is SACN unless ART-NET is chosen; another word changes nothing; Art-Net needs one IPv4 address.
+    #[test]
+    fn protocol_and_node() {
+        assert!(post(json!({"protocol": "KNX"}).as_object().unwrap()).is_err());
+        assert_eq!(post(json!({"protocol": "art-net"}).as_object().unwrap()).unwrap()["protocol"], "ART-NET");
+        assert_eq!(post(json!({"protocol": "SACN"}).as_object().unwrap()).unwrap()["protocol"], "SACN");
+        assert!(art_net_node("").is_err() && art_net_node("127.0.0.1").is_ok());
     }
 
     /// The whole path on the wire: the floors' universes arrive at a receiver on 127.0.0.1 (never the multicast group).

@@ -104,7 +104,8 @@ the rig. `level` (0 … 100 %, default 100) scales every lamp.
   (cut, 1, 2, 3, 5, 10 s), the LIVE screen, the MASTER fader.
 - **X781 LIGHT CHANNELS:** one per floor (STUDIO A, STUDIO B; up to 8): KEY, FILL, BACK, SET faders. A fader moved
   during a fade stops that channel's fade (the hand wins).
-- **X782 sACN OUT:** the lighting's own SACN DMX OUTPUT key, UNIVERSE, SLOTS, PRIORITY.
+- **X782 sACN OUT:** the lighting's own DMX OUTPUT key, PROTOCOL (`SACN`, the default, or `ART-NET`), UNIVERSE, SLOTS,
+  PRIORITY (sACN only) and the NODE screen (the destination; click it to type an address).
 
 The patch: **one universe a floor** (floor n = `universe + n`, default from 101). Channel k (KEY 0, FILL 1, BACK 2,
 SET 3) is at `address + k × slots`: `DIM` 1 slot (intensity), `DIM+CCT` 2 slots (intensity, then colour temperature
@@ -128,6 +129,17 @@ SET 3) is at `address + k × slots`: `DIM` 1 slot (intensity), `DIM+CCT` 2 slots
 The load: STD × RGB is about one universe for four mono channels; 64 universes at 44 Hz is about 1.8 MB/s, only while
 the meters move (unchanged universes drop to the keep-alive).
 
+### Art-Net (the LIGHTING bucket only)
+
+| | |
+|---|---|
+| Packet | ArtDmx (Art-Net 4, protocol version 14), 512 slots |
+| Port | **UDP 6454**, out only |
+| Destination | unicast only: `dest` = the node's IPv4 address; without one nothing is sent and `error` says so |
+| Port-Address | the universe number itself (universe 101 is Net 0, Sub-Net 6, Universe 5); none above 32767 |
+| Rate | at most 44 packets a second for each universe; an unchanged one each 800 ms |
+| Not sent | `ArtPoll` discovery, `ArtSync`; Art-Net has no priority and no stream termination |
+
 ## 4. Controls
 
 ### HTTP
@@ -138,7 +150,7 @@ the meters move (unchanged universes drop to the keep-alive).
 | `GET /api/meter-sacn/flows` | every born audio flow (`flow`, `label`, `channels`): what `meters` can name |
 | `POST /api/meter-sacn` | any of `enabled, universe, address, mode, scale, law, colours, unlit, level, priority, dest, meters, max_universes, name`; checked whole (a bad field changes nothing), then saved to `meter-sacn.json` |
 | `GET /api/lighting` | the desk (floors, channels, scenes, live, armed, fade, master), the output settings, `patch`, `packets_per_s` |
-| `POST /api/lighting` | settings `{enabled, universe, address, footprint, priority, dest, name, fade_s, master, floors}`, a fader `{floor, ch, level}` / `{floor, ch, cct}`, `{go: true}`, `{back: true}`, `{armed}`, `{goto}`, `{store, scene_name?, floor?}`; saved to `lighting.json` |
+| `POST /api/lighting` | settings `{enabled, protocol, universe, address, footprint, priority, dest, name, fade_s, master, floors}`, a fader `{floor, ch, level}` / `{floor, ch, cct}`, `{go: true}`, `{back: true}`, `{armed}`, `{goto}`, `{store, scene_name?, floor?}`; saved to `lighting.json` |
 | `GET /api/plugins` | each plugin's device: `meter-sacn` / `lighting`, kind `sacn-source`, `on`, `reads` (the metered flows), `extra.does`, `extra.universes`, `extra.packets_per_s` |
 
 ### Parameters (IS-12 properties, IS-07 tallies, LOGIC, the API card: `/api/params`)
@@ -154,6 +166,7 @@ the meters move (unchanged universes drop to the keep-alive).
 | `meter-sacn/dest` | text | "" = multicast, else one IP |
 | `meter-sacn/scale`, `/law`, `/colours`, `/level` | | as above |
 | `lighting/enabled`, `/universe`, `/priority`, `/dest` | | the lighting output |
+| `lighting/protocol` | SACN / ART-NET | the lighting's protocol |
 | `lighting/armed` (enum), `lighting/go`, `lighting/back` (actions), `lighting/fade`, `lighting/master` | | X780 |
 | `lighting/floor/<n>/key`, `/fill`, `/back`, `/set` | 0 … 1 | X781 |
 
@@ -170,4 +183,5 @@ the meters move (unchanged universes drop to the keep-alive).
 `cargo test -p wbs-sacn -p wbs-x-meter-sacn -p wbs-x-lighting`: the packet byte for byte against E1.31 Table 4-1
 (lengths 0x726e / 0x7258 / 0x720b for a full universe), the rate limit, repeats, keep-alive and termination on a
 receiver at 127.0.0.1 on a random port (never the multicast group), the patch tables above, the POD-22 movement, the
-mirror of the face's tables, and a meter and a floor end to end over UDP.
+mirror of the face's tables, and a meter and a floor end to end over UDP; the ArtDmx packet byte for byte, its keep-alive
+and sequence.

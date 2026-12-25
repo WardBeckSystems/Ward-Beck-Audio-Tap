@@ -36,7 +36,7 @@ pub fn plug() {
     wbs_plugin::params::declare(params());
 }
 
-/// The parameters: SACN (Streaming Architecture for Control Networks) on, universe, priority, destination; the armed scene, GO, BACK, fade, master; and the four
+/// The parameters: SACN (Streaming Architecture for Control Networks) on, protocol, universe, priority, destination; the armed scene, GO, BACK, fade, master; and the four
 /// faders of each floor (the floors of the saved desk at the start).
 pub fn params() -> Vec<wbs_plugin::params::Param> {
     use wbs_plugin::params::Param;
@@ -46,6 +46,7 @@ pub fn params() -> Vec<wbs_plugin::params::Param> {
     let st = crate::get();
     let scenes: Vec<String> = st["scenes"].as_array().into_iter().flatten().filter_map(|scene| scene["name"].as_str().map(String::from)).collect();
     let scene_references: Vec<&str> = scenes.iter().map(|name| name.as_str()).collect();
+    let protocols: Vec<&str> = crate::PROTOCOLS.to_vec();
     let mut parameters = vec![
         Param::boolean(MODULE, "lighting/enabled", "LIGHTING SACN · ON").read(API, "/enabled").write(API, write_body("enabled")),
         Param::number(MODULE, "lighting/universe", "LIGHTING SACN · UNIVERSE", 1.0, wbs_sacn::UNIVERSE_MAXIMUM as f64, "", 1.0).read(API, "/universe").write(API, write_body("universe")),
@@ -67,17 +68,19 @@ pub fn params() -> Vec<wbs_plugin::params::Param> {
             );
         }
     }
+    // after the floors, so that the object ids of the parameters before it stay as they were
+    parameters.push(Param::options(MODULE, "lighting/protocol", "sACN OUT · PROTOCOL", &protocols).read(API, "/protocol").write(API, write_body("protocol")));
     parameters
 }
 
 #[cfg(test)]
 mod tests {
-    /// Each parameter with a read finds a value; every write is JSON (JavaScript Object Notation) once $v is filled; 9 + 2 floors × 4 faders.
+    /// Each parameter with a read finds a value; every write is JSON (JavaScript Object Notation) once $v is filled; 10 + 2 floors × 4 faders.
     #[test]
     fn every_parameter_reads_and_writes() {
         let st = crate::get();
         let parameters = super::params();
-        assert_eq!(parameters.len(), 9 + 8);
+        assert_eq!(parameters.len(), 10 + 8);
         for parameter in parameters {
             if let Some((_, ptr)) = parameter.get.as_ref() {
                 assert!(st.pointer(ptr).is_some(), "{} reads nothing at {ptr}", parameter.path);
