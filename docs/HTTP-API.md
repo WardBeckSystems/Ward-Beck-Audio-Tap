@@ -1,0 +1,136 @@
+<!-- Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca). -->
+# HTTP API of the Audio Tap
+
+The Tap answers on `http://127.0.0.1:8467`. API means Application Programming Interface. HTTP means HyperText
+Transfer Protocol. JSON means JavaScript Object Notation.
+
+`GET` reads. `POST` changes. To get the full list of routes of your build, send `GET /api/plugins`. Each route there
+shows if it takes `GET`, `POST`, or both. A build or an install choice can leave out a route (404).
+
+## Access rules
+
+- The Tap listens on 127.0.0.1. `WBS_BIND` changes the address.
+- A request with an `Origin` must come from a Ward-Beck page or from this computer. Other origins get 403.
+  `WBS_ALLOW_ORIGINS` adds origins. `WBS_ALLOW_HOSTS` adds host names.
+- A request with no `Origin` (a script or a program) is permitted.
+- These `POST` routes work only from this computer: `/api/profile`, `/api/site/update`, `/api/processes/upgrade`,
+  `/api/modules`, `/api/companions`.
+- Send the header `X-WBS-Client` to give your name to the change log.
+- 409 `{"refused": …}`: the install profile does not permit the action.
+- 503: the worker queue or the stream limit is full.
+
+```sh
+curl -s http://127.0.0.1:8467/api/plugins
+curl -s -X POST http://127.0.0.1:8467/api/params -d '{"path":"faders/3/level","value":-12}'
+```
+
+## New routes (newest first)
+
+### COMPANIONS `/api/companions`
+
+`GET` gives `{"importer": true}`. `POST` takes `{"do": …}`. It needs Node on the computer.
+
+| Body | Result |
+|---|---|
+| `{"do": "status"}` | The state. |
+| `{"do": "capture"}` | Copies the Companion plugin library to this computer, with its credits. |
+| `{"do": "import", "module": "<name>"}` | Imports one plugin. |
+| `{"do": "start" \| "stop" \| "remove", "module": "<name>"}` | Starts, stops or removes it. |
+| `{"do": "configure", "module": "<name>", "settings": {…}}` | Sets its settings. Start it first. |
+| `{"do": "action", "module": "<name>", "action": "<id>", "options": {…}}` | Does one action. |
+
+Each reply has `number`, `error`, `imported`, `library` and `instances`. Passwords do not come back. The Tap does not
+log these requests. A request can take 120 s. This route downloads and runs plugin code.
+
+Files: `WBS_COMPANIONS_DIR` (default `~/.local/share/ward-beck-audio-tap/companions`). `WBS_NODE` picks the Node
+program.
+
+### VLC REMOTE `/api/vlc`
+
+In VLC, set the **Web** interface on and set the Lua HTTP password. `GET` gives `{"relay": true}`.
+
+`POST {"host", "port", "password", "command", "value", "id", "playlist"}`
+
+- Default host: `127.0.0.1`. Default port: 8080.
+- Commands: `pl_play`, `pl_pause`, `pl_forceresume`, `pl_stop`, `pl_next`, `pl_previous`, `pl_random`, `pl_loop`,
+  `pl_repeat`, `fullscreen`, `volume` (number), `seek` (position, for example `35%` or `+10`). No command reads only.
+- Reply: `online`, `error`, `state`, `title`, `time`, `length`, `volume`, `random`, `loop`, `repeat`, `fullscreen`,
+  and `playlist` (max. 500 files) when `playlist` is `true`.
+
+The Tap keeps and logs none of these requests.
+
+### Timecode readers `/api/ltc`
+
+LTC means Linear Timecode. There are six readers: `reader`, `reader2` … `reader6`.
+
+- `GET /api/ltc` gives each reader's status.
+- `POST /api/ltc {"reader": {"source": "<flow identifier>", "channel": 0}}`. An empty `source` stops the reader.
+- `compare` gives the time of reader 2 minus reader 1.
+
+### Install choice `/api/modules`
+
+- `GET` gives `{catalogue, costs, asked, processes, fixed_by_environment}`.
+- `POST {"modules": ["ROUTER", "coms"]}`. `[]` means all modules. Reply: `{asked, restart_needed}`.
+- 409 if `WBS_MODULES` is set. See [INSTALL-PROFILES.md](INSTALL-PROFILES.md).
+
+### M446 OT157 oscillator `/api/mxl/ot157`
+
+`GET` reads. `POST {"on": true, "freq": 1000, "level_db": -18}`. Frequency: 20 Hz to 20000 Hz. Level: -69 dBFS to
+1 dBFS. The flow is `wbs-flow-ot157`. It is silent when off. TEST MODE off refuses `"on": true` (409).
+
+### Console 1 `/api/console1`
+
+`GET` gives the picked ports, `attached`, `selected` and the port lists. `POST {"unit": "strip" | "fader",
+"in": "<port name>", "out": "<port name>"}`. See [MIDI.md](MIDI.md).
+
+### Snapshots and cues `/api/snapshot`
+
+- `GET /api/snapshot` gives parts, snapshots, safes and cues. `?number=n` gives one snapshot with its values.
+- `POST {"action": "store", "number": n, "name"?, "page"?}`
+- `POST {"action": "recall", "number": n, "parts"?, "fade_seconds"?}`
+- `POST {"action": "rename" | "scope" | "delete", "number": n, …}`
+- `POST {"action": "safe", "parts"?, "paths"?}`
+- `POST {"action": "cues", "list": [{"snapshot": n, "fade_seconds": s}]}`
+- `POST {"action": "go" | "back"}` or `{"action": "cue", "cue": n}`
+
+### Lighting `/api/lighting`
+
+`POST {"floor", "ch", "level"}` sets a zone (`ch`: 0 KEY, 1 FILL, 2 BACK, 3 SET). Add `"fixture"` (0 … 23) to set one
+fixture. `{"floor", "ch", "fixture"?, "bump": true}` gives full level while you send it again. See
+[apps/x-lighting](../apps/x-lighting/README.md).
+
+### Tally `/api/tally`
+
+`POST {"mode": "live" | "reh"}`, `{"test": true}`, `{"lamp", "source"?, "camera"?}` or
+`{"dest", "name" | "host" | "port" | "proto" | "version" | "address" | "screen" | "on"}`. The Tap keeps the
+lamp map and the destination names.
+
+### Plug-in check-in `/api/daw`
+
+`POST {"id", "model", "name", "host", "format", "version"}`. `id` and `model` are necessary (else 400). `GET` gives the
+instances of the last 90 s: `{"plugins": […], "keep_seconds": 90}`.
+
+## General routes
+
+| Route | Method | Use |
+|---|---|---|
+| `/api/params` | GET | Parameters. `?since=rev`, `module=`, `path=a,b`, `limit=` (max. 500), `from=`. |
+| `/api/params` | POST | `{"path", "value"}`. An action takes only `path`. |
+| `/api/params/history` | GET | The change log. `?since=rev`, `path=`. It keeps 5 min or 1000 changes. |
+| `/api/params/undo` | POST | `{"rev": n}`, `{"n": 1}` or `{"redo": true}`. Add `"arm": true` for an on-air parameter. |
+| `/api/plugins` | GET | Plugins, routes, devices. `?plugin=name`. |
+| `/api/status` | GET | State and meters. `?fields=a,b` gives only those keys. |
+| `/api/version` | GET | Versions of the Tap and the site. |
+| `/api/processes` | GET | Processes, CPU (Central Processing Unit) and memory. |
+| `/api/processes/upgrade` | POST | Replaces the processes one at a time. |
+| `/api/profile` | GET, POST | Install profile and TEST MODE. |
+| `/api/settings` | GET, POST | All saved settings (`apps/setup`). |
+| `/api/stream/flow?id=` | GET | SSE (Server-Sent Events) stream of the routes that you want. |
+| `/api/stream/want` | POST | `{"id", "want": ["/api/faders"]}`. |
+| `/api/stream/meters` | GET | SSE stream of meters. |
+| `/api/stream/stats` | GET | Bytes each second of each wanted route. |
+| `/api/abandon` | POST | Stops the Tap and restores the sound devices. |
+
+## Application and module routes
+
+See the table in [README.md](../README.md#-source-layout) and the README of each application or module.

@@ -275,6 +275,8 @@ that this table does not name. A variable set in the environment wins over `tap.
 | `WBS_REAL_INTERCOM_TSL` | none | Tests only (`cargo test -p wbs-x-gateways -- --ignored`, against running servers): the address that takes the TSL tally of the intercom bridge. |
 | `WBS_REAL_TALKTOME_URL` | none | Tests only (`cargo test -p wbs-x-gateways -- --ignored`, against running servers): the TalkToMe server. |
 | `WBS_REAL_TALKTOME_KEY` | none | Tests only (`cargo test -p wbs-x-gateways -- --ignored`, against running servers): the API key of that TalkToMe server. |
+| `WBS_COMPANIONS_DIR` | `~/.local/share/ward-beck-audio-tap/companions` | The folder of the imported Companion plugins. |
+| `WBS_NODE` | newest Node of nvm, else `node` | The Node program that runs the Companion plugins. |
 | `WBS_CONSOLE1_FILE` | `console1.json` beside the log | Where the Console 1 settings are kept: the MIDI ports that were picked. |
 | `WBS_TALLY_CAP_CHILD` | none | Tests only: set by the tally store test on its own child process. |
 | `WBS_MXL_SRT_GATEWAY_URL` | none | The SRT (Secure Reliable Transport) gateway of the encode face. |

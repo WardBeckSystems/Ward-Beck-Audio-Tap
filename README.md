@@ -12,6 +12,25 @@ It allows Linux users to route desktop audio, YouTube, Spotify, DAWs, and media 
 
 ---
 
+## New features (newest first)
+
+| Date | Feature | Where |
+|---|---|---|
+| 2026-12-24 | **Domain shapes** LAB TEST BENCH, CAPTIONING, SYNCHRONIZATION and CLOCKS. | [docs/PLUGIN-CONTRACT.md](docs/PLUGIN-CONTRACT.md) |
+| 2026-12-24 | **D4N** (the A566 automatic mixer) writes eight gain pilot tones, `wbs-a566-pilot1` … `8`. | `modules/A566.WBSps.ca` |
+| 2026-12-24 | **LIGHTING**: 24 fixtures in each zone, each with a fader and an address. A bump gives full level while you hold it. | [apps/x-lighting](apps/x-lighting/README.md) |
+| 2026-12-24 | **COMPANIONS**: import and run Bitfocus Companion plugins without Companion. | [HTTP API](docs/HTTP-API.md#companions-apicompanions) |
+| 2026-12-24 | **VLC REMOTE**: control a VLC media player. | [HTTP API](docs/HTTP-API.md#vlc-remote-apivlc) |
+| 2026-12-23 | **Six timecode readers** (LTC, Linear Timecode). | [HTTP API](docs/HTTP-API.md#timecode-readers-apiltc) |
+| 2026-12-23 | **Install choice** while the Tap runs. | [HTTP API](docs/HTTP-API.md#install-choice-apimodules) |
+| 2026-12-23 | **M446 OT157 oscillator** flow, `wbs-flow-ot157`. | [HTTP API](docs/HTTP-API.md#m446-ot157-oscillator-apimxlot157) |
+| 2026-12-23 | **Console 1** surface on MIDI (Musical Instrument Digital Interface) ports that you pick. Not tested on a unit. | [docs/MIDI.md](docs/MIDI.md) |
+| 2026-12-23 | **Snapshots and cues** of the console. | [HTTP API](docs/HTTP-API.md#snapshots-and-cues-apisnapshot) |
+
+**For developers:** [plugin contract](docs/PLUGIN-CONTRACT.md) · [HTTP (HyperText Transfer Protocol) API (Application Programming Interface)](docs/HTTP-API.md) · [MIDI support](docs/MIDI.md).
+
+---
+
 ## ⬇️ Downloads
 
 | Build | Download | Newest build | How to install |
@@ -402,6 +421,8 @@ Bare loopback commands can accidentally link live physical microphones directly 
 
 ## 🌐 HTTP REST API & Telemetry
 
+The full description, with request bodies, is in [docs/HTTP-API.md](docs/HTTP-API.md).
+
 The daemon provides a CORS-enabled HTTP server on port `8467`:
 
 | Endpoint | Method | Description |
@@ -471,6 +492,10 @@ answers with an inert default, so any application can be left out of a build.
 
 | Application | Routes | Offers |
 |---|---|---|
+| `apps/x-companions` | `/api/companions` | COMPANIONS: the importer and wrapper of Bitfocus Companion plugins (needs Node) |
+| `apps/x-vlc` | `/api/vlc` | VLC REMOTE: a relay to the web interface of a VLC media player |
+| `apps/daw` | `/api/daw` | The list of Ward-Beck plug-ins that run in a DAW (Digital Audio Workstation) on this computer |
+| `apps/snapshot` | `/api/snapshot` | Snapshots and cues of the console |
 | `apps/patchbay` | `/api/status`, sources, routes, test tone, Bit Buddy, Reset All, restart | the TAP buses, sources and meters |
 | `apps/mxl` (`wbs-mxl-app`; the ring itself is `utils/mxl`) | `/api/mxl*` (rings, waveform, binary `/pcm`, levels, slice), `/api/bitspitters`, `/api/bitspitter/<1·2·4·8·16>` | the MXL / EBU DMF shared-memory data plane: the **WBS reader and writer** |
 | `apps/mxl-sdk` | `/api/mxlsdk` (`reader` WBS/MXL, `writer`, `flows`), `/api/mxlsdk/compare?flow=` | the **MXL reader and writer**: the official MXL SDK (submodule `MXL-SDK` = github.com/dmf-mxl/mxl, untouched; `linux/build-mxl-sdk.sh` builds libmxl, loaded at run time, `WBS_MXL_SO` overrides). Either reader in play; the MXL writer copies the engine's flows into `domain-wbs-mxl-sdk`; compare reads one flow through both |
@@ -482,7 +507,7 @@ answers with an inert default, so any application can be left out of a build.
 | `apps/hardware` | `/api/hw` | HW 1 / HW 2 and hardware inputs to the sound cards |
 | `modules/Monitor.WBSps.ca/rust/headphones` | `/api/headphones` | headphones on Cue/HP and every hardware output's M475A monitor (soft start, limiter, ceiling) |
 | `apps/inserts` | `/api/inserts` | the module DSPs (M404, M462 / A / B, M464, M466, M467) as inserts in the receivers' path; each control of an insert in a chain is a parameter `inserts/<slot>/<module>/<setting>` |
-| `apps/console1` | none | NOT YET CONNECTED: the MIDI (Musical Instrument Digital Interface) control change map and feedback of the Softube Console 1 and Console 1 Fader (Mark I and II), a library with no port and not checked against a unit (XTM#258) |
+| `apps/console1` | `/api/console1` | The Softube Console 1 and Console 1 Fader on the MIDI ports that you pick. No port is picked at first. Not tested on a unit ([docs/MIDI.md](docs/MIDI.md)) |
 | `apps/racks` | `/api/racks`, `/api/racks/flows` | the FILTERS / COMPRESSOR buckets: each module an MXL reader → DSP → MXL writer |
 | `modules/P160.WBSps.ca/rust` | `/api/pods` | the P160 bucket: POD16 stereo audio faders and the fader side module |
 | `modules/PreMix.WBSps.ca/rust` | `/api/premix` | the PRE-MIXERS bucket: two M457 4 × 2 pre-mixers (SENSITIVITY, MIXER LEVEL, A / B onto two summing buses) and the M457A master (MIX or EXTERNAL, MASTER LEVEL); six N-channel flows wbs-premix-… |
