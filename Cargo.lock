@@ -4675,6 +4675,8 @@ version = "26.12.22"
 dependencies = [
  "libc",
  "opus-codec",
+ "rcgen",
+ "rustls",
  "serde_json",
  "ureq",
  "wbs-common",
@@ -4684,6 +4686,7 @@ dependencies = [
  "wbs-plugin",
  "wbs-plugin-build",
  "wbs-rackio",
+ "webpki-roots 0.26.11",
 ]
 
 [[package]]
