@@ -317,6 +317,12 @@ pub fn reset_all() -> Value {
     if services::receivers().stop_receivers() {
         processes.push("network / MoIP receivers stopped".into());
     }
+    // Reset All is a request to switch off: without this the receivers that were on would start again.
+    let _ = guard(|| {
+        for slot in services::receivers().receivers_status().as_object().into_iter().flatten().map(|(name, _)| name) {
+            let _ = services::receivers().connect(slot, None, "");
+        }
+    });
 
     {
         let _state = state_lock();

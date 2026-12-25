@@ -218,6 +218,12 @@ silent until TEST MODE is on. AES67 is Audio Engineering Society standard 67. Th
 `tap.json`; a stop on request (the transmitter, `{"all": false}`, Reset All, a profile with no transmitters) removes
 the transmitter from it.
 
+A receiver (NETWORK, MOIP, RX 1 … 16) that a request switched on is on again in the same way, on what the request gave:
+the SDP description, the announced session, the typed address or the MXL (Media eXchange Layer) flow. It waits until
+the session is announced or the flow is there. A sound card or PipeWire source is not kept (its number can change).
+The list is `receivers.json` beside `tap.json`; a stop on request (`{"stop": true}`, NMOS IS-05, Reset All) removes the
+receiver from it.
+
 **Modules**
 
 | Variable | Default | Purpose |

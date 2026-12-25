@@ -98,6 +98,8 @@ pub(crate) struct TestPoint {
     pub(crate) label: String,
     pub(crate) state: Mutex<TestPointState>,
     pub(crate) stop: AtomicBool,
+    /// It was on before a restart. Why: its source can come later than the Tap, so it waits without end.
+    pub(crate) restored: AtomicBool,
     /// The process id of parec or of the GStreamer pipeline. `stop` sends SIGTERM to it.
     pub(crate) child_process_id: Mutex<Option<u32>>,
     thread: Mutex<Option<JoinHandle<()>>>,
@@ -135,6 +137,7 @@ impl TestPoint {
                 fold_out: None,
             }),
             stop: AtomicBool::new(false),
+            restored: AtomicBool::new(false),
             child_process_id: Mutex::new(None),
             thread: Mutex::new(None),
             started: now_f64(),
@@ -216,14 +219,17 @@ impl TestPoint {
 
     /// Reads the MXL flow `reference` until the point stops.
     ///
-    /// Why: an mxl point meters and receives a flow of the pool. The flow must be there at the start.
+    /// Why: an mxl point meters and receives a flow of the pool. The flow must be there at the start, unless the point
+    /// is restored after a restart: the reader then waits for it.
     fn run_mxl(&self) -> Result<(), PythonError> {
         let mxl = wbs_plugin::services::mxl();
-        let flow = mxl
-            .flow_info(&self.reference)
-            .ok_or_else(|| PythonError::lookup(format!("MXL flow {} is not in any MXL domain", self.reference)))?;
-        if flow.buffer_length == 0 || flow.sample_rate == 0 {
-            return Err(PythonError { class: "ZeroDivisionError", message: "integer modulo by zero".into() });
+        match mxl.flow_info(&self.reference) {
+            None if self.restored.load(Ordering::Relaxed) => {}
+            None => return Err(PythonError::lookup(format!("MXL flow {} is not in any MXL domain", self.reference))),
+            Some(flow) if flow.buffer_length == 0 || flow.sample_rate == 0 => {
+                return Err(PythonError { class: "ZeroDivisionError", message: "integer modulo by zero".into() });
+            }
+            Some(_) => {}
         }
         let mut reader = MxlReader::new(&self.reference, Instant::now());
         while !self.stopped() {

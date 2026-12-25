@@ -30,6 +30,7 @@
 //! - rtp.rs: aoip and GStreamer points: the SDP, the RTP socket, the decoder and the diagnosis of a silent stream.
 //! - publish.rs: the MXL flows that the receivers write (wbs-rxN, wbs-rxN-ams81).
 //! - ams81.rs: the AMS-81 fold-down of each receiver.
+//! - remembered.rs: the receivers that were on, kept beside tap.json, and their restore after a restart.
 //! - plugin.rs: the plugin that connects the crate to the Tap host (routes, services, signal path).
 
 pub mod ams81;
@@ -38,6 +39,7 @@ mod pipewire;
 pub mod plugin;
 mod point;
 mod publish;
+mod remembered;
 mod ring;
 mod rtp;
 pub use mxl_reader::MXL_STALL;
@@ -48,6 +50,7 @@ pub use rtp::{decode_pcm, diagnosis, manual_stream, rtp_payload};
 
 use point::{Shared, TestPoint};
 use serde_json::{json, Map, Value};
+use std::sync::atomic::Ordering;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
@@ -221,12 +224,36 @@ pub fn around_receivers(kind: &str, reference: &str) -> Result<(), String> {
 /// first status come into the reply.
 pub fn set_in(slot: usize, kind: &str, reference: &str, label: &str) -> Value {
     stop_in(slot);
+    let point = launch_in(slot, kind, reference, label, false);
+    std::thread::sleep(Duration::from_millis(150));
+    point.information()
+}
+
+/// Starts a point on the empty slot `slot`. `restored`: it was on before a restart, so it waits without end for its
+/// announcement or its flow. Why: `set_in` and the restore.
+fn launch_in(slot: usize, kind: &str, reference: &str, label: &str, restored: bool) -> Shared {
     let point = TestPoint::new(slot, kind, reference, label);
+    point.restored.store(restored, Ordering::Relaxed);
     wbs_log::info(SLOTS[slot].name, &format!("{} {} ({})", kind, reference, point.label));
     lock(active())[slot] = Some(point.clone());
     point.start();
-    std::thread::sleep(Duration::from_millis(150));
-    point.information()
+    point
+}
+
+/// Puts receiver `slot` on a source, as a request asks, and remembers it for the next start.
+///
+/// Why: POST /api/receiver and the IS-05 connect. The test point is not remembered (`set_point`).
+pub(crate) fn connect_in(slot: usize, kind: &str, reference: &str, label: &str) -> Value {
+    remembered::remember(slot, kind, reference, label);
+    set_in(slot, kind, reference, label)
+}
+
+/// Stops receiver `slot` on request, and forgets it. Gives true when a point was running.
+///
+/// Why: a receiver that was switched off stays off after a restart.
+pub(crate) fn disconnect_in(slot: usize) -> bool {
+    remembered::forget(slot);
+    stop_in(slot)
 }
 
 /// Stops slot `slot`. Gives true when a point was running.
@@ -375,9 +402,12 @@ pub fn devices() -> Vec<wbs_plugin::Device> {
         .collect()
 }
 
-/// Stops each receiver (not the test point). Gives true when one was running. Why: the receivers service.
+/// Stops each receiver (not the test point). Gives true when one was running. The ones that were on stay remembered and
+/// wait to start again. Why: the teardown of the patchbay and the shutdown are not a request to switch off.
 pub fn stop_receivers() -> bool {
-    (1..SLOTS.len()).fold(false, |any, slot| stop_in(slot) || any)
+    let any = (1..SLOTS.len()).fold(false, |any, slot| stop_in(slot) || any);
+    remembered::queue_again();
+    any
 }
 
 /// Starts the test point on a source. Why: POST /api/testpoint.

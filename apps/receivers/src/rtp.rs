@@ -7,6 +7,7 @@
 
 use crate::point::TestPoint;
 use crate::{lock, run, PythonError, TapRing, MAXIMUM_CHANNELS, RING_SECONDS, SLOTS};
+use std::sync::atomic::Ordering;
 use serde_json::{json, Map, Value};
 use std::io::Read;
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
@@ -196,10 +197,12 @@ impl TestPoint {
     /// Receives the RTP stream of the point into the ring until the point stops. A GStreamer point goes to `run_gstreamer`.
     ///
     /// Why: an aoip point meters and receives an AES67 / RAVENNA stream. It waits up to 40 s for a SAP
-    /// announcement. It measures the NIC multicast rate before the join for the diagnosis.
+    /// announcement (a restored point: until it comes). It measures the NIC multicast rate before the join for the diagnosis.
     pub(crate) fn run_rtp(&self) -> Result<(), PythonError> {
         let mut stream = self.resolve_sdp();
-        let deadline = now_f64() + 40.0; // SAP announces again approximately each 30 s. Wait for one, then stop.
+        // SAP announces again approximately each 30 s. Wait for one, then stop. A restored point waits without end: the
+        // sender can start long after the Tap.
+        let deadline = if self.restored.load(Ordering::Relaxed) { f64::INFINITY } else { now_f64() + 40.0 };
         while stream.is_none() && now_f64() < deadline && !self.stopped() {
             {
                 let mut state = lock(&self.state);

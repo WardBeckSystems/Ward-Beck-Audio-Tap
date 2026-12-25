@@ -28,6 +28,11 @@ impl Plugin for Receivers {
         crate::devices()
     }
 
+    /// Starts, after a short wait, the receivers that were on. Why: the host start.
+    fn start(&self) {
+        crate::remembered::start_restore_thread();
+    }
+
     /// Serves GET /api/testpoint, /api/receiver and /api/ams81. Why: the XTM (Ward-Beck XTM console) faces read the state.
     fn get(&self, path: &str, _query: &str) -> Option<RouteResult> {
         match path {
@@ -53,25 +58,29 @@ impl Plugin for Receivers {
                 };
                 Ok(json_reply(&payload))
             })()),
-            "/api/receiver" => Some((|| {
-                // `{slot: network|moip|rx1..rx16, kind: aoip (default), ref, label}` starts that receiver.
-                // `{slot, stop: true}` stops it. The reply is the status of each receiver.
-                let data = loads_obj(body)?;
-                let text_of = |key: &str| data.get(key).map(py::str_of).unwrap_or_default();
-                let slot = receiver_slot(&text_of("slot"))?;
-                if data.get("stop").map(py::truthy).unwrap_or(false) {
-                    crate::stop_in(slot);
-                } else {
-                    let kind = if text_of("kind").is_empty() { "aoip".to_string() } else { text_of("kind") };
-                    crate::around_receivers(&kind, &text_of("ref"))?;
-                    crate::set_in(slot, &kind, &text_of("ref"), &text_of("label"));
-                }
-                Ok(json_reply(&crate::receivers_status()))
-            })()),
+            "/api/receiver" => Some(loads_obj(body).and_then(|fields| receivers_post(&fields)).map(|answer| json_reply(&answer))),
             "/api/ams81" => Some(loads_obj(body).and_then(|fields| ams81_post(&fields)).map(|answer| json_reply(&answer))),
             _ => None,
         }
     }
+}
+
+/// Serves POST /api/receiver. The reply is the status of each receiver.
+///
+/// `{slot: network|moip|rx1..rx16, kind: aoip (default), ref, label}` starts that receiver. `{slot, stop: true}` stops it.
+///
+/// Why: the XTM faces start and stop the receivers. The function is apart from `post` so that the tests can call it.
+pub(crate) fn receivers_post(data: &Map<String, Value>) -> Result<Value, String> {
+    let text_of = |key: &str| data.get(key).map(py::str_of).unwrap_or_default();
+    let slot = receiver_slot(&text_of("slot"))?;
+    if data.get("stop").map(py::truthy).unwrap_or(false) {
+        crate::disconnect_in(slot);
+    } else {
+        let kind = if text_of("kind").is_empty() { "aoip".to_string() } else { text_of("kind") };
+        crate::around_receivers(&kind, &text_of("ref"))?;
+        crate::connect_in(slot, &kind, &text_of("ref"), &text_of("label"));
+    }
+    Ok(crate::receivers_status())
 }
 
 /// Gives the error for a slot name that the routes refuse: "slot must be network, moip or rx1-rx16, not 'x'".
@@ -182,10 +191,10 @@ impl services::Receivers for Receivers {
         let index = receiver_slot(slot)?;
         match reference {
             Some(reference_text) => {
-                crate::set_in(index, "aoip", reference_text, label);
+                crate::connect_in(index, "aoip", reference_text, label);
             }
             None => {
-                crate::stop_in(index);
+                crate::disconnect_in(index);
             }
         }
         Ok(())

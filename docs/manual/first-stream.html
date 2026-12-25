@@ -68,13 +68,6 @@
 
   <h2 id="steps">Receive it</h2>
   <ol class="steps">
-    <li><h3>Open the receivers once</h3>
-      <p>In the footer press <strong>INPUTS</strong>, then <strong>RECEIVERS</strong>. You see the S482 AUDIO
-        MONITORs: a red screen at the top of each, <strong>RX-1</strong>, <strong>RX-2</strong> … while nothing is picked.
-        Each S482 has its AMS-81 to its right: a fader, a pan and a CH ON for each channel, with the channel's meter
-        beside its fader.</p>
-      <p>The XTM sets the receivers up the first time this view opens, so do this first: until then DISCOVERY has no
-        <strong>RX</strong> keys.</p></li>
     <li><h3>Find the stream</h3>
       <p>Press <strong>MOIP</strong>, then <strong>DISCOVERY</strong>. The first module, <strong>MDS WILD</strong>,
         lists every stream and device the Tap hears, eight to a module. Each row has a tag (<strong>SAP</strong>,
@@ -88,10 +81,12 @@
       <p>The key now reads <strong>RX 1</strong> and is lit. A row with no RX key has no SDP the XTM can
         receive it by.</p></li>
     <li><h3>See its meters</h3>
-      <p>Back to <strong>INPUTS</strong> → <strong>RECEIVERS</strong>. The red screen of S482 AUDIO MONITOR 1 shows
+      <p>In the footer press <strong>INPUTS</strong>, then <strong>RECEIVERS</strong>. You see the S482 AUDIO
+        MONITORs, each with its AMS-81 to its right: a fader, a pan and a CH ON for each channel, with the channel's meter
+        beside its fader. The red screen of S482 AUDIO MONITOR 1 shows
         the stream's name, its audio eye turns, and the pair keys (<strong>1/2</strong>, <strong>3/4</strong> …) light
         for the channels the stream has. On the AMS-81 beside it, the meter by each fader moves with the audio.</p>
-      <p>The pick stays after a reload, in this browser.</p></li>
+      <p>The pick stays after a reload, in this browser, and the Tap takes the stream again after a restart.</p></li>
     <li><h3>Hear it (if you want)</h3>
       <p>Press <strong>CH 8</strong> on the S482: its stereo mix goes to router CH 8, and the key is lit while it is
         there. One receiver at a time is on CH 8; press it again to take it off. Use <strong>INPUTS</strong> →
@@ -117,7 +112,7 @@
       Try a plain switch with only the two devices on it. More in <a href="kit.html#network">Your network</a>.<br>
       <strong>Announced?</strong> Some devices send without SAP (RAVENNA by RTSP, or announcements switched off). Turn
       on SAP in the sender, or use <strong>Paste an SDP…</strong> on the S482.</td></tr>
-    <tr><td>Listed, but no RX key</td><td>Open <strong>INPUTS</strong> → <strong>RECEIVERS</strong> once (step 1), then come back. Still none: the row has no SDP; paste the sender's SDP on the S482.</td></tr>
+    <tr><td>Listed, but no RX key</td><td>The row has no SDP; paste the sender's SDP on the S482 (<strong>INPUTS</strong> → <strong>RECEIVERS</strong>).</td></tr>
     <tr><td>Picked, but the meters stay still</td><td>The yellow screen under the red one blinks the fault; rest the pointer on it, or on the red screen, to read why (for example <em>blocked by the UFW firewall</em>, or <em>the switch is not forwarding this group (IGMP)</em>).</td></tr>
     <tr><td>The meters move, but the sound clicks or drifts</td><td>Sender and receiver need the same clock. <strong>PTP</strong> (Precision Time Protocol) gives every device on the network one clock: look at <strong>TIMING</strong> → <strong>TIMING</strong> for the grandmaster the Tap follows, and set the sender to the same PTP domain. On Linux the installer's one sudo lets the Tap use the PTP ports 319 and 320.</td></tr>
   </table></div>
