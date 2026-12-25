@@ -169,7 +169,7 @@ that this table does not name. A variable set in the environment wins over `tap.
 | `WBS_SITE_UPDATE_NOW` | the clock | Unix seconds: fakes the clock of the site self-update, to test "Later" (asks again the next day). |
 | `WBS_LAUNCH_URL` | `https://ward-beck.ca` | The page opened at the start when there is no site. The panel ports fetch the XTM from it when no site is on disk (not in `local`). |
 | `WBS_NO_BROWSER` | `0` | `1` opens no browser (as `--no-browser`). |
-| `WBS_ALLOW_ORIGINS` | none | More web origins that may call the Tap (its port and the RPC port, `WBS_RPC_PORT`) and write through its NMOS and ST 2138 ports, comma list (`https://studio.example,https://*.plant.example`). `null`, for a run of the AMWA test suite: a request with `Origin: null` may write through those ports (not the Tap port). |
+| `WBS_ALLOW_ORIGINS` | none | More web origins that may call the Tap (its port and the RPC port, `WBS_RPC_PORT`) write through its NMOS and ST 2138 ports, and open its IS-07 and IS-12 WebSockets, comma list (`https://studio.example,https://*.plant.example`). `null`, for a run of the AMWA test suite: a request with `Origin: null` may write through those ports (not the Tap port). |
 | `WBS_ALLOW_HOSTS` | none | More `Host` names that the Tap answers (its port and the RPC port), comma list. |
 | `WBS_PANEL_PORTS` | on at port 8467 | `0` opens none of the M7880 / M7886 panel ports (7881-7898); `1` opens them on another `WBS_PORT`. |
 | `WBS_HTTP_WORKERS` | 4 × cores, 8 to 64 (a `buckets` supervisor: at least 2 for each process + 32; its children: 2 for a worker, 16 for the master, 8 for the others) | HTTP worker threads. In `buckets` mode each call between processes holds a supervisor worker while it waits (docs/PROCESSES.md §6). |

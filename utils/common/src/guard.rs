@@ -45,7 +45,9 @@
 //!   Interface) (the AMWA (Advanced Media Workflow Association) test suite checks them); the write itself is refused. The suite sends `Origin: null`, as a sandboxed
 //!   frame of a hostile page does: `WBS_ALLOW_ORIGINS=null` lets it write, on these ports only, for a test run.
 //! - *IS-12* is a WebSocket: CORS does not cover it, the specification asks for nothing, and its session writes. An
-//!   unknown page gets 403 at the upgrade. The IS-07 WebSocket has no command that writes: it stays open.
+//!   unknown page gets 403 at the upgrade.
+//! - *IS-07* has a WebSocket too. It writes nothing, but CORS does not cover it and the NMOS paragraph is about HTTP
+//!   responses: an unknown page gets 403 at the upgrade. The HTTP reads of the Events API stay open, as above.
 //! - *ST 2138* requires no CORS, and its values hold the answer of each GET of the Tap, which the Tap port gives to
 //!   known pages only: an unknown page gets no CORS headers and no write.
 //!
