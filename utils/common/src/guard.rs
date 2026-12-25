@@ -16,8 +16,12 @@
 //!   - the extra origins in `WBS_ALLOW_ORIGINS` (comma-separated, `https://example.com` or `https://*.example.com`).
 //!
 //!   A different origin gets 403. Its preflight gets no CORS (Cross-Origin Resource Sharing) headers, so the browser stops it before it sends the request.
-//! - **No Origin.** curl, scripts, plugins and the XTM (Ward-Beck XTM console)'s COPY CURL send no Origin. This is a process on this machine,
-//!   so the guard allows it. (A browser always sends `Origin` on a cross-site POST, stream or WebSocket.)
+//! - **No Origin.** curl, scripts, plugins and the XTM (Ward-Beck XTM console)'s COPY CURL send no Origin. The guard allows
+//!   it. (A browser always sends `Origin` on a cross-site POST, stream or WebSocket.) A missing Origin does not say
+//!   where the caller is: the next rule does.
+//! - **Peer (the Tap port and the panel ports).** A caller on this machine (a loopback address) needs no token. Each
+//!   other caller must give `WBS_API_TOKEN`: `Authorization: Bearer <token>`, or `Authorization: Basic` with the token
+//!   as the password (a browser asks for it). With no `WBS_API_TOKEN`, no other machine gets an answer (`peer_allowed`).
 //! - **Host (DNS (Domain Name System) rebinding).** A hostile name that resolves to 127.0.0.1 makes the browser think that it is the same
 //!   origin. Thus the `Host` must be 127.0.0.1, localhost, [::1], the `WBS_BIND` address, or one of `WBS_ALLOW_HOSTS`.
 //! - **CORS headers** echo the origin of the request (never `*`), with `Vary: Origin`.
@@ -43,6 +47,7 @@
 //! The guard logs each refusal one time for each origin (or host), with the path of the request.
 
 use std::collections::HashSet;
+use std::net::IpAddr;
 use std::sync::{Mutex, OnceLock};
 
 /// The domains that the installers give local-network access (linux/install.sh, windows/install.ps1,
@@ -79,6 +84,8 @@ pub struct Policy {
     pub hosts: Vec<String>,
     /// WBS_BIND (default 127.0.0.1)
     pub bind: String,
+    /// WBS_API_TOKEN: the secret that a caller from another machine gives. None: no other machine is answered.
+    pub token: Option<String>,
 }
 
 /// Reads the comma-separated list in `variable`, in lower case, without a trailing `/`. Why: the policy reads two lists.
@@ -99,7 +106,73 @@ pub fn policy() -> &'static Policy {
         origins: list("WBS_ALLOW_ORIGINS"),
         hosts: list("WBS_ALLOW_HOSTS"),
         bind: std::env::var("WBS_BIND").ok().map(|bind| bind.trim().to_ascii_lowercase()).filter(|bind| !bind.is_empty()).unwrap_or_else(|| "127.0.0.1".into()),
+        token: std::env::var("WBS_API_TOKEN").ok().map(|token| token.trim().to_string()).filter(|token| !token.is_empty()),
     })
+}
+
+/// Tells if `address` is 127.0.0.1, ::1 or ::ffff:127.0.0.1. No address is not loopback.
+/// Why: only this machine calls with no token, and only this machine can POST /api/profile.
+pub fn is_loopback(address: Option<IpAddr>) -> bool {
+    match address {
+        Some(IpAddr::V4(address)) => address.is_loopback(),
+        Some(IpAddr::V6(address)) => address.is_loopback() || address.to_ipv4_mapped().is_some_and(|mapped| mapped.is_loopback()),
+        None => false,
+    }
+}
+
+/// Tells if a caller at `peer` can use the Tap port: it is on this machine, or `authorization` (the Authorization
+/// header) gives the token of the policy.
+///
+/// Why: with WBS_BIND on the LAN (local area network), a program on any machine could send `Host: 127.0.0.1` and no
+/// Origin, and then had full control, /api/abandon included (security audit 2026-12-24, H7). Origin and Host are
+/// text that the caller writes; the address of the socket is not.
+pub fn peer_allowed(peer: Option<IpAddr>, authorization: Option<&str>, policy: &Policy) -> bool {
+    is_loopback(peer) || policy.token.as_deref().zip(authorization).is_some_and(|(token, authorization)| gives_token(authorization, token))
+}
+
+/// Tells if the Authorization header gives `token`: `Bearer <token>`, or `Basic` with any user name and the token as
+/// the password. Why: a script sends the first; a browser can send only the second without a change to the page.
+fn gives_token(authorization: &str, token: &str) -> bool {
+    let Some((scheme, credentials)) = authorization.trim().split_once(' ') else { return false };
+    let credentials = credentials.trim();
+    if scheme.eq_ignore_ascii_case("Bearer") {
+        return same_secret(credentials.as_bytes(), token.as_bytes());
+    }
+    if !scheme.eq_ignore_ascii_case("Basic") {
+        return false;
+    }
+    let Some(decoded) = decode_base64(credentials) else { return false };
+    let Some(colon) = decoded.iter().position(|&byte| byte == b':') else { return false };
+    same_secret(&decoded[colon + 1..], token.as_bytes())
+}
+
+/// Compares two secrets in a time that does not depend on where they differ. Why: a caller must not learn the token
+/// one byte at a time.
+fn same_secret(given: &[u8], wanted: &[u8]) -> bool {
+    given.len() == wanted.len() && given.iter().zip(wanted).fold(0u8, |difference, (first, second)| difference | (first ^ second)) == 0
+}
+
+/// Decodes standard base64 (with or without `=` padding), or None. Why: the Basic credentials of a browser.
+fn decode_base64(text: &str) -> Option<Vec<u8>> {
+    let mut decoded = Vec::new();
+    let (mut pending, mut pending_bit_count) = (0u32, 0);
+    for character in text.trim_end_matches('=').bytes() {
+        let six_bits = match character {
+            b'A'..=b'Z' => character - b'A',
+            b'a'..=b'z' => character - b'a' + 26,
+            b'0'..=b'9' => character - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        pending = (pending << 6) | u32::from(six_bits);
+        pending_bit_count += 6;
+        if pending_bit_count >= 8 {
+            pending_bit_count -= 8;
+            decoded.push((pending >> pending_bit_count) as u8);
+        }
+    }
+    Some(decoded)
 }
 
 /// Splits "scheme://host[:port]" → (scheme, host, port). IPv6 hosts come without their brackets.
@@ -294,6 +367,18 @@ pub fn log_refusal(why: &str, method: &str, path: &str, ip: &str) {
     }
 }
 
+/// Logs that a caller from another machine gave no good token, one time for each address. A caller with a token that
+/// is not set cannot get in, so the line names the variable.
+/// Why: the user must see why another machine cannot reach the Tap. A page that polls must not fill the log.
+pub fn log_peer_refusal(method: &str, path: &str, ip: &str) {
+    static SEEN: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    let first = SEEN.get_or_init(Default::default).lock().map(|mut seen| seen.insert(ip.to_string())).unwrap_or(true);
+    if first {
+        let why = if policy().token.is_some() { "no token, or a wrong one" } else { "WBS_API_TOKEN is not set" };
+        wbs_log::error("http", &format!("refused {method} {path} from {ip}: another machine, {why}; further refusals for it are not logged"));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -422,6 +507,28 @@ mod tests {
         assert!(matches!(check_at("GET", Some("https://xtm.wbsps.ca"), Some("192.168.1.5:9016"), "192.168.1.5"), Verdict::Allow(_)));
         assert!(matches!(check_at("POST", Some("https://evil.example"), Some("127.0.0.1:9016"), "127.0.0.1"), Verdict::Refuse(_)));
         assert_eq!(check_at("OPTIONS", Some("https://evil.example"), Some("127.0.0.1:9016"), "127.0.0.1"), Verdict::Preflight);
+    }
+
+    /// The peer rule: this machine needs no token; each other machine needs the right one (H7).
+    #[test]
+    fn peers() {
+        let without = default_policy();
+        let with = Policy { token: Some("s3cret".into()), ..default_policy() };
+        let other = Some("192.168.1.20".parse().unwrap());
+        for this_machine in ["127.0.0.1", "127.0.0.2", "::1", "::ffff:127.0.0.1"] {
+            assert!(peer_allowed(Some(this_machine.parse().unwrap()), None, &without), "{this_machine}");
+        }
+        assert!(!peer_allowed(other, None, &without));
+        assert!(!peer_allowed(other, Some("Bearer s3cret"), &without), "no WBS_API_TOKEN: no other machine");
+        assert!(!peer_allowed(other, Some("Bearer "), &without));
+        assert!(!peer_allowed(None, None, &with), "no address is not this machine");
+        assert!(peer_allowed(other, Some("Bearer s3cret"), &with));
+        assert!(peer_allowed(other, Some("bearer  s3cret"), &with));
+        assert!(peer_allowed(other, Some("Basic YW55OnMzY3JldA=="), &with), "any:s3cret");
+        assert!(peer_allowed(other, Some("Basic OnMzY3JldA"), &with), ":s3cret, no padding");
+        for wrong in ["", "s3cret", "Bearer s3cre", "Bearer s3cret2", "Bearer S3CRET", "Digest s3cret", "Basic s3cret", "Basic czNjcmV0", "Basic YW55Ondyb25n", "Basic ****"] {
+            assert!(!peer_allowed(other, Some(wrong), &with), "{wrong}");
+        }
     }
 
     #[test]

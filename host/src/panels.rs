@@ -9,7 +9,7 @@ use std::io::Read;
 use std::net::TcpListener;
 use std::time::Duration;
 
-use crate::http::{bind_host, handle, send, split_target};
+use crate::http::{bind_host, handle, refuse_peer, send, split_target};
 use crate::server::{self, Connection, Next, Request};
 use crate::site::{mime, site_folder, site_file};
 use wbs_common::{demand, port};
@@ -101,6 +101,10 @@ fn panel_request(connection: &mut Connection, request: Request, panel: Option<&'
     let (path, _) = split_target(&request.url);
     if request.method != "GET" || path.starts_with("/api/") {
         return handle(connection, request, panel);
+    }
+    // The files of the page too: the browser of another machine asks for the token here, then sends it to /api/….
+    if let Some(next) = refuse_peer(connection, &request, &path) {
+        return next;
     }
     demand::want();
     if let Some(folder) = site_folder() {

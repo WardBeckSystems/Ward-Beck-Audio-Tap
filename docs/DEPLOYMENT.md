@@ -145,7 +145,8 @@ that this table does not name. A variable set in the environment wins over `tap.
 | Variable | Default | Purpose |
 |---|---|---|
 | `WBS_PORT` | `8467` | The HTTP port. The plugins write it in their URLs. |
-| `WBS_BIND` | `127.0.0.1` | Listen address. `0.0.0.0` only in a bridge-network container published as `127.0.0.1:8467:8467`. The `local` profile forces `127.0.0.1`. |
+| `WBS_BIND` | `127.0.0.1` | Listen address. `0.0.0.0` only in a bridge-network container published as `127.0.0.1:8467:8467`. The `local` profile forces `127.0.0.1`. A caller from another address must give `WBS_API_TOKEN`. |
+| `WBS_API_TOKEN` | none | The secret that a caller from another address gives to the Tap port and the panel ports (`Authorization: Bearer <token>`, or HTTP Basic with the token as the password). Unset: only this computer is answered. Sent in clear text. |
 | `WBS_PROFILE` | `listen` | The install profile: `listen`, `local`, `full` or `lab` (lab: Linux only, else `full`). |
 | `WBS_PROCESSES` | `buckets` on Linux, `one` on Windows and macOS (docs/PROCESSES.md §1) | `buckets`: the split Tap, a supervisor on the port (`ward-beck-supervisor`) and one child process for each plugin, each turret, panel and line (`ward-beck-<name>`, host/racks.toml, docs/PROCESSES.md); `one`: the whole Tap in one process. |
 | `WBS_PID_AIM` | on at port 8467 | `1` / `0`: whether the split Tap's children aim at the fixed PIDs 444nnn (docs/PROCESSES.md). Only the Tap on the house port aims, so a second Tap on its own `WBS_PORT` (the Self-Test) never takes the live Tap's PIDs (#65). |

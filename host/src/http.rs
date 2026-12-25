@@ -24,6 +24,7 @@ use crate::site::{site_folder, site_file};
 use crate::sockets::{egress_socket, ingest_socket};
 use crate::stream::{stats as stream_stats, stream_flow, stream_meters, want};
 use wbs_common::demand;
+use wbs_common::guard::is_loopback;
 
 use wbs_common::{port, shutdown_flag};
 use wbs_plugin::services;
@@ -54,7 +55,7 @@ pub fn cors_for(request: &Request) -> Vec<(String, String)> {
 ///
 /// Why: main.rs binds before the applications start, so the port answers first. A container on a bridge network
 /// sets WBS_BIND=0.0.0.0 and publishes the port as 127.0.0.1:8467:8467. The Local-only profile always uses
-/// 127.0.0.1.
+/// 127.0.0.1. A caller from another address needs WBS_API_TOKEN (`refuse_peer`).
 pub fn bind() -> Result<TcpListener, String> {
     // A supervisor that a rolling upgrade ran again keeps its listening socket (roll.rs): the port never closes.
     #[cfg(unix)]
@@ -70,6 +71,10 @@ pub fn bind() -> Result<TcpListener, String> {
         }
     }
     let host = bind_host();
+    if !matches!(host.as_str(), "127.0.0.1" | "localhost" | "::1") {
+        let others = if wbs_common::guard::policy().token.is_some() { "must give WBS_API_TOKEN" } else { "are refused, because WBS_API_TOKEN is not set" };
+        wbs_log::warn("http", &format!("bound to {host}: callers from other addresses {others}"));
+    }
     let listener = TcpListener::bind((host.as_str(), port())).map_err(|bind_error| bind_error.to_string())?;
     #[cfg(unix)]
     {
@@ -212,6 +217,24 @@ fn unsupported(method: &str) -> Reply {
     Reply::Raw(501, vec![("Content-Type".into(), "text/html;charset=utf-8".into()), ("Connection".into(), "close".into())], body)
 }
 
+/// Answers a caller that is not on this machine and gives no token (wbs_common::guard::peer_allowed): 401, and the
+/// browser then asks for the token. None: the caller can go on. The racks call the supervisor with their own secret,
+/// from the bind address. A preflight carries no token by design; it gets an empty 204 and does nothing else.
+///
+/// Why: the Tap port and the panel ports listen on WBS_BIND (security audit 2026-12-24, H7).
+pub(crate) fn refuse_peer(connection: &mut Connection, request: &Request, path: &str) -> Option<Next> {
+    let peer = request.remote.map(|address| address.ip());
+    if wbs_common::guard::peer_allowed(peer, request.header("Authorization"), wbs_common::guard::policy()) || crate::racks::trusted(request) {
+        return None;
+    }
+    if request.method == "OPTIONS" {
+        return Some(send(connection, request, Reply::Empty(204)));
+    }
+    wbs_common::guard::log_peer_refusal(&request.method, path, &peer.map(|address| address.to_string()).unwrap_or_default());
+    let challenge = ("WWW-Authenticate".into(), "Basic realm=\"Ward-Beck Audio Tap\", charset=\"UTF-8\"".into());
+    Some(send(connection, request, Reply::Raw(401, vec![challenge], Vec::new())))
+}
+
 /// Serves one request on the Tap port (or a panel's /api/…): the guard, the demand, then the GET or POST route.
 ///
 /// Why: this is the serve function of the Tap port. panels.rs also calls it for the API.
@@ -253,6 +276,9 @@ pub(crate) fn handle(connection: &mut Connection, request: Request, _panel: Opti
                 wbs_common::guard::log_refusal(&why, &method, &path, &ip);
                 return send(connection, &request, Reply::Empty(403));
             }
+        }
+        if let Some(next) = refuse_peer(connection, &request, &path) {
+            return next;
         }
     }
     // A page needs the Tap (wbs_common::demand). The work that it asks for runs, and runs approximately 20 seconds after.
@@ -403,16 +429,6 @@ pub(crate) fn handle(connection: &mut Connection, request: Request, _panel: Opti
 /// Why: a page on another machine must not change the profile or swap the site.
 // /api/companions downloads and runs plugin code: from this computer only
 const LOOPBACK_POSTS: [&str; 5] = ["/api/profile", "/api/site/update", "/api/processes/upgrade", "/api/modules", "/api/companions"];
-
-/// Tells if `ip` is 127.0.0.1, ::1 or ::ffff:127.0.0.1. No address is not loopback.
-/// Why: only this machine can POST /api/profile.
-fn is_loopback(ip: Option<std::net::IpAddr>) -> bool {
-    match ip {
-        Some(std::net::IpAddr::V4(address)) => address.is_loopback(),
-        Some(std::net::IpAddr::V6(address)) => address.is_loopback() || address.to_ipv4_mapped().is_some_and(|mapped| mapped.is_loopback()),
-        None => false,
-    }
-}
 
 /// Gives a binary body (Content-Length, at most 4 mebibytes). Why: the audio of a page comes as POST /api/ingest/<what>.
 fn read_bytes(request: &Request) -> Result<&[u8], String> {

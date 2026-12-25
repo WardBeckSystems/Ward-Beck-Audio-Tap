@@ -31,9 +31,10 @@ From `Dockerfile`, `docker-compose.yml` and the workspace (`host/`, `apps/`, `ut
 | MQTT 127.0.0.1:1883 (passive PTP) | `apps/aoip/src/lib.rs` | host | same VM, or Windows host in mirrored mode |
 
 Consequence for deployment: by default `host/src/http.rs` binds only `127.0.0.1`, so a published
-port (`-p 8467:8467`) reaches nothing. Set `WBS_BIND=0.0.0.0` in the container and publish it
+port (`-p 8467:8467`) reaches nothing. Set `WBS_BIND=0.0.0.0` and `WBS_API_TOKEN` in the container and publish it
 as `-p 127.0.0.1:8467:8467` to use bridge networking (the HTTP API only; multicast discovery
-still needs host or mirrored networking). The recipes below use `network_mode: host`.
+still needs host or mirrored networking). The Tap sees such a caller as another computer, so each caller gives the token
+(a browser asks for it: any user name, the token as the password). The recipes below use `network_mode: host`.
 
 ---
 

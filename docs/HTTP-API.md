@@ -10,9 +10,15 @@ shows if it takes `GET`, `POST`, or both. A build or an install choice can leave
 ## Access rules
 
 - The Tap listens on 127.0.0.1. `WBS_BIND` changes the address.
+- A request from this computer needs no token. A request from any other address (the Tap port and the panel ports)
+  must give the token in `WBS_API_TOKEN`: `Authorization: Bearer <token>`, or HTTP Basic with the token as the
+  password. Without it the answer is 401. When `WBS_API_TOKEN` is not set, all other addresses get 401.
+  The connection is not encrypted: use a token only on a network that you trust.
 - A request with an `Origin` must come from a Ward-Beck page or from this computer. Other origins get 403.
   `WBS_ALLOW_ORIGINS` adds origins. `WBS_ALLOW_HOSTS` adds host names.
-- A request with no `Origin` (a script or a program) is permitted.
+- A request with no `Origin` (a script or a program) is permitted (from another address, with the token).
+- A page that another computer loads from the Tap sends its own `Origin` with each `POST`. Put that origin
+  (`http://192.168.1.5:8467`) in `WBS_ALLOW_ORIGINS`.
 - These `POST` routes work only from this computer: `/api/profile`, `/api/site/update`, `/api/processes/upgrade`,
   `/api/modules`, `/api/companions`.
 - Send the header `X-WBS-Client` to give your name to the change log.
