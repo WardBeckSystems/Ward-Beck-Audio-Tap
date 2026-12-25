@@ -16,7 +16,7 @@
 //!
 //! Only Linux gives the start time of a process here (/proc); elsewhere every flow is free, as before.
 //!
-//! Why a separate file: who may write is one question; birth.rs and flow.rs ask it before they touch a file.
+//! Why a separate file: who may write is one question; birth.rs asks it before they touch a file.
 
 use super::*;
 
@@ -88,10 +88,10 @@ pub(crate) fn writer_runs(definition_path: &Path) -> bool {
 /// The time between two questions of a refused flow. Why: the audio threads ask at each write.
 const ASK_AGAIN_NANOSECONDS: u64 = 1_000_000_000;
 
-impl MxlFlow {
+impl FlowFiles {
     /// Tells if this flow may have its files now; a refusal is logged one time with the owner's process id, and the next
     /// question reads the file again only after a second. Why: `birth` and `new` call it before they touch a file.
-    pub(crate) fn may_have_files(&self) -> bool {
+    pub(crate) fn may_have_files(&self, flow_id: &str) -> bool {
         let (next, now) = (self.refused_until.load(Ordering::Relaxed), current_tai_ns());
         // A clock that was set back must not hold the question for long.
         if next > now && next - now <= ASK_AGAIN_NANOSECONDS {
@@ -99,12 +99,12 @@ impl MxlFlow {
         }
         let Some(owner_writer) = owner(&self.definition_path) else {
             if self.refused_until.swap(0, Ordering::Relaxed) != 0 {
-                wbs_log::info("mxl", &format!("{}: its other writer ended; this Tap writes it now", self.flow_id));
+                wbs_log::info("mxl", &format!("{}: its other writer ended; this Tap writes it now", flow_id));
             }
             return true;
         };
         if self.refused_until.swap(now + ASK_AGAIN_NANOSECONDS, Ordering::Relaxed) == 0 {
-            wbs_log::error("mxl", &format!("{}: refused, the process {} of another Tap writes it ({}); this Tap writes it when that one ends", self.flow_id, owner_writer.process_id, self.flow_dir));
+            wbs_log::error("mxl", &format!("{}: refused, the process {} of another Tap writes it ({}); this Tap writes it when that one ends", flow_id, owner_writer.process_id, self.flow_directory));
         }
         false
     }
@@ -164,7 +164,7 @@ mod tests {
 
     fn data(ring_flow: &MxlFlow) -> (u64, Vec<u8>) {
         use std::os::unix::fs::MetadataExt;
-        (fs::metadata(&ring_flow.data_path).unwrap().ino(), fs::read(&ring_flow.data_path).unwrap())
+        (fs::metadata(&ring_flow.files.data_path).unwrap().ino(), fs::read(&ring_flow.files.data_path).unwrap())
     }
 
     #[test]
@@ -180,18 +180,18 @@ mod tests {
         write_planar(&ring_flow, &[vec![0.1; 480]]);
         assert!(!ring_flow.is_born());
         assert_eq!(data(&ring_flow), before, "the live flow is untouched");
-        assert_eq!(read_json_file(Path::new(&ring_flow.definition_path)).unwrap()["writer"]["pid"], process_id);
+        assert_eq!(read_json_file(Path::new(&ring_flow.files.definition_path)).unwrap()["writer"]["pid"], process_id);
         let (_, log) = wbs_log::tail_since(0, 1000);
         assert!(log.iter().any(|line| line.contains("wbs-flow-one: refused") && line.contains(&format!("process {process_id} "))), "the log names the owner: {log:?}");
 
         // The owner crashes: a new writer has the flow at once, and the refused one after a second.
         other_process.0.kill().unwrap();
         let _ = other_process.0.wait();
-        assert!(owner(&ring_flow.definition_path).is_none());
+        assert!(owner(&ring_flow.files.definition_path).is_none());
         std::thread::sleep(std::time::Duration::from_millis(1050));
         write_planar(&ring_flow, &[vec![0.1; 480]]);
         assert!(ring_flow.is_born(), "the refused writer takes the flow over");
-        assert_eq!(read_json_file(Path::new(&ring_flow.definition_path)).unwrap()["writer"]["pid"], std::process::id());
+        assert_eq!(read_json_file(Path::new(&ring_flow.files.definition_path)).unwrap()["writer"]["pid"], std::process::id());
         let _ = fs::remove_dir_all(&base_folder);
     }
 

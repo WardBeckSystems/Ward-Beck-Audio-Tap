@@ -10,7 +10,7 @@
 //!   files' change times. The file times alone are not enough: a write through a map does not change them on tmpfs.
 //! - Held, by a writer: the process named in flow_def.json (`writer`, claim.rs) still runs, also when it writes
 //!   nothing (an unrouted output, a sleeping Tap).
-//! - Held, by anyone: a shared lock (flock) on ring.header. The writer's maps (flow.rs) and every reader's commit
+//! - Held, by anyone: a shared lock (flock) on ring.header. The writer's maps (files.rs) and every reader's commit
 //!   watch (wake.rs, so every bucket module's input) take it for as long as they map the ring. The sweep removes a
 //!   flow only with the exclusive lock in hand, so a holder and the sweep never overlap.
 //! - Why a lock and not /proc/<pid>/maps: the Tap's processes are not dumpable (setcap), so their maps cannot be read,
@@ -79,7 +79,7 @@ pub(crate) fn hold(file: File, path: &Path) -> Option<File> {
 }
 
 /// Opens (makes) ring.header at `path` and holds it (`hold`). Tries again when the sweep removed it meanwhile.
-/// Why: the writer holds the header before it writes the flow's files (flow.rs `initialise_files`).
+/// Why: the writer holds the header before it writes the flow's files (files.rs `FlowFiles::create`).
 pub(crate) fn hold_new(path: &Path) -> Option<File> {
     if !cfg!(unix) {
         return None;
@@ -122,7 +122,7 @@ fn size_on_disk(metadata: &fs::Metadata) -> u64 {
 const FLOW_FILES: [&str; 4] = ["ring.data", "ring.data.new", "flow_def.json", "ring.header"];
 
 /// Removes the new ring files that a writer left half made in the flow folder `dir` (`ring.data.new`, and
-/// `ring.data.new.<pid>-<n>` since each writer names its own: flow.rs initialise_files). Gives their bytes on disk.
+/// `ring.data.new.<pid>-<n>` since each writer names its own: files.rs `FlowFiles::create`). Gives their bytes on disk.
 /// Why: a writer that stopped between the make and the rename leaves one; the folder must still empty.
 pub(crate) fn remove_new_data(folder: &Path) -> u64 {
     let mut bytes = 0;
@@ -269,9 +269,9 @@ mod tests {
         flow.set_clock_locked(false);
         flow.birth();
         write_planar(&flow, &[vec![0.25; 120], vec![0.25; 120]]);
-        let mut definition = read_json_file(Path::new(&flow.definition_path)).unwrap();
+        let mut definition = read_json_file(Path::new(&flow.files.definition_path)).unwrap();
         definition.as_object_mut().unwrap().remove("writer");
-        write_json_file(Path::new(&flow.definition_path), &definition).unwrap();
+        write_json_file(Path::new(&flow.files.definition_path), &definition).unwrap();
         flow
     }
 

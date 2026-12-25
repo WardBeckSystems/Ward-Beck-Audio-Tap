@@ -11,8 +11,8 @@
 //! The house timecode (wbs-ltc-*) is born at once, and with `WBS_RINGS_EAGER=1` every flow is born at once (for
 //! external MXL (Media eXchange Layer) readers that expect all flows on disk from the start).
 //!
-//! Why a separate file: when a flow gets its files is one job. The files and the writers are in flow.rs.
-//! Users: flow.rs (`MxlFlow::new`, the read and write paths), apps/mxl (the routes that name a flow).
+//! Why a separate file: when a flow is made and when it gets its files is one job. The files themselves are in
+//! files.rs. Users: every writer (`MxlFlow::new`), the read and write paths, apps/mxl (the routes that name a flow).
 
 use super::*;
 
@@ -110,25 +110,122 @@ pub fn birth_local(flow_id: &str) -> bool {
 }
 
 impl MxlFlow {
-    /// Writes the flow_def.json of an unborn flow (with `"unborn": true`, no ring) when `rings_listed()`. Errors are
-    /// ignored. Why: see `rings_listed`.
-    pub(crate) fn write_listing(&self) {
-        if !rings_listed() {
+    /// Makes the flow, unborn: it has no files yet, only a private 64-byte header. Its first want makes the folder
+    /// `<shared_memory_base>/<domain_id>/<flow_id>` with flow_def.json, ring.header and ring.data (`birth`, birth.rs). The house
+    /// timecode, and every flow with `WBS_RINGS_EAGER=1`, is born at once. The files that an earlier run left for an
+    /// unborn flow are deleted.
+    ///
+    /// Why: every writer of the Tap makes its flow with this call. A Tap with no page open must not map rings that
+    /// nothing reads (1.6 gigabytes of /dev/shm, XTM.WBSps.ca#62).
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        shared_memory_base: &str,
+        domain_id: &str,
+        flow_id: &str,
+        label: &str,
+        sample_rate: u32,
+        channel_count: usize,
+        buffer_length: usize,
+        quantum: usize,
+        kind: &str,
+    ) -> MxlFlow {
+        let flow =
+            MxlFlow::make(shared_memory_base, domain_id, flow_id, label, sample_rate, channel_count, buffer_length, quantum, kind);
+        if flow.born_at_start() {
+            flow.birth();
+        } else {
+            flow.start_unborn();
+        }
+        flow
+    }
+
+    /// Makes the flow like `new`, but always unborn, also where `new` gives every flow its ring at once
+    /// (`rings_eager`). For unit tests of a plugin that acts on the birth of a flow.
+    ///
+    /// Why: the feature `unlocked-clock` of one crate's tests reaches every crate of a `cargo test` of the workspace
+    /// (Cargo joins the features), and there `new` gives a born flow: the test of wbs-venues passed alone and failed
+    /// in the release build (Ward-Beck-Audio-Tap#44).
+    #[doc(hidden)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_unborn(
+        shared_memory_base: &str,
+        domain_id: &str,
+        flow_id: &str,
+        label: &str,
+        sample_rate: u32,
+        channel_count: usize,
+        buffer_length: usize,
+        quantum: usize,
+        kind: &str,
+    ) -> MxlFlow {
+        let flow =
+            MxlFlow::make(shared_memory_base, domain_id, flow_id, label, sample_rate, channel_count, buffer_length, quantum, kind);
+        flow.start_unborn();
+        flow
+    }
+
+    /// Clears the files of an earlier run and writes the listing of the unborn flow. It leaves the files of another live
+    /// Tap (claim.rs). Why: `new` and `new_unborn`.
+    fn start_unborn(&self) {
+        if !self.files.may_have_files(&self.flow_id) {
             return;
         }
-        let mut definition = self.flow_def();
-        claim::claim(&mut definition);
-        definition["unborn"] = Value::Bool(true);
-        if fs::create_dir_all(&self.flow_dir).is_ok() {
-            let _ = write_json_file(Path::new(&self.definition_path), &definition);
+        self.files.remove_stale_files();
+        self.write_listing();
+    }
+
+    /// Makes the flow's state in memory, with no file. Why: `new` and `new_unborn` make the same flow.
+    #[allow(clippy::too_many_arguments)]
+    fn make(
+        shared_memory_base: &str,
+        domain_id: &str,
+        flow_id: &str,
+        label: &str,
+        sample_rate: u32,
+        channel_count: usize,
+        buffer_length: usize,
+        quantum: usize,
+        kind: &str,
+    ) -> MxlFlow {
+        let files = FlowFiles::new(join(&join(shared_memory_base, domain_id), flow_id), channel_count * buffer_length * 4);
+        let flow = MxlFlow {
+            flow_id: flow_id.to_string(),
+            label: label.to_string(),
+            kind: kind.to_string(),
+            domain_id: domain_id.to_string(),
+            sample_rate,
+            channel_count,
+            buffer_length,
+            quantum,
+            files,
+            maps: RwLock::new(Maps::anonymous(HEADER_SIZE)),
+            write_head: AtomicUsize::new(0),
+            write_sequence: AtomicU64::new(0),
+            write_lock: Mutex::new(()),
+            clock: FlowClock::new(),
+            views: FlowViews::new(channel_count),
+        };
+        // The unborn header shows the flow's format, so that a reader of the header sees a real ring.
+        {
+            let maps = flow.maps.read().unwrap();
+            let header = flow.header_bytes();
+            unsafe { std::ptr::copy_nonoverlapping(header.as_ptr(), maps.header_writer, HEADER_SIZE) };
         }
+        flow
+    }
+
+    /// Gives true when the flow is born at once: the house timecode, or every flow with `rings_eager()`.
+    ///
+    /// Why: TC100 UTC (Coordinated Universal Time) is always on and every recording carries it, so its ring must always exist.
+    pub(crate) fn born_at_start(&self) -> bool {
+        self.flow_id.starts_with("wbs-ltc") || rings_eager()
     }
 
     /// Gives true when the flow has its files and its shared-memory maps.
     ///
     /// Why: the read and write paths drop or zero the audio of an unborn flow, and the lists show the state.
     pub fn is_born(&self) -> bool {
-        self.born.load(Ordering::Acquire)
+        self.files.is_born()
     }
 
     /// Makes the flow's files and maps now, if it has none (and opens it again if it was closed). A second call
@@ -141,40 +238,69 @@ impl MxlFlow {
             return;
         }
         let mut maps = self.maps.write().unwrap();
-        if self.born.load(Ordering::Acquire) || !self.may_have_files() {
+        if self.files.born.load(Ordering::Acquire) || !self.files.may_have_files(&self.flow_id) {
             return;
         }
-        *maps = match self.initialise_files() {
+        *maps = match self.make_files() {
             Ok(maps) => maps,
             Err(error) => {
-                eprintln!("[MXL] {}: shared memory unavailable ({}); using private memory", self.flow_dir, error);
-                Maps::anonymous(self.data_size)
+                eprintln!("[MXL] {}: shared memory unavailable ({}); using private memory", self.files.flow_directory, error);
+                Maps::anonymous(self.files.data_size)
             }
         };
         // The flag changes under the write lock: a reader that holds the maps sees the flag that goes with them.
-        self.closed.store(false, Ordering::Release);
-        self.born.store(true, Ordering::Release);
+        self.files.closed.store(false, Ordering::Release);
+        self.files.born.store(true, Ordering::Release);
     }
 
-    /// Gives true when the flow is born at once: the house timecode, or every flow with `rings_eager()`.
-    ///
-    /// Why: TC100 UTC (Coordinated Universal Time) is always on and every recording carries it, so its ring must always exist.
-    pub(crate) fn born_at_start(&self) -> bool {
-        self.flow_id.starts_with("wbs-ltc") || rings_eager()
-    }
-
-    /// Deletes the files that an earlier run left in this flow's folder (flow_def.json, ring.header, ring.data),
-    /// and the folder when it is then empty. Errors are ignored.
-    ///
-    /// Why: an unborn flow must not keep the rings of the last run in /dev/shm (1.6 GB on 2026-12-12). External
-    /// readers must see only the flows that are born. Maps of these files that are still alive keep their own
-    /// (unlinked) files, so they never fault.
-    pub(crate) fn remove_stale_files(&self) {
-        for path in [&self.data_path, &self.header_path, &self.definition_path] {
-            let _ = fs::remove_file(path);
+    /// Writes the flow_def.json of an unborn flow (with `"unborn": true`, no ring) when `rings_listed()`. Errors are
+    /// ignored. Why: see `rings_listed`.
+    pub(crate) fn write_listing(&self) {
+        if !rings_listed() {
+            return;
         }
-        sweep::remove_new_data(std::path::Path::new(&self.flow_dir));
-        let _ = fs::remove_dir(&self.flow_dir);
+        let mut definition = self.flow_def();
+        claim::claim(&mut definition);
+        definition["unborn"] = Value::Bool(true);
+        if fs::create_dir_all(&self.files.flow_directory).is_ok() {
+            let _ = write_json_file(Path::new(&self.files.definition_path), &definition);
+        }
+    }
+
+    /// Writes the files of the flow's present state and gives their maps (`FlowFiles::create`).
+    pub(crate) fn make_files(&self) -> std::io::Result<Maps> {
+        self.files.create(self.flow_def(), self.header_bytes())
+    }
+
+    /// Makes the files and maps again when the flow was closed (Python: ensure_open). It does not give an unborn
+    /// flow its files: only a want does that (`birth`). A refused flow asks again (claim.rs), also with no new want: the
+    /// readers of the writer that ended hold its ring.
+    ///
+    /// Why: each read and write calls it, so that a closed flow opens again at its next use.
+    pub fn ensure_open(&self) {
+        if self.is_born() && self.files.closed.swap(false, Ordering::AcqRel) {
+            if let Ok(maps) = self.make_files() {
+                *self.maps.write().unwrap() = maps;
+            }
+        } else if self.files.refused_until.load(Ordering::Relaxed) != 0 {
+            self.birth();
+        }
+    }
+
+    /// Marks the maps closed. The next access makes them again (Python: close()).
+    ///
+    /// Why: a writer can stop its flow. The maps stay alive, so that readers in other threads never fault.
+    pub fn close(&self) {
+        self.files.closed.store(true, Ordering::Release);
+    }
+
+    /// Gives the ring's pages back to the system's shared memory while the Tap sleeps (wbs_common::demand).
+    /// The pages stay in /dev/shm, out of this process's resident set. The next access maps them again, with the
+    /// same contents. It has an effect only on shared file maps, and only on Linux.
+    ///
+    /// Why: a sleeping Tap must use as little memory as possible.
+    pub fn release_pages(&self) {
+        self.files.release_pages(&self.maps.read().unwrap());
     }
 }
 
@@ -194,7 +320,7 @@ mod tests {
         let base = base("want");
         let flow = MxlFlow::new(&base, "dom", "wbs-flow-test", "TEST", 48000, 2, 4800, 256, "generator");
         assert!(!flow.is_born());
-        assert!(!Path::new(&flow.data_path).exists() && !Path::new(&flow.definition_path).exists(), "no files before birth");
+        assert!(!Path::new(&flow.files.data_path).exists() && !Path::new(&flow.files.definition_path).exists(), "no files before birth");
         // Unborn: the head moves (readers see audio come), the samples are dropped.
         flow.set_clock_locked(false);
         write_planar(&flow, &[vec![0.5; 100], vec![-0.5; 100]]);
@@ -203,8 +329,8 @@ mod tests {
         assert!(flow.read_planar(0, 100).iter().all(|channel| channel.iter().all(|&sample| sample == 0.0)), "writes before birth are dropped");
         // The read was a want: the flow is born, with its files.
         assert!(flow.is_born());
-        assert!(Path::new(&flow.data_path).exists() && Path::new(&flow.definition_path).exists());
-        assert_eq!(fs::metadata(&flow.data_path).unwrap().len(), 2 * 4800 * 4);
+        assert!(Path::new(&flow.files.data_path).exists() && Path::new(&flow.files.definition_path).exists());
+        assert_eq!(fs::metadata(&flow.files.data_path).unwrap().len(), 2 * 4800 * 4);
         write_planar(&flow, &[vec![0.25; 50], vec![-0.25; 50]]);
         let planar = flow.read_planar(100, 50);
         assert!(planar[0].iter().all(|&sample| sample == 0.25) && planar[1].iter().all(|&sample| sample == -0.25), "writes after birth stay");
@@ -230,10 +356,10 @@ mod tests {
         let base = base("stale");
         let old = MxlFlow::new(&base, "dom", "wbs-flow-old", "OLD", 48000, 1, 480, 256, "generator");
         old.birth();
-        assert!(Path::new(&old.data_path).exists());
+        assert!(Path::new(&old.files.data_path).exists());
         drop(old);
         let flow = MxlFlow::new(&base, "dom", "wbs-flow-old", "OLD", 48000, 1, 480, 256, "generator");
-        assert!(!Path::new(&flow.data_path).exists() && !Path::new(&flow.flow_dir).exists(), "the last run's ring is gone");
+        assert!(!Path::new(&flow.files.data_path).exists() && !Path::new(&flow.files.flow_directory).exists(), "the last run's ring is gone");
         let _ = fs::remove_dir_all(&base);
     }
 
@@ -241,7 +367,7 @@ mod tests {
     fn the_house_timecode_is_born_at_once() {
         let base = base("ltc");
         let flow = MxlFlow::new(&base, "dom", "wbs-ltc-test", "LTC", 48000, 1, 480, 256, "generator");
-        assert!(flow.is_born() && Path::new(&flow.data_path).exists());
+        assert!(flow.is_born() && Path::new(&flow.files.data_path).exists());
         let _ = fs::remove_dir_all(&base);
     }
 }

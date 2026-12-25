@@ -2,9 +2,141 @@
 //! What the API (Application Programming Interface) shows of a flow: the waveform bins, the meters, the ring snapshot and the sample slices.
 //!
 //! Why a separate file: these views read the ring for the pages. They are a different job from the writers and the
-//! files of the flow (flow.rs). Users: apps/mxl (/api/mxl, /api/status, the eye and the meters).
+//! files of the flow. `FlowViews` holds their state (the bins that the writers keep, the meters). lib.rs re-exports
+//! `SNAPSHOT_WINDOW`. Users: write.rs, apps/mxl (/api/mxl, /api/status, the eye and the meters).
 
 use super::*;
+
+/// The number of frames that a ring snapshot reads for each bin of channels 3 and up (one period of 300 hertz).
+/// Why: the 720 bins cover channels 1 and 2 only, so the snapshot reads a short window for the other channels.
+pub const SNAPSHOT_WINDOW: usize = 160;
+
+/// The 720 minimum and maximum waveform bins of channels 1 and 2. Why: the eye (the polar visualizer) draws them.
+pub(crate) struct Bins {
+    pub first_channel_minimum: Vec<f64>,
+    pub first_channel_maximum: Vec<f64>,
+    pub second_channel_minimum: Vec<f64>,
+    pub second_channel_maximum: Vec<f64>,
+    pub last_bin: i64,
+}
+
+/// The meter state of a flow: its read position, and the peak and RMS (Root Mean Square) of each channel (linear).
+///
+/// Why: the API sends the meters of each flow without a new read of the whole ring.
+pub(crate) struct Meter {
+    pub head: usize,
+    pub peak: Vec<f64>,
+    pub rms: Vec<f64>,
+    /// The phase correlation of a stereo flow, −1 … +1 (the green needle of the meters), about 300 milliseconds ballistics.
+    pub phase: f64,
+}
+
+/// The bins and the meters of one flow.
+pub(crate) struct FlowViews {
+    pub bins: Mutex<Bins>,
+    pub meter: Mutex<Meter>,
+}
+
+impl FlowViews {
+    /// Gives the empty views of a flow of `channel_count` channels.
+    pub(crate) fn new(channel_count: usize) -> FlowViews {
+        FlowViews {
+            bins: Mutex::new(Bins {
+                first_channel_minimum: vec![0.0; BIN_COUNT],
+                first_channel_maximum: vec![0.0; BIN_COUNT],
+                second_channel_minimum: vec![0.0; BIN_COUNT],
+                second_channel_maximum: vec![0.0; BIN_COUNT],
+                last_bin: -1,
+            }),
+            meter: Mutex::new(Meter { head: 0, peak: vec![0.0; channel_count], rms: vec![0.0; channel_count], phase: 0.0 }),
+        }
+    }
+
+    /// Keeps the waveform bins of channels 1 and 2 for one block at ring position `head`.
+    ///
+    /// The writer resets a bin when the write head enters it for the first time. Thus each bin always holds the
+    /// newest (about 13.9 milliseconds) ring data at that ring position.
+    pub(crate) fn keep_block(&self, ring_length: usize, head: usize, first_channel: &[f64], second_channel: &[f64]) {
+        let mut bins = self.bins.lock().unwrap();
+        let frames_per_bin = ring_length as f64 / BIN_COUNT as f64;
+        let mut frame_index = 0usize;
+        let frame_count = first_channel.len();
+        while frame_index < frame_count {
+            let position = (head + frame_index) % ring_length;
+            let bin_index = ((position as f64 / frames_per_bin) as usize) % BIN_COUNT;
+            let bin_end = ring_length.min(((bin_index + 1) as f64 * frames_per_bin) as usize);
+            let run = (frame_count - frame_index).min((bin_end as i64 - position as i64).max(1) as usize);
+            let first_samples = &first_channel[frame_index..frame_index + run];
+            let second_samples = &second_channel[frame_index..frame_index + run];
+            if bin_index as i64 != bins.last_bin {
+                bins.first_channel_minimum[bin_index] = 0.0;
+                bins.first_channel_maximum[bin_index] = 0.0;
+                bins.second_channel_minimum[bin_index] = 0.0;
+                bins.second_channel_maximum[bin_index] = 0.0;
+                bins.last_bin = bin_index as i64;
+            }
+            bins.first_channel_minimum[bin_index] =
+                python_round(python_minimum(bins.first_channel_minimum[bin_index], sequence_minimum(first_samples)), 5);
+            bins.first_channel_maximum[bin_index] =
+                python_round(python_maximum(bins.first_channel_maximum[bin_index], sequence_maximum(first_samples)), 5);
+            bins.second_channel_minimum[bin_index] =
+                python_round(python_minimum(bins.second_channel_minimum[bin_index], sequence_minimum(second_samples)), 5);
+            bins.second_channel_maximum[bin_index] =
+                python_round(python_maximum(bins.second_channel_maximum[bin_index], sequence_maximum(second_samples)), 5);
+            frame_index += run;
+        }
+    }
+
+    /// Sets the bins and the meters of `channel_count` channels to zero, with the meter's read position at `head`.
+    pub(crate) fn clear(&self, head: usize, channel_count: usize) {
+        let mut guard = self.bins.lock().unwrap();
+        let bins = &mut *guard;
+        for bin_values in [
+            &mut bins.first_channel_minimum,
+            &mut bins.first_channel_maximum,
+            &mut bins.second_channel_minimum,
+            &mut bins.second_channel_maximum,
+        ] {
+            bin_values.iter_mut().for_each(|bin_value| *bin_value = 0.0);
+        }
+        bins.last_bin = -1;
+        let mut meter = self.meter.lock().unwrap();
+        meter.head = head;
+        meter.peak = vec![0.0; channel_count];
+        meter.rms = vec![0.0; channel_count];
+    }
+}
+
+impl Meter {
+    /// Integrates the peak and the RMS (Root Mean Square) of one block of channel `channel`.
+    fn take_levels(&mut self, channel: usize, samples: &[f32]) {
+        let mut peak = f64::NEG_INFINITY;
+        let mut square_sum = 0.0f64;
+        for &sample in samples {
+            let sample = sample as f64;
+            peak = python_maximum(peak, sample.abs());
+            square_sum += sample * sample;
+        }
+        let rms = (square_sum / samples.len() as f64).sqrt();
+        // Peak: instant attack, approximately 1.5 s fall. RMS: approximately 300 milliseconds ballistics.
+        self.peak[channel] = python_maximum(peak, self.peak[channel] * 0.92);
+        self.rms[channel] += (rms - self.rms[channel]) * 0.35;
+    }
+
+    /// Integrates the phase correlation of one block of a stereo flow.
+    fn take_phase(&mut self, left: &[f32], right: &[f32]) {
+        // The Pearson correlation of L and R over the block: +1 mono, 0 not related, −1 out of phase.
+        let (mut left_right, mut left_left, mut right_right) = (0.0f64, 0.0f64, 0.0f64);
+        for (&left_sample, &right_sample) in left.iter().zip(right.iter()) {
+            let (left_sample, right_sample) = (left_sample as f64, right_sample as f64);
+            left_right += left_sample * right_sample;
+            left_left += left_sample * left_sample;
+            right_right += right_sample * right_sample;
+        }
+        let correlation = if left_left > 1e-9 && right_right > 1e-9 { (left_right / (left_left * right_right).sqrt()).clamp(-1.0, 1.0) } else { 0.0 };
+        self.phase += (correlation - self.phase) * 0.35;
+    }
+}
 
 impl MxlFlow {
     /// Gives the 720-bin radial waveform of the 10-second ring, phase-aligned to NTP (Network Time Protocol) and TAI (International Atomic Time).
@@ -14,7 +146,7 @@ impl MxlFlow {
         let tai_now = current_tai_ns();
         let ntp_seconds = util::now_f64();
         let header = self.header();
-        let bins = self.bins.lock().unwrap();
+        let bins = self.views.bins.lock().unwrap();
         json!({
             "flow_id": self.flow_id,
             "sample_rate": self.sample_rate,
@@ -43,7 +175,7 @@ impl MxlFlow {
         self.ensure_open();
         let head = self.write_head();
         let buffer_length = self.buffer_length;
-        let mut meter = self.meter.lock().unwrap();
+        let mut meter = self.views.meter.lock().unwrap();
         if !self.is_born() {
             // An unborn flow has no audio to meter. The read position follows the head, so that a birth meters
             // only new audio.
@@ -66,36 +198,17 @@ impl MxlFlow {
             if self.channel_count == 2 {
                 pair.push(samples.clone());
             }
-            let mut peak = f64::NEG_INFINITY;
-            let mut square_sum = 0.0f64;
-            for &sample in &samples {
-                let sample = sample as f64;
-                peak = python_maximum(peak, sample.abs());
-                square_sum += sample * sample;
-            }
-            let rms = (square_sum / available as f64).sqrt();
-            // Peak: instant attack, approximately 1.5 s fall. RMS: approximately 300 milliseconds ballistics.
-            meter.peak[channel] = python_maximum(peak, meter.peak[channel] * 0.92);
-            meter.rms[channel] += (rms - meter.rms[channel]) * 0.35;
+            meter.take_levels(channel, &samples);
         }
         if let [left, right] = &pair[..] {
-            // The Pearson correlation of L and R over the block: +1 mono, 0 not related, −1 out of phase.
-            let (mut left_right, mut left_left, mut right_right) = (0.0f64, 0.0f64, 0.0f64);
-            for (&left_sample, &right_sample) in left.iter().zip(right.iter()) {
-                let (left_sample, right_sample) = (left_sample as f64, right_sample as f64);
-                left_right += left_sample * right_sample;
-                left_left += left_sample * left_sample;
-                right_right += right_sample * right_sample;
-            }
-            let correlation = if left_left > 1e-9 && right_right > 1e-9 { (left_right / (left_left * right_right).sqrt()).clamp(-1.0, 1.0) } else { 0.0 };
-            meter.phase += (correlation - meter.phase) * 0.35;
+            meter.take_phase(left, right);
         }
         meter.head = (start + available) % buffer_length;
     }
 
     /// Gives the meter values (peak, RMS) of each channel, linear. Why: the API and the meters show them.
     pub fn meter_levels(&self) -> (Vec<f64>, Vec<f64>) {
-        let meter = self.meter.lock().unwrap();
+        let meter = self.views.meter.lock().unwrap();
         (meter.peak.clone(), meter.rms.clone())
     }
 
@@ -117,9 +230,9 @@ impl MxlFlow {
             }
             (lows, highs)
         };
-        let bins = self.bins.lock().unwrap();
+        let bins = self.views.bins.lock().unwrap();
         let (peak, rms, meter_head, phase) = {
-            let meter = self.meter.lock().unwrap();
+            let meter = self.views.meter.lock().unwrap();
             (meter.peak.clone(), meter.rms.clone(), meter.head, meter.phase)
         };
         let pairs = [(&bins.first_channel_minimum, &bins.first_channel_maximum), (&bins.second_channel_minimum, &bins.second_channel_maximum)];
@@ -185,5 +298,35 @@ impl MxlFlow {
             "samples_ch1": to_list(&second_channel),
             "tai_timestamp_ns": header.tai_timestamp_ns,
         })
+    }
+
+    /// Gives the ring snapshot entries for channels 3 and up. Each bin of width `step` is the minimum / maximum of a short
+    /// window that is read at its ring position. Each entry also has the channel's meter.
+    ///
+    /// Why: the 720 bins cover channels 1 and 2 only. The radial view must show all channels of a wide flow.
+    pub fn extra_channel_snapshots(&self, step: usize, peak: &[f64], rms: &[f64]) -> Vec<Value> {
+        if self.channel_count <= 2 {
+            return Vec::new();
+        }
+        let frames_per_bin = self.buffer_length as f64 / BIN_COUNT as f64;
+        let starts: Vec<usize> = (0..BIN_COUNT).step_by(step.max(1)).map(|bin_index| (bin_index as f64 * frames_per_bin) as usize).collect();
+        let window = SNAPSHOT_WINDOW.min(self.buffer_length);
+        let maps = self.maps.read().unwrap();
+        (2..self.channel_count)
+            .map(|channel| {
+                let (mut minimums, mut maximums) = (Vec::with_capacity(starts.len()), Vec::with_capacity(starts.len()));
+                for &start in &starts {
+                    let window_samples: Vec<f64> = self.read_channel(&maps, channel, start, window).into_iter().map(f64::from).collect();
+                    minimums.push(python_round(python_minimum(0.0, sequence_minimum(&window_samples)), 5));
+                    maximums.push(python_round(python_maximum(0.0, sequence_maximum(&window_samples)), 5));
+                }
+                json!({
+                    "min": json_number_list(&minimums),
+                    "max": json_number_list(&maximums),
+                    "peak_db": json_number(to_decibels(peak.get(channel).copied().unwrap_or(0.0))),
+                    "rms_db": json_number(to_decibels(rms.get(channel).copied().unwrap_or(0.0))),
+                })
+            })
+            .collect()
     }
 }

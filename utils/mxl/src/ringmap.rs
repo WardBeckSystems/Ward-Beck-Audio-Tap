@@ -2,7 +2,7 @@
 //! `RingMap`: a reader's own map of a Ward-Beck ring that another process writes, read at the live edge.
 //!
 //! Why a separate file: reading another process's ring through shared memory (maps, the head word, the sweep's lock) is
-//! one job, apart from the writer (flow.rs) and the file reads of `ExtFlow` (external_flow.rs). Users: apps/mxl readout.rs (the
+//! one job, apart from the writer (write.rs) and the file reads of `ExtFlow` (external_flow.rs). Users: apps/mxl readout.rs (the
 //! levels and the PCM (Pulse-Code Modulation) of a flow of another process: the meters, the listen stream, every AES67 transmitter).
 //!
 //! Why: in a split Tap (WBS_PROCESSES=racks) the engine read such a flow as a copy of the whole ring, kept up to 5 s, so
@@ -52,7 +52,7 @@ impl RingMap {
             return None;
         }
         // SAFETY: a read-only shared map of a ring.header. The writer writes it in place and never makes it shorter
-        // (flow.rs initialise_files); the sweep removes it only without holders (we hold the lock).
+        // (files.rs `FlowFiles::create`); the sweep removes it only without holders (we hold the lock).
         let header = unsafe { memmap2::MmapOptions::new().len(HEADER_SIZE).map(&header_file).ok()? };
         let ring_header = unpack_header(&header);
         let (channel_count, buffer_length) = (ring_header.channel_count as usize, ring_header.buffer_length as usize);
@@ -65,7 +65,7 @@ impl RingMap {
             return None;
         }
         // SAFETY: a read-only shared map of ring.data. The writer makes a ring of a new size as a new file renamed
-        // over the old one (flow.rs), so this map keeps its own file and never faults.
+        // over the old one (files.rs), so this map keeps its own file and never faults.
         let data = unsafe { memmap2::MmapOptions::new().len(size).map(&data_file).ok()? };
         let ids = (file_id(&header_file.metadata().ok()?), file_id(&data_file.metadata().ok()?));
         Some(RingMap { header, data, ids, channel_count, buffer_length, sample_rate: ring_header.sample_rate, _lock: lock })
@@ -81,7 +81,7 @@ impl RingMap {
 
     /// Gives the writer's head now (the ring position of the next frame it writes).
     ///
-    /// Why: the reader reads up to it; the writer stores it after the samples of each commit (flow.rs).
+    /// Why: the reader reads up to it; the writer stores it after the samples of each commit (write.rs).
     pub fn head(&self) -> usize {
         // SAFETY: the map is HEADER_SIZE bytes and page-aligned, so bytes 8 … 11 are an aligned u32 the writer stores.
         let write_head = unsafe { &*(self.header.as_ptr().add(8) as *const AtomicU32) }.load(Ordering::Acquire);

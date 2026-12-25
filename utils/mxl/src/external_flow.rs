@@ -2,7 +2,7 @@
 //! `ExtFlow`: a flow that another writer owns, and its reader.
 //!
 //! Why a separate file: an external flow has a different layout (the CBC (Canadian Broadcasting Corporation) MXL (Media eXchange Layer) continuous layout) from the flows that
-//! this Tap writes (flow.rs). A Ward-Beck ring (ring.header + ring.data) that another process of the Tap writes (one
+//! this Tap writes (write.rs). A Ward-Beck ring (ring.header + ring.data) that another process of the Tap writes (one
 //! process per rack, docs/PROCESSES.md) is read here too. lib.rs re-exports it. Users: `Locate::external_flow` (apps/mxl), wbs-rackio `Reader`.
 
 use super::*;

@@ -3,8 +3,8 @@
 //! and small file functions.
 //!
 //! Why a separate file: the engine was ported from Python. These helpers make the Rust answers the same as the
-//! Python answers, number for number. They are not part of the ring format. lib.rs re-exports them. Users: flow.rs,
-//! view.rs, multichannel.rs and apps/mxl.
+//! Python answers, number for number. They are not part of the ring format. lib.rs re-exports them. Users: write.rs,
+//! view.rs, write.rs and apps/mxl.
 
 use super::*;
 

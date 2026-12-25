@@ -1,8 +1,8 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! The binary headers: the 64-byte ring.header of a Ward-Beck flow and the 2064-byte MXL (Media eXchange Layer) data header.
 //!
-//! Why a separate file: the byte layout of the headers is one job, apart from the flow's files and maps (flow.rs).
-//! lib.rs re-exports all items. Users: flow.rs, view.rs, apps/mxl and the readers in other crates.
+//! Why a separate file: the byte layout of the headers is one job, apart from the flow's files and maps (files.rs).
+//! lib.rs re-exports all items. Users: files.rs, read.rs, apps/mxl and the readers in other crates.
 
 use super::*;
 

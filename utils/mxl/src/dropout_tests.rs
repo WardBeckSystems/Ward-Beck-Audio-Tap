@@ -96,8 +96,8 @@ fn writers_that_make_one_flow_at_once_never_fault() {
             std::thread::spawn(move || {
                 go.wait();
                 for _ in 0..300 {
-                    let maps = flow.initialise_files().expect("the files");
-                    // SAFETY: the writer's own map of channel count × 2400 Float32 (initialise_files maps that size).
+                    let maps = flow.make_files().expect("the files");
+                    // SAFETY: the writer's own map of channel count × 2400 Float32 (`FlowFiles::create` maps that size).
                     unsafe { std::ptr::write_bytes(maps.data_writer, 0x3f, channels * 2400 * 4) };
                 }
             })

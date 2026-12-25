@@ -213,7 +213,7 @@ impl MxlEngine {
     /// also before its first want, so that a user can pick it (the pick is the want).
     fn list_unborn(&self, domains: &mut Map<String, Value>) {
         for flow in self.inner.flows.iter().chain(spitters::live_flows().iter()).filter(|flow| !flow.is_born()) {
-            let domain_path = Path::new(&flow.flow_dir).parent().map(|parent| parent.to_string_lossy().into_owned()).unwrap_or_default();
+            let domain_path = Path::new(flow.flow_dir()).parent().map(|parent| parent.to_string_lossy().into_owned()).unwrap_or_default();
             let key = domains
                 .iter()
                 .find(|(_, domain)| domain.get("path").and_then(|value| value.as_str()) == Some(domain_path.as_str()))
@@ -234,7 +234,7 @@ impl MxlEngine {
                 object.insert("domain_label".into(), domain_label);
                 object.insert("domain_id".into(), domain_id);
                 object.insert("folder".into(), json!(flow.flow_id));
-                object.insert("path".into(), json!(flow.flow_dir));
+                object.insert("path".into(), json!(flow.flow_dir()));
                 object.insert("active".into(), json!(false));
                 object.insert("born".into(), json!(false));
                 object.remove("created_at_tai_ns");

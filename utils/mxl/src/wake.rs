@@ -3,7 +3,7 @@
 //! the readers that wait for it; a reader sleeps until the next commit, or 20 milliseconds at the most.
 //!
 //! Why a separate file: the wake rule is one job, the same for every ring, apart from the header layout (header.rs)
-//! and the writers (flow.rs, multichannel.rs). Before it, each reader slept 2 … 5 milliseconds and looked at the head again:
+//! and the writers (write.rs). Before it, each reader slept 2 … 5 milliseconds and looked at the head again:
 //! the Tap made approximately 40,000 voluntary context switches a second, most of them for nothing. With it, a reader
 //! wakes when audio comes, so silence and unrouted modules cost no wakes. The 20 milliseconds timeout bounds a missed wake
 //! (a writer that made its ring again, a header that was written over): it costs one block, not silence.
@@ -38,7 +38,7 @@ unsafe fn word<'a>(header: *const u8, offset: usize) -> &'a AtomicU32 {
 /// Counts one commit in the header at `hdr` and wakes the readers that wait for it. The writer calls it after it
 /// wrote the head, so that a woken reader sees the new head.
 ///
-/// Why: this is the writer's half of the wake rule; flow.rs and multichannel.rs call it at the end of each write.
+/// Why: this is the writer's half of the wake rule; write.rs calls it at the end of each write.
 pub(crate) fn commit(header: *mut u8) {
     // SAFETY: the writer's maps live while it holds the maps lock; the header is HEADER_SIZE bytes.
     let (count, waiters) = unsafe { (word(header, COMMIT_OFFSET), word(header, WAITERS_OFFSET)) };
@@ -109,15 +109,6 @@ impl CommitWatch {
         // A writer that made its header again set the count to 0: do not go below 0.
         let _ = waiters.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |waiter_count| waiter_count.checked_sub(1));
         count.load(Ordering::SeqCst) != seen
-    }
-}
-
-impl MxlFlow {
-    /// Gives a watch of this flow's commits, or None while the flow is unborn (it has no ring.header file yet).
-    ///
-    /// Why: a reader of an engine flow waits for its commits as a reader in another process does.
-    pub fn watch(&self) -> Option<CommitWatch> {
-        if self.is_born() { CommitWatch::open(Path::new(&self.header_path)) } else { None }
     }
 }
 

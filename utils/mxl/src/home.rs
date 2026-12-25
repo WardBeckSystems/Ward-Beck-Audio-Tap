@@ -1,7 +1,7 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! The home domain and the flow registry: where this Tap's flows are, and how a plugin finds a flow by its id.
 //!
-//! Why a separate file: finding a flow is a different job from writing it (flow.rs). The MXL (Media eXchange Layer) application gives the
+//! Why a separate file: finding a flow is a different job from writing it (write.rs). The MXL (Media eXchange Layer) application gives the
 //! finder (`provide_home`) when it plugs in. Without the finder, a plugin still gets the default home (the shared memory base
 //! and the engine's domain) and the flows registered here. Thus no plugin depends on the MXL application.
 //! lib.rs re-exports all items. Users: every plugin (`wbs_mxl::engine()`), apps/mxl (`provide_home`), the racks

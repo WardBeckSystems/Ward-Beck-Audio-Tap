@@ -520,7 +520,7 @@ impl MxlEngine {
                     "tai_timestamp_ns": header.tai_timestamp_ns,
                     "overrun_count": header.overrun_count,
                     "underrun_count": header.underrun_count,
-                    "shm_path": flow.flow_dir,
+                    "shm_path": flow.flow_dir(),
                     "born": flow.is_born(),
                 })
             })

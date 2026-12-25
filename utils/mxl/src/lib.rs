@@ -12,11 +12,14 @@
 //! shell libraries".
 //!
 //! This file holds the constants of the format. Other files:
-//! - flow.rs: `MxlFlow`, one flow that this Tap writes: its files, its maps, its writers and readers.
-//! - birth.rs: rings on want: a flow gets its files at its first want (`birth`), not when it is made.
+//! - flow.rs: `MxlFlow`, one flow that this Tap writes: what it is made of and how it describes itself.
+//! - birth.rs: creation; rings on want: a flow gets its files at its first want (`birth`), not when it is made.
+//! - files.rs: the three files of a flow and their memory maps.
+//! - write.rs: the writers of samples.
+//! - read.rs: the readers of samples and of the header.
+//! - clock.rs: the lock of the write head to TAI and the dropout counters.
 //! - view.rs: what the API (Application Programming Interface) shows of a flow: the waveform bins, the meters, the ring snapshot, the sample slices.
 //! - clocked.rs: `ClockedWriter`, a running cursor on the TAI media clock for the receivers (AES67, NDI (Network Device Interface)), with slips.
-//! - multichannel.rs: the planar writer and the ring snapshot for channels 3 and up.
 //! - external_flow.rs: `ExtFlow`, a flow that another writer owns.
 //! - ringmap.rs: `RingMap`, a reader's own map of a ring of another process, read at the live edge (Tap #82).
 //! - home.rs: the home domain (`engine()`), the flow finder (`Locate`) and the registered flows.
@@ -29,32 +32,38 @@
 
 mod birth;
 mod claim;
+mod clock;
 mod clocked;
 mod external_flow;
+mod files;
 mod flow;
 mod header;
 mod helpers;
 mod home;
 mod ids;
-mod multichannel;
+mod read;
 mod ringmap;
 mod sweep;
 mod view;
 #[cfg(test)]
 mod dropout_tests;
 mod wake;
+mod write;
 pub use birth::*;
+pub use clock::{clock_position, CLOCK_SLIP_MAXIMUM_SECONDS, DROPOUT_MAXIMUM_SECONDS};
 pub use clocked::*;
 pub use external_flow::*;
+pub use files::{MapHold, Maps};
 pub use flow::*;
 pub use header::*;
 pub use helpers::*;
 pub use home::*;
 pub use ids::*;
-pub use multichannel::SNAPSHOT_WINDOW;
 pub use ringmap::RingMap;
+pub use view::SNAPSHOT_WINDOW;
 pub use sweep::{sweep_every_from_environment, sweep_idle_flows, sweep_idle_from_environment, sweep_line, Swept, SWEEP_EVERY, SWEEP_IDLE};
 pub use wake::*;
+pub use write::{write_planar, write_planar_at};
 
 use memmap2::{Mmap, MmapMut};
 use serde_json::{json, Value};
@@ -67,6 +76,10 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering}
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use wbs_common::{self as util};
+
+use clock::FlowClock;
+use files::FlowFiles;
+use view::FlowViews;
 
 /// ASCII (American Standard Code for Information Interchange) 'MXL1'. Why: the first 4 bytes of each ring.header; a reader checks them.
 pub const HEADER_MAGIC: u32 = 0x4D58_4C31;
