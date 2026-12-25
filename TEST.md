@@ -18,7 +18,7 @@ target/release/ward-beck-audio-tap --check
 | Check | What it checks |
 |---|---|
 | `host/tests/modular.rs` | No crate depends on a plugin (no exception: Ember+ and SNMP read the IS-12 model and the IS-07 tallies from the libraries `utils/nmos-model` and `utils/tally`). The host source names no plugin. No build script reads a different crate. |
-| `utils/common/src/guard.rs` | Ward-Beck pages and pages of this machine are allowed. Other origins are refused (suffix tricks, `http://` for an `https` domain, user info). `WBS_ALLOW_ORIGINS` and `WBS_ALLOW_HOSTS`. The Host check stops DNS rebinding. The CORS headers echo the origin, never `*`. |
+| `utils/common/src/guard.rs` | The hosts that serve the XTM and pages of this machine are allowed; the installers name the same hosts. Other origins are refused (unlisted subdomains, suffix tricks, `http://` for an `https` domain, user info). `WBS_ALLOW_ORIGINS` and `WBS_ALLOW_HOSTS`. The Host check stops DNS rebinding. The CORS headers echo the origin, never `*`. |
 | `host/src/server.rs` | The parse of Content-Length, chunked and keep-alive requests. The response has a Content-Length. A connection that waited too long in the queue gets 503. The stream slots have a limit. |
 | `host/src/http.rs` | `/tap` serves the Tap page. Only loopback can POST `/api/profile`. The split of a request target. |
 | `host/src/site.rs` | The site is served offline: index.html for `/` and app routes, locale paths, the cache headers, 404 for a missing file and for `..`. |

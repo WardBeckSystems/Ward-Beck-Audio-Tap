@@ -208,7 +208,7 @@ fi
 #    AES67 / RTSP (Real Time Streaming Protocol) from the network;
 #  - a Chrome / Edge / Brave policy lets the Ward-Beck sites reach the Tap on localhost
 #    (Chrome's Local Network Access would otherwise block them until the user allows it).
-SITES=(https://[*.]wbsps.ca https://[*.]ward-beck.ca https://[*.]ward-beck.com https://wardbecksystems.github.io https://[*.]apk.audio https://[*.]like.audio https://[*.]mccurdyradio.com https://[*.]mccurdyradio.ca https://[*.]mediaexchangelayer.com https://[*.]leitchclocks.com https://[*.]leitchtechnology.com https://[*.]leitchtechnology.ca)
+SITES=(https://wbsps.ca https://www.wbsps.ca https://xtm.wbsps.ca https://ward-beck.ca https://www.ward-beck.ca https://ward-beck.com https://www.ward-beck.com https://mccurdyradio.com https://www.mccurdyradio.com https://mccurdyradio.ca https://www.mccurdyradio.ca https://mediaexchangelayer.com https://www.mediaexchangelayer.com https://leitchclocks.com https://www.leitchclocks.com https://leitchtechnology.com https://www.leitchtechnology.com https://leitchtechnology.ca https://www.leitchtechnology.ca)
 FIREWALL_TOOL=/usr/libexec/ApplicationFirewall/socketfilterfw
 list_on firewall || echo "• Firewall left as it is: macOS asks once if the Tap may take connections; choose Allow$([ "$PROFILE" != local ] || echo ' or Deny (local only needs none)')"
 list_on browsers || echo "• Browser policy left out: a browser asks once if a Ward-Beck site may reach this Mac; choose Allow. A policy from an earlier install stays (uninstall.sh removes it)"

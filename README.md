@@ -282,8 +282,8 @@ The transmitters walk those hops back to the sources and print the whole chain i
 - **Stop:** `SIGINT` / `SIGTERM` / `POST /api/abandon` / `--abandon` all end in `abandon_ship()`: every Tap sink and
   loopback unloaded, playback handed back to the real speakers. The computer is never left silent.
 - **Only Ward-Beck pages:** the Tap is on loopback, but so is every web page in the browser. So each request is
-  checked (`utils/common/src/guard.rs`): a page's `Origin` must be a Ward-Beck site over https (the domains the installers
-  give local-network access, and their subdomains) or this machine (`http://127.0.0.1:*`, `localhost`); its own
+  checked (`utils/common/src/guard.rs`): a page's `Origin` must be a host that serves the XTM, over https (the exact hosts
+  that the installers give local-network access; no other subdomain) or this machine (`http://127.0.0.1:*`, `localhost`); its own
   origin is echoed back, never `*`. Any other page gets 403, its preflight no CORS headers. A request with no
   `Origin` (curl, scripts, plugins) is a process on this machine and is answered. The `Host` must name this machine
   (DNS rebinding). Each refusal is logged once per origin. Add your own with `WBS_ALLOW_ORIGINS`

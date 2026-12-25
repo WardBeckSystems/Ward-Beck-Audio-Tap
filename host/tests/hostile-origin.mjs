@@ -87,6 +87,7 @@ if (!up) { cleanup(); process.exit(1); }
 // ── 1. headers ────────────────────────────────────────────────────────────────────────────────────────────────────
 const good = 'https://xtm.wbsps.ca';
 const evil = 'https://evil.example';
+const unlisted = 'https://unlisted.wbsps.ca';
 let reply = await raw(tapPort, 'OPTIONS', '/api/status', { Origin: good, 'Access-Control-Request-Method': 'GET', 'Access-Control-Request-Private-Network': 'true' });
 check(reply.status === 204 && reply.headers['access-control-allow-origin'] === good && reply.headers['access-control-allow-private-network'] === 'true',
   'xtm.wbsps.ca preflight: its origin echoed, private network allowed', JSON.stringify(reply.headers));
@@ -98,6 +99,8 @@ reply = await raw(tapPort, 'OPTIONS', '/api/abandon', { Origin: evil, 'Access-Co
 check(!reply.headers['access-control-allow-origin'] && !reply.headers['access-control-allow-private-network'], 'hostile preflight: no CORS headers', JSON.stringify(reply.headers));
 reply = await raw(tapPort, 'POST', '/api/abandon', { Origin: evil, 'Content-Type': 'text/plain' }, '{}');
 check(reply.status === 403, 'hostile POST /api/abandon: 403', String(reply.status));
+reply = await raw(tapPort, 'POST', '/api/abandon', { Origin: unlisted, 'Content-Type': 'text/plain' }, '{}');
+check(reply.status === 403, 'unlisted subdomain POST /api/abandon: 403', String(reply.status));
 reply = await raw(tapPort, 'POST', '/api/abandon', { Host: `evil.example:${tapPort}` }, '{}');
 check(reply.status === 403, 'rebound Host (DNS rebinding) POST /api/abandon: 403', String(reply.status));
 reply = await raw(tapPort, 'GET', '/api/status', { Origin: 'null' });
@@ -171,6 +174,8 @@ reply = await raw(rpcPort, 'POST', '/', { Host: `studio-pc.example:${rpcPort}` }
 check(reply.status === 403 && !/Alive/.test(reply.body), 'RPC: a program with no Origin under a foreign host name: 403', `${reply.status} ${reply.body}`);
 reply = await raw(rpcPort, 'POST', '/', { Origin: evil, 'Content-Type': 'text/plain' }, alive);
 check(reply.status === 403 && !cors(reply).length && !/Alive/.test(reply.body), 'RPC: unknown origin 403, no CORS headers', `${reply.status} ${JSON.stringify(reply.headers)}`);
+reply = await raw(rpcPort, 'POST', '/', { Origin: unlisted }, alive);
+check(reply.status === 403 && !cors(reply).length, 'RPC: unlisted subdomain 403, no CORS headers', `${reply.status} ${JSON.stringify(reply.headers)}`);
 reply = await raw(rpcPort, 'OPTIONS', '/', { Origin: evil, 'Access-Control-Request-Method': 'POST' });
 check(!cors(reply).length, 'RPC: hostile preflight: no CORS headers', JSON.stringify(reply.headers));
 reply = await raw(rpcPort, 'POST', '/', { Origin: `http://rebound.example:${rpcPort}`, Host: `rebound.example:${rpcPort}` }, alive);

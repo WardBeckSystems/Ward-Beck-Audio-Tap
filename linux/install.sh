@@ -424,7 +424,7 @@ fi
 # reaching the Tap on localhost until the user allows it. A browser policy allows the Ward-Beck
 # sites up front (Chrome, Chromium, Brave, Edge read the JSON (JavaScript Object Notation) files of their managed
 # policies folder in the system configuration folder).
-BROWSER_POLICY_JSON='{ "LocalNetworkAccessAllowedForUrls": ["https://[*.]wbsps.ca", "https://[*.]ward-beck.ca", "https://[*.]ward-beck.com", "https://wardbecksystems.github.io", "https://[*.]apk.audio", "https://[*.]like.audio", "https://[*.]mccurdyradio.com", "https://[*.]mccurdyradio.ca", "https://[*.]mediaexchangelayer.com", "https://[*.]leitchclocks.com", "https://[*.]leitchtechnology.com", "https://[*.]leitchtechnology.ca"] }'
+BROWSER_POLICY_JSON='{ "LocalNetworkAccessAllowedForUrls": ["https://wbsps.ca", "https://www.wbsps.ca", "https://xtm.wbsps.ca", "https://ward-beck.ca", "https://www.ward-beck.ca", "https://ward-beck.com", "https://www.ward-beck.com", "https://mccurdyradio.com", "https://www.mccurdyradio.com", "https://mccurdyradio.ca", "https://www.mccurdyradio.ca", "https://mediaexchangelayer.com", "https://www.mediaexchangelayer.com", "https://leitchclocks.com", "https://www.leitchclocks.com", "https://leitchtechnology.com", "https://www.leitchtechnology.com", "https://leitchtechnology.ca", "https://www.leitchtechnology.ca"] }'
 browser_policies_written=""
 if list_on browsers; then
   for policy_folder in "${BROWSER_POLICY_FOLDERS[@]}"; do

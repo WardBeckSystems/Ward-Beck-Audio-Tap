@@ -10,7 +10,7 @@
 //!
 //! - **Origin.** A browser always names the page that sends a cross-site request (`Origin`). A page cannot change
 //!   it. The Tap answers only Ward-Beck pages:
-//!   - the domains that the installers give local-network access (`LOCAL_NETWORK_ACCESS_DOMAINS`, over https, with their subdomains),
+//!   - the hosts that serve the XTM console (`LOCAL_NETWORK_ACCESS_HOSTS`, over https; exact names, no other subdomain),
 //!   - each page from this machine (`http://127.0.0.1:*`, `localhost`, `[::1]`: the dashboard, the M7880 / M7886
 //!     panel ports, a development server),
 //!   - the extra origins in `WBS_ALLOW_ORIGINS` (comma-separated, `https://example.com` or `https://*.example.com`).
@@ -55,24 +55,34 @@ use std::collections::HashSet;
 use std::net::IpAddr;
 use std::sync::{Mutex, OnceLock, RwLock};
 
-/// The domains that the installers give local-network access (linux/install.sh, windows/install.ps1,
-/// macos/install.sh: LocalNetworkAccessAllowedForUrls), each with its subdomains, over https.
+/// The hosts that serve the XTM console: each bare domain and its `www`, and xtm.wbsps.ca. The installers give the
+/// same hosts local-network access (linux/install.sh, macos/install.sh: LocalNetworkAccessAllowedForUrls). Exact names,
+/// over https: no other subdomain.
 ///
-/// Why: the browser lets these pages reach the Tap, so the Tap must answer them too.
-pub const LOCAL_NETWORK_ACCESS_DOMAINS: [&str; 12] = [
+/// Why: the browser lets these pages reach the Tap, so the Tap must answer them too. Each name here can control the Tap,
+/// so one XSS (cross-site scripting) or subdomain takeover on it gives that control (security audit 2026-12-24, M2):
+/// the list holds no name that does not serve the console. A plant adds its own with `WBS_ALLOW_ORIGINS`.
+pub const LOCAL_NETWORK_ACCESS_HOSTS: [&str; 19] = [
     "wbsps.ca",
+    "www.wbsps.ca",
+    "xtm.wbsps.ca",
     "ward-beck.ca",
+    "www.ward-beck.ca",
     "ward-beck.com",
-    "wardbecksystems.github.io",
-    "apk.audio",
-    "like.audio",
+    "www.ward-beck.com",
     "mccurdyradio.com",
+    "www.mccurdyradio.com",
     "mccurdyradio.ca",
+    "www.mccurdyradio.ca",
     "mediaexchangelayer.com",
+    "www.mediaexchangelayer.com",
     // LEITCHclocks.com, served with the XTM (user, 2026-12-17: "it is part of the family now")
     "leitchclocks.com",
+    "www.leitchclocks.com",
     "leitchtechnology.com",
+    "www.leitchtechnology.com",
     "leitchtechnology.ca",
+    "www.leitchtechnology.ca",
 ];
 
 /// The names of this machine. Why: a page or a Host with one of these names is local.
@@ -331,7 +341,7 @@ pub fn origin_allowed(origin: &str, policy: &Policy) -> bool {
     if (scheme == "http" || scheme == "https") && LOOPBACK.contains(&host.as_str()) {
         return true;
     }
-    if scheme == "https" && LOCAL_NETWORK_ACCESS_DOMAINS.iter().any(|domain| under(&host, domain)) {
+    if scheme == "https" && LOCAL_NETWORK_ACCESS_HOSTS.contains(&host.as_str()) {
         return true;
     }
     policy.origins.iter().any(|extra| {
@@ -510,9 +520,6 @@ mod tests {
             "https://wbsps.ca",
             "https://ward-beck.ca",
             "https://www.ward-beck.com",
-            "https://wardbecksystems.github.io",
-            "https://apk.audio",
-            "https://xtm.like.audio",
             "https://mccurdyradio.com",
             "https://www.mccurdyradio.ca",
             "https://mediaexchangelayer.com",
@@ -522,6 +529,50 @@ mod tests {
             "HTTPS://XTM.WBSPS.CA",
         ] {
             assert!(origin_allowed(origin, &policy), "{origin}");
+        }
+    }
+
+    /// M2: a name that does not serve the console gets 403 on the Tap port, also under a listed domain.
+    #[test]
+    fn unlisted_subdomains_get_403() {
+        let policy = default_policy();
+        for origin in [
+            "https://evil.wbsps.ca",
+            "https://a.xtm.wbsps.ca",
+            "https://xtm.ward-beck.ca",
+            "https://shop.mccurdyradio.com",
+            "https://wardbecksystems.github.io",
+            "https://apk.audio",
+            "https://like.audio",
+            "https://xtm.like.audio",
+        ] {
+            for method in ["GET", "POST"] {
+                let verdict = check(method, Some(origin), Some("127.0.0.1:8467"), &policy);
+                assert_eq!(verdict, Verdict::Refuse(format!("origin {origin}")), "{method} {origin}");
+            }
+            assert_eq!(check("OPTIONS", Some(origin), Some("127.0.0.1:8467"), &policy), Verdict::Preflight, "{origin}");
+            assert!(!node_may_write(Some(origin), Some("192.168.1.5:9014"), &policy), "{origin}");
+        }
+        // the user adds one
+        let added = Policy { origins: vec!["https://evil.wbsps.ca".into()], ..policy };
+        assert!(origin_allowed("https://evil.wbsps.ca", &added));
+    }
+
+    /// The installers give local-network access to the same hosts as the guard answers, no more and no fewer.
+    #[test]
+    fn installers_name_the_same_hosts() {
+        let wanted: std::collections::BTreeSet<&str> = LOCAL_NETWORK_ACCESS_HOSTS.into_iter().collect();
+        for (installer, text, start) in [
+            ("linux/install.sh", include_str!("../../../linux/install.sh"), "BROWSER_POLICY_JSON="),
+            ("macos/install.sh", include_str!("../../../macos/install.sh"), "SITES=("),
+        ] {
+            let line = text.lines().find(|line| line.trim_start().starts_with(start)).expect(installer);
+            let given: std::collections::BTreeSet<&str> = line
+                .split("https://")
+                .skip(1)
+                .map(|rest| rest.split(['"', ' ', ')']).next().unwrap_or(""))
+                .collect();
+            assert_eq!(given, wanted, "{installer}");
         }
     }
 
