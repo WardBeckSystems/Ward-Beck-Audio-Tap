@@ -7,7 +7,7 @@
 
 use crate::information::sdp_information;
 use crate::quality::{ImpairmentCounts, Quality};
-use crate::sdp::{refclk, sdp, SdpInformation};
+use crate::sdp::{refclk, SdpInformation, SessionDescription};
 use crate::{fnv, frames_for, group_for, host_v4, ltc_slot, on_demand, port, ptime_text, router_slot, receiver_fold_flow, receiver_fold_index};
 use crate::{on_demand_indexes, BATCH, BATCH_INDEX, ENGINE_FLOWS, EXTRA_INDEX, TWIN_OFFSET, TWIN_SUFFIX, LOOP_OUTPUTS};
 use crate::{Engine, LTC_INDEX, LTC_COUNT, PTIME_FRAMES, ROUTER_INDEX, ROUTER_COUNT, RECEIVER_FOLD_OUTPUTS, SPITTER_EXTRA};
@@ -170,7 +170,14 @@ impl Transmitter {
     /// Gives the SDP with the information `information`. Why: a withdrawal must give the SDP that was announced.
     pub(crate) fn sdp_with(&self, information: &SdpInformation) -> String {
         let specification = &self.specification;
-        sdp(&specification.id, &specification.flow, specification.engine, &self.name, self.version, self.group, specification.channels, specification.sample_rate, specification.frames, &refclk(services::aoip().ptp_leader()), information)
+        SessionDescription::new(&specification.id, &specification.flow, self.group)
+            .engine(specification.engine)
+            .name(&self.name)
+            .version(self.version)
+            .audio_format(specification.channels, specification.sample_rate, specification.frames)
+            .reference_clock(&refclk(services::aoip().ptp_leader()))
+            .information(information)
+            .text()
     }
 
     /// Gives the status of the transmitter as JSON (JavaScript Object Notation): all its keys, or only `fields` (flow_id is always in it).

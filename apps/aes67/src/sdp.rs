@@ -9,62 +9,125 @@ use crate::{fnv, host_v4, port, ptime_text, ttl, Engine, PAYLOAD_TYPE};
 use std::net::Ipv4Addr;
 use wbs_plugin::{path, services};
 
-/// The ts-refclk value of the SDP (RFC 7273) from the PTP (Precision Time Protocol) leader. Why: `sdp` names the clock of the stream.
+/// The ts-refclk value of the SDP (RFC 7273) from the PTP (Precision Time Protocol) leader. Why: `SessionDescription` names the clock of the stream.
 pub use wbs_net::refclk;
 
-/// Gives the SDP (RFC 4566 with the AES67 / RFC 7273 clock attributes) of one transmitter.
+/// Builds the SDP (RFC 4566 with the AES67 / RFC 7273 clock attributes) of one transmitter.
 ///
-/// Why: SAP, RTSP and the API (Application Programming Interface) give this SDP to the receivers. `transmitter_id` makes the session identifier; `flow` is the MXL (Media eXchange Layer) flow
-/// that the media i= names.
-#[allow(clippy::too_many_arguments)]
-pub fn sdp(
-    transmitter_id: &str,
-    flow: &str,
-    engine: Engine,
-    name: &str,
-    version: u32,
+/// Why: SAP, RTSP and the API (Application Programming Interface) give this SDP to the receivers. A stream has many
+/// facts, and several have the same type: a builder names each one where it is set. `new` takes the facts that no
+/// stream can do without. The rest start as: the native engine, no name, version 0, 2 channels at 48000 hertz with 48
+/// frames a packet, the reference clock of a host without a PTP leader, and no signal information.
+#[derive(Clone, Debug)]
+#[must_use]
+pub struct SessionDescription<'a> {
+    transmitter_identifier: &'a str,
+    flow: &'a str,
     group: Ipv4Addr,
+    engine: Engine,
+    name: &'a str,
+    version: u32,
     channels: usize,
     sample_rate: u32,
     frames: usize,
-    reference_clock: &str,
-    information: &SdpInformation,
-) -> String {
-    let host = host_v4();
-    let session_identifier = fnv(transmitter_id);
-    let (port, ttl) = (port(), ttl());
-    let ptime = ptime_text(frames, sample_rate);
-    let by = match engine {
-        Engine::Native => "AES67",
-        Engine::Gst => "ipMXL-67-30-gst",
-    };
-    format!(
-        "v=0\r\n\
-         o=- {session_identifier} {version} IN IP4 {host}\r\n\
-         s={name}\r\n\
-         i={session_i}\r\n\
-         c=IN IP4 {group}/{ttl}\r\n\
-         t=0 0\r\n\
-         a=recvonly\r\n\
-         {app}{tape}{path}m=audio {port} RTP/AVP {PAYLOAD_TYPE}\r\n\
-         i={media_i}\r\n\
-         a=rtpmap:{PAYLOAD_TYPE} L24/{sample_rate}/{channels}\r\n\
-         a=ptime:{ptime}\r\n\
-         a=maxptime:{ptime}\r\n\
-         a=source-filter: incl IN IP4 {group} {host}\r\n\
-         a=ts-refclk:{reference_clock}\r\n\
-         a=mediaclk:direct=0\r\n{channel_descriptions}",
-        session_i = information_line(if information.session.is_empty() { format!("Ward-Beck {by}") } else { information.session.clone() }),
-        media_i = information_line(format!("{}MXL flow {flow} → Ward-Beck {by}", if information.routed_from.is_empty() { String::new() } else { format!("Routed from {} → ", information.routed_from) })),
-        channel_descriptions = information.channels,
-        app = information.app.as_ref().map(|application| format!(
-            "a=x-wbs-app:{} {}\r\na=x-wbs-domain:{}\r\na=x-wbs-shape:{}\r\n",
-            information_line(application.model.clone()), information_line(application.name.clone()), information_line(application.domain.clone()),
-            application.svg.chars().filter(|character| !character.is_control()).collect::<String>()
-        )).unwrap_or_default(),
-        tape = if information.tape.is_empty() { String::new() } else { format!("a=x-wbs-tape:{}\r\n", information_line(information.tape.clone())) },
-        path = path_lines(&information.path, &format!("Sent as AES67 L24/{sample_rate}/{channels} ({by}), {ptime} ms packets, to {group}:{port} TTL {ttl}, as \"{name}\""), &format!("http://{host}:{}", wbs_common::port())),
-    )
+    reference_clock: Option<&'a str>,
+    information: Option<&'a SdpInformation>,
+}
+
+impl<'a> SessionDescription<'a> {
+    /// Starts the description of the transmitter `transmitter_identifier`, which sends to `group`.
+    ///
+    /// `transmitter_identifier` makes the session identifier; `flow` is the MXL (Media eXchange Layer) flow that the
+    /// media i= names.
+    pub fn new(transmitter_identifier: &'a str, flow: &'a str, group: Ipv4Addr) -> Self {
+        Self { transmitter_identifier, flow, group, engine: Engine::Native, name: "", version: 0, channels: 2, sample_rate: 48_000, frames: 48, reference_clock: None, information: None }
+    }
+
+    /// Sets the engine that sends the stream. Why: the i= lines and the path name it.
+    pub fn engine(mut self, engine: Engine) -> Self {
+        self.engine = engine;
+        self
+    }
+
+    /// Sets the name of the transmitter (s=).
+    pub fn name(mut self, name: &'a str) -> Self {
+        self.name = name;
+        self
+    }
+
+    /// Sets the version of the session (o=). Why: a receiver takes a higher version as a change.
+    pub fn version(mut self, version: u32) -> Self {
+        self.version = version;
+        self
+    }
+
+    /// Sets the audio format: the channels, the sample rate in hertz and the frames of one packet (ptime).
+    pub fn audio_format(mut self, channels: usize, sample_rate: u32, frames: usize) -> Self {
+        (self.channels, self.sample_rate, self.frames) = (channels, sample_rate, frames);
+        self
+    }
+
+    /// Sets the ts-refclk value (`refclk`).
+    pub fn reference_clock(mut self, reference_clock: &'a str) -> Self {
+        self.reference_clock = Some(reference_clock);
+        self
+    }
+
+    /// Sets what the SDP says about the signal.
+    pub fn information(mut self, information: &'a SdpInformation) -> Self {
+        self.information = Some(information);
+        self
+    }
+
+    /// Gives the SDP text, with the address of this host and the port and TTL (Time To Live) of the transmitters.
+    pub fn text(&self) -> String {
+        let Self { transmitter_identifier, flow, group, engine, name, version, channels, sample_rate, frames, .. } = *self;
+        let unknown_clock;
+        let reference_clock = match self.reference_clock {
+            Some(reference_clock) => reference_clock,
+            None => {
+                unknown_clock = refclk(None);
+                &unknown_clock
+            }
+        };
+        let no_information = SdpInformation::default();
+        let information = self.information.unwrap_or(&no_information);
+        let host = host_v4();
+        let session_identifier = fnv(transmitter_identifier);
+        let (port, ttl) = (port(), ttl());
+        let ptime = ptime_text(frames, sample_rate);
+        let by = match engine {
+            Engine::Native => "AES67",
+            Engine::Gst => "ipMXL-67-30-gst",
+        };
+        format!(
+            "v=0\r\n\
+             o=- {session_identifier} {version} IN IP4 {host}\r\n\
+             s={name}\r\n\
+             i={session_i}\r\n\
+             c=IN IP4 {group}/{ttl}\r\n\
+             t=0 0\r\n\
+             a=recvonly\r\n\
+             {app}{tape}{path}m=audio {port} RTP/AVP {PAYLOAD_TYPE}\r\n\
+             i={media_i}\r\n\
+             a=rtpmap:{PAYLOAD_TYPE} L24/{sample_rate}/{channels}\r\n\
+             a=ptime:{ptime}\r\n\
+             a=maxptime:{ptime}\r\n\
+             a=source-filter: incl IN IP4 {group} {host}\r\n\
+             a=ts-refclk:{reference_clock}\r\n\
+             a=mediaclk:direct=0\r\n{channel_descriptions}",
+            session_i = information_line(if information.session.is_empty() { format!("Ward-Beck {by}") } else { information.session.clone() }),
+            media_i = information_line(format!("{}MXL flow {flow} → Ward-Beck {by}", if information.routed_from.is_empty() { String::new() } else { format!("Routed from {} → ", information.routed_from) })),
+            channel_descriptions = information.channels,
+            app = information.app.as_ref().map(|application| format!(
+                "a=x-wbs-app:{} {}\r\na=x-wbs-domain:{}\r\na=x-wbs-shape:{}\r\n",
+                information_line(application.model.clone()), information_line(application.name.clone()), information_line(application.domain.clone()),
+                application.svg.chars().filter(|character| !character.is_control()).collect::<String>()
+            )).unwrap_or_default(),
+            tape = if information.tape.is_empty() { String::new() } else { format!("a=x-wbs-tape:{}\r\n", information_line(information.tape.clone())) },
+            path = path_lines(&information.path, &format!("Sent as AES67 L24/{sample_rate}/{channels} ({by}), {ptime} ms packets, to {group}:{port} TTL {ttl}, as \"{name}\""), &format!("http://{host}:{}", wbs_common::port())),
+        )
+    }
 }
 
 /// Gives the signal path lines of the SDP (wbs_plugin::path), at the session level before m=. Empty when the path is
@@ -93,7 +156,7 @@ pub fn path_lines(path: &[String], last: &str, base: &str) -> String {
 
 /// What the SDP of a transmitter says about its signal (the i= lines and the block of each channel).
 ///
-/// Why: information.rs finds it, and `sdp` writes it. A change makes a new announcement.
+/// Why: information.rs finds it, and `SessionDescription` writes it. A change makes a new announcement.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SdpInformation {
     /// The session i=: "Source: … · Playing: … · Line fault: …".

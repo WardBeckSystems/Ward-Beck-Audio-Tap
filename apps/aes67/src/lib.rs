@@ -68,7 +68,7 @@ pub use information::{current_song, flow_path};
 pub use plugin::plug;
 pub use quality::{ImpairmentCounts, Impairment, Quality};
 pub use ravenna::{parse_rtsp_request, rtsp_reply, rtsp_response, rtsp_target, RtspRequest, RtspTarget};
-pub use sdp::{channel_lines, path_lines, refclk, sdp, SdpInformation};
+pub use sdp::{channel_lines, path_lines, refclk, SdpInformation, SessionDescription};
 pub use sender::pick_frames;
 pub use transmitters::on_demand_label;
 pub use wire::{linear_24_payload, rtp_packet, sap_packet};
@@ -440,7 +440,7 @@ mod tests {
         assert!(packet.windows(16).any(|window| window == b"application/sdp\0"));
         assert_eq!(sap_packet("f", 0, "", true)[0], 0x24);
         // Read it back with the SAP / SDP reader of the shell library (wbs_sdp), never with another application.
-        let (_, _, delete, text) = wbs_sdp::parse_sap(&sap_packet("f", 0, &sdp("f", "f", Engine::Native, "Master", 0, Ipv4Addr::new(239, 69, 1, 1), 2, 48000, 48, &refclk(None), &SdpInformation::default()), false)).unwrap();
+        let (_, _, delete, text) = wbs_sdp::parse_sap(&sap_packet("f", 0, &SessionDescription::new("f", "f", Ipv4Addr::new(239, 69, 1, 1)).name("Master").text(), false)).unwrap();
         assert!(!delete);
         let facts = wbs_sdp::facts(&text);
         assert_eq!(facts.group.as_deref(), Some("239.69.1.1"));
@@ -454,7 +454,7 @@ mod tests {
 
     #[test]
     fn sdp_name_and_version() {
-        let text = sdp("wbs-flow-ref-tone", "wbs-flow-ref-tone", Engine::Native, "Studio A Tone", 3, Ipv4Addr::new(239, 69, 1, 2), 2, 48000, 48, &refclk(None), &SdpInformation::default());
+        let text = SessionDescription::new("wbs-flow-ref-tone", "wbs-flow-ref-tone", Ipv4Addr::new(239, 69, 1, 2)).name("Studio A Tone").version(3).text();
         let line = |prefix: &str| text.lines().find(|candidate| candidate.starts_with(prefix)).unwrap().to_string();
         assert_eq!(line("s="), "s=Studio A Tone");
         assert_eq!(line("i="), "i=Ward-Beck AES67");
@@ -469,7 +469,7 @@ mod tests {
 
     #[test]
     fn wide_odd_rate_and_twin_sdps() {
-        let text = sdp("wbs-flow-bit-spitter-16@125us.gst", "wbs-flow-bit-spitter-16", Engine::Gst, "BS", 0, Ipv4Addr::new(239, 69, 1, 116), 16, 48000, 6, &refclk(None), &SdpInformation::default());
+        let text = SessionDescription::new("wbs-flow-bit-spitter-16@125us.gst", "wbs-flow-bit-spitter-16", Ipv4Addr::new(239, 69, 1, 116)).engine(Engine::Gst).name("BS").audio_format(16, 48000, 6).text();
         assert!(text.contains("i=Ward-Beck ipMXL-67-30-gst\r\n"), "{text}");
         assert!(text.contains("i=MXL flow wbs-flow-bit-spitter-16 → Ward-Beck ipMXL-67-30-gst\r\n"), "{text}");
         assert!(text.contains("a=rtpmap:96 L24/48000/16\r\na=ptime:0.125\r\na=maxptime:0.125\r\n"), "{text}");
@@ -717,6 +717,33 @@ mod information_tests {
     }
 
     #[test]
+    fn session_description_text_is_exact() {
+        // Every optional line, in its order. The text on the wire must not change when the code that writes it changes.
+        let information = SdpInformation {
+            session: "Source: M452S".into(),
+            routed_from: "Browser Tab".into(),
+            channels: channel_lines(&[ChannelDescription { label: "AES 1/2 A".into(), track: "Left side".into(), information: "sweep".into(), params: "Pattern=sweep".into() }], 0, 1),
+            path: vec!["Router input 1".into(), "Parametric EQ\u{1F}/api/racks/M462B.2?on=true".into()],
+            tape: "#3a78d8 DAN".into(),
+            app: Some(wbs_plugin::shape::AppTag { name: "FADERS".into(), model: "M470F".into(), domain: "CONSOLE".into(), svg: "<svg>\n</svg>".into() }),
+        };
+        let text = SessionDescription::new("f", "wbs-flow-x", Ipv4Addr::new(239, 69, 1, 1)).name("Studio A").version(7).information(&information).text();
+        let (host, identifier, web_port, reference_clock) = (host_v4(), fnv("f"), wbs_common::port(), refclk(None));
+        let expected = format!(
+            "v=0\r\no=- {identifier} 7 IN IP4 {host}\r\ns=Studio A\r\ni=Source: M452S\r\nc=IN IP4 239.69.1.1/16\r\nt=0 0\r\na=recvonly\r\n\
+             a=x-wbs-app:M470F FADERS\r\na=x-wbs-domain:CONSOLE\r\na=x-wbs-shape:<svg></svg>\r\na=x-wbs-tape:#3a78d8 DAN\r\n\
+             a=x-wbs-path:Router input 1 → Parametric EQ → Sent as AES67 L24/48000/2 (AES67), 1 ms packets, to 239.69.1.1:5004 TTL 16, as \"Studio A\"\r\n\
+             a=x-wbs-step:1 Router input 1\r\na=x-wbs-step:2 Parametric EQ\r\na=x-wbs-control:2 http://{host}:{web_port}/api/racks/M462B.2?on=true\r\n\
+             a=x-wbs-step:3 Sent as AES67 L24/48000/2 (AES67), 1 ms packets, to 239.69.1.1:5004 TTL 16, as \"Studio A\"\r\n\
+             m=audio 5004 RTP/AVP 96\r\ni=Routed from Browser Tab → MXL flow wbs-flow-x → Ward-Beck AES67\r\n\
+             a=rtpmap:96 L24/48000/2\r\na=ptime:1\r\na=maxptime:1\r\na=source-filter: incl IN IP4 239.69.1.1 {host}\r\n\
+             a=ts-refclk:{reference_clock}\r\na=mediaclk:direct=0\r\n\
+             a=Channel:01\r\na=label:AES 1/2 A\r\na=track-name:Left_side\r\na=i:sweep\r\na=synth-info:Pattern=sweep\r\n"
+        );
+        assert_eq!(text, expected);
+    }
+
+    #[test]
     fn information_lines_and_channel_block() {
         let channel = |label: &str| ChannelDescription { label: label.into(), track: format!("{label} X"), information: format!("{label} sweep"), params: "Pattern=sweep".into() };
         let information = SdpInformation {
@@ -727,7 +754,7 @@ mod information_tests {
             tape: "#3a78d8 DAN".into(),
             app: Some(wbs_plugin::shape::AppTag { name: "FADERS".into(), model: "M470F".into(), domain: "CONSOLE".into(), svg: wbs_plugin::shape::Domain::Console.svg() }),
         };
-        let text = sdp("f", "wbs-flow-x", Engine::Native, "N", 0, Ipv4Addr::new(239, 69, 1, 1), 2, 48000, 48, &refclk(None), &information);
+        let text = SessionDescription::new("f", "wbs-flow-x", Ipv4Addr::new(239, 69, 1, 1)).name("N").information(&information).text();
         assert!(text.contains("\r\ni=Source: M452S · Playing: Zara Larsson - Midnight Sun · Line fault: Clean\r\nc="), "{text}");
         assert!(text.contains("m=audio 5004 RTP/AVP 96\r\ni=Routed from Browser Tab → MXL flow wbs-flow-x → Ward-Beck AES67\r\na=rtpmap"), "{text}");
         // Channels 2..3 of the flow, numbered again from 01.
