@@ -40,8 +40,38 @@ list_read() {
   LIST_OLD=" $(sed -n 's/.*"left_out": *"\([a-z ]*\)".*/\1/p' "$1" 2>/dev/null | head -1) "
 }
 
+# Why: the width is that of the terminal the list is shown on. A log or a pipe has none: one line each there, unless
+# COLUMNS says otherwise. It is asked of /dev/tty, because the standard input may be a pipe or a here-string.
+list_width() {
+  local rows="" width=0
+  if [ -t 1 ]; then read -r rows width <<<"$({ stty size </dev/tty; } 2>/dev/null || true)"; fi
+  [ "${width:-0}" -gt 0 ] 2>/dev/null || width=${COLUMNS:-100000}
+  LIST_WIDTH=$width
+}
+
+# Why: a long line breaks between words, and its next lines start under the text, not at the left edge.
+# list_print <prefix> <text>, after list_width
+list_print() {
+  local room line="" word indent
+  local measured=${1//•/-}   # one column for the dot in every locale: without UTF-8 bash counts its three bytes
+  room=$((LIST_WIDTH - ${#measured} - 1))
+  [ "$room" -ge 20 ] || room=20
+  indent=$(printf '%*s' "${#measured}" '')
+  local prefix="$1" words
+  read -r -a words <<<"$2"
+  for word in "${words[@]}"; do
+    if [ -n "$line" ] && [ $((${#line} + 1 + ${#word})) -gt "$room" ]; then
+      printf '%s%s\n' "$prefix" "$line"
+      prefix="$indent"; line="$word"
+    else
+      line="${line:+$line }$word"
+    fi
+  done
+  printf '%s%s\n' "$prefix" "$line"
+}
+
 # Why: what an install cannot do without is on the list too, with no number.
-list_always() { LIST_ALWAYS="$LIST_ALWAYS  •     $1"$'\n'; }
+list_always() { LIST_ALWAYS="$LIST_ALWAYS$1"$'\n'; }
 
 # Why: one line of the list. list_add <name> <yes|no: how it stands when nobody chose> <text>
 list_add() {
@@ -66,15 +96,19 @@ list_on() {
 
 # Why: the clock service is not the Tap's own, so it stands apart from the rest of the list.
 list_show() {
-  local line_index=0 mark
+  local line_index=0 mark prefix always
+  list_width
   echo "Nothing is installed or changed yet. This install will do these:"
-  printf '%s' "$LIST_ALWAYS"
+  while IFS= read -r always; do
+    [ -z "$always" ] || list_print "  •     " "$always"
+  done <<<"$LIST_ALWAYS"
   while [ "$line_index" -lt "$LIST_COUNT" ]; do
     if [ "${LIST_KEY[line_index]}" = chrony ]; then
       echo "This computer's clock service:"
     fi
     if [ "${LIST_ON[line_index]}" = yes ]; then mark=x; else mark=" "; fi
-    printf ' [%s] %2d  %-11s %s\n' "$mark" "$((line_index + 1))" "${LIST_KEY[line_index]}" "${LIST_TEXT[line_index]}"
+    printf -v prefix ' [%s] %2d  %-11s ' "$mark" "$((line_index + 1))" "${LIST_KEY[line_index]}"
+    list_print "$prefix" "${LIST_TEXT[line_index]}"
     line_index=$((line_index + 1))
   done
 }

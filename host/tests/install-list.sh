@@ -278,6 +278,27 @@ eq "numbers and names pick buckets (a wrong one is asked again)" "$EXIT_STATUS/$
 run lin "\n"
 eq "  an update does not ask" "$(grep -c 'Enter = every module' "$TEMPORARY_FOLDER/out")/$(modules_in_json)" '0/["OUTPUTS","INTERCOM"]'
 
+# --- long lines -------------------------------------------------------------------------------------------------------
+echo "Long lines break between words"
+# shown <COLUMNS, or empty for none>: the list with one long line of each kind, on an output that is no terminal
+shown() {
+  env -i PATH="$STAND_IN_FOLDER" ${1:+COLUMNS="$1"} "$BASH_PROGRAM" -c 'set -euo pipefail; . "$1"
+    list_always "alpha bravo charlie delta echo foxtrot golf hotel"
+    list_add site yes "india juliett kilo lima mike november oscar papa"
+    list_show' shown "$ROOT/linux/install-list.sh" </dev/null >"$TEMPORARY_FOLDER/out" 2>&1
+}
+shown 40
+eq "40 columns: whole words, next lines under the text" "$(tail -n +2 "$TEMPORARY_FOLDER/out")" \
+'  •     alpha bravo charlie delta echo
+        foxtrot golf hotel
+ [x]  1  site        india juliett kilo
+                     lima mike november
+                     oscar papa'
+shown ""
+eq "a log: one line each" "$(tail -n +2 "$TEMPORARY_FOLDER/out")" \
+'  •     alpha bravo charlie delta echo foxtrot golf hotel
+ [x]  1  site        india juliett kilo lima mike november oscar papa'
+
 # --- macOS ------------------------------------------------------------------------------------------------------------
 echo "macOS"
 TAP_JSON_FILE="$TEST_HOME/Library/Application Support/Ward-Beck Audio Tap/tap.json"
