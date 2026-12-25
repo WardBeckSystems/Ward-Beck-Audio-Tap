@@ -4437,6 +4437,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "wbs-aes70"
+version = "26.12.22"
+dependencies = [
+ "mdns-sd",
+ "serde_json",
+ "wbs-common",
+ "wbs-log",
+ "wbs-net",
+ "wbs-plugin",
+ "wbs-plugin-build",
+ "wbs-sdp",
+]
+
+[[package]]
 name = "wbs-ambient-compensator"
 version = "26.12.13"
 source = "git+https://github.com/WardBeckSystems/M417-Ambient-Compensator.WBSps.ca#d9e191757cfebcb4fea36a9d92fc6128c2184a0c"

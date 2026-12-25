@@ -32,6 +32,7 @@ members = [
     "modules/Captioner.WBSps.ca/rust",
     "modules/Loudness.WBSps.ca/rust",
     "modules/RPC.WBSps.ca/rust",
+    "modules/AES70.WBSps.ca/rust",
     "modules/OSC.WBSps.ca/rust",
     "modules/MOS.WBSps.ca/rust",
     "modules/Computer.WBSps.ca/rust",
