@@ -122,7 +122,7 @@ SET 3) is at `address + k × slots`: `DIM` 1 slot (intensity), `DIM+CCT` 2 slots
 | Rate | at most **44 packets a second for each universe**; a changed universe goes at once, then three repeats; an unchanged one a keep-alive each 800 ms |
 | Sequence | one counter for each universe |
 | Universe discovery | every 10 s the universes being sent are listed on universe 64214 (239.255.250.214; to the one address when the destination is unicast) |
-| End | SACN off, a new destination or a smaller map: three packets with "stream terminated" for each universe, so a desk lets go at once |
+| End | SACN off, a new destination, a smaller map, or a stop of the Tap (quit, restart, upgrade): three packets with "stream terminated" for each universe, so a desk lets go at once |
 | CID | a UUID made at the first start and kept in `meter-sacn.json` / `lighting.json` beside the log |
 | Priority | 0 … 200, default 100 |
 

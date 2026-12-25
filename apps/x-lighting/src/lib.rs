@@ -352,14 +352,16 @@ pub fn start() {
     if STARTED.swap(true, Ordering::AcqRel) {
         return;
     }
-    wbs_plugin::spawn_named("lighting-sacn", || {
+    // held until the streams are terminated: the exit waits (Ward-Beck-Audio-Tap#120)
+    let hold = wbs_common::exit_hold::hold_exit();
+    wbs_plugin::spawn_named("lighting-sacn", move || {
         let mut sender: Option<wbs_sacn::Sender> = None;
         let mut art_net_sender: Option<artnet::Sender> = None;
         // the packets of the senders that are gone
         let mut sent_before = 0u64;
         let mut previous_universes: Vec<u16> = Vec::new();
         let (mut rate_at, mut rate_from) = (Instant::now(), 0u64);
-        loop {
+        while !wbs_common::is_shutting_down() {
             let time = now_seconds();
             let (output, frames) = {
                 let mut scene = state();
@@ -466,6 +468,11 @@ pub fn start() {
             *last_error() = error_text;
             std::thread::sleep(wbs_sacn::MINIMUM_INTERVAL);
         }
+        if let Some(mut transmitter) = sender {
+            transmitter.terminate_all();
+            wbs_log::info("lighting", "the Tap stops: the streams are terminated");
+        }
+        drop(hold);
     });
 }
 

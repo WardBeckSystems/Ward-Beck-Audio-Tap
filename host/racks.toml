@@ -27,9 +27,10 @@ tally = "is07"
 # before their new process starts; every other process gets its new one first, ready, then the old one stops.
 # Why: these hold something that only one process can hold at a time: a fixed port (RAVENNA RTSP, the NMOS IS-07 and
 # IS-12 servers, ST 2138, Ember+, RPC, OSC, SNMP), the MXL rings and AES67 transmitters of the engine, the PipeWire sinks of
-# the patchbay, a USB device (STREAM DECK, MIDI) or the Bluetooth adapter. Two at once would fight; a request to them
-# waits for the new one (a second or two).
-stop_first = ["engine", "patchbay", "hardware", "discovery", "bluetooth", "streamdeck", "midi", "rpc", "osc", "is07", "is12", "st2138", "snmp", "ember", "mos"]
+# the patchbay, a USB device (STREAM DECK, MIDI), the Bluetooth adapter or an sACN (streaming Architecture for Control
+# Networks) stream (one source identifier: the old process's "stream terminated" would end the new one's stream,
+# Ward-Beck-Audio-Tap#120). Two at once would fight; a request to them waits for the new one (a second or two).
+stop_first = ["engine", "patchbay", "hardware", "discovery", "bluetooth", "streamdeck", "midi", "rpc", "osc", "is07", "is12", "st2138", "snmp", "ember", "mos", "meter-sacn", "lighting"]
 # `lazy` names worker lines (or worker processes) that the supervisor does not start at boot: the plugin that owns
 # them asks for one (wbs_plugin::process::wake_worker → /__rack/wake) at its first use; from then on it runs and is
 # restarted as any other. WBS_LAZY_RACKS=0 starts them all at boot as before.

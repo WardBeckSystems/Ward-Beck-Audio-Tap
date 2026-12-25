@@ -48,6 +48,9 @@ pub mod site;
 /// Which Tap page the host has embedded ("xtm" or "built-in"): set by the host, shown by /api/status (Tap #14).
 pub mod tap_page;
 
+/// Exit holds: the exit waits for the threads that owe the wire a last word (the end of the sACN streams, Tap #120).
+pub mod exit_hold;
+
 // Which modules this Tap carries (the install choice, linux/tap-modules.tsv).
 pub mod modules;
 

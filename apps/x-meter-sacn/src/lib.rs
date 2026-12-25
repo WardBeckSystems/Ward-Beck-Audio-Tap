@@ -128,10 +128,15 @@ pub fn start() {
     if STARTED.swap(true, Ordering::AcqRel) {
         return;
     }
-    wbs_plugin::spawn_named("meter-sacn", run);
+    // held until the streams are terminated: the exit waits (Ward-Beck-Audio-Tap#120)
+    let hold = wbs_common::exit_hold::hold_exit();
+    wbs_plugin::spawn_named("meter-sacn", move || {
+        run();
+        drop(hold);
+    });
 }
 
-/// The send thread.
+/// The send thread. It returns when the Tap stops, with its streams terminated.
 fn run() {
     let reader = levels::Reader;
     let mut sender: Option<wbs_sacn::Sender> = None;
@@ -141,7 +146,7 @@ fn run() {
     // the slot of each bar, kept over restarts (patch.rs)
     let mut kept = settings::Places::load();
     let (mut rate_at, mut rate_from) = (Instant::now(), 0u64);
-    loop {
+    while !wbs_common::is_shutting_down() {
         let current = lock().clone();
         let refused = wbs_common::profile::refuse_transmit();
         if !current.enabled || refused.is_some() {
@@ -239,6 +244,10 @@ fn run() {
         }
         let spent = now.elapsed();
         std::thread::sleep(TICK.saturating_sub(spent).max(Duration::from_millis(2)));
+    }
+    if let Some(mut transmitter) = sender {
+        transmitter.terminate_all();
+        wbs_log::info("meter-sacn", "the Tap stops: the streams are terminated");
     }
 }
 

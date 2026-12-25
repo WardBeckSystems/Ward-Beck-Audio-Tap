@@ -110,14 +110,14 @@ pub fn mute_stdout() {
 }
 
 /// Stops this rack: the shutdown flag, the patchbay's teardown (only the engine rack has a real one; a panic in it
-/// does not stop the exit), exit 0. Why: the life line and the signal handler (main.rs) end the rack the same way.
+/// does not stop the exit), the wait for the exit holds, exit 0. Why: the life line and the signal handler (main.rs) end the rack the same way.
 pub fn stop() -> ! {
     if orphaned() {
         mute_stdout();
     }
     wbs_common::shutdown_flag().store(true, std::sync::atomic::Ordering::SeqCst);
     let _ = std::panic::catch_unwind(|| services::patchbay().abandon_ship());
-    std::process::exit(0)
+    crate::http::quit(0)
 }
 
 /// The services that this process's own plugins provide (`after_plug`). Why: the catalogue tells the supervisor.

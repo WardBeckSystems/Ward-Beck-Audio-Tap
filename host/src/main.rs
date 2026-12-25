@@ -253,7 +253,8 @@ fn main() {
         wbs_common::demand::enable();
         racks::child::serve(rack);
         services::patchbay().abandon_ship();
-        return;
+        // not a plain return: the accept loop ends on a stop, and the exit must wait for the exit holds (Tap #120)
+        http::quit(0);
     }
     // The start-up text of each plugin (the banner of the diagnostics).
     wbs_plugin::boot_all();

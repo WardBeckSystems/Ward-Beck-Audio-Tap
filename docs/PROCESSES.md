@@ -262,9 +262,10 @@ Code: `host/src/racks/roll.rs`. Test: `host/tests/racks.rs` `rolling_upgrade_one
   the old one. Then it takes the routes in the table, and 1 s later the old one stops (SIGTERM, a kill after 5 s;
   this is not counted as a restart). Why: the requests never wait.
 - **A step, stop first** (racks.toml `stop_first`: engine, patchbay, hardware, discovery, bluetooth, streamdeck, midi,
-  rpc, osc, is07, is12, st2138, snmp, ember). The old process stops, then the new one starts. Requests to it wait for it
+  rpc, osc, is07, is12, st2138, snmp, ember, mos, meter-sacn, lighting). The old process stops, then the new one starts. Requests to it wait for it
   (up to 20 s, forward.rs `starting`). Why: each holds what only one process can hold at a time: a fixed port, the
-  MXL rings and AES67 transmitters, the PipeWire sinks, a USB device or the Bluetooth adapter.
+  MXL rings and AES67 transmitters, the PipeWire sinks, a USB device, the Bluetooth adapter or an sACN (streaming
+  Architecture for Control Networks) stream, which the old process ends before the new one starts it (Tap #120).
 - **The flows.** For that moment two processes write the same flows. A flow belongs to one Tap (its flow_def.json
   names the writer and the supervisor), so the new process takes them from the old one; another Tap is refused
   (utils/mxl/src/claim.rs). A process that crashed holds nothing.

@@ -453,12 +453,17 @@ fn shutdown_sequence() {
     quit(EXIT_ABANDON);
 }
 
-/// Ends this process with `code` at once, without the exit handlers of the libraries on Windows.
+/// The longest wait of an exit for the exit holds (wbs_common::exit_hold); a send loop turns in 250 milliseconds.
+pub const EXIT_HOLD_LIMIT: Duration = Duration::from_secs(2);
+
+/// Ends this process with `code` at once, without the exit handlers of the libraries on Windows. First it waits for the
+/// exit holds: the sACN (streaming Architecture for Control Networks) senders end their streams (Tap #120).
 ///
 /// Why: ExitProcess first ends all other threads, then calls each DLL (Dynamic-Link Library). A thread that held a lock (the loader's, the
 /// heap's, WASAPI's (Windows Audio Session Application Programming Interface)) holds it for ever, and the process hangs: an ABANDON while the Tap still started left it there,
 /// with port 8467 gone (install-roundtrip, 2026-12-17). All that the Tap must put back is put back before this call.
 pub fn quit(code: i32) -> ! {
+    wbs_common::exit_hold::stop_and_wait(EXIT_HOLD_LIMIT);
     #[cfg(windows)]
     {
         #[link(name = "kernel32")]
