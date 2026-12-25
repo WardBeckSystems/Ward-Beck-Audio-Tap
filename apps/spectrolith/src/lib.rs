@@ -152,8 +152,19 @@ pub fn start() {
                 std::thread::sleep(Duration::from_secs(30));
                 continue;
             };
+            // The worker writes its ring here: a folder that another user made could lead the writes anywhere.
+            let out = out_directory();
+            if !wbs_common::claim_private_folder(&out) {
+                lock().error = Some(format!("{} is not this user's own folder", out.display()));
+                std::thread::sleep(Duration::from_secs(30));
+                continue;
+            }
             let mut command = Command::new(&path);
-            command.arg("--out").arg(out_directory()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+            // The worker reads the same flows as the Tap (the private folder may not be /dev/shm/mxl).
+            if std::env::var_os("WBS_SPECTROLITH_SHM").is_none() {
+                command.arg("--shm").arg(wbs_common::shm_base());
+            }
+            command.arg("--out").arg(out).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
             #[cfg(target_os = "linux")]
             unsafe {
                 use std::os::unix::process::CommandExt;

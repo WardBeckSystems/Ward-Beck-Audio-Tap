@@ -102,7 +102,8 @@ pub use wbs_pyshim::json::{python_float_repr, python_json_dumps};
 /// Writes `value` to `path` as JSON with an indent of 2, the same as Python json.dump. Why: flow_def.json must be the same as the Python file.
 #[doc(hidden)]
 pub fn write_json_file(path: &Path, value: &Value) -> std::io::Result<()> {
-    fs::write(path, python_json_dumps(value, Some(2)))
+    let mut file = wbs_common::open_options_without_links().write(true).create(true).truncate(true).open(path)?;
+    std::io::Write::write_all(&mut file, python_json_dumps(value, Some(2)).as_bytes())
 }
 
 /// Reads a JSON file. Gives None when the file is missing or is not JSON. Why: the scans read flow_def.json files.

@@ -8,6 +8,21 @@ SCRIPT_FOLDER="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DOMAIN_FOLDER="/dev/shm/mxl/domain_1"
 CLIPS_FOLDER="${SCRIPT_FOLDER}/mxl-hands-on/docker/exercise-4/data/Clips"
 
+# The containers bind /dev/shm/mxl. Another user of this machine may have made it first, with links that lead a write
+# anywhere: it is used only when it is a real folder of this user (or of root) that others cannot write.
+mkdir -m 755 /dev/shm/mxl 2>/dev/null || true
+MXL_OWNER="$(stat -c '%u' /dev/shm/mxl)"
+if [ -L /dev/shm/mxl ] || [ ! -d /dev/shm/mxl ] || { [ "${MXL_OWNER}" != "$(id -u)" ] && [ "${MXL_OWNER}" != 0 ]; }; then
+    echo "!! /dev/shm/mxl belongs to another user: not used" >&2
+    exit 1
+fi
+if [ "${MXL_OWNER}" = "$(id -u)" ]; then
+    chmod go-w /dev/shm/mxl
+elif [ -n "$(find /dev/shm/mxl -maxdepth 0 -perm -0002)" ]; then
+    echo "!! /dev/shm/mxl can be written by every user: not used" >&2
+    exit 1
+fi
+
 # The Tap's POWER makes the domain and puts the clip in place before it runs this script (apps/cbc/src/domain.rs,
 # Tap #11: it also fetches the clip in an installed lab/ folder). Run alone, the script does the same from the submodule.
 if [ ! -f "${DOMAIN_FOLDER}/domain_def.json" ]; then

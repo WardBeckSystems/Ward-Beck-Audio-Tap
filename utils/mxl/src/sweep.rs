@@ -86,7 +86,7 @@ pub(crate) fn hold_new(path: &Path) -> Option<File> {
     }
     (0..4).find_map(|_| {
         fs::create_dir_all(path.parent()?).ok()?;
-        let file = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path).ok()?;
+        let file = wbs_common::open_options_without_links().read(true).write(true).create(true).truncate(false).open(path).ok()?;
         hold(file, path)
     })
 }

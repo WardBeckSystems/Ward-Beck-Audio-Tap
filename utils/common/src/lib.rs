@@ -11,6 +11,7 @@ use std::sync::OnceLock;
 
 mod clock;
 mod command;
+mod folder;
 mod lock;
 mod pwdump;
 
@@ -59,6 +60,7 @@ pub mod modules;
 
 pub use clock::{current_tai_ns, now_f64, TAI_OFFSET_SEC};
 pub use command::{run_cmd, run_cmd_full, which};
+pub use folder::{claim_private_folder, is_private_folder, open_options_without_links, private_base};
 pub use lock::{state_lock, ReentrantLock, ReentrantLockGuard};
 pub use pwdump::parse_pipewire_dump;
 pub use request::pct_decode;
@@ -75,12 +77,24 @@ pub fn port() -> u16 {
 ///
 /// Why: Linux keeps the rings in RAM under /dev/shm. macOS and Windows have no /dev/shm, so the rings are
 /// memory-mapped files in the temporary folder (the page cache of the OS holds them).
+///
+/// The folder is made now and used only when it is private (folder.rs). A default folder that another user holds gives
+/// this user's own `mxl-<user number>` beside it; a WBS_SHM_BASE that is not private is refused.
 pub fn shm_base() -> String {
-    std::env::var("WBS_SHM_BASE").unwrap_or_else(|_| match wbs_log::test_folder() {
-        Some(folder) => folder.join("mxl").display().to_string(),
-        None if cfg!(target_os = "linux") => "/dev/shm/mxl".to_string(),
-        None => std::env::temp_dir().join("mxl").display().to_string(),
-    })
+    let base = match std::env::var("WBS_SHM_BASE") {
+        Ok(chosen) if claim_private_folder(std::path::Path::new(&chosen)) => return chosen,
+        Ok(_) => std::path::PathBuf::from("/dev/null/mxl"),
+        Err(_) => private_base(&match wbs_log::test_folder() {
+            Some(folder) => folder.join("mxl"),
+            None if cfg!(target_os = "linux") => "/dev/shm/mxl".into(),
+            None => std::env::temp_dir().join("mxl"),
+        }),
+    };
+    static REFUSED: std::sync::Once = std::sync::Once::new();
+    if base.starts_with("/dev/null") {
+        REFUSED.call_once(|| wbs_log::warn("mxl", "no private MXL shared memory folder: no flow can be made"));
+    }
+    base.display().to_string()
 }
 
 /// Gives the shutdown flag of the process (Python: SHUTDOWN_EVENT).

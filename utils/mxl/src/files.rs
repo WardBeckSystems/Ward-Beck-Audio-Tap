@@ -106,7 +106,7 @@ impl FlowFiles {
         {
             use std::io::Seek;
             let mut header_file =
-                OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&self.header_path)?;
+                wbs_common::open_options_without_links().read(true).write(true).create(true).truncate(false).open(&self.header_path)?;
             header_file.seek(std::io::SeekFrom::Start(0))?;
             header_file.write_all(&header)?;
         }
@@ -116,7 +116,7 @@ impl FlowFiles {
         // Why: two writers of one flow at once (two tests of one process, two Taps on one shared memory base) each put their
         // own file in place. A writer that opened the path again after its rename could map the other writer's file
         // of another size, and its first write past that file's end faulted: SIGBUS (Ward-Beck-Audio-Tap#66).
-        let in_place = OpenOptions::new()
+        let in_place = wbs_common::open_options_without_links()
             .read(true)
             .write(true)
             .open(&self.data_path)
@@ -137,7 +137,7 @@ impl FlowFiles {
                     NEW_FILE_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
                 );
                 let made = (|| -> std::io::Result<File> {
-                    let mut new_file = OpenOptions::new().read(true).write(true).create_new(true).open(&temporary_path)?;
+                    let mut new_file = wbs_common::open_options_without_links().read(true).write(true).create_new(true).open(&temporary_path)?;
                     new_file.set_len(self.data_size as u64)?;
                     // Linux reserves the blocks at the start. On other systems, a write of the last byte sets the size.
                     #[cfg(target_os = "linux")]
@@ -161,7 +161,7 @@ impl FlowFiles {
         };
 
         // The writer maps. ring.header is written in place and never made shorter, so its path is the same file.
-        let header_file = OpenOptions::new().read(true).write(true).open(&self.header_path)?;
+        let header_file = wbs_common::open_options_without_links().read(true).write(true).open(&self.header_path)?;
         let mut header_writer_map = unsafe { memmap2::MmapOptions::new().len(HEADER_SIZE).map_mut(&header_file)? };
         let mut data_writer_map = unsafe { memmap2::MmapOptions::new().len(self.data_size).map_mut(&data_file)? };
         // The reader maps (PROT_READ, the read-only page protection, so that a reader cannot write), of the same open

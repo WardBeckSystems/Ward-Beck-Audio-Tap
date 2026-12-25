@@ -34,6 +34,9 @@ const CLIP_URL: &str = "https://raw.githubusercontent.com/cbcrc/mxl-hands-on/e43
 pub fn make(stack_folder: &Path, shared_memory: &Path) -> Result<(), String> {
     let mxl = shared_memory.join("mxl");
     let domain_1 = mxl.join("domain_1");
+    if !wbs_common::claim_private_folder(&mxl) {
+        return Err(format!("{}: not this user's own folder", mxl.display()));
+    }
     for folder in [&domain_1, &mxl.join("domain-wbs-test-signals"), &stack_folder.join(EXERCISE_4).join("data/Clips")] {
         std::fs::create_dir_all(folder).map_err(|error| format!("{}: {error}", folder.display()))?;
     }
@@ -107,6 +110,19 @@ mod tests {
         std::fs::write(stack_folder.join("mxl-hands-on/build-images/sizzle.ts"), "ts").unwrap();
         clip(&stack_folder, &|_| {});
         assert_eq!(std::fs::read_to_string(clip_path(&stack_folder)).unwrap(), "ts");
+        let _ = std::fs::remove_dir_all(&scratch);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn domain_is_not_made_through_a_link() {
+        let scratch = std::env::temp_dir().join(format!("wbs-cbc-domain-link-{}", std::process::id()));
+        let (elsewhere, shared_memory) = (scratch.join("elsewhere"), scratch.join("shm"));
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::fs::create_dir_all(&shared_memory).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, shared_memory.join("mxl")).unwrap();
+        assert!(make(&scratch.join("lab"), &shared_memory).is_err());
+        assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0, "nothing was made through the link");
         let _ = std::fs::remove_dir_all(&scratch);
     }
 }
