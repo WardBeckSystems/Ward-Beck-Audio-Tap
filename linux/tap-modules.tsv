@@ -111,3 +111,5 @@ xtally	VIDEO	vbtally	-
 x-encode	VIDEO	vbencode	-
 vmeasure	VIDEO	vbvmeasure	-
 lighting	VIDEO	vblighting	-
+x-vlc	VIDEO	vbvlc	-
+x-companions	VIDEO	vbcompanions	-
