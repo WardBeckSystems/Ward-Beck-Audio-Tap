@@ -22,7 +22,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Release download links name real release files
+        if: ${{ !cancelled() }}
         run: python3 -I host/tests/release-links.py
+      - name: No check step of this file hides another
+        if: ${{ !cancelled() }}
+        run: python3 -I host/tests/ci-check-steps.py
   # Windows and macOS compile (Tap #92): an arm that only they build (#[cfg(not(unix))]) is otherwise seen first by
   # release.yml's Build step (Tap #90).
   other-systems:
@@ -77,22 +81,40 @@ jobs:
           key: ci
       - name: ALSA headers (LOGIC's MIDI) + libudev (the Stream Deck driver)
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev pkg-config libclang-dev
+      # Every check step runs even when an earlier one failed, not after a cancel; any failure still fails the job, and
+      # release.yml then publishes nothing (Tap #125; host/tests/ci-check-steps.py holds new steps to it).
       - name: Install profiles (installers, firewall table, kit-test per profile)
-        run: bash host/tests/install-profile.sh && bash host/tests/install-list.sh && python3 -I host/tests/manual-ports.py && shellcheck -x linux/*.sh macos/*.sh host/tests/install-profile.sh host/tests/install-list.sh host/tests/uninstall.sh host/tests/env-vars-documented.sh
+        if: ${{ !cancelled() }}
+        run: bash host/tests/install-profile.sh
+      - name: Install list
+        if: ${{ !cancelled() }}
+        run: bash host/tests/install-list.sh
+      - name: Manual port tables
+        if: ${{ !cancelled() }}
+        run: python3 -I host/tests/manual-ports.py
+      - name: Shell scripts (shellcheck)
+        if: ${{ !cancelled() }}
+        run: shellcheck -x linux/*.sh macos/*.sh host/tests/install-profile.sh host/tests/install-list.sh host/tests/uninstall.sh host/tests/env-vars-documented.sh
       - name: Uninstallers leave nothing behind without a word (in a clean Ubuntu container)
+        if: ${{ !cancelled() }}
         run: bash host/tests/uninstall.sh
       - name: Docs name every WBS_* variable (docs/DEPLOYMENT.md)
+        if: ${{ !cancelled() }}
         run: bash host/tests/env-vars-documented.sh
       - name: Every test Tap moves every control port (host/tests/test-tap-ports.txt, Tap #69)
+        if: ${{ !cancelled() }}
         run: bash host/tests/test-tap-ports.sh
       - name: Tests
+        if: ${{ !cancelled() }}
         run: cargo test --workspace
       - name: Clippy
+        if: ${{ !cancelled() }}
         run: cargo clippy --workspace --all-targets -- -D warnings
       # Modularity: every plugin builds on its own (no feature or dependency borrowed from another plugin in the
       # workspace build). The plugins are read from the host's Cargo.toml (cargo metadata), not listed here: each path
       # dependency of the host that builds its endpoint catalogue with wbs-plugin-build.
       - name: Each plugin builds alone
+        if: ${{ !cancelled() }}
         run: |
           plugins=$(cargo metadata --format-version 1 --no-deps | jq -r '
             (.packages | map({key: .name, value: .}) | from_entries) as $p

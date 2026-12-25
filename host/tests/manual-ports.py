@@ -9,7 +9,7 @@ linux/tap-ports.tsv, between the markers `<!-- ports:NAME -->` and `<!-- /ports:
 
 Reads:  linux/tap-ports.tsv (or --ports), docs/manual/linux.html and first-mos.html (in --manual, a folder).
 Writes: with --write, those two pages; else nothing.
-Status: used by CI (.github/workflows/ci.yml, "Install profiles").
+Status: used by CI (.github/workflows/ci.yml, "Manual port tables").
 Rerun:  safe; the same input gives the same file.
 Usage:  python3 -I host/tests/manual-ports.py [--write] [--ports FILE] [--manual FOLDER]
         exit 1 when a page differs from the table (and --write is not given).
