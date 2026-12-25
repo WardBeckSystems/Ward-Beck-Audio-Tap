@@ -1,0 +1,4 @@
+# The Ed25519 public key that site.zip is signed with: one line of 64 hexadecimal characters (the 32 raw bytes).
+# No such line = no key yet: the Tap checks the SHA-256 only. With a key, the Tap refuses a site.zip without a
+# good signature (site.zip.sig), and release.yml stops when the secret SITE_SIGNING_KEY is missing.
+# How to make the key: docs/SITE-SIGNING.md.

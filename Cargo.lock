@@ -5622,6 +5622,7 @@ dependencies = [
 name = "wbs-siteupdate"
 version = "26.12.22"
 dependencies = [
+ "ring",
  "serde_json",
  "sha2 0.10.9",
  "ureq",

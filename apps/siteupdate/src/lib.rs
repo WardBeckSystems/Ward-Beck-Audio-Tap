@@ -10,6 +10,7 @@
 //! - release.rs: the release on GitHub: its assets and the site version it carries.
 //! - choice.rs: the user's choice (never, later, the channel) kept in `tap.json` `site_update`.
 //! - swap.rs: download, checksum, unpack and the swap of `site/` (and the rollback).
+//! - signature.rs: the Ed25519 signature of `site.zip` and the public key built into the Tap.
 //! - status.rs: the live state and the daily check.
 //! - plugin.rs: the host plugin and the routes.
 
@@ -19,6 +20,7 @@ pub use plugin::plug;
 
 mod choice;
 mod release;
+mod signature;
 mod status;
 mod swap;
 mod version;

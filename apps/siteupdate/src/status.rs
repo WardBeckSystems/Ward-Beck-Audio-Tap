@@ -17,6 +17,7 @@ use wbs_log::Level;
 
 use crate::choice::{self, DAY_SECONDS};
 use crate::release::{self, Release};
+use crate::signature;
 use crate::swap;
 
 /// The time from the start to the first check. Why: the Tap starts its audio first.
@@ -155,12 +156,22 @@ fn download(url: &str, to: &std::path::Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Downloads `site.zip.sig`, at most one byte more than a signature. Why: the check of the signature needs it.
+fn download_signature(url: Option<&str>) -> Result<Vec<u8>, String> {
+    let response = release::agent(release::CHECK_TIMEOUT).get(url.ok_or("the release carries no signed site")?).call().map_err(|error| error.to_string())?;
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(&mut std::io::Read::take(response.into_reader(), signature::SIGNATURE_BYTES as u64 + 1), &mut bytes).map_err(|error| error.to_string())?;
+    Ok(bytes)
+}
+
 /// The update after the user's OK: download, verify, unpack, swap, repoint. Err keeps `site/`.
 /// Why: `update_now` runs it on its own thread.
 fn update(release: &Release) -> Result<(), String> {
     let site = wbs_common::site::current().ok_or("no site")?;
     let work = swap::work(&site);
+    let public_key = signature::public_key()?;
     set_state("downloading", None);
+    let signature_bytes = public_key.map(|_| download_signature(release.signature_url.as_deref())).transpose()?;
     let sum = download(&release.zip_url, &work.zip).and_then(|_| {
         release::agent(release::CHECK_TIMEOUT).get(&release.sum_url).call().map_err(|error| error.to_string())?.into_string().map_err(|error| error.to_string())
     });
@@ -169,7 +180,8 @@ fn update(release: &Release) -> Result<(), String> {
         return sum.map(|_| ());
     };
     set_state("verifying", None);
-    swap::install(&site, &sum, || set_state("swapping", None))?;
+    let signed = signature_bytes.as_deref().zip(public_key.as_ref()).map(|(signature, public_key)| swap::Signed { signature, public_key });
+    swap::install(&site, &sum, signed, &release.version, || set_state("swapping", None))?;
     if !wbs_common::site::repoint(&site) {
         return Err("the new site has no index.html".into());
     }

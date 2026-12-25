@@ -1,6 +1,6 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! The release on GitHub that carries the site: the Tap's own release (release.yml `publish` uploads `site.zip`,
-//! `site.zip.sha256` and `site-version.json` beside the packages).
+//! `site.zip.sha256`, `site.zip.sig` and `site-version.json` beside the packages).
 //!
 //! Why a separate file: to read the release is one job. The XTM (Ward-Beck XTM console) repository has no releases of its own; the Tap's release
 //! carries the XTM that its `XTM_REF` pins.
@@ -25,6 +25,8 @@ pub struct Release {
     pub tag: String,
     pub zip_url: String,
     pub sum_url: String,
+    /// `site.zip.sig`, when the release has one
+    pub signature_url: Option<String>,
     /// the release page
     pub notes_url: String,
 }
@@ -35,6 +37,7 @@ pub struct Assets {
     pub tag: String,
     pub zip_url: String,
     pub sum_url: String,
+    pub signature_url: Option<String>,
     pub version_url: String,
     pub notes_url: String,
 }
@@ -48,7 +51,8 @@ pub fn api_url(channel: Channel) -> String {
 }
 
 /// Finds site.zip, site.zip.sha256 and site-version.json in the API answer of a release. None when one is missing
-/// (an older release, from before the site assets). Why: the check needs all three.
+/// (an older release, from before the site assets). Why: the check needs all three. `site.zip.sig` is noted when
+/// it is there; `fetch` needs it when this Tap has a key.
 pub fn assets(release: &Value) -> Option<Assets> {
     let list = release["assets"].as_array()?;
     let url = |name: &str| {
@@ -58,6 +62,7 @@ pub fn assets(release: &Value) -> Option<Assets> {
         tag: release["tag_name"].as_str().unwrap_or_default().to_string(),
         zip_url: url("site.zip")?,
         sum_url: url("site.zip.sha256")?,
+        signature_url: url("site.zip.sig"),
         version_url: url("site-version.json")?,
         notes_url: release["html_url"].as_str().unwrap_or_default().to_string(),
     })
@@ -77,8 +82,11 @@ pub fn fetch(channel: Channel) -> Result<Release, String> {
         serde_json::from_str(&response.into_string().map_err(|error| error.to_string())?).map_err(|error| error.to_string())
     };
     let assets = assets(&get(&api_url(channel))?).ok_or("the release carries no site")?;
+    if crate::signature::public_key()?.is_some() && assets.signature_url.is_none() {
+        return Err("the release carries no signed site".into());
+    }
     let version = wbs_common::site::parse_version(&get(&assets.version_url)?.to_string()).and_then(|parsed| parsed.xtm_version).ok_or("site-version.json names no xtm_version")?;
-    Ok(Release { version, tag: assets.tag, zip_url: assets.zip_url, sum_url: assets.sum_url, notes_url: assets.notes_url })
+    Ok(Release { version, tag: assets.tag, zip_url: assets.zip_url, sum_url: assets.sum_url, signature_url: assets.signature_url, notes_url: assets.notes_url })
 }
 
 #[cfg(test)]
@@ -95,6 +103,10 @@ mod tests {
         assert_eq!(got.sum_url, "https://dl/site.zip.sha256");
         assert_eq!(got.version_url, "https://dl/site-version.json");
         assert_eq!(got.tag, "v26.12.13");
+        assert_eq!(got.signature_url, None, "a release with no signature");
+        let mut signed = release.clone();
+        signed["assets"].as_array_mut().unwrap().push(asset("site.zip.sig"));
+        assert_eq!(assets(&signed).unwrap().signature_url.as_deref(), Some("https://dl/site.zip.sig"));
         let old = json!({"tag_name": "v26.12.12", "assets": [asset("ward-beck-audio-tap-linux.tar.gz"), asset("site.zip")]});
         assert_eq!(assets(&old), None, "a release from before the site assets");
         assert!(api_url(Channel::Nightly).ends_with("/releases/tags/nightly"));

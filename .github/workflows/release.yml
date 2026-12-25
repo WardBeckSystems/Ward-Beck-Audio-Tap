@@ -24,6 +24,8 @@
 #   Windows: WINDOWS_CERT_PFX_BASE64, WINDOWS_CERT_PASSWORD
 #   macOS:   APPLE_CERT_P12_BASE64, APPLE_CERT_PASSWORD, APPLE_SIGNING_IDENTITY,
 #            APPLE_ID, APPLE_TEAM_ID, APPLE_APP_PASSWORD (notarization)
+#   site.zip: SITE_SIGNING_KEY (Ed25519, PEM), signed in job publish. Required as soon as
+#            apps/siteupdate/site-signing-key.pub names a key (docs/SITE-SIGNING.md).
 name: release
 
 on:
@@ -506,25 +508,44 @@ jobs:
           done
           echo "::error::CI on ${GITHUB_SHA::7} is not green (${state:-no run}): nothing is published"
           exit 1
-      # Only for docs/releases/<tag>.md and the size gate (no submodules needed here).
+      # Only for docs/releases/<tag>.md, the size gate and the public key of the site (no submodules needed here).
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
           sparse-checkout: |
             docs/releases
             .github/scripts
+            apps/siteupdate
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: package-*
           merge-multiple: true
           path: assets
-      # The site alone (site.zip, site.zip.sha256, site-version.json): a Tap with benefits updates its site/ from these
+      # The site alone (site.zip, site.zip.sha256, site-version.json; site.zip.sig from the step below): a Tap with benefits updates its site/ from these
       # (apps/siteupdate, Tap #16). A run with no site job (it failed) publishes without them.
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         continue-on-error: true
         with:
           name: site
           path: assets
+      # site.zip.sig (security L9): a Tap with a key refuses a site without it. Signed here, not in job site, so that
+      # the private key is never in a job that runs npm. The signature is checked against the committed public key,
+      # so that a key pair that does not match stops the run.
+      - name: Sign site.zip
+        env:
+          SITE_SIGNING_KEY: ${{ secrets.SITE_SIGNING_KEY }}
+        run: |
+          public=$(grep -vE '^[[:space:]]*(#|$)' apps/siteupdate/site-signing-key.pub | tr -d '[:space:]' || true)
+          if [ -z "$public" ]; then echo "::warning::no key in site-signing-key.pub: site.zip is not signed"; exit 0; fi
+          [ -f assets/site.zip ] || { echo "no site.zip in this run"; exit 0; }
+          [ -n "$SITE_SIGNING_KEY" ] || { echo "::error::the secret SITE_SIGNING_KEY is missing: nothing is published"; exit 1; }
+          key="$RUNNER_TEMP/site-signing.pem"
+          trap 'rm -f "$key"' EXIT
+          (umask 077; printf '%s\n' "$SITE_SIGNING_KEY" > "$key")
+          openssl pkeyutl -sign -rawin -inkey "$key" -in assets/site.zip -out assets/site.zip.sig
+          # The 32 raw bytes of the key are the end of its DER (Distinguished Encoding Rules) form.
+          made=$(openssl pkey -in "$key" -pubout -outform DER | tail -c 32 | od -An -v -tx1 | tr -d ' \n')
+          [ "$made" = "${public,,}" ] || { echo "::error::SITE_SIGNING_KEY does not match site-signing-key.pub"; exit 1; }
       # The download size gate (Tap #24): each archive beside the same archive of the latest release (read here, not
       # remembered), in the log and the run summary. A tag fails when one grew more than 10 % and the tag message has
       # no "SIZE: <why>" line; the nightly only shows the table. The latest release is read before this run publishes.
