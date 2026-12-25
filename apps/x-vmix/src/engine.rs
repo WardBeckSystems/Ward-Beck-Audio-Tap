@@ -301,9 +301,18 @@ fn frames(value: &Value, what: &str) -> Result<u32, String> {
 fn text(value: &Value, what: &str) -> Result<String, String> {
     value.as_str().map(|words| words.trim().to_string()).ok_or_else(|| format!("{what}: text"))
 }
+/// The value posted under a name (a null is as if not there). Why: every section of the body.
+fn given<'a>(posted: &'a Map<String, Value>, name: &str) -> Option<&'a Value> {
+    posted.get(name).filter(|value| !value.is_null())
+}
+/// True when a momentary key is posted as pressed (anything that is not a switch is not a press). Why: CUT, AUTO and
+/// the scene keys.
+fn pressed(posted: &Map<String, Value>, name: &str) -> bool {
+    given(posted, name).is_some_and(|value| flag(value, name).unwrap_or(false))
+}
 
 impl Vmix {
-    /// The FlowXer input id of source `n` (None: 0, out of range or not mapped). Why: each bus request names it.
+    /// The FlowXer input id of source `number` (None: 0, out of range or not mapped). Why: each bus request names it.
     pub fn input_id(&self, number: usize) -> Option<&str> {
         self.sources.get(number.checked_sub(1)?).map(|source| source.id.as_str()).filter(|source| !source.is_empty())
     }
@@ -311,11 +320,11 @@ impl Vmix {
     pub fn source_of(&self, id: &str) -> usize {
         self.sources.iter().position(|source| source.id == id).map_or(0, |position| position + 1)
     }
-    /// FlowXer's id of M/E keyer `k` (1-based): `me-<n>-key-<k>`. Why: the keyer routes.
+    /// FlowXer's id of M/E keyer `keyer_number` (1-based): `me-<panel>-key-<keyer_number>`. Why: the keyer routes.
     pub fn key_id(&self, keyer_number: usize) -> String {
         format!("{}-key-{keyer_number}", self.panel)
     }
-    /// FlowXer's id of DSK `d` (1-based): `dsk-<d>` on ME 1, else `me-<n>-dsk-<d>`. Why: the DSK uses the keyer routes.
+    /// FlowXer's id of DSK `number` (1-based): `dsk-<number>` on ME 1, else `me-<panel>-dsk-<number>`. Why: the DSK uses the keyer routes.
     pub fn dsk_id(&self, number: usize) -> String {
         if self.panel == "me-1" { format!("dsk-{number}") } else { format!("{}-dsk-{number}", self.panel) }
     }
@@ -392,287 +401,347 @@ impl Vmix {
         Ok(requests)
     }
 
+    /// One POST body, section by section. Why: the order of the requests is the order of the sections, and the
+    /// transition is sent after every setting that changes it and before it is run.
     fn apply_inner(&mut self, posted: &Map<String, Value>) -> Result<Vec<Request>, String> {
-        let mut out = Vec::new();
-        let given = |name: &str| posted.get(name).filter(|value| !value.is_null());
-        // --- `PGM / PST BUSES`
-        if let Some(value) = given("pgm") {
+        let mut requests = Vec::new();
+        self.apply_buses(posted, &mut requests)?;
+        let mut transition_changed = self.apply_transition_settings(posted)?;
+        transition_changed |= self.apply_keyer(posted, &mut requests)?;
+        transition_changed |= self.apply_downstream_keyer(posted, &mut requests)?;
+        if transition_changed {
+            requests.push(self.trans_patch());
+        }
+        // CUT / AUTO / T-bar after the settings, so that one body may set and run
+        self.apply_cut(posted, &mut requests);
+        self.apply_auto(posted, &mut requests);
+        self.apply_lever(posted, &mut requests)?;
+        self.apply_auxiliary(posted, &mut requests)?;
+        self.apply_preset(posted, &mut requests)?;
+        self.apply_scene(posted, &mut requests)?;
+        self.apply_player(posted, &mut requests)?;
+        self.apply_settings(posted)?;
+        Ok(requests)
+    }
+
+    /// `pgm` and `pvw`. Why: the programme and preset buses.
+    fn apply_buses(&mut self, posted: &Map<String, Value>, requests: &mut Vec<Request>) -> Result<(), String> {
+        if let Some(value) = given(posted, "pgm") {
             let number = numbered(value, "pgm", SOURCES)?;
             self.program_source = number;
             if let Some(id) = self.input_id(number) {
-                out.push(Request::to_flowxer("POST", "/mixer/take", json!({"input_id": id, "panel_id": self.panel, "transition": "cut"})));
+                requests.push(Request::to_flowxer("POST", "/mixer/take", json!({"input_id": id, "panel_id": self.panel, "transition": "cut"})));
             }
         }
-        if let Some(value) = given("pvw") {
+        if let Some(value) = given(posted, "pvw") {
             let number = numbered(value, "pvw", SOURCES)?;
             self.preview_source = number;
             if let Some(id) = self.input_id(number) {
-                out.push(Request::to_flowxer("POST", "/mixer/preview", json!({"input_id": id, "panel_id": self.panel})));
+                requests.push(Request::to_flowxer("POST", "/mixer/preview", json!({"input_id": id, "panel_id": self.panel})));
             }
         }
-        // --- M/E TRANSITION
-        let mut trans_changed = false;
-        if let Some(value) = given("trans") {
+        Ok(())
+    }
+
+    /// MIX / WIPE / STING, RATE, the wipe pattern, REVERSE, FLIP-FLOP and BKGD. Gives true when the transition is to
+    /// be sent. Why: the settings of the M/E transition (a `rate` beside `dsk` is the DSK's).
+    fn apply_transition_settings(&mut self, posted: &Map<String, Value>) -> Result<bool, String> {
+        let mut transition_changed = false;
+        if let Some(value) = given(posted, "trans") {
             self.trans.kind = Kind::parse(value.as_str().unwrap_or("")).ok_or("trans: mix, wipe or sting")?;
-            trans_changed = true;
+            transition_changed = true;
         }
-        if let Some(value) = given("rate").filter(|_| given("dsk").is_none()) {
+        if let Some(value) = given(posted, "rate").filter(|_| given(posted, "dsk").is_none()) {
             self.trans.rate = frames(value, "rate")?;
-            trans_changed = true;
+            transition_changed = true;
         }
-        if let Some(value) = given("pattern") {
+        if let Some(value) = given(posted, "pattern") {
             let code = value.as_u64().ok_or("pattern: a SMPTE wipe code")? as u16;
             if !PATTERNS.iter().any(|(pattern, _)| *pattern == code) {
                 return Err(format!("pattern: one of {:?}", PATTERNS.iter().map(|pattern| pattern.0).collect::<Vec<_>>()));
             }
             self.trans.pattern = code;
-            trans_changed = true;
+            transition_changed = true;
         }
-        if let Some(value) = given("reverse") {
+        if let Some(value) = given(posted, "reverse") {
             self.trans.reverse = flag(value, "reverse")?;
-            trans_changed = true;
+            transition_changed = true;
         }
-        if let Some(value) = given("flip_flop") {
+        if let Some(value) = given(posted, "flip_flop") {
             self.trans.flip_flop = flag(value, "flip_flop")?;
-            trans_changed = true;
+            transition_changed = true;
         }
-        if let Some(value) = given("bkgd") {
+        if let Some(value) = given(posted, "bkgd") {
             self.trans.bkgd = flag(value, "bkgd")?;
-            trans_changed = true;
+            transition_changed = true;
         }
-        // --- KEYERS (tie changes the transition's ties too)
-        if let Some(value) = given("key") {
-            let keyer_number = numbered(value, "key", KEYERS)?;
-            let id = self.key_id(keyer_number);
-            let mut patch = Map::new();
+        Ok(transition_changed)
+    }
+
+    /// `key` with ON, TIE, MODE, CLIP, GAIN, the fill and AUTO. Gives true when the transition's ties are to be sent.
+    /// Why: one keyer of the M/E.
+    fn apply_keyer(&mut self, posted: &Map<String, Value>, requests: &mut Vec<Request>) -> Result<bool, String> {
+        let Some(value) = given(posted, "key") else { return Ok(false) };
+        let keyer_number = numbered(value, "key", KEYERS)?;
+        let id = self.key_id(keyer_number);
+        let mut patch = Map::new();
+        let mut ties_changed = false;
+        let key = &mut self.keyers[keyer_number - 1];
+        if let Some(value) = given(posted, "on") {
+            key.on = flag(value, "on")?;
+            patch.insert("enabled".into(), json!(key.on));
+        }
+        if let Some(value) = given(posted, "tie") {
+            key.tie = flag(value, "tie")?;
+            ties_changed = true;
+        }
+        if let Some(value) = given(posted, "mode") {
+            let mode = value.as_str().and_then(|text| KEY_MODES.iter().position(|word| word.eq_ignore_ascii_case(text))).ok_or("mode: linear, luma or pip")?;
+            key.mode = mode;
+            patch.insert("mode".into(), json!(KEY_MODES[mode]));
+        }
+        if let Some(value) = given(posted, "clip") {
+            key.clip = unit(value, "clip")?;
+            patch.insert("clip".into(), json!(key.clip));
+        }
+        if let Some(value) = given(posted, "gain") {
+            key.gain = unit(value, "gain")?;
+            patch.insert("gain".into(), json!(key.gain));
+        }
+        if let Some(value) = given(posted, "fill") {
+            key.fill = source_number(value, "fill")?;
+            let fill = key.fill;
+            patch.insert("source_id".into(), self.input_id(fill).map_or(Value::Null, |input| json!(input)));
+        }
+        if !patch.is_empty() {
+            requests.push(Request::to_flowxer("PATCH", format!("/keyers/{id}"), Value::Object(patch)));
+        }
+        if pressed(posted, "auto") {
             let key = &mut self.keyers[keyer_number - 1];
-            if let Some(value) = given("on") {
-                key.on = flag(value, "on")?;
-                patch.insert("enabled".into(), json!(key.on));
-            }
-            if let Some(value) = given("tie") {
-                key.tie = flag(value, "tie")?;
-                trans_changed = true;
-            }
-            if let Some(value) = given("mode") {
-                let mode = value.as_str().and_then(|text| KEY_MODES.iter().position(|word| word.eq_ignore_ascii_case(text))).ok_or("mode: linear, luma or pip")?;
-                key.mode = mode;
-                patch.insert("mode".into(), json!(KEY_MODES[mode]));
-            }
-            if let Some(value) = given("clip") {
-                key.clip = unit(value, "clip")?;
-                patch.insert("clip".into(), json!(key.clip));
-            }
-            if let Some(value) = given("gain") {
-                key.gain = unit(value, "gain")?;
-                patch.insert("gain".into(), json!(key.gain));
-            }
-            if let Some(value) = given("fill") {
-                key.fill = source_number(value, "fill")?;
-                let fill = key.fill;
-                patch.insert("source_id".into(), self.input_id(fill).map_or(Value::Null, |input| json!(input)));
-            }
-            if !patch.is_empty() {
-                out.push(Request::to_flowxer("PATCH", format!("/keyers/{id}"), Value::Object(patch)));
-            }
-            if given("auto").is_some_and(|value| flag(value, "auto").unwrap_or(false)) {
-                let key = &mut self.keyers[keyer_number - 1];
-                key.on = !key.on;
-                let milliseconds = self.frames_as_milliseconds(self.trans.rate);
-                out.push(Request::to_flowxer("POST", format!("/keyers/{id}/auto"), json!({"duration_ms": milliseconds})));
-            }
+            key.on = !key.on;
+            let milliseconds = self.frames_as_milliseconds(self.trans.rate);
+            requests.push(Request::to_flowxer("POST", format!("/keyers/{id}/auto"), json!({"duration_ms": milliseconds})));
         }
-        // --- DSK
-        if let Some(value) = given("dsk") {
-            let number = numbered(value, "dsk", DSKS)?;
-            let id = self.dsk_id(number);
-            let mut patch = Map::new();
+        Ok(ties_changed)
+    }
+
+    /// `dsk` with TIE, RATE, MODE, the fill, CUT and AUTO. Gives true when the transition is to be sent again.
+    /// Why: one downstream keyer.
+    fn apply_downstream_keyer(&mut self, posted: &Map<String, Value>, requests: &mut Vec<Request>) -> Result<bool, String> {
+        let Some(value) = given(posted, "dsk") else { return Ok(false) };
+        let number = numbered(value, "dsk", DSKS)?;
+        let id = self.dsk_id(number);
+        let mut patch = Map::new();
+        let mut ties_changed = false;
+        if let Some(value) = given(posted, "tie") {
+            self.dsks[number - 1].tie = flag(value, "tie")?;
+            ties_changed = true;
+        }
+        if let Some(value) = given(posted, "rate") {
+            // a DSK's rate is its own (the transition's rate is not changed by it)
+            let rate = frames(value, "rate")?;
+            self.dsks[number - 1].rate = rate;
+            patch.insert("rate_ms".into(), json!(self.frames_as_milliseconds(rate)));
+        }
+        if let Some(value) = given(posted, "mode") {
+            let mode = value.as_str().and_then(|input| KEY_MODES[..2].iter().position(|word| word.eq_ignore_ascii_case(input))).ok_or("mode: linear or luma")?;
+            self.dsks[number - 1].mode = mode;
+            patch.insert("mode".into(), json!(KEY_MODES[mode]));
+        }
+        if let Some(value) = given(posted, "fill") {
+            let fill = source_number(value, "fill")?;
+            self.dsks[number - 1].fill = fill;
+            patch.insert("source_id".into(), self.input_id(fill).map_or(Value::Null, |input| json!(input)));
+        }
+        if pressed(posted, "cut") {
             let dsk = &mut self.dsks[number - 1];
-            if let Some(value) = given("tie") {
-                dsk.tie = flag(value, "tie")?;
-                trans_changed = true;
-            }
-            if let Some(value) = given("rate") {
-                // a DSK's rate is its own (the transition's rate is not changed by it)
-                dsk.rate = frames(value, "rate")?;
-                let milliseconds = (dsk.rate as u64 * 1000).div_ceil(self.fps.max(1) as u64);
-                patch.insert("rate_ms".into(), json!(milliseconds));
-            }
+            dsk.on = !dsk.on;
+            patch.insert("enabled".into(), json!(dsk.on));
+        }
+        if !patch.is_empty() {
+            requests.push(Request::to_flowxer("PATCH", format!("/keyers/{id}"), Value::Object(patch)));
+        }
+        if pressed(posted, "auto") {
             let dsk = &mut self.dsks[number - 1];
-            if let Some(value) = given("mode") {
-                let mode = value.as_str().and_then(|input| KEY_MODES[..2].iter().position(|word| word.eq_ignore_ascii_case(input))).ok_or("mode: linear or luma")?;
-                dsk.mode = mode;
-                patch.insert("mode".into(), json!(KEY_MODES[mode]));
-            }
-            if let Some(value) = given("fill") {
-                dsk.fill = source_number(value, "fill")?;
-                let fill = dsk.fill;
-                patch.insert("source_id".into(), self.input_id(fill).map_or(Value::Null, |input| json!(input)));
-            }
-            let dsk = &mut self.dsks[number - 1];
-            if given("cut").is_some_and(|value| flag(value, "cut").unwrap_or(false)) {
-                dsk.on = !dsk.on;
-                patch.insert("enabled".into(), json!(dsk.on));
-            }
-            if !patch.is_empty() {
-                out.push(Request::to_flowxer("PATCH", format!("/keyers/{id}"), Value::Object(patch)));
-            }
-            if given("auto").is_some_and(|value| flag(value, "auto").unwrap_or(false)) {
-                let dsk = &mut self.dsks[number - 1];
-                dsk.on = !dsk.on;
-                let milliseconds = (dsk.rate as u64 * 1000).div_ceil(self.fps.max(1) as u64);
-                out.push(Request::to_flowxer("POST", format!("/keyers/{id}/auto"), json!({"duration_ms": milliseconds})));
-            }
+            dsk.on = !dsk.on;
+            let rate = dsk.rate;
+            requests.push(Request::to_flowxer("POST", format!("/keyers/{id}/auto"), json!({"duration_ms": self.frames_as_milliseconds(rate)})));
         }
-        if trans_changed {
-            out.push(self.trans_patch());
+        Ok(ties_changed)
+    }
+
+    /// The M/E's CUT (a `cut` beside `dsk` is the DSK's). Why: the CUT key.
+    fn apply_cut(&mut self, posted: &Map<String, Value>, requests: &mut Vec<Request>) {
+        if !pressed(posted, "cut") || given(posted, "dsk").is_some() {
+            return;
         }
-        // CUT / AUTO / T-bar after the settings, so that one body may set and run
-        if given("cut").is_some_and(|value| flag(value, "cut").unwrap_or(false)) && given("dsk").is_none() {
-            if self.moves() {
-                out.push(Request::to_flowxer("POST", "/mixer/cut", json!({"panel_id": self.panel})));
-            }
-            self.complete();
-            out.extend(self.tied_downstream(None));
-            // a cut that ends a transition held part way turns the lever too
-            if self.trans.lever > 0.0 && self.trans.lever < 1.0 {
-                self.turn_the_lever();
-            }
+        if self.moves() {
+            requests.push(Request::to_flowxer("POST", "/mixer/cut", json!({"panel_id": self.panel})));
         }
-        if given("auto").is_some_and(|value| flag(value, "auto").unwrap_or(false)) && given("dsk").is_none() && given("key").is_none() {
-            if self.moves() {
-                out.push(Request::to_flowxer("POST", "/mixer/auto", json!({"panel_id": self.panel, "frames": self.trans.rate})));
-            }
-            self.complete();
-            out.extend(self.tied_downstream(Some(self.trans.rate)));
+        self.complete();
+        requests.extend(self.tied_downstream(None));
+        // a cut that ends a transition held part way turns the lever too
+        if self.trans.lever > 0.0 && self.trans.lever < 1.0 {
             self.turn_the_lever();
         }
-        if let Some(value) = given("lever") {
-            let lever = unit(value, "lever")?;
-            self.trans.lever = lever;
-            // `from`: the end the move began at; without it FlowXer waits for a hardware lever to come back to that end
-            let from = if self.trans.from_top { "top" } else { "bottom" };
-            if self.moves() {
-                out.push(Request::to_flowxer("POST", "/mixer/position", json!({"panel_id": self.panel, "lever": lever, "from": from})));
+    }
+
+    /// The M/E's AUTO (an `auto` beside `dsk` or `key` is that keyer's). Why: the AUTO key.
+    fn apply_auto(&mut self, posted: &Map<String, Value>, requests: &mut Vec<Request>) {
+        if !pressed(posted, "auto") || given(posted, "dsk").is_some() || given(posted, "key").is_some() {
+            return;
+        }
+        if self.moves() {
+            requests.push(Request::to_flowxer("POST", "/mixer/auto", json!({"panel_id": self.panel, "frames": self.trans.rate})));
+        }
+        self.complete();
+        requests.extend(self.tied_downstream(Some(self.trans.rate)));
+        self.turn_the_lever();
+    }
+
+    /// `lever`. Why: the T-bar.
+    fn apply_lever(&mut self, posted: &Map<String, Value>, requests: &mut Vec<Request>) -> Result<(), String> {
+        let Some(value) = given(posted, "lever") else { return Ok(()) };
+        let lever = unit(value, "lever")?;
+        self.trans.lever = lever;
+        // `from`: the end the move began at; without it FlowXer waits for a hardware lever to come back to that end
+        let from = if self.trans.from_top { "top" } else { "bottom" };
+        if self.moves() {
+            requests.push(Request::to_flowxer("POST", "/mixer/position", json!({"panel_id": self.panel, "lever": lever, "from": from})));
+        }
+        let done = if self.trans.from_top { lever >= 1.0 } else { lever <= 0.0 };
+        if done {
+            self.complete();
+            requests.extend(self.tied_downstream(None));
+            self.trans.from_top = !self.trans.from_top;
+        }
+        Ok(())
+    }
+
+    /// `aux` with its name, receiver and source. Why: the auxiliary buses.
+    fn apply_auxiliary(&mut self, posted: &Map<String, Value>, requests: &mut Vec<Request>) -> Result<(), String> {
+        let Some(value) = given(posted, "aux") else { return Ok(()) };
+        let auxiliary_number = numbered(value, "aux", AUXES)?;
+        if let Some(value) = given(posted, "name") {
+            self.auxes[auxiliary_number - 1].name = text(value, "name")?;
+        }
+        if let Some(value) = given(posted, "receiver") {
+            let address = text(value, "receiver")?;
+            if !address.is_empty() && !address.starts_with("http://") {
+                return Err("receiver: an http:// IS-05 staged URL".into());
             }
-            let done = if self.trans.from_top { lever >= 1.0 } else { lever <= 0.0 };
-            if done {
-                self.complete();
-                out.extend(self.tied_downstream(None));
-                self.trans.from_top = !self.trans.from_top;
+            self.auxes[auxiliary_number - 1].receiver = address;
+        }
+        if let Some(value) = given(posted, "source") {
+            let number = source_number(value, "source")?;
+            self.auxes[auxiliary_number - 1].source = number;
+            let sender = self.sources.get(number.wrapping_sub(1)).map(|source| source.sender.clone()).unwrap_or_default();
+            let receiver = self.auxes[auxiliary_number - 1].receiver.clone();
+            if !receiver.is_empty() {
+                // IS-05: a plain route (null sender = disconnect)
+                let sender_identifier = if number == 0 || sender.is_empty() { Value::Null } else { json!(sender) };
+                requests.push(Request {
+                    method: "PATCH",
+                    to: To::Url(receiver),
+                    body: json!({"sender_id": sender_identifier, "master_enable": !sender_identifier.is_null(), "activation": {"mode": "activate_immediate"}}),
+                });
             }
         }
-        // --- AUXILIARY BUSES
-        if let Some(value) = given("aux") {
-            let auxiliary_number = numbered(value, "aux", AUXES)?;
-            if let Some(value) = given("name") {
-                self.auxes[auxiliary_number - 1].name = text(value, "name")?;
-            }
-            if let Some(value) = given("receiver") {
-                let address = text(value, "receiver")?;
-                if !address.is_empty() && !address.starts_with("http://") {
-                    return Err("receiver: an http:// IS-05 staged URL".into());
-                }
-                self.auxes[auxiliary_number - 1].receiver = address;
-            }
-            if let Some(value) = given("source") {
-                let number = source_number(value, "source")?;
-                self.auxes[auxiliary_number - 1].source = number;
-                let sender = self.sources.get(number.wrapping_sub(1)).map(|source| source.sender.clone()).unwrap_or_default();
-                let receiver = self.auxes[auxiliary_number - 1].receiver.clone();
-                if !receiver.is_empty() {
-                    // IS-05: a plain route (null sender = disconnect)
-                    let sender_identifier = if number == 0 || sender.is_empty() { Value::Null } else { json!(sender) };
-                    out.push(Request {
-                        method: "PATCH",
-                        to: To::Url(receiver),
-                        body: json!({"sender_id": sender_identifier, "master_enable": !sender_identifier.is_null(), "activation": {"mode": "activate_immediate"}}),
-                    });
-                }
-            }
-        }
-        // --- ME PRESETS
-        if let Some(value) = given("store") {
+        Ok(())
+    }
+
+    /// `store` and `preset`. Why: the ME presets.
+    fn apply_preset(&mut self, posted: &Map<String, Value>, requests: &mut Vec<Request>) -> Result<(), String> {
+        if let Some(value) = given(posted, "store") {
             self.store = flag(value, "store")?;
         }
-        if let Some(value) = given("preset") {
-            let preset_number = numbered(value, "preset", PRESETS)?;
-            self.last_preset = preset_number;
-            if std::mem::take(&mut self.store) {
-                self.presets[preset_number - 1] = Some(Preset { program_source: self.program_source, preview_source: self.preview_source, kind: self.trans.kind, rate: self.trans.rate, keys: std::array::from_fn(|index| self.keyers[index].on) });
-                out.push(Request::to_flowxer("POST", "/snapshots", json!({"panel_id": self.panel, "number": preset_number, "name": format!("ME PRESET {preset_number}"), "options": {"program": true, "audio": false}})));
-            } else {
-                if let Some(preset) = self.presets[preset_number - 1].clone() {
-                    self.program_source = preset.program_source;
-                    self.preview_source = preset.preview_source;
-                    self.trans.kind = preset.kind;
-                    self.trans.rate = preset.rate;
-                    for (keyer, on) in self.keyers.iter_mut().zip(preset.keys) {
-                        keyer.on = on;
-                    }
+        let Some(value) = given(posted, "preset") else { return Ok(()) };
+        let preset_number = numbered(value, "preset", PRESETS)?;
+        self.last_preset = preset_number;
+        if std::mem::take(&mut self.store) {
+            self.presets[preset_number - 1] = Some(Preset { program_source: self.program_source, preview_source: self.preview_source, kind: self.trans.kind, rate: self.trans.rate, keys: std::array::from_fn(|index| self.keyers[index].on) });
+            requests.push(Request::to_flowxer("POST", "/snapshots", json!({"panel_id": self.panel, "number": preset_number, "name": format!("ME PRESET {preset_number}"), "options": {"program": true, "audio": false}})));
+        } else {
+            if let Some(preset) = self.presets[preset_number - 1].clone() {
+                self.program_source = preset.program_source;
+                self.preview_source = preset.preview_source;
+                self.trans.kind = preset.kind;
+                self.trans.rate = preset.rate;
+                for (keyer, on) in self.keyers.iter_mut().zip(preset.keys) {
+                    keyer.on = on;
                 }
-                out.push(Request::to_flowxer("POST", format!("/snapshots/{preset_number}/recall"), json!({"program": true, "audio": false})));
             }
+            requests.push(Request::to_flowxer("POST", format!("/snapshots/{preset_number}/recall"), json!({"program": true, "audio": false})));
         }
-        // --- SCENES (whole switcher)
-        if let Some(value) = given("scene") {
+        Ok(())
+    }
+
+    /// `scene`, `scene_store` and `scene_recall`. Why: the scenes are snapshots of the whole switcher.
+    fn apply_scene(&mut self, posted: &Map<String, Value>, requests: &mut Vec<Request>) -> Result<(), String> {
+        if let Some(value) = given(posted, "scene") {
             self.scene = numbered(value, "scene", SCENES)?;
         }
-        let snap = SCENE_BASE + self.scene as u32;
-        if given("scene_store").is_some_and(|value| flag(value, "scene_store").unwrap_or(false)) {
-            out.push(Request::to_flowxer("POST", "/snapshots", json!({"panel_id": "all", "number": snap, "name": format!("SCENE {}", self.scene), "options": {"program": true, "audio": false}})));
+        let snapshot_number = SCENE_BASE + self.scene as u32;
+        if pressed(posted, "scene_store") {
+            requests.push(Request::to_flowxer("POST", "/snapshots", json!({"panel_id": "all", "number": snapshot_number, "name": format!("SCENE {}", self.scene), "options": {"program": true, "audio": false}})));
         }
-        if given("scene_recall").is_some_and(|value| flag(value, "scene_recall").unwrap_or(false)) {
-            out.push(Request::to_flowxer("POST", format!("/snapshots/{snap}/recall"), json!({"program": true, "audio": false})));
+        if pressed(posted, "scene_recall") {
+            requests.push(Request::to_flowxer("POST", format!("/snapshots/{snapshot_number}/recall"), json!({"program": true, "audio": false})));
         }
-        // --- STILLS / CLIPS
-        if let Some(value) = given("player") {
-            let player_number = numbered(value, "player", MEDIA)?;
-            self.player = player_number;
-            let id = self.sources[LIVE + player_number - 1].id.clone();
-            if let Some(value) = given("loop") {
-                let looped = flag(value, "loop")?;
-                self.players[player_number - 1].looped = looped;
-                out.push(Request::to_flowxer("PATCH", format!("/inputs/{id}"), json!({"loop": looped})));
+        Ok(())
+    }
+
+    /// `player` with `loop` and `do`. Why: the stills and the clips.
+    fn apply_player(&mut self, posted: &Map<String, Value>, requests: &mut Vec<Request>) -> Result<(), String> {
+        let Some(value) = given(posted, "player") else { return Ok(()) };
+        let player_number = numbered(value, "player", MEDIA)?;
+        self.player = player_number;
+        let id = self.sources[LIVE + player_number - 1].id.clone();
+        if let Some(value) = given(posted, "loop") {
+            let looped = flag(value, "loop")?;
+            self.players[player_number - 1].looped = looped;
+            requests.push(Request::to_flowxer("PATCH", format!("/inputs/{id}"), json!({"loop": looped})));
+        }
+        if let Some(value) = given(posted, "do") {
+            let action = value.as_str().unwrap_or("");
+            let body = match action {
+                "play" => { self.players[player_number - 1].playing = true; json!({}) }
+                "stop" | "pause" => { self.players[player_number - 1].playing = false; json!({}) }
+                "cue" => { self.players[player_number - 1].playing = false; json!({"frame": 0}) }
+                _ => return Err("do: play, pause, stop or cue".into()),
+            };
+            requests.push(Request::to_flowxer("POST", format!("/players/{id}/{action}"), body));
+        }
+        Ok(())
+    }
+
+    /// The settings: a source's name, ids (a `source` beside `aux` is that bus's pick), the panel and the frame rate.
+    /// Why: they send nothing to the mixer.
+    fn apply_settings(&mut self, posted: &Map<String, Value>) -> Result<(), String> {
+        if let Some(value) = given(posted, "source").filter(|_| given(posted, "aux").is_none()) {
+            let number = numbered(value, "source", SOURCES)?;
+            let source = &mut self.sources[number - 1];
+            if let Some(value) = given(posted, "name") {
+                source.name = text(value, "name")?.to_uppercase();
             }
-            if let Some(value) = given("do") {
-                let action = value.as_str().unwrap_or("");
-                let body = match action {
-                    "play" => { self.players[player_number - 1].playing = true; json!({}) }
-                    "stop" | "pause" => { self.players[player_number - 1].playing = false; json!({}) }
-                    "cue" => { self.players[player_number - 1].playing = false; json!({"frame": 0}) }
-                    _ => return Err("do: play, pause, stop or cue".into()),
-                };
-                out.push(Request::to_flowxer("POST", format!("/players/{id}/{action}"), body));
+            if let Some(value) = given(posted, "id") {
+                source.id = text(value, "id")?;
+            }
+            if let Some(value) = given(posted, "sender") {
+                source.sender = text(value, "sender")?;
             }
         }
-        // --- SETTINGS (names, ids, the panel and the frame rate)
-        if let Some(value) = given("source") {
-            if given("aux").is_none() {
-                let number = numbered(value, "source", SOURCES)?;
-                let source = &mut self.sources[number - 1];
-                if let Some(value) = given("name") {
-                    source.name = text(value, "name")?.to_uppercase();
-                }
-                if let Some(value) = given("id") {
-                    source.id = text(value, "id")?;
-                }
-                if let Some(value) = given("sender") {
-                    source.sender = text(value, "sender")?;
-                }
-            }
-        }
-        if let Some(value) = given("panel") {
+        if let Some(value) = given(posted, "panel") {
             let panel = text(value, "panel")?;
             if !panel.starts_with("me-") {
                 return Err("panel: me-<n>".into());
             }
             self.panel = panel;
         }
-        if let Some(value) = given("fps") {
+        if let Some(value) = given(posted, "fps") {
             self.fps = value.as_u64().filter(|rate| (1..=120).contains(rate)).ok_or("fps: 1 … 120")? as u32;
         }
-        Ok(out)
+        Ok(())
     }
 
     /// The sources on programme now: the programme bus, the fills of the keys on air, and both buses while the T-bar is
