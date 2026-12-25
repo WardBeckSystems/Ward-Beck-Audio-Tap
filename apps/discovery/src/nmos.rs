@@ -332,13 +332,13 @@ pub fn serving() -> Option<u16> {
                             let reply = if *request.method() == tiny_http::Method::Options {
                                 tiny_http::Response::from_string("").with_status_code(200)
                                     .with_header(tiny_http::Header::from_bytes("Access-Control-Allow-Methods", "GET, PATCH, OPTIONS").unwrap())
-                                    .with_header(tiny_http::Header::from_bytes("Access-Control-Allow-Headers", "Content-Type").unwrap())
+                                    .with_header(tiny_http::Header::from_bytes("Access-Control-Allow-Headers", "Content-Type, Authorization").unwrap())
                             } else if *request.method() == tiny_http::Method::Patch {
                                 let mut body = String::new();
                                 let _ = std::io::Read::read_to_string(request.as_reader(), &mut body);
-                                let peer = request.remote_addr().map(|address| address.to_string()).unwrap_or_else(|| "?".into());
+                                let peer = request.remote_addr().copied();
                                 let header = |name: &'static str| request.headers().iter().find(|header_entry| header_entry.field.equiv(name)).map(|header_entry| header_entry.value.as_str());
-                                match write(request.url(), &body, &peer, header("Origin"), header("Host")) {
+                                match write(request.url(), &body, peer, header("Authorization"), header("Origin"), header("Host")) {
                                     Ok(value) => tiny_http::Response::from_string(value.to_string())
                                         .with_header(tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap()),
                                     Err((code, message)) => error_reply(code, &message),
@@ -379,10 +379,13 @@ pub fn serving() -> Option<u16> {
 ///
 /// Why: a writable IS-05 is a control path from the network; the profile keeps it shut on a listening Tap. A web page
 /// that is not known may read the node, as IS-04 and IS-05 require, and not write (wbs_common::guard, "The node ports").
-fn write(path: &str, body: &str, peer: &str, origin: Option<&str>, host: Option<&str>) -> Result<Value, (u16, String)> {
+/// While `WBS_CONTROL_PEERS` is set, the peer must be allowed by it (guard::control_write_allowed).
+fn write(path: &str, body: &str, peer: Option<std::net::SocketAddr>, authorization: Option<&str>, origin: Option<&str>, host: Option<&str>) -> Result<Value, (u16, String)> {
     use wbs_common::guard;
     let profile = wbs_common::profile::current();
-    let result = if !guard::node_may_write(origin, host, guard::policy()) {
+    let result = if !guard::control_write_allowed(peer.map(|address| address.ip()), authorization) {
+        Err((403, guard::CONTROL_PEER_REFUSAL.to_string()))
+    } else if !guard::node_may_write(origin, host, guard::policy()) {
         Err((403, format!("the web page {} may not write (WBS_ALLOW_ORIGINS)", origin.unwrap_or("?"))))
     } else if receiver_device::writable(profile) {
         let receivers_service = wbs_plugin::services::receivers();
@@ -394,6 +397,7 @@ fn write(path: &str, body: &str, peer: &str, origin: Option<&str>, host: Option<
         Ok(value) => format!("ok, sender {}, {}", value["sender_id"], value["activation"]["mode"]),
         Err((code, message)) => format!("{code} {message}"),
     };
+    let peer = peer.map_or_else(|| "?".into(), |address| address.to_string());
     wbs_log::info("Discovery", &format!("NMOS PATCH {path} from {peer}: {what}"));
     result
 }
@@ -481,7 +485,7 @@ mod tests {
     #[test]
     fn a_foreign_page_does_not_write() {
         let host = Some("192.168.1.5:9012");
-        let write_with_origin = |origin| write("/x-nmos/connection/v1.1/single/receivers/none/staged", "{}", "test", origin, host).unwrap_err();
+        let write_with_origin = |origin| write("/x-nmos/connection/v1.1/single/receivers/none/staged", "{}", Some("127.0.0.1:9012".parse().unwrap()), None, origin, host).unwrap_err();
         assert!(write_with_origin(Some("https://evil.example")).1.contains("may not write"));
         for origin in [None, Some("https://xtm.wbsps.ca")] {
             assert!(!write_with_origin(origin).1.contains("may not write"), "{origin:?}");

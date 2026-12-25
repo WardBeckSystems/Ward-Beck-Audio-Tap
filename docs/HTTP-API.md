@@ -14,6 +14,8 @@ shows if it takes `GET`, `POST`, or both. A build or an install choice can leave
   must give the token in `WBS_API_TOKEN`: `Authorization: Bearer <token>`, or HTTP Basic with the token as the
   password. Without it the answer is 401. When `WBS_API_TOKEN` is not set, all other addresses get 401.
   The connection is not encrypted: use a token only on a network that you trust.
+- The control protocols (RPC, OSC, NMOS, ST 2138, Ember+, AES70, MOS) have their own ports. Set
+  `WBS_CONTROL_PEERS` to limit their writes to this computer and to named addresses ([DEPLOYMENT.md](DEPLOYMENT.md)).
 - A request with an `Origin` must come from a Ward-Beck page or from this computer. Other origins get 403.
   `WBS_ALLOW_ORIGINS` adds origins. `WBS_ALLOW_HOSTS` adds host names.
 - A request with no `Origin` (a script or a program) is permitted (from another address, with the token).
