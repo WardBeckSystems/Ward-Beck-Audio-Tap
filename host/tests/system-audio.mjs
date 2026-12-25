@@ -135,7 +135,7 @@ for (const moduleArguments of [['module-null-sink', 'sink_name=systest_play', 's
 // the Tap, real, in here
 const PORT = 18900 + Math.floor(Math.random() * 500);
 const TAP = `http://127.0.0.1:${PORT}`;
-const tapEnvironment = { ...soundEnvironment, WBS_PORT: String(PORT), WBS_SHM_BASE: join(temporaryFolder, 'shm'), XDG_STATE_HOME: join(temporaryFolder, 'state'), WBS_PANEL_PORTS: '0',
+const tapEnvironment = { ...soundEnvironment, WBS_PORT: String(PORT), WBS_SHM_BASE: join(temporaryFolder, 'shm'), XDG_STATE_HOME: join(temporaryFolder, 'state'), WBS_PANEL_PORTS: '0', WBS_PROFILE: 'full',
   WBS_IS07_PORT: String(PORT + 1), WBS_IS12_PORT: String(PORT + 2), WBS_LOGIC_FILE: join(temporaryFolder, 'logic.json'), WBS_AES67_SAP: '0', WBS_AES67_TTL: '0', WBS_IDLE_SECS: '0' };
 const tap = spawn(tapBinary, ['--no-browser'], { env: tapEnvironment, stdio: ['ignore', 'ignore', 'pipe'], cwd: temporaryFolder });
 children.push(tap);

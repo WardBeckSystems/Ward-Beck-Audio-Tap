@@ -73,7 +73,7 @@ const tapPort = await freePort();
 const ports = await tapPortEnv();
 const rpcPort = Number(ports.WBS_RPC_PORT);
 const tap = spawn(tapBin, ['--no-browser'], {
-  env: { ...process.env, ...ports, WBS_PORT: String(tapPort), WBS_SHM_BASE: join(temporaryFolder, 'mxl'), WBS_DRY_RUN: '1', WBS_NO_BROWSER: '1',
+  env: { ...process.env, ...ports, WBS_PORT: String(tapPort), WBS_SHM_BASE: join(temporaryFolder, 'mxl'), WBS_DRY_RUN: '1', WBS_NO_BROWSER: '1', WBS_PROFILE: 'full',
     WBS_PANEL_PORTS: '0', WBS_LOG_FILE: logFile, WBS_RPC_FILE: join(temporaryFolder, 'rpc.json'), WBS_CONFIG: join(temporaryFolder, 'tap.json'),
     XDG_CONFIG_HOME: join(temporaryFolder, 'config'), XDG_DATA_HOME: join(temporaryFolder, 'data'), XDG_STATE_HOME: join(temporaryFolder, 'state') },
   stdio: ['ignore', 'ignore', 'ignore'],

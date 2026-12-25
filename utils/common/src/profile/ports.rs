@@ -220,6 +220,17 @@ mod tests {
         }
     }
 
+    /// Security audit M1: with nothing asked for, no control port binds every interface.
+    #[test]
+    fn the_default_profile_keeps_the_control_ports_on_this_machine() {
+        let (profile, _) = crate::profile::resolve(None, None, None);
+        let default_gates = table(profile);
+        for (service, _, _) in CONTROL {
+            assert!(!lan_rule(service, &default_gates, default_gates.announce), "{service}");
+        }
+        assert!(opened(profile, true).iter().all(|row| row.protocol != "tcp"), "the firewall opens no TCP port");
+    }
+
     #[test]
     fn bind_ip_follows_the_live_profile() {
         let _serial = crate::profile::serial();

@@ -21,8 +21,9 @@
 //! `loopback_only` forces the bind to 127.0.0.1, for all values of WBS_BIND (Local only). Listen binds 127.0.0.1 by
 //! default, as all profiles do. A container can still set WBS_BIND.
 //!
-//! The source order (the first found wins): `--profile <p>` > `WBS_PROFILE` > `profile` in `tap.json` > `full`. The
-//! Tap logs a bad value and asks the next source. `overrides.announce` / `overrides.transmit` in `tap.json` apply
+//! The source order (the first found wins): `--profile <p>` > `WBS_PROFILE` > `profile` in `tap.json` > `listen`. The
+//! Tap logs a bad value and asks the next source. The default sends and announces nothing and opens no control port to
+//! the network (security audit M1): a Tap does that only when a profile that does it is asked for. `overrides.announce` / `overrides.transmit` in `tap.json` apply
 //! after the table. The `WBS_*` switches of each item (`WBS_AES67_SAP=0`, `WBS_DISCOVERY_LIVE=1` …) stay final.
 //!
 //! `tap.json` (`config_path()`): Linux `${XDG_CONFIG_HOME:-~/.config}/ward-beck-audio-tap/`, macOS
@@ -249,7 +250,7 @@ pub fn apply(gates: Gates, overrides: &Overrides) -> Gates {
     Gates { announce: overrides.announce.unwrap_or(gates.announce), transmit: overrides.transmit.unwrap_or(gates.transmit), ..gates }
 }
 
-/// Picks the profile: `--profile` > `WBS_PROFILE` > the file > `full`. The function logs a value that names no
+/// Picks the profile: `--profile` > `WBS_PROFILE` > the file > `listen`. The function logs a value that names no
 /// profile and goes to the next source. Why: the start of the Tap and the tests use the same order.
 pub fn resolve(flag: Option<&str>, environment: Option<&str>, file: Option<&str>) -> (Profile, Source) {
     for (value, source) in [(flag, Source::Flag), (environment, Source::Env), (file, Source::File)] {
@@ -259,7 +260,7 @@ pub fn resolve(flag: Option<&str>, environment: Option<&str>, file: Option<&str>
             None => wbs_log::warn("profile", &format!("{} profile {value:?} is none of listen local full lab: passed over", source.name())),
         }
     }
-    (Profile::Full, Source::Default)
+    (Profile::Listen, Source::Default)
 }
 
 /// Gives the value of a flag: `--profile X` or `--profile=X`. Why: `--profile` and `--site` have both forms.
@@ -412,10 +413,11 @@ pub fn on_change(watcher: impl Fn(&Gates, &Gates) + Send + Sync + 'static) {
     watchers().lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(Box::new(watcher));
 }
 
-/// Tells if a change between these gates needs a restart of the Tap (the bind address) or the installer (the firewall).
+/// Tells if a change between these gates needs a restart of the Tap (the bind addresses: the control ports bind at the
+/// start, by the announce gate) or the installer (the firewall).
 /// Why: POST /api/profile tells the user.
 pub fn restart_needed(old: &Gates, new: &Gates) -> bool {
-    old.loopback_only != new.loopback_only || old.receive != new.receive
+    old.loopback_only != new.loopback_only || old.receive != new.receive || old.announce != new.announce
 }
 
 /// Switches the profile live: it saves `tap.json` and tells the watchers. Gives Ok(restart needed).
@@ -644,7 +646,7 @@ mod tests {
         assert_eq!(resolve(Some("lab"), Some("listen"), Some("local")), (Profile::Lab, Source::Flag));
         assert_eq!(resolve(None, Some("listen"), Some("local")), (Profile::Listen, Source::Env));
         assert_eq!(resolve(None, None, Some("local")), (Profile::Local, Source::File));
-        assert_eq!(resolve(None, None, None), (Profile::Full, Source::Default));
+        assert_eq!(resolve(None, None, None), (Profile::Listen, Source::Default));
         assert_eq!(resolve(Some("listen"), None, None), (Profile::Listen, Source::Flag));
         assert_eq!(resolve(Some("local"), None, Some("lab")), (Profile::Local, Source::Flag));
         assert_eq!(resolve(None, Some("lab"), None), (Profile::Lab, Source::Env));
@@ -654,7 +656,7 @@ mod tests {
     fn a_bad_value_falls_through() {
         assert_eq!(resolve(Some("bogus"), Some("listen"), Some("local")), (Profile::Listen, Source::Env));
         assert_eq!(resolve(Some("bogus"), Some("nope"), Some("local")), (Profile::Local, Source::File));
-        assert_eq!(resolve(None, Some("nope"), Some("x")), (Profile::Full, Source::Default));
+        assert_eq!(resolve(None, Some("nope"), Some("x")), (Profile::Listen, Source::Default));
     }
 
     #[test]
@@ -802,7 +804,8 @@ mod tests {
 
     #[test]
     fn restart_only_for_bind_or_receive() {
-        assert!(!restart_needed(&table(Profile::Full), &table(Profile::Listen)));
+        assert!(restart_needed(&table(Profile::Full), &table(Profile::Listen)), "the control ports close at a restart");
+        assert!(restart_needed(&table(Profile::Listen), &table(Profile::Full)), "the control ports open at a restart");
         assert!(restart_needed(&table(Profile::Full), &table(Profile::Local)));
         assert!(!restart_needed(&table(Profile::Full), &table(Profile::Lab)));
     }

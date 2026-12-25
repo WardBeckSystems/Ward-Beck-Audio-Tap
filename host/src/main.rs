@@ -13,7 +13,7 @@
 //!                                        Windows task; crate::keep).
 //!   --local / --local-only / --telemetry Open http://127.0.0.1:<port>, not WBS_LAUNCH_URL.
 //!
-//!   --profile listen|local|full|lab      The install profile (also WBS_PROFILE, `profile` in tap.json). The default is full.
+//!   --profile listen|local|full|lab      The install profile (also WBS_PROFILE, `profile` in tap.json). The default is listen.
 //!   --site <folder> | --site off         The XTM (Ward-Beck XTM console) that the port serves (also WBS_SITE / WBS_XTM_DIR, `site` in tap.json,
 //!                                        site/ or xtm/ beside the binary, site/ in the data folder; see wbs_common::site).
 //!                                        With a site, / is the XTM and /tap is the Tap page. Without a site, / is the Tap page.

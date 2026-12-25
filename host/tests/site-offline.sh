@@ -27,7 +27,7 @@ export BIN SITE TEMPORARY_FOLDER
 
 unshare -rn bash -euo pipefail -c '
   ip link set lo up 2>/dev/null || true
-  export WBS_PORT=8467 WBS_SHM_BASE=$TEMPORARY_FOLDER/mxl WBS_DRY_RUN=1 WBS_NO_BROWSER=1 WBS_PANEL_PORTS=0 WBS_CONFIG=$TEMPORARY_FOLDER/tap.json
+  export WBS_PORT=8467 WBS_SHM_BASE=$TEMPORARY_FOLDER/mxl WBS_DRY_RUN=1 WBS_NO_BROWSER=1 WBS_PANEL_PORTS=0 WBS_PROFILE=full WBS_CONFIG=$TEMPORARY_FOLDER/tap.json
   fail=0
   up() {
     WBS_LOG_FILE=$TEMPORARY_FOLDER/$1/tap.log "$BIN" --no-browser "${@:2}" > "$TEMPORARY_FOLDER/$1.out" 2>&1 &

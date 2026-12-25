@@ -122,7 +122,7 @@ each item below says what was built and where. Paths are relative to `Ward-Beck-
   { "profile": "full", "test_mode": false, "site": null, "overrides": { "announce": null, "transmit": null } }
   ```
 
-  Precedence: `--profile <p>` > `WBS_PROFILE` > file > default `full`. The existing `WBS_*` env vars stay and win over the profile for their own item.
+  Precedence: `--profile <p>` > `WBS_PROFILE` > file > default `listen` (security audit M1: it was `full`, which opened every control port to the network with nothing asked). The existing `WBS_*` env vars stay and win over the profile for their own item.
 - One gate set lives in `utils/common::profile`. It is consulted in plugin `start()` and in the POST handlers that would put something on the wire. A refused POST answers 409 `{refused: "profile listen: no transmitters"}`, which the XTM shows as a dot alarm.
 
 | gate | listen | local | full | lab |

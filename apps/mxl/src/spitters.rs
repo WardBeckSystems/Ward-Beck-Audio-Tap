@@ -550,6 +550,7 @@ mod tests {
     #[test]
     fn activate_plays_and_deactivate_silences() {
         let _serial_guard = wbs_common::profile::serial();
+        wbs_common::profile::set_unsaved(wbs_common::profile::Profile::Full); // the default profile transmits nothing
         wbs_common::profile::set_test_mode_unsaved(true);
         let base = scratch("run");
         let spitter = SpitterOut::new(&base, "dom", 8);
@@ -576,6 +577,7 @@ mod tests {
     #[test]
     fn test_mode_off_holds_the_synthesizer() {
         let _serial_guard = wbs_common::profile::serial();
+        wbs_common::profile::set_unsaved(wbs_common::profile::Profile::Full); // the default profile transmits nothing
         wbs_common::profile::set_test_mode_unsaved(false);
         let base = scratch("held");
         let spitter = SpitterOut::new(&base, "dom", 2);
@@ -599,6 +601,7 @@ mod tests {
     #[test]
     fn boot_with_test_mode_off_plays_nothing() {
         let _serial_guard = wbs_common::profile::serial();
+        wbs_common::profile::set_unsaved(wbs_common::profile::Profile::Full); // the default profile transmits nothing
         wbs_common::profile::set_test_mode_unsaved(false);
         let base = scratch("boot");
         let spitters: Vec<Arc<SpitterOut>> = SIZES.iter().map(|&channel_count| SpitterOut::new(&base, "dom", channel_count)).collect();
@@ -620,6 +623,7 @@ mod tests {
     #[test]
     fn every_size_has_its_own_flow() {
         let _serial_guard = wbs_common::profile::serial();
+        wbs_common::profile::set_unsaved(wbs_common::profile::Profile::Full); // the default profile transmits nothing
         wbs_common::profile::set_test_mode_unsaved(true);
         let base = scratch("sizes");
         for &channel_count in &SIZES {

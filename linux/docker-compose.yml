@@ -33,9 +33,9 @@ services:
     group_add:
       - audio
     environment:
-      # The install profile: listen (receive only: sends and announces nothing), local (no network), full (the
-      # default) or lab (full + the NMOS toolkit and CBC stack; needs the Docker socket). WBS_PROFILE=listen docker compose up -d
-      WBS_PROFILE: ${WBS_PROFILE:-full}
+      # The install profile: listen (the default; receive only: sends and announces nothing), local (no network), full
+      # or lab (full + the NMOS toolkit and CBC stack; needs the Docker socket). WBS_PROFILE=full docker compose up -d
+      WBS_PROFILE: ${WBS_PROFILE:-listen}
       XDG_RUNTIME_DIR: /run/user/${UID:-1000}
       PULSE_SERVER: unix:/run/user/${UID:-1000}/pulse/native
       PIPEWIRE_RUNTIME_DIR: /run/user/${UID:-1000}

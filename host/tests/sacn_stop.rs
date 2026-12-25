@@ -108,6 +108,7 @@ fn stop_ends_the_streams(arguments: &[&str], processes: &str, destination: &str,
         .env("XDG_DATA_HOME", folder.join("data"))
         .env("XDG_STATE_HOME", folder.join("state"))
         .env("WBS_DRY_RUN", "1")
+        .env("WBS_PROFILE", "full")
         .env("WBS_AES67_TTL", "0")
         .env("WBS_NO_BROWSER", "1")
         .env("WBS_PANEL_PORTS", "0")

@@ -186,6 +186,8 @@ tap = spawn(tapBinary, ['--no-browser'], {
   env: {
     ...process.env, ...ports, WBS_PORT: String(port), WBS_SHM_BASE: join(temporaryFolder, 'shm'), WBS_DRY_RUN: '1', WBS_NO_BROWSER: '1',
     WBS_PANEL_PORTS: '0', WBS_LOG_FILE: logFile,
+    // the default profile is listen: this test transmits, so it asks for the full profile
+    WBS_PROFILE: 'full',
     WBS_LOGIC_FILE: join(temporaryFolder, 'logic.json'), XDG_STATE_HOME: join(temporaryFolder, 'state'),
     WBS_AES67_TTL: '0', WBS_AES67_NET: NETWORK_PREFIX, WBS_AES67_PORT: String(AES67_PORT), WBS_AES67_SAP: '0',
     // The reference tone is a test transmitter: TEST MODE holds it (Tap #10), so the test Tap runs with TEST MODE on

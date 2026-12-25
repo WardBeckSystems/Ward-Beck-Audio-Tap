@@ -24,8 +24,9 @@ docker compose logs -f tap
 To build from the checkout instead, run `git submodule update --init Generators`, then
 `docker compose up -d --build`.
 
-**Profile.** A container has no installer to ask, so the image runs the `full` profile unless `WBS_PROFILE` says
-otherwise: `WBS_PROFILE=listen docker compose up -d` receives and meters but sends and announces nothing;
+**Profile.** A container has no installer to ask, so the image runs the `listen` profile unless `WBS_PROFILE` says
+otherwise: it receives and meters but sends and announces nothing, and opens no control port to the network.
+`WBS_PROFILE=full docker compose up -d` transmits, announces and opens the control ports;
 `local` joins no network at all. The profiles are in [INSTALL-PROFILES.md §2](../INSTALL-PROFILES.md#2-install-profiles).
 `WBS_TEST_MODE=1` lets the test transmitters on the wire (see [DEPLOYMENT.md](../DEPLOYMENT.md#install-profiles-the-site-and-test-mode)).
 

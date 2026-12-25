@@ -179,6 +179,7 @@ mod tests {
     #[test]
     fn batch_flows_play_at_their_width_and_rate() {
         let _serial_guard = wbs_common::profile::serial();
+        wbs_common::profile::set_unsaved(wbs_common::profile::Profile::Full); // the default profile transmits nothing
         wbs_common::profile::set_test_mode_unsaved(true);
         let root = std::env::var("WBS_TEST_SCRATCH").unwrap_or_else(|_| std::env::temp_dir().to_string_lossy().into_owned());
         let base = std::path::Path::new(&root).join(format!("mxl-batch-{}", std::process::id()));

@@ -305,6 +305,7 @@ mod tests {
     /// Both play eight channels into their own rings. Each channel of the staircase is live, and off is silent.
     #[test]
     fn both_play_and_stop() {
+        wbs_common::profile::set_unsaved(wbs_common::profile::Profile::Full); // the default profile transmits nothing
         wbs_common::profile::set_test_mode_unsaved(true);
         let base = crate::tests::scratch("shepard");
         let pair = make(&base, "dom", [ShepardSettings::default(); 2]);
