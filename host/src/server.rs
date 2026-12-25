@@ -267,7 +267,8 @@ impl Connection {
                 while !self.take_line().map_err(|_| 400u16)?.is_empty() {}
                 break;
             }
-            if request.body.len() + size > MAXIMUM_BODY {
+            // Compare with the room that is left: a sum with the client's number can overflow.
+            if size > MAXIMUM_BODY - request.body.len() {
                 return Err(413);
             }
             let part = self.take_exact(size + 2).map_err(|_| 400u16)?;
@@ -379,11 +380,24 @@ fn queue() -> &'static SyncSender<Job> {
                     Err(_) => return,
                 };
                 QUEUED.fetch_sub(1, Ordering::AcqRel);
-                work(job);
+                contain_panic(|| work(job));
             });
         }
         sender
     })
+}
+
+/// Gives the text of a panic. Why: the log line of a caught panic says why.
+fn panic_text(panic_payload: &(dyn std::any::Any + Send)) -> String {
+    panic_payload.downcast_ref::<&str>().map(|message| message.to_string()).or_else(|| panic_payload.downcast_ref::<String>().cloned()).unwrap_or_default()
+}
+
+/// Runs the whole work of one connection and catches a panic outside a route (the read of a request, the answer).
+/// The connection closes and the worker lives on. Why: the pool does not start a new worker for one that died.
+fn contain_panic(connection_work: impl FnOnce()) {
+    if let Err(panic_payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(connection_work)) {
+        wbs_log::error("http", &format!("panic in a connection: {} (closed, the worker goes on)", panic_text(&*panic_payload)));
+    }
 }
 
 /// Serves one connection: each request until the client closes or the connection goes to a stream.
@@ -456,7 +470,7 @@ fn serve_caught(serve: Serve, connection: &mut Connection, request: Request, pan
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| serve(connection, request, panel))) {
         Ok(next) => Some(next),
         Err(panic_payload) => {
-            let why = panic_payload.downcast_ref::<&str>().map(|message| message.to_string()).or_else(|| panic_payload.downcast_ref::<String>().cloned()).unwrap_or_default();
+            let why = panic_text(&*panic_payload);
             wbs_log::error("http", &format!("panic in {what}: {why} (answered 500, the worker goes on)"));
             if connection.answers == before {
                 respond(connection, http11, false, 500, &[("Connection".into(), "close".into())], b"");
@@ -705,6 +719,42 @@ mod tests {
         }
         let answer = ask(address, "/ok");
         assert!(answer.starts_with("HTTP/1.1 200") && answer.ends_with("ok"), "{answer}");
+    }
+
+    /// A chunk that would take the body past MAXIMUM_BODY gets 413, also when its size is the largest number. After
+    /// more such requests than the pool has workers, the server still answers.
+    #[test]
+    fn a_chunk_past_the_body_limit_is_refused() {
+        fn route(connection: &mut Connection, request: Request, _: Option<&'static str>) -> Next {
+            respond(connection, request.http11, false, 200, &[], b"ok");
+            Next::Close
+        }
+        let ask = |address: SocketAddr, sent: &str| {
+            let mut client = TcpStream::connect(address).unwrap();
+            client.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            client.write_all(sent.as_bytes()).unwrap();
+            let mut answer = String::new();
+            let _ = client.read_to_string(&mut answer);
+            answer
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        std::thread::spawn(move || accept(listener, route, Some("chunk-test")));
+        let head = "POST /c HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n";
+        for size in [usize::MAX, usize::MAX - 1, MAXIMUM_BODY] {
+            let refused = format!("{head}1\r\na\r\n{size:x}\r\n");
+            for request_index in 0..workers() + 1 {
+                let answer = ask(address, &refused);
+                assert!(answer.starts_with("HTTP/1.1 413"), "size {size:x}, request {request_index}: {answer}");
+            }
+        }
+        let answer = ask(address, "GET /ok HTTP/1.1\r\nHost: h\r\n\r\n");
+        assert!(answer.starts_with("HTTP/1.1 200") && answer.ends_with("ok"), "{answer}");
+    }
+
+    #[test]
+    fn a_panic_outside_a_route_is_contained() {
+        contain_panic(|| panic!("test connection panics"));
     }
 
     #[test]
