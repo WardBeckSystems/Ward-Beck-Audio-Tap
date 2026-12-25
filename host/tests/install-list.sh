@@ -29,7 +29,7 @@ says() { if grep -qF -- "$2" "$TEMPORARY_FOLDER/out"; then pass "$1"; else bad "
 # --- the closed PATH --------------------------------------------------------------------------------------------------
 STAND_IN_FOLDER=$TEMPORARY_FOLDER/bin; CALLS=$TEMPORARY_FOLDER/calls.log; export CALLS
 mkdir -p "$STAND_IN_FOLDER"
-for tool in awk cat cp cut dirname basename false grep head id install ln ls mkdir mv paste perl python3 rm rmdir sed seq sort tail tr true uname; do
+for tool in awk cat chmod cp cut dirname basename false grep head id install ln ls mkdir mv paste perl python3 rm rmdir sed seq sort tail tr true uname; do
   tool_path=$(command -v "$tool") && ln -s "$tool_path" "$STAND_IN_FOLDER/$tool"
 done
 ln -s "$BASH_PROGRAM" "$STAND_IN_FOLDER/bash"
@@ -109,6 +109,16 @@ ran "the audio bridge" "enable xtm-audio-bridge"
 eq "tap.json: SNMP, nothing left out" "$(json snmp)/$(json left_out)" "true/"
 eq "  its line was marked" "$(mark snmp)" "x"
 [ -x "$TEST_HOME/.local/bin/ward-beck-audio-tap" ] && pass "the Tap" || bad "no Tap"
+# The capabilities go to whoever may run the file: nothing for "other" (security audit L13), also on an earlier install.
+mode_of() { stat -c %a "$1"; }
+eq "  mode 750" "$(mode_of "$TEST_HOME/.local/bin/ward-beck-audio-tap")" 750
+mkdir -p "$TEST_HOME/.local/bin/ward-beck.processes"
+printf 'old\n' > "$TEST_HOME/.local/bin/ward-beck.processes/ward-beck-old"; chmod 755 "$TEST_HOME/.local/bin/ward-beck.processes/ward-beck-old" "$TEST_HOME/.local/bin/ward-beck-audio-tap"
+ln "$TEST_HOME/.local/bin/ward-beck-audio-tap" "$TEST_HOME/.local/bin/ward-beck.processes/ward-beck-faders"
+run lin - --yes
+eq "  an update: the new binary 750" "$(mode_of "$TEST_HOME/.local/bin/ward-beck-audio-tap")" 750
+eq "  an update: the old binary a running process holds, 750" "$(mode_of "$TEST_HOME/.local/bin/ward-beck.processes/ward-beck-faders")" 750
+eq "  an update: an older link, 750" "$(mode_of "$TEST_HOME/.local/bin/ward-beck.processes/ward-beck-old")" 750
 
 echo "Linux: the firewall opens exactly the profile's rows of tap-ports.tsv (Tap #83)"
 # What the table says, read here on its own: a profile opens its tier and the tiers below (listen < full < lab), snmp

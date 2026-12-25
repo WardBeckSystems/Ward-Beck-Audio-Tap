@@ -314,7 +314,13 @@ else
 fi
 # The new binary goes in beside the old one, gets its capabilities, then takes the name in one rename (a new file):
 # a running process keeps its own, and the supervisor's watch never sees a binary without capabilities.
-install -m 755 "$BINARY_SOURCE" "$BINARY_FOLDER/ward-beck-audio-tap.new"
+# Mode 0750, not 0755: the capabilities below belong to the file, so they go to whoever may run it (security audit L13).
+# The binaries of earlier installs lose "other" too: the named links of running processes (ward-beck.processes, host/src/
+# racks/supervisor.rs) still hold the old file and its capabilities after the rename.
+for installed_binary in "$BINARY_FOLDER/ward-beck-audio-tap" "$BINARY_FOLDER/ward-beck.processes"/* "$BINARY_FOLDER/ward-beck-audio-tap.racks"/*; do
+  [ ! -f "$installed_binary" ] || chmod 750 "$installed_binary" || echo "• Could not set mode 0750 on $installed_binary"
+done
+install -m 750 "$BINARY_SOURCE" "$BINARY_FOLDER/ward-beck-audio-tap.new"
 install -m 755 "$HERE/uninstall.sh" "$BINARY_FOLDER/ward-beck-audio-tap-uninstall"
 # The installed uninstaller has no port table beside it: its list of ports is written from the table now (Tap #91).
 FIREWALL_PORT_LIST=$(tap_firewall_all | awk '$1 != "rtp" { printf " %s/%s", $2, $1 }')

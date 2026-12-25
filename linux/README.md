@@ -17,6 +17,8 @@ bash install.sh        # installs ~/.local/bin/ward-beck-audio-tap and a systemd
 installed or written before the answer. Enter = as marked (all but SNMP and chrony), numbers (`2 5`) = change those lines, `n` = stop.
 Only what this computer needs is on the list:
 
+The installed program has mode 0750: the capabilities of `caps` belong to the file, so no other local user may run it.
+
 | Name | What it is | Left out |
 |---|---|---|
 | `gstreamer` | the GStreamer packages | the GStreamer streams stay off |
