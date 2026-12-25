@@ -36,6 +36,9 @@ pub mod request;
 /// A control port that is taken at the start is tried again each 30 seconds (`keep_bound`, Tap #74).
 pub mod bind;
 
+/// The connection limit of the servers with a thread for each connection (`ConnectionLimit`).
+pub mod limit;
+
 /// Real-time priority for the 1 millisecond audio threads, with the runaway limit (`rt::promote`, Tap #34).
 pub mod rt;
 
