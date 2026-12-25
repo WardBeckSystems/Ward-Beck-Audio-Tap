@@ -87,11 +87,13 @@ LTC means Linear Timecode. There are six readers: `reader`, `reader2` … `reade
 
 - `GET /api/snapshot` gives parts, snapshots, safes and cues. `?number=n` gives one snapshot with its values.
 - `POST {"action": "store", "number": n, "name"?, "page"?}`
-- `POST {"action": "recall", "number": n, "parts"?, "fade_seconds"?}`
+- `POST {"action": "recall", "number": n, "parts"?, "fade_seconds"?, "page"?}`
+- `POST {"action": "undo_recall"}` sets back what the last recall changed, one time. The answer's `undo` is the number
+  of the snapshot whose recall it undoes, else null.
 - `POST {"action": "rename" | "scope" | "delete", "number": n, …}`
 - `POST {"action": "safe", "parts"?, "paths"?}`
 - `POST {"action": "cues", "list": [{"snapshot": n, "fade_seconds": s}]}`
-- `POST {"action": "go" | "back"}` or `{"action": "cue", "cue": n}`
+- `POST {"action": "go" | "back"}` or `{"action": "cue", "cue": n}`. Each takes `"page"?` as a recall does.
 
 ### Lighting `/api/lighting`
 

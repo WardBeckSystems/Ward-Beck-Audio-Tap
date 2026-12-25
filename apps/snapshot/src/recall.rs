@@ -135,6 +135,32 @@ pub fn plan(snapshot: &Snapshot, parts: &BTreeSet<String>, safe: &Safe, fade_sec
     plan
 }
 
+/// Gives what `plan` is about to change, as it is now: a snapshot whose recall undoes the plan. `routes_now` are the
+/// router's destinations before; `page` and `parts` are the caller's own.
+pub fn before(plan: &Plan, routes_now: &[Value], page: Value, parts: BTreeSet<String>) -> Snapshot {
+    let values = plan.immediate.iter().chain(&plan.faded).map(|change| (change.entry.param.path.clone(), change.entry.value.clone())).collect();
+    let router = plan
+        .router
+        .iter()
+        .filter_map(|route| {
+            let (kind, number) = destination(route)?;
+            let now = routes_now.iter().find(|other| destination(other) == Some((kind, number)));
+            // a destination with nothing on it is not in the router's status
+            let mut empty = route.clone();
+            empty["inputs"] = json!([]);
+            Some(now.cloned().unwrap_or(empty))
+        })
+        .collect();
+    Snapshot { values, router, page, parts, ..Snapshot::default() }
+}
+
+/// Stops a running fade and waits for its step in flight. Gives the number of the recall that runs now.
+pub fn stop_fade() -> u64 {
+    let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    drop(FADE_WRITES.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+    generation
+}
+
 /// Posts the value of one parameter to its module. Gives the cause when the module refuses it.
 fn write(entry: &Entry, value: &Value) -> Result<(), String> {
     let (path, body) = entry.param.body(value)?;
@@ -149,8 +175,7 @@ fn write(entry: &Entry, value: &Value) -> Result<(), String> {
 /// Writes the plan: the changes at once now, then the fade in its own thread. The changes are logged as `who`'s.
 /// Gives the causes of the writes that failed.
 pub fn run(plan: Plan, fade_seconds: f64, who: Who) -> Vec<String> {
-    let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
-    drop(FADE_WRITES.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+    let generation = stop_fade();
     let mut failures = Vec::new();
     rewindle::as_client(who.clone(), || {
         // the router's destinations stand with the other routes: after the keys that close
@@ -286,6 +311,18 @@ mod tests {
         let now = [json!({"out": 1, "inputs": []}), json!({"out": 2, "inputs": []}), json!({"out": 3, "inputs": []})];
         let safe = Safe { paths: ["router/out/3".to_string()].into(), ..Safe::default() };
         assert_eq!(plan(&snapshot, &all_parts(), &safe, 0.0, &[], &now).router, [json!({"out": 1, "inputs": ["a"]})]);
+    }
+
+    #[test]
+    fn what_is_kept_before_a_recall_undoes_it() {
+        let (snapshot, now) = console();
+        let snapshot = Snapshot { router: vec![json!({"out": 1, "inputs": ["a"]}), json!({"out": 2, "inputs": ["b"]})], ..snapshot };
+        let routes = [json!({"out": 1, "inputs": ["c"]})];
+        let made = plan(&snapshot, &all_parts(), &Safe::default(), 3.0, &now, &routes);
+        let kept = before(&made, &routes, Value::Null, all_parts());
+        assert_eq!(kept.values.len(), 4, "the faded level is kept too");
+        assert_eq!(kept.values["faders/1/level"], json!(-20.0));
+        assert_eq!(kept.router, [json!({"out": 1, "inputs": ["c"]}), json!({"out": 2, "inputs": []})]);
     }
 
     #[test]
