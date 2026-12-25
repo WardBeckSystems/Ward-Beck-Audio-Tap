@@ -13,6 +13,9 @@ on:
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
+# No job here writes anything: the token reads only.
+permissions:
+  contents: read
 jobs:
   # Every releases/.../download/ link of the read-mes and the manual names a file that release.yml makes (Tap #130).
   # No network here: release.yml waits for this run before it publishes. install-roundtrip.yml asks the links themselves.
@@ -20,7 +23,9 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - name: Release download links name real release files
         if: ${{ !cancelled() }}
         run: python3 -I host/tests/release-links.py
@@ -38,11 +43,15 @@ jobs:
       matrix:
         os: [windows-latest, macos-latest]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - name: Submodules
         run: git submodule update --init Generators PTP Watermark modules MXL-SDK
-      - uses: dtolnay/rust-toolchain@1.94.1
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1; the toolchain is the input below
+        with:
+          toolchain: 1.94.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: check-${{ matrix.os }}
       - name: Compile
@@ -53,13 +62,17 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - name: Submodules
         run: git submodule update --init Generators PTP Watermark modules MXL-SDK
       - name: Plugin-Core beside the Tap (utils/gpu takes it by path)
         run: git clone --depth 1 https://github.com/WardBeckSystems/Ward-Beck-Plugin-Core ../Ward-Beck-Plugin-Core
-      - uses: dtolnay/rust-toolchain@1.94.1
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1; the toolchain is the input below
+        with:
+          toolchain: 1.94.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: outside-workspace
       - name: Tests of the crates outside the workspace
@@ -69,14 +82,17 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - name: Submodules
         run: git submodule update --init Generators PTP Watermark modules MXL-SDK
       # Pinned: each Rust release adds clippy lints; move the pin on purpose, fixing what the new lints find.
-      - uses: dtolnay/rust-toolchain@1.94.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1; the toolchain is the input below
         with:
+          toolchain: 1.94.1
           components: clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ci
       - name: ALSA headers (LOGIC's MIDI) + libudev (the Stream Deck driver)

@@ -2,7 +2,7 @@
 # Build the WARD BECK TAP image and publish it to GHCR:
 #   push to main  -> ghcr.io/wardbecksystems/ward-beck-audio-tap:latest, :main, :sha-<short>
 #   tag v1.2.3    -> :1.2.3, :1.2, :1 (and :latest is left on main)
-#   pull request  -> build only (linux/amd64), nothing is pushed
+#   pull request  -> build only (linux/amd64, job pull-request with a read-only token), nothing is pushed
 # and with the XTM beside it (Dockerfile target "site", the XTM at XTM_REF; not for pull requests):
 #   push to main  -> :site, :main-site, :sha-<short>-site      tag v1.2.3 -> :1.2.3-site, :1.2-site, :1-site
 # Each CPU is built on a runner of its own kind (job build: amd64, arm64), both images from one build of the Tap; the
@@ -18,9 +18,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# Read-only for every job; only jobs build and publish (never run for a pull request) may write packages.
 permissions:
   contents: read
-  packages: write
 
 concurrency:
   group: docker-${{ github.ref }}
@@ -37,53 +37,86 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/build-site
         with:
           out: site
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: docker-site
           path: site
 
+  # A pull request: the Tap image alone, amd64 only, nothing pushed, no write token.
+  pull-request:
+    name: image amd64 (pull request)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Fetch the Generators and PTP submodules
+        run: git submodule update --init Generators PTP Watermark modules MXL-SDK
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - name: Build the Tap image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          file: linux/Dockerfile
+          load: true
+          tags: wbs-tap:tap
+          cache-from: type=gha,scope=amd64
+          cache-to: type=gha,mode=max,scope=amd64
+          provenance: false
+
+      - name: The Tap in the image answers /api/status
+        run: bash .github/scripts/image-answers.sh tap
+
   build:
     name: image ${{ matrix.arch }}
     needs: site
-    # on a pull request there is no site: the Tap image alone, amd64 only, nothing pushed
-    if: ${{ !cancelled() && (needs.site.result == 'success' || github.event_name == 'pull_request') }}
+    if: github.event_name != 'pull_request'
+    permissions:
+      contents: read
+      packages: write
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(github.event_name == 'pull_request'
-          && '[{"arch":"amd64","os":"ubuntu-24.04"}]'
-          || '[{"arch":"amd64","os":"ubuntu-24.04"},{"arch":"arm64","os":"ubuntu-24.04-arm"}]') }}
+        include:
+          - { arch: amd64, os: ubuntu-24.04 }
+          - { arch: arm64, os: ubuntu-24.04-arm }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       # Generators/ (crate wbs-generators), PTP/ (apkaudio-ptp), modules/ (the XTM modules' plugins); mxl-hands-on is large and unused here.
       - name: Fetch the Generators and PTP submodules
         run: git submodule update --init Generators PTP Watermark modules MXL-SDK
 
-      - uses: actions/download-artifact@v4
-        if: github.event_name != 'pull_request'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: docker-site
           path: site
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
       - name: Log in to GHCR
-        if: github.event_name != 'pull_request'
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build the Tap image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           file: linux/Dockerfile
@@ -95,8 +128,7 @@ jobs:
 
       # the same builder: only the site's layer is new
       - name: Build the image with the XTM
-        if: github.event_name != 'pull_request'
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           file: linux/Dockerfile
@@ -106,29 +138,12 @@ jobs:
           provenance: false
 
       - name: The Tap in each image answers /api/status
-        run: |
-          for t in tap site; do
-            docker image inspect "wbs-tap:$t" > /dev/null 2>&1 || { [ "$t" = site ] && [ "$GITHUB_EVENT_NAME" = pull_request ] && continue; echo "::error::no image wbs-tap:$t"; exit 1; }
-            docker run -d --name "tap-$t" "wbs-tap:$t"
-            ok=
-            for _ in $(seq 60); do
-              docker exec "tap-$t" curl -fsS -m 4 http://127.0.0.1:8467/api/status > "status-$t.json" 2> /dev/null && ok=1 && break
-              sleep 1
-            done
-            if [ -z "$ok" ]; then echo "::error::the Tap in wbs-tap:$t does not answer /api/status"; docker logs "tap-$t" | tail -50; exit 1; fi
-            echo "✔ wbs-tap:$t /api/status: $(head -c 200 "status-$t.json")"
-            if [ "$t" = site ]; then
-              docker exec tap-site curl -fsS -m 4 http://127.0.0.1:8467/ | grep -q 'type="module"' || { echo "::error::/ of wbs-tap:site is not the XTM"; exit 1; }
-              echo "✔ wbs-tap:site / is the XTM"
-            fi
-            docker rm -f "tap-$t" > /dev/null
-          done
+        run: bash .github/scripts/image-answers.sh tap site
 
       # Pushed by digest, without a tag: the tags come when both CPUs are there (job publish).
       - name: Push the Tap image
         id: tap
-        if: github.event_name != 'pull_request'
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           file: linux/Dockerfile
@@ -136,8 +151,7 @@ jobs:
           provenance: false
       - name: Push the image with the XTM
         id: site
-        if: github.event_name != 'pull_request'
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           file: linux/Dockerfile
@@ -145,14 +159,12 @@ jobs:
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           provenance: false
       - name: Digests
-        if: github.event_name != 'pull_request'
         run: |
           mkdir digests
           echo "${{ steps.tap.outputs.digest }}" > "digests/tap-${{ matrix.arch }}"
           echo "${{ steps.site.outputs.digest }}" > "digests/site-${{ matrix.arch }}"
           grep -H sha256: digests/*
-      - uses: actions/upload-artifact@v4
-        if: github.event_name != 'pull_request'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: docker-digests-${{ matrix.arch }}
           path: digests
@@ -161,22 +173,25 @@ jobs:
     name: publish ${{ matrix.image }}
     needs: build
     if: github.event_name != 'pull_request'
+    permissions:
+      contents: read
+      packages: write
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         image: [tap, site]
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: docker-digests-*
           merge-multiple: true
           path: digests
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
       - name: Log in to GHCR
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -184,7 +199,7 @@ jobs:
 
       - name: Image tags
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
         with:
           images: ${{ env.IMAGE }}
           flavor: |

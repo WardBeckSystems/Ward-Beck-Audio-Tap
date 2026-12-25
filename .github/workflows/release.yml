@@ -43,8 +43,9 @@ on:
   schedule:
     - cron: "17 7 * * *"
 
+# Read-only for every job; only job publish may write (the releases and the nightly tag).
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   # One group per ref and event: main, each tag, each pull request, the nightly and hand runs never touch each other.
@@ -79,7 +80,9 @@ jobs:
       WIN_SIGN: ${{ secrets.WINDOWS_CERT_PFX_BASE64 != '' && 'yes' || '' }}
       MAC_SIGN: ${{ secrets.APPLE_CERT_P12_BASE64 != '' && 'yes' || '' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       # Generators/ and PTP/ are path dependencies, modules/ the XTM modules' plugins (workspace members); mxl-hands-on is large and not needed.
       - name: Submodules
@@ -89,17 +92,18 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev pkg-config libclang-dev
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1; the toolchain is the input below
         with:
+          toolchain: stable
           targets: ${{ matrix.name == 'macos-universal' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ matrix.name }}
 
       # The XTM's rack for /tap (Tap #14): host/build.rs embeds the file that WBS_TAP_PAGE names. No artifact (a pull
       # request, or an XTM_REF from before the Tap page): the built-in page.
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         if: needs.site.result == 'success'
         continue-on-error: true
         with:
@@ -168,7 +172,7 @@ jobs:
 
       # A web page that is not a Ward-Beck page cannot drive the Tap (utils/common/src/guard.rs): a hostile page in headless
       # Chrome POSTs /api/abandon, reads the API, opens the streams; every one refused, the Tap still running.
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         if: matrix.name == 'linux-x86_64'
         with:
           node-version: 22
@@ -184,7 +188,7 @@ jobs:
 
       - name: Smoke logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: smoke-${{ matrix.name }}
           path: |
@@ -236,7 +240,7 @@ jobs:
           cp OBS/target/release/libwbs_tap.so "dist/wbs-tap-obs-${MATRIX_NAME#linux-}.so"
         env:
           MATRIX_NAME: ${{ matrix.name }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: runner.os == 'Linux'
         with:
           name: linux-bin-${{ matrix.name }}
@@ -257,7 +261,7 @@ jobs:
           cd dist
           if [ $OS = dos ]; then 7z a "$N.zip" "$N" > /dev/null; else ditto -c -k --keepParent "$N" "$N.zip"; fi
           ls -l
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: runner.os != 'Linux'
         with:
           name: package-${{ matrix.name }}
@@ -276,12 +280,14 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: linux-bin-linux-x86_64
           path: bins
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
       - name: End-to-end audio
@@ -306,7 +312,7 @@ jobs:
             if [ "$rc" = 3 ]; then echo "::error::end-to-end audio: not measured in 3 tries, the builder stalled in each"; fi
             [ "$rc" = 0 ] || exit "$rc"
           done
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: e2e-audio
@@ -323,12 +329,14 @@ jobs:
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: linux-bin-linux-x86_64
           path: bins
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
       - name: System audio
@@ -347,8 +355,10 @@ jobs:
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: linux-bin-*
           merge-multiple: true
@@ -368,7 +378,7 @@ jobs:
           cp docker-compose.mxl-demo.yml start-mxl-demo.sh stop-mxl-demo.sh "dist/$N/lab/"
           tar -C dist -czf "dist/$N.tar.gz" "$N"
           tar -tzf "dist/$N.tar.gz"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: package-linux
           path: dist/*.tar.gz
@@ -381,7 +391,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/build-site
         with:
           out: site
@@ -392,14 +404,14 @@ jobs:
           cd site && zip -qr ../site.zip . && cd ..
           sha256sum site.zip > site.zip.sha256 && cp site/site-version.json site-version.json
           ls -l site.zip && cat site.zip.sha256 site-version.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: site
           path: |
             site.zip
             site.zip.sha256
             site-version.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: tap-page
           path: tap-page/tap.html
@@ -414,15 +426,16 @@ jobs:
     if: ${{ !cancelled() && needs.site.result == 'success' && needs.linux.result == 'success' }}
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          persist-credentials: false
           sparse-checkout: host/tests
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: package-*
           merge-multiple: true
           path: plain
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: site
           path: .
@@ -451,7 +464,7 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           mkdir -p smoke && tar -C smoke -xzf dist/ward-beck-audio-tap-linux-site.tar.gz
           bash host/tests/site-offline.sh smoke/ward-beck-audio-tap-linux/ward-beck-audio-tap-x86_64 smoke/ward-beck-audio-tap-linux/site
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: package-site
           path: dist/*
@@ -494,19 +507,20 @@ jobs:
           echo "::error::CI on ${GITHUB_SHA::7} is not green (${state:-no run}): nothing is published"
           exit 1
       # Only for docs/releases/<tag>.md and the size gate (no submodules needed here).
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          persist-credentials: false
           sparse-checkout: |
             docs/releases
             .github/scripts
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: package-*
           merge-multiple: true
           path: assets
       # The site alone (site.zip, site.zip.sha256, site-version.json): a Tap with benefits updates its site/ from these
       # (apps/siteupdate, Tap #16). A run with no site job (it failed) publishes without them.
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         continue-on-error: true
         with:
           name: site
