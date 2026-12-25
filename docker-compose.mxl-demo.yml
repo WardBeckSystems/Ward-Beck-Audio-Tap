@@ -17,26 +17,38 @@ volumes:
       device: /dev/shm/mxl/domain-wbs-test-signals
       o: "bind,nosuid,strictatime"
 
+# Security (WardBeckSystems/WBSps.ca-Site-building-tools#34):
+# - Each image is pinned by its digest: a tag such as "latest" can change in the registry. To move to a newer image,
+#   pull it, try the demo with it, then put its digest here ("docker images --digests").
+# - No service uses the network of the host, and each published port is on 127.0.0.1 only: these applications and the
+#   MediaMTX server ask for no password, so other machines must not reach them.
+
 services:
   # MediaMTX WebRTC Server for low-latency browser streaming
   mediamtx:
     platform: linux/amd64
-    image: bluenviron/mediamtx:latest
+    image: bluenviron/mediamtx:1.23.0@sha256:f4834aaaae8fc4ddd120c19e2355d970a3d261202a9050c4fa69e56c55ef8b4a
     container_name: mxl-mediamtx
     hostname: mediamtx
     user: "1001:1001"
-    network_mode: host
+    # The browser of this machine plays through 8889 (signalling) and 8189 (media). MediaMTX offers 127.0.0.1 to it
+    # for the media, beside its own address in the compose network, which mxl2webrtc uses.
+    ports:
+      - "127.0.0.1:8889:8889"
+      - "127.0.0.1:8189:8189/udp"
+    environment:
+      - MTX_WEBRTCADDITIONALHOSTS=127.0.0.1
     restart: unless-stopped
 
   # MXL to WebRTC Player: Receiver Demo (View clip player & tone gen live in browser)
   mxl2webrtc:
     platform: linux/amd64
-    image: ghcr.io/cbcrc/mxl2webrtc:latest
+    image: ghcr.io/cbcrc/mxl2webrtc@sha256:9a672ffaccfcbe89fe53ac151d8a66637931438f8d23d77e69902f13698f3b73
     container_name: mxl-receiver-demo
     hostname: mxl2webrtc
     domainname: local
     ports:
-      - "9601:9600"
+      - "127.0.0.1:9601:9600"
     volumes:
       - type: volume
         source: mxl-domain
@@ -46,10 +58,8 @@ services:
         target: /mxl-wbs-test-signals
     environment:
       - MXL_DOMAIN=/mxl-domain
-      - MEDIAMTX_WHIP_URL=http://host.docker.internal:8889/mxl2webrtc/whip
+      - MEDIAMTX_WHIP_URL=http://mediamtx:8889/mxl2webrtc/whip
       - MEDIAMTX_WEBRTC_URL=http://localhost:8889
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     depends_on:
       - mediamtx
     restart: unless-stopped
@@ -57,12 +67,12 @@ services:
   # Test Generator: Synthetic Video & Calibrated Audio Tone Generator
   test-generator:
     platform: linux/amd64
-    image: ghcr.io/cbcrc/test-generator:latest
+    image: ghcr.io/cbcrc/test-generator@sha256:09cad0981475095ab948ca51511d4fbdc0521e2a23632d50abaf14fc3847cd92
     container_name: mxl-test-generator
     hostname: test-generator
     domainname: local
     ports:
-      - "9600:9600"
+      - "127.0.0.1:9600:9600"
     volumes:
       - type: volume
         source: mxl-domain
@@ -75,12 +85,12 @@ services:
   # File / Clip Player: Publishes looped video and audio clips into MXL
   file-player:
     platform: linux/amd64
-    image: ghcr.io/cbcrc/file-player:latest
+    image: ghcr.io/cbcrc/file-player@sha256:149953ce851a6d5e2ffbc9bd39c7e82ae529af25c20237457a77033c24e8f297
     container_name: mxl-file-player
     hostname: file-player
     domainname: local
     ports:
-      - "9602:9600"
+      - "127.0.0.1:9602:9600"
     volumes:
       - type: volume
         source: mxl-domain
@@ -96,12 +106,12 @@ services:
   # MXL Flow Inspector GUI: Real-time telemetry and metadata
   mxl-info-gui:
     platform: linux/amd64
-    image: ghcr.io/cbcrc/mxl-info-gui:latest
+    image: ghcr.io/cbcrc/mxl-info-gui@sha256:3295cf357c4677ae08b56a7911f8bfd37ad1acb665d7de22004902d98fd54e1b
     container_name: mxl-info-gui
     hostname: mxl-info-gui
     domainname: local
     ports:
-      - "9699:9600"
+      - "127.0.0.1:9699:9600"
     volumes:
       - type: volume
         source: mxl-domain

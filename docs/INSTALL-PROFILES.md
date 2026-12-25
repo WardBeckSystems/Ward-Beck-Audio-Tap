@@ -54,7 +54,7 @@ each item below says what was built and where. Paths are relative to `Ward-Beck-
   - IS-12 node :9014 + controller. Advertises unless DRY_RUN (`modules/NMOS-IS-12…/rust/src/lib.rs:22, 45, 176`).
   - IS-04 browses Bonjour. Its toolkit runs Docker `rhastie/nmos-cpp` (:8010) + `amwa/nmos-testing` (:5000) and announces the registry over mDNS (`modules/NMOS-IS-04…/rust/src/toolkit.rs:1-30`).
 - `WBS_DRY_RUN` is **too broad to serve as "listen only"**: it also skips every change to the live audio graph (`utils/common/src/lib.rs:141`).
-- CBC: `apps/cbc` probes and proxies the cbcrc MXL hands-on services on 9600/9601/9602/9699 and serves `/CBC` (`apps/cbc/src/lib.rs:1-30`). The stack itself is `docker-compose.mxl-demo.yml` (mediamtx + cbcrc images, `network_mode: host`, `/dev/shm/mxl`), started by `start-mxl-demo.sh`. Linux/amd64 only.
+- CBC: `apps/cbc` probes and proxies the cbcrc MXL hands-on services on 9600/9601/9602/9699 and serves `/CBC` (`apps/cbc/src/lib.rs:1-30`). The stack itself is `docker-compose.mxl-demo.yml` (mediamtx + cbcrc images pinned by digest, ports on 127.0.0.1 only, `/dev/shm/mxl`), started by `start-mxl-demo.sh`. Linux/amd64 only.
 - NVIDIA NMOS: **not in any repo** (grep for nvnmos/holoscan/deepstream finds nothing).
 
 **The Tap's own page and serving the site**
