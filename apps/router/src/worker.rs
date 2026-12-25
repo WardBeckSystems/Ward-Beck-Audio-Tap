@@ -14,16 +14,22 @@ use wbs_rackio::{lock, peaks_f64, Reader, MAX_BLOCK, MAX_CHANNELS, RING_S};
 
 use crate::{is_return, label_of, mix_into, output_flow_id, router, Output, DESTINATIONS, SAMPLE_RATE, REVISION, TICK_MILLISECONDS};
 
+/// An input whose head stands still this long is stalled: it no longer clocks its outputs, and it gives silence. Why: as
+/// the mixers (wbs_rackio::lead), longer than the 40 millisecond chunks of a browser (Ward-Beck-Audio-Tap#116).
+const STALL: Duration = Duration::from_millis(60);
+/// The most frames that an output catches up without a jump: one block, and what waited while an input was found to be
+/// stalled. Why: a jump would leave a gap in the other inputs.
+const CATCH_UP: u64 = MAX_BLOCK as u64 + SAMPLE_RATE as u64 * STALL.as_millis() as u64 / 1000;
+
 /// Gives the absolute sample index (TAI (International Atomic Time), at 48 kHz) of the write head of a ring. The position in a ring is its time,
 /// so the head is as far behind now as its position is behind the position of the clock.
 ///
 /// Why: the worker writes each output at the sample index of its inputs (0 samples of latency).
-fn head_absolute(now_absolute: u64, reader: &Reader) -> Option<u64> {
-    let length = reader.len().max(1) as u64;
-    let head = reader.head()? as u64;
-    let behind = (now_absolute % length + length - head) % length;
+fn head_absolute(now_absolute: u64, position: usize, ring_length: usize) -> u64 {
+    let length = ring_length.max(1) as u64;
+    let behind = (now_absolute % length + length - position as u64) % length;
     // A head ahead of the clock (a writer that stamps the future) counts as now.
-    Some(now_absolute - if behind > length / 2 { 0 } else { behind })
+    now_absolute - if behind > length / 2 { 0 } else { behind }
 }
 
 /// The write state of one destination in the worker, with its buffers kept from pass to pass.
@@ -44,11 +50,47 @@ struct Flowing {
     error: String,
 }
 
-/// One open input of the router: its reader and its head (absolute sample index) at this pass.
+/// One open input of the router: its reader, and what its head did lately.
 /// Why: the head is read once per pass for all the destinations that take the input.
 struct Open {
     reader: Reader,
-    head: Option<u64>,
+    /// The ring position of the head at the last look (None: not looked at yet).
+    position: Option<usize>,
+    /// The absolute sample index of the head when it last moved. Why: the ring position of a head that stands still
+    /// comes round again each ring length, so its time cannot be told from the position later.
+    head: u64,
+    /// When the head last moved (None: not seen to move yet, or stalled).
+    moved: Option<Instant>,
+    /// The first sample that may be heard. Why: what is in the ring before an input came back is old audio.
+    fresh_from: u64,
+}
+
+impl Open {
+    fn new(reader: Reader) -> Open {
+        Open { reader, position: None, head: 0, moved: None, fresh_from: u64::MAX }
+    }
+
+    /// Notes the ring position of the head at this pass. An input is live once its head moves, until it stands still
+    /// for `STALL`. A ring that nobody was seen to write is not live: it can hold audio of any age.
+    fn look(&mut self, position: usize, now_absolute: u64, now: Instant) {
+        let head = head_absolute(now_absolute, position, self.reader.len());
+        match self.position.replace(position) {
+            None => self.head = head,
+            Some(before) if before != position => {
+                if self.moved.is_none() {
+                    self.fresh_from = head;
+                }
+                (self.head, self.moved) = (head, Some(now));
+            }
+            Some(_) => self.moved = self.moved.filter(|moved| now.duration_since(*moved) < STALL),
+        }
+    }
+
+    /// Gives the samples of the `frame_count` from `start` that this input has and that may be heard.
+    fn heard_range(&self, start: u64, frame_count: usize) -> std::ops::Range<usize> {
+        let offset = |index: u64| index.saturating_sub(start).min(frame_count as u64) as usize;
+        offset(self.fresh_from)..offset(self.head)
+    }
 }
 
 /// Gives the MXL (Media eXchange Layer) flow of destination `destination` with `channel_count` channels. It opens or opens again the flow when the width changes.
@@ -113,7 +155,7 @@ pub(crate) fn worker() {
                     Some(reader) if !(1..=MAX_CHANNELS).contains(&reader.channels()) => format!("{flow_id}: {} channels", reader.channels()),
                     Some(reader) => {
                         missing.remove(flow_id);
-                        readers.insert(flow_id.clone(), Open { reader, head: None });
+                        readers.insert(flow_id.clone(), Open::new(reader));
                         continue;
                     }
                     None => format!("{flow_id} not found"),
@@ -123,10 +165,13 @@ pub(crate) fn worker() {
         }
         let now_absolute = ((wbs_common::current_tai_ns() as u128 * SAMPLE_RATE as u128) / 1_000_000_000u128) as u64;
         for (flow_id, open) in readers.iter_mut() {
-            open.head = head_absolute(now_absolute, &open.reader);
-            if open.head.is_none() {
-                gone.push(flow_id.clone());
+            match open.reader.head() {
+                Some(position) => open.look(position, now_absolute, Instant::now()),
+                None => gone.push(flow_id.clone()),
             }
+        }
+        for flow_id in gone.drain(..) {
+            readers.remove(&flow_id);
         }
         for (index, output) in outputs.iter().enumerate() {
             let flowing = &mut flows[index];
@@ -139,12 +184,14 @@ pub(crate) fn worker() {
                     flowing.error.push_str(why);
                 }
             }
-            let live = || output.inputs.iter().filter_map(|flow_id| readers.get(flow_id).filter(|open| open.head.is_some()));
-            // The output goes as far as its slowest input has written. With no input, it writes silence on the clock.
-            let end = live().filter_map(|open| open.head).min().unwrap_or(now_absolute);
-            let width = live().map(|open| open.reader.channels()).max().unwrap_or(1).clamp(1, MAX_CHANNELS);
+            let open_inputs = || output.inputs.iter().filter_map(|flow_id| readers.get(flow_id));
+            // The output goes as far as its slowest live input has written. With no live input, it writes silence on the
+            // clock. A stalled input holds nothing back (Ward-Beck-Audio-Tap#116).
+            let end = open_inputs().filter(|open| open.moved.is_some()).map(|open| open.head).min().unwrap_or(now_absolute);
+            // A stalled input keeps its width. Why: a new width makes the output flow again.
+            let width = open_inputs().map(|open| open.reader.channels()).max().unwrap_or(1).clamp(1, MAX_CHANNELS);
             // An insert return with no open input has no flow, so the insert passes dry.
-            if is_return(index + 1) && live().next().is_none() {
+            if is_return(index + 1) && open_inputs().next().is_none() {
                 if let Some(flow) = flowing.flow.take() {
                     wbs_mxl::unregister_flow(&flow.flow_id);
                     flow.close();
@@ -155,9 +202,9 @@ pub(crate) fn worker() {
                 continue;
             }
             let out = ensure_output(index + 1, width, || label_of(index + 1, output), &mut flowing.flow);
-            if flowing.next == 0 || flowing.next > end || end - flowing.next > MAX_BLOCK as u64 {
+            if flowing.next == 0 || flowing.next > end || end - flowing.next > CATCH_UP {
                 // A start or a stall: continue from the live edge. A stall is a dropout on this output.
-                if flowing.next != 0 && end - flowing.next.min(end) > MAX_BLOCK as u64 {
+                if flowing.next != 0 && end - flowing.next.min(end) > CATCH_UP {
                     dropouts.jump(Some(&out));
                 }
                 flowing.next = end;
@@ -168,11 +215,20 @@ pub(crate) fn worker() {
                 continue;
             }
             let mut block_count = 0;
-            for open in live() {
+            for open in open_inputs() {
+                let heard_range = open.heard_range(flowing.next, frame_count);
+                if heard_range.is_empty() {
+                    continue; // silence: nothing to add
+                }
                 if flowing.blocks.len() <= block_count {
                     flowing.blocks.push(Vec::new());
                 }
                 open.reader.read_into((flowing.next % open.reader.len().max(1) as u64) as usize, frame_count, &mut flowing.blocks[block_count]);
+                for channel in flowing.blocks[block_count].iter_mut() {
+                    let length = channel.len();
+                    channel[..heard_range.start.min(length)].fill(0.0);
+                    channel[heard_range.end.min(length)..].fill(0.0);
+                }
                 block_count += 1;
             }
             mix_into(&flowing.blocks[..block_count], width, frame_count, &mut flowing.mixed);
@@ -180,9 +236,6 @@ pub(crate) fn worker() {
             peaks_f64(&flowing.mixed, &mut flowing.held);
             wbs_mxl::write_planar_at(&out, flowing.next, &flowing.mixed);
             flowing.next = end;
-        }
-        for flow_id in gone.drain(..) {
-            readers.remove(&flow_id);
         }
         {
             let mut locked = lock(router());

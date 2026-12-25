@@ -14,6 +14,8 @@
 //! - Each ring is phase-locked to TAI (International Atomic Time), so the place of a sample in its ring is its time.
 //! - The worker writes the samples of an output at the same sample index as its inputs (`wbs_mxl::write_planar_at`).
 //!   Thus a sample leaves the router with the time stamp that it came in with, and the AES67 packets carry it.
+//! - An input whose head stands still for 60 milliseconds gives silence and holds no output back; the others go on.
+//!   When it writes again, only what it writes from then on is heard (worker.rs, Ward-Beck-Audio-Tap#116).
 //! - The worker looks each 1 millisecond, so the output has the input's samples within approximately 1 millisecond of wall time.
 //! - A route change sounds from the next pass. No buffer is behind it.
 //!
@@ -58,6 +60,8 @@ pub use plugin::plug;
 
 mod store;
 mod worker;
+#[cfg(test)]
+mod stall_tests;
 
 use store::{restore, save};
 use worker::worker;
