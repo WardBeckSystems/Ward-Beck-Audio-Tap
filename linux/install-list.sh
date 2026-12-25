@@ -5,6 +5,7 @@
 #
 # The installer adds its lines (list_always, list_add), asks one time (list_ask), then does only the lines that are
 # on (list_on). Nothing is installed or written before list_ask gives 0.
+# A terminal gets a menu (arrows, Space, Enter, q); a pipe or the tests get the printed list and its typed answer:
 #   Enter           goes on with the lines as they are marked: all on (user, 2026-12-17: "select all should be the default")
 #   "2 5"           changes those lines: one that is on is left out, one that is off goes in
 #   n, or Control+C stops; nothing is changed
@@ -124,10 +125,89 @@ list_summary() {
   if [ -n "$out" ]; then echo "Left out:$out"; else echo "Left out: nothing"; fi
 }
 
+# Why: the menu shows one short line for each step; the long text shows only for the line under the cursor.
+list_label() {
+  case "$1" in
+    site) echo "Offline copy of the XTM web app" ;;
+    gstreamer) echo "GStreamer packages" ;;
+    caps) echo "PTP (Precision Time Protocol) permission" ;;
+    realtime) echo "Real-time audio priority" ;;
+    udev) echo "Stream Deck access" ;;
+    browsers) echo "Browser policy for the Ward-Beck sites" ;;
+    firewall) echo "Firewall rules" ;;
+    bridge) echo "Computer sound as an XTM input" ;;
+    obs) echo "OBS Studio plugin" ;;
+    snmp) echo "SNMP (Simple Network Management Protocol)" ;;
+    spectrolith) echo "Spectrolith meters" ;;
+    nvidia) echo "NVIDIA NMOS controller" ;;
+    chrony) echo "chrony replaces the clock service" ;;
+    *) echo "$1" ;;
+  esac
+}
+
+# Why: draws the whole menu again after each key. list_draw <the line under the cursor>
+list_draw() {
+  local line_index=0 mark pointer style note
+  list_width
+  printf '\033[H\033[2J\n  \033[1mInstall the Ward-Beck Audio Tap\033[0m\n\n'
+  while [ "$line_index" -lt "$LIST_COUNT" ]; do
+    if [ "${LIST_ON[line_index]}" = yes ]; then mark=$'\033[32m[x]\033[0m'; else mark='[ ]'; fi
+    pointer=' '; style=''
+    if [ "$line_index" = "$1" ]; then pointer='>'; style=$'\033[7m'; fi
+    note=""
+    case "${LIST_TEXT[line_index]}" in *sudo*) note=$'  \033[2msudo\033[0m' ;; esac
+    printf '  %s %s %s %-44s \033[0m%s\n' "$pointer" "$mark" "$style" "$(list_label "${LIST_KEY[line_index]}")" "$note"
+    line_index=$((line_index + 1))
+  done
+  printf '\n  \033[1mEnter\033[0m install   \033[1mSpace\033[0m on / off   \033[1mArrows\033[0m move   \033[1mq\033[0m quit\n\n\033[2m'
+  list_print "  " "${LIST_TEXT[$1]}"
+  printf '\033[0m'
+}
+
+# Why: a checklist driven by single keys (user, 2026-12-25: the typed numbers were a poor screen). Control+C is read as
+# a key, because people press it to copy: the first one only says so, a second one in a row stops.
+# Exit status 0 = go on; 2 = stop.
+list_menu() {
+  local cursor=0 key saved interrupted=no status=0
+  saved=$(stty -g)
+  stty -echo -icanon -isig min 1 time 0
+  printf '\033[?1049h\033[?25l'
+  while :; do
+    list_draw "$cursor"
+    [ "$interrupted" = no ] || printf '\n  Copy is Control+Shift+C. Press Control+C again to quit.\n'
+    # dd, not read -n: bash's read turns the Control+C signal on again. The x keeps the Enter key's newline.
+    key=$(dd bs=8 count=1 2>/dev/null; printf x); key=${key%x}
+    [ -n "$key" ] || { status=2; break; }   # the terminal is gone: never install
+    if [ "$key" = $'\003' ]; then
+      if [ "$interrupted" = yes ]; then status=2; break; fi
+      interrupted=yes; continue
+    fi
+    interrupted=no
+    case "$key" in
+      $'\033[A'|$'\033OA') cursor=$(( (cursor + LIST_COUNT - 1) % LIST_COUNT )) ;;
+      $'\033[B'|$'\033OB') cursor=$(( (cursor + 1) % LIST_COUNT )) ;;
+      k) cursor=$(( (cursor + LIST_COUNT - 1) % LIST_COUNT )) ;;
+      j) cursor=$(( (cursor + 1) % LIST_COUNT )) ;;
+      ' ') if [ "${LIST_ON[cursor]}" = yes ]; then LIST_ON[cursor]=no; else LIST_ON[cursor]=yes; fi ;;
+      $'\n'|$'\r') break ;;
+      q|Q|n|N) status=2; break ;;
+    esac
+  done
+  printf '\033[?25h\033[?1049l'
+  stty "$saved"
+  return "$status"
+}
+
 # Why: the one question. list_ask <--yes given: yes|no> <an update: yes|no>
 # Exit status 0 = go on; 2 = stop, nothing changed.
 list_ask() {
   local answer number numbers bad
+  # a real terminal gets the menu; --yes, a pipe and the tests keep the printed list
+  if [ "$1" != yes ] && [ "$LIST_COUNT" -gt 0 ] && [ -t 0 ] && [ -t 1 ] && [ "${TERM:-dumb}" != dumb ] && [ "${WBS_INSTALL_TTY:-}" != 1 ]; then
+    list_menu || { echo "Stopped: nothing was installed"; return 2; }
+    list_summary
+    return 0
+  fi
   list_show
   if [ "$LIST_COUNT" = 0 ]; then return 0; fi
   if [ "$1" = yes ]; then echo "--yes: going on as marked"; list_summary; return 0; fi
