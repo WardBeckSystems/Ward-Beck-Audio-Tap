@@ -203,6 +203,12 @@ that this table does not name. A variable set in the environment wins over `tap.
 | `WBS_DISCOVERY_RTSP_PORT` | `9011` | RTSP port of Discovery's wrapped streams. |
 | `WBS_DISCOVERY_LIVE` | none | `1` lets Discovery announce whatever the profile or a dry run says. |
 | `WBS_DISCOVERY_FILE` | `discovery.json` beside the log | Discovery's saved streams. |
+
+An AES67 transmitter that a request switched on is on again after a restart or an upgrade, announced with the same SDP
+(Session Description Protocol) description, where the install profile allows it. TEST MODE off keeps a test transmitter
+silent until TEST MODE is on. AES67 is Audio Engineering Society standard 67. The list is `aes67.json` beside
+`tap.json`; a stop on request (the transmitter, `{"all": false}`, Reset All, a profile with no transmitters) removes
+the transmitter from it.
 | `WBS_SDP_DIR` | `sdp/` beside the log | One `.sdp` file per heard SAP session; set empty for none. |
 | `WBS_DIST_FILE` | `dist.json` beside the log | DISTRIBUTION's saved DAs. |
 | `WBS_NMOS_PORT` | `9012` | The Tap's NMOS IS-04/05 node (Discovery). |

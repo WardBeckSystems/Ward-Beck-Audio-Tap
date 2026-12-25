@@ -33,7 +33,8 @@
 //! | batch | The Bit Spitter batch (wbs_plugin::batch, /api/batch): 14 odd flows over the multicast blocks (239.255 / .254 / .253 local, 239.192 / .193 / .195 org, 239.1 / 239.100, 232 SSM (Source-Specific Multicast), 233.252 and 224.3 ad hoc, 234 unicast-prefix, 228 / 230 reserved). 1 … 16 channels, 44.1 … 96 kilohertz, 125 µs … 4 milliseconds; by-id 31 … 44. Their groups are their own (not 239.69), and they have no GStreamer twins. |
 //! | mirrors | Each native transmitter (not the batch) has an ipMXL-67-30-gst twin (apps/ipmxl): GStreamer sends the same flow on group .index+101 (.101 … .122). Its flow id ends in ".gst", its name is "<label> (gst)", and SAP and RAVENNA announce it in the same way. Without GStreamer, a twin tells why, and the native transmitter continues. |
 //!
-//! The transmitters are off until a request starts them (POST /api/aes67, or WBS_AES67=all at the start).
+//! The transmitters are off until a request starts them (POST /api/aes67, or WBS_AES67=all at the start). What a
+//! request started is on again after a restart, where the install profile and TEST MODE allow (remembered.rs).
 //! WBS_DRY_RUN=1 makes the packets but opens no socket (except with WBS_AES67_TTL=0: host only). It also runs no
 //! mDNS and no RTSP, host only too (Bonjour goes to the LAN (Local Area Network)). WBS_AES67_SAP=0 sends no SAP (a host-only test Tap
 //! beside a live Tap stays out of its discovery).
@@ -48,6 +49,7 @@
 //! - wire.rs: the SAP and RTP packets and the multicast socket.
 //! - sap.rs: the SAP announcer.
 //! - ravenna.rs: Bonjour (RAVENNA) and the RTSP responder.
+//! - remembered.rs: what was on, kept beside tap.json, and its restore.
 //! - plugin.rs: the plugin that connects the crate to the Tap host.
 
 mod control;
@@ -55,6 +57,7 @@ mod information;
 pub mod plugin;
 mod quality;
 mod ravenna;
+mod remembered;
 mod sap;
 mod sdp;
 mod sender;

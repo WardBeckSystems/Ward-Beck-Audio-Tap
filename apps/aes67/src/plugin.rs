@@ -21,13 +21,16 @@ impl Plugin for Aes67 {
     fn devices(&self) -> Vec<wbs_plugin::Device> {
         crate::devices()
     }
-    /// Registers the demand and the profile watch, then starts the transmitters of WBS_AES67. Why: the host start.
+    /// Registers the demand and the profile watch, then starts the transmitters of WBS_AES67, and after a short wait
+    /// those that were on. Why: the host start.
     fn start(&self) {
         wbs_common::demand::provide("an AES67 transmitter", crate::holds_awake);
         // The profile turns transmit or announcing off live: the transmitters stop or withdraw (SAP (Session Announcement Protocol) deletions as
         // goodbyes, Bonjour withdrawn). They announce again when the profile allows it.
         wbs_common::profile::on_change(crate::profile_changed);
+        crate::remembered::prepare_all();
         crate::autostart();
+        crate::remembered::start_restore_thread();
     }
     /// Serves GET /api/aes67 (`?fields=…&flow=…`: only those keys and transmitters) and /api/batch. Why: the XTM (Ward-Beck XTM console) shows
     /// the transmitters.

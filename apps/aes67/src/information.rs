@@ -204,6 +204,8 @@ pub(crate) fn ensure_information_watch() {
                     send_sap(transmitter.id(), transmitter.version, &transmitter.sdp(), false);
                     println!("[AES67] TX {} SDP info: {}", transmitter.id(), transmitter.information.session);
                 }
+                // A new version must survive a restart: a receiver must not see it go back.
+                crate::remembered::persist(&state_table);
             })
             .ok();
     });

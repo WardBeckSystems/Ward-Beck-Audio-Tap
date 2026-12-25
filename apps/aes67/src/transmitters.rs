@@ -333,10 +333,12 @@ pub(crate) fn adopt(state_table: &mut State) {
             continue;
         }
         let taken: Vec<usize> = state_table.transmitters.iter().map(|transmitter| transmitter.specification.index).collect();
+        // The group that a flow had while it was on stays its own (remembered.rs).
+        let (kept, kept_for_others) = crate::remembered::kept_indexes(&id);
         let index = match (ltc_slot(&id), router_slot(&id)) {
             (Some(slot), _) if slot < LTC_COUNT => LTC_INDEX + slot,
             (_, Some(slot)) if slot < ROUTER_COUNT => ROUTER_INDEX + slot,
-            _ => match on_demand_indexes(&id).find(|index| !taken.contains(index)) {
+            _ => match kept.into_iter().chain(on_demand_indexes(&id).filter(|index| !kept_for_others.contains(index))).find(|index| !taken.contains(index)) {
                 Some(index) => index,
                 None => continue,
             },

@@ -332,6 +332,10 @@ pub fn reset_all() -> Value {
     if let Some(stopped) = guard(|| services::aes67().stop_all()) {
         generators.extend(stopped);
     }
+    // Reset All is a request to switch off: without this the transmitters that were on would start again.
+    let mut all_off = serde_json::Map::new();
+    all_off.insert("all".into(), Value::Bool(false));
+    let _ = guard(|| services::aes67().control(&all_off));
     if let Some(stopped) = guard(|| services::discovery().stop_all()) {
         generators.extend(stopped);
     }

@@ -6,6 +6,7 @@
 
 use crate::information::{ensure_information_watch, routed, sdp_information, tapes};
 use crate::quality::Quality;
+use crate::remembered;
 use crate::ravenna::{bonjour_register, bonjour_unregister, RTSP};
 use crate::sap::{ensure_sap_thread, send_sap, GOODBYE};
 use crate::sdp::information_line;
@@ -306,7 +307,9 @@ pub fn control(body: &serde_json::Map<String, Value>) -> Result<Value, String> {
 
 /// Does `control` and gives the status with only what `pick` asks for. Why: the POST of a TX-8 key reads six keys.
 pub fn control_pick(body: &serde_json::Map<String, Value>, pick: &Pick) -> Result<Value, String> {
-    apply(body)?;
+    let outcome = apply(body);
+    remembered::persist(&state().lock().unwrap());
+    outcome?;
     Ok(status_pick(pick))
 }
 
@@ -354,13 +357,22 @@ fn apply(body: &serde_json::Map<String, Value>) -> Result<(), String> {
                     continue; // Only /api/batch switches the batch on (off: with the rest).
                 }
                 if all {
-                    start_transmitter(&mut state_table, transmitter_index);
+                    start_and_remember(&mut state_table, transmitter_index);
                 } else {
                     stop_transmitter(&mut state_table, transmitter_index);
                 }
             }
+            if !all {
+                remembered::forget_all();
+                held().lock().unwrap().clear();
+            }
         } else {
             let id = body.get("flow_id").and_then(|entry| entry.as_str()).ok_or("flow_id or all required")?;
+            // A stop counts for a flow that is not in the table yet, too.
+            if body.get("enabled").and_then(Value::as_bool) == Some(false) {
+                remembered::forget(id);
+                held().lock().unwrap().retain(|held_id| held_id != id);
+            }
             if on_demand(id) {
                 adopt(&mut state_table);
             }
@@ -381,6 +393,7 @@ fn apply(body: &serde_json::Map<String, Value>) -> Result<(), String> {
                 name.is_some() || quality.is_some(),
                 state_table.transmitters[transmitter_index].running.load(Ordering::Acquire),
             );
+            remembered::prepare(&mut state_table.transmitters[transmitter_index]);
             if let Some(wanted_quality) = quality {
                 let quality_index = Quality::ALL.iter().position(|listed| *listed == wanted_quality).unwrap() as u8;
                 if state_table.transmitters[transmitter_index].quality.swap(quality_index, Ordering::AcqRel) != quality_index {
@@ -390,13 +403,16 @@ fn apply(body: &serde_json::Map<String, Value>) -> Result<(), String> {
             if let Some(new_name) = name {
                 rename_transmitter(&mut state_table, transmitter_index, new_name);
             }
+            remembered::note(&state_table.transmitters[transmitter_index]);
             match on {
                 Some(true) => {
                     services::mxl().wake_generator(&state_table.transmitters[transmitter_index].specification.flow.clone());
-                    start_transmitter(&mut state_table, transmitter_index)
+                    start_and_remember(&mut state_table, transmitter_index)
                 }
                 Some(false) => {
                     stop_transmitter(&mut state_table, transmitter_index);
+                    remembered::forget(id);
+                    held().lock().unwrap().retain(|held_id| held_id != id);
                 }
                 None => {}
             }
@@ -463,13 +479,17 @@ pub fn batch_control(body: &serde_json::Map<String, Value>) -> Result<Value, Str
                 state_table.transmitters[transmitter_index].quality.store(quality_index, Ordering::Release);
             }
             match on {
-                Some(true) => start_transmitter(&mut state_table, transmitter_index),
+                Some(true) => start_and_remember(&mut state_table, transmitter_index),
                 Some(false) => {
                     stop_transmitter(&mut state_table, transmitter_index);
+                    let id = state_table.transmitters[transmitter_index].id();
+                    remembered::forget(id);
+                    held().lock().unwrap().retain(|held_id| held_id != id);
                 }
                 None => {}
             }
         }
+        remembered::persist(&state_table);
     }
     if on == Some(false) {
         services::mxl().set_batch(false);
@@ -486,7 +506,13 @@ pub fn profile_changed(old: &wbs_common::profile::Gates, new: &wbs_common::profi
     let sap_final_off = std::env::var("WBS_AES67_SAP").map(|value| value.trim() == "0").unwrap_or(false);
     GOODBYE.store(old.announce && !sap_final_off, Ordering::SeqCst);
     if old.transmit && !new.transmit {
-        let was = stop_all();
+        // A stop like a request: what the profile stops does not come back at the next start.
+        let was = stop_every();
+        for id in &was {
+            remembered::forget(id);
+        }
+        remembered::forget_waiting();
+        remembered::persist(&state().lock().unwrap());
         wbs_log::info("AES67", &format!("transmit off by the profile: {} stopped", was.len()));
     } else if old.announce != new.announce {
         let mut state_table = state().lock().unwrap();
@@ -507,7 +533,7 @@ pub fn profile_changed(old: &wbs_common::profile::Gates, new: &wbs_common::profi
 }
 
 /// The test transmitters that TEST MODE stopped, by id. Why: TEST MODE on starts them again as they were left.
-fn held() -> &'static Mutex<Vec<String>> {
+pub(crate) fn held() -> &'static Mutex<Vec<String>> {
     static HELD: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
     HELD.get_or_init(Default::default)
 }
@@ -535,16 +561,37 @@ pub(crate) fn test_mode_changed(on: bool) {
     }
 }
 
-/// Stops each transmitter, sends the SAP deletions and withdraws the Bonjour records. Gives the labels that ran.
+/// Stops each transmitter, sends the SAP deletions and withdraws the Bonjour records. Gives the labels that ran. What
+/// was on stays remembered and starts again (remembered.rs).
 ///
-/// Why: the teardown of the patchbay (abandon_ship) and a profile without transmit stop all transmitters.
+/// Why: the teardown of the patchbay (abandon_ship): a shutdown, a restart or an upgrade is no request to switch off.
 pub fn stop_all() -> Vec<String> {
+    let was = stop_every();
+    remembered::queue_again();
+    let state_table = state().lock().unwrap();
+    was.iter()
+        .filter_map(|id| state_table.transmitters.iter().find(|transmitter| transmitter.id() == id))
+        .map(|transmitter| format!("AES67 TX {}", transmitter.specification.label))
+        .collect()
+}
+
+/// Stops each transmitter. Gives the ids that ran. Why: `stop_all` and a profile with no transmitters.
+fn stop_every() -> Vec<String> {
     let mut state_table = state().lock().unwrap();
-    let mut out = Vec::new();
+    let mut was = Vec::new();
     for transmitter_index in 0..state_table.transmitters.len() {
         if stop_transmitter(&mut state_table, transmitter_index) {
-            out.push(format!("AES67 TX {}", state_table.transmitters[transmitter_index].specification.label));
+            was.push(state_table.transmitters[transmitter_index].id().to_string());
         }
     }
-    out
+    was
+}
+
+/// Starts a transmitter on request and, when it runs, remembers it. Why: POST /api/aes67 and /api/batch.
+fn start_and_remember(state_table: &mut State, transmitter_index: usize) {
+    start_transmitter(state_table, transmitter_index);
+    let transmitter = &state_table.transmitters[transmitter_index];
+    if transmitter.running.load(Ordering::Acquire) {
+        remembered::remember(transmitter);
+    }
 }
