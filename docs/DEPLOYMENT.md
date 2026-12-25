@@ -203,12 +203,6 @@ that this table does not name. A variable set in the environment wins over `tap.
 | `WBS_DISCOVERY_RTSP_PORT` | `9011` | RTSP port of Discovery's wrapped streams. |
 | `WBS_DISCOVERY_LIVE` | none | `1` lets Discovery announce whatever the profile or a dry run says. |
 | `WBS_DISCOVERY_FILE` | `discovery.json` beside the log | Discovery's saved streams. |
-
-An AES67 transmitter that a request switched on is on again after a restart or an upgrade, announced with the same SDP
-(Session Description Protocol) description, where the install profile allows it. TEST MODE off keeps a test transmitter
-silent until TEST MODE is on. AES67 is Audio Engineering Society standard 67. The list is `aes67.json` beside
-`tap.json`; a stop on request (the transmitter, `{"all": false}`, Reset All, a profile with no transmitters) removes
-the transmitter from it.
 | `WBS_SDP_DIR` | `sdp/` beside the log | One `.sdp` file per heard SAP session; set empty for none. |
 | `WBS_DIST_FILE` | `dist.json` beside the log | DISTRIBUTION's saved DAs. |
 | `WBS_NMOS_PORT` | `9012` | The Tap's NMOS IS-04/05 node (Discovery). |
@@ -217,6 +211,12 @@ the transmitter from it.
 | `WBS_MXL_LIB_DIR` | found | Folder with `libmxl` for GStreamer's `mxlsrc`. |
 | `WBS_NDI_LIB` | found | The NDI runtime library. |
 | `WBS_WATERMARK_DECODER` | found | The licensed watermark decoder. |
+
+An AES67 transmitter that a request switched on is on again after a restart or an upgrade, announced with the same SDP
+(Session Description Protocol) description, where the install profile allows it. TEST MODE off keeps a test transmitter
+silent until TEST MODE is on. AES67 is Audio Engineering Society standard 67. The list is `aes67.json` beside
+`tap.json`; a stop on request (the transmitter, `{"all": false}`, Reset All, a profile with no transmitters) removes
+the transmitter from it.
 
 **Modules**
 
@@ -237,6 +237,10 @@ the transmitter from it.
 | `WBS_EMBER_PORT` | `9000` | The Ember+ provider. |
 | `WBS_EMBER_FILE` | `ember.json` beside the log | Ember+ settings. |
 | `WBS_EMBER_LIVE` | none | `1` lets the Ember+ provider serve the network whatever the profile or a dry run says. |
+| `WBS_AES70_PORT` | `9018` | The AES70 (Audio Engineering Society standard 70, device control) device, TCP. The Tap does not start it yet (Ward-Beck-Audio-Tap#108). |
+| `WBS_AES70_LIVE` | none | `1` lets the AES70 device serve the network whatever the profile or a dry run says. |
+| `WBS_LAFF_DIR` | `Music/Laff Box` in the home folder | The LAFF BOX's folder of sounds. |
+| `WBS_AUDIENCE_DIR` | `Music/Audience` in the home folder | The AUDIENCE rack's folder, one folder for each audience. |
 | `WBS_RPC_PORT` | `9016` | The RPC server. |
 | `WBS_RPC_FILE` | `rpc.json` beside the log | RPC settings. |
 | `WBS_RPC_LIVE` | none | `1` serves RPC on every interface whatever the profile or a dry run says. |
