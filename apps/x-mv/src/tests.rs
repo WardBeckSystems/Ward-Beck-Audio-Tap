@@ -98,6 +98,7 @@ fn reads_the_multiviewer() {
     assert_eq!(reply_value["tiles"][0]["bars"], true);
     assert_eq!(reply_value["tiles"][0]["tally"], 1);
     assert_eq!(reply_value["tiles"][0]["alarm"], "FREEZE");
+    assert_eq!(reply_value["tiles"][0]["alarms"], json!(["freeze"]));
     assert_eq!(reply_value["tiles"][1]["video"]["state"], "not_routed");
     assert_eq!(reply_value["tsl"], json!({"enable": true, "udp_port": 8910, "tcp_port": 8911}));
     assert_eq!(reply_value["memories"], json!(vec![false; 8]));

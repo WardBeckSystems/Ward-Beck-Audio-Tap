@@ -1,6 +1,6 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The plugin of the VIDEO MEASURE bucket for the Tap host: the route, the two devices and the parameters (each
-//! control and each readout of the X775 and X776 one IS-12 property, IS-07 tally, LOGIC block and API (Application Programming Interface) card line).
+//! The plugin of the VIDEO MEASURE bucket for the Tap host: the route, the three devices and the parameters (each
+//! control and each readout of the X775, X776 and X777 one IS-12 property, IS-07 tally, LOGIC block and API (Application Programming Interface) card line).
 //!
 //! Why a separate file: the connection to the host is one job, apart from the bucket (lib.rs). The host calls `plug`.
 
@@ -36,13 +36,30 @@ pub fn plug() {
     wbs_plugin::params::declare(params());
 }
 
-/// Gives every control and readout of the two modules as a parameter. Why: IS-12, IS-07, the API card and LOGIC.
+/// Gives every control and readout of the three modules as a parameter. Why: IS-12, IS-07, the API card and LOGIC.
 pub fn params() -> Vec<Param> {
     use crate::scopes::{LAYOUTS, MODES};
     const MODULE: &str = "vmeasure";
     const PATH: &str = "/api/vmeasure";
     let readout = |path: &str, label: &str, maximum: f64, unit: &'static str, pointer: &str| Param::number(MODULE, path, label, 0.0, maximum, unit, 0.1).read(PATH, pointer);
+    let lamp = |name: &str, label: &str| Param::boolean(MODULE, format!("vmeasure/probe/{name}"), format!("X777 VIDEO SIGNAL PROBE · {label}")).read(PATH, format!("/probe/{name}/alarm"));
+    let knob = |name: &str, pointer: &str, label: &str, range: (f64, f64), unit: &'static str| {
+        Param::number(MODULE, format!("vmeasure/probe/{name}"), format!("X777 VIDEO SIGNAL PROBE · {label}"), range.0, range.1, unit, 1.0)
+            .read(PATH, pointer)
+            .write(PATH, format!(r#"{{"probe": {{"{name}": $v}}}}"#))
+    };
     vec![
+        // X777 VIDEO SIGNAL PROBE: each alarm a lamp, so a tally (IS-07)
+        lamp("black", "BLACK"),
+        lamp("freeze", "FREEZE"),
+        lamp("loss", "LOSS"),
+        readout("vmeasure/probe/alarm_count", "X777 VIDEO SIGNAL PROBE · ALARMS", 100.0, "", "/probe/alarm_count"),
+        Param::text(MODULE, "vmeasure/probe/alarm_list", "X777 VIDEO SIGNAL PROBE · ALARM LIST").read(PATH, "/probe/alarm_list"),
+        knob("black_percent", "/probe/black_percent", "BLACK LEVEL", crate::probe::BLACK_PERCENT, "%"),
+        knob("black_hold_seconds", "/probe/black/hold_seconds", "BLACK HOLD", crate::probe::SECONDS, "s"),
+        knob("freeze_hold_seconds", "/probe/freeze/hold_seconds", "FREEZE HOLD", crate::probe::SECONDS, "s"),
+        knob("loss_hold_seconds", "/probe/loss/hold_seconds", "LOSS HOLD", crate::probe::SECONDS, "s"),
+        knob("return_seconds", "/probe/return_seconds", "RETURN", crate::probe::SECONDS, "s"),
         // X775 VIDEO INPUT METER
         Param::text(MODULE, "vmeasure/meter/source", "X775 VIDEO INPUT METER · SOURCE").read(PATH, "/meter/source").write(PATH, r#"{"meter": {"source": $v}}"#),
         readout("vmeasure/meter/avg_luma", "X775 VIDEO INPUT METER · AVG LUMA", 110.0, "%", "/meter/avg_luma"),
@@ -90,13 +107,13 @@ mod tests {
         }
     }
 
-    /// Checks the route and the two devices.
+    /// Checks the route and the three devices.
     #[test]
     fn route_and_devices() {
         let plugin = super::VideoMeasurePlugin;
         assert!(matches!(plugin.get("/api/vmeasure", ""), Some(Ok(_))));
         assert!(plugin.get("/api/other", "").is_none());
         let ids: Vec<String> = plugin.devices().into_iter().map(|device| device.id).collect();
-        assert_eq!(ids, ["meter", "scope"]);
+        assert_eq!(ids, ["meter", "scope", "probe"]);
     }
 }

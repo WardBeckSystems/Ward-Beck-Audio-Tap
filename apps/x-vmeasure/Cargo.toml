@@ -1,7 +1,7 @@
 # Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 [package]
 name = "wbs-x-vmeasure"
-description = "VIDEO MEASURE (MXL VIDEO ▸ VIDEO MEASURE BUCKET): X775 VIDEO INPUT METER (avg luma, edits, edit tempo from the mxl-scopes Prometheus metrics) and X776 SCOPE SETUP (mode and source of an mxl-scopes, MIT, its own container, over HTTP and NMOS IS-05); numbers, not pictures; each control an IS-12 parameter"
+description = "VIDEO MEASURE (MXL VIDEO ▸ VIDEO MEASURE BUCKET): X775 VIDEO INPUT METER (avg luma, edits, edit tempo from the mxl-scopes Prometheus metrics) and X776 SCOPE SETUP (mode and source of an mxl-scopes, MIT, its own container, over HTTP and NMOS IS-05), and X777 VIDEO SIGNAL PROBE (black, freeze and loss alarms, in one list with the audio alarms); numbers, not pictures; each control an IS-12 parameter"
 version.workspace = true
 edition.workspace = true
 license-file.workspace = true

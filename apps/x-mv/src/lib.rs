@@ -17,7 +17,7 @@
 //!
 //! API:
 //! - GET  /api/mv: {url, nmos, ok, error, label, max_inputs, outputs, head, tile, layouts, layout, memories,
-//!   tiles: [{input, umd, umd_text, umd_source, bars, shown, video, tally, tsl_lh, tsl_rh, tsl_text, alarm}], tsl,
+//!   tiles: [{input, umd, umd_text, umd_source, bars, shown, video, tally, tsl_lh, tsl_rh, tsl_text, alarm, alarms}], tsl,
 //!   restart, reading, last}
 //! - GET  /api/mv/keys: the keys alone (the parameter registry reads it; it does not wake the reader).
 //! - POST /api/mv: {url: "host[:port]", nmos?} | {head: h} | {tile: n} | {layout: name} | {store: n} | {recall: n}
@@ -144,11 +144,13 @@ pub(crate) fn reply(state: &State) -> Value {
                 _ => video["label"].as_str().unwrap_or("").to_string(),
             };
             let alarm = input["alarms"].as_object().and_then(|alarms| alarms.iter().find(|(_, raised)| **raised == Value::Bool(true)).map(|(alarm_name, _)| alarm_name.replace('_', " ").to_uppercase()));
+            // every raised alarm, by the multiviewer's own names: the X777 VIDEO SIGNAL PROBE reads them
+            let alarms: Vec<&str> = input["alarms"].as_object().into_iter().flatten().filter(|(_, raised)| **raised == Value::Bool(true)).map(|(alarm_name, _)| alarm_name.as_str()).collect();
             json!({
                 "input": input_number, "umd": umd, "umd_text": first_tile["umd_text"].as_str().unwrap_or(""), "umd_source": umd_source,
                 "bars": first_tile["audio_bars"].as_bool().unwrap_or(false), "shown": !on.is_empty(),
                 "video": if video.is_null() { Value::Null } else { json!({ "state": video["state"], "label": video["label"], "flow_id": video["flow_id"], "domain_id": video["domain_id"] }) },
-                "tally": input["tally"], "tsl_lh": input["tsl_lh"], "tsl_rh": input["tsl_rh"], "tsl_text": input["tsl_text"], "alarm": alarm,
+                "tally": input["tally"], "tsl_lh": input["tsl_lh"], "tsl_rh": input["tsl_rh"], "tsl_text": input["tsl_text"], "alarm": alarm, "alarms": alarms,
             })
         })
         .collect();

@@ -1,7 +1,7 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! The VIDEO MEASURE bucket of MXL (Media eXchange Layer) VIDEO (XTM.WBSps.ca#205, under the umbrella #185): numbers, not pictures.
 //!
-//! Two modules, each driving its own mxl-scopes (github.com/LeeO86/mxl-scopes, MIT, its own container; the Tap never
+//! Three modules. The first two each drive their own mxl-scopes (github.com/LeeO86/mxl-scopes, MIT, its own container; the Tap never
 //! links its code, it calls its REST API (Application Programming Interface), its Prometheus metrics and its NMOS (Networked Media Open Specifications) IS-05 receiver):
 //!
 //!   X775 VIDEO INPUT METER   SOURCE pick; `AVG LUMA` (with LOW / HIGH), EDITS, EDIT TEMPO and the legal shares on dot
@@ -9,18 +9,23 @@
 //!   X776 SCOPE SETUP         MODE ring (luma, parades, overlays, vectorscope), SPLIT, SOURCE pick. The scope's own
 //!                            picture stays in the scope (its output flow goes to the MULTIVIEWER).
 //!
+//!   X777 VIDEO SIGNAL PROBE  BLACK, FREEZE and LOSS of the X775's picture, each an alarm and a tally after its hold
+//!                            time, in one list with the audio alarms (probe.rs).
+//!
 //! The SOURCE list is the video flows of this machine's MXL domains (the Tap's MXL service).
 //!
 //! API:
-//! - GET  /api/vmeasure   {sources: [{flow_id, domain_id, label}], meter: {…}, scope: {…}}
+//! - GET  /api/vmeasure   {sources: [{flow_id, domain_id, label}], meter: {…}, scope: {…}, probe: {…}}
 //! - POST /api/vmeasure   `{"meter": {base, source, domain, sens, reset}}`, `{"scope": {base, source, domain, mode,
-//!   layout}}` (source "" = unrouted)
+//!   layout}}`, `{"probe": {black_percent, black_hold_seconds, freeze_hold_seconds, loss_hold_seconds,
+//!   return_seconds}}` (source "" = unrouted)
 //!
 //! Other files: scopes.rs (the scope's API), prom.rs (the metrics format), edits.rs (the cut detector), remote.rs
-//! (HTTP (HyperText Transfer Protocol)), plugin.rs (the host, the IS-12 parameters).
+//! (HTTP (HyperText Transfer Protocol)), probe.rs (the alarm rules of the X777), plugin.rs (the host, the IS-12 parameters).
 
 mod edits;
 mod plugin;
+mod probe;
 mod prom;
 mod remote;
 mod scopes;
@@ -35,8 +40,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
-/// The model numbers (reserved X775–X776). Why: the faces and the devices list.
-pub const MODELS: [&str; 2] = ["X775", "X776"];
+/// The model numbers (X775 to X777). Why: the faces and the devices list.
+pub const MODELS: [&str; 3] = ["X775", "X776", "X777"];
 /// The SENS range of the edit detector, % of luma. Why: SPOG (Like.audio SPOG)'s SENS pills, as a knob.
 pub const SENS: (f64, f64) = (2.0, 50.0);
 
@@ -74,11 +79,12 @@ pub struct Scope {
     pub input: Input,
 }
 
-/// The whole bucket. Why: one lock for both modules.
+/// The whole bucket. Why: one lock for the three modules.
 #[derive(Clone, Debug)]
 pub struct VideoMeasure {
     pub meter: Meter,
     pub scope: Scope,
+    pub probe: probe::Probe,
     pub sources: Vec<Source>,
 }
 
@@ -87,6 +93,7 @@ impl Default for VideoMeasure {
         VideoMeasure {
             meter: Meter { base: "http://127.0.0.1:8171".into(), sens: 8.0, online: false, error: String::new(), reading: Reading::default(), input: Input::default(), edits: Edits::default() },
             scope: Scope { base: "http://127.0.0.1:8170".into(), online: false, error: String::new(), mode: String::new(), layout: "single".into(), input: Input::default() },
+            probe: probe::Probe::default(),
             sources: Vec::new(),
         }
     }
@@ -106,7 +113,38 @@ fn lock() -> MutexGuard<'static, VideoMeasure> {
 fn save_path() -> std::path::PathBuf {
     wbs_log::log_path().with_file_name("vmeasure.json")
 }
-/// Reads the two bases and SENS. Why: what the scope measures and shows is the scope's own (it keeps its route).
+/// The names of the probe's knobs, the same in a POST and in vmeasure.json.
+const HOLD_KEYS: [&str; 3] = ["black_hold_seconds", "freeze_hold_seconds", "loss_hold_seconds"];
+
+/// Takes the probe's knobs that `fields` holds, each kept in its range. Why: a POST and vmeasure.json share it.
+fn probe_settings(settings: &mut probe::Settings, fields: &Map<String, Value>) -> Result<(), String> {
+    let number = |key: &str, range: (f64, f64)| -> Result<Option<f64>, String> {
+        fields.get(key).map(|value| value.as_f64().map(|float| float.clamp(range.0, range.1)).ok_or_else(|| format!("{key} must be a number"))).transpose()
+    };
+    if let Some(level) = number("black_percent", probe::BLACK_PERCENT)? {
+        settings.black_percent = level;
+    }
+    if let Some(seconds) = number("return_seconds", probe::SECONDS)? {
+        settings.return_seconds = seconds;
+    }
+    for (key, hold_seconds) in HOLD_KEYS.iter().zip(settings.hold_seconds.iter_mut()) {
+        if let Some(seconds) = number(key, probe::SECONDS)? {
+            *hold_seconds = seconds;
+        }
+    }
+    Ok(())
+}
+
+/// Gives the probe's knobs as vmeasure.json holds them.
+fn probe_json(settings: &probe::Settings) -> Value {
+    let mut saved = json!({"black_percent": settings.black_percent, "return_seconds": settings.return_seconds});
+    for (key, seconds) in HOLD_KEYS.iter().zip(settings.hold_seconds) {
+        saved[*key] = json!(seconds);
+    }
+    saved
+}
+
+/// Reads the two bases, SENS and the probe's knobs. Why: what the scope measures and shows is the scope's own (it keeps its route).
 fn load() -> VideoMeasure {
     let mut loaded = VideoMeasure::default();
     if let Some(saved) = std::fs::read_to_string(save_path()).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok()) {
@@ -119,12 +157,16 @@ fn load() -> VideoMeasure {
         if let Some(base_address) = saved["scope"]["base"].as_str() {
             loaded.scope.base = base_address.into();
         }
+        if let Some(fields) = saved["probe"].as_object() {
+            // a damaged number keeps the default
+            let _ = probe_settings(&mut loaded.probe.settings, fields);
+        }
     }
     loaded
 }
 /// Writes vmeasure.json; an error is ignored.
 fn save(measure: &VideoMeasure) {
-    let _ = std::fs::write(save_path(), json!({"meter": {"base": measure.meter.base, "sens": measure.meter.sens}, "scope": {"base": measure.scope.base}}).to_string());
+    let _ = std::fs::write(save_path(), json!({"meter": {"base": measure.meter.base, "sens": measure.meter.sens}, "scope": {"base": measure.scope.base}, "probe": probe_json(&measure.probe.settings)}).to_string());
 }
 
 /// Rounds to one decimal for the readouts. Why: a dot-matrix screen shows "47.3".
@@ -140,6 +182,13 @@ fn label_of(measure: &VideoMeasure, input: &Input) -> String {
     measure.sources.iter().find(|source| source.flow_id == input.flow_id).map(|source| source.label.clone())
         .or_else(|| (!input.label.is_empty()).then(|| input.label.clone()))
         .unwrap_or_else(|| input.flow_id.clone())
+}
+
+/// Gives the name of the flow that the probe guards: its label as a source, else the scope's, else the id.
+fn probed_label(measure: &VideoMeasure) -> String {
+    let flow_id = measure.probe.flow_id.clone();
+    let label = if flow_id == measure.meter.input.flow_id { measure.meter.input.label.clone() } else { String::new() };
+    label_of(measure, &Input { flow_id, label, ..Input::default() })
 }
 
 /// Gives GET /api/vmeasure. Why: the face polls it; the parameters read their values here.
@@ -168,6 +217,7 @@ fn status_of(measure: &VideoMeasure) -> Value {
             "state": scope.input.state, "source": scope.input.flow_id, "source_label": label_of(measure, &scope.input), "format": scope.input.format,
             "mode": scope.mode, "modes": MODES, "layout": scope.layout, "layouts": LAYOUTS,
         },
+        "probe": measure.probe.status(MODELS[2], &probed_label(measure)),
     })
 }
 
@@ -235,6 +285,9 @@ fn apply(measure: &mut VideoMeasure, fields: &Map<String, Value>) -> Result<Acti
         if meter_fields.get("reset").is_some_and(truthy) || acts.meter_route.is_some() {
             next.meter.edits.reset();
         }
+    }
+    if let Some(probe_fields) = object_field("probe")? {
+        probe_settings(&mut next.probe.settings, probe_fields)?;
     }
     if let Some(scope_fields) = object_field("scope")? {
         if let Some(base_value) = scope_fields.get("base") {
@@ -350,6 +403,41 @@ fn refresh_meter(base: &str) {
     }
 }
 
+/// Feeds the probe what is known now. Why: each tick, so that its hold times run while a scope does not answer.
+fn step_probe(measure: &mut VideoMeasure, time: f64) {
+    let meter = &measure.meter;
+    let evidence = probe::Evidence {
+        online: meter.online,
+        state: &meter.reading.state,
+        luma: meter.reading.mean,
+        // the probe puts in what its last slow read found
+        multiviewer: None,
+    };
+    measure.probe.step(evidence, &meter.input.flow_id, time);
+}
+
+/// Gives a plugin's GET answer as JSON (JavaScript Object Notation); Null when no plugin answers.
+fn plugin_get(path: &str) -> Value {
+    match wbs_plugin::route_get(path, "") {
+        Some(Ok(wbs_plugin::Reply::Json(_, body))) => serde_json::from_slice(&body).unwrap_or(Value::Null),
+        _ => Value::Null,
+    }
+}
+
+/// Reads the multiviewer's alarms of the probed flow and the audio alarms. Why: freeze and loss come from the
+/// multiviewer, and the X777 shows video and audio alarms in one list. The multiviewer is asked only with a flow to
+/// guard: asking wakes its reader.
+fn refresh_alarm_sources() {
+    let flow_id = lock().probe.flow_id.clone();
+    let multiviewer = if flow_id.is_empty() { None } else { probe::multiviewer_seen(&plugin_get("/api/mv"), &flow_id) };
+    let audio = probe::audio_alarms(&plugin_get("/api/signal-presence"));
+    let mut measure = lock();
+    measure.probe.audio = audio;
+    if measure.probe.flow_id == flow_id {
+        measure.probe.multiviewer = multiviewer;
+    }
+}
+
 /// Reads the inputs of both scopes, the X776's settings and the source list once. Why: each second, and after a POST.
 fn refresh_slow(snapshot: &VideoMeasure) {
     let meter_input = scopes::input(&snapshot.meter.base);
@@ -402,14 +490,16 @@ pub fn start() {
             }
             if tick.is_multiple_of(5) {
                 refresh_slow(&snapshot);
+                refresh_alarm_sources();
             }
+            step_probe(&mut lock(), seconds());
             tick += 1;
             std::thread::sleep(Duration::from_millis(200));
         }
     });
 }
 
-/// Gives the two modules as devices. Why: the devices list, NMOS and BCP-008 show each and the flow its scope reads.
+/// Gives the three modules as devices. Why: the devices list, NMOS and BCP-008 show each and the flow its scope reads.
 pub fn devices() -> Vec<wbs_plugin::Device> {
     let measure = lock();
     let device_of = |id: &str, model: &str, label: &str, on: bool, input: &Input, base: &str| wbs_plugin::Device {
@@ -425,5 +515,6 @@ pub fn devices() -> Vec<wbs_plugin::Device> {
     vec![
         device_of("meter", MODELS[0], "VIDEO INPUT METER", measure.meter.online, &measure.meter.input, &measure.meter.base),
         device_of("scope", MODELS[1], "SCOPE SETUP", measure.scope.online, &measure.scope.input, &measure.scope.base),
+        device_of("probe", MODELS[2], "VIDEO SIGNAL PROBE", measure.meter.online, &measure.meter.input, &measure.meter.base),
     ]
 }

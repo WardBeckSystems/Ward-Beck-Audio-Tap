@@ -209,3 +209,93 @@ fn the_format_is_read_from_both_rate_texts() {
     assert_eq!(scopes::format_of(1080, "", false), "1080");
     assert_eq!(scopes::format_of(0, "50", false), "");
 }
+
+#[test]
+fn a_condition_alarms_after_its_hold_and_clears_after_its_return() {
+    let mut latch = crate::probe::Latch::default();
+    latch.step(Some(true), 0.0, 2.0, 1.0);
+    latch.step(Some(true), 1.9, 2.0, 1.0);
+    assert!(!latch.alarm, "not yet held");
+    latch.step(Some(false), 1.95, 2.0, 1.0);
+    latch.step(Some(true), 2.0, 2.0, 1.0);
+    latch.step(Some(true), 3.9, 2.0, 1.0);
+    assert!(!latch.alarm, "a break starts the hold again");
+    latch.step(Some(true), 4.0, 2.0, 1.0);
+    assert!(latch.alarm);
+    latch.step(None, 9.0, 2.0, 1.0);
+    assert!(latch.alarm, "a read that cannot tell keeps the alarm");
+    latch.step(Some(false), 10.0, 2.0, 1.0);
+    latch.step(Some(false), 10.9, 2.0, 1.0);
+    assert!(latch.alarm);
+    latch.step(Some(false), 11.0, 2.0, 1.0);
+    assert!(!latch.alarm);
+}
+
+#[test]
+fn black_freeze_and_loss_come_from_the_scope_and_the_multiviewer() {
+    use crate::probe::{inputs, Evidence, Seen};
+    let running = Evidence { online: true, state: "running", luma: Some(1.0), multiviewer: None };
+    assert_eq!(inputs(&running, 3.0), [Some(true), None, Some(false)]);
+    let still = Evidence { luma: Some(40.0), multiviewer: Some(Seen { freeze: true, no_signal: false }), ..running };
+    assert_eq!(inputs(&still, 3.0), [Some(false), Some(true), Some(false)]);
+    let stopped = Evidence { state: "no_signal", ..running };
+    assert_eq!(inputs(&stopped, 3.0), [Some(false), None, Some(true)]);
+    let blind = Evidence { online: false, ..running };
+    assert_eq!(inputs(&blind, 3.0), [None, None, None]);
+    let blind_but_seen = Evidence { multiviewer: Some(Seen { freeze: false, no_signal: true }), ..blind };
+    assert_eq!(inputs(&blind_but_seen, 3.0), [None, Some(false), Some(true)]);
+}
+
+/// The whole probe: a black picture, the list with an audio alarm, a scope that stops answering, a new source.
+#[test]
+fn the_probe_raises_and_lists_the_alarms() {
+    let mut measure = VideoMeasure::default();
+    measure.meter.online = true;
+    measure.meter.reading.state = "running".into();
+    measure.meter.reading.mean = Some(0.0);
+    measure.meter.input = Input { state: "running".into(), flow_id: "cam1".into(), label: "CAM 1".into(), format: String::new() };
+    crate::step_probe(&mut measure, 0.0);
+    crate::step_probe(&mut measure, 2.0);
+    measure.probe.audio = crate::probe::audio_alarms(&json!({"detectors": [
+        {"n": 1, "label": "PGM", "dead_air": true, "clip": false},
+        {"n": 2, "label": "", "flow_label": "MIC 2", "phase": true},
+    ]}));
+    let reply = crate::status_of(&measure);
+    assert_eq!(reply["probe"]["black"]["alarm"], true);
+    assert_eq!(reply["probe"]["loss"]["alarm"], false);
+    assert_eq!(reply["probe"]["alarm_count"], 3);
+    assert_eq!(reply["probe"]["alarm_list"], "CAM 1 BLACK, PGM DEAD AIR, MIC 2 PHASE");
+    assert_eq!(reply["probe"]["alarms"][0], json!({"medium": "video", "source": "CAM 1", "condition": "black"}));
+    measure.meter.online = false;
+    measure.meter.input = Input::default();
+    crate::step_probe(&mut measure, 20.0);
+    assert!(measure.probe.latches[0].alarm, "a scope that stops answering clears nothing");
+    measure.meter.online = true;
+    measure.meter.input.flow_id = "cam2".into();
+    crate::step_probe(&mut measure, 21.0);
+    assert!(!measure.probe.latches[0].alarm, "a new source starts again");
+    measure.meter.reading.state = "not_routed".into();
+    crate::step_probe(&mut measure, 22.0);
+    assert_eq!(measure.probe.flow_id, "");
+}
+
+#[test]
+fn the_multiviewer_is_read_for_the_probed_flow() {
+    use crate::probe::{multiviewer_seen, Seen};
+    let reply = json!({"ok": true, "tiles": [
+        {"input": 1, "video": {"flow_id": "cam1"}, "alarms": ["black", "freeze"]},
+        {"input": 2, "video": null, "alarms": []},
+    ]});
+    assert_eq!(multiviewer_seen(&reply, "cam1"), Some(Seen { freeze: true, no_signal: false }));
+    assert_eq!(multiviewer_seen(&reply, "cam2"), None, "no input carries it");
+    assert_eq!(multiviewer_seen(&json!({"ok": false}), "cam1"), None);
+}
+
+#[test]
+fn the_probe_knobs_are_checked_and_kept_in_range() {
+    let mut measure = VideoMeasure::default();
+    assert!(apply(&mut measure, &object_of(json!({"probe": {"black_percent": "low"}}))).is_err());
+    apply(&mut measure, &object_of(json!({"probe": {"black_percent": 99, "loss_hold_seconds": 5, "return_seconds": -1}}))).unwrap();
+    assert_eq!((measure.probe.settings.black_percent, measure.probe.settings.hold_seconds[2], measure.probe.settings.return_seconds), (20.0, 5.0, 0.0));
+    assert_eq!(crate::probe_json(&measure.probe.settings)["loss_hold_seconds"], 5.0);
+}
