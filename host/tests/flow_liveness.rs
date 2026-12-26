@@ -3,7 +3,7 @@
 //! writes two flows, one of each layout (a Ward-Beck ring, and a libmxl continuous flow), into the shared memory of a
 //! split test Tap. While it lives, the router passes each flow, the METERS AS sACN (streaming Architecture for Control
 //! Networks) lamps are lit, the levels route of the flow reads a level and an AES67 (Audio Engineering Society standard 67)
-//! transmitter sends. Within 3 seconds of its kill, all four say that it is gone.
+//! transmitter sends. After its kill, all four say that it is gone, and stay so.
 //!
 //! Why: each reader has its own test of a live writer; only the whole Tap shows that they agree.
 //!
@@ -26,6 +26,13 @@ const RING_FLOW: &str = "wbs-rack-liveness-ring";
 const CONTINUOUS_FLOW: &str = "wbs-rack-liveness-continuous";
 const RING_FRAMES: usize = 48000;
 const BLOCK_FRAMES: usize = 480;
+
+/// How long a slow runner gets for all four readers to see the kill. Why: the readers' own limits (500 milliseconds,
+/// 2 seconds) are tested in their crates; here only the end state counts, and a loaded computer answers late. A reader
+/// that does not see the kill never gets there: it reads the old ring for ever.
+const DEAD_DEADLINE: Duration = Duration::from_secs(60);
+/// How long the readers are watched after that, to see that the old audio does not come back.
+const STAYS_DEAD: Duration = Duration::from_secs(3);
 
 /// The writer process (this test binary, started again by the test below): it commits 10 milliseconds of audio to both
 /// flows each 10 milliseconds, until it is killed. Without `WRITER_FOLDER` it does nothing.
@@ -59,23 +66,45 @@ fn flow_writer() {
     }
 }
 
-/// The test Tap, the writer and the folder. The drop kills both and removes the folder.
-struct Processes {
-    tap: Child,
-    writer: Child,
-    folder: PathBuf,
+/// Starts `command` in a process group of its own, to be killed (SIGKILL) when the thread that starts it ends.
+///
+/// Why: a test that is stopped from outside (a time limit, a stop of cargo) runs no drop, and a group of its own gets
+/// no signal of the test's group. The racks of a supervisor die with it (their own PR_SET_PDEATHSIG).
+fn spawn_dying_with_the_test(mut command: Command) -> Guarded {
+    use std::os::unix::process::CommandExt;
+    let test_process = std::process::id();
+    command.process_group(0);
+    // SAFETY: prctl and getppid are async-signal-safe, and the closure does nothing else.
+    unsafe {
+        command.pre_exec(move || {
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 || libc::getppid() as u32 != test_process {
+                return Err(std::io::Error::other("the test is gone"));
+            }
+            Ok(())
+        });
+    }
+    Guarded(command.spawn().unwrap())
 }
 
-impl Drop for Processes {
+/// One process of the test with its process group. The drop (also of a failed or panicked test) kills the whole group.
+struct Guarded(Child);
+
+impl Drop for Guarded {
     fn drop(&mut self) {
-        let _ = self.writer.kill();
-        let _ = self.writer.wait();
-        // SAFETY: kill of our own process group (the supervisor was started as its leader).
+        // SAFETY: kill of the process group of our own child, which leads it and is not yet reaped.
         unsafe {
-            libc::kill(-(self.tap.id() as i32), 9);
+            libc::kill(-(self.0.id() as i32), libc::SIGKILL);
         }
-        let _ = self.tap.wait();
-        let _ = std::fs::remove_dir_all(&self.folder);
+        let _ = self.0.wait();
+    }
+}
+
+/// The folder of one run, removed by the drop. Why: declared before the processes, so that they are gone first.
+struct Folder(PathBuf);
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -142,24 +171,21 @@ fn a_killed_writer_goes_dead_for_every_reader(flow: &str, sacn_address: &str) {
     let port = free();
     assert_ne!(port, 8467);
     let folder = std::env::temp_dir().join(format!("wbs-liveness-{}-{port}", std::process::id()));
+    let _removed_last = Folder(folder.clone());
     for subfolder in ["shm", "log", "carts", "config", "data", "state"] {
         std::fs::create_dir_all(folder.join(subfolder)).unwrap();
     }
     // The VU (volume unit) law: its lamps fall in less than a second. The other laws hold and fall for some seconds
     // after any silence, which is their ballistics and not the reader of the flow.
     std::fs::write(folder.join("log/meter-sacn.json"), format!(r#"{{"enabled": true, "universe": 1, "law": "VU", "dest": "{sacn_address}", "meters": ["{flow}"]}}"#)).unwrap();
-    let writer = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "flow_writer"])
-        .env(WRITER_FOLDER, folder.join("shm"))
-        .stdout(Stdio::null())
-        .spawn()
-        .unwrap();
+    let mut writer_command = Command::new(std::env::current_exe().unwrap());
+    writer_command.args(["--exact", "flow_writer"]).env(WRITER_FOLDER, folder.join("shm")).stdout(Stdio::null());
+    let mut writer = spawn_dying_with_the_test(writer_command);
     let mut tap_command = Command::new(env!("CARGO_BIN_EXE_ward-beck-audio-tap"));
     for variable_name in include_str!("test-tap-ports.txt").lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with('#')) {
         tap_command.env(variable_name, free().to_string());
     }
-    use std::os::unix::process::CommandExt;
-    let tap = tap_command
+    tap_command
         .arg("--headless")
         .env("WBS_PROCESSES", "racks")
         .env("WBS_PORT", port.to_string())
@@ -179,17 +205,14 @@ fn a_killed_writer_goes_dead_for_every_reader(flow: &str, sacn_address: &str) {
         .env("WBS_RINGS_EAGER", "0")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .process_group(0)
-        .spawn()
-        .unwrap();
-    let mut processes = Processes { tap, writer, folder };
+        .stderr(Stdio::null());
+    let _tap = spawn_dying_with_the_test(tap_command);
     let output = 1;
 
     // Route and send the flow: asked again until the router and the engine are up and see it.
     let mut lamps = None;
     let mut readings = Readings::default();
-    let end = Instant::now() + Duration::from_secs(90);
+    let end = Instant::now() + Duration::from_secs(180);
     let lit = |lamps: &Option<Vec<u8>>| lamps.as_ref().is_some_and(|slots| slots.iter().any(|&slot| slot > 0));
     let alive = |readings: &Readings| readings.router.is_some_and(|level| level > -60.0) && readings.levels.is_some_and(|level| level > -60.0) && readings.idle == Some(false);
     while !(alive(&readings) && lit(&lamps)) {
@@ -205,16 +228,26 @@ fn a_killed_writer_goes_dead_for_every_reader(flow: &str, sacn_address: &str) {
         take_lamps(&receiver, &mut lamps);
     }
 
-    processes.writer.kill().unwrap();
-    processes.writer.wait().unwrap();
+    writer.0.kill().unwrap();
+    writer.0.wait().unwrap();
     let killed = Instant::now();
     let dead = |readings: &Readings| readings.router.is_some_and(|level| level <= -120.0) && readings.levels.is_some_and(|level| level <= -120.0) && readings.idle == Some(true);
     while !dead(&readings) || lit(&lamps) {
-        assert!(killed.elapsed() < Duration::from_secs(3), "{flow}: 3 seconds after the kill: {readings:?}, lamps lit: {}", lit(&lamps));
+        assert!(killed.elapsed() < DEAD_DEADLINE, "{flow}: after the kill: {readings:?}, lamps lit: {}", lit(&lamps));
         std::thread::sleep(Duration::from_millis(50));
         take_lamps(&receiver, &mut lamps);
         readings = read_all(port, output, flow);
         take_lamps(&receiver, &mut lamps);
+    }
+    println!("{flow}: dead at every reader {:?} after the kill", killed.elapsed());
+    // And it stays dead. An answer that a slow computer did not give in time (None) says nothing.
+    let seen_dead = Instant::now();
+    while seen_dead.elapsed() < STAYS_DEAD {
+        std::thread::sleep(Duration::from_millis(100));
+        readings = read_all(port, output, flow);
+        take_lamps(&receiver, &mut lamps);
+        let back = readings.router.is_some_and(|level| level > -120.0) || readings.levels.is_some_and(|level| level > -120.0) || readings.idle == Some(false);
+        assert!(!back && !lit(&lamps), "{flow}: the dead flow came back: {readings:?}, lamps lit: {}", lit(&lamps));
     }
 }
 
