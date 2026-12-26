@@ -5304,6 +5304,8 @@ version = "26.12.22"
 dependencies = [
  "libloading",
  "serde_json",
+ "tiny_http",
+ "ureq",
  "wbs-common",
  "wbs-log",
  "wbs-mxl",
