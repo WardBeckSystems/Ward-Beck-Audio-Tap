@@ -118,7 +118,36 @@ pub fn params() -> Vec<Param> {
         parameters.push(Param::action(MODULE, format!("vmix/player/{player}/stop"), format!("{name} · STOP")).write(API, format!(r#"{{"player": {player}, "do": "stop"}}"#)));
     }
     parameters.extend(follow_parameters());
+    parameters.extend(chroma_parameters());
     parameters
+}
+
+/// The CHROMA KEYER's parameters (X743, XTM.WBSps.ca#271): the link, the video delay and, for each keyer, its
+/// switch, its lamp and every setting. The switch and the mask view change the picture, so they are `on_air`.
+///
+/// Why: the control protocols and their presets hold the key settings like any other control.
+fn chroma_parameters() -> Vec<Param> {
+    use crate::chroma::{LATENCY_MAXIMUM, NUMBERS};
+    let mut list = vec![
+        Param::boolean(MODULE, "vmix/chroma/enabled", "CHROMA KEYER · LINK").read(API, "/chroma/enabled").write(API, r#"{"chroma": {"link": {"enabled": $v}}}"#).on_air(),
+        Param::boolean(MODULE, "vmix/chroma/online", "CHROMA KEYER · ONLINE").read(API, "/chroma/online"),
+        Param::number(MODULE, "vmix/chroma/latency", "CHROMA KEYER · VIDEO LATENCY", 0.0, LATENCY_MAXIMUM, "ms", 1.0).read(API, "/chroma/latency_milliseconds").write(API, r#"{"chroma": {"latency_milliseconds": $v}}"#),
+    ];
+    for keyer in 1..=KEYERS {
+        let index = keyer - 1;
+        let path = |setting: &str| format!("vmix/chroma/{keyer}/{setting}");
+        let label = |setting: &str| format!("CHROMA KEY {keyer} · {}", setting.to_uppercase().replace('_', " "));
+        let read = |setting: &str| format!("/chroma/keyers/{index}/{setting}");
+        let write = |setting: &str| format!(r#"{{"chroma": {{"key": {keyer}, "{setting}": $v}}}}"#);
+        list.push(Param::boolean(MODULE, path("on"), label("on")).read(API, read("on")).write(API, write("on")).on_air());
+        list.push(Param::boolean(MODULE, path("confirmed"), label("confirmed")).read(API, read("confirmed")));
+        list.push(Param::boolean(MODULE, path("show_mask"), label("show_mask")).read(API, read("show_mask")).write(API, write("show_mask")).on_air());
+        for (setting, lowest, highest, _) in NUMBERS {
+            let step = if highest > 1.0 { 1.0 } else { 0.01 };
+            list.push(Param::number(MODULE, path(setting), label(setting), lowest, highest, "", step).read(API, read(setting)).write(API, write(setting)));
+        }
+    }
+    list
 }
 
 /// The AUDIO FOLLOW's parameters (X737, XTM.WBSps.ca#225 / #226): the module's keys and, for each GPI

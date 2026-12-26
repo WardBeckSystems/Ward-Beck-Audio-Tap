@@ -1,6 +1,6 @@
-# x-vmix — VISION MIXER (MXL VIDEO ▸ VISION MIXER BUCKET, X730-X737)
+# x-vmix — VISION MIXER (MXL VIDEO ▸ VISION MIXER BUCKET, X730-X737, X743)
 
-VISION MIXER (MXL VIDEO ▸ VISION MIXER BUCKET, X730-X737): PGM/PST buses, M/E transition, keyers, DSKs, aux buses, ME presets / macros / scenes and stills / clips, as keys and levers driving the FlowXer vision mixer over its HTTP API (/api/v1) only; each control an IS-12 parameter, PGM / PVW of each source an IS-07 tally.
+VISION MIXER (MXL VIDEO ▸ VISION MIXER BUCKET, X730-X737, X743): PGM/PST buses, M/E transition, keyers, DSKs, aux buses, ME presets / macros / scenes and stills / clips, as keys and levers driving the FlowXer vision mixer over its HTTP API (/api/v1) only; each control an IS-12 parameter, PGM / PVW of each source an IS-07 tally.
 
 The crate `wbs-x-vmix` is a plugin of the Ward-Beck Audio Tap (MXL VIDEO). Its face is in the XTM; its engine, routes and
 parameters are here (`src/plugin.rs` declares the parameters).
@@ -52,6 +52,30 @@ XTM.WBSps.ca#270. The other direction of AUDIO FOLLOW: a crosspoint table from m
 The T-bar crossfades with equal power; AUTO fades at least as long as the video transition. DELAY delays the fader
 move, not the audio itself. The table has 64 rows; the mixer's buses have 28 sources and one M/E (Mix Effect) today, so
 rows 29 to 64 are never on air. There is no face for the table yet. Tests: `src/video_follow.rs`.
+
+## CHROMA KEYER: an outside keyer (X743)
+
+XTM.WBSps.ca#271. The outside keyer is a **CasparCG server** ([CasparCG/server](https://github.com/CasparCG/server),
+GPL-3.0), run as its own program; this crate holds no CasparCG code and only speaks AMCP (Advanced Media Control
+Protocol) to it, port 5250. Each of the four keyers works on one CasparCG layer (keyer n: channel 1, layer 10 × n; both
+can be set).
+
+`POST /api/vmix` with `{"chroma": …}`:
+
+- `{"link": {"enabled": true, "address": "host:5250"}}` (off by default);
+- `{"key": 1…4, "on", "hue", "range", "saturation", "brightness", "softness", "spill", "spill_saturation",
+  "matte_left", "matte_top", "matte_right", "matte_bottom", "show_mask", "channel", "layer", "pick": "#rrggbb"}`;
+- `{"latency_milliseconds": n}`: the video delay the keyer adds. CasparCG does not report it, so measure it and set it.
+
+The Tap writes `MIXER CHROMA` and `MIXER CROP` (the garbage matte) only to a keyer someone has set, reads both back every
+250 milliseconds and sends again what differs. `confirmed` is true only while the server answers back the settings.
+`alignment_milliseconds` (also the IS-07 value `vmix/chroma/alignment_milliseconds`) is the set latency while a confirmed
+key is on, else 0; the audio delay that follows it is XTM.WBSps.ca#274 and is not built. The settings are kept in
+`vmix.json` and in the ME presets.
+
+Verified against CasparCG 2.5.1 with a software OpenGL renderer (no video hardware): `CASPARCG_TEST_ADDRESS=host:5250
+cargo test -p wbs-x-vmix real_caspar`. CasparCG takes no MXL (Media eXchange Layer) or ST 2110 input, so the
+camera must reach it another way; that bridge is not built.
 
 <!-- made:protocols (cargo test -p wbs-x-control-protocols, WBS_WRITE_README=1 writes it) -->
 ## Control by a protocol
@@ -116,4 +140,21 @@ Module (device name): `vmix`.
 | `vmix/gpi/<n>/camera_a` | GPI <n> · CAMERA SET A | number 0 … 28, step 1 | yes | yes | `GetVmixGpi1CameraA`, `SetVmixGpi1CameraA` (first of 8) |
 | `vmix/gpi/<n>/camera_b` | GPI <n> · CAMERA SET B | number 0 … 28, step 1 | yes | yes | `GetVmixGpi1CameraB`, `SetVmixGpi1CameraB` (first of 8) |
 | `vmix/gpi/<n>/preset` | GPI <n> · PTZ PRESET | number 0 … 6, step 1 | yes | yes | `GetVmixGpi1Preset`, `SetVmixGpi1Preset` (first of 8) |
+| `vmix/chroma/enabled` | CHROMA KEYER · LINK | bool | yes | yes (on air) | `GetVmixChromaEnabled`, `SetVmixChromaEnabled` |
+| `vmix/chroma/online` | CHROMA KEYER · ONLINE | bool | yes | – | `GetVmixChromaOnline` |
+| `vmix/chroma/latency` | CHROMA KEYER · VIDEO LATENCY | number 0 … 2000 ms, step 1 | yes | yes | `GetVmixChromaLatency`, `SetVmixChromaLatency` |
+| `vmix/chroma/<n>/on` | CHROMA KEY <n> · ON | bool | yes | yes (on air) | `GetVmixChroma1On`, `SetVmixChroma1On` (first of 4) |
+| `vmix/chroma/<n>/confirmed` | CHROMA KEY <n> · CONFIRMED | bool | yes | – | `GetVmixChroma1Confirmed` (first of 4) |
+| `vmix/chroma/<n>/show_mask` | CHROMA KEY <n> · SHOW MASK | bool | yes | yes (on air) | `GetVmixChroma1ShowMask`, `SetVmixChroma1ShowMask` (first of 4) |
+| `vmix/chroma/<n>/hue` | CHROMA KEY <n> · HUE | number 0 … 360, step 1 | yes | yes | `GetVmixChroma1Hue`, `SetVmixChroma1Hue` (first of 4) |
+| `vmix/chroma/<n>/range` | CHROMA KEY <n> · RANGE | number 0 … 1, step 0.01 | yes | yes | `GetVmixChroma1Range`, `SetVmixChroma1Range` (first of 4) |
+| `vmix/chroma/<n>/saturation` | CHROMA KEY <n> · SATURATION | number 0 … 1, step 0.01 | yes | yes | `GetVmixChroma1Saturation`, `SetVmixChroma1Saturation` (first of 4) |
+| `vmix/chroma/<n>/brightness` | CHROMA KEY <n> · BRIGHTNESS | number 0 … 1, step 0.01 | yes | yes | `GetVmixChroma1Brightness`, `SetVmixChroma1Brightness` (first of 4) |
+| `vmix/chroma/<n>/softness` | CHROMA KEY <n> · SOFTNESS | number 0.01 … 1, step 0.01 | yes | yes | `GetVmixChroma1Softness`, `SetVmixChroma1Softness` (first of 4) |
+| `vmix/chroma/<n>/spill` | CHROMA KEY <n> · SPILL | number 0 … 180, step 1 | yes | yes | `GetVmixChroma1Spill`, `SetVmixChroma1Spill` (first of 4) |
+| `vmix/chroma/<n>/spill_saturation` | CHROMA KEY <n> · SPILL SATURATION | number 0 … 1, step 0.01 | yes | yes | `GetVmixChroma1SpillSaturation`, `SetVmixChroma1SpillSaturation` (first of 4) |
+| `vmix/chroma/<n>/matte_left` | CHROMA KEY <n> · MATTE LEFT | number 0 … 1, step 0.01 | yes | yes | `GetVmixChroma1MatteLeft`, `SetVmixChroma1MatteLeft` (first of 4) |
+| `vmix/chroma/<n>/matte_top` | CHROMA KEY <n> · MATTE TOP | number 0 … 1, step 0.01 | yes | yes | `GetVmixChroma1MatteTop`, `SetVmixChroma1MatteTop` (first of 4) |
+| `vmix/chroma/<n>/matte_right` | CHROMA KEY <n> · MATTE RIGHT | number 0 … 1, step 0.01 | yes | yes | `GetVmixChroma1MatteRight`, `SetVmixChroma1MatteRight` (first of 4) |
+| `vmix/chroma/<n>/matte_bottom` | CHROMA KEY <n> · MATTE BOTTOM | number 0 … 1, step 0.01 | yes | yes | `GetVmixChroma1MatteBottom`, `SetVmixChroma1MatteBottom` (first of 4) |
 <!-- /made:protocols -->

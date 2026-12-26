@@ -3,7 +3,7 @@
 //!
 //! Why a separate file: the settings file is one job. lib.rs calls `load` once and `save` after each POST. Kept: the
 //! link, the source names and ids, the auxiliary names and receivers, the transition, the keyers' set-up, the presets and
-//! the macros, the AUDIO FOLLOW's settings (also in the STATEBASE, follow_thread.rs). Not kept: what is on air (FlowXer
+//! the macros, the AUDIO FOLLOW's settings (also in the STATEBASE, follow_thread.rs), the CHROMA KEYER (chroma.rs). Not kept: what is on air (FlowXer
 //! keeps that; the readback brings it).
 
 use crate::engine::{Keyer, Kind, Macro, Preset, Vmix, KEYERS, LIVE};
@@ -40,10 +40,12 @@ pub fn to_json(mixer: &Vmix, link: &Link, follow: &AudioFollow) -> Value {
         "trans": {"kind": mixer.trans.kind.name(), "rate": mixer.trans.rate, "pattern": mixer.trans.pattern, "reverse": mixer.trans.reverse, "flip_flop": mixer.trans.flip_flop, "bkgd": mixer.trans.bkgd},
         "keyers": mixer.keyers.iter().map(key_json).collect::<Vec<_>>(),
         "dsks": mixer.dsks.iter().map(key_json).collect::<Vec<_>>(),
-        "presets": mixer.presets.iter().map(|preset| preset.as_ref().map_or(Value::Null, |preset| json!({"pgm": preset.program_source, "pvw": preset.preview_source, "kind": preset.kind.name(), "rate": preset.rate, "keys": preset.keys}))).collect::<Vec<_>>(),
+        "presets": mixer.presets.iter().map(|preset| preset.as_ref().map_or(Value::Null, |preset| json!({"pgm": preset.program_source, "pvw": preset.preview_source, "kind": preset.kind.name(), "rate": preset.rate, "keys": preset.keys,
+            "chroma": preset.chroma.as_ref().map(|keyers| keyers.iter().enumerate().map(|(index, keyer)| keyer.json(index + 1)).collect::<Vec<_>>())}))).collect::<Vec<_>>(),
         "macros": mixer.macros.iter().map(|recorded| recorded.steps.iter().map(|(waited, body)| json!([waited, body])).collect::<Vec<_>>()).collect::<Vec<_>>(),
         "follow": follow.settings_json(),
         "video_follow": mixer.video_follow.json(),
+        "chroma": mixer.chroma.json(),
     })
 }
 
@@ -103,9 +105,14 @@ pub fn from_json(value: &Value) -> (Vmix, Link, AudioFollow) {
         if stored.is_object() {
             let mut keys = [false; KEYERS];
             for (keyer, on) in keys.iter_mut().zip(stored["keys"].as_array().into_iter().flatten()) { *keyer = on.as_bool().unwrap_or(false); }
+            let chroma = stored["chroma"].as_array().map(|saved| {
+                let mut keyers = crate::chroma::Chroma::default().keyers;
+                for (keyer, saved) in keyers.iter_mut().zip(saved) { keyer.restore(saved); }
+                keyers
+            });
             *preset = Some(Preset {
                 program_source: stored["pgm"].as_u64().unwrap_or(1) as usize, preview_source: stored["pvw"].as_u64().unwrap_or(2) as usize,
-                kind: stored["kind"].as_str().and_then(Kind::parse).unwrap_or(Kind::Mix), rate: stored["rate"].as_u64().unwrap_or(25) as u32, keys,
+                kind: stored["kind"].as_str().and_then(Kind::parse).unwrap_or(Kind::Mix), rate: stored["rate"].as_u64().unwrap_or(25) as u32, keys, chroma,
             });
         }
     }
@@ -113,6 +120,7 @@ pub fn from_json(value: &Value) -> (Vmix, Link, AudioFollow) {
         *recorded = Macro { steps: stored.as_array().into_iter().flatten().filter_map(|step| Some((step[0].as_u64()?, step[1].clone()))).filter(|(_, body)| body.is_object()).collect() };
     }
     mixer.video_follow = crate::video_follow::Table::from_json(&value["video_follow"]);
+    mixer.chroma = crate::chroma::Chroma::from_json(&value["chroma"]);
     (mixer, link, AudioFollow::from_settings(&value["follow"]))
 }
 
@@ -151,6 +159,7 @@ mod tests {
     fn round_trip() {
         let mut mixer = crate::engine::Vmix::default();
         mixer.apply(json!({"source": 3, "name": "jib", "id": "cam-jib"}).as_object().unwrap()).unwrap();
+        mixer.apply(json!({"chroma": {"key": 2, "on": true, "hue": 230}}).as_object().unwrap()).unwrap();
         mixer.apply(json!({"store": true, "preset": 4}).as_object().unwrap()).unwrap();
         mixer.apply(json!({"trans": "wipe", "pattern": 201, "key": 2, "tie": true, "fill": 19}).as_object().unwrap()).unwrap();
         mixer.apply(json!({"video_follow": {"source": 40, "channel": 12, "delay_ms": 80}}).as_object().unwrap()).unwrap();
@@ -166,5 +175,6 @@ mod tests {
         assert_eq!((back.trans.pattern, back.keyers[1].tie, back.keyers[1].fill), (201, true, 19));
         assert_eq!(back.macros[1], mixer.macros[1]);
         assert_eq!(back.video_follow, mixer.video_follow);
+        assert_eq!(back.chroma, mixer.chroma);
     }
 }

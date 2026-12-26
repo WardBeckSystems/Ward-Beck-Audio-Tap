@@ -17,6 +17,9 @@
 //!                            AUTO-FOLLOW, CUT / AUTO, WIDE (follow.rs, follow_thread.rs; XTM.WBSps.ca#225, #226).
 //!                            The FlowXer link settings sit under the X731's bottom screw.
 //!
+//!   X743 CHROMA KEYER        KEY 1-4, hue, range, softness, spill, garbage matte, PICK, on the outside keyer, a
+//!                            CasparCG server (chroma.rs, chroma_thread.rs; XTM.WBSps.ca#271)
+//!
 //! API:
 //! ```text
 //! GET  /api/vmix         the whole state (`status`).
@@ -38,9 +41,14 @@
 //! VIDEO FOLLOW (audio follows the picture, XTM.WBSps.ca#270; video_follow.rs): the table is under "video_follow" in
 //! GET, and POST /api/vmix {"video_follow": {…}} sets it (`Table::apply`). Off until {"enabled": true}.
 //!
-//! Files: video_follow.rs (that table, no I/O), video_follow_thread.rs (it sets the faders), engine.rs (the keys, no I/O), flowxer.rs (the HTTP client), store.rs (vmix.json), plugin.rs (the host),
+//! CHROMA KEYER (XTM.WBSps.ca#271): under "chroma" in GET, and POST /api/vmix {"chroma": {…}} sets it
+//! (`Chroma::apply`). Off until {"chroma": {"link": {"enabled": true}}}.
+//!
+//! Files: chroma.rs (that keyer's settings and lines, no I/O), chroma_thread.rs (its link and read back), video_follow.rs (that table, no I/O), video_follow_thread.rs (it sets the faders), engine.rs (the keys, no I/O), flowxer.rs (the HTTP client), store.rs (vmix.json), plugin.rs (the host),
 //! follow.rs (the AUDIO FOLLOW, no I/O), follow_thread.rs (its detectors, its actions, the STATEBASE).
 
+mod chroma;
+mod chroma_thread;
 mod engine;
 pub mod follow;
 pub mod follow_thread;
@@ -77,6 +85,8 @@ struct State {
     keys_on_the_way: u32,
     /// the AUTO now running, for the VIDEO FOLLOW
     auto_fade: Option<AutoFade>,
+    /// what the outside chroma keyer last said
+    chroma: chroma_thread::Readback,
 }
 
 /// An AUTO transition as the VIDEO FOLLOW hears it: its end, its length and the picture it ends in.
@@ -91,7 +101,7 @@ fn lock() -> MutexGuard<'static, State> {
     static STATE: OnceLock<Mutex<State>> = OnceLock::new();
     STATE.get_or_init(|| {
         let (mixer, link, follow) = store::load();
-        Mutex::new(State { mixer, link, online: false, error: String::new(), recorded_at: None, follow, keys_sent: 0, keys_on_the_way: 0, auto_fade: None })
+        Mutex::new(State { mixer, link, online: false, error: String::new(), recorded_at: None, follow, keys_sent: 0, keys_on_the_way: 0, auto_fade: None, chroma: Default::default() })
     })
     .lock()
     .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -130,7 +140,21 @@ fn reply(state: &State) -> Value {
         "patterns": PATTERNS.iter().map(|(code, name)| json!([code, name])).collect::<Vec<_>>(),
         "follow": state.follow.json(),
         "video_follow": mixer.video_follow.json(),
+        "chroma": chroma_reply(state),
     })
+}
+
+/// The CHROMA KEYER for GET: its settings and what the outside keyer last said.
+fn chroma_reply(state: &State) -> Value {
+    let chroma = &state.mixer.chroma;
+    let mut reply = chroma.json();
+    reply["online"] = json!(chroma.enabled && state.chroma.online);
+    reply["error"] = json!(state.chroma.error);
+    reply["alignment_milliseconds"] = json!(state.chroma.alignment_milliseconds(chroma));
+    for index in 0..KEYERS {
+        reply["keyers"][index]["confirmed"] = json!(state.chroma.confirms(chroma, index));
+    }
+    reply
 }
 
 /// GET /api/vmix/tally: what is on air, short. Why: the PTZ (Pan-Tilt-Zoom) CAMERA SELECT lamps, the POOL MANAGER and TALLY read it.
@@ -225,7 +249,7 @@ fn post_from(keys: &Map<String, Value>, from_macro: bool) -> Result<Value, Strin
         let mut state = lock();
         let requests = state.mixer.apply(keys)?;
         // RECORD: every body that drives the mixer, with the time since the step before (the first at 0)
-        if state.mixer.recording > 0 && !from_macro && !requests.is_empty() {
+        if state.mixer.recording > 0 && !from_macro && (!requests.is_empty() || keys.contains_key("chroma")) {
             let now = Instant::now();
             let waited = state.recorded_at.map_or(0, |before| now.duration_since(before).as_millis() as u64);
             state.recorded_at = Some(now);
@@ -322,6 +346,7 @@ pub fn start() {
     publish(&lock().mixer);
     follow_thread::start();
     video_follow_thread::start();
+    start_chroma();
     wbs_plugin::spawn_named("vmix-readback", || loop {
         let (link, sent_before, settled_before) = {
             let state = lock();
@@ -361,6 +386,40 @@ pub fn start() {
         };
         std::thread::sleep(Duration::from_millis(if online { 250 } else { 1000 }));
     });
+}
+
+/// Polls the outside chroma keyer every 250 milliseconds (1 second while it is off or away) and publishes its lamps.
+/// Why: a key is lit only when the keyer itself says it holds the settings; the video delay goes to the tally store for
+/// the audio alignment (XTM.WBSps.ca#274).
+fn start_chroma() {
+    wbs_plugin::spawn_named("vmix-chroma", || {
+        let mut poller = chroma_thread::Poller::default();
+        loop {
+            let chroma = lock().mixer.chroma.clone();
+            let readback = poller.poll(&chroma);
+            let online = readback.online;
+            {
+                let mut state = lock();
+                if !readback.error.is_empty() && state.chroma.error != readback.error {
+                    wbs_log::warn("vmix", &format!("chroma keyer: {}", readback.error));
+                }
+                state.chroma = readback;
+                publish_chroma(&state);
+            }
+            std::thread::sleep(Duration::from_millis(if online { 250 } else { 1000 }));
+        }
+    });
+}
+
+/// The chroma lamps and the video delay as IS-07 values.
+fn publish_chroma(state: &State) {
+    let chroma = &state.mixer.chroma;
+    for (index, keyer) in chroma.keyers.iter().enumerate() {
+        let number = index + 1;
+        let lit = keyer.on && state.chroma.confirms(chroma, index);
+        wbs_tally::set(&format!("vmix/chroma/{number}/keying"), &format!("CHROMA KEYER · KEY {number} · KEYING"), "VISION MIXER", json!(lit), "tap");
+    }
+    wbs_tally::set("vmix/chroma/alignment_milliseconds", "CHROMA KEYER · VIDEO DELAY (MILLISECONDS)", "VISION MIXER", json!(state.chroma.alignment_milliseconds(chroma)), "tap");
 }
 
 /// The modules as devices (GET /api/plugins, BCP-008). Why: the device list shows the mixer and whether it answers.

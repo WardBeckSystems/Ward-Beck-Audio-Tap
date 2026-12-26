@@ -9,6 +9,7 @@
 //! keyersPerMe 4, dsks, auxes 6, mePresets, macros, scenes, stills 2, clips 2). The requests follow the FlowXer README
 //! (github.com/firesh0ot/FlowXer, its API (Application Programming Interface) table, read 2026-12-19); no FlowXer code is used.
 
+use crate::chroma::{self, Chroma};
 use crate::video_follow::{Table, TABLE_SOURCES};
 use serde_json::{json, Map, Value};
 
@@ -162,6 +163,8 @@ pub struct Preset {
     pub kind: Kind,
     pub rate: u32,
     pub keys: [bool; KEYERS],
+    /// the CHROMA KEYER's keyers (None: a preset stored before there was one)
+    pub chroma: Option<[chroma::Keyer; KEYERS]>,
 }
 
 /// One still or clip player (sources 25-28). Why: PLAY / STOP / LOOP / CUE.
@@ -233,6 +236,8 @@ pub struct Vmix {
     pub player: usize,
     /// the VIDEO FOLLOW's crosspoint table (video_follow.rs)
     pub video_follow: Table,
+    /// the CHROMA KEYER on the outside keyer (chroma.rs)
+    pub chroma: Chroma,
 }
 
 impl Default for Vmix {
@@ -267,12 +272,13 @@ impl Default for Vmix {
             players: Default::default(),
             player: 1,
             video_follow: Table::default(),
+            chroma: Chroma::default(),
         }
     }
 }
 
 /// Reads a 1-based index in 1 ..= maximum. Why: every numbered key of the body.
-fn numbered(value: &Value, what: &str, maximum: usize) -> Result<usize, String> {
+pub(crate) fn numbered(value: &Value, what: &str, maximum: usize) -> Result<usize, String> {
     match value.as_u64().or_else(|| value.as_f64().map(|float| float as u64)) {
         Some(number) if number >= 1 && number as usize <= maximum => Ok(number as usize),
         _ => Err(format!("{what}: 1 … {maximum}")),
@@ -286,7 +292,7 @@ fn source_number(value: &Value, what: &str) -> Result<usize, String> {
     }
 }
 /// Reads a switch (true / false / 1 / 0). Why: the keys send booleans; a script may send numbers.
-fn flag(value: &Value, what: &str) -> Result<bool, String> {
+pub(crate) fn flag(value: &Value, what: &str) -> Result<bool, String> {
     match value {
         Value::Bool(on) => Ok(*on),
         Value::Number(number) => Ok(number.as_f64().unwrap_or(0.0) != 0.0),
@@ -306,7 +312,7 @@ fn text(value: &Value, what: &str) -> Result<String, String> {
     value.as_str().map(|words| words.trim().to_string()).ok_or_else(|| format!("{what}: text"))
 }
 /// The value posted under a name (a null is as if not there). Why: every section of the body.
-fn given<'a>(posted: &'a Map<String, Value>, name: &str) -> Option<&'a Value> {
+pub(crate) fn given<'a>(posted: &'a Map<String, Value>, name: &str) -> Option<&'a Value> {
     posted.get(name).filter(|value| !value.is_null())
 }
 /// True when a momentary key is posted as pressed (anything that is not a switch is not a press). Why: CUT, AUTO and
@@ -427,6 +433,9 @@ impl Vmix {
         self.apply_settings(posted)?;
         if let Some(value) = given(posted, "video_follow") {
             self.video_follow.apply(value.as_object().ok_or("video_follow: an object")?)?;
+        }
+        if let Some(value) = given(posted, "chroma") {
+            self.chroma.apply(value.as_object().ok_or("chroma: an object")?)?;
         }
         Ok(requests)
     }
@@ -666,7 +675,7 @@ impl Vmix {
         let preset_number = numbered(value, "preset", PRESETS)?;
         self.last_preset = preset_number;
         if std::mem::take(&mut self.store) {
-            self.presets[preset_number - 1] = Some(Preset { program_source: self.program_source, preview_source: self.preview_source, kind: self.trans.kind, rate: self.trans.rate, keys: std::array::from_fn(|index| self.keyers[index].on) });
+            self.presets[preset_number - 1] = Some(Preset { program_source: self.program_source, preview_source: self.preview_source, kind: self.trans.kind, rate: self.trans.rate, keys: std::array::from_fn(|index| self.keyers[index].on), chroma: Some(self.chroma.keyers.clone()) });
             requests.push(Request::to_flowxer("POST", "/snapshots", json!({"panel_id": self.panel, "number": preset_number, "name": format!("ME PRESET {preset_number}"), "options": {"program": true, "audio": false}})));
         } else {
             if let Some(preset) = self.presets[preset_number - 1].clone() {
@@ -676,6 +685,9 @@ impl Vmix {
                 self.trans.rate = preset.rate;
                 for (keyer, on) in self.keyers.iter_mut().zip(preset.keys) {
                     keyer.on = on;
+                }
+                if let Some(stored) = &preset.chroma {
+                    self.chroma.recall(stored);
                 }
             }
             requests.push(Request::to_flowxer("POST", format!("/snapshots/{preset_number}/recall"), json!({"program": true, "audio": false})));
