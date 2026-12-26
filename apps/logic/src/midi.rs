@@ -34,7 +34,9 @@ fn lock() -> std::sync::MutexGuard<'static, Midi> {
 
 /// Tells if a port is one of our own ports. Why: LOGIC must not listen to what it sends.
 fn ours(name: &str) -> bool {
-    name.contains(CLIENT)
+    // bucket MIDI's clients are "WBS <hexadecimal identifier>" (MIDI.WBSps.ca): parameter numbers, not a surface
+    let bucket = name.strip_prefix("WBS ").or_else(|| name.strip_prefix("WBS2 ")).and_then(|rest| rest.split_once(':')).is_some_and(|(identifier, _)| !identifier.is_empty() && identifier.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    name.contains(CLIENT) || bucket
 }
 
 /// Gives the input ports and the output ports that there are now (not ours).

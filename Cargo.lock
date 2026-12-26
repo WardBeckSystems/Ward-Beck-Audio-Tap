@@ -4248,6 +4248,7 @@ dependencies = [
  "ureq",
  "wbs-a566",
  "wbs-aes67",
+ "wbs-aes70",
  "wbs-anc",
  "wbs-aoip",
  "wbs-bcp008",
@@ -4430,6 +4431,20 @@ dependencies = [
  "wbs-plugin",
  "wbs-plugin-build",
  "wbs-pyshim",
+ "wbs-sdp",
+]
+
+[[package]]
+name = "wbs-aes70"
+version = "26.12.22"
+dependencies = [
+ "mdns-sd",
+ "serde_json",
+ "wbs-common",
+ "wbs-log",
+ "wbs-net",
+ "wbs-plugin",
+ "wbs-plugin-build",
  "wbs-sdp",
 ]
 
@@ -5157,8 +5172,10 @@ dependencies = [
 name = "wbs-midi"
 version = "26.12.22"
 dependencies = [
+ "alsa",
  "midir",
  "serde_json",
+ "wbs-common",
  "wbs-log",
  "wbs-plugin",
  "wbs-plugin-build",
@@ -5859,6 +5876,7 @@ name = "wbs-x-control-protocols"
 version = "26.12.22"
 dependencies = [
  "serde_json",
+ "wbs-aes70",
  "wbs-ember",
  "wbs-is07",
  "wbs-is12",

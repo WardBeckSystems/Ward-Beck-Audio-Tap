@@ -48,7 +48,7 @@ fn plug_every_video_plugin() -> Vec<(&'static str, Vec<&'static str>)> {
 }
 
 /// The protocols, in the order of the report's columns.
-const PROTOCOLS: [&str; 7] = ["IS-12", "IS-07", "Ember+", "ST2138", "RPC", "OSC", "SNMP"];
+const PROTOCOLS: [&str; 8] = ["IS-12", "IS-07", "Ember+", "ST2138", "RPC", "OSC", "SNMP", "AES70"];
 
 /// What one protocol carries of one plugin: the parameters found and each problem with a path.
 ///
@@ -149,6 +149,7 @@ fn every_video_plugin_publishes_every_control_on_every_protocol() {
     let st2138_devices = wbs_st2138::tap::devices();
     // RPC (Remote Procedure Call): the method list (system.listMethods and the face's browser).
     let rpc_methods = wbs_rpc::methods::list();
+    let aes70 = wbs_aes70::tree::Tree::new(wbs_plugin::params::served().into_iter().map(|entry| entry.param));
     // SNMP: the transmitted tree; column 8 of wbsIs12ObjectTable is each object's registry path.
     let snmp_texts: BTreeSet<String> = wbs_snmp::current_tree()
         .values()
@@ -222,6 +223,11 @@ fn every_video_plugin_publishes_every_control_on_every_protocol() {
             // OSC (Open Sound Control): its address /path answers this parameter alone.
             let matched = wbs_osc::tree::matching(&wbs_osc::tree::address(parameter));
             check("OSC", matched.len() == 1 && &matched[0].param.path == path, "no OSC address");
+
+            // AES70: an object of its own, in the block of its module.
+            let number = aes70.numbers.get(path);
+            let held = number.is_some_and(|number| aes70.modules.get(parameter.module).is_some_and(|block| block.1.contains(number)));
+            check("AES70", held, "no AES70 object");
 
             // SNMP: its path in the IS-12 object table.
             check("SNMP", snmp_texts.contains(path), "no SNMP row");

@@ -148,7 +148,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     /// The control ports of the Tap and the service each module asks for (the issue's list, and SNMP).
-    const CONTROL: [(&str, &str, &str); 10] = [
+    const CONTROL: [(&str, &str, &str); 11] = [
         ("ember", "tcp", "9000"),
         ("rtsp-aes67", "tcp", "9010"),
         ("rtsp-discovery", "tcp", "9011"),
@@ -158,6 +158,7 @@ mod tests {
         ("st2138", "tcp", "9015"),
         ("rpc", "tcp", "9016"),
         ("osc", "udp", "9017"),
+        ("aes70", "tcp", "9018"),
         ("snmp", "udp", "161"),
     ];
 
