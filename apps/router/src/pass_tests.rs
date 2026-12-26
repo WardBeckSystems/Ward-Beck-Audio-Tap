@@ -1,0 +1,212 @@
+// Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+//! The tests of the audio loop of the router: a stalled input, a width change and a restart (Ward-Beck-Audio-Tap#129).
+//!
+//! Why a separate file: each test drives `Worker::pass` with its own route table and its own time, one pass for each
+//! millisecond of audio. Thus nothing waits and nothing depends on the load of the computer, and each sample of the
+//! output is checked. stall_tests.rs runs the real thread in real time.
+//!
+//! The destinations are insert returns that no other test routes: the worker thread of stall_tests.rs, in the same
+//! program, writes a return only when the route table of the Tap routes it.
+
+use crate::worker::Worker;
+use crate::{Output, Router, DESTINATIONS, INSERT_CHANNELS, OUTPUTS, SAMPLE_RATE};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use wbs_mxl::{engine, media_now, write_planar_at, MxlFlow};
+use wbs_rackio::{lock, RING_S};
+
+/// The samples of one pass: 1 millisecond at 48 kHz.
+const STEP: u64 = SAMPLE_RATE as u64 / 1000;
+
+/// Makes the flow `flow_id` as a writer makes it: a new flow takes the place of one with the same id.
+/// The test sets its head itself, so the head is not locked to the clock.
+fn source(flow_id: &str, channel_count: usize) -> Arc<MxlFlow> {
+    let mxl_engine = engine();
+    let flow = Arc::new(MxlFlow::new(&mxl_engine.shm_base_dir(), &mxl_engine.domain_id(), flow_id, flow_id, SAMPLE_RATE, channel_count, SAMPLE_RATE as usize * RING_S, 256, "generator"));
+    flow.set_clock_locked(false);
+    flow.birth();
+    wbs_mxl::register_flow(flow.clone());
+    flow
+}
+
+/// One worker with one routed destination, and the time of the test.
+struct Rig {
+    worker: Worker,
+    table: &'static Mutex<Router>,
+    destination: usize,
+    revision: u64,
+    /// The sample index of the media clock at the last pass.
+    time: u64,
+    start: u64,
+    started: Instant,
+    /// The first sample of the output that is not checked yet.
+    checked: u64,
+}
+
+impl Rig {
+    /// Makes the worker for insert return `insert_channel` with the `inputs` routed to it.
+    fn new(insert_channel: usize, inputs: &[&str]) -> Rig {
+        assert!(std::path::Path::new(&engine().shm_base_dir()).starts_with(std::env::temp_dir()), "never the rings of a running Tap");
+        let table: &'static Mutex<Router> = Box::leak(Box::new(Mutex::new(Router { outputs: vec![Output::default(); DESTINATIONS] })));
+        let time = media_now(SAMPLE_RATE);
+        let mut rig = Rig { worker: Worker::new(table, wbs_rackio::dropouts::counter("router-test")), table, destination: OUTPUTS + insert_channel, revision: 0, time, start: time, started: Instant::now(), checked: time };
+        assert!(insert_channel <= INSERT_CHANNELS);
+        rig.route(inputs);
+        rig
+    }
+
+    /// Routes `inputs` to the destination, as a POST does.
+    fn route(&mut self, inputs: &[&str]) {
+        lock(self.table).outputs[self.destination - 1].inputs = inputs.iter().map(|flow_id| flow_id.to_string()).collect();
+        self.revision += 1;
+    }
+
+    /// Runs `milliseconds` passes. Before each pass each of the `writing` flows writes its level on all its channels up
+    /// to the time of the pass.
+    fn run(&mut self, milliseconds: u64, writing: &[(&Arc<MxlFlow>, f64)]) {
+        for _ in 0..milliseconds {
+            self.time += STEP;
+            for (flow, level) in writing {
+                write_planar_at(flow, self.time - STEP, &vec![vec![*level; STEP as usize]; flow.channel_count]);
+            }
+            let now = self.started + Duration::from_micros((self.time - self.start) * 1_000_000 / u64::from(SAMPLE_RATE));
+            self.worker.pass(self.revision, self.time, now);
+            if let Some(output) = self.worker.output(self.destination) {
+                // The test writes faster than real time: the head of the output is where the worker puts it.
+                output.set_clock_locked(false);
+                output.birth();
+            }
+        }
+    }
+
+    /// Gives the output flow of the destination.
+    fn output(&self) -> Arc<MxlFlow> {
+        self.worker.output(self.destination).expect("the router made the output")
+    }
+
+    /// Gives the number of samples from the start to the head of the output.
+    fn head(&self) -> u64 {
+        let length = self.output().buffer_length as u64;
+        let behind = (self.time % length + length - self.output().write_head() as u64) % length;
+        self.time - behind - self.start
+    }
+
+    /// Gives channel `channel` of the output from `from` to the time of the last pass.
+    fn samples(&self, channel: usize, from: u64) -> Vec<f32> {
+        let output = self.output();
+        output.read_planar((from % output.buffer_length as u64) as usize, (self.time - from) as usize).swap_remove(channel)
+    }
+
+    /// Checks that the output has reached the time of the last pass, and that each sample since the last check, on each
+    /// channel, is one of the `allowed` levels of that channel. Gives the levels of channel 1 that it found.
+    fn check(&mut self, allowed: &[&[f32]]) -> Vec<f32> {
+        assert_eq!(self.head(), self.time - self.start, "the output is at the time of the last pass");
+        assert_eq!(self.output().channel_count, allowed.len(), "the width of the output");
+        let mut found: Vec<f32> = Vec::new();
+        for (channel, levels) in allowed.iter().enumerate() {
+            for (offset, sample) in self.samples(channel, self.checked).into_iter().enumerate() {
+                assert!(levels.contains(&sample), "channel {} at sample {} is {sample}, not one of {levels:?}", channel + 1, self.checked - self.start + offset as u64);
+                if channel == 0 && !found.contains(&sample) {
+                    found.push(sample);
+                }
+            }
+        }
+        self.checked = self.time;
+        found
+    }
+
+    /// Leaves what was written so far out of the next check.
+    fn skip(&mut self) {
+        self.checked = self.time;
+    }
+}
+
+/// A stalled input holds the output back for 60 milliseconds at the most, then gives silence. The other input goes on
+/// with no gap. When it writes again, after more than a ring length, its old audio is not heard.
+#[test]
+fn a_stalled_input() {
+    let (steady, stopping) = (source("wbs-test-pass-steady", 1), source("wbs-test-pass-stopping", 1));
+    let mut rig = Rig::new(101, &["wbs-test-pass-steady", "wbs-test-pass-stopping"]);
+    rig.run(10, &[(&steady, 0.25), (&stopping, 0.5)]);
+    rig.skip(); // the start
+    rig.run(1000, &[(&steady, 0.25), (&stopping, 0.5)]);
+    rig.check(&[&[0.75]]);
+
+    let stopped_at = rig.time - rig.start;
+    rig.run(50, &[(&steady, 0.25)]);
+    assert_eq!(rig.head(), stopped_at, "not yet stalled: the output waits for it");
+    rig.run(20, &[(&steady, 0.25)]);
+    assert_eq!(rig.check(&[&[0.25]]), [0.25], "stalled: the output caught up, with no gap and without it");
+    // Two ring lengths.
+    for _ in 0..20 {
+        rig.run(1000, &[(&steady, 0.25)]);
+        rig.check(&[&[0.25]]);
+    }
+
+    rig.run(100, &[(&steady, 0.25), (&stopping, 0.125)]);
+    assert_eq!(rig.check(&[&[0.25, 0.375]]), [0.25, 0.375], "it is heard again, and nothing that its ring held");
+}
+
+/// An output is as wide as its widest input. A route of a wider input, and a writer that makes its flow again with
+/// another width, both change the width of the output, with no new route for the second.
+#[test]
+fn a_width_change() {
+    let (narrow, wide) = (source("wbs-test-pass-narrow", 1), source("wbs-test-pass-wide", 2));
+    let mut rig = Rig::new(102, &["wbs-test-pass-narrow"]);
+    rig.run(10, &[(&narrow, 0.25), (&wide, 0.5)]);
+    rig.skip();
+    rig.run(100, &[(&narrow, 0.25), (&wide, 0.5)]);
+    rig.check(&[&[0.25]]);
+
+    rig.route(&["wbs-test-pass-narrow", "wbs-test-pass-wide"]);
+    rig.run(10, &[(&narrow, 0.25), (&wide, 0.5)]);
+    rig.skip(); // the new output flow starts
+    rig.run(100, &[(&narrow, 0.25), (&wide, 0.5)]);
+    rig.check(&[&[0.75], &[0.5]]);
+    {
+        let locked = lock(rig.table);
+        let status = &locked.outputs[rig.destination - 1];
+        assert_eq!((status.channels, status.dbfs.len()), (2, 2), "the status has the new width");
+    }
+
+    for (channel_count, level) in [(4, 0.125), (1, 0.0625)] {
+        let wide = source("wbs-test-pass-wide", channel_count);
+        // The router asks for the new flow each second.
+        rig.run(1100, &[(&narrow, 0.25), (&wide, level)]);
+        rig.skip();
+        rig.run(100, &[(&narrow, 0.25), (&wide, level)]);
+        let level = level as f32;
+        let both = [0.25 + level];
+        let alone = [level];
+        let mut expected: Vec<&[f32]> = vec![&both];
+        expected.resize(channel_count, &alone);
+        rig.check(&expected);
+    }
+}
+
+/// A writer that stops and starts again, with a new flow under the same id, is heard again with no new route. A router
+/// that starts again goes on from the live edge and does not play what its inputs held.
+#[test]
+fn a_restart() {
+    let writer = source("wbs-test-pass-restart", 1);
+    let mut rig = Rig::new(103, &["wbs-test-pass-restart"]);
+    rig.run(10, &[(&writer, 0.5)]);
+    rig.skip();
+    rig.run(100, &[(&writer, 0.5)]);
+    rig.check(&[&[0.5]]);
+
+    // The writer is gone: the output goes on with silence.
+    rig.run(100, &[]);
+    assert_eq!(rig.check(&[&[0.5, 0.0]]), [0.0]);
+    let writer = source("wbs-test-pass-restart", 1);
+    rig.run(1100, &[(&writer, 0.125)]);
+    assert_eq!(rig.check(&[&[0.0, 0.125]]), [0.0, 0.125], "the new flow is heard");
+
+    // The router starts again, 100 milliseconds after its last pass.
+    rig.worker = Worker::new(rig.table, wbs_rackio::dropouts::counter("router-test"));
+    rig.time += 100 * STEP;
+    rig.run(1, &[(&writer, 0.125)]);
+    rig.skip();
+    rig.run(100, &[(&writer, 0.125)]);
+    assert_eq!(rig.check(&[&[0.0, 0.125]]).last(), Some(&0.125));
+}

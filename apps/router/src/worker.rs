@@ -3,20 +3,25 @@
 //!
 //! Why a separate file: the audio loop is one job, apart from the route table and its store. `start` in lib.rs
 //! starts `worker` on its own thread. The sum itself is `mix_block` (mix.rs).
+//! One pass of the loop is `Worker::pass`, with the time given by the caller: pass_tests.rs drives it
+//! (Ward-Beck-Audio-Tap#129).
 
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use wbs_mxl::{engine, MxlFlow};
 use wbs_rackio::pace::{loud64, Pace, MIXER_REST};
+use wbs_rackio::dropouts::Counts;
 use wbs_rackio::{lock, peaks_f64, Reader, MAX_BLOCK, MAX_CHANNELS, RING_S};
 
-use crate::{is_return, label_of, mix_into, output_flow_id, router, Output, DESTINATIONS, SAMPLE_RATE, REVISION, TICK_MILLISECONDS};
+use crate::{is_return, label_of, mix_into, output_flow_id, router, Output, Router, DESTINATIONS, SAMPLE_RATE, REVISION, TICK_MILLISECONDS};
 
 /// An input whose head stands still this long is stalled: it no longer clocks its outputs, and it gives silence. Why: as
 /// the mixers (wbs_rackio::lead), longer than the 40 millisecond chunks of a browser (Ward-Beck-Audio-Tap#116).
 const STALL: Duration = Duration::from_millis(60);
+/// The time between two tries to open a flow, and between two questions if a stalled input was made again.
+const TRY_AGAIN: Duration = Duration::from_secs(1);
 /// The most frames that an output catches up without a jump: one block, and what waited while an input was found to be
 /// stalled. Why: a jump would leave a gap in the other inputs.
 const CATCH_UP: u64 = MAX_BLOCK as u64 + SAMPLE_RATE as u64 * STALL.as_millis() as u64 / 1000;
@@ -63,11 +68,30 @@ struct Open {
     moved: Option<Instant>,
     /// The first sample that may be heard. Why: what is in the ring before an input came back is old audio.
     fresh_from: u64,
+    /// When the engine was last asked if the writer made this flow again.
+    asked: Instant,
 }
 
 impl Open {
-    fn new(reader: Reader) -> Open {
-        Open { reader, position: None, head: 0, moved: None, fresh_from: u64::MAX }
+    fn new(reader: Reader, now: Instant) -> Open {
+        Open { reader, position: None, head: 0, moved: None, fresh_from: u64::MAX, asked: now }
+    }
+
+    /// Tells if the writer of flow `flow_id` made it again, so that this reader holds a ring that nobody writes. It
+    /// asks only for a flow of this process whose head stands still, at most one time each `TRY_AGAIN`.
+    ///
+    /// Why: a writer that starts again, also with a new width, makes a new flow under the same id. The router kept
+    /// the old one and gave silence until the input was routed again (Ward-Beck-Audio-Tap#129). A flow of another
+    /// writer needs no question: it gives no head once its shape changes.
+    fn made_again(&mut self, flow_id: &str, now: Instant) -> bool {
+        if self.moved.is_some() || now.duration_since(self.asked) < TRY_AGAIN {
+            return false;
+        }
+        self.asked = now;
+        match &self.reader {
+            Reader::Own(held) => engine().flow(flow_id).is_some_and(|current| !Arc::ptr_eq(held, &current)),
+            Reader::Ext(_) => false,
+        }
     }
 
     /// Notes the ring position of the head at this pass. An input is live once its head moves, until it stands still
@@ -112,42 +136,68 @@ fn ensure_output(destination: usize, channel_count: usize, label: impl FnOnce() 
     flow
 }
 
-/// Runs the router on its own thread: each 1 millisecond it opens the routed inputs, sums them into each destination and
-/// writes the levels into the state. It does not return.
+/// What the worker keeps from one pass to the next.
 ///
-/// Why: the user, 2026-12-06: "it shall map as close to 0 latency ... the in to the out". The loop writes at the
-/// sample index of the inputs, so a route change sounds from the next pass.
-pub(crate) fn worker() {
-    // Real-time first: a 1 millisecond loop must not wait behind the load (Ward-Beck-Audio-Tap#34).
-    let _ = wbs_rackio::rt::promote(wbs_rackio::rt::PRIO);
-    let mut revision = 0u64;
-    let mut outputs: Vec<Output> = Vec::new();
-    let mut readers: HashMap<String, Open> = HashMap::new();
-    // The flows that could not be opened, with why, from the last try (at most one try each second for each flow).
-    let mut missing: HashMap<String, (Instant, String)> = HashMap::new();
-    let mut flows: Vec<Flowing> = (0..DESTINATIONS)
-        .map(|_| Flowing { flow: None, next: 0, held: Vec::new(), blocks: Vec::new(), mixed: Vec::new(), error: String::new() })
-        .collect();
-    let mut gone: Vec<String> = Vec::new();
-    let dropouts = wbs_rackio::dropouts::counter("router");
-    // The pace: each 1 millisecond while sound goes through, each 20 milliseconds once every output was silent for 4 s (Tap #38). Why:
-    // with nothing routed the router wrote silence 1,000 times a second. A route change wakes it at once.
-    let mut pace = Pace::new(Instant::now(), Duration::from_millis(TICK_MILLISECONDS), MIXER_REST);
-    let mut heard = false;
-    loop {
-        // A pass is due each TICK_MILLISECONDS; one 20 milliseconds late has lost its margin (docs/ELASTIC-DSP.md step 1).
-        dropouts.tick(Duration::from_millis(20));
-        let now_revision = REVISION.load(Ordering::Acquire);
-        if now_revision != revision {
-            revision = now_revision;
-            pace.wake(Instant::now());
-            outputs = lock(router()).outputs.clone();
+/// Why: one pass of the loop is one call (`pass`), so a test drives it with its own route table and its own time
+/// (Ward-Beck-Audio-Tap#129).
+pub(crate) struct Worker {
+    /// The route table that the passes read, and write the status into.
+    table: &'static Mutex<Router>,
+    /// The revision of the copy of the routes in `outputs` (0: not copied yet).
+    revision: u64,
+    outputs: Vec<Output>,
+    readers: HashMap<String, Open>,
+    /// The flows that could not be opened, with why, from the last try (at most one try each `TRY_AGAIN`).
+    missing: HashMap<String, (Instant, String)>,
+    flows: Vec<Flowing>,
+    /// The inputs that gave no head at this pass.
+    gone: Vec<String>,
+    dropouts: &'static Counts,
+}
+
+impl Worker {
+    /// Makes a worker that has not looked at the routes of `table` yet. `dropouts` takes the counts of its passes.
+    pub(crate) fn new(table: &'static Mutex<Router>, dropouts: &'static Counts) -> Worker {
+        Worker {
+            table,
+            revision: 0,
+            outputs: Vec::new(),
+            readers: HashMap::new(),
+            missing: HashMap::new(),
+            flows: (0..DESTINATIONS)
+                .map(|_| Flowing { flow: None, next: 0, held: Vec::new(), blocks: Vec::new(), mixed: Vec::new(), error: String::new() })
+                .collect(),
+            gone: Vec::new(),
+            dropouts,
+        }
+    }
+
+    /// Gives the output flow of destination `destination` (from 1), when the worker writes it.
+    #[cfg(test)]
+    pub(crate) fn output(&self, destination: usize) -> Option<Arc<MxlFlow>> {
+        self.flows[destination - 1].flow.clone()
+    }
+
+    /// Does one pass: it opens the routed inputs, sums them into each destination and writes the levels into the
+    /// route table. `now_revision` is the revision of the table, `now_absolute` the sample index of the media clock and
+    /// `now` the same instant for the waits. Gives true when sound went through.
+    ///
+    /// Why: the user, 2026-12-06: "it shall map as close to 0 latency ... the in to the out". The pass writes at the
+    /// sample index of the inputs, so a route change sounds from the next pass.
+    pub(crate) fn pass(&mut self, now_revision: u64, now_absolute: u64, now: Instant) -> bool {
+        let Worker { table, revision, outputs, readers, missing, flows, gone, dropouts } = self;
+        let mut heard = false;
+        if now_revision != *revision {
+            *revision = now_revision;
+            *outputs = lock(table).outputs.clone();
             readers.retain(|flow_id, _| outputs.iter().any(|output| output.inputs.contains(flow_id)));
         }
-        // Open each routed flow that is not open yet (at most one try each second for each flow).
-        for output in &outputs {
+        // An input that its writer made again is opened again in this same pass.
+        readers.retain(|flow_id, open| !open.made_again(flow_id, now));
+        // Open each routed flow that is not open yet (at most one try each `TRY_AGAIN` for each flow).
+        for output in outputs.iter() {
             for flow_id in &output.inputs {
-                if readers.contains_key(flow_id) || missing.get(flow_id).is_some_and(|(since, _)| since.elapsed() < Duration::from_secs(1)) {
+                if readers.contains_key(flow_id) || missing.get(flow_id).is_some_and(|(since, _)| now.duration_since(*since) < TRY_AGAIN) {
                     continue;
                 }
                 let why = match Reader::open(flow_id) {
@@ -155,18 +205,17 @@ pub(crate) fn worker() {
                     Some(reader) if !(1..=MAX_CHANNELS).contains(&reader.channels()) => format!("{flow_id}: {} channels", reader.channels()),
                     Some(reader) => {
                         missing.remove(flow_id);
-                        readers.insert(flow_id.clone(), Open::new(reader));
+                        readers.insert(flow_id.clone(), Open::new(reader, now));
                         continue;
                     }
                     None => format!("{flow_id} not found"),
                 };
-                missing.insert(flow_id.clone(), (Instant::now(), why));
+                missing.insert(flow_id.clone(), (now, why));
             }
         }
-        let now_absolute = ((wbs_common::current_tai_ns() as u128 * SAMPLE_RATE as u128) / 1_000_000_000u128) as u64;
         for (flow_id, open) in readers.iter_mut() {
             match open.reader.head() {
-                Some(position) => open.look(position, now_absolute, Instant::now()),
+                Some(position) => open.look(position, now_absolute, now),
                 None => gone.push(flow_id.clone()),
             }
         }
@@ -238,7 +287,7 @@ pub(crate) fn worker() {
             flowing.next = end;
         }
         {
-            let mut locked = lock(router());
+            let mut locked = lock(table);
             for (index, output) in locked.outputs.iter_mut().enumerate() {
                 let flowing = &flows[index];
                 output.channels = flowing.flow.as_ref().map_or(0, |flow| flow.channel_count);
@@ -251,7 +300,29 @@ pub(crate) fn worker() {
                 }
             }
         }
-        let wait = pace.after(std::mem::take(&mut heard), Instant::now());
+        heard
+    }
+}
+
+/// Runs the router on its own thread: each 1 millisecond it does one pass (`Worker::pass`). It does not return.
+pub(crate) fn worker() {
+    // Real-time first: a 1 millisecond loop must not wait behind the load (Ward-Beck-Audio-Tap#34).
+    let _ = wbs_rackio::rt::promote(wbs_rackio::rt::PRIO);
+    let dropouts = wbs_rackio::dropouts::counter("router");
+    let mut state = Worker::new(router(), dropouts);
+    // The pace: each 1 millisecond while sound goes through, each 20 milliseconds once every output was silent for 4 s (Tap #38). Why:
+    // with nothing routed the router wrote silence 1,000 times a second. A route change wakes it at once.
+    let mut pace = Pace::new(Instant::now(), Duration::from_millis(TICK_MILLISECONDS), MIXER_REST);
+    loop {
+        // A pass is due each TICK_MILLISECONDS; one 20 milliseconds late has lost its margin (docs/ELASTIC-DSP.md step 1).
+        dropouts.tick(Duration::from_millis(20));
+        let now_revision = REVISION.load(Ordering::Acquire);
+        if now_revision != state.revision {
+            pace.wake(Instant::now());
+        }
+        let now_absolute = ((wbs_common::current_tai_ns() as u128 * SAMPLE_RATE as u128) / 1_000_000_000u128) as u64;
+        let heard = state.pass(now_revision, now_absolute, Instant::now());
+        let wait = pace.after(heard, Instant::now());
         if wait > Duration::from_millis(TICK_MILLISECONDS) {
             dropouts.rest(); // a rest pass is no late pass
         }

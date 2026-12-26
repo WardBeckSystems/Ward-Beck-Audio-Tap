@@ -53,7 +53,8 @@ fn head_on_clock(flow: &MxlFlow) -> u64 {
 fn a_stopped_input_leaves_the_others_unbroken_and_returns_without_old_audio() {
     assert!(std::path::Path::new(&engine().shm_base_dir()).starts_with(std::env::temp_dir()), "never the rings of a running Tap");
     let (steady_flow, stopping_flow) = (source("wbs-test-stall-steady"), source("wbs-test-stall-stopping"));
-    let destination = OUTPUTS;
+    // Not OUT 12: the test of the devices (plugin.rs) wants that output with nothing routed.
+    let destination = OUTPUTS - 1;
     lock(router()).outputs[destination - 1].inputs = vec!["wbs-test-stall-steady".into(), "wbs-test-stall-stopping".into()];
     REVISION.fetch_add(1, Ordering::AcqRel);
 

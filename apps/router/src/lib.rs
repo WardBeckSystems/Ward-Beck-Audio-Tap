@@ -52,6 +52,8 @@
 //! - mix.rs: the sum of one block (`mix_block`), which tests/golden.rs checks against tests/golden/.
 //! - store.rs: router.json.
 //! - loop_tests.rs: the refusal of a loop through a module.
+//! - pass_tests.rs: one pass of the audio loop at a given time: a stalled input, a width change, a restart.
+//! - stall_tests.rs: the worker thread in real time, with an input that stops.
 //! - plugin.rs: the host plugin, /api/router and the signal-path step.
 //!
 //! Golden files: re-write them after a meant change of the sound with
@@ -68,6 +70,8 @@ mod worker;
 mod stall_tests;
 #[cfg(test)]
 mod loop_tests;
+#[cfg(test)]
+mod pass_tests;
 
 use store::{restore, save};
 use worker::worker;
