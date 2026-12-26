@@ -26,7 +26,10 @@ pub enum Domain {
     Console,
     Summing,
     Placement,
-    Processing,
+    /// Equalisers, filters, noise reduction and the cancellers.
+    Filters,
+    /// Compressors, limiters, expanders, gates and levelers.
+    Dynamics,
     Mixers,
     Effects,
     Monitoring,
@@ -93,7 +96,8 @@ impl Domain {
             Console => "CONSOLE",
             Summing => "SUMMING",
             Placement => "PLACEMENT",
-            Processing => "PROCESSING",
+            Filters => "FILTERS",
+            Dynamics => "DYNAMICS",
             Mixers => "MIXERS",
             Effects => "EFFECTS",
             Monitoring => "MONITORING",
@@ -133,7 +137,8 @@ impl Domain {
             Console => (8, Half, "#e8432e"),
             Summing => (6, Quarter, "#f08a24"),
             Placement => (5, Diamond, "#9a6ad8"),
-            Processing => (6, Bar, "#4a8fe0"),
+            Filters => (6, Bar, "#4a8fe0"),
+            Dynamics => (7, Wedge, "#c2456b"),
             Mixers => (8, Bar, "#f3b13a"),
             Effects => (7, Dot, "#c04fb8"),
             Monitoring => (3, Half, "#3fb6c8"),
@@ -243,9 +248,9 @@ pub fn app_of(flow: &str) -> Option<&'static App> {
 mod tests {
     use super::*;
 
-    const ALL: [Domain; 28] = {
+    const ALL: [Domain; 29] = {
         use Domain::*;
-        [Inputs, Outputs, Console, Summing, Placement, Processing, Mixers, Effects, Monitoring, Intercom, Turrets, Panels, Timing, Clocks, Synchronization, Captioning, LabTestBench, Recording, Playout, Moip, Mxl, Nmos, Control, Tones, Analyzers, Logic, Scte, Remote]
+        [Inputs, Outputs, Console, Summing, Placement, Filters, Dynamics, Mixers, Effects, Monitoring, Intercom, Turrets, Panels, Timing, Clocks, Synchronization, Captioning, LabTestBench, Recording, Playout, Moip, Mxl, Nmos, Control, Tones, Analyzers, Logic, Scte, Remote]
     };
 
     #[test]

@@ -83,7 +83,7 @@ pub fn plug() {
     wbs_plugin::register(&RacksPlugin);
     crate::params::declare_models();
     wbs_plugin::path::provide(hop);
-    wbs_plugin::shape::declare(&APP);
+    APPS_OF_THE_RACKS.iter().for_each(wbs_plugin::shape::declare);
     wbs_plugin::shape::declare(&CROSSOVER);
     // The racks' modules receive again when the MXL (Media eXchange Layer) engine is up.
     wbs_plugin::spawn_named("racks-start", || {
@@ -93,36 +93,70 @@ pub fn plug() {
 }
 
 /// The racks, as they declare themselves (plugin/src/shape.rs): each module's output `wbs-rack-<model>-<n>`, and the
-/// M418 Crossover's ways `wbs-xov-<n>-<way>`.
+/// M418 Crossover's ways `wbs-xov-<n>-<way>`. One application, "RACKS", declared once for each domain its modules are in.
+/// The longest prefix wins (shape::app_of), so FILTERS takes every module that no other line names.
 ///
-/// Why: each application that makes MXL flows declares its name, model and domain (the SDP contract). The racks hold
-/// many models; the FILTERS rack's first, the M404, names them.
-static APP: wbs_plugin::shape::App = wbs_plugin::shape::App {
-    name: "RACKS",
-    model: "M404",
-    domain: wbs_plugin::shape::Domain::Processing,
-    flows: &["wbs-rack-"],
+/// Why: each application that makes MXL flows declares its name, model and domain (the SDP contract). The bucket the
+/// XTM (Ward-Beck XTM console) shows a module in is its domain (user, 2026-12-25: "split into Filters and Dynamics. The
+/// noise reduction should fall under filters"; the GANGED DELAY: "i mean timing rack").
+static APPS_OF_THE_RACKS: [wbs_plugin::shape::App; 6] = {
+    use wbs_plugin::shape::{App, Domain};
+    [
+        // equalisers, filters, the echo and feedback cancellers, the shuffler; the M466S Noise Reduction, whose id begins as the
+        // M466 compressor's does
+        App { name: "RACKS", model: "M404", domain: Domain::Filters, flows: &["wbs-rack-", "wbs-rack-m466s"] },
+        // compressors, limiters, de-essers, gates, levelers, expanders, trim
+        App { name: "RACKS", model: "M466", domain: Domain::Dynamics, flows: &["wbs-rack-m406", "wbs-rack-m466", "wbs-rack-m467", "wbs-rack-m425"] },
+        // the REVERB racks and the LONG DELAY
+        App {
+            name: "RACKS",
+            model: "M465S",
+            domain: Domain::Effects,
+            flows: &["wbs-rack-m423", "wbs-rack-dly-1k", "wbs-rack-rbx30", "wbs-rack-remt", "wbs-rack-m465", "wbs-rack-m426", "wbs-rack-m427", "wbs-rack-m428", "wbs-rack-rma-404", "wbs-rack-sonic"],
+        },
+        // the GANGED DELAY's eight engines, M423.201 … M423.208
+        App {
+            name: "RACKS",
+            model: "M423G",
+            domain: Domain::Timing,
+            flows: &["wbs-rack-m423-201", "wbs-rack-m423-202", "wbs-rack-m423-203", "wbs-rack-m423-204", "wbs-rack-m423-205", "wbs-rack-m423-206", "wbs-rack-m423-207", "wbs-rack-m423-208"],
+        },
+        // the loudspeakers' graphic equaliser and ambient compensator
+        App { name: "RACKS", model: "M417", domain: Domain::Monitoring, flows: &["wbs-rack-m402g", "wbs-rack-m417"] },
+        App { name: "RACKS", model: "CM-14", domain: Domain::Analyzers, flows: &["wbs-rack-cm-1"] },
+    ]
 };
 static CROSSOVER: wbs_plugin::shape::App = wbs_plugin::shape::App {
     name: "CROSSOVER",
     model: "M418",
-    domain: wbs_plugin::shape::Domain::Processing,
+    domain: wbs_plugin::shape::Domain::Monitoring,
     flows: &["wbs-xov-"],
 };
 
 #[cfg(test)]
 mod shape_tests {
-    /// A module's output and a crossover way are the racks'.
+    use wbs_plugin::shape::Domain;
+
+    /// Each module's output is the racks', in the domain of its bucket; a crossover way is the crossover's.
     #[test]
     fn the_racks_declare_themselves() {
-        wbs_plugin::shape::declare(&super::APP);
+        super::APPS_OF_THE_RACKS.iter().for_each(wbs_plugin::shape::declare);
         wbs_plugin::shape::declare(&super::CROSSOVER);
         let of = |flow: &str| wbs_plugin::shape::app_of(flow).map(|app| (app.name, app.domain));
-        assert_eq!(of(&crate::out_flow_id("M462P.1")), Some(("RACKS", wbs_plugin::shape::Domain::Processing)));
-        // the McCurdy filters (EQ155A, EQ155D, EQ150, three-band) are rack modules too: Processing, declared by the racks
-        for model in ["M462N", "M462D.2", "M462S", "M462T.4"] {
-            assert_eq!(of(&crate::out_flow_id(model)), Some(("RACKS", wbs_plugin::shape::Domain::Processing)), "{model}");
+        let cases: [(Domain, &[&str]); 6] = [
+            // the McCurdy filters and the noise reduction with them
+            (Domain::Filters, &["M404", "M462P.1", "M462N", "M462D.2", "M462S", "M462T.4", "M402B", "M466S", "M466S.3", "M401F", "AEC-1.2", "CTC-1", "M468S"]),
+            (Domain::Dynamics, &["M466", "M466.2", "M466C", "M466L.11", "M466D", "M406B", "M406K", "M406L", "M467", "M467E", "M466R", "M425"]),
+            (Domain::Effects, &["M423", "M423.2", "DLY-1K", "RBX30", "REMT", "M465M", "M465E", "M426", "M427", "M428", "RMA-404", "SONIC"]),
+            (Domain::Timing, &["M423.201", "M423.208"]),
+            (Domain::Monitoring, &["M402G", "M417"]),
+            (Domain::Analyzers, &["CM-14", "CM-15"]),
+        ];
+        for (domain, models) in cases {
+            for model in models {
+                assert_eq!(of(&crate::out_flow_id(model)), Some(("RACKS", domain)), "{model}");
+            }
         }
-        assert_eq!(of(&crate::worker::way_flow_id("M418.2", 3)), Some(("CROSSOVER", wbs_plugin::shape::Domain::Processing)));
+        assert_eq!(of(&crate::worker::way_flow_id("M418.2", 3)), Some(("CROSSOVER", Domain::Monitoring)));
     }
 }

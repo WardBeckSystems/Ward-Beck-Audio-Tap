@@ -44,12 +44,14 @@ p160	MIXERS	p160	-
 premix	MIXERS	radiomix,premix	-
 matrix	MIXERS	matrix	-
 router	MIXERS	m460	-
-filters	PROCESSING	filters,compressor,echo,level,trim,shuffler	-
+filters	FILTERS	filters,echo,shuffler	-
+filters	DYNAMICS	compressor,level,trim	-
 filters	EFFECTS	reverb,longdelay	-
 cld	EFFECTS	cld	-
 sprockets	RECORDING	sprockets	ntp
 statebase	RECORDING	statebase	-
 diagnostics	RECORDING	logging	-
+filters	TIMING	gangdelay	-
 ltc	TIMING	ltc	-
 timer	TIMING	timer	aoip,discovery
 clocks	TIMING	clocks,timeframe	aoip,discovery,ltc

@@ -43,7 +43,8 @@ tap_module_name() {
 tap_modules_json() {
   local name canonical out="" everything=no
   set -f  # the names are words, never file patterns
-  for name in ${1//,/ }; do
+  # PROCESSING, a bucket before 2026-12-25, is the two buckets it became
+  for name in $(printf '%s' "${1//,/ }" | sed 's/\bprocessing\b/FILTERS DYNAMICS/Ig'); do
     canonical=$(tap_module_name "$name") || { set +f; echo "✘ --modules $name: no module and no bucket. Buckets: $(tap_module_buckets | paste -sd' ' -)" >&2; return 2; }
     [ "$canonical" != all ] || everything=yes
     case ",$out," in *",\"$canonical\","*) ;; *) out="$out${out:+,}\"$canonical\"" ;; esac

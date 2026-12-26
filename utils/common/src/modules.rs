@@ -90,7 +90,17 @@ pub fn choose(names: &[String]) -> Choice {
     if asked.is_empty() || asked.iter().any(|name| name.eq_ignore_ascii_case("all")) {
         return Choice::default();
     }
-    let matches = |row: &Row, name: &str| row.bucket.eq_ignore_ascii_case(name) || (row.process != "-" && row.process.eq_ignore_ascii_case(name));
+    // A name written as the table writes a bucket is that bucket alone: the bucket FILTERS and the process "filters" share
+    // a word, and the process has rows in DYNAMICS, EFFECTS and TIMING too. PROCESSING, saved before 2026-12-25, is the two
+    // buckets it became.
+    let matches = |row: &Row, name: &str| {
+        if table().iter().any(|other| other.bucket == name) {
+            return row.bucket == name;
+        }
+        row.bucket.eq_ignore_ascii_case(name)
+            || (name.eq_ignore_ascii_case("PROCESSING") && matches!(row.bucket, "FILTERS" | "DYNAMICS"))
+            || (row.process != "-" && row.process.eq_ignore_ascii_case(name))
+    };
     let unknown = asked.iter().filter(|name| !table().iter().any(|row| matches(row, name))).cloned().collect();
     let picked: Vec<&Row> = table().iter().filter(|row| asked.iter().any(|name| matches(row, name))).collect();
     // The processes of the picked rows, then what they need, until nothing is added.
@@ -185,6 +195,16 @@ pub fn current() -> &'static Choice {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A choice saved as PROCESSING is FILTERS and DYNAMICS.
+    #[test]
+    fn processing_is_filters_and_dynamics() {
+        let (old, new) = (choose(&["PROCESSING".into()]), choose(&["FILTERS".into(), "DYNAMICS".into()]));
+        assert!(old.unknown.is_empty() && old.runs("filters"));
+        assert_eq!((old.processes, &old.hidden_views), (new.processes, &new.hidden_views));
+        // the bucket is not the process of the same word, which shows every rack it runs
+        assert!(old.hidden_views.contains(&"reverb".to_string()) && !choose(&["filters".into()]).hidden_views.contains(&"reverb".to_string()));
+    }
 
     /// Chooses from names given as text. Why: shorter tests.
     fn pick(names: &str) -> Choice {

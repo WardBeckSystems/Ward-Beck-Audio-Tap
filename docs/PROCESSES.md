@@ -102,7 +102,7 @@ Why a file beside `Cargo.toml`: a module goes in or out in one place, and the ho
 | patchbay, router, hardware, headphones | The patchbay and meters, the ROUTER, the sound cards, the headphone monitor |
 | aoip, ntp, nmos, cbc, pipeline, discovery, listen, setup | SAP/PTP listener, NTP, the NMOS registry client, the CBC test set client, the pipeline inspector, DISCOVERY, LISTEN, the setup / profile |
 | watermark, bpm | NIELSEN watermark, BPM (they read flows from the rings) |
-| filters, premix, cld | PROCESSING + EFFECTS: the insert racks, PREMIX, CLD |
+| filters, premix, cld | FILTERS + DYNAMICS + EFFECTS: the insert racks, PREMIX, CLD |
 | p160, faders, a566 | AUTOFADER (P160), the fader strips, the A566 automixer |
 | stage, venues, paging | PLACEMENT |
 | coms, microcom | INTERCOM: the COMS matrix, the MICROCOM III |
