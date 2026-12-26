@@ -191,7 +191,7 @@ pub fn start() {
     });
 }
 
-/// Gives the five units as devices. Why: GET /api/plugins, NMOS (Networked Media Open Specifications) and BCP-008 list each and whether its function answers.
+/// Gives the seven units as devices. Why: GET /api/plugins, NMOS (Networked Media Open Specifications) and BCP-008 list each and whether its function answers.
 pub fn devices() -> Vec<wbs_plugin::Device> {
     let reply_value = lock().reply();
     let mut devices = Vec::new();
@@ -226,5 +226,17 @@ pub fn devices() -> Vec<wbs_plugin::Device> {
         extra: serde_json::json!({"rate": reply_value.frame_rate_converter.unit.rate, "mode": reply_value.frame_rate_converter.unit.mode, "restart": reply_value.frame_rate_converter.restart, "fault": reply_value.frame_rate_converter.fault}),
         ..Default::default()
     });
+    let scaler = scaler::status();
+    for (position, unit) in scaler["units"].as_array().into_iter().flatten().enumerate() {
+        devices.push(wbs_plugin::Device {
+            id: format!("sc{}", position + 1),
+            label: format!("X728 SCALER {}", position + 1),
+            kind: "scaler".into(),
+            on: unit["running"] == true,
+            endpoints: vec![format!("/api/conditioning/scaler#sc{}", position + 1)],
+            extra: serde_json::json!({"ratio": unit["ratio"], "raster": unit["raster"], "fault": unit["fault"]}),
+            ..Default::default()
+        });
+    }
     devices
 }
