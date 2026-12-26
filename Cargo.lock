@@ -4399,6 +4399,7 @@ dependencies = [
  "libc",
  "serde_json",
  "signal-hook",
+ "tiny_http",
  "tungstenite",
  "ureq",
  "wbs-a566",
@@ -5371,7 +5372,6 @@ dependencies = [
  "wbs-plugin",
  "wbs-plugin-build",
  "wbs-rackio",
- "wbs-tally",
 ]
 
 [[package]]
