@@ -209,3 +209,6 @@
 [submodule "modules/MOS.WBSps.ca"]
 	path = modules/MOS.WBSps.ca
 	url = https://github.com/WardBeckSystems/M10540-MOS.WBSps.ca.git
+[submodule "modules/AES70.WBSps.ca"]
+	path = modules/AES70.WBSps.ca
+	url = https://github.com/WardBeckSystems/M9018-AES70.WBSps.ca.git

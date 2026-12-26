@@ -513,6 +513,28 @@ if command -v pactl >/dev/null 2>&1; then
   esac
 fi
 
+# 4c2. The AES70 controller (ward-beck-aes70, on libaes70.NET; modules/AES70.WBSps.ca). A download carries it built in
+#      aes70/; a source install builds it when the .NET SDK (Software Development Kit) is here. A failure never stops
+#      the Tap's install: the Tap's own AES70 device needs none of this.
+AES70_FOLDER="$HOME/.local/share/ward-beck/aes70"
+AES70_SOURCE="$ROOT/modules/AES70.WBSps.ca"
+AES70_READY=no
+if command -v dotnet >/dev/null 2>&1; then
+  if [ -f "$HERE/aes70/ward-beck-aes70.dll" ]; then
+    mkdir -p "$AES70_FOLDER" && cp "$HERE/aes70/"* "$AES70_FOLDER/" && AES70_READY=yes
+  elif [ -f "$AES70_SOURCE/controller/AES70-Controller.csproj" ]; then
+    { [ -f "$AES70_SOURCE/libaes70.NET/libaes70.csproj" ] || git -C "$AES70_SOURCE" submodule update --init libaes70.NET; } \
+      && dotnet publish "$AES70_SOURCE/controller" -c Release -o "$AES70_FOLDER" >/dev/null && AES70_READY=yes
+  fi
+fi
+if [ "$AES70_READY" = yes ]; then
+  printf '#!/bin/sh\nexec dotnet "%s/ward-beck-aes70.dll" "$@"\n' "$AES70_FOLDER" > "$BINARY_FOLDER/ward-beck-aes70"
+  chmod 755 "$BINARY_FOLDER/ward-beck-aes70"
+  echo "✔ AES70 controller installed: ward-beck-aes70 HOST PORT list"
+else
+  echo "• AES70 controller not installed (it needs the .NET SDK or runtime); the Tap's AES70 device works without it"
+fi
+
 # 4d. The text screen's launcher: a WARD-BECK TAP icon in the application menu and the dock (it opens `ward-beck-audio-tap --tui` in a terminal)
 APPLICATION_FOLDER="$HOME/.local/share/applications"
 ICON_FOLDER="$HOME/.local/share/icons/hicolor/scalable/apps"
