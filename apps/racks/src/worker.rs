@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use wbs_mxl::{engine, MxlFlow};
-use wbs_rackio::{lock, peaks, IdleWait, Reader, MAX_BLOCK, MAX_CHANNELS, RING_S};
+use wbs_rackio::{lock, peaks_at_rate, IdleWait, Reader, MAX_BLOCK, MAX_CHANNELS, RING_S};
 
 /// Points module `id` at the flow `source` (empty: no flow). The module's thread stops and, with a source, starts again.
 ///
@@ -200,7 +200,7 @@ fn worker(id: &str, module: &Shared, stop: &AtomicBool) {
             fit_ways(id, &mut way_flows, ways, reader_now);
             {
                 let mut locked = lock(module);
-                peaks(&channels, &mut locked.in_peak);
+                peaks_at_rate(&channels, &mut locked.in_peak, rate);
                 if locked.insert.on {
                     let inputs: Vec<&[f32]> = channels.iter().map(|channel| channel.as_slice()).collect();
                     locked.insert.dsp.split(rate, &inputs, &mut way_buffers);
@@ -234,15 +234,15 @@ fn worker(id: &str, module: &Shared, stop: &AtomicBool) {
                 keyed.iter_mut().for_each(|channel| channel.iter_mut().for_each(|sample| *sample *= gain));
             }
             if key.is_some() || key_source.is_empty() { locked.error.clear(); }
-            peaks(&channels, &mut locked.in_peak);
+            peaks_at_rate(&channels, &mut locked.in_peak, rate);
             let heard_in = loud(&channels) || loud(&keyed);
-            if !keyed.is_empty() { peaks(&keyed, &mut locked.key_peak); }
+            if !keyed.is_empty() { peaks_at_rate(&keyed, &mut locked.key_peak, rate); }
             if locked.insert.on {
                 let mut slices: Vec<&mut [f32]> = channels.iter_mut().map(|channel| channel.as_mut_slice()).collect();
                 let key_slices: Vec<&[f32]> = keyed.iter().map(|channel| channel.as_slice()).collect();
                 locked.insert.dsp.process_keyed(rate, &mut slices, &key_slices);
             }
-            peaks(&channels, &mut locked.out_peak);
+            peaks_at_rate(&channels, &mut locked.out_peak, rate);
             (locked.out.clone(), heard_in)
         };
         let heard = heard_in || loud(&channels);

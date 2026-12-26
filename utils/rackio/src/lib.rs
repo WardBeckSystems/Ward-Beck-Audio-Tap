@@ -157,15 +157,25 @@ impl IdleWait {
     }
 }
 
-/// Sets the held peak of each channel: the new peak, or the old peak that falls (approximately 20 decibels a second at the pass
-/// rate).
+/// The sample rate that `peaks` and `peaks_f64` count time at, in hertz. Why: the house rate; most modules take no other.
+pub const HOUSE_RATE: u32 = 48_000;
+
+/// Sets the held peak of each channel from a block at `HOUSE_RATE`: the new peak, or the old peak that falls for the
+/// time of the block (`wbs_mxl::peak_fall`: 20 decibels in 1.7 seconds).
 ///
-/// Why: each module meter shows a held peak that falls slowly, the same in all modules.
+/// Why: each module meter shows a held peak that falls slowly, the same in all modules and at all block sizes.
 pub fn peaks(channels: &[Vec<f32>], held: &mut Vec<f32>) {
+    peaks_at_rate(channels, held, HOUSE_RATE);
+}
+
+/// Sets the held peaks like `peaks`, from a block at `sample_rate` hertz.
+///
+/// Why: a module that takes a source at any rate (a rack, the P160) must not fall faster or slower with it.
+pub fn peaks_at_rate(channels: &[Vec<f32>], held: &mut Vec<f32>, sample_rate: u32) {
     held.resize(channels.len(), 0.0);
     for (held_peak, channel) in held.iter_mut().zip(channels) {
         let peak = channel.iter().fold(0.0f32, |largest, sample| largest.max(sample.abs()));
-        *held_peak = peak.max(*held_peak * 0.97);
+        *held_peak = peak.max(*held_peak * wbs_mxl::peak_fall(channel.len(), sample_rate) as f32);
     }
 }
 
@@ -174,7 +184,7 @@ pub fn peaks_f64(channels: &[Vec<f64>], held: &mut Vec<f32>) {
     held.resize(channels.len(), 0.0);
     for (held_peak, channel) in held.iter_mut().zip(channels) {
         let peak = channel.iter().fold(0.0f64, |largest, sample| largest.max(sample.abs())) as f32;
-        *held_peak = peak.max(*held_peak * 0.97);
+        *held_peak = peak.max(*held_peak * wbs_mxl::peak_fall(channel.len(), HOUSE_RATE) as f32);
     }
 }
 
@@ -187,7 +197,33 @@ mod tests {
         let mut held = Vec::new();
         peaks(&[vec![0.5, -0.8], vec![0.1]], &mut held);
         assert_eq!(held, vec![0.8, 0.1]);
-        peaks(&[vec![0.0], vec![0.0]], &mut held);
+        peaks(&[vec![0.0; 256], vec![0.0; 256]], &mut held);
         assert!(held[0] < 0.8 && held[0] > 0.7);
+    }
+
+    /// Gives how far a full-scale held peak fell, in decibels, after `frame_total` silent frames in blocks of
+    /// `block_size` frames.
+    fn fallen_decibels(block_size: usize, frame_total: usize, sample_rate: u32) -> [f32; 2] {
+        let (mut single, mut double) = (vec![1.0f32], vec![1.0f32]);
+        for _block in 0..frame_total / block_size {
+            peaks_at_rate(&[vec![0.0; block_size]], &mut single, sample_rate);
+            peaks_f64(&[vec![0.0; block_size]], &mut double);
+        }
+        [-20.0 * single[0].log10(), -20.0 * double[0].log10()]
+    }
+
+    #[test]
+    fn the_fall_does_not_depend_on_the_block_size() {
+        // 3072 frames is a whole number of blocks of each size; 27 of them are 1.728 seconds at 48 kHz.
+        let frame_total = 3072 * 27;
+        let expected = 20.0 * (frame_total as f32 / 48_000.0) / 1.7;
+        for block_size in [48, 256, 1024] {
+            let [single, double] = fallen_decibels(block_size, frame_total, HOUSE_RATE);
+            assert!((single - expected).abs() < 0.5, "f32, blocks of {block_size}: {single} decibels, not {expected}");
+            assert!((double - expected).abs() < 0.5, "f64, blocks of {block_size}: {double} decibels, not {expected}");
+            // The same time at twice the rate is twice the frames, and the same fall.
+            let [fast, _] = fallen_decibels(block_size, frame_total * 2, 96_000);
+            assert!((fast - expected).abs() < 0.5, "96 kHz, blocks of {block_size}: {fast} decibels, not {expected}");
+        }
     }
 }

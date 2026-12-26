@@ -11,6 +11,20 @@ use super::*;
 /// Why: the 720 bins cover channels 1 and 2 only, so the snapshot reads a short window for the other channels.
 pub const SNAPSHOT_WINDOW: usize = 160;
 
+/// The fall-back of a peak meter: it falls `PEAK_FALL_DECIBELS` in `PEAK_FALL_SECONDS` (IEC (International
+/// Electrotechnical Commission) 60268-10, the type I peak programme meter).
+const PEAK_FALL_DECIBELS: f64 = 20.0;
+const PEAK_FALL_SECONDS: f64 = 1.7;
+
+/// Gives the factor that a held peak (linear) is multiplied by after `frame_count` frames at `sample_rate` hertz.
+///
+/// Why: a meter falls in time. A fixed factor for each block makes the fall depend on the block size
+/// (Ward-Beck-Audio-Tap#119). The engine's meters and the rack modules' meters use this one law.
+pub fn peak_fall(frame_count: usize, sample_rate: u32) -> f64 {
+    let seconds = frame_count as f64 / sample_rate.max(1) as f64;
+    10f64.powf(-PEAK_FALL_DECIBELS / 20.0 * seconds / PEAK_FALL_SECONDS)
+}
+
 /// The 720 minimum and maximum waveform bins of channels 1 and 2. Why: the eye (the polar visualizer) draws them.
 pub(crate) struct Bins {
     pub first_channel_minimum: Vec<f64>,
@@ -108,8 +122,9 @@ impl FlowViews {
 }
 
 impl Meter {
-    /// Integrates the peak and the RMS (Root Mean Square) of one block of channel `channel`.
-    fn take_levels(&mut self, channel: usize, samples: &[f32]) {
+    /// Integrates the peak and the RMS (Root Mean Square) of one block of channel `channel`. `fall` is the factor of
+    /// the held peak for the time since the last block (`peak_fall`).
+    fn take_levels(&mut self, channel: usize, samples: &[f32], fall: f64) {
         let mut peak = f64::NEG_INFINITY;
         let mut square_sum = 0.0f64;
         for &sample in samples {
@@ -118,8 +133,8 @@ impl Meter {
             square_sum += sample * sample;
         }
         let rms = (square_sum / samples.len() as f64).sqrt();
-        // Peak: instant attack, approximately 1.5 s fall. RMS: approximately 300 milliseconds ballistics.
-        self.peak[channel] = f64::max(peak, self.peak[channel] * 0.92);
+        // Peak: instant attack, the fall of `peak_fall`. RMS: approximately 300 milliseconds ballistics.
+        self.peak[channel] = f64::max(peak, self.peak[channel] * fall);
         self.rms[channel] += (rms - self.rms[channel]) * 0.35;
     }
 
@@ -186,6 +201,8 @@ impl MxlFlow {
         if available == 0 {
             return;
         }
+        // The skipped frames also count: the fall follows the time, not the number of frames that are read.
+        let fall = peak_fall(available, self.sample_rate);
         if available > maximum_frames {
             meter.head = (head + buffer_length - maximum_frames % buffer_length) % buffer_length;
             available = maximum_frames;
@@ -198,7 +215,7 @@ impl MxlFlow {
             if self.channel_count == 2 {
                 pair.push(samples.clone());
             }
-            meter.take_levels(channel, &samples);
+            meter.take_levels(channel, &samples, fall);
         }
         if let [left, right] = &pair[..] {
             meter.take_phase(left, right);
