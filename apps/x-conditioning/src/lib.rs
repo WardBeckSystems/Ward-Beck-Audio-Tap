@@ -12,13 +12,14 @@
 //! - POST /api/conditioning: types::CondPost. The reply is the new GET reply.
 //!
 //! Two threads: the sender (a POST wakes it; it sends the latest settings) and the poll (every 2 s: the corrector's
-//! channels and status, the converter's status; 300 milliseconds timeouts). Files: model.rs, types.rs, engine.rs, http.rs,
+//! channels and status, the converter's status; 300 milliseconds timeouts). Files: model.rs, types.rs, engine.rs, http.rs, crop.rs,
 //! plugin.rs. The settings are saved in conditioning.json beside the Tap log.
 
 #[cfg(test)]
 mod api_tests;
 #[cfg(test)]
 mod real_tests;
+pub mod crop;
 pub mod engine;
 pub mod http;
 pub mod model;
