@@ -2,7 +2,7 @@
 //! The rectangle a scaler cuts out of a picture: the largest one of an aspect ratio, or a free one (XTM.WBSps.ca#272).
 //!
 //! Why: the geometry is the same whichever outside scaler is chosen (shared with XTM.WBSps.ca#281), so it is settled and
-//! tested on its own. No scaler is driven yet: there is no parameter and no face for it.
+//! tested on its own. scaler.rs drives the scaler.
 //!
 //! Pixels are taken as square. Every edge lands on an even pixel and an even line: 4:2:2 chroma is shared by a pair of
 //! pixels, and an interlaced picture keeps its field order.

@@ -1,5 +1,5 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! CONDITIONING's plugin for the Tap host: the route /api/conditioning, the units as devices, every control a parameter.
+//! CONDITIONING's plugin for the Tap host: the routes /api/conditioning and /api/conditioning/scaler, the units as devices, every control a parameter.
 
 use crate::model::{CC_CONTROLS, CC_UNITS, CLIPS, FRAME_RATE_CONVERTER_DELAY, FRAME_SYNC_CONTROLS, FRAME_SYNC_UNITS, MODES, RATES, REFERENCES, SIMDS};
 use wbs_plugin::params::Param;
@@ -18,14 +18,20 @@ impl Plugin for ConditioningPlugin {
     }
     fn start(&self) {
         crate::start();
+        crate::scaler::start();
     }
     fn get(&self, path: &str, _query: &str) -> Option<RouteResult> {
+        if path == "/api/conditioning/scaler" {
+            return Some(Ok(json_reply(&crate::scaler::status())));
+        }
         (path == "/api/conditioning").then(|| Ok(json_reply(&crate::status())))
     }
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
-        (path == "/api/conditioning").then(|| {
-            serde_json::from_str::<serde_json::Value>(body).map_err(|error| error.to_string()).and_then(|body_value| crate::post(&body_value)).map(|body_value| json_reply(&body_value))
-        })
+        let read = || serde_json::from_str::<serde_json::Value>(body).map_err(|error| error.to_string());
+        if path == "/api/conditioning/scaler" {
+            return Some(read().and_then(|body_value| crate::scaler::post(&body_value)).map(|body_value| json_reply(&body_value)));
+        }
+        (path == "/api/conditioning").then(|| read().and_then(|body_value| crate::post(&body_value)).map(|body_value| json_reply(&body_value)))
     }
 }
 
@@ -79,7 +85,29 @@ pub fn params() -> Vec<Param> {
     parameters.push(Param::boolean(MODULE, format!("{MODULE}/cc_restart"), "COLOUR CORRECTOR · RESTART NEEDED").read(API, "/cc_restart"));
     parameters.push(Param::action(MODULE, format!("{MODULE}/apply"), "APPLY · RESTART WHAT WAITS").write(API, r#"{"apply": true}"#).on_air());
     parameters.push(Param::options(MODULE, format!("{MODULE}/simd"), "COLOUR CORRECT · SIMD", SIMDS).read(API, "/links/simd").write(API, r#"{"links": {"simd": $v}}"#));
+    scaler_parameters(&mut parameters);
     parameters
+}
+
+/// SCALER 1-2 as parameters: `conditioning/sc1/ratio`, `conditioning/sc2/recall_3`.
+fn scaler_parameters(parameters: &mut Vec<Param>) {
+    use crate::scaler::{PRESETS, RASTERS, RATIOS, UNITS};
+    const MODULE: &str = "conditioning";
+    const API: &str = "/api/conditioning/scaler";
+    for index in 0..UNITS {
+        let unit = format!("sc{}", index + 1);
+        let label = format!("SCALER {}", index + 1);
+        parameters.push(Param::boolean(MODULE, format!("{MODULE}/{unit}/engaged"), format!("{label} · ENGAGE")).read(API, format!("/units/{index}/engaged")).write(API, set(&unit, "engaged")).on_air());
+        for (key, name, options) in [("ratio", "RATIO", RATIOS), ("raster", "RASTER", RASTERS)] {
+            parameters.push(Param::options(MODULE, format!("{MODULE}/{unit}/{key}"), format!("{label} · {name}"), options).read(API, format!("/units/{index}/{key}")).write(API, set(&unit, key)).on_air());
+        }
+        for (key, name) in [("left", "X"), ("top", "Y"), ("width", "WIDTH"), ("height", "HEIGHT")] {
+            parameters.push(Param::number(MODULE, format!("{MODULE}/{unit}/{key}"), format!("{label} · {name}"), 0.0, 8192.0, "", 2.0).read(API, format!("/units/{index}/{key}")).write(API, set(&unit, key)).on_air());
+        }
+        for preset in 1..=PRESETS {
+            parameters.push(Param::action(MODULE, format!("{MODULE}/{unit}/recall_{preset}"), format!("{label} · RECALL {preset}")).write(API, format!(r#"{{"unit": "{unit}", "recall": {preset}}}"#)).on_air());
+        }
+    }
 }
 
 #[cfg(test)]
@@ -90,9 +118,11 @@ mod tests {
     #[test]
     fn every_parameter_reads_and_writes() {
         let state = serde_json::to_value(crate::engine::Engine::new(Default::default()).reply()).unwrap();
+        let scaler = crate::scaler::status();
         for parameter in params() {
+            let scaled = parameter.path.starts_with("conditioning/sc1/") || parameter.path.starts_with("conditioning/sc2/");
             if let Some((_, pointer)) = &parameter.get {
-                assert!(state.pointer(pointer).is_some(), "{} reads nothing at {pointer}", parameter.path);
+                assert!(if scaled { &scaler } else { &state }.pointer(pointer).is_some(), "{} reads nothing at {pointer}", parameter.path);
             }
             let sample = match &parameter.kind {
                 wbs_plugin::params::Kind::Number { min, .. } => serde_json::json!(min),
@@ -104,15 +134,16 @@ mod tests {
                 continue;
             }
             let (_, body) = parameter.body(&sample).unwrap();
-            crate::types::parse(&body).unwrap_or_else(|error| panic!("{}: {error}", parameter.path));
+            let read = if scaled { crate::scaler::parse(&body).map(drop) } else { crate::types::parse(&body).map(drop) };
+            read.unwrap_or_else(|error| panic!("{}: {error}", parameter.path));
         }
     }
 
-    /// The plugin answers /api/conditioning only.
+    /// The plugin answers its two routes only.
     #[test]
     fn routes() {
         assert!(ConditioningPlugin.get("/api/conditioning", "").is_some());
         assert!(ConditioningPlugin.get(&format!("{}x", "/api/conditioning"), "").is_none());
-        assert_eq!(ConditioningPlugin.endpoints().iter().map(|endpoint| endpoint.path.as_str()).collect::<Vec<_>>(), ["/api/conditioning"]);
+        assert_eq!(ConditioningPlugin.endpoints().iter().map(|endpoint| endpoint.path.as_str()).collect::<Vec<_>>(), ["/api/conditioning/scaler", "/api/conditioning"]);
     }
 }

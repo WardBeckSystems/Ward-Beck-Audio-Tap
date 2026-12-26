@@ -12,6 +12,8 @@ build = "build.rs"
 name = "wbs_x_conditioning"
 
 [dependencies]
+wbs-common.workspace = true
+wbs-sys.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true

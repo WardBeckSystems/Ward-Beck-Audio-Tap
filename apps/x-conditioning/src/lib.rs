@@ -5,7 +5,8 @@
 //! - the mxl-color-corrector (LeeO86, MIT): X725 FRAME SYNC 1-2 and X726 COLOUR CORRECT 1-2, each one of its channels;
 //! - the mxl-frame-rate-converter (LeeO86, MIT): X727 FRAME RATE.
 //!
-//! Control only: no picture comes through the Tap. The functions keep their own.
+//! Control only: no picture comes through the Tap. The functions keep their own. SCALER 1-2 (scaler.rs) is the Tap's
+//! own video function: a GStreamer child program that the Tap starts, at /api/conditioning/scaler.
 //!
 //! API (Application Programming Interface):
 //! - GET  /api/conditioning: types::CondState (the settings, what each function last said, the faults)
@@ -13,7 +14,7 @@
 //!
 //! Two threads: the sender (a POST wakes it; it sends the latest settings) and the poll (every 2 s: the corrector's
 //! channels and status, the converter's status; 300 milliseconds timeouts). Files: model.rs, types.rs, engine.rs, http.rs, conversion.rs,
-//! crop.rs, dynamic_range.rs, plugin.rs. The settings are saved in conditioning.json beside the Tap log.
+//! crop.rs, dynamic_range.rs, pipeline.rs, scaler.rs, plugin.rs. The settings are saved in conditioning.json beside the Tap log.
 
 #[cfg(test)]
 mod api_tests;
@@ -26,7 +27,9 @@ pub mod dynamic_range;
 pub mod engine;
 pub mod http;
 pub mod model;
+pub mod pipeline;
 mod plugin;
+pub mod scaler;
 pub mod types;
 pub use plugin::plug;
 
