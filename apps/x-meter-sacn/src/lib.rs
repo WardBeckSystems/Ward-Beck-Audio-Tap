@@ -7,7 +7,8 @@
 //! (XTM.WBSps.ca/Meter-sACN/web).
 //!
 //! What it does, 44 times a second while SACN is on:
-//! 1. lists the metered flows (levels.rs): the list in the settings, or every born audio flow of the home domain;
+//! 1. lists the metered flows (levels.rs): the list in the settings; with no list the default set (the console's buses
+//!    and the router's outputs), or with `every_flow` every born audio flow of the home domain;
 //! 2. reads the peak and RMS (Root Mean Square) of each channel over the last tick, from the MXL (Media eXchange Layer) rings, read-only;
 //! 3. moves one bar for each channel with the POD-22's movement (bar.rs: POD-22, VU or PPM (Peak Programme Meter) law);
 //! 4. writes each segment as a fixture in its colour (scale.rs: the face's own scale and colours, checked against the
@@ -20,10 +21,13 @@
 //! - GET  /api/meter-sacn  {settings…, running, sent, error, meters, map: {fixtures_per_bar, footprint, universes,
 //!   bars: [{flow, label, `ch`, universe, address, last_address}], unpatched}}
 //! - POST /api/meter-sacn  {enabled?, universe?, address?, mode?, scale?, law?, colours?, unlit?, level?, priority?,
-//!   `dest?`, interface?, meters?, max_universes?, name?}: checked whole, then saved. `interface` is the network
+//!   `dest?`, interface?, meters?, every_flow?, max_universes?, name?, readdress?}: checked whole, then saved.
+//!   `readdress: true` forgets the remembered bar places: the bars are laid out afresh, in the order of the meters. `interface` is the network
 //!   interface of the multicast packets, by name or IPv4 (Internet Protocol version 4) address ("" = the system
 //!   picks); GET lists what there is in `interfaces`.
 //! - GET  /api/meter-sacn/flows  {flows: [{flow, label, channels}]}: every born audio flow, to pick `meters` from.
+//!
+//! A universe that LIGHTING sends is never written (wbs-sacn claims); `error` says which bars wait for it.
 //!
 //! While SACN is on, the universes in use are announced every ten seconds (E1.31 universe discovery).
 
@@ -41,7 +45,7 @@ pub use scale::Scale;
 pub use settings::Settings;
 
 use serde_json::{json, Map, Value};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
@@ -75,6 +79,10 @@ fn status() -> MutexGuard<'static, Status> {
 }
 /// One more at each change of the settings: the thread builds its patch again.
 static REV: AtomicU64 = AtomicU64::new(1);
+/// Set by POST `readdress`: the thread forgets the bar places.
+static READDRESS: AtomicBool = AtomicBool::new(false);
+/// The name under which LIGHTING claims its universes.
+const LIGHTING_SOURCE: &str = "lighting";
 /// The packets sent.
 static SENT: AtomicU64 = AtomicU64::new(0);
 /// The packets a second over the last second.
@@ -116,12 +124,19 @@ pub fn flows() -> Value {
 
 /// Applies POST /api/meter-sacn, saves, and gives the new GET.
 pub fn post(fields: &Map<String, Value>) -> Result<Value, String> {
+    let readdress = match fields.get("readdress") {
+        None => false,
+        Some(value) => value.as_bool().ok_or("readdress: true or false")?,
+    };
     {
         let mut settings = lock();
         settings.apply(fields)?;
         if !cfg!(test) {
             settings::save(&settings);
         }
+    }
+    if readdress {
+        READDRESS.store(true, Ordering::Release);
     }
     REV.fetch_add(1, Ordering::AcqRel);
     Ok(get())
@@ -151,8 +166,19 @@ fn run() {
     // the slot of each bar, kept over restarts (patch.rs)
     let mut kept = settings::Places::load();
     let (mut rate_at, mut rate_from) = (Instant::now(), 0u64);
+    // where the other sources of the Tap say which universes they send
+    let claims = wbs_log::log_path().parent().map(std::path::Path::to_path_buf).unwrap_or_default();
+    let mut reserved = BTreeSet::new();
+    // what the patch could not do, shown in `error`
+    let mut notice = String::new();
     while !wbs_common::is_shutting_down() {
         let current = lock().clone();
+        if READDRESS.swap(false, Ordering::AcqRel) {
+            kept = settings::Places::default();
+            kept.save();
+            // the movement stays; only the addresses are new
+            scanned = Instant::now() - RESCAN;
+        }
         let refused = wbs_common::profile::refuse_transmit();
         if !current.enabled || refused.is_some() {
             if let Some(mut transmitter) = sender.take() {
@@ -220,17 +246,19 @@ fn run() {
         }
         transmitter.set_priority(current.priority);
         transmitter.set_name(&current.name);
-        // the patch: again after a change of the settings, and each RESCAN for flows that came or went
-        if latest_revision != revision || now.duration_since(scanned) >= RESCAN || rig.is_none() {
-            let meters = reader.meters(&current.meters);
+        // the patch: again after a change of the settings or of another source's universes, and each RESCAN for flows
+        // that came or went
+        let claimed = wbs_sacn::claimed(&claims, LIGHTING_SOURCE);
+        if latest_revision != revision || claimed != reserved || now.duration_since(scanned) >= RESCAN || rig.is_none() {
+            reserved = claimed;
+            let meters = reader.meters(&current.meters, current.every_flow);
             let before = kept.clone();
-            if kept.meters != current.meters {
-                kept = settings::Places { meters: current.meters.clone(), places: Vec::new() };
-            }
-            let new_patch = patch::patch_kept(&meters, current.scale, current.mode, current.universe, current.address, current.maximum_universes, &mut kept.places);
+            let mut new_patch = patch::patch_kept(&meters, current.scale, current.mode, current.universe, current.address, current.maximum_universes, &mut kept.places);
+            new_patch.withhold(&reserved);
             if kept != before {
                 kept.save();
             }
+            notice = notice_of(&new_patch, meters.is_empty() && current.meters.is_empty() && !current.every_flow);
             if rig.as_ref().map(|old_rig| old_rig.patch != new_patch).unwrap_or(true) {
                 for universe in previous_universes.iter().filter(|universe| !new_patch.universes.contains(universe)) {
                     let _ = transmitter.terminate(*universe);
@@ -239,7 +267,7 @@ fn run() {
                 let mut st = status();
                 st.map = new_patch.json();
                 st.meters = meters.len();
-                rig = Some(patch::Rig::new(new_patch));
+                rig = Some(patch::Rig::following(new_patch, rig.take()));
             }
             revision = latest_revision;
             scanned = now;
@@ -259,7 +287,7 @@ fn run() {
         };
         let get_levels = |flow: &str, channel: usize| levels_of_flows.get(flow).and_then(|channels| channels.get(channel).copied()).unwrap_or((f64::NEG_INFINITY, f64::NEG_INFINITY));
         let frames = active_rig.frame(&look, current.law, delta_seconds, &get_levels);
-        let mut error_text = String::new();
+        let mut error_text = notice.clone();
         for (universe, dmx) in &frames {
             if let Err(error) = transmitter.offer(*universe, dmx, now) {
                 error_text = format!("universe {universe}: {error}");
@@ -288,11 +316,23 @@ fn run() {
     }
 }
 
+/// Gives what the patch could not do, for `error`: withheld universes, or a default set with nothing born in it.
+fn notice_of(patched: &patch::Patch, default_set_is_empty: bool) -> String {
+    if let (Some(first), Some(last)) = (patched.withheld.first(), patched.withheld.last()) {
+        let range = if first == last { format!("universe {first}") } else { format!("universes {first} … {last}") };
+        return format!("{range}: LIGHTING sends there, so no meter does; move the meters' universe or lower the limit");
+    }
+    if default_set_is_empty {
+        return "no console bus or router output is born: pick meters, or send every flow".into();
+    }
+    String::new()
+}
+
 /// Gives the plugin's one device: the sACN source, with the flows it reads.
 pub fn devices() -> Vec<wbs_plugin::Device> {
     let current = lock().clone();
     let st = status();
-    let reads: Vec<String> = st.map["bars"].as_array().into_iter().flatten().filter_map(|bar| bar["flow"].as_str().map(String::from)).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+    let reads: Vec<String> = st.map["bars"].as_array().into_iter().flatten().filter_map(|bar| bar["flow"].as_str().map(String::from)).collect::<BTreeSet<_>>().into_iter().collect();
     vec![wbs_plugin::Device {
         id: "meter-sacn".into(),
         label: "METERS · sACN".into(),
@@ -333,6 +373,42 @@ mod tests {
         assert_eq!((answer["universe"].as_u64(), answer["mode"].as_str()), (Some(9), Some("DIMMER")));
         assert!(post(json!({"mode": "LASER"}).as_object().unwrap()).is_err());
         assert_eq!(get()["mode"], "DIMMER");
+    }
+
+    /// The notice names the withheld universes, or says that the default set is empty.
+    #[test]
+    fn notices() {
+        let mut patched = patch::patch(&[Meter { flow: "a".into(), label: "A".into(), channels: 8 }], Scale::Std, Mode::Rgb, 101, 1, 64);
+        assert_eq!(notice_of(&patched, false), "");
+        assert!(notice_of(&patched, true).contains("send every flow"));
+        patched.withhold(&BTreeSet::from([101, 102]));
+        assert!(notice_of(&patched, false).starts_with("universes 101 … 102: LIGHTING"));
+        assert_eq!(patched.bars.len(), 0);
+    }
+
+    /// A writer that stops: its bar is all black on the DMX within eight seconds (the stall, then the POD-22's fall).
+    #[test]
+    fn a_stopped_writer_goes_dark() {
+        let mut reader = levels::Reader::default();
+        let mut rig = patch::Rig::new(patch::patch(&[Meter { flow: "pgm".into(), label: "PGM".into(), channels: 1 }], Scale::Std, Mode::Rgb, 1, 1, 64));
+        let look = patch::Look { mode: Mode::Rgb, scale: Scale::Std, mxl: false, unlit: 0.0, level: 1.0 };
+        let start = Instant::now();
+        let mut frame_at = |tick: u32, marker: u64| {
+            let live = reader.writer_is_live("pgm", marker, start + TICK * tick);
+            let levels = if live { (-17.9, -17.9) } else { (f64::NEG_INFINITY, f64::NEG_INFINITY) };
+            rig.frame(&look, Law::Pod22, TICK.as_secs_f64(), &|_, _| levels)[0].1
+        };
+        let dark = |frame: &[u8; 512]| frame.iter().all(|byte| *byte == 0);
+        // one second of writing: the marker moves every tick
+        let mut frame = [0u8; 512];
+        for tick in 0..44 {
+            frame = frame_at(tick, u64::from(tick));
+        }
+        assert!(!dark(&frame), "lit while it writes");
+        let black_after = (44..44 * 10).find(|tick| dark(&frame_at(*tick, 43))).expect("black") - 43;
+        let seconds = f64::from(black_after) * TICK.as_secs_f64();
+        assert!((0.5..=8.0).contains(&seconds), "black after {seconds} s");
+        assert!(!dark(&frame_at(44 * 10, 44)), "it writes again");
     }
 
     /// The whole path on the wire: a stereo meter at 0 VU patched from universe 3, rendered and sent to a receiver

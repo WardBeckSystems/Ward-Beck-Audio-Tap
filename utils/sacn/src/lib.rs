@@ -11,6 +11,7 @@
 //!
 //! - packet.rs: the E1.31 data packet (root layer, framing layer, DMP (Device Management Protocol (E1.31 layer))
 //!   layer), built and read byte for byte.
+//! - claim.rs: which universes a source sends, so that another source of the Tap keeps off them.
 //! - cid.rs: the CID (the source's UUID (Universally Unique Identifier), 16 bytes), made once and kept by the caller.
 //! - sender.rs: one UDP (User Datagram Protocol) socket, the universe → 239.255.hi.lo:5568 multicast groups (or one
 //!   unicast address), the 44 hertz limit for each universe, the keep-alive of an unchanged universe, the sequence numbers and the three
@@ -19,10 +20,12 @@
 //! One dependency: `socket2`, to set the network interface of the multicast packets (the standard library cannot).
 
 mod cid;
+mod claim;
 mod packet;
 mod sender;
 
 pub use cid::Cid;
+pub use claim::{claimed, Claim, CLAIM_LIFETIME};
 pub use packet::{encode, encode_discovery, parse, DataPacket, Parsed, DISCOVERY_UNIVERSE, OPTION_FORCE_SYNCHRONISATION, OPTION_PREVIEW, OPTION_TERMINATED, UNIVERSES_PER_PAGE};
 pub use sender::{Destination, Sender, DISCOVERY_INTERVAL, KEEP_ALIVE, MINIMUM_INTERVAL};
 

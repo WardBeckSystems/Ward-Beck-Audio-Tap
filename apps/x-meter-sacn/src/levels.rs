@@ -64,6 +64,12 @@ pub struct Reader {
 }
 
 impl Reader {
+    /// Tells if the writer of `flow` lives, for the tests of the whole path.
+    #[cfg(test)]
+    pub(crate) fn writer_is_live(&mut self, flow: &str, marker: u64, now: Instant) -> bool {
+        self.live(flow, marker, now)
+    }
+
     /// Tells if the writer of `flow` lives: its marker changed less than `METER_STALL` ago. A flow seen for the first
     /// time does not yet: its ring can hold audio of any age.
     fn live(&mut self, flow: &str, marker: u64, now: Instant) -> bool {
@@ -74,24 +80,21 @@ impl Reader {
         entry.1.is_some_and(|changed| now.duration_since(changed) < METER_STALL)
     }
 
-    /// Gives the meters of `ids` (or, when `ids` is empty, of every born audio flow of the home domain, sorted by id):
-    /// their names and channel counts. A flow that is not born now (or not audio) is left out.
+    /// Gives the meters of `ids`; when `ids` is empty, of the default set ([`default_meters`]), or of every born audio
+    /// flow of the home domain (sorted by id) with `every_flow`: their names and channel counts. A flow that is not born
+    /// now (or not audio) is left out.
     ///
     /// Why the folder scan and not `external_flow`: asking for an unborn flow wants its ring (rings on want), and a
     /// lighting desk must not wake 300 flows. The scan only reads flow_def.json of flows that have a ring.
-    pub fn meters(&self, ids: &[String]) -> Vec<Meter> {
+    pub fn meters(&self, ids: &[String], every_flow: bool) -> Vec<Meter> {
         let home = wbs_mxl::engine();
         let born = born_audio_flows(std::path::Path::new(&home.shm_base_dir()), &home.domain_id());
-        let find = |id: &str| born.iter().find(|meter| meter.flow == id).cloned();
-        if ids.is_empty() {
-            return born;
-        }
-        ids.iter().filter_map(|id| find(id)).collect()
+        select(born, ids, every_flow)
     }
 
     /// Gives every born audio flow of the home domain, sorted by id. Why: the face picks the metered list from it.
     pub fn flows(&self) -> Vec<Meter> {
-        self.meters(&[])
+        self.meters(&[], true)
     }
 
     /// Gives (peak, RMS) in dBFS of each channel of `flow` over the last `seconds` seconds. Empty: no audio now.
@@ -113,6 +116,37 @@ impl Reader {
         let sample_count = ((external.sample_rate as f64 * seconds) as usize).clamp(64, external.buffer_length);
         of(&external.read_planar((write_head + external.buffer_length - sample_count) % external.buffer_length, sample_count))
     }
+}
+
+/// The console's buses in the default set, in their order.
+const DEFAULT_BUSES: [&str; 4] = ["wbs-flow-master-stereo", "wbs-faders-master", "wbs-faders-sub", "wbs-faders-aux"];
+/// What the id of a router output starts with; its number follows.
+const ROUTER_OUTPUT_PREFIX: &str = "wbs-router-out-";
+
+/// Gives the place of a flow in the default set, or None when it is not in it. Why the ids here and not from the
+/// router's or the faders' crate: a plugin does not depend on a plugin.
+fn default_place(flow: &str) -> Option<(usize, u32)> {
+    if let Some(place) = DEFAULT_BUSES.iter().position(|bus| *bus == flow) {
+        return Some((0, place as u32));
+    }
+    flow.strip_prefix(ROUTER_OUTPUT_PREFIX)?.parse().ok().map(|number| (1, number))
+}
+
+/// Gives the default set of `born`: the console's buses, then the router's outputs by number. Why: every born flow of a
+/// large system is many hundred bars, more than the universe limit holds (Ward-Beck-Audio-Tap#85).
+pub fn default_meters(born: Vec<Meter>) -> Vec<Meter> {
+    let mut chosen: Vec<((usize, u32), Meter)> = born.into_iter().filter_map(|meter| Some((default_place(&meter.flow)?, meter))).collect();
+    chosen.sort_by_key(|(place, _)| *place);
+    chosen.into_iter().map(|(_, meter)| meter).collect()
+}
+
+/// Gives what is metered of the `born` flows: the list `ids` in its order when there is one, else every flow with
+/// `every_flow`, else the default set.
+fn select(born: Vec<Meter>, ids: &[String], every_flow: bool) -> Vec<Meter> {
+    if !ids.is_empty() {
+        return ids.iter().filter_map(|id| born.iter().find(|meter| meter.flow == *id).cloned()).collect();
+    }
+    if every_flow { born } else { default_meters(born) }
 }
 
 /// Gives the born audio flows (a ring.header or a data file beside flow_def.json, media type audio, 1 … 64 channels)
@@ -162,7 +196,21 @@ mod tests {
     fn missing_flow() {
         let mut reader = Reader::default();
         assert!(reader.levels("wbs-no-such-flow", 0.02).is_empty());
-        assert!(reader.meters(&["wbs-no-such-flow".into()]).is_empty());
+        assert!(reader.meters(&["wbs-no-such-flow".into()], false).is_empty());
+    }
+
+    /// No list: the buses then the router outputs by number; `every_flow`: all; a list: the list, in its order.
+    #[test]
+    fn the_default_set_the_list_and_every_flow() {
+        let born: Vec<Meter> = ["wbs-faders-master", "wbs-flow-master-stereo", "wbs-rx1", "wbs-router-out-10", "wbs-router-out-2", "wbs-router-ins-ch-1"]
+            .iter()
+            .map(|id| Meter { flow: id.to_string(), label: id.to_string(), channels: 1 })
+            .collect();
+        let ids = |meters: Vec<Meter>| meters.into_iter().map(|meter| meter.flow).collect::<Vec<_>>();
+        assert_eq!(ids(select(born.clone(), &[], false)), ["wbs-flow-master-stereo", "wbs-faders-master", "wbs-router-out-2", "wbs-router-out-10"]);
+        assert_eq!(select(born.clone(), &[], true), born);
+        let list = ["wbs-rx1".to_string(), "wbs-away".into(), "wbs-faders-master".into()];
+        assert_eq!(ids(select(born, &list, true)), ["wbs-rx1", "wbs-faders-master"]);
     }
 
     /// A flow is live only while its marker changes: not at first sight, and not `METER_STALL` after the last change.

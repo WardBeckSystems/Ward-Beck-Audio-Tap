@@ -147,8 +147,20 @@ jobs:
       - name: Every test Tap moves every control port (host/tests/test-tap-ports.txt, Tap #69)
         if: ${{ !cancelled() }}
         run: bash host/tests/test-tap-ports.sh
+      # The POD-22 tables of the face at XTM_REF, beside the Tap: the meters' lamps are checked against them
+      # (apps/x-meter-sacn, test mirrors_the_face). Without them that test would skip, so here a skip fails.
+      - name: The face's POD-22 tables beside the Tap (XTM at XTM_REF)
+        if: ${{ !cancelled() }}
+        run: |
+          git init -q ../XTM.WBSps.ca
+          git -C ../XTM.WBSps.ca remote add origin https://github.com/WardBeckSystems/XTM.WBSps.ca.git
+          git -C ../XTM.WBSps.ca fetch -q --depth 1 origin "$(cat XTM_REF)"
+          git -C ../XTM.WBSps.ca checkout -q FETCH_HEAD
+          git -C ../XTM.WBSps.ca submodule update -q --init --depth 1 POD22.WBSps.ca
       - name: Tests
         if: ${{ !cancelled() }}
+        env:
+          REQUIRE_FACE_TABLES: '1'
         run: cargo test --workspace
       - name: Clippy
         if: ${{ !cancelled() }}

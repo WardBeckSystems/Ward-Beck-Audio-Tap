@@ -216,10 +216,7 @@ mod tests {
     /// The folder of the face's POD-22 tables, beside this Tap checkout (WBSps.ca/XTM.WBSps.ca/POD22.WBSps.ca/web).
     fn face_folder() -> Option<std::path::PathBuf> {
         let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        ["../../../XTM.WBSps.ca/POD22.WBSps.ca/web", "../../XTM_REF/POD22.WBSps.ca/web"]
-            .iter()
-            .map(|relative| base.join(relative))
-            .find(|folder| folder.join("pod22/scale.ts").is_file())
+        Some(base.join("../../../XTM.WBSps.ca/POD22.WBSps.ca/web")).filter(|folder| folder.join("pod22/scale.ts").is_file())
     }
 
     /// Gives the text of `export const NAME … = [ … ];` (or `new Set([ … ])`) in `src`.
@@ -249,6 +246,8 @@ mod tests {
     #[test]
     fn mirrors_the_face() {
         let Some(folder) = face_folder() else {
+            // CI (continuous integration) sets it: there a skip would let the face drift unnoticed
+            assert!(std::env::var_os("REQUIRE_FACE_TABLES").is_none(), "the face's POD-22 tables are not beside this checkout");
             eprintln!("POD22.WBSps.ca not beside this checkout: the mirror test is skipped");
             return;
         };

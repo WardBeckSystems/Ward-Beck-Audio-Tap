@@ -25,7 +25,13 @@ the buses, the module outputs). The plugin reads the same MXL rings, read-only: 
 flow. It meters:
 
 - the flows listed in the setting `meters` (in that order), or
-- when `meters` is empty (the default), **every born audio flow of the home domain** (new ones by flow id).
+- when `meters` is empty (the default), the **default set**: the console's buses (`wbs-flow-master-stereo`,
+  `wbs-faders-master`, `wbs-faders-sub`, `wbs-faders-aux`), then the router's outputs (`wbs-router-out-1` …) by number,
+  those of them that are born; or
+- with `meters` empty and `every_flow` true, **every born audio flow of the home domain** (by flow id). A large system
+  has many hundred bars, more than the universe limit holds: the bars past it are counted in `map.unpatched`.
+
+An earlier version lit every born flow when `meters` was empty. Set `every_flow` for that again.
 
 Each flow gives **one bar for each of its channels** (a stereo POD-22: two bars; a 5.1 flow: six).
 
@@ -62,14 +68,22 @@ fixtures are where the needle points.
 | `RGBW` | 4 | red, green, blue, white (the white is the grey part of the colour) |
 | `DIMMER` | 1 | the lamp's level (255 lit, `unlit` % unlit) |
 
-- A flow whose writer stopped for half a second has no level: its lamps go dark, and they light again when it writes.
+- A flow whose writer stopped for half a second has no level: its lamps get silence and **fall by the law** to black
+  (from 0 VU under the `POD-22` law in about five to six seconds; no cut), and they light again when it writes.
 - The first bar starts at `universe` / `address` (default 1 / 1).
 - The bars follow on without gaps, but **a bar never crosses into the next universe**: a bar that does not fit starts
   at address 1 of the next universe.
 - **A bar keeps its address.** Each bar has a slot that is remembered (`meter-sacn-places.json` beside the log) while its
-  flow is away, so no other fixture moves when flows come and go; a new flow takes the next free slot, and only when all
-  slots are taken the slot of a flow that is not there. A new `meters` list starts the slots afresh, in its order.
+  flow is away, so no other fixture moves when flows come and go or the `meters` list changes; a new flow takes the next
+  free slot, and only when all slots are taken the slot of a flow that is not there. A smaller capacity (scale, mode,
+  start, limit) forgets no slot: the bars past it wait unpatched, and come back where they were.
+- **Re-address** (`{"readdress": true}`, parameter `meter-sacn/readdress`) forgets the slots: the bars are laid out
+  afresh from the start address, in the order of the meters.
+- A bar's fall and hold dot go on when other flows come or go.
 - At most `max_universes` (default 64); the bars past it are listed in `map.unpatched`.
+- **LIGHTING's universes are never written.** While LIGHTING sends sACN it claims its universes (a small file beside
+  the log, `sacn-universes-lighting.txt`); a meter bar on one of them is unpatched, `map.withheld` lists the universes
+  and `error` says so. The other bars keep their addresses.
 
 | Scale × mode | Channels a bar | Bars a universe | Bar addresses |
 |---|---|---|---|
@@ -108,9 +122,10 @@ the rig. `level` (0 … 100 %, default 100) scales every lamp.
 - **X782 sACN OUT:** the lighting's own DMX OUTPUT key, PROTOCOL (`SACN`, the default, or `ART-NET`), UNIVERSE, SLOTS,
   PRIORITY (sACN only) and the NODE screen (the destination; click it to type an address).
 
-The patch: **one universe a floor** (floor n = `universe + n`, default from 101). Channel k (KEY 0, FILL 1, BACK 2,
-SET 3) is at `address + k × slots`: `DIM` 1 slot (intensity), `DIM+CCT` 2 slots (intensity, then colour temperature
-0 = 3200 K … 255 = 5600 K). Default DIM+CCT: KEY 1-2, FILL 3-4, BACK 5-6, SET 7-8.
+The patch: **one universe a floor** (floor n = `universe + n`, default from 101). Each zone (KEY 0, FILL 1, BACK 2,
+SET 3) has **24 fixtures**, so a floor has 96: fixture n (0 … 23) of zone k is at `address + (k × 24 + n) × slots`.
+`DIM` 1 slot (intensity), `DIM+CCT` 2 slots (intensity, then colour temperature 0 = 3200 K … 255 = 5600 K). Default
+DIM+CCT: KEY 1-48, FILL 49-96, BACK 97-144, SET 145-192.
 
 ## 3. On the wire
 
@@ -118,7 +133,7 @@ SET 3) is at `address + k × slots`: `DIM` 1 slot (intensity), `DIM+CCT` 2 slots
 |---|---|
 | Protocol | ANSI E1.31-2018 data packets (root, framing, DMP layers), null START code, 1 … 512 slots |
 | Port | **UDP 5568**, out only (the Tap listens for nothing) |
-| Multicast (default) | universe *u* → **239.255.(u ÷ 256).(u mod 256)**, TTL 1 (the local network), the system's default interface |
+| Multicast (default) | universe *u* → **239.255.(u ÷ 256).(u mod 256)**, TTL 1 (the local network), on the interface of the setting `interface` (by name or IPv4 address; `""`, the default, = the system picks; an interface that cannot be used sends nothing and `error` says why) |
 | Unicast | `dest` = one IPv4 (Internet Protocol version 4) address: every universe goes there (a node that does not join groups). An IPv6 (Internet Protocol version 6) address is refused with a message; a saved destination that cannot be used sends nothing and `error` says why |
 | Rate | at most **44 packets a second for each universe**; a changed universe goes at once, then three repeats; an unchanged one a keep-alive each 800 ms |
 | Sequence | one counter for each universe |
@@ -149,7 +164,7 @@ the meters move (unchanged universes drop to the keep-alive).
 |---|---|
 | `GET /api/meter-sacn` | the settings, `does`, `running`, `sent`, `packets_per_s`, `error`, `refused`, `metered`, `map` |
 | `GET /api/meter-sacn/flows` | every born audio flow (`flow`, `label`, `channels`): what `meters` can name |
-| `POST /api/meter-sacn` | any of `enabled, universe, address, mode, scale, law, colours, unlit, level, priority, dest, meters, max_universes, name`; checked whole (a bad field changes nothing), then saved to `meter-sacn.json` |
+| `POST /api/meter-sacn` | any of `enabled, universe, address, mode, scale, law, colours, unlit, level, priority, dest, interface, meters, every_flow, max_universes, name, readdress`; checked whole (a bad field changes nothing), then saved to `meter-sacn.json` |
 | `GET /api/lighting` | the desk (floors, channels, scenes, live, armed, fade, master), the output settings, `patch`, `packets_per_s` |
 | `POST /api/lighting` | settings `{enabled, protocol, universe, address, footprint, priority, dest, name, fade_s, master, floors}`, a fader `{floor, ch, level}` / `{floor, ch, cct}`, `{go: true}`, `{back: true}`, `{armed}`, `{goto}`, `{store, scene_name?, floor?}`; saved to `lighting.json` |
 | `GET /api/plugins` | each plugin's device: `meter-sacn` / `lighting`, kind `sacn-source`, `on`, `reads` (the metered flows), `extra.does`, `extra.universes`, `extra.packets_per_s` |
@@ -166,6 +181,10 @@ the meters move (unchanged universes drop to the keep-alive).
 | `meter-sacn/priority` | 0 … 200 | sACN priority |
 | `meter-sacn/dest` | text | "" = multicast, else one IPv4 address |
 | `meter-sacn/scale`, `/law`, `/colours`, `/level` | | as above |
+| `meter-sacn/interface` | text | "" = the system picks, else a network interface by name or IPv4 address |
+| `meter-sacn/every_flow` | bool | with no list, every born flow (default off) |
+| `meter-sacn/max_universes` | 1 … 1024 | the universe limit |
+| `meter-sacn/readdress` | action | lay the bars out afresh |
 | `lighting/enabled`, `/universe`, `/priority`, `/dest` | | the lighting output |
 | `lighting/protocol` | SACN / ART-NET | the lighting's protocol |
 | `lighting/armed` (enum), `lighting/go`, `lighting/back` (actions), `lighting/fade`, `lighting/master` | | X780 |
@@ -184,5 +203,6 @@ the meters move (unchanged universes drop to the keep-alive).
 `cargo test -p wbs-sacn -p wbs-x-meter-sacn -p wbs-x-lighting`: the packet byte for byte against E1.31 Table 4-1
 (lengths 0x726e / 0x7258 / 0x720b for a full universe), the rate limit, repeats, keep-alive and termination on a
 receiver at 127.0.0.1 on a random port (never the multicast group), the patch tables above, the POD-22 movement, the
-mirror of the face's tables, and a meter and a floor end to end over UDP; the ArtDmx packet byte for byte, its keep-alive
+mirror of the face's tables (CI reads them from the XTM at `XTM_REF`, and a missing table fails there), a stopped writer
+going dark, the kept addresses, the withheld universes, and a meter and a floor end to end over UDP; the ArtDmx packet byte for byte, its keep-alive
 and sequence.

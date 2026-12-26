@@ -28,4 +28,7 @@ Module (device name): `meter-sacn`.
 | `meter-sacn/colours` | METERS SACN · COLOURS | enum: CLASSIC, MXL | yes | yes | `GetMeterSacnColours`, `SetMeterSacnColours` |
 | `meter-sacn/level` | METERS SACN · LEVEL | number 0 … 100 %, step 1 | yes | yes | `GetMeterSacnLevel`, `SetMeterSacnLevel` |
 | `meter-sacn/interface` | METERS SACN · INTERFACE | text | yes | yes | `GetMeterSacnInterface`, `SetMeterSacnInterface` |
+| `meter-sacn/every_flow` | METERS SACN · EVERY FLOW | bool | yes | yes | `GetMeterSacnEveryFlow`, `SetMeterSacnEveryFlow` |
+| `meter-sacn/max_universes` | METERS SACN · UNIVERSE LIMIT | number 1 … 1024, step 1 | yes | yes | `GetMeterSacnMaxUniverses`, `SetMeterSacnMaxUniverses` |
+| `meter-sacn/readdress` | METERS SACN · RE-ADDRESS | action | – | yes | `FireMeterSacnReaddress` |
 <!-- /made:protocols -->
