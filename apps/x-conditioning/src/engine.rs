@@ -242,7 +242,7 @@ impl Engine {
         ConditioningState {
             cc: self.settings.cc.iter().enumerate().map(|(index, colour_correct)| CcState { unit: colour_correct.clone(), live: self.channel_live(colour_correct.cc_channel), fault: self.faults[slot(Unit::Cc(index))].clone() }).collect(),
             frame_syncs,
-            frame_rate_converter: FrameRateConverterState { unit: self.settings.frame_rate_converter.clone(), live: self.live.frame_rate_converter.clone(), restart: self.restart, fault: self.faults[slot(Unit::FrameRateConverter)].clone() },
+            frame_rate_converter: FrameRateConverterState { unit: self.settings.frame_rate_converter.clone(), live: self.live.frame_rate_converter.clone(), restart: self.restart, alignment_milliseconds: crate::conversion::alignment_milliseconds(self.live.frame_rate_converter.as_ref()), fault: self.faults[slot(Unit::FrameRateConverter)].clone() },
             links: self.settings.links.clone(),
             cc_up: self.live.cc.is_some(),
             frame_rate_converter_up: self.live.frame_rate_converter.is_some(),
@@ -347,7 +347,7 @@ mod tests {
     fn poll_replies_are_read() {
         let mut engine = Engine::new(Settings::default());
         let channels = channels_of(&json!([{"channel": 1, "state": "running", "rate_num": 60000, "rate_den": 1001, "interlaced": false, "clipped_ratio": 0.01}]));
-        let frame_rate_converter = frame_rate_converter_of(&json!({"input": {"state": "ok", "format": "1080i59.94"}, "converter": {"deinterlace": "motion_adaptive", "delay_ms": 100, "mode_effective": "motion"}, "output": {"format": "1920x1080p50"}}));
+        let frame_rate_converter = frame_rate_converter_of(&json!({"input": {"state": "no_signal", "format": "1080i59.94"}, "converter": {"deinterlace": "motion_adaptive", "delay_ms": 100, "mode_effective": "motion"}, "output": {"format": "1920x1080p50"}}));
         engine.polled(Live { cc: Some((channels, "avx2".into())), frame_rate_converter: Some(frame_rate_converter) });
         post(&mut engine, json!({"unit": "fs1", "set": {"delay_ms": 33}}));
         let reply_value = engine.reply();
@@ -356,5 +356,9 @@ mod tests {
         assert_eq!(reply_value.simd_running, "avx2");
         assert_eq!(reply_value.frame_rate_converter.live.as_ref().unwrap().deinterlace, "motion_adaptive");
         assert!(reply_value.frame_syncs[1].live.is_none());
+        assert_eq!(reply_value.frame_rate_converter.alignment_milliseconds, 0.0);
+        let running = frame_rate_converter_of(&json!({"input": {"state": "running"}, "converter": {"delay_ms": 100}}));
+        engine.polled(Live { cc: None, frame_rate_converter: Some(running) });
+        assert_eq!(engine.reply().frame_rate_converter.alignment_milliseconds, 100.0);
     }
 }

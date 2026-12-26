@@ -73,6 +73,8 @@ pub struct FrameRateConverterState {
     pub live: Option<FrameRateConverterLive>,
     /// a setting changed that the converter takes only at its restart (FRC_OUTPUT_RATE, FRC_DELAY_MS)
     pub restart: bool,
+    /// the audio delay that matches the picture: the converter's reported delay while it passes one, else 0
+    pub alignment_milliseconds: f64,
     pub fault: String,
 }
 

@@ -253,6 +253,7 @@
       "description": "The FRAME RATE in the reply.",
       "type": "object",
       "required": [
+        "alignment_milliseconds",
         "fault",
         "restart",
         "unit"
@@ -274,6 +275,11 @@
         "restart": {
           "description": "a setting changed that the converter takes only at its restart (FRC_OUTPUT_RATE, FRC_DELAY_MS)",
           "type": "boolean"
+        },
+        "alignment_milliseconds": {
+          "description": "the audio delay that matches the picture: the converter's reported delay while it passes one, else 0",
+          "type": "number",
+          "format": "double"
         },
         "fault": {
           "type": "string"

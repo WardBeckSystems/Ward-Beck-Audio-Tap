@@ -5,6 +5,13 @@ CONDITIONING (MXL VIDEO ▸ CONDITIONING BUCKET): FRAME SYNC and COLOUR CORRECT 
 The crate `wbs-x-conditioning` is a plugin of the Ward-Beck Audio Tap (MXL VIDEO). Its face is in the XTM; its engine, routes and
 parameters are here (`src/plugin.rs` declares the parameters).
 
+## Up, down and cross conversion
+
+`src/conversion.rs` gives the steps between two formats (de-interlace, scale, rate convert, interlace). The
+mxl-frame-rate-converter does 1920 x 1080 only, with a progressive output: it de-interlaces and converts the rate, and
+no scaler is driven yet, so no raster is changed. `conditioning/frc/alignment_milliseconds` is the audio delay that
+matches its picture: the delay it reports while it passes one, else 0. Nothing delays the audio from it yet.
+
 <!-- made:protocols (cargo test -p wbs-x-control-protocols, WBS_WRITE_README=1 writes it) -->
 ## Control by a protocol
 
@@ -49,6 +56,7 @@ Module (device name): `conditioning`.
 | `conditioning/frc/rate` | FRAME RATE · TARGET RATE | enum: 23.98, 24, 25, 29.97 … (8 values) | yes | yes (on air) | `GetConditioningFrcRate`, `SetConditioningFrcRate` |
 | `conditioning/frc/mode` | FRAME RATE · MODE | enum: motion, blend, nearest | yes | yes | `GetConditioningFrcMode`, `SetConditioningFrcMode` |
 | `conditioning/frc/delay_ms` | FRAME RATE · DELAY | number 40 … 200 ms, step 1 | yes | yes | `GetConditioningFrcDelayMs`, `SetConditioningFrcDelayMs` |
+| `conditioning/frc/alignment_milliseconds` | FRAME RATE · AUDIO DELAY (MILLISECONDS) | number 0 … 1000 ms, step 1 | yes | – | `GetConditioningFrcAlignmentMilliseconds` |
 | `conditioning/frc/restart` | FRAME RATE · RESTART NEEDED | bool | yes | – | `GetConditioningFrcRestart` |
 | `conditioning/simd` | COLOUR CORRECT · SIMD | enum: auto, avx512, avx512vl, avx2, scalar | yes | yes | `GetConditioningSimd`, `SetConditioningSimd` |
 <!-- /made:protocols -->
