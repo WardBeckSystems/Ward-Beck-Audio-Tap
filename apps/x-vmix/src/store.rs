@@ -6,7 +6,7 @@
 //! the macros, the AUDIO FOLLOW's settings (also in the STATEBASE, follow_thread.rs), the CHROMA KEYER (chroma.rs). Not kept: what is on air (FlowXer
 //! keeps that; the readback brings it).
 
-use crate::engine::{Keyer, Kind, Macro, Preset, Vmix, KEYERS, LIVE};
+use crate::engine::{Bank, Keyer, Kind, Macro, Preset, Vmix, BOX_CENTRE, BOX_SIZE, KEYERS, LIVE, MIX_EFFECTS};
 use crate::flowxer::Link;
 use crate::follow::AudioFollow;
 use serde_json::{json, Value};
@@ -18,7 +18,8 @@ fn path() -> std::path::PathBuf {
 
 /// A keyer's set-up as JSON (not ON: that is on air).
 fn key_json(keyer: &Keyer) -> Value {
-    json!({"tie": keyer.tie, "mode": keyer.mode, "fill": keyer.fill, "clip": keyer.clip, "gain": keyer.gain, "rate": keyer.rate})
+    json!({"tie": keyer.tie, "mode": keyer.mode, "fill": keyer.fill, "clip": keyer.clip, "gain": keyer.gain, "rate": keyer.rate,
+        "box_on": keyer.box_on, "box_x": keyer.box_horizontal, "box_y": keyer.box_vertical, "box_size": keyer.box_size, "fly": keyer.fly})
 }
 /// Reads a keyer's set-up.
 fn key_from(keyer: &mut Keyer, saved: &Value) {
@@ -28,24 +29,42 @@ fn key_from(keyer: &mut Keyer, saved: &Value) {
     keyer.clip = saved["clip"].as_f64().unwrap_or(0.5).clamp(0.0, 1.0);
     keyer.gain = saved["gain"].as_f64().unwrap_or(0.5).clamp(0.0, 1.0);
     keyer.rate = saved["rate"].as_u64().unwrap_or(25).clamp(1, 999) as u32;
+    keyer.box_on = saved["box_on"].as_bool().unwrap_or(false);
+    keyer.box_horizontal = saved["box_x"].as_f64().unwrap_or(0.5).clamp(BOX_CENTRE.0, BOX_CENTRE.1);
+    keyer.box_vertical = saved["box_y"].as_f64().unwrap_or(0.5).clamp(BOX_CENTRE.0, BOX_CENTRE.1);
+    keyer.box_size = saved["box_size"].as_f64().unwrap_or(0.5).clamp(BOX_SIZE.0, BOX_SIZE.1);
+    keyer.fly = saved["fly"].as_bool().unwrap_or(false);
 }
 
 /// Gives the settings as JSON (JavaScript Object Notation). Why: `save` writes it; the tests read it back.
 pub fn to_json(mixer: &Vmix, link: &Link, follow: &AudioFollow) -> Value {
-    json!({
+    // the delegated M/E also at the top level, as a file from before the four M/Es holds its one
+    let mut saved = bank_json(&mixer.bank(mixer.mix_effect));
+    saved["mix_effects"] = (0..MIX_EFFECTS).map(|index| bank_json(&mixer.bank(index))).collect();
+    let rest = json!({
         "link": {"base": link.base, "token": link.token, "enabled": link.enabled},
         "panel": mixer.panel, "fps": mixer.fps,
         "sources": mixer.sources.iter().map(|source| json!({"id": source.id, "name": source.name, "sender": source.sender})).collect::<Vec<_>>(),
         "auxes": mixer.auxes.iter().map(|auxiliary| json!({"name": auxiliary.name, "receiver": auxiliary.receiver, "source": auxiliary.source})).collect::<Vec<_>>(),
-        "trans": {"kind": mixer.trans.kind.name(), "rate": mixer.trans.rate, "pattern": mixer.trans.pattern, "reverse": mixer.trans.reverse, "flip_flop": mixer.trans.flip_flop, "bkgd": mixer.trans.bkgd},
-        "keyers": mixer.keyers.iter().map(key_json).collect::<Vec<_>>(),
-        "dsks": mixer.dsks.iter().map(key_json).collect::<Vec<_>>(),
-        "presets": mixer.presets.iter().map(|preset| preset.as_ref().map_or(Value::Null, |preset| json!({"pgm": preset.program_source, "pvw": preset.preview_source, "kind": preset.kind.name(), "rate": preset.rate, "keys": preset.keys,
-            "chroma": preset.chroma.as_ref().map(|keyers| keyers.iter().enumerate().map(|(index, keyer)| keyer.json(index + 1)).collect::<Vec<_>>())}))).collect::<Vec<_>>(),
         "macros": mixer.macros.iter().map(|recorded| recorded.steps.iter().map(|(waited, body)| json!([waited, body])).collect::<Vec<_>>()).collect::<Vec<_>>(),
         "follow": follow.settings_json(),
         "video_follow": mixer.video_follow.json(),
         "chroma": mixer.chroma.json(),
+    });
+    if let (Some(saved), Value::Object(rest)) = (saved.as_object_mut(), rest) {
+        saved.extend(rest);
+    }
+    saved
+}
+
+/// Gives what one M/E keeps.
+fn bank_json(bank: &Bank) -> Value {
+    json!({
+        "trans": {"kind": bank.trans.kind.name(), "rate": bank.trans.rate, "pattern": bank.trans.pattern, "reverse": bank.trans.reverse, "flip_flop": bank.trans.flip_flop, "bkgd": bank.trans.bkgd},
+        "keyers": bank.keyers.iter().map(key_json).collect::<Vec<_>>(),
+        "dsks": bank.dsks.iter().map(key_json).collect::<Vec<_>>(),
+        "presets": bank.presets.iter().map(|preset| preset.as_ref().map_or(Value::Null, |preset| json!({"pgm": preset.program_source, "pvw": preset.preview_source, "kind": preset.kind.name(), "rate": preset.rate, "keys": preset.keys,
+            "chroma": preset.chroma.as_ref().map(|keyers| keyers.iter().enumerate().map(|(index, keyer)| keyer.json(index + 1)).collect::<Vec<_>>())}))).collect::<Vec<_>>(),
     })
 }
 
@@ -59,39 +78,8 @@ fn earlier_identifier(number: usize) -> String {
     }
 }
 
-/// Reads the settings from JSON over the defaults; anything missing or wrong keeps its default.
-pub fn from_json(value: &Value) -> (Vmix, Link, AudioFollow) {
-    let mut mixer = Vmix::default();
-    let mut link = Link::default();
-    if let Some(base) = value["link"]["base"].as_str().filter(|base| base.starts_with("http://")) {
-        link.base = base.into();
-    }
-    link.token = value["link"]["token"].as_str().unwrap_or("").into();
-    link.enabled = value["link"]["enabled"].as_bool().unwrap_or(true);
-    if let Some(panel) = value["panel"].as_str().filter(|panel| panel.starts_with("me-")) {
-        mixer.panel = panel.into();
-    }
-    mixer.fps = value["fps"].as_u64().filter(|rate| (1..=120).contains(rate)).unwrap_or(50) as u32;
-    let saved = value["sources"].as_array().map(Vec::as_slice).unwrap_or_default();
-    // a file written with the earlier default identifiers, which FlowXer does not know: those take today's defaults
-    let earlier_defaults = saved.iter().enumerate().any(|(position, one)| {
-        let identifier = one["id"].as_str().unwrap_or("");
-        identifier.starts_with("in-") && identifier == earlier_identifier(position + 1) || identifier.starts_with("still-")
-    });
-    for (position, (source, stored)) in mixer.sources.iter_mut().zip(saved).enumerate() {
-        if let Some(identifier) = stored["id"].as_str() {
-            if !(earlier_defaults && identifier == earlier_identifier(position + 1)) {
-                source.id = identifier.into();
-            }
-        }
-        if let Some(text) = stored["name"].as_str() { source.name = text.into(); }
-        if let Some(text) = stored["sender"].as_str() { source.sender = text.into(); }
-    }
-    for (auxiliary, stored) in mixer.auxes.iter_mut().zip(value["auxes"].as_array().into_iter().flatten()) {
-        if let Some(text) = stored["name"].as_str() { auxiliary.name = text.into(); }
-        if let Some(text) = stored["receiver"].as_str() { auxiliary.receiver = text.into(); }
-        auxiliary.source = stored["source"].as_u64().unwrap_or(0).min(crate::engine::SOURCES as u64) as usize;
-    }
+/// Reads what one M/E keeps into the delegated M/E.
+fn bank_from(mixer: &mut Vmix, value: &Value) {
     let transition = &value["trans"];
     mixer.trans.kind = transition["kind"].as_str().and_then(Kind::parse).unwrap_or(Kind::Mix);
     mixer.trans.rate = transition["rate"].as_u64().unwrap_or(25).clamp(1, 999) as u32;
@@ -116,6 +104,49 @@ pub fn from_json(value: &Value) -> (Vmix, Link, AudioFollow) {
             });
         }
     }
+}
+
+/// Reads the settings from JSON over the defaults; anything missing or wrong keeps its default.
+pub fn from_json(value: &Value) -> (Vmix, Link, AudioFollow) {
+    let mut mixer = Vmix::default();
+    let mut link = Link::default();
+    if let Some(base) = value["link"]["base"].as_str().filter(|base| base.starts_with("http://")) {
+        link.base = base.into();
+    }
+    link.token = value["link"]["token"].as_str().unwrap_or("").into();
+    link.enabled = value["link"]["enabled"].as_bool().unwrap_or(true);
+    if let Some(number) = value["panel"].as_str().and_then(|panel| panel.strip_prefix("me-")).and_then(|number| number.parse::<usize>().ok()) {
+        mixer.delegate(number.clamp(1, MIX_EFFECTS) - 1);
+    }
+    mixer.fps = value["fps"].as_u64().filter(|rate| (1..=120).contains(rate)).unwrap_or(50) as u32;
+    let saved = value["sources"].as_array().map(Vec::as_slice).unwrap_or_default();
+    // a file written with the earlier default identifiers, which FlowXer does not know: those take today's defaults
+    let earlier_defaults = saved.iter().enumerate().any(|(position, one)| {
+        let identifier = one["id"].as_str().unwrap_or("");
+        identifier.starts_with("in-") && identifier == earlier_identifier(position + 1) || identifier.starts_with("still-")
+    });
+    for (position, (source, stored)) in mixer.sources.iter_mut().zip(saved).enumerate() {
+        if let Some(identifier) = stored["id"].as_str() {
+            if !(earlier_defaults && identifier == earlier_identifier(position + 1)) {
+                source.id = identifier.into();
+            }
+        }
+        if let Some(text) = stored["name"].as_str() { source.name = text.into(); }
+        if let Some(text) = stored["sender"].as_str() { source.sender = text.into(); }
+    }
+    for (auxiliary, stored) in mixer.auxes.iter_mut().zip(value["auxes"].as_array().into_iter().flatten()) {
+        if let Some(text) = stored["name"].as_str() { auxiliary.name = text.into(); }
+        if let Some(text) = stored["receiver"].as_str() { auxiliary.receiver = text.into(); }
+        auxiliary.source = stored["source"].as_u64().unwrap_or(0).min(crate::engine::SOURCES as u64) as usize;
+    }
+    bank_from(&mut mixer, value);
+    // then each M/E (the delegated one among them, the same as above)
+    let panel_at = mixer.mix_effect;
+    for (index, stored) in value["mix_effects"].as_array().into_iter().flatten().take(MIX_EFFECTS).enumerate() {
+        mixer.delegate(index);
+        bank_from(&mut mixer, stored);
+    }
+    mixer.delegate(panel_at);
     for (recorded, stored) in mixer.macros.iter_mut().zip(value["macros"].as_array().into_iter().flatten()) {
         *recorded = Macro { steps: stored.as_array().into_iter().flatten().filter_map(|step| Some((step[0].as_u64()?, step[1].clone()))).filter(|(_, body)| body.is_object()).collect() };
     }
