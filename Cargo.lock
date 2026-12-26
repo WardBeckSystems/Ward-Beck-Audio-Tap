@@ -5304,8 +5304,6 @@ version = "26.12.22"
 dependencies = [
  "libloading",
  "serde_json",
- "tiny_http",
- "ureq",
  "wbs-common",
  "wbs-log",
  "wbs-mxl",
@@ -5583,6 +5581,9 @@ dependencies = [
 [[package]]
 name = "wbs-sacn"
 version = "26.12.22"
+dependencies = [
+ "socket2 0.5.10",
+]
 
 [[package]]
 name = "wbs-sdp"
@@ -6015,6 +6016,7 @@ dependencies = [
  "wbs-plugin",
  "wbs-plugin-build",
  "wbs-sacn",
+ "wbs-sys",
 ]
 
 [[package]]
@@ -6028,6 +6030,7 @@ dependencies = [
  "wbs-plugin",
  "wbs-plugin-build",
  "wbs-sacn",
+ "wbs-sys",
 ]
 
 [[package]]

@@ -16,7 +16,7 @@
 //!   unicast address), the 44 hertz limit for each universe, the keep-alive of an unchanged universe, the sequence numbers and the three
 //!   "stream terminated" packets at the end.
 //!
-//! No dependency: the standard library only, so that every crate (and a test) can send DMX.
+//! One dependency: `socket2`, to set the network interface of the multicast packets (the standard library cannot).
 
 mod cid;
 mod packet;

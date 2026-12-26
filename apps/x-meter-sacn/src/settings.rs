@@ -34,6 +34,8 @@ pub struct Settings {
     pub priority: u8,
     /// "" = multicast 239.255.hi.lo, else one unicast IPv4 (Internet Protocol version 4) address
     pub destination: String,
+    /// the network interface of the multicast packets, by name or IPv4 address; "" = the system picks
+    pub interface: String,
     /// the flows metered, in order; empty = every born audio flow of the home domain
     pub meters: Vec<String>,
     /// the most universes sent (a cap on the network load)
@@ -48,7 +50,7 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             enabled: false, universe: 1, address: 1, mode: Mode::Rgb, scale: Scale::Std, law: Law::Pod22,
-            colours: "CLASSIC".into(), unlit: 0.0, level: 100.0, priority: wbs_sacn::PRIORITY_DEFAULT, destination: String::new(),
+            colours: "CLASSIC".into(), unlit: 0.0, level: 100.0, priority: wbs_sacn::PRIORITY_DEFAULT, destination: String::new(), interface: String::new(),
             meters: Vec::new(), maximum_universes: 64, cid: String::new(), name: "WBS METERS".into(),
         }
     }
@@ -60,7 +62,7 @@ impl Settings {
         json!({
             "enabled": self.enabled, "universe": self.universe, "address": self.address, "mode": self.mode.name(),
             "scale": self.scale.name(), "law": self.law.name(), "colours": self.colours, "unlit": self.unlit,
-            "level": self.level, "priority": self.priority, "dest": self.destination, "meters": self.meters,
+            "level": self.level, "priority": self.priority, "dest": self.destination, "interface": self.interface, "meters": self.meters,
             "max_universes": self.maximum_universes, "cid": self.cid, "name": self.name,
         })
     }
@@ -122,6 +124,10 @@ impl Settings {
             wbs_sacn::Destination::parse(text)?;
             next.destination = if text.trim().eq_ignore_ascii_case("multicast") { String::new() } else { text.trim().to_string() };
         }
+        if let Some(text) = word("interface")? {
+            wbs_sys::find_interface(text, &wbs_sys::version_4_interfaces())?;
+            next.interface = wbs_sys::interface_setting(text);
+        }
         if let Some(value) = fields.get("meters") {
             let list = value.as_array().ok_or("meters: a list of flow ids ([] = all)")?;
             next.meters = list.iter().map(|value| value.as_str().map(String::from).ok_or("meters: flow ids are text")).collect::<Result<_, _>>()?;
@@ -149,6 +155,10 @@ impl Settings {
             // a saved destination is kept even when it cannot be used: the sender then says why and sends nothing
             if let Some(destination) = object.get("dest").and_then(|destination| destination.as_str()) {
                 settings.destination = destination.to_string();
+            }
+            // the same for the interface: it can be away at the start, and must not turn into the system's choice
+            if let Some(interface) = object.get("interface").and_then(|interface| interface.as_str()) {
+                settings.interface = wbs_sys::interface_setting(interface);
             }
             if let Some(cid) = object.get("cid").and_then(|cid| cid.as_str()).filter(|cid| wbs_sacn::Cid::parse(cid).is_some()) {
                 settings.cid = cid.to_string();
@@ -227,6 +237,19 @@ mod tests {
         // an address saved by an earlier version stays, and does not turn into multicast
         assert_eq!(Settings::from_json(&json!({"dest": "fe80::1"})).destination, "fe80::1");
         assert!(settings.apply(json!({"universe": 0}).as_object().unwrap()).is_err());
+    }
+
+    /// The interface is checked at a POST and stored; a saved one that is away stays as it is.
+    #[test]
+    fn interface_setting() {
+        let mut settings = Settings::default();
+        settings.apply(json!({"interface": "127.0.0.1"}).as_object().unwrap()).unwrap();
+        assert_eq!(settings.interface, "127.0.0.1");
+        assert!(settings.apply(json!({"interface": "192.0.2.1"}).as_object().unwrap()).unwrap_err().contains("192.0.2.1"));
+        assert_eq!(settings.interface, "127.0.0.1");
+        settings.apply(json!({"interface": "system"}).as_object().unwrap()).unwrap();
+        assert_eq!(settings.interface, "");
+        assert_eq!(Settings::from_json(&json!({"interface": "lighting0"})).interface, "lighting0");
     }
 
     /// The file round trip keeps every field and the CID.

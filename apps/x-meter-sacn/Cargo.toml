@@ -17,6 +17,7 @@ wbs-log.workspace = true
 wbs-mxl.workspace = true
 wbs-plugin.workspace = true
 wbs-sacn = { path = "../../utils/sacn" }
+wbs-sys.workspace = true
 
 [build-dependencies]
 wbs-plugin-build.workspace = true

@@ -27,4 +27,5 @@ Module (device name): `meter-sacn`.
 | `meter-sacn/law` | METERS SACN · LAW | enum: POD-22, VU, PPM | yes | yes | `GetMeterSacnLaw`, `SetMeterSacnLaw` |
 | `meter-sacn/colours` | METERS SACN · COLOURS | enum: CLASSIC, MXL | yes | yes | `GetMeterSacnColours`, `SetMeterSacnColours` |
 | `meter-sacn/level` | METERS SACN · LEVEL | number 0 … 100 %, step 1 | yes | yes | `GetMeterSacnLevel`, `SetMeterSacnLevel` |
+| `meter-sacn/interface` | METERS SACN · INTERFACE | text | yes | yes | `GetMeterSacnInterface`, `SetMeterSacnInterface` |
 <!-- /made:protocols -->

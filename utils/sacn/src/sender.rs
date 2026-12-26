@@ -9,12 +9,13 @@
 //! - each universe has its own sequence number, one more for each packet;
 //! - at the end of a stream, three packets with the "stream terminated" option, so a receiver lets go at once.
 //!
-//! Multicast goes to 239.255.hi.lo:5568 with the system's default interface and TTL (Time To Live) (1: the local
-//! network). Unicast
-//! goes to one address, for a node that does not join groups, or a test on 127.0.0.1.
+//! Multicast goes to 239.255.hi.lo:5568 with TTL (Time To Live) 1 (the local network), on the network interface that
+//! `set_interface` chooses; with no choice, on the one that the system picks. Unicast goes to one address, for a node
+//! that does not join groups, or a test on 127.0.0.1; the system's routing picks its interface.
 
 use crate::packet::{encode, encode_discovery, DataPacket, DISCOVERY_UNIVERSE, OPTION_TERMINATED, UNIVERSES_PER_PAGE};
 use crate::{multicast_address, valid_universe, Cid, PORT, PRIORITY_DEFAULT};
+use socket2::SockRef;
 use std::collections::BTreeMap;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
@@ -73,6 +74,8 @@ pub struct Sender {
     name: String,
     priority: u8,
     destination: Destination,
+    /// the IPv4 address of the network interface of the multicast packets; None = the system picks
+    interface: Option<Ipv4Addr>,
     port: u16,
     universe_states: BTreeMap<u16, UniverseState>,
     /// when the universes were last announced (universe discovery)
@@ -92,6 +95,7 @@ impl Sender {
             name: name.into(),
             priority: PRIORITY_DEFAULT,
             destination,
+            interface: None,
             port: PORT,
             universe_states: BTreeMap::new(),
             announced_at: None,
@@ -114,6 +118,19 @@ impl Sender {
     /// Gives the destination.
     pub fn destination(&self) -> Destination {
         self.destination
+    }
+    /// Sets the network interface of the multicast packets by its IPv4 address; None = the system picks. The streams
+    /// sent before end first (on the old interface). Unicast is not touched.
+    ///
+    /// An error means that the address is not one of this machine: the caller then drops the sender, so that nothing
+    /// leaves on another interface.
+    pub fn set_interface(&mut self, interface: Option<Ipv4Addr>) -> io::Result<()> {
+        if interface != self.interface {
+            self.terminate_all();
+            SockRef::from(&self.socket).set_multicast_if_v4(&interface.unwrap_or(Ipv4Addr::UNSPECIFIED))?;
+            self.interface = interface;
+        }
+        Ok(())
     }
     /// Gives the universes sent so far (and not terminated).
     pub fn universes(&self) -> Vec<u16> {
@@ -305,6 +322,18 @@ mod tests {
         }
         assert!(sender.universes().is_empty());
         assert!(sender.offer(0, &data, Instant::now()).is_err(), "universe 0 is reserved");
+    }
+
+    /// The interface is set on the socket; None gives the choice back to the system; an address that this machine does
+    /// not have is an error. (RFC (Request For Comments) 5737 keeps 192.0.2.0/24 for documents: no machine has it.)
+    #[test]
+    fn interface_is_set_on_the_socket() {
+        let mut sender = Sender::new(Cid::random(), "WBS TEST", Destination::Multicast).unwrap();
+        sender.set_interface(Some(Ipv4Addr::LOCALHOST)).unwrap();
+        assert_eq!(SockRef::from(&sender.socket).multicast_if_v4().unwrap(), Ipv4Addr::LOCALHOST);
+        sender.set_interface(None).unwrap();
+        assert_eq!(SockRef::from(&sender.socket).multicast_if_v4().unwrap(), Ipv4Addr::UNSPECIFIED);
+        assert!(sender.set_interface(Some(Ipv4Addr::new(192, 0, 2, 1))).is_err());
     }
 
     /// The destination text: empty = multicast, an IPv4 address = unicast, an IPv6 address or other text an error.

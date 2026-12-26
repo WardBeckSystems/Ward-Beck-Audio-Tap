@@ -20,7 +20,9 @@
 //! - GET  /api/meter-sacn  {settings…, running, sent, error, meters, map: {fixtures_per_bar, footprint, universes,
 //!   bars: [{flow, label, `ch`, universe, address, last_address}], unpatched}}
 //! - POST /api/meter-sacn  {enabled?, universe?, address?, mode?, scale?, law?, colours?, unlit?, level?, priority?,
-//!   `dest?`, meters?, max_universes?, name?}: checked whole, then saved.
+//!   `dest?`, interface?, meters?, max_universes?, name?}: checked whole, then saved. `interface` is the network
+//!   interface of the multicast packets, by name or IPv4 (Internet Protocol version 4) address ("" = the system
+//!   picks); GET lists what there is in `interfaces`.
 //! - GET  /api/meter-sacn/flows  {flows: [{flow, label, channels}]}: every born audio flow, to pick `meters` from.
 //!
 //! While SACN is on, the universes in use are announced every ten seconds (E1.31 universe discovery).
@@ -99,6 +101,8 @@ pub fn get() -> Value {
         object.insert("scales".into(), json!(Scale::NAMES));
         object.insert("laws".into(), json!(Law::NAMES));
         object.insert("colour_sets".into(), json!(settings::COLOURS));
+        let interfaces: Vec<Value> = wbs_sys::version_4_interfaces().into_iter().map(|(name, address)| json!({"name": name, "address": address.to_string()})).collect();
+        object.insert("interfaces".into(), json!(interfaces));
     }
     reply
 }
@@ -143,6 +147,7 @@ fn run() {
     let mut rig: Option<patch::Rig> = None;
     let (mut revision, mut scanned, mut last) = (0u64, Instant::now() - RESCAN, Instant::now());
     let mut previous_universes: Vec<u16> = Vec::new();
+    let mut chosen_interface = wbs_sys::ChosenInterface::default();
     // the slot of each bar, kept over restarts (patch.rs)
     let mut kept = settings::Places::load();
     let (mut rate_at, mut rate_from) = (Instant::now(), 0u64);
@@ -164,9 +169,17 @@ fn run() {
         let now = Instant::now();
         let latest_revision = REV.load(Ordering::Acquire);
         // the sender: made at SACN on, its destination and priority follow the settings
-        // a saved destination that cannot be used sends nothing and says why: it never becomes multicast
-        let destination = match wbs_sacn::Destination::parse(&current.destination) {
-            Ok(destination) => destination,
+        // a saved destination or interface that cannot be used sends nothing and says why: it never becomes multicast,
+        // and multicast never goes out on another interface
+        let wanted = wbs_sacn::Destination::parse(&current.destination).and_then(|destination| {
+            let interface = match destination {
+                wbs_sacn::Destination::Multicast => chosen_interface.address(&current.interface, now)?,
+                wbs_sacn::Destination::Unicast(_) => None,
+            };
+            Ok((destination, interface))
+        });
+        let (destination, interface) = match wanted {
+            Ok(wanted) => wanted,
             Err(error) => {
                 if let Some(mut transmitter) = sender.take() {
                     transmitter.terminate_all();
@@ -183,7 +196,7 @@ fn run() {
             let cid = wbs_sacn::Cid::parse(&current.cid).unwrap_or_else(wbs_sacn::Cid::random);
             match wbs_sacn::Sender::new(cid, &current.name, destination) {
                 Ok(transmitter) => {
-                    wbs_log::info("meter-sacn", &format!("SACN on: universe {} …, {:?}", current.universe, destination));
+                    wbs_log::info("meter-sacn", &format!("SACN on: universe {} …, {:?}, interface {}", current.universe, destination, if current.interface.is_empty() { "system" } else { &current.interface }));
                     sender = Some(transmitter);
                 }
                 Err(error) => {
@@ -195,6 +208,16 @@ fn run() {
         }
         let transmitter = sender.as_mut().expect("made");
         transmitter.set_destination(destination);
+        if let Err(error) = transmitter.set_interface(interface) {
+            // dropped, so that nothing leaves on another interface
+            sender = None;
+            rig = None;
+            previous_universes.clear();
+            *status() = Status { error: format!("interface {}: {error}", current.interface), ..Status::default() };
+            RATE.store(0, Ordering::Relaxed);
+            std::thread::sleep(Duration::from_millis(250));
+            continue;
+        }
         transmitter.set_priority(current.priority);
         transmitter.set_name(&current.name);
         // the patch: again after a change of the settings, and each RESCAN for flows that came or went
@@ -280,7 +303,7 @@ pub fn devices() -> Vec<wbs_plugin::Device> {
         extra: json!({
             "does": DOES, "enabled": current.enabled, "universes": st.map["universes"], "fixtures_per_bar": st.map["fixtures_per_bar"],
             "packets_per_s": RATE.load(Ordering::Relaxed), "dest": if current.destination.is_empty() { "multicast 239.255.x.y:5568" } else { &current.destination },
-            "priority": current.priority, "cid": current.cid,
+            "priority": current.priority, "cid": current.cid, "interface": if current.interface.is_empty() { "system" } else { &current.interface },
         }),
         ..Default::default()
     }]

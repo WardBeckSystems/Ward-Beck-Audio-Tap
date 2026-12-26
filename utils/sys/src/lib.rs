@@ -190,6 +190,9 @@ pub fn wait_or_stopped(stop: &std::sync::atomic::AtomicBool, seconds: f64) -> bo
     }
 }
 
+mod multicast_interface;
+pub use multicast_interface::{find_interface, interface_setting, version_4_interfaces, ChosenInterface};
+
 /// The conversion of captured frames to s16le at 48 kHz (Windows and macOS use it; built on all OSes for its test).
 #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 mod convert;

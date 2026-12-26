@@ -6,7 +6,8 @@
 //! - X780 LIGHT SCENES: the SCENE ring (the armed cue), CUE GO / BACK, the master fader.
 //! - X781 LIGHT CHANNELS: KEY, FILL, BACK, SET faders for each floor.
 //! - X782 sACN OUT: output on, protocol (sACN, SACN (Streaming Architecture for Control Networks), or Art-Net), universe,
-//!   priority (sACN only), and the destination (the output of both).
+//!   priority (sACN only), the destination (the output of both), and the network interface of the sACN multicast
+//!   packets (by name or IPv4 (Internet Protocol version 4) address; "" = the system picks).
 //!
 //! The patch (one universe for each floor):
 //! - floor n (0, 1 …) is universe `universe + n`;
@@ -19,7 +20,7 @@
 //! OFF until someone turns it on; then 44 hertz with keep-alive (wbs-sacn).
 //!
 //! API (Application Programming Interface):
-//! - GET  /api/lighting  `{enabled, protocol, universe, address, footprint, priority, destination, name, cid, running, sent, error,
+//! - GET  /api/lighting  `{enabled, protocol, universe, address, footprint, priority, destination, interface, interfaces, name, cid, running, sent, error,
 //!   patch: [{floor, universe, channels: [{name, address}]}], floors, scenes, live, armed, armed_name, live_name,
 //!   fade_s, master, fading}`
 //! - POST /api/lighting  settings `{enabled?, protocol?, universe?, address?, footprint?, priority?, destination?, name?, fade_s?,
@@ -61,13 +62,15 @@ pub struct Out {
     pub footprint: usize,
     pub priority: u8,
     pub destination: String,
+    /// the network interface of the sACN multicast packets, by name or IPv4 address; "" = the system picks
+    pub interface: String,
     pub name: String,
     pub cid: String,
 }
 
 impl Default for Out {
     fn default() -> Self {
-        Out { enabled: false, art_net: false, universe: 101, address: 1, footprint: 2, priority: wbs_sacn::PRIORITY_DEFAULT, destination: String::new(), name: "WBS LIGHTING".into(), cid: String::new() }
+        Out { enabled: false, art_net: false, universe: 101, address: 1, footprint: 2, priority: wbs_sacn::PRIORITY_DEFAULT, destination: String::new(), interface: String::new(), name: "WBS LIGHTING".into(), cid: String::new() }
     }
 }
 
@@ -129,6 +132,8 @@ pub fn get() -> Value {
         for (key, value) in [
             ("enabled", json!(output.enabled)), ("protocol", json!(PROTOCOLS[usize::from(output.art_net)])), ("protocols", json!(PROTOCOLS)), ("universe", json!(output.universe)), ("address", json!(output.address)),
             ("footprint", json!(FOOTPRINTS[output.footprint - 1])), ("priority", json!(output.priority)), ("dest", json!(output.destination)),
+            ("interface", json!(output.interface)),
+            ("interfaces", json!(wbs_sys::version_4_interfaces().into_iter().map(|(name, address)| json!({"name": name, "address": address.to_string()})).collect::<Vec<_>>())),
             ("name", json!(output.name)), ("cid", json!(output.cid)), ("running", json!(RUNNING.load(Ordering::Relaxed))),
             ("sent", json!(SENT.load(Ordering::Relaxed))), ("packets_per_s", json!(RATE.load(Ordering::Relaxed))), ("does", json!(DOES)), ("refused", json!(wbs_common::profile::refuse_transmit())), ("error", json!(*last_error())), ("patch", patch),
             ("footprints", json!(FOOTPRINTS)),
@@ -185,6 +190,11 @@ pub fn post(fields: &Map<String, Value>) -> Result<Value, String> {
             let scene = value.as_str().ok_or("dest: text")?;
             wbs_sacn::Destination::parse(scene)?;
             output.destination = if scene.trim().eq_ignore_ascii_case("multicast") { String::new() } else { scene.trim().into() };
+        }
+        if let Some(value) = fields.get("interface") {
+            let text = value.as_str().ok_or("interface: text")?;
+            wbs_sys::find_interface(text, &wbs_sys::version_4_interfaces())?;
+            output.interface = wbs_sys::interface_setting(text);
         }
         if let Some(value) = fields.get("name") {
             output.name = value.as_str().ok_or("name: text")?.chars().take(63).collect();
@@ -295,6 +305,8 @@ fn load() -> State {
         priority: output["priority"].as_u64().unwrap_or(100).min(200) as u8,
         // kept even when it cannot be used: the send thread then says why and sends nothing
         destination: output["dest"].as_str().unwrap_or("").into(),
+        // kept in the same way when the interface is away
+        interface: wbs_sys::interface_setting(output["interface"].as_str().unwrap_or("")),
         name: output["name"].as_str().unwrap_or("WBS LIGHTING").into(),
         cid: output["cid"].as_str().filter(|text| wbs_sacn::Cid::parse(text).is_some()).unwrap_or("").into(),
     };
@@ -313,7 +325,7 @@ fn load() -> State {
 fn save(state: &mut State, time: f64) {
     let mut value = state.desk.json(time);
     let output = &state.out;
-    value["out"] = json!({"enabled": output.enabled, "protocol": PROTOCOLS[usize::from(output.art_net)], "universe": output.universe, "address": output.address, "footprint": output.footprint, "priority": output.priority, "dest": output.destination, "name": output.name, "cid": output.cid});
+    value["out"] = json!({"enabled": output.enabled, "protocol": PROTOCOLS[usize::from(output.art_net)], "universe": output.universe, "address": output.address, "footprint": output.footprint, "priority": output.priority, "dest": output.destination, "interface": output.interface, "name": output.name, "cid": output.cid});
     let _ = std::fs::write(path(), value.to_string());
 }
 
@@ -361,6 +373,7 @@ pub fn start() {
         // the packets of the senders that are gone
         let mut sent_before = 0u64;
         let mut previous_universes: Vec<u16> = Vec::new();
+        let mut chosen_interface = wbs_sys::ChosenInterface::default();
         let (mut rate_at, mut rate_from) = (Instant::now(), 0u64);
         while !wbs_common::is_shutting_down() {
             let time = now_seconds();
@@ -427,9 +440,17 @@ pub fn start() {
                 }
                 sender_now.sent
             } else {
-                // a saved destination that cannot be used sends nothing and says why: it never becomes multicast
-                let destination = match wbs_sacn::Destination::parse(&output.destination) {
-                    Ok(destination) => destination,
+                // a saved destination or interface that cannot be used sends nothing and says why: it never becomes
+                // multicast, and multicast never goes out on another interface
+                let wanted = wbs_sacn::Destination::parse(&output.destination).and_then(|destination| {
+                    let interface = match destination {
+                        wbs_sacn::Destination::Multicast => chosen_interface.address(&output.interface, now)?,
+                        wbs_sacn::Destination::Unicast(_) => None,
+                    };
+                    Ok((destination, interface))
+                });
+                let (destination, interface) = match wanted {
+                    Ok(wanted) => wanted,
                     Err(error) => {
                         if let Some(mut transmitter) = sender.take() {
                             transmitter.terminate_all();
@@ -456,6 +477,17 @@ pub fn start() {
                 }
                 let sender_now = sender.as_mut().expect("made");
                 sender_now.set_destination(destination);
+                if let Err(error) = sender_now.set_interface(interface) {
+                    // dropped, so that nothing leaves on another interface
+                    sent_before += sender_now.sent;
+                    sender = None;
+                    previous_universes.clear();
+                    *last_error() = format!("interface {}: {error}", output.interface);
+                    RUNNING.store(false, Ordering::Relaxed);
+                    RATE.store(0, Ordering::Relaxed);
+                    std::thread::sleep(Duration::from_millis(250));
+                    continue;
+                }
                 sender_now.set_priority(output.priority);
                 sender_now.set_name(&output.name);
                 let universes: Vec<u16> = frames.iter().map(|(universe, _)| *universe).collect();
@@ -581,6 +613,9 @@ mod tests {
         assert!(art_net_node("").is_err() && art_net_node("127.0.0.1").is_ok());
         assert!(post(json!({"dest": "fe80::1"}).as_object().unwrap()).unwrap_err().contains("IPv6 address cannot be used"));
         assert_eq!(get()["dest"], "");
+        assert!(post(json!({"interface": "192.0.2.1"}).as_object().unwrap()).unwrap_err().contains("192.0.2.1"));
+        assert_eq!(post(json!({"interface": "127.0.0.1"}).as_object().unwrap()).unwrap()["interface"], "127.0.0.1");
+        assert_eq!(post(json!({"interface": ""}).as_object().unwrap()).unwrap()["interface"], "");
     }
 
     /// The whole path on the wire: the floors' universes arrive at a receiver on 127.0.0.1 (never the multicast group).

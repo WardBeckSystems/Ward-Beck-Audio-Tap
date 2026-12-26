@@ -30,4 +30,5 @@ Module (device name): `lighting`.
 | `lighting/floor/<n>/back` | LIGHT CHANNELS · STUDIO A · BACK | number 0 … 1, step 0.001 | yes | yes | `GetLightingFloor1Back`, `SetLightingFloor1Back` (first of 2) |
 | `lighting/floor/<n>/set` | LIGHT CHANNELS · STUDIO A · SET | number 0 … 1, step 0.001 | yes | yes | `GetLightingFloor1Set`, `SetLightingFloor1Set` (first of 2) |
 | `lighting/protocol` | sACN OUT · PROTOCOL | enum: SACN, ART-NET | yes | yes | `GetLightingProtocol`, `SetLightingProtocol` |
+| `lighting/interface` | LIGHTING SACN · INTERFACE | text | yes | yes | `GetLightingInterface`, `SetLightingInterface` |
 <!-- /made:protocols -->

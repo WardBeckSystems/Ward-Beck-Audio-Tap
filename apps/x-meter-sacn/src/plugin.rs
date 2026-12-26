@@ -40,8 +40,8 @@ pub fn plug() {
     wbs_plugin::params::declare(params());
 }
 
-/// The parameters: enable, start universe, start address, fixture mode, unlit level, priority, destination, and the
-/// scale, law, colours and level of the lamps.
+/// The parameters: enable, start universe, start address, fixture mode, unlit level, priority, destination, the
+/// scale, law, colours and level of the lamps, and the network interface.
 pub fn params() -> Vec<wbs_plugin::params::Param> {
     use wbs_plugin::params::Param;
     const MODULE: &str = "meter-sacn";
@@ -59,6 +59,8 @@ pub fn params() -> Vec<wbs_plugin::params::Param> {
         Param::options(MODULE, "meter-sacn/law", "METERS SACN · LAW", &crate::Law::NAMES).read(PATH, "/law").write(PATH, write_body("law")),
         Param::options(MODULE, "meter-sacn/colours", "METERS SACN · COLOURS", &crate::settings::COLOURS).read(PATH, "/colours").write(PATH, write_body("colours")),
         Param::number(MODULE, "meter-sacn/level", "METERS SACN · LEVEL", 0.0, 100.0, "%", 1.0).read(PATH, "/level").write(PATH, write_body("level")),
+        // last, so that the object ids of the parameters before it stay as they were
+        Param::text(MODULE, "meter-sacn/interface", "METERS SACN · INTERFACE").read(PATH, "/interface").write(PATH, write_body("interface")),
     ]
 }
 

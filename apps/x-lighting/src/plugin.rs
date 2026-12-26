@@ -36,7 +36,7 @@ pub fn plug() {
     wbs_plugin::params::declare(params());
 }
 
-/// The parameters: SACN (Streaming Architecture for Control Networks) on, protocol, universe, priority, destination; the armed scene, GO, BACK, fade, master; and the four
+/// The parameters: SACN (Streaming Architecture for Control Networks) on, protocol, universe, priority, destination, network interface; the armed scene, GO, BACK, fade, master; and the four
 /// faders of each floor (the floors of the saved desk at the start).
 pub fn params() -> Vec<wbs_plugin::params::Param> {
     use wbs_plugin::params::Param;
@@ -70,17 +70,18 @@ pub fn params() -> Vec<wbs_plugin::params::Param> {
     }
     // after the floors, so that the object ids of the parameters before it stay as they were
     parameters.push(Param::options(MODULE, "lighting/protocol", "sACN OUT · PROTOCOL", &protocols).read(API, "/protocol").write(API, write_body("protocol")));
+    parameters.push(Param::text(MODULE, "lighting/interface", "LIGHTING SACN · INTERFACE").read(API, "/interface").write(API, write_body("interface")));
     parameters
 }
 
 #[cfg(test)]
 mod tests {
-    /// Each parameter with a read finds a value; every write is JSON (JavaScript Object Notation) once $v is filled; 10 + 2 floors × 4 faders.
+    /// Each parameter with a read finds a value; every write is JSON (JavaScript Object Notation) once $v is filled; 11 + 2 floors × 4 faders.
     #[test]
     fn every_parameter_reads_and_writes() {
         let st = crate::get();
         let parameters = super::params();
-        assert_eq!(parameters.len(), 10 + 8);
+        assert_eq!(parameters.len(), 11 + 8);
         for parameter in parameters {
             if let Some((_, ptr)) = parameter.get.as_ref() {
                 assert!(st.pointer(ptr).is_some(), "{} reads nothing at {ptr}", parameter.path);
