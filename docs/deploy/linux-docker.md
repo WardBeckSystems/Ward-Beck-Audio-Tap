@@ -53,7 +53,7 @@ docker run -d --name wbs-tap --network host --user "$(id -u):$(id -g)" --group-a
 
 | Setting | Why |
 |---|---|
-| `network_mode: host` | The dashboard binds **127.0.0.1:8467** by default. For a bridge network set `WBS_BIND=0.0.0.0` and `WBS_API_TOKEN`, and publish `127.0.0.1:8467:8467` (HTTP only). Host networking is also needed to receive SAP (239.255.255.255:9875) and SIP (224.0.1.75:5060) multicast, for PTP, and to reach MQTT on 127.0.0.1:1883. |
+| `network_mode: host` | The dashboard binds **127.0.0.1:8467** by default. For a bridge network set `WBS_BIND=0.0.0.0`, `WBS_API_TOKEN` and `WBS_ALLOW_HOSTS=127.0.0.1,localhost`, and publish `127.0.0.1:8467:8467` (HTTP only). Host networking is also needed to receive SAP (239.255.255.255:9875) and SIP (224.0.1.75:5060) multicast, for PTP, and to reach MQTT on 127.0.0.1:1883. |
 | `user: ${UID}:${GID}` | PulseAudio and PipeWire accept clients from the socket owner only. The container user must be the host user who runs the audio session. |
 | `group_add: audio` | Gives access to the ALSA devices in `/dev/snd`. |
 | `/run/user/$UID/pulse` → same path | The PulseAudio socket (`pulse/native`), used by `pactl`, `parec` and `pacat`. These create the buses, loopbacks and meters. |
@@ -102,7 +102,7 @@ The ones a container needs. Every `WBS_*` variable is in [DEPLOYMENT.md](../DEPL
 | `WBS_TEST_MODE` | off | `1` lets the test transmitters (tones, Bit Spitter, batch, arpeggio, DA outputs, wrapped streams) on the wire. |
 | `WBS_SITE` | `/opt/wbs-tap/site` in `:site`, else unset | The XTM that the port serves. |
 | `WBS_PORT` | `8467` | HTTP port. The healthcheck follows it. |
-| `WBS_BIND` | `127.0.0.1` | Listen address. `0.0.0.0` only on a bridge network, published as `127.0.0.1:8467:8467`; do not expose it to the LAN (the connection is not encrypted). On a bridge network the Tap sees the Docker gateway, not this computer: set `WBS_API_TOKEN`. |
+| `WBS_BIND` | `127.0.0.1` | Listen address. `0.0.0.0` only on a bridge network, published as `127.0.0.1:8467:8467`; do not expose it to the LAN (the connection is not encrypted). On a bridge network the Tap sees the Docker gateway, not this computer: set `WBS_API_TOKEN`, and set `WBS_ALLOW_HOSTS=127.0.0.1,localhost` so that the browser of this computer is not refused. `/api/abandon` does not work from there: stop the container. |
 | `WBS_API_TOKEN` | unset | The secret for each caller that is not on the loopback address of the container. Unset: such callers get 401. |
 | `WBS_SHM_BASE` | `/dev/shm/mxl` | MXL root directory. |
 | `WBS_DRY_RUN` | `0` | `1` logs every change to the audio graph and performs none of them. Use it for testing. |

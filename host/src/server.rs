@@ -140,7 +140,7 @@ fn find_head_end(bytes: &[u8]) -> Option<usize> {
 
 impl Connection {
     /// Wraps an accepted socket: no delay, a write timeout. Why: each worker serves the socket through it.
-    fn new(stream: TcpStream) -> Connection {
+    pub(crate) fn new(stream: TcpStream) -> Connection {
         let _ = stream.set_nodelay(true);
         let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
         Connection { stream, buffer: Vec::new(), answers: 0 }

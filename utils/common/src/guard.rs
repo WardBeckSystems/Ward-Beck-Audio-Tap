@@ -25,11 +25,11 @@
 //! - **Host (DNS (Domain Name System) rebinding).** A hostile name that resolves to 127.0.0.1 makes the browser think that it is the same
 //!   origin. Thus the `Host` must be 127.0.0.1, localhost, [::1], the `WBS_BIND` address, or one of `WBS_ALLOW_HOSTS`.
 //! - **CORS headers** echo the origin of the request (never `*`), with `Vary: Origin`.
-//! - **Control peers (every control protocol; off until `WBS_CONTROL_PEERS` is set).** RPC, OSC, IS-12, IS-07, IS-05,
-//!   ST 2138, Ember+, AES70 and MOS (Media Object Server) take a write only from this machine, from an address in
-//!   `WBS_CONTROL_PEERS` (addresses or `address/prefix` blocks, comma-separated; `loopback` alone: this machine only), or,
-//!   on the protocols that are HTTP (Hypertext Transfer Protocol), from a caller that gives `WBS_API_TOKEN`
-//!   (`control_write_allowed`). Reads stay open. With the variable not set, each protocol's CONTROL switch alone decides.
+//! - **Control peers (every control protocol).** RPC, OSC, IS-12, IS-07, IS-05, ST 2138, Ember+, AES70 and MOS (Media
+//!   Object Server) take a write only from this machine, from an address in `WBS_CONTROL_PEERS` (addresses or
+//!   `address/prefix` blocks, comma-separated), or, on the protocols that are HTTP (Hypertext Transfer Protocol), from a
+//!   caller that gives `WBS_API_TOKEN` (`control_write_allowed`). With the variable not set, no other machine writes.
+//!   Reads stay open.
 //!
 //! **The node ports** (IS-07 :9013, IS-12 :9014, DISCOVERY's NMOS (Networked Media Open Specifications) node :9012, ST 2138 :9015) are open to the
 //! LAN (local area network), for
@@ -147,6 +147,17 @@ pub fn peer_allowed(peer: Option<IpAddr>, authorization: Option<&str>, policy: &
     is_loopback(peer) || policy.token.as_deref().zip(authorization).is_some_and(|(token, authorization)| gives_token(authorization, token))
 }
 
+/// Tells if a caller on another machine names this machine by a loopback name in `host` (the Host header). A name that
+/// `WBS_ALLOW_HOSTS` lists is allowed: a bridge-network container sees the Docker gateway as the peer while the browser
+/// of the same computer says 127.0.0.1.
+///
+/// Why: a loopback name is true only from this machine, so from any other address the request is not what it says
+/// (security audit 2026-12-24, H7).
+pub fn borrowed_loopback_name(peer: Option<IpAddr>, host: Option<&str>, policy: &Policy) -> bool {
+    !is_loopback(peer)
+        && host.and_then(split_host).is_some_and(|(name, _)| LOOPBACK.contains(&name.as_str()) && !policy.hosts.iter().any(|extra_host| extra_host.trim_start_matches('[').trim_end_matches(']') == name))
+}
+
 /// Tells if the Authorization header gives `token`: `Bearer <token>`, or `Basic` with any user name and the token as
 /// the password. Why: a script sends the first; a browser can send only the second without a change to the page.
 fn gives_token(authorization: &str, token: &str) -> bool {
@@ -197,56 +208,56 @@ impl PeerBlock {
     }
 }
 
-/// Reads the value of `WBS_CONTROL_PEERS`. None (not set): the restriction is off. Some: on, with the blocks read; an
-/// entry that does not read is left out and logged, so a mistake closes and never opens.
+/// Reads the value of `WBS_CONTROL_PEERS` (None: not set, no address listed). An entry that does not read is left out
+/// and logged, so a mistake closes and never opens.
 /// Why: `control_peers` reads the environment with it, and `set_control_peers` takes the same text.
-fn read_control_peers(value: Option<&str>) -> Option<Vec<PeerBlock>> {
-    value.map(|value| {
-        value
-            .split(',')
-            .map(str::trim)
-            .filter(|entry| !entry.is_empty() && !entry.eq_ignore_ascii_case("loopback"))
-            .filter_map(|entry| {
-                let block = PeerBlock::parse(entry);
-                if block.is_none() {
-                    wbs_log::warn("control", &format!("WBS_CONTROL_PEERS: {entry} is not an address or address/prefix: left out"));
-                }
-                block
-            })
-            .collect()
-    })
+fn read_control_peers(value: Option<&str>) -> Vec<PeerBlock> {
+    value
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty() && !entry.eq_ignore_ascii_case("loopback"))
+        .filter_map(|entry| {
+            let block = PeerBlock::parse(entry);
+            if block.is_none() {
+                wbs_log::warn("control", &format!("WBS_CONTROL_PEERS: {entry} is not an address or address/prefix: left out"));
+            }
+            block
+        })
+        .collect()
 }
 
-/// The restriction on control writes, read one time from `WBS_CONTROL_PEERS`. Why: each write asks for it.
-fn control_peers() -> &'static RwLock<Option<Vec<PeerBlock>>> {
-    static CONTROL_PEERS: OnceLock<RwLock<Option<Vec<PeerBlock>>>> = OnceLock::new();
+/// The other machines that may write, read one time from `WBS_CONTROL_PEERS`. Why: each write asks for it.
+fn control_peers() -> &'static RwLock<Vec<PeerBlock>> {
+    static CONTROL_PEERS: OnceLock<RwLock<Vec<PeerBlock>>> = OnceLock::new();
     CONTROL_PEERS.get_or_init(|| {
         let value = std::env::var_os("WBS_CONTROL_PEERS").map(|value| value.to_string_lossy().into_owned());
         RwLock::new(read_control_peers(value.as_deref()))
     })
 }
 
-/// Sets the restriction as `WBS_CONTROL_PEERS` would (None: off). Why: each control protocol's test turns it on in the
+/// Sets the list as `WBS_CONTROL_PEERS` would (None: not set). Why: each control protocol's test lists an address in the
 /// running test process.
 pub fn set_control_peers(value: Option<&str>) {
     *control_peers().write().unwrap_or_else(|poisoned| poisoned.into_inner()) = read_control_peers(value);
 }
 
-/// The rule of `control_write_allowed`, with the restriction and the token given. Why: the tests give their own.
-fn control_rule(peer: Option<IpAddr>, authorization: Option<&str>, blocks: Option<&[PeerBlock]>, policy: &Policy) -> bool {
-    let Some(blocks) = blocks else { return true };
+/// The rule of `control_write_allowed`, with the list and the token given. Why: the tests give their own.
+fn control_rule(peer: Option<IpAddr>, authorization: Option<&str>, blocks: &[PeerBlock], policy: &Policy) -> bool {
     peer_allowed(peer, authorization, policy) || peer.is_some_and(|peer| blocks.iter().any(|block| block.holds(peer)))
 }
 
 /// Tells if a control protocol can take a write from the caller at `peer`. `authorization` is the Authorization header
-/// of an HTTP caller (None on the other protocols). Always yes while `WBS_CONTROL_PEERS` is not set.
+/// of an HTTP caller (None on the other protocols). This machine always can; another machine only when it is listed in
+/// `WBS_CONTROL_PEERS` or gives the token.
 ///
-/// Why: a control port that the profile serves on the LAN took a write from any machine (security audit 2026-12-24, H5).
-/// The address of the socket is what the caller cannot choose on a TCP (Transmission Control Protocol) connection. A UDP
-/// (User Datagram Protocol) sender (OSC) can forge its address: the list does not stop an attacker who does.
+/// Why: a control port that the profile serves on the LAN (local area network) took a write from any machine (security
+/// audit 2026-12-24, H5), so control from the network is off until the plant names its controllers. The address of the
+/// socket is what the caller cannot choose on a TCP (Transmission Control Protocol) connection. A UDP (User Datagram
+/// Protocol) sender (OSC) can forge its address: the list does not stop an attacker who does.
 pub fn control_write_allowed(peer: Option<IpAddr>, authorization: Option<&str>) -> bool {
     let blocks = control_peers().read().unwrap_or_else(|poisoned| poisoned.into_inner());
-    control_rule(peer, authorization, blocks.as_deref(), policy())
+    control_rule(peer, authorization, &blocks, policy())
 }
 
 /// The reason that a protocol gives to a caller that `control_write_allowed` refuses. Why: each protocol says the same.
@@ -514,6 +525,22 @@ mod tests {
         Policy { bind: "127.0.0.1".into(), ..Default::default() }
     }
 
+    /// A loopback Host name is taken only from a loopback peer, unless WBS_ALLOW_HOSTS names it (security audit H7).
+    #[test]
+    fn loopback_names_only_from_loopback_peers() {
+        let policy = default_policy();
+        let elsewhere = Some("192.0.2.7".parse().unwrap());
+        for host in ["127.0.0.1", "127.0.0.1:8467", "localhost:8467", "[::1]:8467"] {
+            assert!(borrowed_loopback_name(elsewhere, Some(host), &policy), "{host}");
+            assert!(!borrowed_loopback_name(Some("127.0.0.1".parse().unwrap()), Some(host), &policy), "{host}");
+        }
+        assert!(!borrowed_loopback_name(elsewhere, Some("192.0.2.1:8467"), &policy));
+        assert!(!borrowed_loopback_name(elsewhere, None, &policy));
+        let bridge = Policy { hosts: vec!["127.0.0.1".into()], ..default_policy() };
+        assert!(!borrowed_loopback_name(elsewhere, Some("127.0.0.1:8467"), &bridge));
+        assert!(borrowed_loopback_name(elsewhere, Some("localhost:8467"), &bridge));
+    }
+
     #[test]
     fn ward_beck_pages_are_allowed() {
         let policy = default_policy();
@@ -698,28 +725,27 @@ mod tests {
         }
     }
 
-    /// The control peer rule: off, everyone writes; on, this machine, a listed address and a token holder only (H5).
+    /// The control peer rule: this machine, a listed address and a token holder write; nobody else does (H5).
     #[test]
     fn control_peers_rule() {
         let policy = Policy { token: Some("s3cret".into()), ..default_policy() };
         let address = |text: &str| Some(text.parse::<IpAddr>().unwrap());
-        assert!(control_rule(address("192.168.1.20"), None, None, &policy), "not set: as before");
-        let blocks = read_control_peers(Some("loopback, 10.0.0.7, 192.168.5.0/24, fd00::/8, nonsense, 10.0.0.0/40")).unwrap();
+        let unset = read_control_peers(None);
+        assert!(!control_rule(address("192.168.1.20"), None, &unset, &policy), "not set: no other machine");
+        assert!(control_rule(address("127.0.0.1"), None, &unset, &policy), "not set: this machine");
+        let blocks = read_control_peers(Some("loopback, 10.0.0.7, 192.168.5.0/24, fd00::/8, nonsense, 10.0.0.0/40"));
         assert_eq!(blocks.len(), 3);
         for allowed in ["127.0.0.1", "::1", "10.0.0.7", "192.168.5.200", "::ffff:10.0.0.7", "fd12::1"] {
-            assert!(control_rule(address(allowed), None, Some(&blocks), &policy), "{allowed}");
+            assert!(control_rule(address(allowed), None, &blocks, &policy), "{allowed}");
         }
         for refused in ["10.0.0.8", "192.168.6.1", "fe80::1"] {
-            assert!(!control_rule(address(refused), None, Some(&blocks), &policy), "{refused}");
-            assert!(!control_rule(address(refused), Some("Bearer wrong"), Some(&blocks), &policy), "{refused}");
-            assert!(control_rule(address(refused), Some("Bearer s3cret"), Some(&blocks), &policy), "{refused}");
+            assert!(!control_rule(address(refused), None, &blocks, &policy), "{refused}");
+            assert!(!control_rule(address(refused), Some("Bearer wrong"), &blocks, &policy), "{refused}");
+            assert!(control_rule(address(refused), Some("Bearer s3cret"), &blocks, &policy), "{refused}");
         }
-        assert!(!control_rule(None, None, Some(&blocks), &policy), "no address is not this machine");
-        // set but empty: on, this machine only
-        let none = read_control_peers(Some("")).unwrap();
-        assert!(none.is_empty() && !control_rule(address("10.0.0.7"), None, Some(&none), &policy));
-        assert!(control_rule(address("127.0.0.1"), None, Some(&none), &policy));
-        assert!(control_rule(address("10.9.9.9"), None, Some(&[PeerBlock::parse("0.0.0.0/0").unwrap()]), &policy));
+        assert!(!control_rule(None, None, &blocks, &policy), "no address is not this machine");
+        assert!(read_control_peers(Some("")).is_empty());
+        assert!(control_rule(address("10.9.9.9"), None, &[PeerBlock::parse("0.0.0.0/0").unwrap()], &policy));
     }
 
     #[test]

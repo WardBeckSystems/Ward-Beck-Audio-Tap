@@ -209,7 +209,7 @@ impl MxlEngine {
         // A flow of another process: the last 100 milliseconds before its head, read now (Tap #82).
         if let Some(ring_map) = self.external_ring(flow_id) {
             // A writer that stopped (no commit for 1 second) is silent, not its last 100 milliseconds for ever.
-            let (peak, rms) = if current_tai_ns().saturating_sub(ring_map.tai_ns()) > 1_000_000_000 {
+            let (peak, rms) = if current_tai_ns().saturating_sub(ring_map.tai_nanoseconds()) > 1_000_000_000 {
                 (vec![0.0; ring_map.channel_count], vec![0.0; ring_map.channel_count])
             } else {
                 ring_map.levels((ring_map.sample_rate / 10).max(1) as usize)

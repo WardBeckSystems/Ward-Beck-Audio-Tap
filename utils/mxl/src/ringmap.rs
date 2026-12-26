@@ -37,6 +37,13 @@ fn file_id(metadata: &fs::Metadata) -> u64 {
     }
 }
 
+/// The bytes of a ring of `channel_count` channels of `buffer_length` frames of 4 bytes, or None past what a memory
+/// map can hold. Why: both numbers come from a header that another process wrote; a product that wraps would pass the
+/// test of the file's length (WardBeckSystems/WBSps.ca-Site-building-tools#41).
+fn ring_bytes(channel_count: usize, buffer_length: usize) -> Option<usize> {
+    channel_count.checked_mul(buffer_length)?.checked_mul(4).filter(|size| *size <= isize::MAX as usize)
+}
+
 impl RingMap {
     /// Maps the ring in the flow folder `dir` (ring.header + ring.data) and holds it. Gives None when the folder has no
     /// born Ward-Beck ring (no MXL1 header, an empty ring, a data file shorter than the header says) or the sweep
@@ -60,7 +67,7 @@ impl RingMap {
             return None;
         }
         let data_file = File::open(&data_path).ok()?;
-        let size = channel_count * buffer_length * 4;
+        let size = ring_bytes(channel_count, buffer_length)?;
         if (data_file.metadata().ok()?.len() as usize) < size {
             return None;
         }
@@ -89,7 +96,7 @@ impl RingMap {
     }
 
     /// Gives the writer's last commit time (TAI (International Atomic Time) nanoseconds, bytes 24 … 31 of the header). Why: a reader sees a stopped writer.
-    pub fn tai_ns(&self) -> u64 {
+    pub fn tai_nanoseconds(&self) -> u64 {
         unpack_header(&self.header).tai_timestamp_ns
     }
 
@@ -138,6 +145,12 @@ impl RingMap {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_ring_size_that_would_wrap_is_refused() {
+        assert_eq!(ring_bytes(2, 48000), Some(384_000));
+        assert_eq!(ring_bytes(1 << (usize::BITS - 4), 4), None);
+    }
 
     fn base(name: &str) -> std::path::PathBuf {
         let base = std::env::temp_dir().join(format!("wbs-mxl-ringmap-{name}-{}", std::process::id()));

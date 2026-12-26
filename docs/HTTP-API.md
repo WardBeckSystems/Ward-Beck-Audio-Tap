@@ -14,8 +14,8 @@ shows if it takes `GET`, `POST`, or both. A build or an install choice can leave
   must give the token in `WBS_API_TOKEN`: `Authorization: Bearer <token>`, or HTTP Basic with the token as the
   password. Without it the answer is 401. When `WBS_API_TOKEN` is not set, all other addresses get 401.
   The connection is not encrypted: use a token only on a network that you trust.
-- The control protocols (RPC, OSC, NMOS, ST 2138, Ember+, AES70, MOS) have their own ports. Set
-  `WBS_CONTROL_PEERS` to limit their writes to this computer and to named addresses ([DEPLOYMENT.md](DEPLOYMENT.md)).
+- The control protocols (RPC, OSC, NMOS, ST 2138, Ember+, AES70, MOS) have their own ports. They take a write only
+  from this computer until you name the controllers in `WBS_CONTROL_PEERS` ([DEPLOYMENT.md](DEPLOYMENT.md)).
 - A request with an `Origin` must come from a host that serves the XTM (exact names over https, for example
   `https://xtm.wbsps.ca` or `https://ward-beck.ca`; no other subdomain) or from this computer. Other origins get 403.
   `WBS_ALLOW_ORIGINS` adds origins. `WBS_ALLOW_HOSTS` adds host names.
@@ -23,7 +23,9 @@ shows if it takes `GET`, `POST`, or both. A build or an install choice can leave
 - A page that another computer loads from the Tap sends its own `Origin` with each `POST`. Put that origin
   (`http://192.168.1.5:8467`) in `WBS_ALLOW_ORIGINS`.
 - These `POST` routes work only from this computer: `/api/profile`, `/api/site/update`, `/api/processes/upgrade`,
-  `/api/modules`, `/api/companions`.
+  `/api/modules`, `/api/companions`, `/api/abandon`.
+- A request from another address whose `Host` is a loopback name (`127.0.0.1`, `localhost`, `[::1]`) gets 403, with
+  or without the token. A name that `WBS_ALLOW_HOSTS` lists is not refused.
 - Send the header `X-WBS-Client` to give your name to the change log.
 - 409 `{"refused": …}`: the install profile does not permit the action.
 - 503: the worker queue or the stream limit is full.

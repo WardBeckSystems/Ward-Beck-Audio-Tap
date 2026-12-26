@@ -727,6 +727,11 @@ mod tests {
         assert_eq!((&snapshot["write_head"], &snapshot["meter_head"]), (&json!(6144), &json!(5120)));
         assert_eq!(snapshot["channels"][0]["peak_db"], -120.0);
         assert_eq!(serde_json::to_string(&snapshot["channels"][0]["min"][0]).unwrap(), "0.0");
+        // negative zeros read as silence too, on every processor
+        let mut ring = TapRing::new(2, 1024, 48000, 0.0);
+        ring.write(&vec![vec![-0.0f32; 1024]; 2]);
+        let channel = &ring.snapshot(60)[0];
+        assert_eq!(serde_json::to_string(&(&channel["min"][0], &channel["max"][0])).unwrap(), "[0.0,0.0]");
     }
 
     /// An MXL writer of another process. The tests start, stop, restart and resize it.

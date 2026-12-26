@@ -406,7 +406,7 @@ pub fn serving() -> Option<u16> {
 ///
 /// Why: a writable IS-05 is a control path from the network; the profile keeps it shut on a listening Tap. A web page
 /// that is not known may read the node, as IS-04 and IS-05 require, and not write (wbs_common::guard, "The node ports").
-/// While `WBS_CONTROL_PEERS` is set, the peer must be allowed by it (guard::control_write_allowed).
+/// The peer is this machine, one that `WBS_CONTROL_PEERS` lists, or a token holder (guard::control_write_allowed).
 fn write(path: &str, body: &str, peer: Option<std::net::SocketAddr>, authorization: Option<&str>, origin: Option<&str>, host: Option<&str>) -> Result<Value, (u16, String)> {
     use wbs_common::guard;
     let profile = wbs_common::profile::current();

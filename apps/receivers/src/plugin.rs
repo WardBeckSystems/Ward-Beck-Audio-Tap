@@ -338,6 +338,8 @@ mod tests {
     #[test]
     fn the_path_follows_what_is_added_and_taken() {
         use wbs_plugin::path::Input;
+        // the running points are one table for the whole process, and the remembered test uses rx13 too
+        let _serial_guard = wbs_common::profile::serial();
         let slot = crate::slot_named("rx13").unwrap();
         let (flow, fold) = (SLOTS[slot].flow_id, SLOTS[slot].fold_flow_id);
         let words = |hop: &wbs_plugin::path::Hop| format!("{:?} {:?}", hop.inputs, hop.steps);

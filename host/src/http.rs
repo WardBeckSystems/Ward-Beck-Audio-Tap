@@ -218,15 +218,23 @@ fn unsupported(method: &str) -> Reply {
     Reply::Raw(501, vec![("Content-Type".into(), "text/html;charset=utf-8".into()), ("Connection".into(), "close".into())], body)
 }
 
-/// Answers a caller that is not on this machine and gives no token (wbs_common::guard::peer_allowed): 401, and the
+/// Answers a caller that is not on this machine and names it by a loopback name (403), or gives no token (wbs_common::guard::peer_allowed): 401, and the
 /// browser then asks for the token. None: the caller can go on. The racks call the supervisor with their own secret,
 /// from the bind address. A preflight carries no token by design; it gets an empty 204 and does nothing else.
 ///
 /// Why: the Tap port and the panel ports listen on WBS_BIND (security audit 2026-12-24, H7).
 pub(crate) fn refuse_peer(connection: &mut Connection, request: &Request, path: &str) -> Option<Next> {
     let peer = request.remote.map(|address| address.ip());
-    if wbs_common::guard::peer_allowed(peer, request.header("Authorization"), wbs_common::guard::policy()) || crate::racks::trusted(request) {
+    if crate::racks::trusted(request) {
         return None;
+    }
+    let borrowed = wbs_common::guard::borrowed_loopback_name(peer, request.header("Host"), wbs_common::guard::policy());
+    if !borrowed && wbs_common::guard::peer_allowed(peer, request.header("Authorization"), wbs_common::guard::policy()) {
+        return None;
+    }
+    if borrowed {
+        wbs_common::guard::log_refusal(&format!("host {} from another machine", request.header("Host").unwrap_or("")), &request.method, path, &peer.map(|address| address.to_string()).unwrap_or_default());
+        return Some(send(connection, request, Reply::Empty(403)));
     }
     if request.method == "OPTIONS" {
         return Some(send(connection, request, Reply::Empty(204)));
@@ -444,10 +452,11 @@ pub(crate) fn handle(connection: &mut Connection, request: Request, _panel: Opti
     }
 }
 
-/// The POST routes that only this machine can call: the profile, and the site self-update (Tap #16).
+/// The POST routes that only this machine can call: the profile, the site self-update (Tap #16), and the stop of the
+/// Tap (security audit 2026-12-24, H7).
 /// Why: a page on another machine must not change the profile or swap the site.
 // /api/companions downloads and runs plugin code: from this computer only
-const LOOPBACK_POSTS: [&str; 5] = ["/api/profile", "/api/site/update", "/api/processes/upgrade", "/api/modules", "/api/companions"];
+const LOOPBACK_POSTS: [&str; 6] = ["/api/profile", "/api/site/update", "/api/processes/upgrade", "/api/modules", "/api/companions", "/api/abandon"];
 
 /// Gives a binary body (Content-Length, at most 4 mebibytes). Why: the audio of a page comes as POST /api/ingest/<what>.
 fn read_bytes(request: &Request) -> Result<&[u8], String> {
@@ -629,6 +638,36 @@ mod tests {
             let (headers, body) = run(&request_of(accept_encoding), content_type, original);
             assert!(!headers.iter().any(|(key, _)| key == "Content-Encoding") && body == original, "{accept_encoding:?} {content_type}");
         }
+    }
+
+    /// The status line that the Tap port answers to a GET of /api/instance from `peer`, with `host` as its Host.
+    fn status_of(peer: &str, host: &str) -> String {
+        use std::io::Read;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let mut connection = Connection::new(listener.accept().unwrap().0);
+        let request = Request {
+            method: "GET".into(),
+            url: "/api/instance".into(),
+            http11: true,
+            headers: vec![("Host".to_string(), host.to_string())],
+            remote: Some(std::net::SocketAddr::new(peer.parse().unwrap(), 50000)),
+            body: Vec::new(),
+            body_error: None,
+        };
+        handle(&mut connection, request, None);
+        drop(connection);
+        let mut answer = String::new();
+        client.read_to_string(&mut answer).unwrap();
+        answer.lines().next().unwrap_or("").to_string()
+    }
+
+    /// Another machine that names itself local is refused; this machine is answered (security audit 2026-12-24, H7).
+    #[test]
+    fn a_loopback_host_from_another_machine_is_refused() {
+        assert_eq!(status_of("192.0.2.7", "127.0.0.1:8467"), "HTTP/1.1 403 Forbidden");
+        assert_eq!(status_of("127.0.0.1", "127.0.0.1:8467"), "HTTP/1.1 200 OK");
+        assert!(LOOPBACK_POSTS.contains(&"/api/abandon"));
     }
 
     #[test]

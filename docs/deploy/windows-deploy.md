@@ -34,7 +34,8 @@ Consequence for deployment: by default `host/src/http.rs` binds only `127.0.0.1`
 port (`-p 8467:8467`) reaches nothing. Set `WBS_BIND=0.0.0.0` and `WBS_API_TOKEN` in the container and publish it
 as `-p 127.0.0.1:8467:8467` to use bridge networking (the HTTP API only; multicast discovery
 still needs host or mirrored networking). The Tap sees such a caller as another computer, so each caller gives the token
-(a browser asks for it: any user name, the token as the password). The recipes below use `network_mode: host`.
+(a browser asks for it: any user name, the token as the password). Set `WBS_ALLOW_HOSTS=127.0.0.1,localhost` too: else a
+loopback name from another address is refused (403). The recipes below use `network_mode: host`.
 
 ---
 
@@ -266,7 +267,7 @@ services:
     volumes: !override
       - /mnt/wslg:/mnt/wslg            # WSLg PulseAudio socket + runtime dir
       - /dev/shm/mxl:/dev/shm/mxl
-      - /run/dbus/system_bus_socket:/run/dbus/system_bus_socket   # needs systemd=true + avahi-daemon
+      # No system D-Bus: it reaches every service of the host. See linux-docker.md to mount it with its AppArmor profile.
     devices: !reset []                 # WSL has no /dev/snd
 ```
 
