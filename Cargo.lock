@@ -5517,6 +5517,7 @@ dependencies = [
  "wbs-log",
  "wbs-plugin",
  "wbs-plugin-build",
+ "wbs-tsl",
 ]
 
 [[package]]
@@ -5865,6 +5866,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "wbs-tsl"
+version = "26.12.22"
+
+[[package]]
 name = "wbs-values"
 version = "26.12.22"
 dependencies = [
@@ -6107,6 +6112,7 @@ dependencies = [
  "wbs-plugin",
  "wbs-plugin-build",
  "wbs-tally",
+ "wbs-tsl",
 ]
 
 [[package]]

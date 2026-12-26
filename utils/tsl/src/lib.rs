@@ -1,5 +1,5 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The TSL (Television Systems Limited tally protocol) UMD (Under-Monitor Display) protocol encoders: v3.1 and v5.0 (TSL Products, "TSL UMD Protocol", v3.1 and v5.0 sections).
+//! The TSL (Television Systems Limited tally protocol) UMD (Under-Monitor Display) protocol, written and read: v3.1 and v5.0 (TSL Products, "TSL UMD Protocol", v3.1 and v5.0 sections).
 //!
 //! Why a separate file: the bytes on the wire are one job, tested byte for byte. Written from the published protocol
 //! description; no other implementation's code is used.
@@ -19,6 +19,12 @@
 //!   CONTROL: bits 0-1 right-hand tally, bits 2-3 text tally, bits 4-5 left-hand tally (0 off, 1 red, 2 green,
 //!            3 amber), bits 6-7 brightness, bits 8-14 reserved, bit 15 control data follows instead of text (0 here)
 //!   TCP: the packet is wrapped: DLE (0xFE) STX (0x02) before it, and each 0xFE in it sent as 0xFE 0xFE.
+//!
+//! Files: lib.rs (the encoders), decode.rs (the decoders). Users: the TALLY bucket (apps/x-tally) and the PTZ
+//! (Pan-Tilt-Zoom) tally input (apps/x-ptz).
+
+mod decode;
+pub use decode::{parse, Display, Stream};
 
 /// A lamp's colour (the v5.0 tally codes). Why: the TALLY MASTER gives one per lamp.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -127,6 +133,26 @@ pub fn version_5_tcp(packet: &[u8]) -> Vec<u8> {
         }
     }
     wrapped
+}
+
+/// Gives the CONTROL word of a v5.0 display with its own colour for each lamp.
+pub fn version_5_lamps(left: Colour, middle: Colour, right: Colour, brightness: u8) -> u16 {
+    right as u16 | ((middle as u16) << 2) | ((left as u16) << 4) | ((brightness.min(3) as u16) << 6)
+}
+
+/// Gives the bytes of one display with a colour for each lamp: a v3.1 message (tally 1 = left lamp lit, tally 2 = right
+/// lamp lit, tally 3 = text lamp lit; v3.1 has no colours), or one v5.0 packet of `screen`. Why: a display that
+/// arrived by TSL, or was set by hand, goes out as it is.
+pub fn display_message(display: &Display, screen: u16, version_5: bool) -> Result<Vec<u8>, String> {
+    let text: String = display.text.chars().filter(|character| character.is_ascii() && !character.is_ascii_control()).take(if version_5 { VERSION_5_MAXIMUM - 12 } else { 16 }).collect();
+    if !version_5 {
+        let mut message = version_31_message(&Umd { index: display.index, colour: Colour::Off, text }, display.brightness)?;
+        message[1] |= u8::from(display.left != Colour::Off) | (u8::from(display.right != Colour::Off) << 1) | (u8::from(display.middle != Colour::Off) << 2);
+        return Ok(message.to_vec());
+    }
+    let mut packet = version_5_packets(screen, &[Umd { index: display.index, colour: Colour::Off, text }], display.brightness).remove(0);
+    packet[8..10].copy_from_slice(&version_5_lamps(display.left, display.middle, display.right, display.brightness).to_le_bytes());
+    Ok(packet)
 }
 
 #[cfg(test)]

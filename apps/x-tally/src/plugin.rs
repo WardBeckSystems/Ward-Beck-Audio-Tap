@@ -23,10 +23,18 @@ impl Plugin for TallyPlugin {
         crate::start();
     }
     fn get(&self, path: &str, _query: &str) -> Option<RouteResult> {
-        (path == "/api/tally").then(|| Ok(json_reply(&crate::status())))
+        match path {
+            "/api/tally" => Some(Ok(json_reply(&crate::status()))),
+            "/api/tally/tsl" => Some(Ok(json_reply(&crate::control::status()))),
+            _ => None,
+        }
     }
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
-        (path == "/api/tally").then(|| loads_obj(body).and_then(|request| crate::post(&request)).map(|reply| json_reply(&reply)))
+        match path {
+            "/api/tally" => Some(loads_obj(body).and_then(|request| crate::post(&request)).map(|reply| json_reply(&reply))),
+            "/api/tally/tsl" => Some(loads_obj(body).and_then(|request| crate::control::post(&request)).map(|reply| json_reply(&reply))),
+            _ => None,
+        }
     }
 }
 

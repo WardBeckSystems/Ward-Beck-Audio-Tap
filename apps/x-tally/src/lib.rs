@@ -4,6 +4,7 @@
 //! Modules:
 //!   X738 TALLY MASTER  LIVE / REH, the source-to-lamp map (16 lamps), TEST ALL
 //!   X739 TSL OUT       per destination (8): TSL (Television Systems Limited tally protocol) v3.1 / v5 key, UDP (User Datagram Protocol) / TCP (Transmission Control Protocol), address, host, port, ON lamp
+//!   X748 TSL CONTROL   TSL taken in (8 inputs), each display an IS-12 object and IS-07 tallies, routes out (control.rs)
 //!
 //! Where the tally comes from: the VISION MIXER's tallies in the Tap's IS-07 store (`vmix/src/<n>/program`,
 //! `vmix/src/<n>/preview`, `vmix/src/<n>/name`; apps/x-vmix), read with `wbs_tally::value`, so the two plugins never
@@ -23,13 +24,15 @@
 //!                      address|screen|on}. The reply is the new GET. (camera: the PTZ camera the lamp lights, 0 none)
 //! ```
 //!
-//! Files: master.rs (the rules, no I/O), tsl.rs (the encoders), cams.rs (the PTZ lamps and their STATEBASE key),
+//! Files: control.rs (TSL CONTROL, /api/tally/tsl), display.rs (its table), master.rs (the rules, no I/O), utils/tsl (the TSL bytes, written and read), cams.rs (the PTZ lamps and their STATEBASE key),
 //! plugin.rs (the host).
 
 pub mod cams;
+pub mod control;
+mod display;
 mod master;
 mod plugin;
-pub mod tsl;
+pub use wbs_tsl as tsl;
 
 pub use master::{CAMERAS, DESTINATIONS, LAMPS, SOURCES};
 pub use plugin::plug;
@@ -48,6 +51,11 @@ use std::time::{Duration, Instant};
 struct Out {
     sent: u64,
     error: String,
+}
+
+/// Gives TSL OUT destination `number` (1 …). Why: the routes of TSL CONTROL send to the same destinations.
+pub(crate) fn destination(number: usize) -> Option<Destination> {
+    lock().master.destinations.get(number.checked_sub(1)?).cloned()
 }
 
 /// The shared state.
@@ -327,6 +335,14 @@ pub fn start() {
     wbs_plugin::spawn_named("tally-tsl", || loop {
         tick(&mut sender());
         std::thread::sleep(Duration::from_millis(100));
+    });
+    control::start();
+    wbs_plugin::spawn_named("tally-tsl-control", || {
+        let mut sockets = control::Sockets::default();
+        loop {
+            control::tick(&mut sockets, &control::sender_of);
+            std::thread::sleep(Duration::from_millis(50));
+        }
     });
 }
 

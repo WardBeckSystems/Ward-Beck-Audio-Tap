@@ -13,6 +13,7 @@ name = "wbs_x_tally"
 
 [dependencies]
 serde_json.workspace = true
+wbs-tsl = { path = "../../utils/tsl" }
 wbs-log.workspace = true
 wbs-plugin.workspace = true
 wbs-tally.workspace = true
