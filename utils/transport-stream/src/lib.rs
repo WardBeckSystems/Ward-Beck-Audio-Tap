@@ -15,9 +15,11 @@
 //! Scrambled packets are counted and dropped (there is no descrambler).
 //!
 //! Files: lib.rs (packets, synchronisation, continuity), tables.rs (the programme tables), units.rs (the packetized
-//! elementary streams), multiplex.rs (the multiplexer), uncompressed.rs (uncompressed audio), send.rs (the network
+//! elementary streams), loudness.rs (the audio meters), forward_error_correction.rs (the repair datagrams of the output), multiplex.rs (the multiplexer), uncompressed.rs (uncompressed audio), send.rs (the network
 //! output), receive.rs (the network input: order, two paths, repairs), monitor.rs (the error counts).
 
+mod forward_error_correction;
+pub mod loudness;
 mod monitor;
 mod multiplex;
 mod receive;
@@ -28,6 +30,7 @@ mod units;
 
 use std::collections::{BTreeMap, BTreeSet};
 
+pub use forward_error_correction::Protector;
 pub use multiplex::{MultiplexCounters, Multiplexer, ProgramSetup, PushError, Setup, StreamSetup};
 pub use monitor::{Monitor, MonitorCounters};
 pub use receive::{ReceiveCounters, Receiver};
@@ -78,6 +81,7 @@ pub struct Demultiplexer {
     units: units::Units,
     /// The packet identifiers to collect. `None`: every audio stream.
     chosen: Option<BTreeSet<u16>>,
+    video: bool,
     counters: Counters,
 }
 
@@ -97,6 +101,11 @@ impl Demultiplexer {
     /// The programmes that the tables announce, in the order of their programme numbers.
     pub fn programs(&self) -> Vec<Program> {
         self.tables.programs()
+    }
+
+    /// Collects the video streams (H.264 and H.265) too. Why: the output passes the picture of an outside encoder on.
+    pub fn collect_video(&mut self) {
+        self.video = true;
     }
 
     /// The error counters.
@@ -186,10 +195,12 @@ impl Demultiplexer {
         let Some(payload) = packet.get(payload_start..).filter(|payload| !payload.is_empty()) else { return };
         if self.tables.carries(packet_identifier) {
             if self.tables.read(packet_identifier, unit_start, payload, &mut self.counters) {
-                let tables = &self.tables;
-                self.units.retain(|collected| tables.is_audio(collected));
+                let (tables, video) = (&self.tables, self.video);
+                self.units.retain(|collected| tables.is_audio(collected) || video && tables.is_video(collected));
             }
-        } else if self.tables.is_audio(packet_identifier) && self.chosen.as_ref().is_none_or(|set| set.contains(&packet_identifier)) {
+        } else if self.tables.is_audio(packet_identifier) && self.chosen.as_ref().is_none_or(|set| set.contains(&packet_identifier))
+            || self.video && self.tables.is_video(packet_identifier)
+        {
             self.units.read(packet_identifier, unit_start, payload, complete, &mut self.counters);
         }
     }

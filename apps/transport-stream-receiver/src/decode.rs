@@ -40,8 +40,10 @@ pub struct Decoder {
 impl Decoder {
     pub fn start(format: &str) -> Result<Self, String> {
         let program = std::env::var("WBS_FFMPEG").unwrap_or_else(|_| "ffmpeg".into());
+        // Not `-fflags nobuffer`: FFmpeg then throws away what it reads while it looks at the input (about a second of
+        // AAC (Advanced Audio Coding)), which moves the sound of one stream against another.
         let mut child = Command::new(&program)
-            .args(["-hide_banner", "-loglevel", "quiet", "-fflags", "nobuffer", "-probesize", "4096", "-analyzeduration", "0", "-f", format, "-i", "pipe:0"])
+            .args(["-hide_banner", "-loglevel", "quiet", "-probesize", "4096", "-analyzeduration", "0", "-f", format, "-i", "pipe:0"])
             .args(["-ar", "48000", "-c:a", "pcm_f32le", "-flush_packets", "1", "-f", "wav", "pipe:1"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -142,5 +144,27 @@ mod tests {
         })
         .unwrap();
         assert_eq!(seen, [(2, vec![0.5, -0.5])]);
+    }
+
+    /// Lip-sync: the decoder gives every sample of what it is given, from the first one.
+    #[test]
+    #[ignore = "needs FFmpeg"]
+    fn a_decoder_loses_no_samples_at_its_start() {
+        for (coder, container, coding) in [("mp2", "mp2", AudioCoding::Mpeg), ("aac", "adts", AudioCoding::AacAdts), ("ac3", "ac3", AudioCoding::Ac3)] {
+            let coded = Command::new("ffmpeg").args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "sine=sample_rate=48000:duration=2", "-ac", "2", "-c:a", coder, "-f", container, "-"]).output().unwrap().stdout;
+            let decoder = Decoder::start(format_of(coding).unwrap()).unwrap();
+            for piece in coded.chunks(1024) {
+                assert!(decoder.push(piece.to_vec()));
+            }
+            let mut frames = 0;
+            while let Ok(block) = decoder.output.recv_timeout(std::time::Duration::from_secs(2)) {
+                frames += block.samples.len() / block.channels;
+                if frames >= 96_000 - 1536 {
+                    break;
+                }
+            }
+            // the last frame waits for the next one while the input is open
+            assert!(frames >= 96_000 - 1536, "{coder}: {frames} samples of 96000");
+        }
     }
 }

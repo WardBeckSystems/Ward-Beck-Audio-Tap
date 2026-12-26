@@ -4483,6 +4483,7 @@ dependencies = [
  "wbs-timer",
  "wbs-touchpanel",
  "wbs-transport-stream-receiver",
+ "wbs-transport-stream-sender",
  "wbs-values",
  "wbs-venues",
  "wbs-watermark-app",
@@ -6052,6 +6053,7 @@ name = "wbs-transport-stream"
 version = "26.12.22"
 dependencies = [
  "socket2 0.5.10",
+ "wbs-gpu",
 ]
 
 [[package]]
@@ -6069,6 +6071,20 @@ dependencies = [
  "wbs-plugin-build",
  "wbs-sdp",
  "wbs-transport-stream",
+]
+
+[[package]]
+name = "wbs-transport-stream-sender"
+version = "26.12.22"
+dependencies = [
+ "serde_json",
+ "wbs-common",
+ "wbs-log",
+ "wbs-mxl",
+ "wbs-plugin",
+ "wbs-plugin-build",
+ "wbs-transport-stream",
+ "wbs-transport-stream-receiver",
 ]
 
 [[package]]

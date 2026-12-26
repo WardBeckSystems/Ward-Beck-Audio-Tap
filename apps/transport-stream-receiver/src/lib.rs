@@ -23,7 +23,8 @@
 
 pub mod decode;
 pub mod engine;
-pub mod loudness;
+/// The meters are in the library, so that the transport stream output measures with the same code.
+pub use wbs_transport_stream::loudness;
 pub mod settings;
 pub mod worker;
 mod plugin;
