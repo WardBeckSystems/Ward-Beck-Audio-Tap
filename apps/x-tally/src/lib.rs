@@ -4,6 +4,7 @@
 //! Modules:
 //!   X738 TALLY MASTER  LIVE / REH, the source-to-lamp map (16 lamps), TEST ALL
 //!   X739 TSL OUT       per destination (8): TSL (Television Systems Limited tally protocol) v3.1 / v5 key, UDP (User Datagram Protocol) / TCP (Transmission Control Protocol), address, host, port, ON lamp
+//!   X749 TALLY LAMPS   lamp devices over sACN (Streaming Architecture for Control Networks) and MQTT (Message Queuing Telemetry Transport), health read back (lamps.rs)
 //!   X748 TSL CONTROL   TSL taken in (8 inputs), each display an IS-12 object and IS-07 tallies, routes out (control.rs)
 //!
 //! Where the tally comes from: the VISION MIXER's tallies in the Tap's IS-07 store (`vmix/src/<n>/program`,
@@ -30,7 +31,9 @@
 pub mod cams;
 pub mod control;
 mod display;
+pub mod lamps;
 mod master;
+mod mqtt;
 mod plugin;
 pub use wbs_tsl as tsl;
 
@@ -337,6 +340,7 @@ pub fn start() {
         std::thread::sleep(Duration::from_millis(100));
     });
     control::start();
+    lamps::start();
     wbs_plugin::spawn_named("tally-tsl-control", || {
         let mut sockets = control::Sockets::default();
         loop {

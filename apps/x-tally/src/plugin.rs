@@ -13,6 +13,9 @@ struct TallyPlugin;
 
 impl Plugin for TallyPlugin {
     wbs_plugin::endpoints!();
+    fn quiet_post(&self, path: &str, body: &str) -> bool {
+        path == "/api/tally/lamps" && crate::lamps::quiet(body)
+    }
     fn name(&self) -> &'static str {
         "xtally"
     }
@@ -26,6 +29,7 @@ impl Plugin for TallyPlugin {
         match path {
             "/api/tally" => Some(Ok(json_reply(&crate::status()))),
             "/api/tally/tsl" => Some(Ok(json_reply(&crate::control::status()))),
+            "/api/tally/lamps" => Some(Ok(json_reply(&crate::lamps::status()))),
             _ => None,
         }
     }
@@ -33,6 +37,7 @@ impl Plugin for TallyPlugin {
         match path {
             "/api/tally" => Some(loads_obj(body).and_then(|request| crate::post(&request)).map(|reply| json_reply(&reply))),
             "/api/tally/tsl" => Some(loads_obj(body).and_then(|request| crate::control::post(&request)).map(|reply| json_reply(&reply))),
+            "/api/tally/lamps" => Some(loads_obj(body).and_then(|request| crate::lamps::post(&request)).map(|reply| json_reply(&reply))),
             _ => None,
         }
     }
