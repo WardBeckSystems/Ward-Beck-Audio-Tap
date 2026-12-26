@@ -5,6 +5,15 @@ CONDITIONING (MXL VIDEO ▸ CONDITIONING BUCKET): FRAME SYNC and COLOUR CORRECT 
 The crate `wbs-x-conditioning` is a plugin of the Ward-Beck Audio Tap (MXL VIDEO). Its face is in the XTM; its engine, routes and
 parameters are here (`src/plugin.rs` declares the parameters).
 
+## APPLY: what waits for a restart
+
+The corrector reads `CC_READ_OFFSET_GRAINS` (DELAY) and `CC_SIMD` at its start; the converter reads its output rate and
+delay at its start. The installer owns the two containers (XTM.WBSps.ca#200). `{"apply": true}` (the face's APPLY key,
+pressed twice; `conditioning/apply` by a protocol) runs the program named in `WBS_CONDITIONING_APPLY` for each
+function that waits: [linux/conditioning/apply.sh](../../linux/conditioning/apply.sh) with
+[compose.yml](../../linux/conditioning/compose.yml). `apply_available` is false while no program is named. The Linux
+installer does not set this up yet.
+
 ## Up, down and cross conversion
 
 `src/conversion.rs` gives the steps between two formats (de-interlace, scale, rate convert, interlace). The
@@ -58,5 +67,7 @@ Module (device name): `conditioning`.
 | `conditioning/frc/delay_ms` | FRAME RATE · DELAY | number 40 … 200 ms, step 1 | yes | yes | `GetConditioningFrcDelayMs`, `SetConditioningFrcDelayMs` |
 | `conditioning/frc/alignment_milliseconds` | FRAME RATE · AUDIO DELAY (MILLISECONDS) | number 0 … 1000 ms, step 1 | yes | – | `GetConditioningFrcAlignmentMilliseconds` |
 | `conditioning/frc/restart` | FRAME RATE · RESTART NEEDED | bool | yes | – | `GetConditioningFrcRestart` |
+| `conditioning/cc_restart` | COLOUR CORRECTOR · RESTART NEEDED | bool | yes | – | `GetConditioningCcRestart` |
+| `conditioning/apply` | APPLY · RESTART WHAT WAITS | action | – | yes (on air) | `FireConditioningApply` |
 | `conditioning/simd` | COLOUR CORRECT · SIMD | enum: auto, avx512, avx512vl, avx2, scalar | yes | yes | `GetConditioningSimd`, `SetConditioningSimd` |
 <!-- /made:protocols -->

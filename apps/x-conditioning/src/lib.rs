@@ -19,6 +19,7 @@
 mod api_tests;
 #[cfg(test)]
 mod real_tests;
+pub mod apply;
 pub mod conversion;
 pub mod crop;
 pub mod dynamic_range;
@@ -103,10 +104,27 @@ pub fn status() -> Value {
 /// Applies POST /api/conditioning, saves, wakes the sender, gives the new GET reply.
 pub fn post(body: &Value) -> Result<Value, String> {
     let (body, unit) = types::parse(body)?;
-    {
+    let restart = {
         let mut engine = lock();
         engine.apply(&body, unit);
         save(&engine.settings);
+        match body.apply {
+            Some(true) => {
+                let program = apply::program().ok_or("APPLY: the installer gave no program (WBS_CONDITIONING_APPLY)")?;
+                Some((program, engine.start_apply()?))
+            }
+            _ => None,
+        }
+    };
+    if let Some((program, jobs)) = restart {
+        wbs_plugin::spawn_named("cond-apply", move || {
+            for job in &jobs {
+                let result = apply::run(&program, job);
+                wbs_log::info("conditioning", &format!("APPLY {}: {}", job.function, result.as_ref().err().map_or("done", String::as_str)));
+                lock().applied(job, result);
+            }
+            lock().applying = false;
+        });
     }
     wake().notify_all();
     Ok(status())
@@ -142,8 +160,9 @@ pub fn poll_once() {
         (engine::channels_of(&channels), simd)
     });
     let converter_live = get(&converter_base, "/api/v1/status").map(|answer| engine::frame_rate_converter_of(&answer));
+    let corrector_start = corrector_live.as_ref().and_then(|_| get(&corrector_base, "/api/v1/config")).and_then(|answer| engine::corrector_start_of(&answer));
     let mut engine = lock();
-    engine.polled(Live { cc: corrector_live, frame_rate_converter: converter_live });
+    engine.polled(Live { cc: corrector_live, frame_rate_converter: converter_live, corrector_start });
     if !engine.dirty.is_empty() {
         wake().notify_all();
     }
