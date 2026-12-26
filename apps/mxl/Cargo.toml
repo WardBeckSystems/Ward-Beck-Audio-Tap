@@ -17,7 +17,7 @@ wbs-sys.workspace = true
 wbs-log.workspace = true
 wbs-net.workspace = true
 wbs-plugin.workspace = true
-wbs-pyshim.workspace = true
+wbs-values.workspace = true
 
 [dev-dependencies]
 wbs-mxl = { workspace = true, features = ["unlocked-clock"] }

@@ -76,13 +76,13 @@ impl FlowViews {
                 bins.last_bin = bin_index as i64;
             }
             bins.first_channel_minimum[bin_index] =
-                python_round(python_minimum(bins.first_channel_minimum[bin_index], sequence_minimum(first_samples)), 5);
+                wbs_values::round_to_places(f64::min(bins.first_channel_minimum[bin_index], sequence_minimum(first_samples)), 5);
             bins.first_channel_maximum[bin_index] =
-                python_round(python_maximum(bins.first_channel_maximum[bin_index], sequence_maximum(first_samples)), 5);
+                wbs_values::round_to_places(f64::max(bins.first_channel_maximum[bin_index], sequence_maximum(first_samples)), 5);
             bins.second_channel_minimum[bin_index] =
-                python_round(python_minimum(bins.second_channel_minimum[bin_index], sequence_minimum(second_samples)), 5);
+                wbs_values::round_to_places(f64::min(bins.second_channel_minimum[bin_index], sequence_minimum(second_samples)), 5);
             bins.second_channel_maximum[bin_index] =
-                python_round(python_maximum(bins.second_channel_maximum[bin_index], sequence_maximum(second_samples)), 5);
+                wbs_values::round_to_places(f64::max(bins.second_channel_maximum[bin_index], sequence_maximum(second_samples)), 5);
             frame_index += run;
         }
     }
@@ -114,12 +114,12 @@ impl Meter {
         let mut square_sum = 0.0f64;
         for &sample in samples {
             let sample = sample as f64;
-            peak = python_maximum(peak, sample.abs());
+            peak = f64::max(peak, sample.abs());
             square_sum += sample * sample;
         }
         let rms = (square_sum / samples.len() as f64).sqrt();
         // Peak: instant attack, approximately 1.5 s fall. RMS: approximately 300 milliseconds ballistics.
-        self.peak[channel] = python_maximum(peak, self.peak[channel] * 0.92);
+        self.peak[channel] = f64::max(peak, self.peak[channel] * 0.92);
         self.rms[channel] += (rms - self.rms[channel]) * 0.35;
     }
 
@@ -157,8 +157,8 @@ impl MxlFlow {
             "write_seq": header.write_seq,
             "tai_timestamp_ns": tai_now,
             "ntp_sec": json_number(ntp_seconds),
-            "second_of_10": json_number(python_round(ntp_seconds % 10.0, 4)),
-            "head_sec": json_number(python_round(header.write_head as f64 / self.sample_rate as f64, 4)),
+            "second_of_10": json_number(wbs_values::round_to_places(ntp_seconds % 10.0, 4)),
+            "head_sec": json_number(wbs_values::round_to_places(header.write_head as f64 / self.sample_rate as f64, 4)),
             "bins": BIN_COUNT,
             "ch0_min": json_number_list(&bins.first_channel_minimum),
             "ch0_max": json_number_list(&bins.first_channel_maximum),
@@ -256,7 +256,7 @@ impl MxlFlow {
             "buffer_length": self.buffer_length,
             "write_head": self.write_head(),
             "meter_head": meter_head,
-            "phase": if self.channel_count == 2 { json_number(python_round(phase, 3)) } else { Value::Null },
+            "phase": if self.channel_count == 2 { json_number(wbs_values::round_to_places(phase, 3)) } else { Value::Null },
             "write_seq": self.write_seq(),
             "born": self.is_born(),
             "channels": channels,
@@ -290,7 +290,7 @@ impl MxlFlow {
             "tail_index": tail,
             "requested_count": count,
             "lead_frames": lead_frames,
-            "lead_ms": json_number(python_round((lead_frames as f64 / self.sample_rate as f64) * 1000.0, 2)),
+            "lead_ms": json_number(wbs_values::round_to_places((lead_frames as f64 / self.sample_rate as f64) * 1000.0, 2)),
             "is_wrapped": is_wrapped,
             "slice1": {"start": tail, "length": first_slice_length},
             "slice2": if is_wrapped { json!({"start": 0, "length": second_slice_length}) } else { Value::Null },
@@ -317,8 +317,8 @@ impl MxlFlow {
                 let (mut minimums, mut maximums) = (Vec::with_capacity(starts.len()), Vec::with_capacity(starts.len()));
                 for &start in &starts {
                     let window_samples: Vec<f64> = self.read_channel(&maps, channel, start, window).into_iter().map(f64::from).collect();
-                    minimums.push(python_round(python_minimum(0.0, sequence_minimum(&window_samples)), 5));
-                    maximums.push(python_round(python_maximum(0.0, sequence_maximum(&window_samples)), 5));
+                    minimums.push(wbs_values::round_to_places(f64::min(0.0, sequence_minimum(&window_samples)), 5));
+                    maximums.push(wbs_values::round_to_places(f64::max(0.0, sequence_maximum(&window_samples)), 5));
                 }
                 json!({
                     "min": json_number_list(&minimums),

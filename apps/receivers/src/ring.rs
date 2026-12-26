@@ -7,7 +7,6 @@
 use crate::RING_PACKETS;
 use serde_json::{json, Map, Value};
 use wbs_common::PcmChunk;
-use wbs_pyshim::socket as py;
 
 /// A planar Float32 ring for each channel, with waveform bins and meters.
 ///
@@ -92,9 +91,9 @@ impl TapRing {
                 self.data[channel][..frame_count - first].copy_from_slice(&source[first..frame_count]);
             }
             // The meters of this packet.
-            let packet_peak = py::maximum_of_two(py::maximum_of(source), -py::minimum_of(source));
-            let mean_square = py::fsum_neumaier(source.iter().map(|&sample| (sample as f64) * (sample as f64))) / frame_count as f64;
-            self.peak[channel] = py::maximum_of_two(packet_peak, self.peak[channel] * self.peak_fall);
+            let packet_peak = source.iter().fold(0.0f64, |peak, &sample| peak.max((sample as f64).abs()));
+            let mean_square = source.iter().map(|&sample| (sample as f64) * (sample as f64)).sum::<f64>() / frame_count as f64;
+            self.peak[channel] = packet_peak.max(self.peak[channel] * self.peak_fall);
             self.rms[channel] += (mean_square.sqrt() - self.rms[channel]) * self.rms_smoothing;
         }
         // Bins: the write head resets a bin when it first goes into it.
@@ -108,7 +107,8 @@ impl TapRing {
             self.last_bin = bin as i64;
             for channel in 0..self.channels {
                 let segment = &planar[channel][offset + written..offset + written + run];
-                let (low, high) = (py::minimum_of(segment) as f32, py::maximum_of(segment) as f32);
+                let low = segment.iter().copied().fold(f32::INFINITY, f32::min);
+                let high = segment.iter().copied().fold(f32::NEG_INFINITY, f32::max);
                 if fresh {
                     self.bin_minimums[channel][bin] = low;
                     self.bin_maximums[channel][bin] = high;
@@ -133,12 +133,12 @@ impl TapRing {
     /// Why: the XTM draws the waveform and the meters of a slot from this snapshot. The key order is a contract.
     pub fn snapshot(&self, bins: usize) -> Vec<Value> {
         let step = (self.bin_count / bins.max(1)).max(1);
-        let decibels_of = |level: f64| if level > 1e-6 { py::round(20.0 * level.log10(), 2) } else { -120.0 };
+        let decibels_of = |level: f64| if level > 1e-6 { wbs_values::round_to_places(20.0 * level.log10(), 2) } else { -120.0 };
         (0..self.channels)
             .map(|channel| {
                 let (minimums, maximums) = (&self.bin_minimums[channel], &self.bin_maximums[channel]);
-                let low: Vec<f64> = (0..self.bin_count).step_by(step).map(|start| py::round(py::minimum_of(&minimums[start..(start + step).min(self.bin_count)]), 5)).collect();
-                let high: Vec<f64> = (0..self.bin_count).step_by(step).map(|start| py::round(py::maximum_of(&maximums[start..(start + step).min(self.bin_count)]), 5)).collect();
+                let low: Vec<f64> = (0..self.bin_count).step_by(step).map(|start| wbs_values::round_to_places(minimums[start..(start + step).min(self.bin_count)].iter().copied().fold(f32::INFINITY, f32::min) as f64, 5)).collect();
+                let high: Vec<f64> = (0..self.bin_count).step_by(step).map(|start| wbs_values::round_to_places(maximums[start..(start + step).min(self.bin_count)].iter().copied().fold(f32::NEG_INFINITY, f32::max) as f64, 5)).collect();
                 let mut map = Map::new();
                 map.insert("min".into(), json!(low));
                 map.insert("max".into(), json!(high));

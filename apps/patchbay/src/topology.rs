@@ -11,7 +11,7 @@ use crate::routes::apply_routes;
 use crate::sources::{refresh_sources, field_of};
 use crate::tone::stop_test_tone;
 use crate::{
-    _kill_process, bitbuddy_active, patchbay_data, kill_process, physical_sink, py, selected_source, set_selected_source, tab_lines,
+    _kill_process, bitbuddy_active, patchbay_data, kill_process, physical_sink, selected_source, set_selected_source, tab_lines,
     test_tone_active, HW1, MAP_51, SURROUND_SINKS, WBS_SINKS,
 };
 use serde_json::{json, Value};
@@ -79,7 +79,7 @@ pub fn move_all_streams_to(target_sink: &str) {
     }
     let (_, inputs_out, _) = run_cmd(&["pactl", "list", "short", "sink-inputs"]);
     for parts in tab_lines(&inputs_out) {
-        if py::isdigit(parts[0]) {
+        if parts[0].parse::<u32>().is_ok() {
             run_mutating(&["pactl", "move-sink-input", parts[0], target_sink]);
         }
     }
@@ -101,7 +101,7 @@ pub fn load_module(arguments: &[String]) -> Option<i64> {
     let mut command: Vec<&str> = vec!["pactl", "load-module"];
     command.extend(arguments.iter().map(|argument| argument.as_str()));
     let (code, out, error_text) = run_mutating(&command);
-    if code == 0 && py::isdigit(&out) {
+    if code == 0 && out.parse::<u32>().is_ok() {
         if let Ok(id) = out.parse::<i64>() {
             let mut data = patchbay_data();
             data.managed_modules.push(id);
@@ -137,7 +137,7 @@ pub(crate) fn module_link(arguments: &[String]) -> Option<Result<wbs_plugin::pat
 pub fn wbs_module_identifiers(modules_out: &str) -> Vec<i64> {
     let mut identifiers: Vec<i64> = tab_lines(modules_out)
         .into_iter()
-        .filter(|parts| parts.len() >= 3 && parts[2].contains("wbs_") && py::isdigit(parts[0]))
+        .filter(|parts| parts.len() >= 3 && parts[2].contains("wbs_") && parts[0].parse::<u32>().is_ok())
         .filter_map(|parts| parts[0].parse().ok())
         .collect();
     identifiers.sort_unstable_by(|first, second| second.cmp(first));
@@ -264,7 +264,7 @@ pub fn parse_process_list(process_list_out: &str) -> Vec<(u32, u32, String)> {
         let mut rest_words = rest.splitn(2, char::is_whitespace);
         let parent_text = rest_words.next().unwrap_or("");
         let arguments = rest_words.next().unwrap_or("").trim_start();
-        if !arguments.is_empty() && py::isdigit(process_text) && py::isdigit(parent_text) {
+        if !arguments.is_empty() && process_text.parse::<u32>().is_ok() && parent_text.parse::<u32>().is_ok() {
             if let (Ok(process_id), Ok(parent_process_id)) = (process_text.parse(), parent_text.parse()) {
                 if let Some(entry) = rows.iter_mut().find(|row| row.0 == process_id) {
                     *entry = (process_id, parent_process_id, arguments.to_string());
@@ -361,7 +361,7 @@ pub fn reset_all() -> Value {
         let _state = state_lock();
         let (_, modules_out, _) = run_cmd(&["pactl", "list", "short", "modules"]);
         for parts in tab_lines(&modules_out) {
-            if parts.len() < 2 || !py::isdigit(parts[0]) {
+            if parts.len() < 2 || parts[0].parse::<u32>().is_err() {
                 continue;
             }
             let Ok(module_id) = parts[0].parse::<i64>() else { continue };
@@ -381,7 +381,7 @@ pub fn reset_all() -> Value {
     let (_, process_list_out, _) = run_cmd(&["ps", "-u", &user_id, "-o", "pid=,ppid=,args="]);
     for (process_id, arguments) in stray_processes(&parse_process_list(&process_list_out), own_process_id) {
         if _kill_process(process_id) {
-            processes.push(format!("{} {}", process_id, py::head(&arguments, 90)));
+            processes.push(format!("{} {}", process_id, arguments.chars().take(90).collect::<String>()));
         }
     }
 

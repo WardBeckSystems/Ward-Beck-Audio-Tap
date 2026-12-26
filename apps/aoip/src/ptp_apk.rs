@@ -6,7 +6,6 @@
 
 use crate::ptp_rows::parse_ptp_discovery;
 use crate::registry::registry;
-use crate::py;
 use crate::{PTP_MAXIMUM_CLOCKS, PTP_SOURCE_BURST, PTP_SOURCE_PER_SECOND};
 use apkaudio_ptp::diagnostics::Diagnostics;
 use apkaudio_ptp::message::PtpMessage;
@@ -96,11 +95,11 @@ pub fn ptp_offset(diagnostics: &Value) -> Value {
 /// Why: the Timing tab shows a log of the PTP changes.
 pub fn ptp_events(previous: &[Value], now: &[Value]) -> Vec<Value> {
     let key = |clock: &Value| {
-        format!("{}|{}|{}|{}", clock["version"], py::str_of(&clock["variant"]), py::str_of(&clock["domain"]), clock["clock_identity"].as_str().unwrap_or(""))
+        format!("{}|{}|{}|{}", clock["version"], wbs_values::text_of(&clock["variant"]), wbs_values::text_of(&clock["domain"]), clock["clock_identity"].as_str().unwrap_or(""))
     };
     let name = |clock: &Value| {
         let port = clock["interface"].as_str().map(|previous_clock| format!(" on {previous_clock}")).unwrap_or_default();
-        format!("PTPv{} domain {}{port}", clock["version"], py::str_of(&clock["domain"]))
+        format!("PTPv{} domain {}{port}", clock["version"], wbs_values::text_of(&clock["domain"]))
     };
     let event = |kind: &str, text: String, clock: &Value| {
         json!({"kind": kind, "text": text, "port": clock["interface"], "domain": clock["domain"], "version": clock["version"]})
@@ -298,7 +297,7 @@ pub(crate) fn run_ptp_apk(stop: Arc<AtomicBool>) {
         }
         if !open {
             // No transport is open. Try again later (usually a setcap and a restart repair it).
-            py::wait(&stop, 10.0);
+            wbs_sys::wait_or_stopped(&stop, 10.0);
             continue;
         }
         // The Tap does not use the pairs that the tracker finds. With no wait time, it keeps one open exchange at most,

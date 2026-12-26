@@ -12,7 +12,7 @@ ureq = { workspace = true, features = ["tls"] }
 wbs-common.workspace = true
 wbs-log.workspace = true
 wbs-plugin.workspace = true
-wbs-pyshim.workspace = true
+wbs-values.workspace = true
 
 [build-dependencies]
 wbs-plugin-build.workspace = true

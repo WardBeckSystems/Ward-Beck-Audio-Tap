@@ -114,12 +114,56 @@ pub fn reuse_port(socket: &socket2::Socket) {
 }
 
 /// Gives [(index, name)] of the network interfaces. Why: the listeners join multicast on each interface.
+#[cfg(windows)]
 pub fn interfaces() -> Vec<(u32, String)> {
     apkaudio_ptp::net::list_interfaces()
         .unwrap_or_default()
         .into_iter()
         .map(|(name, index, _, _)| (index, name))
         .collect()
+}
+
+/// Gives [(index, name)] of the network interfaces, with or without an address. Why: the listeners join multicast on
+/// each interface.
+#[cfg(unix)]
+pub fn interfaces() -> Vec<(u32, String)> {
+    let mut found = Vec::new();
+    // SAFETY: if_nameindex gives a list that ends with an index of 0, and if_freenameindex frees it once.
+    unsafe {
+        let list = libc::if_nameindex();
+        if list.is_null() {
+            return found;
+        }
+        let mut entry = list;
+        while (*entry).if_index != 0 && !(*entry).if_name.is_null() {
+            let name = std::ffi::CStr::from_ptr((*entry).if_name).to_string_lossy().into_owned();
+            found.push(((*entry).if_index, name));
+            entry = entry.add(1);
+        }
+        libc::if_freenameindex(list);
+    }
+    found
+}
+
+/// Tells if a socket error is only its read time limit. Why: a time-out is not a fault.
+pub fn is_timeout(error: &std::io::Error) -> bool {
+    matches!(error.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut)
+}
+
+/// Sleeps at most `seconds`. It stops early and gives true when `stop` is set.
+/// Why: a listener loop must stop at once when the Tap stops.
+pub fn wait_or_stopped(stop: &std::sync::atomic::AtomicBool, seconds: f64) -> bool {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs_f64(seconds.max(0.0));
+    loop {
+        if stop.load(std::sync::atomic::Ordering::Relaxed) {
+            return true;
+        }
+        let now = std::time::Instant::now();
+        if now >= end {
+            return false;
+        }
+        std::thread::sleep((end - now).min(std::time::Duration::from_millis(50)));
+    }
 }
 
 /// The conversion of captured frames to s16le at 48 kHz (Windows and macOS use it; built on all OSes for its test).

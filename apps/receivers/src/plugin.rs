@@ -10,7 +10,6 @@ use serde_json::{json, Map, Value};
 use wbs_common::PcmChunk;
 use wbs_plugin::reply::loads_obj;
 use wbs_plugin::{json_reply, services, Plugin, RouteResult};
-use wbs_pyshim as py;
 
 use crate::{ams81, SLOTS, TEST_POINT};
 
@@ -49,11 +48,11 @@ impl Plugin for Receivers {
             "/api/testpoint" => Some((|| {
                 // `{kind: hw|pw|mxl|aoip, ref, label}` connects the test point. `{stop: true}` disconnects it.
                 let data = loads_obj(body)?;
-                let payload = if data.get("stop").map(py::truthy).unwrap_or(false) {
+                let payload = if data.get("stop").map(wbs_values::is_switched_on).unwrap_or(false) {
                     crate::stop_point();
                     crate::status()
                 } else {
-                    let text_of = |key: &str| data.get(key).map(py::str_of).unwrap_or_default();
+                    let text_of = |key: &str| data.get(key).map(wbs_values::text_of).unwrap_or_default();
                     json!({"active": true, "point": crate::set_point(&text_of("kind"), &text_of("ref"), &text_of("label"))})
                 };
                 Ok(json_reply(&payload))
@@ -71,9 +70,9 @@ impl Plugin for Receivers {
 ///
 /// Why: the XTM faces start and stop the receivers. The function is apart from `post` so that the tests can call it.
 pub(crate) fn receivers_post(data: &Map<String, Value>) -> Result<Value, String> {
-    let text_of = |key: &str| data.get(key).map(py::str_of).unwrap_or_default();
+    let text_of = |key: &str| data.get(key).map(wbs_values::text_of).unwrap_or_default();
     let slot = receiver_slot(&text_of("slot"))?;
-    if data.get("stop").map(py::truthy).unwrap_or(false) {
+    if data.get("stop").map(wbs_values::is_switched_on).unwrap_or(false) {
         crate::disconnect_in(slot);
     } else {
         let kind = if text_of("kind").is_empty() { "aoip".to_string() } else { text_of("kind") };
@@ -123,7 +122,7 @@ fn fold_slot(name: &str) -> Result<usize, String> {
 ///
 /// Why: the keys and faders of the AMS-81 face. The function is apart from `post` so that the tests can call it.
 fn ams81_post(data: &Map<String, Value>) -> Result<Value, String> {
-    let text_of = |key: &str| data.get(key).map(py::str_of).unwrap_or_default();
+    let text_of = |key: &str| data.get(key).map(wbs_values::text_of).unwrap_or_default();
     let slot = fold_slot(&text_of("slot"))?;
     {
         let mut all = ams81::settings();

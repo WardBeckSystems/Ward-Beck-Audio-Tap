@@ -5,13 +5,12 @@
 //! `run_pipewire`; the tests call `resolve_pipewire_in` and `parse_graph_quantum` with fixed data.
 
 use crate::point::TestPoint;
-use crate::{lock, run, PythonError, TapRing, MAXIMUM_CHANNELS, RING_SECONDS};
+use crate::{lock, run, PointError, TapRing, MAXIMUM_CHANNELS, RING_SECONDS};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::io::Read;
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
-use wbs_pyshim::socket as py;
 
 /// Gives the PipeWire graph (pw-dump). Tries three times, 8 s each. Empty when pw-dump never answered.
 ///
@@ -38,7 +37,7 @@ pub fn parse_graph_quantum(out: &str) -> i64 {
     for (key, slot) in [("clock.force-quantum", &mut force), ("clock.quantum", &mut quantum)] {
         if let Some(found_at) = out.find(&format!("'{key}'")) {
             if let Some((_, rest)) = out[found_at..].split_once("value:'") {
-                if let Some(value) = py::parse_int(rest.split('\'').next().unwrap_or("")) {
+                if let Ok(value) = rest.split('\'').next().unwrap_or("").trim().parse() {
                     *slot = Some(value);
                 }
             }
@@ -66,9 +65,9 @@ pub type PipewireTarget = (Vec<String>, String, i64);
 ///
 /// Why: the user picks a card or a node. parec needs a source, a sink monitor or a playback stream. For a capture
 /// stream, the function takes the node that feeds it. The errors tell the user why a reference has no audio.
-pub fn resolve_pipewire_in(kind: &str, reference: &str, objects: Vec<Value>) -> Result<(PipewireTarget, Vec<Value>), PythonError> {
+pub fn resolve_pipewire_in(kind: &str, reference: &str, objects: Vec<Value>) -> Result<(PipewireTarget, Vec<Value>), PointError> {
     if objects.is_empty() {
-        return Err(PythonError::lookup("PipeWire did not answer (pw-dump): is the sound server running?".to_string()));
+        return Err(PointError::new("PipeWire did not answer (pw-dump): is the sound server running?".to_string()));
     }
     let empty = Map::new();
     let properties = |object: &Value| -> Map<String, Value> {
@@ -90,7 +89,7 @@ pub fn resolve_pipewire_in(kind: &str, reference: &str, objects: Vec<Value>) -> 
         objects: &[Value],
         by_id: &HashMap<Option<i64>, &Value>,
         properties: &dyn Fn(&Value) -> Map<String, Value>,
-    ) -> Result<Option<PipewireTarget>, PythonError> {
+    ) -> Result<Option<PipewireTarget>, PointError> {
         let object = match by_id.get(&node_id) {
             Some(found) => *found,
             None => return Ok(None),
@@ -103,7 +102,7 @@ pub fn resolve_pipewire_in(kind: &str, reference: &str, objects: Vec<Value>) -> 
         let media_class = text_of("media.class");
         let name = text_of("node.name");
         let channels_value = properties_map.get("audio.channels").cloned().unwrap_or(Value::Null);
-        let channel_count = if py::truthy(&channels_value) { py::integer_of(&channels_value)? } else { 2 };
+        let channel_count = if wbs_values::is_switched_on(&channels_value) { wbs_values::whole_number_of(&channels_value)? } else { 2 };
         if media_class.starts_with("Audio/Source") {
             return Ok(Some((vec![format!("--device={name}")], format!("{name} (source)"), channel_count)));
         }
@@ -111,8 +110,8 @@ pub fn resolve_pipewire_in(kind: &str, reference: &str, objects: Vec<Value>) -> 
             return Ok(Some((vec![format!("--device={name}.monitor")], format!("{name} (sink monitor)"), channel_count)));
         }
         if media_class == "Stream/Output/Audio" {
-            let serial = py::str_of(properties_map.get("object.serial").unwrap_or(&Value::Null));
-            let app = properties_map.get("application.name").filter(|value| py::truthy(value)).map(py::str_of).unwrap_or(name.clone());
+            let serial = wbs_values::text_of(properties_map.get("object.serial").unwrap_or(&Value::Null));
+            let app = properties_map.get("application.name").filter(|value| wbs_values::is_switched_on(value)).map(wbs_values::text_of).unwrap_or(name.clone());
             return Ok(Some((vec![format!("--monitor-stream={serial}")], format!("{app} (playback stream)"), channel_count)));
         }
         if media_class == "Stream/Input/Audio" && depth == 0 {
@@ -134,13 +133,13 @@ pub fn resolve_pipewire_in(kind: &str, reference: &str, objects: Vec<Value>) -> 
     }
 
     if kind == "hw" {
-        let card = py::strip(&reference.replace("card", "")).to_string();
+        let card = reference.replace("card", "").trim().to_string();
         let mut candidates: Vec<&Value> = objects
             .iter()
             .filter(|object| {
                 let properties_map = properties(object);
                 type_of(object).ends_with("Node")
-                    && py::str_of(properties_map.get("alsa.card").unwrap_or(&json!(""))) == card
+                    && wbs_values::text_of(properties_map.get("alsa.card").unwrap_or(&json!(""))) == card
                     && (text_of(&properties_map, "media.class").starts_with("Audio/Source") || text_of(&properties_map, "media.class").starts_with("Audio/Sink"))
             })
             .collect();
@@ -150,18 +149,18 @@ pub fn resolve_pipewire_in(kind: &str, reference: &str, objects: Vec<Value>) -> 
                 return Ok((target, objects.clone()));
             }
         }
-        return Err(PythonError::lookup(format!("ALSA card {card} has no PipeWire node (profile off or card busy)")));
+        return Err(PointError::new(format!("ALSA card {card} has no PipeWire node (profile off or card busy)")));
     }
 
-    let mut object_id = py::parse_int(reference.split('.').next().unwrap_or(""))
-        .ok_or_else(|| PythonError::lookup(format!("not a PipeWire object id: {reference}")))?;
-    let object = by_id.get(&Some(object_id)).copied().ok_or_else(|| PythonError::lookup(format!("PipeWire object {object_id} is gone")))?;
+    let mut object_id: i64 = reference.split('.').next().unwrap_or("").trim().parse()
+        .map_err(|_| PointError::new(format!("not a PipeWire object id: {reference}")))?;
+    let object = by_id.get(&Some(object_id)).copied().ok_or_else(|| PointError::new(format!("PipeWire object {object_id} is gone")))?;
     if type_of(object).ends_with("Port") {
-        object_id = py::integer_of(properties(object).get("node.id").unwrap_or(&json!(-1)))?;
+        object_id = wbs_values::whole_number_of(properties(object).get("node.id").unwrap_or(&json!(-1)))?;
     }
     match node_target(Some(object_id), 0, &objects, &by_id, &properties)? {
         Some(target) => Ok((target, objects.clone())),
-        None => Err(PythonError::lookup(format!("PipeWire object {reference} carries no tappable audio"))),
+        None => Err(PointError::new(format!("PipeWire object {reference} carries no tappable audio"))),
     }
 }
 
@@ -170,19 +169,19 @@ pub fn resolve_pipewire_in(kind: &str, reference: &str, objects: Vec<Value>) -> 
 ///
 /// Why: the SDP (Session Description Protocol) contract (user, 2026-12-19): every PipeWire connection is signalled on the paths, and one that would
 /// be feedback is never made.
-pub(crate) fn point_link(device_arguments: &[String], flow_id: &str, description: &str) -> Result<wbs_plugin::path::Link, PythonError> {
+pub(crate) fn point_link(device_arguments: &[String], flow_id: &str, description: &str) -> Result<wbs_plugin::path::Link, PointError> {
     let device = device_arguments
         .iter()
         .find_map(|argument| argument.strip_prefix("--device="))
-        .ok_or_else(|| PythonError::lookup(format!("no PipeWire device for {description}")))?;
+        .ok_or_else(|| PointError::new(format!("no PipeWire device for {description}")))?;
     wbs_plugin::path::link(device, &format!("flow:{flow_id}"), format!("receiver point: parec of {description}"))
-        .map_err(|error| PythonError { class: "RuntimeError", message: format!("not connected: {error}") })
+        .map_err(|error| PointError::new(format!("not connected: {error}")))
 }
 
 /// The hardware and PipeWire sources of a point.
 impl TestPoint {
     /// Finds the node of the point in the live PipeWire graph. Why: `run_pipewire` needs the parec target.
-    fn resolve_pipewire(&self) -> Result<(PipewireTarget, Vec<Value>), PythonError> {
+    fn resolve_pipewire(&self) -> Result<(PipewireTarget, Vec<Value>), PointError> {
         let objects = pipewire_objects();
         resolve_pipewire_in(&self.kind, &self.reference, objects)
     }
@@ -191,7 +190,7 @@ impl TestPoint {
     ///
     /// Why: a hardware or PipeWire point meters a sound card or a PipeWire node. parec gives the audio without a new
     /// PipeWire client library in the Tap.
-    pub(crate) fn run_pipewire(&self) -> Result<(), PythonError> {
+    pub(crate) fn run_pipewire(&self) -> Result<(), PointError> {
         let ((device_arguments, description, channel_count), _objects) = self.resolve_pipewire()?;
         let channels = (channel_count.min(MAXIMUM_CHANNELS as i64)).max(1) as usize;
         let packet_frames = graph_quantum();
@@ -219,11 +218,7 @@ impl TestPoint {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|error| {
-                let mut python_error = PythonError::from(error);
-                if python_error.class == "FileNotFoundError" {
-                    python_error.message = format!("{}: 'parec'", python_error.message);
-                }
-                python_error
+                PointError::new(format!("parec did not start: {error}"))
             })?;
         *lock(&self.child_process_id) = Some(child.id());
         if self.stopped() {

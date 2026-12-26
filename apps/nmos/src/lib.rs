@@ -22,7 +22,6 @@ use std::time::Duration;
 
 use wbs_common::{guard, state_lock};
 use wbs_plugin::services;
-use wbs_pyshim as py;
 use wbs_common::is_shutting_down;
 
 /// The registries of the discovery. Why: the routes and the services read what the last round found.
@@ -71,7 +70,7 @@ pub fn aoip_telemetry() -> Value {
 /// inspect_aoip()`. Why: the NMOS service gives the AoIP state before the first round ends.
 pub fn aoip_or_inspect() -> Value {
     let telemetry = aoip_telemetry();
-    if py::truthy(&telemetry) {
+    if wbs_values::is_switched_on(&telemetry) {
         telemetry
     } else {
         services::pipeline().inspect_aoip(true)
@@ -102,11 +101,11 @@ pub fn discover_aoip_network() {
     };
     for device in list("dante", "devices") {
         let Some(name) = device.get("name") else { return }; // In Python, a KeyError ended the round.
-        locked_registries.dante.insert(py::str_of(name), device.clone());
+        locked_registries.dante.insert(wbs_values::text_of(name), device.clone());
     }
     for stream in list("ravenna", "streams") {
         let Some(name) = stream.get("name") else { return };
-        locked_registries.ravenna.insert(py::str_of(name), stream.clone());
+        locked_registries.ravenna.insert(wbs_values::text_of(name), stream.clone());
     }
 }
 

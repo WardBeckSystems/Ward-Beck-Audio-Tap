@@ -30,7 +30,7 @@ impl Plugin for Pipeline {
     fn check(&self) -> Result<String, String> {
         let pipe = wbs_plugin::services::pipeline().inspect_full();
         let cards = &pipe["layers"]["layer1_kernel_hardware"]["telemetry"]["card_count"];
-        Ok(format!("3-Layer Linux Audio Pipeline online (ALSA cards: {}).", wbs_pyshim::str_of(cards)))
+        Ok(format!("3-Layer Linux Audio Pipeline online (ALSA cards: {}).", wbs_values::text_of(cards)))
     }
     /// Answers GET /api/pipeline, /api/pipeline/alsa and /api/pipeline/pipewire.
     ///

@@ -6,7 +6,7 @@
 //! functions; plugin.rs calls them for /api/bitbuddy.
 
 use crate::tone::{spawn_pacat, terminate_then_kill};
-use crate::{bit_buddy_configuration, patchbay_data, kill_process, py};
+use crate::{bit_buddy_configuration, patchbay_data, kill_process};
 use serde_json::{json, Map, Value};
 use std::io::Write;
 use std::sync::{Mutex, MutexGuard};
@@ -21,7 +21,7 @@ use wbs_plugin::services;
 pub fn start_bit_buddy(configuration: Map<String, Value>) -> Result<(), String> {
     stop_bit_buddy();
     // The Bit Buddy can run at the same time as the POD-33 tone generator (two flows).
-    let sample_rate = py::integer_of(configuration.get("sample_rate").unwrap_or(&json!(48000)))?;
+    let sample_rate = wbs_values::whole_number_of(configuration.get("sample_rate").unwrap_or(&json!(48000)))?;
     patchbay_data().bit_buddy_active = true;
     let _ = guard(|| services::mxl().start_generator("bit_spitter"));
     {
@@ -54,7 +54,7 @@ fn bit_buddy_file() -> MutexGuard<'static, Option<(String, SpitterFile)>> {
 ///
 /// Why: the user can play a file of their own as the Bit Spitter's pattern.
 pub fn set_bit_buddy_file(data: &Map<String, Value>) -> Result<Value, String> {
-    if data.get("clear").map(py::truthy).unwrap_or(false) {
+    if data.get("clear").map(wbs_values::is_switched_on).unwrap_or(false) {
         *bit_buddy_file() = None;
         return Ok(json!({"file": null}));
     }
@@ -105,7 +105,7 @@ pub(crate) fn base64_decode(text: &str) -> Result<Vec<u8>, String> {
 /// Why: the Bit Spitter synthesizer (wbs_generators) takes its own parameter type.
 pub(crate) fn spitter_parameters(configuration: &Map<String, Value>) -> SpitterParams {
     let text_of = |key: &str, default: &str| configuration.get(key).and_then(|value| value.as_str()).unwrap_or(default).to_string();
-    let flag_of = |key: &str| configuration.get(key).map(py::truthy).unwrap_or(false);
+    let flag_of = |key: &str| configuration.get(key).map(wbs_values::is_switched_on).unwrap_or(false);
     let second_channel_mode = text_of("ch_b", "on");
     let pattern = text_of("pattern", "sweep");
     SpitterParams {

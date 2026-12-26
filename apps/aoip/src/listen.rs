@@ -5,7 +5,7 @@
 //! starts `run_listener` for each listener.
 
 use crate::registry::registry;
-use crate::{interface_address, py};
+use crate::interface_address;
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -17,15 +17,14 @@ use wbs_common::now_f64;
 ///
 /// Why: `describe_error` gives the same texts as the Python port, with the setcap command for a permission error.
 pub(crate) struct OpenError {
-    class: &'static str,
+    kind: io::ErrorKind,
     message: String,
-    errno: Option<i32>,
 }
 
 /// Makes the error from an I/O error. Why: `?` on the socket calls.
 impl From<io::Error> for OpenError {
     fn from(error: io::Error) -> Self {
-        OpenError { class: py::exception_class(&error), message: py::os_error(&error), errno: error.raw_os_error() }
+        OpenError { kind: error.kind(), message: error.to_string() }
     }
 }
 
@@ -33,7 +32,7 @@ impl From<io::Error> for OpenError {
 ///
 /// Why: the snapshot shows why a listener does not listen. A permission error gives the setcap command.
 pub(crate) fn describe_error(error: &OpenError, port: u16) -> String {
-    if error.class == "PermissionError" || matches!(error.errno, Some(1) | Some(13)) {
+    if error.kind == io::ErrorKind::PermissionDenied {
         let executable = std::env::current_exe()
             .ok()
             .and_then(|path| std::fs::canonicalize(&path).ok().or(Some(path)))
@@ -44,12 +43,12 @@ pub(crate) fn describe_error(error: &OpenError, port: u16) -> String {
             error.message
         );
     }
-    format!("UDP {port}: {}: {}", error.class, error.message)
+    format!("UDP {port}: {}", error.message)
 }
 
-/// Reads an IPv4 address with the error of Python's inet_aton. Why: AOIP_IFACE and the groups.
+/// Reads an IPv4 address. Why: AOIP_IFACE and the groups.
 fn parse_ip_version_4_address(text: &str) -> Result<Ipv4Addr, OpenError> {
-    text.parse().map_err(|_| OpenError { class: "OSError", message: "illegal IP address string passed to inet_aton".into(), errno: None })
+    text.parse().map_err(|_| OpenError { kind: io::ErrorKind::InvalidInput, message: format!("{text} is not an IPv4 address") })
 }
 
 /// Binds UDP `port` and joins each multicast group. Gives (socket, joined interfaces, join errors).
@@ -72,13 +71,13 @@ pub(crate) fn open_socket(groups: &[&str], port: u16) -> Result<(UdpSocket, Vec<
         }
         joined.push(interface);
     } else {
-        for (interface_index, name) in py::if_nameindex() {
+        for (interface_index, name) in wbs_sys::interfaces() {
             let mut joined_any = false;
             for group in groups {
                 // struct ip_mreqn {multiaddr, address, ifindex} (Linux).
                 match wbs_net::join_v4(&socket, &parse_ip_version_4_address(group)?, InterfaceIndexOrAddress::Index(interface_index)) {
                     Ok(()) => joined_any = true,
-                    Err(error) => errors.push(format!("{name}: {}", py::os_error(&error))),
+                    Err(error) => errors.push(format!("{name}: {error}")),
                 }
             }
             if joined_any {
@@ -113,7 +112,7 @@ fn receive_loop(socket: UdpSocket, kind: Kind, stop: &AtomicBool) {
     while !stop.load(Ordering::Relaxed) && wbs_common::profile::receive() {
         let (byte_count, address) = match socket.recv_from(&mut buffer) {
             Ok(registry_guard) => registry_guard,
-            Err(error) if py::is_timeout(&error) => continue,
+            Err(error) if wbs_sys::is_timeout(&error) => continue,
             Err(_) => {
                 if stop.load(Ordering::Relaxed) {
                     break;

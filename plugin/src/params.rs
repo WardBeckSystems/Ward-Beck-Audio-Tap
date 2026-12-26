@@ -141,7 +141,7 @@ impl Param {
             return Value::Null;
         }
         match &self.kind {
-            Kind::Bool => json!(wbs_pyshim::truthy(value)),
+            Kind::Bool => json!(wbs_values::is_switched_on(value)),
             Kind::Number { .. } => match value.as_f64().or_else(|| value.as_bool().map(|boolean| boolean as u8 as f64)) {
                 Some(number) if number.is_finite() => json!((number * 100.0).round() / 100.0),
                 _ => Value::Null,
@@ -160,7 +160,7 @@ impl Param {
     pub fn body(&self, value: &Value) -> Result<(String, Value), String> {
         let (post, body_template) = self.set.as_ref().ok_or_else(|| format!("{} is read only", self.path))?;
         let encoded = match &self.kind {
-            Kind::Bool => json!(wbs_pyshim::truthy(value)),
+            Kind::Bool => json!(wbs_values::is_switched_on(value)),
             Kind::Number { min, max, step, .. } => {
                 let number = value
                     .as_f64()

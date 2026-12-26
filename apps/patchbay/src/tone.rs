@@ -5,7 +5,7 @@
 //! Why a separate file: the test tone is one job, apart from the Bit Buddy (bitbuddy.rs). lib.rs re-exports the pub
 //! items; plugin.rs calls them for /api/test_tone; bitbuddy.rs uses `spawn_pacat` and `terminate_then_kill`.
 
-use crate::{patchbay_data, kill_process, py, REFERENCE_TONES};
+use crate::{patchbay_data, kill_process, REFERENCE_TONES};
 use serde_json::{json, Map, Value};
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -107,12 +107,12 @@ impl ToneSpecification {
     pub fn from_body(data: &Map<String, Value>) -> Result<Self, String> {
         let defaults = ToneSpecification::default();
         Ok(ToneSpecification {
-            frequency: py::integer_of(data.get("freq").unwrap_or(&json!(1000)))? as f64,
+            frequency: wbs_values::whole_number_of(data.get("freq").unwrap_or(&json!(1000)))? as f64,
             frequency_right: data.get("freq_r").and_then(|value| value.as_f64()).filter(|frequency_value| *frequency_value > 0.0),
             level_decibels: data.get("level_db").and_then(|value| value.as_f64()).unwrap_or(defaults.level_decibels),
             channel: data.get("channel").and_then(|value| value.as_str()).unwrap_or("stereo").to_string(),
             beep_hertz: data.get("beep_hz").and_then(|value| value.as_f64()).unwrap_or(0.0).clamp(0.0, 20.0),
-            beep_left: data.get("beep_left").map(py::truthy).unwrap_or(false),
+            beep_left: data.get("beep_left").map(wbs_values::is_switched_on).unwrap_or(false),
             pulses_per_second: data.get("pps").and_then(|value| value.as_f64()).unwrap_or(0.0).clamp(0.0, 100.0),
         })
     }

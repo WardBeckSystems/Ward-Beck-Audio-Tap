@@ -6,26 +6,25 @@
 //! tests call `manual_stream`, `rtp_payload`, `decode_pcm` and `diagnosis` with fixed data.
 
 use crate::point::TestPoint;
-use crate::{lock, run, PythonError, TapRing, MAXIMUM_CHANNELS, RING_SECONDS, SLOTS};
+use crate::{lock, run, PointError, TapRing, MAXIMUM_CHANNELS, RING_SECONDS, SLOTS};
 use std::sync::atomic::Ordering;
 use serde_json::{json, Map, Value};
 use std::io::Read;
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::time::Duration;
 use wbs_common::now_f64;
-use wbs_pyshim::socket as py;
 
 /// Gives true when the uncomplicated firewall is on. Why: that firewall drops multicast audio; the diagnosis then gives the fix.
 fn firewall_enabled() -> bool {
     std::fs::read_to_string("/etc/ufw/ufw.conf")
-        .map(|text| text.lines().any(|line| py::strip(line).to_uppercase() == "ENABLED=YES"))
+        .map(|text| text.lines().any(|line| line.trim().to_uppercase() == "ENABLED=YES"))
         .unwrap_or(false)
 }
 
 /// Gives the network interface of the route to `group` ("" when unknown). Why: the diagnosis reads its counter.
 fn route_interface(group: &str) -> String {
     let out = run(&["ip", "-o", "route", "get", group], 3.0);
-    let parts = py::split_whitespace(&out);
+    let parts = out.split_whitespace().collect::<Vec<_>>();
     match parts.iter().position(|&part| part == "dev") {
         Some(position) if position + 1 < parts.len() => parts[position + 1].to_string(),
         Some(_) => String::new(),
@@ -39,7 +38,7 @@ fn route_interface(group: &str) -> String {
 fn multicast_count(interface: &str) -> i64 {
     std::fs::read_to_string(format!("/sys/class/net/{interface}/statistics/multicast"))
         .ok()
-        .and_then(|text| py::parse_int(&text))
+        .and_then(|text| text.trim().parse().ok())
         .unwrap_or(-1)
 }
 
@@ -51,7 +50,7 @@ pub fn manual_stream(reference: &str) -> Option<Map<String, Value>> {
     let trimmed = reference.trim();
     if trimmed.starts_with("v=") {
         let mut stream = wbs_plugin::services::aoip().parse_sdp(trimmed).as_object().cloned()?;
-        if !py::truthy(stream.get("session_name").unwrap_or(&Value::Null)) {
+        if !wbs_values::is_switched_on(stream.get("session_name").unwrap_or(&Value::Null)) {
             stream.insert("session_name".into(), json!("custom SDP"));
         }
         return Some(stream);
@@ -198,7 +197,7 @@ impl TestPoint {
     ///
     /// Why: an aoip point meters and receives an AES67 / RAVENNA stream. It waits up to 40 s for a SAP
     /// announcement (a restored point: until it comes). It measures the NIC multicast rate before the join for the diagnosis.
-    pub(crate) fn run_rtp(&self) -> Result<(), PythonError> {
+    pub(crate) fn run_rtp(&self) -> Result<(), PointError> {
         let mut stream = self.resolve_sdp();
         // SAP announces again approximately each 30 s. Wait for one, then stop. A restored point waits without end: the
         // sender can start long after the Tap.
@@ -209,44 +208,44 @@ impl TestPoint {
                 state.status = "waiting".into();
                 state.hint = Some("waiting for a SAP announcement of this stream".into());
             }
-            py::wait(&self.stop, 1.0);
+            wbs_sys::wait_or_stopped(&self.stop, 1.0);
             stream = self.resolve_sdp();
         }
         lock(&self.state).hint = None;
         let nil = Value::Null;
         let get = |key: &str| stream.as_ref().and_then(|map| map.get(key)).unwrap_or(&nil);
-        if stream.is_none() || !py::truthy(get("multicast_ip")) || !py::truthy(get("port")) {
-            return Err(PythonError::lookup(format!(
+        if stream.is_none() || !wbs_values::is_switched_on(get("multicast_ip")) || !wbs_values::is_switched_on(get("port")) {
+            return Err(PointError::new(format!(
                 "no SDP heard for {}: Dante-native audio cannot be received (enable AES67 on the device) \
                  and RAVENNA/NMOS streams need a SAP announcement",
                 self.label
             )));
         }
         let encoding_value = get("encoding");
-        let encoding = if py::truthy(encoding_value) { py::str_of(encoding_value).to_uppercase() } else { "L24".into() };
+        let encoding = if wbs_values::is_switched_on(encoding_value) { wbs_values::text_of(encoding_value).to_uppercase() } else { "L24".into() };
         if encoding != "L24" && encoding != "L16" {
-            return Err(PythonError::lookup(format!("{encoding} RTP payload is not decoded (L24 / L16 only)")));
+            return Err(PointError::new(format!("{encoding} RTP payload is not decoded (L24 / L16 only)")));
         }
         let bytes_per_sample = if encoding == "L24" { 3 } else { 2 };
-        let integer_or = |key: &str, default: i64| -> Result<i64, PythonError> {
+        let integer_or = |key: &str, default: i64| -> Result<i64, PointError> {
             let value = get(key);
-            if py::truthy(value) { Ok(py::integer_of(value)?) } else { Ok(default) }
+            if wbs_values::is_switched_on(value) { Ok(wbs_values::whole_number_of(value)?) } else { Ok(default) }
         };
         let channels = integer_or("channels", 2)?.clamp(i64::MIN, MAXIMUM_CHANNELS as i64).max(1) as usize;
         let sample_rate = integer_or("sample_rate", 48000)? as u32;
-        let group = py::str_of(get("multicast_ip"));
-        let port = py::integer_of(get("port"))?;
+        let group = wbs_values::text_of(get("multicast_ip"));
+        let port = wbs_values::whole_number_of(get("port"))?;
         let ptime_value = get("ptime");
-        let ptime = if py::truthy(ptime_value) { ptime_value.as_f64().unwrap_or(1.0) } else { 1.0 };
-        let ptime_text = if py::truthy(ptime_value) { py::str_of(ptime_value) } else { "1.0".into() };
+        let ptime = if wbs_values::is_switched_on(ptime_value) { ptime_value.as_f64().unwrap_or(1.0) } else { 1.0 };
+        let ptime_text = if wbs_values::is_switched_on(ptime_value) { wbs_values::text_of(ptime_value) } else { "1.0".into() };
         let source = format!(
             "{} \u{b7} {}:{} \u{b7} {}ch {} @ {}k \u{b7} ptime {} ms",
-            py::str_of(get("session_name")),
+            wbs_values::text_of(get("session_name")),
             group,
             port,
             channels,
             encoding,
-            py::format_general(sample_rate as f64 / 1000.0),
+            sample_rate as f64 / 1000.0,
             ptime_text
         );
         let packet_frames = ((sample_rate as f64 * ptime / 1000.0).round_ties_even() as i64).max(1) as usize;
@@ -258,7 +257,7 @@ impl TestPoint {
             state.packet_frames = packet_frames;
             state.group = Some(group.clone());
             state.port = u16::try_from(port).ok();
-            state.sap = Some(py::str_of(get("session_name"))).filter(|name| !name.is_empty());
+            state.sap = Some(wbs_values::text_of(get("session_name"))).filter(|name| !name.is_empty());
             state.ring = Some(TapRing::new(channels, packet_frames, sample_rate, RING_SECONDS));
         }
         if self.kind == "gst" {
@@ -277,13 +276,13 @@ impl TestPoint {
         let (multicast_joined, time_joined) = (multicast_count(&interface), now_f64());
         let group_address: Ipv4Addr = group
             .parse()
-            .map_err(|_| PythonError { class: "OSError", message: "illegal IP address string passed to inet_aton".into() })?;
+            .map_err(|_| PointError::new(format!("{group} is not an IPv4 group")))?;
         let port_number = u16::try_from(port)
-            .map_err(|_| PythonError { class: "OverflowError", message: "bind(): port must be 0-65535.".into() })?;
+            .map_err(|_| PointError::new("port must be 0-65535"))?;
         // Bind to the group: only this stream, not each group on the port.
         socket.bind(&SockAddr::from(SocketAddr::from((group_address, port_number))))?;
         let mut joined = 0;
-        for (interface_index, _name) in py::if_nameindex() {
+        for (interface_index, _name) in wbs_sys::interfaces() {
             if wbs_net::join_v4(&socket, &group_address, InterfaceIndexOrAddress::Index(interface_index)).is_ok() {
                 joined += 1;
             }
@@ -302,7 +301,7 @@ impl TestPoint {
         while !self.stopped() {
             let length = match udp_socket.recv(&mut buffer) {
                 Ok(received) => received,
-                Err(error) if py::is_timeout(&error) => {
+                Err(error) if wbs_sys::is_timeout(&error) => {
                     let (packets, has_fix) = {
                         let state = lock(&self.state);
                         (state.ring.as_ref().map(|ring| ring.packets).unwrap_or(0), !state.fix.is_null())
@@ -348,19 +347,19 @@ impl TestPoint {
     ///
     /// Why: a GStreamer point puts the packets in order and removes the jitter, which the plain socket does not do.
     #[allow(clippy::too_many_arguments)]
-    fn run_gstreamer(&self, group_text: &str, port: i64, channels: usize, sample_rate: u32, encoding: &str, packet_frames: usize) -> Result<(), PythonError> {
-        let group: Ipv4Addr = group_text.parse().map_err(|_| PythonError { class: "OSError", message: format!("{group_text} is not an IPv4 group") })?;
+    fn run_gstreamer(&self, group_text: &str, port: i64, channels: usize, sample_rate: u32, encoding: &str, packet_frames: usize) -> Result<(), PointError> {
+        let group: Ipv4Addr = group_text.parse().map_err(|_| PointError::new(format!("{group_text} is not an IPv4 group")))?;
         let parameters = wbs_plugin::services::GstreamerReceiveParameters {
             label: format!("{} {}", SLOTS[self.slot].name, self.label),
             group,
-            port: u16::try_from(port).map_err(|_| PythonError { class: "OverflowError", message: "port must be 0-65535".into() })?,
+            port: u16::try_from(port).map_err(|_| PointError::new("port must be 0-65535"))?,
             sample_rate,
             channels,
             encoding: encoding.to_string(),
             payload_type: None,
             latency_milliseconds: 10,
         };
-        let mut pipeline = wbs_plugin::services::ipmxl().receive(&parameters).map_err(|error| PythonError { class: "RuntimeError", message: format!("ipMXL-67-30-gst: {error}") })?;
+        let mut pipeline = wbs_plugin::services::ipmxl().receive(&parameters).map_err(|error| PointError::new(format!("ipMXL-67-30-gst: {error}")))?;
         *lock(&self.child_process_id) = Some(pipeline.process_id);
         if self.stopped() {
             wbs_sys::kill(pipeline.process_id, wbs_sys::SIGTERM);
@@ -371,7 +370,7 @@ impl TestPoint {
             state.source = format!("{} \u{b7} ipMXL-67-30-gst", state.source);
         }
         let Some(mut out) = pipeline.stdout.take() else {
-            return Err(PythonError { class: "RuntimeError", message: "ipMXL-67-30-gst: no stdout".into() });
+            return Err(PointError::new("ipMXL-67-30-gst: no stdout"));
         };
         let channel_count = channels.max(1);
         let chunk = packet_frames.max(1) * channel_count * 4;

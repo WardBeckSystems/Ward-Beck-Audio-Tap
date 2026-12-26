@@ -6,7 +6,6 @@
 
 use std::collections::HashMap;
 
-use wbs_pyshim::text::{python_splitlines, python_strip};
 
 use crate::run;
 
@@ -42,8 +41,8 @@ impl Stream {
 /// Parses `pactl list sink-inputs`: all streams, before the filter. Why: `list_streams` and the tests use it.
 pub(crate) fn parse_sink_inputs(listing: &str) -> Vec<Stream> {
     let mut streams: Vec<Stream> = Vec::new();
-    for line in python_splitlines(listing) {
-        let trimmed = python_strip(line);
+    for line in listing.lines() {
+        let trimmed = line.trim();
         if let Some(rest) = trimmed.strip_prefix("Sink Input #") {
             let id: String = rest.chars().take_while(|character| character.is_ascii_digit()).collect();
             if !id.is_empty() {
@@ -53,11 +52,11 @@ pub(crate) fn parse_sink_inputs(listing: &str) -> Vec<Stream> {
         }
         let Some(current) = streams.last_mut() else { continue };
         if let Some(value) = trimmed.strip_prefix("Sink: ") {
-            current.sink = python_strip(value).to_string();
+            current.sink = value.trim().to_string();
         } else if let Some(value) = trimmed.strip_prefix("Corked: ") {
-            current.corked = python_strip(value) == "yes";
+            current.corked = value.trim() == "yes";
         } else if let Some((key, value)) = trimmed.split_once(" = ") {
-            current.properties.insert(python_strip(key).to_string(), python_strip(value).trim_matches('"').to_string());
+            current.properties.insert(key.trim().to_string(), value.trim().trim_matches('"').to_string());
         }
     }
     streams

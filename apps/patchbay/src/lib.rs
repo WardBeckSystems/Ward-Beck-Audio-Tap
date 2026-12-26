@@ -67,9 +67,6 @@ use wbs_common::{dry_run, guard};
 use wbs_plugin::services;
 use wbs_common::now_f64;
 
-/// The Python-compatible helpers. Why: the reports must give the same JSON (JavaScript Object Notation) as the Python daemon.
-pub use wbs_pyshim as py;
-
 /// The names of the four routes, in the order of `Data::routes`.
 ///
 /// Why: POST /api/toggle and GET /api/status name the routes with these words.
@@ -339,7 +336,7 @@ pub fn get_cached_pipeline() -> Value {
     let mut cache = CACHE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let now = now_f64();
     let stale = match &*cache {
-        Some((value, time)) => now - *time > 3.0 || !py::truthy(value),
+        Some((value, time)) => now - *time > 3.0 || !wbs_values::is_switched_on(value),
         None => true,
     };
     if stale {
@@ -457,64 +454,6 @@ mod tests {
     }
 
     #[test]
-    fn python_float_representation() {
-        assert_eq!(py::repr_float(-20.0), "-20.0");
-        assert_eq!(py::repr_float(1795398043.5718203), "1795398043.5718203");
-        assert_eq!(py::repr_float(1e-5), "1e-05");
-        assert_eq!(py::repr_float(0.0001), "0.0001");
-        assert_eq!(py::repr_float(1e16), "1e+16");
-        assert_eq!(py::repr_float(1e15), "1000000000000000.0");
-        assert_eq!(py::repr_float(-0.10902614146471024), "-0.10902614146471024");
-        assert_eq!(py::repr_float(1.5e300), "1.5e+300");
-        assert_eq!(py::repr_float(2683.17), "2683.17");
-        assert_eq!(py::repr_float(0.0), "0.0");
-        assert_eq!(py::repr_float(123456789012345678.0), "1.2345678901234568e+17");
-    }
-
-    #[test]
-    fn python_dumps_matches_python() {
-        let value: Value = serde_json::from_str(
-            r#"{"a": [1, 2.5, "x\u00e9\ud83d\udce1\"\n"], "b": {}, "c": [], "d": null, "e": true, "f": -100.0}"#,
-        )
-        .unwrap();
-        assert_eq!(py::dumps(&value), py::dumps_local(&value));
-        assert_eq!(
-            py::dumps(&value),
-            r#"{"a": [1, 2.5, "x\u00e9\ud83d\udce1\"\n"], "b": {}, "c": [], "d": null, "e": true, "f": -100.0}"#
-        );
-    }
-
-    #[test]
-    fn python_round_ties_even() {
-        assert_eq!(py::round(0.25, 1), 0.2);
-        assert_eq!(py::round(0.35, 1), 0.3); // In binary, 0.35 is below the tie.
-        assert_eq!(py::round(2.675, 2), 2.67);
-        assert_eq!(py::round(-99.95, 1), -100.0); // In binary: -99.9500000000000028.
-        assert_eq!(py::round(3.57182031, 4), 3.5718);
-    }
-
-    #[test]
-    fn python_integer_parse() {
-        assert_eq!(py::parse_int(" 360 ").unwrap(), 360);
-        assert_eq!(py::parse_int("-1").unwrap(), -1);
-        assert_eq!(py::parse_int("1_000").unwrap(), 1000);
-        assert!(py::parse_int("1.5").is_err());
-        assert!(py::parse_int("").is_err());
-        assert_eq!(py::integer_of(&json!(1000.9)).unwrap(), 1000);
-        assert_eq!(py::integer_of(&json!("48000")).unwrap(), 48000);
-        assert!(py::integer_of(&json!(null)).is_err());
-        assert_eq!(py::float_of(&json!("-12.5")).unwrap(), -12.5);
-    }
-
-    #[test]
-    fn python_string_of() {
-        assert_eq!(py::str_of(&json!(null)), "None");
-        assert_eq!(py::str_of(&json!(8)), "8");
-        assert_eq!(py::str_of(&json!(["8"])), "['8']");
-        assert_eq!(py::str_of(&json!(true)), "True");
-    }
-
-    #[test]
     fn virtual_sinks() {
         assert!(is_virtual_sink(""));
         assert!(is_virtual_sink("wbs_input_bus"));
@@ -547,8 +486,8 @@ mod tests {
                    \tDriver: PipeWire\nSource #60\n\tName: XTM_Audio_Source\n\tDriver: x\n";
         let sources = parse_pactl_sources(out);
         assert_eq!(
-            py::dumps(&Value::Array(sources)),
-            r#"[{"name": "wbs_input_bus.monitor", "description": "Monitor of WBS_Input_Bus"}, {"name": "XTM_Audio_Source", "description": "XTM_Audio_Source"}]"#
+            Value::Array(sources).to_string(),
+            r#"[{"name":"wbs_input_bus.monitor","description":"Monitor of WBS_Input_Bus"},{"name":"XTM_Audio_Source","description":"XTM_Audio_Source"}]"#
         );
     }
 
@@ -562,8 +501,8 @@ mod tests {
         .unwrap();
         let sources = nmos_sources(nodes.as_array().unwrap());
         assert_eq!(
-            py::dumps(&sources[0]),
-            r#"{"name": "nmos:44.44.44.158:00010001-0000-1000-8004-0007f54206a2", "description": "\ud83d\udce1 NMOS: WBS-32me \u2014 32ME-STREAM-1 (8ch L24 @ 48000Hz)", "nmos": true, "node_ip": "44.44.44.158", "node_label": "WBS-32me", "flow_id": "00010001-0000-1000-8004-0007f54206a2", "flow_label": "32ME-STREAM-1", "channels": "8", "rate": "48000"}"#
+            sources[0].to_string(),
+            r#"{"name":"nmos:44.44.44.158:00010001-0000-1000-8004-0007f54206a2","description":"📡 NMOS: WBS-32me — 32ME-STREAM-1 (8ch L24 @ 48000Hz)","nmos":true,"node_ip":"44.44.44.158","node_label":"WBS-32me","flow_id":"00010001-0000-1000-8004-0007f54206a2","flow_label":"32ME-STREAM-1","channels":"8","rate":"48000"}"#
         );
     }
 
@@ -578,8 +517,8 @@ mod tests {
         let sources = aoip_sources(&streams);
         assert_eq!(sources.len(), 4);
         assert_eq!(
-            py::dumps(&sources[0]),
-            r#"{"name": "dante:Metro16-DANTE2AVB:Ch1-Ch2", "description": "\ud83c\udfb5 DANTE: Metro16-DANTE2AVB \u2014 Ch 1 & 2 (Audinate DCM @ 48kHz L24)", "dante": true, "device": "Metro16-DANTE2AVB", "ip": "44.44.44.184"}"#
+            sources[0].to_string(),
+            r#"{"name":"dante:Metro16-DANTE2AVB:Ch1-Ch2","description":"🎵 DANTE: Metro16-DANTE2AVB — Ch 1 & 2 (Audinate DCM @ 48kHz L24)","dante":true,"device":"Metro16-DANTE2AVB","ip":"44.44.44.184"}"#
         );
         assert_eq!(
             sources[2]["description"],
@@ -600,8 +539,8 @@ mod tests {
         let sources = mxl_sources(&domains, "own");
         assert_eq!(sources.len(), 2);
         assert_eq!(
-            py::dumps(&sources[0]),
-            r#"{"name": "mxl:Ward-Beck Test Signals:25030044-0440-4416-8000-000000000009", "description": "\u26a1 WBS TEST SIGNAL (Ward-Beck Test Signals): L \u2014 D", "mxl": true, "domain": "Ward-Beck Test Signals", "flow_id": "25030044-0440-4416-8000-000000000009", "flow_label": "L", "is_wbs_test_signal": true}"#
+            sources[0].to_string(),
+            r#"{"name":"mxl:Ward-Beck Test Signals:25030044-0440-4416-8000-000000000009","description":"⚡ WBS TEST SIGNAL (Ward-Beck Test Signals): L — D","mxl":true,"domain":"Ward-Beck Test Signals","flow_id":"25030044-0440-4416-8000-000000000009","flow_label":"L","is_wbs_test_signal":true}"#
         );
         assert_eq!(sources[1]["description"], "\u{1F39B}\u{FE0F} CBC MXL (exercise-4): abcdefgh \u{2014} ");
     }

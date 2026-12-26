@@ -6,7 +6,7 @@
 //! routes (routes.rs). lib.rs re-exports the pub functions; topology.rs calls `refresh_sources`; meters.rs calls
 //! `chunk_rms`.
 
-use crate::{patchbay_data, meter, py, ProcessSlot};
+use crate::{patchbay_data, meter, ProcessSlot};
 use serde_json::{json, Map, Value};
 use std::io::Read;
 use std::process::{Command, Stdio};
@@ -55,19 +55,29 @@ fn array_of(value: Option<&Value>) -> &[Value] {
     value.and_then(|found| found.as_array()).map(|array| array.as_slice()).unwrap_or(&[])
 }
 
+/// Gives `first` when it switches something on, else `fallback`. Why: a node or a flow can hold an empty field.
+fn switched_on_or<'value>(first: Option<&'value Value>, fallback: Option<&'value Value>) -> Option<&'value Value> {
+    first.filter(|value| wbs_values::is_switched_on(value)).or(fallback)
+}
+
+/// Gives the text of an optional field, or `default` when the field is absent. Why: the names of the sources.
+fn text_or(value: Option<&Value>, default: &str) -> String {
+    value.map(wbs_values::text_of).unwrap_or_else(|| default.to_string())
+}
+
 /// Gives the NMOS IS-04 flows of each node found as sources ("nmos:<ip>:<flow id>").
 ///
-/// Why: the user can tap a flow of an NMOS device. The fields copy the Python daemon.
+/// Why: the user can tap a flow of an NMOS device.
 pub fn nmos_sources(nodes: &[Value]) -> Vec<Value> {
     let mut out = Vec::new();
     for node in nodes {
-        let node_name = py::or(py::or(field_of(node, "hostname"), field_of(node, "label")), field_of(node, "ip")).cloned().unwrap_or(Value::Null);
-        let ip_address = py::string_or(field_of(node, "ip"), "None");
+        let node_name = switched_on_or(switched_on_or(field_of(node, "hostname"), field_of(node, "label")), field_of(node, "ip")).cloned().unwrap_or(Value::Null);
+        let ip_address = text_or(field_of(node, "ip"), "unknown");
         for flow in array_of(field_of(node, "flows")) {
             let id = field_of(flow, "id").cloned().unwrap_or(Value::Null);
             let flow_label = match field_of(flow, "label") {
-                Some(label) if py::truthy(label) => label.clone(),
-                _ => Value::String(py::head(field_of(flow, "id").and_then(|value| value.as_str()).unwrap_or(""), 8)),
+                Some(label) if wbs_values::is_switched_on(label) => label.clone(),
+                _ => Value::String(field_of(flow, "id").and_then(|value| value.as_str()).unwrap_or("").chars().take(8).collect::<String>()),
             };
             let tags = field_of(flow, "tags");
             let tag = |key: &str, default: &str| -> Value {
@@ -81,16 +91,16 @@ pub fn nmos_sources(nodes: &[Value]) -> Vec<Value> {
             let rate = tag("clockRate", "48000");
             let format = tag("encodingName", "L24");
             let mut map = Map::new();
-            map.insert("name".into(), json!(format!("nmos:{}:{}", ip_address, py::str_of(&id))));
+            map.insert("name".into(), json!(format!("nmos:{}:{}", ip_address, wbs_values::text_of(&id))));
             map.insert(
                 "description".into(),
                 json!(format!(
                     "\u{1F4E1} NMOS: {} \u{2014} {} ({}ch {} @ {}Hz)",
-                    py::str_of(&node_name),
-                    py::str_of(&flow_label),
-                    py::str_of(&channels),
-                    py::str_of(&format),
-                    py::str_of(&rate)
+                    wbs_values::text_of(&node_name),
+                    wbs_values::text_of(&flow_label),
+                    wbs_values::text_of(&channels),
+                    wbs_values::text_of(&format),
+                    wbs_values::text_of(&rate)
                 )),
             );
             map.insert("nmos".into(), json!(true));
@@ -122,10 +132,10 @@ pub fn is_wbs_flow_id(id: &str) -> bool {
 pub fn mxl_sources(all_domains: &Value, own_domain: &str) -> Vec<Value> {
     let mut out = Vec::new();
     let Some(domains) = all_domains.as_object() else { return out };
-    let flow_id_of = |flow: &Value| py::or(field_of(flow, "flow_id"), field_of(flow, "id")).cloned().unwrap_or(Value::Null);
+    let flow_id_of = |flow: &Value| switched_on_or(field_of(flow, "flow_id"), field_of(flow, "id")).cloned().unwrap_or(Value::Null);
     let mut seen: std::collections::HashSet<String> = domains
         .get(own_domain)
-        .map(|own| array_of(field_of(own, "flows")).iter().map(|flow| py::str_of(&flow_id_of(flow))).collect())
+        .map(|own| array_of(field_of(own, "flows")).iter().map(|flow| wbs_values::text_of(&flow_id_of(flow))).collect())
         .unwrap_or_default();
     for (domain_label, domain) in domains {
         if domain_label == own_domain {
@@ -144,13 +154,13 @@ pub fn mxl_sources(all_domains: &Value, own_domain: &str) -> Vec<Value> {
                 continue;
             }
             let flow_id_value = flow_id_of(flow);
-            let flow_id = py::str_of(&flow_id_value);
+            let flow_id = wbs_values::text_of(&flow_id_value);
             if !seen.insert(flow_id.clone()) {
                 continue;
             }
             let flow_label = match field_of(flow, "label") {
-                Some(label) if py::truthy(label) => label.clone(),
-                _ => Value::String(py::head(&flow_id, 8)),
+                Some(label) if wbs_values::is_switched_on(label) => label.clone(),
+                _ => Value::String(flow_id.chars().take(8).collect::<String>()),
             };
             let is_wbs = is_wbs_flow_id(&flow_id);
             let prefix = if is_wbs {
@@ -165,8 +175,8 @@ pub fn mxl_sources(all_domains: &Value, own_domain: &str) -> Vec<Value> {
                 json!(format!(
                     "{}: {} \u{2014} {}",
                     prefix,
-                    py::str_of(&flow_label),
-                    py::string_or(field_of(flow, "description"), "")
+                    wbs_values::text_of(&flow_label),
+                    text_or(field_of(flow, "description"), "")
                 )),
             );
             map.insert("mxl".into(), json!(true));
@@ -182,12 +192,12 @@ pub fn mxl_sources(all_domains: &Value, own_domain: &str) -> Vec<Value> {
 
 /// Gives the Dante, RAVENNA (RAVENNA audio-over-IP technology) and AES67 SAP (Session Announcement Protocol) streams of the AoIP telemetry as sources.
 ///
-/// Why: the source list shows the network audio streams beside the local sources. The fields copy the Python daemon.
+/// Why: the source list shows the network audio streams beside the local sources.
 pub fn aoip_sources(aoip: &Value) -> Vec<Value> {
     let mut out = Vec::new();
     for device in array_of(field_of(aoip, "dante").and_then(|dante| field_of(dante, "devices"))) {
-        let device_name = py::string_or(field_of(device, "name"), "Metro16-DANTE2AVB");
-        let engine = py::string_or(field_of(device, "engine"), "DCM");
+        let device_name = text_or(field_of(device, "name"), "Metro16-DANTE2AVB");
+        let engine = text_or(field_of(device, "engine"), "DCM");
         let ip_address = field_of(device, "ip").cloned().unwrap_or(Value::Null);
         for (pair, label) in [("Ch1-Ch2", "Ch 1 & 2"), ("Ch3-Ch4", "Ch 3 & 4")] {
             let mut map = Map::new();
@@ -203,9 +213,9 @@ pub fn aoip_sources(aoip: &Value) -> Vec<Value> {
         }
     }
     for stream in array_of(field_of(aoip, "ravenna").and_then(|ravenna| field_of(ravenna, "streams"))) {
-        let stream_name = py::string_or(field_of(stream, "name"), "Stream");
-        let ip_address = py::string_or(field_of(stream, "ip"), "None");
-        let port = py::string_or(field_of(stream, "port"), "None");
+        let stream_name = text_or(field_of(stream, "name"), "Stream");
+        let ip_address = text_or(field_of(stream, "ip"), "unknown");
+        let port = text_or(field_of(stream, "port"), "unknown");
         let mut map = Map::new();
         map.insert("name".into(), json!(format!("ravenna:{ip_address}:{stream_name}")));
         map.insert(
@@ -218,9 +228,9 @@ pub fn aoip_sources(aoip: &Value) -> Vec<Value> {
         out.push(Value::Object(map));
     }
     for sap in array_of(field_of(aoip, "aes67_sap").and_then(|sap_value| field_of(sap_value, "active_announcements"))) {
-        let session_name = py::string_or(field_of(sap, "session_name"), "Ward-Beck-AES67-Master");
-        let multicast_ip_address = py::string_or(field_of(sap, "multicast_ip"), "None");
-        let port = py::string_or(field_of(sap, "port"), "None");
+        let session_name = text_or(field_of(sap, "session_name"), "Ward-Beck-AES67-Master");
+        let multicast_ip_address = text_or(field_of(sap, "multicast_ip"), "unknown");
+        let port = text_or(field_of(sap, "port"), "unknown");
         let mut map = Map::new();
         map.insert("name".into(), json!(format!("aes67:{session_name}")));
         map.insert(
@@ -318,7 +328,7 @@ pub fn source_meter_worker(source_name: String) {
                     let rms = (maximums.iter().map(|value| value * value).sum::<f64>() / maximums.len() as f64).sqrt();
                     vu_value = 0.70 * vu_value + 0.30 * rms;
                     let decibels = 20.0 * vu_value.max(1e-5).log10();
-                    set_source_meter(&source_name, py::round(decibels, 1), py::round(decibels + 18.0, 1));
+                    set_source_meter(&source_name, wbs_values::round_to_places(decibels, 1), wbs_values::round_to_places(decibels + 18.0, 1));
                 }
             });
             thread::sleep(Duration::from_millis(80));
@@ -384,7 +394,7 @@ pub fn source_meter_worker(source_name: String) {
                     // A smooth VU ballistic filter (it copies a 300 milliseconds integration).
                     vu_value = 0.70 * vu_value + 0.30 * rms;
                     let decibels = 20.0 * vu_value.max(1e-5).log10();
-                    set_source_meter(&source_name, py::round(decibels, 1), py::round(decibels + 18.0, 1));
+                    set_source_meter(&source_name, wbs_values::round_to_places(decibels, 1), wbs_values::round_to_places(decibels + 18.0, 1));
                 }
             }
             {

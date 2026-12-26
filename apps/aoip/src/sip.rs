@@ -4,7 +4,6 @@
 //! Why a separate file: to decode a SIP message is one job, apart from the socket and the registry.
 //! registry.rs calls `parse_sip`.
 
-use crate::py;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
@@ -20,7 +19,7 @@ pub fn parse_sip(data: &[u8]) -> Result<Value, String> {
     if lines.is_empty() || !lines[0].contains("SIP/2.0") {
         return Err("not a SIP message".into());
     }
-    let first = py::strip(lines[0]);
+    let first = lines[0].trim();
     let parts: Vec<&str> = first.splitn(3, ' ').collect();
     let (method, is_request) = if parts[0].to_uppercase().starts_with("SIP/") {
         let message = if parts.len() > 2 {
@@ -40,7 +39,7 @@ pub fn parse_sip(data: &[u8]) -> Result<Value, String> {
             Some(key_and_value) => key_and_value,
             None => continue,
         };
-        let key = py::strip(key).to_lowercase();
+        let key = key.trim().to_lowercase();
         let key = match key.as_str() {
             "f" => "from".to_string(),
             "t" => "to".to_string(),
@@ -48,7 +47,7 @@ pub fn parse_sip(data: &[u8]) -> Result<Value, String> {
             "m" => "contact".to_string(),
             _ => key,
         };
-        headers.entry(key).or_insert_with(|| py::strip(value).to_string());
+        headers.entry(key).or_insert_with(|| value.trim().to_string());
     }
     let header = |key: &str| headers.get(key).map(|value| json!(value)).unwrap_or(Value::Null);
     let user_agent = match headers.get("user-agent") {

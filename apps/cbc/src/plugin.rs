@@ -8,7 +8,6 @@
 use serde_json::{json, Map, Value};
 use wbs_plugin::reply::{loads, loads_obj};
 use wbs_plugin::{json_reply, services, Plugin, Reply, RouteResult};
-use wbs_pyshim as py;
 
 use crate::{cbc_default_domain, cbc_request, poll_cbc_generator, post_raw};
 
@@ -18,12 +17,12 @@ struct Cbc;
 /// Sends a POST to the CBC generator and polls it again. Gives 200 and the body, or 500 {"error": the error text}.
 /// Why: the pattern and level routes use it.
 fn cbc_post_reply(url: &str, payload: &Value) -> Reply {
-    match post_raw(url, py::dumps(payload).as_bytes(), 2.0) {
+    match post_raw(url, payload.to_string().as_bytes(), 2.0) {
         Ok(body) => {
             poll_cbc_generator();
             Reply::Json(200, body)
         }
-        Err(error) => Reply::Json(500, py::dumps(&json!({"error": error})).into_bytes()),
+        Err(error) => Reply::Json(500, json!({"error": error}).to_string().into_bytes()),
     }
 }
 
@@ -77,7 +76,7 @@ impl Plugin for Cbc {
         if path == "/api/cbc/stack" {
             return Some(loads_obj(body).and_then(|data| {
                 let on = data.get("power").and_then(Value::as_bool).ok_or("{\"power\": true|false}")?;
-                Ok(match crate::stack::power(on) { Ok(status) => json_reply(&status), Err(error) => Reply::Json(409, py::dumps(&json!({"error": error})).into_bytes()) })
+                Ok(match crate::stack::power(on) { Ok(status) => json_reply(&status), Err(error) => Reply::Json(409, json!({"error": error}).to_string().into_bytes()) })
             }));
         }
         let ours = matches!(path, "/api/cbc/pattern" | "/api/cbc/pipeline/start" | "/api/cbc/pipeline/stop" | "/api/cbc/audio_level")
@@ -110,11 +109,11 @@ fn post(path: &str, body: &str) -> RouteResult {
             // Start or stop the pipeline of the CBC test generator (or of the file player, with {"service":"player"}).
             let mut data = match loads(body) {
                 Ok(Value::Object(object)) => object,
-                Ok(other) => return Err(format!("'{}' object has no attribute 'pop'", py::type_name(&other))),
+                Ok(_) => return Err("the body must be a JSON object".into()),
                 Err(_) => Map::new(),
             };
             let service = data.shift_remove("service").unwrap_or(json!("generator"));
-            let service = py::str_of(&service);
+            let service = wbs_values::text_of(&service);
             let action = path.rsplit('/').next().unwrap_or("");
             if action == "start" {
                 if !data.contains_key("domain") {
@@ -150,7 +149,7 @@ fn post(path: &str, body: &str) -> RouteResult {
         }
         "/api/cbc/audio_level" => {
             let data = loads_obj(body)?;
-            let level_decibels = py::float_of(data.get("level_db").unwrap_or(&json!(-20.0)))?;
+            let level_decibels = wbs_values::number_of(data.get("level_db").unwrap_or(&json!(-20.0)))?;
             cbc_post_reply("http://127.0.0.1:9600/audio/flow1/level", &json!({"level_db": level_decibels}))
         }
         _ => Reply::Empty(404),

@@ -536,7 +536,7 @@ impl MxlEngine {
             "domains": domains,
             "tai_epoch_ns": tai,
             "ntp_sec": json_number(ntp_now),
-            "second_of_10": json_number(python_round(ntp_now % 10.0, 4)),
+            "second_of_10": json_number(wbs_values::round_to_places(ntp_now % 10.0, 4)),
             "buffer_duration_sec": 10.0,
         })
     }

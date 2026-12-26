@@ -55,7 +55,6 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
 use wbs_common::{run_cmd, PcmChunk};
-use wbs_pyshim::socket as py;
 
 /// The number of packets in a ring when the ring has no fixed time (`seconds` = 0 in `TapRing::new`).
 ///
@@ -146,33 +145,32 @@ pub(crate) fn lock<Guarded>(mutex: &Mutex<Guarded>) -> MutexGuard<'_, Guarded> {
     mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// An error in the form of a Python exception. The point shows it as "<Class>: <message>" in its error.
+/// Why a test point failed, as the XTM (Ward-Beck XTM console) face shows it.
 ///
-/// Why: the port keeps the error texts of test_point.py, so that the XTM face shows the same errors.
+/// Why: each way of failing (a missing source, a socket, a bad number) gives one text.
 #[derive(Debug)]
-pub struct PythonError {
-    pub class: &'static str,
+pub struct PointError {
     pub message: String,
 }
 
-impl PythonError {
-    /// Makes a LookupError. Why: a source that the Tap cannot find gives this class in test_point.py.
-    pub(crate) fn lookup(message: impl Into<String>) -> Self {
-        PythonError { class: "LookupError", message: message.into() }
+impl PointError {
+    /// Makes the error from a text. Why: a source that the Tap cannot find, or cannot play.
+    pub(crate) fn new(message: impl Into<String>) -> Self {
+        PointError { message: message.into() }
     }
 }
 
-/// Makes the Python OSError class (or its subclass) from an I/O error. Why: `?` on socket and process calls.
-impl From<std::io::Error> for PythonError {
+/// Makes the error from an I/O error. Why: `?` on socket and process calls.
+impl From<std::io::Error> for PointError {
     fn from(error: std::io::Error) -> Self {
-        PythonError { class: py::exception_class(&error), message: py::os_error(&error) }
+        PointError::new(error.to_string())
     }
 }
 
-/// Makes the error from (class, message). Why: `?` on the `wbs_pyshim` helpers, which give this pair.
-impl From<(&'static str, String)> for PythonError {
-    fn from(pair: (&'static str, String)) -> Self {
-        PythonError { class: pair.0, message: pair.1 }
+/// Makes the error from a text. Why: `?` on the `wbs_values` readers.
+impl From<String> for PointError {
+    fn from(message: String) -> Self {
+        PointError::new(message)
     }
 }
 
@@ -588,7 +586,7 @@ mod tests {
         let ((arguments, description, _), _) = resolve_pipewire_in("pw", "81", objects.clone()).unwrap();
         assert_eq!((arguments[0].as_str(), description.as_str()), ("--monitor-stream=1234", "Firefox (playback stream)"));
         let error = resolve_pipewire_in("pw", "999", objects.clone()).unwrap_err();
-        assert_eq!(format!("{}: {}", error.class, error.message), "LookupError: PipeWire object 999 is gone");
+        assert_eq!(error.message, "PipeWire object 999 is gone");
         // A pw-dump that never answered is not "gone".
         let error = resolve_pipewire_in("pw", "61", Vec::new()).unwrap_err();
         assert!(error.message.contains("did not answer"), "{}", error.message);

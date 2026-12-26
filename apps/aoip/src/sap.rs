@@ -4,7 +4,7 @@
 //! Why a separate file: to decode an announcement is one job, apart from the socket and the registry.
 //! registry.rs calls `parse_sap`; the aoip service gives `parse_sdp` to the receivers and to AES67.
 
-use crate::{big_endian_unsigned_16, inflate, py};
+use crate::{big_endian_unsigned_16, inflate};
 use serde_json::{json, Map, Value};
 
 /// Reads the fields of an SDP (RFC 4566) that the receivers need: session name, origin, group, TTL (Time To Live), port,
@@ -21,31 +21,31 @@ pub fn parse_sdp(text: &str) -> Value {
     }
     let text = text.replace("\r\n", "\n");
     for raw in text.split('\n') {
-        let line = py::strip(raw);
+        let line = raw.trim();
         let mut chars = line.chars();
         let (key_letter, equals_sign) = (chars.next(), chars.next());
         if line.chars().count() < 2 || equals_sign != Some('=') {
             continue;
         }
         let key_letter = key_letter.unwrap_or(' ');
-        let value = py::strip(&line[key_letter.len_utf8() + 1..]);
+        let value = line[key_letter.len_utf8() + 1..].trim();
         match key_letter {
             's' => {
                 out.insert("session_name".into(), json!(value));
             }
             'o' => {
                 out.insert("origin".into(), json!(value));
-                let parts = py::split_whitespace(value);
+                let parts = value.split_whitespace().collect::<Vec<_>>();
                 if parts.len() >= 6 {
                     out.insert("origin_address".into(), json!(parts[5]));
                 }
             }
             'c' => {
-                let parts = py::split_whitespace(value);
+                let parts = value.split_whitespace().collect::<Vec<_>>();
                 if parts.len() >= 3 && out["multicast_ip"].is_null() {
                     let address_parts: Vec<&str> = parts[2].split('/').collect();
                     out.insert("multicast_ip".into(), json!(address_parts[0]));
-                    if address_parts.len() > 1 && py::is_digits(address_parts[1]) {
+                    if address_parts.len() > 1 && address_parts[1].parse::<u32>().is_ok() {
                         if let Ok(time_to_live) = address_parts[1].parse::<i64>() {
                             out.insert("ttl".into(), json!(time_to_live));
                         }
@@ -53,9 +53,9 @@ pub fn parse_sdp(text: &str) -> Value {
                 }
             }
             'm' => {
-                let parts = py::split_whitespace(value);
+                let parts = value.split_whitespace().collect::<Vec<_>>();
                 if parts.len() >= 2 && parts[0] == "audio" && out["port"].is_null() {
-                    if let Some(port) = py::parse_int(parts[1].split('/').next().unwrap_or("")) {
+                    if let Ok(port) = parts[1].split('/').next().unwrap_or("").parse::<i64>() {
                         out.insert("port".into(), json!(port));
                     }
                 }
@@ -63,21 +63,21 @@ pub fn parse_sdp(text: &str) -> Value {
             'a' => {
                 if let Some(rest) = value.strip_prefix("rtpmap:") {
                     if out["encoding"].is_null() {
-                        let payload_and_format = py::split_whitespace_once(rest);
-                        if payload_and_format.len() == 2 {
-                            let format_parts: Vec<&str> = payload_and_format[1].split('/').collect();
+                        let mut words = rest.split_whitespace();
+                        if let (Some(_payload), Some(format)) = (words.next(), words.next()) {
+                            let format_parts: Vec<&str> = format.split('/').collect();
                             out.insert("encoding".into(), json!(format_parts[0]));
-                            if format_parts.len() > 1 && py::is_digits(format_parts[1]) {
+                            if format_parts.len() > 1 && format_parts[1].parse::<u32>().is_ok() {
                                 if let Ok(rate) = format_parts[1].parse::<i64>() {
                                     out.insert("sample_rate".into(), json!(rate));
                                 }
                             }
-                            let channels = if format_parts.len() > 2 && py::is_digits(format_parts[2]) { format_parts[2].parse::<i64>().unwrap_or(1) } else { 1 };
+                            let channels = if format_parts.len() > 2 && format_parts[2].parse::<u32>().is_ok() { format_parts[2].parse::<i64>().unwrap_or(1) } else { 1 };
                             out.insert("channels".into(), json!(channels));
                         }
                     }
                 } else if let Some(rest) = value.strip_prefix("ptime:") {
-                    if let Some(packet_time) = py::parse_float(rest) {
+                    if let Ok(packet_time) = rest.trim().parse::<f64>() {
                         out.insert("ptime".into(), json!(packet_time));
                     }
                 } else if let Some(rest) = value.strip_prefix("mediaclk:") {
@@ -92,7 +92,7 @@ pub fn parse_sdp(text: &str) -> Value {
                         out.insert("ptp_grandmaster".into(), json!("traceable"));
                     }
                     if fields.len() > 2 {
-                        if let Some(domain) = py::parse_int(fields[2]) {
+                        if let Ok(domain) = fields[2].trim().parse::<i64>() {
                             out.insert("ptp_domain".into(), json!(domain));
                         }
                     }
@@ -124,7 +124,11 @@ pub fn parse_sap(data: &[u8]) -> Result<Value, String> {
     if data.len() < position + address_length {
         return Err("SAP origin truncated".into());
     }
-    let origin_ip = py::ntop(&data[position..position + address_length]);
+    let origin_octets = &data[position..position + address_length];
+    let origin_ip = match <[u8; 16]>::try_from(origin_octets) {
+        Ok(octets) => std::net::Ipv6Addr::from(octets).to_string(),
+        Err(_) => std::net::Ipv4Addr::new(origin_octets[0], origin_octets[1], origin_octets[2], origin_octets[3]).to_string(),
+    };
     position += address_length + authentication_length;
     let mut payload: Vec<u8> = data.get(position..).map(|rest| rest.to_vec()).unwrap_or_default();
     if compressed {
@@ -133,7 +137,7 @@ pub fn parse_sap(data: &[u8]) -> Result<Value, String> {
     let mut payload_type = "application/sdp".to_string();
     if !payload.starts_with(b"v=0") {
         if let Some(null_byte_position) = payload.iter().position(|&byte| byte == 0) {
-            payload_type = py::decode_ascii(&payload[..null_byte_position]);
+            payload_type = String::from_utf8_lossy(&payload[..null_byte_position]).into_owned();
             payload = payload[null_byte_position + 1..].to_vec();
         }
     }

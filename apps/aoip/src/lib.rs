@@ -61,7 +61,6 @@ pub use ptp_rows::parse_ptp_discovery;
 pub use registry::Registry;
 pub use sap::{parse_sap, parse_sdp};
 pub use sip::parse_sip;
-pub use wbs_pyshim::socket as py;
 
 use listen::{run_listener, Kind};
 use ptp_apk::run_ptp_apk;
@@ -126,7 +125,7 @@ pub(crate) fn configuration() -> &'static Configuration {
     CONFIGURATION.get_or_init(|| Configuration {
         ptp_mode: std::env::var("AOIP_PTP_MODE").unwrap_or_else(|_| "apk".into()).trim().to_lowercase(),
         mqtt_host: std::env::var("MQTT_HOST").unwrap_or_else(|_| "127.0.0.1".into()),
-        mqtt_port: std::env::var("MQTT_PORT").ok().and_then(|value| py::parse_int(&value)).map(|value| value as u16).unwrap_or(1883),
+        mqtt_port: std::env::var("MQTT_PORT").ok().and_then(|value| value.trim().parse::<i64>().ok()).map(|value| value as u16).unwrap_or(1883),
         ptp_topic: std::env::var("AOIP_PTP_TOPIC").unwrap_or_else(|_| "APK.audio/System/Gui/Discovered/ptp".into()),
     })
 }
@@ -163,7 +162,7 @@ pub(crate) fn big_endian_unsigned_16(bytes: &[u8], offset: usize) -> u16 {
 /// Reads an ASCII (American Standard Code for Information Interchange) string up to the first NUL. Why: PTPv1 has fixed-size string fields.
 pub(crate) fn null_terminated_text(bytes: &[u8]) -> String {
     let end = bytes.iter().position(|&byte| byte == 0).unwrap_or(bytes.len());
-    py::decode_ascii(&bytes[..end])
+    String::from_utf8_lossy(&bytes[..end]).into_owned()
 }
 
 /// Gives the Dante IP (Internet Protocol) provider, or None. Why: the plugin sets it at the start, and `dante_addresses` calls it.
@@ -934,9 +933,9 @@ mod tests {
     #[cfg(target_os = "linux")] // It compares Linux errno numbers (macOS EADDRINUSE is 48).
     fn test_describe_error() {
         let error = OpenError::from(io::Error::from_raw_os_error(libc::EACCES));
-        assert!(describe_error(&error, 319).starts_with("bind UDP 319: [Errno 13] Permission denied; needs CAP_NET_BIND_SERVICE"));
+        assert!(describe_error(&error, 319).starts_with("bind UDP 319: Permission denied (os error 13); needs CAP_NET_BIND_SERVICE"));
         let error = OpenError::from(io::Error::from_raw_os_error(libc::EADDRINUSE));
-        assert_eq!(describe_error(&error, 9875), "UDP 9875: OSError: [Errno 98] Address already in use");
+        assert_eq!(describe_error(&error, 9875), "UDP 9875: Address already in use (os error 98)");
     }
 
     /// Local only (Tap #9): a socket joins no group, and the snapshot says why the lists are empty.

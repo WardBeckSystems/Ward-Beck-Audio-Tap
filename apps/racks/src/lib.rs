@@ -360,7 +360,7 @@ pub fn post(fields: &Map<String, Value>) -> Result<Value, String> {
     let id = fields.get("id").and_then(Value::as_str).ok_or("id is missing")?.to_string();
     let module = module(&id)?;
     if let Some(on) = fields.get("on") {
-        let on = wbs_pyshim::truthy(on);
+        let on = wbs_values::is_switched_on(on);
         lock(&module).insert.on = on;
         wbs_log::info("racks", &format!("{id} switched {}", if on { "in" } else { "out" }));
     }

@@ -6,7 +6,7 @@
 
 use crate::ptp_rows::parse_ptp_discovery;
 use crate::registry::registry;
-use crate::{big_endian_unsigned_16, configuration, py, PTP_MAXIMUM_CLOCKS};
+use crate::{big_endian_unsigned_16, configuration, PTP_MAXIMUM_CLOCKS};
 use serde_json::Value;
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
@@ -50,7 +50,7 @@ enum MqttError {
 /// Makes Timeout from a socket timeout, else Fail with the OS error. Why: `?` on the socket reads.
 impl From<io::Error> for MqttError {
     fn from(error: io::Error) -> Self {
-        if py::is_timeout(&error) { MqttError::Timeout } else { MqttError::Fail(py::os_error(&error)) }
+        if wbs_sys::is_timeout(&error) { MqttError::Timeout } else { MqttError::Fail(error.to_string()) }
     }
 }
 
@@ -72,7 +72,7 @@ fn mqtt_read(socket: &mut TcpStream, stop: &AtomicBool) -> Result<(u8, Vec<u8>),
             match socket.read(&mut buffer[got..]) {
                 Ok(0) => return Err(MqttError::Fail("broker closed the connection".into())),
                 Ok(read_count) => got += read_count,
-                Err(error) if py::is_timeout(&error) => {
+                Err(error) if wbs_sys::is_timeout(&error) => {
                     if !started && got == 0 {
                         return Err(MqttError::Timeout);
                     }
@@ -108,12 +108,12 @@ fn mqtt_read(socket: &mut TcpStream, stop: &AtomicBool) -> Result<(u8, Vec<u8>),
 
 /// Connects to the broker (5 s timeout for each address). Gives the last error. Why: `mqtt_session`.
 fn mqtt_connect(host: &str, port: u16) -> Result<TcpStream, String> {
-    let addresses: Vec<SocketAddr> = (host, port).to_socket_addrs().map_err(|error| py::os_error(&error))?.collect();
+    let addresses: Vec<SocketAddr> = (host, port).to_socket_addrs().map_err(|error| error.to_string())?.collect();
     let mut last = "getaddrinfo returns an empty list".to_string();
     for address in addresses {
         match TcpStream::connect_timeout(&address, Duration::from_secs(5)) {
             Ok(stream) => return Ok(stream),
-            Err(error) => last = py::os_error(&error),
+            Err(error) => last = error.to_string(),
         }
     }
     Err(last)
@@ -126,7 +126,7 @@ fn mqtt_connect(host: &str, port: u16) -> Result<TcpStream, String> {
 fn mqtt_session(stop: &AtomicBool, backoff: &mut f64) -> Result<(), String> {
     let configuration_now = configuration();
     let mut socket = mqtt_connect(&configuration_now.mqtt_host, configuration_now.mqtt_port)?;
-    let io_error = |error: io::Error| py::os_error(&error);
+    let io_error = |error: io::Error| error.to_string();
     socket.set_read_timeout(Some(Duration::from_secs(5))).map_err(io_error)?;
     socket.set_write_timeout(Some(Duration::from_secs(5))).map_err(io_error)?;
     let client_identifier = format!("wbs-aoip-ptp-{}", std::process::id());
@@ -205,7 +205,7 @@ pub(crate) fn run_ptp_mqtt(stop: Arc<AtomicBool>) {
             registry_guard.mqtt.connected = false;
             registry_guard.mqtt.error = Some(format!("MQTT {}:{} {}: {}", configuration_now.mqtt_host, configuration_now.mqtt_port, configuration_now.ptp_topic, error));
         }
-        py::wait(&stop, backoff);
+        wbs_sys::wait_or_stopped(&stop, backoff);
         backoff = (backoff * 2.0).min(30.0);
     }
 }

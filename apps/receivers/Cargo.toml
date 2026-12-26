@@ -15,7 +15,7 @@ wbs-log.workspace = true
 wbs-mxl.workspace = true
 wbs-net.workspace = true
 wbs-plugin.workspace = true
-wbs-pyshim.workspace = true
+wbs-values.workspace = true
 
 [build-dependencies]
 wbs-plugin-build.workspace = true

@@ -35,7 +35,6 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use wbs_plugin::services::{self, Patchbay};
-use wbs_pyshim::text::{python_splitlines, python_strip};
 
 /// Gives the patchbay service. Why: the picker sets the meter source and the routes through it.
 fn tap() -> &'static dyn Patchbay {
@@ -72,17 +71,6 @@ pub(crate) fn run(command: &[&str], timeout: f64) -> String {
     }
 }
 
-/// Reads a decimal string as Python `int(text)`: spaces around it, a sign and underscores are accepted.
-/// Why: the process id property of a stream must parse as the Python Tap parsed it.
-fn python_integer(text: &str) -> Option<i64> {
-    let trimmed = python_strip(text);
-    let digits = trimmed.strip_prefix(['+', '-']).unwrap_or(trimmed);
-    if digits.is_empty() || digits.starts_with('_') || digits.ends_with('_') || digits.contains("__") {
-        return None;
-    }
-    trimmed.replace('_', "").parse().ok()
-}
-
 /// One app while `group_apps` collects its streams. Why: the app list groups the streams by app key.
 struct App {
     key: String,
@@ -111,7 +99,7 @@ fn group_apps(streams: &[Stream], mut title_of: impl FnMut(i64) -> String) -> Ve
         }
         if app.title.is_empty() {
             let process_id = stream.properties.get("application.process.id").map(String::as_str).unwrap_or("0");
-            if let Some(process_id) = python_integer(process_id) {
+            if let Ok(process_id) = process_id.trim().parse() {
                 app.title = title_of(process_id);
             }
         }
@@ -137,18 +125,6 @@ pub fn apps() -> Vec<Value> {
     group_apps(&list_streams(), |process_id| pick_title(&ancestors(process_id), &window_titles))
 }
 
-/// Tells if a JSON value is true in Python. Why: the picker reads the POST body as the Python Tap did.
-fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(boolean) => *boolean,
-        Value::Number(number) => number.as_f64().map(|float| float != 0.0).unwrap_or(true),
-        Value::String(text) => !text.is_empty(),
-        Value::Array(array) => !array.is_empty(),
-        Value::Object(object) => !object.is_empty(),
-    }
-}
-
 /// Gives the physical sound card capture sources with their live level.
 /// Why: the picker lists the inputs that the meters can hear.
 pub fn inputs() -> Vec<Value> {
@@ -159,7 +135,7 @@ pub fn inputs() -> Vec<Value> {
         let real = name.starts_with("alsa_input.") || name.starts_with("bluez_input.");
         if real && !name.ends_with(".monitor") && !tap().is_virtual_sink(&name) {
             let label = match source.get("description") {
-                Some(description) if truthy(description) => description.clone(),
+                Some(description) if wbs_values::is_switched_on(description) => description.clone(),
                 _ => Value::String(name.clone()),
             };
             let decibels = meters.get(&name).and_then(|meter| meter.get("db")).cloned().unwrap_or(json!(-60.0));
@@ -227,7 +203,7 @@ pub fn enforce() {
         (pick.app.clone(), pick.input.clone())
     };
     let mut sinks: HashMap<String, String> = HashMap::new();
-    for line in python_splitlines(&run(&["pactl", "list", "short", "sinks"], 2.0)) {
+    for line in run(&["pactl", "list", "short", "sinks"], 2.0).lines() {
         let parts: Vec<&str> = line.split('\t').collect();
         if parts.len() >= 2 {
             sinks.insert(parts[0].to_string(), parts[1].to_string());
@@ -322,7 +298,7 @@ pub fn devices() -> Vec<wbs_plugin::Device> {
 /// Why: the XTM picker sets what the meters hear.
 pub fn listen(data: &Value) -> bool {
     match data.get("input") {
-        Some(input) if truthy(input) => {
+        Some(input) if wbs_values::is_switched_on(input) => {
             let Some(name) = input.as_str() else { return false };
             if !tap().available_sources().iter().any(|source| source.get("name").and_then(Value::as_str) == Some(name)) {
                 return false;
@@ -449,15 +425,6 @@ mod tests {
         assert_eq!(wanted_sink(&json!("A"), &None, "A", speakers), METER_BUS);
         assert_eq!(wanted_sink(&json!("B"), &None, "A", speakers), speakers);
         assert_eq!(wanted_sink(&Value::Null, &Some("alsa_input.y".into()), "A", speakers), speakers);
-    }
-
-    /// Checks that `python_integer` parses as Python `int`.
-    #[test]
-    fn python_integer_like_python() {
-        assert_eq!(python_integer(" 12 "), Some(12));
-        assert_eq!(python_integer("1_0"), Some(10));
-        assert_eq!(python_integer("x"), None);
-        assert_eq!(python_integer(""), None);
     }
 }
 

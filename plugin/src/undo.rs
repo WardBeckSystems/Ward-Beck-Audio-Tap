@@ -65,7 +65,7 @@ fn pick(request: &Map<String, Value>, me: &str) -> Option<Change> {
     if let Some(rev) = request.get("rev").and_then(Value::as_u64) {
         return log.changes.iter().find(|change| change.rev == rev).cloned();
     }
-    let redo = request.get("redo").is_some_and(wbs_pyshim::truthy);
+    let redo = request.get("redo").is_some_and(wbs_values::is_switched_on);
     log.changes
         .iter()
         .rev()
@@ -100,7 +100,7 @@ pub fn undo(body: &str) -> Result<Reply, String> {
     }
     if !change.path.starts_with("state/") {
         let Some(entry) = params::find(&change.path) else { return Ok(json_error(404, &format!("no parameter {}", change.path))) };
-        if entry.param.on_air && !request.get("arm").is_some_and(wbs_pyshim::truthy) {
+        if entry.param.on_air && !request.get("arm").is_some_and(wbs_values::is_switched_on) {
             return Ok(json_error(409, &format!("{} can take signal off air: send \"arm\": true (as LOGIC needs ARM)", change.label)));
         }
     }

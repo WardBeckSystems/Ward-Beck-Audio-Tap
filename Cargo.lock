@@ -4304,7 +4304,6 @@ dependencies = [
  "wbs-premix",
  "wbs-programme",
  "wbs-ptz",
- "wbs-pyshim",
  "wbs-racks",
  "wbs-receivers",
  "wbs-router",
@@ -4324,6 +4323,7 @@ dependencies = [
  "wbs-tap-inserts",
  "wbs-timer",
  "wbs-touchpanel",
+ "wbs-values",
  "wbs-venues",
  "wbs-watermark-app",
  "wbs-webrtc",
@@ -4416,8 +4416,8 @@ dependencies = [
  "wbs-mxl",
  "wbs-plugin",
  "wbs-plugin-build",
- "wbs-pyshim",
  "wbs-rackio",
+ "wbs-values",
 ]
 
 [[package]]
@@ -4432,7 +4432,6 @@ dependencies = [
  "wbs-net",
  "wbs-plugin",
  "wbs-plugin-build",
- "wbs-pyshim",
  "wbs-sdp",
 ]
 
@@ -4499,9 +4498,9 @@ dependencies = [
  "wbs-net",
  "wbs-plugin",
  "wbs-plugin-build",
- "wbs-pyshim",
  "wbs-sdp",
  "wbs-sys",
+ "wbs-values",
 ]
 
 [[package]]
@@ -4620,7 +4619,7 @@ dependencies = [
  "wbs-log",
  "wbs-plugin",
  "wbs-plugin-build",
- "wbs-pyshim",
+ "wbs-values",
 ]
 
 [[package]]
@@ -4648,7 +4647,6 @@ dependencies = [
  "wbs-mxl",
  "wbs-plugin",
  "wbs-plugin-build",
- "wbs-pyshim",
  "wbs-rackio",
 ]
 
@@ -4722,9 +4720,9 @@ dependencies = [
  "wbs-mxl",
  "wbs-plugin",
  "wbs-plugin-build",
- "wbs-pyshim",
  "wbs-rackio",
  "wbs-tally",
+ "wbs-values",
 ]
 
 [[package]]
@@ -4766,7 +4764,6 @@ dependencies = [
  "wbs-log",
  "wbs-plugin",
  "wbs-plugin-build",
- "wbs-pyshim",
 ]
 
 [[package]]
@@ -4834,8 +4831,8 @@ dependencies = [
  "wbs-mxl",
  "wbs-plugin",
  "wbs-plugin-build",
- "wbs-pyshim",
  "wbs-rackio",
+ "wbs-values",
 ]
 
 [[package]]
@@ -4906,8 +4903,8 @@ dependencies = [
  "wbs-log",
  "wbs-plugin",
  "wbs-plugin-build",
- "wbs-pyshim",
  "wbs-sys",
+ "wbs-values",
 ]
 
 [[package]]
@@ -4919,7 +4916,6 @@ dependencies = [
  "wbs-log",
  "wbs-plugin",
  "wbs-plugin-build",
- "wbs-pyshim",
  "wbs-sys",
 ]
 
@@ -5061,7 +5057,7 @@ dependencies = [
  "wbs-log",
  "wbs-plugin",
  "wbs-plugin-build",
- "wbs-pyshim",
+ "wbs-values",
 ]
 
 [[package]]
@@ -5246,8 +5242,8 @@ dependencies = [
  "wbs-common",
  "wbs-log",
  "wbs-net",
- "wbs-pyshim",
  "wbs-sys",
+ "wbs-values",
 ]
 
 [[package]]
@@ -5264,8 +5260,8 @@ dependencies = [
  "wbs-net",
  "wbs-plugin",
  "wbs-plugin-build",
- "wbs-pyshim",
  "wbs-sys",
+ "wbs-values",
 ]
 
 [[package]]
@@ -5327,7 +5323,7 @@ dependencies = [
  "wbs-log",
  "wbs-plugin",
  "wbs-plugin-build",
- "wbs-pyshim",
+ "wbs-values",
 ]
 
 [[package]]
@@ -5348,7 +5344,6 @@ dependencies = [
  "wbs-log",
  "wbs-plugin",
  "wbs-plugin-build",
- "wbs-pyshim",
 ]
 
 [[package]]
@@ -5399,9 +5394,9 @@ dependencies = [
  "wbs-log",
  "wbs-plugin",
  "wbs-plugin-build",
- "wbs-pyshim",
  "wbs-rackio",
  "wbs-sys",
+ "wbs-values",
 ]
 
 [[package]]
@@ -5413,7 +5408,7 @@ dependencies = [
  "wbs-log",
  "wbs-plugin",
  "wbs-plugin-build",
- "wbs-pyshim",
+ "wbs-values",
 ]
 
 [[package]]
@@ -5432,7 +5427,7 @@ dependencies = [
  "serde_json",
  "wbs-common",
  "wbs-log",
- "wbs-pyshim",
+ "wbs-values",
 ]
 
 [[package]]
@@ -5448,8 +5443,8 @@ dependencies = [
  "wbs-mxl",
  "wbs-plugin",
  "wbs-plugin-build",
- "wbs-pyshim",
  "wbs-rackio",
+ "wbs-values",
 ]
 
 [[package]]
@@ -5463,8 +5458,8 @@ dependencies = [
  "wbs-mxl",
  "wbs-plugin",
  "wbs-plugin-build",
- "wbs-pyshim",
  "wbs-rackio",
+ "wbs-values",
 ]
 
 [[package]]
@@ -5492,15 +5487,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "wbs-pyshim"
-version = "26.12.22"
-dependencies = [
- "libc",
- "serde_json",
- "wbs-sys",
-]
-
-[[package]]
 name = "wbs-rackio"
 version = "26.12.22"
 dependencies = [
@@ -5520,8 +5506,8 @@ dependencies = [
  "wbs-mxl",
  "wbs-plugin",
  "wbs-plugin-build",
- "wbs-pyshim",
  "wbs-rackio",
+ "wbs-values",
 ]
 
 [[package]]
@@ -5536,8 +5522,8 @@ dependencies = [
  "wbs-net",
  "wbs-plugin",
  "wbs-plugin-build",
- "wbs-pyshim",
  "wbs-sys",
+ "wbs-values",
 ]
 
 [[package]]
@@ -5699,8 +5685,8 @@ dependencies = [
  "wbs-mxl",
  "wbs-plugin",
  "wbs-plugin-build",
- "wbs-pyshim",
  "wbs-rackio",
+ "wbs-values",
 ]
 
 [[package]]
@@ -5715,8 +5701,8 @@ dependencies = [
  "wbs-net",
  "wbs-plugin",
  "wbs-plugin-build",
- "wbs-pyshim",
  "wbs-sdp",
+ "wbs-values",
 ]
 
 [[package]]
@@ -5729,8 +5715,8 @@ dependencies = [
  "wbs-mxl",
  "wbs-plugin",
  "wbs-plugin-build",
- "wbs-pyshim",
  "wbs-rackio",
+ "wbs-values",
 ]
 
 [[package]]
@@ -5827,6 +5813,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "wbs-values"
+version = "26.12.22"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "wbs-variable-filter"
 version = "26.12.13"
 source = "git+https://github.com/WardBeckSystems/M464V-Variable-Filter.WBSps.ca#3788daceecbab9b86eb2e0de7717fe5db7ec3be7"
@@ -5845,8 +5838,8 @@ dependencies = [
  "wbs-mxl",
  "wbs-plugin",
  "wbs-plugin-build",
- "wbs-pyshim",
  "wbs-rackio",
+ "wbs-values",
 ]
 
 [[package]]

@@ -9,7 +9,7 @@ Run these commands in this repository:
 
 ```sh
 cargo test -p ward-beck-audio-tap
-cargo test -p wbs-plugin -p wbs-common -p wbs-pyshim -p wbs-log -p wbs-sys -p wbs-net -p wbs-plugin-build
+cargo test -p wbs-plugin -p wbs-common -p wbs-values -p wbs-log -p wbs-sys -p wbs-net -p wbs-plugin-build
 target/release/ward-beck-audio-tap --check
 ```
 
@@ -25,7 +25,7 @@ target/release/ward-beck-audio-tap --check
 | `host/src/stream.rs` | A want needs an open flow. A late, older list is ignored. The pace of each target is kept between 100 ms and 10 s. The raw flow event is the head, then the body. |
 | `wbs-plugin` | The parameter registry (body, coerce, revisions). The signal path walk (straight, branches, loops, limits). The query helpers. The Bit Spitter batch groups (real multicast, unique, no MAC alias, one packet in one frame). |
 | `wbs-common` | The demand gate (asleep until wanted, holds, park). The site lookup order and `off`. The profile table, the source order, the overrides, `tap.json`, the announce rule, the UPSTREAM lamp, the restart rule. |
-| `wbs-pyshim` | Python round, float repr, `format(v, "g")`, int / float parse, split, the Neumaier sum. |
+| `wbs-values` | Switch, text and number readers of a JSON value; rounding to decimal places. |
 | `wbs-log` | The timestamp format. The tail, and the limit of repeated lines. |
 | `wbs-net` | The RFC 7273 reference clock line. |
 | `--check` | The Tap page and its CORS guard, then the `check` of each plugin. |

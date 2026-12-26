@@ -14,7 +14,7 @@ wbs-common.workspace = true
 wbs-sys.workspace = true
 wbs-log.workspace = true
 wbs-net.workspace = true
-wbs-pyshim.workspace = true
+wbs-values.workspace = true
 
 [features]
 # tests only: new flows start with the TAI clock lock off

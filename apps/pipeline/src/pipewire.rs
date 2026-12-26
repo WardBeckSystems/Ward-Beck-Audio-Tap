@@ -4,17 +4,16 @@
 //! Why a separate file: each layer of the report is one job. lib.rs (the full report) and plugin.rs
 //! (GET /api/pipeline/pipewire) call `inspect_pipewire`.
 
-use crate::text::{python_round, run};
+use crate::text::run;
 use serde_json::{json, Value};
-use wbs_pyshim::text::{python_is_space, python_splitlines, python_strip};
 
 /// Removes the tree characters at the start of a `wpctl status` line, as
 /// `re.sub(r"^[│\s*├─└]+\s*", "", line).strip()` does.
 ///
 /// Why: the report lists the node names without the tree drawing.
 fn clean_tree_line(line: &str) -> &str {
-    let trimmed = line.trim_start_matches(|character: char| python_is_space(character) || matches!(character, '│' | '*' | '├' | '─' | '└'));
-    python_strip(trimmed)
+    let trimmed = line.trim_start_matches(|character: char| character.is_whitespace() || matches!(character, '│' | '*' | '├' | '─' | '└'));
+    trimmed.trim()
 }
 
 /// Reads `wpctl status` into four lists: devices, sinks, sources and streams. It does the same as the Python.
@@ -23,8 +22,8 @@ fn clean_tree_line(line: &str) -> &str {
 pub(crate) fn parse_wpctl(out: &str) -> [Vec<String>; 4] {
     let mut lists: [Vec<String>; 4] = Default::default();
     let mut section: Option<usize> = None;
-    for line in python_splitlines(out) {
-        let stripped = python_strip(line);
+    for line in out.lines() {
+        let stripped = line.trim();
         if stripped.contains("Devices:") {
             section = Some(0);
             continue;
@@ -80,7 +79,7 @@ pub fn inspect_pipewire() -> Value {
         "server": "PipeWire 1.0 (with WirePlumber)",
         "graph_sample_rate": graph_rate,
         "graph_quantum": graph_quantum,
-        "graph_quantum_ms": python_round((quantum / graph_rate as f64) * 1000.0, 2),
+        "graph_quantum_ms": wbs_values::round_to_places((quantum / graph_rate as f64) * 1000.0, 2),
         "devices": devices,
         "sinks": sinks,
         "sources": sources,

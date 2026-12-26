@@ -5,7 +5,7 @@
 //! Why a separate file: to keep and age what the network says is one job, apart from the sockets and the parsers.
 //! listen.rs, ptp_apk.rs and ptp_mqtt.rs write into the registry; lib.rs reads its snapshot.
 
-use crate::{apk_mode, configuration, interface_address, parse_ptp, parse_sap, parse_sip, py, sockets_mode};
+use crate::{apk_mode, configuration, interface_address, parse_ptp, parse_sap, parse_sip, sockets_mode};
 use crate::{PTP_EXPIRY_SECONDS, PTP_GROUP, PTP_PORTS, SAP_EXPIRY_SECONDS, SAP_GROUPS, SIP_GROUP, SIP_MAXIMUM_ENTRIES};
 use crate::{PTP_MAXIMUM_CLOCKS, PTP_SOURCE_BURST, PTP_SOURCE_PER_SECOND};
 use crate::{SAP_MAXIMUM_SESSIONS, SAP_MAXIMUM_SESSIONS_PER_SOURCE, SAP_SOURCE_BURST, SAP_SOURCE_PER_SECOND};
@@ -191,7 +191,7 @@ impl Registry {
             self.sap_sessions.remove(&key);
             // A deletion can have a different hash. Thus also compare the o= line.
             let origin = packet["sdp"].get("origin").cloned().unwrap_or(Value::Null);
-            if py::truthy(&origin) {
+            if wbs_values::is_switched_on(&origin) {
                 self.sap_sessions.items.retain(|(_, session)| session.get("origin") != Some(&origin));
             }
             return;
@@ -387,8 +387,8 @@ impl Registry {
             })
             .collect();
         grandmasters.sort_by(|first, second| {
-            let first_key = (first["version"].as_i64().unwrap_or(0), py::str_of(&first["domain"]), first["priority1"].as_i64().unwrap_or(999));
-            let second_key = (second["version"].as_i64().unwrap_or(0), py::str_of(&second["domain"]), second["priority1"].as_i64().unwrap_or(999));
+            let first_key = (first["version"].as_i64().unwrap_or(0), wbs_values::text_of(&first["domain"]), first["priority1"].as_i64().unwrap_or(999));
+            let second_key = (second["version"].as_i64().unwrap_or(0), wbs_values::text_of(&second["domain"]), second["priority1"].as_i64().unwrap_or(999));
             first_key.cmp(&second_key)
         });
         let updated = self.mqtt.updated;
@@ -427,7 +427,7 @@ impl Registry {
         object.insert(
             "updated_age_s".into(),
             match updated {
-                Some(updated_time) if updated_time != 0.0 => json!(py::round(now - updated_time, 1)),
+                Some(updated_time) if updated_time != 0.0 => json!(wbs_values::round_to_places(now - updated_time, 1)),
                 _ => Value::Null,
             },
         );
@@ -441,7 +441,7 @@ impl Registry {
     /// Why: `snapshot` calls it. The tests give a fixed time. `dante` marks the PTPv2 clocks of Dante devices.
     pub fn snapshot_at(&mut self, now: f64, dante: &HashSet<String>) -> Value {
         self.prune(now);
-        let age = |entry: &Map<String, Value>| py::round(now - entry.get("last_seen").and_then(|list| list.as_f64()).unwrap_or(0.0), 1);
+        let age = |entry: &Map<String, Value>| wbs_values::round_to_places(now - entry.get("last_seen").and_then(|list| list.as_f64()).unwrap_or(0.0), 1);
         let by_age = |list: &mut Vec<Value>| {
             list.sort_by(|first, second| first["age_s"].as_f64().unwrap_or(0.0).partial_cmp(&second["age_s"].as_f64().unwrap_or(0.0)).unwrap_or(std::cmp::Ordering::Equal))
         };
@@ -475,7 +475,7 @@ impl Registry {
             })
             .collect();
         let clock_key = |clock: &Map<String, Value>| {
-            (clock["version"].as_i64().unwrap_or(0), py::str_of(&clock["domain"]), clock["clock_identity"].as_str().unwrap_or("").to_string())
+            (clock["version"].as_i64().unwrap_or(0), wbs_values::text_of(&clock["domain"]), clock["clock_identity"].as_str().unwrap_or("").to_string())
         };
         clocks.sort_by_key(|first| clock_key(first));
 
@@ -487,7 +487,7 @@ impl Registry {
         let mut grandmasters: OrderedMap<(i64, Value), Value> = OrderedMap::default();
         for clock in by_last {
             let grandmaster_identity = &clock["grandmaster_identity"];
-            if !py::truthy(grandmaster_identity) {
+            if !wbs_values::is_switched_on(grandmaster_identity) {
                 continue;
             }
             let version = clock["version"].as_i64().unwrap_or(0);
@@ -508,7 +508,7 @@ impl Registry {
             grandmasters.insert((version, clock["domain"].clone()), Value::Object(grandmaster));
         }
         let mut gm_list: Vec<(i64, String, Value)> =
-            grandmasters.items.into_iter().map(|((version, domain), grandmaster)| (version, py::str_of(&domain), grandmaster)).collect();
+            grandmasters.items.into_iter().map(|((version, domain), grandmaster)| (version, wbs_values::text_of(&domain), grandmaster)).collect();
         gm_list.sort_by(|first, second| (first.0, &first.1).cmp(&(second.0, &second.1)));
         ptp.insert("clocks".into(), Value::Array(clocks.into_iter().map(Value::Object).collect()));
         ptp.insert("grandmasters".into(), Value::Array(gm_list.into_iter().map(|(_, _, grandmaster)| grandmaster).collect()));

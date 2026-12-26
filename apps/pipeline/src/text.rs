@@ -1,22 +1,10 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! The text helpers that read the output of aplay, amixer, wpctl and avahi-browse as pipeline_inspector.py did.
 //!
-//! Why a separate file: the three layer files (alsa.rs, pipewire.rs, aoip.rs) all use these helpers. Each helper
-//! copies one Python call (a `round`, a `re.search`, `run_cmd`), so that the reports stay the same as the Python.
+//! Why a separate file: the three layer files (alsa.rs, pipewire.rs, aoip.rs) all use these helpers.
 
 use std::time::Duration;
 use wbs_common::run_cmd_full;
-use wbs_pyshim::text::python_strip;
-
-/// Rounds `value` to `digits` decimals as Python `round(x, n)` does: correct rounding, ties to even on the exact binary value.
-///
-/// Why: the reports must give the same numbers as the Python inspector. Rust's `{:.n}` format rounds the same way.
-pub(crate) fn python_round(value: f64, digits: usize) -> f64 {
-    if !value.is_finite() {
-        return value;
-    }
-    format!("{:.*}", digits, value).parse().unwrap_or(value)
-}
 
 /// Runs a command and gives (return code, stripped stdout). The return code is -1 on a failure or a time-out.
 ///
@@ -24,7 +12,7 @@ pub(crate) fn python_round(value: f64, digits: usize) -> f64 {
 /// gives an empty layer, not an error.
 pub(crate) fn run(arguments: &[&str], timeout: f64) -> (i32, String) {
     match run_cmd_full(arguments, Duration::from_secs_f64(timeout)) {
-        Some((out, code)) => (code, python_strip(&out).to_string()),
+        Some((out, code)) => (code, out.trim().to_string()),
         None => (-1, String::new()),
     }
 }
@@ -89,14 +77,6 @@ pub(crate) fn first_quoted(line: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn rounding_matches_python() {
-        assert_eq!(python_round(8192.0 / 48000.0 * 1000.0, 2), 170.67);
-        assert_eq!(python_round(256.0 / 48000.0 * 1000.0, 2), 5.33);
-        assert_eq!(python_round(2.675, 2), 2.67); // Python: round(2.675, 2) == 2.67
-        assert_eq!(python_round(0.125, 2), 0.12); // An exact tie goes to the even digit.
-    }
 
     #[test]
     fn amixer_brackets() {

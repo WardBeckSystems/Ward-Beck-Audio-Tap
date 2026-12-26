@@ -32,7 +32,7 @@ pub(crate) fn mark_home_domains(domains: &mut Map<String, Value>) {
         for flow in domain.get("flows").and_then(|value| value.as_array()).into_iter().flatten() {
             let flow_id = match flow.get("flow_id") {
                 Some(Value::String(value_inner)) => value_inner.clone(),
-                Some(other) => python_json_dumps(other, None),
+                Some(other) => other.to_string(),
                 None => continue,
             };
             copies.entry(flow_id).or_default().push((
@@ -71,7 +71,7 @@ pub(crate) fn mark_home_domains(domains: &mut Map<String, Value>) {
             flow_object.remove("_depth");
             let flow_id = match flow_object.get("flow_id") {
                 Some(Value::String(value_inner)) => value_inner.clone(),
-                Some(other) => python_json_dumps(other, None),
+                Some(other) => other.to_string(),
                 None => continue,
             };
             let Some((home_key, others)) = home.get(&flow_id) else { continue };
@@ -168,13 +168,13 @@ impl MxlEngine {
                     // When the writer made the flow (folder birth time, else the modification time of flow_def.json), and its
                     // age.
                     if let Some(started_at) = flow_started_at(&item_path) {
-                        flow_definition.insert("started_at".into(), json_number(python_round(started_at, 3)));
+                        flow_definition.insert("started_at".into(), json_number(wbs_values::round_to_places(started_at, 3)));
                         flow_definition.insert("age_sec".into(), json_number(shown_age((util::now_f64() - started_at).max(0.0))));
                     }
                     let flow_id = [flow_definition.get("id"), flow_definition.get("flow_id")]
                         .into_iter()
                         .flatten()
-                        .find(|value| truthy(value))
+                        .find(|value| wbs_values::is_switched_on(value))
                         .cloned()
                         .unwrap_or_else(|| json!(item.replace(".mxl-flow", "")));
                     flow_definition.insert("flow_id".into(), flow_id);
@@ -186,7 +186,7 @@ impl MxlEngine {
             }
             let key = match &meta["label"] {
                 Value::String(text) => text.clone(),
-                other => python_json_dumps(other, None),
+                other => other.to_string(),
             };
             if let Some(Value::Object(existing)) = domains.get_mut(&key) {
                 if let Some(Value::Array(have)) = existing.get_mut("flows") {

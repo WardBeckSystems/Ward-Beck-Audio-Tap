@@ -34,7 +34,6 @@ pub use http::{cbc_request, error_text, get, post_raw};
 use serde_json::{json, Map, Value};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
-use wbs_pyshim as py;
 
 /// The CBC services: (name, port, label), in the order of the Python dict.
 ///
@@ -194,7 +193,7 @@ pub fn poll_cbc_generator() {
             state.insert("online".into(), json!(true));
             (|| -> Result<(), ()> {
                 let object = data.as_object().ok_or(())?;
-                state.insert("running".into(), json!(py::truthy(object.get("running").unwrap_or(&json!(false)))));
+                state.insert("running".into(), json!(wbs_values::is_switched_on(object.get("running").unwrap_or(&json!(false)))));
                 state.insert("video_pattern".into(), nested_get(&data, "video", "pattern", json!("100% bars"))?);
                 state.insert("audio_pattern".into(), nested_get(&data, "audio1", "pattern", json!("1 kHz tone"))?);
                 state.insert("level_db".into(), nested_get(&data, "audio1", "level_db", json!(-20.0))?);
@@ -235,12 +234,12 @@ pub fn poll_cbc_generator() {
 mod tests {
     use super::*;
 
-    /// Checks that an unknown service gives 404 and the Python error text.
+    /// Checks that an unknown service gives 404 and the error.
     #[test]
     fn unknown_service() {
         let (status, body) = cbc_request("nope", "/x", None, 0.1);
         assert_eq!(status, 404);
-        assert_eq!(String::from_utf8(body).unwrap(), r#"{"error": "unknown CBC service 'nope'"}"#);
+        assert_eq!(String::from_utf8(body).unwrap(), r#"{"error":"unknown CBC service 'nope'"}"#);
     }
 
     /// Checks that the devices are the four services, with the generator's flows.

@@ -9,7 +9,6 @@ use serde_json::{json, Value};
 use wbs_common::state_lock;
 use wbs_plugin::reply::loads;
 use wbs_plugin::{json_reply, services, Plugin, Reply, RouteResult};
-use wbs_pyshim as py;
 
 /// The hardware grid as a host plugin. Why: the host registers one value for each plugin.
 struct Hardware;
@@ -42,7 +41,7 @@ impl Plugin for Hardware {
                 let percent = data.get("percent").and_then(|value| value.as_f64()).unwrap_or(f64::NAN);
                 match crate::set_system_volume(percent) {
                     Ok(value) => json_reply(&value),
-                    Err(error) => Reply::Json(400, py::dumps(&json!({"error": error})).into_bytes()),
+                    Err(error) => Reply::Json(400, json!({"error": error}).to_string().into_bytes()),
                 }
             }));
         }
@@ -52,14 +51,14 @@ impl Plugin for Hardware {
         // A crosspoint: {"source": "...", "sink": "...", "on": true|false}.
         Some(loads(body).map(|data| {
             let text_field = |key: &str| data.get(key).and_then(|value| value.as_str()).unwrap_or("").to_string();
-            let on = data.get("on").map(py::truthy).unwrap_or(true);
+            let on = data.get("on").map(wbs_values::is_switched_on).unwrap_or(true);
             let outcome = {
                 let _state_guard = state_lock();
                 crate::set(&text_field("source"), &text_field("sink"), on)
             };
             match outcome {
                 Ok(value) => json_reply(&value),
-                Err(error) => Reply::Json(400, py::dumps(&json!({"error": error})).into_bytes()),
+                Err(error) => Reply::Json(400, json!({"error": error}).to_string().into_bytes()),
             }
         }))
     }

@@ -17,7 +17,7 @@ wbs-log.workspace = true
 wbs-net.workspace = true
 wbs-plugin.workspace = true
 wbs-sdp.workspace = true
-wbs-pyshim.workspace = true
+wbs-values.workspace = true
 apkaudio-maclookup = { workspace = true, optional = true }
 
 [features]

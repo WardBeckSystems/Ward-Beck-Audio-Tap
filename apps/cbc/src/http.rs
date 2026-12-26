@@ -9,7 +9,6 @@ use serde_json::{json, Value};
 use std::io::Read;
 use std::time::Duration;
 
-use wbs_pyshim as py;
 
 use crate::CBC_SERVICES;
 
@@ -84,7 +83,7 @@ pub fn post_raw(url: &str, body: &[u8], timeout: f64) -> Result<Vec<u8>, String>
 pub fn cbc_request(service: &str, path: &str, payload: Option<&Value>, timeout: f64) -> (u16, Vec<u8>) {
     let Some(&(_, port, _)) = CBC_SERVICES.iter().find(|entry| entry.0 == service) else {
         let message = json!({"error": format!("unknown CBC service '{service}'")});
-        return (404, py::dumps(&message).into_bytes());
+        return (404, message.to_string().into_bytes());
     };
     let url = format!("http://127.0.0.1:{}/{}", port, path.trim_start_matches('/'));
     let service_agent = agent(timeout);
@@ -94,11 +93,11 @@ pub fn cbc_request(service: &str, path: &str, payload: Option<&Value>, timeout: 
             .post(&url)
             .set("Content-Type", "application/json")
             .set("Accept", "application/json")
-            .send_bytes(py::dumps(body).as_bytes()),
+            .send_bytes(body.to_string().as_bytes()),
     };
     match result {
         Ok(response) => (response.status(), read_body(response)),
         Err(ureq::Error::Status(code, response)) => (code, read_body(response)),
-        Err(error) => (502, py::dumps(&json!({"error": error_text(&error)})).into_bytes()),
+        Err(error) => (502, json!({"error": error_text(&error)}).to_string().into_bytes()),
     }
 }

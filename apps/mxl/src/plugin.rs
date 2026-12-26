@@ -21,7 +21,6 @@ use wbs_common::PcmChunk;
 use wbs_plugin::reply::{json_error, loads_obj, path_segment, qs_int, refused};
 use wbs_plugin::services;
 use wbs_plugin::{json_reply, Plugin, Reply, RouteResult};
-use wbs_pyshim as py;
 
 use crate::engine;
 use crate::graph::{graph, hop};
@@ -87,7 +86,7 @@ pub(crate) fn rings_value(query: &str) -> Result<Value, String> {
     let receivers = services::receivers();
     let (test_point, others) = receivers.rings(bins);
     if let Some(object) = reply.as_object_mut() {
-        if let Some(test_point) = test_point.filter(py::truthy) {
+        if let Some(test_point) = test_point.filter(wbs_values::is_switched_on) {
             let flows = object.entry("flows").or_insert_with(|| json!([]));
             match flows.as_array_mut() {
                 Some(flow_list) => flow_list.insert(0, test_point),
@@ -96,7 +95,7 @@ pub(crate) fn rings_value(query: &str) -> Result<Value, String> {
         }
         // The router's network / MoIP receivers come after the TAP's own flows.
         if let Some(flow_list) = object.get_mut("flows").and_then(|flow| flow.as_array_mut()) {
-            flow_list.extend(others.into_iter().filter(py::truthy));
+            flow_list.extend(others.into_iter().filter(wbs_values::is_switched_on));
             // A module's own flow (registered: the PL400 and PL800 players …) when a page names it in full=, for
             // its eye (user, 2026-12-17: "these all should have audio eyes"); never all of them, the answer stays small.
             if let Some(full) = query.split('&').find_map(|pair| pair.strip_prefix("full=")) {

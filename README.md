@@ -93,7 +93,7 @@ All releases: <https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases>.
 | [`host/`](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/tree/main/host) | The binary (`ward-beck-audio-tap`): HTTP server on `:8467`, plugs every application in |
 | [`plugin/`](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/tree/main/plugin) | The contract every application plugs into: routes, start-up, and the services they offer each other |
 | [`apps/`](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/tree/main/apps) | One crate per application (table below) — no application uses another directly |
-| [`utils/`](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/tree/main/utils) | The shell libraries, one crate each: `log`, `sys` (Linux / Windows / macOS), `common`, `pyshim`, `net`, `mxl` (the MXL ring format and writer, and the home domain every plugin finds flows in), `rackio` (the MXL reader every bucket module shares), `sdp` (SDP / SAP / RTSP pieces), `sacn` (sACN, ANSI E1.31: the packet, the CID, the 44 Hz sender), `plugin-build` (a plugin's own endpoint catalogue, from its build.rs) |
+| [`utils/`](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/tree/main/utils) | The shell libraries, one crate each: `log`, `sys` (Linux / Windows / macOS), `common`, `values`, `net`, `mxl` (the MXL ring format and writer, and the home domain every plugin finds flows in), `rackio` (the MXL reader every bucket module shares), `sdp` (SDP / SAP / RTSP pieces), `sacn` (sACN, ANSI E1.31: the packet, the CID, the 44 Hz sender), `plugin-build` (a plugin's own endpoint catalogue, from its build.rs) |
 | [`linux/`](linux) | PipeWire / PulseAudio build: `install.sh`, systemd user service, `run.sh`, Docker image |
 | [`dos/`](dos) | DOS release: `WARD-BECK-TAP.bat` (no installation) |
 | [`macos/`](macos) | macOS build: `install.sh` (LaunchAgent) |
@@ -571,11 +571,7 @@ their files in the comment of their `lib.rs`). Each application in `apps/` and e
 | `utils/common/src/profile.rs` | The install profile, its gates and `tap.json` |
 | `utils/common/src/profile/upstream.rs` | The UPSTREAM lamp: the Tap hears its own announcements |
 | `utils/common/src/site.rs` | The lookup of the site that the Tap serves |
-| `utils/pyshim/src/lib.rs` | Python json.dumps / str / repr / truthiness / round / int / float |
-| `utils/pyshim/src/json.rs` | Byte-exact Python json.dumps, with indent |
-| `utils/pyshim/src/text.rs` | Python str.strip / splitlines / isspace |
-| `utils/pyshim/src/sock.rs` | Python OSError names and text, if_nameindex, inet_ntop, Event.wait |
-| `utils/pyshim/src/values.rs` | The Python value helpers of the AoIP listener and the test point (re-exported by `sock`) |
+| `utils/values/src/lib.rs` | Loose JSON request values (switch, text, number) and rounding to decimal places; [docs/PYTHON-COMPATIBILITY.md](docs/PYTHON-COMPATIBILITY.md) |
 | `utils/log/src/lib.rs` | The log: console, rotating file, in-memory tail, limited repeats, failed commands |
 | `utils/log/src/clients.rs` | The clients of the Tap: who connects, and the summary of each minute |
 | `utils/sys/src/lib.rs` | The OS calls: signals, sessions, file locks, symlinks, SO_REUSEPORT, interfaces |

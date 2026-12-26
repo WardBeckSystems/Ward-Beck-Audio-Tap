@@ -7,14 +7,13 @@
 
 use crate::mxl_reader::{MxlReader, MxlStep};
 use crate::publish::Published;
-use crate::{ams81, lock, PythonError, TapRing, RING_SECONDS, SLOTS, TEST_POINT};
+use crate::{ams81, lock, PointError, TapRing, RING_SECONDS, SLOTS, TEST_POINT};
 use serde_json::{json, Map, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use wbs_common::now_f64;
-use wbs_pyshim::socket as py;
 
 /// The live state of one point: its source, status, ring and flows.
 ///
@@ -211,7 +210,7 @@ impl TestPoint {
             }
         };
         if let Err(error) = result {
-            self.fail(format!("{}: {}", error.class, error.message), None);
+            self.fail(error.message, None);
         }
     }
 
@@ -221,13 +220,13 @@ impl TestPoint {
     ///
     /// Why: an mxl point meters and receives a flow of the pool. The flow must be there at the start, unless the point
     /// is restored after a restart: the reader then waits for it.
-    fn run_mxl(&self) -> Result<(), PythonError> {
+    fn run_mxl(&self) -> Result<(), PointError> {
         let mxl = wbs_plugin::services::mxl();
         match mxl.flow_info(&self.reference) {
             None if self.restored.load(Ordering::Relaxed) => {}
-            None => return Err(PythonError::lookup(format!("MXL flow {} is not in any MXL domain", self.reference))),
+            None => return Err(PointError::new(format!("MXL flow {} is not in any MXL domain", self.reference))),
             Some(flow) if flow.buffer_length == 0 || flow.sample_rate == 0 => {
-                return Err(PythonError { class: "ZeroDivisionError", message: "integer modulo by zero".into() });
+                return Err(PointError::new("the MXL flow has a ring of no length"));
             }
             Some(_) => {}
         }
@@ -299,12 +298,12 @@ impl TestPoint {
         map.insert("packet_frames".into(), json!(state.packet_frames));
         map.insert(
             "packet_ms".into(),
-            if state.packet_frames != 0 { json!(py::round(1000.0 * state.packet_frames as f64 / sample_rate, 3)) } else { Value::Null },
+            if state.packet_frames != 0 { json!(wbs_values::round_to_places(1000.0 * state.packet_frames as f64 / sample_rate, 3)) } else { Value::Null },
         );
         map.insert("ring_frames".into(), json!(state.ring.as_ref().map(|ring| ring.length).unwrap_or(0)));
         map.insert(
             "ring_ms".into(),
-            state.ring.as_ref().map(|ring| json!(py::round(1000.0 * ring.length as f64 / sample_rate, 3))).unwrap_or(Value::Null),
+            state.ring.as_ref().map(|ring| json!(wbs_values::round_to_places(1000.0 * ring.length as f64 / sample_rate, 3))).unwrap_or(Value::Null),
         );
         map.insert("packets".into(), json!(state.ring.as_ref().map(|ring| ring.packets).unwrap_or(0)));
         map.insert("lost_packets".into(), json!(state.lost));

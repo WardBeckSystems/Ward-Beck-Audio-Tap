@@ -18,7 +18,6 @@ use wbs_common::demand;
 use wbs_common::is_shutting_down;
 use wbs_plugin::services;
 use wbs_plugin::{Reply, RouteResult};
-use wbs_pyshim as python;
 
 /// Gives the head of a Server-Sent Events stream (HTTP (HyperText Transfer Protocol) version 1.0: the stream ends when the connection ends).
 /// Why: the meter stream and the flow start with it.
@@ -115,7 +114,7 @@ fn frame_of(meters: &Value, head_position: usize, selected_source: Value) -> Met
         fields.insert("channels_db".into(), value.clone());
     }
     fields.insert("mxl_write_head".into(), json!(head_position));
-    let lean = format!("data: {}\n\n", python::dumps(&Value::Object(fields.clone())));
+    let lean = format!("data: {}\n\n", Value::Object(fields.clone()));
     let mut slow = Map::new();
     for key in ["layout", "channels"] {
         if let Some(value) = meters.get(key) {
@@ -124,7 +123,7 @@ fn frame_of(meters: &Value, head_position: usize, selected_source: Value) -> Met
     }
     slow.insert("selected_source".into(), selected_source);
     fields.extend(slow.clone());
-    MeterFrame { lean, full: format!("data: {}\n\n", python::dumps(&Value::Object(fields))), slow: python::dumps(&Value::Object(slow)) }
+    MeterFrame { lean, full: format!("data: {}\n\n", Value::Object(fields)), slow: Value::Object(slow).to_string() }
 }
 
 /// The wants of each open flow: its id → (the number of the list, the GETs (path + query) that it gets, each with
@@ -238,11 +237,11 @@ pub(crate) fn stats() -> Value {
         .iter()
         .map(|(target, target_counts)| {
             json!({"p": target, "bytes_per_s": target_counts.rate.round(), "bytes": target_counts.bytes, "answers": target_counts.answers, "too_big": target_counts.too_big,
-                   "gets": target_counts.gets, "get_ms": target_counts.get_microseconds / 1000, "get_cpu": python::round(target_counts.cpu, 3)})
+                   "gets": target_counts.gets, "get_ms": target_counts.get_microseconds / 1000, "get_cpu": wbs_values::round_to_places(target_counts.cpu, 3)})
         })
         .collect();
     let flows = wants().lock().unwrap_or_else(|poisoned| poisoned.into_inner()).len();
-    json!({"flows": flows, "bytes_per_s": total.round(), "get_cpu": python::round(cpu, 3), "window_s": STATS_WINDOW.as_secs(), "max_answer_bytes": FLOW_MAXIMUM_BYTES, "targets": targets})
+    json!({"flows": flows, "bytes_per_s": total.round(), "get_cpu": wbs_values::round_to_places(cpu, 3), "window_s": STATS_WINDOW.as_secs(), "max_answer_bytes": FLOW_MAXIMUM_BYTES, "targets": targets})
 }
 
 /// Handles POST /api/stream/want {id, want: [target…], every?: {target: milliseconds}}: what flow `id` gets from now on.
@@ -331,7 +330,7 @@ pub(crate) fn stream_flow(request: Request, mut stream: TcpStream, _rest: Vec<u8
             } else if raw {
                 out.push_str(&flow_event_raw(target, status, content_type, body));
             } else {
-                out.push_str(&format!("data: {}\n\n", python::dumps(&json!({"p": target, "s": status, "t": content_type, "b": String::from_utf8_lossy(body)}))));
+                out.push_str(&format!("data: {}\n\n", json!({"p": target, "s": status, "t": content_type, "b": String::from_utf8_lossy(body)})));
             }
             count(target, out.len() - before, too_big);
         }
@@ -367,7 +366,7 @@ fn get_answer(target: &str) -> Answer {
 ///
 /// Why: the page sees that the answer changed and asks for it the plain way when its view next asks (FLOW_MAXIMUM_BYTES).
 fn flow_event_too_big(target: &str, status: u16, content_type: &str, byte_count: usize) -> String {
-    format!("data: {}\n\n", python::dumps(&json!({"p": target, "s": status, "t": content_type, "too_big": true, "n": byte_count})))
+    format!("data: {}\n\n", json!({"p": target, "s": status, "t": content_type, "too_big": true, "n": byte_count}))
 }
 
 /// Gives one raw flow event: the head {p, s, t} on the first data line, the body on the lines after it. SSE joins the
@@ -376,7 +375,7 @@ fn flow_event_too_big(target: &str, status: u16, content_type: &str, byte_count:
 /// Why: the raw=1 form of stream_flow.
 fn flow_event_raw(target: &str, status: u16, content_type: &str, bytes: &[u8]) -> String {
     let body = String::from_utf8_lossy(bytes);
-    let mut event = format!("data: {}\n", python::dumps(&json!({"p": target, "s": status, "t": content_type})));
+    let mut event = format!("data: {}\n", json!({"p": target, "s": status, "t": content_type}));
     for line in body.split('\n') {
         event.push_str("data: ");
         event.push_str(line.trim_end_matches('\r'));
@@ -446,7 +445,7 @@ mod tests {
     #[test]
     fn raw_flow_event_is_head_then_body() {
         let event = flow_event_raw("/api/x?since=1", 200, "application/json", b"{\"a\":1}");
-        assert_eq!(event, "data: {\"p\": \"/api/x?since=1\", \"s\": 200, \"t\": \"application/json\"}\ndata: {\"a\":1}\n\n");
+        assert_eq!(event, "data: {\"p\":\"/api/x?since=1\",\"s\":200,\"t\":\"application/json\"}\ndata: {\"a\":1}\n\n");
         let event = flow_event_raw("/", 200, "text/html", b"<p>\r\n</p>");
         assert!(event.ends_with("\ndata: <p>\ndata: </p>\n\n"), "{event}");
     }
@@ -454,7 +453,7 @@ mod tests {
     #[test]
     fn a_big_answer_is_a_head_alone_and_counted() {
         let event = flow_event_too_big("/api/status", 200, "application/json", 800_000);
-        assert_eq!(event, "data: {\"p\": \"/api/status\", \"s\": 200, \"t\": \"application/json\", \"too_big\": true, \"n\": 800000}\n\n");
+        assert_eq!(event, "data: {\"p\":\"/api/status\",\"s\":200,\"t\":\"application/json\",\"too_big\":true,\"n\":800000}\n\n");
         assert!(event.len() < 200);
         count("/api/test-stats", 1000, false);
         count("/api/test-stats", event.len(), true);

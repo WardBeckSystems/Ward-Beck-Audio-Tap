@@ -10,7 +10,6 @@ use serde_json::{json, Map, Value};
 use wbs_common::state_lock;
 use wbs_plugin::reply::loads_obj;
 use wbs_plugin::{json_reply, services, Plugin, Reply, RouteResult};
-use wbs_pyshim as py;
 
 use crate as tap;
 
@@ -163,7 +162,7 @@ fn post(path: &str, body: &str) -> RouteResult {
                     Some(Value::Bool(false)) => tap::stop_bit_buddy(),
                     Some(Value::Bool(true)) => start()?,
                     _ if tap::bitbuddy_active() => {
-                        if data.get("restart").map(py::truthy).unwrap_or(false) {
+                        if data.get("restart").map(wbs_values::is_switched_on).unwrap_or(false) {
                             start()?
                         } else {
                             tap::stop_bit_buddy()

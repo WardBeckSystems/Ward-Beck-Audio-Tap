@@ -132,26 +132,6 @@ fn test_signal_synthesis() {
     }
 }
 
-/// Checks that the JSON numbers are formatted as in Python. Why: the API (Application Programming Interface) answers must be the same as
-/// the Python answers.
-#[test]
-fn python_formatting() {
-    assert_eq!(python_float_repr(0.0), "0.0");
-    assert_eq!(python_float_repr(-0.0), "-0.0");
-    assert_eq!(python_float_repr(10.0), "10.0");
-    assert_eq!(python_float_repr(1e-5), "1e-05");
-    assert_eq!(python_float_repr(0.0001), "0.0001");
-    assert_eq!(python_float_repr(1e16), "1e+16");
-    assert_eq!(python_float_repr(1795398043.5198543), "1795398043.5198543");
-    assert_eq!(python_float_repr(-0.10902614146471024), "-0.10902614146471024");
-    assert_eq!(python_round(0.125, 2), 0.12);
-    assert_eq!(python_round(-0.00001, 4).to_bits(), (-0.0f64).to_bits());
-    assert_eq!(python_round(2.6453333, 4), 2.6453);
-    let value = json!({"a": [1, 2.5, "x\u{b7}"], "b": {}, "c": []});
-    assert_eq!(python_json_dumps(&value, None), "{\"a\": [1, 2.5, \"x\\u00b7\"], \"b\": {}, \"c\": []}");
-    assert_eq!(python_json_dumps(&json!({"k": [1]}), Some(2)), "{\n  \"k\": [\n    1\n  ]\n}");
-}
-
 /// Checks the ring writes, the reads at the ring end, the slices, the bins and the meters of a flow. Why: all readers use them.
 #[test]
 fn flow_ring_bins_and_slices() {
@@ -195,7 +175,7 @@ fn flow_ring_bins_and_slices() {
     assert_eq!(waveform["bins"], 720);
     assert_eq!(waveform["duration_sec"].as_f64(), Some(0.1));
     let first_channel_maxima = waveform["ch0_max"].as_array().unwrap();
-    assert_eq!(first_channel_maxima[0].as_f64(), Some(python_round(806.0 / 8000.0, 5)));
+    assert_eq!(first_channel_maxima[0].as_f64(), Some(wbs_values::round_to_places(806.0 / 8000.0, 5)));
     assert_eq!(waveform["ch1_max"][0].as_f64(), Some(0.0));
 
     // The meter reader integrates the newest window.
@@ -310,8 +290,8 @@ fn live_engine() {
     let live = engine();
     live.start("wbs_meter_tap.monitor");
     std::thread::sleep(Duration::from_secs(2));
-    println!("{}", python_json_dumps(&live.get_rings(4), None));
-    println!("{}", python_json_dumps(&live.get_flow_levels("wbs-flow-ref-tone"), None));
+    println!("{}", live.get_rings(4));
+    println!("{}", live.get_flow_levels("wbs-flow-ref-tone"));
     live.stop();
     std::thread::sleep(Duration::from_millis(700));
 }

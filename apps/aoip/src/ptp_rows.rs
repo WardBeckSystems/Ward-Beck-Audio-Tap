@@ -4,7 +4,6 @@
 //! Why a separate file: the two PTP sources give the same rows, and both need the same mapping. ptp_mqtt.rs and
 //! ptp_apk.rs call `parse_ptp_discovery`.
 
-use crate::py;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
@@ -15,8 +14,8 @@ use std::collections::BTreeMap;
 /// The function finds the network (dante, ravenna/aes67, aes67, avb) from the variant and the vendor.
 pub fn parse_ptp_discovery(rows: &Value) -> Result<Vec<Value>, String> {
     let number_of = |value: Option<&Value>| -> Value {
-        let text = py::str_of(value.unwrap_or(&Value::Null));
-        py::parse_int(&text).map(|number| json!(number)).unwrap_or(Value::Null)
+        let text = wbs_values::text_of(value.unwrap_or(&Value::Null));
+        text.trim().parse::<i64>().map(|number| json!(number)).unwrap_or(Value::Null)
     };
     let none_if_dash = |value: Option<&Value>| -> Value {
         match value {
@@ -25,7 +24,7 @@ pub fn parse_ptp_discovery(rows: &Value) -> Result<Vec<Value>, String> {
             Some(other) => other.clone(),
         }
     };
-    let or_none = |value: Option<&Value>| -> Value { value.filter(|other| py::truthy(other)).cloned().unwrap_or(Value::Null) };
+    let or_none = |value: Option<&Value>| -> Value { value.filter(|other| wbs_values::is_switched_on(other)).cloned().unwrap_or(Value::Null) };
     let mut out = Vec::new();
     let list = match rows.as_array() {
         Some(list_items) => list_items,
@@ -33,12 +32,12 @@ pub fn parse_ptp_discovery(rows: &Value) -> Result<Vec<Value>, String> {
     };
     for row in list {
         let row = row.as_object().ok_or("'row' object has no attribute 'get'")?;
-        let variant = row.get("variant").map(py::str_of).unwrap_or_default();
+        let variant = row.get("variant").map(wbs_values::text_of).unwrap_or_default();
         let vendor_value = row
             .get("vendor")
-            .filter(|value| py::truthy(value))
-            .or_else(|| row.get("manufacturer").filter(|value| py::truthy(value)));
-        let vendor = vendor_value.map(py::str_of).unwrap_or_default();
+            .filter(|value| wbs_values::is_switched_on(value))
+            .or_else(|| row.get("manufacturer").filter(|value| wbs_values::is_switched_on(value)));
+        let vendor = vendor_value.map(wbs_values::text_of).unwrap_or_default();
         let variant_lowercase = variant.to_lowercase();
         let is_version_1 = variant_lowercase.contains("v1");
         let subdomain = row.get("subdomain");
@@ -55,15 +54,15 @@ pub fn parse_ptp_discovery(rows: &Value) -> Result<Vec<Value>, String> {
             "aes67"
         };
         let mut message_counts: BTreeMap<String, i64> = BTreeMap::new();
-        let messages_text = row.get("messages").map(py::str_of).unwrap_or_default();
+        let messages_text = row.get("messages").map(wbs_values::text_of).unwrap_or_default();
         for item in messages_text.split(',') {
             if !item.contains('\u{00d7}') {
                 continue;
             }
             let mut parts = item.split('\u{00d7}');
-            let name = py::strip(parts.next().unwrap_or("")).to_string();
-            let number = py::strip(parts.next().unwrap_or(""));
-            if py::is_digits(number) {
+            let name = parts.next().unwrap_or("").trim().to_string();
+            let number = parts.next().unwrap_or("").trim();
+            if number.parse::<u32>().is_ok() {
                 if let Ok(value) = number.parse::<i64>() {
                     message_counts.insert(name, value);
                 }
@@ -72,10 +71,10 @@ pub fn parse_ptp_discovery(rows: &Value) -> Result<Vec<Value>, String> {
         let grandmaster = match row.get("grandmaster") {
             Some(Value::String(text)) if text.is_empty() || text == "-" => Value::Null,
             Some(Value::String(text)) => json!(text.replace(':', "-")),
-            Some(value) if py::truthy(value) => return Err("'grandmaster' has no attribute 'replace'".into()),
+            Some(value) if wbs_values::is_switched_on(value) => return Err("'grandmaster' has no attribute 'replace'".into()),
             _ => Value::Null,
         };
-        let clock_identity = row.get("clock_id").map(py::str_of).unwrap_or_default().replace(':', "-");
+        let clock_identity = row.get("clock_id").map(wbs_values::text_of).unwrap_or_default().replace(':', "-");
         let message_count = |name: &str| message_counts.get(name).copied().unwrap_or(0);
         let mut clock = Map::new();
         clock.insert("clock_identity".into(), json!(clock_identity));
@@ -104,7 +103,7 @@ pub fn parse_ptp_discovery(rows: &Value) -> Result<Vec<Value>, String> {
         // PTP minus the clock of this host (which NTP (Network Time Protocol) sets), from the sniffer (the built-in sniffer only).
         clock.insert("ptp_offset".into(), row.get("ptp_offset").filter(|value| value.is_object()).cloned().unwrap_or(Value::Null));
         // The NIC (Network Interface Card) that the Tap heard the clock on (the built-in sniffer only).
-        clock.insert("interface".into(), row.get("interface").filter(|value| py::truthy(value)).cloned().unwrap_or(Value::Null));
+        clock.insert("interface".into(), row.get("interface").filter(|value| wbs_values::is_switched_on(value)).cloned().unwrap_or(Value::Null));
         out.push(Value::Object(clock));
     }
     Ok(out)

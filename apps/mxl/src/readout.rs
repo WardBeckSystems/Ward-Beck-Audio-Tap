@@ -238,12 +238,12 @@ impl MxlEngine {
             let whole_number_of = |value: &Value| value.as_u64().or_else(|| value.as_f64().map(|float| float as u64));
             let sample_rate = match target.get("sample_rate") {
                 Some(Value::Object(object)) => object.get("numerator").and_then(whole_number_of).unwrap_or(48000),
-                Some(value) if truthy(value) => whole_number_of(value).unwrap_or(48000),
+                Some(value) if wbs_values::is_switched_on(value) => whole_number_of(value).unwrap_or(48000),
                 _ => 48000,
             };
             let channel_count = target
                 .get("channel_count")
-                .filter(|value| truthy(value))
+                .filter(|value| wbs_values::is_switched_on(value))
                 .and_then(whole_number_of)
                 .unwrap_or(2)
                 .max(1) as usize;
@@ -299,7 +299,7 @@ impl MxlEngine {
             let mut sum_of_squares = 0.0f64;
             for offset in 0..window {
                 let value = channel[(start + offset) % frames_per_channel] as f64;
-                peak = python_maximum(peak, value.abs());
+                peak = f64::max(peak, value.abs());
                 sum_of_squares += value * value;
             }
             peaks.push(json_number(to_decibels(peak)));
@@ -349,13 +349,13 @@ impl MxlEngine {
                             for bin in 0..bins {
                                 let (start, end) = bin_bounds(first_channel, bin);
                                 if end > start {
-                                    first_channel_minimum[bin] = python_round(sequence_minimum(&first_channel[start..end]), 4);
-                                    first_channel_maximum[bin] = python_round(sequence_maximum(&first_channel[start..end]), 4);
+                                    first_channel_minimum[bin] = wbs_values::round_to_places(sequence_minimum(&first_channel[start..end]), 4);
+                                    first_channel_maximum[bin] = wbs_values::round_to_places(sequence_maximum(&first_channel[start..end]), 4);
                                 }
                                 let (start, end) = bin_bounds(second_channel, bin);
                                 if end > start {
-                                    second_channel_minimum[bin] = python_round(sequence_minimum(&second_channel[start..end]), 4);
-                                    second_channel_maximum[bin] = python_round(sequence_maximum(&second_channel[start..end]), 4);
+                                    second_channel_minimum[bin] = wbs_values::round_to_places(sequence_minimum(&second_channel[start..end]), 4);
+                                    second_channel_maximum[bin] = wbs_values::round_to_places(sequence_maximum(&second_channel[start..end]), 4);
                                 }
                             }
                         }
@@ -369,13 +369,13 @@ impl MxlEngine {
             "sample_rate": sample_rate_value,
             "channel_count": 2,
             "buffer_length": buffer_length,
-            "duration_sec": json_number(python_round(buffer_length as f64 / sample_rate_divisor, 3)),
+            "duration_sec": json_number(wbs_values::round_to_places(buffer_length as f64 / sample_rate_divisor, 3)),
             "write_head": buffer_length,
             "write_seq": 1,
             "tai_timestamp_ns": tai_now,
             "ntp_sec": json_number(wall_seconds),
-            "second_of_10": json_number(python_round(wall_seconds % 10.0, 4)),
-            "head_sec": json_number(python_round(buffer_length as f64 / sample_rate_divisor, 4)),
+            "second_of_10": json_number(wbs_values::round_to_places(wall_seconds % 10.0, 4)),
+            "head_sec": json_number(wbs_values::round_to_places(buffer_length as f64 / sample_rate_divisor, 4)),
             "bins": bins,
             "ch0_min": json_number_list(&first_channel_minimum),
             "ch0_max": json_number_list(&first_channel_maximum),

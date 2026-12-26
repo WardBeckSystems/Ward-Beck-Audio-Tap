@@ -14,24 +14,6 @@ fn base(name: &str) -> String {
     folder.to_string_lossy().into_owned()
 }
 
-/// python_round with no String gives the same bits as the old format! + parse, on many values and places.
-#[test]
-fn python_round_without_a_string_is_the_same_number() {
-    let old = |value: f64, digits: usize| -> f64 { format!("{:.*}", digits, value).parse().unwrap_or(value) };
-    let mut value = 0.123456789f64;
-    for step in 0..20000 {
-        value = (value * 1103515245.0 + 12345.0) % 2.0 - 1.0;
-        let sample = value * 10f64.powi((step % 12) - 4);
-        for digits in [0, 2, 3, 4, 5] {
-            assert_eq!(python_round(sample, digits).to_bits(), old(sample, digits).to_bits(), "python_round({sample}, {digits})");
-        }
-    }
-    for sample in [0.125, -0.00001, 2.6453333, 1e300, -1e308, f64::MAX, f64::MIN_POSITIVE, 0.0, -0.0] {
-        assert_eq!(python_round(sample, 5).to_bits(), old(sample, 5).to_bits(), "python_round({sample}, 5)");
-    }
-    assert!(python_round(f64::NAN, 2).is_nan());
-}
-
 /// A write and a read into kept buffers give the samples back, across the ring end.
 #[test]
 fn read_into_keeps_its_buffers_and_wraps() {

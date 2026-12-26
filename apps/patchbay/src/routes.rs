@@ -6,7 +6,7 @@
 //! `apply_routes` and `route_table`; plugin.rs, topology.rs and the service call `apply_routes`.
 
 use crate::topology::load_module;
-use crate::{patchbay_data, py, tab_lines, HW1};
+use crate::{patchbay_data, tab_lines, HW1};
 use wbs_common::pactl::{run_cmd, run_mutating};
 use wbs_common::{guard, state_lock};
 use wbs_plugin::services;
@@ -65,7 +65,7 @@ pub fn apply_routes() {
     let managed = patchbay_data().managed_modules.clone();
     let loopback_identifiers: Vec<i64> = tab_lines(&modules_out)
         .into_iter()
-        .filter(|part| part.len() >= 2 && part[1] == "module-loopback" && py::isdigit(part[0]))
+        .filter(|part| part.len() >= 2 && part[1] == "module-loopback" && part[0].parse::<u32>().is_ok())
         .filter_map(|part| part[0].parse().ok())
         .filter(|module_id| managed.contains(module_id))
         .collect();

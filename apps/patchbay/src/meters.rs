@@ -6,7 +6,7 @@
 //! `meter_reader_loop` (plugin.rs starts it); watchdog.rs calls `stop_meter_captures`.
 
 use crate::sources::chunk_rms;
-use crate::{patchbay_data, kill_process, py};
+use crate::{patchbay_data, kill_process};
 use std::io::Read;
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
@@ -82,7 +82,7 @@ pub fn meter_reader_loop() {
                     let mut surround_decibels = [0.0f64; CHANNELS];
                     for (channel, smoothed) in vu_surround.iter_mut().enumerate() {
                         *smoothed = 0.75 * *smoothed + 0.25 * chunk_rms(&buffer, CHANNELS, channel);
-                        surround_decibels[channel] = py::round(20.0 * smoothed.max(1e-5).log10(), 1);
+                        surround_decibels[channel] = wbs_values::round_to_places(20.0 * smoothed.max(1e-5).log10(), 1);
                     }
                     // A filter that copies the 300 milliseconds inertia of a mechanical needle.
                     vu_left_smoothed = 0.75 * vu_left_smoothed + 0.25 * rms_left;
@@ -105,10 +105,10 @@ pub fn meter_reader_loop() {
                     }
                     data.meter_51 = surround_decibels;
                     data.meter_levels = [
-                        py::round(decibels_left, 1),
-                        py::round(decibels_right, 1),
-                        py::round(vu_left, 1),
-                        py::round(vu_right, 1),
+                        wbs_values::round_to_places(decibels_left, 1),
+                        wbs_values::round_to_places(decibels_right, 1),
+                        wbs_values::round_to_places(vu_left, 1),
+                        wbs_values::round_to_places(vu_right, 1),
                     ];
                 }
             }

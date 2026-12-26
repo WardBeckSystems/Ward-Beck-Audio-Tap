@@ -1,9 +1,8 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The helpers that copy the numbers and the files of the Python engine: rounding, minimum and maximum, dBFS, JSON (JavaScript Object Notation) values,
-//! and small file functions.
+//! The number and file helpers of the engine: the shown age, dBFS (decibels relative to full scale), JSON (JavaScript
+//! Object Notation) values and small file functions.
 //!
-//! Why a separate file: the engine was ported from Python. These helpers make the Rust answers the same as the
-//! Python answers, number for number. They are not part of the ring format. lib.rs re-exports them. Users: write.rs,
+//! Why a separate file: they are not part of the ring format. lib.rs re-exports them. Users: write.rs,
 //! view.rs, write.rs and apps/mxl.
 
 use super::*;
@@ -19,57 +18,24 @@ pub fn shown_age(age_seconds: f64) -> f64 {
     (age_seconds / unit).floor() * unit
 }
 
-/// Rounds like Python round(x, n): correctly rounded, half to even on the exact binary value.
-///
-/// It formats into a buffer on the stack and parses that back, so it does not allocate. Only a number whose text is
-/// longer than the buffer (|x| above about 1e300 with many places) goes through a `String`.
-///
-/// Why: the bins and the API (Application Programming Interface) values must be the same as the values of the Python engine. Why no allocation: every
-/// ring write rounds four bins with it, on the audio threads (docs/ELASTIC-DSP.md R4, Tap #17).
-pub fn python_round(value: f64, digits: usize) -> f64 {
-    use std::io::Write;
-    if !value.is_finite() {
-        return value;
-    }
-    let mut buffer = [0u8; 384];
-    let mut writer: &mut [u8] = &mut buffer;
-    if write!(writer, "{:.*}", digits, value).is_err() {
-        return format!("{:.*}", digits, value).parse().unwrap_or(value);
-    }
-    let used = 384 - writer.len();
-    std::str::from_utf8(&buffer[..used]).ok().and_then(|text| text.parse().ok()).unwrap_or(value)
-}
-
-/// Gives the minimum like Python `min(a, b)`: gives `first`, except when `second` < `first`. Why: the NaN cases are then the same as in Python.
-#[doc(hidden)]
-pub fn python_minimum(first: f64, second: f64) -> f64 {
-    if second < first { second } else { first }
-}
-
-/// Gives the maximum like Python `max(a, b)`: gives `first`, except when `second` > `first`. Why: the NaN cases are then the same as in Python.
-#[doc(hidden)]
-pub fn python_maximum(first: f64, second: f64) -> f64 {
-    if second > first { second } else { first }
-}
-
-/// Gives the minimum of a slice like Python `min(s)`. The slice must not be empty. Why: the waveform bins use it.
+/// Gives the smallest value of a slice (infinity for an empty one). Why: the waveform bins use it.
 #[doc(hidden)]
 pub fn sequence_minimum(values: &[f64]) -> f64 {
-    values.iter().skip(1).fold(values[0], |minimum, &value| python_minimum(minimum, value))
+    values.iter().copied().fold(f64::INFINITY, f64::min)
 }
 
-/// Gives the maximum of a slice like Python `max(s)`. The slice must not be empty. Why: the waveform bins use it.
+/// Gives the largest value of a slice (negative infinity for an empty one). Why: the waveform bins use it.
 #[doc(hidden)]
 pub fn sequence_maximum(values: &[f64]) -> f64 {
-    values.iter().skip(1).fold(values[0], |maximum, &value| python_maximum(maximum, value))
+    values.iter().copied().fold(f64::NEG_INFINITY, f64::max)
 }
 
 /// Changes a linear amplitude to dBFS, rounded to 0.01 decibels. Gives −120 at 1e-6 and below.
 ///
-/// Why: the meters of the API show dBFS, the same as the Python lambda in ring_snapshot / get_flow_levels.
+/// Why: the meters of the API (Application Programming Interface) show dBFS, in ring_snapshot / get_flow_levels.
 #[doc(hidden)]
 pub fn to_decibels(level: f64) -> f64 {
-    if level > 1e-6 { python_round(20.0 * level.log10(), 2) } else { -120.0 }
+    if level > 1e-6 { wbs_values::round_to_places(20.0 * level.log10(), 2) } else { -120.0 }
 }
 
 /// Changes an f64 to a JSON number, or to null when it is not finite. Why: JSON has no NaN or infinity.
@@ -84,26 +50,11 @@ pub fn json_number_list(values: &[f64]) -> Value {
     Value::Array(values.iter().map(|&value| json_number(value)).collect())
 }
 
-/// Gives the Python truth value of a JSON value. Why: the port keeps the Python `a or b` choices.
-#[doc(hidden)]
-pub fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(boolean) => *boolean,
-        Value::Number(number) => number.as_f64().map(|float| float != 0.0).unwrap_or(true),
-        Value::String(text) => !text.is_empty(),
-        Value::Array(array) => !array.is_empty(),
-        Value::Object(object) => !object.is_empty(),
-    }
-}
-
-pub use wbs_pyshim::json::{python_float_repr, python_json_dumps};
-
-/// Writes `value` to `path` as JSON with an indent of 2, the same as Python json.dump. Why: flow_def.json must be the same as the Python file.
+/// Writes `value` to `path` as JSON with an indent of 2. Why: flow_def.json stays readable by a person.
 #[doc(hidden)]
 pub fn write_json_file(path: &Path, value: &Value) -> std::io::Result<()> {
     let mut file = wbs_common::open_options_without_links().write(true).create(true).truncate(true).open(path)?;
-    std::io::Write::write_all(&mut file, python_json_dumps(value, Some(2)).as_bytes())
+    std::io::Write::write_all(&mut file, format!("{:#}", value).as_bytes())
 }
 
 /// Reads a JSON file. Gives None when the file is missing or is not JSON. Why: the scans read flow_def.json files.

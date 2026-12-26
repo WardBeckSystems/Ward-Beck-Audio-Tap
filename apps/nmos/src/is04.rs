@@ -10,18 +10,17 @@ use std::time::Duration;
 
 use wbs_common::{now_f64, run_cmd_full, state_lock};
 use wbs_plugin::services;
-use wbs_pyshim as py;
 
 use crate::registries;
 
 /// Changes the resolved lines of `avahi-browse -r -t -p _nmos-node._tcp` into [{name, host, ip, port}].
-/// Why: the discovery finds the NMOS nodes by mDNS. A bad port ends the scan, as in the Python Tap.
+/// Why: the discovery finds the NMOS nodes by mDNS. A line with a bad port is left out.
 pub fn parse_avahi(out: &str) -> Vec<Value> {
     let mut nodes = Vec::new();
     for line in out.lines() {
         let parts: Vec<&str> = line.split(';').collect();
         if parts.len() >= 9 && parts[0] == "=" {
-            let Ok(port) = py::parse_int(parts[8]) else { break }; // In Python, a ValueError ended the scan.
+            let Ok(port) = parts[8].trim().parse::<u16>() else { continue };
             nodes.push(json!({"name": parts[3], "host": parts[6], "ip": parts[7], "port": port}));
         }
     }
@@ -108,7 +107,7 @@ pub fn discover_nmos_nodes() {
             }
         }
         let (Some(node_self), Some(used_base)) = (node_self, used_base) else { continue };
-        if !py::truthy(&node_self) {
+        if !wbs_values::is_switched_on(&node_self) {
             continue;
         }
         let Some(node_object) = node_self.as_object() else { continue };
@@ -153,7 +152,7 @@ mod tests {
         let out = "+;eth0;IPv4;WBS-32me;_nmos-node._tcp;local\n\
                    =;eth0;IPv4;WBS-32me;_nmos-node._tcp;local;WBS-32me.local;44.44.44.158;80;\"api_ver=v1.3\"\n";
         let nodes = parse_avahi(out);
-        assert_eq!(py::dumps(&Value::Array(nodes)), r#"[{"name": "WBS-32me", "host": "WBS-32me.local", "ip": "44.44.44.158", "port": 80}]"#);
+        assert_eq!(Value::Array(nodes).to_string(), r#"[{"name":"WBS-32me","host":"WBS-32me.local","ip":"44.44.44.158","port":80}]"#);
     }
 
     /// Checks that the Tap's own nodes are skipped, and that another node here or another Tap is not.

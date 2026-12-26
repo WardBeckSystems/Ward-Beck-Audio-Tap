@@ -9,5 +9,5 @@ publish.workspace = true
 [dependencies]
 wbs-log.workspace = true
 serde_json.workspace = true
-wbs-pyshim.workspace = true
+wbs-values.workspace = true
 wbs-common.workspace = true

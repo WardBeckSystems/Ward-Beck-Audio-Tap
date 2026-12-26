@@ -28,7 +28,6 @@ use wbs_common::guard::is_loopback;
 
 use wbs_common::{port, shutdown_flag};
 use wbs_plugin::services;
-use wbs_pyshim as python;
 
 pub use crate::panels::serve_panels;
 pub use wbs_plugin::{Reply, RouteResult};
@@ -442,11 +441,11 @@ fn read_bytes(request: &Request) -> Result<&[u8], String> {
     Ok(&request.body)
 }
 
-/// Gives the body as text, as Python did: the length is the whole number in Content-Length (else 0), and the body is
-/// the decoded bytes of that length, or "{}" when the length is 0. Why: the plugin routes take the POST body as JSON text.
+/// Gives the body as text, or "{}" when it is empty. A Content-Length that is not a whole number is refused.
+/// Why: the plugin routes take the POST body as JSON text.
 fn read_body(request: &Request) -> Result<String, String> {
     if let Some(content_length) = request.header("Content-Length") {
-        python::parse_int(content_length)?;
+        content_length.trim().parse::<u64>().map_err(|_| format!("Content-Length is not a whole number: {content_length}"))?;
     }
     if request.body.is_empty() {
         return Ok("{}".into());

@@ -8,7 +8,6 @@ use serde_json::json;
 use wbs_common::state_lock;
 use wbs_plugin::reply::loads;
 use wbs_plugin::{json_reply, Plugin, Reply, RouteResult};
-use wbs_pyshim as py;
 
 /// The listen picker as a host plugin. Why: the host registers one value for each plugin.
 struct Listen;
@@ -39,7 +38,7 @@ impl Plugin for Listen {
                 let _state_guard = state_lock();
                 crate::listen(&data)
             };
-            Ok(Reply::Json(if ok { 200 } else { 400 }, py::dumps(&json!({"ok": ok})).into_bytes()))
+            Ok(Reply::Json(if ok { 200 } else { 400 }, json!({"ok": ok}).to_string().into_bytes()))
         })
     }
 }

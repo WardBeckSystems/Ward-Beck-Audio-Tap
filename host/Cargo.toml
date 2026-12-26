@@ -21,7 +21,7 @@ signal-hook.workspace = true
 crossterm = "0.29"
 wbs-log.workspace = true
 wbs-common.workspace = true
-wbs-pyshim.workspace = true
+wbs-values.workspace = true
 wbs-plugin.workspace = true
 # the tally store: a process of a split Tap sets and reads the store of the IS-07 process (src/racks/tally.rs)
 wbs-tally.workspace = true

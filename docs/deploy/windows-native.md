@@ -26,7 +26,7 @@ dependencies. The `ward-beck-audio-tap` lib fails with **38 errors**:
 |---|---:|---|---|
 | `apps/mxl/src/lib.rs` | 13 | `use std::os::unix::io::AsRawFd` (l.19); `libc::posix_fallocate` + `as_raw_fd` (l.687); `libc::kill/pid_t` liveness/terminate (l.1095); `libc::flock` LOCK_UN / LOCK_EX\|LOCK_NB + `as_raw_fd` (l.1127, l.1417); `std::os::unix::fs::symlink` (l.1352) | `File::set_len` only (NTFS needs no fallocate); `std::fs::File::lock/try_lock/unlock` (stable since Rust 1.89, maps to `LockFileEx`); `Child::kill`; directory junction or no alias in place of the symlink |
 | `apps/patchbay/src/lib.rs` | 13 | `libc::kill/pid_t` (l.620, 950, 954, 1453); `libc::getuid` for `ps -u` (l.1237); `std::os::unix::process::CommandExt::pre_exec` + `libc::setsid` (l.1465-1482); `libc::SIGKILL` (l.1492) | `platform::proc` (`TerminateProcess` via `Child::kill`, `CREATE_NEW_PROCESS_GROUP` creation flag, process list via `sysinfo`/Toolhelp) |
-| `utils/pyshim/src/sock.rs` | 6 | `libc::ESHUTDOWN` in errno mapping (l.268); `libc::if_nameindex/if_freenameindex/socklen_t/AF_INET/AF_INET6` (l.316-340) | Map `io::ErrorKind` (Windows returns WSA codes such as 10013, not errno); interface list via `GetAdaptersAddresses` (`if-addrs`/`netdev` crate); `ntop` via `std::net` |
+| `utils/sys/src/lib.rs` | 2 | `libc::if_nameindex/if_freenameindex` in `interfaces` | Done: the Windows build of `interfaces` uses `apkaudio_ptp` |
 | `apps/receivers/src/lib.rs` | 5 | `libc::kill/pid_t` (l.366, 448); `Socket::set_reuse_port` (l.613) | `platform::proc`; `#[cfg(unix)]` around `set_reuse_port` (Windows `SO_REUSEADDR` already shares multicast ports) |
 | `apps/aoip/src/lib.rs` | 1 | `Socket::set_reuse_port` (l.1192) | same as above |
 

@@ -6,7 +6,7 @@
 #   plugin/      the contract every application plugs into: routes, start-up, and the
 #                services one application offers the others (no application uses another directly)
 #   apps/<name>/ one crate per application (mxl, patchbay, receivers, aoip, aes67, ntp, ...)
-#   utils/<name>/ one crate per utility (log, sys, common, pyshim, net, rackio, golden)
+#   utils/<name>/ one crate per utility (log, sys, common, values, net, rackio, golden)
 #   linux/ dos/ macos/   the three build types (installers, services, Docker)
 #
 # `cargo build --release` here builds the host into target/release/ward-beck-audio-tap.
@@ -95,7 +95,7 @@ apkaudio-maclookup = { git = "https://github.com/LikeDotAudio/APK.plugin.protoco
 wbs-log = { path = "utils/log" }
 wbs-sys = { path = "utils/sys" }
 wbs-common = { path = "utils/common" }
-wbs-pyshim = { path = "utils/pyshim" }
+wbs-values = { path = "utils/values" }
 wbs-net = { path = "utils/net" }
 wbs-rackio = { path = "utils/rackio" }
 wbs-sdp = { path = "utils/sdp" }
