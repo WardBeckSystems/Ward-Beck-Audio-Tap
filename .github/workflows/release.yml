@@ -242,6 +242,9 @@ jobs:
           cargo test --release --manifest-path OBS/Cargo.toml -p wbs-obs-core
           cargo build --release --manifest-path OBS/Cargo.toml -p wbs-obs
           cp OBS/target/release/libwbs_tap.so "dist/wbs-tap-obs-${MATRIX_NAME#linux-}.so"
+          # the AES70 controller (portable .NET, the same for both CPUs): install.sh puts it beside the Tap
+          git submodule update --init --recursive modules/AES70.WBSps.ca
+          dotnet publish modules/AES70.WBSps.ca/controller -c Release -p:UseAppHost=false -o dist/aes70
         env:
           MATRIX_NAME: ${{ matrix.name }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -251,6 +254,7 @@ jobs:
           path: |
             dist/ward-beck-audio-tap-*
             dist/wbs-tap-obs-*
+            dist/aes70/**
 
       - name: Package (Windows, macOS)
         if: runner.os != 'Linux'
@@ -374,6 +378,7 @@ jobs:
           N=ward-beck-audio-tap-linux
           mkdir -p "dist/$N"
           install -m 755 bins/ward-beck-audio-tap-* bins/wbs-tap-obs-*.so "dist/$N/"
+          if [ -d bins/aes70 ]; then cp -r bins/aes70 "dist/$N/"; fi
           cp linux/install.sh linux/install-list.sh linux/tap-profile.sh linux/tap-ports.tsv linux/tap-modules.sh linux/tap-modules.tsv linux/tap-modules-cost.tsv linux/uninstall.sh linux/kit-test.sh linux/ward-beck-audio-tap.service linux/xtm-audio-bridge.service linux/README.md LICENSE apps/x-companions/capture-companions.sh apps/x-companions/node/manager.mjs apps/x-companions/node/wrapper.mjs "dist/$N/"
           perl .github/scripts/package-manual.pl docs/manual Cargo.toml "dist/$N/manual"
           # The lab profile's CBC stack (Tap #11): install.sh copies lab/ to the data folder, where the Tap finds it.

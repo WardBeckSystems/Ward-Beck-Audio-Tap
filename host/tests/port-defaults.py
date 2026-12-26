@@ -40,6 +40,7 @@ SERVICES = {
     'WBS_ST2138_PORT': 'st2138',
     'WBS_RPC_PORT': 'rpc',
     'WBS_OSC_PORT': 'osc',
+    'WBS_AES70_PORT': 'aes70',
     'WBS_SNMP_PORT': 'snmp',
     'WBS_MOS_LOWER': 'mos',
     'WBS_MOS_UPPER': 'mos',
@@ -49,7 +50,6 @@ SERVICES = {
 # port variables with a default that need no row of the Tap, each with why
 NOT_ROWS = {
     'WBS_AES67_PORT': 'the port that the transmitters send to, inside the RTP range',
-    'WBS_AES70_PORT': 'AES70 is not in the Tap build (docs/DEPLOYMENT.md); it needs a row when the host starts it',
     'WBS_NV_CONTROLLER_PORT': 'a container of the lab: a docker row, not a socket of the Tap',
 }
 # ports written as constants: (service, file, pattern, the port or ports that the match means)

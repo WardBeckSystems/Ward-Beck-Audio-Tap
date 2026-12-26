@@ -235,7 +235,7 @@ pub fn ltc_slot(flow_id: &str) -> Option<usize> {
 /// STADIUM and STUDIO (wbs-<place>-mix). And the M419 Cinema Processor's 7.2.4 (wbs-cinema-out, 13 channels at 125 µs):
 /// it goes around the receiver lines (XTM.WBSps.ca#148, 2026-12-14), so it leaves whole on its own transmitter.
 pub fn on_demand(flow_id: &str) -> bool {
-    ["wbs-cinema-", "wbs-rack-", "wbs-pod-", "wbs-flow-8ch-", "wbs-flow-shepard-", "wbs-ltc-", "wbs-premix-", "wbs-faders-", "wbs-carts-", "wbs-arena-", "wbs-stadium-", "wbs-studio-", "wbs-gathering-", "wbs-audience-", "wbs-router-"].iter().any(|prefix| flow_id.starts_with(prefix))
+    ["wbs-cinema-", "wbs-rack-", "wbs-pod-", "wbs-flow-8ch-", "wbs-flow-shepard-", "wbs-ltc-", "wbs-premix-", "wbs-faders-", "wbs-carts-", "wbs-crowd-", "wbs-laff", "wbs-arena-", "wbs-stadium-", "wbs-studio-", "wbs-gathering-", "wbs-audience-", "wbs-router-"].iter().any(|prefix| flow_id.starts_with(prefix))
 }
 /// Gives the frames in each packet for `channels`: 1 millisecond up to 8 channels, else 125 µs.
 ///
@@ -397,22 +397,54 @@ pub fn sanitize_name(raw: &str) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
-/// Starts the transmitters of WBS_AES67 at the start: "all" (or "1"), or a comma list of flow ids.
+/// The flows that transmit from the start when WBS_AES67 is not set: the meter output, the reference tone and the
+/// clock (LTC, Linear Timecode).
+///
+/// Why: each machine on the network is always seen (user, 2026-12-23: "meters and tone always there").
+pub const ALWAYS_ON: [&str; 3] = ["wbs-flow-master-stereo", "wbs-flow-ref-tone", "wbs-ltc-100-utc"];
+
+/// The number of seconds that `autostart` waits for a flow that another plugin makes later.
+const FLOW_WAIT_SECONDS: u64 = 60;
+
+/// Starts the transmitters at the start: ALWAYS_ON, or what WBS_AES67 asks for: "all" (or "1"), a comma list of flow
+/// ids, or "0" (none).
 ///
 /// Why: the transmitters can run from the start, before any request. "all" does not start the batch:
 /// /api/batch switches the batch on, with its synths.
 pub fn autostart() {
-    let Ok(wanted) = std::env::var("WBS_AES67") else { return };
+    let wanted = std::env::var("WBS_AES67").unwrap_or_else(|_| ALWAYS_ON.join(","));
     let wanted = wanted.trim().to_string();
     if wanted.is_empty() || wanted == "0" {
         return;
     }
+    let mut missing: Vec<String> = if wanted == "all" || wanted == "1" { Vec::new() } else { wanted.split(',').map(|item| item.trim().to_string()).collect() };
+    start_listed(&wanted, &mut missing);
+    if missing.is_empty() {
+        return;
+    }
+    // the clock's flow is made by the LTC plugin, which can start after this one
+    wbs_common::spawn_named("aes67-autostart", move || {
+        for _ in 0..FLOW_WAIT_SECONDS {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            let wanted = missing.join(",");
+            start_listed(&wanted, &mut missing);
+            if missing.is_empty() {
+                return;
+            }
+        }
+    });
+}
+
+/// Starts each transmitter that `wanted` names and takes it out of `missing`.
+fn start_listed(wanted: &str, missing: &mut Vec<String>) {
     let mut table = state().lock().unwrap();
+    crate::transmitters::adopt(&mut table);
     for index in 0..table.transmitters.len() {
         let id = table.transmitters[index].id().to_string();
         let batch = table.transmitters[index].specification.group.is_some();
         if (!batch && (wanted == "all" || wanted == "1")) || wanted.split(',').any(|item| item.trim() == id) {
             start_transmitter(&mut table, index);
+            missing.retain(|item| *item != id);
         }
     }
 }

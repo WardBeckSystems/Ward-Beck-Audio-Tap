@@ -166,7 +166,7 @@ mod tests {
     fn the_table_reads() {
         assert!(rows().len() >= 20);
         let services: BTreeSet<&str> = control().iter().map(|(service, _, _)| *service).collect();
-        for service in ["ember", "rtsp-aes67", "rtsp-discovery", "nmos-node", "nmos-is07", "nmos-is12", "st2138", "rpc", "osc", "mos", "snmp"] {
+        for service in ["ember", "rtsp-aes67", "rtsp-discovery", "nmos-node", "nmos-is07", "nmos-is12", "st2138", "rpc", "osc", "aes70", "mos", "snmp"] {
             assert!(services.contains(service), "{service} has no full or snmp row");
         }
         assert_eq!(parse("never udp any tap x what\n").unwrap()[0].tier, Tier::Never);
