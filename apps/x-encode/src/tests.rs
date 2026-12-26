@@ -182,10 +182,13 @@ fn record_drives_obs() {
     let reply = record::post(&json!({"key": "rec"})).unwrap();
     assert!(reply.recording);
     assert_eq!(reply.timecode, "00:01:02");
+    // What SPROCKETS' A/V record key reads: the frame rate, the format (readable while it grows), the disk, the command time.
+    assert!((reply.video_frames_per_second - 29.97).abs() < 0.01 && reply.command_milliseconds > 0.0);
+    assert_eq!((reply.format.as_str(), reply.readable_while_recording, reply.disk_free_megabytes), ("mkv", true, 123456.0));
     assert!(record::post(&json!({"key": "rec"})).unwrap_err().contains("not now"));
     let reply = record::post(&json!({"scene": 0})).unwrap();
     assert_eq!(reply.scene, 0);
-    record::post(&json!({"key": "stop"})).unwrap();
+    assert_eq!(record::post(&json!({"key": "stop"})).unwrap().output_path, "/tmp/x.mkv", "STOP answers the file");
     let kinds: Vec<String> = seen.lock().unwrap().iter().map(|(kind, _)| kind.clone()).filter(|kind| !kind.starts_with("Get")).collect();
     assert_eq!(kinds, ["StartRecord", "StartRecord", "SetCurrentProgramScene", "StopRecord"]);
     assert!(record::post(&json!({"key": "eject"})).is_err());
@@ -428,6 +431,10 @@ fn real_obs() {
     wait_for("paused", || record::status().paused);
     record::post(&json!({"key": "pause"})).unwrap();
     wait_for("resumed", || !record::status().paused);
-    record::post(&json!({"key": "stop"})).unwrap();
+    let stopped = record::post(&json!({"key": "stop"})).unwrap();
     wait_for("stopped", || !record::status().recording);
+    // What the A/V record key needs of a real OBS.
+    assert!(stopped.output_path.len() > 1 && stopped.command_milliseconds > 0.0, "{stopped:?}");
+    let reply = record::status();
+    assert!(reply.video_frames_per_second > 0.0 && reply.disk_free_megabytes > 0.0 && !reply.format.is_empty(), "{reply:?}");
 }

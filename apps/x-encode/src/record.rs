@@ -11,12 +11,15 @@
 //!           it answers the request and records on)
 //!   SCENE   ring: OBS's scenes, top first as OBS lists them; a pick is SetCurrentProgramScene
 //!   TIME    the record time (a readout)
+//!
+//! SPROCKETS' A/V record key drives this plugin too (audio and video on one timecode frame boundary): it reads the
+//! recording length, frame rate, format and disk space, and the command time and file of a key's reply.
 
 use crate::obs;
 use crate::state::{self, lock};
 use crate::types::{Link, RecordPost, RecordState, Scene};
 use serde_json::{json, Value};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use wbs_plugin::reply::{json_error, loads};
 use wbs_plugin::{json_reply, Plugin, RouteResult};
 
@@ -76,6 +79,42 @@ fn read() -> Result<Value, String> {
     answer
 }
 
+/// The recording formats of OBS whose file can be read while it grows (plain MP4 and MOV cannot: their index is
+/// written at the end).
+const GROWING_FORMATS: [&str; 7] = ["mkv", "hybrid_mp4", "hybrid_mov", "fragmented_mp4", "fragmented_mov", "flv", "mpegts"];
+
+/// The cache key of OBS's recording set-up.
+const SETUP_KEY: &str = "obs:setup";
+
+/// Gives OBS's recording set-up: [GetStats, GetVideoSettings, output mode, simple format, advanced format], from the
+/// cache when under 1 s old.
+///
+/// Why a session of its own: an OBS that does not answer one of these still records and switches.
+fn read_setup() -> Result<Value, String> {
+    if let Some(answer) = state::fresh(SETUP_KEY, Duration::from_secs(1)) {
+        return answer;
+    }
+    let (url, password) = {
+        let state = lock();
+        (state.obs.clone(), state.obs_password.clone())
+    };
+    let parameter = |category: &str, name: &str| ("GetProfileParameter", json!({"parameterCategory": category, "parameterName": name}));
+    let requests = [("GetStats", Value::Null), ("GetVideoSettings", Value::Null), parameter("Output", "Mode"), parameter("SimpleOutput", "RecFormat2"), parameter("AdvOut", "RecFormat2")];
+    let answer = obs::session(&url, &password, &requests).map(Value::Array);
+    state::keep(SETUP_KEY, answer.clone());
+    answer
+}
+
+/// Puts OBS's recording set-up into the reply.
+fn add_setup(out: &mut RecordState, setup: &Value) {
+    out.disk_free_megabytes = setup[0]["availableDiskSpace"].as_f64().unwrap_or(-1.0);
+    let denominator = setup[1]["fpsDenominator"].as_f64().filter(|denominator| *denominator > 0.0);
+    out.video_frames_per_second = denominator.map_or(0.0, |denominator| setup[1]["fpsNumerator"].as_f64().unwrap_or(0.0) / denominator);
+    let value = |index: usize| setup[index]["parameterValue"].as_str().or_else(|| setup[index]["defaultParameterValue"].as_str()).unwrap_or("");
+    out.format = value(if value(2) == "Advanced" { 4 } else { 3 }).to_string();
+    out.readable_while_recording = GROWING_FORMATS.contains(&out.format.as_str());
+}
+
 /// Gives OBS's scenes, top first (OBS's list is bottom first: sceneIndex 0 is the lowest).
 fn scenes(list: &Value) -> Vec<String> {
     let mut found: Vec<(i64, String)> = list["scenes"].as_array().into_iter().flatten().filter_map(|scene| Some((scene["sceneIndex"].as_i64().unwrap_or(0), scene["sceneName"].as_str()?.to_string()))).collect();
@@ -87,7 +126,7 @@ fn scenes(list: &Value) -> Vec<String> {
 pub fn status() -> RecordState {
     let answer = read();
     let url = lock().obs.clone();
-    let mut out = RecordState { link: Link { online: answer.is_ok(), error: answer.as_ref().err().cloned().unwrap_or_default(), url }, ..Default::default() };
+    let mut out = RecordState { link: Link { online: answer.is_ok(), error: answer.as_ref().err().cloned().unwrap_or_default(), url }, disk_free_megabytes: -1.0, ..Default::default() };
     if let Ok(document) = &answer {
         let record_status = &document[0];
         out.recording = record_status["outputActive"].as_bool().unwrap_or(false);
@@ -97,12 +136,18 @@ pub fn status() -> RecordState {
         let current = document[1]["currentProgramSceneName"].as_str().unwrap_or("");
         out.scene = names.iter().position(|name| name == current).unwrap_or(0) as u32;
         out.scenes = names.into_iter().map(|name| Scene { name }).collect();
+        out.duration_milliseconds = if out.recording { record_status["outputDuration"].as_f64().unwrap_or(0.0) } else { 0.0 };
+        if let Ok(setup) = read_setup() {
+            add_setup(&mut out, &setup);
+        }
     }
     out
 }
 
 /// Applies POST /api/x-record: the address, the password, `REC` / STOP / PAUSE, a scene.
 pub fn post(value: &Value) -> Result<RecordState, String> {
+    let arrived = Instant::now();
+    let (mut command_milliseconds, mut output_path) = (0.0, String::new());
     let body: RecordPost = serde_json::from_value(value.clone()).map_err(|error| format!("body: {error}"))?;
     if let Some(key) = &body.key {
         if !["rec", "stop", "pause"].contains(&key.as_str()) {
@@ -146,12 +191,13 @@ pub fn post(value: &Value) -> Result<RecordState, String> {
             (state.obs.clone(), state.obs_password.clone())
         };
         let answer = obs::session(&url, &password, &requests);
+        command_milliseconds = arrived.elapsed().as_secs_f64() * 1000.0;
         state::stale();
-        answer?;
+        output_path = answer?.iter().find_map(|data| data["outputPath"].as_str()).unwrap_or("").to_string();
         wbs_log::info("x-record", &requests.iter().map(|(key, _)| *key).collect::<Vec<_>>().join(", "));
     }
     state::save();
-    Ok(status())
+    Ok(RecordState { command_milliseconds, output_path, ..status() })
 }
 
 /// Gives the parameters of the X757.

@@ -121,6 +121,9 @@ pub mod mock {
                         "GetSceneList" => (true, json!({"currentProgramSceneName": scene, "scenes": [{"sceneName": "WIDE", "sceneIndex": 0}, {"sceneName": "LIVE", "sceneIndex": 1}, {"sceneName": "SLATE", "sceneIndex": 2}]})),
                         "StartRecord" => (!recording, { recording = true; Value::Null }),
                         "StopRecord" => (recording, { recording = false; json!({"outputPath": "/tmp/x.mkv"}) }),
+                        "GetStats" => (true, json!({"availableDiskSpace": 123456.0})),
+                        "GetVideoSettings" => (true, json!({"fpsNumerator": 30000, "fpsDenominator": 1001})),
+                        "GetProfileParameter" => (true, json!({"parameterValue": if message["d"]["requestData"]["parameterName"] == "Mode" { "Simple" } else { "mkv" }, "defaultParameterValue": "hybrid_mp4"})),
                         "SetCurrentProgramScene" => (true, { scene = message["d"]["requestData"]["sceneName"].as_str().unwrap_or("").into(); Value::Null }),
                         _ => (false, Value::Null),
                     };

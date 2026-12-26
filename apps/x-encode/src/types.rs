@@ -123,6 +123,24 @@ pub struct RecordState {
     pub scenes: Vec<Scene>,
     /// The SCENE ring's place: the programme scene.
     pub scene: u32,
+    /// The length of the recording so far (an encoder reports it late by its own buffer); 0 when not recording.
+    #[serde(rename = "duration_ms")]
+    pub duration_milliseconds: f64,
+    /// OBS's video frame rate; 0 when unknown.
+    #[serde(rename = "video_fps")]
+    pub video_frames_per_second: f64,
+    /// OBS's recording format ("mkv", "hybrid_mp4" …); "" when unknown.
+    pub format: String,
+    /// A file of this format can be read while it grows.
+    pub readable_while_recording: bool,
+    /// Free space where OBS records, in megabytes; -1 when unknown.
+    #[serde(rename = "disk_free_mb")]
+    pub disk_free_megabytes: f64,
+    /// In the reply to STOP: the file OBS wrote; "" otherwise.
+    pub output_path: String,
+    /// In the reply to a key: the time OBS took to answer the command; 0 otherwise.
+    #[serde(rename = "command_ms")]
+    pub command_milliseconds: f64,
 }
 
 /// POST /api/x-encoder.

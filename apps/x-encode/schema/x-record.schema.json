@@ -4,12 +4,19 @@
   "description": "GET /api/x-record: the X757 RECORD DESTINATION.",
   "type": "object",
   "required": [
+    "command_ms",
+    "disk_free_mb",
+    "duration_ms",
+    "format",
     "link",
+    "output_path",
     "paused",
+    "readable_while_recording",
     "recording",
     "scene",
     "scenes",
-    "timecode"
+    "timecode",
+    "video_fps"
   ],
   "properties": {
     "link": {
@@ -37,6 +44,38 @@
       "type": "integer",
       "format": "uint32",
       "minimum": 0.0
+    },
+    "duration_ms": {
+      "description": "The length of the recording so far (an encoder reports it late by its own buffer); 0 when not recording.",
+      "type": "number",
+      "format": "double"
+    },
+    "video_fps": {
+      "description": "OBS's video frame rate; 0 when unknown.",
+      "type": "number",
+      "format": "double"
+    },
+    "format": {
+      "description": "OBS's recording format (\"mkv\", \"hybrid_mp4\" …); \"\" when unknown.",
+      "type": "string"
+    },
+    "readable_while_recording": {
+      "description": "A file of this format can be read while it grows.",
+      "type": "boolean"
+    },
+    "disk_free_mb": {
+      "description": "Free space where OBS records, in megabytes; -1 when unknown.",
+      "type": "number",
+      "format": "double"
+    },
+    "output_path": {
+      "description": "In the reply to STOP: the file OBS wrote; \"\" otherwise.",
+      "type": "string"
+    },
+    "command_ms": {
+      "description": "In the reply to a key: the time OBS took to answer the command; 0 otherwise.",
+      "type": "number",
+      "format": "double"
     }
   },
   "definitions": {
