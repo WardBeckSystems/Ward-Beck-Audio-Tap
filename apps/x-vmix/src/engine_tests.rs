@@ -65,7 +65,7 @@ fn tbar_completes_at_the_end() {
     assert_eq!((mixer.trans.from_top, mixer.trans.lever), (false, 1.0));
 }
 
-/// FlowXer ties upstream keyers only: a tied DSK stays out of `ties` and is run beside the transition.
+/// FlowXer ties upstream keyers only: a tied DSK (Downstream Keyer) stays out of `ties` and is run beside the transition.
 #[test]
 fn tied_downstream_keyer_runs_with_the_transition() {
     let mut mixer = Vmix::default();
