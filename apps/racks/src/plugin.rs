@@ -30,6 +30,7 @@ impl Plugin for RacksPlugin {
         match path {
             "/api/racks" => Some(Ok(json_reply(&crate::status()))),
             "/api/racks/flows" => Some(Ok(json_reply(&crate::flows()))),
+            "/api/racks/gang" => Some(Ok(json_reply(&crate::gang::status()))),
             // One module by URL (the SDP's a=x-wbs-control): GET /api/racks/M462B.2?on=true&lf_gain_db=3 sets what the
             // query names (on, source, key, key_db; any other name is a setting) and gives the module.
             p if p.starts_with("/api/racks/") && p.len() > "/api/racks/".len() => Some(by_url(&p["/api/racks/".len()..], query)),
@@ -41,6 +42,7 @@ impl Plugin for RacksPlugin {
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         match path {
             "/api/racks" => Some(loads_obj(body).and_then(|fields| crate::post(&fields)).map(|answer| json_reply(&answer))),
+            "/api/racks/gang" => Some(loads_obj(body).and_then(|fields| crate::gang::post(&fields)).map(|answer| json_reply(&answer))),
             _ => None,
         }
     }
@@ -82,6 +84,7 @@ fn by_url(id: &str, query: &str) -> RouteResult {
 pub fn plug() {
     wbs_plugin::register(&RacksPlugin);
     crate::params::declare_models();
+    crate::gang::plug();
     wbs_plugin::path::provide(hop);
     APPS_OF_THE_RACKS.iter().for_each(wbs_plugin::shape::declare);
     wbs_plugin::shape::declare(&CROSSOVER);
@@ -89,6 +92,7 @@ pub fn plug() {
     wbs_plugin::spawn_named("racks-start", || {
         std::thread::sleep(std::time::Duration::from_secs(3));
         crate::start();
+        crate::gang::start();
     });
 }
 

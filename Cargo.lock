@@ -5317,7 +5317,7 @@ source = "git+https://github.com/WardBeckSystems/MODULES.DYNAMICS.M406B-Compress
 [[package]]
 name = "wbs-m423"
 version = "26.12.13"
-source = "git+https://github.com/WardBeckSystems/M423-Long-Delay.WBSps.ca#63ad3b02d1f20d6133a5128a399147727fa75acf"
+source = "git+https://github.com/WardBeckSystems/M423-Long-Delay.WBSps.ca#61e9e8ac3279122838da03cdff7b2e3489e447f2"
 dependencies = [
  "serde_json",
 ]
@@ -5716,6 +5716,7 @@ name = "wbs-racks"
 version = "26.12.22"
 dependencies = [
  "serde_json",
+ "wbs-common",
  "wbs-inserts",
  "wbs-log",
  "wbs-mxl",
