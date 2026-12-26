@@ -5,6 +5,11 @@ GATEWAYS (MXL VIDEO ▸ GATEWAYS BUCKET): video in and out of the MXL domain. X7
 The crate `wbs-x-gateways` is a plugin of the Ward-Beck Audio Tap (MXL VIDEO). Its face is in the XTM; its engine, routes and
 parameters are here (`src/plugin.rs` declares the parameters).
 
+TALLY OUT gives the talker a TSL (Television Systems Limited tally protocol) index in the bridge's tally mappings
+(`src/tally.rs`). It takes an index no other mapping has, keeps it for that talker's login name (gateways.json
+`tally_indexes`) and shows it (`tally_index`). A mapping made by hand in the bridge's page is left as it is; when one
+takes an index the Tap gave out, the next poll moves the Tap's mapping to a free index.
+
 <!-- made:protocols (cargo test -p wbs-x-control-protocols, WBS_WRITE_README=1 writes it) -->
 ## Control by a protocol
 
@@ -39,4 +44,5 @@ Module (device name): `gateways`.
 | `gateways/intercom/talk` | X763 INTERCOM BRIDGE · TALK | bool | yes | yes (on air) | `GetGatewaysIntercomTalk`, `SetGatewaysIntercomTalk` |
 | `gateways/intercom/listen` | X763 INTERCOM BRIDGE · LISTEN | bool | yes | – | `GetGatewaysIntercomListen` |
 | `gateways/intercom/tally` | X763 INTERCOM BRIDGE · TALLY OUT | bool | yes | yes | `GetGatewaysIntercomTally`, `SetGatewaysIntercomTally` |
+| `gateways/intercom/tally_index` | X763 INTERCOM BRIDGE · TALLY INDEX | number 0 … 65534, step 1 | yes | – | `GetGatewaysIntercomTallyIndex` |
 <!-- /made:protocols -->

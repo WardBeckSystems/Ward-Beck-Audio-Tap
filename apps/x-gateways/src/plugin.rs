@@ -114,5 +114,6 @@ pub fn params() -> Vec<Param> {
     parameters.push(Param::boolean(MODULE, "gateways/intercom/talk", label_of("TALK")).read(API, "/intercom/talk").write(API, r#"{"intercom": {"talk": $v}}"#).on_air());
     parameters.push(Param::boolean(MODULE, "gateways/intercom/listen", label_of("LISTEN")).read(API, "/intercom/listen"));
     parameters.push(Param::boolean(MODULE, "gateways/intercom/tally", label_of("TALLY OUT")).read(API, "/intercom/tally").write(API, r#"{"intercom": {"tally": $v}}"#));
+    parameters.push(Param::number(MODULE, "gateways/intercom/tally_index", label_of("TALLY INDEX"), 0.0, 65534.0, "", 1.0).read(API, "/intercom/tally_index"));
     parameters
 }

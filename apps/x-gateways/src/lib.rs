@@ -13,7 +13,8 @@
 //!   X761 SRT IN/OUT      ×2   mxl-srt-gateway channel wbs-srt-n: IN/OUT, CALLER/LISTENER, PORT, HOST, LATENCY,
 //!                             PASSPHRASE, ENABLE, SOURCE (OUT); CONNECTED lamp, BITRATE
 //!   X762 SDI IN/OUT      ×2   mxl-decklink channel n−1: IN/OUT, FORMAT, ENABLE, SOURCE (OUT); SIGNAL lamp
-//!   X763 INTERCOM BRIDGE      mxl-talktome-bridge: TALKER ring, TALK, TALLY OUT; LISTEN lamp
+//!   X763 INTERCOM BRIDGE      mxl-talktome-bridge: TALKER ring, TALK, TALLY OUT (its TSL (Television Systems
+//!                             Limited tally protocol) index: `tally.rs`); LISTEN lamp
 //!
 //! The flows: the gateways write their ingest video as MXL flows whose ids they work out themselves (UUIDs; only
 //! mxl-decklink takes one, and the Tap gives it a stable one from `wbs-video-sdi-n`). The POOL MANAGER finds them as
@@ -33,6 +34,7 @@
 pub mod http;
 mod lists;
 mod plugin;
+mod tally;
 #[cfg(test)]
 mod real;
 #[cfg(test)]
@@ -41,7 +43,7 @@ pub use plugin::plug;
 
 use serde::Serialize;
 use serde_json::{json, Map, Value};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
@@ -74,6 +76,8 @@ pub struct Configuration {
     /// second leg on a group without redundancy, and the addresses must come back with RED.
     pub st_second_legs: Map<String, Value>,
     pub talker: String,
+    /// talker's login name → the TSL index TALLY OUT gave it. Why: a talker keeps its index over OFF, ON and restarts.
+    pub tally_indexes: BTreeMap<String, u64>,
 }
 
 impl Default for Configuration {
@@ -91,6 +95,7 @@ impl Default for Configuration {
             st_groups: vec![String::new(); lists::ST2110],
             st_second_legs: Map::new(),
             talker: String::new(),
+            tally_indexes: BTreeMap::new(),
         }
     }
 }
@@ -110,6 +115,11 @@ impl Configuration {
         text("sdi", &mut configuration.sdi);
         text("intercom", &mut configuration.intercom);
         text("talker", &mut configuration.talker);
+        for (user, index) in document["tally_indexes"].as_object().into_iter().flatten() {
+            if let Some(index) = index.as_u64() {
+                configuration.tally_indexes.insert(user.clone(), index);
+            }
+        }
         configuration.st_second_legs = document["st_second_legs"].as_object().cloned().unwrap_or_default();
         let pairs = |key: &str, target: &mut Vec<(String, String)>| {
             for (index, pair) in document[key].as_array().into_iter().flatten().enumerate().take(target.len()) {
@@ -127,7 +137,7 @@ impl Configuration {
     /// Gives the settings as JSON. Why: gateways.json.
     fn json(&self) -> Value {
         json!({"st2110": self.st2110, "st2110_node": self.st2110_node, "srt": self.srt, "sdi": self.sdi, "intercom": self.intercom,
-            "st_source": self.st_source, "srt_source": self.srt_source, "sdi_source": self.sdi_source, "st_groups": self.st_groups, "st_second_legs": self.st_second_legs, "talker": self.talker})
+            "st_source": self.st_source, "srt_source": self.srt_source, "sdi_source": self.sdi_source, "st_groups": self.st_groups, "st_second_legs": self.st_second_legs, "talker": self.talker, "tally_indexes": self.tally_indexes})
     }
 }
 
@@ -255,6 +265,8 @@ pub struct Intercom {
     pub listen: bool,
     /// the talker is mapped to a TSL (Television Systems Limited tally protocol) tally index
     pub tally: bool,
+    /// that index, or the one kept for it while it is not mapped
+    pub tally_index: Option<u64>,
     /// its tally is on programme now
     #[serde(rename = "tally_pgm")]
     pub tally_programme: bool,
@@ -299,12 +311,13 @@ pub struct Gateways {
     agent: ureq::Agent,
     save: Option<PathBuf>,
     ticks: Mutex<u64>,
+    tally_writing: Mutex<()>,
 }
 
 impl Gateways {
     /// Makes the controller with settings `configuration`; `save`: the file that keeps them.
     pub fn new(configuration: Configuration, save: Option<PathBuf>) -> Gateways {
-        Gateways { configuration: Mutex::new(configuration), seen: Mutex::new(Seen::default()), agent: http::agent(), save, ticks: Mutex::new(0) }
+        Gateways { configuration: Mutex::new(configuration), seen: Mutex::new(Seen::default()), agent: http::agent(), save, ticks: Mutex::new(0), tally_writing: Mutex::new(()) }
     }
     /// Makes the controller from gateways.json at `path`.
     pub fn load(path: PathBuf) -> Gateways {
@@ -370,6 +383,9 @@ impl Gateways {
         seen.errors[3] = intercom_status.as_ref().err().cloned().unwrap_or_default();
         seen.intercom_status = intercom_status.ok();
         seen.intercom_settings = intercom_settings.unwrap_or(Value::Null);
+        let mappings = seen.intercom_status.as_ref().and_then(|status| status["tally"]["mappings"].as_array().cloned()).unwrap_or_default();
+        drop(seen);
+        self.settle_tally(&mappings);
     }
 
     /// Keeps each X760 on its group: a module whose group is gone is freed, and a free module takes the next group of
@@ -494,6 +510,7 @@ impl Gateways {
             talk: me["talking"].as_bool().unwrap_or(false),
             listen: me["consumers"].as_array().is_some_and(|consumers| consumers.iter().any(|consumer| consumer["active"].as_bool().unwrap_or(false))),
             tally: mine.is_some(),
+            tally_index: tally::shown_index(&maps, &configuration.tally_indexes, &label),
             tally_programme: mine.is_some_and(|mapping| mapping["pgm"].as_bool().unwrap_or(false)),
             talker_label: label,
             talkers,
@@ -574,22 +591,15 @@ impl Gateways {
                 http::call(agent, "POST", &configuration.intercom, &format!("/api/v1/ports/{talker}/talk"), Some(&json!({"action": if on { "on" } else { "off" }})))?;
             }
             Change::Tally(on) => {
-                let state = self.status();
-                let talker = self.talker()?;
-                let label = state.intercom.talker_label.clone();
-                let index = state.intercom.talkers.iter().position(|candidate| candidate.id == talker).unwrap_or(0);
-                let settings = http::get(agent, &configuration.intercom, "/api/v1/settings")?;
-                let mut tally = settings["tally"].clone();
-                if !tally.is_object() {
-                    tally = json!({"production_id": 0, "mappings": []});
+                self.talker()?;
+                if lock(&self.seen).intercom_status.is_none() {
+                    self.refresh();
                 }
-                let mut maps: Vec<Value> = tally["mappings"].as_array().cloned().unwrap_or_default();
-                maps.retain(|mapping| mapping["user"].as_str() != Some(&label));
-                if on {
-                    maps.push(json!({"index": index, "user": label}));
+                let label = self.status().intercom.talker_label;
+                if label.is_empty() {
+                    return Err("intercom: the bridge has no such talker".into());
                 }
-                tally["mappings"] = json!(maps);
-                http::call(agent, "PUT", &configuration.intercom, "/api/v1/settings", Some(&json!({"tally": tally})))?;
+                self.set_tally(&label, on)?;
             }
             Change::Urls(urls) => {
                 let mut kept = lock(&self.configuration);

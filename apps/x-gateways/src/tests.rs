@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 type Seen = Arc<Mutex<Vec<(String, String, Value)>>>;
 
 /// Starts a mock function; `answer(method, path, body)` gives the status and the reply.
-fn mock(answer: fn(&str, &str, &Value) -> (u16, Value)) -> (String, Seen) {
+fn mock(mut answer: impl FnMut(&str, &str, &Value) -> (u16, Value) + Send + 'static) -> (String, Seen) {
     let server = tiny_http::Server::http("127.0.0.1:0").expect("a mock port");
     let base = format!("http://{}", server.server_addr().to_ip().expect("ip"));
     let log: Seen = Arc::default();
@@ -260,6 +260,69 @@ fn intercom_controls() {
     gateways.post(&body(json!({"intercom": {"talker": "user-1"}})), &environment()).unwrap();
     let intercom = gateways.status().intercom;
     assert!(intercom.talk && intercom.listen && intercom.tally && intercom.tally_programme);
+}
+
+/// A bridge that keeps its tally mappings: the status and the settings give what was last written.
+fn tally_bridge(mappings: Arc<Mutex<Vec<Value>>>) -> (String, Seen) {
+    mock(move |method, path, body| {
+        let mut kept = mappings.lock().unwrap();
+        match (method, path) {
+            ("GET", "/api/v1/status") => (200, json!({"ports": [
+                {"id": "user-1", "kind": "user", "label": "DIRECTOR"},
+                {"id": "user-2", "kind": "user", "label": "A1 AUDIO"},
+                {"id": "user-3", "kind": "user", "label": "SHADER"},
+            ], "tally": {"mappings": kept.clone()}})),
+            ("GET", "/api/v1/settings") => (200, json!({"tally": {"production_id": 1, "mappings": kept.clone()}})),
+            ("PUT", "/api/v1/settings") => {
+                *kept = body["tally"]["mappings"].as_array().unwrap().clone();
+                (200, json!({}))
+            }
+            _ => (404, json!({"error": "not found"})),
+        }
+    })
+}
+
+/// TALLY OUT never gives a talker an index a mapping made by hand has, keeps each talker's index over OFF, ON and a
+/// restart, and gives way when a mapping made by hand takes it later.
+#[test]
+fn tally_indexes_are_never_shared_with_mappings_made_by_hand() {
+    // made by hand: at the places TALKER ring positions 0 and 1 once took
+    let mappings = Arc::new(Mutex::new(vec![json!({"index": 0, "user": "CAMERA"}), json!({"index": 1, "user": "DIRECTOR"})]));
+    let (base, log) = tally_bridge(mappings.clone());
+    let save = std::env::temp_dir().join(format!("wbs-gateways-tally-{}.json", std::process::id()));
+    let dead = String::from("http://127.0.0.1:1");
+    let configuration = Configuration { st2110: dead.clone(), st2110_node: dead.clone(), srt: dead.clone(), sdi: dead, intercom: base, ..Configuration::default() };
+    let gateways = Gateways::new(configuration, Some(save.clone()));
+    let tally = |gateways: &Gateways, talker: &str, on: bool| {
+        gateways.post(&body(json!({"intercom": {"talker": talker, "tally": on}})), &environment()).unwrap()["intercom"]["tally_index"].clone()
+    };
+    let index_of = |user: &str| mappings.lock().unwrap().iter().filter(|mapping| mapping["user"] == user).map(|mapping| mapping["index"].as_u64().unwrap()).collect::<Vec<_>>();
+
+    // the first change of a fresh Tap: no poll has run yet
+    assert_eq!(tally(&gateways, "user-2", true), 2);
+    assert_eq!(tally(&gateways, "user-3", true), 3);
+    assert_eq!(tally(&gateways, "user-2", false), 2, "still shown: kept for the talker");
+    assert!(index_of("A1 AUDIO").is_empty());
+    assert_eq!(tally(&gateways, "user-2", true), 2);
+
+    // a mapping made by hand is left as it is
+    let written = log.lock().unwrap().iter().filter(|(method, _, _)| method == "PUT").count();
+    assert_eq!(tally(&gateways, "user-1", true), 1);
+    assert_eq!(log.lock().unwrap().iter().filter(|(method, _, _)| method == "PUT").count(), written);
+
+    // the hand takes the Tap's index 2: the next poll moves the Tap's mapping, not the hand's
+    mappings.lock().unwrap().push(json!({"index": 2, "user": "REPLAY"}));
+    gateways.refresh();
+    assert_eq!((index_of("REPLAY"), index_of("A1 AUDIO"), index_of("SHADER")), (vec![2], vec![4], vec![3]));
+    assert_eq!(index_of("DIRECTOR"), vec![1]);
+
+    // the index is kept over a restart
+    let restarted = Gateways::load(save.clone());
+    restarted.refresh();
+    tally(&restarted, "user-3", false);
+    mappings.lock().unwrap().retain(|mapping| mapping["user"] == "A1 AUDIO");
+    assert_eq!(tally(&restarted, "user-3", true), 3, "not the lowest free: its own");
+    let _ = std::fs::remove_file(save);
 }
 
 /// Each parameter reads a value in GET, and each body template is a body POST accepts.
