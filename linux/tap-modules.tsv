@@ -8,12 +8,23 @@
 # moves, move the rows here and write its baseline again.
 # A process may have several rows: its views in several buckets. The worker processes (turret-1 …) go with the process of
 # their plugin.
+# A name that the XTM footer no longer has: "#was", the old name, the names that hold what it held. A choice saved
+# before the change starts the same modules.
+#was	PROCESSING	FILTERS,DYNAMICS
+#was	CONTROL	NMOS,streamdeck,anc
+#was	GAMES	SHOWS
+#was	TIMING	TIMERS,SYNCH,CLOCKS
 engine	CORE	-	-
 statebase	CORE	-	-
 is07	CORE	-	-
 patchbay	CORE	-	-
+computer	CORE	-	-
+diagnostics	CORE	-	-
+setup	CORE	-	-
+siteupdate	CORE	-	-
 engine	INPUTS	receivers	-
 engine	TONES	reftones,generators,arpeggio	-
+-	TONES	dtmf	-
 engine	OUTPUTS	mxl	-
 router	INPUTS	routing	-
 browser	INPUTS	browser	-
@@ -34,8 +45,9 @@ stage	PLACEMENT	stage	-
 paging	PLAYOUT	paging	-
 carts	PLAYOUT	carts	-
 loops	PLAYOUT	carts	-
+browser	PLAYOUT	carousel	-
 -	PLAYOUT	crowd,laff	-
-timer	GAMES	sportscontrol,sportsgame	-
+timer	SHOWS	sportscontrol,show1,show2,show3,show4,show5,show6,show7,show8,show9,show10,show11,show12,show13,show14,show15,show16,show17,show18,show19,show20,show21,show22,show23,show24	-
 timer	INTERCOM	crew	-
 faders	CONSOLE	fadersroute,faders,consoleeq,channelpath	filters
 statebase	CONSOLE	snapshots	-
@@ -47,37 +59,42 @@ premix	MIXERS	radiomix,premix	-
 matrix	MIXERS	matrix	-
 router	MIXERS	m460	-
 filters	FILTERS	filters,echo,shuffler	-
+changeover	FILTERS	changeover	-
 filters	DYNAMICS	compressor,level,trim	-
 filters	EFFECTS	reverb,longdelay	-
 cld	EFFECTS	cld	-
 sprockets	RECORDING	sprockets	ntp
-statebase	RECORDING	statebase	-
+statebase	RECORDING	statebase,automation	-
 diagnostics	RECORDING	logging	-
-filters	TIMING	gangdelay	-
-ltc	TIMING	ltc	-
-timer	TIMING	timer	aoip,discovery
-clocks	TIMING	clocks,timeframe	aoip,discovery,ltc
-ntp	TIMING	timing	aoip
-is04	CONTROL	nmosexplorer,tab:NMOS_IS-04	-
-is05	CONTROL	tab:NMOS_IS-05	is04
-is07	CONTROL	tab:NMOS_IS-07	-
-is12	CONTROL	tab:NMOS_IS-12	-
-bcp008	CONTROL	tab:NMOS_BCP-008	is12,router
-nmos	CONTROL	-	-
-ember	CONTROL	tab:EMBER+	-
-snmp	CONTROL	tab:SNMP	-
-st2138	CONTROL	tab:SMPTE_ST_2138	-
-midi	CONTROL	tab:MIDI,tab:MIDI_2.0	faders
-osc	CONTROL	tab:OSC	-
-mos	CONTROL	tab:MOS	-
-streamdeck	CONTROL	streamdeck	-
-rpc	CONTROL	rpc	-
-anc	CONTROL	scte	aoip,discovery
-aes70	CONTROL	tab:AES70	-
--	CONTROL	obs	-
+filters	TIMERS	gangdelay	-
+timer	TIMERS	timer,updown	aoip,discovery
+ltc	SYNCH	ltc	-
+clocks	SYNCH	timeframe	aoip,discovery,ltc
+ntp	SYNCH	timing	aoip
+clocks	CLOCKS	clocks	aoip,discovery,ltc
+is04	NMOS	nmosexplorer,tab:NMOS_IS-04	-
+is05	NMOS	tab:NMOS_IS-05	is04
+is07	NMOS	tab:NMOS_IS-07	-
+is12	NMOS	tab:NMOS_IS-12	-
+bcp008	NMOS	tab:NMOS_BCP-008	is12,router
+nmos	NMOS	-	-
+ember	NMOS	tab:EMBER+	-
+snmp	NMOS	tab:SNMP	-
+st2138	NMOS	tab:SMPTE_ST_2138	-
+midi	NMOS	tab:MIDI,tab:MIDI_2.0	faders
+osc	NMOS	tab:OSC	-
+mos	NMOS	tab:MOS	-
+aes70	NMOS	tab:AES70	-
+rpc	NMOS	rpc	-
+discovery	NMOS	discovery	router,aoip
+x-vlc	NMOS	vbvlc	-
+x-companions	NMOS	vbcompanions	-
+anc	CAPTIONING	anc,scte	aoip,discovery
+captions	CAPTIONING	-	anc,aoip,discovery
+streamdeck	LOGIC	streamdeck	-
 logic	LOGIC	logic	-
 touchpanel	LOGIC	touchpanel	logic
--	CONTROL	remote	-
+-	LOGIC	remote	-
 discovery	MOIP	discovery	router,aoip
 aoip	MOIP	-	-
 anc	MOIP	anc	aoip,discovery
@@ -90,17 +107,14 @@ explorer	MXL	mxlexplorer	-
 cbc	MXL	cbc	-
 dist	OUTPUTS	distribution	discovery
 presence	ANALYZERS	presence	-
-changeover	FILTERS	changeover	-
 programme	ANALYZERS	-	-
 watermark	ANALYZERS	nielsen	-
 bpm	ANALYZERS	-	-
 spectrolith	ANALYZERS	-	-
--	ANALYZERS	loudness,data,scanalyzers,analyzer	-
--	DOCUMENTATION	schematic	-
-computer	SYSTEM	-	-
-diagnostics	SYSTEM	-	-
-setup	SYSTEM	-	-
-siteupdate	SYSTEM	-	-
+ltc	ANALYZERS	tcreaders	-
+engine	ANALYZERS	meterbunch	-
+-	ANALYZERS	loudness,data,scanalyzers,analyzer,meterpanel	-
+-	DOCUMENTATION	schematic,reference	-
 daw	SYSTEM	-	-
 meter-sacn	SYSTEM	-	-
 ptz	VIDEO	vbptz	is04
@@ -116,6 +130,7 @@ gfx	VIDEO	vbgfx	-
 xtally	VIDEO	vbtally	-
 x-encode	VIDEO	vbencode	-
 vmeasure	VIDEO	vbvmeasure	-
-lighting	VIDEO	vblighting	-
+lighting	VIDEO	vblighting,vblightplace	-
 x-vlc	VIDEO	vbvlc	-
 x-companions	VIDEO	vbcompanions	-
+-	VIDEO	obs	-

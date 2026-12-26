@@ -146,7 +146,7 @@ jobs:
         run: |
           git init -q ../footer-xtm
           git -C ../footer-xtm fetch -q --depth 1 https://github.com/WardBeckSystems/XTM.WBSps.ca "$(tr -d '[:space:]' < XTM_REF)"
-          git -C ../footer-xtm checkout -q FETCH_HEAD -- src/app
+          git -C ../footer-xtm checkout -q FETCH_HEAD -- src/app src/core
           python3 -I host/tests/footer-buckets.py --xtm ../footer-xtm
       - name: Shell scripts (shellcheck)
         if: ${{ !cancelled() }}

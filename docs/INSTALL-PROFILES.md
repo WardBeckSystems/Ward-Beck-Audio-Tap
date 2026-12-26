@@ -183,13 +183,15 @@ each item below says what was built and where. Paths are relative to `Ward-Beck-
 What is not chosen is not started: no process, no thread, no poll.
 
 - **The catalogue** is `linux/tap-modules.tsv`: each process of `host/racks.toml`, its footer bucket, the XTM views it serves and the processes it needs. The Tap (`utils/common/src/modules.rs`) and the installer (`linux/tap-modules.sh`) read the same table.
-- **The choice** is `"modules": [...]` in `tap.json` (`WBS_MODULES=a,b` overrides it). A name is a module (`router`, `faders`) or a bucket (`INPUTS`, `INTERCOM`), in any case. No key, `[]` or `all` = every module.
-- **Always running:** `engine`, `statebase`, `is07` and `patchbay` (the patchbay answers `/api/status` and `/api/version`, which every page reads). Needs are followed (`coms` brings `filters`).
-- **Installer (Linux):** `--modules a,b` / `--modules-file FILE`; a new install on a terminal asks for buckets after the list of changes (Enter = all); `--yes` takes every module. An upgrade keeps the choice, `--modules` again replaces it (the service restarts, no rolling upgrade).
+- **The choice** is `"modules": [...]` in `tap.json` (`WBS_MODULES=a,b` overrides it). A name is a module (`router`, `faders`) or a bucket (`INPUTS`, `INTERCOM`). Written as the table writes it, it is that one (the module `filters` is not the bucket `FILTERS`); in another case it is the bucket of that word, else the module. No key, `[]` or `all` = every module.
+- **Old bucket names** (the `#was` lines of the table): `PROCESSING`, `CONTROL`, `GAMES` and `TIMING` start what they held.
+- **Always running:** `engine`, `statebase`, `is07` and `patchbay` (the patchbay answers `/api/status` and `/api/version`, which every page reads), and the support modules `setup`, `diagnostics`, `siteupdate` and `computer` (profile and settings, the support bundle, site update). Needs are followed (`coms` brings `filters`).
+- **Installer (Linux and macOS):** `--modules a,b` / `--modules-file FILE`; a new install on a terminal asks for buckets or modules after the list of changes (Enter = all), says what a pick also starts, and warns when SNMP, the spectrolith or the lab profile is on with its module left out; `--yes` takes every module. An upgrade keeps the choice, `--modules` again replaces it (the service restarts, no rolling upgrade).
 - **The XTM** reads `modules.hidden_views` from `/api/version` and takes those keys, and a bucket left with none, off the footer and the side menus.
 - **Change later:** SETTINGS → TAP MODULES (M8468) on the XTM, or `POST /api/modules {"modules": [...]}` from the computer that runs the Tap (`[]` = every module; `GET` gives the catalogue, the costs and the choice). A split Tap on Linux applies it at once: the port stays open, the processes added start, the ones left out stop, `patchbay` and `statebase` start again, and every other process runs on. Elsewhere it is saved and applies at the next start. Refused while `WBS_MODULES` is set.
 - **Cost of a pick:** `linux/tap-modules-cost.tsv`, written by `linux/tap-modules-measure.py target/release/ward-beck-audio-tap` (a throwaway Tap in its own namespace; rest only, no working load) and built into the Tap. The XTM checklist and the installer's question show it.
-- **Not built:** cost under working load, and the installer flags on Windows and macOS (the `tap.json` key works there).
+- **Windows** (the DOS release, no installer): put `"modules": ["router"]` in `tap.json` beside the other keys, or use SETTINGS → TAP MODULES; macOS and Windows run one process, so a change applies at the next start.
+- **Not built:** cost under working load. Not yet run on a real Mac or Windows computer.
 
 **Measured** (2026-12-23, 30 s `/proc` samples of a split test Tap with nothing routed and no page, in its own network and process namespace with no PipeWire; a 12-core computer, load 1 to 15):
 

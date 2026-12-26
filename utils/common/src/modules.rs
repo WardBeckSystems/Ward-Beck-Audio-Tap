@@ -80,6 +80,46 @@ impl Choice {
     }
 }
 
+/// Gives the old names of the catalogue (its "#was" lines): a name and the names that hold what it held. Why: a choice
+/// saved before the XTM (Ward-Beck XTM console) renamed or split a bucket starts the same modules.
+fn old_names() -> impl Iterator<Item = (&'static str, &'static str)> {
+    TABLE.lines().filter_map(|line| line.strip_prefix("#was\t")?.split_once('\t'))
+}
+
+/// Gives the names with each old name replaced by what holds its modules now. Why: GET /api/modules gives the checklist
+/// names that its catalogue has.
+pub fn current_names(names: &[String]) -> Vec<String> {
+    let mut current = Vec::new();
+    for name in names {
+        match old_names().find(|(old, _)| old.eq_ignore_ascii_case(name)) {
+            Some((_, new)) => current.extend(new.split(',').map(String::from)),
+            None => current.push(name.clone()),
+        }
+    }
+    current
+}
+
+/// Tells which rows one name picks. A name written as the table writes a bucket or a process is that one; in another
+/// case it is the bucket of that word, else the process. Why: the bucket FILTERS and the process "filters" share a word,
+/// and the process has rows in DYNAMICS, EFFECTS and TIMERS too. The installer reads a name the same way
+/// (linux/tap-modules.sh).
+fn picks(name: &str) -> impl Fn(&Row) -> bool + '_ {
+    let bucket = table().iter().any(|row| row.bucket == name);
+    let process = !bucket && name != "-" && table().iter().any(|row| row.process == name);
+    let bucket_in_any_case = !bucket && !process && table().iter().any(|row| row.bucket.eq_ignore_ascii_case(name));
+    move |row: &Row| {
+        if bucket {
+            row.bucket == name
+        } else if process {
+            row.process == name
+        } else if bucket_in_any_case {
+            row.bucket.eq_ignore_ascii_case(name)
+        } else {
+            row.process != "-" && row.process.eq_ignore_ascii_case(name)
+        }
+    }
+}
+
 /// Works out the choice from the names asked for. Why: a pure function, so the tests give their own names.
 ///
 /// A name picks the rows of that process or that bucket. Each picked process brings what it needs. A view shows when a
@@ -90,19 +130,9 @@ pub fn choose(names: &[String]) -> Choice {
     if asked.is_empty() || asked.iter().any(|name| name.eq_ignore_ascii_case("all")) {
         return Choice::default();
     }
-    // A name written as the table writes a bucket is that bucket alone: the bucket FILTERS and the process "filters" share
-    // a word, and the process has rows in DYNAMICS, EFFECTS and TIMING too. PROCESSING, saved before 2026-12-25, is the two
-    // buckets it became.
-    let matches = |row: &Row, name: &str| {
-        if table().iter().any(|other| other.bucket == name) {
-            return row.bucket == name;
-        }
-        row.bucket.eq_ignore_ascii_case(name)
-            || (name.eq_ignore_ascii_case("PROCESSING") && matches!(row.bucket, "FILTERS" | "DYNAMICS"))
-            || (row.process != "-" && row.process.eq_ignore_ascii_case(name))
-    };
-    let unknown = asked.iter().filter(|name| !table().iter().any(|row| matches(row, name))).cloned().collect();
-    let picked: Vec<&Row> = table().iter().filter(|row| asked.iter().any(|name| matches(row, name))).collect();
+    let names = current_names(&asked);
+    let unknown = names.iter().filter(|name| !table().iter().any(picks(name))).cloned().collect();
+    let picked: Vec<&Row> = table().iter().filter(|row| names.iter().any(|name| picks(name)(row))).collect();
     // The processes of the picked rows, then what they need, until nothing is added.
     let wanted: BTreeSet<&'static str> = picked.iter().map(|row| row.process).filter(|process| *process != "-").collect();
     let mut needed: BTreeSet<&'static str> = BTreeSet::new();
@@ -227,6 +257,39 @@ pub fn current() -> &'static Choice {
 mod tests {
     use super::*;
 
+    /// A choice saved under a bucket name that the footer no longer has starts what that bucket held.
+    #[test]
+    fn old_names_keep_their_modules() {
+        for (old, held) in [
+            ("TIMING", &["ltc", "ntp", "clocks", "timer", "filters"][..]),
+            ("CONTROL", &["is04", "midi", "mos", "rpc", "aes70", "streamdeck", "anc"][..]),
+            ("Games", &["timer"][..]),
+            ("MOIP", &["discovery", "anc", "captions", "ndi", "aoip"][..]),
+            ("VIDEO", &["x-vlc", "x-companions", "ptz"][..]),
+        ] {
+            let choice = choose(&[old.into()]);
+            assert!(choice.unknown.is_empty(), "{old}: {:?}", choice.unknown);
+            for process in held {
+                assert!(choice.runs(process), "{old} runs {process}");
+            }
+        }
+        for (old, new) in old_names() {
+            for name in new.split(',') {
+                assert!(!table().iter().any(|row| row.bucket.eq_ignore_ascii_case(old)), "{old} is a bucket again");
+                assert!(table().iter().any(picks(name)), "{old}: {name} is no module and no bucket");
+            }
+        }
+    }
+
+    /// The support routes (setup, diagnostics, site update, the computer) stay in a Tap of one module.
+    #[test]
+    fn support_runs_in_every_choice() {
+        let choice = choose(&["router".into()]);
+        for process in ["computer", "diagnostics", "setup", "siteupdate"] {
+            assert!(choice.runs(process), "{process}");
+        }
+    }
+
     /// A choice saved as PROCESSING is FILTERS and DYNAMICS.
     #[test]
     fn processing_is_filters_and_dynamics() {
@@ -249,7 +312,7 @@ mod tests {
             assert!(!pick(names).limited() && pick(names).runs("faders"));
         }
         let choice = pick("router");
-        let expected: BTreeSet<&str> = ["engine", "is07", "patchbay", "router", "statebase"].into();
+        let expected: BTreeSet<&str> = ["computer", "diagnostics", "engine", "is07", "patchbay", "router", "setup", "siteupdate", "statebase"].into();
         assert_eq!(choice.processes, expected);
         assert!(!choice.hidden_views.contains(&"routing".to_string()));
         for view in ["faders", "receivers", "reftones", "browser", "vbptz", "loudness"] {

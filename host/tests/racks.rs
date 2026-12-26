@@ -118,7 +118,7 @@ fn start_chosen(modules: &str) -> (Tap, u16) {
 fn a_choice_of_modules_starts_only_those() {
     let _one = one_tap();
     let (_tap, port) = start_chosen("ROUTER");
-    let expected: Vec<String> = ["engine", "is07", "patchbay", "router", "statebase"].iter().map(|name| name.to_string()).collect();
+    let expected: Vec<String> = ["computer", "diagnostics", "engine", "is07", "patchbay", "router", "setup", "siteupdate", "statebase"].iter().map(|name| name.to_string()).collect();
     let up = wait(60, || {
         let up: Vec<String> = process_ids(&processes(port)).keys().filter(|name| *name != "supervisor").cloned().collect();
         (up.len() >= expected.len()).then_some(up)
@@ -130,6 +130,26 @@ fn a_choice_of_modules_starts_only_those() {
     let hidden = version["modules"]["hidden_views"].as_array().cloned().unwrap_or_default();
     assert!(hidden.iter().any(|view| view == "coms") && !hidden.iter().any(|view| view == "routing"), "{version}");
     assert!(wait(30, || get(port, "/api/router").filter(|(status, _)| *status == 200)).is_some(), "the router answers");
+    assert_eq!(get(port, "/api/coms").map(|(status, _)| status), Some(404), "no route of a module left out");
+    for path in SUPPORT_PATHS {
+        assert!(wait(30, || get(port, path).filter(|(status, _)| *status == 200)).is_some(), "{path} answers in a Tap of one module");
+    }
+}
+
+/// The routes that a person who helps with a Tap reads: every choice keeps them.
+const SUPPORT_PATHS: [&str; 6] = ["/api/profile", "/api/diagnostics", "/api/sound", "/api/settings", "/api/computer", "/api/site/update"];
+
+/// A Tap that runs as one process (macOS and Windows run so) follows the choice too: it has the routes of the chosen
+/// module and of the core, and none of a module left out. Why: Ward-Beck-Audio-Tap#84.
+#[test]
+fn a_choice_of_modules_in_one_process() {
+    let _one = one_tap();
+    std::env::set_var("WBS_MODULES", "router");
+    let (_tap, port) = start_from(None, false, "one", 0);
+    std::env::remove_var("WBS_MODULES");
+    for path in SUPPORT_PATHS.iter().chain(&["/api/router"]) {
+        assert!(wait(60, || get(port, path).filter(|(status, _)| *status == 200)).is_some(), "{path} answers");
+    }
     assert_eq!(get(port, "/api/coms").map(|(status, _)| status), Some(404), "no route of a module left out");
 }
 
@@ -224,11 +244,11 @@ fn a_changed_choice_starts_and_stops_only_what_changed() {
         let body = format!(r#"{{"modules":[{names}]}}"#);
         wait(90, || post_body(port, "/api/modules", &body).filter(|(status, _)| *status != 409))
     };
-    let before = up_with(&["engine", "is07", "patchbay", "router", "statebase"]).expect("the router alone");
+    let before = up_with(&["computer", "diagnostics", "engine", "is07", "patchbay", "router", "setup", "siteupdate", "statebase"]).expect("the router alone");
     assert_eq!(choose(r#""nothing""#).map(|(status, _)| status), Some(400), "a wrong name changes nothing");
 
     assert_eq!(choose(r#""router","paging""#).map(|(status, _)| status), Some(200));
-    let added = up_with(&["engine", "is07", "paging", "patchbay", "router", "statebase"]).expect("paging was added");
+    let added = up_with(&["computer", "diagnostics", "engine", "is07", "paging", "patchbay", "router", "setup", "siteupdate", "statebase"]).expect("paging was added");
     for name in ["engine", "is07", "router"] {
         assert_eq!(added.get(name), before.get(name), "{name} runs on");
     }
@@ -238,7 +258,7 @@ fn a_changed_choice_starts_and_stops_only_what_changed() {
     assert!(wait(30, || get(port, "/api/version").filter(|(_, body)| body.contains("paging"))).is_some(), "/api/version says the new choice");
 
     assert_eq!(choose(r#""router""#).map(|(status, _)| status), Some(200));
-    let removed = up_with(&["engine", "is07", "patchbay", "router", "statebase"]).expect("paging was taken away");
+    let removed = up_with(&["computer", "diagnostics", "engine", "is07", "patchbay", "router", "setup", "siteupdate", "statebase"]).expect("paging was taken away");
     assert_eq!(removed.get("router"), before.get("router"), "the router ran on through both changes");
     let paging = added["paging"];
     assert!(wait(20, || (!alive(paging)).then_some(())).is_some(), "the process taken away is gone");

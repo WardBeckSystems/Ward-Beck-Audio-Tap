@@ -264,6 +264,8 @@ jobs:
           mkdir -p "dist/$N"
           cp target/release/${{ matrix.exe }} LICENSE "dist/$N/"
           cp $OS/* "dist/$N/"
+          # macOS's installer reads the install choice with the Linux script and table (Tap #84)
+          [ $OS != macos ] || cp linux/tap-modules.sh linux/tap-modules.tsv linux/tap-modules-cost.tsv "dist/$N/"
           [ $OS != macos ] || cp apps/x-companions/capture-companions.sh apps/x-companions/node/manager.mjs apps/x-companions/node/wrapper.mjs "dist/$N/"
           perl .github/scripts/package-manual.pl docs/manual Cargo.toml "dist/$N/manual"
           cd dist
