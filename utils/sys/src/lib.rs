@@ -63,6 +63,30 @@ pub fn new_session(command: &mut Command) {
     }
 }
 
+/// Makes a long-running program stop when the Tap stops, also when the Tap is killed: Linux sends it SIGTERM when the
+/// thread that starts it ends (PR_SET_PDEATHSIG). Start it from a thread that lives as long as the program must.
+///
+/// Why: `pactl subscribe` ignores a closed pipe, so it ran on after its Tap and held a client of the sound server for
+/// days; each restart of a Tap left one more.
+pub fn die_with_parent(command: &mut Command) {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::process::CommandExt;
+        let parent = std::process::id();
+        // SAFETY: prctl and getppid are async-signal-safe; nothing else runs between the fork and the execute call.
+        unsafe {
+            command.pre_exec(move || {
+                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) != 0 || libc::getppid() as u32 != parent {
+                    libc::_exit(0);
+                }
+                Ok(())
+            });
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = command;
+}
+
 /// Gives the user id that `ps -u` takes (empty on Windows, which has no ps). Why: the Tap finds its own processes.
 pub fn user_id() -> String {
     #[cfg(unix)]
@@ -177,3 +201,24 @@ pub mod loopback;
 /// The Core Audio process-tap capture (macOS 14.2 or later only).
 #[cfg(target_os = "macos")]
 pub mod process_tap;
+
+/// The unit test of `die_with_parent`.
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use std::os::unix::process::ExitStatusExt;
+
+    /// Checks that the program gets SIGTERM when the thread that started it ends.
+    #[test]
+    fn the_program_ends_with_its_starter() {
+        let mut child = std::thread::spawn(|| {
+            let mut command = Command::new("sleep");
+            command.arg("30");
+            die_with_parent(&mut command);
+            command.spawn().expect("sleep")
+        })
+        .join()
+        .expect("the starter");
+        assert_eq!(child.wait().expect("its end").signal(), Some(SIGTERM));
+    }
+}

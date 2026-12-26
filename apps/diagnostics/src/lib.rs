@@ -8,6 +8,7 @@
 //! Files:
 //! - lib.rs: the report, the bundle and the start banner (this file).
 //! - sound.rs: the NO SOUND check (GET /api/sound).
+//! - sound_clients.rs: who holds each client of the sound server (GET /api/sound?clients=1).
 //! - plugin.rs: the host plugin and the routes.
 
 // The host plugin: the routes, the services and the start (plugin.rs).
@@ -15,6 +16,8 @@ pub mod plugin;
 pub use plugin::plug;
 /// NO SOUND: can the Tap reach the sound server (GET /api/sound).
 pub mod sound;
+/// Who holds the clients of the sound server (GET /api/sound?clients=1).
+mod sound_clients;
 
 use serde_json::{json, Value};
 use std::time::Instant;

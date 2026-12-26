@@ -11,6 +11,9 @@
 //!   known by its `id=`. Another stream without `page=` is a page of its own.
 //! - http.rs (`do_get`) adds `pages` to the answer of GET /api/computer (`with_pages`). Thus the list is the list of
 //!   the process that the pages connect to, also when CM444 runs in a rack process.
+//! - GET /api/sound?clients=1 also gets `pages`: the pages connected now. A page is connected while it holds a stream,
+//!   or for 15 seconds after it asked GET /api/sound?page=<id> (the XTM asks each 5 seconds while its tab shows), so a
+//!   page that shows no live meter counts too. The list of GET /api/computer stays the pages with a stream.
 //! - No IP (Internet Protocol) addresses: the guard lets only Ward-Beck origins in, and the list shows only these origins.
 
 use serde_json::{json, Value};
@@ -24,6 +27,9 @@ use crate::server::Request;
 /// A page with no stream open stays in the table this long (not listed). Why: a stream that opens again (a lost
 /// connection, a tab that shows again) keeps its page's "connected since".
 const KEEP: Duration = Duration::from_secs(60);
+
+/// A page that asked for the sound server's state is connected for this long. Why: the XTM asks each 5 seconds.
+const ASKED: Duration = Duration::from_secs(15);
 
 /// The kinds of stream that the table counts, by their path. Why: the list says which streams each page holds.
 const KINDS: [(&str, &str); 4] = [("/api/stream/flow", "flow"), ("/api/stream/meters", "meters"), ("/api/ingest/", "ingest"), ("/api/egress/", "egress")];
@@ -39,6 +45,8 @@ struct Page {
     open: BTreeMap<&'static str, u32>,
     /// The time that the last stream closed. `None` while a stream is open.
     gone: Option<Instant>,
+    /// The last time that the page asked GET /api/sound?page=.
+    asked: Option<Instant>,
 }
 
 /// Gives the table of pages, by page key. Why: the stream threads and the API (Application Programming Interface) share it through one lock.
@@ -124,11 +132,54 @@ fn add(page: Option<String>, flow: Option<String>, kind: &'static str, origin: S
         .unwrap_or_else(|| format!("stream {}", STREAM_NUMBER.fetch_add(1, Ordering::Relaxed)));
     let now = Instant::now();
     let mut pages = table().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    pages.retain(|_, kept| kept.gone.is_none_or(|gone_at| now.duration_since(gone_at) < KEEP));
-    let entry = pages.entry(key.clone()).or_insert_with(|| Page { origin, headless, first: now, since: wbs_log::timestamp(), open: BTreeMap::new(), gone: None });
+    drop_old(&mut pages, now);
+    let entry = pages.entry(key.clone()).or_insert_with(|| Page { origin, headless, first: now, since: wbs_log::timestamp(), open: BTreeMap::new(), gone: None, asked: None });
     *entry.open.entry(kind).or_insert(0) += 1;
     entry.gone = None;
     Open { key, kind }
+}
+
+/// Removes each page that holds no stream and was not seen for a time. Why: the table must not grow.
+fn drop_old(pages: &mut HashMap<String, Page>, now: Instant) {
+    let recent = |time: Option<Instant>| time.is_some_and(|at| now.duration_since(at) < KEEP);
+    pages.retain(|_, kept| !kept.open.is_empty() || recent(kept.gone) || recent(kept.asked));
+}
+
+/// Records that the page of this request asked for the state of the sound server (GET /api/sound?page=).
+///
+/// Why: http.rs calls it, so a page with no stream open is counted too.
+pub(crate) fn asked(request: &Request) {
+    if crate::racks::rack().is_some() {
+        return;
+    }
+    let (path, query) = crate::http::split_target(&request.url);
+    let Some(page_id) = query_value(&query, "page").filter(|_| path == "/api/sound") else { return };
+    let user_agent = request.header("User-Agent").unwrap_or("");
+    let client_hint_brands = request.header("Sec-CH-UA").unwrap_or("");
+    note(&page_id, origin_name(request), is_headless(user_agent, client_hint_brands));
+}
+
+/// Notes one question of the page `page_id`. Why: `asked` calls it; the tests call it without a request.
+fn note(page_id: &str, origin: String, headless: bool) {
+    let now = Instant::now();
+    let mut pages = table().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    drop_old(&mut pages, now);
+    let entry = pages.entry(format!("page {page_id}")).or_insert_with(|| Page { origin, headless, first: now, since: wbs_log::timestamp(), open: BTreeMap::new(), gone: None, asked: None });
+    entry.asked = Some(now);
+}
+
+/// Gives the pages connected now, the oldest first: those with a stream open and those that asked a short time ago.
+///
+/// Why: GET /api/sound?clients=1 says how many users are connected to the Tap.
+fn connected() -> Value {
+    let pages = table().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    listed(pages.values().filter(|page| !page.open.is_empty() || page.asked.is_some_and(|at| at.elapsed() < ASKED)).collect())
+}
+
+/// Gives the JSON (JavaScript Object Notation) list of `pages`, the oldest first.
+fn listed(mut pages: Vec<&Page>) -> Value {
+    pages.sort_by_key(|page| page.first);
+    Value::Array(pages.iter().map(|page| json!({"origin": page.origin, "headless": page.headless, "open_s": page.first.elapsed().as_secs(), "since": page.since, "streams": page.open})).collect())
 }
 
 /// Gives the pages with a stream open, the oldest first: origin, headless, open_s (seconds), since (wall time) and
@@ -137,29 +188,39 @@ fn add(page: Option<String>, flow: Option<String>, kind: &'static str, origin: S
 /// Why: `with_pages` adds it to GET /api/computer; the CM444 face lists it ("3 pages, 2 headless, open 7 h", the face's own text).
 pub(crate) fn list() -> Value {
     let pages = table().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let mut open_pages: Vec<&Page> = pages.values().filter(|page| page.gone.is_none()).collect();
-    open_pages.sort_by_key(|page| page.first);
-    Value::Array(open_pages.iter().map(|page| json!({"origin": page.origin, "headless": page.headless, "open_s": page.first.elapsed().as_secs(), "since": page.since, "streams": page.open})).collect())
+    listed(pages.values().filter(|page| !page.open.is_empty()).collect())
 }
 
-/// Adds `pages` (crate `list`) to the JSON (JavaScript Object Notation) answer of GET /api/computer. Other paths and other answers stay as they are.
+/// Adds `pages` to the JSON answer of GET /api/computer (`list`) and of GET /api/sound?clients=1 (`connected`). Other
+/// paths and other answers stay as they are.
 ///
 /// Why: the table is in the process that the pages connect to (the supervisor), and CM444 can run in a rack process.
 /// http.rs (`do_get`) calls it for each GET, so the plain GET and the flow both get the list.
-pub(crate) fn with_pages(path: &str, result: crate::http::RouteResult) -> crate::http::RouteResult {
-    if path != "/api/computer" || crate::racks::rack().is_some() {
+pub(crate) fn with_pages(path: &str, query: &str, result: crate::http::RouteResult) -> crate::http::RouteResult {
+    let pages: fn() -> Value = match path {
+        "/api/computer" => list,
+        "/api/sound" if query_value(query, "clients").is_some() => connected,
+        _ => return result,
+    };
+    if crate::racks::rack().is_some() {
         return result;
     }
-    match result {
-        Ok(crate::http::Reply::Json(status, body)) => {
-            let Ok(mut answer) = serde_json::from_slice::<Value>(&body) else { return Ok(crate::http::Reply::Json(status, body)) };
-            if let Some(object) = answer.as_object_mut() {
-                object.insert("pages".into(), list());
-            }
-            Ok(wbs_plugin::json_reply(&answer))
-        }
+    // A split Tap gets the answer of a rack as bytes with their headers (racks/forward.rs `to_reply`), one process as
+    // JSON. Why both: with JSON only, a split Tap listed no pages.
+    let body = match &result {
+        Ok(crate::http::Reply::Json(_, body)) => body,
+        Ok(crate::http::Reply::Raw(_, _, body)) => body,
+        _ => return result,
+    };
+    let Ok(mut answer) = serde_json::from_slice::<Value>(body) else { return result };
+    let Some(object) = answer.as_object_mut() else { return result };
+    object.insert("pages".into(), pages());
+    let joined = answer.to_string().into_bytes();
+    result.map(|reply| match reply {
+        crate::http::Reply::Raw(status, headers, _) => crate::http::Reply::Raw(status, headers, joined),
+        crate::http::Reply::Json(status, _) => crate::http::Reply::Json(status, joined),
         other => other,
-    }
+    })
 }
 
 #[cfg(test)]
@@ -210,13 +271,30 @@ mod tests {
     }
 
     #[test]
+    fn a_page_that_asked_is_connected_but_not_on_the_computer_list() {
+        let origin = "https://test-c.wbsps.ca";
+        note("tab3", origin.into(), false);
+        note("tab3", origin.into(), false);
+        assert!(of(origin).is_empty());
+        let asked: Vec<Value> = connected().as_array().unwrap().iter().filter(|page| page["origin"] == origin).cloned().collect();
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0]["streams"], json!({}));
+    }
+
+    #[test]
     fn computer_gets_the_pages_other_paths_do_not() {
         let body = serde_json::to_vec(&json!({"seen": true})).unwrap();
-        let reply = with_pages("/api/computer", Ok(crate::http::Reply::Json(200, body.clone()))).unwrap();
+        let reply = with_pages("/api/computer", "", Ok(crate::http::Reply::Json(200, body.clone()))).unwrap();
         let crate::http::Reply::Json(_, answer_body) = reply else { panic!("not JSON") };
         let answer: Value = serde_json::from_slice(&answer_body).unwrap();
         assert!(answer["pages"].is_array() && answer["seen"] == true);
-        let reply = with_pages("/api/status", Ok(crate::http::Reply::Json(200, body.clone()))).unwrap();
+        let reply = with_pages("/api/status", "", Ok(crate::http::Reply::Json(200, body.clone()))).unwrap();
         assert!(matches!(reply, crate::http::Reply::Json(_, answer_body) if answer_body == body));
+        // A rack's answer, as a split Tap gets it: bytes with their headers.
+        let headers = vec![("Content-Type".to_string(), "application/json".to_string())];
+        let reply = with_pages("/api/sound", "clients=1", Ok(crate::http::Reply::Raw(200, headers.clone(), body))).unwrap();
+        let crate::http::Reply::Raw(200, kept, joined) = reply else { panic!("not the rack's kind of answer") };
+        assert_eq!(kept, headers);
+        assert!(serde_json::from_slice::<Value>(&joined).unwrap()["pages"].is_array());
     }
 }

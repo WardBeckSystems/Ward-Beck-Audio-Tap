@@ -215,7 +215,11 @@ pub fn worker() {
     let bell: Arc<(Mutex<bool>, Condvar)> = Arc::default();
     let ear_bell = bell.clone();
     wbs_common::spawn_named("outcards-ear", move || loop {
-        if let Ok(mut child) = Command::new("pactl").arg("subscribe").env("LC_ALL", "C").stdout(Stdio::piped()).stderr(Stdio::null()).spawn() {
+        let mut command = Command::new("pactl");
+        command.arg("subscribe").env("LC_ALL", "C").stdout(Stdio::piped()).stderr(Stdio::null());
+        // It holds a client of the sound server: it must not run on after the Tap.
+        wbs_sys::die_with_parent(&mut command);
+        if let Ok(mut child) = command.spawn() {
             if let Some(stdout) = child.stdout.take() {
                 for line in BufReader::new(stdout).lines().map_while(Result::ok) {
                     if line.contains("source-output") || (line.contains("'remove'") && line.contains("module")) {

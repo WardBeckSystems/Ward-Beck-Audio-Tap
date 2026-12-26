@@ -21,11 +21,13 @@ impl Plugin for Diagnostics {
     fn boot(&self) {
         crate::startup_banner();
     }
-    /// Answers /api/diagnostics, /api/sound, /api/diagnostics/bundle and /api/log[?since=sequence number].
+    /// Answers /api/diagnostics, /api/sound[?clients=1], /api/diagnostics/bundle and /api/log[?since=sequence number].
     /// Why: the XTM (Ward-Beck XTM console), the testers and the log view read them.
     fn get(&self, path: &str, query: &str) -> Option<RouteResult> {
         Some(Ok(match path {
             "/api/diagnostics" => json_reply(&crate::report()),
+            // ?clients=1 adds who holds each client (sound_clients.rs).
+            "/api/sound" if qs_first(query, "clients").is_some() => json_reply(&crate::sound::sound_with_clients()),
             "/api/sound" => json_reply(&crate::sound::sound()),
             "/api/diagnostics/bundle" => Reply::Raw(
                 200,

@@ -292,6 +292,8 @@ pub(crate) fn handle(connection: &mut Connection, request: Request, _panel: Opti
     if checkin {
         services::patchbay().client_checkin();
     }
+    // A page that asks for the sound server's state is a connected page (GET /api/sound?clients=1 counts them).
+    crate::pages::asked(&request);
     let result = match method.as_str() {
         "OPTIONS" => Ok(Reply::Empty(204)),
         "GET" => {
@@ -498,7 +500,7 @@ pub fn quit(code: i32) -> ! {
 /// Why: handle calls it for each GET, and stream.rs calls it for each want of a flow.
 pub(crate) fn do_get(path: &str, query: &str) -> RouteResult {
     // GET /api/computer also lists the pages connected to this process (crate::pages, XTM.WBSps.ca#102).
-    crate::pages::with_pages(path, route_get(path, query))
+    crate::pages::with_pages(path, query, route_get(path, query))
 }
 
 /// Gives the answer of a GET: the Tap page, the site, a plugin's route or a rack's. Why: `do_get` calls it.

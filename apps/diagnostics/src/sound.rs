@@ -25,6 +25,8 @@ use std::time::{Duration, Instant};
 
 use wbs_common as util;
 
+use crate::sound_clients;
+
 /// The default client limit of pipewire-pulse. Why: `maximum_clients` uses it when no configuration sets one.
 const DEFAULT_MAXIMUM_CLIENTS: u32 = 64;
 /// The fill level of "nearly full". Why: the prompt warns before the server refuses clients.
@@ -111,11 +113,12 @@ fn strays() -> Vec<Stray> {
     Vec::new()
 }
 
-/// Gives the client limit of pipewire-pulse. A user or system copy of its configuration can set max-clients on
-/// unix:native. Why: the check compares the clients with this limit.
-fn maximum_clients() -> u32 {
+/// Gives the client limit of pipewire-pulse, and where it is set: "user", "system" or "default". A user or system
+/// copy of its configuration can set max-clients on unix:native. Why: the check compares the clients with this limit,
+/// and the answer says where the limit comes from.
+fn maximum_clients() -> (u32, &'static str) {
     let home = std::env::var("HOME").unwrap_or_default();
-    for path in [format!("{home}/.config/pipewire/pipewire-pulse.conf"), "/etc/pipewire/pipewire-pulse.conf".into()] {
+    for (path, source) in [(format!("{home}/.config/pipewire/pipewire-pulse.conf"), "user"), ("/etc/pipewire/pipewire-pulse.conf".into(), "system")] {
         let text = read(&path);
         for line in text.lines() {
             let trimmed = line.trim();
@@ -123,11 +126,11 @@ fn maximum_clients() -> u32 {
                 continue;
             }
             if let Some(limit) = trimmed.split("max-clients").nth(1).and_then(|rest| rest.trim_start_matches([' ', '=']).split_whitespace().next()).and_then(|value| value.parse().ok()) {
-                return limit;
+                return (limit, source);
             }
         }
     }
-    DEFAULT_MAXIMUM_CLIENTS
+    (DEFAULT_MAXIMUM_CLIENTS, "default")
 }
 
 /// Gives the number of clients of the sound server: the open connections on its socket (one for each client).
@@ -135,8 +138,58 @@ fn maximum_clients() -> u32 {
 /// Why: the check needs the fill level. On PipeWire 1.0 the client list of pactl shows only pactl (each stream says
 /// "Client: n/a"), so the count must come from the socket.
 fn clients(timeout: Duration) -> Option<usize> {
-    let socket_path = format!("{}/pulse/native", std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| format!("/run/user/{}", util::run_cmd(&["id", "-u"], timeout).unwrap_or_default().trim())));
+    let socket_path = socket_path(timeout);
     util::run_cmd(&["ss", "-xH", "state", "connected"], timeout).map(|out| out.lines().filter(|line| line.contains(&socket_path)).count())
+}
+
+/// Gives the path of the socket of the sound server.
+fn socket_path(timeout: Duration) -> String {
+    format!("{}/pulse/native", std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| format!("/run/user/{}", util::run_cmd(&["id", "-u"], timeout).unwrap_or_default().trim())))
+}
+
+/// Gives the answer of GET /api/sound?clients=1: the check of GET /api/sound, and `client_list`: who holds each client,
+/// where the limit comes from, the fill level that lights NEAR LIMIT and the command that stops the left over programs.
+///
+/// Why: the XTM (Ward-Beck XTM console) explains the number on its face. The list is made at most one time each 2 seconds.
+pub fn sound_with_clients() -> Value {
+    static LAST: Mutex<Option<(Instant, Value)>> = Mutex::new(None);
+    let mut status = sound();
+    let mut last = LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if last.as_ref().is_none_or(|(made_at, _)| made_at.elapsed() >= Duration::from_secs(2)) {
+        let (maximum, source) = maximum_clients();
+        let listed = sound_clients::read_clients(&socket_path(Duration::from_secs(2)));
+        let list = listed.map_or(Value::Null, |clients| {
+            json!({
+                "total": clients.len(),
+                "groups": sound_clients::groups(&clients),
+                "limit_source": source,
+                "default_limit": DEFAULT_MAXIMUM_CLIENTS,
+                "near_at": (f64::from(maximum) * NEAR).ceil() as u64,
+                "cleanup": kill_command(&left_over(&clients)),
+            })
+        });
+        *last = Some((Instant::now(), list));
+    }
+    if let (Some(object), Some((_, list))) = (status.as_object_mut(), last.as_ref()) {
+        object.insert("client_list".into(), list.clone());
+    }
+    status
+}
+
+/// Gives the process identifiers of the programs that a stopped Tap left running.
+fn left_over(clients: &[(Option<u32>, sound_clients::Client)]) -> Vec<u32> {
+    let mut process_ids: Vec<u32> = clients.iter().filter(|(_, client)| client.owner == sound_clients::Owner::LeftOver).filter_map(|(process_id, _)| *process_id).collect();
+    process_ids.sort_unstable();
+    process_ids.dedup();
+    process_ids
+}
+
+/// Gives the command that stops `process_ids`, or "" for none.
+fn kill_command(process_ids: &[u32]) -> String {
+    if process_ids.is_empty() {
+        return String::new();
+    }
+    format!("kill {}", process_ids.iter().map(u32::to_string).collect::<Vec<_>>().join(" "))
 }
 
 /// Gives the binary that the service runs (the restart starts it): the installed one, else this one.
@@ -155,7 +208,7 @@ fn check() -> Value {
     let timeout = Duration::from_secs(2);
     let connected = matches!(util::run_cmd_full(&["pactl", "info"], timeout), Some((_, 0)));
     let clients = if connected { clients(timeout) } else { None };
-    let maximum = maximum_clients();
+    let (maximum, _) = maximum_clients();
     let strays = strays();
     let near = clients.map(|client_count| client_count as f64 >= maximum as f64 * NEAR).unwrap_or(false);
     let capabilities_granted = !util::run_cmd(&["getcap", &installed()], timeout).unwrap_or_default().trim().is_empty();
