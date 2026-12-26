@@ -1,0 +1,32 @@
+# Ward-Beck TAP — virtual ALSA sound card (Linux stand-in for a fake ASIO driver).
+# Playback lands in the tap input bus (wbs_input_bus); capture reads the Tap
+# output (wbs_insert_bus.monitor, downmixed to the channels asked). ALSA apps (REAPER in ALSA mode, aplay, ...) open "wbs_tap" by name
+# and never depend on the PulseAudio default sink/source.
+# Uses the pulse ALSA plugin (pipewire-pulse): the pipewire plugin in
+# PipeWire 1.0 can't link a capture stream to a null-sink monitor.
+# Installed by install.sh via an include in ~/.asoundrc.
+
+pcm.wbs_tap_out {
+    type pulse
+    device "wbs_input_bus"
+}
+
+pcm.wbs_tap_in {
+    type pulse
+    device "wbs_insert_bus.monitor"
+}
+
+pcm.wbs_tap {
+    type asym
+    playback.pcm "wbs_tap_out"
+    capture.pcm  "wbs_tap_in"
+    hint {
+        show on
+        description "Ward-Beck TAP (into tap input bus)"
+    }
+}
+
+ctl.wbs_tap {
+    type pulse
+    device "wbs_input_bus"
+}

@@ -26,6 +26,13 @@ fi
 # 3. Remove files
 rm -f "$BIN_DIR/ward-beck-audio-tab"
 rm -f "$SERVICE_DIR/ward-beck-audio-tab.service"
+ALSA_CONF="$HOME/.config/ward-beck/wbs-tap.asoundrc"
+if [ -f "$HOME/.asoundrc" ]; then
+    grep -vxF "<$ALSA_CONF>" "$HOME/.asoundrc" > "$HOME/.asoundrc.wbs-tmp" || true
+    mv "$HOME/.asoundrc.wbs-tmp" "$HOME/.asoundrc"
+    [ -s "$HOME/.asoundrc" ] || rm -f "$HOME/.asoundrc"
+fi
+rm -f "$ALSA_CONF"
 systemctl --user daemon-reload 2>/dev/null || true
 
 echo "✔ Ward-Beck Audio Tab uninstalled and hardware audio restored."

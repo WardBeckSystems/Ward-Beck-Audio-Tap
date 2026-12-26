@@ -24,7 +24,17 @@ cp "$HERE/ward-beck-audio-tab.service" "$SERVICE_DIR/ward-beck-audio-tab.service
 systemctl --user daemon-reload
 echo "✔ User service installed: $SERVICE_DIR/ward-beck-audio-tab.service"
 
-# 3. Enable and start service
+# 3. Virtual ALSA sound card "wbs_tap" (fake ASIO-style device for REAPER etc.)
+ALSA_CONF_DIR="$HOME/.config/ward-beck"
+ALSA_CONF="$ALSA_CONF_DIR/wbs-tap.asoundrc"
+ALSA_INCLUDE="<$ALSA_CONF>"
+mkdir -p "$ALSA_CONF_DIR"
+cp "$HERE/alsa/wbs-tap.asoundrc" "$ALSA_CONF"
+touch "$HOME/.asoundrc"
+grep -qxF "$ALSA_INCLUDE" "$HOME/.asoundrc" || echo "$ALSA_INCLUDE" >> "$HOME/.asoundrc"
+echo "✔ ALSA device 'wbs_tap' installed (REAPER: Audio system ALSA, device wbs_tap)"
+
+# 4. Enable and start service
 systemctl --user enable ward-beck-audio-tab.service
 systemctl --user restart ward-beck-audio-tab.service
 echo "✔ Service enabled and started via systemctl --user"
