@@ -54,7 +54,7 @@ impl std::ops::Deref for HeldRing {
 }
 
 /// Reads exactly `bytes` at `offset`, without moving a file position where the system can.
-fn read_at(file: &File, bytes: &mut [u8], offset: u64) -> std::io::Result<()> {
+pub(crate) fn read_at(file: &File, bytes: &mut [u8], offset: u64) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         std::os::unix::fs::FileExt::read_exact_at(file, bytes, offset)
