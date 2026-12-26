@@ -1,9 +1,10 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! What the video functions of CONDITIONING share: the MXL (Media eXchange Layer) video flows on this machine, the child
-//! program that changes one of them into another, and the latency that child adds.
+//! program that changes one of them into another, and the latency that child adds. The child is a `gst-launch-1.0`
+//! pipeline (scaler.rs) or the Tap's own converter (dynamic.rs).
 //!
 //! Why a separate file: scaler.rs (XTM.WBSps.ca#272) says what a pipeline does; starting, watching and stopping it is
-//! one job for every such function. Nothing links to GStreamer: each pipeline is a `gst-launch-1.0` of its own.
+//! one job for every such function. Nothing links to GStreamer.
 //!
 //! The latency is read from the two flows themselves. A pipeline keeps the grain index of its input, so it is the time
 //! between the two writes of the same grain.
@@ -172,8 +173,12 @@ fn library_path() -> String {
 pub struct Runner {
     name: String,
     output_flow: &'static str,
+    /// True runs the Tap's own program (converter.rs) in place of `gst-launch-1.0`.
+    own: bool,
     child: Option<Child>,
     running: Vec<String>,
+    /// When the source's flow was made, as the child found it.
+    source_made: Option<std::time::SystemTime>,
     pending: Option<Vec<String>>,
     pending_since: Instant,
     stopped_at: Option<Instant>,
@@ -186,7 +191,12 @@ pub struct Runner {
 
 impl Runner {
     pub fn new(name: &str, output_flow: &'static str) -> Runner {
-        Runner { name: name.into(), output_flow, child: None, running: Vec::new(), pending: None, pending_since: Instant::now(), stopped_at: None, fault: String::new(), readings: VecDeque::new(), reported: None, last_head: 0, still: 0 }
+        Runner { name: name.into(), output_flow, own: false, child: None, running: Vec::new(), source_made: None, pending: None, pending_since: Instant::now(), stopped_at: None, fault: String::new(), readings: VecDeque::new(), reported: None, last_head: 0, still: 0 }
+    }
+
+    /// A runner of the Tap's own program.
+    pub fn own_program(name: &str, output_flow: &'static str) -> Runner {
+        Runner { own: true, ..Runner::new(name, output_flow) }
     }
 
     pub fn running(&self) -> bool {
@@ -197,7 +207,7 @@ impl Runner {
         self.fault.clone()
     }
 
-    /// The latency this pipeline adds, in whole milliseconds; it changes only when the measure moves by one or more, and
+    /// The latency this pipeline adds, in whole milliseconds; it changes only when the measure moves by five or more, and
     /// a restart for a changed setting keeps it, so that the audio delay does not fall back in between.
     pub fn latency_milliseconds(&self) -> Option<f64> {
         self.reported
@@ -226,7 +236,8 @@ impl Runner {
     fn start(&mut self, arguments: &[String], source: &Flow) {
         // A flow left by an earlier run keeps its old raster: this identifier is this function's own.
         let _ = std::fs::remove_dir_all(source.domain.join(format!("{}.mxl-flow", self.output_flow)));
-        let Some(launch) = launch_program() else {
+        let program = if self.own { std::env::current_exe().ok() } else { launch_program() };
+        let Some(launch) = program else {
             self.fault = "NO GSTREAMER (gst-launch-1.0)".into();
             return;
         };
@@ -238,6 +249,7 @@ impl Runner {
             Ok(child) => {
                 self.child = Some(child);
                 self.running = arguments.to_vec();
+                self.source_made = made(source);
                 self.still = 0;
                 wbs_log::info("conditioning", &format!("{}: started", self.name));
             }
@@ -271,6 +283,11 @@ impl Runner {
         if changed && self.pending_since.elapsed() >= SETTLE {
             self.stop();
         }
+        // A source whose writer started again is a new flow under the old identifier: a child still holds the old one.
+        if self.child.is_some() && self.source_made != made(source) {
+            self.stop();
+            self.running.clear();
+        }
         if self.child.is_none() && self.pending_since.elapsed() >= SETTLE && (self.running != wanted || self.stopped_at.is_none_or(|at| at.elapsed() >= AGAIN)) {
             self.start(&wanted, source);
             return;
@@ -299,11 +316,16 @@ impl Runner {
             let mut sorted: Vec<f64> = self.readings.iter().copied().collect();
             sorted.sort_by(f64::total_cmp);
             let middle = sorted[READINGS / 2];
-            if self.reported.is_none_or(|reported| (middle - reported).abs() >= 1.0) {
+            if self.reported.is_none_or(|reported| (middle - reported).abs() >= 5.0) {
                 self.reported = Some(middle.round());
             }
         }
     }
+}
+
+/// When a flow was made (the time of its definition file).
+fn made(flow: &Flow) -> Option<std::time::SystemTime> {
+    std::fs::metadata(flow.domain.join(format!("{}.mxl-flow", flow.flow_id)).join("flow_def.json")).and_then(|metadata| metadata.modified()).ok()
 }
 
 /// `gst-launch-1.0`: WBS_GST_LAUNCH (alone, when it is set), then the search path.

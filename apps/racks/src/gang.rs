@@ -36,7 +36,7 @@ const TICK: Duration = Duration::from_millis(250);
 const SOURCES: [(&str, &str, &str); 4] = [
     ("chroma", "/api/vmix", "/chroma/alignment_milliseconds"),
     ("scaler", "/api/conditioning/scaler", "/alignment_milliseconds"),
-    ("dynamic_range", "/api/conditioning", "/dynamic_range/alignment_milliseconds"),
+    ("dynamic_range", "/api/conditioning/dynamic_range", "/alignment_milliseconds"),
     ("frame_rate", "/api/conditioning", "/frc/alignment_milliseconds"),
 ];
 /// The words of the follow setting.

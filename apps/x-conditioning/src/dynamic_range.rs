@@ -2,9 +2,7 @@
 //! What an HDR (High Dynamic Range) / SDR (Standard Dynamic Range) converter has to do with the picture it is given
 //! (XTM.WBSps.ca#273): convert or bypass, what to warn about, and how long the audio must wait.
 //!
-//! Why: these rules are the same whichever outside converter is chosen, so they are settled and tested on their own.
-//! No converter is driven yet: there is no parameter and no face for it, and the tables, the gain and the knee wait
-//! for the converter, which names them.
+//! Why: these rules stand apart from the converter (converter.rs, run by dynamic.rs), so they are tested on their own.
 
 /// How a picture codes light. Why: it says whether a conversion is needed at all.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
