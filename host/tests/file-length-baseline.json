@@ -1,0 +1,12 @@
+{
+  "apps/aes67/src/lib.rs": 1000,
+  "apps/aoip/src/lib.rs": 1000,
+  "apps/discovery/src/lib.rs": 1000,
+  "apps/receivers/src/lib.rs": 1000,
+  "apps/x-gateways/src/lib.rs": 1000,
+  "apps/x-ptz/src/engine.rs": 1000,
+  "apps/x-vmix/src/engine.rs": 1200,
+  "host/src/racks/supervisor.rs": 1000,
+  "plugin/src/params.rs": 1000,
+  "utils/common/src/profile.rs": 1000
+}

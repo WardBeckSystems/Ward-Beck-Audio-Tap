@@ -246,7 +246,7 @@ let st = null, open = "", note = "";
 const EMBED = new URLSearchParams(location.search).has("embed");
 if (EMBED) document.body.classList.add("embed");
 const $ = (s, r = document) => r.querySelector(s);
-const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const up = (n) => !!(st && st.services && st.services[n] && st.services[n].up);
 const appUrl = (a) => location.protocol + "//" + (location.hostname || "localhost") + ":" + a.port + "/";
 const patName = (p) => typeof p === "string" ? p : (p && (p.name || p.id || p.label)) || String(p);
