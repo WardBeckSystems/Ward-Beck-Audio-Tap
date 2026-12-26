@@ -6199,6 +6199,8 @@ dependencies = [
 name = "wbs-x-conditioning"
 version = "26.12.22"
 dependencies = [
+ "libc",
+ "mxl",
  "schemars",
  "serde",
  "serde_json",

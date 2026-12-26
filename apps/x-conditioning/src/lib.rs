@@ -6,7 +6,8 @@
 //! - the mxl-frame-rate-converter (LeeO86, MIT): X727 FRAME RATE.
 //!
 //! Control only: no picture comes through the Tap. The functions keep their own. SCALER 1-2 (scaler.rs) is the Tap's
-//! own video function: a GStreamer child program that the Tap starts, at /api/conditioning/scaler.
+//! own video function: a GStreamer child program that the Tap starts, at /api/conditioning/scaler. DYNAMIC RANGE 1-2
+//! (dynamic.rs) is another, the Tap's own converter process, at /api/conditioning/dynamic_range.
 //!
 //! API (Application Programming Interface):
 //! - GET  /api/conditioning: types::CondState (the settings, what each function last said, the faults)
@@ -14,7 +15,7 @@
 //!
 //! Two threads: the sender (a POST wakes it; it sends the latest settings) and the poll (every 2 s: the corrector's
 //! channels and status, the converter's status; 300 milliseconds timeouts). Files: model.rs, types.rs, engine.rs, http.rs, conversion.rs,
-//! crop.rs, dynamic_range.rs, pipeline.rs, scaler.rs, plugin.rs. The settings are saved in conditioning.json beside the Tap log.
+//! crop.rs, dynamic_range.rs, pipeline.rs, scaler.rs, dynamic.rs, converter.rs, tables.rs, plugin.rs. The settings are saved in conditioning.json beside the Tap log.
 
 #[cfg(test)]
 mod api_tests;
@@ -22,7 +23,9 @@ mod api_tests;
 mod real_tests;
 pub mod apply;
 pub mod conversion;
+pub mod converter;
 pub mod crop;
+pub mod dynamic;
 pub mod dynamic_range;
 pub mod engine;
 pub mod http;
@@ -30,6 +33,7 @@ pub mod model;
 pub mod pipeline;
 mod plugin;
 pub mod scaler;
+pub mod tables;
 pub mod types;
 pub use plugin::plug;
 
@@ -191,7 +195,7 @@ pub fn start() {
     });
 }
 
-/// Gives the seven units as devices. Why: GET /api/plugins, NMOS (Networked Media Open Specifications) and BCP-008 list each and whether its function answers.
+/// Gives the nine units as devices. Why: GET /api/plugins, NMOS (Networked Media Open Specifications) and BCP-008 list each and whether its function answers.
 pub fn devices() -> Vec<wbs_plugin::Device> {
     let reply_value = lock().reply();
     let mut devices = Vec::new();
@@ -235,6 +239,18 @@ pub fn devices() -> Vec<wbs_plugin::Device> {
             on: unit["running"] == true,
             endpoints: vec![format!("/api/conditioning/scaler#sc{}", position + 1)],
             extra: serde_json::json!({"ratio": unit["ratio"], "raster": unit["raster"], "fault": unit["fault"]}),
+            ..Default::default()
+        });
+    }
+    let dynamic_range = dynamic::status();
+    for (position, unit) in dynamic_range["units"].as_array().into_iter().flatten().enumerate() {
+        devices.push(wbs_plugin::Device {
+            id: format!("dr{}", position + 1),
+            label: format!("X729 DYNAMIC RANGE {}", position + 1),
+            kind: "dynamic-range-converter".into(),
+            on: unit["running"] == true,
+            endpoints: vec![format!("/api/conditioning/dynamic_range#dr{}", position + 1)],
+            extra: serde_json::json!({"direction": unit["direction"], "table": unit["table"], "warning": unit["warning"], "fault": unit["fault"]}),
             ..Default::default()
         });
     }

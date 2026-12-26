@@ -218,6 +218,11 @@ fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let has = |names: &[&str]| arguments.iter().any(|argument| names.contains(&argument.as_str()));
 
+    // The dynamic range converter is not a Tap either: CONDITIONING starts it as a process of its own (XTM.WBSps.ca#273).
+    #[cfg(feature = "wbs-x-conditioning")]
+    if arguments.first().is_some_and(|argument| argument == "--convert-dynamic-range") {
+        exit(wbs_x_conditioning::converter::run(&arguments[1..]));
+    }
     // The text screen is not a Tap either: it reads a running one (user, 2026-12-22: the TUI on Windows, Linux and macOS).
     if has(&["--tui", "tui"]) {
         exit(text_screen::run(&arguments));
