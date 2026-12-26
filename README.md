@@ -84,7 +84,7 @@ All releases: <https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases>.
 
 **Setup manual** (step-by-step pictures and what to expect on each system): [docs/manual](docs/manual/index.html), also in every download as `manual/index.html`.
 
-**Something wrong?** Send the file from <http://127.0.0.1:8467/api/diagnostics/bundle>.
+**Something wrong?** Send the zip from <http://127.0.0.1:8467/api/support.zip>: the report, the log and the module settings, with passwords and keys left out.
 
 ## 🗂️ Layout: a host, plug-in applications, utilities, three builds
 

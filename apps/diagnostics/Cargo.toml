@@ -11,6 +11,8 @@ serde_json.workspace = true
 wbs-common.workspace = true
 wbs-log.workspace = true
 wbs-plugin.workspace = true
+# the support zip (GET /api/support.zip), deflate only, as apps/siteupdate
+zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [build-dependencies]
 wbs-plugin-build.workspace = true

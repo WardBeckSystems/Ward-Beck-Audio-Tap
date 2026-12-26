@@ -7,6 +7,7 @@
 //!
 //! Files:
 //! - lib.rs: the report, the bundle and the start banner (this file).
+//! - support.rs: the support zip (GET /api/support.zip); redact.rs takes the passwords and keys out of it.
 //! - sound.rs: the NO SOUND check (GET /api/sound).
 //! - sound_clients.rs: who holds each client of the sound server (GET /api/sound?clients=1).
 //! - plugin.rs: the host plugin and the routes.
@@ -14,6 +15,10 @@
 // The host plugin: the routes, the services and the start (plugin.rs).
 pub mod plugin;
 pub use plugin::plug;
+/// What is secret in the support zip.
+mod redact;
+/// The support zip (GET /api/support.zip).
+mod support;
 /// NO SOUND: can the Tap reach the sound server (GET /api/sound).
 pub mod sound;
 /// Who holds the clients of the sound server (GET /api/sound?clients=1).

@@ -85,7 +85,7 @@ instead; the build packages are then on the list, and cannot be left out.
 | Web app | https://ward-beck.ca · https://xtm.wbsps.ca |
 | Tap API | http://127.0.0.1:8467 |
 | Log | `~/.local/state/ward-beck-audio-tap/tap.log` · `journalctl --user -u ward-beck-audio-tap -f` |
-| Report a problem | send the file from http://127.0.0.1:8467/api/diagnostics/bundle |
+| Report a problem | send the zip from http://127.0.0.1:8467/api/support.zip |
 | Remove | `bash uninstall.sh` (it asks for your password one time, for the firewall rules, the browser policy and the udev rule; without it, it names each one that stays and the command that removes it) |
 
 Also here: `run.sh` (build and run from a checkout) and `Dockerfile` / `docker-compose.yml` (the container; `docker-compose.avahi.yml` with `apparmor/wbs-tap-avahi` adds mDNS discovery).
