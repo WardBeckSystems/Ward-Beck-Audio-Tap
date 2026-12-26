@@ -1,0 +1,405 @@
+// Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+//! SCALER 1-2: aspect ratio, crop and scaling of an MXL (Media eXchange Layer) video flow (XTM.WBSps.ca#272).
+//!
+//! Each unit is one GStreamer child program, `mxlsrc ! videocrop ! videoscale ! mxlsink` (pipeline.rs watches it). The
+//! rectangle comes from crop.rs. A unit reads one flow and writes its own flow beside it; both units may read the same
+//! one. A picture whose shape differs from the output raster is scaled with black borders, never stretched.
+//!
+//! API (Application Programming Interface):
+//! - GET  /api/conditioning/scaler: the units, the presets, the sources and the alignment figure
+//! - POST /api/conditioning/scaler: {"unit": "sc1", "set": {…}} | {"unit": "sc1", "store": 1} | {"unit": "sc1", "recall": 1}
+//!
+//! `alignment_milliseconds` is what GANGED DELAY's ALIGNMENT 2 follows (XTM.WBSps.ca#274): the latency the running
+//! pipelines really add, measured from the write times of the two flows; 0 when no unit is engaged; null before any
+//! unit has a source. The settings are saved in scaler.json beside the Tap log.
+
+use crate::crop::{crop_rectangle, fit_rectangle, Raster, Rectangle, ASPECT_RATIOS};
+use crate::pipeline::{self, Flow, Runner};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::time::Duration;
+
+/// The number of scaler units. Why: two outputs can be cut from one input.
+pub const UNITS: usize = 2;
+/// The number of presets, shared by the units.
+pub const PRESETS: usize = 6;
+/// The ratio keys: the presets of crop.rs, then the free crop.
+pub const RATIOS: &[&str] = &["16:9", "9:16", "4:5", "1:1", "free"];
+/// The output raster ring. "source" keeps the size of the input.
+pub const RASTERS: &[&str] = &["source", "1920x1080", "1280x720", "3840x2160", "1080x1920", "1080x1350", "1080x1080"];
+/// The output flow of each unit. Why: a fixed identifier, so a receiver stays connected over a restart.
+pub const OUTPUT_FLOWS: [&str; UNITS] = ["57425343-4c52-4000-8000-000000000001", "57425343-4c52-4000-8000-000000000002"];
+
+/// What is cut out and the size it becomes. Why: a preset stores exactly this.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Framing {
+    pub ratio: String,
+    pub raster: String,
+    /// The free crop. A zero width or height means the whole picture.
+    pub left: u32,
+    pub top: u32,
+    pub width: u32,
+    pub height: u32,
+    /// Where a ratio crop is centred, in pixels of the input; none is the middle of the picture.
+    pub centre_across: Option<u32>,
+    pub centre_down: Option<u32>,
+}
+
+impl Default for Framing {
+    fn default() -> Self {
+        Framing { ratio: "16:9".into(), raster: "source".into(), left: 0, top: 0, width: 0, height: 0, centre_across: None, centre_down: None }
+    }
+}
+
+/// One unit's settings.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Unit {
+    /// The identifier of the input flow; empty when none is chosen.
+    pub input: String,
+    pub engaged: bool,
+    pub framing: Framing,
+}
+
+/// What is saved.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub units: Vec<Unit>,
+    pub presets: Vec<Option<Framing>>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings { units: vec![Unit::default(); UNITS], presets: vec![None; PRESETS] }
+    }
+}
+
+/// The controls a POST may set.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UnitSet {
+    pub input: Option<String>,
+    pub engaged: Option<bool>,
+    pub ratio: Option<String>,
+    pub raster: Option<String>,
+    pub left: Option<f64>,
+    pub top: Option<f64>,
+    pub width: Option<f64>,
+    pub height: Option<f64>,
+}
+
+/// The body of a POST.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScalerPost {
+    pub unit: String,
+    pub set: Option<UnitSet>,
+    pub store: Option<usize>,
+    pub recall: Option<usize>,
+}
+
+/// Reads a POST body whole, before anything changes; gives the unit's position too. Errors: the field that is wrong.
+pub fn parse(body: &Value) -> Result<(ScalerPost, usize), String> {
+    let body: ScalerPost = serde_json::from_value(body.clone()).map_err(|error| error.to_string())?;
+    let position = (0..UNITS).find(|position| body.unit == format!("sc{}", position + 1)).ok_or(format!("unit: {} is not sc1 | sc2", body.unit))?;
+    for (name, number) in [("store", body.store), ("recall", body.recall)] {
+        if number.is_some_and(|number| !(1..=PRESETS).contains(&number)) {
+            return Err(format!("{name}: not a preset from 1 to {PRESETS}"));
+        }
+    }
+    if let Some(set) = &body.set {
+        for (name, picked, list) in [("ratio", &set.ratio, RATIOS), ("raster", &set.raster, RASTERS)] {
+            if let Some(picked) = picked.as_deref().filter(|picked| !list.contains(picked)) {
+                return Err(format!("{name}: {picked} is not {}", list.join(" | ")));
+            }
+        }
+    }
+    Ok((body, position))
+}
+
+/// The rectangle `framing` cuts out of an `input` raster.
+pub fn rectangle_of(framing: &Framing, input: Raster) -> Option<Rectangle> {
+    match ASPECT_RATIOS.iter().find(|ratio| ratio.label == framing.ratio) {
+        Some(ratio) => crop_rectangle(input, *ratio, framing.centre_across.unwrap_or(input.width / 2), framing.centre_down.unwrap_or(input.height / 2)),
+        None => {
+            let width = if framing.width == 0 { input.width } else { framing.width };
+            let height = if framing.height == 0 { input.height } else { framing.height };
+            fit_rectangle(input, Rectangle { left: framing.left, top: framing.top, width, height })
+        }
+    }
+}
+
+/// The size of the output picture: the raster key, or the input's own size.
+pub fn output_raster(framing: &Framing, input: Raster) -> Raster {
+    let chosen = framing.raster.split_once('x').and_then(|(width, height)| Some(Raster { width: width.parse().ok()?, height: height.parse().ok()? }));
+    chosen.unwrap_or(input)
+}
+
+/// Sets the controls of one unit. `input` is the raster of its source, when the source is there.
+///
+/// Why: moving a ratio crop keeps the ratio; changing its size leaves the ratio and makes it a free crop.
+pub fn set_framing(framing: &mut Framing, set: &UnitSet, input: Option<Raster>) {
+    let pixels = |value: f64| value.clamp(0.0, 16384.0).round() as u32;
+    let current = input.and_then(|input| rectangle_of(framing, input));
+    if let Some(raster) = &set.raster {
+        framing.raster = raster.clone();
+    }
+    if let Some(ratio) = &set.ratio {
+        if ratio == "free" {
+            if let Some(current) = current {
+                (framing.left, framing.top, framing.width, framing.height) = (current.left, current.top, current.width, current.height);
+            }
+        }
+        framing.ratio = ratio.clone();
+    }
+    if set.width.is_some() || set.height.is_some() {
+        if let (false, Some(current)) = (framing.ratio == "free", current) {
+            (framing.left, framing.top, framing.width, framing.height) = (current.left, current.top, current.width, current.height);
+        }
+        framing.ratio = "free".into();
+        framing.width = set.width.map(pixels).unwrap_or(framing.width);
+        framing.height = set.height.map(pixels).unwrap_or(framing.height);
+    }
+    let shown = input.and_then(|input| rectangle_of(framing, input));
+    if let Some(left) = set.left.map(pixels) {
+        framing.left = left;
+        framing.centre_across = shown.map(|shown| left + shown.width / 2).or(framing.centre_across);
+    }
+    if let Some(top) = set.top.map(pixels) {
+        framing.top = top;
+        framing.centre_down = shown.map(|shown| top + shown.height / 2).or(framing.centre_down);
+    }
+}
+
+/// The arguments of one unit's `gst-launch-1.0`. Errors: why this source cannot be scaled.
+pub fn arguments(position: usize, unit: &Unit, source: &Flow) -> Result<Vec<String>, String> {
+    source.check_picture()?;
+    let rectangle = rectangle_of(&unit.framing, source.raster).ok_or("the picture is too small")?;
+    let output = output_raster(&unit.framing, source.raster);
+    let right = source.raster.width - rectangle.left - rectangle.width;
+    let bottom = source.raster.height - rectangle.top - rectangle.height;
+    let mut arguments = source.source_arguments();
+    arguments.extend([
+        "!".into(),
+        "videocrop".into(),
+        format!("left={}", rectangle.left),
+        format!("top={}", rectangle.top),
+        format!("right={right}"),
+        format!("bottom={bottom}"),
+        "!".into(),
+        "videoscale".into(),
+        "add-borders=true".into(),
+        "!".into(),
+        format!("video/x-raw,width={},height={},pixel-aspect-ratio=1/1", output.width, output.height),
+        "!".into(),
+        "videoconvert".into(),
+        "!".into(),
+        "video/x-raw,format=v210".into(),
+        "!".into(),
+    ]);
+    arguments.extend(pipeline::sink_arguments(source, OUTPUT_FLOWS[position], &format!("{} SCALER {}", source.label, position + 1)));
+    Ok(arguments)
+}
+
+/// The running engine: the settings, one runner for each unit and the flows last seen.
+struct Engine {
+    settings: Settings,
+    runners: Vec<Runner>,
+    flows: Vec<Flow>,
+}
+
+fn state() -> MutexGuard<'static, Engine> {
+    static ENGINE: OnceLock<Mutex<Engine>> = OnceLock::new();
+    ENGINE
+        .get_or_init(|| {
+            let mut settings: Settings = pipeline::load("scaler.json");
+            settings.units.resize(UNITS, Unit::default());
+            settings.presets.resize(PRESETS, None);
+            let runners = (0..UNITS).map(|position| Runner::new(&format!("scaler-sc{}", position + 1), OUTPUT_FLOWS[position])).collect();
+            Mutex::new(Engine { settings, runners, flows: pipeline::flows() })
+        })
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// The source of a unit among the flows.
+fn source_of<'a>(flows: &'a [Flow], unit: &Unit) -> Option<&'a Flow> {
+    flows.iter().find(|flow| flow.flow_id == unit.input)
+}
+
+/// The figure GANGED DELAY follows. See the module documentation.
+fn alignment(settings: &Settings, latencies: &[Option<f64>]) -> Option<f64> {
+    if settings.units.iter().all(|unit| unit.input.is_empty()) {
+        return None;
+    }
+    Some(settings.units.iter().zip(latencies).filter(|(unit, _)| unit.engaged).filter_map(|(_, latency)| *latency).fold(0.0, f64::max))
+}
+
+fn reply(engine: &Engine) -> Value {
+    let latencies: Vec<Option<f64>> = engine.runners.iter().map(Runner::latency_milliseconds).collect();
+    let units: Vec<Value> = engine
+        .settings
+        .units
+        .iter()
+        .enumerate()
+        .map(|(position, unit)| {
+            let source = source_of(&engine.flows, unit);
+            let rectangle = source.and_then(|source| rectangle_of(&unit.framing, source.raster)).unwrap_or(Rectangle { left: unit.framing.left, top: unit.framing.top, width: unit.framing.width, height: unit.framing.height });
+            let output = source.map(|source| output_raster(&unit.framing, source.raster));
+            let runner = &engine.runners[position];
+            let fault = match (unit.engaged, source) {
+                (false, _) => String::new(),
+                (true, None) => "NO SOURCE".into(),
+                (true, Some(source)) => source.check_picture().err().unwrap_or_else(|| runner.fault()),
+            };
+            json!({
+                "name": format!("SCALER {}", position + 1),
+                "input": unit.input,
+                "engaged": unit.engaged,
+                "ratio": unit.framing.ratio,
+                "raster": unit.framing.raster,
+                "left": rectangle.left,
+                "top": rectangle.top,
+                "width": rectangle.width,
+                "height": rectangle.height,
+                "source": source.map(Flow::describe),
+                "output_flow": OUTPUT_FLOWS[position],
+                "output_width": output.map(|output| output.width),
+                "output_height": output.map(|output| output.height),
+                "running": runner.running(),
+                "latency_milliseconds": latencies[position],
+                "fault": fault,
+            })
+        })
+        .collect();
+    json!({
+        "units": units,
+        "presets": engine.settings.presets,
+        "sources": engine.flows.iter().filter(|flow| flow.check_picture().is_ok()).map(Flow::describe).collect::<Vec<_>>(),
+        "ratios": RATIOS,
+        "rasters": RASTERS,
+        "alignment_milliseconds": alignment(&engine.settings, &latencies),
+    })
+}
+
+/// Gives GET /api/conditioning/scaler.
+pub fn status() -> Value {
+    reply(&state())
+}
+
+/// Applies POST /api/conditioning/scaler, saves, gives the new GET reply.
+pub fn post(body: &Value) -> Result<Value, String> {
+    let (body, position) = parse(body)?;
+    let flows = pipeline::flows();
+    let mut engine = state();
+    engine.flows = flows;
+    let input_of = |engine: &Engine| source_of(&engine.flows, &engine.settings.units[position]).map(|source| source.raster);
+    if let Some(number) = body.recall {
+        let framing = engine.settings.presets[number - 1].clone().ok_or(format!("recall: preset {number} is empty"))?;
+        engine.settings.units[position].framing = framing;
+    }
+    if let Some(set) = &body.set {
+        if let Some(input) = &set.input {
+            if input == OUTPUT_FLOWS[position] {
+                return Err("input: a scaler cannot read its own output".into());
+            }
+            engine.settings.units[position].input = input.clone();
+        }
+        let input = input_of(&engine);
+        let unit = &mut engine.settings.units[position];
+        set_framing(&mut unit.framing, set, input);
+        unit.engaged = set.engaged.unwrap_or(unit.engaged);
+    }
+    if let Some(number) = body.store {
+        engine.settings.presets[number - 1] = Some(engine.settings.units[position].framing.clone());
+    }
+    pipeline::save("scaler.json", &engine.settings);
+    Ok(reply(&engine))
+}
+
+/// Starts the thread that runs the pipelines. A second call does nothing.
+///
+/// Why: the thread lives as long as the Tap, so the children it starts stop with the Tap.
+pub fn start() {
+    static STARTED: OnceLock<()> = OnceLock::new();
+    if STARTED.set(()).is_err() {
+        return;
+    }
+    wbs_plugin::spawn_named("cond-scale", || loop {
+        let flows = pipeline::flows();
+        {
+            let mut engine = state();
+            engine.flows = flows;
+            for position in 0..UNITS {
+                let unit = engine.settings.units[position].clone();
+                let source = source_of(&engine.flows, &unit).filter(|_| unit.engaged).cloned();
+                let wanted = source.as_ref().and_then(|source| arguments(position, &unit, source).ok());
+                engine.runners[position].tick(wanted, source.as_ref());
+            }
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HIGH_DEFINITION: Raster = Raster { width: 1920, height: 1080 };
+
+    fn set(values: Value) -> UnitSet {
+        serde_json::from_value(values).expect("controls")
+    }
+
+    #[test]
+    fn a_ratio_key_cuts_the_middle_and_moving_it_keeps_the_ratio() {
+        let mut framing = Framing::default();
+        set_framing(&mut framing, &set(json!({"ratio": "9:16"})), Some(HIGH_DEFINITION));
+        assert_eq!(rectangle_of(&framing, HIGH_DEFINITION), Some(Rectangle { left: 656, top: 0, width: 608, height: 1080 }));
+        set_framing(&mut framing, &set(json!({"left": 100})), Some(HIGH_DEFINITION));
+        assert_eq!(framing.ratio, "9:16");
+        assert_eq!(rectangle_of(&framing, HIGH_DEFINITION).map(|rectangle| rectangle.left), Some(100));
+    }
+
+    #[test]
+    fn a_size_knob_makes_a_free_crop_from_what_is_shown() {
+        let mut framing = Framing { ratio: "1:1".into(), ..Default::default() };
+        set_framing(&mut framing, &set(json!({"width": 800})), Some(HIGH_DEFINITION));
+        assert_eq!(framing.ratio, "free");
+        assert_eq!(rectangle_of(&framing, HIGH_DEFINITION), Some(Rectangle { left: 420, top: 0, width: 800, height: 1080 }));
+    }
+
+    #[test]
+    fn the_pipeline_cuts_the_rectangle_and_scales_to_the_raster() {
+        let source = Flow::test_picture("aaaaaaaa-0000-4000-8000-000000000000", HIGH_DEFINITION);
+        let unit = Unit { input: source.flow_id.clone(), engaged: true, framing: Framing { ratio: "9:16".into(), raster: "1080x1920".into(), ..Default::default() } };
+        let line = arguments(0, &unit, &source).expect("arguments").join(" ");
+        assert!(line.contains("videocrop left=656 top=0 right=656 bottom=0"), "{line}");
+        assert!(line.contains("width=1080,height=1920"), "{line}");
+        assert!(line.contains(&format!("flow-id={}", OUTPUT_FLOWS[0])), "{line}");
+        let interlaced = Flow { progressive: false, ..source };
+        assert!(arguments(0, &unit, &interlaced).is_err());
+    }
+
+    #[test]
+    fn the_alignment_figure_follows_the_engaged_units() {
+        let mut settings = Settings::default();
+        assert_eq!(alignment(&settings, &[None, None]), None);
+        settings.units[0].input = "a".into();
+        assert_eq!(alignment(&settings, &[Some(12.0), None]), Some(0.0));
+        settings.units[0].engaged = true;
+        assert_eq!(alignment(&settings, &[Some(12.0), Some(40.0)]), Some(12.0));
+    }
+
+    #[test]
+    fn a_wrong_body_changes_nothing() {
+        assert!(parse(&json!({"unit": "sc3"})).is_err());
+        assert!(parse(&json!({"unit": "sc1", "recall": 7})).is_err());
+        assert!(parse(&json!({"unit": "sc1", "set": {"ratio": "3:2"}})).is_err());
+        assert!(parse(&json!({"unit": "sc1", "set": {"zoom": 2}})).is_err());
+        assert_eq!(parse(&json!({"unit": "sc2", "set": {"engaged": true}})).map(|(_, position)| position), Ok(1));
+    }
+}
