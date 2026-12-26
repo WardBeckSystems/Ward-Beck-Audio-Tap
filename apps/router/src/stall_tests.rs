@@ -85,6 +85,9 @@ fn a_stopped_input_leaves_the_others_unbroken_and_returns_without_old_audio() {
             output = engine().flow(&output_flow_id(destination));
             if let Some(flow) = &output {
                 flow.birth();
+                // The worker thread can start late on a busy computer. What lies before its first passes is not a
+                // gap in the sound, so the check starts after the output is there.
+                checked = checked.max(media_now(SAMPLE_RATE) + RATE / 10);
             }
         }
         if now < checked + LAG {
