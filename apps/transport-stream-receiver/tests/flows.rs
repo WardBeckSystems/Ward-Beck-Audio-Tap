@@ -27,6 +27,8 @@ fn a_multicast_stream_becomes_flows_with_meters() {
     std::env::set_var("WBS_LOG_FILE", folder.join("tap.log"));
     wbs_common::profile::set_unsaved(wbs_common::profile::Profile::Listen);
     std::env::set_var("WBS_SHM_BASE", &folder);
+    // as a split Tap: an unborn flow is listed, so another process can want it
+    std::env::set_var("WBS_RINGS_LISTED", "1");
     worker::start();
     let description = "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=test\r\nc=IN IP4 239.77.68.1/1\r\nt=0 0\r\nm=video 41300 RTP/AVP 33\r\na=rtpmap:33 MP2T/90000\r\n";
     post(&json!({"sdp": description, "interface": "127.0.0.1", "enabled": true, "buffer_milliseconds": 100, "offset_milliseconds": 300})).unwrap();
@@ -44,6 +46,8 @@ fn a_multicast_stream_becomes_flows_with_meters() {
     assert!(reply["locked"] == true && reply["counters"]["continuity_errors"] == 0 && reply["counters"]["clock_errors"] == 0, "{reply}");
     assert!((reply["streams"][0]["true_peak_decibels"].as_f64().unwrap() + 21.0).abs() < 1.0, "{reply}");
     let identifier = reply["streams"][0]["flow"].as_str().unwrap().to_string();
+    // before anybody wants it, the flow is listed, so that a picker in another process shows it
+    assert!(folder.join(wbs_mxl::ENGINE_DOMAIN_ID).join(&identifier).join("flow_def.json").exists());
     // a reader wants the flow: it gets its ring, and the audio is in it
     assert!(wbs_mxl::birth_local(&identifier));
     let ring = folder.join(wbs_mxl::ENGINE_DOMAIN_ID).join(&identifier).join("ring.data");
