@@ -13,6 +13,7 @@
 //! - The AES67 transmitters walk the hops back to the sources ([`chain`]). They print the full path in their SDP
 //!   (`a=x-wbs-path`, `a=x-wbs-step`).
 
+use std::collections::HashSet;
 use std::sync::Mutex;
 
 /// One input of a flow. Why: a hop has flows and outside signals as inputs.
@@ -188,6 +189,8 @@ pub struct LiveLink {
 
 /// The live links. Why: `link` adds, a `Link` dropped removes, `link_hop` and `links` read.
 static LINKS: Mutex<Vec<LiveLink>> = Mutex::new(Vec::new());
+/// The id of the next link. It changes only while LINKS is locked, together with the push, so `link` sees from it
+/// that a link was added after its loop check started. Why: two links made at the same time must not close a loop.
 static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 /// A link while it lives: dropping it (the feed ends, the loopback is unloaded) takes it out of the paths.
@@ -205,18 +208,29 @@ impl Drop for Link {
 /// while the connection lives, or the refusal: a link from a node to itself, or one whose source is already fed by
 /// its destination (a loop: feedback).
 ///
+/// The loop check and the push count as one operation: when another link was added while the check walked, the check
+/// is done again. LINKS is not locked during the walk, because the walk calls the lookups of the applications, which
+/// take their own locks. A removed link cannot close a loop, so it does not start the check again.
+///
 /// Why: see the section above. Call it before the connection is made, and do not make it on Err.
 pub fn link(from: &str, to: &str, what: impl Into<String>) -> Result<Link, String> {
     let (from_node, to_node) = (pipewire_node(from), pipewire_node(to));
     if from_node == to_node {
         return Err(format!("{from} -> {to}: a link into itself (feedback)"));
     }
-    if upstream(&from_node).contains(&to_node) {
-        return Err(format!("{from} -> {to}: {to} already feeds {from} (a loop: feedback)"));
+    loop {
+        let next_at_check = NEXT.load(std::sync::atomic::Ordering::SeqCst);
+        if upstream(&from_node).contains(&to_node) {
+            return Err(format!("{from} -> {to}: {to} already feeds {from} (a loop: feedback)"));
+        }
+        let mut live_links = LINKS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if NEXT.load(std::sync::atomic::Ordering::SeqCst) != next_at_check {
+            continue;
+        }
+        let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        live_links.push(LiveLink { id, from: from_node, to: to_node, what: what.into() });
+        return Ok(Link(id));
     }
-    let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    LINKS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(LiveLink { id, from: from_node, to: to_node, what: what.into() });
-    Ok(Link(id))
 }
 
 /// Gives the live links. Why: the signal map and the diagnostics show them.
@@ -280,7 +294,7 @@ impl Hop {
     }
 }
 
-/// The maximum depth that `chain` follows. Why: a path has few hops. This limit only stops a runaway path.
+/// The maximum depth that `chain` prints. Why: an SDP must stay small. The loop checks (`upstream`) have no limit.
 const MAXIMUM_DEPTH: usize = 12;
 /// The maximum number of steps that `chain` gives. Why: an SDP must stay small.
 const MAXIMUM_STEPS: usize = 40;
@@ -351,13 +365,29 @@ fn walk(flow: &str, lookup: &dyn Fn(&str) -> Option<Hop>, stack: &mut Vec<String
 }
 
 /// Gives every flow id on the path of `flow`: `flow` itself first, then each flow that feeds it, nearest first
-/// (depth first), each one time. `lookup` gives the hop of a flow. It stops at a loop and at MAXIMUM_DEPTH hops.
+/// (depth first), each one time. `lookup` gives the hop of a flow. It follows the whole path, however long: a flow
+/// that was seen is not followed again, so a loop ends the walk.
 ///
 /// Why: a receiver must refuse a flow that its own outputs feed, also through other applications (COMS.WBSps.ca#2:
 /// a turret output sent out on the NDI (Network Device Interface) transmitter and received back on the NDI receiver). The step text of `chain` does not give the ids.
 pub fn upstream_with(flow: &str, lookup: &dyn Fn(&str) -> Option<Hop>) -> Vec<String> {
     let mut out = Vec::new();
-    collect(flow, lookup, 0, &mut out);
+    let mut seen = HashSet::new();
+    // a list and not a recursion: a long path must not overflow the thread's call stack
+    let mut to_visit = vec![flow.to_string()];
+    while let Some(visiting) = to_visit.pop() {
+        if visiting.is_empty() || !seen.insert(visiting.clone()) {
+            continue;
+        }
+        if let Some(hop) = lookup(&visiting) {
+            // in reverse, so that the first input is visited first
+            to_visit.extend(hop.inputs.into_iter().rev().filter_map(|input| match input {
+                Input::Flow(input_flow) => Some(input_flow),
+                Input::Origin(_) => None,
+            }));
+        }
+        out.push(visiting);
+    }
     out
 }
 
@@ -366,25 +396,6 @@ pub fn upstream_with(flow: &str, lookup: &dyn Fn(&str) -> Option<Hop>) -> Vec<St
 /// Why: the receivers' guards against feedback (COMS) use it. The caller must not hold a lock that a lookup takes.
 pub fn upstream(flow: &str) -> Vec<String> {
     upstream_with(flow, &hop)
-}
-
-/// Adds `flow` and the flows that feed it to `out`, depth first. A flow that is already in `out` stops the walk.
-///
-/// Why: upstream_with calls it. It calls itself for each input flow.
-fn collect(flow: &str, lookup: &dyn Fn(&str) -> Option<Hop>, depth: usize, out: &mut Vec<String>) {
-    if flow.is_empty() || out.iter().any(|collected| collected == flow) {
-        return;
-    }
-    out.push(flow.to_string());
-    if depth >= MAXIMUM_DEPTH {
-        return;
-    }
-    let Some(hop) = lookup(flow) else { return };
-    for input in &hop.inputs {
-        if let Input::Flow(input_flow) = input {
-            collect(input_flow, lookup, depth + 1, out);
-        }
-    }
 }
 
 /// Gives text that is safe in an SDP: printable, no line breaks, at most `maximum_characters` characters.
@@ -483,9 +494,38 @@ mod tests {
         ]);
         assert_eq!(upstream_with("rx", &|flow| hops.get(flow).cloned()), vec!["rx", "tx", "out", "mic"]);
         assert_eq!(upstream_with("x", &|_| None), vec!["x"]);
-        // An endless line of new flows: the depth limit stops it.
-        let walked = upstream_with("f", &|flow| Some(Hop::new().flow(format!("{flow}0"))));
-        assert_eq!(walked.len(), MAXIMUM_DEPTH + 1);
+        // A long line: every flow of it is given, far beyond the depth that `chain` prints.
+        let walked = upstream_with("0", &|flow| flow.parse::<u32>().ok().filter(|number| *number < 100_000).map(|number| Hop::new().flow((number + 1).to_string())));
+        assert_eq!(walked.len(), 100_001);
+    }
+
+    #[test]
+    fn a_loop_of_more_than_twelve_hops_is_refused() {
+        use super::link;
+        let line: Vec<_> = (0..13).map(|number| link(&format!("t_long_{number}"), &format!("t_long_{}", number + 1), "hop").unwrap()).collect();
+        assert!(link("t_long_13", "t_long_0", "back").is_err());
+        drop(line);
+    }
+
+    /// Holds the first lookup of each of the two racing checks until both checks are walking.
+    static RACE_MEETING: std::sync::Barrier = std::sync::Barrier::new(2);
+    static RACE_LOOKUPS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    fn racing_lookup(flow: &str) -> Option<Hop> {
+        if flow.starts_with("t-race-") && RACE_LOOKUPS.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < 2 {
+            RACE_MEETING.wait();
+        }
+        None
+    }
+
+    #[test]
+    fn one_of_two_racing_links_that_would_close_a_loop_is_refused() {
+        use super::{link, provide};
+        provide(racing_lookup);
+        let one_way = std::thread::spawn(|| link("flow:t-race-a", "flow:t-race-b", "one way"));
+        let other_way = std::thread::spawn(|| link("flow:t-race-b", "flow:t-race-a", "other way"));
+        let (one_way, other_way) = (one_way.join().unwrap(), other_way.join().unwrap());
+        assert!(one_way.is_ok() != other_way.is_ok(), "{one_way:?} {other_way:?}");
     }
 
     #[test]
