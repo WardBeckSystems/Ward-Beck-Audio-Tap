@@ -37,9 +37,6 @@
 [submodule "modules/Distribution.WBSps.ca"]
 	path = modules/Distribution.WBSps.ca
 	url = https://github.com/WardBeckSystems/M605N-Distribution.WBSps.ca.git
-[submodule "modules/Microcom-Simulator"]
-	path = modules/Microcom-Simulator
-	url = https://github.com/WardBeckSystems/Microcom-Simulator.git
 [submodule "modules/Monitor.WBSps.ca"]
 	path = modules/Monitor.WBSps.ca
 	url = https://github.com/WardBeckSystems/M475A-Monitor.WBSps.ca.git

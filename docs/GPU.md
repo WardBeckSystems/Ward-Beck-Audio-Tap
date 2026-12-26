@@ -46,7 +46,7 @@ M466C 0.28, M466 / M466L / M466D / M467 0.19–0.20, reverbs 0.17–0.20, M462B 
 |---|---|---|---|
 | Router sum | `apps/router/src/mix.rs:26` | no | Sparse, 1 ms, 0 latency. The CPU needs 1–3 % of one core for 256 outputs |
 | COMS mix | `modules/COMS.WBSps.ca/rust/src/engine.rs:359` | no | 32 × 57 sparse matrix. One GPU round trip is longer than the work |
-| MICROCOM mix | `modules/Microcom-Simulator/rust/src/mix.rs:61` | no | 8 crosspoints for each output: 1024 outputs need 5 % of one core |
+| MICROCOM mix | `modules/COMS.WBSps.ca/Microcom-Simulator/rust/src/mix.rs:61` | no | 8 crosspoints for each output: 1024 outputs need 5 % of one core |
 | IIR inserts, compressors | `Ward-Beck-Plugin-Core/inserts/src/lib.rs:48` | no | Serial by sample, 1–3 µs of work against 50–150 µs of transfer and dispatch |
 | M466S spectral NR | `Ward-Beck-Plugin-Core/inserts/src/m466s.rs:55`, `:188`, `:265` | yes, batched | Independent frames. Use rustfft first |
 | M705E | `Ward-Beck-Plugin-Core/inserts/src/aec.rs:155`–`:266` | many rooms only | Batched FFTs. Use rustfft first |

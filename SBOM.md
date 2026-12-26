@@ -284,7 +284,7 @@
 | `Loudness.WBSps.ca` | `fa65dd6da4c8` | `UNSPECIFIED` |
 | `LTC.WBSps.ca` | `a0ae4aae84fe` | `UNSPECIFIED` |
 | `Matrix-Mixer.WBSps.ca` | `cb48cdb3fa69` | `UNSPECIFIED` |
-| `Microcom-Simulator` | `50a09ac81219` | `UNSPECIFIED` |
+| `Microcom-Simulator` | `e8e896330b7b` | `UNSPECIFIED` |
 | `MIDI.WBSps.ca` | `3095bb07f85a` | `UNSPECIFIED` |
 | `Monitor.WBSps.ca` | `2c98736c1a58` | `UNSPECIFIED` |
 | `Multi-Tap-Echo.WBSps.ca` | `4838ac536bfb` | `UNSPECIFIED` |

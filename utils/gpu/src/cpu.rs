@@ -10,7 +10,7 @@ use crate::{frames_in, GrainSink, BINS, FRAME, HOP, SLOT};
 /// samples[input]`, `block_samples` samples each.
 ///
 /// Why: the dense form of the router, intercom and DA matrices. Zero gains are skipped, so a sparse matrix costs
-/// only its crosspoints that are on (as `Dest::mix` in modules/Microcom-Simulator/rust/src/mix.rs).
+/// only its crosspoints that are on (as `Dest::mix` in modules/COMS.WBSps.ca/Microcom-Simulator/rust/src/mix.rs).
 pub fn mix(gains: &[f32], samples: &[f32], out: &mut [f32], input_count: usize, output_count: usize, block_samples: usize) {
     assert!(gains.len() >= input_count * output_count && samples.len() >= input_count * block_samples && out.len() >= output_count * block_samples);
     for output in 0..output_count {

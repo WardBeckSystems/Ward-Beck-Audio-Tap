@@ -8,7 +8,7 @@
 #
 # Builds natively for whatever platform the builder targets (linux/amd64, linux/arm64);
 # CI builds each on a runner of its own kind. Needs the repo plus the Generators/ and PTP/ submodules:
-#   git submodule update --init Generators PTP Watermark modules && docker build -f linux/Dockerfile -t ward-beck-audio-tap .
+#   git submodule update --init Generators PTP Watermark modules && git submodule update --init --recursive modules/COMS.WBSps.ca && docker build -f linux/Dockerfile -t ward-beck-audio-tap .
 
 # ---- build: the Rust daemon ----
 FROM rust:1-slim-bookworm AS build

@@ -20556,10 +20556,10 @@
       ]
     },
     {
-      "bom-ref": "pkg:github/WardBeckSystems/Microcom-Simulator@50a09ac8121995b59d2574fa559807547726263a",
+      "bom-ref": "pkg:github/WardBeckSystems/Microcom-Simulator@e8e896330b7b9e163d92e6e3820b63aa72409edd",
       "type": "library",
       "name": "Microcom-Simulator",
-      "version": "50a09ac81219",
+      "version": "e8e896330b7b",
       "scope": "required",
       "properties": [
         {
@@ -20568,14 +20568,14 @@
         },
         {
           "name": "git:submodule:path",
-          "value": "modules/Microcom-Simulator"
+          "value": "modules/COMS.WBSps.ca/Microcom-Simulator"
         },
         {
           "name": "git:commit",
-          "value": "50a09ac8121995b59d2574fa559807547726263a"
+          "value": "e8e896330b7b9e163d92e6e3820b63aa72409edd"
         }
       ],
-      "purl": "pkg:github/WardBeckSystems/Microcom-Simulator@50a09ac8121995b59d2574fa559807547726263a",
+      "purl": "pkg:github/WardBeckSystems/Microcom-Simulator@e8e896330b7b9e163d92e6e3820b63aa72409edd",
       "externalReferences": [
         {
           "type": "vcs",
@@ -27373,7 +27373,7 @@
         "pkg:github/WardBeckSystems/M9015-SMPTE-ST2138.WBSps.ca@8cb2374fd7d5403bad4e1b215a2b27b4942a5944",
         "pkg:github/WardBeckSystems/M9016-RPC.WBSps.ca@335a01a70ff91310c8059fdf0c585d69f1ed0173",
         "pkg:github/WardBeckSystems/M9017-OSC.WBSps.ca@4a8babd987ec2864e6d71ab55b7e76a9347ffdcb",
-        "pkg:github/WardBeckSystems/Microcom-Simulator@50a09ac8121995b59d2574fa559807547726263a",
+        "pkg:github/WardBeckSystems/Microcom-Simulator@e8e896330b7b9e163d92e6e3820b63aa72409edd",
         "pkg:github/WardBeckSystems/N705-NMOS-IS-05.WBSps.ca@14779d28a1b6fa6ea01487ba4a0b5083e1e9be87",
         "pkg:github/WardBeckSystems/N708-NMOS-BCP-008.WBSps.ca@3a9ac62bddfad698839bf7b111211401e6085f9b",
         "pkg:github/WardBeckSystems/N9012-NMOS-IS-04.WBSps.ca@b1d4aa4a0a1247d7b2cc1e59dd7da3ba7bc3fe1d",

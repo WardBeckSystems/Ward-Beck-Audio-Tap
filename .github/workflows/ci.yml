@@ -51,7 +51,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Submodules
-        run: git submodule update --init Generators PTP Watermark modules MXL-SDK
+        run: git submodule update --init Generators PTP Watermark modules MXL-SDK && git submodule update --init --recursive modules/COMS.WBSps.ca
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1; the toolchain is the input below
         with:
           toolchain: 1.94.1
@@ -70,7 +70,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Submodules
-        run: git submodule update --init Generators PTP Watermark modules MXL-SDK
+        run: git submodule update --init Generators PTP Watermark modules MXL-SDK && git submodule update --init --recursive modules/COMS.WBSps.ca
       - name: Plugin-Core beside the Tap (utils/gpu takes it by path)
         run: |
           git init -q ../Ward-Beck-Plugin-Core
@@ -93,7 +93,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Submodules
-        run: git submodule update --init Generators PTP Watermark modules MXL-SDK
+        run: git submodule update --init Generators PTP Watermark modules MXL-SDK && git submodule update --init --recursive modules/COMS.WBSps.ca
       # Pinned: each Rust release adds clippy lints; move the pin on purpose, fixing what the new lints find.
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1; the toolchain is the input below
         with:

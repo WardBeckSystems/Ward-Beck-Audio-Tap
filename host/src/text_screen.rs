@@ -3,7 +3,7 @@
 //!
 //! Why: the user asked for it (user, 2026-12-22: "I would like the TUI of the Tap to be visible on DOS, Linux and OSX ... I would like the TUI to look like the
 //! Microcom exports. A nice Ward-Beck ASCII (American Standard Code for Information Interchange) logo at the top ... to TUI monitor the cores and all the plugins, and access their errors, and launch the sites on
-//! command"). It looks like MicroCOM II, the 1993 DOS program (modules/Microcom-Simulator, MC3.md): 80 by 25 cells, white and cyan on blue, double-line frames, a key
+//! command"). It looks like MicroCOM II, the 1993 DOS program (modules/COMS.WBSps.ca/Microcom-Simulator, MC3.md): 80 by 25 cells, white and cyan on blue, double-line frames, a key
 //! bar along the bottom.
 //!
 //! What it shows, read from a running Tap on `--url` (default http://127.0.0.1:8467) once a second:

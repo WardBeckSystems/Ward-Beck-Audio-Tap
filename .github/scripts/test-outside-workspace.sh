@@ -4,7 +4,8 @@
 # Plugin-Core takes by git address, the spectrolith worker and utils/gpu.
 # The list is derived, not kept by hand: each Cargo.toml under modules/, apps/ and utils/ whose workspace root is not
 # this folder; each such workspace is tested once. A manifest that cargo cannot read fails the run. A submodule inside a
-# module's clone (modules/COMS.WBSps.ca/Microcom-Simulator) is left out: its own clone under modules/ is tested.
+# module's clone is left out when the module's clone is
+# here; modules/COMS.WBSps.ca/Microcom-Simulator is a workspace member, so `cargo test --workspace` tests it.
 # utils/gpu takes Plugin-Core from the folder beside this one (../Ward-Beck-Plugin-Core).
 # Usage: bash .github/scripts/test-outside-workspace.sh [--list]     (needs cargo and jq; exit 1 and what failed)
 set -uo pipefail

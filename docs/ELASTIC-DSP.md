@@ -26,7 +26,7 @@ Measured from the code on 2026-12-12 (file:line references are in the survey on 
 | Router `apps/router` | 1 (`router`), 1 ms tick | TAI sample index, 0 latency | 12 outs + 48 INS CH + 8 INS SG = 68 | Returns: none (flow made only when routed). Outs: their flows |
 | Faders `modules/Faders.WBSps.ca` | 1 (`faders`) | an input in real time, else wall clock (`wbs_rackio::lead`) | 48 strips, 8 sub-groups, 8 subs, 4 aux | **Since 2026-12-12: none.** Inserts wired, sends made and DSP run only while a strip has a flow |
 | COMS `modules/COMS.WBSps.ca` | 1 (`coms`) + 1 per sound-card input | free-running `Instant` | fixed 8 lines / 8 panels / 8 IFB / 8 stations, 57 dests | All flows made at start |
-| MICROCOM `modules/Microcom-Simulator` | none (routing state only) | — | 150 productions × 64 ports | No audio yet |
+| MICROCOM `modules/COMS.WBSps.ca/Microcom-Simulator` | none (routing state only) | — | 150 productions × 64 ports | No audio yet |
 | Venues `PLACE.STAGE` | 1 per venue (15), always started | lead input, else wall clock | 16 positions | A thread each, used or not |
 | Buckets (EQ/COMP modules) | 1 per module instance | source head | ids .2 … .99 | Only when given a source |
 | Receivers + inserts | 1 per receiver | TAI cursor | — | — |
