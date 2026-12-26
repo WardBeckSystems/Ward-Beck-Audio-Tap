@@ -193,6 +193,9 @@ that this table does not name. A variable set in the environment wins over `tap.
 | `WBS_MXL_SWEEP_EVERY_S` | `3600` | Seconds between two sweeps of idle flows (a test Tap sets a few, to measure the sweep in minutes). |
 | `WBS_MXL_IP` | the host's first IPv4 | The address written in the SDPs and used for multicast. |
 | `WBS_TAP_REPO` | none | The Tap checkout, where `apps/cbc` finds the lab compose file first. |
+| `WBS_CONDITIONING_APPLY` | set by the installer | The program that APPLY (X-conditioning) runs to restart the colour corrector or the frame rate converter (linux/conditioning/apply.sh). |
+| `WBS_FFMPEG` | `ffmpeg` | The FFmpeg program of the transport stream sender and receiver. |
+| `WBS_FUZZ_ROUNDS` | `300` | Tests only: the rounds of the transport stream monitor's random damage test. |
 
 **Network audio and discovery**
 
