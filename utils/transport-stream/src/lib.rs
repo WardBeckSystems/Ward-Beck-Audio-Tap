@@ -15,9 +15,12 @@
 //! Scrambled packets are counted and dropped (there is no descrambler).
 //!
 //! Files: lib.rs (packets, synchronisation, continuity), tables.rs (the programme tables), units.rs (the packetized
-//! elementary streams), multiplex.rs (the multiplexer), uncompressed.rs (uncompressed audio), send.rs (the network output).
+//! elementary streams), multiplex.rs (the multiplexer), uncompressed.rs (uncompressed audio), send.rs (the network
+//! output), receive.rs (the network input: order, two paths, repairs), monitor.rs (the error counts).
 
+mod monitor;
 mod multiplex;
+mod receive;
 mod uncompressed;
 mod send;
 mod tables;
@@ -26,7 +29,9 @@ mod units;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub use multiplex::{MultiplexCounters, Multiplexer, ProgramSetup, PushError, Setup, StreamSetup};
-pub use uncompressed::UncompressedAudio;
+pub use monitor::{Monitor, MonitorCounters};
+pub use receive::{ReceiveCounters, Receiver};
+pub use uncompressed::{unpack_uncompressed, UncompressedAudio, UncompressedSamples};
 pub use send::{Destination, Sender};
 pub use tables::{AudioCoding, ElementaryStream, Program};
 pub use units::AccessUnit;

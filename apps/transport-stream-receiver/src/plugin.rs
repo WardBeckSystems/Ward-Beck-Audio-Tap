@@ -1,0 +1,73 @@
+// Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+//! The receiver's plugin for the Tap host: the route /api/transport-stream, its device and its parameters.
+//!
+//! Why a separate file: the connection to the host is one job, apart from the receiver. The host calls `plug`.
+
+use wbs_plugin::params::Param;
+use wbs_plugin::{json_reply, Plugin, RouteResult};
+
+const API: &str = "/api/transport-stream";
+const MODULE: &str = "transport-stream";
+
+struct TransportStreamPlugin;
+
+impl Plugin for TransportStreamPlugin {
+    wbs_plugin::endpoints!();
+    fn name(&self) -> &'static str {
+        MODULE
+    }
+    fn devices(&self) -> Vec<wbs_plugin::Device> {
+        let status = crate::status();
+        let writes = status["streams"].as_array().into_iter().flatten().filter_map(|stream| stream["flow"].as_str().map(String::from)).collect();
+        vec![wbs_plugin::Device {
+            id: MODULE.into(),
+            label: "TRANSPORT STREAM INPUT".into(),
+            kind: "receiver".into(),
+            on: status["settings"]["enabled"] == true,
+            writes,
+            endpoints: vec![API.into()],
+            extra: serde_json::json!({"address": status["settings"]["address"]}),
+            ..Default::default()
+        }]
+    }
+    fn start(&self) {
+        crate::worker::start();
+    }
+    fn get(&self, path: &str, _query: &str) -> Option<RouteResult> {
+        (path == API).then(|| Ok(json_reply(&crate::status())))
+    }
+    fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
+        (path == API).then(|| serde_json::from_str::<serde_json::Value>(body).map_err(|error| error.to_string()).and_then(|body| crate::post(&body)).map(|reply| json_reply(&reply)))
+    }
+}
+
+/// Registers the plugin and its parameters with the host. Why: the Tap calls this once at the start.
+pub fn plug() {
+    wbs_plugin::register(&TransportStreamPlugin);
+    wbs_plugin::params::declare(params());
+}
+
+/// Every setting, lamp and counter as a parameter. Why: the control protocols read them from the tree.
+pub fn params() -> Vec<Param> {
+    let setting = |key: &str| format!(r#"{{"{key}": $v}}"#);
+    let mut list = vec![
+        Param::boolean(MODULE, "transport-stream/enabled", "TRANSPORT STREAM · RECEIVE").read(API, "/settings/enabled").write(API, setting("enabled")).on_air(),
+        Param::boolean(MODULE, "transport-stream/forward_error_correction", "TRANSPORT STREAM · FEC").read(API, "/settings/forward_error_correction").write(API, setting("forward_error_correction")),
+        Param::text(MODULE, "transport-stream/address", "TRANSPORT STREAM · ADDRESS").read(API, "/settings/address").write(API, setting("address")),
+        Param::text(MODULE, "transport-stream/second_address", "TRANSPORT STREAM · SECOND ADDRESS").read(API, "/settings/second_address").write(API, setting("second_address")),
+        Param::number(MODULE, "transport-stream/program", "TRANSPORT STREAM · PROGRAMME", 0.0, 65535.0, "", 1.0).read(API, "/settings/program").write(API, setting("program")),
+        Param::number(MODULE, "transport-stream/offset", "TRANSPORT STREAM · OFFSET", 0.0, 5000.0, "ms", 1.0).read(API, "/settings/offset_milliseconds").write(API, setting("offset_milliseconds")),
+        Param::boolean(MODULE, "transport-stream/online", "TRANSPORT STREAM · ONLINE").read(API, "/online"),
+        Param::boolean(MODULE, "transport-stream/locked", "TRANSPORT STREAM · LOCK").read(API, "/locked"),
+        Param::action(MODULE, "transport-stream/reset", "TRANSPORT STREAM · RESET COUNTERS").write(API, r#"{"reset": true}"#),
+    ];
+    let counters = ["synchronisation_losses", "synchronisation_byte_errors", "program_association_errors", "continuity_errors", "program_map_errors", "packet_identifier_errors", "transport_errors", "checksum_errors", "clock_errors", "presentation_time_errors", "scrambled_packets"];
+    let protection = ["path_one_missing", "path_two_missing", "recovered", "lost"];
+    for (group, names) in [("counters", &counters[..]), ("protection", &protection[..])] {
+        for name in names {
+            let label = format!("TRANSPORT STREAM · {}", name.replace('_', " ").to_uppercase());
+            list.push(Param::number(MODULE, format!("transport-stream/{group}/{name}"), label, 0.0, 1e12, "", 1.0).read(API, format!("/{group}/{name}")));
+        }
+    }
+    list
+}

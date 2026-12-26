@@ -4482,6 +4482,7 @@ dependencies = [
  "wbs-tap-inserts",
  "wbs-timer",
  "wbs-touchpanel",
+ "wbs-transport-stream-receiver",
  "wbs-values",
  "wbs-venues",
  "wbs-watermark-app",
@@ -5070,6 +5071,10 @@ version = "26.12.22"
 dependencies = [
  "serde_json",
 ]
+
+[[package]]
+name = "wbs-gpu"
+version = "26.12.13"
 
 [[package]]
 name = "wbs-graphic-eq"
@@ -6047,6 +6052,23 @@ name = "wbs-transport-stream"
 version = "26.12.22"
 dependencies = [
  "socket2 0.5.10",
+]
+
+[[package]]
+name = "wbs-transport-stream-receiver"
+version = "26.12.22"
+dependencies = [
+ "serde_json",
+ "socket2 0.5.10",
+ "wbs-common",
+ "wbs-gpu",
+ "wbs-log",
+ "wbs-mxl",
+ "wbs-net",
+ "wbs-plugin",
+ "wbs-plugin-build",
+ "wbs-sdp",
+ "wbs-transport-stream",
 ]
 
 [[package]]
