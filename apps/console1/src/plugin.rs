@@ -17,7 +17,11 @@ impl Plugin for Console1 {
         connection::start();
     }
     fn get(&self, path: &str, _query: &str) -> Option<RouteResult> {
-        (path == "/api/console1").then(|| Ok(json_reply(&connection::status())))
+        match path {
+            "/api/console1" => Some(Ok(json_reply(&connection::status()))),
+            "/api/console1/claimed" => Some(Ok(json_reply(&connection::claimed()))),
+            _ => None,
+        }
     }
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         (path == "/api/console1").then(|| loads_obj(body).and_then(|request| connection::control(&request)).map(|reply| json_reply(&reply)))

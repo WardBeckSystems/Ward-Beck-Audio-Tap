@@ -3,6 +3,10 @@
 //!
 //! Why a separate file: a capture from a unit corrects numbers here and nowhere else.
 //!
+//! The equaliser key (80) and the compressor key (46) switch the channel's inserts, `faders/N/filt` and `faders/N/comp` (the
+//! owner's choice, XTM.WBSps.ca#258; the states are drawn in docs/CONSOLE1.md). The knobs move the controls of the module
+//! in each insert.
+//!
 //! Console 1 controls with no target on a Tap channel, so they stay dark: low cut (103) and high cut (105): a channel
 //! has no filter insert; filters to compressor (61), order (14) and external sidechain (17): no such setting; phase
 //! (108); preset (58); the shape section (53 to 57, 59) and its meter (114): a channel has no gate insert; parallel mix
@@ -91,6 +95,8 @@ pub(crate) fn channel_strip(controller: u8, channel: usize, modules: &Modules) -
         7 => strip("level", Target::Range),
         10 => strip("pan", Target::Range),
         12 => strip("on", Target::Key { inverted: true }),
+        46 => strip("comp", Target::Key { inverted: false }),
+        80 => strip("filt", Target::Key { inverted: false }),
         13 => strip("solo", Target::Key { inverted: false }),
         107 => strip("sens", Target::Range),
         _ => {
@@ -101,7 +107,6 @@ pub(crate) fn channel_strip(controller: u8, channel: usize, modules: &Modules) -
             let key = |name: &str| rack(equalizer, name, Target::Key { inverted: false });
             if compressor.split('.').next() == Some("M466") {
                 match controller {
-                    46 => return rack(compressor, "comp", Target::Key { inverted: false }),
                     47 => return rack(compressor, "comp_thld_db", Target::Range),
                     48 => return rack(compressor, "comp_rls_s", Target::Range),
                     49 => return rack(compressor, "slope", Target::Range),
@@ -110,7 +115,6 @@ pub(crate) fn channel_strip(controller: u8, channel: usize, modules: &Modules) -
                 }
             }
             match (model, controller) {
-                ("M462B" | "M462A" | "M462", 80) => key("eq_in"),
                 ("M462B" | "M462A" | "M462", 91) => knob("lf_gain_db"),
                 ("M462B" | "M462A" | "M462", 82) => knob("hf_gain_db"),
                 ("M462B" | "M462", 92) => knob("lf_hz"),
