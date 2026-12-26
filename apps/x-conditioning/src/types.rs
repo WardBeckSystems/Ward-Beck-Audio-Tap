@@ -96,6 +96,14 @@ pub struct ConditioningState {
     pub simd_running: String,
     /// CC_READ_OFFSET_GRAINS for the corrector's next start: the most of the FRAME SYNCs' grains
     pub read_offset_grains: u32,
+    /// the corrector was started with another read offset or SIMD (Single Instruction Multiple Data) code: it waits for a restart
+    pub cc_restart: bool,
+    /// an APPLY is running
+    pub applying: bool,
+    /// the last APPLY's error ("" = none)
+    pub apply_fault: String,
+    /// the installer gave a program that restarts the functions
+    pub apply_available: bool,
 }
 
 /// A change to one unit (each key optional; a key the unit does not have is an error).
@@ -171,6 +179,7 @@ pub struct LinksSet {
 /// - `{"unit": "cc2", "name": "TRUCK"}`
 /// - `{"links": {"cc": "http://10.0.0.5:8140"}}`
 /// - `{"resend": true}`: send every unit again (after a function restarted)
+/// - `{"apply": true}`: restart what waits for a start (apply.rs)
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, Default, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ConditioningPost {
@@ -184,6 +193,9 @@ pub struct ConditioningPost {
     pub links: Option<LinksSet>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resend: Option<bool>,
+    /// restart the functions that wait for a start (the face asks twice before it sends this)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub apply: Option<bool>,
 }
 
 /// A unit of the bucket. Why: a body names one; the engine works on its index.

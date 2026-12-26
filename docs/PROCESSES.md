@@ -129,9 +129,10 @@ Why a file beside `Cargo.toml`: a module goes in or out in one place, and the ho
 | ptz, ccu, vmix, vrouter, mv, vmeasure | MXL VIDEO, control only: cameras, paint, the vision mixer, the video router, the multiviewer, video measurement |
 | x-replay, gateways, conditioning, tsig, gfx, xtally, x-encode | MXL VIDEO, control only: replay, gateways, conditioning, test signals, graphics, tally, encode |
 | x-vlc, x-companions | The VLC media player remote; the runner of imported Companion plugins |
+| x-blackmagic | BLACKMAGIC: ATEM switchers, Videohub routers and HyperDeck recorders over their network protocols, control only |
 | spectrolith | The spectrolith (an install option): `/api/spectrolith`; when installed, its worker `ward-beck-spectrolith` (the meters and spectra of every flow on the GPU, [GPU.md](GPU.md) §5.6) is this process's child |
 
-Beside the supervisor, the plan has <!-- processes:count -->132 processes, 48 of them only while something is routed to them<!-- /processes:count --> (one more with the spectrolith's worker): the intercom endpoints and their C303s. The plan order gives each its PID slot (§3).
+Beside the supervisor, the plan has <!-- processes:count -->133 processes, 48 of them only while something is routed to them<!-- /processes:count --> (one more with the spectrolith's worker): the intercom endpoints and their C303s. The plan order gives each its PID slot (§3).
 
 **What still shares a process, and why:** only `engine`. Its six plugins hand audio to each other by pointer, many
 times each second: the receivers run each insert in place on their audio (`Inserts::process`), a GStreamer pipe is a

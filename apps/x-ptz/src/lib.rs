@@ -21,6 +21,7 @@ pub mod api;
 pub mod driver;
 pub mod engine;
 pub mod freed;
+mod model_share;
 pub mod nmos;
 pub mod pelco;
 pub mod plugin;

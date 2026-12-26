@@ -15,7 +15,8 @@ use wbs_rackio::pace::{loud64, Pace, MIXER_REST};
 use wbs_rackio::dropouts::Counts;
 use wbs_rackio::{peaks_f64, Reader, MAX_BLOCK, MAX_CHANNELS, RING_S};
 
-use crate::{is_return, label_of, mix_into, output_flow_id, router, Output, Router, DESTINATIONS, SAMPLE_RATE, REVISION, TICK_MILLISECONDS};
+use crate::mix::factor_of;
+use crate::{apply_gain, is_return, label_of, mix_into, output_flow_id, router, Output, Router, DESTINATIONS, SAMPLE_RATE, REVISION, TICK_MILLISECONDS};
 
 /// An input whose head stands still this long is stalled: it no longer clocks its outputs, and it gives silence. Why: as
 /// the mixers (wbs_rackio::lead), longer than the 40 millisecond chunks of a browser (Ward-Beck-Audio-Tap#116).
@@ -51,6 +52,8 @@ struct Flowing {
     blocks: Vec<Vec<Vec<f32>>>,
     /// The sum, `width` channels.
     mixed: Vec<Vec<f64>>,
+    /// The gain factor at the end of the last block (None: nothing written yet). Why: a change ramps from it.
+    gain: Option<f64>,
     /// The error text of this pass, built here and copied to the state only when it changed.
     error: String,
 }
@@ -174,7 +177,7 @@ impl Worker {
             readers: HashMap::new(),
             missing: HashMap::new(),
             flows: (0..DESTINATIONS)
-                .map(|_| Flowing { flow: None, next: 0, held: Vec::new(), blocks: Vec::new(), mixed: Vec::new(), error: String::new() })
+                .map(|_| Flowing { flow: None, next: 0, held: Vec::new(), blocks: Vec::new(), mixed: Vec::new(), gain: None, error: String::new() })
                 .collect(),
             gone: Vec::new(),
             dropouts,
@@ -300,6 +303,9 @@ impl Worker {
                 block_count += 1;
             }
             mix_into(&flowing.blocks[..block_count], width, frame_count, &mut flowing.mixed);
+            let factor = factor_of(output.gain_decibels);
+            apply_gain(&mut flowing.mixed, flowing.gain.unwrap_or(factor), factor);
+            flowing.gain = Some(factor);
             heard |= loud64(&flowing.mixed);
             peaks_f64(&flowing.mixed, &mut flowing.held);
             wbs_mxl::write_planar_at(&out, flowing.next, &flowing.mixed);

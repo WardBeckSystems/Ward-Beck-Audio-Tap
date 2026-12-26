@@ -4,8 +4,11 @@
 //! Modules:
 //!   X738 TALLY MASTER  LIVE / REH, the source-to-lamp map (16 lamps), TEST ALL
 //!   X739 TSL OUT       per destination (8): TSL (Television Systems Limited tally protocol) v3.1 / v5 key, UDP (User Datagram Protocol) / TCP (Transmission Control Protocol), address, host, port, ON lamp
+//!   X749 TALLY LAMPS   lamp devices over sACN (Streaming Architecture for Control Networks) and MQTT (Message Queuing Telemetry Transport), health read back (lamps.rs)
+//!   X748 TSL CONTROL   TSL taken in (8 inputs), each display an IS-12 object and IS-07 tallies, routes out (control.rs)
 //!
-//! Where the tally comes from: the VISION MIXER's tallies in the Tap's IS-07 store (`vmix/src/<n>/program`,
+//! Where the tally comes from: the VISION MIXER's tallies in the Tap's IS-07 store (and those of switchers outside the
+//! console, `tally/external/src/<n>/…`, apps/x-blackmagic): (`vmix/src/<n>/program`,
 //! `vmix/src/<n>/preview`, `vmix/src/<n>/name`; apps/x-vmix), read with `wbs_tally::value`, so the two plugins never
 //! depend on each other and may run in separate processes. Where it goes:
 //! - the Tap's IS-07 store: `tally/lamp/<n>/program`, `tally/lamp/<n>/preview` (boolean), `tally/lamp/<n>/colour`
@@ -23,13 +26,17 @@
 //!                      address|screen|on}. The reply is the new GET. (camera: the PTZ camera the lamp lights, 0 none)
 //! ```
 //!
-//! Files: master.rs (the rules, no I/O), tsl.rs (the encoders), cams.rs (the PTZ lamps and their STATEBASE key),
+//! Files: control.rs (TSL CONTROL, /api/tally/tsl), display.rs (its table), master.rs (the rules, no I/O), utils/tsl (the TSL bytes, written and read), cams.rs (the PTZ lamps and their STATEBASE key),
 //! plugin.rs (the host).
 
 pub mod cams;
+pub mod control;
+mod display;
+pub mod lamps;
 mod master;
+mod mqtt;
 mod plugin;
-pub mod tsl;
+pub use wbs_tsl as tsl;
 
 pub use master::{CAMERAS, DESTINATIONS, LAMPS, SOURCES};
 pub use plugin::plug;
@@ -48,6 +55,11 @@ use std::time::{Duration, Instant};
 struct Out {
     sent: u64,
     error: String,
+}
+
+/// Gives TSL OUT destination `number` (1 …). Why: the routes of TSL CONTROL send to the same destinations.
+pub(crate) fn destination(number: usize) -> Option<Destination> {
+    lock().master.destinations.get(number.checked_sub(1)?).cloned()
 }
 
 /// The shared state.
@@ -83,7 +95,17 @@ fn path() -> std::path::PathBuf {
 /// The mixer's tallies in the store: path to value. Why: one read of the store for each round. A read for each source and
 /// name, each 100 milliseconds, was some hundred calls a second to the process that holds the store (Tap #38).
 fn mixer_tallies() -> HashMap<String, Value> {
-    wbs_tally::values_under("vmix/src/")
+    let mut tallies = wbs_tally::values_under("vmix/src/");
+    // switchers outside the console (the BLACKMAGIC plugin) write beside the vision mixer: on air in either is on air
+    for (path, value) in wbs_tally::values_under("tally/external/src/") {
+        let mixer_path = path.replacen("tally/external/", "vmix/", 1);
+        let here = tallies.get(&mixer_path);
+        let empty = here.is_none_or(|here| *here == json!(false) || here.as_str() == Some(""));
+        if value == json!(true) || (empty && (value.is_string() && value != json!("") || here.is_none())) {
+            tallies.insert(mixer_path, value);
+        }
+    }
+    tallies
 }
 
 /// What is on air in the mixer's tallies: (programme, preset, found). Why: `lamps_now` colours the lamps from it.
@@ -328,6 +350,15 @@ pub fn start() {
         tick(&mut sender());
         std::thread::sleep(Duration::from_millis(100));
     });
+    control::start();
+    lamps::start();
+    wbs_plugin::spawn_named("tally-tsl-control", || {
+        let mut sockets = control::Sockets::default();
+        loop {
+            control::tick(&mut sockets, &control::sender_of);
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    });
 }
 
 /// The destinations as devices. Why: GET /api/plugins and BCP-008 show each TSL output and whether it works.
@@ -430,5 +461,12 @@ mod tests {
         tick(&mut Sender::default());
         assert_eq!(wbs_tally::value("tally/lamp/3/program"), Some(json!(true)));
         assert_eq!(wbs_tally::value("tally/lamp/4/colour"), Some(json!("green")));
+        // a switcher outside the console adds to the mixer: its on-air source lights too, its "off" takes nothing away
+        wbs_tally::set("tally/external/src/3/program", "t", "t", json!(false), "tap");
+        wbs_tally::set("tally/external/src/6/program", "t", "t", json!(true), "tap");
+        wbs_tally::set("tally/external/src/6/name", "t", "t", json!("REMOTE"), "tap");
+        let state = status();
+        assert_eq!((state["lamps"][2]["colour"].as_str(), state["lamps"][5]["colour"].as_str(), state["lamps"][5]["name"].as_str()), (Some("red"), Some("red"), Some("REMOTE")));
+        wbs_tally::set("tally/external/src/6/program", "t", "t", json!(false), "tap");
     }
 }

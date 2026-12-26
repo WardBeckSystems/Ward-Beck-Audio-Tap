@@ -4329,6 +4329,7 @@ dependencies = [
  "wbs-venues",
  "wbs-watermark-app",
  "wbs-webrtc",
+ "wbs-x-blackmagic",
  "wbs-x-ccu",
  "wbs-x-companions",
  "wbs-x-conditioning",
@@ -5517,6 +5518,7 @@ dependencies = [
  "wbs-log",
  "wbs-plugin",
  "wbs-plugin-build",
+ "wbs-tsl",
 ]
 
 [[package]]
@@ -5865,6 +5867,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "wbs-tsl"
+version = "26.12.22"
+
+[[package]]
 name = "wbs-values"
 version = "26.12.22"
 dependencies = [
@@ -5928,6 +5934,19 @@ dependencies = [
  "wbs-plugin",
  "wbs-plugin-build",
  "wbs-rackio",
+]
+
+[[package]]
+name = "wbs-x-blackmagic"
+version = "26.12.22"
+dependencies = [
+ "mdns-sd",
+ "serde_json",
+ "wbs-common",
+ "wbs-log",
+ "wbs-plugin",
+ "wbs-plugin-build",
+ "wbs-tally",
 ]
 
 [[package]]
@@ -6106,7 +6125,9 @@ dependencies = [
  "wbs-log",
  "wbs-plugin",
  "wbs-plugin-build",
+ "wbs-sacn",
  "wbs-tally",
+ "wbs-tsl",
 ]
 
 [[package]]

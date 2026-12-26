@@ -76,6 +76,8 @@ pub fn params() -> Vec<Param> {
     );
     parameters.push(Param::number(MODULE, format!("{MODULE}/frc/alignment_milliseconds"), "FRAME RATE · AUDIO DELAY (MILLISECONDS)", 0.0, 1000.0, "ms", 1.0).read(API, "/frc/alignment_milliseconds"));
     parameters.push(Param::boolean(MODULE, format!("{MODULE}/frc/restart"), "FRAME RATE · RESTART NEEDED").read(API, "/frc/restart"));
+    parameters.push(Param::boolean(MODULE, format!("{MODULE}/cc_restart"), "COLOUR CORRECTOR · RESTART NEEDED").read(API, "/cc_restart"));
+    parameters.push(Param::action(MODULE, format!("{MODULE}/apply"), "APPLY · RESTART WHAT WAITS").write(API, r#"{"apply": true}"#).on_air());
     parameters.push(Param::options(MODULE, format!("{MODULE}/simd"), "COLOUR CORRECT · SIMD", SIMDS).read(API, "/links/simd").write(API, r#"{"links": {"simd": $v}}"#));
     parameters
 }

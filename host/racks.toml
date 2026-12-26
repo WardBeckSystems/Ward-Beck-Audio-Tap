@@ -198,3 +198,6 @@ mos = ["wbs-mos"]
 x-vlc = ["wbs-x-vlc"]
 # COMPANIONS: imports Companion plugins and runs them (Node). Appended, so the slots above stay as they were.
 x-companions = ["wbs-x-companions"]
+# BLACKMAGIC: ATEM switchers, Videohub routers and HyperDeck recorders over the network (XTM#299). Appended, so the slots
+# above stay as they were.
+x-blackmagic = ["wbs-x-blackmagic"]

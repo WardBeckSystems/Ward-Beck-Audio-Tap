@@ -92,7 +92,8 @@ LTC means Linear Timecode. There are six readers: `reader`, `reader2` … `reade
 ### Console 1 `/api/console1`
 
 `GET` gives the picked ports, `attached`, `selected` and the port lists. `POST {"unit": "strip" | "fader",
-"in": "<port name>", "out": "<port name>"}`. See [MIDI.md](MIDI.md).
+"in": "<port name>", "out": "<port name>"}`. `GET /api/console1/claimed` gives `{"in": [names], "out": [names]}`, the
+picked ports, which the MIDI layer leaves alone. See [MIDI.md](MIDI.md) and [CONSOLE1.md](CONSOLE1.md).
 
 ### Snapshots and cues `/api/snapshot`
 

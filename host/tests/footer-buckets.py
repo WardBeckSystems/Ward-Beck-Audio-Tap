@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 # Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-"""The footer groups of the XTM (Ward-Beck XTM console), held to the buckets of linux/tap-modules.tsv (Tap #114).
+"""The footer groups of the XTM (Ward-Beck XTM console), held to the buckets of core/linux/tap-modules.tsv (Tap #114).
 
 Function: reads the footer's groups and their views from the XTM at the commit XTM_REF pins, and compares each view's
-group with the buckets that linux/tap-modules.tsv gives it. The differences known today are in
+group with the buckets that core/linux/tap-modules.tsv gives it. The differences known today are in
 host/tests/footer-buckets-baseline.json; the check fails on a difference that is not there, and on a line there that is
 no longer a difference. So a view moved in the XTM fails the build at the next XTM_REF move.
 
 Why: a module choice by bucket (install.sh --modules) hides views; a view in another footer group than its bucket does
 not follow the choice, and a view with no row is never hidden.
 
-Reads:  <xtm>/src/app/lower-unit-switcher.ts and video-buckets.ts, linux/tap-modules.tsv, the baseline.
+Reads:  <xtm>/src/app/lower-unit-switcher.ts and video-buckets.ts, core/linux/tap-modules.tsv, the baseline.
 Writes: with --write, the baseline; else nothing.
 Status: used by CI (.github/workflows/ci.yml, "Footer groups").
 Rerun:  safe.
@@ -134,7 +134,7 @@ def main():
 
     switcher = uncommented(read(arguments.xtm, 'src/app/lower-unit-switcher.ts'))
     video = uncommented(read(arguments.xtm, 'src/app/video-buckets.ts'))
-    now = differences(footer_groups(switcher, video), table_buckets(read(arguments.root, 'linux/tap-modules.tsv')))
+    now = differences(footer_groups(switcher, video), table_buckets(read(arguments.root, 'core/linux/tap-modules.tsv')))
     path = os.path.join(arguments.root, BASELINE)
     if arguments.write:
         with open(path, 'w', encoding='utf-8') as file:
@@ -147,9 +147,9 @@ def main():
     problems += [f'{view}: the baseline has "{text}", which is no longer so' for view, text in known.items() if view not in now]
     if problems:
         sys.exit('\n'.join(f'✘ {problem}' for problem in problems) +
-                 '\nMove the rows of linux/tap-modules.tsv to the footer (keep an old bucket name accepted), then run\n'
+                 '\nMove the rows of core/linux/tap-modules.tsv to the footer (keep an old bucket name accepted), then run\n'
                  'python3 -I host/tests/footer-buckets.py --xtm FOLDER --write')
-    print(f'✔ the footer and linux/tap-modules.tsv differ only as the baseline says ({len(now)} views)')
+    print(f'✔ the footer and core/linux/tap-modules.tsv differ only as the baseline says ({len(now)} views)')
 
 
 if __name__ == '__main__':

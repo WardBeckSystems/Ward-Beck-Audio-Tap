@@ -53,8 +53,8 @@ fn main() {
     let mut calls = String::new();
     let mut plugged: Vec<String> = Vec::new();
     for dependency in dependencies {
-        let Some(folder) = path_of(&workspace_manifest, &dependency) else { continue };
-        let folder = root.join(folder);
+        // a dependency that names its own path in host/Cargo.toml is relative to host/
+        let Some(folder) = path_of(&workspace_manifest, &dependency).map(|folder| root.join(folder)).or_else(|| path_of(&host_manifest, &dependency).map(|folder| host.join(folder))) else { continue };
         let (library, mut crate_name) = library_of(&folder, &dependency);
         // A renamed dependency (`package = …`) is used by its key.
         if alias(&workspace_manifest, &dependency) {

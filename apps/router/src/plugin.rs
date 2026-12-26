@@ -82,7 +82,8 @@ pub(crate) fn hop(flow: &str) -> Option<wbs_plugin::path::Hop> {
         ("ins_ch", number) => format!("ROUTER INS CH {number}"),
         (_, number) => format!("ROUTER INS SG {number}"),
     };
-    let hop = hop.step(format!("{name}: {what}"));
+    let gain = output["gain_decibels"].as_f64().filter(|decibels| *decibels != 0.0).map(|decibels| format!(", then {decibels:+} dB")).unwrap_or_default();
+    let hop = hop.step(format!("{name}: {what}{gain}"));
     // Nothing routed: the destination waits for a source by design (idle on the signal map, XTM #25).
     Some(if inputs.is_empty() { hop.idle() } else { hop })
 }

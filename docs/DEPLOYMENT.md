@@ -207,6 +207,7 @@ that this table does not name. A variable set in the environment wins over `tap.
 | `WBS_DISCOVERY_RTSP_PORT` | `9011` | RTSP port of Discovery's wrapped streams. |
 | `WBS_DISCOVERY_LIVE` | none | `1` lets Discovery announce whatever the profile or a dry run says. |
 | `WBS_DISCOVERY_FILE` | `discovery.json` beside the log | Discovery's saved streams. |
+| `WBS_CONDITIONING_APPLY` | none | The program of the installer that APPLY of CONDITIONING runs to restart its colour corrector and frame rate converter (linux/conditioning/apply.sh). |
 | `WBS_SDP_DIR` | `sdp/` beside the log | One `.sdp` file per heard SAP session; set empty for none. |
 | `WBS_DIST_FILE` | `dist.json` beside the log | DISTRIBUTION's saved DAs. |
 | `WBS_NMOS_PORT` | `9012` | The Tap's NMOS IS-04/05 node (Discovery). |
@@ -247,7 +248,7 @@ receiver from it.
 | `WBS_EMBER_PORT` | `9000` | The Ember+ provider. |
 | `WBS_EMBER_FILE` | `ember.json` beside the log | Ember+ settings. |
 | `WBS_EMBER_LIVE` | none | `1` lets the Ember+ provider serve the network whatever the profile or a dry run says. |
-| `WBS_AES70_PORT` | `9018` | The AES70 (Audio Engineering Society standard 70, device control) device, TCP. Its port is a row of `linux/tap-ports.tsv`. |
+| `WBS_AES70_PORT` | `9018` | The AES70 (Audio Engineering Society standard 70, device control) device, TCP. Its port is a row of `core/linux/tap-ports.tsv`. |
 | `WBS_AES70_LIVE` | none | `1` lets the AES70 device serve the network whatever the profile or a dry run says. |
 | `WBS_LAFF_DIR` | `Music/Laff Box` in the home folder | The LAFF BOX's folder of sounds. |
 | `WBS_AUDIENCE_DIR` | `Music/Audience` in the home folder | The AUDIENCE rack's folder, one folder for each audience. |

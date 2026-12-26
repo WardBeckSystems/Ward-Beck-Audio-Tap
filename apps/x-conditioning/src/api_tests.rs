@@ -103,3 +103,23 @@ fn old_files_load_over_the_defaults() {
     assert_eq!(settings.frame_rate_converter.rate, "25");
     assert_eq!(settings.links.cc, "http://127.0.0.1:8140");
 }
+
+/// APPLY runs the installer's program with the function and the corrector's start settings; a program that fails is
+/// reported by its last line.
+#[cfg(unix)]
+#[test]
+fn apply_runs_the_installers_program() {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = std::env::temp_dir().join(format!("wbs-conditioning-apply-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let program = folder.join("apply.sh");
+    let log = folder.join("log");
+    std::fs::write(&program, format!("#!/bin/sh\necho \"$1 $CC_SIMD $CC_READ_OFFSET_GRAINS\" >> {}\n[ \"$1\" = color-corrector ] || {{ echo 'no such service' >&2; exit 1; }}\n", log.display())).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let corrector = crate::apply::Job { function: "color-corrector", environment: vec![("CC_READ_OFFSET_GRAINS", "5".into()), ("CC_SIMD", "avx2".into())] };
+    assert_eq!(crate::apply::run(&program, &corrector), Ok(()));
+    let converter = crate::apply::Job { function: "frame-rate-converter", environment: Vec::new() };
+    assert_eq!(crate::apply::run(&program, &converter), Err("APPLY frame-rate-converter: no such service".to_string()));
+    assert!(std::fs::read_to_string(&log).unwrap().starts_with("color-corrector avx2 5\n"));
+    let _ = std::fs::remove_dir_all(folder);
+}
