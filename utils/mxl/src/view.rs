@@ -30,6 +30,12 @@ pub fn peak_fall(frame_count: usize, sample_rate: u32) -> f64 {
     10f64.powf(-PEAK_FALL_DECIBELS / 20.0 * seconds / PEAK_FALL_SECONDS)
 }
 
+/// The bins as the answers give them, to 5 places. (Rounding keeps the order, so the minimum of rounded values is the
+/// rounded minimum.)
+fn round_bins(values: &[f64]) -> Vec<f64> {
+    values.iter().map(|&value| wbs_values::round_to_places(value, 5)).collect()
+}
+
 /// The 720 minimum and maximum waveform bins of channels 1 and 2. Why: the eye (the polar visualizer) draws them.
 pub(crate) struct Bins {
     pub first_channel_minimum: Vec<f64>,
@@ -75,6 +81,9 @@ impl FlowViews {
 
     /// Keeps the waveform bins of channels 1 and 2 for one block at ring position `head`.
     ///
+    /// It allocates nothing: the writers call it on the audio thread, so the bins are kept as they are and the
+    /// readers round them (WardBeckSystems/WBSps.ca-Site-building-tools#64).
+    ///
     /// The writer resets a bin when the write head enters it for the first time. Thus each bin always holds the
     /// newest (about 13.9 milliseconds) ring data at that ring position.
     pub(crate) fn keep_block(&self, ring_length: usize, head: usize, first_channel: &[f64], second_channel: &[f64]) {
@@ -96,14 +105,10 @@ impl FlowViews {
                 bins.second_channel_maximum[bin_index] = 0.0;
                 bins.last_bin = bin_index as i64;
             }
-            bins.first_channel_minimum[bin_index] =
-                wbs_values::round_to_places(f64::min(bins.first_channel_minimum[bin_index], sequence_minimum(first_samples)), 5);
-            bins.first_channel_maximum[bin_index] =
-                wbs_values::round_to_places(f64::max(bins.first_channel_maximum[bin_index], sequence_maximum(first_samples)), 5);
-            bins.second_channel_minimum[bin_index] =
-                wbs_values::round_to_places(f64::min(bins.second_channel_minimum[bin_index], sequence_minimum(second_samples)), 5);
-            bins.second_channel_maximum[bin_index] =
-                wbs_values::round_to_places(f64::max(bins.second_channel_maximum[bin_index], sequence_maximum(second_samples)), 5);
+            bins.first_channel_minimum[bin_index] = f64::min(bins.first_channel_minimum[bin_index], sequence_minimum(first_samples));
+            bins.first_channel_maximum[bin_index] = f64::max(bins.first_channel_maximum[bin_index], sequence_maximum(first_samples));
+            bins.second_channel_minimum[bin_index] = f64::min(bins.second_channel_minimum[bin_index], sequence_minimum(second_samples));
+            bins.second_channel_maximum[bin_index] = f64::max(bins.second_channel_maximum[bin_index], sequence_maximum(second_samples));
             frame_index += run;
         }
     }
@@ -170,6 +175,7 @@ impl MxlFlow {
         let ntp_seconds = util::now_f64();
         let header = self.header();
         let bins = self.views.bins.lock().unwrap();
+        let rounded = |values: &[f64]| json_number_list(&round_bins(values));
         json!({
             "flow_id": self.flow_id,
             "sample_rate": self.sample_rate,
@@ -183,10 +189,10 @@ impl MxlFlow {
             "second_of_10": json_number(wbs_values::round_to_places(ntp_seconds % 10.0, 4)),
             "head_sec": json_number(wbs_values::round_to_places(header.write_head as f64 / self.sample_rate as f64, 4)),
             "bins": BIN_COUNT,
-            "ch0_min": json_number_list(&bins.first_channel_minimum),
-            "ch0_max": json_number_list(&bins.first_channel_maximum),
-            "ch1_min": json_number_list(&bins.second_channel_minimum),
-            "ch1_max": json_number_list(&bins.second_channel_maximum),
+            "ch0_min": rounded(&bins.first_channel_minimum),
+            "ch0_max": rounded(&bins.first_channel_maximum),
+            "ch1_min": rounded(&bins.second_channel_minimum),
+            "ch1_max": rounded(&bins.second_channel_maximum),
         })
     }
 
@@ -273,8 +279,8 @@ impl MxlFlow {
         for (channel, (minimums, maximums)) in pairs.iter().enumerate().take(self.channel_count) {
             let (lows, highs) = down(minimums, maximums);
             channels.push(json!({
-                "min": json_number_list(&lows),
-                "max": json_number_list(&highs),
+                "min": json_number_list(&round_bins(&lows)),
+                "max": json_number_list(&round_bins(&highs)),
                 "peak_db": json_number(to_decibels(peak[channel])),
                 "rms_db": json_number(to_decibels(rms[channel])),
             }));

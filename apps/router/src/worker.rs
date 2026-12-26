@@ -8,12 +8,12 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, TryLockError};
 use std::time::{Duration, Instant};
 use wbs_mxl::{engine, MxlFlow};
 use wbs_rackio::pace::{loud64, Pace, MIXER_REST};
 use wbs_rackio::dropouts::Counts;
-use wbs_rackio::{lock, peaks_f64, Reader, MAX_BLOCK, MAX_CHANNELS, RING_S};
+use wbs_rackio::{peaks_f64, Reader, MAX_BLOCK, MAX_CHANNELS, RING_S};
 
 use crate::{is_return, label_of, mix_into, output_flow_id, router, Output, Router, DESTINATIONS, SAMPLE_RATE, REVISION, TICK_MILLISECONDS};
 
@@ -117,6 +117,15 @@ impl Open {
     }
 }
 
+/// Gives the route table when nothing holds it now. Why: the audio thread waits for no lock (WardBeckSystems/WBSps.ca-Site-building-tools#64).
+fn free(table: &Mutex<Router>) -> Option<std::sync::MutexGuard<'_, Router>> {
+    match table.try_lock() {
+        Ok(locked) => Some(locked),
+        Err(TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
+        Err(TryLockError::WouldBlock) => None,
+    }
+}
+
 /// Gives the MXL (Media eXchange Layer) flow of destination `destination` with `channel_count` channels. It opens or opens again the flow when the width changes.
 /// The label is made only for a new flow. Why: an output is as wide as its widest input; a pass must not allocate.
 fn ensure_output(destination: usize, channel_count: usize, label: impl FnOnce() -> String, current: &mut Option<Arc<MxlFlow>>) -> Arc<MxlFlow> {
@@ -178,6 +187,12 @@ impl Worker {
         self.flows[destination - 1].flow.clone()
     }
 
+    /// Takes `reader` as the open input `flow_id`. Why: a test has no finder of other writers' flows.
+    #[cfg(test)]
+    pub(crate) fn hold_input(&mut self, flow_id: &str, reader: Reader, now: Instant) {
+        self.readers.insert(flow_id.to_string(), Open::new(reader, now));
+    }
+
     /// Does one pass: it opens the routed inputs, sums them into each destination and writes the levels into the
     /// route table. `now_revision` is the revision of the table, `now_absolute` the sample index of the media clock and
     /// `now` the same instant for the waits. Gives true when sound went through.
@@ -187,10 +202,14 @@ impl Worker {
     pub(crate) fn pass(&mut self, now_revision: u64, now_absolute: u64, now: Instant) -> bool {
         let Worker { table, revision, outputs, readers, missing, flows, gone, dropouts } = self;
         let mut heard = false;
+        // The pass never waits for the table: while a request holds it, the old routes go on for this pass.
         if now_revision != *revision {
-            *revision = now_revision;
-            *outputs = lock(table).outputs.clone();
-            readers.retain(|flow_id, _| outputs.iter().any(|output| output.inputs.contains(flow_id)));
+            if let Some(locked) = free(table) {
+                *revision = now_revision;
+                *outputs = locked.outputs.clone();
+                drop(locked);
+                readers.retain(|flow_id, _| outputs.iter().any(|output| output.inputs.contains(flow_id)));
+            }
         }
         // An input that its writer made again is opened again in this same pass.
         readers.retain(|flow_id, open| !open.made_again(flow_id, now));
@@ -286,8 +305,8 @@ impl Worker {
             wbs_mxl::write_planar_at(&out, flowing.next, &flowing.mixed);
             flowing.next = end;
         }
-        {
-            let mut locked = lock(table);
+        // The meters wait one pass while a request holds the table.
+        if let Some(mut locked) = free(table) {
             for (index, output) in locked.outputs.iter_mut().enumerate() {
                 let flowing = &flows[index];
                 output.channels = flowing.flow.as_ref().map_or(0, |flow| flow.channel_count);

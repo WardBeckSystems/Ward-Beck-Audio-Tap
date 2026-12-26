@@ -42,7 +42,8 @@ pub fn lock<Guarded>(mutex: &Mutex<Guarded>) -> std::sync::MutexGuard<'_, Guarde
 /// Why: a module input can be any flow in the MXL pool. The module reads both kinds with the same calls.
 pub enum Reader {
     Own(Arc<MxlFlow>),
-    Ext(wbs_mxl::ExtFlow),
+    /// Held open, so that the reads of an audio loop open no file (WardBeckSystems/WBSps.ca-Site-building-tools#64).
+    Ext(Box<wbs_mxl::HeldRing>),
 }
 
 // `len` is the length of the ring. The ring is never empty, so there is no `is_empty`.
@@ -51,7 +52,7 @@ impl Reader {
     /// Opens flow `id`: an engine flow first, else an external flow. Why: the module input names a flow by its id.
     pub fn open(id: &str) -> Option<Reader> {
         let mxl_engine = engine();
-        mxl_engine.flow(id).map(Reader::Own).or_else(|| mxl_engine.external_flow(id).map(Reader::Ext))
+        mxl_engine.flow(id).map(Reader::Own).or_else(|| mxl_engine.external_flow(id).map(|flow| Reader::Ext(Box::new(wbs_mxl::HeldRing::new(flow)))))
     }
     /// Gives the flow's label. Why: the faces show it.
     pub fn label(&self) -> String {
@@ -85,24 +86,24 @@ impl Reader {
     pub fn read(&self, start: usize, count: usize) -> Vec<Vec<f32>> {
         // When the Tap sleeps (wbs_common::demand), the module waits here. It waits before it takes its own locks to write.
         wbs_common::demand::park();
-        match self { Reader::Own(flow) => flow.read_planar(start, count), Reader::Ext(flow) => flow.read_planar(start, count) }
+        match self {
+            Reader::Own(flow) => flow.read_planar(start, count),
+            Reader::Ext(flow) => {
+                let mut out = Vec::new();
+                flow.read_planar_into(start, count, &mut out);
+                out
+            }
+        }
     }
-    /// Reads like `read`, into `out` (one buffer for each channel, kept by the caller). An engine flow reads with no
-    /// allocation once the buffers have the capacity; an external flow still reads through its own buffers.
+    /// Reads like `read`, into `out` (one buffer for each channel, kept by the caller). It reads with no allocation
+    /// once the buffers have the capacity (an external flow too, while its ring is held).
     ///
     /// Why: the audio loops read every pass (docs/ELASTIC-DSP.md R4, Tap #17).
     pub fn read_into(&self, start: usize, count: usize, out: &mut Vec<Vec<f32>>) {
         wbs_common::demand::park();
         match self {
             Reader::Own(flow) => flow.read_planar_into(start, count, out),
-            Reader::Ext(flow) => {
-                let planar = flow.read_planar(start, count);
-                out.resize_with(planar.len(), Vec::new);
-                for (output_channel, channel) in out.iter_mut().zip(planar) {
-                    output_channel.clear();
-                    output_channel.extend_from_slice(&channel);
-                }
-            }
+            Reader::Ext(flow) => flow.read_planar_into(start, count, out),
         }
     }
 }

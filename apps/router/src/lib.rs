@@ -72,6 +72,8 @@ mod stall_tests;
 mod loop_tests;
 #[cfg(test)]
 mod pass_tests;
+#[cfg(test)]
+mod allocation_tests;
 
 use store::{restore, save};
 use worker::worker;

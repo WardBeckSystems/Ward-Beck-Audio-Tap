@@ -25,7 +25,7 @@ pub struct RingMap {
 }
 
 /// Gives a file's id (device and inode on Unix, the length elsewhere). Why: a ring made again is a new file.
-fn file_id(metadata: &fs::Metadata) -> u64 {
+pub(crate) fn file_id(metadata: &fs::Metadata) -> u64 {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -35,6 +35,11 @@ fn file_id(metadata: &fs::Metadata) -> u64 {
     {
         metadata.len()
     }
+}
+
+/// Tells if the file at `path` still has the id `id`. It does not allocate (a ring's path is short).
+pub(crate) fn same_file_as(path: &Path, id: u64) -> bool {
+    fs::metadata(path).is_ok_and(|metadata| file_id(&metadata) == id)
 }
 
 /// The bytes of a ring of `channel_count` channels of `buffer_length` frames of 4 bytes, or None past what a memory
@@ -82,8 +87,36 @@ impl RingMap {
     ///
     /// Why: a writer that makes its ring again (a new size, after a sweep) writes new files: the reader maps them again.
     pub fn current(&self, folder: &Path) -> bool {
-        let id = |file_name: &str| fs::metadata(folder.join(file_name)).ok().map(|metadata| file_id(&metadata));
-        id("ring.header") == Some(self.ids.0) && id("ring.data") == Some(self.ids.1)
+        self.current_at(&folder.join("ring.header"), &folder.join("ring.data"))
+    }
+
+    /// `current` with the two paths made already. Why: `HeldRing` asks on the audio thread, where nothing allocates.
+    pub(crate) fn current_at(&self, header_path: &Path, data_path: &Path) -> bool {
+        same_file_as(header_path, self.ids.0) && same_file_as(data_path, self.ids.1)
+    }
+
+    /// The mapped header, for its shape.
+    pub(crate) fn header(&self) -> RingHeader {
+        unpack_header(&self.header)
+    }
+
+    /// Fills `out` with the frames of channel `channel` from ring position `start`, past the end of the ring to its
+    /// start. A channel that the ring does not have gives silence. It does not allocate.
+    pub(crate) fn read_samples(&self, channel: usize, start: usize, out: &mut [f32]) {
+        out.fill(0.0);
+        if channel >= self.channel_count {
+            return;
+        }
+        let (mut position, mut done) = (start % self.buffer_length, 0);
+        while done < out.len() {
+            let take = (out.len() - done).min(self.buffer_length - position);
+            let at = (channel * self.buffer_length + position) * 4;
+            for (sample, bytes) in out[done..done + take].iter_mut().zip(self.data[at..at + take * 4].chunks_exact(4)) {
+                *sample = f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+            }
+            done += take;
+            position = 0;
+        }
     }
 
     /// Gives the writer's head now (the ring position of the next frame it writes).
