@@ -156,6 +156,10 @@ libc.workspace = true
 # the sender of a SIGTERM/SIGINT (its pid), logged before the stop (Tap #40); C helper, so Unix only
 signal-hook = { workspace = true, features = ["extended-siginfo"] }
 
+# the stand-in IS-05 (NMOS (Networked Media Open Specifications) connection management) node of tests/changeover_follow.rs
+[dev-dependencies]
+tiny_http.workspace = true
+
 [features]
 # Vendor names for PTP clocks (see apps/aoip).
 # The default is the whole Tap: every plugin crate (`plugins`). A member build (XTM#184, tools/member-build.sh in the

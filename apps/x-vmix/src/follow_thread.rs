@@ -158,7 +158,9 @@ pub fn drive(reading: &Reading, now: f64) -> Vec<Action> {
     let ready = |source: usize| camera_ready(source, &ptz);
     let (actions, preview) = {
         let mut state = crate::lock();
-        let program = state.mixer.program_source;
+        // the AUDIO FOLLOW cuts the programme, M/E 1, whichever M/E the panel is on
+        let programme = state.mixer.bank(0);
+        let program = programme.program_source;
         for (running, level) in state.follow.running.iter_mut().zip(reading.levels) {
             running.level_decibels = level;
         }
@@ -166,7 +168,7 @@ pub fn drive(reading: &Reading, now: f64) -> Vec<Action> {
         if !changed.is_empty() {
             publish(&state.follow);
         }
-        (actions, state.mixer.preview_source)
+        (actions, programme.preview_source)
     };
     let mut preview = preview;
     for action in &actions {
@@ -174,15 +176,15 @@ pub fn drive(reading: &Reading, now: f64) -> Vec<Action> {
         let result = match action {
             Action::Preview(source) => {
                 preview = *source;
-                crate::post(&body(json!({"pvw": source})))
+                crate::post(&body(json!({"pvw": source, "me": 1})))
             }
             Action::Take(source, take) => {
                 let mut result = Ok(Value::Null);
                 if preview != *source {
-                    result = crate::post(&body(json!({"pvw": source})));
+                    result = crate::post(&body(json!({"pvw": source, "me": 1})));
                 }
                 let key = if *take == Take::Cut { "cut" } else { "auto" };
-                result.and_then(|_| crate::post(&body(json!({ key: true }))))
+                result.and_then(|_| crate::post(&body(json!({ key: true, "me": 1 }))))
             }
             Action::RecallPreset { source, preset } => match ptz_camera_of(*source, &ptz) {
                 Some(camera) => match wbs_plugin::route_post(&format!("/api/ptz/{camera}/preset"), &json!({"recall": preset}).to_string()) {

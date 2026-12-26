@@ -473,6 +473,10 @@ impl services::MxlSdk for MxlSdk {
         let grains = answer[1].as_array().map(|grains| grains.iter().map(|grain| from_hexadecimal(grain.as_str().unwrap_or(""))).collect()).unwrap_or_default();
         Ok((answer[0].as_u64().unwrap_or(after), grains))
     }
+    fn picture_probe(&self, flow_id: &str) -> Result<services::PictureProbe, String> {
+        let answer = result(remote_call("mxl_sdk", "picture_probe", json!([flow_id])), "no MXL SDK in this TAP")?;
+        Ok(services::PictureProbe { head: answer[0].as_u64().unwrap_or(0), luma_percent: answer[1].as_f64(), fingerprint: answer[2].as_u64().unwrap_or(0) })
+    }
 }
 
 /// Fills each service slot that no plugin of this rack filled with its stand-in (a slot already filled keeps its
@@ -628,6 +632,9 @@ pub fn dispatch(body: &[u8]) -> Value {
         ("mxl_sdk", "data_read") => result_value(services::mxl_sdk()
             .data_read(&argument_text(arguments, 0), arguments[1].as_u64().unwrap_or(0))
             .map(|(head, grains)| json!([head, grains.iter().map(|grain| hexadecimal_text(grain)).collect::<Vec<_>>()]))),
+        ("mxl_sdk", "picture_probe") => result_value(services::mxl_sdk()
+            .picture_probe(&argument_text(arguments, 0))
+            .map(|probe| json!([probe.head, probe.luma_percent, probe.fingerprint]))),
         ("tally", tally_method) => super::tally::dispatch(tally_method, arguments),
         _ => Value::Null,
     };

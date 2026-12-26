@@ -197,6 +197,9 @@ impl Worker {
             let mut severity = [0; 2];
             for (index, (input, seen)) in self.inputs.iter().zip(&mut state.seen).enumerate() {
                 seen.faults = input.monitor.faults(&configuration.rules);
+                for (fault, picture) in seen.faults.iter_mut().zip(state.pictures[index].faults) {
+                    *fault |= picture;
+                }
                 seen.severity = if input.flow.is_empty() { NO_SOURCE } else { configuration.rules.severity(&seen.faults) };
                 if input.flow.is_empty() {
                     seen.faults = Default::default();

@@ -13,9 +13,11 @@
 //!   automatic rule does not take it straight back.
 //! - Return: automatic (after the return hold), manual, or none (engine.rs `ReturnMode`).
 //! - Transition: cut (a 5 milliseconds ramp), fade out then in, or cross-fade.
+//! - Video and ancillary data of both sources are probed too (picture.rs): VIDEO LOST, BLACK, VIDEO FROZEN and
+//!   ANCILLARY LOST are conditions in the same priority list, after the audio ones.
 //! - It runs with no page open, and every state is an IS-07 tally under `changeover/`.
 //!
-//! Files: engine.rs (conditions, selection, gains; no I/O), worker.rs (the audio thread), follow.rs (the router),
+//! Files: engine.rs (conditions, selection, gains; no I/O), picture.rs (the video and ancillary data probes), worker.rs (the audio thread), follow.rs (the router),
 //! plugin.rs (the host and the parameters), this file (the settings, the state and the API).
 //!
 //! API (Application Programming Interface):
@@ -28,6 +30,7 @@
 
 pub mod engine;
 pub mod follow;
+pub mod picture;
 mod plugin;
 pub mod worker;
 
@@ -100,6 +103,8 @@ pub struct State {
     pub configuration: Configuration,
     pub selector: Selector,
     pub seen: [Seen; 2],
+    /// what the picture probes last judged, by source (picture.rs)
+    pub pictures: [picture::Judged; 2],
     /// counts each change of the settings of the sources: the worker opens the flows again
     pub revision: u64,
     /// counts each take and each change of a destination: the router follows
@@ -124,12 +129,26 @@ fn load() -> State {
     let mut state = State::default();
     let saved: Value = std::fs::read_to_string(save_path()).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or(Value::Null);
     for request in saved["requests"].as_array().into_iter().flatten().filter_map(Value::as_object) {
-        let _ = apply(&mut state, request);
+        let _ = apply(&mut state, &complete_priority(request.clone()));
     }
     state.selector.active = saved["active"].as_str().and_then(Side::from_word).unwrap_or_default();
     state.selector.automatic = saved["mode"] == "automatic";
     state.take_serial = 0;
     state
+}
+
+/// Puts the conditions that a saved priority list does not name after it. Why: a file written before a condition was
+/// added keeps the operator's order.
+fn complete_priority(mut request: Map<String, Value>) -> Map<String, Value> {
+    if let Some(words) = request.get_mut("priority").and_then(Value::as_array_mut) {
+        for condition in Condition::ALL {
+            let word = json!(condition.word());
+            if !words.contains(&word) {
+                words.push(word);
+            }
+        }
+    }
+    request
 }
 
 /// The settings as the POST requests that set them. Why: the file is read back by the same checks as the API.
@@ -213,10 +232,10 @@ fn apply(state: &mut State, request: &Map<String, Value>) -> Result<(), String> 
             "video_destination" => configuration.video_destination = text(value, key)?.trim().to_string(),
             "ancillary_destination" => configuration.ancillary_destination = text(value, key)?.trim().to_string(),
             "priority" => {
-                let words = value.as_array().ok_or("priority is a list of the six conditions")?;
+                let words = value.as_array().ok_or("priority is a list of every condition")?;
                 let list: Vec<Condition> = words.iter().filter_map(|word| word.as_str().and_then(Condition::from_word)).collect();
                 if words.len() != CONDITIONS || Condition::ALL.iter().any(|condition| !list.contains(condition)) {
-                    return Err("priority names each of the six conditions once".into());
+                    return Err("priority names each condition once".into());
                 }
                 configuration.rules.priority.copy_from_slice(&list);
             }
@@ -313,6 +332,12 @@ fn flows() -> std::sync::Arc<Vec<Value>> {
     list
 }
 
+/// Gives every error of the state as one line ("" none): the audio flows, then the picture probes.
+fn errors_of(state: &State) -> String {
+    let errors = [&state.error, &state.pictures[0].error, &state.pictures[1].error];
+    errors.into_iter().filter(|error| !error.is_empty()).cloned().collect::<Vec<_>>().join("; ")
+}
+
 /// Gives GET /api/changeover. Why: the face draws from it; the parameters read their values in it.
 pub fn status() -> Value {
     let flows = flows();
@@ -326,6 +351,7 @@ pub fn status() -> Value {
             let value = json!({
                 "audio": flows.audio, "video": flows.video, "ancillary": flows.ancillary,
                 "label": seen.label, "channels": seen.channels,
+                "luma": state.pictures[side as usize].luma_percent,
                 "dbfs": seen.peak.iter().map(|&peak| decibels(peak)).collect::<Vec<_>>(),
                 "faults": faults, "severity": seen.severity, "assigned": !flows.audio.is_empty(),
                 "healthy": seen.severity == 0 && seen.severity != NO_SOURCE && !flows.audio.is_empty(),
@@ -352,7 +378,8 @@ pub fn status() -> Value {
         "return": configuration.return_mode.word(), "return_hold_s": configuration.return_hold_seconds, "return_ready": state.selector.return_ready,
         "transition": configuration.transition.word(), "transition_s": configuration.transition_seconds,
         "video_destination": configuration.video_destination, "ancillary_destination": configuration.ancillary_destination,
-        "output": OUTPUT_FLOW, "follow_error": state.follow_error, "error": state.error, "flows": *flows,
+        "output": OUTPUT_FLOW, "follow_error": state.follow_error,
+        "error": errors_of(&state), "flows": *flows,
     })
 }
 
@@ -413,7 +440,12 @@ mod tests {
         assert!(!state.selector.automatic && state.selector.active == Side::Secondary && state.take_serial == 1);
         apply(&mut state, &object(json!({"source": "primary", "audio": "mxl:one", "video": "two"}))).unwrap();
         apply(&mut state, &object(json!({"condition": "low_level", "on": true, "hold_s": 4, "threshold": -30}))).unwrap();
-        apply(&mut state, &object(json!({"return": "automatic", "priority": ["phase", "lost", "silence", "frozen", "low_level", "clipping"]}))).unwrap();
+        let older = json!({"priority": ["phase", "lost", "silence", "frozen", "low_level", "clipping"]});
+        assert!(apply(&mut state, &object(older.clone())).is_err(), "the API takes only a full list");
+        apply(&mut state, &complete_priority(object(older))).unwrap();
+        assert_eq!(state.configuration.rules.priority[0], Condition::Phase);
+        assert_eq!(state.configuration.rules.priority[6..], Condition::ALL[6..]);
+        apply(&mut state, &object(json!({"return": "automatic"}))).unwrap();
         let mut again = State::default();
         for request in requests(&state.configuration) {
             apply(&mut again, &object(request)).unwrap();
