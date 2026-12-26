@@ -591,6 +591,7 @@ their files in the comment of their `lib.rs`). Each application in `apps/` and e
 - [docs/GPU.md](docs/GPU.md): GPU compute for the Tap's DSP (experimental)
 - [docs/PROCESSES.md](docs/PROCESSES.md): One process for each job
 - [docs/SITE-SIGNING.md](docs/SITE-SIGNING.md): Signing of site.zip
+- [docs/TALLY-LAMPS.md](docs/TALLY-LAMPS.md): Tally lamps: the sACN channel map and the MQTT topics
 - [docs/deploy/linux-native.md](docs/deploy/linux-native.md): WARD BECK TAP on Linux, native (no Docker)
 - [docs/deploy/windows-deploy.md](docs/deploy/windows-deploy.md): WARD BECK TAP on Windows: deployment and packaging
 - [docs/deploy/windows-native.md](docs/deploy/windows-native.md): WARD BECK TAP on Windows 10/11 (native)

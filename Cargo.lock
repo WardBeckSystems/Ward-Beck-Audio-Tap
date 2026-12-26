@@ -5371,6 +5371,7 @@ dependencies = [
  "wbs-plugin",
  "wbs-plugin-build",
  "wbs-rackio",
+ "wbs-tally",
 ]
 
 [[package]]
