@@ -114,6 +114,7 @@ Why a file beside `Cargo.toml`: a module goes in or out in one place, and the ho
 | captions | the M5040C closed captioner of the ANC rack (speech to text, low priority) |
 | programme | ANALYZERS ▸ LOUDNESS: the M437 PROGRAMME loudness of ATSC A/85 (`/api/programme`): the flow the XTM meters, dialogue-gated by its own Whisper, only while a page asks |
 | c303, cc-turret-1 … 8, cc-panel-1 … 8, cc-line-1 … 8 | INTERCOM: the C303 Captioning Modules. `c303` has `/api/c303`; each other one is one C303 with its own Whisper, started when its talker first talks |
+| transport-in, transport-out | MOIP: an MPEG transport stream in, its audio to MXL flows (M448); console flows out as a transport stream (M449) |
 | statebase (master) | STATEBASE + the parameter registry, its change log (REWINDLE), `/api/plugins` |
 | logic, streamdeck, touchpanel, midi, rpc, osc | CONTROL: LOGIC, STREAM DECK, TOUCH PANEL BUILDER, MIDI, RPC, OSC |
 | is04, is05, is07 (tally), is12, bcp008, st2138, snmp, ember | One for each NMOS spec and each protocol; `is07` holds the tally store |

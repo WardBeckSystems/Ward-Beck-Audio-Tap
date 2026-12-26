@@ -205,6 +205,6 @@ x-companions = ["wbs-x-companions"]
 x-blackmagic = ["wbs-x-blackmagic"]
 # MOIP TRANSPORT STREAM: an MPEG transport stream in, its audio to MXL flows (XTM#268). Appended, so the slots above
 # stay as they were.
-transport-stream = ["wbs-transport-stream-receiver"]
+transport-in = ["wbs-transport-stream-receiver"]
 # MOIP TRANSPORT STREAM OUTPUT: console flows out as an MPEG transport stream (XTM#275).
-transport-stream-output = ["wbs-transport-stream-sender"]
+transport-out = ["wbs-transport-stream-sender"]
