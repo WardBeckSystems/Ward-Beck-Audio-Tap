@@ -236,6 +236,7 @@ receiver from it.
 | `WBS_IS07_PORT` | `9013` | The IS-07 node. |
 | `WBS_IS07_MQTT` | heard on Bonjour | The MQTT broker for IS-07 (`host:port`). |
 | `WBS_IS07_LIVE` | none | `1` lets the IS-07 node announce whatever the profile or a dry run says. |
+| `WBS_IS07_PUBLISH` | `all` | `asked`: the IS-07 node lists only the groups and paths switched on (`POST /api/is07 {"publish": [...], "unpublish": [...]}`, saved in `is07-published.json` beside `tap.json`); before the first change `TALLY`, `SIG`, `NDI` and `VISION MIXER`. |
 | `WBS_IS12_PORT` | `9014` | The IS-12 node. |
 | `WBS_IS12_FILE` | `is12.json` beside the log | IS-12 settings. |
 | `WBS_IS12_LIVE` | none | `1` lets the IS-12 node announce whatever the profile or a dry run says. |
