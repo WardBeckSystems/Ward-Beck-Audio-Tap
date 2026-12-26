@@ -63,10 +63,10 @@ Three settings decide what a Tap does beyond the audio of its own computer. Each
 
   | Profile | Receives | Transmits | Announces | Binds | Firewall (Linux) |
   |---|---|---|---|---|---|
-  | `listen` | yes | no | no | `WBS_BIND` | UDP in only |
+  | `listen` | yes | no | no | `WBS_BIND` | <!-- ports:listen -->UDP 319, 320, 5353, 9875 and RTP multicast 5004-65535<!-- /ports:listen --> |
   | `local` | no (joins no multicast group) | no | no | `127.0.0.1` (forced) | nothing |
-  | `full` | yes | yes | yes | `WBS_BIND` | UDP + TCP 9010/9011 (RTSP) |
-  | `lab` (Linux) | yes | yes | yes | `WBS_BIND` | full + the Docker lab's ports |
+  | `full` | yes | yes | yes | `WBS_BIND` | <!-- ports:full -->Listen + TCP 9000, 9010, 9011, 9012, 9013, 9014, 9015, 9016, 9017, 9018, 10540-10543; UDP 9017; UDP 161 with SNMP<!-- /ports:full --> |
+  | `lab` (Linux) | yes | yes | yes | `WBS_BIND` | <!-- ports:lab -->Full + TCP 3000, 5000, 8010, 8011, 9600-9602, 9699<!-- /ports:lab --> |
 
   The installer asks on each new install (no default); an upgrade keeps the file. `GET /api/profile` gives the
   profile, its gates and where it came from; `POST /api/profile {"profile": "listen"}` (from this computer only)
@@ -247,7 +247,7 @@ receiver from it.
 | `WBS_EMBER_PORT` | `9000` | The Ember+ provider. |
 | `WBS_EMBER_FILE` | `ember.json` beside the log | Ember+ settings. |
 | `WBS_EMBER_LIVE` | none | `1` lets the Ember+ provider serve the network whatever the profile or a dry run says. |
-| `WBS_AES70_PORT` | `9018` | The AES70 (Audio Engineering Society standard 70, device control) device, TCP. The Tap does not start it yet (Ward-Beck-Audio-Tap#108). |
+| `WBS_AES70_PORT` | `9018` | The AES70 (Audio Engineering Society standard 70, device control) device, TCP. Its port is a row of `linux/tap-ports.tsv`. |
 | `WBS_AES70_LIVE` | none | `1` lets the AES70 device serve the network whatever the profile or a dry run says. |
 | `WBS_LAFF_DIR` | `Music/Laff Box` in the home folder | The LAFF BOX's folder of sounds. |
 | `WBS_AUDIENCE_DIR` | `Music/Audience` in the home folder | The AUDIENCE rack's folder, one folder for each audience. |
@@ -318,6 +318,7 @@ receiver from it.
 | `WBS_SPECTROLITH_SPECTRA` | `16` | Flows with a spectrum (the first N); all flows get the meters. |
 | `WBS_SPECTROLITH_CPU` | off | `1`: the CPU path even with a GPU. |
 | `WBS_LOGIC_FILE` | `logic.json` beside the log | LOGIC programs. |
+| `WBS_BUCKET_MIDI_LIVE` | none | `1` starts the MIDI ports of the buckets (also the MIDI 2.0 port) even in a Tap that announces nothing (another profile, a dry run). |
 | `WBS_MIDI_FILE` | `midi.json` beside the log | MIDI settings. |
 | `WBS_CARTS_DIR` | `~/Music/Carts` | The cart files. |
 | `WBS_LOOPS_DIR` | `~/Music/Loops` | The LOOP PLAYER library: the loop files, each with its stems. |

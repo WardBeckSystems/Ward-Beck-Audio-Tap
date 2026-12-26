@@ -9,10 +9,20 @@
 # tier: the least profile that opens the row. local < listen < full < lab; a profile opens its rows and the ones below.
 #       listen rows follow the receive gate, full rows the announce gate, lab rows the Docker extras; local opens nothing.
 #       snmp: full and lab, when SNMP is installed (tap.json "snmp": true).
+#       never: a port the Tap may open that no profile opens in the firewall: written here so that the list is whole.
 # owner: tap = a socket of the Tap itself; docker = a container of the lab.
-# Ports are the defaults; a WBS_*_PORT moves a socket, not the firewall rule.
+# Ports are the defaults; a WBS_*_PORT moves a socket, not the firewall rule. "any": a port the user chooses.
+# host/tests/port-defaults.py fails the build when a default in the code differs from a row here.
+# A new column (who may call, Ward-Beck-Audio-Tap#115) goes before "what", which stays last with its spaces.
 #
 # tier   proto  port        owner   service         what
+never    tcp    8467        tap     tap-http        The XTM and the Tap API
+never    tcp    7881-7888   tap     panel-line      One page each intercom line panel (M7880)
+never    tcp    7891-7898   tap     panel-turret    One page each announcer turret (M7886)
+never    udp    any         tap     ptz-freed       PTZ FreeD read-back, on the address you give
+never    udp    any         tap     ptz-tsl         PTZ tally in (TSL), on the address you give
+never    udp    5060        tap     sip             SIP announcements (multicast)
+never    udp    5200-5218   tap     codec-rtp       CODEC LINK receive; open it yourself for unicast behind a firewall
 listen   udp    319         tap     ptp-event       PTP event (the PTP sniffer)
 listen   udp    320         tap     ptp-general     PTP general
 listen   udp    5353        tap     mdns            mDNS (Bonjour, RAVENNA, NMOS)
@@ -31,6 +41,7 @@ full     tcp    9017        tap     osc             OSC over TCP, OSCQuery
 full     tcp    9018        tap     aes70           AES70 (OCP.1) device
 full     tcp    10540-10543 tap     mos             MOS (Media Object Server): lower, upper, query, 4.0 WebSocket
 snmp     udp    161         tap     snmp            SNMP agent, only when it is on (1161 when 161 is refused)
+never    udp    1161        tap     snmp            SNMP agent when 161 is refused; open it yourself
 lab      tcp    8010        docker  -               NMOS registry (toolkit)
 lab      tcp    8011        docker  -               NMOS registry (toolkit)
 lab      tcp    5000        docker  -               AMWA testing

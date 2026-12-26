@@ -25,6 +25,8 @@ pub enum Tier {
     Snmp,
     /// the Docker extras: lab
     Lab,
+    /// listed, and opened in the firewall by no profile
+    Never,
 }
 
 /// One row of the table. Why: the firewall and the binds read the rows.
@@ -49,7 +51,12 @@ pub fn rows() -> &'static [PortRow] {
     ROWS.get_or_init(|| parse(PORTS_TSV).unwrap_or_else(|reason| panic!("linux/tap-ports.tsv: {reason}")))
 }
 
-/// Reads the rows of the TSV (tab-separated values): blank lines and # comments pass; each row has 6 fields (the last may have spaces).
+/// The words before the description of a row (tier, protocol, port, owner, service). A further column (who may call,
+/// Ward-Beck-Audio-Tap#115) is one more here. Why: the description is the rest of the line.
+const WORD_COLUMNS: usize = 5;
+
+/// Reads the rows of the TSV (tab-separated values): blank lines and # comments pass; each row has WORD_COLUMNS words and
+/// then its description, which may have spaces.
 /// Why: rows() and the test of a bad row.
 pub fn parse(text: &'static str) -> Result<Vec<PortRow>, String> {
     let mut parsed = Vec::new();
@@ -59,7 +66,7 @@ pub fn parse(text: &'static str) -> Result<Vec<PortRow>, String> {
             continue;
         }
         let at = |what: &str| format!("line {}: {what}", line_index + 1);
-        let mut fields = [""; 5];
+        let mut fields = [""; WORD_COLUMNS];
         for slot in fields.iter_mut() {
             *slot = field(&mut rest).ok_or_else(|| at("fewer than 6 fields"))?;
         }
@@ -69,7 +76,8 @@ pub fn parse(text: &'static str) -> Result<Vec<PortRow>, String> {
             "full" => Tier::Full,
             "snmp" => Tier::Snmp,
             "lab" => Tier::Lab,
-            other => return Err(at(&format!("tier {other:?} is none of listen full snmp lab"))),
+            "never" => Tier::Never,
+            other => return Err(at(&format!("tier {other:?} is none of listen full snmp lab never"))),
         };
         if !matches!(protocol, "udp" | "tcp" | "rtp") {
             return Err(at(&format!("proto {protocol:?} is none of udp tcp rtp")));
@@ -88,7 +96,7 @@ pub fn parse(text: &'static str) -> Result<Vec<PortRow>, String> {
     Ok(parsed)
 }
 
-/// Takes the next word off `rest`. Why: parse reads five words, then the description with its spaces.
+/// Takes the next word off `rest`. Why: parse reads the words, then the description with its spaces.
 fn field(rest: &mut &'static str) -> Option<&'static str> {
     let trimmed = rest.trim_start();
     let end = trimmed.find(char::is_whitespace).unwrap_or(trimmed.len());
@@ -105,6 +113,7 @@ pub fn tier_open(tier: Tier, gates: &Gates, snmp: bool) -> bool {
             Tier::Full => gates.announce,
             Tier::Snmp => gates.announce && snmp,
             Tier::Lab => gates.docker_extras,
+            Tier::Never => false,
         }
 }
 
@@ -147,26 +156,22 @@ mod tests {
     use crate::profile::table;
     use std::collections::BTreeSet;
 
-    /// The control ports of the Tap and the service each module asks for (the issue's list, and SNMP).
-    const CONTROL: [(&str, &str, &str); 11] = [
-        ("ember", "tcp", "9000"),
-        ("rtsp-aes67", "tcp", "9010"),
-        ("rtsp-discovery", "tcp", "9011"),
-        ("nmos-node", "tcp", "9012"),
-        ("nmos-is07", "tcp", "9013"),
-        ("nmos-is12", "tcp", "9014"),
-        ("st2138", "tcp", "9015"),
-        ("rpc", "tcp", "9016"),
-        ("osc", "udp", "9017"),
-        ("aes70", "tcp", "9018"),
-        ("snmp", "udp", "161"),
-    ];
+    /// Gives the control ports of the Tap (service, protocol, port): its rows of the full and snmp tiers. Why: the tests
+    /// below hold for every one, MOS (Media Object Server) too, and a new row is in them without a second list.
+    fn control() -> Vec<(&'static str, &'static str, &'static str)> {
+        rows().iter().filter(|row| row.tap && matches!(row.tier, Tier::Full | Tier::Snmp)).map(|row| (row.service, row.protocol, row.port)).collect()
+    }
 
     #[test]
     fn the_table_reads() {
         assert!(rows().len() >= 20);
-        for (service, protocol, port) in CONTROL {
-            assert!(rows().iter().any(|row| row.tap && row.service == service && row.protocol == protocol && row.port == port), "{service} {protocol} {port}");
+        let services: BTreeSet<&str> = control().iter().map(|(service, _, _)| *service).collect();
+        for service in ["ember", "rtsp-aes67", "rtsp-discovery", "nmos-node", "nmos-is07", "nmos-is12", "st2138", "rpc", "osc", "aes70", "mos", "snmp"] {
+            assert!(services.contains(service), "{service} has no full or snmp row");
+        }
+        assert_eq!(parse("never udp any tap x what\n").unwrap()[0].tier, Tier::Never);
+        for profile in Profile::ALL {
+            assert!(opened(profile, true).iter().all(|row| row.tier != Tier::Never), "{profile:?} opens a never row");
         }
         assert!(parse("full tcp 1 tap x\n").is_err(), "no description");
         assert!(parse("loud tcp 1 tap x what\n").is_err(), "bad tier");
@@ -190,7 +195,7 @@ mod tests {
             let open: BTreeSet<&str> = opened(profile, true).iter().filter(|row| row.tap).map(|row| row.service).collect();
             let lan: BTreeSet<&str> = rows().iter().filter(|row| row.tap && lan_rule(row.service, &profile_gates, profile_gates.announce)).map(|row| row.service).collect();
             assert_eq!(lan, open, "{profile:?}");
-            for (service, _, _) in CONTROL {
+            for (service, _, _) in control() {
                 let want = matches!(profile, Profile::Full | Profile::Lab);
                 assert_eq!(lan_rule(service, &profile_gates, profile_gates.announce), want, "{profile:?} {service}");
             }
@@ -226,7 +231,7 @@ mod tests {
     fn the_default_profile_keeps_the_control_ports_on_this_machine() {
         let (profile, _) = crate::profile::resolve(None, None, None);
         let default_gates = table(profile);
-        for (service, _, _) in CONTROL {
+        for (service, _, _) in control() {
             assert!(!lan_rule(service, &default_gates, default_gates.announce), "{service}");
         }
         assert!(opened(profile, true).iter().all(|row| row.protocol != "tcp"), "the firewall opens no TCP port");
@@ -240,7 +245,7 @@ mod tests {
         for profile in Profile::ALL {
             crate::profile::set_unsaved(profile);
             let lan = matches!(profile, Profile::Full | Profile::Lab) && !dry;
-            for (service, _, _) in CONTROL {
+            for (service, _, _) in control() {
                 let want = if lan { Ipv4Addr::UNSPECIFIED } else { Ipv4Addr::LOCALHOST };
                 assert_eq!(bind_ip(service, None), want, "{profile:?} {service}");
             }

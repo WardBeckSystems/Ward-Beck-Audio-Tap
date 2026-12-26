@@ -98,7 +98,7 @@ Why a file beside `Cargo.toml`: a module goes in or out in one place, and the ho
 | Process (`ward-beck-…`) | What it does |
 |---|---|
 | supervisor | The port (8467), the guard, the site, the forward, the restarts, `/api/processes` |
-| engine | MXL engine + MXL SDK reader + receivers + inserts + GStreamer pipes (IPMX / MXL / ST 2110) + AES67 transmitters (shared, see below); also each plugin that no line of racks.toml names (now WEB RTC) |
+| engine | MXL engine + MXL SDK reader + receivers + inserts + GStreamer pipes (IPMX / MXL / ST 2110) + AES67 transmitters (shared, see below); also each plugin that no line of racks.toml names (now WEB RTC and CODEC LINK) |
 | patchbay, router, hardware, headphones | The patchbay and meters, the ROUTER, the sound cards, the headphone monitor |
 | aoip, ntp, nmos, cbc, pipeline, discovery, listen, setup | SAP/PTP listener, NTP, the NMOS registry client, the CBC test set client, the pipeline inspector, DISCOVERY, LISTEN, the setup / profile |
 | watermark, bpm | NIELSEN watermark, BPM (they read flows from the rings) |
@@ -118,9 +118,20 @@ Why a file beside `Cargo.toml`: a module goes in or out in one place, and the ho
 | logic, streamdeck, touchpanel, midi, rpc, osc | CONTROL: LOGIC, STREAM DECK, TOUCH PANEL BUILDER, MIDI, RPC, OSC |
 | is04, is05, is07 (tally), is12, bcp008, st2138, snmp, ember | One for each NMOS spec and each protocol; `is07` holds the tally store |
 | computer, diagnostics, explorer, siteupdate | CM444 COMPUTER, diagnostics + `/api/log`, the MXL explorer, the site update |
+| presence | ANALYZERS ▸ PRESENCE: the M458S dead-air detectors |
+| matrix, changeover, cinema | The M826 matrix mixer, the M445 A/V changeover, the M419 cinema processor |
+| loops | TONES ▸ CARTS: the PL800 multi-track loop players |
+| clocks | The M752C clocks and the M752R readers that send LTC and ANC |
+| mos | CONTROL ▸ MOS: the Media Object Server protocol, both ways |
+| aes70 | CONTROL ▸ AES70 (Open Control Architecture): every parameter an object on TCP :9018 |
+| daw | The check-ins of the Ward-Beck plug-ins of the digital audio workstations on this computer |
+| meter-sacn, lighting | Lighting over sACN: the meters' lamps, and the LIGHTING bucket of video |
+| ptz, ccu, vmix, vrouter, mv, vmeasure | MXL VIDEO, control only: cameras, paint, the vision mixer, the video router, the multiviewer, video measurement |
+| x-replay, gateways, conditioning, tsig, gfx, xtally, x-encode | MXL VIDEO, control only: replay, gateways, conditioning, test signals, graphics, tally, encode |
+| x-vlc, x-companions | The VLC media player remote; the runner of imported Companion plugins |
 | spectrolith | The spectrolith (an install option): `/api/spectrolith`; when installed, its worker `ward-beck-spectrolith` (the meters and spectra of every flow on the GPU, [GPU.md](GPU.md) §5.6) is this process's child |
 
-With the 25 of the C303s (2026-12-16) the plan has 108 processes beside the supervisor (one more with the spectrolith's worker); the 24 C303s and the 24 intercom endpoints run only when wanted. The plan order gives each its PID slot (§3).
+Beside the supervisor, the plan has <!-- processes:count -->132 processes, 48 of them only while something is routed to them<!-- /processes:count --> (one more with the spectrolith's worker): the intercom endpoints and their C303s. The plan order gives each its PID slot (§3).
 
 **What still shares a process, and why:** only `engine`. Its six plugins hand audio to each other by pointer, many
 times each second: the receivers run each insert in place on their audio (`Inserts::process`), a GStreamer pipe is a
