@@ -200,6 +200,8 @@ What is not chosen is not started: no process, no thread, no poll.
 | every module, two readings | 81 | 28.6 and 29.1 | 12.0 and 12.2 | 1.85 GB |
 | `--modules router` | 6 | 1.7 | 0.2 | 0.07 GB |
 
+**After the support modules joined the core** (2026-12-26, the same test Tap under a load of 10 to 90, sums of the processes without the supervisor): `--modules router` is 9 processes and the supervisor, 4.4 % of one core awake, 1.2 % asleep, 105 MB resident. Not yet read on an installed Tap.
+
 ---
 
 ## 3. The Tap page's own bucket
