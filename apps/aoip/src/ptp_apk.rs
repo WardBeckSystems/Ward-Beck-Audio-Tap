@@ -4,6 +4,7 @@
 //! Why a separate file: the sniffer is one PTP source job (the default). lib.rs starts `run_ptp_apk`; the tests
 //! call `apk_rows`, `ptp_offset`, `ptp_events` and `apk_fix` with fixed data.
 
+use crate::ptp_capture::run_captures;
 use crate::ptp_rows::parse_ptp_discovery;
 use crate::registry::registry;
 use crate::{PTP_MAXIMUM_CLOCKS, PTP_SOURCE_BURST, PTP_SOURCE_PER_SECOND};
@@ -273,7 +274,7 @@ fn apk_error(problems: &[String], has_fix: bool) -> Option<String> {
 /// tries again after 10 s.
 pub(crate) fn run_ptp_apk(stop: Arc<AtomicBool>) {
     use apkaudio_ptp::flow::FlowTracker;
-    use apkaudio_ptp::monitor::{self, Observation, Transports};
+    use apkaudio_ptp::monitor::{Observation, Transports};
     use apkaudio_ptp::version_1;
     use apkaudio_ptp::report::{snapshot_json, Counters};
 
@@ -310,7 +311,7 @@ pub(crate) fn run_ptp_apk(stop: Arc<AtomicBool>) {
         let mut counts = Counters::default();
         let mut last = Instant::now();
         let started = Instant::now();
-        monitor::run_paced(
+        run_captures(
             &transports,
             &mut tracker,
             |observation| {
@@ -362,26 +363,30 @@ pub(crate) fn run_ptp_apk(stop: Arc<AtomicBool>) {
                 .unwrap_or(Value::Null);
                 let blocked = snapshot["counts"]["udp_blocked"].as_bool().unwrap_or(false);
                 let rows = parse_ptp_discovery(&apk_rows(&snapshot, &vendor)).unwrap_or_default();
-                let mut registry_guard = registry();
-                let at = now_f64();
-                for mut event in ptp_events(&registry_guard.mqtt_rows, &rows).into_iter().chain(ports.lost(last)) {
-                    // Each change goes into the Tap's log, where the console reads it (LOGGING); the XTM (Ward-Beck XTM console) has no
-                    // EVENTS module any more (user, 2026-12-13: retire the EVENTS module, its messages to the log).
-                    let text = event["text"].as_str().unwrap_or("");
-                    match event["kind"].as_str() {
-                        Some("gone" | "contested" | "port-lost") => wbs_log::warn("ptp", text),
-                        _ => wbs_log::info("ptp", text),
+                {
+                    let mut registry_guard = registry();
+                    let at = now_f64();
+                    for mut event in ptp_events(&registry_guard.mqtt_rows, &rows).into_iter().chain(ports.lost(last)) {
+                        // Each change goes into the Tap's log, where the console reads it (LOGGING); the XTM (Ward-Beck XTM console) has no
+                        // EVENTS module any more (user, 2026-12-13: retire the EVENTS module, its messages to the log).
+                        let text = event["text"].as_str().unwrap_or("");
+                        match event["kind"].as_str() {
+                            Some("gone" | "contested" | "port-lost") => wbs_log::warn("ptp", text),
+                            _ => wbs_log::info("ptp", text),
+                        }
+                        event["t"] = json!(at);
+                        registry_guard.mqtt.events.push_back(event);
                     }
-                    event["t"] = json!(at);
-                    registry_guard.mqtt.events.push_back(event);
+                    while registry_guard.mqtt.events.len() > PTP_EVENTS_MAXIMUM {
+                        registry_guard.mqtt.events.pop_front();
+                    }
+                    registry_guard.mqtt_rows = rows;
+                    registry_guard.mqtt.messages = counts.total;
+                    registry_guard.mqtt.updated = Some(now_f64());
+                    registry_guard.mqtt.fix = apk_fix(&transports.problems, blocked, &executable);
                 }
-                while registry_guard.mqtt.events.len() > PTP_EVENTS_MAXIMUM {
-                    registry_guard.mqtt.events.pop_front();
-                }
-                registry_guard.mqtt_rows = rows;
-                registry_guard.mqtt.messages = counts.total;
-                registry_guard.mqtt.updated = Some(now_f64());
-                registry_guard.mqtt.fix = apk_fix(&transports.problems, blocked, &executable);
+                // The registry lock is free again. This remembers a lock with no page open (node_clock.rs).
+                crate::clock_status();
             },
             off,
         );

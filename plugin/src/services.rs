@@ -269,6 +269,11 @@ pub trait Aoip: Send + Sync {
     /// Starts the listeners if they do not run (a receiver needs SAP).
     fn ensure_started(&self) {}
     /// Gives the PTP leader (grandmaster identity, domain), if the listener hears one.
+    /// The clock status of this node: {state: not_used | locked | unlocked | lost, locked, grandmaster, domain,
+    /// offset_nanoseconds, message, changed}. Null when the listener is not in the build.
+    fn clock_status(&self) -> Value {
+        Value::Null
+    }
     fn ptp_leader(&self) -> Option<(String, i64)> {
         None
     }

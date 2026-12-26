@@ -48,7 +48,9 @@ pub(crate) use wbs_sdp::inflate;
 mod listen;
 pub mod plugin;
 mod ptp;
+mod node_clock;
 mod ptp_apk;
+mod ptp_capture;
 mod ptp_mqtt;
 mod ptp_rows;
 mod registry;
@@ -56,6 +58,7 @@ mod sap;
 mod sip;
 pub use plugin::plug;
 pub use ptp::parse_ptp;
+pub use node_clock::{report as clock_report, status as clock_status, LOCK_LIMIT_NANOSECONDS};
 pub use ptp_apk::{apk_fix, apk_rows, ptp_events, ptp_offset};
 pub use ptp_rows::parse_ptp_discovery;
 pub use registry::Registry;
@@ -274,13 +277,23 @@ pub fn ptp_leader() -> Option<(String, i64)> {
 
 /// Finds the PTP leader now, on the interface of this host's IPv4 address. Why: `ptp_leader` caches it.
 fn ptp_leader_now() -> Option<(String, i64)> {
+    pick_ptp_leader(&snapshot()["ptp"]["grandmasters"], host_interface().as_deref())
+}
+
+/// Gives the name of the network interface that has this host's IPv4 address. Why: the streams leave from it, so its
+/// PTP grandmaster is the one of this node. Listing the interfaces is slow on Windows, so the name is kept for 10 s.
+pub(crate) fn host_interface() -> Option<String> {
+    static LAST: Mutex<Option<(Instant, Option<String>)>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some((at, name)) = last.as_ref() {
+        if at.elapsed() < Duration::from_secs(10) {
+            return name.clone();
+        }
+    }
     let host = wbs_net::host_v4();
-    let interface_address = apkaudio_ptp::net::list_interfaces()
-        .unwrap_or_default()
-        .into_iter()
-        .find(|(_, _, _, ip)| *ip == host)
-        .map(|(name, ..)| name);
-    pick_ptp_leader(&snapshot()["ptp"]["grandmasters"], interface_address.as_deref())
+    let name = apkaudio_ptp::net::list_interfaces().unwrap_or_default().into_iter().find(|(_, _, _, ip)| *ip == host).map(|(name, ..)| name);
+    *last = Some((Instant::now(), name.clone()));
+    name
 }
 
 /// Gives all that the listeners heard on the multicast groups, as JSON (JavaScript Object Notation). It is thread-safe.

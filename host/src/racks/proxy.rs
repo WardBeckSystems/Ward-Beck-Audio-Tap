@@ -143,6 +143,10 @@ impl services::Discovery for Discovery {
 /// The AoIP (Audio over Internet Protocol) listener of the engine rack. Why: the diagnostics and ANC read the streams and the PTP leader.
 struct Aoip;
 impl services::Aoip for Aoip {
+    fn clock_status(&self) -> Value {
+        static CACHE: Cached = Cached::new(Duration::from_secs(1));
+        CACHE.get(|| remote_call("aoip", "clock_status", json!([])))
+    }
     fn snapshot(&self) -> Value {
         object_or_empty(remote_call("aoip", "snapshot", json!([])))
     }
@@ -525,6 +529,7 @@ pub fn dispatch(body: &[u8]) -> Value {
         }
         ("discovery", "owned") => services::discovery().owned(&argument_text(arguments, 0)),
         ("aoip", "snapshot") => services::aoip().snapshot(),
+        ("aoip", "clock_status") => services::aoip().clock_status(),
         ("aoip", "ensure_started") => {
             services::aoip().ensure_started();
             Value::Null

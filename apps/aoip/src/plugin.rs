@@ -23,7 +23,8 @@ impl Plugin for Aoip {
         crate::set_dante_ip_provider(Box::new(|| services::nmos().dante_addresses()));
         crate::start(shutdown_flag());
     }
-    /// Serves GET /api/aoip (the NMOS AoIP report with the multicast snapshot) and GET /api/aoip/multicast.
+    /// Serves GET /api/aoip (the NMOS AoIP report with the multicast snapshot), GET /api/aoip/multicast and
+    /// GET /api/aoip/clock (each node with its offset and lock state).
     ///
     /// Why: the Discovery and Timing views read what the network says.
     fn get(&self, path: &str, _query: &str) -> Option<RouteResult> {
@@ -43,6 +44,7 @@ impl Plugin for Aoip {
                 Ok(json_reply(&payload))
             })()),
             "/api/aoip/multicast" => Some(Ok(json_reply(&crate::snapshot()))),
+            "/api/aoip/clock" => Some(Ok(json_reply(&crate::clock_report()))),
             _ => None,
         }
     }
@@ -57,6 +59,10 @@ impl services::Aoip for Aoip {
     /// Starts the listeners (a second call does nothing). Why: a user of the service can need them first.
     fn ensure_started(&self) {
         crate::start(shutdown_flag());
+    }
+    /// Gives the clock status of this node. Why: the IS-04 node and the BCP-008 monitors publish it.
+    fn clock_status(&self) -> Value {
+        crate::clock_status()
     }
     /// Gives the PTP leader. Why: the SDP of each AES67 transmitter names it.
     fn ptp_leader(&self) -> Option<(String, i64)> {

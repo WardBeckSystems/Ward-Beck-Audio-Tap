@@ -130,17 +130,44 @@ fn started() -> f64 {
     *STARTED.get_or_init(wbs_common::now_f64)
 }
 
+/// Gives the IS-04 clock of the node from its clock status: internal until a PTP (Precision Time Protocol)
+/// grandmaster is heard, then a PTP clock with the grandmaster and the lock.
+///
+/// Why: a controller and the other nodes read the reference and the lock of this node here (XTM.WBSps.ca#280).
+/// `traceable` is false: the Tap does not read that flag from the grandmaster.
+fn clock_resource(status: &Value) -> Value {
+    match status["grandmaster"].as_str() {
+        Some(grandmaster) => json!({"name": "clk0", "ref_type": "ptp", "traceable": false, "version": "IEEE1588-2008", "gmid": grandmaster, "locked": status["locked"] == true}),
+        None => json!({"name": "clk0", "ref_type": "internal"}),
+    }
+}
+
+/// Gives the node's tags: the clock state and the offset from the grandmaster, to 10 microseconds.
+///
+/// Why: IS-04 has no field for the offset, and the other Taps list it.
+fn clock_tags(status: &Value) -> Value {
+    let mut tags = serde_json::Map::new();
+    if let Some(state) = status["state"].as_str().filter(|_| status["grandmaster"].is_string()) {
+        tags.insert("urn:x-wbs:tag:clock-state".into(), json!([state]));
+        if let Some(offset) = status["offset_nanoseconds"].as_i64() {
+            tags.insert("urn:x-wbs:tag:clock-offset-nanoseconds".into(), json!([(offset / 10_000 * 10_000).to_string()]));
+        }
+    }
+    Value::Object(tags)
+}
+
 /// Gives the node resource. Its version is the newest change of a stream on NMOS.
 ///
 /// Why: GET /x-nmos/node/v1.3/self and the registration give it.
 fn node(on: &[Wrapped]) -> Value {
-    let version_time = on.iter().map(|wrapped| wrapped.nmos_at).fold(started(), f64::max);
+    let clock = wbs_plugin::services::aoip().clock_status();
+    let version_time = on.iter().map(|wrapped| wrapped.nmos_at).fold(started(), f64::max).max(clock["changed"].as_f64().unwrap_or(0.0));
     json!({
         "id": node_id(), "version": version(version_time), "label": format!("Ward-Beck Tap {}", crate::host_name()),
-        "description": "Ward-Beck Audio Tap: its console's flows and routes, and the streams wrapped by Discovery", "tags": {},
+        "description": "Ward-Beck Audio Tap: its console's flows and routes, and the streams wrapped by Discovery", "tags": clock_tags(&clock),
         "href": format!("{}/", base()), "hostname": crate::host_name(),
         "api": {"versions": ["v1.3"], "endpoints": [{"host": host().to_string(), "port": port(), "protocol": "http", "authorization": false}]},
-        "caps": {}, "services": [], "clocks": [{"name": "clk0", "ref_type": "internal"}],
+        "caps": {}, "services": [], "clocks": [clock_resource(&clock)],
         "interfaces": interface_and_mac_cached().map(|(name, mac)| vec![json!({"chassis_id": null, "port_id": mac.unwrap_or_else(|| "00-00-00-00-00-00".into()), "name": name})]).unwrap_or_default(),
     })
 }
@@ -490,6 +517,16 @@ mod tests {
         for origin in [None, Some("https://xtm.wbsps.ca")] {
             assert!(!write_with_origin(origin).1.contains("may not write"), "{origin:?}");
         }
+    }
+
+    #[test]
+    fn the_node_tells_its_clock() {
+        assert_eq!(clock_resource(&Value::Null), json!({"name": "clk0", "ref_type": "internal"}));
+        assert_eq!(clock_tags(&Value::Null), json!({}));
+        let status = json!({"state": "lost", "locked": false, "grandmaster": "08-00-11-ff-fe-21-e1-b0", "offset_nanoseconds": 123_456});
+        let clock = clock_resource(&status);
+        assert_eq!((clock["ref_type"].as_str(), clock["gmid"].as_str(), clock["locked"].as_bool()), (Some("ptp"), Some("08-00-11-ff-fe-21-e1-b0"), Some(false)));
+        assert_eq!(clock_tags(&status), json!({"urn:x-wbs:tag:clock-state": ["lost"], "urn:x-wbs:tag:clock-offset-nanoseconds": ["120000"]}));
     }
 
     #[test]

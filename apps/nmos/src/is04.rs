@@ -62,6 +62,11 @@ fn is_own_node(node: &Value, ports: &[u16]) -> bool {
     node["port"].as_u64().is_some_and(|port| ports.iter().any(|own_port| u64::from(*own_port) == port)) && is_this_host(node["ip"].as_str().unwrap_or(""))
 }
 
+/// Tells if an IS-04 node resource has a clock that is referenced to PTP. Why: see discover_nmos_nodes.
+fn follows_ptp(node: &Value) -> bool {
+    node["clocks"].as_array().is_some_and(|clocks| clocks.iter().any(|clock| clock["ref_type"] == "ptp"))
+}
+
 /// Finds the NMOS IS-04 nodes that announce by mDNS, and the known nodes. It reads the Node API of each node and
 /// replaces the NMOS registry. The Tap's own nodes are not in it.
 ///
@@ -134,6 +139,11 @@ pub fn discover_nmos_nodes() {
         record.insert("flows".into(), Value::Array(std::mem::take(&mut lists[1])));
         record.insert("senders".into(), Value::Array(std::mem::take(&mut lists[2])));
         record.insert("last_seen".into(), json!(now_f64()));
+        // Several nodes can share one address (a Tap has one for Discovery, one for IS-07 and one for IS-12). Keep the
+        // one that tells its PTP (Precision Time Protocol) reference.
+        if discovered.get(&ip).is_some_and(|kept| follows_ptp(&kept["node"])) && !follows_ptp(&record["node"]) {
+            continue;
+        }
         discovered.insert(ip, Value::Object(record));
     }
 

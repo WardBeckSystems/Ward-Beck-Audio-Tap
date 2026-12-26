@@ -58,3 +58,12 @@ target/release/ward-beck-audio-tap --no-browser
 
 Last test by hand: 2026-12-12, the debug build with the command above. `--check` passed. Steps 1 … 7 gave the
 expected answers (200, the plugin list, 403, the echoed origin, 403, meter lines, profile `local`).
+
+## Node clocks and loss of lock (XTM.WBSps.ca#280)
+
+`cargo test -p wbs-aoip node_clock` covers the lock rules and the node list. With a grandmaster on the network:
+
+1. `curl http://127.0.0.1:8467/api/aoip/clock` lists this node and each NMOS node, with offset and lock state.
+2. Make sure that this node is `locked` and that GET /x-nmos/node/v1.3/self gives a `ptp` clock with `"locked": true`.
+3. Disconnect the grandmaster. In 15 s or less, make sure that the state is `lost` and that the BCP-008 CLOCK monitor
+   is red.
