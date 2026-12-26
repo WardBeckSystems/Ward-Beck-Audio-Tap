@@ -431,7 +431,7 @@ The daemon provides a CORS-enabled HTTP server on port `8467`:
 | `/` | `GET` | Local telemetry dashboard & gateway to live visualizer (`ward-beck.ca`) |
 | `/api/status` | `GET` | JSON status, telemetry, meter dBFS/VU levels, and routes. It is megabytes with a big network (every NMOS source): `?fields=source_count,selected_source` makes and sends only those keys |
 
-| `/api/aes67` | `GET`, `POST` | The AES67 transmitters. `?fields=flow_id,running&flow=a,b` (on a POST: `"fields"`, `"flow"` in the body) gives only those keys (`flow_id` always) and transmitters; the whole answer is about 300 kB, 70 % of it SDPs. `"flow": ""` gives no transmitter |
+| `/api/aes67` | `GET`, `POST` | The AES67 transmitters. `running` is the switch; `idle` is true while a transmitter that is on sends no packets because its source gave no audio for 2 seconds (its SAP announcement stays, and it sends again when audio comes). `?fields=flow_id,running&flow=a,b` (on a POST: `"fields"`, `"flow"` in the body) gives only those keys (`flow_id` always) and transmitters; the whole answer is about 300 kB, 70 % of it SDPs. `"flow": ""` gives no transmitter |
 | `/api/set_source` | `POST` | Switch active patch input source (`{"source": "name"}`) |
 | `/api/toggle` | `POST` | Toggle route legs (`{"route": "meter_tap \| insert_stage \| speaker_split \| test_point_split"}`) |
 | `/api/restart` | `POST` | Re-initializes virtual buses from clean state |

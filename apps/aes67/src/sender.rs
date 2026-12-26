@@ -66,6 +66,8 @@ fn repeat_first_frame(queue: &mut VecDeque<f32>, channels: usize) {
 /// The shared counters and settings of one transmitter. Why: the sender writes them, and the API (Application Programming Interface) reads them.
 pub(crate) struct Counters {
     pub(crate) running: Arc<AtomicBool>,
+    /// The transmitter is on and sends no packets, because its source gave no audio for IDLE_AFTER (`reads_idle`).
+    pub(crate) idle: Arc<AtomicBool>,
     pub(crate) packets: Arc<AtomicU64>,
     pub(crate) underruns: Arc<AtomicU64>,
     pub(crate) trims: Arc<AtomicU64>,
@@ -89,6 +91,15 @@ pub(crate) fn starved(queue_empty: bool, since_audio: Duration) -> bool {
     queue_empty && since_audio >= IDLE_AFTER
 }
 
+/// Tells if the status reads idle: the transmitter does not send, and its source gave no audio for IDLE_AFTER.
+///
+/// Why: a transmitter that is on but sends no packets must say so, or its "running" reads as a fault on the receivers
+/// (Ward-Beck-Audio-Tap#123). It covers a source that stopped and a source that never wrote. The pre-roll of a source
+/// that writes is not idle.
+pub(crate) fn reads_idle(sending: bool, since_audio: Duration) -> bool {
+    !sending && since_audio >= IDLE_AFTER
+}
+
 /// Gives the look of a transmitter that is not sending: IDLE_LOOK with nothing in the queue (no source, or a source
 /// that writes nothing), FILL_LOOK while the pre-roll fills. Why: see IDLE_LOOK.
 pub(crate) fn look(queue_empty: bool) -> Duration {
@@ -107,7 +118,7 @@ fn set_error(error: &Mutex<Option<String>>, message: Option<String>) {
 pub(crate) fn sender(specification: Specification, group: Ipv4Addr, counters: Counters) {
     // Real-time first: a 1 millisecond loop must not wait behind the load (Ward-Beck-Audio-Tap#34).
     let _ = wbs_common::rt::promote(wbs_common::rt::PRIO);
-    let Counters { running, packets, underruns, trims, rate, error, quality, impairments } = counters;
+    let Counters { running, idle, packets, underruns, trims, rate, error, quality, impairments } = counters;
     let (flow_id, source, sample_rate, frames_per_packet) = (specification.flow.clone(), specification.source, specification.sample_rate.max(1), specification.frames.max(1));
     let mut wire = match specification.engine {
         Engine::Native if dry_run() => Wire::Native(None),
@@ -220,6 +231,7 @@ pub(crate) fn sender(specification: Specification, group: Ipv4Addr, counters: Co
             println!("[AES67] TX {}: no audio from {} for {} s: idle until it comes", specification.id, flow_id, IDLE_AFTER.as_secs());
         }
         if !primed {
+            idle.store(reads_idle(primed, last_audio.elapsed()), Ordering::Relaxed);
             if queue.len() / channel_count < preroll {
                 // No source, or a source that writes nothing (unrouted, stalled): 20 milliseconds between looks, not 1 millisecond. The 4
                 // idle senders took about 15 % of one core (Ward-Beck-Audio-Tap#38). A source that writes fills the
@@ -228,6 +240,7 @@ pub(crate) fn sender(specification: Specification, group: Ipv4Addr, counters: Co
                 continue;
             }
             primed = true;
+            idle.store(false, Ordering::Relaxed);
             start = Instant::now();
             packet_index = 0;
             timestamp = media_now(); // The stamp of the first send, after the pre-roll.
@@ -350,8 +363,7 @@ pub(crate) fn sender(specification: Specification, group: Ipv4Addr, counters: Co
 mod tests {
     use super::*;
 
-    /// A sending transmitter idles only when its source gave nothing for IDLE_AFTER and it sent every frame it had;
-    /// a transmitter that does not send looks each 20 milliseconds with an empty queue, each 1 millisecond while its pre-roll fills.
+    /// Why: the frame slip of a slow writer must keep the channels in their places.
     #[test]
     fn a_frame_slip_repeats_the_whole_first_frame() {
         let mut queue: VecDeque<f32> = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0].into();
@@ -359,7 +371,9 @@ mod tests {
         assert_eq!(queue, [1.0, 2.0, 3.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
     }
 
-    /// Why: Ward-Beck-Audio-Tap#38.
+    /// Why: Ward-Beck-Audio-Tap#38. A sending transmitter idles only when its source gave nothing for IDLE_AFTER and it
+    /// sent every frame it had; a transmitter that does not send looks each 20 milliseconds with an empty queue, each
+    /// 1 millisecond while its pre-roll fills.
     #[test]
     fn a_transmitter_with_no_audio_idles() {
         assert!(!starved(true, Duration::from_millis(500)), "a short gap keeps sending (an underrun, not an idle)");
@@ -368,5 +382,101 @@ mod tests {
         assert_eq!(look(true), IDLE_LOOK);
         assert_eq!(look(false), FILL_LOOK);
         assert!(IDLE_LOOK.as_millis() * 48 < crate::PREROLL_FRAMES as u128, "one idle look is shorter than the pre-roll");
+    }
+
+    /// The flow that only the fake engine has.
+    const STALL_FLOW: &str = "test-flow-that-stalls";
+    /// The fake source writes audio while this is true; while it is false, its writer is stalled.
+    static SOURCE_WRITES: AtomicBool = AtomicBool::new(true);
+
+    /// An engine with one flow, written at 48 kilohertz from the first read on. Why: the sender needs a source that the
+    /// test can stall. It answers no other flow, so that the other tests of the crate see the inert engine.
+    struct StallingEngine {
+        read_at: Mutex<Instant>,
+    }
+
+    impl services::Mxl for StallingEngine {
+        fn flow_pcm(&self, flow_id: &str, since: i64, maximum_frames: usize) -> Option<wbs_common::PcmChunk> {
+            if flow_id != STALL_FLOW {
+                return None;
+            }
+            let mut read_at = self.read_at.lock().unwrap();
+            let frames = if SOURCE_WRITES.load(Ordering::Acquire) {
+                let frames = ((read_at.elapsed().as_secs_f64() * 48000.0) as usize).min(maximum_frames);
+                if frames > 0 {
+                    *read_at = Instant::now();
+                }
+                frames
+            } else {
+                *read_at = Instant::now();
+                0
+            };
+            Some(wbs_common::PcmChunk { payload: vec![0; frames * 4], cursor: since.max(0) + frames as i64, channels: 1, sample_rate: 48000, frames })
+        }
+    }
+
+    /// Waits until `done` is true, at most `limit`. Why: the sender runs on its own thread.
+    fn wait_for(limit: Duration, done: impl Fn() -> bool) -> bool {
+        let start = Instant::now();
+        while !done() {
+            if start.elapsed() > limit {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        true
+    }
+
+    /// With its source stalled, a transmitter that is on reads idle within three seconds and sends no packets; with
+    /// audio again it sends and reads not idle. It runs the real sender thread as a GStreamer twin with no GStreamer
+    /// service, so that nothing goes on the network. Why: Ward-Beck-Audio-Tap#123.
+    #[test]
+    fn a_stalled_source_reads_idle_within_three_seconds() {
+        assert!(!reads_idle(true, Duration::from_secs(10)), "a transmitter that sends is not idle");
+        assert!(!reads_idle(false, Duration::from_millis(500)), "a pre-roll that fills is not idle");
+        assert!(reads_idle(false, IDLE_AFTER));
+        services::provide_mxl(Box::new(StallingEngine { read_at: Mutex::new(Instant::now()) }));
+        let specification = Specification {
+            index: 0,
+            id: STALL_FLOW.into(),
+            flow: STALL_FLOW.into(),
+            label: "Stall".into(),
+            channel_first: 0,
+            channels: 1,
+            sample_rate: 48000,
+            frames: 48,
+            source: Source::Engine,
+            engine: Engine::Gst,
+            group: None,
+        };
+        let (running, idle, packets) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicBool::new(false)), Arc::new(AtomicU64::new(0)));
+        let counters = Counters {
+            running: running.clone(),
+            idle: idle.clone(),
+            packets: packets.clone(),
+            underruns: Arc::default(),
+            trims: Arc::default(),
+            rate: Arc::default(),
+            error: Arc::default(),
+            quality: Arc::default(),
+            impairments: Arc::default(),
+        };
+        let thread = std::thread::spawn(move || sender(specification, Ipv4Addr::LOCALHOST, counters));
+        let sent = || packets.load(Ordering::Relaxed);
+        assert!(wait_for(Duration::from_secs(1), || sent() > 100), "it sends while the source writes");
+        assert!(!idle.load(Ordering::Relaxed));
+
+        SOURCE_WRITES.store(false, Ordering::Release);
+        assert!(wait_for(Duration::from_secs(3), || idle.load(Ordering::Relaxed)), "idle within three seconds of the stall");
+        let sent_when_idle = sent();
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(sent(), sent_when_idle, "an idle transmitter sends nothing");
+
+        SOURCE_WRITES.store(true, Ordering::Release);
+        assert!(wait_for(Duration::from_secs(1), || sent() > sent_when_idle + 100), "it sends again");
+        assert!(!idle.load(Ordering::Relaxed));
+
+        running.store(false, Ordering::Release);
+        thread.join().unwrap();
     }
 }

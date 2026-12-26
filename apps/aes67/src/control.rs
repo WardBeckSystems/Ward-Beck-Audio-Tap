@@ -155,6 +155,7 @@ pub(crate) fn start_transmitter(state_table: &mut State, transmitter_index: usiz
     transmitter.underruns.store(0, Ordering::Relaxed);
     transmitter.trims.store(0, Ordering::Relaxed);
     transmitter.rate.store(1.0f64.to_bits(), Ordering::Relaxed);
+    transmitter.idle.store(false, Ordering::Relaxed);
     transmitter.impairments.reset();
     transmitter.running.store(true, Ordering::Release);
     transmitter.started_at = Some(wbs_common::now_f64());
@@ -162,6 +163,7 @@ pub(crate) fn start_transmitter(state_table: &mut State, transmitter_index: usiz
     ensure_information_watch();
     let counters = Counters {
         running: transmitter.running.clone(),
+        idle: transmitter.idle.clone(),
         packets: transmitter.packets.clone(),
         underruns: transmitter.underruns.clone(),
         trims: transmitter.trims.clone(),
@@ -440,6 +442,7 @@ pub fn batch_status() -> Value {
                 "sample_rate": specification.sample_rate,
                 "ptime_ms": ptime_text(specification.frames, specification.sample_rate).parse::<f64>().unwrap_or(1.0),
                 "running": transmitter.running.load(Ordering::Acquire),
+                "idle": transmitter.is_idle(),
                 "packets": transmitter.packets.load(Ordering::Relaxed),
                 "quality": Quality::from_number(transmitter.quality.load(Ordering::Relaxed)).name(),
                 "error": transmitter.error.lock().unwrap().clone(),

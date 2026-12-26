@@ -82,6 +82,8 @@ pub(crate) struct Transmitter {
     pub(crate) quality: Arc<AtomicU8>,
     pub(crate) impairments: Arc<ImpairmentCounts>,
     pub(crate) running: Arc<AtomicBool>,
+    /// The sender waits for source audio and sends no packets. It has a meaning only while `running` (`is_idle`).
+    pub(crate) idle: Arc<AtomicBool>,
     pub(crate) packets: Arc<AtomicU64>,
     pub(crate) underruns: Arc<AtomicU64>,
     pub(crate) trims: Arc<AtomicU64>,
@@ -122,6 +124,7 @@ impl Transmitter {
             quality: Arc::new(AtomicU8::new(0)),
             impairments: Arc::new(ImpairmentCounts::default()),
             running: Arc::new(AtomicBool::new(false)),
+            idle: Arc::new(AtomicBool::new(false)),
             packets: Arc::new(AtomicU64::new(0)),
             underruns: Arc::new(AtomicU64::new(0)),
             trims: Arc::new(AtomicU64::new(0)),
@@ -132,6 +135,13 @@ impl Transmitter {
             information: SdpInformation::default(),
             shown: Mutex::new(None),
         }
+    }
+
+    /// Tells if the transmitter is on and sends no packets, because its source gives no audio.
+    ///
+    /// Why: the status of GET /api/aes67, /api/batch and /api/discovery shows it beside "running" (Ward-Beck-Audio-Tap#123).
+    pub(crate) fn is_idle(&self) -> bool {
+        self.running.load(Ordering::Acquire) && self.idle.load(Ordering::Relaxed)
     }
 
     /// Gives the SDP and the signal path text (source to wire). It makes them at most each two seconds for the same
@@ -224,6 +234,8 @@ impl Transmitter {
             "name": self.name,
             "version": self.version,
             "running": on,
+            // On, but no packets now: the source gives no audio. The SAP announcement stays.
+            "idle": self.is_idle(),
             "multicast_ip": self.group.to_string(),
             "port": port(),
             "ttl": ttl(),
