@@ -151,6 +151,7 @@ wbs-streamdeck = { path = "modules/Stream-Deck.WBSps.ca/rust" }
 wbs-c303 = { path = "modules/Captioner.WBSps.ca/rust" }
 # M437 PROGRAMME loudness (ATSC A/85): dialogue-gated by Whisper, and the dialnorm that agrees with it
 wbs-programme = { path = "modules/Loudness.WBSps.ca/rust" }
+wbs-fault-detectors = { path = "modules/Signal-Presence.WBSps.ca/rust/faults" }
 wbs-touchpanel = { path = "modules/Touch-Panel-Builder.WBSps.ca/rust" }
 wbs-rpc = { path = "modules/RPC.WBSps.ca/rust" }
 wbs-osc = { path = "modules/OSC.WBSps.ca/rust" }

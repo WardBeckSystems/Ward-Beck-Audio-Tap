@@ -4604,6 +4604,7 @@ version = "26.12.22"
 dependencies = [
  "serde_json",
  "symphonia",
+ "wbs-fault-detectors",
  "wbs-log",
  "wbs-mxl",
  "wbs-plugin",
