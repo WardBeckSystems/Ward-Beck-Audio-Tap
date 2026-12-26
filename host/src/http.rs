@@ -65,6 +65,8 @@ pub fn bind() -> Result<TcpListener, String> {
         // Protocol) socket, close-on-exec off).
         let listener = unsafe { TcpListener::from_raw_fd(file_descriptor) };
         if listener.local_addr().is_ok() {
+            // No program that a process starts may inherit the port: it would keep it taken after the Tap is gone.
+            crate::racks::roll::close_on_execute(file_descriptor);
             crate::racks::roll::keep_listener(file_descriptor);
             return Ok(listener);
         }
@@ -279,6 +281,14 @@ pub(crate) fn handle(connection: &mut Connection, request: Request, _panel: Opti
         if let Some(next) = refuse_peer(connection, &request, &path) {
             return next;
         }
+    }
+    // Who runs here, for a second start of the Tap on this port (crate::instance): from this computer, not from a page.
+    // It is no want: it must not wake the audio.
+    if method == "GET" && path == "/api/instance" && !rack {
+        if sent_origin.is_some() || !is_loopback(request.remote.map(|address| address.ip())) {
+            return send(connection, &request, Reply::Empty(403));
+        }
+        return send(connection, &request, wbs_plugin::json_reply(&crate::instance::identity()));
     }
     // A page needs the Tap (wbs_common::demand). The work that it asks for runs, and runs approximately 20 seconds after.
     // A page or a site file is not a want. The API calls and the streams of the page are wants.

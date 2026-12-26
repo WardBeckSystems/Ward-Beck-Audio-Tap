@@ -302,8 +302,14 @@ fi
 # and starts again at the end.
 TAP_PORT="${WBS_PORT:-8467}"
 ROLL=0
-if command -v curl >/dev/null 2>&1 && curl -s -m 3 "http://127.0.0.1:$TAP_PORT/api/processes" 2>/dev/null | grep -q '"mode": *"racks"'; then
-  ROLL=1
+# Only the service's own Tap rolls. A Tap started by hand on the port is replaced by the service at its restart below
+# (host/src/instance.rs).
+SERVICE_PROCESS=$(systemctl --user show -p MainPID --value ward-beck-audio-tap.service 2>/dev/null || true)
+if command -v curl >/dev/null 2>&1 && [ -n "$SERVICE_PROCESS" ] && [ "$SERVICE_PROCESS" != 0 ]; then
+  PROCESS_LIST=$(curl -s -m 3 "http://127.0.0.1:$TAP_PORT/api/processes" 2>/dev/null || true)
+  if printf '%s' "$PROCESS_LIST" | grep -q '"mode": *"racks"' && printf '%s' "$PROCESS_LIST" | grep -qE "\"pid\": *$SERVICE_PROCESS([^0-9]|$)"; then
+    ROLL=1
+  fi
 fi
 # A new choice of modules starts and stops processes: a rolling upgrade keeps the old set, so the service restarts
 if [ -n "$MODULES_JSON" ] && [ "$MODULES_JSON" != "$MODULES_NOW" ]; then ROLL=0; fi

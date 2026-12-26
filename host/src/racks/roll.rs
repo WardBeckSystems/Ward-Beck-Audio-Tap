@@ -192,6 +192,10 @@ struct Roll {
     step: Option<Step>,
 }
 
+/// The old processes of overlap steps that have not stopped yet. Why: the execute call of the supervisor would end the
+/// thread that stops them, and leave them running.
+static STOPPING_OLD: AtomicU32 = AtomicU32::new(0);
+
 /// The state of the rolls: the one that runs, the log of the last one and its result. Why: /api/processes shows it.
 #[derive(Default)]
 struct State {
@@ -303,7 +307,8 @@ pub fn tick() {
         }
     };
     match (rack, step_running) {
-        (None, _) => finish(),
+        (None, _) if STOPPING_OLD.load(Ordering::Acquire) == 0 => finish(),
+        (None, _) => {}
         (Some(rack), false) => start_step(rack),
         (Some(_), true) => progress(),
     }
@@ -426,11 +431,13 @@ fn progress() {
         }
         if let Some(old) = old {
             // 1 second for the answers in flight of the old process, then it stops (not counted as a restart).
+            STOPPING_OLD.fetch_add(1, Ordering::AcqRel);
             wbs_common::spawn_named("roll-stop", move || {
                 std::thread::sleep(Duration::from_secs(1));
                 let process_id = old.process_id;
                 let exit = supervisor::stop_process(rack, old);
                 wbs_log::info("roll", &format!("{rack}: old process pid {process_id} stopped ({exit})"));
+                STOPPING_OLD.fetch_sub(1, Ordering::AcqRel);
             });
         }
         return done(step, true, "");
@@ -504,6 +511,21 @@ fn finish() {
             STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).result = format!("done; the supervisor keeps its binary ({execute_error})");
         }
     }
+}
+
+/// Sets close-on-exec of `descriptor` again, after the hand-over. Why: without it every program that a process starts
+/// afterwards inherits the listening socket and the other processes' life lines: the port stays taken and a process
+/// does not see the end of its life line.
+pub fn close_on_execute(descriptor: i32) {
+    #[cfg(unix)]
+    if descriptor >= 0 {
+        // SAFETY: fcntl on a file descriptor of this process.
+        unsafe {
+            libc::fcntl(descriptor, libc::F_SETFD, libc::FD_CLOEXEC);
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = descriptor;
 }
 
 /// Clears close-on-exec of `descriptor`. Why: the file descriptor must live on in the new image.
@@ -586,8 +608,14 @@ pub fn adopted() -> Vec<(&'static str, u32, u16, i32, i32)> {
     list.split(';')
         .filter_map(|child| {
             let fields: Vec<&str> = child.split(',').collect();
-            let rack = plan::find(fields.first()?)?.name;
-            Some((rack, fields.get(1)?.parse().ok()?, fields.get(2)?.parse().ok()?, fields.get(3)?.parse().ok()?, fields.get(4)?.parse().ok()?))
+            let process_id = fields.get(1)?.parse().ok()?;
+            let (life, output) = (fields.get(3)?.parse().ok()?, fields.get(4)?.parse().ok()?);
+            let Some(planned) = plan::find(fields.first()?) else {
+                // The new binary's plan has no such process: it stops, and nothing of it is left open.
+                supervisor::stop_unplanned(process_id, life, output);
+                return None;
+            };
+            Some((planned.name, process_id, fields.get(2)?.parse().ok()?, life, output))
         })
         .collect()
 }

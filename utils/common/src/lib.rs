@@ -55,6 +55,9 @@ pub mod tap_page;
 /// Exit holds: the exit waits for the threads that owe the wire a last word (the end of the sACN streams, Tap #120).
 pub mod exit_hold;
 
+/// Which running processes are a Tap: the rule for every place that may stop one.
+pub mod tap_process;
+
 // Which modules this Tap carries (the install choice, linux/tap-modules.tsv).
 pub mod modules;
 

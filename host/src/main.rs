@@ -36,6 +36,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 mod http;
+mod instance;
 mod keep;
 mod modules_api;
 mod pages;
@@ -93,7 +94,7 @@ fn self_test() -> ! {
 /// Opens `url` in the system browser after `delay` (Python launch_browser). It does nothing without a display.
 ///
 /// Why: a Tap started from the desktop shows its interface at once.
-fn launch_browser(url: String, delay: Duration) {
+fn launch_browser(url: String, delay: Duration) -> std::thread::JoinHandle<()> {
     wbs_common::spawn_named("browser-open", move || {
         std::thread::sleep(delay);
         if std::env::var_os("DISPLAY").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none() {
@@ -110,7 +111,23 @@ fn launch_browser(url: String, delay: Duration) {
                     let _ = child.wait();
                 })
             });
-    });
+    })
+}
+
+/// Gives the address that the browser opens at a start, or None when no browser was asked.
+fn browser_url(arguments: &[String]) -> Option<String> {
+    let has = |names: &[&str]| arguments.iter().any(|argument| names.contains(&argument.as_str()));
+    if has(&["--no-browser", "--headless", "--daemon"]) || std::env::var("WBS_NO_BROWSER").unwrap_or_else(|_| "0".into()) == "1" {
+        return None;
+    }
+    // With a site, the XTM is here, offline, on the same origin as the Tap (the XTM's hard-coded localhost).
+    if has(&["--local", "--local-only", "--telemetry"]) {
+        Some(format!("http://127.0.0.1:{}", util::port()))
+    } else if util::site::current().is_some() {
+        Some(format!("http://localhost:{}/", util::port()))
+    } else {
+        Some(std::env::var("WBS_LAUNCH_URL").unwrap_or_else(|_| "https://ward-beck.ca".into()))
+    }
 }
 
 /// Sets the handlers for Control-C and a service stop on Windows. The shutdown is the same as on Unix.
@@ -228,6 +245,22 @@ fn main() {
     util::site::init(&arguments);
     // Which page /tap serves, for /api/status and /api/diagnostics.
     util::tap_page::set(tap_page::TAP_PAGE_SOURCE);
+    // One Tap for each user and port: use the one that runs, or replace it (crate::instance). Before anything starts.
+    let once = has(&["--check", "--test", "--self-test", "--abandon", "--teardown", "--stop"]);
+    if !once && !matches!(mode, racks::Mode::Rack(_)) {
+        match instance::claim() {
+            instance::Next::Run => {}
+            instance::Next::Use => {
+                if let Some(url) = browser_url(&arguments) {
+                    println!("[WARD BECK TAP] Launching live broadcast visualizer: {url}");
+                    let _ = launch_browser(url, Duration::ZERO).join();
+                }
+                // Under the keeper an exit 0 would start it again: the exit of an ABANDON ends the keeper.
+                exit(if std::env::var_os("WBS_KEPT").is_some() { http::EXIT_ABANDON } else { 0 });
+            }
+            instance::Next::Leave(code) => exit(code),
+        }
+    }
     plug_all();
 
     if has(&["--check", "--test", "--self-test"]) {
@@ -268,19 +301,9 @@ fn main() {
     // Work only while something needs the Tap (a page, a LOGIC program, a transmitter on). WBS_IDLE_SECS=0 disables this.
     wbs_common::demand::enable();
 
-    let no_browser = has(&["--no-browser", "--headless", "--daemon"])
-        || std::env::var("WBS_NO_BROWSER").unwrap_or_else(|_| "0".into()) == "1";
-    if !no_browser {
-        let mut target_url = std::env::var("WBS_LAUNCH_URL").unwrap_or_else(|_| "https://ward-beck.ca".into());
-        // With a site, the XTM is here, offline, on the same origin as the Tap (the XTM's hard-coded localhost).
-        if util::site::current().is_some() {
-            target_url = format!("http://localhost:{}/", util::port());
-        }
-        if has(&["--local", "--local-only", "--telemetry"]) {
-            target_url = format!("http://127.0.0.1:{}", util::port());
-        }
-        println!("[WARD BECK TAP] Launching live broadcast visualizer: {target_url}");
-        launch_browser(target_url, Duration::from_millis(400));
+    if let Some(url) = browser_url(&arguments) {
+        println!("[WARD BECK TAP] Launching live broadcast visualizer: {url}");
+        launch_browser(url, Duration::from_millis(400));
     }
 
     // As in Python: a bind failure stops here, before the serve_forever try/finally.

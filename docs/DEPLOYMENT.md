@@ -169,6 +169,7 @@ that this table does not name. A variable set in the environment wins over `tap.
 | `WBS_SITE_UPDATE_NOW` | the clock | Unix seconds: fakes the clock of the site self-update, to test "Later" (asks again the next day). |
 | `WBS_LAUNCH_URL` | `https://ward-beck.ca` | The page opened at the start when there is no site. The panel ports fetch the XTM from it when no site is on disk (not in `local`). |
 | `WBS_NO_BROWSER` | `0` | `1` opens no browser (as `--no-browser`). |
+| `WBS_KEPT` | not set | Set to `1` by the keeper (`--keep`) for the Tap it starts: a start that finds the same Tap running then ends the keeper too (exit 75). Not for people to set. |
 | `WBS_ALLOW_ORIGINS` | none | More web origins that may call the Tap (its port and the RPC port, `WBS_RPC_PORT`) write through its NMOS and ST 2138 ports, and open its IS-07 and IS-12 WebSockets, comma list (`https://studio.example,https://*.plant.example`). `null`, for a run of the AMWA test suite: a request with `Origin: null` may write through those ports (not the Tap port). |
 | `WBS_ALLOW_HOSTS` | none | More `Host` names that the Tap answers (its port and the RPC port), comma list. |
 | `WBS_PANEL_PORTS` | on at port 8467 | `0` opens none of the M7880 / M7886 panel ports (7881-7898); `1` opens them on another `WBS_PORT`. |

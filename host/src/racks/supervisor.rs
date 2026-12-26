@@ -360,6 +360,7 @@ pub fn launch(rack: &'static str) -> Result<RackProcess, String> {
         child
     };
     let process_id = child.id();
+    crate::instance::record_child(process_id);
     #[cfg(unix)]
     let life = child.stdin.take().map(|stdin_pipe| Life::from(std::os::fd::OwnedFd::from(stdin_pipe)));
     #[cfg(not(unix))]
@@ -471,6 +472,25 @@ pub fn endpoints_of(answer: &serde_json::Value) -> Vec<wbs_plugin::Endpoint> {
         .unwrap_or_default()
 }
 
+/// Stops a child of the earlier image that the new binary's plan does not have, and closes what was handed over.
+pub fn stop_unplanned(process_id: u32, life: i32, output_descriptor: i32) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::io::FromRawFd;
+        // SAFETY: the earlier image handed these file descriptors over for this child, and nothing else owns them.
+        let life = (life >= 0).then(|| unsafe { Life::from_raw_fd(life) });
+        if output_descriptor >= 0 {
+            drop(unsafe { std::fs::File::from_raw_fd(output_descriptor) });
+        }
+        let process = RackProcess { process_id, child: None, life, output_descriptor: -1 };
+        wbs_common::spawn_named("rack-unplanned", move || {
+            stop_process("unplanned", process);
+        });
+    }
+    #[cfg(not(unix))]
+    let _ = (process_id, life, output_descriptor);
+}
+
 /// Takes over the children that the supervisor's earlier image started (a rolling upgrade ran the new binary in
 /// place: roll.rs hands each child's process id, port, life line and stdout over in WBS_ADOPT). Gives their racks.
 /// Why: the children go on; only the supervisor got its new binary.
@@ -482,6 +502,8 @@ fn adopt() -> Vec<&'static str> {
             use std::os::unix::io::FromRawFd;
             // SAFETY: the earlier image handed these file descriptors over for this child (close-on-exec off), and
             // nothing else owns them in this image.
+            super::roll::close_on_execute(life);
+            super::roll::close_on_execute(output_descriptor);
             let life = (life >= 0).then(|| unsafe { Life::from_raw_fd(life) });
             if output_descriptor >= 0 {
                 let output = unsafe { std::fs::File::from_raw_fd(output_descriptor) };
@@ -733,6 +755,10 @@ fn monitor(taken: std::sync::mpsc::Sender<()>) {
         let start: Vec<&'static str> = due.iter().filter(|(_, due_at)| **due_at <= now).map(|(rack, _)| *rack).collect();
         for rack in start {
             due.remove(rack);
+            // A roll or a want started it meanwhile: a second process of one bucket is never started.
+            if processes().lock().unwrap_or_else(|poisoned| poisoned.into_inner()).contains_key(rack) {
+                continue;
+            }
             if let Err(spawn_error) = spawn(rack) {
                 wbs_log::error("processes", &format!("bucket {rack}: cannot start again: {spawn_error}"));
                 due.insert(rack, now + backoff(quick.get(rack).copied().unwrap_or(0)));

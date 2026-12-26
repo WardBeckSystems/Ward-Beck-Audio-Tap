@@ -24,6 +24,8 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use wbs_common as util;
+#[cfg(target_os = "linux")]
+use wbs_common::tap_process::{self, Facts, Kind};
 
 use crate::sound_clients;
 
@@ -66,42 +68,53 @@ fn capture_tool(process_name: &str) -> bool {
     STREAM_TOOLS.split(' ').next() == Some(process_name)
 }
 
-/// Finds each other `ward-beck-audio-tap` process (the kernel cuts the command name to 15 characters; a rack is `tap-<rack>`).
-/// Why: other Taps that still run are the most frequent cause of NO SOUND.
+/// Gives the processes in `processes` that are another Tap of the user `user`, seen from the Tap whose first process is
+/// `root`. Another Tap is: a supervisor or a one-process Tap (`ward-beck-…` and `wb-…` command names), a bucket process
+/// whose supervisor is gone, or a renamed copy (`copy` says it has the Tap's own settings) with a capture child.
+///
+/// Why strict: the NO SOUND prompt offers to stop what this gives.
+#[cfg(target_os = "linux")]
+fn other_taps<'a>(processes: &'a [Facts], root: u32, user: u32, copy: &dyn Fn(u32) -> bool) -> Vec<&'a Facts> {
+    let mine = tap_process::descendants(root, processes);
+    let supervised = |process: &Facts| processes.iter().any(|parent| parent.process_identifier == process.parent && parent.kind() == Kind::Supervisor);
+    processes
+        .iter()
+        .filter(|process| process.user == user && process.process_identifier != root && mine.iter().all(|own| own.process_identifier != process.process_identifier))
+        .filter(|process| match process.kind() {
+            Kind::Supervisor | Kind::Whole => true,
+            Kind::Rack => !supervised(process),
+            Kind::Keeper => false,
+            Kind::Other => !["node", "bash", "ward-beck", "wb-"].iter().any(|start| process.name.starts_with(start))
+                && copy(process.process_identifier)
+                && processes.iter().any(|child| child.parent == process.process_identifier && capture_tool(&child.name)),
+        })
+        .collect()
+}
+
+/// Finds each other Tap of this user on this computer. Why: other Taps that still run are the most frequent cause of
+/// NO SOUND.
 #[cfg(target_os = "linux")]
 fn strays() -> Vec<Stray> {
-    let me = std::process::id();
-    let mut parents: Vec<(u32, u32, String)> = Vec::new(); // (process identifier, parent process identifier, command name) of each process.
-    let Ok(entries) = std::fs::read_dir("/proc") else { return Vec::new() };
-    for entry in entries.flatten() {
-        let Ok(process_id) = entry.file_name().to_string_lossy().parse::<u32>() else { continue };
-        let status_line = read(&format!("/proc/{process_id}/stat"));
-        // The format is "process-identifier (command-name) state parent-process-identifier …". The command name can have spaces, so split after the last ')'.
-        let Some(close) = status_line.rfind(')') else { continue };
-        let command_name = status_line[status_line.find('(').map(|open_position| open_position + 1).unwrap_or(0)..close].to_string();
-        let parent_process_id = status_line[close + 1..].split_whitespace().nth(1).and_then(|value| value.parse().ok()).unwrap_or(0);
-        parents.push((process_id, parent_process_id, command_name));
-    }
-    // This Tap's own processes are no strays: its supervisor and the other racks (racks mode, WBS_RACK_PARENT).
-    let supervisor: Option<u32> = std::env::var("WBS_RACK_PARENT").ok().and_then(|value| value.parse().ok());
-    let family = |process_id: u32, parent_process_id: u32| parent_process_id == me || supervisor.is_some_and(|supervisor_id| process_id == supervisor_id || parent_process_id == supervisor_id);
-    // A Tap by its name (ward-beck-audio, or tap-<rack> for a rack), or a copy with another name that has the Tap's own settings (WBS_PORT) and a parec child.
-    let environment_of = |process_id: u32| std::fs::read(format!("/proc/{process_id}/environ")).unwrap_or_default();
-    let has_port = |environment: &[u8]| environment.split(|byte| *byte == 0).any(|value| value.starts_with(b"WBS_PORT="));
-    parents
-        .iter()
-        .filter(|(process_id, parent_process_id, command_name)| *process_id != me && !family(*process_id, *parent_process_id) && (command_name.starts_with("ward-beck-audio") || command_name.starts_with("tap-") || (!command_name.starts_with("node") && !command_name.starts_with("bash") && has_port(&environment_of(*process_id)) && parents.iter().any(|(_, child_parent, child_name)| child_parent == process_id && capture_tool(child_name)))))
-        .map(|(process_id, _, _)| {
-            let environment = environment_of(*process_id);
+    let processes = tap_process::all();
+    // This Tap's own processes are no strays: its first process (the supervisor of a split Tap) and all below it.
+    let root: u32 = std::env::var("WBS_RACK_PARENT").ok().and_then(|value| value.parse().ok()).unwrap_or_else(std::process::id);
+    // Empty for a program with file capabilities (the installed Tap): Linux hides its environment from its own user.
+    let environment_of = |process_identifier: u32| std::fs::read(format!("/proc/{process_identifier}/environ")).unwrap_or_default();
+    let has_port = |process_identifier: u32| environment_of(process_identifier).split(|byte| *byte == 0).any(|value| value.starts_with(b"WBS_PORT="));
+    other_taps(&processes, root, tap_process::my_user(), &has_port)
+        .into_iter()
+        .map(|process| {
+            let environment = environment_of(process.process_identifier);
             let variable = |key: &str| {
                 environment.split(|byte| *byte == 0)
                     .filter_map(|value| std::str::from_utf8(value).ok())
                     .find_map(|value| value.strip_prefix(&format!("{key}=")).map(str::to_string))
             };
+            let unknown = if environment.is_empty() { "unknown" } else { "8467" };
             Stray {
-                process_id: *process_id,
-                port: variable("WBS_PORT").unwrap_or_else(|| "8467".into()),
-                streams: parents.iter().filter(|(_, child_parent, child_name)| child_parent == process_id && stream_tool(child_name)).count(),
+                process_id: process.process_identifier,
+                port: variable("WBS_PORT").unwrap_or_else(|| unknown.into()),
+                streams: tap_process::descendants(process.process_identifier, &processes).iter().filter(|child| stream_tool(&child.name)).count(),
                 test: variable("WBS_DRY_RUN").as_deref() == Some("1"),
             }
         })
@@ -307,6 +320,25 @@ mod tests {
         assert!(capture_tool("parec") && !capture_tool("pacat"));
         assert!(stream_tool("pw-record") && stream_tool("pactl") && !stream_tool("bash"));
     }
+    /// Another split Tap is found by its supervisor, an orphaned bucket by itself; this Tap, its processes, the text
+    /// screen and another user's Tap are not.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn another_split_tap_is_seen() {
+        let process = |process_identifier, parent, name: &str, user, arguments: &[&str]| Facts { process_identifier, parent, name: name.into(), user, arguments: arguments.iter().map(|word| word.to_string()).collect(), ..Facts::default() };
+        let processes = [
+            process(100, 5, "wb-supervisor", 7, &["ward-beck-supervisor"]),
+            process(101, 100, "wb-engine", 7, &["ward-beck-engine", "--rack", "engine"]),
+            process(200, 5, "wb-supervisor", 7, &["ward-beck-supervisor"]),
+            process(201, 200, "wb-engine", 7, &["ward-beck-engine", "--rack", "engine"]),
+            process(300, 5, "wb-patchbay", 7, &["ward-beck-patchbay", "--rack", "patchbay"]),
+            process(400, 5, "ward-beck-audio", 7, &["ward-beck-audio-tap", "--tui"]),
+            process(500, 5, "wb-supervisor", 8, &["ward-beck-supervisor"]),
+        ];
+        let found: Vec<u32> = other_taps(&processes, 100, 7, &|_| false).iter().map(|other| other.process_identifier).collect();
+        assert_eq!(found, [200, 300]);
+    }
+
     /// Checks that the prompt names the other Taps and gives the kill, setcap and max-clients commands.
     #[test]
     fn the_prompt_names_the_strays_and_the_commands() {

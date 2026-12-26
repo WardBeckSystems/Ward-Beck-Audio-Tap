@@ -321,3 +321,22 @@ costs about 2 × because it crosses the supervisor.
 - **The client summary** (`wbs_log::clients_json`) of a child sees only the supervisor. The supervisor has the true
   client list.
 - **`racks` mode on Windows and macOS:** test it (no hard-link names or PID aim there), then change the default.
+
+## A second start
+
+One Tap runs for each user and port (`host/src/instance.rs`). A second start on the same port:
+
+| The Tap that runs | What the new start does |
+|---|---|
+| The same build and configuration | Says so, opens the browser when asked, exits 0 |
+| Another build (also an earlier version) or another configuration | Stops it and every process it started, then takes over |
+| Started by hand, and the new start is the systemd user service | The service takes over |
+| The systemd user service, and it must be replaced | `systemctl --user stop` first, so that systemd does not start it again; `systemctl --user start ward-beck-audio-tap` brings it back |
+| A dry run, and the new start is live (or the other way) | Exits 1, stops nothing |
+| Not a Ward-Beck Tap of this user | Exits 1, stops nothing |
+
+A process is stopped only when its user, command name and command line say that it is a Ward-Beck Tap (or a program that
+this Tap started). A test Tap has its own port, so it never sees the live Tap. The lock file
+`$XDG_RUNTIME_DIR/ward-beck-audio-tap/instance-<port>.lock` names the Tap and its processes; the next start stops a
+process that outlived its Tap. A version before this rule has no lock file and no `GET /api/instance`: it is found by
+`GET /api/processes` and counts as another build.

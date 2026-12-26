@@ -44,7 +44,7 @@ fn keep(clock: impl Fn() -> Instant, pause: impl Fn(), mut tap: impl FnMut() -> 
         // The Tap writes the same log file: follow its size and its rotation.
         wbs_log::follow_file();
         if code == Some(EXIT_ABANDON) {
-            wbs_log::info("keep", "the Tap was abandoned: it is not started again");
+            wbs_log::info("keep", "the Tap was abandoned, or one already runs: it is not started again");
             return 0;
         }
         wbs_log::warn("keep", &format!("the Tap stopped ({}): starting it again", code.map_or("no exit code".into(), |exit_code| format!("exit {exit_code}"))));
@@ -59,7 +59,8 @@ pub fn run(arguments: &[String]) -> i32 {
     let arguments: Vec<&String> = arguments.iter().filter(|argument| *argument != "--keep").collect();
     keep(Instant::now, || std::thread::sleep(PAUSE), || {
         let executable = std::env::current_exe().ok()?;
-        Command::new(executable).args(&arguments).status().ok()?.code()
+        // WBS_KEPT: a start that finds the same Tap running ends the keeper, not only itself (crate::instance).
+        Command::new(executable).args(&arguments).env("WBS_KEPT", "1").status().ok()?.code()
     })
 }
 
