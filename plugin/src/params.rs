@@ -91,12 +91,14 @@ pub struct Param {
     pub set: Option<(String, String)>,
     /// can take signal off air
     pub on_air: bool,
+    /// a hold-to-talk key: on only while somebody holds it
+    pub momentary: bool,
 }
 
 impl Param {
     /// Makes a parameter with no read, no write and not on air. Why: the public makers below call it.
     fn new(module: &'static str, path: impl Into<String>, label: impl Into<String>, kind: Kind) -> Param {
-        Param { path: path.into(), label: label.into(), module, kind, get: None, set: None, on_air: false }
+        Param { path: path.into(), label: label.into(), module, kind, get: None, set: None, on_air: false, momentary: false }
     }
     /// Makes a boolean parameter. Why: an on/off key.
     pub fn boolean(module: &'static str, path: impl Into<String>, label: impl Into<String>) -> Param {
@@ -131,6 +133,12 @@ impl Param {
     /// Marks the parameter as one that can take signal off air. Why: LOGIC needs ARM to drive it.
     pub fn on_air(mut self) -> Param {
         self.on_air = true;
+        self
+    }
+    /// Marks a boolean parameter as a hold-to-talk key. Why: a control protocol that keeps a connection (Ember+)
+    /// releases the key when the connection that holds it closes, so no microphone stays open.
+    pub fn momentary(mut self) -> Param {
+        self.momentary = true;
         self
     }
 
@@ -211,6 +219,10 @@ impl Param {
             description.insert("set".into(), json!({"path": set_path, "body": body}));
         }
         description.insert("on_air".into(), json!(self.on_air));
+        // Only the hold-to-talk keys carry it: the description of each other parameter stays as it was.
+        if self.momentary {
+            description.insert("momentary".into(), json!(true));
+        }
         description.insert("value".into(), value.clone());
         description.insert("rev".into(), json!(rev));
         Value::Object(description)
@@ -341,6 +353,7 @@ impl Param {
             get: pair("get", "pointer"),
             set: pair("set", "body"),
             on_air: json.get("on_air").and_then(Value::as_bool).unwrap_or(false),
+            momentary: json.get("momentary").and_then(Value::as_bool).unwrap_or(false),
         })
     }
 }
