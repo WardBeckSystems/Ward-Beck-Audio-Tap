@@ -7,7 +7,7 @@
 //! Any audio (user, 2026-12-13: "i should be able to route any audio into a neilsen"): a watch takes any flow of
 //! GET /api/racks/flows, the list that every source picker of the XTM (Ward-Beck XTM console) shows. That is each MXL flow of every domain
 //! (router outputs and insert returns, the console's MASTER / auxiliary / SUB outputs, COMS lines, places, generators,
-//! NDI (Network Device Interface) receive, the CLD and cart players …), the AES67 receivers (receive 1 … 16) and the browser ingests (WEB BROWSER RECEIVER
+//! NDI (Network Device Interface) receive, the CLD (Crazy Long Delay) and cart players …), the AES67 receivers (receive 1 … 16) and the browser ingests (WEB BROWSER RECEIVER
 //! = wbs-flow-browser-tab, WEB BROWSER microphone = wbs-flow-browser-mic, which carries any sound-card input of the browser).
 //! The Tap's own sound-card input comes in on the master flow (the capture bridge of apps/mxl). So every source is a
 //! flow here; nothing else needs its own path.

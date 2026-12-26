@@ -1,53 +1,53 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-// STFT magnitude: one workgroup per frame (channel, frame), 1024 points, radix 2 in workgroup memory, 513 bins out.
+// STFT (Short-Time Fourier Transform) magnitude: one workgroup per frame (channel, frame), 1024 points, radix 2 in workgroup memory, 513 bins out.
 // Why: the analyzers and spectral noise reduction transform every frame of every channel; the frames are independent.
-struct Dims { len: u32, frames: u32, hop: u32, pad: u32 }
-@group(0) @binding(0) var<uniform> d: Dims;
-@group(0) @binding(1) var<storage, read> x: array<f32>;
-@group(0) @binding(2) var<storage, read> win: array<f32>;
-@group(0) @binding(3) var<storage, read_write> mag: array<f32>;
+struct Dimensions { channel_length: u32, frames: u32, hop: u32, padding: u32 }
+@group(0) @binding(0) var<uniform> dimensions: Dimensions;
+@group(0) @binding(1) var<storage, read> samples: array<f32>;
+@group(0) @binding(2) var<storage, read> window: array<f32>;
+@group(0) @binding(3) var<storage, read_write> magnitudes: array<f32>;
 
-const N: u32 = 1024u;
+const POINTS: u32 = 1024u;
 const BINS: u32 = 513u;
 const PI: f32 = 3.14159265358979;
-var<workgroup> re: array<f32, 1024>;
-var<workgroup> im: array<f32, 1024>;
+var<workgroup> real: array<f32, 1024>;
+var<workgroup> imaginary: array<f32, 1024>;
 
 @compute @workgroup_size(256)
-fn main(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index) li: u32) {
-    let job = wid.x + wid.y * 32768u;
-    let ch = job / d.frames;
-    let f = job % d.frames;
-    let base = ch * d.len + f * d.hop;
-    for (var r = 0u; r < 4u; r++) {
-        let i = li + r * 256u;
-        let j = reverseBits(i) >> 22u;
-        re[j] = x[base + i] * win[i];
-        im[j] = 0.0;
+fn main(@builtin(workgroup_id) workgroup_identifier: vec3<u32>, @builtin(local_invocation_index) lane: u32) {
+    let job = workgroup_identifier.x + workgroup_identifier.y * 32768u;
+    let channel = job / dimensions.frames;
+    let frame = job % dimensions.frames;
+    let first_sample = channel * dimensions.channel_length + frame * dimensions.hop;
+    for (var quarter = 0u; quarter < 4u; quarter++) {
+        let point = lane + quarter * 256u;
+        let reversed = reverseBits(point) >> 22u;
+        real[reversed] = samples[first_sample + point] * window[point];
+        imaginary[reversed] = 0.0;
     }
     workgroupBarrier();
-    for (var s = 0u; s < 10u; s++) {
-        let half = 1u << s;
-        for (var r = 0u; r < 2u; r++) {
-            let b = li + r * 256u;
-            let k = b % half;
-            let a = (b / half) * 2u * half + k;
-            let c = a + half;
-            let ang = -PI * f32(k) / f32(half);
-            let w = vec2<f32>(cos(ang), sin(ang));
-            let tr = w.x * re[c] - w.y * im[c];
-            let ti = w.x * im[c] + w.y * re[c];
-            re[c] = re[a] - tr;
-            im[c] = im[a] - ti;
-            re[a] = re[a] + tr;
-            im[a] = im[a] + ti;
+    for (var stage = 0u; stage < 10u; stage++) {
+        let half_span = 1u << stage;
+        for (var quarter = 0u; quarter < 2u; quarter++) {
+            let butterfly = lane + quarter * 256u;
+            let offset = butterfly % half_span;
+            let upper = (butterfly / half_span) * 2u * half_span + offset;
+            let lower = upper + half_span;
+            let angle = -PI * f32(offset) / f32(half_span);
+            let twiddle = vec2<f32>(cos(angle), sin(angle));
+            let turned_real = twiddle.x * real[lower] - twiddle.y * imaginary[lower];
+            let turned_imaginary = twiddle.x * imaginary[lower] + twiddle.y * real[lower];
+            real[lower] = real[upper] - turned_real;
+            imaginary[lower] = imaginary[upper] - turned_imaginary;
+            real[upper] = real[upper] + turned_real;
+            imaginary[upper] = imaginary[upper] + turned_imaginary;
         }
         workgroupBarrier();
     }
-    for (var r = 0u; r < 3u; r++) {
-        let k = li + r * 256u;
-        if (k < BINS) {
-            mag[job * BINS + k] = sqrt(re[k] * re[k] + im[k] * im[k]);
+    for (var quarter = 0u; quarter < 3u; quarter++) {
+        let offset = lane + quarter * 256u;
+        if (offset < BINS) {
+            magnitudes[job * BINS + offset] = sqrt(real[offset] * real[offset] + imaginary[offset] * imaginary[offset]);
         }
     }
 }

@@ -17,7 +17,7 @@ ureq = { workspace = true, features = ["tls"] }
 # gzip of the big JSON answers when the page asks (src/http.rs gzip_json, Tap #80); already in the tree through ureq/zip
 flate2 = "1"
 signal-hook.workspace = true
-# the text screen (src/tui.rs): raw mode, keys and colour on Windows, Linux and macOS
+# the text screen (src/text_screen.rs): raw mode, keys and colour on Windows, Linux and macOS
 crossterm = "0.29"
 wbs-log.workspace = true
 wbs-common.workspace = true

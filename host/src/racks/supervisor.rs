@@ -198,8 +198,8 @@ pub fn binary() -> Option<std::path::PathBuf> {
 /// Gives a hard link `<binary folder>/ward-beck.processes/ward-beck-<name>` to the binary `executable`, made again
 /// when the binary is a new file (an install). None when the link cannot be made.
 ///
-/// Why: a system monitor names a process after the file it runs (`/proc/<pid>/exe`), not its first argument value or
-/// its command name (user, 2026-12-13: "the sub processes need names", "we can remove the word audio in the pid name. and tap.
+/// Why: a system monitor names a process after the file it runs (`/proc/<process id>/exe`), not its first argument value or
+/// its command name (user, 2026-12-13: "the sub processes need names", "we can remove the word audio in the [process identifier] name. and tap.
 /// Ward-beck=thing-that-is-doing-things"). A hard link is the same file (one inode), so the capabilities from setcap
 /// and the code are the same; only the name differs. The folder keeps the links off PATH.
 #[cfg(unix)]

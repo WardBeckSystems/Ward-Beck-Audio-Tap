@@ -8,7 +8,7 @@
 //! - momentary keys (solo, push, talk), which a console does not store,
 //! - names,
 //! - test noise, a whole matrix preset key and the bank-wide `all_*` keys, which would overwrite the single settings,
-//! - the announcement settings of the transmitters (NMOS, RAVENNA, SAP (Session Announcement Protocol)).
+//! - the announcement settings of the transmitters (NMOS (Networked Media Open Specifications), RAVENNA (RAVENNA audio-over-IP technology), SAP (Session Announcement Protocol)).
 
 use wbs_plugin::params::{Kind, Param};
 

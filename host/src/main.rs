@@ -36,7 +36,6 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 mod http;
-mod tui;
 mod keep;
 mod modules_api;
 mod pages;
@@ -48,6 +47,7 @@ mod sockets;
 mod stream;
 mod stream_share;
 mod tap_page;
+mod text_screen;
 
 use wbs_common::{self as util, guard};
 use wbs_plugin::services;
@@ -203,7 +203,7 @@ fn main() {
 
     // The text screen is not a Tap either: it reads a running one (user, 2026-12-22: the TUI on Windows, Linux and macOS).
     if has(&["--tui", "tui"]) {
-        exit(tui::run(&arguments));
+        exit(text_screen::run(&arguments));
     }
     // The keeper is not a Tap: it only starts one and waits for it.
     if has(&["--keep"]) {
