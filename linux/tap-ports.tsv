@@ -28,6 +28,7 @@ full     tcp    9015        tap     st2138          SMPTE ST 2138
 full     tcp    9016        tap     rpc             XML-RPC / JSON-RPC
 full     udp    9017        tap     osc             OSC
 full     tcp    9017        tap     osc             OSC over TCP, OSCQuery
+full     tcp    9018        tap     aes70           AES70 (OCP.1) device
 full     tcp    10540-10543 tap     mos             MOS (Media Object Server): lower, upper, query, 4.0 WebSocket
 snmp     udp    161         tap     snmp            SNMP agent, only when it is on (1161 when 161 is refused)
 lab      tcp    8010        docker  -               NMOS registry (toolkit)

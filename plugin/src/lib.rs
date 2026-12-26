@@ -38,7 +38,7 @@ pub use wbs_common::spawn_named;
 /// protocol serves the Tap's modules only: never another protocol, never what a finder heard from other devices (two
 /// Taps would echo each other, a feedback cascade). Another device's data goes on only through LOGIC's Scratch blocks.
 pub const PROTOCOLS: &[&str] = &[
-    "is04", "is05", "is07", "is12", "bcp008", "st2138", "ember", "snmp", "osc", "rpc", "midi", "nmos", "discovery",
+    "is04", "is05", "is07", "is12", "bcp008", "st2138", "ember", "snmp", "osc", "rpc", "aes70", "midi", "nmos", "discovery",
     "params",
 ];
 

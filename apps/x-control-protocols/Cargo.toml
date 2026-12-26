@@ -1,7 +1,7 @@
 # Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 [package]
 name = "wbs-x-control-protocols"
-description = "The check that every MXL VIDEO plugin (apps/x-*) publishes each of its controls on every control protocol of the Tap by default: NMOS IS-12, NMOS IS-07, Ember+, SMPTE ST 2138, RPC, OSC and SNMP (user, 2026-12-19)"
+description = "The check that every MXL VIDEO plugin (apps/x-*) publishes each of its controls on every control protocol of the Tap by default: NMOS IS-12, NMOS IS-07, Ember+, SMPTE ST 2138, RPC, OSC, SNMP and AES70 (user, 2026-12-19)"
 version.workspace = true
 edition.workspace = true
 license-file.workspace = true
@@ -38,4 +38,5 @@ wbs-ember.workspace = true
 wbs-st2138.workspace = true
 wbs-rpc.workspace = true
 wbs-osc.workspace = true
+wbs-aes70.workspace = true
 wbs-snmp.workspace = true

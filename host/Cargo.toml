@@ -89,6 +89,8 @@ wbs-ember = { workspace = true, optional = true }
 wbs-rpc = { workspace = true, optional = true }
 # OSC: Open Sound Control, one more protocol of the tree: every IS-12 parameter an OSC address on :9017 (OSC.WBSps.ca)
 wbs-osc = { workspace = true, optional = true }
+# AES70 (Open Control Architecture): every parameter an object over OCP.1 (Open Control Protocol 1) on :9018 (AES70.WBSps.ca)
+wbs-aes70 = { workspace = true, optional = true }
 # MOS: the Media Object Server protocol both ways, the Tap a MOS device and a newsroom system, on :10540-:10543 (MOS.WBSps.ca)
 wbs-mos = { workspace = true, optional = true }
 # MIDI after the FADERS rack it moves (MIDI.WBSps.ca)
@@ -165,7 +167,7 @@ plugins = [
     "wbs-sprockets", "wbs-hardware", "wbs-headphones", "wbs-ntp", "wbs-nmos", "wbs-aoip", "wbs-ipmxl", "wbs-aes67",
     "wbs-discovery", "wbs-dist", "wbs-anc", "wbs-captions", "wbs-ndi", "wbs-touchpanel", "wbs-c303", "wbs-programme",
     "wbs-computer", "wbs-is12", "wbs-st2138", "wbs-snmp", "wbs-is04", "wbs-is05", "wbs-is07", "wbs-bcp008",
-    "wbs-ember", "wbs-rpc", "wbs-osc", "wbs-mos", "wbs-midi", "wbs-mxl-explorer", "wbs-webrtc", "wbs-codec", "wbs-m826", "wbs-changeover",
+    "wbs-ember", "wbs-rpc", "wbs-osc", "wbs-aes70", "wbs-mos", "wbs-midi", "wbs-mxl-explorer", "wbs-webrtc", "wbs-codec", "wbs-m826", "wbs-changeover",
     "wbs-cinema", "wbs-bluetooth", "wbs-microcom", "wbs-cbc", "wbs-pipeline", "wbs-listen", "wbs-watermark-app",
     "wbs-bpm", "wbs-spectrolith", "wbs-logic", "wbs-statebase", "wbs-diagnostics", "wbs-setup", "wbs-siteupdate",
     "wbs-x-meter-sacn", "wbs-x-lighting", "wbs-ptz", "wbs-x-ccu", "wbs-x-vmix", "wbs-x-vrouter", "wbs-x-mv",
