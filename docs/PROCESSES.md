@@ -106,6 +106,7 @@ Why a file beside `Cargo.toml`: a module goes in or out in one place, and the ho
 | p160, faders, a566 | AUTOFADER (P160), the fader strips, the A566 automixer |
 | stage, venues, paging | PLACEMENT |
 | coms, microcom | INTERCOM: the COMS matrix, the MICROCOM III |
+| telephone | INTERCOM: the M447 TELEPHONE, four SIP (Session Initiation Protocol) telephone lines (`/api/telephone`) |
 | turret-1 … turret-8, panel-1 … panel-8, line-1 … line-8 | One COMS endpoint each: its receiver, A/B failover, turret mic chain (§4) |
 | ltc, timer, sprockets | TIMING |
 | carts | TONES ▸ CARTS (PL400 players, the cart library) |
@@ -132,7 +133,7 @@ Why a file beside `Cargo.toml`: a module goes in or out in one place, and the ho
 | x-blackmagic | BLACKMAGIC: ATEM switchers, Videohub routers and HyperDeck recorders over their network protocols, control only |
 | spectrolith | The spectrolith (an install option): `/api/spectrolith`; when installed, its worker `ward-beck-spectrolith` (the meters and spectra of every flow on the GPU, [GPU.md](GPU.md) §5.6) is this process's child |
 
-Beside the supervisor, the plan has <!-- processes:count -->133 processes, 48 of them only while something is routed to them<!-- /processes:count --> (one more with the spectrolith's worker): the intercom endpoints and their C303s. The plan order gives each its PID slot (§3).
+Beside the supervisor, the plan has <!-- processes:count -->134 processes, 48 of them only while something is routed to them<!-- /processes:count --> (one more with the spectrolith's worker): the intercom endpoints and their C303s. The plan order gives each its PID slot (§3).
 
 **What still shares a process, and why:** only `engine`. Its six plugins hand audio to each other by pointer, many
 times each second: the receivers run each insert in place on their audio (`Inserts::process`), a GStreamer pipe is a

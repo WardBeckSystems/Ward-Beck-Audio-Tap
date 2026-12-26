@@ -7,8 +7,8 @@ edition = "2021"
 license-file = "../../LICENSE"
 publish = false
 
-# A workspace of its own, with its own lock file: the telephone line brings tokio, which the Tap does not have, and no
-# Tap crate uses it yet (XTM.WBSps.ca#266). CI (Continuous Integration) tests it with
+# A workspace of its own, with its own lock file, so that it is tested by itself; the Tap's apps/telephone takes it by
+# path (XTM.WBSps.ca#266). CI (Continuous Integration) tests it with
 # .github/scripts/test-outside-workspace.sh.
 [workspace]
 
