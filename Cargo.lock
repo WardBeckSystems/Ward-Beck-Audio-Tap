@@ -4482,6 +4482,8 @@ dependencies = [
  "wbs-tap-inserts",
  "wbs-timer",
  "wbs-touchpanel",
+ "wbs-transport-stream-receiver",
+ "wbs-transport-stream-sender",
  "wbs-values",
  "wbs-venues",
  "wbs-watermark-app",
@@ -5072,6 +5074,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "wbs-gpu"
+version = "26.12.13"
+
+[[package]]
 name = "wbs-graphic-eq"
 version = "26.12.13"
 source = "git+https://github.com/WardBeckSystems/M402G-Graphic-EQ.WBSps.ca#81c082ff980b115b130dac2c10b83e01a029dbb9"
@@ -5311,7 +5317,7 @@ source = "git+https://github.com/WardBeckSystems/MODULES.DYNAMICS.M406B-Compress
 [[package]]
 name = "wbs-m423"
 version = "26.12.13"
-source = "git+https://github.com/WardBeckSystems/M423-Long-Delay.WBSps.ca#63ad3b02d1f20d6133a5128a399147727fa75acf"
+source = "git+https://github.com/WardBeckSystems/M423-Long-Delay.WBSps.ca#61e9e8ac3279122838da03cdff7b2e3489e447f2"
 dependencies = [
  "serde_json",
 ]
@@ -5711,6 +5717,7 @@ name = "wbs-racks"
 version = "26.12.22"
 dependencies = [
  "serde_json",
+ "wbs-common",
  "wbs-inserts",
  "wbs-log",
  "wbs-mxl",
@@ -6048,6 +6055,38 @@ name = "wbs-transport-stream"
 version = "26.12.22"
 dependencies = [
  "socket2 0.5.10",
+ "wbs-gpu",
+]
+
+[[package]]
+name = "wbs-transport-stream-receiver"
+version = "26.12.22"
+dependencies = [
+ "serde_json",
+ "socket2 0.5.10",
+ "wbs-common",
+ "wbs-gpu",
+ "wbs-log",
+ "wbs-mxl",
+ "wbs-net",
+ "wbs-plugin",
+ "wbs-plugin-build",
+ "wbs-sdp",
+ "wbs-transport-stream",
+]
+
+[[package]]
+name = "wbs-transport-stream-sender"
+version = "26.12.22"
+dependencies = [
+ "serde_json",
+ "wbs-common",
+ "wbs-log",
+ "wbs-mxl",
+ "wbs-plugin",
+ "wbs-plugin-build",
+ "wbs-transport-stream",
+ "wbs-transport-stream-receiver",
 ]
 
 [[package]]
@@ -6111,6 +6150,7 @@ dependencies = [
  "opus-codec",
  "serde_json",
  "str0m",
+ "ureq",
  "wbs-common",
  "wbs-log",
  "wbs-mxl",

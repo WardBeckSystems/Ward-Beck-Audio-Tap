@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use socket2::{Domain, Protocol, Socket, Type};
 
-use crate::{Multiplexer, PACKET_SIZE};
+use crate::{Multiplexer, Protector, PACKET_SIZE};
 
 /// Seven packets fill a datagram that no common network cuts in two.
 const PACKETS_IN_DATAGRAM: usize = 7;
@@ -56,6 +56,7 @@ pub struct Sender {
     start: Option<Instant>,
     sequence_number: u16,
     source_identifier: u32,
+    protector: Option<Protector>,
 }
 
 impl Sender {
@@ -78,7 +79,21 @@ impl Sender {
             start: None,
             sequence_number: 0,
             source_identifier: time.subsec_nanos() ^ std::process::id().rotate_left(16),
+            protector: None,
         })
+    }
+
+    /// Adds FEC (Forward Error Correction) of SMPTE (Society of Motion Picture and Television Engineers) ST 2022-1:
+    /// columns to the port 2 above the stream, rows to the port 4 above. Only an RTP stream can have it.
+    pub fn protect(&mut self, protector: Protector) -> Result<(), String> {
+        if !self.destination.real_time_protocol {
+            return Err("forward error correction needs RTP".into());
+        }
+        if self.destination.address.port() > u16::MAX - 4 {
+            return Err("forward error correction needs the 4 ports above the stream".into());
+        }
+        self.protector = Some(protector);
+        Ok(())
     }
 
     /// Waits until the time of the next datagram of the multiplexer, then sends it. Call it again and again, and push
@@ -93,6 +108,13 @@ impl Sender {
             None if now.duration_since(start + elapsed) > LARGEST_LAG => self.start = now.checked_sub(elapsed),
             None => {}
         }
+        self.send_now(multiplexer)
+    }
+
+    /// Sends the next datagram of the multiplexer at once. Why: a caller that has its own clock (the media clock of a
+    /// console) says when each datagram is due: when [`Multiplexer::clock`] is not ahead of that clock.
+    pub fn send_now(&mut self, multiplexer: &mut Multiplexer) -> std::io::Result<()> {
+        let stream_time = multiplexer.clock();
         let mut datagram = Vec::with_capacity(12 + PACKETS_IN_DATAGRAM * PACKET_SIZE);
         if self.destination.real_time_protocol {
             datagram.extend([0x80, PAYLOAD_TYPE]);
@@ -105,6 +127,14 @@ impl Sender {
             datagram.extend(multiplexer.packet());
         }
         self.socket.send_to(&datagram, self.destination.address)?;
+        if let Some(protector) = &mut self.protector {
+            let number = self.sequence_number.wrapping_sub(1);
+            for (above, repair) in protector.add(number, stream_time as u32, &datagram[12..]) {
+                let mut address = self.destination.address;
+                address.set_port(address.port() + above);
+                self.socket.send_to(&repair, address)?;
+            }
+        }
         Ok(())
     }
 }

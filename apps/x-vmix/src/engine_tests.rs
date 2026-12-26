@@ -1,6 +1,6 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The tests of the mixer's engine: the buses, the transitions, the keyers, the auxiliaries, the presets, the macros and
-//! the readback of the console.
+//! The tests of the mixer's engine (engine.rs): the buses, the takes, the keyers, the auxiliaries, the media players
+//! and the macros.
 
 use super::*;
 

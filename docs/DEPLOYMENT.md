@@ -193,6 +193,9 @@ that this table does not name. A variable set in the environment wins over `tap.
 | `WBS_MXL_SWEEP_EVERY_S` | `3600` | Seconds between two sweeps of idle flows (a test Tap sets a few, to measure the sweep in minutes). |
 | `WBS_MXL_IP` | the host's first IPv4 | The address written in the SDPs and used for multicast. |
 | `WBS_TAP_REPO` | none | The Tap checkout, where `apps/cbc` finds the lab compose file first. |
+| `WBS_CONDITIONING_APPLY` | set by the installer | The program that APPLY (X-conditioning) runs to restart the colour corrector or the frame rate converter (linux/conditioning/apply.sh). |
+| `WBS_FFMPEG` | `ffmpeg` | The FFmpeg program of the transport stream sender and receiver. |
+| `WBS_FUZZ_ROUNDS` | `300` | Tests only: the rounds of the transport stream monitor's random damage test. |
 
 **Network audio and discovery**
 
@@ -207,7 +210,6 @@ that this table does not name. A variable set in the environment wins over `tap.
 | `WBS_DISCOVERY_RTSP_PORT` | `9011` | RTSP port of Discovery's wrapped streams. |
 | `WBS_DISCOVERY_LIVE` | none | `1` lets Discovery announce whatever the profile or a dry run says. |
 | `WBS_DISCOVERY_FILE` | `discovery.json` beside the log | Discovery's saved streams. |
-| `WBS_CONDITIONING_APPLY` | none | The program of the installer that APPLY of CONDITIONING runs to restart its colour corrector and frame rate converter (linux/conditioning/apply.sh). |
 | `WBS_SDP_DIR` | `sdp/` beside the log | One `.sdp` file per heard SAP session; set empty for none. |
 | `WBS_DIST_FILE` | `dist.json` beside the log | DISTRIBUTION's saved DAs. |
 | `WBS_NMOS_PORT` | `9012` | The Tap's NMOS IS-04/05 node (Discovery). |
