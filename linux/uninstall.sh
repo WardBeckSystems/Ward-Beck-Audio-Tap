@@ -94,6 +94,7 @@ fi
 # 3. Remove files (the XTM (Ward-Beck XTM console) site and its drop-in too; the logs in ~/.local/state stay)
 DATA_FOLDER="${XDG_DATA_HOME:-$HOME/.local/share}/ward-beck-audio-tap"
 rm -f "$BINARY_FOLDER/ward-beck-audio-tap" "$BINARY_FOLDER/ward-beck-audio-tap-uninstall" "$BINARY_FOLDER/ward-beck-audio-tab" "$BINARY_FOLDER/ward-beck-audio-tab-uninstall"
+rm -f "$BINARY_FOLDER/ward-beck-aes70"; rm -rf "$HOME/.local/share/ward-beck/aes70"   # the AES70 controller
 rm -f "$BINARY_FOLDER/ward-beck-spectrolith"   # the spectrolith worker (an install option, Tap #36)
 rm -rf "$BINARY_FOLDER/ward-beck.processes"   # the named hard links of the processes, ward-beck-<name> (host/src/racks/supervisor.rs named_link)
 rm -f "$BINARY_FOLDER/ward-beck-audio-tap.new"   # a new binary that an install left before its rename (install.sh)
