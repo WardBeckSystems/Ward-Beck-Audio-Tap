@@ -10,9 +10,8 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+# A newer push or pull request commit cancels the older run's jobs, one concurrency group for each job. Job hostile-page
+# has none: every run finishes it, so each pushed change to main shows that test's own result (Tap #126).
 # No job here writes anything: the token reads only.
 permissions:
   contents: read
@@ -24,6 +23,9 @@ jobs:
   # Every releases/.../download/ link of the read-mes and the manual names a file that release.yml makes (Tap #130).
   # No network here: release.yml waits for this run before it publishes. install-roundtrip.yml asks the links themselves.
   release-link-names:
+    concurrency:
+      group: ci-${{ github.ref }}-release-link-names
+      cancel-in-progress: true
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     steps:
@@ -39,6 +41,9 @@ jobs:
   # Windows and macOS compile (Tap #92): an arm that only they build (#[cfg(not(unix))]) is otherwise seen first by
   # release.yml's Build step (Tap #90).
   other-systems:
+    concurrency:
+      group: ci-${{ github.ref }}-other-systems-${{ matrix.os }}
+      cancel-in-progress: true
     name: compile ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -63,6 +68,9 @@ jobs:
 
   # The crates that `cargo test --workspace` does not reach (Tap #93), in a job of their own beside the main tests.
   outside-workspace:
+    concurrency:
+      group: ci-${{ github.ref }}-outside-workspace
+      cancel-in-progress: true
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:
@@ -86,6 +94,9 @@ jobs:
         run: bash .github/scripts/test-outside-workspace.sh
 
   test:
+    concurrency:
+      group: ci-${{ github.ref }}-test
+      cancel-in-progress: true
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:
@@ -156,3 +167,33 @@ jobs:
           done
           echo "plugins checked: $(echo $plugins | wc -w)"
           test -z "$failed" || { echo "::error::plugins that do not build on their own:$failed"; exit 1; }
+
+  # A web page that is not a Ward-Beck page cannot drive the Tap (Tap #126): a hostile page in headless Chrome against
+  # the real binary, every request refused. release.yml runs the same test on the release build, and publishes nothing
+  # until this run is green.
+  hostile-page:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Submodules
+        run: git submodule update --init Generators PTP Watermark modules MXL-SDK && git submodule update --init --recursive modules/COMS.WBSps.ca
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1; the toolchain is the input below
+        with:
+          toolchain: 1.94.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: hostile-page
+      - name: ALSA headers (LOGIC's MIDI) + libudev (the Stream Deck driver)
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev pkg-config libclang-dev
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - name: Build the Tap
+        if: ${{ !cancelled() }}
+        run: cargo build -p ward-beck-audio-tap
+      - name: Hostile page
+        if: ${{ !cancelled() }}
+        run: node host/tests/hostile-origin.mjs ./target/debug/ward-beck-audio-tap
