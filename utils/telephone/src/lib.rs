@@ -1,0 +1,24 @@
+// Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+//! One SIP (Session Initiation Protocol) telephone line (XTM.WBSps.ca#266): it registers to an exchange, makes and
+//! takes one call at a time, and carries one mono G.711 channel each way.
+//!
+//! Limits, so that a line cannot be abused (XTM.WBSps.ca#266):
+//! - SIP packets are taken from the exchange's address only.
+//! - One call at a time: a second caller gets BUSY.
+//! - A dialled number is digits, * # and a leading + only, at most 32 characters.
+//! - A call ends by itself after the longest call time of the account.
+//! - No call is answered unless the account says so, or the operator answers it.
+//!
+//! The password lives in memory only: this library writes no file.
+//! Not encrypted: SIP goes over UDP (User Datagram Protocol) and the audio as plain RTP (Real-time Transport
+//! Protocol). TLS (Transport Layer Security) and SRTP (Secure Real-time Transport Protocol) are not done yet, so use
+//! it on a trusted network only.
+
+pub mod audio;
+pub mod companding;
+mod line;
+pub mod packet;
+pub mod session;
+
+pub use audio::Audio;
+pub use line::{Account, Command, Event, Line};

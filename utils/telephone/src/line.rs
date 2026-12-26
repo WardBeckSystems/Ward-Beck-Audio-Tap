@@ -1,0 +1,399 @@
+// Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+//! The line itself: registration, the one call, and the orders of the operator.
+
+use crate::audio::{self, Audio};
+use crate::companding::Law;
+use crate::session;
+use rsipstack::dialog::authenticate::Credential;
+use rsipstack::dialog::dialog::{Dialog, DialogState};
+use rsipstack::dialog::dialog_layer::DialogLayer;
+use rsipstack::dialog::invitation::InviteOption;
+use rsipstack::dialog::invite_dialog::InviteDialog;
+use rsipstack::dialog::registration::Registration;
+use rsipstack::dialog::DialogId;
+use rsipstack::sip::{self, prelude::HeadersExt, Header, Method, StatusCode};
+use rsipstack::transaction::transaction::Transaction;
+use rsipstack::transport::{udp::UdpConnection, TransportLayer};
+use rsipstack::EndpointBuilder;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::net::UdpSocket;
+use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
+use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
+
+/// The account of a line on an exchange, and its limits.
+#[derive(Clone)]
+pub struct Account {
+    pub exchange: SocketAddr,
+    pub user: String,
+    pub password: String,
+    /// How long one registration lasts; it is renewed before that.
+    pub registration_seconds: u32,
+    /// Answer a caller without the operator.
+    pub answer_by_itself: bool,
+    /// The longest one call may last.
+    pub longest_call: Duration,
+}
+
+/// An order to the line.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Command {
+    Dial(String),
+    Answer,
+    HangUp,
+}
+
+/// What the line tells its owner.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Event {
+    Registered,
+    RegistrationFailed(String),
+    Ringing { caller: String },
+    Connected { law: Law },
+    Ended(String),
+}
+
+/// A running line. Dropping it stops the line.
+pub struct Line {
+    pub commands: UnboundedSender<Command>,
+    pub events: UnboundedReceiver<Event>,
+    stop: CancellationToken,
+}
+
+impl Drop for Line {
+    fn drop(&mut self) {
+        self.stop.cancel();
+    }
+}
+
+/// Gives the audio of each new call.
+pub type AudioSource = Box<dyn FnMut() -> Box<dyn Audio> + Send>;
+
+/// True for a number that can be dialled: digits, * and #, with + first at most.
+fn can_dial(number: &str) -> bool {
+    let digits = number.strip_prefix('+').unwrap_or(number);
+    !digits.is_empty() && number.len() <= 32 && digits.chars().all(|character| character.is_ascii_digit() || "*#".contains(character))
+}
+
+/// The one call of the line. Dropping it stops its audio, its time limit and an unanswered dial.
+struct Call {
+    dialog: InviteDialog,
+    socket: Arc<UdpSocket>,
+    /// What the caller offered (incoming calls only).
+    offer: Option<session::Remote>,
+    connected: bool,
+    tasks: Vec<JoinHandle<()>>,
+}
+
+impl Drop for Call {
+    fn drop(&mut self) {
+        for task in &self.tasks {
+            task.abort();
+        }
+    }
+}
+
+struct Worker {
+    account: Account,
+    local: IpAddr,
+    dialogs: Arc<DialogLayer>,
+    contact: sip::Uri,
+    states: rsipstack::dialog::dialog::DialogStateSender,
+    events: UnboundedSender<Event>,
+    audio: AudioSource,
+    call: Option<Call>,
+    /// Tells the worker that the call of this identity has lasted too long, or that its dial failed.
+    ended: UnboundedSender<(DialogId, String)>,
+}
+
+impl Line {
+    /// Opens the sockets and starts the line.
+    pub async fn start(account: Account, audio: AudioSource) -> rsipstack::Result<Line> {
+        // the local address that routes to the exchange
+        let probe = std::net::UdpSocket::bind("0.0.0.0:0")?;
+        probe.connect(account.exchange)?;
+        let local = probe.local_addr()?.ip();
+        drop(probe);
+
+        let stop = CancellationToken::new();
+        let transport = TransportLayer::new(stop.child_token());
+        let exchange = account.exchange.ip();
+        transport.set_whitelist(move |address: IpAddr| async move { address == exchange });
+        let connection = UdpConnection::create_connection(SocketAddr::new(local, 0), None, Some(stop.child_token())).await?;
+        let address = connection.get_addr().addr.clone();
+        transport.add_transport(connection.into());
+        let endpoint = EndpointBuilder::new()
+            .with_user_agent("Ward-Beck telephone line")
+            .with_cancel_token(stop.clone())
+            .with_transport_layer(transport)
+            .build();
+        let mut incoming = endpoint.incoming_transactions()?;
+        let dialogs = Arc::new(DialogLayer::new(endpoint.inner.clone()));
+        let (states, mut state_changes) = dialogs.new_dialog_state_channel();
+        let contact = sip::Uri::try_from(format!("sip:{}@{}", account.user, address))?;
+
+        let (commands, mut orders) = unbounded_channel();
+        let (events, event_receiver) = unbounded_channel();
+        let (ended, mut endings) = unbounded_channel();
+
+        let registration = Registration::new(endpoint.inner.clone(), Some(Credential {
+            username: account.user.clone(),
+            password: account.password.clone(),
+            ..Default::default()
+        }));
+        tokio::spawn(register(registration, account.clone(), events.clone(), stop.clone()));
+
+        let mut worker = Worker { account, local, dialogs, contact, states, events, audio, call: None, ended };
+        let stopped = stop.clone();
+        tokio::spawn(async move {
+            let serve = endpoint.inner.clone();
+            tokio::spawn(async move { serve.serve().await });
+            loop {
+                tokio::select! {
+                    _ = stopped.cancelled() => break,
+                    Some(transaction) = incoming.recv() => worker.request(transaction).await,
+                    Some(state) = state_changes.recv() => worker.state(state),
+                    Some(order) = orders.recv() => worker.order(order).await,
+                    Some((identity, reason)) = endings.recv() => worker.end_if(&identity, reason).await,
+                }
+            }
+        });
+        Ok(Line { commands, events: event_receiver, stop })
+    }
+}
+
+/// Registers, renews before the time runs out, and tries again after a failure, for as long as the line runs.
+async fn register(mut registration: Registration, account: Account, events: UnboundedSender<Event>, stop: CancellationToken) {
+    let server = match sip::Uri::try_from(format!("sip:{}", account.exchange)) {
+        Ok(server) => server,
+        Err(error) => {
+            let _ = events.send(Event::RegistrationFailed(error.to_string()));
+            return;
+        }
+    };
+    loop {
+        let result = tokio::select! {
+            _ = stop.cancelled() => return,
+            result = registration.register(server.clone(), Some(account.registration_seconds)) => result,
+        };
+        let (event, wait) = match result {
+            Ok(response) if response.status_code == StatusCode::OK => {
+                // renewed at half the time granted, so that one lost renewal does not drop the line
+                (Event::Registered, Duration::from_secs(u64::from(registration.expires().max(10) / 2)))
+            }
+            Ok(response) => (Event::RegistrationFailed(response.status_code.to_string()), Duration::from_secs(10)),
+            Err(error) => (Event::RegistrationFailed(error.to_string()), Duration::from_secs(5)),
+        };
+        let _ = events.send(event);
+        tokio::select! {
+            _ = stop.cancelled() => return,
+            _ = tokio::time::sleep(wait) => {}
+        }
+    }
+}
+
+fn session_header() -> Vec<Header> {
+    vec![Header::ContentType("application/sdp".into())]
+}
+
+impl Worker {
+    /// A request from the exchange: a new call, something within the call, or a question.
+    async fn request(&mut self, mut transaction: Transaction) {
+        let inside = transaction.original.to_header().ok().and_then(|to| to.tag().ok().flatten()).is_some();
+        if inside {
+            match self.dialogs.match_dialog(&transaction) {
+                Some(Dialog::Invite(mut dialog)) => {
+                    tokio::spawn(async move { dialog.handle(&mut transaction).await });
+                }
+                _ => {
+                    if transaction.original.method != Method::Ack {
+                        let _ = transaction.reply(StatusCode::CallTransactionDoesNotExist).await;
+                    }
+                }
+            }
+            return;
+        }
+        match transaction.original.method {
+            Method::Invite => self.ring(transaction).await,
+            Method::Options => {
+                let _ = transaction.reply(StatusCode::OK).await;
+            }
+            Method::Ack | Method::Cancel => {}
+            _ => {
+                let _ = transaction.reply(StatusCode::MethodNotAllowed).await;
+            }
+        }
+    }
+
+    async fn ring(&mut self, mut transaction: Transaction) {
+        if self.call.is_some() {
+            let _ = transaction.reply(StatusCode::BusyHere).await;
+            return;
+        }
+        let Some(offer) = session::read(&transaction.original.body) else {
+            let _ = transaction.reply(StatusCode::NotAcceptableHere).await;
+            return;
+        };
+        let caller = transaction.original.from_header().map(|from| from.value().to_string()).unwrap_or_default();
+        let socket = match UdpSocket::bind(SocketAddr::new(self.local, 0)).await {
+            Ok(socket) => Arc::new(socket),
+            Err(_) => {
+                let _ = transaction.reply(StatusCode::ServerInternalError).await;
+                return;
+            }
+        };
+        let Ok(dialog) = self.dialogs.get_or_create_server_invite(&transaction, self.states.clone(), None, Some(self.contact.clone())) else {
+            let _ = transaction.reply(StatusCode::ServerInternalError).await;
+            return;
+        };
+        let _ = dialog.ringing(None, None);
+        let mut handled = dialog.clone();
+        tokio::spawn(async move { handled.handle(&mut transaction).await });
+        self.call = Some(Call { dialog, socket, offer: Some(offer), connected: false, tasks: Vec::new() });
+        let _ = self.events.send(Event::Ringing { caller });
+        if self.account.answer_by_itself {
+            self.answer().await;
+        }
+    }
+
+    async fn order(&mut self, order: Command) {
+        match order {
+            Command::Dial(number) => self.dial(number).await,
+            Command::Answer => self.answer().await,
+            Command::HangUp => self.hang_up("hung up".into()).await,
+        }
+    }
+
+    async fn answer(&mut self) {
+        let Some(call) = self.call.as_mut().filter(|call| !call.connected) else { return };
+        let Some(offer) = call.offer else { return };
+        let Ok(local) = call.socket.local_addr() else { return };
+        let body = session::describe(local, &[offer.law]).into_bytes();
+        if call.dialog.accept(Some(session_header()), Some(body)).is_ok() {
+            self.connect(offer);
+        }
+    }
+
+    async fn dial(&mut self, number: String) {
+        if self.call.is_some() || !can_dial(&number) {
+            let _ = self.events.send(Event::Ended(if self.call.is_some() { "the line is in use" } else { "not a number" }.into()));
+            return;
+        }
+        match self.invite(&number).await {
+            Ok(call) => self.call = Some(call),
+            Err(error) => {
+                let _ = self.events.send(Event::Ended(error.to_string()));
+            }
+        }
+    }
+
+    async fn invite(&mut self, number: &str) -> rsipstack::Result<Call> {
+        let socket = Arc::new(UdpSocket::bind(SocketAddr::new(self.local, 0)).await?);
+        let option = InviteOption {
+            caller: sip::Uri::try_from(format!("sip:{}@{}", self.account.user, self.account.exchange))?,
+            // # is not allowed in the user part of an address: it goes escaped
+            callee: sip::Uri::try_from(format!("sip:{}@{}", number.replace('#', "%23"), self.account.exchange))?,
+            contact: self.contact.clone(),
+            content_type: Some("application/sdp".into()),
+            offer: Some(session::describe(socket.local_addr()?, &[Law::ALaw, Law::MuLaw]).into_bytes()),
+            credential: Some(Credential {
+                username: self.account.user.clone(),
+                password: self.account.password.clone(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        // the answer reaches the worker as a state change; this task only reports a dial that fails
+        let (dialog, invite) = self.dialogs.do_invite_future(option, self.states.clone())?;
+        let (identity, ended) = (dialog.id(), self.ended.clone());
+        let task = tokio::spawn(async move {
+            let reason = match invite.await {
+                Ok((_, Some(response))) if response.status_code.kind() == sip::StatusCodeKind::Successful => return,
+                Ok((_, Some(response))) => response.status_code.to_string(),
+                Ok((_, None)) => "no answer".into(),
+                Err(error) => error.to_string(),
+            };
+            let _ = ended.send((identity, reason));
+        });
+        Ok(Call { dialog, socket, offer: None, connected: false, tasks: vec![task] })
+    }
+
+    /// Starts the audio and the time limit of the call.
+    fn connect(&mut self, remote: session::Remote) {
+        let Some(call) = self.call.as_mut() else { return };
+        call.connected = true;
+        call.tasks.push(tokio::spawn(audio::run(call.socket.clone(), remote, (self.audio)())));
+        let (identity, ended, longest) = (call.dialog.id(), self.ended.clone(), self.account.longest_call);
+        call.tasks.push(tokio::spawn(async move {
+            tokio::time::sleep(longest).await;
+            let _ = ended.send((identity, "the longest call time is over".into()));
+        }));
+        let _ = self.events.send(Event::Connected { law: remote.law });
+    }
+
+    /// A change of a call: the far side answered, or the call is over.
+    fn state(&mut self, state: DialogState) {
+        match state {
+            DialogState::Confirmed(identity, response) => {
+                let ours = self.call.as_ref().is_some_and(|call| !call.connected && call.offer.is_none() && same_call(&call.dialog.id(), &identity));
+                if ours {
+                    match session::read(&response.body) {
+                        Some(remote) => self.connect(remote),
+                        None => {
+                            let _ = self.ended.send((identity, "the answer has no G.711 audio".into()));
+                        }
+                    }
+                }
+            }
+            DialogState::Terminated(identity, reason) => {
+                self.dialogs.remove_dialog(&identity);
+                if self.call.as_ref().is_some_and(|call| same_call(&call.dialog.id(), &identity)) {
+                    self.call = None;
+                    let _ = self.events.send(Event::Ended(format!("{reason:?}")));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    async fn end_if(&mut self, identity: &DialogId, reason: String) {
+        if self.call.as_ref().is_some_and(|call| same_call(&call.dialog.id(), identity)) {
+            self.hang_up(reason).await;
+        }
+    }
+
+    /// Ends the call, whatever its state: refuses a ringing one, cancels a dial, or says goodbye.
+    async fn hang_up(&mut self, reason: String) {
+        let Some(call) = self.call.take() else { return };
+        if call.offer.is_some() && !call.connected {
+            let _ = call.dialog.reject(Some(StatusCode::Decline), None);
+        } else {
+            // in its own task: an exchange that does not reply must not hold the line
+            let dialog = call.dialog.clone();
+            tokio::spawn(async move { dialog.hangup().await });
+        }
+        let _ = self.events.send(Event::Ended(reason));
+    }
+}
+
+/// The same call: the far tag of a dial is filled in only once the far side replies.
+fn same_call(first: &DialogId, second: &DialogId) -> bool {
+    first.call_id == second.call_id && first.local_tag == second.local_tag
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_telephone_numbers_are_dialled() {
+        for number in ["101", "+14165550100", "*98", "12#"] {
+            assert!(can_dial(number), "{number}");
+        }
+        for number in ["", "+", "1+1", "bob", "101@elsewhere", "1;transport=tcp", "123456789012345678901234567890123"] {
+            assert!(!can_dial(number), "{number}");
+        }
+    }
+}

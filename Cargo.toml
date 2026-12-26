@@ -59,7 +59,9 @@ members = [
 exclude = ["OBS", "PTP", "Generators", "Watermark", "mxl-hands-on", "MXL-SDK", "utils/gpu", "apps/spectrolith/worker",
     # module crates that Plugin-Core takes by git URL, with no workspace keys of their own: excluded so that cargo
     # tests them by themselves (.github/scripts/test-outside-workspace.sh, Tap #93)
-    "modules/Channel-Shuffler.WBSps.ca/rust", "modules/Long-Delay.WBSps.ca/rust", "modules/Trim.WBSps.ca/rust"]
+    "modules/Channel-Shuffler.WBSps.ca/rust", "modules/Long-Delay.WBSps.ca/rust", "modules/Trim.WBSps.ca/rust",
+    # the SIP (Session Initiation Protocol) telephone line: its own lock file, no Tap crate uses it yet (XTM.WBSps.ca#266)
+    "utils/telephone"]
 resolver = "2"
 
 [workspace.package]

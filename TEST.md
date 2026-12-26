@@ -11,6 +11,8 @@ Run these commands in this repository:
 cargo test -p ward-beck-audio-tap
 cargo test -p wbs-plugin -p wbs-common -p wbs-values -p wbs-log -p wbs-sys -p wbs-net -p wbs-plugin-build
 cargo test -p wbs-transport-stream -- --include-ignored   # --include-ignored needs ffmpeg
+cargo test --manifest-path utils/telephone/Cargo.toml      # a workspace of its own
+bash utils/telephone/test-exchange/run.sh                  # the same against Asterisk; needs docker
 target/release/ward-beck-audio-tap --check
 ```
 
@@ -30,6 +32,7 @@ target/release/ward-beck-audio-tap --check
 | `wbs-log` | The timestamp format. The tail, and the limit of repeated lines. |
 | `wbs-net` | The RFC 7273 reference clock line. |
 | `wbs-transport-stream` | The programme tables of two programmes (a table over two packets, a wrong checksum), audio units and their presentation times from pieces of any size, the chosen packet identifiers, the error counters, the packet boundary after noise, damaged bytes. With ffmpeg (`tests/ffmpeg.rs`): five audio codings (MPEG audio, AAC, AC-3, E-AC-3, 302M) come out byte for byte as ffmpeg takes them out. The multiplexer (`src/multiplex_tests.rs`): its stream read back with every unit and time, clock references and tables at their intervals, late units counted, wrong setups refused. With ffmpeg as receiver (`tests/output.rs`, loopback only): MPEG audio, AAC, AC-3 and 302M decoded from unicast UDP and from multicast RTP opened by its SDP. Not checked with a TR 101 290 analyser. |
+| `wbs-telephone` | The SIP (Session Initiation Protocol) telephone line: G.711 both laws over every sample, the audio packets and the jitter buffer (order, wrap, loss, late, bounded), the call's description, the numbers that may be dialled. With the test exchange (`utils/telephone/test-exchange/run.sh`): registration, calls both ways with each side's tone heard by the other and not by itself on the line, hang-up from either side, busy, decline, cancel, the longest call time, a wrong password, and registration again after the exchange restarts. |
 | `--check` | The Tap page and its CORS guard, then the `check` of each plugin. |
 
 ## Test by hand

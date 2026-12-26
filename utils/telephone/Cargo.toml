@@ -1,0 +1,19 @@
+# Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+[package]
+name = "wbs-telephone"
+description = "A SIP (Session Initiation Protocol) telephone line: register, call, answer, hang up, one mono G.711 channel each way"
+version = "26.12.22"
+edition = "2021"
+license-file = "../../LICENSE"
+publish = false
+
+# A workspace of its own, with its own lock file: the telephone line brings tokio, which the Tap does not have, and no
+# Tap crate uses it yet (XTM.WBSps.ca#266). CI (Continuous Integration) tests it with
+# .github/scripts/test-outside-workspace.sh.
+[workspace]
+
+[dependencies]
+# rsipstack (MIT): the SIP messages, transactions and dialogs. Without its TLS, WebSocket and name lookup parts.
+rsipstack = { version = "0.8", default-features = false, features = ["platform-tokio"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time", "signal"] }
+tokio-util = "0.7"

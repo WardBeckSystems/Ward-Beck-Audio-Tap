@@ -1,0 +1,196 @@
+// Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+//! The line against a real exchange (XTM.WBSps.ca#266). Run with test-exchange/run.sh; without the exchange these
+//! tests are ignored.
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use wbs_telephone::packet::FRAME_SAMPLES;
+use wbs_telephone::{Account, Audio, Command, Event, Line};
+
+const AMPLITUDE: f64 = 8000.0;
+
+/// What a line heard: the samples of its last call.
+type Heard = Arc<Mutex<Vec<i16>>>;
+
+struct Tone {
+    hertz: f64,
+    position: u64,
+    heard: Heard,
+}
+
+impl Audio for Tone {
+    fn send(&mut self, frame: &mut [i16; FRAME_SAMPLES]) {
+        for sample in frame.iter_mut() {
+            *sample = (AMPLITUDE * (std::f64::consts::TAU * self.hertz * self.position as f64 / 8000.0).sin()) as i16;
+            self.position += 1;
+        }
+    }
+
+    fn receive(&mut self, frame: &[i16; FRAME_SAMPLES]) {
+        self.heard.lock().unwrap().extend_from_slice(frame);
+    }
+}
+
+/// The level of one frequency over the last second heard.
+fn level(heard: &Heard, hertz: f64) -> f64 {
+    let heard = heard.lock().unwrap();
+    let last = &heard[heard.len().saturating_sub(8000)..];
+    let (mut cosine, mut sine) = (0.0, 0.0);
+    for (position, sample) in last.iter().enumerate() {
+        let angle = std::f64::consts::TAU * hertz * position as f64 / 8000.0;
+        cosine += f64::from(*sample) * angle.cos();
+        sine += f64::from(*sample) * angle.sin();
+    }
+    (cosine * cosine + sine * sine).sqrt() * 2.0 / last.len().max(1) as f64
+}
+
+fn account(user: &str) -> Account {
+    Account {
+        exchange: std::env::var("WBS_TEST_EXCHANGE").expect("run test-exchange/run.sh").parse().unwrap(),
+        user: user.into(),
+        password: format!("test-{user}"),
+        registration_seconds: 20,
+        answer_by_itself: false,
+        longest_call: Duration::from_secs(600),
+    }
+}
+
+async fn line(account: Account, hertz: f64) -> (Line, Heard) {
+    let heard = Heard::default();
+    let kept = heard.clone();
+    let audio = Box::new(move || -> Box<dyn Audio> {
+        kept.lock().unwrap().clear();
+        Box::new(Tone { hertz, position: 0, heard: kept.clone() })
+    });
+    (Line::start(account, audio).await.unwrap(), heard)
+}
+
+/// Waits for the event that `wanted` accepts; other events pass.
+async fn wait_for(line: &mut Line, wanted: impl Fn(&Event) -> bool) -> Event {
+    tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            let event = line.events.recv().await.expect("the line stopped");
+            println!("{event:?}");
+            if wanted(&event) {
+                return event;
+            }
+        }
+    })
+    .await
+    .expect("the event did not come")
+}
+
+async fn registered(user: &str, hertz: f64) -> (Line, Heard) {
+    let (mut line, heard) = line(account(user), hertz).await;
+    wait_for(&mut line, |event| *event == Event::Registered).await;
+    (line, heard)
+}
+
+fn ringing(event: &Event) -> bool {
+    matches!(event, Event::Ringing { .. })
+}
+
+fn connected(event: &Event) -> bool {
+    matches!(event, Event::Connected { .. })
+}
+
+fn ended(event: &Event) -> bool {
+    matches!(event, Event::Ended(_))
+}
+
+async fn call(caller: &mut Line, number: &str, called: &mut Line) {
+    caller.commands.send(Command::Dial(number.into())).unwrap();
+    wait_for(called, ringing).await;
+    called.commands.send(Command::Answer).unwrap();
+    wait_for(called, connected).await;
+    wait_for(caller, connected).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the test exchange"]
+async fn calls_go_both_ways_and_either_side_hangs_up() {
+    let (mut first, first_heard) = registered("101", 700.0).await;
+    let (mut second, second_heard) = registered("102", 1900.0).await;
+    for (from_first, first_hangs_up) in [(true, true), (false, false), (true, false)] {
+        if from_first {
+            call(&mut first, "102", &mut second).await;
+        } else {
+            call(&mut second, "101", &mut first).await;
+        }
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        // each hears the other, and not itself
+        for (heard, far, own) in [(&first_heard, 1900.0, 700.0), (&second_heard, 700.0, 1900.0)] {
+            let (far, own) = (level(heard, far), level(heard, own));
+            println!("far tone {far:.0}, own tone {own:.0}");
+            assert!(far > 0.8 * AMPLITUDE && far < 1.2 * AMPLITUDE, "far tone {far}");
+            assert!(own < 0.02 * AMPLITUDE, "own tone {own}");
+        }
+        let (hanging, other) = if first_hangs_up { (&mut first, &mut second) } else { (&mut second, &mut first) };
+        hanging.commands.send(Command::HangUp).unwrap();
+        wait_for(hanging, ended).await;
+        wait_for(other, ended).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the test exchange"]
+async fn busy_decline_cancel_and_the_time_limit() {
+    let (mut first, _) = registered("101", 700.0).await;
+    let mut limited = account("102");
+    limited.longest_call = Duration::from_secs(3);
+    let (mut second, _) = line(limited, 1900.0).await;
+    wait_for(&mut second, |event| *event == Event::Registered).await;
+    let (mut third, _) = registered("103", 440.0).await;
+
+    // the time limit ends the call for both
+    call(&mut first, "102", &mut second).await;
+    // a third caller gets busy while the line is in a call
+    third.commands.send(Command::Dial("102".into())).unwrap();
+    wait_for(&mut third, ended).await;
+    assert_eq!(wait_for(&mut second, ended).await, Event::Ended("the longest call time is over".into()));
+    wait_for(&mut first, ended).await;
+
+    // the called line declines
+    first.commands.send(Command::Dial("102".into())).unwrap();
+    wait_for(&mut second, ringing).await;
+    second.commands.send(Command::HangUp).unwrap();
+    wait_for(&mut second, ended).await;
+    wait_for(&mut first, ended).await;
+
+    // the caller gives up while it rings
+    first.commands.send(Command::Dial("102".into())).unwrap();
+    wait_for(&mut second, ringing).await;
+    first.commands.send(Command::HangUp).unwrap();
+    wait_for(&mut first, ended).await;
+    wait_for(&mut second, ended).await;
+
+    // and the lines still work
+    call(&mut first, "102", &mut second).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the test exchange"]
+async fn a_wrong_password_does_not_register() {
+    let mut wrong = account("103");
+    wrong.password = "wrong".into();
+    let (mut third, _) = line(wrong, 440.0).await;
+    let event = wait_for(&mut third, |_| true).await;
+    assert!(matches!(event, Event::RegistrationFailed(_)), "{event:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the test exchange"]
+async fn a_restarted_exchange_is_registered_to_again() {
+    let container = std::env::var("WBS_TEST_EXCHANGE_CONTAINER").expect("run test-exchange/run.sh");
+    let (mut first, _) = registered("101", 700.0).await;
+    let (mut second, _) = registered("102", 1900.0).await;
+    let stopped = std::process::Command::new("docker").args(["exec", &container, "asterisk", "-rx", "core stop now"]).status().unwrap();
+    assert!(stopped.success());
+    tokio::time::sleep(Duration::from_secs(8)).await;
+    // the exchange has forgotten both: wait for each to register again (events of before the stop are skipped)
+    for line in [&mut first, &mut second] {
+        while line.events.try_recv().is_ok() {}
+        wait_for(line, |event| *event == Event::Registered).await;
+    }
+    call(&mut first, "102", &mut second).await;
+}
