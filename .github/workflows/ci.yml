@@ -1,5 +1,5 @@
 # Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-# CI: every test of the workspace (host, plugin, apps, utils, the XTM modules' plugins), clippy with warnings as
+# CI: every test of the workspace (host, apps, utils, core, the XTM modules' plugins), clippy with warnings as
 # errors, and every plugin built on its own (cargo check -p <plugin>), on every push and pull request.
 # release.yml builds and packages; this is the gate.
 # Three style lints are allowed in .cargo/config.toml (indexed loops over planar audio, long callback types, DSP
@@ -62,7 +62,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Submodules
-        run: git submodule update --init Generators PTP Watermark modules MXL-SDK && git submodule update --init --recursive modules/COMS.WBSps.ca
+        run: git submodule update --init core Generators PTP Watermark modules MXL-SDK && git submodule update --init --recursive modules/COMS.WBSps.ca
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1; the toolchain is the input below
         with:
           toolchain: 1.94.1
@@ -84,7 +84,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Submodules
-        run: git submodule update --init Generators PTP Watermark modules MXL-SDK && git submodule update --init --recursive modules/COMS.WBSps.ca
+        run: git submodule update --init core Generators PTP Watermark modules MXL-SDK && git submodule update --init --recursive modules/COMS.WBSps.ca
       - name: Plugin-Core beside the Tap (utils/gpu takes it by path)
         run: |
           git init -q ../Ward-Beck-Plugin-Core
@@ -110,7 +110,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Submodules
-        run: git submodule update --init Generators PTP Watermark modules MXL-SDK && git submodule update --init --recursive modules/COMS.WBSps.ca
+        run: git submodule update --init core Generators PTP Watermark modules MXL-SDK && git submodule update --init --recursive modules/COMS.WBSps.ca
       # Pinned: each Rust release adds clippy lints; move the pin on purpose, fixing what the new lints find.
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1; the toolchain is the input below
         with:
@@ -153,6 +153,13 @@ jobs:
       - name: Clippy
         if: ${{ !cancelled() }}
         run: cargo clippy --workspace --all-targets -- -D warnings
+      # A lock file written inside a checkout with a [patch] configuration above it holds entries that a clone of the
+      # module repository alone does not build, and `cargo test --locked` fails there (Tap #101).
+      - name: Each module's lock file holds only what the module builds
+        if: ${{ !cancelled() }}
+        run: |
+          bad=$(grep -l 'patch.unused' modules/*/rust/Cargo.lock modules/*/rust/*/Cargo.lock modules/*/*/rust/Cargo.lock 2>/dev/null || true)
+          test -z "$bad" || { echo "::error::lock files with unused patches: $bad"; exit 1; }
       # Modularity: every plugin builds on its own (no feature or dependency borrowed from another plugin in the
       # workspace build). The plugins are read from the host's Cargo.toml (cargo metadata), not listed here: each path
       # dependency of the host that builds its endpoint catalogue with wbs-plugin-build.
@@ -185,7 +192,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Submodules
-        run: git submodule update --init Generators PTP Watermark modules MXL-SDK && git submodule update --init --recursive modules/COMS.WBSps.ca
+        run: git submodule update --init core Generators PTP Watermark modules MXL-SDK && git submodule update --init --recursive modules/COMS.WBSps.ca
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1; the toolchain is the input below
         with:
           toolchain: 1.94.1
