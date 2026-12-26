@@ -5,10 +5,11 @@
 //! bonjour.rs calls `rtsp_listening`; lib.rs reads `RTSP` for the status and the devices.
 
 use crate::{quiet, rtsp_port, sdp, state};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::OnceLock;
 use std::time::Duration;
+use wbs_common::limit::{ConnectionLimit, MAXIMUM_CONNECTIONS};
 
 /// The port of the RTSP responder after the first bind (None: the bind failed).
 ///
@@ -28,13 +29,14 @@ pub(crate) fn rtsp_listening() -> Option<u16> {
         match TcpListener::bind((wbs_common::profile::bind_ip("rtsp-discovery", Some("WBS_DISCOVERY_LIVE")), port)) {
             Ok(listener) => {
                 wbs_common::spawn_named("discovery-rtsp", move || {
+                    let limit = ConnectionLimit::new("Discovery", MAXIMUM_CONNECTIONS);
                     for connection in listener.incoming().flatten() {
                         // Quiet again (the profile changed while the Tap runs): the port stays bound, and the responder
                         // answers no one.
                         if quiet() {
                             continue;
                         }
-                        wbs_common::spawn_named("disc-rtsp-c", move || rtsp_connection(connection));
+                        limit.spawn("disc-rtsp-c", move || rtsp_connection(connection));
                     }
                 });
                 wbs_log::info("Discovery", &format!("RTSP on :{port} for wrapped streams"));
@@ -79,7 +81,8 @@ fn rtsp_connection(connection: TcpStream) {
         let mut request = String::new();
         loop {
             let mut line = String::new();
-            match reader.read_line(&mut line) {
+            // one byte past the largest request: a line with no end must not grow without limit
+            match (&mut reader).take(8193).read_line(&mut line) {
                 Ok(0) | Err(_) => return,
                 Ok(_) => {}
             }
@@ -108,5 +111,21 @@ fn rtsp_connection(connection: TcpStream) {
         if out.write_all(reply.as_bytes()).is_err() {
             return;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A request line with no end closes the connection; it is not collected for ever.
+    #[test]
+    fn a_line_with_no_end_closes_the_connection() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let server = listener.accept().unwrap().0;
+        let thread = std::thread::spawn(move || rtsp_connection(server));
+        client.write_all(&[b'a'; 8193]).unwrap();
+        thread.join().unwrap();
     }
 }

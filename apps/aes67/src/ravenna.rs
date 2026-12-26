@@ -7,11 +7,12 @@
 use crate::transmitters::{state, Transmitter};
 use crate::{host_v4, no_bonjour, rtsp_port, MDNS_TYPE};
 use mdns_sd::{ServiceDaemon, ServiceInfo};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::Ordering;
 use std::sync::OnceLock;
 use std::time::Duration;
+use wbs_common::limit::{ConnectionLimit, MAXIMUM_CONNECTIONS};
 
 /// Gives the mDNS responder. Starts it with the first transmitter. None = a dry run, a quiet profile or no RTSP.
 ///
@@ -52,12 +53,13 @@ fn rtsp_listening() -> Option<u16> {
         match TcpListener::bind((wbs_common::profile::bind_ip("rtsp-aes67", None), port)) {
             Ok(listener) => {
                 wbs_common::spawn_named("aes67-rtsp", move || {
+                    let limit = ConnectionLimit::new("AES67", MAXIMUM_CONNECTIONS);
                     for client in listener.incoming().flatten() {
                         // Quiet again (the profile changed live): the port stays bound, but no client gets an answer.
                         if no_bonjour() {
                             continue;
                         }
-                        wbs_common::spawn_named("aes67-rtsp-c", move || rtsp_connection(client));
+                        limit.spawn("aes67-rtsp-c", move || rtsp_connection(client));
                     }
                 });
                 println!("[AES67] RTSP on :{port} (Bonjour {MDNS_TYPE})");
@@ -225,7 +227,8 @@ fn rtsp_connection(connection: TcpStream) {
         let mut request = String::new();
         loop {
             let mut line = String::new();
-            match reader.read_line(&mut line) {
+            // one byte past the largest request: a line with no end must not grow without limit
+            match (&mut reader).take(8193).read_line(&mut line) {
                 Ok(0) | Err(_) => return,
                 Ok(_) => {}
             }
