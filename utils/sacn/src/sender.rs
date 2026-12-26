@@ -33,18 +33,23 @@ pub enum Destination {
     /// each universe to its own group 239.255.hi.lo
     Multicast,
     /// every universe to this one address
-    Unicast(IpAddr),
+    Unicast(Ipv4Addr),
 }
 
 impl Destination {
-    /// Reads "" / "multicast" as Multicast, an IP (Internet Protocol) address as Unicast. Why: the settings keep the
-    /// text.
+    /// Reads "" / "multicast" as Multicast, an IPv4 (Internet Protocol version 4) address as Unicast. An IPv6
+    /// (Internet Protocol version 6) address is refused: the socket is IPv4 and could never send to it. Why: the settings
+    /// keep the text.
     pub fn parse(text: &str) -> Result<Destination, String> {
         let text = text.trim();
         if text.is_empty() || text.eq_ignore_ascii_case("multicast") {
             return Ok(Destination::Multicast);
         }
-        text.parse::<IpAddr>().map(Destination::Unicast).map_err(|_| format!("not an IP address: {text}"))
+        match text.parse::<IpAddr>() {
+            Ok(IpAddr::V4(address)) => Ok(Destination::Unicast(address)),
+            Ok(IpAddr::V6(_)) => Err(format!("an IPv6 address cannot be used, sACN is sent over IPv4 only: give an IPv4 address, not {text}")),
+            Err(_) => Err(format!("not an IPv4 address: {text}")),
+        }
     }
 }
 
@@ -119,7 +124,7 @@ impl Sender {
     fn address(&self, universe: u16) -> SocketAddr {
         match self.destination {
             Destination::Multicast => SocketAddr::from((multicast_address(universe), self.port)),
-            Destination::Unicast(ip) => SocketAddr::new(ip, self.port),
+            Destination::Unicast(address) => SocketAddr::from((address, self.port)),
         }
     }
 
@@ -302,11 +307,15 @@ mod tests {
         assert!(sender.offer(0, &data, Instant::now()).is_err(), "universe 0 is reserved");
     }
 
-    /// The destination text: empty = multicast, an address = unicast, other text an error.
+    /// The destination text: empty = multicast, an IPv4 address = unicast, an IPv6 address or other text an error.
     #[test]
     fn destination_parse() {
         assert_eq!(Destination::parse("").unwrap(), Destination::Multicast);
         assert_eq!(Destination::parse("10.0.0.9").unwrap(), Destination::Unicast("10.0.0.9".parse().unwrap()));
         assert!(Destination::parse("nowhere").is_err());
+        for text in ["::1", "fe80::1", "2001:db8::9", "::ffff:10.0.0.9"] {
+            let message = Destination::parse(text).unwrap_err();
+            assert!(message.contains("IPv6 address cannot be used") && message.contains(text), "{message}");
+        }
     }
 }

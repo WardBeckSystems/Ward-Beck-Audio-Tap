@@ -118,7 +118,7 @@ SET 3) is at `address + k × slots`: `DIM` 1 slot (intensity), `DIM+CCT` 2 slots
 | Protocol | ANSI E1.31-2018 data packets (root, framing, DMP layers), null START code, 1 … 512 slots |
 | Port | **UDP 5568**, out only (the Tap listens for nothing) |
 | Multicast (default) | universe *u* → **239.255.(u ÷ 256).(u mod 256)**, TTL 1 (the local network), the system's default interface |
-| Unicast | `dest` = one IP address: every universe goes there (a node that does not join groups) |
+| Unicast | `dest` = one IPv4 (Internet Protocol version 4) address: every universe goes there (a node that does not join groups). An IPv6 (Internet Protocol version 6) address is refused with a message; a saved destination that cannot be used sends nothing and `error` says why |
 | Rate | at most **44 packets a second for each universe**; a changed universe goes at once, then three repeats; an unchanged one a keep-alive each 800 ms |
 | Sequence | one counter for each universe |
 | Universe discovery | every 10 s the universes being sent are listed on universe 64214 (239.255.250.214; to the one address when the destination is unicast) |
@@ -163,7 +163,7 @@ the meters move (unchanged universes drop to the keep-alive).
 | `meter-sacn/mode` | RGB / RGBW / DIMMER | the fixture |
 | `meter-sacn/unlit` | 0 … 100 % | the unlit lamps |
 | `meter-sacn/priority` | 0 … 200 | sACN priority |
-| `meter-sacn/dest` | text | "" = multicast, else one IP |
+| `meter-sacn/dest` | text | "" = multicast, else one IPv4 address |
 | `meter-sacn/scale`, `/law`, `/colours`, `/level` | | as above |
 | `lighting/enabled`, `/universe`, `/priority`, `/dest` | | the lighting output |
 | `lighting/protocol` | SACN / ART-NET | the lighting's protocol |

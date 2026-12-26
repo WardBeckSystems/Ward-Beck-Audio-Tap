@@ -164,7 +164,21 @@ fn run() {
         let now = Instant::now();
         let latest_revision = REV.load(Ordering::Acquire);
         // the sender: made at SACN on, its destination and priority follow the settings
-        let destination = wbs_sacn::Destination::parse(&current.destination).unwrap_or(wbs_sacn::Destination::Multicast);
+        // a saved destination that cannot be used sends nothing and says why: it never becomes multicast
+        let destination = match wbs_sacn::Destination::parse(&current.destination) {
+            Ok(destination) => destination,
+            Err(error) => {
+                if let Some(mut transmitter) = sender.take() {
+                    transmitter.terminate_all();
+                }
+                rig = None;
+                previous_universes.clear();
+                *status() = Status { error, ..Status::default() };
+                RATE.store(0, Ordering::Relaxed);
+                std::thread::sleep(Duration::from_millis(250));
+                continue;
+            }
+        };
         if sender.is_none() {
             let cid = wbs_sacn::Cid::parse(&current.cid).unwrap_or_else(wbs_sacn::Cid::random);
             match wbs_sacn::Sender::new(cid, &current.name, destination) {

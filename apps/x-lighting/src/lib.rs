@@ -293,7 +293,8 @@ fn load() -> State {
         address: output["address"].as_u64().unwrap_or(1).clamp(1, 512) as usize,
         footprint: output["footprint"].as_u64().unwrap_or(2).clamp(1, 2) as usize,
         priority: output["priority"].as_u64().unwrap_or(100).min(200) as u8,
-        destination: output["dest"].as_str().filter(|destination| wbs_sacn::Destination::parse(destination).is_ok()).unwrap_or("").into(),
+        // kept even when it cannot be used: the send thread then says why and sends nothing
+        destination: output["dest"].as_str().unwrap_or("").into(),
         name: output["name"].as_str().unwrap_or("WBS LIGHTING").into(),
         cid: output["cid"].as_str().filter(|text| wbs_sacn::Cid::parse(text).is_some()).unwrap_or("").into(),
     };
@@ -426,7 +427,22 @@ pub fn start() {
                 }
                 sender_now.sent
             } else {
-                let destination = wbs_sacn::Destination::parse(&output.destination).unwrap_or(wbs_sacn::Destination::Multicast);
+                // a saved destination that cannot be used sends nothing and says why: it never becomes multicast
+                let destination = match wbs_sacn::Destination::parse(&output.destination) {
+                    Ok(destination) => destination,
+                    Err(error) => {
+                        if let Some(mut transmitter) = sender.take() {
+                            transmitter.terminate_all();
+                            sent_before += transmitter.sent;
+                        }
+                        previous_universes.clear();
+                        *last_error() = error;
+                        RUNNING.store(false, Ordering::Relaxed);
+                        RATE.store(0, Ordering::Relaxed);
+                        std::thread::sleep(Duration::from_millis(250));
+                        continue;
+                    }
+                };
                 if sender.is_none() {
                     let cid = wbs_sacn::Cid::parse(&output.cid).unwrap_or_else(wbs_sacn::Cid::random);
                     match wbs_sacn::Sender::new(cid, &output.name, destination) {
@@ -563,6 +579,8 @@ mod tests {
         assert_eq!(post(json!({"protocol": "art-net"}).as_object().unwrap()).unwrap()["protocol"], "ART-NET");
         assert_eq!(post(json!({"protocol": "SACN"}).as_object().unwrap()).unwrap()["protocol"], "SACN");
         assert!(art_net_node("").is_err() && art_net_node("127.0.0.1").is_ok());
+        assert!(post(json!({"dest": "fe80::1"}).as_object().unwrap()).unwrap_err().contains("IPv6 address cannot be used"));
+        assert_eq!(get()["dest"], "");
     }
 
     /// The whole path on the wire: the floors' universes arrive at a receiver on 127.0.0.1 (never the multicast group).

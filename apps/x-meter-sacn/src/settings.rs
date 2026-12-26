@@ -32,7 +32,7 @@ pub struct Settings {
     pub level: f64,
     /// sACN priority 0 … 200
     pub priority: u8,
-    /// "" = multicast 239.255.hi.lo, else one unicast IP (Internet Protocol) address
+    /// "" = multicast 239.255.hi.lo, else one unicast IPv4 (Internet Protocol version 4) address
     pub destination: String,
     /// the flows metered, in order; empty = every born audio flow of the home domain
     pub meters: Vec<String>,
@@ -146,6 +146,10 @@ impl Settings {
                 one.insert(key.clone(), field.clone());
                 let _ = settings.apply(&one);
             }
+            // a saved destination is kept even when it cannot be used: the sender then says why and sends nothing
+            if let Some(destination) = object.get("dest").and_then(|destination| destination.as_str()) {
+                settings.destination = destination.to_string();
+            }
             if let Some(cid) = object.get("cid").and_then(|cid| cid.as_str()).filter(|cid| wbs_sacn::Cid::parse(cid).is_some()) {
                 settings.cid = cid.to_string();
             }
@@ -218,6 +222,10 @@ mod tests {
         assert_eq!(settings.apply(bad.as_object().unwrap()).unwrap_err(), "priority: a number 0 … 200");
         assert_eq!(settings, before);
         assert!(settings.apply(json!({"dest": "nowhere"}).as_object().unwrap()).is_err());
+        assert!(settings.apply(json!({"dest": "fe80::1"}).as_object().unwrap()).unwrap_err().contains("IPv6 address cannot be used"));
+        assert_eq!(settings, before);
+        // an address saved by an earlier version stays, and does not turn into multicast
+        assert_eq!(Settings::from_json(&json!({"dest": "fe80::1"})).destination, "fe80::1");
         assert!(settings.apply(json!({"universe": 0}).as_object().unwrap()).is_err());
     }
 
