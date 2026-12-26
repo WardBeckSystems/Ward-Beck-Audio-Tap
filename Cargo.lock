@@ -4329,6 +4329,7 @@ dependencies = [
  "wbs-venues",
  "wbs-watermark-app",
  "wbs-webrtc",
+ "wbs-x-blackmagic",
  "wbs-x-ccu",
  "wbs-x-companions",
  "wbs-x-conditioning",
@@ -5933,6 +5934,19 @@ dependencies = [
  "wbs-plugin",
  "wbs-plugin-build",
  "wbs-rackio",
+]
+
+[[package]]
+name = "wbs-x-blackmagic"
+version = "26.12.22"
+dependencies = [
+ "mdns-sd",
+ "serde_json",
+ "wbs-common",
+ "wbs-log",
+ "wbs-plugin",
+ "wbs-plugin-build",
+ "wbs-tally",
 ]
 
 [[package]]
