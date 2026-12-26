@@ -17,6 +17,16 @@ pub(crate) struct ExternalEntry {
     sample_rate: u64,
     channel_count: usize,
     channels: Arc<Vec<Vec<f32>>>,
+    /// The watch of the writer of a libmxl continuous flow. None: there is no writer to watch (a Test Signals grain,
+    /// which plays in a loop; a ring of the Tap).
+    writer: Option<wbs_mxl::HeadWatch>,
+}
+
+impl ExternalEntry {
+    /// Tells if the flow's writer stopped: its ring is then old audio, not to be read (Ward-Beck-Audio-Tap#135).
+    fn writer_stopped(&mut self) -> bool {
+        self.writer.as_mut().is_some_and(|writer| !writer.live(std::time::Instant::now(), wbs_mxl::METER_STALL))
+    }
 }
 
 /// Asks the writer of the flow in `folder` for its ring when the folder is a listing of an unborn flow of another
@@ -37,6 +47,15 @@ pub(crate) fn want_listed(flow_id: &str, folder: &Path) {
     if unborn {
         wbs_mxl::want_remote(flow_id);
     }
+}
+
+/// Tells if the flow in `folder` says that it plays in a loop (`"wbs_looped": true` in its flow_def.json, the Test
+/// Signals): a fixed grain that no writer commits to.
+fn plays_in_a_loop(folder: &Path) -> bool {
+    fs::read(folder.join("flow_def.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .is_some_and(|definition| definition.get("wbs_looped") == Some(&Value::Bool(true)))
 }
 
 /// A map of the ring of another process's flow (wbs_mxl `RingMap`), with its folder and the times it was last checked
@@ -93,6 +112,7 @@ impl MxlEngine {
     /// - Engine flows: the ring behind the write head.
     /// - Flows of another process of this Tap (a split Tap): their ring behind its head, mapped (`external_ring`).
     /// - Test Signals grains: they play on a wall clock (the cursor is an absolute frame count).
+    /// - libmxl continuous flows: the same, while their writer commits. A writer that stopped gives no frames.
     ///
     /// When `since` is below 0, it starts at "now" with no frames. It gives 256 … 48000 frames at most.
     ///
@@ -146,17 +166,18 @@ impl MxlEngine {
         }
 
         self.get_flow_levels(flow_id); // This fills or refreshes the grain cache.
-        let (sample_rate, channels) = {
-            let cache = self.inner.external_cache.lock().unwrap();
-            let entry = cache.get(flow_id)?;
-            (entry.sample_rate, entry.channels.clone())
+        let (sample_rate, channels, stopped) = {
+            let mut cache = self.inner.external_cache.lock().unwrap();
+            let entry = cache.get_mut(flow_id)?;
+            (entry.sample_rate, entry.channels.clone(), entry.writer_stopped())
         };
         if channels.is_empty() || channels.iter().any(|channel_index| channel_index.is_empty()) {
             return None;
         }
         let now = (util::now_f64() * sample_rate as f64) as i64;
         let empty = PcmChunk { payload: Vec::new(), cursor: now, channels: channels.len(), sample_rate: sample_rate as u32, frames: 0 };
-        if since < 0 {
+        // A stopped writer: no frames, and the cursor stays at "now", so that none of the old ring comes later.
+        if since < 0 || stopped {
             return Some(empty);
         }
         let mut since = since;
@@ -190,6 +211,7 @@ impl MxlEngine {
     /// - Engine flows: the values of their meter.
     /// - Flows of another process of this Tap: the last 100 milliseconds before the head of their ring, read now (`external_ring`).
     /// - External flows (Test Signals grains): a 100-millisecond window that moves through the flow's channels in real time.
+    ///   A libmxl flow whose writer stopped reads -120 (it takes two looks to see a writer).
     ///
     /// Why: the meters show the level of every flow, from all writers.
     pub fn get_flow_levels(&self, flow_id: &str) -> Value {
@@ -208,8 +230,8 @@ impl MxlEngine {
 
         // A flow of another process: the last 100 milliseconds before its head, read now (Tap #82).
         if let Some(ring_map) = self.external_ring(flow_id) {
-            // A writer that stopped (no commit for 1 second) is silent, not its last 100 milliseconds for ever.
-            let (peak, rms) = if current_tai_ns().saturating_sub(ring_map.tai_nanoseconds()) > 1_000_000_000 {
+            // A writer that stopped (no commit for METER_STALL) is silent, not its last 100 milliseconds for ever.
+            let (peak, rms) = if current_tai_ns().saturating_sub(ring_map.tai_nanoseconds()) > wbs_mxl::METER_STALL.as_nanos() as u64 {
                 (vec![0.0; ring_map.channel_count], vec![0.0; ring_map.channel_count])
             } else {
                 ring_map.levels((ring_map.sample_rate / 10).max(1) as usize)
@@ -248,10 +270,14 @@ impl MxlEngine {
                 .unwrap_or(2)
                 .max(1) as usize;
             let mut channels: Vec<Vec<f32>> = Vec::new();
+            let mut watched_folder = None;
             if let Some(path_text) = target.get("path").and_then(|value| value.as_str()) {
                 // A read of the levels (and of the PCM, below) is a want: a listed, unborn flow of another process
                 // gets its ring now, and the levels come with its next audio.
                 want_listed(flow_id, Path::new(path_text));
+                if is_file(&Path::new(path_text).join("data")) && !plays_in_a_loop(Path::new(path_text)) {
+                    watched_folder = Some(Path::new(path_text));
+                }
                 // The CBC continuous layout keeps the samples in `channels`; a Ward-Beck ring of another rack (one
                 // process per rack, docs/PROCESSES.md) in ring.data. Both are planar.
                 let path = [Path::new(path_text).join("channels"), Path::new(path_text).join("ring.data")].into_iter().find(|candidate| is_file(candidate)).unwrap_or_default();
@@ -265,7 +291,13 @@ impl MxlEngine {
                     }
                 }
             }
+            let mut cache = self.inner.external_cache.lock().unwrap();
+            // The watch outlives the 5-second copy of the samples: it knows when the head last moved.
+            let writer = watched_folder.map(|folder| {
+                cache.remove(flow_id).and_then(|entry| entry.writer).filter(|writer| writer.watches(folder)).unwrap_or_else(|| wbs_mxl::HeadWatch::new(folder))
+            });
             let entry = ExternalEntry {
+                writer,
                 // No samples yet (an unborn flow, a ring not readable): kept 1 second, not 5, so the next look soon reads
                 // the ring that the want above makes.
                 read_at: util::now_f64() - if channels.iter().any(|channel_index| !channel_index.is_empty()) { 0.0 } else { 4.0 },
@@ -274,20 +306,21 @@ impl MxlEngine {
                 channel_count,
                 channels: Arc::new(channels),
             };
-            self.inner.external_cache.lock().unwrap().insert(flow_id.to_string(), entry);
+            cache.insert(flow_id.to_string(), entry);
         }
 
-        let cache = self.inner.external_cache.lock().unwrap();
-        let entry = match cache.get(flow_id) {
+        let mut cache = self.inner.external_cache.lock().unwrap();
+        let entry = match cache.get_mut(flow_id) {
             Some(entry) => entry,
             None => return json!({"flow_id": flow_id, "error": "flow not found", "channel_count": 0, "peak_db": [], "rms_db": []}),
         };
         let mut peaks = Vec::new();
         let mut rms_values = Vec::new();
+        let stopped = entry.writer_stopped();
         for channel in entry.channels.iter() {
             let frames_per_channel = channel.len();
             let window = frames_per_channel.min((entry.sample_rate / 10) as usize);
-            if frames_per_channel == 0 || window == 0 {
+            if stopped || frames_per_channel == 0 || window == 0 {
                 peaks.push(json_number(-120.0));
                 rms_values.push(json_number(-120.0));
                 continue;

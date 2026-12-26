@@ -637,3 +637,73 @@ fn a_level_change_of_another_process_shows_within_100_milliseconds() {
     test_engine.stop();
     let _ = fs::remove_dir_all(&base);
 }
+
+/// Commits `frames` more frames on a libmxl continuous flow: its head index (at 0xC8 of `data`) moves, in place.
+/// Why: a libmxl writer advances only this at a commit.
+fn commit_to_cbc_flow(flow_folder: &Path, frames: u64) {
+    use std::io::{Seek, SeekFrom, Write};
+    let mut data_file = fs::OpenOptions::new().read(true).write(true).open(flow_folder.join("data")).unwrap();
+    let mut bytes = [0u8; 8];
+    data_file.seek(SeekFrom::Start(0xC8)).unwrap();
+    data_file.read_exact(&mut bytes).unwrap();
+    data_file.seek(SeekFrom::Start(0xC8)).unwrap();
+    data_file.write_all(&(u64::from_le_bytes(bytes) + frames).to_le_bytes()).unwrap();
+}
+
+/// A libmxl writer that died leaves its ring behind: its levels read silent and it gives no PCM (Pulse-Code
+/// Modulation) frames; both come back with its next commit. Why: Ward-Beck-Audio-Tap#135: the old ring was read on the
+/// wall clock for ever, so an AES67 (Audio Engineering Society standard 67) transmitter kept sending it.
+#[test]
+fn a_dead_libmxl_writer_reads_silent_and_gives_no_frames() {
+    let base = scratch("dead-writer");
+    let domain_folder = Path::new(&base).join("cbc-dom");
+    fs::create_dir_all(&domain_folder).unwrap();
+    fs::write(domain_folder.join("domain_def.json"), "{\"id\":\"cbc-id\",\"label\":\"CBC\"}").unwrap();
+    let definition = format!("{{\"id\":\"{CBC_ID}\",\"label\":\"clip\",\"channel_count\":2,\"sample_rate\":{{\"numerator\":48000,\"denominator\":1}}}}");
+    let flow_folder = fake_cbc_flow(&domain_folder, CBC_ID, &definition, 2, 48000, 0);
+    let test_engine = MxlEngine::with_base("domain-wbs-dmf-01", &base);
+    let peak = || test_engine.get_flow_levels(CBC_ID)["peak_db"][0].as_f64().unwrap_or(-120.0);
+    let wait = |milliseconds: u64| std::thread::sleep(std::time::Duration::from_millis(milliseconds));
+    // The frames of one read, 20 milliseconds after the cursor was taken.
+    let frames_after_a_moment = || {
+        let cursor = test_engine.get_flow_pcm(CBC_ID, -1, 9600).unwrap().cursor;
+        wait(20);
+        test_engine.get_flow_pcm(CBC_ID, cursor, 9600).unwrap().frames
+    };
+
+    // The writer lives: it commits between the looks.
+    peak();
+    commit_to_cbc_flow(&flow_folder, 480);
+    assert!(peak() > -120.0, "a live writer has levels ({})", peak());
+    assert!(frames_after_a_moment() > 0, "a live writer gives frames");
+    // A short pause does not blink the meters.
+    wait(100);
+    assert!(peak() > -120.0, "a short pause is not a stop ({})", peak());
+
+    // The writer died: no commit for longer than the limit of the meters.
+    wait(700);
+    assert_eq!(peak(), -120.0, "a dead writer reads silent");
+    assert_eq!(frames_after_a_moment(), 0, "a dead writer gives no frames");
+
+    // It writes again.
+    commit_to_cbc_flow(&flow_folder, 480);
+    assert!(peak() > -120.0, "it comes back ({})", peak());
+    assert!(frames_after_a_moment() > 0, "its frames come back");
+    test_engine.stop();
+    let _ = fs::remove_dir_all(&base);
+}
+
+/// The Test Signals are fixed grains with no live writer, played in a loop: they keep their levels and their frames.
+/// Why: Ward-Beck-Audio-Tap#135: their head never moves, and they are not dead.
+#[test]
+fn test_signals_play_on_with_a_still_head() {
+    let base = scratch("looped");
+    let test_engine = MxlEngine::with_base("domain-wbs-dmf-01", &base);
+    let tone = test_signals_catalog()[1].uuid.clone();
+    let cursor = test_engine.get_flow_pcm(&tone, -1, 9600).unwrap().cursor;
+    std::thread::sleep(std::time::Duration::from_millis(700));
+    assert!(test_engine.get_flow_levels(&tone)["peak_db"][0].as_f64().unwrap() > -30.0);
+    assert!(test_engine.get_flow_pcm(&tone, cursor, 9600).unwrap().frames > 0);
+    test_engine.stop();
+    let _ = fs::remove_dir_all(&base);
+}
