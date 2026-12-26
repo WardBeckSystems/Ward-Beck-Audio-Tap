@@ -134,7 +134,7 @@ impl Domain {
         match self {
             Inputs => (4, Half, "#2e9e5b"),
             Outputs => (4, Wedge, "#d0532f"),
-            Console => (8, Half, "#e8432e"),
+            Console => (8, Half, "#f2ead8"),
             Summing => (6, Quarter, "#f08a24"),
             Placement => (5, Diamond, "#9a6ad8"),
             Filters => (6, Bar, "#4a8fe0"),
