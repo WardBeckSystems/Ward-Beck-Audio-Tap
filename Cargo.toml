@@ -227,7 +227,9 @@ wbs-bcp008 = { path = "modules/NMOS-BCP-008.WBSps.ca/rust" }
 # The Ward-Beck module DSPs (M404, M462, M462A, M462B, M464, M466, M467), one face over each module's own DSP crate:
 # Ward-Beck-Plugin-Core/inserts, the same crate the XTM runs in the browser (WBSps.ca/.cargo/config.toml patches it
 # and the module crates to the local clones inside the WBSps.ca checkout)
-wbs-insert-dsp = { package = "wbs-inserts", git = "https://github.com/WardBeckSystems/Ward-Beck-Plugin-Core" }
+# `rev` is a fixed commit, so that a Tap commit always builds the same Plugin-Core (Tap #127); to move it, see
+# host/tests/plugin-core-revision.py.
+wbs-insert-dsp = { package = "wbs-inserts", git = "https://github.com/WardBeckSystems/Ward-Beck-Plugin-Core", rev = "f348b858ff988c3ab9f63da86d3fe08427a7b9a8" }
 
 [profile.release]
 opt-level = 3

@@ -16,6 +16,10 @@ concurrency:
 # No job here writes anything: the token reads only.
 permissions:
   contents: read
+# The one Plugin-Core commit this Tap is built against (Tap #127): the same in Cargo.toml (`rev`), Cargo.lock and
+# utils/gpu/Cargo.lock; host/tests/plugin-core-revision.py holds them together and says how to move it.
+env:
+  PLUGIN_CORE_REVISION: f348b858ff988c3ab9f63da86d3fe08427a7b9a8
 jobs:
   # Every releases/.../download/ link of the read-mes and the manual names a file that release.yml makes (Tap #130).
   # No network here: release.yml waits for this run before it publishes. install-roundtrip.yml asks the links themselves.
@@ -68,7 +72,10 @@ jobs:
       - name: Submodules
         run: git submodule update --init Generators PTP Watermark modules MXL-SDK
       - name: Plugin-Core beside the Tap (utils/gpu takes it by path)
-        run: git clone --depth 1 https://github.com/WardBeckSystems/Ward-Beck-Plugin-Core ../Ward-Beck-Plugin-Core
+        run: |
+          git init -q ../Ward-Beck-Plugin-Core
+          git -C ../Ward-Beck-Plugin-Core fetch -q --depth 1 https://github.com/WardBeckSystems/Ward-Beck-Plugin-Core "$PLUGIN_CORE_REVISION"
+          git -C ../Ward-Beck-Plugin-Core checkout -q FETCH_HEAD
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1; the toolchain is the input below
         with:
           toolchain: 1.94.1
@@ -99,6 +106,9 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev pkg-config libclang-dev
       # Every check step runs even when an earlier one failed, not after a cancel; any failure still fails the job, and
       # release.yml then publishes nothing (Tap #125; host/tests/ci-check-steps.py holds new steps to it).
+      - name: One fixed Plugin-Core revision in the workflow, the manifest and the lock files
+        if: ${{ !cancelled() }}
+        run: python3 -I host/tests/plugin-core-revision.py
       - name: Install profiles (installers, firewall table, kit-test per profile)
         if: ${{ !cancelled() }}
         run: bash host/tests/install-profile.sh
