@@ -80,6 +80,12 @@ impl Reader {
 
     /// Gives (peak, RMS) in dBFS of each channel of `flow` over the last `seconds` seconds. Empty: no audio now.
     pub fn levels(&mut self, flow: &str, seconds: f64) -> Vec<(f64, f64)> {
+        // A look only: a lighting meter keeps no writer at work and wants no ring (Ward-Beck-Audio-Tap#38).
+        wbs_mxl::facts_only(|| self.look(flow, seconds))
+    }
+
+    /// The reading of `levels`.
+    fn look(&mut self, flow: &str, seconds: f64) -> Vec<(f64, f64)> {
         let home = wbs_mxl::engine();
         if let Some(local_flow) = home.flow(flow) {
             if !local_flow.is_born() || local_flow.buffer_length == 0 || !self.live(flow, local_flow.write_seq(), Instant::now()) {
