@@ -82,8 +82,10 @@ pub(crate) struct Transmitter {
     pub(crate) quality: Arc<AtomicU8>,
     pub(crate) impairments: Arc<ImpairmentCounts>,
     pub(crate) running: Arc<AtomicBool>,
-    /// The sender waits for source audio and sends no packets. It has a meaning only while `running` (`is_idle`).
+    /// The sender sends silence: the source gives no audio. It has a meaning only while `running` (`is_idle`).
     pub(crate) idle: Arc<AtomicBool>,
+    /// The packets do not leave. It has a meaning only while `running` (`is_blocked`).
+    pub(crate) blocked: Arc<AtomicBool>,
     pub(crate) packets: Arc<AtomicU64>,
     pub(crate) underruns: Arc<AtomicU64>,
     pub(crate) trims: Arc<AtomicU64>,
@@ -125,6 +127,7 @@ impl Transmitter {
             impairments: Arc::new(ImpairmentCounts::default()),
             running: Arc::new(AtomicBool::new(false)),
             idle: Arc::new(AtomicBool::new(false)),
+            blocked: Arc::new(AtomicBool::new(false)),
             packets: Arc::new(AtomicU64::new(0)),
             underruns: Arc::new(AtomicU64::new(0)),
             trims: Arc::new(AtomicU64::new(0)),
@@ -137,11 +140,18 @@ impl Transmitter {
         }
     }
 
-    /// Tells if the transmitter is on and sends no packets, because its source gives no audio.
+    /// Tells if the transmitter is on and sends silence, because its source gives no audio.
     ///
     /// Why: the status of GET /api/aes67, /api/batch and /api/discovery shows it beside "running" (Ward-Beck-Audio-Tap#123).
     pub(crate) fn is_idle(&self) -> bool {
         self.running.load(Ordering::Acquire) && self.idle.load(Ordering::Relaxed)
+    }
+
+    /// Tells if the transmitter is on and its packets do not leave: a loop, no GStreamer pipeline or a send error.
+    ///
+    /// Why: the status must not say that a transmitter sends while nothing reaches the wire (Ward-Beck-Audio-Tap#123).
+    pub(crate) fn is_blocked(&self) -> bool {
+        self.running.load(Ordering::Acquire) && self.blocked.load(Ordering::Relaxed)
     }
 
     /// Gives the SDP and the signal path text (source to wire). It makes them at most each two seconds for the same
@@ -234,8 +244,10 @@ impl Transmitter {
             "name": self.name,
             "version": self.version,
             "running": on,
-            // On, but no packets now: the source gives no audio. The SAP announcement stays.
+            // On, and sending silence: the source gives no audio.
             "idle": self.is_idle(),
+            // On, but the packets do not leave ("error" says why).
+            "blocked": self.is_blocked(),
             "multicast_ip": self.group.to_string(),
             "port": port(),
             "ttl": ttl(),

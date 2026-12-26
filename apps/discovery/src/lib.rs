@@ -427,6 +427,7 @@ fn mine() -> Vec<Value> {
                     json!({
                         "key": transmitter["flow_id"], "name": transmitter["name"], "engine": transmitter["engine"], "running": transmitter["running"],
                         "idle": transmitter["idle"],
+                        "blocked": transmitter["blocked"],
                         "by_id": transmitter["by_id"], "multicast_ip": transmitter["multicast_ip"], "port": transmitter["port"],
                         "channels": transmitter["channels"], "sample_rate": transmitter["sample_rate"], "ptime": transmitter["ptime_ms"],
                         "quality": transmitter["quality"], "source_flow": transmitter["source_flow"], "error": transmitter["error"],
