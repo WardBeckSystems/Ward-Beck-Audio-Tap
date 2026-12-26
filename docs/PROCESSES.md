@@ -324,7 +324,8 @@ costs about 2 × because it crosses the supervisor.
 
 ## A second start
 
-One Tap runs for each user and port (`host/src/instance.rs`). A second start on the same port:
+One Tap runs for each user and port (`host/src/instance.rs`, Linux; on Windows and macOS a second start fails at its
+bind). A second start on the same port:
 
 | The Tap that runs | What the new start does |
 |---|---|

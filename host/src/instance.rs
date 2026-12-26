@@ -338,6 +338,10 @@ fn difference(identity: &Value) -> Option<String> {
 /// Says what to do now that this start found the port's state, and takes the port's lock when this Tap is to run.
 /// Why: see the file comment. main.rs calls it before it starts anything.
 pub fn claim() -> Next {
+    // Elsewhere there is no process table to check a Tap by: a second start fails at its bind, as before.
+    if !cfg!(target_os = "linux") {
+        return Next::Run;
+    }
     build();
     let port = wbs_common::port();
     let Some(path) = lock_path(port) else { return Next::Run };
