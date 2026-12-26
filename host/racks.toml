@@ -71,6 +71,8 @@ a566 = ["wbs-a566"]
 matrix = ["wbs-m826"]
 # the M445 A/V CHANGEOVER (XTM#269): its own process, so that nothing else can stop it
 changeover = ["wbs-changeover"]
+# the M447 TELEPHONE (XTM#266): its own process (its runtime and its sockets)
+telephone = ["wbs-phone"]
 # PLACEMENT
 stage = ["wbs-stage"]
 venues = ["wbs-venues"]
