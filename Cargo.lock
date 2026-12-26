@@ -4837,6 +4837,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "wbs-fault-detectors"
+version = "26.12.22"
+dependencies = [
+ "serde_json",
+ "wbs-generators",
+]
+
+[[package]]
 name = "wbs-feedback-suppressor"
 version = "26.12.13"
 source = "git+https://github.com/WardBeckSystems/M401F-Feedback-Suppressor.WBSps.ca#5de7b3a53f325dc9a321a9cb2a76592097c35d4f"
@@ -5600,7 +5608,7 @@ version = "26.12.22"
 dependencies = [
  "serde_json",
  "wbs-common",
- "wbs-generators",
+ "wbs-fault-detectors",
  "wbs-log",
  "wbs-plugin",
  "wbs-plugin-build",

@@ -39,7 +39,7 @@ members = [
     "modules/Timer.WBSps.ca/rust",
     "modules/Studio-Clock.WBSps.ca/rust",
     "modules/Paging-Router.WBSps.ca/rust",
-    "modules/Signal-Presence.WBSps.ca/rust",
+    "modules/Signal-Presence.WBSps.ca/rust", "modules/Signal-Presence.WBSps.ca/rust/faults",
     "modules/SMPTE-ST2138.WBSps.ca/rust",
     "modules/SNMP.WBSps.ca/rust",
     "modules/Ember-Plus.WBSps.ca/rust",
