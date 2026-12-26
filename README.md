@@ -27,7 +27,7 @@ It allows Linux users to route desktop audio, YouTube, Spotify, DAWs, and media 
 | 2026-12-23 | **Console 1** surface on MIDI (Musical Instrument Digital Interface) ports that you pick. Not tested on a unit. | [docs/MIDI.md](docs/MIDI.md) |
 | 2026-12-23 | **Snapshots and cues** of the console. | [HTTP API](docs/HTTP-API.md#snapshots-and-cues-apisnapshot) |
 
-**For developers:** [plugin contract](docs/PLUGIN-CONTRACT.md) · [HTTP (HyperText Transfer Protocol) API (Application Programming Interface)](docs/HTTP-API.md) · [MIDI support](docs/MIDI.md).
+**For developers:** [Console 1 keys and inserts](docs/CONSOLE1.md) · [plugin contract](docs/PLUGIN-CONTRACT.md) · [HTTP (HyperText Transfer Protocol) API (Application Programming Interface)](docs/HTTP-API.md) · [MIDI support](docs/MIDI.md).
 
 ---
 
