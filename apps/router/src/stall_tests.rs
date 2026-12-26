@@ -45,16 +45,21 @@ fn play(flow: &MxlFlow, cursor: &mut u64, until: u64, level: f64) {
 /// Gives the sample index (on the media clock) of the write head of `flow`.
 fn head_on_clock(flow: &MxlFlow) -> u64 {
     let length = flow.buffer_length as u64;
+    // The head first, then the clock. Why: the worker writes while this runs; a head read after the clock can be ahead of
+    // it, and then counts as one ring length in the past.
+    let head = flow.write_head() as u64;
     let now = media_now(SAMPLE_RATE);
-    now - (now % length + length - flow.write_head() as u64) % length
+    now - (now % length + length - head) % length
 }
 
 #[test]
 fn a_stopped_input_leaves_the_others_unbroken_and_returns_without_old_audio() {
     assert!(std::path::Path::new(&engine().shm_base_dir()).starts_with(std::env::temp_dir()), "never the rings of a running Tap");
     let (steady_flow, stopping_flow) = (source("wbs-test-stall-steady"), source("wbs-test-stall-stopping"));
-    // Not OUT 12: the test of the devices (plugin.rs) wants that output with nothing routed.
-    let destination = OUTPUTS - 1;
+    // Insert return 100, which no other test routes. Why: every worker of this test program (pass_tests.rs) writes each
+    // OUT 1-12, routed or not, so the flow found there can be another worker's silence. A return is written only by the
+    // worker whose route table routes it.
+    let destination = OUTPUTS + 100;
     lock(router()).outputs[destination - 1].inputs = vec!["wbs-test-stall-steady".into(), "wbs-test-stall-stopping".into()];
     REVISION.fetch_add(1, Ordering::AcqRel);
 

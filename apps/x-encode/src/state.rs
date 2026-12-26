@@ -123,7 +123,7 @@ fn load() -> State {
         return state;
     }
     // a file of an earlier version has the default file mode: write it again for its owner only
-    if let Some(contents) = std::fs::read_to_string(path()).ok() {
+    if let Ok(contents) = std::fs::read_to_string(path()) {
         let _ = wbs_common::guard::write_private(&path(), &contents);
     }
     if let Some(saved) = std::fs::read_to_string(path()).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok()) {

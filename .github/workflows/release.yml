@@ -65,7 +65,9 @@ jobs:
     if: ${{ !cancelled() }}
     runs-on: ${{ matrix.os }}
     # macOS builds twice (arm64 + x86_64) after the tests: from a cold cache that took more than 60 min (Tap #56).
-    timeout-minutes: ${{ matrix.name == 'macos-universal' && 100 || 60 }}
+    # Windows from a cold cache: 54 min of tests, then the build was cancelled at 60 min (2026-12-26). A cancelled job
+    # saves no cache, so the next run starts cold again.
+    timeout-minutes: ${{ matrix.name == 'macos-universal' && 180 || 120 }}
     strategy:
       fail-fast: false
       matrix:

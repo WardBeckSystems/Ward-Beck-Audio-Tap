@@ -285,7 +285,16 @@ mod tests {
         let folder = std::path::PathBuf::from(flow.flow_dir());
         drop(flow); // the writer is gone: its maps and its lock go with it
         age_folder(&folder, OLD);
-        let swept = sweep_idle_flows(&base_folder, DAY);
+        // Another test of this binary (claim.rs) starts processes: between its fork and the start of its program, the new process holds a
+        // copy of every lock of this one, so the flow can show as held for a moment. Sweep again while it does.
+        let mut swept = sweep_idle_flows(&base_folder, DAY);
+        for _ in 0..100 {
+            if swept.held == 0 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+            swept = sweep_idle_flows(&base_folder, DAY);
+        }
         assert_eq!((swept.flows, swept.held), (1, 0));
         assert!(swept.bytes >= 2 * 4800 * 4, "the ring's bytes are counted: {}", swept.bytes);
         assert!(!folder.exists(), "the folder is gone");

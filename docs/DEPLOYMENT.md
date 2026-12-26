@@ -339,3 +339,10 @@ receiver from it.
 | `WBS_EXPLORER_DUMP` | none | MXL Explorer test: folder for its two replies. |
 | `WBS_ST2138_DUMP` | none | ST 2138 test: folder for the device models. |
 | `WBS_RPC_DEMO_SECS` | `600` | The RPC demo example's run time. |
+| `WBS_SAMPLES_URL` | the public wbs-samples library | Another copy of the sample track library for the carts and the loop player (a test, or a mirror on a network with no internet). |
+| `WBS_MOS_MEDIA_QUOTA` | 16 GiB | The size limit, in bytes, of the folder that MOS (Media Object Server protocol) media is copied into. A copy that would pass it is refused. |
+| `WBS_SIP_PASSWORD` | none | The password of the telephone account, for the command line trial `wbs-telephone` only (SIP (Session Initiation Protocol); utils/telephone). |
+| `WBS_NDI_GATEWAY` | not set | Tests only: the address of a running lm-mxl-ndi gateway, for the ignored real-gateway test of the NDI module. |
+| `WBS_NDI_SOURCE` | not set | Tests only: the full name of the NDI (Network Device Interface) source that the same test takes. |
+| `WBS_TEST_EXCHANGE` | set by test-exchange/run.sh | Tests only: the address of the test telephone exchange (utils/telephone). |
+| `WBS_TEST_EXCHANGE_CONTAINER` | set by test-exchange/run.sh | Tests only: the container of the test telephone exchange, which one test restarts. |

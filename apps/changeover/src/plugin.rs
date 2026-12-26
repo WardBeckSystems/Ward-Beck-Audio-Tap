@@ -42,9 +42,15 @@ impl Plugin for ChangeoverPlugin {
     }
 }
 
-/// Registers the plugin and its parameters. Why: the Tap calls it once at the start.
+/// The application, as it declares itself (wbs_plugin::shape). Why: the changeover output is its flow; its face is in
+/// the FILTERS bucket of the console.
+static APP: wbs_plugin::shape::App = wbs_plugin::shape::App { name: "CHANGEOVER", model: "M445", domain: wbs_plugin::shape::Domain::Filters, flows: &["wbs-changeover-"] };
+
+/// Registers the plugin, its path step and its parameters. Why: the Tap calls it once at the start.
 pub fn plug() {
     wbs_plugin::register(&ChangeoverPlugin);
+    wbs_plugin::path::provide(crate::hop);
+    wbs_plugin::shape::declare(&APP);
     wbs_plugin::params::declare(params());
 }
 

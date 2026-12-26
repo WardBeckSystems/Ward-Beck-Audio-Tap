@@ -356,9 +356,40 @@ pub fn status() -> Value {
     })
 }
 
+/// Gives the signal-path step of the output flow (`wbs_plugin::path`): the audio flow of the source on air, and how the
+/// changeover takes it. Why: the SDP (Session Description Protocol) contract (host/tests/sdp_paths.rs): the AES67
+/// transmitters and the signal map follow the programme back through the changeover, and follow each take.
+pub(crate) fn hop(flow: &str) -> Option<wbs_plugin::path::Hop> {
+    // Another flow is answered without the lock: every lookup of the Tap asks here.
+    if flow != OUTPUT_FLOW {
+        return None;
+    }
+    hop_in(&lock(), flow)
+}
+
+/// Gives the hop of `flow` in one state. Why: `hop` asks the one state; the test gives its own.
+fn hop_in(state: &State, flow: &str) -> Option<wbs_plugin::path::Hop> {
+    use wbs_plugin::path::Hop;
+    if flow != OUTPUT_FLOW {
+        return None;
+    }
+    let side = state.selector.active;
+    let source = &state.configuration.sources[side as usize].audio;
+    if source.is_empty() {
+        return Some(Hop::new().idle());
+    }
+    Some(
+        Hop::new()
+            .flow(source.clone())
+            .step(format!("M445 CHANGEOVER: {} on air, {} take, {} transition", side.word().to_uppercase(), mode_word(&state.selector), state.configuration.transition.word()))
+            .control("/api/changeover"),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wbs_plugin::path::Input;
 
     fn object(value: Value) -> Map<String, Value> {
         value.as_object().unwrap().clone()
@@ -389,5 +420,25 @@ mod tests {
         }
         assert_eq!(again.configuration, state.configuration);
         assert_eq!(again.configuration.sources[0].audio, "one");
+    }
+
+    /// The SDP (Session Description Protocol) contract (host/tests/sdp_paths.rs): the path of the output follows the
+    /// source put on the side on air, the take to the other side, and the source taken off.
+    #[test]
+    fn the_path_follows_what_is_added_and_taken() {
+        let mut state = State::default();
+        assert_eq!(hop_in(&state, "not-the-changeover"), None);
+        assert_eq!(hop_in(&state, OUTPUT_FLOW), Some(wbs_plugin::path::Hop::new().idle()));
+        apply(&mut state, &object(json!({"source": "primary", "audio": "mxl:one"}))).unwrap();
+        apply(&mut state, &object(json!({"source": "secondary", "audio": "two"}))).unwrap();
+        let primary = hop_in(&state, OUTPUT_FLOW).unwrap();
+        assert_eq!(primary.inputs, vec![Input::Flow("one".into())]);
+        assert!(primary.steps[0].contains("PRIMARY on air"), "{:?}", primary.steps);
+        apply(&mut state, &object(json!({"take": "secondary"}))).unwrap();
+        let secondary = hop_in(&state, OUTPUT_FLOW).unwrap();
+        assert_eq!(secondary.inputs, vec![Input::Flow("two".into())]);
+        assert!(secondary.steps[0].contains("SECONDARY on air, manual take"), "{:?}", secondary.steps);
+        apply(&mut state, &object(json!({"source": "secondary", "audio": ""}))).unwrap();
+        assert!(hop_in(&state, OUTPUT_FLOW).unwrap().inputs.is_empty(), "taken: no input");
     }
 }

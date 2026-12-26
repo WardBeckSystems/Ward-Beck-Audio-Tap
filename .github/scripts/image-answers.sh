@@ -15,7 +15,9 @@ for tag in "$@"; do
   if [ -z "$answered" ]; then echo "::error::the Tap in wbs-tap:$tag does not answer /api/status"; docker logs "tap-$tag" | tail -50; exit 1; fi
   echo "✔ wbs-tap:$tag /api/status: $(head -c 200 "status-$tag.json")"
   if [ "$tag" = site ]; then
-    docker exec "tap-$tag" curl -fsS -m 4 http://127.0.0.1:8467/ | grep -q 'type="module"' || { echo "::error::/ of wbs-tap:$tag is not the XTM"; exit 1; }
+    # To a file first: grep -q ends at its first match, curl then fails to write the rest of the page, and pipefail takes that failure.
+    docker exec "tap-$tag" curl -fsS -m 4 http://127.0.0.1:8467/ > "page-$tag.html" || { echo "::error::/ of wbs-tap:$tag does not answer"; docker logs "tap-$tag" | tail -50; exit 1; }
+    grep -q 'type="module"' "page-$tag.html" || { echo "::error::/ of wbs-tap:$tag is not the XTM"; head -c 600 "page-$tag.html"; exit 1; }
     echo "✔ wbs-tap:$tag / is the XTM"
   fi
   docker rm -f "tap-$tag" > /dev/null
