@@ -18,6 +18,12 @@
 
 use std::path::{Path, PathBuf};
 
+/// Tells if the crate in `folder` is a utility library (utils/, or core/utils/ of the submodule core/). Why: a
+/// library makes no flow of its own.
+fn is_utility(folder: &Path) -> bool {
+    folder.starts_with(root().join("utils")) || folder.starts_with(root().join("core/utils"))
+}
+
 /// Gives the workspace root. Why: the check reads every crate from it.
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
@@ -74,7 +80,7 @@ fn every_flow_maker_tells_how_its_flows_are_made() {
     let mut bad = Vec::new();
     let mut makers = 0;
     for (name, folder) in crates() {
-        if folder.starts_with(root().join("utils")) {
+        if is_utility(&folder) {
             continue; // the MXL library itself (utils/mxl) and the other libraries make no flow of their own
         }
         let source_files = sources(&folder);
@@ -140,7 +146,7 @@ fn test_sources(folder: &Path) -> String {
 fn every_flow_maker_tests_that_its_path_follows_it() {
     let mut bad = Vec::new();
     for (name, folder) in crates() {
-        if folder.starts_with(root().join("utils")) || DESCRIBED_ELSEWHERE.iter().any(|(exception_name, _)| *exception_name == name) {
+        if is_utility(&folder) || DESCRIBED_ELSEWHERE.iter().any(|(exception_name, _)| *exception_name == name) {
             continue;
         }
         let source_files = sources(&folder);
@@ -193,7 +199,7 @@ fn every_pipewire_connection_is_a_link_of_the_paths() {
 fn every_flow_maker_declares_itself() {
     let mut bad = Vec::new();
     for (name, folder) in crates() {
-        if folder.starts_with(root().join("utils")) {
+        if is_utility(&folder) {
             continue;
         }
         let source_files = sources(&folder);

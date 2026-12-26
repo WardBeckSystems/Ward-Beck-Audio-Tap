@@ -130,7 +130,7 @@ table_rows() {  # table_rows <profile>: "protocol port" a line, sorted
     if (tier == "listen") opened = (profile == "listen" || profile == "full" || profile == "lab")
     if (tier == "full" || tier == "snmp") opened = (profile == "full" || profile == "lab")
     if (tier == "lab") opened = (profile == "lab")
-    if (opened) print $2, $3 }' "$ROOT/linux/tap-ports.tsv" | sort
+    if (opened) print $2, $3 }' "$ROOT/core/linux/tap-ports.tsv" | sort
 }
 firewall_opened() {  # what the installer opened in the uncomplicated firewall, as "protocol port", sorted
   sed -n 's/^sudo -n ufw allow proto \([a-z]*\) to \([^ ]*\) port \([0-9:]*\) .*/\1 \2 \3/p' "$CALLS" \

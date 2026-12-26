@@ -90,7 +90,7 @@ jobs:
 
       # Generators/ and PTP/ are path dependencies, modules/ the XTM modules' plugins (workspace members); mxl-hands-on is large and not needed.
       - name: Submodules
-        run: git submodule update --init Generators PTP Watermark modules MXL-SDK OBS && git submodule update --init --recursive modules/COMS.WBSps.ca
+        run: git submodule update --init core Generators PTP Watermark modules MXL-SDK OBS && git submodule update --init --recursive modules/COMS.WBSps.ca
 
       - name: ALSA headers (LOGIC's MIDI) + libudev (the Stream Deck driver)
         if: runner.os == 'Linux'
@@ -379,7 +379,7 @@ jobs:
           mkdir -p "dist/$N"
           install -m 755 bins/ward-beck-audio-tap-* bins/wbs-tap-obs-*.so "dist/$N/"
           if [ -d bins/aes70 ]; then cp -r bins/aes70 "dist/$N/"; fi
-          cp linux/install.sh linux/install-list.sh linux/tap-profile.sh linux/tap-ports.tsv linux/tap-modules.sh linux/tap-modules.tsv linux/tap-modules-cost.tsv linux/uninstall.sh linux/kit-test.sh linux/ward-beck-audio-tap.service linux/xtm-audio-bridge.service linux/README.md LICENSE apps/x-companions/capture-companions.sh apps/x-companions/node/manager.mjs apps/x-companions/node/wrapper.mjs "dist/$N/"
+          cp linux/install.sh linux/install-list.sh linux/tap-profile.sh core/linux/tap-ports.tsv linux/tap-modules.sh core/linux/tap-modules.tsv core/linux/tap-modules-cost.tsv linux/uninstall.sh linux/kit-test.sh linux/ward-beck-audio-tap.service linux/xtm-audio-bridge.service linux/README.md LICENSE apps/x-companions/capture-companions.sh apps/x-companions/node/manager.mjs apps/x-companions/node/wrapper.mjs "dist/$N/"
           perl .github/scripts/package-manual.pl docs/manual Cargo.toml "dist/$N/manual"
           # The lab profile's CBC stack (Tap #11): install.sh copies lab/ to the data folder, where the Tap finds it.
           # No submodule here: the Tap writes the built-in domain_def.json and fetches the 89 MB clip on the first POWER.

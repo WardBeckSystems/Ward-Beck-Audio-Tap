@@ -93,7 +93,7 @@ def render(page, text, contents):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--write', action='store_true', help='write the pages')
-    parser.add_argument('--ports', default=os.path.join(ROOT, 'linux/tap-ports.tsv'))
+    parser.add_argument('--ports', default=os.path.join(ROOT, 'core/linux/tap-ports.tsv'))
     parser.add_argument('--manual', default=os.path.join(ROOT, 'docs/manual'))
     arguments = parser.parse_args()
     differing = []

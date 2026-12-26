@@ -5,7 +5,11 @@
 # tap-modules.tsv beside this file, the table the Tap reads too. A name is a module or a bucket, in any case; "all" is
 # every module. A module that is not chosen is not started.
 
-TAP_MODULES=${TAP_MODULES:-$(dirname "${BASH_SOURCE[0]}")/tap-modules.tsv}
+# An installed kit has the table beside this file; a source checkout has it in the submodule core/.
+if [ -z "${TAP_MODULES:-}" ]; then
+  TAP_MODULES=$(dirname "${BASH_SOURCE[0]}")/tap-modules.tsv
+  [ -r "$TAP_MODULES" ] || TAP_MODULES=$(dirname "${BASH_SOURCE[0]}")/../core/linux/tap-modules.tsv
+fi
 
 # Why: the buckets a person chooses from: every bucket but CORE (always runs), in the order of the table.
 tap_module_buckets() {

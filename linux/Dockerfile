@@ -7,8 +7,8 @@
 # See docker-compose.yml and docs/deploy/linux-docker.md.
 #
 # Builds natively for whatever platform the builder targets (linux/amd64, linux/arm64);
-# CI builds each on a runner of its own kind. Needs the repo plus the Generators/ and PTP/ submodules:
-#   git submodule update --init Generators PTP Watermark modules && git submodule update --init --recursive modules/COMS.WBSps.ca && docker build -f linux/Dockerfile -t ward-beck-audio-tap .
+# CI builds each on a runner of its own kind. Needs the repo plus the core/, Generators/ and PTP/ submodules:
+#   git submodule update --init core Generators PTP Watermark modules && git submodule update --init --recursive modules/COMS.WBSps.ca && docker build -f linux/Dockerfile -t ward-beck-audio-tap .
 
 # ---- build: the Rust daemon ----
 FROM rust:1-slim-bookworm AS build
@@ -17,7 +17,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends g++ make cmake 
 WORKDIR /src
 # The crate depends on Generators/rust (path dependency, crate wbs-generators),
 # whose license-file is Generators/LICENSE.
-# Build context is the repo root: the workspace (host, plugin, apps, utils) and its submodule crates.
+# Build context is the repo root: the workspace (host, core, apps, utils) and its submodule crates.
 COPY Cargo.toml Cargo.lock LICENSE ./
 COPY Generators/LICENSE ./Generators/LICENSE
 COPY Generators/rust ./Generators/rust
@@ -32,13 +32,12 @@ COPY MXL-SDK/LICENSE.txt ./MXL-SDK/LICENSE.txt
 COPY MXL-SDK/rust ./MXL-SDK/rust
 COPY MXL-SDK/lib/include ./MXL-SDK/lib/include
 COPY host ./host
-COPY plugin ./plugin
+# the plugin contract, the shared utilities and their tables (wbs-common reads the tables at compile time, Tap #83)
+COPY core ./core
 COPY apps ./apps
 # the XTM modules' plugins (each repo's rust/, beside its face)
 COPY modules ./modules
 COPY utils ./utils
-# Why: wbs-common reads the ports table at compile time (include_str!, utils/common/src/profile/ports.rs, Tap #83)
-COPY linux/tap-ports.tsv linux/tap-modules.tsv linux/tap-modules-cost.tsv ./linux/
 # not --locked: Cargo.lock is resolved inside the WBSps.ca checkout, where .cargo/config.toml patches Plugin-Core
 # and the module crates to local paths; here they come from git, as release.yml builds them
 RUN cargo build --release \

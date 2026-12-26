@@ -51,8 +51,8 @@ you choose chrony; SNMP too is off unless you choose it. Scripts give `--yes`. T
 ### Developer previews (system audio written, not yet tested)
 
 They run the core (web app API, MXL rings, generators, AES67, SAP/NMOS/PTP/NTP, logging). **Windows** taps what
-the computer plays by WASAPI loopback (`utils/sys/src/loopback.rs`, no driver), not yet tested on a Windows
-machine with sound. **macOS** (14.2+) does it by a Core Audio process tap (`utils/sys/src/process_tap.rs`, no
+the computer plays by WASAPI loopback (`core/utils/sys/src/loopback.rs`, no driver), not yet tested on a Windows
+machine with sound. **macOS** (14.2+) does it by a Core Audio process tap (`core/utils/sys/src/process_tap.rs`, no
 driver), not yet tested on a Mac. Each returns to the table above once it passes the install test.
 
 ### Tests that pass audio
@@ -91,9 +91,9 @@ All releases: <https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases>.
 | Folder | What |
 |---|---|
 | [`host/`](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/tree/main/host) | The binary (`ward-beck-audio-tap`): HTTP server on `:8467`, plugs every application in |
-| [`plugin/`](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/tree/main/plugin) | The contract every application plugs into: routes, start-up, and the services they offer each other |
+| [`core/`](https://github.com/WardBeckSystems/Ward-Beck-Module-Core) | Submodule Ward-Beck-Module-Core, shared with the module repositories: `plugin/` (the contract every application plugs into: routes, start-up, and the services they offer each other) and the utilities `log`, `sys` (Linux / Windows / macOS), `common`, `values`, `net`, `mxl` (the MXL ring format and writer, and the home domain every plugin finds flows in), `rackio` (the MXL reader every bucket module shares), `sdp` (SDP / SAP / RTSP pieces), `nmos-model`, `tally`, `samples`, `golden`, `plugin-build` (a plugin's own endpoint catalogue, from its build.rs) |
 | [`apps/`](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/tree/main/apps) | One crate per application (table below) — no application uses another directly |
-| [`utils/`](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/tree/main/utils) | The shell libraries, one crate each: `log`, `sys` (Linux / Windows / macOS), `common`, `values`, `net`, `mxl` (the MXL ring format and writer, and the home domain every plugin finds flows in), `rackio` (the MXL reader every bucket module shares), `sdp` (SDP / SAP / RTSP pieces), `sacn` (sACN, ANSI E1.31: the packet, the CID, the 44 Hz sender), `transport-stream` (MPEG transport stream for audio: the demultiplexer, and a constant rate multiplexer with UDP / RTP output and 302M packing; nothing in the running Tap uses it yet), `telephone` (one SIP telephone line: registration, one call, mono G.711 both ways; a workspace of its own, no console flows or face yet; [utils/telephone](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/tree/main/utils/telephone)), `plugin-build` (a plugin's own endpoint catalogue, from its build.rs) |
+| [`utils/`](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/tree/main/utils) | The libraries of the Tap alone, one crate each: `sacn` (sACN, ANSI E1.31: the packet, the CID, the 44 Hz sender), `is05-writer`, `transport-stream` (MPEG transport stream for audio: the demultiplexer, and a constant rate multiplexer with UDP / RTP output and 302M packing; nothing in the running Tap uses it yet), `telephone` (one SIP telephone line: registration, one call, mono G.711 both ways; a workspace of its own, no console flows or face yet; [utils/telephone](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/tree/main/utils/telephone)) |
 | [`linux/`](linux) | PipeWire / PulseAudio build: `install.sh`, systemd user service, `run.sh`, Docker image |
 | [`dos/`](dos) | DOS release: `WARD-BECK-TAP.bat` (no installation) |
 | [`macos/`](macos) | macOS build: `install.sh` (LaunchAgent) |
@@ -132,13 +132,13 @@ The pages draw and send what the operator does; the Tap is where the audio reall
  │  host/          HTTP on :8467 · SSE meter stream · the flow stream · shutdown           │
  │    │  plug_all(): generated from host/Cargo.toml (build.rs), in start-up order          │
  │    ▼                                                                                   │
- │  plugin/        the contract: trait Plugin { name, start, get, post, endpoints, devices }│
+ │  core/plugin/   the contract: trait Plugin { name, start, get, post, endpoints, devices }│
  │    │            services::*: what applications offer each other (inert when absent)     │
  │    ▼                                                                                   │
  │  apps/<name>    patchbay · mxl · receivers · aes67 · discovery · racks · inserts · …    │
  │  modules/<repo>/rust   Faders · COMS · P160 · Monitor · NMOS-IS-07 / IS-12 · …          │
  │    │                                                                                   │
- │    ▼   utils/   log · sys (Linux/Windows/macOS) · common · net · rackio · sdp           │
+ │    ▼ core/utils/ log · sys (Linux/Windows/macOS) · common · net · rackio · sdp           │
  └────┼───────────────────────────────────────────────────────────────────────────────────┘
       │ audio                                       ▲ control (JSON over HTTP)
       ▼                                             │
@@ -148,7 +148,7 @@ The pages draw and send what the operator does; the Tap is where the audio reall
 1. **Host** (`host/`): the binary, the shell. It plugs every application in (`plug_all`, generated by
    `host/build.rs` from the host's `Cargo.toml`: its source names no module), starts them, and serves HTTP. It knows nothing of audio: it owns only the transport (the dashboard, the meter stream, the flow
    stream, CORS, logging every POST with who sent it, and shutdown).
-2. **Plugin contract** (`plugin/`): the only thing an application depends on, besides `utils/`. No application calls
+2. **Plugin contract** (`core/plugin/`): the only thing an application depends on, besides the utilities. No application calls
    another directly.
 3. **Applications** (`apps/<name>`, and each XTM module's `rust/` under `modules/`): everything that does work.
 
@@ -156,11 +156,11 @@ The pages draw and send what the operator does; the Tap is where the audio reall
 
 The rule (owner, 2026-12-11): *"nothing is dependent on anything else, just shell and shell libraries"*.
 
-- **Shell** = `host/`. **Shell libraries** = `plugin/` and `utils/*` (plus the libraries a module brings for itself:
+- **Shell** = `host/`. **Shell libraries** = `core/plugin/`, `core/utils/*` and `utils/*` (plus the libraries a module brings for itself:
   `Generators/`, `Watermark/`, the module DSPs). A **plugin** is any crate with a `plug()`: every `apps/<name>` and
   every `modules/<repo>/rust`.
 - A plugin depends only on shell libraries, never on another plugin; a library only on libraries. What one plugin
-  needs of another goes through a service (`plugin/src/services.rs`) or the MXL home domain (`wbs_mxl::engine()`),
+  needs of another goes through a service (`core/plugin/src/services.rs`) or the MXL home domain (`wbs_mxl::engine()`),
   both with inert defaults, so any plugin can be left out of the build.
 - The host takes a plugin in through one line of `host/Cargo.toml`; nothing else names it. Its self-test asks each
   plugin (`Plugin::check`), its banner is the diagnostics' `Plugin::boot`, a POST it keeps out of the log is the
@@ -191,11 +191,11 @@ pub fn plug() {
   the same order. The order matters and is the order of the plugins in `host/Cargo.toml`: the MXL engine first (everything writes to it),
   then the patchbay (it builds the buses), then the buckets, then the network layers (AoIP, AES67, Discovery), then the
   ones that describe everything else (NMOS IS-04 / 05 / 07 / 12, diagnostics).
-- **Services.** `plugin/src/services.rs` holds one trait per service (`Mxl`, `Patchbay`, `Aoip`, `Receivers`,
+- **Services.** `core/plugin/src/services.rs` holds one trait per service (`Mxl`, `Patchbay`, `Aoip`, `Receivers`,
   `Inserts`, `Aes67`, `Hardware`, `Headphones`, `Nmos`, `Pipeline`, `Ntp`, `Ipmxl`, `Discovery`, …). An application
   reaches another only through its getter (`services::mxl().scan_all_domains()`). Every method has an inert default,
   so a service that is not in the build answers "nothing" instead of panicking: any application can be left out.
-- **Parameters.** A module also declares its parameters once (`plugin/src/params.rs`,
+- **Parameters.** A module also declares its parameters once (`core/plugin/src/params.rs`,
   `wbs_plugin::params::declare(params())` in its `plug()`): each a stable path (`faders/3/level`), the console's label
   (`FADERS 3 · LEVEL`), a kind (bool / number with range, unit and step / enum / text / action), where it is read (GET
   path + JSON pointer), how it is set (POST path + body template, `$v` the value) and `on_air`. The registry reads the
@@ -213,7 +213,7 @@ All audio inside the Tap travels as **MXL flows** (EBU Dynamic Media Facility) i
   ring of planar Float32 samples, 10 s long, with a write head stamped in TAI nanoseconds (SMPTE 2059-1).
 - **One writer, many readers.** The application that makes a flow writes it (`write_planar`); anyone reads it
   read-only, from the head back. Readers never block the writer; a reader that falls behind skips to the live edge
-  (`utils/rackio`, `MAX_BLOCK`).
+  (`core/utils/rackio`, `MAX_BLOCK`).
 - **A module is reader → DSP → writer.** Every bucket module (FILTERS, COMPRESSOR, FADERS, P160, COMS, STAGE, …) opens
   its input flow (`rackio::Reader::open`: one of the engine's own, or any flow in any domain), processes a block, and
   writes its own output flow. Chaining modules is just naming the next one's input.
@@ -257,7 +257,7 @@ transmitter and a monitor can all listen to one fader at once.
 
 ### Every flow says where it came from
 
-An application that writes a flow also describes it (`plugin/src/path.rs`): its inputs (other flows, or a signal
+An application that writes a flow also describes it (`core/plugin/src/path.rs`): its inputs (other flows, or a signal
 from outside: "sound card hw:1 inputs 1-2") and the processes on the way ("M462 Equalizer: HF +3 dB at 10 kHz").
 The transmitters walk those hops back to the sources and print the whole chain in their SDP (`a=x-wbs-path`,
 `a=x-wbs-step`), so a receiver anywhere on the network can read how the signal was made.
@@ -267,7 +267,7 @@ The transmitters walk those hops back to the sources and print the whole chain i
 - **Start:** `plug_all` → bind `:8467` → serve, with `start_all` behind it: the port answers in well under a second
   while the patchbay makes the null sinks (in the order the desktop's sound menu should read them) and moves playing
   apps onto "To Tap"; a route that needs them waits for them.
-- **Only while wanted** (`utils/common/src/demand.rs`). Every request to the Tap (but its bare front page), and every
+- **Only while wanted** (`core/utils/common/src/demand.rs`). Every request to the Tap (but its bare front page), and every
   tick of an open stream, is a *want*; a LOGIC program on, or an AES67 transmitter on, *holds*. A fresh Tap sleeps
   until the first want and falls asleep again `WBS_IDLE_SECS` (20) after the last: no `parec` captures, no
   `bluetoothctl`, no meters, no network browsing (`avahi-browse`); every MXL ring writer parks in its write (one pass
@@ -282,7 +282,7 @@ The transmitters walk those hops back to the sources and print the whole chain i
 - **Stop:** `SIGINT` / `SIGTERM` / `POST /api/abandon` / `--abandon` all end in `abandon_ship()`: every Tap sink and
   loopback unloaded, playback handed back to the real speakers. The computer is never left silent.
 - **Only Ward-Beck pages:** the Tap is on loopback, but so is every web page in the browser. So each request is
-  checked (`utils/common/src/guard.rs`): a page's `Origin` must be a host that serves the XTM, over https (the exact hosts
+  checked (`core/utils/common/src/guard.rs`): a page's `Origin` must be a host that serves the XTM, over https (the exact hosts
   that the installers give local-network access; no other subdomain) or this machine (`http://127.0.0.1:*`, `localhost`); its own
   origin is echoed back, never `*`. Any other page gets 403, its preflight no CORS headers. A request with no
   `Origin` (curl, scripts, plugins) is a process on this machine and is answered. The `Host` must name this machine
@@ -293,7 +293,7 @@ The transmitters walk those hops back to the sources and print the whole chain i
 - **Feedback guard:** a microphone source is metered but never looped to the speakers.
 - **Dry run:** `WBS_DRY_RUN=1` changes nothing in the live audio graph, for a second Tap beside a running one
   (`WBS_PORT`, `WBS_SHM_BASE`). It starts the same applications as a real Tap.
-- **Install profile** (`utils/common/src/profile.rs`, [docs/INSTALL-PROFILES.md](docs/INSTALL-PROFILES.md) §2): `listen`
+- **Install profile** (`core/utils/common/src/profile.rs`, [docs/INSTALL-PROFILES.md](docs/INSTALL-PROFILES.md) §2): `listen`
   (default), `local`, `full` or `lab`, from `--profile`, `WBS_PROFILE`, or `profile` in `tap.json` (`~/.config/ward-beck-audio-tap/`,
   `WBS_CONFIG` names another file). Listen receives but never transmits or announces; Local also binds 127.0.0.1 and
   joins nothing. `GET /api/profile`; `POST /api/profile {"profile": "listen"}` (from this machine only) switches it
@@ -302,7 +302,7 @@ The transmitters walk those hops back to the sources and print the whole chain i
   tones, Bit Spitter set, batch, arpeggio, DA outputs, Discovery's wrapped streams). Off (the default) holds them all off
   the wire, at the start too, and their keys show the yellow dot alarm "TEST MODE"; on brings them back as they were
   left. The TEST MODE key in the XTM's SETTINGS, `POST /api/profile {"test_mode": true}` or `WBS_TEST_MODE`.
-- **The site ("Tap with benefits")** (`utils/common/src/site.rs`): with an XTM `dist/` found by `--site <dir>`,
+- **The site ("Tap with benefits")** (`core/utils/common/src/site.rs`): with an XTM `dist/` found by `--site <dir>`,
   `WBS_SITE` (old name `WBS_XTM_DIR`), `site` in `tap.json`, `site/` (or `xtm/`) beside the binary, or
   `~/.local/share/ward-beck-audio-tap/site`, `http://localhost:8467/` is the XTM, served from disk (offline), and the
   Tap page moves to `/tap`. `--site off` turns it off. `/api/status` and `/api/version` show which XTM it is
@@ -486,7 +486,7 @@ All integers are little-endian.
 
 ## 🦀 Source Layout
 
-Every application is its own crate under `apps/` (or an XTM module's `rust/` under `modules/`) and depends only on `plugin/` and `utils/` (checked by `host/tests/modular.rs`). It
+Every application is its own crate under `apps/` (or an XTM module's `rust/` under `modules/`) and depends only on `core/` and `utils/` (checked by `host/tests/modular.rs`). It
 plugs into the host with `plug()`: its HTTP routes, its start-up work, and the service it offers
 the others (`wbs_plugin::services::mxl()`, `aoip()`, `patchbay()`, ...). A service nobody provides
 answers with an inert default, so any application can be left out of a build.
@@ -498,7 +498,7 @@ answers with an inert default, so any application can be left out of a build.
 | `apps/daw` | `/api/daw` | The list of Ward-Beck plug-ins that run in a DAW (Digital Audio Workstation) on this computer |
 | `apps/snapshot` | `/api/snapshot` | Snapshots and cues of the console |
 | `apps/patchbay` | `/api/status`, sources, routes, test tone, Bit Buddy, Reset All, restart | the TAP buses, sources and meters |
-| `apps/mxl` (`wbs-mxl-app`; the ring itself is `utils/mxl`) | `/api/mxl*` (rings, waveform, binary `/pcm`, levels, slice), `/api/bitspitters`, `/api/bitspitter/<1·2·4·8·16>` | the MXL / EBU DMF shared-memory data plane: the **WBS reader and writer** |
+| `apps/mxl` (`wbs-mxl-app`; the ring itself is `core/utils/mxl`) | `/api/mxl*` (rings, waveform, binary `/pcm`, levels, slice), `/api/bitspitters`, `/api/bitspitter/<1·2·4·8·16>` | the MXL / EBU DMF shared-memory data plane: the **WBS reader and writer** |
 | `apps/mxl-sdk` | `/api/mxlsdk` (`reader` WBS/MXL, `writer`, `flows`), `/api/mxlsdk/compare?flow=` | the **MXL reader and writer**: the official MXL SDK (submodule `MXL-SDK` = github.com/dmf-mxl/mxl, untouched; `linux/build-mxl-sdk.sh` builds libmxl, loaded at run time, `WBS_MXL_SO` overrides). Either reader in play; the MXL writer copies the engine's flows into `domain-wbs-mxl-sdk`; compare reads one flow through both |
 | `apps/receivers` | `/api/testpoint`, `/api/receiver` | the test point and the network / MoIP receivers |
 | `apps/aoip` | `/api/aoip*` | SAP / SDP, SIP, the PTP sniffer and the PTP leader |
@@ -536,7 +536,7 @@ The host keeps only the transport: the dashboard (`/`, `host/web/`), the SSE met
 
 ## 🧾 Files
 
-The shell: the host, the plugin contract and the shell libraries (`utils/mxl`, `utils/rackio` and `utils/sdp` list
+The shell: the host, the plugin contract and the shell libraries (`core/utils/mxl`, `utils/rackio` and `utils/sdp` list
 their files in the comment of their `lib.rs`). Each application in `apps/` and each module in
 `modules/<repo>/` lists its own files.
 
@@ -553,33 +553,33 @@ their files in the comment of their `lib.rs`). Each application in `apps/` and e
 | `host/build.rs` | Writes `plug_all()` from the `[dependencies]` of `host/Cargo.toml` |
 | `host/tests/modular.rs` | The modularity test: no crate depends on a plugin |
 | `host/web/tap.html` | The Tap page |
-| `plugin/src/lib.rs` | The plugin contract: the `Plugin` trait, `Endpoint`, `Device`, `Egress`, `endpoints!()` |
-| `plugin/src/registry.rs` | The list of plugged-in plugins, and the calls that route each request and start-up step to them |
-| `plugin/src/services.rs` | The services that the applications offer each other, each with an inert default |
-| `plugin/src/params.rs` | The parameter registry (`/api/params`, `/api/plugins`) |
-| `plugin/src/path.rs` | The signal path of each MXL flow, for the SDP of the transmitters |
-| `plugin/src/reply.rs` | The answer of a route, and the query / body helpers |
-| `plugin/src/buses.rs` | The names and channel maps of the TAP buses |
-| `plugin/src/batch.rs` | The Bit Spitter batch flows and their multicast groups |
-| `utils/common/src/lib.rs` | The process settings (port, MXL root, dry run), the shutdown flag, the panic guard, dB helpers |
-| `utils/common/src/cmd.rs` | Run a command with a timeout; find a program on PATH |
-| `utils/common/src/guard.rs` | Which callers can talk to the Tap port and the RPC port: the Origin and Host checks, the CORS headers |
-| `utils/common/src/pactl.rs` | The audio-graph commands, with the dry run |
-| `utils/common/src/lock.rs` | The re-entrant state lock (Python STATE_LOCK) |
-| `utils/common/src/clock.rs` | Unix time and TAI time |
-| `utils/common/src/demand.rs` | The demand gate: the Tap works only while something needs it (XTM #36) |
-| `utils/common/src/profile.rs` | The install profile, its gates and `tap.json` |
-| `utils/common/src/profile/upstream.rs` | The UPSTREAM lamp: the Tap hears its own announcements |
-| `utils/common/src/site.rs` | The lookup of the site that the Tap serves |
-| `utils/values/src/lib.rs` | Loose JSON request values (switch, text, number) and rounding to decimal places; [docs/PYTHON-COMPATIBILITY.md](docs/PYTHON-COMPATIBILITY.md) |
-| `utils/log/src/lib.rs` | The log: console, rotating file, in-memory tail, limited repeats, failed commands |
-| `utils/log/src/clients.rs` | The clients of the Tap: who connects, and the summary of each minute |
-| `utils/sys/src/lib.rs` | The OS calls: signals, sessions, file locks, symlinks, SO_REUSEPORT, interfaces |
-| `utils/sys/src/loopback.rs` | Windows only: the WASAPI loopback capture |
-| `utils/net/src/lib.rs` | The address of this host and the RFC 7273 reference clock |
-| `utils/plugin-build/src/lib.rs` | The build step of a plugin: its endpoint catalogue |
-| `utils/nmos-model/src/lib.rs` | The NMOS IS-12 device ids and URLs; `model.rs` / `classes.rs` the MS-05-02 device model (IS-12 serves it, SNMP and Ember+ mirror it) |
-| `utils/tally/src/lib.rs` | The one store of IS-07 tallies; `tally.rs` one tally's IS-07 messages (IS-07 serves it, SNMP mirrors it) |
+| `core/plugin/src/lib.rs` | The plugin contract: the `Plugin` trait, `Endpoint`, `Device`, `Egress`, `endpoints!()` |
+| `core/plugin/src/registry.rs` | The list of plugged-in plugins, and the calls that route each request and start-up step to them |
+| `core/plugin/src/services.rs` | The services that the applications offer each other, each with an inert default |
+| `core/plugin/src/params.rs` | The parameter registry (`/api/params`, `/api/plugins`) |
+| `core/plugin/src/path.rs` | The signal path of each MXL flow, for the SDP of the transmitters |
+| `core/plugin/src/reply.rs` | The answer of a route, and the query / body helpers |
+| `core/plugin/src/buses.rs` | The names and channel maps of the TAP buses |
+| `core/plugin/src/batch.rs` | The Bit Spitter batch flows and their multicast groups |
+| `core/utils/common/src/lib.rs` | The process settings (port, MXL root, dry run), the shutdown flag, the panic guard, dB helpers |
+| `core/utils/common/src/cmd.rs` | Run a command with a timeout; find a program on PATH |
+| `core/utils/common/src/guard.rs` | Which callers can talk to the Tap port and the RPC port: the Origin and Host checks, the CORS headers |
+| `core/utils/common/src/pactl.rs` | The audio-graph commands, with the dry run |
+| `core/utils/common/src/lock.rs` | The re-entrant state lock (Python STATE_LOCK) |
+| `core/utils/common/src/clock.rs` | Unix time and TAI time |
+| `core/utils/common/src/demand.rs` | The demand gate: the Tap works only while something needs it (XTM #36) |
+| `core/utils/common/src/profile.rs` | The install profile, its gates and `tap.json` |
+| `core/utils/common/src/profile/upstream.rs` | The UPSTREAM lamp: the Tap hears its own announcements |
+| `core/utils/common/src/site.rs` | The lookup of the site that the Tap serves |
+| `core/utils/values/src/lib.rs` | Loose JSON request values (switch, text, number) and rounding to decimal places; [docs/PYTHON-COMPATIBILITY.md](docs/PYTHON-COMPATIBILITY.md) |
+| `core/utils/log/src/lib.rs` | The log: console, rotating file, in-memory tail, limited repeats, failed commands |
+| `core/utils/log/src/clients.rs` | The clients of the Tap: who connects, and the summary of each minute |
+| `core/utils/sys/src/lib.rs` | The OS calls: signals, sessions, file locks, symlinks, SO_REUSEPORT, interfaces |
+| `core/utils/sys/src/loopback.rs` | Windows only: the WASAPI loopback capture |
+| `core/utils/net/src/lib.rs` | The address of this host and the RFC 7273 reference clock |
+| `core/utils/plugin-build/src/lib.rs` | The build step of a plugin: its endpoint catalogue |
+| `core/utils/nmos-model/src/lib.rs` | The NMOS IS-12 device ids and URLs; `model.rs` / `classes.rs` the MS-05-02 device model (IS-12 serves it, SNMP and Ember+ mirror it) |
+| `core/utils/tally/src/lib.rs` | The one store of IS-07 tallies; `tally.rs` one tally's IS-07 messages (IS-07 serves it, SNMP mirrors it) |
 
 ---
 
