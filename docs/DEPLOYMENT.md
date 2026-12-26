@@ -88,7 +88,7 @@ Three settings decide what a Tap does beyond the audio of its own computer. Each
   (`refused` in `/api/meter-sacn` and `/api/lighting` otherwise). It sends UDP 5568 **out** to 239.255.hi.lo (one
   group a universe, TTL 1) or one unicast address; it listens on nothing, so no firewall port is opened for it.
   Its settings: `meter-sacn.json` (on / off, universe, address, mode, scale, law, colours, unlit, level, priority,
-  destination, the meters, the CID) and `lighting.json` (floors, faders, scenes, cue, fade, master), beside the log.
+  destination, interface, the meters, every flow, the universe limit, the CID), `meter-sacn-places.json` (the address of each meter bar) and `lighting.json` (floors, faders, scenes, cue, fade, master), beside the log.
 
 ### `tap.json`
 

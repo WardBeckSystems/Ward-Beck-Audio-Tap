@@ -36,8 +36,10 @@ pub struct Settings {
     pub destination: String,
     /// the network interface of the multicast packets, by name or IPv4 address; "" = the system picks
     pub interface: String,
-    /// the flows metered, in order; empty = every born audio flow of the home domain
+    /// the flows metered, in order; empty = the default set, or every flow with `every_flow`
     pub meters: Vec<String>,
+    /// with no list: every born audio flow of the home domain, not only the default set
+    pub every_flow: bool,
     /// the most universes sent (a cap on the network load)
     pub maximum_universes: usize,
     /// the source's CID (made once, kept)
@@ -51,7 +53,7 @@ impl Default for Settings {
         Settings {
             enabled: false, universe: 1, address: 1, mode: Mode::Rgb, scale: Scale::Std, law: Law::Pod22,
             colours: "CLASSIC".into(), unlit: 0.0, level: 100.0, priority: wbs_sacn::PRIORITY_DEFAULT, destination: String::new(), interface: String::new(),
-            meters: Vec::new(), maximum_universes: 64, cid: String::new(), name: "WBS METERS".into(),
+            meters: Vec::new(), every_flow: false, maximum_universes: 64, cid: String::new(), name: "WBS METERS".into(),
         }
     }
 }
@@ -63,7 +65,7 @@ impl Settings {
             "enabled": self.enabled, "universe": self.universe, "address": self.address, "mode": self.mode.name(),
             "scale": self.scale.name(), "law": self.law.name(), "colours": self.colours, "unlit": self.unlit,
             "level": self.level, "priority": self.priority, "dest": self.destination, "interface": self.interface, "meters": self.meters,
-            "max_universes": self.maximum_universes, "cid": self.cid, "name": self.name,
+            "every_flow": self.every_flow, "max_universes": self.maximum_universes, "cid": self.cid, "name": self.name,
         })
     }
 
@@ -129,8 +131,11 @@ impl Settings {
             next.interface = wbs_sys::interface_setting(text);
         }
         if let Some(value) = fields.get("meters") {
-            let list = value.as_array().ok_or("meters: a list of flow ids ([] = all)")?;
+            let list = value.as_array().ok_or("meters: a list of flow ids ([] = no list)")?;
             next.meters = list.iter().map(|value| value.as_str().map(String::from).ok_or("meters: flow ids are text")).collect::<Result<_, _>>()?;
+        }
+        if let Some(value) = fields.get("every_flow") {
+            next.every_flow = value.as_bool().ok_or("every_flow: true or false")?;
         }
         if let Some(value) = number("max_universes", 1.0, 1024.0)? {
             next.maximum_universes = value as usize;
@@ -189,10 +194,9 @@ fn places_path() -> std::path::PathBuf {
     wbs_log::log_path().with_file_name("meter-sacn-places.json")
 }
 
-/// The slot of each bar (patch.rs) and the meter list they were made for. A new list starts the places afresh.
+/// The slot of each bar (patch.rs). Only "re-address" empties it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Places {
-    pub meters: Vec<String>,
     pub places: Vec<String>,
 }
 
@@ -200,13 +204,17 @@ impl Places {
     /// Reads the file (missing or bad: no places yet).
     pub fn load() -> Places {
         let saved = std::fs::read_to_string(places_path()).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok()).unwrap_or(Value::Null);
-        let texts = |value: &Value| value.as_array().into_iter().flatten().filter_map(|entry| entry.as_str().map(String::from)).collect();
-        Places { meters: texts(&saved["meters"]), places: texts(&saved["places"]) }
+        Places::from_json(&saved)
+    }
+
+    /// Reads the file's value. A file of an earlier version also holds the meter list it was made for: not read now.
+    fn from_json(saved: &Value) -> Places {
+        Places { places: saved["places"].as_array().into_iter().flatten().filter_map(|entry| entry.as_str().map(String::from)).collect() }
     }
 
     /// Saves the file. Why: the addresses stay over a restart of the Tap. A write error is ignored.
     pub fn save(&self) {
-        let _ = std::fs::write(places_path(), json!({"meters": self.meters, "places": self.places}).to_string());
+        let _ = std::fs::write(places_path(), json!({"places": self.places}).to_string());
     }
 }
 
@@ -252,11 +260,17 @@ mod tests {
         assert_eq!(Settings::from_json(&json!({"interface": "lighting0"})).interface, "lighting0");
     }
 
+    /// A places file of an earlier version, with its meter list, still loads.
+    #[test]
+    fn an_old_places_file_loads() {
+        assert_eq!(Places::from_json(&json!({"meters": ["a"], "places": ["a#0", "a#1"]})).places, ["a#0", "a#1"]);
+    }
+
     /// The file round trip keeps every field and the CID.
     #[test]
     fn file_round_trip() {
         let mut settings = Settings { cid: wbs_sacn::Cid::random().to_string(), ..Default::default() };
-        settings.apply(json!({"scale": "WIDE", "law": "VU", "colours": "mxl", "unlit": 5, "priority": 150}).as_object().unwrap()).unwrap();
+        settings.apply(json!({"scale": "WIDE", "law": "VU", "colours": "mxl", "unlit": 5, "priority": 150, "every_flow": true}).as_object().unwrap()).unwrap();
         assert_eq!(Settings::from_json(&settings.json()), settings);
     }
 }
