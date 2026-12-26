@@ -68,6 +68,7 @@ pub fn params() -> Vec<Param> {
         Param::number(MODULE, "vmix/scene", "SCENE", 1.0, SCENES as f64, "", 1.0).read(API, "/scene").write(API, r#"{"scene": $v}"#),
         Param::action(MODULE, "vmix/scene/recall", "SCENE · RECALL").write(API, r#"{"scene_recall": true}"#).on_air(),
         Param::action(MODULE, "vmix/scene/store", "SCENE · STORE").write(API, r#"{"scene_store": true}"#),
+        Param::boolean(MODULE, "vmix/video_follow/enabled", "VIDEO FOLLOW · ON").read(API, "/video_follow/enabled").write(API, r#"{"video_follow": {"enabled": $v}}"#).on_air(),
         Param::boolean(MODULE, "vmix/online", "VISION MIXER · FLOWXER ONLINE").read(API, "/online"),
     ];
     // X732

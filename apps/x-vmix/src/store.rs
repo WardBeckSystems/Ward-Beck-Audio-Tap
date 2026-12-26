@@ -43,6 +43,7 @@ pub fn to_json(mixer: &Vmix, link: &Link, follow: &AudioFollow) -> Value {
         "presets": mixer.presets.iter().map(|preset| preset.as_ref().map_or(Value::Null, |preset| json!({"pgm": preset.program_source, "pvw": preset.preview_source, "kind": preset.kind.name(), "rate": preset.rate, "keys": preset.keys}))).collect::<Vec<_>>(),
         "macros": mixer.macros.iter().map(|recorded| recorded.steps.iter().map(|(waited, body)| json!([waited, body])).collect::<Vec<_>>()).collect::<Vec<_>>(),
         "follow": follow.settings_json(),
+        "video_follow": mixer.video_follow.json(),
     })
 }
 
@@ -111,6 +112,7 @@ pub fn from_json(value: &Value) -> (Vmix, Link, AudioFollow) {
     for (recorded, stored) in mixer.macros.iter_mut().zip(value["macros"].as_array().into_iter().flatten()) {
         *recorded = Macro { steps: stored.as_array().into_iter().flatten().filter_map(|step| Some((step[0].as_u64()?, step[1].clone()))).filter(|(_, body)| body.is_object()).collect() };
     }
+    mixer.video_follow = crate::video_follow::Table::from_json(&value["video_follow"]);
     (mixer, link, AudioFollow::from_settings(&value["follow"]))
 }
 
@@ -151,6 +153,7 @@ mod tests {
         mixer.apply(json!({"source": 3, "name": "jib", "id": "cam-jib"}).as_object().unwrap()).unwrap();
         mixer.apply(json!({"store": true, "preset": 4}).as_object().unwrap()).unwrap();
         mixer.apply(json!({"trans": "wipe", "pattern": 201, "key": 2, "tie": true, "fill": 19}).as_object().unwrap()).unwrap();
+        mixer.apply(json!({"video_follow": {"source": 40, "channel": 12, "delay_ms": 80}}).as_object().unwrap()).unwrap();
         mixer.macros[1].steps.push((120, json!({"cut": true})));
         let link = crate::flowxer::Link { base: "http://10.0.0.5:9610/api/v1".into(), token: "x".into(), enabled: false };
         let mut follow = crate::follow::AudioFollow::default();
@@ -162,5 +165,6 @@ mod tests {
         assert_eq!(back.presets[3], mixer.presets[3]);
         assert_eq!((back.trans.pattern, back.keyers[1].tie, back.keyers[1].fill), (201, true, 19));
         assert_eq!(back.macros[1], mixer.macros[1]);
+        assert_eq!(back.video_follow, mixer.video_follow);
     }
 }

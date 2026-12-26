@@ -9,6 +9,7 @@
 //! keyersPerMe 4, dsks, auxes 6, mePresets, macros, scenes, stills 2, clips 2). The requests follow the FlowXer README
 //! (github.com/firesh0ot/FlowXer, its API (Application Programming Interface) table, read 2026-12-19); no FlowXer code is used.
 
+use crate::video_follow::{Table, TABLE_SOURCES};
 use serde_json::{json, Map, Value};
 
 /// The live sources on the buses (SPOG `inputs`: 24). Why: two rows of keys, SHIFT for 13-24.
@@ -230,6 +231,8 @@ pub struct Vmix {
     pub players: [Player; MEDIA],
     /// the player on the STILL / CLIP ring, 1-based
     pub player: usize,
+    /// the VIDEO FOLLOW's crosspoint table (video_follow.rs)
+    pub video_follow: Table,
 }
 
 impl Default for Vmix {
@@ -263,6 +266,7 @@ impl Default for Vmix {
             playing: 0,
             players: Default::default(),
             player: 1,
+            video_follow: Table::default(),
         }
     }
 }
@@ -421,6 +425,9 @@ impl Vmix {
         self.apply_scene(posted, &mut requests)?;
         self.apply_player(posted, &mut requests)?;
         self.apply_settings(posted)?;
+        if let Some(value) = given(posted, "video_follow") {
+            self.video_follow.apply(value.as_object().ok_or("video_follow: an object")?)?;
+        }
         Ok(requests)
     }
 
@@ -773,6 +780,37 @@ impl Vmix {
         ready
     }
 
+    /// How much of each source is in the programme picture, 0 … 1, source n at n - 1: the programme bus, the keys the
+    /// VIDEO FOLLOW follows, and the T-bar's position while it is part way. Why: video_follow.rs takes these.
+    pub fn shares(&self) -> Vec<f64> {
+        let lever = self.trans.lever;
+        let progress = if lever <= 0.0 || lever >= 1.0 { 0.0 } else if self.trans.from_top { lever } else { 1.0 - lever };
+        let mut shares = vec![0.0f64; TABLE_SOURCES];
+        let mut add = |number: usize, share: f64| {
+            if let Some(entry) = number.checked_sub(1).and_then(|position| shares.get_mut(position)) {
+                *entry = entry.max(share);
+            }
+        };
+        if self.trans.bkgd {
+            add(self.program_source, 1.0 - progress);
+            add(self.preview_source, progress);
+        } else {
+            add(self.program_source, 1.0);
+        }
+        let keyers = self.keyers.iter().zip(self.video_follow.keyers);
+        let downstream_keyers = self.dsks.iter().zip(self.video_follow.downstream_keyers);
+        for (keyer, _) in keyers.chain(downstream_keyers).filter(|(_, followed)| *followed) {
+            let share = match (keyer.on, keyer.tie) {
+                (true, false) => 1.0,
+                (true, true) => 1.0 - progress,
+                (false, true) => progress,
+                (false, false) => 0.0,
+            };
+            add(keyer.fill, share);
+        }
+        shares
+    }
+
     /// Takes what FlowXer says it does (GET /console): programme, preset, the T-bar, keyers on air. A field that is
     /// not there changes nothing. Gives true when something changed.
     ///
@@ -970,6 +1008,18 @@ mod tests {
         assert!(mixer.players[2].playing);
         assert_eq!(mixer.apply(&body(json!({"player": 4, "loop": true}))).unwrap(), [flowxer_request("PATCH", "/inputs/clip-4", json!({"loop": true}))]);
         assert!(mixer.apply(&body(json!({"player": 4, "do": "rewind"}))).is_err());
+    }
+
+    /// The picture for the VIDEO FOLLOW: the bar shares programme and preset, a followed key counts, another does not.
+    #[test]
+    fn shares_of_the_picture() {
+        let mut mixer = Vmix::default();
+        mixer.apply(&body(json!({"key": 1, "on": true, "fill": 7}))).unwrap();
+        mixer.apply(&body(json!({"dsk": 1, "fill": 9, "cut": true}))).unwrap();
+        mixer.apply(&body(json!({"video_follow": {"dsk": 1, "follow": false}}))).unwrap();
+        mixer.apply(&body(json!({"lever": 0.25}))).unwrap();
+        let shares = mixer.shares();
+        assert_eq!((shares.len(), shares[0], shares[1], shares[6], shares[8]), (64, 0.75, 0.25, 1.0, 0.0));
     }
 
     /// The readback follows FlowXer: programme, preset, the T-bar and the keyers.

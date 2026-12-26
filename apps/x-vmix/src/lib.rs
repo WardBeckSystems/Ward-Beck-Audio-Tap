@@ -34,7 +34,11 @@
 //!     vmix/gpi/<n>/on (boolean: announcer n talks)   vmix/gpi/<n>/program (boolean: a camera of GPI n is on air), n = 1 … 8
 //! ```
 //!
-//! Files: engine.rs (the keys, no I/O), flowxer.rs (the HTTP client), store.rs (vmix.json), plugin.rs (the host),
+//!
+//! VIDEO FOLLOW (audio follows the picture, XTM.WBSps.ca#270; video_follow.rs): the table is under "video_follow" in
+//! GET, and POST /api/vmix {"video_follow": {…}} sets it (`Table::apply`). Off until {"enabled": true}.
+//!
+//! Files: video_follow.rs (that table, no I/O), video_follow_thread.rs (it sets the faders), engine.rs (the keys, no I/O), flowxer.rs (the HTTP client), store.rs (vmix.json), plugin.rs (the host),
 //! follow.rs (the AUDIO FOLLOW, no I/O), follow_thread.rs (its detectors, its actions, the STATEBASE).
 
 mod engine;
@@ -43,6 +47,8 @@ pub mod follow_thread;
 mod flowxer;
 mod plugin;
 mod store;
+pub mod video_follow;
+pub mod video_follow_thread;
 
 pub use engine::{SOURCES, LIVE, MEDIA, KEYERS, DSKS, AUXES, PRESETS, MACROS, SCENES, PATTERNS, KEY_MODES};
 pub use plugin::plug;
@@ -69,6 +75,15 @@ struct State {
     /// how many keys have changed the mixer, and how many of their requests are still on the way
     keys_sent: u64,
     keys_on_the_way: u32,
+    /// the AUTO now running, for the VIDEO FOLLOW
+    auto_fade: Option<AutoFade>,
+}
+
+/// An AUTO transition as the VIDEO FOLLOW hears it: its end, its length and the picture it ends in.
+struct AutoFade {
+    until: Instant,
+    seconds: f64,
+    shares: Vec<f64>,
 }
 
 /// The one state, loaded from vmix.json on first use. Why: the API, the poll and the tallies share it.
@@ -76,7 +91,7 @@ fn lock() -> MutexGuard<'static, State> {
     static STATE: OnceLock<Mutex<State>> = OnceLock::new();
     STATE.get_or_init(|| {
         let (mixer, link, follow) = store::load();
-        Mutex::new(State { mixer, link, online: false, error: String::new(), recorded_at: None, follow, keys_sent: 0, keys_on_the_way: 0 })
+        Mutex::new(State { mixer, link, online: false, error: String::new(), recorded_at: None, follow, keys_sent: 0, keys_on_the_way: 0, auto_fade: None })
     })
     .lock()
     .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -114,6 +129,7 @@ fn reply(state: &State) -> Value {
         "players": mixer.players.iter().enumerate().map(|(index, player)| json!({"n": index + 1, "source": LIVE + index + 1, "name": mixer.sources[LIVE + index].name, "playing": player.playing, "looped": player.looped})).collect::<Vec<_>>(),
         "patterns": PATTERNS.iter().map(|(code, name)| json!([code, name])).collect::<Vec<_>>(),
         "follow": state.follow.json(),
+        "video_follow": mixer.video_follow.json(),
     })
 }
 
@@ -218,6 +234,17 @@ fn post_from(keys: &Map<String, Value>, from_macro: bool) -> Result<Value, Strin
                 state.mixer.macros[recording - 1].steps.push((waited, Value::Object(keys.clone())));
             }
         }
+        // the VIDEO FOLLOW's fade: an AUTO sets it, any other change of the picture ends it
+        if keys.get("auto").is_some_and(|value| value.as_bool() == Some(true)) {
+            let frames = match keys.get("dsk").and_then(Value::as_u64) {
+                Some(number) => state.mixer.dsks.get((number as usize).wrapping_sub(1)).map_or(0, |keyer| keyer.rate),
+                None => state.mixer.trans.rate,
+            };
+            let seconds = f64::from(frames) / f64::from(state.mixer.fps.max(1));
+            state.auto_fade = Some(AutoFade { until: Instant::now() + Duration::from_secs_f64(seconds), seconds, shares: state.mixer.shares() });
+        } else if ["pgm", "pvw", "cut", "lever", "preset", "key", "dsk"].iter().any(|name| keys.contains_key(*name)) {
+            state.auto_fade = None;
+        }
         publish(&state.mixer);
         follow_thread::publish(&state.follow);
         store::save(&state.mixer, &state.link, &state.follow);
@@ -294,6 +321,7 @@ pub fn start() {
     }
     publish(&lock().mixer);
     follow_thread::start();
+    video_follow_thread::start();
     wbs_plugin::spawn_named("vmix-readback", || loop {
         let (link, sent_before, settled_before) = {
             let state = lock();

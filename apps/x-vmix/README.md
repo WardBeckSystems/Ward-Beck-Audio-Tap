@@ -39,6 +39,20 @@ front of its announcer in SET A (camera n by default) and a second one in SET B 
 - **Tests**: `src/follow.rs` (fake detector states: attack, release, HOLD-OFF, SET A / B, WIDE), `src/follow_thread.rs`
   (a fake MXL reader), `tests/audio_follow.rs` (a mock FlowXer and the `ptz-sim` VISCA simulator).
 
+## VIDEO FOLLOW: the sound follows the picture
+
+XTM.WBSps.ca#270. The other direction of AUDIO FOLLOW: a crosspoint table from mixer source to FADERS channel.
+`POST /api/vmix` with `{"video_follow": …}`:
+
+- `{"enabled": true}` (off by default);
+- `{"source": 1…64, "channel": 0…128, "on_db", "off_db", "attack_ms", "release_ms", "delay_ms", "over_run_ms",
+  "lock_out"}`;
+- `{"key": 1…4, "follow": false}` or `{"dsk": 1…2, "follow": false}` to leave a key's fill out.
+
+The T-bar crossfades with equal power; AUTO fades at least as long as the video transition. DELAY delays the fader
+move, not the audio itself. The table has 64 rows; the mixer's buses have 28 sources and one M/E (Mix Effect) today, so
+rows 29 to 64 are never on air. There is no face for the table yet. Tests: `src/video_follow.rs`.
+
 <!-- made:protocols (cargo test -p wbs-x-control-protocols, WBS_WRITE_README=1 writes it) -->
 ## Control by a protocol
 
@@ -65,6 +79,7 @@ Module (device name): `vmix`.
 | `vmix/scene` | SCENE | number 1 … 8, step 1 | yes | yes | `GetVmixScene`, `SetVmixScene` |
 | `vmix/scene/recall` | SCENE · RECALL | action | – | yes (on air) | `FireVmixSceneRecall` |
 | `vmix/scene/store` | SCENE · STORE | action | – | yes | `FireVmixSceneStore` |
+| `vmix/video_follow/enabled` | VIDEO FOLLOW · ON | bool | yes | yes (on air) | `GetVmixVideoFollowEnabled`, `SetVmixVideoFollowEnabled` |
 | `vmix/online` | VISION MIXER · FLOWXER ONLINE | bool | yes | – | `GetVmixOnline` |
 | `vmix/key/<n>/on` | KEY <n> · ON | bool | yes | yes (on air) | `GetVmixKey1On`, `SetVmixKey1On` (first of 4) |
 | `vmix/key/<n>/tie` | KEY <n> · TIE | bool | yes | yes | `GetVmixKey1Tie`, `SetVmixKey1Tie` (first of 4) |
