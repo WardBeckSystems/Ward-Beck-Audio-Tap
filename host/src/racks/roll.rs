@@ -572,6 +572,7 @@ fn execute_supervisor(log: &[Done], why: &str, started: f64) -> Result<(), Strin
             .env("WBS_LISTEN_FD", listener.to_string())
             .env("WBS_ADOPT", adopt.join(";"))
             .env("WBS_ROLL_GEN", generation().to_string())
+            .env(wbs_common::modules::ADDED_VARIABLE, wbs_common::modules::added())
             .env("WBS_ROLL_LOG", carried.to_string())
             .env("WBS_RACK_TOKEN", super::token())
             .exec();

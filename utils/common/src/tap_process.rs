@@ -171,6 +171,8 @@ mod tests {
         assert_eq!(facts("ward-beck-spect", &["ward-beck-spectrolith"]).kind(), Kind::Other);
         assert_eq!(facts("wb-supervisor", &["vim", "ward-beck-audio-tap"]).kind(), Kind::Other);
         assert_eq!(facts("bash", &["ward-beck-audio-tap"]).kind(), Kind::Other);
+        // A start that joined a running Tap is no Tap of its own.
+        assert_eq!(facts("wb-joined", &["ward-beck-supervisor"]).kind(), Kind::Other);
     }
 
     /// The descendants go down every level.

@@ -304,6 +304,7 @@ pub fn launch(rack: &'static str) -> Result<RackProcess, String> {
         .env("WBS_RACK_PARENT", std::process::id().to_string())
         .env("WBS_PROCESSES", "racks")
         .env("WBS_NO_BROWSER", "1")
+        .env(wbs_common::modules::ADDED_VARIABLE, wbs_common::modules::added())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit());
@@ -617,6 +618,25 @@ pub fn sleep(rack: &str) -> Result<bool, String> {
     }
     process.term();
     Ok(true)
+}
+
+/// Starts the processes that the modules `names` add to the running choice. No running process is stopped, restarted
+/// or changed: each new one gets its row in the table and is started by the monitor (a lazy one on its first want).
+/// Gives the names of the added processes.
+pub fn add_modules(names: &[String]) -> Result<Vec<&'static str>, String> {
+    if STOPPING.load(Ordering::Acquire) || super::roll::running() {
+        return Err("the Tap stops or rolls: start again in a moment".into());
+    }
+    let before = super::plan::racks();
+    wbs_common::modules::add(names);
+    let added: Vec<&'static str> = super::plan::racks().into_iter().filter(|rack| !before.contains(rack)).collect();
+    for &rack in &added {
+        table::add(rack);
+        if !super::plan::is_lazy(rack) {
+            WANTED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(rack);
+        }
+    }
+    Ok(added)
 }
 
 /// Gives the lazy racks wanted since the last call, for the monitor to start. Why: see `WANTED`.

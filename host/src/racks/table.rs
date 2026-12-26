@@ -52,6 +52,14 @@ fn table() -> &'static RwLock<Vec<Rack>> {
     })
 }
 
+/// Adds the row of a process that a later start asked for (host/src/instance.rs). The other rows are not touched.
+pub fn add(name: &'static str) {
+    let mut racks = table().write().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if racks.iter().all(|entry| entry.name != name) {
+        racks.push(Rack { name, port: None, process_id: None, started: None, restarts: 0, last_exit: None, plugins: Vec::new(), services: Vec::new(), version: String::new(), binary: 0, rolling: false });
+    }
+}
+
 /// Gives a copy of the table. Why: readers must not hold the lock while they forward.
 pub fn all() -> Vec<Rack> {
     table().read().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()

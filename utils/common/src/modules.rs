@@ -11,7 +11,7 @@
 
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 /// The catalogue, as the installer has it. Why: one table, so the two cannot differ.
 const TABLE: &str = include_str!("../../../linux/tap-modules.tsv");
@@ -177,6 +177,37 @@ pub fn costs_json() -> Value {
         Some((process.to_string(), json!({"awake_percent": awake, "asleep_percent": asleep, "megabytes": megabytes})))
     });
     Value::Object(rows.collect())
+}
+
+/// The environment variable that carries the modules added by later starts to the next image of the supervisor and to
+/// its processes.
+pub const ADDED_VARIABLE: &str = "WBS_MODULES_ADDED";
+
+/// The modules that later starts of the Tap added to the running choice (host/src/instance.rs).
+fn added_list() -> &'static Mutex<Vec<String>> {
+    static ADDED: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
+    ADDED.get_or_init(|| Mutex::new(std::env::var(ADDED_VARIABLE).unwrap_or_default().split(',').filter(|name| !name.is_empty()).map(String::from).collect()))
+}
+
+/// Gives the modules added by later starts, in the form of ADDED_VARIABLE.
+pub fn added() -> String {
+    added_list().lock().unwrap_or_else(|poisoned| poisoned.into_inner()).join(",")
+}
+
+/// Adds modules to the running choice. They stay until the Tap restarts: nothing is saved in tap.json.
+pub fn add(names: &[String]) {
+    let mut list = added_list().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    for name in names {
+        if !list.contains(name) {
+            list.push(name.clone());
+        }
+    }
+}
+
+/// Tells if `process` runs: it is in the choice of the start, or a later start added it.
+pub fn runs(process: &str) -> bool {
+    let added = added_list().lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+    current().runs(process) || (!added.is_empty() && choose(&added).runs(process))
 }
 
 /// Gives the choice of this process, read one time at its first use. Why: a change takes a restart of the Tap, so the

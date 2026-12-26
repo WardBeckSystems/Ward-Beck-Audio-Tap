@@ -325,19 +325,46 @@ costs about 2 × because it crosses the supervisor.
 ## A second start
 
 One Tap runs for each user and port (`host/src/instance.rs`, Linux; on Windows and macOS a second start fails at its
-bind). A second start on the same port:
+bind). A second start on the same port **never runs a second copy of a module** and, unless a person confirms, **never
+stops or restarts one that runs**.
 
 | The Tap that runs | What the new start does |
 |---|---|
-| The same build and configuration | Says so, opens the browser when asked, exits 0 |
-| Another build (also an earlier version) or another configuration | Stops it and every process it started, then takes over |
-| Started by hand, and the new start is the systemd user service | The service takes over |
-| The systemd user service, and it must be replaced | `systemctl --user stop` first, so that systemd does not start it again; `systemctl --user start ward-beck-audio-tap` brings it back |
-| A dry run, and the new start is live (or the other way) | Exits 1, stops nothing |
+| The same version (the same build) | Joins it: stays running as a follower (`wb-joined` in a process list), starts nothing, binds nothing, opens the browser when asked |
+| Another version | Joins it and waits. Lists the processes that stay on the old version and why. Takes over when that Tap goes away |
+| Another version, and the new start has `--take-over` | A split Tap that starts from the same program path hands its processes over one at a time, port open; else the old Tap stops and the new one starts |
+| A dry run against a live one, same version | Joins, adds nothing |
+| A dry run against a live one, another version | Exits 1, stops nothing |
 | Not a Ward-Beck Tap of this user | Exits 1, stops nothing |
 
-A process is stopped only when its user, command name and command line say that it is a Ward-Beck Tap (or a program that
-this Tap started). A test Tap has its own port, so it never sees the live Tap. The lock file
-`$XDG_RUNTIME_DIR/ward-beck-audio-tap/instance-<port>.lock` names the Tap and its processes; the next start stops a
-process that outlived its Tap. A version before this rule has no lock file and no `GET /api/instance`: it is found by
-`GET /api/processes` and counts as another build.
+**The follower.** Stopping it stops only it. When the joined Tap goes away, it starts itself again as the Tap, with its
+own settings, but never with a wider guard than the Tap it joined (a dry run stays dry, a loopback bind stays loopback,
+a stricter profile stays). After an ABANDON from the page it ends too (exit 75). The systemd service can be the
+follower: no restart loop. A version before this rule does not record an ABANDON, so a follower takes over after one.
+
+**Merging the same version.** Each setting of the follower that differs is printed and logged.
+
+| Setting | Rule |
+|---|---|
+| Modules that the follower names (`WBS_MODULES`, `"modules"` of its `tap.json`) | Added: their processes start beside the others, nothing restarts. They stay until the Tap restarts, also when the follower goes |
+| No modules named (the default, everything) | Adds nothing |
+| `all` named | Not added; name the modules |
+| Modules, the running Tap is one process | Not added (it would restart all of it) |
+| Profile, bind address, site, process mode, configuration file, shared memory folder | The running value stays |
+| Dry run | The running value stays; nothing is added either |
+| Ports and listeners | The running ones; an added module opens its own under the running profile and bind |
+
+An added module's page views appear in the XTM after the next restart or rolling upgrade, and protocol processes that
+already listed all plugins list the new one after their own restart.
+
+**What is not interruption-free.** Nothing can yet prove that a module is idle, so every running one counts as live.
+A confirmed hand-over starts each new process before the old one stops, except the processes of `stop_first`
+(`host/racks.toml`: the engine, the sinks, the devices, the fixed ports): their sound or service drops while they
+change. A hand-over that cannot go process by process restarts everything. An install (`linux/install.sh`, or a new
+file at the running program's path) still rolls a running Tap by itself: that is the install, not a second start.
+
+A process is stopped only when its user, command name and command line say that it is a Ward-Beck Tap (or a program
+that this Tap started). A test Tap has its own port, so it never sees the live Tap. The lock file
+`$XDG_RUNTIME_DIR/ward-beck-audio-tap/instance-<port>.lock` names the Tap, the secret that a join gives and the
+processes; the next start stops a process that outlived its Tap. A version before this rule has no lock file and no
+`GET /api/instance`: it is found by `GET /api/processes` and counts as another version.

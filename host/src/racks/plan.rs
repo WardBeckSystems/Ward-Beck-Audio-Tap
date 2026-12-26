@@ -41,7 +41,7 @@ pub fn chosen(process: &PlannedProcess) -> bool {
         Some(_) => rack_of(process.crates.first().copied().unwrap_or("")),
         None => process.name,
     };
-    wbs_common::modules::current().runs(name)
+    wbs_common::modules::runs(name)
 }
 
 /// Gives the names of the processes that run, in the start order. Why: the supervisor starts one child for each.

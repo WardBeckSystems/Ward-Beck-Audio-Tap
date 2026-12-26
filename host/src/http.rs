@@ -290,6 +290,14 @@ pub(crate) fn handle(connection: &mut Connection, request: Request, _panel: Opti
         }
         return send(connection, &request, wbs_plugin::json_reply(&crate::instance::identity()));
     }
+    // A start that joins this Tap: only this user knows the secret of the lock file.
+    if method == "POST" && path == "/api/instance/join" && !rack {
+        if sent_origin.is_some() || !is_loopback(request.remote.map(|address| address.ip())) || !request.header(crate::instance::SECRET_HEADER).is_some_and(crate::instance::trusted) {
+            return send(connection, &request, Reply::Empty(403));
+        }
+        let body = String::from_utf8_lossy(&request.body).into_owned();
+        return send(connection, &request, wbs_plugin::json_reply(&crate::instance::merge(&body)));
+    }
     // A page needs the Tap (wbs_common::demand). The work that it asks for runs, and runs approximately 20 seconds after.
     // A page or a site file is not a want. The API calls and the streams of the page are wants.
     let checkin = path == "/api/heartbeat" || request.has_header("Sec-Fetch-Mode");
@@ -472,6 +480,8 @@ pub const EXIT_ABANDON: i32 = 75;
 /// Removes the WBS (Ward-Beck Systems) sinks and routes (the supervisor: stops each rack, which removes its own), then exits
 /// EXIT_ABANDON, 150 milliseconds after POST /api/abandon. Why: the 200 answer must reach the page before the Tap stops.
 fn shutdown_sequence() {
+    // A start that joined this Tap must not take over after an ABANDON: the person asked for no Tap.
+    crate::instance::mark_abandoned();
     std::thread::sleep(Duration::from_millis(150));
     if crate::racks::is_supervisor() {
         crate::racks::supervisor::stop_all();

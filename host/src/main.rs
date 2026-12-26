@@ -248,15 +248,14 @@ fn main() {
     // One Tap for each user and port: use the one that runs, or replace it (crate::instance). Before anything starts.
     let once = has(&["--check", "--test", "--self-test", "--abandon", "--teardown", "--stop"]);
     if !once && !matches!(mode, racks::Mode::Rack(_)) {
-        match instance::claim() {
+        match instance::claim(&arguments) {
             instance::Next::Run => {}
-            instance::Next::Use => {
-                if let Some(url) = browser_url(&arguments) {
+            instance::Next::Join(joined) => {
+                if let Some(url) = browser_url(&arguments).filter(|_| std::env::var_os("WBS_FOLLOWED").is_none()) {
                     println!("[WARD BECK TAP] Launching live broadcast visualizer: {url}");
                     let _ = launch_browser(url, Duration::ZERO).join();
                 }
-                // Under the keeper an exit 0 would start it again: the exit of an ABANDON ends the keeper.
-                exit(if std::env::var_os("WBS_KEPT").is_some() { http::EXIT_ABANDON } else { 0 });
+                instance::follow(joined, &arguments);
             }
             instance::Next::Leave(code) => exit(code),
         }
@@ -301,7 +300,8 @@ fn main() {
     // Work only while something needs the Tap (a page, a LOGIC program, a transmitter on). WBS_IDLE_SECS=0 disables this.
     wbs_common::demand::enable();
 
-    if let Some(url) = browser_url(&arguments) {
+    // A follower that took over opened the browser when it joined.
+    if let Some(url) = browser_url(&arguments).filter(|_| std::env::var_os("WBS_FOLLOWED").is_none()) {
         println!("[WARD BECK TAP] Launching live broadcast visualizer: {url}");
         launch_browser(url, Duration::from_millis(400));
     }
