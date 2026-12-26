@@ -515,14 +515,19 @@ jobs:
           done
           echo "::error::CI on ${GITHUB_SHA::7} is not green (${state:-no run}): nothing is published"
           exit 1
-      # Only for docs/releases/<tag>.md, the size gate and the public key of the site (no submodules needed here).
+      # Only for docs/releases/<tag>.md, the size gate, the public key of the site, and the link check with the read-mes and
+      # manual pages that it reads (no submodules needed here).
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+          sparse-checkout-cone-mode: false
           sparse-checkout: |
-            docs/releases
-            .github/scripts
-            apps/siteupdate
+            /docs/releases/
+            /.github/scripts/
+            /apps/siteupdate/
+            /host/tests/release-links.py
+            *.md
+            *.html
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: package-*
@@ -535,6 +540,9 @@ jobs:
         with:
           name: site
           path: assets
+      # A download link of the read-mes or the manual to a file that this run did not build stops the publish (Tap #130).
+      - name: Every linked download is among the built files
+        run: python3 -I host/tests/release-links.py --assets assets
       # site.zip.sig (security L9): a Tap with a key refuses a site without it. Signed here, not in job site, so that
       # the private key is never in a job that runs npm. The signature is checked against the committed public key,
       # so that a key pair that does not match stops the run.
