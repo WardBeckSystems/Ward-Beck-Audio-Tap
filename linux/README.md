@@ -61,7 +61,7 @@ profile are removed first.
 | `listen` | receives and meters; sends and announces nothing | <!-- ports:listen -->UDP 319, 320, 5353, 9875 and RTP multicast 5004-65535<!-- /ports:listen --> |
 | `local` | this computer only | nothing |
 | `full` | receives, transmits, announces | <!-- ports:full -->Listen + TCP 9000, 9010, 9011, 9012, 9013, 9014, 9015, 9016, 9017, 9018, 10540-10543; UDP 9017; UDP 161 with SNMP<!-- /ports:full --> |
-| `lab` | full + the NMOS toolkit, the CBC stack and the NVIDIA NMOS controller in Docker | <!-- ports:lab -->Full + TCP 3000, 5000, 8010, 8011, 9600-9602, 9699<!-- /ports:lab --> |
+| `lab` | full + the NMOS toolkit, the CBC stack and the NVIDIA NMOS controller in Docker | <!-- ports:lab -->Full + TCP 3000, 5000, 8010, 8011<!-- /ports:lab --> |
 
 `kit-test.sh --check` follows the profile (in listen and local it checks the Tap sends nothing). `uninstall.sh` removes
 every profile's rules and keeps `tap.json`; `uninstall.sh --purge` removes it too. Docker: `WBS_PROFILE` (default `full`).

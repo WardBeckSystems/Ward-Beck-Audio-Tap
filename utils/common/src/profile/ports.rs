@@ -27,6 +27,8 @@ pub enum Tier {
     Lab,
     /// listed, and opened in the firewall by no profile
     Never,
+    /// opened by no profile now, and still closed on a change and by the uninstaller
+    Retired,
 }
 
 /// One row of the table. Why: the firewall and the binds read the rows.
@@ -39,8 +41,12 @@ pub struct PortRow {
     pub port: &'static str,
     /// a socket of the Tap itself (else a container of the lab)
     pub tap: bool,
-    /// the name a module gives to `bind_ip` ("-" for a container)
+    /// the name a module gives to `bind_ip`, or the name of the container's application
     pub service: &'static str,
+    /// the address that the socket takes (the legend of the table: profile, loopback, wbs-bind, group, host, asked, every)
+    pub bind: &'static str,
+    /// who may call (the legend of the table)
+    pub callers: &'static str,
     pub what: &'static str,
 }
 
@@ -51,9 +57,13 @@ pub fn rows() -> &'static [PortRow] {
     ROWS.get_or_init(|| parse(PORTS_TSV).unwrap_or_else(|reason| panic!("linux/tap-ports.tsv: {reason}")))
 }
 
-/// The words before the description of a row (tier, protocol, port, owner, service). A further column (who may call,
-/// Ward-Beck-Audio-Tap#115) is one more here. Why: the description is the rest of the line.
-const WORD_COLUMNS: usize = 5;
+/// The words before the description of a row (tier, protocol, port, owner, service, bind, callers). Why: the
+/// description is the rest of the line.
+const WORD_COLUMNS: usize = 7;
+
+/// The values of the bind and callers columns. Why: a value with a typing error must not pass.
+const BINDS: [&str; 7] = ["profile", "loopback", "wbs-bind", "group", "host", "asked", "every"];
+const CALLERS: [&str; 8] = ["any", "control", "token", "secret", "community", "session", "application", "unfiltered"];
 
 /// Reads the rows of the TSV (tab-separated values): blank lines and # comments pass; each row has WORD_COLUMNS words and
 /// then its description, which may have spaces.
@@ -68,16 +78,17 @@ pub fn parse(text: &'static str) -> Result<Vec<PortRow>, String> {
         let at = |what: &str| format!("line {}: {what}", line_index + 1);
         let mut fields = [""; WORD_COLUMNS];
         for slot in fields.iter_mut() {
-            *slot = field(&mut rest).ok_or_else(|| at("fewer than 6 fields"))?;
+            *slot = field(&mut rest).ok_or_else(|| at("fewer than 8 fields"))?;
         }
-        let [tier, protocol, port, owner, service] = fields;
+        let [tier, protocol, port, owner, service, bind, callers] = fields;
         let tier = match tier {
             "listen" => Tier::Listen,
             "full" => Tier::Full,
             "snmp" => Tier::Snmp,
             "lab" => Tier::Lab,
             "never" => Tier::Never,
-            other => return Err(at(&format!("tier {other:?} is none of listen full snmp lab never"))),
+            "retired" => Tier::Retired,
+            other => return Err(at(&format!("tier {other:?} is none of listen full snmp lab never retired"))),
         };
         if !matches!(protocol, "udp" | "tcp" | "rtp") {
             return Err(at(&format!("proto {protocol:?} is none of udp tcp rtp")));
@@ -87,11 +98,20 @@ pub fn parse(text: &'static str) -> Result<Vec<PortRow>, String> {
             "docker" => false,
             other => return Err(at(&format!("owner {other:?} is none of tap docker"))),
         };
+        if !BINDS.contains(&bind) {
+            return Err(at(&format!("bind {bind:?} is none of {}", BINDS.join(" "))));
+        }
+        if !CALLERS.contains(&callers) {
+            return Err(at(&format!("callers {callers:?} is none of {}", CALLERS.join(" "))));
+        }
+        if tap && matches!(tier, Tier::Full | Tier::Snmp) && bind != "profile" {
+            return Err(at("a full or snmp row of the Tap binds by the profile"));
+        }
         let what = rest.trim();
         if what.is_empty() {
             return Err(at("no description"));
         }
-        parsed.push(PortRow { tier, protocol, port, tap, service, what });
+        parsed.push(PortRow { tier, protocol, port, tap, service, bind, callers, what });
     }
     Ok(parsed)
 }
@@ -113,7 +133,7 @@ pub fn tier_open(tier: Tier, gates: &Gates, snmp: bool) -> bool {
             Tier::Full => gates.announce,
             Tier::Snmp => gates.announce && snmp,
             Tier::Lab => gates.docker_extras,
-            Tier::Never => false,
+            Tier::Never | Tier::Retired => false,
         }
 }
 
@@ -169,13 +189,24 @@ mod tests {
         for service in ["ember", "rtsp-aes67", "rtsp-discovery", "nmos-node", "nmos-is07", "nmos-is12", "st2138", "rpc", "osc", "aes70", "mos", "snmp"] {
             assert!(services.contains(service), "{service} has no full or snmp row");
         }
-        assert_eq!(parse("never udp any tap x what\n").unwrap()[0].tier, Tier::Never);
+        assert_eq!(parse("never udp any tap x asked unfiltered what\n").unwrap()[0].tier, Tier::Never);
         for profile in Profile::ALL {
-            assert!(opened(profile, true).iter().all(|row| row.tier != Tier::Never), "{profile:?} opens a never row");
+            assert!(opened(profile, true).iter().all(|row| !matches!(row.tier, Tier::Never | Tier::Retired)), "{profile:?}");
         }
-        assert!(parse("full tcp 1 tap x\n").is_err(), "no description");
-        assert!(parse("loud tcp 1 tap x what\n").is_err(), "bad tier");
-        assert_eq!(parse("full tcp 1 tap x the what\n").unwrap()[0].what, "the what");
+        assert!(parse("full tcp 1 tap x profile control\n").is_err(), "no description");
+        assert!(parse("loud tcp 1 tap x profile control what\n").is_err(), "bad tier");
+        assert!(parse("full tcp 1 tap x all control what\n").is_err(), "bad bind");
+        assert!(parse("full tcp 1 tap x profile everyone what\n").is_err(), "bad callers");
+        assert!(parse("full tcp 1 tap x every control what\n").is_err(), "a full row binds by the profile");
+        assert_eq!(parse("full tcp 1 tap x profile control the what\n").unwrap()[0].what, "the what");
+    }
+
+    /// A row that says `loopback` is opened by no profile and binds 127.0.0.1 in each.
+    #[test]
+    fn a_loopback_row_is_never_opened() {
+        for row in rows().iter().filter(|row| row.bind == "loopback") {
+            assert!(Profile::ALL.iter().all(|profile| !opened(*profile, true).contains(&row)), "{}", row.service);
+        }
     }
 
     #[test]

@@ -10,41 +10,57 @@
 #       listen rows follow the receive gate, full rows the announce gate, lab rows the Docker extras; local opens nothing.
 #       snmp: full and lab, when SNMP is installed (tap.json "snmp": true).
 #       never: a port the Tap may open that no profile opens in the firewall: written here so that the list is whole.
+#       retired: a port that a profile once opened and none opens now: a change and the uninstaller still close it.
 # owner: tap = a socket of the Tap itself; docker = a container of the lab.
-# Ports are the defaults; a WBS_*_PORT moves a socket, not the firewall rule. "any": a port the user chooses.
-# host/tests/port-defaults.py fails the build when a default in the code differs from a row here.
-# A new column (who may call, Ward-Beck-Audio-Tap#115) goes before "what", which stays last with its spaces.
+# bind: the address that the socket takes.
+#       profile: every interface only in a profile that opens the row, else 127.0.0.1. loopback: 127.0.0.1 always.
+#       wbs-bind: WBS_BIND (127.0.0.1 by default; always in Local only). group: the multicast group of the stream.
+#       host: this computer's network address. asked: the address that the user gives. every: every interface.
+# callers: who may call.
+#       any: receive only or read only, nothing to change. control: anyone reads; a write comes from this computer, an
+#       address of WBS_CONTROL_PEERS or a token holder (when the list is set). token: this computer, else a token.
+#       secret: the Tap's own processes. community: who knows the community string (read only). session: the browser of
+#       the session. application: what the third-party program in the container decides. unfiltered: no sender check.
+# port: a number, a range, "any" (the user chooses) or "ephemeral" (the system chooses).
+# Ports are the defaults; a WBS_*_PORT moves a socket, not the firewall rule.
+# host/tests/listeners.py fails the build when the code opens a socket that has no row here; host/tests/port-defaults.py
+# when a default in the code differs from a row.
+# "what" stays last, with its spaces.
 #
-# tier   proto  port        owner   service         what
-never    tcp    8467        tap     tap-http        The XTM and the Tap API
-never    tcp    7881-7888   tap     panel-line      One page each intercom line panel (M7880)
-never    tcp    7891-7898   tap     panel-turret    One page each announcer turret (M7886)
-never    udp    any         tap     ptz-freed       PTZ FreeD read-back, on the address you give
-never    udp    any         tap     ptz-tsl         PTZ tally in (TSL), on the address you give
-never    udp    5060        tap     sip             SIP announcements (multicast)
-never    udp    5200-5218   tap     codec-rtp       CODEC LINK receive; open it yourself for unicast behind a firewall
-listen   udp    319         tap     ptp-event       PTP event (the PTP sniffer)
-listen   udp    320         tap     ptp-general     PTP general
-listen   udp    5353        tap     mdns            mDNS (Bonjour, RAVENNA, NMOS)
-listen   udp    9875        tap     sap             SAP
-listen   rtp    5004-65535  tap     rtp             RTP multicast 224.0.0.0/4
-full     tcp    9010        tap     rtsp-aes67      RTSP of the AES67 transmitters (RAVENNA)
-full     tcp    9011        tap     rtsp-discovery  RTSP of Discovery's wrapped streams (RAVENNA)
-full     tcp    9000        tap     ember           Ember+ provider
-full     tcp    9012        tap     nmos-node       NMOS IS-04 / IS-05 node (Discovery: IS-05 connects RX 1-16)
-full     tcp    9013        tap     nmos-is07       NMOS IS-07 node (tallies)
-full     tcp    9014        tap     nmos-is12       NMOS IS-12 node
-full     tcp    9015        tap     st2138          SMPTE ST 2138
-full     tcp    9016        tap     rpc             XML-RPC / JSON-RPC
-full     udp    9017        tap     osc             OSC
-full     tcp    9017        tap     osc             OSC over TCP, OSCQuery
-full     tcp    9018        tap     aes70           AES70 (OCP.1) device
-full     tcp    10540-10543 tap     mos             MOS (Media Object Server): lower, upper, query, 4.0 WebSocket
-snmp     udp    161         tap     snmp            SNMP agent, only when it is on (1161 when 161 is refused)
-never    udp    1161        tap     snmp            SNMP agent when 161 is refused; open it yourself
-lab      tcp    8010        docker  -               NMOS registry (toolkit)
-lab      tcp    8011        docker  -               NMOS registry (toolkit)
-lab      tcp    5000        docker  -               AMWA testing
-lab      tcp    9600-9602   docker  -               CBC MXL stack
-lab      tcp    9699        docker  -               CBC MXL stack
-lab      tcp    3000        docker  -               NMOS controller page
+# tier   proto  port        owner   service         bind      callers      what
+never    tcp    8467        tap     tap-http        wbs-bind  token        The XTM and the Tap API
+never    tcp    7881-7888   tap     panel-line      wbs-bind  token        One page each intercom line panel (M7880)
+never    tcp    7891-7898   tap     panel-turret    wbs-bind  token        One page each announcer turret (M7886)
+never    tcp    ephemeral   tap     rack            loopback  secret       Rack processes, reached by the Tap itself
+never    udp    any         tap     ptz-freed       asked     unfiltered   PTZ FreeD read-back, on the address you give
+never    udp    any         tap     ptz-tsl         asked     unfiltered   PTZ tally in (TSL), on the address you give
+never    udp    ephemeral   tap     webrtc          host      session      WEB RTC media, one port each session
+never    udp    5060        tap     sip             every     any          SIP announcements (multicast)
+never    udp    5200-5218   tap     codec-rtp       every     unfiltered   CODEC LINK receive; open it yourself for unicast behind a firewall
+listen   udp    319         tap     ptp-event       every     any          PTP event (the PTP sniffer)
+listen   udp    320         tap     ptp-general     every     any          PTP general
+listen   udp    5353        tap     mdns            every     any          mDNS (Bonjour, RAVENNA, NMOS)
+listen   udp    9875        tap     sap             every     any          SAP
+listen   rtp    5004-65535  tap     rtp             group     any          RTP multicast 224.0.0.0/4
+full     tcp    9010        tap     rtsp-aes67      profile   any          RTSP of the AES67 transmitters (RAVENNA)
+full     tcp    9011        tap     rtsp-discovery  profile   any          RTSP of Discovery's wrapped streams (RAVENNA)
+full     tcp    9000        tap     ember           profile   control      Ember+ provider
+full     tcp    9012        tap     nmos-node       profile   control      NMOS IS-04 / IS-05 node (Discovery: IS-05 connects RX 1-16)
+full     tcp    9013        tap     nmos-is07       profile   control      NMOS IS-07 node (tallies)
+full     tcp    9014        tap     nmos-is12       profile   control      NMOS IS-12 node
+full     tcp    9015        tap     st2138          profile   control      SMPTE ST 2138
+full     tcp    9016        tap     rpc             profile   control      XML-RPC / JSON-RPC
+full     udp    9017        tap     osc             profile   control      OSC
+full     tcp    9017        tap     osc             profile   control      OSC over TCP, OSCQuery
+full     tcp    9018        tap     aes70           profile   control      AES70 (OCP.1) device
+full     tcp    10540-10543 tap     mos             profile   control      MOS (Media Object Server): lower, upper, query, 4.0 WebSocket
+snmp     udp    161         tap     snmp            profile   community    SNMP agent, only when it is on (1161 when 161 is refused)
+never    udp    1161        tap     snmp            profile   community    SNMP agent when 161 is refused; open it yourself
+lab      tcp    8010        docker  nmos-registry   every     application  NMOS registry (toolkit)
+lab      tcp    8011        docker  nmos-registry   every     application  NMOS registry (toolkit)
+lab      tcp    5000        docker  amwa-testing    every     application  AMWA testing
+retired  tcp    9600-9602   docker  mxl-stack       loopback  application  CBC MXL stack
+retired  tcp    9699        docker  mxl-stack       loopback  application  CBC MXL stack
+never    tcp    8889        docker  mxl-player      loopback  application  CBC MXL stack: browser player, signalling
+never    udp    8189        docker  mxl-player      loopback  application  CBC MXL stack: browser player, media
+lab      tcp    3000        docker  nmos-controller every     application  NMOS controller page

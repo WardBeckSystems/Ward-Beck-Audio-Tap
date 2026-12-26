@@ -37,6 +37,19 @@ All methods except `name` have a default.
 | `endpoints()` | Gives the routes. Write `wbs_plugin::endpoints!();` to make the list from your sources. |
 | `devices()` | Gives each device that you made, with the flows that it `writes` and `reads`. |
 
+## A socket that listens
+
+Each socket that the code opens is declared (Tap #115), and CI (continuous integration) fails on one that is not:
+
+1. A port that receives has a row in `linux/tap-ports.tsv`: tier, port, `bind` and who may call. The legend is at the top
+   of the file. A `profile` row takes its address from `wbs_common::profile::bind_ip("<service>", escape)`.
+2. The file that opens the socket has a line in `host/tests/listeners.tsv` with the number of places and the rows.
+3. A `control` row names a test that shows a caller off the list cannot write (`WRITE_REFUSAL` in
+   `host/tests/listeners.py`).
+
+A socket that only sends is declared in `listeners.tsv` as `send`, with no row. Local only must open nothing that another
+computer can use.
+
 ## Add an application
 
 1. Make the crate `apps/<name>`. Add `build.rs`:
