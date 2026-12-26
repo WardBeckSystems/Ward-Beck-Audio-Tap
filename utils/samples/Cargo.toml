@@ -1,0 +1,12 @@
+[package]
+name = "wbs-samples"
+description = "The sample-track library published on the web (tracks.json), fetched into memory for the cart players and the loop players"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+ureq = { workspace = true, features = ["tls"] }
+wbs-log.workspace = true

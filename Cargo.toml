@@ -95,6 +95,7 @@ apkaudio-ptp = { path = "PTP/SRC", default-features = false }
 apkaudio-maclookup = { git = "https://github.com/LikeDotAudio/APK.plugin.protocol.MAC_LOOKUP", tag = "maclookup-v2.5.0" }
 # utilities
 wbs-log = { path = "utils/log" }
+wbs-samples = { path = "utils/samples" }
 wbs-sys = { path = "utils/sys" }
 wbs-common = { path = "utils/common" }
 wbs-values = { path = "utils/values" }

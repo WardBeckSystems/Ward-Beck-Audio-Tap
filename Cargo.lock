@@ -4609,6 +4609,7 @@ dependencies = [
  "wbs-mxl",
  "wbs-plugin",
  "wbs-plugin-build",
+ "wbs-samples",
 ]
 
 [[package]]
@@ -5115,6 +5116,7 @@ dependencies = [
  "wbs-mxl",
  "wbs-plugin",
  "wbs-plugin-build",
+ "wbs-samples",
 ]
 
 [[package]]
@@ -5602,6 +5604,15 @@ name = "wbs-sacn"
 version = "26.12.22"
 dependencies = [
  "socket2 0.5.10",
+]
+
+[[package]]
+name = "wbs-samples"
+version = "26.12.22"
+dependencies = [
+ "serde_json",
+ "ureq",
+ "wbs-log",
 ]
 
 [[package]]
