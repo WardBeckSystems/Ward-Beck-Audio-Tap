@@ -3,7 +3,7 @@
 //!
 //! Why a separate file: the frame is one job; the driver sends it, the tests pin it.
 //!
-//! A frame: `FF addr cmd1 cmd2 data1 data2 sum`, sum = `(addr + cmd1 + cmd2 + data1 + data2)` modulo 256. Pelco-D has
+//! A frame: `FF address command_1 command_2 data_1 data_2 sum`, sum = `(address + command_1 + command_2 + data_1 + data_2)` modulo 256. Pelco-D has
 //! velocity only (no absolute position): the engine moves these heads by speed and by their own presets.
 
 /// The fastest pan / tilt speed (0x3F; 0xFF is "turbo", not used).
