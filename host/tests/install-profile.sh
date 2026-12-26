@@ -61,7 +61,7 @@ eq "lab: full + toolkit + CBC" "$(rules lab false)" "udp 319 udp 320 udp 5353 ud
 # each control port of the Tap names its row, and none binds 0.0.0.0 by itself
 while read -r tier protocol port owner service _; do
   case "$tier" in ''|'#'*) continue ;; esac
-  [ "$owner" = tap ] && [ "$tier" != listen ] || continue
+  [ "$owner" = tap ] && [ "$tier" != listen ] && [ "$tier" != never ] || continue
   if grep -rqE "profile::(bind_ip|lan)\(\"$service\"" "$ROOT/apps" "$ROOT/modules" --include=*.rs; then pass "$service ($protocol $port) binds from the table"
   else bad "$service ($protocol $port): no profile::bind_ip(\"$service\") / lan(\"$service\") in the sources"; fi
 done < "$ROOT/linux/tap-ports.tsv"

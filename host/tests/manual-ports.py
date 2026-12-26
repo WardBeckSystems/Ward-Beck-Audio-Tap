@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 # Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-"""The port tables of the Linux setup manual, made from the installer's port table (Tap #96).
+"""The port tables of the Linux setup manual and the read-mes, made from the installer's port table (Tap #96, #114).
 
 Function: the manual's ports were typed by hand and missed the MOS (Media Object Server) ports. This writes them from
 linux/tap-ports.tsv, between the markers `<!-- ports:NAME -->` and `<!-- /ports:NAME -->` of docs/manual/linux.html:
-`table` (the rows of the Ports table) and `listen`, `full`, `lab` (the "Firewall, in" cells of the profile table); and
-`mos` (the MOS port range) in docs/manual/first-mos.html.
+`table` (the rows of the Ports table) and `listen`, `full`, `lab` (the "Firewall, in" cells of the profile table, also
+in linux/README.md and docs/DEPLOYMENT.md); and `mos` (the MOS port range) in docs/manual/first-mos.html.
 
-Reads:  linux/tap-ports.tsv (or --ports), docs/manual/linux.html and first-mos.html (in --manual, a folder).
-Writes: with --write, those two pages; else nothing.
+Reads:  linux/tap-ports.tsv (or --ports), and the four pages under the repository (or --root).
+Writes: with --write, those pages; else nothing.
 Status: used by CI (.github/workflows/ci.yml, "Manual port tables").
 Rerun:  safe; the same input gives the same file.
-Usage:  python3 -I host/tests/manual-ports.py [--write] [--ports FILE] [--manual FOLDER]
+Usage:  python3 -I host/tests/manual-ports.py [--write] [--ports FILE] [--root FOLDER]
         exit 1 when a page differs from the table (and --write is not given).
 """
 import argparse
@@ -24,6 +24,20 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # services that do not listen at all in a profile that does not open them; the others listen on 127.0.0.1 only
 CLOSED_WHEN_NOT_OPEN = {'rtsp-aes67', 'rtsp-discovery', 'nmos-node', 'nmos-is07', 'nmos-is12'}
+# The columns of the table; the last takes the rest of the line. A further column (who may call, #115) goes before 'text'.
+COLUMNS = ('tier', 'protocol', 'port', 'owner', 'service', 'text')
+# Where a row of the tier `never` listens, as (Listen only, Full node): no profile opens it, so the tier does not say.
+AS_GIVEN = 'the address you give'
+NEVER_CELLS = {
+    'tap-http': ('this computer', 'this computer'),
+    'panel-line': ('this computer', 'this computer'),
+    'panel-turret': ('this computer', 'this computer'),
+    'ptz-freed': (AS_GIVEN, AS_GIVEN),
+    'ptz-tsl': (AS_GIVEN, AS_GIVEN),
+    'sip': ('every interface', 'every interface'),
+    'codec-rtp': ('every interface', 'every interface'),
+    'snmp': ('this computer', 'every interface'),
+}
 
 
 def read_table(path):
@@ -31,8 +45,8 @@ def read_table(path):
     with open(path, encoding='utf-8') as file:
         for line in file:
             if line.strip() and not line.startswith('#'):
-                tier, protocol, port, owner, service, text = line.split(None, 5)
-                rows.append(dict(tier=tier, protocol=protocol, port=port, owner=owner, service=service, text=text.strip()))
+                row = dict(zip(COLUMNS, line.split(None, len(COLUMNS) - 1), strict=True))
+                rows.append(dict(row, text=row['text'].strip()))
     return rows
 
 
@@ -51,13 +65,18 @@ def port_cells(rows):
         merged.append(dict(row, protocol=protocol))
     out = []
     for row in merged:
-        if row['tier'] == 'listen':
+        if row['tier'] == 'never':
+            if row['service'] not in NEVER_CELLS:
+                sys.exit(f"✘ {row['service']}: a `never` row needs its cells in NEVER_CELLS")
+            listen, full = NEVER_CELLS[row['service']]
+        elif row['tier'] == 'listen':
             listen = full = 'every interface'
         else:
             listen = 'closed' if row['service'] in CLOSED_WHEN_NOT_OPEN else 'this computer'
             full = 'every interface'
-        opens = 'yes, with SNMP' if row['tier'] == 'snmp' else 'yes'
-        cells = [f"{row['protocol']} {row['port']}", html.escape(row['text']), listen, full, opens]
+        opens = {'snmp': 'yes, with SNMP', 'never': 'no'}.get(row['tier'], 'yes')
+        port = 'port of your choice' if row['port'] == 'any' else row['port']
+        cells = [f"{row['protocol']} {port}", html.escape(row['text']), listen, full, opens]
         out.append('    <tr>' + ''.join(f'<td>{cell}</td>' for cell in cells) + '</tr>')
     return '\n' + '\n'.join(out) + '\n    '
 
@@ -78,7 +97,13 @@ def profile_cells(rows):
 def page_contents(rows):
     """What each page holds between its markers."""
     mos = ', '.join(row['port'] for row in rows if row['service'] == 'mos')
-    return {'linux.html': dict(profile_cells(rows), table=port_cells(rows)), 'first-mos.html': {'mos': mos}}
+    cells = profile_cells(rows)
+    return {
+        'docs/manual/linux.html': dict(cells, table=port_cells(rows)),
+        'docs/manual/first-mos.html': {'mos': mos},
+        'linux/README.md': cells,
+        'docs/DEPLOYMENT.md': cells,
+    }
 
 
 def render(page, text, contents):
@@ -94,11 +119,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--write', action='store_true', help='write the pages')
     parser.add_argument('--ports', default=os.path.join(ROOT, 'linux/tap-ports.tsv'))
-    parser.add_argument('--manual', default=os.path.join(ROOT, 'docs/manual'))
+    parser.add_argument('--root', default=ROOT, help='the folder of the repository that holds the pages')
     arguments = parser.parse_args()
     differing = []
     for page, contents in page_contents(read_table(arguments.ports)).items():
-        path = os.path.join(arguments.manual, page)
+        path = os.path.join(arguments.root, page)
         with open(path, encoding='utf-8') as file:
             before = file.read()
         after = render(page, before, contents)
@@ -113,7 +138,7 @@ def main():
             sys.stdout.writelines(difflib.unified_diff(before.splitlines(True), after.splitlines(True), page, 'linux/tap-ports.tsv'))
     if differing:
         sys.exit(f"✘ {', '.join(differing)} differ from linux/tap-ports.tsv: python3 -I host/tests/manual-ports.py --write")
-    print('✔ the port tables of the manual match the port table')
+    print('✔ the port tables of the manual and the read-mes match the port table')
 
 
 if __name__ == '__main__':

@@ -4,6 +4,8 @@
 #   bucket    the bucket of the XTM (Ward-Beck XTM console) footer; CORE always runs; SYSTEM has no footer bucket
 #   views     the XTM views (data-view) that need it, "tab:NAME" a tab of the DISCOVERY bay ("_" is a space); "-": none
 #   needs     the processes it cannot work without, ticked with it; "-": none
+# host/tests/footer-buckets.py compares bucket and views with the footer of the XTM at XTM_REF (Tap #114): when XTM_REF
+# moves, move the rows here and write its baseline again.
 # A process may have several rows: its views in several buckets. The worker processes (turret-1 …) go with the process of
 # their plugin.
 engine	CORE	-	-

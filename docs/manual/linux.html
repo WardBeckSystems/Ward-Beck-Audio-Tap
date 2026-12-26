@@ -155,7 +155,7 @@ Enter = go on as marked, numbers (like: 2 5) = change those lines and go on, n =
     <tr><th>Where</th><th>Expect</th></tr>
     <tr><td>Sound settings</td><td>New Ward-Beck virtual outputs (the <code>wbs_…</code> buses). Your normal speakers keep working; the Tap mirrors to them with a feedback guard.</td></tr>
     <tr><td>Web app</td><td>Everything: meters of the computer's sound, patchbay, generators, AES67 / SAP, Dante discovery, PTP / gPTP, NTP.</td></tr>
-    <tr><td>System monitor</td><td>About 64 processes named <code>ward-beck-…</code> (one for each bucket), about 1,400 threads.</td></tr>
+    <tr><td>System monitor</td><td>Processes named <code>ward-beck-…</code>, one for each module: <!-- processes:count -->131 processes, 48 of them only while something is routed to them<!-- /processes:count -->.</td></tr>
     <tr><td>Processor and memory</td><td>Measured 2026-12-18 on an AMD Ryzen 5 9600X (6 cores, 12 threads), a clean install, the Tap in
       processes (as installed), no sound routed. 100% is one core, a twelfth of this processor. Two runs of 60 s each:
       <div class="tablewrap"><table>
@@ -181,14 +181,20 @@ Enter = go on as marked, numbers (like: 2 5) = change those lines and go on, n =
 
   <h2 id="ports">Ports</h2>
   <p>Every port the Tap listens on. <em>This computer</em> means 127.0.0.1 only; no other computer can reach it.
-    Local only: everything on this computer. Lab: as Full node. One table gives both the firewall rules and the
+    Local only: everything on this computer, except the PTZ and CODEC LINK receivers, which open where you tell
+    them to. Lab: as Full node. One table gives both the firewall rules and the
     binds (<code>linux/tap-ports.tsv</code>): a port listens on every interface only in a profile whose firewall rules
     open it.</p>
   <div class="tablewrap card"><table>
     <tr><th>Port</th><th>What</th><th>Listen only</th><th>Full node</th><th>The installer opens it</th></tr>
-    <tr><td>TCP 8467</td><td>The XTM and the Tap API</td><td>this computer</td><td>this computer</td><td>no</td></tr>
-    <tr><td>TCP 7881-7888, 7891-7898</td><td>One page each intercom panel (lines, turrets)</td><td>this computer</td><td>this computer</td><td>no</td></tr>
     <!-- ports:table -->
+    <tr><td>TCP 8467</td><td>The XTM and the Tap API</td><td>this computer</td><td>this computer</td><td>no</td></tr>
+    <tr><td>TCP 7881-7888</td><td>One page each intercom line panel (M7880)</td><td>this computer</td><td>this computer</td><td>no</td></tr>
+    <tr><td>TCP 7891-7898</td><td>One page each announcer turret (M7886)</td><td>this computer</td><td>this computer</td><td>no</td></tr>
+    <tr><td>UDP port of your choice</td><td>PTZ FreeD read-back, on the address you give</td><td>the address you give</td><td>the address you give</td><td>no</td></tr>
+    <tr><td>UDP port of your choice</td><td>PTZ tally in (TSL), on the address you give</td><td>the address you give</td><td>the address you give</td><td>no</td></tr>
+    <tr><td>UDP 5060</td><td>SIP announcements (multicast)</td><td>every interface</td><td>every interface</td><td>no</td></tr>
+    <tr><td>UDP 5200-5218</td><td>CODEC LINK receive; open it yourself for unicast behind a firewall</td><td>every interface</td><td>every interface</td><td>no</td></tr>
     <tr><td>UDP 319</td><td>PTP event (the PTP sniffer)</td><td>every interface</td><td>every interface</td><td>yes</td></tr>
     <tr><td>UDP 320</td><td>PTP general</td><td>every interface</td><td>every interface</td><td>yes</td></tr>
     <tr><td>UDP 5353</td><td>mDNS (Bonjour, RAVENNA, NMOS)</td><td>every interface</td><td>every interface</td><td>yes</td></tr>
@@ -205,6 +211,7 @@ Enter = go on as marked, numbers (like: 2 5) = change those lines and go on, n =
     <tr><td>UDP and TCP 9017</td><td>OSC over TCP, OSCQuery</td><td>this computer</td><td>every interface</td><td>yes</td></tr>
     <tr><td>TCP 10540-10543</td><td>MOS (Media Object Server): lower, upper, query, 4.0 WebSocket</td><td>this computer</td><td>every interface</td><td>yes</td></tr>
     <tr><td>UDP 161</td><td>SNMP agent, only when it is on (1161 when 161 is refused)</td><td>this computer</td><td>every interface</td><td>yes, with SNMP</td></tr>
+    <tr><td>UDP 1161</td><td>SNMP agent when 161 is refused; open it yourself</td><td>this computer</td><td>every interface</td><td>no</td></tr>
     <!-- /ports:table -->
   </table></div>
   <p>With no firewall running, every port that says <em>every interface</em> is open to the network. A test Tap

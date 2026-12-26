@@ -3,19 +3,10 @@
 # The install profile for the Linux installer (sourced by install.sh and host/tests/install-profile.sh):
 # which profile, the keys in tap.json, and the firewall rules each profile opens (docs/INSTALL-PROFILES.md §2).
 #
-#   profile   firewall, in from the network: the rows of tap-ports.tsv (the one table of the firewall and the binds,
-#             Tap #83: a control port of the Tap binds 0.0.0.0 only in a profile that opens it, else 127.0.0.1)
-#   local     nothing
-#   listen    UDP (User Datagram Protocol) 319/320 for PTP (Precision Time Protocol), 5353 (mDNS), 9875 for SAP
-#             (Session Announcement Protocol), RTP (Real-time Transport Protocol) multicast 224.0.0.0/4 ports 5004-65535; no TCP
-#             (Transmission Control Protocol)
-#   full      listen + TCP 9010/9011 for RTSP (Real Time Streaming Protocol), 9000 (Ember+), 9012-9016 (NMOS (Networked
-#             Media Open Specifications) node, IS-07, IS-12, ST 2138, RPC (Remote Procedure Call)),
-#             UDP+TCP 9017 for OSC (Open Sound Control), and UDP 161 when SNMP (Simple Network Management Protocol) is
-#             installed
-#   lab       full + TCP 8010/8011 (NMOS registry), 5000 (AMWA (Advanced Media Workflow Association) testing),
-#             9600-9602 and 9699 (CBC (Canadian Broadcasting Corporation) MXL (Media eXchange Layer) stack),
-#             3000 (NVIDIA NMOS controller page)
+#   The ports of each profile are the rows of tap-ports.tsv (the one table of the firewall and the binds, Tap #83: a
+#   control port of the Tap binds 0.0.0.0 only in a profile that opens it, else 127.0.0.1). No list of them is kept here.
+#   Named below: SNMP (Simple Network Management Protocol), NMOS (Networked Media Open Specifications) and CBC
+#   (Canadian Broadcasting Corporation).
 #
 # Every rule carries the comment "Ward-Beck Audio Tap…" (in `ufw`, the uncomplicated firewall), and tap_firewall_apply first removes every rule of every
 # profile, so a profile change (listen -> full -> listen) leaves no stale rule.
