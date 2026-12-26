@@ -72,8 +72,24 @@ fn destination(settings: &Settings) -> Option<Destination> {
     })
 }
 
+/// The audio flows that a stream can take, for the list of the face.
+fn flows() -> Vec<Value> {
+    let home = wbs_mxl::engine();
+    home.flow_ids()
+        .iter()
+        .filter_map(|identifier| {
+            let (label, channels) = match home.flow(identifier) {
+                Some(flow) => (flow.label.clone(), flow.channel_count),
+                None => home.external_flow(identifier).map(|flow| (flow.label.clone(), flow.channel_count))?,
+            };
+            Some(json!({"id": identifier, "label": label, "channels": channels}))
+        })
+        .collect()
+}
+
 /// GET /api/transport-stream-output.
 pub fn status() -> Value {
+    let flows = flows();
     with(|state| {
         let mut status = if state.status.is_object() { state.status.clone() } else { json!({"on_air": false, "streams": []}) };
         status["settings"] = state.settings.json();
@@ -81,6 +97,7 @@ pub fn status() -> Value {
         // ST 2022-1 has its own ports; the SDP (Session Description Protocol) names the stream itself.
         status["sdp"] = json!(destination(&state.settings).and_then(|destination| destination.session_description(&state.settings.name)).unwrap_or_default());
         status["error"] = json!(state.error);
+        status["flows"] = json!(flows);
         status
     })
 }
