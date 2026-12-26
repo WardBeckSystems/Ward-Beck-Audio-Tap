@@ -182,6 +182,12 @@ fn flow_ring_bins_and_slices() {
     flow.meter_read(4800);
     let (peak, _) = flow.meter_levels();
     assert!(peak[0] > 0.12 && peak[0] < 0.126);
+    // A short pause holds the level; a writer that stopped lets the meters go dark.
+    flow.meter_read(4800);
+    assert!(flow.meter_levels().0[0] > 0.12);
+    std::thread::sleep(wbs_mxl::METER_STALL);
+    flow.meter_read(4800);
+    assert_eq!(flow.meter_levels().0[0], 0.0);
     let ring_snapshot = flow.ring_snapshot(60);
     assert_eq!(ring_snapshot["channels"][0]["min"].as_array().unwrap().len(), 60);
     assert_eq!(ring_snapshot["meter_head"], 200);

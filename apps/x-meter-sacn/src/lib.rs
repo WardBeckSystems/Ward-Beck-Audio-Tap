@@ -110,7 +110,7 @@ pub fn get() -> Value {
 /// Gives GET /api/meter-sacn/flows: what `meters` can name. Why apart from GET: it reads the flow folders, so it is
 /// asked for only while a face picks.
 pub fn flows() -> Value {
-    let flows: Vec<Value> = levels::Reader.flows().iter().map(|meter| json!({"flow": meter.flow, "label": meter.label, "channels": meter.channels})).collect();
+    let flows: Vec<Value> = levels::Reader::default().flows().iter().map(|meter| json!({"flow": meter.flow, "label": meter.label, "channels": meter.channels})).collect();
     json!({ "flows": flows })
 }
 
@@ -142,7 +142,7 @@ pub fn start() {
 
 /// The send thread. It returns when the Tap stops, with its streams terminated.
 fn run() {
-    let reader = levels::Reader;
+    let mut reader = levels::Reader::default();
     let mut sender: Option<wbs_sacn::Sender> = None;
     let mut rig: Option<patch::Rig> = None;
     let (mut revision, mut scanned, mut last) = (0u64, Instant::now() - RESCAN, Instant::now());

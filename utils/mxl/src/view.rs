@@ -5,11 +5,16 @@
 //! files of the flow. `FlowViews` holds their state (the bins that the writers keep, the meters). lib.rs re-exports
 //! `SNAPSHOT_WINDOW`. Users: write.rs, apps/mxl (/api/mxl, /api/status, the eye and the meters).
 
+use std::time::{Duration, Instant};
+
 use super::*;
 
 /// The number of frames that a ring snapshot reads for each bin of channels 3 and up (one period of 300 hertz).
 /// Why: the 720 bins cover channels 1 and 2 only, so the snapshot reads a short window for the other channels.
 pub const SNAPSHOT_WINDOW: usize = 160;
+/// A flow with no write for this long has a stopped writer: its meters and its lamps go dark. Why: a writer commits far
+/// more often; the last block must not stand as the level.
+pub const METER_STALL: Duration = Duration::from_millis(500);
 
 /// The fall-back of a peak meter: it falls `PEAK_FALL_DECIBELS` in `PEAK_FALL_SECONDS` (IEC (International
 /// Electrotechnical Commission) 60268-10, the type I peak programme meter).
@@ -43,6 +48,8 @@ pub(crate) struct Meter {
     pub rms: Vec<f64>,
     /// The phase correlation of a stereo flow, −1 … +1 (the green needle of the meters), about 300 milliseconds ballistics.
     pub phase: f64,
+    /// When the read position last moved (None: not since the meters were cleared).
+    pub advanced: Option<Instant>,
 }
 
 /// The bins and the meters of one flow.
@@ -62,7 +69,7 @@ impl FlowViews {
                 second_channel_maximum: vec![0.0; BIN_COUNT],
                 last_bin: -1,
             }),
-            meter: Mutex::new(Meter { head: 0, peak: vec![0.0; channel_count], rms: vec![0.0; channel_count], phase: 0.0 }),
+            meter: Mutex::new(Meter { head: 0, peak: vec![0.0; channel_count], rms: vec![0.0; channel_count], phase: 0.0, advanced: None }),
         }
     }
 
@@ -116,6 +123,7 @@ impl FlowViews {
         bins.last_bin = -1;
         let mut meter = self.meter.lock().unwrap();
         meter.head = head;
+        meter.advanced = None;
         meter.peak = vec![0.0; channel_count];
         meter.rms = vec![0.0; channel_count];
     }
@@ -199,8 +207,16 @@ impl MxlFlow {
         }
         let mut available = (head + buffer_length - meter.head % buffer_length) % buffer_length;
         if available == 0 {
+            // A writer that stopped must not hold its meters lit (Ward-Beck-Audio-Tap#135).
+            if meter.advanced.is_some_and(|advanced| advanced.elapsed() >= METER_STALL) {
+                meter.peak.fill(0.0);
+                meter.rms.fill(0.0);
+                meter.phase = 0.0;
+                meter.advanced = None;
+            }
             return;
         }
+        meter.advanced = Some(Instant::now());
         // The skipped frames also count: the fall follows the time, not the number of frames that are read.
         let fall = peak_fall(available, self.sample_rate);
         if available > maximum_frames {

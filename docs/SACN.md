@@ -62,6 +62,7 @@ fixtures are where the needle points.
 | `RGBW` | 4 | red, green, blue, white (the white is the grey part of the colour) |
 | `DIMMER` | 1 | the lamp's level (255 lit, `unlit` % unlit) |
 
+- A flow whose writer stopped for half a second has no level: its lamps go dark, and they light again when it writes.
 - The first bar starts at `universe` / `address` (default 1 / 1).
 - The bars follow on without gaps, but **a bar never crosses into the next universe**: a bar that does not fit starts
   at address 1 of the next universe.
