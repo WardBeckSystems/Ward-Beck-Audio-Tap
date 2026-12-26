@@ -41,6 +41,9 @@ jobs:
       - name: No new long source file, no long one past its ceiling (WardBeckSystems/WBSps.ca-Site-building-tools#51)
         if: ${{ !cancelled() }}
         run: python3 -I host/tests/file-length.py
+      - name: Every reference document is one link from the read-me (WardBeckSystems/WBSps.ca-Site-building-tools#66)
+        if: ${{ !cancelled() }}
+        run: python3 -I host/tests/reference-links.py
   # Windows and macOS compile (Tap #92): an arm that only they build (#[cfg(not(unix))]) is otherwise seen first by
   # release.yml's Build step (Tap #90).
   other-systems:

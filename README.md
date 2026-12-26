@@ -583,6 +583,23 @@ their files in the comment of their `lib.rs`). Each application in `apps/` and e
 
 ---
 
+## Reference documents
+
+- [SBOM.md](SBOM.md): Software Bill of Materials (SBOM) — Ward-Beck-Audio-Tap
+- [docs/ELASTIC-DSP.md](docs/ELASTIC-DSP.md): Elastic DSP: the console and the intercom grow with the show, never a dropout
+- [docs/GPU.md](docs/GPU.md): GPU compute for the Tap's DSP (experimental)
+- [docs/PROCESSES.md](docs/PROCESSES.md): One process for each job
+- [docs/SITE-SIGNING.md](docs/SITE-SIGNING.md): Signing of site.zip
+- [docs/deploy/linux-native.md](docs/deploy/linux-native.md): WARD BECK TAP on Linux, native (no Docker)
+- [docs/deploy/windows-deploy.md](docs/deploy/windows-deploy.md): WARD BECK TAP on Windows: deployment and packaging
+- [docs/deploy/windows-native.md](docs/deploy/windows-native.md): WARD BECK TAP on Windows 10/11 (native)
+- [docs/manual/kit-runs.md](docs/manual/kit-runs.md): IP Plant Kit: outside install runs
+- [docs/releases/v2.2.2.md](docs/releases/v2.2.2.md): Ward-Beck Audio Tap 2.2.2
+- [docs/releases/v2.2.3.md](docs/releases/v2.2.3.md): Ward-Beck Audio Tap 2.2.3
+- [docs/releases/v2.2.4.md](docs/releases/v2.2.4.md): Ward-Beck Audio Tap 2.2.4
+- [docs/releases/v2.2.5.md](docs/releases/v2.2.5.md): Ward-Beck Audio Tap 2.2.5
+- [docs/releases/v2.2.6.md](docs/releases/v2.2.6.md): Ward-Beck Audio Tap 2.2.6
+
 ## No connection or affiliation
 
 This is an independent project. It has **no connection to, affiliation with, sponsorship by or endorsement from** any
