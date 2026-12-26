@@ -5829,6 +5829,9 @@ dependencies = [
 [[package]]
 name = "wbs-transport-stream"
 version = "26.12.22"
+dependencies = [
+ "socket2 0.5.10",
+]
 
 [[package]]
 name = "wbs-values"

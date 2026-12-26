@@ -1,9 +1,13 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! MPEG-TS (Moving Picture Experts Group Transport Stream) demultiplexer: the programmes of a stream, the elementary
-//! streams of each programme, and the audio access units with their presentation times
-//! ([XTM.WBSps.ca#268](https://github.com/WardBeckSystems/XTM.WBSps.ca/issues/268)).
+//! MPEG-TS (Moving Picture Experts Group Transport Stream) both ways, for audio.
 //!
-//! It takes bytes and gives bytes: no network, no decoder. A receiver pushes the data as it arrives, in pieces of
+//! In: the demultiplexer gives the programmes of a stream, the elementary streams of each programme, and the audio
+//! access units with their presentation times
+//! ([XTM.WBSps.ca#268](https://github.com/WardBeckSystems/XTM.WBSps.ca/issues/268)).
+//! Out: the [`Multiplexer`] makes a constant rate stream from audio access units, and the [`Sender`] puts it on the
+//! network ([XTM.WBSps.ca#275](https://github.com/WardBeckSystems/XTM.WBSps.ca/issues/275)).
+//!
+//! The demultiplexer takes bytes and gives bytes: no network, no decoder. A receiver pushes the data as it arrives, in pieces of
 //! any size. Every audio stream that the tables announce is collected, or only the packet identifiers chosen with
 //! [`Demultiplexer::choose`].
 //!
@@ -11,13 +15,19 @@
 //! Scrambled packets are counted and dropped (there is no descrambler).
 //!
 //! Files: lib.rs (packets, synchronisation, continuity), tables.rs (the programme tables), units.rs (the packetized
-//! elementary streams).
+//! elementary streams), multiplex.rs (the multiplexer), uncompressed.rs (uncompressed audio), send.rs (the network output).
 
+mod multiplex;
+mod uncompressed;
+mod send;
 mod tables;
 mod units;
 
 use std::collections::{BTreeMap, BTreeSet};
 
+pub use multiplex::{MultiplexCounters, Multiplexer, ProgramSetup, PushError, Setup, StreamSetup};
+pub use uncompressed::UncompressedAudio;
+pub use send::{Destination, Sender};
 pub use tables::{AudioCoding, ElementaryStream, Program};
 pub use units::AccessUnit;
 
@@ -182,3 +192,5 @@ impl Demultiplexer {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod multiplex_tests;
