@@ -18,7 +18,7 @@ permissions:
 # The one Plugin-Core commit this Tap is built against (Tap #127): the same in Cargo.toml (`rev`), Cargo.lock and
 # utils/gpu/Cargo.lock; host/tests/plugin-core-revision.py holds them together and says how to move it.
 env:
-  PLUGIN_CORE_REVISION: f348b858ff988c3ab9f63da86d3fe08427a7b9a8
+  PLUGIN_CORE_REVISION: b1103d4761d7d1f8ba5533f42a72f4982275a020
 jobs:
   # Every releases/.../download/ link of the read-mes and the manual names a file that release.yml makes (Tap #130).
   # No network here: release.yml waits for this run before it publishes. install-roundtrip.yml asks the links themselves.

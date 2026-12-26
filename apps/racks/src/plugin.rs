@@ -146,7 +146,7 @@ mod shape_tests {
         let cases: [(Domain, &[&str]); 6] = [
             // the McCurdy filters and the noise reduction with them
             (Domain::Filters, &["M404", "M462P.1", "M462N", "M462D.2", "M462S", "M462T.4", "M402B", "M466S", "M466S.3", "M401F", "AEC-1.2", "CTC-1", "M468S"]),
-            (Domain::Dynamics, &["M466", "M466.2", "M466C", "M466L.11", "M466D", "M406B", "M406K", "M406L", "M467", "M467E", "M466R", "M425"]),
+            (Domain::Dynamics, &["M466", "M466.2", "M466C", "M466L.11", "M466X", "M466D", "M406B", "M406K", "M406L", "M467", "M467E", "M466R", "M425"]),
             (Domain::Effects, &["M423", "M423.2", "DLY-1K", "RBX30", "REMT", "M465M", "M465E", "M426", "M427", "M428", "RMA-404", "SONIC"]),
             (Domain::Timing, &["M423.201", "M423.208"]),
             (Domain::Monitoring, &["M402G", "M417"]),

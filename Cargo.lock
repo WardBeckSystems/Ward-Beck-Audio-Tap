@@ -4453,7 +4453,7 @@ dependencies = [
 [[package]]
 name = "wbs-ambient-compensator"
 version = "26.12.13"
-source = "git+https://github.com/WardBeckSystems/M417-Ambient-Compensator.WBSps.ca#d9e191757cfebcb4fea36a9d92fc6128c2184a0c"
+source = "git+https://github.com/WardBeckSystems/M417-Ambient-Compensator.WBSps.ca#83dd5202d636f973752ce64408065d9b60c7c59a"
 dependencies = [
  "serde_json",
 ]
@@ -4758,7 +4758,7 @@ dependencies = [
 [[package]]
 name = "wbs-crossover"
 version = "26.12.13"
-source = "git+https://github.com/WardBeckSystems/M418-Crossover.WBSps.ca#e28d45ad03178efc1f7e8770b9bc074b85e323e4"
+source = "git+https://github.com/WardBeckSystems/M418-Crossover.WBSps.ca#1b6070211314dc5c5760c4602d1793606da967a1"
 dependencies = [
  "serde_json",
  "wbs-filter-design",
@@ -4833,7 +4833,7 @@ dependencies = [
 [[package]]
 name = "wbs-expander"
 version = "26.12.13"
-source = "git+https://github.com/WardBeckSystems/M467E-Expander.WBSps.ca#48e1c156d46af52d1658998d44127fbd98015d9f"
+source = "git+https://github.com/WardBeckSystems/M467E-Expander.WBSps.ca#71256a759ce7349811ad4b47a40c5375791b470e"
 dependencies = [
  "serde_json",
 ]
@@ -4865,7 +4865,7 @@ dependencies = [
 [[package]]
 name = "wbs-feedback-suppressor"
 version = "26.12.13"
-source = "git+https://github.com/WardBeckSystems/M401F-Feedback-Suppressor.WBSps.ca#5de7b3a53f325dc9a321a9cb2a76592097c35d4f"
+source = "git+https://github.com/WardBeckSystems/M401F-Feedback-Suppressor.WBSps.ca#01f2d2a69a4018015239b9234efd22239818e10f"
 dependencies = [
  "rustfft",
  "serde_json",
@@ -4874,12 +4874,12 @@ dependencies = [
 [[package]]
 name = "wbs-filter-design"
 version = "26.12.22"
-source = "git+https://github.com/WardBeckSystems/Ward-Beck-Plugin-Core#f348b858ff988c3ab9f63da86d3fe08427a7b9a8"
+source = "git+https://github.com/WardBeckSystems/Ward-Beck-Plugin-Core#b1103d4761d7d1f8ba5533f42a72f4982275a020"
 
 [[package]]
 name = "wbs-fir-filter"
 version = "26.12.13"
-source = "git+https://github.com/WardBeckSystems/M404F-FIR-Filter.WBSps.ca#f96e0cce34202dba58eb4d326cc8384a34461140"
+source = "git+https://github.com/WardBeckSystems/M404F-FIR-Filter.WBSps.ca#43560778f9ebdff1d620b196515c4a6b120db195"
 dependencies = [
  "rustfft",
  "serde_json",
@@ -4888,7 +4888,7 @@ dependencies = [
 [[package]]
 name = "wbs-flanger"
 version = "26.12.13"
-source = "git+https://github.com/WardBeckSystems/M427-Flanger.WBSps.ca#11fd6b349bbbebddde43ef87c5dedc75b19aaa7c"
+source = "git+https://github.com/WardBeckSystems/M427-Flanger.WBSps.ca#ccb80faa4a8abc0039808c83a81d9630e17eb80e"
 dependencies = [
  "serde_json",
 ]
@@ -4896,7 +4896,7 @@ dependencies = [
 [[package]]
 name = "wbs-frequency-shifter"
 version = "26.12.13"
-source = "git+https://github.com/WardBeckSystems/M428-Frequency-Shifter.WBSps.ca#56df249a0abba1f2a4bf6152b075e197a978fa63"
+source = "git+https://github.com/WardBeckSystems/M428-Frequency-Shifter.WBSps.ca#1915f6cc044459abfc315525a0534bf42d66b5f9"
 dependencies = [
  "serde_json",
 ]
@@ -4915,7 +4915,7 @@ dependencies = [
 [[package]]
 name = "wbs-graphic-eq"
 version = "26.12.13"
-source = "git+https://github.com/WardBeckSystems/M402G-Graphic-EQ.WBSps.ca#75121d9776fff13a12a5fa96fcb2598f25b55911"
+source = "git+https://github.com/WardBeckSystems/M402G-Graphic-EQ.WBSps.ca#81c082ff980b115b130dac2c10b83e01a029dbb9"
 dependencies = [
  "serde_json",
  "wbs-filter-design",
@@ -4949,7 +4949,7 @@ dependencies = [
 [[package]]
 name = "wbs-inserts"
 version = "26.12.22"
-source = "git+https://github.com/WardBeckSystems/Ward-Beck-Plugin-Core?rev=f348b858ff988c3ab9f63da86d3fe08427a7b9a8#f348b858ff988c3ab9f63da86d3fe08427a7b9a8"
+source = "git+https://github.com/WardBeckSystems/Ward-Beck-Plugin-Core?rev=b1103d4761d7d1f8ba5533f42a72f4982275a020#b1103d4761d7d1f8ba5533f42a72f4982275a020"
 dependencies = [
  "rustfft",
  "serde_json",
@@ -5070,7 +5070,7 @@ dependencies = [
 [[package]]
 name = "wbs-leveler"
 version = "26.12.13"
-source = "git+https://github.com/WardBeckSystems/M406L-Leveler.WBSps.ca#926cfa8ed019f170719e6dc5cdfb36c1030c2d16"
+source = "git+https://github.com/WardBeckSystems/M406L-Leveler.WBSps.ca#d85c2b9a799e02de0e1f7301e1fd418f4808a831"
 dependencies = [
  "serde_json",
 ]
@@ -5137,7 +5137,7 @@ dependencies = [
 [[package]]
 name = "wbs-m402b"
 version = "26.12.22"
-source = "git+https://github.com/WardBeckSystems/MODULES.FILTERS.M402B-Effects-Equalizer#725c2775e562cd390f8d8c4cffbd9460dd4c7e21"
+source = "git+https://github.com/WardBeckSystems/MODULES.FILTERS.M402B-Effects-Equalizer#7659338bf6b6e333beca9368b0cf02942113ca50"
 
 [[package]]
 name = "wbs-m404"
@@ -5152,7 +5152,7 @@ source = "git+https://github.com/WardBeckSystems/MODULES.DYNAMICS.M406B-Compress
 [[package]]
 name = "wbs-m423"
 version = "26.12.13"
-source = "git+https://github.com/WardBeckSystems/M423-Long-Delay.WBSps.ca#9f97769c387ee163b2827f85311fa71ccdc51f05"
+source = "git+https://github.com/WardBeckSystems/M423-Long-Delay.WBSps.ca#63ad3b02d1f20d6133a5128a399147727fa75acf"
 dependencies = [
  "serde_json",
 ]
@@ -5160,7 +5160,7 @@ dependencies = [
 [[package]]
 name = "wbs-m425"
 version = "26.12.13"
-source = "git+https://github.com/WardBeckSystems/M425-Trim.WBSps.ca#314f379942c4673a00bee85774cb55a3fb77d83e"
+source = "git+https://github.com/WardBeckSystems/M425-Trim.WBSps.ca#b0e0597d6de04f1b84ad1fe773a240be76334400"
 dependencies = [
  "serde_json",
 ]
@@ -5168,37 +5168,37 @@ dependencies = [
 [[package]]
 name = "wbs-m462"
 version = "26.12.22"
-source = "git+https://github.com/WardBeckSystems/MODULES.FILTERS.M462-Equalizer-Module#7531ef1a3ab4322201fbbf2f7519b91258fabd7b"
+source = "git+https://github.com/WardBeckSystems/MODULES.FILTERS.M462-Equalizer-Module#fa56ed7cad1c8a4716d9a0c71a4a33505c289073"
 
 [[package]]
 name = "wbs-m462a"
 version = "26.12.22"
-source = "git+https://github.com/WardBeckSystems/MODULES.FILTERS.M462A-Equalizer-Module#62dc355a5ddc73f2065b42c61fd4f7c279747bb4"
+source = "git+https://github.com/WardBeckSystems/MODULES.FILTERS.M462A-Equalizer-Module#a90045deb125e45f4134b15426005a6ee3a40513"
 
 [[package]]
 name = "wbs-m462b"
 version = "26.12.22"
-source = "git+https://github.com/WardBeckSystems/MODULES.FILTERS.M462B-Equalizer-Module#69ddad0457e97e32984efe5811f9816c0695e0c6"
+source = "git+https://github.com/WardBeckSystems/MODULES.FILTERS.M462B-Equalizer-Module#18c3c96192ddfcefee769ccaf1367dc2bf8f1b2d"
 
 [[package]]
 name = "wbs-m464"
 version = "26.12.22"
-source = "git+https://github.com/WardBeckSystems/MODULES.FILTERS.M464-High-Pass-Low-Pass-Filter#e12a186cd2f30ee9d2d57efa551b88eea0ed73d2"
+source = "git+https://github.com/WardBeckSystems/MODULES.FILTERS.M464-High-Pass-Low-Pass-Filter#d4e4bebc615f3a18242a145e75f2fb3e6b3b646c"
 
 [[package]]
 name = "wbs-m466"
 version = "26.12.22"
-source = "git+https://github.com/WardBeckSystems/MODULES.DYNAMICS.M466-Limiter-Compressor-Module#df2ccf73ca89884c940b4ab00a4897d9d467cac7"
+source = "git+https://github.com/WardBeckSystems/MODULES.DYNAMICS.M466-Limiter-Compressor-Module#1976fb34ee3c0d3191015631e8eef062c6d96a42"
 
 [[package]]
 name = "wbs-m467"
 version = "26.12.22"
-source = "git+https://github.com/WardBeckSystems/MODULES.DYNAMICS.M467-Noise-Gate-and-Meter-Module#8919cd3c2c93e70d7bdf8cb783081282f52c2e93"
+source = "git+https://github.com/WardBeckSystems/MODULES.DYNAMICS.M467-Noise-Gate-and-Meter-Module#8941304c4e87e63de3586ec5a171aa88788c3d7f"
 
 [[package]]
 name = "wbs-m468s"
 version = "26.12.13"
-source = "git+https://github.com/WardBeckSystems/M468S-Channel-Shuffler.WBSps.ca#2a6952a6986dd2db284e5dd5669b2d52f3d41ddc"
+source = "git+https://github.com/WardBeckSystems/M468S-Channel-Shuffler.WBSps.ca#a0dee37ed1ba5abd6eeeb040175897f204fd86f4"
 dependencies = [
  "serde_json",
 ]
@@ -5255,7 +5255,7 @@ dependencies = [
 [[package]]
 name = "wbs-multi-tap-echo"
 version = "26.12.13"
-source = "git+https://github.com/WardBeckSystems/M465E-Multi-Tap-Echo.WBSps.ca#a6c61adf8f9c4d80e2ab1a2516c69ed21fed6ef8"
+source = "git+https://github.com/WardBeckSystems/M465E-Multi-Tap-Echo.WBSps.ca#181b495bd2d76645aba732cbb8fb928b536e36e8"
 dependencies = [
  "serde_json",
 ]
@@ -5408,7 +5408,7 @@ dependencies = [
 [[package]]
 name = "wbs-parametric-eq"
 version = "26.12.13"
-source = "git+https://github.com/WardBeckSystems/M462P-Parametric-EQ.WBSps.ca#607e6e362bf1313c75d9e4a3124687bcf5f6aca6"
+source = "git+https://github.com/WardBeckSystems/M462P-Parametric-EQ.WBSps.ca#289b8da8149cc88259d80fc8c737df45b46ee575"
 dependencies = [
  "serde_json",
  "wbs-filter-design",
@@ -5444,7 +5444,7 @@ dependencies = [
 [[package]]
 name = "wbs-pitch-shifter"
 version = "26.12.13"
-source = "git+https://github.com/WardBeckSystems/M426-Pitch-Shifter.WBSps.ca#f56dde84eec67f4dfa87d49ac518292e3f823ebc"
+source = "git+https://github.com/WardBeckSystems/M426-Pitch-Shifter.WBSps.ca#5de25a65a52cdf0941d7a88f9d37284a272843cd"
 dependencies = [
  "rustfft",
  "serde_json",
@@ -5559,7 +5559,7 @@ dependencies = [
 [[package]]
 name = "wbs-rms-limiter"
 version = "26.12.13"
-source = "git+https://github.com/WardBeckSystems/M466R-RMS-Limiter.WBSps.ca#cd91f00596cc280f45255feeab04a237d4cc7797"
+source = "git+https://github.com/WardBeckSystems/M466R-RMS-Limiter.WBSps.ca#4121a9c463749bd9f14be6157b9e5c82d6e95397"
 dependencies = [
  "serde_json",
 ]
@@ -5593,7 +5593,7 @@ dependencies = [
 [[package]]
 name = "wbs-rta"
 version = "26.12.13"
-source = "git+https://github.com/WardBeckSystems/CM-14-RTA.WBSps.ca#e00f2ee1d9545ecc41d89178b74c2f6ec9b6d650"
+source = "git+https://github.com/WardBeckSystems/CM-14-RTA.WBSps.ca#668524c17655552a858f4200dba35ee35b904f59"
 dependencies = [
  "serde_json",
  "wbs-filter-design",
@@ -5848,7 +5848,7 @@ dependencies = [
 [[package]]
 name = "wbs-transfer-function"
 version = "26.12.13"
-source = "git+https://github.com/WardBeckSystems/CM-15-Transfer-Function.WBSps.ca#2100fe79c447c727cb2ffac8971497a2ae3c60f6"
+source = "git+https://github.com/WardBeckSystems/CM-15-Transfer-Function.WBSps.ca#91fe574736e167d5f768f130d6e4d9d6f473a30b"
 dependencies = [
  "rustfft",
  "serde_json",
@@ -5871,7 +5871,7 @@ dependencies = [
 [[package]]
 name = "wbs-variable-filter"
 version = "26.12.13"
-source = "git+https://github.com/WardBeckSystems/M464V-Variable-Filter.WBSps.ca#3788daceecbab9b86eb2e0de7717fe5db7ec3be7"
+source = "git+https://github.com/WardBeckSystems/M464V-Variable-Filter.WBSps.ca#c1d3a1186a4889f5edff90ca2dc81cd4b0201b82"
 dependencies = [
  "serde_json",
  "wbs-filter-design",

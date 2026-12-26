@@ -16,7 +16,7 @@
 //! - `<source>.EchoFree` (M705E), `<source>.Transaural` (M705C)
 //! - `<source>.Shuffled` (M468S Channel Shuffler, beside TRIM)
 //! - `<source>.Trimmed` (M425), `<source>.Delayed` (M423, M423K), `<source>.Reverbed` (M465S, M465P), `<source>.Defective` (M400F), `<source>.Distorted` (M459S), `<source>.FeedbackFree` (M401F)
-//! - `<source>.Limited` (M466L; in TRUE PEAK the LEVEL rack's look-ahead true peak limiter, was the M466P), `<source>.Leveled` (M406L), `<source>.Compensated` (M417)
+//! - `<source>.Limited` (M466X Multiband Limiter; M466L, in TRUE PEAK the LEVEL rack's look-ahead true peak limiter, was the M466P), `<source>.Leveled` (M406L), `<source>.Compensated` (M417)
 //! - `<source>.Shifted` (M426 Pitch Shifter, REVERB rack 2)
 //! - `<source>.Expanded` (M467E Expander), `<source>.RmsLimited` (M466R RMS (Root Mean Square) Limiter): LEVEL rack 3
 //! - `<source>.Echoed` (M465E Multi-tap Echo), `<source>.Flanged` (M427 Flanger), `<source>.FreqShifted` (M428 Frequency Shifter): REVERB rack 3
@@ -83,7 +83,7 @@ fn word(model: &str) -> &'static str {
         "RMA-404" => "Defective",
         "SONIC" => "Distorted",
         "M401F" => "FeedbackFree",
-        "M466L" => "Limited",
+        "M466L" | "M466X" => "Limited",
         "M406L" => "Leveled",
         "M417" => "Compensated",
         "M426" => "Shifted",
