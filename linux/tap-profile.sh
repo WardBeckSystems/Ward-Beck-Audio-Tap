@@ -103,7 +103,11 @@ PY
 # Why: one table drives the rules a profile opens, the ones every change removes, and the Tap's binds (tap-ports.tsv,
 # beside this file; TAP_PORTS names another). tap_firewall_rules <profile> <snmp true|false>: one rule a line,
 # "<udp|tcp|rtp> <port or first-last>", in the order of the table.
-TAP_PORTS=${TAP_PORTS:-$(dirname "${BASH_SOURCE[0]}")/tap-ports.tsv}
+# An installed kit has the table beside this file; a source checkout has it in the submodule core/.
+if [ -z "${TAP_PORTS:-}" ]; then
+  TAP_PORTS=$(dirname "${BASH_SOURCE[0]}")/tap-ports.tsv
+  [ -r "$TAP_PORTS" ] || TAP_PORTS=$(dirname "${BASH_SOURCE[0]}")/../core/linux/tap-ports.tsv
+fi
 tap_firewall_rules() {
   local profile="$1" snmp="$2" tier protocol port
   [ -r "$TAP_PORTS" ] || { echo "✘ $TAP_PORTS: missing (the table of the firewall)" >&2; return 1; }

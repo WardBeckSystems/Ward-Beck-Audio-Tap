@@ -27,7 +27,7 @@ while read -r manifest; do
   echo "::group::cargo test ${manifest}"
   if [ "${1:-}" != --list ]; then cargo test --target-dir "$build_folder" --manifest-path "$manifest" || failed="$failed $manifest"; fi
   echo "::endgroup::"
-done < <(find modules apps utils -name Cargo.toml -not -path '*/target/*' -not -path '*/node_modules/*' | sort)
+done < <(find core modules apps utils -name Cargo.toml -not -path '*/target/*' -not -path '*/node_modules/*' | sort)
 echo "crates outside the workspace: $count"
 [ "$count" -gt 0 ] || { echo "::error::no crate found outside the workspace: are the submodules here?"; exit 1; }
 [ -z "$failed" ] || { echo "::error::crates whose tests fail:$failed"; exit 1; }

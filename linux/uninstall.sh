@@ -34,7 +34,7 @@ done
 UDEV_RULE=/etc/udev/rules.d/70-ward-beck-streamdeck.rules
 # every profile's ports (tap-ports.tsv, tap_firewall_all in tap-profile.sh: host/tests/install-profile.sh checks this list
 # matches; written out here so that the uninstaller needs no other file)
-FIREWALL_PORTS=" 319/udp 320/udp 5353/udp 9875/udp 9010/tcp 9011/tcp 9000/tcp 9012/tcp 9013/tcp 9014/tcp 9015/tcp 9016/tcp 9017/udp 9017/tcp 10540-10543/tcp 161/udp 8010/tcp 8011/tcp 5000/tcp 9600-9602/tcp 9699/tcp 3000/tcp"
+FIREWALL_PORTS=" 319/udp 320/udp 5353/udp 9875/udp 9010/tcp 9011/tcp 9000/tcp 9012/tcp 9013/tcp 9014/tcp 9015/tcp 9016/tcp 9017/udp 9017/tcp 9018/tcp 10540-10543/tcp 161/udp 8010/tcp 8011/tcp 5000/tcp 9600-9602/tcp 9699/tcp 3000/tcp"
 # One command for root for each firewall, also the one printed when it did not run: no single quotes inside, it is
 # printed in them. The uncomplicated firewall (`ufw`) running or not: its rules are in files that only root reads.
 UNCOMPLICATED_FIREWALL_COMMAND=""; FIREWALLD_COMMAND=""
@@ -85,7 +85,7 @@ if [ -e "$UDEV_RULE" ]; then
   else stays "the Stream Deck rule $UDEV_RULE" "sudo rm $UDEV_RULE && sudo udevadm control --reload-rules"; fi
 fi
 if [ -n "$UNCOMPLICATED_FIREWALL_COMMAND" ] && ! as_root sh -c "$UNCOMPLICATED_FIREWALL_COMMAND"; then
-  stays "any ufw rules marked \"Ward-Beck Audio Tap\" (UDP 319, 320, 5353, 9875, 161, 9017 and multicast 5004-65535; TCP 9000, 9010-9017, 10540-10543 and the lab ports)" "sudo sh -c '$UNCOMPLICATED_FIREWALL_COMMAND'"
+  stays "any ufw rules marked \"Ward-Beck Audio Tap\" (UDP 319, 320, 5353, 9875, 161, 9017 and multicast 5004-65535; TCP 9000, 9010-9018, 10540-10543 and the lab ports)" "sudo sh -c '$UNCOMPLICATED_FIREWALL_COMMAND'"
 fi
 if [ -n "$FIREWALLD_COMMAND" ] && ! as_root sh -c "$FIREWALLD_COMMAND"; then
   stays "the Tap's firewalld ports, those of them that are open:$FIREWALL_PORTS, and UDP multicast 5004-65535" "sudo sh -c '$FIREWALLD_COMMAND'"

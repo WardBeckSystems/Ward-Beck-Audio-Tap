@@ -54,9 +54,9 @@ eq "listen: UDP + RTP, no TCP, no SNMP" "$(rules listen true)" "udp 319 udp 320 
 # full opens every control port that it announces on (Tap #83): RTSP (Real Time Streaming Protocol), Ember+, NMOS
 # (Networked Media Open Specifications), IS-07, IS-12, ST 2138, RPC (Remote Procedure Call), OSC (Open Sound Control),
 # MOS (Media Object Server protocol)
-eq "full: listen + the control ports" "$(rules full false)" "udp 319 udp 320 udp 5353 udp 9875 rtp 5004-65535 tcp 9010 tcp 9011 tcp 9000 tcp 9012 tcp 9013 tcp 9014 tcp 9015 tcp 9016 udp 9017 tcp 9017 tcp 10540-10543"
-eq "full + SNMP" "$(rules full true)" "udp 319 udp 320 udp 5353 udp 9875 rtp 5004-65535 tcp 9010 tcp 9011 tcp 9000 tcp 9012 tcp 9013 tcp 9014 tcp 9015 tcp 9016 udp 9017 tcp 9017 tcp 10540-10543 udp 161"
-eq "lab: full + toolkit + CBC" "$(rules lab false)" "udp 319 udp 320 udp 5353 udp 9875 rtp 5004-65535 tcp 9010 tcp 9011 tcp 9000 tcp 9012 tcp 9013 tcp 9014 tcp 9015 tcp 9016 udp 9017 tcp 9017 tcp 10540-10543 tcp 8010 tcp 8011 tcp 5000 tcp 9600-9602 tcp 9699 tcp 3000"
+eq "full: listen + the control ports" "$(rules full false)" "udp 319 udp 320 udp 5353 udp 9875 rtp 5004-65535 tcp 9010 tcp 9011 tcp 9000 tcp 9012 tcp 9013 tcp 9014 tcp 9015 tcp 9016 udp 9017 tcp 9017 tcp 9018 tcp 10540-10543"
+eq "full + SNMP" "$(rules full true)" "udp 319 udp 320 udp 5353 udp 9875 rtp 5004-65535 tcp 9010 tcp 9011 tcp 9000 tcp 9012 tcp 9013 tcp 9014 tcp 9015 tcp 9016 udp 9017 tcp 9017 tcp 9018 tcp 10540-10543 udp 161"
+eq "lab: full + toolkit + CBC" "$(rules lab false)" "udp 319 udp 320 udp 5353 udp 9875 rtp 5004-65535 tcp 9010 tcp 9011 tcp 9000 tcp 9012 tcp 9013 tcp 9014 tcp 9015 tcp 9016 udp 9017 tcp 9017 tcp 9018 tcp 10540-10543 tcp 8010 tcp 8011 tcp 5000 tcp 9600-9602 tcp 9699 tcp 3000"
 # the binds come from the same table (profile::bind_ip / lan; cargo test -p wbs-common checks the rule per profile):
 # each control port of the Tap names its row, and none binds 0.0.0.0 by itself
 while read -r tier protocol port owner service _; do
@@ -64,7 +64,7 @@ while read -r tier protocol port owner service _; do
   [ "$owner" = tap ] && [ "$tier" != listen ] || continue
   if grep -rqE "profile::(bind_ip|lan)\(\"$service\"" "$ROOT/apps" "$ROOT/modules" --include=*.rs; then pass "$service ($protocol $port) binds from the table"
   else bad "$service ($protocol $port): no profile::bind_ip(\"$service\") / lan(\"$service\") in the sources"; fi
-done < "$ROOT/linux/tap-ports.tsv"
+done < "$ROOT/core/linux/tap-ports.tsv"
 for source_file in apps/discovery/src/nmos.rs apps/discovery/src/rtsp.rs apps/aes67/src/ravenna.rs modules/NMOS-IS-07.WBSps.ca/rust/src/http.rs modules/SNMP.WBSps.ca/rust/src/lib.rs; do
   grep -q '"0.0.0.0", ' "$ROOT/$source_file" && bad "$source_file binds 0.0.0.0 by itself" || pass "$source_file: no bind of its own on 0.0.0.0"
 done
@@ -86,7 +86,7 @@ out=$(TAP_FW=firewalld TAP_FW_DRY=1 tap_firewall_apply listen true)
 first_add=$(grep -n -- '--add' <<<"$out" | head -1 | cut -d: -f1)
 last_remove=$(grep -n -- '--remove' <<<"$out" | tail -1 | cut -d: -f1)
 [ "$last_remove" -lt "$first_add" ] && pass "firewalld: every remove before the first add" || bad "firewalld: adds before removes"
-eq "firewalld: listen removes all 23 then adds 5" "$(grep -c -- '--remove' <<<"$out") $(grep -c -- '--add' <<<"$out")" "23 5"
+eq "firewalld: listen removes all 24 then adds 5" "$(grep -c -- '--remove' <<<"$out") $(grep -c -- '--add' <<<"$out")" "24 5"
 grep -q -- '--add-port=9010/tcp' <<<"$out" && bad "listen opens TCP 9010" || pass "listen opens no TCP"
 out=$(TAP_FW=ufw TAP_FW_DRY=1 tap_firewall_apply full false)
 eq "ufw: the old rules go first" "$(sed -n 1p <<<"$out")" "ufw delete (every rule commented Ward-Beck Audio Tap)"
@@ -97,7 +97,7 @@ eq "no firewall: nothing done" "$(TAP_FW=none tap_firewall_apply full true)" "âœ
 echo "install.sh"
 # a copy of linux/ with no binary and no source beside it: past the profile step it stops at "no prebuilt binary"
 # (exit 1) before it touches anything, so a broken profile step can never reach the live service
-mkdir -p "$TEMPORARY_FOLDER/pkg/linux"; cp "$ROOT"/linux/*.sh "$ROOT"/linux/*.tsv "$TEMPORARY_FOLDER/pkg/linux/"
+mkdir -p "$TEMPORARY_FOLDER/pkg/linux"; cp "$ROOT"/linux/*.sh "$ROOT"/core/linux/*.tsv "$TEMPORARY_FOLDER/pkg/linux/"
 HOME=$TEMPORARY_FOLDER/home XDG_CONFIG_HOME=$TEMPORARY_FOLDER/home/.config bash "$TEMPORARY_FOLDER/pkg/linux/install.sh" </dev/null >"$TEMPORARY_FOLDER/ins.log" 2>&1
 eq "new install, no --profile, no terminal: exit 2" "$?" 2
 grep -q "give --profile" "$TEMPORARY_FOLDER/ins.log" && pass "it says why" || bad "no reason: $(cat "$TEMPORARY_FOLDER/ins.log")"

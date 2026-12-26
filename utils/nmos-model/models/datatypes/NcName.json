@@ -1,8 +1,0 @@
-{
-    "description": "Programmatically significant name, alphanumerics + underscore, no spaces",
-    "name": "NcName",
-    "type": 1,
-    "parentType": "NcString",
-    "isSequence": false,
-    "constraints": null
-}
