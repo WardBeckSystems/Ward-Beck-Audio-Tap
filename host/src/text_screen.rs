@@ -135,16 +135,6 @@ fn take_snapshot(base: &str) -> Snapshot {
     snapshot
 }
 
-/// Opens an address in the machine's browser.
-fn open_page(address: &str) {
-    #[cfg(target_os = "windows")]
-    let _ = std::process::Command::new("cmd").args(["/C", "start", "", address]).spawn();
-    #[cfg(target_os = "macos")]
-    let _ = std::process::Command::new("open").arg(address).spawn();
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let _ = std::process::Command::new("xdg-open").arg(address).spawn();
-}
-
 /// One cell of the screen.
 #[derive(Clone, Copy, PartialEq)]
 struct Cell {
@@ -394,10 +384,10 @@ pub fn run(arguments: &[String]) -> i32 {
             KeyCode::End => if view == View::Plugins { selected = snapshot.plugins.len().saturating_sub(1) } else { scroll = list_length.saturating_sub(1) },
             KeyCode::Char('e') | KeyCode::Char('E') => { view = View::Errors; scroll = 0; }
             KeyCode::Char('p') | KeyCode::Char('P') => { view = View::Plugins; scroll = 0; }
-            KeyCode::Char('o') | KeyCode::Char('O') => open_page(&format!("{base}/")),
-            KeyCode::Char('t') | KeyCode::Char('T') => open_page(&format!("{base}/tap")),
-            KeyCode::Char('w') | KeyCode::Char('W') => open_page("https://wbsps.ca/"),
-            KeyCode::Char('b') | KeyCode::Char('B') => open_page("https://ward-beck.ca/"),
+            KeyCode::Char('o') | KeyCode::Char('O') => crate::browser::open(&format!("{base}/")),
+            KeyCode::Char('t') | KeyCode::Char('T') => crate::browser::open(&format!("{base}/tap")),
+            KeyCode::Char('w') | KeyCode::Char('W') => crate::browser::open("https://wbsps.ca/"),
+            KeyCode::Char('b') | KeyCode::Char('B') => crate::browser::open("https://ward-beck.ca/"),
             KeyCode::Char('r') | KeyCode::Char('R') => { let snapshot = take_snapshot(&base); *shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = snapshot; }
             _ => {}
         }

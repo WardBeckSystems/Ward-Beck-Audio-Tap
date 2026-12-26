@@ -31,10 +31,11 @@
 //! The host plugs in each application (`plug_all`), starts them in that order and serves HTTP. The host knows the
 //! applications only to plug them in and for the self-test.
 
-use std::process::{exit, Command, Stdio};
+use std::process::exit;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+mod browser;
 mod http;
 mod instance;
 mod keep;
@@ -91,26 +92,15 @@ fn self_test() -> ! {
     exit(0)
 }
 
-/// Opens `url` in the system browser after `delay` (Python launch_browser). It does nothing without a display.
+/// Opens `url` in the system browser after `delay` (Python launch_browser). It does nothing without a screen.
 ///
 /// Why: a Tap started from the desktop shows its interface at once.
 fn launch_browser(url: String, delay: Duration) -> std::thread::JoinHandle<()> {
     wbs_common::spawn_named("browser-open", move || {
         std::thread::sleep(delay);
-        if std::env::var_os("DISPLAY").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none() {
-            return;
+        if browser::has_screen() {
+            browser::open(&url);
         }
-        let _ = Command::new("xdg-open")
-            .arg(&url)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map(|mut child| {
-                wbs_common::spawn_named("browser-wait", move || {
-                    let _ = child.wait();
-                })
-            });
     })
 }
 

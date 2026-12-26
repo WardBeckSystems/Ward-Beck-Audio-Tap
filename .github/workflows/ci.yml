@@ -34,7 +34,9 @@ jobs:
           persist-credentials: false
       - name: Release download links name real release files
         if: ${{ !cancelled() }}
-        run: python3 -I host/tests/release-links.py
+        run: |
+          python3 -I host/tests/release-links.py
+          python3 -I host/tests/test_release_links.py
       - name: No check step of this file hides another
         if: ${{ !cancelled() }}
         run: python3 -I host/tests/ci-check-steps.py

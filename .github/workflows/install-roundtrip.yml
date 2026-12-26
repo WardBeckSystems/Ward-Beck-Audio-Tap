@@ -10,7 +10,7 @@
 # The binary serving the site with no network is proven in release.yml (host/tests/site-offline.sh, Linux namespace);
 # this proves the installers. A clean VM with the network cut is still the hand test (docs/INSTALL-PROFILES.md, 6).
 #
-#   after the release workflow publishes on main -> the nightly's packages
+#   after the release workflow publishes on main -> the nightly's packages; on a v* tag -> that release's packages
 #   by hand: gh workflow run install-roundtrip -f tag=v26.12.12
 name: install-roundtrip
 
@@ -22,8 +22,8 @@ on:
         default: nightly
   workflow_run:
     workflows: [release]
+    # no branch filter: the head branch of a tag run is the tag's name. Only a push publishes (job publish).
     types: [completed]
-    branches: [main]
 
 permissions:
   contents: read
@@ -31,7 +31,7 @@ permissions:
 jobs:
   # Every releases/.../download/ link of the read-mes and the manual answers, after the publish (Tap #130).
   release-links:
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -42,12 +42,12 @@ jobs:
         run: python3 -I host/tests/release-links.py --live
   linux:
     name: linux (systemd user service)
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
       GH_TOKEN: ${{ github.token }}
-      TAG: ${{ inputs.tag || 'nightly' }}
+      TAG: ${{ inputs.tag || (startsWith(github.event.workflow_run.head_branch, 'v') && github.event.workflow_run.head_branch) || 'nightly' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -112,12 +112,12 @@ jobs:
 
   macos:
     name: macos (LaunchAgent)
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push') }}
     runs-on: macos-latest
     timeout-minutes: 30
     env:
       GH_TOKEN: ${{ github.token }}
-      TAG: ${{ inputs.tag || 'nightly' }}
+      TAG: ${{ inputs.tag || (startsWith(github.event.workflow_run.head_branch, 'v') && github.event.workflow_run.head_branch) || 'nightly' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -152,12 +152,14 @@ jobs:
 
   windows:
     name: dos release (one .bat, no installation)
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push') }}
     runs-on: windows-latest
     timeout-minutes: 20
     env:
       GH_TOKEN: ${{ github.token }}
-      TAG: ${{ inputs.tag || 'nightly' }}
+      TAG: ${{ inputs.tag || (startsWith(github.event.workflow_run.head_branch, 'v') && github.event.workflow_run.head_branch) || 'nightly' }}
+      # the runner has no one to show a browser to
+      WBS_NO_BROWSER: '1'
     defaults:
       run:
         shell: powershell
@@ -168,14 +170,16 @@ jobs:
           gh release download "$env:TAG" -R "$env:GITHUB_REPOSITORY" -p ward-beck-audio-tap-dos-site.zip
           Expand-Archive ward-beck-audio-tap-dos-site.zip pkg
           $p = 'pkg\ward-beck-audio-tap-dos'
-          foreach ($file in 'WARD-BECK-TAP.bat', 'ward-beck-audio-tap.exe', 'site\index.html') { if (-not (Test-Path "$p\$file")) { throw "missing $file" } }
+          foreach ($file in 'WARD-BECK-TAP.bat', 'ward-beck-audio-tap.exe', 'kit-test.ps1', 'manual\windows.html', 'site\index.html') { if (-not (Test-Path "$p\$file")) { throw "missing $file" } }
       - name: The .bat starts the Tap
         run: |
           $ErrorActionPreference = 'Stop'
           $p = (Resolve-Path 'pkg\ward-beck-audio-tap-dos').Path
-          Start-Process -FilePath "$p\ward-beck-audio-tap.exe" -WindowStyle Hidden
+          $starter = Start-Process -FilePath "$p\WARD-BECK-TAP.bat" -ArgumentList 'tap' -WindowStyle Hidden -PassThru
           $up = $false
           for ($attempt = 0; $attempt -lt 40 -and -not $up; $attempt++) { Start-Sleep 1; try { $up = (Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 http://127.0.0.1:8467/api/status).StatusCode -eq 200 } catch {} }
           if (-not $up) { throw 'the Tap did not answer on 8467' }
           if (-not (Select-String -Path "$p\WARD-BECK-TAP.bat" -Pattern '--tui' -Quiet)) { throw 'the .bat does not start the text screen' }
           Stop-Process -Name 'ward-beck-audio-tap' -Force
+          # the .bat waits at its `pause` after the Tap ends
+          Stop-Process -Id $starter.Id -Force -ErrorAction SilentlyContinue
