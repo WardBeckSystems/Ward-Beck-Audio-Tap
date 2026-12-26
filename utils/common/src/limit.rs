@@ -5,6 +5,7 @@
 //! memory or threads left (WardBeckSystems/WBSps.ca-Site-building-tools#16). Each such server keeps one
 //! `ConnectionLimit` for its listener, and each thread holds its place until it ends.
 
+use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -67,6 +68,15 @@ impl ConnectionLimit {
             .is_ok()
     }
 
+    /// The accept loop of a server: each connection of `listener` runs `body` on its own thread with the name `name`,
+    /// while a place is free; one over the limit is closed. It returns only when `listener` gives no more.
+    pub fn serve(&self, listener: TcpListener, name: &str, body: impl Fn(TcpStream) + Clone + Send + 'static) {
+        for connection in listener.incoming().flatten() {
+            let body = body.clone();
+            self.spawn(name, move || body(connection));
+        }
+    }
+
     /// The number of connections that hold a place now.
     pub fn open(&self) -> usize {
         self.state.open.load(Ordering::Acquire)
@@ -102,6 +112,29 @@ mod tests {
         assert!(limit.spawn("limit-test", || {}));
         drop(second);
         wait_for_open(&limit, 0);
+    }
+
+    #[test]
+    fn serve_closes_the_connection_over_the_limit() {
+        use std::io::{Read, Write};
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let limit = ConnectionLimit::new("test", 1);
+        let server = limit.clone();
+        std::thread::spawn(move || server.serve(listener, "limit-test", |mut connection| {
+            let _ = connection.write_all(b"in");
+            let _ = connection.read(&mut [0u8; 1]);
+        }));
+        let mut first = TcpStream::connect(address).unwrap();
+        let mut greeting = [0u8; 2];
+        first.read_exact(&mut greeting).unwrap();
+        let mut second = TcpStream::connect(address).unwrap();
+        let mut seen = Vec::new();
+        second.read_to_end(&mut seen).unwrap();
+        assert!(seen.is_empty(), "the second connection was served");
+        drop(first);
+        wait_for_open(&limit, 0);
+        TcpStream::connect(address).unwrap().read_exact(&mut greeting).unwrap();
     }
 
     #[test]

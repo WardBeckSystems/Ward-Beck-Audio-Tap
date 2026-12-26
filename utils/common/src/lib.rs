@@ -34,6 +34,9 @@ pub mod heap;
 /// The request head of the module ports' small HTTP (Hypertext Transfer Protocol) servers, with its size limit, and the one percent-decoder (Tap #76).
 pub mod request;
 
+/// The response writer of those servers.
+pub mod response;
+
 /// A control port that is taken at the start is tried again each 30 seconds (`keep_bound`, Tap #74).
 pub mod bind;
 
