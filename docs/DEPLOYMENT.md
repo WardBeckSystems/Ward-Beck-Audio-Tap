@@ -247,7 +247,7 @@ receiver from it.
 | `WBS_EMBER_PORT` | `9000` | The Ember+ provider. |
 | `WBS_EMBER_FILE` | `ember.json` beside the log | Ember+ settings. |
 | `WBS_EMBER_LIVE` | none | `1` lets the Ember+ provider serve the network whatever the profile or a dry run says. |
-| `WBS_AES70_PORT` | `9018` | The AES70 (Audio Engineering Society standard 70, device control) device, TCP. The Tap does not start it yet (Ward-Beck-Audio-Tap#108). |
+| `WBS_AES70_PORT` | `9018` | The AES70 (Audio Engineering Society standard 70, device control) device, TCP. Its port is a row of `linux/tap-ports.tsv`. |
 | `WBS_AES70_LIVE` | none | `1` lets the AES70 device serve the network whatever the profile or a dry run says. |
 | `WBS_LAFF_DIR` | `Music/Laff Box` in the home folder | The LAFF BOX's folder of sounds. |
 | `WBS_AUDIENCE_DIR` | `Music/Audience` in the home folder | The AUDIENCE rack's folder, one folder for each audience. |
@@ -318,6 +318,7 @@ receiver from it.
 | `WBS_SPECTROLITH_SPECTRA` | `16` | Flows with a spectrum (the first N); all flows get the meters. |
 | `WBS_SPECTROLITH_CPU` | off | `1`: the CPU path even with a GPU. |
 | `WBS_LOGIC_FILE` | `logic.json` beside the log | LOGIC programs. |
+| `WBS_BUCKET_MIDI_LIVE` | none | `1` starts the MIDI ports of the buckets (also the MIDI 2.0 port) even in a Tap that announces nothing (another profile, a dry run). |
 | `WBS_MIDI_FILE` | `midi.json` beside the log | MIDI settings. |
 | `WBS_CARTS_DIR` | `~/Music/Carts` | The cart files. |
 | `WBS_LOOPS_DIR` | `~/Music/Loops` | The LOOP PLAYER library: the loop files, each with its stems. |

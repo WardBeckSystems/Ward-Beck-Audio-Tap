@@ -73,7 +73,8 @@ mos	CONTROL	tab:MOS	-
 streamdeck	CONTROL	streamdeck	-
 rpc	CONTROL	rpc	-
 anc	CONTROL	scte	aoip,discovery
--	CONTROL	obs,tab:AES70	-
+aes70	CONTROL	tab:AES70	-
+-	CONTROL	obs	-
 logic	LOGIC	logic	-
 touchpanel	LOGIC	touchpanel	logic
 -	CONTROL	remote	-
