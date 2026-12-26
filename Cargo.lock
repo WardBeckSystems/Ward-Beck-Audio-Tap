@@ -4258,6 +4258,7 @@ dependencies = [
  "wbs-captions",
  "wbs-carts",
  "wbs-cbc",
+ "wbs-changeover",
  "wbs-cinema",
  "wbs-cld",
  "wbs-clocks",
@@ -4620,6 +4621,21 @@ dependencies = [
  "wbs-plugin",
  "wbs-plugin-build",
  "wbs-values",
+]
+
+[[package]]
+name = "wbs-changeover"
+version = "26.12.22"
+dependencies = [
+ "serde_json",
+ "wbs-common",
+ "wbs-fault-detectors",
+ "wbs-log",
+ "wbs-mxl",
+ "wbs-plugin",
+ "wbs-plugin-build",
+ "wbs-rackio",
+ "wbs-tally",
 ]
 
 [[package]]

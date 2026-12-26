@@ -44,6 +44,7 @@ fn facility(connection: &str) {
     state.destinations = vec![receiver_of("rv", "MON 1 Video", "video"), receiver_of("ra", "MON 1 Audio", "audio"), receiver_of("rx", "Spare", "data")];
     let flow_of = |id: &str, label: &str, media_type: &str| Source { flow_id: id.into(), domain_id: "dom".into(), label: label.into(), media_type: media_type.into() };
     state.sources = vec![flow_of("fv", "CAM 1 Video", "video/v210"), flow_of("fa", "CAM 1 Audio", "audio/float32")];
+    state.read_at = Some(Instant::now()); // as a face that looks: no read before a take
     state.routed.clear();
     state.salvos = vec![None; SALVOS];
 }

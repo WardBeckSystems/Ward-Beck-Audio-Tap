@@ -190,6 +190,8 @@ wbs-paging = { path = "modules/Paging-Router.WBSps.ca/rust" }
 wbs-signal-presence = { path = "modules/Signal-Presence.WBSps.ca/rust" }
 wbs-premix = { path = "modules/PreMix.WBSps.ca/rust" }
 wbs-router = { path = "apps/router" }
+# M445 A/V automatic changeover, audio first (XTM.WBSps.ca#269)
+wbs-changeover = { path = "apps/changeover" }
 # Snapshots and cues of the console (XTM#253)
 wbs-snapshot = { path = "apps/snapshot" }
 wbs-carts = { path = "modules/Cart-Library.WBSps.ca/rust" }

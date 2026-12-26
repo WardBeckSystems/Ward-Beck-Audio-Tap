@@ -69,6 +69,8 @@ faders = ["wbs-faders"]
 a566 = ["wbs-a566"]
 # the M826 MATRIX MIXER (XTM#131)
 matrix = ["wbs-m826"]
+# the M445 A/V CHANGEOVER (XTM#269): its own process, so that nothing else can stop it
+changeover = ["wbs-changeover"]
 # PLACEMENT
 stage = ["wbs-stage"]
 venues = ["wbs-venues"]

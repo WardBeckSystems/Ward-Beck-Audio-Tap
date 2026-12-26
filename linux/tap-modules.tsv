@@ -87,6 +87,7 @@ explorer	MXL	mxlexplorer	-
 cbc	MXL	cbc	-
 dist	OUTPUTS	distribution	discovery
 presence	ANALYZERS	presence	-
+changeover	FILTERS	changeover	-
 programme	ANALYZERS	-	-
 watermark	ANALYZERS	nielsen	-
 bpm	ANALYZERS	-	-

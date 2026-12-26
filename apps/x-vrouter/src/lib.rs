@@ -234,16 +234,28 @@ pub fn fabric_status() -> Value {
 /// Routes `flow` to receiver `dest` now; with `follow`, the audio twin of the flow to the audio twin of the receiver
 /// in the same take. Gives {video, audio, note}. Why: TAKE.
 pub fn take(destination: &str, flow: &str, follow: bool) -> Result<Value, String> {
+    // With no page open the lists are not read (FRESH, WANTED_FOR): a take from a machine reads them first.
+    let read_first = {
+        let state = lock();
+        let known = state.destinations.iter().any(|entry| entry.id == destination) && state.sources.iter().any(|entry| entry.flow_id == flow);
+        !known && state.read_at.is_none_or(|read_at| read_at.elapsed() >= FRESH)
+    };
+    if read_first {
+        refresh();
+    }
     let (receiver_entry, source, twin) = {
         let state = lock();
         let receiver_entry = state.destinations.iter().find(|receiver_entry| receiver_entry.id == destination).cloned().ok_or("NO SUCH DESTINATION")?;
-        if !receiver_entry.kind.is_empty() && receiver_entry.kind != "video" {
-            return Err(format!("{} IS NOT A VIDEO RECEIVER", receiver_entry.label));
-        }
         let source = state.sources.iter().find(|candidate| candidate.flow_id == flow).cloned().ok_or("NO SUCH SOURCE")?;
         if !source.video() {
             return Err("ONLY VIDEO FLOWS".into());
         }
+        // An ancillary data flow (video/smpte291) goes to a data receiver, a picture to a video receiver.
+        let wanted = if source.ancillary() { "data" } else { "video" };
+        if !receiver_entry.kind.is_empty() && receiver_entry.kind != wanted {
+            return Err(format!("{} IS NOT A {} RECEIVER", receiver_entry.label, wanted.to_uppercase()));
+        }
+        let follow = follow && !source.ancillary();
         let twin = if follow {
             catalog::audio_twin_receiver(&state.destinations, &receiver_entry).cloned().zip(catalog::audio_twin_flow(&state.sources, &source).cloned())
         } else {
@@ -251,6 +263,7 @@ pub fn take(destination: &str, flow: &str, follow: bool) -> Result<Value, String
         };
         (receiver_entry, source, twin)
     };
+    let follow = follow && !source.ancillary();
     let agent_client = is05::agent();
     is05::patch(&agent_client, &is05::receiver_url(&receiver_entry.connection, &receiver_entry.id, "staged"), &is05::route_body(&source.domain_id, &source.flow_id, None)).map_err(|(_, error)| error)?;
     let mut out = json!({ "video": { "rx": receiver_entry.id, "label": receiver_entry.label, "flow_id": source.flow_id, "source": source.label } });

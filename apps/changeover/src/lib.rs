@@ -1,0 +1,393 @@
+// Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+//! M445 A/V automatic changeover: PRIMARY and SECONDARY, probed all the time, one of them on air.
+//!
+//! Why: XTM (Ward-Beck XTM console) issue XTM.WBSps.ca#269 (business case audit, 2026-12-23): video, audio and ancillary data switch together when the
+//! source on air fails. Audio first: the changeover itself is native, between two MXL (Media eXchange Layer) audio
+//! flows, into the flow `wbs-changeover-out`; video and ancillary data follow through the VIDEO ROUTER (follow.rs).
+//! The model number M445 is a free number of the catalogue.
+//!
+//! - Conditions, each with ON, HOLD, a threshold where it has one, and a place in the priority list: LOST stream,
+//!   SILENCE, FROZEN samples, LOW LEVEL, CLIPPING, PHASE inversion. Silence, clipping and phase are the detectors of
+//!   XTM#286 (wbs-fault-detectors).
+//! - AUTOMATIC takes the better source; MANUAL takes only on the operator's key. A key take sets MANUAL, so that the
+//!   automatic rule does not take it straight back.
+//! - Return: automatic (after the return hold), manual, or none (engine.rs `ReturnMode`).
+//! - Transition: cut (a 5 milliseconds ramp), fade out then in, or cross-fade.
+//! - It runs with no page open, and every state is an IS-07 tally under `changeover/`.
+//!
+//! Files: engine.rs (conditions, selection, gains; no I/O), worker.rs (the audio thread), follow.rs (the router),
+//! plugin.rs (the host and the parameters), this file (the settings, the state and the API).
+//!
+//! API (Application Programming Interface):
+//! - GET /api/changeover (`status`).
+//! - POST /api/changeover (`post`): {"take": "primary"|"secondary"} · {"mode": "automatic"|"manual"} ·
+//!   {"return": "automatic"|"manual"|"none"} · {"return_hold_s"} · {"transition": "cut"|"fade"|"crossfade"} ·
+//!   {"transition_s"} · {"clear_s"} · {"source": "primary"|"secondary", "audio"?, "video"?, "ancillary"?} ·
+//!   {"condition": word, "on"?, "hold_s"?, "threshold"?} · {"priority": [six words]} · {"video_destination"} ·
+//!   {"ancillary_destination"}
+
+pub mod engine;
+pub mod follow;
+mod plugin;
+pub mod worker;
+
+pub use plugin::params;
+pub use plugin::plug;
+
+use engine::{Condition, ReturnMode, Rules, Selector, Side, Transition, CONDITIONS, NO_SOURCE};
+use serde_json::{json, Map, Value};
+use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant};
+
+/// The id of the output flow. Why: the router and the transmitters take the programme from it.
+pub const OUTPUT_FLOW: &str = "wbs-changeover-out";
+/// The longest HOLD, RETURN HOLD and clear time, seconds.
+pub const HOLD_SECONDS: (f64, f64) = (0.0, 120.0);
+/// The range of the fade and cross-fade, seconds.
+pub const TRANSITION_SECONDS: (f64, f64) = (0.05, 5.0);
+
+/// The flows of one source.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SourceFlows {
+    pub audio: String,
+    pub video: String,
+    pub ancillary: String,
+}
+
+/// What the operator sets.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Configuration {
+    pub sources: [SourceFlows; 2],
+    pub rules: Rules,
+    pub return_mode: ReturnMode,
+    pub return_hold_seconds: f64,
+    pub transition: Transition,
+    pub transition_seconds: f64,
+    /// the MXL receivers that take the video and the ancillary data of the source on air ("": none)
+    pub video_destination: String,
+    pub ancillary_destination: String,
+}
+
+impl Default for Configuration {
+    fn default() -> Configuration {
+        Configuration {
+            sources: Default::default(),
+            rules: Rules::default(),
+            return_mode: ReturnMode::default(),
+            return_hold_seconds: 10.0,
+            transition: Transition::default(),
+            transition_seconds: 0.5,
+            video_destination: String::new(),
+            ancillary_destination: String::new(),
+        }
+    }
+}
+
+/// What the worker last saw of one source.
+#[derive(Clone, Debug, Default)]
+pub struct Seen {
+    pub label: String,
+    pub channels: usize,
+    /// the held peak of each channel
+    pub peak: Vec<f32>,
+    pub faults: [bool; CONDITIONS],
+    pub severity: u8,
+}
+
+/// The one state.
+#[derive(Default)]
+pub struct State {
+    pub configuration: Configuration,
+    pub selector: Selector,
+    pub seen: [Seen; 2],
+    /// counts each change of the settings of the sources: the worker opens the flows again
+    pub revision: u64,
+    /// counts each take and each change of a destination: the router follows
+    pub take_serial: u64,
+    pub follow_error: String,
+    pub error: String,
+}
+
+/// Locks the state (read from changeover.json the first time). Why: a poisoned lock must not stop the changeover.
+pub fn lock() -> MutexGuard<'static, State> {
+    static STATE: OnceLock<Mutex<State>> = OnceLock::new();
+    STATE.get_or_init(|| Mutex::new(load())).lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// The path of changeover.json: beside the Tap log. Why: every Tap setting file is there.
+fn save_path() -> std::path::PathBuf {
+    wbs_log::log_path().with_file_name("changeover.json")
+}
+
+/// Reads the saved settings and the source on air. Why: a restart must not switch back by itself.
+fn load() -> State {
+    let mut state = State::default();
+    let saved: Value = std::fs::read_to_string(save_path()).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or(Value::Null);
+    for request in saved["requests"].as_array().into_iter().flatten().filter_map(Value::as_object) {
+        let _ = apply(&mut state, request);
+    }
+    state.selector.active = saved["active"].as_str().and_then(Side::from_word).unwrap_or_default();
+    state.selector.automatic = saved["mode"] == "automatic";
+    state.take_serial = 0;
+    state
+}
+
+/// The settings as the POST requests that set them. Why: the file is read back by the same checks as the API.
+fn requests(configuration: &Configuration) -> Vec<Value> {
+    let rules = &configuration.rules;
+    let mut list = vec![
+        json!({"return": configuration.return_mode.word()}),
+        json!({"return_hold_s": configuration.return_hold_seconds}),
+        json!({"transition": configuration.transition.word()}),
+        json!({"transition_s": configuration.transition_seconds}),
+        json!({"clear_s": rules.clear_seconds}),
+        json!({"priority": rules.priority.map(Condition::word)}),
+        json!({"video_destination": configuration.video_destination}),
+        json!({"ancillary_destination": configuration.ancillary_destination}),
+    ];
+    for (side, flows) in Side::BOTH.into_iter().zip(&configuration.sources) {
+        list.push(json!({"source": side.word(), "audio": flows.audio, "video": flows.video, "ancillary": flows.ancillary}));
+    }
+    for condition in Condition::ALL {
+        let rule = rules.rule(condition);
+        let mut request = json!({"condition": condition.word(), "on": rule.on, "hold_s": rule.hold_seconds});
+        if condition.threshold_range().is_some() {
+            request["threshold"] = json!(rule.threshold);
+        }
+        list.push(request);
+    }
+    list
+}
+
+/// Writes changeover.json. Why: `load` reads it; a write error is logged and the changeover runs on.
+pub(crate) fn save(state: &State) {
+    let saved = json!({"requests": requests(&state.configuration), "active": state.selector.active.word(), "mode": mode_word(&state.selector)});
+    if let Err(error) = std::fs::write(save_path(), saved.to_string()) {
+        wbs_log::warn("changeover", &format!("changeover.json not written: {error}"));
+    }
+}
+
+fn mode_word(selector: &Selector) -> &'static str {
+    if selector.automatic { "automatic" } else { "manual" }
+}
+
+/// Gives a number of the request inside `range`.
+fn number(value: &Value, key: &str, (lowest, highest): (f64, f64)) -> Result<f64, String> {
+    value.as_f64().filter(|number| number.is_finite()).map(|number| number.clamp(lowest, highest)).ok_or(format!("{key} is a number"))
+}
+
+fn text<'value>(value: &'value Value, key: &str) -> Result<&'value str, String> {
+    value.as_str().ok_or(format!("{key} is a text"))
+}
+
+/// Gives a flow id of the request: "" is none. The changeover's own output is refused: that would be a loop.
+fn flow_id(value: &Value, key: &str) -> Result<String, String> {
+    let id = text(value, key)?.trim().trim_start_matches("mxl:");
+    if id == OUTPUT_FLOW {
+        return Err("the changeover output cannot be its own input".into());
+    }
+    Ok(id.to_string())
+}
+
+/// Changes the state by one request. Nothing changes when a part of the request is wrong.
+fn apply(state: &mut State, request: &Map<String, Value>) -> Result<(), String> {
+    let mut configuration = state.configuration.clone();
+    let (mut take, mut automatic) = (None, None);
+    for (key, value) in request {
+        match key.as_str() {
+            "take" => take = Some(Side::from_word(text(value, key)?).ok_or("take is primary or secondary")?),
+            "mode" => {
+                automatic = Some(match text(value, key)? {
+                    "automatic" => true,
+                    "manual" => false,
+                    _ => return Err("mode is automatic or manual".into()),
+                })
+            }
+            // {"automatic": true|false}: the AUTO key
+            "automatic" => automatic = Some(value.as_bool().ok_or("automatic is true or false")?),
+            "return" => configuration.return_mode = ReturnMode::from_word(text(value, key)?).ok_or("return is automatic, manual or none")?,
+            "return_hold_s" => configuration.return_hold_seconds = number(value, key, HOLD_SECONDS)?,
+            "transition" => configuration.transition = Transition::from_word(text(value, key)?).ok_or("transition is cut, fade or crossfade")?,
+            "transition_s" => configuration.transition_seconds = number(value, key, TRANSITION_SECONDS)?,
+            "clear_s" => configuration.rules.clear_seconds = number(value, key, HOLD_SECONDS)?,
+            "video_destination" => configuration.video_destination = text(value, key)?.trim().to_string(),
+            "ancillary_destination" => configuration.ancillary_destination = text(value, key)?.trim().to_string(),
+            "priority" => {
+                let words = value.as_array().ok_or("priority is a list of the six conditions")?;
+                let list: Vec<Condition> = words.iter().filter_map(|word| word.as_str().and_then(Condition::from_word)).collect();
+                if words.len() != CONDITIONS || Condition::ALL.iter().any(|condition| !list.contains(condition)) {
+                    return Err("priority names each of the six conditions once".into());
+                }
+                configuration.rules.priority.copy_from_slice(&list);
+            }
+            "source" => {
+                let side = Side::from_word(text(value, key)?).ok_or("source is primary or secondary")?;
+                let flows = &mut configuration.sources[side as usize];
+                for (name, slot) in [("audio", &mut flows.audio), ("video", &mut flows.video), ("ancillary", &mut flows.ancillary)] {
+                    if let Some(value) = request.get(name) {
+                        *slot = flow_id(value, name)?;
+                    }
+                }
+            }
+            "condition" => {
+                let condition = Condition::from_word(text(value, key)?).ok_or("unknown condition")?;
+                let rule = &mut configuration.rules.each[condition as usize];
+                if let Some(value) = request.get("on") {
+                    rule.on = value.as_bool().ok_or("on is true or false")?;
+                }
+                if let Some(value) = request.get("hold_s") {
+                    rule.hold_seconds = number(value, "hold_s", HOLD_SECONDS)?;
+                }
+                if let Some(value) = request.get("threshold") {
+                    let (lowest, highest, _) = condition.threshold_range().ok_or("this condition has no threshold")?;
+                    rule.threshold = number(value, "threshold", (lowest, highest))?;
+                }
+            }
+            "audio" | "video" | "ancillary" | "on" | "hold_s" | "threshold" => {}
+            other => return Err(format!("unknown setting {other}")),
+        }
+    }
+    let destinations_changed = configuration.video_destination != state.configuration.video_destination || configuration.ancillary_destination != state.configuration.ancillary_destination;
+    let followed_changed = (0..2).any(|side| (&configuration.sources[side].video, &configuration.sources[side].ancillary) != (&state.configuration.sources[side].video, &state.configuration.sources[side].ancillary));
+    if configuration.sources != state.configuration.sources {
+        state.revision += 1;
+    }
+    state.configuration = configuration;
+    if let Some(on) = automatic {
+        state.selector.automatic = on;
+    }
+    if let Some(side) = take {
+        // A key take is the operator's: the automatic rule must not take it back.
+        state.selector.automatic = false;
+        state.selector.active = side;
+        state.selector.return_ready = false;
+    }
+    if take.is_some() || destinations_changed || followed_changed {
+        state.take_serial += 1;
+    }
+    Ok(())
+}
+
+/// Handles POST /api/changeover. Gives the new GET.
+///
+/// Why: the face, the IS-12 parameters and LOGIC all set the changeover through it.
+pub fn post(request: &Map<String, Value>) -> Result<Value, String> {
+    {
+        let mut state = lock();
+        apply(&mut state, request)?;
+        if request.contains_key("take") {
+            wbs_log::info("changeover", &format!("the operator takes {}", state.selector.active.word()));
+        }
+        save(&state);
+        worker::publish(&state);
+    }
+    Ok(status())
+}
+
+/// The level of a linear peak in dBFS, rounded to 0.1 (−120 at silence: JSON (JavaScript Object Notation) has no minus infinity).
+fn decibels(peak: f32) -> f64 {
+    if peak > 1e-6 { ((200.0 * f64::from(peak).log10()).round()) / 10.0 } else { -120.0 }
+}
+
+/// How long the list of flows is kept. Why: a look at the facts of each flow at each GET costs a core's share (Tap#38).
+const FLOWS_KEEP: Duration = Duration::from_secs(5);
+
+/// The audio, video and data flows for the face's lists: (audio flows of this engine).
+fn flows() -> std::sync::Arc<Vec<Value>> {
+    type Kept = Option<(Instant, std::sync::Arc<Vec<Value>>)>;
+    static KEPT: Mutex<Kept> = Mutex::new(None);
+    let mut kept = KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some((_, list)) = kept.as_ref().filter(|(taken, _)| taken.elapsed() < FLOWS_KEEP) {
+        return list.clone();
+    }
+    let mxl = wbs_plugin::services::mxl();
+    let list = std::sync::Arc::new(
+        mxl.flow_ids()
+            .into_iter()
+            .filter(|id| id != OUTPUT_FLOW)
+            .filter_map(|id| mxl.flow_info(&id))
+            .map(|flow| json!({"id": flow.flow_id, "label": flow.label, "channels": flow.channel_count}))
+            .collect::<Vec<_>>(),
+    );
+    *kept = Some((Instant::now(), list.clone()));
+    list
+}
+
+/// Gives GET /api/changeover. Why: the face draws from it; the parameters read their values in it.
+pub fn status() -> Value {
+    let flows = flows();
+    let state = lock();
+    let configuration = &state.configuration;
+    let sources: Map<String, Value> = Side::BOTH
+        .into_iter()
+        .map(|side| {
+            let (flows, seen) = (&configuration.sources[side as usize], &state.seen[side as usize]);
+            let faults: Map<String, Value> = Condition::ALL.into_iter().map(|condition| (condition.word().to_string(), json!(seen.faults[condition as usize]))).collect();
+            let value = json!({
+                "audio": flows.audio, "video": flows.video, "ancillary": flows.ancillary,
+                "label": seen.label, "channels": seen.channels,
+                "dbfs": seen.peak.iter().map(|&peak| decibels(peak)).collect::<Vec<_>>(),
+                "faults": faults, "severity": seen.severity, "assigned": !flows.audio.is_empty(),
+                "healthy": seen.severity == 0 && seen.severity != NO_SOURCE && !flows.audio.is_empty(),
+            });
+            (side.word().to_string(), value)
+        })
+        .collect();
+    let conditions: Map<String, Value> = Condition::ALL
+        .into_iter()
+        .map(|condition| {
+            let rule = configuration.rules.rule(condition);
+            let mut value = json!({"on": rule.on, "hold_s": rule.hold_seconds});
+            if condition.threshold_range().is_some() {
+                value["threshold"] = json!(rule.threshold);
+            }
+            (condition.word().to_string(), value)
+        })
+        .collect();
+    json!({
+        "sources": sources, "conditions": conditions,
+        "priority": configuration.rules.priority.map(Condition::word), "clear_s": configuration.rules.clear_seconds,
+        "active": state.selector.active.word(), "mode": mode_word(&state.selector), "automatic": state.selector.automatic,
+        "on_secondary": state.selector.active == Side::Secondary,
+        "return": configuration.return_mode.word(), "return_hold_s": configuration.return_hold_seconds, "return_ready": state.selector.return_ready,
+        "transition": configuration.transition.word(), "transition_s": configuration.transition_seconds,
+        "video_destination": configuration.video_destination, "ancillary_destination": configuration.ancillary_destination,
+        "output": OUTPUT_FLOW, "follow_error": state.follow_error, "error": state.error, "flows": *flows,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn object(value: Value) -> Map<String, Value> {
+        value.as_object().unwrap().clone()
+    }
+
+    #[test]
+    fn a_wrong_request_changes_nothing() {
+        let mut state = State::default();
+        for wrong in [json!({"take": "both"}), json!({"transition_s": 1, "return": "never"}), json!({"priority": ["lost"]}), json!({"source": "primary", "audio": OUTPUT_FLOW}), json!({"condition": "lost", "threshold": -3}), json!({"mystery": 1})] {
+            assert!(apply(&mut state, &object(wrong.clone())).is_err(), "{wrong}");
+        }
+        assert_eq!(state.configuration, Configuration::default());
+        assert_eq!((state.revision, state.take_serial), (0, 0));
+    }
+
+    #[test]
+    fn a_key_take_sets_manual_and_the_saved_requests_give_the_settings_back() {
+        let mut state = State::default();
+        apply(&mut state, &object(json!({"mode": "automatic"}))).unwrap();
+        apply(&mut state, &object(json!({"take": "secondary"}))).unwrap();
+        assert!(!state.selector.automatic && state.selector.active == Side::Secondary && state.take_serial == 1);
+        apply(&mut state, &object(json!({"source": "primary", "audio": "mxl:one", "video": "two"}))).unwrap();
+        apply(&mut state, &object(json!({"condition": "low_level", "on": true, "hold_s": 4, "threshold": -30}))).unwrap();
+        apply(&mut state, &object(json!({"return": "automatic", "priority": ["phase", "lost", "silence", "frozen", "low_level", "clipping"]}))).unwrap();
+        let mut again = State::default();
+        for request in requests(&state.configuration) {
+            apply(&mut again, &object(request)).unwrap();
+        }
+        assert_eq!(again.configuration, state.configuration);
+        assert_eq!(again.configuration.sources[0].audio, "one");
+    }
+}

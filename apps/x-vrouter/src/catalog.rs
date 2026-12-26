@@ -43,6 +43,11 @@ impl Source {
     pub fn video(&self) -> bool {
         self.media_type.starts_with("video/")
     }
+    /// Tells if it is an ancillary data flow (SMPTE (Society of Motion Picture and Television Engineers) ST 291), whose
+    /// media type begins with `video/` too. Why: it goes to a data receiver, with no audio twin.
+    pub fn ancillary(&self) -> bool {
+        self.media_type == "video/smpte291"
+    }
     /// Tells if it is an audio flow. Why: follow looks for one.
     pub fn audio(&self) -> bool {
         self.media_type.starts_with("audio/")

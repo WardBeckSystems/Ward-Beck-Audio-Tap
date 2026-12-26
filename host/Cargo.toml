@@ -103,6 +103,8 @@ wbs-webrtc = { workspace = true, optional = true }
 wbs-codec = { workspace = true, optional = true }
 # M826 MATRIX MIXER: 16 × 16 flows, mix-minus feeds and press feeds, beside the A566 (Matrix-Mixer.WBSps.ca)
 wbs-m826 = { workspace = true, optional = true }
+# M445 A/V CHANGEOVER: PRIMARY / SECONDARY, its video follows through the VIDEO ROUTER (XTM.WBSps.ca#269)
+wbs-changeover = { workspace = true, optional = true }
 # M419 CINEMA PROCESSOR: Lt/Rt to 5.1, B-chain, pink noise, in MONITORING (Cinema-Processor.WBSps.ca, XTM#144)
 wbs-cinema = { workspace = true, optional = true }
 wbs-bluetooth = { workspace = true, optional = true }
@@ -163,7 +165,7 @@ plugins = [
     "wbs-sprockets", "wbs-hardware", "wbs-headphones", "wbs-ntp", "wbs-nmos", "wbs-aoip", "wbs-ipmxl", "wbs-aes67",
     "wbs-discovery", "wbs-dist", "wbs-anc", "wbs-captions", "wbs-ndi", "wbs-touchpanel", "wbs-c303", "wbs-programme",
     "wbs-computer", "wbs-is12", "wbs-st2138", "wbs-snmp", "wbs-is04", "wbs-is05", "wbs-is07", "wbs-bcp008",
-    "wbs-ember", "wbs-rpc", "wbs-osc", "wbs-mos", "wbs-midi", "wbs-mxl-explorer", "wbs-webrtc", "wbs-codec", "wbs-m826",
+    "wbs-ember", "wbs-rpc", "wbs-osc", "wbs-mos", "wbs-midi", "wbs-mxl-explorer", "wbs-webrtc", "wbs-codec", "wbs-m826", "wbs-changeover",
     "wbs-cinema", "wbs-bluetooth", "wbs-microcom", "wbs-cbc", "wbs-pipeline", "wbs-listen", "wbs-watermark-app",
     "wbs-bpm", "wbs-spectrolith", "wbs-logic", "wbs-statebase", "wbs-diagnostics", "wbs-setup", "wbs-siteupdate",
     "wbs-x-meter-sacn", "wbs-x-lighting", "wbs-ptz", "wbs-x-ccu", "wbs-x-vmix", "wbs-x-vrouter", "wbs-x-mv",

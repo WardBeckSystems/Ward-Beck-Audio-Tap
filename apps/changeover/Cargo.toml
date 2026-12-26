@@ -1,0 +1,21 @@
+# Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+[package]
+name = "wbs-changeover"
+description = "M445 A/V automatic changeover: primary and secondary audio flows probed all the time (lost stream, silence, frozen samples, low level, clipping, phase), a click-free cut, fade or cross-fade between them, video and ancillary data following through the video router; runs with no page open"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+wbs-common.workspace = true
+wbs-fault-detectors = { path = "../../modules/Signal-Presence.WBSps.ca/rust/faults" }
+wbs-log.workspace = true
+wbs-mxl.workspace = true
+wbs-plugin.workspace = true
+wbs-rackio.workspace = true
+wbs-tally.workspace = true
+
+[build-dependencies]
+wbs-plugin-build.workspace = true
