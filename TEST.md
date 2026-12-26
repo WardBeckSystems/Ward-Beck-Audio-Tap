@@ -10,6 +10,7 @@ Run these commands in this repository:
 ```sh
 cargo test -p ward-beck-audio-tap
 cargo test -p wbs-plugin -p wbs-common -p wbs-values -p wbs-log -p wbs-sys -p wbs-net -p wbs-plugin-build
+cargo test -p wbs-transport-stream -- --include-ignored   # --include-ignored needs ffmpeg
 target/release/ward-beck-audio-tap --check
 ```
 
@@ -28,6 +29,7 @@ target/release/ward-beck-audio-tap --check
 | `wbs-values` | Switch, text and number readers of a JSON value; rounding to decimal places. |
 | `wbs-log` | The timestamp format. The tail, and the limit of repeated lines. |
 | `wbs-net` | The RFC 7273 reference clock line. |
+| `wbs-transport-stream` | The programme tables of two programmes (a table over two packets, a wrong checksum), audio units and their presentation times from pieces of any size, the chosen packet identifiers, the error counters, the packet boundary after noise, damaged bytes. With ffmpeg (`tests/ffmpeg.rs`): five audio codings (MPEG audio, AAC, AC-3, E-AC-3, 302M) come out byte for byte as ffmpeg takes them out. |
 | `--check` | The Tap page and its CORS guard, then the `check` of each plugin. |
 
 ## Test by hand

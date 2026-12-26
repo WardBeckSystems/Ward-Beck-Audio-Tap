@@ -1,0 +1,9 @@
+[package]
+name = "wbs-transport-stream"
+description = "MPEG transport stream demultiplexer: programme tables, audio streams, presentation times and error counters"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
