@@ -329,6 +329,14 @@ care"). Each process has its own heap, HTTP pool and plugin state: about 8 MB PS
 than the 12-rack split, because rings are born on want again. The CPU at idle is the same as `one`; a polled request
 costs about 2 × because it crosses the supervisor.
 
+**One reading for each release** (#38). `python3 linux/tap-idle-reading.py` reads the running Tap from /proc and sends
+it nothing. Record it on a quiet installed machine, nothing routed and no page open.
+
+**What rests with nothing routed** (#38). A place runs with a position source, TALK, or a reader of its flows in the
+last 10 seconds: each reader of a Ward-Beck ring touches `read.stamp` beside it (`wbs_mxl` readers.rs), and a look
+inside `facts_only` (monitors, lists) leaves none. A rack module whose source is not there has no thread; one watcher
+looks each second. An NDI receiver is made only with a source or a configured NDI Discovery Server.
+
 ## 10. What is left
 
 - **Instance splits** of the DAs, PL400 players, P160 pods, IFBs and MICROCOM venues (§2).
