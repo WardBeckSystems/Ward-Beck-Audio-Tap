@@ -95,7 +95,13 @@ pub fn post(request: &Map<String, Value>) -> Result<Value, String> {
         "" => String::new(),
         command => query_of(command, text("value"), text("id"))?,
     };
-    let status = match ask(&address, text("password"), &format!("status.json{query}")) {
+    let mut answer = ask(&address, text("password"), &format!("status.json{query}"));
+    // A VLC started with --start-paused opens the file that pl_play names, paused. TAKE and PLAY mean play, so the file
+    // is resumed at once (XTM (Ward-Beck XTM console) #284). On a file that plays, pl_forceresume changes nothing.
+    if text("command") == "pl_play" && answer.is_ok() {
+        answer = ask(&address, text("password"), "status.json?command=pl_forceresume");
+    }
+    let status = match answer {
         Ok(status) => status,
         Err(error) => return Ok(json!({"online": false, "error": error})),
     };
@@ -136,6 +142,28 @@ mod tests {
         assert_eq!(query_of("seek", "+10", "").unwrap(), "?command=seek&val=%2B10");
         assert_eq!(query_of("seek", "35%", "").unwrap(), "?command=seek&val=35%25");
         assert_eq!(query_of("pl_play", "", "7").unwrap(), "?command=pl_play&id=7");
+    }
+
+    #[test]
+    fn a_play_is_followed_by_a_resume() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            ["paused", "playing"].map(|state| {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut bytes = [0u8; 2048];
+                let count = stream.read(&mut bytes).unwrap();
+                let body = format!(r#"{{"state":"{state}"}}"#);
+                write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+                String::from_utf8_lossy(&bytes[..count]).into_owned()
+            })
+        });
+        let request = json!({"port": port, "password": "vlc", "command": "pl_play", "id": "7"});
+        let reply = post(request.as_object().unwrap()).unwrap();
+        let asked = server.join().unwrap();
+        assert!(asked[0].starts_with("GET /requests/status.json?command=pl_play&id=7 "), "{}", asked[0]);
+        assert!(asked[1].starts_with("GET /requests/status.json?command=pl_forceresume "), "{}", asked[1]);
+        assert_eq!(reply["state"].as_str(), Some("playing"));
     }
 
     #[test]
