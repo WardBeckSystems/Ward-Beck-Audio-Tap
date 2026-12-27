@@ -67,7 +67,7 @@ fn follows_ptp(node: &Value) -> bool {
     node["clocks"].as_array().is_some_and(|clocks| clocks.iter().any(|clock| clock["ref_type"] == "ptp"))
 }
 
-/// Finds the NMOS IS-04 nodes that announce by mDNS, and the known nodes. It reads the Node API of each node and
+/// Finds the NMOS IS-04 nodes that announce by mDNS. It reads the Node API of each node and
 /// replaces the NMOS registry. The Tap's own nodes are not in it.
 ///
 /// Why: GET /api/nmos and the NMOS service list the nodes with their sources, flows and senders.
