@@ -243,3 +243,35 @@ fn the_status_names_a_missing_input() {
     rig.run(20, &[(&present, 0.25)]);
     assert_eq!(lock(rig.table).outputs[rig.destination - 1].error, "");
 }
+
+/// A change of the input of an insert return keeps its flow while the discovery opens the new input
+/// (WardBeckSystems/WBSps.ca-Site-building-tools#64). Why: closed and made again, its readers would hold a dead flow.
+#[test]
+fn a_new_input_keeps_the_return_flow() {
+    let (old, new) = (source("wbs-test-pass-swap-old", 2), source("wbs-test-pass-swap-new", 2));
+    let mut rig = Rig::new(106, &["wbs-test-pass-swap-old"]);
+    rig.run(20, &[(&old, 0.25)]);
+    let output = rig.output();
+    rig.route(&["wbs-test-pass-swap-new"]);
+    for _ in 0..20 {
+        rig.run(1, &[(&new, 0.5)]);
+        assert!(rig.worker.output(rig.destination).is_some_and(|current| Arc::ptr_eq(&current, &output)), "the flow is kept");
+    }
+}
+
+/// A change of the input of a main output does not make its flow narrow while the discovery opens the new input.
+#[test]
+fn a_new_input_keeps_the_width_of_the_output() {
+    let (_old, _new) = (source("wbs-test-pass-width-old", 2), source("wbs-test-pass-width-new", 2));
+    let mut rig = Rig::new(107, &[]);
+    rig.destination = 5; // a main output
+    rig.route(&["wbs-test-pass-width-old"]);
+    rig.run(20, &[]);
+    let output = rig.output();
+    assert_eq!(output.channel_count, 2);
+    rig.route(&["wbs-test-pass-width-new"]);
+    for _ in 0..20 {
+        rig.run(1, &[]);
+        assert!(Arc::ptr_eq(&rig.output(), &output), "the flow is kept");
+    }
+}

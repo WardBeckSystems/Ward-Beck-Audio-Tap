@@ -290,13 +290,20 @@ impl Worker {
                 }
             }
             let open_inputs = || output.inputs.iter().filter_map(|flow_id| readers.get(flow_id));
+            // The discovery has not answered yet for a routed input: it is not open and not told as missing. Until then
+            // the destination keeps its flow and its width. Why: a change of input would close an insert return, or make
+            // an output narrow, and then make the flow again a few passes later.
+            let waiting = output.inputs.iter().any(|flow_id| !readers.contains_key(flow_id) && !missing.contains_key(flow_id));
             // The output goes as far as its slowest live input has written. With no live input, it writes silence on the
             // clock. A stalled input holds nothing back (Ward-Beck-Audio-Tap#116).
             let end = open_inputs().filter(|open| open.moved.is_some()).map(|open| open.head).min().unwrap_or(now_absolute);
             // A stalled input keeps its width. Why: a new width makes the output flow again.
-            let width = open_inputs().map(|open| open.reader.channels()).max().unwrap_or(1).clamp(1, MAX_CHANNELS);
-            // An insert return with no open input has no flow, so the insert passes dry.
-            if is_return(index + 1) && open_inputs().next().is_none() {
+            let kept = flowing.flow.as_ref().filter(|_| waiting).map(|flow| flow.channel_count);
+            let width = open_inputs().map(|open| open.reader.channels()).chain(kept).max().unwrap_or(1).clamp(1, MAX_CHANNELS);
+            // An insert return with no open input has no flow, so the insert passes dry. No flow is made while the
+            // discovery has not answered for any input: its width is not known.
+            let without_flow = if waiting { flowing.flow.is_none() } else { is_return(index + 1) };
+            if without_flow && open_inputs().next().is_none() {
                 if let Some(flow) = flowing.flow.take() {
                     wbs_mxl::unregister_flow(&flow.flow_id);
                     flow.close();
