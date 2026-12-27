@@ -37,6 +37,11 @@ pub mod tables;
 pub mod types;
 pub use plugin::plug;
 
+/// The program of this plugin that runs apart from the Tap: the dynamic range converter. None for other arguments.
+pub fn subcommand(arguments: &[String]) -> Option<i32> {
+    (arguments.first()? == "--convert-dynamic-range").then(|| converter::run(&arguments[1..]))
+}
+
 use engine::{Engine, Live};
 use serde_json::Value;
 use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
