@@ -7,15 +7,18 @@
 //! - slips: the overruns and underruns that the header counts. Each is a gap or a jump in the audio.
 //! - drift: how fast the write head moves against the media clock on TAI (International Atomic Time), in parts per
 //!   million. It is the slope of the head's offset from that clock over the last minutes, so it shows a writer that
-//!   runs on its own crystal. A writer that follows the clock, or that drops and repeats samples to stay near it (the
-//!   network receivers), shows none: its sender's own rate is not measured here.
+//!   runs on its own crystal. A writer that follows the clock shows none. A network receiver drops and repeats samples
+//!   once it is 10 milliseconds from the clock, and then reads near zero: its sender's own rate is not measured here.
+//!   No number is given while the two halves of the window disagree (a step or a wander of the writer is no drift).
 //!
-//! Used by: GET /api/aoip/clock. ptp_apk.rs calls sample() each second, so the drift builds up with no page open.
+//! Used by: GET /api/aoip/clock. lib.rs runs follow() in its own thread, so the drift builds up with no page open, in
+//! each profile and with each PTP (Precision Time Protocol) source.
 
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
 use std::io::Read;
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -32,6 +35,12 @@ const SAMPLES_KEPT: usize = 600;
 const SHORTEST_WINDOW_SECONDS: f64 = 120.0;
 /// A change of the offset between two samples that is larger than this is a jump of the writer, not drift.
 const JUMP_SECONDS: f64 = 0.020;
+/// The most that the drift of each half of the window may differ from the drift of the whole window, in parts per
+/// million.
+///
+/// Why: a step of a few milliseconds, under JUMP_SECONDS, fits a line with over 100 parts per million. One half then
+/// shows no such slope.
+const HALVES_AGREE_PARTS_PER_MILLION: f64 = 5.0;
 /// The most flows that are listed.
 const FLOWS_LISTED: usize = 256;
 
@@ -101,21 +110,31 @@ impl Followed {
     }
 
     /// Gives the drift in parts per million (positive: the writer is fast), by the least squares line through the
-    /// samples. None until they span SHORTEST_WINDOW_SECONDS.
+    /// samples. None until they span SHORTEST_WINDOW_SECONDS, and while the line of either half of them differs by
+    /// more than HALVES_AGREE_PARTS_PER_MILLION.
     fn drift_parts_per_million(&self) -> Option<f64> {
         if self.window_seconds() < SHORTEST_WINDOW_SECONDS {
             return None;
         }
-        let start = self.offsets.front()?.0;
-        let count = self.offsets.len() as f64;
-        let mean_time = self.offsets.iter().map(|(time, _)| time - start).sum::<f64>() / count;
-        let mean_offset = self.offsets.iter().map(|(_, offset)| offset).sum::<f64>() / count;
-        let (above, below) = self.offsets.iter().fold((0.0, 0.0), |(above, below), (time, offset)| {
-            let from_mean = time - start - mean_time;
-            (above + from_mean * (offset - mean_offset), below + from_mean * from_mean)
-        });
-        (below > 0.0).then(|| (above / below * 1e6 * 10.0).round() / 10.0)
+        let middle = self.offsets.len() / 2;
+        let whole = slope_parts_per_million(self.offsets.iter())?;
+        let agrees = |half: Option<f64>| half.is_some_and(|half| (half - whole).abs() <= HALVES_AGREE_PARTS_PER_MILLION);
+        (agrees(slope_parts_per_million(self.offsets.iter().take(middle))) && agrees(slope_parts_per_million(self.offsets.iter().skip(middle)))).then(|| (whole * 10.0).round() / 10.0)
     }
+}
+
+/// Gives the slope of the least squares line through (time, offset) samples, in parts per million. None for fewer
+/// than two times.
+fn slope_parts_per_million<'a>(samples: impl Iterator<Item = &'a (f64, f64)> + Clone) -> Option<f64> {
+    let start = samples.clone().next()?.0;
+    let count = samples.clone().count() as f64;
+    let mean_time = samples.clone().map(|(time, _)| time - start).sum::<f64>() / count;
+    let mean_offset = samples.clone().map(|(_, offset)| offset).sum::<f64>() / count;
+    let (above, below) = samples.fold((0.0, 0.0), |(above, below), (time, offset)| {
+        let from_mean = time - start - mean_time;
+        (above + from_mean * (offset - mean_offset), below + from_mean * from_mean)
+    });
+    (below > 0.0).then(|| above / below * 1e6)
 }
 
 /// The flows that are followed, by flow id.
@@ -193,6 +212,15 @@ pub(crate) fn sample() -> Vec<Value> {
     flows.rows(wbs_common::current_tai_ns())
 }
 
+/// Looks at the headers once each second until `stop`.
+///
+/// Why: the drift needs minutes of samples; they must not depend on a request or on the PTP source.
+pub(crate) fn follow(stop: &AtomicBool) {
+    while !wbs_sys::wait_or_stopped(stop, SAMPLE_EVERY.as_secs_f64()) {
+        sample();
+    }
+}
+
 /// The unit tests of the slips and the drift.
 #[cfg(test)]
 mod tests {
@@ -247,6 +275,18 @@ mod tests {
         take(&mut followed, 201, 0, 1);
         take(&mut followed, 202, 2400, 1);
         assert_eq!(followed.window_seconds(), 0.0);
+    }
+
+    #[test]
+    fn a_step_under_the_jump_limit_is_not_read_as_drift() {
+        // (samples of the step, the second of the step, the seconds of the window): 15 and 5 milliseconds
+        for (step, at, seconds) in [(720, 75, 150), (-720, 75, 150), (240, 60, 121), (720, 30, 150), (720, 120, 150)] {
+            let mut followed = Followed::default();
+            for second in 0..seconds {
+                take(&mut followed, second, if second < at { 0 } else { step }, 0);
+            }
+            assert_eq!(followed.drift_parts_per_million(), None, "a step of {step} samples at {at} of {seconds} seconds");
+        }
     }
 
     #[test]
