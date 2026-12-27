@@ -4,6 +4,7 @@
 //! Why a separate file: to switch the transmitters is one job, apart from the table (transmitters.rs) and the sender
 //! (sender.rs). plugin.rs calls these functions for GET and POST /api/aes67 and /api/batch.
 
+use std::net::SocketAddrV4;
 use crate::information::{ensure_information_watch, routed, sdp_information, tapes};
 use crate::quality::Quality;
 use crate::remembered;
@@ -156,6 +157,7 @@ pub(crate) fn start_transmitter(state_table: &mut State, transmitter_index: usiz
     transmitter.trims.store(0, Ordering::Relaxed);
     transmitter.rate.store(1.0f64.to_bits(), Ordering::Relaxed);
     transmitter.idle.store(false, Ordering::Relaxed);
+    transmitter.blocked.store(false, Ordering::Relaxed);
     transmitter.impairments.reset();
     transmitter.running.store(true, Ordering::Release);
     transmitter.started_at = Some(wbs_common::now_f64());
@@ -164,6 +166,7 @@ pub(crate) fn start_transmitter(state_table: &mut State, transmitter_index: usiz
     let counters = Counters {
         running: transmitter.running.clone(),
         idle: transmitter.idle.clone(),
+        blocked: transmitter.blocked.clone(),
         packets: transmitter.packets.clone(),
         underruns: transmitter.underruns.clone(),
         trims: transmitter.trims.clone(),
@@ -172,8 +175,8 @@ pub(crate) fn start_transmitter(state_table: &mut State, transmitter_index: usiz
         quality: transmitter.quality.clone(),
         impairments: transmitter.impairments.clone(),
     };
-    let (specification, group) = (transmitter.specification.clone(), transmitter.group);
-    transmitter.thread = Some(wbs_common::spawn_named("aes67-tx", move || sender(specification, group, counters)));
+    let (specification, destination) = (transmitter.specification.clone(), SocketAddrV4::new(transmitter.group, port()));
+    transmitter.thread = Some(wbs_common::spawn_named("aes67-tx", move || sender(specification, destination, counters)));
     let specification = &transmitter.specification;
     println!(
         "[AES67] TX {} -> {}:{} (L24/{}/{} {} ms, {})",
@@ -443,6 +446,7 @@ pub fn batch_status() -> Value {
                 "ptime_ms": ptime_text(specification.frames, specification.sample_rate).parse::<f64>().unwrap_or(1.0),
                 "running": transmitter.running.load(Ordering::Acquire),
                 "idle": transmitter.is_idle(),
+                "blocked": transmitter.is_blocked(),
                 "packets": transmitter.packets.load(Ordering::Relaxed),
                 "quality": Quality::from_number(transmitter.quality.load(Ordering::Relaxed)).name(),
                 "error": transmitter.error.lock().unwrap().clone(),

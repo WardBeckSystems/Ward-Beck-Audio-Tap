@@ -375,6 +375,8 @@ pub fn start() {
         let mut previous_universes: Vec<u16> = Vec::new();
         let mut chosen_interface = wbs_sys::ChosenInterface::default();
         let (mut rate_at, mut rate_from) = (Instant::now(), 0u64);
+        // the universes this source sends, so that the meters' output keeps off them (Ward-Beck-Audio-Tap#85)
+        let mut claim = wbs_sacn::Claim::new(wbs_log::log_path().parent().unwrap_or(std::path::Path::new("")), "lighting");
         while !wbs_common::is_shutting_down() {
             let time = now_seconds();
             let (output, frames) = {
@@ -397,6 +399,9 @@ pub fn start() {
                     previous_universes.clear();
                     wbs_log::info("lighting", "SACN off: the streams are terminated");
                 }
+            }
+            if off || output.art_net {
+                claim.release();
             }
             if off || !output.art_net {
                 sent_before += art_net_sender.take().map_or(0, |number| number.sent);
@@ -494,6 +499,8 @@ pub fn start() {
                 for universe in previous_universes.iter().filter(|universe_value| !universes.contains(universe_value)) {
                     let _ = sender_now.terminate(*universe);
                 }
+                // claimed before the first packet
+                claim.hold(&universes, now);
                 previous_universes = universes;
                 for (universe, frame) in &frames {
                     if let Err(error) = sender_now.offer(*universe, frame, now) {
@@ -516,6 +523,7 @@ pub fn start() {
             *last_error() = error_text;
             std::thread::sleep(wbs_sacn::MINIMUM_INTERVAL);
         }
+        claim.release();
         if let Some(mut transmitter) = sender {
             transmitter.terminate_all();
             wbs_log::info("lighting", "the Tap stops: the streams are terminated");

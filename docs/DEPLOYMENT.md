@@ -9,8 +9,8 @@ it runs decides what it can do. Start here, then read the document for your plat
 | Linux, Docker | **Ready** | `docker compose up -d` (image `ghcr.io/wardbecksystems/ward-beck-audio-tap`) | [deploy/linux-docker.md](deploy/linux-docker.md) |
 | Linux, native | Works today, packaging planned | `install.sh` + systemd user service; `.deb`/`.rpm`/static binaries proposed | [deploy/linux-native.md](deploy/linux-native.md) |
 | Windows, WSL2 / Docker | Possible, untested on hardware | Linux build in WSL2 with mirrored networking, audio through WSLg | [deploy/windows-deploy.md](deploy/windows-deploy.md) |
-| Windows, native | Preview (no system-audio capture yet) | DOS release: one `.bat`, no installation ([dos/README.md](../dos/README.md)) | [deploy/windows-native.md](deploy/windows-native.md) |
-| macOS, native | Preview (no system-audio capture yet) | `install.sh` + a LaunchAgent ([macos/README.md](../macos/README.md)) | [macos/README.md](../macos/README.md) |
+| Windows, native | Preview (system audio written, not yet tested) | DOS release: one `.bat`, no installation ([dos/README.md](../dos/README.md)) | [deploy/windows-native.md](deploy/windows-native.md) |
+| macOS, native | Preview (system audio written, not yet tested) | `install.sh` + a LaunchAgent ([macos/README.md](../macos/README.md)) | [macos/README.md](../macos/README.md) |
 
 ## Linux
 
@@ -35,16 +35,15 @@ it runs decides what it can do. Start here, then read the document for your plat
   VB-CABLE the Windows default playback and recording device brings desktop audio back in as the
   WSLg microphone. Docker Desktop's host networking does not pass multicast, so AoIP discovery is lost
   there. Windows containers have no audio and are not an option.
-- **Native port.** All dependencies already compile for Windows; the crate has 38 errors in five files
-  (`mxl.rs`, `tap.rs`, `aoip/py.rs`, `testpoint.rs`, `aoip.rs`). About two thirds of the code (HTTP API,
-  AoIP parsers, MXL rings, meters, generators) is unchanged. A `platform` module gives an
-  `AudioBackend` (Linux: today's `pactl`/`parec`; Windows: WASAPI). Virtual buses need a driver
-  (VB-CABLE / VAC, or our own signed SYSVAD-based driver); taps and meters do not.
-- **Plan:** compile + CI (2–3 d) → MVP meters from WASAPI loopback, tone to the default device
-  (7–10 d) → per-app taps, MXL, mDNS, AoIP (2–3 wk) → tray app, signed MSI, winget (1 wk).
-  Buses through VB-CABLE add 1–2 weeks; our own driver is 6–12 weeks and needs an EV certificate.
-- **Packaging:** a per-user tray app, not a Windows service (session 0 has no user audio). Sign with
-  Azure Artifact Signing; EV certificates no longer bypass SmartScreen.
+- **Native: the DOS release (preview).** The Tap is built and tested for Windows x64 by
+  `.github/workflows/release.yml` (the test results there do not stop a build yet). One `.bat`, no
+  installation ([dos/README.md](../dos/README.md)). Metering the computer's own sound (WASAPI
+  loopback, no driver) is written but not yet tested on a computer with sound. Virtual buses are not
+  built: they need a driver (VB-CABLE / VAC, or our own signed SYSVAD-based driver).
+- **Research and port plan** (written before the port):
+  [deploy/windows-native.md](deploy/windows-native.md).
+- **Packaging:** not a Windows service (session 0 has no user audio). The download is not yet
+  code-signed; EV certificates no longer bypass SmartScreen.
 
 ## Browser access (both OSes)
 
@@ -88,7 +87,7 @@ Three settings decide what a Tap does beyond the audio of its own computer. Each
   (`refused` in `/api/meter-sacn` and `/api/lighting` otherwise). It sends UDP 5568 **out** to 239.255.hi.lo (one
   group a universe, TTL 1) or one unicast address; it listens on nothing, so no firewall port is opened for it.
   Its settings: `meter-sacn.json` (on / off, universe, address, mode, scale, law, colours, unlit, level, priority,
-  destination, the meters, the CID) and `lighting.json` (floors, faders, scenes, cue, fade, master), beside the log.
+  destination, interface, the meters, every flow, the universe limit, the CID), `meter-sacn-places.json` (the address of each meter bar) and `lighting.json` (floors, faders, scenes, cue, fade, master), beside the log.
 
 ### `tap.json`
 
@@ -124,7 +123,7 @@ The site self-update (Tap #16) keeps the user's choice in `"site_update": {"neve
 | `--profile listen\|local\|full\|lab` | The install profile (see above). |
 | `--site <dir>` / `--site off` | The XTM that the port serves, or none. |
 | `--no-browser` (`--headless`, `--daemon`) | Opens no browser at the start. The installers' services use it. |
-| `--keep` | Runs the Tap as a child and starts it again 3 s after every exit, at most 5 starts in 60 s, but not after an ABANDON (exit 75). The Windows task uses it; on Linux systemd has the same rule. |
+| `--keep` | Runs the Tap as a child and starts it again 3 s after every exit, at most 5 starts in 60 s, but not after an ABANDON (exit 75). For a Windows task or another starter; the DOS release does not use it, and on Linux systemd has the same rule. |
 | `--local` (`--local-only`, `--telemetry`) | Opens `http://127.0.0.1:<port>` instead of `WBS_LAUNCH_URL`. Not the `local` profile. |
 | `--check` (`--test`, `--self-test`) | Checks the build and the audio system, then stops. |
 | `--abandon` (`--teardown`, `--stop`) | Removes every Ward-Beck sink and route, gives the sound back to the speakers, then stops. |
@@ -239,6 +238,7 @@ receiver from it.
 | `WBS_IS07_PORT` | `9013` | The IS-07 node. |
 | `WBS_IS07_MQTT` | heard on Bonjour | The MQTT broker for IS-07 (`host:port`). |
 | `WBS_IS07_LIVE` | none | `1` lets the IS-07 node announce whatever the profile or a dry run says. |
+| `WBS_IS07_PUBLISH` | `all` | `asked`: the IS-07 node lists only the groups and paths switched on (`POST /api/is07 {"publish": [...], "unpublish": [...]}`, saved in `is07-published.json` beside `tap.json`); before the first change `TALLY`, `SIG`, `NDI` and `VISION MIXER`. |
 | `WBS_IS12_PORT` | `9014` | The IS-12 node. |
 | `WBS_IS12_FILE` | `is12.json` beside the log | IS-12 settings. |
 | `WBS_IS12_LIVE` | none | `1` lets the IS-12 node announce whatever the profile or a dry run says. |
@@ -350,3 +350,4 @@ receiver from it.
 | `WBS_NDI_SOURCE` | not set | Tests only: the full name of the NDI (Network Device Interface) source that the same test takes. |
 | `WBS_TEST_EXCHANGE` | set by test-exchange/run.sh | Tests only: the address of the test telephone exchange (utils/telephone). |
 | `WBS_TEST_EXCHANGE_CONTAINER` | set by test-exchange/run.sh | Tests only: the container of the test telephone exchange, which one test restarts. |
+| `WBS_TEST_FLOW_WRITER` | set by the test | Tests only: the shared memory folder of the writer process that host/tests/flow_liveness.rs starts and kills. |
