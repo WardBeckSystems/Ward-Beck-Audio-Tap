@@ -17,6 +17,8 @@ pub(crate) struct Published {
     channels: usize,
     rate: u32,
     writer: wbs_mxl::ClockedWriter,
+    /// The last packet was dropped. Why: a run of dropped packets is one gap.
+    dropping: bool,
 }
 
 impl Published {
@@ -35,12 +37,19 @@ impl Published {
             let flow = Arc::new(wbs_mxl::MxlFlow::new(&mxl_engine.shm_base_dir(), &mxl_engine.domain_id(), id, label, rate, channel_count, rate as usize * 2, 256, "receiver"));
             flow.ensure_open();
             wbs_mxl::register_flow(flow.clone());
-            *slot_out = Some(Published { flow, channels: channel_count, rate, writer: Default::default() });
+            *slot_out = Some(Published { flow, channels: channel_count, rate, writer: Default::default(), dropping: false });
         }
         let Some(published) = slot_out.as_mut() else { return };
         let channels: Vec<Vec<f64>> = planar.iter().map(|channel| channel.iter().map(|sample| *sample as f64).collect()).collect();
         let (slips, written_nanoseconds) = (published.writer.slips, published.flow.header().tai_timestamp_ns);
+        let drops = published.writer.drops;
         published.writer.write(&published.flow, &channels);
+        // packets that are too far ahead are dropped: that audio is lost, one gap for each run of them
+        let dropped = published.writer.drops > drops;
+        if dropped && !published.dropping {
+            published.flow.count_underrun();
+        }
+        published.dropping = dropped;
         // the writer's jump back to "now" counts on the flow, where the slips of each flow are read (XTM.WBSps.ca#280);
         // as for each writer, a start after a stop is no slip
         if published.writer.slips > slips && wbs_common::current_tai_ns().saturating_sub(written_nanoseconds) as f64 <= wbs_mxl::DROPOUT_MAXIMUM_SECONDS * 1e9 {
@@ -81,5 +90,19 @@ mod tests {
         assert_eq!(write(0), 0);
         assert_eq!(write(200), 1, "a gap of 200 milliseconds: the writer jumps to now");
         assert_eq!(write(1_200), 1, "the sender had stopped: no slip, as for each writer");
+    }
+
+    #[test]
+    fn a_run_of_dropped_packets_is_one_slip_of_its_flow() {
+        let mut published = None;
+        // 200 packets of 1 millisecond at once: those more than 40 milliseconds ahead of the clock are dropped
+        for _ in 0..200 {
+            Published::write(&mut published, "wbs-test-receiver-drops", "TEST", 48_000, &[vec![0.0; 48]]);
+        }
+        let published = published.as_ref().unwrap();
+        assert!(published.writer.drops > 100);
+        let underruns = u64::from(published.flow.header().underrun_count);
+        // a loaded computer may let the clock catch up within the run, which starts a new one
+        assert!((1..=3).contains(&underruns), "{underruns} slips for {} drops", published.writer.drops);
     }
 }
