@@ -64,6 +64,13 @@ fn plug_all() {
     include!(concat!(env!("OUT_DIR"), "/plug_all.rs"));
 }
 
+/// Asks each plugin that has a `subcommand` whether these arguments are its own program (build.rs writes the list).
+///
+/// Why: a plugin can run heavy work in a process apart from the Tap, from the Tap's own executable.
+fn subcommand(arguments: &[String]) -> Option<i32> {
+    include!(concat!(env!("OUT_DIR"), "/subcommands.rs"))
+}
+
 /// Runs the self-test of the shell and then the `check` of each plugin. It exits 0 when all pass, else 1.
 ///
 /// Why: `--check` (the installers and CI) must know that the build is complete before the Tap runs.
@@ -208,6 +215,10 @@ fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let has = |names: &[&str]| arguments.iter().any(|argument| names.contains(&argument.as_str()));
 
+    // A plugin's own program (a picture converter) is not a Tap either: its plugin runs it and gives the exit code.
+    if let Some(code) = subcommand(&arguments) {
+        exit(code);
+    }
     // The text screen is not a Tap either: it reads a running one (user, 2026-12-22: the TUI on Windows, Linux and macOS).
     if has(&["--tui", "tui"]) {
         exit(text_screen::run(&arguments));

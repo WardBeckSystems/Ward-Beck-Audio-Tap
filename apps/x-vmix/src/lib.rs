@@ -5,11 +5,13 @@
 //! (github.com/firesh0ot/FlowXer) over its HTTP (HyperText Transfer Protocol) API (Application Programming Interface) only. The face is control only: no picture.
 //!
 //! Modules (each control an IS-12 parameter, plugin.rs; each source's `PGM` / `PVW` an IS-07 tally):
-//!   X730 `PGM / PST BUSES`         two rows of source keys, SHIFT for 13-24 and the media 25-28
+//!   X730 `PGM / PST BUSES`         two rows of source keys, SHIFT pages over the 64 inputs and M/E 2-4
 //!   X731 M/E TRANSITION      CUT, AUTO, T-bar, RATE, MIX / WIPE / STING, PATTERN ring, REV, FLIP, NEXT BKGD / KEY 1-4
 //!   X732 KEYERS              KEY 1-4 ON / TIE, MODE, FILL ring, CLIP, GAIN
 //!   X733 DSK                 DSK (Downstream Keyer) 1-2 CUT / AUTO / TIE, RATE, FILL
-//!   X734 `AUX BUSES`             6 auxiliary rows, a source ring each, each a plain IS-05 route
+//!   X734 `AUX BUSES`             64 auxiliary buses shown six at a time, a source ring each, each a plain IS-05 route
+//!   X744 VIDEO FOLLOW        the crosspoint table of audio-follows-video (video_follow.rs)
+//!   X759 DVE                 the box of each keyer (Digital Video Effects): on, position, size, fly, presets
 //!   X735 ME PRESETS / MACROS 8 presets (STORE / recall = FlowXer snapshots 1-8), MACRO `REC` / PLAY, SCENE ring (21-28)
 //!   X736 STILLS / CLIPS      STILL 1-2 / CLIP 1-2 ring, PLAY / STOP / LOOP / CUE
 //!   X737 AUDIO FOLLOW        8 GPI (General Purpose Interface) lamps, one per announcer turret, SOURCE / THRESHOLD /
@@ -19,6 +21,10 @@
 //!
 //!   X743 CHROMA KEYER        KEY 1-4, hue, range, softness, spill, garbage matte, PICK, on the outside keyer, a
 //!                            CasparCG server (chroma.rs, chroma_thread.rs; XTM.WBSps.ca#271)
+//!
+//! MIX EFFECTS (XTM.WBSps.ca#270): four, FlowXer's panels me-1 … me-4. The panel is delegated to one
+//! ({"delegate": n}); any body may name {"me": n} and work there without moving the panel. Sources 65-67 are the
+//! programmes of M/E 2-4 (re-entry); an M/E takes only a higher one.
 //!
 //! API:
 //! ```text
@@ -58,7 +64,7 @@ mod store;
 pub mod video_follow;
 pub mod video_follow_thread;
 
-pub use engine::{SOURCES, LIVE, MEDIA, KEYERS, DSKS, AUXES, PRESETS, MACROS, SCENES, PATTERNS, KEY_MODES};
+pub use engine::{SOURCES, INPUTS, LIVE, MEDIA, MIX_EFFECTS, KEYERS, DSKS, AUXES, PRESETS, MACROS, SCENES, PATTERNS, KEY_MODES, BOX_PRESETS};
 pub use plugin::plug;
 
 use engine::Vmix;
@@ -117,10 +123,14 @@ fn reply(state: &State) -> Value {
     let mixer = &state.mixer;
     let (on_program, on_preview) = (mixer.program(), mixer.preview());
     let progress = if mixer.trans.from_top { mixer.trans.lever } else { 1.0 - mixer.trans.lever };
-    let key = |keyer: &engine::Keyer, number: usize| json!({"n": number, "on": keyer.on, "tie": keyer.tie, "mode": KEY_MODES[keyer.mode], "fill": keyer.fill, "clip": keyer.clip, "gain": keyer.gain, "rate": keyer.rate});
+    let key = |keyer: &engine::Keyer, number: usize| json!({"n": number, "on": keyer.on, "tie": keyer.tie, "mode": KEY_MODES[keyer.mode], "fill": keyer.fill, "clip": keyer.clip, "gain": keyer.gain, "rate": keyer.rate,
+        "box": {"on": keyer.box_on, "x": keyer.box_horizontal, "y": keyer.box_vertical, "size": keyer.box_size}, "fly": keyer.fly});
+    let on_air_effects = shown_mix_effects(mixer);
     json!({
         "online": state.online, "error": state.error, "enabled": state.link.enabled, "base": state.link.base, "token_set": !state.link.token.is_empty(),
         "panel": mixer.panel, "fps": mixer.fps,
+        "me": mixer.mix_effect + 1, "inputs": INPUTS, "box_presets": BOX_PRESETS,
+        "mix_effects": (0..MIX_EFFECTS).map(|index| { let bank = mixer.bank(index); json!({"n": index + 1, "pgm": bank.program_source, "pvw": bank.preview_source, "on_air": on_air_effects[index]}) }).collect::<Vec<_>>(),
         "sources": mixer.sources.iter().enumerate().map(|(index, source)| json!({"n": index + 1, "id": source.id, "name": source.name, "sender": source.sender,
             "program": on_program.contains(&(index + 1)), "preview": on_preview.contains(&(index + 1))})).collect::<Vec<_>>(),
         "pgm": mixer.program_source, "pvw": mixer.preview_source,
@@ -144,6 +154,12 @@ fn reply(state: &State) -> Value {
     })
 }
 
+/// Gives which M/Es are in the programme: M/E 1, and each one a shown M/E takes again. Why: the M/E keys' red lamps.
+fn shown_mix_effects(mixer: &Vmix) -> [bool; MIX_EFFECTS] {
+    let on_program = mixer.program();
+    std::array::from_fn(|index| index == 0 || on_program.contains(&(INPUTS + index)))
+}
+
 /// The CHROMA KEYER for GET: its settings and what the outside keyer last said.
 fn chroma_reply(state: &State) -> Value {
     let chroma = &state.mixer.chroma;
@@ -161,10 +177,12 @@ fn chroma_reply(state: &State) -> Value {
 pub fn tally_status() -> Value {
     let state = lock();
     let mixer = &state.mixer;
+    // the buses of M/E 1, the programme, whichever M/E the panel is on
+    let programme = mixer.bank(0);
     let one = |number: usize| if number == 0 { Value::Null } else { json!({"n": number, "id": mixer.sources[number - 1].id, "name": mixer.sources[number - 1].name}) };
     json!({
-        "online": state.online, "pgm": one(mixer.program_source), "pvw": one(mixer.preview_source), "program": mixer.program(), "preview": mixer.preview(),
-        "in_transition": mixer.trans.lever > 0.0 && mixer.trans.lever < 1.0,
+        "online": state.online, "pgm": one(programme.program_source), "pvw": one(programme.preview_source), "program": mixer.program(), "preview": mixer.preview(),
+        "in_transition": programme.trans.lever > 0.0 && programme.trans.lever < 1.0,
     })
 }
 
@@ -179,8 +197,9 @@ fn publish(mixer: &Vmix) {
         wbs_tally::set(&format!("vmix/src/{number}/preview"), &format!("VISION MIXER · {} · PVW", source.name), "VISION MIXER", json!(on_preview.contains(&number)), "tap");
         wbs_tally::set(&format!("vmix/src/{number}/name"), &format!("VISION MIXER · SOURCE {number} · NAME"), "VISION MIXER", json!(source.name), "tap");
     }
-    wbs_tally::set("vmix/pgm", "VISION MIXER · PGM", "VISION MIXER", json!(mixer.program_source), "tap");
-    wbs_tally::set("vmix/pvw", "VISION MIXER · PVW", "VISION MIXER", json!(mixer.preview_source), "tap");
+    let programme = mixer.bank(0);
+    wbs_tally::set("vmix/pgm", "VISION MIXER · PGM", "VISION MIXER", json!(programme.program_source), "tap");
+    wbs_tally::set("vmix/pvw", "VISION MIXER · PVW", "VISION MIXER", json!(programme.preview_source), "tap");
 }
 
 /// Sends requests to FlowXer (or an IS-05 receiver) and keeps the outcome. Called without the lock.
@@ -255,14 +274,21 @@ fn post_from(keys: &Map<String, Value>, from_macro: bool) -> Result<Value, Strin
             state.recorded_at = Some(now);
             let recording = state.mixer.recording;
             if state.mixer.macros[recording - 1].steps.len() < engine::MACRO_STEPS {
-                state.mixer.macros[recording - 1].steps.push((waited, Value::Object(keys.clone())));
+                // the step keeps its M/E, wherever the panel is when it plays
+                let mut step = keys.clone();
+                if !step.contains_key("delegate") {
+                    let number = state.mixer.mix_effect + 1;
+                    step.entry("me").or_insert_with(|| json!(number));
+                }
+                state.mixer.macros[recording - 1].steps.push((waited, Value::Object(step)));
             }
         }
         // the VIDEO FOLLOW's fade: an AUTO sets it, any other change of the picture ends it
         if keys.get("auto").is_some_and(|value| value.as_bool() == Some(true)) {
+            let bank = state.mixer.bank(keys.get("me").and_then(Value::as_u64).map_or(state.mixer.mix_effect, |number| (number as usize).wrapping_sub(1).min(MIX_EFFECTS - 1)));
             let frames = match keys.get("dsk").and_then(Value::as_u64) {
-                Some(number) => state.mixer.dsks.get((number as usize).wrapping_sub(1)).map_or(0, |keyer| keyer.rate),
-                None => state.mixer.trans.rate,
+                Some(number) => bank.dsks.get((number as usize).wrapping_sub(1)).map_or(0, |keyer| keyer.rate),
+                None => bank.trans.rate,
             };
             let seconds = f64::from(frames) / f64::from(state.mixer.fps.max(1));
             state.auto_fade = Some(AutoFade { until: Instant::now() + Duration::from_secs_f64(seconds), seconds, shares: state.mixer.shares() });
@@ -440,11 +466,12 @@ pub fn devices() -> Vec<wbs_plugin::Device> {
 mod tests {
     use serde_json::json;
 
-    /// GET has 28 sources, programme 1 and preview 2 by default, and the tally reply names them.
+    /// GET has 64 inputs and three re-entry sources, programme 1 and preview 2 by default, and the tally reply names them.
     #[test]
     fn status_and_tally() {
         let reply = super::status();
-        assert_eq!(reply["sources"].as_array().unwrap().len(), 28);
+        assert_eq!(reply["sources"].as_array().unwrap().len(), 67);
+        assert_eq!((reply["mix_effects"].as_array().unwrap().len(), reply["auxes"].as_array().unwrap().len()), (4, 64));
         assert_eq!(reply["patterns"].as_array().unwrap().len(), 23);
         let tally = super::tally_status();
         assert!(tally["pgm"]["n"].is_u64() && tally["program"].is_array());

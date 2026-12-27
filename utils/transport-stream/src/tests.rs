@@ -112,7 +112,7 @@ fn gives_whole_units_with_their_times_from_pieces_of_any_size() {
     let mut units: Vec<AccessUnit> = stream.chunks(101).flat_map(|piece| demultiplexer.push(piece)).collect();
     units.extend(demultiplexer.finish());
     assert_eq!(units.len(), 2);
-    assert_eq!(units[0], AccessUnit { packet_identifier: 0x101, presentation_timestamp: Some(0x1_2345_6789), data: audio });
+    assert_eq!(units[0], AccessUnit { packet_identifier: 0x101, presentation_timestamp: Some(0x1_2345_6789), decoding_timestamp: None, data: audio });
     assert_eq!((units[1].packet_identifier, &units[1].data[..]), (0x102, &b"pulse code"[..]));
     assert_eq!(demultiplexer.counters().damaged_units, 0);
 }

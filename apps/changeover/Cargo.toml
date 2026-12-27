@@ -1,7 +1,7 @@
 # Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 [package]
 name = "wbs-changeover"
-description = "M445 A/V automatic changeover: primary and secondary audio flows probed all the time (lost stream, silence, frozen samples, low level, clipping, phase), a click-free cut, fade or cross-fade between them, video and ancillary data following through the video router; runs with no page open"
+description = "M445 A/V automatic changeover: primary and secondary audio flows probed all the time (lost stream, silence, frozen samples, low level, clipping, phase; black, frozen and lost video, lost ancillary data), a click-free cut, fade or cross-fade between them, video and ancillary data following through the video router; runs with no page open"
 version.workspace = true
 edition.workspace = true
 license-file.workspace = true

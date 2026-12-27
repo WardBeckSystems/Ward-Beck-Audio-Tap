@@ -80,11 +80,28 @@ impl Plugin for PtzPlugin {
         // an add, a scan or an NMOS (Networked Media Open Specifications) sender can bring a camera past the declared slots
         if path == "/api/ptz" {
             declare_cameras(engine());
+            if let Some(Ok(status)) = &reply {
+                share_models(engine(), &body, status);
+            }
         }
         reply.map(|reply| Ok(match reply {
             Ok(status) => json_reply(&status),
             Err(error) => json_error(400, &error),
         }))
+    }
+}
+
+/// Settles the model of each camera this POST added, moved or named with the CCU (Camera Control Unit), see model_share.rs.
+fn share_models(engine: &Engine, body: &serde_json::Map<String, serde_json::Value>, status: &serde_json::Value) {
+    let added = status["added"].as_u64().into_iter().chain(status["added"].as_array().into_iter().flatten().filter_map(|number| number.as_u64()));
+    let added_is_named = body.get("add").is_some_and(|add| add["model"].is_string());
+    for number in added {
+        crate::model_share::settle(engine, number as u32, added_is_named);
+    }
+    if let Some(number) = body.get("camera").and_then(|value| value.as_u64()) {
+        if body.contains_key("model") || body.contains_key("address") {
+            crate::model_share::settle(engine, number as u32, body.contains_key("model"));
+        }
     }
 }
 

@@ -94,6 +94,11 @@ fn of(slot: &str, module: &str, copy: usize, settings: &Value) -> Vec<Param> {
                 list.push(Param::action("inserts", path, title(label)).write("/api/inserts", format!(r#"{{{address}, "settings": {{"{key}": true}}}}"#)));
                 continue;
             }
+            // A reading is read only: it has no range of its own and no write.
+            Some(Known::Reading(label, unit)) => {
+                list.push(Param::number("inserts", path, title(label), -OPEN, OPEN, unit, 0.0).read("/api/inserts", format!("/by_module/{slot}/{word}/settings/{key}")));
+                continue;
+            }
             None => match value {
                 Value::Bool(_) => Param::boolean("inserts", path, title(&plain)),
                 Value::Number(_) => Param::number("inserts", path, title(&plain), -OPEN, OPEN, "", 0.0),

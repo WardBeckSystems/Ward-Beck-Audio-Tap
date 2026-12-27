@@ -95,12 +95,18 @@ pub mod mock {
 
     /// Starts the stand-in with `password`. Gives ws://… and the log.
     pub fn serve(password: &'static str) -> (String, Seen) {
+        serve_pausing(password, true)
+    }
+
+    /// As `serve`; with `pauses` false it answers PauseRecord and records on, as OBS does with its default quality.
+    pub fn serve_pausing(password: &'static str, pauses: bool) -> (String, Seen) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("ws://{}", listener.local_addr().unwrap());
         let seen: Seen = Arc::new(Mutex::new(Vec::new()));
         let log = seen.clone();
         std::thread::spawn(move || {
             let mut recording = false;
+            let mut paused = false;
             let mut scene = "LIVE".to_string();
             for stream in listener.incoming().flatten() {
                 let Ok(mut websocket) = tungstenite::accept(stream) else { continue };
@@ -117,10 +123,12 @@ pub mod mock {
                     let kind = message["d"]["requestType"].as_str().unwrap_or("").to_string();
                     log.lock().unwrap().push((kind.clone(), message["d"]["requestData"].clone()));
                     let (ok, data) = match kind.as_str() {
-                        "GetRecordStatus" => (true, json!({"outputActive": recording, "outputPaused": false, "outputTimecode": if recording { "00:01:02.300" } else { "00:00:00.000" }})),
+                        "GetRecordStatus" => (true, json!({"outputActive": recording, "outputPaused": paused, "outputTimecode": if recording { "00:01:02.300" } else { "00:00:00.000" }})),
                         "GetSceneList" => (true, json!({"currentProgramSceneName": scene, "scenes": [{"sceneName": "WIDE", "sceneIndex": 0}, {"sceneName": "LIVE", "sceneIndex": 1}, {"sceneName": "SLATE", "sceneIndex": 2}]})),
                         "StartRecord" => (!recording, { recording = true; Value::Null }),
                         "StopRecord" => (recording, { recording = false; json!({"outputPath": "/tmp/x.mkv"}) }),
+                        "PauseRecord" => (recording, { paused = pauses; Value::Null }),
+                        "ResumeRecord" => (recording, { paused = false; Value::Null }),
                         "GetStats" => (true, json!({"availableDiskSpace": 123456.0})),
                         "GetVideoSettings" => (true, json!({"fpsNumerator": 30000, "fpsDenominator": 1001})),
                         "GetProfileParameter" => (true, json!({"parameterValue": if message["d"]["requestData"]["parameterName"] == "Mode" { "Simple" } else { "mkv" }, "defaultParameterValue": "hybrid_mp4"})),

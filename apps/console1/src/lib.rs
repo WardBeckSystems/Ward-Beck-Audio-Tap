@@ -7,8 +7,8 @@
 //! stand-in for the Tap. The user picks the port of each unit (GET / POST /api/console1, or the parameters
 //! console1/strip/in … console1/fader/out); no port is opened by default.
 //!
-//! The MIDI layer (MIDI.WBSps.ca) with its input on "*", and LOGIC, listen to each port, the ports of these units
-//! too: pick a named input or none there.
+//! The MIDI layer (MIDI.WBSps.ca) leaves the ports picked here (GET /api/console1/claimed), so that one knob moves one
+//! target. A LOGIC program that listens to MIDI still hears them: that is what the program asks for.
 //!
 //! The controller numbers are interface facts from public sources, none published by Softube (no code is copied):
 //! - Console 1 (Mark I and II): Ardour's surface (libs/surfaces/console1), the Reason remote codec

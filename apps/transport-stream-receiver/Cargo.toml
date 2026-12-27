@@ -1,0 +1,27 @@
+# Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+[package]
+name = "wbs-transport-stream-receiver"
+description = "MOIP: MPEG transport stream input over UDP / RTP with ST 2022-1 FEC and ST 2022-7 two paths; every audio stream decoded to an MXL flow with its meters"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[lib]
+name = "wbs_transport_stream_receiver"
+
+[dependencies]
+serde_json.workspace = true
+socket2.workspace = true
+wbs-common.workspace = true
+wbs-gpu = { path = "../../utils/gpu" }
+wbs-log.workspace = true
+wbs-mxl.workspace = true
+wbs-net.workspace = true
+wbs-plugin.workspace = true
+wbs-sdp.workspace = true
+wbs-transport-stream = { path = "../../utils/transport-stream" }
+
+[build-dependencies]
+wbs-plugin-build.workspace = true

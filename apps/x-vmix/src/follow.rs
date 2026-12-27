@@ -330,7 +330,7 @@ impl AudioFollow {
             };
         }
         if let Some(value) = get("wide") {
-            self.wide = pick_in(value, "wide", crate::SOURCES)?;
+            self.wide = pick_in(value, "wide", crate::INPUTS)?;
         }
         if let Some(value) = get("wide_after_s") {
             self.wide_after_seconds = number_in(value, "wide_after_s", WIDE_AFTER_RANGE)?;
@@ -354,10 +354,10 @@ impl AudioFollow {
                 settings.hold_off_seconds = number_in(value, "hold_off_s", HOLD_OFF_RANGE)?;
             }
             if let Some(value) = get("camera_a") {
-                settings.first_set_camera = pick_in(value, "camera_a", crate::SOURCES)?;
+                settings.first_set_camera = pick_in(value, "camera_a", crate::INPUTS)?;
             }
             if let Some(value) = get("camera_b") {
-                settings.second_set_camera = pick_in(value, "camera_b", crate::SOURCES)?;
+                settings.second_set_camera = pick_in(value, "camera_b", crate::INPUTS)?;
             }
             if let Some(value) = get("preset") {
                 settings.ptz_preset = pick_in(value, "preset", PTZ_PRESETS)?;

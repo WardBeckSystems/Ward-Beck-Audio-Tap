@@ -60,7 +60,9 @@ jobs:
           gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p ward-beck-audio-tap-linux-site.tar.gz
           mkdir pkg && tar -C pkg -xzf ward-beck-audio-tap-linux-site.tar.gz
           P=pkg/ward-beck-audio-tap-linux
-          cp linux/*.sh linux/*.tsv linux/*.service "$P/"
+          # the tables are in the submodule core/
+          git submodule update --init --depth 1 core
+          cp linux/*.sh core/linux/*.tsv linux/*.service "$P/"
           test -f "$P/site/index.html"
           # the plain package: the same without site/
           mkdir -p plain && cp -a "$P" plain/ && rm -rf plain/ward-beck-audio-tap-linux/site

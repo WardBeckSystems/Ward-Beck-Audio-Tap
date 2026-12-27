@@ -32,6 +32,7 @@ impl Plugin for ChangeoverPlugin {
     }
     fn start(&self) {
         crate::worker::start();
+        crate::picture::start();
         crate::follow::start();
     }
     fn get(&self, path: &str, _query: &str) -> Option<RouteResult> {
