@@ -13,7 +13,9 @@
  *   3. an allowed page (http://127.0.0.1:<port>) reads /api/status and gets a POST answer;
  *   4. the remote procedure port (RPC (Remote Procedure Call), Tap #53): an unknown origin or a rebound host from a page 403 with no CORS headers,
  *      a program with no Origin answered on this machine's names and refused under a foreign one (Tap #72), a Ward-Beck page answered with its own origin;
- *   5. the Tap is still running (abandon was refused) and its log names the refusal.
+ *   5. a listed page cannot run a destructive request, read its token or confirm it (host/src/confirm.rs): only the
+ *      Tap's own page does;
+ *   6. the Tap is still running (abandon was refused) and its log names the refusal.
  *
  * Reads:   the Tap binary (argument 1, default target/release/ward-beck-audio-tap)
  * Writes:  a temporary folder (shared memory, log, Chrome profile), removed at the end
@@ -185,7 +187,42 @@ check(reply.status === 403 && !cors(reply).length, 'RPC: an allowed origin under
 reply = await raw(rpcPort, 'POST', '/', { Origin: good }, alive);
 check(answered(reply) && reply.headers['access-control-allow-origin'] === good, 'RPC: xtm.wbsps.ca is answered, its origin echoed', `${reply.status} ${JSON.stringify(reply.headers)}`);
 
-// ── 5. the Tap survived, and said why ────────────────────────────────────────────────────────────────────────────
+// ── 5. confirm on the Tap: a listed page asks, only the Tap's own page confirms ──────────────────────────────────
+const own = `http://127.0.0.1:${tapPort}`;
+const json = (text) => { try { return JSON.parse(text); } catch { return {}; } };
+const testMode = async () => json((await raw(tapPort, 'GET', '/api/profile')).body).test_mode;
+const before = await testMode();
+reply = await raw(tapPort, 'POST', '/api/profile', { Origin: good, 'Content-Type': 'application/json' }, JSON.stringify({ test_mode: !before }));
+const held = json(reply.body).confirm;
+check(reply.status === 428 && !!held?.identifier && await testMode() === before, 'listed page: POST /api/profile is held (428), nothing changed', `${reply.status} ${reply.body}`);
+reply = await raw(tapPort, 'POST', '/api/abandon', { Origin: good }, '{}');
+check(reply.status === 428, 'listed page: POST /api/abandon is held (428)', `${reply.status} ${reply.body}`);
+reply = await raw(tapPort, 'GET', '/api/confirm', { Origin: good });
+check(reply.status === 403 && !/token/.test(reply.body), 'listed page cannot read the waiting list', `${reply.status} ${reply.body}`);
+reply = await raw(tapPort, 'GET', '/api/confirm', { Origin: own });
+const entry = json(reply.body).waiting?.find((waiting) => waiting.identifier === held?.identifier);
+check(entry?.origin === good && !!entry?.token, "the Tap's own page reads the waiting list", `${reply.status} ${reply.body}`);
+const decision = JSON.stringify({ identifier: entry?.identifier, token: entry?.token, approve: true });
+reply = await raw(tapPort, 'POST', '/api/confirm', { Origin: good }, decision);
+check(reply.status === 403, 'listed page cannot confirm for itself, even with the token', `${reply.status} ${reply.body}`);
+reply = await raw(tapPort, 'POST', '/api/confirm', {}, decision);
+check(reply.status === 403, 'a decision with no Origin is refused', `${reply.status} ${reply.body}`);
+reply = await raw(tapPort, 'POST', '/api/confirm', { Origin: own }, JSON.stringify({ identifier: entry?.identifier, token: 'guess', approve: true }));
+check(reply.status === 403 && await testMode() === before, 'a wrong token is refused', `${reply.status} ${reply.body}`);
+reply = await raw(tapPort, 'GET', '/tap/confirm');
+check(reply.status === 200 && reply.headers['x-frame-options'] === 'DENY' && /frame-ancestors 'none'/.test(reply.headers['content-security-policy'] || ''),
+  '/tap/confirm cannot be put in a frame', `${reply.status} ${JSON.stringify(reply.headers)}`);
+reply = await raw(tapPort, 'POST', '/api/confirm', { Origin: own }, decision);
+check(reply.status === 200 && json(reply.body).status === 200 && await testMode() === !before, "confirmed on the Tap's own page: the change is made", `${reply.status} ${reply.body}`);
+reply = await raw(tapPort, 'GET', `/api/confirm/${held?.identifier}`, { Origin: good });
+check(json(reply.body).state === 'done' && json(reply.body).status === 200, 'the asking page reads the outcome', `${reply.status} ${reply.body}`);
+reply = await raw(tapPort, 'POST', '/api/profile', { Origin: own, 'Content-Type': 'application/json' }, JSON.stringify({ test_mode: before }));
+// a Tap split into processes tells the other processes after its answer: read until they have it
+let seen = await testMode();
+for (let attempt = 0; attempt < 50 && seen !== before; attempt += 1) { await sleep(100); seen = await testMode(); }
+check(reply.status === 200 && seen === before, "the Tap's own page is not held", `${reply.status} ${reply.body}`);
+
+// ── 6. the Tap survived, and said why ────────────────────────────────────────────────────────────────────────────
 await sleep(500);
 reply = await raw(tapPort, 'GET', '/api/status');
 check(reply.status === 200, 'Tap still running: every abandon was refused', String(reply.status));

@@ -4396,6 +4396,7 @@ version = "26.12.22"
 dependencies = [
  "crossterm",
  "flate2",
+ "getrandom 0.2.17",
  "libc",
  "serde_json",
  "signal-hook",

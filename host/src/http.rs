@@ -17,8 +17,9 @@
 //!   does not drop the socket.
 
 use std::net::{TcpListener, TcpStream};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use crate::confirm;
 use crate::server::{self, Connection, Next, Request, StreamSlot};
 use crate::site::{site_folder, site_file};
 use crate::sockets::{egress_socket, ingest_socket};
@@ -247,7 +248,7 @@ pub(crate) fn refuse_peer(connection: &mut Connection, request: &Request, path: 
 /// Serves one request on the Tap port (or a panel's /api/…): the guard, the demand, then the GET or POST route.
 ///
 /// Why: this is the serve function of the Tap port. panels.rs also calls it for the API.
-pub(crate) fn handle(connection: &mut Connection, request: Request, _panel: Option<&'static str>) -> Next {
+pub(crate) fn handle(connection: &mut Connection, request: Request, panel: Option<&'static str>) -> Next {
     let mut request = request;
     let (path, query) = split_target(&request.url);
     // One process per rack (crate::racks): a rack answers only the supervisor (the shared secret), and takes the
@@ -305,6 +306,10 @@ pub(crate) fn handle(connection: &mut Connection, request: Request, _panel: Opti
         }
         let body = String::from_utf8_lossy(&request.body).into_owned();
         return send(connection, &request, wbs_plugin::json_reply(&crate::instance::merge(&body)));
+    }
+    // Confirm on the Tap (crate::confirm): the page, the list and the decision. No want: it must not wake the audio.
+    if !rack && (path == "/tap/confirm" || path == "/api/confirm" || path.starts_with("/api/confirm/")) && method != "OPTIONS" {
+        return confirm_route(connection, request, &path, panel.is_some());
     }
     // A page needs the Tap (wbs_common::demand). The work that it asks for runs, and runs approximately 20 seconds after.
     // A page or a site file is not a want. The API calls and the streams of the page are wants.
@@ -370,76 +375,21 @@ pub(crate) fn handle(connection: &mut Connection, request: Request, _panel: Opti
                 wbs_log::warn("http", &format!("POST {path} from {ip} refused: only from this machine"));
                 return send(connection, &request, wbs_plugin::reply::json_error(403, "only this machine can do this"));
             }
-            // A rolling upgrade: the supervisor of a split Tap replaces its processes one at a time (racks/roll.rs).
-            if path == "/api/processes/upgrade" {
-                if !crate::racks::is_supervisor() {
-                    return send(connection, &request, wbs_plugin::reply::json_error(409, "the Tap runs as one process: restart it"));
+            // A destructive request of a hosted page waits for a person (crate::confirm). The supervisor holds it.
+            if let Some(origin) = sent_origin.as_deref().filter(|origin| !rack && !confirm::page_of_this_computer(origin)) {
+                if let Some(what) = confirm::description_of(&path, &request.body) {
+                    let reply = hold_for_confirmation(&request, &path, &query, origin, what);
+                    return send(connection, &request, reply);
                 }
-                let started = crate::racks::roll::request("POST /api/processes/upgrade");
-                return send(connection, &request, wbs_plugin::json_reply(&serde_json::json!({"started": started, "roll": crate::racks::roll::json()})));
             }
-            if path == "/api/modules" {
-                let reply = match read_body(&request) {
-                    Ok(body) => crate::modules_api::post(&body),
-                    Err(body_error) => wbs_plugin::reply::json_error(400, &body_error),
-                };
-                return send(connection, &request, reply);
-            }
-            if path == "/api/abandon" {
-                // Who asked: an ABANDON stops the Tap for good, so the journal must name the page that sent it (Tap #40).
-                let header_text = |name: &str| request.header(name).unwrap_or("-").to_string();
-                wbs_log::warn(
-                    "stop",
-                    &format!(
-                        "POST /api/abandon from {ip} (User-Agent {}, Origin {}, Referer {}): stopping, exit {EXIT_ABANDON}",
-                        header_text("user-agent"),
-                        header_text("origin"),
-                        header_text("referer")
-                    ),
-                );
+            let result = run_post(&mut request, &path, &query);
+            // Only a POST /api/abandon that answered 200 stops the Tap, after the answer is on its way.
+            if path == "/api/abandon" && matches!(result, Ok(Reply::Empty(200))) {
                 send(connection, &request, Reply::Empty(200));
-                shutdown_flag().store(true, std::sync::atomic::Ordering::SeqCst);
-                wbs_common::spawn_named("shutdown", shutdown_sequence);
+                stop_tap();
                 return Next::Close;
             }
-            // The supervisor keeps the wants of its flows; each other POST goes to the rack that owns it (crate::racks).
-            if crate::racks::is_supervisor() && path != "/api/stream/want" {
-                if let Some(body_error) = &request.body_error {
-                    wbs_log::error("http", &format!("POST {path} from {ip} failed: {body_error}"));
-                    return send(connection, &request, Reply::Empty(400));
-                }
-                let body = std::mem::take(&mut request.body);
-                let reply = crate::racks::forward::page(&request, &path, &query, &body);
-                return send(connection, &request, reply.unwrap_or(Reply::Empty(404)));
-            }
-            // Audio from the page: the browser tab into the router (user, 2026-12-09: "i cant seem to route the browser
-            // to the other modules"). The body is binary and comes many times each second. Thus the Tap does not
-            // read it as text and does not log it.
-            if path.starts_with("/api/ingest/") {
-                let result = read_bytes(&request).and_then(|bytes| {
-                    if rack {
-                        crate::racks::child::local_post_bytes(&path, bytes).unwrap_or_else(|| Ok(crate::racks::child::unrouted()))
-                    } else {
-                        wbs_plugin::route_post_bytes(&path, bytes).unwrap_or(Ok(Reply::Empty(404)))
-                    }
-                });
-                if let Err(post_error) = &result {
-                    wbs_log::error("http", &format!("POST {path} from {ip} failed: {post_error}"));
-                }
-                return send(connection, &request, result.unwrap_or(Reply::Empty(400)));
-            }
-            match read_body(&request) {
-                // The wants of a flow change when views open and close. This changes no setting, so the Tap does not log it.
-                Ok(body) if path == "/api/stream/want" => want(&body),
-                // A report, not a change (the lamps of the pages as IS-07 tallies). Its plugin tells this (Plugin::quiet_post).
-                Ok(body) if wbs_plugin::quiet_post(&path, &body) => do_post(&path, &body, &request),
-                Ok(body) => {
-                    // Each POST changes something. The Tap always logs it, with the caller.
-                    wbs_log::info("http", &format!("POST {path} from {ip} {origin} {}", body.chars().take(160).collect::<String>()));
-                    do_post(&path, &body, &request)
-                }
-                Err(read_error) => Err(read_error),
-            }
+            result
         }
         other_method => Ok(unsupported(other_method)),
     };
@@ -450,6 +400,153 @@ pub(crate) fn handle(connection: &mut Connection, request: Request, _panel: Opti
             send(connection, &request, Reply::Empty(500))
         }
     }
+}
+
+/// Runs a POST that may run now: the host's own routes, else the plugin (or the rack) that owns the path. A confirmed
+/// request (crate::confirm) runs through here too. For /api/abandon the caller must call `stop_tap` after a 200.
+fn run_post(request: &mut Request, path: &str, query: &str) -> RouteResult {
+    let rack = crate::racks::rack().is_some();
+    let ip = request.remote.map(|address| address.ip().to_string()).unwrap_or_default();
+    let origin = origin_of(request).unwrap_or_default();
+    // A rolling upgrade: the supervisor of a split Tap replaces its processes one at a time (racks/roll.rs).
+    if path == "/api/processes/upgrade" {
+        if !crate::racks::is_supervisor() {
+            return Ok(wbs_plugin::reply::json_error(409, "the Tap runs as one process: restart it"));
+        }
+        let started = crate::racks::roll::request("POST /api/processes/upgrade");
+        return Ok(wbs_plugin::json_reply(&serde_json::json!({"started": started, "roll": crate::racks::roll::json()})));
+    }
+    if path == "/api/modules" {
+        return Ok(match read_body(request) {
+            Ok(body) => crate::modules_api::post(&body),
+            Err(body_error) => wbs_plugin::reply::json_error(400, &body_error),
+        });
+    }
+    if path == "/api/abandon" {
+        // Who asked: an ABANDON stops the Tap for good, so the journal must name the page that sent it (Tap #40).
+        let header_text = |name: &str| request.header(name).unwrap_or("-").to_string();
+        wbs_log::warn(
+            "stop",
+            &format!(
+                "POST /api/abandon from {ip} (User-Agent {}, Origin {}, Referer {}): stopping, exit {EXIT_ABANDON}",
+                header_text("user-agent"),
+                header_text("origin"),
+                header_text("referer")
+            ),
+        );
+        return Ok(Reply::Empty(200));
+    }
+    // The supervisor keeps the wants of its flows; each other POST goes to the rack that owns it (crate::racks).
+    if crate::racks::is_supervisor() && path != "/api/stream/want" {
+        if let Some(body_error) = &request.body_error {
+            wbs_log::error("http", &format!("POST {path} from {ip} failed: {body_error}"));
+            return Ok(Reply::Empty(400));
+        }
+        let body = std::mem::take(&mut request.body);
+        let reply = crate::racks::forward::page(request, path, query, &body);
+        return Ok(reply.unwrap_or(Reply::Empty(404)));
+    }
+    // Audio from the page: the browser tab into the router (user, 2026-12-09: "i cant seem to route the browser
+    // to the other modules"). The body is binary and comes many times each second. Thus the Tap does not
+    // read it as text and does not log it.
+    if path.starts_with("/api/ingest/") {
+        let result = read_bytes(request).and_then(|bytes| {
+            if rack {
+                crate::racks::child::local_post_bytes(path, bytes).unwrap_or_else(|| Ok(crate::racks::child::unrouted()))
+            } else {
+                wbs_plugin::route_post_bytes(path, bytes).unwrap_or(Ok(Reply::Empty(404)))
+            }
+        });
+        if let Err(post_error) = &result {
+            wbs_log::error("http", &format!("POST {path} from {ip} failed: {post_error}"));
+        }
+        return Ok(result.unwrap_or(Reply::Empty(400)));
+    }
+    match read_body(request) {
+        // The wants of a flow change when views open and close. This changes no setting, so the Tap does not log it.
+        Ok(body) if path == "/api/stream/want" => want(&body),
+        // A report, not a change (the lamps of the pages as IS-07 tallies). Its plugin tells this (Plugin::quiet_post).
+        Ok(body) if wbs_plugin::quiet_post(path, &body) => do_post(path, &body, request),
+        Ok(body) => {
+            // Each POST changes something. The Tap always logs it, with the caller.
+            wbs_log::info("http", &format!("POST {path} from {ip} {origin} {}", body.chars().take(160).collect::<String>()));
+            do_post(path, &body, request)
+        }
+        Err(read_error) => Err(read_error),
+    }
+}
+
+/// Stops the Tap for good (ABANDON), in its own thread. Why: the caller has just sent its answer.
+fn stop_tap() {
+    shutdown_flag().store(true, std::sync::atomic::Ordering::SeqCst);
+    wbs_common::spawn_named("shutdown", shutdown_sequence);
+}
+
+/// Holds a request for the Tap's own page and gives the 428 (Precondition Required) that says where to confirm it.
+///
+/// Why 428: not a 2xx, so a page that does not know of confirmation does not show it as done; it shows `error`.
+fn hold_for_confirmation(request: &Request, path: &str, query: &str, origin: &str, what: &'static str) -> Reply {
+    let held = confirm::DESK.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).hold(request, path, query, origin, what, Instant::now());
+    let identifier = match held {
+        Ok(identifier) => identifier,
+        Err((status, why)) => return wbs_plugin::reply::json_error(status, why),
+    };
+    let page = format!("http://127.0.0.1:{}/tap/confirm", port());
+    wbs_log::info("confirm", &format!("POST {path} from {origin} waits to be confirmed on {page}"));
+    let body = serde_json::json!({"error": format!("confirm on the Audio Tap: open {page}"), "confirm": {"identifier": identifier, "page": page, "expires_seconds": 300}});
+    Reply::Json(428, body.to_string().into_bytes())
+}
+
+/// Answers /tap/confirm and /api/confirm (crate::confirm). `on_panel`: the request came on a panel port.
+fn confirm_route(connection: &mut Connection, request: Request, path: &str, on_panel: bool) -> Next {
+    let mut stop = false;
+    let now = Instant::now();
+    let desk = || confirm::DESK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let forbidden = || wbs_plugin::reply::json_error(403, "only the Audio Tap's own page, on its computer, can do this");
+    let reply = match (request.method.as_str(), path) {
+        ("GET", "/tap/confirm") => Reply::Raw(200, confirm::PAGE_HEADERS.iter().map(|(key, value)| (key.to_string(), value.to_string())).collect(), confirm::PAGE.as_bytes().to_vec()),
+        ("GET", "/api/confirm") if !on_panel && confirm::from_own_page(&request, false) => wbs_plugin::json_reply(&desk().waiting(now)),
+        ("GET", _) if path.starts_with("/api/confirm/") => {
+            // The page that asked names its Origin on a request to another address; the Tap's own page need not.
+            let asker = if confirm::from_own_page(&request, false) { None } else { Some(request.header("Origin").unwrap_or("")) };
+            match desk().outcome(&path["/api/confirm/".len()..], asker, now) {
+                Some(outcome) => wbs_plugin::json_reply(&outcome),
+                None => wbs_plugin::reply::json_error(404, "no such request: it may have expired"),
+            }
+        }
+        ("POST", "/api/confirm") if !on_panel && confirm::from_own_page(&request, true) => {
+            let fields: serde_json::Value = serde_json::from_slice(&request.body).unwrap_or_default();
+            let identifier = fields["identifier"].as_str().unwrap_or("");
+            let approve = fields["approve"].as_bool() == Some(true);
+            let decision = desk().decide(identifier, fields["token"].as_str().unwrap_or(""), approve, now);
+            match decision {
+                Err((status, why)) => wbs_plugin::reply::json_error(status, why),
+                Ok(None) => {
+                    wbs_log::info("confirm", "a held request was refused on the Tap page");
+                    wbs_plugin::json_reply(&serde_json::json!({"state": "refused"}))
+                }
+                // The desk is not locked while the route runs: an import takes a long time.
+                Ok(Some((mut held, held_path, held_query))) => {
+                    wbs_log::info("confirm", &format!("POST {held_path} from {} confirmed on the Tap page", held.header("Origin").unwrap_or("-")));
+                    let (status, _, body) = reply_parts(run_post(&mut held, &held_path, &held_query).unwrap_or_else(|route_error| {
+                        wbs_log::error("http", &format!("confirmed POST {held_path} failed: {route_error}"));
+                        Reply::Empty(500)
+                    }));
+                    stop = held_path == "/api/abandon" && status == 200;
+                    let answer = serde_json::json!({"state": "done", "status": status, "body": serde_json::from_slice::<serde_json::Value>(&body).unwrap_or_default()});
+                    desk().finish(identifier, status, body);
+                    wbs_plugin::json_reply(&answer)
+                }
+            }
+        }
+        _ => forbidden(),
+    };
+    let next = send(connection, &request, reply);
+    if stop {
+        stop_tap();
+        return Next::Close;
+    }
+    next
 }
 
 /// The POST routes that only this machine can call: the profile, the site self-update (Tap #16), and the stop of the
