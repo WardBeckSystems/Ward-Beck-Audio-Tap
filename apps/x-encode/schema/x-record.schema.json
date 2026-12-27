@@ -7,6 +7,7 @@
     "command_ms",
     "disk_free_mb",
     "duration_ms",
+    "fault",
     "format",
     "link",
     "output_path",
@@ -28,6 +29,10 @@
     },
     "paused": {
       "type": "boolean"
+    },
+    "fault": {
+      "description": "\"\" or why the last PAUSE did not pause (OBS answered it and records on).",
+      "type": "string"
     },
     "timecode": {
       "description": "The record time, \"HH:MM:SS\" (\"\" when not recording).",

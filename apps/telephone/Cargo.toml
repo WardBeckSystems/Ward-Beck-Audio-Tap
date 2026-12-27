@@ -1,0 +1,23 @@
+# Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+[package]
+name = "wbs-phone"
+description = "M447 TELEPHONE: four SIP (Session Initiation Protocol) lines, a mono receive flow each, a send with automatic mix-minus, caller chain and echo canceller; runs with no page open"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
+wbs-common.workspace = true
+wbs-insert-dsp.workspace = true
+wbs-log.workspace = true
+wbs-mxl.workspace = true
+wbs-plugin.workspace = true
+wbs-rackio.workspace = true
+wbs-tally.workspace = true
+wbs-telephone = { path = "../../utils/telephone" }
+
+[build-dependencies]
+wbs-plugin-build.workspace = true

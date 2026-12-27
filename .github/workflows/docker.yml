@@ -59,7 +59,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Fetch the Generators and PTP submodules
-        run: git submodule update --init Generators PTP Watermark modules MXL-SDK && git submodule update --init --recursive modules/COMS.WBSps.ca
+        run: git submodule update --init core Generators PTP Watermark modules MXL-SDK && git submodule update --init --recursive modules/COMS.WBSps.ca
 
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
@@ -99,7 +99,7 @@ jobs:
 
       # Generators/ (crate wbs-generators), PTP/ (apkaudio-ptp), modules/ (the XTM modules' plugins); mxl-hands-on is large and unused here.
       - name: Fetch the Generators and PTP submodules
-        run: git submodule update --init Generators PTP Watermark modules MXL-SDK && git submodule update --init --recursive modules/COMS.WBSps.ca
+        run: git submodule update --init core Generators PTP Watermark modules MXL-SDK && git submodule update --init --recursive modules/COMS.WBSps.ca
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:

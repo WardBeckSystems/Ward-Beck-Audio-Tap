@@ -209,3 +209,6 @@
 [submodule "modules/AES70.WBSps.ca"]
 	path = modules/AES70.WBSps.ca
 	url = https://github.com/WardBeckSystems/M9018-AES70.WBSps.ca.git
+[submodule "core"]
+	path = core
+	url = https://github.com/WardBeckSystems/Ward-Beck-Module-Core.git

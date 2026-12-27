@@ -1,7 +1,8 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! The build step of the host. It does two jobs:
 //! - It writes the plugin list. Each [dependencies] entry of host/Cargo.toml whose crate has a `plug()` is a plugin.
-//!   plug_all() in main.rs calls them in that order. A plugin is an optional dependency: it is in when its feature is
+//!   plug_all() in main.rs calls them in that order. A crate with a `subcommand()` is asked first, before the Tap
+//!   starts, whether the arguments are its own program. A plugin is an optional dependency: it is in when its feature is
 //!   on (all are by default, the feature `plugins`; a member build of XTM (Ward-Beck XTM console) #184 picks some).
 //! - It writes the process plan (racks_plan.rs) from host/racks.toml: which plugin runs in which process when the Tap
 //!   runs split (docs/PROCESSES.md). plug_all() plugs only the plugins of the process.
@@ -51,10 +52,11 @@ fn main() {
         }
     }
     let mut calls = String::new();
+    let mut subcommands = String::new();
     let mut plugged: Vec<String> = Vec::new();
     for dependency in dependencies {
-        let Some(folder) = path_of(&workspace_manifest, &dependency) else { continue };
-        let folder = root.join(folder);
+        // a dependency that names its own path in host/Cargo.toml is relative to host/
+        let Some(folder) = path_of(&workspace_manifest, &dependency).map(|folder| root.join(folder)).or_else(|| path_of(&host_manifest, &dependency).map(|folder| host.join(folder))) else { continue };
         let (library, mut crate_name) = library_of(&folder, &dependency);
         // A renamed dependency (`package = …`) is used by its key.
         if alias(&workspace_manifest, &dependency) {
@@ -62,6 +64,9 @@ fn main() {
         }
         let Ok(source) = std::fs::read_to_string(&library) else { continue };
         println!("cargo:rerun-if-changed={}", library.display());
+        if source.contains("pub fn subcommand(") {
+            subcommands.push_str(&format!("if let Some(code) = {crate_name}::subcommand(arguments) {{ return Some(code); }}\n"));
+        }
         if source.contains("pub fn plug()") || source.contains("pub use plugin::plug;") || source.contains("pub use crate::plugin::plug;") {
             // Each plug-in asks the rack plan first: a rack process plugs only its own plugins (crate::racks::plugs).
             calls.push_str(&format!("if crate::racks::plugs({dependency:?}) {{ {crate_name}::plug(); }}\n"));
@@ -70,6 +75,8 @@ fn main() {
     }
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("plug_all.rs");
     std::fs::write(out, format!("{{\n{calls}}}\n")).unwrap();
+    let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("subcommands.rs");
+    std::fs::write(out, format!("{{\nlet _ = arguments;\n{subcommands}None\n}}\n")).unwrap();
     write_rack_plan(&host, &plugged, &off);
 }
 

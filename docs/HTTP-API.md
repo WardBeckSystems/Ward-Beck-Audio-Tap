@@ -37,6 +37,15 @@ curl -s -X POST http://127.0.0.1:8467/api/params -d '{"path":"faders/3/level","v
 
 ## New routes (newest first)
 
+### Telephone `/api/telephone`
+
+Four SIP (Session Initiation Protocol) telephone lines (M447 TELEPHONE, `apps/telephone`). `GET` gives each line
+(account without its password, registration, call, caller, ON AIR, HOLD, send sources and the ones left out for
+mix-minus, levels), the chains and the flows. `POST {"line": 1, …}`: `exchange`, `user`, `password`, `label`,
+`answer_by_itself`, `longest_call_seconds`, `send` (up to four flow ids), `dial`, `answer`, `drop`, `hold`, `on_air`,
+`digits`. `POST {"chain": {"slot": "caller1" … "send4", …}}` changes a chain as `/api/inserts` does. Not encrypted:
+trusted networks only (`utils/telephone/README.md`).
+
 ### COMPANIONS `/api/companions`
 
 `GET` gives `{"importer": true}`. `POST` takes `{"do": …}`. It needs Node on the computer.
@@ -92,7 +101,8 @@ LTC means Linear Timecode. There are six readers: `reader`, `reader2` … `reade
 ### Console 1 `/api/console1`
 
 `GET` gives the picked ports, `attached`, `selected` and the port lists. `POST {"unit": "strip" | "fader",
-"in": "<port name>", "out": "<port name>"}`. See [MIDI.md](MIDI.md).
+"in": "<port name>", "out": "<port name>"}`. `GET /api/console1/claimed` gives `{"in": [names], "out": [names]}`, the
+picked ports, which the MIDI layer leaves alone. See [MIDI.md](MIDI.md) and [CONSOLE1.md](CONSOLE1.md).
 
 ### Snapshots and cues `/api/snapshot`
 

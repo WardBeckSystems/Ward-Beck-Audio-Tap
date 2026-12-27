@@ -37,3 +37,42 @@ pub fn mix_into(inputs: &[Vec<Vec<f32>>], width: usize, frame_count: usize, mixe
         }
     }
 }
+
+/// Gives the factor of a gain in decibels. Why: 0 dB (decibels) is exactly 1, so a destination at 0 dB is untouched.
+pub fn factor_of(decibels: f64) -> f64 {
+    10f64.powf(decibels / 20.0)
+}
+
+/// Multiplies `mixed` by a gain that goes in a straight line from the factor `from` to the factor `to` over the block.
+/// It does not allocate.
+///
+/// Why: a gain that jumps between two blocks clicks. With `from` and `to` both 1 nothing is touched.
+pub fn apply_gain(mixed: &mut [Vec<f64>], from: f64, to: f64) {
+    if from == 1.0 && to == 1.0 {
+        return;
+    }
+    for channel in mixed.iter_mut() {
+        let step = (to - from) / channel.len().max(1) as f64;
+        for (place, sample) in channel.iter_mut().enumerate() {
+            *sample *= from + step * (place + 1) as f64;
+        }
+    }
+}
+
+/// The unit tests of the gain.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Checks that unity is untouched, that a change is a ramp that ends at the new factor, and the decibels.
+    #[test]
+    fn the_gain_ramps() {
+        let mut mixed = vec![vec![1.0; 4]];
+        apply_gain(&mut mixed, 1.0, 1.0);
+        assert_eq!(mixed[0], [1.0; 4]);
+        apply_gain(&mut mixed, 1.0, 0.0);
+        assert_eq!(mixed[0], [0.75, 0.5, 0.25, 0.0]);
+        assert_eq!(factor_of(0.0), 1.0);
+        assert!((factor_of(-20.0) - 0.1).abs() < 1e-12);
+    }
+}
