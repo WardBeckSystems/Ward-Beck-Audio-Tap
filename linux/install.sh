@@ -248,8 +248,8 @@ if [ "$BUILD" = no ]; then
 else
   # the build packages (libudev-dev for the Stream Deck driver), installed when missing
   wbs_build_dependencies || exit 1
-  if ! { [ -f "$ROOT/Generators/rust/Cargo.toml" ] && [ -f "$ROOT/PTP/SRC/Cargo.toml" ] && [ -f "$ROOT/Watermark/Cargo.toml" ] && [ -f "$ROOT/modules/COMS.WBSps.ca/Microcom-Simulator/rust/Cargo.toml" ]; }; then
-    git -C "$ROOT" submodule update --init Generators PTP Watermark modules
+  if ! { [ -f "$ROOT/core/Cargo.toml" ] && [ -f "$ROOT/Generators/rust/Cargo.toml" ] && [ -f "$ROOT/PTP/SRC/Cargo.toml" ] && [ -f "$ROOT/Watermark/Cargo.toml" ] && [ -f "$ROOT/modules/COMS.WBSps.ca/Microcom-Simulator/rust/Cargo.toml" ]; }; then
+    git -C "$ROOT" submodule update --init core Generators PTP Watermark modules
     git -C "$ROOT" submodule update --init --recursive modules/COMS.WBSps.ca
   fi
   cargo build --release --manifest-path "$ROOT/Cargo.toml"
@@ -427,7 +427,15 @@ if [ -n "$MODULES_JSON" ]; then
   tap_json_set "$TAP_JSON" modules "$MODULES_JSON"
   MODULES_NOW=$MODULES_JSON
 fi
-if [ "$MODULES_NOW" = "[]" ]; then echo "✔ Modules: all"; else echo "✔ Modules: $MODULES_NOW (in $TAP_JSON; install again with --modules to change it)"; fi
+if [ "$MODULES_NOW" = "[]" ]; then
+  echo "✔ Modules: all"
+else
+  echo "✔ Modules: $MODULES_NOW (in $TAP_JSON; install again with --modules to change it)"
+  tap_modules_needs "$MODULES_NOW"
+  [ "$SNMP_ON" != true ] || tap_modules_warn "$MODULES_NOW" SNMP snmp
+  [ "$SPECTROLITH_ON" != true ] || tap_modules_warn "$MODULES_NOW" "The spectrolith" spectrolith
+  [ "$PROFILE" != lab ] || tap_modules_warn "$MODULES_NOW" "The lab profile" discovery is04 cbc
+fi
 echo "✔ Profile: $PROFILE (in $TAP_JSON; install again with --profile to change it and its firewall rules)"
 if [ "$PROFILE" = lab ]; then
   if list_on nvidia && [ "$YES" = no ]; then tap_lab_check ask; else tap_lab_check; fi

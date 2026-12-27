@@ -13,13 +13,16 @@
 //!   always one block of one universe (`STD` `RGB`: 123 channels, four bars a universe: addresses 1, 124, 247, 370).
 //! - At most `maximum universes`; the bars past them are not patched (the API (Application Programming Interface) lists them).
 //! - A bar keeps its place: each (flow, channel) has a slot number, remembered while the flow is away, so no other
-//!   fixture moves when flows come and go. A new bar takes a new slot; when every slot is taken, the slot of a flow that is
-//!   not there now (Ward-Beck-Audio-Tap#85).
+//!   fixture moves when flows come and go or the meter list changes. A new bar takes a new slot; when every slot is taken,
+//!   the slot of a flow that is not there now. A smaller capacity (scale, mode, start, limit) forgets no slot: the bars
+//!   past it wait unpatched. Only "re-address" forgets the slots (Ward-Beck-Audio-Tap#85).
+//! - A universe that another sACN (Streaming Architecture for Control Networks) source of the Tap sends (LIGHTING) is
+//!   never written: its bars are unpatched, and no other bar moves ([`Patch::withhold`]).
 
 use crate::bar::Bar;
 use crate::scale::{segment_colour_bytes, Scale};
 use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// The channels of one fixture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,8 +82,10 @@ pub struct Placed {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Patch {
     pub bars: Vec<Placed>,
-    /// "flow ch" of the bars that did not fit in `maximum universes`
+    /// "flow ch" of the bars that are not sent: they did not fit in `maximum universes`, or their universe is withheld
     pub unpatched: Vec<String>,
+    /// the universes withheld because another source sends them, in order
+    pub withheld: Vec<u16>,
     /// the universes used, in order
     pub universes: Vec<u16>,
     pub fixtures_per_bar: usize,
@@ -108,7 +113,6 @@ pub fn patch_kept(meters: &[Meter], scale: Scale, mode: Mode, start_universe: u1
     // how many bars the first universe (from the start address) and each next one hold
     let (first_holds, each_holds) = ((513 - start_address) / span, 512 / span);
     let capacity = first_holds + (last + 1).saturating_sub(start_universe as usize + 1) * each_holds;
-    places.truncate(capacity);
     let wanted: Vec<(&Meter, usize, String)> = meters.iter().flat_map(|meter| (0..meter.channels).map(move |channel| (meter, channel, place_key(&meter.flow, channel)))).collect();
     let present: HashSet<&str> = wanted.iter().map(|(_, _, key)| key.as_str()).collect();
     let mut slots: HashMap<String, usize> = places.iter().enumerate().map(|(slot, key)| (key.clone(), slot)).collect();
@@ -118,17 +122,19 @@ pub fn patch_kept(meters: &[Meter], scale: Scale, mode: Mode, start_universe: u1
     let mut reuse_from = 0;
     for (meter, channel, key) in &wanted {
         let slot = if let Some(slot) = slots.get(key) {
-            Some(*slot)
+            // a slot past the capacity of now stays this bar's: the capacity can come back
+            Some(*slot).filter(|slot| *slot < capacity)
         } else if places.len() < capacity {
             places.push(key.clone());
             Some(places.len() - 1)
         } else {
-            let free = (reuse_from..places.len()).find(|slot| !present.contains(places[*slot].as_str()));
+            let end = places.len().min(capacity);
+            let free = (reuse_from..end).find(|slot| !present.contains(places[*slot].as_str()));
             if let Some(slot) = free {
                 reuse_from = slot + 1;
                 places[slot] = key.clone();
             } else {
-                reuse_from = places.len();
+                reuse_from = end;
             }
             free
         };
@@ -157,6 +163,24 @@ pub fn patch_kept(meters: &[Meter], scale: Scale, mode: Mode, start_universe: u1
 }
 
 impl Patch {
+    /// Takes the bars of the `reserved` universes out of the patch. Why: those universes belong to another source, and a
+    /// lighting desk would merge the two. The other bars keep their addresses.
+    pub fn withhold(&mut self, reserved: &BTreeSet<u16>) {
+        self.withheld = self.universes.iter().filter(|universe| reserved.contains(universe)).copied().collect();
+        if self.withheld.is_empty() {
+            return;
+        }
+        self.universes.retain(|universe| !reserved.contains(universe));
+        let unpatched = &mut self.unpatched;
+        self.bars.retain(|bar| {
+            let free = !reserved.contains(&bar.universe);
+            if !free {
+                unpatched.push(format!("{} {}", bar.flow, bar.channel + 1));
+            }
+            free
+        });
+    }
+
     /// Gives the map for the API: one row per bar.
     pub fn json(&self) -> Value {
         json!({
@@ -168,6 +192,7 @@ impl Patch {
                 "last_address": bar.address + self.fixtures_per_bar * self.footprint - 1,
             })).collect::<Vec<_>>(),
             "unpatched": self.unpatched,
+            "withheld": self.withheld,
         })
     }
 }
@@ -219,6 +244,21 @@ impl Rig {
     pub fn new(patch: Patch) -> Rig {
         let bar_count = patch.bars.len();
         Rig { patch, bars: vec![Bar::default(); bar_count] }
+    }
+
+    /// Makes the rig for a patch, each bar going on from the state of the same (flow, channel) in `previous`. Why: a
+    /// flow that comes or goes must not reset the fall and the hold dot of the other bars. A bar of another scale starts
+    /// afresh: its hold dot is a segment of the old scale.
+    pub fn following(patch: Patch, previous: Option<Rig>) -> Rig {
+        let mut rig = Rig::new(patch);
+        let Some(previous) = previous.filter(|previous| previous.patch.fixtures_per_bar == rig.patch.fixtures_per_bar) else { return rig };
+        let mut states: HashMap<(String, usize), Bar> = previous.patch.bars.into_iter().map(|bar| (bar.flow, bar.channel)).zip(previous.bars).collect();
+        for (bar, state_of_bar) in rig.patch.bars.iter().zip(rig.bars.iter_mut()) {
+            if let Some(previous_state) = states.remove(&(bar.flow.clone(), bar.channel)) {
+                *state_of_bar = previous_state;
+            }
+        }
+        rig
     }
 
     /// Moves every bar `delta_seconds` seconds with `levels(flow, channel) → (peak_decibels, rms_decibels)`, and gives the DMX of each universe.
@@ -292,6 +332,57 @@ mod tests {
         let at: Vec<(&str, usize)> = patched.bars.iter().map(|bar| (bar.flow.as_str(), bar.address)).collect();
         assert_eq!(at, [("new", 1), ("new", 124), ("stays", 247), ("stays", 370)]);
         assert_eq!(patched.unpatched, ["new 3"]);
+    }
+
+    /// Gives (flow, channel, universe, address) of each bar.
+    fn addresses(patched: &Patch) -> Vec<(String, usize, u16, usize)> {
+        patched.bars.iter().map(|bar| (bar.flow.clone(), bar.channel, bar.universe, bar.address)).collect()
+    }
+
+    /// A smaller capacity forgets no slot: `STD`, then `EXT` in the same universes, then `STD` gives the same map.
+    #[test]
+    fn a_smaller_capacity_keeps_the_places() {
+        let meters = [meter("a", 2), meter("b", 6)];
+        let mut places = Vec::new();
+        let first = patch_kept(&meters, Scale::Std, Mode::Rgb, 1, 1, 2, &mut places);
+        assert_eq!(first.bars.len(), 8);
+        let extended = patch_kept(&meters, Scale::Ext, Mode::Rgb, 1, 1, 2, &mut places);
+        assert_eq!((extended.bars.len(), extended.unpatched.len()), (4, 4), "two extended bars a universe");
+        assert_eq!(addresses(&patch_kept(&meters, Scale::Std, Mode::Rgb, 1, 1, 2, &mut places)), addresses(&first));
+    }
+
+    /// A withheld universe is never written: its bars are unpatched and the others stay where they are.
+    #[test]
+    fn a_withheld_universe_is_not_written() {
+        let patched = patch(&[meter("a", 12)], Scale::Std, Mode::Rgb, 100, 1, 64);
+        let mut withheld = patched.clone();
+        withheld.withhold(&BTreeSet::from([101, 102, 500]));
+        assert_eq!((withheld.universes.as_slice(), withheld.withheld.as_slice()), (&[100u16][..], &[101u16, 102][..]));
+        assert_eq!(addresses(&withheld), addresses(&patched)[..4].to_vec());
+        assert_eq!(withheld.unpatched.len(), 8);
+        let mut rig = Rig::new(withheld);
+        let look = Look { mode: Mode::Rgb, scale: Scale::Std, mxl: false, unlit: 1.0, level: 1.0 };
+        let frames = rig.frame(&look, Law::Pod22, 1.0 / 44.0, &|_, _| (0.0, 0.0));
+        assert_eq!(frames.iter().map(|(universe, _)| *universe).collect::<Vec<_>>(), [100]);
+    }
+
+    /// A new patch keeps the hold dot of a bar that was there; a new bar starts dark; another scale starts afresh.
+    #[test]
+    fn a_new_patch_keeps_the_movement() {
+        let look = Look { mode: Mode::Dimmer, scale: Scale::Std, mxl: false, unlit: 0.0, level: 1.0 };
+        let mut places = Vec::new();
+        let mut rig = Rig::new(patch_kept(&[meter("b", 1)], Scale::Std, Mode::Dimmer, 1, 1, 64, &mut places));
+        rig.frame(&look, Law::Pod22, 0.1, &|_, _| (-10.0, -60.0));
+        let held = |frame: &[(u16, [u8; 512])], address: usize| frame[0].1[address - 1 + 33] == 255;
+        let silence = |_: &str, _: usize| (f64::NEG_INFINITY, f64::NEG_INFINITY);
+        let patched = patch_kept(&[meter("a", 1), meter("b", 1)], Scale::Std, Mode::Dimmer, 1, 1, 64, &mut places);
+        let mut rig = Rig::following(patched.clone(), Some(rig));
+        let frame = rig.frame(&look, Law::Pod22, 0.02, &silence);
+        assert!(held(&frame, 1), "b holds its dot at +8");
+        assert!(!held(&frame, 42), "a is new");
+        let mut other_scale = patched;
+        other_scale.fixtures_per_bar = 57;
+        assert!(Rig::following(other_scale, Some(rig)).bars.iter().all(|bar| format!("{bar:?}") == format!("{:?}", Bar::default())));
     }
 
     /// A lit fixture is its segment colour; an unlit one is its colour × unlit; RGBW splits the white; DIMMER is 255.

@@ -106,6 +106,7 @@ Why a file beside `Cargo.toml`: a module goes in or out in one place, and the ho
 | p160, faders, a566 | AUTOFADER (P160), the fader strips, the A566 automixer |
 | stage, venues, paging | PLACEMENT |
 | coms, microcom | INTERCOM: the COMS matrix, the MICROCOM III |
+| telephone | INTERCOM: the M447 TELEPHONE, four SIP (Session Initiation Protocol) telephone lines (`/api/telephone`) |
 | turret-1 … turret-8, panel-1 … panel-8, line-1 … line-8 | One COMS endpoint each: its receiver, A/B failover, turret mic chain (§4) |
 | ltc, timer, sprockets | TIMING |
 | carts | TONES ▸ CARTS (PL400 players, the cart library) |
@@ -114,6 +115,7 @@ Why a file beside `Cargo.toml`: a module goes in or out in one place, and the ho
 | captions | the M5040C closed captioner of the ANC rack (speech to text, low priority) |
 | programme | ANALYZERS ▸ LOUDNESS: the M437 PROGRAMME loudness of ATSC A/85 (`/api/programme`): the flow the XTM meters, dialogue-gated by its own Whisper, only while a page asks |
 | c303, cc-turret-1 … 8, cc-panel-1 … 8, cc-line-1 … 8 | INTERCOM: the C303 Captioning Modules. `c303` has `/api/c303`; each other one is one C303 with its own Whisper, started when its talker first talks |
+| transport-in, transport-out | MOIP: an MPEG transport stream in, its audio to MXL flows (M448); console flows out as a transport stream (M449) |
 | statebase (master) | STATEBASE + the parameter registry, its change log (REWINDLE), `/api/plugins` |
 | logic, streamdeck, touchpanel, midi, rpc, osc | CONTROL: LOGIC, STREAM DECK, TOUCH PANEL BUILDER, MIDI, RPC, OSC |
 | is04, is05, is07 (tally), is12, bcp008, st2138, snmp, ember | One for each NMOS spec and each protocol; `is07` holds the tally store |
@@ -129,9 +131,10 @@ Why a file beside `Cargo.toml`: a module goes in or out in one place, and the ho
 | ptz, ccu, vmix, vrouter, mv, vmeasure | MXL VIDEO, control only: cameras, paint, the vision mixer, the video router, the multiviewer, video measurement |
 | x-replay, gateways, conditioning, tsig, gfx, xtally, x-encode | MXL VIDEO, control only: replay, gateways, conditioning, test signals, graphics, tally, encode |
 | x-vlc, x-companions | The VLC media player remote; the runner of imported Companion plugins |
+| x-blackmagic | BLACKMAGIC: ATEM switchers, Videohub routers and HyperDeck recorders over their network protocols, control only |
 | spectrolith | The spectrolith (an install option): `/api/spectrolith`; when installed, its worker `ward-beck-spectrolith` (the meters and spectra of every flow on the GPU, [GPU.md](GPU.md) §5.6) is this process's child |
 
-Beside the supervisor, the plan has <!-- processes:count -->132 processes, 48 of them only while something is routed to them<!-- /processes:count --> (one more with the spectrolith's worker): the intercom endpoints and their C303s. The plan order gives each its PID slot (§3).
+Beside the supervisor, the plan has <!-- processes:count -->136 processes, 48 of them only while something is routed to them<!-- /processes:count --> (one more with the spectrolith's worker): the intercom endpoints and their C303s. The plan order gives each its PID slot (§3).
 
 **What still shares a process, and why:** only `engine`. Its six plugins hand audio to each other by pointer, many
 times each second: the receivers run each insert in place on their audio (`Inserts::process`), a GStreamer pipe is a

@@ -15,6 +15,10 @@
 #                               The macOS firewall is per application: local blocks the Tap (--blockapp), listen and
 #                               full allow it (--unblockapp). It cannot say "UDP in only": listen = the app allowed,
 #                               and the Tap's own profile gate keeps it from sending or announcing.
+#   bash install.sh --modules NAME[,NAME]   the modules the Tap carries: modules or buckets of tap-modules.tsv
+#                               (router, INPUTS, …); "all" is every module. What is not named is not started. A new
+#                               install on a terminal asks; an upgrade keeps the choice in tap.json unless this is given.
+#   bash install.sh --modules-file FILE      the same names from a file ("#" starts a comment)
 #   bash install.sh --yes       no question: accepts the list of changes below (for scripts; with --profile on a new install)
 #   bash install.sh --without NAME[,NAME]   leaves lines of the list out
 #   bash install.sh --with NAME[,NAME]      puts lines in (snmp, or one that was left out before)
@@ -33,6 +37,8 @@ SITE_MODE=auto
 PROFILE_FLAG=""
 COMPANIONS=no
 YES=no
+MODULES_FLAG=""
+MODULES_FILE=""
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # The one list of changes and its question (the same file as Linux)
 # shellcheck source-path=SCRIPTDIR
@@ -58,7 +64,11 @@ while [ $# -gt 0 ]; do
     --companions) COMPANIONS=yes ;;
     --profile) PROFILE_FLAG="${2:-}"; [ -n "$PROFILE_FLAG" ] || { echo "✘ --profile needs listen, local or full"; exit 2; }; shift ;;
     --profile=*) PROFILE_FLAG="${1#--profile=}" ;;
-    *) echo "✘ unknown option: $1 (--site, --no-site, --snmp, --no-snmp, --profile, --yes, --with, --without, --companions)"; exit 1 ;;
+    --modules) [ -n "${2:-}" ] || { echo "✘ --modules needs a name (a module, a bucket, or all)"; exit 2; }; MODULES_FLAG="$MODULES_FLAG $2"; shift ;;
+    --modules=*) MODULES_FLAG="$MODULES_FLAG ${1#--modules=}" ;;
+    --modules-file) MODULES_FILE="${2:-}"; [ -n "$MODULES_FILE" ] || { echo "✘ --modules-file needs a file"; exit 2; }; shift ;;
+    --modules-file=*) MODULES_FILE="${1#--modules-file=}" ;;
+    *) echo "✘ unknown option: $1 (--site, --no-site, --snmp, --no-snmp, --modules, --modules-file, --profile, --yes, --with, --without, --companions)"; exit 1 ;;
   esac
   shift
 done
@@ -100,6 +110,20 @@ else
   echo "✘ New install and no terminal to ask: give --profile listen|local|full"; exit 2
 fi
 
+# The install choice (tap-modules.sh, shared with Linux: beside this script in a download, in linux/ in the repository).
+# A wrong name stops here, before anything is installed.
+SHARED="$HERE"
+[ -f "$SHARED/tap-modules.sh" ] || SHARED="$HERE/../linux"
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=../linux/tap-modules.sh
+. "$SHARED/tap-modules.sh"
+if [ -n "$MODULES_FILE" ]; then
+  FILE_NAMES=$(tap_modules_file "$MODULES_FILE") || exit 2
+  MODULES_FLAG="$MODULES_FLAG $FILE_NAMES"
+fi
+MODULES_JSON=""
+if [ -n "${MODULES_FLAG// /}" ]; then MODULES_JSON=$(tap_modules_json "$MODULES_FLAG") || exit 2; fi
+
 echo "===================================================================="
 echo " Installing Ward-Beck Audio Tap (macOS)"
 echo "===================================================================="
@@ -132,6 +156,10 @@ SNMP_NOW=$(sed -n 's/.*"snmp": *\([a-z]*\).*/\1/p' "$TAP_JSON" 2>/dev/null | hea
 list_add snmp "$([ "$SNMP_NOW" = true ] && echo yes || echo no)" "SNMP in the Tap: MIB receivers, and an agent on UDP 1161 sending the IS-12 tree and the tallies"
 [ -z "$HAVE" ] || echo "Already here, not touched:$HAVE"
 list_ask "$YES" "$UPDATE" || exit 2
+# A new install with a person at the terminal picks its modules; --yes and a script take every module
+if [ -z "$MODULES_JSON" ] && [ "$UPDATE" = no ] && [ "$YES" = no ] && { [ -t 0 ] || [ "${WBS_INSTALL_TTY:-}" = 1 ]; }; then
+  MODULES_JSON=$(tap_modules_ask)
+fi
 echo "--------------------------------------------------------------------"
 
 launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
@@ -191,6 +219,23 @@ else
   perl -0pi -e "s/\{/{\n  \"left_out\": \"$LEFT_OUT\",/" "$TAP_JSON"
 fi
 grep -q '"test_mode"' "$TAP_JSON" || perl -0pi -e 's/\{/{\n  "test_mode": false,/' "$TAP_JSON"
+# The install choice: written only when one was made; an upgrade without one keeps what tap.json has. The whole file is
+# one text for perl (-0): an array that the Tap wrote is on several lines.
+if [ -n "$MODULES_JSON" ]; then
+  if grep -q '"modules"' "$TAP_JSON"; then
+    VALUE="$MODULES_JSON" perl -0pi -e 's/"modules":\s*\[[^\]]*\]/"modules": $ENV{VALUE}/' "$TAP_JSON"
+  else
+    VALUE="$MODULES_JSON" perl -0pi -e 's/\{/{\n  "modules": $ENV{VALUE},/' "$TAP_JSON"
+  fi
+fi
+MODULES_NOW=$(tap_modules_read "$TAP_JSON")
+if [ "$MODULES_NOW" = "[]" ]; then
+  echo "✔ Modules: all"
+else
+  echo "✔ Modules: $MODULES_NOW (in $TAP_JSON; install again with --modules to change it)"
+  tap_modules_needs "$MODULES_NOW"
+  [ "$SNMP_ON" != true ] || tap_modules_warn "$MODULES_NOW" SNMP snmp
+fi
 echo "✔ Profile: $PROFILE (in $TAP_JSON; install again with --profile to change it and the firewall)"
 [ "$SNMP_ON" = true ] && echo "✔ SNMP installed (UDP 1161; the Discovery bay's SNMP tab)" || echo "• SNMP not installed (install again with --snmp to add it)"
 

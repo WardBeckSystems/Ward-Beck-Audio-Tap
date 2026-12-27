@@ -3,13 +3,13 @@
 """A socket that the code opens and the port table does not know fails the build (Tap #115).
 
 Function: finds each place in the sources that opens a socket, and holds it to host/tests/listeners.tsv: the file, the
-number of places in it, and the rows of linux/tap-ports.tsv that they are (or why they need no row). It also checks
+number of places in it, and the rows of core/linux/tap-ports.tsv that they are (or why they need no row). It also checks
 that each row of the Tap has a place, that the containers publish only ports that have a row, and that each row that
 takes writes (callers `control`) names a test of a refused write.
 
 Why: a module could open a port that the firewall rules, the port list and the manual did not know about.
 
-Reads:  linux/tap-ports.tsv, host/tests/listeners.tsv, the sources of host/, apps/, modules/, utils/ and PTP/ (tests
+Reads:  core/linux/tap-ports.tsv, host/tests/listeners.tsv, the sources of host/, apps/, modules/, utils/ and PTP/ (tests
         left out) and the docker-compose*.yml files at the top.
 Writes: nothing.
 Status: used by CI (.github/workflows/ci.yml, "Every socket the code opens has a row").
@@ -18,7 +18,7 @@ Needs:  the submodules.
 Usage:  python3 -I host/tests/listeners.py [--root FOLDER] [--found]
         --found lists each place found; exit 1 when the code and the declarations differ.
 Tutorial: add a socket, run this, and add (or count up) the line of its file in listeners.tsv; a socket that receives
-        needs a row in linux/tap-ports.tsv.
+        needs a row in core/linux/tap-ports.tsv.
 Related: host/tests/port-defaults.py (the default numbers), host/tests/manual-ports.py (the manual).
 """
 import argparse
@@ -28,7 +28,7 @@ import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-FOLDERS = ('host', 'apps', 'modules', 'utils', 'PTP')
+FOLDERS = ('host', 'apps', 'modules', 'utils', 'core/utils', 'core/plugin', 'PTP')
 SKIPPED_FOLDERS = {'target', 'tests', 'test', 'examples', 'node_modules', 'web'}
 # what opens a socket, or a port of a container
 OPENS = re.compile('|'.join((
@@ -112,7 +112,7 @@ def holds(port_cell, port):
 def check(root):
     """Gives (the problems, how many places were compared). Why: main prints them."""
     rows = [dict(zip(('tier', 'protocol', 'port', 'owner', 'service', 'bind', 'callers', 'what'), fields))
-            for fields in table_lines(os.path.join(root, 'linux/tap-ports.tsv'), 8)]
+            for fields in table_lines(os.path.join(root, 'core/linux/tap-ports.tsv'), 8)]
     services = {row['service'] for row in rows}
     problems = []
     declared = {}
@@ -127,22 +127,22 @@ def check(root):
             if name in services:
                 named.add(name)
             elif name not in NO_ROW:
-                problems.append(f'listeners.tsv: {path}: {name} is no row of linux/tap-ports.tsv')
+                problems.append(f'listeners.tsv: {path}: {name} is no row of core/linux/tap-ports.tsv')
     found = places(root)
     for path, numbers in sorted(found.items()):
         if declared.get(path) != len(numbers):
             problems.append(f'{path}: opens a socket in {len(numbers)} places (lines {", ".join(map(str, numbers))}), '
-                            f'listeners.tsv declares {declared.get(path, 0)}: add the row to linux/tap-ports.tsv and the line to listeners.tsv')
+                            f'listeners.tsv declares {declared.get(path, 0)}: add the row to core/linux/tap-ports.tsv and the line to listeners.tsv')
     for path in sorted(set(declared) - set(found)):
         problems.append(f'listeners.tsv: {path} opens no socket now: take its line out')
     # a container that nothing but its compose file opens is held by the compose check below
     for row in rows:
         if row['owner'] == 'tap' and row['service'] not in named:
-            problems.append(f'linux/tap-ports.tsv: {row["service"]} has no place in listeners.tsv that opens it')
+            problems.append(f'core/linux/tap-ports.tsv: {row["service"]} has no place in listeners.tsv that opens it')
     for name, address, port, protocol in published(root):
         matching = [row for row in rows if row['owner'] == 'docker' and row['protocol'] == protocol and holds(row['port'], port)]
         if not matching:
-            problems.append(f'{name}: publishes {protocol or "on"} {port}, and linux/tap-ports.tsv has no docker row for it')
+            problems.append(f'{name}: publishes {protocol or "on"} {port}, and core/linux/tap-ports.tsv has no docker row for it')
         elif address.startswith('127.') != (matching[0]['bind'] == 'loopback'):
             problems.append(f'{name}: {protocol} {port} is published on {address or "every address"}, its row says bind {matching[0]["bind"]}')
     for service in sorted({row['service'] for row in rows if row['owner'] == 'tap' and row['callers'] == 'control'}):

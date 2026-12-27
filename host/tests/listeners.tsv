@@ -1,6 +1,6 @@
 # Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 # Each file that opens a socket (Tap #115): host/tests/listeners.py counts the places and fails on a difference.
-# rows: the services of linux/tap-ports.tsv that are opened there, comma separated; or send (only sends, or reads the
+# rows: the services of core/linux/tap-ports.tsv that are opened there, comma separated; or send (only sends, or reads the
 # answers to what it sends), probe (opens to look something up, and closes), outside (not a socket of the Tap).
 # Not seen by this check: sockets that the NDI library, imported Companion plugins, GStreamer's own elements and the
 # containers' programs open by themselves.
@@ -18,9 +18,12 @@ apps/discovery/src/rtsp.rs                                 1  rtsp-discovery    
 apps/discovery/src/sap.rs                                  1  sap                            the SAP listener
 apps/ipmxl/src/pipeline.rs                                 1  rtp                            the GStreamer receiver
 apps/receivers/src/rtp.rs                                  1  rtp                            a multicast receiver
+apps/transport-stream-receiver/src/worker.rs               2  transport-in                   the MOIP transport stream receiver
 apps/nmos/src/is04.rs                                      1  probe                          is the address one of this computer
 apps/ntp/src/standby.rs                                    1  send                           asks a time server
 apps/x-ccu/src/visca.rs                                    1  send                           VISCA commands and their answers
+apps/x-blackmagic/src/discovery.rs                         1  mdns                           browses for switchers and decks
+apps/x-blackmagic/src/link.rs                              1  send                           talks to an ATEM switcher
 apps/x-companions/node/manager.mjs                         1  send                           OSC that a plugin asks to send
 apps/x-gateways/src/real.rs                                1  send                           a test against real equipment
 apps/x-lighting/src/artnet.rs                              1  send                           Art-Net from a port of the system
@@ -28,6 +31,7 @@ apps/x-ptz/src/api.rs                                      1  send              
 apps/x-ptz/src/driver.rs                                   1  send                           camera commands and their answers
 apps/x-ptz/src/engine.rs                                   2  ptz-freed,ptz-tsl              the two receivers
 apps/x-ptz/src/sim.rs                                      1  outside                        the simulated camera of the ptz-sim program and the tests
+apps/x-tally/src/control.rs                                3  tally-tsl-in,send              the TSL inputs, UDP and TCP; one more place only sends
 apps/x-tally/src/lib.rs                                    1  send                           tallies
 modules/AES70.WBSps.ca/rust/src/lib.rs                     2  aes70,mdns                     the device and its announcement
 modules/ANC.WBSps.ca/rust/src/receiver.rs                  1  rtp                            the ANC receiver
@@ -52,9 +56,9 @@ modules/SNMP.WBSps.ca/rust/src/client.rs                   1  send              
 modules/SNMP.WBSps.ca/rust/src/lib.rs                      2  snmp                           the agent, on 161 or 1161
 modules/Timer.WBSps.ca/rust/src/scoreboard_receive.rs      1  rtp                            the scoreboard streams
 modules/WebRTC.WBSps.ca/rust/src/session.rs                1  webrtc                         one socket each session
-utils/net/src/join.rs                                      2  rtp                            the one gate of the multicast joins
-utils/net/src/lib.rs                                       1  probe                          which address this computer has
+core/utils/net/src/join.rs                                      2  rtp                            the one gate of the multicast joins
+core/utils/net/src/lib.rs                                       1  probe                          which address this computer has
 utils/sacn/src/sender.rs                                   1  send                           sACN
 utils/transport-stream/src/send.rs                         1  send                           MPEG (Moving Picture Experts Group) transport stream output
-utils/telephone/src/line.rs                                4  outside                        wbs-telephone, a separate program
+utils/telephone/src/line.rs                                4  telephone                      TELEPHONE: SIP and the call audio
 PTP/SRC/src/net.rs                                         3  outside                        the standalone sniffer's capture; the Tap's own is apps/aoip/src/listen.rs

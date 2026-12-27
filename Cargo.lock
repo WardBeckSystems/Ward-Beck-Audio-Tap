@@ -225,6 +225,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "async-trait"
+version = "0.1.95"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1e479a42d1e9018dfd6bc42c7c719078ec5a9f697a53520cbdf076569af6fcf9"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "autocfg"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1446,10 +1457,57 @@ dependencies = [
 ]
 
 [[package]]
+name = "futures"
+version = "0.3.34"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9a31d2a3fbaaeb2af2368bbdd904aa8e812d3c04a1ee10d3171f52d556e5d0a3"
+dependencies = [
+ "futures-channel",
+ "futures-core",
+ "futures-io",
+ "futures-sink",
+ "futures-task",
+ "futures-util",
+]
+
+[[package]]
+name = "futures-channel"
+version = "0.3.34"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b1f9e3d69d39e4862ffed03ed071a76f9a13ba1d9109d355b0f0aa6b15e393c4"
+dependencies = [
+ "futures-core",
+ "futures-sink",
+]
+
+[[package]]
 name = "futures-core"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "92d699e522242e69e3003b94ecc1f960f3a5e015aa7c5d7486e65ad01dd94f5e"
+
+[[package]]
+name = "futures-io"
+version = "0.3.34"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "53c0fa8157de1303bfffdaa1cc2a673bfffb60102f76b0ef4441659124373fed"
+
+[[package]]
+name = "futures-macro"
+version = "0.3.34"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9fb9654ba8355388abeb8dcb4fc62f511300867002afc858860463bdd9fe0c44"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
+name = "futures-sink"
+version = "0.3.34"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1944426bf7d03f1d14f708785e4b33efd750b36d48a157b836b3efc15ede8e1d"
 
 [[package]]
 name = "futures-task"
@@ -1464,6 +1522,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0d50a92467f8ba5dd6e3ee5d4bd04d73ab2e4e1c44474a0674821dfce14b79bc"
 dependencies = [
  "futures-core",
+ "futures-macro",
+ "futures-sink",
  "futures-task",
  "pin-project-lite",
  "slab",
@@ -1681,6 +1741,12 @@ name = "hashbrown"
 version = "0.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8a9ee70c43aaf417c914396645a0fa852624801b24ebb7ae78fe8272889ac888"
+
+[[package]]
+name = "hashbrown"
+version = "0.15.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9229cfe53dfd69f0609a49f65461bd93001ea1ef889cd5529dd176593f5338a1"
 
 [[package]]
 name = "hashbrown"
@@ -1908,6 +1974,16 @@ dependencies = [
 
 [[package]]
 name = "if-addrs"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bf39cc0423ee66021dc5eccface85580e4a001e0c5288bae8bea7ecb69225e90"
+dependencies = [
+ "libc",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "if-addrs"
 version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c0a05c691e1fae256cf7013d99dad472dc52d5543322761f83ec8d47eab40d2b"
@@ -2031,7 +2107,7 @@ dependencies = [
  "simd_cesu8",
  "thiserror 2.0.21",
  "walkdir",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -2130,7 +2206,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d7c4b02199fee7c5d21a5ae7d8cfa79a6ef5bb2fc834d6e9058e89c825efdc55"
 dependencies = [
  "cfg-if",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -2211,6 +2287,16 @@ checksum = "d89e7ee0cfbedfc4da3340218492196241d89eefb6dab27de5df917a6d2e78cf"
 dependencies = [
  "cfg-if",
  "digest 0.10.7",
+]
+
+[[package]]
+name = "md-5"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "69b6441f590336821bb897fb28fc622898ccceb1d6cea3fde5ea86b090c4de98"
+dependencies = [
+ "cfg-if",
+ "digest 0.11.3",
 ]
 
 [[package]]
@@ -2663,7 +2749,7 @@ dependencies = [
  "libc",
  "redox_syscall",
  "smallvec",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -3069,6 +3155,30 @@ dependencies = [
  "libc",
  "untrusted 0.9.0",
  "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "rsipstack"
+version = "0.8.13"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "513dfb587149850c17953f2929739d0cf2f2270d17e553c32c54b152ccfb2590"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "bytes",
+ "futures",
+ "futures-util",
+ "if-addrs 0.14.0",
+ "md-5 0.11.0",
+ "memchr",
+ "parking_lot",
+ "rand 0.10.5",
+ "sha2 0.11.3",
+ "socket2 0.6.5",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
 ]
 
 [[package]]
@@ -4013,6 +4123,51 @@ dependencies = [
 ]
 
 [[package]]
+name = "tokio"
+version = "1.55.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ecb21a858e7bdbe77dd1bc4a733743458aa1264d26f127ee7de297c57de2af1e"
+dependencies = [
+ "bytes",
+ "libc",
+ "mio",
+ "pin-project-lite",
+ "signal-hook-registry",
+ "socket2 0.6.5",
+ "tokio-macros",
+ "windows-link 0.101.0",
+]
+
+[[package]]
+name = "tokio-macros"
+version = "2.7.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "78773a2a397f451582ce068015985c33193cf6dea8b74d2a639fe457b2f07b0e"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
+name = "tokio-util"
+version = "0.7.20"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e464cf451ba96ebfc6f9b6542f17ee8b8956e33f1e40d9690624e59d7a7f8a4b"
+dependencies = [
+ "bytes",
+ "futures-core",
+ "futures-io",
+ "futures-sink",
+ "futures-util",
+ "hashbrown 0.15.5",
+ "libc",
+ "pin-project-lite",
+ "slab",
+ "tokio",
+]
+
+[[package]]
 name = "toml_datetime"
 version = "1.1.3+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4244,6 +4399,7 @@ dependencies = [
  "libc",
  "serde_json",
  "signal-hook",
+ "tiny_http",
  "tungstenite",
  "ureq",
  "wbs-a566",
@@ -4300,6 +4456,7 @@ dependencies = [
  "wbs-osc",
  "wbs-paging",
  "wbs-patchbay",
+ "wbs-phone",
  "wbs-pipeline",
  "wbs-plugin",
  "wbs-pods",
@@ -4325,10 +4482,13 @@ dependencies = [
  "wbs-tap-inserts",
  "wbs-timer",
  "wbs-touchpanel",
+ "wbs-transport-stream-receiver",
+ "wbs-transport-stream-sender",
  "wbs-values",
  "wbs-venues",
  "wbs-watermark-app",
  "wbs-webrtc",
+ "wbs-x-blackmagic",
  "wbs-x-ccu",
  "wbs-x-companions",
  "wbs-x-conditioning",
@@ -4914,6 +5074,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "wbs-gpu"
+version = "26.12.13"
+
+[[package]]
 name = "wbs-graphic-eq"
 version = "26.12.13"
 source = "git+https://github.com/WardBeckSystems/M402G-Graphic-EQ.WBSps.ca#81c082ff980b115b130dac2c10b83e01a029dbb9"
@@ -5153,7 +5317,7 @@ source = "git+https://github.com/WardBeckSystems/MODULES.DYNAMICS.M406B-Compress
 [[package]]
 name = "wbs-m423"
 version = "26.12.13"
-source = "git+https://github.com/WardBeckSystems/M423-Long-Delay.WBSps.ca#63ad3b02d1f20d6133a5128a399147727fa75acf"
+source = "git+https://github.com/WardBeckSystems/M423-Long-Delay.WBSps.ca#61e9e8ac3279122838da03cdff7b2e3489e447f2"
 dependencies = [
  "serde_json",
 ]
@@ -5433,6 +5597,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "wbs-phone"
+version = "26.12.22"
+dependencies = [
+ "serde_json",
+ "tokio",
+ "wbs-common",
+ "wbs-inserts",
+ "wbs-log",
+ "wbs-mxl",
+ "wbs-plugin",
+ "wbs-plugin-build",
+ "wbs-rackio",
+ "wbs-tally",
+ "wbs-telephone",
+]
+
+[[package]]
 name = "wbs-pipeline"
 version = "26.12.22"
 dependencies = [
@@ -5517,6 +5698,7 @@ dependencies = [
  "wbs-log",
  "wbs-plugin",
  "wbs-plugin-build",
+ "wbs-tsl",
 ]
 
 [[package]]
@@ -5534,6 +5716,7 @@ name = "wbs-racks"
 version = "26.12.22"
 dependencies = [
  "serde_json",
+ "wbs-common",
  "wbs-inserts",
  "wbs-log",
  "wbs-mxl",
@@ -5681,7 +5864,7 @@ version = "26.12.22"
 dependencies = [
  "aes 0.8.4",
  "hmac 0.12.1",
- "md-5",
+ "md-5 0.10.6",
  "serde_json",
  "sha1 0.10.7",
  "wbs-common",
@@ -5817,6 +6000,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "wbs-telephone"
+version = "26.12.22"
+dependencies = [
+ "rsipstack",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
 name = "wbs-timer"
 version = "26.12.22"
 dependencies = [
@@ -5862,7 +6054,43 @@ name = "wbs-transport-stream"
 version = "26.12.22"
 dependencies = [
  "socket2 0.5.10",
+ "wbs-gpu",
 ]
+
+[[package]]
+name = "wbs-transport-stream-receiver"
+version = "26.12.22"
+dependencies = [
+ "serde_json",
+ "socket2 0.5.10",
+ "wbs-common",
+ "wbs-gpu",
+ "wbs-log",
+ "wbs-mxl",
+ "wbs-net",
+ "wbs-plugin",
+ "wbs-plugin-build",
+ "wbs-sdp",
+ "wbs-transport-stream",
+]
+
+[[package]]
+name = "wbs-transport-stream-sender"
+version = "26.12.22"
+dependencies = [
+ "serde_json",
+ "wbs-common",
+ "wbs-log",
+ "wbs-mxl",
+ "wbs-plugin",
+ "wbs-plugin-build",
+ "wbs-transport-stream",
+ "wbs-transport-stream-receiver",
+]
+
+[[package]]
+name = "wbs-tsl"
+version = "26.12.22"
 
 [[package]]
 name = "wbs-values"
@@ -5921,6 +6149,7 @@ dependencies = [
  "opus-codec",
  "serde_json",
  "str0m",
+ "ureq",
  "wbs-common",
  "wbs-log",
  "wbs-mxl",
@@ -5928,6 +6157,19 @@ dependencies = [
  "wbs-plugin",
  "wbs-plugin-build",
  "wbs-rackio",
+]
+
+[[package]]
+name = "wbs-x-blackmagic"
+version = "26.12.22"
+dependencies = [
+ "mdns-sd",
+ "serde_json",
+ "wbs-common",
+ "wbs-log",
+ "wbs-plugin",
+ "wbs-plugin-build",
+ "wbs-tally",
 ]
 
 [[package]]
@@ -5957,14 +6199,18 @@ dependencies = [
 name = "wbs-x-conditioning"
 version = "26.12.22"
 dependencies = [
+ "libc",
+ "mxl",
  "schemars",
  "serde",
  "serde_json",
  "tiny_http",
  "ureq",
+ "wbs-common",
  "wbs-log",
  "wbs-plugin",
  "wbs-plugin-build",
+ "wbs-sys",
 ]
 
 [[package]]
@@ -6106,7 +6352,9 @@ dependencies = [
  "wbs-log",
  "wbs-plugin",
  "wbs-plugin-build",
+ "wbs-sacn",
  "wbs-tally",
+ "wbs-tsl",
 ]
 
 [[package]]
@@ -6262,7 +6510,7 @@ checksum = "b8e83a14d34d0623b51dce9581199302a221863196a1dde71a7663a4c2be9deb"
 dependencies = [
  "windows-implement",
  "windows-interface",
- "windows-link",
+ "windows-link 0.2.1",
  "windows-result",
  "windows-strings",
 ]
@@ -6274,7 +6522,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e1d6f90251fe18a279739e78025bd6ddc52a7e22f921070ccdc67dde84c605cb"
 dependencies = [
  "windows-core",
- "windows-link",
+ "windows-link 0.2.1",
  "windows-threading",
 ]
 
@@ -6307,13 +6555,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5"
 
 [[package]]
+name = "windows-link"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f4e57b2aae53a240c62b65069a63eaf8d5fa747f5d0d8e670c5210a98847bce4"
+
+[[package]]
 name = "windows-numerics"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6e2e40844ac143cdb44aead537bbf727de9b044e107a0f1220392177d15b0f26"
 dependencies = [
  "windows-core",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -6322,7 +6576,7 @@ version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7781fa89eaf60850ac3d2da7af8e5242a5ea78d1a11c49bf2910bb5a73853eb5"
 dependencies = [
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -6331,7 +6585,7 @@ version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7837d08f69c77cf6b07689544538e017c1bfcf57e34b4c0ff58e6c2cd3b37091"
 dependencies = [
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -6358,7 +6612,7 @@ version = "0.61.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
 dependencies = [
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -6383,7 +6637,7 @@ version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3949bd5b99cafdf1c7ca86b43ca564028dfe27d66958f2470940f73d86d75b37"
 dependencies = [
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]

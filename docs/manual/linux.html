@@ -155,7 +155,7 @@ Enter = go on as marked, numbers (like: 2 5) = change those lines and go on, n =
     <tr><th>Where</th><th>Expect</th></tr>
     <tr><td>Sound settings</td><td>New Ward-Beck virtual outputs (the <code>wbs_…</code> buses). Your normal speakers keep working; the Tap mirrors to them with a feedback guard.</td></tr>
     <tr><td>Web app</td><td>Everything: meters of the computer's sound, patchbay, generators, AES67 / SAP, Dante discovery, PTP / gPTP, NTP.</td></tr>
-    <tr><td>System monitor</td><td>Processes named <code>ward-beck-…</code>, one for each module: <!-- processes:count -->132 processes, 48 of them only while something is routed to them<!-- /processes:count -->.</td></tr>
+    <tr><td>System monitor</td><td>Processes named <code>ward-beck-…</code>, one for each module: <!-- processes:count -->136 processes, 48 of them only while something is routed to them<!-- /processes:count -->.</td></tr>
     <tr><td>Processor and memory</td><td>Measured 2026-12-18 on an AMD Ryzen 5 9600X (6 cores, 12 threads), a clean install, the Tap in
       processes (as installed), no sound routed. 100% is one core, a twelfth of this processor. Two runs of 60 s each:
       <div class="tablewrap"><table>
@@ -182,8 +182,9 @@ Enter = go on as marked, numbers (like: 2 5) = change those lines and go on, n =
   <h2 id="ports">Ports</h2>
   <p>Every port the Tap listens on. <em>This computer</em> means 127.0.0.1 only; no other computer can reach it.
     Local only: no other computer is heard. CODEC LINK receives on 127.0.0.1, PTZ refuses any other address, and WEB RTC
-    reads only what this computer sends. Lab: as Full node. One table gives both the firewall rules and the
-    binds (<code>linux/tap-ports.tsv</code>): a port listens on every interface only in a profile whose firewall rules
+    reads only what this computer sends. The TSL inputs of TALLY open on the address you give, and a TELEPHONE line that
+    you fill in calls its exchange. Lab: as Full node. One table gives both the firewall rules and the
+    binds (<code>core/linux/tap-ports.tsv</code>): a port listens on every interface only in a profile whose firewall rules
     open it.</p>
   <div class="tablewrap card"><table>
     <tr><th>Port</th><th>What</th><th>Listen only</th><th>Full node</th><th>Who may call</th><th>The installer opens it</th></tr>
@@ -194,7 +195,10 @@ Enter = go on as marked, numbers (like: 2 5) = change those lines and go on, n =
     <tr><td>TCP any free port</td><td>Rack processes, reached by the Tap itself</td><td>this computer</td><td>this computer</td><td>the Tap’s own processes</td><td>no</td></tr>
     <tr><td>UDP port of your choice</td><td>PTZ FreeD read-back, on the address you give</td><td>the address you give</td><td>the address you give</td><td>any sender (not checked)</td><td>no</td></tr>
     <tr><td>UDP port of your choice</td><td>PTZ tally in (TSL), on the address you give</td><td>the address you give</td><td>the address you give</td><td>any sender (not checked)</td><td>no</td></tr>
+    <tr><td>UDP and TCP port of your choice</td><td>TALLY&#x27;s TSL inputs, on the address you give</td><td>the address you give</td><td>the address you give</td><td>any sender (not checked)</td><td>no</td></tr>
+    <tr><td>UDP port of your choice</td><td>MOIP transport stream receiver; open it yourself for unicast behind a firewall</td><td>the address you give</td><td>the address you give</td><td>any sender (not checked)</td><td>no</td></tr>
     <tr><td>UDP any free port</td><td>WEB RTC media, one port each session</td><td>this computer’s network address</td><td>this computer’s network address</td><td>the browser of the session</td><td>no</td></tr>
+    <tr><td>UDP any free port</td><td>TELEPHONE lines: SIP to your exchange and the call audio</td><td>this computer’s network address</td><td>this computer’s network address</td><td>any sender (not checked)</td><td>no</td></tr>
     <tr><td>UDP 5060</td><td>SIP announcements (multicast)</td><td>every interface</td><td>every interface</td><td>anyone: receive or read only</td><td>no</td></tr>
     <tr><td>UDP 5200-5218</td><td>CODEC LINK receive; open it yourself for unicast behind a firewall</td><td>every interface</td><td>every interface</td><td>any sender (not checked)</td><td>no</td></tr>
     <tr><td>UDP 319</td><td>PTP event (the PTP sniffer)</td><td>every interface</td><td>every interface</td><td>anyone: receive or read only</td><td>yes</td></tr>

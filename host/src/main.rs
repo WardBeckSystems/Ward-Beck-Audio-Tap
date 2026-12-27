@@ -31,10 +31,11 @@
 //! The host plugs in each application (`plug_all`), starts them in that order and serves HTTP. The host knows the
 //! applications only to plug them in and for the self-test.
 
-use std::process::{exit, Command, Stdio};
+use std::process::exit;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+mod browser;
 mod http;
 mod instance;
 mod keep;
@@ -61,6 +62,13 @@ use wbs_plugin::services;
 /// AES67 transmitters start.
 fn plug_all() {
     include!(concat!(env!("OUT_DIR"), "/plug_all.rs"));
+}
+
+/// Asks each plugin that has a `subcommand` whether these arguments are its own program (build.rs writes the list).
+///
+/// Why: a plugin can run heavy work in a process apart from the Tap, from the Tap's own executable.
+fn subcommand(arguments: &[String]) -> Option<i32> {
+    include!(concat!(env!("OUT_DIR"), "/subcommands.rs"))
 }
 
 /// Runs the self-test of the shell and then the `check` of each plugin. It exits 0 when all pass, else 1.
@@ -91,26 +99,15 @@ fn self_test() -> ! {
     exit(0)
 }
 
-/// Opens `url` in the system browser after `delay` (Python launch_browser). It does nothing without a display.
+/// Opens `url` in the system browser after `delay` (Python launch_browser). It does nothing without a screen.
 ///
 /// Why: a Tap started from the desktop shows its interface at once.
 fn launch_browser(url: String, delay: Duration) -> std::thread::JoinHandle<()> {
     wbs_common::spawn_named("browser-open", move || {
         std::thread::sleep(delay);
-        if std::env::var_os("DISPLAY").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none() {
-            return;
+        if browser::has_screen() {
+            browser::open(&url);
         }
-        let _ = Command::new("xdg-open")
-            .arg(&url)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map(|mut child| {
-                wbs_common::spawn_named("browser-wait", move || {
-                    let _ = child.wait();
-                })
-            });
     })
 }
 
@@ -218,6 +215,10 @@ fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let has = |names: &[&str]| arguments.iter().any(|argument| names.contains(&argument.as_str()));
 
+    // A plugin's own program (a picture converter) is not a Tap either: its plugin runs it and gives the exit code.
+    if let Some(code) = subcommand(&arguments) {
+        exit(code);
+    }
     // The text screen is not a Tap either: it reads a running one (user, 2026-12-22: the TUI on Windows, Linux and macOS).
     if has(&["--tui", "tui"]) {
         exit(text_screen::run(&arguments));

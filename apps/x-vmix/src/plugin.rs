@@ -3,7 +3,7 @@
 //!
 //! Why a separate file: the connection to the host is one job. The host calls `plug`.
 
-use crate::engine::{AUXES, DSKS, KEYERS, KEY_MODES, MACROS, MEDIA, PRESETS, SCENES, SOURCES};
+use crate::engine::{AUXES, BOX_CENTRE, BOX_PRESETS, BOX_SIZE, DSKS, INPUTS, KEYERS, KEY_MODES, MACROS, MEDIA, MIX_EFFECTS, PRESETS, SCENES, SOURCES};
 use wbs_plugin::params::Param;
 use wbs_plugin::reply::loads_obj;
 use wbs_plugin::{json_reply, Plugin, RouteResult};
@@ -50,6 +50,7 @@ const API: &str = "/api/vmix";
 pub fn params() -> Vec<Param> {
     let highest_source = SOURCES as f64;
     let mut parameters = vec![
+        Param::number(MODULE, "vmix/me", "M/E · PANEL ON", 1.0, MIX_EFFECTS as f64, "", 1.0).read(API, "/me").write(API, r#"{"delegate": $v}"#),
         // X730
         Param::number(MODULE, "vmix/pgm", "VISION MIXER · PGM", 1.0, highest_source, "", 1.0).read(API, "/pgm").write(API, r#"{"pgm": $v}"#).on_air(),
         Param::number(MODULE, "vmix/pvw", "VISION MIXER · PST", 1.0, highest_source, "", 1.0).read(API, "/pvw").write(API, r#"{"pvw": $v}"#),
@@ -82,6 +83,15 @@ pub fn params() -> Vec<Param> {
         parameters.push(Param::number(MODULE, parameter_path("fill"), label("FILL"), 0.0, SOURCES as f64, "", 1.0).read(API, format!("/keyers/{index}/fill")).write(API, format!(r#"{{"key": {keyer}, "fill": $v}}"#)));
         parameters.push(Param::number(MODULE, parameter_path("clip"), label("CLIP"), 0.0, 1.0, "", 0.01).read(API, format!("/keyers/{index}/clip")).write(API, format!(r#"{{"key": {keyer}, "clip": $v}}"#)));
         parameters.push(Param::number(MODULE, parameter_path("gain"), label("GAIN"), 0.0, 1.0, "", 0.01).read(API, format!("/keyers/{index}/gain")).write(API, format!(r#"{{"key": {keyer}, "gain": $v}}"#)));
+        // X759: the keyer's box
+        parameters.push(Param::boolean(MODULE, parameter_path("box/on"), label("BOX ON")).read(API, format!("/keyers/{index}/box/on")).write(API, format!(r#"{{"key": {keyer}, "box": {{"on": $v}}}}"#)).on_air());
+        for (setting, name, (lowest, highest)) in [("x", "BOX X", BOX_CENTRE), ("y", "BOX Y", BOX_CENTRE), ("size", "BOX SIZE", BOX_SIZE)] {
+            parameters.push(Param::number(MODULE, parameter_path(&format!("box/{setting}")), label(name), lowest, highest, "", 0.01).read(API, format!("/keyers/{index}/box/{setting}")).write(API, format!(r#"{{"key": {keyer}, "box": {{"{setting}": $v}}}}"#)).on_air());
+        }
+        parameters.push(Param::boolean(MODULE, parameter_path("fly"), label("FLY")).read(API, format!("/keyers/{index}/fly")).write(API, format!(r#"{{"key": {keyer}, "fly": $v}}"#)));
+        for preset in BOX_PRESETS {
+            parameters.push(Param::action(MODULE, parameter_path(&format!("box/{}", preset.replace('-', "_"))), label(&format!("BOX {}", preset.to_uppercase()))).write(API, format!(r#"{{"key": {keyer}, "box_preset": "{preset}"}}"#)).on_air());
+        }
     }
     // X733
     for downstream in 1..=DSKS {
@@ -157,7 +167,7 @@ fn chroma_parameters() -> Vec<Param> {
 /// `on_air` (LOGIC needs ARM); the picks only say what a later cut takes.
 fn follow_parameters() -> Vec<Param> {
     use crate::follow::{Detector, ATTACK_RANGE, GPIS, HOLD_OFF_RANGE, PTZ_PRESETS, RELEASE_RANGE, THRESHOLD_RANGE, WIDE_AFTER_RANGE};
-    let sources = SOURCES as f64;
+    let sources = INPUTS as f64;
     let mut list = vec![
         Param::boolean(MODULE, "vmix/follow/auto", "AUDIO FOLLOW · AUTO-FOLLOW").read(API, "/follow/auto_follow").write(API, r#"{"auto_follow": $v}"#).on_air(),
         Param::options(MODULE, "vmix/follow/set", "AUDIO FOLLOW · CAMERA SET", &["A", "B"]).read(API, "/follow/set").write(API, r#"{"follow_set": $v}"#),

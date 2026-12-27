@@ -42,6 +42,8 @@ puts lines in. An update starts from your choices (`tap.json`: `"left_out"`, `"s
 update keeps them and a new install stops with exit 2. A rule, policy or package that an earlier install put in stays when its line is
 left out later (`uninstall.sh` removes the rules and the policy); the bridge, the OBS plugin, SNMP and the XTM do go.
 
+**Modules** (`--modules router,INPUTS` / `--modules-file FILE`, [docs/INSTALL-PROFILES.md](../docs/INSTALL-PROFILES.md) §2a): what is not named is not started; a new install on a terminal asks, an upgrade keeps the choice.
+
 **With the XTM, offline** ("Tap with benefits"): [ward-beck-audio-tap-linux-site.tar.gz](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-linux-site.tar.gz)
 carries the XTM in `site/`; `install.sh` puts it in `~/.local/share/ward-beck-audio-tap/site` and then
 http://localhost:8467/ is the XTM (the Tap's own page moves to http://localhost:8467/tap). `--site` / `--no-site`

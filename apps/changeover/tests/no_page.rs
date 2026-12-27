@@ -5,9 +5,11 @@
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use wbs_changeover::picture::Prober;
 use wbs_changeover::worker::Worker;
 use wbs_changeover::OUTPUT_FLOW;
 use wbs_mxl::{engine, MxlFlow};
+use wbs_plugin::services::PictureProbe;
 
 fn post(value: Value) {
     wbs_changeover::post(value.as_object().unwrap()).unwrap();
@@ -88,6 +90,24 @@ fn a_lost_primary_is_changed_over_with_no_page() {
     follower.step(at);
     assert_eq!((tally("primary"), tally("primary/lost")), (json!(true), json!(false)), "{}", wbs_changeover::status());
     assert_eq!(ROUTED.lock().unwrap().last().unwrap()["take"]["source"], "video-one");
+
+    // PRIMARY's picture goes black while its audio stays good: BLACK after its hold, SECONDARY is taken.
+    let mut prober = Prober::new(at);
+    let mut number = 0;
+    let mut look = |prober: &mut Prober, worker: &mut Worker, at: &mut Instant, milliseconds: u64, black: &str| {
+        for _ in 0..milliseconds / 100 {
+            run(worker, at, 100, &[&primary, &secondary]);
+            number += 1;
+            prober.step(*at, true, &|id| Ok(PictureProbe { head: number, luma_percent: Some(if id == black { 0.0 } else { 40.0 }), fingerprint: number }));
+        }
+    };
+    look(&mut prober, &mut worker, &mut at, 3000, "video-one");
+    follower.step(at);
+    assert_eq!((tally("secondary"), tally("primary/black"), tally("secondary/black")), (json!(true), json!(true), json!(false)), "{}", wbs_changeover::status());
+    assert_eq!(ROUTED.lock().unwrap().last().unwrap()["take"]["source"], "video-two");
+    look(&mut prober, &mut worker, &mut at, 4000, "");
+    follower.step(at);
+    assert_eq!((tally("primary"), tally("primary/black")), (json!(true), json!(false)), "{}", wbs_changeover::status());
     wbs_mxl::unregister_flow(OUTPUT_FLOW);
     output.close();
 }

@@ -85,7 +85,10 @@ if not (keep and key in document):
 open(path, "w").write(json.dumps(document, indent=2) + "\n")
 PY
   elif grep -q "\"$key\"" "$file"; then
-    [ "$keep" = keep ] || sed -i -E "s/\"$key\": *(\"[^\"]*\"|\[[^]]*\]|true|false|null|[0-9]+)/\"$key\": $value/" "$file"
+    # the whole file as one text: an array that the Tap wrote is on several lines
+    [ "$keep" = keep ] || { awk -v key="\"$key\"" -v value="$value" '{ document = document $0 "\n" }
+      END { if (match(document, key ": *(\"[^\"]*\"|[[][^]]*[]]|true|false|null|[0-9]+)")) document = substr(document, 1, RSTART - 1) key ": " value substr(document, RSTART + RLENGTH)
+            printf "%s", document }' "$file" > "$file.new" && cat "$file.new" > "$file"; rm -f "$file.new"; }
   else
     sed -i "0,/{/s//{\n  \"$key\": $value,/" "$file"
   fi
@@ -94,7 +97,11 @@ PY
 # Why: one table drives the rules a profile opens, the ones every change removes, and the Tap's binds (tap-ports.tsv,
 # beside this file; TAP_PORTS names another). tap_firewall_rules <profile> <snmp true|false>: one rule a line,
 # "<udp|tcp|rtp> <port or first-last>", in the order of the table.
-TAP_PORTS=${TAP_PORTS:-$(dirname "${BASH_SOURCE[0]}")/tap-ports.tsv}
+# An installed kit has the table beside this file; a source checkout has it in the submodule core/.
+if [ -z "${TAP_PORTS:-}" ]; then
+  TAP_PORTS=$(dirname "${BASH_SOURCE[0]}")/tap-ports.tsv
+  [ -r "$TAP_PORTS" ] || TAP_PORTS=$(dirname "${BASH_SOURCE[0]}")/../core/linux/tap-ports.tsv
+fi
 tap_firewall_rules() {
   local profile="$1" snmp="$2" tier protocol port
   [ -r "$TAP_PORTS" ] || { echo "✘ $TAP_PORTS: missing (the table of the firewall)" >&2; return 1; }

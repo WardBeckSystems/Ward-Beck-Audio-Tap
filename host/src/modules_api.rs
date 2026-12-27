@@ -19,7 +19,7 @@ pub fn get() -> Reply {
     wbs_plugin::json_reply(&json!({
         "catalogue": modules::catalogue_json(),
         "costs": modules::costs_json(),
-        "asked": modules::asked_names(),
+        "asked": modules::current_names(&modules::asked_names()),
         "processes": running.limited().then(|| running.json()["processes"].clone()),
         "fixed_by_environment": modules::environment_names().is_some(),
     }))

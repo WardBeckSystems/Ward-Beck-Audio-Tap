@@ -2,8 +2,9 @@
 //! `--keep`: runs the Tap as a child and starts it again after each exit, but not after an ABANDON (exit 75).
 //!
 //! Why: on Linux, systemd does this (linux/ward-beck-audio-tap.service). The Windows Task Scheduler does not start a
-//! task again that ended with exit 0, and it cannot tell exit 75 from the others. Thus the Windows task runs
-//! `ward-beck-audio-tap --keep` (windows/install.ps1), and this file has the same rule as the service (Tap #41).
+//! task again that ended with exit 0, and it cannot tell exit 75 from the others. Thus a Windows task or another starter
+//! runs `ward-beck-audio-tap --keep`, and this file has the same rule as the service (Tap #41). The DOS release installs
+//! no task: its WARD-BECK-TAP.bat starts the Tap without `--keep`.
 
 use crate::http::EXIT_ABANDON;
 use std::collections::VecDeque;

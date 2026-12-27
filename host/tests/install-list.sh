@@ -48,8 +48,11 @@ package() {  # package <linux|macos> <name> [site]
   local download_folder="$TEMPORARY_FOLDER/$2"
   mkdir -p "$download_folder"
   for file in "$ROOT/$1"/*; do [ -d "$file" ] || cp -L "$file" "$download_folder/"; done
+  # the Linux package holds the tables of the submodule core/ beside its scripts (release.yml)
+  [ "$1" != linux ] || cp -L "$ROOT"/core/linux/*.tsv "$download_folder/"
   for architecture in x86_64 arm64; do echo plugin > "$download_folder/wbs-tap-obs-$architecture.so"; done
   for suffix in "" -x86_64 -arm64; do printf '#!/bin/sh\nexit 0\n' > "$download_folder/ward-beck-audio-tap$suffix"; chmod +x "$download_folder/ward-beck-audio-tap$suffix"; done
+  [ "$1" != macos ] || cp "$ROOT/linux/tap-modules.sh" "$ROOT/core/linux/tap-modules.tsv" "$ROOT/core/linux/tap-modules-cost.tsv" "$download_folder/"
   [ "${3:-}" = site ] && { mkdir -p "$download_folder/site"; echo xtm > "$download_folder/site/index.html"; }
   return 0
 }
@@ -130,7 +133,7 @@ table_rows() {  # table_rows <profile>: "protocol port" a line, sorted
     if (tier == "listen") opened = (profile == "listen" || profile == "full" || profile == "lab")
     if (tier == "full" || tier == "snmp") opened = (profile == "full" || profile == "lab")
     if (tier == "lab") opened = (profile == "lab")
-    if (opened) print $2, $3 }' "$ROOT/linux/tap-ports.tsv" | sort
+    if (opened) print $2, $3 }' "$ROOT/core/linux/tap-ports.tsv" | sort
 }
 firewall_opened() {  # what the installer opened in the uncomplicated firewall, as "protocol port", sorted
   sed -n 's/^sudo -n ufw allow proto \([a-z]*\) to \([^ ]*\) port \([0-9:]*\) .*/\1 \2 \3/p' "$CALLS" \
@@ -288,6 +291,22 @@ eq "numbers and names pick buckets (a wrong one is asked again)" "$EXIT_STATUS/$
 run lin "\n"
 eq "  an update does not ask" "$(grep -c 'Enter = every module' "$TEMPORARY_FOLDER/out")/$(modules_in_json)" '0/["OUTPUTS","INTERCOM"]'
 
+run lin - --yes --modules filters
+eq "  a module and a bucket of one word: the case says which" "$(modules_in_json)" '["filters"]'
+run lin - --yes --modules Filters
+eq "  in another case it is the bucket" "$(modules_in_json)" '["FILTERS"]'
+run lin - --yes --modules TIMING,Games
+eq "  an old bucket name becomes the names that hold its modules" "$(modules_in_json)" '["TIMERS","SYNCH","CLOCKS","SHOWS"]'
+new_home; run lin - --profile full --yes --modules INTERCOM --snmp
+says "  what a pick brings is said" "also starts filters, needed by coms"
+says "  SNMP on with its module left out is said" "SNMP needs the module(s) snmp"
+# The array that the Tap writes after a change in SETTINGS is on several lines; with no python3 the installer still replaces it
+new_home; mkdir -p "$(dirname "$TAP_JSON_FILE")"; printf '{\n  "modules": [\n    "router",\n    "coms"\n  ],\n  "profile": "full"\n}\n' > "$TAP_JSON_FILE"
+mv "$STAND_IN_FOLDER/python3" "$TEMPORARY_FOLDER/python3.aside"
+run lin - --yes --modules paging
+eq "no python3: an array on several lines is replaced" "$EXIT_STATUS/$(modules_in_json)/$(grep -c coms "$TAP_JSON_FILE")" '0/["paging"]/0'
+mv "$TEMPORARY_FOLDER/python3.aside" "$STAND_IN_FOLDER/python3"
+
 # --- long lines -------------------------------------------------------------------------------------------------------
 echo "Long lines break between words"
 # shown <COLUMNS, or empty for none>: the list with one long line of each kind, on an output that is no terminal
@@ -338,6 +357,17 @@ run mac - --yes --without firewall,browsers
 not_ran "--without leaves them out" "socketfilterfw|defaults write"
 new_home; run mac - --profile full --yes
 eq "--yes: SNMP" "$(json snmp)" true
+new_home; run mac - --profile full --yes --modules router
+eq "macOS --modules: kept in tap.json" "$EXIT_STATUS/$(modules_in_json)" '0/["router"]'
+run mac - --yes
+eq "  an upgrade keeps the choice" "$(modules_in_json)" '["router"]'
+run mac - --yes --modules INTERCOM
+eq "  --modules again replaces it" "$(modules_in_json)" '["INTERCOM"]'
+says "  what a pick brings is said" "also starts filters, needed by coms"
+new_home; run mac "\n\n" --profile full
+says "  a new install on a terminal asks" "Enter = every module"
+new_home; run mac - --profile full --yes --modules nonsense
+eq "  a wrong name: exit 2, nothing written or run" "$EXIT_STATUS $(changed)" "2 0"
 new_home; run mac - --profile full --yes --snmp
 eq "--snmp: SNMP" "$(json snmp)" true
 run mac -

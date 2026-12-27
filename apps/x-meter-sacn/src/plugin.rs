@@ -41,7 +41,7 @@ pub fn plug() {
 }
 
 /// The parameters: enable, start universe, start address, fixture mode, unlit level, priority, destination, the
-/// scale, law, colours and level of the lamps, and the network interface.
+/// scale, law, colours and level of the lamps, the network interface, every flow, the universe limit and re-address.
 pub fn params() -> Vec<wbs_plugin::params::Param> {
     use wbs_plugin::params::Param;
     const MODULE: &str = "meter-sacn";
@@ -61,6 +61,9 @@ pub fn params() -> Vec<wbs_plugin::params::Param> {
         Param::number(MODULE, "meter-sacn/level", "METERS SACN · LEVEL", 0.0, 100.0, "%", 1.0).read(PATH, "/level").write(PATH, write_body("level")),
         // last, so that the object ids of the parameters before it stay as they were
         Param::text(MODULE, "meter-sacn/interface", "METERS SACN · INTERFACE").read(PATH, "/interface").write(PATH, write_body("interface")),
+        Param::boolean(MODULE, "meter-sacn/every_flow", "METERS SACN · EVERY FLOW").read(PATH, "/every_flow").write(PATH, write_body("every_flow")),
+        Param::number(MODULE, "meter-sacn/max_universes", "METERS SACN · UNIVERSE LIMIT", 1.0, 1024.0, "", 1.0).read(PATH, "/max_universes").write(PATH, write_body("max_universes")),
+        Param::action(MODULE, "meter-sacn/readdress", "METERS SACN · RE-ADDRESS").write(PATH, r#"{"readdress": true}"#),
     ]
 }
 
@@ -71,8 +74,10 @@ mod tests {
     fn every_parameter_reads_and_writes() {
         let status = crate::get();
         for parameter in super::params() {
-            let (_, pointer) = parameter.get.as_ref().unwrap();
-            assert!(status.pointer(pointer).is_some(), "{} reads nothing at {pointer}", parameter.path);
+            // an action has nothing to read
+            if let Some((_, pointer)) = parameter.get.as_ref() {
+                assert!(status.pointer(pointer).is_some(), "{} reads nothing at {pointer}", parameter.path);
+            }
             let (_, body) = parameter.set.as_ref().unwrap();
             assert!(serde_json::from_str::<serde_json::Value>(&body.replace("$v", "1")).is_ok(), "{}", parameter.path);
         }

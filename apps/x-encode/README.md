@@ -34,6 +34,7 @@ Module (device name): `x-encoder`, `x-monitor-out`, `x-record`.
 | `x-record/online` | X757 RECORD · LINK | bool | yes | – | `GetXRecordOnline` |
 | `x-record/recording` | X757 RECORD · REC | bool | yes | – | `GetXRecordRecording` |
 | `x-record/paused` | X757 RECORD · PAUSED | bool | yes | – | `GetXRecordPaused` |
+| `x-record/fault` | X757 RECORD · FAULT | text | yes | – | `GetXRecordFault` |
 | `x-record/rec` | X757 RECORD · REC | action | – | yes | `FireXRecordRec` |
 | `x-record/stop` | X757 RECORD · STOP | action | – | yes | `FireXRecordStop` |
 | `x-record/pause` | X757 RECORD · PAUSE | action | – | yes | `FireXRecordPause` |

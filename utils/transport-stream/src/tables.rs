@@ -80,6 +80,14 @@ impl Tables {
             .any(|stream| stream.packet_identifier == packet_identifier && stream.audio.is_some())
     }
 
+    /// Tells if this packet identifier is H.264 (stream type 0x1b) or H.265 (0x24) video.
+    pub(crate) fn is_video(&self, packet_identifier: u16) -> bool {
+        self.programs
+            .values()
+            .flat_map(|program| &program.streams)
+            .any(|stream| stream.packet_identifier == packet_identifier && matches!(stream.stream_type, 0x1b | 0x24))
+    }
+
     /// Forgets the part of a section after a lost packet.
     pub(crate) fn discard(&mut self, packet_identifier: u16) {
         self.partial.remove(&packet_identifier);

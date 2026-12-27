@@ -3,11 +3,11 @@
 """The port tables of the Linux setup manual and the read-mes, made from the installer's port table (Tap #96, #114).
 
 Function: the manual's ports were typed by hand and missed the MOS (Media Object Server) ports. This writes them from
-linux/tap-ports.tsv, between the markers `<!-- ports:NAME -->` and `<!-- /ports:NAME -->` of docs/manual/linux.html:
+core/linux/tap-ports.tsv, between the markers `<!-- ports:NAME -->` and `<!-- /ports:NAME -->` of docs/manual/linux.html:
 `table` (the rows of the Ports table) and `listen`, `full`, `lab` (the "Firewall, in" cells of the profile table, also
 in linux/README.md and docs/DEPLOYMENT.md); and `mos` (the MOS port range) in docs/manual/first-mos.html.
 
-Reads:  linux/tap-ports.tsv (or --ports), and the four pages under the repository (or --root).
+Reads:  core/linux/tap-ports.tsv (or --ports), and the four pages under the repository (or --root).
 Writes: with --write, those pages; else nothing.
 Status: used by CI (.github/workflows/ci.yml, "Manual port tables").
 Rerun:  safe; the same input gives the same file.
@@ -47,6 +47,9 @@ NEVER_CELLS = {
     'webrtc': ('this computer’s network address', 'this computer’s network address'),
     'ptz-freed': (AS_GIVEN, AS_GIVEN),
     'ptz-tsl': (AS_GIVEN, AS_GIVEN),
+    'tally-tsl-in': (AS_GIVEN, AS_GIVEN),
+    'transport-in': (AS_GIVEN, AS_GIVEN),
+    'telephone': ('this computer’s network address', 'this computer’s network address'),
     'sip': ('every interface', 'every interface'),
     'codec-rtp': ('every interface', 'every interface'),
     'snmp': ('this computer', 'every interface'),
@@ -133,7 +136,7 @@ def render(page, text, contents):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--write', action='store_true', help='write the pages')
-    parser.add_argument('--ports', default=os.path.join(ROOT, 'linux/tap-ports.tsv'))
+    parser.add_argument('--ports', default=os.path.join(ROOT, 'core/linux/tap-ports.tsv'))
     parser.add_argument('--root', default=ROOT, help='the folder of the repository that holds the pages')
     arguments = parser.parse_args()
     differing = []
@@ -150,9 +153,9 @@ def main():
             print(f'written: {path}')
         else:
             differing.append(page)
-            sys.stdout.writelines(difflib.unified_diff(before.splitlines(True), after.splitlines(True), page, 'linux/tap-ports.tsv'))
+            sys.stdout.writelines(difflib.unified_diff(before.splitlines(True), after.splitlines(True), page, 'core/linux/tap-ports.tsv'))
     if differing:
-        sys.exit(f"✘ {', '.join(differing)} differ from linux/tap-ports.tsv: python3 -I host/tests/manual-ports.py --write")
+        sys.exit(f"✘ {', '.join(differing)} differ from core/linux/tap-ports.tsv: python3 -I host/tests/manual-ports.py --write")
     print('✔ the port tables of the manual and the read-mes match the port table')
 
 

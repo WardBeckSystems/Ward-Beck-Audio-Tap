@@ -3,14 +3,15 @@
 
 MIDI means Musical Instrument Digital Interface.
 
-## MIDI 2.0: draft, not in this source
+## MIDI 2.0: draft
 
-- **This source does not have MIDI 2.0 in the Tap.** It has no `/api/midi2` route. Its ports use MIDI 1.0 messages.
-- MIDI 2.0 work exists in two places. The M5202 MIDI repository has a draft profile and a face. A Tap engine for it is
-  not committed, and this document does not describe it.
+- The Tap has one MIDI 2.0 device for each module (`modules/MIDI.WBSps.ca`, `rust/src/midi2*.rs`): `/api/midi2` and
+  `/api/midi2/log`. It speaks MIDI-CI (Capability Inquiry) as System Exclusive over an ALSA (Advanced Linux Sound
+  Architecture) sequencer port, on Linux only. The Universal MIDI Packet transport is not built.
+- **Not tested against another MIDI 2.0 device.** It uses the development manufacturer identifier 7D. Nothing is
+  registered with the MIDI Association.
 - Each XTM (Ward-Beck XTM console) module repository can have `midi/profile.json` and `midi/README.md`. A tool makes
-  them (`tools/midi2_profiles.py` in WBSps.ca). They are drafts. They use the development manufacturer identifier 7D.
-  Nothing is registered with the MIDI Association. A profile file does not show that the Tap answers it.
+  them (`tools/midi2_profiles.py` in the XTM repository). They are drafts.
 
 ## MIDI 1.0: available
 
@@ -33,7 +34,10 @@ MIDI means Musical Instrument Digital Interface.
    Console 1 Fader.
 
 The Tap opens only a port with the exact name that you picked. It picks no port at first. The file is
-`console1.json` beside the log (`WBS_CONSOLE1_FILE` changes it).
+`console1.json` beside the log (`WBS_CONSOLE1_FILE` changes it). The MIDI layer leaves a picked port to Console 1
+(`GET /api/console1/claimed`), so that one knob moves one target.
+
+[CONSOLE1.md](CONSOLE1.md) draws what the keys switch: the EQ and compressor keys switch the channel's inserts.
 
 ### Logic
 

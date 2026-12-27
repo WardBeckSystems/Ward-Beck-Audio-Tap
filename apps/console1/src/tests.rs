@@ -21,7 +21,11 @@ impl Stand {
             stand.switch(&format!("faders/{channel}/on"), true);
             stand.switch(&format!("faders/{channel}/solo"), false);
         }
-        stand.switch("racks/m462b-11/eq_in", true);
+        for channel in 1..=30 {
+            // as the FADERS bucket starts: the equaliser insert in, the compressor insert out
+            stand.switch(&format!("faders/{channel}/filt"), true);
+            stand.switch(&format!("faders/{channel}/comp"), false);
+        }
         stand.number("racks/m462b-11/lf_hz", 80.0, (30.0, 400.0), "Hz", 1.0);
         stand.number("racks/m462b-11/lf_gain_db", 0.0, (-14.0, 14.0), "dB", 0.1);
         stand.number("racks/m466/comp_thld_db", -10.0, (-20.0, 0.0), "dB", 0.1);
@@ -105,7 +109,8 @@ fn selecting_a_track_moves_the_rings_to_that_channel() {
     assert_eq!(sent(&messages, 92), Some(48), "80 Hz of 30 … 400, logarithmic");
     assert_eq!(sent(&messages, 80), Some(127), "equaliser in");
     let messages = turn(&mut surface, &mut stand, 22, 127);
-    assert_eq!((sent(&messages, 21), sent(&messages, 91), sent(&messages, 80)), (Some(0), Some(0), Some(0)), "channel 2 has no value there: dark");
+    assert_eq!((sent(&messages, 21), sent(&messages, 91)), (Some(0), Some(0)), "channel 2 has no value there: dark");
+    assert_eq!(sent(&messages, 80), Some(127), "channel 2 has its equaliser insert in too");
 }
 
 #[test]
@@ -147,6 +152,26 @@ fn mute_is_the_channel_off_and_two_position_controls_work_from_knobs() {
     surface.select(Some(3));
     let messages = surface.feedback(&stand);
     assert_eq!(sent(&messages, 87), Some(127), "M462: the Q switch of the middle band");
+}
+
+#[test]
+fn the_equaliser_and_compressor_keys_switch_the_inserts_of_the_channel() {
+    let mut stand = Stand::new();
+    let mut surface = Surface::new(Model::ChannelStrip);
+    let messages = turn(&mut surface, &mut stand, 21, 127);
+    assert_eq!((sent(&messages, 80), sent(&messages, 46)), (Some(127), Some(0)), "equaliser insert in, compressor insert out");
+    turn(&mut surface, &mut stand, 80, 0);
+    turn(&mut surface, &mut stand, 46, 127);
+    assert_eq!((stand.value("faders/1/filt"), stand.value("faders/1/comp")), (Value::Switch(false), Value::Switch(true)));
+    // a change from the console moves the lamp
+    stand.write(&[Write { path: "faders/1/filt".into(), value: Value::Switch(true) }]);
+    assert_eq!(surface.feedback(&stand), vec![[0xB0, 80, 127]]);
+    // a channel with no module yet: the keys work, the knobs are dark
+    surface.select(Some(4));
+    surface.feedback(&stand);
+    let writes = surface.receive(&[0xB0, 46, 127], &stand);
+    assert_eq!(writes, vec![Write { path: "faders/4/comp".into(), value: Value::Switch(true) }]);
+    assert_eq!(surface.receive(&[0xB0, 47, 127], &stand), Vec::new());
 }
 
 #[test]

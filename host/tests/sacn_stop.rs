@@ -87,7 +87,7 @@ fn stop_ends_the_streams(arguments: &[&str], processes: &str, destination: &str,
     for subfolder in ["shm", "log", "carts", "config", "data", "state"] {
         std::fs::create_dir_all(folder.join(subfolder)).unwrap();
     }
-    std::fs::write(folder.join("log/meter-sacn.json"), format!(r#"{{"enabled": true, "universe": 1, "dest": "{destination}"}}"#)).unwrap();
+    std::fs::write(folder.join("log/meter-sacn.json"), format!(r#"{{"enabled": true, "universe": 1, "every_flow": true, "dest": "{destination}"}}"#)).unwrap();
     std::fs::write(folder.join("log/lighting.json"), format!(r#"{{"out": {{"enabled": true, "universe": 101, "dest": "{destination}"}}}}"#)).unwrap();
     plant_flow(&folder.join("shm"));
     let mut tap_command = Command::new(env!("CARGO_BIN_EXE_ward-beck-audio-tap"));

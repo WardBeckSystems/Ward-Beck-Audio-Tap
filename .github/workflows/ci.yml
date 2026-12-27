@@ -1,5 +1,5 @@
 # Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-# CI: every test of the workspace (host, plugin, apps, utils, the XTM modules' plugins), clippy with warnings as
+# CI: every test of the workspace (host, apps, utils, core, the XTM modules' plugins), clippy with warnings as
 # errors, and every plugin built on its own (cargo check -p <plugin>), on every push and pull request.
 # release.yml builds and packages; this is the gate.
 # Three style lints are allowed in .cargo/config.toml (indexed loops over planar audio, long callback types, DSP
@@ -34,7 +34,9 @@ jobs:
           persist-credentials: false
       - name: Release download links name real release files
         if: ${{ !cancelled() }}
-        run: python3 -I host/tests/release-links.py
+        run: |
+          python3 -I host/tests/release-links.py
+          python3 -I host/tests/test_release_links.py
       - name: No check step of this file hides another
         if: ${{ !cancelled() }}
         run: python3 -I host/tests/ci-check-steps.py
@@ -62,7 +64,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Submodules
-        run: git submodule update --init Generators PTP Watermark modules MXL-SDK && git submodule update --init --recursive modules/COMS.WBSps.ca
+        run: git submodule update --init core Generators PTP Watermark modules MXL-SDK && git submodule update --init --recursive modules/COMS.WBSps.ca
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1; the toolchain is the input below
         with:
           toolchain: 1.94.1
@@ -84,7 +86,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Submodules
-        run: git submodule update --init Generators PTP Watermark modules MXL-SDK && git submodule update --init --recursive modules/COMS.WBSps.ca
+        run: git submodule update --init core Generators PTP Watermark modules MXL-SDK && git submodule update --init --recursive modules/COMS.WBSps.ca
       - name: Plugin-Core beside the Tap (utils/gpu takes it by path)
         run: |
           git init -q ../Ward-Beck-Plugin-Core
@@ -110,7 +112,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Submodules
-        run: git submodule update --init Generators PTP Watermark modules MXL-SDK && git submodule update --init --recursive modules/COMS.WBSps.ca
+        run: git submodule update --init core Generators PTP Watermark modules MXL-SDK && git submodule update --init --recursive modules/COMS.WBSps.ca
       # Pinned: each Rust release adds clippy lints; move the pin on purpose, fixing what the new lints find.
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1; the toolchain is the input below
         with:
@@ -149,7 +151,7 @@ jobs:
         run: |
           git init -q ../footer-xtm
           git -C ../footer-xtm fetch -q --depth 1 https://github.com/WardBeckSystems/XTM.WBSps.ca "$(tr -d '[:space:]' < XTM_REF)"
-          git -C ../footer-xtm checkout -q FETCH_HEAD -- src/app
+          git -C ../footer-xtm checkout -q FETCH_HEAD -- src/app src/core
           python3 -I host/tests/footer-buckets.py --xtm ../footer-xtm
       - name: Shell scripts (shellcheck)
         if: ${{ !cancelled() }}
@@ -163,12 +165,31 @@ jobs:
       - name: Every test Tap moves every control port (host/tests/test-tap-ports.txt, Tap #69)
         if: ${{ !cancelled() }}
         run: bash host/tests/test-tap-ports.sh
+      # The POD-22 tables of the face at XTM_REF, beside the Tap: the meters' lamps are checked against them
+      # (apps/x-meter-sacn, test mirrors_the_face). Without them that test would skip, so here a skip fails.
+      - name: The face's POD-22 tables beside the Tap (XTM at XTM_REF)
+        if: ${{ !cancelled() }}
+        run: |
+          git init -q ../XTM.WBSps.ca
+          git -C ../XTM.WBSps.ca remote add origin https://github.com/WardBeckSystems/XTM.WBSps.ca.git
+          git -C ../XTM.WBSps.ca fetch -q --depth 1 origin "$(cat XTM_REF)"
+          git -C ../XTM.WBSps.ca checkout -q FETCH_HEAD
+          git -C ../XTM.WBSps.ca submodule update -q --init --depth 1 POD22.WBSps.ca
       - name: Tests
         if: ${{ !cancelled() }}
+        env:
+          REQUIRE_FACE_TABLES: '1'
         run: cargo test --workspace
       - name: Clippy
         if: ${{ !cancelled() }}
         run: cargo clippy --workspace --all-targets -- -D warnings
+      # A lock file written inside a checkout with a [patch] configuration above it holds entries that a clone of the
+      # module repository alone does not build, and `cargo test --locked` fails there (Tap #101).
+      - name: Each module's lock file holds only what the module builds
+        if: ${{ !cancelled() }}
+        run: |
+          bad=$(grep -l 'patch.unused' modules/*/rust/Cargo.lock modules/*/rust/*/Cargo.lock modules/*/*/rust/Cargo.lock 2>/dev/null || true)
+          test -z "$bad" || { echo "::error::lock files with unused patches: $bad"; exit 1; }
       # Modularity: every plugin builds on its own (no feature or dependency borrowed from another plugin in the
       # workspace build). The plugins are read from the host's Cargo.toml (cargo metadata), not listed here: each path
       # dependency of the host that builds its endpoint catalogue with wbs-plugin-build.
@@ -201,7 +222,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Submodules
-        run: git submodule update --init Generators PTP Watermark modules MXL-SDK && git submodule update --init --recursive modules/COMS.WBSps.ca
+        run: git submodule update --init core Generators PTP Watermark modules MXL-SDK && git submodule update --init --recursive modules/COMS.WBSps.ca
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1; the toolchain is the input below
         with:
           toolchain: 1.94.1

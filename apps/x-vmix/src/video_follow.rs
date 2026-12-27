@@ -8,16 +8,18 @@
 //! - TABLE: one rule for each of 64 sources: the channel (FADERS strip 1 … 128; 0 = none), ON and OFF levels, ATTACK,
 //!   RELEASE, DELAY (to match the video latency), OVER-RUN (the sound stays this much longer after the picture has
 //!   left) and LOCK-OUT (the follow leaves that channel alone).
-//! - KEYS: each keyer and each DSK (Downstream Keyer) can be followed or not.
+//! - MIX EFFECTS: which of the four count as programme (M/E 1 alone at the start). An M/E that one of them shows
+//!   (re-entry) is followed through it.
+//! - KEYS: each keyer and each DSK (Downstream Keyer) of each M/E can be followed or not.
 //! - T-BAR: a source part way in or out follows the bar with equal power (no ramp of its own).
 //! - AUTO: the fade lasts at least as long as the video transition.
 //! - Sources that share a channel: the loudest wins.
 
-use crate::engine::{DSKS, KEYERS};
+use crate::engine::{DSKS, INPUTS, KEYERS, MIX_EFFECTS};
 use serde_json::{json, Map, Value};
 
-/// The sources of the table. Why: the size the issue asks for; the mixer's buses have fewer today (engine.rs).
-pub const TABLE_SOURCES: usize = 64;
+/// The sources of the table: every input of the surface (a re-entry source is followed through its M/E).
+pub const TABLE_SOURCES: usize = INPUTS;
 /// The console channels (the FADERS strips).
 pub const CHANNELS: usize = 128;
 /// The level range of a rule in decibels of gain, as the FADERS fader: the bottom is off.
@@ -53,17 +55,29 @@ impl Default for Rule {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Table {
     pub enabled: bool,
-    /// follow the fill of this M/E (Mix Effect) keyer
-    pub keyers: [bool; KEYERS],
-    /// follow the fill of this DSK
-    pub downstream_keyers: [bool; DSKS],
+    /// the M/Es (Mix Effects) whose pictures are programme
+    pub mix_effects: [bool; MIX_EFFECTS],
+    /// follow the fill of this keyer, by M/E
+    pub keyers: [[bool; KEYERS]; MIX_EFFECTS],
+    /// follow the fill of this DSK, by M/E
+    pub downstream_keyers: [[bool; DSKS]; MIX_EFFECTS],
     /// rule n - 1 is source n
     pub rules: Vec<Rule>,
 }
 
 impl Default for Table {
     fn default() -> Table {
-        Table { enabled: false, keyers: [true; KEYERS], downstream_keyers: [true; DSKS], rules: vec![Rule::default(); TABLE_SOURCES] }
+        Table { enabled: false, mix_effects: std::array::from_fn(|index| index == 0), keyers: [[true; KEYERS]; MIX_EFFECTS], downstream_keyers: [[true; DSKS]; MIX_EFFECTS], rules: vec![Rule::default(); TABLE_SOURCES] }
+    }
+}
+
+/// Reads kept key switches: one row an M/E, or the one row of a file from before the four M/Es (for each M/E).
+fn read_keys<const COUNT: usize>(rows: &mut [[bool; COUNT]; MIX_EFFECTS], kept: &Value) {
+    for (index, row) in rows.iter_mut().enumerate() {
+        let own = if kept[0].is_array() { &kept[index] } else { kept };
+        for (follow, one) in row.iter_mut().zip(own.as_array().into_iter().flatten()) {
+            *follow = one.as_bool().unwrap_or(true);
+        }
     }
 }
 
@@ -88,7 +102,7 @@ impl Table {
     /// The table as GET /api/vmix gives it under "video_follow"; vmix.json keeps the same.
     pub fn json(&self) -> Value {
         json!({
-            "enabled": self.enabled, "keys": self.keyers, "dsks": self.downstream_keyers,
+            "enabled": self.enabled, "mix_effects": self.mix_effects, "keys": self.keyers, "dsks": self.downstream_keyers,
             "sources": self.rules.iter().enumerate().map(|(position, rule)| json!({
                 "source": position + 1, "channel": rule.channel, "on_db": rule.on_level_decibels, "off_db": rule.off_level_decibels,
                 "attack_ms": rule.attack_milliseconds, "release_ms": rule.release_milliseconds, "delay_ms": rule.delay_milliseconds,
@@ -100,12 +114,11 @@ impl Table {
     /// Reads kept settings over the defaults; a wrong entry keeps its default.
     pub fn from_json(value: &Value) -> Table {
         let mut table = Table { enabled: value["enabled"].as_bool().unwrap_or(false), ..Default::default() };
-        for (follow, kept) in table.keyers.iter_mut().zip(value["keys"].as_array().into_iter().flatten()) {
-            *follow = kept.as_bool().unwrap_or(true);
+        for (follow, kept) in table.mix_effects.iter_mut().zip(value["mix_effects"].as_array().into_iter().flatten()) {
+            *follow = kept.as_bool().unwrap_or(*follow);
         }
-        for (follow, kept) in table.downstream_keyers.iter_mut().zip(value["dsks"].as_array().into_iter().flatten()) {
-            *follow = kept.as_bool().unwrap_or(true);
-        }
+        read_keys(&mut table.keyers, &value["keys"]);
+        read_keys(&mut table.downstream_keyers, &value["dsks"]);
         for row in value["sources"].as_array().into_iter().flatten() {
             if let Some(row) = row.as_object() {
                 let _ = table.apply(row);
@@ -114,7 +127,8 @@ impl Table {
         table
     }
 
-    /// Applies the object posted as {"video_follow": {…}}: {"enabled"}, {"key": k, "follow"}, {"dsk": d, "follow"} or
+    /// Applies the object posted as {"video_follow": {…}}: {"enabled"}, {"me": m, "follow"} (is M/E m programme),
+    /// {"key": k, "follow"} or {"dsk": d, "follow"} (with "me": that M/E's key, else the key of every M/E), or
     /// {"source": n, "channel" | "on_db" | "off_db" | "attack_ms" | "release_ms" | "delay_ms" | "over_run_ms" |
     /// "lock_out"}. An error changes nothing.
     pub fn apply(&mut self, body: &Map<String, Value>) -> Result<(), String> {
@@ -123,13 +137,19 @@ impl Table {
         if let Some(value) = get("enabled") {
             next.enabled = switch(value, "enabled")?;
         }
+        let mix_effect = get("me").map(|value| whole_in(value, "me", 1, MIX_EFFECTS)).transpose()?;
+        let of_it = |index: usize| mix_effect.is_none_or(|number| number == index + 1);
+        let follow = || switch(get("follow").unwrap_or(&Value::Null), "follow");
         if let Some(value) = get("key") {
-            let number = whole_in(value, "key", 1, KEYERS)?;
-            next.keyers[number - 1] = switch(get("follow").unwrap_or(&Value::Null), "follow")?;
+            let (number, on) = (whole_in(value, "key", 1, KEYERS)?, follow()?);
+            next.keyers.iter_mut().enumerate().filter(|(index, _)| of_it(*index)).for_each(|(_, keys)| keys[number - 1] = on);
         }
         if let Some(value) = get("dsk") {
-            let number = whole_in(value, "dsk", 1, DSKS)?;
-            next.downstream_keyers[number - 1] = switch(get("follow").unwrap_or(&Value::Null), "follow")?;
+            let (number, on) = (whole_in(value, "dsk", 1, DSKS)?, follow()?);
+            next.downstream_keyers.iter_mut().enumerate().filter(|(index, _)| of_it(*index)).for_each(|(_, keys)| keys[number - 1] = on);
+        }
+        if let (Some(number), None, None) = (mix_effect, get("key"), get("dsk")) {
+            next.mix_effects[number - 1] = follow()?;
         }
         if let Some(value) = get("source") {
             let rule = &mut next.rules[whole_in(value, "source", 1, TABLE_SOURCES)? - 1];

@@ -89,6 +89,19 @@ pub(crate) fn control(request: &JsonObject<String, Json>) -> Result<Json, String
     Ok(status())
 }
 
+/// Gives the ports that the units are picked on, {"in": [names], "out": [names]}, for GET /api/console1/claimed.
+///
+/// Why: the MIDI (Musical Instrument Digital Interface) layer leaves these ports, so that one knob moves one target.
+/// It asks often, so no port list of the computer is read here.
+pub(crate) fn claimed() -> Json {
+    claimed_of(&state().picked)
+}
+
+fn claimed_of(picked: &[Picked; 2]) -> Json {
+    let names = |side: fn(&Picked) -> &String| picked.iter().map(side).filter(|name| !name.is_empty()).cloned().collect::<Vec<_>>();
+    json!({"in": names(|ports| &ports.input), "out": names(|ports| &ports.output)})
+}
+
 /// Gives the port names of the computer that are not the Tap's own: (inputs, outputs).
 fn port_names() -> (Vec<String>, Vec<String>) {
     let inputs = MidiInput::new(CLIENT).map(|client| client.ports().iter().filter_map(|port| client.port_name(port).ok()).filter(|name| !name.starts_with("WBS XTM MIDI")).collect()).unwrap_or_default();
@@ -238,6 +251,13 @@ pub(crate) fn start() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_picked_ports_are_claimed_and_nothing_else() {
+        assert_eq!(claimed_of(&Default::default()), json!({"in": [], "out": []}));
+        let picked = [Picked { input: "Console 1".into(), output: String::new() }, Picked { input: "Fader".into(), output: "Fader".into() }];
+        assert_eq!(claimed_of(&picked), json!({"in": ["Console 1", "Fader"], "out": ["Fader"]}));
+    }
 
     #[test]
     fn no_port_is_picked_until_the_user_picks_one() {
