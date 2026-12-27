@@ -155,7 +155,7 @@ jobs:
           python3 -I host/tests/footer-buckets.py --xtm ../footer-xtm
       - name: Shell scripts (shellcheck)
         if: ${{ !cancelled() }}
-        run: shellcheck -x linux/*.sh macos/*.sh host/tests/install-profile.sh host/tests/install-list.sh host/tests/uninstall.sh host/tests/env-vars-documented.sh
+        run: shellcheck -x linux/*.sh linux/conditioning/*.sh macos/*.sh host/tests/install-profile.sh host/tests/install-list.sh host/tests/uninstall.sh host/tests/env-vars-documented.sh
       - name: Uninstallers leave nothing behind without a word (in a clean Ubuntu container)
         if: ${{ !cancelled() }}
         run: bash host/tests/uninstall.sh

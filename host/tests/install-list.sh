@@ -36,7 +36,7 @@ ln -s "$BASH_PROGRAM" "$STAND_IN_FOLDER/bash"
 [ -x /bin/sh ] && ln -s /bin/sh "$STAND_IN_FOLDER/sh"
 stub() { printf '#!%s\necho "%s $*" >> "$CALLS"\n%s\n' "$BASH_PROGRAM" "$1" "${2:-}" > "$STAND_IN_FOLDER/$1"; chmod +x "$STAND_IN_FOLDER/$1"; }
 # sudo runs nothing; it reads what is piped to it (the rule and the policy texts)
-stub sudo 'case " $* " in *" sh -c "*) cat >/dev/null ;; esac; exit 0'
+stub sudo 'case " $* " in *" sh -c "*) cat >> "$CALLS.piped" ;; esac; exit 0'
 for tool in apt-get setcap systemctl udevadm pw-loopback ufw brew launchctl xattr open xdg-open; do stub "$tool"; done
 # no Docker Compose here: the CONDITIONING tests put their own stand-in in
 no_docker() { printf '#!%s\nexit 1\n' "$BASH_PROGRAM" > "$STAND_IN_FOLDER/docker"; chmod +x "$STAND_IN_FOLDER/docker"; }
@@ -68,7 +68,7 @@ new_home() { rm -rf "$TEST_HOME"; mkdir -p "$TEST_HOME"; }
 # run <package> <answers, or - for no terminal> [arguments]: the installer's output in $TEMPORARY_FOLDER/out, what it ran in $CALLS
 run() {
   local package_name="$1" answers="$2"; shift 2
-  : > "$CALLS"
+  : > "$CALLS"; : > "$CALLS.piped"
   local -a environment=(HOME="$TEST_HOME" PATH="$STAND_IN_FOLDER" CALLS="$CALLS" TAP_FW=ufw USER=tester TAP_LIMITS="${TAP_LIMITS:-}" TAP_MXL_DOMAINS="$TEMPORARY_FOLDER/mxl" TAP_TMPFILES="$TEMPORARY_FOLDER/tmpfiles")
   if [ "$answers" = - ]; then
     env -i "${environment[@]}" "$BASH_PROGRAM" "$TEMPORARY_FOLDER/$package_name/install.sh" "$@" </dev/null >"$TEMPORARY_FOLDER/out" 2>&1
@@ -229,21 +229,54 @@ eq "Enter: installs" "$EXIT_STATUS" 0
 [ -x "$CONDITIONING/apply.sh" ] && [ -f "$CONDITIONING/compose.yml" ] && pass "  the compose file and the APPLY program" || bad "no conditioning folder"
 ran "  the containers are started" "^docker compose .*compose.yml up -d"
 ran "  asked at a terminal: the group docker" "^sudo -n usermod -aG docker "
+eq "  the rule for the MXL folder" "$(grep -c "^d $TEMPORARY_FOLDER/mxl 0755 tester " "$CALLS.piped")" 1
 eq "  the Tap is told the program" "$(grep -c "WBS_CONDITIONING_APPLY=$CONDITIONING/apply.sh" "$DROP_IN")" 1
 eq "  and the folder of the MXL domains" "$(grep -c "MXL_DOMAIN_DIRECTORY=$TEMPORARY_FOLDER/mxl" "$DROP_IN")" 1
 echo keep > "$CONDITIONING/.env"; run lin - --yes
 eq "an update keeps APPLY's .env" "$(cat "$CONDITIONING/.env")" keep
 not_ran "  --yes alone does not add the group docker" "usermod -aG docker"
 says "  it says what that leaves out" "APPLY cannot restart the containers"
+run lin "" --yes
+not_ran "  --yes at a terminal does not add it either" "usermod -aG docker"
 run lin - --yes --with conditioning
 ran "  --with conditioning adds it" "^sudo -n usermod -aG docker "
+# A split Tap that runs: a rolling upgrade keeps the old environment, so a new drop-in needs a restart
+stub systemctl 'case "$*" in *MainPID*) echo 4242 ;; esac'
+stub curl 'echo "{\"mode\": \"racks\", \"pid\": 4242, \"started\": true, \"state\": \"done\"}"'
+run lin - --yes
+ran "split Tap, drop-in unchanged: rolling upgrade" "^curl .*api/processes/upgrade"
+rm "$DROP_IN"; run lin - --yes
+ran "split Tap, new drop-in: the service restarts" "^systemctl --user restart ward-beck-audio-tap.service"
+not_ran "  and no rolling upgrade" "api/processes/upgrade"
+stub systemctl
+stub curl 'exit 1'
+# APPLY itself, with the docker stand-in
+: > "$CALLS"
+env -i PATH="$STAND_IN_FOLDER:/usr/bin:/bin" CALLS="$CALLS" CC_SIMD=avx2 CC_READ_OFFSET_GRAINS=3 sh "$CONDITIONING/apply.sh" color-corrector >"$TEMPORARY_FOLDER/out" 2>&1
+ran "APPLY: the colour corrector is made again" "^docker compose .*up -d --force-recreate color-corrector$"
+eq "  its start settings are kept" "$(tr '\n' ' ' < "$CONDITIONING/.env")" "CC_SIMD=avx2 CC_READ_OFFSET_GRAINS=3 "
+: > "$CALLS"
+env -i PATH="$STAND_IN_FOLDER:/usr/bin:/bin" CALLS="$CALLS" sh "$CONDITIONING/apply.sh" frame-rate-converter >"$TEMPORARY_FOLDER/out" 2>&1
+ran "APPLY: the frame rate converter restarts" "^docker compose .*restart frame-rate-converter$"
+echo keep > "$CONDITIONING/.env"
+mkdir -p "$TEMPORARY_FOLDER/tmpfiles"; : > "$TEMPORARY_FOLDER/tmpfiles/ward-beck-audio-tap-mxl.conf"
 run lin - --yes --without conditioning
 ran "--without: the containers stop" "^docker compose .*compose.yml down"
+ran "  the rule for the MXL folder goes" "^sudo -n rm -f $TEMPORARY_FOLDER/tmpfiles/ward-beck-audio-tap-mxl.conf$"
+says "  it names the volumes that stay" "docker volume rm conditioning_color-corrector-state"
 [ ! -e "$CONDITIONING" ] && [ ! -e "$DROP_IN" ] && pass "  the folder and the drop-in go" || bad "conditioning stays"
 run lin - --yes
 env -i HOME="$TEST_HOME" PATH="$STAND_IN_FOLDER" CALLS="$CALLS" TAP_TMPFILES="$TEMPORARY_FOLDER/tmpfiles" "$BASH_PROGRAM" "$ROOT/linux/uninstall.sh" </dev/null >"$TEMPORARY_FOLDER/out" 2>&1
 ran "uninstall: the containers stop" "^docker compose .*compose.yml down$"
+ran "  the rule for the MXL folder goes" "^sudo rm -f $TEMPORARY_FOLDER/tmpfiles/ward-beck-audio-tap-mxl.conf$"
 [ ! -e "$CONDITIONING" ] && pass "  the folder goes" || bad "conditioning stays"
+run lin - --yes; : > "$CALLS"
+env -i HOME="$TEST_HOME" PATH="$STAND_IN_FOLDER" CALLS="$CALLS" TAP_TMPFILES="$TEMPORARY_FOLDER/tmpfiles" "$BASH_PROGRAM" "$ROOT/linux/uninstall.sh" --purge </dev/null >"$TEMPORARY_FOLDER/out" 2>&1
+ran "uninstall --purge: the volumes go too" "^docker compose .*compose.yml down --volumes$"
+# The menu of a terminal shows the short label only on the lines not under the cursor: it names the rights too
+( . "$ROOT/linux/install-list.sh"; list_add bridge yes one; list_add conditioning yes two; list_draw 0 ) >"$TEMPORARY_FOLDER/out" 2>&1
+says "the menu's short line names the rights of root" "CONDITIONING in Docker (rights of root)"
+grep -q 'cp -r linux/conditioning ' "$ROOT/.github/workflows/release.yml" && pass "the Linux download holds conditioning/" || bad "release.yml leaves conditioning/ out"
 no_docker
 rm -f "$STAND_IN_FOLDER/id"; ln -s "$ID_PROGRAM" "$STAND_IN_FOLDER/id"
 

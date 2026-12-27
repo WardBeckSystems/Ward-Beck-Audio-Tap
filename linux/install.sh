@@ -245,6 +245,11 @@ INSTALL_USER=$(id -un)
 # Why: the module can be left out, before the question (--modules, tap.json) and after it (the module menu).
 # conditioning_picked <JSON (JavaScript Object Notation) array of the chosen modules>
 conditioning_picked() { tap_modules_processes "$1" | grep '^conditioning ' >/dev/null; }
+# The service drop-in that tells the Tap the APPLY program and the folder of the MXL domains.
+conditioning_drop_in() {
+  printf '[Service]\nEnvironment="WBS_CONDITIONING_APPLY=%s"\nEnvironment="MXL_DOMAIN_DIRECTORY=%s"\n' \
+    "$CONDITIONING_FOLDER/apply.sh" "$MXL_DOMAINS"
+}
 conditioning_in_docker_group() {
   case " $(id -nG "$INSTALL_USER" 2>/dev/null) " in *" docker "*) return 0 ;; *) return 1 ;; esac
 }
@@ -349,6 +354,10 @@ if command -v curl >/dev/null 2>&1 && [ -n "$SERVICE_PROCESS" ] && [ "$SERVICE_P
 fi
 # A new choice of modules starts and stops processes: a rolling upgrade keeps the old set, so the service restarts
 if [ -n "$MODULES_JSON" ] && [ "$MODULES_JSON" != "$MODULES_NOW" ]; then ROLL=0; fi
+# A new, changed or removed CONDITIONING drop-in too: a rolling upgrade runs the new binary with the old environment
+CONDITIONING_WANTED=""
+if list_on conditioning && conditioning_picked "${MODULES_JSON:-$MODULES_NOW}"; then CONDITIONING_WANTED=$(conditioning_drop_in); fi
+if [ "$CONDITIONING_WANTED" != "$(cat "$DROP_IN_FOLDER/conditioning.conf" 2>/dev/null || true)" ]; then ROLL=0; fi
 if [ "$ROLL" = 1 ]; then
   echo "• The split Tap runs: its processes get the new binary one at a time (no stop)"
 else
@@ -550,7 +559,13 @@ if list_on conditioning && conditioning_picked "$MODULES_NOW"; then
 elif [ -d "$CONDITIONING_FOLDER" ]; then
   if conditioning_compose down >/dev/null 2>&1; then
     rm -rf "$CONDITIONING_FOLDER"
-    echo "• CONDITIONING containers removed (left out; their settings volumes stay)"
+    echo "• CONDITIONING containers removed (left out). Their settings volumes stay; to remove them: sudo docker volume rm conditioning_color-corrector-state conditioning_frame-rate-converter-state"
+    if [ -e "$TMPFILES_RULE" ] && ! { sudo -n rm -f "$TMPFILES_RULE" 2>/dev/null || { [ -t 0 ] && sudo rm -f "$TMPFILES_RULE"; }; }; then
+      echo "• $TMPFILES_RULE stays (no sudo): sudo rm $TMPFILES_RULE"
+    fi
+    if conditioning_in_docker_group; then
+      echo "• Kept: you are in the group docker (the rights of root; other programs use it too). To leave it: sudo gpasswd -d $INSTALL_USER docker, then log out and in"
+    fi
   else
     echo "• CONDITIONING left out, but its containers could not be stopped: sudo docker compose --project-directory $CONDITIONING_FOLDER down"
   fi
@@ -567,8 +582,7 @@ if [ -n "$SITE" ]; then
 fi
 if [ "$CONDITIONING" = yes ]; then
   mkdir -p "$DROP_IN_FOLDER"
-  printf '[Service]\nEnvironment="WBS_CONDITIONING_APPLY=%s"\nEnvironment="MXL_DOMAIN_DIRECTORY=%s"\n' \
-    "$CONDITIONING_FOLDER/apply.sh" "$MXL_DOMAINS" > "$DROP_IN_FOLDER/conditioning.conf"
+  conditioning_drop_in > "$DROP_IN_FOLDER/conditioning.conf"
 fi
 systemctl --user daemon-reload
 echo "✔ User service installed: $SERVICE_FOLDER/ward-beck-audio-tap.service${SITE:+ (with the XTM: $DROP_IN_FOLDER/site.conf)}"
@@ -612,7 +626,7 @@ d $MXL_DOMAINS 0755 $INSTALL_USER $(id -gn) -"
   if ! { tmpfiles_put sudo -n 2>/dev/null || { [ -t 0 ] && tmpfiles_put sudo; }; }; then
     echo "• $TMPFILES_RULE not written (no sudo): after a start of the computer $MXL_DOMAINS can belong to root"
   fi
-  [ "$(id -u)" = 1000 ] || echo "⚠ CONDITIONING: the containers write $MXL_DOMAINS as user 1000 and you are user $(id -u): give user 1000 the right to write there"
+  [ "$(id -u)" = 1000 ] || echo "⚠ CONDITIONING: the containers write $MXL_DOMAINS as user 1000 and you are user $(id -u): they cannot write there (the Tap keeps the folder writable by you only)"
   if conditioning_compose up -d; then
     echo "✔ CONDITIONING: colour corrector and frame rate converter started ($CONDITIONING_FOLDER)"
   else

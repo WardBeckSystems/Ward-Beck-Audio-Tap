@@ -80,7 +80,9 @@ from `conditioning/compose.yml` (images from ghcr.io), writes `tmpfiles.d/ward-b
 `/dev/shm/mxl`, and tells the Tap the program that APPLY runs (`WBS_CONDITIONING_APPLY`). Both containers listen on this
 computer's network. APPLY needs your user in the `docker` group, which **gives the rights of root**: the installer adds
 you only after it asked at a terminal, or with `--with conditioning`, and it counts from the next login. The containers
-write the domains folder as user 1000. `--without conditioning` removes them; the uninstaller does too.
+write the domains folder as user 1000: for a user with another number they cannot write it, and the installer warns.
+`--without conditioning` removes them and keeps their settings volumes (the installer prints the command that removes
+those); the uninstaller removes them too, and with `--purge` the volumes of containers that are still installed.
 
 **TEST MODE** (off on a new install): the test transmitters (tones, Bit Spitter, batch, arpeggio, DA outputs, wrapped
 streams) stay off the network until you light TEST MODE in the XTM's SETTINGS. See [docs/DEPLOYMENT.md](../docs/DEPLOYMENT.md).

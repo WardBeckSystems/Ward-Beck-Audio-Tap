@@ -12,7 +12,7 @@ delay at its start. The installer owns the two containers (XTM.WBSps.ca#200). `{
 pressed twice; `conditioning/apply` by a protocol) runs the program named in `WBS_CONDITIONING_APPLY` for each
 function that waits: [linux/conditioning/apply.sh](../../linux/conditioning/apply.sh) with
 [compose.yml](../../linux/conditioning/compose.yml). `apply_available` is false while no program is named. The Linux
-installer does not set this up yet.
+installer sets this up with the line `conditioning` of its list ([linux/README.md](../../linux/README.md)).
 
 ## Up, down and cross conversion
 
