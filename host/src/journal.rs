@@ -21,6 +21,10 @@
 //! secret is replaced.
 //!
 //! In a split Tap the supervisor writes the journal (it sees each POST once); the racks write nothing.
+//!
+//! What no POST carries is not written: what LOGIC, automation and the hardware control surfaces set inside the Tap.
+//! Any command starts the watch for a take, because a capture can also be started without POST /api/sprockets (POST
+//! /api/params). A capture started inside the Tap is journalled from the first command that follows.
 
 use std::fs::File;
 use std::io::{BufRead, BufReader, Write};
@@ -47,6 +51,8 @@ const SECRET_NAMES: [&str; 5] = ["password", "passphrase", "secret", "token", "c
 const ATOMIC_OFFSET: u64 = 37;
 /// How often SPROCKETS is asked while a take is waited for or runs.
 const LOOK: Duration = Duration::from_millis(250);
+/// The looks in a row that SPROCKETS may give no answer (a busy or restarting rack) before the journal of a take closes.
+const MOST_MISSED_LOOKS: u32 = 40;
 /// The most events that one GET gives.
 const MOST_EVENTS: usize = 500;
 
@@ -128,7 +134,7 @@ impl Journal {
 struct State {
     open: Option<Journal>,
     last: Option<(PathBuf, u64)>,
-    /// True while the watch thread runs; `asked` counts the commands to SPROCKETS, so that none is missed.
+    /// True while the watch thread runs; `asked` counts the commands, so that none is missed.
     watched: bool,
     asked: u64,
 }
@@ -158,19 +164,17 @@ fn append(state: &mut State, at: SystemTime, path: &str, body: &[u8], from: &str
 }
 
 /// Hears each POST that the Tap answered with `status`, received at `at`. A refused command changed nothing and is not
-/// written. A command to SPROCKETS starts the watch for a take.
+/// written. A command starts the watch for a take.
 pub fn heard(path: &str, body: &[u8], from: &str, at: SystemTime, status: u16) {
     if status >= 400 || !COMMAND_ROUTES.contains(&path) {
         return;
     }
     let mut state = state();
     append(&mut state, at, path, body, from);
-    if path == "/api/sprockets" {
-        state.asked += 1;
-        if !state.watched {
-            state.watched = true;
-            wbs_common::spawn_named("journal-watch", watch);
-        }
+    state.asked += 1;
+    if !state.watched {
+        state.watched = true;
+        wbs_common::spawn_named("journal-watch", watch);
     }
 }
 
@@ -208,9 +212,16 @@ fn take_of(status: &Value) -> Take {
 
 /// Opens the journal of a take that starts to roll, writes its keyframe, and closes it when the take stops.
 fn watch() {
+    let mut missed_looks = 0;
     loop {
         let asked = state().asked;
         let take = answer_of("/api/sprockets").map(|status| take_of(&status));
+        missed_looks = if take.is_some() { 0 } else { missed_looks + 1 };
+        // No answer says nothing about a take whose journal is open: look again.
+        if take.is_none() && missed_looks < MOST_MISSED_LOOKS && state().open.is_some() {
+            std::thread::sleep(LOOK);
+            continue;
+        }
         match take {
             Some(Take::Rolling(path)) => {
                 if state().open.is_none() && begin(path).is_err() {

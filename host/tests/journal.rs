@@ -107,7 +107,11 @@ fn records_a_take(processes: &str) {
     post("/api/faders", json!({"ch": 1, "level_db": -20}));
     post("/api/sprockets", json!({"folder": audio.display().to_string()}));
     post("/api/sprockets", json!({"track": {"n": 1, "flow": "wbs-journal-test", "arm": true}}));
-    post("/api/sprockets", json!({"capture": true}));
+    // Started through the parameter route, after the watch of the commands above has ended: any command starts it.
+    std::thread::sleep(Duration::from_secs(1));
+    // A split Tap learns a rack's parameters a little after the rack starts: ask until it knows this one.
+    let capture = json!({"path": "sprockets/capture", "value": true}).to_string();
+    wait(60, || request(port, "POST", "/api/params", &capture)).expect("POST /api/params starts the capture");
     let journal = wait(30, || request(port, "GET", "/api/journal", "").filter(|journal| journal["recording"] == json!(true)))
         .expect("the journal opens when the take rolls");
     let path = PathBuf::from(journal["file"].as_str().unwrap());
