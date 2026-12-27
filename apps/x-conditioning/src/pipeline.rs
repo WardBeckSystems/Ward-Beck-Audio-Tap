@@ -51,7 +51,7 @@ impl Flow {
             return None;
         }
         let flow_id = folder.file_name()?.to_str()?.strip_suffix(".mxl-flow")?.to_string();
-        let number = |pointer: &str| definition.pointer(pointer).and_then(Value::as_u64);
+        let number = |pointer: &str| -> Option<u64> { definition.pointer(pointer)?.as_u64() };
         Some(Flow {
             label: definition["label"].as_str().unwrap_or(&flow_id).to_string(),
             domain: folder.parent()?.to_path_buf(),
@@ -132,13 +132,13 @@ fn head_of(domain: &Path, flow_id: &str) -> Option<(u64, u64)> {
     Some((number(HEAD_INDEX_AT)?, number(WRITE_TIME_AT)?))
 }
 
-/// The time in milliseconds between the writes of the same grain on the input and the output. Each side is (head index,
-/// last write time in nanoseconds).
-pub fn added_latency(input: (u64, u64), output: (u64, u64), rate_numerator: u64, rate_denominator: u64) -> Option<f64> {
-    let period = 1_000_000_000.0 * rate_denominator as f64 / rate_numerator.max(1) as f64;
-    let writes = output.1 as f64 - input.1 as f64;
-    let grains = output.0 as f64 - input.0 as f64;
-    let milliseconds = (writes - grains * period) / 1_000_000.0;
+/// The time in milliseconds between the writes of the same moment on the input and the output. Each side is (head index,
+/// last write time in nanoseconds) and its rate (numerator, denominator): an index is a moment of its own flow's rate.
+pub fn added_latency(input: (u64, u64), output: (u64, u64), input_rate: (u64, u64), output_rate: (u64, u64)) -> Option<f64> {
+    // whole numbers: an index since 1970 times a period does not fit a floating point number exactly
+    let moment = |index: u64, numerator: u64, denominator: u64| i128::from(index) * 1_000_000_000 * i128::from(denominator) / i128::from(numerator.max(1));
+    let nanoseconds = i128::from(output.1) - i128::from(input.1) - (moment(output.0, output_rate.0, output_rate.1) - moment(input.0, input_rate.0, input_rate.1));
+    let milliseconds = nanoseconds as f64 / 1_000_000.0;
     (0.0..1000.0).contains(&milliseconds).then_some(milliseconds)
 }
 
@@ -155,7 +155,7 @@ pub fn save<Settings: Serialize>(name: &str, settings: &Settings) {
 }
 
 /// The folders that may hold libmxl, for the GStreamer plugin of a child: that of WBS_MXL_SO, the Tap's own, /opt/mxl.
-fn library_path() -> String {
+pub(crate) fn library_path() -> String {
     let mut folders: Vec<PathBuf> = Vec::new();
     folders.extend(std::env::var("WBS_MXL_SO").ok().filter(|path| !path.is_empty()).and_then(|path| Path::new(&path).parent().map(Path::to_path_buf)));
     if let Some(folder) = std::env::current_exe().ok().and_then(|executable| executable.parent().map(Path::to_path_buf)) {
@@ -307,7 +307,9 @@ impl Runner {
             return;
         }
         self.fault.clear();
-        let Some(latency) = added_latency(input, output, source.rate_numerator, source.rate_denominator) else { return };
+        let input_rate = (source.rate_numerator, source.rate_denominator);
+        let output_rate = Flow::read(&source.domain.join(format!("{}.mxl-flow", self.output_flow))).map_or(input_rate, |flow| (flow.rate_numerator, flow.rate_denominator));
+        let Some(latency) = added_latency(input, output, input_rate, output_rate) else { return };
         self.readings.push_back(latency);
         if self.readings.len() > READINGS {
             self.readings.pop_front();
@@ -345,9 +347,11 @@ mod tests {
     #[test]
     fn the_latency_is_the_time_between_the_writes_of_one_grain() {
         // 25 pictures a second: the same grain written 12 milliseconds later.
-        assert_eq!(added_latency((100, 5_000_000_000), (100, 5_012_000_000), 25, 1), Some(12.0));
+        assert_eq!(added_latency((100, 5_000_000_000), (100, 5_012_000_000), (25, 1), (25, 1)), Some(12.0));
         // The output is one grain behind at the moment of reading: its write is 28 milliseconds before the input's.
-        assert_eq!(added_latency((101, 5_040_000_000), (100, 5_012_000_000), 25, 1), Some(12.0));
-        assert_eq!(added_latency((100, 6_000_000_000), (100, 5_000_000_000), 25, 1), None);
+        assert_eq!(added_latency((101, 5_040_000_000), (100, 5_012_000_000), (25, 1), (25, 1)), Some(12.0));
+        assert_eq!(added_latency((100, 6_000_000_000), (100, 5_000_000_000), (25, 1), (25, 1)), None);
+        // Twice the rate: index 200 of the output is the moment of index 100 of the input.
+        assert_eq!(added_latency((100, 5_000_000_000), (200, 5_012_000_000), (25, 1), (50, 1)), Some(12.0));
     }
 }
