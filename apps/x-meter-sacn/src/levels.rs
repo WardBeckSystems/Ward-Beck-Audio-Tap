@@ -11,10 +11,9 @@
 //! A flow whose writer stopped gives no levels after `METER_STALL`: its lamps go dark (Ward-Beck-Audio-Tap#135).
 
 use std::collections::HashMap;
-use std::io::Read;
 use std::time::Instant;
 
-use wbs_mxl::{unpack_header, ExtFlow, HEADER_SIZE, METER_STALL};
+use wbs_mxl::{write_marker, WriteWatch, METER_STALL};
 
 use crate::patch::Meter;
 
@@ -42,36 +41,18 @@ fn of(planar: &[Vec<f32>]) -> Vec<(f64, f64)> {
         .collect()
 }
 
-/// Gives a number that changes each time the writer of another process commits: the write sequence of a Ward-Beck ring,
-/// the absolute head index of a libmxl flow. None when the flow is gone.
-///
-/// Why: a reader tells a stopped writer from a live one by it. The ring position cannot: a writer of whole ring lengths
-/// leaves it where it was.
-fn write_marker(flow: &ExtFlow) -> Option<u64> {
-    if !flow.is_native() {
-        return flow.write_index();
-    }
-    let mut header_bytes = [0u8; HEADER_SIZE];
-    std::fs::File::open(flow.dir.join("ring.header")).ok()?.read_exact(&mut header_bytes).ok()?;
-    Some(unpack_header(&header_bytes).write_seq)
-}
-
 /// The reader. Why: it remembers when each flow was last written, and a test or another source can stand in later.
 #[derive(Default)]
 pub struct Reader {
-    /// The last write marker of each flow, and when it last changed (None: not seen to change).
-    written: HashMap<String, (u64, Option<Instant>)>,
+    /// The watch of the writer of each flow.
+    written: HashMap<String, WriteWatch>,
 }
 
 impl Reader {
     /// Tells if the writer of `flow` lives: its marker changed less than `METER_STALL` ago. A flow seen for the first
     /// time does not yet: its ring can hold audio of any age.
     fn live(&mut self, flow: &str, marker: u64, now: Instant) -> bool {
-        let entry = self.written.entry(flow.to_string()).or_insert((marker, None));
-        if entry.0 != marker {
-            *entry = (marker, Some(now));
-        }
-        entry.1.is_some_and(|changed| now.duration_since(changed) < METER_STALL)
+        self.written.entry(flow.to_string()).or_insert_with(|| WriteWatch::new(marker)).live(marker, now, METER_STALL)
     }
 
     /// Gives the meters of `ids` (or, when `ids` is empty, of every born audio flow of the home domain, sorted by id):
@@ -175,22 +156,6 @@ mod tests {
         assert!(reader.live("flow", 8, start + METER_STALL * 3 / 2), "a short pause");
         assert!(!reader.live("flow", 8, start + METER_STALL * 2), "stopped");
         assert!(reader.live("flow", 9, start + METER_STALL * 3), "it writes again");
-    }
-
-    /// The marker of a Ward-Beck ring of another process moves with each write, also one of a whole ring length.
-    #[test]
-    fn a_write_moves_the_marker() {
-        let base = std::env::temp_dir().join(format!("wbs-meter-sacn-marker-{}", std::process::id()));
-        let flow = wbs_mxl::MxlFlow::new(&base.to_string_lossy(), "dom", "wbs-flow-marker", "MARKER", 48000, 1, 4800, 256, "generator");
-        flow.set_clock_locked(false);
-        flow.birth();
-        let external = ExtFlow::native("wbs-flow-marker", "MARKER", "dom", std::path::PathBuf::from(flow.flow_dir())).expect("ring.header");
-        let before = write_marker(&external).expect("write sequence");
-        assert_eq!(write_marker(&external), Some(before), "no write: it stands still");
-        wbs_mxl::write_planar(&flow, &[vec![0.25; 4800]]);
-        assert_eq!(external.write_head(), Some(0), "a whole ring length: the same position");
-        assert_ne!(write_marker(&external), Some(before));
-        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// The scan finds a born audio flow, and leaves out an unborn one, a data flow and a stray folder.

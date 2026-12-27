@@ -172,6 +172,8 @@ impl MxlEngine {
                     "bit_depth": 32,
                     "domain_id": target_domain_id,
                     "domain_label": target_domain_label,
+                    // A fixed grain with no writer: a reader plays it in a loop, and its still head is not a dead writer.
+                    "wbs_looped": true,
                 });
                 let _ = write_json_file(&flow_directory.join("flow_def.json"), &flow_definition);
                 let data_file = flow_directory.join("data");
