@@ -18,14 +18,16 @@ installer does not set this up yet.
 
 `src/conversion.rs` gives the steps between two formats (de-interlace, scale, rate convert, interlace). The
 mxl-frame-rate-converter does 1920 x 1080 only, with a progressive output: it de-interlaces and converts the rate.
+`conditioning/frc/alignment_milliseconds` is the audio delay that matches its picture: the delay it reports while it
+passes one, else 0. Nothing delays the audio from it yet.
+
 SCALER 1-2 changes the raster of a progressive picture (RASTER ring: HD 720, HD 1080, Ultra HD and three upright or
 square sizes) and its frame rate (RATE ring, `videorate`: whole pictures repeated or dropped, no motion made up), in one
-program; its latency is in `alignment_milliseconds`. **Interlaced pictures are not converted by SCALER**: `mxlsrc` and
-`mxlsink` of GStreamer refuse interlaced flows.
+program. Its latency is the `alignment_milliseconds` of `GET /api/conditioning/scaler`. **Interlaced pictures are not
+converted by SCALER**: `mxlsrc` and `mxlsink` of GStreamer refuse interlaced flows.
 
 Every raster pair on real programs, with a private folder of flows:
-`WBS_MXL_SO=<folder>/libmxl.so cargo test -p wbs-x-conditioning -- --ignored every_raster_pair --nocapture`. `conditioning/frc/alignment_milliseconds` is the audio delay that
-matches its picture: the delay it reports while it passes one, else 0. Nothing delays the audio from it yet.
+`WBS_MXL_SO=<folder>/libmxl.so cargo test -p wbs-x-conditioning -- --ignored every_raster_pair --nocapture`.
 
 <!-- made:protocols (cargo test -p wbs-x-control-protocols, WBS_WRITE_README=1 writes it) -->
 ## Control by a protocol
