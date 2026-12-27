@@ -29,6 +29,7 @@
 //! - sdk.rs: the libmxl bindings, the MXL reader, the writer's copy loop and the compare (Unix only).
 //! - data.rs: the ANC (Ancillary data) data flows (video/smpte291) that the M5040T chat room writes and reads, grain by grain
 //!   (ANC.WBSps.ca#1; Unix only).
+//! - picture.rs: one look at a video or data flow (head, mean luma, fingerprint) for the M445 changeover (Unix only).
 //! - plugin.rs: the plugin that connects the crate to the Tap host.
 
 pub mod plugin;
@@ -36,6 +37,8 @@ pub use plugin::plug;
 
 #[cfg(unix)]
 mod data;
+#[cfg(unix)]
+mod picture;
 #[cfg(unix)]
 mod reader;
 #[cfg(unix)]
@@ -271,6 +274,14 @@ impl wbs_plugin::services::MxlSdk for Service {
             return Err(no_sdk());
         }
         data::data_read(flow_id, after)
+    }
+    /// Looks at the newest grain of a video or data flow (picture.rs). Why: the M445 changeover probes pictures.
+    #[cfg(unix)]
+    fn picture_probe(&self, flow_id: &str) -> Result<wbs_plugin::services::PictureProbe, String> {
+        if !sdk_loaded() {
+            return Err(no_sdk());
+        }
+        picture::picture_probe(flow_id)
     }
 }
 

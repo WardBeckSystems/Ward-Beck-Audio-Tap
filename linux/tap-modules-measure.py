@@ -122,7 +122,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("binary", type=pathlib.Path, help="the built ward-beck-audio-tap")
     parser.add_argument("--seconds", type=int, default=30, help="length of each sample")
-    parser.add_argument("--output", type=pathlib.Path, default=pathlib.Path(__file__).with_name("tap-modules-cost.tsv"))
+    parser.add_argument("--output", type=pathlib.Path, default=pathlib.Path(__file__).resolve().parent.parent / "core/linux/tap-modules-cost.tsv")
     parser.add_argument("--dry-run", action="store_true", help="print the table and write nothing")
     arguments = parser.parse_args()
     if not arguments.binary.is_file():

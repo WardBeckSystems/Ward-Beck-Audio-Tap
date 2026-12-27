@@ -7,7 +7,9 @@
 use wbs_fault_detectors::{Detector, Hold, Probe, Settings};
 
 /// The number of failure conditions.
-pub const CONDITIONS: usize = 6;
+pub const CONDITIONS: usize = 10;
+/// The first conditions are of the audio; the others are of the pictures (picture.rs).
+pub const AUDIO_CONDITIONS: usize = 6;
 /// The chunk in which frozen samples and low level are timed, seconds (the same as the shared detectors).
 const CHUNK_SECONDS: f64 = 0.01;
 /// The ramp of a CUT, seconds. Why: a switch between two samples clicks; 5 milliseconds is heard as a cut and does not.
@@ -24,10 +26,17 @@ pub enum Condition {
     LowLevel,
     Clipping,
     Phase,
+    VideoLost,
+    Black,
+    VideoFrozen,
+    AncillaryLost,
 }
 
 impl Condition {
-    pub const ALL: [Condition; CONDITIONS] = [Condition::Lost, Condition::Silence, Condition::Frozen, Condition::LowLevel, Condition::Clipping, Condition::Phase];
+    pub const ALL: [Condition; CONDITIONS] = [
+        Condition::Lost, Condition::Silence, Condition::Frozen, Condition::LowLevel, Condition::Clipping, Condition::Phase,
+        Condition::VideoLost, Condition::Black, Condition::VideoFrozen, Condition::AncillaryLost,
+    ];
 
     /// The word of the API (Application Programming Interface) and the tally path.
     pub fn word(self) -> &'static str {
@@ -38,6 +47,10 @@ impl Condition {
             Condition::LowLevel => "low_level",
             Condition::Clipping => "clipping",
             Condition::Phase => "phase",
+            Condition::VideoLost => "video_lost",
+            Condition::Black => "black",
+            Condition::VideoFrozen => "video_frozen",
+            Condition::AncillaryLost => "ancillary_lost",
         }
     }
 
@@ -52,7 +65,9 @@ impl Condition {
             Condition::LowLevel => Some((-60.0, -6.0, "dBFS")),
             Condition::Clipping => Some((-12.0, 0.0, "dBTP")),
             Condition::Phase => Some((-1.0, 0.0, "")),
-            Condition::Lost | Condition::Frozen => None,
+            // mean luma, per cent of the legal range
+            Condition::Black => Some((1.0, 20.0, "%")),
+            Condition::Lost | Condition::Frozen | Condition::VideoLost | Condition::VideoFrozen | Condition::AncillaryLost => None,
         }
     }
 }
@@ -82,7 +97,11 @@ impl Default for Rules {
         let rule = |on, hold_seconds, threshold| Rule { on, hold_seconds, threshold };
         Rules {
             // LOW LEVEL is off at the start: a quiet programme is not a fault until the operator says so.
-            each: [rule(true, 0.5, 0.0), rule(true, 3.0, -60.0), rule(true, 1.0, 0.0), rule(false, 10.0, -40.0), rule(true, 1.0, -1.0), rule(true, 2.0, -0.8)],
+            // ANCILLARY LOST is off at the start: an ancillary data flow may rightly be quiet.
+            each: [
+                rule(true, 0.5, 0.0), rule(true, 3.0, -60.0), rule(true, 1.0, 0.0), rule(false, 10.0, -40.0), rule(true, 1.0, -1.0), rule(true, 2.0, -0.8),
+                rule(true, 0.5, 0.0), rule(true, 2.0, 3.0), rule(true, 5.0, 0.0), rule(false, 2.0, 0.0),
+            ],
             priority: Condition::ALL,
             clear_seconds: 1.0,
         }
@@ -177,8 +196,9 @@ impl Monitor {
     /// The conditions that are true now (a condition switched off is never true).
     pub fn faults(&self, rules: &Rules) -> [bool; CONDITIONS] {
         let alarms = self.probe.alarms();
-        let raw = [self.lost.alarm, alarms.dead_air, self.frozen.alarm, self.low_level.alarm, !alarms.clipped_channels.is_empty(), !alarms.inverted_pairs.is_empty()];
-        std::array::from_fn(|index| raw[index] && rules.each[index].on)
+        let raw: [bool; AUDIO_CONDITIONS] = [self.lost.alarm, alarms.dead_air, self.frozen.alarm, self.low_level.alarm, !alarms.clipped_channels.is_empty(), !alarms.inverted_pairs.is_empty()];
+        // the picture conditions are never true here: picture.rs judges them
+        std::array::from_fn(|index| raw.get(index).copied().unwrap_or(false) && rules.each[index].on)
     }
 }
 

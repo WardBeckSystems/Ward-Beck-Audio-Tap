@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-"""The default port numbers in the code, held to the port table linux/tap-ports.tsv (Tap #114).
+"""The default port numbers in the code, held to the port table core/linux/tap-ports.tsv (Tap #114).
 
 Function: finds the default of each port in the Rust sources (the environment variable with its number, and the few
 ports written as constants) and fails when one differs from its row, when a port variable names no row, or when a row
@@ -11,7 +11,7 @@ Why: a changed default built cleanly and left the firewall rules and the manual 
 Protocol) 9875, the RTP (Real-time Transport Protocol) range) are not compared. A socket with no row at all is not
 this check's work (Tap #115).
 
-Reads:  linux/tap-ports.tsv, the *.rs files of host/, apps/, modules/ and utils/ (test files left out).
+Reads:  core/linux/tap-ports.tsv, the *.rs files of host/, apps/, modules/, utils/ and core/ (test files left out).
 Writes: nothing.
 Status: used by CI (.github/workflows/ci.yml, "Default ports").
 Rerun:  safe.
@@ -25,7 +25,7 @@ import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-FOLDERS = ('host', 'apps', 'modules', 'utils')
+FOLDERS = ('host', 'apps', 'modules', 'utils', 'core/utils', 'core/plugin')
 # a variable name and its number, side by side, or read from the environment with the number after unwrap_or
 VARIABLE = re.compile(r'"(WBS_[A-Z0-9_]+)"(?:\s*,\s*|[^\n;]*?unwrap_or\()(\d+)\b')
 # the environment variable of each default, and the service of its row
@@ -90,7 +90,7 @@ def sources(root):
 
 def check(root):
     """Gives (the problems, how many defaults were compared). Why: main prints them."""
-    table = ranges(os.path.join(root, 'linux/tap-ports.tsv'))
+    table = ranges(os.path.join(root, 'core/linux/tap-ports.tsv'))
     problems = []
     seen = set()
     compared = 0
@@ -100,7 +100,7 @@ def check(root):
         compared += 1
         seen.add(service)
         if not any(first <= port <= last for first, last in table.get(service, [])):
-            problems.append(f'{where}: the default of {service} is {port}, and linux/tap-ports.tsv has no row for that')
+            problems.append(f'{where}: the default of {service} is {port}, and core/linux/tap-ports.tsv has no row for that')
 
     texts = dict(sources(root))
     for path, text in sorted(texts.items()):
@@ -108,7 +108,7 @@ def check(root):
             if variable in SERVICES:
                 compare(SERVICES[variable], int(number), f'{path} ({variable})')
             elif variable.endswith('_PORT') and variable not in NOT_ROWS:
-                problems.append(f'{path}: {variable} has a default port and no service: add it to linux/tap-ports.tsv and SERVICES')
+                problems.append(f'{path}: {variable} has a default port and no service: add it to core/linux/tap-ports.tsv and SERVICES')
     for service, path, pattern, ports in CONSTANTS:
         match = re.search(pattern, texts.get(path, ''))
         if not match:
@@ -128,7 +128,7 @@ def main():
     problems, compared = check(parser.parse_args().root)
     if problems:
         sys.exit('\n'.join(f'✘ {problem}' for problem in problems))
-    print(f'✔ {compared} default ports in the code match linux/tap-ports.tsv')
+    print(f'✔ {compared} default ports in the code match core/linux/tap-ports.tsv')
 
 
 if __name__ == '__main__':

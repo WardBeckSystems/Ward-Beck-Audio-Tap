@@ -107,6 +107,8 @@ wbs-codec = { workspace = true, optional = true }
 wbs-m826 = { workspace = true, optional = true }
 # M445 A/V CHANGEOVER: PRIMARY / SECONDARY, its video follows through the VIDEO ROUTER (XTM.WBSps.ca#269)
 wbs-changeover = { workspace = true, optional = true }
+# M447 TELEPHONE: four SIP (Session Initiation Protocol) lines, INTERCOM (XTM.WBSps.ca#266). Named by path: no root Cargo.toml change
+wbs-phone = { path = "../apps/telephone", optional = true }
 # M419 CINEMA PROCESSOR: Lt/Rt to 5.1, B-chain, pink noise, in MONITORING (Cinema-Processor.WBSps.ca, XTM#144)
 wbs-cinema = { workspace = true, optional = true }
 wbs-bluetooth = { workspace = true, optional = true }
@@ -145,12 +147,22 @@ wbs-x-encode = { workspace = true, optional = true }
 wbs-x-vmeasure = { workspace = true, optional = true }
 wbs-x-vlc = { workspace = true, optional = true }
 wbs-x-companions = { workspace = true, optional = true }
+# by path, not from the workspace table: the root Cargo.toml is under an open pull request (build.rs reads either)
+wbs-x-blackmagic = { path = "../apps/x-blackmagic", optional = true }
+# MOIP TRANSPORT STREAM: transport stream input and audio decoder (XTM.WBSps.ca#268); by path, as above
+wbs-transport-stream-receiver = { path = "../apps/transport-stream-receiver", optional = true }
+# MOIP TRANSPORT STREAM OUTPUT (XTM.WBSps.ca#275)
+wbs-transport-stream-sender = { path = "../apps/transport-stream-sender", optional = true }
 
 # prctl (the children of the supervisor stop with it), kill, sysconf (src/racks)
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
 # the sender of a SIGTERM/SIGINT (its pid), logged before the stop (Tap #40); C helper, so Unix only
 signal-hook = { workspace = true, features = ["extended-siginfo"] }
+
+# the stand-in IS-05 (NMOS (Networked Media Open Specifications) connection management) node of tests/changeover_follow.rs
+[dev-dependencies]
+tiny_http.workspace = true
 
 [features]
 # Vendor names for PTP clocks (see apps/aoip).
@@ -167,13 +179,13 @@ plugins = [
     "wbs-sprockets", "wbs-hardware", "wbs-headphones", "wbs-ntp", "wbs-nmos", "wbs-aoip", "wbs-ipmxl", "wbs-aes67",
     "wbs-discovery", "wbs-dist", "wbs-anc", "wbs-captions", "wbs-ndi", "wbs-touchpanel", "wbs-c303", "wbs-programme",
     "wbs-computer", "wbs-is12", "wbs-st2138", "wbs-snmp", "wbs-is04", "wbs-is05", "wbs-is07", "wbs-bcp008",
-    "wbs-ember", "wbs-rpc", "wbs-osc", "wbs-aes70", "wbs-mos", "wbs-midi", "wbs-mxl-explorer", "wbs-webrtc", "wbs-codec", "wbs-m826", "wbs-changeover",
+    "wbs-ember", "wbs-rpc", "wbs-osc", "wbs-aes70", "wbs-mos", "wbs-midi", "wbs-mxl-explorer", "wbs-webrtc", "wbs-codec", "wbs-m826", "wbs-changeover", "wbs-phone",
     "wbs-cinema", "wbs-bluetooth", "wbs-microcom", "wbs-cbc", "wbs-pipeline", "wbs-listen", "wbs-watermark-app",
     "wbs-bpm", "wbs-spectrolith", "wbs-logic", "wbs-statebase", "wbs-diagnostics", "wbs-setup", "wbs-siteupdate",
     "wbs-x-meter-sacn", "wbs-x-lighting", "wbs-ptz", "wbs-x-ccu", "wbs-x-vmix", "wbs-x-vrouter", "wbs-x-mv",
     "wbs-x-replay", "wbs-x-gateways", "wbs-x-conditioning", "wbs-x-tsig", "wbs-x-gfx", "wbs-x-tally", "wbs-x-encode",
     "wbs-x-vmeasure", "wbs-streamdeck", "wbs-daw", "wbs-snapshot", "wbs-console1", "wbs-x-vlc",
-    "wbs-x-companions",
+    "wbs-x-companions", "wbs-x-blackmagic", "wbs-transport-stream-receiver", "wbs-transport-stream-sender",
 ]
 # the base every member build has: the engine process (racks.toml `engine`), the patchbay, the router and the hardware,
 # the monitor out, AoIP and its clock, the computer's meters, the parameter registry (STATEBASE, racks.toml `master`),

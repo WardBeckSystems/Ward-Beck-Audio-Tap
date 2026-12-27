@@ -1,6 +1,8 @@
 {
   "anc": "footer CAPTIONING, table CAPTIONING+MOIP",
   "discovery": "footer NMOS, table MOIP+NMOS",
+  "telephone": "footer no footer group, table INTERCOM",
+  "transportstream": "footer no footer group, table MOIP",
   "vbcompanions": "footer NMOS, table NMOS+VIDEO",
   "vbvlc": "footer NMOS, table NMOS+VIDEO"
 }

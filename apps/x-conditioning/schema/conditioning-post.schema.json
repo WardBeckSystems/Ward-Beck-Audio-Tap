@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "ConditioningPost",
-  "description": "The POST /api/conditioning body.\n\n- `{\"unit\": \"fs1\", \"set\": {\"gain\": 104}}` (units fs1 fs2 cc1 cc2 frame) - `{\"unit\": \"cc2\", \"name\": \"TRUCK\"}` - `{\"links\": {\"cc\": \"http://10.0.0.5:8140\"}}` - `{\"resend\": true}`: send every unit again (after a function restarted)",
+  "description": "The POST /api/conditioning body.\n\n- `{\"unit\": \"fs1\", \"set\": {\"gain\": 104}}` (units fs1 fs2 cc1 cc2 frame) - `{\"unit\": \"cc2\", \"name\": \"TRUCK\"}` - `{\"links\": {\"cc\": \"http://10.0.0.5:8140\"}}` - `{\"resend\": true}`: send every unit again (after a function restarted) - `{\"apply\": true}`: restart what waits for a start (apply.rs)",
   "type": "object",
   "properties": {
     "unit": {
@@ -17,6 +17,10 @@
       "$ref": "#/definitions/LinksSet"
     },
     "resend": {
+      "type": "boolean"
+    },
+    "apply": {
+      "description": "restart the functions that wait for a start (the face asks twice before it sends this)",
       "type": "boolean"
     }
   },

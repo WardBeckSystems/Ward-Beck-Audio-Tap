@@ -4,7 +4,11 @@
   "description": "The GET /api/conditioning reply.",
   "type": "object",
   "required": [
+    "apply_available",
+    "apply_fault",
+    "applying",
     "cc",
+    "cc_restart",
     "cc_up",
     "frc",
     "frc_up",
@@ -49,6 +53,22 @@
       "type": "integer",
       "format": "uint32",
       "minimum": 0.0
+    },
+    "cc_restart": {
+      "description": "the corrector was started with another read offset or SIMD (Single Instruction Multiple Data) code: it waits for a restart",
+      "type": "boolean"
+    },
+    "applying": {
+      "description": "an APPLY is running",
+      "type": "boolean"
+    },
+    "apply_fault": {
+      "description": "the last APPLY's error (\"\" = none)",
+      "type": "string"
+    },
+    "apply_available": {
+      "description": "the installer gave a program that restarts the functions",
+      "type": "boolean"
     }
   },
   "definitions": {
