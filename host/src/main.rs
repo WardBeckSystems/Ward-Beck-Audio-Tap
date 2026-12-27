@@ -41,6 +41,7 @@ mod instance;
 mod keep;
 mod modules_api;
 mod pages;
+mod ports_api;
 mod racks;
 mod panels;
 mod server;

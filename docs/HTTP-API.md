@@ -146,6 +146,7 @@ instances of the last 90 s: `{"plugins": […], "keep_seconds": 90}`.
 | `/api/version` | GET | Versions of the Tap and the site. |
 | `/api/processes` | GET | Processes, CPU (Central Processing Unit) and memory. |
 | `/api/processes/upgrade` | POST | Replaces the processes one at a time. |
+| `/api/ports` | GET | Each row of the port table and the sockets open for it now ([PORT-DISCOVERY.md](PORT-DISCOVERY.md)). |
 | `/api/profile` | GET, POST | Install profile and TEST MODE. |
 | `/api/settings` | GET, POST | All saved settings (`apps/setup`). |
 | `/api/stream/flow?id=` | GET | SSE (Server-Sent Events) stream of the routes that you want. |

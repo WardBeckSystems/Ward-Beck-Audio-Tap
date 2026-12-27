@@ -1,0 +1,266 @@
+// Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+//! GET /api/ports: every row of the port table (core/linux/tap-ports.tsv) and the sockets that are open for it now
+//! (Ward-Beck-Audio-Tap#114, docs/PORT-DISCOVERY.md).
+//!
+//! Why each process reads only its own sockets: the installed Tap has file capabilities, so Linux hides the open files
+//! of one of its processes from another (wbs_common::tap_process). The supervisor asks each running process for its
+//! list (GET /__rack/sockets) and joins the lists. TCP (Transmission Control Protocol) sockets that listen and UDP
+//! (User Datagram Protocol) sockets with no peer are read from /proc/self: Linux only.
+
+use serde_json::{json, Value};
+use std::net::IpAddr;
+use wbs_common::profile::{self, PortRow};
+
+/// One open socket. Why: the rows are matched against these.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Socket {
+    /// tcp or udp
+    pub protocol: String,
+    pub address: IpAddr,
+    pub port: u16,
+    /// the process that holds it: a process name of host/racks.toml, supervisor, or one
+    pub process: String,
+}
+
+impl Socket {
+    /// Gives the socket as JSON (JavaScript Object Notation). Why: the answer and the internal route use one form.
+    fn json(&self) -> Value {
+        json!({"protocol": self.protocol, "address": self.address.to_string(), "port": self.port, "process": self.process})
+    }
+
+    /// Reads the form that `json` writes. Why: the supervisor reads the lists of the other processes.
+    fn from_json(value: &Value) -> Option<Socket> {
+        Some(Socket {
+            protocol: value["protocol"].as_str()?.to_string(),
+            address: value["address"].as_str()?.parse().ok()?,
+            port: u16::try_from(value["port"].as_u64()?).ok()?,
+            process: value["process"].as_str()?.to_string(),
+        })
+    }
+}
+
+/// Reads the lines of one table of /proc/net (tcp, tcp6, udp, udp6): each socket that waits for callers, with its
+/// inode number. A TCP socket waits when its state is 0A (listen); a UDP socket with no peer has state 07.
+/// Why: the kernel writes each 32-bit word of an address as one number of this computer's byte order.
+#[cfg(any(target_os = "linux", test))]
+fn parse_table(text: &str, protocol: &str) -> Vec<(u64, IpAddr, u16)> {
+    let waiting = if protocol == "tcp" { "0A" } else { "07" };
+    text.lines()
+        .skip(1)
+        .filter_map(|line| {
+            let words: Vec<&str> = line.split_whitespace().collect();
+            if *words.get(3)? != waiting {
+                return None;
+            }
+            let (address, port) = words.get(1)?.split_once(':')?;
+            let bytes: Vec<u8> = (0..address.len() / 8)
+                .map(|index| u32::from_str_radix(address.get(index * 8..index * 8 + 8)?, 16).ok())
+                .collect::<Option<Vec<u32>>>()?
+                .into_iter()
+                .flat_map(u32::to_ne_bytes)
+                .collect();
+            let address = match bytes.len() {
+                4 => IpAddr::from(<[u8; 4]>::try_from(bytes).ok()?),
+                16 => IpAddr::from(<[u8; 16]>::try_from(bytes).ok()?),
+                _ => return None,
+            };
+            Some((words.get(9)?.parse().ok()?, address, u16::from_str_radix(port, 16).ok()?))
+        })
+        .collect()
+}
+
+/// Gives the waiting sockets of this computer, as this process's network sees them, with their inode numbers.
+#[cfg(target_os = "linux")]
+fn all_sockets() -> Vec<(u64, &'static str, IpAddr, u16)> {
+    [("tcp", "tcp"), ("tcp6", "tcp"), ("udp", "udp"), ("udp6", "udp")]
+        .iter()
+        .flat_map(|(file, protocol)| {
+            let text = std::fs::read_to_string(format!("/proc/self/net/{file}")).unwrap_or_default();
+            parse_table(&text, protocol).into_iter().map(move |(inode, address, port)| (inode, *protocol, address, port))
+        })
+        .collect()
+}
+
+/// Gives the sockets that this process holds, named `process`: the inode numbers of its open files that are sockets.
+#[cfg(target_os = "linux")]
+pub fn own(process: &str) -> Vec<Socket> {
+    let inodes: std::collections::HashSet<u64> = std::fs::read_dir("/proc/self/fd")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| std::fs::read_link(entry.path()).ok()?.to_str()?.strip_prefix("socket:[")?.strip_suffix(']')?.parse().ok())
+        .collect();
+    all_sockets()
+        .into_iter()
+        .filter(|(inode, ..)| inodes.contains(inode))
+        .map(|(_, protocol, address, port)| Socket { protocol: protocol.into(), address, port, process: process.into() })
+        .collect()
+}
+
+/// Gives nothing on other operating systems. Why: there is no /proc to read; the answer says `supported: false`.
+#[cfg(not(target_os = "linux"))]
+pub fn own(_process: &str) -> Vec<Socket> {
+    Vec::new()
+}
+
+/// Gives the answer of GET /__rack/sockets for the process named `process`.
+pub fn own_json(process: &str) -> Value {
+    Value::Array(own(process).iter().map(Socket::json).collect())
+}
+
+/// Gives the first and last port of a row, or None for `any` and `ephemeral`. Why: those rows name no number.
+fn range(row: &PortRow) -> Option<(u16, u16)> {
+    let (first, last) = row.port.split_once('-').unwrap_or((row.port, row.port));
+    Some((first.parse().ok()?, last.parse().ok()?))
+}
+
+/// Gives how many ports the row covers when the socket belongs to it. An `rtp` row takes only a UDP socket that is
+/// bound to a multicast group. Why: a socket goes to its narrowest row, so mDNS, the multicast form of DNS (Domain Name System),
+/// on 5353 is not also counted as RTP (Real-time Transport Protocol) 5004-65535.
+fn width(row: &PortRow, socket: &Socket) -> Option<u16> {
+    let (first, last) = range(row)?;
+    let protocol = match row.protocol {
+        "rtp" => socket.address.is_multicast() && socket.protocol == "udp",
+        protocol => socket.protocol == protocol,
+    };
+    (protocol && (first..=last).contains(&socket.port)).then(|| last - first)
+}
+
+/// Makes the answer from the rows, the Tap's sockets and, for the rows of containers, the sockets of the computer.
+/// `containers`: none when the profile runs no container. Why apart from `get`: the tests give their own sockets.
+fn answer(rows: &[PortRow], sockets: &[Socket], containers: Option<&[Socket]>, supported: bool) -> Value {
+    let rows: Vec<&PortRow> = rows.iter().filter(|row| row.tier != profile::Tier::Retired).collect();
+    // The narrowest width of the Tap's rows for each socket (None: no row names its number).
+    let narrowest: Vec<Option<u16>> = sockets.iter().map(|socket| rows.iter().filter(|row| row.tap).filter_map(|row| width(row, socket)).min()).collect();
+    let listed: Vec<Value> = rows
+        .iter()
+        .map(|row| {
+            let found: Vec<Value> = if row.tap {
+                sockets.iter().zip(&narrowest).filter(|(socket, narrowest)| width(row, socket).is_some_and(|width| Some(width) == **narrowest)).map(|(socket, _)| socket.json()).collect()
+            } else {
+                containers.unwrap_or_default().iter().filter(|socket| width(row, socket).is_some()).map(Socket::json).collect()
+            };
+            // null: the table gives no number to look for, or this system cannot be asked
+            let active = (supported && range(row).is_some()).then_some(!found.is_empty());
+            json!({
+                "service": row.service, "protocol": row.protocol, "port": row.port, "tier": format!("{:?}", row.tier).to_lowercase(),
+                "owner": if row.tap { "tap" } else { "docker" }, "bind": row.bind, "callers": row.callers, "what": row.what,
+                "active": active, "sockets": found,
+            })
+        })
+        .collect();
+    let other: Vec<Value> = sockets.iter().zip(&narrowest).filter(|(_, narrowest)| narrowest.is_none()).map(|(socket, _)| socket.json()).collect();
+    json!({"supported": supported, "rows": listed, "other": other})
+}
+
+/// Gives the sockets of the computer that wait on any address, for the rows of containers. Why: a container's socket
+/// belongs to Docker, not to a process of the Tap, so only its number can be looked for.
+fn container_sockets() -> Option<Vec<Socket>> {
+    let gates = profile::gates();
+    if !gates.docker_extras || gates.loopback_only {
+        return None;
+    }
+    #[cfg(target_os = "linux")]
+    return Some(all_sockets().into_iter().map(|(_, protocol, address, port)| Socket { protocol: protocol.into(), address, port, process: "container".into() }).collect());
+    #[cfg(not(target_os = "linux"))]
+    None
+}
+
+/// Answers GET /api/ports. Why: see the file comment.
+pub fn get() -> Value {
+    let supervisor = crate::racks::is_supervisor();
+    let mut sockets = own(if supervisor { "supervisor" } else { crate::racks::rack().unwrap_or("one") });
+    let mut unanswered = Vec::new();
+    if supervisor {
+        // A process that does not run holds no socket; one that runs and does not answer is named.
+        for rack in crate::racks::table::all().iter().filter(|rack| rack.port.is_some()) {
+            let reply = crate::racks::forward::send_to_quick(rack.name, "GET", "/__rack/sockets", &[], &[], std::time::Duration::from_secs(1));
+            match reply.ok().filter(|reply| reply.status == 200).and_then(|reply| serde_json::from_slice::<Vec<Value>>(&reply.body).ok()) {
+                Some(list) => sockets.extend(list.iter().filter_map(Socket::from_json)),
+                None => unanswered.push(rack.name),
+            }
+        }
+    }
+    sockets.sort_by(|first, second| (first.port, &first.protocol, first.address, &first.process).cmp(&(second.port, &second.protocol, second.address, &second.process)));
+    // One socket for each thread of a shared port is one line.
+    sockets.dedup();
+    let mut reply = answer(profile::port_rows(), &sockets, container_sockets().as_deref(), cfg!(target_os = "linux"));
+    reply["unanswered"] = json!(unanswered);
+    reply
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Gives a socket of the test process.
+    fn socket(protocol: &str, address: &str, port: u16) -> Socket {
+        Socket { protocol: protocol.into(), address: address.parse().unwrap(), port, process: "test".into() }
+    }
+
+    /// Gives the rows of the answer whose service has an open socket, as `service protocol port`.
+    fn active(reply: &Value) -> Vec<String> {
+        reply["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["active"] == true)
+            .map(|row| format!("{} {} {}", row["service"].as_str().unwrap(), row["protocol"].as_str().unwrap(), row["port"].as_str().unwrap()))
+            .collect()
+    }
+
+    #[cfg(target_endian = "little")]
+    #[test]
+    fn the_kernel_tables_read() {
+        let text = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n\
+                    0: 0100007F:2113 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 4711 1\n\
+                    1: 0100007F:2113 0100007F:D000 01 00000000:00000000 00:00000000 00000000  1000        0 4712 1\n";
+        assert_eq!(parse_table(text, "tcp"), vec![(4711, "127.0.0.1".parse().unwrap(), 8467)]);
+        assert!(parse_table(text, "udp").is_empty());
+        let six = "header\n0: 00000000000000000000000001000000:14E9 0:0 07 0:0 0:0 0 1000 0 99 2\n";
+        assert_eq!(parse_table(six, "udp"), vec![(99, "::1".parse().unwrap(), 5353)]);
+    }
+
+    #[test]
+    fn each_socket_goes_to_its_narrowest_row() {
+        let sockets = [
+            socket("tcp", "127.0.0.1", 8467),
+            socket("udp", "0.0.0.0", 5353),
+            socket("udp", "239.69.1.2", 5353),
+            socket("udp", "239.69.1.2", 5004),
+            socket("udp", "0.0.0.0", 40000),
+            socket("tcp", "127.0.0.1", 40001),
+        ];
+        let reply = answer(profile::port_rows(), &sockets, None, true);
+        assert_eq!(active(&reply), ["tap-http tcp 8467", "mdns udp 5353", "rtp rtp 5004-65535"]);
+        let other: Vec<u64> = reply["other"].as_array().unwrap().iter().map(|socket| socket["port"].as_u64().unwrap()).collect();
+        assert_eq!(other, [40000, 40001], "a socket with no numbered row is listed, not lost");
+    }
+
+    #[test]
+    fn a_row_without_a_number_and_a_system_that_cannot_be_asked_say_null() {
+        let reply = answer(profile::port_rows(), &[], None, true);
+        let rows = reply["rows"].as_array().unwrap();
+        assert!(rows.iter().filter(|row| row["port"] == "any" || row["port"] == "ephemeral").all(|row| row["active"].is_null()));
+        assert!(rows.iter().filter(|row| row["port"] == "8467").all(|row| row["active"] == false));
+        assert!(rows.iter().all(|row| row["tier"] != "retired"));
+        let unsupported = answer(profile::port_rows(), &[], None, false);
+        assert!(unsupported["rows"].as_array().unwrap().iter().all(|row| row["active"].is_null()));
+    }
+
+    #[test]
+    fn a_container_row_looks_at_the_computer_and_takes_no_socket_of_the_tap() {
+        let containers = [socket("tcp", "0.0.0.0", 3000)];
+        assert_eq!(active(&answer(profile::port_rows(), &[], Some(&containers), true)), ["nmos-controller tcp 3000"]);
+        assert!(active(&answer(profile::port_rows(), &containers, None, true)).is_empty());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn this_process_finds_its_own_listener() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let found = own("test");
+        assert!(found.contains(&socket("tcp", "127.0.0.1", port)), "{found:?}");
+    }
+}
