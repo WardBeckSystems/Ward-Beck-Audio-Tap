@@ -162,11 +162,12 @@ Enter = go on as marked, numbers (like: 2 5) = change those lines and go on, n =
     <a href="http://localhost:8467/tap">http://localhost:8467/tap</a>. <code>--site</code> / <code>--no-site</code> choose by hand; the uninstaller removes it.</p>
 
   <h2 id="test-mode">TEST MODE</h2>
-  <p>The test transmitters (the tones' AES67 streams, the Bit Spitter set, the batch, the arpeggio, the DA outputs and
-    the wrapped streams) stay <strong>off the network</strong> until you light <strong>TEST MODE</strong> in the XTM's
+  <p>The test transmitters (the tones' AES67 streams, the Bit Spitter set, the batch, the arpeggio, the Shepard tones,
+    the DA outputs and the wrapped streams) stay <strong>off the network</strong> until you light <strong>TEST MODE</strong> in the XTM's
     SETTINGS. While it is off, a key that would start one shows the yellow dot alarm <em>TEST MODE</em>. Lit, they come
-    back as you left them. The tones still play on this Mac either way. TEST MODE holds test signals only:
-    timecode and clock senders keep sending while it is off.</p>
+    back as you left them. The tones still play on this Mac either way. TEST MODE does not stop timecode
+    and clock senders. The streams that the clocks, the scoreboard and the ANC (ancillary data) senders give to Discovery
+    count as wrapped: their packets still go out, but they are not announced while it is off.</p>
 
   <h2 id="expect">What you will see</h2>
   <div class="tablewrap card"><table>

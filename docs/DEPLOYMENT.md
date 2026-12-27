@@ -77,13 +77,14 @@ Three settings decide what a Tap does beyond the audio of its own computer. Each
   own page moves to `/tap`. Without one, `/` is the Tap page and `/tap` too. The Docker image has the same pair:
   `:latest` and `:site`. The site does not update itself yet (Ward-Beck-Audio-Tap#16).
 - **TEST MODE** ([INSTALL-PROFILES.md §2 item 11](INSTALL-PROFILES.md#2-install-profiles)): one switch, in any profile,
-  over the test transmitters (the AES67 transmitters of the ref tones, the Bit Spitter set, the batch, the arpeggio,
+  over the test transmitters (the AES67 transmitters of the ref tones, the Bit Spitter set, the batch, the arpeggio, the Shepard tones,
   the DISTRIBUTION outputs and Discovery's wrapped streams). Off (the default): none of them goes on the wire, at the
   start or later; their settings stay, and a key that would start one shows the yellow dot alarm "TEST MODE" (the
   API answers 409 `{"refused": "TEST MODE off"}`). On: they come back as they were left. The switch is the TEST MODE
   key in the XTM's SETTINGS (lit = on), or `POST /api/profile {"test_mode": true}`. The REF tones keep playing on this
-  computer in both; only their transmitters are held. TEST MODE holds test signals only: timecode and clock senders
-  keep sending while it is off.
+  computer in both; only their transmitters are held. TEST MODE does not stop timecode and clock senders. The streams that
+  the clocks, the scoreboard and the ANC (ancillary data) senders give to Discovery count as wrapped: their packets still
+  go out, but Discovery does not announce them while it is off.
 - **sACN** (the meters' lamps and LIGHTING, [SACN.md](SACN.md)) is a transmitter: it sends only in `full` and `lab`
   (`refused` in `/api/meter-sacn` and `/api/lighting` otherwise). It sends UDP 5568 **out** to 239.255.hi.lo (one
   group a universe, TTL 1) or one unicast address; it listens on nothing, so no firewall port is opened for it.

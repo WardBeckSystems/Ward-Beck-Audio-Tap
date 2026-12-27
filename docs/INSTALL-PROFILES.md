@@ -135,8 +135,8 @@ each item below says what was built and where. Paths are relative to `Ward-Beck-
 | Docker extras (below) | no | no | no | **yes** |
 
 - **TEST MODE** (user, 2026-12-10: "this is for a place called TEST MODE"): one switch, in any profile, set locally (Tap page, XTM SETTINGS, `POST /api/profile {test_mode}`), kept in `tap.json` (`"test_mode": false`):
-  - What it holds: the ref tones, the Bit Spitter set, batch, the arpeggio, the DA outputs and Discovery's wrapped streams.
-  - What it does not hold: it is for test signals only, so timecode and clock senders keep sending while it is off (owner, 2026-12-26, Tap #31).
+  - What it holds: the ref tones, the Bit Spitter set, batch, the arpeggio, the Shepard tones, the DA outputs and Discovery's wrapped streams.
+  - What it does not stop: timecode and clock senders (owner, 2026-12-26, Tap #31: "test signals only"). Today their Discovery announcements (and those of the scoreboard and ANC senders) are still held with the wrapped streams: the packets go out unannounced.
   - Off: none of them is on the wire, at boot or after; their keys answer with the yellow dot alarm "TEST MODE".
   - On: they all come back as they were left (today's restore), and a TEST MODE lamp glows on the Tap bucket and the XTM.
 - **Lab profile** (Linux only; on other OSes the installer says so): full, plus the Tap starting and supervising, via the existing `toolkit.rs` Docker runner:
