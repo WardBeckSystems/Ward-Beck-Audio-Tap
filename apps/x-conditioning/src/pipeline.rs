@@ -144,6 +144,11 @@ pub fn added_latency(input: (u64, u64), output: (u64, u64), input_rate: (u64, u6
     (0.0..1000.0).contains(&milliseconds).then_some(milliseconds)
 }
 
+/// How long one picture lasts at a rate of (numerator, denominator) pictures a second.
+fn picture_milliseconds(rate: (u64, u64)) -> f64 {
+    1000.0 * rate.1 as f64 / rate.0.max(1) as f64
+}
+
 /// Reads saved settings beside the Tap log; a missing or bad file gives the defaults.
 pub fn load<Settings: DeserializeOwned + Default>(name: &str) -> Settings {
     std::fs::read_to_string(wbs_log::log_path().with_file_name(name)).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
@@ -336,8 +341,7 @@ impl Runner {
             return;
         }
         let (figure, step) = if converted {
-            let period = |(numerator, denominator): (u64, u64)| 1000.0 * denominator as f64 / numerator.max(1) as f64;
-            (self.readings.iter().sum::<f64>() / wanted as f64, period(input_rate).max(period(output_rate)))
+            (self.readings.iter().sum::<f64>() / wanted as f64, picture_milliseconds(input_rate).max(picture_milliseconds(output_rate)))
         } else {
             let mut sorted: Vec<f64> = self.readings.iter().copied().collect();
             sorted.sort_by(f64::total_cmp);
