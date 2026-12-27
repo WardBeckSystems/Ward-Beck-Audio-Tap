@@ -38,6 +38,7 @@ use std::time::Duration;
 mod browser;
 mod http;
 mod instance;
+mod journal;
 mod keep;
 mod modules_api;
 mod pages;

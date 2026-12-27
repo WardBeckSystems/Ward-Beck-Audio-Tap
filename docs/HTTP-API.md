@@ -37,6 +37,21 @@ curl -s -X POST http://127.0.0.1:8467/api/params -d '{"path":"faders/3/level","v
 
 ## New routes (newest first)
 
+### Command journal `/api/journal`
+
+While SPROCKETS records, the Tap writes every command for the console, the router and the intercom to
+`<first audio file of the take>.edl.jsonl`, beside the audio (XTM #347). One JSON (JavaScript Object Notation) object
+on each line: `header`, `keyframe` (the state at the start), `event` (one for each `POST`, so a press and its release
+are two) and `end`. Each line has `utc`, `time_reference` (samples at 48 kHz since UTC (Coordinated Universal Time)
+midnight, as in the Broadcast WAVE files) and `tai` (TAI (International Atomic Time) seconds). The value of a field
+named like a password, a token or a secret is not written.
+
+| Route | Method | Gives |
+|---|---|---|
+| `/api/journal?after=n` | GET | `{recording, file, count, events}`: the take that rolls, or the last one since the Tap started; at most 500 events with a number above `n` |
+
+Not written: changes made inside the Tap (LOGIC, automation), and routes that the page keeps to itself.
+
 ### Telephone `/api/telephone`
 
 Four SIP (Session Initiation Protocol) telephone lines (M447 TELEPHONE, `apps/telephone`). `GET` gives each line
