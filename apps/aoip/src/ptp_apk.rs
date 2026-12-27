@@ -385,8 +385,9 @@ pub(crate) fn run_ptp_apk(stop: Arc<AtomicBool>) {
                     registry_guard.mqtt.updated = Some(now_f64());
                     registry_guard.mqtt.fix = apk_fix(&transports.problems, blocked, &executable);
                 }
-                // The registry lock is free again. This remembers a lock with no page open (node_clock.rs).
+                // The registry lock is free again. This remembers a lock with no page open (node_clock.rs), and follows the flows (flow_clock.rs).
                 crate::clock_status();
+                crate::flow_clock::sample();
             },
             off,
         );

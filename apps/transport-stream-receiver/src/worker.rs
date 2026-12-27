@@ -130,6 +130,15 @@ struct Flows {
     flows: BTreeMap<u16, (Arc<wbs_mxl::MxlFlow>, usize)>,
 }
 
+impl Flows {
+    /// The flows that were written in the last second: a slip on them is a gap in audio that runs.
+    fn running(&self) -> Vec<Arc<wbs_mxl::MxlFlow>> {
+        let now = wbs_common::current_tai_ns();
+        let longest = (wbs_mxl::DROPOUT_MAXIMUM_SECONDS * 1e9) as u64;
+        self.flows.values().filter(|(flow, _)| now.saturating_sub(flow.header().tai_timestamp_ns) <= longest).map(|(flow, _)| flow.clone()).collect()
+    }
+}
+
 /// The flow identifier of a stream.
 pub fn flow_identifier(packet_identifier: u16) -> String {
     format!("wbs-transport-stream-{packet_identifier}")
@@ -271,10 +280,15 @@ fn receive(settings: Settings, sockets: &[(Input, UdpSocket)], changed: impl Fn(
                 }
             }
         }
+        let (slips, running) = (engine.slips, flows.running());
         for ordered in engine.step(now, wbs_mxl::media_now(RATE as u32), &mut flows) {
             if let Some((socket, address)) = &video {
                 let _ = socket.send_to(&ordered, address);
             }
+        }
+        // the engine's slips count on the flows that ran, where the slips of each flow are read (XTM.WBSps.ca#280)
+        if engine.slips > slips {
+            running.iter().for_each(|flow| flow.count_underrun());
         }
         if now - published >= 0.1 {
             published = now;

@@ -39,7 +39,13 @@ impl Published {
         }
         let Some(published) = slot_out.as_mut() else { return };
         let channels: Vec<Vec<f64>> = planar.iter().map(|channel| channel.iter().map(|sample| *sample as f64).collect()).collect();
+        let (slips, written_nanoseconds) = (published.writer.slips, published.flow.header().tai_timestamp_ns);
         published.writer.write(&published.flow, &channels);
+        // the writer's jump back to "now" counts on the flow, where the slips of each flow are read (XTM.WBSps.ca#280);
+        // as for each writer, a start after a stop is no slip
+        if published.writer.slips > slips && wbs_common::current_tai_ns().saturating_sub(written_nanoseconds) as f64 <= wbs_mxl::DROPOUT_MAXIMUM_SECONDS * 1e9 {
+            published.flow.count_underrun();
+        }
     }
 
     /// Removes the flow. Why: a new format needs a new flow; the drop removes the old one from shared memory.
@@ -55,5 +61,25 @@ impl Drop for Published {
     fn drop(&mut self) {
         wbs_mxl::unregister_flow(&self.flow.flow_id);
         self.flow.close();
+    }
+}
+
+/// The unit test of the slips that a receiver counts on its flow.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn a_jump_of_a_running_receiver_is_a_slip_of_its_flow_and_a_restart_is_not() {
+        let mut published = None;
+        let mut write = |wait: u64| {
+            std::thread::sleep(Duration::from_millis(wait));
+            Published::write(&mut published, "wbs-test-receiver-slips", "TEST", 48_000, &[vec![0.0; 48]]);
+            published.as_ref().unwrap().flow.header().underrun_count
+        };
+        assert_eq!(write(0), 0);
+        assert_eq!(write(200), 1, "a gap of 200 milliseconds: the writer jumps to now");
+        assert_eq!(write(1_200), 1, "the sender had stopped: no slip, as for each writer");
     }
 }
