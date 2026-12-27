@@ -74,6 +74,14 @@ CBC MXL stack (:9600-9602, :9699). The installer asks for an NVIDIA NGC API key 
 `nvcr.io` and pulls the NVIDIA NMOS controller, which the Tap runs on :3000. NVIDIA's images are under the NVIDIA AI
 Product Agreement; the Tap ships none of them, and your key accepts those terms.
 
+**CONDITIONING** (the list's line `conditioning`): there when Docker Compose is installed, the module is picked and the
+profile is `full` or `lab` (or with `--with conditioning`). It runs the colour corrector and the frame rate converter
+from `conditioning/compose.yml` (images from ghcr.io), writes `tmpfiles.d/ward-beck-audio-tap-mxl.conf` for
+`/dev/shm/mxl`, and tells the Tap the program that APPLY runs (`WBS_CONDITIONING_APPLY`). Both containers listen on this
+computer's network. APPLY needs your user in the `docker` group, which **gives the rights of root**: the installer adds
+you only after it asked at a terminal, or with `--with conditioning`, and it counts from the next login. The containers
+write the domains folder as user 1000. `--without conditioning` removes them; the uninstaller does too.
+
 **TEST MODE** (off on a new install): the test transmitters (tones, Bit Spitter, batch, arpeggio, DA outputs, wrapped
 streams) stay off the network until you light TEST MODE in the XTM's SETTINGS. See [docs/DEPLOYMENT.md](../docs/DEPLOYMENT.md).
 

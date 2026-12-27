@@ -37,7 +37,10 @@ ln -s "$BASH_PROGRAM" "$STAND_IN_FOLDER/bash"
 stub() { printf '#!%s\necho "%s $*" >> "$CALLS"\n%s\n' "$BASH_PROGRAM" "$1" "${2:-}" > "$STAND_IN_FOLDER/$1"; chmod +x "$STAND_IN_FOLDER/$1"; }
 # sudo runs nothing; it reads what is piped to it (the rule and the policy texts)
 stub sudo 'case " $* " in *" sh -c "*) cat >/dev/null ;; esac; exit 0'
-for tool in apt-get setcap systemctl udevadm pw-loopback ufw brew launchctl xattr open xdg-open docker; do stub "$tool"; done
+for tool in apt-get setcap systemctl udevadm pw-loopback ufw brew launchctl xattr open xdg-open; do stub "$tool"; done
+# no Docker Compose here: the CONDITIONING tests put their own stand-in in
+no_docker() { printf '#!%s\nexit 1\n' "$BASH_PROGRAM" > "$STAND_IN_FOLDER/docker"; chmod +x "$STAND_IN_FOLDER/docker"; }
+no_docker
 stub curl 'exit 1'
 stub sleep
 stub ditto 'cp -R "$1" "$2"'
@@ -48,6 +51,7 @@ package() {  # package <linux|macos> <name> [site]
   local download_folder="$TEMPORARY_FOLDER/$2"
   mkdir -p "$download_folder"
   for file in "$ROOT/$1"/*; do [ -d "$file" ] || cp -L "$file" "$download_folder/"; done
+  [ "$1" != linux ] || cp -R "$ROOT/linux/conditioning" "$download_folder/"
   # the Linux package holds the tables of the submodule core/ beside its scripts (release.yml)
   [ "$1" != linux ] || cp -L "$ROOT"/core/linux/*.tsv "$download_folder/"
   for architecture in x86_64 arm64; do echo plugin > "$download_folder/wbs-tap-obs-$architecture.so"; done
@@ -65,7 +69,7 @@ new_home() { rm -rf "$TEST_HOME"; mkdir -p "$TEST_HOME"; }
 run() {
   local package_name="$1" answers="$2"; shift 2
   : > "$CALLS"
-  local -a environment=(HOME="$TEST_HOME" PATH="$STAND_IN_FOLDER" CALLS="$CALLS" TAP_FW=ufw USER=tester TAP_LIMITS="${TAP_LIMITS:-}")
+  local -a environment=(HOME="$TEST_HOME" PATH="$STAND_IN_FOLDER" CALLS="$CALLS" TAP_FW=ufw USER=tester TAP_LIMITS="${TAP_LIMITS:-}" TAP_MXL_DOMAINS="$TEMPORARY_FOLDER/mxl" TAP_TMPFILES="$TEMPORARY_FOLDER/tmpfiles")
   if [ "$answers" = - ]; then
     env -i "${environment[@]}" "$BASH_PROGRAM" "$TEMPORARY_FOLDER/$package_name/install.sh" "$@" </dev/null >"$TEMPORARY_FOLDER/out" 2>&1
   else
@@ -205,6 +209,43 @@ eq "a choice for a line that is not on this list stays" "$(json left_out)" bridg
 stub pw-loopback
 printf '{"profile": "full", "snmp": false}\n' > "$TAP_JSON_FILE"; run lin -
 eq "an install from before the list: SNMP on too" "$EXIT_STATUS/$(json snmp)" "0/true"
+
+echo "Linux: CONDITIONING (XTM.WBSps.ca#200)"
+CONDITIONING=$TEST_HOME/.local/share/ward-beck-audio-tap/conditioning
+DROP_IN=$TEST_HOME/.config/systemd/user/ward-beck-audio-tap.service.d/conditioning.conf
+# Docker with Compose, and a user who is not in the group docker. The stand-in logs no probe ("compose version", "info").
+printf '#!%s\ncase "$1 $2" in "compose version"|"info ") exit 0 ;; esac\necho "docker $*" >> "$CALLS"\n' "$BASH_PROGRAM" > "$STAND_IN_FOLDER/docker"
+rm -f "$STAND_IN_FOLDER/id"; ID_PROGRAM=$(command -v id)
+printf '#!%s\ncase "$1" in -un) echo tester ;; -nG) echo tester ;; *) exec "%s" "$@" ;; esac\n' "$BASH_PROGRAM" "$ID_PROGRAM" > "$STAND_IN_FOLDER/id"; chmod +x "$STAND_IN_FOLDER/id"
+new_home; run lin "n\n" --profile full
+eq "full profile with Docker: the line, marked" "$(mark conditioning)" x
+says "  it names the rights of root" "gives the rights of root"
+new_home; run lin "n\n" --profile local
+eq "local profile: no line" "$(line conditioning)" ""
+new_home; run lin "n\n" --profile full --modules router
+eq "the module left out: no line" "$(line conditioning)" ""
+new_home; run lin "\n" --profile full --modules all
+eq "Enter: installs" "$EXIT_STATUS" 0
+[ -x "$CONDITIONING/apply.sh" ] && [ -f "$CONDITIONING/compose.yml" ] && pass "  the compose file and the APPLY program" || bad "no conditioning folder"
+ran "  the containers are started" "^docker compose .*compose.yml up -d"
+ran "  asked at a terminal: the group docker" "^sudo -n usermod -aG docker "
+eq "  the Tap is told the program" "$(grep -c "WBS_CONDITIONING_APPLY=$CONDITIONING/apply.sh" "$DROP_IN")" 1
+eq "  and the folder of the MXL domains" "$(grep -c "MXL_DOMAIN_DIRECTORY=$TEMPORARY_FOLDER/mxl" "$DROP_IN")" 1
+echo keep > "$CONDITIONING/.env"; run lin - --yes
+eq "an update keeps APPLY's .env" "$(cat "$CONDITIONING/.env")" keep
+not_ran "  --yes alone does not add the group docker" "usermod -aG docker"
+says "  it says what that leaves out" "APPLY cannot restart the containers"
+run lin - --yes --with conditioning
+ran "  --with conditioning adds it" "^sudo -n usermod -aG docker "
+run lin - --yes --without conditioning
+ran "--without: the containers stop" "^docker compose .*compose.yml down"
+[ ! -e "$CONDITIONING" ] && [ ! -e "$DROP_IN" ] && pass "  the folder and the drop-in go" || bad "conditioning stays"
+run lin - --yes
+env -i HOME="$TEST_HOME" PATH="$STAND_IN_FOLDER" CALLS="$CALLS" TAP_TMPFILES="$TEMPORARY_FOLDER/tmpfiles" "$BASH_PROGRAM" "$ROOT/linux/uninstall.sh" </dev/null >"$TEMPORARY_FOLDER/out" 2>&1
+ran "uninstall: the containers stop" "^docker compose .*compose.yml down$"
+[ ! -e "$CONDITIONING" ] && pass "  the folder goes" || bad "conditioning stays"
+no_docker
+rm -f "$STAND_IN_FOLDER/id"; ln -s "$ID_PROGRAM" "$STAND_IN_FOLDER/id"
 
 echo "Linux: real-time priority (the group pipewire)"
 GROUPS_NOW=$TEMPORARY_FOLDER/groups; echo tester > "$GROUPS_NOW"; export GROUPS_NOW

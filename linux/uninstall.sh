@@ -32,6 +32,7 @@ for browser_folder in /etc/opt/chrome /etc/chromium /etc/chromium-browser /etc/b
   [ ! -e "$browser_folder/policies/managed/ward-beck-audio-tap.json" ] || POLICIES+=("$browser_folder/policies/managed/ward-beck-audio-tap.json")
 done
 UDEV_RULE=/etc/udev/rules.d/70-ward-beck-streamdeck.rules
+TMPFILES_RULE="${TAP_TMPFILES:-/etc/tmpfiles.d}/ward-beck-audio-tap-mxl.conf"
 # every profile's ports (tap-ports.tsv, tap_firewall_all in tap-profile.sh: host/tests/install-profile.sh checks this list
 # matches; written out here so that the uninstaller needs no other file)
 FIREWALL_PORTS=" 319/udp 320/udp 5353/udp 9875/udp 9010/tcp 9011/tcp 9000/tcp 9012/tcp 9013/tcp 9014/tcp 9015/tcp 9016/tcp 9017/udp 9017/tcp 9018/tcp 10540-10543/tcp 161/udp 8010/tcp 8011/tcp 5000/tcp 9600-9602/tcp 9699/tcp 3000/tcp"
@@ -46,7 +47,7 @@ if command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; t
   FIREWALLD_COMMAND="for port in$FIREWALL_PORTS; do firewall-cmd --permanent --remove-port=\$port; done; firewall-cmd --permanent --remove-rich-rule=\"rule family=ipv4 destination address=224.0.0.0/4 port port=5004-65535 protocol=udp accept\"; firewall-cmd --reload"
 fi
 ROOT=no
-if [ ${#POLICIES[@]} -gt 0 ] || [ -e "$UDEV_RULE" ] || [ -n "$UNCOMPLICATED_FIREWALL_COMMAND$FIREWALLD_COMMAND" ]; then
+if [ ${#POLICIES[@]} -gt 0 ] || [ -e "$UDEV_RULE" ] || [ -e "$TMPFILES_RULE" ] || [ -n "$UNCOMPLICATED_FIREWALL_COMMAND$FIREWALLD_COMMAND" ]; then
   if sudo -n true 2>/dev/null; then ROOT=yes
   elif [ -t 0 ] && command -v sudo >/dev/null; then
     echo "Your password removes the system parts too: browser policy, Stream Deck rule, firewall rules (Ctrl+D leaves them)."
@@ -91,8 +92,27 @@ if [ -n "$FIREWALLD_COMMAND" ] && ! as_root sh -c "$FIREWALLD_COMMAND"; then
   stays "the Tap's firewalld ports, those of them that are open:$FIREWALL_PORTS, and UDP multicast 5004-65535" "sudo sh -c '$FIREWALLD_COMMAND'"
 fi
 
-# 3. Remove files (the XTM (Ward-Beck XTM console) site and its drop-in too; the logs in ~/.local/state stay)
+# The CONDITIONING containers of the install (XTM.WBSps.ca#200): stopped and removed before their compose file goes.
+# Their settings volumes stay, like tap.json; --purge removes them.
 DATA_FOLDER="${XDG_DATA_HOME:-$HOME/.local/share}/ward-beck-audio-tap"
+CONDITIONING_FOLDER="$DATA_FOLDER/conditioning"
+if [ -f "$CONDITIONING_FOLDER/compose.yml" ]; then
+  DOWN=(docker compose --project-directory "$CONDITIONING_FOLDER" -f "$CONDITIONING_FOLDER/compose.yml" down)
+  [ "$PURGE" = 0 ] || DOWN+=(--volumes)
+  if "${DOWN[@]}" >/dev/null 2>&1 || as_root "${DOWN[@]}"; then
+    rm -rf "$CONDITIONING_FOLDER"
+  else
+    stays "the CONDITIONING containers (their compose file stays in $CONDITIONING_FOLDER)" "sudo docker compose --project-directory $CONDITIONING_FOLDER down && rm -rf $CONDITIONING_FOLDER"
+  fi
+  case " $(id -nG "$(id -un)" 2>/dev/null) " in
+    *" docker "*) echo "• Kept: you are in the group docker (the rights of root; other programs use it too). To leave it: sudo gpasswd -d $(id -un) docker, then log out and in" ;;
+  esac
+fi
+if [ -e "$TMPFILES_RULE" ]; then
+  as_root rm -f "$TMPFILES_RULE" || stays "the rule for the MXL domains folder $TMPFILES_RULE" "sudo rm $TMPFILES_RULE"
+fi
+
+# 3. Remove files (the XTM (Ward-Beck XTM console) site and its drop-in too; the logs in ~/.local/state stay)
 rm -f "$BINARY_FOLDER/ward-beck-audio-tap" "$BINARY_FOLDER/ward-beck-audio-tap-uninstall" "$BINARY_FOLDER/ward-beck-audio-tab" "$BINARY_FOLDER/ward-beck-audio-tab-uninstall"
 rm -f "$BINARY_FOLDER/ward-beck-aes70"; rm -rf "$HOME/.local/share/ward-beck/aes70"   # the AES70 controller
 rm -f "$BINARY_FOLDER/ward-beck-spectrolith"   # the spectrolith worker (an install option, Tap #36)
