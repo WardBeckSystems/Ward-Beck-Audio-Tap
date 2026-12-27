@@ -1,7 +1,8 @@
 # Telephone line
 
-One SIP (Session Initiation Protocol) telephone line, one mono channel each way (XTM.WBSps.ca#266). This is the
-command line trial: the line is not yet a module of the console (no flows, no mix-minus, no face).
+One SIP (Session Initiation Protocol) telephone line, one mono channel each way (XTM.WBSps.ca#266): the library of
+the M447 TELEPHONE module (`apps/telephone`: flows, mix-minus, caller chain; the face is in the XTM) and a command
+line trial.
 
 ```sh
 cargo build --manifest-path utils/telephone/Cargo.toml
@@ -22,8 +23,8 @@ candidate, brings its own media engine in C, which the console flows would have 
   feature, not switched on here. SRTP (Secure Real-time Transport Protocol): rsipstack carries no audio, so it has
   to be added to the audio packets here, with its key in the call's description.
 - **Credentials.** The password is held in memory only; the trial takes it from the environment, never from the
-  command line, and writes nothing. A module has to store it in a file that only the Tap's user can read, never
-  send it back to a page, and keep it out of snapshots and logs.
+  command line, and writes nothing. The module stores it in a file that only
+  the Tap's user can read (`telephone-accounts.json`), never sends it back to a page and does not log it.
 - **Against abuse.** SIP from the exchange's address only; audio from the address of the call's description only;
   one call at a time (others get busy); only digits, `*`, `#` and a leading `+` can be dialled; a call ends after
   the longest call time (4 hours in the trial); nothing is answered unless asked. Not there: a list of numbers that

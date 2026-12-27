@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use crate::Counters;
 
 /// The largest unit that is collected, in bytes. Why: a stream that never starts a new unit must not fill the memory.
-const LARGEST_UNIT: usize = 1 << 20;
+const LARGEST_UNIT: usize = 4 << 20;
 
 /// One access unit of an audio stream: the payload of one PES packet (one or more coded frames).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -16,6 +16,8 @@ pub struct AccessUnit {
     /// The time to play it, in 90 kilohertz ticks (33 bits, so it starts again about every 26 hours). This is what
     /// keeps the audio with the picture.
     pub presentation_timestamp: Option<u64>,
+    /// The time to decode it, when it differs from the presentation time (video with pictures sent out of order).
+    pub decoding_timestamp: Option<u64>,
     pub data: Vec<u8>,
 }
 
@@ -83,13 +85,12 @@ fn close(packet_identifier: u16, bytes: &[u8], complete: &mut Vec<AccessUnit>, c
         counters.damaged_units += 1;
         return;
     };
-    let presentation_timestamp = (bytes[7] & 0x80 != 0 && bytes[8] >= 5).then(|| {
-        let field = &bytes[9..14];
-        ((field[0] as u64 >> 1) & 0x07) << 30
-            | (field[1] as u64) << 22
-            | (field[2] as u64 >> 1) << 15
-            | (field[3] as u64) << 7
-            | field[4] as u64 >> 1
-    });
-    complete.push(AccessUnit { packet_identifier, presentation_timestamp, data: data.to_vec() });
+    let presentation_timestamp = (bytes[7] & 0x80 != 0 && bytes[8] >= 5).then(|| time_field(&bytes[9..14]));
+    let decoding_timestamp = (bytes[7] & 0xc0 == 0xc0 && bytes[8] >= 10 && bytes.len() >= 19).then(|| time_field(&bytes[14..19]));
+    complete.push(AccessUnit { packet_identifier, presentation_timestamp, decoding_timestamp, data: data.to_vec() });
+}
+
+/// The 33-bit time in the 5 bytes of a header field, without its marker bits.
+fn time_field(field: &[u8]) -> u64 {
+    ((field[0] as u64 >> 1) & 0x07) << 30 | (field[1] as u64) << 22 | (field[2] as u64 >> 1) << 15 | (field[3] as u64) << 7 | field[4] as u64 >> 1
 }

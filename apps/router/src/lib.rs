@@ -7,7 +7,8 @@
 //! Outputs:
 //! - There are twelve MXL (Media eXchange Layer) flows, wbs-router-out-1 … -12 (2026-12-08: RTR (Right Top Rear) 11 and 12 for the second rack).
 //! - Each output is its own AES67 transmitter (groups .191 … .202, apps/aes67).
-//! - An output is the sum of the inputs routed to it, at unity gain. The inputs are any MXL flows with N channels.
+//! - An output is the sum of the inputs routed to it, at unity gain, then its own gain (0 dB (decibels) unless a
+//!   caller sets one). The inputs are any MXL flows with N channels.
 //!   The output is as wide as its widest input; a narrower input goes on the first channels.
 //!
 //! Zero latency:
@@ -34,10 +35,11 @@
 //! API (Application Programming Interface):
 //! ```text
 //! GET  /api/router   {outputs: [{out, flow, label, kind: "out"|"ins_ch"|"ins_sg", n, inputs: [flow], channels,
-//!                    dbfs: [..], error}] ×148, tick_ms, latency_samples}
+//!                    gain_decibels, dbfs: [..], error}] ×148, tick_ms, latency_samples}
 //! POST /api/router   {out: 1…148, inputs: [flow]}          the whole list
 //!                    {out: 1…148, flow, on: boolean}           one crosspoint
 //!                    {out: 1…148, label}                    its name (the transmitter's)
+//!                    {out: 1…148, gain_decibels: -96 … 20}  its gain, with any of the above or alone
 //!                    {ins_ch: 1…128, …} / {ins_sg: 1…8, …}  an insert return by name, in place of `out`
 //! ```
 //! The routes stay in router.json beside the log.
@@ -60,7 +62,7 @@
 //! `WBS_GOLDEN_BLESS=1 cargo test -p wbs-router --test golden`.
 
 mod mix;
-pub use mix::{mix_block, mix_into};
+pub use mix::{apply_gain, mix_block, mix_into};
 mod plugin;
 pub use plugin::plug;
 
@@ -129,12 +131,17 @@ pub fn output_flow_id(destination: usize) -> String {
     }
 }
 
-/// The route and the state of one destination: its inputs, label, width, levels and error.
+/// The lowest and the highest gain of a destination, in decibels. Why: POST and router.json are held to this range.
+const GAIN_LOWEST: f64 = -96.0;
+const GAIN_HIGHEST: f64 = 20.0;
+
+/// The route and the state of one destination: its inputs, label, gain, width, levels and error.
 /// Why: the POST writes the route; the worker writes the width, the levels and the error.
 #[derive(Clone, Default)]
 struct Output {
     inputs: Vec<String>,
     label: String,
+    gain_decibels: f64,
     channels: usize,
     dbfs: Vec<f64>,
     error: String,
@@ -177,7 +184,7 @@ pub fn status() -> Value {
         .map(|(index, output)| {
             let (kind, number) = destination_kind(index + 1);
             json!({"out": index + 1, "flow": output_flow_id(index + 1), "label": label_of(index + 1, output), "kind": kind, "n": number, "inputs": output.inputs,
-                   "channels": output.channels, "dbfs": output.dbfs, "error": output.error})
+                   "gain_decibels": output.gain_decibels, "channels": output.channels, "dbfs": output.dbfs, "error": output.error})
         })
         .collect();
     json!({"outputs": output_list, "tick_ms": TICK_MILLISECONDS, "latency_samples": 0})
@@ -264,8 +271,16 @@ pub fn post(fields: &Map<String, Value>) -> Result<Value, String> {
         for flow in listed.chain(switched_on).filter(|flow| usable(flow) && !routed.iter().any(|input| input == flow)) {
             no_loop(destination, flow)?;
         }
+        // Checked before anything changes. Why: a refused request changes nothing.
+        let gain = match fields.get("gain_decibels") {
+            Some(value) => Some(value.as_f64().filter(|decibels| (GAIN_LOWEST..=GAIN_HIGHEST).contains(decibels)).ok_or(format!("gain_decibels: {GAIN_LOWEST} … {GAIN_HIGHEST}"))?),
+            None => None,
+        };
         let mut locked = lock(router());
         let output = &mut locked.outputs[destination - 1];
+        if let Some(decibels) = gain {
+            output.gain_decibels = decibels;
+        }
         if let Some(list) = fields.get("inputs") {
             let list = list.as_array().ok_or("inputs: a list of flow ids")?;
             let mut unique: Vec<String> = Vec::new();
@@ -373,6 +388,20 @@ mod tests {
         assert_eq!(lock(router()).outputs[DESTINATIONS - 1].inputs, ["wbs-faders-gins-8"]);
         fields.insert("ins_sg".into(), json!(9));
         assert!(post(&fields).is_err());
+    }
+
+    /// Checks that a gain is set, shown and held to its range (XTM#247: the SA141's PGM GAIN).
+    #[test]
+    fn a_destination_takes_a_gain() {
+        let mut fields = Map::new();
+        fields.insert("out".into(), json!(10));
+        fields.insert("gain_decibels".into(), json!(-6));
+        assert_eq!(post(&fields).unwrap()["outputs"][9]["gain_decibels"], -6.0);
+        fields.insert("gain_decibels".into(), json!(21));
+        assert!(post(&fields).is_err());
+        fields.insert("gain_decibels".into(), json!("loud"));
+        assert!(post(&fields).is_err());
+        assert_eq!(lock(router()).outputs[9].gain_decibels, -6.0, "a refused request changes nothing");
     }
 
     /// Checks one crosspoint on and off, and that a router output cannot feed the router.

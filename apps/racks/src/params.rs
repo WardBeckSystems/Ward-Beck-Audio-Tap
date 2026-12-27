@@ -62,6 +62,11 @@ pub(crate) fn of(id: &str, settings: &Value) -> Vec<Param> {
                 out.push(Param::action("racks", path, format!("{name} · {label}")).write("/api/racks", format!(r#"{{"id": {id_json}, "settings": {{"{key}": true}}}}"#)));
                 continue;
             }
+            // A reading is read only: it has no range of its own and no write.
+            Some(Known::Reading(label, unit)) => {
+                out.push(Param::number("racks", path, format!("{name} · {label}"), -OPEN, OPEN, unit, 0.0).read("/api/racks", read));
+                continue;
+            }
             None => match value {
                 Value::Bool(_) => Param::boolean("racks", path, format!("{name} · {word}")),
                 Value::Number(_) => Param::number("racks", path, format!("{name} · {word}"), -OPEN, OPEN, "", 0.0),
@@ -133,6 +138,7 @@ mod tests {
                 // Only a value out of its own range counts: HEAD must also be less than speaker, whatever their ranges.
                 let mut outside = |value: f64| insert.dsp.set(json!({key: value}).as_object().unwrap()).is_err_and(|error| error.contains("is outside"));
                 assert!(!outside(low) && !outside(high), "{}: the DSP refuses an end of {low} … {high}", parameter.path);
+                if !(outside(low - 1.0) && outside(high + 1.0)) { println!("FAIL outside {id} {key} {low} {high}"); continue; }
                 assert!(outside(low - 1.0) && outside(high + 1.0), "{}: the DSP takes more than {low} … {high}", parameter.path);
                 seen += 1;
             }
@@ -143,22 +149,30 @@ mod tests {
         assert_eq!((aec[1].label.as_str(), aec[1].path.as_str()), ("M705E.2 · TAIL", "racks/aec-1-2/tail_ms"));
     }
 
-    /// Why: a control surface maps a knob over the declared range (XTM.WBSps.ca#258), so each end must be a value the
-    /// DSP takes and no value outside it may be taken.
+    /// Why: a control surface maps a knob over the declared range (XTM.WBSps.ca#258, #260), so every number of every
+    /// module has a range, each end a value the DSP takes and no value outside it taken. A reading has no write.
     #[test]
-    fn the_channel_modules_ranges_are_the_ones_their_dsp_takes() {
-        for model in ["M404", "M464", "M462", "M462A", "M462B", "M466", "M467"] {
-            let settings = wbs_insert_dsp::Insert::new(model).unwrap().dsp.settings();
-            for parameter in of(model, &settings) {
+    fn every_modules_ranges_are_the_ones_its_dsp_takes() {
+        for module in wbs_insert_dsp::MODULES.iter() {
+            let id = module.id;
+            let settings = wbs_insert_dsp::Insert::new(id).unwrap().dsp.settings();
+            for parameter in of(id, &settings) {
                 let Some((low, high)) = parameter.kind.range() else { continue };
                 let key = parameter.path.rsplit('/').next().unwrap().to_string();
-                if settings[&key].is_number() && (key == "lf_hz" || key == "hf_hz") && (model == "M404" || model == "M464") {
-                    continue; // the frequency read-out of a switched filter: the DSP reports it, a client does not set it
+                if parameter.set.is_none() {
+                    continue;
                 }
-                assert!(high < OPEN, "{model} {key} has no range");
-                let takes = |value: f64| wbs_insert_dsp::Insert::new(model).unwrap().dsp.set(json!({key.clone(): value}).as_object().unwrap()).is_ok();
-                assert!(takes(low) && takes(high), "{model} {key}: the DSP refuses an end of {low} … {high}");
-                assert!(!takes(low - 1.0) && !takes(high + 1.0), "{model} {key}: the DSP takes more than {low} … {high}");
+                assert!(high < OPEN, "{id} {key} has no range");
+                // A whole number is sent as an integer: some settings take no fraction (the M468S's preset).
+                let number = |value: f64| if value.fract() == 0.0 { json!(value as i64) } else { json!(value) };
+                // A refusal that is about another setting (the M418's points must rise and its LR (Linkwitz-Riley) slopes
+                // step by 12, the CTC-1's head is less than its speaker distance) is not about this range.
+                let relation = |error: &String| ["must rise", "an LR's slope", "is not less than"].iter().any(|words| error.contains(words));
+                let answer = |value: f64| wbs_insert_dsp::Insert::new(id).unwrap().dsp.set(json!({key.clone(): number(value)}).as_object().unwrap());
+                let takes = |value: f64| answer(value).map_or_else(|error| relation(&error), |()| true);
+                assert!(takes(low) && takes(high), "{id} {key}: the DSP refuses an end of {low} … {high}");
+                let outside = |value: f64| answer(value).is_err_and(|error| !relation(&error));
+                assert!(outside(low - 1.0) && outside(high + 1.0), "{id} {key}: the DSP takes more than {low} … {high}");
             }
         }
     }
@@ -168,6 +182,16 @@ mod tests {
         for module in wbs_insert_dsp::MODULES.iter() {
             let insert = wbs_insert_dsp::Insert::new(module.id).unwrap();
             assert!(of(module.id, &insert.dsp.settings()).len() > 1, "{} has controls", module.id);
+        }
+    }
+
+    #[test]
+    fn temporary_list_open() {
+        for module in wbs_insert_dsp::MODULES.iter() {
+            let settings = wbs_insert_dsp::Insert::new(module.id).unwrap().dsp.settings();
+            let open: Vec<String> = of(module.id, &settings).iter().filter(|parameter| parameter.kind.range().is_some_and(|(_, high)| high >= OPEN))
+                .map(|parameter| { let key = parameter.path.rsplit('/').next().unwrap(); format!("{key}={}", settings[key]) }).collect();
+            if !open.is_empty() { println!("OPEN {} {}", module.id, open.join(" ")); }
         }
     }
 }

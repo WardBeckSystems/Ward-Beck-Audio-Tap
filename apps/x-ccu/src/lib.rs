@@ -23,6 +23,7 @@ pub mod engine;
 pub mod head;
 pub mod http;
 pub mod model;
+mod model_share;
 mod plugin;
 pub mod route;
 pub mod types;
@@ -111,6 +112,11 @@ pub fn post(body: &Value) -> Result<Value, String> {
         save(&engine.ccu);
     }
     wake().notify_all();
+    if let (Some(number), Some(link)) = (parsed.cam, &parsed.link) {
+        if link.model.is_some() || link.visca.is_some() {
+            model_share::settle(number, link.model.is_some());
+        }
+    }
     Ok(status())
 }
 

@@ -1,0 +1,253 @@
+// Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+//! The audio thread: for each line with an account it writes the receive flow (the caller through the caller chain)
+//! and reads the send sources (the mix-minus through the echo canceller and the limiter).
+//!
+//! Why a separate file: the flows keep the 48 kilohertz clock of this computer; the call keeps the 20 millisecond
+//! clock of its packets (calls.rs). Two queues a line join them.
+
+use crate::audio::{send_mix, Down, Keypad, Queue, Up, CALL_RATE, FLOW_RATE};
+use crate::{lock, Call, State, LINES};
+use serde_json::json;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant};
+use wbs_mxl::{engine, MxlFlow};
+use wbs_rackio::{Reader, MAX_BLOCK, RING_S};
+
+/// The pass of the loop while a line has an account.
+const TICK: Duration = Duration::from_millis(5);
+/// The audio a send source is read behind its head.
+const BEHIND: usize = FLOW_RATE / 50;
+/// How often the signal paths of the send sources are read again.
+const PATHS_EVERY: Duration = Duration::from_secs(1);
+
+/// The queues between the flow clock and the packet clock of one line, at the call rate.
+pub struct Queues {
+    pub from_caller: Queue,
+    pub to_caller: Queue,
+    pub keypad: Keypad,
+}
+
+impl Queues {
+    fn new() -> Queues {
+        // 40 milliseconds of cushion, 120 at the most
+        let queue = || Queue::new(CALL_RATE / 25, CALL_RATE * 12 / 100);
+        Queues { from_caller: queue(), to_caller: queue(), keypad: Keypad::default() }
+    }
+
+    pub fn clear(&mut self) {
+        self.from_caller.clear();
+        self.to_caller.clear();
+        self.keypad.clear();
+    }
+}
+
+/// The queues of line `index`.
+pub fn queues(index: usize) -> MutexGuard<'static, Queues> {
+    static QUEUES: OnceLock<Vec<Mutex<Queues>>> = OnceLock::new();
+    QUEUES.get_or_init(|| (0..LINES).map(|_| Mutex::new(Queues::new())).collect())[index].lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// The id of the receive flow of line `index`.
+pub fn receive_flow(index: usize) -> String {
+    format!("wbs-telephone-{}", index + 1)
+}
+
+/// One send source as the worker reads it.
+struct Source {
+    id: String,
+    reader: Option<Reader>,
+    cursor: usize,
+    tried: Option<Instant>,
+    /// it carries this line's own caller: left out (mix-minus)
+    left_out: bool,
+}
+
+impl Source {
+    fn read(&mut self, frame_count: usize, now: Instant) -> Vec<Vec<f32>> {
+        if self.reader.is_none() && self.tried.is_none_or(|tried| now.duration_since(tried) >= Duration::from_secs(1)) {
+            self.tried = Some(now);
+            self.reader = Reader::open(&self.id).filter(|reader| reader.rate() as usize == FLOW_RATE);
+            if let Some(reader) = &self.reader {
+                let length = reader.len().max(1);
+                self.cursor = (reader.head().unwrap_or(0) + length - BEHIND.min(length)) % length;
+            }
+        }
+        let Some(reader) = &self.reader else { return Vec::new() };
+        let (Some(head), length) = (reader.head(), reader.len().max(1)) else {
+            self.reader = None;
+            return Vec::new();
+        };
+        let mut available = (head + length - self.cursor) % length;
+        // too far behind (or a writer that started again): back to just behind the live edge
+        if available > FLOW_RATE / 5 {
+            self.cursor = (head + length - BEHIND) % length;
+            available = BEHIND;
+        }
+        let count = available.min(frame_count);
+        let channels = reader.read(self.cursor, count);
+        self.cursor = (self.cursor + count) % length;
+        channels
+    }
+}
+
+/// One line in the worker.
+struct Strip {
+    output: Option<Arc<MxlFlow>>,
+    sources: Vec<Source>,
+    up: Up,
+    down: Down,
+    /// call samples taken from the queue and not yet written, at the flow rate
+    ready: Vec<f32>,
+    paths_read: Option<Instant>,
+}
+
+impl Strip {
+    fn new() -> Strip {
+        Strip { output: None, sources: Vec::new(), up: Up::default(), down: Down::default(), ready: Vec::new(), paths_read: None }
+    }
+}
+
+/// The worker between two passes.
+pub struct Worker {
+    strips: Vec<Strip>,
+    last: Instant,
+    /// time not yet turned into whole samples, in nanoseconds times the flow rate
+    remainder: u128,
+}
+
+impl Worker {
+    pub fn new(now: Instant) -> Worker {
+        Worker { strips: (0..LINES).map(|_| Strip::new()).collect(), last: now, remainder: 0 }
+    }
+
+    /// One pass at `now`. Gives false when no line has an account (nothing to do).
+    pub fn pass(&mut self, now: Instant) -> bool {
+        let scaled = now.duration_since(self.last).as_nanos() * FLOW_RATE as u128 + self.remainder;
+        self.last = now;
+        self.remainder = scaled % 1_000_000_000;
+        // after a stall, time that is gone is not made up
+        let frame_count = ((scaled / 1_000_000_000) as usize).min(MAX_BLOCK);
+        let mut busy = false;
+        for index in 0..LINES {
+            busy |= self.line(index, frame_count, now);
+        }
+        busy
+    }
+
+    fn line(&mut self, index: usize, frame_count: usize, now: Instant) -> bool {
+        let (configured, wanted, connected, on_air, held) = {
+            let state = lock();
+            let line = &state.lines[index];
+            (!line.settings.exchange.is_empty(), line.settings.send.clone(), line.call == Call::Connected, line.on_air, line.held)
+        };
+        let strip = &mut self.strips[index];
+        if !configured {
+            if let Some(flow) = strip.output.take() {
+                wbs_mxl::unregister_flow(&flow.flow_id);
+                flow.close();
+            }
+            return false;
+        }
+        if strip.output.is_none() {
+            let mxl_engine = engine();
+            let label = format!("TELEPHONE LINE {}", index + 1);
+            let flow = Arc::new(MxlFlow::new(&mxl_engine.shm_base_dir(), &mxl_engine.domain_id(), &receive_flow(index), &label, FLOW_RATE as u32, 1, FLOW_RATE * RING_S, 256, "rack"));
+            wbs_mxl::register_flow(flow.clone());
+            strip.output = Some(flow);
+        }
+        // Mix-minus: a source is checked before it is ever heard, and again each second (a route may change).
+        let changed = strip.sources.iter().map(|source| &source.id).ne(wanted.iter());
+        if changed || strip.paths_read.is_none_or(|read| now.duration_since(read) >= PATHS_EVERY) {
+            if changed {
+                strip.sources = wanted.iter().map(|id| Source { id: id.clone(), reader: None, cursor: 0, tried: None, left_out: true }).collect();
+            }
+            let own = receive_flow(index);
+            for source in &mut strip.sources {
+                source.left_out = crate::carries(&source.id, &own, &wbs_plugin::path::upstream);
+            }
+            strip.paths_read = Some(now);
+            let mut state = lock();
+            state.lines[index].left_out = strip.sources.iter().filter(|source| source.left_out).map(|source| source.id.clone()).collect();
+            publish(&state);
+        }
+        if frame_count == 0 {
+            return true;
+        }
+
+        // the caller: queue → 48 kilohertz → caller chain → the receive flow
+        while strip.ready.len() < frame_count {
+            let mut call = vec![0.0; 80];
+            queues(index).from_caller.pop(&mut call);
+            strip.up.push(&call, &mut strip.ready);
+        }
+        let mut caller: Vec<f32> = strip.ready.drain(..frame_count).collect();
+        lock().chains.process(&crate::caller_slot(index), FLOW_RATE as u32, &mut [&mut caller]);
+        let heard = connected && !held;
+        let on_the_flow: Vec<f64> = caller.iter().map(|&sample| if heard && on_air { f64::from(sample) } else { 0.0 }).collect();
+        let caller_peak = caller.iter().fold(0.0f32, |peak, sample| peak.max(sample.abs()));
+
+        // the send: the sources without the caller → echo canceller (keyed by the caller) and limiter → the queue
+        let read: Vec<(bool, Vec<Vec<f32>>)> = strip.sources.iter_mut().map(|source| (source.left_out, source.read(frame_count, now))).collect();
+        let mut send = send_mix(read.iter().map(|(left_out, channels)| (*left_out, channels.as_slice())), frame_count);
+        {
+            let mut state = lock();
+            if let Some(chain) = state.chains.chains.get_mut(&crate::send_slot(index)) {
+                for insert in chain.iter_mut().filter(|insert| insert.on) {
+                    insert.dsp.process_keyed(FLOW_RATE as u32, &mut [&mut send], &[&caller]);
+                }
+            }
+            let line = &mut state.lines[index];
+            line.caller_peak = line.caller_peak.max(if heard { caller_peak } else { 0.0 });
+            line.send_peak = line.send_peak.max(if heard { send.iter().fold(0.0f32, |peak, sample| peak.max(sample.abs())) } else { 0.0 });
+        }
+        let mut call = Vec::new();
+        strip.down.push(&send, &mut call);
+        if heard {
+            queues(index).to_caller.push(call);
+        }
+        if let Some(flow) = &strip.output {
+            wbs_mxl::write_planar(flow, &[on_the_flow]);
+        }
+        true
+    }
+}
+
+/// The tallies of the state: (path under `telephone/`, what the label says, value).
+pub(crate) fn tally_values(state: &State) -> Vec<(String, String, bool)> {
+    let mut values = Vec::new();
+    for (index, line) in state.lines.iter().enumerate() {
+        let number = index + 1;
+        for (word, label, on) in [
+            ("registered", "REGISTERED", line.registration == crate::Registration::Registered),
+            ("ringing", "RINGING", line.call == Call::Ringing),
+            ("connected", "CONNECTED", line.call == Call::Connected),
+            ("on_air", "ON AIR", line.call == Call::Connected && line.on_air && !line.held),
+            ("held", "HELD", line.held),
+            ("left_out", "A SEND SOURCE CARRIES THE CALLER", !line.left_out.is_empty()),
+        ] {
+            values.push((format!("{number}/{word}"), format!("LINE {number} {label}"), on));
+        }
+    }
+    values
+}
+
+/// Sets the tallies (the store keeps a value that did not change). Why: every state is an IS-07 tally.
+pub(crate) fn publish(state: &State) {
+    for (path, what, on) in tally_values(state) {
+        wbs_tally::set(&format!("telephone/{path}"), &format!("M447 · {what}"), "TELEPHONE", json!(on), "telephone");
+    }
+}
+
+/// Runs the audio for ever.
+fn run() {
+    let mut worker = Worker::new(Instant::now());
+    while !wbs_common::is_shutting_down() {
+        let busy = worker.pass(Instant::now());
+        std::thread::sleep(if busy { TICK } else { Duration::from_millis(100) });
+    }
+}
+
+/// Starts the worker thread. Why: the plugin's start calls it once.
+pub fn start() {
+    wbs_plugin::spawn_named("telephone-audio", run);
+}

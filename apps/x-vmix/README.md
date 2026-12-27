@@ -1,6 +1,6 @@
-# x-vmix — VISION MIXER (MXL VIDEO ▸ VISION MIXER BUCKET, X730-X737, X743)
+# x-vmix — VISION MIXER (MXL VIDEO ▸ VISION MIXER BUCKET, X730-X737, X743, X744, X759)
 
-VISION MIXER (MXL VIDEO ▸ VISION MIXER BUCKET, X730-X737, X743): PGM/PST buses, M/E transition, keyers, DSKs, aux buses, ME presets / macros / scenes and stills / clips, as keys and levers driving the FlowXer vision mixer over its HTTP API (/api/v1) only; each control an IS-12 parameter, PGM / PVW of each source an IS-07 tally.
+VISION MIXER (MXL VIDEO ▸ VISION MIXER BUCKET, X730-X737, X743, X744, X759): PGM/PST buses, M/E transition, keyers, DSKs, aux buses, ME presets / macros / scenes and stills / clips, as keys and levers driving the FlowXer vision mixer over its HTTP API (/api/v1) only; each control an IS-12 parameter, PGM / PVW of each source an IS-07 tally.
 
 The crate `wbs-x-vmix` is a plugin of the Ward-Beck Audio Tap (MXL VIDEO). Its face is in the XTM; its engine, routes and
 parameters are here (`src/plugin.rs` declares the parameters).
@@ -18,6 +18,22 @@ parameters are here (`src/plugin.rs` declares the parameters).
 - **Test against a running FlowXer**: `FLOWXER_TEST_URL=http://host:port/api/v1 cargo test -p wbs-x-vmix --test
   flowxer_live` presses the keys and reads each result back (never against a mixer that is on air).
   `tests/flowxer_live.rs` says how to run FlowXer's control plane without a GPU (Graphics Processing Unit).
+
+## Four mix effects, 64 inputs, boxes (XTM.WBSps.ca#270)
+
+- **M/E 1-4** are FlowXer's panels `me-1` … `me-4` (`FLOWXER_PANELS=4`, `FLOWXER_KEYERS_PER_ME=4`: 16 key layers).
+  `{"delegate": n}` moves the panel to M/E n; `{"me": n, …}` works on M/E n and leaves the panel where it is. Each M/E
+  has its own buses, transition, keyers, DSKs and ME presets (FlowXer snapshots 1-8, 31-38, 41-48, 51-58).
+- **Inputs**: 1-28 as above, 29-64 are `cam-25` … `cam-60`. **65-67** are the programmes of M/E 2-4 (re-entry,
+  `me-2` … `me-4`); an M/E takes only a higher one. The surface addresses 64 inputs, but FlowXer takes 23 live inputs
+  and clip players together: the others are refused.
+- **Boxes** (DVE (Digital Video Effects), upstream keyers only): `{"key": k, "box": {"on", "x", "y", "size"}}`
+  (centre as a fraction of the picture, size 1 = full), `{"key": k, "fly": true}`, `{"key": k, "box_preset":
+  "corner-tl" | "corner-tr" | "corner-bl" | "corner-br" | "split" | "quad" | "full"}`.
+- **Outputs**: 64 aux buses, each an IS-05 route.
+- AUDIO FOLLOW cuts on M/E 1. The tallies are what M/E 1 shows, re-entry walked through.
+
+Not tested against a running FlowXer with a GPU, and not load tested at this size.
 
 ## AUDIO FOLLOW (X737): the announcers cut their own cameras
 
@@ -47,11 +63,14 @@ XTM.WBSps.ca#270. The other direction of AUDIO FOLLOW: a crosspoint table from m
 - `{"enabled": true}` (off by default);
 - `{"source": 1…64, "channel": 0…128, "on_db", "off_db", "attack_ms", "release_ms", "delay_ms", "over_run_ms",
   "lock_out"}`;
-- `{"key": 1…4, "follow": false}` or `{"dsk": 1…2, "follow": false}` to leave a key's fill out.
+- `{"key": 1…4, "follow": false}` or `{"dsk": 1…2, "follow": false}` to leave a key's fill out (with `"me": n`, on
+  that M/E only);
+- `{"me": 1…4, "follow": true}`: that M/E's picture is programme (M/E 1 alone at the start). An M/E that a followed
+  one shows is followed through it.
 
 The T-bar crossfades with equal power; AUTO fades at least as long as the video transition. DELAY delays the fader
-move, not the audio itself. The table has 64 rows; the mixer's buses have 28 sources and one M/E (Mix Effect) today, so
-rows 29 to 64 are never on air. There is no face for the table yet. Tests: `src/video_follow.rs`.
+move, not the audio itself. The table has one row for each of the 64 inputs. The face is X744. Tests:
+`src/video_follow.rs`, `src/mix_effect_tests.rs`.
 
 ## CHROMA KEYER: an outside keyer (X743)
 
@@ -80,7 +99,7 @@ camera must reach it another way; that bridge is not built.
 <!-- made:protocols (cargo test -p wbs-x-control-protocols, WBS_WRITE_README=1 writes it) -->
 ## Control by a protocol
 
-Each line below is published by default, with no setting to turn on, on every control protocol of the Tap, with the same path on each: NMOS IS-12 (port 9014: an object of the module's device), NMOS IS-07 (port 9013: each value a tally, each bool a lamp; every parameter from the start, with the empty value of its type until its device answers), Ember+ (port 9000: under `1.2.<module>.<oid>`, the same object ids as IS-12), SMPTE ST 2138 (port 9015, `/api/st2138`), RPC (port 9016: `Get…`, `Set…`, `Fire…` for an action), OSC (port 9017: the address `/<path>`) and SNMP (port 161, read only: `wbsIs12ObjectTable`). By RPC, `vmix/pgm` is `GetVmixPgm` and `SetVmixPgm`; by OSC, the address `/vmix/pgm`.
+Each line below is published by default, with no setting to turn on, on every control protocol of the Tap, with the same path on each: NMOS IS-12 (port 9014: an object of the module's device), NMOS IS-07 (port 9013: each value a tally, each bool a lamp; every parameter from the start, with the empty value of its type until its device answers), Ember+ (port 9000: under `1.2.<module>.<oid>`, the same object ids as IS-12), SMPTE ST 2138 (port 9015, `/api/st2138`), RPC (port 9016: `Get…`, `Set…`, `Fire…` for an action), OSC (port 9017: the address `/<path>`) and SNMP (port 161, read only: `wbsIs12ObjectTable`). By RPC, `vmix/me` is `GetVmixMe` and `SetVmixMe`; by OSC, the address `/vmix/me`.
 
 A set (or an action) by a protocol needs that protocol's CONTROL on (on by default in each protocol module; a saved off stays off), and only the Full install profile opens the ports to the network (any other profile: 127.0.0.1 only).
 
@@ -88,8 +107,9 @@ Module (device name): `vmix`.
 
 | Path | Label | Kind | Read | Set | RPC |
 |---|---|---|---|---|---|
-| `vmix/pgm` | VISION MIXER · PGM | number 1 … 28, step 1 | yes | yes (on air) | `GetVmixPgm`, `SetVmixPgm` |
-| `vmix/pvw` | VISION MIXER · PST | number 1 … 28, step 1 | yes | yes | `GetVmixPvw`, `SetVmixPvw` |
+| `vmix/me` | M/E · PANEL ON | number 1 … 4, step 1 | yes | yes | `GetVmixMe`, `SetVmixMe` |
+| `vmix/pgm` | VISION MIXER · PGM | number 1 … 67, step 1 | yes | yes (on air) | `GetVmixPgm`, `SetVmixPgm` |
+| `vmix/pvw` | VISION MIXER · PST | number 1 … 67, step 1 | yes | yes | `GetVmixPvw`, `SetVmixPvw` |
 | `vmix/cut` | M/E · CUT | action | – | yes (on air) | `FireVmixCut` |
 | `vmix/auto` | M/E · AUTO | action | – | yes (on air) | `FireVmixAuto` |
 | `vmix/lever` | M/E · T-BAR | number 0 … 1, step 0.01 | yes | yes (on air) | `GetVmixLever`, `SetVmixLever` |
@@ -108,16 +128,28 @@ Module (device name): `vmix`.
 | `vmix/key/<n>/on` | KEY <n> · ON | bool | yes | yes (on air) | `GetVmixKey1On`, `SetVmixKey1On` (first of 4) |
 | `vmix/key/<n>/tie` | KEY <n> · TIE | bool | yes | yes | `GetVmixKey1Tie`, `SetVmixKey1Tie` (first of 4) |
 | `vmix/key/<n>/mode` | KEY <n> · MODE | enum: linear, luma, pip | yes | yes | `GetVmixKey1Mode`, `SetVmixKey1Mode` (first of 4) |
-| `vmix/key/<n>/fill` | KEY <n> · FILL | number 0 … 28, step 1 | yes | yes | `GetVmixKey1Fill`, `SetVmixKey1Fill` (first of 4) |
+| `vmix/key/<n>/fill` | KEY <n> · FILL | number 0 … 67, step 1 | yes | yes | `GetVmixKey1Fill`, `SetVmixKey1Fill` (first of 4) |
 | `vmix/key/<n>/clip` | KEY <n> · CLIP | number 0 … 1, step 0.01 | yes | yes | `GetVmixKey1Clip`, `SetVmixKey1Clip` (first of 4) |
 | `vmix/key/<n>/gain` | KEY <n> · GAIN | number 0 … 1, step 0.01 | yes | yes | `GetVmixKey1Gain`, `SetVmixKey1Gain` (first of 4) |
+| `vmix/key/<n>/box/on` | KEY <n> · BOX ON | bool | yes | yes (on air) | `GetVmixKey1BoxOn`, `SetVmixKey1BoxOn` (first of 4) |
+| `vmix/key/<n>/box/x` | KEY <n> · BOX X | number -1 … 2, step 0.01 | yes | yes (on air) | `GetVmixKey1BoxX`, `SetVmixKey1BoxX` (first of 4) |
+| `vmix/key/<n>/box/y` | KEY <n> · BOX Y | number -1 … 2, step 0.01 | yes | yes (on air) | `GetVmixKey1BoxY`, `SetVmixKey1BoxY` (first of 4) |
+| `vmix/key/<n>/box/size` | KEY <n> · BOX SIZE | number 0 … 2, step 0.01 | yes | yes (on air) | `GetVmixKey1BoxSize`, `SetVmixKey1BoxSize` (first of 4) |
+| `vmix/key/<n>/fly` | KEY <n> · FLY | bool | yes | yes | `GetVmixKey1Fly`, `SetVmixKey1Fly` (first of 4) |
+| `vmix/key/<n>/box/corner_tl` | KEY <n> · BOX CORNER-TL | action | – | yes (on air) | `FireVmixKey1BoxCornerTl` (first of 4) |
+| `vmix/key/<n>/box/corner_tr` | KEY <n> · BOX CORNER-TR | action | – | yes (on air) | `FireVmixKey1BoxCornerTr` (first of 4) |
+| `vmix/key/<n>/box/corner_bl` | KEY <n> · BOX CORNER-BL | action | – | yes (on air) | `FireVmixKey1BoxCornerBl` (first of 4) |
+| `vmix/key/<n>/box/corner_br` | KEY <n> · BOX CORNER-BR | action | – | yes (on air) | `FireVmixKey1BoxCornerBr` (first of 4) |
+| `vmix/key/<n>/box/split` | KEY <n> · BOX SPLIT | action | – | yes (on air) | `FireVmixKey1BoxSplit` (first of 4) |
+| `vmix/key/<n>/box/quad` | KEY <n> · BOX QUAD | action | – | yes (on air) | `FireVmixKey1BoxQuad` (first of 4) |
+| `vmix/key/<n>/box/full` | KEY <n> · BOX FULL | action | – | yes (on air) | `FireVmixKey1BoxFull` (first of 4) |
 | `vmix/dsk/<n>/on` | DSK <n> · ON AIR | bool | yes | – | `GetVmixDsk1On` (first of 2) |
 | `vmix/dsk/<n>/cut` | DSK <n> · CUT | action | – | yes (on air) | `FireVmixDsk1Cut` (first of 2) |
 | `vmix/dsk/<n>/auto` | DSK <n> · AUTO | action | – | yes (on air) | `FireVmixDsk1Auto` (first of 2) |
 | `vmix/dsk/<n>/tie` | DSK <n> · TIE | bool | yes | yes | `GetVmixDsk1Tie`, `SetVmixDsk1Tie` (first of 2) |
 | `vmix/dsk/<n>/rate` | DSK <n> · RATE | number 1 … 999 frames, step 1 | yes | yes | `GetVmixDsk1Rate`, `SetVmixDsk1Rate` (first of 2) |
-| `vmix/dsk/<n>/fill` | DSK <n> · FILL | number 0 … 28, step 1 | yes | yes | `GetVmixDsk1Fill`, `SetVmixDsk1Fill` (first of 2) |
-| `vmix/aux/<n>/source` | AUX <n> · SOURCE | number 0 … 28, step 1 | yes | yes (on air) | `GetVmixAux1Source`, `SetVmixAux1Source` (first of 6) |
+| `vmix/dsk/<n>/fill` | DSK <n> · FILL | number 0 … 67, step 1 | yes | yes | `GetVmixDsk1Fill`, `SetVmixDsk1Fill` (first of 2) |
+| `vmix/aux/<n>/source` | AUX <n> · SOURCE | number 0 … 67, step 1 | yes | yes (on air) | `GetVmixAux1Source`, `SetVmixAux1Source` (first of 64) |
 | `vmix/preset/<n>` | ME PRESET <n> | action | – | yes (on air) | `FireVmixPreset1` (first of 8) |
 | `vmix/macro/<n>/play` | MACRO <n> · PLAY | action | – | yes (on air) | `FireVmixMacro1Play` (first of 8) |
 | `vmix/player/<n>/playing` | STILL <n> · PLAYING | bool | yes | – | `GetVmixPlayer1Playing` (first of 4) |
@@ -128,7 +160,7 @@ Module (device name): `vmix`.
 | `vmix/follow/auto` | AUDIO FOLLOW · AUTO-FOLLOW | bool | yes | yes (on air) | `GetVmixFollowAuto`, `SetVmixFollowAuto` |
 | `vmix/follow/set` | AUDIO FOLLOW · CAMERA SET | enum: A, B | yes | yes | `GetVmixFollowSet`, `SetVmixFollowSet` |
 | `vmix/follow/take` | AUDIO FOLLOW · TAKE | enum: cut, auto | yes | yes | `GetVmixFollowTake`, `SetVmixFollowTake` |
-| `vmix/follow/wide` | AUDIO FOLLOW · WIDE | number 0 … 28, step 1 | yes | yes | `GetVmixFollowWide`, `SetVmixFollowWide` |
+| `vmix/follow/wide` | AUDIO FOLLOW · WIDE | number 0 … 64, step 1 | yes | yes | `GetVmixFollowWide`, `SetVmixFollowWide` |
 | `vmix/follow/wide_after` | AUDIO FOLLOW · WIDE AFTER | number 0.5 … 60 s, step 0.5 | yes | yes | `GetVmixFollowWideAfter`, `SetVmixFollowWideAfter` |
 | `vmix/follow/followed` | AUDIO FOLLOW · FOLLOWED GPI | number 0 … 8, step 1 | yes | – | `GetVmixFollowFollowed` |
 | `vmix/gpi/<n>/on` | GPI <n> · ON | bool | yes | – | `GetVmixGpi1On` (first of 8) |
@@ -137,8 +169,8 @@ Module (device name): `vmix`.
 | `vmix/gpi/<n>/attack` | GPI <n> · ATTACK | number 0 … 2000 ms, step 10 | yes | yes | `GetVmixGpi1Attack`, `SetVmixGpi1Attack` (first of 8) |
 | `vmix/gpi/<n>/release` | GPI <n> · RELEASE | number 0 … 5000 ms, step 10 | yes | yes | `GetVmixGpi1Release`, `SetVmixGpi1Release` (first of 8) |
 | `vmix/gpi/<n>/hold_off` | GPI <n> · HOLD-OFF | number 0 … 10 s, step 0.1 | yes | yes | `GetVmixGpi1HoldOff`, `SetVmixGpi1HoldOff` (first of 8) |
-| `vmix/gpi/<n>/camera_a` | GPI <n> · CAMERA SET A | number 0 … 28, step 1 | yes | yes | `GetVmixGpi1CameraA`, `SetVmixGpi1CameraA` (first of 8) |
-| `vmix/gpi/<n>/camera_b` | GPI <n> · CAMERA SET B | number 0 … 28, step 1 | yes | yes | `GetVmixGpi1CameraB`, `SetVmixGpi1CameraB` (first of 8) |
+| `vmix/gpi/<n>/camera_a` | GPI <n> · CAMERA SET A | number 0 … 64, step 1 | yes | yes | `GetVmixGpi1CameraA`, `SetVmixGpi1CameraA` (first of 8) |
+| `vmix/gpi/<n>/camera_b` | GPI <n> · CAMERA SET B | number 0 … 64, step 1 | yes | yes | `GetVmixGpi1CameraB`, `SetVmixGpi1CameraB` (first of 8) |
 | `vmix/gpi/<n>/preset` | GPI <n> · PTZ PRESET | number 0 … 6, step 1 | yes | yes | `GetVmixGpi1Preset`, `SetVmixGpi1Preset` (first of 8) |
 | `vmix/chroma/enabled` | CHROMA KEYER · LINK | bool | yes | yes (on air) | `GetVmixChromaEnabled`, `SetVmixChromaEnabled` |
 | `vmix/chroma/online` | CHROMA KEYER · ONLINE | bool | yes | – | `GetVmixChromaOnline` |

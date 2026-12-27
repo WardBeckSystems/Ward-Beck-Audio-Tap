@@ -30,6 +30,9 @@ const CLOCK_INTERVAL: u64 = TICKS_PER_SECOND * 3 / 100;
 /// A unit starts no earlier than this before its presentation time, in system clock ticks (60 milliseconds). Why:
 /// a decoder holds only a few thousand bytes of audio.
 const SEND_AHEAD: u64 = TICKS_PER_SECOND * 6 / 100;
+/// A picture starts no earlier than this before its decoding time, in system clock ticks (700 milliseconds). Why: a
+/// large picture needs many packets, and the video buffer of a decoder holds about this much.
+const VIDEO_SEND_AHEAD: u64 = TICKS_PER_SECOND * 7 / 10;
 /// The most units that wait on one stream.
 const MOST_WAITING_UNITS: usize = 512;
 /// The longest section of a programme table that the standard allows, in bytes.
@@ -94,7 +97,8 @@ struct Waiting {
 
 struct Stream {
     packet_identifier: u16,
-    coding: AudioCoding,
+    /// `None`: video.
+    coding: Option<AudioCoding>,
     counter: u8,
     queue: VecDeque<Waiting>,
     /// The earliest time of the next packet of this stream. Why: the input buffer of a decoder takes one packet
@@ -103,10 +107,18 @@ struct Stream {
 }
 
 impl Stream {
+    /// How long before its time a unit may start, in system clock ticks.
+    fn send_ahead(&self) -> u64 {
+        if self.coding.is_some() { SEND_AHEAD } else { VIDEO_SEND_AHEAD }
+    }
+
     /// The shortest time from one packet of this stream to the next, in system clock ticks.
     fn spacing(&self) -> u64 {
+        if self.coding.is_none() {
+            return 0; // video takes what the rate gives
+        }
         // 2 megabits a second for compressed audio; PCM (Pulse Code Modulation) of eight channels needs more.
-        let rate = if self.coding == AudioCoding::Pcm302m { 16_000_000 } else { 2_000_000 };
+        let rate = if self.coding == Some(AudioCoding::Pcm302m) { 16_000_000 } else { 2_000_000 };
         PACKET_BITS * TICKS_PER_SECOND / rate
     }
 }
@@ -123,38 +135,23 @@ pub struct Multiplexer {
     /// Table packets that are ready to go.
     tables_waiting: VecDeque<[u8; PACKET_SIZE]>,
     counters: MultiplexCounters,
+    setup: Setup,
+    /// Programme number, packet identifier and stream type of each video stream.
+    videos: Vec<(u16, u16, u8)>,
 }
 
 impl Multiplexer {
     /// Makes the multiplexer. The error says what is wrong with the setup.
     pub fn new(setup: &Setup) -> Result<Self, String> {
         check(setup)?;
-        let mut entries = Vec::new();
-        for program in &setup.programs {
-            entries.extend(program.number.to_be_bytes());
-            entries.extend(thirteen_bits(program.map_packet_identifier));
-        }
-        let mut tables = vec![(0, section(0x00, setup.transport_stream_identifier, &entries)?, 0)];
-        for program in &setup.programs {
-            let mut body = Vec::new();
-            body.extend(thirteen_bits(program.clock_packet_identifier));
-            body.extend([0xf0, 0x00]); // no programme information
-            for stream in &program.streams {
-                let descriptors = descriptors(stream);
-                body.push(stream_type(stream.coding));
-                body.extend(thirteen_bits(stream.packet_identifier));
-                body.extend([0xf0, descriptors.len() as u8]);
-                body.extend(descriptors);
-            }
-            tables.push((program.map_packet_identifier, section(0x02, program.number, &body)?, 0));
-        }
+        let tables = program_tables(setup, &[])?;
         let streams = setup
             .programs
             .iter()
             .flat_map(|program| &program.streams)
             .map(|stream| Stream {
                 packet_identifier: stream.packet_identifier,
-                coding: stream.coding,
+                coding: Some(stream.coding),
                 counter: 0,
                 queue: VecDeque::new(),
                 next_time: 0,
@@ -174,7 +171,61 @@ impl Multiplexer {
             tables_next_time: 0,
             tables_waiting: VecDeque::new(),
             counters: MultiplexCounters::default(),
+            setup: setup.clone(),
+            videos: Vec::new(),
         })
+    }
+
+    /// Adds a video stream (stream type 0x1b: H.264, 0x24: H.265) to a programme. The programme tables announce it
+    /// from their next send.
+    pub fn add_video(&mut self, program_number: u16, packet_identifier: u16, stream_type: u8) -> Result<(), String> {
+        let used = self.setup.programs.iter().any(|program| {
+            program.map_packet_identifier == packet_identifier
+                || program.clock_packet_identifier == packet_identifier
+                || program.streams.iter().any(|stream| stream.packet_identifier == packet_identifier)
+        });
+        if used || self.videos.iter().any(|video| video.1 == packet_identifier) || !(0x20..NULL_PACKET_IDENTIFIER).contains(&packet_identifier) {
+            return Err(format!("packet identifier {packet_identifier} is out of 32 to 8190 or used twice"));
+        }
+        if !self.setup.programs.iter().any(|program| program.number == program_number) || !matches!(stream_type, 0x1b | 0x24) {
+            return Err("video: an unknown programme or stream type".into());
+        }
+        self.videos.push((program_number, packet_identifier, stream_type));
+        // The continuity counters of the tables go on.
+        let counters: Vec<u8> = self.tables.iter().map(|table| table.2).collect();
+        self.tables = program_tables(&self.setup, &self.videos)?;
+        for (table, counter) in self.tables.iter_mut().zip(counters) {
+            table.2 = counter;
+        }
+        self.streams.push(Stream { packet_identifier, coding: None, counter: 0, queue: VecDeque::new(), next_time: 0 });
+        Ok(())
+    }
+
+    /// Takes one picture of a video stream with its presentation and decoding times, in 90 kilohertz ticks on the
+    /// stream clock. Pictures come in decoding order.
+    pub fn push_video(&mut self, packet_identifier: u16, presentation_time: u64, decoding_time: u64, data: &[u8]) -> Result<(), PushError> {
+        let stream = self
+            .streams
+            .iter_mut()
+            .find(|stream| stream.packet_identifier == packet_identifier && stream.coding.is_none())
+            .ok_or(PushError::UnknownPacketIdentifier)?;
+        if data.is_empty() {
+            return Err(PushError::BadLength);
+        }
+        if stream.queue.len() >= MOST_WAITING_UNITS {
+            return Err(PushError::Full);
+        }
+        // Stream identifier 0xe0: video stream 0. A length of 0: up to the next start, as video may.
+        let mut bytes = vec![0, 0, 1, 0xe0, 0, 0, 0x84, 0xc0, 10];
+        let mut presentation = timestamp(presentation_time);
+        presentation[0] |= 0x30;
+        let mut decoding = timestamp(decoding_time);
+        decoding[0] = decoding[0] & 0x0f | 0x10;
+        bytes.extend(presentation);
+        bytes.extend(decoding);
+        bytes.extend_from_slice(data);
+        stream.queue.push_back(Waiting { presentation: decoding_time.saturating_mul(300), bytes, sent: 0 });
+        Ok(())
     }
 
     /// The constant bit rate of the stream.
@@ -200,12 +251,13 @@ impl Multiplexer {
             .iter_mut()
             .find(|stream| stream.packet_identifier == packet_identifier)
             .ok_or(PushError::UnknownPacketIdentifier)?;
+        let coding = stream.coding.ok_or(PushError::UnknownPacketIdentifier)?;
         // The length field counts the 8 header bytes after it too.
         let length = u16::try_from(data.len() + 8).ok().filter(|_| !data.is_empty()).ok_or(PushError::BadLength)?;
         if stream.queue.len() >= MOST_WAITING_UNITS {
             return Err(PushError::Full);
         }
-        let identifier = match stream.coding {
+        let identifier = match coding {
             AudioCoding::Mpeg | AudioCoding::AacAdts | AudioCoding::AacLatm => 0xc0, // audio stream 0
             AudioCoding::Ac3 | AudioCoding::EnhancedAc3 | AudioCoding::Pcm302m => 0xbd, // private stream 1
         };
@@ -294,7 +346,7 @@ impl Multiplexer {
             .streams
             .iter_mut()
             .filter(|stream| stream.next_time <= now)
-            .filter(|stream| stream.queue.front().is_some_and(|unit| unit.sent > 0 || unit.presentation <= now + SEND_AHEAD))
+            .filter(|stream| stream.queue.front().is_some_and(|unit| unit.sent > 0 || unit.presentation <= now + stream.send_ahead()))
             .min_by_key(|stream| stream.queue.front().map(|unit| unit.presentation))?;
         stream.next_time = now + stream.spacing();
         let unit = stream.queue.front_mut()?;
@@ -387,6 +439,35 @@ fn descriptors(stream: &StreamSetup) -> Vec<u8> {
         bytes.push(0); // the audio type: not stated
     }
     bytes
+}
+
+/// The PAT and the PMT of each programme, as (packet identifier, section, continuity counter).
+fn program_tables(setup: &Setup, videos: &[(u16, u16, u8)]) -> Result<Vec<(u16, Vec<u8>, u8)>, String> {
+    let mut entries = Vec::new();
+    for program in &setup.programs {
+        entries.extend(program.number.to_be_bytes());
+        entries.extend(thirteen_bits(program.map_packet_identifier));
+    }
+    let mut tables = vec![(0, section(0x00, setup.transport_stream_identifier, &entries)?, 0)];
+    for program in &setup.programs {
+        let mut body = Vec::new();
+        body.extend(thirteen_bits(program.clock_packet_identifier));
+        body.extend([0xf0, 0x00]); // no programme information
+        for video in videos.iter().filter(|video| video.0 == program.number) {
+            body.push(video.2);
+            body.extend(thirteen_bits(video.1));
+            body.extend([0xf0, 0x00]);
+        }
+        for stream in &program.streams {
+            let descriptors = descriptors(stream);
+            body.push(stream_type(stream.coding));
+            body.extend(thirteen_bits(stream.packet_identifier));
+            body.extend([0xf0, descriptors.len() as u8]);
+            body.extend(descriptors);
+        }
+        tables.push((program.map_packet_identifier, section(0x02, program.number, &body)?, 0));
+    }
+    Ok(tables)
 }
 
 /// Makes a table section with its CRC (Cyclic Redundancy Check).
