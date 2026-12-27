@@ -19,10 +19,10 @@ pub const FLOW_ID: &str = "wbs-flow-ot157";
 /// The flow label of the oscillator. Why: the router and the meters show it.
 pub const LABEL: &str = "Ward-Beck M446 McCurdy OT157 Oscillator Flow (Float32 5.1)";
 /// The frequencies of the panel, in hertz: the dial (2 … 20) times the range (10, 100, 1000). Why: a post is held to them.
-const FREQUENCIES: (f64, f64) = (20.0, 20000.0);
+pub(crate) const FREQUENCIES: (f64, f64) = (20.0, 20000.0);
 /// The levels of the panel, in dBFS: −50 dBu (decibels relative to 0.775 volt) … +18 dBu with ±1 decibel of trim, 0 dBu
 /// being −18 dBFS. Why: a post is held to them.
-const LEVELS: (f64, f64) = (-69.0, 1.0);
+pub(crate) const LEVELS: (f64, f64) = (-69.0, 1.0);
 
 /// What the oscillator plays, and whether it is on. Why: the API (Application Programming Interface) sets it, and the tone
 /// worker reads it.

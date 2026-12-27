@@ -35,7 +35,7 @@ const QUANTUM: usize = 256;
 
 /// The setting of one generator. Why: the API changes it, the worker reads it and shepard.json keeps it.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct ShepardSettings {
+pub(crate) struct ShepardSettings {
     active: bool,
     level_decibels: f64,
     octave_seconds: f64,
@@ -50,7 +50,7 @@ impl Default for ShepardSettings {
 
 impl ShepardSettings {
     /// Takes the fields of `fields`; a field that is not there stays. Why: the POST and the load read the same form.
-    fn merge(mut self, fields: &Map<String, Value>) -> Result<ShepardSettings, String> {
+    pub(crate) fn merge(mut self, fields: &Map<String, Value>) -> Result<ShepardSettings, String> {
         let number_in = |key: &str, (lowest, highest): (f64, f64), now: f64| match fields.get(key) {
             None | Some(Value::Null) => Ok(now),
             Some(value) => value.as_f64().map(|number| number.clamp(lowest, highest)).ok_or_else(|| format!("{key}: a number")),
@@ -66,7 +66,7 @@ impl ShepardSettings {
     }
 
     /// Gives the setting as JSON (JavaScript Object Notation). Why: the status and the store.
-    fn json(&self) -> Value {
+    pub(crate) fn json(&self) -> Value {
         json!({"active": self.active, "level_db": self.level_decibels, "octave_s": self.octave_seconds})
     }
 }

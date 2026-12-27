@@ -33,7 +33,15 @@
 
 // The connection to the host: the routes, the services and the start (plugin.rs).
 pub mod plugin;
-pub use plugin::plug;
+
+/// Plugs the application into the Tap: its routes and service (plugin.rs), then its generators' parameters
+/// (parameters.rs).
+///
+/// Why: the host calls it at start (plug_all, made from host/Cargo.toml).
+pub fn plug() {
+    plugin::plug();
+    wbs_plugin::params::declare(parameters::params());
+}
 // The 8-channel ID and diagonal generator flows.
 mod multichannel;
 // The Bit Spitter's own flows, 1 / 2 / 4 / 8 / 16 channels (GET / POST /api/bitspitter/<n>), the arpeggio and the batch.
@@ -44,6 +52,7 @@ pub mod batch;
 /// The POD-33's four reference tones, each its own flow.
 pub mod reftones;
 pub mod ot157;
+mod parameters;
 mod graph;
 // The fault folding of the signal map (GET /api/graph).
 mod faults;
