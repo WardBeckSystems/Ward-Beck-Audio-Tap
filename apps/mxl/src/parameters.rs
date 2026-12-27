@@ -22,6 +22,8 @@ const MODULE: &str = "mxl";
 pub(crate) fn params() -> Vec<Param> {
     const OSCILLATOR: &str = "/api/mxl/ot157";
     const SHEPARD: &str = "/api/shepard";
+    // GET /api/shepard gives a running generator its ring, and the registry reads on its own.
+    const SHEPARD_SETTINGS: &str = "/api/shepard/settings";
     const ARPEGGIO: &str = "/api/arpeggio";
     let mut parameters = vec![
         Param::boolean(MODULE, "mxl/ot157/on", "M446 · OSCILLATOR ON").read(OSCILLATOR, "/on").write(OSCILLATOR, r#"{"on": $v}"#).on_air(),
@@ -30,9 +32,9 @@ pub(crate) fn params() -> Vec<Param> {
     ];
     for (direction, name) in [("up", "SHEPARD UP"), ("down", "SHEPARD DOWN")] {
         let body = |key: &str| format!(r#"{{"dir": "{direction}", "{key}": $v}}"#);
-        parameters.push(Param::boolean(MODULE, format!("mxl/shepard/{direction}/active"), format!("{name} · ON")).read(SHEPARD, format!("/{direction}/active")).write(SHEPARD, body("active")).on_air());
-        parameters.push(Param::number(MODULE, format!("mxl/shepard/{direction}/level"), format!("{name} · LEVEL"), LEVEL_RANGE.0, LEVEL_RANGE.1, "dBFS", 0.5).read(SHEPARD, format!("/{direction}/level_db")).write(SHEPARD, body("level_db")));
-        parameters.push(Param::number(MODULE, format!("mxl/shepard/{direction}/octave_time"), format!("{name} · OCTAVE TIME"), OCTAVE_S_RANGE.0, OCTAVE_S_RANGE.1, "s", 0.5).read(SHEPARD, format!("/{direction}/octave_s")).write(SHEPARD, body("octave_s")));
+        parameters.push(Param::boolean(MODULE, format!("mxl/shepard/{direction}/active"), format!("{name} · ON")).read(SHEPARD_SETTINGS, format!("/{direction}/active")).write(SHEPARD, body("active")).on_air());
+        parameters.push(Param::number(MODULE, format!("mxl/shepard/{direction}/level"), format!("{name} · LEVEL"), LEVEL_RANGE.0, LEVEL_RANGE.1, "dBFS", 0.5).read(SHEPARD_SETTINGS, format!("/{direction}/level_db")).write(SHEPARD, body("level_db")));
+        parameters.push(Param::number(MODULE, format!("mxl/shepard/{direction}/octave_time"), format!("{name} · OCTAVE TIME"), OCTAVE_S_RANGE.0, OCTAVE_S_RANGE.1, "s", 0.5).read(SHEPARD_SETTINGS, format!("/{direction}/octave_s")).write(SHEPARD, body("octave_s")));
     }
     parameters.push(Param::boolean(MODULE, "mxl/arpeggio/active", "ARPEGGIO · PLAY").read(ARPEGGIO, "/active").write(ARPEGGIO, r#"{"active": $v}"#).on_air());
     parameters.push(Param::number(MODULE, "mxl/arpeggio/tempo", "ARPEGGIO · TEMPO", 20.0, 300.0, "BPM", 1.0).read(ARPEGGIO, "/bpm").write(ARPEGGIO, r#"{"bpm": $v}"#));
@@ -49,10 +51,11 @@ pub(crate) fn params() -> Vec<Param> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shepard::ShepardSettings;
+    use crate::shepard::{settings_json, ShepardSettings};
     use serde_json::{json, Map, Value};
     use wbs_generators::arpeggio::Song;
     use wbs_plugin::params::Kind;
+    use wbs_plugin::Plugin;
 
     /// Gives the values a parameter offers at its ends: both switch states, or the minimum and the maximum.
     /// Why: each declared end must be taken as it is.
@@ -79,24 +82,49 @@ mod tests {
         request.as_object().expect("an object").clone()
     }
 
-    /// Checks that each path is declared one time, reads the route it writes, and that each route takes the ends of the
-    /// declared range unchanged and answers them at the declared pointer.
+    /// Gives the values to post for one end: the end itself, and for a number one step beyond it.
+    /// Why: the route must hold the value beyond to the same end, so the declared range is not narrower than its own.
+    fn posts(parameter: &Param, end: &Value) -> Vec<Value> {
+        let Some((minimum, maximum)) = parameter.kind.range() else {
+            return vec![end.clone()];
+        };
+        let number = end.as_f64().expect("a number");
+        let beyond = if number == minimum { minimum - 1.0 } else { maximum + 1.0 };
+        let beyond = if end.is_u64() { json!(beyond as u64) } else { json!(beyond) };
+        vec![end.clone(), beyond]
+    }
+
+    /// Checks that each path is declared one time, that each switch is `on_air`, and that the Shepard and arpeggio
+    /// routes take the ends of each declared range unchanged, hold a value beyond to that end, and answer at the
+    /// declared pointer. The oscillator's round trip is in the test of ot157.rs.
     ///
-    /// Why: a range wider than the route's would show a control whose ends do nothing.
+    /// Why: a range that is not the route's would show a control that does not do what it says.
     #[test]
     fn every_parameter_is_taken_as_declared() {
         let mut seen = std::collections::HashSet::new();
         for parameter in params() {
             assert!(seen.insert(parameter.path.clone()), "{} twice", parameter.path);
-            let (route, pointer) = parameter.get.clone().expect("every parameter here can be read");
-            assert_eq!(Some(&route), parameter.set.as_ref().map(|(route, _)| route), "{}", parameter.path);
+            let (read_route, pointer) = parameter.get.clone().expect("every parameter here can be read");
+            let (route, _) = parameter.set.clone().expect("every parameter here can be set");
+            assert_eq!(parameter.kind == Kind::Bool, parameter.on_air, "{}: a switch is on air", parameter.path);
+            if route == "/api/shepard" {
+                assert_eq!(read_route, "/api/shepard/settings", "{}: a read must give no ring", parameter.path);
+                let Some(Ok(answer)) = crate::plugin::Mxl.get(&read_route, "") else { panic!("{read_route} is not answered") };
+                let answer = wbs_plugin::params::reply_value(&Ok(answer)).expect("JSON");
+                assert!(answer.pointer(&pointer).is_some(), "{} reads nothing at {pointer}", parameter.path);
+            } else {
+                assert_eq!(read_route, route, "{}", parameter.path);
+            }
             // The spitters' route starts workers, so only the shape of its request is checked.
-            for value in ends(&parameter) {
+            for (end, value) in ends(&parameter).into_iter().flat_map(|end| posts(&parameter, &end).into_iter().map(move |value| (end.clone(), value)).collect::<Vec<_>>()) {
                 let request = request(&parameter, &value);
                 let answer = match route.as_str() {
                     "/api/shepard" => {
                         let direction = request["dir"].as_str().expect("a direction").to_string();
-                        json!({ direction: ShepardSettings::default().merge(&request).unwrap().json() })
+                        let mut pair = [ShepardSettings::default(); 2];
+                        let generator_index = usize::from(direction == "down");
+                        pair[generator_index] = pair[generator_index].merge(&request).unwrap();
+                        settings_json(pair)
                     }
                     "/api/arpeggio" => {
                         let mut song = Song::default();
@@ -106,24 +134,19 @@ mod tests {
                         answer["active"] = request.get("active").cloned().unwrap_or(json!(false));
                         answer
                     }
-                    // Its state is one for the process and ot157.rs tests it: only the pointers here. Its ranges are
-                    // the constants that its route clamps to.
-                    "/api/mxl/ot157" => {
-                        assert!(crate::ot157::state().pointer(&pointer).is_some(), "{} reads nothing at {pointer}", parameter.path);
-                        continue;
-                    }
+                    // Its state is one for the process, so only the test of ot157.rs posts to it.
+                    "/api/mxl/ot157" => continue,
                     spitter => {
-                        assert!(spitter.starts_with("/api/bitspitter/"), "{spitter}");
+                        assert!(crate::spitters::devices().iter().any(|device| device.endpoints.iter().any(|endpoint| endpoint == spitter)), "no spitter at {spitter}");
                         assert_eq!((pointer.as_str(), request.get("active")), ("/active", Some(&value)), "{}", parameter.path);
                         continue;
                     }
                 };
                 let read = answer.pointer(&pointer).unwrap_or_else(|| panic!("{} reads nothing at {pointer}", parameter.path));
-                assert_eq!(parameter.coerce(read), parameter.coerce(&value), "{}", parameter.path);
+                assert_eq!(parameter.coerce(read), parameter.coerce(&end), "{} posted {value}", parameter.path);
             }
         }
-        for direction in ["up", "down"] {
-            assert!(seen.contains(&format!("mxl/shepard/{direction}/active")));
-        }
+        // The oscillator 3, the Shepard generators 6, the arpeggio 3, and one switch for each Bit Spitter.
+        assert_eq!(seen.len(), 3 + 6 + 3 + SIZES.len() + crate::spitters::VARIANTS.len());
     }
 }

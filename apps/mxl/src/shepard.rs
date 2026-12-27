@@ -5,6 +5,8 @@
 //!
 //! API (Application Programming Interface):
 //! - GET  /api/shepard: {up: {active, running, refused, flow_id, label, level_db, octave_s}, down: {…}, channels}
+//! - GET  /api/shepard/settings: {up: {active, level_db, octave_s}, down: {…}}; gives no ring (the parameter registry
+//!   reads it)
 //! - POST /api/shepard {"dir": "up" | "down", any of: "active": true / false, "level_db": -60 … 0 (the loudest voice),
 //!   "octave_s": 0.5 … 60 (the seconds that a voice takes for one octave)}
 //!
@@ -205,6 +207,22 @@ pub fn status() -> Value {
         answer[direction] = entry;
     }
     answer
+}
+
+/// Gives the answer of GET /api/shepard/settings: the settings of both, from the pair if it is made, else from the
+/// store. It makes no flow and gives no ring.
+///
+/// Why: the parameter registry reads it on its own, with nobody looking (rings on want, XTM.WBSps.ca#62).
+pub fn settings() -> Value {
+    match made() {
+        [up, down] => settings_json([*up.settings.lock().unwrap(), *down.settings.lock().unwrap()]),
+        _ => settings_json(load()),
+    }
+}
+
+/// Gives the settings of both under their names in the API. Why: `settings` and the test of the parameters use it.
+pub(crate) fn settings_json([up, down]: [ShepardSettings; 2]) -> Value {
+    json!({BOTH[0].0: up.json(), BOTH[1].0: down.json()})
 }
 
 /// Applies a POST /api/shepard (see the file comment) and gives the new status. Why: the keys and knobs of the faces.
