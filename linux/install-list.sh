@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 # The list of what an install will change, and its one question (Tap #46). Sourced by linux/install.sh and
-# macos/install.sh (macos/install-list.sh is a link to this file); windows/install.ps1 has the same in PowerShell.
+# macos/install.sh (macos/install-list.sh is a link to this file).
 #
 # The installer adds its lines (list_always, list_add), asks one time (list_ask), then does only the lines that are
 # on (list_on). Nothing is installed or written before list_ask gives 0.
