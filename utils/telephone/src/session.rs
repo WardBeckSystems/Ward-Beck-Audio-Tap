@@ -35,10 +35,10 @@ pub fn read(text: &[u8]) -> Option<Remote> {
     read_stream(text, |listed| listed.first().copied())
 }
 
-/// Reads the far side's offer: as `read`, and of the codecs listed the one wanted most, so that a caller who can do
-/// G.722 gets it wherever it stands in the list.
+/// Reads the far side's offer: as `read`, but G.722 is taken wherever it stands in the list, so that a caller who can
+/// do the wideband gets it. Without it the caller's own order decides between the two laws of G.711.
 pub fn read_offer(text: &[u8]) -> Option<Remote> {
-    read_stream(text, |listed| crate::codec::OFFERED.into_iter().find(|codec| listed.contains(codec)))
+    read_stream(text, |listed| listed.iter().copied().find(|codec| *codec == Codec::G722).or_else(|| listed.first().copied()))
 }
 
 fn read_stream(text: &[u8], choose: impl Fn(&[Codec]) -> Option<Codec>) -> Option<Remote> {
@@ -87,8 +87,10 @@ mod tests {
         let text = "c=IN IP4 192.0.2.1\nm=audio 5000 RTP/AVP 0 8 9 101\n";
         assert_eq!(read_offer(text.as_bytes()).map(|remote| remote.codec), Some(Codec::G722));
         assert_eq!(read(text.as_bytes()).map(|remote| remote.codec), Some(Codec::G711(Law::MuLaw)));
-        let narrow = "c=IN IP4 192.0.2.1\nm=audio 5000 RTP/AVP 0 8\n";
-        assert_eq!(read_offer(narrow.as_bytes()).map(|remote| remote.codec), Some(ALAW));
+        for (listed, first) in [("0 8", Codec::G711(Law::MuLaw)), ("8 0", ALAW)] {
+            let narrow = format!("c=IN IP4 192.0.2.1\nm=audio 5000 RTP/AVP {listed}\n");
+            assert_eq!(read_offer(narrow.as_bytes()).map(|remote| remote.codec), Some(first), "{listed}");
+        }
     }
 
     #[test]

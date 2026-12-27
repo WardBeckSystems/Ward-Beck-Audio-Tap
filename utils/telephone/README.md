@@ -33,7 +33,8 @@ candidate, brings its own media engine in C, which the console flows would have 
 ## Codecs
 
 G.722 (wideband, 16 kilohertz), else G.711 A-law or mu-law. A dial offers all three, G.722 first; a caller's offer
-that holds G.722 is answered with it wherever it stands in the list. G.722 comes from
+that holds G.722 is answered with it wherever it stands in the list; without it, the first G.711 law of the caller's
+list is taken. G.722 comes from
 [audio-codec](https://github.com/restsend/audio-codec) (MIT). Opus is not there.
 
 ## Test

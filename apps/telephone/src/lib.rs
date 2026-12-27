@@ -406,6 +406,11 @@ mod tests {
         assert!(!worker::tally_values(&state).iter().any(|(path, _, on)| path == "2/on_air" && *on), "held is not on air");
         calls::note(&mut state, 1, wbs_telephone::Event::Ended("the far side hung up".into()));
         assert!(state.lines[1].call == Call::Idle && !state.lines[1].on_air && !state.lines[1].held);
+        assert_eq!(state.lines[1].codec, None);
+        for (law, name) in [(wbs_telephone::companding::Law::ALaw, "G.711 A-law"), (wbs_telephone::companding::Law::MuLaw, "G.711 mu-law")] {
+            calls::note(&mut state, 1, wbs_telephone::Event::Connected { codec: wbs_telephone::Codec::G711(law) });
+            assert_eq!(state.lines[1].codec, Some(name));
+        }
     }
 
     #[test]

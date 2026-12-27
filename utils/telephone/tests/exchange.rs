@@ -162,13 +162,21 @@ async fn wideband_lines_get_the_wideband_codec_and_a_narrow_one_does_not() {
     wait_for(&mut first, ended).await;
     wait_for(&mut second, ended).await;
 
-    let (mut narrow, _) = registered("103", 440.0).await;
+    // a tone inside the telephone band from the wideband line too, so that the narrow one can hear it
+    drop(first);
+    let (mut first, first_heard) = registered("101", 700.0).await;
+    let (mut narrow, narrow_heard) = registered("103", 1900.0).await;
     first.commands.send(Command::Dial("103".into())).unwrap();
     wait_for(&mut narrow, ringing).await;
     narrow.commands.send(Command::Answer).unwrap();
     let (narrow_codec, wide_codec) = (codec_of(&mut narrow).await, codec_of(&mut first).await);
     assert!(matches!(narrow_codec, Codec::G711(Law::ALaw | Law::MuLaw)), "{narrow_codec:?}");
+    assert_eq!(wide_codec, Codec::G722, "the caller's leg stays wideband");
     println!("to the narrow line: {wide_codec:?} on the caller's leg, {narrow_codec:?} on the other");
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let (at_narrow, at_first) = (level(&narrow_heard, 700.0), level(&first_heard, 1900.0));
+    println!("tones through the exchange's conversion: {at_narrow:.0} and {at_first:.0}");
+    assert!(at_narrow > 0.7 * AMPLITUDE && at_first > 0.7 * AMPLITUDE);
 }
 
 #[tokio::test(flavor = "multi_thread")]

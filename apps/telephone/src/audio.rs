@@ -175,6 +175,12 @@ impl Keypad {
         self.position = 0;
     }
 
+    /// Starts the key that sounds again from its beginning; the keys that wait stay. Why: the position counts samples
+    /// of one call rate, and past the end of a key at a lower rate it would never reach that end.
+    pub fn restart(&mut self) {
+        self.position = 0;
+    }
+
     /// Puts the tones in the place of the audio of `frame` (at `call_rate`) while keys wait.
     pub fn sound(&mut self, frame: &mut [f32], call_rate: usize) {
         let (tone, gap) = (call_rate * TONE_MILLISECONDS / 1000, call_rate * GAP_MILLISECONDS / 1000);
