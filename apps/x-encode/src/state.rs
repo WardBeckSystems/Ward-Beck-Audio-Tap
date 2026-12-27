@@ -46,6 +46,8 @@ pub struct State {
     pub failover_seconds: f64,
     /// The MONITOR OUT's channel (0 = 1).
     pub monitor_channel: usize,
+    /// The last PAUSE that OBS answered but did not act on ("" = none).
+    pub record_fault: String,
     /// When the driven egress was last seen down (AUTO).
     pub down_since: Option<Instant>,
     /// The far reads: (base + path) → (when, what).
@@ -66,6 +68,7 @@ impl Default for State {
             auto: false,
             failover_seconds: 3.0,
             monitor_channel: 0,
+            record_fault: String::new(),
             down_since: None,
             cache: HashMap::new(),
         }

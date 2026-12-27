@@ -35,6 +35,7 @@ in_container() {
   groupadd -r pipewire; printf '@pipewire   - rtprio  95\n' > /etc/security/limits.d/25-pw-rlimits.conf
   # a download, with a Tap that does nothing, and no user services here
   cp -rL /w/linux /tmp/dl
+  cp /w/core/linux/*.tsv /tmp/dl/
   printf '#!/bin/sh\nexit 0\n' > "/tmp/dl/ward-beck-audio-tap-$(uname -m | sed 's/aarch64/arm64/')"; chmod 755 /tmp/dl/ward-beck-audio-tap-*
   for tool in systemctl setcap; do printf '#!/bin/sh\nexit 0\n' > /usr/local/bin/$tool; chmod 755 /usr/local/bin/$tool; done
   # at_terminal <password> <command>: runs it as tester at a terminal, answers each password prompt; prints the number

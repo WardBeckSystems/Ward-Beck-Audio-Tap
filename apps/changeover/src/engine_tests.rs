@@ -82,10 +82,10 @@ fn a_lost_stream_triggers_lost_after_its_hold_and_clears() {
 #[test]
 fn a_condition_switched_off_is_never_true_and_priority_sets_the_severity() {
     let mut rules = Rules::default();
-    let faults = [false, true, false, false, false, true];
-    assert_eq!(rules.severity(&faults), 5, "silence, second of six");
-    rules.priority = [Condition::Phase, Condition::Lost, Condition::Silence, Condition::Frozen, Condition::LowLevel, Condition::Clipping];
-    assert_eq!(rules.severity(&faults), 6);
+    let faults = [false, true, false, false, false, true, false, false, false, false];
+    assert_eq!(rules.severity(&faults), 9, "silence, second of ten");
+    rules.priority.swap(0, 5);
+    assert_eq!(rules.severity(&faults), 10, "PHASE moved to the top");
     assert_eq!(rules.severity(&[false; CONDITIONS]), 0);
 }
 

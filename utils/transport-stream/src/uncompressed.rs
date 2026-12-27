@@ -54,3 +54,60 @@ impl UncompressedAudio {
 fn twenty_four_bits(sample: f32) -> u32 {
     ((sample * 8_388_608.0).round().clamp(-8_388_608.0, 8_388_607.0) as i32 as u32) & 0x00ff_ffff
 }
+
+/// The samples of one ST 302 access unit.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UncompressedSamples {
+    pub channels: usize,
+    /// interleaved, -1.0 to 1.0
+    pub samples: Vec<f32>,
+}
+
+/// Reads one ST 302 access unit of 16, 20 or 24 bits. `None` for a unit that is not one.
+pub fn unpack_uncompressed(unit: &[u8]) -> Option<UncompressedSamples> {
+    let header = unit.get(..4)?;
+    let size = u16::from_be_bytes([header[0], header[1]]) as usize;
+    let channels = 2 + 2 * (header[2] >> 6) as usize;
+    let bits = (header[3] >> 4) & 0x03;
+    // the bytes of one pair of samples
+    let pair_bytes = match bits {
+        0 => 5,
+        1 => 6,
+        2 => 7,
+        _ => return None,
+    };
+    let body = unit.get(4..4 + size)?;
+    let mut samples = Vec::with_capacity(body.len() / pair_bytes * 2);
+    for pair in body.chunks_exact(pair_bytes) {
+        // each byte comes with its least significant bit first
+        let byte = |position: usize| u32::from(pair[position].reverse_bits());
+        let (first, second) = match bits {
+            0 => ((byte(0) | byte(1) << 8) << 8, ((byte(2) >> 4) | byte(3) << 4 | (byte(4) & 0x0f) << 12) << 8),
+            1 => ((byte(0) | byte(1) << 8 | (byte(2) & 0x0f) << 16) << 4, (byte(3) | byte(4) << 8 | (byte(5) & 0x0f) << 16) << 4),
+            _ => (byte(0) | byte(1) << 8 | byte(2) << 16, (byte(3) >> 4) | byte(4) << 4 | byte(5) << 12 | (byte(6) & 0x0f) << 20),
+        };
+        for value in [first, second] {
+            // the 24-bit two's complement number at the top of 32 bits
+            samples.push(((value << 8) as i32) as f32 / 2_147_483_648.0);
+        }
+    }
+    samples.truncate(samples.len() - samples.len() % channels);
+    Some(UncompressedSamples { channels, samples })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_packed_comes_back() {
+        let samples = [0.5f32, -0.5, 0.25, -1.0, 0.0, 0.999];
+        let unit = UncompressedAudio::new(2).unwrap().pack(&samples).unwrap();
+        let back = unpack_uncompressed(&unit).unwrap();
+        assert_eq!(back.channels, 2);
+        for (sent, got) in samples.iter().zip(&back.samples) {
+            assert!((sent - got).abs() < 2.0 / 8_388_608.0, "{sent} {got}");
+        }
+        assert!(unpack_uncompressed(&unit[..10]).is_none());
+    }
+}

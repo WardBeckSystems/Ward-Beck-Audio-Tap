@@ -5,7 +5,9 @@
 //! - the mxl-color-corrector (LeeO86, MIT): X725 FRAME SYNC 1-2 and X726 COLOUR CORRECT 1-2, each one of its channels;
 //! - the mxl-frame-rate-converter (LeeO86, MIT): X727 FRAME RATE.
 //!
-//! Control only: no picture comes through the Tap. The functions keep their own.
+//! Control only: no picture comes through the Tap. The functions keep their own. SCALER 1-2 (scaler.rs) is the Tap's
+//! own video function: a GStreamer child program that the Tap starts, at /api/conditioning/scaler. DYNAMIC RANGE 1-2
+//! (dynamic.rs) is another, the Tap's own converter process, at /api/conditioning/dynamic_range.
 //!
 //! API (Application Programming Interface):
 //! - GET  /api/conditioning: types::CondState (the settings, what each function last said, the faults)
@@ -13,21 +15,32 @@
 //!
 //! Two threads: the sender (a POST wakes it; it sends the latest settings) and the poll (every 2 s: the corrector's
 //! channels and status, the converter's status; 300 milliseconds timeouts). Files: model.rs, types.rs, engine.rs, http.rs, conversion.rs,
-//! crop.rs, dynamic_range.rs, plugin.rs. The settings are saved in conditioning.json beside the Tap log.
+//! crop.rs, dynamic_range.rs, pipeline.rs, scaler.rs, dynamic.rs, converter.rs, tables.rs, plugin.rs. The settings are saved in conditioning.json beside the Tap log.
 
 #[cfg(test)]
 mod api_tests;
 #[cfg(test)]
 mod real_tests;
+pub mod apply;
 pub mod conversion;
+pub mod converter;
 pub mod crop;
+pub mod dynamic;
 pub mod dynamic_range;
 pub mod engine;
 pub mod http;
 pub mod model;
+pub mod pipeline;
 mod plugin;
+pub mod scaler;
+pub mod tables;
 pub mod types;
 pub use plugin::plug;
+
+/// The program of this plugin that runs apart from the Tap: the dynamic range converter. None for other arguments.
+pub fn subcommand(arguments: &[String]) -> Option<i32> {
+    (arguments.first()? == "--convert-dynamic-range").then(|| converter::run(&arguments[1..]))
+}
 
 use engine::{Engine, Live};
 use serde_json::Value;
@@ -103,10 +116,27 @@ pub fn status() -> Value {
 /// Applies POST /api/conditioning, saves, wakes the sender, gives the new GET reply.
 pub fn post(body: &Value) -> Result<Value, String> {
     let (body, unit) = types::parse(body)?;
-    {
+    let restart = {
         let mut engine = lock();
         engine.apply(&body, unit);
         save(&engine.settings);
+        match body.apply {
+            Some(true) => {
+                let program = apply::program().ok_or("APPLY: the installer gave no program (WBS_CONDITIONING_APPLY)")?;
+                Some((program, engine.start_apply()?))
+            }
+            _ => None,
+        }
+    };
+    if let Some((program, jobs)) = restart {
+        wbs_plugin::spawn_named("cond-apply", move || {
+            for job in &jobs {
+                let result = apply::run(&program, job);
+                wbs_log::info("conditioning", &format!("APPLY {}: {}", job.function, result.as_ref().err().map_or("done", String::as_str)));
+                lock().applied(job, result);
+            }
+            lock().applying = false;
+        });
     }
     wake().notify_all();
     Ok(status())
@@ -142,8 +172,9 @@ pub fn poll_once() {
         (engine::channels_of(&channels), simd)
     });
     let converter_live = get(&converter_base, "/api/v1/status").map(|answer| engine::frame_rate_converter_of(&answer));
+    let corrector_start = corrector_live.as_ref().and_then(|_| get(&corrector_base, "/api/v1/config")).and_then(|answer| engine::corrector_start_of(&answer));
     let mut engine = lock();
-    engine.polled(Live { cc: corrector_live, frame_rate_converter: converter_live });
+    engine.polled(Live { cc: corrector_live, frame_rate_converter: converter_live, corrector_start });
     if !engine.dirty.is_empty() {
         wake().notify_all();
     }
@@ -169,7 +200,7 @@ pub fn start() {
     });
 }
 
-/// Gives the five units as devices. Why: GET /api/plugins, NMOS (Networked Media Open Specifications) and BCP-008 list each and whether its function answers.
+/// Gives the nine units as devices. Why: GET /api/plugins, NMOS (Networked Media Open Specifications) and BCP-008 list each and whether its function answers.
 pub fn devices() -> Vec<wbs_plugin::Device> {
     let reply_value = lock().reply();
     let mut devices = Vec::new();
@@ -204,5 +235,29 @@ pub fn devices() -> Vec<wbs_plugin::Device> {
         extra: serde_json::json!({"rate": reply_value.frame_rate_converter.unit.rate, "mode": reply_value.frame_rate_converter.unit.mode, "restart": reply_value.frame_rate_converter.restart, "fault": reply_value.frame_rate_converter.fault}),
         ..Default::default()
     });
+    let scaler = scaler::status();
+    for (position, unit) in scaler["units"].as_array().into_iter().flatten().enumerate() {
+        devices.push(wbs_plugin::Device {
+            id: format!("sc{}", position + 1),
+            label: format!("X728 SCALER {}", position + 1),
+            kind: "scaler".into(),
+            on: unit["running"] == true,
+            endpoints: vec![format!("/api/conditioning/scaler#sc{}", position + 1)],
+            extra: serde_json::json!({"ratio": unit["ratio"], "raster": unit["raster"], "fault": unit["fault"]}),
+            ..Default::default()
+        });
+    }
+    let dynamic_range = dynamic::status();
+    for (position, unit) in dynamic_range["units"].as_array().into_iter().flatten().enumerate() {
+        devices.push(wbs_plugin::Device {
+            id: format!("dr{}", position + 1),
+            label: format!("X729 DYNAMIC RANGE {}", position + 1),
+            kind: "dynamic-range-converter".into(),
+            on: unit["running"] == true,
+            endpoints: vec![format!("/api/conditioning/dynamic_range#dr{}", position + 1)],
+            extra: serde_json::json!({"direction": unit["direction"], "table": unit["table"], "warning": unit["warning"], "fault": unit["fault"]}),
+            ..Default::default()
+        });
+    }
     devices
 }

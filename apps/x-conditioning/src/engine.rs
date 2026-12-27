@@ -11,7 +11,10 @@
 //! - COLOUR CORRECT n → PATCH the same, with {bypass, gain, pedestal, saturation, rgb_clip, clip}.
 //! - FRAME RATE → PUT {frc}/api/v1/config {"FRC_MODE": …} (at once), {"FRC_OUTPUT_RATE": …}, {"FRC_DELAY_MS": …}
 //!   (at its restart: `restart`).
+//!
+//! What waits for a start is restarted by APPLY (apply.rs).
 
+use crate::apply::Job;
 use crate::model::{self, clean_name, Settings, CC_UNITS, FRAME_SYNC_UNITS};
 use crate::types::{CcState, ChannelLive, ConditioningPost, ConditioningState, FrameRateConverterLive, FrameRateConverterState, FrameSyncState, Unit};
 use serde_json::{json, Map, Value};
@@ -32,6 +35,8 @@ pub struct Request {
 pub struct Live {
     pub cc: Option<(Vec<ChannelLive>, String)>,
     pub frame_rate_converter: Option<FrameRateConverterLive>,
+    /// what the corrector was started with: (CC_READ_OFFSET_GRAINS, CC_SIMD), from its GET /api/v1/config
+    pub corrector_start: Option<(u32, String)>,
 }
 
 /// The engine. Why: one state for the API (Application Programming Interface), the sender and the poll.
@@ -47,6 +52,10 @@ pub struct Engine {
     /// a restart-only setting was changed and the converter has not restarted since
     pub restart: bool,
     pub live: Live,
+    /// an APPLY is running
+    pub applying: bool,
+    /// the last APPLY's error ("" = none)
+    pub apply_fault: String,
 }
 
 /// The index of a unit in `faults`.
@@ -64,7 +73,7 @@ impl Engine {
     pub fn new(mut settings: Settings) -> Engine {
         settings.mend();
         let dirty = (0..FRAME_SYNC_UNITS).map(Unit::FrameSync).chain((0..CC_UNITS).map(Unit::Cc)).collect();
-        Engine { settings, dirty, frame_rate_converter_keys: ["mode"].into_iter().collect(), faults: vec![String::new(); FRAME_SYNC_UNITS + CC_UNITS + 1], restart: false, live: Live::default() }
+        Engine { settings, dirty, frame_rate_converter_keys: ["mode"].into_iter().collect(), faults: vec![String::new(); FRAME_SYNC_UNITS + CC_UNITS + 1], restart: false, live: Live::default(), applying: false, apply_fault: String::new() }
     }
 
     /// Applies a parsed POST. Why: one place for every change (the face, IS-12, LOGIC).
@@ -207,6 +216,47 @@ impl Engine {
         }
     }
 
+    /// CC_READ_OFFSET_GRAINS wanted: the most of the FRAME SYNCs' grains, at their channels' rates.
+    fn read_offset_grains(&self) -> u32 {
+        self.settings.frame_syncs.iter().map(|frame_sync| model::grains(frame_sync.delay_milliseconds, self.channel_live(frame_sync.cc_channel).map_or(0.0, |channel_live| channel_live.rate))).max().unwrap_or(1)
+    }
+
+    /// Whether the running corrector was started with another read offset or SIMD (Single Instruction Multiple Data)
+    /// code than the console asks for. False while it does not say.
+    fn corrector_restart(&self) -> bool {
+        self.live.corrector_start.as_ref().is_some_and(|(grains, simd)| *grains != self.read_offset_grains() || *simd != self.settings.links.simd)
+    }
+
+    /// Gives the restarts APPLY must run and marks it running. Err when nothing waits or one is running already.
+    pub fn start_apply(&mut self) -> Result<Vec<Job>, String> {
+        if self.applying {
+            return Err("APPLY is running".into());
+        }
+        let mut jobs = Vec::new();
+        if self.corrector_restart() {
+            jobs.push(Job { function: "color-corrector", environment: vec![("CC_READ_OFFSET_GRAINS", self.read_offset_grains().to_string()), ("CC_SIMD", self.settings.links.simd.clone())] });
+        }
+        if self.restart {
+            jobs.push(Job { function: "frame-rate-converter", environment: Vec::new() });
+        }
+        if jobs.is_empty() {
+            return Err("nothing waits for a restart".into());
+        }
+        self.applying = true;
+        self.apply_fault.clear();
+        Ok(jobs)
+    }
+
+    /// Notes the end of one restart: what it restarted no longer waits, or its error is kept.
+    pub fn applied(&mut self, job: &Job, result: Result<(), String>) {
+        match result {
+            Ok(()) if job.function == "frame-rate-converter" => self.restart = false,
+            // the next poll reads what the corrector started with
+            Ok(()) => self.live.corrector_start = None,
+            Err(error) => self.apply_fault = error,
+        }
+    }
+
     /// Folds in a poll. Why: the reply shows each channel's state; a converter that went away and came back has
     /// restarted, so it runs the saved rate and delay (the RESTART lamp goes out).
     pub fn polled(&mut self, live: Live) {
@@ -238,7 +288,6 @@ impl Engine {
                 FrameSyncState { unit: frame_sync.clone(), grains: model::grains(frame_sync.delay_milliseconds, rate), live, fault: self.faults[slot(Unit::FrameSync(index))].clone() }
             })
             .collect();
-        let read_offset_grains = frame_syncs.iter().map(|frame_sync| frame_sync.grains).max().unwrap_or(1);
         ConditioningState {
             cc: self.settings.cc.iter().enumerate().map(|(index, colour_correct)| CcState { unit: colour_correct.clone(), live: self.channel_live(colour_correct.cc_channel), fault: self.faults[slot(Unit::Cc(index))].clone() }).collect(),
             frame_syncs,
@@ -247,7 +296,11 @@ impl Engine {
             cc_up: self.live.cc.is_some(),
             frame_rate_converter_up: self.live.frame_rate_converter.is_some(),
             simd_running: self.live.cc.as_ref().map(|colour_correct| colour_correct.1.clone()).unwrap_or_default(),
-            read_offset_grains,
+            read_offset_grains: self.read_offset_grains(),
+            cc_restart: self.corrector_restart(),
+            applying: self.applying,
+            apply_fault: self.apply_fault.clone(),
+            apply_available: crate::apply::program().is_some(),
         }
     }
 }
@@ -268,6 +321,12 @@ pub fn channels_of(answer: &Value) -> Vec<ChannelLive> {
             }
         })
         .collect()
+}
+
+/// Reads what the corrector was started with from its GET /api/v1/config reply ({settings: [{key, value}]}).
+pub fn corrector_start_of(answer: &Value) -> Option<(u32, String)> {
+    let value_of = |key: &str| answer["settings"].as_array()?.iter().find(|setting| setting["key"] == key)?["value"].as_str().map(str::to_string);
+    Some((value_of("CC_READ_OFFSET_GRAINS")?.parse().ok()?, value_of("CC_SIMD")?))
 }
 
 /// Reads the converter's GET /api/v1/status reply. Why: the poll gives it here.
@@ -330,8 +389,35 @@ mod tests {
         assert_eq!(requests[0].body, json!({"FRC_OUTPUT_RATE": "59.94", "FRC_DELAY_MS": "80"}));
         engine.sent(&requests[0], &Ok(json!({"ok": true, "restart_required": true})));
         assert!(engine.reply().frame_rate_converter.restart);
-        engine.polled(Live { cc: None, frame_rate_converter: Some(FrameRateConverterLive::default()) });
+        engine.polled(Live { frame_rate_converter: Some(FrameRateConverterLive::default()), ..Live::default() });
         assert!(!engine.reply().frame_rate_converter.restart);
+    }
+
+    /// APPLY restarts only what waits: the corrector when it was started with another read offset or SIMD code, the
+    /// converter after a restart-only change; a failure is kept and the setting still waits.
+    #[test]
+    fn apply_restarts_what_waits() {
+        let mut engine = Engine::new(Settings::default());
+        engine.take_sends();
+        let start = corrector_start_of(&json!({"settings": [{"key": "CC_READ_OFFSET_GRAINS", "value": "1"}, {"key": "CC_SIMD", "value": "auto"}]})).unwrap();
+        engine.polled(Live { cc: Some((Vec::new(), "avx2".into())), corrector_start: Some(start), ..Live::default() });
+        assert!(!engine.reply().cc_restart);
+        assert!(engine.start_apply().unwrap_err().contains("nothing waits"));
+        post(&mut engine, json!({"unit": "fs1", "set": {"delay_ms": 100}}));
+        assert!(engine.reply().cc_restart);
+        let jobs = engine.start_apply().unwrap();
+        assert_eq!(jobs, [Job { function: "color-corrector", environment: vec![("CC_READ_OFFSET_GRAINS", "5".into()), ("CC_SIMD", "auto".into())] }]);
+        assert!(engine.start_apply().unwrap_err().contains("running"));
+        engine.applied(&jobs[0], Err("APPLY color-corrector: no docker".into()));
+        engine.applying = false;
+        assert!(engine.reply().cc_restart && engine.reply().apply_fault.contains("no docker"));
+        engine.restart = true;
+        let jobs = engine.start_apply().unwrap();
+        assert_eq!(jobs.len(), 2);
+        for job in &jobs {
+            engine.applied(job, Ok(()));
+        }
+        assert!(!engine.restart && !engine.reply().cc_restart && engine.reply().apply_fault.is_empty());
     }
 
     /// A unit refuses another unit's controls, and the lists are checked.
@@ -348,7 +434,7 @@ mod tests {
         let mut engine = Engine::new(Settings::default());
         let channels = channels_of(&json!([{"channel": 1, "state": "running", "rate_num": 60000, "rate_den": 1001, "interlaced": false, "clipped_ratio": 0.01}]));
         let frame_rate_converter = frame_rate_converter_of(&json!({"input": {"state": "no_signal", "format": "1080i59.94"}, "converter": {"deinterlace": "motion_adaptive", "delay_ms": 100, "mode_effective": "motion"}, "output": {"format": "1920x1080p50"}}));
-        engine.polled(Live { cc: Some((channels, "avx2".into())), frame_rate_converter: Some(frame_rate_converter) });
+        engine.polled(Live { cc: Some((channels, "avx2".into())), frame_rate_converter: Some(frame_rate_converter), ..Live::default() });
         post(&mut engine, json!({"unit": "fs1", "set": {"delay_ms": 33}}));
         let reply_value = engine.reply();
         assert_eq!(reply_value.frame_syncs[0].grains, 2);
@@ -358,7 +444,7 @@ mod tests {
         assert!(reply_value.frame_syncs[1].live.is_none());
         assert_eq!(reply_value.frame_rate_converter.alignment_milliseconds, 0.0);
         let running = frame_rate_converter_of(&json!({"input": {"state": "running"}, "converter": {"delay_ms": 100}}));
-        engine.polled(Live { cc: None, frame_rate_converter: Some(running) });
+        engine.polled(Live { frame_rate_converter: Some(running), ..Live::default() });
         assert_eq!(engine.reply().frame_rate_converter.alignment_milliseconds, 100.0);
     }
 }
