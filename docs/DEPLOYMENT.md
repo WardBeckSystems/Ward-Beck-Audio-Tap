@@ -82,7 +82,8 @@ Three settings decide what a Tap does beyond the audio of its own computer. Each
   start or later; their settings stay, and a key that would start one shows the yellow dot alarm "TEST MODE" (the
   API answers 409 `{"refused": "TEST MODE off"}`). On: they come back as they were left. The switch is the TEST MODE
   key in the XTM's SETTINGS (lit = on), or `POST /api/profile {"test_mode": true}`. The REF tones keep playing on this
-  computer in both; only their transmitters are held.
+  computer in both; only their transmitters are held. TEST MODE holds test signals only: timecode and clock senders
+  keep sending while it is off.
 - **sACN** (the meters' lamps and LIGHTING, [SACN.md](SACN.md)) is a transmitter: it sends only in `full` and `lab`
   (`refused` in `/api/meter-sacn` and `/api/lighting` otherwise). It sends UDP 5568 **out** to 239.255.hi.lo (one
   group a universe, TTL 1) or one unicast address; it listens on nothing, so no firewall port is opened for it.

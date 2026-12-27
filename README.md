@@ -301,7 +301,7 @@ The transmitters walk those hops back to the sources and print the whole chain i
 - **TEST MODE** (`profile::test_mode`, docs/DEPLOYMENT.md): one switch in any profile over the test transmitters (ref
   tones, Bit Spitter set, batch, arpeggio, DA outputs, Discovery's wrapped streams). Off (the default) holds them all off
   the wire, at the start too, and their keys show the yellow dot alarm "TEST MODE"; on brings them back as they were
-  left. The TEST MODE key in the XTM's SETTINGS, `POST /api/profile {"test_mode": true}` or `WBS_TEST_MODE`.
+  left. It holds test signals only: timecode and clock senders keep sending while it is off. The TEST MODE key in the XTM's SETTINGS, `POST /api/profile {"test_mode": true}` or `WBS_TEST_MODE`.
 - **The site ("Tap with benefits")** (`core/utils/common/src/site.rs`): with an XTM `dist/` found by `--site <dir>`,
   `WBS_SITE` (old name `WBS_XTM_DIR`), `site` in `tap.json`, `site/` (or `xtm/`) beside the binary, or
   `~/.local/share/ward-beck-audio-tap/site`, `http://localhost:8467/` is the XTM, served from disk (offline), and the

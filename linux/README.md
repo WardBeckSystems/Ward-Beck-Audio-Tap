@@ -75,7 +75,8 @@ CBC MXL stack (:9600-9602, :9699). The installer asks for an NVIDIA NGC API key 
 Product Agreement; the Tap ships none of them, and your key accepts those terms.
 
 **TEST MODE** (off on a new install): the test transmitters (tones, Bit Spitter, batch, arpeggio, DA outputs, wrapped
-streams) stay off the network until you light TEST MODE in the XTM's SETTINGS. See [docs/DEPLOYMENT.md](../docs/DEPLOYMENT.md).
+streams) stay off the network until you light TEST MODE in the XTM's SETTINGS. Timecode and clock senders keep sending
+while it is off. See [docs/DEPLOYMENT.md](../docs/DEPLOYMENT.md).
 
 `install.sh` picks the binary for this CPU and starts the Tap at login. After your answer it uses sudo for the lines that
 belong to the system (packages, the PTP permission, the group `pipewire`, the udev rule, the browser policy, the firewall). Without sudo the Tap is
