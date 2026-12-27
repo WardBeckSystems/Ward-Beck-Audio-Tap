@@ -191,6 +191,44 @@ fn offenders(tap: &Tap) -> Vec<(i32, usize)> {
         .collect()
 }
 
+/// Gives a line for each thread named as the process `process_id`: its identifier, state, processor time and start time
+/// (both in clock ticks) and where it waits, now and again after 10 seconds. Why: a failure that does not repeat on a
+/// developer's computer must say whether the threads stay and what they do.
+fn describe_unnamed(process_id: i32) -> String {
+    let list = || -> Vec<String> {
+        let name = comm(process_id);
+        let Ok(task_folder) = std::fs::read_dir(format!("/proc/{process_id}/task")) else { return Vec::new() };
+        task_folder
+            .flatten()
+            .filter(|task| std::fs::read_to_string(task.path().join("comm")).is_ok_and(|comm_text| comm_text.trim_end() == name))
+            .map(|task| {
+                let status = std::fs::read_to_string(task.path().join("stat")).unwrap_or_default();
+                // the fields after the name in brackets: state is the first, the times are the 12th, 13th and 20th
+                let fields: Vec<&str> = status.rsplit_once(')').map_or_else(Vec::new, |(_, rest)| rest.split_whitespace().collect());
+                let field = |place: usize| fields.get(place).copied().unwrap_or("?");
+                let waits = std::fs::read_to_string(task.path().join("wchan")).unwrap_or_default();
+                format!(
+                    "  thread {} state {} user time {} system time {} started {} waits in {waits}",
+                    task.file_name().to_string_lossy(),
+                    field(0),
+                    field(11),
+                    field(12),
+                    field(19)
+                )
+            })
+            .collect()
+    };
+    let first = list();
+    std::thread::sleep(Duration::from_secs(10));
+    let second = list();
+    format!("process {process_id}:\n{}\n 10 seconds later:\n{}", first.join("\n"), second.join("\n"))
+}
+
+/// Gives the description of the threads of each offender. Why: the text of a failed assert.
+fn describe(offending: &[(i32, usize)]) -> String {
+    offending.iter().map(|(process_id, _)| describe_unnamed(*process_id)).collect::<Vec<_>>().join("\n")
+}
+
 /// Lets the started Tap run its modules, reads some APIs (their threads start on demand), then gives the offenders.
 /// Why: a thread started late (by a request or a timer) must count too.
 fn settle_and_count(tap: &Tap) -> Vec<(i32, usize)> {
@@ -208,7 +246,7 @@ fn every_thread_has_a_name() {
     // One process: the /proc count and the COMPUTER SPREAD agree.
     let tap = start("one");
     let bad = settle_and_count(&tap);
-    assert!(bad.is_empty(), "threads named {PROCESS_NAME} (pid, count), max. {MAXIMUM_UNNAMED}: {bad:?}");
+    assert!(bad.is_empty(), "threads named {PROCESS_NAME} (pid, count), max. {MAXIMUM_UNNAMED}: {bad:?}\n{}", describe(&bad));
     let spread: serde_json::Value = wait(30, || serde_json::from_str(&get(tap.port, "/api/computer")?).ok()).expect("/api/computer");
     let group = spread["spread"]
         .as_array()
@@ -223,7 +261,7 @@ fn every_thread_has_a_name() {
     let planned = wait_for_plan(&tap);
     assert!(planned >= 60, "the plan has {planned} processes, the intercom endpoints with them");
     let bad = settle_and_count(&tap);
-    assert!(bad.is_empty(), "threads named as their process (pid, count), max. {MAXIMUM_UNNAMED}: {bad:?}");
+    assert!(bad.is_empty(), "threads named as their process (pid, count), max. {MAXIMUM_UNNAMED}: {bad:?}\n{}", describe(&bad));
     // Each process says what it is in a process list: the first argument ward-beck-<name>, comm ward-beck-<name> (or
     // wb-<name> when that is over 15 bytes). Never "audio", never "tap" (user, 2026-12-13).
     assert_eq!(comm(tap.child.id() as i32), "wb-supervisor", "the supervisor's name");
