@@ -13,7 +13,7 @@ use crate::{Output, Router, DESTINATIONS, INSERT_CHANNELS, OUTPUTS, SAMPLE_RATE}
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use wbs_mxl::{engine, media_now, write_planar_at, MxlFlow};
-use wbs_rackio::{lock, RING_S};
+use wbs_rackio::{lock, Reader, RING_S};
 
 /// The samples of one pass: 1 millisecond at 48 kHz.
 const STEP: u64 = SAMPLE_RATE as u64 / 1000;
@@ -41,6 +41,8 @@ struct Rig {
     started: Instant,
     /// The first sample of the output that is not checked yet.
     checked: u64,
+    /// The readers that the discovery closes.
+    closing: Vec<Reader>,
 }
 
 impl Rig {
@@ -49,7 +51,7 @@ impl Rig {
         assert!(std::path::Path::new(&engine().shm_base_dir()).starts_with(std::env::temp_dir()), "never the rings of a running Tap");
         let table: &'static Mutex<Router> = Box::leak(Box::new(Mutex::new(Router { outputs: vec![Output::default(); DESTINATIONS] })));
         let time = media_now(SAMPLE_RATE);
-        let mut rig = Rig { worker: Worker::new(table, wbs_rackio::dropouts::counter("router-test")), table, destination: OUTPUTS + insert_channel, revision: 0, time, start: time, started: Instant::now(), checked: time };
+        let mut rig = Rig { worker: Worker::new(table, wbs_rackio::dropouts::counter("router-test")), table, destination: OUTPUTS + insert_channel, revision: 0, time, start: time, started: Instant::now(), checked: time, closing: Vec::new() };
         assert!(insert_channel <= INSERT_CHANNELS);
         rig.route(inputs);
         rig
@@ -62,7 +64,7 @@ impl Rig {
     }
 
     /// Runs `milliseconds` passes. Before each pass each of the `writing` flows writes its level on all its channels up
-    /// to the time of the pass.
+    /// to the time of the pass, and the discovery looks once, at the time of the test (its thread does not run here).
     fn run(&mut self, milliseconds: u64, writing: &[(&Arc<MxlFlow>, f64)]) {
         for _ in 0..milliseconds {
             self.time += STEP;
@@ -70,6 +72,7 @@ impl Rig {
                 write_planar_at(flow, self.time - STEP, &vec![vec![*level; STEP as usize]; flow.channel_count]);
             }
             let now = self.started + Duration::from_micros((self.time - self.start) * 1_000_000 / u64::from(SAMPLE_RATE));
+            self.worker.discovery().look(now, &mut self.closing);
             self.worker.pass(self.revision, self.time, now);
             if let Some(output) = self.worker.output(self.destination) {
                 // The test writes faster than real time: the head of the output is where the worker puts it.
@@ -209,4 +212,34 @@ fn a_restart() {
     rig.skip();
     rig.run(100, &[(&writer, 0.125)]);
     assert_eq!(rig.check(&[&[0.0, 0.125]]).last(), Some(&0.125));
+}
+
+/// A routed input that is not there is looked for by the discovery alone, one time each second. The status says why it
+/// is not open, and it is heard when it comes, with no new route (WardBeckSystems/WBSps.ca-Site-building-tools#64).
+#[test]
+fn a_missing_input_is_opened_by_the_discovery() {
+    let mut rig = Rig::new(104, &["wbs-test-pass-late"]);
+    rig.run(10, &[]);
+    assert!(rig.worker.output(rig.destination).is_none(), "an insert return with no open input has no flow");
+    assert_eq!(lock(rig.table).outputs[rig.destination - 1].error, "wbs-test-pass-late not found");
+    let late = source("wbs-test-pass-late", 1);
+    // The passes alone open nothing: the discovery has tried, and its next try is not yet due.
+    rig.run(500, &[(&late, 0.25)]);
+    assert!(rig.worker.output(rig.destination).is_none(), "not opened before the next try");
+    rig.run(600, &[(&late, 0.25)]);
+    rig.skip(); // the new output flow starts
+    rig.run(100, &[(&late, 0.25)]);
+    rig.check(&[&[0.25]]);
+}
+
+/// The status of a destination that writes gives why one of its inputs is not open.
+#[test]
+fn the_status_names_a_missing_input() {
+    let present = source("wbs-test-pass-present", 1);
+    let mut rig = Rig::new(105, &["wbs-test-pass-present", "wbs-test-pass-absent"]);
+    rig.run(20, &[(&present, 0.25)]);
+    assert_eq!(lock(rig.table).outputs[rig.destination - 1].error, "wbs-test-pass-absent not found");
+    rig.route(&["wbs-test-pass-present"]);
+    rig.run(20, &[(&present, 0.25)]);
+    assert_eq!(lock(rig.table).outputs[rig.destination - 1].error, "");
 }

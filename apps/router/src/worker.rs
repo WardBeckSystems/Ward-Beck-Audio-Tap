@@ -8,21 +8,20 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex, TryLockError};
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant};
 use wbs_mxl::{engine, MxlFlow};
 use wbs_rackio::pace::{loud64, Pace, MIXER_REST};
 use wbs_rackio::dropouts::Counts;
 use wbs_rackio::{peaks_f64, Reader, MAX_BLOCK, MAX_CHANNELS, RING_S};
 
+use crate::discovery::{Discovery, Wanted};
 use crate::mix::factor_of;
 use crate::{apply_gain, is_return, label_of, mix_into, output_flow_id, router, Output, Router, DESTINATIONS, SAMPLE_RATE, REVISION, TICK_MILLISECONDS};
 
 /// An input whose head stands still this long is stalled: it no longer clocks its outputs, and it gives silence. Why: as
 /// the mixers (wbs_rackio::lead), longer than the 40 millisecond chunks of a browser (Ward-Beck-Audio-Tap#116).
 const STALL: Duration = Duration::from_millis(60);
-/// The time between two tries to open a flow, and between two questions if a stalled input was made again.
-const TRY_AGAIN: Duration = Duration::from_secs(1);
 /// The most frames that an output catches up without a jump: one block, and what waited while an input was found to be
 /// stalled. Why: a jump would leave a gap in the other inputs.
 const CATCH_UP: u64 = MAX_BLOCK as u64 + SAMPLE_RATE as u64 * STALL.as_millis() as u64 / 1000;
@@ -71,30 +70,11 @@ struct Open {
     moved: Option<Instant>,
     /// The first sample that may be heard. Why: what is in the ring before an input came back is old audio.
     fresh_from: u64,
-    /// When the engine was last asked if the writer made this flow again.
-    asked: Instant,
 }
 
 impl Open {
-    fn new(reader: Reader, now: Instant) -> Open {
-        Open { reader, position: None, head: 0, moved: None, fresh_from: u64::MAX, asked: now }
-    }
-
-    /// Tells if the writer of flow `flow_id` made it again, so that this reader holds a ring that nobody writes. It
-    /// asks only for a flow of this process whose head stands still, at most one time each `TRY_AGAIN`.
-    ///
-    /// Why: a writer that starts again, also with a new width, makes a new flow under the same id. The router kept
-    /// the old one and gave silence until the input was routed again (Ward-Beck-Audio-Tap#129). A flow of another
-    /// writer needs no question: it gives no head once its shape changes.
-    fn made_again(&mut self, flow_id: &str, now: Instant) -> bool {
-        if self.moved.is_some() || now.duration_since(self.asked) < TRY_AGAIN {
-            return false;
-        }
-        self.asked = now;
-        match &self.reader {
-            Reader::Own(held) => engine().flow(flow_id).is_some_and(|current| !Arc::ptr_eq(held, &current)),
-            Reader::Ext(_) => false,
-        }
+    fn new(reader: Reader) -> Open {
+        Open { reader, position: None, head: 0, moved: None, fresh_from: u64::MAX }
     }
 
     /// Notes the ring position of the head at this pass. An input is live once its head moves, until it stands still
@@ -120,9 +100,9 @@ impl Open {
     }
 }
 
-/// Gives the route table when nothing holds it now. Why: the audio thread waits for no lock (WardBeckSystems/WBSps.ca-Site-building-tools#64).
-fn free(table: &Mutex<Router>) -> Option<std::sync::MutexGuard<'_, Router>> {
-    match table.try_lock() {
+/// Gives what `shared` guards when nothing holds it now. Why: the audio thread waits for no lock (WardBeckSystems/WBSps.ca-Site-building-tools#64).
+fn free<Guarded>(shared: &Mutex<Guarded>) -> Option<MutexGuard<'_, Guarded>> {
+    match shared.try_lock() {
         Ok(locked) => Some(locked),
         Err(TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
         Err(TryLockError::WouldBlock) => None,
@@ -159,8 +139,14 @@ pub(crate) struct Worker {
     revision: u64,
     outputs: Vec<Output>,
     readers: HashMap<String, Open>,
-    /// The flows that could not be opened, with why, from the last try (at most one try each `TRY_AGAIN`).
-    missing: HashMap<String, (Instant, String)>,
+    /// Why each routed flow that is not open could not be opened, as the discovery last told.
+    missing: HashMap<String, String>,
+    /// The thread that opens and closes the inputs, and the mailbox to it.
+    discovery: Arc<Discovery>,
+    /// The readers that are let go, until the discovery takes them.
+    retired: Vec<Reader>,
+    /// The routes changed and the discovery does not have the new list yet.
+    routes_changed: bool,
     flows: Vec<Flowing>,
     /// The inputs that gave no head at this pass.
     gone: Vec<String>,
@@ -176,6 +162,9 @@ impl Worker {
             outputs: Vec::new(),
             readers: HashMap::new(),
             missing: HashMap::new(),
+            discovery: Arc::new(Discovery::new()),
+            retired: Vec::with_capacity(DESTINATIONS),
+            routes_changed: false,
             flows: (0..DESTINATIONS)
                 .map(|_| Flowing { flow: None, next: 0, held: Vec::new(), blocks: Vec::new(), mixed: Vec::new(), gain: None, error: String::new() })
                 .collect(),
@@ -190,65 +179,110 @@ impl Worker {
         self.flows[destination - 1].flow.clone()
     }
 
-    /// Takes `reader` as the open input `flow_id`. Why: a test has no finder of other writers' flows.
-    #[cfg(test)]
-    pub(crate) fn hold_input(&mut self, flow_id: &str, reader: Reader, now: Instant) {
-        self.readers.insert(flow_id.to_string(), Open::new(reader, now));
+    /// Gives the discovery of this worker, for its thread.
+    pub(crate) fn discovery(&self) -> Arc<Discovery> {
+        self.discovery.clone()
     }
 
-    /// Does one pass: it opens the routed inputs, sums them into each destination and writes the levels into the
+    /// Takes `reader` as the open input `flow_id`. Why: a test has no finder of other writers' flows.
+    #[cfg(test)]
+    pub(crate) fn hold_input(&mut self, flow_id: &str, reader: Reader) {
+        self.readers.insert(flow_id.to_string(), Open::new(reader));
+    }
+
+    /// Meets the discovery, when it does not hold the mailbox now: takes the readers it opened and why others are not
+    /// open, gives it the routes after a change and the readers that were let go, and wakes it when it has work.
+    /// A pass with nothing new allocates nothing here, and so does one that lets an input go and takes it again.
+    fn meet_discovery(&mut self) {
+        let Worker { discovery, outputs, readers, missing, retired, routes_changed, .. } = self;
+        let Some(mut mail) = free(&discovery.mail) else { return };
+        for (flow_id, reader) in mail.opened.drain(..) {
+            match reader {
+                Some(reader) if outputs.iter().any(|output| output.inputs.contains(&flow_id)) => {
+                    missing.remove(&flow_id);
+                    // An input that its writer made again takes the place of the old reader.
+                    retired.extend(readers.insert(flow_id, Open::new(reader)).map(|open| open.reader));
+                }
+                Some(reader) => retired.push(reader),
+                None => retired.extend(readers.remove(&flow_id).map(|open| open.reader)),
+            }
+        }
+        missing.extend(mail.failed.drain(..));
+        let mut work = !retired.is_empty();
+        if *routes_changed {
+            let mut before = std::mem::take(&mut mail.wanted);
+            for flow_id in outputs.iter().flat_map(|output| &output.inputs) {
+                if mail.wanted.iter().any(|wanted| &wanted.flow_id == flow_id) {
+                    continue;
+                }
+                // A flow that stays routed keeps the time of its last try.
+                let wanted = match before.iter().position(|wanted| &wanted.flow_id == flow_id) {
+                    Some(index) => before.swap_remove(index),
+                    None => Wanted { flow_id: flow_id.clone(), ..Wanted::default() },
+                };
+                mail.wanted.push(wanted);
+            }
+            missing.retain(|flow_id, _| mail.wanted.iter().any(|wanted| &wanted.flow_id == flow_id));
+            *routes_changed = false;
+            work = true;
+        }
+        for wanted in mail.wanted.iter_mut() {
+            let open = readers.get(&wanted.flow_id);
+            let (held, stalled) = (open.is_some(), open.is_some_and(|open| open.moved.is_none()));
+            if wanted.held && !held {
+                // Let go: look for it at once.
+                wanted.tried = None;
+                wanted.told.clear();
+                work = true;
+            }
+            if !held {
+                wanted.own = None;
+            }
+            // A flow of this process that stalls: the discovery asks if its writer made it again.
+            work |= stalled && !wanted.stalled && wanted.own.is_some();
+            (wanted.held, wanted.stalled) = (held, stalled);
+        }
+        mail.retired.append(retired);
+        drop(mail);
+        if work {
+            discovery.wake();
+        }
+    }
+
+    /// Does one pass: it takes the inputs that the discovery opened, sums them into each destination and writes the levels into the
     /// route table. `now_revision` is the revision of the table, `now_absolute` the sample index of the media clock and
     /// `now` the same instant for the waits. Gives true when sound went through.
     ///
     /// Why: the user, 2026-12-06: "it shall map as close to 0 latency ... the in to the out". The pass writes at the
-    /// sample index of the inputs, so a route change sounds from the next pass.
+    /// sample index of the inputs, so a route change sounds as soon as the
+    /// discovery has opened its inputs.
     pub(crate) fn pass(&mut self, now_revision: u64, now_absolute: u64, now: Instant) -> bool {
-        let Worker { table, revision, outputs, readers, missing, flows, gone, dropouts } = self;
-        let mut heard = false;
+        let Worker { table, revision, outputs, readers, retired, routes_changed, .. } = self;
         // The pass never waits for the table: while a request holds it, the old routes go on for this pass.
         if now_revision != *revision {
             if let Some(locked) = free(table) {
                 *revision = now_revision;
                 *outputs = locked.outputs.clone();
                 drop(locked);
-                readers.retain(|flow_id, _| outputs.iter().any(|output| output.inputs.contains(flow_id)));
+                retired.extend(readers.extract_if(|flow_id, _| !outputs.iter().any(|output| output.inputs.contains(flow_id))).map(|(_, open)| open.reader));
+                *routes_changed = true;
             }
         }
-        // An input that its writer made again is opened again in this same pass.
-        readers.retain(|flow_id, open| !open.made_again(flow_id, now));
-        // Open each routed flow that is not open yet (at most one try each `TRY_AGAIN` for each flow).
-        for output in outputs.iter() {
-            for flow_id in &output.inputs {
-                if readers.contains_key(flow_id) || missing.get(flow_id).is_some_and(|(since, _)| now.duration_since(*since) < TRY_AGAIN) {
-                    continue;
-                }
-                let why = match Reader::open(flow_id) {
-                    Some(reader) if reader.rate() != SAMPLE_RATE => format!("{flow_id}: {} Hz (the router runs at 48 kHz)", reader.rate()),
-                    Some(reader) if !(1..=MAX_CHANNELS).contains(&reader.channels()) => format!("{flow_id}: {} channels", reader.channels()),
-                    Some(reader) => {
-                        missing.remove(flow_id);
-                        readers.insert(flow_id.clone(), Open::new(reader, now));
-                        continue;
-                    }
-                    None => format!("{flow_id} not found"),
-                };
-                missing.insert(flow_id.clone(), (now, why));
-            }
-        }
+        self.meet_discovery();
+        let Worker { table, outputs, readers, missing, retired, flows, gone, dropouts, .. } = self;
+        let mut heard = false;
         for (flow_id, open) in readers.iter_mut() {
             match open.reader.head() {
                 Some(position) => open.look(position, now_absolute, now),
                 None => gone.push(flow_id.clone()),
             }
         }
-        for flow_id in gone.drain(..) {
-            readers.remove(&flow_id);
-        }
+        retired.extend(gone.drain(..).filter_map(|flow_id| readers.remove(&flow_id)).map(|open| open.reader));
         for (index, output) in outputs.iter().enumerate() {
             let flowing = &mut flows[index];
             flowing.error.clear();
             for flow_id in &output.inputs {
-                if let Some((_, why)) = missing.get(flow_id).filter(|_| !readers.contains_key(flow_id)) {
+                if let Some(why) = missing.get(flow_id).filter(|_| !readers.contains_key(flow_id)) {
                     if !flowing.error.is_empty() {
                         flowing.error.push_str("; ");
                     }
@@ -331,10 +365,13 @@ impl Worker {
 
 /// Runs the router on its own thread: each 1 millisecond it does one pass (`Worker::pass`). It does not return.
 pub(crate) fn worker() {
-    // Real-time first: a 1 millisecond loop must not wait behind the load (Ward-Beck-Audio-Tap#34).
-    let _ = wbs_rackio::rt::promote(wbs_rackio::rt::PRIO);
     let dropouts = wbs_rackio::dropouts::counter("router");
     let mut state = Worker::new(router(), dropouts);
+    // Started before this thread is made real-time: a new thread takes the scheduling of the one that makes it.
+    let discovery = state.discovery();
+    std::thread::Builder::new().name("router-discovery".into()).spawn(move || discovery.run()).ok();
+    // Real-time first: a 1 millisecond loop must not wait behind the load (Ward-Beck-Audio-Tap#34).
+    let _ = wbs_rackio::rt::promote(wbs_rackio::rt::PRIO);
     // The pace: each 1 millisecond while sound goes through, each 20 milliseconds once every output was silent for 4 s (Tap #38). Why:
     // with nothing routed the router wrote silence 1,000 times a second. A route change wakes it at once.
     let mut pace = Pace::new(Instant::now(), Duration::from_millis(TICK_MILLISECONDS), MIXER_REST);
