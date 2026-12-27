@@ -85,7 +85,10 @@ if not (keep and key in document):
 open(path, "w").write(json.dumps(document, indent=2) + "\n")
 PY
   elif grep -q "\"$key\"" "$file"; then
-    [ "$keep" = keep ] || sed -i -E "s/\"$key\": *(\"[^\"]*\"|\[[^]]*\]|true|false|null|[0-9]+)/\"$key\": $value/" "$file"
+    # the whole file as one text: an array that the Tap wrote is on several lines
+    [ "$keep" = keep ] || { awk -v key="\"$key\"" -v value="$value" '{ document = document $0 "\n" }
+      END { if (match(document, key ": *(\"[^\"]*\"|[[][^]]*[]]|true|false|null|[0-9]+)")) document = substr(document, 1, RSTART - 1) key ": " value substr(document, RSTART + RLENGTH)
+            printf "%s", document }' "$file" > "$file.new" && cat "$file.new" > "$file"; rm -f "$file.new"; }
   else
     sed -i "0,/{/s//{\n  \"$key\": $value,/" "$file"
   fi

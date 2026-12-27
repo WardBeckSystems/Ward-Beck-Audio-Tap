@@ -3,7 +3,8 @@
 # The install choice for the Linux installer (Ward-Beck-Audio-Tap#84; sourced by install.sh and
 # host/tests/install-modules.sh): which modules the Tap carries, "modules" in tap.json. The catalogue is
 # tap-modules.tsv beside this file, the table the Tap reads too. A name is a module or a bucket, in any case; "all" is
-# every module. A module that is not chosen is not started.
+# every module. A module that is not chosen is not started. Used by macos/install.sh too: bash 3.2 and the BSD
+# (Berkeley Software Distribution) tools of macOS.
 
 # An installed kit has the table beside this file; a source checkout has it in the submodule core/.
 if [ -z "${TAP_MODULES:-}" ]; then
@@ -32,30 +33,109 @@ tap_modules_megabytes() {
     END { printf "%.0f\n", total }' "$costs" "$TAP_MODULES"
 }
 
+# Why: a choice saved before the footer renamed or split a bucket starts the same modules. tap_module_current <name>:
+# the names that hold what an old name held (the "#was" lines of the table), else the name itself.
+tap_module_current() {
+  awk -F'\t' -v wanted="$1" '
+    $1 == "#was" && tolower($2) == tolower(wanted) { found = $3; gsub(/,/, " ", found) }
+    END { print found != "" ? found : wanted }' "$TAP_MODULES"
+}
+
 # Why: a wrong name must stop the install, not be skipped. Prints the name as the table writes it; status 2 if unknown.
+# The rule of the Tap (utils/common/src/modules.rs): a name written as the table writes a bucket or a module is that
+# one; in another case it is the bucket of that word, else the module.
 tap_module_name() {
   awk -F'\t' -v wanted="$1" '
-    BEGIN { wanted = tolower(wanted); if (wanted == "all") { found = "all" } }
+    BEGIN { lower = tolower(wanted) }
     /^#/ || NF < 2 { next }
-    found == "" && $2 != "CORE" && tolower($2) == wanted { found = $2 }
-    found == "" && $1 != "-" && tolower($1) == wanted { found = $1 }
-    END { if (found == "") exit 2; print found }' "$TAP_MODULES"
+    $2 != "CORE" && $2 == wanted { bucket = $2 }
+    $1 != "-" && $1 == wanted { module = $1 }
+    $2 != "CORE" && tolower($2) == lower { bucket_in_any_case = $2 }
+    $1 != "-" && tolower($1) == lower { module_in_any_case = $1 }
+    END {
+      found = lower == "all" ? "all" : bucket != "" ? bucket : module != "" ? module : bucket_in_any_case != "" ? bucket_in_any_case : module_in_any_case
+      if (found == "") exit 2
+      print found
+    }' "$TAP_MODULES"
 }
 
 # Why: --modules "a,b c" and the lines of --modules-file become the JSON (JavaScript Object Notation) array of
-# tap.json: ["ROUTER","coms"]; "all" gives [] (every module). tap_modules_json <names>; status 2 and why on stderr.
+# tap.json: ["router","coms"]; "all" gives [] (every module). tap_modules_json <names>; status 2 and why on stderr.
 tap_modules_json() {
-  local name canonical out="" everything=no
+  local name word canonical out="" everything=no
   set -f  # the names are words, never file patterns
-  # PROCESSING, a bucket before 2026-12-25, is the two buckets it became
-  for name in $(printf '%s' "${1//,/ }" | sed 's/\bprocessing\b/FILTERS DYNAMICS/Ig'); do
-    canonical=$(tap_module_name "$name") || { set +f; echo "✘ --modules $name: no module and no bucket. Buckets: $(tap_module_buckets | paste -sd' ' -)" >&2; return 2; }
-    [ "$canonical" != all ] || everything=yes
-    case ",$out," in *",\"$canonical\","*) ;; *) out="$out${out:+,}\"$canonical\"" ;; esac
+  for name in ${1//,/ }; do
+    for word in $(tap_module_current "$name"); do
+      canonical=$(tap_module_name "$word") || { set +f; echo "✘ --modules $name: no module and no bucket. Buckets: $(tap_module_buckets | paste -sd' ' -)" >&2; return 2; }
+      [ "$canonical" != all ] || everything=yes
+      case ",$out," in *",\"$canonical\","*) ;; *) out="$out${out:+,}\"$canonical\"" ;; esac
+    done
   done
   set +f
   [ -n "$out" ] || { echo "✘ --modules needs a name (a module, a bucket, or all)" >&2; return 2; }
   if [ "$everything" = yes ]; then echo "[]"; else echo "[$out]"; fi
+}
+
+# Why: the person sees what a pick brings, and the installer warns of an option whose module is left out.
+# tap_modules_processes <JSON array of names>: one line "<module> <needed by, or ->" for each process of the choice, in
+# the order of the table. "[]": every process.
+tap_modules_processes() {
+  awk -F'\t' -v asked="$1" '
+    $1 == "#was" { was[tolower($2)] = $3; next }
+    /^#/ || NF < 4 { next }
+    { rows++; process[rows] = $1; bucket[rows] = $2; needs[rows] = $4; is_bucket[$2] = 1; is_process[$1] = 1
+      bucket_word[tolower($2)] = 1 }
+    END {
+      gsub(/[^A-Za-z0-9_,-]/, "", asked)
+      count = split(asked, saved, ",")
+      for (position = 1; position <= count; position++) {
+        old = tolower(saved[position])
+        if (old == "all") count_all = 1
+        names = names "," (old in was ? was[old] : saved[position])
+      }
+      name_count = split(names, name, ",")
+      for (position = 1; position <= name_count; position++) {
+        wanted = name[position]; lower = tolower(wanted)
+        if (wanted == "") continue
+        for (row = 1; row <= rows; row++) {
+          if (wanted in is_bucket) picked = bucket[row] == wanted
+          else if (wanted in is_process && wanted != "-") picked = process[row] == wanted
+          else if (lower in bucket_word) picked = tolower(bucket[row]) == lower
+          else picked = process[row] != "-" && tolower(process[row]) == lower
+          if (picked && process[row] != "-") run[process[row]] = 1
+        }
+      }
+      everything = count == 0 || count_all
+      for (row = 1; row <= rows; row++)
+        if (everything || bucket[row] == "CORE") run[process[row]] = 1
+      for (identifier in run) queue[++tail] = identifier
+      for (head = 1; head <= tail; head++)
+        for (row = 1; row <= rows; row++) {
+          if (process[row] != queue[head] || needs[row] == "-") continue
+          need_count = split(needs[row], need, ",")
+          for (position = 1; position <= need_count; position++)
+            if (!(need[position] in run)) { run[need[position]] = 1; by[need[position]] = queue[head]; queue[++tail] = need[position] }
+        }
+      for (row = 1; row <= rows; row++)
+        if (process[row] != "-" && (process[row] in run) && !shown[process[row]]++)
+          print process[row], (process[row] in by ? by[process[row]] : "-")
+    }' "$TAP_MODULES"
+}
+
+# Why: a pick brings what it needs; say which and why. tap_modules_needs <JSON array>: one line for each.
+tap_modules_needs() {
+  tap_modules_processes "$1" | awk '$2 != "-" { print "  also starts " $1 ", needed by " $2 }'
+}
+
+# Why: an option whose module is left out does nothing: say so. tap_modules_warn <JSON array> <option> <module>…
+tap_modules_warn() {
+  local choice="$1" option="$2" running module missing=""
+  shift 2
+  running=" $(tap_modules_processes "$choice" | awk '{ print $1 }' | tr '\n' ' ')"
+  for module in "$@"; do
+    case "$running" in *" $module "*) ;; *) missing="$missing $module" ;; esac
+  done
+  [ -z "$missing" ] || echo "⚠ $option needs the module(s)$missing, left out by your choice (add: --modules with them too)"
 }
 
 # Why: --modules-file FILE: the names of a script's own list, one or more a line, "#" starts a comment.
@@ -87,7 +167,7 @@ tap_modules_ask() {
     done
   } >&2
   while :; do
-    printf 'Enter = every module, or numbers / names of the buckets to keep (like: 5 7): ' >&2
+    printf 'Enter = every module, or numbers of the buckets and names of buckets or modules to keep (like: 5 7 router): ' >&2
     read -r answer || { echo >&2; echo "[]"; return 0; }
     names=""
     set -f

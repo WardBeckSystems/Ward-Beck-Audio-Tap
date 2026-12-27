@@ -427,7 +427,15 @@ if [ -n "$MODULES_JSON" ]; then
   tap_json_set "$TAP_JSON" modules "$MODULES_JSON"
   MODULES_NOW=$MODULES_JSON
 fi
-if [ "$MODULES_NOW" = "[]" ]; then echo "✔ Modules: all"; else echo "✔ Modules: $MODULES_NOW (in $TAP_JSON; install again with --modules to change it)"; fi
+if [ "$MODULES_NOW" = "[]" ]; then
+  echo "✔ Modules: all"
+else
+  echo "✔ Modules: $MODULES_NOW (in $TAP_JSON; install again with --modules to change it)"
+  tap_modules_needs "$MODULES_NOW"
+  [ "$SNMP_ON" != true ] || tap_modules_warn "$MODULES_NOW" SNMP snmp
+  [ "$SPECTROLITH_ON" != true ] || tap_modules_warn "$MODULES_NOW" "The spectrolith" spectrolith
+  [ "$PROFILE" != lab ] || tap_modules_warn "$MODULES_NOW" "The lab profile" discovery is04 cbc
+fi
 echo "✔ Profile: $PROFILE (in $TAP_JSON; install again with --profile to change it and its firewall rules)"
 if [ "$PROFILE" = lab ]; then
   if list_on nvidia && [ "$YES" = no ]; then tap_lab_check ask; else tap_lab_check; fi

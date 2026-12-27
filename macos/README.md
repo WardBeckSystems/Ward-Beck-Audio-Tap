@@ -20,6 +20,8 @@ It installs for this user only and asks for an administrator password once, if o
 lets the Ward-Beck sites reach the Tap from Chrome, Edge and Brave. Skipped (Ctrl-D) or left out, the Tap is installed all the same:
 macOS and the browser each ask once; choose Allow.
 
+**Modules** (`--modules router,INPUTS` / `--modules-file FILE`, [docs/INSTALL-PROFILES.md](../docs/INSTALL-PROFILES.md) §2a): what is not named is not started; a new install on a terminal asks, an upgrade keeps the choice.
+
 **With the XTM, offline** ("Tap with benefits"): [ward-beck-audio-tap-macos-site.zip](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-macos-site.zip)
 carries the XTM in `site/`; `install.sh` puts it beside the Tap and opens http://localhost:8467/ (the Tap's own page:
 http://localhost:8467/tap). `--site` / `--no-site` choose by hand; `uninstall.sh` removes it.

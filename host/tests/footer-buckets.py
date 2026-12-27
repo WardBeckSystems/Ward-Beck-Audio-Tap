@@ -5,12 +5,14 @@
 Function: reads the footer's groups and their views from the XTM at the commit XTM_REF pins, and compares each view's
 group with the buckets that core/linux/tap-modules.tsv gives it. The differences known today are in
 host/tests/footer-buckets-baseline.json; the check fails on a difference that is not there, and on a line there that is
-no longer a difference. So a view moved in the XTM fails the build at the next XTM_REF move.
+no longer a difference. So a view moved in the XTM fails the build at the next XTM_REF move. A view of the footer with
+no row in the table always fails: it would never be hidden. The groups of the page alone (ALWAYS_SHOWN) need no row.
 
 Why: a module choice by bucket (install.sh --modules) hides views; a view in another footer group than its bucket does
 not follow the choice, and a view with no row is never hidden.
 
-Reads:  <xtm>/src/app/lower-unit-switcher.ts and video-buckets.ts, core/linux/tap-modules.tsv, the baseline.
+Reads:  <xtm>/src/app/switcher/view-groups.ts, src/app/video-buckets.ts and src/core/shows.ts, core/linux/tap-modules.tsv, the
+        baseline.
 Writes: with --write, the baseline; else nothing.
 Status: used by CI (.github/workflows/ci.yml, "Footer groups").
 Rerun:  safe.
@@ -19,7 +21,7 @@ Usage:  python3 -I host/tests/footer-buckets.py --xtm FOLDER [--write] [--root F
         exit 1 when the differences are not those of the baseline, or the footer cannot be read.
 
 The footer is TypeScript, read as text: quoted views, and the lists this file knows by name (VENUES, SPORT_VIEWS,
-VIDEO_BUCKETS). A new list stops the check with its name: teach `footer_groups` to read it. The tabs of the DISCOVERY
+SHOW_VIEWS, PROTOCOL_BUCKETS, VIDEO_BUCKETS). A new list stops the check with its name: teach `footer_groups` to read it. The tabs of the DISCOVERY
 bay ("tab:NAME" in the table) are not compared.
 """
 import argparse
@@ -32,6 +34,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 BASELINE = 'host/tests/footer-buckets-baseline.json'
 NO_ROW = 'no row'
 NO_GROUP = 'no footer group'
+# The footer groups whose views are made in the page and need no Tap: the test bench and the performers of the APK.audio
+# look. Why by name: a new group with a name from code must be looked at once.
+ALWAYS_SHOWN = ('BENCH_GROUP', 'PERFORMER_GROUP')
 
 
 def uncommented(text):
@@ -56,15 +61,32 @@ def quoted(text):
     return re.findall(r"'([^']*)'", text)
 
 
-def footer_groups(switcher, video):
+def footer_groups(switcher, video, shows):
     """Gives {view: group} of the footer. Why: the comparison is view by view."""
-    name = 'GROUP_LIST' if re.search(r'\bconst GROUP_LIST\b', switcher) else 'GROUPS'
-    body = literal(switcher, name)
+    body = literal(switcher, 'GROUP_LIST')
+    for name in re.findall(r'\[\s*([A-Z_]+)\s*,', body):
+        if name not in ALWAYS_SHOWN:
+            sys.exit(f'✘ the footer group {name} is new: give its views rows, or list it in ALWAYS_SHOWN')
+
+    def video_identities():
+        return re.findall(r"\bid:\s*'([^']+)'", literal(video, 'VIDEO_BUCKETS'))
+
+    def show_views():
+        slots = re.search(r'\bconst SHOW_SLOTS\s*=\s*(\d+)', shows)
+        if not slots:
+            sys.exit('✘ the XTM has no SHOW_SLOTS: host/tests/footer-buckets.py must learn how many shows there are')
+        return [f'show{number}' for number in range(1, int(slots[1]) + 1)]
+
+    def protocol_identities():
+        return quoted(literal(video, 'PROTOCOL_BUCKETS'))
+
     lists = {
         'VENUES': lambda: quoted(literal(switcher, 'VENUES')),
-        'SPORT_VIEWS': lambda: re.findall(r"\[\s*'([^']+)'\s*,", literal(switcher, 'SPORT_COLS')),
-        'VIDEO_BUCKETS.map((bucket) => videoMode(bucket.id))':
-            lambda: ['vb' + identity for identity in re.findall(r"\bid:\s*'([^']+)'", literal(video, 'VIDEO_BUCKETS'))],
+        'SPORT_VIEWS': lambda: re.findall(r"\[\s*'([^']+)'\s*,", literal(switcher, 'SPORT_COLUMNS')),
+        'SHOW_VIEWS': show_views,
+        'PROTOCOL_BUCKETS': lambda: ['vb' + identity for identity in protocol_identities()],
+        # the VIDEO group: every video bucket but those that stand under NMOS (Networked Media Open Specifications)
+        'VIDEO_BUCKETS': lambda: ['vb' + identity for identity in video_identities() if identity not in protocol_identities()],
     }
     groups = {}
     for match in re.finditer(r"\[\s*'([A-Z ]+)'\s*,\s*", body):
@@ -78,16 +100,14 @@ def footer_groups(switcher, video):
         views = rest[:end].strip()
         if views.startswith('[') and views.endswith(']'):
             views = views[1:-1]
-        for spread in re.findall(r'\.\.\.([\w.]+(?:\(\((?:\w+)\) => \w+\([\w.]+\)\))?)', views):
+        found = quoted(views)
+        for spread in re.findall(r'\.\.\.(\w+)', views):
             if spread not in lists:
                 sys.exit(f'✘ the footer group {match[1]} takes {spread}: host/tests/footer-buckets.py does not read it')
-        found = quoted(views)
-        for key, read in lists.items():
-            if key in views:
-                items = read()
-                if not items:
-                    sys.exit(f'✘ {key} of the XTM read as empty')
-                found += items
+            items = lists[spread]()
+            if not items:
+                sys.exit(f'✘ {spread} of the XTM read as empty')
+            found += items
         if not found and views.strip():
             sys.exit(f'✘ the footer group {match[1]}: its views ({views.strip()}) cannot be read')
         for view in found:
@@ -132,9 +152,13 @@ def main():
         with open(os.path.join(folder, path), encoding='utf-8') as file:
             return file.read()
 
-    switcher = uncommented(read(arguments.xtm, 'src/app/lower-unit-switcher.ts'))
+    switcher = uncommented(read(arguments.xtm, 'src/app/switcher/view-groups.ts'))
     video = uncommented(read(arguments.xtm, 'src/app/video-buckets.ts'))
-    now = differences(footer_groups(switcher, video), table_buckets(read(arguments.root, 'core/linux/tap-modules.tsv')))
+    shows = uncommented(read(arguments.xtm, 'src/core/shows.ts'))
+    now = differences(footer_groups(switcher, video, shows), table_buckets(read(arguments.root, 'core/linux/tap-modules.tsv')))
+    rowless = [view for view, text in now.items() if text.endswith(NO_ROW)]
+    if rowless:
+        sys.exit(f'✘ views of the footer with no row in core/linux/tap-modules.tsv (they would never be hidden): {", ".join(rowless)}')
     path = os.path.join(arguments.root, BASELINE)
     if arguments.write:
         with open(path, 'w', encoding='utf-8') as file:
