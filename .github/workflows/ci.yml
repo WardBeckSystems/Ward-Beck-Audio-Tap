@@ -140,6 +140,9 @@ jobs:
       - name: Default ports in the code equal the port table (Tap #114)
         if: ${{ !cancelled() }}
         run: python3 -I host/tests/port-defaults.py
+      - name: Every socket the code opens has a row in the port table (Tap #115)
+        if: ${{ !cancelled() }}
+        run: python3 -I host/tests/listeners.py
       - name: Process list equals host/racks.toml (Tap #114)
         if: ${{ !cancelled() }}
         run: python3 -I host/tests/inventory.py

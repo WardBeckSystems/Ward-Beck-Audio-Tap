@@ -8,8 +8,8 @@ that had a default in the code has none left.
 
 Why: a changed default built cleanly and left the firewall rules and the manual wrong. The ports of the standards
 (PTP (Precision Time Protocol) 319 and 320, mDNS (multicast Domain Name System) 5353, SAP (Session Announcement
-Protocol) 9875, the RTP (Real-time Transport Protocol) range) are not compared. A socket with no row at all is not
-this check's work (Tap #115).
+Protocol) 9875, the RTP (Real-time Transport Protocol) range) are not compared. A socket with no row at all is the
+work of host/tests/listeners.py (Tap #115).
 
 Reads:  core/linux/tap-ports.tsv, the *.rs files of host/, apps/, modules/, utils/ and core/ (test files left out).
 Writes: nothing.
@@ -71,7 +71,7 @@ def ranges(path):
             if not line.strip() or line.startswith('#'):
                 continue
             _, _, port, owner, service = line.split()[:5]
-            if owner == 'tap' and port != 'any':
+            if owner == 'tap' and port not in ('any', 'ephemeral'):
                 first, _, last = port.partition('-')
                 found.setdefault(service, []).append((int(first), int(last or first)))
     return found

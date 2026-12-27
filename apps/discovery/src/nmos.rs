@@ -489,6 +489,17 @@ fn resources(on: &[Wrapped], console: &Console, device_receivers: &ReceiverDevic
 mod tests {
     use super::*;
 
+    /// With WBS_CONTROL_PEERS set, a PATCH from an address that is not listed (and with no token) is refused (Tap #115:
+    /// the `control` row nmos-node).
+    #[test]
+    fn an_unlisted_address_does_not_write() {
+        wbs_common::guard::set_control_peers(Some("192.0.2.10"));
+        let peer = "192.0.2.99:5000".parse().ok();
+        let refused = write("/x-nmos/connection/v1.1/single/receivers/none/staged", "{}", peer, None, None, None);
+        wbs_common::guard::set_control_peers(None);
+        assert_eq!(refused.unwrap_err(), (403, wbs_common::guard::CONTROL_PEER_REFUSAL.to_string()));
+    }
+
     fn test_wrapped() -> Wrapped {
         Wrapped {
             id: "w1".into(), name: "Truck".into(), from: "sdp".into(), rtsp_source: None,

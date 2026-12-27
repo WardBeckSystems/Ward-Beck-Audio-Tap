@@ -110,15 +110,18 @@ tap_firewall_rules() {
     case "$profile:$tier" in
       listen:listen|full:listen|full:full|lab:listen|lab:full|lab:lab) ;;
       full:snmp|lab:snmp) [ "$snmp" = true ] || continue ;;
+      retired:retired) ;;
       *) continue ;;
     esac
     echo "$protocol $port"
   done < "$TAP_PORTS"
 }
 
-# Why: the rules of every profile together: what a profile change, and the uninstaller, take away.
+# Why: the rules of every profile together, and those of the retired rows: what a profile change, and the uninstaller,
+# take away.
 tap_firewall_all() {
   tap_firewall_rules lab true
+  tap_firewall_rules retired true
 }
 
 # Why: the firewall needs root; sudo without a password, else with one when a person is at the terminal.

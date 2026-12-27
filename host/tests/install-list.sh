@@ -128,7 +128,7 @@ echo "Linux: the firewall opens exactly the profile's rows of tap-ports.tsv (Tap
 # rows with full and lab when SNMP is on (it is with --yes). The Tap binds 0.0.0.0 from the same rows (cargo test -p
 # wbs-common: each_control_port_binds_what_its_profile_opens), so what listens on every interface is what is opened.
 table_rows() {  # table_rows <profile>: "protocol port" a line, sorted
-  awk -v profile="$1" '$1 !~ /^#/ && NF >= 6 {
+  awk -v profile="$1" '$1 !~ /^#/ && NF >= 8 {
     tier = $1; opened = 0
     if (tier == "listen") opened = (profile == "listen" || profile == "full" || profile == "lab")
     if (tier == "full" || tier == "snmp") opened = (profile == "full" || profile == "lab")

@@ -225,6 +225,17 @@ fn now_milliseconds() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|elapsed| elapsed.as_millis() as u64).unwrap_or(0)
 }
 
+/// Gives the reason for a refusal when the profile is Local only and `bind` is not on 127.0.0.1 (or ::1).
+/// Why: Local only opens nothing to another computer, whatever address is asked (Tap #115).
+pub(crate) fn refused_off_loopback(bind: &str, loopback_only: bool) -> Result<(), String> {
+    use std::net::ToSocketAddrs;
+    let on_this_computer = || bind.to_socket_addrs().is_ok_and(|mut addresses| addresses.all(|address| address.ip().is_loopback()));
+    if loopback_only && !on_this_computer() {
+        return Err("profile local: listen on 127.0.0.1 only".into());
+    }
+    Ok(())
+}
+
 /// Smoothstep 0 … 1. Why: a fly-to eases out of one shot and into the next, as an operator would.
 fn ease(progress: f64) -> f64 {
     let progress = progress.clamp(0.0, 1.0);
@@ -558,6 +569,7 @@ impl Engine {
     /// Listens for FreeD D1 on UDP (User Datagram Protocol) `bind` ("0.0.0.0:40000"). Gives the port. Why: position
     /// read-back from FreeD.
     pub fn start_freed(&self, bind: &str) -> Result<u16, String> {
+        refused_off_loopback(bind, wbs_common::profile::gates().loopback_only).map_err(|error| format!("FreeD {bind}: {error}"))?;
         let socket = UdpSocket::bind(bind).map_err(|error| format!("FreeD {bind}: {error}"))?;
         let port = socket.local_addr().map_err(|error| error.to_string())?.port();
         let _ = socket.set_read_timeout(Some(Duration::from_millis(200)));
@@ -597,6 +609,7 @@ impl Engine {
         if let Some((known, port)) = listen.as_ref() {
             return if known == bind { Ok(*port) } else { Err(format!("TSL tally is already listened for on {known}")) };
         }
+        refused_off_loopback(bind, wbs_common::profile::gates().loopback_only).map_err(|error| format!("TSL {bind}: {error}"))?;
         let socket = UdpSocket::bind(bind).map_err(|error| format!("TSL {bind}: {error}"))?;
         let port = socket.local_addr().map_err(|error| error.to_string())?.port();
         let _ = socket.set_read_timeout(Some(Duration::from_millis(200)));

@@ -24,16 +24,32 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # services that do not listen at all in a profile that does not open them; the others listen on 127.0.0.1 only
 CLOSED_WHEN_NOT_OPEN = {'rtsp-aes67', 'rtsp-discovery', 'nmos-node', 'nmos-is07', 'nmos-is12'}
-# The columns of the table; the last takes the rest of the line. A further column (who may call, #115) goes before 'text'.
-COLUMNS = ('tier', 'protocol', 'port', 'owner', 'service', 'text')
+# The columns of the table; the last takes the rest of the line.
+COLUMNS = ('tier', 'protocol', 'port', 'owner', 'service', 'bind', 'callers', 'text')
+# the "Who may call" cell of each value of the callers column
+CALLER_CELLS = {
+    'any': 'anyone: receive or read only',
+    'control': 'anyone reads; who may write is set by WBS_CONTROL_PEERS',
+    'token': 'this computer, else a token',
+    'secret': 'the Tap’s own processes',
+    'community': 'who knows the community string (read only)',
+    'session': 'the browser of the session',
+    'unfiltered': 'any sender (not checked)',
+}
+PORT_CELLS = {'any': 'port of your choice', 'ephemeral': 'any free port'}
 # Where a row of the tier `never` listens, as (Listen only, Full node): no profile opens it, so the tier does not say.
 AS_GIVEN = 'the address you give'
 NEVER_CELLS = {
     'tap-http': ('this computer', 'this computer'),
     'panel-line': ('this computer', 'this computer'),
     'panel-turret': ('this computer', 'this computer'),
+    'rack': ('this computer', 'this computer'),
+    'webrtc': ('this computer’s network address', 'this computer’s network address'),
     'ptz-freed': (AS_GIVEN, AS_GIVEN),
     'ptz-tsl': (AS_GIVEN, AS_GIVEN),
+    'tally-tsl-in': (AS_GIVEN, AS_GIVEN),
+    'transport-in': (AS_GIVEN, AS_GIVEN),
+    'telephone': ('this computer’s network address', 'this computer’s network address'),
     'sip': ('every interface', 'every interface'),
     'codec-rtp': ('every interface', 'every interface'),
     'snmp': ('this computer', 'every interface'),
@@ -75,8 +91,10 @@ def port_cells(rows):
             listen = 'closed' if row['service'] in CLOSED_WHEN_NOT_OPEN else 'this computer'
             full = 'every interface'
         opens = {'snmp': 'yes, with SNMP', 'never': 'no'}.get(row['tier'], 'yes')
-        port = 'port of your choice' if row['port'] == 'any' else row['port']
-        cells = [f"{row['protocol']} {port}", html.escape(row['text']), listen, full, opens]
+        port = PORT_CELLS.get(row['port'], row['port'])
+        if row['callers'] not in CALLER_CELLS:
+            sys.exit(f"✘ {row['service']}: callers {row['callers']} needs its cell in CALLER_CELLS")
+        cells = [f"{row['protocol']} {port}", html.escape(row['text']), listen, full, CALLER_CELLS[row['callers']], opens]
         out.append('    <tr>' + ''.join(f'<td>{cell}</td>' for cell in cells) + '</tr>')
     return '\n' + '\n'.join(out) + '\n    '
 

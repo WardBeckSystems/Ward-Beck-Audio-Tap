@@ -268,6 +268,17 @@ fn freed_read_back() {
     assert!(until(1500, || { let camera = &api::status(&engine)["cameras"]["1"]; camera["ped_mm"] == 1500.0 && camera["pan"] == -12.5 && camera["axes"] == true }));
 }
 
+/// Local only: a receiver is refused on any address but loopback.
+#[test]
+fn local_only_listens_on_loopback() {
+    use crate::engine::refused_off_loopback;
+    assert!(refused_off_loopback("0.0.0.0:40000", true).is_err());
+    assert!(refused_off_loopback("192.0.2.10:40000", true).is_err());
+    assert!(refused_off_loopback("127.0.0.1:40000", true).is_ok());
+    assert!(refused_off_loopback("[::1]:40000", true).is_ok());
+    assert!(refused_off_loopback("0.0.0.0:40000", false).is_ok());
+}
+
 /// Pelco-D over TCP (Transmission Control Protocol): a move sends a checksummed frame to the serial server.
 #[test]
 fn pelco_over_tcp() {
