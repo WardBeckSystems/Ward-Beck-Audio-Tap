@@ -183,6 +183,13 @@ jobs:
       - name: Clippy
         if: ${{ !cancelled() }}
         run: cargo clippy --workspace --all-targets -- -D warnings
+      # New code only (XTM (Ward-Beck XTM console) issue 300): a function over the complexity or argument limits fails unless
+      # host/tests/complexity-baseline.json has it with that score. After Clippy: it reuses what Clippy built.
+      - name: Complexity gate (no new or grown complex function)
+        if: ${{ !cancelled() }}
+        env:
+          RUFF: pipx run ruff==0.15.11
+        run: python3 -I host/tests/complexity-gate.py
       # A lock file written inside a checkout with a [patch] configuration above it holds entries that a clone of the
       # module repository alone does not build, and `cargo test --locked` fails there (Tap #101).
       - name: Each module's lock file holds only what the module builds
