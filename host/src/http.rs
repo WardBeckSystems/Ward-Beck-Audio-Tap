@@ -534,7 +534,7 @@ fn confirm_route(connection: &mut Connection, request: Request, path: &str, on_p
                     }));
                     stop = held_path == "/api/abandon" && status == 200;
                     let answer = serde_json::json!({"state": "done", "status": status, "body": serde_json::from_slice::<serde_json::Value>(&body).unwrap_or_default()});
-                    desk().finish(identifier, status, body);
+                    desk().finish(identifier, status, body, Instant::now());
                     wbs_plugin::json_reply(&answer)
                 }
             }
@@ -589,6 +589,8 @@ fn shutdown_sequence() {
     // A start that joined this Tap must not take over after an ABANDON: the person asked for no Tap.
     crate::instance::mark_abandoned();
     std::thread::sleep(Duration::from_millis(150));
+    // a confirmed ABANDON of a hosted page: the page reads the outcome first (crate::confirm)
+    confirm::wait_for_readers();
     if crate::racks::is_supervisor() {
         crate::racks::supervisor::stop_all();
     }

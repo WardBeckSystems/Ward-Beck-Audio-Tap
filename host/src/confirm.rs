@@ -36,6 +36,8 @@ pub const PAGE_HEADERS: [(&str, &str); 4] = [
 
 /// How long a request waits for a person, and how long its outcome stays readable after that.
 const LIFE: Duration = Duration::from_secs(300);
+/// The longest wait for the asking page to read an outcome, before the Tap restarts or stops (`wait_for_readers`).
+const READ_WAIT: Duration = Duration::from_secs(3);
 /// The most requests that wait at one time. Why: a hostile page must not grow the memory or bury the real request.
 const MAXIMUM_WAITING: usize = 8;
 /// The most entries that stay, waiting and finished together.
@@ -125,7 +127,10 @@ struct Held {
     path: String,
     query: String,
     request: Request,
-    made: Instant,
+    /// When it was made, and then when it was decided or finished: LIFE counts from here.
+    since: Instant,
+    /// Confirmed, and the asking page has not read the outcome.
+    unread: bool,
     state: State,
 }
 
@@ -161,7 +166,7 @@ fn random_text() -> Option<String> {
 impl Desk {
     /// Forgets what is older than LIFE. A request that runs now stays.
     fn prune(&mut self, now: Instant) {
-        self.entries.retain(|held| held.state == State::Running || now.saturating_duration_since(held.made) < LIFE);
+        self.entries.retain(|held| held.state == State::Running || now.saturating_duration_since(held.since) < LIFE);
     }
 
     /// Holds `request` and gives its identifier. The same request again, while it waits, keeps one entry.
@@ -182,7 +187,7 @@ impl Desk {
         let (Some(identifier), Some(token)) = (random_text(), random_text()) else {
             return Err((503, "this system gives no random numbers, so the request cannot be held"));
         };
-        self.entries.push(Held { identifier: identifier.clone(), token, origin: origin.to_string(), what, path: path.to_string(), query: query.to_string(), request: copy_of(request), made: now, state: State::Waiting });
+        self.entries.push(Held { identifier: identifier.clone(), token, origin: origin.to_string(), what, path: path.to_string(), query: query.to_string(), request: copy_of(request), since: now, unread: false, state: State::Waiting });
         Ok(identifier)
     }
 
@@ -201,7 +206,7 @@ impl Desk {
                     "what": held.what,
                     "path": held.path,
                     "body": String::from_utf8_lossy(&held.request.body).chars().take(SHOWN_CHARACTERS).collect::<String>(),
-                    "expires_seconds": LIFE.saturating_sub(now.saturating_duration_since(held.made)).as_secs(),
+                    "expires_seconds": LIFE.saturating_sub(now.saturating_duration_since(held.since)).as_secs(),
                 })
             })
             .collect();
@@ -212,7 +217,10 @@ impl Desk {
     /// this asker's.
     pub fn outcome(&mut self, identifier: &str, asker: Option<&str>, now: Instant) -> Option<Value> {
         self.prune(now);
-        let held = self.entries.iter().find(|held| held.identifier == identifier && asker.is_none_or(|origin| origin == held.origin))?;
+        let held = self.entries.iter_mut().find(|held| held.identifier == identifier && asker.is_none_or(|origin| origin == held.origin))?;
+        if asker.is_some() && matches!(held.state, State::Done(..)) {
+            held.unread = false;
+        }
         Some(match &held.state {
             State::Waiting => json!({"state": "waiting"}),
             State::Running => json!({"state": "running"}),
@@ -232,19 +240,39 @@ impl Desk {
         if held.state != State::Waiting {
             return Err((409, "this request is already decided"));
         }
+        held.since = now;
         if !approve {
             held.state = State::Refused;
             return Ok(None);
         }
         held.state = State::Running;
+        held.unread = true;
         Ok(Some((copy_of(&held.request), held.path.clone(), held.query.clone())))
     }
 
-    /// Keeps the answer of a request that ran.
-    pub fn finish(&mut self, identifier: &str, status: u16, body: Vec<u8>) {
+    /// Keeps the answer of a request that ran, readable for LIFE from now.
+    pub fn finish(&mut self, identifier: &str, status: u16, body: Vec<u8>, now: Instant) {
         if let Some(held) = self.entries.iter_mut().find(|held| held.identifier == identifier) {
             held.state = State::Done(status, body);
+            held.since = now;
         }
+    }
+
+    /// Tells if a confirmed request has an outcome that its asking page has not read yet.
+    fn unread(&self) -> bool {
+        self.entries.iter().any(|held| held.unread)
+    }
+}
+
+/// Waits, at most READ_WAIT, until each asking page has read the outcome of its confirmed request. Returns at once when
+/// there is none.
+///
+/// Why: the outcomes are in the memory of this process. A confirmed module choice runs the Tap again and a confirmed
+/// ABANDON stops it: the page, which asks each second, must read "done" first, or it says that nothing changed.
+pub fn wait_for_readers() {
+    let end = Instant::now() + READ_WAIT;
+    while Instant::now() < end && DESK.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).unread() {
+        std::thread::sleep(Duration::from_millis(100));
     }
 }
 
@@ -321,9 +349,26 @@ mod tests {
         let (held, path, _) = desk.decide(&identifier, &token, true, now).unwrap().unwrap();
         assert_eq!((path.as_str(), held.body), ("/api/profile", request.body.clone()));
         assert_eq!(desk.decide(&identifier, &token, true, now).err().map(|refusal| refusal.0), Some(409));
-        desk.finish(&identifier, 200, br#"{"test_mode":true}"#.to_vec());
+        desk.finish(&identifier, 200, br#"{"test_mode":true}"#.to_vec(), now);
+        assert!(desk.unread(), "the asking page has not read it");
+        assert!(desk.outcome(&identifier, None, now).is_some() && desk.unread(), "the Tap's own page is not the asker");
         assert_eq!(desk.outcome(&identifier, Some("https://xtm.wbsps.ca"), now).unwrap()["body"]["test_mode"], true);
+        assert!(!desk.unread());
         assert!(desk.outcome(&identifier, Some("https://ward-beck.ca"), now).is_none(), "another page does not read it");
+    }
+
+    /// A request confirmed late, or one that runs long, keeps its outcome for the whole LIFE after it ends.
+    #[test]
+    fn an_outcome_stays_after_the_request_ends() {
+        let (mut desk, now) = (Desk::default(), Instant::now());
+        let identifier = desk.hold(&post(&[], "{}"), "/api/companions", "", "https://xtm.wbsps.ca", "Change", now).unwrap();
+        let token = desk.waiting(now)["waiting"][0]["token"].as_str().unwrap().to_string();
+        let late = now + LIFE - Duration::from_secs(1);
+        desk.decide(&identifier, &token, true, late).unwrap();
+        let ended = late + LIFE * 2;
+        desk.finish(&identifier, 200, b"{}".to_vec(), ended);
+        assert_eq!(desk.outcome(&identifier, None, ended + LIFE - Duration::from_secs(1)).unwrap()["state"], "done");
+        assert!(desk.outcome(&identifier, None, ended + LIFE).is_none());
     }
 
     #[test]
