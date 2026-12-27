@@ -2,7 +2,7 @@
 //! The command journal from end to end (XTM (Ward-Beck XTM console) #347): a test Tap records a take with SPROCKETS
 //! and the commands of the take are in the journal beside the audio, in one process and in the split mode.
 //!
-//! The test Tap has its own port (never 8467), shared memory, log, configuration and data folders, WBS_DRY_RUN=1 and
+//! The test Tap has its own port (never 8467), shared memory, log, home, configuration and data folders, WBS_DRY_RUN=1 and
 //! WBS_AES67_TTL=0: the live Tap is not touched.
 
 #![cfg(target_os = "linux")]
@@ -63,7 +63,7 @@ fn start(processes: &str) -> Tap {
     let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
     assert_ne!(port, 8467);
     let folder = std::env::temp_dir().join(format!("wbs-journal-test-{}-{port}", std::process::id()));
-    for subfolder in ["shm", "log", "carts", "config", "data", "state", "audio"] {
+    for subfolder in ["shm", "log", "carts", "config", "data", "state", "audio", "home"] {
         std::fs::create_dir_all(folder.join(subfolder)).unwrap();
     }
     use std::os::unix::process::CommandExt;
@@ -79,6 +79,7 @@ fn start(processes: &str) -> Tap {
         .env("WBS_LOG_FILE", folder.join("log/tap.log"))
         .env("WBS_CARTS_DIR", folder.join("carts"))
         .env("WBS_CONFIG", folder.join("config/tap.json"))
+        .env("HOME", folder.join("home"))
         .env("XDG_CONFIG_HOME", folder.join("config"))
         .env("XDG_DATA_HOME", folder.join("data"))
         .env("XDG_STATE_HOME", folder.join("state"))
@@ -133,8 +134,11 @@ fn records_a_take(processes: &str) {
     let faders: Vec<&Value> = lines.iter().filter(|line| line["type"] == json!("event") && line["path"] == json!("/api/faders")).map(|line| &line["body"]).collect();
     assert_eq!(faders, [&json!({"ch": 1, "level_db": -6}), &json!({"ch": 1, "solo": true}), &json!({"ch": 1, "solo": false})]);
     assert!(lines.iter().filter(|line| line["type"] == json!("event")).all(|line| line["from"] == json!("journal-test")));
+    // The command that started the capture came before the journal was open.
+    assert!(lines.iter().any(|line| line["path"] == json!("/api/params") && line["body"]["path"] == json!("sprockets/capture")), "{kinds:?}");
     let after = request(port, "GET", "/api/journal?after=2", "").unwrap();
-    assert!(after["events"].as_array().unwrap().iter().all(|event| event["n"].as_u64().unwrap() > 2));
+    let numbers: Vec<u64> = after["events"].as_array().unwrap().iter().map(|event| event["n"].as_u64().unwrap()).collect();
+    assert!(!numbers.is_empty() && numbers.iter().all(|number| *number > 2), "{numbers:?}");
 }
 
 #[test]
