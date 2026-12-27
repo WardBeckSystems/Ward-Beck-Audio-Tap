@@ -23,10 +23,11 @@ passes one, else 0. Nothing delays the audio from it yet.
 
 SCALER 1-2 changes the raster of a progressive picture (RASTER ring: HD 720, HD 1080, Ultra HD and three upright or
 square sizes) and its frame rate (RATE ring, `videorate`: whole pictures repeated or dropped, no motion made up), in one
-program. Its latency is the `alignment_milliseconds` of `GET /api/conditioning/scaler`. **Interlaced pictures are not
+program. Its latency is the `alignment_milliseconds` of `GET /api/conditioning/scaler`: with a changed rate the latency of each
+picture swings by up to a picture, so the figure is an average, held until it is a whole picture away. **Interlaced pictures are not
 converted by SCALER**: `mxlsrc` and `mxlsink` of GStreamer refuse interlaced flows.
 
-Every raster pair on real programs, with a private folder of flows:
+Every raster pair and frame rate on real programs, with a private folder of flows:
 `WBS_MXL_SO=<folder>/libmxl.so cargo test -p wbs-x-conditioning -- --ignored every_raster_pair --nocapture`.
 
 <!-- made:protocols (cargo test -p wbs-x-control-protocols, WBS_WRITE_README=1 writes it) -->

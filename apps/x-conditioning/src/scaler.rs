@@ -231,7 +231,8 @@ pub fn arguments(position: usize, unit: &Unit, source: &Flow) -> Result<Vec<Stri
     ]);
     if steps(&unit.framing, source).contains(&Step::RateConvert) {
         let rate = output_rate(&unit.framing, rate_of(source));
-        arguments.extend(["videorate".into(), "!".into(), format!("video/x-raw,framerate={}/{}", rate.numerator, rate.denominator), "!".into()]);
+        // Why the limit: after a source stood still, videorate would else write every missed picture at once.
+        arguments.extend(["videorate".into(), "max-duplication-time=1000000000".into(), "!".into(), format!("video/x-raw,framerate={}/{}", rate.numerator, rate.denominator), "!".into()]);
     }
     arguments.extend(pipeline::sink_arguments(source, OUTPUT_FLOWS[position], &format!("{} SCALER {}", source.label, position + 1)));
     Ok(arguments)
@@ -307,7 +308,8 @@ fn reply(engine: &Engine) -> Value {
                 "output_height": output.map(|output| output.height),
                 "rate": unit.framing.rate,
                 "output_rate": rate.map(|rate| f64::from(rate.numerator) / f64::from(rate.denominator.max(1))),
-                "steps": source.map(|source| steps(&unit.framing, source).iter().map(|step| format!("{step:?}")).collect::<Vec<_>>()),
+                // no steps for a source the unit refuses: the fault says why
+                "steps": source.filter(|source| source.check_picture().is_ok()).map(|source| steps(&unit.framing, source).iter().map(|step| format!("{step:?}")).collect::<Vec<_>>()),
                 "written": written.as_ref().map(Flow::describe),
                 "running": runner.running(),
                 "latency_milliseconds": latencies[position],
@@ -433,15 +435,16 @@ mod tests {
             set_framing(&mut unit.framing, &set(json!({"rate": rate})), Some(HIGH_DEFINITION));
             assert_eq!(steps(&unit.framing, &source), expected, "{rate}");
             let line = arguments(0, &unit, &source).expect("arguments").join(" ");
-            assert_eq!(line.contains("videorate ! video/x-raw,framerate=50/1 !"), rate == "50/1", "{line}");
+            assert_eq!(line.contains("videorate max-duplication-time=1000000000 ! video/x-raw,framerate=50/1 !"), rate == "50/1", "{line}");
         }
         assert!(parse(&json!({"unit": "sc1", "set": {"rate": "12/1"}})).is_err());
         let saved: Framing = serde_json::from_value(json!({"ratio": "1:1"})).expect("a preset saved before the rate ring");
         assert_eq!(saved.rate, "source");
     }
 
-    /// Every pair of rasters, at two rate pairs, through the real programs on a private folder of flows: the output flow
-    /// says the raster and rate asked. Needs `gst-launch-1.0`, its MXL (Media eXchange Layer) plugin and libmxl:
+    /// Every pair of rasters, at two rate pairs, and every rate of the ring from three input rates, through the real
+    /// programs on a private folder of flows: the output flow says the raster and rate asked and carries that many
+    /// pictures. Needs `gst-launch-1.0`, its MXL (Media eXchange Layer) plugin and libmxl:
     /// `WBS_MXL_SO=<folder>/libmxl.so cargo test -p wbs-x-conditioning -- --ignored every_raster_pair --nocapture`.
     #[test]
     #[ignore = "needs GStreamer, its MXL plugin and libmxl"]
@@ -461,38 +464,64 @@ mod tests {
         let launch = |arguments: &[String]| Stopped(Command::new("gst-launch-1.0").args(arguments).env("LD_LIBRARY_PATH", pipeline::library_path()).stdin(Stdio::null()).stdout(Stdio::null()).spawn().expect("gst-launch-1.0"));
         let rasters = [Raster { width: 1280, height: 720 }, HIGH_DEFINITION, Raster { width: 3840, height: 2160 }];
         let mut failures = Vec::new();
-        for input in rasters {
+        let rate_inputs = [(HIGH_DEFINITION, (30_000, 1001)), (HIGH_DEFINITION, (50, 1))];
+        for (input, from) in rasters.map(|input| (input, (25, 1))).into_iter().chain(rate_inputs) {
             let mut source_line: Vec<String> = ["-q", "videotestsrc", "is-live=true", "!"].map(String::from).to_vec();
-            source_line.push(format!("video/x-raw,format=v210,width={},height={},framerate=25/1", input.width, input.height));
-            let source = Flow { domain: domain.clone(), ..Flow::test_picture(SOURCE, input) };
+            source_line.push(format!("video/x-raw,format=v210,width={},height={},framerate={}/{}", input.width, input.height, from.0, from.1));
+            let source = Flow { domain: domain.clone(), rate_numerator: from.0, rate_denominator: from.1, ..Flow::test_picture(SOURCE, input) };
             source_line.push("!".into());
             source_line.extend(pipeline::sink_arguments(&source, SOURCE, "TEST"));
             let _ = std::fs::remove_dir_all(domain.join(format!("{SOURCE}.mxl-flow")));
             let _writer = launch(&source_line);
             std::thread::sleep(Duration::from_secs(2));
-            for output in rasters {
-                for rate in ["source", "50/1"] {
-                    let framing = Framing { raster: format!("{}x{}", output.width, output.height), rate: rate.into(), ..Default::default() };
-                    let unit = Unit { input: SOURCE.into(), engaged: true, framing };
-                    let folder = domain.join(format!("{}.mxl-flow", OUTPUT_FLOWS[0]));
-                    let _ = std::fs::remove_dir_all(&folder);
-                    let _scaler = launch(&arguments(0, &unit, &source).expect("arguments"));
-                    std::thread::sleep(Duration::from_secs(3));
-                    let head = || std::fs::read(folder.join("data")).ok().and_then(|bytes| Some(u64::from_le_bytes(bytes.get(200..208)?.try_into().ok()?)));
-                    let before = head();
-                    std::thread::sleep(Duration::from_secs(1));
-                    let pictures = head().zip(before).map(|(after, before)| after.saturating_sub(before));
-                    let written = Flow::read(&folder).map(|flow| (flow.raster, flow.rate_numerator / flow.rate_denominator));
-                    let wanted_rate = if rate == "source" { 25 } else { 50 };
-                    println!("{}x{} 25 -> {}x{} {wanted_rate}: flow {written:?}, pictures in one second {pictures:?}", input.width, input.height, output.width, output.height);
-                    if written != Some((output, wanted_rate)) || pictures.is_none_or(|pictures| pictures == 0) {
-                        failures.push((input, output, rate));
-                    }
+            let mut cases: Vec<(Raster, &str)> = Vec::new();
+            if from == (25, 1) {
+                cases.extend(rasters.iter().flat_map(|output| [(*output, "source"), (*output, "50/1")]));
+            }
+            if input == HIGH_DEFINITION {
+                cases.extend(RATES.iter().map(|rate| (HIGH_DEFINITION, *rate)));
+            }
+            for (output, rate) in cases {
+                let framing = Framing { raster: format!("{}x{}", output.width, output.height), rate: rate.into(), ..Default::default() };
+                let wanted = output_rate(&framing, rate_of(&source));
+                let unit = Unit { input: SOURCE.into(), engaged: true, framing };
+                let folder = domain.join(format!("{}.mxl-flow", OUTPUT_FLOWS[0]));
+                let _ = std::fs::remove_dir_all(&folder);
+                let _scaler = launch(&arguments(0, &unit, &source).expect("arguments"));
+                std::thread::sleep(Duration::from_secs(3));
+                let head = || std::fs::read(folder.join("data")).ok().and_then(|bytes| Some(u64::from_le_bytes(bytes.get(200..208)?.try_into().ok()?)));
+                let (before, since) = (head(), std::time::Instant::now());
+                std::thread::sleep(Duration::from_secs(2));
+                let pictures = head().zip(before).map(|(after, before)| after.saturating_sub(before) as f64 / since.elapsed().as_secs_f64());
+                let written = Flow::read(&folder).map(|flow| (flow.raster, rate_of(&flow)));
+                let expected = f64::from(wanted.numerator) / f64::from(wanted.denominator);
+                println!("{}x{} {}/{} -> {}x{} {}/{}: flow {written:?}, pictures a second {pictures:?}", input.width, input.height, from.0, from.1, output.width, output.height, wanted.numerator, wanted.denominator);
+                if written != Some((output, wanted)) || pictures.is_none_or(|pictures| (pictures - expected).abs() > expected / 5.0) {
+                    failures.push((input, from, output, rate));
                 }
             }
         }
         let _ = std::fs::remove_dir_all(&domain);
-        assert!(failures.is_empty(), "{failures:?}");
+        assert!(failures.is_empty(), "failed: {failures:?}");
+    }
+
+    #[test]
+    fn the_reply_gives_the_rate_and_the_steps_only_for_a_source_it_takes() {
+        let source = Flow::test_picture("aaaaaaaa-0000-4000-8000-000000000000", HIGH_DEFINITION);
+        let mut settings = Settings::default();
+        settings.units[0] = Unit { input: source.flow_id.clone(), engaged: true, framing: Framing { rate: "50/1".into(), ..Default::default() } };
+        let mut engine = Engine { settings, runners: OUTPUT_FLOWS.iter().map(|flow| Runner::new("test", flow)).collect(), flows: vec![source] };
+        let answer = reply(&engine);
+        assert_eq!(answer["rates"], json!(RATES));
+        assert_eq!(answer["units"][0]["rate"], "50/1");
+        assert_eq!(answer["units"][0]["output_rate"], 50.0);
+        assert_eq!(answer["units"][0]["steps"], json!(["RateConvert"]));
+        assert_eq!(answer["units"][0]["written"], Value::Null);
+        assert_eq!(answer["sources"][0]["rate"], 25.0);
+        engine.flows[0].progressive = false;
+        let answer = reply(&engine);
+        assert_eq!(answer["units"][0]["steps"], Value::Null);
+        assert_eq!(answer["units"][0]["fault"], "INTERLACED IS NOT SUPPORTED");
     }
 
     #[test]
