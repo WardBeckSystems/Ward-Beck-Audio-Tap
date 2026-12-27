@@ -28,6 +28,7 @@
 //! This file holds the modules' state and the API (Application Programming Interface). Other files:
 //! - worker.rs: the audio thread of each module.
 //! - store.rs: the settings in racks.json.
+//! - gang.rs: the GANGED DELAY's controller.
 //! - plugin.rs: the plugin that connects the crate to the Tap host.
 //! - path.rs: the signal-path step of a module's output (for the SDP (Session Description Protocol)).
 //! - params.rs: each module's controls as parameters of the Tap's registry (NMOS (Networked Media Open Specifications) IS-12 objects, RPC (Remote Procedure Call) procedures).
@@ -37,6 +38,7 @@
 //! - GET  /api/racks/flows: the flows that a module can take (all MXL domains).
 //! - GET  /api/racks/<id>?on=true&<setting>=<v>…: the same as a POST, by URL (Uniform Resource Locator) (the SDP's a=x-wbs-control). It sets
 //!   what the query names and gives the module.
+//! - GET and POST /api/racks/gang: the GANGED DELAY's controller (gang.rs).
 //! - POST /api/racks {id, source: "<flow id>"|""}: receive a flow. Empty: stop, and the output flow goes away.
 //! - POST /api/racks {id, on: true|false}: switch the module IN or OUT (OUT: the flow passes with no change).
 //! - POST /api/racks {id, settings: {...}}: change its controls.
@@ -46,6 +48,7 @@
 //! A rack id is the XTM's: the model, then .2, .3 … for more copies of one model (M466, M466.2 …).
 //! The Tap keeps the settings in racks.json beside the log.
 
+mod gang;
 mod params;
 mod path;
 mod plugin;
@@ -225,6 +228,11 @@ fn module(id: &str) -> Result<Shared, String> {
     // its controls as parameters (a path declared before, a model's first copy, is kept)
     params::declare_module(id, &settings);
     Ok(shared)
+}
+
+/// Gives the module `id` if it is made. Why: the GANGED DELAY sets the engines that are there and makes none.
+fn existing(id: &str) -> Option<Shared> {
+    lock(state()).get(id).cloned()
 }
 
 /// Gives GET /api/racks: the models, each rack module and the channel limit.

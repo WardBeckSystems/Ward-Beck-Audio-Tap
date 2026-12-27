@@ -5,6 +5,15 @@ CONDITIONING (MXL VIDEO ▸ CONDITIONING BUCKET): FRAME SYNC and COLOUR CORRECT 
 The crate `wbs-x-conditioning` is a plugin of the Ward-Beck Audio Tap (MXL VIDEO). Its face is in the XTM; its engine, routes and
 parameters are here (`src/plugin.rs` declares the parameters).
 
+## APPLY: what waits for a restart
+
+The corrector reads `CC_READ_OFFSET_GRAINS` (DELAY) and `CC_SIMD` at its start; the converter reads its output rate and
+delay at its start. The installer owns the two containers (XTM.WBSps.ca#200). `{"apply": true}` (the face's APPLY key,
+pressed twice; `conditioning/apply` by a protocol) runs the program named in `WBS_CONDITIONING_APPLY` for each
+function that waits: [linux/conditioning/apply.sh](../../linux/conditioning/apply.sh) with
+[compose.yml](../../linux/conditioning/compose.yml). `apply_available` is false while no program is named. The Linux
+installer does not set this up yet.
+
 ## Up, down and cross conversion
 
 `src/conversion.rs` gives the steps between two formats (de-interlace, scale, rate convert, interlace). The
@@ -58,5 +67,57 @@ Module (device name): `conditioning`.
 | `conditioning/frc/delay_ms` | FRAME RATE · DELAY | number 40 … 200 ms, step 1 | yes | yes | `GetConditioningFrcDelayMs`, `SetConditioningFrcDelayMs` |
 | `conditioning/frc/alignment_milliseconds` | FRAME RATE · AUDIO DELAY (MILLISECONDS) | number 0 … 1000 ms, step 1 | yes | – | `GetConditioningFrcAlignmentMilliseconds` |
 | `conditioning/frc/restart` | FRAME RATE · RESTART NEEDED | bool | yes | – | `GetConditioningFrcRestart` |
+| `conditioning/cc_restart` | COLOUR CORRECTOR · RESTART NEEDED | bool | yes | – | `GetConditioningCcRestart` |
+| `conditioning/apply` | APPLY · RESTART WHAT WAITS | action | – | yes (on air) | `FireConditioningApply` |
 | `conditioning/simd` | COLOUR CORRECT · SIMD | enum: auto, avx512, avx512vl, avx2, scalar | yes | yes | `GetConditioningSimd`, `SetConditioningSimd` |
+| `conditioning/sc1/engaged` | SCALER <n> · ENGAGE | bool | yes | yes (on air) | `GetConditioningSc1Engaged`, `SetConditioningSc1Engaged` |
+| `conditioning/sc1/ratio` | SCALER <n> · RATIO | enum: 16:9, 9:16, 4:5, 1:1, free | yes | yes (on air) | `GetConditioningSc1Ratio`, `SetConditioningSc1Ratio` |
+| `conditioning/sc1/raster` | SCALER <n> · RASTER | enum: source, 1920x1080, 1280x720, 3840x2160 … (7 values) | yes | yes (on air) | `GetConditioningSc1Raster`, `SetConditioningSc1Raster` |
+| `conditioning/sc1/left` | SCALER <n> · X | number 0 … 8192, step 2 | yes | yes (on air) | `GetConditioningSc1Left`, `SetConditioningSc1Left` |
+| `conditioning/sc1/top` | SCALER <n> · Y | number 0 … 8192, step 2 | yes | yes (on air) | `GetConditioningSc1Top`, `SetConditioningSc1Top` |
+| `conditioning/sc1/width` | SCALER <n> · WIDTH | number 0 … 8192, step 2 | yes | yes (on air) | `GetConditioningSc1Width`, `SetConditioningSc1Width` |
+| `conditioning/sc1/height` | SCALER <n> · HEIGHT | number 0 … 8192, step 2 | yes | yes (on air) | `GetConditioningSc1Height`, `SetConditioningSc1Height` |
+| `conditioning/sc1/recall_1` | SCALER <n> · RECALL <n> | action | – | yes (on air) | `FireConditioningSc1Recall1` |
+| `conditioning/sc1/recall_2` | SCALER <n> · RECALL <n> | action | – | yes (on air) | `FireConditioningSc1Recall2` |
+| `conditioning/sc1/recall_3` | SCALER <n> · RECALL <n> | action | – | yes (on air) | `FireConditioningSc1Recall3` |
+| `conditioning/sc1/recall_4` | SCALER <n> · RECALL <n> | action | – | yes (on air) | `FireConditioningSc1Recall4` |
+| `conditioning/sc1/recall_5` | SCALER <n> · RECALL <n> | action | – | yes (on air) | `FireConditioningSc1Recall5` |
+| `conditioning/sc1/recall_6` | SCALER <n> · RECALL <n> | action | – | yes (on air) | `FireConditioningSc1Recall6` |
+| `conditioning/sc2/engaged` | SCALER <n> · ENGAGE | bool | yes | yes (on air) | `GetConditioningSc2Engaged`, `SetConditioningSc2Engaged` |
+| `conditioning/sc2/ratio` | SCALER <n> · RATIO | enum: 16:9, 9:16, 4:5, 1:1, free | yes | yes (on air) | `GetConditioningSc2Ratio`, `SetConditioningSc2Ratio` |
+| `conditioning/sc2/raster` | SCALER <n> · RASTER | enum: source, 1920x1080, 1280x720, 3840x2160 … (7 values) | yes | yes (on air) | `GetConditioningSc2Raster`, `SetConditioningSc2Raster` |
+| `conditioning/sc2/left` | SCALER <n> · X | number 0 … 8192, step 2 | yes | yes (on air) | `GetConditioningSc2Left`, `SetConditioningSc2Left` |
+| `conditioning/sc2/top` | SCALER <n> · Y | number 0 … 8192, step 2 | yes | yes (on air) | `GetConditioningSc2Top`, `SetConditioningSc2Top` |
+| `conditioning/sc2/width` | SCALER <n> · WIDTH | number 0 … 8192, step 2 | yes | yes (on air) | `GetConditioningSc2Width`, `SetConditioningSc2Width` |
+| `conditioning/sc2/height` | SCALER <n> · HEIGHT | number 0 … 8192, step 2 | yes | yes (on air) | `GetConditioningSc2Height`, `SetConditioningSc2Height` |
+| `conditioning/sc2/recall_1` | SCALER <n> · RECALL <n> | action | – | yes (on air) | `FireConditioningSc2Recall1` |
+| `conditioning/sc2/recall_2` | SCALER <n> · RECALL <n> | action | – | yes (on air) | `FireConditioningSc2Recall2` |
+| `conditioning/sc2/recall_3` | SCALER <n> · RECALL <n> | action | – | yes (on air) | `FireConditioningSc2Recall3` |
+| `conditioning/sc2/recall_4` | SCALER <n> · RECALL <n> | action | – | yes (on air) | `FireConditioningSc2Recall4` |
+| `conditioning/sc2/recall_5` | SCALER <n> · RECALL <n> | action | – | yes (on air) | `FireConditioningSc2Recall5` |
+| `conditioning/sc2/recall_6` | SCALER <n> · RECALL <n> | action | – | yes (on air) | `FireConditioningSc2Recall6` |
+| `conditioning/dr1/engaged` | DYNAMIC RANGE <n> · ENGAGE | bool | yes | yes (on air) | `GetConditioningDr1Engaged`, `SetConditioningDr1Engaged` |
+| `conditioning/dr1/direction` | DYNAMIC RANGE <n> · DIRECTION | enum: HDR>SDR, SDR>PQ, SDR>HLG | yes | yes (on air) | `GetConditioningDr1Direction`, `SetConditioningDr1Direction` |
+| `conditioning/dr1/table` | DYNAMIC RANGE <n> · TABLE | enum: BT.2390, BT.2408 | yes | yes (on air) | `GetConditioningDr1Table`, `SetConditioningDr1Table` |
+| `conditioning/dr1/gain` | DYNAMIC RANGE <n> · GAIN | number -12 … 12 dB, step 0.5 | yes | yes (on air) | `GetConditioningDr1Gain`, `SetConditioningDr1Gain` |
+| `conditioning/dr1/knee` | DYNAMIC RANGE <n> · KNEE | number 0.5 … 2, step 0.05 | yes | yes (on air) | `GetConditioningDr1Knee`, `SetConditioningDr1Knee` |
+| `conditioning/dr1/peak` | DYNAMIC RANGE <n> · SOURCE PEAK | number 400 … 4000 cd/m², step 100 | yes | yes (on air) | `GetConditioningDr1Peak`, `SetConditioningDr1Peak` |
+| `conditioning/dr1/recall_1` | DYNAMIC RANGE <n> · RECALL <n> | action | – | yes (on air) | `FireConditioningDr1Recall1` |
+| `conditioning/dr1/recall_2` | DYNAMIC RANGE <n> · RECALL <n> | action | – | yes (on air) | `FireConditioningDr1Recall2` |
+| `conditioning/dr1/recall_3` | DYNAMIC RANGE <n> · RECALL <n> | action | – | yes (on air) | `FireConditioningDr1Recall3` |
+| `conditioning/dr1/recall_4` | DYNAMIC RANGE <n> · RECALL <n> | action | – | yes (on air) | `FireConditioningDr1Recall4` |
+| `conditioning/dr1/recall_5` | DYNAMIC RANGE <n> · RECALL <n> | action | – | yes (on air) | `FireConditioningDr1Recall5` |
+| `conditioning/dr1/recall_6` | DYNAMIC RANGE <n> · RECALL <n> | action | – | yes (on air) | `FireConditioningDr1Recall6` |
+| `conditioning/dr2/engaged` | DYNAMIC RANGE <n> · ENGAGE | bool | yes | yes (on air) | `GetConditioningDr2Engaged`, `SetConditioningDr2Engaged` |
+| `conditioning/dr2/direction` | DYNAMIC RANGE <n> · DIRECTION | enum: HDR>SDR, SDR>PQ, SDR>HLG | yes | yes (on air) | `GetConditioningDr2Direction`, `SetConditioningDr2Direction` |
+| `conditioning/dr2/table` | DYNAMIC RANGE <n> · TABLE | enum: BT.2390, BT.2408 | yes | yes (on air) | `GetConditioningDr2Table`, `SetConditioningDr2Table` |
+| `conditioning/dr2/gain` | DYNAMIC RANGE <n> · GAIN | number -12 … 12 dB, step 0.5 | yes | yes (on air) | `GetConditioningDr2Gain`, `SetConditioningDr2Gain` |
+| `conditioning/dr2/knee` | DYNAMIC RANGE <n> · KNEE | number 0.5 … 2, step 0.05 | yes | yes (on air) | `GetConditioningDr2Knee`, `SetConditioningDr2Knee` |
+| `conditioning/dr2/peak` | DYNAMIC RANGE <n> · SOURCE PEAK | number 400 … 4000 cd/m², step 100 | yes | yes (on air) | `GetConditioningDr2Peak`, `SetConditioningDr2Peak` |
+| `conditioning/dr2/recall_1` | DYNAMIC RANGE <n> · RECALL <n> | action | – | yes (on air) | `FireConditioningDr2Recall1` |
+| `conditioning/dr2/recall_2` | DYNAMIC RANGE <n> · RECALL <n> | action | – | yes (on air) | `FireConditioningDr2Recall2` |
+| `conditioning/dr2/recall_3` | DYNAMIC RANGE <n> · RECALL <n> | action | – | yes (on air) | `FireConditioningDr2Recall3` |
+| `conditioning/dr2/recall_4` | DYNAMIC RANGE <n> · RECALL <n> | action | – | yes (on air) | `FireConditioningDr2Recall4` |
+| `conditioning/dr2/recall_5` | DYNAMIC RANGE <n> · RECALL <n> | action | – | yes (on air) | `FireConditioningDr2Recall5` |
+| `conditioning/dr2/recall_6` | DYNAMIC RANGE <n> · RECALL <n> | action | – | yes (on air) | `FireConditioningDr2Recall6` |
 <!-- /made:protocols -->

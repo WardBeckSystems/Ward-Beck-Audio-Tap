@@ -118,6 +118,8 @@ pub struct RecordState {
     /// OBS records (`REC` lamp).
     pub recording: bool,
     pub paused: bool,
+    /// "" or why the last PAUSE did not pause (OBS answered it and records on).
+    pub fault: String,
     /// The record time, "HH:MM:SS" ("" when not recording).
     pub timecode: String,
     pub scenes: Vec<Scene>,

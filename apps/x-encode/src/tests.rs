@@ -200,6 +200,29 @@ fn record_drives_obs() {
     assert!(reply.link.error.contains("refused") || reply.link.error.contains("OBS"), "{}", reply.link.error);
 }
 
+/// PAUSE is read back: an OBS that answers it and records on is an error and a `fault`; one that pauses is neither.
+#[test]
+fn pause_that_does_not_pause_is_reported() {
+    let _guard = one();
+    for pauses in [false, true] {
+        let (url, _) = obs::mock::serve_pausing("pw-123", pauses);
+        state::reset("http://127.0.0.1:9", "http://127.0.0.1:9", "http://127.0.0.1:9", &url);
+        state::lock().obs_password = "pw-123".into();
+        record::post(&json!({"key": "rec"})).unwrap();
+        let pressed = record::post(&json!({"key": "pause"}));
+        let reply = record::status();
+        if pauses {
+            assert!(pressed.unwrap().paused);
+            assert_eq!(reply.fault, "");
+        } else {
+            assert!(pressed.unwrap_err().contains("DID NOT PAUSE"));
+            assert!(reply.recording && !reply.paused && reply.fault.contains("DID NOT PAUSE"), "{}", reply.fault);
+            // STOP clears it
+            assert_eq!(record::post(&json!({"key": "stop"})).unwrap().fault, "");
+        }
+    }
+}
+
 /// Every far end down: each module still answers, offline, with its error.
 #[test]
 fn offline_far_ends_answer_offline() {

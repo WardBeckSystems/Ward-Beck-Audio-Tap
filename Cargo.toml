@@ -3,16 +3,17 @@
 # and three build types.
 #
 #   host/        the binary (ward-beck-audio-tap): HTTP server on :8467, plugin registry, main
-#   plugin/      the contract every application plugs into: routes, start-up, and the
+#   core/plugin/ the contract every application plugs into: routes, start-up, and the
 #                services one application offers the others (no application uses another directly)
 #   apps/<name>/ one crate per application (mxl, patchbay, receivers, aoip, aes67, ntp, ...)
-#   utils/<name>/ one crate per utility (log, sys, common, values, net, rackio, golden)
+#   utils/<name>/ one crate per utility of the Tap alone
+#   core/        submodule Ward-Beck-Module-Core: the contract and the utilities that the module repositories share
 #   linux/ dos/ macos/   the three build types (installers, services, Docker)
 #
 # `cargo build --release` here builds the host into target/release/ward-beck-audio-tap.
 [workspace]
 members = [
-    "host", "plugin", "apps/*", "utils/*",
+    "host", "apps/*", "utils/*",
     # the XTM modules' own plugins: each repo its face (web/) and its plugin (rust/) together, mounted here as
     # modules/<repo>/ (user, 2026-12-07: "the rust is a part of the plugin so the gui and the rust go together hand in hand")
     "modules/COMS.WBSps.ca/rust", "modules/Sprockets.WBSps.ca/rust", "modules/Cart-Library.WBSps.ca/rust", "modules/Loop-Player.WBSps.ca/rust",
@@ -62,7 +63,10 @@ exclude = ["OBS", "PTP", "Generators", "Watermark", "mxl-hands-on", "MXL-SDK", "
     # tests them by themselves (.github/scripts/test-outside-workspace.sh, Tap #93)
     "modules/Channel-Shuffler.WBSps.ca/rust", "modules/Long-Delay.WBSps.ca/rust", "modules/Trim.WBSps.ca/rust",
     # the SIP (Session Initiation Protocol) telephone line: its own lock file, no Tap crate uses it yet (XTM.WBSps.ca#266)
-    "utils/telephone"]
+    "utils/telephone",
+    # the crates shared with the module repositories (submodule core/, Ward-Beck-Module-Core): a workspace of its own,
+    # tested by .github/scripts/test-outside-workspace.sh
+    "core"]
 resolver = "2"
 
 [workspace.package]
@@ -95,29 +99,29 @@ wbs-watermark = { path = "Watermark", default-features = false }
 apkaudio-ptp = { path = "PTP/SRC", default-features = false }
 apkaudio-maclookup = { git = "https://github.com/LikeDotAudio/APK.plugin.protocol.MAC_LOOKUP", tag = "maclookup-v2.5.0" }
 # utilities
-wbs-log = { path = "utils/log" }
-wbs-samples = { path = "utils/samples" }
-wbs-sys = { path = "utils/sys" }
-wbs-common = { path = "utils/common" }
-wbs-values = { path = "utils/values" }
-wbs-net = { path = "utils/net" }
-wbs-rackio = { path = "utils/rackio" }
-wbs-sdp = { path = "utils/sdp" }
+wbs-log = { path = "core/utils/log" }
+wbs-samples = { path = "core/utils/samples" }
+wbs-sys = { path = "core/utils/sys" }
+wbs-common = { path = "core/utils/common" }
+wbs-values = { path = "core/utils/values" }
+wbs-net = { path = "core/utils/net" }
+wbs-rackio = { path = "core/utils/rackio" }
+wbs-sdp = { path = "core/utils/sdp" }
 # sACN (ANSI E1.31 streaming DMX): the packet, the CID and the sender (the meters' lamps and the LIGHTING bucket)
 wbs-sacn = { path = "utils/sacn" }
 # the NMOS IS-12 device model and ids (IS-12 serves it; SNMP and Ember+ mirror it) and the store of IS-07 tallies (IS-07
 # serves it; SNMP mirrors it): libraries, so that no plugin depends on another (Tap #19)
-wbs-nmos-model = { path = "utils/nmos-model" }
+wbs-nmos-model = { path = "core/utils/nmos-model" }
 # the one IS-05 writer (MXL transport) of the VIDEO ROUTER and the MULTIVIEWER (XTM.WBSps.ca#197)
 wbs-is05-writer = { path = "utils/is05-writer" }
-wbs-tally = { path = "utils/tally" }
-wbs-plugin-build = { path = "utils/plugin-build" }
+wbs-tally = { path = "core/utils/tally" }
+wbs-plugin-build = { path = "core/utils/plugin-build" }
 # the golden-file tests of the engines (dev-dependency only)
-wbs-golden = { path = "utils/golden" }
+wbs-golden = { path = "core/utils/golden" }
 # the contract
-wbs-plugin = { path = "plugin" }
+wbs-plugin = { path = "core/plugin" }
 # applications
-wbs-mxl = { path = "utils/mxl" }
+wbs-mxl = { path = "core/utils/mxl" }
 wbs-mxl-app = { path = "apps/mxl" }
 # METERS AS sACN: every lamp of every bar meter a DMX fixture in its colour (docs/SACN.md)
 wbs-x-meter-sacn = { path = "apps/x-meter-sacn" }
@@ -238,6 +242,42 @@ wbs-bcp008 = { path = "modules/NMOS-BCP-008.WBSps.ca/rust" }
 # `rev` is a fixed commit, so that a Tap commit always builds the same Plugin-Core (Tap #127); to move it, see
 # host/tests/plugin-core-revision.py.
 wbs-insert-dsp = { package = "wbs-inserts", git = "https://github.com/WardBeckSystems/Ward-Beck-Plugin-Core", rev = "b1103d4761d7d1f8ba5533f42a72f4982275a020" }
+
+# The module repositories take the shared crates, the generators and the PTP (Precision Time Protocol) sniffer by git
+# address, so that each one builds from a clone of its own. Here every such address is the folder of this checkout, so
+# that the Tap holds one copy of each (Tap #101).
+[patch."https://github.com/WardBeckSystems/Ward-Beck-Module-Core"]
+wbs-plugin = { path = "core/plugin" }
+wbs-log = { path = "core/utils/log" }
+wbs-plugin-build = { path = "core/utils/plugin-build" }
+wbs-common = { path = "core/utils/common" }
+wbs-mxl = { path = "core/utils/mxl" }
+wbs-rackio = { path = "core/utils/rackio" }
+wbs-sdp = { path = "core/utils/sdp" }
+wbs-net = { path = "core/utils/net" }
+wbs-values = { path = "core/utils/values" }
+wbs-tally = { path = "core/utils/tally" }
+wbs-sys = { path = "core/utils/sys" }
+wbs-nmos-model = { path = "core/utils/nmos-model" }
+wbs-golden = { path = "core/utils/golden" }
+wbs-samples = { path = "core/utils/samples" }
+
+[patch."https://github.com/WardBeckSystems/M452S-Generators.WBSps.ca"]
+wbs-generators = { path = "Generators/rust" }
+
+[patch."https://github.com/LikeDotAudio/APK.plugin.clock.PTP"]
+apkaudio-ptp = { path = "PTP/SRC" }
+
+# the module crates that another module takes by git address
+[patch."https://github.com/WardBeckSystems/M5040-ANC.WBSps.ca"]
+wbs-anc-wire = { path = "modules/ANC.WBSps.ca/rust/wire" }
+wbs-speech = { path = "modules/ANC.WBSps.ca/rust/speech" }
+
+[patch."https://github.com/WardBeckSystems/M458S-Signal-Presence.WBSps.ca"]
+wbs-fault-detectors = { path = "modules/Signal-Presence.WBSps.ca/rust/faults" }
+
+[patch."https://github.com/WardBeckSystems/M419B-B-Chain-EQ.WBSps.ca"]
+wbs-bchain = { path = "modules/B-Chain-EQ.WBSps.ca/rust" }
 
 [profile.release]
 opt-level = 3
