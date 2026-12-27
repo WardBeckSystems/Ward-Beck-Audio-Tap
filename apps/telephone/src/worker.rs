@@ -22,16 +22,25 @@ const PATHS_EVERY: Duration = Duration::from_secs(1);
 
 /// The queues between the flow clock and the packet clock of one line, at the call rate.
 pub struct Queues {
+    pub call_rate: usize,
     pub from_caller: Queue,
     pub to_caller: Queue,
     pub keypad: Keypad,
 }
 
 impl Queues {
-    fn new() -> Queues {
+    fn new(call_rate: usize) -> Queues {
         // 40 milliseconds of cushion, 120 at the most
-        let queue = || Queue::new(CALL_RATE / 25, CALL_RATE * 12 / 100);
-        Queues { from_caller: queue(), to_caller: queue(), keypad: Keypad::default() }
+        let queue = || Queue::new(call_rate / 25, call_rate * 12 / 100);
+        Queues { call_rate, from_caller: queue(), to_caller: queue(), keypad: Keypad::default() }
+    }
+
+    /// Takes the rate of a new call. Keys that wait stay.
+    pub fn set_rate(&mut self, call_rate: usize) {
+        if call_rate != self.call_rate {
+            let keypad = std::mem::take(&mut self.keypad);
+            *self = Queues { keypad, ..Queues::new(call_rate) };
+        }
     }
 
     pub fn clear(&mut self) {
@@ -44,7 +53,7 @@ impl Queues {
 /// The queues of line `index`.
 pub fn queues(index: usize) -> MutexGuard<'static, Queues> {
     static QUEUES: OnceLock<Vec<Mutex<Queues>>> = OnceLock::new();
-    QUEUES.get_or_init(|| (0..LINES).map(|_| Mutex::new(Queues::new())).collect())[index].lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    QUEUES.get_or_init(|| (0..LINES).map(|_| Mutex::new(Queues::new(CALL_RATE))).collect())[index].lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// The id of the receive flow of line `index`.
@@ -94,6 +103,8 @@ impl Source {
 struct Strip {
     output: Option<Arc<MxlFlow>>,
     sources: Vec<Source>,
+    /// the call rate that `up` and `down` are made for
+    call_rate: usize,
     up: Up,
     down: Down,
     /// call samples taken from the queue and not yet written, at the flow rate
@@ -103,7 +114,7 @@ struct Strip {
 
 impl Strip {
     fn new() -> Strip {
-        Strip { output: None, sources: Vec::new(), up: Up::default(), down: Down::default(), ready: Vec::new(), paths_read: None }
+        Strip { output: None, sources: Vec::new(), call_rate: CALL_RATE, up: Up::new(CALL_RATE), down: Down::new(CALL_RATE), ready: Vec::new(), paths_read: None }
     }
 }
 
@@ -175,8 +186,14 @@ impl Worker {
         }
 
         // the caller: queue → 48 kilohertz → caller chain → the receive flow
+        let call_rate = queues(index).call_rate;
+        if strip.call_rate != call_rate {
+            (strip.call_rate, strip.up, strip.down) = (call_rate, Up::new(call_rate), Down::new(call_rate));
+            strip.ready.clear();
+        }
         while strip.ready.len() < frame_count {
-            let mut call = vec![0.0; 80];
+            // 10 milliseconds at a time
+            let mut call = vec![0.0; call_rate / 100];
             queues(index).from_caller.pop(&mut call);
             strip.up.push(&call, &mut strip.ready);
         }

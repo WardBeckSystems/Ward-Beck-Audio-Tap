@@ -4,40 +4,42 @@
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use wbs_telephone::packet::FRAME_SAMPLES;
-use wbs_telephone::{Account, Audio, Command, Event, Line};
+use wbs_telephone::companding::Law;
+use wbs_telephone::{Account, Audio, Codec, Command, Event, Line};
 
 const AMPLITUDE: f64 = 8000.0;
 
-/// What a line heard: the samples of its last call.
-type Heard = Arc<Mutex<Vec<i16>>>;
+/// What a line heard: the sample rate and the samples of its last call.
+type Heard = Arc<Mutex<(u32, Vec<i16>)>>;
 
 struct Tone {
     hertz: f64,
+    sample_rate: f64,
     position: u64,
     heard: Heard,
 }
 
 impl Audio for Tone {
-    fn send(&mut self, frame: &mut [i16; FRAME_SAMPLES]) {
+    fn send(&mut self, frame: &mut [i16]) {
         for sample in frame.iter_mut() {
-            *sample = (AMPLITUDE * (std::f64::consts::TAU * self.hertz * self.position as f64 / 8000.0).sin()) as i16;
+            *sample = (AMPLITUDE * (std::f64::consts::TAU * self.hertz * self.position as f64 / self.sample_rate).sin()) as i16;
             self.position += 1;
         }
     }
 
-    fn receive(&mut self, frame: &[i16; FRAME_SAMPLES]) {
-        self.heard.lock().unwrap().extend_from_slice(frame);
+    fn receive(&mut self, frame: &[i16]) {
+        self.heard.lock().unwrap().1.extend_from_slice(frame);
     }
 }
 
 /// The level of one frequency over the last second heard.
 fn level(heard: &Heard, hertz: f64) -> f64 {
     let heard = heard.lock().unwrap();
-    let last = &heard[heard.len().saturating_sub(8000)..];
+    let (rate, samples) = (heard.0 as usize, &heard.1);
+    let last = &samples[samples.len().saturating_sub(rate)..];
     let (mut cosine, mut sine) = (0.0, 0.0);
     for (position, sample) in last.iter().enumerate() {
-        let angle = std::f64::consts::TAU * hertz * position as f64 / 8000.0;
+        let angle = std::f64::consts::TAU * hertz * position as f64 / rate as f64;
         cosine += f64::from(*sample) * angle.cos();
         sine += f64::from(*sample) * angle.sin();
     }
@@ -58,9 +60,9 @@ fn account(user: &str) -> Account {
 async fn line(account: Account, hertz: f64) -> (Line, Heard) {
     let heard = Heard::default();
     let kept = heard.clone();
-    let audio = Box::new(move || -> Box<dyn Audio> {
-        kept.lock().unwrap().clear();
-        Box::new(Tone { hertz, position: 0, heard: kept.clone() })
+    let audio = Box::new(move |rate| -> Box<dyn Audio> {
+        *kept.lock().unwrap() = (rate, Vec::new());
+        Box::new(Tone { hertz, sample_rate: f64::from(rate), position: 0, heard: kept.clone() })
     });
     (Line::start(account, audio).await.unwrap(), heard)
 }
@@ -130,6 +132,43 @@ async fn calls_go_both_ways_and_either_side_hangs_up() {
         wait_for(hanging, ended).await;
         wait_for(other, ended).await;
     }
+}
+
+/// Waits for the call and gives the codec it connected with.
+async fn codec_of(line: &mut Line) -> Codec {
+    match wait_for(line, connected).await {
+        Event::Connected { codec } => codec,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Lines 101 and 102 of the test exchange have G.722; line 103 has G.711 only, so the exchange turns one into the
+/// other between them.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the test exchange"]
+async fn wideband_lines_get_the_wideband_codec_and_a_narrow_one_does_not() {
+    // 5000 and 6000 hertz are above the telephone band: heard only if G.722 is on both legs
+    let (mut first, first_heard) = registered("101", 5000.0).await;
+    let (mut second, second_heard) = registered("102", 6000.0).await;
+    first.commands.send(Command::Dial("102".into())).unwrap();
+    wait_for(&mut second, ringing).await;
+    second.commands.send(Command::Answer).unwrap();
+    assert_eq!((codec_of(&mut second).await, codec_of(&mut first).await), (Codec::G722, Codec::G722));
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let (at_second, at_first) = (level(&second_heard, 5000.0), level(&first_heard, 6000.0));
+    println!("wideband tones heard: {at_second:.0} and {at_first:.0}");
+    assert!(at_second > 0.7 * AMPLITUDE && at_first > 0.7 * AMPLITUDE);
+    first.commands.send(Command::HangUp).unwrap();
+    wait_for(&mut first, ended).await;
+    wait_for(&mut second, ended).await;
+
+    let (mut narrow, _) = registered("103", 440.0).await;
+    first.commands.send(Command::Dial("103".into())).unwrap();
+    wait_for(&mut narrow, ringing).await;
+    narrow.commands.send(Command::Answer).unwrap();
+    let (narrow_codec, wide_codec) = (codec_of(&mut narrow).await, codec_of(&mut first).await);
+    assert!(matches!(narrow_codec, Codec::G711(Law::ALaw | Law::MuLaw)), "{narrow_codec:?}");
+    println!("to the narrow line: {wide_codec:?} on the caller's leg, {narrow_codec:?} on the other");
 }
 
 #[tokio::test(flavor = "multi_thread")]

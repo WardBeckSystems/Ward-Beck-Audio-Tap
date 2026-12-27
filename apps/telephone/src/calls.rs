@@ -9,8 +9,8 @@ use crate::{lock, Call, Registration, LINES};
 use std::sync::OnceLock;
 use std::time::Duration;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
-use wbs_telephone::packet::FRAME_SAMPLES;
-use wbs_telephone::{Account, Audio, Command, Event, Line};
+use wbs_telephone::companding::Law;
+use wbs_telephone::{Account, Audio, Codec, Command, Event, Line};
 
 /// What a line's task is told.
 pub enum Order {
@@ -35,17 +35,18 @@ struct Bridge {
 }
 
 impl Audio for Bridge {
-    fn send(&mut self, frame: &mut [i16; FRAME_SAMPLES]) {
-        let mut samples = [0.0; FRAME_SAMPLES];
+    fn send(&mut self, frame: &mut [i16]) {
+        let mut samples = vec![0.0; frame.len()];
         let mut queues = crate::worker::queues(self.index);
         queues.to_caller.pop(&mut samples);
-        queues.keypad.sound(&mut samples);
+        let call_rate = queues.call_rate;
+        queues.keypad.sound(&mut samples, call_rate);
         for (out, sample) in frame.iter_mut().zip(samples) {
             *out = (sample.clamp(-1.0, 1.0) * 32767.0) as i16;
         }
     }
 
-    fn receive(&mut self, frame: &[i16; FRAME_SAMPLES]) {
+    fn receive(&mut self, frame: &[i16]) {
         crate::worker::queues(self.index).from_caller.push(frame.iter().map(|&sample| f32::from(sample) / 32768.0));
     }
 }
@@ -72,8 +73,13 @@ pub fn note(state: &mut crate::State, index: usize, event: Event) {
             line.call = Call::Ringing;
             line.caller = caller_name(&caller);
         }
-        Event::Connected { .. } => {
+        Event::Connected { codec } => {
             line.call = Call::Connected;
+            line.codec = Some(match codec {
+                Codec::G722 => "G.722",
+                Codec::G711(Law::ALaw) => "G.711 A-law",
+                Codec::G711(Law::MuLaw) => "G.711 mu-law",
+            });
             // answered, but held off air until the operator puts the caller on
             line.on_air = false;
             line.held = false;
@@ -82,6 +88,7 @@ pub fn note(state: &mut crate::State, index: usize, event: Event) {
             // "the line is in use" refuses a dial and leaves the call that is there
             if reason != "the line is in use" {
                 line.call = Call::Idle;
+                line.codec = None;
                 line.caller.clear();
                 line.on_air = false;
                 line.held = false;
@@ -111,7 +118,11 @@ async fn connect(index: usize) -> Result<Option<Line>, String> {
         answer_by_itself: settings.answer_by_itself,
         longest_call: Duration::from_secs(settings.longest_call_seconds),
     };
-    Line::start(account, Box::new(move || Box::new(Bridge { index }))).await.map(Some).map_err(|error| error.to_string())
+    let audio = move |rate: u32| -> Box<dyn Audio> {
+        crate::worker::queues(index).set_rate(rate as usize);
+        Box::new(Bridge { index })
+    };
+    Line::start(account, Box::new(audio)).await.map(Some).map_err(|error| error.to_string())
 }
 
 /// The task of one line.
@@ -127,6 +138,7 @@ async fn run_line(index: usize, mut orders: UnboundedReceiver<Order>) {
                 let status = &mut state.lines[index];
                 status.registration = if status.settings.exchange.is_empty() { Registration::Off } else { Registration::Registering };
                 status.call = Call::Idle;
+                status.codec = None;
                 status.caller.clear();
                 status.error.clear();
             }

@@ -30,6 +30,12 @@ candidate, brings its own media engine in C, which the console flows would have 
   the longest call time (4 hours in the trial); nothing is answered unless asked. Not there: a list of numbers that
   may or may not be dialled (toll fraud: set that on the exchange too).
 
+## Codecs
+
+G.722 (wideband, 16 kilohertz), else G.711 A-law or mu-law. A dial offers all three, G.722 first; a caller's offer
+that holds G.722 is answered with it wherever it stands in the list. G.722 comes from
+[audio-codec](https://github.com/restsend/audio-codec) (MIT). Opus is not there.
+
 ## Test
 
 `bash utils/telephone/test-exchange/run.sh` builds a throw-away Asterisk in docker (run apart, not linked), runs the
