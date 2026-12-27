@@ -1,5 +1,5 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The NMOS (Networked Media Open Specifications) IS-04 node discovery: mDNS (avahi-browse), the known nodes, and the Node API (Application Programming Interface) of each node.
+//! The NMOS (Networked Media Open Specifications) IS-04 node discovery: mDNS (avahi-browse), and the Node API (Application Programming Interface) of each node.
 //!
 //! Why a separate file: the IS-04 discovery is one job, apart from the AoIP registries and the loop. lib.rs calls
 //! `discover_nmos_nodes` in each round.
