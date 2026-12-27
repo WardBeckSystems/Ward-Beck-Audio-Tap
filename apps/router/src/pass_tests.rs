@@ -6,7 +6,8 @@
 //! output is checked. stall_tests.rs runs the real thread in real time.
 //!
 //! The destinations are insert returns that no other test routes: the worker thread of stall_tests.rs, in the same
-//! program, writes a return only when the route table of the Tap routes it.
+//! program, writes a return only when the route table of the Tap routes it. One test takes a main output, and checks
+//! only the flow object of its own worker and what that flow holds.
 
 use crate::worker::Worker;
 use crate::{Output, Router, DESTINATIONS, INSERT_CHANNELS, OUTPUTS, SAMPLE_RATE};
@@ -257,12 +258,15 @@ fn a_new_input_keeps_the_return_flow() {
         rig.run(1, &[(&new, 0.5)]);
         assert!(rig.worker.output(rig.destination).is_some_and(|current| Arc::ptr_eq(&current, &output)), "the flow is kept");
     }
+    rig.skip();
+    rig.run(100, &[(&new, 0.5)]);
+    rig.check(&[&[0.5], &[0.5]]);
 }
 
 /// A change of the input of a main output does not make its flow narrow while the discovery opens the new input.
 #[test]
 fn a_new_input_keeps_the_width_of_the_output() {
-    let (_old, _new) = (source("wbs-test-pass-width-old", 2), source("wbs-test-pass-width-new", 2));
+    let (_old, new) = (source("wbs-test-pass-width-old", 2), source("wbs-test-pass-width-new", 2));
     let mut rig = Rig::new(107, &[]);
     rig.destination = 5; // a main output
     rig.route(&["wbs-test-pass-width-old"]);
@@ -274,4 +278,42 @@ fn a_new_input_keeps_the_width_of_the_output() {
         rig.run(1, &[]);
         assert!(Arc::ptr_eq(&rig.output(), &output), "the flow is kept");
     }
+    rig.run(100, &[(&new, 0.5)]);
+    assert_eq!(rig.samples(0, rig.time - STEP), vec![0.5; STEP as usize], "the new input is heard");
+}
+
+/// A route of an input that is held already, together with a new and wider one, makes the return one time, at the
+/// final width: none while the discovery has not answered for the new input. Why: a reader of a return that is made
+/// narrow and then made again would hold a dead flow.
+#[test]
+fn a_new_return_is_made_one_time() {
+    let (_held, _wide) = (source("wbs-test-pass-once-held", 1), source("wbs-test-pass-once-wide", 2));
+    let mut rig = Rig::new(108, &["wbs-test-pass-once-held"]);
+    rig.run(20, &[]);
+    rig.destination = OUTPUTS + 109;
+    rig.route(&["wbs-test-pass-once-held", "wbs-test-pass-once-wide"]);
+    for _ in 0..20 {
+        rig.run(1, &[]);
+        assert!(rig.worker.output(rig.destination).is_none_or(|current| current.channel_count == 2), "no narrow flow first");
+    }
+    assert_eq!(rig.output().channel_count, 2);
+}
+
+/// A destination with a flow keeps its width until the discovery has answered for each input, also when an input that
+/// is held already is wider. Thus the flow is made again one time, not two.
+#[test]
+fn a_wider_route_makes_the_flow_again_one_time() {
+    let _sources = (source("wbs-test-pass-grow-narrow", 1), source("wbs-test-pass-grow-held", 2), source("wbs-test-pass-grow-new", 4));
+    let mut rig = Rig::new(110, &["wbs-test-pass-grow-held"]);
+    rig.run(20, &[]);
+    rig.destination = OUTPUTS + 111;
+    rig.route(&["wbs-test-pass-grow-narrow"]);
+    rig.run(20, &[]);
+    assert_eq!(rig.output().channel_count, 1);
+    rig.route(&["wbs-test-pass-grow-narrow", "wbs-test-pass-grow-held", "wbs-test-pass-grow-new"]);
+    for _ in 0..20 {
+        rig.run(1, &[]);
+        assert_ne!(rig.output().channel_count, 2, "no flow at a width in between");
+    }
+    assert_eq!(rig.output().channel_count, 4);
 }

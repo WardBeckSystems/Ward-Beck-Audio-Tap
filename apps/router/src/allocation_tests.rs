@@ -4,8 +4,9 @@
 //!
 //! Why a separate file: it sets the allocator of the test program, which counts the allocations of the thread that
 //! asks for it. The two look-ups of the paths `/wbs-router-warm` and `/wbs-router-done` mark the counted passes in a
-//! system-call trace (`strace -f -e trace=openat,statx`), which shows that the thread of the passes opens no file
-//! between them. The discovery looks on its own thread, as in the Tap.
+//! system-call trace (`strace -f -e trace=openat,statx`), which shows the files that the thread of the passes opens
+//! between them: the reader mark (`read.stamp`, once each second) is still one. The discovery looks on its own
+//! thread, as in the Tap. Only allocations and reallocations are counted, not the memory that a pass frees.
 
 use crate::worker::Worker;
 use crate::{Output, Router, DESTINATIONS, OUTPUTS, SAMPLE_RATE};

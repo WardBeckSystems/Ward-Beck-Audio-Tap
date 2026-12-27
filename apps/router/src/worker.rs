@@ -299,11 +299,11 @@ impl Worker {
             let end = open_inputs().filter(|open| open.moved.is_some()).map(|open| open.head).min().unwrap_or(now_absolute);
             // A stalled input keeps its width. Why: a new width makes the output flow again.
             let kept = flowing.flow.as_ref().filter(|_| waiting).map(|flow| flow.channel_count);
-            let width = open_inputs().map(|open| open.reader.channels()).chain(kept).max().unwrap_or(1).clamp(1, MAX_CHANNELS);
+            let width = kept.unwrap_or_else(|| open_inputs().map(|open| open.reader.channels()).max().unwrap_or(1).clamp(1, MAX_CHANNELS));
             // An insert return with no open input has no flow, so the insert passes dry. No flow is made while the
-            // discovery has not answered for any input: its width is not known.
-            let without_flow = if waiting { flowing.flow.is_none() } else { is_return(index + 1) };
-            if without_flow && open_inputs().next().is_none() {
+            // discovery has not answered for each input: the width is not known yet.
+            let without_flow = if waiting { flowing.flow.is_none() } else { is_return(index + 1) && open_inputs().next().is_none() };
+            if without_flow {
                 if let Some(flow) = flowing.flow.take() {
                     wbs_mxl::unregister_flow(&flow.flow_id);
                     flow.close();
@@ -376,7 +376,10 @@ pub(crate) fn worker() {
     let mut state = Worker::new(router(), dropouts);
     // Started before this thread is made real-time: a new thread takes the scheduling of the one that makes it.
     let discovery = state.discovery();
-    std::thread::Builder::new().name("router-discovery".into()).spawn(move || discovery.run()).ok();
+    // Linux keeps 15 characters of a thread name.
+    if let Err(error) = std::thread::Builder::new().name("router-search".into()).spawn(move || discovery.run()) {
+        wbs_log::error("router", &format!("no discovery thread, so no input is opened: {error}"));
+    }
     // Real-time first: a 1 millisecond loop must not wait behind the load (Ward-Beck-Audio-Tap#34).
     let _ = wbs_rackio::rt::promote(wbs_rackio::rt::PRIO);
     // The pace: each 1 millisecond while sound goes through, each 20 milliseconds once every output was silent for 4 s (Tap #38). Why:
