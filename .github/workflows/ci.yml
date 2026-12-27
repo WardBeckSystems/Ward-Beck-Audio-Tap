@@ -135,6 +135,19 @@ jobs:
       - name: Manual port tables
         if: ${{ !cancelled() }}
         run: python3 -I host/tests/manual-ports.py
+      - name: Default ports in the code equal the port table (Tap #114)
+        if: ${{ !cancelled() }}
+        run: python3 -I host/tests/port-defaults.py
+      - name: Process list equals host/racks.toml (Tap #114)
+        if: ${{ !cancelled() }}
+        run: python3 -I host/tests/inventory.py
+      - name: Footer groups of the XTM at XTM_REF against the module table (Tap #114)
+        if: ${{ !cancelled() }}
+        run: |
+          git init -q ../footer-xtm
+          git -C ../footer-xtm fetch -q --depth 1 https://github.com/WardBeckSystems/XTM.WBSps.ca "$(tr -d '[:space:]' < XTM_REF)"
+          git -C ../footer-xtm checkout -q FETCH_HEAD -- src/app
+          python3 -I host/tests/footer-buckets.py --xtm ../footer-xtm
       - name: Shell scripts (shellcheck)
         if: ${{ !cancelled() }}
         run: shellcheck -x linux/*.sh macos/*.sh host/tests/install-profile.sh host/tests/install-list.sh host/tests/uninstall.sh host/tests/env-vars-documented.sh

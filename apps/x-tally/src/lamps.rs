@@ -470,7 +470,7 @@ fn send_sacn(lamps: &mut Lamps, output: &mut Output, now: Instant) {
             }
         }
     }
-    let blink = (now.elapsed().as_millis() + std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis()) / 250 % 2 == 0;
+    let blink = ((now.elapsed().as_millis() + std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis()) / 250).is_multiple_of(2);
     let mut universes: BTreeMap<u16, Vec<u8>> = BTreeMap::new();
     for (number, device) in &lamps.devices {
         // a lamp with its own universe is at channels 1 … 8 of it

@@ -585,7 +585,6 @@ their files in the comment of their `lib.rs`). Each application in `apps/` and e
 
 ## Reference documents
 
-- [docs/TALLY-LAMPS.md](docs/TALLY-LAMPS.md): Tally lamps: the sACN channel map and the MQTT topics
 - [SBOM.md](SBOM.md): Software Bill of Materials (SBOM) — Ward-Beck-Audio-Tap
 - [docs/ELASTIC-DSP.md](docs/ELASTIC-DSP.md): Elastic DSP: the console and the intercom grow with the show, never a dropout
 - [docs/GPU.md](docs/GPU.md): GPU compute for the Tap's DSP (experimental)
