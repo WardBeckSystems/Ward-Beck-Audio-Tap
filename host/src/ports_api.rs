@@ -7,6 +7,7 @@
 //! list (GET /__rack/sockets) and joins the lists. TCP (Transmission Control Protocol) sockets that listen and UDP
 //! (User Datagram Protocol) sockets with no peer are read from /proc/self: Linux only.
 
+use crate::racks::table::Rack;
 use serde_json::{json, Value};
 use std::net::IpAddr;
 use wbs_common::profile::{self, PortRow};
@@ -81,15 +82,36 @@ fn all_sockets() -> Vec<(u64, &'static str, IpAddr, u16)> {
         .collect()
 }
 
-/// Gives the sockets that this process holds, named `process`: the inode numbers of its open files that are sockets.
+/// Gives the inode numbers of the open files that are sockets, of the process with this folder in /proc.
 #[cfg(target_os = "linux")]
-pub fn own(process: &str) -> Vec<Socket> {
-    let inodes: std::collections::HashSet<u64> = std::fs::read_dir("/proc/self/fd")
+fn socket_inodes(folder: &std::path::Path) -> impl Iterator<Item = u64> {
+    std::fs::read_dir(folder.join("fd"))
         .into_iter()
         .flatten()
         .flatten()
         .filter_map(|entry| std::fs::read_link(entry.path()).ok()?.to_str()?.strip_prefix("socket:[")?.strip_suffix(']')?.parse().ok())
-        .collect();
+}
+
+/// Gives the /proc folders of the GStreamer programs that this process started. Why: the receiver of an ipMXL-67-30-gst
+/// stream runs as a child (apps/ipmxl), which holds the RTP (Real-time Transport Protocol) socket. Other children
+/// (a browser, a Companion module) are not the Tap's own streams and are not listed.
+#[cfg(target_os = "linux")]
+fn streamer_folders() -> Vec<std::path::PathBuf> {
+    std::fs::read_dir("/proc/self/task")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|task| std::fs::read_to_string(task.path().join("children")).ok())
+        .flat_map(|children| children.split_whitespace().map(|child| std::path::Path::new("/proc").join(child)).collect::<Vec<_>>())
+        .filter(|folder| std::fs::read_to_string(folder.join("comm")).is_ok_and(|name| name.trim_end() == "gst-launch-1.0"))
+        .collect()
+}
+
+/// Gives the sockets that this process and its GStreamer children hold, named `process`.
+#[cfg(target_os = "linux")]
+pub fn own(process: &str) -> Vec<Socket> {
+    let mut inodes: std::collections::HashSet<u64> = socket_inodes(std::path::Path::new("/proc/self")).collect();
+    inodes.extend(streamer_folders().iter().flat_map(|folder| socket_inodes(folder)));
     all_sockets()
         .into_iter()
         .filter(|(inode, ..)| inodes.contains(inode))
@@ -166,18 +188,38 @@ fn container_sockets() -> Option<Vec<Socket>> {
     None
 }
 
+/// Gives the names of the processes that run. Why: a process that does not run holds no socket. One that starts or
+/// restarts has no private port yet: it cannot answer, so it is named in `unanswered`.
+fn running(racks: &[Rack]) -> Vec<&'static str> {
+    racks.iter().filter(|rack| rack.process_id.is_some() || rack.port.is_some()).map(|rack| rack.name).collect()
+}
+
+/// Gives the socket list of the process `name`, or None when it does not answer in time.
+fn list_of(name: &'static str) -> Option<Vec<Value>> {
+    let reply = crate::racks::forward::send_to_quick(name, "GET", "/__rack/sockets", &[], &[], std::time::Duration::from_secs(1)).ok()?;
+    (reply.status == 200).then(|| serde_json::from_slice(&reply.body).ok()).flatten()
+}
+
+/// Asks all the processes at the same time and gives each reply with its name. Why: one question after another held
+/// the caller for the sum of the time limits of the slow processes, and a split Tap has many processes.
+fn ask_each<Reply: Send>(names: &[&'static str], ask: impl Fn(&'static str) -> Option<Reply> + Sync) -> Vec<(&'static str, Option<Reply>)> {
+    let ask = &ask;
+    std::thread::scope(|scope| {
+        let asked: Vec<_> = names.iter().map(|&name| (name, scope.spawn(move || ask(name)))).collect();
+        asked.into_iter().map(|(name, question)| (name, question.join().ok().flatten())).collect()
+    })
+}
+
 /// Answers GET /api/ports. Why: see the file comment.
 pub fn get() -> Value {
     let supervisor = crate::racks::is_supervisor();
     let mut sockets = own(if supervisor { "supervisor" } else { crate::racks::rack().unwrap_or("one") });
     let mut unanswered = Vec::new();
     if supervisor {
-        // A process that does not run holds no socket; one that runs and does not answer is named.
-        for rack in crate::racks::table::all().iter().filter(|rack| rack.port.is_some()) {
-            let reply = crate::racks::forward::send_to_quick(rack.name, "GET", "/__rack/sockets", &[], &[], std::time::Duration::from_secs(1));
-            match reply.ok().filter(|reply| reply.status == 200).and_then(|reply| serde_json::from_slice::<Vec<Value>>(&reply.body).ok()) {
+        for (name, list) in ask_each(&running(&crate::racks::table::all()), list_of) {
+            match list {
                 Some(list) => sockets.extend(list.iter().filter_map(Socket::from_json)),
-                None => unanswered.push(rack.name),
+                None => unanswered.push(name),
             }
         }
     }
@@ -262,5 +304,46 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         let found = own("test");
         assert!(found.contains(&socket("tcp", "127.0.0.1", port)), "{found:?}");
+    }
+
+    /// The child is a shell that takes the name of GStreamer and holds the only handle of a listener.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_socket_of_a_gstreamer_child_is_listed() {
+        use std::process::{Command, Stdio};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let mut child = Command::new("sh")
+            .args(["-c", "printf gst-launch-1.0 > /proc/$$/comm; read line"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::from(std::os::fd::OwnedFd::from(listener)))
+            .spawn()
+            .unwrap();
+        let wanted = socket("tcp", "127.0.0.1", port);
+        let found = (0..500).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            own("test").contains(&wanted)
+        });
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(found, "port {port} of the child");
+    }
+
+    #[test]
+    fn a_process_that_starts_is_named_and_one_that_does_not_run_is_not() {
+        let rack = |name, process_id, port| Rack { name, port, process_id, started: None, restarts: 0, last_exit: None, plugins: Vec::new(), services: Vec::new(), version: String::new(), binary: 0, rolling: false };
+        let racks = [rack("ready", Some(1), Some(2)), rack("starting", Some(3), None), rack("asleep", None, None)];
+        assert_eq!(running(&racks), ["ready", "starting"]);
+    }
+
+    #[test]
+    fn the_processes_are_asked_at_the_same_time() {
+        // Each question waits for the other two: one after another would not end.
+        let all_asked = std::sync::Barrier::new(3);
+        let replies = ask_each(&["first", "second", "third"], |name| {
+            all_asked.wait();
+            (name != "second").then_some(name)
+        });
+        assert_eq!(replies, [("first", Some("first")), ("second", None), ("third", Some("third"))]);
     }
 }
