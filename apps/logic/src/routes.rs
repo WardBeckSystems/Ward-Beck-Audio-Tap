@@ -32,6 +32,11 @@ const NOT_FOR_A_PROGRAM: [&str; 3] = ["/api/profile", "/api/site/update", "/api/
 ///
 /// Why: an ARMED program writes with it (tallies, any /api path, IS-12 set). The error goes into the LOGIC log.
 pub(crate) fn post(path: &str, body: &Value) -> Result<(), String> {
+    // Only a plain route path. Why: a split Tap drops a query and the spaces around a header value on the way to the
+    // other process, so "/api/companions?x" would pass the list below and still reach /api/companions.
+    if path.contains(|character: char| matches!(character, '?' | '#') || character.is_whitespace() || character.is_control()) {
+        return Err(format!("{path:?}: not a route path (no query, spaces or control characters)"));
+    }
     if NOT_FOR_A_PROGRAM.contains(&path) {
         return Err(format!("{path}: a LOGIC program may not call this route"));
     }
@@ -50,8 +55,12 @@ mod tests {
 
     #[test]
     fn a_program_does_not_change_the_install() {
-        for path in NOT_FOR_A_PROGRAM {
+        // Named here, not read from the list: a route that leaves the list must fail this test.
+        for path in ["/api/profile", "/api/site/update", "/api/companions"] {
             assert!(post(path, &Value::Null).is_err_and(|why| why.contains("may not")), "{path}");
+            for disguised in [format!("{path}?x"), format!("{path}#x"), format!("{path} "), format!(" {path}"), format!("{path}\r\nx: y")] {
+                assert!(post(&disguised, &Value::Null).is_err_and(|why| why.contains("not a route path")), "{disguised:?}");
+            }
         }
     }
 }

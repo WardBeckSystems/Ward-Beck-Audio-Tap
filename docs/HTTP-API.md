@@ -31,7 +31,9 @@ shows if it takes `GET`, `POST`, or both. A build or an install choice can leave
   `rollback`, `channel`). A person confirms or refuses it on `http://127.0.0.1:8467/tap/confirm` within 5 minutes.
   The asking page reads `GET /api/confirm/<identifier>`: `{"state": "waiting" | "running" | "refused" | "done",
   "status", "body"}`. A script (no `Origin`) and a page served by this computer are not held. A LOGIC program may not
-  call `/api/profile`, `/api/site/update` or `/api/companions`.
+  call `/api/profile`, `/api/site/update` or `/api/companions`, and its `POST` path has no query or spaces. A held
+  body is at most 8192 bytes (413 above it), and the page shows all of it. The limit of this control: a page of this
+  computer is trusted, also a copy of the site that the Tap serves and a panel port that serves files from the web.
 - A request from another address whose `Host` is a loopback name (`127.0.0.1`, `localhost`, `[::1]`) gets 403, with
   or without the token. A name that `WBS_ALLOW_HOSTS` lists is not refused.
 - Send the header `X-WBS-Client` to give your name to the change log.

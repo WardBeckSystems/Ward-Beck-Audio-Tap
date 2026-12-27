@@ -13,6 +13,8 @@
 //!   Origin is the address it asks, and it gives the token of that one request. A hosted page cannot read the token,
 //!   cannot send that Origin, and cannot put the page in a frame.
 //! - The asking page reads the outcome with GET /api/confirm/<identifier>.
+//! - **Limit:** a page of this computer is trusted. That includes a copy of the site that the Tap serves (the same
+//!   address as /tap/confirm, so it can also confirm) and a panel port that serves files fetched from the web.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -42,8 +44,8 @@ const READ_WAIT: Duration = Duration::from_secs(3);
 const MAXIMUM_WAITING: usize = 8;
 /// The most entries that stay, waiting and finished together.
 const MAXIMUM_ENTRIES: usize = 32;
-/// The most characters of a body that the page shows.
-const SHOWN_CHARACTERS: usize = 400;
+/// The longest body that is held. Why: the page shows all of it, so that nothing that runs stays out of sight.
+const MAXIMUM_BODY: usize = 8192;
 
 /// Tells what a POST of `path` with `body` would do, when a person must confirm it. None: it runs at once.
 ///
@@ -143,6 +145,12 @@ pub struct Desk {
 /// The one desk of this Tap (the supervisor of a split Tap holds it).
 pub static DESK: Mutex<Desk> = Mutex::new(Desk { entries: Vec::new() });
 
+/// Gives the body as the page shows it: all of it, and JSON (JavaScript Object Notation) written again, so that what a
+/// person reads is what the route reads (of a key that comes twice, the last value; no padding of spaces).
+fn shown_body(body: &[u8]) -> String {
+    serde_json::from_slice::<Value>(body).map_or_else(|_| String::from_utf8_lossy(body).into_owned(), |value| value.to_string())
+}
+
 /// Gives a copy of a request, to run it later.
 fn copy_of(request: &Request) -> Request {
     Request {
@@ -173,6 +181,9 @@ impl Desk {
     /// Err: the status and the reason.
     pub fn hold(&mut self, request: &Request, path: &str, query: &str, origin: &str, what: &'static str, now: Instant) -> Result<String, (u16, &'static str)> {
         self.prune(now);
+        if request.body.len() > MAXIMUM_BODY {
+            return Err((413, "the request is too long to show on the Tap, so it cannot be confirmed"));
+        }
         if let Some(held) = self.entries.iter().find(|held| held.state == State::Waiting && held.origin == origin && held.path == path && held.query == query && held.request.body == request.body) {
             return Ok(held.identifier.clone());
         }
@@ -205,7 +216,7 @@ impl Desk {
                     "origin": held.origin,
                     "what": held.what,
                     "path": held.path,
-                    "body": String::from_utf8_lossy(&held.request.body).chars().take(SHOWN_CHARACTERS).collect::<String>(),
+                    "body": shown_body(&held.request.body),
                     "expires_seconds": LIFE.saturating_sub(now.saturating_duration_since(held.since)).as_secs(),
                 })
             })
@@ -371,6 +382,18 @@ mod tests {
         assert!(desk.outcome(&identifier, None, ended + LIFE).is_none());
     }
 
+    /// The page shows all that will run: no part is cut off, padding is gone and the last of two equal keys is shown.
+    #[test]
+    fn the_whole_body_is_shown() {
+        let (mut desk, now) = (Desk::default(), Instant::now());
+        let body = format!(r#"{}{{"do":"status","note":"{}","module":"first","do":"remove","module":"second"}}"#, " ".repeat(500), "a".repeat(500));
+        desk.hold(&post(&[], &body), "/api/companions", "", "https://xtm.wbsps.ca", "Change", now).unwrap();
+        let shown = desk.waiting(now)["waiting"][0]["body"].as_str().unwrap().to_string();
+        assert!(shown.starts_with(r#"{"do":"remove""#) && shown.ends_with(r#""module":"second"}"#) && !shown.contains("first"), "{shown}");
+        let too_long = post(&[], &"a".repeat(MAXIMUM_BODY + 1));
+        assert_eq!(desk.hold(&too_long, "/api/modules", "", "https://xtm.wbsps.ca", "Change", now).err().map(|refusal| refusal.0), Some(413));
+    }
+
     #[test]
     fn requests_expire_and_the_desk_has_a_limit() {
         let (mut desk, now) = (Desk::default(), Instant::now());
@@ -381,5 +404,34 @@ mod tests {
         let first = desk.waiting(now)["waiting"][0].clone();
         assert_eq!(desk.decide(first["identifier"].as_str().unwrap(), first["token"].as_str().unwrap(), true, now + LIFE).err().map(|refusal| refusal.0), Some(404));
         assert!(desk.waiting(now + LIFE)["waiting"].as_array().unwrap().is_empty());
+    }
+
+    /// A port other than the Tap port (a panel port) gives no list and takes no decision, though the page on it
+    /// names its own address as its Origin.
+    #[test]
+    fn only_the_tap_port_confirms() {
+        use std::io::Read;
+        use std::net::{TcpListener, TcpStream};
+        for (method, origin_needed) in [("GET", false), ("POST", true)] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = listener.local_addr().unwrap();
+            let mut client = TcpStream::connect(address).unwrap();
+            let mut connection = crate::server::Connection::new(listener.accept().unwrap().0);
+            let request = Request {
+                method: method.into(),
+                url: "/api/confirm".into(),
+                http11: true,
+                headers: vec![("Host".to_string(), address.to_string()), ("Origin".to_string(), format!("http://{address}"))],
+                remote: Some(client.local_addr().unwrap()),
+                body: b"{}".to_vec(),
+                body_error: None,
+            };
+            assert!(from_own_page(&request, origin_needed));
+            crate::http::handle(&mut connection, request, None);
+            drop(connection);
+            let mut answer = String::new();
+            client.read_to_string(&mut answer).unwrap();
+            assert!(answer.starts_with("HTTP/1.1 403 "), "{method}: {answer}");
+        }
     }
 }

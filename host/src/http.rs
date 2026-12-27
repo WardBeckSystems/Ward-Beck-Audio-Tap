@@ -248,7 +248,7 @@ pub(crate) fn refuse_peer(connection: &mut Connection, request: &Request, path: 
 /// Serves one request on the Tap port (or a panel's /api/…): the guard, the demand, then the GET or POST route.
 ///
 /// Why: this is the serve function of the Tap port. panels.rs also calls it for the API.
-pub(crate) fn handle(connection: &mut Connection, request: Request, panel: Option<&'static str>) -> Next {
+pub(crate) fn handle(connection: &mut Connection, request: Request, _panel: Option<&'static str>) -> Next {
     let mut request = request;
     let (path, query) = split_target(&request.url);
     // One process per rack (crate::racks): a rack answers only the supervisor (the shared secret), and takes the
@@ -309,7 +309,7 @@ pub(crate) fn handle(connection: &mut Connection, request: Request, panel: Optio
     }
     // Confirm on the Tap (crate::confirm): the page, the list and the decision. No want: it must not wake the audio.
     if !rack && (path == "/tap/confirm" || path == "/api/confirm" || path.starts_with("/api/confirm/")) && method != "OPTIONS" {
-        return confirm_route(connection, request, &path, panel.is_some());
+        return confirm_route(connection, request, &path);
     }
     // A page needs the Tap (wbs_common::demand). The work that it asks for runs, and runs approximately 20 seconds after.
     // A page or a site file is not a want. The API calls and the streams of the page are wants.
@@ -478,7 +478,6 @@ fn run_post(request: &mut Request, path: &str, query: &str) -> RouteResult {
 
 /// Stops the Tap for good (ABANDON), in its own thread. Why: the caller has just sent its answer.
 fn stop_tap() {
-    shutdown_flag().store(true, std::sync::atomic::Ordering::SeqCst);
     wbs_common::spawn_named("shutdown", shutdown_sequence);
 }
 
@@ -497,8 +496,10 @@ fn hold_for_confirmation(request: &Request, path: &str, query: &str, origin: &st
     Reply::Json(428, body.to_string().into_bytes())
 }
 
-/// Answers /tap/confirm and /api/confirm (crate::confirm). `on_panel`: the request came on a panel port.
-fn confirm_route(connection: &mut Connection, request: Request, path: &str, on_panel: bool) -> Next {
+/// Answers /tap/confirm and /api/confirm (crate::confirm). The list and the decision are for the Tap port only.
+fn confirm_route(connection: &mut Connection, request: Request, path: &str) -> Next {
+    // A panel port serves other pages (crate::panels), whose Origin also equals the Host that they ask.
+    let on_panel = !connection.stream.local_addr().is_ok_and(|address| address.port() == port());
     let mut stop = false;
     let now = Instant::now();
     let desk = || confirm::DESK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -591,6 +592,8 @@ fn shutdown_sequence() {
     std::thread::sleep(Duration::from_millis(150));
     // a confirmed ABANDON of a hosted page: the page reads the outcome first (crate::confirm)
     confirm::wait_for_readers();
+    // Only now: from here the port takes no more connections, and the page that reads the outcome needs one.
+    shutdown_flag().store(true, std::sync::atomic::Ordering::SeqCst);
     if crate::racks::is_supervisor() {
         crate::racks::supervisor::stop_all();
     }
