@@ -10,17 +10,25 @@ Rule: three measures, each with the default limit of its tool:
 - clippy::too_many_arguments (Rust, limit 7; .cargo/config.toml allows it for the plain clippy step);
 - ruff C901 (Python, McCabe complexity, limit 10).
 A function that is over a limit and is not in the baseline fails, and so does one whose score rose above the baseline.
-An `#[allow(...)]` or `# noqa: C901` on a function (a lookup table) takes it out of the gate.
+An `#[allow(...)]` or `# noqa: C901` on a function (a lookup table) takes it out of the gate. The same words for a
+whole file or crate (`# ruff: noqa: C901`, `#![allow(...)]`) take all of it out, with no message.
 
 Only the files that this repository tracks are judged: a submodule (core, the modules) is judged in its own repository.
-A function is known by its file and its name, so a moved or renamed one counts as new.
+Clippy runs over the workspace of the Tap, then over each tracked crate that has a workspace of its own
+(utils/gpu, utils/telephone, the spectrolith worker), with all their features. The list is read from the tracked
+Cargo.toml files. Rust that Linux does not compile (a condition for Windows or macOS) is not measured.
 
-Reads: host/tests/complexity-baseline.json; the output of `cargo clippy` over the workspace and of `ruff check`.
+A function is known by its file and its name, so a moved or renamed one counts as new. Two limits of this: functions
+of one name in one file share an entry, and the baseline keeps a score until it is written again, so a function that
+got simpler may grow back to it.
+
+Reads: host/tests/complexity-baseline.json; the output of `cargo clippy` and of `ruff check`.
 Writes: nothing; with --write-baseline, host/tests/complexity-baseline.json.
 Needs: the Rust toolchain with clippy (the pinned one of ci.yml: another one may score differently) and ruff
-(the environment variable RUFF names the command, for example "pipx run ruff==0.15.11").
+(the environment variable RUFF names the command, for example "pipx run ruff==0.15.11"). utils/gpu needs
+Ward-Beck-Plugin-Core in the folder beside this repository, at PLUGIN_CORE_REVISION of ci.yml.
 Usage: python3 -I host/tests/complexity-gate.py [--write-baseline]
-Exit: 0 nothing new or grown, 1 something is, 2 a tool did not run.
+Exit: 0 nothing new or grown, 1 something is, 2 a tool did not run or could not read a file.
 Status: used by CI (.github/workflows/ci.yml).
 """
 import argparse
@@ -39,7 +47,10 @@ RUST_LINTS = ("clippy::cognitive_complexity", "clippy::too_many_arguments")
 
 def run(command):
     """Runs a tool in the repository and gives what it wrote. Why: a tool that fails must not read as a pass."""
-    result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
+    try:
+        result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
+    except OSError as error:
+        tool_failure(command[0], str(error))
     return result.returncode, result.stdout, result.stderr
 
 
@@ -66,14 +77,23 @@ def function_name(file_lines, line_number):
     return "?"
 
 
-def rust_findings(files):
-    """Gives (lint, file, line, score) for each Rust function over a limit."""
-    command = ["cargo", "clippy", "--workspace", "--all-targets", "--message-format=json", "--"]
-    for lint in RUST_LINTS:
-        command += ["-W", lint]
-    code, output, errors = run(command)
-    if code:
-        tool_failure("cargo clippy", errors)
+def rust_workspaces(files):
+    """Gives the root folder of each Cargo workspace of this repository, the Tap's own first.
+
+    Why: `cargo clippy --workspace` does not reach a crate that has a workspace of its own."""
+    folders = {ROOT}
+    for name in sorted(files):
+        if pathlib.PurePosixPath(name).name != "Cargo.toml":
+            continue
+        code, output, errors = run(["cargo", "locate-project", "--workspace", "--message-format", "plain", "--manifest-path", name])
+        if code:
+            tool_failure(f"cargo locate-project of {name}", errors)
+        folders.add(pathlib.Path(output.strip()).parent)
+    return sorted(folders, key=lambda folder: (folder != ROOT, folder))
+
+
+def clippy_findings(folder, output, files):
+    """Gives (lint, file, line, score) from the messages of the Clippy run over the workspace in `folder`."""
     found = set()
     for text in output.splitlines():
         message = json.loads(text).get("message") if text.startswith("{") else None
@@ -82,9 +102,41 @@ def rust_findings(files):
             continue
         span = next(span for span in message["spans"] if span["is_primary"])
         score = int(re.search(r"\((\d+)/\d+\)", message["message"]).group(1))
-        if span["file_name"] in files:
-            # one finding for each place: the library and its test build both report it
-            found.add((lint, span["file_name"], span["line_start"], score))
+        # Clippy names a file from its workspace's folder, or with the whole path when it is outside it
+        path = (folder / span["file_name"]).resolve()
+        name = path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) else None
+        if name in files:
+            found.add((lint, name, span["line_start"], score))
+    return found
+
+
+def compiler_errors(output):
+    """Gives the compile errors in Clippy's messages (they are on its output, not in its error text)."""
+    errors = []
+    for text in output.splitlines():
+        message = json.loads(text).get("message") if text.startswith("{") else None
+        if message and message.get("level") == "error":
+            errors.append(message.get("rendered") or message["message"])
+    return "".join(errors)
+
+
+def rust_findings(files):
+    """Gives (lint, file, line, score) for each Rust function over a limit."""
+    found = set()
+    for folder in rust_workspaces(files):
+        command = ["cargo", "clippy", "--workspace", "--all-targets", "--message-format=json"]
+        if folder != ROOT:
+            # one build folder for the crates outside the Tap's workspace, so that a dependency is checked once
+            command += ["--all-features", "--manifest-path", str(folder / "Cargo.toml"),
+                        "--target-dir", str(ROOT / "target/complexity-outside")]
+        command.append("--")
+        for lint in RUST_LINTS:
+            command += ["-W", lint]
+        code, output, errors = run(command)
+        if code:
+            tool_failure(f"cargo clippy in {folder}", errors + compiler_errors(output))
+        # a set: the library and its test build, or two workspaces, can report one place
+        found |= clippy_findings(folder, output, files)
     return found
 
 
@@ -93,13 +145,17 @@ def python_findings(files):
     python_files = sorted(name for name in files if name.endswith(".py"))
     command = shlex.split(os.environ.get("RUFF", "ruff")) + ["check", "--isolated", "--no-cache", "--select", "C901", "--output-format", "json"]
     code, output, errors = run(command + python_files)
-    if code not in (0, 1):
+    # ruff: 0 nothing found, 1 something found; with no list on its output it did not run
+    if code not in (0, 1) or not output.startswith("["):
         tool_failure("ruff", errors)
     found = set()
     for item in json.loads(output):
         name = pathlib.Path(item["filename"]).resolve().relative_to(ROOT).as_posix()
-        score = int(re.search(r"\((\d+) > \d+\)", item["message"]).group(1))
-        found.add(("ruff C901", name, item["location"]["row"], score))
+        score = re.search(r"\((\d+) > \d+\)", item["message"])
+        if not score:
+            # a syntax error: ruff reports it whatever is selected, and cannot measure that file
+            tool_failure("ruff", f"{name}:{item['location']['row']}: {item['message']}")
+        found.add(("ruff C901", name, item["location"]["row"], int(score.group(1))))
     return found
 
 

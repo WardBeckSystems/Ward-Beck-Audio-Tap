@@ -185,6 +185,15 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       # New code only (XTM (Ward-Beck XTM console) issue 300): a function over the complexity or argument limits fails unless
       # host/tests/complexity-baseline.json has it with that score. After Clippy: it reuses what Clippy built.
+      - name: The complexity gate fails on what it has to
+        if: ${{ !cancelled() }}
+        run: python3 -I host/tests/test_complexity_gate.py
+      - name: Plugin-Core beside the Tap (the gate checks utils/gpu, which takes it by path)
+        if: ${{ !cancelled() }}
+        run: |
+          git init -q ../Ward-Beck-Plugin-Core
+          git -C ../Ward-Beck-Plugin-Core fetch -q --depth 1 https://github.com/WardBeckSystems/Ward-Beck-Plugin-Core "$PLUGIN_CORE_REVISION"
+          git -C ../Ward-Beck-Plugin-Core checkout -q FETCH_HEAD
       - name: Complexity gate (no new or grown complex function)
         if: ${{ !cancelled() }}
         env:
