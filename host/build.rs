@@ -51,7 +51,7 @@ fn main() {
             }
         }
     }
-    let mut calls = String::new();
+    let mut calls = block_declarations(&root);
     let mut subcommands = String::new();
     let mut plugged: Vec<String> = Vec::new();
     for dependency in dependencies {
@@ -78,6 +78,24 @@ fn main() {
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("subcommands.rs");
     std::fs::write(out, format!("{{\nlet _ = arguments;\n{subcommands}None\n}}\n")).unwrap();
     write_rack_plan(&host, &plugged, &off);
+}
+
+/// One `declare` call for each `modules/<repository>/blocks.json`: the block model of the modules (wbs_plugin::blocks).
+///
+/// Why: each module repository says its blocks in one file; every process of the Tap needs them all, and the source
+/// of the host still names no module.
+fn block_declarations(root: &Path) -> String {
+    let modules = root.join("modules");
+    println!("cargo:rerun-if-changed={}", modules.display());
+    let mut files: Vec<PathBuf> = std::fs::read_dir(&modules).into_iter().flatten().flatten().map(|entry| entry.path().join("blocks.json")).filter(|file| file.is_file()).collect();
+    files.sort();
+    files
+        .iter()
+        .map(|file| {
+            println!("cargo:rerun-if-changed={}", file.display());
+            format!("wbs_plugin::blocks::declare(include_str!({:?}));\n", file.display().to_string())
+        })
+        .collect()
 }
 
 /// Writes `racks_plan.rs` into OUT_DIR from host/racks.toml: `MASTER` (the process of the parameter registry) and
