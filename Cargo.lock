@@ -4690,6 +4690,7 @@ dependencies = [
  "socket2 0.5.10",
  "wbs-common",
  "wbs-log",
+ "wbs-mxl",
  "wbs-net",
  "wbs-plugin",
  "wbs-plugin-build",

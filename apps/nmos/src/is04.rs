@@ -1,5 +1,5 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The NMOS (Networked Media Open Specifications) IS-04 node discovery: mDNS (avahi-browse), the known nodes, and the Node API (Application Programming Interface) of each node.
+//! The NMOS (Networked Media Open Specifications) IS-04 node discovery: mDNS (avahi-browse), and the Node API (Application Programming Interface) of each node.
 //!
 //! Why a separate file: the IS-04 discovery is one job, apart from the AoIP registries and the loop. lib.rs calls
 //! `discover_nmos_nodes` in each round.
@@ -67,7 +67,7 @@ fn follows_ptp(node: &Value) -> bool {
     node["clocks"].as_array().is_some_and(|clocks| clocks.iter().any(|clock| clock["ref_type"] == "ptp"))
 }
 
-/// Finds the NMOS IS-04 nodes that announce by mDNS, and the known nodes. It reads the Node API of each node and
+/// Finds the NMOS IS-04 nodes that announce by mDNS. It reads the Node API of each node and
 /// replaces the NMOS registry. The Tap's own nodes are not in it.
 ///
 /// Why: GET /api/nmos and the NMOS service list the nodes with their sources, flows and senders.
@@ -81,19 +81,11 @@ pub fn discover_nmos_nodes() {
         _ => Vec::new(),
     };
 
-    // 2. Add the known targets on the broadcast subnet.
-    let known_targets = [("WBS-32me", "WBS-32me.local", "44.44.44.158", 80)];
-    for (name, host, ip, port) in known_targets {
-        if !nodes_found.iter().any(|found| found["ip"] == ip) {
-            nodes_found.push(json!({"name": name, "host": host, "ip": ip, "port": port}));
-        }
-    }
-
-    // 3. Leave out the Tap's own nodes, before their lists are read.
+    // 2. Leave out the Tap's own nodes, before their lists are read.
     let own = own_ports();
     nodes_found.retain(|found| !is_own_node(found, &own));
 
-    // 4. Ask the IS-04 Node API of each node.
+    // 3. Ask the IS-04 Node API of each node.
     for node in &nodes_found {
         let ip = node["ip"].as_str().unwrap_or("").to_string();
         let port = node["port"].clone();

@@ -76,3 +76,17 @@ fn the_programme_and_the_packet_identifiers_are_chosen() {
     engine.close(&mut kept);
     assert_eq!(kept.closed, [0x102]);
 }
+
+#[test]
+fn a_break_in_one_stream_is_a_slip_of_that_stream_only() {
+    let settings = Settings { real_time_protocol: false, buffer_milliseconds: 10, ..Settings::default() };
+    let (mut engine, _) = run(settings, &datagrams());
+    let unit = |packet_identifier, time| AccessUnit { packet_identifier, presentation_timestamp: Some(time), decoding_timestamp: None, data: Vec::new() };
+    let count = |engine: &Engine| (engine.streams[&0x102].slips, engine.streams[&0x202].slips);
+    // the last presentation time of each stream is 27 000 + 24 * 1800 ticks
+    assert_eq!(count(&engine), (0, 0));
+    engine.unit(unit(0x102, 70_200 + 90_000), 1_100_000);
+    assert_eq!(count(&engine), (1, 0), "one second ahead: a break of this stream");
+    engine.unit(unit(0x202, 70_200 + 1800), 1_100_000);
+    assert_eq!(count(&engine), (1, 0), "the other stream runs on");
+}

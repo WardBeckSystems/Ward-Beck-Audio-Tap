@@ -238,7 +238,9 @@ pub(crate) fn node_rows(local: &Value, local_name: &str, nodes: &[Value], rememb
 }
 
 /// Gives GET /api/aoip/clock: {nodes: [{name, address, local, state, locked, grandmaster, offset_nanoseconds, alarm,
-/// message}], alarms, limit_nanoseconds}. The nodes are this node and each NMOS node that the Tap found.
+/// message}], alarms, limit_nanoseconds, flows: [{id, label, sample_rate, written, slips, overruns, underruns,
+/// drift_parts_per_million, window_seconds}]}. The nodes are this node and each NMOS node that the Tap found; the
+/// flows are this node's own (flow_clock.rs).
 ///
 /// Why: the XTM (Ward-Beck XTM console) lists each node with its offset and lock state.
 pub fn report() -> Value {
@@ -247,7 +249,7 @@ pub fn report() -> Value {
     let nodes = wbs_plugin::services::nmos().nodes();
     let rows = node_rows(&local, &wbs_sdp::host_name(), &nodes, &mut REMEMBERED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
     let alarms = rows.iter().filter(|row| row["alarm"] == true).count();
-    json!({"nodes": rows, "alarms": alarms, "limit_nanoseconds": LOCK_LIMIT_NANOSECONDS})
+    json!({"nodes": rows, "alarms": alarms, "limit_nanoseconds": LOCK_LIMIT_NANOSECONDS, "flows": crate::flow_clock::sample()})
 }
 
 /// The unit tests of the lock rules and of the node list.
