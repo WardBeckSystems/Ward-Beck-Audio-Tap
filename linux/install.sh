@@ -25,7 +25,12 @@
 #   bash install.sh --yes       no question: accepts the list of changes below (for scripts; with --profile on a new install)
 #   bash install.sh --without NAME[,NAME]   leaves lines of the list out
 #   bash install.sh --with NAME[,NAME]      puts lines in (chrony, snmp, or one that was left out before)
-#                               names: gstreamer caps realtime udev browsers firewall bridge obs snmp site nvidia spectrolith chrony
+#                               names: gstreamer caps realtime udev browsers firewall bridge obs snmp site nvidia spectrolith
+#                               conditioning chrony
+#   The line "conditioning" (the colour corrector and the frame rate converter of the CONDITIONING bucket, in Docker) is
+#   there when Docker Compose is here, the module is picked and the profile is full or lab (or with --with conditioning).
+#   Both containers listen on this computer's network. Adding you to the group docker (the rights of root) is done only
+#   after the question was asked at a terminal, or with --with conditioning.
 #
 # After the profile, the installer prints one list of everything it will change (packages, services, policy files,
 # firewall rules) and asks one time (install-list.sh): Enter = as marked, numbers = change those lines. Nothing is
@@ -57,7 +62,7 @@ YES=no
 # shellcheck source-path=SCRIPTDIR
 # shellcheck source=install-list.sh
 . "$HERE/install-list.sh"
-NAMES="gstreamer caps realtime udev browsers firewall bridge obs snmp site nvidia spectrolith chrony"
+NAMES="gstreamer caps realtime udev browsers firewall bridge obs snmp site nvidia spectrolith conditioning chrony"
 # Why: --snmp, --site and --spectrolith are the same choices as --with; their own code below reads these modes.
 # choose <with|without> <names>
 choose() {
@@ -229,6 +234,41 @@ fi
 if [ "$PROFILE" = lab ] && tap_nvidia_missing; then
   list_add nvidia yes "Docker image of the NVIDIA NMOS controller (asks for your NGC key; Enter there skips it)"
 fi
+# CONDITIONING (XTM.WBSps.ca#200): the installer owns the two containers, and names the program that APPLY runs.
+# Only for the profiles that open ports to the network (full, lab): the containers use the host's network. An update
+# with the same profile keeps what is installed. Test hooks: TAP_TMPFILES=<folder> and TAP_MXL_DOMAINS=<folder> stand
+# in for /etc/tmpfiles.d and /dev/shm/mxl.
+CONDITIONING_FOLDER="$DATA_FOLDER/conditioning"
+MXL_DOMAINS="${TAP_MXL_DOMAINS:-/dev/shm/mxl}"
+TMPFILES_RULE="${TAP_TMPFILES:-/etc/tmpfiles.d}/ward-beck-audio-tap-mxl.conf"
+INSTALL_USER=$(id -un)
+# Why: the module can be left out, before the question (--modules, tap.json) and after it (the module menu).
+# conditioning_picked <JSON (JavaScript Object Notation) array of the chosen modules>
+conditioning_picked() { tap_modules_processes "$1" | grep '^conditioning ' >/dev/null; }
+# The service drop-in that tells the Tap the APPLY program and the folder of the MXL domains.
+conditioning_drop_in() {
+  printf '[Service]\nEnvironment="WBS_CONDITIONING_APPLY=%s"\nEnvironment="MXL_DOMAIN_DIRECTORY=%s"\n' \
+    "$CONDITIONING_FOLDER/apply.sh" "$MXL_DOMAINS"
+}
+conditioning_in_docker_group() {
+  case " $(id -nG "$INSTALL_USER" 2>/dev/null) " in *" docker "*) return 0 ;; *) return 1 ;; esac
+}
+# Why: a new group counts only after the next login, so until then Docker is reached as the administrator.
+conditioning_compose() {
+  local compose=(docker compose --project-directory "$CONDITIONING_FOLDER" -f "$CONDITIONING_FOLDER/compose.yml")
+  if docker info >/dev/null 2>&1; then MXL_DOMAIN_DIRECTORY="$MXL_DOMAINS" "${compose[@]}" "$@"
+  elif sudo -n true 2>/dev/null || [ -t 0 ]; then sudo env MXL_DOMAIN_DIRECTORY="$MXL_DOMAINS" "${compose[@]}" "$@"
+  else return 1; fi
+}
+if [ -f "$HERE/conditioning/compose.yml" ] && command -v docker >/dev/null && docker compose version >/dev/null 2>&1 \
+   && conditioning_picked "${MODULES_JSON:-$MODULES_NOW}"; then
+  if [ "$PROFILE" = full ] || [ "$PROFILE" = lab ] || [[ "$LIST_WITH" == *" conditioning "* ]] \
+     || { [ -d "$CONDITIONING_FOLDER" ] && [ "$PROFILE" = "$PROFILE_NOW" ]; }; then
+    CONDITIONING_TEXT="CONDITIONING: the colour corrector and frame rate converter in Docker (images from ghcr.io, on this computer's network), so that APPLY on the console restarts them"
+    conditioning_in_docker_group || CONDITIONING_TEXT="$CONDITIONING_TEXT; adds you to the group docker, which gives the rights of root (sudo usermod -aG docker $INSTALL_USER)"
+    list_add conditioning yes "$CONDITIONING_TEXT"
+  fi
+fi
 # chrony: the Timing tab's NTP (Network Time Protocol) tracking asks chronyc. It is the computer's clock service, not the Tap's: last on the
 # list, on its own, ticked like the rest.
 CHRONY_INSTALL="${PACKAGE_INSTALL:+$PACKAGE_INSTALL chrony}"
@@ -314,6 +354,10 @@ if command -v curl >/dev/null 2>&1 && [ -n "$SERVICE_PROCESS" ] && [ "$SERVICE_P
 fi
 # A new choice of modules starts and stops processes: a rolling upgrade keeps the old set, so the service restarts
 if [ -n "$MODULES_JSON" ] && [ "$MODULES_JSON" != "$MODULES_NOW" ]; then ROLL=0; fi
+# A new, changed or removed CONDITIONING drop-in too: a rolling upgrade runs the new binary with the old environment
+CONDITIONING_WANTED=""
+if list_on conditioning && conditioning_picked "${MODULES_JSON:-$MODULES_NOW}"; then CONDITIONING_WANTED=$(conditioning_drop_in); fi
+if [ "$CONDITIONING_WANTED" != "$(cat "$DROP_IN_FOLDER/conditioning.conf" 2>/dev/null || true)" ]; then ROLL=0; fi
 if [ "$ROLL" = 1 ]; then
   echo "• The split Tap runs: its processes get the new binary one at a time (no stop)"
 else
@@ -504,6 +548,30 @@ if [ -f "$HERE/lab/docker-compose.mxl-demo.yml" ]; then
   echo "✔ CBC test stack files installed to: $DATA_FOLDER/lab"
 fi
 
+# CONDITIONING: the compose file and the APPLY program beside each other in the data folder (the .env file that APPLY
+# writes there stays over an update). Left out (the list, the modules, the profile): an earlier one is removed.
+CONDITIONING=no
+if list_on conditioning && conditioning_picked "$MODULES_NOW"; then
+  CONDITIONING=yes
+  mkdir -p "$CONDITIONING_FOLDER"
+  install -m 644 "$HERE/conditioning/compose.yml" "$CONDITIONING_FOLDER/compose.yml"
+  install -m 755 "$HERE/conditioning/apply.sh" "$CONDITIONING_FOLDER/apply.sh"
+elif [ -d "$CONDITIONING_FOLDER" ]; then
+  if conditioning_compose down >/dev/null 2>&1; then
+    rm -rf "$CONDITIONING_FOLDER"
+    echo "• CONDITIONING containers removed (left out). Their settings volumes stay; to remove them: sudo docker volume rm conditioning_color-corrector-state conditioning_frame-rate-converter-state"
+    if [ -e "$TMPFILES_RULE" ] && ! { sudo -n rm -f "$TMPFILES_RULE" 2>/dev/null || { [ -t 0 ] && sudo rm -f "$TMPFILES_RULE"; }; }; then
+      echo "• $TMPFILES_RULE stays (no sudo): sudo rm $TMPFILES_RULE"
+    fi
+    if conditioning_in_docker_group; then
+      echo "• Kept: you are in the group docker (the rights of root; other programs use it too). To leave it: sudo gpasswd -d $INSTALL_USER docker, then log out and in"
+    fi
+  else
+    echo "• CONDITIONING left out, but its containers could not be stopped: sudo docker compose --project-directory $CONDITIONING_FOLDER down"
+  fi
+  rm -f "$DROP_IN_FOLDER/conditioning.conf"
+fi
+
 # 4. Install systemd user service
 mkdir -p "$SERVICE_FOLDER"
 cp "$HERE/ward-beck-audio-tap.service" "$SERVICE_FOLDER/ward-beck-audio-tap.service"
@@ -511,6 +579,10 @@ if [ -n "$SITE" ]; then
   mkdir -p "$DROP_IN_FOLDER"
   printf '[Service]\nEnvironment=WBS_SITE=%%h/.local/share/ward-beck-audio-tap/site\n' > "$DROP_IN_FOLDER/site.conf"
   [ "$DATA_FOLDER" = "$HOME/.local/share/ward-beck-audio-tap" ] || printf '[Service]\nEnvironment=WBS_SITE=%s\n' "$SITE" > "$DROP_IN_FOLDER/site.conf"
+fi
+if [ "$CONDITIONING" = yes ]; then
+  mkdir -p "$DROP_IN_FOLDER"
+  conditioning_drop_in > "$DROP_IN_FOLDER/conditioning.conf"
 fi
 systemctl --user daemon-reload
 echo "✔ User service installed: $SERVICE_FOLDER/ward-beck-audio-tap.service${SITE:+ (with the XTM: $DROP_IN_FOLDER/site.conf)}"
@@ -533,6 +605,33 @@ elif command -v pw-loopback >/dev/null 2>&1; then
   echo "✔ XTM audio bridge installed (XTM_Audio_Source, never the default input)"
 else
   echo "  (no pw-loopback: the XTM audio bridge is left out; PipeWire provides it)"
+fi
+
+# 4b2. CONDITIONING: Docker for the Tap's user, the folder of the MXL (Media eXchange Layer) domains, the containers.
+if [ "$CONDITIONING" = yes ]; then
+  if ! conditioning_in_docker_group; then
+    if { [[ "$LIST_WITH" == *" conditioning "* ]] || { [ "$YES" = no ] && { [ -t 0 ] || [ "${WBS_INSTALL_TTY:-}" = 1 ]; }; }; } \
+       && { sudo -n usermod -aG docker "$INSTALL_USER" 2>/dev/null || { [ -t 0 ] && sudo usermod -aG docker "$INSTALL_USER"; }; }; then
+      echo "✔ $INSTALL_USER is in the group docker (the rights of root): APPLY works after you log out and in"
+    else
+      echo "• $INSTALL_USER is not in the group docker: APPLY cannot restart the containers (sudo usermod -aG docker $INSTALL_USER, or install again with --with conditioning)"
+    fi
+  fi
+  # /dev/shm is empty after a start of the computer. Why the rule: Docker would make the missing folder as root when it
+  # starts the containers, and the Tap could not write its flows there.
+  mkdir -p "$MXL_DOMAINS" 2>/dev/null || true
+  TMPFILES_TEXT="# Ward-Beck Audio Tap: the MXL domains, made before Docker starts. Removed by ward-beck-audio-tap-uninstall.
+d $MXL_DOMAINS 0755 $INSTALL_USER $(id -gn) -"
+  tmpfiles_put() { printf '%s\n' "$TMPFILES_TEXT" | "$@" sh -c "cat > '$TMPFILES_RULE'"; }
+  if ! { tmpfiles_put sudo -n 2>/dev/null || { [ -t 0 ] && tmpfiles_put sudo; }; }; then
+    echo "• $TMPFILES_RULE not written (no sudo): after a start of the computer $MXL_DOMAINS can belong to root"
+  fi
+  [ "$(id -u)" = 1000 ] || echo "⚠ CONDITIONING: the containers write $MXL_DOMAINS as user 1000 and you are user $(id -u): they cannot write there (the Tap keeps the folder writable by you only)"
+  if conditioning_compose up -d; then
+    echo "✔ CONDITIONING: colour corrector and frame rate converter started ($CONDITIONING_FOLDER)"
+  else
+    echo "• CONDITIONING containers not started (start them: sudo docker compose --project-directory $CONDITIONING_FOLDER up -d)"
+  fi
 fi
 
 # 4c. The OBS Studio plugin. Why the new name first, then the rename: an OBS that runs keeps the old file open.

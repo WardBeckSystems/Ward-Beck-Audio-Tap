@@ -141,6 +141,7 @@ list_label() {
     spectrolith) echo "Spectrolith meters" ;;
     nvidia) echo "NVIDIA NMOS controller" ;;
     chrony) echo "chrony replaces the clock service" ;;
+    conditioning) echo "CONDITIONING in Docker (rights of root)" ;;
     *) echo "$1" ;;
   esac
 }

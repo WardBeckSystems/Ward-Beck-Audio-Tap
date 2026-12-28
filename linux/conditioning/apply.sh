@@ -8,7 +8,7 @@
 # The corrector's two values are kept in .env beside compose.yml, so a later `docker compose up` keeps them.
 # WBS_CONDITIONING_COMPOSE names other compose files (separated by ":"), for an install with its own additions.
 set -eu
-here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 export COMPOSE_FILE="${WBS_CONDITIONING_COMPOSE:-$here/compose.yml}"
 case "${1:-}" in
   color-corrector)
