@@ -23,6 +23,8 @@ const SETTLE: Duration = Duration::from_millis(700);
 const AGAIN: Duration = Duration::from_secs(3);
 /// The number of latency readings the middle one is taken from.
 const READINGS: usize = 9;
+/// The number of latency readings averaged when the rate is changed.
+const CONVERTED_READINGS: usize = 20;
 /// Where the head index and the last write time (nanoseconds) are in an MXL flow's `data` file.
 const HEAD_INDEX_AT: usize = 200;
 const WRITE_TIME_AT: usize = 208;
@@ -51,7 +53,7 @@ impl Flow {
             return None;
         }
         let flow_id = folder.file_name()?.to_str()?.strip_suffix(".mxl-flow")?.to_string();
-        let number = |pointer: &str| definition.pointer(pointer).and_then(Value::as_u64);
+        let number = |pointer: &str| -> Option<u64> { definition.pointer(pointer)?.as_u64() };
         Some(Flow {
             label: definition["label"].as_str().unwrap_or(&flow_id).to_string(),
             domain: folder.parent()?.to_path_buf(),
@@ -132,14 +134,19 @@ fn head_of(domain: &Path, flow_id: &str) -> Option<(u64, u64)> {
     Some((number(HEAD_INDEX_AT)?, number(WRITE_TIME_AT)?))
 }
 
-/// The time in milliseconds between the writes of the same grain on the input and the output. Each side is (head index,
-/// last write time in nanoseconds).
-pub fn added_latency(input: (u64, u64), output: (u64, u64), rate_numerator: u64, rate_denominator: u64) -> Option<f64> {
-    let period = 1_000_000_000.0 * rate_denominator as f64 / rate_numerator.max(1) as f64;
-    let writes = output.1 as f64 - input.1 as f64;
-    let grains = output.0 as f64 - input.0 as f64;
-    let milliseconds = (writes - grains * period) / 1_000_000.0;
+/// The time in milliseconds between the writes of the same moment on the input and the output. Each side is (head index,
+/// last write time in nanoseconds) and its rate (numerator, denominator): an index is a moment of its own flow's rate.
+pub fn added_latency(input: (u64, u64), output: (u64, u64), input_rate: (u64, u64), output_rate: (u64, u64)) -> Option<f64> {
+    // whole numbers: an index since 1970 times a period does not fit a floating point number exactly
+    let moment = |index: u64, numerator: u64, denominator: u64| i128::from(index) * 1_000_000_000 * i128::from(denominator) / i128::from(numerator.max(1));
+    let nanoseconds = i128::from(output.1) - i128::from(input.1) - (moment(output.0, output_rate.0, output_rate.1) - moment(input.0, input_rate.0, input_rate.1));
+    let milliseconds = nanoseconds as f64 / 1_000_000.0;
     (0.0..1000.0).contains(&milliseconds).then_some(milliseconds)
+}
+
+/// How long one picture lasts at a rate of (numerator, denominator) pictures a second.
+fn picture_milliseconds(rate: (u64, u64)) -> f64 {
+    1000.0 * rate.1 as f64 / rate.0.max(1) as f64
 }
 
 /// Reads saved settings beside the Tap log; a missing or bad file gives the defaults.
@@ -155,7 +162,7 @@ pub fn save<Settings: Serialize>(name: &str, settings: &Settings) {
 }
 
 /// The folders that may hold libmxl, for the GStreamer plugin of a child: that of WBS_MXL_SO, the Tap's own, /opt/mxl.
-fn library_path() -> String {
+pub(crate) fn library_path() -> String {
     let mut folders: Vec<PathBuf> = Vec::new();
     folders.extend(std::env::var("WBS_MXL_SO").ok().filter(|path| !path.is_empty()).and_then(|path| Path::new(&path).parent().map(Path::to_path_buf)));
     if let Some(folder) = std::env::current_exe().ok().and_then(|executable| executable.parent().map(Path::to_path_buf)) {
@@ -185,13 +192,15 @@ pub struct Runner {
     fault: String,
     readings: VecDeque<f64>,
     reported: Option<f64>,
+    /// True once this child's own readings have given a figure.
+    taken: bool,
     last_head: u64,
     still: u32,
 }
 
 impl Runner {
     pub fn new(name: &str, output_flow: &'static str) -> Runner {
-        Runner { name: name.into(), output_flow, own: false, child: None, running: Vec::new(), source_made: None, pending: None, pending_since: Instant::now(), stopped_at: None, fault: String::new(), readings: VecDeque::new(), reported: None, last_head: 0, still: 0 }
+        Runner { name: name.into(), output_flow, own: false, child: None, running: Vec::new(), source_made: None, pending: None, pending_since: Instant::now(), stopped_at: None, fault: String::new(), readings: VecDeque::new(), reported: None, taken: false, last_head: 0, still: 0 }
     }
 
     /// A runner of the Tap's own program.
@@ -207,8 +216,9 @@ impl Runner {
         self.fault.clone()
     }
 
-    /// The latency this pipeline adds, in whole milliseconds; it changes only when the measure moves by five or more, and
-    /// a restart for a changed setting keeps it, so that the audio delay does not fall back in between.
+    /// The latency this pipeline adds, in whole milliseconds; it changes only when the measure moves by five or more (by
+    /// one picture or more when the rate is changed), and a restart for a changed setting keeps it, so that the audio
+    /// delay does not fall back in between.
     pub fn latency_milliseconds(&self) -> Option<f64> {
         self.reported
     }
@@ -231,6 +241,7 @@ impl Runner {
         let _ = child.kill();
         let _ = child.wait();
         self.readings.clear();
+        self.taken = false;
     }
 
     fn start(&mut self, arguments: &[String], source: &Flow) {
@@ -272,6 +283,7 @@ impl Runner {
             wbs_log::warn("conditioning", &format!("{}: {}", self.name, self.fault));
             self.readings.clear();
             self.reported = None;
+            self.taken = false;
         }
         let (Some(wanted), Some(source)) = (wanted, source) else {
             self.stop();
@@ -307,19 +319,48 @@ impl Runner {
             return;
         }
         self.fault.clear();
-        let Some(latency) = added_latency(input, output, source.rate_numerator, source.rate_denominator) else { return };
+        let input_rate = (source.rate_numerator, source.rate_denominator);
+        let output_rate = Flow::read(&source.domain.join(format!("{}.mxl-flow", self.output_flow))).map_or(input_rate, |flow| (flow.rate_numerator, flow.rate_denominator));
+        let Some(latency) = added_latency(input, output, input_rate, output_rate) else { return };
+        self.take(latency, input_rate, output_rate);
+    }
+
+    /// Adds one reading and moves the reported figure when the readings say so.
+    ///
+    /// Why a second rule for a changed rate: whole pictures are repeated or dropped, so the latency of each picture swings
+    /// by up to a picture for as long as the pipeline runs. The middle reading would jump from one end of the swing to the
+    /// other, and the audio delay with it. The average is held until it is a whole picture away.
+    fn take(&mut self, latency: f64, input_rate: (u64, u64), output_rate: (u64, u64)) {
+        let converted = u128::from(input_rate.0) * u128::from(output_rate.1) != u128::from(output_rate.0) * u128::from(input_rate.1);
+        let wanted = if converted { CONVERTED_READINGS } else { READINGS };
         self.readings.push_back(latency);
-        if self.readings.len() > READINGS {
+        while self.readings.len() > wanted {
             self.readings.pop_front();
         }
-        if self.readings.len() == READINGS {
+        if self.readings.len() < wanted {
+            return;
+        }
+        let (figure, step) = if converted {
+            (self.readings.iter().sum::<f64>() / wanted as f64, picture_milliseconds(input_rate).max(picture_milliseconds(output_rate)))
+        } else {
             let mut sorted: Vec<f64> = self.readings.iter().copied().collect();
             sorted.sort_by(f64::total_cmp);
-            let middle = sorted[READINGS / 2];
-            if self.reported.is_none_or(|reported| (middle - reported).abs() >= 5.0) {
-                self.reported = Some(middle.round());
+            (sorted[wanted / 2], 5.0)
+        };
+        let moved = self.reported.is_none_or(|reported| (figure - reported).abs() >= step);
+        if converted && self.taken {
+            if moved {
+                // the average is still on its way: take a whole new one before it is reported
+                self.readings.clear();
+                self.taken = false;
             }
+            return;
         }
+        // the figure kept over a restart belongs to the old setting: a changed rate replaces it, however near
+        if converted || moved {
+            self.reported = Some(figure.round());
+        }
+        self.taken = true;
     }
 }
 
@@ -345,9 +386,58 @@ mod tests {
     #[test]
     fn the_latency_is_the_time_between_the_writes_of_one_grain() {
         // 25 pictures a second: the same grain written 12 milliseconds later.
-        assert_eq!(added_latency((100, 5_000_000_000), (100, 5_012_000_000), 25, 1), Some(12.0));
+        assert_eq!(added_latency((100, 5_000_000_000), (100, 5_012_000_000), (25, 1), (25, 1)), Some(12.0));
         // The output is one grain behind at the moment of reading: its write is 28 milliseconds before the input's.
-        assert_eq!(added_latency((101, 5_040_000_000), (100, 5_012_000_000), 25, 1), Some(12.0));
-        assert_eq!(added_latency((100, 6_000_000_000), (100, 5_000_000_000), 25, 1), None);
+        assert_eq!(added_latency((101, 5_040_000_000), (100, 5_012_000_000), (25, 1), (25, 1)), Some(12.0));
+        assert_eq!(added_latency((100, 6_000_000_000), (100, 5_000_000_000), (25, 1), (25, 1)), None);
+        // Twice the rate: index 200 of the output is the moment of index 100 of the input.
+        assert_eq!(added_latency((100, 5_000_000_000), (200, 5_012_000_000), (25, 1), (50, 1)), Some(12.0));
+        // Indexes of real size, at a rate of 1001: index 30000 x 1800000 is 1001 x 1800000 seconds after 1970.
+        let (index, written) = (30_000 * 1_800_000, 1001 * 1_800_000 * 1_000_000_000);
+        assert_eq!(added_latency((index, written), (index, written + 12_000_000), (30_000, 1001), (30_000, 1001)), Some(12.0));
+    }
+
+    #[test]
+    fn a_changed_rate_reports_one_held_figure() {
+        let mut runner = Runner::new("test", "none");
+        // 25 pictures a second in, 24 out, as read from a running pipeline: every other reading one picture later.
+        for reading in 0..200 {
+            runner.take(if reading % 2 == 0 { 19.0 } else { 39.0 }, (25, 1), (24, 1));
+            let expected = (reading + 1 >= CONVERTED_READINGS).then_some(29.0);
+            assert_eq!(runner.latency_milliseconds(), expected, "reading {reading}");
+        }
+        // A real change of more than a picture moves it.
+        (0..3 * CONVERTED_READINGS).for_each(|_| runner.take(129.0, (25, 1), (24, 1)));
+        assert_eq!(runner.latency_milliseconds(), Some(129.0));
+        // A restart keeps the figure until the new child has its own, however near the two are.
+        runner.readings.clear();
+        runner.taken = false;
+        assert_eq!(runner.latency_milliseconds(), Some(129.0));
+        (0..CONVERTED_READINGS).for_each(|_| runner.take(110.0, (25, 1), (24, 1)));
+        assert_eq!(runner.latency_milliseconds(), Some(110.0));
+    }
+
+    #[test]
+    fn each_flow_is_read_at_its_own_rate() {
+        let domain = std::env::temp_dir().join(format!("wbs-latency-test-{}", std::process::id()));
+        let write = |flow_id: &str, rate: u64, index: u64, written: u64| {
+            let folder = domain.join(format!("{flow_id}.mxl-flow"));
+            std::fs::create_dir_all(&folder).expect("folder");
+            let mut data = vec![0; WRITE_TIME_AT + 8];
+            data[HEAD_INDEX_AT..HEAD_INDEX_AT + 8].copy_from_slice(&index.to_le_bytes());
+            data[WRITE_TIME_AT..].copy_from_slice(&written.to_le_bytes());
+            std::fs::write(folder.join("data"), data).expect("data");
+            let definition = json!({"format": "urn:x-nmos:format:video", "frame_width": 1280, "frame_height": 720, "grain_rate": {"numerator": rate}});
+            std::fs::write(folder.join("flow_def.json"), definition.to_string()).expect("definition");
+        };
+        let source = Flow { domain: domain.clone(), ..Flow::test_picture("input", Raster { width: 1280, height: 720 }) };
+        let mut runner = Runner::new("test", "output");
+        for reading in 0..CONVERTED_READINGS as u64 {
+            write("input", 25, 100 + reading, 5_000_000_000 + reading * 40_000_000);
+            write("output", 50, 200 + 2 * reading, 5_012_000_000 + reading * 40_000_000);
+            runner.measure(&source);
+        }
+        std::fs::remove_dir_all(&domain).expect("removed");
+        assert_eq!(runner.latency_milliseconds(), Some(12.0));
     }
 }

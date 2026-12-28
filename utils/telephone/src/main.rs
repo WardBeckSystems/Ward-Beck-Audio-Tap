@@ -9,32 +9,32 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use wbs_telephone::audio::Audio;
-use wbs_telephone::packet::FRAME_SAMPLES;
 use wbs_telephone::{Account, Command, Event, Line};
 
 /// Sends a sine and measures the level of one frequency in what comes back (the Goertzel method).
 struct Tone {
     send_hertz: f64,
     listen_hertz: f64,
+    sample_rate: f64,
     position: u64,
     loudest: Arc<Mutex<f64>>,
 }
 
 impl Audio for Tone {
-    fn send(&mut self, frame: &mut [i16; FRAME_SAMPLES]) {
+    fn send(&mut self, frame: &mut [i16]) {
         for sample in frame.iter_mut() {
-            *sample = (8000.0 * (std::f64::consts::TAU * self.send_hertz * self.position as f64 / 8000.0).sin()) as i16;
+            *sample = (8000.0 * (std::f64::consts::TAU * self.send_hertz * self.position as f64 / self.sample_rate).sin()) as i16;
             self.position += 1;
         }
     }
 
-    fn receive(&mut self, frame: &[i16; FRAME_SAMPLES]) {
-        let factor = 2.0 * (std::f64::consts::TAU * self.listen_hertz / 8000.0).cos();
+    fn receive(&mut self, frame: &[i16]) {
+        let factor = 2.0 * (std::f64::consts::TAU * self.listen_hertz / self.sample_rate).cos();
         let (mut first, mut second) = (0.0, 0.0);
         for sample in frame {
             (first, second) = (f64::from(*sample) + factor * first - second, first);
         }
-        let amplitude = (first * first + second * second - factor * first * second).max(0.0).sqrt() * 2.0 / FRAME_SAMPLES as f64;
+        let amplitude = (first * first + second * second - factor * first * second).max(0.0).sqrt() * 2.0 / frame.len() as f64;
         let mut loudest = self.loudest.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         *loudest = loudest.max(amplitude);
     }
@@ -62,7 +62,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let heard = loudest.clone();
     let mut line = Line::start(
         account,
-        Box::new(move || Box::new(Tone { send_hertz, listen_hertz, position: 0, loudest: heard.clone() })),
+        Box::new(move |rate| Box::new(Tone { send_hertz, listen_hertz, sample_rate: f64::from(rate), position: 0, loudest: heard.clone() })),
     )
     .await?;
     let mut number = value("--dial").cloned();

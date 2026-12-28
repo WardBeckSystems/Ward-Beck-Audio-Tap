@@ -99,14 +99,14 @@ pub fn params() -> Vec<Param> {
 
 /// SCALER 1-2 as parameters: `conditioning/sc1/ratio`, `conditioning/sc2/recall_3`.
 fn scaler_parameters(parameters: &mut Vec<Param>) {
-    use crate::scaler::{PRESETS, RASTERS, RATIOS, UNITS};
+    use crate::scaler::{PRESETS, RASTERS, RATES, RATIOS, UNITS};
     const MODULE: &str = "conditioning";
     const API: &str = "/api/conditioning/scaler";
     for index in 0..UNITS {
         let unit = format!("sc{}", index + 1);
         let label = format!("SCALER {}", index + 1);
         parameters.push(Param::boolean(MODULE, format!("{MODULE}/{unit}/engaged"), format!("{label} · ENGAGE")).read(API, format!("/units/{index}/engaged")).write(API, set(&unit, "engaged")).on_air());
-        for (key, name, options) in [("ratio", "RATIO", RATIOS), ("raster", "RASTER", RASTERS)] {
+        for (key, name, options) in [("ratio", "RATIO", RATIOS), ("raster", "RASTER", RASTERS), ("rate", "RATE", RATES)] {
             parameters.push(Param::options(MODULE, format!("{MODULE}/{unit}/{key}"), format!("{label} · {name}"), options).read(API, format!("/units/{index}/{key}")).write(API, set(&unit, key)).on_air());
         }
         for (key, name) in [("left", "X"), ("top", "Y"), ("width", "WIDTH"), ("height", "HEIGHT")] {

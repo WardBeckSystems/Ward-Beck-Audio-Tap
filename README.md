@@ -27,7 +27,7 @@ It allows Linux users to route desktop audio, YouTube, Spotify, DAWs, and media 
 | 2026-12-23 | **Console 1** surface on MIDI (Musical Instrument Digital Interface) ports that you pick. Not tested on a unit. | [docs/MIDI.md](docs/MIDI.md) |
 | 2026-12-23 | **Snapshots and cues** of the console. | [HTTP API](docs/HTTP-API.md#snapshots-and-cues-apisnapshot) |
 
-**For developers:** [Console 1 keys and inserts](docs/CONSOLE1.md) · [plugin contract](docs/PLUGIN-CONTRACT.md) · [HTTP (HyperText Transfer Protocol) API (Application Programming Interface)](docs/HTTP-API.md) · [MIDI support](docs/MIDI.md).
+**For developers:** [Console 1 keys and inserts](docs/CONSOLE1.md) · [plugin contract](docs/PLUGIN-CONTRACT.md) · [HTTP (HyperText Transfer Protocol) API (Application Programming Interface)](docs/HTTP-API.md) · [MIDI support](docs/MIDI.md) · [discovery of the ports](docs/PORT-DISCOVERY.md).
 
 ---
 
@@ -64,7 +64,7 @@ driver), not yet tested on a Mac. Each returns to the table above once it passes
 
 | Build | Download | Newest build | How to install |
 |---|---|---|---|
-| **DOS release** (Windows 10.0 or higher, x64; one .bat, no installation) | not in a tagged release yet: use the newest build | [ward-beck-audio-tap-dos.zip](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/download/nightly/ward-beck-audio-tap-dos.zip) · [with the XTM](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/download/nightly/ward-beck-audio-tap-dos-site.zip) | [dos/README.md](dos/README.md) |
+| **DOS release** (Windows 10.0 or higher, x64; one .bat, no installation) | [ward-beck-audio-tap-dos.zip](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-dos.zip) · [with the XTM](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-dos-site.zip) | [nightly](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/download/nightly/ward-beck-audio-tap-dos.zip) · [with the XTM](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/download/nightly/ward-beck-audio-tap-dos-site.zip) | [dos/README.md](dos/README.md) |
 | **macOS** 14.2+ universal | [ward-beck-audio-tap-macos.zip](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-macos.zip) | [nightly](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/download/nightly/ward-beck-audio-tap-macos.zip) | [macos/README.md](macos/README.md) |
 
 **Uninstall** (also removes the firewall rule and the browser policy the installer set):
@@ -93,7 +93,7 @@ All releases: <https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases>.
 | [`host/`](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/tree/main/host) | The binary (`ward-beck-audio-tap`): HTTP server on `:8467`, plugs every application in |
 | [`core/`](https://github.com/WardBeckSystems/Ward-Beck-Module-Core) | Submodule Ward-Beck-Module-Core, shared with the module repositories: `plugin/` (the contract every application plugs into: routes, start-up, and the services they offer each other) and the utilities `log`, `sys` (Linux / Windows / macOS), `common`, `values`, `net`, `mxl` (the MXL ring format and writer, and the home domain every plugin finds flows in), `rackio` (the MXL reader every bucket module shares), `sdp` (SDP / SAP / RTSP pieces), `nmos-model`, `tally`, `samples`, `golden`, `plugin-build` (a plugin's own endpoint catalogue, from its build.rs) |
 | [`apps/`](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/tree/main/apps) | One crate per application (table below) — no application uses another directly |
-| [`utils/`](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/tree/main/utils) | The libraries of the Tap alone, one crate each: `sacn` (sACN, ANSI E1.31: the packet, the CID, the 44 Hz sender), `is05-writer`, `transport-stream` (MPEG transport stream for audio: the demultiplexer, and a constant rate multiplexer with UDP / RTP output and 302M packing; nothing in the running Tap uses it yet), `telephone` (one SIP telephone line: registration, one call, mono G.711 both ways; a workspace of its own, no console flows or face yet; [utils/telephone](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/tree/main/utils/telephone)) |
+| [`utils/`](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/tree/main/utils) | The libraries of the Tap alone, one crate each: `sacn` (sACN, ANSI E1.31: the packet, the CID, the 44 Hz sender), `is05-writer`, `transport-stream` (MPEG transport stream for audio: the demultiplexer, and a constant rate multiplexer with UDP / RTP output and 302M packing; nothing in the running Tap uses it yet), `telephone` (one SIP telephone line: registration, one call, mono G.722 or G.711 both ways; a workspace of its own; the console flows are `apps/telephone` (M447 TELEPHONE), the face is in the XTM; [utils/telephone](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/tree/main/utils/telephone)) |
 | [`linux/`](linux) | PipeWire / PulseAudio build: `install.sh`, systemd user service, `run.sh`, Docker image |
 | [`dos/`](dos) | DOS release: `WARD-BECK-TAP.bat` (no installation) |
 | [`macos/`](macos) | macOS build: `install.sh` (LaunchAgent) |
@@ -299,9 +299,9 @@ The transmitters walk those hops back to the sources and print the whole chain i
   joins nothing. `GET /api/profile`; `POST /api/profile {"profile": "listen"}` (from this machine only) switches it
   live and saves it. A transmitter the profile refuses answers 409 `{"refused": …}`.
 - **TEST MODE** (`profile::test_mode`, docs/DEPLOYMENT.md): one switch in any profile over the test transmitters (ref
-  tones, Bit Spitter set, batch, arpeggio, DA outputs, Discovery's wrapped streams). Off (the default) holds them all off
+  tones, Bit Spitter set, batch, arpeggio, Shepard tones, DA outputs, Discovery's wrapped streams). Off (the default) holds them all off
   the wire, at the start too, and their keys show the yellow dot alarm "TEST MODE"; on brings them back as they were
-  left. The TEST MODE key in the XTM's SETTINGS, `POST /api/profile {"test_mode": true}` or `WBS_TEST_MODE`.
+  left. It does not stop timecode and clock senders. The streams that the clocks, the scoreboard and the ANC (ancillary data) senders give to Discovery count as wrapped: their packets still go out, but Discovery does not announce them while it is off. The TEST MODE key in the XTM's SETTINGS, `POST /api/profile {"test_mode": true}` or `WBS_TEST_MODE`.
 - **The site ("Tap with benefits")** (`core/utils/common/src/site.rs`): with an XTM `dist/` found by `--site <dir>`,
   `WBS_SITE` (old name `WBS_XTM_DIR`), `site` in `tap.json`, `site/` (or `xtm/`) beside the binary, or
   `~/.local/share/ward-beck-audio-tap/site`, `http://localhost:8467/` is the XTM, served from disk (offline), and the
@@ -369,8 +369,8 @@ The installer asks what this Tap may do on the network (Listen only, Full node, 
 one list of everything it will change and asks once. From a script: `bash install.sh --profile full --yes`. It
 installs `ward-beck-audio-tap` to `~/.local/bin/` as a systemd user service that starts with your desktop session.
 
-**Windows** (developer preview): unzip [ward-beck-audio-tap-dos.zip](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/download/nightly/ward-beck-audio-tap-dos.zip)
-and double-click `WARD-BECK-TAP.bat` (no installation; the link is the newest build, as no tagged release holds it yet). **macOS** 14.2+ (developer preview): unzip
+**Windows** (developer preview): unzip [ward-beck-audio-tap-dos.zip](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-dos.zip)
+and double-click `WARD-BECK-TAP.bat` (no installation). **macOS** 14.2+ (developer preview): unzip
 [ward-beck-audio-tap-macos.zip](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-macos.zip)
 and run `bash install.sh` in Terminal.
 

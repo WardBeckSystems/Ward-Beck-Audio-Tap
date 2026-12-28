@@ -87,6 +87,8 @@ pub struct LineState {
     pub password: String,
     pub registration: Registration,
     pub call: Call,
+    /// the codec of the call that is connected
+    pub codec: Option<&'static str>,
     pub caller: String,
     pub on_air: bool,
     pub held: bool,
@@ -346,7 +348,7 @@ pub fn status() -> Value {
                 "send": settings.send, "left_out": line.left_out, "receive_flow": worker::receive_flow(index),
                 "registration": match line.registration { Registration::Off => "off", Registration::Registering => "registering", Registration::Registered => "registered", Registration::Failed => "failed" },
                 "call": match line.call { Call::Idle => "idle", Call::Ringing => "ringing", Call::Dialling => "dialling", Call::Connected => "connected" },
-                "caller": line.caller, "on_air": line.on_air, "held": line.held, "error": line.error, "last_end": line.last_end,
+                "codec": line.codec, "caller": line.caller, "on_air": line.on_air, "held": line.held, "error": line.error, "last_end": line.last_end,
                 "caller_decibels": decibels(line.caller_peak), "send_decibels": decibels(line.send_peak),
             });
             (line.caller_peak, line.send_peak) = (0.0, 0.0);
@@ -396,13 +398,19 @@ mod tests {
         assert_eq!(state.lines[1].caller, "102");
         assert!(apply(&mut state, &request(json!({"line": 2, "on_air": true}))).is_err(), "not before the answer");
         assert_eq!(apply(&mut state, &request(json!({"line": 2, "answer": true}))).unwrap().1.commands, [Command::Answer]);
-        calls::note(&mut state, 1, wbs_telephone::Event::Connected { law: wbs_telephone::companding::Law::ALaw });
+        calls::note(&mut state, 1, wbs_telephone::Event::Connected { codec: wbs_telephone::Codec::G722 });
         assert!(state.lines[1].call == Call::Connected && !state.lines[1].on_air);
+        assert_eq!(state.lines[1].codec, Some("G.722"));
         apply(&mut state, &request(json!({"line": 2, "on_air": true}))).unwrap();
         apply(&mut state, &request(json!({"line": 2, "hold": true}))).unwrap();
         assert!(!worker::tally_values(&state).iter().any(|(path, _, on)| path == "2/on_air" && *on), "held is not on air");
         calls::note(&mut state, 1, wbs_telephone::Event::Ended("the far side hung up".into()));
         assert!(state.lines[1].call == Call::Idle && !state.lines[1].on_air && !state.lines[1].held);
+        assert_eq!(state.lines[1].codec, None);
+        for (law, name) in [(wbs_telephone::companding::Law::ALaw, "G.711 A-law"), (wbs_telephone::companding::Law::MuLaw, "G.711 mu-law")] {
+            calls::note(&mut state, 1, wbs_telephone::Event::Connected { codec: wbs_telephone::Codec::G711(law) });
+            assert_eq!(state.lines[1].codec, Some(name));
+        }
     }
 
     #[test]

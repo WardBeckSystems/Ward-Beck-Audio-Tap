@@ -1,6 +1,6 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! One SIP (Session Initiation Protocol) telephone line (XTM.WBSps.ca#266): it registers to an exchange, makes and
-//! takes one call at a time, and carries one mono G.711 channel each way.
+//! takes one call at a time, and carries one mono channel each way: G.722 (wideband), else G.711.
 //!
 //! Limits, so that a line cannot be abused (XTM.WBSps.ca#266):
 //! - SIP packets are taken from the exchange's address only.
@@ -15,10 +15,12 @@
 //! it on a trusted network only.
 
 pub mod audio;
+pub mod codec;
 pub mod companding;
 mod line;
 pub mod packet;
 pub mod session;
 
 pub use audio::Audio;
+pub use codec::Codec;
 pub use line::{Account, Command, Event, Line};

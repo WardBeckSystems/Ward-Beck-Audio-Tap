@@ -64,6 +64,7 @@ fn call_and_listen(exchange_container: &str) {
     assert_eq!(line(2)["caller"], "101", "{exchange_container}");
     post(json!({"line": 2, "answer": true}));
     wait_for("a connected call", 10, || line(1)["call"] == "connected" && line(2)["call"] == "connected");
+    assert_eq!((&line(1)["codec"], &line(2)["codec"]), (&json!("G.722"), &json!("G.722")), "both ends take the wideband");
     std::thread::sleep(Duration::from_millis(1500));
     assert!(level(2, 700.0) < 0.001, "answered off air: nothing on the flow yet");
     post(json!({"line": 1, "on_air": true}));
@@ -83,6 +84,7 @@ fn call_and_listen(exchange_container: &str) {
     assert!(level(2, 700.0) < 0.001 && level(1, 1900.0) < 0.001, "held: silent both ways");
     post(json!({"line": 1, "drop": true}));
     wait_for("the end of the call", 10, || line(1)["call"] == "idle" && line(2)["call"] == "idle");
+    assert!(line(1)["codec"].is_null() && line(2)["codec"].is_null(), "no call, no codec");
 }
 
 #[test]

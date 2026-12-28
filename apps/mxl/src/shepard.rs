@@ -5,6 +5,8 @@
 //!
 //! API (Application Programming Interface):
 //! - GET  /api/shepard: {up: {active, running, refused, flow_id, label, level_db, octave_s}, down: {…}, channels}
+//! - GET  /api/shepard/settings: {up: {active, level_db, octave_s}, down: {…}}; gives no ring (the parameter registry
+//!   reads it)
 //! - POST /api/shepard {"dir": "up" | "down", any of: "active": true / false, "level_db": -60 … 0 (the loudest voice),
 //!   "octave_s": 0.5 … 60 (the seconds that a voice takes for one octave)}
 //!
@@ -35,7 +37,7 @@ const QUANTUM: usize = 256;
 
 /// The setting of one generator. Why: the API changes it, the worker reads it and shepard.json keeps it.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct ShepardSettings {
+pub(crate) struct ShepardSettings {
     active: bool,
     level_decibels: f64,
     octave_seconds: f64,
@@ -50,7 +52,7 @@ impl Default for ShepardSettings {
 
 impl ShepardSettings {
     /// Takes the fields of `fields`; a field that is not there stays. Why: the POST and the load read the same form.
-    fn merge(mut self, fields: &Map<String, Value>) -> Result<ShepardSettings, String> {
+    pub(crate) fn merge(mut self, fields: &Map<String, Value>) -> Result<ShepardSettings, String> {
         let number_in = |key: &str, (lowest, highest): (f64, f64), now: f64| match fields.get(key) {
             None | Some(Value::Null) => Ok(now),
             Some(value) => value.as_f64().map(|number| number.clamp(lowest, highest)).ok_or_else(|| format!("{key}: a number")),
@@ -66,7 +68,7 @@ impl ShepardSettings {
     }
 
     /// Gives the setting as JSON (JavaScript Object Notation). Why: the status and the store.
-    fn json(&self) -> Value {
+    pub(crate) fn json(&self) -> Value {
         json!({"active": self.active, "level_db": self.level_decibels, "octave_s": self.octave_seconds})
     }
 }
@@ -205,6 +207,22 @@ pub fn status() -> Value {
         answer[direction] = entry;
     }
     answer
+}
+
+/// Gives the answer of GET /api/shepard/settings: the settings of both, from the pair if it is made, else from the
+/// store. It makes no flow and gives no ring.
+///
+/// Why: the parameter registry reads it on its own, with nobody looking (rings on want, XTM.WBSps.ca#62).
+pub fn settings() -> Value {
+    match made() {
+        [up, down] => settings_json([*up.settings.lock().unwrap(), *down.settings.lock().unwrap()]),
+        _ => settings_json(load()),
+    }
+}
+
+/// Gives the settings of both under their names in the API. Why: `settings` and the test of the parameters use it.
+pub(crate) fn settings_json([up, down]: [ShepardSettings; 2]) -> Value {
+    json!({BOTH[0].0: up.json(), BOTH[1].0: down.json()})
 }
 
 /// Applies a POST /api/shepard (see the file comment) and gives the new status. Why: the keys and knobs of the faces.

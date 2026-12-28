@@ -74,8 +74,9 @@ CBC MXL stack (:9600-9602, :9699). The installer asks for an NVIDIA NGC API key 
 `nvcr.io` and pulls the NVIDIA NMOS controller, which the Tap runs on :3000. NVIDIA's images are under the NVIDIA AI
 Product Agreement; the Tap ships none of them, and your key accepts those terms.
 
-**TEST MODE** (off on a new install): the test transmitters (tones, Bit Spitter, batch, arpeggio, DA outputs, wrapped
-streams) stay off the network until you light TEST MODE in the XTM's SETTINGS. See [docs/DEPLOYMENT.md](../docs/DEPLOYMENT.md).
+**TEST MODE** (off on a new install): the test transmitters (tones, Bit Spitter, batch, arpeggio, Shepard tones,
+DA outputs, wrapped streams) stay off the network until you light TEST MODE in the XTM's SETTINGS. It does not stop timecode and clock
+senders, but Discovery does not announce the clock, scoreboard and ANC (ancillary data) streams while it is off. See [docs/DEPLOYMENT.md](../docs/DEPLOYMENT.md).
 
 `install.sh` picks the binary for this CPU and starts the Tap at login. After your answer it uses sudo for the lines that
 belong to the system (packages, the PTP permission, the group `pipewire`, the udev rule, the browser policy, the firewall). Without sudo the Tap is

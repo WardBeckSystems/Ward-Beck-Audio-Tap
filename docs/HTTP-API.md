@@ -47,11 +47,35 @@ curl -s -X POST http://127.0.0.1:8467/api/params -d '{"path":"faders/3/level","v
 
 ## New routes (newest first)
 
+### Command journal `/api/journal`
+
+While SPROCKETS records, the Tap writes the accepted `POST` commands of the console, the router, the intercom and the
+recorder (the list is `COMMAND_ROUTES` in `host/src/journal.rs`) to `<audio file>.edl.jsonl`, beside the audio (XTM
+#347). The name is that of the audio file being written when the journal opens. One JSON (JavaScript Object Notation)
+object on each line: `header`, `keyframe` (the answers, at the start, of `GET` on `/api/faders`, `/api/racks`,
+`/api/router`, `/api/matrix`, `/api/inserts` and `/api/coms`; not the whole state of the Tap), `event` (one for each
+`POST`, so a press and its release are two; those that came before the journal opened stand before the `keyframe`) and
+`end`. Each line has `utc`, `time_reference` (samples at 48 kHz since UTC (Coordinated Universal Time) midnight, as in
+the Broadcast WAVE files) and `tai` (TAI (International Atomic Time) seconds). The value of a field named like a
+password, a token or a secret is not written, nor are the `digits` of `/api/telephone`; a dialled number (`dial`) is
+written.
+
+| Route | Method | Gives |
+|---|---|---|
+| `/api/journal?after=n` | GET | `{recording, file, count, events}`: the take that rolls, or the last one since the Tap started; at most 500 events with a number above `n` |
+
+Not written: changes made inside the Tap without a `POST` to it (LOGIC, automation, hardware control surfaces such as
+CONSOLE 1, network control protocols such as Ember+ and MIDI), changes made by `GET`
+(`/api/racks/<id>?<settings>`), and `POST` routes that are not on the list. A capture that starts inside the Tap (not by
+a `POST`) is journalled from the first command that follows. The Tap looks at SPROCKETS each 250 ms: when one take
+follows another, the commands of that moment can be in the journal of the first.
+
 ### Telephone `/api/telephone`
 
 Four SIP (Session Initiation Protocol) telephone lines (M447 TELEPHONE, `apps/telephone`). `GET` gives each line
-(account without its password, registration, call, caller, ON AIR, HOLD, send sources and the ones left out for
-mix-minus, levels), the chains and the flows. `POST {"line": 1, …}`: `exchange`, `user`, `password`, `label`,
+(account without its password, registration, call, `codec`, caller, ON AIR, HOLD, send sources and the ones left out
+for mix-minus, levels), the chains and the flows. `codec` is `"G.722"`, `"G.711 A-law"` or `"G.711 mu-law"` while a
+call is connected, else `null`. `POST {"line": 1, …}`: `exchange`, `user`, `password`, `label`,
 `answer_by_itself`, `longest_call_seconds`, `send` (up to four flow ids), `dial`, `answer`, `drop`, `hold`, `on_air`,
 `digits`. `POST {"chain": {"slot": "caller1" … "send4", …}}` changes a chain as `/api/inserts` does. Not encrypted:
 trusted networks only (`utils/telephone/README.md`).
@@ -156,6 +180,7 @@ instances of the last 90 s: `{"plugins": […], "keep_seconds": 90}`.
 | `/api/version` | GET | Versions of the Tap and the site. |
 | `/api/processes` | GET | Processes, CPU (Central Processing Unit) and memory. |
 | `/api/processes/upgrade` | POST | Replaces the processes one at a time. |
+| `/api/ports` | GET | Each row of the port table and the sockets open for it now ([PORT-DISCOVERY.md](PORT-DISCOVERY.md)). |
 | `/api/profile` | GET, POST | Install profile and TEST MODE. |
 | `/api/settings` | GET, POST | All saved settings (`apps/setup`). |
 | `/api/stream/flow?id=` | GET | SSE (Server-Sent Events) stream of the routes that you want. |

@@ -236,6 +236,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "audio-codec"
+version = "0.4.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "64f80e3a583b5458e1bc164971cd0102f30a84812ddb2524b618bc298f29a086"
+dependencies = [
+ "fearless_simd",
+ "g729-sys",
+ "libm",
+ "opus-rs",
+]
+
+[[package]]
 name = "autocfg"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1376,6 +1388,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
+name = "fearless_simd"
+version = "1.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f01f72121f35ff82c86494a151be666e9f76c6614e4b30a98db901247630d908"
+dependencies = [
+ "libm",
+]
+
+[[package]]
 name = "ff"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1528,6 +1549,12 @@ dependencies = [
  "pin-project-lite",
  "slab",
 ]
+
+[[package]]
+name = "g729-sys"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ada2c88832812e768f344731c1e21d082ea59836d398d62a2f57d13fee154e0d"
 
 [[package]]
 name = "gemm"
@@ -2701,6 +2728,12 @@ dependencies = [
  "pkg-config",
  "sha2 0.11.3",
 ]
+
+[[package]]
+name = "opus-rs"
+version = "0.1.42"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bafbcaf2ed381cdf68ced4ed8d16517de90ffd7424e36f0b9e45d67fbe30b1f9"
 
 [[package]]
 name = "p256"
@@ -4658,6 +4691,7 @@ dependencies = [
  "socket2 0.5.10",
  "wbs-common",
  "wbs-log",
+ "wbs-mxl",
  "wbs-net",
  "wbs-plugin",
  "wbs-plugin-build",
@@ -4681,6 +4715,7 @@ dependencies = [
  "tungstenite",
  "wbs-common",
  "wbs-log",
+ "wbs-mxl",
  "wbs-net",
  "wbs-plugin",
  "wbs-plugin-build",
@@ -5209,6 +5244,7 @@ dependencies = [
  "ureq",
  "wbs-common",
  "wbs-log",
+ "wbs-mxl",
  "wbs-net",
  "wbs-plugin",
  "wbs-plugin-build",
@@ -6004,6 +6040,7 @@ dependencies = [
 name = "wbs-telephone"
 version = "26.12.22"
 dependencies = [
+ "audio-codec",
  "rsipstack",
  "tokio",
  "tokio-util",

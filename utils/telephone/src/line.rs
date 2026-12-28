@@ -2,7 +2,7 @@
 //! The line itself: registration, the one call, and the orders of the operator.
 
 use crate::audio::{self, Audio};
-use crate::companding::Law;
+use crate::codec::{Codec, OFFERED};
 use crate::session;
 use rsipstack::dialog::authenticate::Credential;
 use rsipstack::dialog::dialog::{Dialog, DialogState};
@@ -51,7 +51,7 @@ pub enum Event {
     Registered,
     RegistrationFailed(String),
     Ringing { caller: String },
-    Connected { law: Law },
+    Connected { codec: Codec },
     Ended(String),
 }
 
@@ -68,8 +68,8 @@ impl Drop for Line {
     }
 }
 
-/// Gives the audio of each new call.
-pub type AudioSource = Box<dyn FnMut() -> Box<dyn Audio> + Send>;
+/// Gives the audio of each new call, told the sample rate of the call's codec.
+pub type AudioSource = Box<dyn FnMut(u32) -> Box<dyn Audio> + Send>;
 
 /// True for a number that can be dialled: digits, * and #, with + first at most.
 fn can_dial(number: &str) -> bool {
@@ -232,7 +232,7 @@ impl Worker {
             let _ = transaction.reply(StatusCode::BusyHere).await;
             return;
         }
-        let Some(offer) = session::read(&transaction.original.body) else {
+        let Some(offer) = session::read_offer(&transaction.original.body) else {
             let _ = transaction.reply(StatusCode::NotAcceptableHere).await;
             return;
         };
@@ -270,7 +270,7 @@ impl Worker {
         let Some(call) = self.call.as_mut().filter(|call| !call.connected) else { return };
         let Some(offer) = call.offer else { return };
         let Ok(local) = call.socket.local_addr() else { return };
-        let body = session::describe(local, &[offer.law]).into_bytes();
+        let body = session::describe(local, &[offer.codec]).into_bytes();
         if call.dialog.accept(Some(session_header()), Some(body)).is_ok() {
             self.connect(offer);
         }
@@ -297,7 +297,7 @@ impl Worker {
             callee: sip::Uri::try_from(format!("sip:{}@{}", number.replace('#', "%23"), self.account.exchange))?,
             contact: self.contact.clone(),
             content_type: Some("application/sdp".into()),
-            offer: Some(session::describe(socket.local_addr()?, &[Law::ALaw, Law::MuLaw]).into_bytes()),
+            offer: Some(session::describe(socket.local_addr()?, &OFFERED).into_bytes()),
             credential: Some(Credential {
                 username: self.account.user.clone(),
                 password: self.account.password.clone(),
@@ -324,13 +324,13 @@ impl Worker {
     fn connect(&mut self, remote: session::Remote) {
         let Some(call) = self.call.as_mut() else { return };
         call.connected = true;
-        call.tasks.push(tokio::spawn(audio::run(call.socket.clone(), remote, (self.audio)())));
+        call.tasks.push(tokio::spawn(audio::run(call.socket.clone(), remote, (self.audio)(remote.codec.sample_rate()))));
         let (identity, ended, longest) = (call.dialog.id(), self.ended.clone(), self.account.longest_call);
         call.tasks.push(tokio::spawn(async move {
             tokio::time::sleep(longest).await;
             let _ = ended.send((identity, "the longest call time is over".into()));
         }));
-        let _ = self.events.send(Event::Connected { law: remote.law });
+        let _ = self.events.send(Event::Connected { codec: remote.codec });
     }
 
     /// A change of a call: the far side answered, or the call is over.
@@ -342,7 +342,7 @@ impl Worker {
                     match session::read(&response.body) {
                         Some(remote) => self.connect(remote),
                         None => {
-                            let _ = self.ended.send((identity, "the answer has no G.711 audio".into()));
+                            let _ = self.ended.send((identity, "the answer has no G.722 or G.711 audio".into()));
                         }
                     }
                 }

@@ -6,14 +6,15 @@
 //! output is checked. stall_tests.rs runs the real thread in real time.
 //!
 //! The destinations are insert returns that no other test routes: the worker thread of stall_tests.rs, in the same
-//! program, writes a return only when the route table of the Tap routes it.
+//! program, writes a return only when the route table of the Tap routes it. One test takes a main output, and checks
+//! only the flow object of its own worker and what that flow holds.
 
 use crate::worker::Worker;
 use crate::{Output, Router, DESTINATIONS, INSERT_CHANNELS, OUTPUTS, SAMPLE_RATE};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use wbs_mxl::{engine, media_now, write_planar_at, MxlFlow};
-use wbs_rackio::{lock, RING_S};
+use wbs_rackio::{lock, Reader, RING_S};
 
 /// The samples of one pass: 1 millisecond at 48 kHz.
 const STEP: u64 = SAMPLE_RATE as u64 / 1000;
@@ -41,6 +42,8 @@ struct Rig {
     started: Instant,
     /// The first sample of the output that is not checked yet.
     checked: u64,
+    /// The readers that the discovery closes.
+    closing: Vec<Reader>,
 }
 
 impl Rig {
@@ -49,7 +52,7 @@ impl Rig {
         assert!(std::path::Path::new(&engine().shm_base_dir()).starts_with(std::env::temp_dir()), "never the rings of a running Tap");
         let table: &'static Mutex<Router> = Box::leak(Box::new(Mutex::new(Router { outputs: vec![Output::default(); DESTINATIONS] })));
         let time = media_now(SAMPLE_RATE);
-        let mut rig = Rig { worker: Worker::new(table, wbs_rackio::dropouts::counter("router-test")), table, destination: OUTPUTS + insert_channel, revision: 0, time, start: time, started: Instant::now(), checked: time };
+        let mut rig = Rig { worker: Worker::new(table, wbs_rackio::dropouts::counter("router-test")), table, destination: OUTPUTS + insert_channel, revision: 0, time, start: time, started: Instant::now(), checked: time, closing: Vec::new() };
         assert!(insert_channel <= INSERT_CHANNELS);
         rig.route(inputs);
         rig
@@ -62,7 +65,7 @@ impl Rig {
     }
 
     /// Runs `milliseconds` passes. Before each pass each of the `writing` flows writes its level on all its channels up
-    /// to the time of the pass.
+    /// to the time of the pass, and the discovery looks once, at the time of the test (its thread does not run here).
     fn run(&mut self, milliseconds: u64, writing: &[(&Arc<MxlFlow>, f64)]) {
         for _ in 0..milliseconds {
             self.time += STEP;
@@ -70,6 +73,7 @@ impl Rig {
                 write_planar_at(flow, self.time - STEP, &vec![vec![*level; STEP as usize]; flow.channel_count]);
             }
             let now = self.started + Duration::from_micros((self.time - self.start) * 1_000_000 / u64::from(SAMPLE_RATE));
+            self.worker.discovery().look(now, &mut self.closing);
             self.worker.pass(self.revision, self.time, now);
             if let Some(output) = self.worker.output(self.destination) {
                 // The test writes faster than real time: the head of the output is where the worker puts it.
@@ -209,4 +213,107 @@ fn a_restart() {
     rig.skip();
     rig.run(100, &[(&writer, 0.125)]);
     assert_eq!(rig.check(&[&[0.0, 0.125]]).last(), Some(&0.125));
+}
+
+/// A routed input that is not there is looked for by the discovery alone, one time each second. The status says why it
+/// is not open, and it is heard when it comes, with no new route (WardBeckSystems/WBSps.ca-Site-building-tools#64).
+#[test]
+fn a_missing_input_is_opened_by_the_discovery() {
+    let mut rig = Rig::new(104, &["wbs-test-pass-late"]);
+    rig.run(10, &[]);
+    assert!(rig.worker.output(rig.destination).is_none(), "an insert return with no open input has no flow");
+    assert_eq!(lock(rig.table).outputs[rig.destination - 1].error, "wbs-test-pass-late not found");
+    let late = source("wbs-test-pass-late", 1);
+    // The passes alone open nothing: the discovery has tried, and its next try is not yet due.
+    rig.run(500, &[(&late, 0.25)]);
+    assert!(rig.worker.output(rig.destination).is_none(), "not opened before the next try");
+    rig.run(600, &[(&late, 0.25)]);
+    rig.skip(); // the new output flow starts
+    rig.run(100, &[(&late, 0.25)]);
+    rig.check(&[&[0.25]]);
+}
+
+/// The status of a destination that writes gives why one of its inputs is not open.
+#[test]
+fn the_status_names_a_missing_input() {
+    let present = source("wbs-test-pass-present", 1);
+    let mut rig = Rig::new(105, &["wbs-test-pass-present", "wbs-test-pass-absent"]);
+    rig.run(20, &[(&present, 0.25)]);
+    assert_eq!(lock(rig.table).outputs[rig.destination - 1].error, "wbs-test-pass-absent not found");
+    rig.route(&["wbs-test-pass-present"]);
+    rig.run(20, &[(&present, 0.25)]);
+    assert_eq!(lock(rig.table).outputs[rig.destination - 1].error, "");
+}
+
+/// A change of the input of an insert return keeps its flow while the discovery opens the new input
+/// (WardBeckSystems/WBSps.ca-Site-building-tools#64). Why: closed and made again, its readers would hold a dead flow.
+#[test]
+fn a_new_input_keeps_the_return_flow() {
+    let (old, new) = (source("wbs-test-pass-swap-old", 2), source("wbs-test-pass-swap-new", 2));
+    let mut rig = Rig::new(106, &["wbs-test-pass-swap-old"]);
+    rig.run(20, &[(&old, 0.25)]);
+    let output = rig.output();
+    rig.route(&["wbs-test-pass-swap-new"]);
+    for _ in 0..20 {
+        rig.run(1, &[(&new, 0.5)]);
+        assert!(rig.worker.output(rig.destination).is_some_and(|current| Arc::ptr_eq(&current, &output)), "the flow is kept");
+    }
+    rig.skip();
+    rig.run(100, &[(&new, 0.5)]);
+    rig.check(&[&[0.5], &[0.5]]);
+}
+
+/// A change of the input of a main output does not make its flow narrow while the discovery opens the new input.
+#[test]
+fn a_new_input_keeps_the_width_of_the_output() {
+    let (_old, new) = (source("wbs-test-pass-width-old", 2), source("wbs-test-pass-width-new", 2));
+    let mut rig = Rig::new(107, &[]);
+    rig.destination = 5; // a main output
+    rig.route(&["wbs-test-pass-width-old"]);
+    rig.run(20, &[]);
+    let output = rig.output();
+    assert_eq!(output.channel_count, 2);
+    rig.route(&["wbs-test-pass-width-new"]);
+    for _ in 0..20 {
+        rig.run(1, &[]);
+        assert!(Arc::ptr_eq(&rig.output(), &output), "the flow is kept");
+    }
+    rig.run(100, &[(&new, 0.5)]);
+    assert_eq!(rig.samples(0, rig.time - STEP), vec![0.5; STEP as usize], "the new input is heard");
+}
+
+/// A route of an input that is held already, together with a new and wider one, makes the return one time, at the
+/// final width: none while the discovery has not answered for the new input. Why: a reader of a return that is made
+/// narrow and then made again would hold a dead flow.
+#[test]
+fn a_new_return_is_made_one_time() {
+    let (_held, _wide) = (source("wbs-test-pass-once-held", 1), source("wbs-test-pass-once-wide", 2));
+    let mut rig = Rig::new(108, &["wbs-test-pass-once-held"]);
+    rig.run(20, &[]);
+    rig.destination = OUTPUTS + 109;
+    rig.route(&["wbs-test-pass-once-held", "wbs-test-pass-once-wide"]);
+    for _ in 0..20 {
+        rig.run(1, &[]);
+        assert!(rig.worker.output(rig.destination).is_none_or(|current| current.channel_count == 2), "no narrow flow first");
+    }
+    assert_eq!(rig.output().channel_count, 2);
+}
+
+/// A destination with a flow keeps its width until the discovery has answered for each input, also when an input that
+/// is held already is wider. Thus the flow is made again one time, not two.
+#[test]
+fn a_wider_route_makes_the_flow_again_one_time() {
+    let _sources = (source("wbs-test-pass-grow-narrow", 1), source("wbs-test-pass-grow-held", 2), source("wbs-test-pass-grow-new", 4));
+    let mut rig = Rig::new(110, &["wbs-test-pass-grow-held"]);
+    rig.run(20, &[]);
+    rig.destination = OUTPUTS + 111;
+    rig.route(&["wbs-test-pass-grow-narrow"]);
+    rig.run(20, &[]);
+    assert_eq!(rig.output().channel_count, 1);
+    rig.route(&["wbs-test-pass-grow-narrow", "wbs-test-pass-grow-held", "wbs-test-pass-grow-new"]);
+    for _ in 0..20 {
+        rig.run(1, &[]);
+        assert_ne!(rig.output().channel_count, 2, "no flow at a width in between");
+    }
+    assert_eq!(rig.output().channel_count, 4);
 }
