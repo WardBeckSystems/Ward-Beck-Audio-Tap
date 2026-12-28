@@ -22,17 +22,45 @@ pub(crate) fn get(path: &str, query: &str) -> Option<Value> {
     reply_json(wbs_plugin::route_get(path, query))
 }
 
+/// The routes that change the install or bring in code. A hosted page can write a LOGIC program, so a program that
+/// called them would pass by the confirmation on the Tap (host/src/confirm.rs).
+const NOT_FOR_A_PROGRAM: [&str; 3] = ["/api/profile", "/api/site/update", "/api/companions"];
+
 /// Calls POST `path` with `body` in the process. A missing route or a status of 400 or more gives an error.
 ///
 /// The change log (REWINDLE) tags what it changes "logic".
 ///
 /// Why: an ARMED program writes with it (tallies, any /api path, IS-12 set). The error goes into the LOGIC log.
 pub(crate) fn post(path: &str, body: &Value) -> Result<(), String> {
+    // Only a plain route path. Why: a split Tap drops a query and the spaces around a header value on the way to the
+    // other process, so "/api/companions?x" would pass the list below and still reach /api/companions.
+    if path.contains(|character: char| matches!(character, '?' | '#') || character.is_whitespace() || character.is_control()) {
+        return Err(format!("{path:?}: not a route path (no query, spaces or control characters)"));
+    }
+    if NOT_FOR_A_PROGRAM.contains(&path) {
+        return Err(format!("{path}: a LOGIC program may not call this route"));
+    }
     match wbs_plugin::rewindle::as_client(wbs_plugin::rewindle::Who::named("logic"), || wbs_plugin::route_post(path, &body.to_string())) {
         None => Err(format!("no route {path}")),
         Some(Err(error)) => Err(error),
         Some(Ok(Reply::Json(code, body))) if code >= 400 => Err(format!("{code} {}", String::from_utf8_lossy(&body))),
         Some(Ok(Reply::Empty(code))) if code >= 400 => Err(format!("{code}")),
         Some(Ok(_)) => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_program_does_not_change_the_install() {
+        // Named here, not read from the list: a route that leaves the list must fail this test.
+        for path in ["/api/profile", "/api/site/update", "/api/companions"] {
+            assert!(post(path, &Value::Null).is_err_and(|why| why.contains("may not")), "{path}");
+            for disguised in [format!("{path}?x"), format!("{path}#x"), format!("{path} "), format!(" {path}"), format!("{path}\r\nx: y")] {
+                assert!(post(&disguised, &Value::Null).is_err_and(|why| why.contains("not a route path")), "{disguised:?}");
+            }
+        }
     }
 }

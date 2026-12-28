@@ -79,6 +79,12 @@ pub fn request(address: SocketAddr, method: &str, target: &str, headers: &[(Stri
 /// Why (#39): on a loopback port a connect waits only when the rack's accept queue is full (a busy start-up). A call
 /// that can be asked again (a service call, a birth) fails fast then, instead of holding a supervisor worker 2 seconds.
 pub fn request_with(address: SocketAddr, method: &str, target: &str, headers: &[(String, String)], body: &[u8], connect: Duration, timeout: Duration) -> Result<Response, String> {
+    // A line break would end the header early and start a second request, with no Origin, on the same connection. Why:
+    // a target can come from a LOGIC program, which a hosted page can write.
+    let breaks_a_line = |text: &str| text.contains(['\r', '\n']);
+    if breaks_a_line(method) || breaks_a_line(target) || headers.iter().any(|(key, value)| breaks_a_line(key) || breaks_a_line(value)) {
+        return Err("a line break in the request line or a header: not sent".into());
+    }
     let mut head = format!("{method} {target} HTTP/1.1\r\nHost: 127.0.0.1\r\n{}: {}\r\n", super::TOKEN, super::token());
     for (key, value) in headers {
         if !(key.eq_ignore_ascii_case("Content-Length") || key.eq_ignore_ascii_case("Host") || key.eq_ignore_ascii_case("Connection") || key.eq_ignore_ascii_case("Transfer-Encoding")) {
@@ -184,5 +190,21 @@ pub fn tunnel(address: SocketAddr, head: &str, rest: &[u8], page: TcpStream) {
     let _ = page.shutdown(std::net::Shutdown::Both);
     if let Ok(back_thread) = back {
         let _ = back_thread.join();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A target or a header with a line break is not sent: it would start a second request.
+    #[test]
+    fn a_line_break_is_not_sent() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let timeout = Duration::from_millis(200);
+        for (target, headers) in [("/a\r\n\r\nPOST /api/abandon", vec![]), ("/a", vec![("X-WBS-Target".to_string(), "/b\nx: y".to_string())])] {
+            assert!(request(address, "POST", target, &headers, b"", timeout).is_err_and(|why| why.starts_with("a line break")), "{target:?}");
+        }
     }
 }
