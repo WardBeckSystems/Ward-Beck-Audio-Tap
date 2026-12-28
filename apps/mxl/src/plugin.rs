@@ -5,7 +5,7 @@
 //! The receivers' rings and audio go out on the same routes (through their service).
 //!
 //! Why a separate file: the routes are one job. The data plane service is in service.rs, and the graph and the
-//! signal path are in graph.rs. lib.rs re-exports `plug`; the host calls it.
+//! signal path are in graph.rs. lib.rs calls `plug` from its own `plug`, which the host calls.
 //!
 //! API (Application Programming Interface):
 //! - GET /api/mxl: the telemetry (engine flows and all domains); `?fields=flow_id,label,…` keeps only those keys of
@@ -14,6 +14,7 @@
 //! - GET /api/graph: the signal map (graph.rs).
 //! - GET /api/mxl/waveform, /api/mxl/flow/<id>/waveform | /pcm | /levels | /slice.
 //! - GET, POST /api/bitspitters, /api/bitspitter/<n>, /api/arpeggio, /api/shepard.
+//! - GET /api/shepard/settings: the Shepard settings alone, which gives no ring (shepard.rs).
 //! - POST /api/mxl/low_tone {"hz": 400 | 100} (the frequency in hertz).
 //! - GET and POST /api/mxl/ot157 {"on", "freq", "level_db"}: the M446 OT157 oscillator's flow (ot157.rs).
 use serde_json::{json, Map, Value};
@@ -380,6 +381,7 @@ impl Plugin for Mxl {
             "/api/bitspitters" => Ok(json_reply(&crate::spitters::status_all())),
             "/api/arpeggio" => Ok(json_reply(&crate::arpeggio::status())),
             "/api/shepard" => Ok(json_reply(&crate::shepard::status())),
+            "/api/shepard/settings" => Ok(json_reply(&crate::shepard::settings())),
             route if spitter_size(route).is_some() => {
                 match crate::spitters::status(&spitter_size(route).unwrap()) {
                     Ok(answer) => Ok(json_reply(&answer)),

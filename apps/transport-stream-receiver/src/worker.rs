@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 use socket2::{Domain, InterfaceIndexOrAddress, Protocol, Socket, Type};
 
-use crate::engine::{Engine, Sink, RATE};
+use crate::engine::{Engine, Sink, Stream, RATE};
 use crate::settings::Settings;
 
 /// The name of the settings file beside the Tap's log.
@@ -128,6 +128,20 @@ fn open(settings: &Settings) -> Result<Vec<(Input, UdpSocket)>, String> {
 #[derive(Default)]
 struct Flows {
     flows: BTreeMap<u16, (Arc<wbs_mxl::MxlFlow>, usize)>,
+}
+
+impl Flows {
+    /// The flows that were written in the last second, each with its stream's slips before the next step: a slip on
+    /// them is a gap in audio that runs.
+    fn running(&self, streams: &BTreeMap<u16, Stream>) -> Vec<(u16, u64, Arc<wbs_mxl::MxlFlow>)> {
+        let now = wbs_common::current_tai_ns();
+        let longest = (wbs_mxl::DROPOUT_MAXIMUM_SECONDS * 1e9) as u64;
+        self.flows
+            .iter()
+            .filter(|(_, (flow, _))| now.saturating_sub(flow.header().tai_timestamp_ns) <= longest)
+            .map(|(packet_identifier, (flow, _))| (*packet_identifier, streams.get(packet_identifier).map_or(0, |stream| stream.slips), flow.clone()))
+            .collect()
+    }
 }
 
 /// The flow identifier of a stream.
@@ -271,9 +285,16 @@ fn receive(settings: Settings, sockets: &[(Input, UdpSocket)], changed: impl Fn(
                 }
             }
         }
+        let running = flows.running(&engine.streams);
         for ordered in engine.step(now, wbs_mxl::media_now(RATE as u32), &mut flows) {
             if let Some((socket, address)) = &video {
                 let _ = socket.send_to(&ordered, address);
+            }
+        }
+        // a stream's slips count on its flow, where the slips of each flow are read (XTM.WBSps.ca#280)
+        for (packet_identifier, slips, flow) in running {
+            if engine.streams.get(&packet_identifier).is_some_and(|stream| stream.slips > slips) {
+                flow.count_underrun();
             }
         }
         if now - published >= 0.1 {

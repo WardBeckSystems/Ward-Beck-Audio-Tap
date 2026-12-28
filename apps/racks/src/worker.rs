@@ -11,10 +11,14 @@
 
 use crate::{model_of, out_flow_id, word, Shared};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, Once};
 use std::time::Duration;
 use wbs_mxl::{engine, MxlFlow};
+use wbs_rackio::pace::{loud, Pace, REST_WAKE};
 use wbs_rackio::{lock, peaks_at_rate, IdleWait, Reader, MAX_BLOCK, MAX_CHANNELS, RING_S};
+
+/// How often the watch looks for the missing sources: a module plays within this time after its source appears.
+const LOOK_FOR_SOURCE: Duration = Duration::from_secs(1);
 
 /// Points module `id` at the flow `source` (empty: no flow). The module's thread stops and, with a source, starts again.
 ///
@@ -40,9 +44,70 @@ pub(crate) fn set_source(id: &str, module: &Shared, source: String) {
     }
     let stop = Arc::new(AtomicBool::new(false));
     lock(module).stop = Some(stop.clone());
-    let (id, module) = (id.to_string(), module.clone());
-    wbs_log::info("racks", &format!("{id}: receiving {source}"));
-    std::thread::Builder::new().name(format!("rack-{id}")).spawn(move || worker(&id, &module, &stop)).ok();
+    let entry = Waiting { id: id.to_string(), module: module.clone(), source, stop };
+    wbs_log::info("racks", &format!("{}: receiving {}", entry.id, entry.source));
+    if Reader::open(&entry.source).is_some() {
+        start_worker(entry);
+    } else {
+        wait_for_source(entry);
+    }
+}
+
+/// A module whose source is not there.
+struct Waiting {
+    id: String,
+    module: Shared,
+    source: String,
+    /// Set when the module gets another source (or none): the entry then leaves the watch.
+    stop: Arc<AtomicBool>,
+}
+
+/// The modules that wait for their sources. Why: one thread looks for all of them.
+static WAITING: Mutex<Vec<Waiting>> = Mutex::new(Vec::new());
+
+/// Starts the thread of a module whose source is there.
+fn start_worker(entry: Waiting) {
+    std::thread::Builder::new().name(format!("rack-{}", entry.id)).spawn(move || worker(entry)).ok();
+}
+
+/// Puts a module on the watch of the missing sources.
+///
+/// Why: a thread for each module that retried each second ran for flows that did not exist: 23 of 51 modules on a
+/// running Tap (Ward-Beck-Audio-Tap#38).
+fn wait_for_source(entry: Waiting) {
+    lock(&entry.module).error = format!("{}: not found", entry.source);
+    lock(&WAITING).push(entry);
+    static WATCH: Once = Once::new();
+    WATCH.call_once(|| {
+        std::thread::Builder::new()
+            .name("racks-watch".into())
+            .spawn(|| loop {
+                std::thread::sleep(LOOK_FOR_SOURCE);
+                // The sources are opened with the list free: a look in shared memory can take a while.
+                let waiting = std::mem::take(&mut *lock(&WAITING));
+                let mut waiting = waiting;
+                let found = take_found(&mut waiting, |source| Reader::open(source).is_some());
+                lock(&WAITING).append(&mut waiting);
+                found.into_iter().for_each(start_worker);
+            })
+            .ok();
+    });
+}
+
+/// Takes the entries whose source `there` finds out of `waiting`, and drops the stopped ones.
+fn take_found(waiting: &mut Vec<Waiting>, mut there: impl FnMut(&str) -> bool) -> Vec<Waiting> {
+    let mut found = Vec::new();
+    for entry in std::mem::take(waiting) {
+        if entry.stop.load(Ordering::Acquire) {
+            continue;
+        }
+        if there(&entry.source) {
+            found.push(entry);
+        } else {
+            waiting.push(entry);
+        }
+    }
+    found
 }
 
 /// Removes the module's output flow from the MXL (Media eXchange Layer) pool and clears its channels and peaks.
@@ -99,8 +164,10 @@ fn close_ways(flows: &mut Vec<Arc<MxlFlow>>) {
 /// Runs one module until `stop` is set: it reads the new audio of its source, runs the DSP on it and writes it out.
 ///
 /// Why: each rack module is an MXL receiver, its DSP and an MXL transmitter. The thread opens the source again when
-/// the writer goes away or when 2 s pass with no frame (the flow can be made again in a different place).
-fn worker(id: &str, module: &Shared, stop: &AtomicBool) {
+/// the writer goes away or when 2 s pass with no frame (the flow can be made again in a different place). A source
+/// that is gone ends the thread: the module goes back on the watch (`wait_for_source`).
+fn worker(entry: Waiting) {
+    let (id, module, stop) = (entry.id.as_str(), &entry.module, entry.stop.as_ref());
     // Real-time first: a 1 millisecond loop must not wait behind the load (Ward-Beck-Audio-Tap#34).
     let _ = wbs_rackio::rt::promote(wbs_rackio::rt::PRIO);
     let (source, key_source) = { let locked = lock(module); (locked.source.clone(), locked.key.clone()) };
@@ -119,7 +186,7 @@ fn worker(id: &str, module: &Shared, stop: &AtomicBool) {
     let mut way_flows: Vec<Arc<MxlFlow>> = Vec::new();
     let mut way_buffers: Vec<Vec<Vec<f32>>> = Vec::new();
     // The pace of the loop: 2 milliseconds while there is sound, one pass each 80 milliseconds at rest (Tap #31).
-    let mut pace = Pace::new(std::time::Instant::now());
+    let mut pace = Pace::new(std::time::Instant::now(), ACTIVE_WAKE, REST_WAKE);
     while !stop.load(Ordering::Acquire) {
         if reader.is_none() {
             reader = Reader::open(&source);
@@ -137,9 +204,9 @@ fn worker(id: &str, module: &Shared, stop: &AtomicBool) {
                     continue;
                 }
                 None => {
-                    lock(module).error = format!("{source}: not found");
-                    std::thread::sleep(Duration::from_secs(1));
-                    continue;
+                    close_ways(&mut way_flows);
+                    wait_for_source(entry);
+                    return;
                 }
             }
         }
@@ -255,43 +322,9 @@ fn worker(id: &str, module: &Shared, stop: &AtomicBool) {
     close_ways(&mut way_flows);
 }
 
-/// The level under which a sample is silence (-100 dBFS). Why: the rest of a module (`Pace`).
-const QUIET: f32 = 1e-5;
-/// How long a module keeps its 2 milliseconds pace after the last sound in or out: the tails of the DSP (release, hold, an
-/// echo) ring out first.
-const TAIL: Duration = Duration::from_secs(4);
-/// The pass of a module while there is sound: 2 milliseconds, so that its output follows the source closely.
+/// The pass of a module while there is sound: 2 milliseconds, so that its output follows the source closely. At rest it
+/// is `REST_WAKE`, one block each 80 milliseconds (wbs-rackio pace.rs, Ward-Beck-Audio-Tap#31).
 const ACTIVE_WAKE: Duration = Duration::from_millis(2);
-/// The pass of a resting module: one block each 80 milliseconds (under MAX_BLOCK, 100 milliseconds, so the source does not skip ahead).
-const REST_WAKE: Duration = Duration::from_millis(80);
-
-/// Tells if a block carries sound. Why: a module rests only when its input, its KEY and its output are silent.
-fn loud(channels: &[Vec<f32>]) -> bool {
-    channels.iter().any(|channel| channel.iter().any(|sample| sample.abs() > QUIET))
-}
-
-/// The pace of a module's loop: 2 milliseconds while there is sound, 80 milliseconds once input and output were silent for `TAIL`.
-///
-/// Why: a routed module whose source commits silence each 100 frames woke approximately 455 times a second, forty of them
-/// in the COMPRESSOR / FILTERS racks (Ward-Beck-Audio-Tap#31, check of #30). At rest it still runs its DSP on every
-/// frame (bigger blocks, so the DSP state stays right) and writes its output, like a resting place (venues mix.rs).
-struct Pace {
-    sound: std::time::Instant,
-}
-
-impl Pace {
-    /// A pace that starts awake. Why: a new source plays at once.
-    fn new(now: std::time::Instant) -> Pace {
-        Pace { sound: now }
-    }
-    /// Gives the sleep after a pass that `heard` sound (in, KEY or out) at `now`. Why: the one rule of the loop's pace.
-    fn after(&mut self, heard: bool, now: std::time::Instant) -> Duration {
-        if heard {
-            self.sound = now;
-        }
-        if now.duration_since(self.sound) >= TAIL { REST_WAKE } else { ACTIVE_WAKE }
-    }
-}
 
 /// Opens the module's output flow: as many channels as its source, at the source's rate, with the label
 /// "<source label>.<word>". It keeps the flow when nothing changed.
@@ -321,30 +354,17 @@ fn open_output(id: &str, module: &Shared, reader: &Reader) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Instant;
 
+    /// A module whose source is not there has no thread; it is received when the source appears, and a new source or
+    /// none takes it off the watch. Why: Ward-Beck-Audio-Tap#38.
     #[test]
-    fn silence_rests_after_the_tail_and_sound_wakes_at_once() {
-        let start = Instant::now();
-        let mut pace = Pace::new(start);
-        assert_eq!(pace.after(false, start), ACTIVE_WAKE, "a new source starts awake");
-        assert_eq!(pace.after(false, start + Duration::from_millis(3900)), ACTIVE_WAKE, "the tail rings out first");
-        assert_eq!(pace.after(false, start + TAIL), REST_WAKE, "silence after the tail rests");
-        assert_eq!(pace.after(true, start + Duration::from_secs(9)), ACTIVE_WAKE, "sound wakes at once");
-        assert_eq!(pace.after(false, start + Duration::from_secs(10)), ACTIVE_WAKE);
-        assert_eq!(pace.after(false, start + Duration::from_secs(13)), REST_WAKE);
-    }
-
-    #[test]
-    fn loud_is_above_minus_100_dbfs() {
-        assert!(!loud(&[vec![0.0; 64], vec![5e-6; 64]]));
-        assert!(loud(&[vec![0.0; 64], vec![0.0, -2e-5]]));
-        assert!(!loud(&[]));
-    }
-
-    #[test]
-    fn a_rest_pass_stays_under_the_skip() {
-        // At rest a pass reads approximately REST_WAKE of audio; it must stay under MAX_BLOCK, or the reader skips ahead.
-        assert!((REST_WAKE.as_secs_f64() * 48000.0) < MAX_BLOCK as f64);
+    fn a_missing_source_waits_with_no_thread() {
+        let stop = Arc::new(AtomicBool::new(false));
+        let gone = Arc::new(AtomicBool::new(true));
+        let waiting = |id: &str, source: &str, stop: &Arc<AtomicBool>| Waiting { id: id.into(), module: Arc::new(Mutex::new(crate::Module::new("M466.2").unwrap())), source: source.into(), stop: stop.clone() };
+        let mut list = vec![waiting("m1", "there", &stop), waiting("m2", "not-there", &stop), waiting("m3", "there", &gone)];
+        let found = take_found(&mut list, |source| source == "there");
+        assert_eq!(found.iter().map(|entry| entry.id.as_str()).collect::<Vec<_>>(), ["m1"], "the source that appeared");
+        assert_eq!(list.iter().map(|entry| entry.id.as_str()).collect::<Vec<_>>(), ["m2"], "a stopped one leaves the watch");
     }
 }

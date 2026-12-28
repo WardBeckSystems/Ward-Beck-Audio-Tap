@@ -1,10 +1,12 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The warm pass of the router allocates nothing, with an engine flow and another writer's ring as its inputs
-//! (WardBeckSystems/WBSps.ca-Site-building-tools#64).
+//! The warm pass of the router allocates nothing, with an engine flow and another writer's ring as its inputs, an input
+//! that is missing, and an engine flow that its writer makes again (WardBeckSystems/WBSps.ca-Site-building-tools#64).
 //!
 //! Why a separate file: it sets the allocator of the test program, which counts the allocations of the thread that
 //! asks for it. The two look-ups of the paths `/wbs-router-warm` and `/wbs-router-done` mark the counted passes in a
-//! system-call trace (`strace -f -e trace=openat,statx`), which shows that they open no file.
+//! system-call trace (`strace -f -e trace=openat,statx`), which shows the files that the thread of the passes opens
+//! between them: the reader mark (`read.stamp`, once each second) is still one. The discovery looks on its own
+//! thread, as in the Tap. Only allocations and reallocations are counted, not the memory that a pass frees.
 
 use crate::worker::Worker;
 use crate::{Output, Router, DESTINATIONS, OUTPUTS, SAMPLE_RATE};
@@ -65,18 +67,31 @@ fn a_warm_pass_allocates_nothing() {
     wbs_mxl::register_flow(own.clone());
     let other = source("wbs-allocation-other"); // not registered: the router reads it as another writer's ring
     let table: &'static Mutex<Router> = Box::leak(Box::new(Mutex::new(Router { outputs: vec![Output::default(); DESTINATIONS] })));
-    lock(table).outputs[OUTPUTS - 1].inputs = vec![own.flow_id.clone(), other.flow_id.clone()];
+    lock(table).outputs[OUTPUTS - 1].inputs = vec![own.flow_id.clone(), other.flow_id.clone(), "wbs-allocation-missing".to_string()];
     let mut worker = Worker::new(table, wbs_rackio::dropouts::counter("router-allocation-test"));
     let start = media_now(SAMPLE_RATE);
     let started = Instant::now();
     let external = ExtFlow::native(&other.flow_id, "OTHER", &mxl_engine.domain_id(), other.flow_dir().into()).expect("the ring of the other writer");
-    worker.hold_input(&other.flow_id, Reader::Ext(Box::new(HeldRing::new(external))), started);
+    worker.hold_input(&other.flow_id, Reader::Ext(Box::new(HeldRing::new(external))));
     let level = vec![vec![0.25; STEP as usize]; 2];
-    let mut run = |first: u64, last: u64, counted: bool| {
+    // The discovery on its own thread, one look when the test asks for it, so that the test sets the pace.
+    let (ask, asked) = std::sync::mpsc::channel::<Instant>();
+    let (answer, answered) = std::sync::mpsc::channel::<()>();
+    let discovery = worker.discovery();
+    std::thread::spawn(move || {
+        let mut closing = Vec::with_capacity(DESTINATIONS);
+        for now in asked {
+            discovery.look(now, &mut closing);
+            answer.send(()).expect("the test waits");
+        }
+    });
+    let mut run = |own: &Arc<MxlFlow>, first: u64, last: u64, counted: bool| {
         for step in first..last {
             let time = start + step * STEP;
-            write_planar_at(&own, time - STEP, &level);
+            write_planar_at(own, time - STEP, &level);
             write_planar_at(&other, time - STEP, &level);
+            ask.send(started + Duration::from_millis(step)).expect("the discovery thread runs");
+            answered.recv().expect("the discovery answers");
             COUNTING.set(counted);
             worker.pass(1, time, started + Duration::from_millis(step));
             COUNTING.set(false);
@@ -87,12 +102,26 @@ fn a_warm_pass_allocates_nothing() {
             }
         }
     };
-    run(1, 500, false);
+    run(&own, 1, 500, false);
     let _ = std::fs::metadata("/wbs-router-warm");
-    run(500, 1500, true);
+    // The missing input is tried again in these passes.
+    run(&own, 500, 1500, true);
     let _ = std::fs::metadata("/wbs-router-done");
-    assert_eq!(ALLOCATIONS.get(), 0, "allocations in 1000 warm passes");
+    assert_eq!(ALLOCATIONS.get(), 0, "allocations in 1000 warm passes with a missing input");
+    // The writer makes its flow again: the router finds that after the input stalls, and takes the new one. The first
+    // time warms the block buffers up to the size of the catch-up after a stall; the second time is counted.
+    let remake = || {
+        let flow = source("wbs-allocation-own");
+        wbs_mxl::register_flow(flow.clone());
+        flow
+    };
+    run(&remake(), 1500, 3500, false);
+    let again = remake();
+    let _ = std::fs::metadata("/wbs-router-warm");
+    run(&again, 3500, 5500, true);
+    let _ = std::fs::metadata("/wbs-router-done");
+    assert_eq!(ALLOCATIONS.get(), 0, "allocations in 2000 passes across an input made again");
     let written = worker.output(OUTPUTS).expect("the output is written");
-    let heard = written.read_planar(((start + 1400 * STEP) % written.buffer_length as u64) as usize, 1);
+    let heard = written.read_planar(((start + 5400 * STEP) % written.buffer_length as u64) as usize, 1);
     assert_eq!(heard[0][0], 0.5, "both inputs are heard");
 }

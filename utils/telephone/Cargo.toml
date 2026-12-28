@@ -1,7 +1,7 @@
 # Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 [package]
 name = "wbs-telephone"
-description = "A SIP (Session Initiation Protocol) telephone line: register, call, answer, hang up, one mono G.711 channel each way"
+description = "A SIP (Session Initiation Protocol) telephone line: register, call, answer, hang up, one mono G.722 or G.711 channel each way"
 version = "26.12.22"
 edition = "2021"
 license-file = "../../LICENSE"
@@ -13,6 +13,8 @@ publish = false
 [workspace]
 
 [dependencies]
+# audio-codec (MIT): G.722 in Rust. Without its Opus and G.729 parts, which build C libraries.
+audio-codec = { version = "0.4", default-features = false, features = ["std"] }
 # rsipstack (MIT): the SIP messages, transactions and dialogs. Without its TLS, WebSocket and name lookup parts.
 rsipstack = { version = "0.8", default-features = false, features = ["platform-tokio"] }
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time", "signal"] }

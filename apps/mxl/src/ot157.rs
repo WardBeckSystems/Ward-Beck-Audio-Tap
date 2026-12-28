@@ -19,10 +19,10 @@ pub const FLOW_ID: &str = "wbs-flow-ot157";
 /// The flow label of the oscillator. Why: the router and the meters show it.
 pub const LABEL: &str = "Ward-Beck M446 McCurdy OT157 Oscillator Flow (Float32 5.1)";
 /// The frequencies of the panel, in hertz: the dial (2 … 20) times the range (10, 100, 1000). Why: a post is held to them.
-const FREQUENCIES: (f64, f64) = (20.0, 20000.0);
+pub(crate) const FREQUENCIES: (f64, f64) = (20.0, 20000.0);
 /// The levels of the panel, in dBFS: −50 dBu (decibels relative to 0.775 volt) … +18 dBu with ±1 decibel of trim, 0 dBu
 /// being −18 dBFS. Why: a post is held to them.
-const LEVELS: (f64, f64) = (-69.0, 1.0);
+pub(crate) const LEVELS: (f64, f64) = (-69.0, 1.0);
 
 /// What the oscillator plays, and whether it is on. Why: the API (Application Programming Interface) sets it, and the tone
 /// worker reads it.
@@ -87,5 +87,30 @@ mod tests {
         assert!(matches!(posted, Some(Ok(_))), "the post is answered");
         assert!(matches!(crate::plugin::Mxl.get("/api/mxl/ot157", ""), Some(Ok(_))), "the read is answered");
         assert_eq!(panel(), (false, 100.0, -30.0));
+        // Each parameter of the registry: what its write posts, its read finds at its pointer (parameters.rs).
+        let _serial_guard = wbs_common::profile::serial();
+        wbs_common::profile::set_unsaved(wbs_common::profile::Profile::Full); // the default profile transmits nothing
+        wbs_common::profile::set_test_mode_unsaved(true);
+        let mut checked = 0;
+        for parameter in crate::parameters::params() {
+            let (route, pointer) = parameter.get.clone().expect("every parameter here can be read");
+            if route != "/api/mxl/ot157" {
+                continue;
+            }
+            let values = match parameter.kind.range() {
+                Some((minimum, maximum)) => vec![json!(minimum), json!(maximum)],
+                None => vec![json!(true), json!(false)],
+            };
+            for value in values {
+                let (post_route, body) = parameter.body(&value).expect("a body");
+                assert!(matches!(crate::plugin::Mxl.post(&post_route, &body.to_string()), Some(Ok(_))), "{}", parameter.path);
+                let Some(Ok(answer)) = crate::plugin::Mxl.get(&route, "") else { panic!("the read is not answered") };
+                let answer = wbs_plugin::params::reply_value(&Ok(answer)).expect("JSON");
+                let read = answer.pointer(&pointer).unwrap_or_else(|| panic!("{} reads nothing at {pointer}", parameter.path));
+                assert_eq!(parameter.coerce(read), parameter.coerce(&value), "{}", parameter.path);
+            }
+            checked += 1;
+        }
+        assert_eq!(checked, 3);
     }
 }

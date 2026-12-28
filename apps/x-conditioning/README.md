@@ -17,9 +17,18 @@ installer sets this up with the line `conditioning` of its list ([linux/README.m
 ## Up, down and cross conversion
 
 `src/conversion.rs` gives the steps between two formats (de-interlace, scale, rate convert, interlace). The
-mxl-frame-rate-converter does 1920 x 1080 only, with a progressive output: it de-interlaces and converts the rate, and
-no scaler is driven yet, so no raster is changed. `conditioning/frc/alignment_milliseconds` is the audio delay that
-matches its picture: the delay it reports while it passes one, else 0. Nothing delays the audio from it yet.
+mxl-frame-rate-converter does 1920 x 1080 only, with a progressive output: it de-interlaces and converts the rate.
+`conditioning/frc/alignment_milliseconds` is the audio delay that matches its picture: the delay it reports while it
+passes one, else 0. Nothing delays the audio from it yet.
+
+SCALER 1-2 changes the raster of a progressive picture (RASTER ring: HD 720, HD 1080, Ultra HD and three upright or
+square sizes) and its frame rate (RATE ring, `videorate`: whole pictures repeated or dropped, no motion made up), in one
+program. Its latency is the `alignment_milliseconds` of `GET /api/conditioning/scaler`: with a changed rate the latency of each
+picture swings by up to a picture, so the figure is an average, held until it is a whole picture away. **Interlaced pictures are not
+converted by SCALER**: `mxlsrc` and `mxlsink` of GStreamer refuse interlaced flows.
+
+Every raster pair and frame rate on real programs, with a private folder of flows:
+`WBS_MXL_SO=<folder>/libmxl.so cargo test -p wbs-x-conditioning -- --ignored every_raster_pair --nocapture`.
 
 <!-- made:protocols (cargo test -p wbs-x-control-protocols, WBS_WRITE_README=1 writes it) -->
 ## Control by a protocol
@@ -73,6 +82,7 @@ Module (device name): `conditioning`.
 | `conditioning/sc1/engaged` | SCALER <n> · ENGAGE | bool | yes | yes (on air) | `GetConditioningSc1Engaged`, `SetConditioningSc1Engaged` |
 | `conditioning/sc1/ratio` | SCALER <n> · RATIO | enum: 16:9, 9:16, 4:5, 1:1, free | yes | yes (on air) | `GetConditioningSc1Ratio`, `SetConditioningSc1Ratio` |
 | `conditioning/sc1/raster` | SCALER <n> · RASTER | enum: source, 1920x1080, 1280x720, 3840x2160 … (7 values) | yes | yes (on air) | `GetConditioningSc1Raster`, `SetConditioningSc1Raster` |
+| `conditioning/sc1/rate` | SCALER <n> · RATE | enum: source, 24000/1001, 24/1, 25/1 … (9 values) | yes | yes (on air) | `GetConditioningSc1Rate`, `SetConditioningSc1Rate` |
 | `conditioning/sc1/left` | SCALER <n> · X | number 0 … 8192, step 2 | yes | yes (on air) | `GetConditioningSc1Left`, `SetConditioningSc1Left` |
 | `conditioning/sc1/top` | SCALER <n> · Y | number 0 … 8192, step 2 | yes | yes (on air) | `GetConditioningSc1Top`, `SetConditioningSc1Top` |
 | `conditioning/sc1/width` | SCALER <n> · WIDTH | number 0 … 8192, step 2 | yes | yes (on air) | `GetConditioningSc1Width`, `SetConditioningSc1Width` |
@@ -86,6 +96,7 @@ Module (device name): `conditioning`.
 | `conditioning/sc2/engaged` | SCALER <n> · ENGAGE | bool | yes | yes (on air) | `GetConditioningSc2Engaged`, `SetConditioningSc2Engaged` |
 | `conditioning/sc2/ratio` | SCALER <n> · RATIO | enum: 16:9, 9:16, 4:5, 1:1, free | yes | yes (on air) | `GetConditioningSc2Ratio`, `SetConditioningSc2Ratio` |
 | `conditioning/sc2/raster` | SCALER <n> · RASTER | enum: source, 1920x1080, 1280x720, 3840x2160 … (7 values) | yes | yes (on air) | `GetConditioningSc2Raster`, `SetConditioningSc2Raster` |
+| `conditioning/sc2/rate` | SCALER <n> · RATE | enum: source, 24000/1001, 24/1, 25/1 … (9 values) | yes | yes (on air) | `GetConditioningSc2Rate`, `SetConditioningSc2Rate` |
 | `conditioning/sc2/left` | SCALER <n> · X | number 0 … 8192, step 2 | yes | yes (on air) | `GetConditioningSc2Left`, `SetConditioningSc2Left` |
 | `conditioning/sc2/top` | SCALER <n> · Y | number 0 … 8192, step 2 | yes | yes (on air) | `GetConditioningSc2Top`, `SetConditioningSc2Top` |
 | `conditioning/sc2/width` | SCALER <n> · WIDTH | number 0 … 8192, step 2 | yes | yes (on air) | `GetConditioningSc2Width`, `SetConditioningSc2Width` |

@@ -84,8 +84,9 @@ write the domains folder as user 1000: for a user with another number they canno
 `--without conditioning` removes them and keeps their settings volumes (the installer prints the command that removes
 those); the uninstaller removes them too, and with `--purge` the volumes of containers that are still installed.
 
-**TEST MODE** (off on a new install): the test transmitters (tones, Bit Spitter, batch, arpeggio, DA outputs, wrapped
-streams) stay off the network until you light TEST MODE in the XTM's SETTINGS. See [docs/DEPLOYMENT.md](../docs/DEPLOYMENT.md).
+**TEST MODE** (off on a new install): the test transmitters (tones, Bit Spitter, batch, arpeggio, Shepard tones,
+DA outputs, wrapped streams) stay off the network until you light TEST MODE in the XTM's SETTINGS. It does not stop timecode and clock
+senders, but Discovery does not announce the clock, scoreboard and ANC (ancillary data) streams while it is off. See [docs/DEPLOYMENT.md](../docs/DEPLOYMENT.md).
 
 `install.sh` picks the binary for this CPU and starts the Tap at login. After your answer it uses sudo for the lines that
 belong to the system (packages, the PTP permission, the group `pipewire`, the udev rule, the browser policy, the firewall). Without sudo the Tap is

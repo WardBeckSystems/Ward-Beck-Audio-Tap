@@ -48,6 +48,7 @@ pub(crate) use wbs_sdp::inflate;
 mod listen;
 pub mod plugin;
 mod ptp;
+mod flow_clock;
 mod node_clock;
 mod ptp_apk;
 mod ptp_capture;
@@ -208,6 +209,9 @@ pub fn start(stop: Arc<AtomicBool>) {
     if STARTED.swap(true, Ordering::SeqCst) {
         return;
     }
+    // Local flows drift too, so this runs in each profile and with each PTP source (flow_clock.rs).
+    let follow_stop = stop.clone();
+    let _ = std::thread::Builder::new().name("aoip-flow-clock".into()).spawn(move || flow_clock::follow(&follow_stop));
     if !wbs_common::profile::receive() {
         // Local only (Tap #9): no SAP/SIP/PTP sockets and no PTP sniffer. The snapshot says "local_only" so the
         // Timing tab shows why it is empty (and asks for no setcap). A switch back to a listening profile needs a restart.

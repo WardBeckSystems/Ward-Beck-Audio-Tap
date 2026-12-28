@@ -1,7 +1,10 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! SCALER 1-2: aspect ratio, crop and scaling of an MXL (Media eXchange Layer) video flow (XTM.WBSps.ca#272).
+//! SCALER 1-2: aspect ratio, crop, scaling and frame rate of an MXL (Media eXchange Layer) video flow (XTM.WBSps.ca#272,
+//! #281).
 //!
-//! Each unit is one GStreamer child program, `mxlsrc ! videocrop ! videoscale ! mxlsink` (pipeline.rs watches it). The
+//! Each unit is one GStreamer child program, `mxlsrc ! videocrop ! videoscale ! mxlsink` (pipeline.rs watches it), with
+//! `videorate` when another frame rate is asked (it repeats or drops whole pictures; no motion is made up). conversion.rs
+//! gives the steps. Interlaced flows are refused: `mxlsrc` and `mxlsink` carry progressive pictures only. The
 //! rectangle comes from crop.rs. A unit reads one flow and writes its own flow beside it; both units may read the same
 //! one. A picture whose shape differs from the output raster is scaled with black borders, never stretched.
 //!
@@ -13,6 +16,7 @@
 //! pipelines really add, measured from the write times of the two flows; 0 when no unit is engaged; null before any
 //! unit has a source. The settings are saved in scaler.json beside the Tap log.
 
+use crate::conversion::{plan, Format, PictureRate, Scan, Step};
 use crate::crop::{crop_rectangle, fit_rectangle, Raster, Rectangle, ASPECT_RATIOS};
 use crate::pipeline::{self, Flow, Runner};
 use serde::{Deserialize, Serialize};
@@ -28,6 +32,8 @@ pub const PRESETS: usize = 6;
 pub const RATIOS: &[&str] = &["16:9", "9:16", "4:5", "1:1", "free"];
 /// The output raster ring. "source" keeps the size of the input.
 pub const RASTERS: &[&str] = &["source", "1920x1080", "1280x720", "3840x2160", "1080x1920", "1080x1350", "1080x1080"];
+/// The output frame rate ring. "source" keeps the rate of the input.
+pub const RATES: &[&str] = &["source", "24000/1001", "24/1", "25/1", "30000/1001", "30/1", "50/1", "60000/1001", "60/1"];
 /// The output flow of each unit. Why: a fixed identifier, so a receiver stays connected over a restart.
 pub const OUTPUT_FLOWS: [&str; UNITS] = ["57425343-4c52-4000-8000-000000000001", "57425343-4c52-4000-8000-000000000002"];
 
@@ -37,6 +43,8 @@ pub const OUTPUT_FLOWS: [&str; UNITS] = ["57425343-4c52-4000-8000-000000000001",
 pub struct Framing {
     pub ratio: String,
     pub raster: String,
+    /// A key of `RATES`.
+    pub rate: String,
     /// The free crop. A zero width or height means the whole picture.
     pub left: u32,
     pub top: u32,
@@ -49,7 +57,7 @@ pub struct Framing {
 
 impl Default for Framing {
     fn default() -> Self {
-        Framing { ratio: "16:9".into(), raster: "source".into(), left: 0, top: 0, width: 0, height: 0, centre_across: None, centre_down: None }
+        Framing { ratio: "16:9".into(), raster: "source".into(), rate: "source".into(), left: 0, top: 0, width: 0, height: 0, centre_across: None, centre_down: None }
     }
 }
 
@@ -85,6 +93,7 @@ pub struct UnitSet {
     pub engaged: Option<bool>,
     pub ratio: Option<String>,
     pub raster: Option<String>,
+    pub rate: Option<String>,
     pub left: Option<f64>,
     pub top: Option<f64>,
     pub width: Option<f64>,
@@ -111,7 +120,7 @@ pub fn parse(body: &Value) -> Result<(ScalerPost, usize), String> {
         }
     }
     if let Some(set) = &body.set {
-        for (name, picked, list) in [("ratio", &set.ratio, RATIOS), ("raster", &set.raster, RASTERS)] {
+        for (name, picked, list) in [("ratio", &set.ratio, RATIOS), ("raster", &set.raster, RASTERS), ("rate", &set.rate, RATES)] {
             if let Some(picked) = picked.as_deref().filter(|picked| !list.contains(picked)) {
                 return Err(format!("{name}: {picked} is not {}", list.join(" | ")));
             }
@@ -138,6 +147,23 @@ pub fn output_raster(framing: &Framing, input: Raster) -> Raster {
     chosen.unwrap_or(input)
 }
 
+/// The rate of the output picture: the rate key, or the input's own rate.
+pub fn output_rate(framing: &Framing, input: PictureRate) -> PictureRate {
+    let chosen = framing.rate.split_once('/').and_then(|(numerator, denominator)| Some(PictureRate { numerator: numerator.parse().ok()?, denominator: denominator.parse().ok()? }));
+    chosen.unwrap_or(input)
+}
+
+/// The rate of a flow.
+fn rate_of(source: &Flow) -> PictureRate {
+    PictureRate { numerator: source.rate_numerator as u32, denominator: source.rate_denominator as u32 }
+}
+
+/// The steps a unit does to this source, after its crop.
+pub fn steps(framing: &Framing, source: &Flow) -> Vec<Step> {
+    let input = Format { raster: source.raster, scan: Scan::Progressive, rate: rate_of(source) };
+    plan(input, Format { raster: output_raster(framing, source.raster), scan: Scan::Progressive, rate: output_rate(framing, input.rate) })
+}
+
 /// Sets the controls of one unit. `input` is the raster of its source, when the source is there.
 ///
 /// Why: moving a ratio crop keeps the ratio; changing its size leaves the ratio and makes it a free crop.
@@ -146,6 +172,9 @@ pub fn set_framing(framing: &mut Framing, set: &UnitSet, input: Option<Raster>) 
     let current = input.and_then(|input| rectangle_of(framing, input));
     if let Some(raster) = &set.raster {
         framing.raster = raster.clone();
+    }
+    if let Some(rate) = &set.rate {
+        framing.rate = rate.clone();
     }
     if let Some(ratio) = &set.ratio {
         if ratio == "free" {
@@ -200,6 +229,11 @@ pub fn arguments(position: usize, unit: &Unit, source: &Flow) -> Result<Vec<Stri
         "video/x-raw,format=v210".into(),
         "!".into(),
     ]);
+    if steps(&unit.framing, source).contains(&Step::RateConvert) {
+        let rate = output_rate(&unit.framing, rate_of(source));
+        // Why the limit: after a source stood still, videorate would else write every missed picture at once.
+        arguments.extend(["videorate".into(), "max-duplication-time=1000000000".into(), "!".into(), format!("video/x-raw,framerate={}/{}", rate.numerator, rate.denominator), "!".into()]);
+    }
     arguments.extend(pipeline::sink_arguments(source, OUTPUT_FLOWS[position], &format!("{} SCALER {}", source.label, position + 1)));
     Ok(arguments)
 }
@@ -250,6 +284,9 @@ fn reply(engine: &Engine) -> Value {
             let rectangle = source.and_then(|source| rectangle_of(&unit.framing, source.raster)).unwrap_or(Rectangle { left: unit.framing.left, top: unit.framing.top, width: unit.framing.width, height: unit.framing.height });
             let output = source.map(|source| output_raster(&unit.framing, source.raster));
             let runner = &engine.runners[position];
+            let rate = source.map(|source| output_rate(&unit.framing, rate_of(source)));
+            // What the running output flow says it is: the read-back of the conversion.
+            let written = source.filter(|_| runner.running()).and_then(|source| Flow::read(&source.domain.join(format!("{}.mxl-flow", OUTPUT_FLOWS[position]))));
             let fault = match (unit.engaged, source) {
                 (false, _) => String::new(),
                 (true, None) => "NO SOURCE".into(),
@@ -269,6 +306,11 @@ fn reply(engine: &Engine) -> Value {
                 "output_flow": OUTPUT_FLOWS[position],
                 "output_width": output.map(|output| output.width),
                 "output_height": output.map(|output| output.height),
+                "rate": unit.framing.rate,
+                "output_rate": rate.map(|rate| f64::from(rate.numerator) / f64::from(rate.denominator.max(1))),
+                // no steps for a source the unit refuses: the fault says why
+                "steps": source.filter(|source| source.check_picture().is_ok()).map(|source| steps(&unit.framing, source).iter().map(|step| format!("{step:?}")).collect::<Vec<_>>()),
+                "written": written.as_ref().map(Flow::describe),
                 "running": runner.running(),
                 "latency_milliseconds": latencies[position],
                 "fault": fault,
@@ -281,6 +323,7 @@ fn reply(engine: &Engine) -> Value {
         "sources": engine.flows.iter().filter(|flow| flow.check_picture().is_ok()).map(Flow::describe).collect::<Vec<_>>(),
         "ratios": RATIOS,
         "rasters": RASTERS,
+        "rates": RATES,
         "alignment_milliseconds": alignment(&engine.settings, &latencies),
     })
 }
@@ -382,6 +425,103 @@ mod tests {
         assert!(line.contains(&format!("flow-id={}", OUTPUT_FLOWS[0])), "{line}");
         let interlaced = Flow { progressive: false, ..source };
         assert!(arguments(0, &unit, &interlaced).is_err());
+    }
+
+    #[test]
+    fn a_rate_key_adds_a_rate_converter_only_when_the_rate_differs() {
+        let source = Flow::test_picture("aaaaaaaa-0000-4000-8000-000000000000", HIGH_DEFINITION);
+        let mut unit = Unit { input: source.flow_id.clone(), engaged: true, framing: Framing::default() };
+        for (rate, expected) in [("source", vec![]), ("25/1", vec![]), ("50/1", vec![Step::RateConvert])] {
+            set_framing(&mut unit.framing, &set(json!({"rate": rate})), Some(HIGH_DEFINITION));
+            assert_eq!(steps(&unit.framing, &source), expected, "{rate}");
+            let line = arguments(0, &unit, &source).expect("arguments").join(" ");
+            assert_eq!(line.contains("videorate max-duplication-time=1000000000 ! video/x-raw,framerate=50/1 !"), rate == "50/1", "{line}");
+        }
+        assert!(parse(&json!({"unit": "sc1", "set": {"rate": "12/1"}})).is_err());
+        let saved: Framing = serde_json::from_value(json!({"ratio": "1:1"})).expect("a preset saved before the rate ring");
+        assert_eq!(saved.rate, "source");
+    }
+
+    /// Every pair of rasters, at two rate pairs, and every rate of the ring from three input rates, through the real
+    /// programs on a private folder of flows: the output flow says the raster and rate asked and carries that many
+    /// pictures. Needs `gst-launch-1.0`, its MXL (Media eXchange Layer) plugin and libmxl:
+    /// `WBS_MXL_SO=<folder>/libmxl.so cargo test -p wbs-x-conditioning -- --ignored every_raster_pair --nocapture`.
+    #[test]
+    #[ignore = "needs GStreamer, its MXL plugin and libmxl"]
+    fn every_raster_pair_through_the_real_pipeline() {
+        use std::process::{Child, Command, Stdio};
+        /// Stops a child when it goes out of scope, a failed assertion too.
+        struct Stopped(Child);
+        impl Drop for Stopped {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        const SOURCE: &str = "aaaaaaaa-0000-4000-8000-000000000000";
+        let domain = std::path::PathBuf::from(format!("/dev/shm/wbs-scaler-test-{}", std::process::id()));
+        std::fs::create_dir_all(&domain).expect("a private folder of flows");
+        let launch = |arguments: &[String]| Stopped(Command::new("gst-launch-1.0").args(arguments).env("LD_LIBRARY_PATH", pipeline::library_path()).stdin(Stdio::null()).stdout(Stdio::null()).spawn().expect("gst-launch-1.0"));
+        let rasters = [Raster { width: 1280, height: 720 }, HIGH_DEFINITION, Raster { width: 3840, height: 2160 }];
+        let mut failures = Vec::new();
+        let rate_inputs = [(HIGH_DEFINITION, (30_000, 1001)), (HIGH_DEFINITION, (50, 1))];
+        for (input, from) in rasters.map(|input| (input, (25, 1))).into_iter().chain(rate_inputs) {
+            let mut source_line: Vec<String> = ["-q", "videotestsrc", "is-live=true", "!"].map(String::from).to_vec();
+            source_line.push(format!("video/x-raw,format=v210,width={},height={},framerate={}/{}", input.width, input.height, from.0, from.1));
+            let source = Flow { domain: domain.clone(), rate_numerator: from.0, rate_denominator: from.1, ..Flow::test_picture(SOURCE, input) };
+            source_line.push("!".into());
+            source_line.extend(pipeline::sink_arguments(&source, SOURCE, "TEST"));
+            let _ = std::fs::remove_dir_all(domain.join(format!("{SOURCE}.mxl-flow")));
+            let _writer = launch(&source_line);
+            std::thread::sleep(Duration::from_secs(2));
+            let mut cases: Vec<(Raster, &str)> = Vec::new();
+            if from == (25, 1) {
+                cases.extend(rasters.iter().flat_map(|output| [(*output, "source"), (*output, "50/1")]));
+            }
+            if input == HIGH_DEFINITION {
+                cases.extend(RATES.iter().map(|rate| (HIGH_DEFINITION, *rate)));
+            }
+            for (output, rate) in cases {
+                let framing = Framing { raster: format!("{}x{}", output.width, output.height), rate: rate.into(), ..Default::default() };
+                let wanted = output_rate(&framing, rate_of(&source));
+                let unit = Unit { input: SOURCE.into(), engaged: true, framing };
+                let folder = domain.join(format!("{}.mxl-flow", OUTPUT_FLOWS[0]));
+                let _ = std::fs::remove_dir_all(&folder);
+                let _scaler = launch(&arguments(0, &unit, &source).expect("arguments"));
+                std::thread::sleep(Duration::from_secs(3));
+                let head = || std::fs::read(folder.join("data")).ok().and_then(|bytes| Some(u64::from_le_bytes(bytes.get(200..208)?.try_into().ok()?)));
+                let (before, since) = (head(), std::time::Instant::now());
+                std::thread::sleep(Duration::from_secs(2));
+                let pictures = head().zip(before).map(|(after, before)| after.saturating_sub(before) as f64 / since.elapsed().as_secs_f64());
+                let written = Flow::read(&folder).map(|flow| (flow.raster, rate_of(&flow)));
+                let expected = f64::from(wanted.numerator) / f64::from(wanted.denominator);
+                println!("{}x{} {}/{} -> {}x{} {}/{}: flow {written:?}, pictures a second {pictures:?}", input.width, input.height, from.0, from.1, output.width, output.height, wanted.numerator, wanted.denominator);
+                if written != Some((output, wanted)) || pictures.is_none_or(|pictures| (pictures - expected).abs() > expected / 5.0) {
+                    failures.push((input, from, output, rate));
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(&domain);
+        assert!(failures.is_empty(), "failed: {failures:?}");
+    }
+
+    #[test]
+    fn the_reply_gives_the_rate_and_the_steps_only_for_a_source_it_takes() {
+        let source = Flow::test_picture("aaaaaaaa-0000-4000-8000-000000000000", HIGH_DEFINITION);
+        let mut settings = Settings::default();
+        settings.units[0] = Unit { input: source.flow_id.clone(), engaged: true, framing: Framing { rate: "50/1".into(), ..Default::default() } };
+        let mut engine = Engine { settings, runners: OUTPUT_FLOWS.iter().map(|flow| Runner::new("test", flow)).collect(), flows: vec![source] };
+        let answer = reply(&engine);
+        assert_eq!(answer["rates"], json!(RATES));
+        assert_eq!(answer["units"][0]["rate"], "50/1");
+        assert_eq!(answer["units"][0]["output_rate"], 50.0);
+        assert_eq!(answer["units"][0]["steps"], json!(["RateConvert"]));
+        assert_eq!(answer["units"][0]["written"], Value::Null);
+        assert_eq!(answer["sources"][0]["rate"], 25.0);
+        engine.flows[0].progressive = false;
+        let answer = reply(&engine);
+        assert_eq!(answer["units"][0]["steps"], Value::Null);
+        assert_eq!(answer["units"][0]["fault"], "INTERLACED IS NOT SUPPORTED");
     }
 
     #[test]

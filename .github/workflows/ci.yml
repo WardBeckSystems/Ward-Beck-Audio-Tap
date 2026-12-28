@@ -146,6 +146,9 @@ jobs:
       - name: Process list equals host/racks.toml (Tap #114)
         if: ${{ !cancelled() }}
         run: python3 -I host/tests/inventory.py
+      - name: The idle reading parses /proc (Tap #38)
+        if: ${{ !cancelled() }}
+        run: python3 -I linux/tap-idle-reading.py --self-test
       - name: Footer groups of the XTM at XTM_REF against the module table (Tap #114)
         if: ${{ !cancelled() }}
         run: |

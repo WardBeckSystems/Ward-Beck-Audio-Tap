@@ -136,7 +136,7 @@ fn save(song: &Song) {
 }
 
 /// Gives the song as JSON (JavaScript Object Notation) (the same form that `merge` reads). Why: the status and the save use it.
-fn song_json(song: &Song) -> Value {
+pub(crate) fn song_json(song: &Song) -> Value {
     json!({
         "bpm": song.bpm,
         "base_midi": song.base_midi,
@@ -159,7 +159,7 @@ fn song_json(song: &Song) -> Value {
 
 /// Merges song fields (bpm, base_midi, tracks) into `song`. Gives an error for a field that is not valid.
 /// Why: the POST and the load read songs with it.
-fn merge(song: &mut Song, fields: &Map<String, Value>) -> Result<(), String> {
+pub(crate) fn merge(song: &mut Song, fields: &Map<String, Value>) -> Result<(), String> {
     if let Some(value) = fields.get("bpm") {
         song.bpm = value.as_f64().ok_or("bpm: not a number")?.clamp(20.0, 300.0);
     }

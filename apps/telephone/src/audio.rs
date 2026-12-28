@@ -1,5 +1,5 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The audio arithmetic of a telephone line, with no flow, thread or socket: the 48 kilohertz and 8 kilohertz
+//! The audio arithmetic of a telephone line, with no flow, thread or socket: the 48 kilohertz and 8 or 16 kilohertz
 //! resampling, the queue between the packet clock and the flow clock, the send mix (mix-minus) and the keypad tones.
 //!
 //! Why a separate file: each of these is tested on numbers alone.
@@ -8,16 +8,16 @@ use std::collections::VecDeque;
 
 /// The sample rate of the flows, in hertz.
 pub const FLOW_RATE: usize = 48_000;
-/// The sample rate of a telephone call, in hertz.
+/// The sample rate of a G.711 call, in hertz: a line's rate until a call says otherwise.
 pub const CALL_RATE: usize = 8_000;
-/// Flow samples for one call sample.
-pub const FACTOR: usize = FLOW_RATE / CALL_RATE;
 /// The taps of the low-pass filter of the resamplers (at the flow rate).
 const TAPS: usize = 240;
 
-/// The low-pass filter: a windowed sinc (Blackman window) that passes the telephone band and stops at 4 kilohertz.
-fn low_pass() -> Vec<f32> {
-    let cutoff = 3_650.0 / FLOW_RATE as f64;
+/// The low-pass filter of a call at `call_rate`: a windowed sinc (Blackman window) that passes the call's band and
+/// stops at half its rate.
+fn low_pass(call_rate: usize) -> Vec<f32> {
+    // 3650 hertz for a call of 8 kilohertz, 7650 for one of 16
+    let cutoff = (call_rate as f64 / 2.0 - 350.0) / FLOW_RATE as f64;
     let centre = (TAPS - 1) as f64 / 2.0;
     let mut taps: Vec<f64> = (0..TAPS)
         .map(|position| {
@@ -32,27 +32,27 @@ fn low_pass() -> Vec<f32> {
     taps.into_iter().map(|tap| tap as f32).collect()
 }
 
-/// From 48 kilohertz to 8 kilohertz. Keeps its filter history between blocks of any length.
+/// From 48 kilohertz to the call's rate. Keeps its filter history between blocks of any length.
 pub struct Down {
     taps: Vec<f32>,
     history: VecDeque<f32>,
     phase: usize,
-}
-
-impl Default for Down {
-    fn default() -> Down {
-        Down { taps: low_pass(), history: std::iter::repeat_n(0.0, TAPS).collect(), phase: 0 }
-    }
+    /// flow samples for one call sample
+    factor: usize,
 }
 
 impl Down {
-    /// Appends one call sample to `output` for every sixth sample of `input`.
+    pub fn new(call_rate: usize) -> Down {
+        Down { taps: low_pass(call_rate), history: std::iter::repeat_n(0.0, TAPS).collect(), phase: 0, factor: FLOW_RATE / call_rate }
+    }
+
+    /// Appends one call sample to `output` for every `factor` samples of `input`.
     pub fn push(&mut self, input: &[f32], output: &mut Vec<f32>) {
         for &sample in input {
             self.history.pop_front();
             self.history.push_back(sample);
             self.phase += 1;
-            if self.phase == FACTOR {
+            if self.phase == self.factor {
                 self.phase = 0;
                 output.push(self.history.iter().zip(&self.taps).map(|(sample, tap)| sample * tap).sum());
             }
@@ -60,27 +60,27 @@ impl Down {
     }
 }
 
-/// From 8 kilohertz to 48 kilohertz: each call sample gives six flow samples.
+/// From the call's rate to 48 kilohertz: each call sample gives six flow samples (8 kilohertz) or three (16).
 pub struct Up {
     taps: Vec<f32>,
     /// the last call samples, the newest first
     history: VecDeque<f32>,
-}
-
-impl Default for Up {
-    fn default() -> Up {
-        Up { taps: low_pass(), history: std::iter::repeat_n(0.0, TAPS / FACTOR).collect() }
-    }
+    factor: usize,
 }
 
 impl Up {
+    pub fn new(call_rate: usize) -> Up {
+        let factor = FLOW_RATE / call_rate;
+        Up { taps: low_pass(call_rate), history: std::iter::repeat_n(0.0, TAPS / factor).collect(), factor }
+    }
+
     pub fn push(&mut self, input: &[f32], output: &mut Vec<f32>) {
         for &sample in input {
             self.history.pop_back();
             self.history.push_front(sample);
-            for phase in 0..FACTOR {
-                let sum: f32 = self.history.iter().enumerate().map(|(age, sample)| sample * self.taps[age * FACTOR + phase]).sum();
-                output.push(sum * FACTOR as f32);
+            for phase in 0..self.factor {
+                let sum: f32 = self.history.iter().enumerate().map(|(age, sample)| sample * self.taps[age * self.factor + phase]).sum();
+                output.push(sum * self.factor as f32);
             }
         }
     }
@@ -146,9 +146,9 @@ pub fn send_mix<'source>(sources: impl IntoIterator<Item = (bool, &'source [Vec<
 
 /// The level of one tone of a keypad pair (about −12 decibels relative to full scale).
 const TONE_LEVEL: f32 = 0.25;
-/// How long a keypad tone sounds, and the silence after it, in call samples.
-const TONE_SAMPLES: usize = CALL_RATE / 10;
-const GAP_SAMPLES: usize = CALL_RATE * 6 / 100;
+/// How long a keypad tone sounds, and the silence after it, in milliseconds.
+const TONE_MILLISECONDS: usize = 100;
+const GAP_MILLISECONDS: usize = 60;
 
 /// Keypad tones (DTMF, dual-tone multi-frequency) for the digits dialled during a call, in the audio itself.
 #[derive(Default)]
@@ -175,16 +175,23 @@ impl Keypad {
         self.position = 0;
     }
 
-    /// Puts the tones in the place of the audio of `frame` (at the call rate) while keys wait.
-    pub fn sound(&mut self, frame: &mut [f32]) {
+    /// Starts the key that sounds again from its beginning; the keys that wait stay. Why: the position counts samples
+    /// of one call rate, and past the end of a key at a lower rate it would never reach that end.
+    pub fn restart(&mut self) {
+        self.position = 0;
+    }
+
+    /// Puts the tones in the place of the audio of `frame` (at `call_rate`) while keys wait.
+    pub fn sound(&mut self, frame: &mut [f32], call_rate: usize) {
+        let (tone, gap) = (call_rate * TONE_MILLISECONDS / 1000, call_rate * GAP_MILLISECONDS / 1000);
         for sample in frame.iter_mut() {
             let Some(&key) = self.waiting.front() else { return };
             let Some((row, column)) = frequencies(key) else { return };
-            let time = self.position as f32 / CALL_RATE as f32;
+            let time = self.position as f32 / call_rate as f32;
             let turn = std::f32::consts::TAU * time;
-            *sample = if self.position < TONE_SAMPLES { TONE_LEVEL * ((turn * row).sin() + (turn * column).sin()) } else { 0.0 };
+            *sample = if self.position < tone { TONE_LEVEL * ((turn * row).sin() + (turn * column).sin()) } else { 0.0 };
             self.position += 1;
-            if self.position == TONE_SAMPLES + GAP_SAMPLES {
+            if self.position == tone + gap {
                 self.waiting.pop_front();
                 self.position = 0;
             }
@@ -216,7 +223,7 @@ mod tests {
     fn down_keeps_the_telephone_band_and_stops_what_would_fold_back() {
         for (hertz, heard_at, lowest, highest) in [(300.0, 300.0, 0.49, 0.51), (3000.0, 3000.0, 0.48, 0.51), (5000.0, 3000.0, 0.0, 0.002), (11_000.0, 3000.0, 0.0, 0.002)] {
             let mut output = Vec::new();
-            let mut down = Down::default();
+            let mut down = Down::new(CALL_RATE);
             for block in tone(hertz, FLOW_RATE, FLOW_RATE).chunks(511) {
                 down.push(block, &mut output);
             }
@@ -229,10 +236,25 @@ mod tests {
     #[test]
     fn up_keeps_the_tone_and_makes_no_image() {
         let mut output = Vec::new();
-        Up::default().push(&tone(1000.0, CALL_RATE, CALL_RATE), &mut output);
+        Up::new(CALL_RATE).push(&tone(1000.0, CALL_RATE, CALL_RATE), &mut output);
         assert_eq!(output.len(), FLOW_RATE);
         assert!((level(&output, 1000.0, FLOW_RATE) - 0.5).abs() < 0.01);
         assert!(level(&output, 7000.0, FLOW_RATE) < 0.002);
+    }
+
+    #[test]
+    fn a_wideband_call_keeps_what_is_above_the_telephone_band() {
+        let (mut narrowed, mut widened) = (Vec::new(), Vec::new());
+        Down::new(16_000).push(&tone(6000.0, FLOW_RATE, FLOW_RATE), &mut narrowed);
+        assert_eq!(narrowed.len(), 16_000);
+        assert!((level(&narrowed, 6000.0, 16_000) - 0.5).abs() < 0.01);
+        Up::new(16_000).push(&tone(6000.0, 16_000, 16_000), &mut widened);
+        assert_eq!(widened.len(), FLOW_RATE);
+        assert!((level(&widened, 6000.0, FLOW_RATE) - 0.5).abs() < 0.01);
+        assert!(level(&widened, 10_000.0, FLOW_RATE) < 0.002, "no image");
+        let mut folded = Vec::new();
+        Down::new(16_000).push(&tone(11_000.0, FLOW_RATE, FLOW_RATE), &mut folded);
+        assert!(level(&folded, 5000.0, 16_000) < 0.002, "nothing folds back");
     }
 
     #[test]
@@ -263,8 +285,9 @@ mod tests {
         let mut keypad = Keypad::default();
         keypad.press("5x");
         let mut frame = vec![0.0; CALL_RATE / 4];
-        keypad.sound(&mut frame);
-        let sounding = &frame[..TONE_SAMPLES];
+        keypad.sound(&mut frame, CALL_RATE);
+        let tone_samples = CALL_RATE * TONE_MILLISECONDS / 1000;
+        let sounding = &frame[..tone_samples];
         for (hertz, wanted) in [(770.0, TONE_LEVEL), (1336.0, TONE_LEVEL), (1000.0, 0.0)] {
             let (mut cosine, mut sine) = (0.0, 0.0);
             for (position, sample) in sounding.iter().enumerate() {
@@ -275,6 +298,6 @@ mod tests {
             let found = (cosine * cosine + sine * sine).sqrt() * 2.0 / sounding.len() as f64;
             assert!((found - f64::from(wanted)).abs() < 0.01, "{hertz}: {found}");
         }
-        assert!(frame[TONE_SAMPLES..].iter().all(|sample| *sample == 0.0));
+        assert!(frame[tone_samples..].iter().all(|sample| *sample == 0.0));
     }
 }

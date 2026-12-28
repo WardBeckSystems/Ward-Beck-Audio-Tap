@@ -46,6 +46,8 @@ pub struct Stream {
     pub channels: usize,
     pub meters: Meters,
     pub error: String,
+    /// the breaks in the audio of this stream: the slips that count on its flow
+    pub slips: u64,
 }
 
 /// The receiver's work.
@@ -143,7 +145,7 @@ impl Engine {
             keep
         });
         for (packet_identifier, (coding, language)) in wanted {
-            self.streams.entry(packet_identifier).or_insert_with(|| Stream { coding, language, decoder: None, last_time: None, next_position: None, queue: VecDeque::new(), channels: 0, meters: Meters::new(0), error: String::new() });
+            self.streams.entry(packet_identifier).or_insert_with(|| Stream { coding, language, decoder: None, last_time: None, next_position: None, queue: VecDeque::new(), channels: 0, meters: Meters::new(0), error: String::new(), slips: 0 });
         }
     }
 
@@ -157,6 +159,7 @@ impl Engine {
             stream.last_time = Some(time);
             if broken {
                 self.slips += 1;
+                stream.slips += 1;
                 stream.decoder = None;
                 stream.next_position = None;
             }
@@ -165,11 +168,16 @@ impl Engine {
             // a new time base, or a clock that ran away: tie them again
             if position + (FARTHEST_BEHIND as i64) < media_now as i64 || position > (media_now + FARTHEST_AHEAD) as i64 {
                 self.slips += 1;
+                stream.slips += 1;
                 self.anchor = Some((time, media_now));
                 position = (media_now + offset) as i64;
                 stream.next_position = None;
             }
             // ST 302 carries each sample's time; a decoded stream starts at its first one and runs on
+            // ST 302 also jumps when another stream tied the clock again
+            if stream.coding == AudioCoding::Pcm302m && stream.next_position.is_some_and(|next| next.abs_diff(position.max(0) as u64) > BREAK * 8 / 15) {
+                stream.slips += 1;
+            }
             if stream.next_position.is_none() || stream.coding == AudioCoding::Pcm302m {
                 stream.next_position = Some(position.max(0) as u64);
             }

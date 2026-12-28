@@ -2,8 +2,9 @@
 //! Up, down and cross conversion (XTM.WBSps.ca#281): the steps between two picture formats, what the
 //! mxl-frame-rate-converter can do of them, and how long the audio must wait for it.
 //!
-//! Why: the steps are the same whichever outside scaler is chosen (shared with XTM.WBSps.ca#272), so they are settled and
-//! tested on their own. No scaler is driven yet: nothing here changes the raster of a picture.
+//! Why: the steps are settled and tested on their own. SCALER 1-2 (scaler.rs, XTM.WBSps.ca#272) drives the scale and
+//! rate steps of progressive pictures. The de-interlace and interlace steps have no program that can take them: the MXL
+//! (Media eXchange Layer) plugin of GStreamer refuses interlaced flows.
 
 use crate::crop::Raster;
 use crate::types::FrameRateConverterLive;
