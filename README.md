@@ -64,7 +64,7 @@ driver), not yet tested on a Mac. Each returns to the table above once it passes
 
 | Build | Download | Newest build | How to install |
 |---|---|---|---|
-| **DOS release** (Windows 10.0 or higher, x64; one .bat, no installation) | not in a tagged release yet: use the newest build | [ward-beck-audio-tap-dos.zip](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/download/nightly/ward-beck-audio-tap-dos.zip) · [with the XTM](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/download/nightly/ward-beck-audio-tap-dos-site.zip) | [dos/README.md](dos/README.md) |
+| **DOS release** (Windows 10.0 or higher, x64; one .bat, no installation) | [ward-beck-audio-tap-dos.zip](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-dos.zip) · [with the XTM](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-dos-site.zip) | [nightly](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/download/nightly/ward-beck-audio-tap-dos.zip) · [with the XTM](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/download/nightly/ward-beck-audio-tap-dos-site.zip) | [dos/README.md](dos/README.md) |
 | **macOS** 14.2+ universal | [ward-beck-audio-tap-macos.zip](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-macos.zip) | [nightly](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/download/nightly/ward-beck-audio-tap-macos.zip) | [macos/README.md](macos/README.md) |
 
 **Uninstall** (also removes the firewall rule and the browser policy the installer set):
@@ -369,8 +369,8 @@ The installer asks what this Tap may do on the network (Listen only, Full node, 
 one list of everything it will change and asks once. From a script: `bash install.sh --profile full --yes`. It
 installs `ward-beck-audio-tap` to `~/.local/bin/` as a systemd user service that starts with your desktop session.
 
-**Windows** (developer preview): unzip [ward-beck-audio-tap-dos.zip](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/download/nightly/ward-beck-audio-tap-dos.zip)
-and double-click `WARD-BECK-TAP.bat` (no installation; the link is the newest build, as no tagged release holds it yet). **macOS** 14.2+ (developer preview): unzip
+**Windows** (developer preview): unzip [ward-beck-audio-tap-dos.zip](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-dos.zip)
+and double-click `WARD-BECK-TAP.bat` (no installation). **macOS** 14.2+ (developer preview): unzip
 [ward-beck-audio-tap-macos.zip](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-macos.zip)
 and run `bash install.sh` in Terminal.
 
