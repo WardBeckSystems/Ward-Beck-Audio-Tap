@@ -10,6 +10,10 @@
 
 #![cfg(target_os = "linux")]
 
+#[path = "racks_checks/helpers.rs"]
+mod helpers;
+use helpers::process_ids;
+
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
@@ -314,20 +318,6 @@ fn executable_name(process_id: i32) -> String {
         .unwrap_or_default()
 }
 
-/// Gives the process identifier of each process that is up, by name. Why: the kill test compares them before and after.
-fn process_ids(processes_reply: &serde_json::Value) -> std::collections::BTreeMap<String, i32> {
-    processes_reply["racks"]
-        .as_array()
-        .map(|rack_list| {
-            rack_list
-                .iter()
-                .filter(|rack_entry| rack_entry["up"] == true)
-                .filter_map(|rack_entry| Some((rack_entry["name"].as_str()?.to_string(), rack_entry["pid"].as_i64()? as i32)))
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
 #[test]
 fn every_process_named_restart_alone_and_stop() {
     let _one = one_tap();
@@ -391,6 +381,10 @@ fn every_process_named_restart_alone_and_stop() {
     }
     assert_eq!(executable_name(supervisor_process_id), "ward-beck-supervisor", "the supervisor's file");
     assert_eq!(comm(supervisor_process_id), "wb-supervisor", "the supervisor's comm");
+
+    // GET /api/ports joins the sockets of every process (Ward-Beck-Audio-Tap#114).
+    let ports_reply = get(port, "/api/ports").map(|(_, body)| body).expect("GET /api/ports answers");
+    helpers::each_process_listed(&ports_reply, port, &processes(port));
 
     // No process identifier slots: the 444nnn slots are the Tap's on the house port 8467, and this test Tap is on a
     // port of its own (plan::aims_process_ids), so the kernel picks its process identifiers and every process still runs. Why:

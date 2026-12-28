@@ -327,6 +327,10 @@ pub(crate) fn handle(connection: &mut Connection, request: Request, _panel: Opti
             if path == "/api/processes" {
                 return send(connection, &request, wbs_plugin::json_reply(&crate::racks::forward::processes()));
             }
+            // Each row of the port table and the sockets open for it (crate::ports_api).
+            if path == "/api/ports" {
+                return send(connection, &request, wbs_plugin::json_reply(&crate::ports_api::get()));
+            }
             // The install choice and its catalogue (crate::modules_api).
             if path == "/api/modules" {
                 return send(connection, &request, crate::modules_api::get());
