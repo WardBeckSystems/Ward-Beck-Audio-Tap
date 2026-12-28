@@ -1,6 +1,21 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! Helpers of host/tests/racks.rs, with its check of GET /api/ports. Why a separate file: racks.rs is at its limit.
 
+/// Asks GET /api/ports until no process is named in `unanswered`, for 60 seconds at most, and gives the last answer.
+/// Why: a process of a test Tap on a loaded computer can miss the time limit of one question; one that never answers
+/// still fails the check below.
+pub fn ports_with_every_answer(ask: impl Fn() -> Option<String>) -> String {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        let body = ask().expect("GET /api/ports answers");
+        let ports_reply: serde_json::Value = serde_json::from_str(&body).expect("GET /api/ports gives JSON");
+        if ports_reply["unanswered"] == serde_json::json!([]) || std::time::Instant::now() >= end {
+            return body;
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+}
+
 /// Holds the answer to the processes: the supervisor's port of the API (Application Programming Interface) and the
 /// private port of each rack process are there, each with the process that holds it.
 pub fn each_process_listed(body: &str, port: u16, processes_reply: &serde_json::Value) {
