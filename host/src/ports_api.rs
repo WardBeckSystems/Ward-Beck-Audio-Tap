@@ -196,7 +196,7 @@ fn running(racks: &[Rack]) -> Vec<&'static str> {
 
 /// Gives the socket list of the process `name`, or None when it does not answer in time.
 fn list_of(name: &'static str) -> Option<Vec<Value>> {
-    let reply = crate::racks::forward::send_to_quick(name, "GET", "/__rack/sockets", &[], &[], std::time::Duration::from_secs(1)).ok()?;
+    let reply = crate::racks::forward::send_to_quick(name, "GET", "/__rack/sockets", &[], &[], std::time::Duration::from_secs(3)).ok()?;
     (reply.status == 200).then(|| serde_json::from_slice(&reply.body).ok()).flatten()
 }
 

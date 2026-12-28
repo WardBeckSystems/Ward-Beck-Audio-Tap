@@ -383,7 +383,7 @@ fn every_process_named_restart_alone_and_stop() {
     assert_eq!(comm(supervisor_process_id), "wb-supervisor", "the supervisor's comm");
 
     // GET /api/ports joins the sockets of every process (Ward-Beck-Audio-Tap#114).
-    let ports_reply = get(port, "/api/ports").map(|(_, body)| body).expect("GET /api/ports answers");
+    let ports_reply = helpers::ports_with_every_answer(|| get(port, "/api/ports").map(|(_, body)| body));
     helpers::each_process_listed(&ports_reply, port, &processes(port));
 
     // No process identifier slots: the 444nnn slots are the Tap's on the house port 8467, and this test Tap is on a
