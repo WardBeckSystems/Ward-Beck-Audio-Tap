@@ -465,6 +465,7 @@ fn every_process_named_restart_alone_and_stop() {
     assert_eq!(route_turret_3("wbs-flow-ref-tone"), Some(200));
     assert!(wait(60, || (turret3(&processes(port))["up"] == true).then_some(())).is_some(), "turret-3 wakes on its next want");
 
+    (0..3).for_each(|_| { assert_eq!(get(port, "/api/bcp008").map(|reply| reply.0), Some(200)); std::thread::sleep(std::time::Duration::from_secs(2)) }); // NMOS (Networked Media Open Specifications) BCP-008 reads every head while asked: it must start no place (#38).
     // Nothing is routed to a place and nothing reads one: none of them runs (#38).
     let log = std::fs::read_to_string(tap.folder.join("log/tap.log")).unwrap_or_default();
     let ran: Vec<&str> = log.lines().filter(|line| line.contains("in use, its worker starts")).collect();

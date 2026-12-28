@@ -173,10 +173,11 @@ fn read_header(path: &Path) -> Option<wbs_mxl::RingHeader> {
 fn levels(folder: &Folder) -> Option<Vec<(f64, f64)>> {
     let label = folder.definition["label"].as_str().unwrap_or(&folder.id);
     let external = ExtFlow::native(&folder.id, label, "", folder.path.clone())?;
-    let head = external.write_head()?;
+    let head = wbs_mxl::facts_only(|| external.write_head())?;
     let frame_count = TAIL.min(external.buffer_length);
     let start = (head + external.buffer_length - frame_count) % external.buffer_length.max(1);
-    Some(external.read_planar(start, frame_count).iter().map(|channel| peak_rms(channel)).collect())
+    // A look only: the map of the signal path keeps no writer at work (Ward-Beck-Audio-Tap#38).
+    wbs_mxl::facts_only(|| Some(external.read_planar(start, frame_count).iter().map(|channel| peak_rms(channel)).collect()))
 }
 
 /// Gives the peak and the RMS of `samples` in dBFS (-120 for silence). Why: the same scale as the engine's meters.
