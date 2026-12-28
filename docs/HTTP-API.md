@@ -40,8 +40,9 @@ curl -s -X POST http://127.0.0.1:8467/api/params -d '{"path":"faders/3/level","v
 ### Telephone `/api/telephone`
 
 Four SIP (Session Initiation Protocol) telephone lines (M447 TELEPHONE, `apps/telephone`). `GET` gives each line
-(account without its password, registration, call, caller, ON AIR, HOLD, send sources and the ones left out for
-mix-minus, levels), the chains and the flows. `POST {"line": 1, …}`: `exchange`, `user`, `password`, `label`,
+(account without its password, registration, call, `codec`, caller, ON AIR, HOLD, send sources and the ones left out
+for mix-minus, levels), the chains and the flows. `codec` is `"G.722"`, `"G.711 A-law"` or `"G.711 mu-law"` while a
+call is connected, else `null`. `POST {"line": 1, …}`: `exchange`, `user`, `password`, `label`,
 `answer_by_itself`, `longest_call_seconds`, `send` (up to four flow ids), `dial`, `answer`, `drop`, `hold`, `on_air`,
 `digits`. `POST {"chain": {"slot": "caller1" … "send4", …}}` changes a chain as `/api/inserts` does. Not encrypted:
 trusted networks only (`utils/telephone/README.md`).

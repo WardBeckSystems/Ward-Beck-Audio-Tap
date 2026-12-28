@@ -22,16 +22,26 @@ const PATHS_EVERY: Duration = Duration::from_secs(1);
 
 /// The queues between the flow clock and the packet clock of one line, at the call rate.
 pub struct Queues {
+    pub call_rate: usize,
     pub from_caller: Queue,
     pub to_caller: Queue,
     pub keypad: Keypad,
 }
 
 impl Queues {
-    fn new() -> Queues {
+    fn new(call_rate: usize) -> Queues {
         // 40 milliseconds of cushion, 120 at the most
-        let queue = || Queue::new(CALL_RATE / 25, CALL_RATE * 12 / 100);
-        Queues { from_caller: queue(), to_caller: queue(), keypad: Keypad::default() }
+        let queue = || Queue::new(call_rate / 25, call_rate * 12 / 100);
+        Queues { call_rate, from_caller: queue(), to_caller: queue(), keypad: Keypad::default() }
+    }
+
+    /// Takes the rate of a new call. Keys that wait stay.
+    pub fn set_rate(&mut self, call_rate: usize) {
+        if call_rate != self.call_rate {
+            let mut keypad = std::mem::take(&mut self.keypad);
+            keypad.restart();
+            *self = Queues { keypad, ..Queues::new(call_rate) };
+        }
     }
 
     pub fn clear(&mut self) {
@@ -44,7 +54,7 @@ impl Queues {
 /// The queues of line `index`.
 pub fn queues(index: usize) -> MutexGuard<'static, Queues> {
     static QUEUES: OnceLock<Vec<Mutex<Queues>>> = OnceLock::new();
-    QUEUES.get_or_init(|| (0..LINES).map(|_| Mutex::new(Queues::new())).collect())[index].lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    QUEUES.get_or_init(|| (0..LINES).map(|_| Mutex::new(Queues::new(CALL_RATE))).collect())[index].lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// The id of the receive flow of line `index`.
@@ -94,6 +104,8 @@ impl Source {
 struct Strip {
     output: Option<Arc<MxlFlow>>,
     sources: Vec<Source>,
+    /// the call rate that `up` and `down` are made for
+    call_rate: usize,
     up: Up,
     down: Down,
     /// call samples taken from the queue and not yet written, at the flow rate
@@ -103,7 +115,15 @@ struct Strip {
 
 impl Strip {
     fn new() -> Strip {
-        Strip { output: None, sources: Vec::new(), up: Up::default(), down: Down::default(), ready: Vec::new(), paths_read: None }
+        Strip { output: None, sources: Vec::new(), call_rate: CALL_RATE, up: Up::new(CALL_RATE), down: Down::new(CALL_RATE), ready: Vec::new(), paths_read: None }
+    }
+
+    /// Makes the resamplers anew when the rate of the call differs from theirs.
+    fn set_rate(&mut self, call_rate: usize) {
+        if self.call_rate != call_rate {
+            (self.call_rate, self.up, self.down) = (call_rate, Up::new(call_rate), Down::new(call_rate));
+            self.ready.clear();
+        }
     }
 }
 
@@ -175,8 +195,11 @@ impl Worker {
         }
 
         // the caller: queue → 48 kilohertz → caller chain → the receive flow
+        let call_rate = queues(index).call_rate;
+        strip.set_rate(call_rate);
         while strip.ready.len() < frame_count {
-            let mut call = vec![0.0; 80];
+            // 10 milliseconds at a time
+            let mut call = vec![0.0; call_rate / 100];
             queues(index).from_caller.pop(&mut call);
             strip.up.push(&call, &mut strip.ready);
         }
@@ -250,4 +273,36 @@ fn run() {
 /// Starts the worker thread. Why: the plugin's start calls it once.
 pub fn start() {
     wbs_plugin::spawn_named("telephone-audio", run);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_resamplers_follow_the_call_rate_up_and_down() {
+        let mut strip = Strip::new();
+        for call_rate in [16_000, 8_000, 16_000] {
+            strip.set_rate(call_rate);
+            let (mut narrowed, mut widened) = (Vec::new(), Vec::new());
+            strip.down.push(&[0.0; FLOW_RATE / 100], &mut narrowed);
+            strip.up.push(&narrowed, &mut widened);
+            assert_eq!((narrowed.len(), widened.len()), (call_rate / 100, FLOW_RATE / 100), "{call_rate}");
+        }
+    }
+
+    #[test]
+    fn keys_that_wait_stay_over_a_change_of_rate_and_still_end() {
+        let mut queues = Queues::new(16_000);
+        queues.keypad.press("5");
+        // past the whole length of a key at 8 kilohertz (1280 samples), short of its length at 16
+        queues.keypad.sound(&mut [0.0; 2000], 16_000);
+        queues.set_rate(8_000);
+        let mut frame = [0.5; 1280];
+        queues.keypad.sound(&mut frame, 8_000);
+        assert!(frame.iter().take(800).any(|sample| sample.abs() > 0.1), "the key sounds at the new rate");
+        let mut after = [0.5; 160];
+        queues.keypad.sound(&mut after, 8_000);
+        assert_eq!(after, [0.5; 160], "the key has ended: the audio passes");
+    }
 }
