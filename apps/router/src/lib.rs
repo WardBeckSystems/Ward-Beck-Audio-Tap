@@ -7,7 +7,7 @@
 //! Outputs:
 //! - There are twelve MXL (Media eXchange Layer) flows, wbs-router-out-1 … -12 (2026-12-08: RTR (Right Top Rear) 11 and 12 for the second rack).
 //! - Each output is its own AES67 transmitter (groups .191 … .202, apps/aes67).
-//! - An output is the sum of the inputs routed to it, at unity gain, then its own gain (0 dB (decibels) unless a
+//! - An output is the sum of the inputs routed to it, at unity gain, then its own gain (0 decibels unless a
 //!   caller sets one). The inputs are any MXL flows with N channels.
 //!   The output is as wide as its widest input; a narrower input goes on the first channels.
 //!
@@ -18,7 +18,8 @@
 //! - An input whose head stands still for 60 milliseconds gives silence and holds no output back; the others go on.
 //!   When it writes again, only what it writes from then on is heard (worker.rs, Ward-Beck-Audio-Tap#116).
 //! - The worker looks each 1 millisecond, so the output has the input's samples within approximately 1 millisecond of wall time.
-//! - A route change sounds from the next pass. No buffer is behind it.
+//! - A route change sounds as soon as the discovery thread has opened the new input, normally a few passes later. No
+//!   buffer is behind it. The audio loop itself looks for no flow (WardBeckSystems/WBSps.ca-Site-building-tools#64).
 //!
 //! No feedback: a router flow is not an input, and a flow that the destination already feeds through modules is
 //! refused too (`no_loop`, Ward-Beck-Audio-Tap#118).
@@ -51,6 +52,7 @@
 //! Files:
 //! - lib.rs: the destinations, the route table, the status and the POST (this file).
 //! - worker.rs: the audio thread that reads the inputs and writes the outputs.
+//! - discovery.rs: the thread that looks for the routed inputs, opens them and closes them.
 //! - mix.rs: the sum of one block (`mix_block`), which tests/golden.rs checks against tests/golden/.
 //! - store.rs: router.json.
 //! - loop_tests.rs: the refusal of a loop through a module.
@@ -66,6 +68,7 @@ pub use mix::{apply_gain, mix_block, mix_into};
 mod plugin;
 pub use plugin::plug;
 
+mod discovery;
 mod store;
 mod worker;
 #[cfg(test)]
@@ -390,7 +393,7 @@ mod tests {
         assert!(post(&fields).is_err());
     }
 
-    /// Checks that a gain is set, shown and held to its range (XTM#247: the SA141's PGM GAIN).
+    /// Checks that a gain is set, shown and held to its range (XTM#247: the SA141's programme gain).
     #[test]
     fn a_destination_takes_a_gain() {
         let mut fields = Map::new();
