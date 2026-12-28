@@ -243,7 +243,7 @@ pub fn devices() -> Vec<wbs_plugin::Device> {
             kind: "scaler".into(),
             on: unit["running"] == true,
             endpoints: vec![format!("/api/conditioning/scaler#sc{}", position + 1)],
-            extra: serde_json::json!({"ratio": unit["ratio"], "raster": unit["raster"], "fault": unit["fault"]}),
+            extra: serde_json::json!({"ratio": unit["ratio"], "raster": unit["raster"], "rate": unit["rate"], "fault": unit["fault"]}),
             ..Default::default()
         });
     }
