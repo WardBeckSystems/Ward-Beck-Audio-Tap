@@ -1,0 +1,74 @@
+{
+ "clippy::cognitive_complexity | apps/aes67/src/sender.rs | sender": [
+  46
+ ],
+ "clippy::cognitive_complexity | apps/discovery/src/nmos/registrar.rs | registrar": [
+  28
+ ],
+ "clippy::cognitive_complexity | apps/logic/src/events.rs | tick": [
+  26
+ ],
+ "clippy::cognitive_complexity | apps/mxl/src/tests.rs | engine_publish_and_pcm_cursor": [
+  38
+ ],
+ "clippy::cognitive_complexity | apps/mxl/src/tests.rs | flow_ring_bins_and_slices": [
+  29
+ ],
+ "clippy::cognitive_complexity | apps/router/src/worker.rs | pass": [
+  30
+ ],
+ "clippy::cognitive_complexity | apps/x-control-protocols/tests/every_protocol.rs | every_video_plugin_publishes_every_control_on_every_protocol": [
+  33
+ ],
+ "clippy::cognitive_complexity | apps/x-gfx/src/lib.rs | apply": [
+  29
+ ],
+ "clippy::cognitive_complexity | apps/x-lighting/src/lib.rs | post": [
+  27
+ ],
+ "clippy::cognitive_complexity | apps/x-lighting/src/lib.rs | start": [
+  26
+ ],
+ "clippy::cognitive_complexity | apps/x-vmix/tests/audio_follow.rs | announcers_cut_their_cameras_on_the_mixer_and_a_ptz_preset_reaches_the_simulator": [
+  32
+ ],
+ "clippy::cognitive_complexity | apps/x-vmix/tests/flowxer_live.rs | every_key_reaches_a_running_flowxer": [
+  41
+ ],
+ "clippy::cognitive_complexity | host/src/http.rs | handle": [
+  29
+ ],
+ "clippy::cognitive_complexity | host/src/main.rs | plug_all": [
+  98
+ ],
+ "clippy::cognitive_complexity | host/tests/racks.rs | every_process_named_restart_alone_and_stop": [
+  46
+ ],
+ "clippy::cognitive_complexity | host/tests/racks.rs | rolling_upgrade_one_at_a_time": [
+  28
+ ],
+ "clippy::too_many_arguments | apps/discovery/src/wrap.rs | add_wrapped": [
+  8
+ ],
+ "ruff C901 | apps/spectrolith/worker/measure.py | main": [
+  15
+ ],
+ "ruff C901 | host/tests/footer-buckets.py | footer_groups": [
+  17
+ ],
+ "ruff C901 | host/tests/listeners.py | check": [
+  17
+ ],
+ "ruff C901 | host/tests/port-defaults.py | check": [
+  11
+ ],
+ "ruff C901 | utils/gpu/matrix/matrix.py | main": [
+  11
+ ],
+ "ruff C901 | utils/gpu/matrix/matrix.py | run_tap": [
+  22
+ ],
+ "ruff C901 | utils/gpu/matrix/matrix.py | table": [
+  16
+ ]
+}
