@@ -82,6 +82,8 @@ pub fn request_choice() {
 fn apply_choice() {
     // The answer to the POST that asked goes out before the port drains.
     std::thread::sleep(Duration::from_millis(300));
+    // A hosted page that asked reads the outcome from this process (crate::confirm), before the Tap runs itself again.
+    crate::confirm::wait_for_readers();
     let restart = [plan::MASTER, "patchbay"];
     for rack in restart {
         if let Some(old) = supervisor::take_process(rack) {

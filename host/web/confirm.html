@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<!-- Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca). -->
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Confirm on the Tap</title>
+<style>
+  * { box-sizing: border-box; }
+  body { background: #0a0b0d; color: #f1f5f9; font: 14px/1.5 ui-monospace, Menlo, Consolas, monospace; max-width: 640px; margin: 0 auto; padding: 24px 16px; }
+  h1 { font-size: 16px; letter-spacing: 0.1em; }
+  article { border: 1px solid #2c323b; border-radius: 6px; background: #0f1114; padding: 16px; margin: 16px 0; }
+  h2 { font-size: 15px; margin: 0 0 8px; }
+  p { margin: 4px 0; color: #94a3b8; overflow-wrap: anywhere; }
+  b { color: #ffb43a; }
+  button { font: inherit; margin: 12px 8px 0 0; padding: 8px 20px; border-radius: 4px; border: 1px solid #2c323b; background: #1e2229; color: #f1f5f9; cursor: pointer; }
+  button.confirm { background: #15803d; border-color: #86efac; }
+  button:disabled { opacity: 0.4; cursor: default; }
+</style>
+</head>
+<body>
+<h1>WARD BECK TAP · CONFIRM</h1>
+<p>A web page asks this Audio Tap to do the things below. Confirm only what you just asked for yourself.</p>
+<main id="requests"></main>
+<p id="says" role="status"></p>
+<p><a href="/tap" style="color:#94a3b8">Tap page</a></p>
+<script>
+  const requests = document.getElementById('requests');
+  const says = document.getElementById('says');
+  const shown = new Map();
+  /** The keys of a new card sleep this long, so that a click meant for another page cannot confirm. */
+  const ARM_MILLISECONDS = 1000;
+
+  const line = (parent, tag, text) => {
+    const element = document.createElement(tag);
+    element.textContent = text;
+    parent.appendChild(element);
+    return element;
+  };
+
+  async function decide(entry, approve, card) {
+    card.querySelectorAll('button').forEach((button) => { button.disabled = true; });
+    says.textContent = approve ? 'Working…' : '';
+    try {
+      const response = await fetch('/api/confirm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ identifier: entry.identifier, token: entry.token, approve }) });
+      const answer = await response.json();
+      if (!response.ok) says.textContent = `Not done: ${answer.error}`;
+      else if (answer.state === 'refused') says.textContent = 'Refused. Nothing changed.';
+      else says.textContent = answer.status < 400 ? 'Done.' : `The Tap could not do it: ${answer.body?.error ?? answer.body?.refused ?? `status ${answer.status}`}`;
+    } catch { says.textContent = 'The Tap does not answer.'; }
+    void read();
+  }
+
+  function card(entry) {
+    const element = document.createElement('article');
+    line(element, 'h2', entry.what);
+    line(element, 'p', 'Asked by ').appendChild(document.createElement('b')).textContent = entry.origin;
+    line(element, 'p', `${entry.path} ${entry.body}`);
+    const confirm = line(element, 'button', 'Confirm');
+    confirm.className = 'confirm';
+    const refuse = line(element, 'button', 'Refuse');
+    confirm.disabled = true;
+    setTimeout(() => { confirm.disabled = false; }, ARM_MILLISECONDS);
+    confirm.addEventListener('click', () => void decide(entry, true, element));
+    refuse.addEventListener('click', () => void decide(entry, false, element));
+    return element;
+  }
+
+  async function read() {
+    let waiting;
+    try {
+      const response = await fetch('/api/confirm', { cache: 'no-store' });
+      if (!response.ok) { requests.textContent = 'Open this page on the computer that runs the Tap, at http://127.0.0.1 and the Tap’s port.'; return; }
+      waiting = (await response.json()).waiting;
+    } catch { requests.textContent = 'The Tap does not answer.'; shown.clear(); return; }
+    // a card that stays is not drawn again: a key must not move or sleep under the mouse
+    if (!shown.size) requests.textContent = '';
+    for (const [identifier, element] of shown) {
+      if (!waiting.some((entry) => entry.identifier === identifier)) { element.remove(); shown.delete(identifier); }
+    }
+    for (const entry of waiting) {
+      if (shown.has(entry.identifier)) continue;
+      const element = card(entry);
+      shown.set(entry.identifier, element);
+      requests.appendChild(element);
+    }
+    if (!shown.size) requests.textContent = 'Nothing waits.';
+  }
+
+  void read();
+  setInterval(() => void read(), 2000);
+</script>
+</body>
+</html>
