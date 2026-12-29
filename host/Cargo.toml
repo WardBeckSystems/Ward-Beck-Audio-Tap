@@ -111,6 +111,8 @@ wbs-m826 = { workspace = true, optional = true }
 wbs-changeover = { workspace = true, optional = true }
 # M447 TELEPHONE: four SIP (Session Initiation Protocol) lines, INTERCOM (XTM.WBSps.ca#266). Named by path: no root Cargo.toml change
 wbs-phone = { path = "../apps/telephone", optional = true }
+# ROOM RESPONSE: the sweep and decay slices of CM-6 WATERFALL (XTM.WBSps.ca#346). Named by path, as wbs-phone
+wbs-room-response = { path = "../apps/room-response", optional = true }
 # M419 CINEMA PROCESSOR: Lt/Rt to 5.1, B-chain, pink noise, in MONITORING (Cinema-Processor.WBSps.ca, XTM#144)
 wbs-cinema = { workspace = true, optional = true }
 wbs-bluetooth = { workspace = true, optional = true }
@@ -181,7 +183,7 @@ plugins = [
     "wbs-sprockets", "wbs-hardware", "wbs-headphones", "wbs-ntp", "wbs-nmos", "wbs-aoip", "wbs-ipmxl", "wbs-aes67",
     "wbs-discovery", "wbs-dist", "wbs-anc", "wbs-captions", "wbs-ndi", "wbs-touchpanel", "wbs-c303", "wbs-programme",
     "wbs-computer", "wbs-is12", "wbs-st2138", "wbs-snmp", "wbs-is04", "wbs-is05", "wbs-is07", "wbs-bcp008",
-    "wbs-ember", "wbs-rpc", "wbs-osc", "wbs-aes70", "wbs-mos", "wbs-midi", "wbs-mxl-explorer", "wbs-webrtc", "wbs-codec", "wbs-m826", "wbs-changeover", "wbs-phone",
+    "wbs-ember", "wbs-rpc", "wbs-osc", "wbs-aes70", "wbs-mos", "wbs-midi", "wbs-mxl-explorer", "wbs-webrtc", "wbs-codec", "wbs-m826", "wbs-changeover", "wbs-phone", "wbs-room-response",
     "wbs-cinema", "wbs-bluetooth", "wbs-microcom", "wbs-cbc", "wbs-pipeline", "wbs-listen", "wbs-watermark-app",
     "wbs-bpm", "wbs-spectrolith", "wbs-logic", "wbs-statebase", "wbs-diagnostics", "wbs-setup", "wbs-siteupdate",
     "wbs-x-meter-sacn", "wbs-x-lighting", "wbs-ptz", "wbs-x-ccu", "wbs-x-vmix", "wbs-x-vrouter", "wbs-x-mv",

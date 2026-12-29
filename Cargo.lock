@@ -4499,6 +4499,7 @@ dependencies = [
  "wbs-ptz",
  "wbs-racks",
  "wbs-receivers",
+ "wbs-room-response",
  "wbs-router",
  "wbs-rpc",
  "wbs-setup",
@@ -5415,6 +5416,7 @@ dependencies = [
  "wbs-plugin",
  "wbs-plugin-build",
  "wbs-rackio",
+ "wbs-tally",
 ]
 
 [[package]]
@@ -5785,6 +5787,20 @@ version = "26.12.13"
 source = "git+https://github.com/WardBeckSystems/M466R-RMS-Limiter.WBSps.ca#4121a9c463749bd9f14be6157b9e5c82d6e95397"
 dependencies = [
  "serde_json",
+]
+
+[[package]]
+name = "wbs-room-response"
+version = "26.12.22"
+dependencies = [
+ "rustfft",
+ "serde_json",
+ "wbs-common",
+ "wbs-log",
+ "wbs-mxl",
+ "wbs-plugin",
+ "wbs-plugin-build",
+ "wbs-rackio",
 ]
 
 [[package]]
