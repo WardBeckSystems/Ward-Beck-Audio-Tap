@@ -97,10 +97,10 @@ PY
 # Why: one table drives the rules a profile opens, the ones every change removes, and the Tap's binds (tap-ports.tsv,
 # beside this file; TAP_PORTS names another). tap_firewall_rules <profile> <snmp true|false>: one rule a line,
 # "<udp|tcp|rtp> <port or first-last>", in the order of the table.
-# An installed kit has the table beside this file; a source checkout has it in the submodule core/.
+# An installed kit has the table beside this file; a source checkout has it in the submodule SUB MODULE - core/.
 if [ -z "${TAP_PORTS:-}" ]; then
   TAP_PORTS=$(dirname "${BASH_SOURCE[0]}")/tap-ports.tsv
-  [ -r "$TAP_PORTS" ] || TAP_PORTS=$(dirname "${BASH_SOURCE[0]}")/../core/linux/tap-ports.tsv
+  [ -r "$TAP_PORTS" ] || TAP_PORTS=$(dirname "${BASH_SOURCE[0]}")/../SUB\ MODULE\ -\ core/linux/tap-ports.tsv
 fi
 tap_firewall_rules() {
   local profile="$1" snmp="$2" tier protocol port
@@ -213,7 +213,7 @@ tap_nvidia_missing() {
 # GPU Cloud), under the NVIDIA AI Product Agreement, behind a sign-in. The person
 # at the terminal signs in with their NGC API (Application Programming Interface) key (that accepts the terms) and pulls it; the key goes to docker login
 # only, the installer keeps nothing. Not asked for (left out, --yes), no terminal, or an empty key: skipped, and the TOOLKIT key tells how later.
-# Keep the image in step with `NV_IMAGE` in modules/NMOS-IS-04.WBSps.ca/rust/src/nvidia.rs.
+# Keep the image in step with `NV_IMAGE` in modules/SUB MODULE - NMOS-IS-04.WBSps.ca/rust/src/nvidia.rs.
 tap_nvidia_pull() {
   local image="$TAP_NVIDIA_IMAGE" key
   if docker image inspect "$image" >/dev/null 2>&1; then echo "✔ Lab: NVIDIA NMOS controller image here"; return 0; fi

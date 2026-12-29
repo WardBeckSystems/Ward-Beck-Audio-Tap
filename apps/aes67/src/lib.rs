@@ -200,7 +200,7 @@ pub(crate) fn on_demand_indexes(flow_id: &str) -> impl Iterator<Item = usize> {
 }
 /// The group index of the first LTC (Linear Timecode) transmitter (.161).
 ///
-/// Why: the LTC generators have mono transmitters (LTC.WBSps.ca/rust: 7 rates × UTC (Coordinated Universal Time) / COMPUTER / OFFSET, then
+/// Why: the LTC generators have mono transmitters (SUB MODULE - LTC.WBSps.ca/rust: 7 rates × UTC (Coordinated Universal Time) / COMPUTER / OFFSET, then
 /// TC100 TAI), groups .161 … .182. Each has its own fixed group (by-id 161 …).
 pub const LTC_INDEX: usize = 160;
 /// The number of LTC transmitters. Why: the block .161 … .182.

@@ -6,7 +6,7 @@ set -e
 
 SCRIPT_FOLDER="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DOMAIN_FOLDER="/dev/shm/mxl/domain_1"
-CLIPS_FOLDER="${SCRIPT_FOLDER}/mxl-hands-on/docker/exercise-4/data/Clips"
+CLIPS_FOLDER="${SCRIPT_FOLDER}/SUB MODULE - mxl-hands-on/docker/exercise-4/data/Clips"
 
 # The containers bind /dev/shm/mxl. Another user of this machine may have made it first, with links that lead a write
 # anywhere: it is used only when it is a real folder of this user (or of root) that others cannot write.
@@ -28,13 +28,13 @@ fi
 if [ ! -f "${DOMAIN_FOLDER}/domain_def.json" ]; then
     echo "=== Initializing MXL Shared-Memory Domain ==="
     mkdir -p "${DOMAIN_FOLDER}"
-    cp "${SCRIPT_FOLDER}/mxl-hands-on/docker/exercise-4/domain_def.json" "${DOMAIN_FOLDER}/"
+    cp "${SCRIPT_FOLDER}/SUB MODULE - mxl-hands-on/docker/exercise-4/domain_def.json" "${DOMAIN_FOLDER}/"
 fi
 
 mkdir -p "${CLIPS_FOLDER}"
-if [ ! -f "${CLIPS_FOLDER}/sizzle.ts" ] && [ -f "${SCRIPT_FOLDER}/mxl-hands-on/build-images/sizzle.ts" ]; then
+if [ ! -f "${CLIPS_FOLDER}/sizzle.ts" ] && [ -f "${SCRIPT_FOLDER}/SUB MODULE - mxl-hands-on/build-images/sizzle.ts" ]; then
     echo "Copying demo sizzle clip..."
-    cp "${SCRIPT_FOLDER}/mxl-hands-on/build-images/sizzle.ts" "${CLIPS_FOLDER}/sizzle.ts"
+    cp "${SCRIPT_FOLDER}/SUB MODULE - mxl-hands-on/build-images/sizzle.ts" "${CLIPS_FOLDER}/sizzle.ts"
 fi
 
 echo "=== Starting MXL Demo Containers ==="

@@ -132,7 +132,7 @@ loops = ["wbs-loops"]
 # MONITORING ▸ CINEMA: the M419 Cinema Processor (Cinema-Processor.WBSps.ca, XTM#144). Appended, so that the PID
 # slots of the processes above stay as they were.
 cinema = ["wbs-cinema"]
-# MOIP ▸ ANC: the M5040C closed captioner (ANC.WBSps.ca/rust/captions): speech to text, at a low priority beside the
+# MOIP ▸ ANC: the M5040C closed captioner (SUB MODULE - ANC.WBSps.ca/rust/captions): speech to text, at a low priority beside the
 # audio. Appended, so that the PID slots of the processes above stay as they were.
 captions = ["wbs-captions"]
 # LOGIC ▸ TOUCH PANEL BUILDER (Touch-Panel-Builder.WBSps.ca). Appended, so that the PID slots of the processes above
@@ -145,11 +145,11 @@ c303 = ["wbs-c303"]
 cc-turret = { crate = "wbs-c303", worker = "stn", count = 8 }
 cc-panel = { crate = "wbs-c303", worker = "pnl", count = 8 }
 cc-line = { crate = "wbs-c303", worker = "line", count = 8 }
-# ANALYZERS ▸ LOUDNESS: the M437 PROGRAMME loudness of ATSC A/85 (Loudness.WBSps.ca/rust): the flow the XTM meters,
+# ANALYZERS ▸ LOUDNESS: the M437 PROGRAMME loudness of ATSC A/85 (SUB MODULE - Loudness.WBSps.ca/rust): the flow the XTM meters,
 # dialogue-gated by its own Whisper, at a low priority. Appended, so that the PID slots of the processes above stay as
 # they were.
 programme = ["wbs-programme"]
-# CONTROL ▸ OSC: Open Sound Control, one more protocol of the tree (OSC.WBSps.ca/rust): every parameter an OSC address
+# CONTROL ▸ OSC: Open Sound Control, one more protocol of the tree (SUB MODULE - OSC.WBSps.ca/rust): every parameter an OSC address
 # on UDP and TCP :9017. Appended, so that the PID slots of the processes above stay as they were.
 osc = ["wbs-osc"]
 # TIMING ▸ LEITCH CLOCKS: the M752C clocks and the M752R readers sending LTC and ANC (Studio-Clock.WBSps.ca). Appended,
@@ -191,7 +191,7 @@ vmeasure = ["wbs-x-vmeasure"]
 # XTM's M5212 DOWNLOADS module (user, 2026-12-19). Appended, so that the PID (Process IDentifier) slots of the
 # processes above stay as they were.
 daw = ["wbs-daw"]
-# CONTROL ▸ MOS: the Media Object Server protocol both ways (MOS.WBSps.ca/rust): the Tap a MOS device and a newsroom
+# CONTROL ▸ MOS: the Media Object Server protocol both ways (SUB MODULE - MOS.WBSps.ca/rust): the Tap a MOS device and a newsroom
 # system, on TCP :10540-:10542 and the MOS 4.0 WebSocket :10543 (user, 2026-12-20). Appended, so that the PID
 # (Process IDentifier) slots of the processes above stay as they were.
 mos = ["wbs-mos"]

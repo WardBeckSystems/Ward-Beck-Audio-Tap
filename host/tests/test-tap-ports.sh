@@ -26,10 +26,11 @@ launchers=$(grep -rlE '\.env\("WBS_PORT"|WBS_PORT\s*[:=]\s*(str\(|String\(|[0-9]
   --exclude-dir=target --exclude-dir=node_modules --exclude-dir=.git --exclude-dir=src . \
   | grep -vE '^\./host/tests/(test-tap-ports\.(mjs|sh)|test_tap_ports\.py)$' | sort || true)
 launcher_count=0
-for launcher in $launchers; do
+while IFS= read -r launcher; do
+  [ -n "$launcher" ] || continue
   launcher_count=$((launcher_count + 1))
   if grep -qE 'unshare' "$launcher"; then continue; fi
   grep -qE 'test-tap-ports|tapPortEnv|tap_port_env' "$launcher" || { echo "✘ $launcher starts a Tap (WBS_PORT) without the free control ports of $list"; fail=1; }
-done
+done <<< "$launchers"
 [ "$fail" = 0 ] || exit 1
 echo "✔ $(echo "$want" | wc -w) control port variables in $list; all $launcher_count Tap launchers move them (or run in a namespace of their own)"

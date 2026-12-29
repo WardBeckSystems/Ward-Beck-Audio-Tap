@@ -3,7 +3,7 @@
 #
 # Build the official MXL (Media eXchange Layer) SDK (Software Development Kit; submodule MXL-SDK = github.com/dmf-mxl/mxl, untouched) exactly as its
 # docs/Building.md says: vcpkg + the Linux-Clang-Release preset. The library lands where the SDK's own
-# Rust bindings look for it: MXL-SDK/build/Linux-Clang-Release/lib/libmxl.so.
+# Rust bindings look for it: SUB MODULE - MXL-SDK/build/Linux-Clang-Release/lib/libmxl.so.
 #
 # The Tap's MXL reader and writer (apps/mxl-sdk) load that library at run time, so the Tap builds and
 # runs without it (the MXL side then says NO SDK). WBS_MXL_SO=<path> points the Tap at another libmxl.so.
@@ -14,7 +14,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 sdk="$here/MXL-SDK"
 preset="${PRESET:-Linux-Clang-Release}"
-[ -f "$sdk/CMakePresets.json" ] || git -C "$here" submodule update --init MXL-SDK
+[ -f "$sdk/CMakePresets.json" ] || git -C "$here" submodule update --init "SUB MODULE - MXL-SDK"
 
 export VCPKG_ROOT="${VCPKG_ROOT:-$HOME/.cache/wbs-vcpkg}"
 if [ ! -x "$VCPKG_ROOT/vcpkg" ]; then

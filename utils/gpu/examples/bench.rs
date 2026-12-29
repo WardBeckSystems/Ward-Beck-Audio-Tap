@@ -21,10 +21,10 @@ use wbs_gpu::gpu::{Gpu, MeterPlan, MixPlan, StftPlan};
 use wbs_gpu::{cpu, BINS, FRAME, HOP};
 
 #[allow(dead_code)]
-#[path = "../../../modules/MXL-Explorer.WBSps.ca/rust/src/loudness.rs"]
+#[path = "../../../modules/SUB MODULE - MXL-Explorer.WBSps.ca/rust/src/loudness.rs"]
 mod loudness;
 // loudness.rs keeps a true peak interpolator for each channel (XTM (Ward-Beck XTM console) #116)
-#[path = "../../../modules/MXL-Explorer.WBSps.ca/rust/src/truepeak.rs"]
+#[path = "../../../modules/SUB MODULE - MXL-Explorer.WBSps.ca/rust/src/truepeak.rs"]
 mod truepeak;
 #[allow(dead_code)]
 #[path = "../../../apps/router/src/mix.rs"]
@@ -162,7 +162,7 @@ fn mix(gpu: &Gpu, budget: f64, quick: bool) {
                 let timing = measure(budget, || cpu::mix(&dense, &inputs, &mut outputs, channel_count, channel_count, block_samples));
                 row("mix", &size, "CPU dense (every crosspoint)", &timing, block_seconds, channel_count);
             }
-            // Microcom `Dest::mix`: per output, the sum of its sources × gain (modules/COMS.WBSps.ca/Microcom-Simulator/rust/src/mix.rs:61)
+            // Microcom `Dest::mix`: per output, the sum of its sources × gain (modules/SUB MODULE - COMS.WBSps.ca/SUB MODULE - Microcom-Simulator/rust/src/mix.rs:61)
             let destinations: Vec<Vec<(usize, f32)>> = (0..channel_count)
                 .map(|output| (0..8).map(|source| ((output * 7 + source * 13) % channel_count, 0.5f32)).collect())
                 .collect();

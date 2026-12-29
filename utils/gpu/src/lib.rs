@@ -34,7 +34,7 @@ pub const BINS: usize = FRAME / 2 + 1;
 /// The ten coefficients of the two K-weighting biquads at `sample_rate` hertz: [b0 b1 b2 a1 a2] of the shelf, then of
 /// the high pass.
 ///
-/// Why: the same analogue fit as the MXL-Explorer meter (modules/MXL-Explorer.WBSps.ca/rust/src/loudness.rs,
+/// Why: the same analogue fit as the MXL-Explorer meter (modules/SUB MODULE - MXL-Explorer.WBSps.ca/rust/src/loudness.rs,
 /// `k_weighting`), so that the GPU meter reads like the CPU meter at 44.1, 48 and 96 kHz.
 pub fn loudness_weighting(sample_rate: f64) -> [f32; 10] {
     let (centre_frequency, gain_decibels, quality) = (1_681.974_450_955_533, 3.999_843_853_973_347, 0.707_175_236_955_419_6);

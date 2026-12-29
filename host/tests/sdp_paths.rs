@@ -18,10 +18,10 @@
 
 use std::path::{Path, PathBuf};
 
-/// Tells if the crate in `folder` is a utility library (utils/, or core/utils/ of the submodule core/). Why: a
+/// Tells if the crate in `folder` is a utility library (utils/, or SUB MODULE - core/utils/ of the submodule SUB MODULE - core/). Why: a
 /// library makes no flow of its own.
 fn is_utility(folder: &Path) -> bool {
-    folder.starts_with(root().join("utils")) || folder.starts_with(root().join("core/utils"))
+    folder.starts_with(root().join("utils")) || folder.starts_with(root().join("SUB MODULE - core/utils"))
 }
 
 /// Gives the workspace root. Why: the check reads every crate from it.

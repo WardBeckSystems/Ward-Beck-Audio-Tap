@@ -288,9 +288,9 @@ if [ "$BUILD" = no ]; then
 else
   # the build packages (libudev-dev for the Stream Deck driver), installed when missing
   wbs_build_dependencies || exit 1
-  if ! { [ -f "$ROOT/core/Cargo.toml" ] && [ -f "$ROOT/Generators/rust/Cargo.toml" ] && [ -f "$ROOT/PTP/SRC/Cargo.toml" ] && [ -f "$ROOT/Watermark/Cargo.toml" ] && [ -f "$ROOT/modules/COMS.WBSps.ca/Microcom-Simulator/rust/Cargo.toml" ]; }; then
-    git -C "$ROOT" submodule update --init core Generators PTP Watermark modules
-    git -C "$ROOT" submodule update --init --recursive modules/COMS.WBSps.ca
+  if ! { [ -f "$ROOT/SUB MODULE - core/Cargo.toml" ] && [ -f "$ROOT/SUB MODULE - Generators/rust/Cargo.toml" ] && [ -f "$ROOT/SUB MODULE - PTP/SRC/Cargo.toml" ] && [ -f "$ROOT/SUB MODULE - Watermark/Cargo.toml" ] && [ -f "$ROOT/modules/SUB MODULE - COMS.WBSps.ca/SUB MODULE - Microcom-Simulator/rust/Cargo.toml" ]; }; then
+    git -C "$ROOT" submodule update --init "SUB MODULE - core" "SUB MODULE - Generators" "SUB MODULE - PTP" "SUB MODULE - Watermark" modules
+    git -C "$ROOT" submodule update --init --recursive "modules/SUB MODULE - COMS.WBSps.ca"
   fi
   cargo build --release --manifest-path "$ROOT/Cargo.toml"
   BINARY_SOURCE="$ROOT/target/release/ward-beck-audio-tap"
@@ -638,9 +638,9 @@ fi
 #     A failure here never stops the Tap's install.
 if list_on obs; then
   if [ "$BUILD" = yes ]; then
-    OBS_SHARED_OBJECT="$ROOT/OBS/target/release/libwbs_tap.so"
-    { [ -f "$ROOT/OBS/Cargo.toml" ] || git -C "$ROOT" submodule update --init OBS; } \
-      && cargo build --release --manifest-path "$ROOT/OBS/Cargo.toml" --target-dir "$ROOT/OBS/target" -p wbs-obs || OBS_SHARED_OBJECT=""
+    OBS_SHARED_OBJECT="$ROOT/SUB MODULE - OBS/target/release/libwbs_tap.so"
+    { [ -f "$ROOT/SUB MODULE - OBS/Cargo.toml" ] || git -C "$ROOT" submodule update --init "SUB MODULE - OBS"; } \
+      && cargo build --release --manifest-path "$ROOT/SUB MODULE - OBS/Cargo.toml" --target-dir "$ROOT/SUB MODULE - OBS/target" -p wbs-obs || OBS_SHARED_OBJECT=""
   fi
   if [ -n "$OBS_SHARED_OBJECT" ] && mkdir -p "$OBS_PLUGIN/bin/64bit" && cp "$OBS_SHARED_OBJECT" "$OBS_PLUGIN/bin/64bit/wbs-tap.so.new" \
     && mv -f "$OBS_PLUGIN/bin/64bit/wbs-tap.so.new" "$OBS_PLUGIN/bin/64bit/wbs-tap.so"; then
@@ -681,7 +681,7 @@ if command -v dotnet >/dev/null 2>&1; then
   if [ -f "$HERE/aes70/ward-beck-aes70.dll" ]; then
     mkdir -p "$AES70_FOLDER" && cp "$HERE/aes70/"* "$AES70_FOLDER/" && AES70_READY=yes
   elif [ -f "$AES70_SOURCE/controller/AES70-Controller.csproj" ]; then
-    { [ -f "$AES70_SOURCE/libaes70.NET/libaes70.csproj" ] || git -C "$AES70_SOURCE" submodule update --init libaes70.NET; } \
+    { [ -f "$AES70_SOURCE/SUB MODULE - libaes70.NET/libaes70.csproj" ] || git -C "$AES70_SOURCE" submodule update --init "SUB MODULE - libaes70.NET"; } \
       && dotnet publish "$AES70_SOURCE/controller" -c Release -o "$AES70_FOLDER" >/dev/null && AES70_READY=yes
   fi
 fi

@@ -96,7 +96,7 @@ services:
         source: mxl-domain
         target: /mxl-domain
       - type: bind
-        source: ./mxl-hands-on/docker/exercise-4/data/Clips
+        source: ./SUB MODULE - mxl-hands-on/docker/exercise-4/data/Clips
         target: /home/file
         read_only: true
     environment:

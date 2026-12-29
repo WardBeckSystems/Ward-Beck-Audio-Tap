@@ -4,7 +4,7 @@
 //!
 //! - The domain: `/dev/shm/mxl/domain_1` with `domain_def.json`, and `/dev/shm/mxl/domain-wbs-test-signals`. The
 //!   compose file binds both folders into the containers. /dev/shm is empty after each boot.
-//! - The clip: the file player plays `mxl-hands-on/docker/exercise-4/data/Clips/sizzle.ts`. The Tap copies it from
+//! - The clip: the file player plays `SUB MODULE - mxl-hands-on/docker/exercise-4/data/Clips/sizzle.ts`. The Tap copies it from
 //!   the mxl-hands-on submodule when it is there. In an installed Tap (the `lab/` folder of the package) the Tap fetches
 //!   it once from the cbcrc/mxl-hands-on repository (89 megabytes: too big for the package).
 //!
@@ -23,7 +23,7 @@ const DOMAIN_DEFINITION: &str = r#"{
 }
 "#;
 /// The folder of exercise 4 in the stack folder. Why: the compose file binds its Clips folder.
-const EXERCISE_4: &str = "mxl-hands-on/docker/exercise-4";
+const EXERCISE_4: &str = "SUB MODULE - mxl-hands-on/docker/exercise-4";
 /// The clip in the mxl-hands-on repository, at the commit of the submodule. Why: an installed Tap fetches it.
 const CLIP_URL: &str = "https://raw.githubusercontent.com/cbcrc/mxl-hands-on/e437053d3e6c067f8538917f3b163b7588563042/build-images/sizzle.ts";
 
@@ -59,7 +59,7 @@ pub fn clip(stack_folder: &Path, say: &dyn Fn(String)) {
     if to.is_file() {
         return;
     }
-    let from = stack_folder.join("mxl-hands-on/build-images/sizzle.ts");
+    let from = stack_folder.join("SUB MODULE - mxl-hands-on/build-images/sizzle.ts");
     if from.is_file() {
         say("Copying demo sizzle clip...".into());
         if let Err(error) = std::fs::copy(&from, &to) {
@@ -106,8 +106,8 @@ mod tests {
         make(&stack_folder, &shared_memory).unwrap();
         assert_eq!(std::fs::read_to_string(shared_memory.join("mxl/domain_1/domain_def.json")).unwrap(), "{}");
         // The clip comes from the submodule when it is there (no download).
-        std::fs::create_dir_all(stack_folder.join("mxl-hands-on/build-images")).unwrap();
-        std::fs::write(stack_folder.join("mxl-hands-on/build-images/sizzle.ts"), "ts").unwrap();
+        std::fs::create_dir_all(stack_folder.join("SUB MODULE - mxl-hands-on/build-images")).unwrap();
+        std::fs::write(stack_folder.join("SUB MODULE - mxl-hands-on/build-images/sizzle.ts"), "ts").unwrap();
         clip(&stack_folder, &|_| {});
         assert_eq!(std::fs::read_to_string(clip_path(&stack_folder)).unwrap(), "ts");
         let _ = std::fs::remove_dir_all(&scratch);

@@ -64,7 +64,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Submodules
-        run: git submodule update --init core Generators PTP Watermark modules MXL-SDK && git submodule update --init --recursive modules/COMS.WBSps.ca
+        run: git submodule update --init "SUB MODULE - core" "SUB MODULE - Generators" "SUB MODULE - PTP" "SUB MODULE - Watermark" modules "SUB MODULE - MXL-SDK" && git submodule update --init --recursive "modules/SUB MODULE - COMS.WBSps.ca"
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1; the toolchain is the input below
         with:
           toolchain: 1.94.1
@@ -86,7 +86,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Submodules
-        run: git submodule update --init core Generators PTP Watermark modules MXL-SDK && git submodule update --init --recursive modules/COMS.WBSps.ca
+        run: git submodule update --init "SUB MODULE - core" "SUB MODULE - Generators" "SUB MODULE - PTP" "SUB MODULE - Watermark" modules "SUB MODULE - MXL-SDK" && git submodule update --init --recursive "modules/SUB MODULE - COMS.WBSps.ca"
       - name: Plugin-Core beside the Tap (utils/gpu takes it by path)
         run: |
           git init -q ../Ward-Beck-Plugin-Core
@@ -112,7 +112,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Submodules
-        run: git submodule update --init core Generators PTP Watermark modules MXL-SDK && git submodule update --init --recursive modules/COMS.WBSps.ca
+        run: git submodule update --init "SUB MODULE - core" "SUB MODULE - Generators" "SUB MODULE - PTP" "SUB MODULE - Watermark" modules "SUB MODULE - MXL-SDK" && git submodule update --init --recursive "modules/SUB MODULE - COMS.WBSps.ca"
       # Pinned: each Rust release adds clippy lints; move the pin on purpose, fixing what the new lints find.
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1; the toolchain is the input below
         with:
@@ -177,7 +177,7 @@ jobs:
           git -C ../XTM.WBSps.ca remote add origin https://github.com/WardBeckSystems/XTM.WBSps.ca.git
           git -C ../XTM.WBSps.ca fetch -q --depth 1 origin "$(cat XTM_REF)"
           git -C ../XTM.WBSps.ca checkout -q FETCH_HEAD
-          git -C ../XTM.WBSps.ca submodule update -q --init --depth 1 POD22.WBSps.ca
+          git -C ../XTM.WBSps.ca submodule update -q --init --depth 1 "SUB MODULE - POD22.WBSps.ca"
       - name: Tests
         if: ${{ !cancelled() }}
         env:
@@ -241,7 +241,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Submodules
-        run: git submodule update --init core Generators PTP Watermark modules MXL-SDK && git submodule update --init --recursive modules/COMS.WBSps.ca
+        run: git submodule update --init "SUB MODULE - core" "SUB MODULE - Generators" "SUB MODULE - PTP" "SUB MODULE - Watermark" modules "SUB MODULE - MXL-SDK" && git submodule update --init --recursive "modules/SUB MODULE - COMS.WBSps.ca"
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1; the toolchain is the input below
         with:
           toolchain: 1.94.1
