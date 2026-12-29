@@ -56,7 +56,7 @@ pub fn watch_hls(url: &str) -> Result<String, String> {
                             match get(segment) {
                                 Ok(bytes) => {
                                     segments += 1;
-                                    record(&watch_id, &found, wbs_watermark::nielsen_in_segment(&bytes, wbs_watermark::now_ms()));
+                                    record(&watch_id, &found, wbs_watermark::nielsen_in_segment(&bytes, wbs_watermark::now_milliseconds()));
                                 }
                                 Err(error) => set(&status, format!("segment {sequence}: {error}")),
                             }
@@ -66,7 +66,7 @@ pub fn watch_hls(url: &str) -> Result<String, String> {
                         if media.ended {
                             break;
                         }
-                        (media.target_s / 2.0).clamp(1.0, 10.0)
+                        (media.target_duration_seconds / 2.0).clamp(1.0, 10.0)
                     }
                 };
                 std::thread::sleep(Duration::from_secs_f64(wait));
