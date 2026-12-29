@@ -84,6 +84,7 @@ Module (device name): `conditioning`.
 | `conditioning/sc1/ratio` | SCALER <n> · RATIO | enum: 16:9, 9:16, 4:5, 1:1, free | yes | yes (on air) | `GetConditioningSc1Ratio`, `SetConditioningSc1Ratio` |
 | `conditioning/sc1/raster` | SCALER <n> · RASTER | enum: source, 1920x1080, 1280x720, 3840x2160 … (7 values) | yes | yes (on air) | `GetConditioningSc1Raster`, `SetConditioningSc1Raster` |
 | `conditioning/sc1/rate` | SCALER <n> · RATE | enum: source, 24000/1001, 24/1, 25/1 … (9 values) | yes | yes (on air) | `GetConditioningSc1Rate`, `SetConditioningSc1Rate` |
+| `conditioning/sc1/scan` | SCALER <n> · SCAN | enum: source, progressive, interlaced | yes | yes (on air) | `GetConditioningSc1Scan`, `SetConditioningSc1Scan` |
 | `conditioning/sc1/left` | SCALER <n> · X | number 0 … 8192, step 2 | yes | yes (on air) | `GetConditioningSc1Left`, `SetConditioningSc1Left` |
 | `conditioning/sc1/top` | SCALER <n> · Y | number 0 … 8192, step 2 | yes | yes (on air) | `GetConditioningSc1Top`, `SetConditioningSc1Top` |
 | `conditioning/sc1/width` | SCALER <n> · WIDTH | number 0 … 8192, step 2 | yes | yes (on air) | `GetConditioningSc1Width`, `SetConditioningSc1Width` |
@@ -98,6 +99,7 @@ Module (device name): `conditioning`.
 | `conditioning/sc2/ratio` | SCALER <n> · RATIO | enum: 16:9, 9:16, 4:5, 1:1, free | yes | yes (on air) | `GetConditioningSc2Ratio`, `SetConditioningSc2Ratio` |
 | `conditioning/sc2/raster` | SCALER <n> · RASTER | enum: source, 1920x1080, 1280x720, 3840x2160 … (7 values) | yes | yes (on air) | `GetConditioningSc2Raster`, `SetConditioningSc2Raster` |
 | `conditioning/sc2/rate` | SCALER <n> · RATE | enum: source, 24000/1001, 24/1, 25/1 … (9 values) | yes | yes (on air) | `GetConditioningSc2Rate`, `SetConditioningSc2Rate` |
+| `conditioning/sc2/scan` | SCALER <n> · SCAN | enum: source, progressive, interlaced | yes | yes (on air) | `GetConditioningSc2Scan`, `SetConditioningSc2Scan` |
 | `conditioning/sc2/left` | SCALER <n> · X | number 0 … 8192, step 2 | yes | yes (on air) | `GetConditioningSc2Left`, `SetConditioningSc2Left` |
 | `conditioning/sc2/top` | SCALER <n> · Y | number 0 … 8192, step 2 | yes | yes (on air) | `GetConditioningSc2Top`, `SetConditioningSc2Top` |
 | `conditioning/sc2/width` | SCALER <n> · WIDTH | number 0 … 8192, step 2 | yes | yes (on air) | `GetConditioningSc2Width`, `SetConditioningSc2Width` |
