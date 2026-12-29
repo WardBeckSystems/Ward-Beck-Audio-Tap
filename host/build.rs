@@ -16,7 +16,7 @@
 
 use std::path::{Path, PathBuf};
 
-/// Reads the host's dependencies and writes `plug_all.rs` into OUT_DIR: one `<crate>::plug();` for each plugin.
+/// Reads the host's dependencies and writes `plug_all.rs` into OUT_DIR: a table of each `<crate>::plug`, and the loop that calls them.
 ///
 /// Why: main.rs includes this file, so that the host source names no plugin.
 fn main() {
@@ -53,6 +53,7 @@ fn main() {
     }
     let mut calls = block_declarations(&root);
     let mut subcommands = String::new();
+    let mut plug_table = String::new();
     let mut plugged: Vec<String> = Vec::new();
     for dependency in dependencies {
         // a dependency that names its own path in host/Cargo.toml is relative to host/
@@ -69,10 +70,12 @@ fn main() {
         }
         if source.contains("pub fn plug()") || source.contains("pub use plugin::plug;") || source.contains("pub use crate::plugin::plug;") {
             // Each plug-in asks the rack plan first: a rack process plugs only its own plugins (crate::racks::plugs).
-            calls.push_str(&format!("if crate::racks::plugs({dependency:?}) {{ {crate_name}::plug(); }}\n"));
+            plug_table.push_str(&format!("({dependency:?}, {crate_name}::plug as fn()),\n"));
             plugged.push(dependency);
         }
     }
+    // One table and one loop: plug_all() stays as simple with any number of plug-ins.
+    calls.push_str(&format!("for (crate_key, plug) in [\n{plug_table}] {{ if crate::racks::plugs(crate_key) {{ plug(); }} }}\n"));
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("plug_all.rs");
     std::fs::write(out, format!("{{\n{calls}}}\n")).unwrap();
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("subcommands.rs");
