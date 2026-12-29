@@ -33,13 +33,19 @@ pub mod model;
 pub mod pipeline;
 mod plugin;
 pub mod scaler;
+pub mod scan;
 pub mod tables;
 pub mod types;
 pub use plugin::plug;
 
-/// The program of this plugin that runs apart from the Tap: the dynamic range converter. None for other arguments.
+/// The programs of this plugin that run apart from the Tap: the dynamic range converter and the scan converter. None
+/// for other arguments.
 pub fn subcommand(arguments: &[String]) -> Option<i32> {
-    (arguments.first()? == "--convert-dynamic-range").then(|| converter::run(&arguments[1..]))
+    match arguments.first()?.as_str() {
+        "--convert-dynamic-range" => Some(converter::run(&arguments[1..])),
+        "--convert-scan" => Some(scan::run(&arguments[1..])),
+        _ => None,
+    }
 }
 
 use engine::{Engine, Live};

@@ -23,9 +23,10 @@ passes one, else 0. Nothing delays the audio from it yet.
 
 SCALER 1-2 changes the raster of a progressive picture (RASTER ring: HD 720, HD 1080, Ultra HD and three upright or
 square sizes) and its frame rate (RATE ring, `videorate`: whole pictures repeated or dropped, no motion made up), in one
-program. Its latency is the `alignment_milliseconds` of `GET /api/conditioning/scaler`: with a changed rate the latency of each
-picture swings by up to a picture, so the figure is an average, held until it is a whole picture away. **Interlaced pictures are not
-converted by SCALER**: `mxlsrc` and `mxlsink` of GStreamer refuse interlaced flows.
+program. Its SCAN ring picks progressive or interlaced output (1080i50 and 1080i59.94: the rate is then in fields, 50 or
+59.94), and an interlaced input is taken too: the Tap's own scan converter makes fields into whole pictures (the missing
+lines half way between their neighbours) before the pipeline, and whole pictures into fields after it. Its latency is the `alignment_milliseconds` of `GET /api/conditioning/scaler`: with a changed rate the latency of each
+picture swings by up to a picture, so the figure is an average, held until it is a whole picture away.
 
 Every raster pair and frame rate on real programs, with a private folder of flows:
 `WBS_MXL_SO=<folder>/libmxl.so cargo test -p wbs-x-conditioning -- --ignored every_raster_pair --nocapture`.
