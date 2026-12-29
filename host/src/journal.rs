@@ -10,7 +10,8 @@
 //! The file, `<audio file>.edl.jsonl` (the audio file that is written when the journal opens: the first of the take,
 //! when the journal opens with the take), one JSON object on each line:
 //! - `header`: the format and its version, and when the journal was opened.
-//! - `keyframe`: the state of the console, router and intercom at the start (the answers of their GET routes).
+//! - `keyframe`: the state of the console, router and intercom at the start (the answers of their GET routes). The
+//!   parameters come in a second `keyframe` line a moment later; a take that stops before then has none.
 //! - `event`: `n` (1, 2 …), the time, `path` and `body` of the command, `from` (the client). The commands that came
 //!   while no journal was open yet stand before the keyframe, which may hold them already.
 //! - `end`: the take stopped. Without it the Tap stopped first, or the file could not be written.
@@ -52,10 +53,13 @@ pub const COMMAND_ROUTES: [&str; 23] = [
     "/api/sprockets", "/api/vrouter",
 ];
 /// The GET routes whose answers make the keyframe. A route that this Tap does not have is left out.
-const KEYFRAME_ROUTES: [&str; 13] = [
+const KEYFRAME_ROUTES: [&str; 12] = [
     "/api/faders", "/api/racks", "/api/router", "/api/matrix", "/api/inserts", "/api/coms",
-    "/api/pods", "/api/premix", "/api/radiomix", "/api/a566", "/api/snapshot", "/api/params", "/api/vrouter",
+    "/api/pods", "/api/premix", "/api/radiomix", "/api/a566", "/api/snapshot", "/api/vrouter",
 ];
+/// The last part of the keyframe, read on its own thread: its answer is some megabytes and takes seconds on a loaded
+/// computer, and the watcher of the take must not wait for it.
+const PARAMETERS_ROUTE: &str = "/api/params";
 /// The fields of a parameter that the keyframe keeps.
 const PARAMETER_FIELDS: [&str; 6] = ["path", "module", "label", "kind", "unit", "value"];
 /// A field whose name holds one of these words is a secret.
@@ -416,10 +420,26 @@ fn watch() {
 fn keyframe(read: impl Fn(&str) -> Option<Value>) -> Map<String, Value> {
     let mut routes: Map<String, Value> = KEYFRAME_ROUTES.iter().filter_map(|route| read(route).map(|answer| (route.to_string(), answer))).collect();
     routes.values_mut().for_each(redact);
-    if let Some(answer) = routes.get_mut("/api/params") {
-        slim(answer);
-    }
     routes
+}
+
+/// The part of the keyframe that PARAMETERS_ROUTE gives, without secrets.
+fn parameters_keyframe(read: impl Fn(&str) -> Option<Value>) -> Option<Map<String, Value>> {
+    let mut answer = read(PARAMETERS_ROUTE)?;
+    redact(&mut answer);
+    slim(&mut answer);
+    Some(Map::from_iter([(PARAMETERS_ROUTE.to_string(), answer)]))
+}
+
+/// Adds the parameters to the journal at `path` as a second keyframe line, unless its take has stopped by then.
+fn add_parameters(path: PathBuf) {
+    let at = SystemTime::now();
+    let Some(routes) = parameters_keyframe(answer_of) else { return };
+    if let Some(journal) = state().open.as_mut().filter(|journal| journal.path == path) {
+        if let Err(error) = journal.line("keyframe", at, json!({"state": routes})) {
+            wbs_log::error("journal", &format!("{}: {error}", path.display()));
+        }
+    }
 }
 
 /// The answer of /api/params is some megabytes, mostly how each parameter is read and set. A reader of a take needs
@@ -442,6 +462,7 @@ fn begin(path: PathBuf) -> std::io::Result<()> {
         journal.line("keyframe", at, json!({"state": routes}))?;
     }
     wbs_log::info("journal", &format!("the commands of this take go to {}", path.display()));
+    std::thread::spawn(move || add_parameters(path));
     Ok(())
 }
 
@@ -456,6 +477,14 @@ struct Reading {
     events: Vec<Value>,
 }
 
+/// Puts the routes of one keyframe line into `state`.
+fn add_state(state: &mut Value, more: Value) {
+    match (state.as_object_mut(), more) {
+        (Some(routes), Value::Object(more)) => routes.extend(more),
+        (_, more) => *state = more,
+    }
+}
+
 /// Reads the journal at `path`: its events after number `after`. The numbers start again when a journal was continued,
 /// so only the lines after the last header count.
 fn read_after(path: &Path, after: u64) -> Reading {
@@ -465,7 +494,7 @@ fn read_after(path: &Path, after: u64) -> Reading {
         let Ok(mut line) = serde_json::from_str::<Value>(&line) else { continue };
         match line["type"].as_str() {
             Some("header") => reading = Reading { opened: line, ..Reading::default() },
-            Some("keyframe") => reading.state = line["state"].take(),
+            Some("keyframe") => add_state(&mut reading.state, line["state"].take()),
             Some("event") if line["n"].as_u64().unwrap_or(0) > after && reading.events.len() < MOST_EVENTS => reading.events.push(line),
             _ => {}
         }
@@ -511,7 +540,7 @@ mod tests {
     fn the_keyframe_keeps_the_values_of_the_parameters_that_can_be_set() {
         let listed = json!({"path": "a/1", "module": "a", "label": "One", "kind": "bool", "unit": "", "value": true, "set": {"path": "/api/a"}, "get": {}});
         let action = json!({"path": "a/2", "kind": "action", "set": null});
-        let routes = keyframe(|route| (route == "/api/params").then(|| json!({"params": [listed, action]})));
+        let routes = parameters_keyframe(|_| Some(json!({"params": [listed, action]}))).unwrap();
         assert_eq!(routes["/api/params"]["params"], json!([{"path": "a/1", "module": "a", "label": "One", "kind": "bool", "unit": "", "value": true}]));
     }
 
@@ -628,9 +657,10 @@ mod tests {
         let at = UNIX_EPOCH + Duration::from_secs(100);
         let mut journal = Journal::open(path.clone(), at).unwrap();
         journal.line("keyframe", at, json!({"state": {"/api/faders": {"channels": []}}})).unwrap();
+        journal.line("keyframe", at, json!({"state": {"/api/params": {"params": []}}})).unwrap();
         let reading = read_after(&path, 0);
         assert_eq!(reading.opened["tai"], "137.000000");
-        assert_eq!(reading.state, json!({"/api/faders": {"channels": []}}));
+        assert_eq!(reading.state, json!({"/api/faders": {"channels": []}, "/api/params": {"params": []}}));
         Journal::open(path.clone(), at).unwrap();
         assert_eq!(read_after(&path, 0).state, Value::Null);
         std::fs::remove_file(path).unwrap();
