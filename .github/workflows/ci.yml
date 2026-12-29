@@ -187,10 +187,8 @@ jobs:
         if: ${{ !cancelled() }}
         run: cargo clippy --workspace --all-targets -- -D warnings
       # New code only (XTM (Ward-Beck XTM console) issue 300): a function over the complexity or argument limits fails unless
-      # host/tests/complexity-baseline.json has it with that score. After Clippy: it reuses what Clippy built.
-      - name: The complexity gate fails on what it has to
-        if: ${{ !cancelled() }}
-        run: python3 -I host/tests/test_complexity_gate.py
+      # .github/complexity-baseline.json has it with that score. The gate is the one of all the Ward-Beck repositories
+      # (Ward-Beck-Plugin-Core, .github/actions/complexity-gate). After Clippy: it reuses what Clippy built.
       - name: Plugin-Core beside the Tap (the gate checks utils/gpu, which takes it by path)
         if: ${{ !cancelled() }}
         run: |
@@ -199,9 +197,9 @@ jobs:
           git -C ../Ward-Beck-Plugin-Core checkout -q FETCH_HEAD
       - name: Complexity gate (no new or grown complex function)
         if: ${{ !cancelled() }}
+        uses: WardBeckSystems/Ward-Beck-Plugin-Core/.github/actions/complexity-gate@main
         env:
-          RUFF: pipx run ruff==0.15.11
-        run: python3 -I host/tests/complexity-gate.py
+          CARGO_TARGET_DIR: target
       # A lock file written inside a checkout with a [patch] configuration above it holds entries that a clone of the
       # module repository alone does not build, and `cargo test --locked` fails there (Tap #101).
       - name: Each module's lock file holds only what the module builds
