@@ -11,7 +11,7 @@ MIDI means Musical Instrument Digital Interface.
 - **Not tested against another MIDI 2.0 device.** It uses the development manufacturer identifier 7D. Nothing is
   registered with the MIDI Association.
 - Each XTM (Ward-Beck XTM console) module repository can have `midi/profile.json` and `midi/README.md`. A tool makes
-  them (`tools/midi2_profiles.py` in the XTM repository). They are drafts.
+  them (`tools/midi2_profiles.py` in the WBSps.ca-Site-building-tools repository). They are drafts.
 
 ## MIDI 1.0: available
 
