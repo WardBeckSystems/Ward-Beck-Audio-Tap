@@ -9,10 +9,6 @@ use crate::secrets;
 use serde_json::{json, Map, Value};
 use std::path::PathBuf;
 
-/// What the host does before a restore starts the Tap again. Why: the host holds the outcome of a restore that a person
-/// confirmed (host/src/confirm.rs) in its memory, and the asking page must read it before the restart.
-pub static BEFORE_RESTART: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
-
 /// Gives the folder where the apps keep their state: beside the log. Why: `settings` and `restore` use it.
 fn folder() -> PathBuf {
     wbs_log::log_path().parent().map(PathBuf::from).unwrap_or_default()
@@ -67,10 +63,9 @@ pub(crate) fn restore(body: &Map<String, Value>) -> Result<Value, String> {
     let restart = body.get("restart").and_then(Value::as_bool).unwrap_or(true);
     if restart {
         wbs_common::spawn_named("relaunch", || {
-            std::thread::sleep(std::time::Duration::from_millis(600));
-            if let Some(before_restart) = BEFORE_RESTART.get() {
-                before_restart();
-            }
+            // Why: the outcome of a restore that a person confirmed is in the memory of this process
+            // (host/src/confirm.rs), and the asking page, which asks each second, must read it before the restart.
+            std::thread::sleep(std::time::Duration::from_secs(3));
             relaunch();
         });
     }

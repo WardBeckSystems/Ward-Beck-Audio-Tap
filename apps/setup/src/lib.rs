@@ -13,7 +13,6 @@
 // The host plugin: the routes, the services and the start (plugin.rs).
 pub mod plugin;
 pub use plugin::plug;
-pub use settings::BEFORE_RESTART;
 
 mod consoles;
 mod profile;
