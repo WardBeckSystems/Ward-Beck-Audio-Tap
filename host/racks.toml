@@ -210,3 +210,6 @@ x-blackmagic = ["wbs-x-blackmagic"]
 transport-in = ["wbs-transport-stream-receiver"]
 # MOIP TRANSPORT STREAM OUTPUT: console flows out as an MPEG transport stream (XTM#275).
 transport-out = ["wbs-transport-stream-sender"]
+# A/V PLAYER: media files with picture and sound on MXL (Media eXchange Layer) flows (XTM#284). Appended, so the slots
+# above stay as they were.
+x-player = ["wbs-x-player"]
