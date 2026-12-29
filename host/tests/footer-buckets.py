@@ -21,7 +21,7 @@ Usage:  python3 -I host/tests/footer-buckets.py --xtm FOLDER [--write] [--root F
         exit 1 when the differences are not those of the baseline, or the footer cannot be read.
 
 The footer is TypeScript, read as text: quoted views, and the lists this file knows by name (VENUES, SPORT_VIEWS,
-SHOW_VIEWS, PROTOCOL_BUCKETS, VIDEO_BUCKETS). A new list stops the check with its name: teach `footer_groups` to read it. The tabs of the DISCOVERY
+SHOW_VIEWS, PROTOCOL_BUCKETS, PLAYOUT_BUCKETS, VIDEO_BUCKETS). A new list stops the check with its name: teach `footer_groups` to read it. The tabs of the DISCOVERY
 bay ("tab:NAME" in the table) are not compared.
 """
 import argparse
@@ -80,13 +80,17 @@ def footer_groups(switcher, video, shows):
     def protocol_identities():
         return quoted(literal(video, 'PROTOCOL_BUCKETS'))
 
+    def playout_identities():
+        # an XTM from before the A/V PLAYER (XTM#284) has no such list
+        return quoted(literal(video, 'PLAYOUT_BUCKETS')) if 'const PLAYOUT_BUCKETS' in video else []
+
     lists = {
         'VENUES': lambda: quoted(literal(switcher, 'VENUES')),
         'SPORT_VIEWS': lambda: re.findall(r"\[\s*'([^']+)'\s*,", literal(switcher, 'SPORT_COLUMNS')),
         'SHOW_VIEWS': show_views,
         'PROTOCOL_BUCKETS': lambda: ['vb' + identity for identity in protocol_identities()],
-        # the VIDEO group: every video bucket but those that stand under NMOS (Networked Media Open Specifications)
-        'VIDEO_BUCKETS': lambda: ['vb' + identity for identity in video_identities() if identity not in protocol_identities()],
+        # the VIDEO group: every video bucket but those that stand under NMOS (Networked Media Open Specifications) or PLAYOUT
+        'VIDEO_BUCKETS': lambda: ['vb' + identity for identity in video_identities() if identity not in protocol_identities() + playout_identities()],
     }
     groups = {}
     for match in re.finditer(r"\[\s*'([A-Z ]+)'\s*,\s*", body):
