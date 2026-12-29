@@ -3,7 +3,8 @@
 # makers' READMEs say: https://github.com/LeeO86/mxl-color-corrector and …/mxl-frame-rate-converter (both MIT).
 #
 # MXL_DOMAIN_DIRECTORY is the folder of the MXL domains on this computer (a tmpfs, writable by user 1000).
-# The converter needs an NVIDIA GPU (Graphics Processing Unit) for MOTION; without one it blends.
+# The converter needs an NVIDIA GPU (Graphics Processing Unit) for MOTION; without one it blends. This file gives it
+# none, so it blends on every computer (XTM.WBSps.ca#388: version 1.0.0 stops on a GPU as old as a GeForce GTX 1060).
 # FRC_OUTPUT_RATE and FRC_DELAY_MS are not set here: a value in the environment cannot be changed from the console.
 services:
   color-corrector:
