@@ -32,6 +32,7 @@ wbs-x-encode.workspace = true
 wbs-x-vmeasure.workspace = true
 wbs-x-lighting.workspace = true
 wbs-x-meter-sacn.workspace = true
+wbs-x-player.workspace = true
 wbs-is12.workspace = true
 wbs-is07.workspace = true
 wbs-ember.workspace = true
