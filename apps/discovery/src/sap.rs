@@ -256,8 +256,12 @@ fn remove_old(st: &mut State, now: f64) {
 mod tests {
     use super::*;
 
+    /// The tests share one session list, and hearing a late announcement removes the old ones: one test at a time.
+    static SESSION_LIST_TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn the_wild_list_has_a_maximum() {
+        let _turn = SESSION_LIST_TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let origin = "10.77.0.1";
         let count = || state().wild.iter().filter(|wild_entry| wild_entry.origin_ip == origin).count();
         for hash in 0..SAP_MAXIMUM_SESSIONS_PER_ORIGIN as u16 + 20 {
@@ -273,6 +277,7 @@ mod tests {
 
     #[test]
     fn heard_written_and_deleted_by_its_origin_line() {
+        let _turn = SESSION_LIST_TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let folder = std::env::temp_dir().join(format!("wbs-disc-sdp-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         std::env::set_var("WBS_SDP_DIR", &folder);
