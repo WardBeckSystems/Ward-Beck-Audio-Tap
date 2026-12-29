@@ -405,4 +405,92 @@ mod tests {
         }
         assert!(value_of_block(&mut context, Some(&wide)).is_err());
     }
+
+    /// The names of the value blocks. An unknown name gives null.
+    const VALUE_BLOCKS: [&str; 19] = [
+        "logic_boolean", "logic_negate", "logic_operation", "wbs_xor", "logic_compare", "math_number", "text", "math_arithmetic", "wbs_tally", "wbs_any_of",
+        "wbs_edge", "wbs_held", "wbs_my_tally", "wbs_midi_value", "wbs_scale", "wbs_is12_value", "wbs_panel_value", "wbs_is07_value", "wbs_api_value",
+    ];
+
+    /// Puts the values that the blocks of `each_value_block_name_reaches_its_own_value` read into the state.
+    fn seed_state() {
+        let mut state_now = state();
+        state_now.tallies.insert("seed/one/on".into(), json!(true));
+        state_now.tallies.insert("seed/two/on".into(), json!(false));
+        state_now.mine.entry("seed".into()).or_default().insert("LAMP".into(), json!("on"));
+        state_now.is12.insert("seed-device".into(), json!([{"oid": 7, "props": [{"name": "gain", "value": 3.5}]}]));
+        state_now.panel.insert("seed-knob".into(), json!(42));
+        state_now.tally_in = json!({"source_id": "seed-source", "value": "lit"});
+        state_now.api.insert("/api/seed".into(), json!({"level": {"db": -6}}));
+    }
+
+    #[test]
+    fn each_value_block_name_reaches_its_own_value() {
+        seed_state();
+        let mut context = ScriptContext { id: "seed".into(), name: "SEED".into(), epoch: 0, steps: 0, depth: 0, midi: 99.0 };
+        let number = |value: f64| json!({"block": {"type": "math_number", "fields": {"NUM": value}}});
+        let boolean = |value: &str| json!({"block": {"type": "logic_boolean", "fields": {"BOOL": value}}});
+        let cases = [
+            (json!({"type": "logic_boolean", "fields": {"BOOL": "TRUE"}}), json!(true)),
+            (json!({"type": "logic_negate", "inputs": {"BOOL": boolean("TRUE")}}), json!(false)),
+            (json!({"type": "logic_operation", "fields": {"OP": "AND"}, "inputs": {"A": boolean("TRUE"), "B": boolean("FALSE")}}), json!(false)),
+            (json!({"type": "logic_operation", "fields": {"OP": "OR"}, "inputs": {"A": boolean("TRUE"), "B": boolean("FALSE")}}), json!(true)),
+            (json!({"type": "wbs_xor", "inputs": {"A": boolean("TRUE"), "B": boolean("TRUE")}}), json!(false)),
+            (json!({"type": "math_number", "fields": {"NUM": 2.5}}), json!(2.5)),
+            (json!({"type": "text", "fields": {"TEXT": "hello"}}), json!("hello")),
+            (json!({"type": "wbs_tally", "fields": {"PATH": "seed/one/on"}}), json!(true)),
+            (json!({"type": "wbs_tally", "fields": {"PATH": "seed/none"}}), json!(false)),
+            (json!({"type": "wbs_any_of", "fields": {"PATH": "seed/*/on", "HOW": "any"}}), json!(true)),
+            (json!({"type": "wbs_any_of", "fields": {"PATH": "seed/*/on", "HOW": "all"}}), json!(false)),
+            (json!({"type": "wbs_any_of", "fields": {"PATH": "absent/*", "HOW": "all"}}), json!(false)),
+            (json!({"type": "wbs_my_tally", "fields": {"NAME": "LAMP"}}), json!(true)),
+            (json!({"type": "wbs_midi_value"}), json!(99.0)),
+            (json!({"type": "wbs_scale", "fields": {"A": 0, "B": 10, "C": 0, "D": 100}, "inputs": {"X": number(5.0)}}), json!(50.0)),
+            (json!({"type": "wbs_scale", "fields": {"A": 1, "B": 1, "C": 4, "D": 8}, "inputs": {"X": number(5.0)}}), json!(4.0)),
+            (json!({"type": "wbs_is12_value", "fields": {"HREF": "seed-device", "OID": 7, "PROP": "gain"}}), json!(3.5)),
+            (json!({"type": "wbs_is12_value", "fields": {"HREF": "seed-absent", "OID": 7, "PROP": "gain"}}), Value::Null),
+            (json!({"type": "wbs_panel_value", "fields": {"CONTROL": "seed-knob"}}), json!(42)),
+            (json!({"type": "wbs_panel_value", "fields": {"CONTROL": "seed-absent"}}), Value::Null),
+            (json!({"type": "wbs_is07_value", "fields": {"SOURCE": "seed-source"}}), json!("lit")),
+            (json!({"type": "wbs_api_value", "fields": {"PATH": "/api/seed", "PTR": "level.db"}}), json!(-6)),
+            (json!({"type": "wbs_api_value", "fields": {"PATH": "/api/seed-absent", "PTR": ""}}), Value::Null),
+            (json!({"type": "no_such_block"}), Value::Null),
+        ];
+        for (block, expected) in &cases {
+            assert_eq!(value_of_block(&mut context, Some(block)).unwrap(), *expected, "{block}");
+        }
+        // The blocks that keep a memory or compare are below and in the next test.
+        let covered: Vec<&str> = cases.iter().filter_map(|(block, _)| block["type"].as_str()).chain(["logic_compare", "math_arithmetic", "wbs_edge", "wbs_held"]).collect();
+        assert!(VALUE_BLOCKS.iter().all(|name| covered.contains(name)));
+        // A device or path that is read once goes into the list that the tick reads.
+        assert!(state().is12.contains_key("seed-absent") && state().api.contains_key("/api/seed-absent"));
+
+        let edge = |way: &str, id: &str, input_value: &str| json!({"type": "wbs_edge", "id": id, "fields": {"EDGE": way}, "inputs": {"A": boolean(input_value)}});
+        for (way, id, input_value, expected) in [("on", "rise", "FALSE", false), ("on", "rise", "TRUE", true), ("on", "rise", "TRUE", false), ("off", "fall", "TRUE", false), ("off", "fall", "FALSE", true)] {
+            assert_eq!(value_of_block(&mut context, Some(&edge(way, id, input_value))).unwrap(), json!(expected), "{way} {input_value}");
+        }
+        let held = |milliseconds: u64, input_value: &str| json!({"type": "wbs_held", "id": "held", "fields": {"MS": milliseconds}, "inputs": {"A": boolean(input_value)}});
+        for (milliseconds, input_value, expected) in [(0, "TRUE", true), (3_600_000, "TRUE", false), (0, "FALSE", false)] {
+            assert_eq!(value_of_block(&mut context, Some(&held(milliseconds, input_value))).unwrap(), json!(expected), "{milliseconds} {input_value}");
+        }
+        assert!(!state().held.contains_key("held"));
+    }
+
+    #[test]
+    fn each_compare_and_arithmetic_operation() {
+        let mut context = ScriptContext { id: "t".into(), name: "T".into(), epoch: 0, steps: 0, depth: 0, midi: 0.0 };
+        let mut give = |kind: &str, operation: &str, first: f64, second: f64| {
+            let number = |value: f64| json!({"block": {"type": "math_number", "fields": {"NUM": value}}});
+            let block = json!({"type": kind, "fields": {"OP": operation}, "inputs": {"A": number(first), "B": number(second)}});
+            value_of_block(&mut context, Some(&block)).unwrap()
+        };
+        for (operation, below, equal, above) in [("EQ", false, true, false), ("NEQ", true, false, true), ("LT", true, false, false), ("LTE", true, true, false), ("GT", false, false, true), ("GTE", false, true, true), ("??", false, false, false)] {
+            let results = [give("logic_compare", operation, 1.0, 2.0), give("logic_compare", operation, 2.0, 2.0), give("logic_compare", operation, 3.0, 2.0)];
+            assert_eq!(results, [json!(below), json!(equal), json!(above)], "{operation}");
+        }
+        for (operation, expected) in [("ADD", 8.0), ("MINUS", 4.0), ("MULTIPLY", 12.0), ("DIVIDE", 3.0), ("POWER", 36.0), ("??", 0.0)] {
+            assert_eq!(give("math_arithmetic", operation, 6.0, 2.0), json!(expected), "{operation}");
+        }
+        assert_eq!(give("math_arithmetic", "DIVIDE", 6.0, 0.0), json!(0.0));
+    }
 }
