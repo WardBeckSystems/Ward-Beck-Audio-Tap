@@ -23,7 +23,7 @@ pub(crate) fn save() {
         .iter()
         .map(|(id, module)| {
             let locked = lock(module);
-            (id.clone(), json!({"source": locked.source, "key": locked.key, "key_db": locked.key_decibels, "on": locked.insert.on, "settings": locked.insert.dsp.settings()}))
+            (id.clone(), json!({"source": locked.source, "key": locked.key, "key_db": locked.key_decibels, "on": locked.insert.on, "settings": locked.insert.dsp.settings(), "video": locked.video}))
         })
         .collect();
     let path = file();
@@ -84,6 +84,12 @@ pub fn start() {
             locked.key_decibels = saved.get("key_db").and_then(Value::as_f64).unwrap_or(0.0).clamp(-20.0, 20.0) as f32;
             if let Some(Value::Object(settings)) = saved.get("settings") {
                 let _ = locked.insert.dsp.set(settings);
+            }
+            if let Some(video) = saved.get("video").and_then(|video| serde_json::from_value(video.clone()).ok()) {
+                locked.video = video;
+                if !locked.video.source.is_empty() {
+                    crate::video::start();
+                }
             }
         }
         if let Some(source) = saved.get("source").and_then(Value::as_str).filter(|text| !text.is_empty()) {

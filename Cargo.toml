@@ -64,6 +64,8 @@ exclude = ["OBS", "PTP", "Generators", "Watermark", "mxl-hands-on", "MXL-SDK", "
     "modules/Channel-Shuffler.WBSps.ca/rust", "modules/Long-Delay.WBSps.ca/rust", "modules/Trim.WBSps.ca/rust",
     # the SIP (Session Initiation Protocol) telephone line: its own lock file, no Tap crate uses it yet (XTM.WBSps.ca#266)
     "utils/telephone",
+    # the picture delay that follows the M423 Long Delay: its own lock file; apps/racks takes it by path (XTM.WBSps.ca#282)
+    "utils/video-delay",
     # the crates shared with the module repositories (submodule core/, Ward-Beck-Module-Core): a workspace of its own,
     # tested by .github/scripts/test-outside-workspace.sh
     "core"]
@@ -188,6 +190,8 @@ wbs-setup = { path = "apps/setup" }
 wbs-siteupdate = { path = "apps/siteupdate" }
 wbs-inserts = { path = "apps/inserts", package = "wbs-tap-inserts" }
 wbs-racks = { path = "apps/racks" }
+# the picture delay that follows the M423 Long Delay (XTM#282): a workspace of its own
+wbs-video-delay = { path = "utils/video-delay" }
 wbs-console1 = { path = "apps/console1" }
 wbs-pods = { path = "modules/P160.WBSps.ca/rust" }
 wbs-cld = { path = "modules/CLD.WBSps.ca/rust" }

@@ -215,6 +215,8 @@ that this table does not name. A variable set in the environment wins over `tap.
 | `WBS_DIST_FILE` | `dist.json` beside the log | DISTRIBUTION's saved DAs. |
 | `WBS_NMOS_PORT` | `9012` | The Tap's NMOS IS-04/05 node (Discovery). |
 | `WBS_GST_LAUNCH` | found on the path | The `gst-launch-1.0` program (ipMXL, MXL Explorer). |
+| `WBS_VIDEO_DELAY_MEGABYTES` | `4096` | The memory the pictures held by the M423's picture delay may take (about 30 s of 1920 × 1080 at 25 pictures a second); a longer delay raises the picture alarm and the picture is black. |
+| `WBS_VIDEO_DELAY_PROGRAM` | the Tap itself | The program run as the picture delay (`--delay-video`); the tests set it. |
 | `WBS_MXL_SO` | found | The MXL SDK library (`libmxl`). |
 | `WBS_MXL_LIB_DIR` | found | Folder with `libmxl` for GStreamer's `mxlsrc`. |
 | `WBS_NDI_LIB` | found | The NDI runtime library. |

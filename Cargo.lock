@@ -5753,15 +5753,20 @@ dependencies = [
 name = "wbs-racks"
 version = "26.12.22"
 dependencies = [
+ "mxl",
+ "serde",
  "serde_json",
  "wbs-common",
  "wbs-inserts",
  "wbs-log",
  "wbs-mxl",
+ "wbs-mxl-app",
  "wbs-plugin",
  "wbs-plugin-build",
  "wbs-rackio",
+ "wbs-sys",
  "wbs-values",
+ "wbs-video-delay",
 ]
 
 [[package]]
@@ -6159,6 +6164,15 @@ dependencies = [
  "wbs-plugin-build",
  "wbs-rackio",
  "wbs-values",
+]
+
+[[package]]
+name = "wbs-video-delay"
+version = "26.12.28"
+dependencies = [
+ "mxl",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

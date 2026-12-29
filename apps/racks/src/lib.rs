@@ -44,6 +44,7 @@
 //! - POST /api/racks {id, settings: {...}}: change its controls.
 //! - POST /api/racks {id, key: "<flow id>"|""}: the KEY input of a keyed module (the M467). Empty: the module keys
 //!   from itself. This is the default (user, 2026-12-04: "default is itself").
+//! - POST /api/racks {id, video: {source, cover}}: the picture the M423 delays with its sound (video.rs).
 //!
 //! A rack id is the XTM's: the model, then .2, .3 … for more copies of one model (M466, M466.2 …).
 //! The Tap keeps the settings in racks.json beside the log.
@@ -53,6 +54,7 @@ mod params;
 mod path;
 mod plugin;
 mod store;
+mod video;
 mod worker;
 pub use plugin::plug;
 pub use store::start;
@@ -66,6 +68,11 @@ use wbs_insert_dsp::{modules_json, Insert, MODULES};
 use wbs_mxl::{engine, MxlFlow};
 use wbs_rackio::{lock, MAX_CHANNELS};
 use worker::set_source;
+
+/// The program of this plugin that runs apart from the Tap: the M423's picture delay. None for other arguments.
+pub fn subcommand(arguments: &[String]) -> Option<i32> {
+    (arguments.first()? == wbs_video_delay::FLAG).then(|| wbs_video_delay::run(&arguments[1..]))
+}
 
 /// Gives the word in a module's output label: `<source>.<word>`.
 ///
@@ -151,6 +158,9 @@ struct Module {
     out_peak: Vec<f32>,
     error: String,
     stop: Option<Arc<AtomicBool>>,
+    /// The picture this module delays with its sound (the M423), and what video.rs last said about it.
+    video: video::Setting,
+    video_status: Option<Value>,
 }
 
 impl Module {
@@ -171,6 +181,8 @@ impl Module {
             out_peak: Vec::new(),
             error: String::new(),
             stop: None,
+            video: video::Setting::default(),
+            video_status: None,
         })
     }
 
@@ -179,10 +191,15 @@ impl Module {
     /// Why: the face of the module shows its state, settings and meters.
     fn json(&self, id: &str) -> Value {
         let decibels_of = |peaks: &[f32]| peaks.iter().map(|peak| if *peak > 1e-6 { (20.0 * peak.log10() * 10.0).round() / 10.0 } else { -120.0 }).collect::<Vec<_>>();
+        let mut meters = self.insert.dsp.meters();
+        if let Some(video) = &self.video_status {
+            meters["video_alarm"] = json!(video["alarm"].as_str().is_some_and(|alarm| !alarm.is_empty()));
+            meters["video"] = video.clone();
+        }
         json!({
-            "id": id, "module": self.insert.module, "on": self.insert.on, "source": self.source, "source_label": self.source_label,
+            "id": id, "module": self.insert.module, "video": self.video, "on": self.insert.on, "source": self.source, "source_label": self.source_label,
             "keyed": self.insert.dsp.keyed(), "key": self.key, "key_label": self.key_label, "key_dbfs": decibels_of(&self.key_peak), "key_db": self.key_decibels,
-            "channels": self.channels, "rate": self.rate, "settings": self.insert.dsp.settings(), "meters": self.insert.dsp.meters(),
+            "channels": self.channels, "rate": self.rate, "settings": self.insert.dsp.settings(), "meters": meters,
             "out_flow": self.out.as_ref().map(|flow| flow.flow_id.clone()), "out_label": self.out.as_ref().map(|flow| flow.label.clone()),
             "in_dbfs": decibels_of(&self.in_peak), "out_dbfs": decibels_of(&self.out_peak), "error": self.error,
         })
@@ -406,6 +423,10 @@ pub fn post(fields: &Map<String, Value>) -> Result<Value, String> {
             lock(&module).source.clear();
             set_source(&id, &module, source);
         }
+    }
+    if let Some(requested) = fields.get("video") {
+        video::take(&id, &mut lock(&module).video, requested)?;
+        video::start();
     }
     if let Some(requested) = fields.get("source") {
         let source = requested.as_str().unwrap_or_default().trim().to_string();
