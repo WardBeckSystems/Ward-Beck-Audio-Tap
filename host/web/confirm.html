@@ -13,6 +13,7 @@
   h2 { font-size: 15px; margin: 0 0 8px; }
   p { margin: 4px 0; color: #94a3b8; overflow-wrap: anywhere; }
   b { color: #ffb43a; }
+  pre { max-height: 240px; overflow: auto; color: #94a3b8; white-space: pre-wrap; overflow-wrap: anywhere; }
   button { font: inherit; margin: 12px 8px 0 0; padding: 8px 20px; border-radius: 4px; border: 1px solid #2c323b; background: #1e2229; color: #f1f5f9; cursor: pointer; }
   button.confirm { background: #15803d; border-color: #86efac; }
   button:disabled { opacity: 0.4; cursor: default; }
@@ -55,7 +56,13 @@
     const element = document.createElement('article');
     line(element, 'h2', entry.what);
     line(element, 'p', 'Asked by ').appendChild(document.createElement('b')).textContent = entry.origin;
-    line(element, 'p', `${entry.path} ${entry.body}`);
+    if (entry.files.length) {
+      // a console file is long: its file names first, then all of it to open
+      line(element, 'p', `${entry.path} writes: ${entry.files.join(', ')}`);
+      const details = line(element, 'details', '');
+      line(details, 'summary', 'Show everything that is written');
+      line(details, 'pre', entry.body);
+    } else line(element, 'p', `${entry.path} ${entry.body}`);
     const confirm = line(element, 'button', 'Confirm');
     confirm.className = 'confirm';
     const refuse = line(element, 'button', 'Refuse');
