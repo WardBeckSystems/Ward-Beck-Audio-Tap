@@ -1,6 +1,6 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! The audio arithmetic of a telephone line, with no flow, thread or socket: the 48 kilohertz and 8 or 16 kilohertz
-//! resampling, the queue between the packet clock and the flow clock, the send mix (mix-minus) and the keypad tones.
+//! resampling (an Opus call is at 48 kilohertz and is not resampled), the queue between the packet clock and the flow clock, the send mix (mix-minus) and the keypad tones.
 //!
 //! Why a separate file: each of these is tested on numbers alone.
 
@@ -48,6 +48,11 @@ impl Down {
 
     /// Appends one call sample to `output` for every `factor` samples of `input`.
     pub fn push(&mut self, input: &[f32], output: &mut Vec<f32>) {
+        // an Opus call runs at the flow rate: nothing to filter
+        if self.factor == 1 {
+            output.extend_from_slice(input);
+            return;
+        }
         for &sample in input {
             self.history.pop_front();
             self.history.push_back(sample);
@@ -75,6 +80,10 @@ impl Up {
     }
 
     pub fn push(&mut self, input: &[f32], output: &mut Vec<f32>) {
+        if self.factor == 1 {
+            output.extend_from_slice(input);
+            return;
+        }
         for &sample in input {
             self.history.pop_back();
             self.history.push_front(sample);

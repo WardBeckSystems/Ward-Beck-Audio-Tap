@@ -1,7 +1,7 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! The audio packets of a call: RTP (Real-time Transport Protocol, RFC 3550) and the jitter buffer.
 
-/// The bytes of one packet, and the RTP time it covers: 20 milliseconds at 8 kilohertz (codec.rs).
+/// The bytes of one packet of G.722 or G.711, 20 milliseconds (codec.rs).
 pub const FRAME_SAMPLES: usize = 160;
 /// Packets held before the first one is played: 60 milliseconds.
 const TARGET_PACKETS: usize = 3;

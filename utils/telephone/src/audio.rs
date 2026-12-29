@@ -2,13 +2,13 @@
 //! The audio of one connected call: every 20 milliseconds one packet out, and one frame from the jitter buffer in.
 
 use crate::codec::{Decoder, Encoder};
-use crate::packet::{self, JitterBuffer, FRAME_SAMPLES};
+use crate::packet::{self, JitterBuffer};
 use crate::session::Remote;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::UdpSocket;
 
-/// The two ends of a line's audio, in linear mono samples at the rate of the call's codec (8 or 16 kilohertz), 20
+/// The two ends of a line's audio, in linear mono samples at the rate of the call's codec (8, 16 or 48 kilohertz), 20
 /// milliseconds at a time. This is where the console flows attach.
 pub trait Audio: Send {
     /// Fills the next 20 milliseconds to send to the caller.
@@ -35,12 +35,14 @@ pub async fn run(socket: Arc<UdpSocket>, remote: Remote, mut audio: Box<dyn Audi
                 // a lost packet is not an error of the call: the next one goes in 20 milliseconds
                 let _ = socket.send_to(&packet::build(remote.codec.payload_type(), sequence, timestamp, source, &payload), remote.address).await;
                 sequence = sequence.wrapping_add(1);
-                timestamp = timestamp.wrapping_add(FRAME_SAMPLES as u32);
+                timestamp = timestamp.wrapping_add(remote.codec.time_step());
                 let mut heard = vec![0i16; samples];
-                if let Some(payload) = buffer.pull() {
-                    for (sample, decoded) in heard.iter_mut().zip(decoder.decode(&payload)) {
-                        *sample = decoded;
-                    }
+                let decoded = match buffer.pull() {
+                    Some(payload) => decoder.decode(&payload),
+                    None => decoder.conceal(),
+                };
+                for (sample, decoded) in heard.iter_mut().zip(decoded) {
+                    *sample = decoded;
                 }
                 audio.receive(&heard);
             }
@@ -50,7 +52,7 @@ pub async fn run(socket: Arc<UdpSocket>, remote: Remote, mut audio: Box<dyn Audi
                     continue;
                 }
                 if let Some(packet) = packet::parse(&data[..length]) {
-                    if packet.payload_type == remote.codec.payload_type() && packet.payload.len() <= FRAME_SAMPLES {
+                    if packet.payload_type == remote.codec.payload_type() && packet.payload.len() <= remote.codec.largest_payload() {
                         buffer.push(packet.source, packet.sequence, packet.payload);
                     }
                 }

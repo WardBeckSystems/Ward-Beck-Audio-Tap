@@ -15,6 +15,8 @@ publish = false
 [dependencies]
 # audio-codec (MIT): G.722 in Rust. Without its Opus and G.729 parts, which build C libraries.
 audio-codec = { version = "0.4", default-features = false, features = ["std"] }
+# Opus by libopus (built from its source by the crate, no system library): the same crate as WEB RTC (XTM.WBSps.ca#266).
+opus-codec = "0.2"
 # rsipstack (MIT): the SIP messages, transactions and dialogs. Without its TLS, WebSocket and name lookup parts.
 rsipstack = { version = "0.8", default-features = false, features = ["platform-tokio"] }
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time", "signal"] }

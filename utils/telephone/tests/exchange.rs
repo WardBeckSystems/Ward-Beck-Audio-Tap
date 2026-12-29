@@ -191,11 +191,18 @@ async fn busy_decline_cancel_and_the_time_limit() {
 
     // the time limit ends the call for both
     call(&mut first, "102", &mut second).await;
-    // a third caller gets busy while the line is in a call
+    // a third caller waits while the line is in a call, and rings on it when that call is over
     third.commands.send(Command::Dial("102".into())).unwrap();
-    wait_for(&mut third, ended).await;
+    wait_for(&mut second, |event| matches!(event, Event::Waiting { callers } if callers.len() == 1)).await;
     assert_eq!(wait_for(&mut second, ended).await, Event::Ended("the longest call time is over".into()));
     wait_for(&mut first, ended).await;
+    wait_for(&mut second, ringing).await;
+    second.commands.send(Command::Answer).unwrap();
+    wait_for(&mut second, connected).await;
+    wait_for(&mut third, connected).await;
+    third.commands.send(Command::HangUp).unwrap();
+    wait_for(&mut third, ended).await;
+    wait_for(&mut second, ended).await;
 
     // the called line declines
     first.commands.send(Command::Dial("102".into())).unwrap();
@@ -240,4 +247,24 @@ async fn a_restarted_exchange_is_registered_to_again() {
         wait_for(line, |event| *event == Event::Registered).await;
     }
     call(&mut first, "102", &mut second).await;
+}
+
+/// Lines 104 and 105 of the test exchange have Opus only.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the test exchange"]
+async fn opus_lines_hear_each_other() {
+    let (mut first, first_heard) = registered("104", 700.0).await;
+    let (mut second, second_heard) = registered("105", 1900.0).await;
+    first.commands.send(Command::Dial("105".into())).unwrap();
+    wait_for(&mut second, ringing).await;
+    second.commands.send(Command::Answer).unwrap();
+    let codecs = (codec_of(&mut second).await, codec_of(&mut first).await);
+    assert!(matches!(codecs, (Codec::Opus(_), Codec::Opus(_))), "{codecs:?}");
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let (at_second, at_first) = (level(&second_heard, 700.0), level(&first_heard, 1900.0));
+    println!("Opus tones heard: {at_second:.0} and {at_first:.0}");
+    assert!(at_second > 0.7 * AMPLITUDE && at_first > 0.7 * AMPLITUDE);
+    first.commands.send(Command::HangUp).unwrap();
+    wait_for(&mut first, ended).await;
+    wait_for(&mut second, ended).await;
 }

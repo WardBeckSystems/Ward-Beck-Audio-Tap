@@ -5415,6 +5415,7 @@ dependencies = [
  "wbs-plugin",
  "wbs-plugin-build",
  "wbs-rackio",
+ "wbs-tally",
 ]
 
 [[package]]
@@ -6041,6 +6042,7 @@ name = "wbs-telephone"
 version = "26.12.22"
 dependencies = [
  "audio-codec",
+ "opus-codec",
  "rsipstack",
  "tokio",
  "tokio-util",

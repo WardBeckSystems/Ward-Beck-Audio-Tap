@@ -26,16 +26,24 @@ candidate, brings its own media engine in C, which the console flows would have 
   command line, and writes nothing. The module stores it in a file that only
   the Tap's user can read (`telephone-accounts.json`), never sends it back to a page and does not log it.
 - **Against abuse.** SIP from the exchange's address only; audio from the address of the call's description only;
-  one call at a time (others get busy); only digits, `*`, `#` and a leading `+` can be dialled; a call ends after
+  one call at a time, three callers waiting (the next gets busy); only digits, `*`, `#` and a leading `+` can be dialled; a call ends after
   the longest call time (4 hours in the trial); nothing is answered unless asked. Not there: a list of numbers that
   may or may not be dialled (toll fraud: set that on the exchange too).
 
 ## Codecs
 
-G.722 (wideband, 16 kilohertz), else G.711 A-law or mu-law. A dial offers all three, G.722 first; a caller's offer
-that holds G.722 is answered with it wherever it stands in the list; without it, the first G.711 law of the caller's
-list is taken. G.722 comes from
-[audio-codec](https://github.com/restsend/audio-codec) (MIT). Opus is not there.
+Opus (48 kilohertz, mono, 32 kbit a second, with forward error correction; RFC 7587), else G.722 (wideband, 16
+kilohertz), else G.711 A-law or mu-law. A dial offers all four, Opus first; a caller's offer that holds Opus or G.722
+is answered with it wherever it stands in the list; without them, the first G.711 law of the caller's list is taken.
+G.722 comes from [audio-codec](https://github.com/restsend/audio-codec) (MIT); Opus is libopus, built from its source
+by the [opus-codec](https://crates.io/crates/opus-codec) crate, as in WEB RTC. A lost Opus packet is filled in by the
+decoder.
+
+## Callers who wait
+
+A line has one call. Up to three more callers ring behind it, unanswered, the longest waiting first; when the line is
+free that caller rings on it. A fourth gets busy. A caller who gives up leaves the queue. The exchange's own ring time
+limits how long a caller waits.
 
 ## Test
 

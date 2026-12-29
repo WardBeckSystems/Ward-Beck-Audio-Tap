@@ -1,9 +1,11 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! M447 TELEPHONE: four SIP (Session Initiation Protocol) telephone lines in the console (XTM.WBSps.ca#266).
 //!
-//! Each line registers its own account with an exchange, takes and makes one call, and has:
+//! Each line registers its own account with an exchange, takes and makes one call (up to three more callers ring
+//! behind it), and has:
 //! - a mono receive flow `wbs-telephone-<line>`: the caller through the caller chain (gain, high-pass, noise
 //!   reduction, leveler, limiter), silent until ON AIR;
+//! - four presets (presets.rs): the name, the send sources and the chains;
 //! - a send: the sum of up to four chosen flows, through the M705E echo canceller and a limiter. A chosen flow whose
 //!   signal path carries the line's own receive flow is left out, so the caller never hears themselves (mix-minus).
 //!
@@ -20,12 +22,14 @@
 //! - GET /api/telephone (`status`).
 //! - POST /api/telephone (`post`): {"line": 1 … 4} with any of {"exchange", "user", "password"} · {"label"} ·
 //!   {"answer_by_itself"} · {"longest_call_seconds"} · {"send": [flow ids]} · {"dial": number} · {"answer": true} ·
-//!   {"drop": true} · {"hold"} · {"on_air"} · {"digits": keys}; or {"chain": a command of the Tap's inserts, with
+//!   {"drop": true} · {"hold"} · {"on_air"} · {"digits": keys} · {"store_preset": "A" … "D"} ·
+//!   {"recall_preset": "A" … "D"}; or {"chain": a command of the Tap's inserts, with
 //!   "slot": "caller1" … "send4"}.
 
 pub mod audio;
 pub mod calls;
 mod plugin;
+pub mod presets;
 pub mod worker;
 
 pub use plugin::params;
@@ -90,6 +94,9 @@ pub struct LineState {
     /// the codec of the call that is connected
     pub codec: Option<&'static str>,
     pub caller: String,
+    /// the callers who ring behind the call, the next one first
+    pub waiting: Vec<String>,
+    pub presets: [Option<presets::Preset>; 4],
     pub on_air: bool,
     pub held: bool,
     pub error: String,
@@ -158,6 +165,11 @@ fn load() -> State {
     let mut state = State::default();
     let read = |path: std::path::PathBuf| -> Value { std::fs::read_to_string(path).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or(Value::Null) };
     let saved = read(settings_path());
+    for (index, line) in state.lines.iter_mut().enumerate() {
+        for (key, preset) in line.presets.iter_mut().enumerate() {
+            *preset = presets::Preset::load(&saved["presets"][index][key]);
+        }
+    }
     for request in saved["lines"].as_array().into_iter().flatten().filter_map(Value::as_object) {
         if let Err(error) = apply(&mut state, request) {
             wbs_log::warn("telephone", &format!("telephone.json: {error}"));
@@ -181,7 +193,8 @@ fn request_of(index: usize, settings: &Settings) -> Value {
 
 /// Writes the two files. A write error is logged and the lines run on.
 fn save(state: &State) {
-    let saved = json!({"lines": state.lines.iter().enumerate().map(|(index, line)| request_of(index, &line.settings)).collect::<Vec<_>>(), "chains": state.chains.save()});
+    let saved = json!({"lines": state.lines.iter().enumerate().map(|(index, line)| request_of(index, &line.settings)).collect::<Vec<_>>(), "chains": state.chains.save(),
+        "presets": state.lines.iter().map(|line| line.presets.iter().map(|preset| preset.as_ref().map(presets::Preset::save)).collect::<Vec<_>>()).collect::<Vec<_>>()});
     let passwords = json!({"passwords": state.lines.iter().map(|line| line.password.as_str()).collect::<Vec<_>>()});
     for (path, text, private) in [(settings_path(), saved.to_string(), false), (accounts_path(), passwords.to_string(), true)] {
         let written = if private { wbs_common::guard::write_private(&path, &text) } else { std::fs::write(&path, &text) };
@@ -214,6 +227,7 @@ fn apply(state: &mut State, request: &Map<String, Value>) -> Result<(usize, Orde
     let index = number as usize - 1;
     let mut line = state.lines[index].clone();
     let mut orders = Orders::default();
+    let (mut store, mut recalled) = (None, None);
     for (key, value) in request {
         match key.as_str() {
             "line" => {}
@@ -242,6 +256,13 @@ fn apply(state: &mut State, request: &Map<String, Value>) -> Result<(usize, Orde
                     }
                 }
                 line.settings.send = send;
+            }
+            "store_preset" => store = Some(presets::place(value)?),
+            "recall_preset" => {
+                let preset = line.presets[presets::place(value)?].clone().ok_or("nothing is stored on that preset")?;
+                line.settings.label = preset.label.clone();
+                line.settings.send = preset.send.clone();
+                recalled = Some(preset);
             }
             "dial" => {
                 if line.call != Call::Idle {
@@ -289,9 +310,20 @@ fn apply(state: &mut State, request: &Map<String, Value>) -> Result<(usize, Orde
         }
     }
     let was = &state.lines[index];
-    let account = |line: &LineState| (line.settings.exchange.clone(), line.settings.user.clone(), line.password.clone(), line.settings.answer_by_itself, line.settings.longest_call_seconds);
+    let account = |line: &LineState| (line.settings.exchange.clone(), line.settings.user.clone(), line.password.clone(), line.settings.longest_call_seconds);
     orders.configure = account(was) != account(&line);
-    orders.save = orders.configure || was.settings != line.settings;
+    // told to the line as it runs: a change of this never drops a call
+    if was.settings.answer_by_itself != line.settings.answer_by_itself && !orders.configure {
+        orders.commands.push(Command::AnswerByItself(line.settings.answer_by_itself));
+    }
+    orders.save = orders.configure || was.settings != line.settings || store.is_some() || recalled.is_some();
+    // every part of the request was good: the chains and the stored preset change with the line
+    if let Some(preset) = recalled {
+        preset.put_chains(&mut state.chains, index);
+    }
+    if let Some(place) = store {
+        line.presets[place] = Some(presets::Preset::take(&line.settings.label, &line.settings.send, &state.chains, index));
+    }
     state.lines[index] = line;
     Ok((index, orders))
 }
@@ -348,7 +380,8 @@ pub fn status() -> Value {
                 "send": settings.send, "left_out": line.left_out, "receive_flow": worker::receive_flow(index),
                 "registration": match line.registration { Registration::Off => "off", Registration::Registering => "registering", Registration::Registered => "registered", Registration::Failed => "failed" },
                 "call": match line.call { Call::Idle => "idle", Call::Ringing => "ringing", Call::Dialling => "dialling", Call::Connected => "connected" },
-                "codec": line.codec, "caller": line.caller, "on_air": line.on_air, "held": line.held, "error": line.error, "last_end": line.last_end,
+                "codec": line.codec, "caller": line.caller, "waiting": line.waiting,
+                "presets": presets::KEYS.iter().zip(&line.presets).filter(|(_, preset)| preset.is_some()).map(|(&key, _)| key).collect::<Vec<_>>(), "on_air": line.on_air, "held": line.held, "error": line.error, "last_end": line.last_end,
                 "caller_decibels": decibels(line.caller_peak), "send_decibels": decibels(line.send_peak),
             });
             (line.caller_peak, line.send_peak) = (0.0, 0.0);
@@ -411,6 +444,42 @@ mod tests {
             calls::note(&mut state, 1, wbs_telephone::Event::Connected { codec: wbs_telephone::Codec::G711(law) });
             assert_eq!(state.lines[1].codec, Some(name));
         }
+    }
+
+    #[test]
+    fn a_preset_brings_back_name_sources_and_chains_and_drops_no_call() {
+        let mut state = State::default();
+        apply(&mut state, &request(json!({"line": 1, "exchange": "pbx.example", "user": "101", "label": "ANN", "send": ["programme"]}))).unwrap();
+        state.chains.chains.get_mut("caller1").unwrap()[0].on = false;
+        assert!(apply(&mut state, &request(json!({"line": 1, "recall_preset": "B"}))).is_err(), "nothing stored yet");
+        assert!(apply(&mut state, &request(json!({"line": 1, "store_preset": "E"}))).is_err());
+        assert!(apply(&mut state, &request(json!({"line": 1, "store_preset": "B"}))).unwrap().1.save);
+        apply(&mut state, &request(json!({"line": 1, "label": "BOB", "send": [], "answer_by_itself": true}))).unwrap();
+        state.chains.chains.get_mut("caller1").unwrap()[0].on = true;
+        let (_, orders) = apply(&mut state, &request(json!({"line": 1, "recall_preset": "B"}))).unwrap();
+        assert!(orders.save && !orders.configure && orders.commands.is_empty(), "{orders:?}");
+        assert_eq!((state.lines[0].settings.label.as_str(), state.lines[0].settings.send.clone()), ("ANN", vec!["programme".to_string()]));
+        assert!(!state.chains.chains["caller1"][0].on);
+        assert_eq!(state.chains.chains["caller1"].len(), 5);
+        let preset = state.lines[0].presets[1].clone().unwrap();
+        assert_eq!(presets::Preset::load(&preset.save()), Some(preset));
+    }
+
+    #[test]
+    fn answering_by_itself_is_changed_without_starting_the_line_again() {
+        let mut state = State::default();
+        apply(&mut state, &request(json!({"line": 1, "exchange": "pbx.example", "user": "101"}))).unwrap();
+        let (_, orders) = apply(&mut state, &request(json!({"line": 1, "answer_by_itself": true}))).unwrap();
+        assert!(!orders.configure && orders.save);
+        assert_eq!(orders.commands, [Command::AnswerByItself(true)]);
+    }
+
+    #[test]
+    fn callers_who_wait_are_named_and_shown_as_a_tally() {
+        let mut state = State::default();
+        calls::note(&mut state, 0, wbs_telephone::Event::Waiting { callers: vec!["<sip:102@pbx>".into(), "<sip:103@pbx>".into()] });
+        assert_eq!(state.lines[0].waiting, ["102", "103"]);
+        assert!(worker::tally_values(&state).iter().any(|(path, _, on)| path == "1/waiting" && *on));
     }
 
     #[test]

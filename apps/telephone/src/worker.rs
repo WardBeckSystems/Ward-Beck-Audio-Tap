@@ -246,6 +246,7 @@ pub(crate) fn tally_values(state: &State) -> Vec<(String, String, bool)> {
             ("connected", "CONNECTED", line.call == Call::Connected),
             ("on_air", "ON AIR", line.call == Call::Connected && line.on_air && !line.held),
             ("held", "HELD", line.held),
+            ("waiting", "A CALLER WAITS", !line.waiting.is_empty()),
             ("left_out", "A SEND SOURCE CARRIES THE CALLER", !line.left_out.is_empty()),
         ] {
             values.push((format!("{number}/{word}"), format!("LINE {number} {label}"), on));
@@ -282,7 +283,7 @@ mod tests {
     #[test]
     fn the_resamplers_follow_the_call_rate_up_and_down() {
         let mut strip = Strip::new();
-        for call_rate in [16_000, 8_000, 16_000] {
+        for call_rate in [16_000, 8_000, 48_000, 16_000] {
             strip.set_rate(call_rate);
             let (mut narrowed, mut widened) = (Vec::new(), Vec::new());
             strip.down.push(&[0.0; FLOW_RATE / 100], &mut narrowed);

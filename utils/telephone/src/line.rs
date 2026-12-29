@@ -1,5 +1,5 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The line itself: registration, the one call, and the orders of the operator.
+//! The line itself: registration, the one call, the callers who wait for it, and the orders of the operator.
 
 use crate::audio::{self, Audio};
 use crate::codec::{Codec, OFFERED};
@@ -15,6 +15,7 @@ use rsipstack::sip::{self, prelude::HeadersExt, Header, Method, StatusCode};
 use rsipstack::transaction::transaction::Transaction;
 use rsipstack::transport::{udp::UdpConnection, TransportLayer};
 use rsipstack::EndpointBuilder;
+use std::collections::VecDeque;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
@@ -43,7 +44,12 @@ pub enum Command {
     Dial(String),
     Answer,
     HangUp,
+    /// Answer callers without the operator, or not. It changes no call that is there.
+    AnswerByItself(bool),
 }
+
+/// The most callers who wait behind the one call; the next one gets busy.
+pub const QUEUE: usize = 3;
 
 /// What the line tells its owner.
 #[derive(Debug, Clone, PartialEq)]
@@ -51,6 +57,8 @@ pub enum Event {
     Registered,
     RegistrationFailed(String),
     Ringing { caller: String },
+    /// The callers who wait, the next one first; empty: none.
+    Waiting { callers: Vec<String> },
     Connected { codec: Codec },
     Ended(String),
 }
@@ -84,6 +92,8 @@ struct Call {
     /// What the caller offered (incoming calls only).
     offer: Option<session::Remote>,
     connected: bool,
+    /// The From header of an incoming call.
+    caller: String,
     tasks: Vec<JoinHandle<()>>,
 }
 
@@ -104,6 +114,8 @@ struct Worker {
     events: UnboundedSender<Event>,
     audio: AudioSource,
     call: Option<Call>,
+    /// Callers who ring behind the call: they are not answered until their turn.
+    waiting: VecDeque<Call>,
     /// Tells the worker that the call of this identity has lasted too long, or that its dial failed.
     ended: UnboundedSender<(DialogId, String)>,
 }
@@ -145,7 +157,7 @@ impl Line {
         }));
         tokio::spawn(register(registration, account.clone(), events.clone(), stop.clone()));
 
-        let mut worker = Worker { account, local, dialogs, contact, states, events, audio, call: None, ended };
+        let mut worker = Worker { account, local, dialogs, contact, states, events, audio, call: None, waiting: VecDeque::new(), ended };
         let stopped = stop.clone();
         tokio::spawn(async move {
             let serve = endpoint.inner.clone();
@@ -154,7 +166,7 @@ impl Line {
                 tokio::select! {
                     _ = stopped.cancelled() => break,
                     Some(transaction) = incoming.recv() => worker.request(transaction).await,
-                    Some(state) = state_changes.recv() => worker.state(state),
+                    Some(state) = state_changes.recv() => worker.state(state).await,
                     Some(order) = orders.recv() => worker.order(order).await,
                     Some((identity, reason)) = endings.recv() => worker.end_if(&identity, reason).await,
                 }
@@ -228,7 +240,7 @@ impl Worker {
     }
 
     async fn ring(&mut self, mut transaction: Transaction) {
-        if self.call.is_some() {
+        if self.call.is_some() && self.waiting.len() >= QUEUE {
             let _ = transaction.reply(StatusCode::BusyHere).await;
             return;
         }
@@ -251,8 +263,37 @@ impl Worker {
         let _ = dialog.ringing(None, None);
         let mut handled = dialog.clone();
         tokio::spawn(async move { handled.handle(&mut transaction).await });
-        self.call = Some(Call { dialog, socket, offer: Some(offer), connected: false, tasks: Vec::new() });
+        let call = Call { dialog, socket, offer: Some(offer), connected: false, caller, tasks: Vec::new() };
+        if self.call.is_some() {
+            self.waiting.push_back(call);
+            self.tell_waiting();
+        } else {
+            self.present(call);
+            if self.account.answer_by_itself {
+                self.answer().await;
+            }
+        }
+    }
+
+    /// Makes this incoming call the call of the line.
+    fn present(&mut self, call: Call) {
+        let caller = call.caller.clone();
+        self.call = Some(call);
         let _ = self.events.send(Event::Ringing { caller });
+    }
+
+    fn tell_waiting(&self) {
+        let _ = self.events.send(Event::Waiting { callers: self.waiting.iter().map(|call| call.caller.clone()).collect() });
+    }
+
+    /// When the line is free, the caller who has waited longest rings on it.
+    async fn next_caller(&mut self) {
+        if self.call.is_some() {
+            return;
+        }
+        let Some(call) = self.waiting.pop_front() else { return };
+        self.tell_waiting();
+        self.present(call);
         if self.account.answer_by_itself {
             self.answer().await;
         }
@@ -263,6 +304,7 @@ impl Worker {
             Command::Dial(number) => self.dial(number).await,
             Command::Answer => self.answer().await,
             Command::HangUp => self.hang_up("hung up".into()).await,
+            Command::AnswerByItself(answer) => self.account.answer_by_itself = answer,
         }
     }
 
@@ -317,7 +359,7 @@ impl Worker {
             };
             let _ = ended.send((identity, reason));
         });
-        Ok(Call { dialog, socket, offer: None, connected: false, tasks: vec![task] })
+        Ok(Call { dialog, socket, offer: None, connected: false, caller: String::new(), tasks: vec![task] })
     }
 
     /// Starts the audio and the time limit of the call.
@@ -334,7 +376,7 @@ impl Worker {
     }
 
     /// A change of a call: the far side answered, or the call is over.
-    fn state(&mut self, state: DialogState) {
+    async fn state(&mut self, state: DialogState) {
         match state {
             DialogState::Confirmed(identity, response) => {
                 let ours = self.call.as_ref().is_some_and(|call| !call.connected && call.offer.is_none() && same_call(&call.dialog.id(), &identity));
@@ -342,7 +384,7 @@ impl Worker {
                     match session::read(&response.body) {
                         Some(remote) => self.connect(remote),
                         None => {
-                            let _ = self.ended.send((identity, "the answer has no G.722 or G.711 audio".into()));
+                            let _ = self.ended.send((identity, "the answer has no Opus, G.722 or G.711 audio".into()));
                         }
                     }
                 }
@@ -352,6 +394,11 @@ impl Worker {
                 if self.call.as_ref().is_some_and(|call| same_call(&call.dialog.id(), &identity)) {
                     self.call = None;
                     let _ = self.events.send(Event::Ended(format!("{reason:?}")));
+                    self.next_caller().await;
+                } else if let Some(place) = self.waiting.iter().position(|call| same_call(&call.dialog.id(), &identity)) {
+                    // a caller who waited gave up
+                    self.waiting.remove(place);
+                    self.tell_waiting();
                 }
             }
             _ => {}
@@ -375,6 +422,8 @@ impl Worker {
             tokio::spawn(async move { dialog.hangup().await });
         }
         let _ = self.events.send(Event::Ended(reason));
+        // boxed: answering the next caller by itself comes back through here if that call cannot start
+        Box::pin(self.next_caller()).await;
     }
 }
 
