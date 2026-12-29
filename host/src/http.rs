@@ -374,7 +374,13 @@ pub(crate) fn handle(connection: &mut Connection, request: Request, _panel: Opti
             if path == "/api/stream/stats" {
                 Ok(wbs_plugin::json_reply(&stream_stats()))
             } else {
-                do_get(&path, &query)
+                let at = std::time::SystemTime::now();
+                let reply = do_get(&path, &query);
+                // A GET can set a rack (crate::journal). In a split Tap the supervisor alone writes the journal.
+                if !rack {
+                    crate::journal::heard_get(&path, &query, &client_of(&request), at, reply.as_ref().map_or(500, crate::journal::status_of));
+                }
+                reply
             }
         }
         "POST" => {
