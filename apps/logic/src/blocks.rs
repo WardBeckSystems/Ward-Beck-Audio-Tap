@@ -70,106 +70,144 @@ fn value_of_block(context: &mut ScriptContext, block: Option<&Value>) -> Result<
     value
 }
 
-/// Gives the value of one value block by its type (logic, math, text, tallies, MIDI, IS-12, IS-07, API).
-/// An unknown type gives null.
+/// Gives the value of one value block: the script's context and the block.
+type ValueFunction = fn(&mut ScriptContext, &Value) -> Result<Value, String>;
+
+/// The function of each value block, by the block's type name (logic, math, text, tallies, MIDI, IS-12, IS-07, API).
 ///
-/// Why: this is the meaning of each value block on the XTM (Ward-Beck XTM console)'s LOGIC canvas. An IS-12 or API block also adds its
-/// device or path to the list that the tick reads each 1 s.
+/// Why: this is the meaning of each value block on the XTM (Ward-Beck XTM console)'s LOGIC canvas.
+const VALUE_BLOCK_TYPES: &[(&str, ValueFunction)] = &[
+    ("logic_boolean", |_, block| Ok(json!(field_text(block, "BOOL") == "TRUE"))),
+    ("logic_negate", |context, block| Ok(json!(!truth(&value_of_block(context, input(block, "BOOL"))?)))),
+    ("logic_operation", logic_operation),
+    ("wbs_xor", |context, block| Ok(json!(truth(&value_of_block(context, input(block, "A"))?) != truth(&value_of_block(context, input(block, "B"))?)))),
+    ("logic_compare", compare),
+    ("math_number", |_, block| Ok(json!(field_number(block, "NUM")))),
+    ("text", |_, block| Ok(json!(field_text(block, "TEXT")))),
+    ("math_arithmetic", arithmetic),
+    ("wbs_tally", |_, block| Ok(json!(state().tallies.get(&field_text(block, "PATH")).map(truth).unwrap_or(false)))),
+    ("wbs_any_of", any_of),
+    ("wbs_edge", edge),
+    ("wbs_held", held),
+    ("wbs_my_tally", |context, block| Ok(json!(state().mine.get(&context.id).and_then(|mine| mine.get(&field_text(block, "NAME"))).map(truth).unwrap_or(false)))),
+    ("wbs_midi_value", |context, _| Ok(json!(context.midi))),
+    ("wbs_scale", scale),
+    ("wbs_is12_value", is12_value),
+    ("wbs_panel_value", panel_value),
+    ("wbs_is07_value", |_, block| Ok(is07_value(&state(), &field_text(block, "SOURCE")))),
+    ("wbs_api_value", api_value),
+];
+
+/// Gives the value of one value block by its type. An unknown type gives null.
+///
+/// Why: `value_of_block` counts and limits; the table says what each type gives.
 fn value_by_type(context: &mut ScriptContext, block: &Value) -> Result<Value, String> {
     let kind = block["type"].as_str().unwrap_or_default();
-    Ok(match kind {
-        "logic_boolean" => json!(field_text(block, "BOOL") == "TRUE"),
-        "logic_negate" => json!(!truth(&value_of_block(context, input(block, "BOOL"))?)),
-        "logic_operation" => {
-            let first = truth(&value_of_block(context, input(block, "A"))?);
-            json!(if field_text(block, "OP") == "AND" { first && truth(&value_of_block(context, input(block, "B"))?) } else { first || truth(&value_of_block(context, input(block, "B"))?) })
-        }
-        "wbs_xor" => json!(truth(&value_of_block(context, input(block, "A"))?) != truth(&value_of_block(context, input(block, "B"))?)),
-        "logic_compare" => {
-            let (left, right) = (value_of_block(context, input(block, "A"))?, value_of_block(context, input(block, "B"))?);
-            let (first, second) = (number_of(&left), number_of(&right));
-            let same = if left.is_number() || right.is_number() { first == second } else { left == right };
-            json!(match field_text(block, "OP").as_str() {
-                "EQ" => same,
-                "NEQ" => !same,
-                "LT" => first < second,
-                "LTE" => first <= second,
-                "GT" => first > second,
-                "GTE" => first >= second,
-                _ => false,
-            })
-        }
-        "math_number" => json!(field_number(block, "NUM")),
-        "text" => json!(field_text(block, "TEXT")),
-        "math_arithmetic" => {
-            let (first, second) = (number_of(&value_of_block(context, input(block, "A"))?), number_of(&value_of_block(context, input(block, "B"))?));
-            json!(match field_text(block, "OP").as_str() {
-                "ADD" => first + second,
-                "MINUS" => first - second,
-                "MULTIPLY" => first * second,
-                "DIVIDE" if second != 0.0 => first / second,
-                "POWER" => first.powf(second),
-                _ => 0.0,
-            })
-        }
-        "wbs_tally" => json!(state().tallies.get(&field_text(block, "PATH")).map(truth).unwrap_or(false)),
-        "wbs_any_of" => {
-            let pattern = field_text(block, "PATH");
-            let state_now = state();
-            let on: Vec<bool> = state_now.tallies.iter().filter(|(path, _)| matches(&pattern, path)).map(|(_, value)| truth(value)).collect();
-            json!(if field_text(block, "HOW") == "all" { !on.is_empty() && on.iter().all(|left| *left) } else { on.iter().any(|left| *left) })
-        }
-        "wbs_edge" => {
-            let now = truth(&value_of_block(context, input(block, "A"))?);
-            let id = block["id"].as_str().unwrap_or_default().to_string();
-            let mut state_now = state();
-            let was = *state_now.edge.get(&id).unwrap_or(&now);
-            state_now.edge.insert(id, now);
-            json!(if field_text(block, "EDGE") == "off" { was && !now } else { !was && now })
-        }
-        "wbs_held" => {
-            let now = truth(&value_of_block(context, input(block, "A"))?);
-            let id = block["id"].as_str().unwrap_or_default().to_string();
-            let mut state_now = state();
-            if !now {
-                state_now.held.remove(&id);
-                json!(false)
-            } else {
-                let since = *state_now.held.entry(id).or_insert_with(Instant::now);
-                json!(since.elapsed().as_secs_f64() * 1000.0 >= field_number(block, "MS"))
-            }
-        }
-        "wbs_my_tally" => json!(state().mine.get(&context.id).and_then(|mine| mine.get(&field_text(block, "NAME"))).map(truth).unwrap_or(false)),
-        "wbs_midi_value" => json!(context.midi),
-        "wbs_scale" => {
-            let left = number_of(&value_of_block(context, input(block, "X"))?);
-            let (first, second, low, high) = (field_number(block, "A"), field_number(block, "B"), field_number(block, "C"), field_number(block, "D"));
-            let fraction = if second == first { 0.0 } else { ((left - first) / (second - first)).clamp(0.0, 1.0) };
-            json!(low + fraction * (high - low))
-        }
-        "wbs_is12_value" => {
-            let href = field_text(block, "HREF");
-            let mut state_now = state();
-            let value = is12_property(state_now.is12.get(&href), field_number(block, "OID") as u64, &field_text(block, "PROP"));
-            state_now.is12.entry(href).or_insert(Value::Null);
-            value
-        }
-        "wbs_panel_value" => {
-            let id = field_text(block, "CONTROL");
-            let known = state().panel.get(&id).cloned();
-            // Before the first tick of a program (its "when this program starts" hat) the values are not read yet.
-            known.or_else(|| get("/api/touchpanel/values", "").and_then(|answer| answer["by"].get(&id).cloned())).unwrap_or(Value::Null)
-        }
-        "wbs_is07_value" => is07_value(&state(), &field_text(block, "SOURCE")),
-        "wbs_api_value" => {
-            let path = field_text(block, "PATH");
-            let mut state_now = state();
-            let value = state_now.api.get(&path).and_then(|value| pointer(value, &field_text(block, "PTR")).cloned()).unwrap_or(Value::Null);
-            state_now.api.entry(path).or_insert(Value::Null);
-            value
-        }
-        _ => Value::Null,
+    match VALUE_BLOCK_TYPES.iter().find(|(known, _)| *known == kind) {
+        Some((_, value_function)) => value_function(context, block),
+        None => Ok(Value::Null),
+    }
+}
+
+/// AND and OR. The second input is read only when the first one does not decide.
+fn logic_operation(context: &mut ScriptContext, block: &Value) -> Result<Value, String> {
+    let first = truth(&value_of_block(context, input(block, "A"))?);
+    Ok(json!(if field_text(block, "OP") == "AND" { first && truth(&value_of_block(context, input(block, "B"))?) } else { first || truth(&value_of_block(context, input(block, "B"))?) }))
+}
+
+/// The comparisons: equal, not equal, less and greater. Equality is by number when one side is a number, else by value.
+fn compare(context: &mut ScriptContext, block: &Value) -> Result<Value, String> {
+    let (left, right) = (value_of_block(context, input(block, "A"))?, value_of_block(context, input(block, "B"))?);
+    let (first, second) = (number_of(&left), number_of(&right));
+    let same = if left.is_number() || right.is_number() { first == second } else { left == right };
+    Ok(json!(match field_text(block, "OP").as_str() {
+        "EQ" => same,
+        "NEQ" => !same,
+        "LT" => first < second,
+        "LTE" => first <= second,
+        "GT" => first > second,
+        "GTE" => first >= second,
+        _ => false,
+    }))
+}
+
+/// ADD, MINUS, MULTIPLY, DIVIDE and POWER. A division by 0 gives 0.
+fn arithmetic(context: &mut ScriptContext, block: &Value) -> Result<Value, String> {
+    let (first, second) = (number_of(&value_of_block(context, input(block, "A"))?), number_of(&value_of_block(context, input(block, "B"))?));
+    Ok(json!(match field_text(block, "OP").as_str() {
+        "ADD" => first + second,
+        "MINUS" => first - second,
+        "MULTIPLY" => first * second,
+        "DIVIDE" if second != 0.0 => first / second,
+        "POWER" => first.powf(second),
+        _ => 0.0,
+    }))
+}
+
+/// Any (or all) of the tallies that match a pattern.
+fn any_of(_context: &mut ScriptContext, block: &Value) -> Result<Value, String> {
+    let pattern = field_text(block, "PATH");
+    let state_now = state();
+    let on: Vec<bool> = state_now.tallies.iter().filter(|(path, _)| matches(&pattern, path)).map(|(_, value)| truth(value)).collect();
+    Ok(json!(if field_text(block, "HOW") == "all" { !on.is_empty() && on.iter().all(|left| *left) } else { on.iter().any(|left| *left) }))
+}
+
+/// True at the moment its input turns on (or off).
+fn edge(context: &mut ScriptContext, block: &Value) -> Result<Value, String> {
+    let now = truth(&value_of_block(context, input(block, "A"))?);
+    let id = block["id"].as_str().unwrap_or_default().to_string();
+    let mut state_now = state();
+    let was = *state_now.edge.get(&id).unwrap_or(&now);
+    state_now.edge.insert(id, now);
+    Ok(json!(if field_text(block, "EDGE") == "off" { was && !now } else { !was && now }))
+}
+
+/// True once its input has been on for the block's time.
+fn held(context: &mut ScriptContext, block: &Value) -> Result<Value, String> {
+    let now = truth(&value_of_block(context, input(block, "A"))?);
+    let id = block["id"].as_str().unwrap_or_default().to_string();
+    let mut state_now = state();
+    Ok(if !now {
+        state_now.held.remove(&id);
+        json!(false)
+    } else {
+        let since = *state_now.held.entry(id).or_insert_with(Instant::now);
+        json!(since.elapsed().as_secs_f64() * 1000.0 >= field_number(block, "MS"))
     })
+}
+
+/// Maps its input from the range A … B to C … D, and keeps it inside.
+fn scale(context: &mut ScriptContext, block: &Value) -> Result<Value, String> {
+    let left = number_of(&value_of_block(context, input(block, "X"))?);
+    let (first, second, low, high) = (field_number(block, "A"), field_number(block, "B"), field_number(block, "C"), field_number(block, "D"));
+    let fraction = if second == first { 0.0 } else { ((left - first) / (second - first)).clamp(0.0, 1.0) };
+    Ok(json!(low + fraction * (high - low)))
+}
+
+/// A property of an IS-12 object. The device goes into the list that the tick reads each 1 s.
+fn is12_value(_context: &mut ScriptContext, block: &Value) -> Result<Value, String> {
+    let href = field_text(block, "HREF");
+    let mut state_now = state();
+    let value = is12_property(state_now.is12.get(&href), field_number(block, "OID") as u64, &field_text(block, "PROP"));
+    state_now.is12.entry(href).or_insert(Value::Null);
+    Ok(value)
+}
+
+/// The value of a control of the touch panel.
+fn panel_value(_context: &mut ScriptContext, block: &Value) -> Result<Value, String> {
+    let id = field_text(block, "CONTROL");
+    let known = state().panel.get(&id).cloned();
+    // Before the first tick of a program (its "when this program starts" hat) the values are not read yet.
+    Ok(known.or_else(|| get("/api/touchpanel/values", "").and_then(|answer| answer["by"].get(&id).cloned())).unwrap_or(Value::Null))
+}
+
+/// A value of an API (Application Programming Interface) path's JSON. The path goes into the list that the tick reads.
+fn api_value(_context: &mut ScriptContext, block: &Value) -> Result<Value, String> {
+    let path = field_text(block, "PATH");
+    let mut state_now = state();
+    let value = state_now.api.get(&path).and_then(|value| pointer(value, &field_text(block, "PTR")).cloned()).unwrap_or(Value::Null);
+    state_now.api.entry(path).or_insert(Value::Null);
+    Ok(value)
 }
 
 /// Gives a name that is safe in a tally path: "/" becomes "-", and an empty name becomes "program".
@@ -459,6 +497,7 @@ mod tests {
         for (block, expected) in &cases {
             assert_eq!(value_of_block(&mut context, Some(block)).unwrap(), *expected, "{block}");
         }
+        assert_eq!(VALUE_BLOCK_TYPES.iter().map(|(name, _)| *name).collect::<Vec<_>>(), VALUE_BLOCKS);
         // The blocks that keep a memory or compare are below and in the next test.
         let covered: Vec<&str> = cases.iter().filter_map(|(block, _)| block["type"].as_str()).chain(["logic_compare", "math_arithmetic", "wbs_edge", "wbs_held"]).collect();
         assert!(VALUE_BLOCKS.iter().all(|name| covered.contains(name)));
