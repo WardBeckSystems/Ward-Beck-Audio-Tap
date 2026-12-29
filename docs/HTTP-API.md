@@ -27,12 +27,13 @@ shows if it takes `GET`, `POST`, or both. A build or an install choice can leave
 - **Confirm on the Tap.** When a page that is not served by this computer (for example `https://xtm.wbsps.ca`) asks
   for one of these, the request is held and the answer is 428 with
   `{"error", "confirm": {"identifier", "page", "expires_seconds"}}`: `/api/abandon`, `/api/processes/upgrade`,
-  `/api/modules`, `/api/profile`, `/api/companions` (`import`, `capture`, `remove`), `/api/site/update` (`now`,
-  `rollback`, `channel`). A person confirms or refuses it on `http://127.0.0.1:8467/tap/confirm` within 5 minutes.
+  `/api/modules`, `/api/profile`, `/api/settings`, `/api/companions` (`import`, `capture`, `remove`),
+  `/api/site/update` (`now`, `rollback`, `channel`). A person confirms or refuses it on `http://127.0.0.1:8467/tap/confirm` within 5 minutes.
   The asking page reads `GET /api/confirm/<identifier>`: `{"state": "waiting" | "running" | "refused" | "done",
   "status", "body"}`. A script (no `Origin`) and a page served by this computer are not held. A LOGIC program may not
-  call `/api/profile`, `/api/site/update` or `/api/companions`, and its `POST` path has no query or spaces. A held
-  body is at most 8192 bytes (413 above it), and the page shows all of it. The limit of this control: a page of this
+  call `/api/profile`, `/api/site/update`, `/api/companions` or `/api/settings`, and its `POST` path has no query or
+  spaces. A held body is at most 8192 bytes, and 2 mebibytes for `/api/settings` (413 above it); the page shows all of
+  it. A restore of a console file from another computer is confirmed on the Tap's computer too. The limit of this control: a page of this
   computer is trusted, also a copy of the site that the Tap serves and a panel port that serves files from the web.
 - A request from another address whose `Host` is a loopback name (`127.0.0.1`, `localhost`, `[::1]`) gets 403, with
   or without the token. A name that `WBS_ALLOW_HOSTS` lists is not refused.
