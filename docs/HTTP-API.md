@@ -113,6 +113,16 @@ In VLC, set the **Web** interface on and set the Lua HTTP password. `GET` gives 
 
 The Tap keeps and logs none of these requests.
 
+### A/V PLAYER `/api/avplayer`
+
+`GET` gives `folder`, `library`, `format`, `formats`, `auto`, `loop`, `repeat`, `match`, `fault`, `deck` and `loop_player`
+(each with `state`, `name`, `position`, `remaining`, `length`, `cued`, `late_frames`, `fault`), `loop_player_file` and
+`playlist`.
+
+`POST` takes one of: `add`, `add_all`, `remove`, `move` (`[entry, ±1]`), `rescan`, `cue`, `cue_number` (from 1), `play`,
+`next`, `stop`, `auto` / `loop` / `repeat` / `match` (`true`, `false` or `"toggle"`), `format`, `loop_load`, `loop_play`,
+`loop_stop`. See `apps/x-player/README.md`.
+
 ### Timecode readers `/api/ltc`
 
 LTC means Linear Timecode. There are six readers: `reader`, `reader2` … `reader6`.

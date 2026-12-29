@@ -4532,6 +4532,7 @@ dependencies = [
  "wbs-x-lighting",
  "wbs-x-meter-sacn",
  "wbs-x-mv",
+ "wbs-x-player",
  "wbs-x-replay",
  "wbs-x-tally",
  "wbs-x-tsig",
@@ -6277,6 +6278,7 @@ dependencies = [
  "wbs-x-lighting",
  "wbs-x-meter-sacn",
  "wbs-x-mv",
+ "wbs-x-player",
  "wbs-x-replay",
  "wbs-x-tally",
  "wbs-x-tsig",
@@ -6367,6 +6369,23 @@ dependencies = [
  "wbs-log",
  "wbs-plugin",
  "wbs-plugin-build",
+]
+
+[[package]]
+name = "wbs-x-player"
+version = "26.12.22"
+dependencies = [
+ "mxl",
+ "serde",
+ "serde_json",
+ "tiny_http",
+ "wbs-common",
+ "wbs-fault-detectors",
+ "wbs-log",
+ "wbs-mxl",
+ "wbs-plugin",
+ "wbs-plugin-build",
+ "wbs-sys",
 ]
 
 [[package]]
