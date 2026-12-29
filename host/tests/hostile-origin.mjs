@@ -253,6 +253,29 @@ check(json(reply.body).state === 'done', 'the asking page reads the outcome of a
 const restarted = async () => (await raw(tapPort, 'GET', `/api/confirm/${choice}`, { Origin: good })).status === 404 && (await raw(tapPort, 'GET', '/api/status')).status === 200;
 for (let attempt = 0; attempt < 90 && !await restarted(); attempt += 1) await sleep(1000);
 
+// a restore of the settings is held too; confirmed, it writes the file and starts the Tap again, and the asking page
+// still reads "done". The state files of this Tap are beside its log, in the temporary folder.
+const restoredFile = join(temporaryFolder, 'hostile-restore-check.json');
+const restore = JSON.stringify({ files: { 'hostile-restore-check.json': { note: 'x'.repeat(20000) } } });
+const askRestore = async () => {
+  reply = await raw(tapPort, 'POST', '/api/settings', { Origin: good, 'Content-Type': 'application/json' }, restore);
+  return json(reply.body).confirm?.identifier;
+};
+let restoreRequest = await askRestore();
+check(reply.status === 428 && !!restoreRequest && !existsSync(restoredFile), 'listed page: POST /api/settings is held (428), nothing written', `${reply.status} ${reply.body}`);
+check((await waitingList()).find((waiting) => waiting.identifier === restoreRequest)?.files?.[0] === 'hostile-restore-check.json', "the Tap's own page lists the files that a restore writes");
+await decide(restoreRequest, false);
+check(!existsSync(restoredFile), 'a refused restore writes nothing');
+restoreRequest = await askRestore();
+reply = await decide(restoreRequest, true);
+check(json(reply.body).status === 200 && existsSync(restoredFile), 'a confirmed restore writes the file', `${reply.status} ${reply.body}`);
+await sleep(1000);
+reply = await raw(tapPort, 'GET', `/api/confirm/${restoreRequest}`, { Origin: good });
+check(json(reply.body).state === 'done' && json(reply.body).body?.restarting === true, 'the asking page reads the outcome of a restore 1 s later', `${reply.status} ${reply.body}`);
+const restartedAfterRestore = async () => (await raw(tapPort, 'GET', `/api/confirm/${restoreRequest}`, { Origin: good })).status === 404 && (await raw(tapPort, 'GET', '/api/status')).status === 200;
+let restoreRestarted = false;
+for (let attempt = 0; attempt < 90 && !(restoreRestarted = await restartedAfterRestore()); attempt += 1) await sleep(1000);
+
 // ── 6. the Tap survived, and said why ────────────────────────────────────────────────────────────────────────────
 await sleep(500);
 reply = await raw(tapPort, 'GET', '/api/status');

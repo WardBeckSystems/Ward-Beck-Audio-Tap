@@ -20,7 +20,7 @@ use wbs_plugin::params::{Entry, Kind};
 ///
 /// Why: the list of video plugins comes from what the crates register, not from a list of names kept by hand.
 fn plug_every_video_plugin() -> Vec<(&'static str, Vec<&'static str>)> {
-    let crates: [(&str, fn()); 15] = [
+    let crates: [(&str, fn()); 16] = [
         ("x-ptz", wbs_ptz::plug),
         ("x-ccu", wbs_x_ccu::plug),
         ("x-vmix", wbs_x_vmix::plug),
@@ -36,6 +36,7 @@ fn plug_every_video_plugin() -> Vec<(&'static str, Vec<&'static str>)> {
         ("x-vmeasure", wbs_x_vmeasure::plug),
         ("x-lighting", wbs_x_lighting::plug),
         ("x-meter-sacn", wbs_x_meter_sacn::plug),
+        ("x-player", wbs_x_player::plug),
     ];
     let mut plugged = Vec::new();
     for (crate_name, plug) in crates {
@@ -199,8 +200,8 @@ fn every_video_plugin_publishes_every_control_on_every_protocol() {
                 _ => None,
             };
             let ember_ok = match &ember_element {
-                Some(element) if action => element.kind == wbs_ember::glow::Kind::Function,
-                Some(element) => element.access == Some(if parameter.set.is_some() { wbs_ember::glow::ACCESS_READ_WRITE } else { wbs_ember::glow::ACCESS_READ }),
+                Some(element) if action => element.kind() == wbs_ember::glow::Kind::Function,
+                Some(element) => element.parameter().and_then(|fields| fields.access) == Some(if parameter.set.is_some() { wbs_ember::glow::ACCESS_READ_WRITE } else { wbs_ember::glow::ACCESS_READ }),
                 None => false,
             };
             check("Ember+", ember_ok, if ember_element.is_some() { "wrong Ember+ access / kind" } else { "no Ember+ element" });

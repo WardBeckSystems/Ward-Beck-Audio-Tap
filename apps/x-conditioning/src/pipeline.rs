@@ -38,7 +38,7 @@ pub struct Flow {
     pub media_type: String,
     pub raster: Raster,
     pub progressive: bool,
-    /// Pictures per second, as a fraction.
+    /// Grains per second, as a fraction: pictures of a progressive flow, fields of an interlaced one.
     pub rate_numerator: u64,
     pub rate_denominator: u64,
     /// SDR (Standard Dynamic Range), PQ (Perceptual Quantizer) or HLG (Hybrid Log-Gamma).
@@ -54,24 +54,32 @@ impl Flow {
         }
         let flow_id = folder.file_name()?.to_str()?.strip_suffix(".mxl-flow")?.to_string();
         let number = |pointer: &str| -> Option<u64> { definition.pointer(pointer)?.as_u64() };
+        let progressive = definition["interlace_mode"].as_str().is_none_or(|mode| mode == "progressive");
         Some(Flow {
             label: definition["label"].as_str().unwrap_or(&flow_id).to_string(),
             domain: folder.parent()?.to_path_buf(),
             media_type: definition["media_type"].as_str().unwrap_or("").to_string(),
             raster: Raster { width: number("/frame_width")? as u32, height: number("/frame_height")? as u32 },
-            progressive: definition["interlace_mode"].as_str().is_none_or(|mode| mode == "progressive"),
-            rate_numerator: number("/grain_rate/numerator")?,
+            progressive,
+            // an interlaced flow has one field in each grain, at twice the frame rate its definition says
+            rate_numerator: number("/grain_rate/numerator")? * if progressive { 1 } else { 2 },
             rate_denominator: number("/grain_rate/denominator").unwrap_or(1).max(1),
             transfer_characteristic: definition["transfer_characteristic"].as_str().unwrap_or("SDR").to_string(),
             flow_id,
         })
     }
 
-    /// Errors: why the video functions cannot take this flow.
-    pub fn check_picture(&self) -> Result<(), String> {
+    /// Errors: why the video functions cannot take this flow's samples.
+    pub fn check_samples(&self) -> Result<(), String> {
         if self.media_type != "video/v210" {
             return Err(format!("{} IS NOT SUPPORTED", self.media_type));
         }
+        Ok(())
+    }
+
+    /// Errors: why a function that takes whole pictures only cannot take this flow.
+    pub fn check_picture(&self) -> Result<(), String> {
+        self.check_samples()?;
         if !self.progressive {
             return Err("INTERLACED IS NOT SUPPORTED".into());
         }
@@ -86,6 +94,7 @@ impl Flow {
             "width": self.raster.width,
             "height": self.raster.height,
             "rate": self.rate_numerator as f64 / self.rate_denominator as f64,
+            "scan": if self.progressive { "progressive" } else { "interlaced" },
             "transfer_characteristic": self.transfer_characteristic,
         })
     }
@@ -206,6 +215,15 @@ impl Runner {
     /// A runner of the Tap's own program.
     pub fn own_program(name: &str, output_flow: &'static str) -> Runner {
         Runner { own: true, ..Runner::new(name, output_flow) }
+    }
+
+    /// Says which flow the next child writes. A child that writes another one is stopped first.
+    pub fn set_output(&mut self, output_flow: &'static str) {
+        if self.output_flow != output_flow {
+            self.stop();
+            self.running.clear();
+            self.output_flow = output_flow;
+        }
     }
 
     pub fn running(&self) -> bool {
