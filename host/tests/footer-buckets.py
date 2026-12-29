@@ -61,6 +61,11 @@ def quoted(text):
     return re.findall(r"'([^']*)'", text)
 
 
+def playout_identities(video):
+    """Gives the video buckets that stand in PLAYOUT. Why: an XTM from before the A/V PLAYER (XTM#284) has no such list."""
+    return quoted(literal(video, 'PLAYOUT_BUCKETS')) if 'const PLAYOUT_BUCKETS' in video else []
+
+
 def footer_groups(switcher, video, shows):
     """Gives {view: group} of the footer. Why: the comparison is view by view."""
     body = literal(switcher, 'GROUP_LIST')
@@ -80,17 +85,13 @@ def footer_groups(switcher, video, shows):
     def protocol_identities():
         return quoted(literal(video, 'PROTOCOL_BUCKETS'))
 
-    def playout_identities():
-        # an XTM from before the A/V PLAYER (XTM#284) has no such list
-        return quoted(literal(video, 'PLAYOUT_BUCKETS')) if 'const PLAYOUT_BUCKETS' in video else []
-
     lists = {
         'VENUES': lambda: quoted(literal(switcher, 'VENUES')),
         'SPORT_VIEWS': lambda: re.findall(r"\[\s*'([^']+)'\s*,", literal(switcher, 'SPORT_COLUMNS')),
         'SHOW_VIEWS': show_views,
         'PROTOCOL_BUCKETS': lambda: ['vb' + identity for identity in protocol_identities()],
         # the VIDEO group: every video bucket but those that stand under NMOS (Networked Media Open Specifications) or PLAYOUT
-        'VIDEO_BUCKETS': lambda: ['vb' + identity for identity in video_identities() if identity not in protocol_identities() + playout_identities()],
+        'VIDEO_BUCKETS': lambda: ['vb' + identity for identity in video_identities() if identity not in protocol_identities() + playout_identities(video)],
     }
     groups = {}
     for match in re.finditer(r"\[\s*'([A-Z ]+)'\s*,\s*", body):
