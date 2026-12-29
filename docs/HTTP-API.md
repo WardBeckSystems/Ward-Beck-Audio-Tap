@@ -54,8 +54,12 @@ While SPROCKETS records, the Tap writes the accepted `POST` commands of the cons
 recorder (the list is `COMMAND_ROUTES` in `host/src/journal.rs`) to `<audio file>.edl.jsonl`, beside the audio (XTM
 #347). The name is that of the audio file being written when the journal opens. One JSON (JavaScript Object Notation)
 object on each line: `header`, `keyframe` (the answers, at the start, of `GET` on `/api/faders`, `/api/racks`,
-`/api/router`, `/api/matrix`, `/api/inserts` and `/api/coms`; not the whole state of the Tap), `event` (one for each
-`POST`, so a press and its release are two; those that came before the journal opened stand before the `keyframe`) and
+`/api/router`, `/api/matrix`, `/api/inserts`, `/api/coms`, `/api/pods`, `/api/premix`, `/api/radiomix`, `/api/a566`,
+`/api/snapshot` and `/api/vrouter`; a route that this Tap does not have is left out), a second `keyframe` a moment
+later with `/api/params` (only the parameters that can be set, with `path`, `module`, `label`, `kind`, `unit` and
+`value`; a take that stops before it is read has none), `event` (one for
+each `POST`, and one for each `GET /api/racks/<id>?<settings>`, written as the `POST /api/racks` that does the same, so
+a press and its release are two; those that came before the journal opened stand before the `keyframe`) and
 `end`. Each line has `utc`, `time_reference` (samples at 48 kHz since UTC (Coordinated Universal Time) midnight, as in
 the Broadcast WAVE files) and `tai` (TAI (International Atomic Time) seconds). The value of a field named like a
 password, a token or a secret is not written, nor are the `digits` of `/api/telephone`; a dialled number (`dial`) is
@@ -63,11 +67,10 @@ written.
 
 | Route | Method | Gives |
 |---|---|---|
-| `/api/journal?after=n` | GET | `{recording, file, count, events}`: the take that rolls, or the last one since the Tap started; at most 500 events with a number above `n` |
+| `/api/journal?after=n` | GET | `{recording, file, count, events}`: the take that rolls, or the last one since the Tap started; at most 500 events with a number above `n`. With `n` 0 or none also `opened` (the header line) and `state` (that of the keyframe) |
 
 Not written: changes made inside the Tap without a `POST` to it (LOGIC, automation, hardware control surfaces such as
-CONSOLE 1, network control protocols such as Ember+ and MIDI), changes made by `GET`
-(`/api/racks/<id>?<settings>`), and `POST` routes that are not on the list. A capture that starts inside the Tap (not by
+CONSOLE 1, network control protocols such as Ember+ and MIDI), and `POST` routes that are not on the list. A capture that starts inside the Tap (not by
 a `POST`) is journalled from the first command that follows. The Tap looks at SPROCKETS each 250 ms: when one take
 follows another, the commands of that moment can be in the journal of the first.
 

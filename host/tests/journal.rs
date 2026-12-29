@@ -122,7 +122,12 @@ fn records_a_take(processes: &str) {
     post("/api/faders", json!({"ch": 1, "solo": true}));
     post("/api/faders", json!({"ch": 1, "solo": false}));
     post("/api/sprockets", json!({"capture": false}));
-    wait(30, || request(port, "GET", "/api/journal", "").filter(|journal| journal["recording"] == json!(false))).expect("the journal closes with the take");
+    wait(30, || request(port, "GET", "/api/journal", "").filter(|journal| journal["recording"] == json!(false))).unwrap_or_else(|| {
+        let status = request(port, "GET", "/api/sprockets", "");
+        let log = std::fs::read_to_string(tap.folder.join("log/tap.log")).unwrap_or_default();
+        let lines: Vec<&str> = log.lines().collect();
+        panic!("the journal closes with the take; SPROCKETS: {status:?}\nthe end of the Tap log:\n{}", lines[lines.len().saturating_sub(40)..].join("\n"))
+    });
     // After the take: not written.
     post("/api/faders", json!({"ch": 1, "level_db": -30}));
 
