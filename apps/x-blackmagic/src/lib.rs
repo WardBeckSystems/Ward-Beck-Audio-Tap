@@ -363,6 +363,9 @@ fn published(number: usize, device: &Device) -> (Vec<(String, String, Value)>, V
 
 /// One round: the changed tallies and new parameters. A tally whose device no longer says it goes false or empty.
 pub(crate) fn tick() {
+    // One round at a time, to the last tally set. Why: an older round that ends late would put an old value back.
+    static ROUND: Mutex<()> = Mutex::new(());
+    let _round = ROUND.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let (tallies, parameters) = {
         let mut state = lock();
         let mut now: HashMap<String, (String, Value)> = HashMap::new();
