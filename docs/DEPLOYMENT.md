@@ -214,7 +214,8 @@ that this table does not name. A variable set in the environment wins over `tap.
 | `WBS_SDP_DIR` | `sdp/` beside the log | One `.sdp` file per heard SAP session; set empty for none. |
 | `WBS_DIST_FILE` | `dist.json` beside the log | DISTRIBUTION's saved DAs. |
 | `WBS_NMOS_PORT` | `9012` | The Tap's NMOS IS-04/05 node (Discovery). |
-| `WBS_GST_LAUNCH` | found on the path | The `gst-launch-1.0` program (ipMXL, MXL Explorer). |
+| `WBS_GST_LAUNCH` | found on the path | The `gst-launch-1.0` program (ipMXL, MXL Explorer, A/V PLAYER). |
+| `WBS_GST_DISCOVERER` | found on the path | The `gst-discoverer-1.0` program (A/V PLAYER: the length of a file). |
 | `WBS_VIDEO_DELAY_MEGABYTES` | `4096` | The memory the pictures held by the M423's picture delay may take (about 30 s of 1920 × 1080 at 25 pictures a second); a longer delay raises the picture alarm and the picture is black. |
 | `WBS_VIDEO_DELAY_PROGRAM` | the Tap itself | The program run as the picture delay (`--delay-video`); the tests set it. |
 | `WBS_MXL_SO` | found | The MXL SDK library (`libmxl`). |
@@ -328,6 +329,8 @@ receiver from it.
 | `WBS_BUCKET_MIDI_LIVE` | none | `1` starts the MIDI ports of the buckets (also the MIDI 2.0 port) even in a Tap that announces nothing (another profile, a dry run). |
 | `WBS_MIDI_FILE` | `midi.json` beside the log | MIDI settings. |
 | `WBS_CARTS_DIR` | `~/Music/Carts` | The cart files. |
+| `WBS_AVPLAYER_DIR` | `~/Videos/Playout` | The media folder of the A/V PLAYER (PLAYOUT). |
+| `WBS_AVPLAYER_LOOP_BYTES` | `1500000000` | The most bytes of pictures the A/V LOOP PLAYER holds in memory. |
 | `WBS_LOOPS_DIR` | `~/Music/Loops` | The LOOP PLAYER library: the loop files, each with its stems. |
 | `WBS_PAGING_DIR` | `~/Music/Paging` | The PAGING ROUTER message files (the pickers list them). |
 

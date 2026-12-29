@@ -4,12 +4,14 @@
 //! (XTM (Ward-Beck XTM console) #347). GET /api/journal reads it.
 //!
 //! Why here: the host is where the POSTs of the windows and scripts arrive. A command is written as it came, so a press
-//! and its release are two lines, however short the press.
+//! and its release are two lines, however short the press. A GET that sets a rack (GET /api/racks/<id>?<settings>) is
+//! written as the POST /api/racks that does the same.
 //!
 //! The file, `<audio file>.edl.jsonl` (the audio file that is written when the journal opens: the first of the take,
 //! when the journal opens with the take), one JSON object on each line:
 //! - `header`: the format and its version, and when the journal was opened.
-//! - `keyframe`: the state of the console, router and intercom at the start (the answers of their GET routes).
+//! - `keyframe`: the state of the console, router and intercom at the start (the answers of their GET routes). The
+//!   parameters come in a second `keyframe` line a moment later; a take that stops before then has none.
 //! - `event`: `n` (1, 2 …), the time, `path` and `body` of the command, `from` (the client). The commands that came
 //!   while no journal was open yet stand before the keyframe, which may hold them already.
 //! - `end`: the take stopped. Without it the Tap stopped first, or the file could not be written.
@@ -24,7 +26,7 @@
 //! In a split Tap the supervisor writes the journal (it sees each POST once); the racks write nothing.
 //!
 //! Not written: what is set inside the Tap without a POST to the host (LOGIC, automation, hardware control surfaces,
-//! network control protocols), and what a GET changes (GET /api/racks/<id>?<settings>).
+//! network control protocols).
 //! Any command starts the watch for a take, because a capture can also be started without POST /api/sprockets (POST
 //! /api/params). A capture started inside the Tap is journalled from the first command that follows.
 //!
@@ -39,6 +41,7 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Map, Value};
+use wbs_plugin::reply::unquote_plus;
 use wbs_plugin::Reply;
 
 /// The routes whose POST is a command of the console, the router, the intercom or the recorder.
@@ -50,7 +53,15 @@ pub const COMMAND_ROUTES: [&str; 23] = [
     "/api/sprockets", "/api/vrouter",
 ];
 /// The GET routes whose answers make the keyframe. A route that this Tap does not have is left out.
-const KEYFRAME_ROUTES: [&str; 6] = ["/api/faders", "/api/racks", "/api/router", "/api/matrix", "/api/inserts", "/api/coms"];
+const KEYFRAME_ROUTES: [&str; 12] = [
+    "/api/faders", "/api/racks", "/api/router", "/api/matrix", "/api/inserts", "/api/coms",
+    "/api/pods", "/api/premix", "/api/radiomix", "/api/a566", "/api/snapshot", "/api/vrouter",
+];
+/// The last part of the keyframe, read on its own thread: its answer is some megabytes and takes seconds on a loaded
+/// computer, and the watcher of the take must not wait for it.
+const PARAMETERS_ROUTE: &str = "/api/params";
+/// The fields of a parameter that the keyframe keeps.
+const PARAMETER_FIELDS: [&str; 6] = ["path", "module", "label", "kind", "unit", "value"];
 /// A field whose name holds one of these words is a secret.
 const SECRET_NAMES: [&str; 5] = ["password", "passphrase", "secret", "token", "credential"];
 /// Seconds that TAI is ahead of UTC.
@@ -242,6 +253,43 @@ pub fn heard(path: &str, body: &[u8], from: &str, at: SystemTime, status: u16) {
     }
 }
 
+/// Gives the body of the POST /api/racks that does what GET /api/racks/<id>?<query> does (apps/racks/src/plugin.rs
+/// `by_url`, which reads the same query); None when the GET sets nothing.
+fn rack_command(path: &str, query: &str) -> Option<Value> {
+    let id = path.strip_prefix("/api/racks/").filter(|id| !["", "flows", "gang"].contains(id))?;
+    let mut fields = Map::new();
+    let mut settings = Map::new();
+    for part in query.split('&').filter(|part| !part.is_empty()) {
+        let (name, text) = part.split_once('=').unwrap_or((part, ""));
+        let (name, text) = (unquote_plus(name), unquote_plus(text));
+        let value = match text.as_str() {
+            "true" | "on" => Value::Bool(true),
+            "false" | "off" => Value::Bool(false),
+            _ => text.parse::<f64>().ok().and_then(serde_json::Number::from_f64).map_or_else(|| Value::String(text.clone()), Value::Number),
+        };
+        match name.as_str() {
+            "source" | "key" => fields.insert(name, Value::String(text)),
+            "on" | "key_db" => fields.insert(name, value),
+            _ => settings.insert(name, value),
+        };
+    }
+    if !settings.is_empty() {
+        fields.insert("settings".into(), Value::Object(settings));
+    }
+    if fields.is_empty() {
+        return None;
+    }
+    fields.insert("id".into(), Value::String(unquote_plus(id)));
+    Some(Value::Object(fields))
+}
+
+/// Hears each GET that the Tap answered with `status`: one that sets a rack is a command like a POST /api/racks.
+pub fn heard_get(path: &str, query: &str, from: &str, at: SystemTime, status: u16) {
+    if let Some(body) = rack_command(path, query) {
+        heard("/api/racks", body.to_string().as_bytes(), from, at, status);
+    }
+}
+
 /// Gives the answer of a GET route as JSON, or None.
 fn answer_of(path: &str) -> Option<Value> {
     match crate::http::do_get(path, "") {
@@ -375,6 +423,35 @@ fn keyframe(read: impl Fn(&str) -> Option<Value>) -> Map<String, Value> {
     routes
 }
 
+/// The part of the keyframe that PARAMETERS_ROUTE gives, without secrets.
+fn parameters_keyframe(read: impl Fn(&str) -> Option<Value>) -> Option<Map<String, Value>> {
+    let mut answer = read(PARAMETERS_ROUTE)?;
+    redact(&mut answer);
+    slim(&mut answer);
+    Some(Map::from_iter([(PARAMETERS_ROUTE.to_string(), answer)]))
+}
+
+/// Adds the parameters to the journal at `path` as a second keyframe line, unless its take has stopped by then.
+fn add_parameters(path: PathBuf) {
+    let at = SystemTime::now();
+    let Some(routes) = parameters_keyframe(answer_of) else { return };
+    if let Some(journal) = state().open.as_mut().filter(|journal| journal.path == path) {
+        if let Err(error) = journal.line("keyframe", at, json!({"state": routes})) {
+            wbs_log::error("journal", &format!("{}: {error}", path.display()));
+        }
+    }
+}
+
+/// The answer of /api/params is some megabytes, mostly how each parameter is read and set. A reader of a take needs
+/// the values, so the keyframe keeps of each parameter that can be set only what names and shows it.
+fn slim(answer: &mut Value) {
+    let Some(parameters) = answer.get_mut("params").and_then(Value::as_array_mut) else { return };
+    parameters.retain(|parameter| !parameter["set"].is_null());
+    for parameter in parameters.iter_mut().filter_map(Value::as_object_mut) {
+        parameter.retain(|name, _| PARAMETER_FIELDS.contains(&name.as_str()));
+    }
+}
+
 /// Opens the journal at `path` and writes the keyframe. Commands that come while the state is read are written too.
 fn begin(path: PathBuf) -> std::io::Result<()> {
     let at = SystemTime::now();
@@ -385,27 +462,49 @@ fn begin(path: PathBuf) -> std::io::Result<()> {
         journal.line("keyframe", at, json!({"state": routes}))?;
     }
     wbs_log::info("journal", &format!("the commands of this take go to {}", path.display()));
+    std::thread::spawn(move || add_parameters(path));
     Ok(())
 }
 
-/// Gives the events of the journal at `path` after number `after`, at most MOST_EVENTS. The numbers start again when a
-/// journal was continued, so only the lines after the last header count.
-fn events_after(path: &Path, after: u64) -> Vec<Value> {
-    let Ok(file) = File::open(path) else { return Vec::new() };
-    let mut events = Vec::new();
+/// What one reading of a journal gives.
+#[derive(Default)]
+struct Reading {
+    /// The header: when the journal was opened.
+    opened: Value,
+    /// The state of the keyframe, by route.
+    state: Value,
+    /// The events after the number asked, at most MOST_EVENTS.
+    events: Vec<Value>,
+}
+
+/// Puts the routes of one keyframe line into `state`.
+fn add_state(state: &mut Value, more: Value) {
+    match (state.as_object_mut(), more) {
+        (Some(routes), Value::Object(more)) => routes.extend(more),
+        (_, more) => *state = more,
+    }
+}
+
+/// Reads the journal at `path`: its events after number `after`. The numbers start again when a journal was continued,
+/// so only the lines after the last header count.
+fn read_after(path: &Path, after: u64) -> Reading {
+    let mut reading = Reading::default();
+    let Ok(file) = File::open(path) else { return reading };
     for line in BufReader::new(file).lines().map_while(Result::ok) {
-        let Ok(line) = serde_json::from_str::<Value>(&line) else { continue };
+        let Ok(mut line) = serde_json::from_str::<Value>(&line) else { continue };
         match line["type"].as_str() {
-            Some("header") => events.clear(),
-            Some("event") if line["n"].as_u64().unwrap_or(0) > after && events.len() < MOST_EVENTS => events.push(line),
+            Some("header") => reading = Reading { opened: line, ..Reading::default() },
+            Some("keyframe") => add_state(&mut reading.state, line["state"].take()),
+            Some("event") if line["n"].as_u64().unwrap_or(0) > after && reading.events.len() < MOST_EVENTS => reading.events.push(line),
             _ => {}
         }
     }
-    events
+    reading
 }
 
 /// GET /api/journal?after=n: {recording, file, count, events: the events after number n}, of the take that rolls or of
-/// the last one since the Tap started.
+/// the last one since the Tap started. From the start (no n, or 0) it also gives `opened`, the header line, and `state`,
+/// that of the keyframe.
 pub fn get(query: &str) -> Reply {
     let after = wbs_plugin::reply::qs_first(query, "after").and_then(|text| text.parse().ok()).unwrap_or(0);
     let (recording, journal) = {
@@ -415,11 +514,16 @@ pub fn get(query: &str) -> Reply {
             None => (false, state.last.clone()),
         }
     };
-    let (file, count, events) = match journal {
-        Some((path, count)) => (json!(path.display().to_string()), count, events_after(&path, after)),
-        None => (Value::Null, 0, Vec::new()),
+    let (file, count, reading) = match journal {
+        Some((path, count)) => (json!(path.display().to_string()), count, read_after(&path, after)),
+        None => (Value::Null, 0, Reading::default()),
     };
-    wbs_plugin::json_reply(&json!({"recording": recording, "file": file, "count": count, "events": events}))
+    let mut answer = json!({"recording": recording, "file": file, "count": count, "events": reading.events});
+    if after == 0 {
+        answer["opened"] = reading.opened;
+        answer["state"] = reading.state;
+    }
+    wbs_plugin::json_reply(&answer)
 }
 
 #[cfg(test)]
@@ -432,6 +536,14 @@ mod tests {
         path
     }
 
+    #[test]
+    fn the_keyframe_keeps_the_values_of_the_parameters_that_can_be_set() {
+        let listed = json!({"path": "a/1", "module": "a", "label": "One", "kind": "bool", "unit": "", "value": true, "set": {"path": "/api/a"}, "get": {}});
+        let action = json!({"path": "a/2", "kind": "action", "set": null});
+        let routes = parameters_keyframe(|_| Some(json!({"params": [listed, action]}))).unwrap();
+        assert_eq!(routes["/api/params"]["params"], json!([{"path": "a/1", "module": "a", "label": "One", "kind": "bool", "unit": "", "value": true}]));
+    }
+
     /// A press and its release are two lines however close they are, and the reading starts after the number asked.
     #[test]
     fn a_press_and_its_release_are_both_kept() {
@@ -440,13 +552,13 @@ mod tests {
         let mut journal = Journal::open(path.clone(), at).unwrap();
         journal.event(at, "/api/coms/talk", br#"{"station": 1, "talk": true}"#, "turret").unwrap();
         journal.event(at, "/api/coms/talk", br#"{"station": 1, "talk": false}"#, "turret").unwrap();
-        let events = events_after(&path, 0);
+        let events = read_after(&path, 0).events;
         assert_eq!(events.len(), 2);
         assert_eq!((events[0]["body"]["talk"].clone(), events[1]["body"]["talk"].clone()), (json!(true), json!(false)));
         assert_eq!(events[0]["utc"], "14:03:22.500");
         assert_eq!(events[0]["time_reference"], json!(50602u64 * 48000 + 24000));
         assert_eq!(events[0]["tai"], format!("{}.500000", 20000u64 * 86400 + 50602 + 37));
-        assert_eq!(events_after(&path, 1).len(), 1);
+        assert_eq!(read_after(&path, 1).events.len(), 1);
         std::fs::remove_file(path).unwrap();
     }
 
@@ -520,7 +632,7 @@ mod tests {
         }
         state.forget_before(time(20));
         state.start(Journal::open(path.clone(), time(40)).unwrap());
-        let events = events_after(&path, 0);
+        let events = read_after(&path, 0).events;
         assert_eq!(events.len(), 1);
         assert_eq!((events[0]["n"].clone(), events[0]["body"]["level_db"].clone()), (json!(1), json!(2)));
         std::fs::remove_file(path).unwrap();
@@ -534,7 +646,23 @@ mod tests {
         let path = scratch("digits");
         let mut journal = Journal::open(path.clone(), SystemTime::now()).unwrap();
         journal.event(SystemTime::now(), "/api/telephone", br#"{"line": 1, "digits": "4711#"}"#, "page").unwrap();
-        assert_eq!(events_after(&path, 0)[0]["body"], json!({"line": 1, "digits": "[redacted]"}));
+        assert_eq!(read_after(&path, 0).events[0]["body"], json!({"line": 1, "digits": "[redacted]"}));
+        std::fs::remove_file(path).unwrap();
+    }
+
+    /// A reading gives when the journal opened and the state it opened with, from the last header only.
+    #[test]
+    fn a_reading_gives_the_header_and_the_keyframe() {
+        let path = scratch("reading");
+        let at = UNIX_EPOCH + Duration::from_secs(100);
+        let mut journal = Journal::open(path.clone(), at).unwrap();
+        journal.line("keyframe", at, json!({"state": {"/api/faders": {"channels": []}}})).unwrap();
+        journal.line("keyframe", at, json!({"state": {"/api/params": {"params": []}}})).unwrap();
+        let reading = read_after(&path, 0);
+        assert_eq!(reading.opened["tai"], "137.000000");
+        assert_eq!(reading.state, json!({"/api/faders": {"channels": []}, "/api/params": {"params": []}}));
+        Journal::open(path.clone(), at).unwrap();
+        assert_eq!(read_after(&path, 0).state, Value::Null);
         std::fs::remove_file(path).unwrap();
     }
 
@@ -546,7 +674,7 @@ mod tests {
             let mut journal = Journal::open(path.clone(), SystemTime::now()).unwrap();
             journal.event(SystemTime::now(), "/api/faders", json!({"level_db": level}).to_string().as_bytes(), "page").unwrap();
         }
-        let events = events_after(&path, 0);
+        let events = read_after(&path, 0).events;
         assert_eq!(events.len(), 1);
         assert_eq!(events[0]["body"]["level_db"], json!(2));
         let mut state = State::new();
@@ -556,6 +684,16 @@ mod tests {
         assert!(state.open.is_none());
         assert_eq!(state.last, Some((path.clone(), 1)));
         std::fs::remove_file(path).unwrap();
+    }
+
+    /// A GET that sets a rack is written as its POST; a GET that only reads is not.
+    #[test]
+    fn a_get_that_sets_a_rack_is_a_command() {
+        let body = rack_command("/api/racks/M462B.2", "on=true&lf_gain_db=3&source=flow+a").unwrap();
+        assert_eq!(body, json!({"id": "M462B.2", "on": true, "source": "flow a", "settings": {"lf_gain_db": 3.0}}));
+        assert_eq!(rack_command("/api/racks/M462B.2", ""), None);
+        assert_eq!(rack_command("/api/racks/flows", "after=1"), None);
+        assert_eq!(rack_command("/api/faders", "on=true"), None);
     }
 
     /// Neither a refused command nor a route that is no command (a page's heartbeat) starts a watch.
