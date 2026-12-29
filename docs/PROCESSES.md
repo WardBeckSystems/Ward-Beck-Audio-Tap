@@ -102,6 +102,7 @@ Why a file beside `Cargo.toml`: a module goes in or out in one place, and the ho
 | patchbay, router, hardware, headphones | The patchbay and meters, the ROUTER, the sound cards, the headphone monitor |
 | aoip, ntp, nmos, cbc, pipeline, discovery, listen, setup | SAP/PTP listener, NTP, the NMOS registry client, the CBC test set client, the pipeline inspector, DISCOVERY, LISTEN, the setup / profile |
 | watermark, bpm | NIELSEN watermark, BPM (they read flows from the rings) |
+| room-response | The measured decay of a room (`/api/room-response`): the sweep, and the recording of the microphone |
 | filters, premix, cld | FILTERS + DYNAMICS + EFFECTS: the insert racks, PREMIX, CLD |
 | p160, faders, a566 | AUTOFADER (P160), the fader strips, the A566 automixer |
 | stage, venues, paging | PLACEMENT |
@@ -135,7 +136,7 @@ Why a file beside `Cargo.toml`: a module goes in or out in one place, and the ho
 | x-blackmagic | BLACKMAGIC: ATEM switchers, Videohub routers and HyperDeck recorders over their network protocols, control only |
 | spectrolith | The spectrolith (an install option): `/api/spectrolith`; when installed, its worker `ward-beck-spectrolith` (the meters and spectra of every flow on the GPU, [GPU.md](GPU.md) §5.6) is this process's child |
 
-Beside the supervisor, the plan has <!-- processes:count -->137 processes, 48 of them only while something is routed to them<!-- /processes:count --> (one more with the spectrolith's worker): the intercom endpoints and their C303s. The plan order gives each its PID slot (§3).
+Beside the supervisor, the plan has <!-- processes:count -->138 processes, 48 of them only while something is routed to them<!-- /processes:count --> (one more with the spectrolith's worker): the intercom endpoints and their C303s. The plan order gives each its PID slot (§3).
 
 **What still shares a process, and why:** only `engine`. Its six plugins hand audio to each other by pointer, many
 times each second: the receivers run each insert in place on their audio (`Inserts::process`), a GStreamer pipe is a
