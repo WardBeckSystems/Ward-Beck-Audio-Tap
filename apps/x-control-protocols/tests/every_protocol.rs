@@ -199,8 +199,8 @@ fn every_video_plugin_publishes_every_control_on_every_protocol() {
                 _ => None,
             };
             let ember_ok = match &ember_element {
-                Some(element) if action => element.kind == wbs_ember::glow::Kind::Function,
-                Some(element) => element.access == Some(if parameter.set.is_some() { wbs_ember::glow::ACCESS_READ_WRITE } else { wbs_ember::glow::ACCESS_READ }),
+                Some(element) if action => element.kind() == wbs_ember::glow::Kind::Function,
+                Some(element) => element.parameter().and_then(|fields| fields.access) == Some(if parameter.set.is_some() { wbs_ember::glow::ACCESS_READ_WRITE } else { wbs_ember::glow::ACCESS_READ }),
                 None => false,
             };
             check("Ember+", ember_ok, if ember_element.is_some() { "wrong Ember+ access / kind" } else { "no Ember+ element" });
