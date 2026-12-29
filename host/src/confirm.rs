@@ -46,6 +46,11 @@ const MAXIMUM_WAITING: usize = 8;
 const MAXIMUM_ENTRIES: usize = 32;
 /// The longest body that is held. Why: the page shows all of it, so that nothing that runs stays out of sight.
 const MAXIMUM_BODY: usize = 8192;
+/// The longest body of a restore of the settings (POST /api/settings). Why: a console file holds the state of each
+/// application, which is far more than the choice that the other routes send.
+const MAXIMUM_SETTINGS_BODY: usize = 2 << 20;
+/// The most bytes of all the bodies that wait at one time. Why: the Tap's own page reads them all again and again.
+const MAXIMUM_WAITING_BYTES: usize = 4 << 20;
 
 /// Tells what a POST of `path` with `body` would do, when a person must confirm it. None: it runs at once.
 ///
@@ -57,6 +62,7 @@ pub fn description_of(path: &str, body: &[u8]) -> Option<&'static str> {
         "/api/abandon" => Some("Stop the Audio Tap and restore the sound devices"),
         "/api/processes/upgrade" => Some("Restart the processes of the Audio Tap"),
         "/api/modules" => Some("Change which modules the Audio Tap carries"),
+        "/api/settings" => Some("Overwrite the saved settings of the Audio Tap with a console file, and restart it"),
         "/api/profile" => Some("Change the install profile or TEST MODE"),
         "/api/companions" => match fields().get("do").and_then(Value::as_str) {
             Some("import") => Some("Download a companion plugin and install it"),
@@ -151,6 +157,16 @@ fn shown_body(body: &[u8]) -> String {
     serde_json::from_slice::<Value>(body).map_or_else(|_| String::from_utf8_lossy(body).into_owned(), |value| value.to_string())
 }
 
+/// Gives the names of the state files that a restore of the settings writes, for the Tap's own page: a person sees
+/// them without reading the whole body. Empty for each other route.
+fn state_file_names(path: &str, body: &[u8]) -> Vec<String> {
+    if path != "/api/settings" {
+        return Vec::new();
+    }
+    let value = serde_json::from_slice::<Value>(body).unwrap_or_default();
+    value["files"].as_object().map(|files| files.keys().cloned().collect()).unwrap_or_default()
+}
+
 /// Gives a copy of a request, to run it later.
 fn copy_of(request: &Request) -> Request {
     Request {
@@ -181,7 +197,8 @@ impl Desk {
     /// Err: the status and the reason.
     pub fn hold(&mut self, request: &Request, path: &str, query: &str, origin: &str, what: &'static str, now: Instant) -> Result<String, (u16, &'static str)> {
         self.prune(now);
-        if request.body.len() > MAXIMUM_BODY {
+        let longest = if path == "/api/settings" { MAXIMUM_SETTINGS_BODY } else { MAXIMUM_BODY };
+        if request.body.len() > longest {
             return Err((413, "the request is too long to show on the Tap, so it cannot be confirmed"));
         }
         if let Some(held) = self.entries.iter().find(|held| held.state == State::Waiting && held.origin == origin && held.path == path && held.query == query && held.request.body == request.body) {
@@ -189,6 +206,10 @@ impl Desk {
         }
         if self.entries.iter().filter(|held| held.state == State::Waiting).count() >= MAXIMUM_WAITING {
             return Err((429, "too many requests already wait on the Tap: confirm or refuse them first"));
+        }
+        let waiting_bytes: usize = self.entries.iter().filter(|held| held.state == State::Waiting).map(|held| held.request.body.len()).sum();
+        if waiting_bytes + request.body.len() > MAXIMUM_WAITING_BYTES {
+            return Err((429, "too much already waits on the Tap: confirm or refuse it first"));
         }
         if self.entries.len() >= MAXIMUM_ENTRIES {
             if let Some(oldest) = self.entries.iter().position(|held| matches!(held.state, State::Done(..) | State::Refused)) {
@@ -217,6 +238,7 @@ impl Desk {
                     "what": held.what,
                     "path": held.path,
                     "body": shown_body(&held.request.body),
+                    "files": state_file_names(&held.path, &held.request.body),
                     "expires_seconds": LIFE.saturating_sub(now.saturating_duration_since(held.since)).as_secs(),
                 })
             })
@@ -254,11 +276,15 @@ impl Desk {
         held.since = now;
         if !approve {
             held.state = State::Refused;
+            held.request.body = Vec::new();
             return Ok(None);
         }
         held.state = State::Running;
         held.unread = true;
-        Ok(Some((copy_of(&held.request), held.path.clone(), held.query.clone())))
+        let run = (copy_of(&held.request), held.path.clone(), held.query.clone());
+        // It runs one time: the desk need not keep the body.
+        held.request.body = Vec::new();
+        Ok(Some(run))
     }
 
     /// Keeps the answer of a request that ran, readable for LIFE from now.
@@ -310,6 +336,7 @@ mod tests {
             ("/api/abandon", ""),
             ("/api/processes/upgrade", ""),
             ("/api/modules", r#"{"modules":["router"]}"#),
+            ("/api/settings", r#"{"files":{"router.json":{}}}"#),
             ("/api/profile", r#"{"profile":"full"}"#),
             ("/api/companions", r#"{"do":"import","module":"a"}"#),
             ("/api/site/update", r#"{"do":"now"}"#),
@@ -392,6 +419,24 @@ mod tests {
         assert!(shown.starts_with(r#"{"do":"remove""#) && shown.ends_with(r#""module":"second"}"#) && !shown.contains("first"), "{shown}");
         let too_long = post(&[], &"a".repeat(MAXIMUM_BODY + 1));
         assert_eq!(desk.hold(&too_long, "/api/modules", "", "https://xtm.wbsps.ca", "Change", now).err().map(|refusal| refusal.0), Some(413));
+    }
+
+    /// A console file is longer than the other bodies: it is held, its file names are listed, and the bytes that wait
+    /// have a limit.
+    #[test]
+    fn a_console_file_is_held_up_to_its_own_limit() {
+        let (mut desk, now) = (Desk::default(), Instant::now());
+        let body = |letter: &str, length: usize| post(&[], &format!(r#"{{"files":{{"faders.json":{{}},"router.json":{{"note":"{}"}}}}}}"#, letter.repeat(length)));
+        let hold = |desk: &mut Desk, request: &Request| desk.hold(request, "/api/settings", "", "https://xtm.wbsps.ca", "Restore", now);
+        let identifier = hold(&mut desk, &body("a", MAXIMUM_SETTINGS_BODY - 100)).unwrap();
+        assert_eq!(desk.waiting(now)["waiting"][0]["files"], json!(["faders.json", "router.json"]));
+        hold(&mut desk, &body("b", MAXIMUM_SETTINGS_BODY - 100)).unwrap();
+        assert_eq!(hold(&mut desk, &body("c", MAXIMUM_SETTINGS_BODY - 100)).err().map(|refusal| refusal.0), Some(429));
+        assert_eq!(hold(&mut desk, &body("d", MAXIMUM_SETTINGS_BODY)).err().map(|refusal| refusal.0), Some(413));
+        let token = desk.waiting(now)["waiting"][0]["token"].as_str().unwrap().to_string();
+        let (held, _, _) = desk.decide(&identifier, &token, true, now).unwrap().unwrap();
+        assert!(held.body.len() > MAXIMUM_BODY, "the request that runs has the whole body");
+        assert!(hold(&mut desk, &body("c", MAXIMUM_SETTINGS_BODY - 100)).is_ok(), "a decided request frees its bytes");
     }
 
     #[test]

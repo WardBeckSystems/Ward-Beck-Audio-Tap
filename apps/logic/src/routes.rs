@@ -24,7 +24,7 @@ pub(crate) fn get(path: &str, query: &str) -> Option<Value> {
 
 /// The routes that change the install or bring in code. A hosted page can write a LOGIC program, so a program that
 /// called them would pass by the confirmation on the Tap (host/src/confirm.rs).
-const NOT_FOR_A_PROGRAM: [&str; 3] = ["/api/profile", "/api/site/update", "/api/companions"];
+const NOT_FOR_A_PROGRAM: [&str; 4] = ["/api/profile", "/api/site/update", "/api/companions", "/api/settings"];
 
 /// Calls POST `path` with `body` in the process. A missing route or a status of 400 or more gives an error.
 ///
@@ -56,7 +56,7 @@ mod tests {
     #[test]
     fn a_program_does_not_change_the_install() {
         // Named here, not read from the list: a route that leaves the list must fail this test.
-        for path in ["/api/profile", "/api/site/update", "/api/companions"] {
+        for path in ["/api/profile", "/api/site/update", "/api/companions", "/api/settings"] {
             assert!(post(path, &Value::Null).is_err_and(|why| why.contains("may not")), "{path}");
             for disguised in [format!("{path}?x"), format!("{path}#x"), format!("{path} "), format!(" {path}"), format!("{path}\r\nx: y")] {
                 assert!(post(&disguised, &Value::Null).is_err_and(|why| why.contains("not a route path")), "{disguised:?}");

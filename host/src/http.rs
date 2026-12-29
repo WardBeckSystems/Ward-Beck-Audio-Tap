@@ -538,6 +538,9 @@ fn confirm_route(connection: &mut Connection, request: Request, path: &str) -> N
                 }
                 // The desk is not locked while the route runs: an import takes a long time.
                 Ok(Some((mut held, held_path, held_query))) => {
+                    // a confirmed restore of the settings starts the Tap again: not before the asking page has the outcome
+                    #[cfg(feature = "wbs-setup")]
+                    let _ = wbs_setup::BEFORE_RESTART.set(confirm::wait_for_readers);
                     wbs_log::info("confirm", &format!("POST {held_path} from {} confirmed on the Tap page", held.header("Origin").unwrap_or("-")));
                     let (status, _, body) = reply_parts(run_post(&mut held, &held_path, &held_query).unwrap_or_else(|route_error| {
                         wbs_log::error("http", &format!("confirmed POST {held_path} failed: {route_error}"));
