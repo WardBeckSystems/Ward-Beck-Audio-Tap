@@ -52,11 +52,11 @@ package() {  # package <linux|macos> <name> [site]
   mkdir -p "$download_folder"
   for file in "$ROOT/$1"/*; do [ -d "$file" ] || cp -L "$file" "$download_folder/"; done
   [ "$1" != linux ] || cp -R "$ROOT/linux/conditioning" "$download_folder/"
-  # the Linux package holds the tables of the submodule SUB MODULE - core/ beside its scripts (release.yml)
-  [ "$1" != linux ] || cp -L "$ROOT/SUB MODULE - core/linux"/*.tsv "$download_folder/"
+  # the Linux package holds the tables of the submodule SUB MODULE - SUB MODULE - core/ beside its scripts (release.yml)
+  [ "$1" != linux ] || cp -L "$ROOT/SUB MODULE - SUB MODULE - core/linux"/*.tsv "$download_folder/"
   for architecture in x86_64 arm64; do echo plugin > "$download_folder/wbs-tap-obs-$architecture.so"; done
   for suffix in "" -x86_64 -arm64; do printf '#!/bin/sh\nexit 0\n' > "$download_folder/ward-beck-audio-tap$suffix"; chmod +x "$download_folder/ward-beck-audio-tap$suffix"; done
-  [ "$1" != macos ] || cp "$ROOT/linux/tap-modules.sh" "$ROOT/SUB MODULE - core/linux/tap-modules.tsv" "$ROOT/SUB MODULE - core/linux/tap-modules-cost.tsv" "$download_folder/"
+  [ "$1" != macos ] || cp "$ROOT/linux/tap-modules.sh" "$ROOT/SUB MODULE - SUB MODULE - core/linux/tap-modules.tsv" "$ROOT/SUB MODULE - SUB MODULE - core/linux/tap-modules-cost.tsv" "$download_folder/"
   [ "${3:-}" = site ] && { mkdir -p "$download_folder/site"; echo xtm > "$download_folder/site/index.html"; }
   return 0
 }
@@ -137,7 +137,7 @@ table_rows() {  # table_rows <profile>: "protocol port" a line, sorted
     if (tier == "listen") opened = (profile == "listen" || profile == "full" || profile == "lab")
     if (tier == "full" || tier == "snmp") opened = (profile == "full" || profile == "lab")
     if (tier == "lab") opened = (profile == "lab")
-    if (opened) print $2, $3 }' "$ROOT/SUB MODULE - core/linux/tap-ports.tsv" | sort
+    if (opened) print $2, $3 }' "$ROOT/SUB MODULE - SUB MODULE - core/linux/tap-ports.tsv" | sort
 }
 firewall_opened() {  # what the installer opened in the uncomplicated firewall, as "protocol port", sorted
   sed -n 's/^sudo -n ufw allow proto \([a-z]*\) to \([^ ]*\) port \([0-9:]*\) .*/\1 \2 \3/p' "$CALLS" \

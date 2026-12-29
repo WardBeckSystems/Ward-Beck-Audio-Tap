@@ -14,6 +14,6 @@ __pycache__
 *.pyc
 *.log
 .env
-SUB MODULE - Generators/web
+SUB MODULE - SUB MODULE - Generators/web
 # the XTM checkout the :site image build makes (.github/actions/build-site); only its built site/ goes in
 xtm-src

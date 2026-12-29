@@ -7,7 +7,7 @@
 # See docker-compose.yml and docs/deploy/linux-docker.md.
 #
 # Builds natively for whatever platform the builder targets (linux/amd64, linux/arm64);
-# CI builds each on a runner of its own kind. Needs the repo plus the core/, SUB MODULE - Generators/ and SUB MODULE - PTP/ submodules:
+# CI builds each on a runner of its own kind. Needs the repo plus the core/, SUB MODULE - SUB MODULE - Generators/ and SUB MODULE - SUB MODULE - PTP/ submodules:
 #   git submodule update --init core Generators PTP Watermark modules && git submodule update --init --recursive modules/COMS.WBSps.ca && docker build -f linux/Dockerfile -t ward-beck-audio-tap .
 
 # ---- build: the Rust daemon ----
@@ -15,22 +15,22 @@ FROM rust:1-slim-bookworm AS build
 # g++ and cmake: the Opus codec builds its C library (opus-codec). ALSA headers: LOGIC's MIDI in / out (midir). libudev: the Stream Deck driver (hidapi).
 RUN apt-get update && apt-get install -y --no-install-recommends g++ make cmake libasound2-dev libudev-dev pkg-config libclang-dev && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
-# The crate depends on SUB MODULE - Generators/rust (path dependency, crate wbs-generators),
-# whose license-file is SUB MODULE - Generators/LICENSE.
+# The crate depends on SUB MODULE - SUB MODULE - Generators/rust (path dependency, crate wbs-generators),
+# whose license-file is SUB MODULE - SUB MODULE - Generators/LICENSE.
 # Build context is the repo root: the workspace (host, core, apps, utils) and its submodule crates.
 COPY Cargo.toml Cargo.lock LICENSE ./
-COPY ["SUB MODULE - Generators/LICENSE", "./SUB MODULE - Generators/LICENSE"]
-COPY ["SUB MODULE - Generators/rust", "./SUB MODULE - Generators/rust"]
+COPY ["SUB MODULE - SUB MODULE - Generators/LICENSE", "./SUB MODULE - SUB MODULE - Generators/LICENSE"]
+COPY ["SUB MODULE - SUB MODULE - Generators/rust", "./SUB MODULE - SUB MODULE - Generators/rust"]
 # The APK PTP sniffer (path dependency apkaudio-ptp).
-COPY ["SUB MODULE - PTP/SRC", "./SUB MODULE - PTP/SRC"]
+COPY ["SUB MODULE - SUB MODULE - PTP/SRC", "./SUB MODULE - SUB MODULE - PTP/SRC"]
 # The Ward-Beck Watermark decoders (crate wbs-watermark, its decoder side only).
-COPY ["SUB MODULE - Watermark/Cargo.toml", "SUB MODULE - Watermark/LICENSE", "./SUB MODULE - Watermark/"]
-COPY ["SUB MODULE - Watermark/src", "./SUB MODULE - Watermark/src"]
-COPY ["SUB MODULE - Watermark/xtask", "./SUB MODULE - Watermark/xtask"]
+COPY ["SUB MODULE - SUB MODULE - Watermark/Cargo.toml", "SUB MODULE - SUB MODULE - Watermark/LICENSE", "./SUB MODULE - SUB MODULE - Watermark/"]
+COPY ["SUB MODULE - SUB MODULE - Watermark/src", "./SUB MODULE - SUB MODULE - Watermark/src"]
+COPY ["SUB MODULE - SUB MODULE - Watermark/xtask", "./SUB MODULE - SUB MODULE - Watermark/xtask"]
 # the MXL reader and writer's SDK bindings (apps/mxl-sdk): the official SDK's Rust crates and C headers
-COPY ["SUB MODULE - MXL-SDK/LICENSE.txt", "./SUB MODULE - MXL-SDK/LICENSE.txt"]
-COPY ["SUB MODULE - MXL-SDK/rust", "./SUB MODULE - MXL-SDK/rust"]
-COPY ["SUB MODULE - MXL-SDK/lib/include", "./SUB MODULE - MXL-SDK/lib/include"]
+COPY ["SUB MODULE - SUB MODULE - MXL-SDK/LICENSE.txt", "./SUB MODULE - SUB MODULE - MXL-SDK/LICENSE.txt"]
+COPY ["SUB MODULE - SUB MODULE - MXL-SDK/rust", "./SUB MODULE - SUB MODULE - MXL-SDK/rust"]
+COPY ["SUB MODULE - SUB MODULE - MXL-SDK/lib/include", "./SUB MODULE - SUB MODULE - MXL-SDK/lib/include"]
 COPY host ./host
 # the plugin contract, the shared utilities and their tables (wbs-common reads the tables at compile time, Tap #83)
 COPY ["SUB MODULE - core", "./SUB MODULE - core"]
