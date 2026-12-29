@@ -259,7 +259,7 @@ fn reply(engine: &Engine) -> Value {
     json!({
         "units": units,
         "presets": engine.settings.presets,
-        "sources": engine.flows.iter().filter(|flow| flow.check_picture().is_ok()).map(Flow::describe).collect::<Vec<_>>(),
+        "sources": engine.flows.iter().filter(|flow| flow.check_picture().is_ok() && !crate::scaler::between_stages(&flow.flow_id)).map(Flow::describe).collect::<Vec<_>>(),
         "directions": DIRECTIONS,
         "tables": TABLES,
         "alignment_milliseconds": alignment(engine.settings.units.iter().any(|unit| !unit.input.is_empty()), &figures),
