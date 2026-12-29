@@ -54,7 +54,7 @@ recorder (the list is `COMMAND_ROUTES` in `host/src/journal.rs`) to `<audio file
 #347). The name is that of the audio file being written when the journal opens. One JSON (JavaScript Object Notation)
 object on each line: `header`, `keyframe` (the answers, at the start, of `GET` on `/api/faders`, `/api/racks`,
 `/api/router`, `/api/matrix`, `/api/inserts`, `/api/coms`, `/api/pods`, `/api/premix`, `/api/radiomix`, `/api/a566`,
-`/api/snapshot`, `/api/params` and `/api/vrouter`; a route that this Tap does not have is left out), `event` (one for
+`/api/snapshot`, `/api/params` and `/api/vrouter`; a route that this Tap does not have is left out; of `/api/params` only the parameters that can be set, with `path`, `module`, `label`, `kind`, `unit` and `value`), `event` (one for
 each `POST`, and one for each `GET /api/racks/<id>?<settings>`, written as the `POST /api/racks` that does the same, so
 a press and its release are two; those that came before the journal opened stand before the `keyframe`) and
 `end`. Each line has `utc`, `time_reference` (samples at 48 kHz since UTC (Coordinated Universal Time) midnight, as in

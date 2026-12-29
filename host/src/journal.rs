@@ -56,6 +56,8 @@ const KEYFRAME_ROUTES: [&str; 13] = [
     "/api/faders", "/api/racks", "/api/router", "/api/matrix", "/api/inserts", "/api/coms",
     "/api/pods", "/api/premix", "/api/radiomix", "/api/a566", "/api/snapshot", "/api/params", "/api/vrouter",
 ];
+/// The fields of a parameter that the keyframe keeps.
+const PARAMETER_FIELDS: [&str; 6] = ["path", "module", "label", "kind", "unit", "value"];
 /// A field whose name holds one of these words is a secret.
 const SECRET_NAMES: [&str; 5] = ["password", "passphrase", "secret", "token", "credential"];
 /// Seconds that TAI is ahead of UTC.
@@ -414,7 +416,20 @@ fn watch() {
 fn keyframe(read: impl Fn(&str) -> Option<Value>) -> Map<String, Value> {
     let mut routes: Map<String, Value> = KEYFRAME_ROUTES.iter().filter_map(|route| read(route).map(|answer| (route.to_string(), answer))).collect();
     routes.values_mut().for_each(redact);
+    if let Some(answer) = routes.get_mut("/api/params") {
+        slim(answer);
+    }
     routes
+}
+
+/// The answer of /api/params is some megabytes, mostly how each parameter is read and set. A reader of a take needs
+/// the values, so the keyframe keeps of each parameter that can be set only what names and shows it.
+fn slim(answer: &mut Value) {
+    let Some(parameters) = answer.get_mut("params").and_then(Value::as_array_mut) else { return };
+    parameters.retain(|parameter| !parameter["set"].is_null());
+    for parameter in parameters.iter_mut().filter_map(Value::as_object_mut) {
+        parameter.retain(|name, _| PARAMETER_FIELDS.contains(&name.as_str()));
+    }
 }
 
 /// Opens the journal at `path` and writes the keyframe. Commands that come while the state is read are written too.
@@ -490,6 +505,14 @@ mod tests {
         let path = std::env::temp_dir().join(format!("wbs-journal-{}-{name}.edl.jsonl", std::process::id()));
         let _ = std::fs::remove_file(&path);
         path
+    }
+
+    #[test]
+    fn the_keyframe_keeps_the_values_of_the_parameters_that_can_be_set() {
+        let listed = json!({"path": "a/1", "module": "a", "label": "One", "kind": "bool", "unit": "", "value": true, "set": {"path": "/api/a"}, "get": {}});
+        let action = json!({"path": "a/2", "kind": "action", "set": null});
+        let routes = keyframe(|route| (route == "/api/params").then(|| json!({"params": [listed, action]})));
+        assert_eq!(routes["/api/params"]["params"], json!([{"path": "a/1", "module": "a", "label": "One", "kind": "bool", "unit": "", "value": true}]));
     }
 
     /// A press and its release are two lines however close they are, and the reading starts after the number asked.
