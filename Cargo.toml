@@ -142,6 +142,8 @@ wbs-x-tally = { path = "apps/x-tally" }
 wbs-x-encode = { path = "apps/x-encode" }
 wbs-x-vmeasure = { path = "apps/x-vmeasure" }
 wbs-x-vlc = { path = "apps/x-vlc" }
+# A/V PLAYER (PLAYOUT): media files, cue, play, next, a memory loop player; MXL picture and sound (XTM.WBSps.ca#284)
+wbs-x-player = { path = "apps/x-player" }
 wbs-x-companions = { path = "apps/x-companions" }
 # the MXL reader and writer: the official SDK (MXL-SDK) beside the WBS one above
 wbs-mxl-sdk = { path = "apps/mxl-sdk" }
