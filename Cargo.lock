@@ -4425,7 +4425,7 @@ dependencies = [
 
 [[package]]
 name = "ward-beck-audio-tap"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "crossterm",
  "flate2",
@@ -4619,7 +4619,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-aes67"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "mdns-sd",
  "serde_json",
@@ -4682,7 +4682,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-aoip"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "apkaudio-maclookup",
  "apkaudio-ptp",
@@ -4736,7 +4736,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-bpm"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "serde_json",
  "wbs-common",
@@ -4811,7 +4811,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-cbc"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "serde_json",
  "ureq",
@@ -4824,7 +4824,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-changeover"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "serde_json",
  "wbs-common",
@@ -4942,7 +4942,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-console1"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "midir",
  "serde_json",
@@ -4962,7 +4962,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-daw"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "serde_json",
  "wbs-plugin",
@@ -4971,7 +4971,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-diagnostics"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "serde_json",
  "wbs-common",
@@ -4983,7 +4983,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-discovery"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "mdns-sd",
  "serde_json",
@@ -5116,7 +5116,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-hardware"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "serde_json",
  "wbs-common",
@@ -5177,7 +5177,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-ipmxl"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "libc",
  "serde_json",
@@ -5218,7 +5218,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-is05-writer"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "serde_json",
  "ureq",
@@ -5269,7 +5269,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-listen"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "serde_json",
  "wbs-common",
@@ -5288,7 +5288,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-logic"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "midir",
  "serde_json",
@@ -5458,7 +5458,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-mxl-app"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "libc",
  "memmap2",
@@ -5489,7 +5489,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-mxl-sdk"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "mxl",
  "serde_json",
@@ -5528,7 +5528,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-nmos"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "serde_json",
  "wbs-common",
@@ -5549,7 +5549,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-ntp"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "serde_json",
  "wbs-common",
@@ -5597,7 +5597,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-patchbay"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "serde_json",
  "wbs-common",
@@ -5612,7 +5612,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-phone"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "serde_json",
  "tokio",
@@ -5629,7 +5629,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-pipeline"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "serde_json",
  "wbs-common",
@@ -5704,7 +5704,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-ptz"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "serde_json",
  "wbs-common",
@@ -5727,7 +5727,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-racks"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "serde_json",
  "wbs-common",
@@ -5742,7 +5742,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-receivers"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "serde_json",
  "socket2 0.5.10",
@@ -5765,7 +5765,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-router"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "serde_json",
  "wbs-common",
@@ -5799,7 +5799,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-sacn"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "socket2 0.5.10",
 ]
@@ -5822,7 +5822,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-setup"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "serde_json",
  "wbs-common",
@@ -5846,7 +5846,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-siteupdate"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "ring",
  "serde_json",
@@ -5861,7 +5861,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-snapshot"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "serde_json",
  "wbs-common",
@@ -5890,7 +5890,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-spectrolith"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "libc",
  "serde_json",
@@ -6002,7 +6002,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-tap-inserts"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "serde_json",
  "wbs-inserts",
@@ -6063,7 +6063,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-transport-stream"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "socket2 0.5.10",
  "wbs-gpu",
@@ -6071,7 +6071,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-transport-stream-receiver"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "serde_json",
  "socket2 0.5.10",
@@ -6088,7 +6088,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-transport-stream-sender"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "serde_json",
  "wbs-common",
@@ -6102,7 +6102,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-tsl"
-version = "26.12.22"
+version = "26.12.30"
 
 [[package]]
 name = "wbs-values"
@@ -6142,7 +6142,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-watermark-app"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "serde_json",
  "ureq",
@@ -6172,7 +6172,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-x-blackmagic"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "mdns-sd",
  "serde_json",
@@ -6185,7 +6185,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-x-ccu"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "schemars",
  "serde",
@@ -6199,7 +6199,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-x-companions"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "serde_json",
  "wbs-plugin",
@@ -6208,7 +6208,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-x-conditioning"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "libc",
  "mxl",
@@ -6226,7 +6226,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-x-control-protocols"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "serde_json",
  "wbs-aes70",
@@ -6260,7 +6260,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-x-encode"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "base64 0.22.1",
  "schemars",
@@ -6278,7 +6278,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-x-gateways"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "serde",
  "serde_json",
@@ -6291,7 +6291,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-x-gfx"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "serde_json",
  "tiny_http",
@@ -6303,7 +6303,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-x-lighting"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "serde_json",
  "wbs-common",
@@ -6316,7 +6316,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-x-meter-sacn"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "serde_json",
  "wbs-common",
@@ -6330,7 +6330,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-x-mv"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "serde_json",
  "tiny_http",
@@ -6344,7 +6344,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-x-player"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "mxl",
  "serde",
@@ -6361,7 +6361,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-x-replay"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "schemars",
  "serde",
@@ -6375,7 +6375,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-x-tally"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "serde_json",
  "wbs-log",
@@ -6388,7 +6388,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-x-tsig"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "serde",
  "serde_json",
@@ -6401,7 +6401,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-x-vlc"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "serde_json",
  "ureq",
@@ -6411,7 +6411,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-x-vmeasure"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "serde_json",
  "tiny_http",
@@ -6423,7 +6423,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-x-vmix"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "serde_json",
  "tiny_http",
@@ -6438,7 +6438,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-x-vrouter"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "serde",
  "serde_json",
