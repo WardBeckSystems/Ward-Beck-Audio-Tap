@@ -88,7 +88,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # SUB MODULE - SUB MODULE - Generators/ and SUB MODULE - SUB MODULE - PTP/ are path dependencies, modules/ the XTM modules' plugins (workspace members); mxl-hands-on is large and not needed.
+      # SUB MODULE - Generators/ and SUB MODULE - PTP/ are path dependencies, modules/ the XTM modules' plugins (workspace members); mxl-hands-on is large and not needed.
       - name: Submodules
         run: git submodule update --init "SUB MODULE - core" "SUB MODULE - Generators" "SUB MODULE - PTP" "SUB MODULE - Watermark" modules "SUB MODULE - MXL-SDK" "SUB MODULE - OBS" && git submodule update --init --recursive "modules/SUB MODULE - COMS.WBSps.ca"
 
@@ -239,12 +239,12 @@ jobs:
           mkdir -p dist
           cp target/release/ward-beck-audio-tap "dist/ward-beck-audio-tap-${MATRIX_NAME#linux-}"
           # the OBS Studio plugin (submodule OBS/), in the same download: install.sh puts it into OBS
-          cargo test --release --manifest-path SUB\ MODULE\ -\ SUB\ MODULE\ -\ OBS/Cargo.toml -p wbs-obs-core
-          cargo build --release --manifest-path SUB\ MODULE\ -\ SUB\ MODULE\ -\ OBS/Cargo.toml -p wbs-obs
-          cp SUB\ MODULE\ -\ SUB\ MODULE\ -\ OBS/target/release/libwbs_tap.so "dist/wbs-tap-obs-${MATRIX_NAME#linux-}.so"
+          cargo test --release --manifest-path SUB\ MODULE\ -\ OBS/Cargo.toml -p wbs-obs-core
+          cargo build --release --manifest-path SUB\ MODULE\ -\ OBS/Cargo.toml -p wbs-obs
+          cp SUB\ MODULE\ -\ OBS/target/release/libwbs_tap.so "dist/wbs-tap-obs-${MATRIX_NAME#linux-}.so"
           # the AES70 controller (portable .NET, the same for both CPUs): install.sh puts it beside the Tap
           git submodule update --init --recursive "modules/SUB MODULE - AES70.WBSps.ca"
-          dotnet publish modules/SUB\ MODULE\ -\ SUB\ MODULE\ -\ AES70.WBSps.ca/controller -c Release -p:UseAppHost=false -o dist/aes70
+          dotnet publish modules/SUB\ MODULE\ -\ AES70.WBSps.ca/controller -c Release -p:UseAppHost=false -o dist/aes70
         env:
           MATRIX_NAME: ${{ matrix.name }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -265,7 +265,7 @@ jobs:
           cp target/release/${{ matrix.exe }} LICENSE "dist/$N/"
           cp $OS/* "dist/$N/"
           # macOS's installer reads the install choice with the Linux script and table (Tap #84)
-          [ $OS != macos ] || cp linux/tap-modules.sh SUB\ MODULE\ -\ SUB\ MODULE\ -\ core/linux/tap-modules.tsv SUB\ MODULE\ -\ SUB\ MODULE\ -\ core/linux/tap-modules-cost.tsv "dist/$N/"
+          [ $OS != macos ] || cp linux/tap-modules.sh SUB\ MODULE\ -\ core/linux/tap-modules.tsv SUB\ MODULE\ -\ core/linux/tap-modules-cost.tsv "dist/$N/"
           [ $OS != macos ] || cp apps/x-companions/capture-companions.sh apps/x-companions/node/manager.mjs apps/x-companions/node/wrapper.mjs "dist/$N/"
           perl .github/scripts/package-manual.pl docs/manual Cargo.toml "dist/$N/manual"
           cd dist
@@ -368,7 +368,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      # the tables of the installer scripts are in the submodule SUB MODULE - SUB MODULE - core/
+      # the tables of the installer scripts are in the submodule SUB MODULE - core/
       - name: Module-Core
         run: git submodule update --init --depth 1 "SUB MODULE - core"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -384,7 +384,7 @@ jobs:
           mkdir -p "dist/$N"
           install -m 755 bins/ward-beck-audio-tap-* bins/wbs-tap-obs-*.so "dist/$N/"
           if [ -d bins/aes70 ]; then cp -r bins/aes70 "dist/$N/"; fi
-          cp linux/install.sh linux/install-list.sh linux/tap-profile.sh SUB\ MODULE\ -\ SUB\ MODULE\ -\ core/linux/tap-ports.tsv linux/tap-modules.sh SUB\ MODULE\ -\ SUB\ MODULE\ -\ core/linux/tap-modules.tsv SUB\ MODULE\ -\ SUB\ MODULE\ -\ core/linux/tap-modules-cost.tsv linux/uninstall.sh linux/kit-test.sh linux/ward-beck-audio-tap.service linux/xtm-audio-bridge.service linux/README.md LICENSE apps/x-companions/capture-companions.sh apps/x-companions/node/manager.mjs apps/x-companions/node/wrapper.mjs "dist/$N/"
+          cp linux/install.sh linux/install-list.sh linux/tap-profile.sh SUB\ MODULE\ -\ core/linux/tap-ports.tsv linux/tap-modules.sh SUB\ MODULE\ -\ core/linux/tap-modules.tsv SUB\ MODULE\ -\ core/linux/tap-modules-cost.tsv linux/uninstall.sh linux/kit-test.sh linux/ward-beck-audio-tap.service linux/xtm-audio-bridge.service linux/README.md LICENSE apps/x-companions/capture-companions.sh apps/x-companions/node/manager.mjs apps/x-companions/node/wrapper.mjs "dist/$N/"
           # CONDITIONING (XTM.WBSps.ca#200): install.sh copies its compose file and APPLY program to the data folder
           cp -r linux/conditioning "dist/$N/"
           perl .github/scripts/package-manual.pl docs/manual Cargo.toml "dist/$N/manual"

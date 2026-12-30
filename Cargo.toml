@@ -3,11 +3,11 @@
 # and three build types.
 #
 #   host/        the binary (ward-beck-audio-tap): HTTP server on :8467, plugin registry, main
-#   SUB MODULE - SUB MODULE - core/plugin/ the contract every application plugs into: routes, start-up, and the
+#   SUB MODULE - core/plugin/ the contract every application plugs into: routes, start-up, and the
 #                services one application offers the others (no application uses another directly)
 #   apps/<name>/ one crate per application (mxl, patchbay, receivers, aoip, aes67, ntp, ...)
 #   utils/<name>/ one crate per utility of the Tap alone
-#   SUB MODULE - SUB MODULE - core/        submodule Ward-Beck-Module-Core: the contract and the utilities that the module repositories share
+#   SUB MODULE - core/        submodule Ward-Beck-Module-Core: the contract and the utilities that the module repositories share
 #   linux/ dos/ macos/   the three build types (installers, services, Docker)
 #
 # `cargo build --release` here builds the host into target/release/ward-beck-audio-tap.
@@ -92,36 +92,36 @@ signal-hook = "0.3"
 ureq = { version = "2", default-features = false }
 # WebSockets (NMOS IS-12 control and its controller; IS-07): ws:// only, no TLS.
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
-wbs-generators = { path = "SUB MODULE - SUB MODULE - Generators/rust" }
+wbs-generators = { path = "SUB MODULE - Generators/rust" }
 # The Ward-Beck Watermark decoders (Nielsen ID3 + the licensed PCM decoder slot), submodule Watermark/, without its VST.
 wbs-watermark = { path = "SUB MODULE - Watermark", default-features = false }
-# The APK PTP sniffer (PTPv1 + PTPv2 + gPTP, UDP 319/320 + raw Ethernet), submodule SUB MODULE - SUB MODULE - PTP/.
-apkaudio-ptp = { path = "SUB MODULE - SUB MODULE - PTP/SRC", default-features = false }
+# The APK PTP sniffer (PTPv1 + PTPv2 + gPTP, UDP 319/320 + raw Ethernet), submodule SUB MODULE - PTP/.
+apkaudio-ptp = { path = "SUB MODULE - PTP/SRC", default-features = false }
 apkaudio-maclookup = { git = "https://github.com/LikeDotAudio/APK.plugin.protocol.MAC_LOOKUP", tag = "maclookup-v2.5.0" }
 # utilities
-wbs-log = { path = "SUB MODULE - SUB MODULE - core/utils/log" }
-wbs-samples = { path = "SUB MODULE - SUB MODULE - core/utils/samples" }
-wbs-sys = { path = "SUB MODULE - SUB MODULE - core/utils/sys" }
-wbs-common = { path = "SUB MODULE - SUB MODULE - core/utils/common" }
-wbs-values = { path = "SUB MODULE - SUB MODULE - core/utils/values" }
-wbs-net = { path = "SUB MODULE - SUB MODULE - core/utils/net" }
-wbs-rackio = { path = "SUB MODULE - SUB MODULE - core/utils/rackio" }
-wbs-sdp = { path = "SUB MODULE - SUB MODULE - core/utils/sdp" }
+wbs-log = { path = "SUB MODULE - core/utils/log" }
+wbs-samples = { path = "SUB MODULE - core/utils/samples" }
+wbs-sys = { path = "SUB MODULE - core/utils/sys" }
+wbs-common = { path = "SUB MODULE - core/utils/common" }
+wbs-values = { path = "SUB MODULE - core/utils/values" }
+wbs-net = { path = "SUB MODULE - core/utils/net" }
+wbs-rackio = { path = "SUB MODULE - core/utils/rackio" }
+wbs-sdp = { path = "SUB MODULE - core/utils/sdp" }
 # sACN (ANSI E1.31 streaming DMX): the packet, the CID and the sender (the meters' lamps and the LIGHTING bucket)
 wbs-sacn = { path = "utils/sacn" }
 # the NMOS IS-12 device model and ids (IS-12 serves it; SNMP and Ember+ mirror it) and the store of IS-07 tallies (IS-07
 # serves it; SNMP mirrors it): libraries, so that no plugin depends on another (Tap #19)
-wbs-nmos-model = { path = "SUB MODULE - SUB MODULE - core/utils/nmos-model" }
+wbs-nmos-model = { path = "SUB MODULE - core/utils/nmos-model" }
 # the one IS-05 writer (MXL transport) of the VIDEO ROUTER and the MULTIVIEWER (XTM.WBSps.ca#197)
 wbs-is05-writer = { path = "utils/is05-writer" }
-wbs-tally = { path = "SUB MODULE - SUB MODULE - core/utils/tally" }
-wbs-plugin-build = { path = "SUB MODULE - SUB MODULE - core/utils/plugin-build" }
+wbs-tally = { path = "SUB MODULE - core/utils/tally" }
+wbs-plugin-build = { path = "SUB MODULE - core/utils/plugin-build" }
 # the golden-file tests of the engines (dev-dependency only)
-wbs-golden = { path = "SUB MODULE - SUB MODULE - core/utils/golden" }
+wbs-golden = { path = "SUB MODULE - core/utils/golden" }
 # the contract
-wbs-plugin = { path = "SUB MODULE - SUB MODULE - core/plugin" }
+wbs-plugin = { path = "SUB MODULE - core/plugin" }
 # applications
-wbs-mxl = { path = "SUB MODULE - SUB MODULE - core/utils/mxl" }
+wbs-mxl = { path = "SUB MODULE - core/utils/mxl" }
 wbs-mxl-app = { path = "apps/mxl" }
 # METERS AS sACN: every lamp of every bar meter a DMX fixture in its colour (docs/SACN.md)
 wbs-x-meter-sacn = { path = "apps/x-meter-sacn" }
@@ -249,26 +249,26 @@ wbs-insert-dsp = { package = "wbs-inserts", git = "https://github.com/WardBeckSy
 # address, so that each one builds from a clone of its own. Here every such address is the folder of this checkout, so
 # that the Tap holds one copy of each (Tap #101).
 [patch."https://github.com/WardBeckSystems/Ward-Beck-Module-Core"]
-wbs-plugin = { path = "SUB MODULE - SUB MODULE - core/plugin" }
-wbs-log = { path = "SUB MODULE - SUB MODULE - core/utils/log" }
-wbs-plugin-build = { path = "SUB MODULE - SUB MODULE - core/utils/plugin-build" }
-wbs-common = { path = "SUB MODULE - SUB MODULE - core/utils/common" }
-wbs-mxl = { path = "SUB MODULE - SUB MODULE - core/utils/mxl" }
-wbs-rackio = { path = "SUB MODULE - SUB MODULE - core/utils/rackio" }
-wbs-sdp = { path = "SUB MODULE - SUB MODULE - core/utils/sdp" }
-wbs-net = { path = "SUB MODULE - SUB MODULE - core/utils/net" }
-wbs-values = { path = "SUB MODULE - SUB MODULE - core/utils/values" }
-wbs-tally = { path = "SUB MODULE - SUB MODULE - core/utils/tally" }
-wbs-sys = { path = "SUB MODULE - SUB MODULE - core/utils/sys" }
-wbs-nmos-model = { path = "SUB MODULE - SUB MODULE - core/utils/nmos-model" }
-wbs-golden = { path = "SUB MODULE - SUB MODULE - core/utils/golden" }
-wbs-samples = { path = "SUB MODULE - SUB MODULE - core/utils/samples" }
+wbs-plugin = { path = "SUB MODULE - core/plugin" }
+wbs-log = { path = "SUB MODULE - core/utils/log" }
+wbs-plugin-build = { path = "SUB MODULE - core/utils/plugin-build" }
+wbs-common = { path = "SUB MODULE - core/utils/common" }
+wbs-mxl = { path = "SUB MODULE - core/utils/mxl" }
+wbs-rackio = { path = "SUB MODULE - core/utils/rackio" }
+wbs-sdp = { path = "SUB MODULE - core/utils/sdp" }
+wbs-net = { path = "SUB MODULE - core/utils/net" }
+wbs-values = { path = "SUB MODULE - core/utils/values" }
+wbs-tally = { path = "SUB MODULE - core/utils/tally" }
+wbs-sys = { path = "SUB MODULE - core/utils/sys" }
+wbs-nmos-model = { path = "SUB MODULE - core/utils/nmos-model" }
+wbs-golden = { path = "SUB MODULE - core/utils/golden" }
+wbs-samples = { path = "SUB MODULE - core/utils/samples" }
 
 [patch."https://github.com/WardBeckSystems/M452S-Generators.WBSps.ca"]
-wbs-generators = { path = "SUB MODULE - SUB MODULE - Generators/rust" }
+wbs-generators = { path = "SUB MODULE - Generators/rust" }
 
 [patch."https://github.com/LikeDotAudio/APK.plugin.clock.PTP"]
-apkaudio-ptp = { path = "SUB MODULE - SUB MODULE - PTP/SRC" }
+apkaudio-ptp = { path = "SUB MODULE - PTP/SRC" }
 
 # the module crates that another module takes by git address
 [patch."https://github.com/WardBeckSystems/M5040-ANC.WBSps.ca"]

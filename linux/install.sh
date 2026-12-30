@@ -288,7 +288,7 @@ if [ "$BUILD" = no ]; then
 else
   # the build packages (libudev-dev for the Stream Deck driver), installed when missing
   wbs_build_dependencies || exit 1
-  if ! { [ -f "$ROOT/SUB MODULE - SUB MODULE - core/Cargo.toml" ] && [ -f "$ROOT/SUB MODULE - SUB MODULE - Generators/rust/Cargo.toml" ] && [ -f "$ROOT/SUB MODULE - SUB MODULE - PTP/SRC/Cargo.toml" ] && [ -f "$ROOT/SUB MODULE - SUB MODULE - Watermark/Cargo.toml" ] && [ -f "$ROOT/modules/SUB MODULE - COMS.WBSps.ca/SUB MODULE - Microcom-Simulator/rust/Cargo.toml" ]; }; then
+  if ! { [ -f "$ROOT/SUB MODULE - core/Cargo.toml" ] && [ -f "$ROOT/SUB MODULE - Generators/rust/Cargo.toml" ] && [ -f "$ROOT/SUB MODULE - PTP/SRC/Cargo.toml" ] && [ -f "$ROOT/SUB MODULE - Watermark/Cargo.toml" ] && [ -f "$ROOT/modules/SUB MODULE - COMS.WBSps.ca/SUB MODULE - Microcom-Simulator/rust/Cargo.toml" ]; }; then
     git -C "$ROOT" submodule update --init "SUB MODULE - core" "SUB MODULE - Generators" "SUB MODULE - PTP" "SUB MODULE - Watermark" modules
     git -C "$ROOT" submodule update --init --recursive "modules/SUB MODULE - COMS.WBSps.ca"
   fi
@@ -638,9 +638,9 @@ fi
 #     A failure here never stops the Tap's install.
 if list_on obs; then
   if [ "$BUILD" = yes ]; then
-    OBS_SHARED_OBJECT="$ROOT/SUB MODULE - SUB MODULE - OBS/target/release/libwbs_tap.so"
-    { [ -f "$ROOT/SUB MODULE - SUB MODULE - OBS/Cargo.toml" ] || git -C "$ROOT" submodule update --init "SUB MODULE - OBS"; } \
-      && cargo build --release --manifest-path "$ROOT/SUB MODULE - SUB MODULE - OBS/Cargo.toml" --target-dir "$ROOT/SUB MODULE - SUB MODULE - OBS/target" -p wbs-obs || OBS_SHARED_OBJECT=""
+    OBS_SHARED_OBJECT="$ROOT/SUB MODULE - OBS/target/release/libwbs_tap.so"
+    { [ -f "$ROOT/SUB MODULE - OBS/Cargo.toml" ] || git -C "$ROOT" submodule update --init "SUB MODULE - OBS"; } \
+      && cargo build --release --manifest-path "$ROOT/SUB MODULE - OBS/Cargo.toml" --target-dir "$ROOT/SUB MODULE - OBS/target" -p wbs-obs || OBS_SHARED_OBJECT=""
   fi
   if [ -n "$OBS_SHARED_OBJECT" ] && mkdir -p "$OBS_PLUGIN/bin/64bit" && cp "$OBS_SHARED_OBJECT" "$OBS_PLUGIN/bin/64bit/wbs-tap.so.new" \
     && mv -f "$OBS_PLUGIN/bin/64bit/wbs-tap.so.new" "$OBS_PLUGIN/bin/64bit/wbs-tap.so"; then

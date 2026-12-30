@@ -10,7 +10,7 @@ BIN="$HERE/target/release/ward-beck-audio-tap"
 . "$HERE/linux/build-deps.sh"
 wbs_build_dependencies || true
 if [ ! -x "$BIN" ] || [ -n "$(find "$HERE/host" "$HERE/core" "$HERE/apps" "$HERE/utils" "$HERE/Cargo.toml" -newer "$BIN" -print -quit)" ]; then
-    if ! { [ -f "$HERE/SUB MODULE - SUB MODULE - core/Cargo.toml" ] && [ -f "$HERE/SUB MODULE - SUB MODULE - Generators/rust/Cargo.toml" ] && [ -f "$HERE/SUB MODULE - SUB MODULE - PTP/SRC/Cargo.toml" ] && [ -f "$HERE/SUB MODULE - SUB MODULE - Watermark/Cargo.toml" ] && [ -f "$HERE/modules/SUB MODULE - COMS.WBSps.ca/SUB MODULE - Microcom-Simulator/rust/Cargo.toml" ]; }; then
+    if ! { [ -f "$HERE/SUB MODULE - core/Cargo.toml" ] && [ -f "$HERE/SUB MODULE - Generators/rust/Cargo.toml" ] && [ -f "$HERE/SUB MODULE - PTP/SRC/Cargo.toml" ] && [ -f "$HERE/SUB MODULE - Watermark/Cargo.toml" ] && [ -f "$HERE/modules/SUB MODULE - COMS.WBSps.ca/SUB MODULE - Microcom-Simulator/rust/Cargo.toml" ]; }; then
       git -C "$HERE" submodule update --init "SUB MODULE - core" "SUB MODULE - Generators" "SUB MODULE - PTP" "SUB MODULE - Watermark" modules
       git -C "$HERE" submodule update --init --recursive "modules/SUB MODULE - COMS.WBSps.ca"
     fi

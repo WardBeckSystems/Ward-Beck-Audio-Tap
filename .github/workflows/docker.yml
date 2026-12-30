@@ -97,7 +97,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # SUB MODULE - SUB MODULE - Generators/ (crate wbs-generators), SUB MODULE - SUB MODULE - PTP/ (apkaudio-ptp), modules/ (the XTM modules' plugins); mxl-hands-on is large and unused here.
+      # SUB MODULE - Generators/ (crate wbs-generators), SUB MODULE - PTP/ (apkaudio-ptp), modules/ (the XTM modules' plugins); mxl-hands-on is large and unused here.
       - name: Fetch the Generators and PTP submodules
         run: git submodule update --init "SUB MODULE - core" "SUB MODULE - Generators" "SUB MODULE - PTP" "SUB MODULE - Watermark" modules "SUB MODULE - MXL-SDK" && git submodule update --init --recursive "modules/SUB MODULE - COMS.WBSps.ca"
 

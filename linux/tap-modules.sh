@@ -6,10 +6,10 @@
 # every module. A module that is not chosen is not started. Used by macos/install.sh too: bash 3.2 and the BSD
 # (Berkeley Software Distribution) tools of macOS.
 
-# An installed kit has the table beside this file; a source checkout has it in the submodule SUB MODULE - SUB MODULE - core/.
+# An installed kit has the table beside this file; a source checkout has it in the submodule SUB MODULE - core/.
 if [ -z "${TAP_MODULES:-}" ]; then
   TAP_MODULES=$(dirname "${BASH_SOURCE[0]}")/tap-modules.tsv
-  [ -r "$TAP_MODULES" ] || TAP_MODULES=$(dirname "${BASH_SOURCE[0]}")/../SUB\ MODULE\ -\ SUB\ MODULE\ -\ core/linux/tap-modules.tsv
+  [ -r "$TAP_MODULES" ] || TAP_MODULES=$(dirname "${BASH_SOURCE[0]}")/../SUB\ MODULE\ -\ core/linux/tap-modules.tsv
 fi
 
 # Why: the buckets a person chooses from: every bucket but CORE (always runs), in the order of the table.
