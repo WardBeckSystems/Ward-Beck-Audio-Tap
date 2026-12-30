@@ -213,7 +213,7 @@ mod tests {
 
     // ---- the mirror test: reads the face's TypeScript ----
 
-    /// The folder of the face's POD-22 tables, beside this Tap checkout: the XTM of the WBSps.ca workspace, else the XTM
+    /// The folder of the face's POD-22 tables, beside this Tap checkout: the XTM (Ward-Beck XTM console) of the WBSps.ca workspace, else the one
     /// that CI (continuous integration) checks out as XTM.WBSps.ca.
     fn face_folder() -> Option<std::path::PathBuf> {
         let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
