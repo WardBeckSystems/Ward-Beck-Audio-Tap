@@ -10,12 +10,10 @@
 # under each tag. (arm64 under QEMU did not end in 90 minutes, Tap #50.)
 name: docker
 
+# Runs at a release (a version tag) or by hand, never on an ordinary push (user, 2026-12-30: avoid GitHub CI).
 on:
   push:
-    branches: [main]
-    tags: ["v*"]
-  pull_request:
-    branches: [main]
+    tags: ['v*', 'plugin-v*']
   workflow_dispatch:
 
 # Read-only for every job; only jobs build and publish (never run for a pull request) may write packages.

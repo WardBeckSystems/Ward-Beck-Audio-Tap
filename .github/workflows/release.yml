@@ -28,12 +28,10 @@
 #            apps/siteupdate/site-signing-key.pub names a key (docs/SITE-SIGNING.md).
 name: release
 
+# Runs at a release (a version tag) or by hand, never on an ordinary push (user, 2026-12-30: avoid GitHub CI).
 on:
   push:
-    branches: [main]
-    tags: ["v*"]
-  pull_request:
-    branches: [main]
+    tags: ['v*', 'plugin-v*']
   workflow_dispatch:
     inputs:
       e2e_runs:
@@ -41,9 +39,6 @@ on:
         type: choice
         options: ["1", "2", "3"]
         default: "1"
-  # nightly: the 10-minute end-to-end audio run (publishes nothing: only a push publishes)
-  schedule:
-    - cron: "17 7 * * *"
 
 # Read-only for every job; only job publish may write (the releases and the nightly tag).
 permissions:
