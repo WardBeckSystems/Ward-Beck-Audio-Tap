@@ -5,10 +5,8 @@
 # Three style lints are allowed in .cargo/config.toml (indexed loops over planar audio, long callback types, DSP
 # functions with many knobs), so the same command passes locally.
 name: CI
+# By hand only: the checks run on the computer that releases (user, 2026-12-30: avoid GitHub CI).
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
 # A newer push or pull request commit cancels the older run's jobs, one concurrency group for each job. Job hostile-page
 # has none: every run finishes it, so each pushed change to main shows that test's own result (Tap #126).
