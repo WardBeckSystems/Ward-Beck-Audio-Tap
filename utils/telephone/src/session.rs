@@ -1,5 +1,5 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The SDP (Session Description Protocol) of a telephone call: one audio stream of G.722 or G.711.
+//! The SDP (Session Description Protocol) of a telephone call: one audio stream of Opus, G.722 or G.711.
 
 use crate::codec::Codec;
 use std::net::{IpAddr, SocketAddr};
@@ -22,8 +22,12 @@ pub fn describe(local: SocketAddr, codecs: &[Codec]) -> String {
         types = types.join(" ")
     );
     for codec in codecs {
-        // 8000 for G.722 too: that is its clock in the packets (RFC 3551)
-        text.push_str(&format!("a=rtpmap:{} {}/8000\r\n", codec.payload_type(), codec.name()));
+        match codec {
+            // RFC 7587: always named at 48000 with two channels, though one voice goes in it
+            Codec::Opus(payload_type) => text.push_str(&format!("a=rtpmap:{payload_type} opus/48000/2\r\na=fmtp:{payload_type} useinbandfec=1;maxaveragebitrate={}\r\n", crate::codec::OPUS_BIT_RATE)),
+            // 8000 for G.722 too: that is its clock in the packets (RFC 3551)
+            _ => text.push_str(&format!("a=rtpmap:{} {}/8000\r\n", codec.payload_type(), codec.name())),
+        }
     }
     text.push_str("a=ptime:20\r\na=sendrecv\r\n");
     text
@@ -35,16 +39,20 @@ pub fn read(text: &[u8]) -> Option<Remote> {
     read_stream(text, |listed| listed.first().copied())
 }
 
-/// Reads the far side's offer: as `read`, but G.722 is taken wherever it stands in the list, so that a caller who can
-/// do the wideband gets it. Without it the caller's own order decides between the two laws of G.711.
+/// Reads the far side's offer: as `read`, but Opus and then G.722 are taken wherever they stand in the list, so that a
+/// caller who can do more than the telephone band gets it. Without them the caller's own order decides between the two laws of G.711.
 pub fn read_offer(text: &[u8]) -> Option<Remote> {
-    read_stream(text, |listed| listed.iter().copied().find(|codec| *codec == Codec::G722).or_else(|| listed.first().copied()))
+    read_stream(text, |listed| {
+        let opus = listed.iter().copied().find(|codec| matches!(codec, Codec::Opus(_)));
+        opus.or_else(|| listed.iter().copied().find(|codec| *codec == Codec::G722)).or_else(|| listed.first().copied())
+    })
 }
 
 fn read_stream(text: &[u8], choose: impl Fn(&[Codec]) -> Option<Codec>) -> Option<Remote> {
     let text = std::str::from_utf8(text).ok()?;
     let (mut session_address, mut stream_address) = (None, None);
-    let mut stream: Option<(u16, Codec)> = None;
+    let mut stream: Option<(u16, Vec<&str>)> = None;
+    let mut opus_type: Option<u8> = None;
     let mut in_stream = false;
     for line in text.lines() {
         if let Some(media) = line.strip_prefix("m=") {
@@ -58,8 +66,13 @@ fn read_stream(text: &[u8], choose: impl Fn(&[Codec]) -> Option<Codec>) -> Optio
                 if words.next() != Some("RTP/AVP") {
                     return None;
                 }
-                let listed: Vec<Codec> = words.filter_map(Codec::of_payload_type).collect();
-                stream = Some((port, choose(&listed)?));
+                stream = Some((port, words.collect()));
+            }
+        } else if let Some(map) = line.strip_prefix("a=rtpmap:").filter(|_| in_stream) {
+            let mut words = map.split_whitespace();
+            let payload_type = words.next().and_then(|word| word.parse::<u8>().ok());
+            if words.next().is_some_and(|name| name.to_ascii_lowercase().starts_with("opus/48000")) {
+                opus_type = payload_type.filter(|number| (96..=127).contains(number));
             }
         } else if let Some(connection) = line.strip_prefix("c=") {
             let address = connection.split_whitespace().nth(2).and_then(|word| word.parse::<IpAddr>().ok());
@@ -70,7 +83,15 @@ fn read_stream(text: &[u8], choose: impl Fn(&[Codec]) -> Option<Codec>) -> Optio
             }
         }
     }
-    let (port, codec) = stream?;
+    let (port, words) = stream?;
+    let listed: Vec<Codec> = words
+        .into_iter()
+        .filter_map(|word| match opus_type.filter(|number| word == number.to_string()) {
+            Some(number) => Some(Codec::Opus(number)),
+            None => Codec::of_payload_type(word),
+        })
+        .collect();
+    let codec = choose(&listed)?;
     let address = stream_address.or(session_address).filter(|address| !address.is_unspecified() && !address.is_multicast())?;
     Some(Remote { address: SocketAddr::new(address, port), codec })
 }
@@ -94,11 +115,20 @@ mod tests {
     }
 
     #[test]
+    fn opus_is_known_by_its_name_with_the_far_sides_number() {
+        let text = "c=IN IP4 192.0.2.1\nm=audio 5000 RTP/AVP 9 96 0\na=rtpmap:96 OPUS/48000/2\n";
+        assert_eq!(read_offer(text.as_bytes()).map(|remote| remote.codec), Some(Codec::Opus(96)));
+        assert_eq!(read(text.as_bytes()).map(|remote| remote.codec), Some(Codec::G722));
+        // a number with no name is not Opus
+        assert_eq!(read(b"c=IN IP4 192.0.2.1\nm=audio 5000 RTP/AVP 96 0\n").map(|remote| remote.codec), Some(Codec::G711(Law::MuLaw)));
+    }
+
+    #[test]
     fn our_own_description_reads_back() {
         let local: SocketAddr = "192.0.2.7:40000".parse().unwrap();
         let offer = describe(local, &crate::codec::OFFERED);
-        assert!(offer.contains("m=audio 40000 RTP/AVP 9 8 0\r\n") && offer.contains("a=rtpmap:9 G722/8000\r\n"));
-        assert_eq!(read(offer.as_bytes()), Some(Remote { address: local, codec: Codec::G722 }));
+        assert!(offer.contains("m=audio 40000 RTP/AVP 111 9 8 0\r\n") && offer.contains("a=rtpmap:9 G722/8000\r\n") && offer.contains("a=rtpmap:111 opus/48000/2\r\n"));
+        assert_eq!(read(offer.as_bytes()), Some(Remote { address: local, codec: Codec::Opus(111) }));
     }
 
     #[test]

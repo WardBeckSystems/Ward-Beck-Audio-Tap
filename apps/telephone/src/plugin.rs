@@ -69,6 +69,9 @@ pub fn params() -> Vec<Param> {
         parameters.push(Param::action(MODULE, path("drop"), title("DROP")).write(API, body("drop", "true")).on_air());
         parameters.push(Param::boolean(MODULE, path("on_air"), title("ON AIR")).read(API, format!("/lines/{index}/on_air")).write(API, body("on_air", "$v")).on_air());
         parameters.push(Param::boolean(MODULE, path("hold"), title("HOLD")).read(API, format!("/lines/{index}/held")).write(API, body("hold", "$v")).on_air());
+        for key in crate::presets::KEYS {
+            parameters.push(Param::action(MODULE, path(&format!("preset_{}", key.to_ascii_lowercase())), title(&format!("PRESET {key}"))).write(API, body("recall_preset", &format!("\"{key}\""))));
+        }
         parameters.push(Param::text(MODULE, path("call"), title("CALL")).read(API, format!("/lines/{index}/call")));
         parameters.push(Param::text(MODULE, path("caller"), title("CALLER")).read(API, format!("/lines/{index}/caller")));
         parameters.push(Param::text(MODULE, path("registration"), title("REGISTRATION")).read(API, format!("/lines/{index}/registration")));

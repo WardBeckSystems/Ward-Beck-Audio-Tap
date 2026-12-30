@@ -1,10 +1,10 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! One SIP (Session Initiation Protocol) telephone line (XTM.WBSps.ca#266): it registers to an exchange, makes and
-//! takes one call at a time, and carries one mono channel each way: G.722 (wideband), else G.711.
+//! takes one call at a time (callers wait behind it), and carries one mono channel each way: G.722 (wideband), else G.711.
 //!
 //! Limits, so that a line cannot be abused (XTM.WBSps.ca#266):
 //! - SIP packets are taken from the exchange's address only.
-//! - One call at a time: a second caller gets BUSY.
+//! - One call at a time, three callers waiting behind it: the next gets BUSY.
 //! - A dialled number is digits, * # and a leading + only, at most 32 characters.
 //! - A call ends by itself after the longest call time of the account.
 //! - No call is answered unless the account says so, or the operator answers it.
@@ -23,4 +23,4 @@ pub mod session;
 
 pub use audio::Audio;
 pub use codec::Codec;
-pub use line::{Account, Command, Event, Line};
+pub use line::{Account, Command, Event, Line, QUEUE};

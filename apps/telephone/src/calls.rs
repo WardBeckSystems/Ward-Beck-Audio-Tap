@@ -73,9 +73,11 @@ pub fn note(state: &mut crate::State, index: usize, event: Event) {
             line.call = Call::Ringing;
             line.caller = caller_name(&caller);
         }
+        Event::Waiting { callers } => line.waiting = callers.iter().map(|from| caller_name(from)).collect(),
         Event::Connected { codec } => {
             line.call = Call::Connected;
             line.codec = Some(match codec {
+                Codec::Opus(_) => "Opus",
                 Codec::G722 => "G.722",
                 Codec::G711(Law::ALaw) => "G.711 A-law",
                 Codec::G711(Law::MuLaw) => "G.711 mu-law",
@@ -140,6 +142,7 @@ async fn run_line(index: usize, mut orders: UnboundedReceiver<Order>) {
                 status.call = Call::Idle;
                 status.codec = None;
                 status.caller.clear();
+                status.waiting.clear();
                 status.error.clear();
             }
             match connect(index).await {
