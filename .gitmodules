@@ -212,3 +212,6 @@
 [submodule "core"]
 	path = SUB MODULE - core
 	url = https://github.com/WardBeckSystems/Ward-Beck-Module-Core.git
+[submodule "modules/ENGINE.PLACE.WBSps.ca"]
+	path = modules/SUB MODULE - ENGINE.PLACE.WBSps.ca
+	url = https://github.com/WardBeckSystems/ENGINE.PLACE.WBSps.ca.git
