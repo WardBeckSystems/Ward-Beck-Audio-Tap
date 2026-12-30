@@ -66,7 +66,7 @@ profile are removed first.
 | `lab` | full + the NMOS toolkit, the CBC stack and the NVIDIA NMOS controller in Docker | <!-- ports:lab -->Full + TCP 3000, 5000, 8010, 8011<!-- /ports:lab --> |
 
 `kit-test.sh --check` follows the profile (in listen and local it checks the Tap sends nothing). `uninstall.sh` removes
-every profile's rules and keeps `tap.json`; `uninstall.sh --purge` removes it too. Docker: `WBS_PROFILE` (default `full`).
+every profile's rules and keeps `tap.json`; `uninstall.sh --purge` removes it too. Docker: `WBS_PROFILE` (default `listen`).
 
 **Lab** (`--profile lab`, Linux x86_64): needs Docker Engine and your user in the `docker` group (the installer checks
 both and says the fix). The Tap then starts and watches the AMWA NMOS toolkit (registry :8010, testing :5000) and the

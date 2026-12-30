@@ -98,7 +98,7 @@ The ones a container needs. Every `WBS_*` variable is in [DEPLOYMENT.md](../DEPL
 | `PULSE_SERVER` | unset | Explicit Pulse socket, `unix:/run/user/$UID/pulse/native`. |
 | `PIPEWIRE_RUNTIME_DIR` | unset | Directory that holds the PipeWire socket `pipewire-0`. |
 | `DBUS_SYSTEM_BUS_ADDRESS` | unset | System bus, for [mDNS discovery](#mdns-discovery-opt-in) only. |
-| `WBS_PROFILE` | `full` | The install profile: `listen`, `local`, `full` or `lab` (lab also needs the Docker socket). |
+| `WBS_PROFILE` | `listen` | The install profile: `listen`, `local`, `full` or `lab` (lab also needs the Docker socket). |
 | `WBS_TEST_MODE` | off | `1` lets the test transmitters (tones, Bit Spitter, batch, arpeggio, DA outputs, wrapped streams) on the wire. |
 | `WBS_SITE` | `/opt/wbs-tap/site` in `:site`, else unset | The XTM that the port serves. |
 | `WBS_PORT` | `8467` | HTTP port. The healthcheck follows it. |
