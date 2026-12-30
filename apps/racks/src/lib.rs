@@ -120,14 +120,22 @@ fn face_number(id: &str) -> String {
 
 /// Gives the model of a rack id (M466.2 → M466). Why: the DSP and the label word depend on the model only.
 fn model_of(id: &str) -> &str {
-    id.split('.').next().unwrap_or(id)
+    id.split(['.', '@']).next().unwrap_or(id)
+}
+
+/// Gives the console that rack module `id` belongs to (`M466@Pauline` → `Pauline`), or None: the rack's own.
+///
+/// Why: each module of a console is its own, with its own input, output and settings, declared under the console's
+/// name (user, 2026-12-30: "anything that is in the console become unique to it").
+fn console_of(id: &str) -> Option<&str> {
+    id.split_once('@').map(|(_, console)| console)
 }
 
 /// Gives the output flow id of rack module `id` (M462A.3 → wbs-rack-m462a-3).
 ///
 /// Why: the router, the signal path and the devices find a module's output by this id.
 pub fn out_flow_id(id: &str) -> String {
-    format!("wbs-rack-{}", id.to_ascii_lowercase().replace('.', "-"))
+    format!("wbs-rack-{}", id.to_ascii_lowercase().replace('.', "-").replace('@', "-at-"))
 }
 
 /// One rack module: its DSP insert, its source and KEY, its output flow, its peaks and its thread's stop flag.
@@ -203,10 +211,11 @@ fn state() -> &'static Mutex<BTreeMap<String, Shared>> {
 /// Why: the API must refuse an id that the XTM cannot show. Up to .999 since 2026-12-13: the 128-channel console's
 /// channel 49-128 inserts are copies 100 + n (Faders.WBSps.ca names.rs insert_module, M466.149 … M466.228).
 fn valid_id(id: &str) -> bool {
-    let mut parts = id.split('.');
+    let console_ok = console_of(id).is_none_or(|console| (1..=16).contains(&console.len()) && console.chars().all(|character| character.is_ascii_alphanumeric() || character == '_' || character == '-'));
+    let mut parts = id.split('@').next().unwrap_or_default().split('.');
     let model = parts.next().unwrap_or_default();
     let copy_ok = parts.next().is_none_or(|copy| copy.parse::<u32>().is_ok_and(|copy_number| (2..1000).contains(&copy_number)));
-    MODULES.iter().any(|known| known.id == model) && copy_ok && parts.next().is_none()
+    MODULES.iter().any(|known| known.id == model) && copy_ok && console_ok && parts.next().is_none()
 }
 
 /// Gives the module `id`, and makes it the first time. An invalid id gives an error.
@@ -427,6 +436,15 @@ pub fn post(fields: &Map<String, Value>) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_console_has_its_own_instance_of_a_module() {
+        assert!(valid_id("M466@Pauline") && valid_id("M466.2@Pauline"));
+        assert!(!valid_id("M466@") && !valid_id("M466@two words") && !valid_id("M466@seventeen-letters"));
+        assert_eq!(model_of("M466@Pauline"), "M466");
+        assert_eq!(out_flow_id("M466.2@Pauline"), "wbs-rack-m466-2-at-pauline");
+        assert_ne!(out_flow_id("M466@2"), out_flow_id("M466.2"));
+    }
 
     #[test]
     fn devices_one_per_module() {

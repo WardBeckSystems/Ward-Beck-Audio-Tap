@@ -131,8 +131,10 @@ fn close_output(module: &Shared) {
 /// Gives the flow id of way `k` (1-based) of split module `id`: wbs-xov-<n>-<k>. Why: the zones and the router find
 /// a crossover's ways by these ids (issue #127: "2…6 output flows named wbs-xov-<n>-<way>").
 pub fn way_flow_id(id: &str, way: usize) -> String {
-    let copy_number = id.split_once('.').and_then(|(_, copy_text)| copy_text.parse::<usize>().ok()).unwrap_or(1);
-    format!("wbs-xov-{copy_number}-{way}")
+    let (module, console) = id.split_once('@').unwrap_or((id, ""));
+    let copy_number = module.split_once('.').and_then(|(_, copy_text)| copy_text.parse::<usize>().ok()).unwrap_or(1);
+    let console = if console.is_empty() { String::new() } else { format!("-at-{}", console.to_ascii_lowercase()) };
+    format!("wbs-xov-{copy_number}-{way}{console}")
 }
 
 /// Fits the ways' flows of split module `id` to `n` ways of the reader's width and rate, labelled
@@ -489,7 +491,11 @@ const ACTIVE_WAKE: Duration = Duration::from_millis(2);
 /// Why: the output follows the source, so that the module works for any width and any rate.
 fn open_output(id: &str, module: &Shared, reader: &Reader) {
     let (channel_count, rate) = (reader.channels(), reader.rate());
-    let label = format!("{}.{}", reader.label(), word(model_of(id)));
+    // a console's module says so: "<console> <module> <source>.<word>"
+    let label = match id.split_once('@') {
+        Some((module_id, console)) => format!("{console} {module_id} {}.{}", reader.label(), word(model_of(id))),
+        None => format!("{}.{}", reader.label(), word(model_of(id))),
+    };
     {
         let mut locked = lock(module);
         locked.source_label = reader.label();

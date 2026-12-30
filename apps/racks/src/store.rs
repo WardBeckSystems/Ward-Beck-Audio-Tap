@@ -69,7 +69,7 @@ pub fn start() {
     };
     for (id, mut saved) in saved {
         let id = retired(&id, &mut saved);
-        let model = id.split('.').next().unwrap_or_default();
+        let model = crate::model_of(&id);
         if let Some((model_name, why)) = wbs_insert_dsp::RETIRED.iter().find(|(retired_model, _)| retired_model.eq_ignore_ascii_case(model)) {
             // The M807 Fade Generator, retired 2026-12-13|59 (user: "this is redundant... we have this in the
             // autofader"): a saved one comes back as nothing; its source's audio is not touched.
