@@ -31,6 +31,7 @@ impl Plugin for RacksPlugin {
             "/api/racks" => Some(Ok(json_reply(&crate::status()))),
             "/api/racks/flows" => Some(Ok(json_reply(&crate::flows()))),
             "/api/racks/gang" => Some(Ok(json_reply(&crate::gang::status()))),
+            "/api/racks/video" => Some(Ok(json_reply(&crate::video::sources()))),
             // One module by URL (the SDP's a=x-wbs-control): GET /api/racks/M462B.2?on=true&lf_gain_db=3 sets what the
             // query names (on, source, key, key_db; any other name is a setting) and gives the module.
             p if p.starts_with("/api/racks/") && p.len() > "/api/racks/".len() => Some(by_url(&p["/api/racks/".len()..], query)),

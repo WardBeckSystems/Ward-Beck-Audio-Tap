@@ -600,7 +600,7 @@ answers with an inert default, so any application can be left out of a build.
 | `modules/Monitor.WBSps.ca/rust/headphones` | `/api/headphones` | headphones on Cue/HP and every hardware output's M475A monitor (soft start, limiter, ceiling) |
 | `apps/inserts` | `/api/inserts` | the module DSPs (M404, M462 / A / B, M464, M466, M467) as inserts in the receivers' path; each control of an insert in a chain is a parameter `inserts/<slot>/<module>/<setting>` |
 | `apps/console1` | `/api/console1` | The Softube Console 1 and Console 1 Fader on the MIDI ports that you pick. No port is picked at first. Not tested on a unit ([docs/MIDI.md](docs/MIDI.md)) |
-| `apps/racks` | `/api/racks`, `/api/racks/flows` | the FILTERS / COMPRESSOR buckets: each module an MXL reader → DSP → MXL writer |
+| `apps/racks` | `/api/racks`, `/api/racks/flows`, `/api/racks/video` | the FILTERS / COMPRESSOR buckets: each module an MXL reader → DSP → MXL writer; the M423's picture delay ([utils/video-delay](utils/video-delay/README.md)) |
 | `modules/P160.WBSps.ca/rust` | `/api/pods` | the P160 bucket: POD16 stereo audio faders and the fader side module |
 | `modules/PreMix.WBSps.ca/rust` | `/api/premix` | the PRE-MIXERS bucket: two M457 4 × 2 pre-mixers (SENSITIVITY, MIXER LEVEL, A / B onto two summing buses) and the M457A master (MIX or EXTERNAL, MASTER LEVEL); six N-channel flows wbs-premix-… |
 | `modules/SUB MODULE - ENGINE.PLACE.WBSps.ca/rust/stage` | `/api/stage` | the STAGE: a 3D set of sixteen positions, each an MXL receiver summed to mono; where it stands its pan (across L … R, depth front … surround), how tall its level (−60 off … +10 dB); one mix, wbs-stage-mix, 2.0 / 4.0 / 5.1, MASTER |
