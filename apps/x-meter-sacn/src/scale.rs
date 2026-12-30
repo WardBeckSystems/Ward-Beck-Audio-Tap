@@ -213,10 +213,14 @@ mod tests {
 
     // ---- the mirror test: reads the face's TypeScript ----
 
-    /// The folder of the face's POD-22 tables, beside this Tap checkout (WBSps.ca/XTM.WBSps.ca/POD22.WBSps.ca/web).
+    /// The folder of the face's POD-22 tables, beside this Tap checkout: the XTM of the WBSps.ca workspace, else the XTM
+    /// that CI (continuous integration) checks out as XTM.WBSps.ca.
     fn face_folder() -> Option<std::path::PathBuf> {
         let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        Some(base.join("../../../XTM.WBSps.ca/POD22.WBSps.ca/web")).filter(|folder| folder.join("pod22/scale.ts").is_file())
+        ["SUB MODULE - ONLINE - CONSOLE SITE", "XTM.WBSps.ca"]
+            .iter()
+            .map(|console| base.join("../../..").join(console).join("SUB MODULE - POD22.WBSps.ca/web"))
+            .find(|folder| folder.join("pod22/scale.ts").is_file())
     }
 
     /// Gives the text of `export const NAME … = [ … ];` (or `new Set([ … ])`) in `src`.
