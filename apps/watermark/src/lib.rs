@@ -124,14 +124,14 @@ pub fn snapshot(since_milliseconds: u64) -> Value {
     let found: Vec<Value> = state
         .found
         .iter()
-        .filter(|(_, detection)| detection.at_ms > since_milliseconds)
+        .filter(|(_, detection)| detection.at_milliseconds > since_milliseconds)
         .map(|(watch, detection)| {
             let mut value: Value = serde_json::from_str(&detection.to_json()).unwrap_or(Value::Null);
             value["watch"] = json!(watch);
             value
         })
         .collect();
-    json!({"decoder": decoder_json(), "watches": watches, "found": found, "now_ms": wbs_watermark::now_ms()})
+    json!({"decoder": decoder_json(), "watches": watches, "found": found, "now_ms": wbs_watermark::now_milliseconds()})
 }
 
 /// Gives each watch as a device: one decoder for each flow or HLS stream, what it reads and how many marks it found.
