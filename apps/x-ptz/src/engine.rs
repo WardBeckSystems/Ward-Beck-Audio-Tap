@@ -126,6 +126,8 @@ pub struct Live {
     pub moving: Velocity,
     /// the speeds the controls ask for now (before RATE): a partial move keeps the other axes
     pub want: Velocity,
+    /// when a control last asked for a speed: the DMX (Digital Multiplex lighting control) output's deadman
+    pub asked_at: Option<Instant>,
     pub rate: f64,
     /// the programme tally lamp
     pub programme: bool,
@@ -214,6 +216,8 @@ pub struct Engine {
     path: Mutex<Option<(Arc<AtomicBool>, u32)>>,
     path_at: Mutex<Option<usize>>,
     events: Mutex<VecDeque<(u64, String)>>,
+    /// the DMX (Digital Multiplex lighting control) output's settings (dmx.rs)
+    dmx: Mutex<crate::dmx::Output>,
     freed_port: Mutex<Option<u16>>,
     /// where TSL tally is listened for, as it was asked
     tsl_listen: Mutex<Option<(String, u16)>>,
@@ -268,6 +272,7 @@ impl Engine {
             path: Mutex::new(None),
             path_at: Mutex::new(None),
             events: Mutex::new(VecDeque::new()),
+            dmx: Mutex::new(Default::default()),
             freed_port: Mutex::new(None),
             tsl_listen: Mutex::new(None),
             save_to,
@@ -283,6 +288,19 @@ impl Engine {
         let mut events = lock_any(&self.events);
         events.push_front((now_milliseconds(), text));
         events.truncate(EVENTS);
+    }
+
+    /// The DMX (Digital Multiplex lighting control) output's settings.
+    pub fn dmx(&self) -> crate::dmx::Output {
+        lock_any(&self.dmx).clone()
+    }
+
+    /// Changes the DMX output's settings and keeps them.
+    pub fn set_dmx(&self, asked: &Value) -> Result<(), String> {
+        let changed = self.dmx().changed(asked)?;
+        *lock_any(&self.dmx) = changed;
+        self.save();
+        Ok(())
     }
 
     /// The cameras, in number order.
@@ -388,6 +406,7 @@ impl Engine {
         let camera = self.camera(number).ok_or(format!("no camera {number}"))?;
         let (rate, mut velocity) = {
             let mut live = lock_any(&camera.live);
+            live.asked_at = Some(Instant::now());
             let want = &mut live.want;
             for (slot, asked) in [&mut want.pan, &mut want.tilt, &mut want.zoom, &mut want.focus, &mut want.pedestal, &mut want.dolly].into_iter().zip(ask) {
                 if let Some(speed) = asked {
@@ -672,7 +691,7 @@ impl Engine {
             })
             .collect();
         let listen = lock_any(&self.tsl_listen).as_ref().map(|(bind, _)| bind.clone());
-        let document = json!({"selected": self.selected(), "fly_s": self.fly_seconds(), "tsl": listen, "cameras": cameras});
+        let document = json!({"selected": self.selected(), "fly_s": self.fly_seconds(), "tsl": listen, "dmx": self.dmx().json(), "cameras": cameras});
         if let Err(error) = std::fs::write(path, document.to_string()) {
             wbs_log::log_limited(wbs_log::Level::Warn, "ptz", "save", Duration::from_secs(60), &format!("{}: {error}", path.display()));
         }
@@ -696,6 +715,9 @@ impl Engine {
             if let Err(error) = self.start_tsl(bind) {
                 self.event(error);
             }
+        }
+        if let Ok(output) = crate::dmx::Output::default().changed(&document["dmx"]) {
+            *lock_any(&self.dmx) = output;
         }
         *lock_any(&self.selected) = document["selected"].as_u64().unwrap_or(1) as u32;
         *lock_any(&self.fly_seconds) = document["fly_s"].as_f64().unwrap_or(2.0).clamp(0.0, FLY_MAXIMUM_SECONDS);

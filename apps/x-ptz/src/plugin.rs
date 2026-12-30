@@ -33,6 +33,7 @@ impl Plugin for PtzPlugin {
     fn start(&self) {
         let engine = engine();
         declare_cameras(engine);
+        crate::dmx::start(engine.clone());
         // FreeD read-back is an install choice: WBS_PTZ_FREED=0.0.0.0:40000 (or POST /api/ptz {"freed": …})
         if let Ok(address) = std::env::var("WBS_PTZ_FREED") {
             if let Err(error) = engine.start_freed(&address) {
@@ -164,6 +165,7 @@ pub fn parameters() -> Vec<wbs_plugin::params::Param> {
         Param::number("ptz", "ptz/camera", "PTZ · CAMERA", 1.0, 64.0, "", 1.0).read("/api/ptz", "/selected").write("/api/ptz", r#"{"select": $v}"#),
         Param::number("ptz", "ptz/fly", "PTZ PRESETS · FLY", 0.0, FLY_MAXIMUM_SECONDS, "s", 0.1).read("/api/ptz", "/fly_s").write("/api/ptz", r#"{"fly_s": $v}"#),
         Param::boolean("ptz", "ptz/path", "PTZ PRESETS · PATH").read("/api/ptz", "/path_on").write("/api/ptz", r#"{"path": $v}"#),
+        Param::boolean("ptz", "ptz/dmx", "PTZ PED / DOLLY · DMX").read("/api/ptz", "/dmx_on").write("/api/ptz", r#"{"dmx": {"enabled": $v}}"#),
     ];
     for number in 1..=PARAMETER_SLOTS {
         parameters.extend(camera_parameters(number));

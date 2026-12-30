@@ -311,7 +311,7 @@ fn every_parameter_reads_a_value() {
         let (route, _) = parameter.set.as_ref().unwrap();
         assert!(route.starts_with("/api/ptz"), "{} sets through {route}", parameter.path);
     }
-    assert_eq!(crate::plugin::parameters().len(), 3 + 8 * 11);
+    assert_eq!(crate::plugin::parameters().len(), 4 + 8 * 11);
 }
 
 /// #188: a camera numbered past the eight slots gets its own eleven IS-12 parameters when it comes, once; they read
@@ -407,4 +407,29 @@ fn a_tsl_tally_lights_camera_3() {
     mixer.send_to(&message, ("127.0.0.1", port)).unwrap();
     assert!(until(1000, || api::status(&engine)["cameras"]["3"]["pvw"] == true), "green");
     assert_eq!(api::status(&engine)["cameras"]["3"]["pgm"], false);
+}
+
+#[test]
+fn dmx_carries_the_faders_the_tally_and_a_deadman() {
+    let (engine, _simulator) = rig(true);
+    let number = engine.cameras()[0].configuration().number;
+    let output = crate::dmx::Output::default();
+    engine.drive(number, [None, None, None, None, Some(1.0), Some(-1.0)]).unwrap();
+    engine.tally(number, true, false).unwrap();
+    let at = (number as usize - 1) * crate::dmx::SLOTS;
+    let slots = crate::dmx::frame(&engine, &output, Instant::now());
+    assert_eq!([slots[at], slots[at + 4], slots[at + 5], slots[at + 7]], [128, 255, 1, 255]);
+    // no control refreshes the speed: the faders go back to still, the tally stays
+    let later = crate::dmx::frame(&engine, &output, Instant::now() + crate::engine::DEADMAN * 2);
+    assert_eq!([later[at + 4], later[at + 5], later[at + 7]], [128, 128, 255]);
+}
+
+#[test]
+fn dmx_refuses_what_it_cannot_send() {
+    let (engine, _simulator) = rig(false);
+    assert!(engine.set_dmx(&serde_json::json!({"universe": 0})).is_err());
+    assert!(engine.set_dmx(&serde_json::json!({"address": 506})).is_err());
+    assert_eq!(engine.dmx(), crate::dmx::Output::default());
+    engine.set_dmx(&serde_json::json!({"enabled": true, "universe": 7, "address": 17})).unwrap();
+    assert_eq!((engine.dmx().enabled, engine.dmx().universe, engine.dmx().address), (true, 7, 17));
 }

@@ -12,6 +12,7 @@
 //! POST /api/ptz                       {select} {fly_s} `{path: bool}` {add: {name, protocol, address, …}} {remove: n}
 //!                                     {camera: n, name | address | protocol | flow_id | freed_id | place | pelco_addr}
 //!                                     `{tally: {camera, pgm, pvw}}` {scan: "a.b.c.0/24", port?} {freed: "0.0.0.0:40000"}
+//!                                     `{dmx: {enabled, universe, address, destination}}` (dmx.rs)
 //!                                     {add_sender: id, address?, protocol?} (an IS-04 sender as a camera; plugin.rs)
 //! POST /api/ptz/<n>/move              speeds −1 … 1: `{pan_speed, tilt_speed, zoom_speed, focus_speed, ped, dolly}`;
 //!                                     {stop: true}; positions: {pan, tilt} (degrees), {zoom}, {focus} (%), {iris}
@@ -66,6 +67,7 @@ pub fn status(engine: &Engine) -> Value {
     json!({
         "selected": engine.selected(), "fly_s": (engine.fly_seconds() * 10.0).round() / 10.0, "path": path,
         "path_on": path.is_some(), "freed_port": engine.freed_port(), "tsl_port": engine.tsl_port(),
+        "dmx": engine.dmx().json(), "dmx_on": engine.dmx().enabled,
         "event": engine.events().first().map(|(_, message)| message.clone()),
         "cameras": cameras,
         // the camera models a VISCA (Video System Control Architecture) head can be given (profile.rs)
@@ -129,6 +131,9 @@ pub fn post_bucket(engine: &Engine, body: &Map<String, Value>) -> Result<Value, 
         } else {
             engine.path_stop();
         }
+    }
+    if let Some(asked) = body.get("dmx") {
+        engine.set_dmx(asked)?;
     }
     let mut extra = Map::new();
     if let Some(added_body) = body.get("add") {

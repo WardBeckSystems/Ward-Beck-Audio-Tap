@@ -50,6 +50,7 @@ Module (device name): `ptz`.
 | `ptz/camera` | PTZ · CAMERA | number 1 … 64, step 1 | yes | yes | `GetPtzCamera`, `SetPtzCamera` |
 | `ptz/fly` | PTZ PRESETS · FLY | number 0 … 10 s, step 0.1 | yes | yes | `GetPtzFly`, `SetPtzFly` |
 | `ptz/path` | PTZ PRESETS · PATH | bool | yes | yes | `GetPtzPath`, `SetPtzPath` |
+| `ptz/dmx` | PTZ PED / DOLLY · DMX | bool | yes | yes | `GetPtzDmx`, `SetPtzDmx` |
 | `ptz/<n>/pan` | PTZ CAM <n> · PAN | number -170 … 170 °, step 0.1 | yes | yes | `GetPtz1Pan`, `SetPtz1Pan` (first of 8) |
 | `ptz/<n>/tilt` | PTZ CAM <n> · TILT | number -60 … 60 °, step 0.1 | yes | yes | `GetPtz1Tilt`, `SetPtz1Tilt` (first of 8) |
 | `ptz/<n>/zoom` | PTZ CAM <n> · ZOOM | number 0 … 100 %, step 0.1 | yes | yes | `GetPtz1Zoom`, `SetPtz1Zoom` (first of 8) |

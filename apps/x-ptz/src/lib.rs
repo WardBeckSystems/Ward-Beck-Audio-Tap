@@ -15,9 +15,11 @@
 //!   theirs when they come).
 //! - nmos.rs: the NMOS (Networked Media Open Specifications) IS-04 video senders as a camera list (beside the VISCA scan and the manual add).
 //! - tsl_in.rs: TSL (Television Systems Limited) tally in, for a vision mixer that is not the console's.
+//! - dmx.rs: the controls and the tally as DMX (Digital Multiplex lighting control) over sACN, for the rigs that take it.
 //! - sim.rs: a VISCA over IP camera for the tests and the `ptz-sim` binary.
 
 pub mod api;
+pub mod dmx;
 pub mod driver;
 pub mod engine;
 pub mod freed;

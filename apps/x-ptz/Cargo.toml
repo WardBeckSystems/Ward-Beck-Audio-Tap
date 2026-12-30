@@ -17,6 +17,7 @@ path = "src/bin/ptz-sim.rs"
 [dependencies]
 serde_json.workspace = true
 wbs-tsl = { path = "../../utils/tsl" }
+wbs-sacn = { path = "../../utils/sacn" }
 wbs-common.workspace = true
 wbs-log.workspace = true
 wbs-plugin.workspace = true
