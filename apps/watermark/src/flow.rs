@@ -56,7 +56,7 @@ fn planar(chunk: &wbs_common::PcmChunk) -> Vec<Vec<f32>> {
 fn feed(decoder: &mut PcmDecoder, chunk: &wbs_common::PcmChunk) -> Vec<wbs_watermark::Detection> {
     let channels = planar(chunk);
     let channel_slices: Vec<&[f32]> = channels.iter().map(Vec::as_slice).collect();
-    decoder.push_planar(&channel_slices, wbs_watermark::now_ms())
+    decoder.push_planar(&channel_slices, wbs_watermark::now_milliseconds())
 }
 
 /// Gives the channels that the decoder reads, as text ("1", "1-2"). Why: the status of a watch says which.
