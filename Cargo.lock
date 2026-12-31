@@ -5768,6 +5768,7 @@ dependencies = [
  "serde_json",
  "wbs-log",
  "wbs-mxl",
+ "wbs-pass-proof",
  "wbs-plugin",
  "wbs-plugin-build",
  "wbs-rackio",
