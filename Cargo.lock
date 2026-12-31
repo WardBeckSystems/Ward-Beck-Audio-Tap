@@ -4847,6 +4847,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "wbs-audio-groups"
+version = "26.12.30"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "wbs-audio-profile"
 version = "26.12.30"
 dependencies = [
@@ -4914,6 +4922,17 @@ dependencies = [
  "wbs-log",
  "wbs-plugin",
  "wbs-plugin-build",
+]
+
+[[package]]
+name = "wbs-broadcast-log"
+version = "26.12.30"
+dependencies = [
+ "serde",
+ "serde_json",
+ "time",
+ "uuid",
+ "wbs-cue-markers",
 ]
 
 [[package]]
@@ -5145,6 +5164,15 @@ source = "git+https://github.com/WardBeckSystems/M418-Crossover.WBSps.ca#aa8731b
 dependencies = [
  "serde_json",
  "wbs-filter-design",
+]
+
+[[package]]
+name = "wbs-cue-markers"
+version = "26.12.30"
+dependencies = [
+ "serde",
+ "serde_json",
+ "uuid",
 ]
 
 [[package]]

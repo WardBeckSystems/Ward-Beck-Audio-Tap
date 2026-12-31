@@ -1,0 +1,74 @@
+{
+  "schema": "wbs-broadcast-log/1",
+  "service": "Example Radio",
+  "broadcast_date": "2026-12-31",
+  "day_start": "06:00:00",
+  "time_zone": "America/Toronto",
+  "origin": "music",
+  "source_system": "an example scheduler",
+  "source_layout": "rivendell-standard",
+  "source_file": "0320261231.tfc",
+  "source_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+  "imported_at": "2026-12-30T16:20:00-05:00",
+  "lines": [
+    {
+      "line_identifier": "0195d3a0-0000-7000-8000-000000000001",
+      "position": 1,
+      "kind": "asset",
+      "scheduled_start": "23:57:10",
+      "start_rule": "follow",
+      "transition": "segue",
+      "scheduled_length_seconds": 200,
+      "house_number": "012345",
+      "asset": "0195d3a0-0000-7000-8000-0000000000aa",
+      "resolution": "resolved",
+      "return_identifier": "A-0001",
+      "title": "An example song",
+      "artist": "An example artist",
+      "marker_overrides": {
+        "sample_rate": 48000,
+        "markers": {
+          "segue_start": {
+            "sample": 9216000,
+            "set_by": {
+              "kind": "person",
+              "name": "Host"
+            }
+          }
+        }
+      },
+      "source_line_number": 1,
+      "source_line": "23:57:10  012345         An example song                    00:03:20 A-0001"
+    },
+    {
+      "line_identifier": "0195d3a0-0000-7000-8000-000000000002",
+      "position": 2,
+      "kind": "voice_track_place",
+      "scheduled_start": "00:00:30",
+      "scheduled_length_seconds": 15
+    },
+    {
+      "line_identifier": "0195d3a0-0000-7000-8000-000000000003",
+      "position": 3,
+      "kind": "unknown",
+      "source_line_number": 3,
+      "source_line": "00:0",
+      "problem": "scheduled_start is \"00:0\", not HH:MM:SS"
+    }
+  ],
+  "as_run": [
+    {
+      "line_identifier": "0195d3a0-0000-7000-8000-000000000001",
+      "asset": "0195d3a0-0000-7000-8000-0000000000aa",
+      "status": "completed",
+      "started_at": "2026-12-31T23:57:10.250-05:00",
+      "played_samples": 9215520,
+      "sample_rate": 48000
+    },
+    {
+      "line_identifier": "0195d3a0-0000-7000-8000-000000000002",
+      "status": "not_played",
+      "reason": "nobody recorded it"
+    }
+  ]
+}

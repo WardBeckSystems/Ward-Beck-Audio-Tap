@@ -127,6 +127,12 @@ wbs-scte35 = { path = "utils/scte35", default-features = false }
 wbs-audio-profile = { path = "utils/audio-profile" }
 # virtual clips: a clip as pointers into recordings, and the renderer that makes its samples (Site-building-tools #160)
 wbs-virtual-clips = { path = "utils/virtual-clips" }
+# the cue markers of a recording: start, intro, hook, outro, segue, end (Site-building-tools #165)
+wbs-cue-markers = { path = "utils/cue-markers" }
+# the log of a broadcast day: planned lines, and room for what was aired (Site-building-tools #166)
+wbs-broadcast-log = { path = "utils/broadcast-log" }
+# the map of the audio groups in one wide flow (Site-building-tools #168)
+wbs-audio-groups = { path = "utils/audio-groups" }
 wbs-tally = { path = "SUB MODULE - core/utils/tally" }
 # what is known of each recording: the EBUCore metadata in a SQLite database (WBSps.ca-Site-building-tools#140)
 wbs-asset-catalogue = { path = "utils/asset-catalogue" }

@@ -1,0 +1,17 @@
+{
+  "schema": "wbs-fixed-column-layout/1",
+  "name": "rivendell-standard",
+  "columns": [
+    {"field": "scheduled_start", "first_column": 1, "width": 8, "needed": true},
+    {"field": "house_number", "first_column": 11, "width": 15},
+    {"field": "title", "first_column": 26, "width": 34},
+    {"field": "scheduled_length", "first_column": 61, "width": 8, "needed": true},
+    {"field": "return_identifier", "first_column": 70, "width": 32}
+  ],
+  "words": [
+    {"field": "house_number", "word": "BREAK", "kind": "traffic_break"},
+    {"field": "title", "word": "VOICETRACK", "kind": "voice_track_place"}
+  ],
+  "most_house_number_digits": 6,
+  "documented_in": "docs/misc/scheduler_formats.ods of github.com/ElvishArtisan/rivendell, sheet Rivendell Standard, commit d81f7ea3"
+}
