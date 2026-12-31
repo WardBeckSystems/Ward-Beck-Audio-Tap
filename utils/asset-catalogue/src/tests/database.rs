@@ -5,6 +5,7 @@ use super::*;
 use crate::types::DATA_TYPES;
 use crate::{DataType, Error, Source};
 use rusqlite::Connection;
+use std::path::Path;
 use std::time::Instant;
 
 fn refusal(result: crate::Result<Value>) -> String {
@@ -131,15 +132,9 @@ fn an_empty_database_gets_every_table_and_opens_again_without_a_write() {
     assert_eq!(ran as usize, 7 + DATA_TYPES.iter().map(|data_type| data_type.migrations.len()).sum::<usize>());
 }
 
-#[test]
-fn an_older_database_gets_the_new_data_type_and_keeps_its_values() {
-    let folder = Folder::new("older");
-    let older = Store::open_with(&folder.database(), &DATA_TYPES[..1]).unwrap();
-    assert!(!tables(&older).contains(&"identifier".to_string()));
-    older.register_asset(TAKE).unwrap();
-    drop(older);
-    // The title goes in by its own statements: the older program did not know the identifiers.
-    let connection = Connection::open(folder.database()).unwrap();
+/// Puts a title on `TAKE` by its own statements: the older program did not know the tables that an edit of today asks.
+fn put_old_title(database: &Path) {
+    let connection = Connection::open(database).unwrap();
     connection.execute_batch(&format!(
         "INSERT INTO value_source VALUES (1, 'operator', NULL, NULL);
          INSERT INTO entry VALUES (1, '{TAKE}', 'titles', 1, 1, '2026-01-01T00:00:00.000Z');
@@ -147,12 +142,67 @@ fn an_older_database_gets_the_new_data_type_and_keeps_its_values() {
          INSERT INTO entry_text VALUES (1, 'title', 0, 'en', 'An old title');
          INSERT INTO search_line VALUES (1, 1, 'en', 'An old title');"
     )).unwrap();
-    drop(connection);
+}
+
+#[test]
+fn an_older_database_gets_the_new_data_type_and_keeps_its_values() {
+    let folder = Folder::new("older");
+    let older = Store::open_with(&folder.database(), &DATA_TYPES[..1]).unwrap();
+    assert!(!tables(&older).contains(&"identifier".to_string()));
+    older.register_asset(TAKE).unwrap();
+    drop(older);
+    put_old_title(&folder.database());
     let store = folder.store();
     assert_eq!(found(&store, "old"), ["An old title"]);
     let asset = store.add(TAKE, "identifiers", &json!({"value": "CA-ABC-26-00001", "scheme": {"label": "ISRC"}}), &operator()).unwrap();
     assert_eq!(asset["entries"]["titles"][0]["value"], main_title("en", "An old title"));
     assert_eq!(asset["entries"]["identifiers"][1]["value"]["value"], "CA-ABC-26-00001");
+}
+
+/// Before the tables of a database with values change, the catalogue copies it (WardBeckSystems/WBSps.ca-Site-building-tools#140).
+#[test]
+fn a_database_is_copied_before_a_migration_and_the_copy_is_the_older_database() {
+    use crate::migrations::{copies_of, COPY_MARK, KEPT_COPIES};
+    let folder = Folder::new("copied");
+    let older = Store::open_with(&folder.database(), &DATA_TYPES[..1]).unwrap();
+    older.register_asset(TAKE).unwrap();
+    drop(older);
+    put_old_title(&folder.database());
+    assert!(copies_of(&folder.database()).is_empty(), "a new database has nothing to lose, and gets no copy");
+    // The same program again: nothing is missing, so nothing is copied.
+    drop(Store::open_with(&folder.database(), &DATA_TYPES[..1]).unwrap());
+    assert!(copies_of(&folder.database()).is_empty());
+    let store = folder.store();
+    let copies = copies_of(&folder.database());
+    assert_eq!(copies.len(), 1, "{copies:?}");
+    assert!(copies[0].file_name().unwrap().to_string_lossy().starts_with(&format!("catalogue.sqlite{COPY_MARK}")));
+    // The copy opens with the older program, has the value, and does not have the new tables.
+    let copy = Store::open_with(&copies[0], &DATA_TYPES[..1]).unwrap();
+    assert_eq!(found(&copy, "old"), ["An old title"]);
+    assert!(!tables(&copy).contains(&"identifier".to_string()) && tables(&store).contains(&"identifier".to_string()));
+    drop(copy);
+    assert_eq!(found(&store, "old"), ["An old title"]);
+    drop(store);
+    drop(folder.store());
+    assert_eq!(copies_of(&folder.database()).len(), 1, "an open that migrates nothing copies nothing");
+    // A copy that cannot be made stops the migration, and the database stays as it was. Here the name of the copy is longer
+    // than a file system takes.
+    let blocked = Folder::new("copy-refused");
+    let long = blocked.0.join(format!("{}.sqlite", "c".repeat(230)));
+    drop(Store::open_with(&long, &DATA_TYPES[..1]).unwrap());
+    let refused = Store::open(&long).err().map(|error| error.to_string()).unwrap_or_default();
+    assert!(refused.contains("no copy of the database could be made"), "{refused}");
+    assert!(!tables(&Store::open_with(&long, &DATA_TYPES[..1]).unwrap()).contains(&"identifier".to_string()), "nothing was migrated");
+    // Only the newest copies stay.
+    let many = Folder::new("many-copies");
+    drop(Store::open_with(&many.database(), &DATA_TYPES[..1]).unwrap());
+    for number in 0..KEPT_COPIES + 2 {
+        std::fs::write(many.0.join(format!("catalogue.sqlite{COPY_MARK}2020010{number}T000000Z-1")), b"old").unwrap();
+    }
+    drop(many.store());
+    let left = copies_of(&many.database());
+    assert_eq!(left.len(), KEPT_COPIES);
+    assert!(left.last().unwrap().metadata().unwrap().len() > 3 && !many.0.join(format!("catalogue.sqlite{COPY_MARK}20200100T000000Z-1")).exists(), "the newest is the real one, the oldest went");
 }
 
 #[test]

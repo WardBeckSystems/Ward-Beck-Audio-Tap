@@ -6,6 +6,8 @@
 //! add a data type at the same time would both take the next number.
 //!
 //! - All that is missing runs in one transaction. A failure leaves the database as it was.
+//! - **A database that has values gets a copy of itself first**, beside it: `<name>.before-migration-<time>-<process>`
+//!   (WardBeckSystems/WBSps.ca-Site-building-tools#140). Without the copy nothing is migrated. The newest `KEPT_COPIES` stay.
 //! - `migration` keeps a checksum of each file that ran. A released file that was changed afterwards is refused, because
 //!   older databases would then differ from new ones without a sign.
 
@@ -13,11 +15,52 @@ use crate::entry::DataType;
 use crate::error::{Error, Result};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
 
 /// The files of the shared tables.
 const CORE: &[&str] = &[include_str!("../migrations/core/1.sql")];
 /// Written in the header of the database file, so that it is known as a catalogue ("WBSC").
 const APPLICATION: i64 = 0x5742_5343;
+
+/// What the name of a copy has after the name of the database.
+pub(crate) const COPY_MARK: &str = ".before-migration-";
+/// The copies that stay. Why: each one is as large as the database.
+pub(crate) const KEPT_COPIES: usize = 3;
+
+/// Gives the copies of the database at `path`, the oldest first: their names have the time.
+pub(crate) fn copies_of(path: &Path) -> Vec<PathBuf> {
+    let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else { return Vec::new() };
+    let start = format!("{}{COPY_MARK}", name.to_string_lossy());
+    let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    let mut copies: Vec<PathBuf> = entries.map(|entry| entry.path()).filter(|copy| copy.file_name().is_some_and(|name| name.to_string_lossy().starts_with(&start))).collect();
+    copies.sort();
+    copies
+}
+
+/// Copies the database beside itself before its tables change, and removes the copies that are too many. None: the database
+/// has no file, or no table yet, so there is nothing to lose.
+///
+/// The copy is made by SQLite (`VACUUM INTO`): it is whole also while another program writes.
+fn copy_first(connection: &Connection) -> Result<Option<PathBuf>> {
+    let has_list: bool = connection.query_row("SELECT count(*) FROM sqlite_schema WHERE name = 'migration'", [], |row| row.get(0))?;
+    let Some(path) = connection.path().filter(|path| !path.is_empty() && has_list).map(PathBuf::from) else { return Ok(None) };
+    let time: String = connection.query_row("SELECT strftime('%Y%m%dT%H%M%SZ', 'now')", [], |row| row.get(0))?;
+    // Two migrations in one second by one program get two names: the first that is free.
+    let named = |number: u32| {
+        let mut name = path.as_os_str().to_owned();
+        name.push(format!("{COPY_MARK}{time}-{}{}", std::process::id(), if number == 0 { String::new() } else { format!("-{number}") }));
+        PathBuf::from(name)
+    };
+    let copy = (0..).map(named).find(|copy| copy.symlink_metadata().is_err()).unwrap_or_else(|| named(0));
+    let place = copy.to_str().ok_or_else(|| Error::Storage(format!("{}: the name is not Unicode text, so no copy can be made before the migration", copy.display())))?;
+    connection.execute("VACUUM INTO ?1", [place]).map_err(|error| Error::Storage(format!("no copy of the database could be made before the migration, so nothing was changed: {}: {error}", copy.display())))?;
+    let copies = copies_of(&path);
+    for old in &copies[..copies.len().saturating_sub(KEPT_COPIES)] {
+        // A copy that stays is no fault: the next migration tries again.
+        let _ = std::fs::remove_file(old);
+    }
+    Ok(Some(copy))
+}
 
 /// Gives the checksum of a file. The line ends do not count: a Windows checkout can change them.
 fn checksum(text: &str) -> String {
@@ -71,6 +114,7 @@ pub(crate) fn run(connection: &mut Connection, data_types: &[DataType]) -> Resul
     if missing(connection, data_types)?.is_empty() {
         return Ok(());
     }
+    copy_first(connection)?;
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     transaction.execute_batch(&format!(
         "PRAGMA application_id = {APPLICATION};
