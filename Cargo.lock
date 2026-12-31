@@ -5907,6 +5907,7 @@ dependencies = [
  "wbs-log",
  "wbs-mxl",
  "wbs-nmos-model",
+ "wbs-pass-proof",
  "wbs-plugin",
  "wbs-plugin-build",
  "wbs-rackio",
