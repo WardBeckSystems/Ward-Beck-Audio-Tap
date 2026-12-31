@@ -753,7 +753,7 @@ dependencies = [
 [[package]]
 name = "wbs-crossover"
 version = "26.12.13"
-source = "git+https://github.com/WardBeckSystems/M418-Crossover.WBSps.ca#f4eccaeab70e2550644d3781f8f153ed09abab5c"
+source = "git+https://github.com/WardBeckSystems/M418-Crossover.WBSps.ca#689d89cd2e190c7edaf97498631f38d330b89ba9"
 dependencies = [
  "serde_json",
  "wbs-filter-design",
@@ -822,7 +822,7 @@ dependencies = [
 [[package]]
 name = "wbs-graphic-eq"
 version = "26.12.13"
-source = "git+https://github.com/WardBeckSystems/M402G-Graphic-EQ.WBSps.ca#211e24ca95667ec0aad1208c50cdd5ef2ea1111e"
+source = "git+https://github.com/WardBeckSystems/M402G-Graphic-EQ.WBSps.ca#ddbe21cb3e7bb40595a947abb07be476d89fc3c6"
 dependencies = [
  "serde_json",
  "wbs-filter-design",
@@ -952,7 +952,7 @@ dependencies = [
 [[package]]
 name = "wbs-parametric-eq"
 version = "26.12.13"
-source = "git+https://github.com/WardBeckSystems/M462P-Parametric-EQ.WBSps.ca#308cc94f1668ff17ce989de9df11b8fbae77f12e"
+source = "git+https://github.com/WardBeckSystems/M462P-Parametric-EQ.WBSps.ca#739231714a29eb5298d6f8674483327809adb0ba"
 dependencies = [
  "serde_json",
  "wbs-filter-design",
@@ -978,7 +978,7 @@ dependencies = [
 [[package]]
 name = "wbs-rta"
 version = "26.12.13"
-source = "git+https://github.com/WardBeckSystems/CM-14-RTA.WBSps.ca#79ecb92941388dff7e779ec072dee621a77b1e12"
+source = "git+https://github.com/WardBeckSystems/CM-14-RTA.WBSps.ca#dd9c937e7f41f21221ed4aa34d637500f7a5c0b4"
 dependencies = [
  "serde_json",
  "wbs-filter-design",
@@ -996,7 +996,7 @@ dependencies = [
 [[package]]
 name = "wbs-variable-filter"
 version = "26.12.13"
-source = "git+https://github.com/WardBeckSystems/M464V-Variable-Filter.WBSps.ca#f9b4ac2a996726d1281e02a5e34bafd768b9c596"
+source = "git+https://github.com/WardBeckSystems/M464V-Variable-Filter.WBSps.ca#9e894d525eecbb26af2fad24140c6c26222e1da3"
 dependencies = [
  "serde_json",
  "wbs-filter-design",
