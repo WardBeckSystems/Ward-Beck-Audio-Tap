@@ -48,6 +48,20 @@ curl -s -X POST http://127.0.0.1:8467/api/params -d '{"path":"faders/3/level","v
 
 ## New routes (newest first)
 
+### Declare who, where and on what microphone: `/api/sprockets/declaration`
+
+A SPROCKETS recording carries its capture context (WBSps.ca-Site-building-tools #142): the clock, the gains, the modules
+before each track, and what is declared here. The Tap adds nothing that it does not know. The form in the file is in
+the README of the SPROCKETS module, "The capture context".
+
+| Route | Method | Does |
+|---|---|---|
+| `/api/sprockets/declaration` | GET | `{room?, operator?, sources: [{flow, channel?, microphone?, preamplifier_gain_db?, performer?}]}`, each value as `{value, source, declared_at}` |
+| `/api/sprockets/declaration` | POST | The same keys with plain values; `null` takes one back, a key not given stays. `microphone` is `{maker, model, pattern?, serial_number?}`. `operator` and `performer` are `{name, agreed: true}`: without the agreement the name is refused. `picked_on` (a text) marks a microphone that a page took from a pick on another module; it never replaces a declared one |
+
+Names of people are kept in memory only, until they are taken back or the Tap restarts. This `POST` is not in the log or
+in the command journal, and `GET /api/sprockets` does not give the names. A name in a finished file stays in it.
+
 ### Make a new file from a recording: `POST /api/sprockets/asset`
 
 A finished SPROCKETS recording is read-only on the disk, and nothing in the Tap writes to it again (WBSps.ca-Site-building-tools

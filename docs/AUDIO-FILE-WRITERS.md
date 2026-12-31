@@ -23,7 +23,7 @@ in SPROCKETS and are closed:
 
 | Writer | What it writes | Alters a finished file? |
 |---|---|---|
-| SPROCKETS, `broadcast_wave.rs` (`WaveWriter`) | The captures (Broadcast WAVE). Audio at the end, sizes in the header each second, the checksum at the close | No. The checksum is the last write, then the file is read-only |
+| SPROCKETS, `broadcast_wave.rs` (`WaveWriter`) | The captures (Broadcast WAVE). Audio at the end, sizes in the header each second, changes of the capture context in their room in the header, the checksum at the close | No. The checksum is the last write, then the file is read-only |
 | SPROCKETS, `derive.rs` | Exports and repaired copies, through the same `WaveWriter` | No. It opens the source for reading only, and makes a new file |
 | MOS (Media Object Server protocol), `transfer.rs` | Copies of the media of another machine, in the MOS media folder (`<family>-<machine>_<file>`) | **It can replace an earlier copy**, see below. It cannot reach a capture: another folder and other names |
 | Loop Player, `samples.rs` | The sixteen counting voices, when they are missing | No. A file that exists is kept |
