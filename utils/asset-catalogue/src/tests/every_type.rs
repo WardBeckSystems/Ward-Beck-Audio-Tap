@@ -19,7 +19,7 @@ fn person(name: &str, agreed: bool) -> Value {
 
 /// Values of every data type. The ones with a position have holders of each kind, and the names of one type are inside
 /// the elements of another: a title in a part, an identifier in a part and in a relation.
-fn values() -> Vec<(&'static str, Value)> {
+pub(crate) fn values() -> Vec<(&'static str, Value)> {
     let position = json!({"sample": 48_000, "sample_rate": 48_000});
     let range = json!({"sample": 96_000, "sample_rate": 48_000, "duration_samples": 480, "timecode": {"value": "10:00:02:00", "edit_rate": 25}});
     let timecode = json!({"sample": 0, "sample_rate": 48_000, "timecode": {"value": "10:00:00:00"}});

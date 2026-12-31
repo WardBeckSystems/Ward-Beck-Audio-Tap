@@ -5,7 +5,7 @@
 pub(crate) mod archived_bytes;
 mod database;
 pub(crate) mod every_field;
-mod every_type;
+pub(crate) mod every_type;
 pub(crate) mod exchange;
 pub(crate) mod files;
 mod propagation;

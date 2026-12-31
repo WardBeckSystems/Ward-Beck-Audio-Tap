@@ -110,6 +110,25 @@ impl Edit {
     }
 }
 
+/// What a registration brought that the catalogue did not have before.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Registered {
+    pub is_new_asset: bool,
+    /// The file is at a place where the catalogue did not know this asset.
+    pub is_new_place: bool,
+    /// The asset has its checksum from this registration: the file was closed.
+    pub is_sealed_now: bool,
+    /// The file says that it is an export.
+    pub is_export: bool,
+    /// What the recipe of the file says that it is: `export`, `repair`, `flac`, `adm`. None: it has no recipe.
+    pub make: Option<String>,
+}
+
+/// Tells whether the catalogue has a file at `place`.
+pub(crate) fn has_place(transaction: &Transaction, place: &str) -> Result<bool> {
+    Ok(transaction.query_row("SELECT count(*) FROM asset_file WHERE path = ?1", [place], |row| row.get::<_, i64>(0))? > 0)
+}
+
 /// The catalogue in one database file.
 pub struct Store {
     connection: Mutex<Connection>,
@@ -206,6 +225,12 @@ impl Store {
     /// `not_kept` of the answer, and the asset is registered all the same. So is a technical value of the file that is not
     /// the one in the catalogue: a header can be edited, and to register a file is not a privileged action.
     pub fn register_file(&self, path: &Path) -> Result<Value> {
+        self.register_file_told(path).map(|(asset, _)| asset)
+    }
+
+    /// Does the work of `register_file`, and tells what of it the catalogue did not have before. Why: the asset ledger gets an
+    /// entry for what is new, and none for a file that is registered again (WardBeckSystems/WBSps.ca-Site-building-tools#154).
+    pub fn register_file_told(&self, path: &Path) -> Result<(Value, Registered)> {
         let path = path.canonicalize().map_err(|error| Error::NotFound(format!("{}: {error}", path.display())))?;
         let place = path.to_str().ok_or_else(|| Error::Refused(format!("{}: the name is not Unicode text", path.display())))?;
         // Not a pipe or a device: reading one can wait for ever.
@@ -229,6 +254,7 @@ impl Store {
             transaction.execute(sql, (uuid, &file.audio_sha256, &file.source, role))?;
             // Another asset at the same place: its file is gone from there, and so are its profile and its queue.
             transaction.execute("DELETE FROM asset_file WHERE path = ?1 AND asset_uuid <> ?2", (place, uuid))?;
+            let is_new_place = !has_place(transaction, place)?;
             transaction.execute(&format!("INSERT INTO asset_file (path, asset_uuid, seen_at) VALUES (?1, ?2, {NOW}) ON CONFLICT (path) DO UPDATE SET seen_at = excluded.seen_at"), (place, uuid))?;
             // A file that has its checksum now, and had none before, was finished in between: its facts are new.
             let is_finished_now = known.is_none() && file.audio_sha256.is_some();
@@ -248,7 +274,8 @@ impl Store {
             if !not_kept.is_empty() {
                 asset["not_kept"] = json!(not_kept);
             }
-            Ok(asset)
+            let told = Registered { is_new_asset: is_new, is_new_place, is_sealed_now: file.audio_sha256.is_some() && (is_new || is_finished_now), is_export: file.is_export(), make: file.recipe["make"].as_str().map(String::from) };
+            Ok((asset, told))
         })
     }
 
