@@ -71,6 +71,7 @@ const PLACES: &[(&str, Touches, &str)] = &[
     ("modules/SUB MODULE - COMS.WBSps.ca/rust/src/store.rs", NoRecording, "settings or state of the program: written beside, then renamed"),
     ("modules/SUB MODULE - COMS.WBSps.ca/rust/src/own_process.rs", NoRecording, "tests only: the folder of one test"),
     ("modules/SUB MODULE - Faders.WBSps.ca/rust/src/own_process.rs", NoRecording, "tests only: the folder of one test"),
+    ("modules/SUB MODULE - Faders.WBSps.ca/rust/src/listen.rs", NoRecording, "settings or state of the program: written beside, then renamed"),
     ("modules/SUB MODULE - Codec-Link.WBSps.ca/rust/src/store.rs", NoRecording, "settings or state of the program: written beside, then renamed"),
     ("modules/SUB MODULE - NDI.WBSps.ca/rust/src/store.rs", NoRecording, "settings or state of the program: written beside, then renamed"),
     ("modules/SUB MODULE - NMOS-BCP-008.WBSps.ca/rust/src/dead.rs", NoRecording, "live signals in shared memory (MXL (Media eXchange Layer) flows and rings)"),
