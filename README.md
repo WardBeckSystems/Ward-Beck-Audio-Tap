@@ -741,6 +741,9 @@ their files in the comment of their `lib.rs`). Each application in `apps/` and e
 
 ## Reference documents
 
+- [docs/releases/next-pfl-afl.md](docs/releases/next-pfl-afl.md): PFL, AFL and the SOLO mode (not yet released)
+- [docs/releases/next-send-budget.md](docs/releases/next-send-budget.md): Send budgets on network adapters (not yet released)
+- [docs/releases/v26.12.31.md](docs/releases/v26.12.31.md): Ward-Beck Audio Tap 26.12.31
 - [SBOM.md](SBOM.md): Software Bill of Materials (SBOM) — Ward-Beck-Audio-Tap
 - [docs/PAM-DESIGN.md](docs/PAM-DESIGN.md): Production asset management: the one design of the recordings, the catalogue, the ledger and the delivery, and where each part lives
 - [docs/AUDIO-FORMATS.md](docs/AUDIO-FORMATS.md): The audio file formats that each part reads and writes, RF64 above 4 GB, FLAC copies, and edit lists
