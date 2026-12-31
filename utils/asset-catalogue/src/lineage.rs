@@ -9,8 +9,8 @@ use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::collections::HashSet;
 
-/// The most ancestors, and the most descendants, in one answer.
-const MOST_STEPS: usize = 10_000;
+/// The most relations, the most ancestors and the most descendants in one answer.
+pub(crate) const MOST_STEPS: usize = 10_000;
 
 /// One relation between two assets, seen from one of them.
 pub(crate) struct Edge {
@@ -79,17 +79,19 @@ impl Store {
     /// - `relations`: `{entry_id, relation, asset, target, side}`. `asset` declares it; `side` is where the other end is,
     ///   seen from the asset that was asked for.
     /// - `ancestors` and `descendants`: `{uuid, steps, in_catalogue}`, by the relations of the family `Family::Lineage`.
-    /// - `complete`: false when there are more than `MOST_STEPS` in one of the two.
+    /// - `complete`: false when there are more than `MOST_STEPS` in one of the three.
     ///
     /// The asset may be one that only a relation names: what was made from a lost source can still be found.
     pub fn lineage(&self, uuid: &str) -> Result<Value> {
         let uuid = uuid_of(uuid)?;
         self.read(|transaction| {
             let in_catalogue = |uuid: &str| transaction.query_row("SELECT count(*) FROM asset WHERE uuid = ?1", [uuid], |row| row.get::<_, bool>(0));
-            let edges = edges(transaction, &uuid)?;
+            let mut edges = edges(transaction, &uuid)?;
+            let every_edge = edges.len() <= MOST_STEPS;
             if edges.is_empty() && !in_catalogue(&uuid)? {
                 return Err(Error::NotFound(format!("{uuid}: no such asset in the catalogue, and no relation names it")));
             }
+            edges.truncate(MOST_STEPS);
             let relations: Vec<Value> = edges
                 .iter()
                 .map(|edge| {
@@ -106,7 +108,7 @@ impl Store {
                 Ok((steps.collect::<Result<_>>()?, complete))
             };
             let ((ancestors, every_ancestor), (descendants, every_descendant)) = (side(Side::Above)?, side(Side::Below)?);
-            Ok(json!({"uuid": uuid, "relations": relations, "ancestors": ancestors, "descendants": descendants, "complete": every_ancestor && every_descendant}))
+            Ok(json!({"uuid": uuid, "relations": relations, "ancestors": ancestors, "descendants": descendants, "complete": every_edge && every_ancestor && every_descendant}))
         })
     }
 }

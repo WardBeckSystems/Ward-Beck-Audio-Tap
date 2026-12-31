@@ -13,6 +13,7 @@
 //!
 //! Nothing here runs on an audio thread: every call may wait for the disk.
 
+mod affected;
 mod ebucore;
 mod entry;
 mod error;

@@ -4805,6 +4805,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "wbs-asset-address"
+version = "26.12.22"
+dependencies = [
+ "serde_json",
+ "sha2 0.10.9",
+ "wbs-plugin",
+]
+
+[[package]]
 name = "wbs-asset-catalogue"
 version = "26.12.30"
 dependencies = [
@@ -4814,6 +4823,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "uuid",
+ "wbs-asset-address",
 ]
 
 [[package]]
@@ -4992,6 +5002,7 @@ version = "26.12.30"
 dependencies = [
  "serde_json",
  "symphonia",
+ "wbs-asset-address",
  "wbs-fault-detectors",
  "wbs-log",
  "wbs-mxl",
@@ -5007,6 +5018,7 @@ version = "26.12.30"
 dependencies = [
  "serde",
  "serde_json",
+ "wbs-asset-address",
  "wbs-asset-catalogue",
  "wbs-common",
  "wbs-log",
@@ -5570,6 +5582,7 @@ version = "26.12.30"
 dependencies = [
  "serde_json",
  "symphonia",
+ "wbs-asset-address",
  "wbs-log",
  "wbs-mxl",
  "wbs-plugin",
@@ -6740,6 +6753,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tiny_http",
+ "wbs-asset-address",
  "wbs-common",
  "wbs-fault-detectors",
  "wbs-log",

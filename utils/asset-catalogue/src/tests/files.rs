@@ -296,3 +296,58 @@ fn an_asset_that_is_archived_or_edited_while_its_file_is_written_keeps_the_old_f
     assert_eq!(state(&export), before);
     assert!(run_queue(&store).is_empty());
 }
+
+/// A FLAC copy as SPROCKETS writes it: it has a UUID (Universally Unique Identifier) of its own, and names its source.
+fn flac_copy(uuid: &str, source: &str) -> Vec<u8> {
+    let comments = [format!("FILE_UID={uuid}"), format!("PARENT_UID={source}"), format!("AUDIO_SHA256={}", "a".repeat(64)), r#"RECIPE={"make":"flac","first_track":1}"#.to_string()];
+    let mut block = [&4u32.to_le_bytes()[..], b"test", &(comments.len() as u32).to_le_bytes()].concat();
+    for comment in &comments {
+        block.extend([&(comment.len() as u32).to_le_bytes()[..], comment.as_bytes()].concat());
+    }
+    [&b"fLaC\0\0\0\x22"[..], &[0; 34], &[0x84], &(block.len() as u32).to_be_bytes()[1..], &block].concat()
+}
+
+/// Every copy that SPROCKETS makes has its edge. The catalogue never writes into this one.
+#[test]
+fn a_flac_copy_is_registered_with_its_source_and_is_archived() {
+    let folder = Folder::new("flac");
+    let store = folder.store();
+    let path = folder.0.join("take.flac");
+    std::fs::write(&path, flac_copy(EXPORT, TAKE)).unwrap();
+    let asset = store.register_file(&path).unwrap();
+    assert_eq!((&asset["role"], &asset["derived_from"], &asset["audio_sha256"]), (&json!("archived"), &json!(TAKE), &json!("a".repeat(64))));
+    assert_eq!(store.affected(&[TAKE.into()], 0, 10).unwrap()["affected"][0]["files"], json!([path]));
+    store.set_profile("all", &every_type_for_a_file()).unwrap();
+    assert!(store.set_file_profile(path.to_str().unwrap(), Some("all")).is_err());
+    std::fs::write(&path, &flac_copy(EXPORT, TAKE)[..60]).unwrap();
+    assert!(matches!(store.register_file(&path), Err(Error::Refused(reason)) if reason.contains("FLAC")));
+}
+
+/// A file for more than 4 gigabytes, here a small one: the size of its audio is in another chunk.
+#[test]
+fn a_long_wave_file_is_registered_and_never_written() {
+    let folder = Folder::new("long");
+    let store = folder.store();
+    for (form, size) in [(b"RF64", AUDIO.len() as u64), (b"BW64", u64::MAX)] {
+        let path = folder.0.join("long.wav");
+        let _ = std::fs::remove_file(&path);
+        write_wave(&path, EXPORT, Some("export"), AUDIO, &[]);
+        let mut bytes = std::fs::read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let audio = bytes.windows(4).position(|window| window == b"data").unwrap();
+        bytes[audio + 4..audio + 8].copy_from_slice(&u32::MAX.to_le_bytes());
+        bytes[..4].copy_from_slice(form);
+        let sizes = [&b"ds64\x18\0\0\0"[..], &0u64.to_le_bytes(), &size.to_le_bytes(), &0u64.to_le_bytes()].concat();
+        std::fs::write(&path, [&bytes[..12], &sizes, &bytes[12..]].concat()).unwrap();
+        let asset = store.register_file(&path).unwrap();
+        assert_eq!((&asset["uuid"], &asset["derived_from"]), (&json!(EXPORT), &json!(TAKE)));
+        store.set_profile("all", &every_type_for_a_file()).unwrap();
+        let place = path.to_str().unwrap();
+        let before = std::fs::read(&path).unwrap();
+        store.set_file_profile(place, Some("all")).unwrap();
+        let outcomes = run_queue(&store);
+        assert!(outcomes.len() == 1 && outcomes[0].state == "refused" && outcomes[0].message.as_deref().unwrap_or_default().contains("4 gigabytes"), "{outcomes:?}");
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        store.set_file_profile(place, None).unwrap();
+    }
+}

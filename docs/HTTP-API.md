@@ -59,6 +59,7 @@ only read (WBSps.ca-Site-building-tools #144, [utils/ingest](../utils/ingest/REA
 |---|---|---|
 | `/api/import` | GET | `{error, sources, stores: [{store, open, assets}], uploads, jobs}`, the newest job first: `{job, store, state, files, counts, current, results}` |
 | `/api/import?find=<words>` | GET | `{found: [{uuid, state, file, source_name, store}]}`: the assets whose names and headers have every word |
+| `/api/import?quarantine=1` | GET | `{quarantine: [{uuid, path, source_name, reasons}], closed}`: every file in the quarantine of the open stores. `closed`: the stores that are not open, whose quarantine is not known |
 | `/api/import?uuid=<uuid>` | GET | The record of an asset; 404 when there is none |
 | `/api/import` | POST | `{"action": "import", "store", "files": [path]}` or `{"action": "import", "store", "folder": path}` (with the folders in it). The answer is `{job}` |
 | `/api/import` | POST | `{"action": "stop", "job"?}`: one job, or all jobs and uploads. A copy that is stopped is removed |
@@ -132,7 +133,10 @@ metadata into export files that have an export profile, and never into an archiv
 | `/api/catalogue` | `{state, assets, write_back, data_types, profiles}`. `state` is `ready`, or `unavailable` with the `error` |
 | `/api/catalogue?uuid=<uuid>` | The asset: `role` (`archived`, `export`), `revision`, `files`, and `entries` by data type, each `{entry_id, value, source, changed_at, may_leave}`. `may_leave` false: the value goes into no document. A person beside a value (`attributor`, `agent`) without `agreed` is left out of the documents, and the value is not; a rating by such a person (`provider`) stays out as a whole |
 | `/api/catalogue?search=<words>` | `{found: [{uuid, entry_id, data_type, language, text}]}`. `&language=fr`, `&data_type=titles`, `&limit=` |
-| `/api/catalogue?lineage=<uuid>` | The relations of an asset from both ends, `relations: [{entry_id, relation, asset, target, side}]`, and over every step its `ancestors` and `descendants`, `[{uuid, steps, in_catalogue}]`. `complete` is false when there are more than 10000 of either |
+| `/api/catalogue?lineage=<uuid>` | The relations of an asset from both ends, `relations: [{entry_id, relation, asset, target, side}]`, and over every step its `ancestors` and `descendants`, `[{uuid, steps, in_catalogue}]`. `complete` is false when there are more than 10000 of one of the three |
+| `/api/catalogue?address=<urn:uuid:…>` | Which file has this address now: `{address, uuid, state, files: [{path, from}], reason, absent, not_asked}`. It looks at the places that the catalogue has, in the folders of SPROCKETS with the connected drives, and in the stores of IMPORT, and reads the UUID in each file before it gives it. `state` is `found`, `quarantined` (then `files` is empty), `not found`, or `unknown` when a part of the Tap could not be asked. `absent` has the places that are not connected. The first look at a large drive can take minutes. The carts, the loops and the players find a moved file with it |
+| `/api/catalogue?affected=<uuid>` | Everything that has the audio of the asset in it, the nearest first: `{count, complete, affected: [{uuid, steps, source, through: {asset, relation}, in_catalogue, files}]}`. It follows what was made from it (derivations, versions, copies in other formats) and the whole that it is a part of. `&limit=` (1000), `&offset=`; `complete` is false above 200000 assets |
+| `/api/catalogue?affected=1` | The same for every recording that is bad now: in the quarantine of IMPORT, or changed, missing or unreadable in the last check of the ledger. `sources: [{uuid, faults: [{fault, path, reasons, good_copies}]}]` says which; `without_identity` has those with no UUID, from which nothing is found. `not_known` names each part that could not be asked: only with an empty `not_known` is an empty list good news |
 | `/api/catalogue?assets=<offset>` | The assets, the last changed one first. `&limit=` |
 | `/api/catalogue?reconcile=<uuid>` | What is planned beside what was published: `{planned: [{planned, as_run, matched_by, late_seconds, longer_seconds}], not_planned}`. `matched_by` is `identifier` or `time`; `&tolerance=<seconds>` (1800) is the most between two times |
 | `/api/catalogue?broadcast_day=<2026-12-30>` | `{dates: [{uuid, entry_id, kind, broadcast_day, date, time}]}`: the dates on that broadcast day, in the order in which they happen. An item at 1 a.m. with the broadcast day before is there. With no declared broadcast day, the day is that of the date |
@@ -142,7 +146,7 @@ metadata into export files that have an export profile, and never into an archiv
 
 | POST body | Does |
 |---|---|
-| `{"action": "register", "path"}` | Reads the identity in a WAVE file and keeps the asset with this place. `"uuid"` in place of `"path"`: an asset with no file |
+| `{"action": "register", "path"}` | Reads the identity in a WAVE file (RF64 and BW64 too) or a FLAC copy of SPROCKETS and keeps the asset with this place. `"uuid"` in place of `"path"`: an asset with no file |
 | `{"action": "add", "uuid", "data_type", "value", "source"?, "revision"?}` | Adds a value |
 | `{"action": "change", "uuid", "entry_id", "value", "source"?, "revision"?}` | Puts a value in the place of another |
 | `{"action": "remove", "uuid", "entry_id", "revision"?}` | Removes a value |
@@ -175,7 +179,8 @@ the UUID (Universally Unique Identifier).
 | `{"uuid", "make": "flac", "context"?: true}` | `<name>.flac`: a FLAC (Free Lossless Audio Codec) copy with the same samples. More than 8 tracks: `<name> tracks 1-8.flac` … With the capture context (room, microphones, names) only when asked. Refused as an export is |
 
 The answer is `{uuid, path, audio_sha256, read_only, not_read_only, clipped_samples, derived_from: {uuid, audio_sha256, file, recipe}}`.
-For `flac` it is `{files: [ … ]}` with the same keys for each file, without `clipped_samples`. It comes when each file is written,
+For `flac` it is `{files: [ … ]}` with the same keys for each file, without `clipped_samples`. Each new file goes into the
+catalogue with the relation to its source: `in_catalogue`, or the reason in `not_in_catalogue`. It comes when each file is written,
 decoded again and compared (minutes for the largest recordings). The formats: [AUDIO-FORMATS.md](AUDIO-FORMATS.md).
 In `GET /api/sprockets`, each row of `files` has `read_only`: `null` until the file is closed, `false` when its disk does
 not keep file permissions (`error` then gives the reason).
@@ -310,7 +315,7 @@ The Tap keeps and logs none of these requests.
 
 `GET` gives `folder`, `library`, `format`, `formats`, `auto`, `loop`, `repeat`, `match`, `fault`, `deck` and `loop_player`
 (each with `state`, `name`, `position`, `remaining`, `length`, `cued`, `late_frames`, `fault`), `loop_player_file` and
-`playlist`. `match_decibels` is the gain that MATCH gave the file on air, and in `cued` the gain that it will give the next
+`playlist` (`file`, `on_air`, `cued`, and `error` when the file is not found, else `null`). `match_decibels` is the gain that MATCH gave the file on air, and in `cued` the gain that it will give the next
 one. It is `null` for a file that plays unmatched; `not_measured` says why.
 
 `POST` takes one of: `add`, `add_all`, `remove`, `move` (`[entry, ±1]`), `rescan`, `cue`, `cue_number` (from 1), `play`,

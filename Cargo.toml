@@ -104,6 +104,8 @@ apkaudio-maclookup = { git = "https://github.com/LikeDotAudio/APK.plugin.protoco
 wbs-log = { path = "SUB MODULE - core/utils/log" }
 wbs-samples = { path = "SUB MODULE - core/utils/samples" }
 wbs-wave = { path = "SUB MODULE - core/utils/wave" }
+# the address of an asset, which does not depend on its place, and the saved lists that follow their files by it (tools #149)
+wbs-asset-address = { path = "SUB MODULE - core/utils/asset-address" }
 wbs-sys = { path = "SUB MODULE - core/utils/sys" }
 wbs-common = { path = "SUB MODULE - core/utils/common" }
 wbs-values = { path = "SUB MODULE - core/utils/values" }
@@ -302,6 +304,7 @@ wbs-nmos-model = { path = "SUB MODULE - core/utils/nmos-model" }
 wbs-golden = { path = "SUB MODULE - core/utils/golden" }
 wbs-samples = { path = "SUB MODULE - core/utils/samples" }
 wbs-wave = { path = "SUB MODULE - core/utils/wave" }
+wbs-asset-address = { path = "SUB MODULE - core/utils/asset-address" }
 wbs-pass-proof = { path = "SUB MODULE - core/utils/pass-proof" }
 
 [patch."https://github.com/WardBeckSystems/M452S-Generators.WBSps.ca"]

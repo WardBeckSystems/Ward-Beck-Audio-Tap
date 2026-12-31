@@ -5,7 +5,7 @@
 //! GET  /api/avplayer  {folder, library: [file], format, formats: [name], auto, loop, repeat, match, fault,
 //!                      deck: {state, name, position, remaining, length, cued: {name, position, ready, loading,
 //!                      lufs, match_decibels, held_by_peak, not_measured}, match_decibels, late_frames, fault}, loop_player: {… the same},
-//!                      playlist: [{file, on_air, cued}], flows: [{picture, sound, engine}]}
+//!                      playlist: [{file, error, on_air, cued}], flows: [{picture, sound, engine}]}
 //! POST /api/avplayer  {"add": file}  {"add_all": true}  {"remove": i}  {"move": [i, -1 | 1]}  {"rescan": true}
 //!                     {"cue": i}  {"cue_number": 1…}  {"play": true}  {"next": true}  {"stop": true}
 //!                     {"auto" | "loop" | "repeat" | "match": true | false | "toggle"}  {"format": name}
@@ -19,6 +19,7 @@
 use crate::player::{self, Player, DECK, LOOP};
 use crate::{library, output};
 use serde_json::{json, Map, Value};
+use wbs_asset_address::{identity_of, Address};
 
 /// What a reply says about one output.
 fn describe(player: &Player, channel: usize) -> Value {
@@ -40,7 +41,7 @@ fn describe(player: &Player, channel: usize) -> Value {
         "remaining": if state.on_air() { format.seconds(length.saturating_sub(shown)) } else { 0.0 },
         "length": format.seconds(length),
         "cued": {
-            "name": slot.cued_file,
+            "name": player.references.shown(&slot.cued_file),
             "number": player.position(slot.cued).map_or(0, |position| position + 1),
             "ready": cued.is_some(),
             "loading": slot.loading,
@@ -66,7 +67,7 @@ fn reply_of(player: &Player) -> Value {
     let playlist: Vec<Value> = player
         .items
         .iter()
-        .map(|item| json!({"file": item.file, "on_air": player.slots[DECK].on_air == Some(item.identifier), "cued": player.slots[DECK].cued == Some(item.identifier)}))
+        .map(|item| json!({"file": player.references.shown(&item.file), "error": player.references.problem(&item.file), "on_air": player.slots[DECK].on_air == Some(item.identifier), "cued": player.slots[DECK].cued == Some(item.identifier)}))
         .collect();
     let flows: Vec<Value> = (0..2).map(|channel| json!({"picture": output::PICTURE_FLOWS[channel], "sound": output::SOUND_FLOWS[channel], "engine": output::engine_flow(channel)})).collect();
     json!({
@@ -81,7 +82,7 @@ fn reply_of(player: &Player) -> Value {
         "fault": player.output_fault,
         "deck": describe(player, DECK),
         "loop_player": describe(player, LOOP),
-        "loop_player_file": player.settings.loop_player_file,
+        "loop_player_file": player.references.shown(&player.settings.loop_player_file),
         "playlist": playlist,
         "flows": flows,
     })
@@ -96,10 +97,29 @@ fn switched(value: &Value, now: bool) -> Result<bool, String> {
     }
 }
 
+/// Gives the address of each file of the media folder that a request picks. It reads the head of each one, so it has no lock
+/// while it does.
+fn picked(name: &str, value: &Value) -> Vec<(String, Option<Address>)> {
+    let files: Vec<String> = match (name, value.as_str()) {
+        ("add_all", _) => player::player().library.clone(),
+        ("add" | "loop_load", Some(file)) => player::player().library.iter().filter(|known| *known == file).cloned().collect(),
+        _ => return Vec::new(),
+    };
+    let folder = library::folder();
+    let address = |file: &str| identity_of(&folder.join(file)).filter(|identity| !identity.is_quarantined).map(|identity| identity.address);
+    files.into_iter().map(|file| (file.clone(), address(&file))).collect()
+}
+
 /// Does one request and gives the new state.
 pub fn post(request: &Map<String, Value>) -> Result<Value, String> {
-    let mut player = player::player();
     let (name, value) = request.iter().next().filter(|_| request.len() == 1).ok_or("one command in each request")?;
+    if name == "rescan" {
+        player::rescan();
+        return Ok(status());
+    }
+    let picked = picked(name, value);
+    let mut player = player::player();
+    player.pick(picked);
     command(&mut player, name, value)?;
     if matches!(name.as_str(), "add" | "add_all" | "remove" | "move" | "auto" | "loop" | "repeat" | "match" | "format" | "loop_load") {
         player.save();
@@ -119,10 +139,6 @@ fn command(player: &mut Player, name: &str, value: &Value) -> Result<(), String>
             let pair = value.as_array().filter(|pair| pair.len() == 2).ok_or("move is [entry, -1 or 1]")?;
             let position = pair[0].as_u64().ok_or("an entry is a whole number")?;
             player.move_item(position as usize, pair[1].as_i64().ok_or("a step is -1 or 1")?)
-        }
-        "rescan" => {
-            player.library = library::scan(&library::folder());
-            Ok(())
         }
         "cue" | "cue_number" => {
             let position = if name == "cue" { place()? } else { (value.as_f64().ok_or("an entry is a number")?.round() as usize).checked_sub(1).ok_or("entries count from 1")? };
@@ -155,8 +171,7 @@ fn command(player: &mut Player, name: &str, value: &Value) -> Result<(), String>
         "loop_load" => player::load_loop(player, file()?),
         "loop_play" => {
             if player.channels[LOOP].cued.is_none() && !player.slots[LOOP].loading && !player.channels[LOOP].on_air() {
-                let stored = player.settings.loop_player_file.clone();
-                player::load_loop(player, &stored)?;
+                player::load_stored_loop(player)?;
             }
             player.channels[LOOP].take = true;
             Ok(())

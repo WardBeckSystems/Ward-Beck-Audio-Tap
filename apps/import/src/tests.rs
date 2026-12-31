@@ -137,6 +137,7 @@ fn a_store_that_another_tap_holds_is_told_in_the_job() {
     place.desk.run_next();
     let job = place.desk.status()["jobs"][0].clone();
     assert!(job["results"][0]["error"].as_str().unwrap().contains("another Audio Tap"), "{job}");
+    assert_eq!(place.desk.quarantine(), json!({"quarantine": [], "closed": [place.path("store")]}), "not known is not empty");
     drop(other);
     place.post(import).unwrap();
     place.desk.run_next();
@@ -157,6 +158,10 @@ fn a_rejected_file_comes_in_with_an_override() {
     let result = place.desk.status()["jobs"][0]["results"][0].clone();
     assert_eq!(result["outcome"], json!("quarantined"));
     assert!(result["reasons"][0].as_str().unwrap().contains("47952 Hz"), "{result}");
+    let quarantine = place.desk.quarantine();
+    let file = &quarantine["quarantine"][0];
+    assert_eq!((&file["uuid"], &file["path"], &file["reasons"], &quarantine["closed"]), (&result["uuid"], &json!(place.path("store/Quarantine/slow.wav")), &result["reasons"], &json!([])));
+    assert!(file["uuid"].is_string(), "{quarantine}");
     for (by, why) in [("", "why"), ("Editor", "")] {
         assert!(place.post(json!({"action": "override", "store": place.path("store"), "file": "slow.wav", "by": by, "why": why})).is_err());
     }
@@ -166,4 +171,5 @@ fn a_rejected_file_comes_in_with_an_override() {
     let result = place.desk.status()["jobs"][0]["results"][0].clone();
     assert_eq!((&result["outcome"], &result["overrides"][0]["by"], &result["overrides"][0]["why"]), (&json!("imported"), &json!("Editor"), &json!("wanted")));
     assert!(place.folder.join("store/slow.wav").is_file());
+    assert_eq!(place.desk.quarantine(), json!({"quarantine": [], "closed": []}));
 }
