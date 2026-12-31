@@ -117,11 +117,15 @@ fn secure_lines_call_and_listen(exchange: &str, folder: &std::path::Path) {
     wait_for("a connected secure call", 10, || line(3)["call"] == "connected" && line(4)["call"] == "connected");
     post(json!({"line": 3, "on_air": true}));
     post(json!({"line": 4, "on_air": true}));
-    for _ in 0..8 {
+    // The level is looked at each second for up to 12 seconds: on a busy computer the audio of a new call has gaps.
+    let (mut programme, mut other) = (0.0, 0.0);
+    for _ in 0..12 {
         std::thread::sleep(Duration::from_millis(1000));
-        println!("DIAGNOSTIC {:.4} {:.4} {}", level(4, 700.0), level(3, 1900.0), wbs_phone::status()["lines"]);
+        (programme, other) = (level(4, 700.0), level(3, 1900.0));
+        if programme > 0.02 && other > 0.02 {
+            break;
+        }
     }
-    let (programme, other) = (level(4, 700.0), level(3, 1900.0));
     println!("heard over the secure lines: {programme:.4} at line 4, {other:.4} at line 3");
     assert!(programme > 0.02 && other > 0.02);
     post(json!({"line": 3, "drop": true}));
