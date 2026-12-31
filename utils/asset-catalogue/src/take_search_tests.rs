@@ -85,6 +85,8 @@ fn the_words_can_be_in_different_texts_and_a_place_is_what_is_played() {
     assert_eq!(take.audition, Audition { uuid: TAKE.into(), first_sample: 400, last_sample: Some(499), sample_rate: Some(48_000), is_part: true });
     assert!(!words("interview").takes[0].audition.is_part);
     assert_eq!(words("interview boat").count, 0);
+    // One word many times is one search.
+    assert_eq!(words(&"harbour ".repeat(10_000)).takes, words("harbour").takes);
     // A place without an end goes to the end of the recording. One at another sample rate, or behind the end, is not played.
     for (position, expected) in [(json!({"sample": 900, "sample_rate": 48_000}), (900, true)), (json!({"sample": 900, "sample_rate": 44_100}), (0, false)), (json!({"sample": 1000, "sample_rate": 48_000}), (0, false))] {
         add(&store, TAKE, "events", json!({"kind": "event", "type": {"label": "cue"}, "names": [{"text": "Marker"}], "position": position}));
@@ -227,6 +229,7 @@ fn a_wrong_question_is_refused_with_its_reason() {
         (TakeQuery { category: some(" "), ..TakeQuery::default() }, "category"),
         (TakeQuery { first_day: some("2026-02-30"), ..TakeQuery::default() }, "is not a day"),
         (TakeQuery { first_day: some("2026-02-20"), last_day: some("2026-02-10"), ..TakeQuery::default() }, "after"),
+        (TakeQuery { words: Some((0..17).map(|number| format!("word{number} ")).collect()), ..TakeQuery::default() }, "at most 16"),
     ] {
         let result = store.find_takes(&query);
         assert!(matches!(&result, Err(Error::Refused(told)) if told.contains(reason)), "{query:?}: {result:?}");

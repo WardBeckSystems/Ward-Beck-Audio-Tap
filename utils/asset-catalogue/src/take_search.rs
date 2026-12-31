@@ -25,7 +25,7 @@ use crate::types::music::{key_name, read_key, Mode};
 use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 /// The most takes in one answer.
 const MOST_TAKES: u32 = 200;
@@ -33,6 +33,8 @@ const MOST_TAKES: u32 = 200;
 const TEMPO_TOLERANCE: f64 = 3.0;
 /// The grade of a tempo that was heard at half or at double the one that is looked for. Why: the ear of the program cannot tell them apart.
 const OTHER_OCTAVE: f64 = 0.5;
+/// The most different words of one question. Why: each is a search of its own, and the catalogue waits for it.
+const MOST_WORDS: usize = 16;
 /// The most reasons that one part of the question gives for one take.
 const MOST_REASONS: usize = 5;
 
@@ -160,9 +162,13 @@ fn with_word(connection: &Connection, query: &str) -> Result<Matches> {
 
 /// Finds the takes that have every word, each in any of their texts.
 fn with_words(connection: &Connection, words: &str) -> Result<Matches> {
-    let queries: Vec<String> = words.split_whitespace().filter_map(query_of).collect();
+    // A word that is there two times asks nothing more.
+    let queries: BTreeSet<String> = words.split_whitespace().filter_map(query_of).collect();
     if queries.is_empty() {
         return refused("words: a word to look for");
+    }
+    if queries.len() > MOST_WORDS {
+        return refused(format!("words: at most {MOST_WORDS}, each one is a search"));
     }
     let count = queries.len() as f64;
     let mut all: Option<Matches> = None;
