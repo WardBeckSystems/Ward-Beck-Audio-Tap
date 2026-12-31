@@ -268,6 +268,9 @@ fn apk_error(problems: &[String], has_fix: bool) -> Option<String> {
     }
 }
 
+/// One network interface as the sniffer names it: the name, the index, the hardware address and the IPv4 address.
+type SnifferInterface = (String, u32, [u8; 6], std::net::Ipv4Addr);
+
 /// Opens the sockets of the sniffer on each interface but the local only ones, such as Wi-Fi. Why: the sniffer crate joins
 /// by itself, so the gate of the joins (wbs-net) does not see it (Ward-Beck-Audio-Tap#183).
 fn open_transports() -> apkaudio_ptp::monitor::Transports {
@@ -277,7 +280,32 @@ fn open_transports() -> apkaudio_ptp::monitor::Transports {
     }
     let interfaces = net::list_interfaces().unwrap_or_default().into_iter().filter(|(_, index, _, _)| !wbs_net::is_local_only(*index)).collect();
     let system_may_pick = wbs_net::refuse_join_on_address(net::PTP_PRIMARY_GROUP, std::net::Ipv4Addr::UNSPECIFIED).is_none();
-    Transports::open_on(interfaces, system_may_pick)
+    open_transports_on(interfaces, system_may_pick)
+}
+
+/// Opens the sockets of the sniffer on the given interfaces only.
+///
+/// Why no UDP (User Datagram Protocol) when the system may not pick: `UdpCapture::open` of the sniffer crate also joins on the
+/// interface that the system picks, and that one is local only here. The capture of raw Ethernet stays. A later version of
+/// the crate has `Transports::open_on`, which joins on the given interfaces alone; then this function can go.
+fn open_transports_on(interfaces: Vec<SnifferInterface>, system_may_pick: bool) -> apkaudio_ptp::monitor::Transports {
+    use apkaudio_ptp::{monitor::Transports, net};
+    let mut problems = Vec::new();
+    let mut udp = Vec::new();
+    if system_may_pick {
+        for port in [net::PORT_EVENT, net::PORT_GENERAL] {
+            match net::UdpCapture::open(port, &interfaces) {
+                Ok(capture) => udp.push(capture),
+                Err(error) => problems.push(format!("UDP port {port} unavailable ({}): PTPv1 and PTPv2 over UDP will not be seen", net::explain_error(&error))),
+            }
+        }
+    } else {
+        problems.push("the system would listen for PTP on an interface that is local only, such as Wi-Fi: PTPv1 and PTPv2 over UDP will not be seen".into());
+    }
+    let layer_2 = net::L2Capture::open(&interfaces)
+        .map_err(|error| problems.push(format!("raw capture unavailable ({}): gPTP and PTPv2 over Ethernet will not be seen", net::explain_error(&error))))
+        .ok();
+    Transports { udp, layer_2, interfaces, problems }
 }
 
 /// Runs the built-in sniffer until the stop. Each second, it writes the rows, events and fix into the registry.
@@ -373,7 +401,8 @@ pub(crate) fn run_ptp_apk(stop: Arc<AtomicBool>) {
                     started.elapsed().as_secs_f64(),
                 ))
                 .unwrap_or(Value::Null);
-                let blocked = snapshot["counts"]["udp_blocked"].as_bool().unwrap_or(false);
+                // Why the socket too: with no UDP socket, nothing can arrive, and the firewall is not the reason.
+                let blocked = !transports.udp.is_empty() && snapshot["counts"]["udp_blocked"].as_bool().unwrap_or(false);
                 let rows = parse_ptp_discovery(&apk_rows(&snapshot, &vendor)).unwrap_or_default();
                 {
                     let mut registry_guard = registry();
@@ -413,6 +442,15 @@ pub(crate) fn run_ptp_apk(stop: Arc<AtomicBool>) {
 mod tests {
     use super::*;
     use apkaudio_ptp::message::Variant;
+
+    /// Where the system would pick a local only interface, no UDP socket opens, and the reason is told.
+    #[test]
+    fn no_udp_where_the_system_would_pick_a_local_only_interface() {
+        let transports = open_transports_on(Vec::new(), false);
+        assert!(transports.udp.is_empty());
+        assert!(transports.problems[0].contains("local only"));
+        assert!(apk_fix(&transports.problems[..1], false, "tap").is_none());
+    }
 
     /// Makes the key of a gPTP clock, from its own port `port_number`.
     fn clock(port_number: u16) -> PortKey {

@@ -597,6 +597,9 @@ mod tests {
             return; // this machine has no network: its packets have no way out to refuse
         }
         set_adapters_for_test(Some(vec![NetworkAdapter::new(900, "wlp2s0", Medium::Wireless, &[host])]));
+        // A dry run opens no socket, so its sender never reads blocked, and another test (remembered.rs) leaves it on.
+        let dry_run_before = std::env::var_os("WBS_DRY_RUN");
+        std::env::set_var("WBS_DRY_RUN", "0");
         let flow = fake_source("wireless", true, u64::MAX);
         let sender_state = start(&flow, Engine::Native, SocketAddrV4::new(std::net::Ipv4Addr::new(239, 255, 83, 3), 5004));
         std::thread::sleep(Duration::from_millis(300));
@@ -604,6 +607,10 @@ mod tests {
         let (running, blocked) = (sender_state.running.load(Ordering::Relaxed), sender_state.blocked.load(Ordering::Relaxed));
         drop(sender_state); // its thread ends before the adapters of this machine come back
         set_adapters_for_test(None);
+        match dry_run_before {
+            Some(value) => std::env::set_var("WBS_DRY_RUN", value),
+            None => std::env::remove_var("WBS_DRY_RUN"),
+        }
         assert!(running && blocked, "on, and blocked");
         assert_eq!(error, "send: adapter wlp2s0 is wireless: local only (\"adapters\" in tap.json changes it)");
     }
