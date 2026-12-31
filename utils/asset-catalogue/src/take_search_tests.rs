@@ -107,6 +107,13 @@ fn a_tempo_or_a_key_that_was_heard_counts_only_where_nobody_declared_one() {
     store.keep_heard_music(EXPORT, 1, &heard(120.0, 9, 0.6)).unwrap();
     store.keep_heard_music(THIRD, 1, &heard(120.0, 9, 1.0)).unwrap();
     assert_eq!(found(&store, &key("Am")), [THIRD, TAKE, EXPORT].map(str::to_string).to_vec(), "the surer one first");
+    // The two sure ones have the same grade: an edit of one does not move it.
+    for edited in [TAKE, THIRD, TAKE] {
+        add(&store, edited, "descriptions", json!({"texts": [{"text": format!("{} edits", store.asset(edited).unwrap()["revision"])}]}));
+        store.connection().execute("UPDATE asset SET changed_at = '2027-01-01T00:00:00.000Z' WHERE uuid = ?1", [edited]).unwrap();
+        assert_eq!(found(&store, &key("Am")), [THIRD, TAKE, EXPORT].map(str::to_string).to_vec(), "after an edit of {edited}");
+        store.connection().execute("UPDATE asset SET changed_at = '2026-01-01T00:00:00.000Z' WHERE uuid = ?1", [edited]).unwrap();
+    }
     // A person says 60: the program heard the double.
     add(&store, THIRD, "music", json!({"tempo": 60.0}));
     let answer = store.find_takes(&tempo(60.0)).unwrap();

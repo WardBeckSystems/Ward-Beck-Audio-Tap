@@ -10,7 +10,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 use uuid::Uuid;
 use wbs_asset_checks::Checks;
-use wbs_ingest::{waves_in, Allowed, Failure, Hooks, Outcome, Permission, Record, Source, Store, Upload};
+use wbs_ingest::{waves_in, Allowed, Failure, Guard, Hooks, Outcome, Permission, Record, Source, Store, Upload};
 
 /// The bytes that an import leaves free on the disk of the store. Why: a recording can go to the same disk.
 const RESERVE_BYTES: u64 = 1 << 30;
@@ -21,8 +21,21 @@ const MOST_JOBS: usize = 50;
 const MOST_UPLOADS: usize = 4;
 const LONGEST_SILENCE: Duration = Duration::from_secs(600);
 const LOOK_AT_UPLOADS: Duration = Duration::from_secs(60);
+/// The most bytes of a file that one answer has: as many as one part of an upload.
+const MOST_PART_BYTES: u64 = 4 << 20;
 /// The most assets that a search gives.
 const MOST_FOUND: usize = 200;
+
+/// Asks the asset catalogue for the legal holds (WBSps.ca-Site-building-tools#153).
+pub struct Holds;
+
+impl Guard for Holds {
+    fn may_move(&self, record: &Record, path: &Path) -> Result<(), String> {
+        // The UUID (Universally Unique Identifier) that the file itself has can be another one: the file is then a copy of that asset.
+        let own = record.headers.ixml.as_ref().and_then(|ixml| ixml.file_identifier.as_deref()).and_then(|text| Uuid::parse_str(text).ok()).map(|uuid| uuid.to_string());
+        wbs_hold_gate::may_go(&wbs_hold_gate::File { uuid: Some(&record.asset.uuid.to_string()), source: own.as_deref(), path: Some(path) })
+    }
+}
 
 /// What a job has to do.
 enum Work {
@@ -103,7 +116,7 @@ impl Desk {
     /// the catalogue (#140) go into the `Hooks` here.
     pub fn from_environment() -> Desk {
         let folders = |name: &str| std::env::var_os(name).map(|list| std::env::split_paths(&list).filter(|folder| !folder.as_os_str().is_empty()).collect()).unwrap_or_default();
-        let hooks = Hooks { gates: vec![Box::new(Checks::default())], ..Hooks::default() };
+        let hooks = Hooks { guard: Some(Box::new(Holds)), gates: vec![Box::new(Checks::default())], ..Hooks::default() };
         Desk::new(Allowed::new(folders("WBS_IMPORT_SOURCES"), folders("WBS_IMPORT_STORES")), hooks, RESERVE_BYTES)
     }
 
@@ -288,6 +301,17 @@ impl Desk {
     pub fn record(&self, identifier: &Uuid) -> Option<Record> {
         let open = lock(&self.stores).clone();
         open.values().find_map(|store| store.record(identifier))
+    }
+
+    /// Gives the part of the file of an asset that starts at byte `from`. None: there is no such asset, or it is in the quarantine.
+    pub fn part_of_file(&self, identifier: &Uuid, from: u64) -> Result<Option<Vec<u8>>, String> {
+        let open = lock(&self.stores).clone();
+        for store in open.values() {
+            if let Some(part) = store.read_part(identifier, from, MOST_PART_BYTES).map_err(|failure| failure.to_string())? {
+                return Ok(Some(part));
+            }
+        }
+        Ok(None)
     }
 
     // ── The worker ──────────────────────────────────────────────────────────────────────────────────────────────────

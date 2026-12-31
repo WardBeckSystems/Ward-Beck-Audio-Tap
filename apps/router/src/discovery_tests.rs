@@ -15,6 +15,8 @@ use wbs_rackio::{lock, Reader, MAXIMUM_CHANNELS};
 
 /// Makes and registers a flow of this process. It takes the place of one with the same id.
 fn source(flow_id: &str, sample_rate: u32, channel_count: usize) -> Arc<MxlFlow> {
+    // The rings of a test are in a folder of its own (wbs_log::test_folder), not in one that two programs share.
+    std::env::remove_var("WBS_SHM_BASE");
     let mxl_engine = engine();
     assert!(std::path::Path::new(&mxl_engine.shared_memory_base_folder()).starts_with(std::env::temp_dir()), "never the rings of a running Tap");
     let flow = Arc::new(MxlFlow::new(&mxl_engine.shared_memory_base_folder(), &mxl_engine.domain_id(), flow_id, flow_id, sample_rate, channel_count, sample_rate as usize, 256, "generator"));

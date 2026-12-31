@@ -5,7 +5,7 @@
 //! Why: a page can draw, scrub and audition an hour of sound without the full file.
 //!
 //! - **A cache.** Everything can be deleted at any time and is made again when somebody asks for it. It lies in a folder of
-//!   its own with a size limit; what was not used for the longest time goes first.
+//!   its own with a size limit. expiry.rs says what goes and what stays; nothing goes by itself until a period is set.
 //! - **Never a stale one.** The key is the UUID (Universally Unique Identifier) of the recording and the checksum of its
 //!   audio. At each question the source is opened, and its UUID, its stored checksum, its length and the time of its last change must be those that
 //!   the proxy was made from. While a proxy is made, all the audio is compared with the checksum.
@@ -15,6 +15,7 @@
 //! `Proxies` is the whole of it. apps/proxies gives it a route.
 
 pub mod cache;
+mod expiry;
 pub mod listening;
 pub mod pages;
 pub mod peaks;
@@ -23,6 +24,7 @@ pub mod wave;
 mod work;
 
 use cache::{Cache, Key, Record};
+pub use expiry::{days_of, Guard, Rule};
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
 use std::fs::File;
@@ -55,6 +57,9 @@ pub struct Settings {
     pub free_space: u64,
     /// The bit rate of the listening proxy, in bits for each second.
     pub bit_rate: u32,
+    /// After how many days without use a recording goes out of the cache by itself. None: nothing goes by itself, also not to make
+    /// room for new proxies.
+    pub expire_days: Option<u64>,
 }
 
 impl Settings {
@@ -73,6 +78,7 @@ impl Settings {
             size_limit: number("WBS_PROXY_CACHE_BYTES", 5_000_000_000, 0..=u64::MAX),
             free_space: number("WBS_PROXY_FREE_BYTES", 2_000_000_000, 0..=u64::MAX),
             bit_rate: number("WBS_PROXY_BIT_RATE", 64_000, u64::from(*listening::BIT_RATES.start())..=u64::from(*listening::BIT_RATES.end())) as u32,
+            expire_days: Some(number("WBS_PROXY_EXPIRE_DAYS", 0, 0..=36_500)).filter(|days| *days > 0),
         }
     }
 }
@@ -150,9 +156,18 @@ struct Shared {
     settings: Settings,
     cache: Cache,
     lookup: Lookup,
+    guard: Guard,
     state: Mutex<State>,
+    /// How many read each recording now.
+    readers: Mutex<HashMap<Uuid, usize>>,
     /// Told when a job ends.
     ended: Condvar,
+}
+
+impl Shared {
+    fn is_read(&self, identifier: Uuid) -> bool {
+        self.readers.lock().unwrap_or_else(PoisonError::into_inner).contains_key(&identifier)
+    }
 }
 
 /// The proxies of all recordings.
@@ -160,9 +175,10 @@ struct Shared {
 pub struct Proxies(Arc<Shared>);
 
 impl Proxies {
-    pub fn new(settings: Settings, lookup: Lookup) -> Proxies {
+    /// `guard` is asked before anything of a recording is deleted or replaced.
+    pub fn new(settings: Settings, lookup: Lookup, guard: Guard) -> Proxies {
         let cache = Cache::new(settings.folder.clone());
-        Proxies(Arc::new(Shared { settings, cache, lookup, state: Mutex::default(), ended: Condvar::new() }))
+        Proxies(Arc::new(Shared { settings, cache, lookup, guard, state: Mutex::default(), readers: Mutex::default(), ended: Condvar::new() }))
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -224,7 +240,7 @@ impl Proxies {
                 state.running = Some((identifier, progress.clone()));
                 (identifier, path)
             };
-            let job = Job { cache: &self.0.cache, settings: &self.0.settings, progress: &progress };
+            let job = Job { cache: &self.0.cache, settings: &self.0.settings, progress: &progress, guard: &self.0.guard, is_read: &|identifier| self.0.is_read(identifier) };
             // A fault in one job must not stop the others.
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job.run(&path))).unwrap_or_else(|_| Err(Trouble::Source("the work stopped with a fault".into())));
             // Before the state is held: every question waits for it.
@@ -274,8 +290,8 @@ impl Proxies {
         running.map(|(_, progress)| progress.cancelled.store(true, Ordering::Relaxed)).is_some()
     }
 
-    /// Stops all work and empties the cache.
-    pub fn clear(&self) {
+    /// Stops all work.
+    fn stop_all(&self) {
         let mut state = self.state();
         state.queue.clear();
         while let Some((_, progress)) = &state.running {
@@ -284,8 +300,6 @@ impl Proxies {
             state.queue.clear();
         }
         state.failures.clear();
-        // No job starts now: it needs the state, which is held here.
-        self.0.cache.contents().iter().for_each(|(key, ..)| self.0.cache.delete(key));
     }
 
     /// Waits until there is no work, at most `longest`. Tells if there is none. For tests and for tools.
@@ -301,7 +315,7 @@ impl Proxies {
         let settings = &self.0.settings;
         let state = self.state();
         json!({
-            "cache": {"folder": settings.folder.to_string_lossy(), "recordings": contents.len(), "bytes": contents.iter().map(|(_, size, _)| size).sum::<u64>(), "size_limit": settings.size_limit},
+            "cache": {"folder": settings.folder.to_string_lossy(), "recordings": contents.len(), "bytes": contents.iter().map(|(_, size, _)| size).sum::<u64>(), "size_limit": settings.size_limit, "expire_days": settings.expire_days},
             "bit_rate": settings.bit_rate,
             "samples_per_point": peaks::LEVELS,
             "running": state.running.as_ref().map(|(identifier, progress)| json!({"uuid": identifier.to_string(), "progress": progress.part_done()})),
@@ -345,7 +359,7 @@ impl Proxies {
         answer
     }
 
-    /// Opens the file `name` of a recording. Damaged: it is thrown away and asked for again.
+    /// Opens the file `name` of a recording. Damaged: it is thrown away and asked for again, unless it has to stay.
     fn open(&self, identifier: Uuid, name: &str) -> Answer<(File, Record)> {
         let Some(mut found) = self.find(identifier) else { return Answer::NotFound };
         if let (Some(key), Some(record)) = (&found.key, &found.record) {
@@ -356,6 +370,9 @@ impl Proxies {
                 match self.0.cache.open(key, name, part) {
                     Ok(file) => return Answer::Ready((file, record.clone())),
                     Err(reason) => {
+                        if let Err(held) = expiry::may_go(&self.0.guard, identifier) {
+                            return Answer::Failed(json!({"uuid": identifier.to_string(), "state": "failed", "reason": format!("{reason}, and it is not made again: {held}")}));
+                        }
                         wbs_log::warn("proxies", &format!("{identifier}: {reason}; it is made again"));
                         self.0.cache.delete(key);
                         found.record = None;
@@ -370,6 +387,7 @@ impl Proxies {
 
     /// Opens the file `name` and gives what `read` takes from it.
     fn read(&self, identifier: Uuid, name: &str, read: impl FnOnce(File, &Record) -> Result<Vec<u8>, String>) -> Answer<Vec<u8>> {
+        let _reading = self.reading(identifier);
         match self.open(identifier, name) {
             Answer::Ready((file, record)) => read(file, &record).map_or_else(Answer::Wrong, Answer::Ready),
             Answer::Waiting(state) => Answer::Waiting(state),

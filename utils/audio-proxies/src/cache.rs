@@ -272,26 +272,49 @@ impl Cache {
         }
     }
 
+    /// Tells if there is anything of a recording in the cache.
+    pub fn has_anything(&self, key: &Key) -> bool {
+        let folder = self.folder_of(key);
+        [RECORD, PICTURE, LISTENING].into_iter().map(String::from).chain(LEVELS.map(peaks_name)).any(|name| folder.join(name).exists())
+    }
+
+    /// Tells if the file `name` of a recording is there.
+    pub fn has(&self, key: &Key, name: &str) -> bool {
+        self.folder_of(key).join(name).exists()
+    }
+
     /// Makes room for `needed` more bytes of `key` below `limit`: it deletes the other recordings that were not used for
-    /// the longest time. Tells if there is room.
-    pub fn make_room(&self, key: &Key, needed: u64, limit: u64) -> bool {
+    /// the longest time and that `may_go` allows.
+    pub fn make_room(&self, key: &Key, needed: u64, limit: u64, may_go: impl Fn(&Key) -> bool) -> Room {
         let mut contents = self.contents();
         contents.sort_by_key(|(_, _, used)| *used);
         let mut total: u64 = contents.iter().map(|(_, size, _)| size).sum();
         // What can never fit takes the place of nothing.
         let own: u64 = contents.iter().filter(|(other, ..)| other == key).map(|(_, size, _)| size).sum();
         if own.saturating_add(needed) > limit {
-            return false;
+            return Room::Never;
         }
         for (other, size, _) in contents.iter().filter(|(other, ..)| other != key) {
             if total + needed <= limit {
                 break;
             }
-            self.delete(other);
-            total -= size;
+            if may_go(other) {
+                self.delete(other);
+                total -= size;
+            }
         }
-        total + needed <= limit
+        if total + needed <= limit { Room::Made } else { Room::Full }
     }
+}
+
+/// Whether something fits into the cache.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Room {
+    Made,
+    /// What is there has to stay.
+    Full,
+    /// It is larger than the limit.
+    Never,
 }
 
 /// Tells if the cache folder is a place where the proxies of `source` can go: not beside it and not around it.

@@ -9,7 +9,7 @@
 //! GET  /api/catalogue?uuid=…             the asset with its files and values
 //! GET  /api/catalogue?search=words       {found: [{uuid, entry_id, data_type, language, text}]}; &language= &data_type= &limit=
 //! GET  /api/catalogue?lineage=<uuid>     {relations, ancestors, descendants, complete}: the relations from both ends
-//! GET  /api/catalogue?address=<urn:uuid:…>  {address, uuid, state, files: [{path, from}], reason, absent, not_asked}: which file
+//! GET  /api/catalogue?address=<urn:uuid:…>  {address, uuid, state, files: [{path, from, tier?}], reason, away, absent, not_asked}: which file
 //!                                        has the address now, wherever it was moved to
 //! GET  /api/catalogue?affected=1         {sources: [{uuid, faults}], affected, count, complete, without_identity, not_known}:
 //!                                        everything that a quarantined or damaged recording affects; &limit= &offset=
@@ -21,31 +21,73 @@
 //! GET  /api/catalogue?provider=1         {provider}: who provides the EBUCore documents, or null
 //! GET  /api/catalogue?broadcast_day=…    {dates: [{uuid, entry_id, kind, broadcast_day, date, time}]}: that day in its order
 //! GET  /api/catalogue?queue=1            {queue: [{path, uuid, state, revision, attempts, message, changed_at}]}
+//! GET  /api/catalogue?sidecars=1         {folders, sidecars}: where sidecars are written, and the state of each (sidecars.rs)
+//! GET  /api/catalogue?sidecar=<path>     {sidecar_sha256, differences, not_read, …}: the sidecar beside this recording, compared with
+//!                                        the catalogue
+//! GET  /api/catalogue?fields=1           {data_types: [{name, tier, fields: [{field, tier}]}], stacks: [{field, tier}]}: the tier of every field
+//! GET  /api/catalogue?roles=1            {roles, callers, from, has_token, error}: who may do a privileged action
+//! GET  /api/catalogue?history=<uuid>     {history: [{record, uuid, entry_id, data_type, action, tiers, old, new, revision, changed_at,
+//!                                        authority, caller, role, client, declared_name, source_kind, reason}]}, the newest first: every
+//!                                        change of the technical and the rights tier; 1: of all assets; &before=<record> &limit=
+//! GET  /api/catalogue?propagate=<uuid>&data_type=…  {plan, complete, needs, not_passed_on, count, files, changes, unchanged_count, unchanged}:
+//!                                        what a correction of this asset would change in everything made from it, and what stays and
+//!                                        why; &delivered=1: also in what was delivered; &limit= &offset=
+//! GET  /api/catalogue?lifecycle=<uuid> {state, may_become, history, held, reason, holds, hold_history}: who, when and why
+//! GET  /api/catalogue?purge=<offset>     {count, candidates: [{uuid, since, by, why, held, files}]}: a list for a person; &limit=
+//! GET  /api/catalogue?holds=1            {active, lost, may_be_lifted, files}: the legal holds, and the held files that are gone
+//! GET  /api/catalogue?held=<uuid,…>      {answers: [{asset, may_go, reason}]}: may a file be deleted, moved or replaced?
+//!                                        &source=<uuid>&path=; `unknown`: the file does not say which asset it is
 //! GET  /api/catalogue/ebucore?uuid=…     the EBUCore XML (Extensible Markup Language) document; &form=rdf: as linked data,
 //!                                        RDF (Resource Description Framework); &data_types=titles,languages: XML with these
 //!                                        data types only, never rights
-//! GET, POST /api/catalogue/takes, /categories (takes.rs), /music, /alike (listener.rs)
+//! GET, POST /api/catalogue/unregistered: the media files that the catalogue does not know (unregistered.rs)
+//! GET, POST /api/catalogue/takes, /categories (takes.rs), /music, /alike (listener.rs), /tiers (tiers.rs)
 //! POST /api/catalogue {"action": "register", path | uuid}
-//!                     {"action": "add",      uuid, data_type, value, source?, revision?}
-//!                     {"action": "change",   uuid, entry_id, value, source?, revision?}
-//!                     {"action": "remove",   uuid, entry_id, revision?}
-//!                     {"action": "import",   uuid, xml, source?, revision?}
+//!                     {"action": "add",      uuid, data_type, value, source?, revision?, privileged?}
+//!                     {"action": "change",   uuid, entry_id, value, source?, revision?, privileged?}
+//!                     {"action": "remove",   uuid, entry_id, source?, revision?, privileged?}
+//!                     {"action": "import",   uuid, xml, source?, revision?, privileged?}
+//!                     {"action": "propagate", uuid, data_type, plan, delivered?, source?, privileged?}   does what the preview with this
+//!                                        plan shows; 409 when anything changed since
+//!                     {"action": "inheritance", uuid, data_type, kind?, local, revision?, privileged?}   local true: no correction changes
+//!                                        this field of the asset; false: the next one does
 //!                     {"action": "archive",  uuid}                       an export becomes archived, for good
 //!                     {"action": "profile",  name, data_types | null}    null removes it
 //!                     {"action": "file_profile", path, profile | null}   null: nothing is written to the file any more
 //!                     {"action": "retry",    path}
+//!                     {"action": "sidecar_folder", folder, profile | null}   writes a sidecar beside each archived recording there;
+//!                                        null: no more
+//!                     {"action": "sidecar_import", path, sidecar_sha256, choices?, revision?, privileged?}   what is empty is filled;
+//!                                        choices: {titles: "add" | "replace"}
+//!                     {"action": "sidecar_fill", folder, offset?, limit?, privileged?}   the same for each sidecar in a folder
+//!                     {"action": "sidecar_accept", path, sidecar_sha256}   lets the catalogue write over this sidecar
 //!                     {"action": "provider", provider | null}           who provides the documents; null: nobody
+//!                     {"action": "state",    uuid, state, by, why}       the next state of an asset
+//!                     {"action": "hold",     uuid | path, by, why}       a legal hold; everybody may place one
+//!                     {"action": "lift",     hold, by, why}              only who is named in WBS_HOLD_LIFTED_BY
+//!                     {"action": "look_at_held"}                        looks now whether the held files are there
 //! ```
+//! `privileged` is `{"reason": "…"}`: the only way to change a field of the technical or the rights tier (roles.rs).
+//! The version stacks and the comparison of two recordings are `/api/catalogue/stacks`: stacks.rs.
+//! The review notes have a route of their own, /api/catalogue/notes (notes.rs).
+//!
 //! 400: a wrong request. 404: no such asset. 409: somebody else changed the asset. 503: the database is locked or damaged.
 //!
 //! Every call runs on a thread of the HTTP (HyperText Transfer Protocol) pool, and the queue on its own. None is near the audio.
 
 mod address;
 mod affected;
+mod holds;
 mod listener;
+mod notes;
 mod plugin;
 mod queue;
+mod roles;
+mod sidecars;
+mod stacks;
 mod takes;
+mod tiers;
+mod unregistered;
 
 pub use plugin::plug;
 
@@ -54,9 +96,10 @@ use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use wbs_asset_catalogue::types::lifecycle::State;
 use wbs_asset_catalogue::types::people::Party;
 use wbs_asset_catalogue::types::DATA_TYPES;
-use wbs_asset_catalogue::{Authority, Edit, Error, Result, Search, Source, Store};
+use wbs_asset_catalogue::{Authority, Correction, DataType, Declaration, Edit, Error, Result, Search, Source, Store};
 use wbs_plugin::reply::query_value;
 
 /// The most seconds between a planned event and a publication that does not name it, when the request does not say it.
@@ -74,6 +117,11 @@ fn open() -> Result<Store> {
         std::fs::create_dir_all(folder).map_err(|error| Error::Storage(format!("{}: {error}", folder.display())))?;
     }
     Store::open(&path)
+}
+
+/// Does the moves between the storage tiers that wait, on this thread. Why: a test of the host does not start the plugins.
+pub fn move_all() -> Result<()> {
+    open().and_then(|store| tiers::run_all(&store))
 }
 
 /// Gives the store of the routes, opened at the first call. A failure is not kept: the next call tries again.
@@ -117,9 +165,54 @@ fn affected(which: &str, query: &str) -> Result<Value> {
     if which == "1" { affected::of_every_fault(&store, offset, limit) } else { store.affected(&[which.to_string()], offset, limit) }
 }
 
+/// Gives what a correction of the asset would change in everything that was made from it.
+fn preview(uuid: &str, query: &str) -> Result<Value> {
+    let data_type = query_value(query, "data_type").ok_or_else(|| Error::Refused("data_type is what is to be corrected, such as titles".into()))?;
+    let with_delivered = match query_value(query, "delivered").as_deref() {
+        None | Some("0") => false,
+        Some("1") => true,
+        Some(_) => return Err(Error::Refused("delivered is 1 or 0".into())),
+    };
+    store()?.preview(Correction { uuid, data_type: &data_type, with_delivered }, number(query, "offset", 0)? as usize, number(query, "limit", 100)? as usize)
+}
+
+/// Gives the records of an asset, or of all of them (`1`).
+fn history(which: &str, query: &str) -> Result<Value> {
+    let before = query_value(query, "before").map(|text| text.trim().parse().map_err(|_| Error::Refused("before is the number of a record".into()))).transpose()?;
+    Ok(json!({"history": store()?.history(Some(which).filter(|which| *which != "1"), before, number(query, "limit", 50)?)?}))
+}
+
+/// Gives every field of every data type with its tier.
+fn fields() -> Value {
+    let of_type = |data_type: &DataType| {
+        let fields: Vec<Value> = data_type.every_field().into_iter().map(|(field, tier)| json!({"field": field, "tier": tier})).collect();
+        json!({"name": data_type.name, "tier": data_type.tier, "fields": fields})
+    };
+    let stacks: Vec<Value> = wbs_asset_catalogue::fields_of_a_stack().into_iter().map(|(field, tier)| json!({"field": field, "tier": tier})).collect();
+    json!({"data_types": DATA_TYPES.iter().map(of_type).collect::<Vec<_>>(), "stacks": stacks})
+}
+
+/// Answers the questions about the states and the holds. None: the query is another question.
+fn read_life(query: &str) -> Option<Result<Value>> {
+    let asked = |key: &str| query_value(query, key);
+    if let Some(assets) = asked("held") {
+        Some(holds::may_go(&assets, asked("source"), asked("path")))
+    } else if let Some(uuid) = asked("lifecycle") {
+        Some(store().and_then(|store| store.life(&uuid)))
+    } else if asked("purge").is_some() {
+        Some((|| store()?.purge_candidates(number(query, "purge", 0)? as usize, number(query, "limit", 50)? as usize))())
+    } else if asked("holds").is_some() {
+        Some(holds::holds())
+    } else {
+        None
+    }
+}
+
 /// Answers GET /api/catalogue.
 fn read(query: &str) -> Result<Value> {
-    if let Some(uuid) = query_value(query, "uuid") {
+    if let Some(answer) = read_life(query) {
+        answer
+    } else if let Some(uuid) = query_value(query, "uuid") {
         store()?.asset(&uuid)
     } else if let Some(uuid) = query_value(query, "lineage") {
         store()?.lineage(&uuid)
@@ -139,6 +232,18 @@ fn read(query: &str) -> Result<Value> {
         Ok(json!({"provider": store()?.provider()?}))
     } else if let Some(day) = query_value(query, "broadcast_day") {
         Ok(json!({"dates": store()?.broadcast_day(&day)?}))
+    } else if query_value(query, "sidecars").is_some() {
+        Ok(store()?.sidecars()?)
+    } else if let Some(path) = query_value(query, "sidecar") {
+        store()?.compare_sidecar(Path::new(&path))
+    } else if query_value(query, "fields").is_some() {
+        Ok(fields())
+    } else if query_value(query, "roles").is_some() {
+        Ok(roles::status())
+    } else if let Some(which) = query_value(query, "history") {
+        history(which.trim(), query)
+    } else if let Some(uuid) = query_value(query, "propagate") {
+        preview(uuid.trim(), query)
     } else if query_value(query, "queue").is_some() {
         Ok(json!({"queue": store()?.write_backs()?}))
     } else {
@@ -162,26 +267,47 @@ fn ebucore(query: &str) -> Result<String> {
     }
 }
 
+/// The wish to do a privileged action. Why its own object: nobody asks for one by accident.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Privileged {
+    reason: String,
+}
+
 /// The body of a POST. A wrong name or a missing value is refused with its name.
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum Request {
     Register { path: Option<PathBuf>, uuid: Option<String> },
-    Add { uuid: String, data_type: String, value: Value, source: Option<Source>, revision: Option<i64> },
-    Change { uuid: String, entry_id: i64, value: Value, source: Option<Source>, revision: Option<i64> },
-    Remove { uuid: String, entry_id: i64, revision: Option<i64> },
-    Import { uuid: String, xml: String, source: Option<Source>, revision: Option<i64> },
+    Add { uuid: String, data_type: String, value: Value, source: Option<Source>, revision: Option<i64>, privileged: Option<Privileged> },
+    Change { uuid: String, entry_id: i64, value: Value, source: Option<Source>, revision: Option<i64>, privileged: Option<Privileged> },
+    Remove { uuid: String, entry_id: i64, source: Option<Source>, revision: Option<i64>, privileged: Option<Privileged> },
+    Import { uuid: String, xml: String, source: Option<Source>, revision: Option<i64>, privileged: Option<Privileged> },
+    /// `plan` is that of the preview. `delivered` as in the preview: also what was delivered.
+    Propagate { uuid: String, data_type: String, plan: String, #[serde(default)] delivered: bool, source: Option<Source>, privileged: Option<Privileged> },
+    /// `local` has no default: a request that forgot it must not open a field.
+    Inheritance { uuid: String, data_type: String, kind: Option<String>, local: bool, revision: Option<i64>, privileged: Option<Privileged> },
     Archive { uuid: String },
     Profile { name: String, data_types: Option<Vec<String>> },
     FileProfile { path: String, profile: Option<String> },
     Retry { path: String },
     /// A `Value`, so that a request that forgot the provider does not remove it.
     Provider { provider: Value },
+    State { uuid: String, state: State, by: String, why: String },
+    Hold { uuid: Option<String>, path: Option<PathBuf>, by: String, why: String },
+    Lift { hold: String, by: String, why: String },
+    LookAtHeld {},
+    /// A `Value`, so that a request that forgot the profile does not switch the sidecars off.
+    SidecarFolder { folder: PathBuf, profile: Value },
+    SidecarImport(sidecars::Import),
+    SidecarFill(sidecars::Fill),
+    SidecarAccept { path: PathBuf, sidecar_sha256: String },
 }
 
 /// Gives the edit of a person at a page. Without a source of its own it is `kind`, with no name: nobody declared one.
-fn edit(kind: &str, source: Option<Source>, revision: Option<i64>) -> Edit {
-    Edit { source: source.unwrap_or_else(|| Source::of(kind)), authority: Authority::Operator, revision }
+fn edit(kind: &str, source: Option<Source>, revision: Option<i64>, privileged: Option<Privileged>) -> Result<Edit> {
+    let authority = roles::authority(privileged.as_ref().map(|privileged| privileged.reason.as_str()))?;
+    Ok(Edit { source: source.unwrap_or_else(|| Source::of(kind)), authority, revision })
 }
 
 /// Registers a file by its path, or an asset with no file by its UUID (Universally Unique Identifier).
@@ -190,6 +316,15 @@ fn register(store: &Store, path: Option<&Path>, uuid: Option<&str>) -> Result<Va
         (Some(path), None) => store.register_file(path),
         (None, Some(uuid)) => store.register_asset(uuid),
         _ => Err(Error::Refused("register has a path or a uuid".into())),
+    }
+}
+
+/// Gives the UUID of an asset that is there, or of the file at `path`, which is registered first.
+fn register_known(store: &Store, uuid: Option<&str>, path: Option<&Path>) -> Result<String> {
+    match (uuid, path) {
+        (Some(uuid), None) => Ok(uuid.to_string()),
+        (None, Some(path)) => Ok(store.register_file(path)?["uuid"].as_str().unwrap_or_default().to_string()),
+        _ => Err(Error::Refused("hold has a uuid or a path".into())),
     }
 }
 
@@ -207,16 +342,28 @@ fn post(fields: Map<String, Value>) -> Result<Value> {
     let nothing = |()| json!({"done": true});
     let answer = match request {
         Request::Register { path, uuid } => register(&store, path.as_deref(), uuid.as_deref()),
-        Request::Add { uuid, data_type, value, source, revision } => store.add(&uuid, &data_type, &value, &edit("operator", source, revision)),
-        Request::Change { uuid, entry_id, value, source, revision } => store.change(&uuid, entry_id, &value, &edit("operator", source, revision)),
-        Request::Remove { uuid, entry_id, revision } => store.remove(&uuid, entry_id, &edit("operator", None, revision)),
-        Request::Import { uuid, xml, source, revision } => store.import_ebucore(&uuid, &xml, &edit("import", source, revision)).map(|(imported, asset)| json!({"imported": imported, "asset": asset})),
+        Request::Add { uuid, data_type, value, source, revision, privileged } => store.add(&uuid, &data_type, &value, &edit("operator", source, revision, privileged)?),
+        Request::Change { uuid, entry_id, value, source, revision, privileged } => store.change(&uuid, entry_id, &value, &edit("operator", source, revision, privileged)?),
+        Request::Remove { uuid, entry_id, source, revision, privileged } => store.remove(&uuid, entry_id, &edit("operator", source, revision, privileged)?),
+        Request::Import { uuid, xml, source, revision, privileged } => store.import_ebucore(&uuid, &xml, &edit("import", source, revision, privileged)?).map(|(imported, asset)| json!({"imported": imported, "asset": asset})),
+        Request::Propagate { uuid, data_type, plan, delivered, source, privileged } => {
+            store.propagate(Correction { uuid: &uuid, data_type: &data_type, with_delivered: delivered }, &plan, &edit("operator", source, None, privileged)?)
+        }
+        Request::Inheritance { uuid, data_type, kind, local, revision, privileged } => store.set_inheritance(&uuid, &data_type, kind.as_deref(), local, &edit("operator", None, revision, privileged)?),
         Request::Archive { uuid } => store.archive(&uuid),
         Request::Profile { name, data_types: Some(data_types) } => store.set_profile(&name, &data_types).map(nothing),
         Request::Profile { name, data_types: None } => store.remove_profile(&name).map(nothing),
         Request::FileProfile { path, profile } => store.set_file_profile(&path, profile.as_deref()).map(nothing),
         Request::Retry { path } => store.retry_write_back(&path).map(nothing),
         Request::Provider { provider } => set_provider(&store, provider).map(nothing),
+        Request::State { uuid, state, by, why } => holds::set_state(&store, &uuid, state, &Declaration { by, why }),
+        Request::Hold { uuid, path, by, why } => holds::place(&store, uuid.as_deref(), path, &Declaration { by, why }),
+        Request::Lift { hold, by, why } => holds::lift(&store, &hold, &Declaration { by, why }),
+        Request::LookAtHeld {} => holds::look(&store).and_then(|()| holds::holds()),
+        Request::SidecarFolder { folder, profile } => sidecars::set_folder(&store, &folder, &profile).map(nothing),
+        Request::SidecarImport(request) => request.run(&store),
+        Request::SidecarFill(request) => request.run(&store),
+        Request::SidecarAccept { path, sidecar_sha256 } => store.accept_sidecar(&path, &sidecar_sha256).map(nothing),
     }?;
     // The UUID and not the values: names and rights do not belong in the log.
     wbs_log::information("catalogue", &format!("{action} {}", answer["uuid"].as_str().or_else(|| answer["asset"]["uuid"].as_str()).unwrap_or_default()));
@@ -225,4 +372,4 @@ fn post(fields: Map<String, Value>) -> Result<Value> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -4,7 +4,7 @@
 use crate::{Checks, Limits};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
-use wbs_ingest::{Allowed, Control, Hooks, Outcome, Permission, Record, Source, State, Store};
+use wbs_ingest::{Allowed, Control, Guard, Hooks, Outcome, Permission, Record, Source, State, Store};
 
 /// A folder with a card and a store. It goes away with this value.
 struct Place(PathBuf);
@@ -201,6 +201,15 @@ fn the_limits_can_be_other_ones() {
     assert_eq!(other.import(&other.store(), &file.bytes(), Limits::default()).reasons.len(), 4);
 }
 
+/// Knows of no legal hold.
+struct NoHolds;
+
+impl Guard for NoHolds {
+    fn may_move(&self, _: &Record, _: &std::path::Path) -> Result<(), String> {
+        Ok(())
+    }
+}
+
 /// A person can take a file with such a fault in all the same. The record then says who, why, and against which reasons.
 #[test]
 fn an_override_is_in_the_record() {
@@ -208,6 +217,6 @@ fn an_override_is_in_the_record() {
     let store = place.store();
     let rejected = place.import(&store, &File::with("25/1", "26/1").bytes(), Limits::default());
     let permission = Permission::new("Editor", "an experiment at 26 frames").unwrap();
-    let Outcome::Arrived(record, _) = store.release("take.wav", &permission, &Hooks::default(), &Control::default()).unwrap() else { panic!() };
+    let Outcome::Arrived(record, _) = store.release("take.wav", &permission, &Hooks { guard: Some(Box::new(NoHolds)), ..Hooks::default() }, &Control::default()).unwrap() else { panic!() };
     assert_eq!((record.state, record.reasons.len(), &record.overrides[0].reasons), (State::Imported, 0, &rejected.reasons));
 }

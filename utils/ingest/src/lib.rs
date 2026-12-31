@@ -23,6 +23,7 @@
 mod bext;
 mod copy;
 mod folders;
+mod give_back;
 mod headers;
 mod hooks;
 mod id3;
@@ -46,7 +47,7 @@ pub use bext::{Bext, DeclaredLoudness};
 pub use copy::{free_bytes, rename_new, settle_folder, Control, Failure};
 pub use folders::Allowed;
 pub use headers::{Audio, ChunkPlace, Container, Finding, FindingKind, Format, Headers, NamedText};
-pub use hooks::{Follower, Gate, Hooks};
+pub use hooks::{Follower, Gate, Guard, Hooks};
 pub use index::Found;
 pub use ixml::{Ixml, Track};
 pub use markers::{Cue, Sampler, SamplerLoop};

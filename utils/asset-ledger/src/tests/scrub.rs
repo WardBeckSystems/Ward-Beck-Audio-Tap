@@ -145,6 +145,24 @@ fn a_file_that_goes_with_its_sidecar_is_moved_deleted_or_missing() {
     assert_eq!(outcomes(&bench.pass(false)), [(Outcome::Unchanged, 1)]);
 }
 
+/// The Tap took the copy away after a storage tier had another one. A file that goes from another place is still missed.
+#[test]
+fn a_copy_that_was_taken_away_on_purpose_is_not_missing() {
+    let bench = Bench::new("tier");
+    for name in ["first.wav", "second.wav"] {
+        record_take(&bench.take(name), asset(1), &[1; 9]);
+    }
+    bench.pass(false);
+    for name in ["first.wav", "second.wav"] {
+        std::fs::remove_file(bench.take(name)).unwrap();
+        std::fs::remove_file(sidecar_of(&bench.take(name))).unwrap();
+    }
+    let entry = Entry { place: Some(place_of(&bench.take("first.wav"))), code: Some(TAKEN_AWAY.into()), ..Entry::new(Event::Moved, asset(1), ActorKind::Person, "test") };
+    bench.ledger.record(&entry).unwrap();
+    let report = bench.pass(false);
+    assert_eq!((outcomes(&report), &report.problems[0].path), (vec![(Outcome::Missing, 1)], &bench.take("second.wav")));
+}
+
 #[test]
 fn a_disk_that_is_away_is_told_once_and_not_for_each_file() {
     let bench = Bench::new("away");

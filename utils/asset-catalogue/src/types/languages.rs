@@ -14,6 +14,7 @@
 //!   `bus: Programme`, and the note itself follows.
 
 use crate::entry::{Entry, EntryRow, Tier};
+use crate::fields::{descriptive, Field, TERM};
 use crate::shared::{check_language, check_optional, check_text, LanguageText, Term};
 use crate::xml::{attribute_of, children_named, tell_others, text_of, Element};
 use roxmltree::Node;
@@ -79,6 +80,10 @@ fn place_and_note(note: Option<String>) -> (Place, Option<String>) {
 impl Entry for Language {
     const NAME: &'static str = "languages";
     const TIER: Tier = Tier::Descriptive;
+    const FIELDS: &'static [Field] = &[
+        descriptive("language"), descriptive("on").with(&[descriptive("kind"), descriptive("name")]),
+        descriptive("purpose").with(TERM), descriptive("note"),
+    ];
     const ELEMENTS: &'static [&'static str] = &["language"];
     const MIGRATIONS: &'static [&'static str] = &[include_str!("../../migrations/languages/1.sql")];
     const BY_PERSON_ONLY: bool = true;

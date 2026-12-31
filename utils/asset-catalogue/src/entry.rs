@@ -4,26 +4,31 @@
 //! and the write-back.
 
 use crate::error::{refused, Error, Result};
+use crate::fields::{self, Field};
 use crate::shared::LanguageText;
 use crate::xml::{is_ebucore, Element};
 use roxmltree::Node;
 use rusqlite::Connection;
 use serde::de::DeserializeOwned;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-/// How dangerous a wrong edit is (the three permission tiers of WardBeckSystems/WBSps.ca-Site-building-tools#161).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// How dangerous a wrong edit is (the three permission tiers of WardBeckSystems/WBSps.ca-Site-building-tools#161), the
+/// lowest first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Tier {
-    /// Read from the file and never typed by hand: a wrong value can break the sync or the playback.
-    Technical,
     /// Titles, descriptions, tags: everybody may edit them.
     Descriptive,
+    /// Read from the file and never typed by hand: a wrong value can break the sync or the playback.
+    Technical,
     /// Rights and approvals: a wrong value has a legal or a financial cost.
     Rights,
 }
 
 impl Tier {
+    pub const ALL: [Tier; 3] = [Tier::Descriptive, Tier::Technical, Tier::Rights];
+
     pub fn name(self) -> &'static str {
         match self {
             Tier::Technical => "technical",
@@ -61,7 +66,10 @@ pub struct FileFacts<'file> {
 pub trait Entry: Serialize + DeserializeOwned {
     /// The name in the API, in the migrations and in the export profiles: `titles`.
     const NAME: &'static str;
+    /// The lowest tier of its fields.
     const TIER: Tier;
+    /// Every field of the structure and of all that is inside it, with its tier. fields.rs has the shared shapes.
+    const FIELDS: &'static [Field];
     /// The child elements of `coreMetadata` that this type reads and writes.
     const ELEMENTS: &'static [&'static str];
     /// Its migrations, in order: `&[include_str!("../../migrations/titles/1.sql")]`.
@@ -69,6 +77,10 @@ pub trait Entry: Serialize + DeserializeOwned {
     /// True: only a person may set the value, at a page or by importing a document. No measurement and no other part of the
     /// Tap may add, change or remove one.
     const BY_PERSON_ONLY: bool = false;
+
+    /// Some: an asset can have the values from what it was made from (#162), and these are their kinds, the values of the field
+    /// `kind`. An empty list: they have no kinds. None: they are about their own file or asset, and are never inherited.
+    const INHERITED: Option<&'static [&'static str]> = None;
 
     /// Checks the value before it is kept.
     fn check(&self) -> std::result::Result<(), String>;
@@ -124,9 +136,11 @@ fn is_dublin_core(node: Node, name: &str) -> bool {
 pub struct DataType {
     pub name: &'static str,
     pub tier: Tier,
+    pub fields: &'static [Field],
     pub elements: &'static [&'static str],
     pub migrations: &'static [&'static str],
     pub by_person_only: bool,
+    pub inherited: Option<&'static [&'static str]>,
     /// Checks a value and gives it in its full form.
     pub(crate) check: fn(&Value) -> Result<Value>,
     pub(crate) save: fn(&EntryRow, &Value) -> Result<()>,
@@ -141,16 +155,26 @@ pub struct DataType {
     pub(crate) write_xml: fn(&Value, &mut Element) -> Result<()>,
     /// Reads all the values of this type: each one, or why it cannot be kept.
     pub(crate) read_xml: fn(Node, &mut Vec<String>) -> Vec<Result<Value>>,
+    /// Reads a value from the deserializer of tests/every_field.rs, which finds every field of the structure.
+    #[cfg(test)]
+    pub(crate) trace: fn(crate::tests::every_field::Tracer) -> std::result::Result<(), serde::de::value::Error>,
 }
 
 impl DataType {
+    /// Gives the path and the tier of every field: `("position.timecode.value", Tier::Technical)`.
+    pub fn every_field(&self) -> Vec<(String, Tier)> {
+        fields::list(self.fields, self.tier)
+    }
+
     pub const fn of<Kind: Entry>() -> DataType {
         DataType {
             name: Kind::NAME,
             tier: Kind::TIER,
+            fields: Kind::FIELDS,
             elements: Kind::ELEMENTS,
             migrations: Kind::MIGRATIONS,
             by_person_only: Kind::BY_PERSON_ONLY,
+            inherited: Kind::INHERITED,
             check: |value| {
                 let entry = read::<Kind>(value)?;
                 entry.check().map_err(|reason| Error::Refused(format!("{}: {reason}", Kind::NAME)))?;
@@ -181,6 +205,8 @@ impl DataType {
                 };
                 Kind::find(core).into_iter().map(read_one).collect()
             },
+            #[cfg(test)]
+            trace: |tracer| Kind::deserialize(tracer).map(drop),
         }
     }
 }

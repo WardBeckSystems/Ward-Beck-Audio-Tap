@@ -22,6 +22,8 @@ const STEP: u64 = SAMPLE_RATE as u64 / 1000;
 /// Makes the flow `flow_id` as a writer makes it: a new flow takes the place of one with the same id.
 /// The test sets its head itself, so the head is not locked to the clock.
 fn source(flow_id: &str, channel_count: usize) -> Arc<MxlFlow> {
+    // The rings of a test are in a folder of its own (wbs_log::test_folder), not in one that two programs share.
+    std::env::remove_var("WBS_SHM_BASE");
     let mxl_engine = engine();
     let flow = Arc::new(MxlFlow::new(&mxl_engine.shared_memory_base_folder(), &mxl_engine.domain_id(), flow_id, flow_id, SAMPLE_RATE, channel_count, SAMPLE_RATE as usize * RING_SECONDS, 256, "generator"));
     flow.set_clock_locked(false);
@@ -207,12 +209,14 @@ fn a_restart() {
     assert_eq!(rig.check(&[&[0.0, 0.125]]), [0.0, 0.125], "the new flow is heard");
 
     // The router starts again, 100 milliseconds after its last pass.
+    // In a build with the tests of apps/mxl a ring keeps the sound of an earlier run: this is such sound, where the output starts again.
+    write_planar_at(&rig.output(), rig.time, &[vec![0.125; 300 * STEP as usize]]);
     rig.worker = Worker::new(rig.table, wbs_rackio::dropouts::counter("router-test"));
     rig.time += 100 * STEP;
-    rig.run(1, &[(&writer, 0.125)]);
+    rig.run(2, &[(&writer, 0.125)]); // the second pass makes the output: what the ring has before that is not of this worker
     rig.skip();
     rig.run(100, &[(&writer, 0.125)]);
-    assert_eq!(rig.check(&[&[0.0, 0.125]]).last(), Some(&0.125));
+    assert_eq!(rig.check(&[&[0.0, 0.125]]), [0.0, 0.125]);
 }
 
 /// A routed input that is not there is looked for by the discovery alone, one time each second. The status says why it

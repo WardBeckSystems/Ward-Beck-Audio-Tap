@@ -15,6 +15,7 @@
 //! person agreed to that (people.rs).
 
 use crate::entry::{Entry, EntryRow, Tier};
+use crate::fields::{Passing, descriptive, Field, PARTY, TERM, TEXT};
 use crate::shared::{check_link, check_optional, LanguageText, Term};
 use crate::types::people::Party;
 use crate::xml::{attribute_of, children_named, tell_others, text_of, Element};
@@ -66,8 +67,13 @@ pub struct Subject {
 impl Entry for Subject {
     const NAME: &'static str = "subjects";
     const TIER: Tier = Tier::Descriptive;
+    const FIELDS: &'static [Field] = &[
+        descriptive("kind"), descriptive("texts").with(TEXT), descriptive("link"), descriptive("definitions").with(TEXT),
+        descriptive("type").with(TERM), descriptive("attributor").with(PARTY), descriptive("note").passing(Passing::OwnStays),
+    ];
     const ELEMENTS: &'static [&'static str] = &["subject", "topic", "theme"];
     const MIGRATIONS: &'static [&'static str] = &[include_str!("../../migrations/subjects/1.sql")];
+    const INHERITED: Option<&'static [&'static str]> = Some(&["subject", "topic", "theme"]);
 
     // A check of the link against its vocabulary goes here when the crate of the vocabularies (#194) can be used.
     fn check(&self) -> Result<(), String> {

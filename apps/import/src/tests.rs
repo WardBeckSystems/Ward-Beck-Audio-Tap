@@ -26,7 +26,7 @@ impl Place {
             std::fs::create_dir_all(folder.join(part)).unwrap();
         }
         let allowed = Allowed::new(vec![folder.join("card")], vec![folder.join("store")]);
-        let hooks = Hooks { gates: vec![gate], ..Hooks::default() };
+        let hooks = Hooks { guard: Some(Box::new(crate::desk::Holds)), gates: vec![gate], ..Hooks::default() };
         Place { desk: Desk::new(allowed, hooks, 0), folder }
     }
 
@@ -170,6 +170,24 @@ fn a_store_that_another_tap_holds_is_told_in_the_job() {
     assert_eq!(place.desk.status()["jobs"][0]["counts"]["imported"], json!(1));
 }
 
+/// What the catalogue of the test answers for every file. None: it does not run.
+static MAY_GO: std::sync::Mutex<Option<bool>> = std::sync::Mutex::new(None);
+
+struct Catalogue;
+
+impl wbs_plugin::Plugin for Catalogue {
+    fn name(&self) -> &'static str {
+        "catalogue"
+    }
+
+    fn get(&self, path: &str, query: &str) -> Option<wbs_plugin::RouteResult> {
+        let may_go = (*MAY_GO.lock().unwrap()).filter(|_| path == "/api/catalogue")?;
+        let asset = query.strip_prefix("held=")?.split('&').next()?;
+        assert!(query.contains("&path=/") && query.contains("Quarantine/slow.wav"), "{query}");
+        Some(Ok(wbs_plugin::json_reply(&json!({"answers": [{"asset": asset, "may_go": may_go, "reason": if may_go { None } else { Some("a legal hold") }}]}))))
+    }
+}
+
 /// A file with a wrong value goes to the quarantine. A person takes it out, and the record says who and why.
 #[test]
 fn a_rejected_file_comes_in_with_an_override() {
@@ -192,10 +210,63 @@ fn a_rejected_file_comes_in_with_an_override() {
         assert!(place.post(json!({"action": "override", "store": place.path("store"), "file": "slow.wav", "by": by, "why": why})).is_err());
     }
     assert!(place.post(json!({"action": "override", "store": "/tmp", "file": "slow.wav", "by": "Editor", "why": "wanted"})).is_err());
-    place.post(json!({"action": "override", "store": place.path("store"), "file": "slow.wav", "by": "Editor", "why": "wanted"})).unwrap();
+    let take_out = json!({"action": "override", "store": place.path("store"), "file": "slow.wav", "by": "Editor", "why": "wanted"});
+    // Not while the catalogue does not run, and not while there is a hold.
+    wbs_plugin::register(&Catalogue);
+    for (may_go, reason) in [(None, "does not run"), (Some(false), "a legal hold")] {
+        *MAY_GO.lock().unwrap() = may_go;
+        place.post(take_out.clone()).unwrap();
+        assert!(place.desk.run_next());
+        let status = place.desk.status();
+        assert!(status["jobs"][0]["results"][0]["error"].as_str().unwrap().contains(reason), "{status}");
+        assert!(place.folder.join("store/Quarantine/slow.wav").is_file());
+    }
+    *MAY_GO.lock().unwrap() = Some(true);
+    place.post(take_out).unwrap();
     assert!(place.desk.run_next());
     let result = place.desk.status()["jobs"][0]["results"][0].clone();
     assert_eq!((&result["outcome"], &result["overrides"][0]["by"], &result["overrides"][0]["why"]), (&json!("imported"), &json!("Editor"), &json!("wanted")));
     assert!(place.folder.join("store/slow.wav").is_file());
     assert_eq!(place.desk.quarantine(), json!({"quarantine": [], "closed": []}));
+}
+
+#[test]
+fn an_asset_comes_back_as_it_went_in_and_a_file_in_the_quarantine_does_not() {
+    let place = Place::new();
+    place.put("a.wav", 1);
+    std::fs::write(place.folder.join("card/bad.wav"), "bad").unwrap();
+    place.post(json!({"action": "import", "store": place.path("store"), "folder": place.path("card")})).unwrap();
+    assert!(place.desk.run_next());
+    let status = place.desk.status();
+    let identifier = |outcome: &str| {
+        let results = status["jobs"][0]["results"].as_array().unwrap();
+        Uuid::parse_str(results.iter().find(|result| result["outcome"] == outcome).unwrap()["uuid"].as_str().unwrap()).unwrap()
+    };
+    let good = identifier("imported");
+    assert_eq!(place.desk.part_of_file(&good, 0), Ok(Some(wave(1))));
+    assert_eq!(place.desk.part_of_file(&good, 10), Ok(Some(wave(1)[10..].to_vec())));
+    assert_eq!(place.desk.part_of_file(&good, 1 << 40), Ok(Some(vec![])));
+    assert_eq!(place.desk.part_of_file(&identifier("quarantined"), 0), Ok(None));
+    std::fs::remove_file(place.folder.join("store/a.wav")).unwrap();
+    assert!(place.desk.part_of_file(&good, 0).unwrap_err().contains("a.wav"));
+}
+
+/// The store keeps the sound: another Tap that starts with nothing but the store gives it back.
+#[test]
+fn a_sound_that_was_kept_outlives_every_memory_of_the_tap() {
+    let place = Place::new();
+    place.put("a.wav", 1);
+    place.post(json!({"action": "import", "store": place.path("store"), "folder": place.path("card")})).unwrap();
+    assert!(place.desk.run_next());
+    let identifier = Uuid::parse_str(place.desk.status()["jobs"][0]["results"][0]["uuid"].as_str().unwrap()).unwrap();
+    let folder = &place.folder;
+    // The first desk holds the store until it goes, so its files are copied to a second store.
+    let second = folder.join("second");
+    std::fs::create_dir(&second).unwrap();
+    for name in ["a.wav", "a.wav.json"] {
+        std::fs::copy(folder.join("store").join(name), second.join(name)).unwrap();
+    }
+    let later = Desk::new(Allowed::new(vec![], vec![second]), Hooks::default(), 0);
+    later.open_stores();
+    assert_eq!(later.part_of_file(&identifier, 0), Ok(Some(wave(1))));
 }

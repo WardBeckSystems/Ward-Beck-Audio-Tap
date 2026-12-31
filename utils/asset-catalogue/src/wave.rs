@@ -10,6 +10,7 @@
 use crate::ebucore::{parse, WRITER};
 use crate::entry::FileFacts;
 use crate::error::{refused, Error, Result};
+use crate::markers;
 use crate::xml::{children_named, is_ebucore, text_of};
 use sha2::{Digest, Sha256};
 use std::fs::File;
@@ -22,7 +23,11 @@ const LONGEST_METADATA: u64 = 16 << 20;
 /// The most chunks of a file. Why: a file of zeros would give a chunk for every eight of them.
 const MOST_CHUNKS: usize = 1000;
 /// Why the chunks of a file with sizes of 64 bits are not copied.
-const ABOVE_4_GIGABYTES: &str = "it is made for more than 4 gigabytes (RF64 or BW64)";
+const ABOVE_4_GIGABYTES: &str = "it is made for more than 4 gigabytes (RF64 or BW64), and nothing is written into such a file";
+/// The size in a 32-bit field that says: the size is in the chunk `ds64`.
+const SIZE_IS_ELSEWHERE: u64 = u32::MAX as u64;
+/// Why the chunks of a FLAC (Free Lossless Audio Codec) file are not copied: it has none.
+const IS_FLAC: &str = "it is a FLAC file";
 /// The size of one read of audio.
 const READ_SIZE: usize = 1 << 20;
 
@@ -32,6 +37,8 @@ struct Chunk {
     name: [u8; 4],
     start: u64,
     length: u64,
+    /// True: this program wrote the markers in it.
+    is_our_markers: bool,
 }
 
 /// What a WAVE file says of itself.
@@ -42,8 +49,10 @@ pub(crate) struct WaveFile {
     pub audio_sha256: Option<String>,
     /// The asset that this file was made from.
     pub source: Option<String>,
-    /// What made this file from its source: `export`, `repair` or `flac`.
-    made: Option<String>,
+    /// How this file was made from its source: `make` is `export`, `repair` or `flac`. Null: the file does not say it.
+    pub recipe: serde_json::Value,
+    /// Our markers of the notes, as they are in the file: the chunk `cue ` and the list `adtl` (markers.rs).
+    markers: Vec<u8>,
     /// The text of the chunk `axml`.
     axml: Option<String>,
     /// The content of the chunks `fmt ` and `bext`.
@@ -52,6 +61,8 @@ pub(crate) struct WaveFile {
     /// The bytes of the whole file.
     length: u64,
     chunks: Vec<Chunk>,
+    /// The file is RF64 or BW64: its sizes have 64 bits.
+    is_long: bool,
     /// Why the chunks cannot be copied one by one: a size is wrong. None: they can.
     fault: Option<String>,
 }
@@ -84,9 +95,19 @@ fn checksum_in(text: String) -> Option<String> {
     Some(text.to_ascii_lowercase()).filter(|text| text.len() == 64 && text.bytes().all(|byte| byte.is_ascii_hexdigit()))
 }
 
-/// Gives what a recipe made: `export`, `repair` or `flac`.
-fn made_by(recipe: String) -> Option<String> {
-    serde_json::from_str::<serde_json::Value>(&recipe).ok()?["make"].as_str().map(str::to_string)
+/// Gives the length of the audio of a file whose sizes have 64 bits, and what is wrong with it. `said` is the size in the chunk
+/// `ds64`, and `left` is what the file has.
+fn long_audio(said: Option<u64>, left: u64) -> (u64, Option<String>) {
+    match said {
+        Some(size) if size <= left => (size, None),
+        Some(size) => (left, Some(format!("its chunk ds64 says {size} bytes of audio, and the file has {left}"))),
+        None => (left, Some("the size of its audio is missing: it has no whole chunk ds64 before the audio".into())),
+    }
+}
+
+/// Gives the recipe in `text`. None: it has another form.
+fn recipe_in(text: String) -> Option<serde_json::Value> {
+    serde_json::from_str(&text).ok()
 }
 
 impl WaveFile {
@@ -105,10 +126,7 @@ impl WaveFile {
         if !is_read || !(is_long || &form[..4] == b"RIFF") || &form[8..] != b"WAVE" {
             return refused(format!("{}: not a WAVE file", path.display()));
         }
-        let mut wave = WaveFile { length: file_length, ..WaveFile::default() };
-        if is_long {
-            wave.fault = Some(ABOVE_4_GIGABYTES.into());
-        }
+        let mut wave = WaveFile { length: file_length, is_long, ..WaveFile::default() };
         let mut position = 12;
         let (mut ixml, mut long_size) = (None, None);
         while position < file_length {
@@ -117,7 +135,7 @@ impl WaveFile {
                 wave.fault = Some("there are loose bytes at its end".into());
                 break;
             }
-            let mut chunk = Chunk { name: [header[0], header[1], header[2], header[3]], start: position + 8, length: u64::from(u32::from_le_bytes([header[4], header[5], header[6], header[7]])) };
+            let mut chunk = Chunk { name: [header[0], header[1], header[2], header[3]], start: position + 8, length: u64::from(u32::from_le_bytes([header[4], header[5], header[6], header[7]])), is_our_markers: false };
             if !chunk.name.iter().all(|letter| (b' '..=b'~').contains(letter)) || wave.chunks.len() == MOST_CHUNKS {
                 wave.fault = Some("there is something other than a chunk in it".into());
                 break;
@@ -127,12 +145,15 @@ impl WaveFile {
                 b"axml" => wave.axml = Some(metadata_text(&mut file, chunk.length).map_err(fail)?),
                 b"fmt " => wave.format = metadata_bytes(&mut file, chunk.length).map_err(fail)?,
                 b"ds64" if is_long => long_size = metadata_bytes(&mut file, chunk.length.min(16)).map_err(fail)?.get(8..16).and_then(|bytes| bytes.try_into().ok()).map(u64::from_le_bytes),
-                b"data" if is_long && chunk.length == u64::from(u32::MAX) => {
-                    // More than the file has is no size: then the audio is the last thing that is read.
-                    let left = file_length - chunk.start.min(file_length);
-                    chunk.length = long_size.unwrap_or(left).min(left);
-                }
+                b"data" if is_long && chunk.length == SIZE_IS_ELSEWHERE => (chunk.length, wave.fault) = long_audio(long_size, file_length.saturating_sub(chunk.start)),
                 b"bext" => wave.broadcast = metadata_bytes(&mut file, chunk.length).map_err(fail)?,
+                b"cue " | b"LIST" => {
+                    let content = metadata_bytes(&mut file, chunk.length).map_err(fail)?;
+                    chunk.is_our_markers = markers::are_ours(&chunk.name, &content);
+                    if chunk.is_our_markers {
+                        markers::push_chunk(&mut wave.markers, &chunk.name, &content);
+                    }
+                }
                 _ => {}
             }
             position = chunk.start + chunk.length + chunk.length % 2;
@@ -157,9 +178,9 @@ impl WaveFile {
             uuid: comment("FILE_UID").and_then(uuid_in),
             source: comment("PARENT_UID").and_then(uuid_in),
             audio_sha256: comment("AUDIO_SHA256").and_then(checksum_in),
-            made: comment("RECIPE").and_then(made_by),
+            recipe: comment("RECIPE").and_then(recipe_in).unwrap_or_default(),
             length,
-            fault: Some("it is a FLAC file".into()),
+            fault: Some(IS_FLAC.into()),
             ..WaveFile::default()
         })
     }
@@ -172,13 +193,13 @@ impl WaveFile {
         self.uuid = children_named(root, "FILE_UID").find_map(text_of).and_then(uuid_in);
         self.source = inside("HISTORY", "PARENT_UID").and_then(uuid_in);
         self.audio_sha256 = inside("WARD_BECK", "AUDIO_SHA256").and_then(checksum_in);
-        self.made = inside("WARD_BECK", "RECIPE").and_then(made_by);
+        self.recipe = inside("WARD_BECK", "RECIPE").and_then(recipe_in).unwrap_or_default();
     }
 
     /// Tells whether the file says that it is an export: it names its source, and its recipe is an export. A capture and a
     /// repaired copy are not.
     pub fn is_export(&self) -> bool {
-        self.source.is_some() && self.made.as_deref() == Some("export")
+        self.source.is_some() && self.recipe["make"] == "export"
     }
 
     /// Gives what the headers say, for the data types.
@@ -188,9 +209,29 @@ impl WaveFile {
         FileFacts { asset, format: &self.format, broadcast: &self.broadcast, audio_length: audio.map(|chunk| chunk.length), file_length }
     }
 
-    /// Tells whether the file has exactly this document.
-    pub fn has_document(&self, document: &str) -> bool {
-        self.axml.as_deref().map(str::trim_end) == Some(document.trim_end())
+    /// Gives where the audio starts and how many bytes it has, also in a file above 4 gigabytes. None: there is none to be found.
+    pub fn audio_place(&self) -> Option<(u64, u64)> {
+        self.chunks.iter().find(|chunk| &chunk.name == b"data").map(|chunk| (chunk.start, chunk.length))
+    }
+
+    pub fn is_flac(&self) -> bool {
+        self.fault.as_deref() == Some(IS_FLAC)
+    }
+
+    /// Tells whether the file has exactly this document and these markers.
+    pub fn has(&self, document: &str, markers: &[u8]) -> bool {
+        self.axml.as_deref().map(str::trim_end) == Some(document.trim_end()) && self.markers == markers
+    }
+
+    /// Checks that no other program has markers in the file. Why: a file has one chunk `cue `, and theirs must not be lost.
+    pub fn check_markers_are_ours(&self) -> Result<()> {
+        let is_theirs = |chunk: &Chunk| &chunk.name == b"cue " && !chunk.is_our_markers;
+        if self.chunks.iter().any(is_theirs) { refused("the file has markers of another program in its chunk cue, which are kept") } else { Ok(()) }
+    }
+
+    /// Gives the sample rate in the header. None: the header does not say it.
+    pub fn sample_rate(&self) -> Option<u32> {
+        self.format.get(4..8).and_then(|bytes| bytes.try_into().ok()).map(u32::from_le_bytes).filter(|rate| *rate > 0)
     }
 
     /// Checks that the chunk `axml` is absent or was written by this program. Why: another program can keep its audio
@@ -201,22 +242,22 @@ impl WaveFile {
         if ours { Ok(()) } else { refused("the file has metadata of another program in its chunk axml, which is kept") }
     }
 
-    /// Writes a new file at `target`: every chunk of the file at `path` as it is, and `document` as the last chunk. Then
-    /// it reads the new file back and checks that its audio has the stored checksum.
-    pub fn write_with(&self, path: &Path, target: &Path, document: &str) -> Result<()> {
-        if let Some(fault) = &self.fault {
+    /// Writes a new file at `target`: every chunk of the file at `path` as it is, then `markers` (whole chunks, in the place of our
+    /// old ones), and `document` as the last chunk. Then it reads the new file back and checks that its audio has the stored checksum.
+    pub fn write_with(&self, path: &Path, target: &Path, document: &str, markers: &[u8]) -> Result<()> {
+        if let Some(fault) = self.is_long.then_some(ABOVE_4_GIGABYTES).or(self.fault.as_deref()) {
             return refused(format!("the file cannot be copied: {fault}"));
         }
         let Some(checksum) = &self.audio_sha256 else { return refused("the file has no checksum of its audio: it is not finished") };
-        let kept: Vec<&Chunk> = self.chunks.iter().filter(|chunk| &chunk.name != b"axml").collect();
-        let size = 4 + kept.iter().map(|chunk| 8 + chunk.length + chunk.length % 2).sum::<u64>() + 8 + document.len() as u64 + document.len() as u64 % 2;
+        let kept: Vec<&Chunk> = self.chunks.iter().filter(|chunk| &chunk.name != b"axml" && !chunk.is_our_markers).collect();
+        let size = 4 + kept.iter().map(|chunk| 8 + chunk.length + chunk.length % 2).sum::<u64>() + markers.len() as u64 + 8 + document.len() as u64 + document.len() as u64 % 2;
         let Ok(size) = u32::try_from(size) else { return refused("the file would be above 4 gigabytes, which a WAVE file cannot be") };
-        self.copy(path, target, &kept, size, document).map_err(|error| disk_error(target, &error))?;
+        self.copy(path, target, &kept, size, markers, document).map_err(|error| disk_error(target, &error))?;
         let now = WaveFile::read(target)?.audio_checksum(target)?;
         if now == *checksum { Ok(()) } else { refused("the audio does not have its checksum: it has changed since the export was made") }
     }
 
-    fn copy(&self, path: &Path, target: &Path, kept: &[&Chunk], size: u32, document: &str) -> std::io::Result<()> {
+    fn copy(&self, path: &Path, target: &Path, kept: &[&Chunk], size: u32, markers: &[u8], document: &str) -> std::io::Result<()> {
         let mut source = File::open(path)?;
         let mut out = BufWriter::with_capacity(READ_SIZE, File::create_new(target)?);
         out.write_all(b"RIFF")?;
@@ -231,6 +272,7 @@ impl WaveFile {
             }
             out.write_all(&[0][..(chunk.length % 2) as usize])?;
         }
+        out.write_all(markers)?;
         out.write_all(b"axml")?;
         out.write_all(&(document.len() as u32).to_le_bytes())?;
         out.write_all(document.as_bytes())?;

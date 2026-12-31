@@ -2,10 +2,14 @@
 //! The tests of the catalogue as a whole. Each data type has its own tests beside its file in types/. Here are also the
 //! helpers of all of them: a folder that goes away, and WAVE files as SPROCKETS writes them.
 
+pub(crate) mod archived_bytes;
 mod database;
+pub(crate) mod every_field;
 mod every_type;
 pub(crate) mod exchange;
-mod files;
+pub(crate) mod files;
+mod propagation;
+mod tiers;
 
 use crate::{Edit, Search, Store};
 use serde_json::{json, Value};
@@ -49,11 +53,16 @@ pub(crate) fn sha256(bytes: &[u8]) -> String {
 /// Writes a finished WAVE file with the chunks of SPROCKETS. `make`: what made it from the capture `TAKE`. `more`: chunks
 /// after the audio.
 pub(crate) fn write_wave(path: &Path, uuid: &str, make: Option<&str>, audio: &[u8], more: &[(&[u8; 4], &[u8])]) {
-    let history = make.map_or(String::new(), |_| format!("<HISTORY><PARENT_UID>{TAKE}</PARENT_UID><PARENT_FILENAME>a &amp; b.wav</PARENT_FILENAME></HISTORY>"));
-    let recipe = make.map_or(String::new(), |make| format!("<RECIPE>{}</RECIPE>", json!({"make": make, "gain_db": -6.0})));
+    write_wave_of(path, uuid, make.map(|make| (TAKE, json!({"make": make, "gain_db": -6.0}))), 48_000, audio, more);
+}
+
+/// Does the work of `write_wave` for a file at any sample rate. `made`: the source and the recipe.
+pub(crate) fn write_wave_of(path: &Path, uuid: &str, made: Option<(&str, Value)>, rate: u32, audio: &[u8], more: &[(&[u8; 4], &[u8])]) {
+    let history = made.as_ref().map_or(String::new(), |(source, _)| format!("<HISTORY><PARENT_UID>{source}</PARENT_UID><PARENT_FILENAME>a &amp; b.wav</PARENT_FILENAME></HISTORY>"));
+    let recipe = made.as_ref().map_or(String::new(), |(_, recipe)| format!("<RECIPE>{recipe}</RECIPE>"));
     let ixml = format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><BWFXML><FILE_UID>{uuid}</FILE_UID>{history}<WARD_BECK>{recipe}<AUDIO_SHA256>{}</AUDIO_SHA256></WARD_BECK></BWFXML>", sha256(audio));
     let bext = [7u8; 604];
-    let format = [1, 0, 1, 0, 0x80, 0xBB, 0, 0, 0x80, 0x32, 2, 0, 3, 0, 24, 0];
+    let format = [&[1, 0, 1, 0][..], &rate.to_le_bytes(), &(rate * 3).to_le_bytes(), &[3, 0, 24, 0]].concat();
     let mut body = b"WAVE".to_vec();
     let first: [(&[u8; 4], &[u8]); 4] = [(b"bext", &bext), (b"fmt ", &format), (b"iXML", ixml.as_bytes()), (b"data", audio)];
     for (name, content) in first.iter().chain(more) {
@@ -75,6 +84,12 @@ pub(crate) fn write_wave(path: &Path, uuid: &str, make: Option<&str>, audio: &[u
 /// Gives a main title in one language.
 pub(crate) fn main_title(language: &str, text: &str) -> Value {
     json!({"kind": "main", "texts": [{"language": language, "text": text}]})
+}
+
+/// Gives a loudness, which is a value of the technical tier.
+pub(crate) fn loudness(integrated: f64) -> Value {
+    let reading = |value: f64, unit: &str| json!({"state": "measured", "value": value, "unit": unit});
+    json!({"integrated_loudness": reading(integrated, "LUFS"), "loudness_range": reading(4.5, "LU"), "true_peak": reading(-3.0, "dBTP"), "maximum_momentary": reading(-20.5, "LUFS"), "maximum_short_term": reading(-21.0, "LUFS"), "standards": ["ITU-R BS.1770-4"]})
 }
 
 /// Gives the texts that the words find.
@@ -101,4 +116,15 @@ pub(crate) fn operator() -> Edit {
 /// Gives the values of one data type of an asset, as the store gives it.
 pub(crate) fn values_of(asset: &Value, data_type: &str) -> Vec<Value> {
     asset["entries"][data_type].as_array().unwrap().iter().map(|entry| entry["value"].clone()).collect()
+}
+
+/// Gives the edit of a person who asked for a privileged action, with the role that has every tier.
+pub(crate) fn privileged(kind: &str) -> Edit {
+    let privilege = crate::Roles::delivered().privilege("this-computer-with-token", Some("page of the test".into()), "a test").unwrap();
+    Edit { source: crate::Source::of(kind), authority: crate::Authority::Privileged(privilege), revision: None }
+}
+
+/// Says who asks for a hold or another state, and why.
+pub(crate) fn declared(why: &str) -> crate::Declaration {
+    crate::Declaration { by: "A. Person".into(), why: why.into() }
 }

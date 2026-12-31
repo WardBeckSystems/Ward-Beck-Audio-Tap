@@ -4541,6 +4541,8 @@ dependencies = [
  "wbs-as-run",
  "wbs-as-run-app",
  "wbs-as-run-log",
+ "wbs-audio-profile",
+ "wbs-audio-profiles",
  "wbs-bcp008",
  "wbs-bluetooth",
  "wbs-bpm",
@@ -4877,6 +4879,7 @@ dependencies = [
  "sha2 0.10.9",
  "uuid",
  "wbs-asset-address",
+ "wbs-virtual-clips",
 ]
 
 [[package]]
@@ -4927,6 +4930,22 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "wbs-fault-detectors",
+]
+
+[[package]]
+name = "wbs-audio-profiles"
+version = "26.12.30"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "uuid",
+ "wbs-asset-ledger",
+ "wbs-audio-profile",
+ "wbs-common",
+ "wbs-log",
+ "wbs-plugin",
+ "wbs-plugin-build",
 ]
 
 [[package]]
@@ -5074,13 +5093,20 @@ version = "26.12.30"
 dependencies = [
  "serde",
  "serde_json",
+ "sha2 0.10.9",
+ "uuid",
  "wbs-asset-address",
  "wbs-asset-catalogue",
+ "wbs-asset-ledger",
  "wbs-common",
+ "wbs-hold-gate",
+ "wbs-ingest",
  "wbs-log",
  "wbs-music-analysis",
  "wbs-plugin",
  "wbs-plugin-build",
+ "wbs-storage-tiers",
+ "wbs-virtual-clips",
 ]
 
 [[package]]
@@ -5462,6 +5488,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "wbs-hold-gate"
+version = "26.12.30"
+dependencies = [
+ "serde_json",
+ "wbs-plugin",
+]
+
+[[package]]
 name = "wbs-import"
 version = "26.12.30"
 dependencies = [
@@ -5470,6 +5504,7 @@ dependencies = [
  "uuid",
  "wbs-asset-checks",
  "wbs-common",
+ "wbs-hold-gate",
  "wbs-ingest",
  "wbs-log",
  "wbs-plugin",
@@ -6116,7 +6151,11 @@ version = "26.12.30"
 dependencies = [
  "serde_json",
  "uuid",
+ "wbs-asset-ledger",
  "wbs-audio-proxies",
+ "wbs-common",
+ "wbs-hold-gate",
+ "wbs-log",
  "wbs-plugin",
  "wbs-plugin-build",
 ]
@@ -6201,6 +6240,7 @@ dependencies = [
  "serde",
  "serde_json",
  "uuid",
+ "wbs-audio-profile",
  "wbs-common",
  "wbs-log",
  "wbs-mxl",
@@ -6452,6 +6492,20 @@ dependencies = [
  "wbs-log",
  "wbs-plugin",
  "wbs-plugin-build",
+]
+
+[[package]]
+name = "wbs-storage-tiers"
+version = "26.12.30"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "uuid",
+ "wbs-asset-address",
+ "wbs-asset-catalogue",
+ "wbs-ingest",
 ]
 
 [[package]]
@@ -6729,6 +6783,7 @@ name = "wbs-x-companions"
 version = "26.12.30"
 dependencies = [
  "serde_json",
+ "wbs-log",
  "wbs-plugin",
  "wbs-plugin-build",
 ]

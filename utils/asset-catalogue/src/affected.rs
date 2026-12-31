@@ -11,7 +11,7 @@ use crate::error::{refused, Result};
 use crate::lineage::{edges, Edge};
 use crate::store::{uuid_of, Store};
 use crate::types::relations::{Family, Side};
-use rusqlite::Transaction;
+use rusqlite::{Connection, Transaction};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 
@@ -30,25 +30,25 @@ fn affects(edge: &Edge) -> bool {
 }
 
 /// An asset that was reached.
-struct Reached {
-    uuid: String,
-    steps: usize,
+pub(crate) struct Reached {
+    pub uuid: String,
+    pub steps: usize,
     /// The bad source that is the nearest, by its place in the list.
     source: usize,
     /// The asset before this one, by its place in the list, and the name of the relation between them. None: a source.
-    through: Option<(usize, &'static str)>,
+    pub through: Option<(usize, &'static str)>,
 }
 
-/// Walks from `sources`. Gives the sources, then the assets that they affect, the nearest first. False: there are more than `most`.
-fn walk(transaction: &Transaction, sources: Vec<String>, most: usize) -> Result<(Vec<Reached>, bool)> {
+/// Walks from `sources` over the edges that `goes_on` takes. Gives the sources, then the assets that they affect, the nearest first. False: there are more than `most`.
+pub(crate) fn walk(connection: &Connection, sources: Vec<String>, most: usize, goes_on: impl Fn(&Edge) -> Result<bool>) -> Result<(Vec<Reached>, bool)> {
     let mut seen: HashSet<String> = sources.iter().cloned().collect();
     let first = sources.len();
     let mut reached: Vec<Reached> = sources.into_iter().enumerate().map(|(source, uuid)| Reached { uuid, steps: 0, source, through: None }).collect();
     let mut position = 0;
     while position < reached.len() {
         let (steps, source) = (reached[position].steps + 1, reached[position].source);
-        for edge in edges(transaction, &reached[position].uuid)? {
-            if !affects(&edge) || !seen.insert(edge.other.clone()) {
+        for edge in edges(connection, &reached[position].uuid)? {
+            if !goes_on(&edge)? || !seen.insert(edge.other.clone()) {
                 continue;
             }
             if reached.len() - first == most {
@@ -95,7 +95,7 @@ impl Store {
         }
         let first = unique.len();
         self.read(|transaction| {
-            let (reached, complete) = walk(transaction, unique, most)?;
+            let (reached, complete) = walk(transaction, unique, most, |edge| Ok(affects(edge)))?;
             let mut is_there = transaction.prepare("SELECT count(*) FROM asset WHERE uuid = ?1")?;
             let affected = reached.iter().skip(first).skip(offset).take(limit.min(MOST_LISTED)).map(|asset| {
                 let through = asset.through.map(|(place, relation)| json!({"asset": reached[place].uuid, "relation": relation}));

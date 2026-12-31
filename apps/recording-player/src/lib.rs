@@ -43,12 +43,9 @@ pub const CHANNELS: usize = 2;
 pub const FLOW: &str = "wbs-recording-";
 pub const COMPARE_FLOW: &str = "wbs-recording-compare";
 
-/// The folder of the stored profiles, when it is not beside the log.
-const PROFILE_FOLDER: &str = "WBS_AUDIO_PROFILE_DIR";
-
-/// Gives the folder where the stored loudness of recordings is looked for (`wbs-audio-profile --store <folder>`).
+/// Gives the folder where the stored loudness of recordings is looked for. `apps/audio-profiles` puts it there.
 fn profile_folder() -> PathBuf {
-    std::env::var_os(PROFILE_FOLDER).filter(|folder| !folder.is_empty()).map_or_else(|| wbs_log::log_path().with_file_name("audio-profiles"), PathBuf::from)
+    wbs_audio_profile::profile_folder(&wbs_log::log_path())
 }
 
 /// Asks SPROCKETS where a recording is.

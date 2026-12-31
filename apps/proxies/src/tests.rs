@@ -53,8 +53,29 @@ fn each_question_gets_its_status() {
     assert_eq!(post(r#"{"make": "0192e4a0-0000-7000-8000-000000000001"}"#).0, 404);
     assert_eq!(post(r#"{"cancel": "0192e4a0-0000-7000-8000-000000000001"}"#), (200, json!({"cancelled": false})));
     assert_eq!(post(r#"{"clear": true}"#).0, 200);
+    // What has to go is always said, and a rule that was not understood deletes nothing.
+    assert_eq!((get("/api/proxies", "expire=1").0, get("/api/proxies", "expire=1&days=old").0), (400, 400));
+    for body in [r#"{"expire": {}}"#, r#"{"expire": true}"#, r#"{"expire": {"day": 1}}"#, r#"{"expire": {"days": -1}}"#] {
+        assert_eq!(post(body).0, 400, "{body}");
+    }
+    held_ones_stay(&folder, &get, &post);
+    std::fs::remove_dir_all(&folder).unwrap();
     assert!(ProxiesPlugin.get("/api/proxies/other", "").is_none());
     assert!(!folder.exists(), "a question makes no folder");
+}
+
+/// The catalogue does not run here, so nobody can tell what is under a legal hold: everything stays, with the reason.
+fn held_ones_stay(folder: &Path, get: &dyn Fn(&str, &str) -> (u16, Value), post: &dyn Fn(&str) -> (u16, Value)) {
+    let recording = "0192e4a0-0000-7000-8000-000000000001";
+    let own = folder.join(format!("{recording}-{}", "a".repeat(64)));
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::write(own.join("picture.png"), "a picture").unwrap();
+    let (_, plan) = get("/api/proxies", "expire=1&days=1");
+    assert_eq!((&plan["dry_run"], &plan["goes"], &plan["stays"][0]["uuid"]), (&json!(true), &json!([]), &json!(recording)));
+    for answer in [post(r#"{"expire": {"bytes": 0}}"#), post(r#"{"clear": true}"#)] {
+        assert!(answer.1["stays"][0]["reason"].as_str().unwrap().contains("does not run"), "{answer:?}");
+    }
+    assert!(own.join("picture.png").exists());
 }
 
 #[test]

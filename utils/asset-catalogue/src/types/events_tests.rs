@@ -2,7 +2,7 @@
 //! The tests of the events and actions (WardBeckSystems/WBSps.ca-Site-building-tools#190).
 
 use super::*;
-use crate::tests::{check_schema, found, operator, Folder, EXPORT, TAKE};
+use crate::tests::{check_schema, found, operator, privileged, Folder, EXPORT, TAKE};
 use serde_json::{json, Value};
 
 /// A cue at a position, a tally that lasts with its timecode, an event with dates and no position, and two actions.
@@ -51,18 +51,18 @@ fn every_event_and_action_goes_through_a_document() {
     store.register_asset(TAKE).unwrap();
     store.register_asset(EXPORT).unwrap();
     for event in all() {
-        store.add(TAKE, "events", &event, &operator()).unwrap();
+        store.add(TAKE, "events", &event, &privileged("operator")).unwrap();
     }
     let document = store.ebucore(TAKE).unwrap();
     check_schema(&folder, &document);
-    let (imported, asset) = store.import_ebucore(EXPORT, &document, &operator()).unwrap();
+    let (imported, asset) = store.import_ebucore(EXPORT, &document, &privileged("import")).unwrap();
     // A document does not say that a person agreed to be named, so the person is private again.
     let mut expected = all();
     expected[4]["agent"].as_object_mut().unwrap().remove("agreed");
     assert_eq!(events(&asset), expected);
     assert!(imported.not_read.is_empty(), "{imported:?}");
     // The same document into its own asset adds nothing.
-    let (own, _) = store.import_ebucore(TAKE, &document, &operator()).unwrap();
+    let (own, _) = store.import_ebucore(TAKE, &document, &privileged("import")).unwrap();
     assert_eq!((own.added, own.known > 0, own.not_read), (0, true, vec![]));
     for (words, count) in [("cue 12", 2), ("hiver", 2), ("tally", 2), ("camera", 2), ("person", 2)] {
         assert_eq!(found(&store, words).len(), count, "{words}");
@@ -76,7 +76,7 @@ fn an_action_leaves_without_a_person_who_did_not_agree() {
     store.register_asset(TAKE).unwrap();
     let [.., mut action] = all();
     action["agent"].as_object_mut().unwrap().remove("agreed");
-    let asset = store.add(TAKE, "events", &action, &operator()).unwrap();
+    let asset = store.add(TAKE, "events", &action, &privileged("operator")).unwrap();
     let entry = &asset["entries"]["events"][0];
     assert_eq!(entry["value"], action, "it is kept and shown here");
     let document = store.ebucore(TAKE).unwrap();
@@ -84,9 +84,9 @@ fn an_action_leaves_without_a_person_who_did_not_agree() {
     // Neither the name nor the link, which says who it is just as well.
     assert!(document.contains("starts to sing") && document.contains("<ebucore:relatedAgent/>") && !document.contains("Person") && !document.contains("people/1"), "{document}");
     // The document without the person is no second action.
-    assert_eq!(store.import_ebucore(TAKE, &document, &operator()).unwrap().0.added, 0);
+    assert_eq!(store.import_ebucore(TAKE, &document, &privileged("import")).unwrap().0.added, 0);
     action["agent"]["agreed"] = json!(true);
-    store.change(TAKE, entry["entry_id"].as_i64().unwrap(), &action, &operator()).unwrap();
+    store.change(TAKE, entry["entry_id"].as_i64().unwrap(), &action, &privileged("operator")).unwrap();
     assert!(store.ebucore(TAKE).unwrap().contains("<ebucore:name>A. Person</ebucore:name>"));
 }
 

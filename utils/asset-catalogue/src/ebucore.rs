@@ -9,6 +9,7 @@
 use crate::entry::{DataType, Entry, Tier};
 use crate::error::{refused, Error, Result};
 use crate::exchange;
+use crate::fields::without_tier;
 use crate::store::{add_beside, changed, check_edit, role_of, uuid_of, values, Edit, Store};
 use crate::types::formats::TechnicalFormat;
 use crate::types::DATA_TYPES;
@@ -48,7 +49,7 @@ fn with_namespaces(name: &str) -> Element {
 
 /// Gives a value as its own document gives it back. Why: a document can say less than the catalogue (nothing in EBUCore
 /// says that a person agreed to be named), and a value that comes back from it must not be added a second time.
-fn read_back(data_type: &DataType, value: &Value) -> Option<Value> {
+pub(crate) fn read_back(data_type: &DataType, value: &Value) -> Option<Value> {
     let mut core = with_namespaces("ebucore:coreMetadata");
     (data_type.write_xml)(value, &mut core).ok()?;
     let mut text = String::new();
@@ -57,7 +58,19 @@ fn read_back(data_type: &DataType, value: &Value) -> Option<Value> {
 }
 
 /// Writes the document of the asset with these data types. None: all of them. Values that may not leave are left out.
+///
+/// With a list the document goes into a file, and then no field of the tier `Rights` is in it, whatever the list says: not
+/// the rights, and not the names of the rights in a planned or a published event.
 pub(crate) fn document(transaction: &Transaction, uuid: &str, data_types: Option<&[String]>) -> Result<String> {
+    compose(transaction, uuid, data_types, data_types.is_none_or(|chosen| chosen.iter().any(|name| name == TechnicalFormat::NAME)))
+}
+
+/// Writes the document for a sidecar: that of a file, and the checksum of the audio always. Why: it says which audio it is about.
+pub(crate) fn sidecar_document(transaction: &Transaction, uuid: &str, data_types: &[String]) -> Result<String> {
+    compose(transaction, uuid, Some(data_types), true)
+}
+
+fn compose(transaction: &Transaction, uuid: &str, data_types: Option<&[String]>, has_checksum: bool) -> Result<String> {
     role_of(transaction, uuid)?;
     let changed_at: String = transaction.query_row("SELECT changed_at FROM asset WHERE uuid = ?1", [uuid], |row| row.get(0))?;
     let (date, time) = changed_at.split_once('T').unwrap_or_default();
@@ -70,12 +83,16 @@ pub(crate) fn document(transaction: &Transaction, uuid: &str, data_types: Option
             continue;
         }
         for kept in values(transaction, uuid, data_type)? {
-            if (data_type.may_leave)(&kept.value) {
-                (data_type.write_xml)(&kept.value, &mut core)?;
+            if !(data_type.may_leave)(&kept.value) {
+                continue;
+            }
+            let value = if data_types.is_some() { without_tier(&kept.value, data_type.fields, data_type.tier, Tier::Rights) } else { Some(kept.value) };
+            if let Some(value) = value {
+                (data_type.write_xml)(&value, &mut core)?;
             }
         }
     }
-    if data_types.is_none_or(|chosen| chosen.iter().any(|name| name == TechnicalFormat::NAME)) {
+    if has_checksum {
         exchange::write_checksum(transaction, uuid, &mut core)?;
     }
     let main = with_namespaces("ebucore:ebuCoreMain")
@@ -169,7 +186,10 @@ impl Store {
                 }
                 match check_edit(transaction, &uuid, data_type, edit) {
                     Err(Error::Refused(reason)) => {
-                        imported.not_read.push(reason);
+                        // A hold has the same reason for each data type.
+                        if !imported.not_read.contains(&reason) {
+                            imported.not_read.push(reason);
+                        }
                         continue;
                     }
                     result => result?,

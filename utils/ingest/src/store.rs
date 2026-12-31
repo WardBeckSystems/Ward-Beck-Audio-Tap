@@ -9,6 +9,8 @@
 //!   <store>/.wbs-import/lock                           held while a Tap has the store open
 //! ```
 //!
+//! docs/METADATA-IN-FILES.md has the names of all the files beside a recording, so that none takes the place of another.
+//!
 //! The order at the end is: the record in `.wbs-import`, then the file gets its name, then the record. So a stop at any
 //! moment leaves either a part that is removed, or a whole and verified file whose record is put beside it at the next open.
 

@@ -366,7 +366,11 @@ receiver from it.
 | `WBS_AVPLAYER_LOOP_BYTES` | `1500000000` | The most bytes of pictures the A/V LOOP PLAYER holds in memory. |
 | `WBS_LIKENESS_TRIAL` | off | `1` turns on the trial of the search by likeness (`/api/catalogue/alike`). Its numbers are in `likeness.jsonl` beside the log; it can be deleted at any time. |
 | `WBS_PROXY_CACHE_DIR` | `~/.cache/ward-beck-audio-tap/proxies` | The cache of peak files, pictures and listening proxies of recordings. It can be deleted at any time. Not in a folder with recordings. |
-| `WBS_PROXY_CACHE_BYTES` | `5000000000` | The most bytes that cache holds. |
+| `WBS_PROXY_CACHE_BYTES` | `5000000000` | The most bytes that cache holds. When it is full, it takes no new proxies, unless `WBS_PROXY_EXPIRE_DAYS` is set. |
+| `WBS_PROXY_EXPIRE_DAYS` | none | Nothing goes out of that cache by itself. A number of days: what was not used for so long goes, and what was not used for the longest time makes room for new proxies. Never what is under a legal hold. |
+| `WBS_HOLD_LIFTED_BY` | none | The names of the persons who may lift a legal hold, with commas between them. Without it nobody may. Everybody may place one. A name is what somebody types, and no proof: the Tap has no users. |
+| `WBS_STORAGE_FOLDERS` | none | The folders that can be [storage tiers](HTTP-API.md#storage-tiers), or have tiers in them, separated as in `PATH`. Without it there can be none. |
+| `WBS_STORAGE_OLD_COPIES_GO` | none | `1`: a person may switch on that the old copy of a recording goes after a move to a storage tier. Without it every old copy stays. |
 | `WBS_PROXY_FREE_BYTES` | `2000000000` | The free space it leaves on its disk (not checked on Windows). |
 | `WBS_PROXY_BIT_RATE` | `64000` | The bit rate of the listening proxy (Opus), 6000 to 510000. |
 | `WBS_LOOPS_DIR` | `~/Music/Loops` | The LOOP PLAYER library: the loop files, each with its stems. |
@@ -388,7 +392,7 @@ receiver from it.
 | `WBS_EXPLORER_DUMP` | none | MXL Explorer test: folder for its two replies. |
 | `WBS_ST2138_DUMP` | none | ST 2138 test: folder for the device models. |
 | `WBS_RPC_DEMO_SECS` | `600` | The RPC demo example's run time. |
-| `WBS_AUDIO_PROFILE_DIR` | `audio-profiles` beside the log | The folder of the stored loudness of recordings, which MATCH of the recording players reads (`wbs-audio-profile --store <folder>` fills it). |
+| `WBS_AUDIO_PROFILE_DIR` | `audio-profiles` beside the log | The folder of the stored loudness of recordings, which MATCH of the recording players reads. `apps/audio-profiles` fills it in the background, and `wbs-audio-profile --store <folder>` by hand. |
 | `WBS_SAMPLES_URL` | the public wbs-samples library | Another copy of the sample track library for the carts and the loop player (a test, or a mirror on a network with no internet). |
 | `WBS_MOS_MEDIA_QUOTA` | 16 GiB | The size limit, in bytes, of the folder that MOS (Media Object Server protocol) media is copied into. A copy that would pass it is refused. |
 | `WBS_SIP_PASSWORD` | none | The password of the telephone account, for the command line trial `wbs-telephone` only (SIP (Session Initiation Protocol); utils/telephone). |

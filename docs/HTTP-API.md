@@ -62,6 +62,7 @@ only read (WBSps.ca-Site-building-tools #144, [utils/ingest](../utils/ingest/REA
 | `/api/import?find=<words>` | GET | `{found: [{uuid, state, file, source_name, store}]}`: the assets whose names and headers have every word |
 | `/api/import?quarantine=1` | GET | `{quarantine: [{uuid, path, source_name, reasons}], closed}`: every file in the quarantine of the open stores. `closed`: the stores that are not open, whose quarantine is not known |
 | `/api/import?uuid=<uuid>` | GET | The record of an asset; 404 when there is none |
+| `/api/import/file?uuid=<uuid>&from=<byte>` | GET | The file of an imported asset as it is, from this byte, at most 4 mebibytes in one answer. At the end the answer is empty. 404 for a file in the quarantine |
 | `/api/import` | POST | `{"action": "import", "store", "files": [path]}` or `{"action": "import", "store", "folder": path}` (with the folders in it). The answer is `{job}` |
 | `/api/import` | POST | `{"action": "stop", "job"?}`: one job, or all jobs and uploads. A copy that is stopped is removed |
 | `/api/import` | POST | `{"action": "upload", "store", "name", "bytes", "sha256"?}`: `{upload, parts}` |
@@ -106,6 +107,29 @@ No route adds an entry. 400: a wrong request. 409: another program holds the led
 ```sh
 curl -s http://127.0.0.1:8467/api/ledger/scrub
 curl -s -X POST http://127.0.0.1:8467/api/ledger -d '{"action": "settings", "notes_folder": "/mnt/other-disk/notes"}'
+```
+
+### Background loudness `/api/audio-profiles`
+
+The loudness of finished recordings and of the files in the stores of IMPORT, measured one at a time at the lowest priority and
+stored where MATCH of the recording players looks for it (`WBS_AUDIO_PROFILE_DIR`; WBSps.ca-Site-building-tools #146,
+[apps/audio-profiles](../apps/audio-profiles/README.md)). A recording is only read.
+
+| GET | Gives |
+|---|---|
+| `/api/audio-profiles` | `{state, paused, running, waiting, failed, old, unfinished, measured, unread, error, automatic_since}`: numbers, with no paths. `state` is `idle`, `waiting`, `measuring` or `paused`; `paused` says why |
+| `/api/audio-profiles?list=1` | `{running, waiting: [{path, uuid, asked}], failed: [{path, uuid, reason, at}], unread: [{path, reason}], error}`, at most 1000 of each |
+| `/api/audio-profiles?uuid=<uuid>` | `{files: [{path, state, reason}]}`: `measured`, `waiting`, `measuring`, `failed`, `old` or `unfinished`; 404 when it is in no known folder |
+
+| POST body | Does |
+|---|---|
+| `{"action": "measure", "uuid"}` or `{"action": "measure", "path"}` | Asks for one recording, also one that failed: `{queued, measured}`. `measured`: its audio was measured before, and is not read again |
+| `{"action": "measure_old"}` | Asks for every recording from before `automatic_since`: `{queued}` |
+| `{"action": "stop"}` | Takes back what was asked for: `{removed}` |
+
+```sh
+curl -s http://127.0.0.1:8467/api/audio-profiles
+curl -s -X POST http://127.0.0.1:8467/api/audio-profiles -d '{"action": "measure_old"}'
 ```
 
 ### As-run log `/api/as-run`
@@ -231,40 +255,153 @@ metadata into export files that have an export profile, and never into an archiv
 | GET | Gives |
 |---|---|
 | `/api/catalogue` | `{state, assets, write_back, data_types, profiles}`. `state` is `ready`, or `unavailable` with the `error` |
-| `/api/catalogue?uuid=<uuid>` | The asset: `role` (`archived`, `export`), `revision`, `files`, and `entries` by data type, each `{entry_id, value, source, changed_at, may_leave}`. `may_leave` false: the value goes into no document. A person beside a value (`attributor`, `agent`) without `agreed` is left out of the documents, and the value is not; a rating by such a person (`provider`) stays out as a whole |
+| `/api/catalogue?uuid=<uuid>` | The asset: `role` (`archived`, `export`), `revision`, `files`, `inheritance` (`[{data_type, kind, state, from}]`: which fields are `inherited` and which are `local`), and `entries` by data type, each `{entry_id, value, source, changed_at, may_leave}`. `may_leave` false: the value goes into no document. A person beside a value (`attributor`, `agent`) without `agreed` is left out of the documents, and the value is not; a rating by such a person (`provider`) stays out as a whole |
 | `/api/catalogue?search=<words>` | `{found: [{uuid, entry_id, data_type, language, text}]}`. `&language=fr`, `&data_type=titles`, `&limit=` |
 | `/api/catalogue?lineage=<uuid>` | The relations of an asset from both ends, `relations: [{entry_id, relation, asset, target, side}]`, and over every step its `ancestors` and `descendants`, `[{uuid, steps, in_catalogue}]`. `complete` is false when there are more than 10000 of one of the three |
-| `/api/catalogue?address=<urn:uuid:…>` | Which file has this address now: `{address, uuid, state, files: [{path, from}], reason, absent, not_asked}`. It looks at the places that the catalogue has, in the folders of SPROCKETS with the connected drives, and in the stores of IMPORT, and reads the UUID in each file before it gives it. `state` is `found`, `quarantined` (then `files` is empty), `not found`, or `unknown` when a part of the Tap could not be asked. `absent` has the places that are not connected. The first look at a large drive can take minutes. The carts, the loops and the players find a moved file with it |
+| `/api/catalogue?address=<urn:uuid:…>` | Which file has this address now: `{address, uuid, state, files: [{path, from}], reason, absent, not_asked}`. It looks at the places that the catalogue has, in the folders of SPROCKETS with the connected drives, and in the stores of IMPORT, and reads the UUID in each file before it gives it. `state` is `found`, `quarantined` (then `files` is empty), `not found`, or `unknown` when a part of the Tap could not be asked. `away`: it is in a [storage tier](#storage-tiers) that is not connected. `absent` has the places that are not connected. The first look at a large drive can take minutes. The carts, the loops and the players find a moved file with it |
 | `/api/catalogue?affected=<uuid>` | Everything that has the audio of the asset in it, the nearest first: `{count, complete, affected: [{uuid, steps, source, through: {asset, relation}, in_catalogue, files}]}`. It follows what was made from it (derivations, versions, copies in other formats) and the whole that it is a part of. `&limit=` (1000), `&offset=`; `complete` is false above 200000 assets |
 | `/api/catalogue?affected=1` | The same for every recording that is bad now: in the quarantine of IMPORT, or changed, missing or unreadable in the last check of the ledger. `sources: [{uuid, faults: [{fault, path, reasons, good_copies}]}]` says which; `without_identity` has those with no UUID, from which nothing is found. `not_known` names each part that could not be asked: only with an empty `not_known` is an empty list good news |
 | `/api/catalogue?assets=<offset>` | The assets, the last changed one first. `&limit=` |
 | `/api/catalogue?reconcile=<uuid>` | What is planned beside what was published: `{planned: [{planned, as_run, matched_by, late_seconds, longer_seconds}], not_planned}`. `matched_by` is `identifier` or `time`; `&tolerance=<seconds>` (1800) is the most between two times |
 | `/api/catalogue?broadcast_day=<2026-12-30>` | `{dates: [{uuid, entry_id, kind, broadcast_day, date, time}]}`: the dates on that broadcast day, in the order in which they happen. An item at 1 a.m. with the broadcast day before is there. With no declared broadcast day, the day is that of the date |
 | `/api/catalogue?queue=1` | The files of the write-back queue: `queued`, `running`, `done`, `refused` or `failed`, with the `message` |
+| `/api/catalogue?sidecars=1` | The EBUCore sidecars of archived recordings ([METADATA-IN-FILES.md](METADATA-IN-FILES.md)): `{folders: [{folder, profile}], sidecars: [{path, sidecar, uuid, state, attempts, message, changed_at}]}`. `state` is `queued`, `done`, `refused` or `failed`. No folder as delivered |
+| `/api/catalogue?sidecar=<path of the recording>` | The sidecar beside it, compared with the catalogue: `{path, sidecar, sidecar_sha256, uuid, in_catalogue, revision, is_of_this_catalogue, differences: [{data_type, kind, state, same, sidecar: [value], catalogue: [{entry_id, value, source, private}]}], not_read}`. `state` is `only_in_sidecar`, `only_in_catalogue` or `differs`; `private`: no sidecar has that value. It changes nothing. 400: the sidecar is of another recording or cannot be read |
+| `/api/catalogue?fields=1` | `{data_types: [{name, tier, fields: [{field, tier}]}], stacks: [{field, tier}]}`: the tier of every field, `descriptive`, `technical` or `rights` |
+| `/api/catalogue?roles=1` | Who may do a privileged action: `{roles, callers, from, has_token, error}`. `from` is `delivered`, or `file` for the `catalogue-roles.json` of the owner. With `has_token` false nobody can as delivered |
+| `/api/catalogue?history=<uuid>` | Every change of a technical or a rights field, the newest first: `{history: [{record, uuid, entry_id, data_type, action, tiers: [{tier, field}], old, new, revision, changed_at, authority, caller, role, client, declared_name, source_kind, reason}]}`. `authority` is `privileged` or `program`. `1` in place of the UUID: of all assets. `&before=<record>`, `&limit=` (50, at most 1000) |
+| `/api/catalogue?propagate=<uuid>&data_type=<name>` | What a correction of this asset would change in everything that was made from it (WBSps.ca-Site-building-tools #162): `{plan, complete, needs, not_passed_on, count, files, changes: [{uuid, steps, through, role, revision, made_from, files, fields: [{kind, from, changes: [{action, entry_id, old, new}]}]}], unchanged_count, unchanged: [{uuid, steps, through, kind?, reason}]}`. `reason`: `local`, `declared_local`, `inherited_from_another`, `delivered`, `held`, `not_in_catalogue`, `same`. `&delivered=1`: also in what was delivered. `&offset=`, `&limit=` (100, at most 1000) are for both lists; `plan` and the counts are of all of it |
 | `/api/catalogue?provider=1` | `{provider}`: who provides the EBUCore documents, or `null` |
+| `/api/catalogue?lifecycle=<uuid>` | The state of an asset: `{uuid, state, may_become, history: [{number, from, state, why, by, at}], held, reason, holds: [{hold, asset, through}], hold_history}`. See [States and legal holds](#states-and-legal-holds) |
+| `/api/catalogue?purge=<offset>` | The purge candidates, the oldest first: `{count, candidates: [{uuid, since, by, why, held, reason, files}]}`. `&limit=` (50). It is only a list |
+| `/api/catalogue?holds=1` | `{active: [{hold, asset, why, by, at, covers, is_complete}], lost, ledger_unreadable, may_be_lifted, files: {assets, without_file, files: [{uuid, path, outcome, since, checked_at}], complete}}`. `files` has the held files that are not where they were |
+| `/api/catalogue?held=<uuid,…>` | May these be deleted, moved or replaced? `{answers: [{asset, may_go, reason}]}`. With one asset also `&source=<uuid>` and `&path=`. `unknown` in place of a UUID: the file does not say which asset it is |
+| `/api/catalogue/ebucore?uuid=<uuid>` | The EBUCore document (XML, Extensible Markup Language). `&form=rdf`: the same as linked data, RDF (Resource Description Framework) in XML, with the terms of the EBUCore ontology; a comment at its end names what the ontology has no place for |
 | `/api/catalogue/ebucore?uuid=<uuid>` | The EBUCore document (XML, Extensible Markup Language). `&form=rdf`: the same as linked data, RDF (Resource Description Framework) in XML, with the terms of the EBUCore ontology; a comment at its end names what the ontology has no place for. `&data_types=titles,languages`: XML with these data types only; rights are refused |
 
 | POST body | Does |
 |---|---|
 | `{"action": "register", "path"}` | Reads the identity in a WAVE file (RF64 and BW64 too) or a FLAC copy of SPROCKETS and keeps the asset with this place. `"uuid"` in place of `"path"`: an asset with no file |
-| `{"action": "add", "uuid", "data_type", "value", "source"?, "revision"?}` | Adds a value |
-| `{"action": "change", "uuid", "entry_id", "value", "source"?, "revision"?}` | Puts a value in the place of another |
-| `{"action": "remove", "uuid", "entry_id", "revision"?}` | Removes a value |
-| `{"action": "import", "uuid", "xml", "source"?, "revision"?}` | Adds the values of an EBUCore document; `imported.not_read` says what was left out |
+| `{"action": "add", "uuid", "data_type", "value", "source"?, "revision"?, "privileged"?}` | Adds a value |
+| `{"action": "change", "uuid", "entry_id", "value", "source"?, "revision"?, "privileged"?}` | Puts a value in the place of another |
+| `{"action": "remove", "uuid", "entry_id", "source"?, "revision"?, "privileged"?}` | Removes a value |
+| `{"action": "import", "uuid", "xml", "source"?, "revision"?, "privileged"?}` | Adds the values of an EBUCore document; `imported.not_read` says what was left out |
 | `{"action": "archive", "uuid"}` | Makes an export archived, for good |
-| `{"action": "profile", "name", "data_types"}` | Makes an export profile: the data types that may go into a file. `null` removes it |
+| `{"action": "propagate", "uuid", "data_type", "plan", "delivered"?, "source"?, "privileged"?}` | Does what the preview with this `plan` shows, and the same `delivered`. 409: something changed since. Gives `{uuid, data_type, changed, files}` |
+| `{"action": "inheritance", "uuid", "data_type", "kind"?, "local", "revision"?, "privileged"?}` | `local` true: no correction changes this field of the asset. False: the next one does. `kind` where the values have one |
+| `{"action": "profile", "name", "data_types"}` | Makes an export profile: the data types that may go into a file. `review_note_markers` among them: the review notes that are not done also go into the file as markers (`cue ` and `adtl`). `null` removes it |
 | `{"action": "file_profile", "path", "profile"}` | Gives an export file its profile and writes it. `null`: nothing is written any more |
 | `{"action": "retry", "path"}` | Puts a `refused` or `failed` file into the queue again |
+| `{"action": "sidecar_folder", "folder", "profile"}` | Writes a sidecar beside each archived recording in the folder, now and after each edit, with the data types of the export profile. `null`: no more; those that are there stay |
+| `{"action": "sidecar_import", "path", "sidecar_sha256", "choices"?, "revision"?, "privileged"?}` | Takes the sidecar beside this recording into the catalogue: `{added, removed, not_taken, left, asset}`. By itself it fills only what the asset has nothing of. `choices` has `add`, `replace` or `keep` for a data type: `{"titles": "replace"}`. `left` is the comparison after it. 409: the sidecar or the asset changed since the comparison |
+| `{"action": "sidecar_fill", "folder", "offset"?, "limit"?, "privileged"?}` | The same without choices for each recording with a sidecar in the folder: `{count, recordings: [{path, added, not_taken, left, reason}]}`. `limit` is 100, at most 1000 |
+| `{"action": "sidecar_accept", "path", "sidecar_sha256"}` | Lets the catalogue write over this sidecar, although it did not write it |
 | `{"action": "provider", "provider"}` | Declares who provides the EBUCore documents: a party as in `people`, `{who: "organisation", names: [{text}], link?}`. A person needs `agreed: true`. `null`: nobody. Every export file with a profile is written again |
+| `{"action": "state", "uuid", "state", "by", "why"}` | Changes the state of an asset |
+| `{"action": "hold", "uuid" or "path", "by", "why"}` | Places a legal hold. A file is registered first. The answer has the UUID of the hold in `hold` |
+| `{"action": "lift", "hold", "by", "why"}` | Lifts a hold. Only a person named in `WBS_HOLD_LIFTED_BY` may ([DEPLOYMENT.md](DEPLOYMENT.md)) |
+| `{"action": "look_at_held"}` | Looks now whether the held files are there. The answer is that of `?holds=1` |
 
 `source` is `{kind, name?, reference?}`, `kind` being `operator`, `file`, `import` or `measurement`. With `revision`, the
 answer is 409 when somebody else changed the asset since. 400: a wrong request. 404: no such asset, entry or file. 503: the
 database is locked, damaged or of a newer version. The log has the action and the UUID, not the values.
 
+`privileged` is `{"reason": "…"}`. It is the only way to change a technical or a rights field (WBSps.ca-Site-building-tools #161): the
+timecode, the format, the loudness, the publications and the rights. As delivered it needs a request from this computer that also
+gives `WBS_API_TOKEN` (`Authorization: Bearer <token>`); everybody else gets 400 with the reason. It goes into the history. What it
+cannot protect: [utils/asset-catalogue](../utils/asset-catalogue/README.md#what-this-cannot-protect). `register` puts into `not_kept` what
+the file says now and the catalogue does not take.
+
 ```sh
 curl -s -X POST http://127.0.0.1:8467/api/catalogue -d '{"action": "add", "uuid": "<uuid>", "data_type": "titles",
   "value": {"kind": "main", "texts": [{"language": "en", "text": "Winter concert"}, {"language": "fr-CA", "text": "Concert d’hiver"}]}}'
 ```
+
+#### States and legal holds
+
+WBSps.ca-Site-building-tools #153. A state is what a person declared, with who, when and why. `null`: nobody declared one.
+
+| State | Can become |
+|---|---|
+| `null` | every state |
+| `ingested` | `in_cut`, `approved`, `archived`, `purge_candidate` |
+| `in_cut` | `ingested`, `approved` |
+| `approved` | `in_cut`, `archived` |
+| `archived` | `ingested`, `purge_candidate` |
+| `purge_candidate` | `ingested`, `archived` |
+
+- **Nothing deletes a recording.** A purge candidate is a line in a list that a person reads.
+- **The state `archived` is not the role `archived`.** The role says that an asset is no export, and an export gets it for good. The
+  state can be left again. Nothing is written into the files of an asset that has one of the two.
+- **A legal hold is beside the state**, so when it is lifted the asset is in the state that it had. An asset can have more than one hold.
+- **A hold covers** what is needed for the asset (what it was made from, its parts) and what came of it (what was made from it, the whole
+  that it is a part of, its copies in other formats), over every step. It does not cover what is beside it. `through`
+  says which: `itself`, `made_from` (this asset came from the held one) or `needed_for`.
+- **While a hold covers an asset**, its values stay as they are: an edit, an import, an archiving and a correction from another asset
+  are refused with the hold in the reason, also as a privileged action. Its state can change, and a file of it that is new is
+  registered.
+- **While a hold covers a file**, the write-back does not replace it, IMPORT does not take it out of the quarantine, its proxies stay, it
+  cannot become a purge candidate, and no relation of it can be removed. When the holds cannot be read, the answer is no.
+- **A file in a folder of the user can always be deleted outside the Tap**: by a file manager, a script, another program, or with the disk
+  itself. No program can stop that. The Tap looks at the held files once in an hour, writes in its log and in the
+  asset ledger what is `missing`, `folder_absent` (or on a drive that is not connected), `replaced` or `unreadable`, and tells
+  it in `?holds=1`. For real protection keep a second copy where the user of the Tap cannot delete.
+- **`lost`**: holds that the asset ledger has and the database does not know. The database was then replaced or lost, and nothing may be
+  deleted until it is restored or each of these holds is lifted.
+- `by` is what somebody typed: the Tap has no users yet (#161). It is personal data and stays in the catalogue. The
+  asset ledger gets the change without the name and the reason.
+
+What a page needs: the state with a button for each of `may_become`; a sign on every asset with `held`, with its
+`reason`; a form with who and why for each change; the list of holds, with a warning when `files.files`, `files.without_file` or `lost` is not empty;
+the purge list, with the held ones marked and no button that deletes; and for the proxies the dry run before the button that expires.
+
+#### Storage tiers
+
+Where recordings can be kept: a fast disk (`hot`), a slower one (`warm`), and a place that may be away most of the time (`cold`)
+(WBSps.ca-Site-building-tools #148, [utils/storage-tiers](../utils/storage-tiers/README.md)). A tier is a folder on this computer: a
+second disk, or a network folder that the system has connected. **There is none until a person makes one**, and only in a folder that the
+owner named in `WBS_STORAGE_FOLDERS`. Nothing goes to a network service, and nothing moves without a request.
+
+| GET | Gives |
+|---|---|
+| `/api/catalogue/tiers` | `{tiers: [{identifier, name, speed, folder, always_there, most_full_percent, connected, reason, bytes, free_bytes, files}], rules: {state: tier}, takes_old_away, folders, running: {bytes}}`. `running` is `null` when nothing moves; its `bytes` were read by the running move so far, and each file is read at least twice |
+| `/api/catalogue/tiers?plan=<offset>` | **The dry run**: what the rules for the states would move, and why. `{count, there_already, bytes, moves: [{asset, state, since, tier, why, from, files, bytes, is_there, blocked, old_copy_goes, old_copy}]}`. `blocked` says why one cannot move now. `&limit=` (100, at most 1000) |
+| `/api/catalogue/tiers?moves=<limit>` | The moves, the newest first: `{moves: [{identifier, asset, tier, purpose, state, from, to, files, message, old_copy, asked_at, changed_at}]}`. `state` is `queued`, `copying`, `copied`, `removing`, `done`, `failed`, `refused` or `cancelled`; `old_copy` says what became of the old copy |
+
+| POST body | Does |
+|---|---|
+| `{"action": "tier", "name", "folder", "speed", "always_there", "most_full_percent"}` | Makes a tier, or changes the one in this folder. A move never makes the disk fuller than `most_full_percent`; `null` is no limit. Every field is needed. The folder gets a mark, `.wbs-storage-tier.json`, so that an empty mount point is not taken for the disk |
+| `{"action": "remove_tier", "name"}` | Forgets the tier. Its files stay, and the catalogue keeps their places |
+| `{"action": "rule", "state", "tier"}` | Says where the assets in a state go. `null`: nowhere. It moves nothing |
+| `{"action": "run", "assets": […]}` | Moves these assets of the dry run: `{moves, not_taken: [{uuid, reason}]}` |
+| `{"action": "move", "uuid", "tier"}` | Moves one asset, whatever its state |
+| `{"action": "recall", "uuid", "tier"?}` | Copies it back to the hot tier (name it when there is more than one). `there_already` when a fast place has it. 409 with `in tier X, not connected` when its tier is away |
+| `{"action": "cancel", "move"}`, `{"action": "retry", "move"}` | Ends a move before the catalogue has the copy; does one again that failed, was refused or was cancelled |
+| `{"action": "take_old_away", "on"}` | Whether the old copy goes after a move. **Off at first**, and refused unless the Tap was started with `WBS_STORAGE_OLD_COPIES_GO=1` |
+
+A move copies the recording with its sidecars and its journal, waits until the disk has them, reads the copy back, compares the SHA-256
+of each file and the checksum of the audio, and then puts the new place into the catalogue. The old copy stays. When it may go, the
+new copy is read once more, and the old one stays all the same while it is under a legal hold, a program has it open, it changed, or
+nobody can tell. A move that a stop interrupted goes on at the next start.
+
+`GET /api/catalogue?address=` gives the fastest place first, with the name of its `tier`. When the only places are in a tier that is not
+connected, its `state` is `away`, its `reason` is `in tier X, not connected`, and `away` has `[{tier, path}]`.
+
+### Files that the catalogue does not know: `/api/catalogue/unregistered`
+
+The audio files in the media folders of the Tap that nobody registered (WBSps.ca-Site-building-tools #141). It looks in the
+folders of SPROCKETS (but not at a take that is being recorded), the stores of IMPORT and their quarantine, the media folder of
+MOS (Media Object Server), and the folders of carts, loops, paging, audience, laughs and the player. It never deletes, moves or
+changes an audio file.
+
+| Path | Method | What |
+|---|---|---|
+| `/api/catalogue/unregistered?limit=&offset=` | GET | `{files: [{path, folder, bytes, uuid, in_catalogue}], count, complete, being_recorded, folders: [{folder, holds, is_there}], not_read}`. `uuid` is `null` when the file has none. `in_catalogue`: the asset is known, but not this place. `complete` false: there are more files than the Tap looks at |
+| `/api/catalogue/unregistered` | POST | `{"path"}` or `{"uuid"}` registers one file, and gives the asset. A second time gives the same asset |
+
+A file with no UUID (Universally Unique Identifier) gets one in a record `<name>.json` beside it, as an import does. A record that
+is there is never replaced. A damaged file, a file in the quarantine, a link and a path outside these folders are refused with
+the reason.
 
 ### Find takes: `/api/catalogue/takes`, `/categories`, `/music`, `/alike`
 
@@ -291,6 +428,77 @@ to fit. The best take is first.
 - **`key`**: `F# minor`, `Gbm`, or `F#` for both modes. **`code`**: an identifier or its start; spaces and hyphens do not count.
 - A person declares a tempo or a key with `{"action": "add", "data_type": "music", "value": {"tempo": 120, "key": {"tonic": "F#", "mode": "minor"}}}`.
   What the Tap heard never replaces it, and the search uses what was heard only where nobody declared a value.
+
+### Version stacks and A/B `/api/catalogue/stacks`
+
+The takes, mixes, stems and masters of one work under one record, and the comparison of two of them (WBSps.ca-Site-building-tools
+#158, [utils/asset-catalogue](../utils/asset-catalogue/README.md)). A stack changes no file.
+
+| GET | Gives |
+|---|---|
+| `/api/catalogue/stacks` | `{stacks}`, the last changed one first. `&limit=`, `&offset=` |
+| `?uuid=<stack>` | `{uuid, revision, titles, note, current, members, declared_by_themselves}`. A member is `{uuid, role, note, place, is_current, form: {sample_rate, channels, samples, samples_of_day}, titles, versions}`, in the order of the stack |
+| `?member=<uuid>` | The stack that has this recording |
+| `?proposals=1`, `?proposals=<uuid>` | What could be a stack, for all or for one recording: `{count, proposals: [{count, members: [{uuid, stack}], reasons, complete}]}`. A reason is `lineage`, `source` (one source UUID) or `timecode` (one start and one length). Nothing is kept: `save` accepts one |
+| `?compare=<stack>&first=<uuid>&second=<uuid>` | How the two lie beside each other: `{first, second, aligned_by, offset, samples, notes, clips}`. `&offset=<samples>`, `&by=timecode` or `place`, `&first_tracks=3,4`, `&second_tracks=` |
+
+| POST body | Does |
+|---|---|
+| `{"action": "save", "stack": {"uuid"?, "title"?, "members": [{"uuid", "role", "note"?}], "current"?, "note"?}, "revision"?}` | Makes a stack, or replaces all of one. `role` is `take`, `mix`, `stem` or `master`. `title` is `{language?, text}`, for a new one |
+| `{"action": "place", "uuid", "member", "sample", "revision"?}` | Where the first sample of a member is on the common line of the stack. Only the difference between two members counts. `null` takes it away |
+| `{"action": "end", "uuid", "revision"?}` | Ends the stack. The members, and the record with its title, stay |
+| `{"action": "compare", "stack", "first", "second", "offset"?, "by"?, "first_tracks"?, "second_tracks"?, "players"?, "match"?}` | Loads both into two players (1 and 2) at rest, on the comparison output. The answer has `level` and `player_state` too |
+
+`offset` is the sample of the first one at which the second one starts; it can be negative. It goes first, then the places of both,
+then the timecode. **What happens when the two differ:**
+
+| They differ in | Then |
+|---|---|
+| Length or start | The part that both have is compared. `left_out_before` and `left_out_after` tell the rest. No common part: 409 |
+| Sample rate, or it is not 48000 | 409: nothing is converted |
+| Channels | One channel is heard on both sides, and `notes` says so. More than two: 409 until the tracks are named |
+| Timecode: one has none, or only one has a place | 409, with what to set |
+| Midnight between them | They are aligned over it, and `notes` says so |
+
+Each player gets the common part as a virtual clip, so **sample 0 of one sounds with sample 0 of the other**: `play`, `seek`, `loop` and
+`choose` of `/api/recording-player` then take the same number for both. `level` is `{first, second, difference, louder, not_known, match}`:
+the stored loudness in LUFS (Loudness Units relative to Full Scale) of the whole recordings, without MATCH. MATCH is off until it is asked for
+(`"match": true`, or the body in `level.match.request`), and is only possible when both were measured. A player that plays is not
+taken: 409.
+
+```sh
+curl -s -X POST http://127.0.0.1:8467/api/catalogue/stacks -d '{"action": "compare", "stack": "<uuid>", "first": "<uuid>", "second": "<uuid>", "match": true}'
+curl -s -X POST http://127.0.0.1:8467/api/recording-player -d '{"action": "play", "players": [1, 2]}'
+curl -s -X POST http://127.0.0.1:8467/api/recording-player -d '{"action": "choose", "player": 2}'
+```
+
+### Review notes `/api/catalogue/notes`
+
+Notes at a sample of a recording, with answers (WBSps.ca-Site-building-tools #157). A note follows the lineage: it shows at the
+right sample of every file that was made from the recording ([utils/asset-catalogue](../utils/asset-catalogue/README.md#review-notes)).
+
+`GET /api/catalogue/notes?uuid=<uuid>` gives `{uuid, sample_rate, notes, cut_away, not_followed}`:
+
+| Field | What it is |
+|---|---|
+| `notes[].asset`, `steps`, `revision` | The asset that has the note, how many steps up the lineage it is (0: this one), and the revision of the note |
+| `notes[].note` | `{identifier, text, position: {sample, sample_rate, duration_samples?}, state, written_at, agent?, answers?: [{identifier, text, written_at, agent?}]}`; the position is that in its own asset. `state` is `open`, `answered` or `done` |
+| `notes[].places` | Where it is in this asset: `[{sample, sample_rate, duration_samples?, certainty, cut?}]`. `certainty` is `exact`, or `nearest` when it falls between two samples of another sample rate. `cut`: a part of its range is not in this file |
+| `notes[].reason` | Why `places` is empty: the place is not known, and it is not guessed |
+| `cut_away` | How many notes are about a part that is not in this file |
+
+| POST body | Does |
+|---|---|
+| `{"action": "add", "uuid", "note": {"identifier", "text", "position", "agent"?, "written_at"?}}` | Adds a note |
+| `{"action": "answer", "uuid", "note", "answer": {"identifier", "text", "agent"?, "written_at"?}}` | Answers the note with the identifier `note`. An open note is then `answered` |
+| `{"action": "change", "uuid", "note", "text"?, "state"?, "revision"}` | Changes the text or the state |
+| `{"action": "clip", "clip"}` | Gives the notes in a virtual clip, from its record; it keeps nothing |
+
+The first three answer `{asset, entry_id, revision, revision_before?, note, known}`. The caller makes each `identifier`. A note or an answer that is there already is not added again (`known: true`), so it can be sent
+again after a lost connection. 409: somebody changed or answered the note since `revision`. 404: no such asset or note. 400: also for a
+recording under a legal hold, and for a `position` with a timecode, which is technical. `agent`
+is `{who: "person", names: [{text}], agreed?: true}`: without `agreed` the name goes into no document and no file. The log has no
+text and no name.
 
 ### Make a new file from a recording: `POST /api/sprockets/asset`
 
@@ -499,7 +707,10 @@ Peak files, a waveform picture and a small Opus file of a finished recording ([u
 | `/api/proxies/peaks?uuid=` | GET | A peak file (audiowaveform `.dat`, version 2, 16 bits). `samples_per_point=` 256, 1024, 4096, 16384 or 65536; `from=` and `count=` in points. At most 8 MB: the header has the number of points. |
 | `/api/proxies/picture?uuid=` | GET | A PNG picture, 1200 pixels wide, a lane for each channel. |
 | `/api/proxies/listening?uuid=` | GET | An Ogg Opus file. `from=` and `seconds=` give a part, in whole seconds. |
-| `/api/proxies` | POST | `{"make": uuid, "path"?}`, `{"path"}`, `{"cancel": uuid}` or `{"clear": true}`. `path` is a file in a folder of SPROCKETS or in a store of the import. |
+| `/api/proxies?expire=1` | GET | A dry run: `{dry_run, goes: [{uuid, bytes, unused_seconds, by}], bytes, stays: [{…, reason}]}`. `&days=` names what was not used for so long, `&bytes=` how much may stay; without both it is `WBS_PROXY_EXPIRE_DAYS`. |
+| `/api/proxies` | POST | `{"make": uuid, "path"?}`, `{"path"}`, `{"cancel": uuid}`, `{"clear": true}` or `{"expire": {"days"?, "bytes"?}}`. The last one deletes what the dry run names. `path` is a file in a folder of SPROCKETS or in a store of the import. |
+
+Under a legal hold, while it is read, or while it is made, a proxy stays: `stays` has the reason, also after `clear`.
 
 A `GET` asks for what is missing: 202 has the state while the work is not done. 404: no such recording. 409: the state
 with the reason.

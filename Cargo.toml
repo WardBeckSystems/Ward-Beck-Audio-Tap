@@ -145,6 +145,10 @@ wbs-asset-catalogue = { path = "utils/asset-catalogue" }
 # what happened to each recording, in a hash-chained record, and the scrubber that finds changed audio
 # (WBSps.ca-Site-building-tools#154)
 wbs-asset-ledger = { path = "utils/asset-ledger" }
+# the question before a file is deleted, moved or replaced: is it under a legal hold? (WBSps.ca-Site-building-tools#153)
+wbs-hold-gate = { path = "utils/hold-gate" }
+# recordings between a fast disk and slower or cheaper places, each copy checked (WBSps.ca-Site-building-tools#148)
+wbs-storage-tiers = { path = "utils/storage-tiers" }
 # delivery packages: files rendered to a declared profile, checked, with a manifest (Site-building-tools #159)
 wbs-delivery-package = { path = "utils/delivery-package" }
 wbs-plugin-build = { path = "SUB MODULE - core/utils/plugin-build" }
@@ -250,6 +254,8 @@ wbs-catalogue = { path = "apps/catalogue" }
 wbs-import = { path = "apps/import" }
 # the routes of the asset ledger, and the thread that scrubs the recordings (WBSps.ca-Site-building-tools#154)
 wbs-ledger = { path = "apps/ledger" }
+# the thread that measures the loudness of finished recordings, and its routes (Site-building-tools #146)
+wbs-audio-profiles = { path = "apps/audio-profiles" }
 # what the players really played: what they tell, the writer with the comparison, and the routes (Site-building-tools #169)
 wbs-as-run = { path = "SUB MODULE - core/utils/as-run" }
 wbs-pass-proof = { path = "SUB MODULE - core/utils/pass-proof" }

@@ -10,6 +10,7 @@
 
 use crate::entry::{Entry, EntryRow, Tier};
 use crate::error::{refused, Error, Result};
+use crate::fields::{descriptive, Field, TERM};
 use crate::lineage;
 use crate::shared::{check_link, check_optional, check_text, LanguageText, Term};
 use crate::store::uuid_of;
@@ -209,9 +210,17 @@ fn read_target(node: Node, not_read: &mut Vec<String>) -> Option<Target> {
     Some(AssetUuid::from_urn(&text).map_or(Target::Text(text), Target::Asset))
 }
 
+/// Every form of `Target`.
+const TARGET: &[Field] = &[descriptive("asset"), descriptive("identifier").with(&[descriptive("value"), descriptive("scheme").with(TERM)]), descriptive("link"), descriptive("text")];
+
 impl Entry for Relation {
     const NAME: &'static str = "relations";
     const TIER: Tier = Tier::Descriptive;
+    const FIELDS: &'static [Field] = &[
+        descriptive("relation"), descriptive("target").with(TARGET), descriptive("type").with(TERM),
+        descriptive("running_order_number"), descriptive("total_number_of_group_members"), descriptive("ordered_group"),
+        descriptive("note"),
+    ];
     const ELEMENTS: &'static [&'static str] = &NAMES;
     const MIGRATIONS: &'static [&'static str] = &[include_str!("../../migrations/relations/1.sql")];
 

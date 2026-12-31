@@ -34,11 +34,11 @@ mod target;
 pub mod wave;
 
 pub use layout::Layout;
-pub use measure::{profile_file, Options};
+pub use measure::{profile_file, profile_file_unless_stopped, Options};
 pub use priority::lower_this_thread;
-pub use queue::{profile_file_alone, Finished, ProfileQueue};
+pub use queue::{profile_file_alone, profile_file_in_turns, Finished, ProfileQueue, Step};
 pub use report::{ChannelProfile, Event, FileFacts, Profile, Reading, Stretch, Tool};
-pub use store::{read_profile, store_profile};
+pub use store::{profile_folder, read_profile, store_profile};
 pub use target::{Judgement, LimitResult, Outcome, Target, Targets};
 
 /// The name and version that each profile carries. Why: a result of an older engine can be found and made again.

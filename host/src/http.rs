@@ -396,7 +396,7 @@ pub(crate) fn handle(connection: &mut Connection, request: Request, _panel: Opti
                 let reply = do_get(&path, &query);
                 // A GET can set a rack (crate::journal). In a split Tap the supervisor alone writes the journal.
                 if !rack {
-                    crate::journal::heard_get(&path, &query, &client_of(&request), at, reply.as_ref().map_or(500, crate::journal::status_of));
+                    crate::journal::heard_get(&path, &query, &crate::caller::client_of(&request), at, reply.as_ref().map_or(500, crate::journal::status_of));
                 }
                 reply
             }
@@ -486,7 +486,7 @@ fn run_post(request: &mut Request, path: &str, query: &str) -> RouteResult {
         let body = std::mem::take(&mut request.body);
         let at = std::time::SystemTime::now();
         let reply = crate::racks::forward::page(request, path, query, &body);
-        crate::journal::heard(path, &body, &client_of(request), at, reply.as_ref().map_or(404, crate::journal::status_of));
+        crate::journal::heard(path, &body, &crate::caller::client_of(request), at, reply.as_ref().map_or(404, crate::journal::status_of));
         return Ok(reply.unwrap_or(Reply::Empty(404)));
     }
     // Audio from the page: the browser tab into the router (user, 2026-12-09: "i cant seem to route the browser
@@ -712,22 +712,16 @@ fn route_get(path: &str, query: &str) -> RouteResult {
 /// Why: the host has no POST routes of its own, and the change log (REWINDLE) and the command journal (crate::journal,
 /// which hears each command of `route_post`) name its client.
 fn do_post(path: &str, body: &str, request: &Request) -> RouteResult {
-    let who = wbs_plugin::rewindle::Who::named(client_of(request));
-    if crate::racks::rack().is_some() {
-        // The supervisor hears this command (run_post): what it makes here is a part of it.
-        let post = || wbs_plugin::command::within(path, || crate::racks::child::local_post(path, body));
-        return wbs_plugin::rewindle::as_client(who, post).unwrap_or_else(|| Ok(crate::racks::child::unrouted()));
-    }
-    wbs_plugin::rewindle::as_client(who, || wbs_plugin::route_post(path, body)).unwrap_or(Ok(Reply::Empty(404)))
-}
-
-/// Gives the client of a request: its X-WBS-Client header (the XTM window, at most 64 characters), else the peer address.
-/// Why: the change log says who made each change, and Control+Z undoes only this client's changes.
-fn client_of(request: &Request) -> String {
-    match request.header("X-WBS-Client").map(str::trim).filter(|client| !client.is_empty()) {
-        Some(client) => client.chars().filter(|character| !character.is_control()).take(64).collect(),
-        None => request.remote.map(|address| address.ip().to_string()).unwrap_or_else(|| "tap".into()),
-    }
+    let who = wbs_plugin::rewindle::Who::named(crate::caller::client_of(request));
+    let is_rack = crate::racks::rack().is_some();
+    wbs_plugin::caller::as_caller(path, crate::caller::caller_of(request, is_rack), || {
+        if is_rack {
+            // The supervisor hears this command (run_post): what it makes here is a part of it.
+            let post = || wbs_plugin::command::within(path, || crate::racks::child::local_post(path, body));
+            return wbs_plugin::rewindle::as_client(who, post).unwrap_or_else(|| Ok(crate::racks::child::unrouted()));
+        }
+        wbs_plugin::rewindle::as_client(who, || wbs_plugin::route_post(path, body)).unwrap_or(Ok(Reply::Empty(404)))
+    })
 }
 
 /// Gives the start of the body of a POST for the log, with no password in it.

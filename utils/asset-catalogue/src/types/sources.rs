@@ -6,6 +6,7 @@
 //! text with a language and nothing more. A link between two assets that a program can follow is a relation (#183).
 
 use crate::entry::{Entry, EntryRow, Tier};
+use crate::fields::{descriptive, Field};
 use crate::shared::{check_language, check_text, LanguageText};
 use crate::xml::Element;
 use roxmltree::Node;
@@ -23,6 +24,7 @@ pub struct SourceStatement {
 impl Entry for SourceStatement {
     const NAME: &'static str = "sources";
     const TIER: Tier = Tier::Descriptive;
+    const FIELDS: &'static [Field] = &[descriptive("language"), descriptive("text")];
     const ELEMENTS: &'static [&'static str] = &["source"];
     const MIGRATIONS: &'static [&'static str] = &[include_str!("../../migrations/sources/1.sql")];
 

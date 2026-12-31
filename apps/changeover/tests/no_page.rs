@@ -58,6 +58,8 @@ fn tally(path: &str) -> Value {
 
 #[test]
 fn a_lost_primary_is_changed_over_with_no_page() {
+    // The rings of a test are in a folder of its own (wbs_log::test_folder), not in one that two programs share.
+    std::env::remove_var("WBS_SHM_BASE");
     static ROUTER: Router = Router;
     wbs_plugin::register(&ROUTER);
     let (primary, secondary) = (flow("changeover-primary"), flow("changeover-secondary"));

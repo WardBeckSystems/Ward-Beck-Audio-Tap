@@ -33,7 +33,8 @@ static MANAGER_PROCESS: Mutex<Option<Manager>> = Mutex::new(None);
 /// The folder of the imported plugins: WBS_COMPANIONS_DIR, else beside the Tap's other data.
 fn data_folder() -> PathBuf {
     std::env::var_os("WBS_COMPANIONS_DIR").map(PathBuf::from).unwrap_or_else(|| {
-        PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share/ward-beck-audio-tap/companions")
+        let own = wbs_log::test_folder(); // a test never uses the folder of the user
+        own.unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share/ward-beck-audio-tap")).join("companions")
     })
 }
 

@@ -15,6 +15,7 @@
 //! type stays in the catalogue: it goes into no document and no file.
 
 use crate::entry::{Entry, EntryRow, Tier};
+use crate::fields::{descriptive, Field};
 use crate::shared::{check_optional, LanguageText};
 use crate::store::{role_of, uuid_of, Store, NOW};
 use crate::wave::WaveFile;
@@ -114,6 +115,7 @@ impl Entry for Music {
     const NAME: &'static str = "music";
     const TIER: Tier = Tier::Descriptive;
     /// EBUCore has none.
+    const FIELDS: &'static [Field] = &[descriptive("tempo"), descriptive("key").with(&[descriptive("tonic"), descriptive("mode")]), descriptive("note")];
     const ELEMENTS: &'static [&'static str] = &[];
     const MIGRATIONS: &'static [&'static str] = &[include_str!("../../migrations/music/1.sql")];
     const BY_PERSON_ONLY: bool = true;
