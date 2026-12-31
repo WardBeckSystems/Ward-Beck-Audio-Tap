@@ -221,14 +221,60 @@ pub fn loop_bytes() -> usize {
     std::env::var("WBS_AVPLAYER_LOOP_BYTES").ok().and_then(|text| text.parse().ok()).unwrap_or(LOOP_BYTES)
 }
 
-/// Opens `file` on a thread of its own and hands the clip to the player.
+/// A file to open for one output.
+struct Order {
+    generation: u64,
+    file: String,
+    format: VideoFormat,
+}
+
+/// The orders of one output: the newest one that waits, and if a thread is opening files.
+///
+/// Why: a file that is cued over is not needed. Each cue had its own thread, and the loop player reads a whole file into
+/// memory; many cues in a short time then read many files at once.
+#[derive(Default)]
+struct Desk {
+    waiting: Option<Order>,
+    busy: bool,
+}
+
+impl Desk {
+    /// Takes an order in the place of the one that waits. True when a thread must be started for it.
+    fn order(&mut self, order: Order) -> bool {
+        self.waiting = Some(order);
+        !std::mem::replace(&mut self.busy, true)
+    }
+
+    /// Gives the order to do next; with none, the thread ends.
+    fn next(&mut self) -> Option<Order> {
+        let order = self.waiting.take();
+        self.busy = order.is_some();
+        order
+    }
+}
+
+/// The orders of output `channel`.
+fn desk(channel: usize) -> MutexGuard<'static, Desk> {
+    static DESKS: [Mutex<Desk>; 2] = [const { Mutex::new(Desk { waiting: None, busy: false }) }; 2];
+    DESKS[channel].lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Opens `file` on the thread of its output and hands the clip to the player. Of the files that are cued while it opens
+/// another one, only the last is opened.
 fn open_later(channel: usize, generation: u64, file: String, format: VideoFormat) {
+    if !desk(channel).order(Order { generation, file, format }) {
+        return;
+    }
     let started = std::thread::Builder::new().name("player-cue".into()).spawn(move || {
-        let path = library::folder().join(&file);
-        let opened = if channel == LOOP { media::open_memory(&path, &file, format, loop_bytes()) } else { media::open_stream(&path, &file, format) };
-        player().arrived(channel, generation, opened);
+        loop {
+            let Some(Order { generation, file, format }) = desk(channel).next() else { return };
+            let path = library::folder().join(&file);
+            let opened = std::panic::catch_unwind(|| if channel == LOOP { media::open_memory(&path, &file, format, loop_bytes()) } else { media::open_stream(&path, &file, format) });
+            player().arrived(channel, generation, opened.unwrap_or_else(|_| Err("THE FILE COULD NOT BE READ".into())));
+        }
     });
     if let Err(error) = started {
+        desk(channel).busy = false;
         wbs_log::warn("avplayer", &format!("no thread to open a file: {error}"));
     }
 }
