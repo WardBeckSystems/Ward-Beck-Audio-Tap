@@ -4630,6 +4630,7 @@ dependencies = [
  "wbs-transport-stream-sender",
  "wbs-values",
  "wbs-venues",
+ "wbs-virtual-clips",
  "wbs-watermark-app",
  "wbs-webrtc",
  "wbs-x-blackmagic",
@@ -5076,10 +5077,8 @@ dependencies = [
  "wbs-asset-catalogue",
  "wbs-common",
  "wbs-log",
- "wbs-mos",
  "wbs-plugin",
  "wbs-plugin-build",
- "wbs-virtual-clips",
 ]
 
 [[package]]
