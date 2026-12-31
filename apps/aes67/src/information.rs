@@ -113,6 +113,7 @@ pub(crate) fn sdp_information(specification: &Specification, quality: Quality) -
         routed_from: from.join(", "),
         app: path::hop(&specification.flow).and_then(|hop| hop.app),
         tape: tape.map(|(tape_text, colour)| format!("{} {tape_text}", if colour.is_empty() { "-".into() } else { colour })).unwrap_or_default(),
+        declared: crate::declared::lines(&specification.flow, |flow| path::upstream_with(flow, &hop_of)),
         channels: description.map(|description| channel_lines(&description.channels, specification.channel_first, specification.channels)).unwrap_or_default(),
         path: {
             let mut path_steps = flow_path(&specification.flow);

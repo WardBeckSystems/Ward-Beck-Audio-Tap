@@ -5,7 +5,7 @@
 //! Why a separate file: to write the SDP is one job. transmitters.rs makes the SDP of each transmitter; sap.rs announces it;
 //! ravenna.rs serves it on RTSP (Real Time Streaming Protocol).
 
-use crate::{fnv, host_v4, port, ptime_text, ttl, Engine, PAYLOAD_TYPE};
+use crate::{declared, fnv, host_v4, port, ptime_text, ttl, Engine, PAYLOAD_TYPE};
 use std::net::Ipv4Addr;
 use wbs_plugin::{path, services};
 
@@ -108,7 +108,7 @@ impl<'a> SessionDescription<'a> {
              c=IN IP4 {group}/{ttl}\r\n\
              t=0 0\r\n\
              a=recvonly\r\n\
-             {app}{tape}{path}m=audio {port} RTP/AVP {PAYLOAD_TYPE}\r\n\
+             {app}{tape}{declared}{path}m=audio {port} RTP/AVP {PAYLOAD_TYPE}\r\n\
              i={media_i}\r\n\
              a=rtpmap:{PAYLOAD_TYPE} L24/{sample_rate}/{channels}\r\n\
              a=ptime:{ptime}\r\n\
@@ -119,6 +119,7 @@ impl<'a> SessionDescription<'a> {
             session_i = information_line(if information.session.is_empty() { format!("Ward-Beck {by}") } else { information.session.clone() }),
             media_i = information_line(format!("{}MXL flow {flow} → Ward-Beck {by}", if information.routed_from.is_empty() { String::new() } else { format!("Routed from {} → ", information.routed_from) })),
             channel_descriptions = information.channels,
+            declared = information.declared,
             app = information.app.as_ref().map(|application| format!(
                 "a=x-wbs-app:{} {}\r\na=x-wbs-domain:{}\r\na=x-wbs-shape:{}\r\n",
                 information_line(application.model.clone()), information_line(application.name.clone()), information_line(application.domain.clone()),
@@ -173,6 +174,9 @@ pub struct SdpInformation {
     /// Why: the label travels with the stream, colour and all (user, 2026-12-12: "the masking tape of the SDP should
     /// also travel with the masking tape inside it... a colours label that transfers").
     pub tape: String,
+    /// The a=x-wbs-declared lines of the declared sources (declared.rs), each ended by CRLF (Carriage Return Line
+    /// Feed). Empty = nothing is declared, and the SDP is as it was.
+    pub declared: String,
     /// The application that makes the flow and its domain's shape (wbs_plugin::shape): the top level that other
     /// machines see, printed first (a=x-wbs-app, a=x-wbs-domain, a=x-wbs-shape with the SVG (Scalable Vector Graphics) on one line). None: not
     /// declared.
@@ -217,5 +221,38 @@ pub(crate) fn sap_sdp(sdp: &str) -> std::borrow::Cow<'_, str> {
         return shortened.into();
     }
     // Still too big: the step lines of the path go too (a=x-wbs-path keeps the whole path on one line).
-    shortened.split_inclusive("\r\n").filter(|line| !line.starts_with("a=x-wbs-step:")).collect::<String>().into()
+    fewer_declared(shortened.split_inclusive("\r\n").filter(|line| !line.starts_with("a=x-wbs-step:")).collect()).into()
+}
+
+/// The most SDP that one Ethernet frame holds in a SAP packet: 1500 bytes less 20 of IP (Internet Protocol), 8 of UDP
+/// (User Datagram Protocol), 8 of SAP and 16 of "application/sdp".
+const FRAME_SDP_MAXIMUM: usize = 1448;
+
+/// Takes declared sources off the end of the list and counts them in a=x-wbs-declared-more, while the SDP does not fit
+/// one frame, or while this alone would bring it to the SAP maximum. An SDP with no declared source does not change.
+///
+/// Why: a fragmented announcement is lost more often; a list that is cut must say so.
+fn fewer_declared(mut sdp: String) -> String {
+    let declared_length: usize = sdp.split_inclusive("\r\n").filter(|line| line.starts_with(declared::LINE)).map(str::len).sum();
+    let can_reach_maximum = sdp.len().saturating_sub(declared_length) + declared::MORE_LINE.len() + 8 <= SAP_SDP_MAXIMUM;
+    let limit = if can_reach_maximum { SAP_SDP_MAXIMUM } else { FRAME_SDP_MAXIMUM };
+    let mut left_out: u64 = 0;
+    while sdp.len() > limit {
+        let Some(start) = sdp.rfind(declared::LINE) else { break };
+        let end = sdp[start..].find("\r\n").map_or(sdp.len(), |length| start + length + 2);
+        let counted = sdp.find(declared::MORE_LINE);
+        sdp.replace_range(start..end, "");
+        left_out += 1;
+        match counted {
+            Some(_) => {
+                let more_start = sdp.find(declared::MORE_LINE).unwrap_or(start);
+                let more_end = sdp[more_start..].find("\r\n").map_or(sdp.len(), |length| more_start + length);
+                let value_start = more_start + declared::MORE_LINE.len();
+                let before: u64 = sdp[value_start..more_end].parse().unwrap_or(0);
+                sdp.replace_range(value_start..more_end, &(before + 1).to_string());
+            }
+            None => sdp.insert_str(start, &format!("{}{left_out}\r\n", declared::MORE_LINE)),
+        }
+    }
+    sdp
 }

@@ -302,7 +302,8 @@ pub fn batch_would_start(body: &serde_json::Map<String, Value>) -> bool {
 
 /// Serves POST /api/aes67: {"flow_id": "...", "enabled": true|false, "name": "...", "quality": "good|bad|ugly"},
 /// or {"all": true|false}, or {"routed_from": {flow: [inputs]}}, or `{"tapes": {flow: {text, col}}}` (an empty text
-/// takes the tape off). Gives the status.
+/// takes the tape off), or `{"declare": {flow: {name, microphone, performer}}}` (declared.rs; an empty object takes
+/// it off). Gives the status.
 ///
 /// Why: the XTM switches, renames and impairs the transmitters. Without "enabled", "name" or "quality", the
 /// transmitter toggles. An empty (or null) name sets the default name.
@@ -320,6 +321,12 @@ pub fn control_pick(body: &serde_json::Map<String, Value>, pick: &Pick) -> Resul
 
 /// Does the change of a control body (see `control`). Why: `control` and `control_pick` give different answers.
 fn apply(body: &serde_json::Map<String, Value>) -> Result<(), String> {
+    if let Some(entries) = body.get("declare") {
+        crate::declared::declare(entries)?;
+        if !["flow_id", "all", "routed_from", "tapes"].iter().any(|key| body.contains_key(*key)) {
+            return Ok(());
+        }
+    }
     if let Some(entries) = body.get("tapes") {
         let entries = entries.as_object().ok_or("tapes: {flow: {text, col}}")?;
         let mut tape_table = tapes().lock().unwrap();

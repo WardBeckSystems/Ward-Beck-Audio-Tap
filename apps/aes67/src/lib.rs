@@ -53,6 +53,7 @@
 //! - plugin.rs: the plugin that connects the crate to the Tap host.
 
 mod control;
+mod declared;
 mod information;
 pub mod plugin;
 mod quality;
@@ -760,6 +761,7 @@ mod information_tests {
             channels: channel_lines(&[ChannelDescription { label: "AES 1/2 A".into(), track: "Left side".into(), information: "sweep".into(), params: "Pattern=sweep".into() }], 0, 1),
             path: vec!["Router input 1".into(), "Parametric EQ\u{1F}/api/racks/M462B.2?on=true".into()],
             tape: "#3a78d8 DAN".into(),
+            declared: String::new(),
             app: Some(wbs_plugin::shape::AppTag { name: "FADERS".into(), model: "M470F".into(), domain: "CONSOLE".into(), svg: "<svg>\n</svg>".into() }),
         };
         let text = SessionDescription::new("f", "wbs-flow-x", Ipv4Addr::new(239, 69, 1, 1)).name("Studio A").version(7).information(&information).text();
@@ -787,6 +789,7 @@ mod information_tests {
             channels: channel_lines(&[channel("AES 1/2 A"), channel("AES 1/2 B"), channel("AES 3/4 A")], 1, 2),
             path: vec!["Received: sound card hw:1 inputs 1-2".into(), "Router input 1".into(), "MXL flow wbs-flow-x".into()],
             tape: "#3a78d8 DAN".into(),
+            declared: String::new(),
             app: Some(wbs_plugin::shape::AppTag { name: "FADERS".into(), model: "M470F".into(), domain: "CONSOLE".into(), svg: wbs_plugin::shape::Domain::Console.svg() }),
         };
         let text = SessionDescription::new("f", "wbs-flow-x", Ipv4Addr::new(239, 69, 1, 1)).name("N").information(&information).text();
@@ -816,6 +819,32 @@ mod information_tests {
         // Still too big without it: the step lines go, and the one-line path stays.
         let steps = format!("v=0\r\na=x-wbs-path:a → b\r\n{}m=audio\r\n", "a=x-wbs-step:1 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\r\n".repeat(20));
         assert_eq!(sap_sdp(&steps), "v=0\r\na=x-wbs-path:a → b\r\nm=audio\r\n");
+    }
+
+    #[test]
+    fn declared_lines_stand_at_the_session_level_and_change_nothing_else() {
+        let line = "a=x-wbs-declared:{\"name\":\"Test Person\"}\r\n";
+        let describe = |declared: &str| {
+            let information = SdpInformation { declared: declared.into(), path: vec!["Router input 1".into()], ..Default::default() };
+            SessionDescription::new("f", "wbs-flow-x", Ipv4Addr::new(239, 69, 1, 1)).name("N").information(&information).text()
+        };
+        let (without, with) = (describe(""), describe(line));
+        assert_eq!(with.replace(line, ""), without);
+        assert!(with.find(line).unwrap() < with.find("m=audio").unwrap());
+        assert_eq!(wbs_sdp::homogenize(&with).matches(line).count(), 1, "kept by Discovery and DISTRIBUTION");
+    }
+
+    #[test]
+    fn sap_cuts_a_long_declared_list_and_says_so() {
+        let lines: String = (0..16).map(|number| format!("a=x-wbs-declared:{{\"name\":\"Test Person number {number:02} of a very large invented chorus indeed\"}}\r\n")).collect();
+        let text = format!("v=0\r\n{lines}a=x-wbs-declared-more:5\r\nm=audio\r\n");
+        let short = sap_sdp(&text);
+        let kept = short.matches("a=x-wbs-declared:").count();
+        assert!(short.len() <= 1200 && kept > 0 && kept < 16, "{short}");
+        assert!(short.contains(&format!("a=x-wbs-declared-more:{}\r\n", 5 + 16 - kept)), "{short}");
+        let fresh = format!("v=0\r\n{lines}m=audio\r\n");
+        let short = sap_sdp(&fresh);
+        assert!(short.contains(&format!("a=x-wbs-declared-more:{}\r\n", 16 - short.matches("a=x-wbs-declared:").count())), "{short}");
     }
 
     #[test]

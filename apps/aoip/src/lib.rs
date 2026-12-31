@@ -45,6 +45,7 @@
 
 /// The zlib decoder, shared with Discovery (utils/sdp).
 pub(crate) use wbs_sdp::inflate;
+mod declared;
 mod listen;
 pub mod plugin;
 mod ptp;

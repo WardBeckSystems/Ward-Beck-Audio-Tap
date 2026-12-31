@@ -101,6 +101,7 @@ pub fn parse_sdp(text: &str) -> Value {
             _ => {}
         }
     }
+    crate::declared::insert(&text, &mut out);
     Value::Object(out)
 }
 

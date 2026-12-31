@@ -39,6 +39,10 @@ pub(crate) struct TestPointState {
     pub(crate) port: Option<u16>,
     /// aoip: the session name of the SDP (Session Description Protocol) (s=), as announced.
     pub(crate) sap: Option<String>,
+    /// aoip: the declared sources of the SDP ("declared" and "declared_more" of the parsed SDP), stated and not
+    /// verified. Null when it declares none.
+    pub(crate) declared: Value,
+    pub(crate) declared_more: Value,
     /// Receivers: the MXL flow in shared memory that holds what they receive (wbs-rxN). The router and each other
     /// reader take it from there (found by the Self-Test, 2026-12-11: "wbs-rx1 not found").
     pub(crate) out: Option<Published>,
@@ -132,6 +136,8 @@ impl TestPoint {
                 group: None,
                 port: None,
                 sap: None,
+                declared: Value::Null,
+                declared_more: Value::Null,
                 out: None,
                 fold_out: None,
             }),
@@ -307,6 +313,11 @@ impl TestPoint {
         );
         map.insert("packets".into(), json!(state.ring.as_ref().map(|ring| ring.packets).unwrap_or(0)));
         map.insert("lost_packets".into(), json!(state.lost));
+        for (key, value) in [("declared", &state.declared), ("declared_more", &state.declared_more)] {
+            if !value.is_null() {
+                map.insert(key.into(), value.clone());
+            }
+        }
         Value::Object(map)
     }
 

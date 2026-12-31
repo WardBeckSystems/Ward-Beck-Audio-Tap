@@ -5,7 +5,7 @@
 //! Why a separate file: to receive an AES67 / RAVENNA (RAVENNA audio-over-IP technology) stream is one source job. point.rs calls `run_rtp`; the
 //! tests call `manual_stream`, `rtp_payload`, `decode_pcm` and `diagnosis` with fixed data.
 
-use crate::point::TestPoint;
+use crate::point::{TestPoint, TestPointState};
 use crate::{lock, run, PointError, TapRing, MAXIMUM_CHANNELS, RING_SECONDS, SLOTS};
 use std::sync::atomic::Ordering;
 use serde_json::{json, Map, Value};
@@ -167,6 +167,15 @@ pub fn diagnosis(group: &str, port: i64, interface: &str, base_rate: f64, rate: 
     }
 }
 
+impl TestPointState {
+    /// Takes the declared sources of the parsed SDP `stream`. No SDP takes them off: a name must not stay after its
+    /// announcement went.
+    pub(crate) fn take_declared(&mut self, stream: Option<&Map<String, Value>>) {
+        let get = |key: &str| stream.and_then(|map| map.get(key)).cloned().unwrap_or(Value::Null);
+        (self.declared, self.declared_more) = (get("declared"), get("declared_more"));
+    }
+}
+
 /// The aoip and GStreamer sources of a point.
 impl TestPoint {
     /// Finds the SDP of the point: a stream typed by hand, a SAP session (id or name), or the first stream of a device.
@@ -258,6 +267,7 @@ impl TestPoint {
             state.group = Some(group.clone());
             state.port = u16::try_from(port).ok();
             state.sap = Some(wbs_values::text_of(get("session_name"))).filter(|name| !name.is_empty());
+            state.take_declared(stream.as_ref());
             state.ring = Some(TapRing::new(channels, packet_frames, sample_rate, RING_SECONDS));
         }
         if self.kind == "gst" {
@@ -298,7 +308,14 @@ impl TestPoint {
         let mut last_sequence: Option<u16> = None;
         let mut sized = false;
         let mut buffer = vec![0u8; 9000];
+        let mut declared_read_at = now_f64();
         while !self.stopped() {
+            // The sender can declare, change or take off a source while the stream plays: each new announcement counts.
+            if now_f64() - declared_read_at >= 5.0 {
+                declared_read_at = now_f64();
+                let latest = self.resolve_sdp();
+                lock(&self.state).take_declared(latest.as_ref());
+            }
             let length = match udp_socket.recv(&mut buffer) {
                 Ok(received) => received,
                 Err(error) if wbs_sys::is_timeout(&error) => {
@@ -417,4 +434,20 @@ impl TestPoint {
         state.fix = fix;
     }
 
+}
+
+#[cfg(test)]
+mod declared_tests {
+    use super::*;
+
+    #[test]
+    fn the_point_shows_what_the_sdp_declares_and_drops_it_with_the_announcement() {
+        let point = TestPoint::new(1, "aoip", "Desk", "");
+        assert!(point.information().get("declared").is_none());
+        let stream = json!({"declared": [{"name": "Test Person", "verification": "stated, not verified"}]});
+        lock(&point.state).take_declared(stream.as_object());
+        assert_eq!(point.information()["declared"], stream["declared"]);
+        lock(&point.state).take_declared(None);
+        assert!(point.information().get("declared").is_none());
+    }
 }
