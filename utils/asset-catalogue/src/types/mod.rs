@@ -33,6 +33,7 @@ data_types! {
     // #180 format: loudness (inside the parent element of #178)
     // #181 dc:source
     // #182 language
+    languages::Language,
     // #183 relation, isVersionOf, hasPart and the other relations
     // #184 coverage
     // #185 rights
