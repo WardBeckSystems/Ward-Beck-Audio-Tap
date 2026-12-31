@@ -2,6 +2,8 @@
 //! The tests of the catalogue as a whole. Each data type has its own tests beside its file in types/. Here are also the
 //! helpers of all of them: a folder that goes away, and WAVE files as SPROCKETS writes them.
 
+mod database;
+mod files;
 
 use crate::{Edit, Search, Store};
 use serde_json::{json, Value};
