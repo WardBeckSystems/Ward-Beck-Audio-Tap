@@ -219,21 +219,27 @@ fn unsupported(method: &str) -> Reply {
     Reply::Raw(501, vec![("Content-Type".into(), "text/html;charset=utf-8".into()), ("Connection".into(), "close".into())], body)
 }
 
+/// Tells if `refuse_peer` lets the caller of a request go on: a process of this Tap, this machine, or the token.
+///
+/// Why: the server asks it before it reads the body (server.rs `read_request`).
+pub(crate) fn known_caller(request: &Request) -> bool {
+    let peer = request.remote.map(|address| address.ip());
+    let policy = wbs_common::guard::policy();
+    crate::racks::trusted(request)
+        || (!wbs_common::guard::borrowed_loopback_name(peer, request.header("Host"), policy) && wbs_common::guard::peer_allowed(peer, request.header("Authorization"), policy))
+}
+
 /// Answers a caller that is not on this machine and names it by a loopback name (403), or gives no token (wbs_common::guard::peer_allowed): 401, and the
 /// browser then asks for the token. None: the caller can go on. The racks call the supervisor with their own secret,
 /// from the bind address. A preflight carries no token by design; it gets an empty 204 and does nothing else.
 ///
 /// Why: the Tap port and the panel ports listen on WBS_BIND (security audit 2026-12-24, H7).
 pub(crate) fn refuse_peer(connection: &mut Connection, request: &Request, path: &str) -> Option<Next> {
+    if known_caller(request) {
+        return None;
+    }
     let peer = request.remote.map(|address| address.ip());
-    if crate::racks::trusted(request) {
-        return None;
-    }
-    let borrowed = wbs_common::guard::borrowed_loopback_name(peer, request.header("Host"), wbs_common::guard::policy());
-    if !borrowed && wbs_common::guard::peer_allowed(peer, request.header("Authorization"), wbs_common::guard::policy()) {
-        return None;
-    }
-    if borrowed {
+    if wbs_common::guard::borrowed_loopback_name(peer, request.header("Host"), wbs_common::guard::policy()) {
         wbs_common::guard::log_refusal(&format!("host {} from another machine", request.header("Host").unwrap_or("")), &request.method, path, &peer.map(|address| address.to_string()).unwrap_or_default());
         return Some(send(connection, request, Reply::Empty(403)));
     }
@@ -276,7 +282,6 @@ pub(crate) fn handle(connection: &mut Connection, request: Request, _panel: Opti
     let origin = sent_origin.clone().unwrap_or_default();
     // The supervisor already logged and guarded a request that it forwards to a rack.
     if !rack {
-        wbs_log::client_request(&ip, &origin, &method, &path);
         // Only Ward-Beck pages, scripts on this machine, and the names of this machine (crate::guard).
         let host = request.header("Host").map(str::to_string);
         match wbs_common::guard::check(&method, sent_origin.as_deref(), host.as_deref(), wbs_common::guard::policy()) {
@@ -290,6 +295,8 @@ pub(crate) fn handle(connection: &mut Connection, request: Request, _panel: Opti
         if let Some(next) = refuse_peer(connection, &request, &path) {
             return next;
         }
+        // After the guard: a caller that is refused must not fill the table of the clients.
+        wbs_log::client_request(&ip, &origin, &method, &path);
     }
     // Who runs here, for a second start of the Tap on this port (crate::instance): from this computer, not from a page.
     // It is no want: it must not wake the audio.
