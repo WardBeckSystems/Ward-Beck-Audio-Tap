@@ -35,8 +35,10 @@ file above 4 gigabytes, a file whose audio has changed, and a file with an `axml
 | `src/shared.rs` | The shapes that many types share: `LanguageText`, `Term`, `Dates` |
 | `src/store.rs`, `search.rs` | The assets, the edits, the search |
 | `src/ebucore.rs`, `xml.rs` | The EBUCore document |
+| `src/exchange.rs` | What the document has beside the data types: its provider and the checksum of the audio |
+| `src/linked_data.rs` | The document as linked data, RDF (Resource Description Framework) |
 | `src/write_back.rs`, `wave.rs` | The queue, and the WAVE files |
-| `migrations/core/` | The shared tables |
+| `migrations/core/`, `migrations/exchange/` | The shared tables, and the provider |
 | `migrations/<name>/` | The tables of one data type |
 
 ## CONTRIBUTING: add a data type
@@ -87,6 +89,10 @@ Special cases:
 The schema is not in this repository: its licence is Creative Commons BY-NC-SA. Get
 `https://www.ebu.ch/metadata/schemas/EBUCore/ebucore.xsd` and the two schemas that it imports, and point its two
 `schemaLocation` at the local copies. The check needs `python3` with `lxml`.
+
+The EBUCore ontology is not here either (Creative Commons BY-SA). Get
+`http://www.ebu.ch/metadata/ontologies/ebucore/ebucore.rdf`, and name the file in `EBUCORE_ONTOLOGY`: the tests of the linked
+data then check that it has each class and property that `src/linked_data.rs` writes.
 
 ## The database
 

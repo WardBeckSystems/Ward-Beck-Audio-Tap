@@ -17,6 +17,7 @@ mod ebucore;
 mod entry;
 mod error;
 mod exchange;
+mod linked_data;
 mod migrations;
 mod search;
 pub mod shared;
