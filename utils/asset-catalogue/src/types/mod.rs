@@ -27,6 +27,7 @@ data_types! {
     // #179 format: audioFormatExtended (inside the parent element of #178)
     // #180 format: loudness (inside the parent element of #178)
     // #181 dc:source
+    sources::SourceStatement,
     // #182 language
     // #183 relation, isVersionOf, hasPart and the other relations
     // #184 coverage
