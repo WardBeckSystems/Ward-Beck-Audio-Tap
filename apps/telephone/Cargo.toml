@@ -19,5 +19,8 @@ wbs-rackio.workspace = true
 wbs-tally.workspace = true
 wbs-telephone = { path = "../../utils/telephone" }
 
+[dev-dependencies]
+wbs-pass-proof.workspace = true
+
 [build-dependencies]
 wbs-plugin-build.workspace = true
