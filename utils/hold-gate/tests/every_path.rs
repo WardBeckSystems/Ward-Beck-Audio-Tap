@@ -23,8 +23,11 @@ enum Touches {
 
 const PLACES: &[(&str, Touches, &str)] = &[
     ("utils/asset-catalogue/src/write_back.rs", Asks, "an export is replaced: `check_write`, in the transaction of the rename"),
+    ("utils/asset-catalogue/src/sidecar.rs", Asks, "the sidecar that this catalogue wrote before is replaced: `check_hold`, in the transaction of the rename"),
     ("utils/audio-proxies/src/cache.rs", Asks, "the cache: expiry.rs and work.rs ask the `Guard` before each call"),
     ("utils/ingest/src/release.rs", Asks, "a file leaves the quarantine: the `Guard` of the `Hooks`"),
+    ("utils/storage-tiers/src/removal.rs", Asks, "the old copy, after a checked one is in a storage tier: the `Guard` of the `Mover` for each file, and the catalogue in the transaction of the removal"),
+    ("utils/storage-tiers/src/shelf.rs", ItsOwn, "its own unfinished copies in `.wbs-moving` and its own mark; the renames never go over a file or a folder"),
     ("modules/SUB MODULE - MOS.WBSps.ca/rust/src/transfer.rs", ItsOwn, "its own unfinished transfer; a name that is taken gets a number"),
     ("modules/SUB MODULE - Sprockets.WBSps.ca/rust/src/derive.rs", ItsOwn, "an export or a repair that failed"),
     ("modules/SUB MODULE - Sprockets.WBSps.ca/rust/src/flac_copy.rs", ItsOwn, "a copy that failed"),
@@ -43,6 +46,7 @@ const PLACES: &[(&str, Touches, &str)] = &[
     ("SUB MODULE - core/utils/mxl/src/sweep.rs", NoRecording, "live signals in shared memory (MXL (Media eXchange Layer) flows and rings)"),
     ("SUB MODULE - core/utils/sdp/src/files.rs", NoRecording, "settings or state of the program: written beside, then renamed"),
     ("apps/aes67/src/remembered.rs", NoRecording, "settings or state of the program: written beside, then renamed"),
+    ("apps/catalogue/src/unregistered.rs", ItsOwn, "its own unfinished record `<name>.json` beside a file with no UUID; the rename never goes over a file"),
     ("apps/as-run/src/settings.rs", NoRecording, "settings or state of the program: written beside, then renamed"),
     ("apps/catalogue/src/takes.rs", NoRecording, "the imported list of sound categories"),
     ("apps/audio-profiles/src/queue.rs", NoRecording, "settings or state of the program: written beside, then renamed"),
@@ -134,10 +138,14 @@ fn every_place_that_deletes_is_known() {
 fn every_place_that_touches_a_recording_asks() {
     let asks = [
         ("utils/asset-catalogue/src/write_back.rs", "holds::check_write(transaction, &job.asset)", 2),
+        ("utils/asset-catalogue/src/sidecar.rs", "check_hold(transaction, &job.asset)", 1),
         ("utils/ingest/src/release.rs", "guard.may_move(", 1),
         ("utils/audio-proxies/src/work.rs", "may_go(self.guard", 2),
         ("utils/audio-proxies/src/expiry.rs", "(self.0.guard)(", 1),
         ("utils/audio-proxies/src/lib.rs", "expiry::may_go(&self.0.guard", 1),
+        ("utils/storage-tiers/src/removal.rs", "(self.guard)(", 1),
+        ("utils/storage-tiers/src/removal.rs", "self.store.take_away(", 1),
+        ("apps/catalogue/src/tiers.rs", "wbs_hold_gate::may_go(", 1),
         ("apps/import/src/desk.rs", "wbs_hold_gate::may_go(", 1),
         ("apps/proxies/src/lib.rs", "wbs_hold_gate::which_may_go(", 1),
     ];
@@ -145,7 +153,7 @@ fn every_place_that_touches_a_recording_asks() {
         let text = std::fs::read_to_string(root().join(path)).unwrap();
         assert_eq!(text.matches(words).count(), count, "{path}: {words}");
     }
-    assert_eq!(PLACES.iter().filter(|place| place.1 == Asks).count(), 3);
+    assert_eq!(PLACES.iter().filter(|place| place.1 == Asks).count(), 5);
     assert!(PLACES.iter().any(|place| place.1 == ItsOwn) && PLACES.iter().any(|place| place.1 == NoRecording));
 }
 

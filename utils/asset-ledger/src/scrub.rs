@@ -169,6 +169,9 @@ impl Pass<'_, '_> {
                     self.run.deleted += 1;
                     self.state.files.remove(&path);
                 }
+                (Some(asset), None) if self.scrubber.ledger.is_taken_away(asset, &path)? => {
+                    self.state.files.remove(&path);
+                }
                 (Some(_), None) => {
                     let finding = Finding { message: Some("the file and its record are not there any more".into()), ..Finding::of(Outcome::Missing, file.asset, file.audio_sha256) };
                     self.take(&path, finding, true)?;

@@ -243,6 +243,7 @@ impl Store {
             if is_changed && !is_new {
                 changed(transaction, uuid)?;
             }
+            crate::sidecar::queue_asset(transaction, uuid)?;
             let mut asset = asset(transaction, uuid)?;
             if !not_kept.is_empty() {
                 asset["not_kept"] = json!(not_kept);
@@ -260,6 +261,7 @@ impl Store {
             transaction.execute("DELETE FROM write_back WHERE path IN (SELECT path FROM asset_file WHERE asset_uuid = ?1)", [&uuid])?;
             transaction.execute("UPDATE asset_file SET profile = NULL WHERE asset_uuid = ?1", [&uuid])?;
             transaction.execute(&format!("UPDATE asset SET role = 'archived', archived_at = coalesce(archived_at, {NOW}), revision = revision + 1, changed_at = {NOW} WHERE uuid = ?1"), [&uuid])?;
+            crate::sidecar::queue_asset(transaction, &uuid)?;
             asset(transaction, &uuid)
         })
     }
@@ -335,7 +337,6 @@ impl Store {
         self.write(|transaction| {
             let (data_type, _) = entry_of(transaction, &uuid, entry)?;
             check_edit(transaction, &uuid, data_type, edit)?;
-            crate::holds::check_removal(transaction, &uuid, data_type, entry)?;
             remove_entry(transaction, &uuid, data_type, entry, edit)?;
             changed(transaction, &uuid)?;
             asset(transaction, &uuid)
@@ -425,6 +426,7 @@ pub(crate) fn add(transaction: &Transaction, uuid: &str, data_type: &DataType, v
 
 /// Removes an entry and records it.
 pub(crate) fn remove_entry(transaction: &Transaction, uuid: &str, data_type: &DataType, entry: i64, edit: &Edit) -> Result<()> {
+    crate::holds::check_removal(transaction, uuid, data_type, entry)?;
     let old = (data_type.load)(&EntryRow { connection: transaction, entry })?;
     let tiers = check_tiers(data_type, Some(&old), None, edit)?;
     transaction.execute("DELETE FROM entry WHERE entry_id = ?1", [entry])?;

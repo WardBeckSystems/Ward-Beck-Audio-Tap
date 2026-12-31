@@ -61,6 +61,7 @@ only read (WBSps.ca-Site-building-tools #144, [utils/ingest](../utils/ingest/REA
 | `/api/import?find=<words>` | GET | `{found: [{uuid, state, file, source_name, store}]}`: the assets whose names and headers have every word |
 | `/api/import?quarantine=1` | GET | `{quarantine: [{uuid, path, source_name, reasons}], closed}`: every file in the quarantine of the open stores. `closed`: the stores that are not open, whose quarantine is not known |
 | `/api/import?uuid=<uuid>` | GET | The record of an asset; 404 when there is none |
+| `/api/import/file?uuid=<uuid>&from=<byte>` | GET | The file of an imported asset as it is, from this byte, at most 4 mebibytes in one answer. At the end the answer is empty. 404 for a file in the quarantine |
 | `/api/import` | POST | `{"action": "import", "store", "files": [path]}` or `{"action": "import", "store", "folder": path}` (with the folders in it). The answer is `{job}` |
 | `/api/import` | POST | `{"action": "stop", "job"?}`: one job, or all jobs and uploads. A copy that is stopped is removed |
 | `/api/import` | POST | `{"action": "upload", "store", "name", "bytes", "sha256"?}`: `{upload, parts}` |
@@ -256,13 +257,15 @@ metadata into export files that have an export profile, and never into an archiv
 | `/api/catalogue?uuid=<uuid>` | The asset: `role` (`archived`, `export`), `revision`, `files`, `inheritance` (`[{data_type, kind, state, from}]`: which fields are `inherited` and which are `local`), and `entries` by data type, each `{entry_id, value, source, changed_at, may_leave}`. `may_leave` false: the value goes into no document. A person beside a value (`attributor`, `agent`) without `agreed` is left out of the documents, and the value is not; a rating by such a person (`provider`) stays out as a whole |
 | `/api/catalogue?search=<words>` | `{found: [{uuid, entry_id, data_type, language, text}]}`. `&language=fr`, `&data_type=titles`, `&limit=` |
 | `/api/catalogue?lineage=<uuid>` | The relations of an asset from both ends, `relations: [{entry_id, relation, asset, target, side}]`, and over every step its `ancestors` and `descendants`, `[{uuid, steps, in_catalogue}]`. `complete` is false when there are more than 10000 of one of the three |
-| `/api/catalogue?address=<urn:uuid:…>` | Which file has this address now: `{address, uuid, state, files: [{path, from}], reason, absent, not_asked}`. It looks at the places that the catalogue has, in the folders of SPROCKETS with the connected drives, and in the stores of IMPORT, and reads the UUID in each file before it gives it. `state` is `found`, `quarantined` (then `files` is empty), `not found`, or `unknown` when a part of the Tap could not be asked. `absent` has the places that are not connected. The first look at a large drive can take minutes. The carts, the loops and the players find a moved file with it |
+| `/api/catalogue?address=<urn:uuid:…>` | Which file has this address now: `{address, uuid, state, files: [{path, from}], reason, absent, not_asked}`. It looks at the places that the catalogue has, in the folders of SPROCKETS with the connected drives, and in the stores of IMPORT, and reads the UUID in each file before it gives it. `state` is `found`, `quarantined` (then `files` is empty), `not found`, or `unknown` when a part of the Tap could not be asked. `away`: it is in a [storage tier](#storage-tiers) that is not connected. `absent` has the places that are not connected. The first look at a large drive can take minutes. The carts, the loops and the players find a moved file with it |
 | `/api/catalogue?affected=<uuid>` | Everything that has the audio of the asset in it, the nearest first: `{count, complete, affected: [{uuid, steps, source, through: {asset, relation}, in_catalogue, files}]}`. It follows what was made from it (derivations, versions, copies in other formats) and the whole that it is a part of. `&limit=` (1000), `&offset=`; `complete` is false above 200000 assets |
 | `/api/catalogue?affected=1` | The same for every recording that is bad now: in the quarantine of IMPORT, or changed, missing or unreadable in the last check of the ledger. `sources: [{uuid, faults: [{fault, path, reasons, good_copies}]}]` says which; `without_identity` has those with no UUID, from which nothing is found. `not_known` names each part that could not be asked: only with an empty `not_known` is an empty list good news |
 | `/api/catalogue?assets=<offset>` | The assets, the last changed one first. `&limit=` |
 | `/api/catalogue?reconcile=<uuid>` | What is planned beside what was published: `{planned: [{planned, as_run, matched_by, late_seconds, longer_seconds}], not_planned}`. `matched_by` is `identifier` or `time`; `&tolerance=<seconds>` (1800) is the most between two times |
 | `/api/catalogue?broadcast_day=<2026-12-30>` | `{dates: [{uuid, entry_id, kind, broadcast_day, date, time}]}`: the dates on that broadcast day, in the order in which they happen. An item at 1 a.m. with the broadcast day before is there. With no declared broadcast day, the day is that of the date |
 | `/api/catalogue?queue=1` | The files of the write-back queue: `queued`, `running`, `done`, `refused` or `failed`, with the `message` |
+| `/api/catalogue?sidecars=1` | The EBUCore sidecars of archived recordings ([METADATA-IN-FILES.md](METADATA-IN-FILES.md)): `{folders: [{folder, profile}], sidecars: [{path, sidecar, uuid, state, attempts, message, changed_at}]}`. `state` is `queued`, `done`, `refused` or `failed`. No folder as delivered |
+| `/api/catalogue?sidecar=<path of the recording>` | The sidecar beside it, compared with the catalogue: `{path, sidecar, sidecar_sha256, uuid, in_catalogue, revision, is_of_this_catalogue, differences: [{data_type, kind, state, same, sidecar: [value], catalogue: [{entry_id, value, source, private}]}], not_read}`. `state` is `only_in_sidecar`, `only_in_catalogue` or `differs`; `private`: no sidecar has that value. It changes nothing. 400: the sidecar is of another recording or cannot be read |
 | `/api/catalogue?fields=1` | `{data_types: [{name, tier, fields: [{field, tier}]}]}`: the tier of every field, `descriptive`, `technical` or `rights` |
 | `/api/catalogue?roles=1` | Who may do a privileged action: `{roles, callers, from, has_token, error}`. `from` is `delivered`, or `file` for the `catalogue-roles.json` of the owner. With `has_token` false nobody can as delivered |
 | `/api/catalogue?history=<uuid>` | Every change of a technical or a rights field, the newest first: `{history: [{record, uuid, entry_id, data_type, action, tiers: [{tier, field}], old, new, revision, changed_at, authority, caller, role, client, declared_name, source_kind, reason}]}`. `authority` is `privileged` or `program`. `1` in place of the UUID: of all assets. `&before=<record>`, `&limit=` (50, at most 1000) |
@@ -288,6 +291,10 @@ metadata into export files that have an export profile, and never into an archiv
 | `{"action": "profile", "name", "data_types"}` | Makes an export profile: the data types that may go into a file. `null` removes it |
 | `{"action": "file_profile", "path", "profile"}` | Gives an export file its profile and writes it. `null`: nothing is written any more |
 | `{"action": "retry", "path"}` | Puts a `refused` or `failed` file into the queue again |
+| `{"action": "sidecar_folder", "folder", "profile"}` | Writes a sidecar beside each archived recording in the folder, now and after each edit, with the data types of the export profile. `null`: no more; those that are there stay |
+| `{"action": "sidecar_import", "path", "sidecar_sha256", "choices"?, "revision"?, "privileged"?}` | Takes the sidecar beside this recording into the catalogue: `{added, removed, not_taken, left, asset}`. By itself it fills only what the asset has nothing of. `choices` has `add`, `replace` or `keep` for a data type: `{"titles": "replace"}`. `left` is the comparison after it. 409: the sidecar or the asset changed since the comparison |
+| `{"action": "sidecar_fill", "folder", "offset"?, "limit"?, "privileged"?}` | The same without choices for each recording with a sidecar in the folder: `{count, recordings: [{path, added, not_taken, left, reason}]}`. `limit` is 100, at most 1000 |
+| `{"action": "sidecar_accept", "path", "sidecar_sha256"}` | Lets the catalogue write over this sidecar, although it did not write it |
 | `{"action": "provider", "provider"}` | Declares who provides the EBUCore documents: a party as in `people`, `{who: "organisation", names: [{text}], link?}`. A person needs `agreed: true`. `null`: nobody. Every export file with a profile is written again |
 | `{"action": "state", "uuid", "state", "by", "why"}` | Changes the state of an asset |
 | `{"action": "hold", "uuid" or "path", "by", "why"}` | Places a legal hold. A file is registered first. The answer has the UUID of the hold in `hold` |
@@ -346,6 +353,54 @@ WBSps.ca-Site-building-tools #153. A state is what a person declared, with who, 
 What a page needs: the state with a button for each of `may_become`; a sign on every asset with `held`, with its
 `reason`; a form with who and why for each change; the list of holds, with a warning when `files.files`, `files.without_file` or `lost` is not empty;
 the purge list, with the held ones marked and no button that deletes; and for the proxies the dry run before the button that expires.
+
+#### Storage tiers
+
+Where recordings can be kept: a fast disk (`hot`), a slower one (`warm`), and a place that may be away most of the time (`cold`)
+(WBSps.ca-Site-building-tools #148, [utils/storage-tiers](../utils/storage-tiers/README.md)). A tier is a folder on this computer: a
+second disk, or a network folder that the system has connected. **There is none until a person makes one**, and only in a folder that the
+owner named in `WBS_STORAGE_FOLDERS`. Nothing goes to a network service, and nothing moves without a request.
+
+| GET | Gives |
+|---|---|
+| `/api/catalogue/tiers` | `{tiers: [{identifier, name, speed, folder, always_there, most_full_percent, connected, reason, bytes, free_bytes, files}], rules: {state: tier}, takes_old_away, folders, running: {bytes}}`. `running` is `null` when nothing moves; its `bytes` were read by the running move so far, and each file is read at least twice |
+| `/api/catalogue/tiers?plan=<offset>` | **The dry run**: what the rules for the states would move, and why. `{count, there_already, bytes, moves: [{asset, state, since, tier, why, from, files, bytes, is_there, blocked, old_copy_goes, old_copy}]}`. `blocked` says why one cannot move now. `&limit=` (100, at most 1000) |
+| `/api/catalogue/tiers?moves=<limit>` | The moves, the newest first: `{moves: [{identifier, asset, tier, purpose, state, from, to, files, message, old_copy, asked_at, changed_at}]}`. `state` is `queued`, `copying`, `copied`, `removing`, `done`, `failed`, `refused` or `cancelled`; `old_copy` says what became of the old copy |
+
+| POST body | Does |
+|---|---|
+| `{"action": "tier", "name", "folder", "speed", "always_there", "most_full_percent"}` | Makes a tier, or changes the one in this folder. A move never makes the disk fuller than `most_full_percent`; `null` is no limit. Every field is needed. The folder gets a mark, `.wbs-storage-tier.json`, so that an empty mount point is not taken for the disk |
+| `{"action": "remove_tier", "name"}` | Forgets the tier. Its files stay, and the catalogue keeps their places |
+| `{"action": "rule", "state", "tier"}` | Says where the assets in a state go. `null`: nowhere. It moves nothing |
+| `{"action": "run", "assets": […]}` | Moves these assets of the dry run: `{moves, not_taken: [{uuid, reason}]}` |
+| `{"action": "move", "uuid", "tier"}` | Moves one asset, whatever its state |
+| `{"action": "recall", "uuid", "tier"?}` | Copies it back to the hot tier (name it when there is more than one). `there_already` when a fast place has it. 409 with `in tier X, not connected` when its tier is away |
+| `{"action": "cancel", "move"}`, `{"action": "retry", "move"}` | Ends a move before the catalogue has the copy; does one again that failed, was refused or was cancelled |
+| `{"action": "take_old_away", "on"}` | Whether the old copy goes after a move. **Off at first**, and refused unless the Tap was started with `WBS_STORAGE_OLD_COPIES_GO=1` |
+
+A move copies the recording with its sidecars and its journal, waits until the disk has them, reads the copy back, compares the SHA-256
+of each file and the checksum of the audio, and then puts the new place into the catalogue. The old copy stays. When it may go, the
+new copy is read once more, and the old one stays all the same while it is under a legal hold, a program has it open, it changed, or
+nobody can tell. A move that a stop interrupted goes on at the next start.
+
+`GET /api/catalogue?address=` gives the fastest place first, with the name of its `tier`. When the only places are in a tier that is not
+connected, its `state` is `away`, its `reason` is `in tier X, not connected`, and `away` has `[{tier, path}]`.
+
+### Files that the catalogue does not know: `/api/catalogue/unregistered`
+
+The audio files in the media folders of the Tap that nobody registered (WBSps.ca-Site-building-tools #141). It looks in the
+folders of SPROCKETS (but not at a take that is being recorded), the stores of IMPORT and their quarantine, the media folder of
+MOS (Media Object Server), and the folders of carts, loops, paging, audience, laughs and the player. It never deletes, moves or
+changes an audio file.
+
+| Path | Method | What |
+|---|---|---|
+| `/api/catalogue/unregistered?limit=&offset=` | GET | `{files: [{path, folder, bytes, uuid, in_catalogue}], count, complete, being_recorded, folders: [{folder, holds, is_there}], not_read}`. `uuid` is `null` when the file has none. `in_catalogue`: the asset is known, but not this place. `complete` false: there are more files than the Tap looks at |
+| `/api/catalogue/unregistered` | POST | `{"path"}` or `{"uuid"}` registers one file, and gives the asset. A second time gives the same asset |
+
+A file with no UUID (Universally Unique Identifier) gets one in a record `<name>.json` beside it, as an import does. A record that
+is there is never replaced. A damaged file, a file in the quarantine, a link and a path outside these folders are refused with
+the reason.
 
 ### Find takes: `/api/catalogue/takes`, `/categories`, `/music`, `/alike`
 

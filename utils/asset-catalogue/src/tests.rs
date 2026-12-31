@@ -2,11 +2,12 @@
 //! The tests of the catalogue as a whole. Each data type has its own tests beside its file in types/. Here are also the
 //! helpers of all of them: a folder that goes away, and WAVE files as SPROCKETS writes them.
 
+pub(crate) mod archived_bytes;
 mod database;
 pub(crate) mod every_field;
 mod every_type;
 pub(crate) mod exchange;
-mod files;
+pub(crate) mod files;
 mod propagation;
 mod tiers;
 
@@ -78,6 +79,12 @@ pub(crate) fn write_wave(path: &Path, uuid: &str, make: Option<&str>, audio: &[u
 /// Gives a main title in one language.
 pub(crate) fn main_title(language: &str, text: &str) -> Value {
     json!({"kind": "main", "texts": [{"language": language, "text": text}]})
+}
+
+/// Gives a loudness, which is a value of the technical tier.
+pub(crate) fn loudness(integrated: f64) -> Value {
+    let reading = |value: f64, unit: &str| json!({"state": "measured", "value": value, "unit": unit});
+    json!({"integrated_loudness": reading(integrated, "LUFS"), "loudness_range": reading(4.5, "LU"), "true_peak": reading(-3.0, "dBTP"), "maximum_momentary": reading(-20.5, "LUFS"), "maximum_short_term": reading(-21.0, "LUFS"), "standards": ["ITU-R BS.1770-4"]})
 }
 
 /// Gives the texts that the words find.

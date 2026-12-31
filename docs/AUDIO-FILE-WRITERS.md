@@ -8,6 +8,8 @@ XTM console) at `c34e7899`. The search was for each call that makes, opens for w
 each started program that can write one, and each download in the pages. Tests, build scripts and offline tools are left
 out. The rings in shared memory are left out too: they are live audio, not files.
 
+The metadata in and beside these files has its own page: [METADATA-IN-FILES.md](METADATA-IN-FILES.md).
+
 ## Result
 
 One part of the Tap writes captured audio to a file: SPROCKETS. Nothing rewrites a finished take. Three gaps were found
@@ -30,6 +32,7 @@ in SPROCKETS and are closed:
 | MOS (Media Object Server protocol), `transfer.rs` | Copies of the media of another machine, in the MOS media folder (`<family>-<machine>_<file>`) | No, since #144. When the name is taken by other bytes, the copy becomes `<name>-2` |
 | IMPORT, `utils/ingest/src/store.rs` | Copies of files from a card, a folder or an upload (#144): into `.wbs-import` in the store, read back, then renamed to a name that is free, then read-only. An override renames a file from `Quarantine` to a free name in the store (#145) | No. The source is opened for reading only, and a name that is taken is never used |
 | Delivery packages, `utils/delivery-package/src/render.rs` | New files for a receiver (#159): into a hidden folder, measured, read back, then read-only and renamed as one package. The UUIDs of the sources are in the manifest | No. The sources are open for reading only, and have to have their stored checksum. A package never goes over another one |
+| Storage tiers, `utils/storage-tiers/src/shelf.rs` | Copies of recordings with their sidecars in another folder (#148): into `.wbs-moving` in the tier, read back, then renamed together to a folder that is free | No. The old copy is opened for reading only. `removal.rs` takes it away only when the owner has switched that on, after the checks at its start |
 | Loop Player, `samples.rs` | The sixteen counting voices, when they are missing | No. A file that exists is kept |
 | X757 RECORD DESTINATION, `x-encode` | Nothing itself. OBS (Open Broadcaster Software) Studio writes the video file with its sound | Outside the Tap: the file belongs to OBS |
 | X751 ISO RECORD, `x-replay` | Nothing itself. mxl-replay writes the cameras | Outside the Tap: the files belong to mxl-replay |
@@ -42,7 +45,8 @@ These read audio files, or change audio only in memory, and write no audio file:
 - **Sample tracks** (`core/utils/samples`): fetched into memory.
 - **COMS / Microcom talk history**: in memory, given to the page as a WAVE file.
 - **FIR Filter**: reads an impulse response.
-- **Command journal** (`host/src/journal.rs`) and the SPROCKETS sidecars: text beside the audio file.
+- **Command journal** (`host/src/journal.rs`), the SPROCKETS sidecars and the EBUCore sidecars of the asset catalogue
+  (`utils/asset-catalogue/src/sidecar.rs`): text beside the audio file.
 - **XTM pages**: no recorder. The downloads are settings, lists, drawings and edit lists. AudioAutomation keeps a take
   as control data, always as a new version.
 

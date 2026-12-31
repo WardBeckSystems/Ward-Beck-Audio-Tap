@@ -9,7 +9,7 @@
 //! GET  /api/catalogue?uuid=…             the asset with its files and values
 //! GET  /api/catalogue?search=words       {found: [{uuid, entry_id, data_type, language, text}]}; &language= &data_type= &limit=
 //! GET  /api/catalogue?lineage=<uuid>     {relations, ancestors, descendants, complete}: the relations from both ends
-//! GET  /api/catalogue?address=<urn:uuid:…>  {address, uuid, state, files: [{path, from}], reason, absent, not_asked}: which file
+//! GET  /api/catalogue?address=<urn:uuid:…>  {address, uuid, state, files: [{path, from, tier?}], reason, away, absent, not_asked}: which file
 //!                                        has the address now, wherever it was moved to
 //! GET  /api/catalogue?affected=1         {sources: [{uuid, faults}], affected, count, complete, without_identity, not_known}:
 //!                                        everything that a quarantined or damaged recording affects; &limit= &offset=
@@ -21,6 +21,9 @@
 //! GET  /api/catalogue?provider=1         {provider}: who provides the EBUCore documents, or null
 //! GET  /api/catalogue?broadcast_day=…    {dates: [{uuid, entry_id, kind, broadcast_day, date, time}]}: that day in its order
 //! GET  /api/catalogue?queue=1            {queue: [{path, uuid, state, revision, attempts, message, changed_at}]}
+//! GET  /api/catalogue?sidecars=1         {folders, sidecars}: where sidecars are written, and the state of each (sidecars.rs)
+//! GET  /api/catalogue?sidecar=<path>     {sidecar_sha256, differences, not_read, …}: the sidecar beside this recording, compared with
+//!                                        the catalogue
 //! GET  /api/catalogue?fields=1           {data_types: [{name, tier, fields: [{field, tier}]}]}: the tier of every field
 //! GET  /api/catalogue?roles=1            {roles, callers, from, has_token, error}: who may do a privileged action
 //! GET  /api/catalogue?history=<uuid>     {history: [{record, uuid, entry_id, data_type, action, tiers, old, new, revision, changed_at,
@@ -37,7 +40,8 @@
 //! GET  /api/catalogue/ebucore?uuid=…     the EBUCore XML (Extensible Markup Language) document; &form=rdf: as linked data,
 //!                                        RDF (Resource Description Framework); &data_types=titles,languages: XML with these
 //!                                        data types only, never rights
-//! GET, POST /api/catalogue/takes, /categories (takes.rs), /music, /alike (listener.rs)
+//! GET, POST /api/catalogue/unregistered: the media files that the catalogue does not know (unregistered.rs)
+//! GET, POST /api/catalogue/takes, /categories (takes.rs), /music, /alike (listener.rs), /tiers (tiers.rs)
 //! POST /api/catalogue {"action": "register", path | uuid}
 //!                     {"action": "add",      uuid, data_type, value, source?, revision?, privileged?}
 //!                     {"action": "change",   uuid, entry_id, value, source?, revision?, privileged?}
@@ -51,6 +55,12 @@
 //!                     {"action": "profile",  name, data_types | null}    null removes it
 //!                     {"action": "file_profile", path, profile | null}   null: nothing is written to the file any more
 //!                     {"action": "retry",    path}
+//!                     {"action": "sidecar_folder", folder, profile | null}   writes a sidecar beside each archived recording there;
+//!                                        null: no more
+//!                     {"action": "sidecar_import", path, sidecar_sha256, choices?, revision?, privileged?}   what is empty is filled;
+//!                                        choices: {titles: "add" | "replace"}
+//!                     {"action": "sidecar_fill", folder, offset?, limit?, privileged?}   the same for each sidecar in a folder
+//!                     {"action": "sidecar_accept", path, sidecar_sha256}   lets the catalogue write over this sidecar
 //!                     {"action": "provider", provider | null}           who provides the documents; null: nobody
 //!                     {"action": "state",    uuid, state, by, why}       the next state of an asset
 //!                     {"action": "hold",     uuid | path, by, why}       a legal hold; everybody may place one
@@ -69,7 +79,10 @@ mod listener;
 mod plugin;
 mod queue;
 mod roles;
+mod sidecars;
 mod takes;
+mod tiers;
+mod unregistered;
 
 pub use plugin::plug;
 
@@ -99,6 +112,11 @@ fn open() -> Result<Store> {
         std::fs::create_dir_all(folder).map_err(|error| Error::Storage(format!("{}: {error}", folder.display())))?;
     }
     Store::open(&path)
+}
+
+/// Does the moves between the storage tiers that wait, on this thread. Why: a test of the host does not start the plugins.
+pub fn move_all() -> Result<()> {
+    open().and_then(|store| tiers::run_all(&store))
 }
 
 /// Gives the store of the routes, opened at the first call. A failure is not kept: the next call tries again.
@@ -208,6 +226,10 @@ fn read(query: &str) -> Result<Value> {
         Ok(json!({"provider": store()?.provider()?}))
     } else if let Some(day) = query_value(query, "broadcast_day") {
         Ok(json!({"dates": store()?.broadcast_day(&day)?}))
+    } else if query_value(query, "sidecars").is_some() {
+        Ok(store()?.sidecars()?)
+    } else if let Some(path) = query_value(query, "sidecar") {
+        store()?.compare_sidecar(Path::new(&path))
     } else if query_value(query, "fields").is_some() {
         Ok(fields())
     } else if query_value(query, "roles").is_some() {
@@ -269,6 +291,11 @@ enum Request {
     Hold { uuid: Option<String>, path: Option<PathBuf>, by: String, why: String },
     Lift { hold: String, by: String, why: String },
     LookAtHeld {},
+    /// A `Value`, so that a request that forgot the profile does not switch the sidecars off.
+    SidecarFolder { folder: PathBuf, profile: Value },
+    SidecarImport(sidecars::Import),
+    SidecarFill(sidecars::Fill),
+    SidecarAccept { path: PathBuf, sidecar_sha256: String },
 }
 
 /// Gives the edit of a person at a page. Without a source of its own it is `kind`, with no name: nobody declared one.
@@ -327,6 +354,10 @@ fn post(fields: Map<String, Value>) -> Result<Value> {
         Request::Hold { uuid, path, by, why } => holds::place(&store, uuid.as_deref(), path, &Declaration { by, why }),
         Request::Lift { hold, by, why } => holds::lift(&store, &hold, &Declaration { by, why }),
         Request::LookAtHeld {} => holds::look(&store).and_then(|()| holds::holds()),
+        Request::SidecarFolder { folder, profile } => sidecars::set_folder(&store, &folder, &profile).map(nothing),
+        Request::SidecarImport(request) => request.run(&store),
+        Request::SidecarFill(request) => request.run(&store),
+        Request::SidecarAccept { path, sidecar_sha256 } => store.accept_sidecar(&path, &sidecar_sha256).map(nothing),
     }?;
     // The UUID and not the values: names and rights do not belong in the log.
     wbs_log::information("catalogue", &format!("{action} {}", answer["uuid"].as_str().or_else(|| answer["asset"]["uuid"].as_str()).unwrap_or_default()));

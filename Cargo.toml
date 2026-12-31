@@ -147,6 +147,8 @@ wbs-asset-catalogue = { path = "utils/asset-catalogue" }
 wbs-asset-ledger = { path = "utils/asset-ledger" }
 # the question before a file is deleted, moved or replaced: is it under a legal hold? (WBSps.ca-Site-building-tools#153)
 wbs-hold-gate = { path = "utils/hold-gate" }
+# recordings between a fast disk and slower or cheaper places, each copy checked (WBSps.ca-Site-building-tools#148)
+wbs-storage-tiers = { path = "utils/storage-tiers" }
 # delivery packages: files rendered to a declared profile, checked, with a manifest (Site-building-tools #159)
 wbs-delivery-package = { path = "utils/delivery-package" }
 wbs-plugin-build = { path = "SUB MODULE - core/utils/plugin-build" }

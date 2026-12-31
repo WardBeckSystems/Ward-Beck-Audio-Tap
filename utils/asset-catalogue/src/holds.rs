@@ -249,7 +249,7 @@ fn assets_of(connection: &Connection, question: &Question) -> Result<Vec<String>
 }
 
 /// Gives why the file may not go. None: it is free.
-fn reason_against(connection: &Connection, question: &Question) -> Result<Option<String>> {
+pub(crate) fn reason_against(connection: &Connection, question: &Question) -> Result<Option<String>> {
     let sources: Vec<String> = question.source.as_deref().map(uuid_of).transpose()?.into_iter().collect();
     for asset in assets_of(connection, question)? {
         if let Some(reason) = covering(connection, &asset, &sources)?.reason(&asset) {

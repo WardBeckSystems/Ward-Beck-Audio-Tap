@@ -1,0 +1,19 @@
+# Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+[package]
+name = "wbs-storage-tiers"
+description = "Moves recordings between storage tiers (hot, warm, cold): a copy, read back and checked, comes into the asset catalogue before anything else happens; the old copy stays unless the owner says otherwise (WardBeckSystems/WBSps.ca-Site-building-tools#148)"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+libc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+uuid = { version = "1", features = ["v7"] }
+wbs-asset-address.workspace = true
+wbs-asset-catalogue.workspace = true
+# the rename that never goes over a file, and the lowest priority for the thread that copies
+wbs-ingest.workspace = true

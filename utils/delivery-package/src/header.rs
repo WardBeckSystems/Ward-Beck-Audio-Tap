@@ -5,6 +5,7 @@
 //! - iXML has the elements of the SPROCKETS recorder (M411, broadcast_wave.rs) that say what the file is: its UUID (Universally
 //!   Unique Identifier), its one source, its tracks, and the checksum of its audio. Why they are written here again: a library
 //!   may not depend on a plugin crate (host/tests/modular.rs).
+//! - docs/METADATA-IN-FILES.md has the rules for metadata in files, and a table of what each export carries.
 //! - The loudness and the checksum are known only when the audio is written and measured. Their room is filled then.
 
 use sha2::{Digest, Sha256};

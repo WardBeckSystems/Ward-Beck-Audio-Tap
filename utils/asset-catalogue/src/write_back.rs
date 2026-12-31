@@ -1,6 +1,7 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! The write-back queue: it puts the EBUCore document of an asset into its export files
-//! (WardBeckSystems/WBSps.ca-Site-building-tools#140). An archived file is never written to.
+//! (WardBeckSystems/WBSps.ca-Site-building-tools#140). An archived file is never written to. docs/METADATA-IN-FILES.md has the
+//! rules for all metadata in and beside files.
 //!
 //! - A file is written to only when all of this is true: its asset is an export in the catalogue, the user gave the file
 //!   an export profile, and the file itself says that it is this export (its UUID (Universally Unique Identifier), its
@@ -16,15 +17,16 @@ use crate::entry::Tier;
 use crate::error::{refused, Error, Result};
 use crate::store::{data_type_of, role_of, Store, NOW};
 use crate::wave::{disk_error, WaveFile};
+use crate::sidecar;
 use rusqlite::{OptionalExtension, Transaction};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// How often a file is tried before it is `failed`.
-const MOST_ATTEMPTS: u32 = 8;
+pub(crate) const MOST_ATTEMPTS: u32 = 8;
 /// The wait after the first failure, in seconds. Each next one is twice as long.
-const FIRST_WAIT: i64 = 10;
+pub(crate) const FIRST_WAIT: i64 = 10;
 /// A file that is `running` for so many seconds was left by a program that stopped, and is taken again.
 const LEFT_BEHIND: i64 = 1800;
 /// The end of the name of a new file until it takes the place of the old one.
@@ -48,8 +50,10 @@ pub(crate) struct Job {
     document: String,
 }
 
-/// Puts the export files of an asset into the queue. An archived asset, or a file with no profile, is left alone.
+/// Puts the export files of an asset into the queue. A file with no profile is left alone. An archived asset gets its sidecar
+/// written, where a person asked for one.
 pub(crate) fn queue_asset(transaction: &Transaction, uuid: &str) -> Result<()> {
+    sidecar::queue_asset(transaction, uuid)?;
     queue(transaction, "asset_uuid = ?1", uuid)
 }
 
@@ -67,6 +71,7 @@ fn queue(transaction: &Transaction, condition: &str, value: &str) -> Result<()> 
 
 /// Puts every file that has a profile into the queue. Why: something of every document changed.
 pub(crate) fn queue_all(transaction: &Transaction) -> Result<()> {
+    sidecar::queue_profile(transaction, None)?;
     queue(transaction, "profile <> ?1", "")
 }
 
@@ -125,6 +130,7 @@ impl Store {
         }
         self.write(|transaction| {
             transaction.execute("INSERT INTO export_profile VALUES (?1, ?2) ON CONFLICT (name) DO UPDATE SET data_types = excluded.data_types", (name, json!(data_types).to_string()))?;
+            sidecar::queue_profile(transaction, Some(name))?;
             queue(transaction, "profile = ?1", name)
         })
     }
@@ -135,6 +141,10 @@ impl Store {
             let files: i64 = transaction.query_row("SELECT count(*) FROM asset_file WHERE profile = ?1", [name], |row| row.get(0))?;
             if files > 0 {
                 return refused(format!("{files} files have the profile {name}"));
+            }
+            let folders: i64 = transaction.query_row("SELECT count(*) FROM sidecar_folder WHERE profile = ?1", [name], |row| row.get(0))?;
+            if folders > 0 {
+                return refused(format!("{folders} folders with sidecars have the profile {name}"));
             }
             transaction.execute("DELETE FROM export_profile WHERE name = ?1", [name])?;
             Ok(())

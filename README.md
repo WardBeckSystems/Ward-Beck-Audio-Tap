@@ -16,6 +16,7 @@ It allows Linux users to route desktop audio, YouTube, Spotify, DAWs, and media 
 
 | Date | Feature | Where |
 |---|---|---|
+| 2026-12-31 | **Storage tiers** for recordings: checked copies on a slower or a removable disk, and back. The old copy stays unless the owner says otherwise. | [HTTP API](docs/HTTP-API.md#storage-tiers) |
 | 2026-12-31 | **States and legal holds** of recordings: nothing under a hold is deleted, moved or replaced by the Tap. Old proxies expire, with a dry run. | [HTTP API](docs/HTTP-API.md#states-and-legal-holds) |
 | 2026-12-30 | **Proxies of recordings**: peak files, a waveform picture and a small Opus file to listen to. | [HTTP API](docs/HTTP-API.md#proxies-of-recordings-apiproxies) |
 | 2026-12-24 | **Domain shapes** LAB TEST BENCH, CAPTIONING, SYNCHRONIZATION and CLOCKS. | [docs/PLUGIN-CONTRACT.md](docs/PLUGIN-CONTRACT.md) |
@@ -690,6 +691,7 @@ their files in the comment of their `lib.rs`). Each application in `apps/` and e
 - [SBOM.md](SBOM.md): Software Bill of Materials (SBOM) — Ward-Beck-Audio-Tap
 - [docs/AUDIO-FORMATS.md](docs/AUDIO-FORMATS.md): The audio file formats that each part reads and writes, RF64 above 4 GB, FLAC copies, and edit lists
 - [docs/AUDIO-FILE-WRITERS.md](docs/AUDIO-FILE-WRITERS.md): Every writer of audio files, and the rule that a finished recording is not written to
+- [docs/METADATA-IN-FILES.md](docs/METADATA-IN-FILES.md): What goes into a sidecar and what into a header, which file is never touched, and which record wins
 - [reaper/README.md](reaper/README.md): Actions for REAPER that insert a recording by its UUID and find it again after it has moved
 - [docs/ELASTIC-DSP.md](docs/ELASTIC-DSP.md): Elastic DSP: the console and the intercom grow with the show, never a dropout
 - [docs/GPU.md](docs/GPU.md): GPU compute for the Tap's DSP (experimental)

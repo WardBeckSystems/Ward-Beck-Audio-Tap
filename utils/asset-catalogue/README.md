@@ -12,6 +12,8 @@ file. The crate `wbs-asset-catalogue` is a library; `apps/catalogue` gives it it
 - **Declared, never guessed.** Each value has its source (`operator`, `file`, `import`, `measurement`). What nobody
   declared is absent: no empty text and no "unknown".
 - **An edit is one transaction.** The search finds it as soon as it is answered. It writes to no audio file.
+- **A file whose UUID is in a record beside it** (an import) is registered with `register_place` (`src/places.rs`), which takes
+  the UUID from the caller. `places` gives every place that the catalogue knows (#141).
 - **An archived asset is never written to.** Every asset is archived, but for one whose file says that it is an export: it
   names its source, and its recipe is an export.
 - **The names are those of EBUCore** (EBU (European Broadcasting Union) Tech 3293, schema 1.10.1). A term has a label and,
@@ -187,6 +189,17 @@ on each edit puts it into the queue. The writer makes a new file beside the old 
 stored checksum, and renames it into place; every other chunk is copied as it is. It refuses an archived asset, a link, a
 file above 4 gigabytes, a file whose audio has changed, and a file with an `axml` chunk of another program.
 
+## Sidecars (#163)
+
+An archived recording keeps its bytes. Where a person asks for it, the catalogue writes its EBUCore document beside it, as
+`take.wav.ebucore.xml`. [docs/METADATA-IN-FILES.md](../../docs/METADATA-IN-FILES.md) has the rules, what is never in it, and how a lost
+catalogue is filled from the sidecars.
+
+- The queue is the table `sidecar`, and `run_sidecar` works on it. `changed` in store.rs puts a sidecar there with every edit.
+- The table `sidecar_written` has the checksum of each document that this catalogue wrote. A sidecar with another checksum is
+  never replaced. So a new catalogue, or one restored from an old copy, cannot destroy a better sidecar.
+- `src/tests/archived_bytes.rs` has one test for each way to edit metadata: every byte of the recording stays. Add yours there.
+
 ## The files
 
 | File | What it has |
@@ -205,13 +218,15 @@ file above 4 gigabytes, a file whose audio has changed, and a file with an `axml
 | `src/timeline.rs` | What some types share: a position on the timeline |
 | `src/lineage.rs` | The relations read from both ends, the ancestors and the descendants |
 | `src/lifecycle.rs`, `src/holds.rs` | The states, the purge list, the legal holds and what they cover |
+| `src/storage_tiers.rs` | The storage tiers, the rule for each state, and how far each move is ([utils/storage-tiers](../storage-tiers/README.md)) |
 | `src/held_files.rs` | Are the files of the held assets still there |
 | `src/affected.rs` | Everything that has the audio of a bad source in it |
 | `src/ebucore.rs`, `xml.rs` | The EBUCore document |
 | `src/exchange.rs` | What the document has beside the data types: its provider and the checksum of the audio |
 | `src/linked_data.rs` | The document as linked data, RDF (Resource Description Framework) |
 | `src/write_back.rs`, `wave.rs` | The queue, and the WAVE files |
-| `migrations/core/`, `exchange/`, `history/`, `inheritance/` | The shared tables, the provider, the history, and what is inherited |
+| `src/sidecar.rs`, `sidecar_import.rs` | The sidecars of archived recordings, and the way back from them |
+| `migrations/core/`, `exchange/`, `history/`, `inheritance/`, `storage_tiers/`, `sidecars/` | The shared tables, the provider, the history, what is inherited, the storage tiers, and the sidecars |
 | `migrations/<name>/` | The tables of one data type |
 
 ## CONTRIBUTING: add a data type
