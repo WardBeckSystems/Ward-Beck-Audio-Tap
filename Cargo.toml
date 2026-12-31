@@ -118,6 +118,8 @@ wbs-nmos-model = { path = "SUB MODULE - core/utils/nmos-model" }
 wbs-is05-writer = { path = "utils/is05-writer" }
 # the cue markers of a recording: start, intro, hook, outro, segue, end (Site-building-tools #165)
 wbs-cue-markers = { path = "utils/cue-markers" }
+# the log of a broadcast day: planned lines, and room for what was aired (Site-building-tools #166)
+wbs-broadcast-log = { path = "utils/broadcast-log" }
 wbs-tally = { path = "SUB MODULE - core/utils/tally" }
 wbs-plugin-build = { path = "SUB MODULE - core/utils/plugin-build" }
 # the golden-file tests of the engines (dev-dependency only)

@@ -4746,6 +4746,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "wbs-broadcast-log"
+version = "26.12.30"
+dependencies = [
+ "serde",
+ "serde_json",
+ "time",
+ "uuid",
+ "wbs-cue-markers",
+]
+
+[[package]]
 name = "wbs-browser"
 version = "26.12.30"
 dependencies = [
