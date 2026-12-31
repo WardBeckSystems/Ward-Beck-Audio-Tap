@@ -136,38 +136,88 @@ fn range(row: &PortRow) -> Option<(u16, u16)> {
     Some((first.parse().ok()?, last.parse().ok()?))
 }
 
-/// Gives how many ports the row covers when the socket belongs to it. An `rtp` row takes only a UDP socket that is
+/// The variables that move the port of a service, with the service of their rows (host/tests/port-defaults.py holds the
+/// same pairs to the defaults in the code). Why: a moved socket is still that service, so its row names it.
+const MOVES: [(&str, &str); 17] = [
+    ("WBS_PORT", "tap-http"),
+    ("WBS_AES67_RTSP_PORT", "rtsp-aes67"),
+    ("WBS_DISCOVERY_RTSP_PORT", "rtsp-discovery"),
+    ("WBS_EMBER_PORT", "ember"),
+    ("WBS_NMOS_PORT", "nmos-node"),
+    ("WBS_IS07_PORT", "nmos-is07"),
+    ("WBS_IS12_PORT", "nmos-is12"),
+    ("WBS_ST2138_PORT", "st2138"),
+    ("WBS_RPC_PORT", "rpc"),
+    ("WBS_OSC_PORT", "osc"),
+    ("WBS_AES70_PORT", "aes70"),
+    ("WBS_SNMP_PORT", "snmp"),
+    ("WBS_MOS_LOWER", "mos"),
+    ("WBS_MOS_UPPER", "mos"),
+    ("WBS_MOS_QUERY", "mos"),
+    ("WBS_MOS_WEBSOCKET", "mos"),
+    ("WBS_NV_CONTROLLER_PORT", "nmos-controller"),
+];
+
+/// Gives (service, port) for each variable of MOVES that `read` gives a port number for.
+fn moves(read: impl Fn(&str) -> Option<String>) -> Vec<(&'static str, u16)> {
+    MOVES.iter().filter_map(|(variable, service)| Some((*service, read(variable)?.trim().parse().ok().filter(|port| *port != 0)?))).collect()
+}
+
+/// A row of the table and the ports outside it that its service was moved to.
+struct Placed<'a> {
+    row: &'a PortRow,
+    moved_to: Vec<u16>,
+}
+
+/// Joins the rows with `moves`. Only the first row of a service and protocol takes a moved port. Why: the second one of
+/// SNMP (Simple Network Management Protocol) is the port that the Tap takes when it may not have the first.
+fn placed<'a>(rows: &'a [PortRow], moves: &[(&str, u16)]) -> Vec<Placed<'a>> {
+    let rows: Vec<&PortRow> = rows.iter().filter(|row| row.tier != profile::Tier::Retired).collect();
+    rows.iter()
+        .enumerate()
+        .map(|(position, row)| {
+            let first = !rows[..position].iter().any(|earlier| earlier.service == row.service && earlier.protocol == row.protocol);
+            let outside = |port: &u16| range(row).is_some_and(|(low, high)| !(low..=high).contains(port));
+            Placed { row, moved_to: moves.iter().filter(|(service, _)| first && *service == row.service).map(|(_, port)| *port).filter(outside).collect() }
+        })
+        .collect()
+}
+
+/// Gives how many ports the row covers when the socket belongs to it (0: it is a port that a variable moved there). An `rtp` row takes only a UDP socket that is
 /// bound to a multicast group. Why: a socket goes to its narrowest row, so mDNS, the multicast form of DNS (Domain Name System),
 /// on 5353 is not also counted as RTP (Real-time Transport Protocol) 5004-65535.
-fn width(row: &PortRow, socket: &Socket) -> Option<u16> {
+fn width(Placed { row, moved_to }: &Placed, socket: &Socket) -> Option<u16> {
     let (first, last) = range(row)?;
     let protocol = match row.protocol {
         "rtp" => socket.address.is_multicast() && socket.protocol == "udp",
         protocol => socket.protocol == protocol,
     };
+    if protocol && moved_to.contains(&socket.port) {
+        return Some(0);
+    }
     (protocol && (first..=last).contains(&socket.port)).then(|| last - first)
 }
 
 /// Makes the answer from the rows, the Tap's sockets and, for the rows of containers, the sockets of the computer.
 /// `containers`: none when the profile runs no container. Why apart from `get`: the tests give their own sockets.
-fn answer(rows: &[PortRow], sockets: &[Socket], containers: Option<&[Socket]>, supported: bool) -> Value {
-    let rows: Vec<&PortRow> = rows.iter().filter(|row| row.tier != profile::Tier::Retired).collect();
+fn answer(rows: &[Placed], sockets: &[Socket], containers: Option<&[Socket]>, supported: bool) -> Value {
     // The narrowest width of the Tap's rows for each socket (None: no row names its number).
-    let narrowest: Vec<Option<u16>> = sockets.iter().map(|socket| rows.iter().filter(|row| row.tap).filter_map(|row| width(row, socket)).min()).collect();
+    let narrowest: Vec<Option<u16>> = sockets.iter().map(|socket| rows.iter().filter(|placed| placed.row.tap).filter_map(|row| width(row, socket)).min()).collect();
     let listed: Vec<Value> = rows
         .iter()
-        .map(|row| {
+        .map(|placed| {
+            let row = placed.row;
             let found: Vec<Value> = if row.tap {
-                sockets.iter().zip(&narrowest).filter(|(socket, narrowest)| width(row, socket).is_some_and(|width| Some(width) == **narrowest)).map(|(socket, _)| socket.json()).collect()
+                sockets.iter().zip(&narrowest).filter(|(socket, narrowest)| width(placed, socket).is_some_and(|width| Some(width) == **narrowest)).map(|(socket, _)| socket.json()).collect()
             } else {
-                containers.unwrap_or_default().iter().filter(|socket| width(row, socket).is_some()).map(Socket::json).collect()
+                containers.unwrap_or_default().iter().filter(|socket| width(placed, socket).is_some()).map(Socket::json).collect()
             };
             // null: the table gives no number to look for, or this system cannot be asked
             let active = (supported && range(row).is_some()).then_some(!found.is_empty());
             json!({
                 "service": row.service, "protocol": row.protocol, "port": row.port, "tier": format!("{:?}", row.tier).to_lowercase(),
                 "owner": if row.tap { "tap" } else { "docker" }, "bind": row.bind, "callers": row.callers, "what": row.what,
-                "active": active, "sockets": found,
+                "moved_to": placed.moved_to, "active": active, "sockets": found,
             })
         })
         .collect();
@@ -210,23 +260,30 @@ fn ask_each<Reply: Send>(names: &[&'static str], ask: impl Fn(&'static str) -> O
     })
 }
 
-/// Answers GET /api/ports. Why: see the file comment.
-pub fn get() -> Value {
-    let supervisor = crate::racks::is_supervisor();
-    let mut sockets = own(if supervisor { "supervisor" } else { crate::racks::rack().unwrap_or("one") });
+/// Joins the lists of the other processes to `sockets`, in the order of their ports. Gives them with the names of the
+/// processes that did not answer.
+fn join(mut sockets: Vec<Socket>, lists: Vec<(&'static str, Option<Vec<Value>>)>) -> (Vec<Socket>, Vec<&'static str>) {
     let mut unanswered = Vec::new();
-    if supervisor {
-        for (name, list) in ask_each(&running(&crate::racks::table::all()), list_of) {
-            match list {
-                Some(list) => sockets.extend(list.iter().filter_map(Socket::from_json)),
-                None => unanswered.push(name),
-            }
+    for (name, list) in lists {
+        match list {
+            Some(list) => sockets.extend(list.iter().filter_map(Socket::from_json)),
+            None => unanswered.push(name),
         }
     }
     sockets.sort_by(|first, second| (first.port, &first.protocol, first.address, &first.process).cmp(&(second.port, &second.protocol, second.address, &second.process)));
     // One socket for each thread of a shared port is one line.
     sockets.dedup();
-    let mut reply = answer(profile::port_rows(), &sockets, container_sockets().as_deref(), cfg!(target_os = "linux"));
+    (sockets, unanswered)
+}
+
+/// Answers GET /api/ports. Why: see the file comment.
+pub fn get() -> Value {
+    let supervisor = crate::racks::is_supervisor();
+    let lists = if supervisor { ask_each(&running(&crate::racks::table::all()), list_of) } else { Vec::new() };
+    let (sockets, unanswered) = join(own(if supervisor { "supervisor" } else { crate::racks::rack().unwrap_or("one") }), lists);
+    // Each process of the Tap has the environment of this one.
+    let rows = placed(profile::port_rows(), &moves(|variable| std::env::var(variable).ok()));
+    let mut reply = answer(&rows, &sockets, container_sockets().as_deref(), cfg!(target_os = "linux"));
     reply["unanswered"] = json!(unanswered);
     reply
 }
@@ -273,7 +330,7 @@ mod tests {
             socket("udp", "0.0.0.0", 40000),
             socket("tcp", "127.0.0.1", 40001),
         ];
-        let reply = answer(profile::port_rows(), &sockets, None, true);
+        let reply = answer(&placed(profile::port_rows(), &[]), &sockets, None, true);
         assert_eq!(active(&reply), ["tap-http tcp 8467", "mdns udp 5353", "rtp rtp 5004-65535"]);
         let other: Vec<u64> = reply["other"].as_array().unwrap().iter().map(|socket| socket["port"].as_u64().unwrap()).collect();
         assert_eq!(other, [40000, 40001], "a socket with no numbered row is listed, not lost");
@@ -281,20 +338,73 @@ mod tests {
 
     #[test]
     fn a_row_without_a_number_and_a_system_that_cannot_be_asked_say_null() {
-        let reply = answer(profile::port_rows(), &[], None, true);
+        let reply = answer(&placed(profile::port_rows(), &[]), &[], None, true);
         let rows = reply["rows"].as_array().unwrap();
         assert!(rows.iter().filter(|row| row["port"] == "any" || row["port"] == "ephemeral").all(|row| row["active"].is_null()));
         assert!(rows.iter().filter(|row| row["port"] == "8467").all(|row| row["active"] == false));
         assert!(rows.iter().all(|row| row["tier"] != "retired"));
-        let unsupported = answer(profile::port_rows(), &[], None, false);
+        let unsupported = answer(&placed(profile::port_rows(), &[]), &[], None, false);
         assert!(unsupported["rows"].as_array().unwrap().iter().all(|row| row["active"].is_null()));
+    }
+
+    /// A port that a variable moved is the port of its row, and the default number is not lost. SNMP has two rows: the
+    /// first takes the move.
+    #[test]
+    fn a_moved_port_is_named_by_its_row() {
+        let settings = [("WBS_OSC_PORT", "39017"), ("WBS_SNMP_PORT", " 31161 "), ("WBS_MOS_UPPER", "10541"), ("WBS_RPC_PORT", "none"), ("WBS_EMBER_PORT", "0")];
+        let moves = moves(|variable| settings.iter().find(|(name, _)| *name == variable).map(|(_, value)| value.to_string()));
+        assert_eq!(moves, [("osc", 39017), ("snmp", 31161), ("mos", 10541)]);
+        let sockets = [socket("udp", "127.0.0.1", 39017), socket("tcp", "127.0.0.1", 39017), socket("udp", "127.0.0.1", 31161), socket("tcp", "127.0.0.1", 31161)];
+        let reply = answer(&placed(profile::port_rows(), &moves), &sockets, None, true);
+        assert_eq!(active(&reply), ["osc udp 9017", "osc tcp 9017", "snmp udp 161"]);
+        assert_eq!(reply["other"].as_array().unwrap().len(), 1, "SNMP has no TCP row: {}", reply["other"]);
+        let row = |service: &str| reply["rows"].as_array().unwrap().iter().find(|row| row["service"] == service).unwrap().clone();
+        assert_eq!((row("osc")["moved_to"].clone(), row("mos")["moved_to"].clone()), (json!([39017]), json!([])), "10541 is inside the row");
+    }
+
+    /// Each variable that a test Tap sets for a free port has its service, and each service has its row.
+    #[test]
+    fn every_port_variable_has_its_row() {
+        for variable in include_str!("../tests/test-tap-ports.txt").lines().map(str::trim).filter(|line| line.starts_with("WBS_")) {
+            assert!(MOVES.iter().any(|(known, _)| *known == variable), "{variable}");
+        }
+        for (variable, service) in MOVES {
+            assert!(profile::port_rows().iter().any(|row| row.service == service), "{variable}: no row {service}");
+        }
+    }
+
+    #[test]
+    fn a_process_that_gives_no_list_is_unanswered() {
+        let theirs = json!([{"protocol": "udp", "address": "239.69.1.2", "port": 5004, "process": "engine"}, {"protocol": "udp"}]);
+        let own_socket = socket("tcp", "127.0.0.1", 8467);
+        let (sockets, unanswered) = join(vec![own_socket.clone(), own_socket.clone()], vec![("engine", theirs.as_array().cloned()), ("router", None), ("coms", Some(Vec::new()))]);
+        assert_eq!(unanswered, ["router"]);
+        assert_eq!(sockets, [Socket { process: "engine".into(), ..socket("udp", "239.69.1.2", 5004) }, own_socket]);
+    }
+
+    /// The whole question in a Tap of one process: a UDP socket that waits is in it. One with a peer is not: it hears that
+    /// peer only.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_tap_of_one_process_lists_its_waiting_sockets() {
+        let bound = || std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let (waiting, connected) = (bound(), bound());
+        connected.connect(waiting.local_addr().unwrap()).unwrap();
+        let reply = get();
+        assert_eq!((&reply["supported"], &reply["unanswered"]), (&json!(true), &json!([])));
+        let listed = |socket: &std::net::UdpSocket| {
+            let port = socket.local_addr().unwrap().port();
+            reply["other"].as_array().unwrap().iter().any(|other| other["port"] == port && other["protocol"] == "udp" && other["process"] == "one")
+        };
+        assert!(listed(&waiting), "{}", reply["other"]);
+        assert!(!listed(&connected));
     }
 
     #[test]
     fn a_container_row_looks_at_the_computer_and_takes_no_socket_of_the_tap() {
         let containers = [socket("tcp", "0.0.0.0", 3000)];
-        assert_eq!(active(&answer(profile::port_rows(), &[], Some(&containers), true)), ["nmos-controller tcp 3000"]);
-        assert!(active(&answer(profile::port_rows(), &containers, None, true)).is_empty());
+        assert_eq!(active(&answer(&placed(profile::port_rows(), &[]), &[], Some(&containers), true)), ["nmos-controller tcp 3000"]);
+        assert!(active(&answer(&placed(profile::port_rows(), &[]), &containers, None, true)).is_empty());
     }
 
     #[cfg(target_os = "linux")]
