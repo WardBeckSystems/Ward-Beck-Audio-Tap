@@ -17,5 +17,8 @@ wbs-plugin.workspace = true
 wbs-rackio.workspace = true
 wbs-tally.workspace = true
 
+[dev-dependencies]
+wbs-pass-proof.workspace = true
+
 [build-dependencies]
 wbs-plugin-build.workspace = true

@@ -1,293 +1,372 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The thread of the changeover: it probes both sources, decides, mixes and writes the output flow, and sets the
-//! tallies.
+//! The audio thread of the changeover: it probes both sources, decides, mixes and writes the output flow.
 //!
 //! Why a separate file: engine.rs decides with no flow; this file gives it the flows. It runs whether or not a page
 //! looks.
+//!
+//! The opener thread (wbs_rackio opener.rs) opens the sources, and does all that needs a file or a list (clerk.rs), so that
+//! a pass opens no file and allocates nothing (WardBeckSystems/WBSps.ca-Site-building-tools#64; allocation_tests.rs is the
+//! proof).
 
-use crate::engine::{Condition, Gains, Monitor, Side, CUT_SECONDS, NO_SOURCE};
-use crate::{lock, State, OUTPUT_FLOW};
-use serde_json::json;
-use std::sync::Arc;
+use crate::clerk::{output, ChangeoverClerk};
+use crate::engine::{Gains, Monitor, ReturnMode, Rules, Side, Transition, CONDITIONS, CUT_SECONDS, NO_SOURCE};
+use crate::{lock, AutomaticTake, Configuration, State};
 use std::time::{Duration, Instant};
-use wbs_mxl::{engine, MxlFlow};
 use wbs_rackio::lead::Lead;
-use wbs_rackio::{peaks, Reader, MAXIMUM_BLOCK, MAXIMUM_CHANNELS, RING_SECONDS};
+use wbs_rackio::opener::Opener;
+use wbs_rackio::{peaks, real_time, Buffers, HeldReader, MAXIMUM_BLOCK, MAXIMUM_CHANNELS};
 
 /// The sample rate of the changeover.
-const RATE: u32 = 48_000;
+pub(crate) const RATE: u32 = 48_000;
 /// The pass of the loop while there is a source.
 const TICK: Duration = Duration::from_millis(5);
 /// A writer whose head stands still this long is lost (longer than the 40 millisecond chunks of a browser).
 const STALL: Duration = Duration::from_millis(250);
-/// The time between two tries to open a flow.
-const TRY_AGAIN: Duration = Duration::from_secs(1);
 /// The audio a source is read behind its head when it opens: the cushion of the source that is not the clock.
 const CUSHION: usize = RATE as usize / 50;
 
+/// What a pass takes of the settings: no text, so the copy allocates nothing.
+struct Settings {
+    rules: Rules,
+    return_mode: ReturnMode,
+    return_hold_seconds: f64,
+    transition: Transition,
+    transition_seconds: f64,
+}
+
+impl Settings {
+    fn of(configuration: &Configuration) -> Settings {
+        let Configuration { return_mode, return_hold_seconds, transition, transition_seconds, .. } = *configuration;
+        Settings { rules: configuration.rules.clone(), return_mode, return_hold_seconds, transition, transition_seconds }
+    }
+}
+
 /// One source in the worker.
 struct Input {
-    flow: String,
-    reader: Option<Reader>,
-    /// where the mix reads
-    cursor: usize,
+    /// a flow is picked
+    is_picked: bool,
+    reader: Option<HeldReader>,
     /// where the detectors read: every sample, apart from the mix
     probe_cursor: usize,
     head: usize,
     moved: Instant,
-    tried: Option<Instant>,
     monitor: Monitor,
+    /// what the detectors read
+    probed: Vec<Vec<f32>>,
+    /// the peak of each channel in this pass
+    peak: Vec<f32>,
+    /// the frames for the mix
+    block: Buffers<f64>,
     /// the last sample given of each channel, to ramp down when the source runs out
     tail: Vec<f64>,
 }
 
 impl Input {
-    fn new(flow: &str, now: Instant) -> Input {
-        Input { flow: flow.to_string(), reader: None, cursor: 0, probe_cursor: 0, head: 0, moved: now, tried: None, monitor: Monitor::default(), tail: Vec::new() }
+    fn new(now: Instant) -> Input {
+        Input {
+            is_picked: false,
+            reader: None,
+            probe_cursor: 0,
+            head: 0,
+            moved: now,
+            monitor: Monitor::default(),
+            probed: (0..MAXIMUM_CHANNELS).map(|_| Vec::with_capacity(MAXIMUM_BLOCK)).collect(),
+            peak: Vec::with_capacity(MAXIMUM_CHANNELS),
+            block: Buffers::new(MAXIMUM_CHANNELS),
+            tail: Vec::with_capacity(MAXIMUM_CHANNELS),
+        }
     }
 
-    /// Opens the flow, or opens it again when its writer made it anew.
-    fn open(&mut self, now: Instant) {
-        if let Some(Reader::Own(flow)) = &self.reader {
-            if engine().flow(&self.flow).is_none_or(|current| !Arc::ptr_eq(&current, flow)) {
-                self.reader = None;
-            }
-        }
-        if self.reader.is_some() || self.flow.is_empty() || self.tried.is_some_and(|tried| now.duration_since(tried) < TRY_AGAIN) {
-            return;
-        }
-        self.tried = Some(now);
-        let Some(reader) = Reader::open(&self.flow).filter(|reader| reader.rate() == RATE && (1..=MAXIMUM_CHANNELS).contains(&reader.channels())) else { return };
-        let (head, length) = (reader.head().unwrap_or(0), reader.ring_length().max(1));
-        self.head = head;
-        self.probe_cursor = head;
-        self.cursor = (head + length - CUSHION.min(length)) % length;
-        self.moved = now;
-        self.reader = Some(reader);
+    /// Starts again for another flow. The detectors start as new.
+    fn pick(&mut self, is_picked: bool, now: Instant) {
+        (self.is_picked, self.moved, self.monitor) = (is_picked, now, Monitor::default());
+        self.tail.clear();
+    }
+
+    /// Takes the reader that was opened: the mix reads a cushion behind its head, the detectors from it.
+    fn take_reader(&mut self, mut reader: HeldReader, now: Instant) -> Option<HeldReader> {
+        reader.keep(CUSHION);
+        self.head = reader.head().unwrap_or(0);
+        (self.probe_cursor, self.moved) = (self.head, now);
+        self.reader.replace(reader)
     }
 
     /// Feeds the detectors with every sample since the last pass, or with the time passed when there is none.
-    fn probe(&mut self, state_rules: &crate::engine::Rules, now: Instant, seconds: f64, peak: &mut Vec<f32>) {
-        let mut fed = false;
-        if let Some(reader) = &self.reader {
-            if let Some(head) = reader.head() {
-                let length = reader.ring_length().max(1);
-                let new_frames = (head + length - self.probe_cursor) % length;
-                if head != self.head {
-                    self.head = head;
-                    self.moved = now;
-                }
-                // More than half a ring behind: skip to the live edge.
-                if new_frames > 0 && new_frames <= length / 2 {
-                    let planar = reader.read(self.probe_cursor, new_frames);
-                    self.monitor.feed(state_rules, &planar, f64::from(RATE));
-                    peaks(&planar, peak);
-                    fed = true;
-                }
-                self.probe_cursor = head;
-            } else {
-                self.reader = None;
-            }
+    /// A source that `is_waiting` is about to come: that is no lost stream.
+    fn probe(&mut self, rules: &Rules, now: Instant, seconds: f64, is_waiting: bool) {
+        self.peak.clear();
+        let was_fed = self.probe_new_frames(rules, now);
+        if !was_fed && !is_waiting && (self.reader.is_none() || now.duration_since(self.moved) >= STALL) {
+            self.monitor.idle(rules, seconds);
         }
-        if !fed && (self.reader.is_none() || now.duration_since(self.moved) >= STALL) {
-            peak.clear();
-            self.monitor.idle(state_rules, seconds);
+    }
+
+    /// Feeds the detectors with the new frames. Gives false when there are none.
+    fn probe_new_frames(&mut self, rules: &Rules, now: Instant) -> bool {
+        let Some(open) = &self.reader else { return false };
+        let Some(head) = open.head() else { return false };
+        let (reader, length) = (open.reader(), open.reader().ring_length().max(1));
+        let new_frames = (head + length - self.probe_cursor) % length;
+        if head != self.head {
+            (self.head, self.moved) = (head, now);
         }
+        // More than half a ring behind: skip to the live edge.
+        let mut left = if new_frames <= length / 2 { new_frames } else { 0 };
+        self.probe_cursor = (head + length - left) % length;
+        let was_fed = left > 0;
+        while left > 0 {
+            let frame_count = left.min(MAXIMUM_BLOCK);
+            // `facts_only`: the opener thread sets the reader mark, which opens a file.
+            wbs_mxl::facts_only(|| reader.read_into(self.probe_cursor, frame_count, &mut self.probed));
+            let planar = &self.probed[..reader.channels()];
+            self.monitor.feed(rules, planar, f64::from(RATE));
+            peaks(planar, &mut self.peak);
+            self.probe_cursor = (self.probe_cursor + frame_count) % length;
+            left -= frame_count;
+        }
+        was_fed
+    }
+
+    /// The channels of the open flow (None: not open).
+    fn channels(&self) -> Option<usize> {
+        self.reader.as_ref().map(|open| open.reader().channels())
     }
 
     /// The new frames that the mix can take (None: not open). A late reader skips ahead.
     fn available(&mut self) -> Option<usize> {
-        let reader = self.reader.as_ref()?;
-        let (head, length) = (reader.head()?, reader.ring_length().max(1));
-        let mut available = (head + length - self.cursor) % length;
-        if available > MAXIMUM_BLOCK {
-            self.cursor = (head + length - MAXIMUM_BLOCK) % length;
-            available = MAXIMUM_BLOCK;
-        }
-        Some(available)
+        self.reader.as_mut().and_then(HeldReader::available)
     }
 
-    /// Takes `frame_count` frames of every channel. A source that runs out goes down from its last sample in 5
-    /// milliseconds, so a lost stream does not click.
-    fn take(&mut self, frame_count: usize) -> Vec<Vec<f64>> {
+    /// Takes `frame_count` frames of every channel into the block. A source that runs out goes down from its last sample
+    /// in 5 milliseconds, so a lost stream does not click.
+    fn take(&mut self, frame_count: usize) {
         let count = self.available().unwrap_or(0).min(frame_count);
-        let mut block: Vec<Vec<f64>> = match &self.reader {
-            Some(reader) if count > 0 => {
-                let planar = reader.read(self.cursor, count);
-                self.cursor = (self.cursor + count) % reader.ring_length().max(1);
-                planar.into_iter().map(|channel| channel.into_iter().map(f64::from).collect()).collect()
+        match &mut self.reader {
+            Some(open) if count > 0 => {
+                let planar = open.read(count, count);
+                self.tail.resize(planar.len(), 0.0);
+                for (channel, samples) in self.block.silent(planar.len(), frame_count).iter_mut().zip(planar) {
+                    channel.iter_mut().zip(samples).for_each(|(sample, read)| *sample = f64::from(*read));
+                }
             }
-            _ => vec![Vec::new(); self.tail.len()],
-        };
-        self.tail.resize(block.len(), 0.0);
+            _ => _ = self.block.silent(self.tail.len(), frame_count),
+        }
         let ramp = (CUT_SECONDS * f64::from(RATE)) as usize;
-        for (channel, tail) in block.iter_mut().zip(&mut self.tail) {
-            if let Some(&last) = channel.last() {
-                *tail = last;
+        for (channel, tail) in self.block.first_mutable(self.tail.len()).iter_mut().zip(&mut self.tail) {
+            if count > 0 {
+                *tail = channel[count - 1];
             }
-            let short = frame_count - channel.len();
-            channel.extend((0..short).map(|frame| *tail * (1.0 - (frame + 1) as f64 / ramp as f64).max(0.0)));
-            if short > 0 {
-                *tail *= (1.0 - short as f64 / ramp as f64).max(0.0);
+            for (frame, sample) in channel[count..].iter_mut().enumerate() {
+                *sample = *tail * (1.0 - (frame + 1) as f64 / ramp as f64).max(0.0);
+            }
+            if frame_count > count {
+                *tail *= (1.0 - (frame_count - count) as f64 / ramp as f64).max(0.0);
             }
         }
-        block
     }
+
+    /// The block of the last `take`.
+    fn block(&self) -> &[Vec<f64>] {
+        self.block.first(self.tail.len())
+    }
+}
+
+/// What the tallies show that this thread changes. Why: the clerk sets the tallies only when it is another one.
+#[derive(Clone, Copy, PartialEq)]
+struct Shown {
+    faults: [[bool; CONDITIONS]; 2],
+    severity: [u8; 2],
+    active: Side,
+    return_ready: bool,
 }
 
 /// The worker between two passes.
 pub struct Worker {
     inputs: [Input; 2],
+    /// The thread that opens and closes the sources, and does the work of the clerk.
+    opener: Opener,
     revision: u64,
     lead: Lead,
     gains: Gains,
-    output: Option<Arc<MxlFlow>>,
+    mixed: Buffers<f64>,
+    shown: Option<Shown>,
+    /// the width that the clerk was asked for
+    wanted_width: usize,
     last: Instant,
 }
 
 impl Worker {
+    /// Makes a worker with no opener thread. Why: a test does its looks itself ([`Worker::look`]).
     pub fn new(now: Instant) -> Worker {
-        Worker { inputs: [Input::new("", now), Input::new("", now)], revision: u64::MAX, lead: Lead::new(RATE, now), gains: Gains::new(lock().selector.active), output: None, last: now }
+        Worker::with(Opener::new(2), now)
     }
 
-    /// Makes (again) the output flow when the width of the sources changed.
-    fn ensure_output(&mut self, width: usize) {
-        if self.output.as_ref().is_some_and(|flow| flow.channel_count == width) {
-            return;
+    fn with(opener: Opener, now: Instant) -> Worker {
+        let mut state = lock();
+        for seen in &mut state.seen {
+            // Room for the widest flow, so that the audio thread never makes the list longer.
+            seen.peak.reserve(MAXIMUM_CHANNELS.saturating_sub(seen.peak.len()));
         }
-        if let Some(flow) = self.output.take() {
-            wbs_mxl::unregister_flow(&flow.flow_id);
-            flow.close();
+        state.wanted_width = 0;
+        Worker {
+            inputs: [Input::new(now), Input::new(now)],
+            opener,
+            revision: u64::MAX,
+            lead: Lead::new(RATE, now),
+            gains: Gains::new(state.selector.active),
+            mixed: Buffers::new(MAXIMUM_CHANNELS),
+            shown: None,
+            wanted_width: 0,
+            last: now,
         }
-        let mxl_engine = engine();
-        let flow = Arc::new(MxlFlow::new(&mxl_engine.shared_memory_base_folder(), &mxl_engine.domain_id(), OUTPUT_FLOW, "CHANGEOVER", RATE, width, RATE as usize * RING_SECONDS, 256, "rack"));
-        wbs_mxl::register_flow(flow.clone());
-        wbs_log::information("changeover", &format!("writing {OUTPUT_FLOW} ({width} channels)"));
-        self.output = Some(flow);
+    }
+
+    /// Does one look of the opener thread. Why: the tests have no such thread, so that each run is the same.
+    pub fn look(&self, now: Instant) {
+        self.opener.desk().look(now, &mut ChangeoverClerk);
     }
 
     /// One pass at `now`: probe, decide, mix, write. Gives false when no source is picked (nothing to do).
     pub fn pass(&mut self, now: Instant) -> bool {
         let seconds = now.duration_since(self.last).as_secs_f64();
         self.last = now;
-        let (configuration, revision) = {
-            let state = lock();
-            (state.configuration.clone(), state.revision)
-        };
-        if revision != self.revision {
-            self.revision = revision;
-            for (input, flows) in self.inputs.iter_mut().zip(&configuration.sources) {
-                if input.flow != flows.audio {
-                    *input = Input::new(&flows.audio, now);
+        let settings = self.take_settings(now);
+        self.take_readers(now);
+        if self.inputs.iter().all(|input| !input.is_picked) && output().is_none() {
+            return false;
+        }
+        for (place, input) in self.inputs.iter_mut().enumerate() {
+            input.probe(&settings.rules, now, seconds, self.opener.is_waiting(place, now));
+        }
+        let side = self.decide(&settings, seconds, now);
+        self.write(side, &settings, now);
+        true
+    }
+
+    /// Copies the settings, and wants the flows that the operator picked since the last pass.
+    fn take_settings(&mut self, now: Instant) -> Settings {
+        let mut guard = lock();
+        let state = &mut *guard;
+        if state.revision != self.revision {
+            self.revision = state.revision;
+            for (place, input) in self.inputs.iter_mut().enumerate() {
+                let flow = &state.configuration.sources[place].audio;
+                if self.opener.source(place) != flow {
+                    if let Some(reader) = input.reader.take() {
+                        self.opener.give_back(reader);
+                    }
+                    self.opener.want(place, flow, now);
+                    input.pick(!flow.is_empty(), now);
+                    (state.seen[place].is_open, state.seen[place].is_missing) = (false, false);
                     self.lead.reset(now);
                 }
             }
         }
-        if self.inputs.iter().all(|input| input.flow.is_empty()) && self.output.is_none() {
-            return false;
-        }
-        let mut peak: [Vec<f32>; 2] = Default::default();
-        for (input, peak) in self.inputs.iter_mut().zip(&mut peak) {
-            input.open(now);
-            input.probe(&configuration.rules, now, seconds, peak);
-        }
-        let side = {
-            let mut guard = lock();
-            let state = &mut *guard;
-            let mut severity = [0; 2];
-            for (index, (input, seen)) in self.inputs.iter().zip(&mut state.seen).enumerate() {
-                seen.faults = input.monitor.faults(&configuration.rules);
-                for (fault, picture) in seen.faults.iter_mut().zip(state.pictures[index].faults) {
-                    *fault |= picture;
-                }
-                seen.severity = if input.flow.is_empty() { NO_SOURCE } else { configuration.rules.severity(&seen.faults) };
-                if input.flow.is_empty() {
-                    seen.faults = Default::default();
-                }
-                seen.label = input.reader.as_ref().map(Reader::label).unwrap_or_default();
-                seen.channels = input.reader.as_ref().map_or(0, Reader::channels);
-                seen.peak = std::mem::take(&mut peak[index]);
-                severity[index] = seen.severity;
-            }
-            // PRIMARY with no flow: there is nothing to protect yet.
-            let taken = if self.inputs[0].flow.is_empty() { None } else { state.selector.step(severity, seconds, configuration.return_mode, configuration.return_hold_seconds) };
-            if let Some(side) = taken {
-                state.take_serial += 1;
-                wbs_log::log(wbs_log::Level::Warn, "changeover", &format!("automatic take of {} (severity PRIMARY {}, SECONDARY {})", side.word(), severity[0], severity[1]));
-                crate::save(state);
-            }
-            state.error = Side::BOTH
-                .into_iter()
-                .zip(&self.inputs)
-                .filter(|(_, input)| !input.flow.is_empty() && input.reader.is_none())
-                .map(|(side, input)| format!("{}: {} not open (48 kHz audio only)", side.word().to_uppercase(), input.flow))
-                .collect::<Vec<_>>()
-                .join("; ");
-            publish(state);
-            state.selector.active
-        };
-        self.write(side, &configuration, now);
-        true
+        Settings::of(&state.configuration)
     }
 
-    fn write(&mut self, side: Side, configuration: &crate::Configuration, now: Instant) {
-        // The width is PRIMARY's, else SECONDARY's; a lost source keeps the width the output has.
-        let width = self.inputs.iter().find_map(|input| input.reader.as_ref().map(Reader::channels)).or_else(|| self.output.as_ref().map(|flow| flow.channel_count)).unwrap_or(2);
-        self.ensure_output(width);
-        let available: Vec<Option<usize>> = self.inputs.iter_mut().map(Input::available).collect();
+    /// Gives a reader back whose writer made its flow anew, and takes those that were opened.
+    fn take_readers(&mut self, now: Instant) {
+        let Worker { inputs, opener, .. } = self;
+        for (place, input) in inputs.iter_mut().enumerate() {
+            if let Some(gone) = input.reader.take_if(|open| open.is_let_go()) {
+                opener.again(place, gone, now);
+            }
+        }
+        opener.meet(|place, reader| inputs[place].take_reader(reader, now));
+    }
+
+    /// Judges both sources and takes the better one when the rules say so. Gives the source on air.
+    fn decide(&mut self, settings: &Settings, seconds: f64, now: Instant) -> Side {
+        let mut guard = lock();
+        let state = &mut *guard;
+        let severity: [u8; 2] = std::array::from_fn(|place| judge(&self.inputs[place], place, state, &settings.rules));
+        // PRIMARY with no flow: there is nothing to protect yet.
+        let taken = if self.inputs[0].is_picked { state.selector.step(severity, seconds, settings.return_mode, settings.return_hold_seconds) } else { None };
+        if let Some(side) = taken {
+            state.take_serial += 1;
+            state.automatic_take = Some(AutomaticTake { side, severity });
+        }
+        let shown = Shown { faults: std::array::from_fn(|place| state.seen[place].faults), severity, active: state.selector.active, return_ready: state.selector.return_ready };
+        if taken.is_some() || self.shown != Some(shown) {
+            self.shown = Some(shown);
+            self.opener.ask();
+        }
+        if let Some(width) = self.width(now).filter(|width| *width != self.wanted_width) {
+            (self.wanted_width, state.wanted_width) = (width, width);
+            self.opener.ask();
+        }
+        state.selector.active
+    }
+
+    /// The width that the output needs: PRIMARY's, else SECONDARY's. None: keep the width that the output has, because no
+    /// source is open, or because the first one is about to come.
+    fn width(&self, now: Instant) -> Option<usize> {
+        for (place, input) in self.inputs.iter().enumerate() {
+            if input.reader.is_some() || self.opener.is_waiting(place, now) {
+                return input.channels();
+            }
+        }
+        None
+    }
+
+    /// Mixes the frames that are due and writes them, in the width that the output has now.
+    fn write(&mut self, side: Side, settings: &Settings, now: Instant) {
+        let Some(width) = output().as_ref().map(|flow| flow.channel_count) else {
+            self.lead.reset(now); // the time of the output starts with its flow
+            return;
+        };
+        let opener = &self.opener;
+        let mut places = self.inputs.iter_mut().enumerate();
+        let available: [Option<usize>; 2] = std::array::from_fn(|_| {
+            // A source that is about to come is one with no frames yet, so the clock stays the clock.
+            places.next().and_then(|(place, input)| input.available().or(opener.is_waiting(place, now).then_some(0)))
+        });
         let was = self.lead.at();
         let frame_count = self.lead.frames(&available, MAXIMUM_BLOCK, now);
         if let Some(clock) = self.lead.at().filter(|_| self.lead.at() != was) {
             // What waited in the new clock input is not time of the output.
-            let input = &mut self.inputs[clock];
-            if let (Some(available), Some(reader)) = (input.available(), &input.reader) {
-                input.cursor = (input.cursor + available.saturating_sub(frame_count)) % reader.ring_length().max(1);
+            if let Some(reader) = self.inputs[clock].reader.as_mut().filter(|_| available[clock] > Some(frame_count)) {
+                reader.keep(frame_count);
             }
         }
         if frame_count == 0 {
             return;
         }
-        let blocks = [self.inputs[0].take(frame_count), self.inputs[1].take(frame_count)];
-        let seconds = if configuration.transition == crate::engine::Transition::Cut { CUT_SECONDS } else { configuration.transition_seconds };
-        let mixed = self.gains.mix(&blocks, width, frame_count, side, configuration.transition, (seconds * f64::from(RATE)) as f32);
-        if let Some(flow) = &self.output {
-            wbs_mxl::write_planar(flow, &mixed);
+        self.inputs.iter_mut().for_each(|input| input.take(frame_count));
+        let seconds = if settings.transition == Transition::Cut { CUT_SECONDS } else { settings.transition_seconds };
+        let mixed = self.mixed.silent(width, frame_count);
+        self.gains.mix([self.inputs[0].block(), self.inputs[1].block()], mixed, side, settings.transition, (seconds * f64::from(RATE)) as f32);
+        if let Some(flow) = output().as_ref().filter(|flow| flow.channel_count == width) {
+            wbs_mxl::write_planar(flow, mixed);
         }
     }
 }
 
-/// The tallies of the state: (path under `changeover/`, what the label says, value).
-pub(crate) fn tally_values(state: &State) -> Vec<(String, String, bool)> {
-    let secondary = state.selector.active == Side::Secondary;
-    let in_use = !state.configuration.sources[0].audio.is_empty();
-    let faulty = state.seen.iter().zip(&state.configuration.sources).any(|(seen, flows)| !flows.audio.is_empty() && seen.severity > 0);
-    let mut values = vec![
-        ("primary".to_string(), "PRIMARY ON AIR".to_string(), in_use && !secondary),
-        ("secondary".to_string(), "SECONDARY ON AIR".to_string(), secondary),
-        ("automatic".to_string(), "AUTOMATIC".to_string(), state.selector.automatic),
-        ("return_ready".to_string(), "PRIMARY READY".to_string(), state.selector.return_ready),
-        ("alarm".to_string(), "ALARM".to_string(), in_use && (secondary || faulty || !state.follow_error.is_empty())),
-    ];
-    for side in Side::BOTH {
-        for condition in Condition::ALL {
-            let word = format!("{}/{}", side.word(), condition.word());
-            let label = format!("{} {}", side.word(), condition.word()).to_uppercase().replace('_', " ");
-            values.push((word, label, state.seen[side as usize].faults[condition as usize]));
+/// Puts what the probes say of one source into the state. Gives its severity.
+fn judge(input: &Input, place: usize, state: &mut State, rules: &Rules) -> u8 {
+    let seen = &mut state.seen[place];
+    seen.faults = Default::default();
+    seen.severity = NO_SOURCE;
+    if input.is_picked {
+        seen.faults = input.monitor.faults(rules);
+        for (fault, picture) in seen.faults.iter_mut().zip(state.pictures[place].faults) {
+            *fault |= picture;
         }
+        seen.severity = rules.severity(&seen.faults);
     }
-    values
+    seen.is_open = input.reader.is_some();
+    seen.channels = input.channels().unwrap_or(0);
+    seen.peak.clear();
+    seen.peak.extend_from_slice(&input.peak);
+    seen.severity
 }
 
-/// Sets the tallies (the store keeps a value that did not change). Why: every state is an IS-07 tally.
-pub(crate) fn publish(state: &State) {
-    for (path, what, on) in tally_values(state) {
-        wbs_tally::set(&format!("changeover/{path}"), &format!("M445 · {what}"), "CHANGEOVER", json!(on), "changeover");
-    }
-}
-
-/// Runs the changeover for ever. Why: an automatic changeover runs whether or not somebody looks.
+/// Runs the changeover for ever. Why: an automatic changeover runs whether or not somebody looks. It asks no real-time
+/// priority, but it is an audio thread: wbs_mxl leaves its file work to another thread.
 fn run() {
-    let mut worker = Worker::new(Instant::now());
+    let mut worker = Worker::with(Opener::start("changeover-open", 2, ChangeoverClerk), Instant::now());
+    real_time::declare_audio_thread();
     while !wbs_common::is_shutting_down() {
         let busy = worker.pass(Instant::now());
         std::thread::sleep(if busy { TICK } else { Duration::from_millis(100) });
@@ -298,3 +377,13 @@ fn run() {
 pub fn start() {
     wbs_plugin::spawn_named("changeover", run);
 }
+
+/// The recorded blocks of a run.
+#[cfg(test)]
+#[path = "recording_tests.rs"]
+mod recording_tests;
+
+/// The proof that a warm pass allocates nothing and opens no file, and what comes later.
+#[cfg(test)]
+#[path = "allocation_tests.rs"]
+mod allocation_tests;

@@ -52,10 +52,14 @@ impl Follower {
             self.done = serial;
             self.failed = None;
         } else {
-            wbs_log::log_limited(wbs_log::Level::Warn, "changeover", "follow", Duration::from_secs(10), &state.follow_error);
             self.failed = Some(now);
         }
-        crate::worker::publish(&state);
+        // The log is a file: the audio thread must not wait for it at the lock of the state.
+        drop(state);
+        if !failures.is_empty() {
+            wbs_log::log_limited(wbs_log::Level::Warn, "changeover", "follow", Duration::from_secs(10), &failures.join("; "));
+        }
+        crate::clerk::publish();
     }
 }
 

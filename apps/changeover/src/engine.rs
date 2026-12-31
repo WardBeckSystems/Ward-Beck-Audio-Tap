@@ -195,8 +195,7 @@ impl Monitor {
 
     /// The conditions that are true now (a condition switched off is never true).
     pub fn faults(&self, rules: &Rules) -> [bool; CONDITIONS] {
-        let alarms = self.probe.alarms();
-        let raw: [bool; AUDIO_CONDITIONS] = [self.lost.alarm, alarms.dead_air, self.frozen.alarm, self.low_level.alarm, !alarms.clipped_channels.is_empty(), !alarms.inverted_pairs.is_empty()];
+        let raw: [bool; AUDIO_CONDITIONS] = [self.lost.alarm, self.probe.silence.alarm, self.frozen.alarm, self.low_level.alarm, self.probe.is_clipped(), self.probe.is_inverted()];
         // the picture conditions are never true here: picture.rs judges them
         std::array::from_fn(|index| raw.get(index).copied().unwrap_or(false) && rules.each[index].on)
     }
@@ -329,22 +328,20 @@ impl Gains {
         self.level
     }
 
-    /// Mixes `frame_count` frames of the two sources into `width` channels. A mono source feeds every channel.
-    pub fn mix(&mut self, sources: &[Vec<Vec<f64>>; 2], width: usize, frame_count: usize, side: Side, transition: Transition, ramp_samples: f32) -> Vec<Vec<f64>> {
-        let mut out = vec![vec![0.0; frame_count]; width];
-        for frame in 0..frame_count {
+    /// Mixes the two sources into `output`, silent on entry. A mono source feeds every channel.
+    pub fn mix(&mut self, sources: [&[Vec<f64>]; 2], output: &mut [Vec<f64>], side: Side, transition: Transition, ramp_samples: f32) {
+        for frame in 0..output.first().map_or(0, Vec::len) {
             let gains = self.next(side, transition, ramp_samples);
             for (source, gain) in sources.iter().zip(gains) {
                 if gain == 0.0 || source.is_empty() {
                     continue;
                 }
-                for (channel, output) in out.iter_mut().enumerate() {
+                for (channel, samples) in output.iter_mut().enumerate() {
                     let from = if source.len() == 1 { Some(&source[0]) } else { source.get(channel) };
-                    output[frame] += f64::from(gain) * from.and_then(|samples| samples.get(frame)).copied().unwrap_or(0.0);
+                    samples[frame] += f64::from(gain) * from.and_then(|samples| samples.get(frame)).copied().unwrap_or(0.0);
                 }
             }
         }
-        out
     }
 }
 
