@@ -21,7 +21,7 @@ fn check(studio: &mut Studio, passes: usize, when: &str) {
     for pass in 0..passes {
         studio.feed();
         let found = watch(|| {
-            studio.worker.pass(TestClock::now());
+            studio.worker.pass_at(TestClock::now());
         });
         assert_eq!(found, Found::NOTHING, "{when}, pass {pass}");
         studio.look();
@@ -69,7 +69,7 @@ fn a_source_that_is_made_again_comes_back_with_no_take() {
     studio.make_again(0, 4);
     for _pass in 0..3 {
         studio.feed();
-        studio.worker.pass(TestClock::now());
+        studio.worker.pass_at(TestClock::now());
     }
     assert!(studio.worker.inputs[0].reader.is_none() && !lock().seen[0].is_open);
     assert_eq!(written().0, before + 3 * 240, "a block in each pass");
@@ -89,7 +89,7 @@ fn an_automatic_take_is_saved_and_shown_after_it() {
     studio.runs[0] = false;
     while lock().selector.active == Side::Primary {
         studio.feed();
-        studio.worker.pass(TestClock::now());
+        studio.worker.pass_at(TestClock::now());
     }
     let saved = || std::fs::read_to_string(crate::save_path()).unwrap();
     let tally = || wbs_tally::value("changeover/secondary");
@@ -104,7 +104,7 @@ fn a_missing_source_is_told_and_forgotten() {
     let _alone = alone();
     let mut studio = Studio::new();
     crate::post(json!({"source": "primary", "audio": "not-there"}).as_object().unwrap()).unwrap();
-    studio.worker.pass(TestClock::now());
+    studio.worker.pass_at(TestClock::now());
     assert_eq!(crate::status()["error"], "");
     studio.settle();
     assert_eq!(crate::status()["error"], "PRIMARY: not-there not open (48 kHz audio only)");

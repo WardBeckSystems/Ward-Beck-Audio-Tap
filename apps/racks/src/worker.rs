@@ -432,7 +432,7 @@ mod pass_tests;
 /// The recorded blocks of a run.
 #[cfg(test)]
 #[path = "recording_tests.rs"]
-mod recording_tests;
+pub(crate) mod recording_tests;
 
 /// The proof that a warm pass allocates nothing and opens no file, and what comes later.
 #[cfg(test)]

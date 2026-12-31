@@ -13,7 +13,7 @@
 //!
 //! Why a separate file: the picture is one job, apart from the audio thread (worker.rs).
 
-use crate::{lock, state, Shared};
+use crate::{all_modules, lock};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -369,7 +369,7 @@ fn follow() {
     let mut followers: BTreeMap<String, Follower> = BTreeMap::new();
     let mut watched = Instant::now() - Duration::from_secs(1);
     loop {
-        let modules: Vec<(String, Shared)> = lock(state()).iter().map(|(id, module)| (id.clone(), module.clone())).collect();
+        let modules = all_modules();
         let watch = watched.elapsed() >= Duration::from_millis(500);
         if watch {
             watched = Instant::now();

@@ -195,24 +195,85 @@ impl Module {
         })
     }
 
+    /// Copies what GET /api/racks tells of the module.
+    ///
+    /// Why: the audio thread waits for the module's lock, so a route holds it for this copy only and builds the answer
+    /// after that (WardBeckSystems/WBSps.ca-Site-building-tools#64).
+    fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            module: self.insert.module,
+            on: self.insert.on,
+            is_keyed: self.insert.dsp.keyed(),
+            settings: self.insert.dsp.settings(),
+            meters: self.insert.dsp.meters(),
+            source: self.source.clone(),
+            source_label: self.source_label.clone(),
+            key: self.key.clone(),
+            key_label: self.key_label.clone(),
+            key_peak: self.key_peak.clone(),
+            key_decibels: self.key_decibels,
+            channels: self.channels,
+            rate: self.rate,
+            out: self.out.as_ref().map(|flow| (flow.flow_id.clone(), flow.label.clone())),
+            in_peak: self.in_peak.clone(),
+            out_peak: self.out_peak.clone(),
+            error: self.error.clone(),
+            video: self.video.clone(),
+            video_status: self.video_status.clone(),
+        }
+    }
+}
+
+/// A copy of what GET /api/racks tells of a module, with no lock.
+struct Snapshot {
+    module: &'static str,
+    on: bool,
+    is_keyed: bool,
+    settings: Value,
+    meters: Value,
+    source: String,
+    source_label: String,
+    key: String,
+    key_label: String,
+    key_peak: Vec<f32>,
+    key_decibels: f32,
+    channels: usize,
+    rate: u32,
+    /// The id and the label of the output flow. Why not the flow: the last holder of a flow closes its files.
+    out: Option<(String, String)>,
+    in_peak: Vec<f32>,
+    out_peak: Vec<f32>,
+    error: String,
+    video: video::Setting,
+    video_status: Option<Value>,
+}
+
+impl Snapshot {
     /// Gives the module as GET /api/racks shows it (peaks in dBFS, -120 for silence).
     ///
     /// Why: the face of the module shows its state, settings and meters.
-    fn json(&self, id: &str) -> Value {
+    fn json(self, id: &str) -> Value {
         let decibels_of = |peaks: &[f32]| peaks.iter().map(|peak| if *peak > 1e-6 { (20.0 * peak.log10() * 10.0).round() / 10.0 } else { -120.0 }).collect::<Vec<_>>();
-        let mut meters = self.insert.dsp.meters();
-        if let Some(video) = &self.video_status {
+        let mut meters = self.meters;
+        if let Some(video) = self.video_status {
             meters["video_alarm"] = json!(video["alarm"].as_str().is_some_and(|alarm| !alarm.is_empty()));
-            meters["video"] = video.clone();
+            meters["video"] = video;
         }
+        let (out_flow, out_label) = self.out.unzip();
         json!({
-            "id": id, "module": self.insert.module, "video": self.video, "on": self.insert.on, "source": self.source, "source_label": self.source_label,
-            "keyed": self.insert.dsp.keyed(), "key": self.key, "key_label": self.key_label, "key_dbfs": decibels_of(&self.key_peak), "key_db": self.key_decibels,
-            "channels": self.channels, "rate": self.rate, "settings": self.insert.dsp.settings(), "meters": meters,
-            "out_flow": self.out.as_ref().map(|flow| flow.flow_id.clone()), "out_label": self.out.as_ref().map(|flow| flow.label.clone()),
+            "id": id, "module": self.module, "video": self.video, "on": self.on, "source": self.source, "source_label": self.source_label,
+            "keyed": self.is_keyed, "key": self.key, "key_label": self.key_label, "key_dbfs": decibels_of(&self.key_peak), "key_db": self.key_decibels,
+            "channels": self.channels, "rate": self.rate, "settings": self.settings, "meters": meters,
+            "out_flow": out_flow, "out_label": out_label,
             "in_dbfs": decibels_of(&self.in_peak), "out_dbfs": decibels_of(&self.out_peak), "error": self.error,
         })
     }
+}
+
+/// Gives module `id` as GET /api/racks shows it. The module's lock is held for the copy only.
+fn json_of(id: &str, module: &Shared) -> Value {
+    let snapshot = lock(module).snapshot();
+    snapshot.json(id)
 }
 
 /// A module under its own mutex. Why: the audio thread and the API share one module.
@@ -257,6 +318,13 @@ fn module(id: &str) -> Result<Shared, String> {
     Ok(shared)
 }
 
+/// Gives each rack module made so far with its id.
+///
+/// Why: whoever goes through the modules waits for the lock of each one, and must not hold the map's meanwhile.
+fn all_modules() -> Vec<(String, Shared)> {
+    lock(state()).iter().map(|(id, module)| (id.clone(), module.clone())).collect()
+}
+
 /// Gives the module `id` if it is made. Why: the GANGED DELAY sets the engines that are there and makes none.
 fn existing(id: &str) -> Option<Shared> {
     lock(state()).get(id).cloned()
@@ -264,10 +332,12 @@ fn existing(id: &str) -> Option<Shared> {
 
 /// Gives GET /api/racks: the models, each rack module and the channel limit.
 ///
-/// Why: the FILTERS and COMPRESSOR tabs poll it.
+/// Why: the FILTERS and COMPRESSOR tabs poll it. It holds one module's lock at a time, for a short copy.
 pub fn status() -> Value {
-    let locked = lock(state());
-    let racks: Map<String, Value> = locked.iter().map(|(id, module)| (id.clone(), lock(module).json(id))).collect();
+    let racks: Map<String, Value> = all_modules().into_iter().map(|(id, module)| {
+        let rack = json_of(&id, &module);
+        (id, rack)
+    }).collect();
     json!({"modules": modules_json(), "racks": racks, "max_channels": MAXIMUM_CHANNELS})
 }
 
@@ -277,8 +347,7 @@ pub fn status() -> Value {
 /// Why: the plugins list shows each instance of each plugin. The call is fast: it reads the modules under their
 /// locks, as `status` does.
 pub fn devices() -> Vec<wbs_plugin::Device> {
-    let locked = lock(state());
-    locked.iter().map(|(id, module)| device(id, &lock(module))).collect()
+    all_modules().iter().map(|(id, module)| device(id, &lock(module))).collect()
 }
 
 /// Makes the device of one module. Why: a test can check it with no MXL engine.
@@ -451,9 +520,12 @@ pub fn post(fields: &Map<String, Value>) -> Result<Value, String> {
         set_source(&id, &module, source);
     }
     save();
-    let answer = lock(&module).json(&id);
-    Ok(answer)
+    Ok(json_of(&id, &module))
 }
+
+/// The locks that a route holds while it answers.
+#[cfg(test)]
+mod lock_tests;
 
 #[cfg(test)]
 mod tests {
