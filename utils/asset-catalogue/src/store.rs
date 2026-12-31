@@ -87,6 +87,11 @@ pub struct Edit {
 }
 
 impl Edit {
+    /// Tells whether a person declares the value: at a page, or with a document that the person imports.
+    fn is_by_person(&self) -> bool {
+        self.authority == Authority::Operator && ["operator", "import"].contains(&self.source.kind.as_str())
+    }
+
     pub fn by_operator() -> Edit {
         Edit { source: Source::of("operator"), authority: Authority::Operator, revision: None }
     }
@@ -316,6 +321,9 @@ pub(crate) fn check_edit(transaction: &Transaction, uuid: &str, data_type: &Data
     role_of(transaction, uuid)?;
     if !edit.authority.may_edit(data_type.tier) {
         return refused(format!("{}: the {} tier cannot be edited here", data_type.name, data_type.tier.name()));
+    }
+    if data_type.by_person_only && !edit.is_by_person() {
+        return refused(format!("{}: only a person sets this value", data_type.name));
     }
     let newest: i64 = transaction.query_row("SELECT revision FROM asset WHERE uuid = ?1", [uuid], |row| row.get(0))?;
     match edit.revision {

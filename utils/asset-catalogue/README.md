@@ -77,6 +77,7 @@ Special cases:
 - **A person or an organisation inside a value** (who wrote a tag): use `Party` of `src/types/people.rs`, with `Party::save`,
   `load` and `add_attributor`. It leaves out a person who did not agree to be named, and the value itself still leaves.
 - **What an import cannot keep**: `xml::tell_others` tells the names of the lost parts, and never their values.
+- **Only a person may set it** (#182): `const BY_PERSON_ONLY: bool = true;`.
 - **A link to another value** (a publication and its rights): keep the identifier of EBUCore (`rightsID`) as text. A foreign
   key to the table of another type would make the order of the types matter.
 - **A change to a released type** is `migrations/<name>/2.sql`, added to `MIGRATIONS`. A file that has run is never

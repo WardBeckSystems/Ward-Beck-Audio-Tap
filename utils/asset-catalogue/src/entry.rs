@@ -52,6 +52,9 @@ pub trait Entry: Serialize + DeserializeOwned {
     const ELEMENTS: &'static [&'static str];
     /// Its migrations, in order: `&[include_str!("../../migrations/titles/1.sql")]`.
     const MIGRATIONS: &'static [&'static str];
+    /// True: only a person may set the value, at a page or by importing a document. No measurement and no other part of the
+    /// Tap may add, change or remove one.
+    const BY_PERSON_ONLY: bool = false;
 
     /// Checks the value before it is kept.
     fn check(&self) -> std::result::Result<(), String>;
@@ -94,6 +97,7 @@ pub struct DataType {
     pub tier: Tier,
     pub elements: &'static [&'static str],
     pub migrations: &'static [&'static str],
+    pub by_person_only: bool,
     /// Checks a value and gives it in its full form.
     pub(crate) check: fn(&Value) -> Result<Value>,
     pub(crate) save: fn(&EntryRow, &Value) -> Result<()>,
@@ -113,6 +117,7 @@ impl DataType {
             tier: Kind::TIER,
             elements: Kind::ELEMENTS,
             migrations: Kind::MIGRATIONS,
+            by_person_only: Kind::BY_PERSON_ONLY,
             check: |value| {
                 let entry = read::<Kind>(value)?;
                 entry.check().map_err(|reason| Error::Refused(format!("{}: {reason}", Kind::NAME)))?;
