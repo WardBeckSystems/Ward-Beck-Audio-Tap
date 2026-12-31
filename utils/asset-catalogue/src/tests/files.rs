@@ -297,7 +297,7 @@ fn an_asset_that_is_archived_or_edited_while_its_file_is_written_keeps_the_old_f
     assert!(run_queue(&store).is_empty());
 }
 
-/// A FLAC copy as SPROCKETS writes it: it has a UUID of its own, and names its source.
+/// A FLAC copy as SPROCKETS writes it: it has a UUID (Universally Unique Identifier) of its own, and names its source.
 fn flac_copy(uuid: &str, source: &str) -> Vec<u8> {
     let comments = [format!("FILE_UID={uuid}"), format!("PARENT_UID={source}"), format!("AUDIO_SHA256={}", "a".repeat(64)), r#"RECIPE={"make":"flac","first_track":1}"#.to_string()];
     let mut block = [&4u32.to_le_bytes()[..], b"test", &(comments.len() as u32).to_le_bytes()].concat();

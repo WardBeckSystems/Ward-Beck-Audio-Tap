@@ -134,6 +134,7 @@ metadata into export files that have an export profile, and never into an archiv
 | `/api/catalogue?uuid=<uuid>` | The asset: `role` (`archived`, `export`), `revision`, `files`, and `entries` by data type, each `{entry_id, value, source, changed_at, may_leave}`. `may_leave` false: the value goes into no document. A person beside a value (`attributor`, `agent`) without `agreed` is left out of the documents, and the value is not; a rating by such a person (`provider`) stays out as a whole |
 | `/api/catalogue?search=<words>` | `{found: [{uuid, entry_id, data_type, language, text}]}`. `&language=fr`, `&data_type=titles`, `&limit=` |
 | `/api/catalogue?lineage=<uuid>` | The relations of an asset from both ends, `relations: [{entry_id, relation, asset, target, side}]`, and over every step its `ancestors` and `descendants`, `[{uuid, steps, in_catalogue}]`. `complete` is false when there are more than 10000 of one of the three |
+| `/api/catalogue?address=<urn:uuid:…>` | Which file has this address now: `{address, uuid, state, files: [{path, from}], reason, absent, not_asked}`. It looks at the places that the catalogue has, in the folders of SPROCKETS with the connected drives, and in the stores of IMPORT, and reads the UUID in each file before it gives it. `state` is `found`, `quarantined` (then `files` is empty), `not found`, or `unknown` when a part of the Tap could not be asked. `absent` has the places that are not connected. The first look at a large drive can take minutes. The carts, the loops and the players find a moved file with it |
 | `/api/catalogue?affected=<uuid>` | Everything that has the audio of the asset in it, the nearest first: `{count, complete, affected: [{uuid, steps, source, through: {asset, relation}, in_catalogue, files}]}`. It follows what was made from it (derivations, versions, copies in other formats) and the whole that it is a part of. `&limit=` (1000), `&offset=`; `complete` is false above 200000 assets |
 | `/api/catalogue?affected=1` | The same for every recording that is bad now: in the quarantine of IMPORT, or changed, missing or unreadable in the last check of the ledger. `sources: [{uuid, faults: [{fault, path, reasons, good_copies}]}]` says which; `without_identity` has those with no UUID, from which nothing is found. `not_known` names each part that could not be asked: only with an empty `not_known` is an empty list good news |
 | `/api/catalogue?assets=<offset>` | The assets, the last changed one first. `&limit=` |
@@ -314,7 +315,7 @@ The Tap keeps and logs none of these requests.
 
 `GET` gives `folder`, `library`, `format`, `formats`, `auto`, `loop`, `repeat`, `match`, `fault`, `deck` and `loop_player`
 (each with `state`, `name`, `position`, `remaining`, `length`, `cued`, `late_frames`, `fault`), `loop_player_file` and
-`playlist`. `match_decibels` is the gain that MATCH gave the file on air, and in `cued` the gain that it will give the next
+`playlist` (`file`, `on_air`, `cued`, and `error` when the file is not found, else `null`). `match_decibels` is the gain that MATCH gave the file on air, and in `cued` the gain that it will give the next
 one. It is `null` for a file that plays unmatched; `not_measured` says why.
 
 `POST` takes one of: `add`, `add_all`, `remove`, `move` (`[entry, ±1]`), `rescan`, `cue`, `cue_number` (from 1), `play`,

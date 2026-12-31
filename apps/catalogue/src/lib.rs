@@ -9,6 +9,8 @@
 //! GET  /api/catalogue?uuid=…             the asset with its files and values
 //! GET  /api/catalogue?search=words       {found: [{uuid, entry_id, data_type, language, text}]}; &language= &data_type= &limit=
 //! GET  /api/catalogue?lineage=<uuid>     {relations, ancestors, descendants, complete}: the relations from both ends
+//! GET  /api/catalogue?address=<urn:uuid:…>  {address, uuid, state, files: [{path, from}], reason, absent, not_asked}: which file
+//!                                        has the address now, wherever it was moved to
 //! GET  /api/catalogue?affected=1         {sources: [{uuid, faults}], affected, count, complete, without_identity, not_known}:
 //!                                        everything that a quarantined or damaged recording affects; &limit= &offset=
 //! GET  /api/catalogue?affected=<uuid>    {count, complete, affected: [{uuid, steps, source, through, in_catalogue, files}]}:
@@ -36,6 +38,7 @@
 //!
 //! Every call runs on a thread of the HTTP (HyperText Transfer Protocol) pool, and the queue on its own. None is near the audio.
 
+mod address;
 mod affected;
 mod plugin;
 mod queue;
@@ -116,6 +119,9 @@ fn read(query: &str) -> Result<Value> {
         store()?.asset(&uuid)
     } else if let Some(uuid) = query_value(query, "lineage") {
         store()?.lineage(&uuid)
+    } else if let Some(text) = query_value(query, "address") {
+        // A question where a file is does not make a database.
+        address::resolve(text.trim(), if file().exists() { store().map(Some) } else { Ok(None) })
     } else if let Some(which) = query_value(query, "affected") {
         affected(which.trim(), query)
     } else if let Some(words) = query_value(query, "search") {

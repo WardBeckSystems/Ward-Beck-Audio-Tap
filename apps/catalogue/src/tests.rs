@@ -77,7 +77,7 @@ fn check_people() {
 
 /// The quarantine and the last check, as their own routes give them.
 struct Reporters;
-static REPORTS: std::sync::Mutex<[Option<Value>; 2]> = std::sync::Mutex::new([None, None]);
+static REPORTS: std::sync::Mutex<[Option<Value>; 3]> = std::sync::Mutex::new([None, None, None]);
 
 impl wbs_plugin::Plugin for Reporters {
     fn name(&self) -> &'static str {
@@ -85,8 +85,8 @@ impl wbs_plugin::Plugin for Reporters {
     }
 
     fn get(&self, path: &str, query: &str) -> Option<wbs_plugin::RouteResult> {
-        let place = ["/api/import", "/api/ledger/scrub"].iter().position(|own| *own == path)?;
-        assert_eq!(query, ["quarantine=1", ""][place]);
+        let place = ["/api/import", "/api/ledger/scrub", "/api/sprockets/asset"].iter().position(|own| *own == path)?;
+        assert!(["quarantine=1", "", &format!("uuid={MOVED}")].contains(&query), "{query}");
         REPORTS.lock().unwrap()[place].as_ref().map(|report| Ok(wbs_plugin::json_reply(report)))
     }
 }
@@ -107,6 +107,7 @@ fn what_a_bad_recording_affects(source: &str) {
             {"path": "/bin/take.wav", "asset": source, "outcome": "changed", "good_copies": ["/copy/take.wav"]},
             {"path": "/bin/lost.wav", "asset": other, "outcome": "missing", "good_copies": []},
             {"path": "/bin/old.wav", "asset": null, "outcome": "unreadable", "message": "input/output error", "good_copies": []}]})),
+        None,
     ];
     let (_, answer) = get("affected=1");
     assert_eq!((&answer["count"], &answer["affected"][0]["uuid"], &answer["not_known"]), (&json!(1), &json!(ASSET), &json!(["/api/import: the store /other is not open"])));
@@ -118,7 +119,46 @@ fn what_a_bad_recording_affects(source: &str) {
     // A check that never ran, or did not finish, says nothing about the recordings.
     REPORTS.lock().unwrap()[1] = Some(json!({"run": null, "problems": [], "error": "the disk is full"}));
     assert_eq!(get("affected=1").1["not_known"].as_array().unwrap().len(), 3);
-    *REPORTS.lock().unwrap() = [None, None];
+    *REPORTS.lock().unwrap() = [None, None, None];
+}
+
+const MOVED: &str = "019b7212-0000-7000-8000-00000000000f";
+
+/// Writes a WAVE file of no audio with this UUID (Universally Unique Identifier).
+fn write_wave(path: &Path, uuid: &str) {
+    let ixml = format!("<BWFXML><FILE_UID>{uuid}</FILE_UID></BWFXML>  ");
+    let ixml = &ixml[..ixml.len() / 2 * 2];
+    std::fs::write(path, [&b"RIFF"[..], &(ixml.len() as u32 + 20).to_le_bytes(), b"WAVEiXML", &(ixml.len() as u32).to_le_bytes(), ixml.as_bytes(), b"data\0\0\0\0"].concat()).unwrap();
+}
+
+/// Checks the resolver: a file at its known place, a moved one, another one at the old place, and places that nobody can look at.
+fn an_address_gives_the_file_where_it_is_now() {
+    let folder = wbs_log::test_folder().unwrap().join("addresses");
+    std::fs::create_dir_all(folder.join("store")).unwrap();
+    let folder = folder.canonicalize().unwrap();
+    let (first, moved) = (folder.join("take.wav"), folder.join("store/night.wav"));
+    write_wave(&first, MOVED);
+    assert_eq!(act(json!({"action": "register", "path": first})).0, 200);
+    let address = format!("urn:uuid:{MOVED}");
+    let resolve = || get(&format!("address={address}")).1;
+    let expected = json!({"address": address, "uuid": MOVED, "state": "found", "files": [{"path": first, "from": "catalogue"}], "reason": null, "absent": [], "not_asked": []});
+    assert_eq!((resolve(), get(&format!("address={MOVED}")).1), (expected.clone(), expected));
+    assert_eq!(get("address=take.wav").0, 400);
+    // It moved, and another file has its place. Without the other programs nobody knows whether it is gone.
+    std::fs::rename(&first, &moved).unwrap();
+    write_wave(&first, ASSET);
+    let answer = resolve();
+    assert_eq!((&answer["state"], &answer["files"], answer["not_asked"].as_array().unwrap().len()), (&json!("unknown"), &json!([]), 2), "{answer}");
+    let path = Path::new("/no drive");
+    *REPORTS.lock().unwrap() = [Some(json!({"stores": [{"store": folder.join("store"), "open": true}, {"store": path, "open": false}]})), None, Some(json!({"files": [{"path": first}], "searched": []}))];
+    let ask = || wbs_asset_address::ask(&wbs_asset_address::Address::of_uuid(MOVED).unwrap());
+    assert_eq!(resolve()["files"], json!([{"path": moved, "from": "imports"}]), "the file at the old place is another one");
+    assert_eq!(ask(), wbs_asset_address::Answer::Found(moved.clone()), "as the carts and the players ask it");
+    std::fs::remove_file(&moved).unwrap();
+    let answer = resolve();
+    assert_eq!((&answer["state"], &answer["absent"]), (&json!("not found"), &json!([path])));
+    assert_eq!(ask(), wbs_asset_address::Answer::NotFound("not there now: /no drive".into()));
+    *REPORTS.lock().unwrap() = [None, None, None];
 }
 
 /// One test, because every part of it works on the one database of the program.
@@ -150,12 +190,13 @@ fn the_routes_register_edit_search_and_export() {
     assert_eq!(get("lineage=019b7212-0000-7000-8000-00000000000d").0, 404);
     assert_eq!(get("search=nuit").1, json!({"found": []}));
     what_a_bad_recording_affects(source);
+    an_address_gives_the_file_where_it_is_now();
     the_plan_is_beside_the_history();
     the_provider_is_in_the_documents();
     the_other_tiers_are_not_edited_here();
     // What everybody can read of the state has no metadata in it.
-    assert_eq!(get("").1["assets"], 1);
-    assert_eq!(get("assets=0").1["assets"][0]["uuid"], ASSET);
+    assert_eq!(get("").1["assets"], 2);
+    assert_eq!(get("assets=0").1["assets"].as_array().unwrap().len(), 2);
     assert_eq!(get("queue=1").1, json!({"queue": []}));
     check_broadcast_day();
     check_people();

@@ -53,7 +53,7 @@ fn hop(flow: &str) -> Option<wbs_plugin::path::Hop> {
 
 /// The path of output `number` (from 1) of `player`. Why a separate function: a test reads it from a player of its own.
 pub(crate) fn hop_of(player: &crate::player::Player, number: usize) -> wbs_plugin::path::Hop {
-    let on_air = player.position(player.slots[number - 1].on_air).map(|position| player.items[position].file.clone());
+    let on_air = player.position(player.slots[number - 1].on_air).map(|position| player.references.shown(&player.items[position].file).to_string());
     wbs_plugin::path::Hop::new()
         .origin(on_air.map_or_else(|| format!("silence: player {number} is stopped"), |file| format!("media file: {file}")))
         .step("A/V PLAYER: the sound of the file on air, stereo 48 kHz, on the frames of its picture".to_string())
