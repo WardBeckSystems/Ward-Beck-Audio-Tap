@@ -7,7 +7,7 @@
 //! ```
 //!
 //! A value is picked from a classification scheme and not typed: it has the link of the term and its label. `check_picked`
-//! is the one place that says so.
+//! is the one place that says so, and it asks the lists of vocabularies.rs when the Tap has them.
 
 use crate::entry::{Entry, EntryRow, Tier};
 use crate::fields::{Passing, descriptive, Field, TERM};
@@ -43,13 +43,14 @@ pub struct ContentType {
 
 /// Checks that a term was picked from a scheme and not typed: it has a link, and the label that belongs to it.
 ///
-/// The crate of the vocabularies (#194) adds one call here: resolve `term.link` in the scheme of `kind`, and compare the
-/// label. Until then a link to a scheme that has no such term is not seen.
+/// When the scheme of the link is among the lists that the Tap has (vocabularies.rs, #194), the term has to be in it
+/// under this label. A scheme that is not there is not checked: the term is still a link and a label.
 fn check_picked(kind: &str, term: &Term) -> Result<(), String> {
     if term.link.is_none() || term.label.is_none() {
         return Err(format!("a {kind} is picked from a classification scheme: it needs the link and the label of its term"));
     }
-    Term::check(&format!("the {kind}"), &Some(term.clone()))
+    Term::check(&format!("the {kind}"), &Some(term.clone()))?;
+    crate::vocabularies::refuse_unlisted(&format!("the {kind}"), term)
 }
 
 /// Gives the elements inside an element `type` that this catalogue keeps.

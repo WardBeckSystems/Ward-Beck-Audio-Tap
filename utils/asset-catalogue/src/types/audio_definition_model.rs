@@ -189,3 +189,7 @@ impl Entry for AudioDeclaration {
         Ok(AudioDeclaration { programme, sources, track_formats: false })
     }
 }
+
+#[cfg(test)]
+#[path = "audio_definition_model_tests.rs"]
+mod tests;

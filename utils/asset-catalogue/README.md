@@ -17,7 +17,8 @@ file. The crate `wbs-asset-catalogue` is a library; `apps/catalogue` gives it it
 - **An archived asset is never written to.** Every asset is archived, but for one whose file says that it is an export: it
   names its source, and its recipe is an export.
 - **The names are those of EBUCore** (EBU (European Broadcasting Union) Tech 3293, schema 1.10.1). A term has a label and,
-  when there is one, a link that resolves. The vocabularies are in `ebu/ebu_cs`: use the term, never a list by hand.
+  when there is one, a link that resolves. The vocabularies are in `ebu/ebu_cs`: use the term, never a list by hand
+  ("Vocabularies and extensions", below).
 
 ## Who may change what (#161)
 
@@ -184,10 +185,41 @@ the places of a person are in tables of their own.
 - **`src/take_search.rs`** joins words, category, tempo, key, code and dates in one question. Its head has the table of the grades.
 - **A tempo or a key that the Tap heard is no value of the asset.** It is in the table `music_heard`, with its confidence or the
   reason why it is unknown. A person declares one with the data type `music`, which no measurement can write. EBUCore has no
-  element for them, so `music` goes into no document until our own namespace is decided (#194).
+  element for them, so `music` goes into no document ("Vocabularies and extensions", below).
 - **The categories of UCS** (Universal Category System): `src/sound_categories.rs` reads the file that the user downloads. The list
   is not in this repository, because it names no licence.
 - **The day a recording was made** is read from the chunk `bext` when the file is registered (`src/types/dates.rs`).
+
+## Vocabularies and extensions (#194, and the genre of #177)
+
+- **A term is a link and a label** (`typeLink` and `typeLabel` of EBUCore). `src/vocabularies.rs` asks the crate
+  `wbs-controlled-vocabularies` what a list says of it.
+- **The lists of the EBU are not in this repository** (the README of that crate says why). The Tap reads them from the folder
+  that `WBS_EBU_SCHEMES` names and gives them to the catalogue with `vocabularies::set`. Our own schemes come from
+  `WBS_LOCAL_SCHEMES` and are always named `local:<name>`; their owner declares their namespace, and none of Ward-Beck is built in.
+- **A type, a genre or an audience** (`types`) whose link names a scheme that the Tap has is refused when the scheme has no
+  such term, or has it under another label. So with the folder a genre is picked from the scheme and not typed
+  (`GET /api/catalogue/terms?scheme=ContentGenreCS` is the picker). A retired term is kept: an old record has it.
+- **Without the folder**, and for a scheme that is not in it, a term is still a link and a label. `Store::terms_checked`
+  (`GET /api/catalogue/terms?uuid=`) says of each term of an asset what was found: `in its list`, …, or
+  `not checked against a list`.
+
+**The extensions.** EBU Tech 3293 asks that what EBUCore lacks is in a namespace of its own and is documented. This
+catalogue writes **no element and no attribute of its own into an EBUCore document**: a document has the two namespaces
+`urn:ebu:metadata-schema:ebucore` and `http://purl.org/dc/elements/1.1/` and no other, and `tests/every_type.rs` checks one
+with every data type against the schema. Each thing that is not EBUCore, and where it is instead:
+
+| What is not EBUCore | Data type or place | Namespace | In an EBUCore document |
+|---|---|---|---|
+| The states of an asset (#153) | `lifecycle` | none | no |
+| The legal holds (#153) | `holds` | none | no |
+| Tempo and key (#151) | `music` | none | no |
+| Storage tiers, version stacks, review notes, what is inherited, who agreed to be named | tables of their own | none | no |
+| A sound category of UCS (Universal Category System) | a `subjects` value with the link `https://universalcategorysystem.com/#<code>` | that of its publisher | yes, as an EBUCore `subject` |
+| A term of our own | a scheme `local:<name>` | the one that the owner of the scheme declares | yes, as the link and the label of an EBUCore element |
+| The identity, the checksum, the capture start and the capture context of a recording | the iXML chunk of the file, vendor object `WARD_BECK` (the README of SPROCKETS) | iXML has no namespaces: the object is named for its vendor, as iXML asks | no |
+
+A test fails when a data type that has no EBUCore element is not named in this table.
 
 ## Review notes
 
@@ -207,7 +239,9 @@ A review note (#157) is a line of timed text with the type `review note`. Beside
   0x57420000, and only those are ever replaced. A file with the markers of another program is refused. Notes that are done and
   the names of the writers are left out.
 
-## Decision: artefacts (#193), for the owner to confirm
+## Decision: artefacts (#193)
+
+Decided in the run of 2026-12-31, for review in WardBeckSystems/XTM.WBSps.ca #455.
 
 **Only the microphones and the equipment that matter to the audio.** They are the data type `equipment`, a part of the
 EBUCore element `artefact`, with the typeLabel `microphone` or `audio equipment`. Costumes, food, animals, stage properties
@@ -267,7 +301,9 @@ catalogue is filled from the sidecars.
 | `src/stacks.rs`, `stack_proposals.rs`, `stack_compare.rs` | The version stacks, what could be one, and how two members lie beside each other |
 | `src/ebucore.rs`, `xml.rs` | The EBUCore document |
 | `src/exchange.rs` | What the document has beside the data types: its provider and the checksum of the audio |
-| `src/linked_data.rs` | The document as linked data, RDF (Resource Description Framework) |
+| `src/linked_data.rs`, `linked_data_groups.rs` | The document as linked data, RDF (Resource Description Framework): the asset, its file, its rights and its publications; and the other groups, with the list of the data types that are linked and of those that are not |
+| `src/clip_parts.rs` | A virtual clip as parts of its recordings (#191) |
+| `src/vocabularies.rs` | What the lists of terms say of the terms of an asset (#194) |
 | `src/write_back.rs`, `wave.rs` | The queue, and the WAVE files |
 | `src/sidecar.rs`, `sidecar_import.rs` | The sidecars of archived recordings, and the way back from them |
 | `migrations/core/`, `exchange/`, `history/`, `inheritance/`, `storage_tiers/`, `sidecars/`, `stacks/` | The shared tables, the provider, the history, what is inherited, the storage tiers, the sidecars, and the version stacks |
@@ -330,7 +366,10 @@ Special cases:
   key to the table of another type would make the order of the types matter.
 - **A change to a released type** is `migrations/<name>/2.sql`, added to `MIGRATIONS`. A file that has run is never
   changed: the program refuses the database when it is.
-- **Not in EBUCore**: a Ward-Beck element goes into a namespace of our own (#194), never into that of EBUCore.
+- **Not in EBUCore**: the data type has no element (`ELEMENTS` is empty) and is not written into the document. Name it in the
+  table of "Vocabularies and extensions"; a test fails when it is not there. Nothing of our own goes into the namespace of EBUCore.
+- **Linked data** (#195): name the data type in `EXPORTED` or in `NOT_EXPORTED` of `src/linked_data_groups.rs`, and write
+  its function there when the ontology has a property for it. A test fails when the data type is in neither.
 
 The schema is not in this repository: its licence is Creative Commons BY-NC-SA. Get
 `https://www.ebu.ch/metadata/schemas/EBUCore/ebucore.xsd` and the two schemas that it imports, and point its two

@@ -65,5 +65,6 @@ data_types! {
     holds::HoldEvent,
     // #151 tempo and key
     music::Music,
-    // #194 the Ward-Beck extensions
+    // #194: there is no data type of Ward-Beck extensions. What is not EBUCore goes into no document (README.md,
+    // "Vocabularies and extensions"), and the terms are checked in vocabularies.rs.
 }

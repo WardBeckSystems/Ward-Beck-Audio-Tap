@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::tests::{exchange::full_asset, main_title, operator, Folder, EXPORT, TAKE};
-use roxmltree::Document;
+use roxmltree::{Document, Node};
 use std::collections::BTreeSet;
 
 const ONTOLOGY: &str = "http://www.ebu.ch/metadata/ontologies/ebucore/ebucore#";
@@ -62,4 +62,61 @@ fn what_may_not_leave_is_not_in_the_linked_data_either() {
     check_ontology(&text);
     assert!(text.contains("<ec:title xml:lang=\"en\">Snow &amp; &lt;ice&gt;</ec:title>") && !text.contains("Listener") && !text.contains("<!--"), "{text}");
     assert!(matches!(store.ebucore_linked_data(TAKE), Err(Error::NotFound(_))));
+}
+
+/// One asset with a value of every data type (tests/every_type.rs).
+fn asset_with_every_type(folder: &Folder) -> Store {
+    let store = folder.store();
+    store.register_asset(TAKE).unwrap();
+    // No hold: it would close the asset to every other value. It is in no document.
+    for (data_type, value) in crate::tests::every_type::values().into_iter().filter(|(data_type, _)| *data_type != "holds") {
+        let edit = if data_type == "lifecycle" { crate::Edit::by_system(crate::Source::of("operator")) } else { crate::tests::privileged("operator") };
+        store.add(TAKE, data_type, &value, &edit).unwrap_or_else(|error| panic!("{data_type}: {error}"));
+    }
+    // What the values of every_type.rs do not have, and the ontology has a property for: the language of the whole recording, and
+    // a relation from one asset to another.
+    store.add(TAKE, "languages", &serde_json::json!({"language": "en", "on": {"kind": "recording"}}), &operator()).unwrap();
+    store.add(TAKE, "relations", &serde_json::json!({"relation": "isRelatedTo", "target": {"asset": EXPORT}}), &operator()).unwrap();
+    store.add(TAKE, "relations", &serde_json::json!({"relation": "isNextInSequence", "target": {"text": "the second night"}}), &operator()).unwrap();
+    store
+}
+
+/// "Document what the ontology cannot express" (WardBeckSystems/WBSps.ca-Site-building-tools#195): every data type is in the
+/// linked data, or the closing comment names it. A new data type that is in neither list fails here.
+#[test]
+fn every_data_type_is_linked_or_named_as_left_out() {
+    use super::groups::{EXPORTED, NOT_EXPORTED};
+    let listed: BTreeSet<&str> = EXPORTED.iter().chain(NOT_EXPORTED).map(|(data_type, _)| *data_type).collect();
+    let known: BTreeSet<&str> = crate::types::DATA_TYPES.iter().map(|data_type| data_type.name).collect();
+    assert_eq!(listed, known, "each data type is in EXPORTED or in NOT_EXPORTED of linked_data_groups.rs");
+    assert_eq!(EXPORTED.len() + NOT_EXPORTED.len(), known.len(), "no data type is in both");
+
+    let folder = Folder::new("linked-data-every-type");
+    let store = asset_with_every_type(&folder);
+    let text = store.ebucore_linked_data(TAKE).unwrap();
+    check_ontology(&text);
+    let document = Document::parse(&text).unwrap();
+    let names: BTreeSet<&str> = document.descendants().filter(Node::is_element).map(|node| node.tag_name().name()).collect();
+    for (data_type, name) in EXPORTED {
+        assert!(names.contains(name), "{data_type}: {name} is not in\n{text}");
+    }
+    let comment = text.rsplit_once("<!-- In the EBUCore document and not here: ").expect("the closing comment").1;
+    for (data_type, name) in NOT_EXPORTED {
+        let in_document = crate::types::DATA_TYPES.iter().find(|known| known.name == *data_type).is_some_and(|known| !known.elements.is_empty());
+        assert_eq!(in_document, !name.is_empty(), "{data_type}");
+        assert!(comment.split("; ").any(|told| told == *name || told.starts_with(&format!("{name}:"))) || name.is_empty(), "{data_type}: {name} is not named in\n{comment}");
+    }
+    // What the ontology has only between two files, and what it has not at all, is named too.
+    for told in ["isDerivedFrom: the ontology has it between two files, or not", "action", "language: of one track or bus", "isNextInSequence: to an identifier or a text"] {
+        assert!(comment.contains(told), "{told}\n{comment}");
+    }
+    let related = document.descendants().find(|node| node.has_tag_name((ONTOLOGY, "hasRelatedAsset"))).and_then(|node| node.attribute((SYNTAX, "resource")));
+    assert_eq!(related, Some(format!("urn:uuid:{EXPORT}").as_str()));
+    // Who did not agree to be named is not in the document, and so not here.
+    assert!(text.contains("Named") && !text.contains("Hidden"), "{text}");
+    // The parts keep their place in samples, with the edit unit of one sample.
+    let part = document.descendants().find(|node| node.has_tag_name((ONTOLOGY, "Part")) && node.children().any(|child| child.has_tag_name((ONTOLOGY, "durationEditUnits")))).unwrap();
+    let of_part = |name: &str| part.children().find(|child| child.has_tag_name((ONTOLOGY, name))).and_then(|child| child.text()).unwrap_or_default().to_string();
+    assert_eq!((of_part("startEditUnits"), of_part("durationEditUnits"), of_part("title")), ("96000".to_string(), "480".to_string(), "First half".to_string()));
+    assert!((of_part("editUnit").parse::<f64>().unwrap() - 1.0 / 48_000.0).abs() < 1e-12);
 }

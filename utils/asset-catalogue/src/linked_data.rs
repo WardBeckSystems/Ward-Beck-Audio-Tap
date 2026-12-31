@@ -7,7 +7,8 @@
 //! `EditorialObject` and its file is a `MediaResource`, as §3.23 says. The ontology has no place for all that the document
 //! has. What is left out is named in a comment at the end, so that no loss is silent.
 //!
-//! To add a data type: write its function beside the others, and name its elements in `editorial_object`.
+//! To add a data type: write its function in linked_data_groups.rs beside the others, and name the data type in `EXPORTED` or
+//! in `NOT_EXPORTED` there. A test fails when it is in neither.
 
 use crate::ebucore::{document, parse};
 use crate::error::{Error, Result};
@@ -252,9 +253,11 @@ fn editorial_object(core: Node, asset: &str, left_out: &mut Vec<String>) -> Vec<
                 plan = children_named(node, "publicationEvent").map(|event| publication_event(event, asset, "publishedStartDateTime", left_out)).fold(plan, Element::child);
             }
             "rating" | "audienceRating" => content.push(rating(node, left_out)),
+            other if groups::reads(other) => {}
             other => left_out.push(other.to_string()),
         }
     }
+    content = groups::properties(core, left_out).into_iter().fold(content, Element::child);
     std::iter::once(content).chain(has_plan.then_some(plan)).collect()
 }
 
@@ -274,6 +277,7 @@ fn linked_data(text: &str, asset: &str) -> Result<String> {
     let root = Element::new("rdf:RDF")
         .attribute("xmlns:rdf", Some("http://www.w3.org/1999/02/22-rdf-syntax-ns#"))
         .attribute("xmlns:rdfs", Some("http://www.w3.org/2000/01/rdf-schema#"))
+        .attribute("xmlns:dc", Some("http://purl.org/dc/elements/1.1/"))
         .attribute("xmlns:ec", Some("http://www.ebu.ch/metadata/ontologies/ebucore/ebucore#"));
     let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
     objects.into_iter().fold(root, Element::child).write(&mut out);
@@ -295,6 +299,9 @@ impl Store {
         linked_data(&text, &format!("urn:uuid:{uuid}"))
     }
 }
+
+#[path = "linked_data_groups.rs"]
+pub(crate) mod groups;
 
 #[cfg(test)]
 #[path = "linked_data_tests.rs"]
