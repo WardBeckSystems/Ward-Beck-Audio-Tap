@@ -16,6 +16,7 @@
 
 use crate::entry::{Entry, EntryRow, FileFacts, Tier};
 use crate::error::Result as CatalogueResult;
+use crate::fields::{descriptive, Field, DATES, TERM};
 use crate::shared::{check_optional, is_date, Dates, LanguageText, Term};
 use crate::xml::{attribute_of, children_named, tell_others, text_of, Element};
 use crate::{Error, Store};
@@ -110,6 +111,10 @@ impl AssetDate {
 impl Entry for AssetDate {
     const NAME: &'static str = "dates";
     const TIER: Tier = Tier::Descriptive;
+    const FIELDS: &'static [Field] = &[
+        descriptive("kind"), descriptive("type").with(TERM), descriptive("dates").with(DATES), descriptive("broadcast_day"),
+        descriptive("precision"), descriptive("note"),
+    ];
     const ELEMENTS: &'static [&'static str] = &["date"];
     const MIGRATIONS: &'static [&'static str] = &[include_str!("../../migrations/dates/1.sql")];
 

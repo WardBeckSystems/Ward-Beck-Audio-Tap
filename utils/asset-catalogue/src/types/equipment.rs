@@ -8,6 +8,7 @@
 //! artefact out and says so. Prices, owners, dates of purchase and the box on the picture are not kept.
 
 use crate::entry::{Entry, EntryRow, Tier};
+use crate::fields::{descriptive, Field, PARTY, POSITION, TERM, TEXT};
 use crate::shared::{check_optional, LanguageText, Term};
 use crate::timeline::{self, Position};
 use crate::types::people::Party;
@@ -63,6 +64,11 @@ pub struct Equipment {
 impl Entry for Equipment {
     const NAME: &'static str = "equipment";
     const TIER: Tier = Tier::Descriptive;
+    const FIELDS: &'static [Field] = &[
+        descriptive("kind"), descriptive("type").with(TERM), descriptive("names").with(TEXT), descriptive("brand"),
+        descriptive("model"), descriptive("reference"), descriptive("descriptions").with(TEXT),
+        descriptive("position").with(POSITION), descriptive("agent").with(PARTY),
+    ];
     /// `part` too: one with a duration or a timecode is in one.
     const ELEMENTS: &'static [&'static str] = &["artefact", "part"];
     const MIGRATIONS: &'static [&'static str] = &[include_str!("../../migrations/equipment/1.sql")];

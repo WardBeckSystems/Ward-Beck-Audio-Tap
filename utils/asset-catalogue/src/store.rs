@@ -6,10 +6,13 @@
 
 use crate::entry::{DataType, EntryRow, Tier};
 use crate::error::{refused, Error, Result};
+use crate::fields::changed_tiers;
+use crate::history::{self, Change};
+use crate::roles::Privilege;
 use crate::shared::check_optional;
 use crate::types::DATA_TYPES;
 use crate::wave::WaveFile;
-use crate::{migrations, write_back};
+use crate::{inheritance, migrations, write_back};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -61,18 +64,24 @@ impl Source {
     }
 }
 
-/// Which tiers an edit may change.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Which tiers an edit may change (WardBeckSystems/WBSps.ca-Site-building-tools#161).
+#[derive(Debug, Clone, PartialEq)]
 pub enum Authority {
-    /// A person at a page: the descriptive tier, until people have roles (WardBeckSystems/WBSps.ca-Site-building-tools#161).
+    /// A person at a page: the descriptive tier.
     Operator,
+    /// A person who asked for a privileged action, with a reason: the tiers of the role. Every change of it is recorded.
+    Privileged(Privilege),
     /// A part of the Tap that knows the value, such as an ingest that read it from the file: every tier.
     System,
 }
 
 impl Authority {
-    pub fn may_edit(self, tier: Tier) -> bool {
-        self == Authority::System || tier == Tier::Descriptive
+    pub fn may_edit(&self, tier: Tier) -> bool {
+        match self {
+            Authority::Operator => tier == Tier::Descriptive,
+            Authority::Privileged(privilege) => privilege.tiers.contains(&tier),
+            Authority::System => true,
+        }
     }
 }
 
@@ -89,7 +98,7 @@ pub struct Edit {
 impl Edit {
     /// Tells whether a person declares the value: at a page, or with a document that the person imports.
     fn is_by_person(&self) -> bool {
-        self.authority == Authority::Operator && ["operator", "import"].contains(&self.source.kind.as_str())
+        self.authority != Authority::System && ["operator", "import"].contains(&self.source.kind.as_str())
     }
 
     pub fn by_operator() -> Edit {
@@ -194,7 +203,8 @@ impl Store {
     /// archived it. Everything else is archived. The same file again, or a copy at another place, gives the same asset.
     ///
     /// The first time that a file names its source, the data types keep it (`Entry::from_source`). What they refuse is in
-    /// `not_kept` of the answer, and the asset is registered all the same.
+    /// `not_kept` of the answer, and the asset is registered all the same. So is a technical value of the file that is not
+    /// the one in the catalogue: a header can be edited, and to register a file is not a privileged action.
     pub fn register_file(&self, path: &Path) -> Result<Value> {
         let path = path.canonicalize().map_err(|error| Error::NotFound(format!("{}: {error}", path.display())))?;
         let place = path.to_str().ok_or_else(|| Error::Refused(format!("{}: the name is not Unicode text", path.display())))?;
@@ -220,9 +230,11 @@ impl Store {
             // Another asset at the same place: its file is gone from there, and so are its profile and its queue.
             transaction.execute("DELETE FROM asset_file WHERE path = ?1 AND asset_uuid <> ?2", (place, uuid))?;
             transaction.execute(&format!("INSERT INTO asset_file (path, asset_uuid, seen_at) VALUES (?1, ?2, {NOW}) ON CONFLICT (path) DO UPDATE SET seen_at = excluded.seen_at"), (place, uuid))?;
-            let mut is_changed = keep_facts(transaction, uuid, &file)?;
-            // Only the first time that the source is known: what a person removed afterwards does not come back.
+            // A file that has its checksum now, and had none before, was finished in between: its facts are new.
+            let is_finished_now = known.is_none() && file.audio_sha256.is_some();
             let mut not_kept = Vec::new();
+            let mut is_changed = keep_facts(transaction, uuid, &file, is_finished_now, &mut not_kept)?;
+            // Only the first time that the source is known: what a person removed afterwards does not come back.
             if let (Some(source), None) = (&file.source, &known_source) {
                 is_changed |= add_from_source(transaction, uuid, source, &mut not_kept)?;
             }
@@ -244,6 +256,7 @@ impl Store {
         let uuid = uuid_of(uuid)?;
         self.write(|transaction| {
             role_of(transaction, &uuid)?;
+            check_hold(transaction, &uuid)?;
             transaction.execute("DELETE FROM write_back WHERE path IN (SELECT path FROM asset_file WHERE asset_uuid = ?1)", [&uuid])?;
             transaction.execute("UPDATE asset_file SET profile = NULL WHERE asset_uuid = ?1", [&uuid])?;
             transaction.execute(&format!("UPDATE asset SET role = 'archived', archived_at = coalesce(archived_at, {NOW}), revision = revision + 1, changed_at = {NOW} WHERE uuid = ?1"), [&uuid])?;
@@ -297,14 +310,19 @@ impl Store {
         self.write(|transaction| {
             let (data_type, position) = entry_of(transaction, &uuid, entry)?;
             check_edit(transaction, &uuid, data_type, edit)?;
+            let old = (data_type.load)(&EntryRow { connection: transaction, entry })?;
+            let value = (data_type.check)(value)?;
+            let tiers = check_tiers(data_type, Some(&old), Some(&value), edit)?;
+            let origin = inheritance::origin_of(transaction, entry)?;
             // The rows of the entry in every table go with it.
             transaction.execute("DELETE FROM entry WHERE entry_id = ?1", [entry])?;
-            let value = (data_type.check)(value)?;
             if has(transaction, &uuid, data_type, &value)? {
                 return refused(format!("the asset has this value already ({})", data_type.name));
             }
             (data_type.check_beside)(&value, transaction, &uuid)?;
-            save(transaction, &uuid, data_type, &value, edit, Some((entry, position)))?;
+            save(transaction, &uuid, data_type, &value, &edit.source, (Some(entry), Some(position)))?;
+            inheritance::after_change(transaction, &uuid, data_type, (entry, origin), &old, &value)?;
+            history::record(transaction, &Change { uuid: &uuid, entry, data_type, tiers: &tiers, old: Some(&old), new: Some(&value) }, edit)?;
             changed(transaction, &uuid)?;
             asset(transaction, &uuid)
         })
@@ -316,7 +334,7 @@ impl Store {
         self.write(|transaction| {
             let (data_type, _) = entry_of(transaction, &uuid, entry)?;
             check_edit(transaction, &uuid, data_type, edit)?;
-            transaction.execute("DELETE FROM entry WHERE entry_id = ?1", [entry])?;
+            remove_entry(transaction, &uuid, data_type, entry, edit)?;
             changed(transaction, &uuid)?;
             asset(transaction, &uuid)
         })
@@ -336,10 +354,31 @@ fn entry_of(transaction: &Transaction, uuid: &str, entry: i64) -> Result<(&'stat
     Ok((data_type_of(&name)?, position))
 }
 
-/// Checks that the edit may change this data type, and that it was made on the newest state of the asset.
+/// The one place where a hold can refuse a write (the legal hold of WardBeckSystems/WBSps.ca-Site-building-tools#153): return
+/// `Error::Refused` with the reason. Everything that writes to an asset asks it: the edits, an import, the facts of a file
+/// that is registered again, an archiving, a correction from another asset, and the write-back just before it replaces a file.
+/// There is no hold yet.
+pub(crate) fn check_hold(_connection: &Connection, _uuid: &str) -> Result<()> {
+    #[cfg(test)]
+    crate::tests::check_hold_of_the_test(_uuid)?;
+    Ok(())
+}
+
+/// Checks that the edit may change each tier in which the two values differ. Gives these tiers, each with a field of it.
+pub(crate) fn check_tiers(data_type: &DataType, old: Option<&Value>, new: Option<&Value>, edit: &Edit) -> Result<Vec<(Tier, String)>> {
+    let tiers = changed_tiers(data_type.fields, data_type.tier, old, new);
+    match tiers.iter().find(|(tier, _)| !edit.authority.may_edit(*tier)) {
+        Some((tier, field)) => refused(format!("{}: {field}: the {} tier cannot be edited here", data_type.name, tier.name())),
+        None => Ok(tiers),
+    }
+}
+
+/// Checks that the edit may change something of this data type, and that it was made on the newest state of the asset. The
+/// fields of the value have their own check, `check_tiers`.
 pub(crate) fn check_edit(transaction: &Transaction, uuid: &str, data_type: &DataType, edit: &Edit) -> Result<()> {
     role_of(transaction, uuid)?;
-    if !edit.authority.may_edit(data_type.tier) {
+    check_hold(transaction, uuid)?;
+    if !data_type.every_field().iter().any(|(_, tier)| edit.authority.may_edit(*tier)) {
         return refused(format!("{}: the {} tier cannot be edited here", data_type.name, data_type.tier.name()));
     }
     // Anybody can write a tag into a file: it proves no right.
@@ -362,31 +401,72 @@ pub(crate) fn add(transaction: &Transaction, uuid: &str, data_type: &DataType, v
     if has(transaction, uuid, data_type, &value)? {
         return Ok(false);
     }
+    let tiers = check_tiers(data_type, None, Some(&value), edit)?;
     (data_type.check_beside)(&value, transaction, uuid)?;
-    save(transaction, uuid, data_type, &value, edit, None)?;
+    let entry = save(transaction, uuid, data_type, &value, &edit.source, (None, None))?;
+    inheritance::make_local(transaction, uuid, data_type, &[&value])?;
+    history::record(transaction, &Change { uuid, entry, data_type, tiers: &tiers, old: None, new: Some(&value) }, edit)?;
     Ok(true)
 }
 
-/// Puts `value` in the place of every value of this type that the same kind of source gave before. False: the asset has it
-/// already, and nothing is written.
+/// Removes an entry and records it.
+pub(crate) fn remove_entry(transaction: &Transaction, uuid: &str, data_type: &DataType, entry: i64, edit: &Edit) -> Result<()> {
+    let old = (data_type.load)(&EntryRow { connection: transaction, entry })?;
+    let tiers = check_tiers(data_type, Some(&old), None, edit)?;
+    transaction.execute("DELETE FROM entry WHERE entry_id = ?1", [entry])?;
+    inheritance::make_local(transaction, uuid, data_type, &[&old])?;
+    history::record(transaction, &Change { uuid, entry, data_type, tiers: &tiers, old: Some(&old), new: None }, edit)
+}
+
+/// Puts `value` in the place of every value of this type that the same kind of source gave before, and records it. False: the
+/// asset has it already, and nothing is written. The first value of a file is no change, and has no record.
 pub(crate) fn replace(transaction: &Transaction, uuid: &str, data_type: &DataType, value: &Value, edit: &Edit) -> Result<bool> {
     let value = (data_type.check)(value)?;
-    let before: Vec<Kept> = values(transaction, uuid, data_type)?.into_iter().filter(|kept| kept.source.kind == edit.source.kind).collect();
+    let every = values(transaction, uuid, data_type)?;
+    let (before, others): (Vec<Kept>, Vec<Kept>) = every.into_iter().partition(|kept| kept.source.kind == edit.source.kind);
     if matches!(&before[..], [kept] if kept.value == value) {
         return Ok(false);
     }
+    check_hold(transaction, uuid)?;
+    let old = before.first().map(|kept| &kept.value);
+    let tiers = check_tiers(data_type, old, Some(&value), edit)?;
     for kept in &before {
         transaction.execute("DELETE FROM entry WHERE entry_id = ?1", [kept.entry])?;
     }
-    Ok(add(transaction, uuid, data_type, &value, edit)? || !before.is_empty())
+    // Another source gave the same value: that one stays, and this one goes.
+    if others.iter().any(|kept| kept.value == value) {
+        return Ok(!before.is_empty());
+    }
+    (data_type.check_beside)(&value, transaction, uuid)?;
+    let entry = save(transaction, uuid, data_type, &value, &edit.source, (None, None))?;
+    if old.is_some() || edit.source.kind != "file" {
+        history::record(transaction, &Change { uuid, entry, data_type, tiers: &tiers, old, new: Some(&value) }, edit)?;
+    }
+    Ok(true)
 }
 
 /// Keeps what the file says of each data type. False: all of it is known.
-fn keep_facts(transaction: &Transaction, uuid: &str, file: &WaveFile) -> Result<bool> {
+///
+/// A value that differs from the one in the catalogue takes its place only when the file was finished since
+/// (`is_finished_now`). In every other case it is told in `not_kept`: a finished recording never changes, so either the header
+/// was edited or a privileged action corrected the catalogue.
+fn keep_facts(transaction: &Transaction, uuid: &str, file: &WaveFile, is_finished_now: bool, not_kept: &mut Vec<String>) -> Result<bool> {
     let (facts, edit, mut is_changed) = (file.facts(uuid), Edit::by_system(Source::of("file")), false);
     for data_type in DATA_TYPES {
-        if let Some(value) = (data_type.from_file)(&facts) {
-            is_changed |= replace(transaction, uuid, data_type, &value, &edit)?;
+        let Some(value) = (data_type.from_file)(&facts) else { continue };
+        let before = values(transaction, uuid, data_type)?;
+        if before.iter().any(|kept| kept.value == value) {
+            continue;
+        }
+        let may_replace = is_finished_now && before.iter().all(|kept| kept.source.kind == edit.source.kind);
+        if !before.is_empty() && !may_replace {
+            not_kept.push(format!("{}: the file says something else than the catalogue, which stays as it is; only a privileged action changes it", data_type.name));
+            continue;
+        }
+        match replace(transaction, uuid, data_type, &value, &edit) {
+            Ok(is_new) => is_changed |= is_new,
+            Err(Error::Refused(reason)) => not_kept.push(reason),
+            Err(error) => return Err(error),
         }
     }
     Ok(is_changed)
@@ -413,16 +493,18 @@ fn has(transaction: &Transaction, uuid: &str, data_type: &DataType, value: &Valu
     Ok((data_type.always)(uuid).contains(value) || values(transaction, uuid, data_type)?.iter().any(|kept| kept.value == *value))
 }
 
-/// Writes a checked value at the end, or in the place of an entry that was removed.
-fn save(transaction: &Transaction, uuid: &str, data_type: &DataType, value: &Value, edit: &Edit, place: Option<(i64, i64)>) -> Result<()> {
-    let source = edit.source.save(transaction)?;
-    let (entry, position) = (place.map(|place| place.0), place.map(|place| place.1));
+/// Writes a checked value, with the number and the position of an entry that was removed. None: a new number, and at the end.
+/// Gives the number of its entry.
+pub(crate) fn save(transaction: &Transaction, uuid: &str, data_type: &DataType, value: &Value, source: &Source, (entry, position): (Option<i64>, Option<i64>)) -> Result<i64> {
+    let source = source.save(transaction)?;
     let sql = format!(
         "INSERT INTO entry (entry_id, asset_uuid, data_type, position, source_id, changed_at)
          VALUES (?1, ?2, ?3, coalesce(?4, (SELECT coalesce(max(position), 0) + 1 FROM entry WHERE asset_uuid = ?2 AND data_type = ?3)), ?5, {NOW})"
     );
     transaction.execute(&sql, (entry, uuid, data_type.name, position, source))?;
-    (data_type.save)(&EntryRow { connection: transaction, entry: transaction.last_insert_rowid() }, value)
+    let entry = transaction.last_insert_rowid();
+    (data_type.save)(&EntryRow { connection: transaction, entry }, value)?;
+    Ok(entry)
 }
 
 /// Marks the asset as changed and puts its exports into the write-back queue.
@@ -433,8 +515,8 @@ pub(crate) fn changed(transaction: &Transaction, uuid: &str) -> Result<()> {
 
 /// One kept value.
 pub(crate) struct Kept {
-    entry: i64,
-    source: Source,
+    pub entry: i64,
+    pub source: Source,
     changed_at: String,
     pub value: Value,
 }
@@ -456,7 +538,7 @@ pub(crate) fn values(connection: &Connection, uuid: &str, data_type: &DataType) 
 }
 
 /// Gives an asset as JSON (JavaScript Object Notation).
-fn asset(transaction: &Transaction, uuid: &str) -> Result<Value> {
+pub(crate) fn asset(transaction: &Transaction, uuid: &str) -> Result<Value> {
     role_of(transaction, uuid)?;
     let mut asset = transaction.query_row("SELECT role, revision, audio_sha256, source_uuid, registered_at, changed_at, archived_at FROM asset WHERE uuid = ?1", [uuid], |row| {
         let text = |column: usize| row.get::<_, Option<String>>(column);
@@ -480,5 +562,6 @@ fn asset(transaction: &Transaction, uuid: &str) -> Result<Value> {
         entries.insert(data_type.name.into(), Value::Array(list));
     }
     asset["entries"] = Value::Object(entries);
+    asset["inheritance"] = inheritance::states(transaction, uuid)?;
     Ok(asset)
 }

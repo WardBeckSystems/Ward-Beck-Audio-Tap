@@ -7,6 +7,7 @@
 //! numbers) are entries, each with its scheme.
 
 use crate::entry::{Entry, EntryRow, Tier};
+use crate::fields::{descriptive, Field, TERM};
 use crate::shared::{check_link, check_optional, check_text, LanguageText, Term};
 use crate::xml::{attribute_of, children_named, text_of, Element};
 use roxmltree::Node;
@@ -44,6 +45,10 @@ pub struct Identifier {
 impl Entry for Identifier {
     const NAME: &'static str = "identifiers";
     const TIER: Tier = Tier::Descriptive;
+    const FIELDS: &'static [Field] = &[
+        descriptive("value"), descriptive("scheme").with(TERM), descriptive("format").with(TERM),
+        descriptive("attributor").with(&[descriptive("organisation"), descriptive("link")]), descriptive("note"),
+    ];
     const ELEMENTS: &'static [&'static str] = &["identifier"];
     const MIGRATIONS: &'static [&'static str] = &[include_str!("../../migrations/identifiers/1.sql")];
 

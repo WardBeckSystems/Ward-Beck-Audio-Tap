@@ -2,7 +2,7 @@
 //! The tests of the microphones and the equipment (WardBeckSystems/WBSps.ca-Site-building-tools#193).
 
 use super::*;
-use crate::tests::{check_schema, found, operator, Folder, EXPORT, TAKE};
+use crate::tests::{check_schema, found, operator, privileged, Folder, EXPORT, TAKE};
 use serde_json::{json, Value};
 
 /// A microphone with every field, and a device with one.
@@ -30,16 +30,16 @@ fn the_microphones_and_the_equipment_go_through_a_document() {
     store.register_asset(TAKE).unwrap();
     store.register_asset(EXPORT).unwrap();
     for value in both() {
-        store.add(TAKE, "equipment", &value, &operator()).unwrap();
+        store.add(TAKE, "equipment", &value, &privileged("operator")).unwrap();
     }
     let document = store.ebucore(TAKE).unwrap();
     check_schema(&folder, &document);
     assert!(document.contains("<ebucore:artefact typeLabel=\"audio equipment\"><ebucore:artefactModel>M460</ebucore:artefactModel></ebucore:artefact>"), "{document}");
-    let (imported, asset) = store.import_ebucore(EXPORT, &document, &operator()).unwrap();
+    let (imported, asset) = store.import_ebucore(EXPORT, &document, &privileged("import")).unwrap();
     let mut expected = both();
     expected[0]["agent"].as_object_mut().unwrap().remove("agreed");
     assert_eq!((equipment(&asset), imported.not_read), (expected.to_vec(), vec![]));
-    assert_eq!(store.import_ebucore(TAKE, &document, &operator()).unwrap().0.added, 0);
+    assert_eq!(store.import_ebucore(TAKE, &document, &privileged("import")).unwrap().0.added, 0);
     assert_eq!((found(&store, "ribbon").len(), found(&store, "m460").len(), found(&store, "0042").len()), (2, 2, 2));
 }
 

@@ -2,6 +2,7 @@
 //! The tests of the routes, on the database of the test program (wbs_log gives each test program a folder of its own).
 
 use super::*;
+use wbs_common::guard::Caller;
 use wbs_plugin::reply::Reply;
 
 const ASSET: &str = "019b7212-0000-7000-8000-00000000000a";
@@ -56,13 +57,97 @@ fn the_provider_is_in_the_documents() {
     assert_eq!(send("GET", "/api/catalogue/ebucore", &format!("uuid={ASSET}&form=card")).0, 400);
 }
 
-/// Checks the data types that no route edits.
-fn the_other_tiers_are_not_edited_here() {
-    // What only a part of the Tap may write is shown, and not edited here.
+/// Checks the tiers that need a privileged action (WardBeckSystems/WBSps.ca-Site-building-tools#161).
+fn the_other_tiers_are_not_edited_without_a_privileged_action() {
     for (data_type, tier) in [("formats", "technical"), ("loudness", "technical"), ("publication_history", "technical"), ("rights", "rights")] {
         let (status, answer) = act(json!({"action": "add", "uuid": ASSET, "data_type": data_type, "value": {}}));
         assert!(status == 400 && answer["error"].as_str().unwrap().contains(&format!("the {tier} tier")), "{answer}");
     }
+}
+
+/// Sends a request as this caller, for the route `asked`.
+fn act_as(caller: Caller, asked: &str, body: &Value) -> (u16, Value) {
+    let who = wbs_plugin::rewindle::Who::named("xtm:page");
+    wbs_plugin::caller::as_caller(asked, caller, || wbs_plugin::rewindle::as_client(who, || act(body.clone())))
+}
+
+/// Only this computer with the token does a privileged action, until the owner's file says otherwise.
+fn a_privileged_action_needs_the_right_caller_and_a_reason() {
+    const ROUTE: &str = "/api/catalogue";
+    const TRUSTED: Caller = Caller::ThisComputerWithToken;
+    let request = |number: u32, reason: Value| json!({"action": "add", "uuid": ASSET, "data_type": "rights", "value": {"rights_id": format!("urn:example:rights:{number}")}, "privileged": {"reason": reason}});
+    let is_refused = |(status, answer): (u16, Value), reason: &str| assert!(status == 400 && answer["error"].as_str().unwrap().contains(reason), "{answer}");
+    let first = request(1, json!("the contract came"));
+    is_refused(act(first.clone()), "not for inside");
+    for (caller, name) in [(Caller::Inside, "inside"), (Caller::AnotherComputer, "another-computer"), (Caller::ThisComputer, "this-computer")] {
+        is_refused(act_as(caller, ROUTE, &first), &format!("not for {name}: its role editor"));
+    }
+    // A trusted caller of another route lends its right to nobody.
+    is_refused(act_as(TRUSTED, "/api/logic", &first), "not for inside");
+    is_refused(act_as(TRUSTED, ROUTE, &request(1, json!(" "))), "the reason of a privileged action");
+    is_refused(act_as(TRUSTED, ROUTE, &request(1, Value::Null)), "invalid type");
+    let mut without = first.clone();
+    without.as_object_mut().unwrap().remove("privileged");
+    is_refused(act_as(TRUSTED, ROUTE, &without), "the rights tier");
+    assert_eq!(get("history=1").1, json!({"history": []}));
+    assert_eq!(act_as(TRUSTED, ROUTE, &first).0, 200);
+    let record = &get(&format!("history={ASSET}")).1["history"][0];
+    assert_eq!((&record["caller"], &record["role"], &record["client"], &record["reason"], &record["old"]), (&json!("this-computer-with-token"), &json!("keeper"), &json!("xtm:page"), &json!("the contract came"), &Value::Null));
+    let roles = get("roles=1").1;
+    assert_eq!((&roles["callers"]["this-computer"], &roles["from"], &roles["has_token"], &roles["error"]), (&json!("editor"), &json!("delivered"), &json!(false), &Value::Null));
+    // The owner gives this computer the rights without the token. No restart is needed.
+    let path = file().with_file_name("catalogue-roles.json");
+    let owner = json!({"roles": {"editor": ["descriptive"], "rights-manager": ["descriptive", "rights"]},
+        "callers": {"inside": "editor", "another-computer": "editor", "this-computer": "rights-manager", "this-computer-with-token": "rights-manager"}});
+    std::fs::write(&path, owner.to_string()).unwrap();
+    assert_eq!(act_as(Caller::ThisComputer, ROUTE, &request(2, json!("the owner said so"))).0, 200);
+    assert_eq!(get("roles=1").1["from"], "file");
+    // A broken file closes the privileged actions, also for the caller that the delivered roles trust, and nothing else.
+    std::fs::write(&path, "{").unwrap();
+    is_refused(act_as(TRUSTED, ROUTE, &request(3, json!("a reason"))), "catalogue-roles.json");
+    assert!(get("roles=1").1["error"].as_str().unwrap().contains("catalogue-roles.json"));
+    let title = json!({"kind": "alternative", "texts": [{"text": "Still open"}]});
+    assert_eq!(act(json!({"action": "add", "uuid": ASSET, "data_type": "titles", "value": title})).0, 200);
+    std::fs::remove_file(&path).unwrap();
+    // A page finds the tier of each field.
+    let fields = get("fields=1").1;
+    let events = fields["data_types"].as_array().unwrap().iter().find(|data_type| data_type["name"] == "events").unwrap();
+    assert!(events["fields"].as_array().unwrap().contains(&json!({"field": "position.timecode", "tier": "technical"})));
+    assert_eq!((get("history=1&before=x").0, get("history=take").0), (400, 400));
+}
+
+/// A correction goes to what was made from the asset, after its preview (WardBeckSystems/WBSps.ca-Site-building-tools#162).
+fn a_correction_goes_down_after_its_preview() {
+    const SOURCE: &str = "019b7212-0000-7000-8000-0000000000a1";
+    const COPY: &str = "019b7212-0000-7000-8000-0000000000a2";
+    for body in [
+        json!({"action": "register", "uuid": SOURCE}), json!({"action": "register", "uuid": COPY}),
+        json!({"action": "add", "uuid": COPY, "data_type": "relations", "value": {"relation": "isDerivedFrom", "target": {"asset": SOURCE}}}),
+        json!({"action": "add", "uuid": SOURCE, "data_type": "titles", "value": {"kind": "main", "texts": [{"text": "Snow"}]}}),
+    ] {
+        assert_eq!(act(body).0, 200);
+    }
+    let question = format!("propagate={SOURCE}&data_type=titles");
+    let seen = get(&question).1;
+    assert_eq!((&seen["count"], &seen["changes"][0]["uuid"], &seen["needs"]), (&json!(1), &json!(COPY), &json!(["descriptive"])));
+    let correct = |plan: &Value| act(json!({"action": "propagate", "uuid": SOURCE, "data_type": "titles", "plan": plan}));
+    assert_eq!(act(json!({"action": "inheritance", "uuid": COPY, "data_type": "titles", "kind": "main", "local": true})).0, 200);
+    assert_eq!(correct(&seen["plan"]).0, 409);
+    assert_eq!(act(json!({"action": "inheritance", "uuid": COPY, "data_type": "titles", "kind": "main"})).0, 400, "local is missing");
+    assert_eq!(act(json!({"action": "inheritance", "uuid": COPY, "data_type": "titles", "kind": "main", "local": false})).0, 200);
+    assert_eq!(correct(&get(&question).1["plan"]), (200, json!({"uuid": SOURCE, "data_type": "titles", "changed": 1, "files": 0})));
+    assert_eq!(get(&format!("uuid={COPY}")).1["inheritance"], json!([{"data_type": "titles", "kind": "main", "state": "inherited", "from": SOURCE}]));
+    for wrong in [format!("propagate={SOURCE}"), format!("{question}&delivered=yes"), format!("propagate={SOURCE}&data_type=formats"), format!("{question}&limit=0")] {
+        assert_eq!(get(&wrong).0, 400, "{wrong}");
+    }
+    assert_eq!(get("propagate=019b7212-0000-7000-8000-0000000000a3&data_type=titles").0, 404);
+}
+
+/// The undo puts back parameters and values of the statebase. The catalogue declares none, so an undo cannot bring an old value
+/// back past the history. (A control protocol that calls the route itself is `inside`, as above.)
+fn the_undo_has_no_way_in() {
+    assert!(wbs_plugin::params::all().is_empty());
+    assert!(wbs_plugin::rewindle::log().changes.is_empty(), "the edits so far are not in the log of the undo");
 }
 
 /// Adds an item at 1 a.m. that is on the broadcast day before, and reads both days.
@@ -212,13 +297,16 @@ fn the_routes_register_edit_search_and_export() {
     an_address_gives_the_file_where_it_is_now();
     the_plan_is_beside_the_history();
     the_provider_is_in_the_documents();
-    the_other_tiers_are_not_edited_here();
+    the_other_tiers_are_not_edited_without_a_privileged_action();
+    a_privileged_action_needs_the_right_caller_and_a_reason();
+    the_undo_has_no_way_in();
     // What everybody can read of the state has no metadata in it.
     assert_eq!(get("").1["assets"], 2);
     assert_eq!(get("assets=0").1["assets"].as_array().unwrap().len(), 2);
     assert_eq!(get("queue=1").1, json!({"queue": []}));
     check_broadcast_day();
     check_people();
+    a_correction_goes_down_after_its_preview();
     for (body, status, reason) in [
         (json!({"action": "dance"}), 400, "unknown variant"),
         (json!({"action": "add", "uuid": ASSET}), 400, "missing field"),

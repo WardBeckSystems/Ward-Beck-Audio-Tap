@@ -230,7 +230,7 @@ metadata into export files that have an export profile, and never into an archiv
 | GET | Gives |
 |---|---|
 | `/api/catalogue` | `{state, assets, write_back, data_types, profiles}`. `state` is `ready`, or `unavailable` with the `error` |
-| `/api/catalogue?uuid=<uuid>` | The asset: `role` (`archived`, `export`), `revision`, `files`, and `entries` by data type, each `{entry_id, value, source, changed_at, may_leave}`. `may_leave` false: the value goes into no document. A person beside a value (`attributor`, `agent`) without `agreed` is left out of the documents, and the value is not; a rating by such a person (`provider`) stays out as a whole |
+| `/api/catalogue?uuid=<uuid>` | The asset: `role` (`archived`, `export`), `revision`, `files`, `inheritance` (`[{data_type, kind, state, from}]`: which fields are `inherited` and which are `local`), and `entries` by data type, each `{entry_id, value, source, changed_at, may_leave}`. `may_leave` false: the value goes into no document. A person beside a value (`attributor`, `agent`) without `agreed` is left out of the documents, and the value is not; a rating by such a person (`provider`) stays out as a whole |
 | `/api/catalogue?search=<words>` | `{found: [{uuid, entry_id, data_type, language, text}]}`. `&language=fr`, `&data_type=titles`, `&limit=` |
 | `/api/catalogue?lineage=<uuid>` | The relations of an asset from both ends, `relations: [{entry_id, relation, asset, target, side}]`, and over every step its `ancestors` and `descendants`, `[{uuid, steps, in_catalogue}]`. `complete` is false when there are more than 10000 of one of the three |
 | `/api/catalogue?address=<urn:uuid:…>` | Which file has this address now: `{address, uuid, state, files: [{path, from}], reason, absent, not_asked}`. It looks at the places that the catalogue has, in the folders of SPROCKETS with the connected drives, and in the stores of IMPORT, and reads the UUID in each file before it gives it. `state` is `found`, `quarantined` (then `files` is empty), `not found`, or `unknown` when a part of the Tap could not be asked. `absent` has the places that are not connected. The first look at a large drive can take minutes. The carts, the loops and the players find a moved file with it |
@@ -240,17 +240,23 @@ metadata into export files that have an export profile, and never into an archiv
 | `/api/catalogue?reconcile=<uuid>` | What is planned beside what was published: `{planned: [{planned, as_run, matched_by, late_seconds, longer_seconds}], not_planned}`. `matched_by` is `identifier` or `time`; `&tolerance=<seconds>` (1800) is the most between two times |
 | `/api/catalogue?broadcast_day=<2026-12-30>` | `{dates: [{uuid, entry_id, kind, broadcast_day, date, time}]}`: the dates on that broadcast day, in the order in which they happen. An item at 1 a.m. with the broadcast day before is there. With no declared broadcast day, the day is that of the date |
 | `/api/catalogue?queue=1` | The files of the write-back queue: `queued`, `running`, `done`, `refused` or `failed`, with the `message` |
+| `/api/catalogue?fields=1` | `{data_types: [{name, tier, fields: [{field, tier}]}]}`: the tier of every field, `descriptive`, `technical` or `rights` |
+| `/api/catalogue?roles=1` | Who may do a privileged action: `{roles, callers, from, has_token, error}`. `from` is `delivered`, or `file` for the `catalogue-roles.json` of the owner. With `has_token` false nobody can as delivered |
+| `/api/catalogue?history=<uuid>` | Every change of a technical or a rights field, the newest first: `{history: [{record, uuid, entry_id, data_type, action, tiers: [{tier, field}], old, new, revision, changed_at, authority, caller, role, client, declared_name, source_kind, reason}]}`. `authority` is `privileged` or `program`. `1` in place of the UUID: of all assets. `&before=<record>`, `&limit=` (50, at most 1000) |
+| `/api/catalogue?propagate=<uuid>&data_type=<name>` | What a correction of this asset would change in everything that was made from it (WBSps.ca-Site-building-tools #162): `{plan, complete, needs, not_passed_on, count, files, changes: [{uuid, steps, through, role, revision, made_from, files, fields: [{kind, from, changes: [{action, entry_id, old, new}]}]}], unchanged_count, unchanged: [{uuid, steps, through, kind?, reason}]}`. `reason`: `local`, `declared_local`, `inherited_from_another`, `delivered`, `held`, `not_in_catalogue`, `same`. `&delivered=1`: also in what was delivered. `&offset=`, `&limit=` (100, at most 1000) are for both lists; `plan` and the counts are of all of it |
 | `/api/catalogue?provider=1` | `{provider}`: who provides the EBUCore documents, or `null` |
 | `/api/catalogue/ebucore?uuid=<uuid>` | The EBUCore document (XML, Extensible Markup Language). `&form=rdf`: the same as linked data, RDF (Resource Description Framework) in XML, with the terms of the EBUCore ontology; a comment at its end names what the ontology has no place for. `&data_types=titles,languages`: XML with these data types only; rights are refused |
 
 | POST body | Does |
 |---|---|
 | `{"action": "register", "path"}` | Reads the identity in a WAVE file (RF64 and BW64 too) or a FLAC copy of SPROCKETS and keeps the asset with this place. `"uuid"` in place of `"path"`: an asset with no file |
-| `{"action": "add", "uuid", "data_type", "value", "source"?, "revision"?}` | Adds a value |
-| `{"action": "change", "uuid", "entry_id", "value", "source"?, "revision"?}` | Puts a value in the place of another |
-| `{"action": "remove", "uuid", "entry_id", "revision"?}` | Removes a value |
-| `{"action": "import", "uuid", "xml", "source"?, "revision"?}` | Adds the values of an EBUCore document; `imported.not_read` says what was left out |
+| `{"action": "add", "uuid", "data_type", "value", "source"?, "revision"?, "privileged"?}` | Adds a value |
+| `{"action": "change", "uuid", "entry_id", "value", "source"?, "revision"?, "privileged"?}` | Puts a value in the place of another |
+| `{"action": "remove", "uuid", "entry_id", "source"?, "revision"?, "privileged"?}` | Removes a value |
+| `{"action": "import", "uuid", "xml", "source"?, "revision"?, "privileged"?}` | Adds the values of an EBUCore document; `imported.not_read` says what was left out |
 | `{"action": "archive", "uuid"}` | Makes an export archived, for good |
+| `{"action": "propagate", "uuid", "data_type", "plan", "delivered"?, "source"?, "privileged"?}` | Does what the preview with this `plan` shows, and the same `delivered`. 409: something changed since. Gives `{uuid, data_type, changed, files}` |
+| `{"action": "inheritance", "uuid", "data_type", "kind"?, "local", "revision"?, "privileged"?}` | `local` true: no correction changes this field of the asset. False: the next one does. `kind` where the values have one |
 | `{"action": "profile", "name", "data_types"}` | Makes an export profile: the data types that may go into a file. `null` removes it |
 | `{"action": "file_profile", "path", "profile"}` | Gives an export file its profile and writes it. `null`: nothing is written any more |
 | `{"action": "retry", "path"}` | Puts a `refused` or `failed` file into the queue again |
@@ -259,6 +265,12 @@ metadata into export files that have an export profile, and never into an archiv
 `source` is `{kind, name?, reference?}`, `kind` being `operator`, `file`, `import` or `measurement`. With `revision`, the
 answer is 409 when somebody else changed the asset since. 400: a wrong request. 404: no such asset, entry or file. 503: the
 database is locked, damaged or of a newer version. The log has the action and the UUID, not the values.
+
+`privileged` is `{"reason": "…"}`. It is the only way to change a technical or a rights field (WBSps.ca-Site-building-tools #161): the
+timecode, the format, the loudness, the publications and the rights. As delivered it needs a request from this computer that also
+gives `WBS_API_TOKEN` (`Authorization: Bearer <token>`); everybody else gets 400 with the reason. It goes into the history. What it
+cannot protect: [utils/asset-catalogue](../utils/asset-catalogue/README.md#what-this-cannot-protect). `register` puts into `not_kept` what
+the file says now and the catalogue does not take.
 
 ```sh
 curl -s -X POST http://127.0.0.1:8467/api/catalogue -d '{"action": "add", "uuid": "<uuid>", "data_type": "titles",

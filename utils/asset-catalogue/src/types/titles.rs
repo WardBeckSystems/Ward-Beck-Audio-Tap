@@ -6,6 +6,7 @@
 //! a status and dates.
 
 use crate::entry::{Entry, EntryRow, Tier};
+use crate::fields::{Passing, descriptive, Field, DATES, TERM, TEXT};
 use crate::shared::{check_optional, Dates, LanguageText, Term};
 use crate::xml::{attribute_of, children_named, Element};
 use roxmltree::Node;
@@ -47,8 +48,14 @@ pub struct Title {
 impl Entry for Title {
     const NAME: &'static str = "titles";
     const TIER: Tier = Tier::Descriptive;
+    const FIELDS: &'static [Field] = &[
+        descriptive("kind"), descriptive("texts").with(TEXT), descriptive("type").with(TERM), descriptive("status").with(TERM),
+        descriptive("dates").with(DATES), descriptive("length"), descriptive("geographical_scope"),
+        descriptive("geographical_exclusion_scope"), descriptive("note").passing(Passing::OwnStays),
+    ];
     const ELEMENTS: &'static [&'static str] = &["title", "alternativeTitle"];
     const MIGRATIONS: &'static [&'static str] = &[include_str!("../../migrations/titles/1.sql")];
+    const INHERITED: Option<&'static [&'static str]> = Some(&["main", "alternative"]);
 
     fn check(&self) -> Result<(), String> {
         LanguageText::check_list("a title", &self.texts)?;

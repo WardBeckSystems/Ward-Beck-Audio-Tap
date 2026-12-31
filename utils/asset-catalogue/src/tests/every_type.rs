@@ -2,9 +2,9 @@
 //! One asset with a value of every data type: its document out, and back into another asset. Each type has its own round
 //! trip in types/; here is what one type does to another.
 
-use super::{check_schema, operator, values_of, Folder, EXPORT, TAKE};
+use super::{check_schema, privileged, values_of, Folder, EXPORT, TAKE};
 use crate::types::DATA_TYPES;
-use crate::{Edit, Source, Store, Tier};
+use crate::Store;
 use serde_json::{json, Value};
 
 /// A person who agreed to be named, or not.
@@ -93,18 +93,10 @@ fn as_it_comes_back(data_type: &str, mut value: Value) -> Option<Value> {
     Some(value)
 }
 
-/// Gives the edit that may change this data type: a person's for what people declare, and the Tap's for the rest.
-fn edit_for(tier: Tier) -> Edit {
-    if tier == Tier::Descriptive { operator() } else { Edit::by_system(Source::of("import")) }
-}
-
-/// Imports the document for a person and then for the Tap, as each may set what the other may not. Gives how many values were
-/// added, and what was not read for another reason than that.
+/// Imports the document as a privileged action, which may set every tier. Gives how many values were added, and what was not read.
 fn import(store: &Store, uuid: &str, document: &str) -> (usize, Vec<String>) {
-    let (by_person, _) = store.import_ebucore(uuid, document, &operator()).unwrap();
-    let (by_system, _) = store.import_ebucore(uuid, document, &edit_for(Tier::Technical)).unwrap();
-    let is_other = |reason: &String| !reason.ends_with("tier cannot be edited here") && !reason.ends_with("only a person sets this value");
-    (by_person.added + by_system.added, by_person.not_read.into_iter().chain(by_system.not_read).filter(is_other).collect())
+    let (imported, _) = store.import_ebucore(uuid, document, &privileged("import")).unwrap();
+    (imported.added, imported.not_read)
 }
 
 #[test]
@@ -117,8 +109,7 @@ fn a_document_with_every_data_type_comes_back_whole() {
         assert!(values().iter().any(|(name, _)| *name == data_type.name), "{} has no value here: add one", data_type.name);
     }
     for (data_type, value) in values() {
-        let tier = DATA_TYPES.iter().find(|known| known.name == data_type).unwrap().tier;
-        store.add(TAKE, data_type, &value, &edit_for(tier)).unwrap();
+        store.add(TAKE, data_type, &value, &privileged("operator")).unwrap();
     }
     let document = store.ebucore(TAKE).unwrap();
     check_schema(&folder, &document);

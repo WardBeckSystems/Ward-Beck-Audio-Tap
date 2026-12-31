@@ -12,6 +12,7 @@
 
 use crate::entry::{Entry, EntryRow, Tier};
 use crate::error::{refused, Error, Result as StoreResult};
+use crate::fields::{technical, Field};
 use crate::shared::{check_optional, check_text, LanguageText};
 use crate::store::{changed, data_type_of, replace, role_of, uuid_of, Edit, Source, Store};
 use crate::xml::{attribute_of, children_named, is_ebucore, tell_others, text_of, Element};
@@ -157,9 +158,18 @@ impl Loudness {
     }
 }
 
+/// Every form of `Reading`.
+const READING: &[Field] = &[technical("state"), technical("value"), technical("unit"), technical("reason")];
+
 impl Entry for Loudness {
     const NAME: &'static str = "loudness";
     const TIER: Tier = Tier::Technical;
+    const FIELDS: &'static [Field] = &[
+        technical("integrated_loudness").with(READING), technical("loudness_range").with(READING),
+        technical("true_peak").with(READING), technical("maximum_momentary").with(READING),
+        technical("maximum_short_term").with(READING), technical("standards"), technical("recommendation"),
+        technical("tool").with(&[technical("name"), technical("version"), technical("engine")]),
+    ];
     const ELEMENTS: &'static [&'static str] = &["format"];
     const MIGRATIONS: &'static [&'static str] = &[include_str!("../../migrations/loudness/1.sql")];
 

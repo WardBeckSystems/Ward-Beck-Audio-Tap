@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::types::DATA_TYPES;
-use crate::{DataType, Error, Source, Tier};
+use crate::{DataType, Error, Source};
 use rusqlite::Connection;
 use std::time::Instant;
 
@@ -91,19 +91,12 @@ fn a_wrong_request_changes_nothing() {
 }
 
 #[test]
-fn a_person_cannot_edit_the_technical_and_the_rights_tier() {
-    use crate::Authority;
-    assert!(Authority::Operator.may_edit(Tier::Descriptive) && !Authority::Operator.may_edit(Tier::Technical) && !Authority::Operator.may_edit(Tier::Rights));
-    assert!(Authority::System.may_edit(Tier::Technical) && Authority::System.may_edit(Tier::Rights));
-}
-
-#[test]
 fn the_names_of_the_data_types_are_their_own() {
     let mut names: Vec<_> = DATA_TYPES.iter().map(|data_type| data_type.name).collect();
     names.sort_unstable();
     names.dedup();
     assert_eq!(names.len(), DATA_TYPES.len());
-    assert!(!names.contains(&"core") && !names.contains(&"exchange"), "these are the names of other migrations");
+    assert!(!["core", "exchange", "history", "inheritance"].iter().any(|name| names.contains(name)), "these are the names of other migrations");
     // EBUCore has no element for a tempo or a key: that type goes into no document.
     assert!(DATA_TYPES.iter().all(|data_type| !data_type.migrations.is_empty() && (!data_type.elements.is_empty() || data_type.name == "music")));
 }
@@ -135,7 +128,7 @@ fn an_empty_database_gets_every_table_and_opens_again_without_a_write() {
     let store = folder.store();
     assert_eq!(changes(&store), before);
     let ran: i64 = store.connection().query_row("SELECT count(*) FROM migration", [], |row| row.get(0)).unwrap();
-    assert_eq!(ran as usize, 2 + DATA_TYPES.iter().map(|data_type| data_type.migrations.len()).sum::<usize>());
+    assert_eq!(ran as usize, 4 + DATA_TYPES.iter().map(|data_type| data_type.migrations.len()).sum::<usize>());
 }
 
 #[test]

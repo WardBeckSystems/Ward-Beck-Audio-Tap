@@ -6,6 +6,7 @@
 //! from speech to text. The type says which. A note with no position is a description of the asset (#175).
 
 use crate::entry::{Entry, EntryRow, Tier};
+use crate::fields::{descriptive, Field, PARTY, POSITION, TERM};
 use crate::shared::{check_language, check_link, check_optional, check_text, LanguageText, Term};
 use crate::timeline::{self, Position};
 use crate::types::people::Party;
@@ -40,6 +41,10 @@ pub struct TextLine {
 impl Entry for TextLine {
     const NAME: &'static str = "text_lines";
     const TIER: Tier = Tier::Descriptive;
+    const FIELDS: &'static [Field] = &[
+        descriptive("text"), descriptive("language"), descriptive("position").with(POSITION), descriptive("type").with(TERM),
+        descriptive("agent").with(PARTY), descriptive("link"), descriptive("identifier"), descriptive("order"),
+    ];
     /// `part` too: a line with a duration or a timecode is in one.
     const ELEMENTS: &'static [&'static str] = &["textLine", "part"];
     const MIGRATIONS: &'static [&'static str] = &[include_str!("../../migrations/text_lines/1.sql")];

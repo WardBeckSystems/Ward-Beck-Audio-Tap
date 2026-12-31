@@ -17,6 +17,98 @@ file. The crate `wbs-asset-catalogue` is a library; `apps/catalogue` gives it it
 - **The names are those of EBUCore** (EBU (European Broadcasting Union) Tech 3293, schema 1.10.1). A term has a label and,
   when there is one, a link that resolves. The vocabularies are in `ebu/ebu_cs`: use the term, never a list by hand.
 
+## Who may change what (#161)
+
+Each field of each data type has one of three tiers (`Entry::FIELDS`; `GET /api/catalogue?fields=1` lists them):
+
+| Tier | What is in it | Who |
+|---|---|---|
+| `descriptive` | Titles, people, descriptions, tags, markers and their places | Everybody who may use the Tap |
+| `technical` | `formats` (with the start on the timeline), `loudness`, `publication_history`, and the timecode of every position in `events`, `parts`, `text_lines` and `equipment` | A privileged action |
+| `rights` | `rights`, and the rights that a planned or published event names (`rights_ids`) | A privileged action |
+
+- **The fields decide, not the data type.** Everybody may move a marker, and not change, add or remove its timecode. A field
+  that is in no list is closed, and `tests/every_field.rs` fails until it has a tier.
+- **A privileged action** is an edit or an import with `"privileged": {"reason": "…"}`. It needs a role with the tier, and a
+  reason.
+- **A role belongs to a kind of caller, not to a person.** The Tap has one shared token and no users. The guard
+  (`utils/common/src/guard.rs` in the core) tells four kinds apart. [roles.json](roles.json) gives each a role:
+
+| Caller | Means | Role as delivered |
+|---|---|---|
+| `inside` | A control protocol, a LOGIC program, another part of the Tap, or a request that came through another route | `editor`: descriptive. It can never have more |
+| `another-computer` | It gave the token: each user on the network does | `editor` |
+| `this-computer` | A loopback address with no token: a page in a browser here, a script | `editor` |
+| `this-computer-with-token` | A loopback address, and it gave `WBS_API_TOKEN` although it did not need to | `keeper`: all three tiers |
+
+So with no `WBS_API_TOKEN` nobody does a privileged action. The owner changes the roles in `catalogue-roles.json` beside
+the database, in the form of `roles.json`. No route writes that file. When it cannot be read, no privileged action is done.
+
+**The history** (`GET /api/catalogue?history=<uuid>`) has every change of the technical and the rights tier and every
+privileged action: when, the caller, the role, the reason, the old and the new value. It is written in the transaction of the
+change, and the database refuses to change or remove a record. `client` and `declared_name` are what the caller says of itself:
+nobody checks them. It is in the catalogue and not in the asset ledger (#154), which takes no names, no values and no free
+text by design.
+
+Every way in has the same check: the routes, an import of a document (what is refused is in `not_read`), and a file that is
+registered again. A header can be edited, so a technical value of a known file is taken only when the file was finished since,
+and is told in `not_kept` otherwise. The undo of the Tap (REWINDLE) does not reach the catalogue. A write-back only reads the
+catalogue, and puts no field of the tier `rights` into a file.
+
+### What this cannot protect
+
+- **It does not know who somebody is.** Everybody with the token on this computer is the same caller. The history says which
+  kind of caller it was, not which person.
+- **Whoever can write the files of this user** can change the database, the history and the roles without the Tap. The history
+  has no hash chain. Only the permissions of the computer and a copy in another place help.
+- **A proxy, a tunnel (`ssh -L`) or a remote desktop** that ends on this computer looks like this computer.
+- **A page that has the token** can use it: a page that keeps it, or a listed page with a fault, gives it away. A page should ask for
+  it at each privileged action and forget it.
+- **Reading is not restricted.** Everybody who may use the Tap reads the rights and the history, with the names in them.
+- **The first registration of a file is believed**: a header that was wrong before the catalogue saw it is what the catalogue has.
+  A recording with no checksum of its audio is known by its UUID alone.
+- Rights leave the catalogue in one way: in the document of `GET /api/catalogue/ebucore`, when a privileged action set `may_leave` (#185).
+- A name in the history stays there, also when the value is removed.
+
+## A correction goes down the lineage (#162)
+
+A corrected name or notice goes from one asset to everything that was made from it, in two steps: a preview, and the same thing done.
+
+**Inherited or local.** A field is one data type of one asset. Where the values have a `kind`, each kind is a field: the main titles are
+one, the alternative titles another. `inheritance` of an asset gives the state of each:
+
+| State | Means | A correction |
+|---|---|---|
+| `inherited` | The values came from the asset `from`, or a person said that they are inherited | Changes them |
+| `local` | The asset has values of its own, or a person said that the field is local, also when it is empty | Leaves them |
+| Not in the list | No values, and nobody said anything | Fills the field |
+
+- Values that were there before stay `local`. A person opens a field with `{"action": "inheritance", "local": false}`.
+- Every edit of an inherited field makes the whole field local, also an import and the removal of its last value.
+- **What is of the file stays with the file**: a descendant never gets the `note` of the origin, and keeps its own.
+- Can be inherited (`Entry::INHERITED`): `titles`, `people`, `subjects`, `descriptions`, `types`, `coverage`, `ratings`, `rights`.
+  All the others are about their own file or asset: the format, the loudness, the markers, the text lines, the identifiers.
+- Rights need a privileged action with a role for them. `may_leave` is never copied: it has to be said for each asset. Rights with
+  `format_ids` name a format of their own file and are not passed on.
+- `agreed` of a person is copied with the name: it says that this person's name may leave.
+
+**The preview** (`GET /api/catalogue?propagate=<uuid>&data_type=titles`) lists each value that changes, with the old and the new one, the
+files that are then written, and each asset that stays, with why. `plan` is the checksum of all of it. **To do it**, send this `plan`. It
+is made again in the transaction that writes, and refused (409) when anything in it is different: an edit, a new descendant, a hold.
+All of it is done, or nothing.
+
+- It goes to every descendant, each once, so a loop ends. It also goes on behind an asset that has a value of its own.
+- A value from a nearer asset stays: when the edit gave the mix its title, the take does not change it. So does one from another
+  source. With two sources the one that came first stays; `made_from` shows them.
+- **A delivered asset stays as it is**, unless the request has `delivered`. Delivered means: it has a value in `publication_history`,
+  which is the only sign that the catalogue has.
+- **An archived file is never written.** The catalogue has the corrected values of an archived asset all the same. The write-back
+  queue writes the exports with an export profile, as after every edit.
+- A held asset stays as it is: `check_hold` in store.rs is the one function that says so.
+- At most 200 000 descendants. When there are more it does nothing. 20 000 took 1 second to preview and 5 seconds to do on a desktop
+  computer (release build). While it writes, the other requests to the catalogue wait, and
+  another program that edits it gets "busy" after 5 seconds.
+
 ## Relations and lineage
 
 A relation (`src/types/relations.rs`) has the name of its EBUCore element: `isDerivedFrom`, `isVersionOf`, `hasPart`. Its
@@ -85,6 +177,11 @@ file above 4 gigabytes, a file whose audio has changed, and a file with an `axml
 | `src/types/<name>.rs` | One data type |
 | `src/types/mod.rs` | The list of the data types |
 | `src/entry.rs` | The contract of a data type: the trait `Entry` |
+| `src/fields.rs` | The tier of every field, and which tiers an edit changes |
+| `src/roles.rs`, `roles.json` | Which kind of caller may do a privileged action |
+| `src/history.rs` | The record of these changes |
+| `src/inheritance.rs` | Which fields are inherited and which are local |
+| `src/propagation.rs` | The preview of a correction, and doing it |
 | `src/shared.rs` | The shapes that many types share: `LanguageText`, `Term`, `Dates` |
 | `src/store.rs`, `search.rs` | The assets, the edits, the search |
 | `src/take_search.rs`, `sound_categories.rs` | The search for takes, and the picker of sound categories |
@@ -95,7 +192,7 @@ file above 4 gigabytes, a file whose audio has changed, and a file with an `axml
 | `src/exchange.rs` | What the document has beside the data types: its provider and the checksum of the audio |
 | `src/linked_data.rs` | The document as linked data, RDF (Resource Description Framework) |
 | `src/write_back.rs`, `wave.rs` | The queue, and the WAVE files |
-| `migrations/core/`, `migrations/exchange/` | The shared tables, and the provider |
+| `migrations/core/`, `exchange/`, `history/`, `inheritance/` | The shared tables, the provider, the history, and what is inherited |
 | `migrations/<name>/` | The tables of one data type |
 
 ## CONTRIBUTING: add a data type
@@ -114,7 +211,9 @@ files and add one line. No other file changes, so many people can each add a typ
    with a language, for terms or for dates: `row.save_texts`, `save_term` and `save_dates` keep them in the shared tables.
 2. **The type**, `src/types/<name>.rs`: a structure with `#[serde(deny_unknown_fields)]`, optional fields as `Option` with
    `#[serde(default, skip_serializing_if = "Option::is_none")]`, and `impl Entry` for it. The structure is the JSON form of
-   the API. Choose the tier: `Technical` and `Rights` cannot be edited through the route until people have roles (#161).
+   the API. List every field in `FIELDS` with its tier, and what is inside it: `descriptive("type").with(TERM)`. `TIER` is
+   the lowest of them. A technical or a rights field changes only by a privileged action. When what was made from the asset
+   has the same values, set `INHERITED` to their kinds, and `.passing(…)` for a field that is about the file.
 3. **The tests**, `src/types/<name>_tests.rs`: the "Done when" of the issue, a round trip through EBUCore XML with
    `check_schema`, and one wrong value for each check. Count only the entries of your own type: other types come later.
 4. **The line**, in `src/types/mod.rs` under the comment of your issue: `<name>::<Structure>,`. Leave the comments: they
@@ -135,10 +234,12 @@ Special cases:
   the place of what the file said before. A header that does not say something leaves it absent.
 - **The revision when a file is registered**: a new asset is at revision 0 with all that its file gives (`from_file` and
   `from_source`). An asset that was there goes up by one when the file gives something new.
+- **An enumeration with a tag inside or without one** (`untagged`): `tests/every_field.rs` cannot see its fields and asks for a check
+  of its own.
 - **Personal data** (#173): keep whether it is declared, and give that from `may_leave`. A value that may not leave stays
   out of every document and every file.
-- **The tier `Rights`** (#185): no export profile takes it, so it goes into no file, and a value with the source `file` is
-  refused. In a document it goes only when `may_leave` says so.
+- **The tier `Rights`** (#185): no export profile takes it, and a field of it in another data type is left out of the file. A
+  value of a rights data type with the source `file` is refused. In a document it goes only when `may_leave` says so.
 - **A person or an organisation inside a value** (who wrote a tag): use `Party` of `src/types/people.rs`, with `Party::save`,
   `load`, `read_beside`, and `add_attributor` or `related_agent`. It leaves out a person who did not agree to be named, and the value itself still leaves.
 - **What an import cannot keep**: `xml::tell_others` tells the names of the lost parts, and never their values.
