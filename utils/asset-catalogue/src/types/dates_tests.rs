@@ -139,3 +139,40 @@ fn the_days_beside_a_month_a_year_and_a_leap_day_are_one_apart() {
         assert_eq!(day_number(next) - day_number(day), 1, "{day}");
     }
 }
+
+/// Writes a finished take with the chunks `bext`, `fmt `, iXML and `data`. `started`: what SPROCKETS writes as the start of the capture.
+fn write_take(path: &std::path::Path, uuid: &str, day: &str, started: Option<&str>) {
+    let audio = [0u8; 6];
+    let mut broadcast = vec![0u8; 602];
+    broadcast[320..330].copy_from_slice(day.as_bytes());
+    // The time of UTC (Coordinated Universal Time), as SPROCKETS writes it there: on its own it would be read as another day.
+    broadcast[330..338].copy_from_slice(b"01:15:00");
+    let started = started.map(|started| format!("<CAPTURE_START>{started}</CAPTURE_START>")).unwrap_or_default();
+    let identity = format!("<BWFXML><FILE_UID>{uuid}</FILE_UID><WARD_BECK>{started}<AUDIO_SHA256>{}</AUDIO_SHA256></WARD_BECK></BWFXML>", crate::tests::sha256(&audio));
+    let format = [&[1, 0, 1, 0][..], &48_000u32.to_le_bytes(), &144_000u32.to_le_bytes(), &[3, 0, 24, 0]].concat();
+    let chunk = |name: &[u8], content: &[u8]| [name, &(content.len() as u32).to_le_bytes(), content, &vec![0; content.len() % 2]].concat();
+    let body = [b"WAVE".to_vec(), chunk(b"bext", &broadcast), chunk(b"fmt ", &format), chunk(b"iXML", identity.as_bytes()), chunk(b"data", &audio)].concat();
+    std::fs::write(path, chunk(b"RIFF", &body)).unwrap();
+}
+
+/// "Record creation at capture; store with time zone" (WardBeckSystems/WBSps.ca-Site-building-tools#176): a take of SPROCKETS
+/// says when it started, with the zone of the clock of its computer, and the catalogue keeps that when the take is registered.
+#[test]
+fn a_take_is_registered_with_the_moment_of_its_capture_and_its_zone() {
+    let folder = Folder::new("dates-capture");
+    let store = folder.store();
+    let created = |asset: &Value| -> Vec<Value> { asset["entries"]["dates"].as_array().unwrap().iter().map(|entry| json!([entry["value"], entry["source"]["kind"]])).collect() };
+    let take = folder.0.join("take.wav");
+    write_take(&take, TAKE, "2026-12-30", Some("2026-12-30T20:15:00-05:00"));
+    let asset = store.register_file(&take).unwrap();
+    assert_eq!(created(&asset), [json!([{"kind": "created", "dates": {"date": "2026-12-30", "time": "20:15:00-05:00"}}, "file"])]);
+    let document = store.ebucore(TAKE).unwrap();
+    crate::tests::check_schema(&folder, &document);
+    assert!(document.contains("<ebucore:created date=\"2026-12-30\" time=\"20:15:00-05:00\"/>"), "{document}");
+    // A file of another recorder, and a start that is not a moment with a zone: the day of the chunk bext, and no time.
+    for (name, uuid, started) in [("other.wav", EXPORT, None), ("wrong.wav", "019b7212-0000-7000-8000-000000000003", Some("2026-12-30T20:15:00")), ("worse.wav", "019b7212-0000-7000-8000-000000000004", Some("yesterday"))] {
+        let path = folder.0.join(name);
+        write_take(&path, uuid, "2026:12:29", started);
+        assert_eq!(created(&store.register_file(&path).unwrap()), [json!([{"kind": "created", "dates": {"date": "2026-12-29"}}, "file"])], "{name}");
+    }
+}

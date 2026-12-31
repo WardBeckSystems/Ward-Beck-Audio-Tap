@@ -17,7 +17,7 @@
 use crate::entry::{Entry, EntryRow, FileFacts, Tier};
 use crate::error::Result as CatalogueResult;
 use crate::fields::{descriptive, Field, DATES, TERM};
-use crate::shared::{check_optional, is_date, Dates, LanguageText, Term};
+use crate::shared::{check_optional, is_date, is_time, Dates, LanguageText, Term};
 use crate::xml::{attribute_of, children_named, tell_others, text_of, Element};
 use crate::{Error, Store};
 use roxmltree::Node;
@@ -164,12 +164,19 @@ impl Entry for AssetDate {
         [first, second, note].into_iter().flatten().fold(Element::new("ebucore:date").attribute("precision", self.precision.as_ref()), Element::child)
     }
 
-    /// Gives the day on which the recorder started, from the chunk `bext`. Its time is not kept: the file names no zone.
+    /// Gives when the recorder started. A take of SPROCKETS says the moment with the zone of its clock (`capture_start`): the day
+    /// and the time with the zone are kept. Another file has the day in the chunk `bext`; its time is not kept, because that
+    /// chunk names no zone.
     fn from_file(facts: &FileFacts) -> Option<AssetDate> {
+        let created = |date: String, time: Option<String>| AssetDate { kind: "created".into(), date_type: None, dates: Dates { date: Some(date), time, ..Dates::default() }, broadcast_day: None, precision: None, note: None };
+        let moment = facts.capture_start.and_then(|moment| moment.split_once('T')).filter(|(date, time)| is_date(date) && is_time(time) && has_zone(time));
+        if let Some((date, time)) = moment {
+            return Some(created(date.into(), Some(time.into())));
+        }
         let day = std::str::from_utf8(facts.broadcast.get(ORIGINATION_DATE)?).ok()?;
         // Some recorders write another sign between the numbers, which the standard allows.
         let day: String = day.chars().map(|character| if character.is_ascii_digit() { character } else { '-' }).collect();
-        is_date(&day).then(|| AssetDate { kind: "created".into(), date_type: None, dates: Dates { date: Some(day), ..Dates::default() }, broadcast_day: None, precision: None, note: None })
+        is_date(&day).then(|| created(day, None))
     }
 
     /// Gives each date in each element `date`, or the element itself when it has none that can be read.
