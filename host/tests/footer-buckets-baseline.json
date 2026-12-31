@@ -1,6 +1,6 @@
 {
   "anc": "footer CAPTIONING, table CAPTIONING+MOIP",
-  "discovery": "footer NMOS, table MOIP+NMOS",
+  "discovery": "footer MOIP, table MOIP+NMOS",
   "vbcompanions": "footer NMOS, table NMOS+VIDEO",
   "vbvlc": "footer NMOS, table NMOS+VIDEO"
 }
