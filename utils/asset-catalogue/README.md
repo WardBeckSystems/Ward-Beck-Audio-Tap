@@ -340,6 +340,15 @@ data then check that it has each class and property that `src/linked_data.rs` wr
 - It is in the WAL (Write-Ahead Log) mode: two programs can use it, a reader never waits, a second writer waits 5 seconds
   and is then told. Keep it on a disk of this computer, not on a network drive. For a backup use
   [linux/backup](../../linux/backup/README.md): a plain copy of the file misses the newest edits, which are in `-wal`.
+- **Before a migration the catalogue copies the database**, to `catalogue.sqlite.before-migration-<time>-<process>` beside it
+  (`VACUUM INTO`: one whole file, with what was in `-wal`). When the copy cannot be made, nothing is migrated and the catalogue
+  is unavailable with the reason. The newest 3 copies stay; a new, empty database gets none. To go back: stop the Tap, move
+  `catalogue.sqlite` with its `-wal` and `-shm` away, and give the copy the name `catalogue.sqlite`, with the older program.
+- **All records as one document**: `Store::export_whole` gives the assets with their places, values, sources and what is
+  inherited as JSON (JavaScript Object Notation), `wbs-asset-catalogue/1`, and `Store::import_whole` puts them into another
+  catalogue, where an asset that is there already stays as it is (`whole.rs`,
+  [the route](../../docs/HTTP-API.md#asset-catalogue-apicatalogue)). `left_out` in the document names what it does not have:
+  the history, the holds and the states, the queue, the stacks. It has the rights and every name: it is not a document for delivery.
 - A damaged file, a file of another program and one of a newer version are refused and left as they are. The Tap goes on
   without the catalogue; it never starts an empty one in its place.
 - The search ignores capitals and accents and finds the start of a word. Languages without spaces between words (Chinese,

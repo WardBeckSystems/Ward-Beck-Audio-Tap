@@ -3,7 +3,7 @@
 //! in the file but in the record beside it (WardBeckSystems/WBSps.ca-Site-building-tools#141).
 
 use crate::error::{refused, Error, Result};
-use crate::store::{uuid_of, Store, NOW};
+use crate::store::{uuid_of, Registered, Store, NOW};
 use rusqlite::OptionalExtension;
 use serde_json::Value;
 use std::collections::HashSet;
@@ -37,23 +37,28 @@ impl Store {
     /// Registers a file by the UUID in its record, and gives the asset. The same file again changes nothing. A place that another
     /// asset has is refused: `register_file` can read which file is there now, and this cannot.
     pub fn register_place(&self, place: &FilePlace) -> Result<Value> {
+        self.register_place_told(place).map(|(asset, _)| asset)
+    }
+
+    /// Does the work of `register_place`, and tells what of it the catalogue did not have before, for the asset ledger.
+    pub fn register_place_told(&self, place: &FilePlace) -> Result<(Value, Registered)> {
         let uuid = uuid_of(place.uuid)?;
-        self.write(|transaction| {
+        let told = self.write(|transaction| {
             let sql = format!("INSERT INTO asset (uuid, role, audio_sha256, registered_at, changed_at) VALUES (?1, 'archived', ?2, {NOW}, {NOW}) ON CONFLICT DO NOTHING");
-            transaction.execute(&sql, (&uuid, place.audio_sha256))?;
+            let is_new_asset = transaction.execute(&sql, (&uuid, place.audio_sha256))? == 1;
             let known: Option<String> = transaction.query_row("SELECT audio_sha256 FROM asset WHERE uuid = ?1", [&uuid], |row| row.get(0))?;
             if known.is_some() && place.audio_sha256.is_some() && known.as_deref() != place.audio_sha256 {
                 return Err(Error::Conflict(format!("{}: another file with this UUID has other audio", place.path)));
             }
             transaction.execute("UPDATE asset SET audio_sha256 = coalesce(audio_sha256, ?2) WHERE uuid = ?1", (&uuid, place.audio_sha256))?;
             let holder: Option<String> = transaction.query_row("SELECT asset_uuid FROM asset_file WHERE path = ?1", [place.path], |row| row.get(0)).optional()?;
-            if holder.is_some_and(|holder| holder != uuid) {
+            if holder.as_ref().is_some_and(|holder| *holder != uuid) {
                 return refused(format!("{}: the catalogue has another asset at this place", place.path));
             }
             transaction.execute(&format!("INSERT INTO asset_file (path, asset_uuid, seen_at) VALUES (?1, ?2, {NOW}) ON CONFLICT (path) DO UPDATE SET seen_at = excluded.seen_at"), (place.path, &uuid))?;
-            Ok(())
+            Ok(Registered { is_new_asset, is_new_place: holder.is_none(), is_sealed_now: is_new_asset && place.audio_sha256.is_some(), ..Registered::default() })
         })?;
-        self.asset(&uuid)
+        Ok((self.asset(&uuid)?, told))
     }
 }
 

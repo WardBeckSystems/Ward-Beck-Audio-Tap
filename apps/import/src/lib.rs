@@ -7,9 +7,10 @@
 //! - The folders are set where the Tap is started, and nowhere else: `WBS_IMPORT_SOURCES` and `WBS_IMPORT_STORES`, each a
 //!   list of whole paths with `:` between them (`;` on Windows). Why not over the network: then who can reach the Tap could
 //!   read every folder of the computer. Without them every import is refused.
-//! - The gate checks (utils/asset-checks) and the parts that are told of each new file (follow.rs: the catalogue, the proxies and
-//!   the ledger) join in `Desk::from_environment` (wbs_ingest::Hooks).
+//! - The gate checks (utils/asset-checks) and the parts that are told of each new file (follow.rs: the catalogue and the
+//!   proxies) join in `Desk::from_environment` (wbs_ingest::Hooks).
 //! - A watch folder (watch.rs): `WBS_IMPORT_WATCH`. A file in it is imported by itself when it stopped growing.
+//! - Each file that came in, and each one that left the quarantine, is an entry of the asset ledger (trail.rs).
 //!
 //! ```text
 //! GET  /api/import                 the folders, the stores, the watch folder and the jobs
@@ -30,5 +31,6 @@ mod plugin;
 mod watch;
 #[cfg(test)]
 mod tests;
+mod trail;
 
 pub use plugin::plug;

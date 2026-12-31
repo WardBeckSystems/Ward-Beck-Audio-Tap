@@ -45,6 +45,7 @@ Everything is in this repository, but for the recorder and the face.
 | `asset-catalogue` | `catalogue` | #140, #141, #149 to #153, #157, #158, #161 to #163, #170 to #195 |
 | `ingest`, `asset-checks` | `import` | #144, #145 |
 | `asset-ledger` | `ledger` | #154 |
+| `asset-address` (in the shared core, `SUB MODULE - core/utils/asset-address`) | `catalogue` (`?address=`) | #139 |
 | `audio-profile` | `audio-profiles` | #146, #180 |
 | `audio-proxies` | `proxies` | #147 |
 | `storage-tiers`, `hold-gate` | `catalogue` | #148, #153 |
@@ -132,13 +133,14 @@ One mapping layer, `utils/asset-catalogue/src/ebucore.rs` with `exchange.rs`, `x
 |---|---|---|
 | Recordings | The recording folder of SPROCKETS: `<folder>/<date>/<date> <clock>.wav` | Essence, written once |
 | Beside each recording | `take.wav.json` (the capture), `take.wav.av.json` (timecodes), `take.wav.ebucore.xml` (the metadata, when a sidecar folder is named) | Meaning, copies |
-| Imported files | A store named in `WBS_IMPORT_STORES`, with a record beside each file and a `quarantine` | Essence |
-| The catalogue | `catalogue.sqlite` and `catalogue-roles.json`, beside the log | Meaning, the one that is right |
-| The ledger | `ledger-000001.jsonl` …, hash-chained; its notes in `notes_folder`, which should be on another disk | The record of what happened |
+| Imported files | A store named in `WBS_IMPORT_STORES`, with a record `<name>.json` beside each file and a folder `Quarantine` | Essence |
+| The catalogue | `catalogue.sqlite` and `catalogue-roles.json`, beside the log. Before a migration the catalogue copies the database to `catalogue.sqlite.before-migration-…` and keeps the newest 3 | Meaning, the one that is right |
+| The ledger | The folder `asset-ledger` beside the log: `ledger-000001.jsonl` …, hash-chained; its notes in `notes_folder`, which should be on another disk | The record of what happened |
 | Proxies, peaks, pictures, loudness profiles | The cache folder, tied to UUID and checksum, limited in size | Cache: safe to delete |
 | Storage tiers | Folders that a person names; a move is a checked copy, and the old copy stays by default | Essence |
 | Delivery packages | A folder of their own with `manifest.json` and `metadata.ebucore.xml` | For the receiver |
 | Backups | Where `linux/backup` is told; the catalogue by the online backup of SQLite | Copies |
+| The records as one document | `GET /api/catalogue?export=`: JSON (JavaScript Object Notation), `wbs-asset-catalogue/1`, for another catalogue or another program. A privileged action: it has the rights and every name. It is no backup: it says what it leaves out | A copy in an open format |
 
 `docs/METADATA-IN-FILES.md` says which record wins when two differ.
 
@@ -146,8 +148,18 @@ One mapping layer, `utils/asset-catalogue/src/ebucore.rs` with `exchange.rs`, `x
 
 **To the rest of the Tap.** A plugin asks another only through the plugin services, never through a crate dependency
 on another plugin. Before any part deletes, moves or replaces a file of a recording, it asks `wbs-hold-gate`; no answer
-means no. SPROCKETS tells the host that a file is finished; the host registers it, queues its loudness profile and its
-proxies, and writes the ledger entry.
+means no. SPROCKETS tells the catalogue that a file is finished, by the route `/api/catalogue` inside the Tap; the
+catalogue registers it and writes the ledger entry. The loudness profile is made by `audio-profiles`, which looks into the
+recording folders each minute while nothing is recorded; for each finished recording that it finds it also tells the
+catalogue (a second registration adds nothing) and the proxies, which make the peaks and the listening proxy at the
+lowest priority. The import tells the catalogue and the proxies of each file that came in. A gate check can give
+warnings beside its reasons.
+
+**The ledger** has an entry for each thing that happens to an asset, written by the part that did it, at that moment:
+made, ingested, sealed, copied, exported, accessed, checked, changed, moved, deleted, override. The table of who writes
+which is in [utils/asset-ledger](../utils/asset-ledger/README.md#who-writes-which-entry). An entry never has a name, a
+path or a value. **No part of the Tap deletes a recording**: `deleted` is what a person declares for a purge candidate
+whose files are gone *(run of 2026-12-31)*.
 
 **To the XTM and to scripts.** Only HTTP, described in `docs/HTTP-API.md`:
 

@@ -47,6 +47,7 @@ pub mod take_search;
 pub mod timeline;
 pub mod types;
 mod wave;
+pub mod whole;
 mod write_back;
 pub mod xml;
 
@@ -67,5 +68,5 @@ pub use sidecar_import::{Choice, SidecarImport};
 pub use storage_tiers::{MoveState, MovedFile, Purpose, RecordingFacts, Speed, StorageMove, StorageTier};
 pub use stack_compare::{AlignedBy, Comparison, Pair, Side};
 pub use stacks::{fields_of_a_stack, Form, Member, Role, Stack};
-pub use store::{Authority, Edit, Source, Store};
+pub use store::{Authority, Edit, Registered, Source, Store};
 pub use write_back::Outcome;

@@ -742,6 +742,7 @@ their files in the comment of their `lib.rs`). Each application in `apps/` and e
 ## Reference documents
 
 - [SBOM.md](SBOM.md): Software Bill of Materials (SBOM) — Ward-Beck-Audio-Tap
+- [docs/PAM-DESIGN.md](docs/PAM-DESIGN.md): Production asset management: the one design of the recordings, the catalogue, the ledger and the delivery, and where each part lives
 - [docs/AUDIO-FORMATS.md](docs/AUDIO-FORMATS.md): The audio file formats that each part reads and writes, RF64 above 4 GB, FLAC copies, and edit lists
 - [docs/AUDIO-FILE-WRITERS.md](docs/AUDIO-FILE-WRITERS.md): Every writer of audio files, and the rule that a finished recording is not written to
 - [docs/METADATA-IN-FILES.md](docs/METADATA-IN-FILES.md): What goes into a sidecar and what into a header, which file is never touched, and which record wins

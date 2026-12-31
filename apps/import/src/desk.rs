@@ -125,10 +125,10 @@ impl Desk {
     }
 
     /// Makes the desk of the running Tap, with the gate checks (WBSps.ca-Site-building-tools#145), the parts that are told of each
-    /// new file (follow.rs: the catalogue, the proxies, the ledger) and the watch folder (watch.rs).
+    /// new file (follow.rs: the catalogue and the proxies; trail.rs: the asset ledger) and the watch folder (watch.rs).
     pub fn from_environment() -> Desk {
         let folders = |name: &str| std::env::var_os(name).map(|list| std::env::split_paths(&list).filter(|folder| !folder.as_os_str().is_empty()).collect()).unwrap_or_default();
-        let hooks = Hooks { guard: Some(Box::new(Holds)), gates: vec![Box::new(Checks::default())], followers: vec![Box::new(crate::follow::Tell)] };
+        let hooks = Hooks { guard: Some(Box::new(Holds)), gates: vec![Box::new(Checks::default())], followers: vec![Box::new(crate::follow::Tell), Box::new(crate::trail::Trail)] };
         let allowed = Allowed::new(folders("WBS_IMPORT_SOURCES"), folders("WBS_IMPORT_STORES"));
         let watch = allowed.as_ref().map_err(String::clone).and_then(Watch::from_environment);
         Desk::new(allowed, hooks, RESERVE_BYTES).with_watch(watch, &wbs_log::log_path().with_file_name("import-watch.json"))

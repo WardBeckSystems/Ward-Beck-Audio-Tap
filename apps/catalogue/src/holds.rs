@@ -11,7 +11,7 @@ use crate::{file, open, store};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 use uuid::Uuid;
 use wbs_asset_catalogue::types::lifecycle::State;
@@ -34,8 +34,7 @@ const BETWEEN_LOOKS: Duration = Duration::from_secs(3600);
 
 /// Gives the ledger that every part of the Tap writes into.
 pub(crate) fn ledger() -> &'static Ledger {
-    static LEDGER: OnceLock<Ledger> = OnceLock::new();
-    LEDGER.get_or_init(|| Ledger::new(&wbs_log::log_path().with_file_name("asset-ledger")))
+    wbs_asset_ledger::shared()
 }
 
 fn storage(error: impl std::fmt::Display) -> Error {

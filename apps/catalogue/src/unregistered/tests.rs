@@ -87,22 +87,26 @@ pub(crate) fn what_nobody_registered_is_listed_and_kept() {
 fn refusals(folder: &Path) {
     let beside = folder.join("media/horn.WAV.json");
     std::fs::write(&beside, "{}").unwrap();
-    for (body, status, reason) in [
+    for (number, (body, status, reason)) in [
         (json!({"path": folder.join("elsewhere/private.wav")}), 400, "not in a media folder"),
         (json!({"path": folder.join("media/../elsewhere/private.wav")}), 400, "not in a media folder"),
         (json!({"path": folder.join("media/notes.txt")}), 400, "not a media file"),
         (json!({"path": folder.join("media/broken.wav")}), 400, "damaged"),
         (json!({"path": folder.join("media/horn.WAV")}), 400, "not the record of this sound"),
+        (json!({"path": folder.join("media/horn.WAV")}), 400, "older take of SPROCKETS. The import (POST /api/import) copies"),
         (json!({"path": folder.join("media/none.wav")}), 404, "none.wav"),
         (json!({"uuid": "019b7141-0000-7000-8000-0000000000ff"}), 404, "not there now"),
         (json!({}), 400, "by its path or by its uuid"),
         (json!({"path": "/a.wav", "delete": true}), 400, "unknown field"),
-    ] {
+    ].into_iter().enumerate() {
+        // The sixth: the name of the record is taken by the sidecar of a take from before SPROCKETS gave a UUID.
+        let content = if number == 5 { r#"{"schema": "wbs-sprockets-sidecar/1", "file": "horn.WAV"}"# } else { "{}" };
+        std::fs::write(&beside, content).unwrap();
         let (given, answer) = post_at(ROUTE, body.clone());
         // Which programs were asked changes the last words, not the refusal.
         assert!(given == status && (body["uuid"].is_string() || answer["error"].as_str().unwrap().contains(reason)), "{body}: {given} {answer}");
+        assert_eq!(std::fs::read_to_string(&beside).unwrap(), content, "a file that is there is never replaced");
     }
-    assert_eq!(std::fs::read_to_string(&beside).unwrap(), "{}", "a file that is there is never replaced");
     std::fs::remove_file(&beside).unwrap();
     #[cfg(unix)]
     assert_eq!(post_at(ROUTE, json!({"path": folder.join("media/link.wav")})).0, 400, "a link out of the folder");

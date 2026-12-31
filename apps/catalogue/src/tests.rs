@@ -371,4 +371,5 @@ fn the_routes_register_edit_search_and_export() {
     assert!(!log.contains("Nuit") && !log.contains("A. Person") && !log.contains("Testa") && !log.contains("Too loud"), "{log}");
     crate::listener::tests::a_take_is_listened_to_found_and_compared();
     crate::unregistered::tests::what_nobody_registered_is_listed_and_kept();
+    crate::trail::tests::every_registration_change_read_and_deletion_is_in_the_ledger();
 }

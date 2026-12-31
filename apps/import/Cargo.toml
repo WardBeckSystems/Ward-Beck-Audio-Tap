@@ -11,7 +11,7 @@ serde.workspace = true
 serde_json.workspace = true
 uuid = { version = "1", features = ["v7", "serde"] }
 wbs-asset-checks.workspace = true
-# the override of a gate check is written into the ledger of the assets
+# each file that came in, and each override of a gate check, is an entry of the asset ledger
 wbs-asset-ledger.workspace = true
 wbs-common.workspace = true
 wbs-hold-gate.workspace = true

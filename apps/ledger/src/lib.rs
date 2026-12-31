@@ -18,7 +18,10 @@
 //!                  {"action": "settings", …}              the keys above; a key that is not given stays
 //! ```
 //!
-//! No route adds an entry: a page or a script cannot make one up. The programs of the Tap use the crate.
+//! No route adds an entry: a page or a script cannot make one up. The programs of the Tap use the crate
+//! (`wbs_asset_ledger::shared`): the catalogue for a registration, a change, a document that is given out and a deletion that a
+//! person declares (apps/catalogue, trail.rs), the import for a file that came in or left the quarantine (apps/import), the
+//! recording player and the delivery for audio that is given out, and the scrubber here.
 //! 400: a wrong request. 409: another program holds the ledger. 503: the disk refuses.
 
 mod plugin;
@@ -31,7 +34,6 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use settings::Settings;
 use std::path::PathBuf;
-use std::sync::OnceLock;
 use uuid::Uuid;
 use wbs_asset_ledger::{note, read_notes, report, Error, Ledger, Report, Result};
 use wbs_plugin::reply::query_value;
@@ -41,13 +43,13 @@ const MOST_LINES: usize = 1000;
 
 /// Gives the folder of the ledger. Another crate of the Tap that records an entry uses the same one.
 fn folder() -> PathBuf {
-    wbs_log::log_path().with_file_name("asset-ledger")
+    wbs_asset_ledger::folder_of_the_tap()
 }
 
-/// Gives the one ledger of this program. Why one: it counts the entries that the disk refused, and tells them in the next one.
+/// Gives the one ledger of this program, which every part of the Tap writes into. Why one: it counts the entries that the disk
+/// refused, and tells them in the next one.
 fn ledger() -> &'static Ledger {
-    static LEDGER: OnceLock<Ledger> = OnceLock::new();
-    LEDGER.get_or_init(|| Ledger::new(&folder()))
+    wbs_asset_ledger::shared()
 }
 
 /// Gives the file in which the scrubber keeps what it knows.
