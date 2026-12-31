@@ -4611,6 +4611,7 @@ dependencies = [
  "wbs-golden",
  "wbs-log",
  "wbs-mxl",
+ "wbs-pass-proof",
  "wbs-plugin",
  "wbs-plugin-build",
  "wbs-rackio",
@@ -4846,6 +4847,7 @@ dependencies = [
  "wbs-filter-design",
  "wbs-log",
  "wbs-mxl",
+ "wbs-pass-proof",
  "wbs-plugin",
  "wbs-plugin-build",
  "wbs-rackio",
@@ -5043,6 +5045,7 @@ dependencies = [
  "wbs-golden",
  "wbs-log",
  "wbs-mxl",
+ "wbs-pass-proof",
  "wbs-plugin",
  "wbs-plugin-build",
  "wbs-rackio",
@@ -5593,6 +5596,15 @@ version = "26.12.13"
 dependencies = [
  "serde_json",
  "wbs-filter-design",
+]
+
+[[package]]
+name = "wbs-pass-proof"
+version = "26.12.22"
+dependencies = [
+ "libc",
+ "serde_json",
+ "wbs-mxl",
 ]
 
 [[package]]
