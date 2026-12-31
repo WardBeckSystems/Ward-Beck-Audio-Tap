@@ -94,7 +94,7 @@ impl wbs_plugin::Plugin for Reporters {
 
     fn get(&self, path: &str, query: &str) -> Option<wbs_plugin::RouteResult> {
         let place = ["/api/import", "/api/ledger/scrub", "/api/sprockets/asset"].iter().position(|own| *own == path)?;
-        assert!(["quarantine=1", "", &format!("uuid={MOVED}")].contains(&query), "{query}");
+        assert!(["quarantine=1", "", &format!("uuid={MOVED}"), &format!("uuid={}", crate::tiers::tests::TAKE)].contains(&query), "{query}");
         REPORTS.lock().unwrap()[place].as_ref().map(|report| Ok(wbs_plugin::json_reply(report)))
     }
 }
@@ -149,7 +149,7 @@ fn an_address_gives_the_file_where_it_is_now() {
     assert_eq!(act(json!({"action": "register", "path": first})).0, 200);
     let address = format!("urn:uuid:{MOVED}");
     let resolve = || get(&format!("address={address}")).1;
-    let expected = json!({"address": address, "uuid": MOVED, "state": "found", "files": [{"path": first, "from": "catalogue"}], "reason": null, "absent": [], "not_asked": []});
+    let expected = json!({"address": address, "uuid": MOVED, "state": "found", "files": [{"path": first, "from": "catalogue"}], "reason": null, "away": [], "absent": [], "not_asked": []});
     assert_eq!((resolve(), get(&format!("address={MOVED}")).1), (expected.clone(), expected));
     assert_eq!(get("address=take.wav").0, 400);
     // It moved, and another file has its place. Without the other programs nobody knows whether it is gone.
@@ -220,6 +220,7 @@ fn the_routes_register_edit_search_and_export() {
     check_broadcast_day();
     check_people();
     crate::holds::tests::states_holds_and_the_question_before_a_deletion();
+    crate::tiers::tests::a_take_goes_to_a_tier_and_comes_back();
     for (body, status, reason) in [
         (json!({"action": "dance"}), 400, "unknown variant"),
         (json!({"action": "add", "uuid": ASSET}), 400, "missing field"),

@@ -105,13 +105,14 @@ file above 4 gigabytes, a file whose audio has changed, and a file with an `axml
 | `src/timeline.rs` | What some types share: a position on the timeline |
 | `src/lineage.rs` | The relations read from both ends, the ancestors and the descendants |
 | `src/lifecycle.rs`, `src/holds.rs` | The states, the purge list, the legal holds and what they cover |
+| `src/storage_tiers.rs` | The storage tiers, the rule for each state, and how far each move is ([utils/storage-tiers](../storage-tiers/README.md)) |
 | `src/held_files.rs` | Are the files of the held assets still there |
 | `src/affected.rs` | Everything that has the audio of a bad source in it |
 | `src/ebucore.rs`, `xml.rs` | The EBUCore document |
 | `src/exchange.rs` | What the document has beside the data types: its provider and the checksum of the audio |
 | `src/linked_data.rs` | The document as linked data, RDF (Resource Description Framework) |
 | `src/write_back.rs`, `wave.rs` | The queue, and the WAVE files |
-| `migrations/core/`, `migrations/exchange/` | The shared tables, and the provider |
+| `migrations/core/`, `migrations/exchange/`, `migrations/storage_tiers/` | The shared tables, the provider, and the storage tiers |
 | `migrations/<name>/` | The tables of one data type |
 
 ## CONTRIBUTING: add a data type

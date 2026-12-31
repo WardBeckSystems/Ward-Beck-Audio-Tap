@@ -5080,10 +5080,12 @@ dependencies = [
  "wbs-asset-ledger",
  "wbs-common",
  "wbs-hold-gate",
+ "wbs-ingest",
  "wbs-log",
  "wbs-music-analysis",
  "wbs-plugin",
  "wbs-plugin-build",
+ "wbs-storage-tiers",
 ]
 
 [[package]]
@@ -6466,6 +6468,20 @@ dependencies = [
  "wbs-log",
  "wbs-plugin",
  "wbs-plugin-build",
+]
+
+[[package]]
+name = "wbs-storage-tiers"
+version = "26.12.30"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "uuid",
+ "wbs-asset-address",
+ "wbs-asset-catalogue",
+ "wbs-ingest",
 ]
 
 [[package]]

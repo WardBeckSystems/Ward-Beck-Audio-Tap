@@ -75,6 +75,10 @@ pub enum Outcome {
     WithoutIdentity,
 }
 
+/// The code of a `moved` entry whose place is the old one, which is gone on purpose: a storage tier has the recording
+/// (WardBeckSystems/WBSps.ca-Site-building-tools#148).
+pub const TAKEN_AWAY: &str = "storage-tier-old-copy-gone";
+
 /// One entry. What is not known is left out.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -151,6 +155,13 @@ impl Ledger {
     pub fn history(&self, asset: Uuid, before: Option<u64>, limit: usize) -> Result<Found> {
         let asset = asset.to_string();
         self.chain.read(before, limit, |line| line.entry["asset"] == asset.as_str())
+    }
+
+    /// Tells whether the Tap took the copy at `path` away on purpose, after it had made and checked another one (`TAKEN_AWAY`).
+    pub fn is_taken_away(&self, asset: Uuid, path: &Path) -> Result<bool> {
+        let (asset, place) = (asset.to_string(), place_of(path));
+        let found = self.chain.read(None, 1, |line| line.entry["asset"] == asset.as_str() && line.entry["event"] == "moved" && line.entry["code"] == TAKEN_AWAY && line.entry["place"] == place.as_str())?;
+        Ok(!found.lines.is_empty())
     }
 
     /// Tells whether the last thing that happened to `asset`, checks left out, is that it was deleted.

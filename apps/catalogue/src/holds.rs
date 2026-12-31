@@ -10,13 +10,13 @@
 use crate::{file, open, store};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 use uuid::Uuid;
 use wbs_asset_catalogue::types::lifecycle::State;
-use wbs_asset_catalogue::{Declaration, Difference, Error, Place, Question, Result, Store};
-use wbs_asset_ledger::{place_of, ActorKind, Entry, Event, Ledger, Outcome};
+use wbs_asset_catalogue::{Declaration, Difference, Error, MoveState, Place, Question, Result, StorageMove, Store};
+use wbs_asset_ledger::{place_of, ActorKind, Entry, Event, Ledger, Outcome, TAKEN_AWAY};
 
 /// The name of this program in the ledger.
 const PROGRAM: &str = "catalogue";
@@ -32,7 +32,7 @@ const FIRST_LOOK: Duration = Duration::from_secs(120);
 const BETWEEN_LOOKS: Duration = Duration::from_secs(3600);
 
 /// Gives the ledger that every part of the Tap writes into.
-fn ledger() -> &'static Ledger {
+pub(crate) fn ledger() -> &'static Ledger {
     static LEDGER: OnceLock<Ledger> = OnceLock::new();
     LEDGER.get_or_init(|| Ledger::new(&wbs_log::log_path().with_file_name("asset-ledger")))
 }
@@ -46,6 +46,19 @@ fn record(asset: &str, code: &str) -> Result<()> {
     let asset = Uuid::parse_str(asset).map_err(storage)?;
     let entry = Entry { code: Some(code.into()), ..Entry::new(Event::Changed, asset, ActorKind::Person, PROGRAM) };
     ledger().record(&entry).map(|_| ()).map_err(storage)
+}
+
+/// Writes a move between storage tiers (#148): the new copy, and each old place that was taken away.
+pub fn note_move(storage_move: &StorageMove, removed: &[PathBuf]) -> Result<()> {
+    let Some(to) = storage_move.to.as_ref().filter(|_| storage_move.state == MoveState::Done) else { return Ok(()) };
+    let asset = Uuid::parse_str(&storage_move.asset).map_err(storage)?;
+    let entry = |event, place: &Path, code: &str| Entry { place: Some(place_of(place)), code: Some(code.into()), ..Entry::new(event, asset, ActorKind::Person, PROGRAM) };
+    ledger().record(&entry(Event::Copied, Path::new(to), "storage-tier")).map_err(storage)?;
+    // The recording only: its sidecars are no assets.
+    if let Some(from) = storage_move.from.as_ref().map(Path::new).filter(|from| removed.iter().any(|path| path == from)) {
+        ledger().record(&entry(Event::Moved, from, TAKEN_AWAY)).map_err(storage)?;
+    }
+    Ok(())
 }
 
 /// The holds that are open in the ledger: the asset of each.

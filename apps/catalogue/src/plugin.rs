@@ -32,10 +32,11 @@ impl Plugin for CataloguePlugin {
         "catalogue"
     }
 
-    /// Starts the thread of the write-back queue and the one that looks at the held files.
+    /// Starts the threads: the write-back queue, the look at the held files, and the moves between the storage tiers.
     fn start(&self) {
         wbs_common::spawn_named("catalogue-queue", crate::queue::run);
         wbs_common::spawn_named("catalogue-holds", crate::holds::run);
+        wbs_common::spawn_named("catalogue-tiers", crate::tiers::run);
     }
 
     /// Answers GET /api/catalogue and the routes below it.
@@ -45,6 +46,7 @@ impl Plugin for CataloguePlugin {
             "/api/catalogue/takes" => Some(reply(crate::takes::read(query))),
             "/api/catalogue/categories" => Some(reply(crate::takes::categories(query))),
             "/api/catalogue/music" => Some(reply(crate::listener::read(query))),
+            "/api/catalogue/tiers" => Some(reply(crate::tiers::read(query))),
             "/api/catalogue/alike" => Some(reply(crate::listener::alike(query))),
             "/api/catalogue/ebucore" => Some(Ok(match crate::ebucore(query) {
                 Ok(document) => Reply::Raw(200, vec![("Content-Type".into(), "application/xml; charset=utf-8".into())], document.into_bytes()),
@@ -59,6 +61,7 @@ impl Plugin for CataloguePlugin {
         let act = match path {
             "/api/catalogue" => crate::post,
             "/api/catalogue/categories" => crate::takes::change_categories,
+            "/api/catalogue/tiers" => crate::tiers::post,
             "/api/catalogue/music" => |fields| crate::listener::act(Task::Music, fields),
             "/api/catalogue/alike" => |fields| crate::listener::act(Task::Likeness, fields),
             _ => return None,

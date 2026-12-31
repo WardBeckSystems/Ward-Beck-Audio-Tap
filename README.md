@@ -16,6 +16,7 @@ It allows Linux users to route desktop audio, YouTube, Spotify, DAWs, and media 
 
 | Date | Feature | Where |
 |---|---|---|
+| 2026-12-31 | **Storage tiers** for recordings: checked copies on a slower or a removable disk, and back. The old copy stays unless the owner says otherwise. | [HTTP API](docs/HTTP-API.md#storage-tiers) |
 | 2026-12-31 | **States and legal holds** of recordings: nothing under a hold is deleted, moved or replaced by the Tap. Old proxies expire, with a dry run. | [HTTP API](docs/HTTP-API.md#states-and-legal-holds) |
 | 2026-12-30 | **Proxies of recordings**: peak files, a waveform picture and a small Opus file to listen to. | [HTTP API](docs/HTTP-API.md#proxies-of-recordings-apiproxies) |
 | 2026-12-24 | **Domain shapes** LAB TEST BENCH, CAPTIONING, SYNCHRONIZATION and CLOCKS. | [docs/PLUGIN-CONTRACT.md](docs/PLUGIN-CONTRACT.md) |

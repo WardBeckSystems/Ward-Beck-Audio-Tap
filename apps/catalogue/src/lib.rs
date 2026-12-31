@@ -9,7 +9,7 @@
 //! GET  /api/catalogue?uuid=…             the asset with its files and values
 //! GET  /api/catalogue?search=words       {found: [{uuid, entry_id, data_type, language, text}]}; &language= &data_type= &limit=
 //! GET  /api/catalogue?lineage=<uuid>     {relations, ancestors, descendants, complete}: the relations from both ends
-//! GET  /api/catalogue?address=<urn:uuid:…>  {address, uuid, state, files: [{path, from}], reason, absent, not_asked}: which file
+//! GET  /api/catalogue?address=<urn:uuid:…>  {address, uuid, state, files: [{path, from, tier?}], reason, away, absent, not_asked}: which file
 //!                                        has the address now, wherever it was moved to
 //! GET  /api/catalogue?affected=1         {sources: [{uuid, faults}], affected, count, complete, without_identity, not_known}:
 //!                                        everything that a quarantined or damaged recording affects; &limit= &offset=
@@ -29,7 +29,7 @@
 //! GET  /api/catalogue/ebucore?uuid=…     the EBUCore XML (Extensible Markup Language) document; &form=rdf: as linked data,
 //!                                        RDF (Resource Description Framework); &data_types=titles,languages: XML with these
 //!                                        data types only, never rights
-//! GET, POST /api/catalogue/takes, /categories (takes.rs), /music, /alike (listener.rs)
+//! GET, POST /api/catalogue/takes, /categories (takes.rs), /music, /alike (listener.rs), /tiers (tiers.rs)
 //! POST /api/catalogue {"action": "register", path | uuid}
 //!                     {"action": "add",      uuid, data_type, value, source?, revision?}
 //!                     {"action": "change",   uuid, entry_id, value, source?, revision?}
@@ -56,6 +56,7 @@ mod listener;
 mod plugin;
 mod queue;
 mod takes;
+mod tiers;
 
 pub use plugin::plug;
 
@@ -85,6 +86,11 @@ fn open() -> Result<Store> {
         std::fs::create_dir_all(folder).map_err(|error| Error::Storage(format!("{}: {error}", folder.display())))?;
     }
     Store::open(&path)
+}
+
+/// Does the moves between the storage tiers that wait, on this thread. Why: a test of the host does not start the plugins.
+pub fn move_all() -> Result<()> {
+    open().and_then(|store| tiers::run_all(&store))
 }
 
 /// Gives the store of the routes, opened at the first call. A failure is not kept: the next call tries again.
