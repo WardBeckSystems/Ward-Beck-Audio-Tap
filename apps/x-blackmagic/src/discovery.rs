@@ -36,7 +36,7 @@ pub fn browse() {
     if !wbs_common::profile::receive() {
         return;
     }
-    let Ok(daemon) = mdns_sd::ServiceDaemon::new() else { return };
+    let Ok(daemon) = wbs_net::service_daemon() else { return };
     for service_type in ["_blackmagic._tcp.local.", "_videohub._tcp.local."] {
         let Ok(events) = daemon.browse(service_type) else { continue };
         let daemon = daemon.clone();

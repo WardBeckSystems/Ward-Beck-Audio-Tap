@@ -13,7 +13,7 @@ use crate::transmitters::{Source, Specification};
 use crate::wire::{linear_24_payload, multicast_socket, rtp_packet};
 use crate::{dry_run, fnv, groups, host_ip_version_4, is_loop, ttl, Engine, LOOP_ERROR, MAXIMUM_QUEUE_FRAMES, PAYLOAD_TYPE};
 use crate::PREROLL_FRAMES;
-use socket2::{SockAddr, Socket};
+use wbs_net::{GatedSocket, SendGate};
 use std::collections::VecDeque;
 use std::io::Write;
 use std::net::SocketAddrV4;
@@ -26,7 +26,7 @@ use wbs_plugin::services;
 /// Where the packets of a transmitter go: a socket of its own, or an ipMXL-67-30-gst pipeline.
 /// Why: the native transmitter and its twin share the sender.
 enum Wire {
-    Native(Option<Socket>),
+    Native(Option<GatedSocket>),
     Gst(GstreamerWire),
 }
 
@@ -36,9 +36,20 @@ enum Wire {
 /// UGLY: the Tap packs and impairs, and GStreamer sends), when the stamps get a new anchor, and after a failure
 /// (5 s later, so that the sender does not try a missing GStreamer again and again).
 struct GstreamerWire {
+    /// Why: the pipeline has a socket of its own, so the gate is asked here for each packet.
+    gate: SendGate,
     pipe: Option<services::GstreamerPipe>,
     stream: bool,
     retry_at: Instant,
+}
+
+impl GstreamerWire {
+    /// Ends the pipeline when its adapter became local only. `transmit` then gives the reason.
+    fn close_when_refused(&mut self, destination: SocketAddrV4) {
+        if self.pipe.is_some() && self.gate.refusal((*destination.ip()).into()).is_some() {
+            self.pipe = None;
+        }
+    }
 }
 
 /// Gives the interleaved samples of `channels` channels from planar f32 LE (`channel_count` channels × `frame_count` frames), from
@@ -111,6 +122,26 @@ fn set_error(error: &Mutex<Option<String>>, message: Option<String>) {
     *error.lock().unwrap() = message;
 }
 
+/// Sends one packet, and gives false when it did not go; the reason is then the error of the transmitter. `refused`: the
+/// last packet was refused by its adapter.
+///
+/// Why: a refusal ends when a person opens the adapter, or when the packets have another way, and its error must end too.
+fn send_packet(socket: &GatedSocket, packet: &[u8], destination: SocketAddrV4, refused: &mut bool, error: &Mutex<Option<String>>) -> bool {
+    match socket.send_to(packet, destination) {
+        Ok(_) => {
+            if std::mem::take(refused) {
+                set_error(error, None);
+            }
+            true
+        }
+        Err(send_error) => {
+            *refused = send_error.kind() == std::io::ErrorKind::Unsupported;
+            set_error(error, Some(format!("send: {send_error}")));
+            false
+        }
+    }
+}
+
 /// Runs the sender of one transmitter until it stops: it sends one packet each packet time (1 millisecond, 125 µs,
 /// 1.088 milliseconds …) to `destination`, from a queue that the ring fills, or of silence while it has no audio.
 ///
@@ -131,9 +162,8 @@ pub(crate) fn sender(specification: Specification, destination: SocketAddrV4, co
                 return;
             }
         },
-        Engine::Gst => Wire::Gst(GstreamerWire { pipe: None, stream: false, retry_at: Instant::now() }),
+        Engine::Gst => Wire::Gst(GstreamerWire { gate: SendGate::new(Some(host_ip_version_4())), pipe: None, stream: false, retry_at: Instant::now() }),
     };
-    let socket_destination = SockAddr::from(destination);
     let ssrc = fnv(&specification.id);
     let mut impairment = Impairment::new(ssrc as u64 ^ current_tai_nanoseconds()).with_frames(frames_per_packet);
     let engine = services::mxl();
@@ -148,6 +178,8 @@ pub(crate) fn sender(specification: Specification, destination: SocketAddrV4, co
     };
     let ours = groups();
     let mut looped = false;
+    // The last packet was refused, because its adapter is local only (wbs-net, Ward-Beck-Audio-Tap#183).
+    let mut refused = false;
     let mut loop_check = Instant::now();
     // The queue limits are in time, so that each rate works the same: 40 milliseconds pre-roll, 200 milliseconds maximum,
     // ±10 milliseconds before a frame slip.
@@ -272,15 +304,13 @@ pub(crate) fn sender(specification: Specification, destination: SocketAddrV4, co
                 Wire::Native(socket) => {
                     for packet in impairment.step(packet_quality, rtp_packet(sequence_number, timestamp, ssrc, &samples), &impairments) {
                         if let Some(socket) = socket.as_ref().filter(|_| !looped) {
-                            if let Err(send_error) = socket.send_to(&packet, &socket_destination) {
-                                set_error(&error, Some(format!("send: {send_error}")));
-                                handed = false;
-                            }
+                            handed &= send_packet(socket, &packet, destination, &mut refused, &error);
                         }
                     }
                 }
                 Wire::Gst(gstreamer) => {
                     let stream = packet_quality != Quality::Good;
+                    gstreamer.close_when_refused(destination);
                     if gstreamer.pipe.is_some() && gstreamer.stream != stream {
                         gstreamer.pipe = None; // GOOD <-> BAD / UGLY: the other pipeline.
                         gstreamer.retry_at = Instant::now();
@@ -470,6 +500,7 @@ mod tests {
         blocked: Arc<AtomicBool>,
         packets: Arc<AtomicU64>,
         underruns: Arc<AtomicU64>,
+        error: Arc<Mutex<Option<String>>>,
         thread: Option<std::thread::JoinHandle<()>>,
     }
 
@@ -503,6 +534,7 @@ mod tests {
             blocked: Arc::default(),
             packets: Arc::default(),
             underruns: Arc::default(),
+            error: Arc::default(),
             thread: None,
         };
         let counters = Counters {
@@ -513,7 +545,7 @@ mod tests {
             underruns: sender_state.underruns.clone(),
             trims: Arc::default(),
             rate: Arc::default(),
-            error: Arc::default(),
+            error: sender_state.error.clone(),
             quality: Arc::default(),
             impairments: Arc::default(),
         };
@@ -552,6 +584,28 @@ mod tests {
             assert_eq!(pair[1].sequence_number, pair[0].sequence_number.wrapping_add(1), "a sequence number is missing");
             assert_eq!(pair[1].timestamp, pair[0].timestamp.wrapping_add(48), "the time stamp left the media clock");
         }
+    }
+
+    /// A transmitter whose adapter is wireless stays on, sends nothing and says why. Why: Ward-Beck-Audio-Tap#183. The
+    /// gate refuses each packet, so nothing goes to a real interface.
+    #[test]
+    fn a_wireless_adapter_blocks_the_transmitter_with_its_reason() {
+        use wbs_net::{set_adapters_for_test, Medium, NetworkAdapter};
+        let _serial = wbs_common::profile::serial();
+        let host = host_ip_version_4();
+        if host.is_loopback() {
+            return; // this machine has no network: its packets have no way out to refuse
+        }
+        set_adapters_for_test(Some(vec![NetworkAdapter::new(900, "wlp2s0", Medium::Wireless, &[host])]));
+        let flow = fake_source("wireless", true, u64::MAX);
+        let sender_state = start(&flow, Engine::Native, SocketAddrV4::new(std::net::Ipv4Addr::new(239, 255, 83, 3), 5004));
+        std::thread::sleep(Duration::from_millis(300));
+        let error = sender_state.error.lock().unwrap().clone().unwrap_or_default();
+        let (running, blocked) = (sender_state.running.load(Ordering::Relaxed), sender_state.blocked.load(Ordering::Relaxed));
+        drop(sender_state); // its thread ends before the adapters of this machine come back
+        set_adapters_for_test(None);
+        assert!(running && blocked, "on, and blocked");
+        assert_eq!(error, "send: adapter wlp2s0 is wireless: local only (\"adapters\" in tap.json changes it)");
     }
 
     /// With its source stalled, a transmitter that is on keeps sending one packet each packet time, all silence, and

@@ -135,6 +135,9 @@ pub fn transmit(parameters: &GstreamerTransmitParameters) -> Result<GstreamerPip
     if let Some(why) = wbs_common::profile::refuse_transmit() {
         return Err(why);
     }
+    if let Some(why) = wbs_net::SendGate::new(Some(parameters.host)).refusal(parameters.group.into()) {
+        return Err(why);
+    }
     let interface = interface_of_host(parameters.host);
     spawn(&format!("TX {}", parameters.label), transmit_arguments(parameters, interface.as_deref()), true)
 }
@@ -143,6 +146,11 @@ pub fn transmit(parameters: &GstreamerTransmitParameters) -> Result<GstreamerPip
 ///
 /// Why: the receivers (apps/receivers) call it through `services::Ipmxl`.
 pub fn receive(parameters: &GstreamerReceiveParameters) -> Result<GstreamerPipe, String> {
-    let interface = interface_of_host(wbs_net::host_ip_version_4());
+    // the pipeline joins by itself: the gate of the adapters is asked here
+    let host = wbs_net::host_ip_version_4();
+    if let Some(why) = wbs_net::SendGate::new(Some(host)).refusal(parameters.group.into()) {
+        return Err(why);
+    }
+    let interface = interface_of_host(host);
     spawn(&format!("RX {}", parameters.label), receive_arguments(parameters, interface.as_deref()), false)
 }

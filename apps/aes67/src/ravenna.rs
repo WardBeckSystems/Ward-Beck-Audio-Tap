@@ -25,7 +25,7 @@ fn mdns() -> Option<&'static ServiceDaemon> {
     }
     DAEMON.get_or_init(|| {
         rtsp_listening()?;
-        match ServiceDaemon::new() {
+        match wbs_net::service_daemon() {
             Ok(daemon) => Some(daemon),
             Err(error) => {
                 wbs_log::warn("AES67", &format!("Bonjour off: mDNS responder: {error}"));

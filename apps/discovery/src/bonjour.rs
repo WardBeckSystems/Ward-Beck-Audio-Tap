@@ -19,7 +19,7 @@ use wbs_common::now_seconds;
 pub(crate) fn mdns() -> Option<&'static ServiceDaemon> {
     static DAEMON: OnceLock<Option<ServiceDaemon>> = OnceLock::new();
     DAEMON.get_or_init(|| {
-        match ServiceDaemon::new() {
+        match wbs_net::service_daemon() {
             Ok(daemon) => {
                 if let Ok(events) = daemon.monitor() {
                     std::thread::Builder::new().name("disc-mdns-names".into()).spawn(move || name_watch(events)).ok();

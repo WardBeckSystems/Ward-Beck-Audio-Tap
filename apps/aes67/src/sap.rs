@@ -9,7 +9,6 @@ use crate::sdp::sap_sdp;
 use crate::transmitters::{state, State};
 use crate::wire::{multicast_socket, sap_packet};
 use crate::{dry_run, sap_on, SAP_GROUP, SAP_INTERVAL, SAP_PORT};
-use socket2::SockAddr;
 use std::net::SocketAddrV4;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -28,8 +27,7 @@ pub(crate) fn send_sap(flow_id: &str, version: u32, sdp: &str, delete: bool) {
         return;
     }
     if let Ok(socket) = multicast_socket() {
-        let destination = SockAddr::from(SocketAddrV4::new(SAP_GROUP, SAP_PORT));
-        let _ = socket.send_to(&sap_packet(flow_id, version, &sap_sdp(sdp), delete), &destination);
+        let _ = socket.send_to(&sap_packet(flow_id, version, &sap_sdp(sdp), delete), SocketAddrV4::new(SAP_GROUP, SAP_PORT));
     }
 }
 

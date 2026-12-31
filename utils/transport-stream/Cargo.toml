@@ -8,5 +8,6 @@ publish.workspace = true
 
 [dependencies]
 socket2.workspace = true
+wbs-net.workspace = true
 wbs-gpu = { path = "../gpu" }
 wbs-scte35.workspace = true

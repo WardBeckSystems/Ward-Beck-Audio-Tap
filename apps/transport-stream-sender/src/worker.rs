@@ -354,8 +354,11 @@ fn send(settings: &Settings, changed: &impl Fn() -> bool) -> Result<(), String> 
         answer_requests(&mut engine);
         // the datagrams whose time on the console clock has come
         while engine.multiplexer.clock() <= ticks(elapsed) {
-            if sender.send_now(&mut engine.multiplexer).is_err() {
-                send_errors += 1;
+            match sender.send_now(&mut engine.multiplexer) {
+                Ok(()) => {}
+                // the adapter is local only (wbs-net): the run ends with the reason, and `run` tries again
+                Err(error) if error.kind() == std::io::ErrorKind::Unsupported => return Err(error.to_string()),
+                Err(_) => send_errors += 1,
             }
         }
         if published.elapsed() >= Duration::from_millis(100) {

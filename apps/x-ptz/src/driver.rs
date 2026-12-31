@@ -106,6 +106,9 @@ impl ViscaIp {
 
     /// Sends one message and waits for its reply. Gives the reply message (no header), or Err on time-out.
     fn exchange(&mut self, payload: u16, message: &[u8]) -> Result<Vec<u8>, String> {
+        if let Some(refusal) = self.socket.peer_addr().ok().and_then(|camera| wbs_net::refuse_send(camera.ip())) {
+            return Err(refusal);
+        }
         if !self.reset {
             // the first message resets the head's counter, so our sequence numbers are the ones it expects
             self.reset = true;

@@ -4583,6 +4583,7 @@ dependencies = [
  "wbs-mxl-explorer",
  "wbs-mxl-sdk",
  "wbs-ndi",
+ "wbs-net",
  "wbs-nmos",
  "wbs-ntp",
  "wbs-osc",
@@ -6016,6 +6017,7 @@ dependencies = [
  "serde_json",
  "wbs-common",
  "wbs-log",
+ "wbs-net",
  "wbs-plugin",
  "wbs-plugin-build",
  "wbs-sacn",
@@ -6129,7 +6131,8 @@ dependencies = [
 name = "wbs-sacn"
 version = "26.12.30"
 dependencies = [
- "socket2 0.5.10",
+ "wbs-common",
+ "wbs-net",
 ]
 
 [[package]]
@@ -6409,6 +6412,7 @@ version = "26.12.30"
 dependencies = [
  "socket2 0.5.10",
  "wbs-gpu",
+ "wbs-net",
  "wbs-scte35",
 ]
 
@@ -6546,6 +6550,7 @@ dependencies = [
  "serde_json",
  "wbs-common",
  "wbs-log",
+ "wbs-net",
  "wbs-plugin",
  "wbs-plugin-build",
  "wbs-tally",
@@ -6572,6 +6577,7 @@ dependencies = [
  "tiny_http",
  "ureq",
  "wbs-log",
+ "wbs-net",
  "wbs-plugin",
  "wbs-plugin-build",
 ]
@@ -6691,6 +6697,7 @@ dependencies = [
  "serde_json",
  "wbs-common",
  "wbs-log",
+ "wbs-net",
  "wbs-plugin",
  "wbs-plugin-build",
  "wbs-sacn",
@@ -6763,6 +6770,7 @@ version = "26.12.30"
 dependencies = [
  "serde_json",
  "wbs-log",
+ "wbs-net",
  "wbs-plugin",
  "wbs-plugin-build",
  "wbs-sacn",

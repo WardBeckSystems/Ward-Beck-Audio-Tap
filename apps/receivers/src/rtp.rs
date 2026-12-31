@@ -411,7 +411,12 @@ impl TestPoint {
     /// Why: the face must tell the user why no audio comes.
     fn diagnose_rtp(&self, group: &str, port: i64, interface: &str, base_rate: f64, multicast_joined: i64, time_joined: f64) {
         let rate = if multicast_joined >= 0 && base_rate >= 0.0 { (multicast_count(interface) - multicast_joined) as f64 / (now_seconds() - time_joined).max(0.1) } else { -1.0 };
-        let (hint, fix) = diagnosis(group, port, interface, base_rate, rate, firewall_enabled());
+        // a local only adapter (Wi-Fi, wbs-net) comes before each other reason
+        let kept_off = group.parse().ok().and_then(|group| wbs_net::refuse_join_on_address(group, Ipv4Addr::UNSPECIFIED));
+        let (hint, fix) = match kept_off {
+            Some(refusal) => (refusal.to_string(), Value::Null),
+            None => diagnosis(group, port, interface, base_rate, rate, firewall_enabled()),
+        };
         let mut state = lock(&self.state);
         state.hint = Some(hint);
         state.fix = fix;

@@ -15,11 +15,11 @@
 
 use crate::packet::{encode, encode_discovery, DataPacket, DISCOVERY_UNIVERSE, OPTION_TERMINATED, UNIVERSES_PER_PAGE};
 use crate::{multicast_address, valid_universe, Cid, PORT, PRIORITY_DEFAULT};
-use socket2::SockRef;
 use std::collections::BTreeMap;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::time::{Duration, Instant};
+use wbs_net::GatedSocket;
 
 /// The shortest time between two packets of one universe: 1/44 second.
 pub const MINIMUM_INTERVAL: Duration = Duration::from_micros(22_728);
@@ -69,7 +69,7 @@ pub const DISCOVERY_INTERVAL: Duration = Duration::from_secs(10);
 
 /// The sender of one source (one CID, one name, one priority).
 pub struct Sender {
-    socket: UdpSocket,
+    socket: GatedSocket,
     cid: Cid,
     name: String,
     priority: u8,
@@ -90,7 +90,7 @@ impl Sender {
         let socket = UdpSocket::bind(SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0)))?;
         let _ = socket.set_multicast_loop_v4(true);
         Ok(Sender {
-            socket,
+            socket: GatedSocket::new(socket.into()),
             cid,
             name: name.into(),
             priority: PRIORITY_DEFAULT,
@@ -127,7 +127,7 @@ impl Sender {
     pub fn set_interface(&mut self, interface: Option<Ipv4Addr>) -> io::Result<()> {
         if interface != self.interface {
             self.terminate_all();
-            SockRef::from(&self.socket).set_multicast_if_v4(&interface.unwrap_or(Ipv4Addr::UNSPECIFIED))?;
+            self.socket.set_interface(interface)?;
             self.interface = interface;
         }
         Ok(())
@@ -330,10 +330,44 @@ mod tests {
     fn interface_is_set_on_the_socket() {
         let mut sender = Sender::new(Cid::random(), "WBS TEST", Destination::Multicast).unwrap();
         sender.set_interface(Some(Ipv4Addr::LOCALHOST)).unwrap();
-        assert_eq!(SockRef::from(&sender.socket).multicast_if_v4().unwrap(), Ipv4Addr::LOCALHOST);
+        assert_eq!(sender.socket.socket().multicast_if_v4().unwrap(), Ipv4Addr::LOCALHOST);
         sender.set_interface(None).unwrap();
-        assert_eq!(SockRef::from(&sender.socket).multicast_if_v4().unwrap(), Ipv4Addr::UNSPECIFIED);
+        assert_eq!(sender.socket.socket().multicast_if_v4().unwrap(), Ipv4Addr::UNSPECIFIED);
         assert!(sender.set_interface(Some(Ipv4Addr::new(192, 0, 2, 1))).is_err());
+    }
+
+    /// On a wired adapter the multicast packet is byte for byte the packet of the standard; on a wireless one nothing
+    /// leaves and the error says why; when the adapter is opened the stream goes on. The loopback stands for both, so
+    /// nothing goes to a real interface.
+    #[test]
+    fn a_wireless_adapter_sends_nothing() {
+        use wbs_net::{set_adapters_for_test, Medium, NetworkAdapter};
+        let _serial = wbs_common::profile::serial();
+        let adapter = |medium| Some(vec![NetworkAdapter::new(1, "test0", medium, &[Ipv4Addr::LOCALHOST])]);
+        let receiver = UdpSocket::bind("0.0.0.0:0").unwrap();
+        receiver.join_multicast_v4(&multicast_address(7), &Ipv4Addr::LOCALHOST).unwrap();
+        receiver.set_read_timeout(Some(Duration::from_millis(300))).unwrap();
+        let cid = Cid::random();
+        let start = Instant::now();
+        set_adapters_for_test(adapter(Medium::Wired));
+        let mut sender = Sender::new(cid, "WBS TEST", Destination::Multicast).unwrap().with_port(receiver.local_addr().unwrap().port());
+        sender.set_interface(Some(Ipv4Addr::LOCALHOST)).unwrap();
+        assert!(sender.offer(7, &[1; 512], start).unwrap());
+        let mut datagram = [0u8; 700];
+        let byte_count = receiver.recv(&mut datagram).unwrap();
+        let expected = encode(&DataPacket { cid, source_name: "WBS TEST", priority: PRIORITY_DEFAULT, sync_address: 0, sequence: 0, options: 0, universe: 7, start_code: 0, slots: &[1; 512] });
+        assert_eq!(&datagram[..byte_count], &expected[..]);
+
+        set_adapters_for_test(adapter(Medium::Wireless));
+        let refusal = sender.offer(7, &[2; 512], start + Duration::from_secs(1)).unwrap_err();
+        assert!(refusal.to_string().contains("test0 is wireless"), "{refusal}");
+        assert!(receiver.recv(&mut datagram).is_err(), "nothing was sent");
+        assert_eq!(sender.sent, 1);
+
+        set_adapters_for_test(adapter(Medium::Wired));
+        assert!(sender.offer(7, &[2; 512], start + Duration::from_secs(2)).unwrap());
+        assert!(receiver.recv(&mut datagram).is_ok());
+        set_adapters_for_test(None);
     }
 
     /// The destination text: empty = multicast, an IPv4 address = unicast, an IPv6 address or other text an error.

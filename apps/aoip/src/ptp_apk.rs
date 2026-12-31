@@ -268,13 +268,25 @@ fn apk_error(problems: &[String], has_fix: bool) -> Option<String> {
     }
 }
 
+/// Opens the sockets of the sniffer on each interface but the local only ones, such as Wi-Fi. Why: the sniffer crate joins
+/// by itself, so the gate of the joins (wbs-net) does not see it (Ward-Beck-Audio-Tap#183).
+fn open_transports() -> apkaudio_ptp::monitor::Transports {
+    use apkaudio_ptp::{monitor::Transports, net};
+    if !wbs_net::any_local_only() {
+        return Transports::open();
+    }
+    let interfaces = net::list_interfaces().unwrap_or_default().into_iter().filter(|(_, index, _, _)| !wbs_net::is_local_only(*index)).collect();
+    let system_may_pick = wbs_net::refuse_join_on_address(net::PTP_PRIMARY_GROUP, std::net::Ipv4Addr::UNSPECIFIED).is_none();
+    Transports::open_on(interfaces, system_may_pick)
+}
+
 /// Runs the built-in sniffer until the stop. Each second, it writes the rows, events and fix into the registry.
 ///
 /// Why: the default PTP source (AOIP_PTP_MODE=apk). `start` runs it in its own thread. When no transport opens, it
 /// tries again after 10 s.
 pub(crate) fn run_ptp_apk(stop: Arc<AtomicBool>) {
     use apkaudio_ptp::flow::FlowTracker;
-    use apkaudio_ptp::monitor::{Observation, Transports};
+    use apkaudio_ptp::monitor::Observation;
     use apkaudio_ptp::version_1;
     use apkaudio_ptp::report::{snapshot_json, Counters};
 
@@ -288,7 +300,7 @@ pub(crate) fn run_ptp_apk(stop: Arc<AtomicBool>) {
     // A live switch to the profile `local` (Tap #9) stops the sniffer: no PTP is heard from the network.
     let off = || stop.load(Ordering::Relaxed) || !wbs_common::profile::receive();
     while !off() {
-        let transports = Transports::open();
+        let transports = open_transports();
         let open = transports.any_open();
         {
             let mut registry_guard = registry();

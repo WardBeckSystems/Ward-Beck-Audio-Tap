@@ -77,6 +77,8 @@ pub(crate) fn open_socket(groups: &[&str], port: u16) -> Result<(UdpSocket, Vec<
                 // struct ip_mreqn {multiaddr, address, ifindex} (Linux).
                 match wbs_net::join_multicast_version_4(&socket, &parse_ip_version_4_address(group)?, InterfaceIndexOrAddress::Index(interface_index)) {
                     Ok(()) => joined_any = true,
+                    // a local only adapter (Wi-Fi) is left out on purpose: GET /api/ports tells it
+                    Err(_) if wbs_net::is_local_only(interface_index) => {}
                     Err(error) => errors.push(format!("{name}: {error}")),
                 }
             }

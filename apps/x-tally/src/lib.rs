@@ -236,12 +236,23 @@ pub fn send_destination(index: usize, destination: &Destination, lamps: &[Lamp],
         if sender.udp.is_none() {
             sender.udp = Some(UdpSocket::bind("0.0.0.0:0").map_err(|error| error.to_string())?);
         }
+        refuse_send(&to)?;
         let socket = sender.udp.as_ref().unwrap();
         for packet in &outgoing {
             socket.send_to(packet, &to).map_err(|error| error.to_string())?;
         }
     }
     Ok(outgoing.len() as u64)
+}
+
+/// Gives an error when a packet to `to` (`host:port`) would leave by a local only adapter, such as Wi-Fi. Why: the send
+/// gate of wbs-net takes an address; the name is looked up only on a machine with such an adapter.
+pub(crate) fn refuse_send(to: &str) -> Result<(), String> {
+    if !wbs_net::any_local_only() {
+        return Ok(());
+    }
+    let address = to.to_socket_addrs().map_err(|error| error.to_string())?.next().ok_or("no address")?;
+    wbs_net::refuse_send(address.ip()).map_or(Ok(()), Err)
 }
 
 /// How long unchanged lamps stay unsaid. Why: a store that started again gets them back within this time.

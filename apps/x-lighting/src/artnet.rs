@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::time::Instant;
+use wbs_net::GatedSocket;
 
 /// The UDP port of Art-Net.
 pub const PORT: u16 = 6454;
@@ -39,7 +40,7 @@ struct UniverseState {
 
 /// The sender: one socket, one node.
 pub struct Sender {
-    socket: UdpSocket,
+    socket: GatedSocket,
     node: SocketAddr,
     universe_states: BTreeMap<u16, UniverseState>,
     /// packets sent since the sender was made
@@ -50,7 +51,7 @@ impl Sender {
     /// Opens the socket (any local port) for one node.
     pub fn new(node: Ipv4Addr) -> io::Result<Sender> {
         let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
-        Ok(Sender { socket, node: SocketAddr::from((node, PORT)), universe_states: BTreeMap::new(), sent: 0 })
+        Ok(Sender { socket: GatedSocket::new(socket.into()), node: SocketAddr::from((node, PORT)), universe_states: BTreeMap::new(), sent: 0 })
     }
     /// Sets the UDP port. Why: a test sends to a random port of 127.0.0.1.
     pub fn with_port(mut self, port: u16) -> Sender {

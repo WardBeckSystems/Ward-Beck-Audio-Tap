@@ -472,6 +472,7 @@ impl Sockets {
             if self.udp.is_none() {
                 self.udp = Some(UdpSocket::bind("0.0.0.0:0").map_err(|error| error.to_string())?);
             }
+            crate::refuse_send(to)?;
             return self.udp.as_ref().unwrap().send_to(bytes, to).map(|_| ()).map_err(|error| error.to_string());
         }
         if !self.tcp.contains_key(to) {

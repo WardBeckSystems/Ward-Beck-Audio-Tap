@@ -17,6 +17,7 @@ serde.workspace = true
 serde_json.workspace = true
 ureq.workspace = true
 wbs-log.workspace = true
+wbs-net.workspace = true
 wbs-plugin.workspace = true
 
 [dev-dependencies]
