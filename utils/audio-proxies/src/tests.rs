@@ -590,6 +590,94 @@ fn what_is_not_a_recording_is_refused() {
     assert!(matches!(proxies.make(Some(Uuid::from_u128(9)), None), Answer::NotFound));
 }
 
+/// Gives the same file with sizes of 64 bits, as SPROCKETS writes them above 4 gigabytes. `audio` is what the chunk `ds64` says
+/// of the audio. None: there is no such chunk.
+fn long_file(short: &[u8], form: &[u8; 4], audio: Option<u64>) -> Vec<u8> {
+    let size_at = short.windows(4).position(|window| window == b"data").unwrap() + 4;
+    let sizes = audio.map(|audio| [&b"ds64\x1C\0\0\0"[..], &(short.len() as u64 + 28).to_le_bytes(), &audio.to_le_bytes(), &[0; 12]].concat()).unwrap_or_default();
+    [&form[..], &[0xFF; 4], b"WAVE", &sizes, &short[12..size_at], &[0xFF; 4], &short[size_at + 4..]].concat()
+}
+
+#[test]
+fn a_file_with_sizes_of_64_bits_gives_the_same_proxies() {
+    let place = Place::new();
+    let proxies = place.proxies();
+    let mono = Format { channels: 1, ..STEREO };
+    // An odd number of bytes, and a chunk after the audio: only the right size gives the right audio.
+    let audio = noise(mono, 48_001, 3);
+    let file = |number: u128| [wave_file(mono, Uuid::from_u128(number), Some(&checksum_text(Sha256::new_with_prefix(&audio))), &audio), b"LIST\x04\0\0\0INFO".to_vec()].concat();
+    let length = audio.len() as u64;
+    let short = place.take("short.wav");
+    std::fs::write(&short, file(1)).unwrap();
+    assert_eq!(made(&proxies, &short)["state"], "ready");
+    let of = |number: u128| {
+        let identifier = Uuid::from_u128(number);
+        (content(&proxies, || proxies.peaks(identifier, Some(256), 0, None)), content(&proxies, || proxies.picture(identifier)))
+    };
+    for (number, form) in [(2, b"RF64"), (3, b"BW64")] {
+        let path = place.take(&format!("long {number}.wav"));
+        std::fs::write(&path, long_file(&file(number), form, Some(length))).unwrap();
+        let state = made(&proxies, &path);
+        assert_eq!((&state["state"], &state["frames"]), (&json!("ready"), &json!(48_001)), "{state}");
+        assert!(of(number) == of(1));
+    }
+    // A wrong size is never believed: the checksum is of other audio then.
+    for (number, said) in [(4, Some(length - 3)), (5, Some(length + 1_000)), (6, Some(u64::MAX)), (7, Some(0)), (8, None)] {
+        let path = place.take(&format!("wrong {number}.wav"));
+        std::fs::write(&path, long_file(&file(number), b"RF64", said)).unwrap();
+        let state = made(&proxies, &path);
+        assert!(state["state"] == "failed" && state["reason"].as_str().unwrap().contains("checksum"), "{said:?}: {state}");
+    }
+}
+
+/// Writes the start of a take of 64 tracks, and leaves its audio of `length` bytes as a hole, which takes no room on the disk.
+fn mostly_a_hole(path: &Path, identifier: Uuid, checksum: Option<&str>, length: u64) {
+    let short = wave_file(TRACKS, identifier, checksum, &[]);
+    let start = if short.len() as u64 + length - 8 < u64::from(u32::MAX) {
+        [&short[..short.len() - 4], &(length as u32).to_le_bytes()].concat()
+    } else {
+        long_file(&short, b"RF64", Some(length))
+    };
+    std::fs::write(path, &start).unwrap();
+    File::options().write(true).open(path).unwrap().set_len(start.len() as u64 + length).unwrap();
+}
+
+const TRACKS: Format = Format { sample: SampleFormat::Integer24, channels: 64, sample_rate: 48_000 };
+
+/// The last whole frame that fits in 32 bits, the first one that does not, and the longest take of SPROCKETS.
+#[test]
+fn the_length_of_the_audio_is_right_on_both_sides_of_4_gigabytes() {
+    let place = Place::new();
+    let path = place.take("take.wav");
+    for frames in [22_369_617, 22_369_621, 22_369_622, 601 * 48_000] {
+        mostly_a_hole(&path, Uuid::from_u128(1), None, frames * 192);
+        let source = crate::wave::Source::open(&path).unwrap();
+        assert_eq!((source.frames(), source.stored_checksum.is_none()), (frames, true));
+    }
+}
+
+/// Reads a take above 4 gigabytes to its end. Run it with --release --ignored --nocapture.
+#[test]
+#[ignore = "reads 4 gigabytes some times"]
+fn a_take_above_4_gigabytes_gives_proxies_and_does_not_fill_the_memory() {
+    let place = Place::new();
+    let (path, identifier, frames) = (place.take("take.wav"), Uuid::from_u128(1), 22_400_000u64);
+    let (mut checksum, second) = (Sha256::new(), vec![0; TRACKS.frame_size() * 100_000]);
+    (0..frames / 100_000).for_each(|_| checksum.update(&second));
+    mostly_a_hole(&path, identifier, Some(&checksum_text(checksum)), frames * 192);
+    let proxies = place.proxies();
+    assert!(matches!(proxies.make(None, Some(&path)), Answer::Ready(_)));
+    assert!(proxies.wait(LONGEST * 10));
+    let state = proxies.state_of(identifier).unwrap();
+    assert_eq!((&state["state"], &state["frames"]), (&json!("ready"), &json!(frames)), "{state}");
+    // On Linux only: the most memory that the program ever had.
+    if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
+        let most = status.lines().find_map(|line| line.strip_prefix("VmHWM:")).and_then(|line| line.trim().split(' ').next()?.parse::<u64>().ok()).unwrap();
+        println!("{state}\nthe most memory: {most} kilobytes");
+        assert!(most < 200_000, "{most} kilobytes");
+    }
+}
+
 /// The time for an hour of stereo, 1 gigabyte. Run it with --release --ignored --nocapture.
 #[test]
 #[ignore = "writes 1 gigabyte and takes some time"]

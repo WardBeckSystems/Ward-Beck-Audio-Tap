@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 use uuid::Uuid;
 
+/// The size in a 32-bit field that says: the size is in the chunk `ds64` of an RF64 or BW64 file, or nobody knows it.
+const SIZE_IS_ELSEWHERE: u64 = u32::MAX as u64;
 /// The longest iXML chunk that is read. Why: a damaged size must not fill the memory.
 const MOST_XML: u64 = 16 << 20;
 /// The format codes of a WAVE file: PCM (Pulse-Code Modulation), float, and "the code is in the extension".
@@ -95,13 +97,31 @@ fn chunk_header(file: &mut impl Read) -> Option<([u8; 4], u64)> {
     name.iter().all(|letter| (b' '..=b'~').contains(letter)).then_some((name, u64::from(u32::from_le_bytes(size))))
 }
 
-/// Gives the length of the audio that starts at `audio_start`, when its chunk says `size`.
+/// Gives the length of the audio that starts at `audio_start`, when the file says `size`. None: it does not say one.
 ///
-/// Why: a file above 4 gigabytes cannot say its size, and a damaged one says too much. Then the audio goes to the end of
-/// the file, in whole frames.
-fn audio_length(size: u64, audio_start: u64, file_length: u64, frame_size: u64) -> u64 {
+/// Why: a recording above 4 gigabytes from before RF64 does not say its size, and a damaged file says too much. Then the
+/// audio goes to the end of the file, in whole frames. The checksum tells afterwards whether that is right.
+fn audio_length(size: Option<u64>, audio_start: u64, file_length: u64, frame_size: u64) -> u64 {
     let present = file_length - audio_start.min(file_length);
-    if size < u64::from(u32::MAX) && size <= present { size } else { present - present % frame_size.max(1) }
+    size.filter(|size| *size <= present).unwrap_or(present - present % frame_size.max(1))
+}
+
+/// Tells whether a file with these first twelve bytes is RF64 (EBU (European Broadcasting Union) Tech 3306) or BW64 (ITU-R
+/// (International Telecommunication Union, Radiocommunication Sector) BS.2088): a WAVE file whose sizes have 64 bits, in the
+/// chunk `ds64`. SPROCKETS makes RF64 above 4 gigabytes. None: it is no WAVE file.
+fn is_long(form: &[u8; 12]) -> Option<bool> {
+    match (&form[..4], &form[8..]) {
+        (b"RIFF", b"WAVE") => Some(false),
+        (b"RF64" | b"BW64", b"WAVE") => Some(true),
+        _ => None,
+    }
+}
+
+/// Reads the size of the audio from the content of the chunk `ds64`. None: the chunk is too short.
+fn long_size(file: &mut impl Read, size: u64) -> std::io::Result<Option<u64>> {
+    let mut sizes = Vec::new();
+    file.take(size.min(16)).read_to_end(&mut sizes)?;
+    Ok(sizes.get(8..16).and_then(|bytes| bytes.try_into().ok()).map(u64::from_le_bytes))
 }
 
 /// Reads the format chunk. An error is a form that is not made here.
@@ -132,11 +152,13 @@ struct Chunks {
     format: Vec<u8>,
     /// The first byte of the audio, and its length.
     audio: Option<(u64, u64)>,
+    /// The size of the audio in the chunk `ds64`.
+    long_size: Option<u64>,
     xml: String,
 }
 
 /// Reads the chunks after the first 12 bytes of `file`. The audio itself is passed over.
-fn read_chunks(file: &mut BufReader<&File>, file_length: u64) -> std::io::Result<Chunks> {
+fn read_chunks(file: &mut BufReader<&File>, file_length: u64, is_long: bool) -> std::io::Result<Chunks> {
     let mut chunks = Chunks::default();
     let mut position = 12u64;
     while let Some((name, size)) = chunk_header(file) {
@@ -147,9 +169,11 @@ fn read_chunks(file: &mut BufReader<&File>, file_length: u64) -> std::io::Result
                 chunks.format.clear();
                 file.take(size.min(40)).read_to_end(&mut chunks.format)?;
             }
+            b"ds64" if is_long => chunks.long_size = long_size(file, size)?,
             b"data" if chunks.audio.is_none() => {
                 let frame_size = chunks.format.get(12..14).map_or(1, |bytes| u64::from(u16::from_le_bytes([bytes[0], bytes[1]])));
-                length = audio_length(size, start, file_length, frame_size);
+                let said = if size == SIZE_IS_ELSEWHERE { chunks.long_size } else { Some(size) };
+                length = audio_length(said, start, file_length, frame_size);
                 chunks.audio = Some((start, length));
             }
             b"iXML" if chunks.xml.is_empty() => {
@@ -184,10 +208,8 @@ impl Source {
         let (length, modified) = length_and_time(&file).map_err(fail)?;
         let mut reader = BufReader::new(&file);
         let mut form = [0u8; 12];
-        if reader.read_exact(&mut form).is_err() || &form[..4] != b"RIFF" || &form[8..] != b"WAVE" {
-            return Err("this is not a WAVE file".into());
-        }
-        let chunks = read_chunks(&mut reader, length).map_err(fail)?;
+        let is_long = reader.read_exact(&mut form).ok().and_then(|()| is_long(&form)).ok_or("this is not a WAVE file")?;
+        let chunks = read_chunks(&mut reader, length, is_long).map_err(fail)?;
         let (audio_start, audio_length) = chunks.audio.ok_or("there is no audio in the file")?;
         let identifier = element(&chunks.xml, "FILE_UID").and_then(|text| Uuid::parse_str(text).ok()).ok_or("the recording has no UUID")?;
         let stored_checksum = element(&chunks.xml, "AUDIO_SHA256").filter(|text| is_checksum(text)).map(str::to_ascii_lowercase);
