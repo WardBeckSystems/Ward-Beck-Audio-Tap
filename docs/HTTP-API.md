@@ -106,6 +106,21 @@ curl -s http://127.0.0.1:8467/api/ledger/scrub
 curl -s -X POST http://127.0.0.1:8467/api/ledger -d '{"action": "settings", "notes_folder": "/mnt/other-disk/notes"}'
 ```
 
+### Recordings in the rundown of a newsroom system: `/api/mos/assets`
+
+A finished recording or a virtual clip becomes an object of the MOS (Media Object Server protocol) module, and a line of a
+rundown that has it can be cued and played (WBSps.ca-Site-building-tools #167). The fields and the rules are in the README of
+the MOS module, "A recording in a rundown".
+
+| Route | Method | What |
+|---|---|---|
+| `/api/mos/assets` | GET | `{player, offers, lines, held}`: what is offered, the lines that have it (`problem`: why one cannot be played; `state`: `ready`, `playing`, `paused` or empty), and what newsroom systems asked and a person did not decide yet |
+| `/api/mos/assets` | POST | `{"action": "publish", "uuid"}` or with `clip` (and `clips`), `withdraw`, `player`, `cue`, `play`, `pause`, `stop`, `confirm`, `refuse`. The answer is the new state |
+
+A message of a newsroom system never loads, starts or stops a player: it is held for a person. `play`, `pause` and `stop`, and
+confirming one of them, need `"arm": true`. No player is chosen at first: `{"action": "player", "player": 1}` chooses it.
+400: a wrong request. 409: it cannot be done, with the reason.
+
 ### Declare who, where and on what microphone: `/api/sprockets/declaration`
 
 A SPROCKETS recording carries its capture context (WBSps.ca-Site-building-tools #142): the clock, the gains, the modules
