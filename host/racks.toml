@@ -73,6 +73,8 @@ matrix = ["wbs-m826"]
 changeover = ["wbs-changeover"]
 # the M447 TELEPHONE (XTM#266): its own process (its runtime and its sockets)
 telephone = ["wbs-phone"]
+# the room measurement of CM-6 (XTM#346): its own process, so that its sums hold up no audio
+room-response = ["wbs-room-response"]
 # PLACEMENT
 stage = ["wbs-stage"]
 venues = ["wbs-venues"]

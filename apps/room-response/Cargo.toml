@@ -1,0 +1,20 @@
+# Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+[package]
+name = "wbs-room-response"
+description = "ROOM RESPONSE: a logarithmic sine sweep on its own flow, one chosen flow recorded, the impulse response of the room and its decay slices (XTM.WBSps.ca#346)"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+rustfft = "6.4"
+serde_json.workspace = true
+wbs-common.workspace = true
+wbs-log.workspace = true
+wbs-mxl.workspace = true
+wbs-plugin.workspace = true
+wbs-rackio.workspace = true
+
+[build-dependencies]
+wbs-plugin-build.workspace = true
