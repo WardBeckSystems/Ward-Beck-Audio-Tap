@@ -50,8 +50,14 @@ fn crates() -> Vec<(String, PathBuf)> {
 /// The crates that make flows and describe them elsewhere, each with the reason. Keep it short: an entry is a debt.
 const DESCRIBED_ELSEWHERE: &[(&str, &str)] = &[];
 
+/// Tells if a file holds tests only: tests.rs, or a name that ends in _tests.rs (the tests of a long file, in a file
+/// of their own; the line `#[cfg(test)]` is then in the file that names it, not in the file itself).
+fn is_test_file(name: &str) -> bool {
+    name == "tests.rs" || name.ends_with("_tests.rs")
+}
+
 /// Gives the source of every .rs file under `folder/src`, each cut at its first `#[cfg(test)]` (a test's flows are
-/// not the Tap's). Files named tests.rs and folders named tests are skipped.
+/// not the Tap's). Files of tests only (`is_test_file`) and folders named tests are skipped.
 fn sources(folder: &Path) -> Vec<(PathBuf, String)> {
     let mut out = Vec::new();
     let mut to_visit = vec![folder.join("src")];
@@ -64,7 +70,7 @@ fn sources(folder: &Path) -> Vec<(PathBuf, String)> {
                 if name != "tests" {
                     to_visit.push(path);
                 }
-            } else if name.ends_with(".rs") && name != "tests.rs" {
+            } else if name.ends_with(".rs") && !is_test_file(name) {
                 let source = std::fs::read_to_string(&path).unwrap_or_default();
                 let source = source.split("#[cfg(test)]").next().unwrap_or("").to_string();
                 out.push((path, source));
@@ -117,7 +123,7 @@ fn no_stale_exception() {
 }
 
 /// Gives the test code of a crate: what follows `#[cfg(test)]` in each file under the source folder, and the files
-/// named tests.rs or in a folder named tests (under the source folder and beside it).
+/// of tests only (`is_test_file`) or in a folder named tests (under the source folder and beside it).
 fn test_sources(folder: &Path) -> String {
     let mut out = String::new();
     let mut to_visit = vec![folder.join("src"), folder.join("tests")];
@@ -129,7 +135,7 @@ fn test_sources(folder: &Path) -> String {
                 to_visit.push(path);
             } else if path.extension().is_some_and(|extension| extension == "rs") {
                 let source = std::fs::read_to_string(&path).unwrap_or_default();
-                let all_test = path.file_name().is_some_and(|file_name| file_name == "tests.rs") || path.components().any(|component| component.as_os_str() == "tests");
+                let all_test = path.file_name().and_then(|file_name| file_name.to_str()).is_some_and(is_test_file) || path.components().any(|component| component.as_os_str() == "tests");
                 out.push_str(if all_test { &source } else { source.split_once("#[cfg(test)]").map(|(_, test_part)| test_part).unwrap_or("") });
             }
         }

@@ -33,9 +33,14 @@ A caller of the Tap can ask which ports exist and which of them are open now, wi
   "unanswered": [],
   "adapters": [
     {"name": "wlp2s0", "index": 3, "addresses": ["192.0.2.7"], "medium": "wireless", "medium_from": "system",
-     "policy": "local_only", "policy_from": "default"}
+     "policy": "local_only", "policy_from": "default", "send_budget": null, "send_budget_from": "default"}
   ],
-  "adapter_warnings": ["Network adapter wlp2s0 is wireless: the Tap sends no AES67, …"]
+  "adapter_warnings": ["Network adapter wlp2s0 is wireless: the Tap sends no AES67, …"],
+  "adapter_sends": [
+    {"adapter": "enp3s0", "module": "aes67", "process": "engine", "packets": 120000, "bytes": 39360000,
+     "multicast_packets": 120000, "multicast_bytes": 39360000, "packets_each_second": 1000, "bytes_each_second": 328000,
+     "dropped": 0, "errors": 0, "stopped": null}
+  ]
 }
 ```
 
@@ -48,7 +53,9 @@ A caller of the Tap can ask which ports exist and which of them are open now, wi
 | `other` | Open sockets of the Tap whose number is in no row: a port that the user chose, a port that the system chose, or a socket that only sends. |
 | `unanswered` | Processes that run, or start, and did not give their list. Their sockets are missing from the answer. |
 | `adapters` | Each network adapter of this computer, on every system ([DEPLOYMENT.md](DEPLOYMENT.md#network-adapters-and-wi-fi)). `medium`: `loopback`, `wired`, `wireless`, `virtual` or `unknown` (the system does not tell; never a guess). `policy`: `local_only` or `full`. `medium_from`, `policy_from`: `tap.json` when a person chose it. |
-| `adapter_warnings` | What a person must know: an adapter in use that is local only, with the line of `tap.json` that opens it, and a wireless adapter that `tap.json` opens in a profile that sends. Empty in Local only. |
+| `adapter_warnings` | What a person must know: an adapter in use that is local only, with the line of `tap.json` that opens it, a wireless adapter that `tap.json` opens in a profile that sends, and each module whose senders were stopped because they passed the send budget of an adapter. |
+| `send_budget` (in `adapters`) | The most that one module may send by the adapter each second, `{"packets", "bytes"}`, or `null` for no limit. `send_budget_from`: `tap.json` when a person chose it. |
+| `adapter_sends` | What each process of the Tap sent by each adapter, for each module (`aes67`, `sap`, `sacn`, `art-net`, `transport-stream`, `other`), since the process started. The bytes have the IPv4 and UDP headers (28 for each packet). `packets_each_second`, `bytes_each_second`: the last second measured. `dropped`: packets over the send budget, which did not leave. `errors`: packets that the system did not take. `stopped`: the reason, when the module's senders on the adapter were stopped. Packets to this computer itself are not counted, and those of a process in `unanswered` are missing. |
 
 A socket belongs to the narrowest row that holds its number. An `rtp` row takes only a socket that is bound to a
 multicast group.

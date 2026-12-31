@@ -49,7 +49,7 @@ fn sdp_file(key: &str, name_sdp: Option<(&str, &str)>) {
 ///
 /// Why: the announcements must leave by the interface of the host address, and this Tap must hear its own (UPSTREAM).
 fn sap_socket_out() -> std::io::Result<wbs_net::GatedSocket> {
-    wbs_net::GatedSocket::multicast(std::env::var("WBS_AES67_TTL").ok().and_then(|value| value.trim().parse().ok()).unwrap_or(16))
+    Ok(wbs_net::GatedSocket::multicast(std::env::var("WBS_AES67_TTL").ok().and_then(|value| value.trim().parse().ok()).unwrap_or(16))?.for_module("sap", wbs_net::Traffic::Announcement))
 }
 
 /// Sends one SAP announcement (or deletion) of a wrapped stream. While quiet, it sends nothing, except the deletions

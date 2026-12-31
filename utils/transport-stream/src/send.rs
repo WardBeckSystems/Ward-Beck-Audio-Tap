@@ -62,7 +62,7 @@ pub struct Sender {
 
 impl Sender {
     pub fn new(destination: Destination) -> std::io::Result<Self> {
-        let mut socket = GatedSocket::new(Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?);
+        let mut socket = GatedSocket::new(Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?).for_module("transport-stream", wbs_net::Traffic::Media);
         if destination.address.ip().is_multicast() {
             socket.socket().set_multicast_ttl_v4(destination.time_to_live.into())?;
             if let Some(interface) = destination.interface {

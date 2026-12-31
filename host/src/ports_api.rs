@@ -7,8 +7,9 @@
 //! list (GET /__rack/sockets) and joins the lists. TCP (Transmission Control Protocol) sockets that listen and UDP
 //! (User Datagram Protocol) sockets with no peer are read from /proc/self: Linux only.
 //!
-//! The answer also has the network adapters: what carries each one, and which are local only (wbs-net,
-//! Ward-Beck-Audio-Tap#183).
+//! The answer also has the network adapters: what carries each one, which are local only, and what each process sent
+//! by each of them against its send budget (wbs-net, Ward-Beck-Audio-Tap#183). Each process counts its own packets
+//! (GET /__rack/sends), for the same reason.
 
 use crate::racks::table::Rack;
 use serde_json::{json, Value};
@@ -253,6 +254,29 @@ fn list_of(name: &'static str) -> Option<Vec<Value>> {
     (reply.status == 200).then(|| serde_json::from_slice(&reply.body).ok()).flatten()
 }
 
+/// Gives the send counts of the process `name` (wbs_net::sends_json), or None when it does not answer in time.
+fn sends_of(name: &'static str) -> Option<Vec<Value>> {
+    let reply = crate::racks::forward::send_to_quick(name, "GET", "/__rack/sends", &[], &[], std::time::Duration::from_secs(3)).ok()?;
+    (reply.status == 200).then(|| serde_json::from_slice(&reply.body).ok()).flatten()
+}
+
+/// Joins the send counts of the processes to one list, each entry with the name of its process, in the order of
+/// adapter, module and process. A process that did not answer adds nothing: `unanswered` names it already.
+fn join_sends(lists: Vec<(&str, Option<Vec<Value>>)>) -> Vec<Value> {
+    let mut sends: Vec<Value> = lists
+        .into_iter()
+        .flat_map(|(process, list)| {
+            list.unwrap_or_default().into_iter().map(move |mut entry| {
+                entry["process"] = json!(process);
+                entry
+            })
+        })
+        .collect();
+    let key = |entry: &Value| (entry["adapter"].as_str().unwrap_or_default().to_string(), entry["module"].as_str().unwrap_or_default().to_string(), entry["process"].as_str().unwrap_or_default().to_string());
+    sends.sort_by_key(key);
+    sends
+}
+
 /// Asks all the processes at the same time and gives each reply with its name. Why: one question after another held
 /// the caller for the sum of the time limits of the slow processes, and a split Tap has many processes.
 fn ask_each<Reply: Send>(names: &[&'static str], ask: impl Fn(&'static str) -> Option<Reply> + Sync) -> Vec<(&'static str, Option<Reply>)> {
@@ -289,6 +313,16 @@ pub fn get() -> Value {
     let mut reply = answer(&rows, &sockets, container_sockets().as_deref(), cfg!(target_os = "linux"));
     reply["unanswered"] = json!(unanswered);
     (reply["adapters"], reply["adapter_warnings"]) = wbs_net::json();
+    let own_name = if supervisor { "supervisor" } else { crate::racks::rack().unwrap_or("one") };
+    let mut send_lists = vec![(own_name, wbs_net::sends_json().as_array().cloned())];
+    if supervisor {
+        send_lists.extend(ask_each(&running(&crate::racks::table::all()), sends_of));
+    }
+    let sends = Value::Array(join_sends(send_lists));
+    if let Some(warnings) = reply["adapter_warnings"].as_array_mut() {
+        warnings.extend(wbs_net::send_warnings(&sends).into_iter().map(Value::String));
+    }
+    reply["adapter_sends"] = sends;
     reply
 }
 
@@ -427,10 +461,27 @@ mod tests {
         profile::set_unsaved(before);
         assert_eq!(wireless["adapters"][0], json!({
             "name": "wlp2s0", "index": 7, "addresses": ["192.0.2.7"], "medium": "wireless", "medium_from": "system", "policy": "local_only", "policy_from": "default",
+            "send_budget": null, "send_budget_from": "default",
         }));
+        assert!(wireless["adapter_sends"].is_array());
         assert_eq!(wireless["adapter_warnings"].as_array().unwrap().len(), 1);
         assert_eq!((&unknown["adapters"][0]["medium"], &unknown["adapters"][0]["policy"]), (&json!("unknown"), &json!("full")));
         assert_eq!(unknown["adapter_warnings"], json!([]));
+    }
+
+    /// The send counts of two processes are one list, and a stopped account is a warning.
+    #[test]
+    fn the_send_counts_of_the_processes_are_joined() {
+        let entry = |adapter: &str, module: &str, stopped: Value| json!({"adapter": adapter, "module": module, "packets": 3, "stopped": stopped});
+        let lists = vec![
+            ("lighting", Some(vec![entry("wlp2s0", "sacn", json!("sacn sent more by network adapter wlp2s0 than its send budget"))])),
+            ("engine", Some(vec![entry("wlp2s0", "aes67", Value::Null), entry("enp1s0", "aes67", Value::Null)])),
+            ("discovery", None),
+        ];
+        let sends = join_sends(lists);
+        let places: Vec<String> = sends.iter().map(|entry| format!("{} {} {}", entry["adapter"].as_str().unwrap(), entry["module"].as_str().unwrap(), entry["process"].as_str().unwrap())).collect();
+        assert_eq!(places, ["enp1s0 aes67 engine", "wlp2s0 aes67 engine", "wlp2s0 sacn lighting"]);
+        assert_eq!(wbs_net::send_warnings(&Value::Array(sends)).len(), 1);
     }
 
     #[cfg(target_os = "linux")]

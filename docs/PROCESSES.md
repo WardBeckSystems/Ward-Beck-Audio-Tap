@@ -221,6 +221,61 @@ process their slot keeps the inert default.
 - **Cost of a forwarded request:** one loopback HTTP exchange on a kept-alive connection. Each address keeps up to
   16 idle connections for 4 s.
 
+### The audio loops
+
+Each audio thread of the Tap does one pass after the other: follow the settings (`rewire`), then mix and write the
+block that is due (`mix_block`). The loop around the two steps is shared: `wbs_rackio::block_loop`
+(`SUB MODULE - core/utils/rackio/src/block_loop.rs`, XTM.WBSps.ca#301). A test drives the same two steps one pass at a
+time with no thread, records the blocks (`recording_tests.rs`, compared byte for byte with a file) and proves with a
+counting allocator that a warm pass allocates nothing, frees nothing and opens no file (`allocation_tests.rs`,
+WardBeckSystems/WBSps.ca-Site-building-tools#64).
+
+`run` gives the thread real-time priority; `run_at_ordinary_priority` leaves the priority that the thread has. Which
+worker has which is as it was before the shared loop: no worker got real-time priority from the move.
+
+| Worker (thread) | Code | Loop | Proof that a warm pass allocates nothing |
+|---|---|---|---|
+| ROUTER | `apps/router/src/worker.rs` | shared, real-time | `apps/router/src/allocation_tests.rs` |
+| Rack modules (FILTERS, DYNAMICS, EFFECTS) | `apps/racks/src/worker.rs` | shared, real-time | `apps/racks/src/allocation_tests.rs` (not the M423 and CM-14 processing) |
+| Recording player | `apps/recording-player/src/output.rs` | shared, real-time | `utils/recording-player/src/tests/allocation.rs` |
+| FADERS | Faders `rust/src/worker.rs` | shared, real-time | `allocation_tests.rs` |
+| STAGE, venues | ENGINE.PLACE `rust/stage/src/mix.rs`, `rust/venues/src/mix.rs` | shared, real-time | `allocation_tests.rs` of each |
+| Paging Router | Paging-Router `rust/src/engine.rs` | shared, real-time | `allocation_tests.rs` |
+| COMS matrix, COMS endpoints | COMS `rust/src/engine.rs`, `endpoint.rs` | shared, real-time | `matrix_tests.rs`, `endpoint_tests.rs` |
+| Changeover | `apps/changeover/src/worker.rs` | shared, ordinary | `apps/changeover/src/allocation_tests.rs` |
+| ROOM RESPONSE | `apps/room-response/src/worker.rs` | shared, ordinary | `apps/room-response/src/allocation_tests.rs` (not the start and the end of a take) |
+| A566, CINEMA, CLD, Matrix Mixer, P160 | each `rust/src/worker.rs` | shared, ordinary | `allocation_tests.rs` of each |
+| PreMix, PreMix radio | PreMix `rust/src/worker.rs`, `radio_worker.rs` | shared, ordinary | `allocation_tests.rs`, `radio_tests.rs` |
+| SPROCKETS recorder | Sprockets `rust/src/engine.rs` | shared, ordinary | `engine_capture_tests.rs` (not the file work at a cut) |
+| NDI transmitters, NDI receivers | NDI `rust/src/transmitters.rs`, `receivers.rs` | shared, ordinary | `transmitter_recording_tests.rs`, `receiver_tests.rs` (not the pass that makes a sender) |
+| TELEPHONE | `apps/telephone/src/worker.rs` | shared, ordinary | **none**: see below |
+| Transport stream receiver | `apps/transport-stream-receiver/src/worker.rs` | shared, ordinary | **none**: see below |
+| AES67 transmitter (one thread each) | `apps/aes67/src/sender.rs` | **its own**, real-time | none |
+| MICROCOM simulator mix | COMS `SUB MODULE - Microcom-Simulator/rust/src/audio.rs` | **its own**, real-time | none |
+
+**The two loops that stay their own** (decided 2026-12-31, XTM.WBSps.ca#301):
+
+- **The AES67 transmitter** is not a block mixer. It sends one packet each packet time (1 millisecond, 125 µs,
+  1.088 milliseconds) on the media clock, from a queue with a pre-roll and a frame slip, as paced silence while its
+  source gives none, and through GStreamer for its twin. The shared loop waits for the time that a pass asks for and
+  knows nothing of a packet clock. To move it would be to build the sender again, with no gain for the listener.
+- **The MICROCOM simulator** lives in its own repository (Microcom-Simulator, inside COMS). Its thread ends by itself
+  when no venue has an output and starts with the next one; the shared loop runs until the Tap stops. It has no
+  recorded blocks to compare a move with.
+
+**The two workers on the shared loop that have no proof.** Both run at ordinary priority, and neither feeds a mix:
+
+- **TELEPHONE** joins the 48 kilohertz flows to the 20 millisecond packets of a call through two queues of 40 to 120
+  milliseconds. Its pass makes new buffers, reads its send sources with `Reader::read` and opens a missing source
+  itself (once a second), and its insert chains run under the state lock.
+- **The transport stream receiver** takes datagrams from the network and decodes them: each datagram and each decoded
+  unit is new memory.
+
+**What a warm pass may still do, by design:** allocate at a rare event that a person causes (an NDI sender or a
+changeover source is made, a take of ROOM RESPONSE starts or ends), note the name of an input at a live-edge jump
+(`wbs_rackio::dropouts`), and wait a short time for a lock that a request holds for a copy only. The log line of a
+late pass or a jump is written by the thread `dropout-log`, not by the loop.
+
 ## 6. The supervisor
 
 - It **owns the port** (`WBS_PORT`, default 8467), the guard, the CORS headers, the site files, the panel ports

@@ -462,6 +462,6 @@ fn real_obs() {
     assert!(reply.video_frames_per_second > 0.0 && reply.disk_free_megabytes > 0.0 && !reply.format.is_empty(), "{reply:?}");
 }
 
-/// The A/V record key of SPROCKETS against a real OBS: sound and picture in one take.
-#[path = "real_record_tests.rs"]
-mod real_record;
+// The A/V record key of SPROCKETS against a real OBS (real_record_tests.rs, XTM.WBSps.ca#283) is not compiled here: it
+// needs the plugin wbs-sprockets, and a plugin must not depend on another plugin (host/tests/modular.rs). The file stays
+// until the test is moved to the host, the only crate that may name two plugins.

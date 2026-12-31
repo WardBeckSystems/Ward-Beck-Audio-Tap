@@ -5,7 +5,7 @@
 //! announcer (sap.rs). The tests check each packet.
 
 use crate::{fnv, host_ip_version_4, ttl, PAYLOAD_TYPE};
-use wbs_net::GatedSocket;
+use wbs_net::{GatedSocket, Traffic};
 
 /// Gives the SAP message id hash: the hash of the flow with the version in it.
 ///
@@ -54,12 +54,16 @@ pub fn rtp_packet(sequence_number: u16, timestamp: u32, ssrc: u32, samples: &[f3
     packet
 }
 
+/// The name under which GET /api/ports counts the packets of the transmitters.
+pub(crate) const SEND_MODULE: &str = "aes67";
+
 /// Opens a UDP (User Datagram Protocol) socket for multicast: the TTL (Time To Live), the loop, the interface of the host and DSCP EF.
 ///
 /// Why: each sender and the SAP announcer send through such a socket. It refuses to send by a local only adapter, such as
-/// Wi-Fi (wbs-net, Ward-Beck-Audio-Tap#183).
-pub(crate) fn multicast_socket() -> std::io::Result<GatedSocket> {
-    let socket = GatedSocket::multicast(ttl())?; // Our own SAP listener and the local receivers hear it.
+/// Wi-Fi, and it keeps the send budget of its adapter: `traffic` tells if a packet over the budget is dropped (an
+/// announcement) or ends the stream (media) (wbs-net, Ward-Beck-Audio-Tap#183).
+pub(crate) fn multicast_socket(traffic: Traffic) -> std::io::Result<GatedSocket> {
+    let socket = GatedSocket::multicast(ttl())?.for_module(SEND_MODULE, traffic); // Our own SAP listener and the local receivers hear it.
     // DSCP EF (46) for media, as AES67 recommends.
     let _ = socket.socket().set_tos(46 << 2);
     Ok(socket)

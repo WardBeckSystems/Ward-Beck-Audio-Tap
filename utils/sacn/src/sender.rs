@@ -90,7 +90,7 @@ impl Sender {
         let socket = UdpSocket::bind(SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0)))?;
         let _ = socket.set_multicast_loop_v4(true);
         Ok(Sender {
-            socket: GatedSocket::new(socket.into()),
+            socket: GatedSocket::new(socket.into()).for_module("sacn", wbs_net::Traffic::Announcement),
             cid,
             name: name.into(),
             priority: PRIORITY_DEFAULT,

@@ -25,8 +25,6 @@ base64 = "0.22"
 
 [dev-dependencies]
 tiny_http.workspace = true
-# the A/V record key of SPROCKETS against a real OBS (src/real_record_tests.rs, ignored)
-wbs-sprockets.workspace = true
 
 [build-dependencies]
 wbs-plugin-build.workspace = true
