@@ -12,6 +12,8 @@
 //!
 //! Used by: api.rs (every request), output.rs (`tick`).
 
+mod as_run;
+
 use crate::channel::{Channel, Event, Frame};
 use crate::library::{self, Settings};
 use crate::media::{self, Clip};
@@ -65,12 +67,14 @@ pub struct Player {
     pub slots: [Slot; 2],
     /// Why nothing is written (no libmxl).
     pub output_fault: String,
+    /// What is really played, for the as-run log.
+    as_run: as_run::Watch,
 }
 
 impl Player {
     pub fn new(settings: Settings, library: Vec<String>) -> Player {
         let format = format_named(&settings.format).unwrap_or(FORMATS[0]);
-        let mut player = Player { items: Vec::new(), next_identifier: 1, library, references: References::default(), channels: [Channel::new(format), Channel::new(format)], slots: Default::default(), settings, output_fault: String::new() };
+        let mut player = Player { items: Vec::new(), next_identifier: 1, library, references: References::default(), channels: [Channel::new(format), Channel::new(format)], slots: Default::default(), settings, output_fault: String::new(), as_run: as_run::Watch::new() };
         for file in player.settings.playlist.clone() {
             player.push_item(file);
         }
@@ -206,6 +210,9 @@ impl Player {
             return;
         }
         self.slots[channel].loading = false;
+        if opened.is_err() {
+            self.as_run.not_opened(channel, &self.channels[channel], &self.slots[channel].cued_file);
+        }
         match opened {
             Ok(clip) => self.channels[channel].cued = Some(clip),
             Err(error) => {
@@ -219,7 +226,9 @@ impl Player {
 
     /// Plays one frame of output `channel`, and says what must be opened next (the entry to cue).
     pub fn tick(&mut self, channel: usize, frame: u64) -> (Frame, Option<u64>) {
+        let is_taken = self.as_run.before(channel, &self.channels[channel]);
         let output = self.channels[channel].tick(frame);
+        self.as_run.after(channel, &self.channels[channel], &output, is_taken);
         let mut wanted = None;
         match output.event {
             Some(Event::Started) => {
@@ -279,7 +288,11 @@ fn seek() {
 /// The player of this process.
 pub fn player() -> MutexGuard<'static, Player> {
     static PLAYER: OnceLock<Mutex<Player>> = OnceLock::new();
-    PLAYER.get_or_init(|| Mutex::new(load())).lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    let made = || {
+        wbs_as_run::open(as_run::PLAYER, library::folder());
+        Mutex::new(load())
+    };
+    PLAYER.get_or_init(made).lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// The bytes that the loop player may take.

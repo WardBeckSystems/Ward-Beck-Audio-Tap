@@ -244,6 +244,11 @@ wbs-catalogue = { path = "apps/catalogue" }
 wbs-import = { path = "apps/import" }
 # the routes of the asset ledger, and the thread that scrubs the recordings (WBSps.ca-Site-building-tools#154)
 wbs-ledger = { path = "apps/ledger" }
+# what the players really played: what they tell, the writer with the comparison, and the routes (Site-building-tools #169)
+wbs-as-run = { path = "SUB MODULE - core/utils/as-run" }
+wbs-pass-proof = { path = "SUB MODULE - core/utils/pass-proof" }
+wbs-as-run-log = { path = "utils/as-run-log" }
+wbs-as-run-app = { path = "apps/as-run" }
 wbs-carts = { path = "modules/SUB MODULE - Cart-Library.WBSps.ca/rust" }
 wbs-loops = { path = "modules/SUB MODULE - Loop-Player.WBSps.ca/rust" }
 wbs-stage = { path = "modules/SUB MODULE - ENGINE.PLACE.WBSps.ca/rust/stage" }
@@ -306,6 +311,7 @@ wbs-samples = { path = "SUB MODULE - core/utils/samples" }
 wbs-wave = { path = "SUB MODULE - core/utils/wave" }
 wbs-asset-address = { path = "SUB MODULE - core/utils/asset-address" }
 wbs-pass-proof = { path = "SUB MODULE - core/utils/pass-proof" }
+wbs-as-run = { path = "SUB MODULE - core/utils/as-run" }
 
 [patch."https://github.com/WardBeckSystems/M452S-Generators.WBSps.ca"]
 wbs-generators = { path = "SUB MODULE - Generators/rust" }

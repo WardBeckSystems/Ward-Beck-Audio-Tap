@@ -1,0 +1,23 @@
+# Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+[package]
+name = "wbs-as-run-app"
+description = "The routes of the as-run log: what was played on a day, the check of its chain, the comparison with a planned log, and the hand-over to the catalogue (WardBeckSystems/WBSps.ca-Site-building-tools#169)"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+uuid = { version = "1", features = ["v7"] }
+wbs-as-run.workspace = true
+wbs-as-run-log.workspace = true
+wbs-asset-catalogue.workspace = true
+wbs-asset-ledger.workspace = true
+wbs-broadcast-log.workspace = true
+wbs-log.workspace = true
+wbs-plugin.workspace = true
+
+[build-dependencies]
+wbs-plugin-build.workspace = true

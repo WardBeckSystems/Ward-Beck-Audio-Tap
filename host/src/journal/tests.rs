@@ -289,10 +289,10 @@ fn the_later_keyframes_are_listed_and_read_by_number() {
 }
 
 /// Why: a declaration of SPROCKETS and an edit of the asset catalogue can have the names of people in them, and a take is
-/// given away with its journal. The import, the proxies and the ledger are not commands of the console either.
+/// given away with its journal. The import, the proxies, the ledger and the as-run log are not commands of the console either.
 #[test]
 fn the_names_of_people_stay_out_of_the_journal() {
-    let routes = ["/api/sprockets/declaration", "/api/sprockets/asset", "/api/catalogue", "/api/import", "/api/proxies", "/api/ledger"];
+    let routes = ["/api/sprockets/declaration", "/api/sprockets/asset", "/api/catalogue", "/api/import", "/api/proxies", "/api/ledger", "/api/as-run"];
     let asked = state().asked;
     for route in routes {
         assert!(!COMMAND_ROUTES.contains(&route) && !INDIRECT_ROUTES.contains(&route), "{route} is written as a command");

@@ -34,6 +34,7 @@ pub use priority::take_lowest_priority;
 pub use scrub::{Scrubber, Settings};
 pub use state::{report, FileState, Report, ReportedFile, Run};
 pub use verify::{Problem, ProblemKind, Verification};
+pub use wave::Wave;
 
 #[cfg(test)]
 mod tests;
