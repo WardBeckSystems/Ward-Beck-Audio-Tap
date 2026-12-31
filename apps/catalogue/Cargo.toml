@@ -20,6 +20,9 @@ wbs-plugin.workspace = true
 
 [dev-dependencies]
 wbs-hold-gate.workspace = true
+# tests/newsroom.rs: a recording of the catalogue in a rundown (WBSps.ca-Site-building-tools#167)
+wbs-mos.workspace = true
+wbs-virtual-clips.workspace = true
 
 [build-dependencies]
 wbs-plugin-build.workspace = true

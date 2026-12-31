@@ -1,0 +1,22 @@
+# Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+[package]
+name = "wbs-recording-player"
+description = "Plays finished recordings and virtual clips from a chosen sample: a reading thread ahead of the audio thread, sample-exact start, seek and loop, matched loudness from the stored profile, and aligned players for an A/B comparison"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+# the checksum of the audio: the same algorithm as the identity of a SPROCKETS recording
+sha2 = "0.10"
+uuid = "1"
+# the stored loudness, and the one rule for the matching gain of all players
+wbs-audio-profile.workspace = true
+wbs-fault-detectors.workspace = true
+# the record of a virtual clip and its renderer; a recording is played as a clip with one piece
+wbs-virtual-clips.workspace = true
+
+[dev-dependencies]
+wbs-pass-proof = { path = "../../SUB MODULE - core/utils/pass-proof" }

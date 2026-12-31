@@ -42,8 +42,8 @@ mod wave;
 #[cfg(test)]
 mod tests;
 
-pub use bext::Bext;
-pub use copy::{Control, Failure};
+pub use bext::{Bext, DeclaredLoudness};
+pub use copy::{free_bytes, rename_new, settle_folder, Control, Failure};
 pub use folders::Allowed;
 pub use headers::{Audio, ChunkPlace, Container, Finding, FindingKind, Format, Headers, NamedText};
 pub use hooks::{Follower, Gate, Guard, Hooks};

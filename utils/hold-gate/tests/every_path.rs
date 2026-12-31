@@ -33,6 +33,7 @@ const PLACES: &[(&str, Touches, &str)] = &[
     ("utils/audio-profile/src/store.rs", ItsOwn, "a measurement by the checksum of the audio, replaced by one of the same audio; no part of the running Tap calls it"),
     ("utils/ingest/src/copy.rs", ItsOwn, "its own unfinished copy; the rename never goes over a file"),
     ("utils/ingest/src/store.rs", ItsOwn, "its own work folder `.wbs-import`"),
+    ("utils/delivery-package/src/depot.rs", ItsOwn, "its own unfinished package; the rename never goes over a folder"),
     ("SUB MODULE - core/utils/asset-address/src/references.rs", NoRecording, "settings or state of the program: written beside, then renamed"),
     ("SUB MODULE - core/utils/common/src/guard.rs", NoRecording, "settings or state of the program: written beside, then renamed"),
     ("SUB MODULE - core/utils/common/src/profile.rs", NoRecording, "settings or state of the program: written beside, then renamed"),
@@ -41,6 +42,7 @@ const PLACES: &[(&str, Touches, &str)] = &[
     ("SUB MODULE - core/utils/mxl/src/sweep.rs", NoRecording, "live signals in shared memory (MXL (Media eXchange Layer) flows and rings)"),
     ("SUB MODULE - core/utils/sdp/src/files.rs", NoRecording, "settings or state of the program: written beside, then renamed"),
     ("apps/aes67/src/remembered.rs", NoRecording, "settings or state of the program: written beside, then renamed"),
+    ("apps/as-run/src/settings.rs", NoRecording, "settings or state of the program: written beside, then renamed"),
     ("apps/cbc/src/domain.rs", NoRecording, "a fetched test stream and its flows"),
     ("apps/cbc/src/stack.rs", NoRecording, "settings or state of the program: written beside, then renamed"),
     ("apps/ledger/src/settings.rs", NoRecording, "settings or state of the program: written beside, then renamed"),
@@ -73,7 +75,7 @@ const PLACES: &[(&str, Touches, &str)] = &[
 ];
 
 /// What deletes, moves or replaces, in the sources.
-const CALLS: [&str; 5] = ["remove_file", "remove_dir", "unlink", "fs::rename", "hard_link"];
+const CALLS: [&str; 6] = ["remove_file", "remove_dir", "unlink", "fs::rename", "hard_link", "rename_new("];
 const NOT_LOOKED_IN: [&str; 7] = ["target", "node_modules", ".git", "web", "tests", "examples", "benches"];
 
 fn root() -> PathBuf {

@@ -20,7 +20,7 @@ pub(crate) const READ_SIZE: usize = 1 << 20;
 
 /// A WAVE file that is open for reading.
 #[derive(Debug)]
-pub(crate) struct Wave {
+pub struct Wave {
     file: File,
     /// The UUID (Universally Unique Identifier) in the file. None: another machine made it, or it is older than the identifiers.
     pub asset: Option<Uuid>,

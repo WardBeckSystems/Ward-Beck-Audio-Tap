@@ -107,6 +107,105 @@ curl -s http://127.0.0.1:8467/api/ledger/scrub
 curl -s -X POST http://127.0.0.1:8467/api/ledger -d '{"action": "settings", "notes_folder": "/mnt/other-disk/notes"}'
 ```
 
+### As-run log `/api/as-run`
+
+What the players really played, on which output, from when and for how long, in a hash-chained record
+(WBSps.ca-Site-building-tools #169, [utils/as-run-log](../utils/as-run-log/README.md)). The players are the carts, the loop
+players and the A/V player. It has no prices and makes no bills.
+
+| GET | Gives |
+|---|---|
+| `/api/as-run` | `{state, head, missed, lost_notes}`. `lost_notes` counts the starts and ends that found no room on their way to the log, in the whole log |
+| `/api/as-run?day=2026-12-31` | `{airings: [{airing, player, output, item, asset, status, started_at, ended_at, played_samples, sample_rate, is_open, reason, …}], lost_notes, missed_entries, unreadable}` of one broadcast day. `status`: `completed`, `cut_short` or `not_played` |
+| `/api/as-run?entries=1` | `{lines: [{sequence, time, entry, previous, hash}], unreadable}`, the newest first. `&before=<sequence>`, `&limit=` (50, at most 1000) |
+| `/api/as-run?verify=1` | The check of the whole chain and of the notes, as for `/api/ledger` |
+| `/api/as-run?settings=1` | The settings below |
+
+| POST body | Does |
+|---|---|
+| `{"action": "compare", "log": {…}, "outputs"?: […]}` | Puts a planned log ([utils/broadcast-log](../utils/broadcast-log)) beside what was played: `{log, rows, not_planned, unknown_lines, starts_that_go_back, lost_notes, …}`. `log` comes back with its `as_run` filled. Without `outputs`: those that the settings declare for its service. Nothing is kept |
+| `{"action": "compare_text", "text", "layout", "service", "date", "outputs"?}` | The same with a text log of a traffic or a music system. `layout`: `rivendell-standard` or `rivendell-counterpoint`. The text is UTF-8 |
+| `{"action": "hand_over", "day": "2026-12-31"}` | Gives the finished airings of the declared outputs to the publication history of the asset catalogue, each one once: `{added, there_already, not_taken: [{airing, item, reason}], not_declared, lost_notes}` |
+| `{"action": "settings", …}` | Changes `day_start` (null: midnight), `tolerance_seconds` (1800: how far from its planned time an item may start), `outputs` (`{"wbs-carts-pl400-1": {"service": "…", "channel"?: "…"}}`), `notes_folder` (null: none). A key that is not given stays |
+| `{"action": "note"}` | Adds the latest hash to the notes in `notes_folder` |
+
+No route adds an airing. 400: a wrong request. 409: another program holds the log. 503: the disk refuses.
+
+```sh
+curl -s 'http://127.0.0.1:8467/api/as-run?day=2026-12-31'
+```
+
+### Recordings in the rundown of a newsroom system: `/api/mos/assets`
+
+A finished recording or a virtual clip becomes an object of the MOS (Media Object Server protocol) module, and a line of a
+rundown that has it can be cued and played (WBSps.ca-Site-building-tools #167). The fields and the rules are in the README of
+the MOS module, "A recording in a rundown".
+
+| Route | Method | What |
+|---|---|---|
+| `/api/mos/assets` | GET | `{player, offers, lines, held}`: what is offered, the lines that have it (`problem`: why one cannot be played; `state`: `ready`, `playing`, `paused` or empty), and what newsroom systems asked and a person did not decide yet |
+| `/api/mos/assets` | POST | `{"action": "publish", "uuid"}` or with `clip` (and `clips`), `withdraw`, `player`, `cue`, `play`, `pause`, `stop`, `confirm`, `refuse`. The answer is the new state |
+
+A message of a newsroom system never loads, starts or stops a player: it is held for a person. `play`, `pause` and `stop`, and
+confirming one of them, need `"arm": true`. No player is chosen at first: `{"action": "player", "player": 1}` chooses it.
+400: a wrong request. 409: it cannot be done, with the reason.
+
+### Delivery packages `/api/delivery`
+
+Files for a receiver, rendered from recordings and virtual clips to a delivery profile, checked, in one folder with a manifest
+and SHA-256 (Secure Hash Algorithm, 256 bits) checksums (WBSps.ca-Site-building-tools #159,
+[utils/delivery-package](../utils/delivery-package/README.md)). A check that fails stops the delivery and says why. The
+loudness is told, never corrected. The package stays in `WBS_DELIVERY_FOLDER` ([DEPLOYMENT.md](DEPLOYMENT.md)): no route sends it.
+
+| GET | Gives |
+|---|---|
+| `/api/delivery` | `{error, profiles: [{name, confirmed_by_owner}], jobs}`, the newest job first: `{job, state, profile, package, uuid, error, faults, files}`. `state` is `waiting`, `running`, `delivered`, `not_passed` (with the `faults`), `refused`, `failed` or `stopped` |
+| `/api/delivery?profiles=1` | Each whole profile, with the document that each value comes from |
+| `/api/delivery?packages=1` | `{packages: [{package, uuid, title, made_at, profile}]}` |
+| `/api/delivery?verify=<package>` | `{is_whole, problems}`: reads all the files of the package again |
+
+| POST body | Does |
+|---|---|
+| `{"action": "deliver", "profile", "title", "files", …}` | Makes a package. The fields are in [utils/delivery-package](../utils/delivery-package/README.md). The answer is `{job}` |
+| `{"action": "stop", "job"?}` | Stops one job, or all of them. Nothing of a stopped package stays |
+
+400: a wrong request.
+
+```sh
+curl -s -X POST http://127.0.0.1:8467/api/delivery -d '{"action": "deliver", "profile": "EBU R 128 exchange", "title": "Harbour at night",
+  "files": [{"role": "mix", "layout": "stereo", "asset": "0195d3a0-0000-7000-8000-0000000000aa"}]}'
+```
+
+### Players of finished recordings `/api/recording-player`
+
+Four stereo players, each to an MXL (Media eXchange Layer) flow of its own, `wbs-recording-1` … `4`, and the comparison of
+two of them to `wbs-recording-compare` (WBSps.ca-Site-building-tools #155, #158, #160,
+[utils/recording-player](../utils/recording-player/README.md)). `GET` gives `{players: [{player, flow, state, uuid, position,
+first_sample, last_sample, loop, late_samples, file_moved, error, match, …}], compare, compare_flow, stalls}`, with no paths.
+Positions are samples of the recording; the first is 0, and `last_sample` is heard. Each `POST` answers with the new state.
+
+| POST body | Does |
+|---|---|
+| `{"action": "load", "player": 1, "uuid": …}` | Loads a finished recording. Optional: `first_sample`, `last_sample`, `tracks` (one or two, the first is 1), `check_audio` (true: reads the whole file and compares its checksum first) |
+| `{"action": "load", "player": 1, "clip": {…}, "clips"?: […]}` | Loads a virtual clip by its record ([utils/virtual-clips](../utils/virtual-clips/README.md)); `clips` are the records of those that are in it |
+| `{"action": "play", "players": [1, 2]}` | Starts them on one sample of the clock |
+| `{"action": "stop", "players": [1]}` | Each keeps its place |
+| `{"action": "seek", "places": [{"player": 1, "sample": 48000}]}` | Those that played start again together at the new places |
+| `{"action": "align", "players": [1, 2]}` | Moves the second to the time of day of the first, by the timecode of both |
+| `{"action": "loop", "players": [1], "first_sample": …, "last_sample": …}` | Without the two samples the loop ends |
+| `{"action": "match", "on": true, "players"?: [1]}` | MATCH: equal loudness from the stored profile, held by the true peak. Without `players`: all |
+| `{"action": "compare", "players"?: [1, 2]}` | What the comparison is between. Without `players` it ends |
+| `{"action": "choose", "player": 2}` | Which of the two is heard; the switch has no gap |
+| `{"action": "unload", "players": [1]}` | Empties them |
+
+400: a wrong request. 404: no such recording or player. 409: it cannot be played (another sample rate, not finished, …), with
+the reason.
+
+```sh
+curl -s -X POST http://127.0.0.1:8467/api/recording-player -d '{"action": "load", "player": 1, "uuid": "<uuid>"}'
+curl -s -X POST http://127.0.0.1:8467/api/recording-player -d '{"action": "play", "players": [1]}'
+```
+
 ### Declare who, where and on what microphone: `/api/sprockets/declaration`
 
 A SPROCKETS recording carries its capture context (WBSps.ca-Site-building-tools #142): the clock, the gains, the modules
@@ -147,6 +246,7 @@ metadata into export files that have an export profile, and never into an archiv
 | `/api/catalogue?holds=1` | `{active: [{hold, asset, why, by, at, covers, is_complete}], lost, ledger_unreadable, may_be_lifted, files: {assets, without_file, files: [{uuid, path, outcome, since, checked_at}], complete}}`. `files` has the held files that are not where they were |
 | `/api/catalogue?held=<uuid,…>` | May these be deleted, moved or replaced? `{answers: [{asset, may_go, reason}]}`. With one asset also `&source=<uuid>` and `&path=`. `unknown` in place of a UUID: the file does not say which asset it is |
 | `/api/catalogue/ebucore?uuid=<uuid>` | The EBUCore document (XML, Extensible Markup Language). `&form=rdf`: the same as linked data, RDF (Resource Description Framework) in XML, with the terms of the EBUCore ontology; a comment at its end names what the ontology has no place for |
+| `/api/catalogue/ebucore?uuid=<uuid>` | The EBUCore document (XML, Extensible Markup Language). `&form=rdf`: the same as linked data, RDF (Resource Description Framework) in XML, with the terms of the EBUCore ontology; a comment at its end names what the ontology has no place for. `&data_types=titles,languages`: XML with these data types only; rights are refused |
 
 | POST body | Does |
 |---|---|
@@ -382,7 +482,8 @@ LTC means Linear Timecode. There are six readers: `reader`, `reader2` … `reade
 ### M446 OT157 oscillator `/api/mxl/ot157`
 
 `GET` reads. `POST {"on": true, "freq": 1000, "level_db": -18}`. Frequency: 20 Hz to 20000 Hz. Level: -69 dBFS to
-1 dBFS. The flow is `wbs-flow-ot157`. It is silent when off. TEST MODE off refuses `"on": true` (409).
+1 dBFS. The flow is `wbs-flow-ot157`. It is silent when off. TEST MODE off refuses `"on": true` (409) and silences an oscillator that is on;
+`refused` then tells why, and it plays again with TEST MODE on.
 
 ### Console 1 `/api/console1`
 

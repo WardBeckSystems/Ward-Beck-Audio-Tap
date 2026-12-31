@@ -302,6 +302,8 @@ receiver from it.
 | `WBS_MOS_LIVE` | none | `1` serves MOS on every interface whatever the profile or a dry run says. |
 | `WBS_IMPORT_SOURCES` | none | The folders that IMPORT may read, with `:` between them (`;` on Windows): the folder of the cards, a drive. Whole paths. Files in them are only read. Without it every import from a folder is refused. |
 | `WBS_IMPORT_STORES` | none | The folders that IMPORT may write into, listed in the same way. Each has to be there: it is not made. Without it every import is refused. |
+| `WBS_DELIVERY_FOLDER` | none | The folder for the delivery packages. A whole path. It has to be there: it is not made. Without it every delivery is refused. |
+| `WBS_DELIVERY_PROFILES` | none | A file with delivery profiles in place of those of the Tap, in the form of `utils/delivery-package/delivery-profiles.json`. |
 | `WBS_MOS_MEDIA` | `mos-media` beside the log | The folder of the Tap's MOS media files (profile 6). |
 | `WBS_MOS_MEDIA_BASE` | `http://<host>.local:<WebSocket port>/mos/media/` | The address that the Tap's MOS objects give for their files. |
 | `WBS_MXL_REPLAY_URL` | none | The replay server (http://…) for the M5040 replay face. |
@@ -387,6 +389,7 @@ receiver from it.
 | `WBS_EXPLORER_DUMP` | none | MXL Explorer test: folder for its two replies. |
 | `WBS_ST2138_DUMP` | none | ST 2138 test: folder for the device models. |
 | `WBS_RPC_DEMO_SECS` | `600` | The RPC demo example's run time. |
+| `WBS_AUDIO_PROFILE_DIR` | `audio-profiles` beside the log | The folder of the stored loudness of recordings, which MATCH of the recording players reads (`wbs-audio-profile --store <folder>` fills it). |
 | `WBS_SAMPLES_URL` | the public wbs-samples library | Another copy of the sample track library for the carts and the loop player (a test, or a mirror on a network with no internet). |
 | `WBS_MOS_MEDIA_QUOTA` | 16 GiB | The size limit, in bytes, of the folder that MOS (Media Object Server protocol) media is copied into. A copy that would pass it is refused. |
 | `WBS_SIP_PASSWORD` | none | The password of the telephone account, for the command line trial `wbs-telephone` only (SIP (Session Initiation Protocol); utils/telephone). |
