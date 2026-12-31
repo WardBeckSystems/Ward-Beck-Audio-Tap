@@ -5029,6 +5029,7 @@ dependencies = [
  "wbs-log",
  "wbs-plugin",
  "wbs-plugin-build",
+ "wbs-virtual-clips",
 ]
 
 [[package]]

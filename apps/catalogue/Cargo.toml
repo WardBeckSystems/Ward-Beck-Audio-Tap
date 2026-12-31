@@ -15,6 +15,8 @@ wbs-asset-catalogue.workspace = true
 wbs-common.workspace = true
 wbs-log.workspace = true
 wbs-plugin.workspace = true
+# the record in which a comparison gives its two recordings to the players
+wbs-virtual-clips.workspace = true
 
 [build-dependencies]
 wbs-plugin-build.workspace = true

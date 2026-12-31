@@ -134,7 +134,7 @@ fn an_empty_database_gets_every_table_and_opens_again_without_a_write() {
     let store = folder.store();
     assert_eq!(changes(&store), before);
     let ran: i64 = store.connection().query_row("SELECT count(*) FROM migration", [], |row| row.get(0)).unwrap();
-    assert_eq!(ran as usize, 2 + DATA_TYPES.iter().map(|data_type| data_type.migrations.len()).sum::<usize>());
+    assert_eq!(ran as usize, 3 + DATA_TYPES.iter().map(|data_type| data_type.migrations.len()).sum::<usize>());
 }
 
 #[test]

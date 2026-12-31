@@ -34,6 +34,8 @@
 //!                     {"action": "retry",    path}
 //!                     {"action": "provider", provider | null}           who provides the documents; null: nobody
 //! ```
+//! The version stacks and the comparison of two recordings are `/api/catalogue/stacks`: stacks.rs.
+//!
 //! 400: a wrong request. 404: no such asset. 409: somebody else changed the asset. 503: the database is locked or damaged.
 //!
 //! Every call runs on a thread of the HTTP (HyperText Transfer Protocol) pool, and the queue on its own. None is near the audio.
@@ -42,6 +44,7 @@ mod address;
 mod affected;
 mod plugin;
 mod queue;
+mod stacks;
 
 pub use plugin::plug;
 
