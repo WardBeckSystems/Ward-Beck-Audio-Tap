@@ -4614,6 +4614,7 @@ dependencies = [
  "wbs-router",
  "wbs-rpc",
  "wbs-setup",
+ "wbs-shows",
  "wbs-signal-presence",
  "wbs-siteupdate",
  "wbs-snapshot",
@@ -6372,6 +6373,16 @@ dependencies = [
  "wbs-plugin",
  "wbs-plugin-build",
  "wbs-redact",
+]
+
+[[package]]
+name = "wbs-shows"
+version = "26.12.31"
+dependencies = [
+ "serde_json",
+ "wbs-log",
+ "wbs-plugin",
+ "wbs-plugin-build",
 ]
 
 [[package]]

@@ -51,6 +51,8 @@ wbs-premix = { workspace = true, optional = true }
 wbs-router = { workspace = true, optional = true }
 # Snapshots and cues of the console (XTM#253)
 wbs-snapshot = { workspace = true, optional = true }
+# the shows and their on-air state (XTM #399): in every build, so that the console state is always there
+wbs-shows = { workspace = true, optional = true }
 # Peak files, waveform picture and listening proxy of recordings (utils/audio-proxies)
 wbs-proxies = { workspace = true, optional = true }
 # IMPORT: audio files into a store, verified and with their headers read (WBSps.ca-Site-building-tools#144)
@@ -220,7 +222,7 @@ plugins = [
     "wbs-bpm", "wbs-spectrolith", "wbs-logic", "wbs-statebase", "wbs-diagnostics", "wbs-setup", "wbs-siteupdate",
     "wbs-x-meter-sacn", "wbs-x-lighting", "wbs-ptz", "wbs-x-ccu", "wbs-x-vmix", "wbs-x-vrouter", "wbs-x-mv",
     "wbs-x-replay", "wbs-x-gateways", "wbs-x-conditioning", "wbs-x-tsig", "wbs-x-gfx", "wbs-x-tally", "wbs-x-encode",
-    "wbs-x-vmeasure", "wbs-streamdeck", "wbs-daw", "wbs-snapshot", "wbs-console1", "wbs-x-vlc",
+    "wbs-x-vmeasure", "wbs-streamdeck", "wbs-daw", "wbs-snapshot", "wbs-shows", "wbs-console1", "wbs-x-vlc",
     "wbs-x-companions", "wbs-x-blackmagic", "wbs-transport-stream-receiver", "wbs-transport-stream-sender",
     "wbs-x-player", "wbs-x-camera-follow", "wbs-proxies", "wbs-catalogue", "wbs-import", "wbs-ledger", "wbs-as-run-app", "wbs-delivery",
     "wbs-recording-player-app", "wbs-audio-profiles",
@@ -231,5 +233,5 @@ plugins = [
 core = [
     "wbs-mxl-app", "wbs-mxl-sdk", "wbs-patchbay", "wbs-receivers", "wbs-inserts", "wbs-ipmxl", "wbs-aes67",
     "wbs-router", "wbs-hardware", "wbs-headphones", "wbs-aoip", "wbs-ntp", "wbs-computer", "wbs-statebase",
-    "wbs-setup", "wbs-diagnostics", "wbs-siteupdate", "wbs-daw", "wbs-snapshot",
+    "wbs-setup", "wbs-diagnostics", "wbs-siteupdate", "wbs-daw", "wbs-snapshot", "wbs-shows",
 ]

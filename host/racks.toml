@@ -29,8 +29,9 @@ tally = "is07"
 # IS-12 servers, ST 2138, Ember+, RPC, OSC, SNMP), the MXL rings and AES67 transmitters of the engine, the PipeWire sinks of
 # the patchbay, a USB device (STREAM DECK, MIDI), the Bluetooth adapter or an sACN (streaming Architecture for Control
 # Networks) stream (one source identifier: the old process's "stream terminated" would end the new one's stream,
-# Ward-Beck-Audio-Tap#120) or the lock of an asset store (IMPORT) or of the folder of the deliveries (DELIVERY). Two at once would fight; a request to them waits for the new one (a second or two).
-stop_first = ["engine", "patchbay", "hardware", "discovery", "bluetooth", "streamdeck", "midi", "rpc", "osc", "aes70", "is07", "is12", "st2138", "snmp", "ember", "mos", "meter-sacn", "lighting", "import", "delivery"]
+# Ward-Beck-Audio-Tap#120; the tally lamps send sACN too, and the last will of the old process's MQTT session would say
+# "offline" after the new one said "online", so the ON AIR lights would go to their fail state, XTM#450) or the lock of an asset store (IMPORT) or of the folder of the deliveries (DELIVERY). Two at once would fight; a request to them waits for the new one (a second or two).
+stop_first = ["engine", "patchbay", "hardware", "discovery", "bluetooth", "streamdeck", "midi", "rpc", "osc", "aes70", "is07", "is12", "st2138", "snmp", "ember", "mos", "meter-sacn", "lighting", "xtally", "import", "delivery"]
 # `lazy` names worker lines (or worker processes) that the supervisor does not start at boot: the plugin that owns
 # them asks for one (wbs_plugin::process::wake_worker → /__rack/wake) at its first use; from then on it runs and is
 # restarted as any other. WBS_LAZY_RACKS=0 starts them all at boot as before.
@@ -100,7 +101,9 @@ dist = ["wbs-dist"]
 anc = ["wbs-anc"]
 # CONTROL + the protocols
 # The snapshots and cues run with the parameter registry (master): a recall reads every setting there (XTM#253).
-statebase = ["wbs-statebase", "wbs-snapshot"]
+# The shows and their on-air state (XTM #399) run there too: a POST to /api/shows makes the registry read the states
+# again at once, and LOGIC, IS-07 and the tally lamps follow from the registry.
+statebase = ["wbs-statebase", "wbs-snapshot", "wbs-shows"]
 logic = ["wbs-logic"]
 streamdeck = ["wbs-streamdeck"]
 # the Console 1 surface (XTM#258) is in the process of the MIDI layer: both hold USB (Universal Serial Bus) MIDI ports

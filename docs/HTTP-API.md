@@ -49,6 +49,51 @@ curl -s -X POST http://127.0.0.1:8467/api/params -d '{"path":"faders/3/level","v
 
 ## New routes (newest first)
 
+### Shows and their on-air state `/api/shows`
+
+The Tap keeps each declared show, its venue and one state: `off_air`, `rehearse` or `on_air` (XTM #399). Every window,
+LOGIC and every control protocol read this one copy. The state refuses nothing: routes and recalls work in every state.
+
+`GET /api/shows`:
+
+```json
+{"revision": 12, "known": true, "console": "on_air", "limit": 2,
+ "shows": [{"slot": 1, "id": "arena:hockey", "label": "HOCKEY", "sport": "hockey", "venue": "arena",
+            "banks": 3, "first_bank": 0, "state": "on_air", "since": 1798700000000}],
+ "ended": ["arena:tennis"], "states": ["on_air", ""], "names": ["HOCKEY", ""], "venues": ["arena", ""],
+ "venue_states": [{"name": "stage", "state": "off_air", "on_air": false, "shows": []},
+                  {"name": "arena", "state": "on_air", "on_air": true, "shows": [1]}]}
+```
+
+- `console` is the strictest state of all shows. It is `""` until a show was declared for the first time (`known`).
+- `states`, `names` and `venues` have 24 entries, one for each slot. `""` means that the slot has no show.
+- `venue_states` has all eight venues, always, in a fixed order (XTM #450). The state of a venue is the strictest state
+  of its shows. `on_air` is true only in the state `on_air`, never in `rehearse`. Microphones, faders and cameras do not
+  change it.
+- `first_bank` is the first console bank of the show's block. It is `null` when no block was free. A show that is
+  `off_air` keeps the number of the block that it had last.
+- `ended` holds the ids of the shows that were ended (the last 64). A page drops such a show.
+
+`POST /api/shows` answers with the new `GET`:
+
+```json
+{"action": "declare", "id": "arena:hockey", "label": "HOCKEY", "sport": "hockey", "venue": "arena", "banks": 3}
+{"action": "state", "slot": 1, "state": "rehearse"}
+{"action": "end", "id": "arena:hockey"}
+```
+
+- `declare` adds a show or updates the show with the same id. A new show takes the lowest free slot and is `off_air`.
+  With 24 shows the answer is status 400.
+- `state` takes `slot` or `id`. A third show `on_air` gives status 400 and `{"error": …}`. Nothing else is refused.
+- `end` takes `slot` or `id`.
+
+Parameters (LOGIC, IS-07, IS-12, Ember+, OSC): `shows/<slot>/state` (can be set), `shows/<slot>/name`,
+`shows/<slot>/venue`, `shows/console/state`, `venue/<name>/state` and `venue/<name>/on_air`.
+
+Files beside the log: `shows.json` (the list; a part of the console file) and `shows.on-air` (the states by id; never a
+part of the console file). Both survive a restart. After a console file is loaded, a show with the same id keeps its
+state, and any other show is `off_air`.
+
 ### Import audio files `/api/import`
 
 A file from a card, a folder or an upload goes into a store. The copy is read back and must have the SHA-256 (Secure Hash
@@ -733,9 +778,17 @@ fixture. `{"floor", "ch", "fixture"?, "bump": true}` gives full level while you 
 
 ### Tally `/api/tally`
 
-`POST {"mode": "live" | "reh"}`, `{"test": true}`, `{"lamp", "source"?, "camera"?}` or
+`POST {"mode": "live" | "reh"}`, `{"test": true}`, `{"lamp", "source"?, "camera"?, "show"?}` or
 `{"dest", "name" | "host" | "port" | "proto" | "version" | "address" | "screen" | "on"}`. The Tap keeps the
 lamp map and the destination names.
+
+Each lamp follows one show: `show` is its slot, 1 to 24, and 0 is the console state (XTM #399). A lamp whose show is
+in REHEARSE is amber on programme, never red. ON AIR and OFF AIR give red. `mode` reads `reh` while the console state
+is `rehearse`. `{"mode": "reh"}` moves the followed shows from OFF AIR to REHEARSE, and `{"mode": "live"}` moves them
+back; neither changes a show that is ON AIR. While no show is declared, `mode` works alone, as before.
+
+`/api/tally/lamps`: a lamp device can follow a venue, `{"lamp": 4, "follow": "venue arena"}`, as its ON AIR light
+(XTM #450, [TALLY-LAMPS.md](TALLY-LAMPS.md)).
 
 ### Camera follow `/api/camera-follow`
 

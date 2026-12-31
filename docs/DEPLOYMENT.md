@@ -362,6 +362,7 @@ receiver from it.
 | `WBS_SPECTROLITH_SPECTRA` | `16` | Flows with a spectrum (the first N); all flows get the meters. |
 | `WBS_SPECTROLITH_CPU` | off | `1`: the CPU path even with a GPU. |
 | `WBS_LOGIC_FILE` | `logic.json` beside the log | LOGIC programs. |
+| `WBS_SHOWS_FILE` | `shows.json` beside the log | The declared shows. Their on-air states are in the file of the same name that ends in `.on-air`. |
 | `WBS_BUCKET_MIDI_LIVE` | none | `1` starts the MIDI ports of the buckets (also the MIDI 2.0 port) even in a Tap that announces nothing (another profile, a dry run). |
 | `WBS_MIDI_FILE` | `midi.json` beside the log | MIDI settings. |
 | `WBS_CARTS_DIR` | `~/Music/Carts` | The cart files. |

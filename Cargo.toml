@@ -246,6 +246,7 @@ wbs-router = { path = "apps/router" }
 wbs-changeover = { path = "apps/changeover" }
 # Snapshots and cues of the console (XTM#253)
 wbs-snapshot = { path = "apps/snapshot" }
+wbs-shows = { path = "apps/shows" }
 # Peak files, waveform picture and Opus listening proxy of recordings: the work, and its route /api/proxies
 wbs-audio-proxies = { path = "utils/audio-proxies" }
 wbs-proxies = { path = "apps/proxies" }
