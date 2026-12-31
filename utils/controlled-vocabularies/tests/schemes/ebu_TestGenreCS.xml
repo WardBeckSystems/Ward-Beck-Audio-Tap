@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ClassificationScheme uri="urn:ebu:metadata-cs:TestGenreCS" versionDate="2026-12-31">
+   <!-- A made-up scheme, written for the tests of wbs-controlled-vocabularies in the form of the EBU (European
+        Broadcasting Union) classification schemes. It is no list of the EBU, and no term of it is copied from one.
+        The address in the next line is here only so that the reader of licence remarks has one to find; it is not the
+        licence of this file, which is that of its repository: http://creativecommons.org/licenses/by-sa/3.0/ -->
+   <Term termID="1">
+      <Name xml:lang="en">Spoken word</Name>
+      <Name xml:lang="fr">Parole</Name>
+      <Definition xml:lang="en">Not taken: only names are read.</Definition>
+      <ValidityFlag>1</ValidityFlag>
+      <Term termID="1.1">
+         <Name xml:lang="en">Station   announcement</Name>
+         <Name xml:lang="fr">Annonce de station</Name>
+         <ValidityFlag>1</ValidityFlag>
+         <Term termID="1.1.1">
+            <Name xml:lang="en">Test tone announcement</Name>
+         </Term>
+      </Term>
+      <Term termID="1.2">
+         <Name xml:lang="en">Reading of the meter</Name>
+         <DeprecatedVersionDate>2020-02-02</DeprecatedVersionDate>
+         <ValidityFlag>0</ValidityFlag>
+      </Term>
+   </Term>
+   <Term termID="2">
+      <Name xml:lang="en">Music</Name>
+      <Name xml:lang="fr">Musique</Name>
+      <Term termID="2.1">
+         <Name xml:lang="en">Line-up music</Name>
+      </Term>
+      <Term termID="2 2">
+         <Name xml:lang="en">Music of the room</Name>
+      </Term>
+   </Term>
+</ClassificationScheme>

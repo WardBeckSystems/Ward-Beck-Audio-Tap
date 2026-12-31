@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE ClassificationScheme [ <!ENTITY grown "grown grown grown"> ]>
+<ClassificationScheme uri="urn:ebu:metadata-cs:TestEntityCS">
+   <Term termID="1"><Name xml:lang="en">&grown;</Name></Term>
+</ClassificationScheme>

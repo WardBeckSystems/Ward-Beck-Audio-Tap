@@ -18,7 +18,11 @@ wbs-asset-catalogue.workspace = true
 # the Audio Definition Model of a recording, and the new file that gets it
 wbs-audio-definition-model.workspace = true
 wbs-asset-ledger.workspace = true
+# the stored profiles of the measurements, whose loudness the catalogue keeps
+wbs-audio-profile.workspace = true
 wbs-common.workspace = true
+# the picker of terms: the classification schemes from a folder that the operator names
+wbs-controlled-vocabularies.workspace = true
 wbs-hold-gate.workspace = true
 wbs-ingest.workspace = true
 wbs-log.workspace = true

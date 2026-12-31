@@ -1,0 +1,13 @@
+# Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+[package]
+name = "wbs-controlled-vocabularies"
+description = "Controlled vocabularies: the EBU (European Broadcasting Union) classification schemes read from a folder that the operator names, a term by its identifier, its label in a language, its link, a search, and local extension schemes marked as local"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+# reads the scheme files; it has no dependencies of its own, and refuses a DTD (Document Type Definition)
+roxmltree = "0.21"
+serde_json = { workspace = true }
