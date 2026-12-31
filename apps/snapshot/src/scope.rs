@@ -6,6 +6,7 @@
 //!
 //! A snapshot holds only the audio console's own modules (`MODULES`). It never holds:
 //! - momentary keys (solo, PFL (pre-fader listen), AFL (after-fader listen), push, talk), which a console does not store,
+//!   and each parameter that its module declares as momentary (the REHEARSE of an AutoFader, XTM #446),
 //! - the console's listen settings (the mode of SOLO, the place of PFL), which belong to the room and not to a scene,
 //! - any parameter that its module marked `without_undo`: what is not in the change log is of the moment,
 //! - names,
@@ -54,7 +55,8 @@ fn leaves_out_of_monitor(second: &str, last: &str) -> bool {
 
 /// Gives the part of the console that `parameter` belongs to, or None when no snapshot holds it.
 pub fn part_of(parameter: &Parameter) -> Option<&'static str> {
-    if !MODULES.contains(&parameter.module) || parameter.kind == Kind::Action || parameter.set.is_none() || parameter.get.is_none() || parameter.without_undo {
+    // A key that is on only while somebody holds it (`momentary`) is never stored, whatever its name.
+    if !MODULES.contains(&parameter.module) || parameter.kind == Kind::Action || parameter.momentary || parameter.set.is_none() || parameter.get.is_none() || parameter.without_undo {
         return None;
     }
     let words: Vec<&str> = parameter.path.split('/').collect();
@@ -157,5 +159,8 @@ mod tests {
         assert_eq!(part("racks", "racks/m462b-11/pair", true), None);
         assert_eq!(part("coms", "coms/line/1/level", false), None);
         assert_eq!(part_of(&Parameter::boolean("faders", "faders/1/on", "ON")), None, "a value that cannot be set");
+        // A key that its module declares as momentary: the REHEARSE of an AutoFader is in no snapshot, its DUCK is.
+        assert_eq!(part_of(&parameter("pods", "pods/1/rehearse", true).momentary()), None);
+        assert_eq!((part("pods", "pods/1/rehearse", true), part("pods", "pods/1/duck", true)), (Some("mutes"), Some("mutes")), "without the mark it would be stored");
     }
 }
