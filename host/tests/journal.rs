@@ -121,6 +121,8 @@ fn records_a_take(processes: &str) {
     post("/api/faders", json!({"ch": 1, "level_db": -6}));
     post("/api/faders", json!({"ch": 1, "solo": true}));
     post("/api/faders", json!({"ch": 1, "solo": false}));
+    // Through the parameter: the POST /api/faders that it makes inside the Tap is the same change, so one line.
+    post("/api/params", json!({"path": "faders/2/level", "value": -9}));
     post("/api/sprockets", json!({"capture": false}));
     wait(30, || request(port, "GET", "/api/journal", "").filter(|journal| journal["recording"] == json!(false))).unwrap_or_else(|| {
         let status = request(port, "GET", "/api/sprockets", "");
@@ -136,9 +138,13 @@ fn records_a_take(processes: &str) {
     assert_eq!((kinds.first(), kinds.last()), (Some(&"header"), Some(&"end")), "{kinds:?}");
     let keyframe = lines.iter().find(|line| line["type"] == json!("keyframe")).expect("a keyframe");
     assert!(keyframe["state"]["/api/faders"]["channels"].is_array(), "the keyframe holds the desk");
+    assert_eq!((&keyframe["number"], keyframe["audio"].as_array().map(Vec::len)), (&json!(1), Some(1)));
     let faders: Vec<&Value> = lines.iter().filter(|line| line["type"] == json!("event") && line["path"] == json!("/api/faders")).map(|line| &line["body"]).collect();
     assert_eq!(faders, [&json!({"ch": 1, "level_db": -6}), &json!({"ch": 1, "solo": true}), &json!({"ch": 1, "solo": false})]);
-    assert!(lines.iter().filter(|line| line["type"] == json!("event")).all(|line| line["from"] == json!("journal-test")));
+    assert_eq!(lines.iter().filter(|line| line["body"]["path"] == json!("faders/2/level")).count(), 1);
+    // The rest are commands that the modules make while they start.
+    let from = |line: &Value| line["from"].as_str().unwrap().to_string();
+    assert!(lines.iter().filter(|line| line["type"] == json!("event")).map(from).all(|from| from == "journal-test" || from.starts_with("tap/")));
     // The command that started the capture came before the journal was open.
     assert!(lines.iter().any(|line| line["path"] == json!("/api/params") && line["body"]["path"] == json!("sprockets/capture")), "{kinds:?}");
     let after = request(port, "GET", "/api/journal?after=2", "").unwrap();

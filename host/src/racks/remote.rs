@@ -19,6 +19,9 @@ use wbs_plugin::path::Hop;
 use wbs_plugin::process::Call;
 use wbs_plugin::{Device, Endpoint, Plugin, Reply, RouteResult};
 
+/// The header that names the command that a call is a part of ("" for none).
+pub const WITHIN: &str = "X-WBS-Within";
+
 /// The longest wait for an answer of another rack. Why: a STATEBASE long poll holds 30 seconds.
 const ANSWER: Duration = Duration::from_secs(65);
 
@@ -58,14 +61,16 @@ pub fn to_result(response: Response) -> Option<RouteResult> {
     }))
 }
 
-/// Gives the method and target headers of a call. Why: /__rack/route and /__rack/call read them.
+/// Gives the method and target headers of a call, and the command that it is a part of (wbs_plugin::command), so that the
+/// other process does not write it into the command journal again. Why: /__rack/route and /__rack/call read them.
 fn call_headers(route_call: &Call, client: &str) -> (Vec<(String, String)>, Vec<u8>) {
     let (method, target, body) = match route_call {
         Call::Get { path, query } => ("GET", if query.is_empty() { path.to_string() } else { format!("{path}?{query}") }, Vec::new()),
         Call::Post { path, body } => ("POST", path.to_string(), body.as_bytes().to_vec()),
         Call::PostBytes { path, body } => ("BYTES", path.to_string(), body.to_vec()),
     };
-    (vec![("X-WBS-Method".into(), method.into()), ("X-WBS-Target".into(), target), ("X-WBS-Client".into(), client.to_string())], body)
+    let within = wbs_plugin::command::current().unwrap_or("").to_string();
+    (vec![("X-WBS-Method".into(), method.into()), ("X-WBS-Target".into(), target), ("X-WBS-Client".into(), client.to_string()), (WITHIN.into(), within)], body)
 }
 
 /// The route hook (wbs_plugin::process::provide_remote): asks the supervisor for the rack that owns the route.

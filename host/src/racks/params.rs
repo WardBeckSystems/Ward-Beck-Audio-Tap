@@ -153,7 +153,9 @@ fn since(revision: u64) -> (u64, Vec<Entry>) {
 /// names the client, and the registry reads the value back at once.
 fn set(path: &str, value: &Value) -> Result<Value, String> {
     let body = json!({"path": path, "value": value}).to_string();
-    let reply = super::remote::route(&Call::Post { path: "/api/params", body: &body }, &wbs_plugin::rewindle::client().name).ok_or("no parameter registry")?;
+    // As `route_post` does: the command journal hears it here, where its maker is known.
+    let post = || super::remote::route(&Call::Post { path: "/api/params", body: &body }, &wbs_plugin::rewindle::client().name);
+    let reply = wbs_plugin::command::run("/api/params", &body, post).ok_or("no parameter registry")?;
     let answer = wbs_plugin::params::reply_value(&reply);
     match reply {
         Ok(wbs_plugin::Reply::Json(status, reply_body)) if status >= 400 => {

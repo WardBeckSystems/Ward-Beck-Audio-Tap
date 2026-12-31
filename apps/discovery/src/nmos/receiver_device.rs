@@ -22,6 +22,7 @@ use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use wbs_plugin::services::Receivers;
+use wbs_plugin::Reply;
 
 /// The NMOS transport of the receivers. Why: they take RTP multicast (AES67, ST 2110-30).
 pub(super) const RTP: &str = "urn:x-nmos:transport:rtp.mcast";
@@ -219,6 +220,18 @@ fn stream_of(staged: &Value) -> Option<String> {
     Some(format!("{ip}:{port}"))
 }
 
+/// Connects (or stops, with no `stream`) the receiver `slot`, as the command POST /api/receiver that does the same.
+///
+/// Why: the service is no POST, so the command journal would not hear what an IS-05 controller changes.
+fn connect(receivers_service: &dyn Receivers, slot: &str, stream: Option<&str>, label: &str) -> Result<(), String> {
+    let command = match stream {
+        Some(reference) => json!({"slot": slot, "kind": "aoip", "ref": reference, "label": label}),
+        None => json!({"slot": slot, "stop": true}),
+    };
+    let act = || Some(receivers_service.connect(slot, stream, label).map(|()| Reply::Empty(200)));
+    wbs_plugin::command::run("/api/receiver", &command.to_string(), act).unwrap_or(Ok(Reply::Empty(200))).map(|_| ())
+}
+
 /// Serves PATCH `/x-nmos/connection/v1.1/single/receivers/{id}/staged`: stages the body, and with
 /// `activate_immediate` connects (or stops) the receiver through `receivers_service`. Gives the staged answer, or (status, error).
 ///
@@ -247,7 +260,7 @@ pub(super) fn patch(device_receivers: &ReceiverDevice, path: &str, body: &str, r
     let on = staged["master_enable"].as_bool().unwrap_or(false);
     let stream = if on { Some(stream_of(&staged).ok_or((400, "no SDP in transport_file and no multicast_ip + destination_port".to_string()))?) } else { None };
     let label = stream.as_deref().and_then(|sdp_text| crate::sdp::field(sdp_text, "s")).map(|name| format!("NMOS {}", name.trim())).unwrap_or_else(|| "NMOS".into());
-    receivers_service.connect(&slot.name, stream.as_deref(), &label).map_err(|error| (500, error))?;
+    connect(receivers_service, &slot.name, stream.as_deref(), &label).map_err(|error| (500, error))?;
     staged["activation"]["activation_time"] = json!(version(wbs_common::now_seconds()));
     let mut active = staged.clone();
     // The reference that the receiver takes now, to see a later change on the XTM ("ip:port" has no transport file).

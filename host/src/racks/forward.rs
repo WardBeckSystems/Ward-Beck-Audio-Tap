@@ -283,6 +283,7 @@ fn json(connection: &mut Connection, request: &Request, status: u16, value: &ser
 /// - POST /__rack/route                    a route that no plugin of the asking rack owns (X-WBS-Method, X-WBS-Target)
 /// - ANY  /__rack/to/<rack>/<what>         to /__rack/<what> of that rack (a stand-in plugin's call, devices,
 ///   parameters)
+/// - POST /__rack/commands                 the commands that the plugins of a rack made, for the journal (crate::journal)
 /// - GET  /__rack/hop?flow=                the hop of a flow that another rack makes
 /// - POST /__rack/svc                      a call of a service that another rack provides (`{svc, m, a}`)
 /// - GET  /__rack/wake?rack=               a plugin wants its lazy worker process (racks.toml `lazy`) to run: it
@@ -304,7 +305,7 @@ pub fn internal(connection: &mut Connection, request: Request, path: &str, query
             let (method, target) = (header("X-WBS-Method"), header("X-WBS-Target"));
             let target_path = target.split('?').next().unwrap_or("").to_string();
             let post = method != "GET";
-            let headers = vec![("X-WBS-Method".to_string(), method), ("X-WBS-Target".to_string(), target), ("X-WBS-Client".to_string(), header("X-WBS-Client"))];
+            let headers = vec![("X-WBS-Method".to_string(), method), ("X-WBS-Target".to_string(), target), ("X-WBS-Client".to_string(), header("X-WBS-Client")), (super::remote::WITHIN.to_string(), header(super::remote::WITHIN))];
             match resolve("POST", "/__rack/call", &target_path, &headers, &request.body, from.as_deref(), true) {
                 Some(response) => {
                     // A plugin of one rack changed a module of another (LOGIC sets a fader): the master's log hears it.
@@ -315,6 +316,10 @@ pub fn internal(connection: &mut Connection, request: Request, path: &str, query
                 }
                 None => relay(connection, &request, Response { status: 404, headers: vec![(UNROUTED.into(), "1".into())], body: Vec::new() }),
             }
+        }
+        "/__rack/commands" => {
+            crate::journal::reported(&request.body);
+            json(connection, &request, 200, &serde_json::json!({"ok": true}))
         }
         "/__rack/hop" => {
             let flow = wbs_plugin::reply::query_value(query, "flow").unwrap_or_default();

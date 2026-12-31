@@ -23,6 +23,8 @@ use wbs_plugin::rewindle::{self, Who};
 
 /// The route of the router's destinations.
 const ROUTER: &str = "/api/router";
+/// The route of a recall.
+const SNAPSHOT: &str = "/api/snapshot";
 /// The time between two steps of a fade.
 const STEP: Duration = Duration::from_millis(50);
 /// The longest fade, in seconds.
@@ -195,7 +197,10 @@ pub fn run(plan: Plan, fade_seconds: f64, who: Who) -> Vec<String> {
     });
     if !plan.faded.is_empty() {
         let faded = plan.faded;
-        wbs_plugin::spawn_named("snapshot-fade", move || fade(faded, Duration::from_secs_f64(fade_seconds), generation, who));
+        // The steps of the fade are a part of the recall for the command journal, also on their own thread.
+        wbs_plugin::spawn_named("snapshot-fade", move || {
+            wbs_plugin::command::within(SNAPSHOT, || fade(faded, Duration::from_secs_f64(fade_seconds), generation, who))
+        });
     }
     failures
 }

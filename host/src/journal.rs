@@ -3,17 +3,25 @@
 //! as one line of an EDL (edit decision list) in JSON (JavaScript Object Notation) Lines, beside the audio
 //! (XTM (Ward-Beck XTM console) #347). GET /api/journal reads it.
 //!
-//! Why here: the host is where the POSTs of the windows and scripts arrive. A command is written as it came, so a press
-//! and its release are two lines, however short the press. A GET that sets a rack (GET /api/racks/<id>?<settings>) is
+//! Where the commands come from: each accepted POST to a route of COMMAND_ROUTES, whoever makes it, passes one place of the
+//! plugin contract (wbs_plugin::command): a page or script over HTTP (HyperText Transfer Protocol), LOGIC, a hardware
+//! control surface, MIDI (Musical Instrument Digital Interface) or a network control protocol. A command is written as it
+//! came, so a press and its release are two lines, however short the press. A GET that sets a rack (GET /api/racks/<id>?<settings>) is
 //! written as the POST /api/racks that does the same.
 //!
 //! The file, `<audio file>.edl.jsonl` (the audio file that is written when the journal opens: the first of the take,
 //! when the journal opens with the take), one JSON object on each line:
 //! - `header`: the format and its version, and when the journal was opened.
-//! - `keyframe`: the state of the console, router and intercom at the start (the answers of their GET routes). The
-//!   parameters come in a second `keyframe` line a moment later; a take that stops before then has none.
-//! - `event`: `n` (1, 2 …), the time, `path` and `body` of the command, `from` (the client). The commands that came
-//!   while no journal was open yet stand before the keyframe, which may hold them already.
+//! - `keyframe`: the state of the console, router and intercom (the answers of their GET routes). Number 1 is the start; one
+//!   more comes for each new audio file of the take, and KEYFRAME_EVERY after the last one. `number`, `audio` (the audio
+//!   files that it is the first one for), `state`; its time is when its reading began and `read_until` (TAI) when that ended:
+//!   a command between the two can be in the state or not. The parameters come in a second line with the same number, with
+//!   its own times; a take that stops before then has none. A journal of an older Tap has only the start, with no number.
+//! - `event`: `n` (1, 2 …), the time, `path` and `body` of the command, `from` (the client, or `tap/<thread name>` for one
+//!   made inside the Tap with no name), and `cause` for what a recall or an undo set: the route that made it. The commands
+//!   that came while no journal was open yet stand before the keyframe, which may hold them already. The lines are in the
+//!   order in which they were written; those of two processes can differ a little from the order of their times.
+//! - `lost`: `count` commands came faster than the journal could take them and are not in it.
 //! - `audio`: an audio file of the take, once for each: `uuid` (Universally Unique Identifier) and `file`, its name then.
 //!   Why: a file can be renamed or moved; GET /api/sprockets/asset?uuid= still finds it. A SPROCKETS older than the
 //!   identifiers gives no such line.
@@ -26,26 +34,34 @@
 //! Secrets: only the routes of COMMAND_ROUTES are written, and in them the value of each field that is named like a
 //! secret is replaced, and the keypad digits of a telephone call (they can be a PIN (personal identification number)).
 //!
-//! In a split Tap the supervisor writes the journal (it sees each POST once); the racks write nothing.
+//! Nothing waits for the journal: a command goes into a queue, and one thread writes it. A full queue drops it and counts it.
 //!
-//! Not written: what is set inside the Tap without a POST to the host (LOGIC, automation, hardware control surfaces,
-//! network control protocols).
+//! In a split Tap the supervisor writes the journal. It hears each POST of a page itself; a rack sends it the commands that
+//! its own plugins make (POST /__rack/commands).
+//!
+//! Not written: what a module does by itself (a ducker, an automatic mix), and what is set without a command route.
 //! Any command starts the watch for a take, because a capture can also be started without POST /api/sprockets (POST
-//! /api/params). A capture started inside the Tap is journalled from the first command that follows.
+//! /api/params).
 //!
 //! A new take is told from the running one by the status of SPROCKETS: nothing rolls, or the audio file of the last look
 //! closed sooner than a cut closes it. The commands of the one look before the change stay in the journal of the old take.
 
+mod reading;
+
 use std::collections::VecDeque;
 use std::fs::File;
-use std::io::{BufRead, BufReader, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Map, Value};
 use wbs_plugin::reply::unquote_plus;
 use wbs_plugin::Reply;
+
+use reading::{read_after, read_keyframe};
 
 /// The routes whose POST is a command of the console, the router, the intercom or the recorder.
 pub const COMMAND_ROUTES: [&str; 23] = [
@@ -55,6 +71,8 @@ pub const COMMAND_ROUTES: [&str; 23] = [
     "/api/coms", "/api/coms/talk", "/api/telephone", "/api/paging",
     "/api/sprockets", "/api/vrouter",
 ];
+/// The routes of COMMAND_ROUTES whose body does not say what they change: what they set is written too, with its cause.
+const INDIRECT_ROUTES: [&str; 2] = ["/api/snapshot", "/api/params/undo"];
 /// The GET routes whose answers make the keyframe. A route that this Tap does not have is left out.
 const KEYFRAME_ROUTES: [&str; 12] = [
     "/api/faders", "/api/racks", "/api/router", "/api/matrix", "/api/inserts", "/api/coms",
@@ -63,12 +81,21 @@ const KEYFRAME_ROUTES: [&str; 12] = [
 /// The last part of the keyframe, read on its own thread: its answer is some megabytes and takes seconds on a loaded
 /// computer, and the watcher of the take must not wait for it.
 const PARAMETERS_ROUTE: &str = "/api/params";
-/// The fields of a parameter that the keyframe keeps.
-const PARAMETER_FIELDS: [&str; 6] = ["path", "module", "label", "kind", "unit", "value"];
+/// The fields of a parameter that the keyframe keeps. Why `set`: a fader that a surface sets as a parameter is the same
+/// control as the one of POST /api/faders, and a reader must know it.
+const PARAMETER_FIELDS: [&str; 7] = ["path", "module", "label", "kind", "unit", "value", "set"];
 /// A field whose name holds one of these words is a secret.
 const SECRET_NAMES: [&str; 5] = ["password", "passphrase", "secret", "token", "credential"];
 /// Seconds that TAI is ahead of UTC.
 const ATOMIC_OFFSET: u64 = 37;
+/// The longest time from one keyframe to the next. Why: a take can be one long audio file.
+const KEYFRAME_EVERY: Duration = Duration::from_secs(600);
+/// The most commands that wait to be written. Why this many: a recall sets a whole console at once.
+const MOST_QUEUED: usize = 8192;
+/// The most commands that a rack sends to the supervisor in one request.
+const MOST_REPORTED: usize = 256;
+/// The longest wait of a GET for the commands that are in the queue.
+const SETTLE: Duration = Duration::from_secs(2);
 /// How often SPROCKETS is asked while a take is waited for or runs.
 const LOOK: Duration = Duration::from_millis(250);
 /// The looks in a row that SPROCKETS may give no answer (a busy or restarting rack) before the journal of a take closes.
@@ -90,6 +117,18 @@ struct Journal {
     events: u64,
     /// The identifiers of the audio files that have their line.
     audio: Vec<String>,
+    /// The number of the last keyframe, when its reading began, and the audio files that were open then.
+    keyframes: u64,
+    keyframe_at: Option<Instant>,
+    keyframe_audio: Vec<PathBuf>,
+}
+
+/// Which keyframe a reading makes.
+#[derive(Debug, PartialEq)]
+struct Keyframe {
+    number: u64,
+    /// The names of the audio files that it is the first one for.
+    audio: Vec<String>,
 }
 
 /// Gives the three forms of one instant that each line carries.
@@ -100,8 +139,14 @@ fn stamp(at: SystemTime) -> Map<String, Value> {
     let mut fields = Map::new();
     fields.insert("utc".into(), json!(format!("{:02}:{:02}:{:02}.{:03}", of_day / 3600, of_day / 60 % 60, of_day % 60, microseconds / 1000)));
     fields.insert("time_reference".into(), json!(of_day * 48000 + microseconds * 48 / 1000));
-    fields.insert("tai".into(), json!(format!("{}.{microseconds:06}", seconds + ATOMIC_OFFSET)));
+    fields.insert("tai".into(), json!(atomic_time(at)));
     fields
+}
+
+/// Gives an instant as TAI seconds.
+fn atomic_time(at: SystemTime) -> String {
+    let since = at.duration_since(UNIX_EPOCH).unwrap_or_default();
+    format!("{}.{:06}", since.as_secs() + ATOMIC_OFFSET, since.subsec_micros())
 }
 
 /// Tells if a field of this name holds a secret.
@@ -133,7 +178,7 @@ impl Journal {
     /// Opens (or continues) the journal file and writes its header.
     fn open(path: PathBuf, at: SystemTime) -> std::io::Result<Journal> {
         let file = std::fs::OpenOptions::new().create(true).append(true).open(&path)?;
-        let mut journal = Journal { file, path, events: 0, audio: Vec::new() };
+        let mut journal = Journal { file, path, events: 0, audio: Vec::new(), keyframes: 0, keyframe_at: None, keyframe_audio: Vec::new() };
         journal.line("header", at, json!({"format": "wbs-command-journal", "version": 1}))?;
         Ok(journal)
     }
@@ -162,27 +207,70 @@ impl Journal {
         Ok(())
     }
 
+    /// Gives the keyframe that is due at `now` with these audio files open, and takes it as begun; None when none is due.
+    fn next_keyframe(&mut self, open: &[PathBuf], now: Instant) -> Option<Keyframe> {
+        let new: Vec<&PathBuf> = open.iter().filter(|path| !self.keyframe_audio.contains(path)).collect();
+        let late = self.keyframe_at.is_none_or(|at| now.duration_since(at) >= KEYFRAME_EVERY);
+        if open.is_empty() || (new.is_empty() && !late) {
+            return None;
+        }
+        let audio = new.iter().filter_map(|path| path.file_name()).map(|name| name.to_string_lossy().into_owned()).collect();
+        self.keyframes += 1;
+        self.keyframe_at = Some(now);
+        self.keyframe_audio = open.to_vec();
+        Some(Keyframe { number: self.keyframes, audio })
+    }
+
+    /// Writes one part of a keyframe, whose reading began at `at` and ended now. `state` is the last field, so that a
+    /// reader can take the line without it (`keyframe_head`).
+    fn keyframe(&mut self, keyframe: &Keyframe, at: SystemTime, routes: Map<String, Value>) -> std::io::Result<()> {
+        self.line("keyframe", at, json!({"number": keyframe.number, "audio": keyframe.audio, "read_until": atomic_time(SystemTime::now()), "state": routes}))
+    }
+
     /// Writes one command.
-    fn event(&mut self, at: SystemTime, path: &str, body: &[u8], from: &str) -> std::io::Result<()> {
-        let mut body: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+    fn event(&mut self, command: &Command) -> std::io::Result<()> {
+        let path = command.path.as_str();
+        let mut body: Value = serde_json::from_slice(&command.body).unwrap_or(Value::Null);
         redact(&mut body);
         if path == "/api/telephone" {
             if let Some(digits) = body.get_mut("digits") {
                 *digits = json!("[redacted]");
             }
         }
-        self.line("event", at, json!({"n": self.events + 1, "path": path, "body": body, "from": from}))?;
+        let mut fields = json!({"n": self.events + 1, "path": path, "body": body, "from": command.from});
+        if let Some(cause) = &command.cause {
+            fields["cause"] = json!(cause);
+        }
+        self.line("event", command.at, fields)?;
         self.events += 1;
         Ok(())
     }
 }
 
-/// A command that no journal was open for.
-struct Held {
+/// One command, on its way to the journal.
+#[derive(Clone, Debug, PartialEq)]
+struct Command {
     at: SystemTime,
     path: String,
     body: Vec<u8>,
     from: String,
+    /// The route of the command that made this one (INDIRECT_ROUTES).
+    cause: Option<String>,
+}
+
+impl Command {
+    /// Gives the command for the supervisor of a split Tap.
+    fn json(&self) -> Value {
+        let at = self.at.duration_since(UNIX_EPOCH).unwrap_or_default();
+        json!({"at": [at.as_secs(), at.subsec_nanos()], "path": self.path, "body": String::from_utf8_lossy(&self.body), "from": self.from, "cause": self.cause})
+    }
+
+    /// Reads what `json` gave.
+    fn from_json(fields: &Value) -> Option<Command> {
+        let text = |name: &str| fields[name].as_str().map(String::from);
+        let at = UNIX_EPOCH + Duration::new(fields["at"][0].as_u64()?, fields["at"][1].as_u64()?.try_into().ok()?);
+        Some(Command { at, path: text("path")?, body: text("body")?.into_bytes(), from: text("from")?, cause: text("cause") })
+    }
 }
 
 /// The journal that is open, and the file and count of the last one.
@@ -190,15 +278,17 @@ struct State {
     open: Option<Journal>,
     last: Option<(PathBuf, u64)>,
     /// The commands since the last look that saw no take roll: the journal that opens next starts with them.
-    held: VecDeque<Held>,
+    held: VecDeque<Command>,
     /// True while the watch thread runs; `asked` counts the commands, so that none is missed.
     watched: bool,
     asked: u64,
+    /// True while a keyframe is read: one reading at a time.
+    reading: bool,
 }
 
 impl State {
     const fn new() -> State {
-        State { open: None, last: None, held: VecDeque::new(), watched: false, asked: 0 }
+        State { open: None, last: None, held: VecDeque::new(), watched: false, asked: 0, reading: false }
     }
 
     /// Closes the open journal with its end line.
@@ -218,7 +308,7 @@ impl State {
     fn start(&mut self, journal: Journal) {
         self.open = Some(journal);
         for command in std::mem::take(&mut self.held) {
-            append(self, command.at, &command.path, &command.body, &command.from);
+            append(self, &command);
         }
     }
 }
@@ -238,9 +328,9 @@ pub fn status_of(reply: &Reply) -> u16 {
 }
 
 /// Appends a command to the open journal; a journal that cannot be written is closed and said so.
-fn append(state: &mut State, at: SystemTime, path: &str, body: &[u8], from: &str) {
+fn append(state: &mut State, command: &Command) {
     if let Some(journal) = state.open.as_mut() {
-        if let Err(error) = journal.event(at, path, body, from) {
+        if let Err(error) = journal.event(command) {
             wbs_log::error("journal", &format!("{}: {error}: the journal stops", journal.path.display()));
             state.last = Some((journal.path.clone(), journal.events));
             state.open = None;
@@ -248,25 +338,138 @@ fn append(state: &mut State, at: SystemTime, path: &str, body: &[u8], from: &str
     }
 }
 
-/// Hears each POST that the Tap answered with `status`, received at `at`. A refused command changed nothing and is not
-/// written. A command starts the watch for a take.
+/// What the thread of the journal gets.
+enum Order {
+    Write(Command),
+    /// Tells the sender when all orders before this one are done.
+    Settle(SyncSender<()>),
+}
+
+/// The commands that did not fit in the queue since the last one that was written.
+static LOST: AtomicU64 = AtomicU64::new(0);
+
+/// Gives the queue of the thread that writes the commands (in a rack: sends them to the supervisor).
+fn queue() -> &'static SyncSender<Order> {
+    static QUEUE: OnceLock<SyncSender<Order>> = OnceLock::new();
+    QUEUE.get_or_init(|| {
+        let (sender, receiver) = sync_channel(MOST_QUEUED);
+        wbs_common::spawn_named("journal-write", move || write_orders(receiver));
+        sender
+    })
+}
+
+/// Puts a command in the queue. It never waits: a command that does not fit is dropped and counted in `lost`.
+fn offer(queue: &SyncSender<Order>, lost: &AtomicU64, command: Command) {
+    if let Err(TrySendError::Full(_)) = queue.try_send(Order::Write(command)) {
+        lost.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// Starts the journal of this process: from now on it hears the commands that the plugins of this process make, and in a
+/// Tap of one process those of the pages too. The supervisor has no plugins; it hears the pages with `heard`.
+pub fn listen() {
+    // The thread starts here, not at the first command, which can come from a control thread.
+    queue();
+    wbs_plugin::command::provide_listener(wbs_plugin::command::Listener {
+        routes: &COMMAND_ROUTES,
+        indirect: &INDIRECT_ROUTES,
+        hear: |command| {
+            let cause = command.cause.map(String::from);
+            offer(queue(), &LOST, Command { at: command.at, path: command.path.into(), body: command.body.into(), from: command.from, cause });
+        },
+    });
+}
+
+/// Hears a POST that the Tap answered with `status`, received at `at`, where no plugin of this process hears it (the
+/// supervisor, `heard_get`). A refused command changed nothing and is not written.
 pub fn heard(path: &str, body: &[u8], from: &str, at: SystemTime, status: u16) {
-    if status >= 400 || !COMMAND_ROUTES.contains(&path) {
+    if status < 400 && COMMAND_ROUTES.contains(&path) {
+        offer(queue(), &LOST, Command { at, path: path.into(), body: body.into(), from: from.into(), cause: None });
+    }
+}
+
+/// The thread of the journal: it writes each command, or sends it to the supervisor.
+fn write_orders(receiver: Receiver<Order>) {
+    let rack = crate::racks::rack().is_some();
+    while let Ok(first) = receiver.recv() {
+        let mut commands = Vec::new();
+        let mut settled = Vec::new();
+        for order in std::iter::once(first).chain(receiver.try_iter().take(MOST_REPORTED - 1)) {
+            match order {
+                Order::Write(command) => commands.push(command),
+                Order::Settle(sender) => settled.push(sender),
+            }
+        }
+        let lost = LOST.swap(0, Ordering::Relaxed);
+        if rack {
+            report(&commands, lost);
+        } else {
+            commands.into_iter().for_each(take);
+            note_lost(lost);
+        }
+        for sender in settled {
+            let _ = sender.try_send(());
+        }
+    }
+}
+
+/// Sends the commands that this rack made to the supervisor, which writes the journal.
+fn report(commands: &[Command], lost: u64) {
+    let body = json!({"commands": commands.iter().map(Command::json).collect::<Vec<_>>(), "lost": lost}).to_string();
+    let answer = crate::racks::remote::call("POST", "/__rack/commands", Vec::new(), body.as_bytes());
+    if !answer.as_ref().is_ok_and(|response| response.status < 400) {
+        LOST.fetch_add(commands.len() as u64 + lost, Ordering::Relaxed);
+        let why = answer.map_or_else(|error| error, |response| format!("HTTP {}", response.status));
+        wbs_log::log_limited(wbs_log::Level::Warn, "journal", "report", Duration::from_secs(10), &format!("{} commands did not reach the journal: {why}", commands.len()));
+    }
+}
+
+/// Hears the commands that a rack made (`report`). The supervisor calls it for POST /__rack/commands.
+pub fn reported(body: &[u8]) {
+    let report: Value = serde_json::from_slice(body).unwrap_or_default();
+    LOST.fetch_add(report["lost"].as_u64().unwrap_or(0), Ordering::Relaxed);
+    for command in report["commands"].as_array().into_iter().flatten().filter_map(Command::from_json) {
+        offer(queue(), &LOST, command);
+    }
+}
+
+/// Says in the open journal that `count` commands are missing from it.
+fn note_lost(count: u64) {
+    if count == 0 {
         return;
     }
+    wbs_log::warn("journal", &format!("{count} commands came too fast and are not in the journal"));
+    if let Some(journal) = state().open.as_mut() {
+        if let Err(error) = journal.line("lost", SystemTime::now(), json!({"count": count})) {
+            wbs_log::error("journal", &format!("{}: {error}", journal.path.display()));
+        }
+    }
+}
+
+/// Writes a command into the open journal, else holds it for the next one. A command starts the watch for a take.
+fn take(command: Command) {
     let mut state = state();
     if state.open.is_some() {
-        append(&mut state, at, path, body, from);
+        append(&mut state, &command);
     } else {
         if state.held.len() == MOST_HELD {
             state.held.pop_front();
         }
-        state.held.push_back(Held { at, path: path.into(), body: body.into(), from: from.into() });
+        state.held.push_back(command);
     }
     state.asked += 1;
     if !state.watched {
         state.watched = true;
         wbs_common::spawn_named("journal-watch", watch);
+    }
+}
+
+/// Waits until the commands that came before now are written, at most SETTLE. Why: a page that sent a command and then
+/// reads the journal must find it.
+fn settle() {
+    let (sender, receiver) = sync_channel(1);
+    if queue().try_send(Order::Settle(sender)).is_ok() {
+        let _ = receiver.recv_timeout(SETTLE);
     }
 }
 
@@ -327,6 +530,11 @@ enum Take {
     Rolling(Vec<PathBuf>),
 }
 
+/// Gives the rows of the open audio files in the status of SPROCKETS, the newest first.
+fn open_files(status: &Value) -> impl Iterator<Item = &Value> {
+    status["files"].as_array().into_iter().flatten().filter(|file| file["open"].as_bool() == Some(true))
+}
+
 fn take_of(status: &Value) -> Take {
     let state = status["state"].as_str().unwrap_or("off");
     if state == "off" && !status["av"]["running"].as_bool().unwrap_or(false) {
@@ -335,14 +543,12 @@ fn take_of(status: &Value) -> Take {
     if state != "roll" {
         return Take::Coming;
     }
-    let files = status["files"].as_array().into_iter().flatten().filter(|file| file["open"].as_bool() == Some(true));
-    Take::Rolling(files.filter_map(|file| file["path"].as_str()).map(PathBuf::from).collect())
+    Take::Rolling(open_files(status).filter_map(|file| file["path"].as_str()).map(PathBuf::from).collect())
 }
 
 /// Gives the open audio files of the status of SPROCKETS that have an identifier: (identifier, path).
 fn open_audio(status: &Value) -> Vec<(String, String)> {
-    let files = status["files"].as_array().into_iter().flatten().filter(|file| file["open"].as_bool() == Some(true));
-    files.filter_map(|file| Some((file["uuid"].as_str()?.to_string(), file["path"].as_str()?.to_string()))).collect()
+    open_files(status).filter_map(|file| Some((file["uuid"].as_str()?.to_string(), file["path"].as_str()?.to_string()))).collect()
 }
 
 /// Writes the audio files of the running take in the open journal, if there is one.
@@ -410,7 +616,22 @@ impl Watch {
     }
 }
 
-/// Opens the journal of a take that starts to roll, writes its keyframe, and closes it when the take stops.
+/// Closes the journal after a look (asked at `at`, after `asked` commands) that found nothing to wait for. Gives true when
+/// no command came for the time of one look: the watch ends. Why the wait: LOGIC or a surface can send many commands each
+/// second with no take, and each one would start a watch of its own.
+fn rest(asked: u64, at: SystemTime) -> bool {
+    {
+        let mut state = state();
+        state.close();
+        state.forget_before(at);
+    }
+    std::thread::sleep(LOOK);
+    let mut state = state();
+    state.watched = state.asked != asked;
+    !state.watched
+}
+
+/// Opens the journal of a take that starts to roll, writes its keyframes, and closes it when the take stops.
 fn watch() {
     let mut watch = Watch::default();
     loop {
@@ -421,10 +642,10 @@ fn watch() {
         let take = status.map(|status| take_of(&status));
         let journal_open = state().open.is_some();
         match watch.step(take, journal_open, asked_at, Instant::now()) {
-            Step::Keep => {}
+            Step::Keep => keep_keyframes(&watch.audio),
             Step::Begin(path) => {
                 state().close();
-                if begin(path).is_err() {
+                if begin(path, &watch.audio).is_err() {
                     break;
                 }
             }
@@ -434,13 +655,10 @@ fn watch() {
                 state.forget_before(asked_time);
             }
             Step::End => {
-                let mut state = state();
-                state.close();
-                state.forget_before(asked_time);
-                if state.asked == asked {
-                    state.watched = false;
+                if rest(asked, asked_time) {
                     return;
                 }
+                continue;
             }
         }
         note_audio(asked_time, &audio);
@@ -451,8 +669,8 @@ fn watch() {
     state.watched = false;
 }
 
-/// Gives the state for the keyframe: the answer of each route of KEYFRAME_ROUTES that `read` knows, without secrets.
-fn keyframe(read: impl Fn(&str) -> Option<Value>) -> Map<String, Value> {
+/// Gives the state for a keyframe: the answer of each route of KEYFRAME_ROUTES that `read` knows, without secrets.
+fn state_routes(read: impl Fn(&str) -> Option<Value>) -> Map<String, Value> {
     let mut routes: Map<String, Value> = KEYFRAME_ROUTES.iter().filter_map(|route| read(route).map(|answer| (route.to_string(), answer))).collect();
     routes.values_mut().for_each(redact);
     routes
@@ -466,15 +684,57 @@ fn parameters_keyframe(read: impl Fn(&str) -> Option<Value>) -> Option<Map<Strin
     Some(Map::from_iter([(PARAMETERS_ROUTE.to_string(), answer)]))
 }
 
-/// Adds the parameters to the journal at `path` as a second keyframe line, unless its take has stopped by then.
-fn add_parameters(path: PathBuf) {
-    let at = SystemTime::now();
-    let Some(routes) = parameters_keyframe(answer_of) else { return };
-    if let Some(journal) = state().open.as_mut().filter(|journal| journal.path == path) {
-        if let Err(error) = journal.line("keyframe", at, json!({"state": routes})) {
-            wbs_log::error("journal", &format!("{}: {error}", path.display()));
-        }
+/// Writes one part of a keyframe into the journal at `path`, unless its take has stopped by then.
+fn write_keyframe(path: &Path, keyframe: &Keyframe, at: SystemTime, routes: Map<String, Value>) -> std::io::Result<()> {
+    match state().open.as_mut().filter(|journal| journal.path == path) {
+        Some(journal) => journal.keyframe(keyframe, at, routes).inspect_err(|error| wbs_log::error("journal", &format!("{}: {error}", path.display()))),
+        None => Ok(()),
     }
+}
+
+/// Reads the console, the router and the intercom for `keyframe`.
+fn read_state(path: &Path, keyframe: &Keyframe) -> std::io::Result<()> {
+    let at = SystemTime::now();
+    write_keyframe(path, keyframe, at, state_routes(answer_of))
+}
+
+/// Reads the parameters for `keyframe`.
+fn read_parameters(path: &Path, keyframe: &Keyframe) {
+    let at = SystemTime::now();
+    if let Some(routes) = parameters_keyframe(answer_of) {
+        let _ = write_keyframe(path, keyframe, at, routes);
+    }
+}
+
+/// Marks that a keyframe is read, until it goes. Why a guard: a reading that fails must not stop the later keyframes.
+struct Reader;
+
+impl Drop for Reader {
+    fn drop(&mut self) {
+        state().reading = false;
+    }
+}
+
+/// Starts the next keyframe of the running take when one is due: a new audio file is open, or the last keyframe is
+/// KEYFRAME_EVERY old. Why its own thread: the answers take seconds on a loaded computer, and the watch must go on.
+fn keep_keyframes(open: &[PathBuf]) {
+    let (path, keyframe) = {
+        let mut state = state();
+        if state.reading {
+            return;
+        }
+        let Some(journal) = state.open.as_mut() else { return };
+        let Some(keyframe) = journal.next_keyframe(open, Instant::now()) else { return };
+        let path = journal.path.clone();
+        state.reading = true;
+        (path, keyframe)
+    };
+    wbs_common::spawn_named("journal-keyframe", move || {
+        let _reader = Reader;
+        if read_state(&path, &keyframe).is_ok() {
+            read_parameters(&path, &keyframe);
+        }
+    });
 }
 
 /// The answer of /api/params is some megabytes, mostly how each parameter is read and set. A reader of a take needs
@@ -487,61 +747,30 @@ fn slim(answer: &mut Value) {
     }
 }
 
-/// Opens the journal at `path` and writes the keyframe. Commands that come while the state is read are written too.
-fn begin(path: PathBuf) -> std::io::Result<()> {
-    let at = SystemTime::now();
-    let journal = Journal::open(path.clone(), at).inspect_err(|error| wbs_log::error("journal", &format!("{}: {error}", path.display())))?;
+/// Opens the journal at `path` and writes its first keyframe. Commands that come while the state is read are written too.
+fn begin(path: PathBuf, open: &[PathBuf]) -> std::io::Result<()> {
+    let mut journal = Journal::open(path.clone(), SystemTime::now()).inspect_err(|error| wbs_log::error("journal", &format!("{}: {error}", path.display())))?;
+    let keyframe = journal.next_keyframe(open, Instant::now());
     state().start(journal);
-    let routes = keyframe(answer_of);
-    if let Some(journal) = state().open.as_mut() {
-        journal.line("keyframe", at, json!({"state": routes}))?;
-    }
+    let Some(keyframe) = keyframe else { return Ok(()) };
+    read_state(&path, &keyframe)?;
     wbs_log::information("journal", &format!("the commands of this take go to {}", path.display()));
-    std::thread::spawn(move || add_parameters(path));
+    state().reading = true;
+    wbs_common::spawn_named("journal-keyframe", move || {
+        let _reader = Reader;
+        read_parameters(&path, &keyframe);
+    });
     Ok(())
 }
 
-/// What one reading of a journal gives.
-#[derive(Default)]
-struct Reading {
-    /// The header: when the journal was opened.
-    opened: Value,
-    /// The state of the keyframe, by route.
-    state: Value,
-    /// The events after the number asked, at most MOST_EVENTS.
-    events: Vec<Value>,
-}
-
-/// Puts the routes of one keyframe line into `state`.
-fn add_state(state: &mut Value, more: Value) {
-    match (state.as_object_mut(), more) {
-        (Some(routes), Value::Object(more)) => routes.extend(more),
-        (_, more) => *state = more,
-    }
-}
-
-/// Reads the journal at `path`: its events after number `after`. The numbers start again when a journal was continued,
-/// so only the lines after the last header count.
-fn read_after(path: &Path, after: u64) -> Reading {
-    let mut reading = Reading::default();
-    let Ok(file) = File::open(path) else { return reading };
-    for line in BufReader::new(file).lines().map_while(Result::ok) {
-        let Ok(mut line) = serde_json::from_str::<Value>(&line) else { continue };
-        match line["type"].as_str() {
-            Some("header") => reading = Reading { opened: line, ..Reading::default() },
-            Some("keyframe") => add_state(&mut reading.state, line["state"].take()),
-            Some("event") if line["n"].as_u64().unwrap_or(0) > after && reading.events.len() < MOST_EVENTS => reading.events.push(line),
-            _ => {}
-        }
-    }
-    reading
-}
-
 /// GET /api/journal?after=n: {recording, file, count, events: the events after number n}, of the take that rolls or of
-/// the last one since the Tap started. From the start (no n, or 0) it also gives `opened`, the header line, and `state`,
-/// that of the keyframe.
+/// the last one since the Tap started. From the start (no n, or 0) it also gives `opened`, the header line, `state`,
+/// that of the first keyframe, `keyframes`, the lines of the later ones without their state, and `lost`, how many commands
+/// are missing.
+/// GET /api/journal?keyframe=n: {recording, file, keyframe: the lines of keyframe n}.
 pub fn get(query: &str) -> Reply {
-    let after = wbs_plugin::reply::query_value(query, "after").and_then(|text| text.parse().ok()).unwrap_or(0);
+    settle();
+    let number_of = |name: &str| wbs_plugin::reply::query_value(query, name).and_then(|text| text.parse::<u64>().ok());
     let (recording, journal) = {
         let state = state();
         match &state.open {
@@ -549,210 +778,22 @@ pub fn get(query: &str) -> Reply {
             None => (false, state.last.clone()),
         }
     };
-    let (file, count, reading) = match journal {
-        Some((path, count)) => (json!(path.display().to_string()), count, read_after(&path, after)),
-        None => (Value::Null, 0, Reading::default()),
-    };
+    let file = journal.as_ref().map(|(path, _)| path.display().to_string());
+    if let Some(number) = number_of("keyframe") {
+        let lines = journal.map(|(path, _)| read_keyframe(&path, number)).unwrap_or_default();
+        return wbs_plugin::json_reply(&json!({"recording": recording, "file": file, "keyframe": lines}));
+    }
+    let after = number_of("after").unwrap_or(0);
+    let (count, reading) = journal.map(|(path, count)| (count, read_after(&path, after))).unwrap_or_default();
     let mut answer = json!({"recording": recording, "file": file, "count": count, "events": reading.events});
     if after == 0 {
         answer["opened"] = reading.opened;
         answer["state"] = reading.state;
+        answer["keyframes"] = json!(reading.keyframes);
+        answer["lost"] = json!(reading.lost);
     }
     wbs_plugin::json_reply(&answer)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn scratch(name: &str) -> PathBuf {
-        let path = std::env::temp_dir().join(format!("wbs-journal-{}-{name}.edl.jsonl", std::process::id()));
-        let _ = std::fs::remove_file(&path);
-        path
-    }
-
-    #[test]
-    fn the_keyframe_keeps_the_values_of_the_parameters_that_can_be_set() {
-        let listed = json!({"path": "a/1", "module": "a", "label": "One", "kind": "bool", "unit": "", "value": true, "set": {"path": "/api/a"}, "get": {}});
-        let action = json!({"path": "a/2", "kind": "action", "set": null});
-        let routes = parameters_keyframe(|_| Some(json!({"params": [listed, action]}))).unwrap();
-        assert_eq!(routes["/api/params"]["params"], json!([{"path": "a/1", "module": "a", "label": "One", "kind": "bool", "unit": "", "value": true}]));
-    }
-
-    /// A press and its release are two lines however close they are, and the reading starts after the number asked.
-    #[test]
-    fn a_press_and_its_release_are_both_kept() {
-        let path = scratch("press");
-        let at = UNIX_EPOCH + Duration::new(20000 * 86400 + 50602, 500_000_000);
-        let mut journal = Journal::open(path.clone(), at).unwrap();
-        journal.event(at, "/api/coms/talk", br#"{"station": 1, "talk": true}"#, "turret").unwrap();
-        journal.event(at, "/api/coms/talk", br#"{"station": 1, "talk": false}"#, "turret").unwrap();
-        let events = read_after(&path, 0).events;
-        assert_eq!(events.len(), 2);
-        assert_eq!((events[0]["body"]["talk"].clone(), events[1]["body"]["talk"].clone()), (json!(true), json!(false)));
-        assert_eq!(events[0]["utc"], "14:03:22.500");
-        assert_eq!(events[0]["time_reference"], json!(50602u64 * 48000 + 24000));
-        assert_eq!(events[0]["tai"], format!("{}.500000", 20000u64 * 86400 + 50602 + 37));
-        assert_eq!(read_after(&path, 1).events.len(), 1);
-        std::fs::remove_file(path).unwrap();
-    }
-
-    /// Why: the journal of a take leads to its audio by the identifier, whatever the files are called later.
-    #[test]
-    fn each_audio_file_of_the_take_has_one_line_with_its_identifier() {
-        let path = scratch("audio");
-        let mut journal = Journal::open(path.clone(), SystemTime::now()).unwrap();
-        let row = |name: &str, open: bool| json!({"path": format!("/audio/{name}.wav"), "uuid": format!("uuid-{name}"), "open": open});
-        for files in [json!([row("a", true)]), json!([row("b", true), row("a", true), row("before", false)]), json!([row("b", true)])] {
-            journal.audio(SystemTime::now(), &open_audio(&json!({"files": files}))).unwrap();
-        }
-        // An older SPROCKETS gives no identifier.
-        journal.audio(SystemTime::now(), &open_audio(&json!({"files": [{"path": "/audio/c.wav", "open": true}]}))).unwrap();
-        let lines: Vec<Value> = std::fs::read_to_string(&path).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect();
-        let audio: Vec<(&str, &str)> = lines.iter().filter(|line| line["type"] == "audio").map(|line| (line["uuid"].as_str().unwrap(), line["file"].as_str().unwrap())).collect();
-        assert_eq!(audio, [("uuid-a", "a.wav"), ("uuid-b", "b.wav")]);
-        std::fs::remove_file(path).unwrap();
-    }
-
-    #[test]
-    fn secrets_are_not_written() {
-        let path = scratch("secrets");
-        let mut journal = Journal::open(path.clone(), SystemTime::now()).unwrap();
-        journal.event(SystemTime::now(), "/api/telephone", br#"{"line": 1, "password": "hunter2", "more": [{"api_token": "hunter3"}]}"#, "page").unwrap();
-        journal.event(SystemTime::now(), "/api/params", br#"{"path": "obs/1/password", "value": "hunter4"}"#, "page").unwrap();
-        let text = std::fs::read_to_string(&path).unwrap();
-        assert!(!text.contains("hunter"), "{text}");
-        assert!(text.contains(r#""line":1"#));
-        std::fs::remove_file(path).unwrap();
-    }
-
-    #[test]
-    fn the_take_of_the_status() {
-        let file = json!([{"path": "/audio/2026-12-27/2026-12-27 14-00-00.wav", "open": true}]);
-        assert_eq!(take_of(&json!({"state": "off", "av": {"running": false}, "files": file})), Take::None);
-        assert_eq!(take_of(&json!({"state": "wait", "files": []})), Take::Coming);
-        assert_eq!(take_of(&json!({"state": "off", "av": {"running": true}})), Take::Coming);
-        assert_eq!(take_of(&json!({"state": "roll", "files": file})), Take::Rolling(vec!["/audio/2026-12-27/2026-12-27 14-00-00.wav".into()]));
-    }
-
-    /// Gives the look that sees these audio files open.
-    fn rolling(files: &[&str]) -> Option<Take> {
-        Some(Take::Rolling(files.iter().map(PathBuf::from).collect()))
-    }
-
-    /// A cut keeps the journal, a stop and start between two looks does not, and neither does a wait.
-    #[test]
-    fn a_new_take_gets_a_new_journal() {
-        let start = Instant::now();
-        let at = |milliseconds| start + Duration::from_millis(milliseconds);
-        let mut watch = Watch::default();
-        assert_eq!(watch.step(rolling(&["a.wav"]), false, at(0), at(5)), Step::Begin("a.edl.jsonl".into()));
-        assert_eq!(watch.step(rolling(&["b.wav", "a.wav"]), true, at(250), at(255)), Step::Keep);
-        assert_eq!(watch.step(rolling(&["b.wav"]), true, at(1500), at(1505)), Step::Keep);
-        // Two cuts between two looks leave two new files open.
-        assert_eq!(watch.step(rolling(&["d.wav", "c.wav"]), true, at(1750), at(1755)), Step::Keep);
-        assert_eq!(watch.step(rolling(&["e.wav"]), true, at(2000), at(2005)), Step::Begin("e.edl.jsonl".into()));
-        // After a slow answer a new file can be a cut.
-        assert_eq!(watch.step(rolling(&["f.wav"]), true, at(4000), at(4005)), Step::Keep);
-        assert_eq!(watch.step(Some(Take::Coming), true, at(4250), at(4255)), Step::Close);
-        for _ in 0..MOST_EMPTY_LOOKS {
-            assert_eq!(watch.step(rolling(&[]), false, at(4500), at(4505)), Step::Keep);
-        }
-        assert_eq!(watch.step(rolling(&[]), false, at(4750), at(4755)), Step::Close);
-    }
-
-    #[test]
-    fn a_missed_look_keeps_an_open_journal_for_a_while() {
-        let now = Instant::now();
-        let mut watch = Watch::default();
-        for _ in 1..MOST_MISSED_LOOKS {
-            assert_eq!(watch.step(None, true, now, now), Step::Keep);
-        }
-        assert_eq!(watch.step(None, true, now, now), Step::End);
-        assert_eq!(Watch::default().step(None, false, now, now), Step::End);
-    }
-
-    /// The commands that came before the journal opened are in it, but not those from before the take.
-    #[test]
-    fn held_commands_start_the_journal() {
-        let path = scratch("held");
-        let mut state = State::new();
-        let time = |seconds| UNIX_EPOCH + Duration::from_secs(seconds);
-        for (seconds, level) in [(10, 1), (30, 2)] {
-            let body = json!({"level_db": level}).to_string().into_bytes();
-            state.held.push_back(Held { at: time(seconds), path: "/api/faders".into(), body, from: "page".into() });
-        }
-        state.forget_before(time(20));
-        state.start(Journal::open(path.clone(), time(40)).unwrap());
-        let events = read_after(&path, 0).events;
-        assert_eq!(events.len(), 1);
-        assert_eq!((events[0]["n"].clone(), events[0]["body"]["level_db"].clone()), (json!(1), json!(2)));
-        std::fs::remove_file(path).unwrap();
-    }
-
-    #[test]
-    fn the_keyframe_and_keypad_digits_hold_no_secrets() {
-        let routes = keyframe(|_| Some(json!({"trunks": [{"password": "hunter5"}]})));
-        assert_eq!(routes.len(), KEYFRAME_ROUTES.len());
-        assert!(!Value::Object(routes).to_string().contains("hunter"));
-        let path = scratch("digits");
-        let mut journal = Journal::open(path.clone(), SystemTime::now()).unwrap();
-        journal.event(SystemTime::now(), "/api/telephone", br#"{"line": 1, "digits": "4711#"}"#, "page").unwrap();
-        assert_eq!(read_after(&path, 0).events[0]["body"], json!({"line": 1, "digits": "[redacted]"}));
-        std::fs::remove_file(path).unwrap();
-    }
-
-    /// A reading gives when the journal opened and the state it opened with, from the last header only.
-    #[test]
-    fn a_reading_gives_the_header_and_the_keyframe() {
-        let path = scratch("reading");
-        let at = UNIX_EPOCH + Duration::from_secs(100);
-        let mut journal = Journal::open(path.clone(), at).unwrap();
-        journal.line("keyframe", at, json!({"state": {"/api/faders": {"channels": []}}})).unwrap();
-        journal.line("keyframe", at, json!({"state": {"/api/params": {"params": []}}})).unwrap();
-        let reading = read_after(&path, 0);
-        assert_eq!(reading.opened["tai"], "137.000000");
-        assert_eq!(reading.state, json!({"/api/faders": {"channels": []}, "/api/params": {"params": []}}));
-        Journal::open(path.clone(), at).unwrap();
-        assert_eq!(read_after(&path, 0).state, Value::Null);
-        std::fs::remove_file(path).unwrap();
-    }
-
-    /// The numbers of a continued journal start again; a journal that cannot be written is still the last one.
-    #[test]
-    fn a_continued_journal_and_a_failed_write() {
-        let path = scratch("continued");
-        for level in [1, 2] {
-            let mut journal = Journal::open(path.clone(), SystemTime::now()).unwrap();
-            journal.event(SystemTime::now(), "/api/faders", json!({"level_db": level}).to_string().as_bytes(), "page").unwrap();
-        }
-        let events = read_after(&path, 0).events;
-        assert_eq!(events.len(), 1);
-        assert_eq!(events[0]["body"]["level_db"], json!(2));
-        let mut state = State::new();
-        // Opened for reading only: every write fails.
-        state.open = Some(Journal { file: File::open(&path).unwrap(), path: path.clone(), events: 1, audio: Vec::new() });
-        append(&mut state, SystemTime::now(), "/api/faders", b"{}", "page");
-        assert!(state.open.is_none());
-        assert_eq!(state.last, Some((path.clone(), 1)));
-        std::fs::remove_file(path).unwrap();
-    }
-
-    /// A GET that sets a rack is written as its POST; a GET that only reads is not.
-    #[test]
-    fn a_get_that_sets_a_rack_is_a_command() {
-        let body = rack_command("/api/racks/M462B.2", "on=true&lf_gain_db=3&source=flow+a").unwrap();
-        assert_eq!(body, json!({"id": "M462B.2", "on": true, "source": "flow a", "settings": {"lf_gain_db": 3.0}}));
-        assert_eq!(rack_command("/api/racks/M462B.2", ""), None);
-        assert_eq!(rack_command("/api/racks/flows", "after=1"), None);
-        assert_eq!(rack_command("/api/faders", "on=true"), None);
-    }
-
-    /// Neither a refused command nor a route that is no command (a page's heartbeat) starts a watch.
-    #[test]
-    fn only_accepted_commands_are_heard() {
-        heard("/api/sprockets", b"{}", "page", SystemTime::now(), 409);
-        heard("/api/heartbeat", b"{}", "page", SystemTime::now(), 200);
-        assert_eq!(state().asked, 0);
-    }
-}
+mod tests;
