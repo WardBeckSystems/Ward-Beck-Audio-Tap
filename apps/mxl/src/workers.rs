@@ -40,6 +40,17 @@ fn terminate_and_reap(mut child: Child) {
     }
 }
 
+/// The six channels of a POD-33 flow from its left and right. A 5.1 chain is aligned in one step: L on L, C and Ls,
+/// R on R, LFE (Low-Frequency Effects) and Rs. Under an identity pattern only L and R carry the tone, and the other
+/// four are silent (XTM (Ward-Beck XTM console) issue 434): folded to stereo, C must not fill a gap of the right.
+fn six_channels(left: &[f64], right: &[f64], identity: bool) -> Vec<Vec<f64>> {
+    if identity {
+        let silence = vec![0.0f64; left.len()];
+        return vec![left.to_vec(), right.to_vec(), silence.clone(), silence.clone(), silence.clone(), silence];
+    }
+    vec![left.to_vec(), right.to_vec(), left.to_vec(), right.to_vec(), left.to_vec(), right.to_vec()]
+}
+
 impl Inner {
     /// Runs the edge bridge: it captures the selected source into the master flow. It reads a 5.1 point (the meter
     /// tap) whole, all six channels. It reads all other sources as stereo, on L / R. It captures with parec on Linux,
@@ -158,8 +169,7 @@ impl Inner {
         while self.running() && self.tone_enabled.load(Ordering::Acquire) {
             for (tone_index, generator) in generators.iter_mut().enumerate() {
                 generator.fill(tone_index, &mut left, &mut right);
-                // A 5.1 chain is aligned in one step: L on L C Ls, R on R LFE (Low-Frequency Effects) Rs.
-                let six = vec![left.clone(), right.clone(), left.clone(), right.clone(), left.clone(), right.clone()];
+                let six = six_channels(&left, &right, generator.identity() != wbs_generators::identity::StereoIdentity::None);
                 let flow = if tone_index == 0 { Some(self.tone()) } else { self.flows.get(3 + tone_index) };
                 if let Some(tone_flow) = flow { write_planar(tone_flow, &six); }
             }
@@ -230,6 +240,22 @@ impl Inner {
 
 #[cfg(test)]
 mod link_tests {
+    /// Checks the six channels of a POD-33 flow: under a pattern only L and R carry the tone, so a fold to stereo keeps the gaps.
+    #[test]
+    fn under_a_pattern_only_left_and_right_carry_the_tone() {
+        let (left, right) = (vec![0.5, 0.0, 0.5], vec![0.25, 0.25, 0.0]);
+        let plain = super::six_channels(&left, &right, false);
+        assert_eq!(plain, vec![left.clone(), right.clone(), left.clone(), right.clone(), left.clone(), right.clone()]);
+        let pattern = super::six_channels(&left, &right, true);
+        assert_eq!(pattern[..2], [left.clone(), right.clone()]);
+        assert!(pattern[2..].iter().all(|channel| channel == &vec![0.0; 3]) && pattern.len() == 6);
+        // folded to stereo (C at 0.707 on both sides, each surround on its side): the gap of each side stays silent
+        let fold = |main: &[f64], centre: &[f64], surround: &[f64], frame: usize| main[frame] + 0.707 * centre[frame] + 0.707 * surround[frame];
+        assert_eq!(fold(&pattern[1], &pattern[2], &pattern[5], 2), 0.0, "the gap of the right");
+        assert_eq!(fold(&pattern[0], &pattern[2], &pattern[4], 1), 0.0, "the gap of the left");
+        assert!(fold(&plain[1], &plain[2], &plain[5], 2) > 0.0, "with no pattern C fills a gap of the right");
+    }
+
     use super::bridge_link;
 
     #[test]

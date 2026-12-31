@@ -232,7 +232,7 @@ pub fn test_tone_json() -> Value {
     let one = |number: usize, tone: &ReferenceTone| {
         let specification = &tone.specification;
         json!({"ref": number, "active": tone.active, "listen": tone.listen, "flow": reference_flow(number), "freq": specification.frequency as i64, "freq_r": specification.frequency_right, "level_db": specification.level_decibels,
-               "channel": specification.channel, "beep_hz": specification.beep_hertz, "beep_left": specification.beep_left, "pps": specification.pulses_per_second})
+               "channel": specification.channel, "beep_hz": specification.beep_hertz, "beep_left": specification.beep_left, "pps": specification.pulses_per_second, "identity": specification.identity.word()})
     };
     let mut top = one(0, &data.reference_tones[0]);
     top["active"] = json!(data.reference_tones[0].active && data.reference_tones[0].listen);
@@ -621,7 +621,7 @@ mod tests {
         assert_eq!(samples[2], -samples[3], "channel B inverted");
         assert!(samples[4] > 0 && samples[4] < 3300);
         assert_eq!(base64_decode("AAEC/w==").unwrap(), vec![0, 1, 2, 255]);
-        let specification = ToneSpecification { frequency: 1000.0, frequency_right: Some(4000.0), level_decibels: -20.0, channel: "stereo".into(), beep_hertz: 0.0, beep_left: false, pulses_per_second: 0.0 };
+        let specification = ToneSpecification { frequency: 1000.0, frequency_right: Some(4000.0), level_decibels: -20.0, channel: "stereo".into(), ..Default::default() };
         let chunk = tone_specification_chunk(&specification, &mut (0.0, 0.0, 0), 3);
         let samples: Vec<i16> = chunk.chunks(2).map(|pair| i16::from_le_bytes([pair[0], pair[1]])).collect();
         assert_eq!(samples[2], (0.1 * (2.0 * std::f64::consts::PI / 48.0).sin() * 32767.0) as i16);
@@ -630,7 +630,7 @@ mod tests {
         let pps = ToneSpecification { pulses_per_second: 10.0, ..Default::default() };
         assert!(!gated_off(&pps, 0) && !gated_off(&pps, 479), "a 10 ms pulse on the tick");
         assert!(gated_off(&pps, 480) && !gated_off(&pps, 4800), "off after it, on again at the next 1/10 s");
-        let beep = ToneSpecification { frequency: 1000.0, frequency_right: None, level_decibels: -20.0, channel: "stereo".into(), beep_hertz: 2.0, beep_left: true, pulses_per_second: 0.0 };
+        let beep = ToneSpecification { frequency: 1000.0, frequency_right: None, level_decibels: -20.0, channel: "stereo".into(), beep_hertz: 2.0, beep_left: true, ..Default::default() };
         let chunk = tone_specification_chunk(&beep, &mut (0.0, 0.0, 0), 24000);
         let samples: Vec<i16> = chunk.chunks(2).map(|pair| i16::from_le_bytes([pair[0], pair[1]])).collect();
         let (on, off) = (&samples[2 * 1000..2 * 1100], &samples[2 * 13000..2 * 13100]);
