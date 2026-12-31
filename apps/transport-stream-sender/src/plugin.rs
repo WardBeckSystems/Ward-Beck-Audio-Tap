@@ -5,6 +5,7 @@ use wbs_plugin::params::Parameter;
 use wbs_plugin::{json_reply, Plugin, RouteResult};
 
 const API: &str = "/api/transport-stream-output";
+const CUE_API: &str = "/api/transport-stream-output/cue";
 const MODULE: &str = "transport-stream-output";
 
 struct TransportStreamOutputPlugin;
@@ -23,7 +24,7 @@ impl Plugin for TransportStreamOutputPlugin {
             kind: "transmitter".into(),
             on: status["settings"]["enabled"] == true,
             reads,
-            endpoints: vec![API.into()],
+            endpoints: vec![API.into(), CUE_API.into()],
             extra: serde_json::json!({"address": status["settings"]["address"]}),
             ..Default::default()
         }]
@@ -35,7 +36,12 @@ impl Plugin for TransportStreamOutputPlugin {
         (path == API).then(|| Ok(json_reply(&crate::status())))
     }
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
-        (path == API).then(|| serde_json::from_str::<serde_json::Value>(body).map_err(|error| error.to_string()).and_then(|body| crate::post(&body)).map(|reply| json_reply(&reply)))
+        let work = match path {
+            API => crate::post,
+            CUE_API => crate::insert_cue,
+            _ => return None,
+        };
+        Some(serde_json::from_str::<serde_json::Value>(body).map_err(|error| error.to_string()).and_then(|body| work(&body)).map(|reply| json_reply(&reply)))
     }
 }
 
@@ -59,5 +65,9 @@ pub fn params() -> Vec<Parameter> {
         let label = format!("TRANSPORT STREAM OUT · {}", name.replace('_', " ").to_uppercase());
         list.push(Parameter::number(MODULE, format!("transport-stream-output/counters/{name}"), label, 0.0, 1e12, "", 1.0).read(API, format!("/counters/{name}")));
     }
+    for (name, words) in [("passed", "SPLICE CUES PASSED"), ("inserted", "SPLICE CUES INSERTED"), ("dropped", "SPLICE CUES DROPPED")] {
+        list.push(Parameter::number(MODULE, format!("transport-stream-output/cues/{name}"), format!("TRANSPORT STREAM OUT · {words}"), 0.0, 1e12, "", 1.0).read(API, format!("/cues/{name}")));
+    }
+    list.push(Parameter::text(MODULE, "transport-stream-output/cues/last", "TRANSPORT STREAM OUT · LAST SPLICE CUE").read(API, "/cues/last"));
     list
 }

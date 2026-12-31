@@ -1,0 +1,30 @@
+# The test vectors of Comcast/scte35-go, commit 3bb4fa737625ca7cfb3e957907ae5a130a3beb85, pkg/scte35/scte35_test.go
+# (https://github.com/Comcast/scte35-go). Copyright 2021 Comcast Cable Communications Management, LLC. Licensed under
+# the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). SPDX-License-Identifier: Apache-2.0
+# Changed by Ward-Beck Systems: only the name and the base64 text of each case, one case on a line.
+# Columns, with a tab between: valid or invalid, name, base64.
+valid	Sample 14.1 time_signal - Placement Opportunity Start	/DA0AAAAAAAA///wBQb+cr0AUAAeAhxDVUVJSAAAjn/PAAGlmbAICAAAAAAsoKGKNAIAmsnRfg==
+valid	Sample 14.2 splice_insert	/DAvAAAAAAAA///wFAVIAACPf+/+c2nALv4AUsz1AAAAAAAKAAhDVUVJAAABNWLbowo=
+valid	Sample 14.3 time_signal - Placement Opportunity End	/DAvAAAAAAAA///wBQb+dGKQoAAZAhdDVUVJSAAAjn+fCAgAAAAALKChijUCAKnMZ1g=
+valid	Sample 14.4 time_signal - Program Start/End	/DBIAAAAAAAA///wBQb+ek2ItgAyAhdDVUVJSAAAGH+fCAgAAAAALMvDRBEAAAIXQ1VFSUgAABl/nwgIAAAAACyk26AQAACZcuND
+valid	Sample 14.5 time_signal - Program Overlap Start	/DAvAAAAAAAA///wBQb+rr//ZAAZAhdDVUVJSAAACH+fCAgAAAAALKVs9RcAAJUdsKg=
+valid	Sample 14.6 time_signal - Program Blackout Override / Program End	/DBIAAAAAAAA///wBQb+ky44CwAyAhdDVUVJSAAACn+fCAgAAAAALKCh4xgAAAIXQ1VFSUgAAAl/nwgIAAAAACygoYoRAAC0IX6w
+valid	Sample 14.7 time_signal - Program End	/DAvAAAAAAAA///wBQb+rvF8TAAZAhdDVUVJSAAAB3+fCAgAAAAALKVslxEAAMSHai4=
+valid	Sample 14.8 time_signal - Program Start/End - Placement Opportunity End	/DBhAAAAAAAA///wBQb+qM1E7QBLAhdDVUVJSAAArX+fCAgAAAAALLLXnTUCAAIXQ1VFSUgAACZ/nwgIAAAAACyy150RAAACF0NVRUlIAAAnf58ICAAAAAAsstezEAAAihiGnw==
+valid	SpliceInsert With DTMF	/DAxAAAAAAAAAP/wFAVAAIeuf+/+0AWRK/4AUmXAAC0AfwAMAQpDVUVJUJ81MTkqo5/+gA==
+valid	Time Signal with Segmentation Descriptors	/DBIAAAAAAAAAP/wBQb/tB67hgAyAhdDVUVJQAABEn+fCAgAAAAALzE8BTUAAAIXQ1VFSUAAAEV/nwgIAAAAAC8xPN4jAAAfiOPE
+invalid	Empty Data	
+invalid	Invalid Encoding	/DBaf%^
+valid	Splice Insert with Avail Descriptor	/DAqAAAAAAAAAP/wDwUAAHn+f8/+QubGOQAAAAAACgAIQ1VFSQAAAADizteX
+valid	Multiple SegmentationUPIDs	/DBrAAAAAAAAAP/wBQb/AAAAAABVAlNDVUVJAAAAAn+/DUQKDBR3i+Xj9gAAAAAAAAoMFHeL5eP2AAAAAAAACSZTSUdOQUw6THk5RU1HeEtSMGhGWlV0cE1IZENVVlpuUlVGblp6MTcBA6QTOe8=
+valid	Legacy splice_command_length: 0xFFF	/DA8AAAAAAAAAP///wb+06ACpQAmAiRDVUVJAACcHX//AACky4AMEERJU0NZTVdGMDQ1MjAwMEgxAQEMm4c0
+invalid	SpliceInsert Time Specified With Invalid Component Count	FkC1lwP3uTQD0VvxHwVBEH89G6B7VjzaZ9eNuyUF9q8pYAIXsRM9ZpDCczBeDbytQhXkssQstGJVGcvjZ3tiIMULiA4BpRHlzLGFa0q6aVMtzk8ZRUeLcxtKibgVOKBBnkCbOQyhSflFiDkrAAIp+Fk+VRsByTSkPN3RvyK+lWcjHElhwa9hNFcAy4dm3DdeRXnrD3I2mISNc7DkgS0ReotPyp94FV77xMHT4D7SYL48XU20UM4bgg==
+valid	Signal with non-CUEI descriptor	/DBPAAAAAAAAAP/wBQb/Gq9LggA5AAVTQVBTCwIwQ1VFSf////9//wAAFI4PDxx1cm46bmJjdW5pLmNvbTpicmM6NDk5ODY2NDM0MQoBbM98zw==
+valid	Splice Null - Heartbeat	/DARAAAAAAAAAP/wAAAAAHpPv/8=
+invalid	Invalid CRC_32	/DA4AAAAAAAAAP/wFAUABDEAf+//mWEhzP4Azf5gAQAAAAATAhFDVUVJAAAAAX+/AQIwNAEAAKeYO3Q=
+valid	Alignment Stuffing without Encryption	/DAeAAAAAAAAAP///wViAA/nf18ACQAAAAAskJv+YPtE
+valid	Unused Subsegments Included	/DCRAAAAAAAAAP/wBQb/9peOEAB7AjhDVUVJAAAAnH+/DilhdmFpbGlkPTkxNDg2NjA2NSZiaXRtYXA9JmluYWN0aXZpdHk9MzEyMDEHCgI/Q1VFSQAAAJ1//wAANu6ADilhdmFpbGlkPTkxMDkwMTM4OSZiaXRtYXA9JmluYWN0aXZpdHk9MzEyMDAICgAAoJMeaA==
+valid	UPID with Valid ASCII Invalid UTF8	/DDHAAAAABc0AP/wBQb/tVo+agCxAhdDVUVJQA4hwH+fCAgAAAAAPj6IcCMAAAIXQ1VFSUAOI1x/nwgIAAAAAD4+iHARAAACF0NVRUlADiHgf58ICAAAAAA+Poi2EAAAAhxDVUVJQA4hyn/fAABSlKwICAAAAAA+Poi2IgAAAkZDVUVJQA4h1n/PAABSlKwNMgoMFHf5uXs0AAAAAAAADhh0eXBlPUxBJmR1cj02MDAwMCZ0aWVy/DDHAAAAAAAAAP8ABQb/HPCt2w==
+valid	AudioDescriptor Underflow	/DAiAAAAABc0AP/wBQb/tVo+agAMBApDVUVJHwBlbmcRzvUPpQ==
+valid	SpliceInsert Program Out Point with 3 bytes alignment stuffing	/DA0AABS2+YAAACgFAUALJGCf+/+MSwPcX4AUmXAAAAAAAAMAQpDVUVJRp8xMjEq3pnIPCi6lw==
+valid	SpliceInsert Program In Point with 3 bytes alignment stuffing	/DAvAABS2+YAAACgDwUALJGEf0/+MX7z3AAAAAAADAEKQ1VFSQCfMTIxI6SMuQkzWQI=

@@ -1,0 +1,17 @@
+# Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+[package]
+name = "wbs-scte35"
+description = "SCTE 35 (Society of Cable Telecommunications Engineers) splice cues: the section read and written, the HLS (HTTP Live Streaming) cue tags, and SCTE 104 requests made into SCTE 35"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+# The codec and the HLS tags need nothing. Only the translation of SCTE 104 needs the types of the ANC (ancillary data)
+# rack, so a crate that wants the codec alone (utils/transport-stream) takes this one with default-features = false.
+[features]
+default = ["scte104"]
+scte104 = ["dep:wbs-anc-wire"]
+
+[dependencies]
+wbs-anc-wire = { workspace = true, optional = true }

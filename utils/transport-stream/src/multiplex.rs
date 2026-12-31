@@ -9,18 +9,20 @@
 //! from one sample count stays in step (lip-sync).
 //!
 //! Each programme has a PCR on its own packet identifier. The PAT (Program Association Table) and the PMTs (Program
-//! Map Tables) repeat ten times a second. A slot with nothing to send carries a null packet. The PES (Packetized
+//! Map Tables) repeat ten times a second. A slot with nothing to send carries a null packet. Splice cues go before the audio, at the time that the caller gives. The PES (Packetized
 //! Elementary Stream) header of each unit carries its presentation time.
 
 use std::collections::{BTreeSet, VecDeque};
 
-use crate::tables::{checksum, AudioCoding};
-use crate::{NULL_PACKET_IDENTIFIER, PACKET_SIZE, SYNCHRONISATION_BYTE};
+use crate::cues::CueOutput;
+use crate::sections::section_packets;
+use crate::tables::{checksum, AudioCoding, CUE_REGISTRATION};
+use crate::{header, NULL_PACKET_IDENTIFIER, PACKET_SIZE};
 
 /// The bits of one packet.
-const PACKET_BITS: u64 = PACKET_SIZE as u64 * 8;
+pub(crate) const PACKET_BITS: u64 = PACKET_SIZE as u64 * 8;
 /// Ticks of the system clock (27 megahertz) in one second.
-const TICKS_PER_SECOND: u64 = 27_000_000;
+pub(crate) const TICKS_PER_SECOND: u64 = 27_000_000;
 /// The time between two sends of the programme tables, in system clock ticks (100 milliseconds).
 const TABLES_INTERVAL: u64 = TICKS_PER_SECOND / 10;
 /// The time between two clock references of a programme, in system clock ticks (30 milliseconds). Why: a
@@ -74,6 +76,8 @@ pub enum PushError {
     BadLength,
     /// The stream does not drain: the bit rate is too low for it.
     Full,
+    /// Not a section of a splice cue, or its CRC (Cyclic Redundancy Check) is wrong.
+    BadSection,
 }
 
 /// What the multiplexer did, counted from the start.
@@ -85,6 +89,8 @@ pub struct MultiplexCounters {
     pub late_units: u64,
     /// Units thrown away unsent because their presentation time had passed.
     pub dropped_units: u64,
+    /// Splice cues sent.
+    pub cues: u64,
 }
 
 /// A unit that waits: its PES packet and its presentation time in system clock ticks.
@@ -138,13 +144,14 @@ pub struct Multiplexer {
     setup: Setup,
     /// Programme number, packet identifier and stream type of each video stream.
     videos: Vec<(u16, u16, u8)>,
+    cues: Vec<CueOutput>,
 }
 
 impl Multiplexer {
     /// Makes the multiplexer. The error says what is wrong with the setup.
     pub fn new(setup: &Setup) -> Result<Self, String> {
         check(setup)?;
-        let tables = program_tables(setup, &[])?;
+        let tables = program_tables(setup, &[], &[])?;
         let streams = setup
             .programs
             .iter()
@@ -173,31 +180,78 @@ impl Multiplexer {
             counters: MultiplexCounters::default(),
             setup: setup.clone(),
             videos: Vec::new(),
+            cues: Vec::new(),
         })
     }
 
     /// Adds a video stream (stream type 0x1b: H.264, 0x24: H.265) to a programme. The programme tables announce it
     /// from their next send.
     pub fn add_video(&mut self, program_number: u16, packet_identifier: u16, stream_type: u8) -> Result<(), String> {
-        let used = self.setup.programs.iter().any(|program| {
-            program.map_packet_identifier == packet_identifier
-                || program.clock_packet_identifier == packet_identifier
-                || program.streams.iter().any(|stream| stream.packet_identifier == packet_identifier)
-        });
-        if used || self.videos.iter().any(|video| video.1 == packet_identifier) || !(0x20..NULL_PACKET_IDENTIFIER).contains(&packet_identifier) {
-            return Err(format!("packet identifier {packet_identifier} is out of 32 to 8190 or used twice"));
-        }
+        self.check_free(packet_identifier)?;
         if !self.setup.programs.iter().any(|program| program.number == program_number) || !matches!(stream_type, 0x1b | 0x24) {
             return Err("video: an unknown programme or stream type".into());
         }
         self.videos.push((program_number, packet_identifier, stream_type));
-        // The continuity counters of the tables go on.
-        let counters: Vec<u8> = self.tables.iter().map(|table| table.2).collect();
-        self.tables = program_tables(&self.setup, &self.videos)?;
-        for (table, counter) in self.tables.iter_mut().zip(counters) {
-            table.2 = counter;
+        if let Err(error) = self.renew_tables() {
+            self.videos.pop();
+            return Err(error);
         }
         self.streams.push(Stream { packet_identifier, coding: None, counter: 0, queue: VecDeque::new(), next_time: 0 });
+        Ok(())
+    }
+
+    /// Adds a stream of splice cues of SCTE (Society of Cable Telecommunications Engineers) 35 to a programme: stream type
+    /// 0x86, with the registration "CUEI" on the programme. When the stream runs already, the programme table gets a new
+    /// version and goes out at once, before the first cue.
+    pub fn add_cues(&mut self, program_number: u16, packet_identifier: u16) -> Result<(), String> {
+        self.check_free(packet_identifier)?;
+        if !self.setup.programs.iter().any(|program| program.number == program_number) {
+            return Err("cues: an unknown programme".into());
+        }
+        self.cues.push(CueOutput::new(program_number, packet_identifier));
+        self.renew_tables().inspect_err(|_| {
+            self.cues.pop();
+        })
+    }
+
+    /// Takes one splice_info_section, whole and with its CRC (Cyclic Redundancy Check), for a stream of cues. It goes out
+    /// at `send_time` (90 kilohertz ticks on the stream clock, [`Self::clock`]), or at once when that has passed. The times
+    /// in the section are on the same clock, cut to 33 bits.
+    pub fn push_cue(&mut self, packet_identifier: u16, send_time: u64, section: &[u8]) -> Result<(), PushError> {
+        let output = self.cues.iter_mut().find(|output| output.packet_identifier == packet_identifier).ok_or(PushError::UnknownPacketIdentifier)?;
+        output.push(send_time.saturating_mul(300), section)
+    }
+
+    /// Checks that nothing uses this packet identifier yet.
+    fn check_free(&self, packet_identifier: u16) -> Result<(), String> {
+        let used = self.setup.programs.iter().any(|program| {
+            program.map_packet_identifier == packet_identifier
+                || program.clock_packet_identifier == packet_identifier
+                || program.streams.iter().any(|stream| stream.packet_identifier == packet_identifier)
+        }) || self.videos.iter().any(|video| video.1 == packet_identifier)
+            || self.cues.iter().any(|output| output.packet_identifier == packet_identifier);
+        if used || !(0x20..NULL_PACKET_IDENTIFIER).contains(&packet_identifier) {
+            return Err(format!("packet identifier {packet_identifier} is out of 32 to 8190 or used twice"));
+        }
+        Ok(())
+    }
+
+    /// Makes the programme tables again after a stream was added. The continuity counters go on. A table that changes
+    /// after the first packet gets the next version number, or a receiver would not read it; it goes out at once.
+    fn renew_tables(&mut self) -> Result<(), String> {
+        let cues: Vec<(u16, u16)> = self.cues.iter().map(|output| (output.program_number, output.packet_identifier)).collect();
+        let renewed = program_tables(&self.setup, &self.videos, &cues)?;
+        let running = self.counters.packets > 0;
+        for ((_, section, _), (_, new_section, _)) in self.tables.iter_mut().zip(renewed) {
+            let version = section[5] >> 1 & 0x1f;
+            let same_version = with_version(new_section, version);
+            if same_version != *section {
+                *section = if running { with_version(same_version, (version + 1) & 0x1f) } else { same_version };
+            }
+        }
+        if running {
+            self.tables_next_time = 0;
+        }
         Ok(())
     }
 
@@ -278,6 +332,7 @@ impl Multiplexer {
         let packet = self
             .clock_packet(now)
             .or_else(|| self.table_packet(now))
+            .or_else(|| self.cue_packet(now))
             .or_else(|| self.audio_packet(now))
             .unwrap_or_else(|| {
                 self.counters.null_packets += 1;
@@ -326,18 +381,17 @@ impl Multiplexer {
         if self.tables_waiting.is_empty() && self.tables_next_time <= now {
             self.tables_next_time = now + TABLES_INTERVAL;
             for (packet_identifier, section, counter) in &mut self.tables {
-                let mut payload = vec![0]; // the pointer field: the section starts at once
-                payload.extend_from_slice(section);
-                for (number, part) in payload.chunks(PACKET_SIZE - 4).enumerate() {
-                    let mut packet = [0xff; PACKET_SIZE]; // stuffing after the section
-                    packet[..4].copy_from_slice(&header(*packet_identifier, number == 0, 0x10 | *counter));
-                    packet[4..4 + part.len()].copy_from_slice(part);
-                    *counter = (*counter + 1) & 0x0f;
-                    self.tables_waiting.push_back(packet);
-                }
+                self.tables_waiting.extend(section_packets(*packet_identifier, section, counter));
             }
         }
         self.tables_waiting.pop_front()
+    }
+
+    /// The next packet of a splice cue that may go now. The tables go before it, so a receiver knows its packet identifier.
+    fn cue_packet(&mut self, now: u64) -> Option<[u8; PACKET_SIZE]> {
+        let (packet, is_last) = self.cues.iter_mut().find_map(|output| output.packet(now))?;
+        self.counters.cues += u64::from(is_last);
+        Some(packet)
     }
 
     /// The next packet of the unit that must be played first, of those that may go now.
@@ -441,8 +495,9 @@ fn descriptors(stream: &StreamSetup) -> Vec<u8> {
     bytes
 }
 
-/// The PAT and the PMT of each programme, as (packet identifier, section, continuity counter).
-fn program_tables(setup: &Setup, videos: &[(u16, u16, u8)]) -> Result<Vec<(u16, Vec<u8>, u8)>, String> {
+/// The PAT and the PMT of each programme, as (packet identifier, section, continuity counter). `cues` holds the programme
+/// number and the packet identifier of each stream of splice cues.
+fn program_tables(setup: &Setup, videos: &[(u16, u16, u8)], cues: &[(u16, u16)]) -> Result<Vec<(u16, Vec<u8>, u8)>, String> {
     let mut entries = Vec::new();
     for program in &setup.programs {
         entries.extend(program.number.to_be_bytes());
@@ -452,7 +507,13 @@ fn program_tables(setup: &Setup, videos: &[(u16, u16, u8)]) -> Result<Vec<(u16, 
     for program in &setup.programs {
         let mut body = Vec::new();
         body.extend(thirteen_bits(program.clock_packet_identifier));
-        body.extend([0xf0, 0x00]); // no programme information
+        let own_cues: Vec<u16> = cues.iter().filter(|cue| cue.0 == program.number).map(|cue| cue.1).collect();
+        if own_cues.is_empty() {
+            body.extend([0xf0, 0x00]); // no programme information
+        } else {
+            body.extend([0xf0, 0x06, 0x05, 4]); // a registration
+            body.extend(CUE_REGISTRATION);
+        }
         for video in videos.iter().filter(|video| video.0 == program.number) {
             body.push(video.2);
             body.extend(thirteen_bits(video.1));
@@ -464,6 +525,11 @@ fn program_tables(setup: &Setup, videos: &[(u16, u16, u8)]) -> Result<Vec<(u16, 
             body.extend(thirteen_bits(stream.packet_identifier));
             body.extend([0xf0, descriptors.len() as u8]);
             body.extend(descriptors);
+        }
+        for packet_identifier in own_cues {
+            body.push(0x86);
+            body.extend(thirteen_bits(packet_identifier));
+            body.extend([0xf0, 0x00]); // no cue_identifier_descriptor: every command may come
         }
         tables.push((program.map_packet_identifier, section(0x02, program.number, &body)?, 0));
     }
@@ -484,15 +550,17 @@ fn section(table_identifier: u8, table_identifier_extension: u16, body: &[u8]) -
     Ok(section)
 }
 
+/// Gives the section with this version number, and its new CRC (Cyclic Redundancy Check).
+fn with_version(mut section: Vec<u8>, version: u8) -> Vec<u8> {
+    section[5] = section[5] & 0xc1 | version << 1;
+    section.truncate(section.len() - 4);
+    section.extend(checksum(&section).to_be_bytes());
+    section
+}
+
 /// A 13-bit packet identifier in two bytes, the three spare bits set.
 fn thirteen_bits(packet_identifier: u16) -> [u8; 2] {
     (0xe000 | packet_identifier).to_be_bytes()
-}
-
-/// The 4 bytes at the head of a packet. `control` holds the adaptation and payload bits and the continuity counter.
-fn header(packet_identifier: u16, unit_start: bool, control: u8) -> [u8; 4] {
-    let [high, low] = packet_identifier.to_be_bytes();
-    [SYNCHRONISATION_BYTE, high | if unit_start { 0x40 } else { 0 }, low, control]
 }
 
 /// The 5 bytes of a presentation time in a PES header: 33 bits with marker bits between.

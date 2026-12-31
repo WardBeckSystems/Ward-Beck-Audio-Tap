@@ -1,14 +1,17 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! The programme tables: the PAT (Program Association Table) names the programmes, and the PMT (Program Map Table)
-//! of each programme names its elementary streams. A table section can cross packet boundaries, and ends with a CRC
-//! (Cyclic Redundancy Check).
+//! of each programme names its elementary streams. A table section ends with a CRC (Cyclic Redundancy Check).
 
 use std::collections::BTreeMap;
 
+use crate::sections::{twelve_bits, SectionAssembler};
 use crate::Counters;
 
 /// The packet identifier of the PAT.
 const ASSOCIATION_PACKET_IDENTIFIER: u16 = 0;
+
+/// The registration of a programme with splice cues: SCTE (Society of Cable Telecommunications Engineers) 35, section 8.1.
+pub(crate) const CUE_REGISTRATION: [u8; 4] = *b"CUEI";
 
 /// How the audio of an elementary stream is coded. Why: the receiver picks the decoder by it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,6 +40,8 @@ pub struct ElementaryStream {
     pub audio: Option<AudioCoding>,
     /// The ISO (International Organization for Standardization) 639 language code, when the PMT has one.
     pub language: Option<String>,
+    /// True: the stream carries splice cues of SCTE (Society of Cable Telecommunications Engineers) 35.
+    pub cues: bool,
 }
 
 /// One programme of the stream. `streams` is empty until its PMT arrives.
@@ -46,14 +51,16 @@ pub struct Program {
     pub map_packet_identifier: u16,
     /// The packet identifier that carries the PCR (Program Clock Reference).
     pub clock_packet_identifier: Option<u16>,
+    /// The PMT has the registration "CUEI": the programme says that it follows SCTE 35. Why: a splicer can refuse
+    /// cues without it, so a person must be able to see that it is missing.
+    pub cue_registration: bool,
     pub streams: Vec<ElementaryStream>,
 }
 
 /// The tables read so far.
 #[derive(Default)]
 pub(crate) struct Tables {
-    /// Packet identifier → the part of a section that has arrived.
-    partial: BTreeMap<u16, Vec<u8>>,
+    assembler: SectionAssembler,
     /// The version of the PAT.
     association_version: Option<u8>,
     /// Section number of the PAT → its (programme number, PMT packet identifier) pairs.
@@ -88,51 +95,28 @@ impl Tables {
             .any(|stream| stream.packet_identifier == packet_identifier && matches!(stream.stream_type, 0x1b | 0x24))
     }
 
+    /// The programmes that name this packet identifier as a stream of splice cues, and the packet identifier of the clock
+    /// of the first one.
+    pub(crate) fn cue_programs(&self, packet_identifier: u16) -> (Vec<u16>, Option<u16>) {
+        let mut programs = self.programs.values().filter(|program| program.streams.iter().any(|stream| stream.cues && stream.packet_identifier == packet_identifier)).peekable();
+        let clock_packet_identifier = programs.peek().and_then(|program| program.clock_packet_identifier);
+        (programs.map(|program| program.number).collect(), clock_packet_identifier)
+    }
+
+    pub(crate) fn is_cues(&self, packet_identifier: u16) -> bool {
+        self.programs.values().flat_map(|program| &program.streams).any(|stream| stream.cues && stream.packet_identifier == packet_identifier)
+    }
+
     /// Forgets the part of a section after a lost packet.
     pub(crate) fn discard(&mut self, packet_identifier: u16) {
-        self.partial.remove(&packet_identifier);
+        self.assembler.discard(packet_identifier);
     }
 
     /// Reads the payload of one packet. Gives true when a table changed.
     pub(crate) fn read(&mut self, packet_identifier: u16, unit_start: bool, payload: &[u8], counters: &mut Counters) -> bool {
         let mut changed = false;
-        if unit_start {
-            // The pointer field says where the first new section starts; the bytes before it end the last one.
-            let start = 1 + payload[0] as usize;
-            if start > payload.len() {
-                self.discard(packet_identifier);
-                return false;
-            }
-            if let Some(mut bytes) = self.partial.remove(&packet_identifier) {
-                bytes.extend_from_slice(&payload[1..start]);
-                changed |= self.sections(packet_identifier, bytes, counters);
-                self.partial.remove(&packet_identifier);
-            }
-            changed |= self.sections(packet_identifier, payload[start..].to_vec(), counters);
-        } else if let Some(mut bytes) = self.partial.remove(&packet_identifier) {
-            bytes.extend_from_slice(payload);
-            changed |= self.sections(packet_identifier, bytes, counters);
-        }
-        changed
-    }
-
-    /// Reads each whole section at the head of `bytes` and keeps the rest.
-    fn sections(&mut self, packet_identifier: u16, bytes: Vec<u8>, counters: &mut Counters) -> bool {
-        let mut changed = false;
-        let mut rest = &bytes[..];
-        // A table identifier of 255 is stuffing: nothing more follows in this packet.
-        while !rest.is_empty() && rest[0] != 0xff {
-            let length = if rest.len() < 3 { None } else { Some(3 + twelve_bits(rest[1], rest[2])) };
-            match length {
-                Some(length) if length <= rest.len() => {
-                    changed |= self.section(packet_identifier, &rest[..length], counters);
-                    rest = &rest[length..];
-                }
-                _ => {
-                    self.partial.insert(packet_identifier, rest.to_vec());
-                    break;
-                }
-            }
+        for section in self.assembler.read(packet_identifier, unit_start, payload) {
+            changed |= self.section(packet_identifier, &section, counters);
         }
         changed
     }
@@ -179,7 +163,7 @@ impl Tables {
         for (number, map_packet_identifier) in wanted {
             self.programs.entry(number).or_insert_with(|| {
                 changed = true;
-                Program { number, map_packet_identifier, clock_packet_identifier: None, streams: Vec::new() }
+                Program { number, map_packet_identifier, clock_packet_identifier: None, cue_registration: false, streams: Vec::new() }
             });
         }
         changed
@@ -198,20 +182,48 @@ impl Tables {
         let clock = u16::from_be_bytes([section[8] & 0x1f, section[9]]);
         let mut streams = Vec::new();
         let mut position = 12 + twelve_bits(section[10], section[11]);
+        let program_registration = section.get(12..position).and_then(registration);
+        let cue_registration = program_registration == Some(CUE_REGISTRATION);
         while position + 5 <= section.len() {
             let stream_type = section[position];
             let elementary_packet_identifier = u16::from_be_bytes([section[position + 1] & 0x1f, section[position + 2]]);
             let end = position + 5 + twelve_bits(section[position + 3], section[position + 4]);
             let Some(descriptors) = section.get(position + 5..end) else { break };
             let (audio, language) = describe(stream_type, descriptors);
-            streams.push(ElementaryStream { packet_identifier: elementary_packet_identifier, stream_type, audio, language });
+            let cues = carries_cues(stream_type, program_registration, registration(descriptors));
+            streams.push(ElementaryStream { packet_identifier: elementary_packet_identifier, stream_type, audio, language, cues });
             position = end;
         }
         let clock_packet_identifier = Some(clock);
-        let changed = program.streams != streams || program.clock_packet_identifier != clock_packet_identifier;
+        let changed = program.streams != streams || program.clock_packet_identifier != clock_packet_identifier || program.cue_registration != cue_registration;
         program.streams = streams;
+        program.cue_registration = cue_registration;
         program.clock_packet_identifier = clock_packet_identifier;
         changed
+    }
+}
+
+/// Gives the format identifier of the first registration descriptor (tag 0x05) in a descriptor loop.
+fn registration(mut descriptors: &[u8]) -> Option<[u8; 4]> {
+    while let [tag, length, rest @ ..] = descriptors {
+        let body = rest.get(..*length as usize)?;
+        if *tag == 0x05 {
+            return body.first_chunk().copied();
+        }
+        descriptors = &rest[*length as usize..];
+    }
+    None
+}
+
+/// Tells if a stream carries splice cues. SCTE 35 gives them stream type 0x86 and puts the registration "CUEI" in the
+/// programme information. A stream of that type is taken when the registration is missing too, but not when a registration
+/// says that it is something else: a film for sale (registration "HDMV") has sound of the type 0x86. Some multiplexers send
+/// private data (0x06) with the registration on the stream itself.
+fn carries_cues(stream_type: u8, program_registration: Option<[u8; 4]>, stream_registration: Option<[u8; 4]>) -> bool {
+    match stream_type {
+        0x86 => stream_registration.map_or(program_registration != Some(*b"HDMV"), |registration| registration == CUE_REGISTRATION),
+        0x06 => stream_registration == Some(CUE_REGISTRATION),
+        _ => false,
     }
 }
 
@@ -244,11 +256,6 @@ fn describe(stream_type: u8, mut descriptors: &[u8]) -> (Option<AudioCoding>, Op
         descriptors = &rest[*length as usize..];
     }
     (audio, language)
-}
-
-/// A 12-bit length field.
-fn twelve_bits(high: u8, low: u8) -> usize {
-    ((high & 0x0f) as usize) << 8 | low as usize
 }
 
 /// The CRC of MPEG-2 sections. Over a whole good section, with its own CRC, it gives 0.

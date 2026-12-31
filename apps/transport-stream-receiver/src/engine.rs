@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use wbs_transport_stream::{unpack_uncompressed, AccessUnit, AudioCoding, Demultiplexer, Monitor, Receiver};
 
+use crate::cues::CueHistory;
 use crate::decode::{format_of, Decoder};
 use crate::loudness::Meters;
 use crate::settings::Settings;
@@ -57,6 +58,8 @@ pub struct Engine {
     pub demultiplexer: Demultiplexer,
     pub monitor: Monitor,
     pub streams: BTreeMap<u16, Stream>,
+    /// the splice cues that came
+    pub cues: CueHistory,
     /// (presentation time, media-clock sample) that are the same moment
     anchor: Option<(u64, u64)>,
     /// the times the clock had to be tied again, and the decoders had to start again
@@ -80,7 +83,9 @@ fn planar(channels: usize, samples: &[f32]) -> Vec<Vec<f32>> {
 impl Engine {
     pub fn new(settings: Settings) -> Self {
         let receiver = Receiver::new(settings.buffer_milliseconds as f64 / 1000.0);
-        Self { settings, receiver, demultiplexer: Demultiplexer::new(), monitor: Monitor::default(), streams: BTreeMap::new(), anchor: None, slips: 0, heard: f64::MIN }
+        let mut demultiplexer = Demultiplexer::new();
+        demultiplexer.collect_cues();
+        Self { settings, receiver, demultiplexer, monitor: Monitor::default(), streams: BTreeMap::new(), cues: CueHistory::default(), anchor: None, slips: 0, heard: f64::MIN }
     }
 
     /// Is the stream coming in? It is not after half a second of nothing.
@@ -125,11 +130,21 @@ impl Engine {
             for unit in units {
                 self.unit(unit, media_now);
             }
+            self.take_cues(now);
         }
         let programs = self.demultiplexer.programs();
         self.monitor.check(&programs, now);
         self.write_due(media_now, sink);
         datagrams
+    }
+
+    /// Lists the splice cues of the programme that the settings ask for.
+    fn take_cues(&mut self, now: f64) {
+        for cue in self.demultiplexer.take_cues() {
+            if self.settings.program == 0 || cue.programs.contains(&self.settings.program) {
+                self.cues.add("received", "", cue, now);
+            }
+        }
     }
 
     /// Starts and stops decoders as the tables and the settings say.

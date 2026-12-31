@@ -8,7 +8,7 @@
 //! | 1.2 Sync_byte_error | `synchronisation_byte_errors` |
 //! | 1.3 PAT_error | `program_association_errors`: no PAT (Program Association Table) for half a second, or its packets scrambled or with another table |
 //! | 1.5 PMT_error | `program_map_errors`: an announced PMT (Program Map Table) missing for half a second, or scrambled |
-//! | 1.6 PID_error | `packet_identifier_errors`: an announced elementary stream missing for 5 seconds |
+//! | 1.6 PID_error | `packet_identifier_errors`: an announced elementary stream missing for 5 seconds (not a stream of splice cues) |
 //! | 2.3 PCR_error | `clock_errors`: two PCR (Program Clock Reference) values more than 100 milliseconds apart, or going back, without the discontinuity bit |
 //! | 2.5 PTS_error | `presentation_time_errors`: two presentation times of a stream more than 700 milliseconds apart |
 //!
@@ -16,7 +16,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::{Program, PACKET_SIZE};
+use crate::{clock_reference, Program, PACKET_SIZE};
 
 /// The longest a table may stay away, seconds.
 const TABLE_SILENCE: f64 = 0.5;
@@ -87,10 +87,7 @@ impl Monitor {
                 continue;
             }
             self.seen.insert(packet_identifier, Watched { seen: now, missing: false });
-            if adaptation && packet[4] >= 7 && packet[5] & 0x10 != 0 {
-                let field = &packet[6..12];
-                let base = u64::from(u32::from_be_bytes([field[0], field[1], field[2], field[3]])) << 1 | u64::from(field[4] >> 7);
-                let clock = base * 300 + (u64::from(field[4] & 1) << 8 | u64::from(field[5]));
+            if let Some(clock) = clock_reference(packet) {
                 if let Some(last) = self.clocks.insert(packet_identifier, clock) {
                     let step = clock.wrapping_sub(last);
                     if packet[5] & 0x80 == 0 && (clock < last || step > CLOCK_STEP) {
@@ -125,7 +122,8 @@ impl Monitor {
         watch(0, TABLE_SILENCE, &mut self.counters.program_association_errors);
         for program in programs {
             watch(program.map_packet_identifier, TABLE_SILENCE, &mut self.counters.program_map_errors);
-            for stream in &program.streams {
+            // splice cues come only now and then: their silence is no error
+            for stream in program.streams.iter().filter(|stream| !stream.cues) {
                 watch(stream.packet_identifier, STREAM_SILENCE, &mut self.counters.packet_identifier_errors);
             }
         }

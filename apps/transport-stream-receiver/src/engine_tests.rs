@@ -90,3 +90,53 @@ fn a_break_in_one_stream_is_a_slip_of_that_stream_only() {
     engine.unit(unit(0x202, 70_200 + 1800), 1_100_000);
     assert_eq!(count(&engine), (1, 0), "the other stream runs on");
 }
+
+/// Three splice cues in the stream: one short, one over several packets, one damaged. The first two are listed with their
+/// time; all of them leave on the video output, byte for byte.
+#[test]
+fn splice_cues_are_listed_with_their_time_and_pass_to_the_video_output() {
+    use wbs_scte35::{SpliceCommand, SpliceDescriptor, SpliceInformationSection, CUE_IDENTIFIER};
+    let section = |seconds: u64, descriptors| SpliceInformationSection::new(SpliceCommand::TimeSignal { presentation_time: Some(seconds * 90_000) }, descriptors).encode().unwrap();
+    let long = (0..3).map(|_| SpliceDescriptor::Other { tag: 0x80, identifier: CUE_IDENTIFIER + 1, bytes: vec![7; 200] }).collect();
+    let stream = StreamSetup { packet_identifier: 0x102, coding: AudioCoding::Pcm302m, language: None };
+    let program = ProgramSetup { number: 1, map_packet_identifier: 0x100, clock_packet_identifier: 0x101, streams: vec![stream] };
+    let mut multiplexer = Multiplexer::new(&Setup { transport_stream_identifier: 1, bits_per_second: 8_000_000, programs: vec![program] }).unwrap();
+    multiplexer.add_cues(1, 0x1f0).unwrap();
+    let marked = section(77, Vec::new());
+    for (send_time, section) in [(90_000, section(6, Vec::new())), (180_000, section(7, long)), (225_000, marked.clone())] {
+        multiplexer.push_cue(0x1f0, send_time, &section).unwrap();
+    }
+    let mut bytes = Vec::new();
+    while multiplexer.clock() < 3 * 90_000 {
+        let mut packet = multiplexer.packet();
+        // the damage: one bit of the checksum of the third cue
+        if packet[1..3] == [0x41, 0xf0] && packet[5..5 + marked.len()] == marked[..] {
+            packet[5 + marked.len() - 1] ^= 1;
+        }
+        bytes.extend(packet);
+    }
+    let datagrams: Vec<Vec<u8>> = bytes.chunks_exact(188 * 7).map(<[u8]>::to_vec).collect();
+    let run = |program: u16| {
+        let settings = Settings { real_time_protocol: false, buffer_milliseconds: 10, program, ..Settings::default() };
+        let (mut engine, mut kept, mut sent_on) = (Engine::new(settings), Kept::default(), Vec::new());
+        for (number, datagram) in datagrams.iter().enumerate() {
+            let now = number as f64 * 0.001316;
+            engine.media(0, datagram, now);
+            sent_on.extend(engine.step(now, 0, &mut kept));
+        }
+        sent_on.extend(engine.step(100.0, 0, &mut kept));
+        (engine, sent_on)
+    };
+    let (mut engine, sent_on) = run(1);
+    assert_eq!(sent_on, datagrams);
+    let reply = engine.cues.json();
+    assert_eq!((reply["cues"].as_u64(), reply["damaged"].as_u64(), engine.demultiplexer.counters().damaged_cues), (Some(2), Some(1), 1));
+    let waits: Vec<f64> = reply["recent"].as_array().unwrap().iter().rev().map(|cue| cue["seconds_to_splice"].as_f64().unwrap()).collect();
+    // the last clock reference is at most 30 milliseconds old
+    for (wait, wanted) in waits.iter().zip([5.0, 5.0, 74.5]) {
+        assert!((0.0..0.035).contains(&(wait - wanted)), "{waits:?}");
+    }
+    assert_eq!(engine.cues.take_lines().len(), 3);
+    let (engine, _) = run(2);
+    assert_eq!(engine.cues.json()["cues"], 0, "another programme is asked for");
+}

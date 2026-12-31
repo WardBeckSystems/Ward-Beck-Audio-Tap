@@ -5835,6 +5835,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "wbs-scte35"
+version = "26.12.30"
+dependencies = [
+ "wbs-anc-wire",
+]
+
+[[package]]
 name = "wbs-sdp"
 version = "26.12.22"
 dependencies = [
@@ -6089,6 +6096,7 @@ version = "26.12.30"
 dependencies = [
  "socket2 0.5.10",
  "wbs-gpu",
+ "wbs-scte35",
 ]
 
 [[package]]
@@ -6104,6 +6112,7 @@ dependencies = [
  "wbs-net",
  "wbs-plugin",
  "wbs-plugin-build",
+ "wbs-scte35",
  "wbs-sdp",
  "wbs-transport-stream",
 ]
@@ -6118,6 +6127,7 @@ dependencies = [
  "wbs-mxl",
  "wbs-plugin",
  "wbs-plugin-build",
+ "wbs-scte35",
  "wbs-transport-stream",
  "wbs-transport-stream-receiver",
 ]

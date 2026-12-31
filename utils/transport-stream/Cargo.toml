@@ -1,6 +1,6 @@
 [package]
 name = "wbs-transport-stream"
-description = "MPEG transport stream for audio: demultiplexer, constant rate multiplexer and UDP / RTP output"
+description = "MPEG transport stream for audio: demultiplexer, constant rate multiplexer and UDP / RTP output; SCTE 35 splice cues both ways"
 version.workspace = true
 edition.workspace = true
 license-file.workspace = true
@@ -9,3 +9,4 @@ publish.workspace = true
 [dependencies]
 socket2.workspace = true
 wbs-gpu = { path = "../gpu" }
+wbs-scte35.workspace = true

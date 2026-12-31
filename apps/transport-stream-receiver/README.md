@@ -16,12 +16,20 @@ each other reader take like any flow. The face is M448 in the XTM (MOIP).
 - **Counters**: TR 101 290 priority 1 and 2 (`utils/transport-stream/src/monitor.rs` has the table), the path and FEC
   counts; each is a parameter `transport-stream/…`, so every control protocol of the Tap has it.
 - **Video** is not decoded. `video_output` sends the stream, in order and repaired, on to an outside function.
+- **Splice cues** of SCTE (Society of Cable Telecommunications Engineers) 35: every stream of the type 0x86 (and private
+  data with the registration "CUEI" of its own) in the programme that is taken. The CRC (Cyclic Redundancy Check) of each
+  section is checked, and a section may span packets. `GET` has the counts and the last 32 in `cues`; each new one is a
+  line in the log with its time in the stream and the time to its splice. The same bytes again within 10 seconds are a
+  repeat; an empty splice_null is a heartbeat: both are only counted. A damaged cue is listed with its error. Nothing acts
+  on a cue. `cue_registration` of a programme tells if its table has "CUEI", which the standard asks for. All cues, good or
+  damaged, leave unchanged on `video_output`.
 - **Not done**: descrambling; reading the PCR (Program Clock Reference) to follow the sender's clock (a clock that
   drifts away is tied again and counted as a slip).
 
 ## API (Application Programming Interface)
 
-`GET /api/transport-stream`: the settings, `online`, `locked`, `programs`, `streams`, `counters`, `protection`, `error`.
+`GET /api/transport-stream`: the settings, `online`, `locked`, `programs`, `streams`, `cues`, `counters`,
+`protection`, `error`.
 
 `POST /api/transport-stream` with any of: `sdp`, `address`, `second_address` ("address:port"), `real_time_protocol`,
 `forward_error_correction`, `interface`, `buffer_milliseconds` (10 … 5000), `offset_milliseconds` (0 … 5000), `program`
