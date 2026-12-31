@@ -27,6 +27,7 @@ data_types! {
     // #176 date
     dates::AssetDate,
     // #177 type
+    content_types::ContentType,
     // #178 format: files and audio
     // #179 format: audioFormatExtended (inside the parent element of #178)
     // #180 format: loudness (inside the parent element of #178)
