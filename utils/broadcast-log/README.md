@@ -3,8 +3,8 @@
 The log of a service for one broadcast day: what is planned, in order, and room for what was aired
 ([WBSps.ca-Site-building-tools#166](https://github.com/WardBeckSystems/WBSps.ca-Site-building-tools/issues/166)).
 
-This crate has the record, its checks, and a reader of text logs with fixed columns. It opens no file, finds no recording, plays nothing and makes no plan. Nothing
-in the running Tap uses it yet.
+This crate has the record, its checks, and a reader of text logs with fixed columns. It opens no file, finds no recording, plays nothing and makes no plan. The
+as-run plugin (`apps/as-run`) reads logs with it.
 
 ## The record
 
@@ -106,8 +106,10 @@ A layout is `schema` (`wbs-fixed-column-layout/1`), `name`, `columns` (`field`, 
 
 ## Where it will be used
 
-- **`apps/broadcast-log`** (step L5 of #166, it does not exist yet): the import page and the store for each day.
-- **The cart rack (M748L Cart Library)**: a short log that plays by itself (R5 of #165).
+- **`apps/as-run`**: `resolve` finds the recording of each line by its house number (steps L4 and L5 of #166),
+  `hand_over_plan` gives the plan to the catalogue, `compare` puts it beside what was played. No log is stored: the
+  caller keeps the record that comes back. There is no import page yet.
+- **The cart rack (M748L Cart Library)**: `cart_log` gives it a short part of a log, which plays by itself (R5 of #165).
 - **The as-run log** (#169): `as_run`, and the file that goes back to the scheduler.
 - **The newsroom** (#167): the lines of a running order.
 

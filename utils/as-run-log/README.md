@@ -43,10 +43,29 @@ without its ending, and when it started within the tolerance (30 minutes). For a
 A title never finds anything. Lines and airings without a partner stay visible. A broadcast day can start at 05:00 and end after
 midnight. The times of the log are taken on the clock of this computer.
 
+## The recordings of a day log
+
+`resolve` finds the recording of each line that plays one. The house number of the line must be all of an identifier of exactly
+one asset of the [asset catalogue](../asset-catalogue/README.md): `000100` does not find `100`. No asset, or more than one: the line
+stays in the log with `not_found` or `more_than_one`, and its position is in the answer. A title never finds anything. The log is
+ready when every line that plays has one asset and every line was read. No real export of a scheduler was tried.
+
 ## To the catalogue
+
+`hand_over_plan` gives each resolved line to the data type `planning` of its asset, once: its date and time on the clock of this
+computer with the distance from UTC (Coordinated Universal Time), its planned length, the service of the log, and the channel when
+the outputs of that service declare one. The catalogue then puts the plan of an asset beside its publication history
+(`GET /api/catalogue?reconcile=<uuid>`). This part asks the catalogue by its route.
 
 `hand_over` gives each finished airing to the publication history of the [asset catalogue](../asset-catalogue/README.md), once, by its public
 function. Only outputs that somebody declared as a service are publications.
+
+## The cue markers and the log of the cart rack
+
+`keep_markers` and `markers_of` keep the [cue markers](../cue-markers/README.md) of a recording in the catalogue, as values of `parts`.
+`cart_log` puts a short part of a planned log into the form that the cart rack plays: for each line the address `urn:uuid:…` of its
+recording, its transition, and the markers that a person set or accepted. Markers in the line itself come before those of the
+catalogue. What only a tool or a file proposed is not sent, and is named.
 
 ## Limits
 

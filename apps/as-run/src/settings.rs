@@ -24,11 +24,14 @@ pub struct Settings {
     pub outputs: BTreeMap<String, Outlet>,
     /// Where the latest hash is noted. It belongs on another disk or computer. None: nowhere.
     pub notes_folder: Option<PathBuf>,
+    /// The label of the scheme of the house numbers in the asset catalogue, such as `house number`. A line of a day log
+    /// then finds its recording only by an identifier of that scheme. None: by an identifier of any scheme.
+    pub house_number_scheme: Option<String>,
 }
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { day_start: None, tolerance_seconds: TOLERANCE_SECONDS, outputs: BTreeMap::new(), notes_folder: None }
+        Settings { day_start: None, tolerance_seconds: TOLERANCE_SECONDS, outputs: BTreeMap::new(), notes_folder: None, house_number_scheme: None }
     }
 }
 
@@ -42,6 +45,9 @@ impl Settings {
         }
         if self.outputs.iter().any(|(output, outlet)| output.trim().is_empty() || outlet.service.trim().is_empty() || outlet.channel.as_ref().is_some_and(|channel| channel.trim().is_empty())) {
             return Err(refused("each output has a name and a service, and a channel is not empty"));
+        }
+        if self.house_number_scheme.as_ref().is_some_and(|scheme| scheme.trim().is_empty()) {
+            return Err(refused("house_number_scheme is a label, or null"));
         }
         match self.notes_folder.as_ref().filter(|folder| !folder.is_absolute()) {
             Some(folder) => Err(refused(format!("{:?} is not a whole path", folder.display().to_string()))),

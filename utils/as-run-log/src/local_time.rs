@@ -83,6 +83,17 @@ impl LocalTime {
     }
 }
 
+/// Gives the distance of the clock of this computer from UTC at the time `time` of the date `date` on that clock, as
+/// `-05:00`. `+00:00` when the system does not tell its zone, as `LocalTime::of` does. In the hour that comes twice when
+/// the clocks go back, it is one of the two.
+pub(crate) fn distance_on_the_wall(date: &str, time: ClockTime) -> String {
+    let wall = midnight_of(date).unwrap_or(0) + i64::from(time.seconds());
+    let first = distance_at(wall).unwrap_or(0);
+    let distance = distance_at(wall - i64::from(first)).unwrap_or(0);
+    let sign = if distance < 0 { '-' } else { '+' };
+    format!("{sign}{:02}:{:02}", distance.abs() / 3600, distance.abs() / 60 % 60)
+}
+
 fn date_text(date: Date) -> String {
     format!("{:04}-{:02}-{:02}", date.year(), u8::from(date.month()), date.day())
 }

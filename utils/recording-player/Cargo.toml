@@ -19,4 +19,6 @@ wbs-fault-detectors.workspace = true
 wbs-virtual-clips.workspace = true
 
 [dev-dependencies]
+# the test that each audio group of a recording is heard at its own player
+wbs-audio-groups.workspace = true
 wbs-pass-proof = { path = "../../SUB MODULE - core/utils/pass-proof" }

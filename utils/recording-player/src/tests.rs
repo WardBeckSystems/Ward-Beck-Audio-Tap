@@ -8,6 +8,7 @@ mod allocation;
 mod clips;
 mod compared;
 mod files;
+mod groups;
 mod matched;
 mod sound;
 mod trouble;
