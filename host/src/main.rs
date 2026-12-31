@@ -44,6 +44,7 @@ mod keep;
 mod modules_api;
 mod pages;
 mod ports_api;
+mod rack_link;
 mod racks;
 mod panels;
 mod server;

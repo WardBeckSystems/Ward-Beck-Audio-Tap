@@ -229,14 +229,25 @@ pub(crate) fn known_caller(request: &Request) -> bool {
         || (!wbs_common::guard::borrowed_loopback_name(peer, request.header("Host"), policy) && wbs_common::guard::peer_allowed(peer, request.header("Authorization"), policy))
 }
 
+/// Answers 403 to a GET that a page of another site sends to set a rack (crate::rack_link). None: the caller can go on.
+fn refuse_rack_link(connection: &mut Connection, request: &Request, path: &str) -> Option<Next> {
+    if !crate::rack_link::comes_from_another_site(request, path) {
+        return None;
+    }
+    let peer = request.remote.map(|address| address.ip().to_string()).unwrap_or_default();
+    wbs_common::guard::log_refusal("a page of another site, which cannot set a rack with a link", &request.method, path, &peer);
+    Some(send(connection, request, Reply::Empty(403)))
+}
+
 /// Answers a caller that is not on this machine and names it by a loopback name (403), or gives no token (wbs_common::guard::peer_allowed): 401, and the
 /// browser then asks for the token. None: the caller can go on. The racks call the supervisor with their own secret,
 /// from the bind address. A preflight carries no token by design; it gets an empty 204 and does nothing else.
+/// A known caller is refused only for a rack link of another site (`refuse_rack_link`).
 ///
 /// Why: the Tap port and the panel ports listen on WBS_BIND (security audit 2026-12-24, H7).
 pub(crate) fn refuse_peer(connection: &mut Connection, request: &Request, path: &str) -> Option<Next> {
     if known_caller(request) {
-        return None;
+        return refuse_rack_link(connection, request, path);
     }
     let peer = request.remote.map(|address| address.ip());
     if wbs_common::guard::borrowed_loopback_name(peer, request.header("Host"), wbs_common::guard::policy()) {
