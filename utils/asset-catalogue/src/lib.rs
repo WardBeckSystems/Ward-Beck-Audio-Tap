@@ -13,6 +13,7 @@
 //!
 //! Nothing here runs on an audio thread: every call may wait for the disk.
 
+pub mod agent;
 mod ebucore;
 mod entry;
 mod error;
@@ -21,6 +22,7 @@ mod migrations;
 mod search;
 pub mod shared;
 mod store;
+pub mod timeline;
 pub mod types;
 mod wave;
 mod write_back;

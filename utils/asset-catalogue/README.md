@@ -31,6 +31,17 @@ lineage graph (`src/lineage.rs`):
   the relation is impossible, the asset is registered without it and the answer says why, in `not_kept`.
 - The target does not have to be in the catalogue. What was made from a lost take can still be found.
 
+## Positions and people
+
+- **A position** (`src/timeline.rs`) is a number of samples from the start of the asset, with its sample rate, and, when it
+  is known, a duration in samples and the timecode of the source. A time in seconds or in frames is not turned into
+  samples: an import tells it.
+- An EBUCore time is either samples or a timecode, and an `event` has none. What does not fit goes into a **holder**: a
+  `part` with no name and no type, around one element, with the start (and the duration). The import takes it off again.
+- **A person** beside a value (`src/agent.rs`), such as the author of a note, is personal data. The whole value stays in the
+  catalogue until `declared_public` is true. An organisation is not personal data. A document does not say who was declared,
+  so a person from an import is private.
+
 ## Write-back
 
 An export file gets the EBUCore document in its chunk `axml` (EBU Tech 3285 supplement 5) after three things: it is
@@ -48,6 +59,7 @@ file above 4 gigabytes, a file whose audio has changed, and a file with an `axml
 | `src/entry.rs` | The contract of a data type: the trait `Entry` |
 | `src/shared.rs` | The shapes that many types share: `LanguageText`, `Term`, `Dates` |
 | `src/store.rs`, `search.rs` | The assets, the edits, the search |
+| `src/timeline.rs`, `agent.rs` | What some types share: a position on the timeline, a person or an organisation |
 | `src/lineage.rs` | The relations read from both ends, the ancestors and the descendants |
 | `src/ebucore.rs`, `xml.rs` | The EBUCore document |
 | `src/write_back.rs`, `wave.rs` | The queue, and the WAVE files |
