@@ -87,6 +87,11 @@ pub fn children_named<'node, 'input: 'node>(node: Node<'node, 'input>, name: &'s
     node.children().filter(move |child| child.is_element() && child.tag_name().name() == name)
 }
 
+/// Gives the elements at the end of this path of names under `node`, through every element on the way.
+pub fn elements_at<'node, 'input: 'node>(node: Node<'node, 'input>, path: &[&'static str]) -> Vec<Node<'node, 'input>> {
+    path.iter().fold(vec![node], |around, name| around.into_iter().flat_map(|node| children_named(node, name)).collect())
+}
+
 /// Tells each child element and each attribute of `node` that has something and that the caller does not read, so that no
 /// loss is silent. `what`: how the value is named.
 pub fn tell_unread(node: Node, what: &str, children: &[&str], attributes: &[&str], not_read: &mut Vec<String>) {

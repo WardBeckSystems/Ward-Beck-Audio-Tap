@@ -76,6 +76,8 @@ Special cases:
   the place of what the file said before. A header that does not say something leaves it absent.
 - **Personal data** (#173): keep whether it is declared, and give that from `may_leave`. A value that may not leave stays
   out of every document and every file.
+- **The tier `Rights`** (#185): no export profile takes it, so it goes into no file, and a value with the source `file` is
+  refused. In a document it goes only when `may_leave` says so.
 - **A link to another value** (a publication and its rights): keep the identifier of EBUCore (`rightsID`) as text. A foreign
   key to the table of another type would make the order of the types matter.
 - **A change to a released type** is `migrations/<name>/2.sql`, added to `MIGRATIONS`. A file that has run is never

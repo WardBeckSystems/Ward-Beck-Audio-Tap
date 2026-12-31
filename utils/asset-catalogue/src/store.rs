@@ -321,6 +321,10 @@ pub(crate) fn check_edit(transaction: &Transaction, uuid: &str, data_type: &Data
     if !edit.authority.may_edit(data_type.tier) {
         return refused(format!("{}: the {} tier cannot be edited here", data_type.name, data_type.tier.name()));
     }
+    // Anybody can write a tag into a file: it proves no right.
+    if data_type.tier == Tier::Rights && edit.source.kind == "file" {
+        return refused(format!("{}: never taken from a file", data_type.name));
+    }
     let newest: i64 = transaction.query_row("SELECT revision FROM asset WHERE uuid = ?1", [uuid], |row| row.get(0))?;
     match edit.revision {
         Some(read) if read != newest => Err(Error::Conflict(format!("somebody changed the asset: it is at revision {newest}, the edit was made on {read}"))),
