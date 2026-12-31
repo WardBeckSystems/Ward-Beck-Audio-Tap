@@ -1,6 +1,6 @@
 {
   "name": "ward-beck-audio-tap",
-  "version": "26.12.30",
+  "version": "26.12.31",
   "description": "Ward-Beck Audio Tap — Virtual Audio Patchbay & Test Point Controller Daemon for Linux",
   "main": "target/release/ward-beck-audio-tap",
   "scripts": {
