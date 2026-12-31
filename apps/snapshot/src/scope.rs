@@ -6,6 +6,8 @@
 //!
 //! A snapshot holds only the audio console's own modules (`MODULES`). It never holds:
 //! - momentary keys (solo, PFL (pre-fader listen), AFL (after-fader listen), push, talk), which a console does not store,
+//! - the console's listen settings (the mode of SOLO, the place of PFL), which belong to the room and not to a scene,
+//! - any parameter that its module marked `without_undo`: what is not in the change log is of the moment,
 //! - names,
 //! - test noise, a whole matrix preset key and the bank-wide `all_*` keys, which would overwrite the single settings,
 //! - the announcement settings of the transmitters (NMOS (Networked Media Open Specifications), RAVENNA (RAVENNA audio-over-IP technology), SAP (Session Announcement Protocol)).
@@ -19,7 +21,7 @@ pub const PARTS: [&str; 6] = ["faders", "mutes", "routes", "eq", "buses", "monit
 pub const MODULES: [&str; 10] = ["faders", "a566", "premix", "pods", "matrix", "racks", "stage", "cinema", "headphones", "dist"];
 
 /// The last path words that are never in a snapshot.
-const NEVER: [&str; 12] = ["solo", "pfl", "afl", "listen_clear", "push", "talk", "name", "preset", "noise", "noise_level", "ravenna", "sap"];
+const NEVER: [&str; 14] = ["solo", "pfl", "afl", "listen_clear", "solo_in_place", "pfl_point", "push", "talk", "name", "preset", "noise", "noise_level", "ravenna", "sap"];
 
 /// Tells if the last path word assigns a signal (an input pick, a bus assignment). Why: it is a route.
 fn is_route_word(word: &str) -> bool {
@@ -40,7 +42,7 @@ fn is_level_word(word: &str) -> bool {
 
 /// Gives the part of the console that `parameter` belongs to, or None when no snapshot holds it.
 pub fn part_of(parameter: &Parameter) -> Option<&'static str> {
-    if !MODULES.contains(&parameter.module) || parameter.kind == Kind::Action || parameter.set.is_none() || parameter.get.is_none() {
+    if !MODULES.contains(&parameter.module) || parameter.kind == Kind::Action || parameter.set.is_none() || parameter.get.is_none() || parameter.without_undo {
         return None;
     }
     let words: Vec<&str> = parameter.path.split('/').collect();
@@ -106,6 +108,10 @@ mod tests {
         assert_eq!(part("faders", "faders/1/solo", true), None);
         assert_eq!(part("faders", "faders/1/push", true), None);
         assert_eq!((part("faders", "faders/1/pfl", true), part("faders", "faders/1/afl", true)), (None, None));
+        // The mode of SOLO and the place of PFL are the room's: a recall must not turn solo in place on.
+        assert_eq!((part("faders", "faders/solo_in_place", true), part("faders", "faders/pfl_point", false)), (None, None));
+        // A parameter marked `without_undo` is of the moment, whatever its name.
+        assert_eq!(part_of(&parameter("faders", "faders/1/on", true).without_undo()), None);
         assert_eq!(part("racks", "racks/m1/all_mute", true), None);
         assert_eq!(part("coms", "coms/line/1/level", false), None);
         assert_eq!(part_of(&Parameter::boolean("faders", "faders/1/on", "ON")), None, "a value that cannot be set");

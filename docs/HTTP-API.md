@@ -751,7 +751,7 @@ instances of the last 90 s: `{"plugins": […], "keep_seconds": 90}`.
 |---|---|---|
 | `/api/params` | GET | Parameters. `?since=rev`, `module=`, `path=a,b`, `limit=` (max. 500), `from=`. |
 | `/api/params` | POST | `{"path", "value"}`. An action takes only `path`. |
-| `/api/params/history` | GET | The change log. `?since=rev`, `path=`. It keeps 5 min or 1000 changes. |
+| `/api/params/history` | GET | The change log. `?since=rev`, `path=`. It keeps 5 min or 1000 changes. A parameter that `GET /api/params` gives with `"without_undo": true` (a listen key: SOLO, PFL, AFL, SOLO CLEAR, the mode of SOLO) is never in it. |
 | `/api/params/undo` | POST | `{"rev": n}`, `{"n": 1}` or `{"redo": true}`. Add `"arm": true` for an on-air parameter. |
 | `/api/plugins` | GET | Plugins, routes, devices. `?plugin=name`. |
 | `/api/status` | GET | State and meters. `?fields=a,b` gives only those keys. |
