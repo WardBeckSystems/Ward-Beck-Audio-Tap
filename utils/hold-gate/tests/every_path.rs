@@ -72,6 +72,7 @@ const PLACES: &[(&str, Touches, &str)] = &[
     ("modules/SUB MODULE - Stream-Deck.WBSps.ca/rust/src/store.rs", NoRecording, "settings or state of the program: written beside, then renamed"),
     ("modules/SUB MODULE - Touch-Panel-Builder.WBSps.ca/rust/src/store.rs", NoRecording, "settings or state of the program: written beside, then renamed"),
     ("utils/asset-ledger/src/state.rs", NoRecording, "settings or state of the program: written beside, then renamed"),
+    ("utils/music-analysis/src/test_sounds.rs", NoRecording, "the folder of its own tests"),
     ("utils/sacn/src/claim.rs", NoRecording, "settings or state of the program: written beside, then renamed"),
 ];
 
