@@ -60,6 +60,8 @@ pub struct Stream {
     pub error: String,
     /// the breaks in the audio of this stream: the slips that count on its flow
     pub slips: u64,
+    /// the decoded frames that were lost because they waited too long in a full queue
+    pub lost_frames: u64,
 }
 
 /// The receiver's work.
@@ -171,7 +173,7 @@ impl Engine {
             keep
         });
         for (packet_identifier, (coding, language)) in wanted {
-            self.streams.entry(packet_identifier).or_insert_with(|| Stream { coding, language, decoder: None, decoder_started: None, last_time: None, next_position: None, queue: VecDeque::new(), channels: 0, meters: Meters::new(0), error: String::new(), slips: 0 });
+            self.streams.entry(packet_identifier).or_insert_with(|| Stream { coding, language, decoder: None, decoder_started: None, last_time: None, next_position: None, queue: VecDeque::new(), channels: 0, meters: Meters::new(0), error: String::new(), slips: 0, lost_frames: 0 });
         }
     }
 
@@ -235,8 +237,9 @@ impl Engine {
     /// Takes what the decoders made, and writes what is due.
     fn write_due(&mut self, media_now: u64, sink: &mut dyn Sink) {
         for (packet_identifier, stream) in &mut self.streams {
-            let blocks: Vec<_> = stream.decoder.iter().flat_map(|decoder| decoder.output.try_iter()).collect();
-            for block in blocks {
+            let decoded = stream.decoder.as_ref().map(Decoder::take).unwrap_or_default();
+            skip_lost(stream, decoded.lost_frames);
+            for block in decoded.blocks {
                 queue(stream, block.channels, &block.samples);
             }
             while stream.queue.front().is_some_and(|(position, _)| *position <= media_now) {
@@ -253,6 +256,17 @@ impl Engine {
             sink.close(packet_identifier);
         }
     }
+}
+
+/// Counts decoded frames that were lost, and leaves their time empty, so that the sound after them comes at its own time.
+fn skip_lost(stream: &mut Stream, lost_frames: u64) {
+    if lost_frames == 0 {
+        return;
+    }
+    stream.slips += 1;
+    stream.lost_frames += lost_frames;
+    stream.error = format!("{} samples lost: the sound comes faster than it plays", stream.lost_frames);
+    stream.next_position = stream.next_position.map(|position| position + lost_frames);
 }
 
 /// Puts decoded samples behind the last ones, in pieces of at most 10 milliseconds, so that they are written on time.

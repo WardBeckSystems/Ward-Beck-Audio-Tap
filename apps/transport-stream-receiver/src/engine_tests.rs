@@ -143,7 +143,7 @@ fn splice_cues_are_listed_with_their_time_and_pass_to_the_video_output() {
 
 #[test]
 fn audio_that_comes_faster_than_its_time_has_a_limit() {
-    let mut stream = Stream { coding: AudioCoding::Pcm302m, language: None, decoder: None, decoder_started: None, last_time: None, next_position: Some(0), queue: VecDeque::new(), channels: 0, meters: Meters::new(0), error: String::new(), slips: 0 };
+    let mut stream = Stream { coding: AudioCoding::Pcm302m, language: None, decoder: None, decoder_started: None, last_time: None, next_position: Some(0), queue: VecDeque::new(), channels: 0, meters: Meters::new(0), error: String::new(), slips: 0, lost_frames: 0 };
     for _ in 0..200 {
         queue(&mut stream, 2, &[0.0; 960 * 20]);
         assert!(stream.queue.len() <= MOST_PIECES);
@@ -154,7 +154,7 @@ fn audio_that_comes_faster_than_its_time_has_a_limit() {
 #[test]
 fn a_stream_whose_times_jump_starts_one_decoder_each_second() {
     let mut engine = Engine::new(Settings::default());
-    engine.streams.insert(0x102, Stream { coding: AudioCoding::Mpeg, language: None, decoder: None, decoder_started: None, last_time: None, next_position: None, queue: VecDeque::new(), channels: 0, meters: Meters::new(0), error: String::new(), slips: 0 });
+    engine.streams.insert(0x102, Stream { coding: AudioCoding::Mpeg, language: None, decoder: None, decoder_started: None, last_time: None, next_position: None, queue: VecDeque::new(), channels: 0, meters: Meters::new(0), error: String::new(), slips: 0, lost_frames: 0 });
     // each time is two seconds after the last one, and a unit comes each 20 milliseconds, for two seconds
     let mut starts = std::collections::BTreeSet::new();
     for number in 0..100u64 {
@@ -163,4 +163,16 @@ fn a_stream_whose_times_jump_starts_one_decoder_each_second() {
     }
     assert!(engine.streams[&0x102].slips >= 99, "each break is counted");
     assert_eq!(starts.len(), 2, "one start each second");
+}
+
+/// Lost sound is counted and shown, and what comes after it keeps its own time.
+#[test]
+fn lost_decoded_sound_leaves_its_time_empty() {
+    let mut stream = Stream { coding: AudioCoding::Mpeg, language: None, decoder: None, decoder_started: None, last_time: None, next_position: Some(1000), queue: VecDeque::new(), channels: 0, meters: Meters::new(0), error: String::new(), slips: 0, lost_frames: 0 };
+    skip_lost(&mut stream, 0);
+    assert_eq!((stream.slips, stream.error.as_str()), (0, ""));
+    skip_lost(&mut stream, 480);
+    queue(&mut stream, 1, &[0.5; 10]);
+    assert_eq!((stream.queue[0].0, stream.slips, stream.lost_frames), (1480, 1, 480));
+    assert!(stream.error.starts_with("480 samples lost"), "{}", stream.error);
 }

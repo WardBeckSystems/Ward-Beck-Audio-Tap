@@ -5,12 +5,17 @@
 
 use std::io::{Read, Write};
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{channel, sync_channel, Receiver, SyncSender};
+use std::collections::VecDeque;
+use std::sync::mpsc::{sync_channel, SyncSender};
+use std::sync::{Arc, Mutex};
 
 use wbs_transport_stream::AudioCoding;
 
 /// The most access units that wait for the decoder. Why: a decoder that stands still must not fill the memory.
 const MOST_WAITING: usize = 256;
+/// The most decoded blocks that wait for the audio thread; each has 4096 samples of all channels at most, so this is 16
+/// megabytes and about ten seconds. Why: a stream that decodes faster than it plays must not fill the memory.
+const MOST_DECODED: usize = 1000;
 
 /// The input format of FFmpeg for a coding. `None`: no decoder is needed (ST 302 is not coded).
 pub fn format_of(coding: AudioCoding) -> Option<&'static str> {
@@ -30,11 +35,30 @@ pub struct Block {
     pub samples: Vec<f32>,
 }
 
+/// The decoded blocks that wait for the audio thread, and the frames that were lost before the first of them.
+#[derive(Default)]
+pub struct Decoded {
+    pub blocks: VecDeque<Block>,
+    pub lost_frames: u64,
+}
+
+impl Decoded {
+    /// Puts a block behind the others. When there is no room, the oldest one goes and is counted.
+    fn add(&mut self, block: Block) {
+        if self.blocks.len() >= MOST_DECODED {
+            if let Some(oldest) = self.blocks.pop_front() {
+                self.lost_frames += (oldest.samples.len() / oldest.channels.max(1)) as u64;
+            }
+        }
+        self.blocks.push_back(block);
+    }
+}
+
 /// One running decoder.
 pub struct Decoder {
     child: Child,
     input: SyncSender<Vec<u8>>,
-    pub output: Receiver<Block>,
+    output: Arc<Mutex<Decoded>>,
 }
 
 impl Decoder {
@@ -60,9 +84,14 @@ impl Decoder {
                 }
             }
         });
-        let (decoded, output) = channel();
+        let output = Arc::new(Mutex::new(Decoded::default()));
+        let decoded = output.clone();
         std::thread::spawn(move || {
-            let _ = read_wave(standard_output, |block| decoded.send(block).is_ok());
+            // It ends with the program, whose output then ends.
+            let _ = read_wave(standard_output, |block| {
+                decoded.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).add(block);
+                true
+            });
         });
         Ok(Self { child, input, output })
     }
@@ -70,6 +99,12 @@ impl Decoder {
     /// Gives a coded unit to the decoder. False when it is too far behind.
     pub fn push(&self, unit: Vec<u8>) -> bool {
         self.input.try_send(unit).is_ok()
+    }
+
+    /// Takes all that is decoded. It never waits: while the other thread adds a block, it gives nothing, and the next step
+    /// takes it.
+    pub fn take(&self) -> Decoded {
+        self.output.try_lock().map(|mut decoded| std::mem::take(&mut *decoded)).unwrap_or_default()
     }
 }
 
@@ -128,6 +163,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_full_queue_loses_its_oldest_blocks_and_counts_them() {
+        let mut decoded = Decoded::default();
+        for number in 0..MOST_DECODED + 3 {
+            decoded.add(Block { channels: 2, samples: vec![number as f32; 8] });
+        }
+        assert_eq!((decoded.blocks.len(), decoded.lost_frames), (MOST_DECODED, 3 * 4));
+        assert_eq!(decoded.blocks[0].samples[0], 3.0, "the oldest went");
+        assert_eq!(decoded.blocks[MOST_DECODED - 1].samples[0], (MOST_DECODED + 2) as f32);
+    }
+
+    #[test]
     fn a_wave_stream_is_read_in_whole_frames() {
         let mut wave = b"RIFF\xff\xff\xff\xffWAVE".to_vec();
         wave.extend(b"fmt ");
@@ -157,11 +203,10 @@ mod tests {
                 assert!(decoder.push(piece.to_vec()));
             }
             let mut frames = 0;
-            while let Ok(block) = decoder.output.recv_timeout(std::time::Duration::from_secs(2)) {
-                frames += block.samples.len() / block.channels;
-                if frames >= 96_000 - 1536 {
-                    break;
-                }
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while frames < 96_000 - 1536 && std::time::Instant::now() < end {
+                frames += decoder.take().blocks.iter().map(|block| block.samples.len() / block.channels).sum::<usize>();
+                std::thread::sleep(std::time::Duration::from_millis(5));
             }
             // the last frame waits for the next one while the input is open
             assert!(frames >= 96_000 - 1536, "{coder}: {frames} samples of 96000");

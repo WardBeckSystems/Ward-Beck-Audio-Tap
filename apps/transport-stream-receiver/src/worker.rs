@@ -209,7 +209,7 @@ fn status_of(engine: &mut Engine, now: f64, peaks: &mut BTreeMap<u16, (f64, f64)
             *held = stream.meters.take_peaks();
             json!({
                 "packet_identifier": packet_identifier, "coding": format!("{:?}", stream.coding), "language": stream.language,
-                "channels": stream.channels, "flow": flow_identifier(*packet_identifier), "error": stream.error,
+                "channels": stream.channels, "flow": flow_identifier(*packet_identifier), "error": stream.error, "lost_samples": stream.lost_frames,
                 "peak_decibels": held.0, "true_peak_decibels": held.1, "momentary": stream.meters.momentary(),
                 "short_term": stream.meters.short_term(), "integrated": stream.meters.integrated(),
             })
