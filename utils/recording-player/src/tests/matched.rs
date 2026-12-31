@@ -18,8 +18,12 @@ fn tone(level: f64, peak: f64) -> (PathBuf, Uuid) {
     record_audio(2, &bytes_of((0..SECONDS * 48_000).flat_map(|position| [frame(position); 2])))
 }
 
-/// Measures the recording and stores its profile, as the background work does.
+/// Measures the recording and stores its profile, as the background work does: one at a time.
+///
+/// Why: two tests with the same sound write the same file.
 fn measure(path: &Path) {
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     store_profile(&bin().join("profiles"), &profile_file(path, &Options::default()).unwrap()).unwrap();
 }
 
