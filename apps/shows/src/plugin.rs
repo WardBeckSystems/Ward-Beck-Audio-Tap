@@ -58,7 +58,8 @@ pub fn params() -> Vec<Parameter> {
     let mut parameters = Vec::new();
     for slot in 1..=SLOTS {
         let index = slot - 1;
-        parameters.push(Parameter::options(MODULE, format!("shows/{slot}/state"), format!("SHOW {slot} · STATE"), &SHOW_STATES).read(API, format!("/states/{index}")).write(API, format!(r#"{{"action": "state", "slot": {slot}, "state": $v}}"#)).on_air());
+        // An undo must never put a show back on the air, or take it off: the state is not in the change log.
+        parameters.push(Parameter::options(MODULE, format!("shows/{slot}/state"), format!("SHOW {slot} · STATE"), &SHOW_STATES).read(API, format!("/states/{index}")).write(API, format!(r#"{{"action": "state", "slot": {slot}, "state": $v}}"#)).on_air().without_undo());
         parameters.push(Parameter::text(MODULE, format!("shows/{slot}/name"), format!("SHOW {slot} · NAME")).read(API, format!("/names/{index}")));
         parameters.push(Parameter::text(MODULE, format!("shows/{slot}/venue"), format!("SHOW {slot} · VENUE")).read(API, format!("/venues/{index}")));
     }
@@ -90,6 +91,7 @@ mod tests {
             if let Some((_, body)) = &parameter.set {
                 let request: serde_json::Value = serde_json::from_str(&body.replace("$v", "\"rehearse\"")).unwrap();
                 assert_eq!(request["action"], "state");
+                assert!(parameter.on_air && parameter.without_undo, "{}: guarded as on air, and no undo sets it", parameter.path);
             }
         }
     }

@@ -89,6 +89,7 @@ LOGIC and every control protocol read this one copy. The state refuses nothing: 
 
 Parameters (LOGIC, IS-07, IS-12, Ember+, OSC): `shows/<slot>/state` (can be set), `shows/<slot>/name`,
 `shows/<slot>/venue`, `shows/console/state`, `venue/<name>/state` and `venue/<name>/on_air`.
+The state is not in the change log and in no snapshot: an undo or a RECALL never changes it.
 
 Files beside the log: `shows.json` (the list; a part of the console file) and `shows.on-air` (the states by id; never a
 part of the console file). Both survive a restart. After a console file is loaded, a show with the same id keeps its
