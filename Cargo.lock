@@ -4648,6 +4648,7 @@ dependencies = [
  "wbs-golden",
  "wbs-log",
  "wbs-mxl",
+ "wbs-pass-proof",
  "wbs-plugin",
  "wbs-plugin-build",
  "wbs-rackio",
@@ -4896,6 +4897,7 @@ dependencies = [
  "wbs-filter-design",
  "wbs-log",
  "wbs-mxl",
+ "wbs-pass-proof",
  "wbs-plugin",
  "wbs-plugin-build",
  "wbs-rackio",
@@ -5095,6 +5097,7 @@ dependencies = [
  "wbs-golden",
  "wbs-log",
  "wbs-mxl",
+ "wbs-pass-proof",
  "wbs-plugin",
  "wbs-plugin-build",
  "wbs-rackio",
@@ -5597,8 +5600,12 @@ dependencies = [
 name = "wbs-net"
 version = "26.12.22"
 dependencies = [
+ "mdns-sd",
+ "serde_json",
  "socket2 0.5.10",
  "wbs-common",
+ "wbs-log",
+ "wbs-sys",
 ]
 
 [[package]]
@@ -5670,6 +5677,15 @@ source = "git+https://github.com/WardBeckSystems/M462P-Parametric-EQ.WBSps.ca#a6
 dependencies = [
  "serde_json",
  "wbs-filter-design",
+]
+
+[[package]]
+name = "wbs-pass-proof"
+version = "26.12.22"
+dependencies = [
+ "libc",
+ "serde_json",
+ "wbs-mxl",
 ]
 
 [[package]]

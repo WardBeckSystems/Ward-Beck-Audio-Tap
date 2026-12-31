@@ -274,6 +274,7 @@ wbs-nmos-model = { path = "SUB MODULE - core/utils/nmos-model" }
 wbs-golden = { path = "SUB MODULE - core/utils/golden" }
 wbs-samples = { path = "SUB MODULE - core/utils/samples" }
 wbs-wave = { path = "SUB MODULE - core/utils/wave" }
+wbs-pass-proof = { path = "SUB MODULE - core/utils/pass-proof" }
 
 [patch."https://github.com/WardBeckSystems/M452S-Generators.WBSps.ca"]
 wbs-generators = { path = "SUB MODULE - Generators/rust" }
