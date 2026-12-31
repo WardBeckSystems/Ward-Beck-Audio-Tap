@@ -89,6 +89,11 @@ fn text<'fields>(fields: &'fields Map<String, Value>, name: &str) -> Result<&'fi
     fields.get(name).and_then(Value::as_str).filter(|text| !text.is_empty()).ok_or_else(|| format!("{name}: a text is needed"))
 }
 
+/// Does the work on one file. Why: a damaged file must not end the thread of the imports, and with it every import after it.
+fn guarded(work: impl FnOnce() -> Result<Outcome, Failure>) -> Result<Outcome, Failure> {
+    wbs_common::guard(work).unwrap_or_else(|| Err(Failure::Failed("the program failed on this file".into())))
+}
+
 impl Desk {
     pub fn new(allowed: Result<Allowed, String>, hooks: Hooks, reserve_bytes: u64) -> Desk {
         Desk { allowed, hooks, reserve_bytes, queue: Mutex::default(), wake: Condvar::new(), stores: Mutex::default(), uploads: Mutex::default() }
@@ -325,12 +330,12 @@ impl Desk {
             Work::Upload(upload) => {
                 self.change(number, |job| job.files = Some(1));
                 let control = self.control(number);
-                let outcome = store.and_then(|store| store.import_upload(*upload, &self.hooks, &control));
+                let outcome = guarded(|| store?.import_upload(*upload, &self.hooks, &control));
                 self.note(number, "upload", &outcome);
             }
             Work::Override(file, permission) => {
                 self.change(number, |job| job.files = Some(1));
-                let outcome = store.and_then(|store| store.release(&file, &permission, &self.hooks, &self.control(number)));
+                let outcome = guarded(|| store?.release(&file, &permission, &self.hooks, &self.control(number)));
                 self.note(number, &file, &outcome);
             }
         }
@@ -378,7 +383,7 @@ impl Desk {
                 return;
             }
             let outcome = match &store {
-                Ok(store) => self.run_file(number, store, &path, &control),
+                Ok(store) => guarded(|| self.run_file(number, store, &path, &control)),
                 Err(failure) => Err(failure.clone()),
             };
             self.note(number, &path_text(&path), &outcome);

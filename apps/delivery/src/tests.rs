@@ -40,6 +40,25 @@ impl Recordings for Nothing {
     fn document(&self, _: uuid::Uuid, _: &[String]) -> Result<String, String> { Err("none".into()) }
 }
 
+/// A part of the Tap with a fault in its program.
+struct Broken;
+
+impl Recordings for Broken {
+    fn files(&self, _: uuid::Uuid) -> Result<Vec<PathBuf>, String> { panic!("the fault") }
+    fn document(&self, _: uuid::Uuid, _: &[String]) -> Result<String, String> { Err("none".into()) }
+}
+
+#[test]
+fn a_delivery_on_which_the_program_fails_does_not_end_the_others() {
+    let place = Place::new();
+    place.post(order()).unwrap();
+    place.post(order()).unwrap();
+    assert!(place.1.run_next(&Broken) && place.1.run_next(&Nothing));
+    let status = place.1.get("").unwrap();
+    let states = |job: usize| status["jobs"].as_array().unwrap().iter().find(|found| found["job"] == json!(job)).unwrap()["state"].clone();
+    assert_eq!((states(1), states(2)), (json!("failed"), json!("refused")), "{status}");
+}
+
 fn order() -> Value {
     json!({"action": "deliver", "profile": "EBU R 128 exchange", "title": "Secret title", "files": [{"role": "mix", "layout": "stereo", "asset": TAKE}]})
 }

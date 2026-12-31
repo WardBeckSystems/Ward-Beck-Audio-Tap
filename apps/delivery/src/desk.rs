@@ -222,7 +222,9 @@ impl Desk {
     pub fn run_next(&self, recordings: &dyn Recordings) -> bool {
         let Some((number, request, stop)) = self.take_next() else { return false };
         let stopped = || stop.load(Ordering::Relaxed) || wbs_common::is_shutting_down();
-        let result = self.depot().and_then(|depot| depot.deliver(&request, self.profiles().map_err(Failure::Refused)?, recordings, &stopped));
+        // A damaged file must not end the thread, and with it every delivery after it.
+        let result = wbs_common::guard(|| self.depot()?.deliver(&request, self.profiles().map_err(Failure::Refused)?, recordings, &stopped));
+        let result = result.unwrap_or_else(|| Err(Failure::Failed("the program failed on this delivery".into())));
         let (state, value) = outcome_of(result);
         // No title: it can have a name in it.
         wbs_log::information("delivery", &format!("job {number}: {state} {}", value["uuid"].as_str().unwrap_or_default()));

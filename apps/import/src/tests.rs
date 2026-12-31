@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use uuid::Uuid;
-use wbs_ingest::{Allowed, Hooks};
+use wbs_ingest::{Allowed, Gate, Hooks, Record};
 
 /// A folder with a card, a store and a desk. It goes away with this value.
 struct Place {
@@ -16,13 +16,17 @@ struct Place {
 
 impl Place {
     fn new() -> Place {
+        Place::with_gate(Box::new(wbs_asset_checks::Checks::default()))
+    }
+
+    fn with_gate(gate: Box<dyn Gate>) -> Place {
         static COUNT: AtomicU32 = AtomicU32::new(0);
         let folder = std::env::temp_dir().canonicalize().unwrap().join(format!("wbs-import-{}-{}", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed)));
         for part in ["card", "store"] {
             std::fs::create_dir_all(folder.join(part)).unwrap();
         }
         let allowed = Allowed::new(vec![folder.join("card")], vec![folder.join("store")]);
-        let hooks = Hooks { gates: vec![Box::new(wbs_asset_checks::Checks::default())], ..Hooks::default() };
+        let hooks = Hooks { gates: vec![gate], ..Hooks::default() };
         Place { desk: Desk::new(allowed, hooks, 0), folder }
     }
 
@@ -50,6 +54,28 @@ fn wave(seed: u8) -> Vec<u8> {
     let format = [&b"fmt \x10\0\0\0\x01\0\x01\0"[..], &48_000u32.to_le_bytes(), &96_000u32.to_le_bytes(), b"\x02\0\x10\0"].concat();
     let content = [b"WAVE".to_vec(), format, b"LIST\x12\0\0\0INFOINAM\x06\0\0\0Night\0".to_vec(), b"data\x04\0\0\0".to_vec(), vec![seed, 1, 2, 3]].concat();
     [&b"RIFF"[..], &(content.len() as u32).to_le_bytes(), &content].concat()
+}
+
+/// A check with a fault in its program, that shows with the first file only. It counts the files.
+struct Broken(AtomicU32);
+
+impl Gate for Broken {
+    fn reasons(&self, _: &Record, _: &std::path::Path) -> Vec<String> {
+        assert_ne!(self.0.fetch_add(1, Ordering::Relaxed), 0, "the fault");
+        Vec::new()
+    }
+}
+
+/// The file is told as failed, and the files and jobs after it are imported.
+#[test]
+fn a_file_on_which_the_program_fails_does_not_end_the_imports() {
+    let place = Place::with_gate(Box::new(Broken(AtomicU32::new(0))));
+    place.put("a.wav", 1);
+    place.put("b.wav", 2);
+    place.post(json!({"action": "import", "store": place.path("store"), "folder": place.path("card")})).unwrap();
+    assert!(place.desk.run_next());
+    let job = &place.desk.status()["jobs"][0];
+    assert_eq!((&job["state"], &job["counts"]), (&json!("done"), &json!({"imported": 1, "quarantined": 0, "already_there": 0, "failed": 1})));
 }
 
 #[test]
