@@ -1,0 +1,14 @@
+{
+  "roles": {
+    "editor": ["descriptive"],
+    "technician": ["descriptive", "technical"],
+    "rights-manager": ["descriptive", "rights"],
+    "keeper": ["descriptive", "technical", "rights"]
+  },
+  "callers": {
+    "inside": "editor",
+    "another-computer": "editor",
+    "this-computer": "editor",
+    "this-computer-with-token": "keeper"
+  }
+}

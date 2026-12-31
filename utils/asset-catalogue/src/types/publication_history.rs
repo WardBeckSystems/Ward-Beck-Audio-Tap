@@ -11,6 +11,7 @@
 
 use super::rights::{check_references, check_terms, flag, join_references, load_terms, region_to_xml, regions_from_xml, save_terms, split_references, TYPE_ATTRIBUTES};
 use crate::entry::{Entry, EntryRow, Tier};
+use crate::fields::{descriptive, rights, Field, TERM};
 use crate::shared::{check_link, check_optional, is_date, is_time, LanguageText, Term};
 use crate::xml::{attribute_of, children_named, elements_at, is_ebucore, tell_others, text_of, Element};
 use roxmltree::Node;
@@ -297,9 +298,21 @@ pub(super) fn events_in<'node, 'input>(core: Node<'node, 'input>, parent: &str) 
 #[serde(transparent)]
 pub struct Publication(pub PublicationEvent);
 
+const OUTLET: &[Field] = &[descriptive("name"), descriptive("link"), descriptive("type").with(TERM)];
+/// The fields of an event, planned or published. A published one is technical as a whole (`Publication::TIER`). The rights
+/// that it names are a statement about rights: only their role sets them, and they go into no file.
+pub(super) const EVENT: &[Field] = &[
+    descriptive("event_id"), descriptive("name"), descriptive("date"), descriptive("time"), descriptive("duration"),
+    descriptive("schedule_date"), descriptive("service").with(OUTLET), descriptive("medium").with(OUTLET),
+    descriptive("channel").with(OUTLET), descriptive("regions").with(TERM), descriptive("first_showing"),
+    descriptive("last_showing"), descriptive("live"), descriptive("live_production"), descriptive("free"),
+    descriptive("note"), descriptive("format_id"), rights("rights_ids"), descriptive("related_event_ids"),
+];
+
 impl Entry for Publication {
     const NAME: &'static str = "publication_history";
     const TIER: Tier = Tier::Technical;
+    const FIELDS: &'static [Field] = EVENT;
     const ELEMENTS: &'static [&'static str] = &["publicationHistory"];
     const MIGRATIONS: &'static [&'static str] = &[include_str!("../../migrations/publication_history/1.sql")];
 

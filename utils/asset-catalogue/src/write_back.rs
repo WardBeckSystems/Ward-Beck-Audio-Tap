@@ -14,7 +14,7 @@
 use crate::ebucore::document;
 use crate::entry::Tier;
 use crate::error::{refused, Error, Result};
-use crate::store::{data_type_of, role_of, Store, NOW};
+use crate::store::{check_hold, data_type_of, role_of, Store, NOW};
 use crate::wave::{disk_error, WaveFile};
 use rusqlite::{OptionalExtension, Transaction};
 use serde_json::{json, Value};
@@ -74,7 +74,7 @@ pub(crate) fn queue_all(transaction: &Transaction) -> Result<()> {
 fn check_claim(transaction: &Transaction, job: &Job) -> Result<()> {
     let sql = "SELECT role FROM write_back JOIN asset_file USING (path) JOIN asset ON uuid = asset_uuid WHERE path = ?1 AND state = 'running' AND claim = ?2";
     match transaction.query_row(sql, (&job.path, &job.claim), |row| row.get::<_, String>(0)).optional()?.as_deref() {
-        Some("export") => Ok(()),
+        Some("export") => check_hold(transaction, &job.asset),
         Some(_) => refused("the asset is archived"),
         None => Err(Error::Conflict("the asset changed while the file was written; it is in the queue again".into())),
     }

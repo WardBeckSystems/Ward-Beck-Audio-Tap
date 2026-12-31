@@ -6,9 +6,10 @@
 //!
 //! The same asset at the same revision, with the same provider, always gives the same text. Why: the write-back then sees that a file has it.
 
-use crate::entry::{DataType, Entry};
+use crate::entry::{DataType, Entry, Tier};
 use crate::error::{refused, Error, Result};
 use crate::exchange;
+use crate::fields::without_tier;
 use crate::store::{add, changed, check_edit, role_of, uuid_of, values, Edit, Store};
 use crate::types::formats::TechnicalFormat;
 use crate::types::DATA_TYPES;
@@ -51,6 +52,9 @@ fn read_back(data_type: &DataType, value: &Value) -> Option<Value> {
 }
 
 /// Writes the document of the asset with these data types. None: all of them. Values that may not leave are left out.
+///
+/// With a list the document goes into a file, and then no field of the tier `Rights` is in it, whatever the list says: not
+/// the rights, and not the names of the rights in a planned or a published event.
 pub(crate) fn document(transaction: &Transaction, uuid: &str, data_types: Option<&[String]>) -> Result<String> {
     role_of(transaction, uuid)?;
     let changed_at: String = transaction.query_row("SELECT changed_at FROM asset WHERE uuid = ?1", [uuid], |row| row.get(0))?;
@@ -64,8 +68,12 @@ pub(crate) fn document(transaction: &Transaction, uuid: &str, data_types: Option
             continue;
         }
         for kept in values(transaction, uuid, data_type)? {
-            if (data_type.may_leave)(&kept.value) {
-                (data_type.write_xml)(&kept.value, &mut core)?;
+            if !(data_type.may_leave)(&kept.value) {
+                continue;
+            }
+            let value = if data_types.is_some() { without_tier(&kept.value, data_type.fields, data_type.tier, Tier::Rights) } else { Some(kept.value) };
+            if let Some(value) = value {
+                (data_type.write_xml)(&value, &mut core)?;
             }
         }
     }

@@ -3,9 +3,11 @@
 //! helpers of all of them: a folder that goes away, and WAVE files as SPROCKETS writes them.
 
 mod database;
+pub(crate) mod every_field;
 mod every_type;
 pub(crate) mod exchange;
 mod files;
+mod tiers;
 
 use crate::{Edit, Search, Store};
 use serde_json::{json, Value};
@@ -101,4 +103,23 @@ pub(crate) fn operator() -> Edit {
 /// Gives the values of one data type of an asset, as the store gives it.
 pub(crate) fn values_of(asset: &Value, data_type: &str) -> Vec<Value> {
     asset["entries"][data_type].as_array().unwrap().iter().map(|entry| entry["value"].clone()).collect()
+}
+
+/// Gives the edit of a person who asked for a privileged action, with the role that has every tier.
+pub(crate) fn privileged(kind: &str) -> Edit {
+    let privilege = crate::Roles::delivered().privilege("this-computer-with-token", Some("page of the test".into()), "a test").unwrap();
+    Edit { source: crate::Source::of(kind), authority: crate::Authority::Privileged(privilege), revision: None }
+}
+
+thread_local! {
+    static HELD: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Puts a hold on these assets, in this thread. Why: the hold itself is of another issue, and every write must ask for it.
+pub(crate) fn hold(assets: &[&str]) {
+    HELD.set(assets.iter().map(ToString::to_string).collect());
+}
+
+pub(crate) fn check_hold_of_the_test(uuid: &str) -> crate::Result<()> {
+    if HELD.with_borrow(|held| held.iter().any(|asset| asset == uuid)) { crate::error::refused(format!("{uuid} is held")) } else { Ok(()) }
 }

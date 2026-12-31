@@ -20,6 +20,7 @@
 //! without who gave it; and rights (rights.rs), which would without their holder.
 
 use crate::entry::{Entry, EntryRow, Tier};
+use crate::fields::{descriptive, Field, PARTY};
 use crate::shared::{check_language, check_link, check_text, read_link, LanguageText, Term};
 use crate::xml::{children_named, tell_others, Element};
 use roxmltree::Node;
@@ -273,6 +274,7 @@ pub struct Person {
 impl Entry for Person {
     const NAME: &'static str = "people";
     const TIER: Tier = Tier::Descriptive;
+    const FIELDS: &'static [Field] = &[descriptive("kind"), descriptive("party").with(PARTY)];
     const ELEMENTS: &'static [&'static str] = &["creator", "contributor", "publisher"];
     const MIGRATIONS: &'static [&'static str] = &[include_str!("../../migrations/people/1.sql")];
 

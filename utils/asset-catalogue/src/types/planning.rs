@@ -13,9 +13,10 @@
 //!
 //! The rundown (#166) and the music log (#167) are to write their items here.
 
-use super::publication_history::{events_in, number_of_day, seconds_of_duration, Outlet, Publication, PublicationEvent, SECONDS_IN_A_DAY};
+use super::publication_history::{EVENT, events_in, number_of_day, seconds_of_duration, Outlet, Publication, PublicationEvent, SECONDS_IN_A_DAY};
 use crate::entry::{Entry, EntryRow, Tier};
 use crate::error::Result as StoreResult;
+use crate::fields::Field;
 use crate::shared::LanguageText;
 use crate::store::{data_type_of, role_of, uuid_of, values, Store};
 use crate::xml::Element;
@@ -32,6 +33,7 @@ pub struct PlannedEvent(pub PublicationEvent);
 impl Entry for PlannedEvent {
     const NAME: &'static str = "planning";
     const TIER: Tier = Tier::Descriptive;
+    const FIELDS: &'static [Field] = EVENT;
     const ELEMENTS: &'static [&'static str] = &["planning"];
     const MIGRATIONS: &'static [&'static str] = &[include_str!("../../migrations/planning/1.sql")];
 

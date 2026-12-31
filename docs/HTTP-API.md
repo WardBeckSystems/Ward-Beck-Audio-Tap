@@ -141,16 +141,19 @@ metadata into export files that have an export profile, and never into an archiv
 | `/api/catalogue?reconcile=<uuid>` | What is planned beside what was published: `{planned: [{planned, as_run, matched_by, late_seconds, longer_seconds}], not_planned}`. `matched_by` is `identifier` or `time`; `&tolerance=<seconds>` (1800) is the most between two times |
 | `/api/catalogue?broadcast_day=<2026-12-30>` | `{dates: [{uuid, entry_id, kind, broadcast_day, date, time}]}`: the dates on that broadcast day, in the order in which they happen. An item at 1 a.m. with the broadcast day before is there. With no declared broadcast day, the day is that of the date |
 | `/api/catalogue?queue=1` | The files of the write-back queue: `queued`, `running`, `done`, `refused` or `failed`, with the `message` |
+| `/api/catalogue?fields=1` | `{data_types: [{name, tier, fields: [{field, tier}]}]}`: the tier of every field, `descriptive`, `technical` or `rights` |
+| `/api/catalogue?roles=1` | Who may do a privileged action: `{roles, callers, from, has_token, error}`. `from` is `delivered`, or `file` for the `catalogue-roles.json` of the owner. With `has_token` false nobody can as delivered |
+| `/api/catalogue?history=<uuid>` | Every change of a technical or a rights field, the newest first: `{history: [{record, uuid, entry_id, data_type, action, tiers: [{tier, field}], old, new, revision, changed_at, authority, caller, role, client, declared_name, source_kind, reason}]}`. `authority` is `privileged` or `program`. `1` in place of the UUID: of all assets. `&before=<record>`, `&limit=` (50, at most 1000) |
 | `/api/catalogue?provider=1` | `{provider}`: who provides the EBUCore documents, or `null` |
 | `/api/catalogue/ebucore?uuid=<uuid>` | The EBUCore document (XML, Extensible Markup Language). `&form=rdf`: the same as linked data, RDF (Resource Description Framework) in XML, with the terms of the EBUCore ontology; a comment at its end names what the ontology has no place for |
 
 | POST body | Does |
 |---|---|
 | `{"action": "register", "path"}` | Reads the identity in a WAVE file (RF64 and BW64 too) or a FLAC copy of SPROCKETS and keeps the asset with this place. `"uuid"` in place of `"path"`: an asset with no file |
-| `{"action": "add", "uuid", "data_type", "value", "source"?, "revision"?}` | Adds a value |
-| `{"action": "change", "uuid", "entry_id", "value", "source"?, "revision"?}` | Puts a value in the place of another |
-| `{"action": "remove", "uuid", "entry_id", "revision"?}` | Removes a value |
-| `{"action": "import", "uuid", "xml", "source"?, "revision"?}` | Adds the values of an EBUCore document; `imported.not_read` says what was left out |
+| `{"action": "add", "uuid", "data_type", "value", "source"?, "revision"?, "privileged"?}` | Adds a value |
+| `{"action": "change", "uuid", "entry_id", "value", "source"?, "revision"?, "privileged"?}` | Puts a value in the place of another |
+| `{"action": "remove", "uuid", "entry_id", "source"?, "revision"?, "privileged"?}` | Removes a value |
+| `{"action": "import", "uuid", "xml", "source"?, "revision"?, "privileged"?}` | Adds the values of an EBUCore document; `imported.not_read` says what was left out |
 | `{"action": "archive", "uuid"}` | Makes an export archived, for good |
 | `{"action": "profile", "name", "data_types"}` | Makes an export profile: the data types that may go into a file. `null` removes it |
 | `{"action": "file_profile", "path", "profile"}` | Gives an export file its profile and writes it. `null`: nothing is written any more |
@@ -160,6 +163,12 @@ metadata into export files that have an export profile, and never into an archiv
 `source` is `{kind, name?, reference?}`, `kind` being `operator`, `file`, `import` or `measurement`. With `revision`, the
 answer is 409 when somebody else changed the asset since. 400: a wrong request. 404: no such asset, entry or file. 503: the
 database is locked, damaged or of a newer version. The log has the action and the UUID, not the values.
+
+`privileged` is `{"reason": "…"}`. It is the only way to change a technical or a rights field (WBSps.ca-Site-building-tools #161): the
+timecode, the format, the loudness, the publications and the rights. As delivered it needs a request from this computer that also
+gives `WBS_API_TOKEN` (`Authorization: Bearer <token>`); everybody else gets 400 with the reason. It goes into the history. What it
+cannot protect: [utils/asset-catalogue](../utils/asset-catalogue/README.md#what-this-cannot-protect). `register` puts into `not_kept` what
+the file says now and the catalogue does not take.
 
 ```sh
 curl -s -X POST http://127.0.0.1:8467/api/catalogue -d '{"action": "add", "uuid": "<uuid>", "data_type": "titles",

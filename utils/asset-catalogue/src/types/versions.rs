@@ -6,6 +6,7 @@
 //! `isVersionOf` (#183): the graph has that edge, and it is not kept a second time here.
 
 use crate::entry::{Entry, EntryRow, Tier};
+use crate::fields::{descriptive, Field, TERM};
 use crate::shared::{check_language, check_text, LanguageText, Term};
 use crate::xml::{tell_others, Element};
 use roxmltree::Node;
@@ -26,6 +27,7 @@ pub struct Version {
 impl Entry for Version {
     const NAME: &'static str = "versions";
     const TIER: Tier = Tier::Descriptive;
+    const FIELDS: &'static [Field] = &[descriptive("label"), descriptive("language"), descriptive("type").with(TERM)];
     const ELEMENTS: &'static [&'static str] = &["version"];
     const MIGRATIONS: &'static [&'static str] = &[include_str!("../../migrations/versions/1.sql")];
 

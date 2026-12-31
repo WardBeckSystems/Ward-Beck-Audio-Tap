@@ -12,6 +12,7 @@
 //! the identifier of the venue, the same on each asset; `code` is its term in a gazetteer.
 
 use crate::entry::{Entry, EntryRow, Tier};
+use crate::fields::{descriptive, Field, DATES, NAME, TERM, TEXT};
 use crate::shared::{check_link, check_optional, read_link, Dates, LanguageText, Term};
 use crate::types::people::Name;
 use crate::xml::{attribute_of, children_named, tell_others, text_of, Element};
@@ -192,9 +193,18 @@ impl Period {
     }
 }
 
+const PLACE: &[Field] = &[
+    descriptive("names").with(NAME), descriptive("type").with(TERM), descriptive("link"), descriptive("code"),
+    descriptive("coordinates").with(&[descriptive("latitude"), descriptive("longitude")]), descriptive("note"),
+];
+
 impl Entry for Coverage {
     const NAME: &'static str = "coverage";
     const TIER: Tier = Tier::Descriptive;
+    const FIELDS: &'static [Field] = &[
+        descriptive("type").with(TERM), descriptive("text").with(TEXT), descriptive("places").with(PLACE),
+        descriptive("periods").with(&[descriptive("names").with(TEXT), descriptive("dates").with(DATES), descriptive("link")]),
+    ];
     const ELEMENTS: &'static [&'static str] = &["coverage"];
     const MIGRATIONS: &'static [&'static str] = &[include_str!("../../migrations/coverage/1.sql")];
 

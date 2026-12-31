@@ -21,19 +21,25 @@
 //! GET  /api/catalogue?provider=1         {provider}: who provides the EBUCore documents, or null
 //! GET  /api/catalogue?broadcast_day=…    {dates: [{uuid, entry_id, kind, broadcast_day, date, time}]}: that day in its order
 //! GET  /api/catalogue?queue=1            {queue: [{path, uuid, state, revision, attempts, message, changed_at}]}
+//! GET  /api/catalogue?fields=1           {data_types: [{name, tier, fields: [{field, tier}]}]}: the tier of every field
+//! GET  /api/catalogue?roles=1            {roles, callers, from, has_token, error}: who may do a privileged action
+//! GET  /api/catalogue?history=<uuid>     {history: [{record, uuid, entry_id, data_type, action, tiers, old, new, revision, changed_at,
+//!                                        authority, caller, role, client, declared_name, source_kind, reason}]}, the newest first: every
+//!                                        change of the technical and the rights tier; 1: of all assets; &before=<record> &limit=
 //! GET  /api/catalogue/ebucore?uuid=…     the EBUCore XML (Extensible Markup Language) document; &form=rdf: as linked data,
 //!                                        RDF (Resource Description Framework)
 //! POST /api/catalogue {"action": "register", path | uuid}
-//!                     {"action": "add",      uuid, data_type, value, source?, revision?}
-//!                     {"action": "change",   uuid, entry_id, value, source?, revision?}
-//!                     {"action": "remove",   uuid, entry_id, revision?}
-//!                     {"action": "import",   uuid, xml, source?, revision?}
+//!                     {"action": "add",      uuid, data_type, value, source?, revision?, privileged?}
+//!                     {"action": "change",   uuid, entry_id, value, source?, revision?, privileged?}
+//!                     {"action": "remove",   uuid, entry_id, source?, revision?, privileged?}
+//!                     {"action": "import",   uuid, xml, source?, revision?, privileged?}
 //!                     {"action": "archive",  uuid}                       an export becomes archived, for good
 //!                     {"action": "profile",  name, data_types | null}    null removes it
 //!                     {"action": "file_profile", path, profile | null}   null: nothing is written to the file any more
 //!                     {"action": "retry",    path}
 //!                     {"action": "provider", provider | null}           who provides the documents; null: nobody
 //! ```
+//! `privileged` is `{"reason": "…"}`: the only way to change a field of the technical or the rights tier (roles.rs).
 //! 400: a wrong request. 404: no such asset. 409: somebody else changed the asset. 503: the database is locked or damaged.
 //!
 //! Every call runs on a thread of the HTTP (HyperText Transfer Protocol) pool, and the queue on its own. None is near the audio.
@@ -42,6 +48,7 @@ mod address;
 mod affected;
 mod plugin;
 mod queue;
+mod roles;
 
 pub use plugin::plug;
 
@@ -52,7 +59,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use wbs_asset_catalogue::types::people::Party;
 use wbs_asset_catalogue::types::DATA_TYPES;
-use wbs_asset_catalogue::{Authority, Edit, Error, Result, Search, Source, Store};
+use wbs_asset_catalogue::{Authority, DataType, Edit, Error, Result, Search, Source, Store};
 use wbs_plugin::reply::query_value;
 
 /// The most seconds between a planned event and a publication that does not name it, when the request does not say it.
@@ -113,6 +120,15 @@ fn affected(which: &str, query: &str) -> Result<Value> {
     if which == "1" { affected::of_every_fault(&store, offset, limit) } else { store.affected(&[which.to_string()], offset, limit) }
 }
 
+/// Gives every field of every data type with its tier.
+fn fields() -> Value {
+    let of_type = |data_type: &DataType| {
+        let fields: Vec<Value> = data_type.every_field().into_iter().map(|(field, tier)| json!({"field": field, "tier": tier})).collect();
+        json!({"name": data_type.name, "tier": data_type.tier, "fields": fields})
+    };
+    json!({"data_types": DATA_TYPES.iter().map(of_type).collect::<Vec<_>>()})
+}
+
 /// Answers GET /api/catalogue.
 fn read(query: &str) -> Result<Value> {
     if let Some(uuid) = query_value(query, "uuid") {
@@ -135,6 +151,14 @@ fn read(query: &str) -> Result<Value> {
         Ok(json!({"provider": store()?.provider()?}))
     } else if let Some(day) = query_value(query, "broadcast_day") {
         Ok(json!({"dates": store()?.broadcast_day(&day)?}))
+    } else if query_value(query, "fields").is_some() {
+        Ok(fields())
+    } else if query_value(query, "roles").is_some() {
+        Ok(roles::status())
+    } else if let Some(which) = query_value(query, "history") {
+        let before = query_value(query, "before").map(|text| text.trim().parse().map_err(|_| Error::Refused("before is the number of a record".into()))).transpose()?;
+        let which = which.trim();
+        Ok(json!({"history": store()?.history(Some(which).filter(|which| *which != "1"), before, number(query, "limit", 50)?)?}))
     } else if query_value(query, "queue").is_some() {
         Ok(json!({"queue": store()?.write_backs()?}))
     } else {
@@ -152,15 +176,22 @@ fn ebucore(query: &str) -> Result<String> {
     }
 }
 
+/// The wish to do a privileged action. Why its own object: nobody asks for one by accident.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Privileged {
+    reason: String,
+}
+
 /// The body of a POST. A wrong name or a missing value is refused with its name.
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum Request {
     Register { path: Option<PathBuf>, uuid: Option<String> },
-    Add { uuid: String, data_type: String, value: Value, source: Option<Source>, revision: Option<i64> },
-    Change { uuid: String, entry_id: i64, value: Value, source: Option<Source>, revision: Option<i64> },
-    Remove { uuid: String, entry_id: i64, revision: Option<i64> },
-    Import { uuid: String, xml: String, source: Option<Source>, revision: Option<i64> },
+    Add { uuid: String, data_type: String, value: Value, source: Option<Source>, revision: Option<i64>, privileged: Option<Privileged> },
+    Change { uuid: String, entry_id: i64, value: Value, source: Option<Source>, revision: Option<i64>, privileged: Option<Privileged> },
+    Remove { uuid: String, entry_id: i64, source: Option<Source>, revision: Option<i64>, privileged: Option<Privileged> },
+    Import { uuid: String, xml: String, source: Option<Source>, revision: Option<i64>, privileged: Option<Privileged> },
     Archive { uuid: String },
     Profile { name: String, data_types: Option<Vec<String>> },
     FileProfile { path: String, profile: Option<String> },
@@ -170,8 +201,9 @@ enum Request {
 }
 
 /// Gives the edit of a person at a page. Without a source of its own it is `kind`, with no name: nobody declared one.
-fn edit(kind: &str, source: Option<Source>, revision: Option<i64>) -> Edit {
-    Edit { source: source.unwrap_or_else(|| Source::of(kind)), authority: Authority::Operator, revision }
+fn edit(kind: &str, source: Option<Source>, revision: Option<i64>, privileged: Option<Privileged>) -> Result<Edit> {
+    let authority = roles::authority(privileged.as_ref().map(|privileged| privileged.reason.as_str()))?;
+    Ok(Edit { source: source.unwrap_or_else(|| Source::of(kind)), authority, revision })
 }
 
 /// Registers a file by its path, or an asset with no file by its UUID (Universally Unique Identifier).
@@ -197,10 +229,10 @@ fn post(fields: Map<String, Value>) -> Result<Value> {
     let nothing = |()| json!({"done": true});
     let answer = match request {
         Request::Register { path, uuid } => register(&store, path.as_deref(), uuid.as_deref()),
-        Request::Add { uuid, data_type, value, source, revision } => store.add(&uuid, &data_type, &value, &edit("operator", source, revision)),
-        Request::Change { uuid, entry_id, value, source, revision } => store.change(&uuid, entry_id, &value, &edit("operator", source, revision)),
-        Request::Remove { uuid, entry_id, revision } => store.remove(&uuid, entry_id, &edit("operator", None, revision)),
-        Request::Import { uuid, xml, source, revision } => store.import_ebucore(&uuid, &xml, &edit("import", source, revision)).map(|(imported, asset)| json!({"imported": imported, "asset": asset})),
+        Request::Add { uuid, data_type, value, source, revision, privileged } => store.add(&uuid, &data_type, &value, &edit("operator", source, revision, privileged)?),
+        Request::Change { uuid, entry_id, value, source, revision, privileged } => store.change(&uuid, entry_id, &value, &edit("operator", source, revision, privileged)?),
+        Request::Remove { uuid, entry_id, source, revision, privileged } => store.remove(&uuid, entry_id, &edit("operator", source, revision, privileged)?),
+        Request::Import { uuid, xml, source, revision, privileged } => store.import_ebucore(&uuid, &xml, &edit("import", source, revision, privileged)?).map(|(imported, asset)| json!({"imported": imported, "asset": asset})),
         Request::Archive { uuid } => store.archive(&uuid),
         Request::Profile { name, data_types: Some(data_types) } => store.set_profile(&name, &data_types).map(nothing),
         Request::Profile { name, data_types: None } => store.remove_profile(&name).map(nothing),
