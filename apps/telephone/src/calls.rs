@@ -75,6 +75,12 @@ pub fn note(state: &mut crate::State, index: usize, event: Event) {
         }
         Event::Waiting { callers } => line.waiting = callers.iter().map(|from| caller_name(from)).collect(),
         Event::Connected { codec } => {
+            // Answered, but held off air until the operator puts the caller on. A call that only changes its codec stays
+            // as the operator has it.
+            if line.call != Call::Connected {
+                line.on_air = false;
+                line.held = false;
+            }
             line.call = Call::Connected;
             line.codec = Some(match codec {
                 Codec::Opus(_) => "Opus",
@@ -82,9 +88,6 @@ pub fn note(state: &mut crate::State, index: usize, event: Event) {
                 Codec::G711(Law::ALaw) => "G.711 A-law",
                 Codec::G711(Law::MuLaw) => "G.711 mu-law",
             });
-            // answered, but held off air until the operator puts the caller on
-            line.on_air = false;
-            line.held = false;
         }
         Event::Ended(reason) => {
             // "the line is in use" refuses a dial and leaves the call that is there

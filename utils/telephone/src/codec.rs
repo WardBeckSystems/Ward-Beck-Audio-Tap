@@ -233,6 +233,58 @@ mod tests {
         assert_eq!(Decoder::new(Codec::Opus(OPUS_PAYLOAD_TYPE)).conceal().len(), 960);
     }
 
+    /// Bytes with no pattern, the same at each run.
+    fn noise(count: usize, state: &mut u32) -> Vec<u8> {
+        (0..count)
+            .map(|_| {
+                *state ^= *state << 13;
+                *state ^= *state >> 17;
+                *state ^= *state << 5;
+                *state as u8
+            })
+            .collect()
+    }
+
+    /// Why: the payload comes from the network. Any length and any bytes give samples, or none, and no stop.
+    #[test]
+    fn a_payload_of_noise_or_of_any_length_stops_no_decoder() {
+        let mut state = 0x1234_5678;
+        for codec in OFFERED {
+            let mut decoder = Decoder::new(codec);
+            for round in 0..3000usize {
+                let payload = noise(round % (codec.largest_payload() + 1), &mut state);
+                let count = decoder.decode(&payload).len();
+                match codec {
+                    Codec::Opus(_) => assert!(count <= 5760),
+                    Codec::G722 => assert_eq!(count, 2 * payload.len()),
+                    Codec::G711(_) => assert_eq!(count, payload.len()),
+                }
+            }
+            for extreme in [0x00, 0xFF, 0x7F, 0x80] {
+                decoder.decode(&vec![extreme; codec.largest_payload()]);
+            }
+        }
+    }
+
+    /// Why: G.722 predicts each sample from those before it, so a lost packet and noise leave it with a wrong state.
+    #[test]
+    fn the_wideband_decoder_finds_the_tone_again_after_lost_and_wrong_packets() {
+        let (mut encoder, mut decoder) = (Encoder::new(Codec::G722), Decoder::new(Codec::G722));
+        let tone: Vec<i16> = (0..64_000).map(|position| (AMPLITUDE * (std::f64::consts::TAU * 1000.0 * f64::from(position) / 16_000.0).sin()) as i16).collect();
+        let mut state = 7;
+        let mut last = Vec::new();
+        for (number, frame) in tone.chunks(320).enumerate() {
+            let payload = encoder.encode(frame);
+            match number {
+                0..=99 if number % 5 == 0 => continue, // lost
+                0..=99 if number % 7 == 0 => drop(decoder.decode(&noise(160, &mut state))),
+                _ => last = decoder.decode(&payload),
+            }
+        }
+        let level = (last.iter().map(|&sample| f64::from(sample).powi(2)).sum::<f64>() / last.len() as f64 * 2.0).sqrt();
+        assert!((0.9..1.1).contains(&(level / AMPLITUDE)), "{level}");
+    }
+
     #[test]
     fn the_payload_types_are_those_of_the_standard() {
         assert_eq!(OFFERED.map(Codec::payload_type), [111, 9, 8, 0]);

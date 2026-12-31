@@ -23,4 +23,4 @@ pub mod session;
 
 pub use audio::Audio;
 pub use codec::Codec;
-pub use line::{Account, Command, Event, Line, QUEUE};
+pub use line::{Account, AudioSource, Command, Event, Line, QUEUE};
