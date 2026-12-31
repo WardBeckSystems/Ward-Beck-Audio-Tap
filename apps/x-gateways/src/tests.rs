@@ -372,3 +372,17 @@ fn a_dead_function_says_so() {
     assert!(gateways.post(&body(json!({"srt": {"n": 1, "enable": true}})), &environment()).is_err());
     assert!(gateways.post(&body(json!({"st2110": {"n": 1, "enable": true}})), &environment()).is_err());
 }
+
+/// A lamp lights when a counter rose since the last poll, and a group that is gone leaves nothing behind.
+#[test]
+fn the_loss_counters_of_a_gone_group_are_forgotten() {
+    let status = |name: &str, lost: u64| json!({"groups": [{"uid": name, "essences": [{"legs": [{"lost": lost}, {"lost": 0}]}]}]});
+    let mut seen = crate::Seen::default();
+    seen.count_losses(&status("a", 1));
+    seen.count_losses(&status("a", 2));
+    assert_eq!(seen.loss["a"], (true, false));
+    for number in 0..100 {
+        seen.count_losses(&status(&format!("group {number}"), 1));
+    }
+    assert_eq!((seen.counters.len(), seen.loss.len()), (1, 1));
+}
