@@ -40,6 +40,7 @@ data_types! {
     // #188 planning
     planning::PlannedEvent,
     // #189 rating, audienceRating
+    ratings::Rating,
     // #190 event, action
     // #191 part
     // #192 textLine
