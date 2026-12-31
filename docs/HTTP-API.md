@@ -164,6 +164,23 @@ picked ports, which the MIDI layer leaves alone. See [MIDI.md](MIDI.md) and [CON
 - `POST {"action": "cues", "list": [{"snapshot": n, "fade_seconds": s}]}`
 - `POST {"action": "go" | "back"}` or `{"action": "cue", "cue": n}`. Each takes `"page"?` as a recall does.
 
+### Proxies of recordings `/api/proxies`
+
+Peak files, a waveform picture and a small Opus file of a finished recording ([utils/audio-proxies](../utils/audio-proxies/README.md)).
+`uuid` is the UUID (Universally Unique Identifier) of the recording.
+
+| Route | Method | Gives |
+|---|---|---|
+| `/api/proxies` | GET | The cache, the running job, the queue and what failed. |
+| `/api/proxies?uuid=` | GET | One recording: `state` (`ready`, `running`, `queued`, `growing`, `failed`) and what is there. |
+| `/api/proxies/peaks?uuid=` | GET | A peak file (audiowaveform `.dat`, version 2, 16 bits). `samples_per_point=` 256, 1024, 4096, 16384 or 65536; `from=` and `count=` in points. At most 8 MB: the header has the number of points. |
+| `/api/proxies/picture?uuid=` | GET | A PNG picture, 1200 pixels wide, a lane for each channel. |
+| `/api/proxies/listening?uuid=` | GET | An Ogg Opus file. `from=` and `seconds=` give a part, in whole seconds. |
+| `/api/proxies` | POST | `{"make": uuid, "path"?}`, `{"path"}`, `{"cancel": uuid}` or `{"clear": true}`. |
+
+A `GET` asks for what is missing: 202 has the state while the work is not done. 404: no such recording. 409: the state
+with the reason.
+
 ### Lighting `/api/lighting`
 
 `POST {"floor", "ch", "level"}` sets a zone (`ch`: 0 KEY, 1 FILL, 2 BACK, 3 SET). Add `"fixture"` (0 … 23) to set one

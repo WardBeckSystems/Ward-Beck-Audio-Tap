@@ -4496,6 +4496,7 @@ dependencies = [
  "wbs-pods",
  "wbs-premix",
  "wbs-programme",
+ "wbs-proxies",
  "wbs-ptz",
  "wbs-racks",
  "wbs-receivers",
@@ -4698,6 +4699,20 @@ dependencies = [
  "wbs-sdp",
  "wbs-sys",
  "wbs-values",
+]
+
+[[package]]
+name = "wbs-audio-proxies"
+version = "26.12.30"
+dependencies = [
+ "flate2",
+ "libc",
+ "opus-codec",
+ "serde_json",
+ "sha2 0.10.9",
+ "uuid",
+ "wbs-common",
+ "wbs-log",
 ]
 
 [[package]]
@@ -5700,6 +5715,17 @@ dependencies = [
  "wbs-plugin-build",
  "wbs-rackio",
  "wbs-speech",
+]
+
+[[package]]
+name = "wbs-proxies"
+version = "26.12.30"
+dependencies = [
+ "serde_json",
+ "uuid",
+ "wbs-audio-proxies",
+ "wbs-plugin",
+ "wbs-plugin-build",
 ]
 
 [[package]]
