@@ -735,8 +735,9 @@ and talkers with timecode.
 - `POST {"auto": true | false, "controller"?: "<page>"}`. AUTO is off at each start. With `controller`, send
   `{"controller": "<page>"}` at least once in 75 s, or AUTO goes off.
 - `POST {"microphone": 1 … 8, "input"?, "fader"?}` sets the map. `input` is the source number of the switcher.
-- `POST {"device"?, "mix_effect"?, "wide"?, "slate"?, "minimum_shot_seconds"?, "hold_seconds"?, "wide_every_seconds"?,
-  "two_talkers_wide"?}`. `0` is "none" or "never".
+- `POST {"mixer"?: "atem" | "vision-mixer", "device"?, "mix_effect"?, "wide"?, "slate"?, "minimum_shot_seconds"?, "hold_seconds"?, "wide_every_seconds"?,
+  "two_talkers_wide"?}`. `0` is "none" or "never". `mixer` picks the switcher: an ATEM of `/api/blackmagic` (`device`),
+  or the VISION MIXER of `/api/vmix`. The VISION MIXER is not seen while its own AUTO-FOLLOW (X737) is on.
 
 See [apps/x-camera-follow](../apps/x-camera-follow/README.md).
 
