@@ -28,6 +28,9 @@ const SLACK: u64 = RATE / 10;
 const FARTHEST_BEHIND: u64 = 2 * RATE;
 /// The most samples of each channel that one look at a flow reads.
 const LONGEST_READ: usize = 10 * RATE as usize;
+/// The most samples of all channels together that one look at a flow reads: 5 seconds of 64 channels. Why: a flow of
+/// another program can have 1024 channels, and all of them are read to send a few.
+const MOST_SAMPLES: usize = 5 * RATE as usize * 64;
 
 /// A request for a splice cue that the thread has not answered within this time is not sent any more. Why: the person was
 /// told that it failed, so it must not go out later.
@@ -241,24 +244,25 @@ struct Follow {
     present: bool,
 }
 
-/// Gives the ring position and the count of the samples from `last` to `head`, at most LONGEST_READ (the newest ones).
+/// Gives the ring position and the count of the samples from `last` to `head`, at most LONGEST_READ (the newest ones),
+/// and at most MOST_SAMPLES in all `channel_count` channels.
 ///
 /// Why: the length of the ring of another program can be anything, and what is read is memory. More than that is too far
 /// behind the clock to send in any case.
-fn span(last: usize, head: usize, length: usize) -> (usize, usize) {
+fn span(last: usize, head: usize, length: usize, channel_count: usize) -> (usize, usize) {
     let (last, head) = (last % length, head % length);
     let count = if head >= last { head - last } else { length - last + head };
-    let taken = count.min(LONGEST_READ);
+    let taken = count.min(LONGEST_READ).min(MOST_SAMPLES / channel_count.max(1));
     (if head >= taken { head - taken } else { length - (taken - head) }, taken)
 }
 
 /// The new samples of a flow since the last look, from its own engine or from another writer.
 fn read(flow: &str, first_channel: usize, channels: usize, follow: &mut Follow) -> Result<(), String> {
-    let (head, length, rate, read): (usize, usize, u32, Box<dyn Fn(usize, usize) -> Vec<Vec<f32>>>) = if let Some(own) = wbs_mxl::engine().flow(flow) {
-        (own.write_head(), own.buffer_length, own.sample_rate, Box::new(move |start, count| own.read_planar(start, count)))
+    let (head, length, rate, channel_count, read): (usize, usize, u32, usize, Box<dyn Fn(usize, usize) -> Vec<Vec<f32>>>) = if let Some(own) = wbs_mxl::engine().flow(flow) {
+        (own.write_head(), own.buffer_length, own.sample_rate, own.channel_count, Box::new(move |start, count| own.read_planar(start, count)))
     } else if let Some(other) = wbs_mxl::engine().external_flow(flow) {
         let Some(head) = other.write_head() else { return Err(format!("{flow}: no audio yet")) };
-        (head, other.buffer_length, other.sample_rate, Box::new(move |start, count| other.read_planar(start, count)))
+        (head, other.buffer_length, other.sample_rate, other.channel_count, Box::new(move |start, count| other.read_planar(start, count)))
     } else {
         return Err(format!("{flow}: no such flow"));
     };
@@ -266,7 +270,7 @@ fn read(flow: &str, first_channel: usize, channels: usize, follow: &mut Follow) 
         return Err(format!("{flow}: not a flow of 48000 samples a second"));
     }
     let last = follow.last.replace(head % length).unwrap_or(head % length);
-    let (start, count) = span(last, head, length);
+    let (start, count) = span(last, head, length, channel_count);
     // the read also asks the writer of an unborn flow for its audio
     let planar = read(start, count);
     for (channel, waiting) in follow.waiting.iter_mut().enumerate().take(channels) {
@@ -415,11 +419,20 @@ mod tests {
 
     #[test]
     fn a_look_reads_the_newest_samples_up_to_its_limit() {
-        assert_eq!(span(10, 30, 100), (10, 20));
-        assert_eq!(span(90, 10, 100), (90, 20));
-        assert_eq!(span(5, 5, 100), (5, 0));
+        assert_eq!(span(10, 30, 100, 2), (10, 20));
+        assert_eq!(span(90, 10, 100, 2), (90, 20));
+        assert_eq!(span(5, 5, 100, 2), (5, 0));
         let huge = usize::MAX - 7;
-        assert_eq!(span(0, huge - 1, huge), (huge - 1 - LONGEST_READ, LONGEST_READ));
-        assert_eq!(span(200, 100, huge), (huge - (LONGEST_READ - 100), LONGEST_READ));
+        assert_eq!(span(0, huge - 1, huge, 2), (huge - 1 - LONGEST_READ, LONGEST_READ));
+        assert_eq!(span(200, 100, huge, 2), (huge - (LONGEST_READ - 100), LONGEST_READ));
+    }
+
+    /// A flow with many channels is read for a shorter time, the newest samples first.
+    #[test]
+    fn a_look_at_many_channels_reads_no_more_memory() {
+        let ring = 120 * RATE as usize;
+        let (start, count) = span(0, ring - 1, ring, 1024);
+        assert!(count * 1024 <= MOST_SAMPLES, "{count}");
+        assert_eq!(start + count, ring - 1);
     }
 }
