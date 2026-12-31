@@ -233,3 +233,7 @@ as-run = ["wbs-as-run-app"]
 # DELIVERY: files for a receiver, rendered to a declared profile, checked, in one folder with a manifest: a process of its own,
 # so that the disk work is away from the audio (WBSps.ca-Site-building-tools#159). Appended, as above.
 delivery = ["wbs-delivery"]
+# PLAYERS OF FINISHED RECORDINGS: a recording by its identifier, or a virtual clip, to an MXL (Media eXchange Layer) flow of
+# its own (WBSps.ca-Site-building-tools#155, #158, #160). A process of its own, so that a disk that hangs stops nothing else.
+# Appended, as above.
+recording-player = ["wbs-recording-player-app"]

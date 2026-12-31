@@ -592,6 +592,7 @@ answers with an inert default, so any application can be left out of a build.
 | `apps/ledger` | `/api/ledger` | The asset ledger: what happened to each recording, and the scrubber that finds changed audio ([utils/asset-ledger](utils/asset-ledger/README.md)) |
 | `apps/as-run` | `/api/as-run` | The as-run log: what the players really played, beside a planned log ([utils/as-run-log](utils/as-run-log/README.md)) |
 | `apps/delivery` | `/api/delivery` | Delivery packages: files rendered to a delivery profile, checked, with a manifest ([utils/delivery-package](utils/delivery-package/README.md)) |
+| `apps/recording-player` | `/api/recording-player` | Four players of finished recordings and virtual clips, by UUID and to the sample, with MATCH and a comparison of two ([utils/recording-player](utils/recording-player/README.md)) |
 | `apps/snapshot` | `/api/snapshot` | Snapshots and cues of the console |
 | `apps/proxies` | `/api/proxies` | Peak files, waveform pictures and Opus listening proxies of finished recordings, in a cache ([utils/audio-proxies](utils/audio-proxies/README.md)) |
 | `apps/import` | `/api/import` | IMPORT: audio files from a card, a folder or an upload into a store, verified by their hash, with every header in one record ([utils/ingest](utils/ingest/README.md)) |

@@ -4527,10 +4527,12 @@ dependencies = [
  "getrandom 0.2.17",
  "libc",
  "serde_json",
+ "sha2 0.10.9",
  "signal-hook",
  "tiny_http",
  "tungstenite",
  "ureq",
+ "uuid",
  "wbs-a566",
  "wbs-aes67",
  "wbs-aes70",
@@ -4592,6 +4594,7 @@ dependencies = [
  "wbs-ntp",
  "wbs-osc",
  "wbs-paging",
+ "wbs-pass-proof",
  "wbs-patchbay",
  "wbs-phone",
  "wbs-pipeline",
@@ -4603,6 +4606,8 @@ dependencies = [
  "wbs-ptz",
  "wbs-racks",
  "wbs-receivers",
+ "wbs-recording-player",
+ "wbs-recording-player-app",
  "wbs-room-response",
  "wbs-router",
  "wbs-rpc",
@@ -6162,6 +6167,36 @@ dependencies = [
  "wbs-plugin-build",
  "wbs-sys",
  "wbs-values",
+]
+
+[[package]]
+name = "wbs-recording-player"
+version = "26.12.30"
+dependencies = [
+ "serde",
+ "sha2 0.10.9",
+ "uuid",
+ "wbs-audio-profile",
+ "wbs-fault-detectors",
+ "wbs-pass-proof",
+ "wbs-virtual-clips",
+]
+
+[[package]]
+name = "wbs-recording-player-app"
+version = "26.12.30"
+dependencies = [
+ "serde",
+ "serde_json",
+ "uuid",
+ "wbs-common",
+ "wbs-log",
+ "wbs-mxl",
+ "wbs-plugin",
+ "wbs-plugin-build",
+ "wbs-rackio",
+ "wbs-recording-player",
+ "wbs-virtual-clips",
 ]
 
 [[package]]

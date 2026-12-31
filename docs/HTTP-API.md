@@ -176,6 +176,36 @@ curl -s -X POST http://127.0.0.1:8467/api/delivery -d '{"action": "deliver", "pr
   "files": [{"role": "mix", "layout": "stereo", "asset": "0195d3a0-0000-7000-8000-0000000000aa"}]}'
 ```
 
+### Players of finished recordings `/api/recording-player`
+
+Four stereo players, each to an MXL (Media eXchange Layer) flow of its own, `wbs-recording-1` … `4`, and the comparison of
+two of them to `wbs-recording-compare` (WBSps.ca-Site-building-tools #155, #158, #160,
+[utils/recording-player](../utils/recording-player/README.md)). `GET` gives `{players: [{player, flow, state, uuid, position,
+first_sample, last_sample, loop, late_samples, file_moved, error, match, …}], compare, compare_flow, stalls}`, with no paths.
+Positions are samples of the recording; the first is 0, and `last_sample` is heard. Each `POST` answers with the new state.
+
+| POST body | Does |
+|---|---|
+| `{"action": "load", "player": 1, "uuid": …}` | Loads a finished recording. Optional: `first_sample`, `last_sample`, `tracks` (one or two, the first is 1), `check_audio` (true: reads the whole file and compares its checksum first) |
+| `{"action": "load", "player": 1, "clip": {…}, "clips"?: […]}` | Loads a virtual clip by its record ([utils/virtual-clips](../utils/virtual-clips/README.md)); `clips` are the records of those that are in it |
+| `{"action": "play", "players": [1, 2]}` | Starts them on one sample of the clock |
+| `{"action": "stop", "players": [1]}` | Each keeps its place |
+| `{"action": "seek", "places": [{"player": 1, "sample": 48000}]}` | Those that played start again together at the new places |
+| `{"action": "align", "players": [1, 2]}` | Moves the second to the time of day of the first, by the timecode of both |
+| `{"action": "loop", "players": [1], "first_sample": …, "last_sample": …}` | Without the two samples the loop ends |
+| `{"action": "match", "on": true, "players"?: [1]}` | MATCH: equal loudness from the stored profile, held by the true peak. Without `players`: all |
+| `{"action": "compare", "players"?: [1, 2]}` | What the comparison is between. Without `players` it ends |
+| `{"action": "choose", "player": 2}` | Which of the two is heard; the switch has no gap |
+| `{"action": "unload", "players": [1]}` | Empties them |
+
+400: a wrong request. 404: no such recording or player. 409: it cannot be played (another sample rate, not finished, …), with
+the reason.
+
+```sh
+curl -s -X POST http://127.0.0.1:8467/api/recording-player -d '{"action": "load", "player": 1, "uuid": "<uuid>"}'
+curl -s -X POST http://127.0.0.1:8467/api/recording-player -d '{"action": "play", "players": [1]}'
+```
+
 ### Declare who, where and on what microphone: `/api/sprockets/declaration`
 
 A SPROCKETS recording carries its capture context (WBSps.ca-Site-building-tools #142): the clock, the gains, the modules
