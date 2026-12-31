@@ -136,7 +136,7 @@ Why a file beside `Cargo.toml`: a module goes in or out in one place, and the ho
 | x-player | A/V PLAYER (PLAYOUT): media files with picture and sound on MXL flows, and the loop player; its decoders are its GStreamer children |
 | catalogue | The asset catalogue (`/api/catalogue`): the metadata of the recordings and the review notes in its SQLite database, and the write-back into export files. When somebody asks, one thread at the lowest priority listens to recordings for their tempo and key |
 | import | IMPORT (`/api/import`): audio files from a card, a folder or an upload into a store, one at a time and at the lowest priority |
-| ledger | The asset ledger (`/api/ledger`): the record of what happened to each recording, and the scrubber that reads them again at the lowest priority |
+| ledger | The asset ledger (`/api/ledger`): the record of what happened to each recording, and the scrubber that reads them again at the lowest priority. Also the background loudness (`/api/audio-profiles`): one thread at the lowest priority measures each finished recording |
 | as-run | The as-run log (`/api/as-run`): what the players really played on a day, the comparison with a planned log, and the hand-over to the asset catalogue. The writer is not here: it is a thread in each process that has a player |
 | delivery | Delivery packages (`/api/delivery`): files rendered to a delivery profile, checked, in one folder with a manifest, one job at a time at the lowest priority |
 | recording-player | The players of finished recordings and virtual clips (`/api/recording-player`), each to a flow of its own; they read ahead of the audio thread |

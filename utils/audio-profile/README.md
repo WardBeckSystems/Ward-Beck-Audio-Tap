@@ -17,6 +17,8 @@ queue.add(path, Options::default())?; // returns at once
 ```
 
 The queue has one thread at the lowest priority, and a lock file keeps two programs of one user from measuring at once.
+[apps/audio-profiles](../../apps/audio-profiles/README.md) measures finished recordings in the Tap: `profile_file_in_turns` waits
+while a take is recorded.
 
 ## The readings
 
@@ -41,6 +43,9 @@ reason). A reading that was not measured is never a zero.
 
 `channels` has the peaks, offset, presence, clipping and loudness of each channel alone. `damage` says what is wrong with
 the file itself (cut short, not closed, invalid samples). `audio_sha256` is the checksum of the audio alone.
+
+An RF64 or BW64 file (a WAVE file above 4 gigabytes) has the size of its audio in the chunk `ds64`. When that size is missing or
+too small, `damage` says so, and the measurement goes to the end of the file. Too small means: what follows the size is no chunk.
 
 **The layout is never guessed.** One channel is mono and two are stereo; a wider file needs the loudspeaker bits in its
 header, or `--layout`. Without them it has no programme loudness, only that of each channel. `--layout separate` says

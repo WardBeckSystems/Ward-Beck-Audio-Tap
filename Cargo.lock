@@ -4542,6 +4542,7 @@ dependencies = [
  "wbs-as-run-app",
  "wbs-as-run-log",
  "wbs-audio-profile",
+ "wbs-audio-profiles",
  "wbs-bcp008",
  "wbs-bluetooth",
  "wbs-bpm",
@@ -4929,6 +4930,22 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "wbs-fault-detectors",
+]
+
+[[package]]
+name = "wbs-audio-profiles"
+version = "26.12.30"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "uuid",
+ "wbs-asset-ledger",
+ "wbs-audio-profile",
+ "wbs-common",
+ "wbs-log",
+ "wbs-plugin",
+ "wbs-plugin-build",
 ]
 
 [[package]]
@@ -6222,6 +6239,7 @@ dependencies = [
  "serde",
  "serde_json",
  "uuid",
+ "wbs-audio-profile",
  "wbs-common",
  "wbs-log",
  "wbs-mxl",
@@ -6763,6 +6781,7 @@ name = "wbs-x-companions"
 version = "26.12.30"
 dependencies = [
  "serde_json",
+ "wbs-log",
  "wbs-plugin",
  "wbs-plugin-build",
 ]

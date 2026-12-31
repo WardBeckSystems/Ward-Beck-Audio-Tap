@@ -391,6 +391,8 @@ mod tests {
     #[test]
     fn the_thread_looks_each_second_and_the_route_lists_the_flows() {
         use std::sync::atomic::Ordering;
+        // The rings of a test are in a folder of its own (wbs_log::test_folder), not in one that two programs share.
+        std::env::remove_var("WBS_SHM_BASE");
         let home = wbs_mxl::engine();
         let folder = Path::new(&home.shared_memory_base_folder()).join(home.domain_id()).join("flow-clock-route");
         std::fs::create_dir_all(&folder).unwrap();

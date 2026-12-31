@@ -8,6 +8,12 @@ use std::path::{Path, PathBuf};
 /// The characters of a checksum.
 const CHECKSUM_LENGTH: usize = 64;
 
+/// Gives the folder of the stored profiles of the Tap whose log is at `log`: WBS_AUDIO_PROFILE_DIR, else `audio-profiles`
+/// beside the log. Why here: the program that measures and the players that read must mean the same folder.
+pub fn profile_folder(log: &Path) -> PathBuf {
+    std::env::var_os("WBS_AUDIO_PROFILE_DIR").filter(|folder| !folder.is_empty()).map_or_else(|| log.with_file_name("audio-profiles"), PathBuf::from)
+}
+
 /// Gives the file of the profile for `audio_sha256` in `folder`.
 fn file_of(folder: &Path, audio_sha256: &str) -> Result<PathBuf, String> {
     if audio_sha256.len() == CHECKSUM_LENGTH && audio_sha256.bytes().all(|letter| letter.is_ascii_hexdigit()) {

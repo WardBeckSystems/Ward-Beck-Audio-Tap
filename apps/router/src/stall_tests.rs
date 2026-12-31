@@ -61,6 +61,8 @@ impl Excused {
 }
 
 fn source(flow_id: &str) -> Arc<MxlFlow> {
+    // The rings of a test are in a folder of its own (wbs_log::test_folder), not in one that two programs share.
+    std::env::remove_var("WBS_SHM_BASE");
     let mxl_engine = engine();
     let flow = Arc::new(MxlFlow::new(&mxl_engine.shared_memory_base_folder(), &mxl_engine.domain_id(), flow_id, flow_id, SAMPLE_RATE, 1, SAMPLE_RATE as usize * RING_SECONDS, 256, "generator"));
     flow.birth();

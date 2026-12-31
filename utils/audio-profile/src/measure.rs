@@ -172,8 +172,9 @@ fn stamp(path: &Path) -> Result<(u64, Option<SystemTime>), String> {
     if metadata.is_file() { Ok((metadata.len(), metadata.modified().ok())) } else { Err("not a file".into()) }
 }
 
-/// Reads all the audio in grains of 10 milliseconds, and tells the meters.
-fn run(wave: &mut WaveReader, meters: &mut Meters) -> Result<(), String> {
+/// Reads all the audio in grains of 10 milliseconds, and tells the meters. It asks `may_go_on` after each second of audio.
+/// Gives false when that said no.
+fn run(wave: &mut WaveReader, meters: &mut Meters, may_go_on: &mut dyn FnMut() -> bool) -> Result<bool, String> {
     let mut samples = vec![Vec::new(); wave.format.channel_count];
     let (rate, mut grain_index) = (u64::from(wave.format.rate), 0u64);
     // A grain ends at the nearest frame, so that a rate that 100 does not divide keeps the time.
@@ -185,9 +186,12 @@ fn run(wave: &mut WaveReader, meters: &mut Meters) -> Result<(), String> {
             meters.grain(&mut samples, frame_count, frame_count == wanted);
         }
         if frame_count < wanted {
-            return Ok(());
+            return Ok(true);
         }
         grain_index += 1;
+        if grain_index % GRAINS_PER_SECOND as u64 == 0 && !may_go_on() {
+            return Ok(false);
+        }
     }
 }
 
@@ -197,6 +201,11 @@ fn run(wave: &mut WaveReader, meters: &mut Meters) -> Result<(), String> {
 /// `ProfileQueue` has a thread for it. An error: there is no profile, because the file is no WAVE file that this can
 /// read, or it changed while it was read. A damaged file that can be read gives a profile that says so.
 pub fn profile_file(path: &Path, options: &Options) -> Result<Profile, String> {
+    profile_file_unless_stopped(path, options, &mut || true)?.ok_or_else(|| "stopped".into())
+}
+
+/// Measures as `profile_file` does. After each second of audio it asks `may_go_on`, which can also wait. None: that said no.
+pub fn profile_file_unless_stopped(path: &Path, options: &Options, may_go_on: &mut dyn FnMut() -> bool) -> Result<Option<Profile>, String> {
     let fail = |error: String| format!("{}: {error}", path.display());
     if options.block_sizes.contains(&0) {
         return Err("a block size of 0".into());
@@ -206,7 +215,9 @@ pub fn profile_file(path: &Path, options: &Options) -> Result<Profile, String> {
     let format = wave.format;
     let (layout, layout_from) = Layout::of(options.layout, format.speaker_mask, format.channel_count);
     let mut meters = Meters::new(&format, layout, options);
-    run(&mut wave, &mut meters).map_err(fail)?;
+    if !run(&mut wave, &mut meters, may_go_on).map_err(fail)? {
+        return Ok(None);
+    }
     if stamp(path).map_err(fail)? != before {
         return Err(fail("the file changed while it was read: it is not finished".into()));
     }
@@ -219,7 +230,7 @@ pub fn profile_file(path: &Path, options: &Options) -> Result<Profile, String> {
         damage.push(format!("{invalid} samples are no number or infinite"));
     }
     let judgement = options.target.as_ref().map(|target| judge(target, &measures, &damage));
-    Ok(Profile {
+    Ok(Some(Profile {
         tool: Tool { name: crate::TOOL_NAME.into(), version: crate::TOOL_VERSION.into(), engine: crate::ENGINE_VERSION },
         standards: crate::STANDARDS.map(String::from).to_vec(),
         file: FileFacts {
@@ -249,5 +260,5 @@ pub fn profile_file(path: &Path, options: &Options) -> Result<Profile, String> {
         zero_gaps: meters.channels.iter_mut().flat_map(|channel| std::mem::take(&mut channel.blocks.zero_gaps)).collect(),
         channels,
         judgement,
-    })
+    }))
 }

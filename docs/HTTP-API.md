@@ -108,6 +108,29 @@ curl -s http://127.0.0.1:8467/api/ledger/scrub
 curl -s -X POST http://127.0.0.1:8467/api/ledger -d '{"action": "settings", "notes_folder": "/mnt/other-disk/notes"}'
 ```
 
+### Background loudness `/api/audio-profiles`
+
+The loudness of finished recordings and of the files in the stores of IMPORT, measured one at a time at the lowest priority and
+stored where MATCH of the recording players looks for it (`WBS_AUDIO_PROFILE_DIR`; WBSps.ca-Site-building-tools #146,
+[apps/audio-profiles](../apps/audio-profiles/README.md)). A recording is only read.
+
+| GET | Gives |
+|---|---|
+| `/api/audio-profiles` | `{state, paused, running, waiting, failed, old, unfinished, measured, unread, error, automatic_since}`: numbers, with no paths. `state` is `idle`, `waiting`, `measuring` or `paused`; `paused` says why |
+| `/api/audio-profiles?list=1` | `{running, waiting: [{path, uuid, asked}], failed: [{path, uuid, reason, at}], unread: [{path, reason}], error}`, at most 1000 of each |
+| `/api/audio-profiles?uuid=<uuid>` | `{files: [{path, state, reason}]}`: `measured`, `waiting`, `measuring`, `failed`, `old` or `unfinished`; 404 when it is in no known folder |
+
+| POST body | Does |
+|---|---|
+| `{"action": "measure", "uuid"}` or `{"action": "measure", "path"}` | Asks for one recording, also one that failed: `{queued, measured}`. `measured`: its audio was measured before, and is not read again |
+| `{"action": "measure_old"}` | Asks for every recording from before `automatic_since`: `{queued}` |
+| `{"action": "stop"}` | Takes back what was asked for: `{removed}` |
+
+```sh
+curl -s http://127.0.0.1:8467/api/audio-profiles
+curl -s -X POST http://127.0.0.1:8467/api/audio-profiles -d '{"action": "measure_old"}'
+```
+
 ### As-run log `/api/as-run`
 
 What the players really played, on which output, from when and for how long, in a hash-chained record
