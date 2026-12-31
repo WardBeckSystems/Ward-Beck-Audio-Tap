@@ -116,6 +116,8 @@ wbs-sacn = { path = "utils/sacn" }
 wbs-nmos-model = { path = "SUB MODULE - core/utils/nmos-model" }
 # the one IS-05 writer (MXL transport) of the VIDEO ROUTER and the MULTIVIEWER (XTM.WBSps.ca#197)
 wbs-is05-writer = { path = "utils/is05-writer" }
+# the cue markers of a recording: start, intro, hook, outro, segue, end (Site-building-tools #165)
+wbs-cue-markers = { path = "utils/cue-markers" }
 wbs-tally = { path = "SUB MODULE - core/utils/tally" }
 wbs-plugin-build = { path = "SUB MODULE - core/utils/plugin-build" }
 # the golden-file tests of the engines (dev-dependency only)

@@ -1,0 +1,36 @@
+{
+  "schema": "wbs-cue-markers/1",
+  "asset": "0195d3a0-0000-7000-8000-0000000000aa",
+  "sample_rate": 48000,
+  "markers": {
+    "audio_start": {
+      "sample": 480,
+      "set_by": {
+        "kind": "person",
+        "name": "Host"
+      }
+    },
+    "intro_end": {
+      "sample": 624000,
+      "set_by": {
+        "kind": "file",
+        "name": "another playout system"
+      }
+    },
+    "segue_start": {
+      "sample": 9600480,
+      "set_by": {
+        "kind": "tool",
+        "name": "level finder"
+      },
+      "accepted_by": "Host"
+    },
+    "audio_end": {
+      "sample": 9900000,
+      "set_by": {
+        "kind": "tool",
+        "name": "level finder"
+      }
+    }
+  }
+}
