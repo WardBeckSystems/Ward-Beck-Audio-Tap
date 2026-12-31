@@ -186,6 +186,82 @@ mod tests {
         assert!(reader.meters(&["wbs-no-such-flow".into()], false).is_empty());
     }
 
+    /// A meter only looks: an unborn flow of this process stays unborn, and the ring of another process gives its levels
+    /// with no reader mark and no want.
+    #[test]
+    fn a_meter_wants_no_ring_and_keeps_no_writer_at_work() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        use wbs_mxl::{write_planar, ExternalFlow, MxlFlow};
+        static WANTS: AtomicUsize = AtomicUsize::new(0);
+        const UNBORN: &str = "wbs-rack-meter-unborn";
+        const LISTED: &str = "wbs-rack-meter-listed";
+        const OTHER: &str = "wbs-rack-meter-other";
+        /// The finder of the engine: one flow of another process that has a ring, and one that is only listed.
+        struct Finder(String);
+        impl wbs_mxl::Locate for Finder {
+            fn shared_memory_base_folder(&self) -> String {
+                self.0.clone()
+            }
+            fn domain_id(&self) -> String {
+                "dom".into()
+            }
+            fn flow(&self, flow_id: &str) -> Option<Arc<MxlFlow>> {
+                wbs_mxl::registered_flows().into_iter().find(|flow| flow.flow_id == flow_id)
+            }
+            fn external_flow(&self, flow_id: &str) -> Option<ExternalFlow> {
+                match flow_id {
+                    OTHER => ExternalFlow::native(OTHER, "OTHER", "dom", std::path::Path::new(&self.0).join("dom").join(OTHER)),
+                    LISTED => {
+                        wbs_mxl::want_remote(LISTED);
+                        None
+                    }
+                    _ => None,
+                }
+            }
+            fn scan_all_domains(&self) -> serde_json::Value {
+                serde_json::Value::Null
+            }
+            fn flow_ids(&self) -> Vec<String> {
+                Vec::new()
+            }
+        }
+        let base = std::env::temp_dir().join(format!("wbs-meter-sacn-look-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let make = |id: &str| MxlFlow::new_unborn(&base.to_string_lossy(), "dom", id, id, 48000, 1, 48000, 256, "rack");
+        wbs_mxl::provide_remote_birth(|_| {
+            WANTS.fetch_add(1, Ordering::SeqCst);
+        });
+        wbs_mxl::provide_home(Box::new(Finder(base.to_string_lossy().into_owned())));
+        let (unborn, other) = (Arc::new(make(UNBORN)), make(OTHER));
+        wbs_mxl::register_flow(unborn.clone());
+        other.birth();
+        let stamp = std::path::Path::new(&other.flow_folder()).join("read.stamp");
+        let _ = std::fs::remove_file(&stamp);
+
+        let mut reader = Reader::default();
+        let mut levels = Vec::new();
+        for _ in 0..3 {
+            write_planar(&unborn, &[vec![0.5; 4800]]);
+            write_planar(&other, &[vec![0.5; 4800]]);
+            assert!(reader.levels(UNBORN, 0.02).is_empty() && reader.levels(LISTED, 0.02).is_empty());
+            levels = reader.levels(OTHER, 0.02);
+        }
+        assert!((levels[0].0 + 6.02).abs() < 0.01, "the levels of the other process: {levels:?}");
+        assert!(!unborn.is_born(), "a meter makes no ring");
+        assert!(!stamp.exists(), "a meter is no reader");
+        std::thread::sleep(std::time::Duration::from_millis(100)); // a want has a thread of its own
+        assert_eq!(WANTS.load(Ordering::SeqCst), 0, "a meter wants no ring of another process");
+        // The same look outside `facts_only` wants the ring: the test sees a want.
+        let _ = reader.look(LISTED, 0.02);
+        let asked = Instant::now();
+        while WANTS.load(Ordering::SeqCst) == 0 && asked.elapsed() < std::time::Duration::from_secs(5) {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(WANTS.load(Ordering::SeqCst), 1);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     /// No list: the buses then the router outputs by number; `every_flow`: all; a list: the list, in its order.
     #[test]
     fn the_default_set_the_list_and_every_flow() {
