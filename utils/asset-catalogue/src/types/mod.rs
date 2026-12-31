@@ -33,6 +33,7 @@ data_types! {
     // #183 relation, isVersionOf, hasPart and the other relations
     // #184 coverage
     // #185 rights
+    rights::Rights,
     // #186 version
     // #187 publicationHistory
     // #188 planning
