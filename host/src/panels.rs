@@ -150,4 +150,18 @@ mod tests {
             assert!(assets.contains_key(&format!("assets/{number}.js")), "the newest one is there");
         }
     }
+
+    /// A Companion plugin may call no port that serves the API of this Tap: its guard is told each panel port and the
+    /// Tap port (WardBeckSystems/WBSps.ca-Site-building-tools#132).
+    #[cfg(feature = "wbs-x-companions")]
+    #[test]
+    fn each_panel_port_is_closed_to_a_companion_plugin() {
+        let refused = wbs_x_companions::refused_ports();
+        assert!(refused.contains(&port()));
+        for (model, _) in PANEL_SOCKETS {
+            for number in 1..=8u8 {
+                assert!(refused.contains(&panel_port(model, number).unwrap()), "{model} {number}");
+            }
+        }
+    }
 }

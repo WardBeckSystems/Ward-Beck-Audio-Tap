@@ -16,7 +16,7 @@ import dgram from 'node:dgram';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, copyFileSync, renameSync } from 'node:fs';
 import { dirname, join, normalize, sep } from 'node:path';
 import { createInterface } from 'node:readline';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 
 const CATALOGUE = 'https://developer.bitfocus.io/api/v1/companion/modules';
@@ -317,6 +317,7 @@ async function begin(instance) {
 /**
  * Runs a plugin in a child process. The permission model of Node lets it read its own folder (and, for module API 2, the
  * wrapper) and write nothing; it may not start programs, workers or native code. The network stays open: it is its job.
+ * Only the Audio Tap itself is closed to it (guard.mjs, loaded before the plugin).
  */
 function start(module) {
   safeName(module);
@@ -329,11 +330,12 @@ function start(module) {
   const entry = join(folder, 'companion', manifest.runtime.entrypoint);
   const wrapper = join(DATA, 'wrapper');
   const reads = [folder, ...(second ? [wrapper] : [])].flatMap((path) => [`--allow-fs-read=${path}`, `--allow-fs-read=${path}${sep}*`]);
-  const child = spawn(process.execPath, ['--permission', ...reads, second ? join(wrapper, 'wrapper.mjs') : entry], {
+  const guard = join(HERE, 'guard.mjs');
+  const child = spawn(process.execPath, ['--permission', ...reads, `--allow-fs-read=${guard}`, '--import', pathToFileURL(guard).href, second ? join(wrapper, 'wrapper.mjs') : entry], {
     cwd: folder,
     stdio: ['ignore', 2, 2, 'ipc'],
     // nothing of this process's environment goes to the plugin
-    env: { PATH: '/usr/bin:/bin', CONNECTION_ID: module, VERIFICATION_TOKEN: randomUUID(), MODULE_MANIFEST: manifestPath, MODULE_ENTRYPOINT: entry, MODULE_API_VERSION: manifest.runtime.apiVersion },
+    env: { PATH: '/usr/bin:/bin', CONNECTION_ID: module, VERIFICATION_TOKEN: randomUUID(), MODULE_MANIFEST: manifestPath, MODULE_ENTRYPOINT: entry, MODULE_API_VERSION: manifest.runtime.apiVersion, WBS_COMPANIONS_REFUSED_PORTS: process.env.WBS_COMPANIONS_REFUSED_PORTS ?? '' }, // empty: the guard takes the installed ports
   });
   const instance = { name: module, child, nextCall: 1, waiting: new Map(), status: 'starting', message: null, actions: [], variableNames: [], values: {}, fields: [] };
   running.set(module, instance);

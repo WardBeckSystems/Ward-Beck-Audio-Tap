@@ -33,7 +33,7 @@ shows if it takes `GET`, `POST`, or both. A build or an install choice can leave
   "status", "body"}`. A script (no `Origin`) and a page served by this computer are not held. A LOGIC program may not
   call `/api/profile`, `/api/site/update`, `/api/companions` or `/api/settings`, and its `POST` path has no query or
   spaces. Ember+, IS-12 and ST 2138 do not offer these four as commands, and a request that an application of the
-  Tap itself makes (to the address of a device that is the address of the Tap) gets 403. A held body is at most 8192 bytes, and 2 mebibytes for `/api/settings` (413 above it); the page shows all of
+  Tap itself makes (to the address of a device that is the address of the Tap) gets 403. A Companion plugin cannot connect to the Tap that runs it. A held body is at most 8192 bytes, and 2 mebibytes for `/api/settings` (413 above it); the page shows all of
   it. A restore of a console file from another computer is confirmed on the Tap's computer too. The limit of this control: a page of this
   computer is trusted, also a copy of the site that the Tap serves and a panel port that serves files from the web.
 - A request from another address whose `Host` is a loopback name (`127.0.0.1`, `localhost`, `[::1]`) gets 403, with
@@ -747,6 +747,10 @@ in which the writer of the input counted a gap is refused at its end.
 
 Each reply has `number`, `error`, `imported`, `library` and `instances`. Passwords do not come back. The Tap does not
 log these requests. A request can take 120 s. This route downloads and runs plugin code.
+
+A plugin runs in its own Node process. It reads only its own folder, writes no file and starts no program. Its
+network is open, but for one place: it cannot connect to the Audio Tap that runs it (the Tap port and the panel
+ports, on any address of this computer, and by any name). A Tap on another computer is reached by its IPv4 address.
 
 Files: `WBS_COMPANIONS_DIR` (default `~/.local/share/ward-beck-audio-tap/companions`). `WBS_NODE` picks the Node
 program.
