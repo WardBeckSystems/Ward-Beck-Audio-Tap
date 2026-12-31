@@ -12,7 +12,13 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::Ordering;
 use std::sync::OnceLock;
 use std::time::Duration;
-use wbs_common::limit::{ConnectionLimit, MAXIMUM_CONNECTIONS};
+use wbs_common::limit::{ConnectionLimit, RequestReader, MAXIMUM_CONNECTIONS};
+
+/// The most connections of one address at a time. Why: one machine must not take all the places.
+const MOST_OF_ONE_ADDRESS: usize = 8;
+
+/// The longest time that a caller takes to send one request, and to take its answer.
+const LONGEST_REQUEST: Duration = Duration::from_secs(10);
 
 /// Gives the mDNS responder. Starts it with the first transmitter. None = a dry run, a quiet profile or no RTSP.
 ///
@@ -59,7 +65,8 @@ fn rtsp_listening() -> Option<u16> {
                         if no_bonjour() {
                             continue;
                         }
-                        limit.spawn("aes67-rtsp-c", move || rtsp_connection(client));
+                        let Ok(address) = client.peer_addr() else { continue };
+                        limit.spawn_from(address.ip(), MOST_OF_ONE_ADDRESS, "aes67-rtsp-c", move || rtsp_connection(client));
                     }
                 });
                 println!("[AES67] RTSP on :{port} (Bonjour {MDNS_TYPE})");
@@ -220,10 +227,11 @@ fn rtsp_lookup(target: &RtspTarget) -> Option<String> {
 /// Serves one RTSP client: one request after the other, until it disconnects (or sends nothing for 60 s).
 /// Why: each client connection has its own thread.
 fn rtsp_connection(connection: TcpStream) {
-    let _ = connection.set_read_timeout(Some(Duration::from_secs(60)));
+    let _ = connection.set_write_timeout(Some(LONGEST_REQUEST));
     let Ok(mut writer) = connection.try_clone() else { return };
-    let mut reader = BufReader::new(connection);
+    let mut reader = BufReader::new(RequestReader::new(connection, Duration::from_secs(60), LONGEST_REQUEST));
     loop {
+        reader.get_mut().next_request();
         let mut request = String::new();
         loop {
             let mut line = String::new();
