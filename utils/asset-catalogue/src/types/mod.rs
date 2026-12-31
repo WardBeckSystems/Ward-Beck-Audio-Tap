@@ -24,6 +24,7 @@ data_types! {
     // #176 date
     // #177 type
     // #178 format: files and audio
+    formats::TechnicalFormat,
     // #179 format: audioFormatExtended (inside the parent element of #178)
     // #180 format: loudness (inside the parent element of #178)
     // #181 dc:source
