@@ -146,7 +146,7 @@ impl Entry for Subject {
             link: children_named(node, "subjectCode").next().and_then(text_of),
             definitions: children_named(node, "subjectDefinition").filter_map(LanguageText::from_xml).collect(),
             subject_type: Term::from_xml(node, "type"),
-            attributor: Party::read_attributor(node, not_read),
+            attributor: Party::read_beside(node, "attributor", not_read),
             note: attribute_of(node, "note"),
         })
     }

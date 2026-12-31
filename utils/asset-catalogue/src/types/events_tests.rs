@@ -20,7 +20,7 @@ fn all() -> [Value; 5] {
         json!({"kind": "action", "type": {"label": "opens the microphone"}, "position": {"sample": 0, "sample_rate": 48_000}}),
         json!({
             "kind": "action", "type": {"label": "starts to sing"}, "position": {"sample": 4_800, "sample_rate": 48_000, "timecode": {"value": "10:00:00:02"}},
-            "agent": {"kind": "person", "name": "A. Person", "link": "https://ward-beck.ca/people/1", "declared_public": true},
+            "agent": {"who": "person", "names": [{"text": "A. Person"}], "link": "https://ward-beck.ca/people/1", "agreed": true},
         }),
     ]
 }
@@ -56,9 +56,9 @@ fn every_event_and_action_goes_through_a_document() {
     let document = store.ebucore(TAKE).unwrap();
     check_schema(&folder, &document);
     let (imported, asset) = store.import_ebucore(EXPORT, &document, &operator()).unwrap();
-    // A document does not say that a person was declared public, so the person is private again.
+    // A document does not say that a person agreed to be named, so the person is private again.
     let mut expected = all();
-    expected[4]["agent"].as_object_mut().unwrap().remove("declared_public");
+    expected[4]["agent"].as_object_mut().unwrap().remove("agreed");
     assert_eq!(events(&asset), expected);
     assert!(imported.not_read.is_empty(), "{imported:?}");
     // The same document into its own asset adds nothing.
@@ -70,17 +70,22 @@ fn every_event_and_action_goes_through_a_document() {
 }
 
 #[test]
-fn an_action_with_a_person_stays_until_the_person_is_declared_public() {
+fn an_action_leaves_without_a_person_who_did_not_agree() {
     let folder = Folder::new("events-person");
     let store = folder.store();
     store.register_asset(TAKE).unwrap();
     let [.., mut action] = all();
-    action["agent"].as_object_mut().unwrap().remove("declared_public");
+    action["agent"].as_object_mut().unwrap().remove("agreed");
     let asset = store.add(TAKE, "events", &action, &operator()).unwrap();
     let entry = &asset["entries"]["events"][0];
-    assert_eq!(entry["may_leave"], false);
-    assert!(!store.ebucore(TAKE).unwrap().contains("Person"));
-    action["agent"]["declared_public"] = json!(true);
+    assert_eq!(entry["value"], action, "it is kept and shown here");
+    let document = store.ebucore(TAKE).unwrap();
+    check_schema(&folder, &document);
+    // Neither the name nor the link, which says who it is just as well.
+    assert!(document.contains("starts to sing") && document.contains("<ebucore:relatedAgent/>") && !document.contains("Person") && !document.contains("people/1"), "{document}");
+    // The document without the person is no second action.
+    assert_eq!(store.import_ebucore(TAKE, &document, &operator()).unwrap().0.added, 0);
+    action["agent"]["agreed"] = json!(true);
     store.change(TAKE, entry["entry_id"].as_i64().unwrap(), &action, &operator()).unwrap();
     assert!(store.ebucore(TAKE).unwrap().contains("<ebucore:name>A. Person</ebucore:name>"));
 }
@@ -95,13 +100,13 @@ fn what_a_document_has_more_is_told() {
         r#"<ebuCoreMain xmlns="urn:ebu:metadata-schema:ebucore"><coreMetadata>
         <event typeLabel="cue"><location><name>Hall</name></location></event>
         <event/>
-        <action typeLabel="runs"><relatedAgent><contactDetails><givenName>A.</givenName></contactDetails></relatedAgent>{time}</action>
+        <action typeLabel="runs"><relatedAgent><contactDetails><birthDate>2000-01-01</birthDate></contactDetails></relatedAgent>{time}</action>
         <action typeLabel="stops"><relatedAgent/><timestamp><timecode>10:00:00:00</timecode></timestamp></action>
         </coreMetadata></ebuCoreMain>"#
     );
     let (imported, asset) = store.import_ebucore(TAKE, &document, &operator()).unwrap();
     assert_eq!(events(&asset), [json!({"kind": "event", "type": {"label": "cue"}}), json!({"kind": "action", "type": {"label": "runs"}, "position": {"sample": 1, "sample_rate": 48_000}})]);
-    for reason in ["event: not kept: location", "an event needs a type", "relatedAgent, more than one name", "only the timecode 10:00:00:00"] {
+    for reason in ["event: not kept: location", "an event needs a type", "relatedAgent needs a name or a link", "only the timecode 10:00:00:00"] {
         assert_eq!(imported.not_read.iter().filter(|told| told.contains(reason)).count(), 1, "{reason}: {imported:?}");
     }
 }
@@ -112,7 +117,7 @@ fn a_wrong_event_is_refused_with_its_reason() {
     let label = json!({"label": "cue"});
     for (event, reason) in [
         (json!({"kind": "event"}), "needs a type"),
-        (json!({"kind": "event", "type": label, "agent": {"kind": "person", "name": "A. Person"}}), "only an action"),
+        (json!({"kind": "event", "type": label, "agent": {"who": "person", "names": [{"text": "A. Person"}]}}), "only an action"),
         (json!({"kind": "event", "type": label, "start_date": "2026-02-30"}), "is not a date"),
         (json!({"kind": "event", "type": label, "start_date": "2026-12-30", "end_date": "2026-12-01"}), "ends before"),
         (json!({"kind": "event", "type": label, "identifier": "7"}), "is not a link"),
@@ -121,8 +126,8 @@ fn a_wrong_event_is_refused_with_its_reason() {
         (json!({"kind": "action", "type": label}), "a type and a position"),
         (json!({"kind": "action", "position": position}), "a type and a position"),
         (json!({"kind": "action", "type": label, "position": position, "note": "loud"}), "has only"),
-        (json!({"kind": "action", "type": label, "position": position, "agent": {"kind": "person"}}), "a name or a link"),
-        (json!({"kind": "action", "type": label, "position": position, "agent": {"kind": "organisation", "name": "B", "declared_public": true}}), "only for a person"),
+        (json!({"kind": "action", "type": label, "position": position, "agent": {"who": "person"}}), "a name or a link"),
+        (json!({"kind": "action", "type": label, "position": position, "agent": {"who": "organisation", "names": [{"text": "B"}], "agreed": true}}), "only for a person"),
         (json!({"kind": "emotion", "type": label}), "unknown variant"),
     ] {
         let result = (crate::DataType::of::<Event>().check)(&event);

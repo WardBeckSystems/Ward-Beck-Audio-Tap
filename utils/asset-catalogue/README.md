@@ -38,9 +38,11 @@ lineage graph (`src/lineage.rs`):
   samples: an import tells it.
 - An EBUCore time is either samples or a timecode, and an `event` has none. What does not fit goes into a **holder**: a
   `part` with no name and no type, around one element, with the start (and the duration). The import takes it off again.
-- **A person** beside a value (`src/agent.rs`), such as the author of a note, is personal data. The whole value stays in the
-  catalogue until `declared_public` is true. An organisation is not personal data. A document does not say who was declared,
-  so a person from an import is private.
+- **A person or an organisation beside a value** is always the `Party` of `src/types/people.rs`: the author of a tag, a
+  description or a note, who did an action, who used a microphone. The name and the link of a person are personal data. A
+  person without `agreed: true` is left out of every document and file, and the value leaves without that person. Only a
+  value of the people themselves (#173) stays as a whole. A document does not say who agreed, so a person from an import
+  is private.
 
 ## Decision: artefacts (#193), for the owner to confirm
 
@@ -66,7 +68,7 @@ file above 4 gigabytes, a file whose audio has changed, and a file with an `axml
 | `src/entry.rs` | The contract of a data type: the trait `Entry` |
 | `src/shared.rs` | The shapes that many types share: `LanguageText`, `Term`, `Dates` |
 | `src/store.rs`, `search.rs` | The assets, the edits, the search |
-| `src/timeline.rs`, `agent.rs` | What some types share: a position on the timeline, a person or an organisation |
+| `src/timeline.rs` | What some types share: a position on the timeline |
 | `src/lineage.rs` | The relations read from both ends, the ancestors and the descendants |
 | `src/ebucore.rs`, `xml.rs` | The EBUCore document |
 | `src/write_back.rs`, `wave.rs` | The queue, and the WAVE files |
@@ -109,7 +111,7 @@ Special cases:
 - **Personal data** (#173): keep whether it is declared, and give that from `may_leave`. A value that may not leave stays
   out of every document and every file.
 - **A person or an organisation inside a value** (who wrote a tag): use `Party` of `src/types/people.rs`, with `Party::save`,
-  `load` and `add_attributor`. It leaves out a person who did not agree to be named, and the value itself still leaves.
+  `load`, `read_beside`, and `add_attributor` or `related_agent`. It leaves out a person who did not agree to be named, and the value itself still leaves.
 - **What an import cannot keep**: `xml::tell_others` tells the names of the lost parts, and never their values.
 - **Only a person may set it** (#182): `const BY_PERSON_ONLY: bool = true;`.
 - **A value that depends on others** (a relation that would close a loop): refuse it in `check_beside`, which has the

@@ -99,7 +99,7 @@ impl Entry for Description {
         Ok(Description {
             texts: children_named(node, "description").filter_map(LanguageText::from_xml).collect(),
             description_type: Term::from_xml(node, "type"),
-            attributor: Party::read_attributor(node, not_read),
+            attributor: Party::read_beside(node, "attributor", not_read),
             dates: Dates::from_xml(node),
             length,
             geographical_scope: attribute_of(node, "geographicalScope"),

@@ -84,7 +84,7 @@ fn what_a_document_has_more_is_told() {
     );
     let (imported, asset) = store.import_ebucore(TAKE, &document, &operator()).unwrap();
     assert_eq!(parts(&asset), [json!({"position": {"sample": 10, "sample_rate": 48_000, "duration_samples": 20}, "name": "scene"})]);
-    for reason in ["part: not kept: description, part", "the identifier 7 is not kept", "\"audio format\" has no start", "the time is not in samples", "at the rate of the start", "needs a name"] {
+    for reason in ["part: not kept: description, part", "an identifier that is no UUID", "a part has no start", "the time is not in samples", "at the rate of the start", "needs a name"] {
         assert!(imported.not_read.iter().any(|told| told.contains(reason)), "{reason}: {imported:?}");
     }
 }

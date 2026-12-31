@@ -7,14 +7,12 @@
 //! and out of scope. The attribute typeLabel of the element says which of the two kinds it is; an import leaves every other
 //! artefact out and says so. Prices, owners, dates of purchase and the box on the picture are not kept.
 
-use crate::agent::Agent;
 use crate::entry::{Entry, EntryRow, Tier};
-use crate::error::Result as CatalogueResult;
 use crate::shared::{check_optional, LanguageText, Term};
 use crate::timeline::{self, Position};
+use crate::types::people::Party;
 use crate::xml::{attribute_of, children_named, tell_others, text_of, Element};
 use roxmltree::Node;
-use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
 /// What is in scope.
@@ -59,7 +57,7 @@ pub struct Equipment {
     pub position: Option<Position>,
     /// Who spoke or played into it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agent: Option<Agent>,
+    pub agent: Option<Party>,
 }
 
 impl Entry for Equipment {
@@ -83,18 +81,14 @@ impl Entry for Equipment {
             check_optional(what, text)?;
         }
         self.position.as_ref().map_or(Ok(()), Position::check)?;
-        Agent::check(&self.agent)
-    }
-
-    fn check_beside(&self, connection: &Connection, asset: &str) -> CatalogueResult<()> {
-        Agent::check_not_kept(self, |equipment| &mut equipment.agent, connection, asset)
+        Party::check_optional("the person or organisation", &self.agent)
     }
 
     fn save(&self, row: &EntryRow) -> rusqlite::Result<()> {
         let kind = if self.kind == Kind::Microphone { "microphone" } else { "equipment" };
         row.connection.execute("INSERT INTO equipment (entry_id, kind, brand, model, reference) VALUES (?1, ?2, ?3, ?4, ?5)", (row.entry, kind, &self.brand, &self.model, &self.reference))?;
         Position::save(&self.position, row, "equipment")?;
-        Agent::save(&self.agent, row, "equipment")?;
+        Party::save(row, "agent", &self.agent)?;
         row.save_texts("name", &self.names)?;
         row.save_texts("description", &self.descriptions)?;
         row.save_term("type", &self.equipment_type)
@@ -102,7 +96,7 @@ impl Entry for Equipment {
 
     fn load(row: &EntryRow) -> rusqlite::Result<Equipment> {
         let (equipment_type, names, descriptions) = (row.load_term("type")?, row.load_texts("name")?, row.load_texts("description")?);
-        let (position, agent) = (Position::load(row, "equipment")?, Agent::load(row, "equipment")?);
+        let (position, agent) = (Position::load(row, "equipment")?, Party::load(row, "agent")?);
         row.connection.query_row("SELECT kind = 'microphone', brand, model, reference FROM equipment WHERE entry_id = ?1", [row.entry], |columns| {
             let kind = if columns.get(0)? { Kind::Microphone } else { Kind::Equipment };
             Ok(Equipment { kind, equipment_type, names, brand: columns.get(1)?, model: columns.get(2)?, reference: columns.get(3)?, descriptions, position, agent })
@@ -113,7 +107,7 @@ impl Entry for Equipment {
         let mut lines = [self.names.as_slice(), &self.descriptions].concat();
         lines.extend([&self.brand, &self.model, &self.reference].into_iter().flatten().map(|text| LanguageText::plain(text)));
         lines.extend(Term::search_line(&self.equipment_type));
-        lines.extend(Agent::search_line(&self.agent));
+        lines.extend(self.agent.iter().flat_map(Party::search_lines));
         lines
     }
 
@@ -131,8 +125,9 @@ impl Entry for Equipment {
             element.push(Term::to_xml(&self.equipment_type, "type", Element::new("ebucore:artefacttype")));
         }
         element = optional(element, "ebucore:artefactReference", &self.reference);
-        if self.agent.is_some() {
-            element.push(Agent::to_xml(&self.agent));
+        // An artefact can do without this element, so a person who is left out leaves no trace.
+        if self.agent.as_ref().is_some_and(Party::may_leave) {
+            element.push(Party::related_agent(&self.agent));
         }
         match &self.position {
             Some(position) => position.hold(element.child(position.start("ebucore:timestamp"))),
@@ -164,12 +159,8 @@ impl Entry for Equipment {
             reference: text("artefactReference"),
             descriptions: texts("artefactDescription"),
             position: Position::read(node, children_named(node, "timestamp").next(), None, not_read)?,
-            agent: Agent::from_xml(node, not_read),
+            agent: Party::read_beside(node, "relatedAgent", not_read),
         })
-    }
-
-    fn may_leave(&self) -> bool {
-        Agent::may_leave(&self.agent)
     }
 }
 

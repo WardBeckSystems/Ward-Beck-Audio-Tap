@@ -125,20 +125,19 @@ impl Entry for Part {
 
     fn from_xml(node: Node, not_read: &mut Vec<String>) -> Result<Part, String> {
         let name = attribute_of(node, "partName");
-        let called = name.clone().or_else(|| attribute_of(node, "partId")).unwrap_or_default();
         tell_others(node, "part", &["type*", "title", "identifier", "partStartTime", "partDuration", "partEndTime", "partId", "partName", "partDefinition", "partNumber", "partTotalNumber"], not_read);
-        let start = children_named(node, "partStartTime").next().ok_or_else(|| format!("the part {called:?} has no start, and only parts of the timeline are kept"))?;
+        let start = children_named(node, "partStartTime").next().ok_or("a part has no start, and only parts of the timeline are kept")?;
         let time = Time::read(start)?;
         let position = Position::read(node, Some(start), duration_of(node, &time)?, not_read)?.ok_or("a part with no position")?;
         let mut identifiers = children_named(node, "identifier").filter_map(text_of);
         let clip = identifiers.next().and_then(|text| {
             let clip = AssetUuid::from_urn(&text);
             if clip.is_none() {
-                not_read.push(format!("part {called:?}: the identifier {text} is not kept"));
+                not_read.push("part: not kept: an identifier that is no UUID".into());
             }
             clip
         });
-        not_read.extend(identifiers.map(|text| format!("part {called:?}: the identifier {text} is not kept")));
+        not_read.extend(identifiers.map(|_| "part: not kept: a second identifier".to_string()));
         Ok(Part {
             position,
             name,

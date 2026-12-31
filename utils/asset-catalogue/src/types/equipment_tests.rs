@@ -12,7 +12,7 @@ fn both() -> [Value; 2] {
             "kind": "microphone", "type": {"label": "ribbon microphone", "link": "https://ward-beck.ca/ribbon"}, "names": [{"language": "en", "text": "Alto microphone"}, {"language": "fr-CA", "text": "Micro de l’alto"}],
             "brand": "Brand & Sons", "model": "R 1", "reference": "0042", "descriptions": [{"text": "on a stand"}],
             "position": {"sample": 48_000, "sample_rate": 48_000, "duration_samples": 96_000, "timecode": {"value": "10:00:01:00"}},
-            "agent": {"kind": "person", "name": "A. Person", "declared_public": true},
+            "agent": {"who": "person", "names": [{"text": "A. Person"}], "agreed": true},
         }),
         json!({"kind": "equipment", "model": "M460"}),
     ]
@@ -37,7 +37,7 @@ fn the_microphones_and_the_equipment_go_through_a_document() {
     assert!(document.contains("<ebucore:artefact typeLabel=\"audio equipment\"><ebucore:artefactModel>M460</ebucore:artefactModel></ebucore:artefact>"), "{document}");
     let (imported, asset) = store.import_ebucore(EXPORT, &document, &operator()).unwrap();
     let mut expected = both();
-    expected[0]["agent"].as_object_mut().unwrap().remove("declared_public");
+    expected[0]["agent"].as_object_mut().unwrap().remove("agreed");
     assert_eq!((equipment(&asset), imported.not_read), (expected.to_vec(), vec![]));
     assert_eq!(store.import_ebucore(TAKE, &document, &operator()).unwrap().0.added, 0);
     assert_eq!((found(&store, "ribbon").len(), found(&store, "m460").len(), found(&store, "0042").len()), (2, 2, 2));

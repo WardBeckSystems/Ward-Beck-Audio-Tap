@@ -13,7 +13,10 @@
 //! (WardBeckSystems/WBSps.ca-Site-building-tools#142). Without it the name is kept and shown here, and stays here. A
 //! document cannot say that somebody agreed, so a person who is read from one has to be declared here again.
 //!
-//! `Party` is also who wrote a tag (subjects.rs) or a description (descriptions.rs).
+//! `Party` is also who stands beside a value of another type: who wrote a tag (subjects.rs) or a description
+//! (descriptions.rs), who did an action (events.rs), who wrote or spoke a line (text_lines.rs), who used a microphone
+//! (equipment.rs). **There a person who did not agree is left out, and the value leaves without that person.** Only a
+//! value of this file, which is nothing but the person, stays as a whole.
 
 use crate::entry::{Entry, EntryRow, Tier};
 use crate::shared::{check_language, check_link, check_text, read_link, LanguageText, Term};
@@ -89,6 +92,8 @@ pub enum Who {
 #[serde(deny_unknown_fields)]
 pub struct Party {
     pub who: Who,
+    /// Empty only when the link says who it is.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub names: Vec<Name>,
     /// Which kind of person or organisation: `orchestra`, `Broadcaster`.
     #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
@@ -110,8 +115,8 @@ impl Party {
     }
 
     pub fn check(&self, what: &str) -> Result<(), String> {
-        if self.names.is_empty() {
-            return Err(format!("{what} needs a name"));
+        if self.names.is_empty() && self.link.is_none() {
+            return Err(format!("{what} needs a name or a link"));
         }
         if self.who == Who::Organisation && self.agreed {
             return Err(format!("{what}: agreed is only for a person"));
@@ -161,17 +166,33 @@ impl Party {
         }
     }
 
-    /// Reads the attributor of `node`, when it has one.
-    pub fn read_attributor(node: Node, not_read: &mut Vec<String>) -> Option<Party> {
-        let attributor = children_named(node, "attributor").next()?;
-        Party::from_xml(attributor, not_read).map_err(|reason| not_read.push(reason)).ok()
+    /// Gives the element `relatedAgent`, by the same rule. It is empty when there is nobody to name: an action and a line of
+    /// text must have it.
+    pub fn related_agent(agent: &Option<Party>) -> Element {
+        match agent {
+            Some(party) if party.may_leave() => party.to_xml("ebucore:relatedAgent"),
+            _ => Element::new("ebucore:relatedAgent"),
+        }
+    }
+
+    /// Reads the party beside a value, in the child `attributor` or `relatedAgent` of `node`. One that cannot be kept is
+    /// told, and so is a second one; the value stays.
+    pub fn read_beside(node: Node, name: &'static str, not_read: &mut Vec<String>) -> Option<Party> {
+        // An empty `relatedAgent` only says that there is nobody to name.
+        let mut all = children_named(node, name).filter(|party| name != "relatedAgent" || party.has_children() || party.attributes().next().is_some());
+        let first = all.next()?;
+        if all.next().is_some() {
+            not_read.push(format!("{name}: not kept: a second one"));
+        }
+        let party = Party::from_xml(first, not_read).and_then(|party| party.check(name).map(|()| party));
+        party.map_err(|reason| not_read.push(reason)).ok()
     }
 
     /// Reads a party. Nobody has agreed yet: a document does not say it. A lost part is told without its value.
     fn from_xml(node: Node, not_read: &mut Vec<String>) -> Result<Party, String> {
         let what = node.tag_name().name();
         let mut all = children_named(node, "contactDetails").chain(children_named(node, "organisationDetails"));
-        let details = all.next().ok_or_else(|| format!("{what}: it has no person and no organisation"))?;
+        let Some(details) = all.next() else { return Party::from_link(node, not_read) };
         if all.next().is_some() {
             not_read.push(format!("{what}: not kept: a second person or organisation in one element"));
         }
@@ -195,8 +216,21 @@ impl Party {
         Ok(Party { who, names, party_type: Term::from_xml(details, "type"), link: link.or(own_link), roles, agreed: false })
     }
 
+    /// Reads a party that is only its identifier, as Tech 3293 §3.27 has it. It counts as a person: nothing says that it is
+    /// an organisation, and a person stays private.
+    fn from_link(node: Node, not_read: &mut Vec<String>) -> Result<Party, String> {
+        let what = node.tag_name().name();
+        let link = read_link(node, "entityId", not_read);
+        if link.is_none() {
+            return Err(format!("{what}: it has no person and no organisation"));
+        }
+        tell_others(node, what, &["entityId", "role"], not_read);
+        let roles = children_named(node, "role").filter_map(|role| Term::from_xml(role, "type")).collect();
+        Ok(Party { who: Who::Person, names: Vec::new(), party_type: None, link, roles, agreed: false })
+    }
+
     /// Gives the names and the roles for the search.
-    fn search_lines(&self) -> Vec<LanguageText> {
+    pub fn search_lines(&self) -> Vec<LanguageText> {
         let roles = self.roles.iter().filter_map(|role| Term::search_line(&Some(role.clone())));
         self.names.iter().map(Name::line).chain(roles).collect()
     }

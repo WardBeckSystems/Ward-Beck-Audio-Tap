@@ -6,14 +6,12 @@
 //! a time to an action and only dates to an event, so an event at a position is in a `part` that starts there
 //! (timeline.rs).
 
-use crate::agent::Agent;
 use crate::entry::{Entry, EntryRow, Tier};
-use crate::error::Result as CatalogueResult;
-use crate::shared::{check_link, check_optional, is_date, LanguageText, Term};
+use crate::shared::{check_link, check_optional, is_date, read_link, LanguageText, Term};
 use crate::timeline::{self, Position};
+use crate::types::people::Party;
 use crate::xml::{attribute_of, children_named, tell_others, Element};
 use roxmltree::Node;
-use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
 /// Which of the two elements it is.
@@ -50,7 +48,7 @@ pub struct Event {
     pub position: Option<Position>,
     /// Who did it. Only an action has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agent: Option<Agent>,
+    pub agent: Option<Party>,
 }
 
 impl Event {
@@ -100,11 +98,7 @@ impl Entry for Event {
         }
         check_optional("the note", &self.note)?;
         self.position.as_ref().map_or(Ok(()), Position::check)?;
-        Agent::check(&self.agent)
-    }
-
-    fn check_beside(&self, connection: &Connection, asset: &str) -> CatalogueResult<()> {
-        Agent::check_not_kept(self, |event| &mut event.agent, connection, asset)
+        Party::check_optional("the person or organisation", &self.agent)
     }
 
     fn save(&self, row: &EntryRow) -> rusqlite::Result<()> {
@@ -112,7 +106,7 @@ impl Entry for Event {
         let sql = "INSERT INTO event (entry_id, kind, identifier, start_date, end_date, note) VALUES (?1, ?2, ?3, ?4, ?5, ?6)";
         row.connection.execute(sql, (row.entry, kind, &self.identifier, &self.start_date, &self.end_date, &self.note))?;
         Position::save(&self.position, row, "event")?;
-        Agent::save(&self.agent, row, "event")?;
+        Party::save(row, "agent", &self.agent)?;
         row.save_texts("name", &self.names)?;
         row.save_texts("description", &self.descriptions)?;
         row.save_term("type", &self.event_type)
@@ -120,7 +114,7 @@ impl Entry for Event {
 
     fn load(row: &EntryRow) -> rusqlite::Result<Event> {
         let (event_type, names, descriptions) = (row.load_term("type")?, row.load_texts("name")?, row.load_texts("description")?);
-        let (position, agent) = (Position::load(row, "event")?, Agent::load(row, "event")?);
+        let (position, agent) = (Position::load(row, "event")?, Party::load(row, "agent")?);
         row.connection.query_row("SELECT kind = 'event', identifier, start_date, end_date, note FROM event WHERE entry_id = ?1", [row.entry], |columns| {
             let kind = if columns.get(0)? { Kind::Event } else { Kind::Action };
             Ok(Event { kind, event_type, names, descriptions, identifier: columns.get(1)?, start_date: columns.get(2)?, end_date: columns.get(3)?, note: columns.get(4)?, position, agent })
@@ -131,13 +125,13 @@ impl Entry for Event {
         let mut lines = [self.names.as_slice(), &self.descriptions].concat();
         lines.extend(Term::search_line(&self.event_type));
         lines.extend(self.note.as_deref().map(LanguageText::plain));
-        lines.extend(Agent::search_line(&self.agent));
+        lines.extend(self.agent.iter().flat_map(Party::search_lines));
         lines
     }
 
     fn to_xml(&self) -> Element {
         if self.kind == Kind::Action {
-            let element = Term::to_xml(&self.event_type, "type", Element::new("ebucore:action")).child(Agent::to_xml(&self.agent));
+            let element = Term::to_xml(&self.event_type, "type", Element::new("ebucore:action")).child(Party::related_agent(&self.agent));
             // `check` refuses an action with no position.
             let Some(position) = &self.position else { return element };
             return position.hold(element.child(position.start("ebucore:timestamp")));
@@ -173,17 +167,13 @@ impl Entry for Event {
             event_type: Term::from_xml(node, "type"),
             names: texts("name"),
             descriptions: texts("description"),
-            identifier: attribute_of(node, "eventId"),
+            identifier: read_link(node, "eventId", not_read),
             start_date: attribute_of(node, "start"),
             end_date: attribute_of(node, "end"),
             note: attribute_of(node, "note"),
             position: Position::read(node, timestamp, None, not_read)?,
-            agent: Agent::from_xml(node, not_read),
+            agent: Party::read_beside(node, "relatedAgent", not_read),
         })
-    }
-
-    fn may_leave(&self) -> bool {
-        Agent::may_leave(&self.agent)
     }
 }
 

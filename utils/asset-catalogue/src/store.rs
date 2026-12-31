@@ -363,7 +363,7 @@ fn add_from_source(transaction: &Transaction, uuid: &str, source: &str) -> Resul
     let (mut added, mut not_kept) = (false, Vec::new());
     for data_type in DATA_TYPES {
         for value in (data_type.from_source)(source) {
-            match add(transaction, uuid, data_type, &value, &edit) {
+            match check_edit(transaction, uuid, data_type, &edit).and_then(|()| add(transaction, uuid, data_type, &value, &edit)) {
                 Ok(new) => added |= new,
                 Err(Error::Refused(reason)) => not_kept.push(reason),
                 Err(error) => return Err(error),
