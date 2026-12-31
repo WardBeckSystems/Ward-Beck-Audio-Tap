@@ -6,9 +6,10 @@
 use crate::line::is_hash;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 use uuid::Uuid;
 
 /// The most folders inside each other that are looked into, as in SPROCKETS.
@@ -48,11 +49,65 @@ pub struct SidecarList {
     pub folders: Vec<PathBuf>,
 }
 
+/// Gives the folders of SPROCKETS: the one of its settings (sprockets.json beside the log), the recent ones, and the default.
+///
+/// Why its file: a plugin does not depend on another one. When the catalogue has the list of the recordings
+/// (WardBeckSystems/WBSps.ca-Site-building-tools#140), this goes.
+pub fn recording_folders() -> Vec<PathBuf> {
+    let saved: Value = std::fs::read_to_string(wbs_log::log_path().with_file_name("sprockets.json")).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+    let recent = saved["recent"].as_array().into_iter().flatten();
+    let named = std::iter::once(&saved["folder"]).chain(recent).filter_map(Value::as_str).filter(|text| !text.is_empty()).map(PathBuf::from);
+    // The tests never look at the recordings of the user.
+    let home = ["HOME", "USERPROFILE"].into_iter().find_map(std::env::var_os).filter(|_| wbs_log::test_folder().is_none());
+    let mut folders = Vec::new();
+    for folder in named.chain(home.map(|home| PathBuf::from(home).join("Recordings").join("WBS Sprockets"))) {
+        if !folders.contains(&folder) {
+            folders.push(folder);
+        }
+    }
+    folders
+}
+
+/// The length and the time of the last change of a file. None: it is not there.
+type Stamp = Option<(u64, Option<SystemTime>)>;
+/// The stamps of each WAVE file and of its sidecar, as a look found them.
+type Stamps = HashMap<PathBuf, [Stamp; 2]>;
+
+fn stamp_of(path: &Path) -> Stamp {
+    path.metadata().ok().map(|metadata| (metadata.len(), metadata.modified().ok()))
+}
+
+/// The recordings in some folders that are new or changed since the last look: the WAVE file or its sidecar.
+///
+/// Why: a recorder tells nobody that a file is finished. The last thing that it writes is the checksum, so a finished file is
+/// a changed one, and a look that reads only the changed files can be made each minute.
+#[derive(Default)]
+pub struct ChangedList {
+    stamps: Stamps,
+}
+
+impl ChangedList {
+    /// Looks into `folders`. A file that was away and is back counts as new.
+    pub fn look(&mut self, folders: Vec<PathBuf>) -> Listing {
+        let mut walked = Walked { stamps: Some((std::mem::take(&mut self.stamps), Stamps::new())), ..Walked::default() };
+        let listing = walked.list(&folders);
+        self.stamps = walked.stamps.map(|(_, now)| now).unwrap_or_default();
+        listing
+    }
+
+    /// Tells if the last look found the WAVE file at `path`.
+    pub fn has(&self, path: &Path) -> bool {
+        self.stamps.get(path).is_some_and(|[audio, _]| audio.is_some())
+    }
+}
+
 /// What a walk through the folders found.
 #[derive(Default)]
 struct Walked {
     files: BTreeMap<PathBuf, KnownFile>,
     unread: Vec<Unread>,
+    /// The stamps of the look before, and those of this one. None: every file is wanted.
+    stamps: Option<(Stamps, Stamps)>,
 }
 
 /// Gives the audio file of a sidecar (`<name>.wav.json`). None: it is another file.
@@ -97,9 +152,27 @@ impl Walked {
         }
     }
 
+    /// Tells if the WAVE file `audio` and its sidecar are as they were at the look before.
+    fn is_unchanged(&mut self, audio: &Path) -> bool {
+        let Some((before, now)) = &mut self.stamps else { return false };
+        let mut sidecar = audio.as_os_str().to_owned();
+        sidecar.push(".json");
+        let stamps = [stamp_of(audio), stamp_of(Path::new(&sidecar))];
+        now.insert(audio.to_path_buf(), stamps);
+        before.get(audio) == Some(&stamps)
+    }
+
+    fn list(&mut self, folders: &[PathBuf]) -> Listing {
+        for folder in folders {
+            self.folder(folder, MOST_DEPTH);
+        }
+        Listing { files: std::mem::take(&mut self.files).into_values().collect(), unread: std::mem::take(&mut self.unread) }
+    }
+
     fn file(&mut self, path: PathBuf) {
         let audio = audio_of(&path);
-        if !is_wave(audio.as_ref().unwrap_or(&path)) {
+        let wave = audio.as_ref().unwrap_or(&path);
+        if !is_wave(wave) || self.is_unchanged(wave) {
             return;
         }
         // The state and the reports are text, and a path that is not cannot come back out of them.
@@ -124,10 +197,6 @@ impl Walked {
 
 impl FileList for SidecarList {
     fn list(&self) -> Listing {
-        let mut walked = Walked::default();
-        for folder in &self.folders {
-            walked.folder(folder, MOST_DEPTH);
-        }
-        Listing { files: walked.files.into_values().collect(), unread: walked.unread }
+        Walked::default().list(&self.folders)
     }
 }

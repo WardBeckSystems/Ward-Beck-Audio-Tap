@@ -7,7 +7,7 @@ use serde_json::{json, Map, Value};
 use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::time::Duration;
-use wbs_asset_ledger::{Error, Result};
+use wbs_asset_ledger::{recording_folders, Error, Result};
 
 /// What a person can set. The interval and the speed are defaults that the owner has not confirmed
 /// (WardBeckSystems/WBSps.ca-Site-building-tools#154).
@@ -83,23 +83,4 @@ pub fn change(fields: Map<String, Value>) -> Result<Settings> {
     let beside = file().with_extension("json.new");
     std::fs::write(&beside, serde_json::to_string_pretty(&new).map_err(failed)?).and_then(|()| std::fs::rename(&beside, file())).map_err(failed)?;
     Ok(new)
-}
-
-/// Gives the folders of SPROCKETS: the one of its settings (sprockets.json beside the log), the recent ones, and the default.
-///
-/// Why its file: a plugin does not depend on another one. When the catalogue has the list of the recordings
-/// (WardBeckSystems/WBSps.ca-Site-building-tools#140), this goes.
-fn recording_folders() -> Vec<PathBuf> {
-    let saved: Value = std::fs::read_to_string(wbs_log::log_path().with_file_name("sprockets.json")).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
-    let recent = saved["recent"].as_array().into_iter().flatten();
-    let named = std::iter::once(&saved["folder"]).chain(recent).filter_map(Value::as_str).filter(|text| !text.is_empty()).map(PathBuf::from);
-    // The tests never look at the recordings of the user.
-    let home = ["HOME", "USERPROFILE"].into_iter().find_map(std::env::var_os).filter(|_| !cfg!(test));
-    let mut folders = Vec::new();
-    for folder in named.chain(home.map(|home| PathBuf::from(home).join("Recordings").join("WBS Sprockets"))) {
-        if !folders.contains(&folder) {
-            folders.push(folder);
-        }
-    }
-    folders
 }

@@ -388,7 +388,7 @@ receiver from it.
 | `WBS_EXPLORER_DUMP` | none | MXL Explorer test: folder for its two replies. |
 | `WBS_ST2138_DUMP` | none | ST 2138 test: folder for the device models. |
 | `WBS_RPC_DEMO_SECS` | `600` | The RPC demo example's run time. |
-| `WBS_AUDIO_PROFILE_DIR` | `audio-profiles` beside the log | The folder of the stored loudness of recordings, which MATCH of the recording players reads (`wbs-audio-profile --store <folder>` fills it). |
+| `WBS_AUDIO_PROFILE_DIR` | `audio-profiles` beside the log | The folder of the stored loudness of recordings, which MATCH of the recording players reads. `apps/audio-profiles` fills it in the background, and `wbs-audio-profile --store <folder>` by hand. |
 | `WBS_SAMPLES_URL` | the public wbs-samples library | Another copy of the sample track library for the carts and the loop player (a test, or a mirror on a network with no internet). |
 | `WBS_MOS_MEDIA_QUOTA` | 16 GiB | The size limit, in bytes, of the folder that MOS (Media Object Server protocol) media is copied into. A copy that would pass it is refused. |
 | `WBS_SIP_PASSWORD` | none | The password of the telephone account, for the command line trial `wbs-telephone` only (SIP (Session Initiation Protocol); utils/telephone). |

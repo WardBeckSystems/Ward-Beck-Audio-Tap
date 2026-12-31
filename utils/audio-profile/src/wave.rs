@@ -3,7 +3,8 @@
 //! 4 gigabytes. The checksum of the audio is made in the same pass.
 //!
 //! The extent of the audio is found by the same rule as the identity of a SPROCKETS recording
-//! (WardBeckSystems/WBSps.ca-Site-building-tools#139), so both give the same checksum.
+//! (WardBeckSystems/WBSps.ca-Site-building-tools#139), so both give the same checksum. One damaged file is an exception: an
+//! RF64 or BW64 file whose `ds64` chunk says less audio than there is. It is measured to the end, and that is told.
 
 use sha2::{Digest, Sha256};
 use std::fs::File;
@@ -15,6 +16,8 @@ const READ_SIZE: usize = 1 << 20;
 /// The most channels and the range of sample rates that a file may name. Why: a damaged header must not fill the memory.
 const MOST_CHANNELS: u16 = 1024;
 const RATES: std::ops::RangeInclusive<u32> = 8_000..=768_000;
+/// Chunks that programs put after the audio. Why: one of them ends the audio also when the file was cut short inside it.
+const CHUNKS_AFTER_AUDIO: [&[u8; 4]; 13] = [b"LIST", b"iXML", b"bext", b"axml", b"chna", b"cue ", b"smpl", b"inst", b"id3 ", b"ID3 ", b"JUNK", b"PAD ", b"FLLR"];
 /// The format codes of the format chunk.
 const CODE_INTEGER: u16 = 1;
 const CODE_FLOAT: u16 = 3;
@@ -140,6 +143,8 @@ struct Chunks {
     audio_start: u64,
     /// The size that the header says. None: it says that the size is not known.
     declared: Option<u64>,
+    /// True: the size of the audio has to be in the `ds64` chunk.
+    is_size_in_long_chunk: bool,
 }
 
 /// Reads the four letters and the size of the next chunk. None at the end, or where no chunk starts.
@@ -171,7 +176,7 @@ fn read_chunks(file: &mut BufReader<File>) -> Result<Chunks, String> {
             b"fmt " => format = Some(Format::parse(&chunk_bytes(file, size, 40)?)?),
             b"data" => {
                 let declared = if size == u32::MAX { long_size } else { Some(u64::from(size)) };
-                return Ok(Chunks { format: format.ok_or("no format before the audio")?, audio_start: start, declared });
+                return Ok(Chunks { format: format.ok_or("no format before the audio")?, audio_start: start, declared, is_size_in_long_chunk: size == u32::MAX });
             }
             _ => {}
         }
@@ -197,6 +202,37 @@ fn audio_length(declared: Option<u64>, present: u64, frame_size: u64) -> (u64, O
     }
 }
 
+/// Tells if chunks go on from `position` to the end of the file, and not audio.
+fn is_end_of_audio(file: &mut (impl Read + Seek), mut position: u64, file_length: u64) -> std::io::Result<bool> {
+    let mut is_after_a_chunk = false;
+    while position + 8 <= file_length {
+        file.seek(SeekFrom::Start(position))?;
+        let Some((name, size)) = chunk_header(file) else { return Ok(false) };
+        let end = position + 8 + u64::from(size);
+        if end > file_length {
+            return Ok(is_after_a_chunk || CHUNKS_AFTER_AUDIO.contains(&&name));
+        }
+        is_after_a_chunk = true;
+        position = end + u64::from(size % 2);
+    }
+    // One byte can be a filler. More bytes, too few for a chunk, are the last frames.
+    Ok(is_after_a_chunk || file_length.saturating_sub(position) <= 1)
+}
+
+/// Checks the size of the audio in the `ds64` chunk of an RF64 or BW64 file. Gives what is wrong with it: then the audio goes
+/// to the end of the file. A size that is too large is found by `audio_length`.
+fn long_size_fault(file: &mut (impl Read + Seek), chunks: &Chunks, file_length: u64) -> std::io::Result<Option<String>> {
+    if !chunks.is_size_in_long_chunk {
+        return Ok(None);
+    }
+    let Some(size) = chunks.declared else { return Ok(Some("the ds64 chunk does not say the size of the audio".into())) };
+    let present = file_length.saturating_sub(chunks.audio_start);
+    if size > present || is_end_of_audio(file, chunks.audio_start + size + size % 2, file_length)? {
+        return Ok(None);
+    }
+    Ok(Some(format!("the ds64 chunk says too little: {size} bytes of audio, and audio goes on after them to {present}")))
+}
+
 impl WaveReader {
     /// Opens the file at `path` for reading only.
     pub fn open(path: &Path) -> Result<WaveReader, String> {
@@ -208,10 +244,15 @@ impl WaveReader {
         if ![b"RIFF", b"RF64", b"BW64"].iter().any(|name| form.starts_with(*name)) || &form[8..] != b"WAVE" {
             return Err("not a WAVE file".into());
         }
-        let Chunks { format, audio_start, declared } = read_chunks(&mut file)?;
+        let chunks = read_chunks(&mut file)?;
+        // A RIFF file with no size is a recording of SPROCKETS from before RF64: nothing is wrong with it.
+        let long_fault = if form.starts_with(b"RIFF") { None } else { long_size_fault(&mut file, &chunks, file_length).map_err(|error| error.to_string())? };
+        let Chunks { format, audio_start, declared, .. } = chunks;
+        let declared = declared.filter(|_| long_fault.is_none());
         let (bytes_left, damage) = audio_length(declared, file_length.saturating_sub(audio_start), format.frame_size() as u64);
+        file.seek(SeekFrom::Start(audio_start)).map_err(|error| error.to_string())?;
         let container = String::from_utf8_lossy(&form[..4]).into_owned();
-        Ok(WaveReader { file, format, container, damage: damage.into_iter().collect(), bytes_left, checksum: Sha256::new(), bytes: Vec::new() })
+        Ok(WaveReader { file, format, container, damage: long_fault.into_iter().chain(damage).collect(), bytes_left, checksum: Sha256::new(), bytes: Vec::new() })
     }
 
     /// Reads at most `frame_count` frames into one list for each channel, and gives the number of frames. 0: the end.

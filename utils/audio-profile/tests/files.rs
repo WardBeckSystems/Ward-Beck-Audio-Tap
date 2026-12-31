@@ -187,6 +187,56 @@ fn long_file_forms_are_read() {
     }
 }
 
+/// An RF64 file with the size of the audio in its ds64 chunk that `said` gives, and `after` behind the audio.
+fn long_file(said: Option<u64>, channel: &[f64], after: &[u8]) -> Vec<u8> {
+    let mut plain = wave_bytes(&[channel.to_vec()], 48_000, Written::Integer24, None);
+    let size_at = plain.windows(4).position(|bytes| bytes == b"data").unwrap() + 4;
+    plain[size_at..size_at + 4].fill(0xFF);
+    let mut long = b"RF64\xFF\xFF\xFF\xFFWAVE".to_vec();
+    if let Some(said) = said {
+        long.extend(b"ds64\x1C\0\0\0");
+        long.extend([0; 8]);
+        long.extend(said.to_le_bytes());
+        long.extend([0; 12]);
+    }
+    long.extend(&plain[12..]);
+    long.extend(after);
+    long
+}
+
+#[test]
+fn a_missing_or_too_small_size_in_the_long_chunk_is_told_and_all_the_audio_is_measured() {
+    let channel = tones(48_000, &[(1.0, -20.0)]);
+    let right = channel.len() as u64 * 3;
+    let expected = profile_of_bytes(&long_file(Some(right), &channel, b""), &defaults()).unwrap();
+    assert!(expected.damage.is_empty() && expected.file.frame_count == 48_000);
+    for (said, reason) in [(None, "does not say the size"), (Some(0), "says too little: 0 bytes"), (Some(right / 2), "says too little: 72000 bytes"), (Some(right - 9), "says too little"), (Some(right - 3), "says too little")] {
+        let profile = profile_of_bytes(&long_file(said, &channel, b""), &defaults()).unwrap();
+        assert!(profile.damage.len() == 1 && profile.damage[0].contains(reason), "{said:?}: {:?}", profile.damage);
+        assert_eq!((&profile.measures, &profile.audio_sha256), (&expected.measures, &expected.audio_sha256), "{said:?}");
+    }
+    // Chunks after the audio are no audio, also when the last one was cut short.
+    for after in [&b"LIST\x04\0\0\0infoabcd\x01\0\0\0x\0"[..], b"abcd\x01\0\0\0x\0abcd\xFF\0\0\0x", b"iXML\xFF\0\0\0<BW", b"\0"] {
+        let profile = profile_of_bytes(&long_file(Some(right), &channel, after), &defaults()).unwrap();
+        assert!(profile.damage.is_empty() && profile.audio_sha256 == expected.audio_sha256, "{after:?}: {:?}", profile.damage);
+    }
+}
+
+#[test]
+fn a_measurement_waits_goes_on_and_stops() {
+    let folder = Folder::new();
+    let path = write(&folder, "take.wav", &wave_bytes(&[tones(8_000, &[(4.0, -20.0)])], 8_000, Written::Integer16, None));
+    let mut steps = [Step::Wait, Step::GoOn, Step::GoOn, Step::Wait, Step::Wait].into_iter();
+    let waited = profile_file_in_turns(&path, &defaults(), &mut || steps.next().unwrap_or(Step::GoOn)).unwrap().unwrap();
+    assert_eq!(waited, profile_file(&path, &defaults()).unwrap());
+    let mut asked = 0;
+    let stopped = profile_file_in_turns(&path, &defaults(), &mut || {
+        asked += 1;
+        if asked < 3 { Step::GoOn } else { Step::Stop }
+    });
+    assert_eq!((stopped, asked), (Ok(None), 3));
+}
+
 #[test]
 fn every_way_to_write_samples_reads_the_same() {
     let channel = tones(48_000, &[(4.0, -20.0)]);

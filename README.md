@@ -590,6 +590,7 @@ answers with an inert default, so any application can be left out of a build.
 | `apps/x-camera-follow` | `/api/camera-follow`, `/api/camera-follow/log` | CAMERA FOLLOW: an automatic camera director; an ATEM switcher follows the person who talks ([README](apps/x-camera-follow/README.md)) |
 | `apps/daw` | `/api/daw` | The list of Ward-Beck plug-ins that run in a DAW (Digital Audio Workstation) on this computer |
 | `apps/ledger` | `/api/ledger` | The asset ledger: what happened to each recording, and the scrubber that finds changed audio ([utils/asset-ledger](utils/asset-ledger/README.md)) |
+| `apps/audio-profiles` | `/api/audio-profiles` | The loudness of finished recordings and imported files, measured in the background for MATCH ([README](apps/audio-profiles/README.md)) |
 | `apps/as-run` | `/api/as-run` | The as-run log: what the players really played, beside a planned log ([utils/as-run-log](utils/as-run-log/README.md)) |
 | `apps/delivery` | `/api/delivery` | Delivery packages: files rendered to a delivery profile, checked, with a manifest ([utils/delivery-package](utils/delivery-package/README.md)) |
 | `apps/recording-player` | `/api/recording-player` | Four players of finished recordings and virtual clips, by UUID and to the sample, with MATCH and a comparison of two ([utils/recording-player](utils/recording-player/README.md)) |
