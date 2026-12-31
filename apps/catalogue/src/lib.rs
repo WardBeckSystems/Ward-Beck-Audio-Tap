@@ -40,6 +40,7 @@
 //! GET  /api/catalogue/ebucore?uuid=…     the EBUCore XML (Extensible Markup Language) document; &form=rdf: as linked data,
 //!                                        RDF (Resource Description Framework); &data_types=titles,languages: XML with these
 //!                                        data types only, never rights
+//! GET, POST /api/catalogue/unregistered: the media files that the catalogue does not know (unregistered.rs)
 //! GET, POST /api/catalogue/takes, /categories (takes.rs), /music, /alike (listener.rs), /tiers (tiers.rs)
 //! POST /api/catalogue {"action": "register", path | uuid}
 //!                     {"action": "add",      uuid, data_type, value, source?, revision?, privileged?}
@@ -81,6 +82,7 @@ mod roles;
 mod sidecars;
 mod takes;
 mod tiers;
+mod unregistered;
 
 pub use plugin::plug;
 

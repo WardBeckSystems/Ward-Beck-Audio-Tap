@@ -10,7 +10,9 @@ publish.workspace = true
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
-uuid = "1"
+# as in the import, whose record is written here for a file that has no UUID
+sha2 = "0.10"
+uuid = { version = "1", features = ["v7"] }
 wbs-asset-address.workspace = true
 wbs-asset-catalogue.workspace = true
 wbs-asset-ledger.workspace = true

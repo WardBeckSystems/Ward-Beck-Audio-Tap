@@ -12,6 +12,8 @@ file. The crate `wbs-asset-catalogue` is a library; `apps/catalogue` gives it it
 - **Declared, never guessed.** Each value has its source (`operator`, `file`, `import`, `measurement`). What nobody
   declared is absent: no empty text and no "unknown".
 - **An edit is one transaction.** The search finds it as soon as it is answered. It writes to no audio file.
+- **A file whose UUID is in a record beside it** (an import) is registered with `register_place` (`src/places.rs`), which takes
+  the UUID from the caller. `places` gives every place that the catalogue knows (#141).
 - **An archived asset is never written to.** Every asset is archived, but for one whose file says that it is an export: it
   names its source, and its recipe is an export.
 - **The names are those of EBUCore** (EBU (European Broadcasting Union) Tech 3293, schema 1.10.1). A term has a label and,

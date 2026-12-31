@@ -45,6 +45,7 @@ const PLACES: &[(&str, Touches, &str)] = &[
     ("SUB MODULE - core/utils/mxl/src/sweep.rs", NoRecording, "live signals in shared memory (MXL (Media eXchange Layer) flows and rings)"),
     ("SUB MODULE - core/utils/sdp/src/files.rs", NoRecording, "settings or state of the program: written beside, then renamed"),
     ("apps/aes67/src/remembered.rs", NoRecording, "settings or state of the program: written beside, then renamed"),
+    ("apps/catalogue/src/unregistered.rs", ItsOwn, "its own unfinished record `<name>.json` beside a file with no UUID; the rename never goes over a file"),
     ("apps/as-run/src/settings.rs", NoRecording, "settings or state of the program: written beside, then renamed"),
     ("apps/catalogue/src/takes.rs", NoRecording, "the imported list of sound categories"),
     ("apps/cbc/src/domain.rs", NoRecording, "a fetched test stream and its flows"),

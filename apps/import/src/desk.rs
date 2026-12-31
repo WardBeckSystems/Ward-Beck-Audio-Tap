@@ -21,6 +21,8 @@ const MOST_JOBS: usize = 50;
 const MOST_UPLOADS: usize = 4;
 const LONGEST_SILENCE: Duration = Duration::from_secs(600);
 const LOOK_AT_UPLOADS: Duration = Duration::from_secs(60);
+/// The most bytes of a file that one answer has: as many as one part of an upload.
+const MOST_PART_BYTES: u64 = 4 << 20;
 /// The most assets that a search gives.
 const MOST_FOUND: usize = 200;
 
@@ -294,6 +296,17 @@ impl Desk {
     pub fn record(&self, identifier: &Uuid) -> Option<Record> {
         let open = lock(&self.stores).clone();
         open.values().find_map(|store| store.record(identifier))
+    }
+
+    /// Gives the part of the file of an asset that starts at byte `from`. None: there is no such asset, or it is in the quarantine.
+    pub fn part_of_file(&self, identifier: &Uuid, from: u64) -> Result<Option<Vec<u8>>, String> {
+        let open = lock(&self.stores).clone();
+        for store in open.values() {
+            if let Some(part) = store.read_part(identifier, from, MOST_PART_BYTES).map_err(|failure| failure.to_string())? {
+                return Ok(Some(part));
+            }
+        }
+        Ok(None)
     }
 
     // ── The worker ──────────────────────────────────────────────────────────────────────────────────────────────────

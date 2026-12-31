@@ -170,7 +170,7 @@ fn check_people() {
 
 /// The quarantine and the last check, as their own routes give them.
 struct Reporters;
-static REPORTS: std::sync::Mutex<[Option<Value>; 3]> = std::sync::Mutex::new([None, None, None]);
+pub(crate) static REPORTS: std::sync::Mutex<[Option<Value>; 3]> = std::sync::Mutex::new([None, None, None]);
 
 impl wbs_plugin::Plugin for Reporters {
     fn name(&self) -> &'static str {
@@ -179,7 +179,7 @@ impl wbs_plugin::Plugin for Reporters {
 
     fn get(&self, path: &str, query: &str) -> Option<wbs_plugin::RouteResult> {
         let place = ["/api/import", "/api/ledger/scrub", "/api/sprockets/asset"].iter().position(|own| *own == path)?;
-        assert!(["quarantine=1", "", &format!("uuid={MOVED}"), &format!("uuid={}", crate::tiers::tests::TAKE)].contains(&query), "{query}");
+        assert!(["quarantine=1", ""].contains(&query) || query.starts_with("uuid="), "{query}");
         REPORTS.lock().unwrap()[place].as_ref().map(|report| Ok(wbs_plugin::json_reply(report)))
     }
 }
@@ -369,4 +369,5 @@ fn the_routes_register_edit_search_and_export() {
     let log = std::fs::read_to_string(wbs_log::log_path()).unwrap_or_default();
     assert!(!log.contains("Nuit") && !log.contains("A. Person") && !log.contains("Testa"), "{log}");
     crate::listener::tests::a_take_is_listened_to_found_and_compared();
+    crate::unregistered::tests::what_nobody_registered_is_listed_and_kept();
 }
