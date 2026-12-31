@@ -373,4 +373,6 @@ fn post(fields: Map<String, Value>) -> Result<Value> {
 }
 
 #[cfg(test)]
+mod address_tests;
+#[cfg(test)]
 pub(crate) mod tests;
