@@ -62,8 +62,6 @@ const KEYFRAME_ROUTES: [&str; 12] = [
 const PARAMETERS_ROUTE: &str = "/api/params";
 /// The fields of a parameter that the keyframe keeps.
 const PARAMETER_FIELDS: [&str; 6] = ["path", "module", "label", "kind", "unit", "value"];
-/// A field whose name holds one of these words is a secret.
-const SECRET_NAMES: [&str; 5] = ["password", "passphrase", "secret", "token", "credential"];
 /// Seconds that TAI is ahead of UTC.
 const ATOMIC_OFFSET: u64 = 37;
 /// How often SPROCKETS is asked while a take is waited for or runs.
@@ -99,11 +97,8 @@ fn stamp(at: SystemTime) -> Map<String, Value> {
     fields
 }
 
-/// Tells if a field of this name holds a secret.
-fn secret(name: &str) -> bool {
-    let name = name.to_ascii_lowercase();
-    SECRET_NAMES.iter().any(|word| name.contains(word))
-}
+/// Tells if a field of this name holds a secret (the same list as the console file and the support zip).
+use wbs_common::secret_name::is_secret_name as secret;
 
 mod secrets;
 pub use secrets::redact;

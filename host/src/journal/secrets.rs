@@ -63,13 +63,13 @@ mod tests {
         let mut body = json!({
             "source": "rtsp://operator:hunter1@192.0.2.9:554/live?channel=1",
             "list": ["https://example.test/whip?stream_key=hunter2&layer=2&access_token=hunter3", "rtmp://hunter4@example.test"],
-            "label": "VOX? token=no address", "mail": "someone@example.test",
+            "label": "VOX? token=no address", "mail": "someone@example.test", "community": "hunter5", "stream_key": "hunter6",
         });
         redact(&mut body);
         assert_eq!(body, json!({
             "source": "rtsp://[redacted]@192.0.2.9:554/live?channel=1",
             "list": ["https://example.test/whip?stream_key=[redacted]&layer=2&access_token=[redacted]", "rtmp://[redacted]@example.test"],
-            "label": "VOX? token=no address", "mail": "someone@example.test",
+            "label": "VOX? token=no address", "mail": "someone@example.test", "community": "[redacted]", "stream_key": "[redacted]",
         }));
     }
 
