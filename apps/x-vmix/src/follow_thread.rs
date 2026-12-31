@@ -41,6 +41,10 @@ pub fn turret_flow(number: usize) -> String {
     format!("wbs-coms-mic{number}")
 }
 
+/// The most samples of all channels together that one tick reads. Why: another program can have a flow of this name with
+/// many channels and a long ring, and what is read is memory.
+const MOST_SAMPLES: usize = 5 * 48_000 * 64;
+
 /// The reader of one turret's microphone flow between ticks: its flow and where the last read stopped.
 #[derive(Default)]
 struct FlowReader {
@@ -65,8 +69,8 @@ impl FlowReader {
         }
         let last = self.last_head.replace(head)?;
         let count = (head + length - last) % length;
-        // a reader more than half a ring behind skips to the live edge
-        if count == 0 || count > length / 2 {
+        // a reader more than half a ring behind, or behind by more than one read may hold, skips to the live edge
+        if count == 0 || count > length / 2 || count > MOST_SAMPLES / information.channel_count.max(1) {
             return None;
         }
         let peak = reader.read_planar(flow, last, count).iter().flatten().fold(0.0f32, |peak, sample| peak.max(sample.abs()));
@@ -284,18 +288,28 @@ mod tests {
     /// there. Each look at the head moves it 2400 frames (50 milliseconds at 48 kHz).
     struct FakeMxl {
         head: AtomicUsize,
+        /// The head of a flow of 1024 channels, 20000 frames further at each look.
+        wide_head: AtomicUsize,
     }
     const RING: usize = 48_000;
+    const WIDE_RING: usize = 480_000;
     impl wbs_plugin::services::Mxl for FakeMxl {
         fn flow_information(&self, flow_id: &str) -> Option<wbs_plugin::services::FlowInformation> {
+            if flow_id == "wide" {
+                return Some(wbs_plugin::services::FlowInformation { flow_id: flow_id.into(), channel_count: 1024, sample_rate: 48_000, buffer_length: WIDE_RING, ..Default::default() });
+            }
             ["wbs-coms-mic1", "wbs-coms-mic2"].contains(&flow_id).then(|| wbs_plugin::services::FlowInformation {
                 flow_id: flow_id.into(), channel_count: 1, sample_rate: 48_000, buffer_length: RING, ..Default::default()
             })
         }
         fn write_head(&self, flow_id: &str) -> Option<usize> {
+            if flow_id == "wide" {
+                return Some(self.wide_head.fetch_add(20_000, Ordering::Relaxed) % WIDE_RING);
+            }
             self.flow_information(flow_id).map(|_| self.head.fetch_add(2400, Ordering::Relaxed) % RING)
         }
         fn read_planar(&self, flow_id: &str, _start: usize, count: usize) -> Vec<Vec<f32>> {
+            assert_ne!(flow_id, "wide", "one read of {count} frames of 1024 channels");
             let amplitude = if flow_id == "wbs-coms-mic1" { 0.1 } else { 0.0 };
             vec![(0..count).map(|frame| if frame % 2 == 0 { amplitude } else { -amplitude }).collect()]
         }
@@ -304,7 +318,7 @@ mod tests {
     /// A turret talks when the new samples of its microphone flow peak over the THRESHOLD; a silent or missing flow does not.
     #[test]
     fn turret_microphone_flows_are_read_through_the_mxl_reader() {
-        wbs_plugin::services::provide_mxl(Box::new(FakeMxl { head: AtomicUsize::new(0) }));
+        wbs_plugin::services::provide_mxl(Box::new(FakeMxl { head: AtomicUsize::new(0), wide_head: AtomicUsize::new(0) }));
         let mut follow = AudioFollow::default();
         let mut readers: Vec<FlowReader> = (0..GPIS).map(|_| FlowReader::default()).collect();
         // the first look only finds where the heads are
@@ -317,6 +331,9 @@ mod tests {
         // a THRESHOLD over the speech: not talking
         follow.apply(serde_json::json!({"gpi": 1, "threshold_db": -10}).as_object().unwrap()).unwrap();
         assert!(!read_detectors(&follow, &mut readers).talking[0]);
+        // a flow of many channels that is far ahead is not read
+        let mut wide = FlowReader::default();
+        assert_eq!((wide.peak_decibels("wide"), wide.peak_decibels("wide")), (None, None));
         // OFF reads nothing
         follow.apply(serde_json::json!({"gpi": 1, "source": "off"}).as_object().unwrap()).unwrap();
         assert!(!read_detectors(&follow, &mut readers).talking[0]);
