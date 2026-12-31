@@ -19,6 +19,9 @@ SECRET_PARTS = ("password", "passwd", "passphrase", "secret", "token", "communit
                 "apikey", "privatekey", "streamkey", "accesskey", "psk")
 # snmp.json keeps the community of an SNMP (Simple Network Management Protocol) version 2c source as "user".
 MORE_NAMES = {"snmp.json": ("user",)}
+# Names with a secret word in them that hold no secret. catalogue-roles.json names the role of a caller who showed the token:
+# without the line nobody could lift a legal hold after a restore.
+PLAIN_NAMES = {"catalogue-roles.json": ("this-computer-with-token",)}
 # The well known default community, and what other programs write in the place of a secret.
 NOT_SECRET = ("public", "[removed]", "[redacted]")
 
@@ -67,26 +70,28 @@ def names_a_secret(fields):
     return any(isinstance(fields.get(name), str) and is_secret_name(fields[name]) for name in ("path", "key"))
 
 
-def clean_object(fields, more_names, place, places):
+def clean_object(fields, names, place, places):
     """Gives an object without its secrets, and adds the place of each to `places`."""
     clean = {}
     pair = names_a_secret(fields)
     for name, value in fields.items():
         here = f"{place}/{name}" if place else name
-        secret = is_secret_name(name) or name in more_names or (pair and name == "value")
+        more_names, plain_names = names
+        secret = (is_secret_name(name) and name not in plain_names) or name in more_names or (pair and name == "value")
         if secret and holds_something(value):
             places.append(here)
         else:
-            clean[name] = clean_tree(value, more_names, here, places)
+            clean[name] = clean_tree(value, names, here, places)
     return clean
 
 
-def clean_tree(value, more_names, place, places):
-    """Gives a JSON (JavaScript Object Notation) tree without its secrets, and adds the place of each to `places`."""
+def clean_tree(value, names, place, places):
+    """Gives a JSON (JavaScript Object Notation) tree without its secrets, and adds the place of each to `places`. `names` is
+    (more names that are secrets in this file, names that are none in it)."""
     if isinstance(value, dict):
-        return clean_object(value, more_names, place, places)
+        return clean_object(value, names, place, places)
     if isinstance(value, list):
-        return [clean_tree(item, more_names, f"{place}/{position}" if place else str(position), places) for position, item in enumerate(value)]
+        return [clean_tree(item, names, f"{place}/{position}" if place else str(position), places) for position, item in enumerate(value)]
     if isinstance(value, str):
         clean = clean_text(value)
         if clean != value:
@@ -102,7 +107,8 @@ def clean_settings(file_name, contents):
     """
     places = []
     try:
-        clean = clean_tree(json.loads(contents.decode("utf-8")), MORE_NAMES.get(file_name, ()), "", places)
+        names = (MORE_NAMES.get(file_name, ()), PLAIN_NAMES.get(file_name, ()))
+        clean = clean_tree(json.loads(contents.decode("utf-8")), names, "", places)
     except RecursionError as error:
         raise ValueError("nested too deep") from error
     if not places:
@@ -126,7 +132,7 @@ def lines_with_a_secret(lines):
     for line in lines:
         places = []
         try:
-            clean_tree(json.loads(line), (), "", places)
+            clean_tree(json.loads(line), ((), ()), "", places)
         except (ValueError, RecursionError):
             continue
         count += bool(places)

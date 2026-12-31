@@ -1,0 +1,19 @@
+# Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+# One backup of a Tap (WardBeckSystems/WBSps.ca-Site-building-tools#164). A user unit, as the Tap itself.
+# No installer copies this file and nothing enables it: linux/backup/README.md says how a person does it.
+# The folders are in the file that EnvironmentFile names. Without that file the unit does nothing.
+[Unit]
+Description=Ward-Beck Audio Tap: one backup to the store that the owner named
+Documentation=https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/blob/main/linux/backup/README.md
+ConditionPathExists=%h/.config/ward-beck-audio-tap-backup/backup.env
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.config/ward-beck-audio-tap-backup/backup.env
+# The store was made by a person with --new-store. So a disk that is not connected refuses the backup, and
+# the computer's own disk is not filled.
+ExecStart=/usr/bin/python3 ${WBS_BACKUP_TOOL} backup --store ${WBS_BACKUP_STORE} --state ${WBS_BACKUP_STATE} --configuration ${WBS_BACKUP_CONFIGURATION} --recordings ${WBS_BACKUP_RECORDINGS}
+# The Tap comes first: the backup takes the processor and the disk only when nothing else wants them.
+Nice=19
+IOSchedulingClass=idle
+# Exit 1 (a take was running and was not copied, or a stored file is damaged) shows as failed: a person looks.

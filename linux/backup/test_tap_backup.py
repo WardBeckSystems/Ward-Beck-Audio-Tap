@@ -7,6 +7,7 @@ Usage:  python3 linux/backup/test_tap_backup.py
         WBS_BACKUP_TEST_SMALL_DISK=FOLDER names an empty disk of about 8 megabytes for the test of a full disk (README.md).
 """
 
+import configparser
 import contextlib
 import json
 import os
@@ -69,6 +70,13 @@ SETTINGS = {
 def tool(*words, **choices):
     """Runs the tool. Gives its answer."""
     return subprocess.run([sys.executable, str(TOOL), *map(str, words)], capture_output=True, text=True, check=False, **choices)
+
+
+def folders_word(word, folders):
+    """Gives one word of the command of the unit with its ${NAME} filled in."""
+    for name, folder in folders.items():
+        word = word.replace("${" + name + "}", str(folder))
+    return word
 
 
 def contents_of(folder):
@@ -195,6 +203,77 @@ class BackupTest(unittest.TestCase):
         self.assertEqual(len(self.finished()), 3)
         _, folder, _ = self.restore(backup=first["name"])
         self.assertEqual((folder / "recordings/Day 1/take 1.wav").stat().st_size, 300_000)
+
+    def test_the_ledger_the_roles_and_the_queues_go_there_and_back(self):
+        ledger = self.state / "asset-ledger"
+        ledger.mkdir()
+        lines = '{"number": 1, "event": "made", "hash": "aa"}\n{"number": 2, "event": "override", "previous": "aa", "hash": "bb"}\n'
+        (ledger / "ledger-000001.jsonl").write_text(lines)
+        (ledger / "ledger.lock").write_text("")
+        # The roles in the form of utils/asset-catalogue/roles.json. The name of one caller has the word "token" in it, and it is no secret.
+        roles = {"roles": {"keeper": ["descriptive", "technical", "rights"]}, "callers": {"this-computer": "editor", "this-computer-with-token": "keeper"}}
+        others = {"catalogue-roles.json": roles, "audio-profile-queue.json": {"waiting": []},
+                  "import-watch.json": {"taken": {"/media/card/a.wav": {"length": 3}}}}
+        for name, value in others.items():
+            (self.state / name).write_text(json.dumps(value))
+        # In another file the same name is taken for a secret, as every name with that word.
+        (self.state / "other.json").write_text(json.dumps({"this-computer-with-token": "made-up-nine"}))
+        _, manifest = self.back_up()
+        self.assertEqual(manifest["result"], "complete")
+        _, folder, report = self.restore()
+        self.assertEqual(report["result"], "passed")
+        self.assertEqual(json.loads((folder / "state/other.json").read_text()), {})
+        self.assertEqual((folder / "state/asset-ledger/ledger-000001.jsonl").read_text(), lines, "each line as it is: the chain of the ledger holds")
+        for name, value in others.items():
+            self.assertEqual(json.loads((folder / "state" / name).read_text()), value)
+
+    # The timer, which nothing installs.
+
+    UNITS = ("ward-beck-audio-tap-backup.service", "ward-beck-audio-tap-backup.timer")
+
+    def unit(self, name):
+        """Reads a unit file as systemd does: sections with keys, the case of a key kept."""
+        parser = configparser.ConfigParser(interpolation=None, strict=False)
+        parser.optionxform = str
+        parser.read_string((HERE / name).read_text())
+        return parser
+
+    def test_the_units_are_read_by_systemd(self):
+        service, timer = (self.unit(name) for name in self.UNITS)
+        self.assertEqual((service["Service"]["Type"], timer["Install"]["WantedBy"], timer["Timer"]["Persistent"]), ("oneshot", "timers.target", "true"))
+        self.assertNotIn("Install", service, "only the timer starts it")
+        if not shutil.which("systemd-analyze"):
+            self.skipTest("no systemd-analyze on this computer")
+        # In a folder of its own: systemd looks for the service of the timer beside it.
+        folder = self.base / "units"
+        folder.mkdir()
+        for name in self.UNITS:
+            shutil.copy(HERE / name, folder)
+        answer = subprocess.run(["systemd-analyze", "verify", "--user", *(str(folder / name) for name in self.UNITS)], capture_output=True, text=True, check=False)
+        about_these = [line for line in answer.stderr.splitlines() if "ward-beck-audio-tap-backup" in line]
+        self.assertEqual((answer.returncode, about_these), (0, []), answer.stderr)
+        calendar = subprocess.run(["systemd-analyze", "calendar", timer["Timer"]["OnCalendar"]], capture_output=True, text=True, check=False)
+        self.assertEqual(calendar.returncode, 0, calendar.stderr)
+
+    def test_the_command_of_the_unit_makes_a_backup(self):
+        tool("backup", "--store", self.store, "--new-store", "--state", self.state, "--settle-seconds", 0)
+        spaced = self.base / "recordings of the week"
+        self.recordings.rename(spaced)
+        folders = {"WBS_BACKUP_TOOL": TOOL, "WBS_BACKUP_STORE": self.store, "WBS_BACKUP_STATE": self.state,
+                   "WBS_BACKUP_CONFIGURATION": self.configuration, "WBS_BACKUP_RECORDINGS": spaced}
+        example = dict(line.split("=", 1) for line in (HERE / "backup.env.example").read_text().splitlines() if line and not line.startswith("#"))
+        self.assertEqual(set(example), set(folders), "the example names what the unit reads")
+        # systemd gives ${NAME} as one word, spaces and all.
+        words = [folders_word(word, folders) for word in self.unit(self.UNITS[0])["Service"]["ExecStart"].split()]
+        self.assertEqual(words[0], "/usr/bin/python3")
+        answer = subprocess.run([sys.executable, *words[1:], "--settle-seconds", "0"], capture_output=True, text=True, check=False)
+        self.assertEqual(answer.returncode, 0, answer.stdout + answer.stderr)
+        self.assertEqual(len(self.finished()), 2)
+        self.assertIn("Day 1/take 1.wav", [entry["path"] for entry in self.newest_manifest()["files"]])
+
+    def test_no_installer_knows_the_units(self):
+        for script in sorted(HERE.parent.glob("*.sh")):
+            self.assertNotIn("ward-beck-audio-tap-backup", script.read_text(), script.name)
 
     # Secrets.
 

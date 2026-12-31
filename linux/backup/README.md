@@ -3,7 +3,8 @@
 
 `tap_backup.py` copies the settings, the saved consoles, the asset catalogue and the recordings with their sidecar files
 and journals, while the Tap runs (WardBeckSystems/WBSps.ca-Site-building-tools#164). Python 3.8 or later on Linux, nothing
-to install, no network. It has no default folders, no timer and no copy to another place: you name each folder.
+to install, no network. It has no default folders and no copy to another place: you name each folder. A timer for one
+backup each day is here and is not installed ([below](#a-backup-each-day)).
 
 ```sh
 mkdir /mnt/backup-disk/tap            # an empty folder on another disk
@@ -42,6 +43,10 @@ stop the Tap and copy the files from there yourself.
 | recordings and everything beside them | byte for byte, with date and mode; not while a program writes to them or for 30 seconds after (`--settle-seconds`) |
 | links | as links; what they point to is copied only when it is in a source folder |
 
+Everything else in the state folder is copied too: the asset ledger (`asset-ledger/`, each line as it is), the roles of the
+catalogue (`catalogue-roles.json`), the queue of the loudness measurements and the memory of the watch folder. The loudness
+profiles themselves and the proxies are in cache folders outside the state folder: they are made again and are not copied.
+
 Left out, and told in the manifest: the log, the speech models, the heard stream descriptions, the long delay's ring, half
 files (`*.tmp`) and the chat record (personal data that the Tap keeps for 30 days; `--include-chat` takes it).
 
@@ -76,6 +81,29 @@ A recording with the same size, dates and file number as in the last backup is n
 finds a source disk that changes files silently, and stores a damaged stored file again.
 
 One backup store is one copy. A second disk and a copy in another building are for the owner to choose.
+
+## A backup each day
+
+`ward-beck-audio-tap-backup.service` and `.timer` are user units for systemd. **No installer copies them and nothing
+enables them**: a backup that runs by itself needs a store that a person chose. To use them:
+
+```sh
+mkdir -p ~/.config/ward-beck-audio-tap-backup ~/.config/systemd/user
+cp linux/backup/backup.env.example ~/.config/ward-beck-audio-tap-backup/backup.env   # then write your folders into it
+cp linux/backup/ward-beck-audio-tap-backup.service linux/backup/ward-beck-audio-tap-backup.timer ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user start ward-beck-audio-tap-backup.service      # one backup now; make the store with --new-store before
+journalctl --user -u ward-beck-audio-tap-backup.service        # what it said
+systemctl --user enable --now ward-beck-audio-tap-backup.timer # from now on each day at 03:30
+```
+
+The time is a suggestion: change `OnCalendar` to an hour with no show. A computer that was off then makes the backup after its
+next start. The backup runs at the lowest priority of the processor and of the disk. When a take runs at that time it is not
+copied, and the unit shows as failed (exit 1) so that somebody looks: `systemctl --user --failed`. To stop it:
+`systemctl --user disable --now ward-beck-audio-tap-backup.timer`.
+
+**The owner's to choose:** the store is not encrypted, so the disk, or the folder on it, has to be (LUKS (Linux Unified Key
+Setup) or the like), and a copy in another building is not made by this tool.
 
 ## Tests
 
