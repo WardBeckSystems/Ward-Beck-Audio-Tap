@@ -16,6 +16,25 @@ pub const WIDE_EVERY_RANGE: (f64, f64) = (0.0, 600.0);
 pub const DEVICES: u64 = 8;
 pub const MIX_EFFECTS: u64 = 4;
 
+/// Which switcher the director cuts.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Mixer {
+    /// an ATEM switcher of the BLACKMAGIC plugin: `device` and `mix_effect`
+    #[default]
+    Atem,
+    /// the MXL (Media eXchange Layer) VISION MIXER: `mix_effect`
+    VisionMixer,
+}
+
+/// The words of the two mixers in the file, the API (Application Programming Interface) and the parameter.
+pub const MIXERS: [&str; 2] = ["atem", "vision-mixer"];
+
+impl Mixer {
+    pub fn word(self) -> &'static str {
+        MIXERS[self as usize]
+    }
+}
+
 /// One row of the map. 0: none.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Row {
@@ -25,6 +44,7 @@ pub struct Row {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
+    pub mixer: Mixer,
     /// the device number in the BLACKMAGIC plugin (0: none)
     pub device: u64,
     pub mix_effect: u64,
@@ -40,7 +60,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { device: 0, mix_effect: 1, wide: 0, slate: 0, minimum_shot_seconds: 3.0, hold_seconds: 2.0, wide_every_seconds: 0.0, two_talkers_wide: true, microphones: Default::default() }
+        Settings { mixer: Mixer::Atem, device: 0, mix_effect: 1, wide: 0, slate: 0, minimum_shot_seconds: 3.0, hold_seconds: 2.0, wide_every_seconds: 0.0, two_talkers_wide: true, microphones: Default::default() }
     }
 }
 
@@ -81,9 +101,16 @@ impl Settings {
             whole(body, "fader", 0, FADERS, &mut row.fader)?;
             return Ok(settings);
         }
-        const KEYS: [&str; 8] = ["device", "mix_effect", "wide", "slate", "minimum_shot_seconds", "hold_seconds", "wide_every_seconds", "two_talkers_wide"];
+        const KEYS: [&str; 9] = ["mixer", "device", "mix_effect", "wide", "slate", "minimum_shot_seconds", "hold_seconds", "wide_every_seconds", "two_talkers_wide"];
         if !KEYS.iter().any(|key| body.contains_key(*key)) {
             return Err(format!("give auto, controller, microphone or a setting: {}", KEYS.join(", ")));
+        }
+        if let Some(value) = body.get("mixer") {
+            settings.mixer = match value.as_str() {
+                Some("atem") => Mixer::Atem,
+                Some("vision-mixer") => Mixer::VisionMixer,
+                _ => return Err(format!("mixer is one of: {}", MIXERS.join(", "))),
+            };
         }
         whole(body, "device", 0, DEVICES, &mut settings.device)?;
         whole(body, "mix_effect", 1, MIX_EFFECTS, &mut settings.mix_effect)?;
@@ -112,11 +139,16 @@ impl Settings {
     /// The settings as the file and the reply hold them.
     pub fn json(&self) -> Value {
         json!({
-            "device": self.device, "mix_effect": self.mix_effect, "wide": self.wide, "slate": self.slate,
+            "mixer": self.mixer.word(), "device": self.device, "mix_effect": self.mix_effect, "wide": self.wide, "slate": self.slate,
             "minimum_shot_seconds": self.minimum_shot_seconds, "hold_seconds": self.hold_seconds,
             "wide_every_seconds": self.wide_every_seconds, "two_talkers_wide": self.two_talkers_wide,
             "microphones": self.microphones.iter().enumerate().map(|(place, row)| json!({"microphone": place + 1, "input": row.input, "fader": row.fader})).collect::<Vec<_>>(),
         })
+    }
+
+    /// A switcher is picked. Why: the round looks often only then.
+    pub fn has_switcher(&self) -> bool {
+        self.mixer == Mixer::VisionMixer || self.device != 0
     }
 
     pub fn rules(&self) -> Rules {

@@ -21,8 +21,11 @@ fn settings_are_checked_saved_and_restored() {
     let settings = changed(&Settings::default(), json!({"device": 2, "wide": 9, "slate": 3010, "minimum_shot_seconds": 4.5, "two_talkers_wide": false})).unwrap();
     let settings = changed(&settings, json!({"microphone": 3, "input": 7, "fader": 12})).unwrap();
     assert_eq!((settings.microphones[2].input, settings.microphones[2].fader), (7, 12));
+    let settings = changed(&settings, json!({"mixer": "vision-mixer", "mix_effect": 2})).unwrap();
+    assert_eq!((settings.mixer, settings.has_switcher()), (Mixer::VisionMixer, true));
+    assert!(!Settings::default().has_switcher());
     assert_eq!(Settings::restored(&settings.json()), settings);
-    for wrong in [json!({"minimum_shot_seconds": 0}), json!({"microphone": 9, "input": 1}), json!({"device": 1.5}), json!({"wide": "x"}), json!({"nothing": 1}), json!({"microphone": 1, "fader": 129})] {
+    for wrong in [json!({"minimum_shot_seconds": 0}), json!({"microphone": 9, "input": 1}), json!({"device": 1.5}), json!({"wide": "x"}), json!({"nothing": 1}), json!({"mixer": "other"}), json!({"microphone": 1, "fader": 129})] {
         assert!(changed(&settings, wrong.clone()).is_err(), "{wrong}");
     }
     let damaged = json!({"hold_seconds": "x", "wide": 4, "microphones": [{"microphone": 1, "input": 2}, {"microphone": 99}]});

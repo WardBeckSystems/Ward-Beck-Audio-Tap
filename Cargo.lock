@@ -6850,6 +6850,7 @@ name = "wbs-x-control-protocols"
 version = "26.12.31"
 dependencies = [
  "serde_json",
+ "tiny_http",
  "wbs-a566",
  "wbs-aes70",
  "wbs-ember",

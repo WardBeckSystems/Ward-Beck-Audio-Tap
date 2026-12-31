@@ -5,7 +5,7 @@
 
 use crate::director::MICROPHONES;
 use crate::microphones::FADERS;
-use crate::settings::{DEVICES, HOLD_RANGE, MINIMUM_SHOT_RANGE, MIX_EFFECTS, WIDE_EVERY_RANGE};
+use crate::settings::{DEVICES, MIXERS, HOLD_RANGE, MINIMUM_SHOT_RANGE, MIX_EFFECTS, WIDE_EVERY_RANGE};
 use wbs_plugin::params::Parameter;
 use wbs_plugin::reply::loads_object;
 use wbs_plugin::{json_reply, Plugin, RouteResult};
@@ -16,8 +16,11 @@ struct CameraFollowPlugin;
 
 impl Plugin for CameraFollowPlugin {
     wbs_plugin::endpoints!();
+    /// The name is written out here. Why: the build step (wbs-plugin-build) reads the first text in quotes after the
+    /// start of this function as the name of the plugin. With a constant here the endpoint list was filed under the
+    /// next text in quotes, and the host listed no endpoints.
     fn name(&self) -> &'static str {
-        MODULE
+        "x-camera-follow"
     }
     fn devices(&self) -> Vec<wbs_plugin::Device> {
         vec![wbs_plugin::Device {
@@ -78,6 +81,7 @@ fn parameters() -> Vec<Parameter> {
     list.push(read(Parameter::boolean(MODULE, "camera-follow/two_talkers_wide", "CAMERA FOLLOW · TWO TALKERS WIDE"), "/two_talkers_wide".into()).write(crate::ROUTE, r#"{"two_talkers_wide": $v}"#));
     list.push(control("wide", "WIDE SHOT", (0.0, 65535.0), "", 1.0));
     list.push(control("slate", "SLATE", (0.0, 65535.0), "", 1.0));
+    list.push(read(Parameter::options(MODULE, "camera-follow/mixer", "CAMERA FOLLOW · MIXER", &MIXERS), "/mixer".into()).write(crate::ROUTE, r#"{"mixer": $v}"#));
     list.push(control("device", "SWITCHER", (0.0, DEVICES as f64), "", 1.0));
     list.push(control("mix_effect", "MIX EFFECT", (1.0, MIX_EFFECTS as f64), "", 1.0));
     for place in 0..MICROPHONES {
@@ -94,4 +98,18 @@ fn parameters() -> Vec<Parameter> {
 pub fn plug() {
     wbs_plugin::register(&CameraFollowPlugin);
     wbs_plugin::params::declare(parameters());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The host lists the endpoints of the plugin under its own name. The paths are not written out here. Why: the
+    /// build step reads this file, and a path in a test would count as one that POST answers.
+    #[test]
+    fn the_endpoints_are_listed_under_the_name_of_the_plugin() {
+        let listed: Vec<(String, bool, bool)> = CameraFollowPlugin.endpoints().into_iter().map(|endpoint| (endpoint.path, endpoint.get, endpoint.post)).collect();
+        assert_eq!(listed, [(crate::ROUTE.to_string(), true, true), (format!("{}/log", crate::ROUTE), true, false)]);
+        assert_eq!(CameraFollowPlugin.name(), MODULE);
+    }
 }

@@ -141,7 +141,7 @@ Why a file beside `Cargo.toml`: a module goes in or out in one place, and the ho
 | delivery | Delivery packages (`/api/delivery`): files rendered to a delivery profile, checked, in one folder with a manifest, one job at a time at the lowest priority |
 | recording-player | The players of finished recordings and virtual clips (`/api/recording-player`), each to a flow of its own; they read ahead of the audio thread |
 | x-blackmagic | BLACKMAGIC: ATEM switchers, Videohub routers and HyperDeck recorders over their network protocols, control only |
-| x-camera-follow | CAMERA FOLLOW: the automatic camera director; it reads the A566 speech gates and the faders and gives orders to `x-blackmagic` |
+| x-camera-follow | CAMERA FOLLOW: the automatic camera director; it reads the A566 speech gates and the faders and gives orders to `x-blackmagic` or `x-vmix` |
 | spectrolith | The spectrolith (an install option): `/api/spectrolith`; when installed, its worker `ward-beck-spectrolith` (the meters and spectra of every flow on the GPU, [GPU.md](GPU.md) §5.6) is this process's child |
 
 Beside the supervisor, the plan has <!-- processes:count -->146 processes, 48 of them only while something is routed to them<!-- /processes:count --> (one more with the spectrolith's worker): the intercom endpoints and their C303s. The plan order gives each its PID slot (§3).
