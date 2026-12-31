@@ -78,7 +78,7 @@ Three settings decide what a Tap does beyond the audio of its own computer. Each
   `:latest` and `:site`. The site does not update itself yet (Ward-Beck-Audio-Tap#16).
 - **TEST MODE** ([INSTALL-PROFILES.md §2 item 11](INSTALL-PROFILES.md#2-install-profiles)): one switch, in any profile,
   over the test transmitters (the AES67 transmitters of the ref tones, the Bit Spitter set, the batch, the arpeggio, the Shepard tones,
-  the DISTRIBUTION outputs and Discovery's wrapped streams). Off (the default): none of them goes on the wire, at the
+  the OT157 oscillator, the two 8-channel generators, the DISTRIBUTION outputs and Discovery's wrapped streams). Off (the default): none of them goes on the wire, at the
   start or later; their settings stay, and a key that would start one shows the yellow dot alarm "TEST MODE" (the
   API answers 409 `{"refused": "TEST MODE off"}`). On: they come back as they were left. The switch is the TEST MODE
   key in the XTM's SETTINGS (lit = on), or `POST /api/profile {"test_mode": true}`. The REF tones keep playing on this

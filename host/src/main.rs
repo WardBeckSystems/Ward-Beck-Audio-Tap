@@ -256,10 +256,10 @@ fn main() {
         racks::child::prepare(rack);
     }
     // The install profile is first, because the plugins read its gates when they start.
-    util::profile::init(&arguments);
+    util::profile::initialise(&arguments);
     log_adapter_warnings(&mode);
     // The site (an XTM dist/) that the port serves, if there is one.
-    util::site::init(&arguments);
+    util::site::initialise(&arguments);
     // Which page /tap serves, for /api/status and /api/diagnostics.
     util::tap_page::set(tap_page::TAP_PAGE_SOURCE);
     // One Tap for each user and port: use the one that runs, or replace it (crate::instance). Before anything starts.
