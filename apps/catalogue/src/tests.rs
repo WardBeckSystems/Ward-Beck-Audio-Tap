@@ -1,0 +1,75 @@
+// Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+//! The tests of the routes, on the database of the test program (wbs_log gives each test program a folder of its own).
+
+use super::*;
+use wbs_plugin::reply::Reply;
+
+const ASSET: &str = "019b7212-0000-7000-8000-00000000000a";
+
+/// Sends a request to the plugin. Gives the status and the body.
+fn send(method: &str, path: &str, text: &str) -> (u16, String) {
+    static PLUGGED: std::sync::Once = std::sync::Once::new();
+    PLUGGED.call_once(plug);
+    let result = if method == "GET" { wbs_plugin::route_get(path, text) } else { wbs_plugin::route_post(path, text) };
+    match result.unwrap().unwrap() {
+        Reply::Json(status, body) | Reply::Raw(status, _, body) => (status, String::from_utf8(body).unwrap()),
+        Reply::Empty(status) => (status, String::new()),
+        Reply::Html(body) => (200, body.into()),
+    }
+}
+
+fn get(query: &str) -> (u16, Value) {
+    let (status, body) = send("GET", "/api/catalogue", query);
+    (status, serde_json::from_str(&body).unwrap())
+}
+
+fn act(body: Value) -> (u16, Value) {
+    let (status, body) = send("POST", "/api/catalogue", &body.to_string());
+    (status, serde_json::from_str(&body).unwrap())
+}
+
+/// One test, because every part of it works on the one database of the program.
+#[test]
+fn the_routes_register_edit_search_and_export() {
+    assert!(wbs_log::test_folder().is_some_and(|folder| file().starts_with(folder)), "never the database of the user");
+    assert_eq!(get("").1["state"], "ready");
+    assert!(!file().exists(), "to read the state makes no database");
+    assert_eq!(act(json!({"action": "register", "uuid": ASSET})).0, 200);
+    let title = json!({"kind": "main", "texts": [{"language": "fr-CA", "text": "Nuit d’été"}]});
+    let (status, asset) = act(json!({"action": "add", "uuid": ASSET, "data_type": "titles", "value": title, "revision": 0, "source": {"kind": "operator", "name": "A. Person"}}));
+    assert_eq!((status, &asset["entries"]["titles"][0]["value"]), (200, &title));
+    // The edit is found by the next request.
+    let (_, answer) = get("search=nuit+ete&language=fr");
+    assert_eq!(answer["found"][0]["uuid"], ASSET);
+    let entry = asset["entries"]["titles"][0]["entry_id"].clone();
+    let (status, _) = act(json!({"action": "change", "uuid": ASSET, "entry_id": entry, "value": title, "revision": 0}));
+    assert_eq!(status, 409);
+    let (status, document) = send("GET", "/api/catalogue/ebucore", &format!("uuid={ASSET}"));
+    assert!(status == 200 && document.contains("Nuit d’été") && !document.contains("A. Person"), "{document}");
+    let (status, answer) = act(json!({"action": "import", "uuid": ASSET, "xml": document}));
+    assert_eq!((status, &answer["imported"]["added"]), (200, &json!(0)));
+    assert_eq!(act(json!({"action": "remove", "uuid": ASSET, "entry_id": entry})).0, 200);
+    assert_eq!(get("search=nuit").1, json!({"found": []}));
+    // What everybody can read of the state has no metadata in it.
+    assert_eq!(get("").1["assets"], 1);
+    assert_eq!(get("assets=0").1["assets"][0]["uuid"], ASSET);
+    assert_eq!(get("queue=1").1, json!({"queue": []}));
+    for (body, status, reason) in [
+        (json!({"action": "dance"}), 400, "unknown variant"),
+        (json!({"action": "add", "uuid": ASSET}), 400, "missing field"),
+        (json!({"action": "archive", "uuid": ASSET, "sure": true}), 400, "unknown field"),
+        (json!({"action": "register"}), 400, "a path or a uuid"),
+        (json!({"action": "archive", "uuid": "019b7212-0000-7000-8000-00000000000b"}), 404, "no such asset"),
+        (json!({"action": "file_profile", "path": "/nowhere.wav", "profile": null}), 404, "no such file"),
+        (json!({"action": "register", "path": "/nowhere.wav"}), 404, "nowhere"),
+    ] {
+        let (given, answer) = act(body.clone());
+        assert!(given == status && answer["error"].as_str().unwrap().contains(reason), "{body}: {given} {answer}");
+    }
+    assert_eq!(send("POST", "/api/catalogue", "[]").0, 400);
+    assert_eq!(send("GET", "/api/catalogue/ebucore", "").0, 400);
+    assert_eq!(get("uuid=x").0, 400);
+    assert!(wbs_plugin::quiet_post("/api/catalogue", "{}"), "the body does not go into the log");
+    let log = std::fs::read_to_string(wbs_log::log_path()).unwrap_or_default();
+    assert!(!log.contains("Nuit") && !log.contains("A. Person"), "{log}");
+}

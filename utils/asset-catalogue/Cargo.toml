@@ -1,0 +1,20 @@
+# Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+[package]
+name = "wbs-asset-catalogue"
+description = "The asset catalogue: what is known of each recording (titles, identifiers and the other EBUCore data types) in a SQLite database keyed by the asset's UUID, with full-text search, EBUCore XML, and a queue that writes it into export files only"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+# SQLite, compiled in (`bundled`): no database library to install, and the same version with full-text search on each
+# computer. The binding is MIT; SQLite itself is in the public domain.
+rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
+# reads EBUCore and iXML; it has no dependencies of its own
+roxmltree = "0.21"
+serde.workspace = true
+serde_json.workspace = true
+# as in SPROCKETS, which writes the identifiers and checksums that are read here
+sha2 = "0.10"
+uuid = "1"

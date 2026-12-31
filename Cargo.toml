@@ -122,6 +122,8 @@ wbs-scte35 = { path = "utils/scte35", default-features = false }
 # the loudness and quality control profile of a finished recording (WBSps.ca-Site-building-tools#146)
 wbs-audio-profile = { path = "utils/audio-profile" }
 wbs-tally = { path = "SUB MODULE - core/utils/tally" }
+# what is known of each recording: the EBUCore metadata in a SQLite database (WBSps.ca-Site-building-tools#140)
+wbs-asset-catalogue = { path = "utils/asset-catalogue" }
 wbs-plugin-build = { path = "SUB MODULE - core/utils/plugin-build" }
 # the golden-file tests of the engines (dev-dependency only)
 wbs-golden = { path = "SUB MODULE - core/utils/golden" }
@@ -217,6 +219,8 @@ wbs-snapshot = { path = "apps/snapshot" }
 # Peak files, waveform picture and Opus listening proxy of recordings: the work, and its route /api/proxies
 wbs-audio-proxies = { path = "utils/audio-proxies" }
 wbs-proxies = { path = "apps/proxies" }
+# the routes of the asset catalogue, and its write-back into export files (WBSps.ca-Site-building-tools#140)
+wbs-catalogue = { path = "apps/catalogue" }
 wbs-carts = { path = "modules/SUB MODULE - Cart-Library.WBSps.ca/rust" }
 wbs-loops = { path = "modules/SUB MODULE - Loop-Player.WBSps.ca/rust" }
 wbs-stage = { path = "modules/SUB MODULE - ENGINE.PLACE.WBSps.ca/rust/stage" }

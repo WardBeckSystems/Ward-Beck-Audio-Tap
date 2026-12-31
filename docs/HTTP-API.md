@@ -62,6 +62,43 @@ the README of the SPROCKETS module, "The capture context".
 Names of people are kept in memory only, until they are taken back or the Tap restarts. This `POST` is not in the log or
 in the command journal, and `GET /api/sprockets` does not give the names. A name in a finished file stays in it.
 
+### Asset catalogue `/api/catalogue`
+
+What is known of each recording, by its UUID (Universally Unique Identifier), with the names of EBUCore (EBU (European
+Broadcasting Union) Tech 3293) (WBSps.ca-Site-building-tools #140, [utils/asset-catalogue](../utils/asset-catalogue/README.md)).
+An edit is in the database and in the search when it is answered. No edit writes to an audio file; a queue writes the
+metadata into export files that have an export profile, and never into an archived one.
+
+| GET | Gives |
+|---|---|
+| `/api/catalogue` | `{state, assets, write_back, data_types, profiles}`. `state` is `ready`, or `unavailable` with the `error` |
+| `/api/catalogue?uuid=<uuid>` | The asset: `role` (`archived`, `export`), `revision`, `files`, and `entries` by data type, each `{entry_id, value, source, changed_at, may_leave}` |
+| `/api/catalogue?search=<words>` | `{found: [{uuid, entry_id, data_type, language, text}]}`. `&language=fr`, `&data_type=titles`, `&limit=` |
+| `/api/catalogue?assets=<offset>` | The assets, the last changed one first. `&limit=` |
+| `/api/catalogue?queue=1` | The files of the write-back queue: `queued`, `running`, `done`, `refused` or `failed`, with the `message` |
+| `/api/catalogue/ebucore?uuid=<uuid>` | The EBUCore document (XML, Extensible Markup Language) |
+
+| POST body | Does |
+|---|---|
+| `{"action": "register", "path"}` | Reads the identity in a WAVE file and keeps the asset with this place. `"uuid"` in place of `"path"`: an asset with no file |
+| `{"action": "add", "uuid", "data_type", "value", "source"?, "revision"?}` | Adds a value |
+| `{"action": "change", "uuid", "entry_id", "value", "source"?, "revision"?}` | Puts a value in the place of another |
+| `{"action": "remove", "uuid", "entry_id", "revision"?}` | Removes a value |
+| `{"action": "import", "uuid", "xml", "source"?, "revision"?}` | Adds the values of an EBUCore document; `imported.not_read` says what was left out |
+| `{"action": "archive", "uuid"}` | Makes an export archived, for good |
+| `{"action": "profile", "name", "data_types"}` | Makes an export profile: the data types that may go into a file. `null` removes it |
+| `{"action": "file_profile", "path", "profile"}` | Gives an export file its profile and writes it. `null`: nothing is written any more |
+| `{"action": "retry", "path"}` | Puts a `refused` or `failed` file into the queue again |
+
+`source` is `{kind, name?, reference?}`, `kind` being `operator`, `file`, `import` or `measurement`. With `revision`, the
+answer is 409 when somebody else changed the asset since. 400: a wrong request. 404: no such asset, entry or file. 503: the
+database is locked, damaged or of a newer version. The log has the action and the UUID, not the values.
+
+```sh
+curl -s -X POST http://127.0.0.1:8467/api/catalogue -d '{"action": "add", "uuid": "<uuid>", "data_type": "titles",
+  "value": {"kind": "main", "texts": [{"language": "en", "text": "Winter concert"}, {"language": "fr-CA", "text": "Concert d’hiver"}]}}'
+```
+
 ### Make a new file from a recording: `POST /api/sprockets/asset`
 
 A finished SPROCKETS recording is read-only on the disk, and nothing in the Tap writes to it again (WBSps.ca-Site-building-tools
