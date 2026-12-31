@@ -358,12 +358,20 @@ pub(crate) fn check_edit(transaction: &Transaction, uuid: &str, data_type: &Data
 
 /// Adds a value. False: the asset has it already, and nothing is written.
 pub(crate) fn add(transaction: &Transaction, uuid: &str, data_type: &DataType, value: &Value, edit: &Edit) -> Result<bool> {
+    let mut present: Vec<Value> = values(transaction, uuid, data_type)?.into_iter().map(|kept| kept.value).collect();
+    present.extend((data_type.always)(uuid));
+    add_beside(transaction, uuid, data_type, value, edit, &mut present)
+}
+
+/// Adds a value beside those in `present`, which are all that the asset has of this type, and puts it there. False: it is there already.
+pub(crate) fn add_beside(transaction: &Transaction, uuid: &str, data_type: &DataType, value: &Value, edit: &Edit, present: &mut Vec<Value>) -> Result<bool> {
     let value = (data_type.check)(value)?;
-    if has(transaction, uuid, data_type, &value)? {
+    if present.contains(&value) {
         return Ok(false);
     }
     (data_type.check_beside)(&value, transaction, uuid)?;
     save(transaction, uuid, data_type, &value, edit, None)?;
+    present.push(value);
     Ok(true)
 }
 

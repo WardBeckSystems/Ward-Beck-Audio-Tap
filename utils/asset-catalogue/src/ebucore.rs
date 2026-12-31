@@ -9,7 +9,7 @@
 use crate::entry::{DataType, Entry, Tier};
 use crate::error::{refused, Error, Result};
 use crate::exchange;
-use crate::store::{add, changed, check_edit, role_of, uuid_of, values, Edit, Store};
+use crate::store::{add_beside, changed, check_edit, role_of, uuid_of, values, Edit, Store};
 use crate::types::formats::TechnicalFormat;
 use crate::types::DATA_TYPES;
 use crate::xml::{is_ebucore, Element};
@@ -24,6 +24,12 @@ const SCHEMA: &str = "https://www.ebu.ch/metadata/schemas/EBUCore/ebucore.xsd";
 const SCHEMA_VERSION: &str = "1.10.1";
 /// The most elements and attributes of a document that is read. Why: a damaged or hostile one must not fill the memory.
 const MOST_NODES: u32 = 1_000_000;
+/// The most declarations of a namespace in it. Why: each element with one gets a copy of all that it inherits.
+const MOST_NAMESPACES: usize = 1_000;
+/// The most elements inside each other. Why: some readers call themselves for each, and a full stack ends the program.
+const MOST_DEPTH: usize = 64;
+/// The most values that one import adds or compares: more than the lines of a day of programmes would be.
+const MOST_VALUES: usize = 10_000;
 
 /// What came of an import.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -88,8 +94,32 @@ pub(crate) fn document(transaction: &Transaction, uuid: &str, data_types: Option
 }
 
 /// Reads XML (Extensible Markup Language). A document with a DTD (Document Type Definition) is refused, so no entity can grow.
-pub(crate) fn parse(text: &str) -> std::result::Result<Document<'_>, roxmltree::Error> {
-    Document::parse_with_options(text, roxmltree::ParsingOptions { allow_dtd: false, nodes_limit: MOST_NODES, ..Default::default() })
+pub(crate) fn parse(text: &str) -> std::result::Result<Document<'_>, String> {
+    if text.matches("xmlns").nth(MOST_NAMESPACES).is_some() {
+        return Err(format!("it declares more than {MOST_NAMESPACES} namespaces"));
+    }
+    let options = roxmltree::ParsingOptions { allow_dtd: false, nodes_limit: MOST_NODES, ..Default::default() };
+    let document = Document::parse_with_options(text, options).map_err(|error| error.to_string())?;
+    if is_too_deep(&document) {
+        return Err(format!("it has more than {MOST_DEPTH} elements inside each other"));
+    }
+    Ok(document)
+}
+
+/// Tells whether more than MOST_DEPTH elements are inside each other.
+fn is_too_deep(document: &Document) -> bool {
+    // The element before in the document, and what it is in.
+    let mut open = Vec::new();
+    for element in document.descendants().filter(|node| node.is_element()) {
+        while open.last().is_some_and(|last| Some(*last) != element.parent_element()) {
+            open.pop();
+        }
+        open.push(element);
+        if open.len() > MOST_DEPTH {
+            return true;
+        }
+    }
+    false
 }
 
 impl Store {
@@ -124,6 +154,7 @@ impl Store {
         unknown.sort_unstable();
         unknown.dedup();
         imported.not_read.extend(unknown.iter().map(|name| format!("{name}: not in this catalogue yet")));
+        let mut count = 0;
         self.write(|transaction| {
             role_of(transaction, &uuid)?;
             exchange::compare(transaction, &uuid, core, &mut imported.not_read)?;
@@ -132,6 +163,10 @@ impl Store {
                 if found.is_empty() {
                     continue;
                 }
+                count += found.len();
+                if count > MOST_VALUES {
+                    return refused(format!("the document has more than {MOST_VALUES} values"));
+                }
                 match check_edit(transaction, &uuid, data_type, edit) {
                     Err(Error::Refused(reason)) => {
                         imported.not_read.push(reason);
@@ -139,9 +174,12 @@ impl Store {
                     }
                     result => result?,
                 }
-                let known: Vec<Value> = values(transaction, &uuid, data_type)?.iter().filter_map(|kept| read_back(data_type, &kept.value)).collect();
+                // Read once, and not for each value: the catalogue waits for this import.
+                let mut present: Vec<Value> = values(transaction, &uuid, data_type)?.into_iter().map(|kept| kept.value).collect();
+                let known: Vec<Value> = present.iter().filter_map(|value| read_back(data_type, value)).collect();
+                present.extend((data_type.always)(&uuid));
                 for value in found {
-                    match value.and_then(|value| Ok(!known.contains(&value) && add(transaction, &uuid, data_type, &value, edit)?)) {
+                    match value.and_then(|value| Ok(!known.contains(&value) && add_beside(transaction, &uuid, data_type, &value, edit, &mut present)?)) {
                         Ok(true) => imported.added += 1,
                         Ok(false) => imported.known += 1,
                         Err(Error::Refused(reason)) => imported.not_read.push(reason),

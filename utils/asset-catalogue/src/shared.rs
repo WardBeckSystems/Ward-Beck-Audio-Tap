@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 
 /// The longest text of one value, in bytes.
 const LONGEST_TEXT: usize = 200_000;
+/// The most languages that one text is in. Why: each is compared with all before it.
+const MOST_LANGUAGES: usize = 200;
 
 /// Checks text that a person wrote: not empty, not too long, and only characters that XML can hold.
 pub fn check_text(what: &str, text: &str) -> Result<(), String> {
@@ -83,6 +85,9 @@ impl LanguageText {
     pub fn check_list(what: &str, texts: &[LanguageText]) -> Result<(), String> {
         if texts.is_empty() {
             return Err(format!("{what} needs a text"));
+        }
+        if texts.len() > MOST_LANGUAGES {
+            return Err(format!("{what} has more than {MOST_LANGUAGES} texts"));
         }
         for (position, text) in texts.iter().enumerate() {
             check_text(what, &text.text)?;

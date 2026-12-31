@@ -148,3 +148,40 @@ fn a_document_with_every_data_type_comes_back_whole() {
     check_schema(&folder, &again);
     assert!(!again.contains("Named") && again.contains("Bonsoir"), "{again}");
 }
+
+/// Puts `inside` in the metadata of a document.
+fn document_with(namespaces: &str, inside: &str) -> String {
+    format!("<ebuCoreMain xmlns='urn:ebu:metadata-schema:ebucore' xmlns:dc='http://purl.org/dc/elements/1.1/'{namespaces}><coreMetadata>{inside}</coreMetadata></ebuCoreMain>")
+}
+
+/// Each of these held up the catalogue or filled the memory, and the parts inside each other ended the program.
+#[test]
+fn a_document_without_measure_is_refused() {
+    let folder = Folder::new("without-measure");
+    let store = folder.store();
+    store.register_asset(TAKE).unwrap();
+    let start = "<partStartTime><editUnitNumber editRate='48000'>1</editUnitNumber></partStartTime>";
+    let parts = format!("{}<textLine/>{}", format!("<part>{start}").repeat(20_000), "</part>".repeat(20_000));
+    let namespaces: String = (0..1_001).map(|number| format!(" xmlns:n{number}='urn:n'")).collect();
+    let titles: String = (0..10_001).map(|number| format!("<title><dc:title>Title {number}</dc:title></title>")).collect();
+    let languages: String = (0..201).map(|number| format!("<dc:title xml:lang='en-x-n{number}'>Title</dc:title>")).collect();
+    for (document, reason) in [(document_with("", &parts), "inside each other"), (document_with(&namespaces, ""), "namespaces"), (document_with("", &titles), "10000 values")] {
+        let told = store.import_ebucore(TAKE, &document, &operator()).unwrap_err().to_string();
+        assert!(told.contains(reason), "{told}");
+    }
+    let (imported, _) = store.import_ebucore(TAKE, &document_with("", &format!("<title>{languages}</title>")), &operator()).unwrap();
+    assert!(imported.added == 0 && imported.not_read.iter().any(|told| told.contains("more than 200 texts")), "{:?}", imported.not_read);
+}
+
+/// The same value two times in one document is added one time, and thousands of values do not take minutes.
+#[test]
+fn a_large_document_is_imported_once_and_soon() {
+    let folder = Folder::new("large-import");
+    let store = folder.store();
+    store.register_asset(TAKE).unwrap();
+    let titles: String = (0..4_000).map(|number| format!("<title><dc:title>Title {}</dc:title></title>", number / 2)).collect();
+    let started = std::time::Instant::now();
+    let (imported, _) = store.import_ebucore(TAKE, &document_with("", &titles), &operator()).unwrap();
+    assert_eq!((imported.added, imported.known), (2_000, 2_000), "{:?}", imported.not_read.first());
+    assert!(started.elapsed() < std::time::Duration::from_secs(60), "{:?}", started.elapsed());
+}
