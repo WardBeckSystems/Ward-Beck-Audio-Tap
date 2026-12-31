@@ -358,6 +358,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 
 [[package]]
+name = "bitstream-io"
+version = "4.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "faa60c943e9dd544ef921049ea5050d57b00d3ae3699bc200eb92ef3328c15ed"
+dependencies = [
+ "no_std_io2",
+]
+
+[[package]]
 name = "block-buffer"
 version = "0.10.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1419,6 +1428,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1c66915cc5391097de7a2b0b972e8505aa33c0df401fd3a6811dbdb32881ba48"
 
 [[package]]
+name = "flac-codec"
+version = "1.3.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "59c7588004ca8c0d0c6fce15a02c0bdca964d94a83a73e45680a6874d551d405"
+dependencies = [
+ "arrayvec",
+ "bitstream-io",
+ "md5",
+]
+
+[[package]]
 name = "flagset"
 version = "0.4.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2327,6 +2347,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "md5"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7ebb8d8732c6a6df3d8f032a82911cfc747e00efb95cc46e8d0acd5b5b88570c"
+
+[[package]]
 name = "mdns-sd"
 version = "0.20.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2503,6 +2529,15 @@ dependencies = [
  "cfg-if",
  "cfg_aliases",
  "libc",
+]
+
+[[package]]
+name = "no_std_io2"
+version = "0.9.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "418abd1b6d34fbf6cae440dc874771b0525a604428704c76e48b29a5e67b8003"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]
@@ -4649,6 +4684,7 @@ dependencies = [
 [[package]]
 name = "wbs-ambient-compensator"
 version = "26.12.13"
+source = "git+https://github.com/WardBeckSystems/M417-Ambient-Compensator.WBSps.ca#66a8ff1ce9b1b56630aa83279fb9024d52b6cfbb"
 dependencies = [
  "serde_json",
 ]
@@ -4807,6 +4843,7 @@ dependencies = [
  "wbs-plugin",
  "wbs-plugin-build",
  "wbs-samples",
+ "wbs-wave",
 ]
 
 [[package]]
@@ -4955,6 +4992,7 @@ dependencies = [
 [[package]]
 name = "wbs-crossover"
 version = "26.12.13"
+source = "git+https://github.com/WardBeckSystems/M418-Crossover.WBSps.ca#aa8731b81746e7d1ae655b40bb6aadae55b947c7"
 dependencies = [
  "serde_json",
  "wbs-filter-design",
@@ -5029,6 +5067,7 @@ dependencies = [
 [[package]]
 name = "wbs-expander"
 version = "26.12.13"
+source = "git+https://github.com/WardBeckSystems/M467E-Expander.WBSps.ca#699df7760fb685dfb202808f4b939c6c75dc458f"
 dependencies = [
  "serde_json",
 ]
@@ -5060,6 +5099,7 @@ dependencies = [
 [[package]]
 name = "wbs-feedback-suppressor"
 version = "26.12.13"
+source = "git+https://github.com/WardBeckSystems/M401F-Feedback-Suppressor.WBSps.ca#516676bfa511e295b10ff23874aceee34fe5dee6"
 dependencies = [
  "rustfft",
  "serde_json",
@@ -5068,10 +5108,12 @@ dependencies = [
 [[package]]
 name = "wbs-filter-design"
 version = "26.12.30"
+source = "git+https://github.com/WardBeckSystems/Ward-Beck-Plugin-Core#2997cd699d9b622e9aee5d7eabd6ca5219aa581c"
 
 [[package]]
 name = "wbs-fir-filter"
 version = "26.12.13"
+source = "git+https://github.com/WardBeckSystems/M404F-FIR-Filter.WBSps.ca#20b6f02d45403cf79eae074f98cf5f407e112825"
 dependencies = [
  "rustfft",
  "serde_json",
@@ -5080,6 +5122,7 @@ dependencies = [
 [[package]]
 name = "wbs-flanger"
 version = "26.12.13"
+source = "git+https://github.com/WardBeckSystems/M427-Flanger.WBSps.ca#382f8bc6071c77c3237ab29e9c9d4d44379d31fa"
 dependencies = [
  "serde_json",
 ]
@@ -5087,6 +5130,7 @@ dependencies = [
 [[package]]
 name = "wbs-frequency-shifter"
 version = "26.12.13"
+source = "git+https://github.com/WardBeckSystems/M428-Frequency-Shifter.WBSps.ca#8e659f3c047f57b7ecb8ec682ddc33098a34e7ae"
 dependencies = [
  "serde_json",
 ]
@@ -5109,6 +5153,7 @@ version = "26.12.13"
 [[package]]
 name = "wbs-graphic-eq"
 version = "26.12.13"
+source = "git+https://github.com/WardBeckSystems/M402G-Graphic-EQ.WBSps.ca#30a6f2a37f089a06ad792f6ad764d053b8dcae7c"
 dependencies = [
  "serde_json",
  "wbs-filter-design",
@@ -5141,7 +5186,8 @@ dependencies = [
 
 [[package]]
 name = "wbs-inserts"
-version = "26.12.30"
+version = "26.12.22"
+source = "git+https://github.com/WardBeckSystems/Ward-Beck-Plugin-Core?rev=009769d94eb95415d10cb569b4d946409df98c45#009769d94eb95415d10cb569b4d946409df98c45"
 dependencies = [
  "rustfft",
  "serde_json",
@@ -5263,6 +5309,7 @@ dependencies = [
 [[package]]
 name = "wbs-leveler"
 version = "26.12.13"
+source = "git+https://github.com/WardBeckSystems/M406L-Leveler.WBSps.ca#7e43f4742566542a17642c488a26c24455275584"
 dependencies = [
  "serde_json",
 ]
@@ -5309,6 +5356,7 @@ dependencies = [
  "wbs-plugin",
  "wbs-plugin-build",
  "wbs-samples",
+ "wbs-wave",
 ]
 
 [[package]]
@@ -5329,18 +5377,22 @@ dependencies = [
 [[package]]
 name = "wbs-m402b"
 version = "26.12.30"
+source = "git+https://github.com/WardBeckSystems/MODULES.FILTERS.M402B-Effects-Equalizer#2aee138f80c6b5832afcf7abe5f53b249a551149"
 
 [[package]]
 name = "wbs-m404"
 version = "26.12.30"
+source = "git+https://github.com/WardBeckSystems/MODULES.FILTERS.M404-Equalizer#4849447bdfc0b3dcf53cf80cd5b7fd863b405bd5"
 
 [[package]]
 name = "wbs-m406b"
 version = "26.12.30"
+source = "git+https://github.com/WardBeckSystems/MODULES.DYNAMICS.M406B-Compressor-Limiter#068e4ae9494a9cfab34fcf20d9c5888c91fa3e45"
 
 [[package]]
 name = "wbs-m423"
 version = "26.12.13"
+source = "git+https://github.com/WardBeckSystems/M423-Long-Delay.WBSps.ca#dc0346daf3b4b2d9b188f7f66dcdac1b6fd38c88"
 dependencies = [
  "serde_json",
 ]
@@ -5348,6 +5400,7 @@ dependencies = [
 [[package]]
 name = "wbs-m425"
 version = "26.12.13"
+source = "git+https://github.com/WardBeckSystems/M425-Trim.WBSps.ca#20bb0dbd7e2e15f93eb8ec9108328ad5a2f36920"
 dependencies = [
  "serde_json",
 ]
@@ -5355,30 +5408,37 @@ dependencies = [
 [[package]]
 name = "wbs-m462"
 version = "26.12.30"
+source = "git+https://github.com/WardBeckSystems/MODULES.FILTERS.M462-Equalizer-Module#9015921e99e1d7e682344168030654312bf64138"
 
 [[package]]
 name = "wbs-m462a"
 version = "26.12.30"
+source = "git+https://github.com/WardBeckSystems/MODULES.FILTERS.M462A-Equalizer-Module#f65fedfd42cfbc27bbb27e331e0d99a109a45925"
 
 [[package]]
 name = "wbs-m462b"
 version = "26.12.30"
+source = "git+https://github.com/WardBeckSystems/MODULES.FILTERS.M462B-Equalizer-Module#37a6d427bd614d182fec4fbc5846c4e7617b9a80"
 
 [[package]]
 name = "wbs-m464"
 version = "26.12.30"
+source = "git+https://github.com/WardBeckSystems/MODULES.FILTERS.M464-High-Pass-Low-Pass-Filter#2a3fa51a085d95228349b2e26e68ab42f82c07a8"
 
 [[package]]
 name = "wbs-m466"
 version = "26.12.30"
+source = "git+https://github.com/WardBeckSystems/MODULES.DYNAMICS.M466-Limiter-Compressor-Module#7a5d725a5786792c8fbd6275b604681f24c493f5"
 
 [[package]]
 name = "wbs-m467"
 version = "26.12.30"
+source = "git+https://github.com/WardBeckSystems/MODULES.DYNAMICS.M467-Noise-Gate-and-Meter-Module#0e3fe37437e85c626b1a200626c408242126dbbe"
 
 [[package]]
 name = "wbs-m468s"
 version = "26.12.13"
+source = "git+https://github.com/WardBeckSystems/M468S-Channel-Shuffler.WBSps.ca#5d88c05994fe7688e8666931d2bd4471d5ade20d"
 dependencies = [
  "serde_json",
 ]
@@ -5438,6 +5498,7 @@ dependencies = [
 [[package]]
 name = "wbs-multi-tap-echo"
 version = "26.12.13"
+source = "git+https://github.com/WardBeckSystems/M465E-Multi-Tap-Echo.WBSps.ca#3a666754f4d4b7fb8319de1a7815a99411661d92"
 dependencies = [
  "serde_json",
 ]
@@ -5585,11 +5646,13 @@ dependencies = [
  "wbs-plugin-build",
  "wbs-rackio",
  "wbs-tally",
+ "wbs-wave",
 ]
 
 [[package]]
 name = "wbs-parametric-eq"
 version = "26.12.13"
+source = "git+https://github.com/WardBeckSystems/M462P-Parametric-EQ.WBSps.ca#a61be8a976a83ca925266fa97d2321cae563a419"
 dependencies = [
  "serde_json",
  "wbs-filter-design",
@@ -5642,6 +5705,7 @@ dependencies = [
 [[package]]
 name = "wbs-pitch-shifter"
 version = "26.12.13"
+source = "git+https://github.com/WardBeckSystems/M426-Pitch-Shifter.WBSps.ca#1adca6abcf7bca29ce2674dad42866ecb885e100"
 dependencies = [
  "rustfft",
  "serde_json",
@@ -5764,6 +5828,7 @@ dependencies = [
 [[package]]
 name = "wbs-rms-limiter"
 version = "26.12.13"
+source = "git+https://github.com/WardBeckSystems/M466R-RMS-Limiter.WBSps.ca#969ad51d63a1bb4744940cd64955c03a0ee5480c"
 dependencies = [
  "serde_json",
 ]
@@ -5797,6 +5862,7 @@ dependencies = [
 [[package]]
 name = "wbs-rta"
 version = "26.12.13"
+source = "git+https://github.com/WardBeckSystems/CM-14-RTA.WBSps.ca#d3dde6bb9a27f160e245ecba9b5e9b14f78f777a"
 dependencies = [
  "serde_json",
  "wbs-filter-design",
@@ -5924,9 +5990,12 @@ dependencies = [
 name = "wbs-sprockets"
 version = "26.12.30"
 dependencies = [
+ "flac-codec",
  "libc",
  "serde_json",
  "sha2 0.10.9",
+ "symphonia-bundle-flac",
+ "symphonia-core",
  "uuid",
  "wbs-log",
  "wbs-mxl",
@@ -6064,6 +6133,7 @@ dependencies = [
 [[package]]
 name = "wbs-transfer-function"
 version = "26.12.13"
+source = "git+https://github.com/WardBeckSystems/CM-15-Transfer-Function.WBSps.ca#9113ff5b8e7eec0e6256b4bca2f341711fef8264"
 dependencies = [
  "rustfft",
  "serde_json",
@@ -6122,6 +6192,7 @@ dependencies = [
 [[package]]
 name = "wbs-variable-filter"
 version = "26.12.13"
+source = "git+https://github.com/WardBeckSystems/M464V-Variable-Filter.WBSps.ca#64e4b7587f3eb78f00781671cc90d909dfd7d484"
 dependencies = [
  "serde_json",
  "wbs-filter-design",
@@ -6169,6 +6240,10 @@ dependencies = [
  "wbs-plugin-build",
  "wbs-watermark",
 ]
+
+[[package]]
+name = "wbs-wave"
+version = "26.12.22"
 
 [[package]]
 name = "wbs-webrtc"
@@ -6374,6 +6449,7 @@ dependencies = [
  "wbs-plugin",
  "wbs-plugin-build",
  "wbs-sys",
+ "wbs-wave",
 ]
 
 [[package]]
@@ -7008,7 +7084,3 @@ checksum = "27bc9d5b815bc103f142aa054f561d9187d191692ec7c2d1e2b4737f8dbd7296"
 dependencies = [
  "zune-core",
 ]
-
-[[patch.unused]]
-name = "wbs-panel"
-version = "26.12.30"

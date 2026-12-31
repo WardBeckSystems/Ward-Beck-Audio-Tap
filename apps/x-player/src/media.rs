@@ -13,7 +13,8 @@
 //! Used by: channel.rs (plays a `Clip`), player.rs (opens one).
 
 use crate::timeline::{VideoFormat, SAMPLE_RATE};
-use std::io::Read;
+use std::fs::File;
+use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -167,8 +168,34 @@ fn program(variable: &str, name: &str) -> Result<PathBuf, String> {
     found.ok_or_else(|| format!("NO GSTREAMER ({name})"))
 }
 
+/// Opens a WAVE file that GStreamer does not play whole: RF64 or BW64 (the forms above 4 gigabytes), or more than 26
+/// tracks. None for each other file, and at another rate than that of the player.
+///
+/// Why: GStreamer 1.24 stops after 2 gigabytes of an RF64 file, does not open BW64, and gives no stereo from 64 tracks.
+fn long_wave(path: &Path) -> Option<wbs_wave::Wave<BufReader<File>>> {
+    wbs_wave::open_file(path).ok().flatten().filter(|wave| u64::from(wave.sample_rate()) == SAMPLE_RATE)
+}
+
+/// Gives the first two tracks of `wave` as stereo, as the Cart Library does. One track goes to both sides.
+fn sound_of_wave(mut wave: wbs_wave::Wave<BufReader<File>>) -> Result<Vec<f32>, String> {
+    let channel_count = wave.channel_count();
+    let mut sound = Vec::new();
+    loop {
+        let samples = wave.read().map_err(|error| error.to_string())?;
+        if samples.is_empty() {
+            return Ok(sound);
+        }
+        for frame in samples.chunks_exact(channel_count) {
+            sound.extend([frame[0], frame[usize::from(channel_count > 1)]]);
+        }
+    }
+}
+
 /// The length that a file says, seconds (`gst-discoverer-1.0`).
 fn said_seconds(path: &Path) -> Result<f64, String> {
+    if let Some(wave) = long_wave(path) {
+        return Ok(wave.seconds());
+    }
     let output = Command::new(program("WBS_GST_DISCOVERER", "gst-discoverer-1.0")?).arg(address_of(path)).env("LC_ALL", "C").output().map_err(|error| error.to_string())?;
     seconds_in(&String::from_utf8_lossy(&output.stdout)).ok_or_else(|| "NOT A MEDIA FILE".to_string())
 }
@@ -217,6 +244,9 @@ fn picture_elements(path: &Path, format: VideoFormat) -> Vec<String> {
 
 /// Decodes the whole sound of a file. A file with no sound gives none.
 fn sound_of(path: &Path) -> Result<Vec<f32>, String> {
+    if let Some(wave) = long_wave(path) {
+        return sound_of_wave(wave);
+    }
     let (_decoder, mut output) = launch(&sound_elements(path))?;
     let mut bytes = Vec::new();
     output.read_to_end(&mut bytes).map_err(|error| error.to_string())?;
@@ -340,5 +370,45 @@ mod tests {
     fn the_length_is_read_from_the_report() {
         assert_eq!(seconds_in("Properties:\n  Duration: 0:01:04.500000000\n"), Some(64.5));
         assert_eq!(seconds_in("nothing"), None);
+    }
+
+    /// Writes an RF64 file of 64 tracks, 24 bits, 48 kHz: track 1 at a half, track 2 at minus a half, the rest silent.
+    fn write_long_wave(path: &Path, frames: u64) {
+        let mut frame = vec![0u8; 64 * 3];
+        frame[..6].copy_from_slice(&[0, 0, 0x40, 0, 0, 0xC0]);
+        let audio = frames * 192;
+        let mut file = b"RF64\xFF\xFF\xFF\xFFWAVEds64".to_vec();
+        file.extend(28u32.to_le_bytes());
+        for size in [audio + 72, audio, frames] {
+            file.extend(size.to_le_bytes());
+        }
+        file.extend([0; 4]);
+        file.extend(b"fmt \x10\0\0\0\x01\0\x40\0");
+        file.extend(48_000u32.to_le_bytes());
+        file.extend((48_000u32 * 192).to_le_bytes());
+        file.extend([192, 0, 24, 0]);
+        file.extend(b"data\xFF\xFF\xFF\xFF");
+        file.extend(frame.repeat(frames as usize));
+        std::fs::write(path, file).unwrap();
+    }
+
+    #[test]
+    fn a_wave_file_above_4_gigabytes_plays_without_gstreamer() {
+        let path = std::env::temp_dir().join(format!("wbs-x-player-long-{}.wav", std::process::id()));
+        write_long_wave(&path, 4800);
+        let answer = sound_and_length(&path);
+        std::fs::remove_file(&path).unwrap();
+        let (seconds, sound) = answer.unwrap();
+        assert_eq!((seconds, sound.len()), (0.1, 9600));
+        assert!(sound.chunks_exact(2).all(|frame| frame == [0.5, -0.5]));
+    }
+
+    /// Reads the file that WBS_LONG_TAKE names (made by the ignored test of SPROCKETS), from its start to its end.
+    #[test]
+    #[ignore = "needs a recording above 4 gigabytes"]
+    fn a_real_take_above_4_gigabytes_plays_to_its_end() {
+        let path = PathBuf::from(std::env::var("WBS_LONG_TAKE").unwrap());
+        let (seconds, sound) = sound_and_length(&path).unwrap();
+        assert_eq!((seconds, sound.len()), (601.0, 601 * 48_000 * 2));
     }
 }

@@ -8,6 +8,7 @@ its face is the XTM's `MXL-Video/AV-PLAYER/` (X793 … X796).
 
 - The GStreamer command line tools (`gst-launch-1.0`, `gst-discoverer-1.0`) with the decoders of your files. Each open
   file is one child program. Nothing is linked to GStreamer.
+- The Tap itself reads the sound of a WAVE file above 4 GB (RF64 or BW64, 48 kHz): tracks 1 and 2 as left and right.
 - `libmxl` for the picture and sound flows (Linux).
 - The media folder: `~/Videos/Playout`, or `WBS_AVPLAYER_DIR`. Two folder levels are listed.
 

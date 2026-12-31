@@ -72,8 +72,11 @@ the UUID (Universally Unique Identifier).
 |---|---|
 | `{"uuid", "make": "export", "first_sample"?, "end_sample"?, "gain_db"?, "fade_in_samples"?, "fade_out_samples"?}` | `<name> export.wav`: a part of the recording with a gain and fades. Refused when the source is not finished or has changed |
 | `{"uuid", "make": "repair"}` | `<name> repair.wav`: all the audio of a take that was cut short, with a correct header. Refused while the file is still written |
+| `{"uuid", "make": "flac", "context"?: true}` | `<name>.flac`: a FLAC (Free Lossless Audio Codec) copy with the same samples. More than 8 tracks: `<name> tracks 1-8.flac` … With the capture context (room, microphones, names) only when asked. Refused as an export is |
 
 The answer is `{uuid, path, audio_sha256, read_only, not_read_only, clipped_samples, derived_from: {uuid, audio_sha256, file, recipe}}`.
+For `flac` it is `{files: [ … ]}` with the same keys for each file, without `clipped_samples`. It comes when each file is written,
+decoded again and compared (minutes for the largest recordings). The formats: [AUDIO-FORMATS.md](AUDIO-FORMATS.md).
 In `GET /api/sprockets`, each row of `files` has `read_only`: `null` until the file is closed, `false` when its disk does
 not keep file permissions (`error` then gives the reason).
 

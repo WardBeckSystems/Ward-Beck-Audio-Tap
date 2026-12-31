@@ -23,8 +23,9 @@ in SPROCKETS and are closed:
 
 | Writer | What it writes | Alters a finished file? |
 |---|---|---|
-| SPROCKETS, `broadcast_wave.rs` (`WaveWriter`) | The captures (Broadcast WAVE). Audio at the end, sizes in the header each second, changes of the capture context in their room in the header, the checksum at the close | No. The checksum is the last write, then the file is read-only |
+| SPROCKETS, `broadcast_wave.rs` (`WaveWriter`) | The captures (Broadcast WAVE). Audio at the end, sizes in the header each second (above 4 GB the start of the file becomes that of RF64, see [AUDIO-FORMATS.md](AUDIO-FORMATS.md)), changes of the capture context in their room in the header, the checksum at the close | No. The checksum is the last write, then the file is read-only |
 | SPROCKETS, `derive.rs` | Exports and repaired copies, through the same `WaveWriter` | No. It opens the source for reading only, and makes a new file |
+| SPROCKETS, `flac_copy.rs` | FLAC (Free Lossless Audio Codec) copies, with the UUID of their source. The checksum goes in at the end, then the file is read-only | No. It opens the source for reading only, and makes a new file. When a copy fails it removes only the files that it made |
 | MOS (Media Object Server protocol), `transfer.rs` | Copies of the media of another machine, in the MOS media folder (`<family>-<machine>_<file>`) | **It can replace an earlier copy**, see below. It cannot reach a capture: another folder and other names |
 | Loop Player, `samples.rs` | The sixteen counting voices, when they are missing | No. A file that exists is kept |
 | X757 RECORD DESTINATION, `x-encode` | Nothing itself. OBS (Open Broadcaster Software) Studio writes the video file with its sound | Outside the Tap: the file belongs to OBS |
