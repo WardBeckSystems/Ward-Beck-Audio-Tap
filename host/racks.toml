@@ -211,3 +211,6 @@ transport-out = ["wbs-transport-stream-sender"]
 # A/V PLAYER: media files with picture and sound on MXL (Media eXchange Layer) flows (XTM#284). Appended, so the slots
 # above stay as they were.
 x-player = ["wbs-x-player"]
+# CAMERA FOLLOW: the automatic camera director, from the A566 speech gates to a switcher of x-blackmagic
+# (WBSps.ca-Site-building-tools#197). Appended, so the slots above stay as they were.
+x-camera-follow = ["wbs-x-camera-follow"]

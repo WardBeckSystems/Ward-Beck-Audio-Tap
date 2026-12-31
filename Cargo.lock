@@ -4523,6 +4523,7 @@ dependencies = [
  "wbs-watermark-app",
  "wbs-webrtc",
  "wbs-x-blackmagic",
+ "wbs-x-camera-follow",
  "wbs-x-ccu",
  "wbs-x-companions",
  "wbs-x-conditioning",
@@ -6199,6 +6200,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "wbs-x-camera-follow"
+version = "26.12.30"
+dependencies = [
+ "serde_json",
+ "wbs-common",
+ "wbs-log",
+ "wbs-plugin",
+ "wbs-plugin-build",
+]
+
+[[package]]
 name = "wbs-x-ccu"
 version = "26.12.30"
 dependencies = [
@@ -6244,8 +6256,10 @@ name = "wbs-x-control-protocols"
 version = "26.12.30"
 dependencies = [
  "serde_json",
+ "wbs-a566",
  "wbs-aes70",
  "wbs-ember",
+ "wbs-faders",
  "wbs-is07",
  "wbs-is12",
  "wbs-nmos-model",
@@ -6256,6 +6270,8 @@ dependencies = [
  "wbs-snmp",
  "wbs-st2138",
  "wbs-tally",
+ "wbs-x-blackmagic",
+ "wbs-x-camera-follow",
  "wbs-x-ccu",
  "wbs-x-conditioning",
  "wbs-x-encode",

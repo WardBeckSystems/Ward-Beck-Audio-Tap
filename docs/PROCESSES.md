@@ -133,9 +133,10 @@ Why a file beside `Cargo.toml`: a module goes in or out in one place, and the ho
 | x-vlc, x-companions | The VLC media player remote; the runner of imported Companion plugins |
 | x-player | A/V PLAYER (PLAYOUT): media files with picture and sound on MXL flows, and the loop player; its decoders are its GStreamer children |
 | x-blackmagic | BLACKMAGIC: ATEM switchers, Videohub routers and HyperDeck recorders over their network protocols, control only |
+| x-camera-follow | CAMERA FOLLOW: the automatic camera director; it reads the A566 speech gates and the faders and gives orders to `x-blackmagic` |
 | spectrolith | The spectrolith (an install option): `/api/spectrolith`; when installed, its worker `ward-beck-spectrolith` (the meters and spectra of every flow on the GPU, [GPU.md](GPU.md) §5.6) is this process's child |
 
-Beside the supervisor, the plan has <!-- processes:count -->137 processes, 48 of them only while something is routed to them<!-- /processes:count --> (one more with the spectrolith's worker): the intercom endpoints and their C303s. The plan order gives each its PID slot (§3).
+Beside the supervisor, the plan has <!-- processes:count -->138 processes, 48 of them only while something is routed to them<!-- /processes:count --> (one more with the spectrolith's worker): the intercom endpoints and their C303s. The plan order gives each its PID slot (§3).
 
 **What still shares a process, and why:** only `engine`. Its six plugins hand audio to each other by pointer, many
 times each second: the receivers run each insert in place on their audio (`Inserts::process`), a GStreamer pipe is a
