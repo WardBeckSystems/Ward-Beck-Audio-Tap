@@ -90,3 +90,13 @@ fn a_break_in_one_stream_is_a_slip_of_that_stream_only() {
     engine.unit(unit(0x202, 70_200 + 1800), 1_100_000);
     assert_eq!(count(&engine), (1, 0), "the other stream runs on");
 }
+
+#[test]
+fn audio_that_comes_faster_than_its_time_has_a_limit() {
+    let mut stream = Stream { coding: AudioCoding::Pcm302m, language: None, decoder: None, last_time: None, next_position: Some(0), queue: VecDeque::new(), channels: 0, meters: Meters::new(0), error: String::new(), slips: 0 };
+    for _ in 0..200 {
+        queue(&mut stream, 2, &[0.0; 960 * 20]);
+        assert!(stream.queue.len() <= MOST_PIECES);
+    }
+    assert_eq!((stream.slips, stream.next_position), (1, None));
+}

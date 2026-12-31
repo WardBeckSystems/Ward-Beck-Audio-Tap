@@ -25,6 +25,10 @@ const BREAK: u64 = 45_000;
 /// The queue is tied to the clock again when it is this far behind or ahead, samples.
 const FARTHEST_BEHIND: u64 = RATE;
 const FARTHEST_AHEAD: u64 = 10 * RATE;
+/// The most pieces of audio (10 milliseconds each) of one stream that wait for their time: 30 seconds.
+///
+/// Why: audio with no presentation times goes behind the last one, at the speed the sender chooses. It filled the memory.
+const MOST_PIECES: usize = 3_000;
 
 /// Where the samples of one stream go.
 pub trait Sink {
@@ -240,6 +244,12 @@ fn queue(stream: &mut Stream, channels: usize, samples: &[f32]) {
     }
     let Some(mut position) = stream.next_position else { return };
     for piece in samples.chunks(480 * channels) {
+        if stream.queue.len() >= MOST_PIECES {
+            stream.slips += 1;
+            stream.queue.clear();
+            stream.next_position = None; // the next presentation time ties it to the clock again
+            return;
+        }
         let audio = planar(channels, piece);
         let frames = audio[0].len() as u64;
         stream.queue.push_back((position, audio));
