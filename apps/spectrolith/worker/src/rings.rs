@@ -59,7 +59,7 @@ impl Flow {
             return None;
         }
         let data = unsafe { Mmap::map(&File::open(directory.join("ring.data")).ok()?) }.ok()?;
-        if data.len() < channels * length * 4 {
+        if channels.checked_mul(length).and_then(|samples| samples.checked_mul(4)).is_none_or(|needed| data.len() < needed) {
             return None;
         }
         Some(Flow { id: id.into(), domain: domain.into(), directory: directory.into(), channels, rate, length, header, data, position: None })
@@ -183,5 +183,28 @@ pub fn synthesize(directory: &Path, flows: usize, channels: usize, seconds: f64)
         }
         // a 256-sample quantum: the writers' own step
         std::thread::sleep(std::time::Duration::from_micros(5333));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A header whose sizes multiply past the largest number is refused, not read past the end of the data.
+    #[test]
+    fn a_ring_larger_than_its_data_is_refused() {
+        let directory = std::env::temp_dir().join(format!("wbs-spectrolith-size-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let mut header = vec![0u8; 64];
+        header[0..4].copy_from_slice(&MAGIC.to_le_bytes());
+        header[44..48].copy_from_slice(&48_000u32.to_le_bytes());
+        for place in [48, 52] {
+            header[place..place + 4].copy_from_slice(&(1u32 << 31).to_le_bytes()); // 2^31 x 2^31 x 4 is 2^64
+        }
+        std::fs::write(directory.join("ring.header"), header).unwrap();
+        std::fs::write(directory.join("ring.data"), [0u8; 64]).unwrap();
+        let opened = Flow::open(&directory, "test", "flow").is_some();
+        let _ = std::fs::remove_dir_all(&directory);
+        assert!(!opened);
     }
 }
