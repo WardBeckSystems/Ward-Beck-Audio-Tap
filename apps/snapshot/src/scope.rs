@@ -5,7 +5,7 @@
 //! place that says which parameter of the registry is in which part, and which is never in a snapshot.
 //!
 //! A snapshot holds only the audio console's own modules (`MODULES`). It never holds:
-//! - momentary keys (solo, push, talk), which a console does not store,
+//! - momentary keys (solo, PFL (pre-fader listen), AFL (after-fader listen), push, talk), which a console does not store,
 //! - names,
 //! - test noise, a whole matrix preset key and the bank-wide `all_*` keys, which would overwrite the single settings,
 //! - the announcement settings of the transmitters (NMOS (Networked Media Open Specifications), RAVENNA (RAVENNA audio-over-IP technology), SAP (Session Announcement Protocol)).
@@ -19,7 +19,7 @@ pub const PARTS: [&str; 6] = ["faders", "mutes", "routes", "eq", "buses", "monit
 pub const MODULES: [&str; 10] = ["faders", "a566", "premix", "pods", "matrix", "racks", "stage", "cinema", "headphones", "dist"];
 
 /// The last path words that are never in a snapshot.
-const NEVER: [&str; 9] = ["solo", "push", "talk", "name", "preset", "noise", "noise_level", "ravenna", "sap"];
+const NEVER: [&str; 11] = ["solo", "pfl", "afl", "push", "talk", "name", "preset", "noise", "noise_level", "ravenna", "sap"];
 
 /// Tells if the last path word assigns a signal (an input pick, a bus assignment). Why: it is a route.
 fn is_route_word(word: &str) -> bool {
@@ -103,6 +103,7 @@ mod tests {
         let part = |module, path, boolean| part_of(&parameter(module, path, boolean));
         assert_eq!(part("faders", "faders/1/solo", true), None);
         assert_eq!(part("faders", "faders/1/push", true), None);
+        assert_eq!((part("faders", "faders/1/pfl", true), part("faders", "faders/1/afl", true)), (None, None));
         assert_eq!(part("racks", "racks/m1/all_mute", true), None);
         assert_eq!(part("coms", "coms/line/1/level", false), None);
         assert_eq!(part_of(&Parameter::boolean("faders", "faders/1/on", "ON")), None, "a value that cannot be set");
