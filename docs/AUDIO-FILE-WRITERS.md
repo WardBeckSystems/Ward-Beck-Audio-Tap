@@ -49,7 +49,8 @@ These read audio files, or change audio only in memory, and write no audio file:
   copied again, over the first copy. These are copies of another machine's media, not takes, so this is for the ingest work (#144).
 - **OBS and mxl-replay files** are not made read-only. Those programs may still have to finish or remove them.
 - **The superuser** can write to a read-only file, and so can a person who gives the permission back.
-  `GET /api/sprockets/asset?uuid=…&check=1` finds changed audio.
+  `GET /api/sprockets/asset?uuid=…&check=1` finds changed audio in one recording, and the scrubber
+  ([utils/asset-ledger](../utils/asset-ledger/README.md), #154) in all of them. It only reads.
 
 When you add a writer of audio files, make a new file, name the source by its UUID (Universally Unique Identifier), and
 add a line here.

@@ -48,6 +48,36 @@ curl -s -X POST http://127.0.0.1:8467/api/params -d '{"path":"faders/3/level","v
 
 ## New routes (newest first)
 
+### Asset ledger and scrub `/api/ledger`
+
+What happened to each recording, in a hash-chained record, and the report of the scrubber, which reads the recordings again and
+compares their audio with the checksum on record (WBSps.ca-Site-building-tools #154,
+[utils/asset-ledger](../utils/asset-ledger/README.md), with what a hash chain does not protect against). The scrubber only
+reads recordings. It repairs nothing.
+
+| GET | Gives |
+|---|---|
+| `/api/ledger` | `{state, head, missed, scrub: {running, error, run, outcomes, problem_count}}`, with no paths. `head` is the latest entry: keep its `sequence` and `hash` elsewhere to protect the ledger. `state` is `ready`, or `unavailable` with the `error` |
+| `/api/ledger?entries=1` | `{lines: [{sequence, time, entry, previous, hash}], unreadable}`, the newest first. `&before=<sequence>`, `&limit=` (50, at most 1000) |
+| `/api/ledger?asset=<uuid>` | The same for one recording, by its UUID (Universally Unique Identifier) |
+| `/api/ledger?verify=1` | The check of the whole chain and of the notes: `{intact, entries, problems: [{kind, file, line, message}], interruptions, unfinished_bytes, missed, notes_agreed, notes_error, …}` |
+| `/api/ledger?settings=1` | The settings below |
+| `/api/ledger/scrub` | The last report: `{run, outcomes, problems: [{path, place, outcome, message, good_copies, …}], running, error}`. `run.unread` has the folders and sidecars that could not be read; a run with no `finished` was stopped and goes on |
+
+| POST body | Does |
+|---|---|
+| `{"action": "scrub", "all"?: true}` | Starts a pass now, or goes on with the one that was stopped. `all`: also the files that were read lately |
+| `{"action": "stop"}` | Stops the pass. It goes on at the next one |
+| `{"action": "settings", …}` | Changes `scrub` (true: a pass 10 minutes after the start and each day), `interval_days` (30: how long the audio of a file is not read again), `megabytes_per_second` (20; 0: no limit), `folders` (null: those of SPROCKETS), `notes_folder` (null: none). A key that is not given stays |
+| `{"action": "note"}` | Adds the latest hash to `wbs-asset-ledger-notes.jsonl` in `notes_folder`, as each pass does |
+
+No route adds an entry. 400: a wrong request. 409: another program holds the ledger. 503: the disk refuses.
+
+```sh
+curl -s http://127.0.0.1:8467/api/ledger/scrub
+curl -s -X POST http://127.0.0.1:8467/api/ledger -d '{"action": "settings", "notes_folder": "/mnt/other-disk/notes"}'
+```
+
 ### Declare who, where and on what microphone: `/api/sprockets/declaration`
 
 A SPROCKETS recording carries its capture context (WBSps.ca-Site-building-tools #142): the clock, the gains, the modules

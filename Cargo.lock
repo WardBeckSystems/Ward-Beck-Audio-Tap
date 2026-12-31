@@ -4701,6 +4701,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "wbs-asset-ledger"
+version = "26.12.30"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "uuid",
+ "wbs-log",
+]
+
+[[package]]
 name = "wbs-bchain"
 version = "26.12.30"
 dependencies = [
@@ -5258,6 +5270,20 @@ dependencies = [
  "wbs-plugin",
  "wbs-plugin-build",
  "wbs-sdp",
+]
+
+[[package]]
+name = "wbs-ledger"
+version = "26.12.30"
+dependencies = [
+ "serde",
+ "serde_json",
+ "uuid",
+ "wbs-asset-ledger",
+ "wbs-common",
+ "wbs-log",
+ "wbs-plugin",
+ "wbs-plugin-build",
 ]
 
 [[package]]

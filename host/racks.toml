@@ -211,3 +211,6 @@ transport-out = ["wbs-transport-stream-sender"]
 # A/V PLAYER: media files with picture and sound on MXL (Media eXchange Layer) flows (XTM#284). Appended, so the slots
 # above stay as they were.
 x-player = ["wbs-x-player"]
+# ASSET LEDGER: the record of what happened to each recording, and the scrubber that reads them again: a process of its own,
+# so that the disk work is away from the audio (WBSps.ca-Site-building-tools#154). Appended, as above.
+ledger = ["wbs-ledger"]

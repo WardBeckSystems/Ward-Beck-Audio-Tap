@@ -117,6 +117,9 @@ wbs-nmos-model = { path = "SUB MODULE - core/utils/nmos-model" }
 # the one IS-05 writer (MXL transport) of the VIDEO ROUTER and the MULTIVIEWER (XTM.WBSps.ca#197)
 wbs-is05-writer = { path = "utils/is05-writer" }
 wbs-tally = { path = "SUB MODULE - core/utils/tally" }
+# what happened to each recording, in a hash-chained record, and the scrubber that finds changed audio
+# (WBSps.ca-Site-building-tools#154)
+wbs-asset-ledger = { path = "utils/asset-ledger" }
 wbs-plugin-build = { path = "SUB MODULE - core/utils/plugin-build" }
 # the golden-file tests of the engines (dev-dependency only)
 wbs-golden = { path = "SUB MODULE - core/utils/golden" }
@@ -208,6 +211,8 @@ wbs-router = { path = "apps/router" }
 wbs-changeover = { path = "apps/changeover" }
 # Snapshots and cues of the console (XTM#253)
 wbs-snapshot = { path = "apps/snapshot" }
+# the routes of the asset ledger, and the thread that scrubs the recordings (WBSps.ca-Site-building-tools#154)
+wbs-ledger = { path = "apps/ledger" }
 wbs-carts = { path = "modules/SUB MODULE - Cart-Library.WBSps.ca/rust" }
 wbs-loops = { path = "modules/SUB MODULE - Loop-Player.WBSps.ca/rust" }
 wbs-stage = { path = "modules/SUB MODULE - ENGINE.PLACE.WBSps.ca/rust/stage" }
