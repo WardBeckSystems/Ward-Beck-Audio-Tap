@@ -151,7 +151,7 @@ fn post(path: &str, body: &str) -> RouteResult {
             // The page sends the whole setting. A missing field keeps its last value.
             let mut configuration = tap::bit_buddy_configuration();
             for (key, value) in data.iter() {
-                if key != "active" && key != "restart" {
+                if BIT_BUDDY_FIELDS.contains(&key.as_str()) && is_short_setting(value) {
                     configuration.insert(key.clone(), value.clone());
                 }
             }
@@ -325,8 +325,25 @@ pub fn plug() {
     services::provide_patchbay(Box::new(Patchbay));
 }
 
+/// The fields of the Bit Buddy's setting (bitbuddy.rs `start_bit_buddy`). Why: another field would be kept, and given
+/// in each status.
+const BIT_BUDDY_FIELDS: [&str; 14] = ["pattern", "level_db", "tone_hz", "ch_b", "ext", "ext_locked", "fault", "sample_rate", "pro_mode", "audio_data", "validity", "sweep_start_hz", "sweep_stop_hz", "sweep_time_s"];
+
+/// Tells if a value can be a setting: a number, a switch, nothing, or a text of at most 256 bytes.
+fn is_short_setting(value: &serde_json::Value) -> bool {
+    !value.is_object() && !value.is_array() && value.as_str().is_none_or(|text| text.len() <= 256)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_a_short_setting_is_kept() {
+        use serde_json::json;
+        assert!([json!(1), json!(true), json!(null), json!("tone")].iter().all(super::is_short_setting));
+        assert!([json!({}), json!([1]), json!("x".repeat(257))].iter().all(|value| !super::is_short_setting(value)));
+        assert!(!super::BIT_BUDDY_FIELDS.contains(&"other"));
+    }
+
     #[test]
     fn version_is_small_and_names_the_tap() {
         let version = super::version_payload();
