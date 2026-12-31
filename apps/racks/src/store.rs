@@ -4,9 +4,10 @@
 //! Why a separate file: the store is one job, apart from the API (Application Programming Interface) (lib.rs) and the audio thread (worker.rs).
 //! lib.rs calls `save` after each POST. plugin.rs calls `start` when the Tap starts.
 
-use crate::{module, state, worker::set_source};
+use crate::{all_modules, module, worker::set_source};
 use serde_json::{json, Map, Value};
 use std::path::PathBuf;
+use std::sync::Mutex;
 use wbs_rackio::lock;
 
 /// Gives the path of racks.json (beside the log). Why: `save` and `start` use the same file.
@@ -16,14 +17,16 @@ fn file() -> PathBuf {
 
 /// Writes each module's source, KEY, KEY level, IN / OUT state and settings to racks.json.
 ///
-/// Why: the racks must come back as they were after a restart of the Tap. A failed write gives a warning in the log.
+/// Why: the racks must come back as they were after a restart of the Tap. A failed write gives a warning in the log. Two
+/// routes save one after the other, so that the file has the last change; no route waits for the file otherwise.
 pub(crate) fn save() {
-    let locked = lock(state());
-    let saved: Map<String, Value> = locked
-        .iter()
+    static SAVING: Mutex<()> = Mutex::new(());
+    let _one = lock(&SAVING);
+    let saved: Map<String, Value> = all_modules()
+        .into_iter()
         .map(|(id, module)| {
-            let locked = lock(module);
-            (id.clone(), json!({"source": locked.source, "key": locked.key, "key_db": locked.key_decibels, "on": locked.insert.on, "settings": locked.insert.dsp.settings(), "video": locked.video}))
+            let snapshot = lock(&module).snapshot();
+            (id, json!({"source": snapshot.source, "key": snapshot.key, "key_db": snapshot.key_decibels, "on": snapshot.on, "settings": snapshot.settings, "video": snapshot.video}))
         })
         .collect();
     let path = file();

@@ -26,17 +26,17 @@ const STEP_FRAMES: usize = 240;
 const WIDTHS: [usize; 4] = [2, 1, 6, 2];
 
 /// One test at a time: they share the clock and the sources.
-pub(super) static ONE_RACK: Mutex<()> = Mutex::new(());
+pub(crate) static ONE_RACK: Mutex<()> = Mutex::new(());
 
 /// Gives the name of source `source_index`.
-pub(super) fn source_name(source_index: usize) -> String {
+pub(crate) fn source_name(source_index: usize) -> String {
     format!("test-rack-source-{}", source_index + 1)
 }
 
 /// One module with its sources, driven by the test.
-pub(super) struct Rack {
+pub(crate) struct Rack {
     pub(super) id: String,
-    pub(super) module: Shared,
+    pub(crate) module: Shared,
     pub(super) worker: Worker<'static>,
     clerk: RackClerk,
     stop: Arc<AtomicBool>,
@@ -59,7 +59,7 @@ fn start(id: &str, module: &Shared) -> (Worker<'static>, RackClerk, Arc<AtomicBo
 
 impl Rack {
     /// Makes module `id`, on `source` and `key` ("": from itself).
-    pub(super) fn new(id: &str, source: &str, key: &str) -> Rack {
+    pub(crate) fn new(id: &str, source: &str, key: &str) -> Rack {
         TestClock::start_again();
         let mut sources: Vec<Noise> = WIDTHS.iter().enumerate().map(|(source_index, width)| Noise::new(&source_name(source_index), *width, 0.4)).collect();
         sources.iter_mut().for_each(|source| source.write(STEP_FRAMES)); // their places are the clock's
@@ -129,6 +129,23 @@ impl Rack {
         }
     }
 
+    /// Does `passes` passes with sound, and gives the frames that the module wrote in them.
+    pub(crate) fn passes_with_sound(&mut self, passes: usize) -> u64 {
+        let out = lock(&self.module).out.clone().expect("the output");
+        let before = out.write_sequence();
+        let mut head = out.write_head();
+        let mut frames = 0;
+        for _pass in 0..passes {
+            self.feed();
+            self.worker.pass();
+            let new_head = out.write_head();
+            frames += (new_head + out.buffer_length - head) % out.buffer_length;
+            head = new_head;
+        }
+        assert!(passes < 7 || out.write_sequence() > before);
+        frames as u64
+    }
+
     /// Makes source `source_index` again, with `channels` channels, as its writer does.
     pub(super) fn make_again(&mut self, source_index: usize, channels: usize) {
         let before = std::mem::replace(&mut self.sources[source_index], Noise::new(&source_name(source_index), channels, 0.2));
@@ -144,7 +161,7 @@ impl Rack {
 
     /// Gives the digest of the outputs until now, and the module as GET /api/racks shows it, as text.
     fn result(&self) -> Value {
-        json!({"flows": self.recording.digests(), "status": lock(&self.module).json(&self.id).to_string()})
+        json!({"flows": self.recording.digests(), "status": crate::json_of(&self.id, &self.module).to_string()})
     }
 }
 
